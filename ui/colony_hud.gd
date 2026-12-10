@@ -246,7 +246,7 @@ static func cost_text(cost) -> String:
 
 ## Resource bar, pack display and (if open) the selected building's panel.
 func refresh(sim, selected_id: int) -> void:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var s: Array = c.stock
 	var relayout := false
 	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
@@ -538,7 +538,7 @@ func side_rects() -> Array:
 	return out
 
 func show_building(sim, id: int) -> void:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var b = c.building(id)
 	if b == null:
 		panel.visible = false
@@ -613,7 +613,7 @@ const ALERT_RED := Color(1.0, 0.36, 0.3)
 ## The building panel's red line: colonists can't reach it (colony.building_status == "unreachable",
 ## lane simfix4; before, only a toast said so). "" = nothing wrong there.
 static func alert_line(sim, b: Dictionary) -> String:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	if not c.has_method("building_status") or c.building_status(b) != "unreachable":
 		return ""
 	if not b.done:
@@ -621,7 +621,7 @@ static func alert_line(sim, b: Dictionary) -> String:
 	return "Workers can't reach anything to gather" if Defs.bdef(b.kind).has("gather") else "Workers can't reach this building"
 
 static func building_lines(sim, b: Dictionary) -> Array:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
 	var lines: Array = []
 	if not b.done:
@@ -700,7 +700,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 ## project, generator fuel, recipe + waiting inputs), power (output + wind, or the consumer's share),
 ## the network, wear and the stage 3 status. Nothing for a plain stage 1-2 building that isn't burning.
 static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var lines: Array = []
 	var fire := int(b.get("fire", 0))
 	if fire > 0:

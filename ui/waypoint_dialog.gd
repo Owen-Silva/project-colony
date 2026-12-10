@@ -12,6 +12,7 @@ signal closed
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Explore = preload("res://sim/explore.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -32,7 +33,8 @@ var x_edit: LineEdit
 var y_edit: LineEdit
 
 var sim = null
-var me := 0                   # MP-VIEW: my pid (main._push_me); my waypoints = MY explore in a shared world
+var me := -1                  # MP-VIEW: my pid (main._push_me); my waypoints = MY explore in a shared world
+                              # -1 = not pushed (a dialog outside main): MP-UI's Contract.me(sim)
 var wp_id := 0                # 0 = a new waypoint
 var tile := Vector2i.ZERO
 var color := 0
@@ -140,7 +142,11 @@ func _init() -> void:
 ## MP-VIEW: my explore (waypoints) in a shared world; N = 1 (or a stand-in sim): the sim's explore, as before.
 func _ex(s):
 	var ps = s.get(&"players")
-	return MeView.explore(s, me) if ps != null and ps.size() > 1 else s.explore
+	return MeView.explore(s, _me(s)) if ps != null and ps.size() > 1 else s.explore
+
+## MY pid in `s`: the pushed `me`, else Contract.me(s) (both are net.my_pid in a live session; 0 in single player).
+func _me(s) -> int:
+	return me if me >= 0 else Contract.me(s)
 
 func open_new(p_sim, x: int, y: int) -> void:
 	sim = p_sim
@@ -268,14 +274,14 @@ func _show(heading: String, nm: String) -> void:
 	hide_btn.visible = wp_id != 0
 	delete_btn.visible = wp_id != 0 and not home     # lane qol-wp: Home can be hidden, never deleted
 	var ps = sim.get(&"players")                     # MP-VIEW: MY Surveying in a shared world
-	xy_row.visible = Explore.coords_on(sim, me) if ps != null and ps.size() > 1 else Explore.coords_on(sim)   # lane qol-wp: Surveying
+	xy_row.visible = Explore.coords_on(sim, _me(sim)) if ps != null and ps.size() > 1 else Explore.coords_on(sim)   # lane qol-wp: Surveying
 	x_edit.text = str(tile.x)
 	y_edit.text = str(tile.y)
 	x_edit.editable = not home                       # Home follows the town hall
 	y_edit.editable = not home
 	hide_btn.text = "Show" if bool(w.get("hidden", false)) else "Hide"
 	_refresh_delete()
-	info.text = info_text(sim, tile, me)
+	info.text = info_text(sim, tile, _me(sim))
 	root.visible = true
 	for b in swatches:
 		(b as Button).queue_redraw()
@@ -291,12 +297,14 @@ func _refresh_delete() -> void:
 	delete_btn.text = "Yes" if _armed else "Delete"
 
 ## "Tile 1234, 567   128 t away" (shortest way round the wrap).
-## MP-VIEW: `p_me` = my pid; the distance is from MY hero in a shared world (N = 1: sim.hero_x / hero_y, as before).
-static func info_text(p_sim, t: Vector2i, p_me: int = 0) -> String:
+## MP-VIEW: `p_me` = my pid (< 0: Contract.me); the distance is from MY hero in a shared world (N = 1: sim.hero_x /
+## hero_y, as before).
+static func info_text(p_sim, t: Vector2i, p_me: int = -1) -> String:
 	var ps = p_sim.get(&"players")
 	var mp: bool = ps != null and ps.size() > 1
-	var hx: float = float(MeView.hero_x(p_sim, p_me) if mp else p_sim.hero_x) / Defs.SUB
-	var hy: float = float(MeView.hero_y(p_sim, p_me) if mp else p_sim.hero_y) / Defs.SUB
+	var pid: int = (p_me if p_me >= 0 else Contract.me(p_sim)) if mp else 0
+	var hx: float = float(MeView.hero_x(p_sim, pid) if mp else p_sim.hero_x) / Defs.SUB
+	var hy: float = float(MeView.hero_y(p_sim, pid) if mp else p_sim.hero_y) / Defs.SUB
 	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
 

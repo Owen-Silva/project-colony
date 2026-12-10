@@ -15,6 +15,7 @@ signal command(cmd: Dictionary)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Charter = preload("res://sim/charter.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const CE = preload("res://sim/econ/commands_econ.gd")
 
 const WRAP := 150                    # art px: same wrap width as the building panel's long lines
@@ -85,7 +86,7 @@ func show_building(sim, id: int) -> void:
 
 ## First press: ask to confirm.
 func press_sign() -> void:
-	if _sim != null and Charter.citizens_world(_sim.colony):   # lane v016: the sim refuses it anyway
+	if _sim != null and Charter.citizens_world(Contract.colony(_sim)):   # lane v016: the sim refuses it anyway
 		return
 	armed = true
 	if _sim != null:
@@ -116,7 +117,7 @@ static func warning(c) -> String:
 ## Cheap; the building panel calls it 4x a second while open.
 func refresh(sim) -> void:
 	_sim = sim
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var b = c.building(building_id)
 	var on: bool = b != null and String(b.kind) == Charter.KIND and bool(b.done)
 	if visible != on:

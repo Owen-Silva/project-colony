@@ -6,6 +6,7 @@ extends RefCounted
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 var sim = null              # the game's Sim (real data) or null
 var fake: Dictionary = {}   # a fake snapshot (used when not empty)
@@ -13,11 +14,12 @@ var fake_tick := 0          # tick stamped on commands while faking
 
 ## The economy facade (null before L1b adds colony.econ, or with a fake).
 func econ():
-	if not fake.is_empty() or sim == null or sim.colony == null:
+	if not fake.is_empty() or sim == null:
 		return null
-	if not "econ" in sim.colony:
+	var col = Contract.colony(sim)   # MY colony's economy (player 0 in single player)
+	if col == null or not "econ" in col:
 		return null
-	return sim.colony.econ
+	return col.econ
 
 ## The current snapshot (the same Dictionary instance until the sim rebuilds it: compare with is_same()).
 func snapshot() -> Dictionary:

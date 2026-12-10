@@ -8,6 +8,111 @@ const Defs = preload("res://sim/defs.gd")
 const STORAGE_KINDS := ["storage", "warehouse", "crate"]
 const CHEATS := ["time_set", "weather", "give", "tp", "spawn", "difficulty", "speed"]
 
+# --- Me: whose colony and hero the UI shows (net/MP_CONTRACT.md sections 2 and 7) -------------------------------
+## One source with game/me_view.gd (main.me): MY pid is the live session's `net.my_pid`, else 0. Single player and a
+## world with one player read exactly today's compat fields. Hero values of pid 0 read the compat fields (players[0]
+## .hero may lag them between steps); any other pid reads sim.players[pid].hero. Read-only: never write through here.
+
+const Player = preload("res://sim/player.gd")
+const Session = preload("res://net/session.gd")
+
+static var _net: WeakRef = null   # the live session (net/session.gd), bound by the title once main creates it
+static var me_override := -1      # tests and shot tools only: force MY pid without a session (-1 = off)
+
+## Multiplayer shown in this build (the --no-mp kill switch). Every UI read of the gate goes through here.
+static func mp_on() -> bool:
+	return Session.mp_enabled()
+
+static func bind_net(net) -> void:
+	_net = weakref(net) if net != null else null
+
+static func unbind_net() -> void:
+	_net = null
+
+## The live session node, or null (single player, or the session ended and was freed).
+static func session():
+	if _net == null:
+		return null
+	var n = _net.get_ref()
+	if n == null or not is_instance_valid(n):
+		_net = null
+		return null
+	return n
+
+## MY pid with no sim at hand: net.my_pid while a session is live (client before its welcome: 0), else 0.
+static func me_pid() -> int:
+	if me_override >= 0:
+		return me_override
+	var n = session()
+	return maxi(int(n.my_pid), 0) if n != null else 0
+
+## MY pid in this sim: 0 when the sim is null or the pid is out of range.
+static func me(sim) -> int:
+	var p := me_pid()
+	if p == 0 or sim == null or not ("players" in sim) or p >= sim.players.size():
+		return 0
+	return p
+
+static func is_mp(sim) -> bool:
+	return sim != null and "players" in sim and sim.players.size() > 1
+
+## Single player counts as the host (cheats, kick and ban are the host's only).
+static func is_host() -> bool:
+	var n = session()
+	return n == null or String(n.role) != "client"
+
+static func player(sim):
+	return sim.players[me(sim)] if sim != null and "players" in sim and not sim.players.is_empty() else null
+
+static func colony(sim):
+	return sim.colony if me(sim) == 0 else sim.players[me(sim)].colony
+
+static func explore(sim):
+	return sim.explore if me(sim) == 0 else sim.players[me(sim)].explore
+
+static func orders(sim):
+	return sim.orders if me(sim) == 0 else sim.players[me(sim)].orders
+
+static func trade(sim):
+	return sim.trade if me(sim) == 0 else sim.players[me(sim)].trade
+
+static func families(sim):
+	return sim.families if me(sim) == 0 else sim.players[me(sim)].families
+
+static func color(sim) -> Color:
+	var p = player(sim)
+	var c := int(p.color) if p != null else 0
+	return Player.COLORS[posmod(c, Player.COLORS.size())]
+
+## Hard mode: MY colony is lost (was sim.game_over).
+static func defeated(sim) -> bool:
+	if sim == null:
+		return false
+	return bool(sim.game_over) if me(sim) == 0 else bool(sim.players[me(sim)].defeated)
+
+## MY hero's field: pid 0 reads the compat field (`sim.hero_hp`), else `players[me].hero.<short>` ("hp").
+static func hero_val(sim, compat: String, short: String):
+	return sim.get(compat) if me(sim) == 0 else sim.players[me(sim)].hero.get(short)
+
+static func hero_hp(sim) -> int:
+	return int(hero_val(sim, "hero_hp", "hp"))
+
+static func hero_cold(sim) -> int:
+	return int(hero_val(sim, "hero_cold", "cold"))
+
+static func hero_down(sim) -> int:
+	return int(hero_val(sim, "hero_down", "down"))
+
+static func hero_tile(sim) -> Vector2i:
+	return sim.hero_tile() if me(sim) == 0 else sim.hero_tile_for(me(sim))
+
+## Event i is mine to toast: its recipient is everyone (-1) or me (contract section 2 "Events").
+static func event_is_mine(sim, i: int) -> bool:
+	if sim == null or not ("event_to" in sim) or i < 0 or i >= sim.event_to.size():
+		return true
+	var to := int(sim.event_to[i])
+	return to == -1 or to == me(sim)
+
 ## Every placeable building: Array of {id, name, category, cost: {res_id: n}, size, desc} (Defs.catalog()).
 static func catalog() -> Array:
 	return Defs.catalog()
@@ -89,25 +194,31 @@ static func has_pack(sim) -> bool:
 	return sim != null and "pack" in sim
 
 static func pack(sim) -> Dictionary:
-	return sim.pack if has_pack(sim) else {}
+	if not has_pack(sim):
+		return {}
+	return sim.pack if me(sim) == 0 else sim.players[me(sim)].hero.pack
 
 static func pack_total(sim) -> int:
-	return int(sim.pack_total()) if has_pack(sim) else 0
+	if not has_pack(sim):
+		return 0
+	return int(sim.pack_total()) if me(sim) == 0 else int(sim.pack_total_for(me(sim)))
 
 static func pack_limit(sim) -> int:
-	return int(sim.pack_limit()) if has_pack(sim) else 0
+	if not has_pack(sim):
+		return 0
+	return int(sim.pack_limit()) if me(sim) == 0 else int(sim.pack_limit_for(me(sim)))
 
 ## Amount of a resource in the pack; res = id ("cut_stone"), display name or index.
 static func pack_amount(sim, res) -> int:
 	var r := Defs.res_index(res)
 	if not has_pack(sim) or r < 0:
 		return 0
-	return int(sim.pack.get(Defs.RES_IDS[r], 0))
+	return int(pack(sim).get(Defs.RES_IDS[r], 0))   # MY pack (sim.pack when me == 0)
 
 static func is_storage(sim, id: int) -> bool:
 	if sim == null or id == 0:
 		return false
-	var b = sim.colony.building(id)
+	var b = colony(sim).building(id)
 	return b != null and STORAGE_KINDS.has(String(b.kind)) and bool(b.get("done", true))
 
 # --- Command dictionaries (exact shapes, as sim/commands.gd) --------------------------------

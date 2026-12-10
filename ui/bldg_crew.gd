@@ -17,6 +17,7 @@ signal toast(text: String)
 
 const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const Families = preload("res://sim/families.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
@@ -133,12 +134,17 @@ func reset() -> void:
 	_sig = ""
 
 ## Who works at bid, ascending id: [{aid, hid, crest, pinned (Owen put them here: cit_post), crew (works crew)}].
+## MY colony when citizens are on in it (UiApi.on, but for the shown player), else null.
+static func _cit_col(sim):
+	var col = Contract.colony(sim) if sim != null else null
+	return col if col != null and col.cit != null else null
+
 static func rows_at(sim, bid: int) -> Array:
 	var out: Array = []
-	if not UiApi.on(sim) or bid == 0:
+	var col = _cit_col(sim)
+	if col == null or bid == 0:
 		return out
-	var col = sim.colony
-	var c = UiApi.cit(sim)
+	var c = col.cit
 	var host = col.cit_host
 	for a in col.agents:
 		if a == null or int(a.b) != bid:
@@ -156,9 +162,9 @@ static func rows_at(sim, bid: int) -> Array:
 ## wrapping east-west; a tie goes to the lower id. Integer maths only. cit_posts still in the queue count: their person
 ## is taken and, sent here, fills a place (rapid clicks never send one person twice or overfill).
 static func add_pick(sim, bid: int) -> Dictionary:
-	if not UiApi.on(sim):
+	var col = _cit_col(sim)
+	if col == null:
 		return {"aid": 0, "why": ""}
-	var col = sim.colony
 	var b = col.building(bid)
 	if b == null:
 		return {"aid": 0, "why": "That building is gone."}
@@ -174,7 +180,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 					n += 1
 	if n >= cap:
 		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
-	var ids = UiApi.cit(sim).crew_ids()
+	var ids = col.cit.crew_ids()
 	if ids.is_empty():
 		return {"aid": 0, "why": NO_CREW}
 	var host = col.cit_host
@@ -183,13 +189,14 @@ static func add_pick(sim, bid: int) -> Dictionary:
 	var span := Defs.WORLD_W * Defs.SUB * 2
 	var best := 0
 	var best_d := -1
+	var ord = Contract.orders(sim)
 	for aid in ids:
 		var a = col.agent(int(aid))
 		if a == null or int(a.get("gov", 0)) != 1 or not Families.can_work(a) or bool(a.get("down", false)):
 			continue
 		if int(a.b) == bid or sent.has(int(aid)) or (host != null and host.pin_of(int(aid)) != 0):
 			continue
-		if sim.orders != null and not sim.orders.get_order(int(aid)).is_empty():
+		if ord != null and not ord.get_order(int(aid)).is_empty():
 			continue
 		var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
 		var dy := int(a.y) * 2 - cy
@@ -203,7 +210,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 
 ## The Add crew button: the pick goes out as cit_post (the sim checks it again), or a toast says why not.
 func add_crew() -> void:
-	if not _pub or not UiApi.on(_sim):
+	if not _pub or _cit_col(_sim) == null:
 		return
 	var p := add_pick(_sim, building_id)
 	if int(p.aid) == 0:

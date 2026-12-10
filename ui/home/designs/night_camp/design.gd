@@ -19,6 +19,7 @@ extends Control
 signal singleplayer_pressed
 signal options_pressed
 signal quit_pressed
+signal multiplayer_pressed            # only when show_multiplayer (the title sets it before add_child)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const P = preload("res://game/art/palette.gd")
@@ -42,6 +43,10 @@ const EYES := [[7.0, 3.4, -50.0, 6.0, 0.0], [30.0, 2.6, 64.0, 4.0, 2.0], [55.0, 
 	[79.0, 2.8, 94.0, 8.0, 0.0]]
 const SHOOTING_STAR := [43.0, 1.1]       # start, duration
 const PLANKS := [["Singleplayer", 1, 172], ["Options", -1, 138], ["Quit", 1, 112]]   # label, dir, width
+# With show_multiplayer: a fourth plank second; the arrows keep alternating and the boards keep narrowing.
+# A left-pointing plank starts at post_x + 22 - width (= 156 - width art px), so Multiplayer stays <= 148 wide to
+# keep an 8 px margin from the screen edge.
+const PLANKS_MP := [["Singleplayer", 1, 172], ["Multiplayer", -1, 148], ["Options", 1, 138], ["Quit", -1, 112]]
 const PLANK_H := 24
 const PLANK_GAP := 6
 
@@ -54,7 +59,9 @@ var version_text := GameVersion.text():
 		version_text = v
 		_refresh_note()
 
-var buttons: Array = []                  # Singleplayer, Options, Quit (real Buttons over the planks)
+var show_multiplayer := false            # true: a Multiplayer plank second (read once, in _ready)
+var buttons: Array = []                  # Singleplayer, [Multiplayer,] Options, Quit (real Buttons over the planks)
+var _plank_specs: Array = PLANKS         # PLANKS or PLANKS_MP, picked in _ready
 var ui_scale := 2
 var build_ms := 0.0
 
@@ -110,8 +117,11 @@ func _ready() -> void:
 	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_ui)
 	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for i in PLANKS.size():
-		var spec: Array = PLANKS[i]
+	_plank_specs = PLANKS_MP if show_multiplayer else PLANKS
+	var sigs := {"Singleplayer": singleplayer_pressed, "Multiplayer": multiplayer_pressed,
+		"Options": options_pressed, "Quit": quit_pressed}
+	for i in _plank_specs.size():
+		var spec: Array = _plank_specs[i]
 		var b := Button.new()
 		b.name = spec[0]
 		b.text = spec[0]
@@ -123,7 +133,7 @@ func _ready() -> void:
 				&"font_hover_pressed_color", &"font_outline_color"]:
 			b.add_theme_color_override(cn, Color(0, 0, 0, 0))
 		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		var sig: Signal = [singleplayer_pressed, options_pressed, quit_pressed][i]
+		var sig: Signal = sigs[spec[0]]
 		var label: String = spec[0]
 		b.pressed.connect(func(): _pressed(label, sig))
 		_ui.add_child(b)
@@ -431,7 +441,7 @@ func _build_sign() -> void:
 	var bs := Vector2(board.get_size())
 	var board_y := 14.0
 	var plank_y := board_y + bs.y + 34.0
-	var note_y := plank_y + PLANKS.size() * (PLANK_H + PLANK_GAP) + 6.0
+	var note_y := plank_y + _plank_specs.size() * (PLANK_H + PLANK_GAP) + 6.0
 	var ground := A.y - 22.0
 	var root := Node2D.new()
 	_sign_vp.add_child(root)
@@ -452,8 +462,8 @@ func _build_sign() -> void:
 	ln.material = _mat_sign
 	root.add_child(ln)
 	_lamp = Vector2(post_x - 16.0, board_y + bs.y + 17.0)
-	for i in PLANKS.size():
-		var spec: Array = PLANKS[i]
+	for i in _plank_specs.size():
+		var spec: Array = _plank_specs[i]
 		var w: int = spec[2]
 		var dir: int = spec[1]
 		var px0 := post_x - 22.0 if dir > 0 else post_x + 22.0 - w
@@ -487,7 +497,7 @@ func _refresh_note() -> void:
 func _plank_tex(i: int, state: String, focus: bool) -> Texture2D:
 	var key := "plank%d_%s_%s" % [i, state, focus]
 	if not _tex.has(key):
-		var spec: Array = PLANKS[i]
+		var spec: Array = _plank_specs[i]
 		_tex[key] = _itex(CampArt.plank(spec[2], PLANK_H, spec[1], spec[0], state, focus, 17 + i * 5))
 	return _tex[key]
 

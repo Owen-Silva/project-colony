@@ -20,6 +20,9 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
 const WorldStore = preload("res://game/world_store.gd")
+const Contract = preload("res://ui/contract.gd")     # MP-UI: the mp gate (mp_on) and MY pid (bind_net)
+const MpRecent = preload("res://ui/mp_recent.gd")    # MP-UI: recent worlds for the Rejoin buttons
+const WorldMp = preload("res://net/world_mp.gd")     # MP-UI: a world hosted before has user://worlds/<id>/mp.json
 
 const SEP := "  |  "   # planet | difficulty; ASCII so the pixel font has it (a middle dot drew as tofu)
 
@@ -29,7 +32,8 @@ const DIFF_TEXT := [
 	"The cold, storms and night creatures kill. Lose every colonist and the colony is lost.",
 ]
 const DEFAULT_PLANET := "Veyra"
-const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds", "join": "worlds"}
+const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds",
+	"multiplayer": "home", "names": "multiplayer"}
 
 var store                        # game/world_store.gd
 var settings                     # ui/settings.gd
@@ -104,8 +108,10 @@ func _ready() -> void:
 	_pages["create"] = _page_create()
 	_pages["rename"] = _page_rename()
 	_pages["delete"] = _page_delete()
-	if Session.mp_enabled():
-		_pages["join"] = _page_join()     # lane lockstep: only with --mp (hidden from players until the tunnel is live)
+	if Contract.mp_on():                  # MP-UI: Home > Multiplayer (Join, Rejoin, Host) and the names page
+		_pages["multiplayer"] = _page_multiplayer()
+		_pages["join"] = _pages["multiplayer"]   # the old Join page's name (main's _net_ended) opens the same page
+		_pages["names"] = _page_names()
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -143,7 +149,10 @@ func _apply_design(id: String) -> void:
 	_design_id = String(design.get_meta("design_id", HomeLoader.FALLBACK_ID))
 	_set_if_has(design, "planet_name", _home_planet())
 	_set_if_has(design, "version_text", version_text)
+	_set_if_has(design, "show_multiplayer", Contract.mp_on())   # MP-UI: read once when the design builds its buttons
 	design.connect("singleplayer_pressed", func(): show_page("worlds"))
+	if design.has_signal("multiplayer_pressed"):
+		design.connect("multiplayer_pressed", func(): show_page("multiplayer"))
 	design.connect("options_pressed", func(): show_page("options"))
 	design.connect("quit_pressed", func(): quit_pressed.emit())
 	if design is Control:
@@ -199,6 +208,7 @@ static func _first_button(n: Node) -> Button:
 func open() -> void:
 	visible = true
 	_selected = ""                 # the list starts on the most recently played world
+	Contract.unbind_net()          # MP-UI: back on the title = no session; MY pid is 0 again
 	_set_if_has(design, "planet_name", _home_planet())
 	show_page("home")
 
@@ -207,22 +217,35 @@ func current_page() -> String:
 
 ## Esc: a sub-page goes to its parent page; home does nothing.
 func back() -> void:
-	if _page != "home":
+	if _page == "home":
+		return
+	if _page == "create" and _host_new:      # MP-UI: Create opened from "New World to Host"
+		_host_new = false
+		show_page("multiplayer")
+	elif _page == "names":
+		names_back()
+	else:
 		show_page(PARENT.get(_page, "home"))
 
 func show_page(name: String) -> void:
+	if name == "join":
+		name = "multiplayer"
 	if name != "home" and not _pages.has(name):
 		return
+	var fresh := name != _page
 	_page = name
 	_overlay.visible = name != "home"
+	var cur: Control = _pages.get(name)
 	for k in _pages:
-		_pages[k].visible = k == name
+		_pages[k].visible = _pages[k] == cur     # (two names may share a page: "join" = "multiplayer")
 	_lock_design(name != "home")
 	match name:
 		"home":
+			_host_new = false
 			_set_if_has(design, "planet_name", _home_planet())
 			_focus_design()
 		"worlds":
+			_host_new = false
 			_refresh_worlds()
 		"create":
 			_open_create()
@@ -237,8 +260,10 @@ func show_page(name: String) -> void:
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
-		"join":
-			_join_code.grab_focus()
+		"multiplayer":
+			_open_multiplayer(fresh)
+		"names":
+			_open_names(fresh)
 
 func _center(content: Control) -> Control:
 	var c := CenterContainer.new()
@@ -307,16 +332,14 @@ func _page_worlds() -> Control:
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var r1 := _hrow(v)
 	_play_btn = _button(r1, "Play Selected World", play_selected)
-	_create_btn = _button(r1, "Create New World", func(): show_page("create"))
+	_create_btn = _button(r1, "Create New World", func():
+		_host_new = false
+		show_page("create"))
 	var r2 := _hrow(v)
 	_rename_btn = _button(r2, "Rename", func(): show_page("rename"))
 	_delete_btn = _button(r2, "Delete", func(): show_page("delete"))
 	_button(r2, "Back", back)
-	if Session.mp_enabled():                   # lane lockstep: multiplayer, only with --mp for now
-		var r3 := _hrow(v)
-		_button(r3, "Host Selected World", _host_pressed)
-		_button(r3, "Join a Friend", func(): show_page("join"))
-	return _page_root(v)
+	return _page_root(v)                         # (Host / Join moved to Home > Multiplayer, MP-UI)
 
 func _refresh_worlds() -> void:
 	for c in _list.get_children():
@@ -696,6 +719,10 @@ func create_from_page() -> String:
 		meta["sandbox_start"] = sandbox_start
 		meta["instant_build"] = instant_build
 		store.save_meta(meta)
+	if _host_new:                                # MP-UI: "New World to Host": names (first time), then host it
+		_host_new = false
+		begin_host(String(meta.id))
+		return String(meta.id)
 	new_world.emit(String(meta.id))
 	return String(meta.id)
 
@@ -777,35 +804,453 @@ static func seed_from_text(t: String) -> int:
 		h = ((h ^ b) * 16777619) & 0xffffffff
 	return h & 0x7fffffff
 
-# --- Multiplayer: Join a Friend (lane lockstep) --------------------------------------------------------------------
+# --- Multiplayer (MP-UI) -----------------------------------------------------------------
+# Home > Multiplayer: join a friend with the invite code, Rejoin a recent world, Host one of my worlds (or a new one),
+# PvP on/off. Home > Multiplayer > names: the username + civilization a new colony gets (a joiner after need_names;
+# the host the first time a world is hosted). main creates the session inside join_world / host_world; right after
+# the emit the title binds it (bind_net) for need_names / names_refused / attached / ended. Built once; refreshed
+# only when a page opens (no per-frame work).
 
-var _join_code: LineEdit
-var _join_name: LineEdit
-var _join_label: Label
+const JOIN_HINT := "Ask the host for the invite code on their screen."
+const PVP_NOTE := "New colonies are protected for their first 2 days."
+const LOCK_NOTE := "These can't be changed in this world."
+const JOIN_NAMES_NOTE := "Your friend's world needs a name for you and your colony."
+const HOST_NAMES_NOTE := "Pick your names before you host this world."
+const PLACEHOLDER_NAME := "Player"     # main's join fallback name; never prefilled as a real one
 
-func _page_join() -> Control:
-	var v := _panel("Join a Friend", 520)
-	_join_name = _field(v, "Your name", Session.saved_name(""))
-	_join_name.max_length = 16
-	_join_code = _field(v, "Invite code", "")
-	_join_code.max_length = 12
+var host_pvp := true                   # the PvP toggle (default ON); main reads it when it hosts (not saved yet)
+var host_civ := ""                     # the host's civilization from the names page ("" = Session.default_civ)
+var recent_path := ""                  # ui/mp_recent.gd file ("" = user://mp/recent.json; tests use a temp path)
+var remember_name := true              # Continue saves the username (Session.save_name); tests turn it off
+var _host_new := false                 # Create was opened from "New World to Host"
+var _host_id := ""                     # the world being hosted (names page in host mode)
+var _host_sel := ""                    # the world picked in the Host list
+var _host_rows := {}                   # id -> Host-list row Button
+var _host_list: VBoxContainer
+var _host_empty: Label
+var _host_btn: Button
+var _pvp_buttons: Array = []
+var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
+var _join_label: Label                 # the join line: the hint, Connecting..., or why the host said no
+var _recent_box: VBoxContainer
+var _recent_empty: Label
+var _recent_preview = null             # preview_recent(list): shown instead of the file (shot tools)
+var _names_mode := ""                  # "join" (need_names) / "host" (first time hosting); "" = join
+var _join_name: LineEdit               # names page: Username
+var _civ_edit: LineEdit                # names page: Civilization
+var _name_err: Label
+var _civ_err: Label
+var _names_note: Label
+var _continue_btn: Button
+var _refused := {}                     # field -> the host's last refusal, shown until that field is edited
+var _names_wait := false               # Continue sent the names; waiting for attached / names_refused / ended
+var _net_wr: WeakRef = null            # the session bound with bind_net
+
+func _page_multiplayer() -> Control:
+	var v := _panel("Multiplayer", 940)
+	var cols := _hrow(v, 24)
+	# Join (left)
+	var jl := _column(cols)
+	_label(jl, "Join a Friend's World", 21)
+	_join_code = _field(jl, "Invite code", "")
+	_join_code.name = "InviteCode"
 	_join_code.placeholder_text = "ABCD-1234"
+	_join_code.max_length = 12
 	_join_code.text_submitted.connect(func(_t: String): _join_pressed())
-	_join_label = _label(v, "Ask the host for the invite code on their screen.", 15)
+	_button(jl, "Join a Friend", _join_pressed)
+	_join_label = _label(jl, JOIN_HINT, 16)
+	_join_label.name = "JoinStatus"
 	_join_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var r := _hrow(v)
-	_button(r, "Join", _join_pressed)
-	_button(r, "Back", back)
+	_join_label.custom_minimum_size = Vector2(0, 42)
+	_join_label.modulate = Color(1, 0.88, 0.7)
+	_label(jl, "Rejoin a recent world", 18)
+	_recent_box = _scroll_list(jl, 168, "Recent")
+	_recent_empty = _label(_recent_box, "No recent worlds yet.", 15)
+	_recent_empty.modulate = Color(1, 1, 1, 0.75)
+	# Host (right)
+	var hr := _column(cols)
+	_label(hr, "Host a World", 21)
+	_host_list = _scroll_list(hr, 190, "HostList")
+	_host_empty = _label(_host_list, "No worlds yet. Make a new one to host.", 15)
+	_host_empty.modulate = Color(1, 1, 1, 0.75)
+	_host_btn = _button(hr, "Host Selected World", host_selected)
+	_button(hr, "New World to Host", new_world_to_host)
+	_pvp_buttons = _choice_buttons(_field_row(hr, "PvP"), "Pvp", ["On", "Off"], func(i: int): set_host_pvp(i == 0))
+	var note := _label(hr, PVP_NOTE, 15)
+	note.name = "PvpNote"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.modulate = Color(1, 1, 1, 0.75)
+	set_host_pvp(host_pvp)
+	_button(v, "Back", back)
 	return _page_root(v)
 
-func _host_pressed() -> void:
-	if _selected != "":
-		host_world.emit(_selected)
+func _column(parent: Node) -> VBoxContainer:
+	var c := VBoxContainer.new()
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c.add_theme_constant_override("separation", 10)
+	parent.add_child(c)
+	return c
 
+func _scroll_list(parent: Node, height: float, list_name: String) -> VBoxContainer:
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, height)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(sc)
+	var l := VBoxContainer.new()
+	l.name = list_name
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.add_theme_constant_override("separation", 6)
+	sc.add_child(l)
+	return l
+
+func _open_multiplayer(fresh: bool) -> void:
+	if fresh:
+		_join_label.text = JOIN_HINT
+	_refresh_host_list()
+	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
+	if _join_code.is_inside_tree():
+		_join_code.grab_focus()
+
+## Shot tools / tests: show these Rejoin entries ([{code, world, host, url, t}]) instead of recent.json.
+func preview_recent(list: Array) -> void:
+	_recent_preview = list.duplicate(true)
+	if _recent_box != null:
+		_refresh_recent(_recent_preview)
+
+func _refresh_recent(list: Array) -> void:
+	for c in _recent_box.get_children():
+		if c != _recent_empty:
+			_recent_box.remove_child(c)
+			c.queue_free()
+	var entries := MpRecent.clean(list)
+	_recent_empty.visible = entries.is_empty()
+	for e in entries:
+		var b := Button.new()
+		b.text = rejoin_text(e)
+		b.name = "Rejoin_" + Session.normalize_code(String(e.code))
+		b.theme_type_variation = &"GameButton"
+		b.custom_minimum_size = Vector2(0, 40)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		var code := String(e.code)
+		b.pressed.connect(func(): rejoin(code))
+		_recent_box.add_child(b)
+
+## "Rejoin <world>  |  <host>" (only glyphs the pixel font has; the code when the world has no name).
+static func rejoin_text(e: Dictionary) -> String:
+	var w := WorldStore.clean_text(String(e.get("world", "")))
+	var h := WorldStore.clean_text(String(e.get("host", "")))
+	var s := "Rejoin " + (w if w != "" else MpRecent.display_code(String(e.get("code", ""))))
+	return s + SEP + h if h != "" else s
+
+func rejoin(code: String) -> void:
+	_join_code.text = MpRecent.display_code(code)
+	_join_pressed()
+
+## Join a Friend: main.join_world makes the session; a new colony's names come from the names page (need_names).
 func _join_pressed() -> void:
-	join_world.emit(_join_code.text, _join_name.text)
+	var n = _live_net()
+	if n != null and String(n.get("role")) == "client":   # already joining: the line shows how it goes
+		return
+	_names_mode = "join"
+	_names_wait = false
+	var saved := Session.saved_name("")
+	join_world.emit(_join_code.text, saved if saved != "" else PLACEHOLDER_NAME)
+	_bind_after_emit()
 
-## The session's progress / refusal line on the Join page.
+## The join line on the Multiplayer page (main: session status lines and refusals); also the names page's note.
 func join_status(text: String) -> void:
-	if _join_label != null and text != "":
-		_join_label.text = text
+	if text == "" or _join_label == null:
+		return
+	_join_label.text = text
+	if _page == "names" and _names_mode != "host" and _names_note != null:
+		_names_note.text = text
+
+func _refresh_host_list() -> void:
+	for c in _host_list.get_children():
+		if c != _host_empty:
+			_host_list.remove_child(c)
+			c.queue_free()
+	_host_rows.clear()
+	var worlds: Array = store.list_worlds() if store != null else []
+	_host_empty.visible = worlds.is_empty()
+	var group := ButtonGroup.new()
+	for m in worlds:
+		var b := _host_row(m, group)
+		_host_list.add_child(b)
+		_host_rows[String(m.id)] = b
+	if not _host_rows.has(_host_sel):
+		_host_sel = String(worlds[0].id) if not worlds.is_empty() else ""
+	select_host(_host_sel)
+
+## A Host-list row: the world list's look (name, Sandbox tag, planet | difficulty), shorter.
+func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
+	var id := String(m.id)
+	var b := Button.new()
+	b.name = "Host_" + id
+	b.theme_type_variation = &"WorldListItem"
+	b.toggle_mode = true
+	b.button_group = group
+	b.custom_minimum_size = Vector2(0, 58)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var mc := MarginContainer.new()
+	mc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["left", "right"]:
+		mc.add_theme_constant_override("margin_" + side, 14)
+	b.add_child(mc)
+	var left := VBoxContainer.new()
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mc.add_child(left)
+	var nrow := HBoxContainer.new()
+	nrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nrow.add_theme_constant_override("separation", 10)
+	left.add_child(nrow)
+	var nl := _row_label(nrow, row_name(m), 18, HORIZONTAL_ALIGNMENT_LEFT)
+	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if is_sandbox(m):
+		nl.size_flags_horizontal = Control.SIZE_FILL
+		_sandbox_tag(nrow).name = "SandboxTag"
+	_row_label(left, row_detail(m), 14, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
+	b.pressed.connect(func(): select_host(id))
+	b.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.double_click and e.button_index == MOUSE_BUTTON_LEFT:
+			select_host(id)
+			host_selected())
+	return b
+
+func select_host(id: String) -> void:
+	_host_sel = id if _host_rows.has(id) else ""
+	for k in _host_rows:
+		_host_rows[k].set_pressed_no_signal(k == _host_sel)
+	_host_btn.disabled = _host_sel == ""
+
+func host_selected() -> bool:
+	return begin_host(_host_sel)
+
+func new_world_to_host() -> void:
+	show_page("create")
+	_host_new = true                         # Create's Create / Cancel come back here (create_from_page, back)
+
+func set_host_pvp(on: bool) -> void:
+	host_pvp = on
+	if _pvp_buttons.size() == 2:
+		_pvp_buttons[0].set_pressed_no_signal(on)
+		_pvp_buttons[1].set_pressed_no_signal(not on)
+
+## Host world id: the names page first if it was never hosted (its host colony has no names yet), else host now.
+func begin_host(id: String) -> bool:
+	if id == "" or store == null:
+		return false
+	var meta: Dictionary = store.world_meta(id)
+	if meta.is_empty():
+		return false
+	_host_id = id
+	if hosted_before(id):
+		_emit_host(id)
+	else:
+		_names_mode = "host"
+		show_page("names")
+	return true
+
+## A world hosted before has its mp.json (net/world_mp.gd) next to its meta.
+func hosted_before(id: String) -> bool:
+	return store != null and FileAccess.file_exists(store.world_dir(id) + WorldMp.path_for(id).get_file())
+
+func _emit_host(id: String) -> void:
+	_names_mode = ""
+	_names_wait = false
+	host_world.emit(id)
+	_bind_after_emit()
+
+func _page_names() -> Control:
+	var v := _panel("Choose Your Names", 640)
+	_names_note = _label(v, JOIN_NAMES_NOTE, 17)
+	_names_note.name = "NamesNote"
+	_names_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_names_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_join_name = _field(v, "Username", "")
+	_join_name.name = "Username"
+	_join_name.max_length = 16
+	_join_name.text_changed.connect(_name_changed)
+	_join_name.text_submitted.connect(func(_t: String): names_continue())
+	_name_err = _err_label(v, "NameError")
+	_civ_edit = _field(v, "Civilization", "")
+	_civ_edit.name = "Civilization"
+	_civ_edit.max_length = 16
+	_civ_edit.text_changed.connect(_civ_changed)
+	_civ_edit.text_submitted.connect(func(_t: String): names_continue())
+	_civ_err = _err_label(v, "CivError")
+	var lock := _label(v, LOCK_NOTE, 16)
+	lock.name = "LockNote"
+	lock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lock.modulate = Color(1, 0.88, 0.7)
+	var row := _hrow(v)
+	_continue_btn = _button(row, "Continue", names_continue)
+	_button(row, "Back", names_back)
+	return _page_root(v)
+
+## An amber line under a names field (one line kept even when empty, so the page doesn't jump).
+func _err_label(parent: Node, n: String) -> Label:
+	var h := _hrow(parent, 12)
+	var pad := Control.new()
+	pad.custom_minimum_size = Vector2(130, 0)
+	h.add_child(pad)
+	var l := _label(h, "", 15)
+	l.name = n
+	l.add_theme_color_override("font_color", GameTheme.AMBER)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.custom_minimum_size = Vector2(0, 20)
+	return l
+
+func _open_names(fresh: bool) -> void:
+	if fresh:
+		var saved := Session.saved_name("")
+		_join_name.text = saved if saved != PLACEHOLDER_NAME else ""
+		_civ_edit.text = ""
+		_refused = {}
+		_names_wait = false
+	_names_note.text = HOST_NAMES_NOTE if _names_mode == "host" else JOIN_NAMES_NOTE
+	names_check()
+	if _join_name.is_inside_tree():
+		_join_name.grab_focus()
+		_join_name.caret_column = _join_name.text.length()
+
+func _name_changed(_t: String) -> void:
+	_refused.erase("name")
+	names_check()
+
+func _civ_changed(_t: String) -> void:
+	_refused.erase("civ")
+	names_check()
+
+## Live check: each field's error (Session.name_error, or the host's refusal); Continue only with a good username.
+func names_check() -> bool:
+	var n := _join_name.text.strip_edges()
+	var c := _civ_edit.text.strip_edges()
+	var ne := Session.name_error(n) if n != "" else ""
+	var ce := Session.name_error(c) if c != "" else ""
+	if ne == "":
+		ne = String(_refused.get("name", ""))
+	if ce == "":
+		ce = String(_refused.get("civ", ""))
+	_name_err.text = ne
+	_civ_err.text = ce
+	_civ_edit.placeholder_text = Session.default_civ(n) if n != "" and Session.name_error(n) == "" else ""
+	var ok := n != "" and ne == "" and ce == ""
+	_continue_btn.disabled = not ok or _names_wait
+	return ok
+
+## Continue: a joiner sends the names to the host (it may refuse one: names_refused); the host hosts the world.
+func names_continue() -> bool:
+	if _names_wait or not names_check():
+		return false
+	var n := _join_name.text.strip_edges()
+	var c := _civ_edit.text.strip_edges()
+	if remember_name:
+		Session.save_name(n)
+	if _names_mode == "host":
+		host_civ = c if c != "" else Session.default_civ(n)
+		_emit_host(_host_id)
+		return true
+	var net = _live_net()
+	if net == null or not net.has_method("send_names"):
+		_names_note.text = "Not connected any more. Go back and join again."
+		return false
+	_names_wait = true
+	_continue_btn.disabled = true
+	_names_note.text = "Joining..."
+	net.send_names(n, c)
+	return true
+
+## Names page Back: a joiner gives up this join (the session closes); the host just goes back.
+func names_back() -> void:
+	if _names_mode != "host":
+		var n = _live_net()
+		if n != null and String(n.get("role")) == "client" and n.has_method("close"):
+			n.close()
+		_net_wr = null
+		Contract.unbind_net()
+	_names_mode = ""
+	_names_wait = false
+	show_page("multiplayer")
+
+# --- Session binding --------------------------------------------------------------------
+
+func _bind_after_emit() -> void:
+	var p := get_parent()
+	if p == null:
+		return
+	var n = p.get("net")
+	if n != null and is_instance_valid(n):
+		bind_net(n)
+
+## Listen to the session main just made (idempotent: a second bind adds nothing). The host's is MY session at once.
+func bind_net(net) -> void:
+	if net == null or not is_instance_valid(net):
+		return
+	_net_wr = weakref(net)
+	for pair in [["need_names", _on_need_names], ["names_refused", _on_names_refused],
+			["attached", _on_attached], ["ended", _on_ended]]:
+		var sig: String = pair[0]
+		var cb: Callable = pair[1]
+		if net.has_signal(sig) and not net.is_connected(sig, cb):
+			net.connect(sig, cb)
+	if String(net.get("role")) == "host":
+		Contract.bind_net(net)
+
+func _live_net():
+	if _net_wr == null:
+		return null
+	var n = _net_wr.get_ref()
+	if n == null or not is_instance_valid(n):
+		_net_wr = null
+		return null
+	return n
+
+func _on_need_names() -> void:
+	_names_mode = "join"
+	_names_wait = false
+	show_page("names")
+
+func _on_names_refused(field: String, why: String) -> void:
+	_names_wait = false
+	if _names_mode == "host":
+		_names_mode = "join"
+	show_page("names")
+	_refused[field if field == "civ" else "name"] = why
+	names_check()
+	_names_note.text = JOIN_NAMES_NOTE
+
+func _on_attached(sim, first: bool) -> void:
+	var n = _live_net()
+	if n == null:
+		return
+	Contract.bind_net(n)
+	_names_wait = false
+	_names_mode = ""
+	if first and String(n.get("role")) == "client":
+		MpRecent.add(String(n.get("code")), _sim_world(sim), _sim_host(sim), Session.url_from_args(), -1, recent_path)
+
+func _on_ended(why: String) -> void:
+	_net_wr = null
+	Contract.unbind_net()                      # MY pid is 0 again
+	_names_wait = false
+	_names_mode = ""
+	if _page == "names":
+		show_page("multiplayer")
+	join_status(why)
+
+static func _sim_world(sim) -> String:
+	if sim == null or sim.get("seed") == null:
+		return ""
+	return Names.planet_name(int(sim.seed))
+
+static func _sim_host(sim) -> String:
+	if sim == null or not (sim.get("players") is Array) or (sim.players as Array).is_empty():
+		return ""
+	var p0 = sim.players[0]
+	return String(p0.get("name")) if p0 is Object and p0.get("name") != null else ""
+

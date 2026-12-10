@@ -22,6 +22,7 @@ const GovScreen = preload("res://ui/gov_screen.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const P = preload("res://game/art/palette.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -192,8 +193,9 @@ func layout_for(vp: Vector2) -> void:
 func camera_shift(delta: float, zoom: float, hero_px: Vector2) -> Vector2:
 	var target := Vector2.ZERO
 	var s = _sim()
-	if _open and free_rect.has_area() and s != null and s.colony != null and zoom > 0.0:
-		var home: Vector2i = s.colony.home
+	var col = Contract.colony(s) if s != null else null
+	if _open and free_rect.has_area() and col != null and zoom > 0.0:
+		var home: Vector2i = col.home
 		var tp := float(Defs.TILE_PX)
 		var hx := fposmod(hero_px.x, float(Defs.WORLD_W) * tp)
 		var dx := fposmod((home.x + 0.5) * tp - hx + Defs.WORLD_W * tp * 0.5, Defs.WORLD_W * tp) - Defs.WORLD_W * tp * 0.5

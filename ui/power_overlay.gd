@@ -10,6 +10,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Power = preload("res://sim/power.gd")
+const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony (pid 0 in single player)
 const P = preload("res://game/art/palette.gd")
 const MeView = preload("res://game/me_view.gd")
 
@@ -30,7 +31,8 @@ static func net_color(net: Dictionary) -> Color:
 
 ## Finished consumers that don't run at full power: Array of [building, "no power" | "low power"].
 ## MP-VIEW: `me` = my pid (the view's `me`); in a shared world the overlay shows MY colony's power.
-static func flags(sim, me: int = 0) -> Array:
+## `me` < 0 (the default, a caller that has no pushed pid): MP-UI's Contract.me(sim).
+static func flags(sim, me: int = -1) -> Array:
 	var c = _colony(sim, me)
 	var out: Array = []
 	for b in c.buildings:
@@ -50,7 +52,7 @@ static func flags(sim, me: int = 0) -> Array:
 	return out
 
 ## One-line summary for the map's legend chip.
-static func summary(sim, me: int = 0) -> String:
+static func summary(sim, me: int = -1) -> String:
 	var c = _colony(sim, me)
 	var sup := 0
 	var dem := 0
@@ -67,12 +69,15 @@ static func summary(sim, me: int = 0) -> String:
 static func centre(v, b: Dictionary) -> Vector2:
 	return v.tile_pos_to_screen(b.x + b.w * 0.5, b.y + b.h * 0.5)
 
-## MP-VIEW: my colony = MeView.colony(sim, me) in a shared world; N = 1 (or a stand-in sim): sim.colony, as before.
-static func _colony(sim, me: int):
+## MP-VIEW + MP-UI: my colony = MeView.colony(sim, me) in a shared world, `me` < 0 = Contract.me(sim) (the live
+## session's my_pid, or a test's me_override); N = 1 (or a stand-in sim): sim.colony, as before.
+static func _colony(sim, me: int = -1):
 	var ps = sim.get(&"players")
-	return MeView.colony(sim, me) if ps != null and ps.size() > 1 else sim.colony
+	if ps == null or ps.size() <= 1:
+		return sim.colony
+	return MeView.colony(sim, me if me >= 0 else Contract.me(sim))
 
-static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, font_size: int = 16, me: int = 0) -> void:
+static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, font_size: int = 16, me: int = -1) -> void:
 	var c = _colony(sim, me)
 	var ppt: float = v.ppt
 	o.draw_rect(Rect2(Vector2.ZERO, view_size), DIM)

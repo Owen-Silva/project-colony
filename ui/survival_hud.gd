@@ -8,6 +8,7 @@ signal title_pressed
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 
 var clock_bar: Control
 var clock_label: Label
@@ -299,7 +300,7 @@ func _process(delta: float) -> void:
 
 func refresh(sim) -> void:
 	_sim = sim
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var night: bool = sim.is_night()
 	var part := "Night" if night else ("Dusk" if sim.day_time >= Defs.NIGHT_START - Defs.DUSK_CALL else "Day")
 	clock_label.text = "%s   %s   %s" % [clock_text(sim.day, sim.day_time), part, Defs.DIFFICULTY_NAMES[sim.difficulty]]
@@ -320,10 +321,10 @@ func refresh(sim) -> void:
 	if _weather_raw != w:
 		_weather_raw = w
 		_fit_card()
-	if sim.hero_down > 0:
-		hp_label.text = "Knocked out: back at base in %d s" % ceili(sim.hero_down / float(Defs.TICK_RATE))
+	if Contract.hero_down(sim) > 0:
+		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))
 	else:
-		hp_label.text = "Health %d/%d%s" % [sim.hero_hp, Defs.HERO_HP, "   Cold!" if sim.hero_cold > 0 else ""]
+		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
 	if c.storage_free() <= 0:
 		banner.visible = true
 		var bt := storage_full_text(c)
@@ -333,8 +334,8 @@ func refresh(sim) -> void:
 			banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * GameTheme.ui_scale)
 	else:
 		banner.visible = false
-	game_over_panel.visible = sim.game_over
-	(hp_bar as ProgressBar).value = sim.hero_hp
+	game_over_panel.visible = Contract.defeated(sim)
+	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	clock_bar.queue_redraw()
 
 ## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
