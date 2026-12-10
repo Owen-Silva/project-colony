@@ -1,0 +1,479 @@
+extends RefCounted
+## PvP relations core (stage 5 army, wave 0 lane army-pvp-core): who is hostile to whom, the host's PvP toggle
+## (default ON, forced OFF on Peaceful, OFF->ON re-arms a 1-day notice), new-colony protection (2 in-game days,
+## ends early when that colony's soldiers attack another player, a defeated colony gets it again), the offline
+## shield (5-minute grace after a disconnect, 2-minute return window after reconnecting), the damage-time query
+## "can A damage / rob B at tick T", the 10 % per-assault theft cap, Chill immunity (HQ + the last 3 buildings,
+## soldiers knocked out, never killed) and Hard elimination with a restart request. Model: research/army-plan.md
+## s4 "PvP rules" and s7 (DECIDED 2026-12-10). Integers only, tick-stamped, pids ascending, no RNG, no Dictionary
+## iteration. Self-contained: nothing in the sim calls it until wave 1 wires it.
+##
+## Cost: there is NO tick(). Every query is O(1) on flat PackedInt64Arrays sized at _init (6 colony slots and a
+## 6 x 6 pair table); no query allocates. With PvP off or fewer than two colonies, `war(t)` is one bool read and
+## every other query returns at its first line, so the wiring may call `pvp_hit` from the damage path for free.
+##
+## Units: ticks (30 per second at 1x). "Real" minutes are sim ticks at 1x (the sim never reads the wall clock);
+## the presence commands are stamped by the host so every peer flips the shield on the same tick.
+##
+## ---------------------------------------------------------------------------------------------------------
+## HOOKS FOR WAVE 1 (army-wire-sim / army-pvp / mp-net-int / colony lanes). Nothing below is wired yet; the
+## fenced files (sim/sim.gd, sim/commands.gd, sim/army/*.gd, sim/families.gd, net/*) need these edits:
+##  H1 sim.gd _reset_survival() (~379): `relations = Relations.new(); relations.setup(difficulty, pvp_setting)`
+##     (pvp_setting from the lobby, default true). In single player nothing else happens: one colony = inactive.
+##  H2 sim.gd add_player() (MP_CONTRACT `add_player`) and the pid-0 colony start: `relations.colony_founded(pid,
+##     tick)` (starts the 2-day protection). From two colonies on, relations is active (hash and save).
+##  H3 army.gd hostility (army.gd ~645, ~702, ~727, ~1354; combat.gd _mk_hos/_mk_hosm ~80-95, which build HOS
+##     from AD.hostile): HOS/HOSM become per-army instance tables rebuilt from `relations.hostile(a, b, t)` when
+##     `relations.matrix_key(t)` changes (compare once per army.tick; the key only changes on a toggle, a
+##     difficulty change, the notice ending, a shield/protection edge or a found/eliminate). One function, one
+##     place: combat targeting, turret targeting (defences.gd), order validation (orders_army.gd), raid loot and
+##     wall gates (walls.gd blocks_move) all read the same table. AD.hostile stays the non-player rule. Auto-
+##     acquisition (_think ~614-680, hero_target ~1354) also skips v when not `relations.may_target(fu, fv, t)`
+##     (protected / shielded colonies are not picked; one-way, so a protected colony still defends itself).
+##  H4 army.gd _strikes() (~1093) and damage() (~1341), at DAMAGE APPLICATION (never at order time): when both
+##     factions are players (AD.faction_pid >= 0, different pids) call `relations.pvp_hit(att_pid, vic_pid, now)`
+##     and apply the hit only when it returns true. Same for defences.gd turret shots and walls.gd/buildings HP
+##     damage dealt by a player squad.
+##  H5 army.gd _can_finish() (~722): a downed player soldier hit by another player's unit is finished only when
+##     `relations.may_kill(att_pid, vic_pid)` (false on Chill: knocked out, not killed).
+##  H6 building HP damage by a player squad (army-defences / army-walls-wire, buildings and walls take raid HP
+##     damage): `dmg = relations.building_damage(att_pid, vic_pid, is_hq, others_left, dmg, t)`; when the
+##     building falls: `relations.building_lost(att_pid, vic_pid, is_hq, hq_left, others_left_after, t)`.
+##     A true result on Chill means "defeated": also call `raids.reprotect(vic_pid, t)` (raids.gd H11) and log it.
+##  H7 theft in assaults (army-raids-wire, sim/army/raids.gd loot path + sim/colony.gd stock removal): a player
+##     squad looting a storage or depot takes `got = relations.rob(att_pid, vic_pid, stock_now, want, t)` and
+##     moves exactly `got`; bandit raids keep their own cap (raids.gd LOOT_CAP_PCT), never this function.
+##  H8 sim.gd _apply() "player_online"/"player_offline" (~699, SYS, stamped by the host): also call
+##     `relations.set_presence(pid, online, tick)` and `raids.set_presence(pid, online, tick)` (raids.gd H4).
+##     Bandit/creature raids on a shielded colony use raids.gd's reduced strength (OFFLINE_RAID_BP), not this file.
+##  H9 sim/commands.gd: WORLD scope "pvp" {on: bool} (host only); sim.gd _apply: `relations.set_pvp(bool(on),
+##     int(cmd.by), tick)` (returns "" or the refusal); "difficulty" (~635) and _set_difficulty (~711): also
+##     `relations.set_difficulty(v, tick)` (Peaceful forces PvP off).
+##  H10 net lobby (net/session.gd start_host ~130 / _open_world ~162, the lobby settings dict): the host-only
+##     setting key "pvp" (default true) is passed to H1 and shown in the lobby; MP_CONTRACT.md gets the row.
+##  H11 colony restart (sim.gd step, after army.tick): only when `relations.restart_count() > 0`: for each pid in
+##     `relations.take_restarts()`: found a fresh starter colony at `pick_landing(pid)` (name/username locked),
+##     then `relations.colony_founded(pid, tick)` (fresh 2-day protection) and `raids.set_colony(...)`; credit
+##     `relations.elim_loot(stock)` of the old stock once to `relations.killer(pid)` (when >= 0).
+##  H12 colony state for Hard elimination: H6's building_lost() eliminates on Hard when hq_left is false and
+##     others_left_after == 0. Any other path that removes a player's last building (fire, decay) calls
+##     `relations.check_eliminated(pid, hq_left, others_left, -1, t)`.
+##  H13 save/hash (sim.gd to_dict ~1845, from_dict ~1901, state_array ~1787) and the join snapshot (mp-net-int):
+##     `d["relations"] = relations.to_dict()` only when non-empty; `relations.from_dict(d.get("relations", {}))`
+##     (absent = fresh), then `relations.ensure_colony(p.pid, p.joined)` for every player (rebuilds the unsaved
+##     single-colony state); state_array appends `relations.canonical()` (empty until `hashed()`: peace,
+##     PvP-off and single-player hashes unchanged). No version bump (the lead bumps at integration).
+##  H14 orders (orders_army.gd on lane/army-orders): a player squad picks a player target only while
+##     `orders.pvp_intent(sq)`; relations does not read orders (H4 gates damage, intent gates targeting).
+##  H15 view (read only): `protected_left(pid, t)`, `shield_state(pid, t)`, `war(t)`, `notice_left(t)` for the
+##     shield badge with time left over each colony and the lobby/HUD PvP line.
+## ---------------------------------------------------------------------------------------------------------
+
+const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+
+const DAY := Defs.DAY_TICKS
+const TPS := AD.TPS
+const PLAYERS := AD.PLAYERS_MAX            # colony slots, pid 0..5
+const PAIRS := PLAYERS * PLAYERS
+
+# --- Tunables (decided 2026-12-10, research/army-plan.md s7) ------------------------------------------------
+const PVP_DEFAULT := true
+const PROTECTION_TICKS := 2 * DAY          # new / defeated / restarted colony
+const NOTICE_TICKS := DAY                  # PvP switched OFF->ON: no PvP damage for one day
+const OFFLINE_GRACE_TICKS := 5 * 60 * TPS  # == raids.gd OFFLINE_GRACE_TICKS
+const RETURN_WINDOW_TICKS := 2 * 60 * TPS  # == raids.gd RETURN_WINDOW_TICKS
+const RETALIATE_TICKS := 60 * TPS          # hitting someone who hit you this recently is defence, not attack
+const THEFT_CAP_PCT := [0, 10, 10]         # per assault, by difficulty (Peaceful has no PvP)
+const ASSAULT_GAP_TICKS := 60 * TPS        # no theft by A from B for this long = the next theft is a new assault
+const CHILL_KEEP := 3                      # Chill: the HQ and the last 3 other buildings cannot be damaged
+const ELIM_LOOT_PCT := 25                  # Hard: one-off share of an eliminated colony's stock to the killer
+const ELIM_LOOT_MAX := 500
+
+const NEVER := 1 << 50                     # "no event": a power of two, exact after a JSON round trip
+const VERSION := 1
+
+# Colony slot fields (flat, stride K_N, one slot per pid).
+enum { K_ON, K_FOUNDED, K_PROT_UNTIL, K_ONLINE, K_OFF_SINCE, K_BACK_UNTIL, K_ELIM, K_KILLER, K_DEFEATS, K_N }
+# Pair fields (flat, stride P_N, row = att * PLAYERS + vic).
+enum { P_LAST_HIT, P_AS_LAST, P_AS_BASE, P_AS_TAKEN, P_N }
+
+var difficulty: int = Defs.Difficulty.CHILL
+var pvp_setting := PVP_DEFAULT             # the host's lobby choice (saved even while Peaceful forces it off)
+var armed_at := 0                          # PvP damage allowed from this tick (OFF->ON notice)
+var ever_war := false                      # PvP was effective with 2+ colonies at some point
+var cols := PackedInt64Array()
+var pairs := PackedInt64Array()
+var _n_on := 0
+var _restarts := PackedInt32Array()
+
+func _init() -> void:
+	cols.resize(PLAYERS * K_N)
+	for p in PLAYERS:
+		_k_clear(p)
+	pairs.resize(PAIRS * P_N)
+	for i in PAIRS:
+		_p_clear(i)
+
+func setup(diff: int, on: bool) -> void:
+	difficulty = diff
+	pvp_setting = on
+	armed_at = 0
+
+func _k_clear(p: int) -> void:
+	var o := p * K_N
+	for f in K_N:
+		cols[o + f] = 0
+	cols[o + K_ONLINE] = 1
+	cols[o + K_OFF_SINCE] = -NEVER
+	cols[o + K_BACK_UNTIL] = -NEVER
+	cols[o + K_KILLER] = -1
+
+func _p_clear(i: int) -> void:
+	var o := i * P_N
+	pairs[o + P_LAST_HIT] = -NEVER
+	pairs[o + P_AS_LAST] = -NEVER
+	pairs[o + P_AS_BASE] = 0
+	pairs[o + P_AS_TAKEN] = 0
+
+static func _ok(p: int) -> bool:
+	return p >= 0 and p < PLAYERS
+
+# --- Setting, difficulty, colonies, presence (all tick-stamped commands) ---------------------------------------
+
+## PvP effective = the host's setting and not Peaceful (Peaceful forces it off).
+func pvp_on() -> bool:
+	return pvp_setting and difficulty != Defs.Difficulty.PEACEFUL
+
+## Host toggle (WORLD scope). by = the sender: -1 (host SYS) or 0 (the host's pid) only. OFF->ON (effective)
+## re-arms the notice. Returns "" or the refusal.
+func set_pvp(on: bool, by: int, t: int) -> String:
+	if by > 0:
+		return "only the host can change PvP"
+	var was := pvp_on()
+	pvp_setting = on
+	_after_switch(was, t)
+	return ""
+
+## Host difficulty change (sim.gd "difficulty"): Peaceful forces PvP off; leaving Peaceful re-arms the notice.
+func set_difficulty(diff: int, t: int) -> void:
+	var was := pvp_on()
+	difficulty = diff
+	_after_switch(was, t)
+
+func _after_switch(was: bool, t: int) -> void:
+	var now_on := pvp_on()
+	if now_on and not was:
+		armed_at = t + NOTICE_TICKS
+	_note_war()
+
+func _note_war() -> void:
+	if not ever_war and _n_on >= 2 and pvp_on():
+		ever_war = true
+
+## A colony is founded (join, or a restart after elimination): fresh slot, 2-day protection from t.
+func colony_founded(pid: int, t: int) -> void:
+	if not _ok(pid):
+		return
+	var o := pid * K_N
+	var dn: int = cols[o + K_DEFEATS]
+	var online: int = cols[o + K_ONLINE]
+	var off: int = cols[o + K_OFF_SINCE]
+	var back: int = cols[o + K_BACK_UNTIL]
+	if cols[o + K_ON] == 0:
+		_n_on += 1
+	_k_clear(pid)
+	cols[o + K_ON] = 1
+	cols[o + K_FOUNDED] = t
+	cols[o + K_PROT_UNTIL] = t + PROTECTION_TICKS
+	cols[o + K_DEFEATS] = dn                     # presence survives a restart; so does the defeat count
+	cols[o + K_ONLINE] = online
+	cols[o + K_OFF_SINCE] = off
+	cols[o + K_BACK_UNTIL] = back
+	for q in PLAYERS:                            # old grudges and assaults die with the old colony
+		_p_clear(pid * PLAYERS + q)
+		_p_clear(q * PLAYERS + pid)
+	_note_war()
+
+## Load / join-snapshot rebuild (H13): register pid founded at `founded_tick` unless the save already has it.
+## Exact for a state that was not saved (fewer than two colonies, so protection never ended early).
+func ensure_colony(pid: int, founded_tick: int) -> void:
+	if _ok(pid) and cols[pid * K_N + K_ON] == 0:
+		colony_founded(pid, founded_tick)
+
+## The colony slot is gone (player removed by the host for good).
+func remove_colony(pid: int) -> void:
+	if not _ok(pid) or cols[pid * K_N + K_ON] == 0:
+		return
+	_k_clear(pid)
+	_n_on -= 1
+
+## Presence (host-stamped SYS command, H8). Offline: shielded from off + grace. Back online after the shield had
+## started: still shielded for the return window. A reconnect inside the grace leaves no shield.
+func set_presence(pid: int, online: bool, t: int) -> void:
+	if not _ok(pid):
+		return
+	var o := pid * K_N
+	if online:
+		if cols[o + K_ONLINE] == 0:
+			if t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS:
+				cols[o + K_BACK_UNTIL] = t + RETURN_WINDOW_TICKS
+			cols[o + K_ONLINE] = 1
+	elif cols[o + K_ONLINE] == 1:
+		cols[o + K_ONLINE] = 0
+		cols[o + K_OFF_SINCE] = t
+
+# --- Queries (O(1), no allocation) ------------------------------------------------------------------------------
+
+func active() -> bool:
+	return _n_on >= 2
+
+## PvP damage is possible somewhere at tick t (effective, notice over, two colonies).
+func war(t: int) -> bool:
+	return _n_on >= 2 and pvp_setting and difficulty != Defs.Difficulty.PEACEFUL and t >= armed_at
+
+func notice_left(t: int) -> int:
+	return maxi(0, armed_at - t) if pvp_on() else 0
+
+func live(pid: int) -> bool:
+	return _ok(pid) and cols[pid * K_N + K_ON] == 1 and cols[pid * K_N + K_ELIM] == 0
+
+func protected(pid: int, t: int) -> bool:
+	return _ok(pid) and t < cols[pid * K_N + K_PROT_UNTIL]
+
+func protected_left(pid: int, t: int) -> int:
+	return maxi(0, int(cols[pid * K_N + K_PROT_UNTIL]) - t) if _ok(pid) else 0
+
+## Offline shield: no PvP damage, no theft, in either direction.
+func shielded(pid: int, t: int) -> bool:
+	if not _ok(pid):
+		return false
+	var o := pid * K_N
+	if t < cols[o + K_BACK_UNTIL]:
+		return true
+	return cols[o + K_ONLINE] == 0 and t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS
+
+## 0 none, 1 grace (offline, shield not up yet), 2 shielded offline, 3 return window.
+func shield_state(pid: int, t: int) -> int:
+	if not _ok(pid):
+		return 0
+	var o := pid * K_N
+	if cols[o + K_ONLINE] == 0:
+		return 2 if t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS else 1
+	return 3 if t < cols[o + K_BACK_UNTIL] else 0
+
+## Faction hostility for targeting (H3): non-player pairs keep AD.hostile; two players are hostile while
+## pair_war(). Pure; the wiring caches a table keyed by matrix_key(t).
+func hostile(fa: int, fb: int, t: int) -> bool:
+	var a := AD.faction_pid(fa)
+	var b := AD.faction_pid(fb)
+	if a < 0 or b < 0:
+		return AD.hostile(fa, fb)
+	return pair_war(a, b, t)
+
+## Players a and b fight at t: war on, different live colonies, neither shielded. (Protection is one-way and is
+## checked at damage time: a protected colony's soldiers may still fight, which ends its protection.)
+func pair_war(a: int, b: int, t: int) -> bool:
+	if a == b or not war(t):
+		return false
+	return live(a) and live(b) and not shielded(a, t) and not shielded(b, t)
+
+## Can player a's units damage player b's units/buildings at tick t? Pure: no state change. Use pvp_hit() at
+## damage application (it also ends a's protection).
+func can_damage(a: int, b: int, t: int) -> bool:
+	return pair_war(a, b, t) and not protected(b, t)
+
+func can_rob(a: int, b: int, t: int) -> bool:
+	return can_damage(a, b, t)
+
+## Asymmetric targeting row for auto-acquisition (H3): a's units pick b's units only when the hit would land.
+## Faction ids in, like hostile().
+func may_target(fa: int, fb: int, t: int) -> bool:
+	var a := AD.faction_pid(fa)
+	var b := AD.faction_pid(fb)
+	if a < 0 or b < 0:
+		return AD.hostile(fa, fb)
+	return can_damage(a, b, t)
+
+## True when a hitting b at t is retaliation (b tried to hit a within RETALIATE_TICKS).
+func retaliating(a: int, b: int, t: int) -> bool:
+	if not _ok(a) or not _ok(b):
+		return false
+	return t - pairs[(b * PLAYERS + a) * P_N + P_LAST_HIT] <= RETALIATE_TICKS
+
+## Changes only on a toggle, difficulty, notice end, found/remove/eliminate or a shield/protection edge: the
+## wiring rebuilds its HOS table when this differs from the last value. One word, O(PLAYERS), no allocation.
+func matrix_key(t: int) -> int:
+	if not war(t):
+		return 0
+	var k := 1
+	for p in PLAYERS:
+		k = (k << 2) | (1 if live(p) and not shielded(p, t) else 0) | (2 if protected(p, t) else 0)
+	return k
+
+# --- Damage-time mutations ------------------------------------------------------------------------------------
+
+## Call at DAMAGE APPLICATION for every hit by player a's unit/turret on player b's unit/building (H4). Records
+## the attempt (so b's answer counts as defence), ends a's protection unless a is retaliating, then returns
+## whether the hit lands. Returns false and changes nothing when the pair is not at war.
+func pvp_hit(a: int, b: int, t: int) -> bool:
+	if not pair_war(a, b, t):
+		return false
+	pairs[(a * PLAYERS + b) * P_N + P_LAST_HIT] = t
+	if t < cols[a * K_N + K_PROT_UNTIL] and not retaliating(a, b, t):
+		cols[a * K_N + K_PROT_UNTIL] = t          # protection ends the moment a attacks another player
+	return t >= cols[b * K_N + K_PROT_UNTIL]
+
+## Soldiers: a downed soldier of b hit by a is killed only on Hard (Chill: knocked out).
+func may_kill(_a: int, _b: int) -> bool:
+	return difficulty == Defs.Difficulty.HARD
+
+## Chill immunity floor for PvP building damage: the HQ and, while `others_left` (non-HQ buildings standing,
+## this one included) <= CHILL_KEEP, every building take no damage. Returns the damage to apply (0 or dmg).
+func building_damage(a: int, b: int, is_hq: bool, others_left: int, dmg: int, t: int) -> int:
+	if dmg <= 0 or not pvp_hit(a, b, t):
+		return 0
+	if difficulty == Defs.Difficulty.CHILL and (is_hq or others_left <= CHILL_KEEP):
+		return 0
+	return dmg
+
+## Theft (H7): grant up to THEFT_CAP_PCT of the stock b held when this assault began, minus what a already took
+## in it. A new assault starts after ASSAULT_GAP_TICKS without theft by a from b. Returns the amount granted.
+func rob(a: int, b: int, stock_now: int, want: int, t: int) -> int:
+	if want <= 0 or stock_now <= 0 or not can_rob(a, b, t):
+		return 0
+	var o := (a * PLAYERS + b) * P_N
+	if t - pairs[o + P_AS_LAST] > ASSAULT_GAP_TICKS:
+		pairs[o + P_AS_BASE] = stock_now
+		pairs[o + P_AS_TAKEN] = 0
+	pairs[o + P_AS_LAST] = t
+	var cap: int = pairs[o + P_AS_BASE] * int(THEFT_CAP_PCT[clampi(difficulty, 0, 2)]) / 100
+	var got := mini(mini(want, stock_now), maxi(0, cap - int(pairs[o + P_AS_TAKEN])))
+	if got > 0:
+		pairs[o + P_AS_TAKEN] += got
+	return got
+
+## Static cap for a whole assault (UI and tests).
+func theft_cap(stock: int) -> int:
+	return maxi(0, stock) * int(THEFT_CAP_PCT[clampi(difficulty, 0, 2)]) / 100
+
+## A PvP hit destroyed one of b's buildings (H6). others_left_after = non-HQ buildings still standing, hq_left =
+## the HQ still stands. Chill: reaching the floor = defeated -> fresh 2-day protection (returns true). Hard: no
+## HQ and nothing left = eliminated (restart queued; returns true).
+func building_lost(a: int, b: int, _is_hq: bool, hq_left: bool, others_left_after: int, t: int) -> bool:
+	if not live(b):
+		return false
+	if difficulty == Defs.Difficulty.CHILL:
+		if others_left_after <= CHILL_KEEP and not protected(b, t):
+			reprotect(b, t)
+			return true
+		return false
+	return check_eliminated(b, hq_left, others_left_after, a, t)
+
+## Chill defeat (or any rebuild): the same 2-day window again from t.
+func reprotect(pid: int, t: int) -> void:
+	if not live(pid):
+		return
+	var o := pid * K_N
+	cols[o + K_PROT_UNTIL] = t + PROTECTION_TICKS
+	cols[o + K_DEFEATS] += 1
+
+## Hard: a colony with no HQ and no buildings is eliminated; its player gets a restart request (H11).
+func check_eliminated(pid: int, hq_left: bool, others_left: int, by: int, t: int) -> bool:
+	if difficulty != Defs.Difficulty.HARD or not live(pid) or hq_left or others_left > 0:
+		return false
+	var o := pid * K_N
+	cols[o + K_ELIM] = t + 1                     # > 0 = eliminated (tick + 1 so tick 0 still reads as set)
+	cols[o + K_KILLER] = by if _ok(by) and by != pid else -1
+	cols[o + K_DEFEATS] += 1
+	_restarts.append(pid)
+	return true
+
+func eliminated(pid: int) -> bool:
+	return _ok(pid) and cols[pid * K_N + K_ELIM] > 0
+
+func killer(pid: int) -> int:
+	return int(cols[pid * K_N + K_KILLER]) if _ok(pid) else -1
+
+func defeats(pid: int) -> int:
+	return int(cols[pid * K_N + K_DEFEATS]) if _ok(pid) else 0
+
+static func elim_loot(stock: int) -> int:
+	return mini(maxi(0, stock) * ELIM_LOOT_PCT / 100, ELIM_LOOT_MAX)
+
+func restart_count() -> int:
+	return _restarts.size()
+
+## Pids waiting for a fresh colony, ascending; clears the queue. Allocates only when called with work (H11).
+func take_restarts() -> PackedInt32Array:
+	var out := _restarts
+	out.sort()
+	_restarts = PackedInt32Array()
+	return out
+
+# --- Save and hash -------------------------------------------------------------------------------------------
+
+## Hash gate: PvP has never been possible (fewer than two colonies while PvP was effective). Peace, PvP-off and
+## single-player worlds stay unhashed; from the first tick two colonies exist with PvP on, every word below is.
+func hashed() -> bool:
+	return ever_war or not _restarts.is_empty()
+
+## Save gate: nothing worth keeping (single colony or none, setting and notice at their defaults, never at war).
+## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
+func is_empty() -> bool:
+	return not hashed() and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0
+
+## Hash words; empty until hashed(), so peace, PvP-off and single-player hashes are unchanged.
+func canonical() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if not hashed():
+		return out
+	out.append_array(PackedInt32Array([VERSION, difficulty, 1 if pvp_setting else 0, armed_at & 0xffffffff,
+		1 if ever_war else 0, _n_on, _restarts.size()]))
+	for v in cols:
+		out.append(v & 0xffffffff)
+		out.append((v >> 32) & 0xffffffff)
+	for v in pairs:
+		out.append(v & 0xffffffff)
+		out.append((v >> 32) & 0xffffffff)
+	for v in _restarts:
+		out.append(v)
+	return out
+
+## Plain ints only (JSON-safe: every value at or under 2^50). {} while is_empty() (absent = fresh state).
+func to_dict() -> Dictionary:
+	if is_empty():
+		return {}
+	return {"v": VERSION, "diff": difficulty, "pvp": pvp_setting, "armed": armed_at, "war": ever_war,
+		"cols": Array(cols), "pairs": Array(pairs), "restarts": Array(_restarts)}
+
+## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = keep the fresh state; the sim
+## then calls ensure_colony() for every existing player (H13), which rebuilds an inactive state exactly.
+func from_dict(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	difficulty = int(d.get("diff", difficulty))
+	pvp_setting = bool(d.get("pvp", pvp_setting))
+	armed_at = int(d.get("armed", 0))
+	ever_war = bool(d.get("war", false))
+	var kc := _ints(d.get("cols", []))
+	if kc.size() == PLAYERS * K_N:
+		cols = kc
+	var pc := _ints(d.get("pairs", []))
+	if pc.size() == PAIRS * P_N:
+		pairs = pc
+	_restarts = PackedInt32Array()
+	for v in d.get("restarts", []):
+		_restarts.append(int(v))
+	_n_on = 0
+	for p in PLAYERS:
+		_n_on += int(cols[p * K_N + K_ON])
+
+static func _ints(a) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	if not (a is Array):
+		return out
+	out.resize(a.size())
+	for i in a.size():
+		out[i] = int(a[i])
+	return out
