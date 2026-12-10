@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # QA lane qa-mp (2026-12-10): real multiplayer through the game UI, several games on one runner (tools/qa/mp_real.gd).
 #   MODE=story (default): host + alice + bob + cara + dan + vers under xvfb (rendering, shots); cara is killed by the
-#                         host (the drop test) and restarted as cara2, who rejoins from the Recent list.
+#                         host (the drop test: socket closed) and restarted as cara2, who rejoins from the Recent list;
+#                         near the end the host freezes cara2 with SIGSTOP (the silent-peer test) and SIGCONTs it.
 #   MODE=perf           : headless host + (N-1) clients join at once and walk for PLAY seconds (N=6 default).
 # Godot comes from the cloudtest --setup (./Godot_v4.7.2-stable_linux.x86_64), else it is fetched here.
-# Output: qa_out/mp_real/ (logs, shots, bus); the summary line is "MPQA SUMMARY ...".
+# Output: qa_out/mp_real/ (logs, shots, bus); the summary line is "MPQA SUMMARY ...": PASS, FAIL, SKIP (could not
+# run here, reason in the line) and N/A (not in this build) are counted separately.
 set -u
 MODE=${MODE:-story}
 N=${N:-6}
@@ -55,6 +57,9 @@ else
 		sleep 1
 	done
 	if [ -f "$OUT/bus/host_quit" ]; then run cara2 4; fi
+	wait "${PIDS[0]}"   # the host ends first (it runs the silent-peer test) ...
+	# ... and never leaves cara2 frozen: SIGCONT it in case the host died between its SIGSTOP and SIGCONT
+	[ -f "$OUT/bus/pid_cara2" ] && kill -CONT "$(cat "$OUT/bus/pid_cara2")" 2>/dev/null
 	wait
 fi
 echo "wall $(( $(date +%s) - T0 )) s"
@@ -64,7 +69,12 @@ echo "=== notes ==="
 grep -h "MPQA NOTE" "$OUT"/*.log | grep -v " flag " | cut -c1-400
 echo "=== errors ==="
 grep -h "SCRIPT ERROR\|ERROR:\|Parse Error" "$OUT"/*.log | sort | uniq -c | sort -rn | head -30
-P=$(grep -h "MPQA CHECK" "$OUT"/*.log | grep -c " PASS ")
-F=$(grep -h "MPQA CHECK\|MPQA FAIL" "$OUT"/*.log | grep -c "FAIL")
-D=$(grep -hc "MPQA DONE" "$OUT"/*.log | paste -sd+ | bc)
-echo "MPQA SUMMARY mode $MODE pass $P fail $F done-roles $D"
+# "MPQA CHECK <role> <STATUS> <item> | ..." -> field 4 is the status
+CHK=$(grep -ho "MPQA CHECK .*" "$OUT"/*.log)
+P=$(printf '%s\n' "$CHK" | awk '$4=="PASS"' | grep -c .)
+F=$(printf '%s\n' "$CHK" | awk '$4=="FAIL"' | grep -c .)
+S=$(printf '%s\n' "$CHK" | awk '$4=="SKIP"' | grep -c .)
+NA=$(printf '%s\n' "$CHK" | awk '$4=="N/A"' | grep -c .)
+F=$(( F + $(grep -h "MPQA FAIL" "$OUT"/*.log | grep -c .) ))
+D=$(cat "$OUT"/*.log | grep -c "MPQA DONE")
+echo "MPQA SUMMARY mode $MODE pass $P fail $F skip $S na $NA done-roles $D"

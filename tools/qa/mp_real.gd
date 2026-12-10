@@ -662,10 +662,10 @@ func _host() -> void:
 		if gone_at >= 0 and el > gone_at + 8.0:
 			break
 	var tick1: int = main.sim.tick
-	note("drop: status lines %s; 'Waiting' at %.1fs, Cara offline at %.1fs (tick %d), tick %d -> %d" % [str(lines), waiting_at, gone_at, tick_at_gone, tick0, tick1])
-	check("dropped Cara: 'Waiting for Cara...' shown", "a Waiting for Cara line", str(lines.keys()), waiting_at >= 0 and str(lines.keys()).contains("Cara"))
-	check("dropped Cara removed after the timeout (KICK_AFTER_MS 20 s)", "offline in 18-30 s", "%.1f s" % gone_at, gone_at >= 15.0 and gone_at <= 32.0)
-	check("world carries on after the drop", "ticks advance after removal", "tick at removal %d, 8 s later %d" % [tick_at_gone, tick1], tick1 > tick_at_gone + 30)
+	note("drop (killed): status lines %s; 'Waiting' at %.1fs, Cara offline at %.1fs (tick %d), tick %d -> %d" % [str(lines), waiting_at, gone_at, tick_at_gone, tick0, tick1])
+	# A killed game's socket is closed by the OS: the host sees it at once ("left"), no KICK_AFTER_MS wait.
+	check("killed Cara (socket closed) offline within 5 s", "offline <= 5 s", "%.1f s (-1 = never)" % gone_at, gone_at >= 0.0 and gone_at <= 5.0)
+	check("world carries on after the kill", "ticks advance after removal", "tick at removal %d, 8 s later %d" % [tick_at_gone, tick1], gone_at >= 0.0 and tick1 > tick_at_gone + 30)
 	await shot("after_drop")
 	# --- save & quit, host again
 	await qa.wait(1.0)
@@ -715,9 +715,71 @@ func _host() -> void:
 		if was:
 			stalled_ms += int(1000.0 / maxf(1.0, Engine.get_frames_per_second()))
 	note("calm 30 s, 4 players (rendering, one runner): ticks %d, stalls>100ms %d, ~stalled %d ms" % [main.sim.tick - tk0, stalls, stalled_ms])
+	await _silent_peer()
 	await shot("final")
 	flag("end")
 	await qa.wait(4.0)
+
+## A silent peer: cara2's game is frozen (SIGSTOP) with its socket still open, so only net/session.gd's timeout can
+## drop it (KICK_AFTER_MS, _drop "timed out"). Always SIGCONT afterwards (cara2 then sees its session end; it makes
+## no checks after cara_back2, so it records no FAIL). Not Linux / no cara2 online -> SKIP with the reason.
+func _silent_peer() -> void:
+	var items := ["silent Cara (SIGSTOP): 'Waiting for Cara' shown",
+		"silent Cara removed after the timeout (KICK_AFTER_MS %d ms)" % Session.KICK_AFTER_MS,
+		"world carries on after the silent peer is removed"]
+	var kp := int(read_flag("pid_cara2"))
+	var why := ""
+	if OS.get_name() != "Linux":
+		why = "SIGSTOP needs Linux (OS %s)" % OS.get_name()
+	elif kp <= 0:
+		why = "no pid_cara2 flag (cara2 never started)"
+	elif not online_of("Cara"):
+		why = "Cara (cara2) is not online: %s" % roster_names()
+	var outp: Array = []
+	var rc := -1
+	if why == "":
+		rc = OS.execute("kill", ["-STOP", str(kp)], outp, true)
+		if rc != 0:
+			why = "kill -STOP %d failed: exit %d %s" % [kp, rc, str(outp)]
+	if why != "":
+		for it in items:
+			skip(String(it), why)
+		return
+	var tick0: int = main.sim.tick
+	note("SIGSTOP cara2 pid %d at tick %d" % [kp, tick0])
+	var t0 := Time.get_ticks_msec()
+	var lines := {}
+	var waiting_at := -1.0
+	var gone_at := -1.0
+	var tick_at_gone := -1
+	var shot_stall := false
+	while Time.get_ticks_msec() - t0 < 45000:
+		await qa.frames(3)
+		var el := (Time.get_ticks_msec() - t0) / 1000.0
+		var s := status_line()
+		if s != "" and not lines.has(s):
+			lines[s] = el
+		if waiting_at < 0 and s.begins_with("Waiting for") and s.contains("Cara"):
+			waiting_at = el
+		if waiting_at >= 0 and not shot_stall and el > waiting_at + 1.0:
+			shot_stall = true
+			await shot("silent_waiting")
+		if gone_at < 0 and not online_of("Cara"):
+			gone_at = el
+			tick_at_gone = main.sim.tick
+		if gone_at >= 0 and el > gone_at + 8.0:
+			break
+	var tick1: int = main.sim.tick
+	outp.clear()
+	var rc2 := OS.execute("kill", ["-CONT", str(kp)], outp, true)
+	note("SIGCONT cara2 pid %d -> exit %d %s" % [kp, rc2, str(outp)])
+	note("silent peer: status lines %s; 'Waiting for Cara' at %.1fs, offline at %.1fs (tick %d), tick %d -> %d" % [str(lines),
+		waiting_at, gone_at, tick_at_gone, tick0, tick1])
+	check(String(items[0]), "a 'Waiting for Cara' status line", str(lines.keys()), waiting_at >= 0.0)
+	check(String(items[1]), "offline in 18-30 s", "%.1f s (-1 = never)" % gone_at, gone_at >= 18.0 and gone_at <= 30.0)
+	check(String(items[2]), "ticks advance after removal", "tick at removal %d, 8 s later %d" % [tick_at_gone, tick1],
+		gone_at >= 0.0 and tick1 > tick_at_gone + 30)
+	await shot("after_silent")
 
 # --- clients -----------------------------------------------------------------------------------------------------
 
@@ -866,7 +928,7 @@ func _alice() -> void:
 	check("alice rejoins the re-hosted world, same colony", "pid %d" % pid0, "%s pid %d" % [r, my_pid()], ok and my_pid() == pid0)
 	await shot("back2")
 	flag("alice_back2")
-	await wait_flag("end", 400.0)
+	await wait_flag("end", 600.0)
 
 func TitleMenuHint() -> String:
 	return "Ask the host for the invite code on their screen."   # ui/title_menu.gd JOIN_HINT
@@ -984,7 +1046,7 @@ func _dan() -> void:
 	await qa.wait(2.0)
 	check("Dan rejoins the re-hosted world from the Recent list, same colony", "pid %d" % pid0, "%s pid %d" % [r, my_pid()], ok and my_pid() == pid0)
 	flag("dan_back2")
-	await wait_flag("end", 400.0)
+	await wait_flag("end", 600.0)
 
 func _vers() -> void:
 	await until(func(): return has_flag("vers_go") or has_flag("host_failed"), 1500.0)
