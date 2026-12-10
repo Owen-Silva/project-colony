@@ -382,8 +382,9 @@ func _firm_sync() -> void:
 		return
 	if not is_same(e, _fs_econ) or not e.handover_same(_fs_snap):
 		_firm_rows(e)
+	var by: Dictionary = c._by_id      # (= c.building(id) without a call per row)
 	for i in _fs_bid.size():
-		var b = c.building(_fs_bid[i])
+		var b = by.get(_fs_bid[i])
 		if b == null or not b.done:
 			continue
 		if b.kind != _fs_kind[i]:
