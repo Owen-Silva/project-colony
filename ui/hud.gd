@@ -324,6 +324,15 @@ func _place_toast() -> void:
 		below = maxf(below, r.end.y + 4 * k)
 	if card.has_area():
 		below = maxf(below, card.end.y + 4 * k)
+	# qa-1210: nor over the Controls card (its x) or the STORAGE FULL banner ("Saved" sat on both at 1366x768).
+	if _clock_hud != null and _clock_hud.has_method("banner_rect"):
+		var bn: Rect2 = _clock_hud.banner_rect()
+		if bn.has_area():
+			keep_off.append(bn.grow(2 * k))
+			below = maxf(below, bn.end.y + 4 * k)
+		var hc: Rect2 = _clock_hud.help_rect()
+		if hc.has_area():
+			keep_off.append(hc.grow(2 * k))
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
 	var screens := open_screen_rects()
