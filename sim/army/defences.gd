@@ -96,7 +96,7 @@ const ROUNDS_PER_AMMO := 10                  # one carried ammo crate = 10 round
 const TRAP_HP := 80
 const TRAP_DMG := 25                         # hp, armour applies
 const TRAP_SLOW_PCT := 50                    # speed while slowed (% of normal)
-const TRAP_SLOW_TICKS := 3 * Defs.TPS
+const TRAP_SLOW_TICKS := 3 * AD.TPS
 const TRAP_SCAN_TICKS := 4                   # an armed trap checks its tile this often (a unit needs > 4 ticks to cross)
 const TRAP_REARM_IRON := 1
 const ENCLOSE_RADIUS := 32                   # flood-fill box half-size (tiles); leaving the box = not enclosed
