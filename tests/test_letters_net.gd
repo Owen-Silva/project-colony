@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane letters-net (net/MP_CONTRACT.md "Letters and couriers"): free-text chat is gone; letters ride with couriers.
 ## Covers the host's letter gate (Lockstep.letter_gate / letter_ok inside _build_bundle: malformed and oversized
-## letters dropped, the per-colony rate limit, letter_read checks, max letters fit the packet limits), the session's
+## letters dropped, the per-colony rate limit, letter_read checks, max letters fit the packet limits; route3: the route
+## shape in letter_ok, the host's land check after the credit, gift-only letters), the session's
 ## system lines (shape, cap, join / leave words, the "slow" note routed only to the sender), the letter news worded
 ## per player (sender, recipient, stopper; a third player hears nothing), the helper's letters section (only my own
 ## letters, never any text, never another pair's letters), and a real WebSocket host + client: join lines, a 4th
@@ -15,6 +16,8 @@ const Lockstep = preload("res://net/lockstep.gd")
 const Letters = preload("res://sim/letters.gd")
 const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 const NetPorts = preload("res://tests/net_ports.gd")
+const World = preload("res://sim/world.gd")
+const CR = preload("res://sim/courier_route.gd")
 
 const HOST_KEY := "letters-host-key-0123456789abcdef"
 const SAM_KEY := "letters-sam-key-0123456789abcdef"
@@ -35,6 +38,21 @@ class FakePlayer extends RefCounted:
 	func _init(n: String, c: int) -> void:
 		name = n
 		color = c
+
+## Just what Lockstep.letter_gate's land check reads: sim.world, sim.players[pid].colony.home.
+class GateColony extends RefCounted:
+	var home := Vector2i.ZERO
+	func _init(h: Vector2i) -> void:
+		home = h
+
+class GatePlayer extends RefCounted:
+	var colony = null
+	func _init(h: Vector2i) -> void:
+		colony = GateColony.new(h)
+
+class GateSim extends RefCounted:
+	var world = null
+	var players: Array = []
 
 class FakeSim extends RefCounted:
 	var players: Array = []
@@ -62,8 +80,9 @@ static func _texts(s) -> Array:
 		out.append(String(ln.text))
 	return out
 
-static func _letter(text: String, res := "", n := 0, to := 1) -> Dictionary:
-	return Commands.letter(10, to, text, res, n)
+## route "0": a well-shaped one-step route (the land check needs a sim; tests without one only check the shape).
+static func _letter(text: String, res := "", n := 0, to := 1, route := "0") -> Dictionary:
+	return Commands.letter(10, to, text, res, n, route)
 
 # --- the gate ------------------------------------------------------------------------------------------------------
 
@@ -74,7 +93,7 @@ func test_letters_net_gate_drops_malformed_and_oversized(t) -> void:
 		"limits: %d chars, %d bytes" % [Lockstep.LETTER_CHARS, Lockstep.LETTER_BYTES])
 	var raw := "  hi [b]Sam[/b]\nhow are you  "
 	var ok := Lockstep.letter_ok(_letter(raw))
-	t.check(ok == {"type": "letter", "tick": 10, "to": 1, "text": Letters.clean(raw), "res": "", "n": 0},
+	t.check(ok == {"type": "letter", "tick": 10, "to": 1, "text": Letters.clean(raw), "res": "", "n": 0, "route": "0"},
 		"a letter is rebuilt with the cleaned text: %s" % [ok])
 	t.check(not String(ok.get("text", "")).contains("[") and not String(ok.get("text", "")).contains("\n"),
 		"plain text only: %s" % [ok.get("text")])
@@ -85,7 +104,10 @@ func test_letters_net_gate_drops_malformed_and_oversized(t) -> void:
 	var gift := Lockstep.letter_ok(_letter("", "logs", Letters.GIFT_CAP))
 	t.check(gift.get("n") == Letters.GIFT_CAP and gift.get("res") == "logs" and gift.get("text") == "",
 		"a gift with no text is a letter: %s" % [gift])
-	t.check(Lockstep.letter_ok(_letter("x".repeat(Letters.MAX_TEXT))).size() == 6, "280 characters pass")
+	var gift2 := Lockstep.letter_ok(_letter("  [b][/b] \n", "logs", 1))
+	t.check(gift2.get("text") == "" and gift2.get("n") == 1, "gift-only: text that cleans to nothing + a gift passes: %s" % [gift2])
+	t.check(Lockstep.letter_ok(_letter("", "logs", 0)).is_empty(), "a resource with 0 units is no gift: empty text dropped")
+	t.check(Lockstep.letter_ok(_letter("x".repeat(Letters.MAX_TEXT))).size() == 7, "280 characters pass")
 	t.check(Lockstep.letter_ok(_letter("x".repeat(Letters.MAX_TEXT + 1))).is_empty(), "281 characters: dropped")
 	var wide := String.chr(0x1F600).repeat(Letters.MAX_TEXT)
 	t.check(wide.to_utf8_buffer().size() == Lockstep.LETTER_BYTES and not Lockstep.letter_ok(_letter(wide)).is_empty(),
@@ -101,8 +123,24 @@ func test_letters_net_gate_drops_malformed_and_oversized(t) -> void:
 		[_letter("hi", "", 5), "goods with no resource"],
 		[_letter("hi", "", 0, -1), "to -1"],
 		[_letter("hi", "", 0, 4096), "to 4096"],
+		[_letter("hi", "", 0, 1, ""), "an empty route"],
+		[_letter("hi", "", 0, 1, "00x"), "a route with a bad char"],
+		[_letter("hi", "", 0, 1, "8"), "a route with char '8'"],
+		[_letter("hi", "", 0, 1, "0 1"), "a route with a space"],
+		[_letter("hi", "", 0, 1, "0" + String.chr(0x0660)), "a route with a non-ASCII digit"],
+		[_letter("hi", "", 0, 1, "0".repeat(Lockstep.LETTER_ROUTE + 1)), "a route over 4096 chars"],
+		[_letter("", "", 0, 1, "0".repeat(10)), "a good route, empty text, no gift"],
 	]
+	var no_route := _letter("hi")
+	no_route.erase("route")
+	bad.append([no_route, "no route key"])
 	var odd := _letter("hi")
+	odd["route"] = 0
+	bad.append([odd, "route not a String"])
+	odd = _letter("hi")
+	odd["route"] = ["0"]
+	bad.append([odd, "route an Array"])
+	odd = _letter("hi")
 	odd["to"] = 1.5
 	bad.append([odd, "to 1.5"])
 	odd = _letter("hi")
@@ -128,17 +166,29 @@ func test_letters_net_gate_drops_malformed_and_oversized(t) -> void:
 	bad.append([odd, "n infinite"])
 	for b in bad:
 		t.check(Lockstep.letter_ok(b[0]).is_empty(), "dropped: %s" % b[1])
-	# Packet size: the biggest letter a turn can carry, 6 colonies x 3 letters, fits every limit with room to spare.
-	var big := Lockstep.letter_ok(_letter(wide, "iron_ore", Letters.GIFT_CAP, 4095))
+	t.check(Lockstep.LETTER_ROUTE == CR.MAX_STEPS and "route" in Lockstep.LETTER_KEYS, "route cap %d == MAX_STEPS"
+		% Lockstep.LETTER_ROUTE)
+	var all8 := Lockstep.letter_ok(_letter("hi", "", 0, 1, "01234567"))
+	t.check(all8.get("route") == "01234567", "all 8 direction chars pass, the route is kept as sent: %s" % [all8])
+	var longest := Lockstep.letter_ok(_letter("hi", "", 0, 1, "7".repeat(Lockstep.LETTER_ROUTE)))
+	t.check(String(longest.get("route", "")).length() == Lockstep.LETTER_ROUTE, "a 4096-char route passes")
+	# Packet size: the biggest letter a turn can carry (280 four-byte chars, a 4096-char route, a full gift), 3 in one
+	# bundle and 6 colonies x 3 letters (the rate limit's most per turn), fits every limit with room to spare.
+	var big := Lockstep.letter_ok(_letter(wide, "iron_ore", Letters.GIFT_CAP, 4095, "0".repeat(Lockstep.LETTER_ROUTE)))
+	t.check(not big.is_empty(), "the biggest letter passes the gate")
 	big["by"] = 5
 	var one := JSON.stringify(big).to_utf8_buffer().size()
+	var three := JSON.stringify({"u": 999999, "c": [[5, [big, big, big]]]}).to_utf8_buffer().size()
 	var c: Array = []
 	for s in 6:
 		c.append([s, [big, big, big]])
 	var bundle := JSON.stringify({"u": 999999, "c": c}).to_utf8_buffer().size()
-	t.check(one < 4000 and bundle < Session.MAX_BUFFERED and bundle < Session.WS_BUFFER,
-		"max letter %d B, 18 of them in one bundle %d B (chunk %d, buffered %d, buffer %d)" % [one, bundle,
-		Session.CHUNK, Session.MAX_BUFFERED, Session.WS_BUFFER])
+	var inbox := JSON.stringify({"t": "in", "u": 999999, "c": [big, big, big]}).to_utf8_buffer().size()
+	t.check(one < 9000 and three < Session.MAX_BUFFERED and bundle < Session.MAX_BUFFERED and bundle < Session.WS_BUFFER
+		and inbox < Session.WS_BUFFER,
+		"max letter %d B, 3 in a bundle %d B, 18 in one bundle %d B, a client's in-message with 3 %d B (chunk %d, buffered %d, buffer %d)"
+		% [one, three, bundle, inbox, Session.CHUNK, Session.MAX_BUFFERED, Session.WS_BUFFER])
+	print("LETTER_SIZES one=%d three=%d eighteen=%d in3=%d" % [one, three, bundle, inbox])
 
 func test_letters_net_rate_limit(t) -> void:
 	t.check(Lockstep.LETTER_BURST == 3 and Lockstep.LETTER_EVERY == Lockstep.TURN_HZ * 10, "burst 3, then one per 10 s")
@@ -179,6 +229,77 @@ func test_letters_net_rate_limit(t) -> void:
 	t.check(ls.letter_gate(1, Commands.letter_read(10, [-1]), u).is_empty(), "a negative id: dropped")
 	t.check(ls.letter_gate(1, Commands.letter_read(10, [1.5]), u).is_empty(), "a fractional id: dropped")
 	t.check(ls.letter_gate(1, {"type": "letter_read", "tick": 10, "ids": "1"}, u).is_empty(), "ids not an Array: dropped")
+
+## The host's land check (route3): after the credit, CourierRoute.land_ok on the host's map from the sender's home.
+func test_letters_net_route_gate(t) -> void:
+	var w = World.new(777)
+	var rx := 6000
+	var ry := 4000
+	for x: int in range(rx - 2, rx + 61, 8):
+		w.tile(x, ry)   # load the chunks first: set_tile only edits cached chunks, and land_ok reads loaded ones
+	w.tile(rx + 60, ry)
+	for y: int in range(ry - 2, ry + 3):
+		for x: int in range(rx - 2, rx + 61):
+			w.set_tile(Defs.wrap_x(x), y, Defs.Terrain.GRASS)
+	var gs := GateSim.new()
+	gs.world = w
+	gs.players = [GatePlayer.new(Vector2i(rx, ry)), GatePlayer.new(Vector2i(rx + 50, ry))]
+	var keys := PackedInt32Array()
+	for i: int in 51:
+		keys.append(Defs.tkey(rx + i, ry))
+	var road := CR.encode(keys)
+	t.check(road == "0".repeat(50) and CR.land_ok(w, Vector2i(rx, ry), road) == "", "the test road: 50 steps east on grass")
+	var ls = Lockstep.new()
+	ls.sim = gs
+	var dropped: Array = []
+	ls.letter_dropped.connect(func(pid, why): dropped.append([pid, why]))
+	var u := 100
+	var full := Lockstep.LETTER_BURST * Lockstep.LETTER_EVERY
+	var good: Dictionary = ls.letter_gate(0, _letter("hi Sam", "", 0, 1, road), u)
+	t.check(good.get("route") == road and good.get("text") == "hi Sam" and dropped.is_empty(), "a good road: accepted: %s" % [good])
+	var gift_only: Dictionary = ls.letter_gate(1, _letter("", "logs", 5, 0, "0"), u)
+	t.check(gift_only.get("text") == "" and gift_only.get("n") == 5 and dropped.is_empty(), "gift-only letter: accepted: %s"
+		% [gift_only])
+	w.set_tile(rx + 20, ry, Defs.Terrain.WATER)
+	t.check(CR.land_ok(w, Vector2i(rx, ry), road) == "water", "the road now crosses water")
+	t.check(ls.letter_gate(0, _letter("wet", "", 0, 1, road), u).is_empty() and dropped == [[0, "route"]],
+		"water on the road: dropped, letter_dropped route: %s" % [dropped])
+	var c0: Array = ls._letter_credit.get(0, [])
+	t.check(c0.size() == 2 and int(c0[0]) == full - 2 * Lockstep.LETTER_EVERY, "...and the credit was still spent: %s" % [c0])
+	w.set_tile(rx + 20, ry, Defs.Terrain.GRASS)
+	w.blocked[Defs.tkey(rx + 30, ry)] = 9
+	t.check(CR.land_ok(w, Vector2i(rx, ry), road) == "building", "the road now crosses a building")
+	t.check(ls.letter_gate(0, _letter("bump", "", 0, 1, road), u).is_empty() and dropped == [[0, "route"], [0, "route"]],
+		"a building on the road: dropped, letter_dropped route: %s" % [dropped])
+	w.blocked.erase(Defs.tkey(rx + 30, ry))
+	t.check(ls.letter_gate(0, _letter("ok now", "", 0, 1, road), u).is_empty() and dropped.back() == [0, "slow"],
+		"3 letters spent the burst (2 of them bad roads): the 4th good one is slow: %s" % [dropped])
+	t.check(not ls.letter_gate(0, _letter("ok now", "", 0, 1, road), u + Lockstep.LETTER_EVERY).is_empty(),
+		"10 s later the good road passes again")
+	# Homes are exempt: a road starting and ending on blocked home tiles passes.
+	w.blocked[Defs.tkey(rx, ry)] = 1
+	w.blocked[Defs.tkey(rx + 50, ry)] = 2
+	var back := Lockstep.new()
+	back.sim = gs
+	t.check(not back.letter_gate(1, _letter("west", "", 0, 0, "4".repeat(50)), u).is_empty(), "blocked homes on both ends: passes")
+	# Through a home (not the last tile): "040" steps east, back onto the blocked home, east again.
+	var through_dropped: Array = []
+	back.letter_dropped.connect(func(pid, why): through_dropped.append([pid, why]))
+	t.check(back.letter_gate(0, _letter("loop", "", 0, 1, "040"), u).is_empty() and through_dropped == [[0, "route"]],
+		"a road back over the sender's own home: dropped: %s" % [through_dropped])
+	# No sim colony for a pid (or no sim): only the shape is checked (the sim refuses later).
+	var nos := Lockstep.new()
+	t.check(not nos.letter_gate(0, _letter("hi", "", 0, 1, road), u).is_empty(), "no sim: the shape alone decides")
+	var nd: int = w.diff_count()
+	var nc: int = w.cached_count()
+	var far_keys := PackedInt32Array()
+	for i: int in 101:
+		far_keys.append(Defs.tkey(rx + i, ry + 2000))
+	gs.players[0].colony.home = Vector2i(rx, ry + 2000)
+	var nf := Lockstep.new()
+	nf.sim = gs
+	t.check(not nf.letter_gate(0, _letter("far", "", 0, 1, CR.encode(far_keys)), u).is_empty() and w.cached_count() == nc
+		and w.diff_count() == nd, "unloaded terrain is trusted and the gate never generates a chunk")
 
 func test_letters_net_build_bundle_gates_letters(t) -> void:
 	var ls = Lockstep.new()
@@ -249,6 +370,19 @@ func test_letters_net_sys_lines_and_slow_note(t) -> void:
 	s.ls.letter_dropped.emit(0, "slow")
 	t.check(s.sys_lines.size() == n0 + 1 and s.sys_lines[-1].kind == "slow" and s.sys_lines[-1].text == Session.T_SLOW
 		and int(s.sys_lines[-1].pid) == -1, "the host player's own slow line: %s" % [s.sys_lines[-1]])
+	# The route note (route3): to the sender only, never throttled (each one is a letter the player wrote).
+	t.check(Session.T_ROUTE == "That road crosses water or a building.", "the route line: %s" % Session.T_ROUTE)
+	q1 = s._peers[1].q.size()
+	q3 = s._peers[3].q.size()
+	s.ls.letter_dropped.emit(1, "route")
+	s.ls.letter_dropped.emit(1, "route")
+	t.check(s._peers[1].q.size() == q1 + 2 and JSON.parse_string(String(s._peers[1].q[-1])) == {"t": "letter_no", "why": "route"},
+		"Sam's PC gets letter_no route, twice: %s" % [s._peers[1].q.slice(q1)])
+	t.check(s._peers[3].q.size() == q3, "Jake's PC gets no route note")
+	n0 = s.sys_lines.size()
+	s.ls.letter_dropped.emit(0, "route")
+	t.check(s.sys_lines.size() == n0 + 1 and s.sys_lines[-1].kind == "route" and s.sys_lines[-1].text == Session.T_ROUTE
+		and int(s.sys_lines[-1].pid) == -1, "the host player's own route line: %s" % [s.sys_lines[-1]])
 	for i in Session.SYS_KEEP + 10:
 		s._sys_add("slow", "n%d" % i)
 	t.check(s.sys_lines.size() == Session.SYS_KEEP and s.sys_lines[0].text == "n10" and s.sys_lines[-1].text == "n%d" % (Session.SYS_KEEP + 9),
@@ -334,6 +468,15 @@ func test_letters_net_news_worded_per_player(t) -> void:
 	s1._letter_news(lt1)
 	t.check(_texts(s1) == ["Your courier left for Owen's colony", "A letter from Owen arrived (L to read)"], "Sam: %s" % [_texts(s1)])
 	_done(s1)
+	# A gift-only letter (empty text, route3): "A gift from Sam arrived", then the gift line.
+	var s0 = _session(sim, 0)
+	var lt0 = Letters.new()
+	lt0.letters = [{"id": 3, "from": 1, "to": 0, "text": "", "res": Defs.Res.LOGS, "n": 5, "got": 5, "sent": 1, "state": "delivered",
+		"at": 9, "read": false}]
+	lt0.news = [{"kind": "arrived", "from": 1, "to": 0, "letter": 3, "res": Defs.Res.LOGS, "n": 5, "kept": 5}]
+	s0._letter_news(lt0)
+	t.check(_texts(s0) == ["A gift from Sam arrived (L to read)", "Sam sent you 5 logs"], "gift only: %s" % [_texts(s0)])
+	_done(s0)
 	# The friends server (no colony of its own) words nothing, and still drains.
 	var srv = _session(sim, -1)
 	var lt2 = _lt()
@@ -430,13 +573,20 @@ func test_letters_net_websocket(t) -> void:
 	c.ls.desynced.connect(func(i): desyncs.append(i))
 	t.check(_has_line(h, "join", 1, "Sam joined") and _has_line(c, "join", 1, "You joined"), "both see Sam's join line: %s / %s"
 		% [_texts(h), _texts(c)])
-	# Sam sends 4 letters at once: the host's gate lets 3 through and tells Sam's PC to slow down.
+	# Sam sends 4 letters at once. The first one's road ("040": east, back over Sam's own home, east) fails the
+	# host's land check; it still spends a credit, so of the 3 good ones ("0": one step east, the last tile is
+	# exempt) 2 pass and 1 is slow. Sam's PC hears both notes; the host's screen hears neither.
 	var cs = c.ls.sim
-	for i in 4:
-		c.ls.local_command(Commands.letter(cs.tick, 0, "letter %d" % i))
-	_pump([h, c], func(): return _has_line(c, "slow", -1), 6000)
-	t.check(_has_line(c, "slow", -1, Session.T_SLOW), "Sam: %s" % [_texts(c)])
-	t.check(not _has_line(h, "slow", -1), "the host's screen has no slow line")
+	var hs = h.ls.sim
+	t.check(CR.land_ok(hs.world, hs.players[1].colony.home, "040") != "" and CR.land_ok(hs.world, hs.players[1].colony.home, "0") == "",
+		"precondition: on the host's map 040 from Sam's home is bad and 0 is fine")
+	c.ls.local_command(Commands.letter(cs.tick, 0, "letter bad road", "", 0, "040"))
+	for i in 3:
+		c.ls.local_command(Commands.letter(cs.tick, 0, "letter %d" % i, "", 0, "0"))
+	_pump([h, c], func(): return _has_line(c, "slow", -1) and _has_line(c, "route", -1), 6000)
+	t.check(_has_line(c, "route", -1, Session.T_ROUTE), "Sam hears the route line: %s" % [_texts(c)])
+	t.check(_has_line(c, "slow", -1, Session.T_SLOW), "Sam hears the slow line: %s" % [_texts(c)])
+	t.check(not _has_line(h, "slow", -1) and not _has_line(h, "route", -1), "the host's screen has neither line")
 	var goal: int = h.ls.turn + 100
 	_pump([h, c], func(): return c.ls.turn >= goal, 8000)
 	t.check(c.ls.turn >= goal and desyncs.is_empty(), "100 more turns, hashes compared, no desync: turn %d, %s" % [c.ls.turn, desyncs])
