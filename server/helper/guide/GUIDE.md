@@ -9,7 +9,7 @@ Project Colony is a colony-building game on a planet that wraps east to west (20
 The game talks about stages, but there is no stage counter in the game: each layer opens on its own rule.
 - Survival, housing and food chains (stages 1-2): available from the start.
 - Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.
-- Economy (stage 4): the Economy menu opens once the town is chartered (see Economy).
+- Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).
 - Trade: the Trade menu opens on first contact with another civilization.
 - Army (stage 5): not in the game yet; the Army menu stays locked.
 
@@ -37,6 +37,7 @@ The controls card (More > Controls) shows:
     1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
     E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people, hold ` ping list   T or / console
     Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug  F4 ask the helper   F5 zoom
+In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.
 
 The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:
 - 1 Build: Build mode (also E for the full picker)
@@ -48,9 +49,10 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 7 Trade: locked (hint "Meet another civilization to trade") until you meet another civilization
 - 8 Army: always locked (hint "Unlocks at stage 5: Army"); there is no army screen yet
 - 9 More: Options, Save, Controls, Console (T), Overview (Tab)
+More > Overview (Tab) opens the People screen, the same as key 4. With citizens on, that screen is the families list, and its "Colony overview" button opens the colony overview.
 In a sandbox world every slot opens (a slot whose screen does not exist yet says "This screen is being built").
 
-Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands:
+Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands, except /seed and /help. In multiplayer only the host can use the cheats:
 - /time set day|night|<tick>
 - /weather clear|storm
 - /give <resource> <1-9999> (public stockpile)
@@ -76,9 +78,9 @@ Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down hi
 
 ## Build mode, command mode, orders and the map
 
-- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority). V or Esc leaves.
-- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered.
-- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click a building to open it; right-click places the held building or makes a waypoint. Waypoints: B makes one at the hero (up to 200, names up to 32 characters, colours).
+- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all, C erases areas; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority; Del removes it). V or Esc leaves (Esc first closes an open area menu or drops the armed tool).
+- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered. With citizens on, only the works crew can be selected and ordered; clicking anyone else shows their family.
+- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click a building to open it; right-click places the held building or makes a waypoint. Waypoints: B makes one at the hero from the main view or the map (up to 200, names up to 32 characters, colours).
 - Build mode (slot 1): free camera with a building picker; left-click places, right-click or Esc drops the held building, Del or Backspace cancels a site with a refund. E opens the full picker.
 
 ## Resources
@@ -185,7 +187,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - Warm means inside housing, or within 5 tiles of a finished campfire. Cold only happens at night. A cold colonist moves at 70% speed; after the grace time cold starts to hurt (see Difficulty). Warmth or daylight lets the cold wear off.
 - The hero cannot go inside; he is warm within 2 tiles of a housing building or 5 tiles of a campfire, and moves at 85% when cold.
 - Health: colonists have 100 hp and heal 3 hp/s inside housing, 1 hp/s when warm elsewhere or by day (not in a second they took damage). A downed colonist crawls to housing at 40% speed and gets up at 60 hp.
-- The hero has 100 hp and regenerates 1 hp every 0.5 s after 5 s without damage while not cold. At 0 hp he is knocked out for 5 s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for 6 s. A "Last knocked out" waypoint marks the spot.
+- The hero has 100 hp and regenerates 1 hp every 0.5 s after 5 s without damage while not cold. At 0 hp he is knocked out for 5 s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for 6 s. A "Last knocked out" waypoint marks the spot (an Options setting, on by default).
 - Warning: "Night falls in a minute" shows 60 s before the dusk call when there are more colonists than beds and no campfire.
 
 ## Storms, fire and wells
@@ -212,8 +214,8 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - Children cannot work, haul, build or take orders, play within 3 tiles of home and eat 50% of an adult's food. Elders work at 70% and walk at 75% of an adult's speed and have no children. Landing colonists arrive as adults of mixed ages.
 - Births: two adults sharing a finished home can have a child when nobody is hungry, the colony (with births on the way) has fewer people than beds, and storage holds at least 10 meals per person. The daily chance is 4.2% per eligible adult, scaled by wellbeing (half at 10 meals per head, full at 20; halved for a parent below half health or cold). A pregnancy lasts 1 game day (10 min at 1x).
 - Migrants come from other civilizations within 2600 tiles: refugees from civilizations in trouble (famine, crash, crowding, unrest, collapse), and groups of 3-8 young adults from healthy ones while your pull is above 50. They walk in from 28 tiles out.
-- Pull (0-100, recomputed daily; the People screen shows it as "People want to move here"): free beds up to 30 points, stored food up to 30 (0 while anyone is hungry), open jobs up to 25, safety up to 15 (lowered for 2 game days (20 min at 1x) after deaths other than old age and after raids). Anyone hungry divides the pull by 4.
-- Immigration policy (Families card in the People screen, key 4 or Tab): open (free beds plus 3 sleeping rough), limited (free beds only, at most 4 people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders.
+- Pull (0-100, recomputed daily; the Families card shows it as "People want to move here: <word>": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to 30 points, stored food up to 30 (0 while anyone is hungry), open jobs up to 25, safety up to 15 (lowered for 2 game days (20 min at 1x) after deaths other than old age). Anyone hungry divides the pull by 4.
+- Immigration policy (Families card in the People screen, key 4 or Tab; with citizens on, People > "Colony overview", and the Government Laws tab): open (free beds plus 3 sleeping rough), limited (free beds only, at most 4 people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders.
 
 ## Citizens worlds: families, the government, crews and laws
 
@@ -293,7 +295,8 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 
 ## Economy (stage 4)
 
-- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Research Civics, build the Town Hall, then sign the town charter there", but this version has no Town Hall building: the charter is signed with the console command /charter (or /unlockall), and a sandbox world started as a "Developed town" comes chartered. Sandbox worlds open every menu anyway.
+- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Research Civics, build the Town Hall, then sign the town charter there". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press "Sign the town charter", then "Sign it" (or "Not yet"). Signing can't be undone. With fewer than 60 people it warns that businesses start slowly (60 or more is better), but you can still sign. Without a finished Town Hall the charter is refused ("Build the Town Hall first: the charter is signed there." or "Finish the Town Hall first: the charter is signed there."). After signing, the panel names the new money and points to the Economy menu (G).
+- With citizens on (self-running families), the charter can't be signed yet: "Your families run their own goods, so a self-running citizens world can't sign the town charter yet." In a sandbox world with citizens off the charter needs no Town Hall, and a "Developed town" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once.
 - The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as 5 citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin.
 - Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.
 - Time: one economy hour is 25 s, one economy day is a game day (10 min), a quarter is 3 days, a year 12 days.
@@ -340,6 +343,21 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 ## Worlds, saving and sandbox
 
 - The title screen lists worlds, most recently played first, with Create, Rename and Delete. Creating a world sets its name, type (Survival or Sandbox), difficulty and seed.
-- The game autosaves every 180 real seconds (paused time counts) and when the window closes. Esc opens the pause menu (Resume, Options, Save & Quit to Title); More > Save saves at once. Nothing is saved after a Hard game over. If a save fails, Save & Quit keeps you in the world; pressing it again within 20 s leaves without saving. The previous good save is kept as a backup.
-- Speed: 1x, 2x or 3x (- and = keys, or /speed); P pauses. The Esc menu also pauses.
-- Sandbox worlds: every resource is topped up to 9999 each second and storage is effectively unlimited (costs are still paid), every technology is researched and every menu opens. People still eat, work, have children, and hazards still happen. Options at creation: start on empty land or in a developed town (36 colonists, finished staffed buildings, chartered economy), and instant build (on by default: sites finish at once). Console: /sandbox on|off, /instant on|off; turning sandbox off restores normal rules but keeps the stock and technologies.
+- The game autosaves every 180 real seconds (paused time counts) and when the window closes. Esc first closes the topmost open panel, menu or mode; with nothing open it opens the pause menu (Resume, Options, Save & Quit to Title); More > Save saves at once. Nothing is saved after a Hard game over. If a save fails, Save & Quit keeps you in the world; pressing it again within 20 s leaves without saving. The previous good save is kept as a backup.
+- Speed: 1x, 2x or 3x (- and = keys, or /speed); P pauses. In single player the Esc menu also pauses; in multiplayer it does not (see Multiplayer).
+- Sandbox worlds: every resource is topped up to 9999 each second and storage is effectively unlimited (costs are still paid), every technology is researched and every menu opens. People still eat, work, have children, and hazards still happen. Options at creation: start on empty land or in a developed town (36 colonists, finished staffed buildings, chartered economy with citizens off; with citizens on the town is run by families and not chartered), and instant build (on by default: sites finish at once). Console: /sandbox on|off, /instant on|off; turning sandbox off restores normal rules but keeps the stock and technologies.
+
+## Multiplayer
+
+- Multiplayer is in this version: up to 6 colonies share one world, one per player. Each player has their own hero, landing party, colonists, storage, research, trade and families. Multiplayer questions are about this game.
+- The home screen has "Singleplayer" and "Multiplayer". The Multiplayer page has "Join a Friend's World" (an "Invite code" box and the "Join a Friend" button; ask the host for the invite code on their screen), "Rejoin a recent world" (worlds you joined before) and "Host a World" (pick a world and press "Host Selected World", or "New World to Host"), plus "Back".
+- The first time you join or host a world you pick a Username and a Civilization name. They can't be changed in that world. Your colony is tied to this install's own secret key, so rejoining from the same install brings your colony and hero back where you left them.
+- Right now the shared world runs on Owen's computer: when he is not hosting, joining fails with "Could not reach the host". The Host button works, but friends cannot reach a world hosted on another computer yet. Multiplayer needs an internet connection. What is sent: your username, civilization name, the random key and your moves. The save file stays with the host; a guest's game never saves.
+- Other players' heroes show with their names in their own colour, and every colony plants a flag in its owner's colour. The "<n>/6 online" chip on the HUD (click it) and the "Players" button (People screen and Colony overview) open the Players panel: one row per player with colour, name, civilization, online or offline, "(you)" and the host marker. A note pops up when someone joins or leaves.
+- What you can see of other colonies: their buildings, fields, roads and fires only on land you have explored, and their colonists and hero only while they are in your sight. Their storage, research and trade are their own.
+- Land: you cannot build inside another player's colony land ("that land belongs to the <civilization>"). New players land on a ring around the existing colonies, clear of the computer civilizations.
+- Leaving or losing the connection: your hero leaves the world (keeping his pack) but your colony stays and keeps running: colonists work, eat and sleep while you are away. Rejoining puts your hero back at home. If the host closes the world everyone is sent back with "The host closed the world." Creatures hunt whichever players are online. If the players' games ever fall out of step, the game reloads the host's world by itself.
+- Time in a shared world: pause and speed apply to everyone and the host controls them; a guest's pause or speed-up does not take effect, though a guest can resume or slow down. The Esc menu does not pause a shared world, and Sleep (Z) is off. Cheat commands are host only ("Only the host can use cheats in multiplayer."); /help and /seed work for everyone.
+- The host's Players panel adds Kick (an online player; they can rejoin), Ban (for good; that player cannot join again), the invite code with Copy, and "New invite code" (players already in the world still rejoin).
+- There is no player-to-player chat. The T console only runs commands (anything else is "Unknown command").
+- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.
