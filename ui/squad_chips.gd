@@ -7,11 +7,13 @@ extends CanvasLayer
 
 signal changed(ids: PackedInt32Array)       # the selection changed (main: ui/map_overlays.gd redraws)
 signal look_at(tx: float, ty: float)        # double-click / double-tap: centre the view on the squad (tiles)
+signal command(cmd: Dictionary)             # Hold / Stop / Retreat for the selected squads (main sends it to the sim)
 
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const REFRESH := 0.25          # seconds between reads of the sim
 const MAX_CHIPS := 12          # chips shown; more squads show as "+N"
@@ -19,15 +21,22 @@ const DOUBLE_TAP := 0.4        # seconds: the same number key twice = look at th
 const GAP_ART := 6.0           # art px between the strip and the menu bar
 const SEL := Color(0.98, 0.82, 0.42)
 const HUNGRY := Color(0.95, 0.45, 0.35)
+## Buttons shown while squads are selected: [label, army_order op, tooltip]. Hold and Retreat act where they stand.
+const ACTIONS := [
+	["Hold", "hold", "Hold this ground: stand and fight anyone who comes close."],
+	["Stop", "stop", "Drop every order (the squad stands where it is)."],
+	["Retreat", "retreat", "Fall back home, out of the fight."],
+]
 
 var me := 0
 var sim = null
 var selected := PackedInt32Array()     # selected squad ids, ascending
 var root: Control
-var shown := true                      # main: false while the HUD is hidden / a menu is open
+var shown := true: set = set_shown     # main: false while the HUD is hidden
 
 var _row: HBoxContainer
 var _more: Label
+var _acts: Array[Button] = []
 var _chips: Array[Button] = []
 var _ids := PackedInt32Array()         # chip i -> squad id (my squads, ascending)
 var _sig := PackedInt32Array()         # what the chips were built from
@@ -64,6 +73,16 @@ func _init() -> void:
 	_more.visible = false
 	_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_row.add_child(_more)
+	for i in ACTIONS.size():
+		var a := Button.new()
+		a.name = "Act" + String(ACTIONS[i][0])
+		a.text = ACTIONS[i][0]
+		a.tooltip_text = ACTIONS[i][2]
+		a.focus_mode = Control.FOCUS_NONE
+		a.visible = false
+		a.pressed.connect(order.bind(String(ACTIONS[i][1])))
+		_row.add_child(a)
+		_acts.append(a)
 	root.visible = false
 
 func _ready() -> void:
@@ -140,6 +159,7 @@ func refresh() -> void:
 			keep.append(sq)
 	if keep.size() != selected.size():
 		selected = keep
+		_sync_acts()
 		changed.emit(selected)
 	if _buf != _sig:
 		_sig = _buf.duplicate()
@@ -246,7 +266,26 @@ func has_selection() -> bool:
 func _sync() -> void:
 	for i in MAX_CHIPS:
 		_chips[i].set_pressed_no_signal(i < _ids.size() and selected.has(_ids[i]))
+	_sync_acts()
 	changed.emit(selected)
+
+func _sync_acts() -> void:
+	var on := not selected.is_empty()
+	for a in _acts:
+		a.visible = on
+
+## Hold / Stop / Retreat for every selected squad (a command; the sim checks they are mine).
+func order(op: String) -> void:
+	if selected.is_empty() or sim == null:
+		return
+	command.emit(Commands.army_order(int(sim.tick), Array(selected), op))
+
+func set_shown(v: bool) -> void:
+	if shown == v:
+		return
+	shown = v
+	if root != null:
+		root.visible = shown and not _ids.is_empty()
 
 ## Number keys 1-9 (main calls this while the map is open): pick chip n (1-based); Shift adds. The same key twice
 ## quickly = look at the squad. False when there is no chip n (the key then does what it did before).
