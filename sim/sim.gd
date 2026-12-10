@@ -1880,6 +1880,8 @@ func to_dict() -> Dictionary:
 		"trade": pd["trade"],   # lane trade (optional key; absent = nothing met yet)
 	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {}) \
 		.merged({"citizens": pd["citizens"]})   # stage 5, citizens (off = marker; lane cit-bal)
+	if pd.has("goals"):
+		d["goals"] = pd["goals"]   # lane goal-cards: player 0's goals at the top level (optional; from_dict reads it)
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
