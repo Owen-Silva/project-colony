@@ -65,6 +65,7 @@ func attach(p_host, p_session) -> void:
 	var sel = _field(_field(_field(host, "selection_layer"), "panel"), "card")
 	sys_lines.avoid = sel if sel is Control else null
 	sys_lines.covered = screen_up
+	sys_lines.keep_clear = hud_rects   # lane letters-int: the lines never cover the goal cards or other HUD panels
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):
 		host.hud.set_letters_button(button)
 	_seen_version = -1
@@ -84,6 +85,44 @@ func detach() -> void:
 	unread = 0
 	_known = {}
 	button.set_unread(0)
+
+## lane letters-int: the HUD panels the system lines keep off, as screen rects: the goal column (or its waiting strip),
+## the clock / Controls card and banner, the res bar, the bottom cluster (hero bars, pack), the menu bar, the squad
+## chips and the right-docked panels. Read only while a line is on screen (SysLines._process).
+func hud_rects() -> Array:
+	return hud_rects_of(host)
+
+## The same for any main-like node `h` (shots and tests pass the real main).
+static func hud_rects_of(h) -> Array:
+	var out: Array = []
+	var host = h
+	if host == null or not (host is Object) or not is_instance_valid(host):
+		return out
+	var gc = host.get_node_or_null(^"GoalCards") if host is Node else null
+	if gc != null and String(gc.get("shown")) != "" and gc.get("placed") is Rect2:
+		out.append(gc.get("placed"))
+	var hs = _field(host, "hud_survival")
+	if hs != null:
+		for m in [&"card_rect", &"help_rect", &"banner_rect"]:
+			if hs.has_method(m):
+				out.append(hs.call(m))
+	var hc = _field(host, "hud_colony")
+	if hc != null:
+		for m in [&"top_rect", &"bottom_rect", &"menu_bar_rect"]:
+			if hc.has_method(m):
+				out.append(hc.call(m))
+		if hc.has_method(&"side_rects"):
+			out.append_array(hc.side_rects())
+	var row = _field(_field(host, "squad_chips"), "_row")
+	if row is Control and row.is_visible_in_tree():
+		for c in row.get_children():
+			if c is Control and c.is_visible_in_tree():
+				out.append(c.get_global_rect())
+	var r := []
+	for x in out:
+		if x is Rect2 and x.has_area():
+			r.append(x)
+	return r
 
 ## A full screen (they share the system lines' layer 8) or a modal is up: the lines hide under it. Called only while
 ## a line is on screen (SysLines._process), never otherwise.

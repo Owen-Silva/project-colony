@@ -22,6 +22,9 @@ var box: VBoxContainer
 var session = null
 var avoid: Control = null       # a bottom-left card to sit above while it shows (the selection panel's card)
 var covered: Callable           # true while a full screen / modal is up: the lines hide (they share layer 8)
+var keep_clear: Callable        # lane letters-int: -> Array of screen Rect2 the lines never cover (goal column, bottom
+								#   cluster, menu bar, squad chips, clock card...); letters_ui.gd hud_rects()
+var placed := Rect2()           # the box's screen rect after the last _place (tests, shots)
 var shown: Array = []           # [{line, node, until}] oldest first (tests read it)
 var builds := 0                 # tests: chips built (one per line, never per frame)
 var _now_override := -1         # tests / shots: a fixed clock
@@ -101,7 +104,7 @@ func _process(_dt: float) -> void:
 			gone = true
 		else:
 			(e.node as CanvasItem).modulate.a = clampf(float(left) / FADE_MS, 0.0, 1.0)
-	if gone or avoid != null:
+	if gone or avoid != null or keep_clear.is_valid():
 		_place()
 	_cover()
 	if shown.is_empty():
@@ -121,11 +124,53 @@ func _place() -> void:
 	var vp := root.get_viewport_rect().size
 	box.reset_size()
 	var sz := box.get_combined_minimum_size()
-	var bottom := vp.y - 6 * k
+	var rects: Array = []
 	if avoid != null and is_instance_valid(avoid) and avoid.is_visible_in_tree():
-		bottom = minf(bottom, avoid.get_global_rect().position.y - 4 * k)
-	box.position = Vector2(6 * k, bottom - sz.y)
+		rects.append(avoid.get_global_rect())
+	if keep_clear.is_valid():
+		rects.append_array(keep_clear.call())
+	box.position = spot(vp, sz, k, rects)
 	box.size = sz
+	placed = Rect2(box.position, sz)
+
+## lane letters-int: where the lines' box (size `sz`) goes so it covers none of `rects` (HUD panels, screen rects).
+## Bottom-left first; when something sits there (the goal cards fill the left column early on) the next spot is just
+## right of each left-half panel in turn, left to right. At each x the box starts at the bottom edge and climbs above
+## every rect it meets; a spot counts only if the box stays in the lower part of the screen (top >= 40% of the height)
+## and on screen. None fits (a tiny window): bottom-left above the first rect it meets, as before.
+static func spot(vp: Vector2, sz: Vector2, k: float, rects: Array) -> Vector2:
+	var m := 6.0 * k
+	var xs: Array = [m]
+	for r: Rect2 in rects:
+		if r.has_area() and r.get_center().x < vp.x * 0.5:
+			xs.append(r.end.x + 4.0 * k)
+	xs.sort()
+	var fallback := Vector2.INF
+	for x: float in xs:
+		if x + sz.x > vp.x - m:
+			continue
+		var bottom := vp.y - m
+		for _pass in rects.size() + 1:
+			var hit := false
+			var b := Rect2(x, bottom - sz.y, sz.x, sz.y)
+			for r: Rect2 in rects:
+				if r.has_area() and b.intersects(r):
+					bottom = minf(bottom, r.position.y - 4.0 * k)
+					hit = true
+			if not hit:
+				break
+		var at := Vector2(x, bottom - sz.y)
+		if fallback == Vector2.INF:
+			fallback = at
+		if at.y >= vp.y * 0.4 and not _meets(Rect2(at, sz), rects):
+			return at
+	return fallback if fallback != Vector2.INF else Vector2(m, vp.y - m - sz.y)
+
+static func _meets(b: Rect2, rects: Array) -> bool:
+	for r: Rect2 in rects:
+		if r.has_area() and b.intersects(r):
+			return true
+	return false
 
 ## One chip: "[before][Name][after]" with the name in the player's colour (darkened for the parchment).
 func _chip(ln: Dictionary) -> PanelContainer:

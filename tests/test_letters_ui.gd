@@ -12,6 +12,7 @@ const LettersView = preload("res://ui/letters/letters_view.gd")
 const LettersUI = preload("res://ui/letters/letters_ui.gd")
 const WriteDialog = preload("res://ui/letters/write_dialog.gd")
 const Mailbox = preload("res://ui/letters/mailbox.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const SysLines = preload("res://ui/letters/sys_lines.gd")
 
 class FakeColony extends RefCounted:
@@ -396,6 +397,88 @@ func scene_test_button_on_others_rows(t) -> void:
 	p.queue_free()
 	ui.queue_free()
 	host.queue_free()
+	_done()
+
+## lane letters-int: the system lines never cover the goal column or any other HUD panel. HUD-shaped rects at each
+## size (the goal column filling the left side down to the bottom, as in the 1280x720 letters shot; the clock card;
+## the bottom cluster and the menu bar in the middle; the minimap at the right; a bottom-left selection card).
+const SYS_SIZES := [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]
+
+static func _hud_like(vp: Vector2, k: float, goals: bool, card: bool) -> Array:
+	var out: Array = [Rect2(4 * k, 4 * k, 136 * k, 41 * k),                                     # clock card
+		Rect2(vp.x * 0.5 - 130 * k, vp.y - 74 * k, 260 * k, 18 * k),                            # hero bars + pack
+		Rect2(vp.x * 0.5 - 116 * k, vp.y - 37 * k, 232 * k, 34 * k),                            # menu bar
+		Rect2(vp.x - 108 * k, 17 * k, 105 * k, 78 * k)]                                         # minimap
+	if goals:
+		out.append(Rect2(6 * k, 50 * k, 164 * k, vp.y - 53 * k))                               # the goal column
+	if card:
+		out.append(Rect2(6 * k, vp.y - 90 * k, 150 * k, 86 * k))                               # selection card
+	return out
+
+func test_sys_lines_keep_off_the_hud(t) -> void:
+	for vp: Vector2 in SYS_SIZES:
+		var k := float(GameTheme.scale_for(vp))
+		for n in [1, 3, 5]:
+			var sz := Vector2(160 * k, n * 20 * k)
+			for goals in [false, true]:
+				for card in [false, true]:
+					var rects := _hud_like(vp, k, goals, card)
+					var at := SysLines.spot(vp, sz, k, rects)
+					var b := Rect2(at, sz)
+					var what := "%s n=%d goals=%s card=%s box=%s" % [vp, n, goals, card, b]
+					t.check(not SysLines._meets(b, rects), "no HUD panel covered: " + what)
+					t.check(b.position.x >= 0.0 and b.position.y >= 0.0 and b.end.x <= vp.x and b.end.y <= vp.y, "on screen: " + what)
+					t.check(b.position.y >= vp.y * 0.4, "still in the lower part: " + what)
+					if not goals and not card:
+						t.check(is_equal_approx(b.position.x, 6 * k) and is_equal_approx(b.end.y, vp.y - 6 * k),
+							"nothing there: bottom-left as before: " + what)
+					if goals:
+						t.check(b.position.x >= 170 * k, "right of the goal column: " + what)
+	# a tiny window where nothing fits: still somewhere (bottom-left, climbing), never an error
+	var tiny := SysLines.spot(Vector2(320, 200), Vector2(300, 150), 1.0, _hud_like(Vector2(320, 200), 1.0, true, true))
+	t.check(tiny != Vector2.INF, "tiny window: a spot")
+
+## The controller hands the lines the real HUD's rects (hud_rects_of): the goal column while shown, never while hidden.
+class FakeGoals extends Node:
+	var shown := "strip"
+	var placed := Rect2(8, 60, 200, 652)
+
+class FakeMain extends Node:
+	var hud_survival = null
+	var hud_colony = null
+	var squad_chips = null
+
+func scene_test_sys_lines_follow_goal_cards(t) -> void:
+	_done()
+	var m := FakeMain.new()
+	var g := FakeGoals.new()
+	g.name = "GoalCards"
+	m.add_child(g)
+	t.root.add_child(m)
+	var rects: Array = LettersUI.hud_rects_of(m)
+	t.check(rects.size() == 1 and rects[0] == g.placed, "the goal column is a rect to keep off: %s" % [rects])
+	g.shown = ""
+	t.check(LettersUI.hud_rects_of(m).is_empty(), "hidden goal cards: nothing to keep off")
+	g.shown = "strip"
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	var sl = SysLines.new()
+	sv.add_child(sl)
+	sl._now_override = 50000
+	sl.keep_clear = func(): return LettersUI.hud_rects_of(m)
+	var s := _session()
+	sl.bind(s)
+	for i in 3:
+		s.sys_line.emit({"text": "Line %d" % i, "pid": 1, "color": 1, "ms": 50000})
+	t.check(sl.placed.has_area() and not sl.placed.intersects(g.placed), "lines beside the goal column: %s vs %s" % [sl.placed, g.placed])
+	g.shown = ""
+	sl._process(0.0)
+	t.check(is_equal_approx(sl.placed.position.x, 6.0 * GameTheme.ui_scale), "goal cards gone: back to bottom-left: %s" % [sl.placed])
+	sl.bind(null)
+	sl.queue_free()
+	sv.queue_free()
+	m.queue_free()
 	_done()
 
 func scene_test_sys_lines(t) -> void:

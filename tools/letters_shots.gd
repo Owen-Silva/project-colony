@@ -86,7 +86,7 @@ class FakeHost extends Node:
 	func _enq(c: Dictionary) -> void:
 		sent.append(c)
 
-const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(2560, 1440)]
+const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 
 var main
 var out := "shots_letters"
@@ -150,6 +150,7 @@ func _steps(tag: String) -> void:
 	_q.append([0.6, func(): _shot("toast_%s" % tag)])
 	_q.append([0.1, func(): _sys_lines()])
 	_q.append([0.6, func(): _shot("syslines_%s" % tag)])
+	_q.append([0.0, func(): _sys_check(tag)])
 	_q.append([0.1, func(): _open_panel()])
 	_q.append([0.6, func(): _shot("panel_%s" % tag)])
 	_q.append([0.1, func(): _teardown()])
@@ -213,6 +214,7 @@ func _setup() -> void:
 	_ui = LettersUI.new()
 	root.add_child(_ui)
 	_ui.attach(_host, _sess)
+	_ui.sys_lines.keep_clear = func(): return LettersUI.hud_rects_of(main)   # lane letters-int: the real HUD's rects
 
 func _open_write() -> void:
 	_ui.open_write(1)
@@ -253,6 +255,20 @@ func _sys_lines() -> void:
 			{"text": "Ana left", "pid": 3, "color": 3, "ms": now},
 			{"text": "Leo's courier reached Owen", "pid": 2, "color": 2, "ms": now}]:
 		_sess.sys_line.emit(ln)
+
+## lane letters-int: the lines' box against every real HUD panel rect (letters_ui.gd hud_rects_of(main)).
+## Prints "LETTERS SYSLINES <tag> box=<rect> rects=<n> overlaps=<k>" (k must be 0) and each overlap.
+func _sys_check(tag: String) -> void:
+	var b: Rect2 = _ui.sys_lines.placed
+	var rects: Array = LettersUI.hud_rects_of(main)
+	var hits := 0
+	for r: Rect2 in rects:
+		if b.intersects(r):
+			hits += 1
+			print("LETTERS SYSLINES OVERLAP %s box=%s rect=%s" % [tag, b, r])
+	var gc: Node = main.get_node_or_null("GoalCards")
+	print("LETTERS SYSLINES %s box=%s rects=%d overlaps=%d goal=%s %s" % [tag, b, rects.size(), hits,
+		gc.get("shown") if gc != null else "-", gc.get("placed") if gc != null else "-"])
 
 func _open_panel() -> void:
 	if main.hud.has_method("open_players"):
