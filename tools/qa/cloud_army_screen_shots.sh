@@ -9,6 +9,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
 if [ "${ARMY_SKIP_TESTS:-0}" != "1" ]; then
 	COLONY_TEST_ONLY=test_army_screen COLONY_SUITE_WATCHDOG_MIN=6 bash tools/cloud_suite.sh 2>&1 | tail -40
+	grep -E "^  \[" suite_out/suite.log | head -40   # t.check failure messages
 else
 	timeout 300 $G --headless --path . --import >/dev/null 2>&1
 fi

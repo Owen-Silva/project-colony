@@ -100,6 +100,7 @@ func _world() -> void:
 	var c = s.players[int(main.me)].colony
 	for i in Defs.RES_COUNT:
 		c.stock[i] = maxi(int(c.stock[i]), 500)
+	c.add_colonists(12)   # QA world: 5 starters leave room for only 1 recruit above the work floor
 	var p := _spot(c, B.KIND)
 	var bid := 0
 	if p.x >= 0:

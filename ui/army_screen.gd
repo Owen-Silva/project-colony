@@ -192,7 +192,8 @@ func set_selected(ids: Array) -> void:
 
 func show_tab(i: int) -> void:
 	tab = clampi(i, 0, TABS.size() - 1)
-	(tab_buttons[tab] as Button).set_pressed_no_signal(true)
+	for k in tab_buttons.size():   # set_pressed_no_signal does not release the rest of a ButtonGroup
+		(tab_buttons[k] as Button).set_pressed_no_signal(k == tab)
 	_confirm = -1
 	if _open:
 		_refresh(true)

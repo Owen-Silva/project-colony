@@ -45,6 +45,7 @@ static func _with_barracks(seed: int) -> Array:
 	var c = s.colony
 	for i in Defs.RES_COUNT:
 		c.stock[i] = 5000
+	c.add_colonists(10)   # 5 starters leave room for 1 recruit above the work floor; the tests recruit 2-3
 	var p := _spot(c, B.KIND)
 	if p.x == -1:
 		return [s, 0]
@@ -134,6 +135,8 @@ func scene_test_army_screen_roster_and_orders(t) -> void:
 	var q: int = sqs[0]
 	var scr = _screen(t, s)
 	scr.show_tab(ArmyScreen.T_SQUADS)
+	t.check(scr.tab_buttons[ArmyScreen.T_SQUADS].button_pressed and not scr.tab_buttons[ArmyScreen.T_RECRUIT].button_pressed,
+		"show_tab lights only the shown tab")
 	t.check(_find(scr, "Squad_%d" % q) != null, "a header row for squad %d" % q)
 	var ids: Array = []
 	for u in (s.army.squads.members[q] as PackedInt32Array):
