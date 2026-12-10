@@ -57,7 +57,7 @@ const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the 
 # panel; join / leave / removed toasts come from roster diffs. Single player: no session, so none of it shows.
 const ROSTER_POLL_MS := 1000     # backstop for a session that does not emit roster_changed (clients): signature only
 var players_chip                 # ui/players_chip.gd
-var tab_list                     # ui/tab_list.gd (hold ` for the players list with ping; lane ping-list)
+var tab_list                     # ui/tab_list.gd (hold Tab or ` for the players list with ping; lanes ping-list, mp-ux)
 var players_panel                # ui/players_panel.gd (shared with the People screen, group "players_panel")
 var _sess = null                 # the session the chip follows (null = single player)
 var _sess_id := 0
