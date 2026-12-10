@@ -16,6 +16,7 @@ extends Node
 ## with no sound file is skipped before any work (Sfx.can_play).
 
 const Defs = preload("res://sim/defs.gd")
+const MeView = preload("res://game/me_view.gd")
 const T = Defs.Terrain
 const C = Defs.Creature
 const SUB := Defs.SUB
@@ -36,6 +37,7 @@ const CIT_IDS := ["cit_hammer", "cit_saw", "cit_anvil"]
 const CIT_OUTPUT := {"sawmill": "cit_saw", "smelter": "cit_anvil", "machine_shop": "cit_anvil"}
 
 var main                                  # game/main.gd
+var me := 0                               # MP-VIEW: my pid (main._push_me); hero / pack sounds are MY hero's
 var polls := 0                            # tests / bench
 var heard := 0                            # sounds this node asked for that started (tests)
 var buttons := 0                          # buttons hooked (tests)
@@ -51,6 +53,7 @@ var _cd_end := 0
 var _hp := 0
 var _down := 0
 var _pack := 0
+var _pid := 0                             # MP-VIEW: whose hero the baselines above belong to
 var _cr := {}                             # creature id -> [state, hit, bite end tick, generation]
 var _cr_gen := 0
 var _cr_fresh := true                     # the next creature walk only records (no sounds)
@@ -119,7 +122,7 @@ func poll() -> void:
 	if s == null or sim == null or not s.enabled or not main.playing or main.title.visible:
 		_sim = null
 		return
-	if sim != _sim or sim.tick < _tick or sim.tick - _tick > 30 * 10:
+	if sim != _sim or sim.tick < _tick or sim.tick - _tick > 30 * 10 or _my_pid(sim) != _pid:
 		_baseline(sim)
 		return
 	if sim.tick == _tick:
@@ -153,15 +156,27 @@ func _baseline(sim) -> void:
 	_cd_end = sim.tick + sim.hero_cd
 	_hp = sim.hero_hp
 	_down = sim.hero_down
-	_pack = _pack_total(sim)
+	_pid = _my_pid(sim)
+	if _pid != 0:   # MP-VIEW: my hero (pid 0 reads the compat fields above, as at N=1)
+		var h = sim.players[_pid].hero
+		_x = int(h.x)
+		_y = int(h.y)
+		_cd_end = sim.tick + int(h.cd)
+		_hp = int(h.hp)
+		_down = int(h.down)
+	_pack = _pack_total(sim, _pid)
 	_cr.clear()
 	_cr_fresh = true
 	_bd.clear()
 	_bd_fresh = true
 
-static func _pack_total(sim) -> int:
+## MP-VIEW: my pid in a shared world, else 0 (a stray `me` at N=1 never indexes past players[0]).
+func _my_pid(sim) -> int:
+	return me if MeView.is_mp(sim) and me < sim.players.size() else 0
+
+static func _pack_total(sim, pid := 0) -> int:
 	var n := 0
-	for v in sim.pack.values():
+	for v in MeView.pack(sim, pid).values():
 		n += int(v)
 	return n
 
@@ -178,6 +193,16 @@ func _say_at(s: Node, id: String, xsub: int, ysub: int) -> void:
 func _hero(s: Node, sim) -> void:
 	var down: int = sim.hero_down
 	var hp: int = sim.hero_hp
+	var cd: int = sim.hero_cd
+	var hx: int = sim.hero_x
+	var hy: int = sim.hero_y
+	if _pid != 0:   # MP-VIEW: my hero, read once per poll (_pid == _my_pid: a change re-baselines first)
+		var h = sim.players[_pid].hero
+		down = int(h.down)
+		hp = int(h.hp)
+		cd = int(h.cd)
+		hx = int(h.x)
+		hy = int(h.y)
 	if down > 0 and _down == 0:
 		_say(s, "hero_knockout")
 	elif down == 0 and _down > 0:
@@ -186,21 +211,21 @@ func _hero(s: Node, sim) -> void:
 		_say(s, "hero_hurt")
 	_down = down
 	_hp = hp
-	var end: int = sim.tick + sim.hero_cd
-	if sim.hero_cd > 0 and end > _cd_end:
+	var end: int = sim.tick + cd
+	if cd > 0 and end > _cd_end:
 		_say(s, "swing")
-	_cd_end = maxi(_cd_end, end) if sim.hero_cd > 0 else sim.tick
-	var pk := _pack_total(sim)
+	_cd_end = maxi(_cd_end, end) if cd > 0 else sim.tick
+	var pk := _pack_total(sim, _pid)
 	if pk > _pack:
 		_say(s, "pickup")
 	elif pk < _pack:
 		_say(s, "deposit")
 	_pack = pk
 	# footsteps: distance walked since the last poll
-	var dx: int = absi(Defs.wrap_delta_sub(sim.hero_x, _x))
-	var dy: int = absi(sim.hero_y - _y)
-	_x = sim.hero_x
-	_y = sim.hero_y
+	var dx: int = absi(Defs.wrap_delta_sub(hx, _x))
+	var dy: int = absi(hy - _y)
+	_x = hx
+	_y = hy
 	if down > 0 or dx + dy > JUMP_SUB:
 		_walk = 0
 		return
@@ -208,12 +233,17 @@ func _hero(s: Node, sim) -> void:
 	if _walk >= STEP_SUB:
 		_walk %= STEP_SUB
 		if not s.group_silent("actions"):
-			_say(s, step_id(sim, floori(float(sim.hero_x) / SUB), floori(float(sim.hero_y) / SUB)))
+			_say(s, step_id(sim, floori(float(hx) / SUB), floori(float(hy) / SUB)))
 
 ## The footstep for a tile: a road sounds like rock; otherwise by terrain.
 static func step_id(sim, tx: int, ty: int) -> String:
 	if sim.colony != null and sim.colony.is_road(posmod(tx, Defs.WORLD_W), ty):
 		return "step_rock"
+	if MeView.is_mp(sim):   # MP-VIEW: a road of any colony sounds like rock
+		for pid in range(1, sim.players.size()):
+			var c = sim.players[pid].colony
+			if c != null and c.is_road(posmod(tx, Defs.WORLD_W), ty):
+				return "step_rock"
 	var t: int = sim.world.tile(tx, ty) if sim.world != null else T.GRASS
 	return STEP_BY_TERRAIN[t] if t >= 0 and t < STEP_BY_TERRAIN.size() else "step_grass"
 
@@ -275,9 +305,21 @@ func _citizens(s: Node, sim) -> void:
 		return
 	var quiet := _bd_fresh
 	_bd_fresh = false
-	if _bd.size() > col.buildings.size() + 64:
+	var mp := MeView.is_mp(sim)
+	var nb: int = col.buildings.size()
+	if mp:
+		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's builders are heard (positional)
+			nb += sim.players[pid].colony.buildings.size()
+	if _bd.size() > nb + 64:
 		_bd.clear()                             # demolished ones: start over (records only this pass)
 		quiet = true
+	_citizens_of(s, col, quiet)
+	if mp:
+		for pid in range(1, sim.players.size()):
+			_citizens_of(s, sim.players[pid].colony, quiet)
+
+## One colony's sites and workshops: a sound where progress or output went up since the last pass.
+func _citizens_of(s: Node, col, quiet: bool) -> void:
 	for b: Dictionary in col.buildings:
 		var id: int = b.id
 		var v := -1
