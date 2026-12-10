@@ -20,6 +20,7 @@ const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
+const CourierLayer = preload("res://game/courier_layer.gd")   # lane letters
 const TradeScreen = preload("res://ui/trade_screen.gd")   # lane trade
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
@@ -152,6 +153,7 @@ var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
 var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var caravan_layer             # lane trade: game/caravan_layer.gd (other civilizations' trade caravans)
+var courier_layer             # lane letters: game/courier_layer.gd (letter couriers walking between colonies)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var sleep                     # lane qol: game/sleep.gd (Sleep card, dim, fast night)
@@ -266,6 +268,7 @@ func _ready() -> void:
 	world_root.add_child(objects)
 	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	caravan_layer = CaravanLayer.new(); caravan_layer.main = self; world_root.add_child(caravan_layer)   # lane trade (shadows here, walkers in ysort)
+	courier_layer = CourierLayer.new(); courier_layer.main = self; world_root.add_child(courier_layer)   # lane letters (shadows + x-ray here, couriers in ysort, labels/hover on CanvasLayer 2)
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -516,6 +519,7 @@ func _reset_view() -> void:
 	colony_view.reset()
 	civ_layer.reset()   # lane civs
 	caravan_layer.reset()   # lane trade
+	courier_layer.reset()   # lane letters
 	chunks.set_origin(snappedf(hx / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(MeView.hero_y(sim, me) / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -672,6 +676,7 @@ func _process(delta: float) -> void:
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
+		courier_layer.update_view(px, py, vp, alpha)   # lane letters
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -1581,6 +1586,7 @@ func _repoint_view() -> void:
 	colony_view.reset()
 	civ_layer.reset()
 	caravan_layer.reset()
+	courier_layer.reset()   # lane letters
 	if selected_id != 0:
 		if my_colony().building(selected_id) != null:
 			select_building(selected_id)        # (the building panel re-reads the re-loaded sim)
