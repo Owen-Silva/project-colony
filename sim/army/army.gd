@@ -779,7 +779,8 @@ func _order_goal(u: int, sq: int) -> void:
 	_dry_goal(u)
 
 ## A move never ends in water: a swimmer whose goal tile is water goes to the nearest dry walkable tile instead
-## (rings out to SWIM_RUN_MAX, each scanned row by row; the first found wins). None in reach: the goal stays.
+## (rings out to SWIM_RUN_MAX; in the first ring with any, the one closest to the goal, ties to the first scanned
+## row by row, so a goal off a straight bank stays square to it). None in reach: the goal stays.
 func _dry_goal(u: int) -> void:
 	if swm[u] == 0:
 		return
@@ -789,17 +790,26 @@ func _dry_goal(u: int) -> void:
 		return
 	var f := faction[u]
 	for r in range(1, Defs.SWIM_RUN_MAX + 1):
+		var best := -1
+		var bx := 0
+		var by := 0
 		for dy in range(-r, r + 1):
 			var edge := dy == -r or dy == r
 			var dx := -r
 			while dx <= r:
 				var tx := posmod(gtx + dx, Defs.WORLD_W)
 				var ty := gty + dy
-				if ty >= 0 and ty < Defs.WORLD_H and los.tile(tx, ty) != Defs.Terrain.WATER and los.walkable(tx, ty, f):
-					gx[u] = tx * AD.SUB + AD.SUB / 2
-					gy[u] = ty * AD.SUB + AD.SUB / 2
-					return
+				var d2 := dx * dx + dy * dy
+				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H \
+						and los.tile(tx, ty) != Defs.Terrain.WATER and los.walkable(tx, ty, f):
+					best = d2
+					bx = tx
+					by = ty
 				dx += 1 if edge else 2 * r
+		if best >= 0:
+			gx[u] = bx * AD.SUB + AD.SUB / 2
+			gy[u] = by * AD.SUB + AD.SUB / 2
+			return
 
 ## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
 ## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
