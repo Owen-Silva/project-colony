@@ -14,6 +14,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Raids = preload("res://sim/army/raids.gd")   # army H12 (lane army-raids-wire)
 
 const SEED := 424242
 const GRAZER := Defs.Creature.GRAZER
@@ -348,3 +349,47 @@ func test_creature_save_ints_only(t) -> void:
 	if not r.is_empty():
 		_no_floats(r[0].creatures.to_dict(), "creatures(setup)", bad)
 	t.check(bad.is_empty(), "floats in the creatures' save: %s" % [bad.slice(0, 8)])
+
+# --- Army H12 (lane army-raids-wire): creature packs respect the raids shields --------------------------------------
+
+## One 2-player night. mode 0: no raids object (today); 1: raids attached, no shield; 2: raids attached, player 1's
+## colony freshly founded (protected = full shield). Returns [hash, stalkers spawned near player 1, near player 0].
+func _shield_run(t, seed: int, mode: int):
+	var r := _duo(t, seed)
+	if r.is_empty():
+		return null
+	var s = r[0]
+	if mode > 0:
+		var rd = Raids.new()
+		rd.setup(seed, s.difficulty)
+		for pl in s.players:
+			var h: Vector2i = pl.colony.home
+			rd.set_colony(pl.pid, h.x, h.y, 0, 0, int(s.tick) if (mode == 2 and pl.pid == 1) else -10 * Defs.DAY_TICKS, false)
+		s.creatures.raids = rd
+	s.day_time = Defs.NIGHT_START - 600
+	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
+	var seen := {}
+	var near := [0, 0]
+	for i in n:
+		s.step()
+		for c in s.creatures.list:
+			if c.k != STALKER or seen.has(c.id):
+				continue
+			seen[c.id] = true
+			var q: Vector2i = s.creatures.tile_of(c)
+			for pl in s.players:
+				if _wrap_dist(q, pl.colony.home) <= Defs.CREATURE_ZONE + 40:
+					near[pl.pid] += 1
+	return [s.state_hash(), near[1], near[0]]
+
+func test_creature_packs_respect_raid_shields(t) -> void:
+	var a = _shield_run(t, SEED, 0)
+	var b = _shield_run(t, SEED, 1)
+	var c = _shield_run(t, SEED, 2)
+	if a == null or b == null or c == null:
+		return
+	t.check(a[0] == b[0], "raids attached with no shield: creature run hashes differently (%d vs %d)" % [a[0], b[0]])
+	t.check(int(a[1]) > 0, "no stalkers near player 1 without a shield: the test proves nothing")
+	t.check(int(c[1]) == 0, "player 1 is protected, yet %d stalkers spawned near his colony" % int(c[1]))
+	t.check(int(c[2]) > 0, "player 0 (unshielded) still gets night stalkers")
+	print("  creature shield: near p1 %d -> %d, near p0 %d" % [int(a[1]), int(c[1]), int(c[2])])
