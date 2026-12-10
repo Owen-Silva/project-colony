@@ -313,8 +313,8 @@ func on_screen(ctx: Dictionary) -> Dictionary:
 	var cam = ctx.get("cam")
 	var half: Vector2i = ctx.get("half", Vector2i(20, 12))
 	if cam is Vector2i:
-		lines.append("Camera centre tile %d,%d, zoom %sx, about %dx%d tiles in view." % [cam.x, cam.y,
-			String.num(float(ctx.get("zoom", 1.0)), 2), half.x * 2, half.y * 2])
+		lines.append("Camera centre tile %d,%d, zoom %.2fx, about %dx%d tiles in view." % [cam.x, cam.y,
+			float(ctx.get("zoom", 1.0)), half.x * 2, half.y * 2])
 	# Selected building (mine only: main.selected_id is one of my buildings)
 	var sid := int(ctx.get("selected_id", 0))
 	var sb = c.building(sid) if c != null and sid != 0 else null
