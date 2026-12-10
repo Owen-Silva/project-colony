@@ -55,7 +55,7 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "7 Trade  8 Army  9 More
 " 	+ "E Build  V Command mode  M Map
 " 	+ "R Tech  G Economy  N minimap
-" 	+ "Tab People, hold ` ping list
+" 	+ "Tab People, hold: player list
 " 	+ "Q empty hand  Del cancel site
 " 	+ "F / wheel: off-hand building
 " 	+ "Ctrl+wheel/F5 zoom  B waypoint
