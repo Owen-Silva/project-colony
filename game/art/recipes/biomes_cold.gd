@@ -103,32 +103,75 @@ static func _moss(seed: int) -> Image:
 		Terrain._wput(m, x + 1, y + 1, SNOW[1]))
 	return im
 
-## Snowy highland (the ridge plateau): grey rock with wind-scoured snow fields; each field has a lit
-## upper lip and casts a 1 px shadow line onto the rock below it.
+## Snowy highland (the ridge plateau): grey rock hollows in wind-packed snow. Light from the top-left:
+## each snow field has a lit upper and west lip and a blue shaded underside, and casts a short shadow onto
+## the rock above-left of it. Drawn to tile UNMIRRORED (the panel lists it in "nomirror"): many warped,
+## lopsided hollows of mixed size, so no cell shape repeats at 1x. Snow = HIGH_SNOW (grade-compensated:
+## the world grade cuts blue, so these read white in game, not cream).
+const HIGH_SNOW := [Color("#a4b8e2"), Color("#c6d8f4"), Color("#dcecff")]
+
 static func _highland(seed: int) -> Image:
 	var mt := P.MOUNTAIN
+	var hs: Array = HIGH_SNOW
 	var im := Terrain._base(seed, [mt[2], mt[3], mt[3], mt[4]], [0.3, 0.62, 0.86], 9.0)
-	var snow := Px.img(64, 64)
+	var sn := PackedByteArray()
+	sn.resize(64 * 64)
 	for y in 64:
 		for x in 64:
-			var v := Px.noise(x, y, seed + 3, 8.0, 64) * 0.6 + Px.noise(x, y, seed + 4, 4.0, 64) * 0.4
-			if v > 0.38:
-				snow.set_pixel(x, y, SNOW[3])
+			var v := _t_warped(x, y, seed + 3, 14.0) * 0.62 + _t_warped(x, y, seed + 5, 6.0) * 0.38
+			if v > 0.43:
+				sn[y * 64 + x] = 1
 	for y in 64:
 		for x in 64:
-			var here := snow.get_pixel(x, y).a > 0.5
-			var up := snow.get_pixel(x, posmod(y - 1, 64)).a > 0.5
-			var up2 := snow.get_pixel(x, posmod(y - 2, 64)).a > 0.5
-			if here:
-				im.set_pixel(x, y, SNOW[4] if not up else (SNOW[4] if not up2 and x % 3 != 0 else SNOW[3]))
+			var up := sn[((y + 63) & 63) * 64 + x] == 1
+			var up2 := sn[((y + 62) & 63) * 64 + x] == 1
+			var lf := sn[y * 64 + ((x + 63) & 63)] == 1
+			if sn[y * 64 + x] == 1:
+				var dn := sn[((y + 1) & 63) * 64 + x] == 1
+				var c: Color = hs[1]
+				if not up or not lf or (not up2 and Px.rand01(x, y, seed + 7) < 0.55):
+					c = hs[2]
+				elif not dn:
+					c = hs[0]
+				im.set_pixel(x, y, c)
 			elif up:
 				im.set_pixel(x, y, mt[0])
-			elif up2:
+			elif up2 or lf:
 				im.set_pixel(x, y, mt[1])
-	# loose rock crumbs on the bare patches
-	Terrain._scatter(im, seed, 9, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
-		if m.get_pixel(posmod(x, 64), posmod(y, 64)) != SNOW[3]:
-			Terrain._wput(m, x, y, mt[4]); Terrain._wput(m, x + 1, y, mt[3]); Terrain._wput(m, x, y + 1, mt[1]))
+	# wind ripples (sastrugi) on the open snow: a shaded dash under a lit one, never at a field edge
+	for gy in range(0, 64, 8):
+		for gx in range(0, 64, 8):
+			var h := Px.hash3(gx, gy, seed + 8)
+			if h % 100 > 42:
+				continue
+			var x0: int = gx + (h >> 7) % 8
+			var y0: int = gy + (h >> 11) % 8
+			var ln: int = 3 + (h >> 15) % 3
+			var ok := true
+			for i in range(-1, ln + 2):
+				for j in range(-2, 2):
+					if sn[((y0 + j) & 63) * 64 + ((x0 + i) & 63)] == 0:
+						ok = false
+			if not ok:
+				continue
+			for i in ln:
+				Terrain._wput(im, x0 + i, y0, hs[0])
+				if i > 0:
+					Terrain._wput(im, x0 + i, y0 - 1, hs[2])
+	# loose rock crumbs on the bare rock, lit top-left
+	for gy in range(0, 64, 6):
+		for gx in range(0, 64, 6):
+			var h := Px.hash3(gx, gy, seed + 9)
+			var x: int = (gx + h % 6) & 63
+			var y: int = (gy + (h >> 5) % 6) & 63
+			if h % 10 > 5 or sn[y * 64 + x] == 1 or sn[((y + 63) & 63) * 64 + x] == 1:
+				continue
+			if sn[((y + 1) & 63) * 64 + x] == 1 or sn[y * 64 + ((x + 1) & 63)] == 1:
+				continue
+			Terrain._wput(im, x, y, mt[4])
+			if (h >> 9) % 2 == 0:
+				Terrain._wput(im, x + 1, y, mt[3])
+			Terrain._wput(im, x + 1, y + 1, mt[1])
 	return im
 
 # --- Plants ----------------------------------------------------------------------------------------
@@ -430,7 +473,8 @@ static func _tundra() -> Dictionary:
 			Hub.VIEW_2X.position.y + (h >> 8) % Hub.VIEW_2X.size.y, 0.8])
 	_t_grow_objects(m, o, over)
 	return {"id": "tundra", "title": "Tundra / taiga", "tag": "start planet", "grounds": g, "mountain": "^",
-		"cliff_top": SNOW[4], "map": Hub.rows(m), "objects": o, "over": over}
+		"cliff_top": SNOW[4], "nomirror": ["cliff", "farmland", "tundra_highland"], "map": Hub.rows(m), "objects": o,
+		"over": over}
 
 # ==================================================================================================
 # PRODUCTION (lane art-cold). Variant machinery is biomes_wet.gd's: build at variant 0, then recolour
@@ -883,7 +927,7 @@ const TUNDRA_GRAVEL := [Color("#3a3640"), Color("#5a5560"), Color("#807a7e"), Co
 const TUNDRA_ICE := [Color("#3e5a80"), Color("#6688b0"), Color("#94b4d2"), Color("#c4dcec"), Color("#eaf4fa")]
 const TUNDRA_MELT := [Color("#1a2440"), Color("#233756"), Color("#2e4f72"), Color("#4a7696"), Color("#86aec4")]
 const WILLOW := [Color("#23363a"), Color("#3a5a4e"), Color("#5e8262"), Color("#8eac7c"), Color("#c4d4a4")]
-const COTTON := [Color("#9c98b4"), Color("#d4d2e2"), Color("#f4f4f8")]
+const COTTON := [Color("#98a0c8"), Color("#cedaf2"), Color("#e2f0fe")]
 const LICHEN_PALE := [Color("#6e7a6a"), Color("#a2ae96"), Color("#cdd4bc"), Color("#eef0e0")]
 
 ## Caribou anims: the sample caribou redrawn per pose on a taller canvas (the antler tips clear the
@@ -933,11 +977,17 @@ static func _t_wstamp(im: Image, x: int, y: int, rows: Array, pal: Dictionary) -
 			if row[i] != ".":
 				Terrain._wput(im, x + i, y + j, pal[row[i]])
 
-## Frost-sorted gravel: raised polygons of grit (lit top-left, shaded bottom-right) ringed by troughs of
-## dark stones with moss in them; a speck of orange lichen here and there. Torus distances so it tiles.
+## Frost-sorted gravel: loose grit over the whole tile (no flat fill), small lit pebbles in the polygon
+## centres and bigger cobbles sorted into the troughs between them, moss in the troughs, a speck of orange
+## lichen here and there. Every stone: one lit top-left pixel, shade on its lower right, one contact
+## pixel. Torus distances and wrapped stamps so it tiles.
+const GRAVEL_SMALL := [["ab", "cd"], ["abc", "bcd"], ["ab", "bc", ".d"], ["b", "d"]]
+const GRAVEL_BIG := [[".abb", "abcc", "bccd", ".cdd"], ["abb.", "bccc", ".cdd"], [".ab.", "abcc", "bccd", "..d."],
+	["abbc", "cccd"]]
+
 static func _t_gravel(seed: int) -> Image:
 	var gv: Array = TUNDRA_GRAVEL
-	var im := Px.img(64, 64)
+	var im := Terrain._base(seed, [gv[1], gv[2], gv[2], gv[3]], [0.28, 0.6, 0.86], 5.0)
 	var pts: Array = []
 	for j in 4:
 		for i in 4:
@@ -958,31 +1008,32 @@ static func _t_gravel(seed: int) -> Image:
 					d1 = d
 				elif d < d2:
 					d2 = d
-			var gap := d2 - d1
-			var edge := 1.5 + Px.noise(x, y, seed + 1, 4.0, 64) * 1.4
-			var c: Color = gv[2]
-			if gap < edge:
+			var r := Px.rand01(x, y, seed + 2)
+			if d2 - d1 < 1.8 + Px.noise(x, y, seed + 1, 4.0, 64) * 1.6:
 				trough[y * 64 + x] = 1
-				c = gv[0] if gap < 0.9 and Px.rand01(x, y, seed + 8) < 0.7 else gv[1]
-			elif Px.rand01(x, y, seed + 2) < 0.4:
-				var q := Px.rand01(x, y, seed + 3)
-				c = gv[3] if q < 0.45 else (gv[1] if q < 0.9 else gv[4])
-			im.set_pixel(x, y, c)
-	var pb := {"a": gv[4], "b": gv[3], "c": gv[2], "d": gv[1], "o": gv[0]}
-	for gy in range(0, 64, 3):
-		for gx in range(0, 64, 3):
+				if r < 0.55:
+					im.set_pixel(x, y, gv[1] if r < 0.4 else gv[0])
+			elif r < 0.3:
+				im.set_pixel(x, y, gv[1] if r < 0.12 else (gv[3] if r < 0.26 else gv[4]))
+	var pb := {"a": gv[4], "b": gv[3], "c": gv[2], "d": gv[1]}
+	for gy in range(0, 64, 4):
+		for gx in range(0, 64, 4):
 			var h := Px.hash3(gx, gy, seed + 4)
-			var x: int = (gx + h % 3) & 63
-			var y: int = (gy + (h >> 4) % 3) & 63
-			if trough[y * 64 + x] == 0 or Px.rand01(gx, gy, seed + 5) > 0.55:
+			var x: int = (gx + h % 4) & 63
+			var y: int = (gy + (h >> 3) % 4) & 63
+			var tr := trough[y * 64 + x] == 1
+			if Px.rand01(gx, gy, seed + 5) > (0.62 if tr else 0.4):
 				continue
-			_t_wstamp(im, x, y, ["ab", "cd", "oo"] if h % 3 != 0 else ["abb", "ccd", "ooo"], pb)
+			var st: Array = GRAVEL_BIG[(h >> 6) % 4] if tr and (h >> 9) % 3 != 0 else GRAVEL_SMALL[(h >> 6) % 4]
+			_t_wstamp(im, x, y, st, pb)
+			var row: String = st[st.size() - 1]
+			Terrain._wput(im, x + row.length() - 1 + (h >> 11) % 2, y + st.size(), gv[0])
 	for y in 64:
 		for x in 64:
 			var r := Px.rand01(x, y, seed + 6)
 			if trough[y * 64 + x] == 1:
-				if Px.noise(x, y, seed + 7, 6.0, 64) > 0.66 and r < 0.7:
-					im.set_pixel(x, y, TUNDRA_GRASS[3] if r < 0.2 else TUNDRA_GRASS[2])
+				if Px.noise(x, y, seed + 7, 6.0, 64) > 0.64 and r < 0.6:
+					im.set_pixel(x, y, TUNDRA_GRASS[3] if r < 0.18 else TUNDRA_GRASS[2])
 			elif r < 0.005:
 				im.set_pixel(x, y, LICHEN[2])
 				Terrain._wput(im, x + 1, y, LICHEN[1])
@@ -1242,20 +1293,31 @@ static func _t_cotton(v: int, sd: int) -> Dictionary:
 	var fy := 19
 	var hp := {"a": COTTON[2], "b": COTTON[1], "c": COTTON[0]}
 	var stems: Array = COTTON_STEMS[v]
+	var tops: Array = []
 	for k in stems.size():
 		var e: Array = stems[k]
-		var e0: int = e[0]
-		var e1: int = e[1]
-		var e2: int = e[2]
-		var tx: int = fx + e0 + e2
-		var ty: int = fy - e1
-		Px.line(c, fx + (e0 >> 1), fy - 2, tx, ty, g[2])
+		var tx: int = fx + int(e[0]) + int(e[2])
+		var ty: int = fy - int(e[1])
+		tops.append(Vector2i(tx, ty))
 		if Px.hash3(sd, k, 1) % 4 == 0:
 			Plants._stamp(c, tx - 1, ty - 2, COTTON_BUD, hp)
 		else:
 			Plants._stamp(c, tx - 1, ty - 3, COTTON_HEAD, hp)
-	Plants._stamp(c, fx - 2, fy - 2, ["h.l.h", "lmlml", "mmmmd"], {"h": g[4], "l": g[3], "m": g[2], "d": g[1]})
+	Plants._stamp(c, fx - 3, fy - 3, ["h..l..h", ".hlhll.", "lmlmlmd", "mmmmmdd"],
+		{"h": g[4], "l": g[3], "m": g[2], "d": g[1]})
 	var d := Plants._finish(c, Vector2i(fx, fy), Plants.SWAY_M)
+	# thin pale stalks go on after the outline: an inked 1 px stalk reads as a black insect leg
+	var im: Image = d["img"]
+	var off: Vector2i = d["origin"] - Vector2i(fx, fy)
+	for k in tops.size():
+		var e: Array = stems[k]
+		var t: Vector2i = tops[k] + off
+		var b := Vector2i(fx + (int(e[0]) >> 1), fy - 3) + off
+		var n := maxi(absi(t.y - b.y), 1)
+		for i in range(1, n):
+			var px := Vector2i(roundi(lerpf(b.x, t.x, float(i) / n)), roundi(lerpf(b.y, t.y, float(i) / n)))
+			if px.x >= 0 and px.y >= 0 and px.x < im.get_width() and px.y < im.get_height() and im.get_pixel(px.x, px.y).a < 0.5:
+				im.set_pixel(px.x, px.y, g[3] if i > n / 2 else g[2])
 	d["sh"] = [6.0, 2.0, 0.0, 0.0]
 	return d
 
@@ -1555,10 +1617,10 @@ static func _tundra_ramps() -> Dictionary:
 			{"name": "hoarfrost", "PINE_HI": _hex("24384a 3a5a64 5a7c7e 7ea092 a8c4aa d4e4c8"), "TUNDRA_LEAF": _hex("28384a 42586a 66807e 92a896 c4d4c0"), "WILLOW": _hex("2c3a4a 4a5e66 72887e 9cb09c cad8c4")},
 		],
 		"ground": [
-			{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS, "TUNDRA_GRAVEL": TUNDRA_GRAVEL},
-			{"name": "windswept grey", "SNOW": _hex("555a6e 80869c acb2c2 d6dae2 f4f4f2"), "TUNDRA_GRASS": _hex("34363a 545748 7a7c58 a6a370 d0c898"), "TUNDRA_GRAVEL": _hex("3c3a3e 5e5c60 86827e aeaaa2 d6d2c6")},
-			{"name": "spring thaw", "SNOW": _hex("5c5874 8c88a2 b8b4c4 dedae0 f8f6ee"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0")},
-			{"name": "polar dusk", "SNOW": _hex("3a3c78 5c64ac 8c96d4 bcc4ec e8eaf8"), "TUNDRA_GRASS": _hex("262a40 3e4652 5e6a5e 868c6e b4b090"), "TUNDRA_GRAVEL": _hex("302c44 4c4664 6e6a86 9894a8 c4c0cc")},
+			{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS, "TUNDRA_GRAVEL": TUNDRA_GRAVEL, "HIGH_SNOW": HIGH_SNOW},
+			{"name": "windswept grey", "SNOW": _hex("555a6e 80869c acb2c2 d6dae2 f4f4f2"), "TUNDRA_GRASS": _hex("34363a 545748 7a7c58 a6a370 d0c898"), "TUNDRA_GRAVEL": _hex("3c3a3e 5e5c60 86827e aeaaa2 d6d2c6"), "HIGH_SNOW": _hex("a2acc0 c4cede dee6f4")},
+			{"name": "spring thaw", "SNOW": _hex("5c5874 8c88a2 b8b4c4 dedae0 f8f6ee"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0"), "HIGH_SNOW": _hex("aeaccc cecee6 e6e8f8")},
+			{"name": "polar dusk", "SNOW": _hex("3a3c78 5c64ac 8c96d4 bcc4ec e8eaf8"), "TUNDRA_GRASS": _hex("262a40 3e4652 5e6a5e 868c6e b4b090"), "TUNDRA_GRAVEL": _hex("302c44 4c4664 6e6a86 9894a8 c4c0cc"), "HIGH_SNOW": _hex("7e8ad0 aab6ec d2dcfc")},
 		],
 		"water": [
 			{"name": "blue lake", "TUNDRA_ICE": TUNDRA_ICE, "TUNDRA_MELT": TUNDRA_MELT},
