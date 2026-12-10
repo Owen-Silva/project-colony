@@ -28,6 +28,8 @@ extends Node
 ## keys stay true) so no menu, camera or mode key changes what the player cannot see; a quiet "Loading world..." label
 ## shows on the still once it has been up LABEL_MS (a fast machine never sees it). COLONY_PREWARM=0 in the environment
 ## turns the whole thing off (perf A/B only; unset = shipped behaviour).
+## Round 3 probe (removed): also warming the menu press path (bar SlotSelected + name bubble) left the cold s7 Build
+## open at ~466 ms vs ~465 without (draw ~430 ms either way): the residual is not the bar; it is Build's own first frame.
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
@@ -55,7 +57,6 @@ var _floor0 := -1.0               # main._zoom_floor_at then (the overscroll bea
 var _over := false
 var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
-var _press := false               # perf probe (COLONY_PREWARM_PRESS=1): also warm the menu press path's bar state
 
 ## Should a world entry prewarm now? Not twice per process, never on the headless display.
 static func wanted() -> bool:
@@ -78,8 +79,6 @@ func start() -> void:
 			bm.set_process_input(false)   # under the cover: no key / click reaches a Build screen nobody sees
 			if "_z_t" in bm:
 				bm._z_t = 1.0              # hold its enter glide: this frame is Build at the hero zoom
-			if OS.get_environment("COLONY_PREWARM_PRESS") == "1":
-				_warm_press()
 	if not _own_build and bm != null and bm.get("ui") is CanvasLayer and not bm.ui.visible and not bm.is_active() and bm.ui.get_child_count() > 0:
 		var root = bm.ui.get_child(0)
 		if root is Control:
@@ -147,16 +146,6 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed or e is InputEventMouseButton and e.pressed or e is InputEventAction and e.pressed:
 		get_viewport().set_input_as_handled()
 
-## Perf probe (COLONY_PREWARM_PRESS=1, off by default): what a real Build press adds over build_mode.enter(): the menu
-## bar's selected slot and the opened menu's name bubble over it. Put back in _leave_build.
-func _warm_press() -> void:
-	var mb = main.get("menu_bar")
-	if mb == null or main.get("menus") == null:
-		return
-	_press = true
-	mb.sync_open()
-	mb.flash_name(main.menus.slot_of("build"))
-
 func _process(_d: float) -> void:
 	if stage < 0 or stage == DONE_STAGE:
 		return
@@ -207,14 +196,6 @@ func _leave_build() -> void:
 	var bm = main.get("build_mode")
 	if bm != null and is_instance_valid(bm) and bm.is_active():
 		bm.leave(true)
-	if _press:
-		_press = false
-		var mb = main.get("menu_bar")
-		if mb != null and is_instance_valid(mb):
-			mb.sync_open()
-			if mb.hint_box != null and mb._hint_slot == main.menus.slot_of("build"):
-				mb._hint_t = 0.0
-				mb.hint_box.visible = false
 
 func _zoom_to(z: float) -> void:
 	if _steering() or main.get("map_view") != null and main.map_view.visible:
