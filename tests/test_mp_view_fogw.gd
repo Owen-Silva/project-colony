@@ -11,6 +11,7 @@ const MeView = preload("res://game/me_view.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
+const GroundItems = preload("res://game/ground_items_layer.gd")
 
 const SEED := 31337
 
@@ -20,6 +21,9 @@ class FakeMain extends RefCounted:
 		return Vector2(50, 50)
 	func screen_center() -> Vector2:
 		return Vector2(50, 50)
+
+class SimMain extends RefCounted:
+	var sim
 
 ## Two players: pid 1 lands ~400 tiles east of pid 0 (out of pid 0's explore and vision).
 static func _duo(t):
@@ -157,6 +161,37 @@ func test_mpfogw_rival_fire_needs_explored(t) -> void:
 	t.check(n._collect(s, m, Vector2(100, 100)).size() == before + 1, "an explored rival fire lights the night")
 	c1.buildings[0]["fire"] = 0
 	n.free()
+
+## A helper ground layer (a rival's piles) re-checks the chunks that hid a pile only when my explore grows, and
+## every live chunk when my explore object changes.
+func test_mpfogw_rival_piles_recheck_on_explore(t) -> void:
+	var s = _duo(t)
+	if s == null:
+		return
+	var L = GroundItems.new()
+	var fm := SimMain.new()
+	fm.sim = s
+	L.main = fm
+	L.pid = 1
+	L.me = 0
+	var a := Vector2i(0, 0)
+	var b := Vector2i(1, 0)
+	L._live = {a: {"sig": 5, "fog": true}, b: {"sig": 7}}
+	L._fog_step()
+	t.check(int(L._live[a].sig) == -1 and int(L._live[b].sig) == -1, "a new explore must re-check every live chunk")
+	L._live[a].sig = 5
+	L._live[b].sig = 7
+	for i in GroundItems.FOG_FRAMES + 2:
+		L._fog_step()
+	t.check(int(L._live[a].sig) == 5, "no explore growth: no re-check")
+	var ex = MeView.explore(s, 0)
+	ex.version += 1
+	for i in GroundItems.FOG_FRAMES + 2:
+		L._fog_step()
+	t.check(int(L._live[a].sig) == -1, "explore grew: the chunk that hid a pile re-checks")
+	t.check(int(L._live[b].sig) == 7, "explore grew: a chunk that hid nothing is left alone")
+	L._live = {}
+	L.free()
 
 func test_mpfogw_one_player_unchanged(t) -> void:
 	var s = Sim.new()

@@ -69,6 +69,12 @@ var pid := -1
 var _helpers: Array = []              # MP only: child helper layers, one per other pid
 var _hp_n := -1                       # players.size() the helper pids were assigned for
 var _hp_me := -1                      # me the helper pids were assigned for
+## PvP fog (helpers only, i.e. a rival's ground): piles draw only on tiles I have explored, carried loads only in my
+## live vision. A chunk that hid a pile is re-built when my explore grows (at most every FOG_FRAMES frames).
+const FOG_FRAMES := 15
+var _fog_ex = null                    # my Explore last seen (identity change = re-check every live chunk)
+var _fog_ver := -1                    # its version at the last fogged-chunk re-check
+var _fog_wait := 0
 
 var _ground = null                    # the sim's Hauling (identity changes on new game / load)
 var _ver := -1                        # ground.version last synced
@@ -240,6 +246,8 @@ func _update_piles(g) -> void:
 		_origin = o
 		for k in _live:
 			_place(k)
+	if pid >= 0:
+		_fog_step()
 	if rng == _range and g.version == _ver:
 		return
 	syncs += 1
@@ -261,6 +269,33 @@ func _update_piles(g) -> void:
 			var k := Vector2i(ucx, ccy)
 			if not _live.has(k) or dset.has(wk) or int(_live[k].sig) < 0:
 				_build(k, wk, g)
+
+## Helper layers (a rival's ground): when my explore object changes, re-build every live chunk; when it grows, re-build
+## the chunks that hid a pile (sig -1 + a range reset makes _update_piles visit them). No allocation.
+func _fog_step() -> void:
+	var ex = MeView.explore(main.sim, me)
+	if ex != _fog_ex:
+		_fog_ex = ex
+		_fog_ver = ex.version if ex != null else -1
+		_fog_wait = FOG_FRAMES
+		for k in _live:
+			_live[k].sig = -1
+		_range = Rect2i()
+		return
+	if ex == null:
+		return
+	if _fog_wait > 0:
+		_fog_wait -= 1
+		return
+	if ex.version == _fog_ver:
+		return
+	_fog_ver = ex.version
+	_fog_wait = FOG_FRAMES
+	for k in _live:
+		var e: Dictionary = _live[k]
+		if e.get("fog", false):
+			e.sig = -1
+			_range = Rect2i()
 
 func _chunk_pos(k: Vector2i) -> Vector2:
 	return Vector2(k.x * CHUNK_PX, k.y * CHUNK_PX) - _origin
@@ -298,8 +333,16 @@ func _build(k: Vector2i, wk: int, g) -> void:
 	var wy0 := k.y * Defs.CHUNK_SIZE
 	var rows := {}                                     # row -> draws; Vector2i(row, foot x) -> mirrored draws
 	var flat: Array = []
+	var fogged := false
 	for tk in piles:
+		if pid >= 0 and _fog_ex != null:               # PvP fog: a rival's pile only on a tile I have explored
+			var ft := Defs.key_tile(int(tk))
+			if not MeView.sees_built(_fog_ex, ft.x, ft.y):
+				fogged = true
+				continue
 		_pile_draws(int(tk), piles[tk], wx0, wy0, rows, flat)
+	if pid >= 0 and (fogged or e.has("fog")):
+		e.fog = fogged
 	var n := flat.size()
 	var flat_node: Draws = e.flat
 	flat_node.items = flat
@@ -457,8 +500,11 @@ func _scan_carriers(sim) -> void:
 	scans += 1
 	_seen.clear()
 	var ags = main.colony_view.get("_ags") if main.colony_view != null else null
+	var ex = MeView.explore(sim, me) if pid >= 0 else null   # PvP fog (helper = a rival): loads only in my vision
 	for a in _col(sim).agents:
 		if a.inside:
+			continue
+		if ex != null and not MeView.sees_live(ex, a.x / Defs.SUB, a.y / Defs.SUB):
 			continue
 		var t = a.task
 		var cart: bool = t is Dictionary and t.get("cart", false) and t.get("k", "") == "haul"
