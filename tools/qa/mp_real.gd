@@ -129,12 +129,23 @@ func _walk(n: Node, sub: String, outl: Array) -> void:
 	for c in n.get_children():
 		_walk(c, sub, outl)
 
+## A real mouse click; headless (perf mode) has no mouse, so the button's own signal stands in there.
+func press(c: Control) -> void:
+	if DisplayServer.get_name() == "headless" and c is BaseButton:
+		var b := c as BaseButton
+		if b.toggle_mode:
+			b.button_pressed = true
+		b.pressed.emit()
+		await qa.frames(2)
+		return
+	await qa.click(c)
+
 func click_text(text: String, partial := false) -> bool:
 	var b: Button = qa.button(text, null, partial)
 	if b == null:
 		note("no visible button '%s'" % text)
 		return false
-	await qa.click(b)
+	await press(b)
 	await qa.frames(2)
 	return true
 
@@ -143,7 +154,7 @@ func click_node(n: String) -> bool:
 	if c == null:
 		note("no visible node '%s'" % n)
 		return false
-	await qa.click(c)
+	await press(c)
 	await qa.frames(2)
 	return true
 
@@ -152,7 +163,11 @@ func fill_node(n: String, text: String) -> bool:
 	if e == null:
 		note("no visible LineEdit '%s'" % n)
 		return false
-	await qa.fill(e, text)
+	if DisplayServer.get_name() == "headless":
+		e.text = text
+		e.text_changed.emit(text)
+	else:
+		await qa.fill(e, text)
 	await qa.frames(2)
 	return true
 
@@ -235,7 +250,7 @@ func leave_game() -> bool:
 func open_players() -> bool:
 	var chip = main.hud.players_chip if main.hud != null else null
 	if chip != null and chip is Control and (chip as Control).is_visible_in_tree():
-		await qa.click(chip)
+		await press(chip)
 	await qa.frames(3)
 	var p = main.hud.players_panel
 	if p == null or not p.is_open():
@@ -278,7 +293,7 @@ func panel_click(btn_name: String, pid: int) -> bool:
 	if b == null or not b.is_visible_in_tree():
 		note("no %s button in row %d" % [btn_name, pid])
 		return false
-	await qa.click(b)
+	await press(b)
 	await qa.frames(3)
 	return true
 
@@ -341,7 +356,7 @@ func _host_start() -> String:
 	await fill_node("Seed", "11")
 	var chill := qa.node("Diff_Chill") as Button
 	if chill != null:
-		await qa.click(chill)
+		await press(chill)
 	await click_node("Create")
 	ok = await until(func(): return title_page() == "names" or main.playing, 60.0)
 	check("first host -> names page", "names", title_page(), title_page() == "names")
@@ -492,7 +507,7 @@ func _host() -> void:
 	note("host list rows: %s" % str(rows))
 	var row: Button = qa.button("QA MP Night", null, true)
 	if row != null:
-		await qa.click(row)
+		await press(row)
 	await click_text("Host Selected World")
 	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
 	var code3 := String(net().code) if net() else ""
@@ -737,7 +752,7 @@ func _recent_rejoin(code: String, who: String) -> String:
 				break
 	note("%s recent rows: %s" % [who, str(texts_with("QA MP") + texts_with("night"))])
 	if btn != null:
-		await qa.click(btn)
+		await press(btn)
 		var t0 := Time.get_ticks_msec()
 		while Time.get_ticks_msec() - t0 < 40000:
 			await qa.frames(1)
@@ -831,6 +846,9 @@ func _perf() -> void:
 		await wait_flag("all_in", 300.0)
 	await qa.wait(3.0)
 	var n = net()
+	if n == null:
+		check("%s has a session for the perf stretch" % role, "a session", "none", false)
+		return
 	var t0 := Time.get_ticks_msec()
 	var turns0: int = n.ls.turns_run
 	var tick0: int = main.sim.tick
