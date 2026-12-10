@@ -162,6 +162,7 @@ func _build_strip(_g, c) -> void:
 		var cd := Goals.card(id)
 		var card := _panel()
 		card.name = "Card_" + String(id)
+		col.add_child(card)                      # in the tree first: _wrap measures with the theme's pixel font
 		var v := VBoxContainer.new()
 		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		GameTheme.set_sep(v, 0)
@@ -182,7 +183,6 @@ func _build_strip(_g, c) -> void:
 			parts.append(Goals.step_text(st, c))
 		var s := _label(v, "")
 		s.text = _wrap(s, ", ".join(parts), GameTheme.px(CARD_TEXT_W))
-		col.add_child(card)
 
 func _build_check(g, c) -> void:
 	var cd := Goals.card(g.active)
