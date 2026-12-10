@@ -31,6 +31,7 @@ const T = Defs.Terrain
 const C = Defs.Creature
 const SUB := Defs.SUB
 const Pathfind = preload("res://sim/pathfind.gd")
+const Raids = preload("res://sim/army/raids.gd")
 
 static var reach_checks := 0      # debug/bench: herd-spot reach checks run (QA-2)
 static var reach_usec := 0        # ... and their total cost in microseconds
@@ -60,6 +61,10 @@ var _n1 := false            # exactly one present player of two or more (fast pa
 var _hero0 := Vector2i.ZERO
 var _home0 := Vector2i.ZERO
 var _acol = null            # the colony _agent() found its colonist in
+## Army H12 (lane army-raids-wire): the sim's raids object (sim/army/raids.gd), set by Sim; NOT saved. Read only at a
+## multiplayer spawn: each present player's night pack is Raids.creature_pack(per, raids.colony_mod_bp(pid, tick)),
+## so a shielded colony (offline, return window, new-colony / re-protection) gets no pack. null = unchanged.
+var raids = null
 
 func step(sim) -> void:
 	var ps: Array = sim.players
@@ -429,9 +434,12 @@ func _spawn(sim, night: bool) -> void:
 	for i in _pres.size():
 		var hero: Vector2i = _hero_t[i]
 		var home: Vector2i = _home_t[i]
-		_spawn_stalker(sim, hero, per)
+		var n := per if raids == null else Raids.creature_pack(per, raids.colony_mod_bp(_pres[i], int(sim.tick)))
+		if n <= 0:
+			continue   # shielded colony: no pack round its hero or home
+		_spawn_stalker(sim, hero, n)
 		if Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE:
-			_spawn_stalker(sim, home, per)
+			_spawn_stalker(sim, home, n)
 
 func _spawn_stalker(sim, z: Vector2i, per: int) -> void:
 	if count_near(C.STALKER, z, Defs.CREATURE_ZONE) < per:
