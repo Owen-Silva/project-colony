@@ -38,6 +38,7 @@ static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, 
 const GEN_GAME := 2
 static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Climate = preload("res://sim/biomes/climate.gd")   # BIO-WIDE: the wide start-set roll for new gen 2 worlds
 
 var seed: int = 0
 var tick: int = 0
@@ -381,7 +382,10 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	_reset_players()
 	seed = world_seed
 	tick = 0
-	world = World.new(seed, gen if gen > 0 else gen_new_worlds)
+	var g := gen if gen > 0 else gen_new_worlds
+	# BIO-WIDE: a new gen 2 home planet rolls 10-12 Earth-like biomes (saved as "biomes"; older gen 2 saves keep
+	# the 4-6 roll they were made with, see from_dict)
+	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 else PackedByteArray())
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
 	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
@@ -2325,6 +2329,8 @@ func to_dict() -> Dictionary:
 		for i in range(1, players.size()):
 			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
 		d["players"] = pl
+	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
+		d["biomes"] = world.biome_set().hex_encode()
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	return d
@@ -2359,7 +2365,9 @@ func _player_dict(p) -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	_reset_players()   # MP-CORE: player 0 loads below exactly as before; "players" (optional) adds the rest at the end
 	seed = String(d["seed"]).to_int()
-	world = World.new(seed, int(d.get("gen", 1)))   # BIO-GEN: saves before v6 have no "gen" = gen 1
+	# BIO-GEN: saves before v6 have no "gen" = gen 1. BIO-WIDE: gen 2 saves before v7 have no "biomes" = the old
+	# 4-6 roll (Climate.roll_start_set, World's default), so their terrain and biomes stay bit-identical.
+	world = World.new(seed, int(d.get("gen", 1)), String(d.get("biomes", "")).hex_decode())
 	rng.seed = _rng_seed(seed)
 	rng.state = String(d["rng_state"]).to_int()
 	tick = int(d["tick"])

@@ -149,16 +149,46 @@ func test_biomes_start_set_rules(t) -> void:
 	t.check(sizes[0] > 0 and sizes[1] > 0 and sizes[2] > 0, "all of 4, 5 and 6 occur")
 	t.check(Climate.new(9).biomes == Climate.roll_start_set(9), "Climate.new(seed) rolls the start ss")
 
+## BIO-WIDE (roll 2): new gen 2 worlds roll 10-12 of the 14 Earth biomes; temperate first, then a cold and a warm
+## pick, always one dry (desert/badlands) and one wet (swamp/jungle/bamboo). Roll 1 above stays frozen.
+func test_biomes_wide_set_rules(t) -> void:
+	var bad := []
+	var sizes := PackedInt32Array([0, 0, 0])
+	for s in range(1, 501):
+		var ss := Climate.roll_start_set_wide(s)
+		var ok := ss.size() >= 10 and ss.size() <= 12 and ss.size() <= Biomes.EARTH_POOL.size() and ss[0] == B.TEMPERATE
+		ok = ok and Biomes.COLD_PICK.has(int(ss[1])) and Biomes.WARM_PICK.has(int(ss[2]))
+		ok = ok and (ss.has(B.DESERT) or ss.has(B.BADLANDS)) and (ss.has(B.SWAMP) or ss.has(B.JUNGLE) or ss.has(B.BAMBOO))
+		for i in ss.size():
+			ok = ok and Biomes.EARTH_POOL.has(int(ss[i])) and ss.find(ss[i]) == i
+		ok = ok and ss == Climate.roll_start_set_wide(s)
+		if not ok:
+			bad.append("%d:%s" % [s, ss.hex_encode()])
+		else:
+			sizes[ss.size() - 10] += 1
+	print("BIOCORE wide sets 1-500: sizes 10/11/12 = %d/%d/%d" % [sizes[0], sizes[1], sizes[2]])
+	t.check(bad.is_empty(), "wide sets follow the BIO-WIDE rules: %s" % [bad])
+	t.check(sizes[0] > 0 and sizes[1] > 0 and sizes[2] > 0, "all of 10, 11 and 12 occur")
+	t.check(Climate.new(9, Climate.roll_start_set_wide(9)).biomes == Climate.roll_start_set_wide(9), "Climate takes a given set")
+
 ## Seeds 1-50, start set, land on a SWEEP_STEP grid: every set biome >= 2% of land, TEMPERATE >= 15% of the
 ## landing band's land.
 func test_biomes_rule_sweep(t) -> void:
+	_rule_sweep(t, false)
+
+## Wide start sets (BIO-WIDE, 10-12 biomes, new gen 2 worlds) on gen 2 terrain: the same two rules.
+func test_biomes_rule_sweep_wide(t) -> void:
+	_rule_sweep(t, true)
+
+func _rule_sweep(t, wide: bool) -> void:
 	var t0 := Time.get_ticks_msec()
 	var low := []
 	var band_low := []
 	var min_band := 1000
+	var min_pm := 1000
 	for s in range(1, 51):
-		var g = WorldGen.new(s)
-		var c := Climate.new(s)
+		var g = WorldGen.new(s, 2, Climate.roll_start_set_wide(s)) if wide else WorldGen.new(s)
+		var c = g.climate if wide else Climate.new(s)
 		var cnt := PackedInt32Array()
 		cnt.resize(Biomes.COUNT)
 		var land := 0
@@ -179,14 +209,17 @@ func test_biomes_rule_sweep(t) -> void:
 						band_temp += 1
 		for b in c.biomes:
 			var pm := 1000 * cnt[b] / maxi(1, land)
+			min_pm = mini(min_pm, pm)
 			if pm < 20:
 				low.append("s%d:%s=%d" % [s, Biomes.key(b), pm])
 		var bt := 1000 * band_temp / maxi(1, band_land)
 		min_band = mini(min_band, bt)
 		if bt < 150:
 			band_low.append("s%d=%d" % [s, bt])
-	print("BIOCORE sweep seeds 1-50 step %d: %d set biomes under 2%%, %d seeds under 15%% band temperate (min %d per-mille), %d ms" % [
-		SWEEP_STEP, low.size(), band_low.size(), min_band, Time.get_ticks_msec() - t0])
+	print("BIOCORE sweep%s seeds 1-50 step %d: %d set biomes under 2%%, %d seeds under 15%% band temperate (min %d per-mille), smallest set biome %d per-mille, %d ms" % [
+		" WIDE" if wide else "", SWEEP_STEP, low.size(), band_low.size(), min_band, min_pm, Time.get_ticks_msec() - t0])
+	if wide and not low.is_empty():
+		print("BIOCORE sweep WIDE low: %s" % [low])
 	t.check(low.is_empty(), "every set biome covers >= 2%% of sampled land: %s" % [low])
 	t.check(band_low.is_empty(), "TEMPERATE >= 15%% of land in the landing band: %s" % [band_low])
 

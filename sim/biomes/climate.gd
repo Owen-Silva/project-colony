@@ -51,7 +51,9 @@ func _init(world_seed: int, biome_set: PackedByteArray = PackedByteArray()) -> v
 	hot_g = in_set[B.GEYSER] == 1
 	_build_luts()
 
-## The home planet's start set: 4-6 of the locked 14-pool, TEMPERATE first (contract section 4).
+## The home planet's start set: 4-6 of the locked 14-pool, TEMPERATE first (contract section 4). ROLL 1: FROZEN.
+## Gen 2 worlds made before BIO-WIDE (saves with no "biomes" key) keep this roll for life; new worlds roll
+## roll_start_set_wide and store their set in the save (Sim.to_dict "biomes").
 static func roll_start_set(world_seed: int) -> PackedByteArray:
 	var h := WorldGen._ihash(world_seed, 77, 991)
 	var k := 4 + h % 3
@@ -59,6 +61,35 @@ static func roll_start_set(world_seed: int) -> PackedByteArray:
 	var i := 0
 	while out.size() < k and i < 64:
 		var b: int = Biomes.EARTH_POOL[WorldGen._ihash(world_seed, 78 + i, 991) % Biomes.EARTH_POOL.size()]
+		if not out.has(b):
+			out.append(b)
+		i += 1
+	var f := 0
+	while out.size() < k:
+		if not out.has(f):
+			out.append(f)
+		f += 1
+	return out
+
+## BIO-WIDE (Owen: an Earth-like home planet should have more than 4 biomes): new gen 2 home planets roll
+## WIDE_MIN..WIDE_MIN + 2 (10-12) of the 14-pool. Slot order: TEMPERATE, a cold pick, a warm pick, a dry pick
+## (desert / badlands) and a wet pick (swamp / jungle / bamboo) when the cold / warm picks left them out, then the
+## rest by hash. Placement stays the climate's (latitude-led), so cold sits poleward and hot equatorward.
+const WIDE_MIN := 10
+const DRY_PICK := [B.DESERT, B.BADLANDS]
+const WET_PICK := [B.SWAMP, B.JUNGLE, B.BAMBOO]
+
+static func roll_start_set_wide(world_seed: int) -> PackedByteArray:
+	var h := WorldGen._ihash(world_seed, 177, 991)
+	var k := WIDE_MIN + h % 3
+	var out := PackedByteArray([B.TEMPERATE, Biomes.COLD_PICK[(h >> 4) % 3], Biomes.WARM_PICK[(h >> 6) % 5]])
+	if not (out.has(B.DESERT) or out.has(B.BADLANDS)):
+		out.append(DRY_PICK[(h >> 9) % 2])
+	if not (out.has(B.SWAMP) or out.has(B.JUNGLE) or out.has(B.BAMBOO)):
+		out.append(WET_PICK[(h >> 11) % 3])
+	var i := 0
+	while out.size() < k and i < 96:
+		var b: int = Biomes.EARTH_POOL[WorldGen._ihash(world_seed, 178 + i, 991) % Biomes.EARTH_POOL.size()]
 		if not out.has(b):
 			out.append(b)
 		i += 1

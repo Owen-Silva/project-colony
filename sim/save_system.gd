@@ -15,12 +15,15 @@ extends RefCounted
 ## only for a multiplayer world (Sim.mp_world()): player 0's identity, then every pid >= 1 player with the same keys
 ## player 0 has at the top level. Player 0 stays at the top level; no key = one player; older builds ignore it.
 ## v6 (BIO-GEN): "sim" carries "gen" (1 = original worlds, 2 = biome worlds); older saves have none = gen 1.
+## v7 (BIO-WIDE): a gen 2 "sim" carries "biomes" (hex of the planet's start set, slot order; new worlds roll 10-12
+## biomes); a v6 gen 2 save has none = the 4-6 roll from its seed (Climate.roll_start_set), so it loads unchanged.
+## Older builds refuse v7 (they would re-roll the old set and get another world).
 ## Older versions are migrated in _migrate(), never rejected.
 
 const Defs = preload("res://sim/defs.gd")
 
 const SAVE_FORMAT := "project-colony-save"
-const SAVE_VERSION := 6
+const SAVE_VERSION := 7
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
@@ -83,6 +86,9 @@ static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 6:
 		# v5 had no world gen: Sim.from_dict reads a missing "gen" as 1 (the original worlds, bit-identical).
 		d["version"] = 6
+	if from_version < 7:
+		# v6 had no "biomes": Sim.from_dict rolls a gen 2 world's old 4-6 set from its seed (bit-identical).
+		d["version"] = 7
 	return d
 
 static func save_file(path: String, sim, settings_version: int) -> String:

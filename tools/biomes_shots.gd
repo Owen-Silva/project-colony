@@ -11,6 +11,7 @@ const Defs = preload("res://sim/defs.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const Ambient = preload("res://game/art/ambient.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
+const Probe = preload("res://tools/bio_landing_probe.gd")   # BIO-LANDING: nearest tile of each biome from home
 
 class Errs extends Logger:
 	var count := 0
@@ -155,7 +156,20 @@ func _plan(s) -> Array:
 							hi = m
 					seen_pairs[key] = true
 					borders.append([Vector2i(hi, y), "border_%s_%s" % [Biomes.KEYS[b], Biomes.KEYS[e]]])
-	var r: Array = [{"spot": "home", "zoom": 2.0, "tag": "home"}]
+	var r: Array = [{"spot": "home", "zoom": 2.0, "tag": "home"}, {"spot": "home", "zoom": 0.5, "tag": "home"}]
+	# BIO-LANDING: the NEAREST land tile of each other biome from home (what a new player meets first)
+	var home: Vector2i = s.colony.home
+	var tiles := {}
+	var dist: Dictionary = Probe.nearest(g, home, set_, 6000, tiles)
+	for b in set_:
+		if b == Biomes.B.TEMPERATE:
+			continue
+		if dist.has(b):
+			var t: Vector2i = tiles[b]
+			print("BIOSHOT nearest %s d=%d tile %d,%d" % [Biomes.NAMES[b], dist[b], t.x, t.y])
+			r.append({"spot": t, "zoom": 2.0, "tag": "nearest_" + Biomes.KEYS[b]})
+		else:
+			print("BIOSHOT nearest %s d=>6000 (none found)" % Biomes.NAMES[b])
 	for b in set_:
 		if found.has(b):
 			r.append({"spot": found[b], "zoom": 2.0, "tag": "biome_" + Biomes.KEYS[b], "want": b})

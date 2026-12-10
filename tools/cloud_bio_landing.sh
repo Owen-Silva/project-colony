@@ -2,7 +2,9 @@
 # Lane bio-landing: tools/bio_landing_probe.gd (gen 2 landings, the nearest land tile of every other biome of the
 # set from each home, landing time); headless, Linux. Env BL_SEEDS / BL_MP / BL_MAX pass through.
 # cloudtest --committed --timeout 60 -- "bash tools/cloud_bio_landing.sh"
-# Judge by "BIOLAND SUMMARY".
+# Then (BL_EXTRA=0 skips) the BIO-WIDE perf tools (tools/biomes_gencost.gd "BIOGEN", tools/biomes_gen2.gd "GEN2") and
+# the test files matching BL_TESTS (default test_biomes_) through tests/run_tests.gd.
+# Judge by "BIOLAND SUMMARY", "BIOGEN WIDE", "GEN2 cost" and the runner's "N passed, M failed".
 set -u
 unset COLONY_WORLDGEN
 REL=https://github.com/godotengine/godot/releases/download/4.7.2-stable
@@ -18,3 +20,8 @@ fi
 git log --oneline -1 2>/dev/null
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . -s tools/bio_landing_probe.gd 2>&1 | grep -E "BIOLAND|SCRIPT ERROR|ERROR|Error"
+[ "${BL_EXTRA:-1}" = "0" ] && exit 0
+"$G" --headless --path . -s tools/biomes_gencost.gd 2>&1 | grep -E "BIOGEN|SCRIPT ERROR|ERROR|Error"
+"$G" --headless --path . -s tools/biomes_gen2.gd 2>&1 | grep -E "GEN2|BIOGEN|SCRIPT ERROR|ERROR|Error"
+COLONY_TEST_LOCK=0 COLONY_TEST_ONLY="${BL_TESTS:-test_biomes_}" timeout --signal=KILL 12m "$G" --headless --path . -s tests/run_tests.gd 2>&1 \
+	| grep -E "FAIL|passed|failed|BIOCORE|BIOGEN old|BIOGEN landing|SCRIPT ERROR|Parse Error"

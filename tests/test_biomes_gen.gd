@@ -298,7 +298,7 @@ func test_biomes_gen2_save(t) -> void:
 	var hy: int = s.hero_y / Defs.SUB
 	var txt := SaveSystem.to_json(s, 1)
 	var d: Dictionary = JSON.parse_string(txt)
-	t.check(int(d["version"]) == SaveSystem.SAVE_VERSION and SaveSystem.SAVE_VERSION == 6, "save version 6")
+	t.check(int(d["version"]) == SaveSystem.SAVE_VERSION and SaveSystem.SAVE_VERSION == 7, "save version 7")
 	t.check(int(d["sim"].get("gen", 0)) == 2, "a gen 2 save carries gen 2")
 	var s2 = Sim.new()
 	var err := SaveSystem.from_json(txt, s2)
@@ -308,6 +308,38 @@ func test_biomes_gen2_save(t) -> void:
 		if s2.world.biome(hx + o, hy - o) != s.world.biome(hx + o, hy - o) or s2.world.tile(hx + o, hy + o) != s.world.tile(hx + o, hy + o):
 			same = false
 	t.check(same, "loaded gen 2 world has the same biomes and tiles")
+	# BIO-WIDE: a new gen 2 save stores its wide set; a pre-BIO-WIDE gen 2 save (v6, no "biomes") loads with the
+	# frozen 4-6 roll and the very same world as before (digest over a grid round home vs World.new(seed, 2)).
+	var wide := Climate.roll_start_set_wide(s.seed)
+	t.check(s.world.biome_set() == wide and String(d["sim"].get("biomes", "")) == wide.hex_encode(),
+		"new gen 2 world rolls and saves the wide set (%d biomes)" % wide.size())
+	var dold: Dictionary = d.duplicate(true)
+	dold["version"] = 6
+	dold["sim"].erase("biomes")
+	var s5 = Sim.new()
+	err = SaveSystem.from_json(JSON.stringify(dold, "", true, true), s5)
+	var ref = World.new(s.seed, 2)
+	var old_set := Climate.roll_start_set(s.seed)
+	t.check(err == "" and s5.world.gen_ver == 2 and s5.world.biome_set() == old_set and ref.biome_set() == old_set,
+		"v6 gen 2 save without biomes loads the frozen 4-6 roll (%s, %s)" % [err, s5.world.biome_set().hex_encode() if s5.world else "-"])
+	var ha := HashingContext.new()
+	var hb := HashingContext.new()
+	ha.start(HashingContext.HASH_MD5)
+	hb.start(HashingContext.HASH_MD5)
+	for y in range(hy - 600, hy + 601, 12):
+		var ra := PackedByteArray()
+		var rb := PackedByteArray()
+		for x in range(hx - 600, hx + 601, 12):
+			ra.append(s5.world.tile(x, y))
+			ra.append(s5.world.biome(x, y))
+			rb.append(ref.tile(x, y))
+			rb.append(ref.biome(x, y))
+		ha.update(ra)
+		hb.update(rb)
+	var da := ha.finish().hex_encode()
+	var db := hb.finish().hex_encode()
+	print("BIOGEN old gen 2 save load digest %s vs old-roll world %s" % [da, db])
+	t.check(da == db, "old gen 2 save loads the same world (digest %s == %s)" % [da, db])
 	# A v5 save (no "gen") loads as gen 1; a gen 1 save writes gen 1.
 	d["version"] = 5
 	d["sim"].erase("gen")
