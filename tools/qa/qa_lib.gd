@@ -88,8 +88,14 @@ func shot(name: String) -> String:
 	return fname
 
 ## Window size: DisplayServer + root content size (the game has no stretch mode, so viewport px = window px).
+## lane ui-follow: also pin the window at the screen's top-left. Left where the 1280x720 start window sat (top ~440
+## on the 2560x1600 xvfb screen), a 2560x1440 window hung ~280 px past the bottom; the X pointer is clamped to the screen, so a warp to a low button read back
+## short (CURSOR ... using main.mouse_override), real motion events moved hover off the button between press and
+## release, and the click was lost (the "UIX FAIL 2560x1440 title audit reach worlds" flake).
 func set_window(sz: Vector2i) -> void:
 	DisplayServer.window_set_size(sz)
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_position(Vector2i.ZERO)
 	tree.root.size = sz
 	await frames(4)
 

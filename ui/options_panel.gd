@@ -487,6 +487,14 @@ func show_credits(on: bool) -> void:
 	if credits_button != null:
 		credits_button.set_pressed_no_signal(on)
 
+## Esc inside Options, one layer: the Sound page goes back to the main page (true = handled here). Otherwise false,
+## and the caller closes Options (title: back to home; pause: hud.back() back to the menu).
+func back() -> bool:
+	if sound_page != null and sound_page.visible:
+		show_sound_page(false)
+		return true
+	return false
+
 func show_sound_page(on: bool) -> void:
 	if sound_page == null:
 		return
