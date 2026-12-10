@@ -49,10 +49,10 @@ var _fires: Array = []      # derived each tick: finished campfire tiles (every 
 # Derived at the top of every step() (not saved; heroes do not move and presence does not change inside a step):
 # the PRESENT players in pid order, with their hero tile / hero position (SUB) / home tile / home centre (SUB).
 var _pres := PackedInt32Array()
-var _hero_t := PackedVector2iArray()
-var _hero_s := PackedVector2iArray()
-var _home_t := PackedVector2iArray()
-var _home_s := PackedVector2iArray()
+var _hero_t: Array[Vector2i] = []
+var _hero_s: Array[Vector2i] = []
+var _home_t: Array[Vector2i] = []
+var _home_s: Array[Vector2i] = []
 var _acol = null            # the colony _agent() found its colonist in
 
 func step(sim) -> void:
