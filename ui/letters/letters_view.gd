@@ -1,0 +1,201 @@
+extends RefCounted
+## Letters UI (lane letters-ui): pure helpers shared by the write dialog, the mailbox, the HUD button and the system
+## lines. Read-only on the sim: names, colours, free public stock, the send pre-check, travel and age texts.
+## sim.letters (sim/letters.gd) is null until the first letter: every helper treats null as "no letters yet".
+## Everything here is static and cheap; nothing runs per frame.
+
+const Letters = preload("res://sim/letters.gd")
+const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
+const Player = preload("res://sim/player.gd")
+
+const TPS := 30.0            # sim ticks per second
+const WIND := 1.2            # a land route winds ~1.2x the straight (Chebyshev) distance
+
+## Tests and shots only: a hand-filled sim/letters.gd to read instead of sim.letters (null = the sim's own).
+static var stand_in = null
+
+## sim.letters, or null (also null on a sim without the field: the UI never fails on an older sim).
+static func letters_of(sim):
+	if stand_in != null:
+		return stand_in
+	if sim == null:
+		return null
+	return sim.get("letters")
+
+static func player_ok(sim, pid: int) -> bool:
+	return sim != null and pid >= 0 and pid < sim.players.size() and sim.players[pid] != null
+
+## The player's name: the session roster's (what the Players panel shows) when given, else the sim's, else "Player N".
+static func name_of(sim, pid: int, roster: Dictionary = {}) -> String:
+	if roster.has(pid):
+		var r := String(roster[pid].get("name", "")).strip_edges()
+		if r != "":
+			return r
+	if player_ok(sim, pid):
+		var n := String(sim.players[pid].name).strip_edges()
+		if n != "":
+			return n
+	return "Player %d" % (pid + 1)
+
+static func color_of(sim, pid: int, roster: Dictionary = {}) -> Color:
+	if roster.has(pid) and roster[pid].has("color"):
+		return Player.COLORS[posmod(int(roster[pid].color), Player.COLORS.size())]
+	if player_ok(sim, pid):
+		return Player.COLORS[posmod(int(sim.players[pid].color), Player.COLORS.size())]
+	return Color(0.8, 0.75, 0.65)
+
+## A sys line's colour field: a Color, a Player.COLORS index, or a "#rrggbb" string; anything else = fallback.
+static func line_color(v, fallback: Color) -> Color:
+	if v is Color:
+		return v
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return Player.COLORS[posmod(int(v), Player.COLORS.size())]
+	if v is String and Color.html_is_valid(String(v)):
+		return Color.html(String(v))
+	return fallback
+
+## roster rows (players_info()) by pid.
+static func roster_map(list: Array) -> Dictionary:
+	var out := {}
+	for p in list:
+		out[int(p.get("pid", -1))] = p
+	return out
+
+## Units of resource r the colony can give away now: unreserved stock, and with citizens on only the public share.
+static func free_stock(colony, r: int) -> int:
+	if colony == null or r < 0:
+		return 0
+	var f := int(colony.stock[r]) - int(colony.stock_reserved[r])
+	if colony.cit != null:
+		f = mini(f, int(colony.cit.public_stock(r)))
+	return maxi(0, f)
+
+## [[res id, display name, free]] for every GIFTABLE resource the colony has at least one free unit of.
+static func gift_choices(colony) -> Array:
+	var out: Array = []
+	for id in Commands.GIFTABLE:
+		var r := Defs.res_index(String(id))
+		var f := free_stock(colony, r)
+		if f > 0:
+			out.append([String(id), String(Defs.RES_NAMES[r]), f])
+	return out
+
+static func res_name(r: int) -> String:
+	return String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "goods"
+
+## Max units the gift amount can go to: min(GIFT_CAP, free public stock).
+static func gift_max(colony, res: String) -> int:
+	return mini(Letters.GIFT_CAP, free_stock(colony, Defs.res_index(res))) if res != "" else 0
+
+static func colonists(colony) -> int:
+	return colony.agents.size() if colony != null else 0
+
+## Other players a letter can go to: every seat but mine, not defeated. [pid, ...] in pid order.
+static func recipients(sim, me: int) -> Array:
+	var out: Array = []
+	if sim == null:
+		return out
+	for pid in sim.players.size():
+		var p = sim.players[pid]
+		if pid == me or p == null or p.colony == null or bool(p.defeated):
+			continue
+		out.append(pid)
+	return out
+
+## Why the letter cannot go now ("" = it can). The sim checks again when it applies (and says why in an event).
+static func check(sim, me: int, to: int, text: String, res: String, n: int) -> String:
+	if not player_ok(sim, me) or sim.players[me].colony == null:
+		return "No colony to send from."
+	if not player_ok(sim, to) or to == me:
+		return "Pick who the letter is for."
+	if bool(sim.players[to].defeated):
+		return "That colony is gone."
+	if Letters.clean(text) == "":
+		return "Write something first."
+	var col = sim.players[me].colony
+	if colonists(col) <= 1:
+		return "Your last colonist can't leave home to carry it."
+	var lt = letters_of(sim)
+	if lt != null and lt.out_count(me) >= Letters.MAX_OUT:
+		return "All %d couriers are on the road. Wait for one to come home." % Letters.MAX_OUT
+	if res != "":
+		var r := Defs.res_index(res)
+		if r < 0 or not (res in Commands.GIFTABLE):
+			return "That can't be sent as a gift."
+		if n < 1:
+			return "Pick how much to send."
+		if n > Letters.GIFT_CAP:
+			return "A courier carries at most %d." % Letters.GIFT_CAP
+		var f := free_stock(col, r)
+		if n > f:
+			return "Not enough %s: %d free in the public store." % [res_name(r), f]
+	return ""
+
+## Straight-line (Chebyshev, x wraps) tiles between two colonies' homes.
+static func home_dist(sim, a: int, b: int) -> int:
+	if not player_ok(sim, a) or not player_ok(sim, b) or sim.players[a].colony == null or sim.players[b].colony == null:
+		return 0
+	var ha: Vector2i = sim.players[a].colony.home
+	var hb: Vector2i = sim.players[b].colony.home
+	return maxi(absi(Defs.wrap_dx(hb.x, ha.x)), absi(hb.y - ha.y))
+
+## Estimated one-way travel in seconds: Chebyshev home distance x 1.2 x STEP_T ticks / 30.
+static func travel_secs(dist: int) -> float:
+	return float(dist) * WIND * float(Letters.STEP_T) / TPS
+
+static func travel_text(secs: float) -> String:
+	if secs < 45.0:
+		return "under a minute"
+	var m := maxi(1, roundi(secs / 60.0))
+	return "about %d min" % m
+
+## "just now" / "4 min ago" / "2 h ago" from a sim tick.
+static func ago_text(now_tick: int, tick: int) -> String:
+	var s := maxf(0.0, float(now_tick - tick) / TPS)
+	if s < 60.0:
+		return "just now"
+	if s < 3600.0:
+		return "%d min ago" % int(s / 60.0)
+	return "%d h ago" % int(s / 3600.0)
+
+## The gift line of a letter ("" without one): inbox "+ 20 logs", sent "20 logs, Jake kept 18".
+static func gift_text(l: Dictionary, sent_view: bool, to_name: String = "") -> String:
+	var r := int(l.get("res", -1))
+	var n := int(l.get("n", 0))
+	if r < 0 or n <= 0:
+		return ""
+	var what := "%d %s" % [n, res_name(r)]
+	if not sent_view:
+		var got := int(l.get("got", -1))
+		return "+ %d %s" % [got if got >= 0 else n, res_name(r)]
+	var st := String(l.get("state", ""))
+	if st == "delivered":
+		var got := int(l.get("got", -1))
+		if got >= 0 and got < n:
+			return "%s, %s kept %d (no room for the rest)" % [what, to_name, got]
+		return "%s, %s kept them" % [what, to_name] if got == n else what
+	if st == "lost":
+		return "%s, lost on the road" % what
+	return what
+
+static func state_text(l: Dictionary) -> String:
+	match String(l.get("state", "")):
+		"road":
+			return "On the way"
+		"delivered":
+			return "Delivered"
+		"lost":
+			return "Lost"
+	return ""
+
+## True while a text box has the keyboard (the L key, and every other letters key, must never fire then).
+static func typing(vp: Viewport) -> bool:
+	if vp == null:
+		return false
+	var f := vp.gui_get_focus_owner()
+	return f is LineEdit or f is TextEdit
+
+## Letters are a multiplayer feature: on only with a live session and a seat of my own (a server process: no).
+static func mp_on(net, me: int) -> bool:
+	return net != null and is_instance_valid(net) and me >= 0
