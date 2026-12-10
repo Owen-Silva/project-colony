@@ -7,8 +7,9 @@ extends VBoxContainer
 ## a locked slot is dimmed with a small padlock and never opens (a press shows its hint above the slot).
 ##
 ## Column, bottom to top: the bar, the name of the building in hand (fades after NAME_SHOW_S).
-## The recent-buildings strip (only while a building is in your hand: up to 9, most recently picked first, the
-## one in hand framed; click one to hold it, the wheel cycles them) is NOT in the column (lane hudfix2, 12-05):
+## The off-hand slot (lane qol 12-08, was the 9-building recent strip; Owen: "only one thing at a time similar to
+## minecrafts off hand"): the building held before, shown while it holds one, "F" in its corner; a click, F or the
+## wheel swap it with the hand (main.swap_hand). It is NOT in the column (lane hudfix2, 12-05):
 ## stacked above the health / pack row it covered the tiles 4-6 below the hero at 720p, zoom 1. It is a block of
 ## up to RECENT_COLS x 2 wells on the bar's row, left of it (place_recent); its owner (ColonyHud) parents it.
 ## Two live (uncached) siblings go under `popup_parent`: the More popup (Options / Save / Controls / Console /
@@ -30,7 +31,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 
 const SLOTS := 9
-const RECENT_MAX := 9
+const RECENT_MAX := 1                    # lane qol: one off-hand slot
 const LOCKED_ALPHA := 0.4                # a locked menu / a recent building that still needs research
 const NAME_SHOW_S := 2.0                 # the hand's name fades after this long
 const HINT_S := 2.5                      # a locked slot's hint bubble stays this long after a press
@@ -44,7 +45,7 @@ const RESERVE_ART := 34
 ## the bar (~117 art px each side of the centre) and of the health bar above the bar's row (survival_hud: 131 ..
 ## 6 art px left of the centre, 58 .. 76 art px above the bottom; the 2-row strip is 63 tall). Left end at most
 ## 135 + 134 = 269 art px from the centre: on screen down to the 640-art-px-wide canvas (720p / 1080p).
-const RECENT_COLS := 5
+const RECENT_COLS := 1
 const RECENT_RIGHT_ART := 135
 
 var registry                             # ui/menu_registry.gd
@@ -98,6 +99,15 @@ func _init() -> void:
 		s.gui_input.connect(_on_recent_input.bind(i))
 		_recent_slots.append(s)
 		_recent_icons.append(_icon(s))
+		var fk := Label.new()                      # lane qol: the swap key, as the menu slots' digits
+		GameTheme.set_font(fk, 1)
+		fk.theme_type_variation = &"HudLabel"
+		fk.text = "F"
+		fk.modulate = Color(1, 1, 1, 0.9)
+		fk.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		fk.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		fk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		s.add_child(fk)
 	recent_box.visible = false
 	bar = _tray()
 	add_child(bar)
@@ -259,13 +269,13 @@ func set_hand(kind: String, recent_ids: Array) -> void:
 			_recent_slots[i].visible = id != ""
 			_recent_icons[i].texture = Inventory.icon(id) if id != "" else null
 			var e := Contract.entry(id)
-			_recent_slots[i].tooltip_text = "" if e.is_empty() else "%s\n%s" % [e.name, Contract.cost_text(e.cost)]
+			_recent_slots[i].tooltip_text = "" if e.is_empty() else "Off-hand: %s\n%s\nF, the wheel or a click: swap hands" % [e.name, Contract.cost_text(e.cost)]
 	for i in RECENT_MAX:
 		var sel := i < recent.size() and String(recent[i]) == hand and hand != ""
 		var v: StringName = &"SlotSelected" if sel else &"Slot"
 		if _recent_slots[i].theme_type_variation != v:
 			_recent_slots[i].theme_type_variation = v
-	var show := hand != "" and not recent.is_empty()
+	var show := not recent.is_empty()            # lane qol: the off-hand shows whenever it holds a building
 	if show != recent_box.visible or (show and recent.size() != _placed_n):
 		recent_box.visible = show
 		place_recent()
@@ -439,7 +449,9 @@ static func reserve_px(vp: Vector2) -> float:
 	return float(RESERVE_ART * GameTheme.scale_for(vp))
 
 ## Keep a full-screen menu's root above the bar (so the bar stays visible and clickable while it is open):
-## sets the bottom offset now and on every resize.
+## sets the bottom offset now and on every resize. The resize hook lives only while `c` is in the tree: it is
+## dropped when `c` leaves it (or is freed) and re-added if `c` re-enters, so a freed menu leaves no connection
+## behind on the viewport (a leaked lambda would log "Lambda capture was freed" on every later resize).
 static var _fitted: Array = []           # the roots fit_above keeps above the bar (the flash stays off them)
 
 static func fit_above(c: Control) -> void:
@@ -448,14 +460,19 @@ static func fit_above(c: Control) -> void:
 	var fit := func():
 		if is_instance_valid(c) and c.is_inside_tree():
 			c.offset_bottom = -reserve_px(c.get_viewport().get_visible_rect().size)
-	if c.is_inside_tree():
+	var hook := func():                  # entered a tree: fit now and on every resize of its viewport
 		fit.call()
-		c.get_viewport().size_changed.connect(fit)
-	else:
-		c.tree_entered.connect(func():
-			fit.call()
-			if not c.get_viewport().size_changed.is_connected(fit):
-				c.get_viewport().size_changed.connect(fit), CONNECT_ONE_SHOT)
+		var vp := c.get_viewport()
+		if not vp.size_changed.is_connected(fit):
+			vp.size_changed.connect(fit)
+	var unhook := func():                # leaving the tree (also on free): drop the resize hook
+		var vp := c.get_viewport()
+		if vp != null and vp.size_changed.is_connected(fit):
+			vp.size_changed.disconnect(fit)
+	c.tree_entered.connect(hook)
+	c.tree_exiting.connect(unhook)
+	if c.is_inside_tree():
+		hook.call()
 
 ## Small padlock for a locked slot (9x10, cached).
 static func lock_icon() -> Texture2D:

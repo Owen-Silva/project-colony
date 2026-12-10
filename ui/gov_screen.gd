@@ -1,0 +1,1117 @@
+extends CanvasLayer
+## The Government screen (lane cit-ui, plan phase 2 CIT-UI; DESIGN "People run themselves; Owen is the government").
+## Menu slot 6 (G) in a world with citizens on (ui/cit_ui.gd swaps it in; citizens off = the Economy slot as today).
+## Tabs: Laws (landing presets, rations, levy, shelter grant, work day, night work, immigration), Works crew (hire and
+## fire with `cit_crew`; a hint when public sites wait with no crew), Priorities (public sites waiting, haul priority
+## of public buildings), Petitions (approval + the families' open petitions, Grant / Decline with `cit_petition`),
+## Bounties (open public bounties + a post form, `cit_bounty`), Stockpile (public / families / total per good + the
+## last market day's shortages) and Economy (opens the Economy window after the charter).
+## Every number is live sim state read through sim/citizens/ui_api.gd (read-only). Changes go out only as command dicts
+## (`command` signal -> main enqueues), and a button shows the sim's value, never a local guess, so a refused command
+## simply leaves the old value lit (the sim toasts why). Under each law a plain line says what its current value does
+## (law_effect). A law the colony does not apply (UiApi.LAW_APPLIED false) shows "Coming" with its buttons disabled.
+## Lane gov-laws-ui: petition answers and bounties read the sim through UiApi guards (petitions_answerable,
+## bounties_on), so on a build without them the screen shows no buttons rather than failing.
+## Cost: closed = nothing (hidden, processing off). Open = one refresh every POLL_S of the shown tab: labels are written
+## only when their text changes and list rows are rebuilt only when the list's signature changes.
+
+signal command(cmd: Dictionary)
+signal open_econ
+signal closed
+signal go_to(aid: int, px: Vector2)   # roster Go: cit_ui closes us, enters Command mode on px, selects aid
+
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Orders = preload("res://sim/orders.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
+
+const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
+	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
+const PANEL_ART := Vector2(600, 284)
+const PAGE_ART := Vector2(584, 214)
+const NAME_W := 70                 # art px of a law's name column
+const BTN_W := 62                  # art px of a choice button
+const POLL_S := 0.25
+const WARN := EUI.BAD
+## Landing presets (plan section 4 "Landing laws"; values are the lead's pick, Balanced = the sim's defaults).
+## [id, name, laws]. What a preset means is built from its values (preset_line), never written by hand here, so it
+## cannot go stale. Used by the Laws tab's Quick set row and the Landing laws card (ui/landing_laws.gd).
+const PRESETS := [
+	["common", "Common camp", {"rations": "equal", "levy": 4000, "shelter_grant": 1}],
+	["balanced", "Balanced", {"rations": "hungry", "levy": 1500, "shelter_grant": 1}],
+	["free", "Free families", {"rations": "off", "levy": 500, "shelter_grant": 0}],
+]
+## Plain words per law value for preset_line (what the sim does: sim/citizens/citizens.gd take_meal, deposit, _grant).
+const RATION_WORDS := {"off": "no public food", "hungry": "public food if a family runs out",
+	"equal": "everyone eats public food first"}
+const GRANT_WORDS := {0: "no help with shelters", 1: "public help with each first shelter"}
+## [law, name, [[value, label], ...], note]
+const LAW_ROWS := [
+	["rations", "Rations", [["off", "Off"], ["hungry", "Hungry only"], ["equal", "Equal shares"]],
+		"Public food for families who run out"],
+	["shelter_grant", "Shelter grant", [[0, "Off"], [1, "On"]], "Public logs for a family's first shelter"],
+	["work_day", "Work day", [["short", "Short"], ["normal", "Normal"], ["long", "Long"]], "How hard everyone works"],
+	["night_work", "Night work", [["home", "Home at dusk"], ["fires", "By the fires"]], "Work in campfire light"],
+]
+## Goods Owen may post a bounty for: [res, label].
+const BOUNTY_GOODS := [[Defs.Res.FOOD, "Food"], [Defs.Res.LOGS, "Logs"], [Defs.Res.STONE, "Stone"]]
+const BOUNTY_UNITS_STEP := 10
+const BOUNTY_UNITS_MAX := 500
+const BOUNTY_REWARD_MAX := 50
+const IMMIGRATION := [["open", "Open"], ["limited", "Limited"], ["closed", "Closed"]]
+const LEVY_STEP := 500
+const COMING := "Coming later: grants, the public stall, land-use painting."
+const HIRE_FIRST := 3
+
+var sim_getter: Callable           # () -> the Sim (cit_ui: main.sim)
+var chartered: Callable            # () -> bool (cit_ui: main.econ_chartered); unset = never
+var root: Control
+var panel: PanelContainer
+var title: Label
+var info: Label
+var tabs: HBoxContainer
+var tab_buttons := {}
+var pages := {}                    # tab id -> VBoxContainer
+var status_label: Label
+var current := "laws"
+var polls := 0                     # refreshes while open (tests: 0 while closed)
+var sent: Array = []               # commands emitted (tests read it; capped)
+# Laws
+var law_buttons := {}              # law -> {value: Button}
+var law_effects := {}              # law -> Label (what the current value does)
+var preset_buttons := {}           # preset id -> Button
+var levy_label: Label
+var levy_note: Label
+# Crew
+var hire_button: Button
+var crew_slots_label: Label
+var crew_pay_label: Label
+var crew_status: Label
+var crew_cost: Label
+var crew_hint: Label
+var crew_rows: Control
+var roster_head: Label
+var roster_box: VBoxContainer
+var roster_rows := {}              # aid -> where Label (tests read the text)
+var roster_go := {}                # aid -> world px Go centres on (refreshed with the rows)
+var picker: Control                # the Move picker overlay (hidden = closed)
+var picker_title: Label
+var picker_now: Label
+var picker_box: VBoxContainer
+var picker_aid := 0
+# Lists (rebuilt on signature change)
+var sites_box: VBoxContainer
+var prio_box: VBoxContainer
+var petitions_box: VBoxContainer
+var petitions_note: Label
+# Bounties
+var bounty_head: Label
+var bounty_box: VBoxContainer
+var bounty_res_buttons := {}       # res -> Button
+var bounty_units_label: Label
+var bounty_reward_label: Label
+var bounty_post: Button
+var bounty_why: Label
+var bounty_res: int = Defs.Res.LOGS
+var bounty_units := 50
+var bounty_reward := 3
+var stock_box: VBoxContainer
+var short_label: Label
+var approval_label: Label
+var approval_bar: ProgressBar
+var econ_open_button: Button
+var econ_note: Label
+var _sig := {}
+var _open := false
+var _since := 0.0
+var _crest_api = null
+
+func _init() -> void:
+	layer = 8
+	root = Control.new()
+	root.name = "GovRoot"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "GovPanel"
+	panel.theme_type_variation = &"GamePanel"
+	GameTheme.set_min(panel, PANEL_ART)
+	center.add_child(panel)
+	var col := EUI.vbox(panel, 3)
+	var top := EUI.hbox(col, 6)
+	title = Label.new()
+	title.text = "Government"
+	title.theme_type_variation = &"PanelTitle"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(title)
+	info = EUI.note(top, "")
+	info.name = "Info"
+	EUI.spacer(top)
+	EUI.note(top, "G or Esc to close")
+	tabs = EUI.hbox(col, 2)
+	tabs.name = "Tabs"
+	for t in TABS:
+		var b := EUI.button(tabs, String(t[1]), 16)
+		b.name = "Tab_" + String(t[0])
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var tid: String = t[0]
+		b.pressed.connect(func(): show_tab(tid))
+		tab_buttons[tid] = b
+	var stack := Control.new()
+	stack.name = "Pages"
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(stack, PAGE_ART)
+	col.add_child(stack)
+	for t in TABS:
+		var pg := EUI.vbox(null, 3)
+		pg.name = "Page_" + String(t[0])
+		pg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		pg.visible = false
+		stack.add_child(pg)
+		pages[String(t[0])] = pg
+	_build_laws(pages["laws"])
+	_build_crew(pages["crew"])
+	_build_priorities(pages["priorities"])
+	_build_petitions(pages["petitions"])
+	_build_bounties(pages["bounties"])
+	_build_stock(pages["stock"])
+	_build_economy(pages["economy"])
+	status_label = EUI.note(col, "")
+	status_label.name = "Status"
+	status_label.clip_text = true
+	root.visible = false
+	set_process(false)
+
+## Godot turns processing on at ready for a script with _process: closed screens stay off.
+func _ready() -> void:
+	set_process(_open)
+
+# --- Open / close ------------------------------------------------------------------------------------------------
+
+func open(_unused = null) -> void:
+	_open = true
+	root.visible = true
+	_since = 0.0
+	_sig.clear()
+	set_process(true)
+	show_tab(current)
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	close_picker()
+	root.visible = false
+	set_process(false)
+	closed.emit()
+
+func toggle() -> void:
+	if _open:
+		close()
+	else:
+		open()
+
+func is_open() -> bool:
+	return _open
+
+func show_tab(id: String) -> void:
+	current = id
+	for tid in pages:
+		pages[tid].visible = tid == id
+		(tab_buttons[tid] as Button).set_pressed_no_signal(tid == id)
+	refresh()
+
+func _process(delta: float) -> void:
+	if not _open:
+		return
+	_since += delta
+	if _since >= POLL_S:
+		_since = 0.0
+		refresh()
+
+func _sim():
+	return sim_getter.call() if sim_getter.is_valid() else null
+
+## Rewrite the header and the shown tab from the sim (labels only on change, lists only on a new signature).
+func refresh() -> void:
+	if not _open:
+		return
+	polls += 1
+	var s = _sim()
+	if not UiApi.on(s):
+		_put(info, "Citizens are off in this world")
+		return
+	_put(info, "Day %d   %d people in %d families   Approval %d" % [int(s.day), UiApi.people(s),
+		UiApi.family_ids(s).size(), UiApi.approval(s)])
+	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
+		var cr := UiApi.crew(s)
+		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay)))
+	match current:
+		"laws": _refresh_laws(s)
+		"crew": _refresh_crew(s)
+		"priorities": _refresh_priorities(s)
+		"petitions": _refresh_petitions(s)
+		"bounties": _refresh_bounties(s)
+		"stock": _refresh_stock(s)
+		"economy": _refresh_economy(s)
+
+# --- Laws --------------------------------------------------------------------------------------------------------
+
+func _build_laws(pg: VBoxContainer) -> void:
+	var pr := EUI.hbox(pg, 3)
+	EUI.cell(pr, "Quick set", NAME_W)
+	for p in PRESETS:
+		var b := _choice(pr, String(p[1]), BTN_W + 16)
+		b.name = "Preset_" + String(p[0])
+		b.tooltip_text = preset_line(p[2])
+		var laws: Dictionary = p[2]
+		b.pressed.connect(func(): _send_preset(laws))
+		preset_buttons[String(p[0])] = b
+	EUI.note(pr, "the landing laws; change any law below")
+	for row in LAW_ROWS:
+		var law: String = row[0]
+		var applied: bool = UiApi.LAW_APPLIED.get(law, false)
+		var h := EUI.hbox(pg, 3)
+		EUI.cell(h, String(row[1]), NAME_W)
+		law_buttons[law] = {}
+		for ch in row[2]:
+			var b := _choice(h, String(ch[1]), BTN_W)
+			b.name = "Law_%s_%s" % [law, str(ch[0])]
+			var v = ch[0]
+			b.pressed.connect(func(): _send_law(law, v))
+			b.disabled = not applied
+			if not applied:
+				b.tooltip_text = "Coming: the colony does not apply this law yet"
+			law_buttons[law][str(v)] = b
+		if not applied:
+			var c := EUI.label(h, "Coming")
+			c.name = "Coming_" + law
+			c.add_theme_color_override(&"font_color", WARN)
+		EUI.note(h, String(row[3]))
+		var eh := EUI.hbox(pg, 3)
+		EUI.cell(eh, "", NAME_W)
+		var ef := EUI.note(eh, "")
+		ef.name = "LawEffect_" + law
+		ef.clip_text = true                       # never wider than the page, whatever the font
+		ef.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ef.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ef.mouse_filter = Control.MOUSE_FILTER_PASS
+		law_effects[law] = ef
+	var lv := EUI.hbox(pg, 3)
+	EUI.cell(lv, "Levy", NAME_W)
+	var minus := EUI.button(lv, "-5%")
+	minus.name = "LevyDown"
+	minus.pressed.connect(func(): _step_levy(-LEVY_STEP))
+	levy_label = EUI.cell(lv, "", 34, true)
+	levy_label.name = "LevyValue"
+	var plus := EUI.button(lv, "+5%")
+	plus.name = "LevyUp"
+	plus.pressed.connect(func(): _step_levy(LEVY_STEP))
+	levy_note = EUI.note(lv, "")
+	var im := EUI.hbox(pg, 3)
+	EUI.cell(im, "Immigration", NAME_W)
+	law_buttons["immigration"] = {}
+	for ch in IMMIGRATION:
+		var b := _choice(im, String(ch[1]), BTN_W)
+		b.name = "Imm_" + String(ch[0])
+		var v: String = ch[0]
+		b.pressed.connect(func(): _send({"type": "set_immigration_policy", "policy": v}, "Immigration: " + v))
+		law_buttons["immigration"][v] = b
+	EUI.note(im, "Who may settle here")
+	EUI.note(pg, COMING)
+
+func _refresh_laws(s) -> void:
+	var laws := UiApi.laws(s)
+	for law in law_buttons:
+		var cur := ""
+		if law == "immigration":
+			cur = String(s.families.policy) if s.get("families") != null else ""
+		else:
+			cur = str(laws.get(law, ""))
+		for v in law_buttons[law]:
+			var b: Button = law_buttons[law][v]
+			b.set_pressed_no_signal(v == cur)
+		if law_effects.has(law):
+			var ef: Label = law_effects[law]
+			_put(ef, law_effect(law, cur))
+			ef.tooltip_text = law_effect_tip(law, cur)
+	for p in PRESETS:
+		var on := true
+		var want: Dictionary = p[2]
+		for k in want:
+			if str(laws.get(k, "")) != str(want[k]):
+				on = false
+		(preset_buttons[String(p[0])] as Button).set_pressed_no_signal(on)
+	var levy: int = int(laws.get("levy", 0))
+	_put(levy_label, EUI.pct(levy))
+	_put(levy_note, "of every family deposit goes public" + ("; over 30% lowers approval" if levy > DC.LEVY_UNPOPULAR
+		else ""))
+
+## What a law's current value does, in one plain line ("" = unknown value). Numbers come from the sim's tables
+## (DC.WORK_DAY_PCT) and gov.update_approval (long -10, short +5).
+static func law_effect(law: String, v) -> String:
+	var vs := str(v)
+	match law:
+		"rations":
+			return ("%s: %s" % [law_label(law, vs), RATION_WORDS[vs]]) if RATION_WORDS.has(vs) else ""
+		"shelter_grant":
+			return ("%s: %s" % [law_label(law, vs), GRANT_WORDS[int(vs)]]) if vs.is_valid_int() and GRANT_WORDS.has(int(vs)) else ""
+		"work_day":
+			var i: int = DC.WORK_DAYS.find(vs)
+			if i < 0:
+				return ""
+			var t := "%s: %d%% work output" % [law_label(law, vs), int(DC.WORK_DAY_PCT[i])]
+			if vs == "long":
+				t += ", families like it less (approval -10)"
+			elif vs == "short":
+				t += ", families like it more (approval +5)"
+			return t
+		"night_work":
+			if vs == "home":
+				return "Home at dusk: everyone stops work and shelters at nightfall"
+			if vs == "fires":
+				return "By the fires: workplaces near a campfire keep working at night; out of the light it is cold"
+	return ""
+
+## The longer hover text under a law's effect line.
+static func law_effect_tip(law: String, v) -> String:
+	match law:
+		"work_day":
+			return "Short 85%, Normal 100%, Long 115% of the usual work output. Long days lower approval, short days raise it."
+		"night_work":
+			if str(v) == "fires":
+				return ("A worker whose workplace is in a campfire's warmth keeps working through the night (never in a storm).\n"
+					+ "Anyone who walks out of the light meets the night cold: it slows them, and on Chill and Hard it hurts.")
+			return "Everyone goes home and shelters at dusk. Choose By the fires to keep work going in campfire light."
+	return ""
+
+## The button label of one law value ("long" -> "Long"), or the value itself.
+static func law_label(law: String, vs: String) -> String:
+	for row in LAW_ROWS:
+		if String(row[0]) == law:
+			for ch in row[2]:
+				if str(ch[0]) == vs:
+					return String(ch[1])
+	return vs
+
+func _send_law(law: String, v) -> void:
+	_send({"type": "cit_law", "name": law, "value": v}, "Law: %s = %s" % [law, str(v)])
+
+func _send_preset(laws: Dictionary) -> void:
+	for cmd in preset_commands(laws):
+		_send(cmd, "")
+	_set_status("Landing laws sent")
+
+## The cit_law commands (no tick yet) that set a preset's laws; with `current` (the sim's laws) only the laws that
+## differ, so picking what is already in force sends nothing.
+static func preset_commands(laws: Dictionary, current: Dictionary = {}) -> Array:
+	var out: Array = []
+	for k in laws:
+		if current.is_empty() or str(current.get(k, "")) != str(laws[k]):
+			out.append({"type": "cit_law", "name": k, "value": laws[k]})
+	return out
+
+## What a preset means for families, in one plain line built from its law values: rations, levy, shelter grant.
+static func preset_line(laws: Dictionary) -> String:
+	var parts: Array = []
+	if laws.has("rations"):
+		parts.append(String(RATION_WORDS.get(str(laws["rations"]), "rations: " + str(laws["rations"]))))
+	if laws.has("levy"):
+		parts.append("%s of what families store goes public" % EUI.pct(int(laws["levy"])))
+	if laws.has("shelter_grant"):
+		parts.append(String(GRANT_WORDS.get(int(laws["shelter_grant"]), "")))
+	var t := "; ".join(parts.filter(func(x): return x != ""))
+	return (t.left(1).to_upper() + t.substr(1) + ".") if t != "" else ""
+
+## The preset row with this id, or [] (unknown id).
+static func preset(id: String) -> Array:
+	for p in PRESETS:
+		if String(p[0]) == id:
+			return p
+	return []
+
+func _step_levy(d: int) -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	var v := clampi(int(UiApi.laws(s).get("levy", 0)) + d, 0, DC.LEVY_MAX)
+	_send_law("levy", v)
+
+# --- Works crew --------------------------------------------------------------------------------------------------
+
+func _build_crew(pg: VBoxContainer) -> void:
+	EUI.heading(pg, "Works crew")
+	EUI.label(pg, "Government workers: they build and run public works and take your orders in Command mode.")
+	hire_button = EUI.button(pg, "Hire a works crew of %d" % HIRE_FIRST, 20)
+	hire_button.name = "HireCrew"
+	hire_button.pressed.connect(func(): _send_crew(HIRE_FIRST, -1))
+	crew_rows = EUI.hbox(pg, 3)
+	var r1: HBoxContainer = crew_rows
+	EUI.cell(r1, "Places", 34)
+	var fire := EUI.button(r1, "Fire all")
+	fire.name = "CrewFireAll"
+	fire.pressed.connect(func(): _send_crew(0, -1))
+	var dn := EUI.button(r1, " - ")
+	dn.name = "CrewDown"
+	dn.pressed.connect(func(): _step_crew(-1, 0))
+	crew_slots_label = EUI.cell(r1, "", 24, true)
+	crew_slots_label.name = "CrewSlots"
+	var up := EUI.button(r1, " + ")
+	up.name = "CrewUp"
+	up.pressed.connect(func(): _step_crew(1, 0))
+	var up5 := EUI.button(r1, "+5")
+	up5.name = "CrewUp5"
+	up5.pressed.connect(func(): _step_crew(5, 0))
+	EUI.cell(r1, "", 12)
+	EUI.cell(r1, "Pay", 22)
+	var pdn := EUI.button(r1, " - ")
+	pdn.name = "PayDown"
+	pdn.pressed.connect(func(): _step_crew(0, -1))
+	crew_pay_label = EUI.cell(r1, "", 96, true)
+	crew_pay_label.name = "CrewPay"
+	var pup := EUI.button(r1, " + ")
+	pup.name = "PayUp"
+	pup.pressed.connect(func(): _step_crew(0, 1))
+	crew_status = EUI.label(pg, "")
+	crew_status.name = "CrewStatus"
+	crew_status.tooltip_text = "Adults volunteer when the pay is worth more to their family than their best other work."
+	crew_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	crew_cost = EUI.note(pg, "")
+	crew_cost.name = "CrewCost"
+	crew_hint = EUI.label(pg, "")
+	crew_hint.name = "CrewHint"
+	crew_hint.add_theme_color_override(&"font_color", WARN)
+	crew_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(crew_hint, Vector2(PAGE_ART.x - 8, 0))
+	_build_roster(pg)
+
+## The hint shown when public works wait (also read by tests): "" = nothing to say.
+static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, food: int) -> String:
+	if sites > 0 and slots == 0:
+		return "%d public site%s waiting and no works crew: only the hero can build %s. Hire a crew above." % [
+			sites, "" if sites == 1 else "s", "it" if sites == 1 else "them"]
+	if slots > 0 and hired == 0:
+		return "No volunteers yet. Families decide about every 2 game minutes; raise the pay if the places stay empty."
+	if pay_need > food:
+		return "The public stock holds %d food: not enough to pay the whole crew at sunrise." % food
+	return ""
+
+func _refresh_crew(s) -> void:
+	var cr := UiApi.crew(s)
+	var slots: int = int(cr.slots)
+	var hired: int = int(cr.hired)
+	var pay: int = int(cr.pay)
+	hire_button.visible = slots == 0
+	_put(crew_slots_label, str(slots))
+	_put(crew_pay_label, "%d meal%s a day" % [pay, "" if pay == 1 else "s"])
+	_put(crew_status, "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"])
+	var food := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		food += s.colony.cit.public_stock(r)
+	var need := hired * pay
+	_put(crew_cost, "Paid at sunrise from public food: %d x %d = %d meals a day (public food now %d)." % [hired, pay,
+		need, food])
+	var t := crew_hint_text(slots, hired, UiApi.public_sites(s).size(), need, food)
+	_put(crew_hint, t)
+	crew_hint.visible = t != ""
+	_refresh_roster(s)
+
+# --- Crew roster (lane crew-work): who works where, Go, Move -----------------------------------------------------
+## One row per crew member: crest, family, their job and place in words (UiApi.where_text), Go (cit_ui centres Command
+## mode on their workplace and selects them) and Move (the picker: a public job with room -> cit_post; an unfinished
+## public site -> a build order; a work area -> area_assign; Back to auto -> cit_post bid 0). Rows are rebuilt only
+## when the crew changes; the where text is rewritten on change at POLL_S while this tab is open.
+
+func _build_roster(pg: VBoxContainer) -> void:
+	roster_head = EUI.heading(pg, "Who works where")
+	roster_head.name = "RosterHead"
+	roster_box = EUI.scroll(pg, Vector2(0, 46))
+	roster_box.name = "Roster"
+	_build_picker()
+
+func _refresh_roster(s) -> void:
+	var rows := UiApi.crew_rows(s)
+	roster_head.visible = not rows.is_empty()
+	var sig := ""
+	for r in rows:
+		sig += "%d:%d," % [int(r.aid), int(r.crest)]
+	if _sig.get("roster", "") != sig:
+		_sig["roster"] = sig
+		EUI.clear(roster_box)
+		roster_rows.clear()
+		for r in rows:
+			var aid: int = int(r.aid)
+			var h := EUI.hbox(roster_box, 3)
+			h.name = "CrewRow_%d" % aid
+			_crest(h, int(r.crest))
+			EUI.cell(h, "Family %d" % int(r.crest), 50)
+			var l := EUI.cell(h, "", 120)
+			l.name = "CrewWhere_%d" % aid
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l.mouse_filter = Control.MOUSE_FILTER_PASS
+			var go := EUI.button(h, " Go ")
+			go.name = "CrewGo_%d" % aid
+			go.tooltip_text = "Show where they work (or them, with no job) in Command mode and select them"
+			go.pressed.connect(func(): _go(aid))
+			var mv := EUI.button(h, "Move")
+			mv.name = "CrewMove_%d" % aid
+			mv.tooltip_text = "Send them to another public job, a site or a work area"
+			mv.pressed.connect(func(): open_picker(aid))
+			roster_rows[aid] = l
+	roster_go.clear()
+	for r in rows:
+		var l: Label = roster_rows.get(int(r.aid))
+		if l != null:
+			_put(l, String(r.text))
+			l.tooltip_text = String(r.text)
+		roster_go[int(r.aid)] = Vector2(int(r.gx), int(r.gy))
+	if picker.visible:
+		if not roster_go.has(picker_aid):
+			close_picker()           # they left the crew while the picker was open
+		else:
+			_refresh_picker(s)
+
+func _go(aid: int) -> void:
+	if not roster_go.has(aid):
+		return
+	go_to.emit(aid, roster_go[aid])
+
+func _build_picker() -> void:
+	picker = Control.new()
+	picker.name = "MovePicker"
+	picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	picker.mouse_filter = Control.MOUSE_FILTER_STOP
+	picker.visible = false
+	root.add_child(picker)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.35)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.gui_input.connect(_picker_dim_input)
+	picker.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picker.add_child(center)
+	var pp := PanelContainer.new()
+	pp.name = "PickerPanel"
+	pp.theme_type_variation = &"GamePanel"
+	GameTheme.set_min(pp, Vector2(300, 190))
+	center.add_child(pp)
+	var col := EUI.vbox(pp, 2)
+	picker_title = EUI.heading(col, "")
+	picker_title.name = "PickerTitle"
+	picker_now = EUI.note(col, "")
+	picker_now.name = "PickerNow"
+	picker_now.clip_text = true
+	picker_box = EUI.scroll(col, Vector2(0, 128))
+	picker_box.name = "PickerList"
+	var bot := EUI.hbox(col, 3)
+	var auto := EUI.button(bot, "Back to auto")
+	auto.name = "PickAuto"
+	auto.tooltip_text = "Let them choose public work themselves again"
+	auto.pressed.connect(func(): _pick_auto())
+	EUI.spacer(bot)
+	var cancel := EUI.button(bot, "Cancel")
+	cancel.name = "PickCancel"
+	cancel.pressed.connect(close_picker)
+
+func _picker_dim_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed:
+		close_picker()
+
+## Open the Move picker for one crew member (the roster's Move button; lane bldg-crew: also the building panel's Move,
+## with this screen closed: then the picker stands alone on this layer, themed as the screen, till it closes).
+func open_picker(aid: int) -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	_park_picker(not _open)
+	picker_aid = aid
+	picker.visible = true
+	_sig.erase("picker")
+	_refresh_picker(s)
+
+func close_picker() -> void:
+	if picker != null:
+		picker.visible = false
+		_park_picker(false)
+	picker_aid = 0
+
+func _park_picker(alone: bool) -> void:
+	var p: Node = self if alone else root
+	if picker.get_parent() != p:
+		picker.reparent(p, false)
+		picker.theme = root.theme if alone else null
+
+func picker_open() -> bool:
+	return picker != null and picker.visible
+
+func _refresh_picker(s) -> void:
+	var a = s.colony.agent(picker_aid)
+	if a == null:
+		close_picker()
+		return
+	var cr := _crest_of(s, a)
+	_put(picker_title, "Move a worker from Family %d" % cr)
+	_put(picker_now, "Now: " + UiApi.where_text(UiApi.where(s, a)))
+	var op := UiApi.post_options(s, picker_aid)
+	var sig := str(picker_aid) + "|"
+	for b in op.buildings:
+		sig += "b%d:%d:%d:%d," % [int(b.id), int(b.n), int(b.full), int(b.here)]
+	for st in op.sites:
+		sig += "s%d:%d," % [int(st.id), int(st.progress) / maxi(1, int(st.build))]
+	for ar in op.areas:
+		sig += "a%d:%d:%d," % [int(ar.id), int(ar.left), int(ar.paused)]
+	if _sig.get("picker", "") == sig:
+		return
+	_sig["picker"] = sig
+	EUI.clear(picker_box)
+	EUI.note(picker_box, "Public jobs")
+	if op.buildings.is_empty():
+		EUI.label(picker_box, "  No finished public buildings with jobs yet")
+	for b in op.buildings:
+		var t := "%s   %d/%d working" % [_kind_name(String(b.kind)), int(b.n), int(b.cap)]
+		if bool(b.here):
+			t += "   (works here now)"
+		elif bool(b.full):
+			t += "   full"
+		var btn := EUI.button(picker_box, t)
+		btn.name = "PickB_%d" % int(b.id)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.disabled = bool(b.full)
+		var bid: int = int(b.id)
+		var kind: String = String(b.kind)
+		btn.pressed.connect(func(): _pick_building(bid, kind))
+	if not op.sites.is_empty():
+		EUI.note(picker_box, "Public sites to build")
+	for st in op.sites:
+		var pct := int(st.progress) / maxi(1, int(st.build))
+		var btn := EUI.button(picker_box, "Build the %s   %d%% done" % [_kind_name(String(st.kind)), pct])
+		btn.name = "PickS_%d" % int(st.id)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var sx: int = int(st.x)
+		var sy: int = int(st.y)
+		var kind: String = String(st.kind)
+		btn.pressed.connect(func(): _pick_site(sx, sy, kind))
+	if not op.areas.is_empty():
+		EUI.note(picker_box, "Work areas")
+	for ar in op.areas:
+		var t := "Work area %d: %s   %d tile%s left" % [int(ar.id), String(ar.kind), int(ar.left),
+			"" if int(ar.left) == 1 else "s"]
+		if bool(ar.paused):
+			t += "   (paused)"
+		var btn := EUI.button(picker_box, t)
+		btn.name = "PickA_%d" % int(ar.id)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var arid: int = int(ar.id)
+		btn.pressed.connect(func(): _pick_area(arid))
+
+func _crest_of(s, a) -> int:
+	var hid := int(a.get("hh", 0))
+	return int(s.colony.cit.hh.crest[hid]) if s.colony.cit.hh.is_alive(hid) else 0
+
+func _pick_building(bid: int, kind: String) -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": bid}, "Sent to work at the %s" % _kind_name(kind))
+
+func _pick_site(x: int, y: int, kind: String) -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": 0}, "")     # Move = moved: off any post first (same tick, in order)
+	_send(Commands.order(0, "target", [aid], x, y), "Sent to build the %s" % _kind_name(kind))
+
+func _pick_area(area_id: int) -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": 0}, "")
+	_send(Orders.cmd_edit(0, "area_assign", area_id, 0, [aid]), "Sent to work area %d" % area_id)
+
+func _pick_auto() -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": 0}, "Back to choosing their own public work")
+
+func _send_crew(slots: int, pay: int) -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	var cr := UiApi.crew(s)
+	var n := clampi(slots, 0, DC.CREW_SLOTS_MAX)
+	var p: int = int(cr.pay) if pay < 0 else clampi(pay, 0, 20)
+	_send({"type": "cit_crew", "slots": n, "pay": p}, crew_line(n, int(cr.hired), p))
+
+const CREW_LINE_HEAD := "Works crew: "
+## The bottom status line after a crew order; _refresh_crew rewrites it from the sim each poll.
+static func crew_line(slots: int, hired: int, pay: int) -> String:
+	return "%s%d place%s, %d hired, %d meal%s a day each" % [CREW_LINE_HEAD, slots, "" if slots == 1 else "s", hired, pay,
+		"" if pay == 1 else "s"]
+
+func _step_crew(d_slots: int, d_pay: int) -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	var cr := UiApi.crew(s)
+	_send_crew(int(cr.slots) + d_slots, int(cr.pay) + d_pay)
+
+# --- Priorities --------------------------------------------------------------------------------------------------
+
+func _build_priorities(pg: VBoxContainer) -> void:
+	var row := EUI.hbox(pg, 8)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var l := EUI.vbox(row, 2)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	EUI.heading(l, "Public works waiting")
+	EUI.note(l, "Built by the works crew and the hero")
+	sites_box = EUI.scroll(l, Vector2(0, 150))
+	sites_box.name = "Sites"
+	var r := EUI.vbox(row, 2)
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	EUI.heading(r, "Haul priority")
+	EUI.note(r, "Haulers serve high-priority public buildings first")
+	prio_box = EUI.scroll(r, Vector2(0, 150))
+	prio_box.name = "Prio"
+
+func _refresh_priorities(s) -> void:
+	var sites := UiApi.public_sites(s)
+	var sig := str(sites)
+	if _sig.get("sites", "") != sig:
+		_sig["sites"] = sig
+		EUI.clear(sites_box)
+		if sites.is_empty():
+			EUI.note(sites_box, "No public sites waiting. Place public works with Build (1).")
+		for d in sites:
+			var h := EUI.hbox(sites_box, 4)
+			EUI.cell(h, _kind_name(String(d.kind)), 120)
+			var b: int = maxi(1, int(d.build))
+			EUI.cell(h, "not started" if int(d.progress) == 0 else "%d%% built" % (int(d.progress) / b), 70, true)
+	var bl := UiApi.public_buildings(s)
+	var unlocked: bool = s.colony.tech.rule_unlocked("work_orders")
+	sig = str(bl) + str(unlocked)
+	if _sig.get("prio", "") != sig:
+		_sig["prio"] = sig
+		EUI.clear(prio_box)
+		if not unlocked:
+			EUI.note(prio_box, "Research %s to set priorities." % s.colony.tech.name_of("work_orders"))
+		if bl.is_empty():
+			EUI.note(prio_box, "No public buildings that make or take goods yet.")
+		for d in bl:
+			var h := EUI.hbox(prio_box, 2)
+			EUI.cell(h, _kind_name(String(d.kind)), 96)
+			for v in [0, 1, 2]:
+				var b := _choice(h, ["Low", "Normal", "High"][v], 40)
+				b.set_pressed_no_signal(int(d.prio) == v)
+				b.disabled = not unlocked
+				var id: int = int(d.id)
+				var pv: int = v
+				b.pressed.connect(func(): _send(Commands.set_priority(0, id, pv), "Priority sent"))
+
+# --- Petitions ---------------------------------------------------------------------------------------------------
+
+func _build_petitions(pg: VBoxContainer) -> void:
+	var h := EUI.hbox(pg, 6)
+	EUI.heading(h, "Approval")
+	approval_bar = EUI.bar(h, 100)
+	approval_bar.max_value = 100
+	approval_label = EUI.label(h, "")
+	approval_label.name = "Approval"
+	petitions_note = EUI.note(pg, "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	petitions_note.name = "PetitionsNote"
+	petitions_note.clip_text = true
+	GameTheme.set_min(petitions_note, Vector2(PAGE_ART.x - 8, 0))
+	petitions_box = EUI.scroll(pg, Vector2(0, 160))
+	petitions_box.name = "Petitions"
+
+func _refresh_petitions(s) -> void:
+	var a := UiApi.approval(s)
+	approval_bar.value = a
+	_put(approval_label, "%d of 100" % a)
+	var ps := UiApi.petitions(s)
+	var answer := UiApi.petitions_answerable(s)
+	var days: int = int(UiApi.dc("PROMISE_DAYS", 2))
+	_put(petitions_note, ("Grant: a public site for it goes down now; build it within %d days. Decline: approval falls." % days)
+		if answer else "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	var sig := "%s|%s|%d" % [str(ps), str(answer), int(s.day)]
+	if _sig.get("pet", "") == sig:
+		return
+	_sig["pet"] = sig
+	EUI.clear(petitions_box)
+	if ps.is_empty():
+		EUI.note(petitions_box, "No open petitions.")
+	for p in ps:
+		var crest: int = int(p[0])
+		var hid: int = int(p[2])
+		var granted: int = int(p[3]) if p.size() > 3 else 0
+		var h := EUI.hbox(petitions_box, 4)
+		h.name = "Petition_%d" % hid
+		_crest(h, crest)
+		var l := EUI.label(h, "Family %d asks for %s" % [crest, String(p[1])])
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.tooltip_text = l.text
+		if granted > 0:
+			var st := EUI.label(h, granted_text(granted, int(s.day), days))
+			st.name = "PetState_%d" % hid
+			st.add_theme_color_override(&"font_color", WARN if granted + days - int(s.day) <= 0 else EUI.MUTED)
+		elif answer:
+			var g := EUI.button(h, "Grant")
+			g.name = "PetGrant_%d" % hid
+			g.tooltip_text = ("Promise it: the government places it as a public site now (approval +5).\n"
+				+ "Built within %d days: approval +10. Not built in time: approval -15 and they ask again." % days)
+			g.pressed.connect(func(): _answer_petition(hid, crest, "grant"))
+			var d := EUI.button(h, "Decline")
+			d.name = "PetDecline_%d" % hid
+			d.tooltip_text = "Say no: approval -10, and this family will not ask again for %d days." % int(
+				UiApi.dc("DECLINE_QUIET_DAYS", 3))
+			d.pressed.connect(func(): _answer_petition(hid, crest, "decline"))
+
+## The state line of a granted petition: days left to build it (granted on game day `granted`, `days` to keep it).
+static func granted_text(granted: int, today: int, days: int) -> String:
+	var left := granted + days - today
+	if left <= 0:
+		return "Granted: build it today"
+	return "Granted: build it within %d day%s" % [left, "" if left == 1 else "s"]
+
+## Grant or decline a family's petition (`cit_petition`); a refusal comes back as the sim's toast like every command.
+func _answer_petition(hid: int, crest: int, answer: String) -> void:
+	_send({"type": "cit_petition", "hid": hid, "answer": answer}, ("Granted Family %d's petition" if answer == "grant"
+		else "Declined Family %d's petition") % crest)
+
+# --- Bounties (lane gov-laws-ui) ----------------------------------------------------------------------------------
+## Public bounties (`cit_bounty`): Owen offers meals from the public food per 10 units of a good; families whose own
+## work pays less take it, gather by hand and deliver to the public stock, paid as they deliver. At most BOUNTY_MAX
+## open. The form (good, amount, pay) is local until Post; the list is the sim's (UiApi.bounty_rows).
+
+func _build_bounties(pg: VBoxContainer) -> void:
+	var how := EUI.note(pg, "Families take a bounty when it pays better than their own work; each delivery is paid from public food.")
+	how.name = "BountyHow"
+	how.clip_text = true
+	GameTheme.set_min(how, Vector2(PAGE_ART.x - 8, 0))
+	bounty_head = EUI.heading(pg, "")
+	bounty_head.name = "BountyHead"
+	bounty_box = EUI.scroll(pg, Vector2(0, 70))
+	bounty_box.name = "BountyList"
+	EUI.heading(pg, "Post a bounty")
+	var gr := EUI.hbox(pg, 3)
+	EUI.cell(gr, "Good", NAME_W)
+	for g in BOUNTY_GOODS:
+		var r: int = int(g[0])
+		var b := _choice(gr, String(g[1]), 44)
+		b.name = "BountyRes_%d" % r
+		b.pressed.connect(func(): _set_bounty_form(r, bounty_units, bounty_reward))
+		bounty_res_buttons[r] = b
+	var ur := EUI.hbox(pg, 3)
+	EUI.cell(ur, "Amount", NAME_W)
+	var udn := EUI.button(ur, " - ")
+	udn.name = "BountyUnitsDown"
+	udn.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units - BOUNTY_UNITS_STEP, bounty_reward))
+	bounty_units_label = EUI.cell(ur, "", 70, true)
+	bounty_units_label.name = "BountyUnits"
+	var uup := EUI.button(ur, " + ")
+	uup.name = "BountyUnitsUp"
+	uup.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units + BOUNTY_UNITS_STEP, bounty_reward))
+	var pr := EUI.hbox(pg, 3)
+	EUI.cell(pr, "Pay", NAME_W)
+	var pdn := EUI.button(pr, " - ")
+	pdn.name = "BountyRewardDown"
+	pdn.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units, bounty_reward - 1))
+	bounty_reward_label = EUI.cell(pr, "", 130, true)
+	bounty_reward_label.name = "BountyReward"
+	var pup := EUI.button(pr, " + ")
+	pup.name = "BountyRewardUp"
+	pup.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units, bounty_reward + 1))
+	var po := EUI.hbox(pg, 6)
+	EUI.cell(po, "", NAME_W)
+	bounty_post = EUI.button(po, "Post bounty")
+	bounty_post.name = "BountyPost"
+	bounty_post.pressed.connect(_post_bounty)
+	bounty_why = EUI.note(po, "")
+	bounty_why.name = "BountyWhy"
+	bounty_why.clip_text = true
+	bounty_why.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	bounty_why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+## "3 meals per 10 logs".
+static func pay_text(res: int, reward: int) -> String:
+	return "%d meal%s per %d %s" % [reward, "" if reward == 1 else "s", BOUNTY_UNITS_STEP, _res_name(res)]
+
+## Who is gathering for a bounty: takers is the number of colonists on it (citizens.bounty_takers), or a list of them.
+static func takers_text(takers) -> String:
+	var n: int = (takers as Array).size() if takers is Array else (takers.size() if takers is PackedInt32Array else int(takers))
+	if n <= 0:
+		return "nobody on it yet"
+	return "%d %s on it" % [n, "person" if n == 1 else "people"]
+
+static func _res_name(res: int) -> String:
+	return String(Defs.RES_NAMES[res]) if res >= 0 and res < Defs.RES_NAMES.size() else "?"
+
+func _set_bounty_form(res: int, units: int, reward: int) -> void:
+	bounty_res = res
+	bounty_units = clampi(units, BOUNTY_UNITS_STEP, BOUNTY_UNITS_MAX)
+	bounty_reward = clampi(reward, 1, BOUNTY_REWARD_MAX)
+	refresh()
+
+func _refresh_bounties(s) -> void:
+	var on := UiApi.bounties_on(s)
+	var rows := UiApi.bounty_rows(s)
+	var most: int = int(UiApi.dc("BOUNTY_MAX", 3))
+	_put(bounty_head, "Open bounties: %d of %d" % [rows.size(), most])
+	var sig := str(on) + str(rows)
+	if _sig.get("bounty", "") != sig:
+		_sig["bounty"] = sig
+		EUI.clear(bounty_box)
+		if not on:
+			EUI.note(bounty_box, "Bounties are not in this build yet.")
+		elif rows.is_empty():
+			EUI.note(bounty_box, "No open bounties. Post one below.")
+		for r in rows:
+			var id: int = int(r.get("id", 0))
+			var res: int = int(r.get("res", 0))
+			var h := EUI.hbox(bounty_box, 4)
+			h.name = "Bounty_%d" % id
+			EUI.cell(h, _res_name(res).capitalize(), 50)
+			EUI.cell(h, "%d / %d" % [int(r.get("done", 0)), int(r.get("units", 0))], 60, true)
+			EUI.cell(h, "", 6)
+			EUI.cell(h, pay_text(res, int(r.get("reward", 0))), 130)
+			EUI.cell(h, takers_text(r.get("takers", 0)), 100)
+			var paid := EUI.cell(h, "paid %d meals" % int(r.get("paid", 0)), 90)
+			paid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var cb := EUI.button(h, "Cancel")
+			cb.name = "BountyCancel_%d" % id
+			cb.tooltip_text = "Take the bounty down: nobody is paid for this good after now"
+			cb.pressed.connect(func(): _send({"type": "cit_bounty", "op": "cancel", "id": id}, "Bounty cancelled"))
+	for r in bounty_res_buttons:
+		(bounty_res_buttons[r] as Button).set_pressed_no_signal(int(r) == bounty_res)
+	_put(bounty_units_label, "%d %s" % [bounty_units, _res_name(bounty_res)])
+	_put(bounty_reward_label, pay_text(bounty_res, bounty_reward))
+	var food := 0
+	for fr in Defs.FOOD_EAT_ORDER:
+		food += s.colony.cit.public_stock(fr)
+	var why := ""
+	if not on:
+		why = "Bounties are not in this build yet"
+	elif rows.size() >= most:
+		why = "%d bounties open: cancel one to post another" % most
+	bounty_post.disabled = why != ""
+	bounty_post.tooltip_text = why
+	_put(bounty_why, why if why != "" else "Costs up to %d meals of public food (now %d), paid as they deliver" % [
+		bounty_units / BOUNTY_UNITS_STEP * bounty_reward, food])
+
+func _post_bounty() -> void:
+	if bounty_post.disabled:
+		return
+	_send({"type": "cit_bounty", "op": "post", "res": bounty_res, "units": bounty_units, "reward": bounty_reward},
+		"Bounty posted: %d %s at %s" % [bounty_units, _res_name(bounty_res), pay_text(bounty_res, bounty_reward)])
+
+# --- Stockpile ---------------------------------------------------------------------------------------------------
+
+func _build_stock(pg: VBoxContainer) -> void:
+	EUI.note(pg, "The public stock is yours (landing supplies, the levy, the hero and the crew); families own the rest.")
+	var hd := EUI.hbox(pg, 4)
+	EUI.cell(hd, "Good", 90)
+	EUI.cell(hd, "Public", 60, true)
+	EUI.cell(hd, "Families", 60, true)
+	EUI.cell(hd, "Total", 60, true)
+	stock_box = EUI.scroll(pg, Vector2(0, 140))
+	stock_box.name = "Stock"
+	short_label = EUI.note(pg, "")
+	short_label.name = "Shortage"
+	short_label.clip_text = true
+	GameTheme.set_min(short_label, Vector2(PAGE_ART.x - 8, 0))
+
+func _refresh_stock(s) -> void:
+	var rows := UiApi.stock_rows(s)
+	var sig := str(rows)
+	if _sig.get("stock", "") != sig:
+		_sig["stock"] = sig
+		EUI.clear(stock_box)
+		if rows.is_empty():
+			EUI.note(stock_box, "The depots are empty.")
+		for r in rows:
+			var h := EUI.hbox(stock_box, 4)
+			EUI.cell(h, Defs.RES_NAMES[int(r[0])], 90)
+			EUI.cell(h, EUI.num(int(r[1])), 60, true)
+			EUI.cell(h, EUI.num(int(r[2])), 60, true)
+			EUI.cell(h, EUI.num(int(r[3])), 60, true)
+	var sh := UiApi.shortage(s)
+	var parts: Array = []
+	for e in sh:
+		parts.append("%s (wanted %d, offered %d)" % [Defs.RES_NAMES[int(e[0])], int(e[1]), int(e[2])])
+	_put(short_label, "No market day yet." if sh.is_empty() and int(s.colony.cit.stats().get("market_days", 0)) == 0
+		else ("Short at the last market day: " + ", ".join(parts) if not parts.is_empty() else "Nothing short at the last market day."))
+
+# --- Economy -----------------------------------------------------------------------------------------------------
+
+func _build_economy(pg: VBoxContainer) -> void:
+	pg.alignment = BoxContainer.ALIGNMENT_CENTER
+	var h := EUI.heading(pg, "Economy")
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	econ_note = EUI.label(pg, "")
+	econ_note.name = "EconNote"
+	econ_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var c := CenterContainer.new()
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pg.add_child(c)
+	econ_open_button = EUI.button(c, "Open the Economy window", 20)
+	econ_open_button.name = "OpenEcon"
+	econ_open_button.pressed.connect(func(): open_econ.emit())
+
+func _refresh_economy(_s) -> void:
+	var on: bool = chartered.is_valid() and bool(chartered.call())
+	econ_open_button.visible = on
+	_put(econ_note, "Money, taxes, wages and businesses run in the Economy window." if on
+		else "No economy yet: " + MenuRegistry.HINT_ECONOMY.to_lower() + ".\nUntil then families barter at market day.")
+
+# --- Helpers -----------------------------------------------------------------------------------------------------
+
+func _choice(parent: Control, text: String, art_w: int) -> Button:
+	var b := EUI.button(parent, text)
+	b.toggle_mode = true
+	GameTheme.set_min(b, Vector2(art_w, 15))
+	return b
+
+func _crest(parent: Control, n: int) -> void:
+	if _crest_api == null:
+		_crest_api = load("res://ui/cit_ui.gd")
+	_crest_api.crest_rect(parent, n)
+
+static func _kind_name(kind: String) -> String:
+	return String(Defs.bdef(kind).get("name", kind))
+
+func _send(cmd: Dictionary, what: String) -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	cmd["tick"] = int(s.tick)
+	sent.append(cmd)
+	if sent.size() > 64:
+		sent.pop_front()
+	command.emit(cmd)
+	if what != "":
+		_set_status(what)
+
+func _set_status(t: String) -> void:
+	_put(status_label, t)
+
+static func _put(l: Label, t: String) -> void:
+	if l.text != t:
+		l.text = t

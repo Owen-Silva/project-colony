@@ -10,6 +10,15 @@ extends CanvasLayer
 ## rows only when a deal lands.
 ## Layout in art px (640x360 canvas, x3 at 1080p, x2 at 720p): one GamePanel PANEL_W wide, about 330 tall: title
 ## row; civ cards (scroll) beside the goods table (two columns, 8 + 7 rows of 16); DEAL_ROWS deal rows; footer.
+## News (lane worldview): the bottom card has two tabs, Deals and News. News = trade.news (met, caravans on the
+## way, swaps, empty trips, a caravan that came home to ruins), newest first, NEWS_ROWS kept, only lines about
+## civilizations you have met (visible_news: a caravan of a civ that has not met you yet stays hidden). The
+## screen itself is locked until the first contact, so nothing shows before it. Big items (contact, each swap)
+## already toast through sim.event (sim/trade.gd); the tab adds no toast of its own.
+## Citizens (lane pub-priv-stock, a world with sim.colony.cit): the depot holds public goods and families' goods and
+## traders only ever get the public share (sim/trade.gd sells through Colony.withdraw). So Have is the public share, in
+## the brass Public colour (game/art/own_marks.gd), the Have head's tooltip says so, and each row's tooltip names the
+## families' share. Citizens off: the table is as before.
 
 const Defs = preload("res://sim/defs.gd")
 const Trade = preload("res://sim/trade.gd")
@@ -18,6 +27,9 @@ const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.\nFamilies' goods are theirs: traders never get them."
 
 signal command(cmd: Dictionary)
 
@@ -32,6 +44,7 @@ const ICON := 11                         # icon size in art px (as the inventory
 const ROW_H := 11                        # one text line with an icon
 const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move this often (1 s at 1x)
 const SPLIT := 8                         # goods 0..SPLIT-1 in the left column, the rest on the right
+const NEWS_ROWS := 12                    # news lines kept on the tab (the scroll shows DEAL_ROWS of them)
 const NUM_GAP := 0                       # QA V-10: a blank after the Have number (+ one more row separation: 4 art px to the - button)
 
 var sim                                  # main sets it at creation and on a new world / load
@@ -50,6 +63,15 @@ var no_deals_label: Label
 var defaults_button: Button
 var civ_cards: Array = []                # one Control per met civ, met_ids() order (tests)
 var deal_rows: Array = []                # one Control per shown deal, newest first (tests)
+var news_box: VBoxContainer              # the News tab's rows (lane worldview)
+var news_rows: Array = []                # one Control per shown news line, newest first (tests)
+var no_news_label: Label
+var deals_tab: Button
+var news_tab: Button
+var _news_on := false
+var _news_n := -1
+var _news_last = null
+var _news_met := -1
 var levers: Array = []                   # per good r: {minus, plus, auto, sell, buy (Buttons), keep (Label), have, row}
 
 var _open := false
@@ -71,6 +93,9 @@ var _c_keep := PackedInt32Array()
 var _c_res := PackedInt32Array()
 var _c_sell := PackedInt32Array()
 var _c_buy := PackedInt32Array()
+var _c_fam := PackedInt32Array()          # lane pub-priv-stock: the families' share shown in each row's tooltip
+var _cit_on := false                     # citizens on in the shown sim: Have = the public share, in brass
+var _have_heads: Array = []              # the two "Have" column heads
 
 func _init() -> void:
 	layer = 11   # above the HUD (10): its Speed/Zoom badge and toasts sat on the full-width panel; Esc closes this before the pause menu
@@ -125,7 +150,7 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
-	var want := deals_box.get_combined_minimum_size().y
+	var want := (news_box if _news_on else deals_box).get_combined_minimum_size().y
 	var other := panel.get_combined_minimum_size().y - deals_scroll.custom_minimum_size.y
 	var key := "%s|%d|%d" % [vp, int(want), int(other)]
 	if key == _fit_key:
@@ -185,6 +210,9 @@ func refresh(p_sim) -> void:
 	var ds: Array = tr.deals
 	if ds.size() != _deal_n or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
 		_build_deal_rows(p_sim)
+	var ns: Array = tr.news
+	if ns.size() != _news_n or tr.met.size() != _news_met or (not ns.is_empty() and not is_same(ns.back(), _news_last)):
+		_build_news_rows(p_sim)
 	_fit()
 
 ## The Have column: exact up to 5 digits, then "123k" (the column is as wide as "99999").
@@ -250,6 +278,9 @@ func _reset_caches() -> void:
 	_civ_tick = -1
 	_deal_n = -1
 	_deal_last = null
+	_news_n = -1
+	_news_last = null
+	_news_met = -1
 	_civ_ids = [null]                    # never equal to a real id list: the cards are rebuilt
 	_c_have = _blank()                   # (packed arrays are values: each one is replaced, not resized in a loop)
 	_c_raw = _blank()
@@ -257,6 +288,22 @@ func _reset_caches() -> void:
 	_c_res = _blank()
 	_c_sell = _blank()
 	_c_buy = _blank()
+	_c_fam = _blank()
+
+## Lane pub-priv-stock: citizens on / off changed: the Have numbers turn brass (public) or back, the Have heads get
+## or lose their tooltip, and every row is set again.
+func _set_cit(on: bool) -> void:
+	_cit_on = on
+	for hd in _have_heads:
+		(hd as Label).tooltip_text = HAVE_PUBLIC_TIP if on else ""
+		(hd as Label).mouse_filter = Control.MOUSE_FILTER_PASS if on else Control.MOUSE_FILTER_IGNORE
+	for L in levers:
+		var hl: Label = (L as Dictionary).have
+		if on:
+			hl.add_theme_color_override(&"font_color", OwnMarks.PUBLIC_TEXT)
+		else:
+			hl.remove_theme_color_override(&"font_color")
+	_c_have = _blank()
 
 static func _blank() -> PackedInt32Array:
 	var a := PackedInt32Array()
@@ -267,8 +314,15 @@ static func _blank() -> PackedInt32Array:
 func _sync_levers(s, tr) -> void:
 	var c = s.colony
 	var custom := false
+	var cit = UiApi.cit(s)
+	if (cit != null) != _cit_on:
+		_set_cit(cit != null)
 	for r in Defs.RES_COUNT:
-		var have := int(c.stock[r])
+		var total := int(c.stock[r])
+		var have := total                # with citizens: the public share (traders never get families' goods)
+		if cit != null:
+			have = clampi(int(cit.public_stock(r)), 0, total)
+		var fam := total - have
 		var raw := int(tr.keep[r])
 		var k := int(tr.keep_of(c, r))
 		var res := int(c.stock_reserved[r])
@@ -276,9 +330,10 @@ func _sync_levers(s, tr) -> void:
 		var bu := int(bool(tr.buy[r]))
 		if raw >= 0 or bool(se) != Trade.default_sell(r) or bu == 0:   # food is not for sale by default
 			custom = true
-		if have == _c_have[r] and raw == _c_raw[r] and k == _c_keep[r] and res == _c_res[r] and se == _c_sell[r] and bu == _c_buy[r]:
+		if have == _c_have[r] and raw == _c_raw[r] and k == _c_keep[r] and res == _c_res[r] and se == _c_sell[r] and bu == _c_buy[r] and fam == _c_fam[r]:
 			continue
 		_c_have[r] = have
+		_c_fam[r] = fam
 		_c_raw[r] = raw
 		_c_keep[r] = k
 		_c_res[r] = res
@@ -299,14 +354,20 @@ func _sync_levers(s, tr) -> void:
 		(L.minus as Button).disabled = k <= 0
 		_set_toggle(L.sell, se == 1)
 		_set_toggle(L.buy, bu == 1)
-		var spare := maxi(0, have - res - k)
-		var lack := maxi(0, k - have)
+		var spare := maxi(0, mini(total - res - k, have))    # as the sim: above keep, unreserved, public only
+		var lack := maxi(0, k - total)                       # as the sim (Trade.lack): families' goods count here
 		var tip := "%s: you have %d. Keep at least %d%s." % [_res_name(r), have, k, " (auto)" if raw < 0 else ""]
+		if cit != null:
+			tip = "%s: you have %d public. Keep at least %d%s." % [_res_name(r), have, k, " (auto)" if raw < 0 else ""]
+			if fam > 0:
+				tip += "\nFamilies hold %d more: theirs, traders never get them." % fam
 		if se == 1:
 			tip += "\nSell yes: traders may take what is above %d (%d now)." % [k, spare]
 		else:
 			tip += "\nSell no: traders never take it."
-		if bu == 1:
+		if bu == 1 and cit != null:
+			tip += "\nBuy yes: traders may bring it while the depot holds less than %d, families' goods too (%d short now)." % [k, lack]
+		elif bu == 1:
 			tip += "\nBuy yes: traders may bring it while you have less than %d (%d short now)." % [k, lack]
 		else:
 			tip += "\nBuy no: traders never bring it."
@@ -544,6 +605,7 @@ func _lever_table(parent: Control) -> VBoxContainer:
 	var have := _label(h, "Have", DIM)
 	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	GameTheme.set_min(have, Vector2(_w.have, 0))
+	_have_heads.append(have)
 	_gap(h, NUM_GAP)
 	var keep := _label(h, "Keep at least", DIM)
 	keep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -612,7 +674,20 @@ func _build_deals(col: Control) -> void:
 	var v := VBoxContainer.new()
 	GameTheme.set_sep(v, 2)
 	card.add_child(v)
-	_label(v, "Recent deals", HEADING)
+	var tabs := HBoxContainer.new()
+	GameTheme.set_sep(tabs, 2)
+	v.add_child(tabs)
+	deals_tab = _small_button(tabs, "Recent deals", Vector2.ZERO)
+	news_tab = _small_button(tabs, "News", Vector2.ZERO)
+	var grp := ButtonGroup.new()
+	for b in [deals_tab, news_tab]:
+		b.toggle_mode = true
+		b.button_group = grp
+	deals_tab.set_pressed_no_signal(true)
+	deals_tab.tooltip_text = "Your latest swaps"
+	news_tab.tooltip_text = "What the civilizations you have met did: caravans, swaps, contact"
+	deals_tab.pressed.connect(func(): show_news(false))
+	news_tab.pressed.connect(func(): show_news(true))
 	deals_scroll = ScrollContainer.new()
 	deals_scroll.name = "DealsScroll"
 	deals_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -624,6 +699,69 @@ func _build_deals(col: Control) -> void:
 	GameTheme.set_min(deals_box, Vector2(0, DEAL_ROWS * ROW_H + DEAL_ROWS - 1))
 	deals_scroll.add_child(deals_box)
 	no_deals_label = _label(deals_box, "No deals yet. Each civilization in reach checks once a day for a swap worth the trip.", DIM)
+	news_box = VBoxContainer.new()
+	news_box.name = "NewsBox"
+	news_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	news_box.visible = false
+	GameTheme.set_sep(news_box, 1)
+	GameTheme.set_min(news_box, Vector2(0, DEAL_ROWS * ROW_H + DEAL_ROWS - 1))
+	deals_scroll.add_child(news_box)
+	no_news_label = _label(news_box, "No news yet.", DIM)
+
+## Bottom card: the News tab (true) or Recent deals (false).
+func show_news(on: bool) -> void:
+	_news_on = on
+	news_box.visible = on
+	deals_box.visible = not on
+	news_tab.set_pressed_no_signal(on)
+	deals_tab.set_pressed_no_signal(not on)
+	deals_scroll.scroll_vertical = 0
+	_fit_key = ""
+	_fit()
+
+func news_shown() -> bool:
+	return _news_on
+
+## trade.news lines the player may see, newest first, at most n: only about civilizations already met
+## (an unmet civ's caravan on its way to you is news only after contact).
+static func visible_news(tr, n: int = NEWS_ROWS) -> Array:
+	var out: Array = []
+	if tr == null:
+		return out
+	var ns: Array = tr.news
+	for i in range(ns.size() - 1, -1, -1):
+		var e: Dictionary = ns[i]
+		if tr.is_met(int(e.get("civ", -1))):
+			out.append(e)
+			if out.size() >= n:
+				break
+	return out
+
+func _build_news_rows(s) -> void:
+	for row in news_rows:
+		news_box.remove_child(row)
+		row.queue_free()
+	news_rows.clear()
+	var tr = s.trade
+	_news_n = tr.news.size()
+	_news_last = tr.news.back() if not tr.news.is_empty() else null
+	_news_met = tr.met.size()
+	for e in visible_news(tr):
+		var h := HBoxContainer.new()
+		GameTheme.set_sep(h, 3)
+		GameTheme.set_min(h, Vector2(0, ROW_H))
+		h.clip_contents = true
+		h.mouse_filter = Control.MOUSE_FILTER_PASS
+		news_box.add_child(h)
+		var txt := String(e.get("text", ""))
+		h.tooltip_text = txt
+		var when := _label(h, when_text(s, int(e.get("tick", 0))), DIM)
+		GameTheme.set_min(when, Vector2(_w.when, 0))
+		var l := _label(h, txt, HEADING)
+		l.clip_text = true
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		news_rows.append(h)
+	no_news_label.visible = news_rows.is_empty()
 
 func _icon_line(parent: Control, head: String) -> Array:
 	var h := HBoxContainer.new()

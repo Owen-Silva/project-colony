@@ -91,6 +91,8 @@ var _ready := {}              # id -> [start tile key, task, path]: a finished s
 ## market) orders apply to government workers only: the econ lane wires that rule here (apply() and the
 ## selection layer both call it). `colony` is passed so the rule can read buildings / jobs.
 static func can_order(colonist: Dictionary, colony = null) -> bool:
+	if colony != null and colony.get("cit") != null and int(colonist.get("gov", 0)) != 1:
+		return false             # citizens (lane cit1): orders reach the works crew only; families can be encouraged
 	return not colonist.is_empty() and can_work(colonist, colony)
 
 ## Lane command (for lane families: children who can't work): false for someone the colony's families say
@@ -535,8 +537,8 @@ func think(c, a: Dictionary) -> bool:
 		"gather":
 			var tk := int(o.t)
 			if gatherable(c, tk):
-				if int(c.reserved.get(tk, a.id)) != int(a.id):
-					tk = _spread(c, tk)          # someone else is on it: the nearest free one of that kind
+				if int(c.reserved.get(tk, a.id)) != int(a.id) or (not c.others.is_empty() and c.reserved_by_other(tk)):
+					tk = _spread(c, tk)          # someone else is on it (MP-CORE: or another colony's): the nearest free one
 					if tk >= 0:
 						o.t = tk
 				if tk >= 0:
@@ -589,6 +591,8 @@ func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 	var id := int(a.id)
 	if by_agent.has(id) or free.has(id) or not can_work(a, c):
 		return false
+	if c.cit != null and int(a.get("gov", 0)) != 1:
+		return false             # citizens (lane cit1): work areas are crew areas
 	for aid in _open:
 		var ar = areas.get(aid)
 		if ar == null:
@@ -674,12 +678,14 @@ static func _kind_of(c, tk: int) -> int:
 func _spread(c, tk: int) -> int:
 	var kind := _kind_of(c, tk)
 	var p := Defs.key_tile(tk)
+	var shared: bool = not c.others.is_empty()   # MP-CORE (plan bug 4): another colony's reserved tiles are taken
 	for off: Vector2i in c._rings(SPREAD_RINGS):
 		var y := p.y + off.y
 		if off == Vector2i.ZERO or y < 0 or y >= Defs.WORLD_H:
 			continue
 		var k := Defs.tkey(p.x + off.x, y)
-		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y):
+		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y) \
+				and not (shared and c.reserved_by_other(k)):
 			return k
 	return -1
 
@@ -712,6 +718,7 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 	var keep: Array = []
 	var best := -1
 	var best_d := 1 << 30
+	var shared: bool = not c.others.is_empty()   # MP-CORE (plan bug 4): another colony's reserved tiles are taken
 	for tk in ar.left:
 		var p := Defs.key_tile(tk)
 		var dx := absi(Defs.wrap_dx(p.x, at.x))
@@ -724,6 +731,8 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 			continue
 		keep.append(tk)
 		if int(c.reserved.get(tk, a.id)) != int(a.id):
+			continue
+		if shared and c.reserved_by_other(tk):
 			continue
 		best_d = d
 		best = tk
@@ -1109,6 +1118,21 @@ func area_at(tx: int, ty: int) -> int:
 		if posmod(tx - int(ar.x), Defs.WORLD_W) < int(ar.w) and ty >= int(ar.y) and ty < int(ar.y) + int(ar.h):
 			best = maxi(best, int(id))
 	return best
+
+## Lane qol-zones: ids of every area whose rect shares a tile with the rect (x, y, w, h) (x wraps the short way;
+## both rects are at most AREA_MAX wide), sorted (the erase tool sends one area_remove per id, in this order).
+func areas_touching(x: int, y: int, w: int, h: int) -> Array:
+	var out: Array = []
+	for id in areas:
+		var ar: Dictionary = areas[id]
+		var ax := int(ar.x)
+		var ay := int(ar.y)
+		if ay >= y + h or y >= ay + int(ar.h):
+			continue
+		if posmod(ax - x, Defs.WORLD_W) < w or posmod(x - ax, Defs.WORLD_W) < int(ar.w):
+			out.append(int(id))
+	out.sort()
+	return out
 
 ## Area id -> Array of the colonist ids working it: assigned members not done yet, free workers searching for,
 ## walking to or working one of its tiles. One pass over the colonists (the view calls it a few times a second).

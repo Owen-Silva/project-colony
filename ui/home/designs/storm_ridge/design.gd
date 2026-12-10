@@ -14,6 +14,7 @@ signal singleplayer_pressed
 signal options_pressed
 signal quit_pressed
 
+const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const ThemeArt = preload("res://ui/theme/game_theme.gd")
 const UiArt = preload("res://ui/theme/ui_art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -48,7 +49,7 @@ var planet_name := "Veyra":
 		planet_name = v
 		if _planet_label:
 			_planet_label.text = "PLANET  %s" % v.to_upper()
-var version_text := "stage 3 preview":
+var version_text := GameVersion.text():
 	set(v):
 		version_text = v
 		if _version_label:

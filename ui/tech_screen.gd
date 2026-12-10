@@ -23,6 +23,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
@@ -55,6 +56,7 @@ var layout := {}                     # node id -> Vector2i (squeezed col, row)
 var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
+var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
@@ -217,10 +219,10 @@ static func cost_text(tech, id: String) -> String:
 		return "%d / %d" % [tech.progress(id), tech.cost(id)]
 	return "%d pts" % tech.cost(id)
 
-## The hover text: name, cost, description, prereqs, unlocks.
-static func describe(tech, id: String) -> String:
+## The hover text: name, cost, description, prereqs, unlocks. `citizens`: a citizens world (Charter.tech_desc).
+static func describe(tech, id: String, citizens := false) -> String:
 	var n: Dictionary = tech.node(id)
-	var s := "%s (%d pts): %s" % [n.name, int(n.cost), n.desc]
+	var s := "%s (%d pts): %s" % [n.name, int(n.cost), Charter.tech_desc(id, String(n.desc), citizens)]
 	if not n.req.is_empty():
 		var names: Array = []
 		for r in n.req:
@@ -238,6 +240,33 @@ static func node_icon(id: String) -> String:
 	if not n.kinds.is_empty():
 		return "icon/" + String(n.kinds[0])
 	return NODE_ICON.get(id, "")
+
+## The card's icon texture: a code-drawn one for nodes without atlas art (lane qol-wp: Surveying), else the atlas.
+static func node_tex(id: String) -> Texture2D:
+	if id == "surveying":
+		return survey_icon()
+	return Inventory.art_tex(node_icon(id)) if node_icon(id) != "" else null
+
+## Surveying (lane qol-wp): 16x16 pocket compass in our palette (ink rim, brass case, parchment face,
+## red north needle, ink south needle, a brass ring on top). Built once.
+static var _survey_tex: ImageTexture
+const SURVEY_ICON := ["......####......", "......#BB#......", "....##bbbb##....", "...#BBBBBBBB#...",
+	"..#BppppppppB#..", ".#Bpppprrppppb#.", ".#Bpppprrppppb#.", ".#Bppprrrrpppb#.", ".#Bppp#BB#pppb#.",
+	".#Bpppkkkkpppb#.", "..#bpppkkpppb#..", "..#bpppkkpppb#..", "...#bbppppbb#...", "....##bbbb##....",
+	"......####......", "................"]
+
+static func survey_icon() -> ImageTexture:
+	if _survey_tex != null:
+		return _survey_tex
+	var cols := {"#": P.INK, "b": P.BRASS[1], "B": P.BRASS[2], "p": P.PARCHMENT[3], "r": P.ROOF[2], "k": P.INK_SOFT}
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for y in SURVEY_ICON.size():
+		var row: String = SURVEY_ICON[y]
+		for x in row.length():
+			if cols.has(row[x]):
+				img.set_pixel(x, y, cols[row[x]])
+	_survey_tex = ImageTexture.create_from_image(img)
+	return _survey_tex
 
 static func _index(id: String) -> int:
 	for i in Tech.NODES.size():
@@ -272,6 +301,11 @@ func refresh(sim) -> void:
 		return
 	var tech = sim.colony.tech
 	var restyled := false
+	var on := Charter.citizens_world(sim.colony)
+	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
+		_cit_on = on
+		for id in cards:
+			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(Tech.NODES[_index(id)].desc), on)
 	for id in cards:
 		var st := node_state(tech, id)
 		var p: Dictionary = parts[id]
@@ -314,7 +348,7 @@ func refresh(sim) -> void:
 		line += "     Next: " + ", ".join(qn)
 	status.text = line
 	var show := hovered if hovered != "" else cur
-	detail.text = describe(tech, show) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
+	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
 	if restyled:                         # wires + the brass ring only change with a card's state
@@ -416,7 +450,7 @@ func _make_card(id: String) -> Button:
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	icon.texture = Inventory.art_tex(node_icon(id)) if node_icon(id) != "" else null
+	icon.texture = node_tex(id)
 	GameTheme.set_min(icon, Vector2(16, 16))
 	row.add_child(icon)
 	var bar := ProgressBar.new()

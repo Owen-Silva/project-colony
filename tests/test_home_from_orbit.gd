@@ -61,7 +61,7 @@ func scene_test_from_orbit_contract_and_frames(t) -> void:
 	var d = load(SCENE).instantiate()
 	t.check(d.has_signal("singleplayer_pressed") and d.has_signal("options_pressed") and d.has_signal("quit_pressed"), "three signals")
 	t.check("planet_name" in d and d.planet_name == "Veyra", "planet_name defaults to Veyra")
-	t.check("version_text" in d and d.version_text == "stage 3 preview", "version_text default")
+	t.check("version_text" in d and d.version_text == "v" + String(ProjectSettings.get_setting("application/config/version")), "version_text default")
 	t.root.add_child(d)
 	t.check(d.buttons.size() == 3, "three buttons")
 	var names := []

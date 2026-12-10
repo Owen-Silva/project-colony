@@ -9,9 +9,13 @@ extends CanvasLayer
 signal play_world(id: String)
 signal new_world(id: String)
 signal quit_pressed
+signal host_world(id: String)                  # lane lockstep: multiplayer
+signal join_world(code: String, name: String)
 
+const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const Defs = preload("res://sim/defs.gd")
 const Names = preload("res://sim/names.gd")
+const Session = preload("res://net/session.gd")   # lane lockstep: the --mp gate + the saved player name
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
@@ -25,13 +29,13 @@ const DIFF_TEXT := [
 	"The cold, storms and night creatures kill. Lose every colonist and the colony is lost.",
 ]
 const DEFAULT_PLANET := "Veyra"
-const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds"}
+const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds", "join": "worlds"}
 
 var store                        # game/world_store.gd
 var settings                     # ui/settings.gd
 var prefs                        # ui/ui_prefs.gd (main calls load_cfg)
 var seed_hint := ""              # --seed pre-fills the Create New World seed box
-var version_text := "stage 3 preview"
+var version_text := GameVersion.text()
 var design: Node                 # the current design root
 
 var _design_id := ""
@@ -68,6 +72,8 @@ var _type_buttons: Array = []
 var _start_buttons: Array = []
 var _sandbox_box: VBoxContainer
 var _instant_btn: Button
+var _citizens_box: HBoxContainer   # lane cit-bal: the citizens toggle (survival worlds; bound to prefs.citizens)
+var _citizens_btn: Button
 var _type_label: Label
 const WORLD_TYPES := ["survival", "sandbox"]
 const WORLD_TYPE_NAMES := ["Survival", "Sandbox"]
@@ -98,6 +104,8 @@ func _ready() -> void:
 	_pages["create"] = _page_create()
 	_pages["rename"] = _page_rename()
 	_pages["delete"] = _page_delete()
+	if Session.mp_enabled():
+		_pages["join"] = _page_join()     # lane lockstep: only with --mp (hidden from players until the tunnel is live)
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -229,6 +237,8 @@ func show_page(name: String) -> void:
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
+		"join":
+			_join_code.grab_focus()
 
 func _center(content: Control) -> Control:
 	var c := CenterContainer.new()
@@ -302,6 +312,10 @@ func _page_worlds() -> Control:
 	_rename_btn = _button(r2, "Rename", func(): show_page("rename"))
 	_delete_btn = _button(r2, "Delete", func(): show_page("delete"))
 	_button(r2, "Back", back)
+	if Session.mp_enabled():                   # lane lockstep: multiplayer, only with --mp for now
+		var r3 := _hrow(v)
+		_button(r3, "Host Selected World", _host_pressed)
+		_button(r3, "Join a Friend", func(): show_page("join"))
 	return _page_root(v)
 
 func _refresh_worlds() -> void:
@@ -479,6 +493,17 @@ func _page_create() -> Control:
 	_mark_selected_style(_instant_btn)
 	_instant_btn.toggled.connect(func(on: bool): set_instant_build(on))
 	irow.add_child(_instant_btn)
+	_citizens_box = _field_row(v, "Citizens")      # lane cit-bal: the saved setting /citizens on|off also sets
+	_citizens_box.name = "CitizensRow"
+	_citizens_btn = Button.new()
+	_citizens_btn.name = "Citizens"
+	_citizens_btn.theme_type_variation = &"GameButton"
+	_citizens_btn.toggle_mode = true
+	_citizens_btn.custom_minimum_size = Vector2(0, 40)
+	_citizens_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mark_selected_style(_citizens_btn)
+	_citizens_btn.toggled.connect(func(on: bool): set_citizens(on))
+	_citizens_box.add_child(_citizens_btn)
 	set_world_type("survival")
 	var srow := _field_row(v, "Seed")
 	_seed_edit = LineEdit.new()
@@ -554,13 +579,33 @@ func set_world_type(t: String) -> void:
 		_type_buttons[j].set_pressed_no_signal(WORLD_TYPES[j] == world_type)
 	_type_label.text = TYPE_TEXT[world_type]
 	_sandbox_box.visible = world_type == "sandbox"
+	_citizens_box.visible = world_type != "sandbox"   # a sandbox world keeps the old colony
 	set_sandbox_start(sandbox_start)
 	set_instant_build(instant_build)
+	_show_citizens()
 
 func set_sandbox_start(st: String) -> void:
 	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
 	for j in _start_buttons.size():
 		_start_buttons[j].set_pressed_no_signal(SANDBOX_STARTS[j] == sandbox_start)
+
+## Lane cit-bal: new survival worlds land with self-running citizens (on) or the old colony (off). Saved at once in
+## the ui prefs (game/citizens_new_worlds, default on), the same setting /citizens on|off writes.
+func set_citizens(on: bool) -> void:
+	if prefs != null:
+		prefs.citizens = on
+		prefs.save_cfg()
+	_show_citizens()
+
+func citizens_on() -> bool:
+	return prefs == null or bool(prefs.citizens)
+
+func _show_citizens() -> void:
+	if _citizens_btn == null:
+		return
+	var on := citizens_on()
+	_citizens_btn.set_pressed_no_signal(on)
+	_citizens_btn.text = "Self-running citizens: On" if on else "Self-running citizens: Off"
 
 func set_instant_build(on: bool) -> void:
 	instant_build = on
@@ -731,3 +776,36 @@ static func seed_from_text(t: String) -> int:
 	for b in t.to_utf8_buffer():
 		h = ((h ^ b) * 16777619) & 0xffffffff
 	return h & 0x7fffffff
+
+# --- Multiplayer: Join a Friend (lane lockstep) --------------------------------------------------------------------
+
+var _join_code: LineEdit
+var _join_name: LineEdit
+var _join_label: Label
+
+func _page_join() -> Control:
+	var v := _panel("Join a Friend", 520)
+	_join_name = _field(v, "Your name", Session.saved_name(""))
+	_join_name.max_length = 16
+	_join_code = _field(v, "Invite code", "")
+	_join_code.max_length = 12
+	_join_code.placeholder_text = "ABCD-1234"
+	_join_code.text_submitted.connect(func(_t: String): _join_pressed())
+	_join_label = _label(v, "Ask the host for the invite code on their screen.", 15)
+	_join_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var r := _hrow(v)
+	_button(r, "Join", _join_pressed)
+	_button(r, "Back", back)
+	return _page_root(v)
+
+func _host_pressed() -> void:
+	if _selected != "":
+		host_world.emit(_selected)
+
+func _join_pressed() -> void:
+	join_world.emit(_join_code.text, _join_name.text)
+
+## The session's progress / refusal line on the Join page.
+func join_status(text: String) -> void:
+	if _join_label != null and text != "":
+		_join_label.text = text

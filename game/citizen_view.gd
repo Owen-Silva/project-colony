@@ -1,0 +1,764 @@
+extends Node2D
+## Citizens in the world (lane cit-view, plan phase 2 CIT-VIEW, research/self-running-citizens.md 2.5; DESIGN
+## "People run themselves; Owen is the government"). Legibility is core: Owen must SEE who a person belongs to,
+## what a family plans and why, what changed hands at market day and what the people ask of him.
+##   Crests: every family member's tunic in the family's crest colour (game/art/citizens_art.gd, a shared palette-swap
+##     material per colour); a numbered crest banner on every building (and site) a family owns.
+##   Sash: works crew (government workers, the only people who take orders) wear a brass sash: a child sprite kept in
+##     step with its person through the person's own frame_changed / animation_changed signals (no polling).
+##   Intent ghosts: a family's placed-but-unbuilt project shows its finished building as a faint crest-tinted ghost
+##     over the site, with a tag "Family N: kind" + the reason it chose it (hover: the siting reason too).
+##   Market day: when the noon market clears, a bubble over one member of each family that swapped: what it gave
+##     -> what it got (the two biggest goods each way), rising and fading over BUBBLE_S.
+##   Petitions: a sealed scroll over the family's home (or over a member while homeless); hover reads it.
+##   Tooltip (hover any citizen, ghost, owned building or scroll; a click on a private citizen pins it): family, job,
+##     what they are doing, the family's plan and reason, its petition. Private citizens can't be ordered.
+## Cost: flag off = one null check a frame and nothing else (no per-citizen nodes, materials, textures or draws;
+## just this node, its empty banner holder and its layer). Flag on: the
+## crest / sash / banner / ghost / scroll sync runs at SYNC_HZ over agents + buildings (O(n), no allocation per agent
+## besides new nodes); tags redraw only when a ghost moves, the zoom changes or the plan list changes; bubbles draw
+## per frame only while some are up (a few seconds after market day). Hover: one hit test per still cursor.
+## Night (lane cit-view2): the night / grade pass (game/night_overlay.gd, a screen-reading ColorRect on CanvasLayer 1)
+## darkens everything drawn under it. Tags, bubbles and crest banners are labels, so this node lives on its own
+## CanvasLayer 2 ("CitizenLabels", follow_viewport: same world coordinates as world_root, drawn after the grade, under
+## the HUD): they keep full brightness, like UI. Banner sprites sit under it too (z -1, below the tags), each placed
+## by a RemoteTransform2D on its building sprite (engine-side, follows the sprite with no script per frame). The
+## world sprites (tunic material, sash, ghost, petition scroll) stay in the world and take the night tint.
+## Wiring: game/selection_layer.gd setup() makes it (main.selection.cit_view); no main.gd lines.
+## Public / private (lane pub-priv, Owen 12-09: "an abvious thing so you can tell public stuff from private stuff the
+## government cant use"): every thing gets a mark on its front-left corner: the family's pennant (private), the
+## brass-hung public standard (public: OwnMarks.standard), a grey pennant when its family is gone. Marks scale up
+## when zoomed out (OwnershipView.mark_k, set on a zoom change only) so they read at 0.5x / 0.25x. Command mode
+## frames every footprint (game/ownership_view.gd, made only when citizens are on); every building tooltip leads
+## with who owns it (a chip + the line), and with works crew selected, why they can't work a private thing.
+
+const Defs = preload("res://sim/defs.gd")
+const ViewApi = preload("res://sim/citizens/view_api.gd")
+const CitArt = preload("res://game/art/citizens_art.gd")
+const CitWhy = preload("res://ui/cit_why.gd")
+const SelectionPanel = preload("res://ui/selection_panel.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const P = preload("res://game/art/palette.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
+const TPX := Defs.TILE_PX
+
+const SYNC_HZ := 4.0
+const HOVER_S := 0.3             # cursor still this long -> tooltip
+const PIN_S := 6.0               # a clicked private citizen's tooltip stays this long (or until the cursor moves away)
+const MOVE_PX := 8.0             # cursor moves this far: the hover tooltip goes
+const BUBBLE_S := 7.0
+const BUBBLE_RISE := 14.0        # art px a bubble rises over its life
+const GHOST_ALPHA := 0.42
+const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip has all of it)
+const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
+const TIP_HEAD_MAX_W := 0.5      # ownership head row cap (chip + line), so the public line stays one line at 1280
+const CREW_HINT := "Move them to another job: Government (G) > Works crew > Move."
+const PRIVATE_HINT := "Private citizen: families run themselves. Hire crew to give orders."
+
+var main
+var _sim_id := 0
+var _on := false
+var _acc := 0.0
+var _people := {}       # agent id -> {"n": AnimatedSprite2D, "crest": int, "sash": AnimatedSprite2D|null, "kind": String, "scroll": Sprite2D|null}
+var _builds := {}       # building id -> {"s": Sprite2D, "crest": int (-1 public), "side": int, "flag": Sprite2D, "pin", "ghost": Sprite2D|null, "scroll": Sprite2D|null}
+var plans: Array = []   # ViewApi.plans() at the last sync (tests read it)
+var _plan_by_site := {} # site building id -> plan dict
+var _pet_by_hid := {}   # hid -> petition text
+var _tags: Array = []   # [{"site": bid, "crest": n, "l1": String, "l2": String}] drawn by _draw
+var _tag_sum := Vector3.INF   # anchors + zoom checksum of the last tag draw
+var bubbles: Array = [] # [{"hid", "crest", "aid", "gave", "got", "t"}]
+var _mk_key := 0
+var _mk_seen := 0       # last market day whose bubbles were shown (or skipped as old)
+var draws := 0          # _draw calls
+var redraws := 0        # redraw requests (tests: none while nothing changes)
+
+var overlay             # lane pub-priv: game/ownership_view.gd (command-mode frames), made when citizens are on
+var mark_scales := 0     # mark rescale passes (tests: one per zoom change, none while the zoom holds)
+var _mark_zoom := -1.0
+
+var labels: CanvasLayer  # lane cit-view2: parent of this node, above the night grade (see the header)
+var _banners: Node2D     # crest banner sprites (z -1: under the tags drawn by _draw)
+var tip_layer: CanvasLayer
+var tip: PanelContainer
+var tip_label: Label
+var tip_head: HBoxContainer   # lane pub-priv: building tooltips lead with an ownership chip + line (made on first use)
+var tip_chip: TextureRect
+var tip_head_label: Label
+var _tip_box: VBoxContainer
+var tip_what := ""      # "" | "agent:<id>" | "site:<id>" | "bld:<id>" | "pet:<hid>" (tests)
+var _hover_sp := Vector2.INF
+var _hover_t := 0.0
+var _tip_sp := Vector2.INF
+var _pin_t := 0.0
+
+func setup(m) -> void:
+	main = m
+	name = "CitizenView"
+	labels = CanvasLayer.new()
+	labels.name = "CitizenLabels"
+	labels.layer = 2                     # night overlay = 1 (the grade), HUD 5+
+	labels.follow_viewport_enabled = true
+	m.add_child(labels)
+	labels.add_child(self)
+	_banners = Node2D.new()
+	_banners.name = "Banners"
+	_banners.z_index = -1
+	add_child(_banners)
+	tip_layer = CanvasLayer.new()
+	tip_layer.name = "CitizenTip"
+	tip_layer.layer = 7
+	tip_layer.visible = false
+	m.add_child(tip_layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(root)
+	tip_layer.add_child(root)
+	tip = PanelContainer.new()
+	tip.theme_type_variation = &"GameTooltip"
+	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(tip)
+	_tip_box = VBoxContainer.new()
+	_tip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip.add_child(_tip_box)
+	tip_label = Label.new()
+	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_font(tip_label, 1)
+	_tip_box.add_child(tip_label)
+
+func _redraw() -> void:
+	redraws += 1
+	queue_redraw()
+
+func is_on() -> bool:
+	return _on
+
+# --- Frame ---------------------------------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	var sim = main.sim if main != null else null
+	if ViewApi.cit(sim) == null:
+		if _on or not _people.is_empty() or not _builds.is_empty():
+			_clear_all()
+		return
+	if sim.get_instance_id() != _sim_id:
+		_clear_all()
+		_sim_id = sim.get_instance_id()
+		_mk_seen = int(ViewApi.cit(sim).get("_mk_day"))   # a loaded world: no bubbles for a market already past
+	_on = true
+	var wr: Node2D = main.world_root
+	if labels.visible != wr.visible:          # the world hidden (map open, title): its labels too
+		labels.visible = wr.visible
+	if texture_filter != wr.texture_filter:   # nearest at zoom >= 1, mipmaps below (main sets it on world_root)
+		texture_filter = wr.texture_filter
+	if overlay == null:
+		overlay = OwnershipView.new()
+		overlay.setup(main)
+		add_child(overlay)
+	_acc += delta
+	if _acc >= 1.0 / SYNC_HZ:
+		_acc = 0.0
+		sync_now()
+	if main.zoom != _mark_zoom:
+		_scale_marks()
+	overlay.tick()
+	if not bubbles.is_empty():
+		for b in bubbles:
+			b.t += delta
+		bubbles = bubbles.filter(func(b): return b.t < BUBBLE_S)
+		_redraw()
+	else:
+		var sum := _anchor_sum()
+		if sum != _tag_sum:
+			_tag_sum = sum
+			_redraw()
+	_hover(delta)
+
+## One full sync (crests, sashes, banners, ghosts, scrolls, tags, market bubbles). SYNC_HZ from _process; tests
+## call it directly.
+func sync_now() -> void:
+	var sim = main.sim
+	if ViewApi.cit(sim) == null:
+		return
+	_sync_plans(sim)
+	_sync_people(sim)
+	_sync_buildings(sim)
+	_sync_market(sim)
+	if overlay != null:
+		overlay.sync(sim)
+
+func _clear_all() -> void:
+	for id in _people:
+		_drop_person(_people[id])
+	_people.clear()
+	for id in _builds:
+		_drop_build(_builds[id])
+	_builds.clear()
+	plans.clear()
+	_plan_by_site.clear()
+	_pet_by_hid.clear()
+	_tags.clear()
+	bubbles.clear()
+	_on = false
+	_sim_id = 0
+	_tag_sum = Vector3.INF
+	_mark_zoom = -1.0
+	if overlay != null:
+		overlay.clear()
+	_hide_tip()
+	_redraw()
+
+# --- People: tunic crest, crew sash, homeless petition scroll ---------------------------------------------------
+
+func _sync_people(sim) -> void:
+	var cv = main.colony_view
+	var ags: Dictionary = cv._ags
+	var c = sim.colony
+	for a in c.agents:
+		var e = ags.get(a.id)
+		if e == null:
+			continue
+		var n: AnimatedSprite2D = e.n
+		var rec = _people.get(a.id)
+		if rec == null or rec.n != n:
+			if rec != null:
+				_drop_person(rec)
+			rec = {"n": n, "crest": -1, "sash": null, "kind": "", "scroll": null}
+			_people[a.id] = rec
+		var cr := ViewApi.crest_of(sim, a)
+		if cr != rec.crest:
+			rec.crest = cr
+			n.material = CitArt.tunic_material(cr) if cr > 0 else null
+		var kind := String(n.get_meta("kind", "colonist"))
+		var want: bool = ViewApi.is_crew(a) and CitArt.SASH_KINDS.has(kind)
+		if want and (rec.sash == null or rec.kind != kind):
+			_drop_sash(rec)
+			var s := AnimatedSprite2D.new()
+			s.name = "CrewSash"
+			s.sprite_frames = CitArt.sash_frames(cv.art, kind)
+			s.centered = false
+			n.add_child(s)
+			rec.sash = s
+			rec.kind = kind
+			var cb := _step_sash.bind(n, s)
+			n.frame_changed.connect(cb)
+			n.animation_changed.connect(cb)
+			rec["cb"] = cb
+			_step_sash(n, s)
+		elif not want and rec.sash != null:
+			_drop_sash(rec)
+		# the homeless family's petition rides on its first member (a home's scroll sits on the home instead)
+		var hid := ViewApi.hid_of(a)
+		var scroll := false
+		if _pet_by_hid.has(hid) and ViewApi.home_of(sim, hid) == 0:
+			var mem := ViewApi.members(sim, hid)
+			scroll = mem.size() > 0 and mem[0] == int(a.id)
+		_scroll_on(rec, n, scroll, Vector2(7, -46))
+	for id in _people.keys():
+		var r = _people[id]
+		if not is_instance_valid(r.n) or c.agent(id) == null:
+			_drop_person(r)
+			_people.erase(id)
+
+## Keep a sash child on its person's frame: same anim, frame, flip and foot offset.
+func _step_sash(n: AnimatedSprite2D, s: AnimatedSprite2D) -> void:
+	if not is_instance_valid(n) or not is_instance_valid(s):
+		return
+	var an := n.animation
+	if not s.sprite_frames.has_animation(an):
+		s.visible = false
+		return
+	s.visible = true
+	if s.animation != an:
+		s.animation = an
+	s.frame = mini(n.frame, s.sprite_frames.get_frame_count(an) - 1)
+	s.flip_h = n.flip_h
+	s.offset = n.offset
+
+func _drop_sash(rec: Dictionary) -> void:
+	if rec.sash == null:
+		return
+	if is_instance_valid(rec.n) and rec.has("cb"):
+		if rec.n.frame_changed.is_connected(rec.cb):
+			rec.n.frame_changed.disconnect(rec.cb)
+		if rec.n.animation_changed.is_connected(rec.cb):
+			rec.n.animation_changed.disconnect(rec.cb)
+	if is_instance_valid(rec.sash):
+		rec.sash.queue_free()
+	rec.sash = null
+	rec.kind = ""
+
+func _drop_person(rec: Dictionary) -> void:
+	_drop_sash(rec)
+	if is_instance_valid(rec.n):
+		rec.n.material = null
+	if rec.scroll != null and is_instance_valid(rec.scroll):
+		rec.scroll.queue_free()
+	rec.scroll = null
+
+func _scroll_on(rec: Dictionary, parent: Node2D, want: bool, at: Vector2) -> void:
+	if want and rec.scroll == null:
+		var s := Sprite2D.new()
+		s.name = "Petition"
+		s.texture = CitArt.petition_icon()
+		s.centered = false
+		s.position = at
+		parent.add_child(s)
+		rec.scroll = s
+	elif not want and rec.scroll != null:
+		if is_instance_valid(rec.scroll):
+			rec.scroll.queue_free()
+		rec.scroll = null
+
+# --- Plans, petitions --------------------------------------------------------------------------------------------
+
+func _sync_plans(sim) -> void:
+	var now: Array = ViewApi.plans(sim)
+	var pets := {}
+	for p in ViewApi.petitions(sim):
+		pets[int(p.hid)] = String(p.text)
+	_pet_by_hid = pets
+	if now == plans:
+		return
+	plans = now
+	_plan_by_site.clear()
+	_tags.clear()
+	for p in plans:
+		_plan_by_site[int(p.site)] = p
+		var why := CitWhy.plain_reason(String(p.why))
+		if why.length() > TAG_WHY_MAX:
+			why = why.substr(0, TAG_WHY_MAX - 3) + "..."
+		var verb := "plans" if p.state == "supplying" else "builds"
+		_tags.append({"site": int(p.site), "crest": int(p.crest),
+			"l1": "Family %d %s a %s" % [p.crest, verb, p.kind], "l2": why})
+	_tag_sum = Vector3.INF
+
+# --- Buildings: banner, ghost, home scroll -------------------------------------------------------------------------
+
+func _sync_buildings(sim) -> void:
+	var cv = main.colony_view
+	var bl: Dictionary = cv._bld
+	var c = sim.colony
+	for b in c.buildings:
+		var own := int(b.get("own", 0))
+		var rec = _builds.get(b.id)
+		var e = bl.get(b.id)
+		if e == null or e.s == null or (own == 0 and OwnershipView.NO_MARK.has(String(b.kind))):
+			if rec != null:
+				_drop_build(rec)
+				_builds.erase(b.id)
+			continue
+		var cr := -1 if own == 0 else ViewApi.crest(sim, own)   # -1 public, 0 its family is gone
+		if rec == null or rec.s != e.s or rec.crest != cr:
+			if rec != null:
+				_drop_build(rec)
+			rec = {"s": e.s, "crest": cr, "side": maxi(int(b.w), int(b.h)), "flag": null, "pin": null,
+				"ghost": null, "scroll": null}
+			_builds[b.id] = rec
+			var f := Sprite2D.new()
+			var pin := RemoteTransform2D.new()    # places the mark at the building's front-left corner
+			if cr > 0:
+				f.name = "CrestBanner"
+				f.texture = CitArt.banner(cr)
+				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
+				pin.name = "CrestPin"
+			elif cr == 0:
+				f.name = "VacantBanner"
+				f.texture = OwnMarks.vacant_banner()
+				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
+				pin.name = "VacantPin"
+			else:
+				f.name = "PublicStandard"
+				f.texture = OwnMarks.standard()
+				f.offset = -Vector2(OwnMarks.STANDARD_ORIGIN)
+				pin.name = "StandardPin"
+			f.centered = false
+			_mark_scale(f, rec.side)
+			_banners.add_child(f)
+			pin.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)
+			pin.update_rotation = false
+			pin.update_scale = false
+			e.s.add_child(pin)
+			pin.remote_path = pin.get_path_to(f)
+			rec.flag = f
+			rec.pin = pin
+		var plan = _plan_by_site.get(int(b.id))
+		var want_ghost: bool = plan != null and not b.done
+		if want_ghost and rec.ghost == null:
+			var name_ := "building/" + String(b.kind)
+			if cv.art.has(name_):
+				var g: Sprite2D = cv.art.make_sprite(name_)
+				g.name = "PlanGhost"
+				var lt: Color = CitArt.light(cr)
+				g.modulate = Color(lerpf(1.0, lt.r, 0.45), lerpf(1.0, lt.g, 0.45), lerpf(1.0, lt.b, 0.45), GHOST_ALPHA)
+				e.s.add_child(g)
+				e.s.move_child(g, 0)
+				rec.ghost = g
+		elif not want_ghost and rec.ghost != null:
+			if is_instance_valid(rec.ghost):
+				rec.ghost.queue_free()
+			rec.ghost = null
+		var home_scroll: bool = b.done and _pet_by_hid.has(own) and ViewApi.home_of(sim, own) == int(b.id)
+		# top-right of the roof: the sprite's top relative to its foot is offset.y
+		_scroll_on(rec, e.s, home_scroll, Vector2(int(b.w) * TPX * 0.5 - 14.0, e.s.offset.y + 2.0))
+	for id in _builds.keys():
+		var r = _builds[id]
+		if not is_instance_valid(r.s) or c.building(id) == null:
+			_drop_build(r)
+			_builds.erase(id)
+
+## Zoomed out, a mark grows (OwnershipView.mark_k) so it still reads; crisp while it lands on whole screen pixels.
+func _mark_scale(f: Sprite2D, side: int) -> void:
+	var z: float = main.zoom
+	var k := OwnershipView.mark_k(z, side)
+	f.scale = Vector2(k, k)
+	f.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if z * k >= 0.99 else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+## A zoom change only (not a frame): every mark's scale.
+func _scale_marks() -> void:
+	_mark_zoom = main.zoom
+	mark_scales += 1
+	for id in _builds:
+		var r = _builds[id]
+		if r.flag != null and is_instance_valid(r.flag):
+			_mark_scale(r.flag, int(r.side))
+
+func _drop_build(rec: Dictionary) -> void:
+	for k in ["flag", "pin", "ghost", "scroll"]:
+		var n = rec.get(k)
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+		rec[k] = null
+
+# --- Market day ----------------------------------------------------------------------------------------------------
+
+func _sync_market(sim) -> void:
+	var k := ViewApi.market_key(sim)
+	if k == _mk_key:
+		return
+	_mk_key = k
+	var m: Dictionary = ViewApi.market(sim)
+	var day := int(m.day)
+	if day <= 0 or day <= _mk_seen:
+		return
+	_mk_seen = day
+	var c = sim.colony
+	for sw in m.swaps:
+		var aid := 0
+		for id in ViewApi.members(sim, int(sw.hid)):
+			var a = c.agent(id)
+			if a != null and not a.inside:
+				aid = id
+				break
+		if aid == 0:
+			continue
+		bubbles.append({"hid": int(sw.hid), "crest": int(sw.crest), "aid": aid,
+			"gave": (sw.gave as Array).slice(0, 2), "got": (sw.got as Array).slice(0, 2), "t": 0.0})
+
+# --- Drawing (tags + bubbles; world px, constant screen size) --------------------------------------------------
+
+func _tag_t() -> float:
+	return float(GameTheme.ui_scale) / maxf(main.zoom, 0.01)
+
+## Checksum of what the tags depend on: zoom + every ghost's site sprite position.
+func _anchor_sum() -> Vector3:
+	var sx := 0.0
+	var sy := 0.0
+	var bl: Dictionary = main.colony_view._bld
+	for tg in _tags:
+		var e = bl.get(tg.site)
+		if e != null and e.s != null:
+			sx += e.s.position.x
+			sy += e.s.position.y
+	return Vector3(sx, sy, main.zoom)
+
+func _draw() -> void:
+	draws += 1
+	if not _on:
+		return
+	var cv = main.colony_view
+	var bl: Dictionary = cv._bld
+	var t := _tag_t()
+	for tg in _tags:
+		var e = bl.get(tg.site)
+		if e == null or e.s == null:
+			continue
+		var s: Sprite2D = e.s
+		var top: Vector2 = s.position + Vector2(s.offset.x, s.offset.y) - Vector2(0, 2.0 * t)
+		_draw_tag(top, tg, t)
+	if bubbles.is_empty():
+		return
+	var ags: Dictionary = cv._ags
+	for b in bubbles:
+		var e = ags.get(b.aid)
+		if e == null or not e.n.visible:
+			continue
+		var life: float = b.t / BUBBLE_S
+		var a := clampf(minf(b.t / 0.25, (BUBBLE_S - b.t) / 1.0), 0.0, 1.0)
+		var at: Vector2 = e.n.position + Vector2(0, -52.0 - BUBBLE_RISE * life)
+		_draw_bubble(at, b, t, a)
+
+## Two-line parchment tag with the family's crest swatch: "Family 3 plans a home" / its reason.
+func _draw_tag(at: Vector2, tg: Dictionary, t: float) -> void:
+	var s := GameTheme.ui_scale
+	var inv := t / float(s)
+	var fs := PixelFont.SIZE * s
+	var two: bool = main.zoom >= 1.0              # zoomed out (command mode 0.5x): line 1 only, the reason on hover
+	var w := float(maxi(PixelFont.text_width(tg.l1) + 9, PixelFont.text_width(tg.l2) if two else 0) * s)
+	var h := float(PixelFont.SIZE * (2 if two else 1) * s)
+	var box := Rect2(Vector2(0, -h - 4.0 * s), Vector2(w + 6.0 * s, h + 3.0 * s))
+	draw_set_transform(at, 0.0, Vector2(inv, inv))
+	draw_rect(box.grow(s), P.INK)
+	draw_rect(box, P.PARCHMENT[3])
+	var sw := Rect2(box.position + Vector2(3.0 * s, 2.0 * s), Vector2(6.0 * s, 6.0 * s))
+	draw_rect(sw.grow(s), P.INK)
+	draw_rect(sw, CitArt.color(tg.crest))
+	var font := PixelFont.get_font()
+	draw_string(font, box.position + Vector2(12.0 * s, 8.0 * s), tg.l1, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.UI_TEXT)
+	if two:
+		draw_string(font, box.position + Vector2(3.0 * s, 17.0 * s), tg.l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.INK_SOFT)
+	draw_set_transform(Vector2.ZERO)
+
+## A speech bubble: [crest] gave icons > got icons.
+func _draw_bubble(at: Vector2, b: Dictionary, t: float, alpha: float) -> void:
+	var s := GameTheme.ui_scale
+	var inv := t / float(s)
+	var art = main.colony_view.art
+	var n_gave: int = b.gave.size()
+	var n_got: int = b.got.size()
+	var arrow: bool = n_gave > 0 and n_got > 0
+	var w := 6 + (n_gave + n_got) * 11 + (9 if arrow else 0) + 2
+	var box := Rect2(Vector2(-w * 0.5 * s, -14.0 * s), Vector2(w * s, 12.0 * s))
+	var fade := Color(1, 1, 1, alpha)
+	draw_set_transform(at, 0.0, Vector2(inv, inv))
+	draw_rect(box.grow(s), P.INK * fade)
+	draw_rect(box, P.PARCHMENT[3] * fade)
+	var tail := PackedVector2Array([Vector2(-2 * s, -2 * s), Vector2(2 * s, -2 * s), Vector2(0, 1 * s)])
+	draw_colored_polygon(tail, P.PARCHMENT[3] * fade)
+	var x := box.position.x + 2.0 * s
+	var y := box.position.y + 1.0 * s
+	draw_rect(Rect2(x, y + 2.0 * s, 4.0 * s, 6.0 * s), CitArt.color(b.crest) * fade)
+	x += 6.0 * s
+	for g in b.gave:
+		_icon(art, int(g[0]), Vector2(x, y), s, fade)
+		x += 11.0 * s
+	if arrow:                             # gave -> got (a one-sided swap shows its goods only)
+		draw_rect(Rect2(x, y + 4.0 * s, 5.0 * s, 2.0 * s), P.INK_SOFT * fade)
+		draw_colored_polygon(PackedVector2Array([Vector2(x + 5 * s, y + 2 * s), Vector2(x + 8 * s, y + 5 * s),
+			Vector2(x + 5 * s, y + 8 * s)]), P.INK_SOFT * fade)
+		x += 9.0 * s
+	for g in b.got:
+		_icon(art, int(g[0]), Vector2(x, y), s, fade)
+		x += 11.0 * s
+	draw_set_transform(Vector2.ZERO)
+
+func _icon(art, r: int, at: Vector2, s: int, fade: Color) -> void:
+	var nm: String = "icon/" + Defs.RES_NAMES[r]
+	if art != null and art.has(nm):
+		draw_texture_rect(art.tex(nm), Rect2(at, Vector2(10 * s, 10 * s)), false, fade)
+	else:
+		draw_rect(Rect2(at, Vector2(10 * s, 10 * s)), P.BRASS[2] * fade)
+
+# --- Tooltip --------------------------------------------------------------------------------------------------------
+
+## Pin the tooltip on a person (a click on a private citizen: selection_layer). True when shown.
+func pin_citizen(aid: int, sp: Vector2) -> bool:
+	var a = main.sim.colony.agent(aid) if main.sim != null else null
+	if a == null or not _on:
+		return false
+	_show_tip(citizen_text(a), sp, "agent:%d" % aid)
+	_pin_t = PIN_S
+	return true
+
+func _hover(delta: float) -> void:
+	var sp: Vector2 = main._mouse_pos()
+	if _pin_t > 0.0:
+		_pin_t -= delta
+		if _pin_t <= 0.0 or sp.distance_to(_tip_sp) > MOVE_PX * 6.0:
+			_pin_t = 0.0
+			_hide_tip()
+		return
+	if sp.distance_to(_hover_sp) > 1.0:
+		_hover_sp = sp
+		_hover_t = 0.0
+		if tip_layer.visible and sp.distance_to(_tip_sp) > MOVE_PX:
+			_hide_tip()
+		return
+	if tip_layer.visible:
+		return
+	_hover_t += delta
+	if _hover_t < HOVER_S or _hover_t - delta >= HOVER_S:
+		return
+	if main._modal() or main.map_view.visible or main.get_viewport().gui_get_hovered_control() != null:
+		return
+	var hit := hover_at(sp)
+	if not hit.is_empty():
+		_show_tip(hit.text, sp, hit.what, int(hit.get("own", -2)))
+
+## What a tooltip at screen point sp would show: {"what", "text"} or {} (tests call it directly). A building or
+## site (public too, lane pub-priv) adds "own" (OwnershipView.code: -1 public, n family n, 0 its family is gone) and
+## its text leads with the ownership line (the tooltip's chip row).
+func hover_at(sp: Vector2) -> Dictionary:
+	if not _on or main.sim == null:
+		return {}
+	var sim = main.sim
+	var id: int = main.selection.colonist_at(sp)
+	if id != 0:
+		var a = sim.colony.agent(id)
+		if a != null and ViewApi.hid_of(a) != 0:
+			return {"what": "agent:%d" % id, "text": citizen_text(a)}
+	var bid: int = main.building_at(main.screen_to_tile(sp))
+	var b = sim.colony.building(bid) if bid != 0 else null
+	if b == null:
+		return {}
+	var own := int(b.get("own", 0))
+	var k := OwnershipView.code(sim, b)
+	var lines: Array = [OwnershipView.own_line(sim, b)]
+	if k >= 0 and main.selection != null and main.selection.has_selection():
+		lines.append(OwnershipView.crew_line(sim, b))      # works crew selected: why they can't go there
+	if own != 0 and _plan_by_site.has(bid):
+		lines.append(plan_text(_plan_by_site[bid]))
+		return {"what": "site:%d" % bid, "own": k, "text": "\n".join(lines)}
+	lines.append(building_text(b, own))
+	return {"what": "bld:%d" % bid, "own": k, "text": "\n".join(lines)}
+
+func citizen_text(a: Dictionary) -> String:
+	var sim = main.sim
+	var hid := ViewApi.hid_of(a)
+	var cr := ViewApi.crest(sim, hid)
+	var crew := ViewApi.is_crew(a)
+	var age: String = ["Adult", "Child", "Elder"][clampi(int(a.get("ls", 0)), 0, 2)]
+	var lines: Array = []
+	lines.append("%s of Family %d%s" % [age, cr, ", works crew" if crew else ", private citizen"])
+	lines.append("Job: " + _job_line(sim, a))
+	lines.append("Doing: " + SelectionPanel.activity(sim, a))
+	var p := ViewApi.plan_of(sim, hid)
+	if not p.is_empty():
+		lines.append("Family plan: %s (%s): %s" % [p.kind, p.state, CitWhy.plain_reason(String(p.why))])
+	var why := ""
+	if ViewApi.last_reason(sim, hid) != "":    # lane cit-view2: in words (ui/cit_why.gd, as the People screen), never raw scores
+		var card: Dictionary = ViewApi.cit(sim).card(hid)
+		why = CitWhy.latest(card.get("reasons", []), card)
+	if why != "":
+		lines.append("Why: " + why)
+	var pet := ViewApi.petition_of(sim, hid)
+	if pet != "":
+		lines.append("Asks the government for " + pet)
+	if not crew:
+		lines.append(PRIVATE_HINT)
+	else:
+		lines.append(CREW_HINT)
+	return "\n".join(lines)
+
+func _job_line(sim, a: Dictionary) -> String:
+	var job := ViewApi.job_name(a)
+	var b = sim.colony.building(int(a.b)) if int(a.b) != 0 else null
+	match job:
+		"work":
+			return "works at %s %s" % ["the family's" if b != null and int(b.get("own", 0)) == ViewApi.hid_of(a) else "the", b.kind if b != null else "workshop"]
+		"gather":
+			return "gathers for the family"
+		"build":
+			return "builds for the family"
+		"crew":   # lane crew-work: where they work, in words (as the Government roster)
+			var w := ViewApi.crew_where(sim, a)
+			return "works crew: " + w if w != "" else "works crew (public jobs, takes your orders)"
+	return "no work right now"
+
+func plan_text(p: Dictionary) -> String:
+	var lines: Array = ["Family %d %s a %s" % [p.crest, "plans" if p.state == "supplying" else "is building", p.kind]]
+	lines.append("Why: " + CitWhy.plain_reason(String(p.why)))
+	if String(p.where) != "":
+		lines.append("Where: " + String(p.where))
+	lines.append("Waiting for goods" if p.state == "supplying" else "Under construction")
+	return "\n".join(lines)
+
+func building_text(b: Dictionary, own: int) -> String:
+	var sim = main.sim
+	if own == 0:   # lane pub-priv: public things too (their name, as the colony HUD)
+		return String(Defs.bdef(b.kind).name) + ("" if b.done else " (construction site)")
+	var cr := ViewApi.crest(sim, own)
+	var who := "Family %d's" % cr if cr > 0 else "A gone family's"
+	var lines: Array = ["%s %s%s" % [who, b.kind, "" if b.done else " (site)"]]
+	if cr > 0 and ViewApi.home_of(sim, own) == int(b.id):
+		lines[0] += ", their home"
+	var pet := ViewApi.petition_of(sim, own)
+	if pet != "":
+		lines.append("Asks the government for " + pet)
+	return "\n".join(lines)
+
+## head (lane pub-priv): -2 = plain; else OwnershipView.code of a building: its first line goes on a head row with
+## the public / family chip, in brass or the family's colour.
+func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
+	var vp: Vector2 = main.get_viewport().get_visible_rect().size
+	var max_px := maxi(160, int(vp.x * TIP_MAX_W / float(maxi(1, GameTheme.ui_scale))))
+	if head != -2:
+		var cut := text.find("\n")
+		var head_px := maxi(max_px, int(vp.x * TIP_HEAD_MAX_W / float(maxi(1, GameTheme.ui_scale))))
+		_tip_head(head, wrap_text(text if cut < 0 else text.substr(0, cut), head_px - OwnMarks.CHIP_SIZE.x - 4))
+		text = "" if cut < 0 else text.substr(cut + 1)
+	elif tip_head != null:
+		tip_head.visible = false
+	tip_label.visible = text != ""
+	tip_label.text = wrap_text(text, max_px)
+	tip_what = what
+	_tip_sp = sp
+	tip_layer.visible = true
+	tip.reset_size()
+	var sz := tip.get_combined_minimum_size()
+	var p := sp + Vector2(14, 14)
+	if p.x + sz.x > vp.x:
+		p.x = sp.x - sz.x - 8
+	if p.y + sz.y > vp.y:
+		p.y = sp.y - sz.y - 8
+	tip.position = Vector2(maxf(0.0, p.x), maxf(0.0, p.y))
+
+func _tip_head(code: int, line: String) -> void:
+	if tip_head == null:
+		tip_head = HBoxContainer.new()
+		tip_head.name = "OwnHead"
+		tip_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tip_chip = TextureRect.new()
+		tip_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tip_chip.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tip_chip.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tip_chip.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tip_chip.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		tip_head.add_child(tip_chip)
+		tip_head_label = Label.new()
+		tip_head_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		GameTheme.set_font(tip_head_label, 1)
+		tip_head.add_child(tip_head_label)
+		_tip_box.add_child(tip_head)
+		_tip_box.move_child(tip_head, 0)
+	tip_head.visible = true
+	GameTheme.set_min(tip_chip, Vector2(OwnMarks.CHIP_SIZE))
+	tip_chip.texture = OwnMarks.public_chip() if code < 0 else OwnMarks.family_chip(maxi(code, 0))
+	# on the tooltip's parchment: dark brass / the crest darkened (shots 12-09: the light tones washed out)
+	var col: Color = OwnMarks.PUBLIC_TEXT if code < 0 else (CitArt.color(code).darkened(0.55) if code > 0 else P.STONE[1])
+	tip_head_label.add_theme_color_override("font_color", col)
+	tip_head_label.text = line
+
+## Break each line at spaces so no line is wider than max_px art px (pixel font widths; no Label autowrap, whose
+## first layout pass sized the panel from a zero width).
+static func wrap_text(text: String, max_px: int) -> String:
+	var out: PackedStringArray = []
+	for line in text.split("\n"):
+		var cur := ""
+		for word in line.split(" "):
+			var next := word if cur == "" else cur + " " + word
+			if cur != "" and PixelFont.text_width(next) > max_px:
+				out.append(cur)
+				cur = "  " + word
+			else:
+				cur = next
+		out.append(cur)
+	return "\n".join(out)
+
+func _hide_tip() -> void:
+	if tip_layer != null:
+		tip_layer.visible = false
+	tip_what = ""
+	_tip_sp = Vector2.INF

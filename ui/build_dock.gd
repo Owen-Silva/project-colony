@@ -9,6 +9,12 @@ extends PanelContainer
 ## Names and costs never clip: a line longer than the text column wraps (wrap_art), so every row shows its full cost
 ## at any ui scale (the column is in art px).
 ## Lock states are recomputed on refresh() when the researched count changes, never per frame.
+## Citizens (lane cit-ui, a world with sim.colony.cit; lane pub-priv: the own_marks.gd chips): a key under the title
+## (the brass Public chip: everything the player places; the crest Family chip: the kinds families build themselves),
+## and rows of those kinds (UiApi.kind_role "private" or "dual") get the crest chip and "Families" under their cost
+## (they stay pickable: placed by the player they are public works); every tooltip says who builds the kind. The key
+## and chips are made the first time citizens are on (never with citizens off) and shown / hidden only when the on/off
+## state of the refreshed sim changes (a cached bool).
 ## Never writes the sim. Sized and placed by game/build_mode.gd (_layout): below the planet card, above the menu bar.
 
 signal picked(id: String)
@@ -19,12 +25,17 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Inventory = preload("res://ui/inventory.gd")   # its static icon() (the same building icons as the picker)
 const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missing / short colour on parchment
+const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
 
 const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
 const COST_TEXT := Color("#4a3b2c")
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.55)
 const SHORT_TINT := Color(1, 1, 1, 0.72)   # a row the colony can't pay for yet (the cost line turns WARN red)
+const KEY_PUBLIC := "Public: everything you place"     # lane pub-priv: the key's two lines (own_marks words first)
+const KEY_FAMILY := "Family: families build these for themselves"
 const TEXT_W_MIN := 84               # art px for the name / cost column (longer names / costs wrap: wrap_art)
 const TEXT_W_MAX := 124
 const ICON := 16                     # art px
@@ -39,10 +50,14 @@ var _cost_text := {}                 # id -> its plain cost text
 var _locked := {}                    # id -> "Research X first"
 var _short := {}                     # id -> true: the colony stock can't pay its cost right now
 var _cost_raw := {}                  # id -> the catalog cost ({res_id: n} or per-resource Array)
-var _tips := {}                      # id -> the row's base tooltip
+var _tips := {}                      # id -> the row's base tooltip (name and cost)
+var _descs := {}                     # id -> its catalog "desc" (kinds that have one; shown through Charter.desc)
 var _tech_n := -1
 var _text_w := TEXT_W_MIN
 var _k := 0                          # ui scale the row boxes were styled for
+var _cit_on := false                 # citizens on in the refreshed sim (the note, tags and tooltip lines follow it)
+var _cit_note: VBoxContainer         # under the title: the Public / Family key (filled on first citizens on; hidden off)
+var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 
 func _init() -> void:
 	name = "BuildDock"
@@ -57,6 +72,12 @@ func _init() -> void:
 	GameTheme.set_font(title, 2)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(title)
+	_cit_note = VBoxContainer.new()
+	_cit_note.name = "CitNote"
+	GameTheme.set_sep(_cit_note, 1)
+	_cit_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cit_note.visible = false
+	col.add_child(_cit_note)
 	scroll = ScrollContainer.new()
 	scroll.name = "DockScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -140,8 +161,10 @@ func _make_row(e: Dictionary) -> Control:
 	cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(cost)
 	_costs[id] = cost
-	_tips[id] = "%s\n%s%s" % [String(e.get("name", id)), _cost_text[id], ("\n" + String(e.desc)) if e.has("desc") else ""]
-	r.tooltip_text = _tips[id]
+	_tips[id] = "%s\n%s" % [String(e.get("name", id)), _cost_text[id]]
+	if e.has("desc"):
+		_descs[id] = String(e.desc)
+	r.tooltip_text = _tip(id)
 	r.gui_input.connect(_on_row_input.bind(id))
 	rows[id] = r
 	return r
@@ -181,6 +204,15 @@ func set_hand(kind: String) -> void:
 func refresh(sim) -> void:
 	var n := Inventory._tech_count(sim) if sim != null else -1
 	var all := false
+	var on := UiApi.on(sim)
+	if on != _cit_on:                    # citizens on/off for this sim changed: note, tags, every tooltip
+		_cit_on = on
+		all = true
+		if on and _cit_note.get_child_count() == 0:
+			_make_cit_marks()
+		_cit_note.visible = on
+		for id in _cit_tags:
+			(_cit_tags[id] as Control).visible = on
 	if n != _tech_n:
 		_tech_n = n
 		all = true
@@ -214,7 +246,37 @@ func _restate(id: String) -> void:
 	l.add_theme_color_override("font_color", LOCK_TEXT if lock != "" else (ColonyHud.WARN if short else COST_TEXT))
 	var r: Control = rows[id]
 	r.mouse_default_cursor_shape = Control.CURSOR_ARROW if lock != "" else Control.CURSOR_POINTING_HAND
-	r.tooltip_text = String(_tips[id]) + ("\nNot enough in stock yet: the site waits for its materials" if short else "")
+	r.tooltip_text = _tip(id) + ("\nNot enough in stock yet: the site waits for its materials" if short else "") \
+		+ ("\n" + cit_tip(id) if _cit_on else "")
+
+## A row's base tooltip: name, cost and its description (lane th-text: the Town Hall's follows the world, Charter.desc).
+func _tip(id: String) -> String:
+	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
+
+## Lane pub-priv: the key under the title (a chip and a line each, no wider than a row: Slot margins 4 + icon 16 + gap
+## 3 + text column + 4, so it never widens the dock) and the crest chip + "Families" under the cost of every
+## family-built kind's row.
+func _make_cit_marks() -> void:
+	var kw := _text_w + ICON + 3 + 8 - 2 - OwnMarks.CHIP_SIZE.x - 2
+	for pub in [true, false]:
+		var k := Inventory.own_key(pub, wrap_art(KEY_PUBLIC if pub else KEY_FAMILY, kw))
+		_cit_note.add_child(k)
+	for id in rows:
+		if not Inventory.families_build(String(id)):
+			continue
+		var tag := Inventory.own_key(false, "Families")
+		tag.name = "FamiliesTag"
+		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		(_costs[id] as Control).get_parent().add_child(tag)
+		_cit_tags[id] = tag
+
+## Citizens on in the refreshed sim?
+func cit_on() -> bool:
+	return _cit_on
+
+## The tooltip line saying who builds `id` under citizens ("" with citizens off; the same lines as E's picker).
+func cit_tip(id: String) -> String:
+	return String(Inventory.CIT_TIP.get(UiApi.kind_role(id), "")) if _cit_on else ""
 
 ## True when the colony stock covers `cost` ({res_id: n} or a per-resource Array). No sim or colony = affordable.
 static func can_afford(sim, cost) -> bool:

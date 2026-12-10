@@ -24,6 +24,9 @@ extends Control
 ## shared marks layer under the hero; the minimap pins off-rect ones to its edge with an arrow), names next to
 ## the pins from 1 px per tile, and a list on the left (WaypointPanel: colour, name, distance, hide, edit,
 ## click = centre on it). main.gd sets `wp_dialog` (ui/waypoint_dialog.gd) and calls waypoint_right_click.
+## Other civilizations (lane worldview, game/civ_marks.gd): each settlement site you have explored, drawn at its
+## LAST-SEEN state (size, ruins) in the shared marks layer under the waypoint pins, its name under it on the map;
+## hovering one shows a GameTooltip note (name, people, last seen) above-right of the cursor (civ_tip_text()).
 ## Left column (below the HUD's clock card): power toggle, its legend card, the waypoint list (_layout_ui); the key
 ## list (MapKeys) is a parchment card bottom right.
 
@@ -57,6 +60,7 @@ const KIND_COLORS := {
 	# stage 3
 	"research_hut": P.CLOTH_TEAL[3], "mine": P.LEAF_AUTUMN[2], "smelter": P.FIRE[2], "machine_shop": P.METAL[2],
 	"coal_generator": P.STONE[1], "wind_turbine": P.WOOL[3], "power_pole": P.WOOD[2], "well": P.WATER[3],
+	"town_hall": P.BRASS[2],   # lane charter
 }
 ## Ore deposits: each region has a second R8 layer drawn over the terrain with the same palette (so the
 ## map, the minimap and every zoom get them for free): id = DEP_ID + Defs.Deposit kind - 1, + 2 when
@@ -66,6 +70,7 @@ const DEP_NONE := 39                        # deposit layer "no ore" = a transpa
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
+const CivMarks = preload("res://game/civ_marks.gd")
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
@@ -248,6 +253,7 @@ func _ready() -> void:
 		kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hb.add_child(kl)
 	_build_wp_panel(pui)
+	_build_civ_tip()
 	_layout_ui()
 
 ## The waypoint list (left column): header + "+ New (B)", then one row per waypoint in a ScrollContainer.
@@ -411,6 +417,15 @@ func zoom_at(sp: Vector2, step: int) -> void:
 	mcx += before[0] - after[0]
 	mcy += before[1] - after[1]
 
+## Lane qol (zoom slides into the map): jump to ZOOMS[i] (no anchor: the caller sets the centre).
+func set_zoom_index(i: int) -> void:
+	_zi = clampi(i, 0, ZOOMS.size() - 1)
+	ppt = ZOOMS[_zi]
+
+## Lane qol: the closest zoom step (ZOOMS) is showing: one more step in leaves the map for the world.
+func at_closest_zoom() -> bool:
+	return _zi >= ZOOMS.size() - 1
+
 ## The building under a screen point (exact footprint, else the nearest icon within 6 px), or 0.
 func pick_building(sp: Vector2) -> int:
 	var t := screen_to_tile(sp)
@@ -466,9 +481,14 @@ func update_frame(_delta: float) -> void:
 			_legend_src = src
 			_power_legend.text = legend_text(src)
 			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
-	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top:
+	# lane worldview2: also when the key card's minimum size moved after its last layout. A window resize lays out
+	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
+	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
+	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top \
+			or _keys_panel.size != _keys_panel.get_combined_minimum_size():
 		_layout_ui()
 	_update_wp_list()
+	_update_civ_tip()
 	_terrain.queue_redraw()
 	_overlay.queue_redraw()
 
@@ -669,6 +689,7 @@ func _make_row(w: Dictionary) -> Array:
 	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	GameTheme.set_min(sw, _WP_SMALL_SIZE)
 	sw.set_meta(&"col", int(w.color))
+	sw.set_meta(&"home", w.auto == "home")   # lane qol-wp: the house glyph in the list too
 	sw.draw.connect(_draw_swatch.bind(sw))
 	hb.add_child(sw)
 	var nm := Label.new()
@@ -720,11 +741,12 @@ func _style_row_hidden(parts: Array, hid: bool) -> void:
 
 func _draw_swatch(sw: Control) -> void:
 	var tex := _wp_atlas()
-	var src: Rect2 = _wp_src[2]
+	var si := 8 if bool(sw.get_meta(&"home", false)) else 2
+	var src: Rect2 = _wp_src[si]
 	var s := maxf(1.0, floorf(sw.size.y / src.size.y))
 	var r := Rect2(((sw.size - src.size * s) * 0.5).round(), src.size * s)
 	sw.draw_texture_rect_region(tex, r, src, _wp_color(int(sw.get_meta(&"col", 0))))
-	sw.draw_texture_rect_region(tex, r, _wp_src[3], Color.WHITE)
+	sw.draw_texture_rect_region(tex, r, _wp_src[si + 1], Color.WHITE)
 
 func _on_wp_new() -> void:
 	if wp_dialog != null and sim != null:
@@ -1429,6 +1451,7 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
+	CivMarks.draw(o, v, sim, wp_px + 1, wp_labels and not wp_edge.has_area(), wp_label_k)   # lane worldview: remembered settlements
 	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge, wp_label_k)
 	if hero:
 		draw_hero(o, v, sim)
@@ -1456,6 +1479,12 @@ const WP_PIN_SMALL := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".
 	"..#s#..", "...#..."]
 const WP_DISC := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".#oss#.", "..###.."]
 const _WP_SMALL_SIZE := Vector2(7, 9)
+## lane qol-wp: the Home / Capital marker (auto "home"): a little house on a post, same size and tip as the
+## pin / small pin (so pin_rect and the hit test hold). 'o' roof = the waypoint colour, 'w' wall, 'd' door.
+const WP_HOME := ["....#....", "...#o#...", "..#hoo#..", ".#hooos#.", "#hooooos#", "#########",
+	".#wwwww#.", ".#wwdww#.", ".#wwdww#.", ".#######.", "...#s#...", "....#...."]
+const WP_HOME_SMALL := ["...#...", "..#o#..", ".#hoo#.", "#hooos#", "#######", ".#wdw#.", ".#wdw#.",
+	".#####.", "...#..."]
 ## List glyphs ('#' ink, y / r / w = pencil wood, eraser, lead): eye, pencil.
 const WP_EYE := ["....###....", "..##...##..", ".#..###..#.", "#..#####..#", ".#..###..#.", "..##...##..",
 	"....###...."]
@@ -1463,7 +1492,8 @@ const WP_PENCIL := [".......##", "......#rr", ".....#yy#", "....#yy#.", "...#yy#
 	".#w#.....", ".##......"]
 const WP_LABEL_COL := Color("#fbf1d8")          # P.UI_TEXT_LIGHT on the HUD's outlined pixel font
 static var _wp_tex: ImageTexture
-static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink
+static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink,
+                                                # home fill, home ink, small home fill, small home ink (lane qol-wp)
 static var _wp_cols: Array = []                 # Color per Explore.WP_COLORS (parsed once)
 static var _glyphs: Array = []                  # ImageTexture: eye, eye hover, eye shut, eye shut hover, pencil, pencil hover
 ## Minimap edge arrow: unit triangle, base on x = 0, tip at x = 1 (drawn with a transform).
@@ -1475,7 +1505,7 @@ static var _wp_arrow_line := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8)
 static func _wp_atlas() -> ImageTexture:
 	if _wp_tex != null:
 		return _wp_tex
-	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC]
+	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC, WP_HOME, WP_HOME_SMALL]
 	var iw := 0
 	for bm in bms:
 		iw += 2 * (String(bm[0]).length() + 1)
@@ -1499,6 +1529,10 @@ static func _wp_atlas() -> ImageTexture:
 					oc = Color(P.WHITE, 0.55)
 				elif ch == "s":
 					oc = Color(P.INK, 0.3)
+				elif ch == "w":
+					oc = P.PARCHMENT[3]
+				elif ch == "d":
+					oc = P.WOOD[1]
 				if oc.a > 0.0:
 					img.set_pixel(x + bw + 1 + xx, yy, oc)
 		_wp_src.append(Rect2(x, 0, bw, bm.size()))
@@ -1580,6 +1614,7 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 		if w.hidden:
 			continue
 		var col := _wp_color(int(w.color))
+		var home: bool = w.auto == "home"     # lane qol-wp: the house glyph
 		var p: Vector2
 		if small:
 			var off: Vector2 = Explore.wp_offset(v.mcx, v.mcy, w) * float(v.ppt)
@@ -1592,8 +1627,13 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 			if not view.has_point(p):
 				continue
 		var r := Rect2((p - half).round(), fsrc.size * s)
-		o.draw_texture_rect_region(tex, r, fsrc, col)
-		o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
+		if home:
+			var hi := 8 if small else 6
+			o.draw_texture_rect_region(tex, r, _wp_src[hi], col)
+			o.draw_texture_rect_region(tex, r, _wp_src[hi + 1], Color.WHITE)
+		else:
+			o.draw_texture_rect_region(tex, r, fsrc, col)
+			o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
 		if font != null:     # caps (7 font px) centred on the pin's head (head centre ~ 3.5 pin px down)
 			o.draw_string(font, Vector2(r.end.x + 2.0 * lk, roundf(r.position.y + 3.5 * s + 3.5 * lk)), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
 
@@ -1616,3 +1656,58 @@ static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rec
 	o.draw_set_transform(Vector2.ZERO)
 	o.draw_texture_rect_region(tex, dr, dsrc, col)
 	o.draw_texture_rect_region(tex, dr, _wp_src[5], Color.WHITE)
+
+# --- Civ hover note (lane worldview) ------------------------------------------------------------
+
+var civ_hover_override = null       # Vector2: tests / tools stand in for the mouse (null = the real mouse)
+var _civ_tip_ui: Control
+var _civ_tip_box: PanelContainer
+var _civ_tip_label: Label
+var _civ_tip_sid := -1
+var _civ_tip_at := Vector2.INF
+var _civ_tip_seen := -2             # the mark's seen tick the text was made from
+
+## The civ layer's hover note look: GameTooltip parchment + the pixel font, above everything on the map.
+func _build_civ_tip() -> void:
+	_civ_tip_ui = Control.new()
+	_civ_tip_ui.name = "CivTipUI"
+	_civ_tip_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_civ_tip_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(_civ_tip_ui)
+	add_child(_civ_tip_ui)
+	_civ_tip_box = PanelContainer.new()
+	_civ_tip_box.name = "CivTip"
+	_civ_tip_box.theme_type_variation = &"GameTooltip"
+	_civ_tip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_civ_tip_box.visible = false
+	_civ_tip_ui.add_child(_civ_tip_box)
+	_civ_tip_label = Label.new()
+	GameTheme.set_font(_civ_tip_label, 1)
+	_civ_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_civ_tip_box.add_child(_civ_tip_label)
+
+func _update_civ_tip() -> void:
+	if _civ_tip_box == null or sim == null:
+		return
+	var sp: Vector2 = civ_hover_override if civ_hover_override != null else get_viewport().get_mouse_position()
+	var inside := civ_hover_override != null or get_viewport_rect().has_point(sp)
+	var m: Dictionary = CivMarks.mark_at(self, sim, sp, _wp_px() + 1) if inside else {}
+	var sid := int(m.get("sid", -1))
+	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
+		_civ_tip_sid = sid
+		_civ_tip_seen = int(m.get("seen", -2))
+		_civ_tip_label.text = CivMarks.note(sim, m) if sid >= 0 else ""
+		_civ_tip_box.reset_size()
+		_civ_tip_at = Vector2.INF
+	var show := sid >= 0
+	if _civ_tip_box.visible != show:
+		_civ_tip_box.visible = show
+	if show and sp != _civ_tip_at:
+		_civ_tip_at = sp
+		_civ_tip_box.position = CivLayer._hover_pos(sp, _civ_tip_box.size, get_viewport_rect().size)
+
+## The note shown now ("" when none). Tests / tools.
+func civ_tip_text() -> String:
+	return _civ_tip_label.text if _civ_tip_box != null and _civ_tip_box.visible else ""
+
+const CivLayer = preload("res://game/civ_layer.gd")

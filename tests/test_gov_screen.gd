@@ -1,0 +1,424 @@
+extends RefCounted
+## Lane cit-ui (plan phase 2 CIT-UI): the Government screen (slot 6 in a citizens world), the People screen (slot 4)
+## and the bar staying exactly today's with citizens off. Commands go through main's queue; values shown are the sim's.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
+const PeopleScreen = preload("res://ui/people_screen.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+
+static func _key(k: Key, pressed := true) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = pressed
+	return e
+
+func _new_main(t, citizens: bool):
+	Sim.citizens_new_worlds = citizens
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "govscreen_saves/"
+	m.worlds_dir = t.tmp_dir + "govscreen_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	Sim.citizens_new_worlds = false
+	return m
+
+func _tap(m, k: Key) -> void:
+	m._input(_key(k))
+	m._unhandled_input(_key(k))
+	m._input(_key(k, false))
+
+func _steps(m, n: int) -> void:
+	for i in n:
+		m.sim.step()
+
+func _press(root: Node, name: String) -> Button:
+	var b: Button = root.find_child(name, true, false)
+	if b != null and not b.disabled:
+		b.pressed.emit()
+	return b
+
+## A public site next to the hero (placed straight on the colony: a player placement is public).
+func _public_site(m) -> int:
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	for dx in range(-8, 9):
+		for dy in range(-8, 9):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if Defs.tile_dist(p, h) >= 3 and s.placement_error("storage", p.x, p.y) == "":
+				return s.colony.place("storage", p.x, p.y)
+	return 0
+
+func test_crew_hint_text(t) -> void:
+	t.check(GovScreen.crew_hint_text(0, 0, 0, 0, 0) == "", "no sites, no crew: no hint")
+	var h := GovScreen.crew_hint_text(0, 0, 2, 0, 50)
+	t.check(h.contains("2 public sites") and h.contains("Hire"), "sites waiting, no crew: %s" % h)
+	t.check(GovScreen.crew_hint_text(3, 0, 2, 0, 50).contains("No volunteers"), "places open, none filled")
+	t.check(GovScreen.crew_hint_text(3, 3, 0, 15, 10).contains("not enough"), "public food short of the crew's pay")
+	t.check(GovScreen.crew_hint_text(3, 3, 1, 15, 40) == "", "crew hired and paid: no hint")
+
+func test_law_effect_text(t) -> void:
+	t.check(GovScreen.law_effect("work_day", "short") == "Short: 85% work output, families like it more (approval +5)", GovScreen.law_effect("work_day", "short"))
+	t.check(GovScreen.law_effect("work_day", "normal") == "Normal: 100% work output", GovScreen.law_effect("work_day", "normal"))
+	t.check(GovScreen.law_effect("work_day", "long") == "Long: 115% work output, families like it less (approval -10)", GovScreen.law_effect("work_day", "long"))
+	t.check(GovScreen.law_effect("night_work", "home").begins_with("Home at dusk"), "home at dusk line")
+	t.check(GovScreen.law_effect("night_work", "fires").contains("campfire") and GovScreen.law_effect_tip("night_work", "fires").contains("Hard"), "by the fires line + tip")
+	t.check(GovScreen.law_effect("shelter_grant", "0") == "Off: no help with shelters", GovScreen.law_effect("shelter_grant", "0"))
+	t.check(GovScreen.law_effect("work_day", "bogus") == "", "unknown value: no line")
+	for law in ["rations", "shelter_grant", "work_day", "night_work"]:
+		t.check(bool(UiApi.LAW_APPLIED[law]), "%s applied" % law)
+	t.check(GovScreen.granted_text(5, 5, 2) == "Granted: build it within 2 days" and GovScreen.granted_text(5, 6, 2) ==
+		"Granted: build it within 1 day" and GovScreen.granted_text(5, 7, 2) == "Granted: build it today", "granted days left")
+	t.check(GovScreen.pay_text(Defs.Res.LOGS, 3) == "3 meals per 10 logs" and GovScreen.pay_text(Defs.Res.FOOD, 1) == "1 meal per 10 food",
+		GovScreen.pay_text(Defs.Res.LOGS, 3))
+	t.check(GovScreen.takers_text(0) == "nobody on it yet" and GovScreen.takers_text([4]) == "1 person on it" and GovScreen.takers_text(2) == "2 people on it",
+		"takers text")
+
+func test_crew_line(t) -> void:
+	t.check(GovScreen.crew_line(6, 6, 5) == "Works crew: 6 places, 6 hired, 5 meals a day each", GovScreen.crew_line(6, 6, 5))
+	t.check(GovScreen.crew_line(1, 0, 1) == "Works crew: 1 place, 0 hired, 1 meal a day each", GovScreen.crew_line(1, 0, 1))
+
+func test_kind_roles(t) -> void:
+	t.check(UiApi.kind_role("storage") == "public" and UiApi.kind_role("town_hall") == "public", "depots and the hall are public")
+	t.check(UiApi.kind_role("farm") == "private" and UiApi.kind_role("sawmill") == "private", "farms, workshops: families")
+	t.check(UiApi.kind_role("house") == "dual" and UiApi.kind_role("mine") == "dual", "dual kinds")
+	t.check(UiApi.kind_role("road") == "public", "a kind outside the citizens tables is a public work")
+	t.check(not UiApi.on(null) and UiApi.crew(null).is_empty() and UiApi.family_ids(null).size() == 0, "null sim: empty reads")
+
+func test_people_text(t) -> void:
+	var c := {"home": 0, "plan": {"kind": "shelter", "state": "building", "site": 9, "reason": ""}, "job_counts": [1, 0, 0, 2, 1]}
+	t.check(PeopleScreen.state_word(c) == "Building shelter", "state word: %s" % PeopleScreen.state_word(c))
+	t.check(PeopleScreen.doing_text(c) == "1 in the works crew, 2 building, 1 idle", "doing: %s" % PeopleScreen.doing_text(c))
+	t.check(PeopleScreen.home_text({"home_kind": ""}).begins_with("none yet"), "no home")
+	t.check(PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}) ==
+		"Shelter, 5 east and 2 north of the landing crate (tiles)", PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}))
+
+## Citizens off: slots 4 and 6 are main's own entries (People = overview, Economy locked until the charter).
+func scene_test_flag_off_bar_unchanged(t) -> void:
+	var m = _new_main(t, false)
+	t.check(m.cit_ui != null and not m.cit_ui.is_on(), "glue attached and off")
+	var e6: Dictionary = m.menus.entry(5)
+	t.check(e6.get("name") == "Economy" and e6.get("hint") == MenuRegistry.HINT_ECONOMY, "slot 6 is still Economy: %s" % e6.get("name"))
+	t.check(m.menus.entry(3).get("name") == "People", "slot 4 name")
+	_tap(m, KEY_4)
+	t.check(m.overview.is_open() and not m.cit_ui.people.is_open(), "4 opens the old overview with citizens off")
+	_tap(m, KEY_4)
+	_tap(m, KEY_6)
+	t.check(not m.cit_ui.gov.is_open() and not m.econ_screen.is_open(), "6 stays locked before the charter, no Government")
+	t.check(not m.cit_ui.gov.is_processing() and not m.cit_ui.people.is_processing(), "closed screens do not process")
+	m.free()
+
+func scene_test_gov_screen_citizens_on(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)                                   # the landing party arrives on the first step
+	m.cit_ui.sync()
+	t.check(m.cit_ui.is_on(), "glue on in a citizens world")
+	t.check(m.menus.entry(5).get("name") == "Government", "slot 6 is Government: %s" % m.menus.entry(5).get("name"))
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	t.check(g.is_open() and m.menus.open_slot() == 5, "6 opens the Government screen")
+	g.show_tab("crew")
+	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew starts at 0 with the hire button shown")
+	var site := _public_site(m)
+	t.check(site > 0, "placed a public site")
+	g.refresh()
+	t.check(g.crew_hint.visible and g.crew_hint.text.contains("public site"), "hint when public sites wait with no crew: '%s'" % g.crew_hint.text)
+	_press(g.root, "HireCrew")
+	t.check(g.sent.size() > 0 and g.sent[-1].type == "cit_crew" and int(g.sent[-1].slots) == 3, "hire sends cit_crew 3")
+	_steps(m, 2)
+	g.refresh()
+	t.check(int(UiApi.crew(m.sim).slots) == 3 and g.crew_slots_label.text == "3" and not g.hire_button.visible,
+		"crew of 3 hired (sim %d, label %s)" % [int(UiApi.crew(m.sim).slots), g.crew_slots_label.text])
+	var cr3 := UiApi.crew(m.sim)
+	t.check(g.status_label.text == GovScreen.crew_line(3, int(cr3.hired), int(cr3.pay)), "status line reads the live crew: '%s'" % g.status_label.text)
+	_press(g.root, "CrewUp")
+	_steps(m, 2)
+	t.check(int(UiApi.crew(m.sim).slots) == 4, "+ adds a place")
+	g.refresh()
+	var cr4 := UiApi.crew(m.sim)
+	t.check(g.status_label.text == GovScreen.crew_line(4, int(cr4.hired), int(cr4.pay)) and g.status_label.text.contains("4 places"),
+		"status line follows cit_crew: '%s'" % g.status_label.text)
+	g.show_tab("laws")                         # the crew line follows the sim on every tab, never a stale order
+	m.sim.colony.cit.gov.crew_slots = 5
+	g.refresh()
+	t.check(g.status_label.text.contains("5 places"), "crew status line live on the Laws tab: '%s'" % g.status_label.text)
+	g.show_tab("crew")
+	_press(g.root, "CrewFireAll")
+	_steps(m, 2)
+	t.check(int(UiApi.crew(m.sim).slots) == 0, "fire all")
+	# Laws: a click sends cit_law; the lit button follows the sim.
+	g.show_tab("laws")
+	_press(g.root, "Law_rations_equal")
+	_steps(m, 2)
+	g.refresh()
+	t.check(String(UiApi.laws(m.sim).rations) == "equal", "rations law applied")
+	t.check((g.root.find_child("Law_rations_equal", true, false) as Button).button_pressed, "equal shares lit")
+	var lv: int = int(UiApi.laws(m.sim).levy)
+	_press(g.root, "LevyUp")
+	_steps(m, 2)
+	t.check(int(UiApi.laws(m.sim).levy) == lv + 500, "levy +5 %")
+	# Lane gov-laws-ui: work day and night work are live laws with an effect line for the current value.
+	var wd: Button = g.root.find_child("Law_work_day_long", true, false)
+	t.check(wd != null and not wd.disabled and g.root.find_child("Coming_work_day", true, false) == null, "work day enabled, no Coming tag")
+	var nw: Button = g.root.find_child("Law_night_work_fires", true, false)
+	t.check(nw != null and not nw.disabled and g.root.find_child("Coming_night_work", true, false) == null, "night work enabled")
+	_press(g.root, "Law_work_day_long")
+	_press(g.root, "Law_night_work_fires")
+	t.check(g.sent[-2] == {"type": "cit_law", "tick": int(m.sim.tick), "name": "work_day", "value": "long"}, "long sends cit_law: %s" % str(g.sent[-2]))
+	_steps(m, 2)
+	g.refresh()
+	var l1 := UiApi.laws(m.sim)
+	t.check(String(l1.work_day) == "long" and String(l1.night_work) == "fires", "work day long, night work fires applied: %s" % str(l1))
+	t.check(wd.button_pressed and nw.button_pressed, "Long and By the fires lit")
+	var ewd: Label = g.root.find_child("LawEffect_work_day", true, false)
+	var enw: Label = g.root.find_child("LawEffect_night_work", true, false)
+	t.check(ewd != null and ewd.text.contains("115%") and ewd.text.contains("approval -10"), "work day effect: '%s'" % (ewd.text if ewd else "none"))
+	t.check(enw != null and enw.text.begins_with("By the fires") and enw.text.contains("campfire"), "night work effect: '%s'" % (enw.text if enw else "none"))
+	var er: Label = g.root.find_child("LawEffect_rations", true, false)
+	t.check(er != null and er.text == "Equal shares: everyone eats public food first", "rations effect: '%s'" % (er.text if er else "none"))
+	t.check(not (g.root.find_child("Page_laws", true, false) as Control).find_children("*", "Label", true, false).any(
+		func(x): return (x as Label).text.contains("bounties") or (x as Label).text.contains("declining")), "Coming line drops bounties and declining")
+	_press(g.root, "Preset_free")
+	_steps(m, 2)
+	g.refresh()
+	var l2 := UiApi.laws(m.sim)
+	t.check(String(l2.rations) == "off" and int(l2.levy) == 500 and int(l2.shelter_grant) == 0, "Free families preset: %s" % str(l2))
+	t.check((g.preset_buttons["free"] as Button).button_pressed, "the matching preset is lit")
+	# Other tabs fill from the live state.
+	g.show_tab("stock")
+	t.check(g.stock_box.get_child_count() > 0, "stockpile rows")
+	g.show_tab("petitions")
+	t.check(g.approval_label.text.ends_with("of 100"), "approval shown")
+	g.show_tab("priorities")
+	t.check(g.sites_box.get_child_count() > 0, "public sites listed")
+	g.show_tab("economy")
+	t.check(not g.econ_open_button.visible, "no Economy window before the charter")
+	var p0: int = g.polls
+	m.escape()
+	t.check(not g.is_open() and not g.is_processing(), "Esc closes it")
+	g._process(1.0)
+	t.check(g.polls == p0, "no refresh while closed")
+	m.free()
+
+func scene_test_people_screen_citizens_on(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var p = m.cit_ui.people
+	_tap(m, KEY_4)
+	t.check(p.is_open() and not m.overview.is_open() and m.menus.open_slot() == 3, "4 opens the People screen")
+	var ids := UiApi.family_ids(m.sim)
+	t.check(ids.size() >= 2 and p.rows.size() == ids.size(), "one row per family (%d families, %d rows)" % [ids.size(), p.rows.size()])
+	t.check(p.d_title.text.begins_with("Family ") and p.d["members"].text.contains("adult"), "first family shown: %s / %s" % [p.d_title.text, p.d["members"].text])
+	var c := UiApi.family(m.sim, ids[1])
+	p.select(ids[1])
+	t.check(p.d_title.text == "Family %d" % int(c.crest), "picked family shown")
+	t.check(p.d["home"].text != "" and p.d["doing"].text != "" and p.d["goods"].text != "", "home, doing and goods filled")
+	t.check(not p.info.text.contains("name"), "no names")
+	_press(p.root, "OpenOverview")
+	t.check(m.overview.is_open() and not p.is_open() and m.menus.open_slot() == 3, "Colony overview opens from People, slot 4 stays lit")
+	_tap(m, KEY_4)
+	t.check(not m.overview.is_open() and m.menus.open_slot() == -1, "4 closes it")
+	_tap(m, KEY_4)
+	m.escape()
+	t.check(not p.is_open(), "Esc closes People")
+	# Back to a world with citizens off: the bar is today's again.
+	m.start_new_game(77, 1)
+	t.check(not m.cit_ui.is_on() and m.menus.entry(5).get("name") == "Economy" and m.menus.entry(3).get("name") == "People",
+		"a citizens-off world gets the original slots back")
+	_tap(m, KEY_4)
+	t.check(m.overview.is_open() and not p.is_open(), "4 = overview again")
+	_tap(m, KEY_4)                                 # scene tests share one frame: leave no screen open for later files
+	t.check(m.menus.open_slot() == -1, "closed again")
+	m.free()
+
+## A finished public building of `kind` near the hero (test setup straight on the colony).
+func _public_building(m, kind: String) -> int:
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	for dx in range(-12, 13):
+		for dy in range(-12, 13):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if Defs.tile_dist(p, h) >= 3 and s.colony.placement_error(kind, p.x, p.y) == "":
+				var id: int = s.colony.place(kind, p.x, p.y)
+				if id > 0:
+					s.colony.debug_complete(id)
+				return id
+	return 0
+
+## Lane crew-work: the Works crew roster (who works where, Go, Move) and the Move picker.
+func scene_test_crew_roster_and_move(t) -> void:
+	var DC = load("res://sim/citizens/defs_cit.gd")
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var cit = s.colony.cit
+	cit.gov.crew_slots = 3
+	var crew: Array = []
+	for a in s.colony.agents:
+		if crew.size() < 3 and int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0:
+			cit.set_job(int(a.id), DC.Job.CREW, 0)
+			crew.append(int(a.id))
+	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
+	var farm := _public_building(m, "farm")
+	var site := _public_site(m)
+	t.check(farm > 0 and site > 0, "a public farm %d and a public site %d" % [farm, site])
+	if crew.size() < 3 or farm == 0:
+		m.free()
+		return
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("crew")
+	g.refresh()
+	t.check(g.roster_rows.size() == 3, "one roster row per crew member (%d)" % g.roster_rows.size())
+	for aid in crew:
+		t.check(g.root.find_child("CrewRow_%d" % aid, true, false) != null and g.root.find_child("CrewGo_%d" % aid, true, false) != null
+			and g.root.find_child("CrewMove_%d" % aid, true, false) != null, "row %d has Go and Move" % aid)
+		var txt: String = (g.roster_rows[aid] as Label).text
+		t.check(txt != "" and txt == UiApi.where_text(UiApi.where(s, s.colony.agent(aid))), "row %d text: '%s'" % [aid, txt])
+	# Move -> a public job
+	_press(g.root, "CrewMove_%d" % crew[0])
+	t.check(g.picker_open() and g.picker_aid == crew[0], "Move opens the picker for that person")
+	var pb: Button = g.root.find_child("PickB_%d" % farm, true, false)
+	t.check(pb != null and not pb.disabled and pb.text.contains("0/2"), "the farm offered with room: '%s'" % (pb.text if pb else "none"))
+	t.check(g.root.find_child("PickS_%d" % site, true, false) != null, "the public site offered")
+	t.check(g.root.find_child("PickAuto", true, false) != null, "Back to auto offered")
+	_press(g.root, "PickB_%d" % farm)
+	t.check(not g.picker_open(), "a pick closes the picker")
+	t.check(g.sent[-1].type == "cit_post" and int(g.sent[-1].aid) == crew[0] and int(g.sent[-1].bid) == farm, "sends cit_post: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	g.refresh()
+	t.check(int(s.colony.agent(crew[0]).b) == farm and s.colony.cit_host.pin_of(crew[0]) == farm, "the sim put them at the farm, kept")
+	t.check((g.roster_rows[crew[0]] as Label).text.begins_with("Farm (1/2 working), kept here"), "row: '%s'" % (g.roster_rows[crew[0]] as Label).text)
+	# fill the farm: a third person sees it full
+	_press(g.root, "CrewMove_%d" % crew[1])
+	_press(g.root, "PickB_%d" % farm)
+	_steps(m, 2)
+	g.refresh()
+	_press(g.root, "CrewMove_%d" % crew[2])
+	pb = g.root.find_child("PickB_%d" % farm, true, false)
+	t.check(pb != null and pb.disabled and pb.text.contains("full"), "a full building is shown, disabled")
+	t.check(g.picker_now.text.begins_with("Now: "), "the picker says where they are now: '%s'" % g.picker_now.text)
+	# Esc closes the picker first, the screen stays
+	m.escape()
+	t.check(not g.picker_open() and g.is_open(), "Esc closes the picker, not the screen")
+	# Move -> a site: off any post, then a build order
+	_press(g.root, "CrewMove_%d" % crew[0])
+	_press(g.root, "PickS_%d" % site)
+	var n: int = g.sent.size()
+	t.check(n >= 2 and g.sent[n - 2].type == "cit_post" and int(g.sent[n - 2].bid) == 0 and String(g.sent[n - 1].type) != "cit_post",
+		"site pick: cit_post 0 then an order (%s)" % str(g.sent.slice(n - 2)))
+	_steps(m, 2)
+	g.refresh()
+	t.check(s.colony.cit_host.pin_of(crew[0]) == 0 and not s.orders.get_order(crew[0]).is_empty(),
+		"they left the post for the site (order %s)" % str(s.orders.get_order(crew[0])))
+	# Back to auto
+	_press(g.root, "CrewMove_%d" % crew[1])
+	_press(g.root, "PickAuto")
+	_steps(m, 2)
+	t.check(s.colony.cit_host.pin_of(crew[1]) == 0 and int(s.colony.agent(crew[1]).b) == farm, "back to auto: unpinned, job kept")
+	# Go: the screen closes, Command mode centres on the farm and selects them
+	g.refresh()
+	var want: Vector2 = g.roster_go[crew[1]]
+	_press(g.root, "CrewGo_%d" % crew[1])
+	t.check(not g.is_open(), "Go closes the Government screen")
+	t.check(m.command != null and m.command.is_active(), "Go enters Command mode")
+	if m.command != null and m.command.is_active():
+		t.check(absf(m.command._cy - want.y) < 0.5, "camera centred on the workplace (cy %.1f vs %.1f)" % [m.command._cy, want.y])
+	t.check(m.selection != null and m.selection.selected.has(crew[1]), "Go selects them")
+	m.free()
+
+## Lane gov-laws-ui: Petitions tab Grant / Decline (cit_petition) and the granted state line.
+func scene_test_gov_petition_answers(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var hh = s.colony.cit.hh
+	var ids := UiApi.family_ids(s)
+	t.check(ids.size() >= 2 and UiApi.petitions_answerable(s), "two families, the sim answers petitions")
+	if ids.size() < 2 or not UiApi.petitions_answerable(s):
+		m.free()
+		return
+	var a: int = ids[0]
+	var b: int = ids[1]
+	hh.petition[a] = "a depot for their goods"      # test setup: two open petitions
+	hh.petition[b] = "a depot for their goods"
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("petitions")
+	var gb: Button = g.root.find_child("PetGrant_%d" % a, true, false)
+	t.check(gb != null and g.root.find_child("PetDecline_%d" % a, true, false) != null and g.root.find_child("PetGrant_%d" % b, true, false) != null,
+		"each open petition has Grant and Decline")
+	t.check(gb != null and gb.tooltip_text.contains("+5") and gb.tooltip_text.contains("-15"), "grant tooltip says the consequence")
+	var db: Button = g.root.find_child("PetDecline_%d" % b, true, false)
+	t.check(db != null and db.tooltip_text.contains("-10"), "decline tooltip says the consequence")
+	_press(g.root, "PetGrant_%d" % a)
+	t.check(g.sent[-1] == {"type": "cit_petition", "tick": int(s.tick), "hid": a, "answer": "grant"}, "grant sends: %s" % str(g.sent[-1]))
+	_press(g.root, "PetDecline_%d" % b)
+	t.check(g.sent[-1] == {"type": "cit_petition", "tick": int(s.tick), "hid": b, "answer": "decline"}, "decline sends: %s" % str(g.sent[-1]))
+	# A granted petition: no buttons, the days left to build it.
+	hh.petition[a] = "a depot for their goods"
+	hh.pet_granted[a] = int(s.day)
+	g.refresh()
+	var st: Label = g.root.find_child("PetState_%d" % a, true, false)
+	t.check(st != null and st.text == "Granted: build it within %d days" % int(UiApi.dc("PROMISE_DAYS", 2)), "granted line: '%s'" % (st.text if st else "none"))
+	t.check(g.root.find_child("PetGrant_%d" % a, true, false) == null, "a granted petition has no buttons")
+	g.close()
+	m.free()
+
+## Lane gov-laws-ui: the Bounties tab posts and cancels `cit_bounty`, and the form disables at BOUNTY_MAX open.
+func scene_test_gov_bounties(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("bounties")
+	t.check(g.tab_buttons.has("bounties") and g.root.find_child("BountyPost", true, false) != null, "Bounties tab with a post form")
+	t.check(UiApi.bounties_on(s), "the sim runs bounties")
+	if not UiApi.bounties_on(s):
+		g.close()
+		m.free()
+		return
+	_press(g.root, "BountyRes_%d" % Defs.Res.LOGS)
+	_press(g.root, "BountyUnitsUp")                    # 50 -> 60
+	_press(g.root, "BountyRewardUp")                   # 3 -> 4
+	t.check(g.bounty_units_label.text == "60 logs" and g.bounty_reward_label.text == "4 meals per 10 logs",
+		"form: '%s' / '%s'" % [g.bounty_units_label.text, g.bounty_reward_label.text])
+	_press(g.root, "BountyPost")
+	t.check(g.sent[-1] == {"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.LOGS, "units": 60, "reward": 4},
+		"post sends: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	g.refresh()
+	var rows: Array = UiApi.bounty_rows(s)
+	t.check(rows.size() == 1 and int(rows[0].units) == 60 and int(rows[0].reward) == 4, "one bounty open: %s" % str(rows))
+	if rows.is_empty():
+		g.close()
+		m.free()
+		return
+	var id: int = int(rows[0].id)
+	t.check(g.root.find_child("BountyCancel_%d" % id, true, false) != null and g.bounty_head.text.begins_with("Open bounties: 1"),
+		"listed with Cancel: '%s'" % g.bounty_head.text)
+	_press(g.root, "BountyCancel_%d" % id)
+	t.check(g.sent[-1] == {"type": "cit_bounty", "tick": int(s.tick), "op": "cancel", "id": id}, "cancel sends: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	g.refresh()
+	t.check(UiApi.bounty_rows(s).is_empty(), "cancelled")
+	var most: int = int(UiApi.dc("BOUNTY_MAX", 3))
+	for r in [Defs.Res.FOOD, Defs.Res.LOGS, Defs.Res.STONE].slice(0, most):
+		_press(g.root, "BountyRes_%d" % r)
+		_press(g.root, "BountyPost")
+	_steps(m, 2)
+	g.refresh()
+	t.check(UiApi.bounty_rows(s).size() == most, "%d open (%d)" % [most, UiApi.bounty_rows(s).size()])
+	var pb: Button = g.root.find_child("BountyPost", true, false)
+	t.check(pb.disabled and g.bounty_why.text.contains("cancel one"), "post disabled at %d open: '%s'" % [most, g.bounty_why.text])
+	g.close()
+	m.free()

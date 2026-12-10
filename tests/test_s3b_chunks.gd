@@ -47,6 +47,47 @@ static func _deposit_near(w, home: Vector2i, reach: int) -> Dictionary:
 			best = d
 	return best
 
+## Roadable now: ground a road accepts (Industry.road_ground) with no building footprint on it.
+static func _roadable(w, x: int, y: int) -> bool:
+	return Industry.road_ground(w, x, y) and not w.blocked.has(Defs.tkey(x, y))
+
+## Roadable tiles within `reach` (tiles) of home, nearest first (ring by ring), stopping after the ring that
+## brings the count to `want`.
+static func _roadable_near(w, h: Vector2i, reach: int, want: int) -> Array:
+	var out: Array = []
+	for d in reach + 1:
+		for y in range(h.y - d, h.y + d + 1):
+			var step := 1 if absi(y - h.y) == d else maxi(2 * d, 1)   # full rows top/bottom, else the two sides
+			for x in range(h.x - d, h.x + d + 1, step):
+				if _roadable(w, x, y):
+					out.append(Vector2i(x, y))
+		if out.size() >= want:
+			break
+	return out
+
+## Start of a free 6-tile run (x..x+5, y) whose 3rd/4th tiles straddle a vertical chunk edge (x % 32 == 31 -> 0),
+## all roadable and inside the colony radius, nearest home first; (-1, -1) if none. The old window (two
+## edges x 41 rows) found none on some landings (seeds 1822907911, 1507110001).
+static func _edge_run(w, h: Vector2i) -> Vector2i:
+	var reach := Defs.COLONY_RADIUS - 2
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for cx in range(floori(float(h.x - reach) / Defs.CHUNK_SIZE), floori(float(h.x + reach) / Defs.CHUNK_SIZE) + 2):
+		var xe := cx * Defs.CHUNK_SIZE - 1
+		for y in range(h.y - reach, h.y + reach + 1):
+			var dd := Defs.tile_dist(Vector2i(xe, y), h)
+			if dd >= bd:
+				continue
+			var ok := true
+			for x in range(xe - 2, xe + 4):
+				if not _roadable(w, x, y) or Defs.tile_dist(Vector2i(x, y), h) > reach:
+					ok = false
+					break
+			if ok:
+				best = Vector2i(xe - 2, y)
+				bd = dd
+	return best
+
 static func _sum_queued(r) -> int:
 	var s := 0
 	for k in r._live:
@@ -188,13 +229,26 @@ func scene_test_s3b_deposit_layer_matches_world(t) -> void:
 ## never again while nothing changes; a building footprint over deposit tiles hides those decals.
 func scene_test_s3b_spent_deposit_redraws_once(t) -> void:
 	var m = t._new_main()
+	spent_deposit_on(t, m)
+	m.queue_free()
+
+## The body, on any running main (a seed sweep can run it over many worlds).
+func spent_deposit_on(t, m) -> void:
 	var r = m.chunks
 	r.async_gen = false
 	var s = m.sim
 	var d := _deposit_near(s.world, s.colony.home, 96)
 	t.check(not d.is_empty() and r.colony == s.colony, "deposit near home / colony found by the renderer")
 	if d.is_empty():
-		m.queue_free()
+		return
+	# Deposit tiles drawn at the start: a tile under a footprint or a road is hidden by design, and the
+	# landing crate can sit on one (seed 511624598: the crate on 1 of 37 tiles -> "spent decals 36 of 37").
+	var free: Array = []
+	for p: Vector2i in d.tiles:
+		if not s.world.blocked.has(Defs.tkey(p.x, p.y)) and not s.colony.roads.has(Defs.tkey(p.x, p.y)):
+			free.append(p)
+	t.check(free.size() >= 2, "deposit near home has %d uncovered tiles (want >= 2)" % free.size())
+	if free.size() < 2:
 		return
 	var k := _chunk_of(d.cx, d.cy)
 	var g = _live(r, k).get_child(0)
@@ -211,13 +265,13 @@ func scene_test_s3b_spent_deposit_redraws_once(t) -> void:
 	for it: Array in g.items:
 		if it[5]:
 			spent += 1
-	t.check(spent == d.tiles.size() and g.items.size() == n0, "spent decals %d of %d" % [spent, d.tiles.size()])
+	t.check(spent == free.size() and g.items.size() == n0, "spent decals %d of %d" % [spent, free.size()])
 	for i in ChunkRenderer.SPENT_CHECK_FRAMES * 3:
 		r._check_ground()
 	t.check(g.queued == q0 + 1, "spent deposit keeps redrawing")
 	# a footprint over two deposit tiles (as a placed mine would block them): decals hidden, then back
-	var a: Vector2i = d.tiles[0]
-	var b: Vector2i = d.tiles[1]
+	var a: Vector2i = free[0]
+	var b: Vector2i = free[1]
 	s.world.blocked[Defs.tkey(a.x, a.y)] = 999
 	s.world.blocked[Defs.tkey(b.x, b.y)] = 999
 	r._check_ground()
@@ -226,7 +280,6 @@ func scene_test_s3b_spent_deposit_redraws_once(t) -> void:
 	s.world.blocked.erase(Defs.tkey(b.x, b.y))
 	r._check_ground()
 	t.check(g.items.size() == n0 and g.queued == q0 + 3, "footprint removed: decals back")
-	m.queue_free()
 
 # --- Roads ---------------------------------------------------------------------------------------
 
@@ -234,28 +287,20 @@ func scene_test_s3b_spent_deposit_redraws_once(t) -> void:
 ## joins across the edge; removing it empties them again; refreshing again changes nothing.
 func scene_test_s3b_road_layer_follows_commands(t) -> void:
 	var m = t._new_main()
+	road_layer_on(t, m)
+	m.queue_free()
+
+## The body, on any running main (a seed sweep can run it over many worlds).
+func road_layer_on(t, m) -> void:
 	var r = m.chunks
 	r.async_gen = false
 	var s = m.sim
 	var h: Vector2i = s.colony.home
 	_apply(m, Commands.cheat(0, "unlock_tech", ["roads"]))
 	_apply(m, Commands.cheat(0, "give", ["stone", 200]))
-	# a 6-tile run crossing a vertical chunk edge (x % 32 == 31 -> 0), passable, no buildings, in radius
-	var run := Vector2i(-1, -1)
-	for dy in range(-20, 21):
-		var y := h.y + dy
-		var xe := (floori(float(h.x) / 32.0) + (1 if dy % 2 == 0 else 0)) * 32 - 1
-		var ok := true
-		for x in range(xe - 2, xe + 4):
-			if not Industry.road_ground(s.world, x, y) or Defs.tile_dist(Vector2i(x, y), h) > Defs.COLONY_RADIUS - 2:
-				ok = false
-				break
-		if ok:
-			run = Vector2i(xe - 2, y)
-			break
-	t.check(run.y >= 0, "no free run across a chunk edge near home")
+	var run := _edge_run(s.world, h)
+	t.check(run.y >= 0, "no free run across a chunk edge in the colony radius")
 	if run.y < 0:
-		m.queue_free()
 		return
 	var ka := _chunk_of(run.x, run.y)
 	var kb := ka + Vector2i(1, 0)
@@ -284,7 +329,7 @@ func scene_test_s3b_road_layer_follows_commands(t) -> void:
 		r._check_ground()
 	t.check(ga.queued == qa + 1 and gb.queued == qb + 1, "road layers re-record with nothing changed")
 	# a 1-tile spur north of the run's second tile: the other chunk's joins don't change, it doesn't re-record
-	if Industry.road_ground(s.world, run.x + 1, run.y - 1):
+	if _roadable(s.world, run.x + 1, run.y - 1):
 		_apply(m, Commands.road(0, run.x + 1, run.y - 1))
 		r.refresh_dirty()
 		t.check(ga.queued == qa + 2 and gb.queued == qb + 1, "spur: queued %d / %d (want 2 / 1)" % [ga.queued - qa, gb.queued - qb])
@@ -292,23 +337,29 @@ func scene_test_s3b_road_layer_follows_commands(t) -> void:
 	_apply(m, Commands.road_remove(0, run.x + 1, run.y - 1))
 	r.refresh_dirty()
 	t.check(ga.items.is_empty() and gb.items.is_empty() and not ga.visible and not gb.visible, "removed road still drawn")
-	m.queue_free()
 
 ## With deposits and roads on screen and the sim running, the ground layers record nothing new.
 func scene_test_s3b_no_redraws_while_idle(t) -> void:
 	var m = t._new_main()
+	idle_on(t, m)
+	m.queue_free()
+
+## The body, on any running main (a seed sweep can run it over many worlds).
+func idle_on(t, m) -> void:
 	var r = m.chunks
 	r.async_gen = false
 	var s = m.sim
 	var h: Vector2i = s.colony.home
 	_apply(m, Commands.cheat(0, "unlock_tech", ["roads"]))
 	_apply(m, Commands.cheat(0, "give", ["stone", 200]))
-	var laid := 0                                     # integ4: up to 12 tiles on roadable ground near home (roads refuse bushes, trees, rocks)
-	for y in range(h.y - 10, h.y + 11):
-		for x in range(h.x - 10, h.x + 11):
-			if laid < 12 and Industry.road_ground(s.world, x, y) and not s.world.blocked.has(Defs.tkey(x, y)):
-				_apply(m, Commands.road(0, x, y))
-				laid = s.colony.roads.size()
+	# integ4: 12 tiles on roadable ground nearest home (roads refuse bushes, trees, rocks). Some landings have
+	# none within 10 tiles (seeds 1117860461, 1431382115, 1507110001, 450620775: "roads on screen 0 of 0"), so
+	# take the nearest within 40: every loaded chunk spans the view + 1 chunk (>= 49 tiles from home).
+	var spots := _roadable_near(s.world, h, 40, 12)
+	t.check(spots.size() >= 12, "%d roadable tiles within 40 of home (want 12)" % spots.size())
+	for p: Vector2i in spots.slice(0, 12):
+		_apply(m, Commands.road(0, p.x, p.y))
+	t.check(s.colony.roads.size() == mini(12, spots.size()), "roads laid %d of %d" % [s.colony.roads.size(), mini(12, spots.size())])
 	var c := Vector2((h.x + 0.5) * Defs.TILE_PX, (h.y + 0.5) * Defs.TILE_PX)
 	var view := Vector2(1920, 1080) / 1.0
 	for i in 400:
@@ -326,7 +377,6 @@ func scene_test_s3b_no_redraws_while_idle(t) -> void:
 		r.update_view(c.x, c.y, view)
 	t.check(r.loaded_count() == live and _sum_queued(r) == q0, "ground layers queued %d re-records over 240 idle updates" % (_sum_queued(r) - q0))
 	print("  s3b idle: %d chunks, %d deposit decals, %d road tiles" % [live, deps, roads])
-	m.queue_free()
 
 ## Cost of the ground work a chunk build adds (deposit + road items, not the GPU draw), as a ratio of
 ## test_perf_gate's calibration, for a chunk holding a deposit and 60 road tiles.

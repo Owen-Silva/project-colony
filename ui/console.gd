@@ -10,6 +10,7 @@ signal closed
 
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
+const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # lane cit-sbx: /law names
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const MAX_LINES := 8
@@ -17,11 +18,11 @@ const FADE_DELAY := 5.0      # seconds the log stays after closing / the last li
 const FADE_TIME := 1.0
 const HISTORY_MAX := 50
 const COMMANDS := ["time", "weather", "give", "tp", "spawn", "difficulty", "speed", "sandbox", "instant", "unlockall",
-	"charter", "seed", "help"]
+	"charter", "gift", "law", "citizens", "seed", "help"]
 const USAGE := {
 	"time": "/time set day|night|<tick>",
 	"weather": "/weather clear|storm",
-	"give": "/give <resource> <1-9999>",
+	"give": "/give <resource> <1-9999> (public stockpile)",
 	"tp": "/tp <x> <y>",
 	"spawn": "/spawn <grazer|stalker> [1-20]",
 	"difficulty": "/difficulty peaceful|chill|hard",
@@ -30,6 +31,9 @@ const USAGE := {
 	"instant": "/instant on|off",
 	"unlockall": "/unlockall",
 	"charter": "/charter",
+	"gift": "/gift <resource> [1-99999] (families' own stocks; sandbox citizens worlds)",   # lane sbx-cit
+	"law": "/law <name> <value>",            # lane cit-sbx: a government law (citizens worlds)
+	"citizens": "/citizens on|off",          # citizens phase 1: families for new worlds
 	"seed": "/seed",
 	"help": "/help",
 }
@@ -287,6 +291,29 @@ static func parse(line: String, tick: int, seed: int) -> Dictionary:
 			if not a.is_empty():
 				return _usage(name)
 			return _ok(Contract.cheat(tick, name, []), "Unlocking everything" if name == "unlockall" else "Chartering the town")
+		"gift":                               # lane sbx-cit: the sim refuses it outside a sandbox citizens world
+			if a.size() >= 2 and not a[0].is_valid_int() and Defs.res_index(a[0] + " " + a[1]) >= 0:
+				a = [a[0] + " " + a[1]] + a.slice(2)
+			if a.size() < 1 or a.size() > 2:
+				return _usage(name)
+			var r := Defs.res_index(String(a[0]))
+			if r < 0:
+				return _err("Unknown resource '%s'. Try %s" % [a[0], ", ".join(Defs.RES_IDS)])
+			if a.size() == 2 and not _int_in(a[1], 1, 99999):
+				return _usage(name)
+			var n: int = String(a[1]).to_int() if a.size() == 2 else 100
+			return _ok(Contract.cheat(tick, "gift", [Defs.RES_IDS[r], n]), "Gifting %d %s to the families" % [n, Defs.RES_NAMES[r]])
+		"law":                                # lane cit-sbx: the sim validates the value (gov.gd) and replies
+			if a.is_empty() or not DefsCit.LAW_NAMES.has(a[0].to_lower()):
+				return _err(("Unknown law '%s'. Laws: %s" % [a[0], ", ".join(DefsCit.LAW_NAMES)]) if not a.is_empty()
+					else "Usage: /law <name> <value>. Laws: %s" % ", ".join(DefsCit.LAW_NAMES))
+			if a.size() != 2:
+				return _err("Usage: /law %s <value>" % a[0].to_lower())
+			return _ok(Contract.cheat(tick, "law", [a[0].to_lower(), a[1].to_lower()]), "Setting %s to %s" % [a[0].to_lower(), a[1].to_lower()])
+		"citizens":
+			if a.size() != 1 or not ["on", "off"].has(a[0].to_lower()):
+				return _usage(name)
+			return _ok(Contract.cheat(tick, name, [a[0].to_lower()]), "Citizens %s for new worlds" % a[0].to_lower())
 		"seed":
 			if not a.is_empty():
 				return _usage(name)
@@ -331,7 +358,9 @@ static func complete(text: String) -> String:
 			"give": options = Defs.RES_IDS if pos == 0 else []
 			"spawn": options = creature_kinds() if pos == 0 else []
 			"difficulty": options = difficulty_names() if pos == 0 else []
-			"sandbox", "instant": options = ["on", "off"] if pos == 0 else []
+			"sandbox", "instant", "citizens": options = ["on", "off"] if pos == 0 else []
+			"gift": options = Defs.RES_IDS if pos == 0 else []
+			"law": options = DefsCit.LAW_NAMES if pos == 0 else []
 	var word := String(w[w.size() - 1]).to_lower()
 	var hits: Array = []
 	for o in options:

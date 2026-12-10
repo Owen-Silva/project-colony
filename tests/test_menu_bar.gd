@@ -6,6 +6,8 @@ extends RefCounted
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
+const MI = preload("res://game/art/menu_icons.gd")
+const Px = preload("res://game/art/px.gd")
 
 # --- helpers ---------------------------------------------------------------------------------------------
 
@@ -189,8 +191,8 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 	t.check(m.inventory.is_open(), "E did not open the Build picker")
 	m.inventory._on_tile_input(_click(), "campfire")
 	t.check(m.build_kind == "campfire" and not m.inventory.is_open(), "a click on Campfire did not put it in hand and close the picker")
-	t.check(m.recent == ["campfire"], "picked building not first in the recent strip: %s" % [m.recent])
-	t.check(m.menu_bar.recent_box.visible, "recent strip hidden with a building in hand")
+	t.check(m.recent.is_empty(), "a pick from an empty hand filled the off-hand: %s" % [m.recent])
+	t.check(not m.menu_bar.recent_box.visible, "empty off-hand slot shown")
 	# Locked buildings can't be picked.
 	if not Contract.is_unlocked(s, "smelter"):
 		_pick(m, "smelter")
@@ -214,8 +216,8 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 	else:
 		t.check(false, "no campfire spot near the hero")
 	_tap(m, KEY_Q)
-	t.check(m.build_kind == "" and m.recent == ["campfire"], "Q did not empty the hand (or dropped the recent strip)")
-	t.check(not m.menu_bar.recent_box.visible, "recent strip still shown with an empty hand")
+	t.check(m.build_kind == "" and m.recent == ["campfire"], "Q did not empty the hand into the off-hand: %s" % [m.recent])
+	t.check(m.menu_bar.recent_box.visible, "off-hand slot hidden while it holds a building")
 	# E opens the same Build picker (decision: E = Build).
 	_tap(m, KEY_E)
 	t.check(m.inventory.is_open() and m.menus.open_slot() == 0, "E did not open Build")
@@ -224,36 +226,38 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 	m.queue_free()
 
 func scene_test_recent_strip_and_wheel(t) -> void:
+	# Lane qol (12-08): the recent strip is ONE off-hand slot (Minecraft): a pick puts the building held before
+	# there; F, the wheel (with a building in hand) and a click on the slot swap hand and off-hand.
 	var m = _new_main(t)
 	for k in ["storage", "campfire", "shelter"]:
 		_pick(m, k)
-	t.check(m.recent == ["shelter", "campfire", "storage"] and m.build_kind == "shelter", "recent order: %s" % [m.recent])
+	t.check(m.recent == ["campfire"] and m.build_kind == "shelter", "off-hand = the one held before: %s" % [m.recent])
+	t.check(m.menu_bar.recent_box.visible and m.menu_bar._recent_slots.size() == 1, "one off-hand slot shown")
 	_wheel(m, true)
-	t.check(m.build_kind == "campfire", "wheel down -> next recent (%s)" % m.build_kind)
-	_wheel(m, true)
-	_wheel(m, true)
-	t.check(m.build_kind == "shelter", "wheel wraps (%s)" % m.build_kind)
+	t.check(m.build_kind == "campfire" and m.recent == ["shelter"], "wheel down swaps (%s / %s)" % [m.build_kind, m.recent])
 	_wheel(m, false)
-	t.check(m.build_kind == "storage", "wheel up wraps back (%s)" % m.build_kind)
-	t.check(m.recent == ["shelter", "campfire", "storage"], "the wheel reordered the strip: %s" % [m.recent])
+	t.check(m.build_kind == "shelter" and m.recent == ["campfire"], "wheel up swaps back (%s / %s)" % [m.build_kind, m.recent])
+	_tap(m, KEY_F)
+	t.check(m.build_kind == "campfire" and m.recent == ["shelter"], "F swaps (%s / %s)" % [m.build_kind, m.recent])
 	var z = m.zoom
 	_wheel(m, true, true)
-	t.check(m.zoom != z and m.build_kind == "storage", "Ctrl+wheel did not zoom (or changed the hand)")
-	# A click on a recent building holds it.
-	m.menu_bar.recent_pressed.emit("campfire")
-	t.check(m.build_kind == "campfire", "click on the recent strip did not hold it")
-	# Re-picking moves it to the front; the strip keeps at most 9.
-	_pick(m, "storage")
-	t.check(m.recent[0] == "storage" and m.recent.size() == 3, "re-pick: %s" % [m.recent])
-	var ids: Array = []
+	t.check(m.zoom != z and m.build_kind == "campfire", "Ctrl+wheel did not zoom (or changed the hand)")
+	# A click on the off-hand slot swaps.
+	m.menu_bar.recent_pressed.emit("shelter")
+	t.check(m.build_kind == "shelter" and m.recent == ["campfire"], "click on the off-hand did not swap: %s" % [m.recent])
+	# Re-picking the held building changes nothing; the slot never holds more than one.
+	_pick(m, "shelter")
+	t.check(m.recent == ["campfire"], "re-pick of the held building: %s" % [m.recent])
 	for e in Contract.catalog():
-		ids.append(String(e.id))
-	for id in ids:
-		m.set_hand(id)
-	t.check(m.recent.size() == 9 and m.recent[0] == ids[-1], "strip capped at 9, newest first: %s" % [m.recent])
+		m.set_hand(String(e.id))
+	t.check(m.recent.size() == 1, "off-hand holds more than one: %s" % [m.recent])
+	# Empty hand: the wheel does nothing; F takes the off-hand into the hand.
 	_tap(m, KEY_Q)
+	var off: String = String(m.recent[0])
 	_wheel(m, true)
 	t.check(m.build_kind == "", "the wheel with an empty hand picked something up (%s)" % m.build_kind)
+	_tap(m, KEY_F)
+	t.check(m.build_kind == off and m.recent.is_empty(), "F with an empty hand did not take the off-hand (%s / %s)" % [m.build_kind, m.recent])
 	m.queue_free()
 
 func scene_test_locked_menus_show_hint(t) -> void:
@@ -335,19 +339,20 @@ func scene_test_old_save_hotbar_into_recent(t) -> void:
 	old["slot"] = 8
 	m.world_store.save_meta(old)
 	t.check(m.play_world(meta.id), "play_world failed")
-	t.check(m.recent == ["campfire", "sawmill", "storage"], "old hotbar -> recent (selected first): %s" % [m.recent])
+	t.check(m.recent == ["campfire"], "old hotbar -> off-hand (selected first): %s" % [m.recent])
 	t.check(m.build_kind == "", "an old save loads with an empty hand (%s)" % m.build_kind)
 	# Saving writes the new keys and drops the old ones; a reload keeps hand + strip.
 	m.set_hand("storage", false)
 	t.check(m.save_world() == "", "save_world failed (2)")
 	var back: Dictionary = m.world_store.world_meta(meta.id)
-	t.check(back.get("recent", []) == ["campfire", "sawmill", "storage"] and String(back.get("hand", "")) == "storage"
+	t.check(back.get("recent", []) == ["campfire"] and String(back.get("hand", "")) == "storage"
 		and not back.has("hotbar") and not back.has("slot"), "new meta keys: %s" % [back])
 	m.set_hand("")
 	m.recent = []
 	t.check(m.play_world(meta.id), "play_world failed (2)")
-	t.check(m.recent == ["campfire", "sawmill", "storage"] and m.build_kind == "storage", "reload lost hand/recent: %s %s" % [m.recent, m.build_kind])
+	t.check(m.recent == ["campfire"] and m.build_kind == "storage", "reload lost hand/recent: %s %s" % [m.recent, m.build_kind])
 	t.check(m.recent_from_meta({"recent": ["shelter", "bogus", "shelter", 5]}) == ["shelter"], "recent validated + deduped")
+	t.check(m.recent_from_meta({"recent": ["storage", "shelter", "farm"]}, "storage") == ["shelter"], "menu-bar-era recent: the hand is skipped, the next one kept")
 	m.world_store.delete_world(meta.id)
 	m.queue_free()
 
@@ -369,4 +374,41 @@ func scene_test_bar_redraws_only_on_change(t) -> void:
 		hc._process(0.016)
 	t.check(hc.cache_renders > before, "opening a menu did not re-render the cached bar")
 	_tap(m, KEY_3)
+	m.queue_free()
+
+## Lane cit-ui: in a citizens world slot 4 = People (families) and slot 6 = Government; every other slot and key is
+## unchanged, and the names stay the fixed bar's (a citizens-off world keeps exactly today's entries: test_gov_screen).
+func scene_test_citizens_on_bar_keys(t) -> void:
+	var SimS = load("res://sim/sim.gd")
+	SimS.citizens_new_worlds = true
+	var m = _new_main(t)
+	SimS.citizens_new_worlds = false
+	m.sim.step()
+	m.cit_ui.sync()
+	var names: Array = []
+	for i in MenuRegistry.SLOTS:
+		names.append(String(m.menus.entry(i).get("name", "")))
+	t.check(names == ["Build", "Command mode", "Map", "People", "Tech", "Government", "Trade", "Army", "More"], "bar names %s" % str(names))
+	# lane cit-ui2: slot 6 draws its own hall icon; the coin stack stays Economy's
+	t.check(String(m.menus.entry(5).get("icon", "")) == "government", "slot 6 icon id %s" % m.menus.entry(5).get("icon", ""))
+	var gi: Texture2D = MI.texture("government")
+	t.check(gi != null and gi.get_width() == 16 and gi.get_height() == 16, "government icon 16x16")
+	if gi != null:
+		var a: Image = MI.image("government")
+		t.check(a.get_used_rect().size.x >= 12 and Px.digest(a) != Px.digest(MI.image("economy")), "government icon drawn and not the coin")
+	var keys := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
+	var sc := _screens(m)
+	sc[3] = func(): return m.cit_ui.people.is_open()
+	sc[5] = func(): return m.cit_ui.gov.is_open()
+	for i in sc:
+		_tap(m, keys[i])
+		t.check(bool(sc[i].call()) and m.menus.open_slot() == i, "citizens on: key %d did not open its menu (open %d)" % [i + 1, m.menus.open_slot()])
+		_tap(m, keys[i])
+		t.check(not bool(sc[i].call()) and m.menus.open_slot() == -1, "citizens on: key %d again did not close it" % (i + 1))
+	_tap(m, KEY_G)
+	t.check(m.cit_ui.gov.is_open(), "G opens the Government screen")
+	_tap(m, KEY_TAB)
+	t.check(m.cit_ui.people.is_open() and not m.cit_ui.gov.is_open(), "Tab switches to People")
+	_tap(m, KEY_ESCAPE)
+	t.check(m.menus.open_slot() == -1 and not m.hud.menu_open(), "Esc closes People before the pause menu")
 	m.queue_free()

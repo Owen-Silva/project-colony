@@ -61,6 +61,7 @@ var shocks: Array = []           # pending [kind, subject, mag_bp, days, cause],
 
 # Transient (never saved or hashed).
 var sim = null                   # the Sim (or host stub) during tick/apply_command only
+var _col: WeakRef = null         # MP-CORE (decision C): the colony this economy belongs to (Colony.econ binds it)
 var debug_checks := false        # check invariants every hour (tests/harness)
 var inv_fail := 0
 var inv_first := ""
@@ -91,9 +92,19 @@ func _reset_all() -> void:
 func chartered() -> bool:
 	return _chartered
 
-## The colony host (has econ_stock/econ_remove/econ_add) during a tick, else null.
+## The colony host (has econ_stock/econ_remove/econ_add) during a tick, else null. MP-CORE (decision C): the colony
+## this economy is bound to, so a call for another player's economy (a view's, or a phase of another player) reaches
+## the right colony; unbound (host stubs, tests): the sim's colony, as before.
 func host():
-	return sim.colony if sim != null else null
+	if sim == null:
+		return null
+	var c = _col.get_ref() if _col != null else null
+	return c if c != null else sim.colony
+
+## MP-CORE: binds this economy to its colony (Colony's `econ` setter calls it). A weak reference: the colony owns the
+## economy, never the other way round.
+func bind(c) -> void:
+	_col = weakref(c) if c != null else null
 
 # --- Charter (ECON_CONTRACT 3.1) ------------------------------------------------------------------------------------
 

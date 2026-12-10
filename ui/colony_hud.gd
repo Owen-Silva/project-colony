@@ -17,13 +17,20 @@ signal workers_delta(delta: int)
 signal cancel_pressed
 signal close_pressed
 signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
+signal crew_move(aid: int)           # lane bldg-crew: a crew row's Move (cit_ui opens the Government roster's picker)
+signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody (main toasts it)
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
+const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
+const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
+const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: who works here (citizens worlds)
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -38,6 +45,10 @@ const PANEL_MAX := 210               # art px: it widens up to this into the fre
 const WATCH_META := &"_hud_watch"        # _watch: the on_change a node is already wired to
 
 var root: Control                    # every HUD control lives under this (one theme owner)
+var crew = null                      # lane bldg-crew: ui/bldg_crew.gd, made on the first citizens-world panel
+var cit_label: Label                 # lane cit-ui2: third row, citizens worlds only (public / families stock, approval)
+var _cit_next := 0
+const CIT_POLL_MS := 500
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
 var _res_counts: Array = []          # one Label per resource (Res order)
 var _res_icons: Array = []           # one TextureRect per resource
@@ -62,6 +73,7 @@ var _workers_label: Label
 var _cancel: Button
 var _hint: Label
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
+var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
 var _hotbar_col: VBoxContainer       # = menu_bar (name kept: the cache and the panel/tip placement read it)
 var cache_on := false                # the static parts render through _cache_vp (see the header)
 var cache_renders := 0               # cache re-renders so far (tests / bench)
@@ -184,6 +196,10 @@ func _build_resource_bar() -> void:
 		chip.visible = r < BASIC_RES
 	res_label = _label(col, 14)
 	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cit_label = _label(col, 14)          # lane cit-ui2: citizens worlds only (hidden = the bar exactly as before)
+	cit_label.name = "CitLine"
+	cit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cit_label.visible = false
 
 ## The bottom column is the menu bar (ui/menu_bar.gd); main wires its registry (menu_bar.setup) and signals.
 func _build_hotbar() -> void:
@@ -233,12 +249,17 @@ func refresh(sim, selected_id: int) -> void:
 	var c = sim.colony
 	var s: Array = c.stock
 	var relayout := false
+	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
 	for r in Defs.RES_COUNT:
 		var n := int(s[r])
-		var txt := str(n)
+		var shown := n
+		if cit != null:
+			shown = clampi(int(cit.public_stock(r)), 0, n)
+		_res_pub_mark(r, cit != null, n, shown)
+		var txt := str(shown)
 		relayout = relayout or _res_counts[r].text.length() != txt.length()
 		_res_counts[r].text = txt
-		var ca := 1.0 if n > 0 else 0.5                        # empty but known: dimmed, still there
+		var ca := 1.0 if shown > 0 else 0.5                    # empty (or none public) but known: dimmed, still there
 		if _res_chips[r].modulate.a != ca:
 			_res_chips[r].modulate.a = ca
 			mark_dirty()
@@ -252,6 +273,7 @@ func refresh(sim, selected_id: int) -> void:
 	if res_label.text != t:
 		relayout = relayout or res_label.text.length() != t.length()
 		res_label.text = t
+	relayout = _refresh_cit(sim) or relayout
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
@@ -269,6 +291,28 @@ func refresh(sim, selected_id: int) -> void:
 
 ## WARN colour on/off, touched only on a change (an override change re-themes the label and its
 ## container: a relayout + redraw every refresh, which also re-rendered the cache 4x a second).
+## Lane pub-priv-hud: citizens on, the depot holds public goods and families' goods and the government only ever
+## gets the public share (Colony.withdraw). So each count is the public share in brass (OwnMarks.PUBLIC_TEXT,
+## the public word on parchment, the bar's face; the Trade screen's Have does the same) and the chip's tooltip names both shares
+## ("Logs: 2 public, yours to take" + "Families hold 10 more: theirs, the government can't use them."). No new
+## nodes: a colour override and the chip's tooltip. Citizens off: plain count, tooltip = the good's name, as before.
+func _res_pub_mark(r: int, on: bool, n: int, pub: int) -> void:
+	var l: Label = _res_counts[r]
+	if l.has_theme_color_override("font_color") != on:
+		if on:
+			l.add_theme_color_override("font_color", OwnMarks.PUBLIC_TEXT)
+		else:
+			l.remove_theme_color_override("font_color")
+		mark_dirty()
+	var tip := String(Defs.RES_NAMES[r]).capitalize()
+	if on:
+		tip += ": %d public, yours to take" % pub
+		if n > pub:
+			tip += "\nFamilies hold %d more: theirs, the government can't use them." % (n - pub)
+	var chip: Control = _res_chips[r]
+	if chip.tooltip_text != tip:
+		chip.tooltip_text = tip
+
 static func _warn(l: Label, on: bool) -> void:
 	if l.has_theme_color_override("font_color") == on:
 		return
@@ -278,6 +322,62 @@ static func _warn(l: Label, on: bool) -> void:
 		l.remove_theme_color_override("font_color")
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
+## lane cit-ui2: with citizens on, one line under the status line counts the families, splits the stock into public
+## and families' goods and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
+## and never computed. True when the bar must re-fit.
+func _refresh_cit(sim) -> bool:
+	var on := UiApi.on(sim)
+	var now := Time.get_ticks_msec()
+	if on == cit_label.visible and (not on or now < _cit_next):
+		return false
+	_cit_next = now + CIT_POLL_MS
+	var t := cit_text(sim) if on else ""
+	if on and _cit_too_wide(t):          # lane land-card: the short form where the full row would reach the minimap
+		t = cit_text(sim, true)
+	var fit := cit_label.visible != on or cit_label.text.length() != t.length()
+	cit_label.visible = on
+	if cit_label.text != t:
+		cit_label.text = t
+	return fit
+
+## Lane land-card: true when row 3 reading `t` would widen the centred resource bar past the minimap's left edge
+## (or the window's right edge without it), as at 640x360. Measured with the real label, then put back.
+func _cit_too_wide(t: String) -> bool:
+	var old := cit_label.text
+	var was := cit_label.visible
+	cit_label.text = t
+	cit_label.visible = true
+	var w := _res_bar.get_combined_minimum_size().x
+	cit_label.text = old
+	cit_label.visible = was
+	var limit := root.size.x
+	if _extra != null and _extra.is_visible_in_tree():
+		limit = minf(limit, _extra.get_global_rect().position.x)
+	return (root.size.x + w) / 2.0 > limit - GameTheme.px(2)
+
+## "6 families   Public stores 150   Family stores 203   Approval 75" (stores = sums over every good in the depots;
+## "" with citizens off). Lane land-card: the row used to read "Public 360  Families 0  Approval 60" at landing, which
+## looked like a count of families; it was the families' own share of the stock, 0 because the landing party's
+## supplies all go into the public store (host_colony._land deposits them to owner 0) while its 6 families already
+## exist. Every number now names what it counts. No families (none formed yet, or all gone): "No families" and
+## the public stores only; approval is left out, since with nobody to ask it is only the starting value.
+## `compact` (a narrow window, see _cit_too_wide): "6 fam.  Public 150  Family 203  Appr. 75", no wider than row 2.
+static func cit_text(sim, compact := false) -> String:
+	if not UiApi.on(sim):
+		return ""
+	var pub := 0
+	var fam := 0
+	for row in UiApi.stock_rows(sim):
+		pub += int(row[1])
+		fam += int(row[2])
+	var n: int = UiApi.family_ids(sim).size()
+	if n == 0:
+		return ("No families  Public %d" if compact else "No families   Public stores %d") % pub
+	if compact:
+		return "%d fam.  Public %d  Family %d  Appr. %d" % [n, pub, fam, UiApi.approval(sim)]
+	return "%d %s   Public stores %d   Family stores %d   Approval %d" % [n, "family" if n == 1 else "families", pub,
+		fam, UiApi.approval(sim)]
+
 static func status_text(c) -> String:
 	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
@@ -323,6 +423,9 @@ func _build_panel() -> void:
 	auto = AutomationPanel.new()
 	v.add_child(auto)
 	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	charter = CharterPanel.new()
+	v.add_child(charter)
+	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	_cancel = _button(v, "Cancel construction (refund)")
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
@@ -425,6 +528,15 @@ func bottom_rect() -> Rect2:
 func menu_bar_rect() -> Rect2:
 	return menu_bar.bar_rect() if menu_bar != null and menu_bar.is_visible_in_tree() else Rect2()
 
+## lane charter2: the right-docked panels the toast keeps off (the open building panel, main's minimap), screen rects.
+func side_rects() -> Array:
+	var out: Array = []
+	if panel != null and panel.is_visible_in_tree():
+		out.append(panel.get_global_rect())
+	if _extra != null and _extra.is_visible_in_tree():
+		out.append(_extra.get_global_rect())
+	return out
+
 func show_building(sim, id: int) -> void:
 	var c = sim.colony
 	var b = c.building(id)
@@ -433,14 +545,18 @@ func show_building(sim, id: int) -> void:
 		return
 	if auto.building_id != id or not panel.visible:
 		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
+		charter.show_building(sim, id)
 	else:
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
+		charter.refresh(sim)
 	if not b.done:
 		auto.visible = false
 	panel.visible = true
 	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
 	_info.text = "\n".join(building_lines(sim, b))
+	# Lane pub-priv: citizens worlds lead with who owns it (public / Family N's); unchanged with citizens off.
+	_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
 	var al := alert_line(sim, b)
 	if _alert.text != al:
 		_alert.text = al
@@ -450,12 +566,34 @@ func show_building(sim, id: int) -> void:
 	if auto.out_name.visible and auto.out_name.text != "":
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
-	_workers_row.visible = b.done and cap > 0
+	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
+	_workers_row.visible = b.done and cap > 0 and not cit_on
 	_workers_label.text = " %d / %d " % [b.workers, cap]
+	_show_crew(sim, b, b.done and cap > 0 and cit_on)
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	if b.done and Charter.locked_in(c, b):
+		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
+
+## Lane bldg-crew: the crew section in place of the - / + row (citizens on only; never made with citizens off).
+func _show_crew(sim, b: Dictionary, on: bool) -> void:
+	if not on:
+		if crew != null and crew.visible:
+			crew.visible = false
+		return
+	if crew == null:
+		crew = BldgCrew.new()
+		var v := _workers_row.get_parent()
+		v.add_child(crew)
+		v.move_child(crew, _workers_row.get_index() + 1)
+		crew.command.connect(func(cmd: Dictionary): command.emit(cmd))
+		crew.move.connect(func(aid: int): crew_move.emit(aid))
+		crew.toast.connect(func(t: String): crew_toast.emit(t))
+	if not crew.visible:
+		crew.visible = true
+	crew.show_building(sim, b)
 
 static func _rname(r: int) -> String:
 	return String(Defs.RES_NAMES[r])
@@ -739,6 +877,7 @@ func _attach(it: CanvasItem, vp: SubViewport, cached: bool) -> void:
 
 func _on_view_resized() -> void:
 	_cache_vp.size = Vector2i(get_viewport().get_visible_rect().size)
+	_cit_next = 0                        # lane land-card: re-pick the citizens row's full or short form now
 	mark_dirty()
 	_extra_dirty = true
 

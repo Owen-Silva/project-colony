@@ -184,6 +184,7 @@ func scene_test_savefix_quit_then_play_selected(t) -> void:
 	if DirAccess.dir_exists_absolute(SCENE_ROOT):
 		WorldStore._remove_tree(SCENE_ROOT)
 	t.root.add_child(m)
+	m.prefs.citizens = false   # lane cit-bal: QA C2-1 is the old colony (orders to colonists); not saved, setting untouched
 	# QA run 2's state: a killed run left a same-named world with only its tick-0 creation save.
 	var old: Dictionary = m.world_store.create_world("Savefix s7", 7, Defs.Difficulty.CHILL, "")
 	var s0 = Sim.new()
@@ -194,7 +195,7 @@ func scene_test_savefix_quit_then_play_selected(t) -> void:
 	t.check(String(m.world_store.world_meta(id).name) == "Savefix s7 (2)", "same-named world not suffixed: %s" % m.world_store.world_meta(id).name)
 	_busy(m)
 	var s = m.sim
-	t.check(not s.orders.is_empty() and s.explore.waypoints.size() == 1, "setup: orders %s, waypoints %d" % [not s.orders.is_empty(), s.explore.waypoints.size()])
+	t.check(not s.orders.is_empty() and s.explore.waypoints.size() == 2, "setup (lane qol-wp: + Home): orders %s, waypoints %d" % [not s.orders.is_empty(), s.explore.waypoints.size()])
 	var q_tick: int = s.tick
 	var q_hero: Vector2i = s.hero_tile()
 	var q_hash := _core_hash(s)

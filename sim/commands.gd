@@ -63,8 +63,12 @@ static func pack_withdraw(tick: int, storage_id: int, res: String, n: int) -> Di
 ##   give [res, n] (into storage, what fits; n < 0 removes)   tp [x, y] (tiles)
 ##   spawn [kind ("grazer"|"stalker"), n = 1] (near the hero)   difficulty [name or 0..2]
 ##   speed [1..3]
-static func cheat(tick: int, name: String, args: Array = []) -> Dictionary:
-	return {"type": "cheat", "tick": tick, "name": name, "args": args}
+## Multiplayer: WORLD scope (host only); `pid` = the player it acts on ("pid" is only in the dict when not 0).
+static func cheat(tick: int, name: String, args: Array = [], pid: int = 0) -> Dictionary:
+	var c := {"type": "cheat", "tick": tick, "name": name, "args": args}
+	if pid != 0:
+		c["pid"] = pid
+	return c
 
 # --- Stage 3 (NOTES "Stage 3 contract") ---------------------------------------------------
 
@@ -102,8 +106,17 @@ static func road_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = 
 static func waypoint_add(tick: int, x: int, y: int, name: String, color: int) -> Dictionary:
 	return {"type": "waypoint", "tick": tick, "op": "add", "x": x, "y": y, "name": name, "color": color}
 
-static func waypoint_edit(tick: int, id: int, name: String, color: int) -> Dictionary:
-	return {"type": "waypoint", "tick": tick, "op": "edit", "id": id, "name": name, "color": color}
+## lane qol-wp: with `at` (a tile; Surveying's X / Y boxes) the edit also moves it (x wraps, y clamps; not Home).
+static func waypoint_edit(tick: int, id: int, name: String, color: int, at = null) -> Dictionary:
+	var c := {"type": "waypoint", "tick": tick, "op": "edit", "id": id, "name": name, "color": color}
+	if at is Vector2i:
+		c["x"] = at.x
+		c["y"] = at.y
+	return c
+
+## lane qol-wp: death waypoints on / off (Options "Death waypoint"); off also removes the current one.
+static func waypoint_ko_auto(tick: int, on: bool) -> Dictionary:
+	return {"type": "waypoint", "tick": tick, "op": "ko_auto", "on": on}
 
 static func waypoint_hide(tick: int, id: int, on: bool) -> Dictionary:
 	return {"type": "waypoint", "tick": tick, "op": "hide", "id": id, "on": on}
@@ -117,3 +130,50 @@ static func waypoint_delete(tick: int, id: int) -> Dictionary:
 static func order(tick: int, op: String, ids: Array, x: int = 0, y: int = 0, x2: int = -999999, y2: int = -999999) -> Dictionary:
 	return {"type": "order", "tick": tick, "op": op, "ids": ids.duplicate(), "x": x, "y": y,
 		"x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+# --- Multiplayer stage 2 (lane MP-CORE, net/MP_CONTRACT.md section 3) -----------------------------------------------
+## Every command may carry "by" (int), set ONLY by the lockstep from the bundle: absent = single player (acts on
+## player 0, every scope allowed), >= 0 = the sender's pid (PLAYER commands only), -1 = the host's system list
+## (WORLD and SYS commands only). Anything else is ignored by Sim._apply.
+
+const PLAYER := "player"   # acts only on the sender's own colony, hero, fog, orders, trade
+const WORLD := "world"     # changes everyone's world: host's system list only (after agreement or as host admin)
+const SYS := "sys"         # roster commands the host writes itself; no client ever sends them
+
+## The scope of every command type Sim._apply handles (tests/test_mp_core.gd fails on a type missing here).
+## "cit_*" and "econ_*" types are PLAYER (see scope_of).
+const SCOPE := {
+	"move": PLAYER, "place": PLAYER, "cancel": PLAYER, "workers": PLAYER, "gather": PLAYER, "attack": PLAYER,
+	"deconstruct": PLAYER, "pack_deposit": PLAYER, "pack_withdraw": PLAYER, "research_set": PLAYER,
+	"research_queue": PLAYER, "set_target": PLAYER, "set_restock": PLAYER, "set_priority": PLAYER,
+	"auto_assign": PLAYER, "road": PLAYER, "road_remove": PLAYER, "waypoint": PLAYER, "order": PLAYER,
+	"trade": PLAYER, "set_immigration_policy": PLAYER, "army_order": PLAYER, "army_focus": PLAYER,
+	"squad_set": PLAYER,
+	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD,
+	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
+}
+
+## PLAYER / WORLD / SYS, or "" for an unknown type.
+static func scope_of(type: String) -> String:
+	var s = SCOPE.get(type)
+	if s != null:
+		return s
+	if type.begins_with("cit_") or type.begins_with("econ_"):
+		return PLAYER
+	return ""
+
+## SYS: a new player lands (Sim.add_player). Ignored unless pid == sim.players.size().
+static func player_join(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
+	return {"type": "player_join", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}
+
+## SYS: the player's hero comes back into the world, at home.
+static func player_online(tick: int, pid: int) -> Dictionary:
+	return {"type": "player_online", "tick": tick, "pid": pid}
+
+## SYS: the player's hero leaves the world (the colony keeps running).
+static func player_offline(tick: int, pid: int) -> Dictionary:
+	return {"type": "player_offline", "tick": tick, "pid": pid}
+
+## SYS: set a player's identity (first host locks the host's names on pid 0; host admin rename).
+static func player_names(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
+	return {"type": "player_names", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}

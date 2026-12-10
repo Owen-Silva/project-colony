@@ -19,19 +19,25 @@ var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var planet_label: Label
+var coords_label: Label           # lane qol-wp: "You 1234, 567" / "Cursor 1240, 560" (Surveying; game/qol_wp.gd fills it)
 var root: Control
 var _card: PanelContainer
 var _help_t := 0.0
 var help_close: Button            # the card's x (tooltip "Close (Esc)")
 
 var _sim
+var _weather_raw := ""           # the warning text before _fit_card() wraps it
 
 const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
 " 	+ "Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
 " 	+ "1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
-" 	+ "E build   Q empty hand   wheel: recent buildings   R tech   M map   B waypoint   Tab people   T or / console
-" 	+ "Esc menu   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F4 ask the helper   F5 zoom"
+" 	+ "E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people   T or / console
+" 	+ "Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F4 ask the helper   F5 zoom"
 const HELP_SECONDS := 45.0
+## v0.1.5: the clock card's text column is at most this wide (art px) or its widest fixed line (clock, planet,
+## coordinates), whichever is wider; longer warning lines wrap. The night line "Sheltered 3/5 (shelter places 4): build shelters or a campfire"
+## stretched the card to ~320 art px, over the left half of the resource bar (which starts ~200 art px in).
+const CARD_TEXT_W := 150.0
 
 func _ready() -> void:
 	layer = 6
@@ -49,6 +55,9 @@ func _ready() -> void:
 	root.add_child(card)
 	var top := VBoxContainer.new()
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# v0.1.5: no gap between lines (the font has its own leading): the two coordinates lines would otherwise push
+	# the Controls card, which hangs under this card, off a 1280x720 / 1920x1080 screen.
+	GameTheme.set_sep(top, 0)
 	card.add_child(top)
 	planet_label = _label(top, 13)
 	clock_bar = Control.new()
@@ -60,6 +69,10 @@ func _ready() -> void:
 	clock_label = _label(top, 14)
 	weather_label = _label(top, 14)
 	weather_label.add_theme_color_override("font_color", Color(0.66, 0.12, 0.08))   # dark red on the light chip
+	coords_label = _label(top, 14)    # lane qol-wp: hidden until Surveying
+	coords_label.name = "Coords"
+	coords_label.modulate = Color(1, 1, 1, 0.8)
+	coords_label.visible = false
 
 	# Controls card: a parchment panel on the left edge, one control per line, so it never covers the
 	# hero at the screen centre (QA-2: the bare 4-line label crossed the middle at 1080p).
@@ -139,6 +152,7 @@ func _place_help() -> void:
 func _layout() -> void:
 	var k := GameTheme.ui_scale
 	_card.position = Vector2(4, 3) * k
+	_fit_card()
 	_place_help()
 	# Health: just left of the hotbar's top edge (the hotbar is ~234 art px wide, centred).
 	hp_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -202,6 +216,57 @@ static func clock_text(day: int, t: int) -> String:
 	var mins := int((hours - floorf(hours)) * 60.0)
 	return "Day %d  %02d:%02d" % [day, h, mins]
 
+## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
+func set_coords(text: String) -> void:
+	coords_label.text = text
+	coords_label.visible = text != ""
+	_fit_card()
+
+## The clock card's on-screen rect (empty while hidden): the HUD's toast keeps clear of it (v0.1.5).
+func card_rect() -> Rect2:
+	if _card == null or not visible or not _card.is_visible_in_tree():
+		return Rect2()
+	return Rect2(_card.global_position, _card.size.max(_card.get_combined_minimum_size()))
+
+## v0.1.5: wrap the warning line at the card's text width (CARD_TEXT_W or the widest fixed line) instead of letting it
+## widen the card, then shrink the card to its content (a Control never shrinks by itself: the card stayed wide
+## after a long line went away). Wrapped by hand: an autowrap Label asks for one word a line until a container
+## gives it a width, and the card grew ~1700 px tall from that first ask and never shrank back.
+func _fit_card() -> void:
+	if _card == null:
+		return
+	var cap := maxf(GameTheme.px(CARD_TEXT_W), maxf(_text_w(clock_label), _text_w(planet_label)))
+	if coords_label.visible:
+		cap = maxf(cap, _text_w(coords_label))
+	weather_label.text = _wrap(weather_label, _weather_raw, cap)
+	_card.reset_size()
+
+## Greedy word wrap of `text` to `width` px in the label's font (existing line breaks kept).
+static func _wrap(l: Label, text: String, width: float) -> String:
+	var f := l.get_theme_font(&"font")
+	if f == null or text == "":
+		return text
+	var fs := l.get_theme_font_size(&"font_size")
+	var out := PackedStringArray()
+	for para: String in text.split("\n"):
+		var line := ""
+		for word: String in para.split(" "):
+			var cand := word if line == "" else line + " " + word
+			if line != "" and f.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > width:
+				out.append(line)
+				line = word
+			else:
+				line = cand
+		out.append(line)
+	return "\n".join(out)
+
+## Unwrapped width of a label's text in its own font (widest line).
+static func _text_w(l: Label) -> float:
+	var f := l.get_theme_font(&"font")
+	if f == null or l.text == "":
+		return 0.0
+	return f.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+
 ## The planet's name in the corner card (set by main when a world starts).
 func set_planet(name: String) -> void:
 	planet_label.text = name
@@ -251,8 +316,10 @@ func refresh(sim) -> void:
 			w += ": build shelters or a campfire"
 	if c.downed_count() > 0:
 		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
-	weather_label.text = w
 	weather_label.visible = w != ""
+	if _weather_raw != w:
+		_weather_raw = w
+		_fit_card()
 	if sim.hero_down > 0:
 		hp_label.text = "Knocked out: back at base in %d s" % ceili(sim.hero_down / float(Defs.TICK_RATE))
 	else:

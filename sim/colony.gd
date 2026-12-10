@@ -25,6 +25,8 @@ const Hazards = preload("res://sim/hazards.gd")
 const Families = preload("res://sim/families.gd")   # lane families: ages, children, old age, migrants
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
 const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON_CONTRACT section 3)
+const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (lane cit1)
+const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -53,7 +55,13 @@ var stock_reserved := Defs.zeros()   # promised to haulers who are on their way 
 var storage_incoming := 0        # units on their way INTO storage (capacity reservation)
 var buildings: Array = []        # Dictionaries, id order (see _new_building)
 var agents: Array = []           # Dictionaries, id order (see _new_agent)
-var next_id := 1
+## MP-CORE: building and colonist ids come from the world's one counter (world-unique ids); one colony draws
+## exactly today's ids. Read only where an id is made or saved (never in a hot loop).
+var next_id: int:
+	get:
+		return world.next_id
+	set(v):
+		world.next_id = v
 var home := Vector2i.ZERO        # the landing crate tile: colony centre
 var regrow := {}                 # tile key -> [ready tick, from terrain, to terrain]
 var reserved := {}               # tile key -> agent id (resource/field tiles being worked)
@@ -69,6 +77,9 @@ var cold_now := false            # night: colonists outside shelter and campfire
 var storm_now := false
 var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
+var event_to: Array = []         # MP-CORE: recipient pid per `events` entry (-1 = everyone); shared with Sim.event_to
+var pid := 0                     # MP-CORE: the owning player's pid (Sim sets it before land / from_dict)
+var others: Array = []           # MP-CORE: the OTHER colonies of this world, pid order (Sim sets it; [] in single player)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
@@ -89,7 +100,19 @@ var sandbox := false
 var instant_build := true
 # Stage 4 economy facade (ECON_CONTRACT 10): null until the town is chartered (survival play pays one null check a
 # tick); saved as the optional key "econ" only once chartered, so unchartered saves and hashes are unchanged.
-var econ = null
+# MP-CORE (decision C): assigning binds the economy to this colony (Econ.bind, a weak reference), so its host() is
+# this colony even when a view asks about another player's economy. Setter only: reads stay plain field reads.
+var econ = null:
+	set(v):
+		econ = v
+		if v != null and v.has_method("bind"):
+			v.bind(self)
+# Citizens phase 1 (lane cit1, CITIZENS_CONTRACT 7): the facade (sim/citizens/citizens.gd) and its host
+# (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
+var cit = null
+var cit_host = null
+var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
+var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var _paths_left := 0
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
@@ -98,10 +121,17 @@ var _beds := {}                  # derived per tick: housing id -> colonists wit
 var _beds_tick := -1
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
-## perf5 (derived): the building changes the memo above has not checked yet, oldest first, each [x, y, w, h,
-## added, local, crate] (`_note_change`); `_chg_base` = the change number of _chg[0]. Before, every building change
-## cleared the whole memo, so the next worker of every gatherer re-flooded its range (2-4 ms steps) and the place
-## command's own site was cold whenever another building went down first.
+## perf5: the building changes the memo above has not checked yet live in the world's change log (MP-CORE: moved to
+## `world.chg` / `world.chg_base`, so the memo also sees the other colonies' buildings come and go; `_note_change`,
+## `_still`). Before perf5, every building change cleared the whole memo, so the next worker of every gatherer
+## re-flooded its range (2-4 ms steps) and the place command's own site was cold whenever another building went down
+## first.
+## MP-CORE perf: `_still` and the memo stamps read only these two members, never `world.chg` / `world.chg_base`: they
+## run for every memo hit, and a member read costs a fraction of a read through `world` (main read members here too).
+## `_chg` IS world.chg (the same Array object: world.chg is never reassigned, `_note_change` trims it in place), so
+## every colony sees every append. `_chg_base` mirrors world.chg_base: every change of it goes through _set_chg_base,
+## which sets the world's, this colony's and every colony in `others`'. sync_chg (colony _init, Sim._wire_others)
+## takes both from the world again.
 var _chg: Array = []
 var _chg_base := 0
 static var reach_verify := false  # perf5 (tests/bench): every answer the memo keeps across a change is also
@@ -112,14 +142,35 @@ static var prof_on := false       # simfix4 (balance tooling): time step()'s par
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
-var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices]
+var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices,
+                                 # the square's terrain, its chunks' edit_ver + load_ver (lane cit-perf)]
 static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
+static var _ring_inv := {}           # lane cit-perf (derived): radius -> _ring_index(radius)
+static var _pass_bytes := PackedByteArray()   # lane cit-perf (derived): _pass_tab()
+const ENC_WIN := 16                  # lane cit-perf: _enclosed_calc's grid margin round the footprint (tiles)
+const _N4X := [1, -1, 0, 0]          # lane cit-perf: 4-way neighbour order of the floods (+x, -x, +y, -y)
+const _N4Y := [0, 0, 1, -1]
 
 # --- Setup ---------------------------------------------------------------------------
 
 func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	world = p_world
 	rng = p_rng
+	sync_chg()
+
+## MP-CORE: the change-log mirrors (`_chg`, `_chg_base`) from the world again (colony _init, Sim._wire_others).
+func sync_chg() -> void:
+	if world == null:
+		return
+	_chg = world.chg
+	_chg_base = world.chg_base
+
+## MP-CORE: world.chg_base and its mirror on this colony and every colony in `others` (the only writer of it).
+func _set_chg_base(v: int) -> void:
+	world.chg_base = v
+	_chg_base = v
+	for o in others:
+		o._chg_base = v
 
 ## Lands the colony next to the hero: a supply crate (first storage) and the colonists.
 func land(hero: Vector2i) -> void:
@@ -137,9 +188,10 @@ func land(hero: Vector2i) -> void:
 	var b := _new_building("crate", crate.x, crate.y)
 	b["done"] = true
 	_add_building(b)
-	for r in Defs.RES_COUNT:
-		stock[r] = Defs.START_STOCK[r]
-	add_colonists(Defs.START_COLONISTS)
+	if cit_host == null:     # citizens: the landing party and its supplies arrive on the first step (host_colony)
+		for r in Defs.RES_COUNT:
+			stock[r] = Defs.START_STOCK[r]
+		add_colonists(Defs.START_COLONISTS)
 	eat_timer = Defs.EAT_INTERVAL / maxi(1, agents.size())
 	# perf5 (time only): label the ground round the landing now, at game start, not inside tick 0 (the herd-spot
 	# check by the colony, spots 16-40 tiles out, and the first sites' checks relabelled 1-9 chunks there, ~0.3-1 ms
@@ -167,6 +219,8 @@ func add_colonists(n: int) -> void:
 		if taken:
 			continue
 		agents.append(_new_agent(p))
+		if cit_host != null:
+			cit_host.added(agents[-1], 0)   # citizens: a settler founds a household
 		placed += 1
 
 func _new_agent(p: Vector2i) -> Dictionary:
@@ -240,12 +294,16 @@ func capacity() -> int:
 	var c := 0
 	var wh = null
 	var n_wh := 0
+	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
+	var crate_x := maxi(0, int(cit_host.crate_store) - _store_of("crate")) if on else 0
 	for b in buildings:
 		if b.done:
 			c += _store_of(b.kind)
 			if b.kind == "warehouse":   # the only kind Industry.store_bonus adds to (the same for each)
 				wh = b
 				n_wh += 1
+			elif on:
+				c += crate_x if b.kind == "crate" else int(DefsCit.PANTRY.get(b.kind, 0))
 	if wh != null:
 		c += n_wh * Industry.store_bonus(self, wh)
 	return c
@@ -409,15 +467,32 @@ func _slots_used(shelter_id: int) -> int:
 func add_food(n: int) -> int:
 	var got := mini(n, maxi(0, capacity() - stock_total() - storage_incoming))
 	stock[R.FOOD] += got
+	if cit != null:
+		cit.deposit(0, R.FOOD, got)       # citizens: goods from outside the hauling are public
 	produced[R.FOOD] += n
 	return got
 
-## Put n of resource r into storage, as much as fits. Returns what went in.
-func deposit(r: int, n: int) -> int:
+## Put n of resource r into storage, as much as fits. Returns what went in. `carrier` (citizens only): the agent whose
+## load this is; its goods are credited to their owner (lane cit1b), else they are public.
+func deposit(r: int, n: int, carrier = null) -> int:
 	var got := mini(n, maxi(0, storage_free()))
 	if got > 0:
 		stock[r] += got
+		if cit != null:
+			if carrier != null:
+				_credit_load(carrier, r, got)
+			else:
+				cit.deposit(0, r, got)
 	return got
+
+## Citizens (lane cit1b): a carried load reaching storage is credited to its owner `a.co`. New goods pay the levy;
+## goods that came out of the owner's own claim (`a.cl` 1: a delivery that was cancelled or did not fit) do not,
+## since they paid it when they first came in.
+func _credit_load(a: Dictionary, r: int, n: int) -> void:
+	if int(a.get("cl", 0)) == 1:
+		cit.redeposit(int(a.get("co", 0)), r, n)
+	else:
+		cit.deposit(int(a.get("co", 0)), r, n)
 
 ## QA-2: deposit from outside the colony's own hauling (the hero's pack, the /give cheat): as much
 ## as fits in room_for(r), so non-food goods never fill the food room (seed 11 never grew: storage
@@ -426,11 +501,15 @@ func deposit_goods(r: int, n: int) -> int:
 	var got := mini(n, room_for(r))
 	if got > 0:
 		stock[r] += got
+		if cit != null:
+			cit.deposit(0, r, got)
 	return got
 
 ## Take up to n of resource r out of storage (unreserved goods only). Returns what came out.
 func withdraw(r: int, n: int) -> int:
 	var got := mini(n, maxi(0, stock[r] - stock_reserved[r]))
+	if cit != null:
+		got = cit.take(0, r, got)        # citizens: only the public share leaves this way
 	if got > 0:
 		stock[r] -= got
 	return got
@@ -459,8 +538,27 @@ func dist_to_building(p: Vector2i, b: Dictionary) -> int:
 
 func _event(msg: String) -> void:
 	events.append(msg)
+	event_to.append(pid)   # MP-CORE: colony messages go to this colony's player
 	if events.size() > 20:
 		events.pop_front()
+		if not event_to.is_empty():
+			event_to.pop_front()
+
+## MP-CORE (net/MP_CONTRACT.md 4): a seed salted by this colony's pid, so neighbours don't mirror each other.
+## pid 0 gets `base` unchanged (single player, old saves, fixtures).
+func salted_seed(base: int) -> int:
+	if pid == 0:
+		return base
+	return posmod(base + pid * 0x632BE59BD9B4E019, 0x7fffffffffff)
+
+## MP-CORE (plan bug 4, shared trees): true if another colony's worker has tile `tk` reserved. Callers test
+## `others.is_empty()` first (once per search), so single player never comes here, and call it last, only for the
+## tile they would take.
+func reserved_by_other(tk: int) -> bool:
+	for o in others:
+		if o.reserved.has(tk):
+			return true
+	return false
 
 ## Damage a colonist. Hard: at 0 hp they die (now, or when `defer`, by the caller; returns
 ## true). Chill/Peaceful: at 0 hp they are downed instead and never die.
@@ -487,6 +585,8 @@ func _kill(a: Dictionary, cause: String) -> void:
 		if b != null:
 			b.workers -= 1
 	agents.erase(a)
+	if cit_host != null:
+		cit_host.removed(a)              # citizens: the household loses a member
 	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
 
@@ -571,6 +671,13 @@ func place(kind: String, x: int, y: int) -> int:
 	if placement_error(kind, x, y) != "":
 		return 0
 	return place_checked(kind, x, y)
+
+## Citizens (CITIZENS_CONTRACT 7): place() for a site owned by household `owner` (0 = public). 0 = refused.
+func place_for(kind: String, x: int, y: int, owner: int) -> int:
+	var id := place(kind, x, y)
+	if id > 0 and owner != 0:
+		building(id)["own"] = owner
+	return id
 
 ## place() for a caller that has just run placement_error itself (simfix4-spikes: Sim's place command checked every
 ## site twice in one tick, the second check 0.4-0.7 ms on the cloud runner after a building change).
@@ -768,11 +875,146 @@ func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 	if _reach_memo.size() > 4096:
 		_reach_memo.clear()
 	var got := _enclosed_calc(x, y, size)
+	if reach_verify and _enclosed_calc_ref(x, y, size) != got:
+		_verify_fail("_enclosed_calc", Vector2i(x, y))
 	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1]]
 	return got[0]
 
 ## [enclosed?, the box of every tile whose passability it read (x from `x`, may run past the seam)].
+## Lane cit-perf: the same flood (same start order, same neighbour order, same stops, so the same answer and the same
+## box) on a byte grid of the ground within ENC_WIN tiles of the footprint: terrain read as row runs
+## (`_tile_rect`), seen / footprint / crate-ring / passability kept as bits, the queue as grid indices (no
+## dictionaries or Vector2i lists); tiles on the grid's frame or past it fall back to the old per-tile reads. A child's play-spot check or a placement flood cost
+## 0.2-0.3 ms each on the cloud runner, 3-4 of them at dawn. `_enclosed_calc_ref` is the old code (reach_verify).
 func _enclosed_calc(x: int, y: int, size: Vector2i) -> Array:
+	var m := ENC_WIN
+	var ww := size.x + 2 * m
+	var wh := size.y + 2 * m
+	var terr := _tile_rect(x - m, y - m, ww, wh)
+	# per grid tile: 1 seen or footprint, 2 crate ring, 4 passability known, 8 passable, 16 the grid's frame (tiles on
+	# it or past it go the slow way: coordinates, `far`, world.passable)
+	var st := PackedByteArray()
+	st.resize(ww * wh)
+	var last := (wh - 1) * ww
+	for gx in ww:
+		st[gx] = 16
+		st[last + gx] = 16
+	for gy in wh:
+		st[gy * ww] = 16
+		st[gy * ww + ww - 1] = 16
+	for oy in size.y:
+		for ox in size.x:
+			st[(oy + m) * ww + ox + m] = 1
+	var near_crate := {}
+	if not buildings.is_empty():
+		near_crate = _ring_goals(buildings[0])
+		for k: int in near_crate:
+			var kt := Defs.key_tile(k)
+			var gx := Defs.wrap_dx(kt.x, x) + m
+			var gy := kt.y - y + m
+			if gx >= 0 and gx < ww and gy >= 0 and gy < wh:
+				st[gy * ww + gx] |= 2
+	var w := Defs.WORLD_W
+	var colx := PackedInt32Array()     # grid column -> wrapped world x
+	colx.resize(ww)
+	for gx in ww:
+		colx[gx] = posmod(x - m + gx, w)
+	var row0 := (y - m) * w            # tile key of grid row gy = row0 + gy * w + colx[gx]
+	var blocked: Dictionary = world.blocked
+	var pass_tab := _pass_tab()
+	var offs := PackedInt32Array([1, -1, ww, -ww])   # +x, -x, +y, -y (the flood's neighbour order)
+	var far := {}                      # tile key -> true: seen tiles on or past the frame
+	var fx := PackedInt32Array()       # their x (relative to `x`, unwrapped) and y (relative to `y`)
+	var fy := PackedInt32Array()
+	var q := PackedInt32Array()        # the flood queue: grid index (>= 0) or -1 - index into fx / fy
+	for oy in range(-1, size.y + 1):
+		for ox in range(-1, size.x + 1):
+			var j := (oy + m) * ww + ox + m
+			var b := st[j]
+			if b & 1:
+				continue
+			if not (b & 4):
+				b |= 4
+				if pass_tab[terr[j]] == 1 and not blocked.has(row0 + (oy + m) * w + colx[ox + m]):
+					b |= 8
+				st[j] = b
+			if b & 8:
+				st[j] = b | 1
+				q.append(j)
+	var seen_n := q.size()
+	var i := 0
+	var result := true
+	var x0 := -1                      # read box, x relative to `x`
+	var x1 := size.x
+	var y0 := -1                      # (y relative here; absolute in the box)
+	var y1 := size.y
+	while i < q.size():
+		var e := q[i]
+		i += 1
+		var rx: int
+		var ry: int
+		var goal: bool
+		if e >= 0:
+			ry = e / ww
+			rx = e - ry * ww - m
+			ry -= m
+			goal = (st[e] & 2) != 0
+		else:
+			rx = fx[-1 - e]
+			ry = fy[-1 - e]
+			var gx0 := rx + m
+			var gy0 := ry + m
+			if gx0 >= 0 and gx0 < ww and gy0 >= 0 and gy0 < wh:
+				goal = (st[gy0 * ww + gx0] & 2) != 0
+			else:
+				goal = near_crate.has((y + ry) * w + posmod(x + rx, w))
+		if goal or seen_n >= Defs.REACH_FLOOD_TILES:
+			result = false
+			break
+		x0 = mini(x0, rx - 1)
+		x1 = maxi(x1, rx + 1)
+		y0 = mini(y0, ry - 1)
+		y1 = maxi(y1, ry + 1)
+		for d in 4:
+			var n := -1
+			if e >= 0:
+				n = e + offs[d]
+				if st[n] & 16:
+					n = -1
+			else:
+				var gx: int = rx + _N4X[d] + m
+				var gy: int = ry + _N4Y[d] + m
+				if gx >= 1 and gx < ww - 1 and gy >= 1 and gy < wh - 1:
+					n = gy * ww + gx
+			if n >= 0:
+				var b := st[n]
+				if b & 1:
+					continue
+				if not (b & 4):
+					b |= 4
+					var gy2 := n / ww
+					if pass_tab[terr[n]] == 1 and not blocked.has(row0 + gy2 * w + colx[n - gy2 * ww]):
+						b |= 8
+					st[n] = b
+				if not (b & 8):
+					continue
+				st[n] = b | 1
+				q.append(n)
+			else:
+				var nx: int = rx + _N4X[d]
+				var ny: int = ry + _N4Y[d]
+				var k := Defs.tkey(x + nx, y + ny)
+				if far.has(k) or not world.passable(x + nx, y + ny):
+					continue
+				far[k] = true
+				fx.append(nx)
+				fy.append(ny)
+				q.append(-fx.size())
+			seen_n += 1
+	return [result, Rect2i(x + x0, y + y0, x1 - x0 + 1, y1 - y0 + 1)]
+
+## The flood as QA-1 / perf5 wrote it: reach_verify's reference for `_enclosed_calc` (answer and box).
+func _enclosed_calc_ref(x: int, y: int, size: Vector2i) -> Array:
 	var foot := {}
 	for oy in size.y:
 		for ox in size.x:
@@ -829,27 +1071,33 @@ func _enclosed_calc(x: int, y: int, size: Vector2i) -> Array:
 ##   footprint: placed, they become 0 (patched here); removed, the entry is recomputed.
 ## Terrain passability edits (world.pass_ver) since the entry: recomputed at the next building change, as when every
 ## building change cleared the memo. Patches `e` in place and stamps it with the current change number.
+## MP-CORE: the log is the world's (every colony's changes). An entry's crate flag (c[6]) is the logging colony's;
+## for another colony's entry (c[7] != pid) the crate ring is this colony's, judged now (`_crate_hit`): the same
+## answer as judging it when it was logged, because a change of this colony's crate after the entry's stamp is itself
+## a logged crate change that fails kinds 1 and 2 anyway, and kind 0 never reads the flag.
 func _still(e: Array, kind: int) -> bool:
-	var now := _chg_base + _chg.size()
+	var chg: Array = _chg            # the colony's own mirrors (see `_chg` above): the world's log, read fast
+	var base: int = _chg_base
+	var now := base + chg.size()
 	var seq: int = e[1]
 	if seq == now:
 		return true
-	if seq < _chg_base or int(e[2]) != world.pass_ver or (kind == 0 and e[6]):
+	if seq < base or int(e[2]) != world.pass_ver or (kind == 0 and e[6]):
 		reach_stats[1] += 1
 		return false
-	for j in range(seq - _chg_base, _chg.size()):
-		var c: Array = _chg[j]
+	for j in range(seq - base, chg.size()):
+		var c: Array = chg[j]
 		var fx: int = c[0]
 		var fy: int = c[1]
 		var fw: int = c[2]
 		var fh: int = c[3]
 		if kind == 1:
-			if c[6] or _hits(e[3], fx, fy, fw, fh):
+			if (c[6] if c[7] == pid else _crate_hit(fx, fy, fw, fh)) or _hits(e[3], fx, fy, fw, fh):
 				reach_stats[1] += 1
 				return false
 			continue
 		var own: Rect2i = e[4]
-		if (kind == 2 and c[6]) or _hits(own, fx, fy, fw, fh):
+		if (kind == 2 and (c[6] if c[7] == pid else _crate_hit(fx, fy, fw, fh))) or _hits(own, fx, fy, fw, fh):
 			reach_stats[1] += 1
 			return false
 		var reg: Rect2i = e[3]
@@ -881,6 +1129,7 @@ func _still(e: Array, kind: int) -> bool:
 
 ## perf5: logs a building change for `_still` (b just added, `added`, or just removed). `open`: its footprint tiles
 ## were open just before it went down (added) / are open now (removed). `crate0`: buildings[0] before the change.
+## MP-CORE: into the world's log (one colony: today's numbers and trim exactly), tagged with this colony's pid.
 func _note_change(b: Dictionary, added: bool, open: bool, crate0) -> void:
 	var x: int = b.x
 	var y: int = b.y
@@ -896,10 +1145,21 @@ func _note_change(b: Dictionary, added: bool, open: bool, crate0) -> void:
 	var crate := not is_same(crate0, crate1)
 	if not crate and crate1 != null:
 		crate = _hits(Rect2i(int(crate1.x) - 1, int(crate1.y) - 1, int(crate1.w) + 2, int(crate1.h) + 2), x, y, w, h)
-	_chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate])
-	if _chg.size() > 256:
-		_chg = _chg.slice(128)
-		_chg_base += 128
+	_chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate, pid])
+	var n := _chg.size()
+	if n > 256:   # the same contents as world.chg.slice(128), in place (every colony's `_chg` is this object)
+		for i in range(128, n):
+			_chg[i - 128] = _chg[i]
+		_chg.resize(n - 128)
+		_set_chg_base(_chg_base + 128)
+
+## MP-CORE: true if footprint (x, y, w, h) (x on the map) touches this colony's crate ring (the flood goal / start of
+## `_enclosed` and `_cut_off`): `_note_change`'s crate test, for a change another colony logged.
+func _crate_hit(x: int, y: int, w: int, h: int) -> bool:
+	if buildings.is_empty():
+		return false
+	var k: Dictionary = buildings[0]
+	return _hits(Rect2i(int(k.x) - 1, int(k.y) - 1, int(k.w) + 2, int(k.h) + 2), x, y, w, h)
 
 ## perf5: true if footprint (x, y, w, h) (x on the map) overlaps `r` (tiles; r's x may run past the seam).
 static func _hits(r: Rect2i, x: int, y: int, w: int, h: int) -> bool:
@@ -977,7 +1237,7 @@ func _release_all_for(id: int) -> void:
 			_release(a)
 			a.wait = 0
 			if carried_for_it and a.carry >= 0:
-				var put := deposit(a.carry, a.amt)   # what fits; the rest stays in hand (hauled later)
+				var put := deposit(a.carry, a.amt, a)   # what fits; the rest stays in hand (hauled later)
 				a.amt -= put
 				if a.amt <= 0:
 					a.carry = -1
@@ -994,6 +1254,8 @@ func deconstruct(id: int) -> String:
 		return "no such building"
 	if b.kind == "crate":
 		return "the supply crate can't be removed"
+	if Charter.locked_in(self, b):
+		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
 	if not b.done:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
@@ -1027,13 +1289,13 @@ func deconstruct(id: int) -> String:
 
 func set_workers(id: int, n: int) -> void:
 	var b = building(id)
-	if b == null or not b.done:
-		return
+	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0):
+		return                   # citizens: a family's building is staffed by the family
 	var want := clampi(n, 0, int(def(b.kind).cap))
 	while b.workers < want:
 		var pick = null
 		for a in agents:
-			if a.b == 0 and Families.can_work(a):   # lane families: children don't take jobs
+			if a.b == 0 and Families.can_work(a) and (cit_host == null or cit_host.may_staff(a, b)):   # lane families: children don't take jobs; citizens: crew at public buildings only
 				pick = a
 				break
 		if pick == null:
@@ -1042,19 +1304,32 @@ func set_workers(id: int, n: int) -> void:
 		pick.b = id
 		b.workers += 1
 	while b.workers > want:
+		# Lane crew-work: the newest worker goes, but never one Owen put here (cit_post) while another is left;
+		# only pinned ones left (Owen's own - on the building): the newest goes and is back on auto.
+		var drop := -1
 		for i in range(agents.size() - 1, -1, -1):
-			var a: Dictionary = agents[i]
-			if a.b == id:
-				_release(a)
-				a.b = 0
-				b.workers -= 1
-				break
+			if agents[i].b == id:
+				if drop < 0:
+					drop = i
+				if cit_host == null or not cit_host.pinned(agents[i]):
+					drop = i
+					break
+		if drop < 0:
+			break
+		var a: Dictionary = agents[drop]
+		if cit_host != null:
+			cit_host.unpin(int(a.id))
+		_release(a)
+		a.b = 0
+		b.workers -= 1
 
 func complete(b: Dictionary) -> void:
 	b.done = true
 	b.progress = int(def(b.kind).build) * 100
 	if b.kind == "farm":
 		b.field = _pick_field(b)
+	if cit != null:
+		cit.on_building_done(b.id)
 
 ## Bench/tests: finish a site instantly as if fully supplied and built.
 func debug_complete(id: int) -> void:
@@ -1087,6 +1362,8 @@ func _remove_building(b: Dictionary) -> void:
 			now_open = false
 	_note_change(b, false, now_open, crate0)
 	ground.disown(b.id)        # lane hauling: its piles stay for anyone to carry
+	if cit != null:
+		cit.on_building_removed(b.id)
 
 # --- Tick ---------------------------------------------------------------------------
 
@@ -1126,6 +1403,9 @@ func _tick_food() -> void:
 	if eat_timer > 0:
 		return
 	eat_timer = maxi(1, Defs.EAT_INTERVAL * 100 / (families.eat_weight(self) if families != null else agents.size() * 100))   # lane families: children eat less
+	if cit_host != null:
+		cit_host.eat()            # citizens: one person eats through the ledger (own food, else rations by law)
+		return
 	if meal_credit > 0:
 		meal_credit -= 1          # the rest of a loaf / a cut of meat
 		hunger = maxi(0, hunger - 1)
@@ -1239,7 +1519,7 @@ func _tick_agent(a: Dictionary) -> void:
 	a.py = a.y
 	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
 	var k: String = a.task.get("k", "")
-	if night_call or a.down:
+	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
 		if k != "shelter":
 			_release(a)
 			a.wait = 0
@@ -1310,6 +1590,8 @@ func _think(a: Dictionary) -> void:
 	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
 		return
+	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
+		return
 	if a.b != 0:
 		var b = building(a.b)
 		if b == null:
@@ -1343,8 +1625,8 @@ func _think_carrying(a: Dictionary) -> void:
 		a.task = {"k": "haul", "s": "dst", "from": -1, "to": 0, "r": r, "n": n}
 		return
 	for b in buildings:
-		if _skip_unreachable(b):
-			continue
+		if _skip_unreachable(b) or (cit_host != null and int(b.get("own", 0)) != int(a.get("co", 0))):
+			continue                       # citizens: goods in hand go only to their owner's buildings
 		var want := 0
 		if not b.done:
 			want = int(def(b.kind).cost[r]) - b.delivered[r] - b.incoming[r]
@@ -1415,13 +1697,16 @@ func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
+	var cit_on := cit_host != null
 	for b in buildings:
-		if b.done or _skip_unreachable(b):
+		if b.done or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):   # citizens: own sites only
 			continue
 		var cost: Array = def(b.kind).cost
 		for r in Defs.RES_COUNT:
 			var rem: int = cost[r] - b.delivered[r] - b.incoming[r]
 			var avail: int = stock[r] - stock_reserved[r]
+			if cit_on and rem > 0:
+				avail = mini(avail, cit_host.avail_for(b, r))   # citizens: from the owner's share
 			if rem > 0 and avail > 0:
 				var n := mini(Defs.CARRY_MAX, mini(rem, avail))
 				stock_reserved[r] += n
@@ -1430,7 +1715,7 @@ func _think_idle(a: Dictionary) -> void:
 				return
 	# 2. Build supplied sites.
 	for b in buildings:
-		if b.done or not _supplied(b) or _skip_unreachable(b):
+		if b.done or not _supplied(b) or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
 			continue
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
@@ -1594,6 +1879,8 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	var space: int = Automation.in_cap(b) - b.inp[r] - b.inp_inc[r]
 	var avail: int = stock[r] - stock_reserved[r]
+	if cit_host != null:
+		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
 	var n := mini(Defs.CARRY_MAX, mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
 		return false
@@ -1639,6 +1926,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	# cached until a tile in range is edited), so a worker whose range is mostly cut no longer reads every tile.
 	# Same tiles in the same ring order, the same tests: the same first match.
 	var rings := _rings(radius)
+	var shared := not others.is_empty()     # MP-CORE (plan bug 4): another colony's reserved tiles are taken too
 	for j: int in _gather_cands(2 * int(b.id) if b.has("id") else null, c, radius, tab):
 		var off: Vector2i = rings[j]
 		if reach[(off.y + radius) * w2 + off.x + radius] == 0:
@@ -1649,6 +1937,8 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 		if reserved.has(tk) or skip.has(tk) or world.blocked.has(tk):
 			continue
 		if civs == null or civs.owner_at(x, y) < 0:   # lane civs
+			if shared and reserved_by_other(tk):   # (last: only the tile it would take pays the call; same answer)
+				continue
 			return tk
 	return -1
 
@@ -1658,23 +1948,192 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 ## until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is replaced
 ## (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
 ## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
+## Lane cit-perf: an edit in the range's chunks no longer rebuilds the list (every gather, regrow or till in town did,
+## 0.3-0.75 ms per worker think on the cloud runner, bursts of 3-6 ms at dawn with 21 people): the square's terrain is
+## kept (`_tile_window`); only its part in the chunks whose World.edit_ver moved is re-read, as row runs
+## (`_gather_cands_chunks`), and only the positions whose test flipped are patched in (bsearch: the list stays in ring
+## order). Same tiles, same tests, same list as a fresh scan.
 func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var sig := _range_sig(c, radius)
 	var e = _gcand.get(key)
-	if e != null and e[0] == c and e[1] == radius and e[2] == sig and e[3] == tab:
+	if e != null and e[0] == c and e[1] == radius and e[3] == tab:
+		if e[2] == sig:
+			return e[4]
+		var vers := _chunk_vers(c, radius)
+		var ov: PackedInt64Array = e[6]
+		if vers.size() != ov.size() or vers[vers.size() - 1] != ov[ov.size() - 1]:
+			# a load replaced every edit: re-read the whole square
+			var now := _tile_window(c, radius)
+			var was: PackedByteArray = e[5]
+			if now != was:
+				var w2 := 2 * radius + 1
+				var inv := _ring_index(radius)
+				var out: PackedInt32Array = e[4]
+				for row in w2:
+					var a := row * w2
+					if now.slice(a, a + w2) == was.slice(a, a + w2):
+						continue
+					for i in range(a, a + w2):
+						var hit: int = tab[now[i]]
+						if hit == tab[was[i]] or inv[i] < 0:
+							continue
+						var at := out.bsearch(inv[i])
+						if hit == 1:
+							out.insert(at, inv[i])
+						else:
+							out.remove_at(at)
+				e[4] = out
+				e[5] = now
+		else:
+			_gather_cands_chunks(e, c, radius, tab, vers, ov)
+		e[2] = sig
+		e[6] = vers
+		if reach_verify and _gather_cands_fresh(c, radius, tab) != e[4]:
+			_verify_fail("_gather_cands", c)
 		return e[4]
+	var win := _tile_window(c, radius)
+	var inv2 := _ring_index(radius)
+	var out2 := PackedInt32Array()
+	for i in win.size():
+		if tab[win[i]] == 1 and inv2[i] >= 0:
+			out2.append(inv2[i])
+	out2.sort()                        # window order -> ring order (indices into `rings`)
+	if key == null:
+		return out2
+	if _gcand.size() > 512:
+		_gcand.clear()
+	_gcand[key] = [c, radius, sig, tab, out2, win, _chunk_vers(c, radius)]
+	return out2
+
+## Lane cit-perf: _range_sig's chunks one by one (World.edit_ver of each, in _range_sig's order), then World.load_ver.
+func _chunk_vers(c: Vector2i, r: int) -> PackedInt64Array:
+	var cs := Defs.CHUNK_SIZE
+	var ev: Dictionary = world.edit_ver
+	var out := PackedInt64Array()
+	var cy0 := maxi(c.y - r, 0) / cs
+	var cy1 := mini(c.y + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(c.x - r) / cs)
+	var cx1 := floori(float(c.x + r) / cs)
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			out.append(int(ev.get(World_chunk_key(cx, cy), 0)))
+	out.append(world.load_ver)
+	return out
+
+## Lane cit-perf: patch entry `e` of _gather_cands from the chunks whose World.edit_ver moved since `ov` (`vers` now):
+## only the square's part inside each such chunk is re-read (row runs), and only the tiles whose test flipped are
+## patched in or out of the list. Terrain changes only through set_tile, which bumps its chunk's edit_ver, so the
+## other chunks' part of the square is as it was.
+func _gather_cands_chunks(e: Array, c: Vector2i, r: int, tab: PackedByteArray, vers: PackedInt64Array,
+		ov: PackedInt64Array) -> void:
+	var cs := Defs.CHUNK_SIZE
+	var w2 := 2 * r + 1
+	var wx0 := c.x - r
+	var wy0 := c.y - r
+	var was: PackedByteArray = e[5]
+	var out: PackedInt32Array = e[4]
+	var inv := _ring_index(r)
+	var cy0 := maxi(c.y - r, 0) / cs
+	var cy1 := mini(c.y + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(c.x - r) / cs)
+	var cx1 := floori(float(c.x + r) / cs)
+	var idx := 0
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			idx += 1
+			if vers[idx - 1] == ov[idx - 1]:
+				continue
+			var ch: PackedByteArray = world.get_chunk(posmod(cx, Defs.WORLD_WIDTH_CHUNKS), cy)
+			var ty0 := maxi(wy0, cy * cs)
+			var ty1 := mini(wy0 + w2 - 1, cy * cs + cs - 1)
+			var dx0 := maxi(0, cx * cs - wx0)
+			var dx1 := mini(w2 - 1, cx * cs + cs - 1 - wx0)
+			var run := dx1 - dx0 + 1
+			var lx0 := wx0 + dx0 - cx * cs
+			for ty in range(ty0, ty1 + 1):
+				var ro := (ty - cy * cs) * cs + lx0
+				var a := (ty - wy0) * w2 + dx0
+				var seg := ch.slice(ro, ro + run)
+				if seg == was.slice(a, a + run):
+					continue
+				for k in run:
+					var nb: int = seg[k]
+					var ob: int = was[a + k]
+					if nb == ob:
+						continue
+					was[a + k] = nb
+					var hit: int = tab[nb]
+					var j: int = inv[a + k]
+					if hit == tab[ob] or j < 0:
+						continue
+					var at := out.bsearch(j)
+					if hit == 1:
+						out.insert(at, j)
+					else:
+						out.remove_at(at)
+	e[4] = out
+	e[5] = was
+
+## The list as perf5 built it (one world.tile per ring position): reach_verify's reference.
+func _gather_cands_fresh(c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var rings := _rings(radius)
 	var out := PackedInt32Array()
 	for j in rings.size():
 		var off: Vector2i = rings[j]
 		if tab[world.tile(c.x + off.x, c.y + off.y)] == 1:
 			out.append(j)
-	if key == null:
-		return out
-	if _gcand.size() > 512:
-		_gcand.clear()
-	_gcand[key] = [c, radius, sig, tab, out]
 	return out
+
+## Lane cit-perf: the terrain of the (2 r + 1)^2 square round `c`, row-major, exactly as world.tile reads it (x wraps,
+## ice off the map), copied as row runs straight from the chunk arrays.
+func _tile_window(c: Vector2i, r: int) -> PackedByteArray:
+	return _tile_rect(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1)
+
+## Lane cit-perf: the terrain of the w x h box whose top-left tile is (x0, y0), row-major, as world.tile reads it.
+func _tile_rect(x0: int, y0: int, w: int, h: int) -> PackedByteArray:
+	var cs := Defs.CHUNK_SIZE
+	var out := PackedByteArray()
+	for ty in range(y0, y0 + h):
+		if ty < 0 or ty >= Defs.WORLD_H:
+			var ice := PackedByteArray()
+			ice.resize(w)
+			ice.fill(T.ICE)
+			out.append_array(ice)
+			continue
+		var row := (ty % cs) * cs
+		var cyk := ty / cs
+		var dx := 0
+		while dx < w:
+			var wx := posmod(x0 + dx, Defs.WORLD_W)
+			var lx := wx % cs
+			var run := mini(cs - lx, w - dx)
+			var ch: PackedByteArray = world.get_chunk(wx / cs, cyk)
+			out.append_array(ch.slice(row + lx, row + lx + run))
+			dx += run
+	return out
+
+## Lane cit-perf: terrain id -> 1 if Defs.PASSABLE (a byte table for the flood loops).
+static func _pass_tab() -> PackedByteArray:
+	if _pass_bytes.is_empty():
+		_pass_bytes.resize(256)
+		for t in Defs.PASSABLE.size():
+			_pass_bytes[t] = 1 if Defs.PASSABLE[t] else 0
+	return _pass_bytes
+
+## Lane cit-perf: square index ((oy + r) * (2 r + 1) + ox + r) -> index of (ox, oy) in _rings(r), -1 past RING_MAX.
+static func _ring_index(radius: int) -> PackedInt32Array:
+	var got = _ring_inv.get(radius)
+	if got == null:
+		var rings := _rings(radius)
+		var w2 := 2 * radius + 1
+		got = PackedInt32Array()
+		got.resize(w2 * w2)
+		got.fill(-1)
+		for j in rings.size():
+			var off: Vector2i = rings[j]
+			got[(off.y + radius) * w2 + off.x + radius] = j
+		_ring_inv[radius] = got
+	return got
 
 ## perf5 (S2-1): gather_tiles(b.kind, b.x, b.y) for a standing gatherer, whose worker asks at every think that finds
 ## nothing (_check_exhausted): the count over its cached gatherable-or-regrowing positions (gather_count's square and
@@ -1728,17 +2187,21 @@ static func _types_tab(types: Array) -> PackedByteArray:
 func _farm_job(b: Dictionary) -> Array:
 	var plant: Array = []
 	var till: Array = []
+	var shared := not others.is_empty()     # MP-CORE (plan bug 4): a field tile another colony works is taken
+	# (another colony's reservation is tested last, only for a tile that would be taken: the same answer)
 	for tk in b.field:
 		if reserved.has(tk) or world.blocked.has(tk):
 			continue
 		var p := Defs.key_tile(tk)
 		var t: int = world.tile(p.x, p.y)
 		if t == T.RIPE:
+			if shared and reserved_by_other(tk):
+				continue
 			return [tk, "harvest"]
 		if t == T.FARMLAND:
-			if plant.is_empty():
+			if plant.is_empty() and not (shared and reserved_by_other(tk)):
 				plant = [tk, "plant"]
-		elif till.is_empty() and TILLABLE.has(t):
+		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)):
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
@@ -2023,6 +2486,9 @@ func _arrive(a: Dictionary) -> void:
 func _refuge(a: Dictionary):
 	if a.sh != 0 and building(a.sh) != null:
 		return building(a.sh)
+	var own_home = cit_host.home_of(a) if cit_host != null else null   # citizens: the family's home first
+	if own_home != null:
+		return own_home
 	var at := _agent_tile(a)
 	var best = null
 	var best_d := 1 << 30
@@ -2032,7 +2498,7 @@ func _refuge(a: Dictionary):
 				continue
 			if pass_i == 0:
 				var beds := int(def(b.kind).get("beds", 0))
-				if beds == 0 or _slots_used(b.id) >= beds:
+				if beds == 0 or _slots_used(b.id) >= beds or (cit_host != null and not cit_host.may_sleep(a, b)):
 					continue
 			elif b.kind != "campfire":
 				continue
@@ -2051,6 +2517,8 @@ func _work(a: Dictionary) -> void:
 	var prod := productivity()
 	prod = prod * Industry.work_pct(self, t) / 100   # stage 3: tools, power, wear
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
+	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
+	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:
@@ -2095,6 +2563,9 @@ func _work(a: Dictionary) -> void:
 				return
 			a.carry = g[0]
 			a.amt = g[1]
+			if cit_host != null:
+				a.co = cit_host.yield_owner(a)   # citizens: whose goods these are
+				a.cl = 0                         # (lane cit1b) new goods: the levy is due when they reach storage
 			t.s = "back"
 		"farm":
 			var p := Defs.key_tile(t.t)
@@ -2122,6 +2593,9 @@ func _work(a: Dictionary) -> void:
 						a.carry = R.FOOD
 						a.amt = Defs.CROP_YIELD
 					produced[a.carry] += a.amt
+					if cit_host != null:
+						a.co = cit_host.yield_owner(a)   # (a farm worker's harvest goes to the farm's basket)
+						a.cl = 0
 					t.s = "back"
 		"mill":
 			var b = building(t.b)
@@ -2153,8 +2627,8 @@ func _work(a: Dictionary) -> void:
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
 
-## Farms grow wheat while the bread chain is staffed (a mill and a bakery with workers) and the
-## colony holds less than WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
+## Farms grow wheat while a mill is staffed (finished, with workers) and the colony holds less than
+## WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
 func grows_wheat() -> bool:
 	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
 		return false
@@ -2210,6 +2684,9 @@ func _take_yield(a: Dictionary) -> void:
 		return
 	a.carry = r
 	a.amt = got
+	if cit_host != null:
+		a.co = cit_host.yield_owner(a)
+		a.cl = 0
 	t.s = "back"
 
 ## Lane hauling: a gatherer finished cutting its felled trunk into logs.
@@ -2238,6 +2715,11 @@ func _pickup(a: Dictionary) -> void:
 	if t.from == 0:
 		take = mini(n, stock[r])
 		stock_reserved[r] -= n
+		if cit != null:                  # citizens: the destination's owner pays from its share
+			var dst = building(t.to)
+			a.co = int(dst.get("own", 0)) if dst != null else 0
+			a.cl = 1                         # (lane cit1b) out of the owner's claim: levy already paid
+			take = cit.take(a.co, r, take)
 		stock[r] -= take
 	else:
 		var b = building(t.from)
@@ -2245,6 +2727,9 @@ func _pickup(a: Dictionary) -> void:
 			take = mini(n, b.out[r])
 			b.out_res[r] -= n
 			b.out[r] -= take
+			if cit != null:
+				a.co = int(b.get("own", 0))   # citizens: a building's output is its owner's
+				a.cl = 0
 	t.from = -1                     # source settled
 	if take < n:
 		_unreserve_dest(t, n - take)
@@ -2263,6 +2748,8 @@ func _deliver(a: Dictionary) -> void:
 	if t.to == 0:
 		stock[r] += put
 		storage_incoming -= t.n
+		if cit != null:
+			_credit_load(a, r, put)   # citizens: credited to the goods' owner (levy to the public once)
 	else:
 		var b = building(t.to)
 		if b == null:
@@ -2340,7 +2827,7 @@ func _release(a: Dictionary) -> void:
 			"craft":
 				Industry.release_craft(self, a)
 			"shelter":
-				a.sh = 0
+				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
 	_end(a)
 
@@ -2483,14 +2970,21 @@ func to_dict() -> Dictionary:
 		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
 	return out
 
-func from_dict(d0: Dictionary) -> void:
+## keep_blocked (MP-CORE): leave the other colonies' footprints in world.blocked (Sim loads players >= 1 this way),
+## keep the world's id counter at least this save's (`next_id` is the world's), and leave the world's change log to
+## the others, only moving its numbers past every stamp they hold (this colony's footprints arrive unlogged).
+## false: today's load exactly (footprints, id counter and log reset to this colony's).
+func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	var d: Dictionary = _ints(d0)
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
 	buildings = d.buildings
 	agents = d.agents
-	next_id = d.next_id
+	if keep_blocked:
+		world.next_id = maxi(world.next_id, int(d.next_id))
+	else:
+		next_id = d.next_id
 	home = Vector2i(d.home[0], d.home[1])
 	regrow.clear()
 	for e in d.regrow:
@@ -2528,9 +3022,12 @@ func from_dict(d0: Dictionary) -> void:
 			b.merge(_ranch_fields(), false)
 	_beds_tick = -1
 	_reach_memo.clear()
-	_chg.clear()
+	if keep_blocked:
+		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
+	_chg.clear()                                 # today's reset (the change number base kept; in place, the world's)
 	_by_id.clear()
-	world.blocked.clear()
+	if not keep_blocked:
+		world.blocked.clear()
 	for b in buildings:
 		_by_id[b.id] = b
 		for t in footprint(b):
@@ -2581,7 +3078,7 @@ func econ_charter_input() -> Dictionary:
 	var reserve := Defs.zeros()
 	for r in Defs.FOOD_EAT_ORDER:
 		reserve[r] = agents.size() * 2
-	return {"seed": int(world.gen.seed), "tick": tick, "difficulty": difficulty,
+	return {"seed": salted_seed(int(world.gen.seed)), "tick": tick, "difficulty": difficulty,   # MP-CORE: pid 0 = the world seed
 		"pop": agents.size() * ECON_SCALE, "beds": housing_capacity() * ECON_SCALE,
 		"stock": stock.duplicate(), "reserve": reserve, "buildings": rows}
 
@@ -2601,3 +3098,82 @@ func econ_add(r: int, n: int) -> int:
 ## Canonical text of the state (sorted keys) for hashing.
 func canonical() -> String:
 	return JSON.stringify(to_dict(), "", true)
+
+## MP-CORE (hash slices for MP-NET): the keys `to_dict()` writes, sorted (without building it).
+func canonical_keys() -> PackedStringArray:
+	var k := PackedStringArray(["agents", "auto_assign", "buildings", "eat_timer", "growth", "home", "hunger",
+		"meal_credit", "mined", "next_id", "produced", "regrow", "reserved", "roads", "stock", "stock_reserved",
+		"storage_incoming", "tech"])
+	if sandbox:
+		k.append("sandbox")
+	if econ != null and econ.chartered():
+		k.append("econ")
+	k.sort()
+	return k
+
+## MP-CORE: the canonical text (sorted keys, as `canonical()`) of `to_dict()[key]` alone, built from that key's state
+## only. `buildings` / `agents`: only the rows with id in [lo, hi) (hi -1 = no upper bound), in their saved order;
+## lo/hi are ignored for every other key. A key `to_dict()` would not write gives "null".
+func canonical_part(key: String, lo := 0, hi := -1) -> String:
+	var v = null
+	match key:
+		"stock":
+			v = stock
+		"stock_reserved":
+			v = stock_reserved
+		"storage_incoming":
+			v = storage_incoming
+		"buildings":
+			v = _id_rows(buildings, lo, hi)
+		"agents":
+			v = _id_rows(agents, lo, hi)
+		"next_id":
+			v = next_id
+		"home":
+			v = [home.x, home.y]
+		"regrow":
+			var rg: Array = []
+			for k in regrow:
+				rg.append([k, regrow[k][0], regrow[k][1], regrow[k][2]])
+			v = rg
+		"reserved":
+			var rs: Array = []
+			for k in reserved:
+				rs.append([k, reserved[k]])
+			v = rs
+		"eat_timer":
+			v = eat_timer
+		"hunger":
+			v = hunger
+		"produced":
+			v = produced
+		"growth":
+			v = growth
+		"meal_credit":
+			v = meal_credit
+		"tech":
+			v = tech.to_dict()
+		"roads":
+			v = _sorted_keys(roads)
+		"mined":
+			v = _pairs(mined)
+		"auto_assign":
+			v = auto_assign
+		"sandbox":
+			if sandbox:
+				v = {"instant": instant_build}
+		"econ":
+			if econ != null and econ.chartered():
+				v = econ.to_dict()
+	return JSON.stringify(v, "", true)
+
+## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.
+static func _id_rows(rows: Array, lo: int, hi: int) -> Array:
+	if lo <= 0 and hi < 0:
+		return rows
+	var out: Array = []
+	for r in rows:
+		var id := int(r.id)
+		if id >= lo and (hi < 0 or id < hi):
+			out.append(r)
+	return out

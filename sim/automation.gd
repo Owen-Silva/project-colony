@@ -191,6 +191,8 @@ static func _steal_for(c, b: Dictionary) -> void:
 static func _can_work(c, b: Dictionary) -> bool:
 	if target_reached(c, b) or int(b.get("fire", 0)) > 0 or c._skip_unreachable(b):
 		return false
+	if c.cit != null and int(b.get("own", 0)) != 0:
+		return false             # citizens (lane cit1): auto-fill fills public jobs only; families staff their own
 	var d := Defs.bdef(b.kind)
 	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
 		return false

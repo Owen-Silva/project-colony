@@ -13,13 +13,21 @@ const COLOR := {"chop": P.LEAF[3], "mine": P.STONE[3], "gather": P.BERRY[3], "cl
 ## Art set icon per kind (what the area yields); "clear" has none in the set: icon() draws one.
 const ICON := {"chop": "icon/logs", "mine": "icon/stone", "gather": "icon/food"}
 const PRIO_NAMES := ["Low", "Normal", "High"]
+## Lane qol-zones: command mode's erase tool (not an area kind: its drag removes areas). Red, a code-drawn X.
+const ERASE := "erase"
+const ERASE_NAME := "Erase"
+const ERASE_COLOR := P.CLOTH_RED[2]
 
 static var _icons := {}
 
 static func color(kind: String) -> Color:
+	if kind == ERASE:
+		return ERASE_COLOR
 	return COLOR.get(kind, P.BRASS[3])
 
 static func name_of(kind: String) -> String:
+	if kind == ERASE:
+		return ERASE_NAME
 	return String(NAMES.get(kind, "Work"))
 
 ## The kind's icon (cached). Falls back to a code-drawn brass star when the art set has no such name.
@@ -27,6 +35,10 @@ static func icon(kind: String) -> Texture2D:
 	if _icons.has(kind):
 		return _icons[kind]
 	var tex: Texture2D = null
+	if kind == ERASE:
+		tex = _cross()
+		_icons[kind] = tex
+		return tex
 	var set = Art.get_set()
 	if ICON.has(kind) and set != null and set.has(ICON[kind]):
 		tex = set.tex(ICON[kind])
@@ -34,6 +46,21 @@ static func icon(kind: String) -> Texture2D:
 		tex = _star()
 	_icons[kind] = tex
 	return tex
+
+## Lane qol-zones: 12 x 12 red X with an ink edge (the erase tool's icon).
+static func _cross() -> Texture2D:
+	var img := Image.create_empty(12, 12, false, Image.FORMAT_RGBA8)
+	for y in 12:
+		for x in 12:
+			var d := minf(absf(float(x - y)), absf(float(x + y - 11)))   # distance to either diagonal
+			if x < 1 or y < 1 or x > 10 or y > 10:
+				if d <= 0.5:
+					img.set_pixel(x, y, P.INK)
+			elif d <= 1.0:
+				img.set_pixel(x, y, P.CLOTH_RED[3] if y < 6 else P.CLOTH_RED[2])
+			elif d <= 2.0:
+				img.set_pixel(x, y, P.INK)
+	return ImageTexture.create_from_image(img)
 
 ## 12 x 12 brass four-point star on ink ("everything": the Clear all icon).
 static func _star() -> Texture2D:
