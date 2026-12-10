@@ -63,6 +63,8 @@ var charter_box: VBoxContainer     # shown before the charter
 var idle_box: VBoxContainer        # shown instead of a page whose economy layer is not in the build yet
 var idle_text: Label
 var status_label: Label
+var _status_text := ""      # last set_status message
+var _status_hint := ""      # shown when there is no message (citizens note)
 var confirm: PanelContainer
 var confirm_text: Label
 var toast: PanelContainer
@@ -114,6 +116,7 @@ func _init() -> void:
 	top.add_child(title)
 	date_label = EUI.note(top, "")
 	date_label.name = "Date"
+	date_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	EUI.spacer(top)
 	EUI.note(top, "G or Esc to close")
 
@@ -164,6 +167,7 @@ func _init() -> void:
 	status_label = EUI.note(col, "")
 	status_label.name = "Status"
 	status_label.clip_text = true
+	status_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	_build_confirm()
 	_build_toast()
 	_watch_timer = Timer.new()
@@ -253,7 +257,12 @@ func _apply_snapshot() -> void:
 	charter_box.visible = not on
 	tabs.visible = on
 	var cn := EUI.cur_name(_snap)
-	date_label.text = (EUI.date_text(_snap) + ("   Currency: %s (%s)" % [cn, EUI.sym(_snap)] if cn != "" else "")) if on else ""
+	var has_day: bool = source.sim != null and "day" in source.sim
+	var world_day := ("Day %d   " % int(source.sim.day)) if has_day else ""
+	date_label.tooltip_text = EUI.calendar_note(int(source.sim.day)) if has_day and on else ""
+	date_label.text = (world_day + EUI.date_text(_snap) + ("   Currency: %s (%s)" % [cn, EUI.sym(_snap)] if cn != "" else "")) if on else ""
+	_status_hint = EUI.citizens_note() if on else ""
+	_show_status()
 	var ex: Dictionary = _snap.get("exch", {})
 	(tab_buttons["exchange"] as Button).disabled = false
 	(tab_buttons["exchange"] as Button).tooltip_text = "" if bool(ex.get("open", false)) else "No stock exchange yet"
@@ -330,7 +339,13 @@ func _emit(cmd: Dictionary) -> void:
 	command.emit(cmd)
 
 func set_status(text: String) -> void:
-	status_label.text = text
+	_status_text = text
+	_show_status()
+
+## The bottom line shows the last status message, or else the standing citizens note.
+func _show_status() -> void:
+	status_label.text = _status_text if _status_text != "" else _status_hint
+	status_label.tooltip_text = status_label.text if _status_text != "" else EUI.citizens_tip()
 
 # --- Confirm box and toast ---------------------------------------------------------------------------------------
 

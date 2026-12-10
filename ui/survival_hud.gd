@@ -8,6 +8,7 @@ signal title_pressed
 signal place_storage_pressed      # the STORAGE FULL banner's button (storage in hand; see _on_place_storage)
 
 const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 
@@ -16,6 +17,8 @@ var clock_label: Label
 var weather_label: Label
 var hp_bar: Control
 var hp_label: Label
+var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
+var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
 var banner: PanelContainer
 var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
@@ -30,7 +33,9 @@ var help_more: Button             # qa-1210: "More keys" / "Fewer keys" (starter
 var help_label: Label
 var help_full := false            # the card shows HELP_TEXT (true) or STARTER_TEXT
 var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click "Place storage"
-var _banner_dodge := Rect2()      # the help card rect the banner was last placed clear of
+var _help_bar := Rect2()          # polish-1210: the resource bar rect the Controls card was last placed against
+var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
+const BANNER_MIN_W := 150         # art px: the narrowest the banner text wraps to before it gives up and centres
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
@@ -189,6 +194,18 @@ func _ready() -> void:
 
 	_build_game_over()
 	_layout()
+	var mv = get_parent().get("map_view") if get_parent() != null else null
+	if mv is CanvasItem:
+		_map = mv
+		mv.visibility_changed.connect(_sync_hp)
+
+## The Health bar shows unless Build mode or the map is up (it drew over the map; lane polish). On change only.
+func set_hp_hidden(v: bool) -> void:
+	hp_hidden = v
+	_sync_hp()
+
+func _sync_hp() -> void:
+	hp_bar.visible = not hp_hidden and not (_map != null and _map.visible)
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
@@ -200,8 +217,22 @@ func _place_help() -> void:
 	var y := _card.position.y + maxf(_card.size.y, _card.get_combined_minimum_size().y) + 3 * k
 	var view_h := root.size.y if root.size.y > 0.0 else float(get_viewport().get_visible_rect().size.y)
 	var sz := help.get_combined_minimum_size()
+	# polish-1210 (1366x768 shot 12): the card reached over the left end of the centred resource bar and hid the
+	# family count. When the two would overlap and the card still fits below the bar, it hangs under the bar instead.
+	var bar := _bar_rect()
+	_help_bar = bar
+	if bar.has_area() and 6 * k + sz.x > bar.position.x and y < bar.end.y and y + sz.y > bar.position.y \
+			and bar.end.y + 3 * k + sz.y <= view_h - 3 * k:
+		y = bar.end.y + 3 * k
 	help.position = Vector2(6 * k, maxf(minf(y, view_h - 3 * k - sz.y), 0.0))
 	help.size = sz
+
+## The colony HUD's resource bar (empty: no colony HUD, or the bar is hidden). One rect read.
+func _bar_rect() -> Rect2:
+	var hc = get_parent().get("hud_colony") if get_parent() != null else null
+	if hc != null and is_instance_valid(hc) and hc.has_method("top_rect"):
+		return hc.top_rect()
+	return Rect2()
 
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
@@ -259,16 +290,10 @@ func _build_game_over() -> void:
 	game_over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	game_over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
-## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00.
+## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00. The time is the citizens town log's
+## own (sim/citizens/defs_cit.gd clock_text), so the log and this clock never disagree (QA 12-10).
 static func clock_text(day: int, t: int) -> String:
-	var hours: float
-	if t < Defs.NIGHT_START:
-		hours = 6.0 + 14.0 * t / Defs.NIGHT_START
-	else:
-		hours = 20.0 + 10.0 * (t - Defs.NIGHT_START) / (Defs.DAY_TICKS - Defs.NIGHT_START)
-	var h := int(hours) % 24
-	var mins := int((hours - floorf(hours)) * 60.0)
-	return "Day %d  %02d:%02d" % [day, h, mins]
+	return "Day %d  %s" % [day, DC.clock_text(t)]
 
 ## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
 func set_coords(text: String) -> void:
@@ -396,7 +421,7 @@ func refresh(sim) -> void:
 		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))
 	else:
 		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
-	if c.storage_free() <= 0:
+	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		var bt := storage_full_text(c)
 		if banner_label.text != bt:
@@ -406,35 +431,115 @@ func refresh(sim) -> void:
 			_place_banner(false)
 	else:
 		banner.visible = false
+	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
+		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	clock_bar.queue_redraw()
 
-## The banner: centred under the resource bar, slid right of the Controls card while that card is up and would be
-## covered (qa-1210: at 1366x768 it hid the card's x). `force` re-places it; otherwise only when the card rect changed.
+## The banner: centred under the resource bar, else in the free stretch of its line nearest the centre: clear of
+## the Controls card (qa-1210: at 1366x768 it hid the card's x), the open building panel and the rest of the right
+## column (colony HUD side_rects: it covered the panel's title, "odcutter" at 1280) and the Speed/Zoom badge. With no
+## stretch wide enough its text wraps to the widest one. Sits under the resource bar when the bar is taller than
+## usual (a 5-row bar). `force` re-places it; otherwise only when one of those rects changed (a few rect reads).
 func _place_banner(force: bool) -> void:
-	var k := GameTheme.ui_scale
-	var dodge := help_rect()
-	if not force and dodge == _banner_dodge:
+	var k := float(GameTheme.ui_scale)
+	var inputs := _banner_inputs()
+	if not force and inputs == _banner_dodge:
 		return
-	_banner_dodge = dodge
-	banner.reset_size()
-	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * k)
-	if not dodge.has_area():
-		return
-	var view_w := root.size.x if root.size.x > 0.0 else float(get_viewport().get_visible_rect().size.x)
+	_banner_dodge = inputs
+	var view_w: float = inputs[0]
+	var top: float = inputs[1]
+	var offs: Array = inputs[2]
+	_banner_wrap(0.0)
 	var sz := banner.get_combined_minimum_size()
-	var left := floorf((view_w - sz.x) * 0.5)
-	var top := 60.0 * k
-	if not Rect2(left, top, sz.x, sz.y).intersects(dodge.grow(2 * k)):
-		return
-	left = minf(dodge.end.x + 4 * k, view_w - 4 * k - sz.x)
-	if Rect2(left, top, sz.x, sz.y).intersects(dodge.grow(2 * k)):
-		top = dodge.end.y + 4 * k      # too wide to sit beside the card: under it instead
-		left = floorf((view_w - sz.x) * 0.5)
+	var x := -1.0
+	if not offs.is_empty():
+		x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+		if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
+			var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
+			var pad := sz.x - banner_label.get_combined_minimum_size().x
+			if span.y - span.x >= BANNER_MIN_W * k:
+				_banner_wrap(span.y - span.x - pad)
+				sz = banner.get_combined_minimum_size()
+				x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+				if x < 0.0:
+					x = span.x
+	if x < 0.0:
+		x = floorf((view_w - sz.x) * 0.5)
 	banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	banner.position = Vector2(left, top)
+	banner.position = Vector2(floorf(x), top)
 	banner.size = sz
+
+## [view width, top of the banner's line, the rects it keeps clear of], compared to skip re-placing when unchanged.
+func _banner_inputs() -> Array:
+	var k := float(GameTheme.ui_scale)
+	var view_w := root.size.x if root.size.x > 0.0 else float(get_viewport().get_visible_rect().size.x)
+	var top := 60.0 * k
+	var offs: Array = []
+	var h := help_rect()
+	if h.has_area():
+		offs.append(h)
+	var hc = get_parent().get("hud_colony") if get_parent() != null else null
+	if hc != null and is_instance_valid(hc):
+		if hc.has_method("top_rect"):
+			var bar: Rect2 = hc.top_rect()
+			if bar.has_area():
+				top = maxf(top, bar.end.y + 3.0 * k)
+		if hc.has_method("side_rects"):
+			for r: Rect2 in hc.side_rects():
+				if r.has_area():
+					offs.append(r)
+		if hc.has_method("badge_rect"):
+			var b: Rect2 = hc.badge_rect()
+			if b.has_area():
+				offs.append(b)
+	return [view_w, top, offs]
+
+## The banner text on one line per sentence (w <= 0), or wrapped to w screen px.
+func _banner_wrap(w: float) -> void:
+	var on := w > 0.0
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if on else TextServer.AUTOWRAP_OFF
+	banner_label.custom_minimum_size.x = floorf(w) if on else 0.0
+	banner.reset_size()
+
+## The x intervals (from, to) the rects leave free on the line [top, top + h], between the screen margins.
+static func _banner_spans(offs: Array, top: float, h: float, view_w: float, margin: float, gap: float) -> Array:
+	var cut: Array = []
+	for r: Rect2 in offs:
+		if r.position.y < top + h + gap and r.end.y + gap > top:
+			cut.append(Vector2(r.position.x - gap, r.end.x + gap))
+	cut.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	cut.append(Vector2(view_w - margin, view_w - margin))
+	var out: Array = []
+	var from := margin
+	for c: Vector2 in cut:
+		var to := minf(c.x, view_w - margin)
+		if to > from:
+			out.append(Vector2(from, to))
+		from = maxf(from, c.y)
+	return out
+
+## Left x of a `size` banner on the line at `top` in the free stretch nearest the screen centre; -1 when none fits.
+static func banner_free_x(offs: Array, top: float, size: Vector2, view_w: float, margin: float, gap: float) -> float:
+	var want := (view_w - size.x) * 0.5
+	var best := -1.0
+	var best_d := INF
+	for s: Vector2 in _banner_spans(offs, top, size.y, view_w, margin, gap):
+		if s.y - s.x >= size.x:
+			var x := clampf(want, s.x, s.y - size.x)
+			if absf(x - want) < best_d:
+				best_d = absf(x - want)
+				best = x
+	return best
+
+## The widest free stretch (from, to) on the line at `top`, h tall; (0, 0) when the line is all taken.
+static func banner_widest(offs: Array, top: float, h: float, view_w: float, margin: float, gap: float) -> Vector2:
+	var best := Vector2.ZERO
+	for s: Vector2 in _banner_spans(offs, top, h, view_w, margin, gap):
+		if s.y - s.x > best.y - best.x:
+			best = s
+	return best
 
 ## The Controls card's on-screen rect (empty while hidden): the banner and the HUD's toast keep clear of it.
 func help_rect() -> Rect2:
@@ -459,8 +564,22 @@ func _on_place_storage() -> void:
 		m.set_hand("storage")
 
 ## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
+## Lane ui-follow: storage is full for goods well before stock = capacity: room_for keeps food_room free for food
+## (QA: "583/740" with Deposit all refused: the 157 free were held for food). Then the banner says so.
 static func storage_full_text(c) -> String:
+	var kept := food_kept(c)
+	if kept > 0 and c.storage_free() > 0:
+		return ("STORAGE FULL (%d/%d, the last %d kept for food): gathering and production of everything but food"
+			+ " have stopped.\nBuild more storage (1 or E: Build, right-click to place).") % [c.stock_total(), c.capacity(), kept]
 	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, right-click to place)." % [c.stock_total(), c.capacity()]
+
+## Free space held back for food right now (colony.room_for: non-food goods never fill it).
+static func food_kept(c) -> int:
+	return mini(maxi(0, c.storage_free()), maxi(0, c.food_room() - c.food_stored()))
+
+## Room for goods other than food (= colony.room_for of any non-food resource).
+static func goods_room(c) -> int:
+	return maxi(0, c.storage_free() - maxi(0, c.food_room() - c.food_stored()))
 
 func _draw_clock() -> void:
 	if _sim == null:

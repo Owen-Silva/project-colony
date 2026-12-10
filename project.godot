@@ -13,6 +13,7 @@ config/windows_native_icon="res://icon/icon.ico"
 config/macos_native_icon="res://icon/icon.icns"
 config/features=PackedStringArray("4.7")
 run/max_fps=0
+run/flush_stdout_on_print=true
 
 [display]
 
@@ -27,6 +28,7 @@ renderer/rendering_method.mobile="gl_compatibility"
 textures/canvas_textures/default_texture_filter=0
 2d/snap/snap_2d_transforms_to_pixel=true
 environment/defaults/default_clear_color=Color(0.05, 0.06, 0.08, 1)
+shader_compiler/shader_cache/enabled=true
 
 [audio]
 

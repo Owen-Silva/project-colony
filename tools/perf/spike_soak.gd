@@ -1,0 +1,296 @@
+extends "res://tools/qa/soak.gd"
+## Frame-spike tracer (lane day2-hitch). The QA soak (tools/qa/soak.gd, game mode) with one cheap per-frame split, so
+## a long frame says WHERE it went. Run it exactly like soak.gd (same args) plus --spike=<ms> (default 250):
+##   godot --path . -s tools/perf/spike_soak.gd -- --mode=game --seed=7 --days=4 ...   (tools/perf/cloud_spike.sh)
+## Per frame (frame start = SceneTree.process_frame, which fires before any node _process):
+##   soak  = the soak's own code after its await (its tpf sim steps, the tour's menu press, the daily save)
+##   nodes = every node's _process (marker nodes at process_priority -1e6 / +1e6), with main.prof diffs
+##           (sim / chunks / sprites / night / hud) and "main_other" = nodes minus those
+##   flush = after the last _process until RenderingServer.frame_pre_draw (deferred calls, Control layout,
+##           CanvasItem _draw callbacks, transform notifications)
+##   draw  = frame_pre_draw -> frame_post_draw (GL submit; first-use shader compiles land here)
+##   rest  = frame_post_draw -> next frame start (physics, input, swap)
+## Logs "SPIKE ..." for every frame over --spike, "TOUR ..." per tour step for the first 3 days (that step's own ms
+## and the worst frame of its window), "FRAMES ..." per game day (top 3 frames), and "SPIKE END" with the top 8.
+## Deltas per frame: chunk cache (sim.world._cache), nodes, objects, texture / video memory, draw calls.
+
+var spike_ms := 250.0
+var _first: Node
+var _last: Node
+var _fs := 0                  # this frame's start (process_frame), usec
+var _t_first := 0
+var _t_last := 0
+var _t_pre := 0
+var _t_post := 0
+var _prof0 := {}
+var _prof_d := {}
+var _own := 0                 # soak sim-step usec this frame
+var _tour := []               # [step, usec] run this frame
+var _frame_no := 0
+var _snap := {}
+var _top: Array = []          # the 8 worst frames (dicts)
+var _day_top: Array = []
+var _tour_win := {}           # current tour step window: step, step_ms, worst frame dict
+var _last_day := -1
+var _load: Array = []        # lane prewarm: wall ms of the first LOAD_N frames with the world up (load + prewarm frames)
+const LOAD_N := 8
+var _cover_ms := 0.0         # lane prewarm2: wall ms of the frames drawn while the prewarm cover was up (the real load)
+var _cover_n := 0
+var _cover_done := false
+# lane prewarm3 (steady-state A/B): plain frames (no tour step window, no cover, not the first STEADY_SKIP world frames)
+# before the first daily tour ("pre": after the load) and after it ("post": after the first Build / map opens).
+# "STEADY <world> seg=pre|post n= med= p95= draw_med= draw_p95=" at the end.
+const STEADY_SKIP := 30
+var _in_tour := false
+var _tours_done := 0
+var _steady := {"pre": [], "post": [], "pre_draw": [], "post_draw": []}
+# lane prewarm bisect (SPIKE_PROBE=1): after load, before the day-1 tour, one cold first-use at a time, each its own
+# window ("PROBE <world> <name> worst=..."): the world zoomed out (what Build's enter tween shows), the Build dock at
+# full alpha (vs the prewarm's 1%), a real Build enter/leave, a real map open/close. Off by default (it warms the tour).
+const PROBES := [[24, "zoom_mid"], [30, "zoom_out"], [40, "zoom_back"], [50, "build_ui_full"], [56, "build_ui_hide"],
+	[62, "build_enter"], [80, "build_leave"], [95, "map_open"], [110, "map_close"], [125, ""]]
+var _probe_on := false
+var _pf := 0                  # frames recorded so far (world up)
+var _pi := 0                  # next PROBES entry
+var _pw := {}                 # open probe window: name, worst frame
+var _z0 := 1.0
+
+class Marker extends Node:
+	var cb: Callable
+	func _process(_d: float) -> void:
+		cb.call()
+
+func _initialize() -> void:
+	_probe_on = OS.get_environment("SPIKE_PROBE") == "1"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--spike="):
+			spike_ms = float(a.substr(8))
+	_first = Marker.new()
+	_first.name = "SpikeFirst"
+	_first.process_priority = -1000000
+	_first.cb = func(): _on_first()
+	_last = Marker.new()
+	_last.name = "SpikeLast"
+	_last.process_priority = 1000000
+	_last.cb = func(): _on_last()
+	root.add_child(_first)
+	root.add_child(_last)
+	process_frame.connect(_on_frame_start)          # connected before the soak's first await: fires first
+	RenderingServer.frame_pre_draw.connect(func(): _t_pre = Time.get_ticks_usec())
+	RenderingServer.frame_post_draw.connect(func(): _t_post = Time.get_ticks_usec())
+	super._initialize()
+	print("SPIKE tracer on: threshold %.0f ms" % spike_ms)
+
+func _step_once(s) -> Array:
+	var r: Array = super._step_once(s)
+	_own += int(r[0]) + int(r[1])
+	return r
+
+func _tour_step(st: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	super._tour_step(st)
+	_tour = [st, Time.get_ticks_usec() - t0]
+
+func _on_first() -> void:
+	_t_first = Time.get_ticks_usec()
+	_prof0 = main.prof.duplicate() if main != null and "prof" in main else {}
+
+func _on_last() -> void:
+	_t_last = Time.get_ticks_usec()
+	_prof_d = {}
+	if main != null and "prof" in main:
+		for k in main.prof:
+			var d: int = int(main.prof[k]) - int(_prof0.get(k, 0))
+			if d > 0:
+				_prof_d[k] = d
+
+func _snapshot() -> Dictionary:
+	var o := {"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		"tex_mb": Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
+		"vid_mb": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+		"draws": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"chunks": -1, "tick": -1, "map": false, "menu": -1}
+	if main != null and main.sim != null:
+		o.tick = int(main.sim.tick)
+		if main.sim.world != null:
+			o.chunks = main.sim.world._cache.size()
+		if "map_view" in main and main.map_view != null:
+			o.map = main.map_view.visible
+	return o
+
+func _on_frame_start() -> void:
+	var now := Time.get_ticks_usec()
+	var playing: bool = main != null and "playing" in main and main.playing
+	if _fs > 0 and playing and _t_first >= _fs:
+		var sn := _snapshot()
+		var ms := func(a: int, b: int) -> float: return snappedf(maxf(0.0, (b - a) / 1000.0), 0.01)
+		var f := {"frame": _frame_no, "tick": sn.tick, "day": (int(sn.tick) - start_tick) / DAY if sn.tick >= 0 else -1,
+			"wall": ms.call(_fs, now), "soak": ms.call(_fs, _t_first), "own_steps": snappedf(_own / 1000.0, 0.01),
+			"nodes": ms.call(_t_first, _t_last), "flush": ms.call(_t_last, _t_pre) if _t_pre >= _t_last else -1.0,
+			"draw": ms.call(_t_pre, _t_post) if _t_post >= _t_pre and _t_pre >= _t_last else -1.0,
+			"rest": ms.call(_t_post, now) if _t_post >= _t_last else -1.0, "tour": _tour.duplicate(), "main": {},
+			"d_chunks": int(sn.chunks) - int(_snap.get("chunks", sn.chunks)),
+			"d_nodes": int(sn.nodes) - int(_snap.get("nodes", sn.nodes)),
+			"d_objects": int(sn.objects) - int(_snap.get("objects", sn.objects)),
+			"d_tex_mb": snappedf(float(sn.tex_mb) - float(_snap.get("tex_mb", sn.tex_mb)), 0.01),
+			"d_vid_mb": snappedf(float(sn.vid_mb) - float(_snap.get("vid_mb", sn.vid_mb)), 0.01),
+			"draws": sn.draws, "map": sn.map}
+		if not _tour.is_empty():
+			f.tour[1] = snappedf(int(_tour[1]) / 1000.0, 0.01)
+		var mp := 0
+		for k in _prof_d:
+			f.main[k] = snappedf(int(_prof_d[k]) / 1000.0, 0.01)
+			mp += int(_prof_d[k])
+		f["main_named"] = snappedf(mp / 1000.0, 0.01)
+		_record(f)
+		_snap = sn
+	elif playing:
+		_snap = _snapshot()
+	_fs = now
+	_own = 0
+	_tour = []
+	_frame_no += 1
+	if _probe_on and playing:
+		_probe_tick()
+
+func _probe_tick() -> void:
+	if _pw.has("name") and String(_pw.name) == "zoom_out":
+		main._set_zoom(0.5)               # held (nothing else may move it back meanwhile)
+	if _pi >= PROBES.size() or _pf < int(PROBES[_pi][0]):
+		return
+	var what: String = PROBES[_pi][1]
+	_pi += 1
+	_close_probe()
+	var bm = main.build_mode
+	match what:
+		"zoom_mid":
+			_z0 = main.zoom
+			main._set_zoom(1.25)            # lane prewarm2: the 1..1.5x band (terrain straight to the screen, nearest)
+		"zoom_out":
+			main._set_zoom(0.5)
+		"zoom_back":
+			main._set_zoom(_z0)
+		"build_ui_full":
+			bm.ui.get_child(0).modulate.a = 1.0
+			bm.ui.visible = true
+			bm._layout()
+		"build_ui_hide":
+			bm.ui.visible = false
+		"build_enter", "build_leave":
+			main.press_menu(0)
+		"map_open", "map_close":
+			main.press_menu(2)
+	if what != "":
+		_pw = {"name": what, "zoom": main.zoom, "worst": {}}
+
+func _close_probe() -> void:
+	if _pw.is_empty():
+		return
+	var w: Dictionary = _pw.worst
+	if not w.is_empty():
+		print("PROBE %s %s worst=%.1f draw=%.1f flush=%.1f nodes=%.1f draws=%d d_nodes=%d d_chunks=%d zoom=%.2f frame=%d" % [
+			world, String(_pw.name), float(w.wall), float(w.draw), float(w.flush), float(w.nodes), int(w.draws),
+			int(w.d_nodes), int(w.d_chunks), float(_pw.zoom), int(w.frame)])
+	_pw = {}
+
+func _record(f: Dictionary) -> void:
+	_pf += 1
+	if not _pw.is_empty() and (_pw.worst.is_empty() or float(f.wall) > float(_pw.worst.wall)):
+		_pw.worst = f
+	if not _cover_done:
+		if main.get_node_or_null("Prewarm") != null:
+			_cover_ms += float(f.wall)
+			_cover_n += 1
+		elif _cover_n > 0 or _pf > 2:
+			_cover_done = true
+			print("PREWARM %s cover_frames=%d cover_ms=%.1f (load + warm-up until the first frame the player sees)" % [world, _cover_n, _cover_ms])
+	_steady_add(f)
+	if _load.size() < LOAD_N:
+		_load.append(float(f.wall))
+		if _load.size() == LOAD_N:
+			var sum := 0.0
+			for w in _load:
+				sum += float(w)
+			print("LOAD %s first%d_ms=%.1f frames=%s" % [world, LOAD_N, sum, JSON.stringify(_load)])
+	var d: int = int(f.day)
+	if d != _last_day:
+		if _last_day >= 0:
+			_print_day()
+		_last_day = d
+	if float(f.wall) > spike_ms:
+		print("SPIKE %s %s" % [world, JSON.stringify(f)])
+	_push_top(_top, f, 8)
+	_push_top(_day_top, f, 3)
+	# tour windows: the step that ran this frame opens a window; report the worst frame inside it at the next step
+	if not (f.tour as Array).is_empty():
+		_close_tour()
+		_tour_win = {"step": f.tour[0], "step_ms": f.tour[1], "day": d, "worst": f}
+	elif not _tour_win.is_empty() and float(f.wall) > float(_tour_win.worst.wall):
+		_tour_win.worst = f
+
+func _steady_add(f: Dictionary) -> void:
+	var tr: Array = f.tour
+	if not tr.is_empty():
+		_in_tour = int(tr[0]) < 20
+		if int(tr[0]) == 20:
+			_tours_done += 1
+		return                                   # the frame a step ran in: not plain
+	if _in_tour or _pf <= STEADY_SKIP or main.get_node_or_null("Prewarm") != null:
+		return
+	var seg := "pre" if _tours_done == 0 else "post"
+	(_steady[seg] as Array).append(float(f.wall))
+	(_steady[seg + "_draw"] as Array).append(maxf(0.0, float(f.draw)))
+
+static func _qpct(a: Array, q: float) -> float:
+	if a.is_empty():
+		return -1.0
+	var b := a.duplicate()
+	b.sort()
+	return float(b[clampi(int(round(q * (b.size() - 1))), 0, b.size() - 1)])
+
+func _print_steady() -> void:
+	for seg in ["pre", "post"]:
+		var a: Array = _steady[seg]
+		var d: Array = _steady[seg + "_draw"]
+		print("STEADY %s seg=%s n=%d med=%.1f p95=%.1f mean=%.1f draw_med=%.1f draw_p95=%.1f prewarm_env=%s" % [world, seg,
+			a.size(), _qpct(a, 0.5), _qpct(a, 0.95), _mean(a), _qpct(d, 0.5), _qpct(d, 0.95),
+			OS.get_environment("COLONY_PREWARM") + "/" + OS.get_environment("COLONY_PREWARM_PRESS")])
+
+static func _mean(a: Array) -> float:
+	if a.is_empty():
+		return -1.0
+	var t := 0.0
+	for v in a:
+		t += float(v)
+	return t / a.size()
+
+func _close_tour() -> void:
+	if _tour_win.is_empty():
+		return
+	if int(_tour_win.day) <= 3:
+		var w: Dictionary = _tour_win.worst
+		print("TOUR %s day=%d step=%d step_ms=%.1f worst_frame=%.1f (frame %d: soak=%.1f nodes=%.1f flush=%.1f draw=%.1f rest=%.1f main=%s d_nodes=%d d_chunks=%d)" % [
+			world, int(_tour_win.day), int(_tour_win.step), float(_tour_win.step_ms), float(w.wall), int(w.frame),
+			float(w.soak), float(w.nodes), float(w.flush), float(w.draw), float(w.rest), JSON.stringify(w.main),
+			int(w.d_nodes), int(w.d_chunks)])
+	_tour_win = {}
+
+func _print_day() -> void:
+	_close_tour()
+	for f in _day_top:
+		print("FRAMES %s day=%d %s" % [world, _last_day, JSON.stringify(f)])
+	_day_top = []
+
+func _push_top(arr: Array, f: Dictionary, n: int) -> void:
+	arr.append(f)
+	arr.sort_custom(func(a, b): return float(a.wall) > float(b.wall))
+	if arr.size() > n:
+		arr.resize(n)
+
+func _finish() -> void:
+	_print_day()
+	_print_steady()
+	for f in _top:
+		print("SPIKE END %s %s" % [world, JSON.stringify(f)])
+	super._finish()

@@ -180,6 +180,8 @@ func _ready() -> void:
 			if p.pid != me:
 				build_colony(sim, COLONISTS, p.pid)
 		print("BENCH mp: players=%d me=%d homes=%s" % [sim.players.size(), me, str(sim.players.map(func(q): return q.colony.home))])
+		for p in sim.players:   # proof each colony is full: buildings + colonists per player after the scripted build
+			print("BENCH mp colony: pid=%d home=%s buildings=%d colonists=%d" % [p.pid, p.colony.home, p.colony.buildings.size(), p.colony.population()])
 	sim.enqueue(Commands.set_speed(sim.tick, 3))
 	sim.day_time = Defs.NIGHT_START - 30 * 12          # dusk: the whole run is night
 	var gp := _nearest(sim, [T.GRASS], h + Vector2i(10, -8))
@@ -385,23 +387,15 @@ static func build_colony(sim, colonists: int, pid := 0, kinds: Array = []) -> Di
 		sim.enqueue(Commands.cheat(sim.tick, "give", g, pid))
 	return ids
 
-## --mp-players=N without lane M's main.gd hook: tops the world up to N colonies through the sim's public
-## add_player, colour = pid, landed NEAR player 0's (so the view has them all close by): find_landing about
-## 150 tiles east / west per pid (> 2 * COLONY_RADIUS apart), Player.pick_landing when that finds nothing.
+## --mp-players=N without lane M's main.gd hook: tops the world up to N colonies with main's own
+## add_debug_players (one offset table, MP_DEBUG_OFFSETS: lands 160 tiles apart, so every colony is full).
 ## With the hook main already added them before the first attach, so this adds nothing. N <= 1 (no flag):
 ## nothing, the single-player bench.
 static func _add_players(sim, want: int) -> void:
-	var h: Vector2i = sim.players[0].colony.home
-	while want > 1 and sim.players.size() < want:
-		var pid: int = sim.players.size()
-		var off: int = ((pid + 1) >> 1) * 150 * (1 if pid % 2 == 1 else -1)
-		var at: Vector2i = sim.find_landing(posmod(h.x + off, Defs.WORLD_W), h.y)
-		var p = sim.add_player("Bench %d" % pid, "", pid, at) if at.x >= 0 else null
-		if p == null:
-			p = sim.add_player("Bench %d" % pid, "", pid)
-		if p == null:
-			print("BENCH mp warning: add_player(%d) found no landing site" % pid)
-			return
+	if want > 1 and sim.players.size() < want:
+		load("res://game/main.gd").add_debug_players(sim, want)
+	if want > 1 and sim.players.size() < want:
+		print("BENCH mp warning: only %d of %d players found a landing site" % [sim.players.size(), want])
 
 ## The value of --name=value on the command line ("1" for a bare --name, "" when absent).
 static func _flag(name: String) -> String:
@@ -429,10 +423,10 @@ static func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 ## A valid spot near `near` with a free walkway ring around the footprint.
 ## mp-fog item 5: with several players a spot on another player's land is skipped by a cheap test first, the same
 ## test as the sim's (Sim._land_error: a footprint tile within Defs.COLONY_RADIUS of another player's home). The sim
-## runs its own colony checks first (reachability floods, about 1 ms a spot), so the crowded --mp-players colonies
+## runs its own colony checks first (reachability floods, about 1 ms a spot), so the old crowded --mp-players colonies
 ## (homes 32 tiles apart, radius 64) spent ~3,500 of those per building that finds no spot: N=6 never finished its
-## setup inside the bench timeout. Same spots as before (a skipped spot always failed the sim's land check); one
-## player: no extra test.
+## setup inside the bench timeout (homes are 160 apart since mp-bench; the test still guards a crowded world). Same
+## spots as before (a skipped spot always failed the sim's land check); one player: no extra test.
 static func _spot(sim, kind: String, near: Vector2i, pid := 0) -> Vector2i:
 	var sz: Vector2i = Defs.bdef(kind).size
 	var homes: Array = []   # other players' homes (empty with one player)

@@ -26,6 +26,26 @@ extends Node
 ## the host then broadcasts pings {p: {"<pid>": ms}, late: [pid]} to every active peer. A client pings the host the same
 ## way for its own row (my_ping). "wait" also carries "pids" (who the world waits for). players_info() rows gain
 ## "ping" (ms, -1 = none: offline, the host's row, not measured yet) and "late". Never in the sim or the hash.
+## Server mode + Link another PC (lane server-mode; PROTO stays 4, normal hosting is unchanged on the wire):
+## `server = true` before start_host runs the world on this process without playing a colony (my_pid -1; the host's
+## lockstep slot 0 has pid -1 and empty input; every colony, 0 included, starts offline). Colony 0 is then played by a
+## client: this install's key (_host_kh) or a key linked to colony 0 gets pid 0 like any known key; that client is the
+## admin: welcome gains "server": true (every client of a server) and "admin": true (colony 0), the host sends it
+## admin_info {code, claims, links, pcs, banned} on welcome and on every roster/admin change, and it asks for admin ops
+## with admin {op, pid, id} -> admin_result {op, why} (kick, ban, rotate_code, new_claim, cancel_claim, new_link,
+## cancel_link, unlink, stop). Anyone else asking gets "Only the host can do that.". With nobody joining or playing,
+## a server holds still (idle(): no turns) until someone joins.
+## Links: new_link(pid) makes a one-time link code (as claims: 8 characters, 24 h, one use, mp.json only) that ADDS the
+## joining key to that colony (hello "claim" carries it; the host tries move codes first, then link codes). One
+## connection per colony: a colony opened on another PC drops the old connection ("Opened on another PC").
+## Normal hosting refuses keys of colony 0 other than its own ("The host's colony is played on the host's PC.").
+## WORLD requests (lane sm2-net): a client's pause / speed / difficulty / cheat / army change reaches the host as
+## ls.request (resume and slowing down run at once). Normal hosting: world_request(pid, cmd) on the host, which answers
+## grant(cmd, pid) / deny(cmd, pid); nothing new on the wire. Server: colony 0's run at once (the admin); anyone else's
+## go to the admin as world_ask {id, pid, cmd}, so world_request fires on the admin client with the same grant / deny;
+## its answer is admin {op: "grant"|"deny", pid, id} -> world_done {id, op, why} (why "" = done, else world_note(why)).
+## The server runs the cmd it holds, never the admin's copy. With no admin online the request is dropped (a log line).
+## One request waits per colony per type (a newer one replaces it) for ASK_SECONDS; world_requests() lists them.
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
@@ -35,6 +55,9 @@ signal names_refused(field: String, why: String)   # client: pick again ("name" 
 signal world_request(pid: int, cmd: Dictionary)   # host: a player asked for a WORLD change (grant: grant(cmd))
 signal roster_changed               # host: someone joined, left, was kicked or banned (players_info changed)
 signal pings_changed                # a ping table went out (host) or arrived (client), or who the world waits for changed
+signal admin_note(op: String, why: String)   # admin client (server mode): the host's answer to an admin op ("" = done)
+signal stop_requested               # host (server mode): the admin asked to stop the server (main saves, then quits)
+signal world_note(why: String)      # admin client (server mode): the server could not apply a WORLD answer (world_done)
 
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldMp = preload("res://net/world_mp.gd")
@@ -60,6 +83,9 @@ const STALL_NOTICE_MS := 1000
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
 const NAME_PATH := "user://player_name.txt"
+const NOT_ADMIN := "Only the host can do that."
+const ASK_SECONDS := 30               # a WORLD request waits this long for an answer
+const ASK_GONE := "That request is gone (it was answered or it ran out of time)."
 
 var ls = Lockstep.new()
 var role := ""                      # "host" / "client"
@@ -82,6 +108,15 @@ var my_ping := -1                   # client: my smoothed round trip to the host
 var _pings := {}                    # pid -> smoothed round trip ms (host: its own measurements; client: the last table)
 var _late: Array = []               # pids the world waits for right now (host: ls.missing(); client: "wait".pids)
 var _ping_at := 0                   # next ping round (Time.get_ticks_msec)
+var server := false                 # host, set before start_host: run the world as a server (this process plays no colony)
+var _admin := false                 # client: the welcome said "admin" (I play colony 0 on a server)
+var _srv := false                   # client: the welcome said "server"
+var _admin_info := {}               # client (admin): the last admin_info from the host
+var _unsent := false                # host: a roster/SYS command waits for the next bundle (idle(); _queued)
+var _unsent_next := false           # host: one was queued while a bundle was being built: it waits for the bundle after
+var _in_build := false              # host: ls.request fired, so a bundle is being built (bundle_out ends it)
+var _asks := {}                     # WORLD requests waiting: "<pid>:<type>" -> {id, pid, cmd, until} (host; admin client)
+var _ask_n := 0                     # host: the last request id
 
 var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
@@ -112,7 +147,8 @@ func _init() -> void:
 	ls.desync_part.connect(_on_desync_part)
 	ls.resynced.connect(_on_resynced)
 	ls.resync_refused.connect(_on_resync_refused)
-	ls.request.connect(func(_slot, pid, cmd): world_request.emit(pid, cmd))
+	ls.request.connect(_on_request)
+	roster_changed.connect(_send_admin_info)   # (a no-op unless this is a server with its admin connected)
 
 func _ready() -> void:
 	process_priority = -10          # before main._process, which reads `alpha`
@@ -131,6 +167,25 @@ func _ready() -> void:
 		_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		layer.add_child(_label)
 
+## Lane mp-quit-polish-hud: the HUD puts the status line just under its resource bar (at y=6 it drew over the bar's
+## first row) and sizes it to the UI scale: centred across the screen, top edge at `y` (screen px). Called on follow /
+## resize / the bar changing height only, never per frame. Returns the line's height in px (0 = no line: headless).
+func place_line(y: float, font_px: int, outline_px: int) -> float:
+	if _label == null:
+		return 0.0
+	_label.custom_minimum_size = Vector2.ZERO
+	_label.anchor_left = 0.0
+	_label.anchor_right = 1.0
+	_label.anchor_top = 0.0
+	_label.anchor_bottom = 0.0
+	_label.offset_left = 0.0
+	_label.offset_right = 0.0
+	_label.offset_top = y
+	_label.offset_bottom = y
+	_label.add_theme_font_size_override("font_size", font_px)
+	_label.add_theme_constant_override("outline_size", outline_px)
+	return float(_label.get_line_height())
+
 func _process(delta: float) -> void:
 	if drive:
 		tick(delta)
@@ -141,7 +196,7 @@ func tick(delta: float) -> void:
 		_poll_host()
 	elif role == "client":
 		_poll_client()
-	if ls.sim != null and ls.stopped == "":
+	if ls.sim != null and ls.stopped == "" and not idle():
 		alpha = ls.advance(delta)
 	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
 		_ping_round(Time.get_ticks_msec())
@@ -158,7 +213,7 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	if err != OK:
 		return "could not listen on port %d (%s)" % [port, error_string(err)]
 	role = "host"
-	my_pid = 0
+	my_pid = -1 if server else 0
 	_host_kh = WorldMp.key_hash(player_key())
 	_open_world(sim)
 	var first: bool = not sim.mp_world()
@@ -172,15 +227,45 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	code = wm.code if wm.code != "" else new_code()
 	wm.set_code(code)
 	wm.lock(_host_kh, 0)
-	ls.start_host(sim, my_name, 0)
+	ls.start_host(sim, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
 	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
 		# friends, or an mp world from before names): it gets them
-		ls.host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
+		_host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
-		if int(pl.pid) != 0 and bool(pl.present):
-			ls.host_sys(Commands.player_offline(0, int(pl.pid)))
-	_say("Hosting: friends join with code %s" % code)
+		if (int(pl.pid) != 0 or server) and bool(pl.present):   # (a server: colony 0's player is not here either)
+			_host_sys(Commands.player_offline(0, int(pl.pid)))
+	_say(("Server running: players join with code %s" if server else "Hosting: friends join with code %s") % code)
 	return ""
+
+## Lane server-mode: a server with nobody joining or playing holds the world still (no turns, no CPU spent on the sim)
+## until someone joins. The last roster change (a player going offline) still runs first.
+func idle() -> bool:
+	if not server or role != "host":
+		return false
+	for p in _peers.values():
+		if p.state == "joining" or p.state == "active":
+			return false
+	return not _unsent
+
+## Host: every lockstep call that queues a roster/SYS command for the next bundle goes through these three, so idle()
+## knows a bundle still has to go out without reading the lockstep's lists (the session sees each bundle: bundle_out).
+func _host_sys(cmd: Dictionary) -> void:
+	ls.host_sys(cmd)
+	_queued()
+
+func _host_add(slot: int, name: String, pid: int, civ: String) -> void:
+	ls.host_add_player(slot, name, pid, civ)
+	_queued()
+
+func _host_remove(slot: int) -> void:
+	ls.host_remove_player(slot)   # (it queues player_offline for a listed or waiting player: every caller's case)
+	_queued()
+
+func _queued() -> void:
+	if _in_build:   # ls.request fired: the bundle being built is already sealed, this goes in the one after it
+		_unsent_next = true
+	else:
+		_unsent = true
 
 ## Lane server-mode: "" when this PC can host on `port`, else a plain line saying why not (one host per port: another
 ## copy of the game, or a Colony server, already hosts here). The probe listens and lets go at once.
@@ -270,6 +355,8 @@ func _host_msg(id: int, m: Dictionary) -> void:
 		"pong":
 			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
 				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - int(m.ms))
+		"admin":
+			_admin_msg(id, m)
 		"desync_seen":
 			var info = m.get("info", {})
 			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info)])
@@ -287,19 +374,34 @@ func _hello(id: int, m: Dictionary) -> void:
 	var pid := -1
 	var claim_c := normalize_code(String(m.get("claim", "")))
 	var claimed := -1
+	var linking := -1   # a link code: this key is ADDED to that colony
 	if int(m.get("proto", 0)) != PROTO or String(m.get("ver", "")) != game_version():
 		why = "Version mismatch: you have %s, the host has %s. Update the game first." % [String(m.get("ver", "?")), game_version()]
 	elif key.length() < 16:
 		why = "Bad player key."
 	elif wm.is_banned(kh):
 		why = "You can't join this world"
-	elif kh == _host_kh:
+	elif kh == _host_kh and not server:   # (a server plays no colony: its own key plays colony 0 from a client)
 		why = "That is the host's own player key. To run a second copy on this PC, start it with --profile=2."
-	elif claim_c != "":   # move a colony to this PC
+	elif claim_c != "":   # move a colony to this PC (a claim code), or add this PC to one (a link code)
 		var cp := wm.claim_pid(claim_c, _now())
+		var lp: int = wm.link_pid(claim_c, _now()) if cp == -1 else -1
 		var mine := wm.pid_of(kh)
 		if cp == -2:
 			why = "That claim code has expired. Ask the host for a new one."
+		elif lp == -2:
+			why = "That link code has expired. Ask the host for a new one."
+		elif lp >= 0:   # link this PC to colony lp
+			if lp >= ls.host_next_pid():
+				why = "Wrong claim code. Check it, or ask the host for a new one (each code works once)."
+			elif lp == 0 and not server:
+				why = "The host's colony is played on the host's PC."
+			elif mine >= 0 and mine != lp and mine < ls.host_next_pid():
+				why = "This PC already has a colony in this world, so it can't take another one."
+			else:
+				pid = lp
+				if mine != lp:   # (already one of its PCs: in as itself, the code stays unused)
+					linking = lp
 		elif cp <= 0 or cp >= ls.host_next_pid():
 			why = "Wrong claim code. Check it, or ask the host for a new one (each code works once)."
 		elif mine >= 0 and mine != cp and mine < ls.host_next_pid():
@@ -311,6 +413,8 @@ func _hello(id: int, m: Dictionary) -> void:
 		why = "The host moved your colony to another PC. Ask the host if that was a mistake."
 	else:
 		pid = wm.pid_of(kh)
+		if pid == 0 and not server:   # a PC linked to colony 0 while the world ran as a server
+			why = "The host's colony is played on the host's PC."
 		if pid >= ls.host_next_pid():   # locked, but its colony never landed (the host closed first): start over
 			wm.forget(kh)
 			pid = -1
@@ -330,7 +434,7 @@ func _hello(id: int, m: Dictionary) -> void:
 			if other != id and int(_peers[other].pid) == claimed and String(_peers[other].state) != "closing":
 				var op: Dictionary = _peers[other]
 				if int(op.slot) >= 0:            # as kick(): the slot goes now, the reason rides on a 4001 close
-					ls.host_remove_player(int(op.slot))
+					_host_remove(int(op.slot))
 					op.slot = -1
 					_log("%s moved to a new PC" % String(op.name))
 					_say("%s moved to a new PC" % String(op.name))
@@ -338,11 +442,24 @@ func _hello(id: int, m: Dictionary) -> void:
 				_refuse(other, "The host moved your colony to another PC.")
 		wm.take_claim(claimed, kh)
 		_log("colony %d moved to a new PC (claim code used)" % claimed)
+	elif pid >= 0:
+		for other in _peers.keys():   # one connection per colony: the colony's other PC, if it is here, goes
+			if other != id and int(_peers[other].pid) == pid and String(_peers[other].state) != "closing":
+				var op: Dictionary = _peers[other]
+				if int(op.slot) >= 0:
+					_host_remove(int(op.slot))
+					op.slot = -1
+					_log("%s opened the colony on another PC" % String(op.name))
+					roster_changed.emit()
+				_refuse(other, "Opened on another PC")
+	if linking >= 0:
+		wm.take_link(linking, kh, _now())
+		_log("a PC was linked to colony %d (link code used)" % linking)
 	p.kh = kh
 	if pid >= 0:
 		var nm := _seat(pid)
 		_queue(id, JSON.stringify({"t": "who", "known": true, "name": nm[0], "civ": nm[1]}))
-		_welcome(id, pid, nm[0], nm[1], code if claimed >= 0 else "")
+		_welcome(id, pid, nm[0], nm[1], code if claimed >= 0 or linking >= 0 else "")
 	else:
 		p.state = "naming"
 		p.t0 = Time.get_ticks_msec()
@@ -407,10 +524,14 @@ func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> voi
 	p.civ = civ
 	p.pid = pid
 	p.state = "joining"
-	ls.host_add_player(int(p.slot), name, pid, civ)
+	_host_add(int(p.slot), name, pid, civ)
 	var w := {"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}
-	if invite != "":   # a claim: the joiner never typed the invite code (the title's Rejoin list keeps it)
+	if invite != "":   # a claim or link: the joiner never typed the invite code (the title's Rejoin list keeps it)
 		w["code"] = invite
+	if server:   # (normal hosting: neither field)
+		w["server"] = true
+		if pid == 0:
+			w["admin"] = true
 	_queue(id, JSON.stringify(w))
 	_log("%s is joining (slot %d, colony %d)" % [name, p.slot, pid])
 	roster_changed.emit()
@@ -440,7 +561,7 @@ func _count(state: String) -> int:
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
 	if int(p.slot) >= 0:
-		ls.host_remove_player(int(p.slot))
+		_host_remove(int(p.slot))
 		p.slot = -1
 		_log("%s %s" % [String(p.name), why])
 		_say("%s %s" % [String(p.name), why])
@@ -453,6 +574,8 @@ func _drop(id: int, why: String) -> void:
 
 ## Remove a player now: their colony stays (offline) and they can rejoin. Returns "" or why not.
 func kick(pid: int, why := "Removed by the host") -> String:
+	if role == "client":
+		return _ask("kick", pid, "", "The host cannot remove themselves.")
 	if role != "host" or pid == 0:
 		return "The host cannot remove themselves."
 	var id := _peer_of_pid(pid)
@@ -462,7 +585,7 @@ func kick(pid: int, why := "Removed by the host") -> String:
 	_say("%s was removed" % String(p.name))
 	_log("%s was removed (%s)" % [String(p.name), why])
 	if int(p.slot) >= 0:
-		ls.host_remove_player(int(p.slot))
+		_host_remove(int(p.slot))
 		p.slot = -1
 	_refuse(id, why)
 	roster_changed.emit()
@@ -470,16 +593,19 @@ func kick(pid: int, why := "Removed by the host") -> String:
 
 ## Kick and never let this player's key back in (their colony stays, offline).
 func ban(pid: int) -> String:
+	if role == "client":
+		return _ask("ban", pid, "", "The host cannot ban themselves.")
 	if role != "host" or pid == 0:
 		return "The host cannot ban themselves."
-	var kh := wm.pid_key(pid)
-	if kh == "":
+	var ks: Array = wm.keys_of(pid)   # every PC of the colony (its own key and the linked ones)
+	if ks.is_empty():
 		for p in _peers.values():
-			if int(p.pid) == pid:
-				kh = String(p.kh)
-	if kh == "":
+			if int(p.pid) == pid and String(p.kh) != "":
+				ks = [String(p.kh)]
+	if ks.is_empty():
 		return "No player key is known for that colony."
-	wm.ban(kh)
+	for kh in ks:
+		wm.ban(kh)
 	if _peer_of_pid(pid) >= 0:
 		kick(pid, "You can't join this world")
 	roster_changed.emit()
@@ -487,14 +613,20 @@ func ban(pid: int) -> String:
 
 ## A new invite code: the old one stops working for new players; everyone who has a colony still rejoins.
 func rotate_code() -> String:
+	if role == "client":   # (an admin client: the new code arrives in admin_info)
+		_ask("rotate_code")
+		return ""
 	code = new_code()
 	wm.set_code(code)
 	_say("New invite code: %s" % code)
+	_send_admin_info()
 	return code
 
 ## Move colony pid to a new PC: a new one-time claim code for it (any older one stops). Returns "" or why not;
 ## the code is claim_info(pid).code.
 func new_claim(pid: int) -> String:
+	if role == "client":
+		return _ask("new_claim", pid, "", "Only the host can move a colony.")
 	if role != "host":
 		return "Only the host can move a colony."
 	if pid == 0 or pid == my_pid:
@@ -502,7 +634,7 @@ func new_claim(pid: int) -> String:
 	if pid < 0 or pid >= ls.host_next_pid():
 		return "That colony has not joined yet."
 	var c := new_code()
-	while c == code or wm.claim_pid(normalize_code(c), -1) >= 0:   # never equal to the invite or another claim
+	while wm.code_taken(normalize_code(c)):   # never equal to the invite, another claim or a link code
 		c = new_code()
 	wm.set_claim(pid, c, _now())
 	_log("made a claim code for colony %d" % pid)
@@ -511,10 +643,14 @@ func new_claim(pid: int) -> String:
 
 ## Host: colony pid's working claim {code, expires (unix seconds)}, or {}.
 func claim_info(pid: int) -> Dictionary:
+	if role == "client":   # an admin client: from the last admin_info
+		return _admin_info.get("claims", {}).get(str(pid), {})
 	return wm.claim_of(pid, _now()) if role == "host" else {}
 
 ## Host: stop colony pid's claim code. Returns "" or why not.
 func cancel_claim(pid: int) -> String:
+	if role == "client":
+		return _ask("cancel_claim", pid, "", "Only the host can move a colony.")
 	if role != "host":
 		return "Only the host can move a colony."
 	if wm.claim_of(pid, _now()).is_empty():
@@ -525,6 +661,267 @@ func cancel_claim(pid: int) -> String:
 
 func _now() -> int:
 	return clock_override if clock_override >= 0 else WorldMp.now()
+
+# --- Server mode + Link another PC (lane server-mode) ----------------------------------------------------------------
+
+## May this end run the host's admin (kick, ban, codes, links)? The host when it plays (normal hosting), or the client
+## playing colony 0 on a server (its welcome said "admin").
+func is_admin() -> bool:
+	return (role == "host" and not server) or (role == "client" and _admin)
+
+## The world runs as a server: this host, or the server this client joined (its welcome said "server").
+func server_mode() -> bool:
+	return (role == "host" and server) or (role == "client" and _srv)
+
+## Client: ask the server for an admin op (the answer arrives as admin_note(op, why) + roster_changed).
+func _ask(op: String, pid := -1, pc := "", why_not := NOT_ADMIN) -> String:
+	if not _admin:   # a plain client keeps the message it always had (normal hosting unchanged)
+		return why_not
+	_send_client({"t": "admin", "op": op, "pid": pid, "id": pc})
+	return ""
+
+## Add another PC to colony pid: a new one-time link code for it (any older one stops). Returns "" or why not; the code
+## is link_info(pid).code.
+func new_link(pid: int) -> String:
+	if role == "client":
+		return _ask("new_link", pid)
+	if role != "host":
+		return NOT_ADMIN
+	if pid == 0 and not server:
+		return "The host's colony can be linked only when the world runs as a server."
+	if pid < 0 or pid >= ls.host_next_pid():
+		return "That colony has not joined yet."
+	var c := new_code()
+	while wm.code_taken(normalize_code(c)):   # never equal to the invite, a claim or another link code
+		c = new_code()
+	wm.set_link(pid, c, _now())
+	_log("made a link code for colony %d" % pid)
+	roster_changed.emit()
+	return ""
+
+## Colony pid's working link code {code, expires (unix seconds)}, or {} (host; an admin client: the last admin_info).
+func link_info(pid: int) -> Dictionary:
+	if role == "client":
+		return _admin_info.get("links", {}).get(str(pid), {})
+	return wm.link_of(pid, _now()) if role == "host" else {}
+
+## Stop colony pid's link code. Returns "" or why not.
+func cancel_link(pid: int) -> String:
+	if role == "client":
+		return _ask("cancel_link", pid)
+	if role != "host":
+		return NOT_ADMIN
+	if wm.link_of(pid, _now()).is_empty():
+		return "That colony has no link code."
+	wm.cancel_link(pid)
+	roster_changed.emit()
+	return ""
+
+## The PCs of colony pid: [{id (first 8 hex characters of the key HASH, never the key), added (unix seconds it was
+## linked; 0 = the colony's own PC), linked (an added PC), online}] (the own PC first, then linked ones by time).
+func linked_pcs(pid: int) -> Array:
+	if role == "client":
+		return _admin_info.get("pcs", {}).get(str(pid), [])
+	if role != "host":
+		return []
+	var out: Array = []
+	for kh in wm.keys_of(pid):
+		var on: bool = kh == _host_kh and not server   # (a host plays its own colony on this PC)
+		for p in _peers.values():
+			if String(p.kh) == kh and int(p.slot) >= 0:
+				on = true
+		out.append({"id": String(kh).left(8), "added": int(wm.linked.get(kh, 0)), "linked": wm.is_linked(kh),
+			"online": on})
+	return out
+
+## Remove linked PC `pc` (an id from linked_pcs) from colony pid: its key is forgotten; if it is playing it leaves now.
+## The colony's own PC can't be removed this way (Move to new PC replaces it). Returns "" or why not.
+func unlink(pid: int, pc: String) -> String:
+	if role == "client":
+		return _ask("unlink", pid, pc)
+	if role != "host":
+		return NOT_ADMIN
+	var kh := ""
+	for k in wm.keys_of(pid):
+		if pc != "" and String(k).left(8) == pc:
+			kh = String(k)
+	if kh == "":
+		return "That PC is not linked to this colony."
+	if not wm.is_linked(kh):
+		return "Only a linked PC can be removed."
+	for other in _peers.keys():
+		var op: Dictionary = _peers[other]
+		if String(op.kh) == kh and String(op.state) != "closing":
+			if int(op.slot) >= 0:
+				_host_remove(int(op.slot))
+				op.slot = -1
+				_say("%s left (PC unlinked)" % String(op.name))
+			_refuse(other, "This PC was unlinked from its colony.")
+	wm.unlink(kh)
+	_log("a PC was unlinked from colony %d" % pid)
+	roster_changed.emit()
+	return ""
+
+## Server: stop it (the admin's "stop"): every player is refused "The server was stopped." now, then stop_requested
+## (main saves and quits; let a frame or two pass first so the closes go out). Returns "" or why not.
+func stop_server() -> String:
+	if role == "client":
+		return _ask("stop")
+	if role != "host" or not server:
+		return "This world is not running as a server."
+	for id in _peers.keys():
+		if String(_peers[id].state) != "closing":
+			_refuse(id, "The server was stopped.")
+	_log("the server was stopped by its admin")
+	stop_requested.emit()
+	return ""
+
+## Colony pid is banned: any of its keys is (ban bans them all).
+func _pid_banned(pid: int) -> bool:
+	for kh in wm.keys_of(pid):
+		if wm.is_banned(kh):
+			return true
+	return false
+
+## Host (server): admin {op, pid, id} from a client. Only the peer playing colony 0 may; anyone else gets NOT_ADMIN.
+func _admin_msg(id: int, m: Dictionary) -> void:
+	var p: Dictionary = _peers[id]
+	var op := String(m.get("op", ""))
+	var pid := int(m.get("pid", -1)) if (m.get("pid") is float or m.get("pid") is int) else -1
+	if server and (op == "grant" or op == "deny"):   # the answer to a world_ask (normal hosting: admin_result as before)
+		_world_answer(id, p, op, String(m.get("id", "")))
+		return
+	var why := NOT_ADMIN
+	if server and int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
+		match op:
+			"kick": why = kick(pid)
+			"ban": why = ban(pid)
+			"rotate_code":
+				rotate_code()
+				why = ""
+			"new_claim": why = new_claim(pid)
+			"cancel_claim": why = cancel_claim(pid)
+			"new_link": why = new_link(pid)
+			"cancel_link": why = cancel_link(pid)
+			"unlink": why = unlink(pid, String(m.get("id", "")))
+			"stop": why = stop_server()
+			_: why = "Unknown request."
+		_log("admin %s colony %d: %s" % [op, pid, why if why != "" else "done"])
+	if _peers.has(id) and String(p.state) != "closing":
+		_queue(id, JSON.stringify({"t": "admin_result", "op": op, "why": why}))
+		_send_admin_info()
+
+## Host (server): the admin's view {code, claims, links, pcs, banned} to every peer playing colony 0.
+func _send_admin_info() -> void:
+	if role != "host" or not server or ls.sim == null:
+		return
+	var to: Array = []
+	for id in _peers:
+		var p: Dictionary = _peers[id]
+		if int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
+			to.append(id)
+	if to.is_empty():
+		return
+	var t := _now()
+	var claims := {}
+	var links := {}
+	var pcs := {}
+	var bans: Array = []
+	for pid in ls.host_next_pid():
+		var c: Dictionary = wm.claim_of(pid, t)
+		if not c.is_empty():
+			claims[str(pid)] = c
+		var l: Dictionary = wm.link_of(pid, t)
+		if not l.is_empty():
+			links[str(pid)] = l
+		pcs[str(pid)] = linked_pcs(pid)
+		if _pid_banned(pid):
+			bans.append(pid)
+	var msg := JSON.stringify({"t": "admin_info", "code": code, "claims": claims, "links": links, "pcs": pcs,
+		"banned": bans})
+	for id in to:
+		_queue(id, msg)
+
+## ls.request: a player's WORLD change. On a server colony 0's player is the admin: granted (next bundle); anyone
+## else's goes to the admin (world_ask), or is dropped with a log line when no admin is online. Normal hosting:
+## world_request (the host decides: grant(cmd, pid) / deny(cmd, pid)).
+func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
+	_in_build = true   # (the lockstep asks while it builds a bundle: what we queue now goes in the next one)
+	if server and role == "host" and pid == 0:
+		_host_sys(cmd)
+		return
+	_ask_n += 1
+	var ask_id := str(_ask_n)
+	if not server:
+		_hold(ask_id, pid, cmd)
+		world_request.emit(pid, cmd)
+		return
+	var to := _admin_peer()
+	if to < 0:
+		_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
+		return
+	_hold(ask_id, pid, cmd)
+	_queue(to, JSON.stringify({"t": "world_ask", "id": ask_id, "pid": pid, "cmd": cmd}))
+
+## Host (server): the connection playing colony 0 (the admin), -1 = none online.
+func _admin_peer() -> int:
+	for id in _peers:
+		var p: Dictionary = _peers[id]
+		if int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
+			return id
+	return -1
+
+## Keep a WORLD request for an answer: one per colony per type (a newer one replaces it), for ASK_SECONDS.
+func _hold(ask_id: String, pid: int, cmd: Dictionary) -> void:
+	_asks["%d:%s" % [pid, String(cmd.get("type", ""))]] = {"id": ask_id, "pid": pid, "cmd": cmd, "until": _now() + ASK_SECONDS}
+
+func _prune_asks() -> void:
+	var t := _now()
+	for k in _asks.keys():
+		if int(_asks[k].until) <= t:
+			_asks.erase(k)
+
+## The waiting request for exactly cmd from pid (-1 = anyone's, the oldest); "" = none.
+func _ask_key(cmd: Dictionary, pid: int) -> String:
+	_prune_asks()
+	var best := ""
+	for k in _asks:
+		var a: Dictionary = _asks[k]
+		if (pid < 0 or int(a.pid) == pid) and a.cmd == cmd and (best == "" or int(a.id) < int(_asks[best].id)):
+			best = k
+	return best
+
+## The WORLD requests waiting for this end's answer, oldest first: [{id, pid, cmd}] (the host; a server's admin client
+## gets them through world_ask; anyone else: []).
+func world_requests() -> Array:
+	_prune_asks()
+	var out: Array = []
+	for k in _asks:
+		var a: Dictionary = _asks[k]
+		out.append({"id": String(a.id), "pid": int(a.pid), "cmd": a.cmd})
+	out.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	return out
+
+## Host (server): the admin's answer to world_ask {id}: grant runs the cmd this host holds (next bundle), deny forgets
+## it; the answer goes back as world_done {id, op, why} (not admin_result: the player list's notes stay for admin ops).
+func _world_answer(id: int, p: Dictionary, op: String, ask_id: String) -> void:
+	var why := NOT_ADMIN
+	if int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
+		_prune_asks()
+		var hit := ""
+		for k in _asks:
+			if String(_asks[k].id) == ask_id:
+				hit = k
+		why = ASK_GONE
+		if hit != "":
+			var a: Dictionary = _asks[hit]
+			_asks.erase(hit)
+			if op == "grant":
+				_host_sys(a.cmd)
+			why = ""
+			_log("admin %s colony %d's world request (%s)" % [op, int(a.pid), String(a.cmd.get("type", "?"))])
+	if _peers.has(id) and String(p.state) != "closing":
+		_queue(id, JSON.stringify({"t": "world_done", "id": ask_id, "op": op, "why": why}))
 
 ## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned, claim, ping, late}] (host and
 ## clients; claim = the host's working claim code for that colony, "" otherwise and always "" on clients; ping = ping_of;
@@ -543,15 +940,15 @@ func players_info() -> Array:
 		out.append({"pid": pid, "name": nm[0], "civ": nm[1],
 			"color": int(s.players[pid].color) if pid < s.players.size() else pid % 6,
 			"online": on.has(pid), "host": pid == 0, "me": pid == my_pid,
-			"banned": role == "host" and wm.is_banned(wm.pid_key(pid)),
-			"claim": String(wm.claim_of(pid, _now()).get("code", "")) if role == "host" else "",
+			"banned": _pid_banned(pid) if role == "host" else _admin_info.get("banned", []).has(pid),
+			"claim": String(claim_info(pid).get("code", "")),
 			"ping": ping_of(pid) if on.has(pid) else -1, "late": _late.has(pid)})
 	return out
 
 ## A player's round trip in ms, or -1 (the host's own colony: the list shows "Host"; not measured yet; offline).
 ## A client's own row is its own measurement; everyone else's comes from the host's table.
 func ping_of(pid: int) -> int:
-	if pid == 0:
+	if pid == 0 and not server_mode():
 		return -1
 	if role == "client" and pid == my_pid:
 		return my_ping
@@ -585,10 +982,31 @@ func _ping_round(now: int) -> void:
 	elif role == "client":
 		_send_client({"t": "ping", "ms": now})
 
-## Host: grant a WORLD request (world_request) as asked; it runs for everyone in the next bundle.
-func grant(cmd: Dictionary) -> void:
+## Answer a WORLD request (world_request / world_requests): grant runs cmd for everyone in the next bundle, deny drops
+## it. pid = who asked (-1 = whoever asked for exactly this, the oldest). The host applies cmd (any cmd, as always); a
+## server's admin client sends the answer for the request it holds (the server runs its own copy). "" or why not.
+func grant(cmd: Dictionary, pid := -1) -> String:
+	return _answer("grant", cmd, pid)
+
+func deny(cmd: Dictionary, pid := -1) -> String:
+	return _answer("deny", cmd, pid)
+
+func _answer(op: String, cmd: Dictionary, pid: int) -> String:
+	var k := _ask_key(cmd, pid)
 	if role == "host":
-		ls.host_sys(cmd)
+		if k != "":
+			_asks.erase(k)
+		if op == "grant":
+			_host_sys(cmd)
+		return ""
+	if role != "client" or not _admin:
+		return NOT_ADMIN
+	if k == "":
+		return ASK_GONE
+	var a: Dictionary = _asks[k]
+	_asks.erase(k)
+	_send_client({"t": "admin", "op": op, "pid": int(a.pid), "id": String(a.id)})
+	return ""
 
 func _peer_of_pid(pid: int) -> int:
 	for id in _peers:
@@ -603,6 +1021,9 @@ func _peer_of_slot(slot: int) -> int:
 	return -1
 
 func _broadcast_bundle(text: String) -> void:
+	_unsent = _unsent_next   # (this bundle carries everything queued before it was built)
+	_unsent_next = false
+	_in_build = false
 	for id in _peers:
 		if _peers[id].state == "active":
 			_queue(id, text)
@@ -674,7 +1095,7 @@ func _on_resync_refused(slot: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
 	_log("%s keeps desyncing: dropped (%s)" % [String(p.name), why])
 	_note_for("%s keeps falling out of step: they need to rejoin." % String(p.name))
-	ls.host_remove_player(slot)
+	_host_remove(slot)
 	p.slot = -1
 	_refuse(id, why)
 	roster_changed.emit()
@@ -779,9 +1200,27 @@ func _poll_client() -> void:
 				my_name = String(m.get("name", my_name))
 				my_civ = String(m.get("civ", my_civ))
 				my_pid = int(m.get("pid", -1))
-				if String(m.get("code", "")) != "":   # a claim: the invite code for the Rejoin list
+				if String(m.get("code", "")) != "":   # a claim or link: the invite code for the Rejoin list
 					code = String(m.code)
+				_srv = bool(m.get("server", false))
+				_admin = bool(m.get("admin", false))
 				_say("Downloading the world...")
+			"admin_info":   # (server mode, the admin: what the host's player list shows)
+				_admin_info = m.duplicate(true)
+				_admin_info["banned"] = _int_list(m.get("banned", []))
+				if String(m.get("code", "")) != "":
+					code = String(m.code)
+				roster_changed.emit()
+			"admin_result":
+				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
+				roster_changed.emit()
+			"world_ask":   # (server mode, the admin: a player's WORLD request waits for my grant / deny)
+				if _admin and m.get("cmd") is Dictionary and (m.get("pid") is float or m.get("pid") is int):
+					_hold(String(m.get("id", "")), int(m.pid), m.cmd)
+					world_request.emit(int(m.pid), m.cmd)
+			"world_done":   # (server mode, the admin: the server's answer to my grant / deny)
+				if String(m.get("why", "")) != "":
+					world_note.emit(String(m.why))
 			"parts?":
 				_send_client({"t": "parts", "u": int(m.get("u", -1)), "p": ls.window_recs(int(m.get("u", -1)))})
 			"ping":   # the host measuring me: echo at once
@@ -807,14 +1246,15 @@ func _poll_client() -> void:
 					_late = late
 					pings_changed.emit()
 			"desync":
-				ls._stop(String(m.get("why", "Desync")))
+				ls.stopped = String(m.get("why", "Desync"))   # (as Lockstep._stop: the run stops here)
+				push_warning("Lockstep stopped: " + ls.stopped)
 				_say(ls.stopped)
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
 		var r := _ws.get_close_reason()
 		if _ws.get_close_code() == 4001 and r != "":   # _refuse: the close frame can overtake the "refuse" message
 			_end(r)
 		else:
-			_end("The host closed the world." if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
+			_end(("The server closed." if _srv else "The host closed the world.") if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
 	if _snap.is_empty():
@@ -860,6 +1300,13 @@ func close() -> void:
 	_pings.clear()
 	_late = []
 	my_ping = -1
+	_admin = false
+	_srv = false
+	_admin_info = {}
+	_unsent = false
+	_unsent_next = false
+	_in_build = false
+	_asks.clear()
 
 func _end(why: String) -> void:
 	_ended = true

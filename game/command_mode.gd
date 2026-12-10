@@ -91,6 +91,14 @@ var _area_sp := Vector2.INF        # lane qol-zones: screen point of the area pr
 var _drew_zoom := 0.0
 var crew_chip: Label               # lane cit-view: "CREW n" on the card while citizens are on (who takes orders)
 var _crew_n := -1
+# QA 12-10 (crowded top right): the card is placed in the free span of its line (clear of the clock card, the
+# STORAGE FULL banner, the minimap, the open building panel and the Speed/Zoom badge), drops to icon + key buttons
+# when the full names have no room (names stay in the tooltips), and goes a line lower when even that is blocked.
+var _title: Label
+var _compact := false
+var _full_text := {}               # kind -> "Chop Z"
+var _key_text := {}                # kind -> "Z"
+var _place_sig: Array = []         # what the placement last read (re-placed only when it changes)
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
 var preview: Node2D              # the area-tool rectangle (world_root, local px)
@@ -595,13 +603,14 @@ func _build_ui() -> void:
 	var title := Label.new()
 	GameTheme.set_font(title, 1)
 	title.text = "COMMAND"
+	_title = title
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(title)
 	crew_chip = Label.new()                   # lane cit-view: citizens on = only the crew take orders
 	GameTheme.set_font(crew_chip, 1)
 	crew_chip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	crew_chip.add_theme_color_override("font_color", P.BRASS[3])
+	crew_chip.add_theme_color_override("font_color", P.BRASS[0])   # QA 12-10: pale BRASS[3] was unreadable on the cream card
 	crew_chip.mouse_filter = Control.MOUSE_FILTER_PASS
 	crew_chip.tooltip_text = CREW_TIP
 	crew_chip.visible = false
@@ -618,6 +627,8 @@ func _build_ui() -> void:
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
 		b.text = "%s %s" % [AreaStyle.name_of(kind), TOOL_KEY_NAMES[i]]
+		_full_text[kind] = b.text
+		_key_text[kind] = TOOL_KEY_NAMES[i]
 		b.icon = AreaStyle.icon(kind)
 		b.expand_icon = true                  # the icon fills the spare width set_min leaves for it
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -651,6 +662,8 @@ func _add_erase_button(row: HBoxContainer) -> void:
 	b.toggle_mode = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = "%s %s" % [AreaStyle.ERASE_NAME, ERASE_KEY_NAME]
+	_full_text[AreaStyle.ERASE] = b.text
+	_key_text[AreaStyle.ERASE] = ERASE_KEY_NAME
 	b.icon = AreaStyle.icon(AreaStyle.ERASE)
 	b.expand_icon = true
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -695,23 +708,123 @@ func _layout() -> void:
 		strip.offset_right = -4 * k
 		strip.offset_top = -3 * k
 		strip.offset_bottom = -2 * k
-	card.reset_size()
-	var top := 6.0 * k
-	var bar = main.hud_colony.get("_res_bar") if main.hud_colony != null else null
-	if bar is Control and bar.visible:
-		top = maxf(top, bar.get_global_rect().end.y + 3.0 * k)   # under the resource bar (also top centre)
-	# lane qol: the clock card (top left) grows a line with Surveying's coordinates and then reaches the bar's left end
-	# at 720p / 1080p: go under it when they would overlap.
-	var sc = main.hud_survival.get("_card") if main.get("hud_survival") != null else null
-	if sc is Control and sc.is_visible_in_tree():
-		var r: Rect2 = sc.get_global_rect()
-		var left := (card.get_viewport_rect().size.x - card.size.x) * 0.5
-		if r.end.x > left and r.end.y + 3.0 * k > top:
-			top = r.end.y + 3.0 * k
-	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE)
-	card.offset_top = top
-	card.offset_bottom = top + card.size.y
+	_place_sig = []
+	_place_card()
 	frame.queue_redraw()
+
+## Screen rects the card keeps clear of. lane qol: the clock card (top left) grows a line with Surveying's
+## coordinates and reaches the bar's left end at 720p / 1080p. QA 12-10: the STORAGE FULL banner (top centre),
+## the minimap + open building panel (right column) and the Speed/Zoom badge under the minimap.
+func _keep_outs() -> Array:
+	var out: Array = []
+	var hs = main.get("hud_survival")
+	if hs != null:
+		for n in ["_card", "banner"]:
+			var c = hs.get(n)
+			if c is Control and c.is_visible_in_tree():
+				out.append(c.get_global_rect())
+	var hc = main.get("hud_colony")
+	if hc != null:
+		if hc.has_method("side_rects"):
+			out.append_array(hc.side_rects())
+		if hc.has_method("badge_rect"):
+			out.append(hc.badge_rect())
+	return out
+
+## Top of the card's first line: under the resource bar (top centre), else the screen edge.
+func _first_top() -> float:
+	var k := float(GameTheme.ui_scale)
+	var top := 6.0 * k
+	var bar = main.hud_colony.get("_res_bar") if main.get("hud_colony") != null else null
+	if bar is Control and bar.is_visible_in_tree():
+		top = maxf(top, bar.get_global_rect().end.y + 3.0 * k)
+	return top
+
+## Everything the placement reads, cheap enough to compare each frame the card shows.
+func _place_inputs() -> Array:
+	return [card.get_viewport_rect().size, _first_top(), _keep_outs(), crew_chip.visible if crew_chip != null else false,
+		_crew_n, GameTheme.ui_scale]
+
+## Full names on the first line where they fit (nearest the centre), else icon + key there, else one line lower
+## (under whatever cut the line), up to 4 lines; the last resort is the compact card at the centre of line one.
+func _place_card() -> void:
+	if card == null:
+		return
+	var k := float(GameTheme.ui_scale)
+	var view := card.get_viewport_rect().size
+	var gap := 3.0 * k
+	var blocks := _keep_outs()
+	var top := _first_top()
+	for line in 4:
+		for compact in [false, true]:
+			_set_compact(compact)
+			var x := _free_x(blocks, top, card.size, view.x, 6.0 * k, gap)
+			if x >= 0.0:
+				_put_card(Vector2(x, top))
+				return
+		var next := top
+		for r: Rect2 in blocks:
+			if r.size.x > 0.0 and r.size.y > 0.0 and r.position.y < top + card.size.y + gap and r.end.y + gap > top:
+				next = maxf(next, r.end.y + gap)
+		if next <= top or next + card.size.y > view.y * 0.5:
+			break
+		top = next
+	_set_compact(true)
+	var at := Vector2(maxf(0.0, (view.x - card.size.x) * 0.5), _first_top())
+	var hs = main.get("hud_survival")
+	var bn = hs.get("banner") if hs != null else null
+	if bn is Control and bn.is_visible_in_tree():   # lane polish: even the last resort never sits on the STORAGE FULL banner
+		var r: Rect2 = bn.get_global_rect()
+		if Rect2(at, card.size).intersects(r.grow(gap)):
+			at.y = r.end.y + gap
+	_put_card(at)
+
+## Left x of a `size` card on the line at `top`, in the free stretch nearest the screen centre; -1 when none fits.
+static func _free_x(blocks: Array, top: float, size: Vector2, view_w: float, margin: float, gap: float) -> float:
+	var cut: Array = []
+	for r: Rect2 in blocks:
+		if r.size.x > 0.0 and r.size.y > 0.0 and r.position.y < top + size.y + gap and r.end.y + gap > top:
+			cut.append(Vector2(r.position.x - gap, r.end.x + gap))
+	cut.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	cut.append(Vector2(view_w - margin, view_w - margin))
+	var want := (view_w - size.x) * 0.5
+	var best := -1.0
+	var best_d := INF
+	var from := margin
+	for c: Vector2 in cut:
+		var to := minf(c.x, view_w - margin)
+		if to - from >= size.x:
+			var x := clampf(want, from, to - size.x)
+			if absf(x - want) < best_d:
+				best_d = absf(x - want)
+				best = x
+		from = maxf(from, c.y)
+	return best
+
+## Full names ("Chop Z") or icon + key ("Z"; the name is in the button's tooltip). The card is re-sized either way.
+func _set_compact(on: bool) -> void:
+	if on != _compact:
+		_compact = on
+		if _title != null:
+			_title.visible = not on
+		for kind in buttons:
+			var b: Button = buttons[kind]
+			b.text = String(_key_text.get(kind, "")) if on else String(_full_text.get(kind, b.text))
+			GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+	card.reset_size()
+
+## Ui-follow item 8: the size is read BEFORE the offsets move. Setting offset_left / offset_top first resizes the
+## card (its old right / bottom edges stay put), so reading card.size after them stretched a card that moved up
+## or left to its old corner: 182 px tall at 1280 (it sat under the STORAGE FULL banner, then the banner went).
+func _put_card(at: Vector2) -> void:
+	var sz := card.get_combined_minimum_size()
+	var par := card.get_parent() as Control
+	var o := at - par.get_global_rect().position if par != null else at
+	card.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	card.offset_left = o.x
+	card.offset_top = o.y
+	card.offset_right = o.x + sz.x
+	card.offset_bottom = o.y + sz.y
 
 func _draw_frame() -> void:
 	var k := float(GameTheme.ui_scale)
@@ -764,3 +877,8 @@ func _sync_ui() -> void:
 			_crew_n = n
 			crew_chip.visible = n >= 0
 			crew_chip.text = "CREW %d" % maxi(n, 0)
+	if show and card != null:                 # QA 12-10: re-place when the banner, minimap, panel or window moved
+		var sig := _place_inputs()
+		if sig != _place_sig:
+			_place_sig = sig
+			_place_card()

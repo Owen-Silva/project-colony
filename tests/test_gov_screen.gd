@@ -8,6 +8,7 @@ const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-progress: START_CREW
 
 static func _key(k: Key, pressed := true) -> InputEventKey:
 	var e := InputEventKey.new()
@@ -43,14 +44,29 @@ func _press(root: Node, name: String) -> Button:
 	return b
 
 ## A public site next to the hero (placed straight on the colony: a player placement is public).
+## Lane ui-follow: tiles 3..R from the hero, nearest first (ties in a fixed order). The world seed is random per run
+## and a 12-tile square sometimes held no farm spot (flake "a public farm 0 and a public site 23"), so search wide.
+const SEARCH_R := 40
+
+func _spots_near(m) -> Array:
+	var h: Vector2i = m.sim.hero_tile()
+	var out: Array = []
+	for dy in range(-SEARCH_R, SEARCH_R + 1):
+		if h.y + dy < 0 or h.y + dy >= Defs.WORLD_H:
+			continue
+		for dx in range(-SEARCH_R, SEARCH_R + 1):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			var d: int = Defs.tile_dist(p, h)
+			if d >= 3:
+				out.append([d, dy, dx, p])
+	out.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
+	return out.map(func(e): return e[3])
+
 func _public_site(m) -> int:
 	var s = m.sim
-	var h: Vector2i = s.hero_tile()
-	for dx in range(-8, 9):
-		for dy in range(-8, 9):
-			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
-			if Defs.tile_dist(p, h) >= 3 and s.placement_error("storage", p.x, p.y) == "":
-				return s.colony.place("storage", p.x, p.y)
+	for p in _spots_near(m):
+		if s.placement_error("storage", p.x, p.y) == "":
+			return s.colony.place("storage", p.x, p.y)
 	return 0
 
 func test_crew_hint_text(t) -> void:
@@ -121,8 +137,11 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	var g = m.cit_ui.gov
 	_tap(m, KEY_6)
 	t.check(g.is_open() and m.menus.open_slot() == 5, "6 opens the Government screen")
+	t.check(int(UiApi.crew(m.sim).slots) == HostColony.START_CREW, "a new citizens world opens with %d crew places: %d" % [
+		HostColony.START_CREW, int(UiApi.crew(m.sim).slots)])
+	m.sim.colony.cit.gov.crew_slots = 0        # lane cit-progress: the hire flow below starts from a crew of 0 (an old save's)
 	g.show_tab("crew")
-	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew starts at 0 with the hire button shown")
+	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew at 0 shows the hire button")
 	var site := _public_site(m)
 	t.check(site > 0, "placed a public site")
 	g.refresh()
@@ -239,14 +258,11 @@ func scene_test_people_screen_citizens_on(t) -> void:
 ## A finished public building of `kind` near the hero (test setup straight on the colony).
 func _public_building(m, kind: String) -> int:
 	var s = m.sim
-	var h: Vector2i = s.hero_tile()
-	for dx in range(-12, 13):
-		for dy in range(-12, 13):
-			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
-			if Defs.tile_dist(p, h) >= 3 and s.colony.placement_error(kind, p.x, p.y) == "":
-				var id: int = s.colony.place(kind, p.x, p.y)
-				if id > 0:
-					s.colony.debug_complete(id)
+	for p in _spots_near(m):
+		if s.colony.placement_error(kind, p.x, p.y) == "":
+			var id: int = s.colony.place(kind, p.x, p.y)
+			if id > 0:
+				s.colony.debug_complete(id)
 				return id
 	return 0
 
@@ -254,10 +270,19 @@ func _public_building(m, kind: String) -> int:
 func scene_test_crew_roster_and_move(t) -> void:
 	var DC = load("res://sim/citizens/defs_cit.gd")
 	var m = _new_main(t, true)
+	# Lane cit-progress-2: written for a world that opens with no crew places. With START_CREW the families fill 3
+	# places in the first steps and their queued reviews later pull a hand-made crew member off the crew (run
+	# 48506116721: crew[1] gone from roster_go, SCRIPT ERROR at the Go check). Close the places before the first tick.
+	m.sim.colony.cit.gov.crew_slots = 0
 	_steps(m, 3)
 	m.cit_ui.sync()
 	var s = m.sim
 	var cit = s.colony.cit
+	# Lane cit-progress: new worlds open with START_CREW places and families may have joined. Close the places first
+	# (a leaver's place is otherwise offered round at once, citizens.gd set_job _crew_call), clear, then open 3.
+	cit.gov.crew_slots = 0
+	for aid in Array(cit.crew_ids()):
+		cit.set_job(int(aid), DC.Job.NONE, 0)
 	cit.gov.crew_slots = 3
 	var crew: Array = []
 	for a in s.colony.agents:

@@ -36,5 +36,15 @@ func scene_test_s3b_ordered_people_are_not_idle(t) -> void:
 	t.check((ip1.y < 0 and ip1.x == after) or (ip1.y >= 0 and ip1.x + ip1.y <= after),
 		"HUD counts follow orders.idle_count (%s vs %d)" % [str(ip1), after])
 	m.overview.refresh(s)
+	# polish-b: the overview's rows use the HUD's split (Idle with citizens off; Unassigned + Resting on)
+	var vals: Dictionary = m.overview.values
+	var idle_v := vals["Idle"] as Label
+	var key_l := idle_v.get_parent().get_child(0) as Label
+	var rest_row := (vals["Resting"] as Label).get_parent() as Control
+	t.check(idle_v.text == str(ip1.x), "overview Idle/Unassigned value = HUD's first part (%s vs %s)" % [idle_v.text, str(ip1)])
+	t.check(key_l.text == ("Idle" if ip1.y < 0 else "Unassigned"), "overview row title follows citizens (%s)" % key_l.text)
+	t.check(rest_row.visible == (ip1.y >= 0), "overview Resting row only with citizens on")
+	t.check((vals["Working"] as Label).text == str(int(c.population()) - ip1.x - maxi(ip1.y, 0)),
+		"overview Working = colonists - unassigned - resting")
 	t.check(after <= int(c.idle_count()), "jobless count stays the automation's count")
 	m.queue_free()

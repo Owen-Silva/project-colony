@@ -1,8 +1,8 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume (+ the music credits line), Sounds (opens the
+## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume, Sounds (opens the
 ## Sound page: Master, Music and each sound group, a slider + on/off each; lane sfx), Done alerts (one switch per kind),
-## Death waypoint, "Title screen" design picker, Done. Changes apply and save at once.
+## Death waypoint, "Title screen" design picker, Credits (the music credits, folded) + Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
 
@@ -28,7 +28,8 @@ var fps_option: OptionButton
 var vsync_check: CheckButton
 var music_slider: HSlider
 var music_value: Label
-var music_credits: Label
+var music_credits: Label          # the full music credits (every artist), shown by the Credits button
+var credits_button: Button        # "Credits" on the Done line: hover shows every artist, press toggles music_credits
 var _music_dragging := false
 # lane qol-alerts: done-alert switches (Settings.ALERT_KINDS), death waypoint.
 # lane sfx: the Sound page (Master, Music, each sound group: slider + on/off). sfx_slider / sfx_value = its
@@ -110,15 +111,6 @@ func _ready() -> void:
 	music_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	mh.add_child(music_value)
 	v.add_child(_row("Music", mh))
-	music_credits = Label.new()
-	music_credits.name = "MusicCredits"
-	music_credits.text = MUSIC_CREDITS
-	music_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	# Under the panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
-	GameTheme.set_min(music_credits, Vector2(_inner_w(), 0))
-	GameTheme.set_font(music_credits, 1)
-	music_credits.modulate = Color(1, 1, 1, 0.75)
-	v.add_child(music_credits)
 
 	# lane sfx: one button here; the levels (master, music, every sound group: slider + on/off) live on the Sound page
 	sound_button = Button.new()
@@ -158,14 +150,43 @@ func _ready() -> void:
 	_design_row.visible = show_design_picker
 	v.add_child(_design_row)
 
+	# polish item 4: the music credits are folded into one "Credits" button on the Done line (hover = every artist;
+	# press = the full lines just above it). The 3 wrapped credit lines made the panel cover the resource bar's lower
+	# rows at 1920/2560 and a 5-row bar at 1280. The full lines stay in the panel (MusicCredits), hidden until asked.
+	music_credits = Label.new()
+	music_credits.name = "MusicCredits"
+	music_credits.text = MUSIC_CREDITS
+	music_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Under the panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
+	GameTheme.set_min(music_credits, Vector2(_inner_w(), 0))
+	GameTheme.set_font(music_credits, 1)
+	music_credits.modulate = Color(1, 1, 1, 0.75)
+	music_credits.visible = false
+	v.add_child(music_credits)
+
+	var dh := HBoxContainer.new()
+	dh.name = "DoneRow"
+	GameTheme.set_sep(dh, 4)
+	credits_button = Button.new()
+	credits_button.name = "Credits"
+	credits_button.text = "Credits"
+	credits_button.theme_type_variation = &"GameButton"
+	credits_button.toggle_mode = true
+	credits_button.tooltip_text = MUSIC_CREDITS.replace(" · ", "\n")      # one artist a line: a tooltip does not wrap
+	GameTheme.set_min(credits_button, Vector2(64, ROW_H + 2))
+	GameTheme.set_font(credits_button, 1)
+	credits_button.toggled.connect(show_credits)
+	dh.add_child(credits_button)
 	done_button = Button.new()
 	done_button.name = "Done"
 	done_button.text = "Done"
 	done_button.theme_type_variation = &"GameButton"
+	done_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_min(done_button, Vector2(0, ROW_H + 2))
 	GameTheme.set_font(done_button, 1)
 	done_button.pressed.connect(func(): closed.emit())
-	v.add_child(done_button)
+	dh.add_child(done_button)
+	v.add_child(dh)
 	_main_page = v
 	_build_sound_page(m)
 	_wire_keys(fps_option)
@@ -250,6 +271,7 @@ func open() -> void:
 	visible = true
 	if sound_page != null and sound_page.visible:
 		show_sound_page(false)
+	show_credits(false)
 	_refresh()
 	if fps_option:
 		fps_option.grab_focus()
@@ -457,6 +479,22 @@ func _build_sound_page(m: Control) -> void:
 	sound_page.add_child(sound_back)
 
 ## Swap between the main Options page and the Sound page (Back returns; open() always starts on the main page).
+## The full music credits under the Music row, on (Credits pressed) or off (the default on every open).
+func show_credits(on: bool) -> void:
+	if music_credits == null:
+		return
+	music_credits.visible = on
+	if credits_button != null:
+		credits_button.set_pressed_no_signal(on)
+
+## Esc inside Options, one layer: the Sound page goes back to the main page (true = handled here). Otherwise false,
+## and the caller closes Options (title: back to home; pause: hud.back() back to the menu).
+func back() -> bool:
+	if sound_page != null and sound_page.visible:
+		show_sound_page(false)
+		return true
+	return false
+
 func show_sound_page(on: bool) -> void:
 	if sound_page == null:
 		return

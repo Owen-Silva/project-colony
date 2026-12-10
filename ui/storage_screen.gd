@@ -29,8 +29,10 @@ const NO_PACK_NOTE := "Your pack arrives with the stage-2 update. Until then, ev
 # while the pack is empty. Storage full used to only write a log line.
 const PACK_EMPTY := "Your pack is empty: nothing to deposit."
 const STORE_FULL := "Storage is full: nothing in your pack fits. Build more storage."
+## Lane ui-follow: storage shows free space, but it is the space kept for food (colony.room_for) and the pack holds
+## no food: say so, or "583/740" next to "Storage is full" reads as a bug.
+const STORE_FOOD := "No room for these goods: the last %d spaces are kept for food. Build more storage."
 const STORE_SHORT := "Storage is nearly full: not all of your pack may fit."
-const DISABLED_TEXT := Color(0.93, 0.9, 0.86)   # ~4.8:1 on GameButton's disabled grey (theme ink there is ~2.3:1)
 const DEP_ALL_H := 26                            # art px: Deposit all's height (small while the pack is empty)
 const DEP_ALL_SMALL_H := 17
 
@@ -209,7 +211,8 @@ func refresh(sim) -> void:
 	if has and total <= 0:
 		dn = PACK_EMPTY
 	elif has and fit <= 0:
-		dn = STORE_FULL
+		var kept := mini(maxi(0, int(c.storage_free())), maxi(0, int(c.food_room()) - int(c.food_stored())))
+		dn = STORE_FOOD % kept if kept > 0 else STORE_FULL
 	elif has and (fit < total or total > int(c.storage_free())):
 		dn = STORE_SHORT
 	if dep_note.text != dn:
@@ -359,7 +362,6 @@ func _button(parent: Control, text: String, size: int) -> Button:
 	b.theme_type_variation = &"GameButton"
 	GameTheme.set_font(b, 1 if size < 22 else 2)
 	GameTheme.set_min(b, (Vector2(0, 34)) / 2.0)
-	b.add_theme_color_override("font_disabled_color", DISABLED_TEXT)
 	parent.add_child(b)
 	return b
 

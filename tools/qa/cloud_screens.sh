@@ -27,7 +27,7 @@ timeout 300 $G --headless --path . --import >/dev/null 2>&1 || echo "(import exi
 # Our own X screen big enough for 1920x1080 (cloudtest's xvfb-run default screen can be smaller).
 RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
-	RUN=(xvfb-run -a -s "-screen 0 1920x1200x24")
+	RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")
 fi
 
 echo "== screens WORLD=$WORLD RES=$RES cap=${CAP}s s3real=${S3REAL}s"

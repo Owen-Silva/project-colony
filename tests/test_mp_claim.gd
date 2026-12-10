@@ -1,7 +1,7 @@
 extends RefCounted
 ## Claims (net/MP_CONTRACT.md "Move a colony to a new PC"): the host makes a one-time claim code for one colony; a
 ## hello carrying it binds that colony to a new player key and the old key is refused afterwards. WebSocket tests run
-## real host and client Sessions over ws://127.0.0.1 in this process (own ports; keys fixed per player; mp.json in
+## real host and client Sessions over ws://127.0.0.1 in this process (OS-picked ports; keys fixed per player; mp.json in
 ## t.tmp_dir). Pure tests cover mp.json (pending claims kept, an mp.json from before claims still loads) and the
 ## Players panel's Move to new PC button and Claims rows (a fake session).
 
@@ -10,6 +10,7 @@ const Commands = preload("res://sim/commands.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
 const WorldMp = preload("res://net/world_mp.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const Contract = preload("res://ui/contract.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 
@@ -46,19 +47,17 @@ static func _has_wp(pl, name: String) -> bool:
 
 # --- WebSocket helpers (as tests/test_mp_net.gd) -------------------------------------------------------------------
 
-## Distinct ports per test (k < 8), away from test_mp_net's 44000-49999 and test_lockstep's 42000-43899.
-static func _port(k: int) -> int:
-	return 50000 + (OS.get_process_id() % 250) * 8 + k
-
-func _host(t, port: int, mp: String):
+## Lane flaky-tests: a port the OS says is free, retried on a bind failure (tests/net_ports.gd), not the fixed
+## per-PID 50000-51999 (inside Linux's ephemeral range: another socket could hold it). The port is NetPorts.port_of(h).
+func _host(t, mp: String):
 	var s = Sim.new()
 	s.new_game(515)
 	var h = Session.new()
 	h.log_lines = false
 	h.key_override = HOST_KEY
 	h.mp_path = mp
-	var err: String = h.start_host(s, "Owen", port)
-	t.check(err == "", "host listens on %d: %s" % [port, err])
+	var err: String = NetPorts.start_host(h, s, "Owen")
+	t.check(err == "", "host listens on %d: %s" % [NetPorts.port_of(h) if err == "" else -1, err])
 	if err != "":
 		h.free()
 		return null
@@ -139,11 +138,11 @@ func _sam(t, h, url: String, stay := false):
 ## (names, buildings, waypoint kept; Rejoin code handed over); mp.json maps the new key; the old key is refused with
 ## the moved reason (even with the invite code); the used code is refused; the new key rejoins without a code.
 func test_mp_claim_websocket_happy_path(t) -> void:
-	var port := _port(0)
 	var mp: String = t.tmp_dir + "claim_happy/mp.json"
-	var h = _host(t, port, mp)
+	var h = _host(t, mp)
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	if _sam(t, h, url) == null:
 		_close([h])
@@ -204,10 +203,10 @@ func test_mp_claim_websocket_happy_path(t) -> void:
 
 ## The old PC still online when the claim is used: it is refused ("moved") and dropped, the new PC plays on.
 func test_mp_claim_websocket_drops_old_pc(t) -> void:
-	var port := _port(1)
-	var h = _host(t, port, t.tmp_dir + "claim_live/mp.json")
+	var h = _host(t, t.tmp_dir + "claim_live/mp.json")
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	var old = _sam(t, h, url, true)
 	if old == null:
@@ -234,10 +233,10 @@ func test_mp_claim_websocket_drops_old_pc(t) -> void:
 
 ## Wrong, replaced, expired and cancelled codes are all refused; Sam's own key is untouched by any of it.
 func test_mp_claim_websocket_wrong_expired_replaced_cancelled(t) -> void:
-	var port := _port(2)
-	var h = _host(t, port, t.tmp_dir + "claim_bad/mp.json")
+	var h = _host(t, t.tmp_dir + "claim_bad/mp.json")
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	if _sam(t, h, url) == null:
 		_close([h])
@@ -281,10 +280,10 @@ func test_mp_claim_websocket_wrong_expired_replaced_cancelled(t) -> void:
 ## The host's colony can't be claimed (not even with a code planted for pid 0); a banned key can't claim; a key that
 ## already has a landed colony can't take a second; only the host makes claims.
 func test_mp_claim_websocket_host_banned_taken(t) -> void:
-	var port := _port(3)
-	var h = _host(t, port, t.tmp_dir + "claim_guard/mp.json")
+	var h = _host(t, t.tmp_dir + "claim_guard/mp.json")
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	t.check(h.new_claim(0) == "The host's own colony can't be moved.", "host colony: '%s'" % h.new_claim(0))
 	t.check(h.new_claim(1) == "That colony has not joined yet.", "unlanded colony: '%s'" % h.new_claim(1))

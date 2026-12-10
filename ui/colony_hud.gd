@@ -36,6 +36,9 @@ const DC = preload("res://sim/citizens/defs_cit.gd")          # lane fix-screens
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
+## Lane ui-follow: the next step after a deposit status, so the panel says what to do, not only what is wrong.
+const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)",
+	"deposit used up": "build a new mine on another ore or coal deposit"}
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
@@ -64,6 +67,9 @@ var item_name: Label                 # the hand's name (menu_bar.item_name)
 var pack_box: PanelContainer
 var pack_label: Label
 var _pack_bar: ProgressBar
+var pack_hidden := false             # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
+var _pack_on := false                # the hero has a pack (last refresh)
+var _map: CanvasItem                 # main's map view (lane polish): the Pack bar hides while the map is up
 var panel: PanelContainer
 var tip: Label
 var _tip_box: PanelContainer
@@ -121,6 +127,10 @@ func _ready() -> void:
 	tip = _label(_tip_box, 13)
 	_layout()
 	_setup_cache()
+	var mv = get_parent().get("map_view") if get_parent() != null else null
+	if mv is CanvasItem:
+		_map = mv
+		mv.visibility_changed.connect(_sync_pack)
 
 ## Places everything that sits at code offsets (in art px, so 720p and 1080p look the same).
 func _layout() -> void:
@@ -232,6 +242,14 @@ func _build_hotbar() -> void:
 	pr.add_child(_pack_bar)
 	pack_box.visible = false
 
+## The Pack bar shows when the hero has a pack, unless Build mode or the map is up (lane polish). On change only.
+func set_pack_hidden(v: bool) -> void:
+	pack_hidden = v
+	_sync_pack()
+
+func _sync_pack() -> void:
+	pack_box.visible = _pack_on and not pack_hidden and not (_map != null and _map.visible)
+
 ## The building in hand + the recent strip (main). The column hugs its content again when the strip hides.
 func set_hand(kind: String, recent: Array) -> void:
 	var was: bool = menu_bar.recent_box.visible
@@ -279,14 +297,15 @@ func refresh(sim, selected_id: int) -> void:
 		var tip := idle_tip(ip)              # lane fix-screens: who the counts are (citizens on), on change only
 		if res_label.tooltip_text != tip:
 			res_label.tooltip_text = tip
-			res_label.mouse_filter = Control.MOUSE_FILTER_IGNORE if tip == "" else Control.MOUSE_FILTER_PASS
+	_sync_res_tip()
 	relayout = _refresh_cit(sim) or relayout
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
-	pack_box.visible = Contract.has_pack(sim)
-	if pack_box.visible:
+	_pack_on = Contract.has_pack(sim)
+	_sync_pack()
+	if _pack_on:
 		var tot := Contract.pack_total(sim)
 		var lim := maxi(1, Contract.pack_limit(sim))
 		pack_label.text = "Pack %d/%d " % [tot, lim]
@@ -425,6 +444,36 @@ static func colonists_text(c, ip: Vector2i) -> String:
 	if ip.y > 0:
 		parts.append("%d resting" % ip.y)
 	return "Colonists %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+
+## Lane ui-follow: the Colonists line's hover stays off while a full screen is up (a bar menu, the overview, the map,
+## the pause menu): it hung over People / Government when the screen opened under a still mouse. Opening one hides
+## the shown tooltip at once (hiding its control cancels it, Viewport._gui_hide_control) and stops new ones.
+func _sync_res_tip() -> void:
+	var off := res_label.tooltip_text == "" or screen_up()
+	var f := Control.MOUSE_FILTER_IGNORE if off else Control.MOUSE_FILTER_PASS
+	if res_label.mouse_filter == f:
+		return
+	res_label.mouse_filter = f
+	if off and res_label.visible:
+		res_label.visible = false
+		res_label.visible = true
+
+## A full screen is open over the game: a bar menu (People, Government, Tech ...), the overview, the map or the
+## pause menu. Duck-typed on the parent (main); false without one (tests).
+func screen_up() -> bool:
+	var m = get_parent()
+	if m == null:
+		return false
+	var menus = m.get("menus")
+	if menus != null and menus.open_slot() >= 0:
+		return true
+	var ov = m.get("overview")
+	if ov != null and ov.is_open():
+		return true
+	if _map != null and _map.visible:
+		return true
+	var h = m.get("hud")
+	return h != null and h.has_method("menu_open") and h.menu_open()
 
 ## The status line's hover (citizens on; "" off). Built only when the line changes.
 static func idle_tip(ip: Vector2i) -> String:
@@ -785,7 +834,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 			"deposit":
 				var ore := int(b.get("ore", -1))
 				var dep := int(b.get("dep", -1))
-				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it")
+				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it: " + DEPOSIT_NEXT["no deposit"])
 				lines.append("1 per %.0f s per worker" % secs)
 			"research":
 				var cur: String = c.tech.current
@@ -816,7 +865,8 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
 	if S3_STATUS.has(st):
-		lines.append("Status: " + st)
+		# ("no deposit" already has its own line above with the step)
+		lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
 	return lines
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour

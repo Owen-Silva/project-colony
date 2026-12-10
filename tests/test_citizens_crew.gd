@@ -21,6 +21,8 @@ func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = []) -> Di
 	s.new_game(seed)
 	Sim.citizens_new_worlds = false
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	# Lane cit-progress: new worlds open with START_CREW places; these runs measure a hire from an empty crew.
+	s.enqueue({"type": "cit_crew", "tick": 0, "slots": 0, "pay": DC.CREW_PAY_DEFAULT})
 	s.enqueue({"type": "cit_crew", "tick": HIRE_TICK, "slots": slots, "pay": pay})
 	var end: int = minutes * 60 * Defs.TICK_RATE
 	var filled_at := -1

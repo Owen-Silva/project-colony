@@ -24,6 +24,7 @@ class LiveColony extends RefCounted:
 class LiveSim extends RefCounted:
 	var colony := LiveColony.new()
 	var tick := 0
+	var day := 14            # the world's Day N (sim.gd `day`), shown next to the charter calendar
 
 const SECTION8 := ["chartered", "h", "day", "quarter", "year", "hour_of_day", "currency", "ind", "ledger", "market", "hh",
 	"labor", "stats", "firms", "bank", "construction", "gov", "contracts", "news", "exch", "cur", "officials"]
@@ -115,6 +116,111 @@ func scene_test_econ_ui_pages_build_from_live_econ(t) -> void:
 	s.submit(CE.set_rate(0, 500))
 	t.check(s.sent.size() == 1 or s.confirm.visible, "live submit goes through the facade's lever_owner")
 	_free(s)
+
+## Lane late-clarity (QA F6): the real econ now feeds the Overview's day history (charts, change arrows, trend
+## advice); it survives a save; the header shows the world day beside the charter calendar; the bottom line says
+## what "citizens" are.
+func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	t.check(e.charter(host.colony.econ_charter_input(), 0) == "", "charter")
+	var h0: Dictionary = e.snapshot().stats.hist
+	t.check(h0.has("treasury") and (h0.treasury as Array).is_empty(), "no day closed yet: empty history")
+	for i in 3 * DE.HOURS_PER_DAY:
+		e.hour(host)
+	var snap: Dictionary = e.snapshot()
+	var hist: Dictionary = snap.stats.hist
+	for k in ["treasury", "gdp_y", "u_bp", "infl_bp", "rate_bp", "wage_index", "pop", "gov_debt"]:
+		t.check(hist.has(k) and (hist[k] as Array).size() == 3, "hist.%s has 3 day closes" % k)
+	t.check(int(hist.pop[2]) > 0 and int(hist.treasury[2]) > 0 and int(hist.rate_bp[2]) > 0,
+		"day close records the live indicators too (pop %d, treasury %d, rate %d)" % [int(hist.pop[2]),
+		int(hist.treasury[2]), int(hist.rate_bp[2])])
+	var e2 = Econ.new()
+	e2.from_dict(e.to_dict())
+	t.check(e2.snapshot().stats.hist == hist and e2.state_hash() == e.state_hash(), "day history survives save/load")
+	# The record is taken at the day close (stats slot 12 of the last hour), so later slots may move the live
+	# indicators: check order instead. Hours inside a day add nothing; the next close appends as the newest.
+	for i in DE.HOURS_PER_DAY - 1:
+		e2.hour(host)
+	t.check(e2.snapshot().stats.hist == hist, "no new history entry before the day closes")
+	e2.hour(host)
+	var h4: Dictionary = e2.snapshot().stats.hist
+	var kept := true
+	for k in hist:
+		kept = kept and (h4[k] as Array).size() == 4 and (h4[k] as Array).slice(0, 3) == hist[k]
+	t.check(kept, "the next day close appends as the newest; older days keep their order")
+	var old := e.to_dict()
+	(old.stats as Dictionary).erase("day_r")
+	(old.stats as Dictionary).erase("day_n")
+	var e3 = Econ.new()
+	e3.from_dict(old)
+	t.check((e3.snapshot().stats.hist.treasury as Array).is_empty(), "old save without day history loads (empty)")
+	var live := LiveSim.new()
+	live.colony.econ = e
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.open(live)
+	t.check(s.date_label.text.begins_with("Day 14   Charter year 1, day 4"), "header: world day, then charter calendar (%s)" % s.date_label.text)
+	t.check(s.date_label.tooltip_text.contains("Day 14") and s.date_label.tooltip_text.contains("charter"), "calendar tooltip")
+	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("not your colonists"), "citizens line")
+	s.set_status("Rate set.")
+	t.check(s.status_label.text == "Rate set.", "status message replaces the citizens line")
+	s.set_status("")
+	t.check(s.status_label.text == EUI.citizens_note(), "citizens line comes back")
+	_free(s)
+
+## Lane late-clarity (QA F7): the Advisor warns when inflation keeps rising or the treasury keeps falling, with one
+## concrete step that matches who holds the lever.
+func test_econ_ui_advisor_trend_warnings(t) -> void:
+	var Over = load("res://ui/econ/page_overview.gd")
+	var page = Over.new()
+	var gov_role := -1
+	var fin_role := -1
+	for r in DE.ROLE_COUNT:
+		if "econ_set_rate" in DE.ROLES[r].cmds:
+			gov_role = r
+		if "econ_set_tax" in DE.ROLES[r].cmds:
+			fin_role = r
+	var mk := func(infl: Array, cash: Array, auto: bool, roles: Array) -> Dictionary:
+		var rows: Array = []
+		for r in roles:
+			rows.append({"role": r, "filled": true, "name": "Ada"})
+		return {"ind": {"infl_bp": infl[-1], "rate_bp": 900, "treasury": cash[-1], "u_bp": 400, "gdp_growth_bp": 100},
+			"bank": {"rate_bp": 900, "auto": auto}, "gov": {}, "officials": {"roles": rows},
+			"stats": {"days": 10, "hist": {"infl_bp": infl, "treasury": cash}}}
+	var flat_i := [300, 300, 300, 300]
+	var flat_c := [500000, 500000, 500000, 500000]
+	page.snap = mk.call(flat_i, flat_c, false, [])
+	var steady: Array = page.advisor_hints(page.snap)
+	t.check(steady.size() == 1 and String(steady[0]).begins_with("No warnings"), "steady: no warnings (%s)" % [steady])
+	page.snap = mk.call([200, 400, 400, 700], flat_c, false, [])
+	var a: Array = page.advisor_hints(page.snap)
+	t.check(String(a[0]).begins_with("Inflation up from 2% to 7% in 3 days") and String(a[0]).contains("raise the bank rate a step"),
+		"rising inflation, manual rate: raise it (%s)" % [a])
+	page.snap = mk.call([200, 400, 400, 700], flat_c, true, [])
+	a = page.advisor_hints(page.snap)
+	t.check(String(a[0]).contains("turn rate Auto off"), "rising inflation, auto rate: turn Auto off (%s)" % [a])
+	page.snap = mk.call([200, 400, 400, 700], flat_c, false, [gov_role])
+	a = page.advisor_hints(page.snap)
+	t.check(String(a[0]).contains("take the rate back"), "rising inflation, governor: take it back (%s)" % [a])
+	page.snap = mk.call([200, 400, 300, 700], flat_c, false, [])
+	a = page.advisor_hints(page.snap)
+	t.check(not String(a[0]).begins_with("Inflation up"), "a dip breaks the run: no trend warning (%s)" % [a])
+	page.snap = mk.call(flat_i, [1000000, 900000, 900000, 700000], false, [])
+	a = page.advisor_hints(page.snap)
+	t.check(String(a[0]).begins_with("Treasury down 30% in 3 days") and String(a[0]).contains("raise a tax or cut public wages"),
+		"falling treasury: raise a tax (%s)" % [a])
+	page.snap = mk.call(flat_i, [1000000, 900000, 900000, 700000], false, [fin_role])
+	a = page.advisor_hints(page.snap)
+	t.check(String(a[0]).contains("take back taxes"), "falling treasury, finance minister: take taxes back (%s)" % [a])
+	page.snap = mk.call([200, 400, 400, 700], [1000000, 900000, 900000, 700000], false, [])
+	a = page.advisor_hints(page.snap)
+	t.check(a.size() == 2 and " ".join(a).contains("Treasury down") and " ".join(a).contains("Inflation up"), "both trends shown (%s)" % [a])
+	page.snap = mk.call([300], [500000], false, [])
+	page.snap.stats = {"days": 0, "hist": {}}
+	a = page.advisor_hints(page.snap)
+	t.check(a.size() == 1 and String(a[0]).begins_with("Charts fill in"), "first day: says when charts fill (%s)" % [a])
+	page.free()
 
 func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 	var s = _screen(t, "big")

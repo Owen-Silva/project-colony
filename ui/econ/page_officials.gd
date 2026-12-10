@@ -10,6 +10,7 @@ extends "res://ui/econ/econ_page.gd"
 ## honesty, portrait}}, day and the currency. Portraits: official/candidate `portrait` seed, else a hash of the name.
 
 const Art = preload("res://game/art/econ_art.gd")
+const Officials = preload("res://sim/econ/officials.gd")   # polish-1210b: later_words (one wording)
 
 const LIST_W := 360
 const DETAIL_W := 244
@@ -213,6 +214,11 @@ func _cands_of(r: int) -> Array:
 static func _stage(r: int) -> int:
 	return int(DE.ROLES[r].get("stage", 4))
 
+## polish-1210: a role that is not in the game yet, in a player's words (never "stage N"). polish-1210b: one
+## wording with the sim's hire refusal (Officials.later_words).
+static func later_words(r: int) -> String:
+	return Officials.later_words(r)
+
 static func _seed(p: Dictionary) -> int:
 	return int(p.portrait) if p.has("portrait") else Art.name_seed(String(p.get("name", "")))
 
@@ -244,7 +250,7 @@ static func levers_text(r: int) -> String:
 			t = t.trim_suffix(".") + " (food goods only)."
 		return _wrap2(t, 44)
 	if _stage(r) > 4:
-		return _wrap2("Arrives in stage %d: %s." % [_stage(r), String(ROLE_JOB.get(rid, "later systems"))], 44)
+		return _wrap2("%s: %s." % [later_words(r), String(ROLE_JOB.get(rid, "later systems"))], 44)
 	return _wrap2("No levers yet. Job: %s." % String(ROLE_JOB.get(rid, "advising")), 44)
 
 ## Split at the last space before `n` chars into at most two lines.
@@ -289,7 +295,7 @@ func update(_s: Dictionary) -> void:
 			(cells[2] as Label).text = ""
 			(cells[3] as Label).text = ""
 		(ui.btn as Button).tooltip_text = "%s: %s" % [String(DE.ROLES[r].name),
-			String(off.get("name", "")) if on else (("arrives in stage %d" % _stage(r)) if later else "vacant, you run it")]
+			String(off.get("name", "")) if on else (later_words(r).to_lower() if later else "vacant, you run it")]
 	summary.text = "%d of %d offices filled. Salaries %s a day." % [filled, open, money(pay)]
 	if sel < 0:
 		sel = 0
@@ -317,7 +323,7 @@ func _show_detail() -> void:
 	if on:
 		_show_holder(row.get("official", {}))
 	elif later:
-		later_note.text = "This office opens in stage %d." % _stage(sel)
+		later_note.text = later_words(sel) + "."   # polish-1210: no stage talk
 	else:
 		_show_cands()
 

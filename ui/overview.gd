@@ -20,21 +20,29 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const StorageScreen = preload("res://ui/storage_screen.gd")   # KEY_PUBLIC / KEY_FAMILY / FAMILY_TIP: one wording
 const PlayersPanel = preload("res://ui/players_panel.gd")   # MP-UI: the shared Players panel (multiplayer only)
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")   # polish-b: idle_parts, the HUD's unassigned / resting split
 
 const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
 const FIT_MARGIN := 4             # art px kept clear above and below the panel (and above the menu bar)
 const MIN_BODY := 80              # art px of cards the body scroll keeps on a very short screen
 const MIN_BUILDINGS := 60         # art px the Buildings list keeps (it scrolls inside its card)
+const BAR_GAP := 3                # art px between the Buildings list's last column and its scrollbar
+## polish-1210b: the footer says what the keys do. Tab = menu slot 4 and Esc both close the overview in either mode, but
+## with citizens on slot 4 is the People screen (ui/cit_ui.gd), so Tab from the game opens People, not this overview.
+const FOOTER_OFF := "Tab or Esc to close"
+const FOOTER_CIT := "Tab or Esc to close. Tab again opens People."
 
 var root: Control
 var panel: PanelContainer
 var clock_label: Label
+var footer: Label                  # polish-1210b: FOOTER_OFF / FOOTER_CIT (set in _apply_cit, on change only)
 var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel); hidden in single player
 var values := {}                 # key -> value Label (tests read these)
 var _stock: Array = []
 var _bld_grid: GridContainer
 var bld_scroll: ScrollContainer  # the Buildings card's list (QA V-2: it scrolls instead of growing the panel)
+var bld_pad: MarginContainer     # lane polish-1210d: the Buildings grid's right margin = the list's scrollbar + BAR_GAP
 var body: ScrollContainer        # the card row: all of it when it fits above the menu bar, else it scrolls
 var _cards: Control
 var _fit_key := ""
@@ -98,8 +106,9 @@ func _init() -> void:
 	cards.add_child(left)
 
 	var people := _card(left, "People")
-	for k in ["Colonists", "Working", "Idle", "Beds", "Sheltered", "Downed"]:
+	for k in ["Colonists", "Working", "Idle", "Resting", "Beds", "Sheltered", "Downed"]:
 		values[k] = _kv(people, k)
+	(values["Resting"] as Label).get_parent().visible = false   # shown with citizens on (refresh)
 	var food := _card(left, "Food & work")
 	for k in ["Food", "Productivity"]:
 		values[k] = _kv(food, k)
@@ -136,7 +145,18 @@ func _init() -> void:
 		var v := _label(h, "0", 16)
 		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_stock.append(v)
-	values["Stored"] = _kv(stock, "Stored")
+	# lane polish-1210c: "Stored" rides on the Stock head line (right side), not a row of its own, so the middle column
+	# is one row shorter and the Families card's Immigration row + pull line fit at 720p with no scroll (same fonts).
+	var head := stock.get_child(0) as Label
+	var head_row := HBoxContainer.new()
+	head_row.name = "StockHead"
+	GameTheme.set_sep(head_row, 6)
+	stock.add_child(head_row)
+	stock.move_child(head_row, 0)
+	head.reparent(head_row, false)
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	values["Stored"] = _kv(head_row, "Stored")
+	values["Stored"].get_parent().size_flags_vertical = Control.SIZE_SHRINK_END   # sits on the head's baseline side
 	mid.add_child(preload("res://ui/families_panel.gd").new())   # lane families: the Families card (refreshes itself)
 
 	var bcard := _card(cards, "Buildings")
@@ -147,12 +167,19 @@ func _init() -> void:
 	bld_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL     # as tall as the card row; the list scrolls inside
 	GameTheme.set_min(bld_scroll, Vector2(0, MIN_BUILDINGS))
 	bcard.add_child(bld_scroll)
+	# lane polish-1210d: the list sits in a margin that keeps the scrollbar's width (+ a gap) clear on its right, so
+	# when the list scrolls the bar never covers the Workers column ("1 / 12" shows in full). Set in _fit (scale).
+	bld_pad = MarginContainer.new()
+	bld_pad.name = "BuildingsPad"
+	bld_scroll.add_child(bld_pad)
 	_bld_grid = GridContainer.new()
 	_bld_grid.columns = 4
 	_bld_grid.add_theme_constant_override("h_separation", 14)
 	_bld_grid.add_theme_constant_override("v_separation", 5)
-	bld_scroll.add_child(_bld_grid)
-	_label(col, "Tab or Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
+	bld_pad.add_child(_bld_grid)
+	footer = _label(col, FOOTER_OFF, 14)
+	footer.name = "Footer"
+	footer.modulate = Color(1, 1, 1, 0.7)
 	root.visible = false
 
 func _ready() -> void:
@@ -194,10 +221,22 @@ func refresh(sim) -> void:
 	var c = Contract.colony(sim)
 	clock_label.text = SurvivalHud.clock_text(int(sim.day), int(sim.day_time))
 	var pop := int(c.population())
-	var idle := int(c.orders.idle_count(c) if c.orders != null else c.idle_count())   # ordered people are not idle (lane orders2)
+	# polish-b: the HUD's split (ColonyHud.idle_parts). Citizens off: the old Idle row (orders.idle_count: ordered
+	# people are not idle, lane orders2). Citizens on: Unassigned + Resting, Working = everyone else.
+	var ip: Vector2i = ColonyHud.idle_parts(c)
+	var cit_rows: bool = ip.y >= 0
 	_put("Colonists", str(pop))
-	_put("Working", str(pop - idle))
-	_put("Idle", str(idle))
+	_put("Working", str(pop - ip.x - maxi(ip.y, 0)))
+	_put("Idle", str(ip.x))
+	var idle_key := (values["Idle"] as Label).get_parent().get_child(0) as Label
+	var want_key: String = "Unassigned" if cit_rows else "Idle"
+	if idle_key.text != want_key:
+		idle_key.text = want_key
+	var rest_row := (values["Resting"] as Label).get_parent() as Control
+	if rest_row.visible != cit_rows:
+		rest_row.visible = cit_rows
+	if cit_rows:
+		_put("Resting", str(ip.y))
 	_put("Beds", "%d / %d" % [pop, int(c.housing_capacity())] if c.has_method("housing_capacity") else "-")
 	_put("Sheltered", "%d / %d places" % [int(c.sheltered_count()), int(c.shelter_capacity())])
 	var down := int(c.downed_count())
@@ -244,6 +283,7 @@ func _apply_cit(c) -> void:   # c = MY colony (Contract.colony; UiApi.on reads p
 	if on == _cit_on:
 		return
 	_cit_on = on
+	footer.text = FOOTER_CIT if on else FOOTER_OFF
 	if on and cit_key == null:
 		_make_cit_marks()
 	if cit_key != null:
@@ -330,6 +370,7 @@ func _fit() -> void:
 	root.offset_bottom = -reserve
 	for sc: ScrollContainer in [body, bld_scroll]:
 		sc.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	bld_pad.add_theme_constant_override("margin_right", int(ceilf((Inventory.SCROLLBAR_W + BAR_GAP) * k)))
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
 	body.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, MIN_BODY * k), want)))
 
