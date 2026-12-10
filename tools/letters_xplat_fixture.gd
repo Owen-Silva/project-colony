@@ -17,7 +17,8 @@ extends SceneTree
 ## as recorded and never plans; a fixture whose "route" is not "real" is refused (re-record it). The ambush squads stand
 ## on tiles of the recorded route (the courier's decoded path). There is no synthetic route and no --real-route flag.
 ##
-## godot --headless --path . -s tools/letters_xplat_fixture.gd -- [--seed=11 --ticks=5400 --every=150 --out=path.json]
+## godot --headless --path . -s tools/letters_xplat_fixture.gd -- [--seed=11 --ticks=30000 --every=500 --out=path.json]
+##     (30000 ticks: real routes on seed 11 are 447-596 steps at 16-23 ticks a step, so the 0>2 courier is back by ~28.5k)
 ##     (record; prints LETTERS REC start / routes / travel / counts / facts / end, then
 ##      LETTERS REC os=<os> end=<hash> sha=<sha256 of the fixture JSON without its "os" and "arch" keys>)
 ## godot --headless --path . -s tools/letters_xplat_fixture.gd -- --replay=path.json   (replay + verdict)
@@ -60,7 +61,7 @@ func _initialize() -> void:
 		_replay(String(args["replay"]))
 		quit(0)
 		return
-	var ok := _record(int(args.get("seed", "11")), int(args.get("ticks", "5400")), int(args.get("every", "150")),
+	var ok := _record(int(args.get("seed", "11")), int(args.get("ticks", "30000")), int(args.get("every", "500")),
 		String(args.get("out", "res://xplat_out/letters_xplat.json")))
 	quit(0 if ok else 1)
 
