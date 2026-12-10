@@ -169,6 +169,9 @@ var world_store
 var world_id := ""            # "" = a dev game with no world folder
 var net = null                # lane lockstep: net/session.gd while a multiplayer world runs (host or guest)
 var host_pvp := true          # MP-UI hand-off 3: the title's PvP choice when this machine hosts (no sim/net rule yet)
+var host_port: int = Session.PORT   # lane server-mode: the port host_world listens on (tests pick a free one)
+var load_error := ""          # lane server-mode: why the last play_world failed ("" = it loaded)
+var mp_key := ""              # lane server-mode: tests/tools: the session's player key ("" = this install's key)
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -1252,10 +1255,19 @@ func start_new_game(seed: int, difficulty: int, citizens: int = -1) -> void:
 
 ## Create New World finished on the title: land, then save at once so the world can be played again.
 func _on_new_world(id: String) -> void:
-	var meta: Dictionary = world_store.world_meta(id)
-	if meta.is_empty():
+	if world_store.world_meta(id).is_empty():
 		hud.toast("World not found")
 		return
+	_land_new_world(id)
+	_open_landing_laws()
+
+## Lane server-mode step 0: land a world that has only its meta (Create New World, and New World to Host, whose
+## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not
+## (nothing landed when the meta is gone). The Landing laws card is the single-player caller's (never in MP).
+func _land_new_world(id: String) -> String:
+	var meta: Dictionary = world_store.world_meta(id)
+	if meta.is_empty():
+		return "world not found"
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
 	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if prefs.citizens else 0)
 	if String(meta.get("world_type", "")) == "sandbox":   # lane sandbox: rules on (+ the developed town) at creation
@@ -1263,8 +1275,7 @@ func _on_new_world(id: String) -> void:
 		preload("res://sim/sandbox.gd").setup_new(sim, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))
 		print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
 	_enter_world(id, meta)
-	save_world()
-	_open_landing_laws()
+	return save_world()
 
 ## Lane landing-laws: a NEW citizens world (here only: never a load) opens the Landing laws card once. Not in a sandbox
 ## (a developed test town) nor a shared world (main cannot hold a lockstep world still). The controls card waits.
@@ -1284,6 +1295,7 @@ func _open_landing_laws() -> void:
 func play_world(id: String) -> bool:
 	var s = Sim.new()
 	var err: String = world_store.load_sim(id, s)
+	load_error = err
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return false
@@ -2136,11 +2148,32 @@ func _wp_map_new(sp: Vector2) -> void:
 ## MP-UI hand-off 5: the session is made here, synchronously, and stays in `net` (the title binds it right after the
 ## emit); a failed start leaves `net` null.
 func host_world(id: String) -> void:
-	if not Session.mp_enabled() or not play_world(id):   # multiplayer is hidden unless the game runs with --mp
+	if not Session.mp_enabled():   # multiplayer is hidden unless the game runs with --mp
+		return
+	# Lane server-mode step 0: every failure says why on the page the player is looking at (the title until the
+	# world opens, the game after), never a dead Continue button.
+	var busy: String = Session.port_problem(host_port)
+	if busy != "":
+		_host_failed(busy)
+		return
+	if not world_store.has_save(id):   # New World to Host: Create wrote only the meta; land it and save it first
+		if world_store.world_meta(id).is_empty():
+			_host_failed("That world is gone. Pick another one.")
+			return
+		var serr := _land_new_world(id)
+		if serr != "":
+			_host_back_to_title()
+			_host_failed("Could not save the new world (%s), so it was not hosted." % serr)
+			return
+	elif not play_world(id):
+		_host_failed("Could not open this world: %s" % load_error)
 		return
 	_net_close()
 	net = Session.new()
 	net.players_path = "user://mp/players_%s.json" % id
+	net.mp_path = world_store.world_dir(id) + "mp.json"   # lane server-mode: next to the world's save (= title's check)
+	if mp_key != "":
+		net.key_override = mp_key
 	add_child(net)
 	net.attached.connect(_net_attached)
 	# MP-UI hand-off 2: the host's civilization from the title's names page (else the default for the saved name).
@@ -2150,14 +2183,32 @@ func host_world(id: String) -> void:
 	host_pvp = bool(title.host_pvp)
 	if "pvp" in net:
 		net.pvp = host_pvp
-	var err: String = net.start_host(sim, Session.saved_name("Host"), Session.PORT)
+	var err: String = net.start_host(sim, Session.saved_name("Host"), host_port)
 	if err != "":
-		hud.toast("Could not host: " + err)
 		_net_close()
+		_host_failed("Could not host: " + err)
 		return
 	Contract.bind_net(net)   # MP-UI hand-off 6: the host's session is MY session at once (the title binds it too)
 	DisplayServer.clipboard_set(net.code)
 	hud.toast("Hosting. Invite code %s (copied)" % net.code)
+
+## Lane server-mode step 0: a hosting failure, said where the player looks: on the title page (names or
+## Multiplayer) while the title is up, else a long toast over the world.
+func _host_failed(why: String) -> void:
+	print("Project Colony: could not host: " + why)
+	if not playing and title != null and title.visible and title.has_method("host_status"):
+		title.host_status(why)
+		return
+	hud.toast(why)
+	if "_toast_until" in hud:
+		hud._toast_until = Time.get_ticks_msec() + LOAD_NOTE_MS
+
+## A just-landed world could not be saved: leave it (nothing to save) for the title's Multiplayer page.
+func _host_back_to_title() -> void:
+	playing = false
+	world_id = ""
+	title.open()
+	title.show_page("multiplayer")
 
 ## Title > Join a Friend: connect with the invite code; the world arrives from the host.
 func join_world(code: String, name: String) -> void:

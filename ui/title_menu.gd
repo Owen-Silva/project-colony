@@ -835,6 +835,7 @@ var _host_rows := {}                   # id -> Host-list row Button
 var _host_list: VBoxContainer
 var _host_empty: Label
 var _host_btn: Button
+var _host_label: Label                 # lane server-mode: why hosting failed (hidden while empty: no layout change)
 var _pvp_buttons: Array = []
 var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
 var _join_label: Label                 # the join line: the hint, Connecting..., or why the host said no
@@ -894,6 +895,11 @@ func _page_multiplayer() -> Control:
 	_host_empty.modulate = Color(1, 1, 1, 0.75)
 	_host_btn = _button(hr, "Host Selected World", host_selected)
 	_button(hr, "New World to Host", new_world_to_host)
+	_host_label = _label(hr, "", 16)
+	_host_label.name = "HostStatus"
+	_host_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_host_label.add_theme_color_override("font_color", GameTheme.AMBER)
+	_host_label.visible = false
 	var pvp_row := _field_row(hr, "PvP")
 	pvp_row.name = "PvpRow"
 	pvp_row.visible = SHOW_PVP             # hidden rows take no space or separation in the column (no gap)
@@ -993,6 +999,7 @@ func _snap_list(sc: ScrollContainer) -> void:
 func _open_multiplayer(fresh: bool) -> void:
 	if fresh:
 		_join_label.text = JOIN_HINT
+		host_status("")
 	_refresh_host_list()
 	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
 	_fit_multiplayer.call_deferred()
@@ -1182,6 +1189,18 @@ func _emit_host(id: String) -> void:
 	_names_wait = false
 	host_world.emit(id)
 	_bind_after_emit()
+
+## Lane server-mode step 0: main could not host (port busy, the world would not open or save). Said on the page the
+## player is on: the names page (its Continue tries again) and the Multiplayer page's Host column.
+func host_status(text: String) -> void:
+	if _host_label != null:
+		_host_label.text = text
+		_host_label.visible = text != ""
+	if _page == "names" and _names_note != null and text != "":
+		_names_mode = "host"
+		_names_wait = false
+		_continue_btn.disabled = false
+		_names_note.text = text
 
 func _page_names() -> Control:
 	var v := _panel("Choose Your Names", 640)
