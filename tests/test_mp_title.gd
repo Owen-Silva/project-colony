@@ -10,6 +10,7 @@ const Names = preload("res://sim/names.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 var TMP := "user://test_tmp/%d/" % OS.get_process_id()   # same folder as the runner's t.tmp_dir
 var ROOT := TMP + "worlds_test_mp_title/"
@@ -206,6 +207,53 @@ func scene_test_mp_title_pages_render_without_session(t) -> void:
 	t.check(m._continue_btn.disabled, "Continue waits for a username")
 	m.back()
 	t.check(m.current_page() == "multiplayer", "Back from names = Multiplayer")
+	_done(c)
+
+## The Rejoin text cut to a width: the world name gets "...", the host's name always shows whole (lane mp-ui-7).
+func test_mp_title_rejoin_text_fits(t) -> void:
+	var th: Theme = GameTheme.get_theme(3)
+	var font: Font = th.get_font("font", "GameButton")
+	var fs: int = th.get_font_size("font_size", "GameButton")
+	var e := {"code": "QRST7KPM", "world": "Northwatch Frontier", "host": "Alexandrina"}
+	var full := TitleMenu.rejoin_text(e)
+	t.check(full == "Rejoin Northwatch Frontier  |  Alexandrina", "the full line (got '%s')" % full)
+	var w := font.get_string_size(full, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	t.check(TitleMenu.rejoin_text(e, w + 1.0, font, fs) == full, "room for the whole line = the whole line")
+	var cut := TitleMenu.rejoin_text(e, w * 0.75, font, fs)
+	t.check(cut.begins_with("Rejoin No") and cut.ends_with("...  |  Alexandrina")
+		and font.get_string_size(cut, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= w * 0.75,
+		"too narrow: the world name is cut, the host stays whole (got '%s')" % cut)
+	var code_only := TitleMenu.rejoin_text({"code": "qrst7kpm", "world": "", "host": "Mia"}, w, font, fs)
+	t.check(code_only == "Rejoin QRST-7KPM  |  Mia", "no world name: the dashed code (got '%s')" % code_only)
+
+## The Rejoin / Host lists: exactly MP_ROWS whole rows tall, the scroll bar its full art width with a gap before the
+## rows, the panel as wide as the ui scale asks (lane mp-ui-7).
+func scene_test_mp_title_lists_whole_rows(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	m.show_page("multiplayer")
+	var list := []
+	for i in 5:
+		list.append({"code": "ABCD%04d" % (2345 + i), "world": "World %d" % i, "host": "Host %d" % i, "t": 10 + i})
+	m.preview_recent(list)
+	m._fit_multiplayer()
+	var rj: Array = m._recent_box.find_children("Rejoin_*", "Button", false, false)
+	t.check(rj.size() == 5, "5 Rejoin rows (got %d)" % rj.size())
+	var sc: ScrollContainer = m._recent_box.get_parent()
+	var sep: int = m._recent_box.get_theme_constant("separation")
+	var row_h: float = rj[0].get_combined_minimum_size().y
+	var want := TitleMenu.MP_ROWS * row_h + (TitleMenu.MP_ROWS - 1) * sep
+	t.check(is_equal_approx(sc.custom_minimum_size.y, want),
+		"the Rejoin list is %d whole rows tall (%.1f, want %.1f)" % [TitleMenu.MP_ROWS, sc.custom_minimum_size.y, want])
+	t.check(is_equal_approx(float(sc.get_meta(&"pitch")), row_h + sep), "one scroll step = one row")
+	var vp: Vector2 = m._mp_panel.get_viewport_rect().size
+	var k := GameTheme.scale_for(vp)
+	t.check(sc.get_v_scroll_bar().custom_minimum_size.x == 8 * k and sc.get_theme_constant("scrollbar_h_separation") == 3 * k,
+		"the scroll bar: 8 art px wide, 3 art px from the rows")
+	t.check(is_equal_approx(m._mp_panel.custom_minimum_size.x, minf(TitleMenu.MP_W_PER_SCALE * k, vp.x - 16.0 * k)),
+		"the panel width follows the ui scale")
+	var hs: ScrollContainer = m._host_list.get_parent()
+	t.check(hs.custom_minimum_size.y >= TitleMenu.MP_ROWS * 58.0, "the Host list fits %d whole rows" % TitleMenu.MP_ROWS)
 	_done(c)
 
 func scene_test_mp_title_names_live_errors(t) -> void:

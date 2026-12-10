@@ -1,5 +1,6 @@
 extends SceneTree
-## Multiplayer UI screenshots (lane mp-ui-s4), every shot at 1920x1080 and 1280x720 ("<name>_1080/_720.png"):
+## Multiplayer UI screenshots (lane mp-ui-s4), every shot at 1920x1080 and 1280x720 ("<name>_1080/_720.png"), the
+## title pages also at 1366x768 and 2560x1440 ("title_<page>_768/_1440.png"):
 ##   --phase=title (the title screen up):
 ##     home_<id>             (a) each home design (6 + basic) on a top layer, show_multiplayer = true when the
 ##                           design has that property (set before add_child, as the title will)
@@ -36,6 +37,8 @@ class FakeSession extends RefCounted:
 		return code
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(1280, 720)]
+## Title phase only: the title pages (not the home designs) also at these sizes ("title_<page>_768/_1440.png").
+const TITLE_EXTRA_SIZES := [Vector2i(1366, 768), Vector2i(2560, 1440)]
 
 var main
 var out := "shots"
@@ -56,14 +59,15 @@ func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_q.append([3.0, func(): print("MP UI phase %s, window %s" % [phase, root.get_window().size])])
-	for i in SIZES.size():
-		var sz: Vector2i = SIZES[i]
-		var tag := "1080" if sz.y == 1080 else "720"
+	var sizes: Array = SIZES + (TITLE_EXTRA_SIZES if phase == "title" else [])
+	for i in sizes.size():
+		var sz: Vector2i = sizes[i]
+		var tag := str(sz.y)
 		if i > 0:
 			_q.append([0.2, func(): root.get_window().size = sz])
-			_q.append([1.0, func(): pass])
+			_q.append([1.0, func(): print("MP UI window %s (asked %s)" % [root.get_window().size, sz])])
 		if phase == "title":
-			_title_steps(tag)
+			_title_steps(tag, i >= SIZES.size())
 		else:
 			_game_steps(tag)
 	_q.append([0.3, func(): print("MP UI DONE %s" % phase)])
@@ -95,10 +99,12 @@ static func _has_prop(n: Object, prop: String) -> bool:
 
 # --- Title phase: (b) the title's multiplayer pages, (a) the home designs ------------------------------------------
 
-func _title_steps(tag: String) -> void:
+func _title_steps(tag: String, pages_only := false) -> void:
 	for page in ["multiplayer", "names"]:
 		_q.append([0.3, func(): _show_title_page(page, tag)])
 		_q.append([0.9, func(): _shot_title_page(page, tag)])
+	if pages_only:
+		return
 	var ids: Array = HomeLoader.list_designs()
 	if not ids.has(HomeLoader.FALLBACK_ID):
 		ids.append(HomeLoader.FALLBACK_ID)
@@ -123,10 +129,13 @@ func _show_title_page(page: String, tag: String) -> void:
 		_skip("title_%s_%s" % [page, tag], "the title has no '%s' page yet" % page)
 		return
 	if t.has_method("preview_recent"):
-		t.preview_recent([
-			{"name": "Maple Hollow", "code": "MAPLE-4821", "host": "Owen", "players": 4, "when": "Tonight"},
-			{"name": "Frostline", "code": "FROST-1177", "host": "Mia", "players": 2, "when": "Yesterday"},
-			{"name": "Red Dunes", "code": "DUNES-0904", "host": "Leo", "players": 6, "when": "Last week"},
+		var now := int(Time.get_unix_time_from_system())
+		t.preview_recent([                  # ui/mp_recent.gd's format: {code, world, host, url, t}, newest first
+			{"code": "MPHW-4823", "world": "Maple Hollow", "host": "Owen", "url": "ws://192.168.1.20:7777", "t": now - 600},
+			{"code": "FRST-7XQ2", "world": "", "host": "Mia", "url": "ws://192.168.1.31:7777", "t": now - 86400},
+			{"code": "DNES-9K4V", "world": "Red Dunes", "host": "Leo", "url": "ws://192.168.1.44:7777", "t": now - 172800},
+			{"code": "NRTH-W8PA", "world": "Northwatch Frontier", "host": "Alexandrina", "url": "ws://10.0.0.7:7777",
+				"t": now - 604800},
 		])
 	else:
 		_skip("preview_recent_%s" % tag, "the title has no preview_recent()")
@@ -138,7 +147,9 @@ func _shot_title_page(page: String, tag: String) -> void:
 
 func _show_design(id: String) -> void:
 	_drop_holder()
-	var d: Node = HomeLoader.load_design(id)
+	# "basic" is the hidden fallback: load_design("basic") resolves to the default design, so instance it directly.
+	var d: Node = (load(HomeLoader.BASIC) as PackedScene).instantiate() if id == HomeLoader.FALLBACK_ID \
+		else HomeLoader.load_design(id)
 	if d == null:
 		_skip("home_%s" % id, "load_design returned null")
 		return
