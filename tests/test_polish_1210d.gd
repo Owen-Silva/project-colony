@@ -101,7 +101,9 @@ func scene_test_polish_1210d_buildings_scrollbar_clears_last_column(t) -> void:
 		t.check(bar.visible and grid.get_combined_minimum_size().y > sc.size.y + 0.5,
 			"%s: the Buildings list scrolls (list %.0f px, shown %.0f, bar %s)"
 				% [vp, grid.get_combined_minimum_size().y, sc.size.y, bar.visible])
-		var bar_x := bar.get_global_rect().position.x if bar.visible else sc.get_global_rect().end.x
+		# where ScrollContainer puts its bar: flush right, its combined min width (the bar's own rect is stale in this
+		# headless harness: run 3 read it anchored to a zero-width scroll, at the scroll's left edge minus its width)
+		var bar_x := sc.get_global_rect().end.x - bar.get_combined_minimum_size().x
 		var gr := grid.get_global_rect()
 		t.check(gr.end.x <= bar_x - 0.5, "%s: the grid ends at %.1f, the scrollbar starts at %.1f" % [vp, gr.end.x, bar_x])
 		t.check(gr.size.x >= grid.get_combined_minimum_size().x - 0.5,
