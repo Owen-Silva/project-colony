@@ -524,6 +524,9 @@ const BUILDINGS_ARMY := {
 ## Army wave 1 (defences H9): the stock good a colonist carries for each restock job kind of sim/army/defences.gd
 ## (job_want(k)[0]). One "ammo" crate = 1 iron = Defences.ROUNDS_PER_AMMO rounds (provisional: no ammo good yet).
 const ARMY_JOB_RES := {"ammo": Res.IRON, "iron": Res.IRON}
+## Army wave 1 (supply H5): rounds in one carried "ammo" crate when the Supply holds turret ammo (= Defences
+## ROUNDS_PER_AMMO; tests/test_army_colony_supply.gd asserts they match).
+const ARMY_ROUNDS_PER_CRATE := 10
 const BUILD_ORDER_ARMY := ["palisade", "stone_wall", "gate", "stone_gate", "tower", "gun_turret", "spike_trap"]
 ## Army build menu: BUILD_ORDER_ARMY, then the army's colony buildings (barracks). Kept apart so BUILD_ORDER_ARMY
 ## stays "wall/defence pieces only" (tests read row.piece for each).

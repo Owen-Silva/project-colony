@@ -96,6 +96,7 @@ var walls = Walls.new()                             # army wave 1: saved only on
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
 var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
 var defences = null              # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
+var supply = null                # army wave 1 (supply H5): the Sim's Supply (runtime ref, set by the Sim; never saved or hashed)
 var roads := {}
 var mined := {}
 var auto_assign := false
@@ -1757,6 +1758,8 @@ func _think_idle(a: Dictionary) -> void:
 		return
 	if defences != null and not defences.is_empty() and _think_arm(a):   # army wave 1 (defences H9): restock
 		return
+	if supply != null and defences != null and _think_supply(a):          # army wave 1 (supply H5): turret ammo
+		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -1875,8 +1878,7 @@ func _arm_pickup(a: Dictionary) -> void:
 	stock[r] -= take
 	t.s = "dst"
 	if take <= 0:
-		if defences != null:
-			defences.job_unclaim_by(int(a.id))
+		_arm_unclaim(t, int(a.id))
 		_end(a)
 		return
 	t.n = take
@@ -1886,7 +1888,13 @@ func _arm_pickup(a: Dictionary) -> void:
 func _arm_deliver(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var used := 0
-	if defences != null and a.carry == int(t.r):
+	if t.has("sp"):                      # supply H5: crates -> rounds; a partly used crate is used up (as own mode)
+		if supply != null and a.carry == int(t.r):
+			var rpc: int = Defs.ARMY_ROUNDS_PER_CRATE
+			var put: int = supply.deliver(int(t.j), "ammo", mini(a.amt, int(t.n)) * rpc, int(a.id), tick)
+			used = clampi((put + rpc - 1) / rpc, 0, a.amt)
+			supply.unclaim_by(int(a.id))
+	elif defences != null and a.carry == int(t.r):
 		used = clampi(defences.job_deliver(int(t.j), mini(a.amt, int(t.n)), int(a.id), tick), 0, a.amt)
 		defences.job_unclaim_by(int(a.id))
 	a.amt -= used
@@ -1894,6 +1902,69 @@ func _arm_deliver(a: Dictionary) -> void:
 		a.carry = -1
 		a.amt = 0
 	_end(a)                              # what did not fit stays in hand: _think_carrying takes it back
+
+## The "arm" task's claim goes back to whoever issued it: the Supply ("sp", turret ammo) or the Defences.
+func _arm_unclaim(t: Dictionary, id: int) -> void:
+	if t.has("sp"):
+		if supply != null:
+			supply.unclaim_by(id)
+	elif defences != null:
+		defences.job_unclaim_by(id)
+
+## Army wave 1 (supply H5): with the Sim's Supply bound to the defences (defences H8) a gun turret's restock is a
+## supply request (defences.job_find then offers traps only). An idle colonist takes the most urgent open request
+## of THIS colony's turrets, reserves ammo crates in storage (1 iron = Defs.ARMY_ROUNDS_PER_CRATE rounds; no ammo
+## good yet), claims it and walks storage -> turret as the "arm" task marked "sp": 1; supply.deliver takes the
+## rounds. Nothing in stock: no claim. Cost: one supply.find_request scan of the turret keys; -1 (no open request
+## anywhere) ends it. Unreachable turrets are skipped through the agent's "ask" key, as for the H9 job.
+func _think_supply(a: Dictionary) -> bool:
+	var k: int = supply.find_request("ammo")
+	if k < 0:
+		return false
+	k = _supply_own(k)
+	if k < 0:
+		return false
+	var sk = a.get("ask")
+	if sk != null and int(sk[0]) == k and tick < int(sk[1]):
+		return false
+	var r: int = Defs.ARMY_JOB_RES["ammo"]
+	var rpc: int = Defs.ARMY_ROUNDS_PER_CRATE
+	var avail: int = stock[r] - stock_reserved[r]
+	if cit != null:
+		avail = mini(avail, cit.public_stock(r))   # citizens: from the public share
+	if mini(avail, int(supply.request_amount(k, "ammo"))) <= 0:
+		return false
+	var rounds: int = supply.claim_request(k, "ammo", int(a.id), tick)   # cap - current (>= the open amount)
+	var n := mini(Defs.CARRY_MAX, mini((rounds + rpc - 1) / rpc, avail))
+	if n <= 0:
+		if rounds > 0:
+			supply.unclaim_by(int(a.id))
+		return false
+	stock_reserved[r] += n
+	a.task = {"k": "arm", "s": "src", "j": k, "r": r, "n": n, "sp": 1}
+	return true
+
+## The most urgent open, unclaimed ammo request among this colony's turrets (defences.t_pid == pid): `first` (the
+## sim-wide most urgent) when it is ours, else the fewest rounds, ties to the lower key (all turrets share one cap,
+## so this is supply's own order). -1 none. Single-player: `first` is always ours.
+func _supply_own(first: int) -> int:
+	var tk: PackedInt32Array = defences.t_key
+	var tp: PackedInt32Array = defences.t_pid
+	var best := -1
+	var best_amt := 0
+	for i in tk.size():
+		if tp[i] != pid:
+			continue
+		var key: int = tk[i]
+		if key == first:
+			return first
+		if int(supply.request_amount(key, "ammo")) <= 0 or int(supply.claimed_by(key, "ammo")) >= 0:
+			continue
+		var am: int = supply.turret_amount(key, "ammo")
+		if best < 0 or am < best_amt or (am == best_amt and key < best):
+			best = key
+			best_amt = am
+	return best
 
 ## Ranch worker: shear ready fleeces, butcher a sheep when the pen is crowded, else bring in
 ## wild grazers while the pen holds fewer than RANCH_CAPTURE_UNTIL, else wait.
@@ -2968,11 +3039,10 @@ func _release(a: Dictionary) -> void:
 					g.t = 45
 			"craft":
 				Industry.release_craft(self, a)
-			"arm":                                 # army wave 1 (defences H9): death, recruit, a dropped job
+			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job
 				if t.s == "src":
 					stock_reserved[int(t.r)] -= int(t.n)
-				if defences != null:
-					defences.job_unclaim_by(int(a.id))
+				_arm_unclaim(t, int(a.id))
 			"shelter":
 				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
