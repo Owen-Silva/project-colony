@@ -41,7 +41,7 @@ var entries: Array = []              # one Dictionary per slot, ORDER order
 ## Lane sandbox: () -> bool, true in a sandbox world. Then every slot is unlocked: a slot with a screen opens it
 ## whatever its own unlock rule says; a slot whose screen isn't built yet shows HINT_BUILDING, never a padlock.
 var sandbox: Callable = Callable()
-const HINT_BUILDING := "This screen is being built"
+const HINT_BUILDING := "Coming in a later update"   # QA 12-10: reads as planned, not unfinished (Army: "Army: Coming in a later update")
 
 func _init() -> void:
 	for id in ORDER:

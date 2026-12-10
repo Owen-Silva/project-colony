@@ -373,12 +373,33 @@ func _ready() -> void:
 ## MP-VIEW debug (--mp-players=N, 2..Player.MAX; tests too): grow the world to N players, each new colony landing
 ## round player 0's home (find_landing from a fixed offset per pid: the same seed always gives the same spots).
 ## Player k gets colour k and no name ("Player k+1"). Uses only the sim's public add_player / find_landing.
-const MP_DEBUG_OFFSETS := [Vector2i(32, 0), Vector2i(-32, 0), Vector2i(0, 32), Vector2i(0, -32), Vector2i(32, 32)]
+## mp-bench: the offsets are MP_DEBUG_SPACING (160) tiles apart on a grid, so every pair of lands (radius
+## COLONY_RADIUS 64 round each crate) is disjoint and every colony builds in full, as on a real friends server
+## (the old 32-tile offsets put players 1+ inside player 0's land: the bench's N colonies were nearly empty).
+## Player k tries offset k-1 first, then the later ones in table order, and takes the first landing whose land
+## stays clear of every home so far (find_landing may drift up to its widest ring); none clear: offset k-1's spot.
+const MP_DEBUG_SPACING := 160
+const MP_DEBUG_OFFSETS := [Vector2i(MP_DEBUG_SPACING, 0), Vector2i(-MP_DEBUG_SPACING, 0),
+	Vector2i(0, MP_DEBUG_SPACING), Vector2i(0, -MP_DEBUG_SPACING), Vector2i(MP_DEBUG_SPACING, MP_DEBUG_SPACING),
+	Vector2i(-MP_DEBUG_SPACING, -MP_DEBUG_SPACING), Vector2i(MP_DEBUG_SPACING, -MP_DEBUG_SPACING),
+	Vector2i(-MP_DEBUG_SPACING, MP_DEBUG_SPACING)]
 static func add_debug_players(s, n: int) -> void:
 	var h: Vector2i = s.players[0].colony.home
 	for k in range(s.players.size(), clampi(n, 1, Player.MAX)):
-		var o: Vector2i = MP_DEBUG_OFFSETS[(k - 1) % MP_DEBUG_OFFSETS.size()]
-		var at: Vector2i = s.find_landing(posmod(h.x + o.x, Defs.WORLD_W), h.y + o.y)
+		var at := Vector2i(-1, -1)
+		for i in range(k - 1, MP_DEBUG_OFFSETS.size()):
+			var o: Vector2i = MP_DEBUG_OFFSETS[i]
+			var spot: Vector2i = s.find_landing(posmod(h.x + o.x, Defs.WORLD_W), h.y + o.y)
+			if at.x < 0:
+				at = spot                                # offset k-1's spot: the fallback
+			var clear := true
+			for p in s.players:
+				if p.colony != null and Defs.tile_dist(spot, p.colony.home) <= 2 * Defs.COLONY_RADIUS:
+					clear = false
+					break
+			if clear:
+				at = spot
+				break
 		if s.add_player("", "", k, at) == null:
 			push_warning("--mp-players: no colony for player %d" % k)
 			return

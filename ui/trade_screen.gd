@@ -47,6 +47,7 @@ const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move t
 const SPLIT := 8                         # goods 0..SPLIT-1 in the left column, the rest on the right
 const NEWS_ROWS := 12                    # news lines kept on the tab (the scroll shows DEAL_ROWS of them)
 const NUM_GAP := 0                       # QA V-10: a blank after the Have number (+ one more row separation: 4 art px to the - button)
+const LEVER_PAD := 2                     # art px kept clear inside the Your goods frame (right of Buy, under the last row)
 
 var sim                                  # main sets it at creation and on a new world / load
 var root: Control
@@ -596,8 +597,13 @@ func _build_levers(mid: Control) -> void:
 	var a := _lever_table(cols)
 	cols.add_child(VSeparator.new())
 	var b := _lever_table(cols)
+	_gap(cols, LEVER_PAD)          # QA sb2560 07: the Buy column sat on the card's right frame
 	for r in Defs.RES_COUNT:
 		_lever_row(a if r < SPLIT else b, r)
+	var foot := Control.new()      # ... and the last row (Wool) on its bottom frame
+	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(foot, Vector2(0, LEVER_PAD))
+	v.add_child(foot)
 
 func _lever_table(parent: Control) -> VBoxContainer:
 	var t := VBoxContainer.new()

@@ -21,6 +21,7 @@ const LIST_ART := Vector2(220, 0)
 const NAME_ART := 84
 const CIV_ART := 70
 const TOP_PX := 30.0                  # screen px: under net/session.gd's status line (16 px font at y 6)
+var hud = null                         # ui/hud.gd (set by it): the resource bar's bottom edge, for placement
 
 var session = null                    # the followed (duck-typed) session, or null (single player)
 var shown := false
@@ -146,7 +147,11 @@ func rebuild() -> void:
 	for p in list:
 		_row(p, any_late)
 	GameTheme.set_min(self, LIST_ART)
-	offset_top = TOP_PX + 2.0 * GameTheme.ui_scale
+	# qa-1210: under the resource bar too (the 6-player list covered it while the key was held). On rebuild only.
+	var top := TOP_PX
+	if hud != null and is_instance_valid(hud) and hud.has_method("_bars"):
+		top = maxf(top, float(hud._bars().x))
+	offset_top = top + 2.0 * GameTheme.ui_scale
 	offset_left = 0.0
 	offset_right = 0.0
 	reset_size()

@@ -32,11 +32,26 @@ Families, trade, civilizations and the economy are the same on every difficulty.
 ## Controls and menus
 
 The controls card (More > Controls) shows:
-    WASD move   Ctrl / double-tap W sprint   Shift sneak
-    Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
-    1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
-    E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people, hold ` ping list   T or / console
-    Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug  F4 ask the helper   F5 zoom
+    WASD/arrows move  Shift sneak
+    Ctrl / double-tap W sprint
+    Left click (hold): gather, attack
+    (on your building: take it down)
+    Right click: place / open
+    1-9 open menus:
+    1 Build  2 Command mode  3 Map
+    4 People  5 Tech  6 Economy
+    7 Trade  8 Army  9 More
+    E Build  V Command mode  M Map
+    R Tech  G Economy  N minimap
+    Tab People, hold ` ping list
+    Q empty hand  Del cancel site
+    F / wheel: off-hand building
+    Ctrl+wheel/F5 zoom  B waypoint
+    Map: C home  H you  P power
+    T or / console  Esc menu
+    Z sleep  P pause  - / = speed
+    F1 hide HUD  F2 screenshot
+    F3 debug  F4 ask the helper
 In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.
 
 The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:
@@ -50,7 +65,7 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 8 Army: always locked (hint "Unlocks at stage 5: Army"); there is no army screen yet
 - 9 More: Options, Save, Controls, Console (T), Overview (Tab)
 More > Overview (Tab) opens the People screen, the same as key 4. With citizens on, that screen is the families list, and its "Colony overview" button opens the colony overview.
-In a sandbox world every slot opens (a slot whose screen does not exist yet says "This screen is being built").
+In a sandbox world every slot opens (a slot whose screen does not exist yet says "Coming in a later update").
 
 Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands, except /seed and /help. In multiplayer only the host can use the cheats:
 - /time set day|night|<tick>
@@ -264,7 +279,7 @@ Priorities (Government > Priorities):
 Research points come from the Research hut: each cycle takes 30 s and uses 2 planks; with 1 cloth added it yields 5 points, without cloth 3 points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too.
 
 - **Mining** (20 points; needs nothing; unlocks Mine): Dig iron ore and coal from deposits with mines.
-- **Fire safety** (25 points; needs nothing; unlocks Well): Wells help colonists put out fires nearby.
+- **Fire safety** (25 points; needs nothing; unlocks Well): Firebreaks and lightning rods: a fire rarely spreads past the building it started in, and lightning strikes less often. Wells help colonists put out fires nearby.
 - **Surveying** (15 points; needs nothing): Shows tile coordinates (yours and the cursor's) on the HUD and map; type X / Y into waypoints.
 - **Work orders** (30 points; needs nothing): Set production targets and priorities for buildings.
 - **Hand carts** (20 points; needs nothing): Haulers push hand carts: three times the load per trip off the ground, and it feels lighter.
@@ -324,7 +339,7 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 
 ## Army (stage 5)
 
-- Not playable in this version. The Army menu (slot 8) is locked with "Unlocks at stage 5: Army", and nothing in normal play unlocks it; in a sandbox world it says "This screen is being built". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers.
+- Not playable in this version. The Army menu (slot 8) is locked with "Unlocks at stage 5: Army", and nothing in normal play unlocks it; in a sandbox world it says "Coming in a later update". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers.
 
 ## Common causes (why did this happen)
 

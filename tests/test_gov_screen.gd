@@ -93,7 +93,7 @@ func test_kind_roles(t) -> void:
 func test_people_text(t) -> void:
 	var c := {"home": 0, "plan": {"kind": "shelter", "state": "building", "site": 9, "reason": ""}, "job_counts": [1, 0, 0, 2, 1]}
 	t.check(PeopleScreen.state_word(c) == "Building shelter", "state word: %s" % PeopleScreen.state_word(c))
-	t.check(PeopleScreen.doing_text(c) == "1 in the works crew, 2 building, 1 idle", "doing: %s" % PeopleScreen.doing_text(c))
+	t.check(PeopleScreen.doing_text(c) == "1 in the works crew, 2 building, 1 resting", "doing: %s" % PeopleScreen.doing_text(c))
 	t.check(PeopleScreen.home_text({"home_kind": ""}).begins_with("none yet"), "no home")
 	t.check(PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}) ==
 		"Shelter, 5 east and 2 north of the landing crate (tiles)", PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}))
