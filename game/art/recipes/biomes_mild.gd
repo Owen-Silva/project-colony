@@ -1728,7 +1728,9 @@ static func _au_leaf(m: Image, x: int, y: int, h: int, ramp: Array, dk: int, sh:
 				Terrain._wput(m, x + dx, y + dy, ramp[clampi(i - dk, 0, ramp.size() - 1)])
 
 ## Fallen leaves on a jittered grid; each picks a ramp from `ramps`, every `old`-th one a tone darker.
-static func _au_leaves(im: Image, sd: int, step: int, chance: float, ramps: Array, old: int, sh: Color) -> void:
+## `edge` > 0 keeps every leaf that far from the tile's borders (see _au_edge).
+static func _au_leaves(im: Image, sd: int, step: int, chance: float, ramps: Array, old: int, sh: Color,
+		edge := 0) -> void:
 	for gy in range(0, N, step):
 		for gx in range(0, N, step):
 			if Px.rand01(gx, gy, sd) > chance:
@@ -1736,15 +1738,29 @@ static func _au_leaves(im: Image, sd: int, step: int, chance: float, ramps: Arra
 			var h := Px.hash3(gx, gy, sd + 3)
 			var x := gx + Px.hash3(gx, gy, sd + 1) % step
 			var y := gy + Px.hash3(gx, gy, sd + 2) % step
+			if _au_edge(x, y) < edge:
+				continue
 			var ramp: Array = ramps[(h >> 12) % ramps.size()]
 			_au_leaf(im, x, y, h, ramp, 1 if (old > 0 and h % old == 0) else 0, sh)
 
+## Px distance from (x, y) to the nearest border of the 64 px tile (0 on the border row/column).
+static func _au_edge(x: int, y: int) -> int:
+	var px := posmod(x, N)
+	var py := posmod(y, N)
+	return mini(mini(px, N - 1 - px), mini(py, N - 1 - py))
+
 ## Autumn meadow: tawny-green grass with short lit blades, dry gold stalks and a few blown-in leaves.
+## The terrain mirrors 64 px cells at random, so anything touching a tile border meets its own mirror
+## image across the seam and reads as a bracket or ring glyph. Dark patches therefore shrink smoothly to
+## nothing near the borders (the cut fades over 3..11 px), and stalks and leaves keep off them.
 static func _au_meadow(sd: int) -> Image:
 	var g := AU_GRASS
-	# dark patches stay rare and small: the panel mirrors 64 px cells, and a big patch cut by a cell edge
-	# mirrors into a bracket or ring glyph on the open meadow
-	var im := Terrain._base(sd, [g[2], g[3], g[3], g[3]], [0.19, 0.5, 0.8], 10.0)
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var v := Px.noise(x, y, sd, 10.0, N) * 0.7 + Px.noise(x, y, sd + 77, 5.0, N) * 0.3
+			var fade := clampf(float(_au_edge(x, y) - 3) / 8.0, 0.0, 1.0)
+			im.set_pixel(x, y, g[2] if v <= 0.19 * fade else g[3])
 	Terrain._scatter(im, sd + 4, 6, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 2 + h % 2
 		var lean := 1 if (h >> 3) % 3 == 0 else (-1 if (h >> 3) % 3 == 1 else 0)
@@ -1752,11 +1768,13 @@ static func _au_meadow(sd: int) -> Image:
 		for i in n:
 			Terrain._wput(m, x + (lean if i == n - 1 else 0), y - i, g[4] if i == n - 1 else g[3]))
 	Terrain._scatter(im, sd + 6, 14, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		if _au_edge(x, y) < 3:
+			return
 		var dir := 1 if h % 2 == 0 else -1
 		Terrain._wput(m, x + 1, y + 1, g[1])
 		for i in 3:
 			Terrain._wput(m, x + (i >> 1) * dir, y - i, AU_HEATH[4] if i == 2 else AU_HEATH[3]))
-	_au_leaves(im, sd + 8, 16, 0.2, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[1])
+	_au_leaves(im, sd + 8, 16, 0.2, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[1], 5)
 	return im
 
 ## Leaf litter (forest floor): a deep drift of rust leaves matted into the soil, a fresh fall of oak, maple
@@ -2679,13 +2697,10 @@ static func _autumn() -> Dictionary:
 		o.append(Hub.obj(a + d[0], d[1], d[2]))
 	_no_flip(o, ["rock/", "log", "stump", "coal/", "iron/"])
 	# leaves falling over the whole map (the 64 px FX tile is seamless)
-	var dbg := OS.get_environment("AU_DBG")  # TEMP debug toggle (nofall / nomirror), removed after the proof
 	for y in range(0, Hub.MAP_H * Hub.TILE, 64):
 		for x in range(0, Hub.MAP_W * Hub.TILE, 64):
-			if dbg != "nofall":
-				over.append([a + "leaves", x, y, 0.5])
+			over.append([a + "leaves", x, y, 0.5])
 	return {"id": "autumn", "title": "Autumn woods", "tag": "start planet",
-		"nomirror": ["cliff", "farmland", "autumn_meadow"] if dbg == "nomirror" else ["cliff", "farmland"],
 		"grounds": {
 			".": ["autumn_meadow", 6.0, 6.0, 5.0, AU_GRASS[0]],
 			"l": ["autumn_litter", 7.0, 5.0, 5.0, AU_LITTER[0]],
