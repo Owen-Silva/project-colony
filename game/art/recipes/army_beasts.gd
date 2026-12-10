@@ -623,3 +623,414 @@ static func _brute_down() -> Image:
 	C._ink(F)
 	_clip(F)
 	return F
+
+# --- Swarmer: a low STALKER-chitin bug on six arched legs that skitters in tripods and leaps to bite ------
+
+const SW_FOOT := [-7.0, -1.0, 6.0]
+const SW_A := [2.0, 1.0, -1.0, 0.0]
+const SW_B := [-1.0, 0.0, 2.0, 1.0]
+const SW_OY := [-1.0, 0.0, -1.0, 0.0]
+
+static func _swarmer_frames() -> Dictionary:
+	var idle: Array = []
+	for i in 2:
+		idle.append(_swarmer({"oy": float(i), "sway": i}))
+	var walk: Array = []
+	for g in 4:
+		walk.append(_swarmer({"oy": SW_OY[g], "sway": g % 2, "g": g}))
+	var atk: Array = []
+	atk.append(_swarmer({"bx": 18.0, "oy": 1.0, "open": true, "atk": 0}))
+	atk.append(_swarmer({"bx": 25.0, "oy": -6.0, "open": true, "air": true, "atk": 1}))
+	atk.append(_swarmer({"bx": 26.0, "oy": 0.0, "atk": 2}))
+	return _pack(idle, walk, atk, _swarmer_down())
+
+static func _swarmer(q: Dictionary) -> Image:
+	var bx: float = q.get("bx", 17.0)
+	var oy: float = q.get("oy", 0.0)
+	var g: int = q.get("g", -1)
+	var sway: int = q.get("sway", 0)
+	var air: bool = q.get("air", false)
+	var opened: bool = q.get("open", false)
+	var atk: int = q.get("atk", -1)
+	var far := _layer()
+	var near := _layer()
+	for k in 6:
+		var side := 1 if k >= 3 else 0
+		var j := k % 3
+		var grp_a := (side == 0 and j != 1) or (side == 1 and j == 1)
+		var off := 0.0
+		var lift := 0.0
+		if g >= 0:
+			off = SW_A[g] if grp_a else SW_B[g]
+			if (grp_a and g == 0) or (not grp_a and g == 2):
+				lift = 2.0
+		var fdx: float = SW_FOOT[j]
+		var root := Vector2(bx + 6.5 + (j - 1) * 1.5 - side, 35.5 + oy - side)
+		var foot := Vector2(root.x + fdx * (1.0 - side * 0.15) + off - side, 41.0 - lift)
+		if air:
+			foot = root + Vector2(fdx * 0.8 - 2.0, 5.0)
+		var knee := Vector2((root.x + foot.x) * 0.5 + fdx * 0.15, minf(root.y, foot.y) - 8.0)
+		var L := far if side == 1 else near
+		var col: Color = P.STALKER[1] if side == 1 else P.STALKER[2]
+		C._seg(L, root, knee, col, 1)
+		C._seg(L, knee, foot, col, 1)
+	var body := _layer()
+	Px.ellipse(body, bx, 35.0 + oy, 6.5, 4.5, P.STALKER[2])
+	Px.ellipse(body, bx + 6.5, 35.5 + oy, 3.5, 3.2, P.STALKER[2])
+	C._shade_blob(body, bx + 2.0, 33.0 + oy, 9.0, 5.0, P.STALKER, 1, 3)
+	C._rim(body, P.STALKER[0])
+	for sx: float in [-3.0, 1.0, 4.5]:
+		for y in range(roundi(30.0 + oy), roundi(40.0 + oy)):
+			Px.tint(body, roundi(bx + sx), y, P.STALKER[1])
+	var spots := _layer()
+	for sp: Vector2 in [Vector2(-5.5, -2.0), Vector2(-1.5, -3.0), Vector2(2.0, -1.5)]:
+		var p := Vector2(bx, 35.0 + oy) + sp
+		Px.rect(spots, roundi(p.x), roundi(p.y), 3, 2, KEY[2])
+		Px.rect(spots, roundi(p.x), roundi(p.y), 2, 1, KEY[3])
+	_stamp(body, spots)
+	var head := _layer()
+	var hx := bx + 10.0
+	var hy := 36.0 + oy
+	var m := 1.0 if opened else 0.0
+	C._seg(head, Vector2(hx + 1.0, hy - 2.0), Vector2(hx + 4.0 + sway, hy - 7.0), P.STALKER[1], 1)
+	C._seg(head, Vector2(hx, hy - 2.0), Vector2(hx + 1.5 + sway, hy - 8.0), P.STALKER[0], 1)
+	Px.shaded_ellipse(head, hx, hy, 3.0, 2.6, P.STALKER, 1, 3, false, 0.6)
+	Px.rect(head, roundi(hx), roundi(hy) - 1, 2, 1, P.EYE_GLOW)
+	C._seg(head, Vector2(hx + 2.5, hy - 0.5), Vector2(hx + 4.5, hy - 1.0 - m), P.CLOTH_CREAM[3], 1)
+	C._seg(head, Vector2(hx + 2.5, hy + 1.0), Vector2(hx + 4.5, hy + 1.5 + m), P.CLOTH_CREAM[2], 1)
+	var F := _layer()
+	for part: Image in [far, near, body, head]:
+		C._layer_on(F, part)
+	C._ink(F)
+	if atk == 1:
+		_speed(F, roundi(bx) - 8, [roundi(32.0 + oy), roundi(35.0 + oy), roundi(38.0 + oy)])
+	elif atk == 2:
+		C._burst(F, Vector2(hx + 6.0, hy), false)
+	_clip(F)
+	return F
+
+## Down: flipped on its back, pale belly up, six legs curled in the air, eye shut.
+static func _swarmer_down() -> Image:
+	var legs := _layer()
+	for k in 6:
+		var x := 13.0 + k * 2.6
+		var top := 30.0 + absf(k - 2.5) * 0.8
+		var c: Color = P.STALKER[2] if k % 2 == 0 else P.STALKER[1]
+		C._seg(legs, Vector2(x, 36), Vector2(x - 1.0, top), c, 1)
+		C._seg(legs, Vector2(x - 1.0, top), Vector2(x + 0.5, top - 1.5), c, 1)
+	var body := _layer()
+	Px.ellipse(body, 19.0, 38.0, 6.5, 3.6, P.STALKER[2])
+	Px.ellipse(body, 25.5, 38.5, 3.5, 2.8, P.STALKER[2])
+	C._shade_blob(body, 21.0, 36.0, 9.0, 4.0, P.STALKER, 1, 3)
+	for x in range(14, 27):
+		Px.tint(body, x, 35, P.CLOTH_CREAM[1])
+		Px.tint(body, x, 36, P.CLOTH_CREAM[0] if x % 3 == 0 else P.CLOTH_CREAM[1])
+	var spots := _layer()
+	Px.rect(spots, 14, 39, 3, 2, KEY[2])
+	Px.rect(spots, 19, 40, 3, 2, KEY[1])
+	_stamp(body, spots)
+	var head := _layer()
+	C._seg(head, Vector2(31, 37), Vector2(35, 34), P.STALKER[1], 1)
+	Px.shaded_ellipse(head, 30.0, 39.0, 3.0, 2.4, P.STALKER, 1, 3, false, 0.6)
+	Px.rect(head, 30, 38, 2, 1, P.INK)
+	Px.put(head, 33, 40, P.CLOTH_CREAM[2])
+	Px.put(head, 34, 41, P.CLOTH_CREAM[2])
+	var F := _layer()
+	for part: Image in [legs, body, head]:
+		C._layer_on(F, part)
+	C._ink(F)
+	_clip(F)
+	return F
+
+# --- Gun turret: a twin-barrel gun on a stone emplacement, KEY banner on the base, KEY pennant on a pole ----
+
+const FLAG_W := [[0.0, 1.0], [1.0, 0.0], [0.0, -1.0], [-1.0, 0.0]]
+const GUN_RC := [2, 1, 0]
+
+static func _gun_frames() -> Dictionary:
+	var idle: Array = []
+	for i in 2:
+		idle.append(_gun({"fl": i * 2}))
+	var walk: Array = []
+	for g in 4:
+		walk.append(_gun({"fl": g}))
+	var atk: Array = []
+	for a in 3:
+		var rc: int = GUN_RC[a]
+		atk.append(_gun({"fl": a, "gx": -rc, "atk": a}))
+	return _pack(idle, walk, atk, _gun_down())
+
+static func _pennant(L: Image, top: Vector2, fl: int) -> void:
+	var w: Array = FLAG_W[fl % 4]
+	var w1: float = w[0]
+	var w2: float = w[1]
+	Px.poly(L, PackedVector2Array([top, top + Vector2(-5, 0.5 + w1), top + Vector2(-10, 1.5 + w2),
+		top + Vector2(-5, 3.5 + w1), top + Vector2(0, 5)]), KEY[2])
+	C._seg(L, top, top + Vector2(-5, 0.5 + w1), KEY[3], 1)
+	C._seg(L, top + Vector2(0, 4), top + Vector2(-5, 3.5 + w1), KEY[1], 1)
+
+static func _gun_base(broken: bool) -> Image:
+	var S := _layer()
+	if broken:
+		Px.poly(S, PackedVector2Array([Vector2(13, 42), Vector2(35, 42), Vector2(33.5, 35), Vector2(30, 33),
+			Vector2(28.5, 30), Vector2(15, 30)]), P.STONE[2])
+	else:
+		Px.poly(S, PackedVector2Array([Vector2(13, 42), Vector2(35, 42), Vector2(33, 30), Vector2(15, 30)]),
+			P.STONE[2])
+	C._shade_blob(S, 22.0, 31.0, 13.0, 9.0, P.STONE, 1, 3)
+	_masonry(S, 30, 41)
+	var bw := 13 if broken else 20
+	Px.rect(S, 14, 28, bw, 2, P.WOOD[2])
+	Px.rect(S, 14, 28, bw, 1, P.WOOD[3])
+	return S
+
+static func _banner(K: Image, torn: bool) -> void:
+	var pts := PackedVector2Array([Vector2(20, 31), Vector2(28, 31), Vector2(28, 37), Vector2(24, 39.5),
+		Vector2(20, 37)])
+	if torn:
+		pts = PackedVector2Array([Vector2(20, 31), Vector2(28, 31), Vector2(28, 34), Vector2(26, 36),
+			Vector2(24.5, 33.5), Vector2(22, 37), Vector2(20, 35)])
+	Px.poly(K, pts, KEY[2])
+	for y in range(31, 40):
+		Px.tint(K, 20, y, KEY[3])
+		Px.tint(K, 27, y, KEY[1])
+	if not torn:
+		Px.rect(K, 23, 33, 2, 2, P.CLOTH_CREAM[3])
+		Px.put(K, 24, 34, P.CLOTH_CREAM[2])
+	Px.rect(K, 19, 30, 10, 1, P.BRASS[2])
+
+static func _gun(q: Dictionary) -> Image:
+	var fl: int = q.get("fl", 0)
+	var gx: int = q.get("gx", 0)
+	var atk: int = q.get("atk", -1)
+	var pole := _layer()
+	_pennant(pole, Vector2(15, 10), fl)
+	Px.rect(pole, 15, 10, 2, 20, P.WOOD[1])
+	Px.rect(pole, 15, 10, 1, 20, P.WOOD[2])
+	Px.rect(pole, 15, 9, 2, 1, P.BRASS[3])
+	var base := _gun_base(false)
+	var K := _layer()
+	_banner(K, false)
+	var gun := _layer()
+	Px.rect(gun, 22, 25, 3, 5, P.METAL[1])
+	Px.rect(gun, 22, 25, 1, 5, P.METAL[2])
+	Px.rect(gun, 15 + gx, 20, 3, 5, P.LEATHER[1])
+	Px.rect(gun, 15 + gx, 20, 3, 1, P.LEATHER[2])
+	Px.rect(gun, 17 + gx, 19, 12, 7, P.METAL[2])
+	Px.rect(gun, 17 + gx, 19, 12, 1, P.METAL[3])
+	Px.rect(gun, 17 + gx, 25, 12, 1, P.METAL[1])
+	Px.rect(gun, 18 + gx, 22, 9, 1, P.METAL[1])
+	var drum := _layer()
+	Px.shaded_ellipse(drum, 21.5 + gx, 17.5, 3.2, 2.8, P.BRASS, 1, 4, false, 0.6)
+	var shield := _layer()
+	Px.rect(shield, 28 + gx, 15, 3, 13, P.METAL[3])
+	Px.rect(shield, 28 + gx, 15, 1, 13, P.METAL[4])
+	Px.rect(shield, 30 + gx, 15, 1, 13, P.METAL[1])
+	Px.put(shield, 29 + gx, 17, P.METAL[1])
+	Px.put(shield, 29 + gx, 25, P.METAL[1])
+	var bar := _layer()
+	Px.rect(bar, 31 + gx, 20, 10, 1, P.METAL[4])
+	Px.rect(bar, 31 + gx, 21, 10, 1, P.METAL[2])
+	Px.rect(bar, 31 + gx, 22, 10, 1, P.METAL[3])
+	Px.rect(bar, 31 + gx, 23, 10, 1, P.METAL[1])
+	for bx: int in [32, 36]:
+		Px.rect(bar, bx + gx, 20, 1, 4, P.BRASS[2])
+	Px.rect(bar, 40 + gx, 20, 1, 4, P.METAL[1])
+	var F := _layer()
+	for part: Image in [pole, base, K, gun, drum, shield, bar]:
+		C._layer_on(F, part)
+	C._ink(F)
+	var mz := Vector2(42 + gx, 21)
+	if atk == 0:
+		_muzzle(F, mz)
+	elif atk == 1:
+		_puff(F, mz + Vector2(2, -1), 2.5)
+		for c: Vector2 in [Vector2(25, 13), Vector2(19, 11)]:
+			C._fx_put(F, roundi(c.x), roundi(c.y), P.BRASS[3])
+			C._fx_put(F, roundi(c.x), roundi(c.y) + 1, P.BRASS[1])
+	elif atk == 2:
+		_puff(F, mz + Vector2(3, -4), 3.0)
+		_puff(F, mz + Vector2(0, -9), 2.0)
+		C._fx_put(F, 27, 9, P.BRASS[3])
+		C._fx_put(F, 27, 10, P.BRASS[1])
+	_clip(F)
+	return F
+
+## Muzzle flash on empty pixels: a WHITE core, a FIRE[4] tongue between the barrels, FIRE[3] spikes.
+static func _muzzle(F: Image, p: Vector2) -> void:
+	C._fx_seg(F, p, p + Vector2(5, 0), P.FIRE[4])
+	C._fx_seg(F, p + Vector2(0, 1), p + Vector2(5, 1), P.FIRE[4])
+	C._fx_seg(F, p + Vector2(1, -1), p + Vector2(4, -4), P.FIRE[3])
+	C._fx_seg(F, p + Vector2(1, 2), p + Vector2(4, 5), P.FIRE[3])
+	C._fx_put(F, roundi(p.x) + 6, roundi(p.y), P.FIRE[2])
+	C._fx_put(F, roundi(p.x) + 6, roundi(p.y) + 1, P.FIRE[2])
+	C._fx_put(F, roundi(p.x), roundi(p.y), P.WHITE)
+	C._fx_put(F, roundi(p.x) + 1, roundi(p.y), P.WHITE)
+	C._fx_put(F, roundi(p.x), roundi(p.y) + 1, P.WHITE)
+
+## Down: notched base, receiver tipped nose-down, a barrel snapped onto the ground, rubble, torn banner,
+## a snapped pole with the pennant in the dirt, smoke.
+static func _gun_down() -> Image:
+	var pole := _layer()
+	Px.rect(pole, 15, 22, 2, 8, P.WOOD[1])
+	Px.put(pole, 16, 21, P.WOOD[1])
+	C._seg(pole, Vector2(3, 40), Vector2(12, 37), P.WOOD[1], 2)
+	Px.poly(pole, PackedVector2Array([Vector2(4, 38), Vector2(9, 37.5), Vector2(6, 41.5)]), KEY[2])
+	var base := _gun_base(true)
+	var K := _layer()
+	_banner(K, true)
+	var gun := _layer()
+	var c := Vector2(22, 24.5)
+	var u := Vector2.from_angle(deg_to_rad(22.0))
+	var n := Vector2(-u.y, u.x)
+	Px.poly(gun, PackedVector2Array([c - u * 6.0 - n * 3.5, c + u * 6.0 - n * 3.5, c + u * 6.0 + n * 3.5,
+		c - u * 6.0 + n * 3.5]), P.METAL[2])
+	C._seg(gun, c - u * 6.0 - n * 3.0, c + u * 6.0 - n * 3.0, P.METAL[3], 1)
+	C._seg(gun, c + u * 6.0 - n * 1.0, c + u * 9.0 - n * 1.0, P.METAL[3], 2)
+	var drum := _layer()
+	Px.shaded_ellipse(drum, 19.0, 19.5, 3.0, 2.6, P.BRASS, 1, 3, false, 0.6)
+	var bar := _layer()
+	Px.rect(bar, 33, 39, 9, 1, P.METAL[4])
+	Px.rect(bar, 33, 40, 9, 1, P.METAL[2])
+	Px.rect(bar, 36, 39, 1, 2, P.BRASS[2])
+	var rub := _layer()
+	for r: Vector3 in [Vector3(10.5, 40.5, 1.5), Vector3(44.0, 40.0, 1.5), Vector3(30.5, 31.5, 1.2)]:
+		Px.shaded_ellipse(rub, r.x, r.y, r.z, r.z, P.STONE, 1, 3, false, 0.5)
+	var F := _layer()
+	for part: Image in [pole, base, K, gun, drum, bar, rub]:
+		C._layer_on(F, part)
+	C._ink(F)
+	_puff(F, Vector2(25, 16), 3.0)
+	_puff(F, Vector2(29, 11), 2.5)
+	_puff(F, Vector2(26, 6), 1.8)
+	_clip(F)
+	return F
+
+# --- Arc turret: a coil mast with insulator rings and a charged sphere, on a stone plinth --------------
+
+const SPARKS := [[Vector2(19, 4), Vector2(29, 10)], [Vector2(28, 3), Vector2(20, 11)],
+	[Vector2(30, 6), Vector2(18, 8)], [Vector2(25, 1), Vector2(23, 13)]]
+const RINGS := [[28.0, 6.5], [22.0, 5.5], [16.0, 4.5]]
+
+static func _arc_frames() -> Dictionary:
+	var idle: Array = []
+	for i in 2:
+		idle.append(_arc(i * 2, -1))
+	var walk: Array = []
+	for g in 4:
+		walk.append(_arc(g, -1))
+	var atk: Array = []
+	for a in 3:
+		atk.append(_arc(a, a))
+	return _pack(idle, walk, atk, _arc_down())
+
+static func _arc_plinth() -> Array:
+	var S := _layer()
+	Px.poly(S, PackedVector2Array([Vector2(14, 42), Vector2(34, 42), Vector2(32, 35), Vector2(16, 35)]),
+		P.STONE[2])
+	Px.rect(S, 18, 30, 12, 5, P.STONE[2])
+	C._shade_blob(S, 22.0, 33.0, 11.0, 8.0, P.STONE, 1, 3)
+	_masonry(S, 30, 41)
+	var K := _layer()
+	Px.rect(K, 19, 36, 10, 4, KEY[2])
+	Px.rect(K, 19, 36, 10, 1, KEY[3])
+	Px.rect(K, 19, 39, 10, 1, KEY[1])
+	for p: Vector2 in [Vector2(25, 36), Vector2(24, 37), Vector2(23, 38), Vector2(24, 38), Vector2(23, 39)]:
+		Px.put(K, roundi(p.x), roundi(p.y), P.WHITE)
+	return [S, K]
+
+static func _arc(sp: int, atk: int) -> Image:
+	var parts: Array = _arc_plinth()
+	var mast := _layer()
+	Px.rect(mast, 22, 11, 4, 20, P.METAL[2])
+	Px.rect(mast, 22, 11, 1, 20, P.METAL[3])
+	Px.rect(mast, 25, 11, 1, 20, P.METAL[1])
+	for y in range(12, 30, 2):
+		Px.rect(mast, 22, y, 4, 1, P.BRASS[2])
+		Px.put(mast, 22, y, P.BRASS[3])
+	parts.append(mast)
+	for r: Array in RINGS:
+		var R := _layer()
+		var ry: float = r[0]
+		var rx: float = r[1]
+		Px.ellipse(R, 24.0, ry, rx, 1.8, P.METAL[2])
+		Px.ellipse(R, 24.0, ry - 0.5, rx - 0.8, 1.0, P.METAL[4])
+		parts.append(R)
+	var orb := _layer()
+	if atk >= 0:
+		Px.shaded_ellipse(orb, 24.0, 7.5, 4.5, 4.5, P.WATER, 2, 4, false, 0.6)
+	else:
+		Px.shaded_ellipse(orb, 24.0, 7.5, 4.5, 4.5, P.METAL, 1, 4, false, 0.5)
+	Px.put(orb, 22, 5, P.WHITE)
+	parts.append(orb)
+	var F := _layer()
+	for part: Image in parts:
+		C._layer_on(F, part)
+	C._ink(F)
+	if atk < 0:
+		var spk: Array = SPARKS[sp % 4]
+		for p: Vector2 in spk:
+			C._fx_put(F, roundi(p.x), roundi(p.y), P.WHITE)
+			C._fx_put(F, roundi(p.x) + 1, roundi(p.y), P.WATER[4])
+			C._fx_put(F, roundi(p.x), roundi(p.y) + 1, P.WATER[3])
+	else:
+		if atk == 0:
+			_bolt(F, PackedVector2Array([Vector2(20, 4), Vector2(18, 2), Vector2(19, 0)]))
+			_bolt(F, PackedVector2Array([Vector2(28, 10), Vector2(30, 12), Vector2(31, 10)]))
+			_bolt(F, PackedVector2Array([Vector2(27, 3), Vector2(29, 1), Vector2(31, 2)]))
+		elif atk == 1:
+			_bolt(F, PackedVector2Array([Vector2(29, 8), Vector2(33, 5), Vector2(36, 10), Vector2(40, 7),
+				Vector2(43, 12), Vector2(47, 9)]))
+			_bolt(F, PackedVector2Array([Vector2(36, 10), Vector2(38, 14), Vector2(41, 15)]))
+		else:
+			_bolt(F, PackedVector2Array([Vector2(29, 9), Vector2(32, 12), Vector2(36, 8), Vector2(39, 13),
+				Vector2(43, 10), Vector2(47, 14)]))
+			C._burst(F, Vector2(44, 12), true)
+		for a in range(0, 360, 30):
+			var h := Vector2(24, 7.5) + Vector2.from_angle(deg_to_rad(float(a))) * 6.5
+			C._fx_put(F, roundi(h.x), roundi(h.y), P.WATER[3])
+	_clip(F)
+	return F
+
+## Down: the mast snapped at the plinth and fallen right, ring plates on it, the sphere cracked in the dirt.
+static func _arc_down() -> Image:
+	var parts: Array = _arc_plinth()
+	var stub := _layer()
+	Px.rect(stub, 22, 25, 4, 6, P.METAL[2])
+	Px.rect(stub, 22, 25, 1, 6, P.METAL[3])
+	Px.put(stub, 22, 24, P.METAL[2])
+	Px.put(stub, 24, 23, P.METAL[2])
+	for y: int in [26, 28]:
+		Px.rect(stub, 22, y, 4, 1, P.BRASS[2])
+	parts.append(stub)
+	var ring := _layer()
+	Px.ellipse(ring, 24.0, 28.0, 6.5, 1.8, P.METAL[2])
+	Px.ellipse(ring, 24.0, 27.5, 5.7, 1.0, P.METAL[4])
+	parts.append(ring)
+	var fall := _layer()
+	var a := Vector2(28, 31)
+	var b := Vector2(40, 38)
+	C._seg(fall, a, b, P.METAL[2], 4)
+	C._seg(fall, a + Vector2(0, -1), b + Vector2(0, -1), P.METAL[3], 1)
+	var dn := (b - a).normalized()
+	var nn := Vector2(-dn.y, dn.x)
+	for t: float in [0.35, 0.7]:
+		var p := a.lerp(b, t)
+		C._seg(fall, p - nn * 4.0, p + nn * 3.0, P.METAL[3], 2)
+	parts.append(fall)
+	var orb := _layer()
+	Px.shaded_ellipse(orb, 42.5, 38.0, 3.5, 3.5, P.METAL, 1, 4, false, 0.5)
+	C._seg(orb, Vector2(41, 35), Vector2(43, 38), P.INK, 1)
+	C._seg(orb, Vector2(43, 38), Vector2(42, 40), P.INK, 1)
+	parts.append(orb)
+	var F := _layer()
+	for part: Image in parts:
+		C._layer_on(F, part)
+	C._ink(F)
+	_puff(F, Vector2(24, 20), 2.5)
+	_puff(F, Vector2(27, 15), 2.0)
+	_puff(F, Vector2(39, 30), 2.0)
+	C._fx_put(F, 46, 33, P.WATER[4])
+	C._fx_put(F, 47, 32, P.WHITE)
+	_clip(F)
+	return F
