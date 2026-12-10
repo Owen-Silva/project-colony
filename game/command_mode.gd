@@ -27,6 +27,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")   # lane cit-view
+const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 
 const ZOOM_MIN := 0.25           # command-mode wheel range (inside main.ZOOM_PRESETS)
@@ -53,6 +54,7 @@ const CREW_TIP := "Citizens run themselves: only the works crew can be selected 
 const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
 
 var main
+var me := 0                      # MP-VIEW: my pid (main._push_me); areas, crew and sites are MY colony's
 var active := false
 var tool := ""                   # "" or an area kind (Orders.KINDS) or AreaStyle.ERASE (lane qol-zones)
 
@@ -473,7 +475,7 @@ func _finish_area(b: Vector2i, sp := Vector2.INF) -> void:
 	var a := _area_from
 	if tool == AreaStyle.ERASE:                  # lane qol-zones
 		for id in _erase_targets(a, b, sp):
-			main.sim.enqueue(Orders.cmd_edit(main.sim.tick, "area_remove", id))
+			main.sim.enqueue(Orders.cmd_edit(main.sim.tick, "area_remove", id))   # ids from MY orders only
 		return
 	var r := _rect(a, b)
 	var x2 := posmod(a.x + (1 - int(r[2]) if r[4] else int(r[2]) - 1), Defs.WORLD_W)
@@ -484,7 +486,7 @@ func _finish_area(b: Vector2i, sp := Vector2.INF) -> void:
 ## click (same tile) = the one area under the cursor (its label first, as the right-click menu picks; screen point
 ## sp, INF = the tile only), a drag = every area the dragged rectangle touches. Sorted ids.
 func _erase_targets(a: Vector2i, b: Vector2i, sp := Vector2.INF) -> Array:
-	var orders = main.sim.orders if main.sim != null else null
+	var orders = my_orders()
 	if orders == null or orders.areas.is_empty():
 		return []
 	if a == b:
@@ -515,7 +517,7 @@ func _draw_preview() -> void:
 	if tool == AreaStyle.ERASE:                  # lane qol-zones: red box, the areas it would remove washed red
 		var ids := _erase_targets(_area_from, _area_to, _area_sp)
 		for id in ids:
-			var ar: Dictionary = main.sim.orders.areas[id]
+			var ar: Dictionary = my_orders().areas[id]
 			var ar_rect := Rect2(cv._tile_pos(int(ar.x), int(ar.y)), Vector2(int(ar.w), int(ar.h)) * TPX)
 			preview.draw_rect(ar_rect, Color(col, 0.28))
 			_dashed(preview, ar_rect, k, col)
@@ -734,12 +736,30 @@ func _sync_tools() -> void:
 		card.tooltip_text = text.replace("  ", "\n")
 
 ## Card + frame only while on and the world is on screen (not the map, title or F1).
+## MP-VIEW: MY orders / colony in a shared world (between steps sim.orders / sim.colony are player 0's); single
+## player returns the sim's own fields, exactly as before.
+func my_orders():
+	if main == null or main.sim == null:
+		return null
+	return MeView.orders(main.sim, me) if MeView.is_mp(main.sim) else main.sim.orders
+
+func my_colony():
+	if main == null or main.sim == null:
+		return null
+	return MeView.colony(main.sim, me) if MeView.is_mp(main.sim) else main.sim.colony
+
+## MP only: my crew count (ViewApi.crew_count reads sim.colony, player 0's between steps). -1 = citizens off.
+func _my_crew() -> int:
+	var c = my_colony()
+	var cz = c.get("cit") if c != null else null
+	return cz.crew_ids().size() if cz != null else -1
+
 func _sync_ui() -> void:
 	var show: bool = active and not main.map_view.visible and not main.title.visible and not main.hud_hidden
 	if ui.visible != show:
 		ui.visible = show
 	if show and crew_chip != null:            # lane cit-view: the crew count (changes rarely: set on change only)
-		var n: int = ViewApi.crew_count(main.sim) if ViewApi.on(main.sim) else -1
+		var n: int = _my_crew() if MeView.is_mp(main.sim) else (ViewApi.crew_count(main.sim) if ViewApi.on(main.sim) else -1)
 		if n != _crew_n:
 			_crew_n = n
 			crew_chip.visible = n >= 0
