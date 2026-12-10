@@ -49,7 +49,12 @@ func _building(m, kind: String, owner := 0) -> int:
 func _crew(m, n: int) -> Array:
 	var DC = load("res://sim/citizens/defs_cit.gd")
 	var cit = m.sim.colony.cit
-	cit.gov.crew_slots = maxi(int(cit.gov.crew_slots), n)
+	# Lane cit-progress: new worlds open with START_CREW places and families may have joined. Close the places first
+	# (a leaver's place is otherwise offered round at once, citizens.gd set_job _crew_call), clear, then open n.
+	cit.gov.crew_slots = 0
+	for aid in Array(cit.crew_ids()):
+		cit.set_job(int(aid), DC.Job.NONE, 0)
+	cit.gov.crew_slots = n
 	var out: Array = []
 	for a in m.sim.colony.agents:
 		if out.size() < n and int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0:
@@ -104,6 +109,11 @@ func scene_test_bldg_crew_off_world_unchanged(t) -> void:
 
 func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	var m = _new_main(t, true)
+	# Lane cit-progress-2: this test was written for a world that opens with no crew places. With START_CREW the
+	# families fill 3 places in the first steps and their queued reviews then pull a hand-made crew member off the
+	# crew mid-test (run 48506116721: B gone from the roster). Close the places before the first tick: the world the
+	# test was written for, exactly (attach only sets crew_slots; the new-world START_CREW check is test_gov_screen's).
+	m.sim.colony.cit.gov.crew_slots = 0
 	_steps(m, 3)
 	m.cit_ui.sync()
 	var s = m.sim

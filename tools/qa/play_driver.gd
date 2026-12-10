@@ -727,6 +727,7 @@ func _do(c: Dictionary) -> void:
 		"attack": await _attack(bool(c.on), int(c.get("id", 0)))
 		"set_target", "set_restock", "set_priority", "auto_assign":
 			await _act("rule_" + String(c.type), await _rule(c), c)
+		"cit_crew": await _act("crew", await _crew(int(c.get("slots", 0)), int(c.get("pay", -1))), c)
 		_: _assist(c)
 
 ## Records an action result; a failed one goes through as ASSIST so the run continues.
@@ -1166,6 +1167,69 @@ func _research(id: String, queue: bool) -> bool:
 	await qa.tap(KEY_R)
 	if not await qa.until(func(): return not ts.is_open(), 1.0):
 		_anomaly("modal", "R did not close the tech screen", "HIGH")
+		await qa.esc_clear()
+	return ok
+
+## Lane cit-progress: the brain's works crew order as a player gives it: 6 opens the Government screen, the Works crew
+## tab, Hire crew (no places yet) or + / +5 until the places read the brain's number (UiApi.crew, after the sim took
+## each order), then 6 closes it. False (the order then goes through as ASSIST) if a step did not answer.
+## Works crew order: places up to `slots`, then the pay to `pay` (-1 = leave it) with the screen's pay buttons.
+func _crew(slots: int, pay: int = -1) -> bool:
+	var ui = main.get("cit_ui")
+	var g = ui.gov if ui != null else null
+	if g == null or not UiApi.on(main.sim):
+		_anomaly("crew", "no Government screen (main.cit_ui.gov) in a citizens world", "MED")
+		return false
+	await qa.tap(KEY_6)
+	if not await qa.until(func(): return g.is_open(), 1.5):
+		_anomaly("crew", "6 did not open the Government screen", "HIGH")
+		await qa.esc_clear()
+		return false
+	var tab := qa.node("Tab_crew", g.root) as Control
+	if tab == null:
+		_anomaly("crew", "no Works crew tab (Tab_crew)", "MED")
+	else:
+		await qa.click(tab)
+		await qa.frames(2)
+	var ok := false
+	for i in 8:
+		var cur := int(UiApi.crew(main.sim).get("slots", 0))
+		if cur == slots:
+			ok = true
+			break
+		# Lane cit-progress-2: the brain also cuts a place when the public food can't pay the crew (CrewDown).
+		var bname := "CrewDown" if cur > slots else ("HireCrew" if cur == 0 else ("CrewUp5" if slots - cur >= 5 else "CrewUp"))
+		var btn := qa.node(bname, g.root) as Control
+		if btn == null:
+			_anomaly("crew", "no %s button on the Works crew tab (places %d, want %d)" % [bname, cur, slots], "MED")
+			break
+		await qa.click(btn)
+		if not await qa.until(func(): return int(UiApi.crew(main.sim).get("slots", 0)) != cur, 2.0):
+			await _shot_anomaly("crew", "%s did not change the places (%d, want %d)" % [bname, cur, slots], "MED")
+			break
+	if ok and pay >= 0:
+		for i in 22:
+			var cp := int(UiApi.crew(main.sim).get("pay", 0))
+			if cp == pay:
+				break
+			var pname := "PayUp" if cp < pay else "PayDown"
+			var pbtn := qa.node(pname, g.root) as Control
+			if pbtn == null:
+				_anomaly("crew", "no %s button on the Works crew tab (pay %d, want %d)" % [pname, cp, pay], "MED")
+				ok = false
+				break
+			await qa.click(pbtn)
+			if not await qa.until(func(): return int(UiApi.crew(main.sim).get("pay", 0)) != cp, 2.0):
+				await _shot_anomaly("crew", "%s did not change the pay (%d, want %d)" % [pname, cp, pay], "MED")
+				ok = false
+				break
+		if ok and int(UiApi.crew(main.sim).get("pay", 0)) != pay:
+			ok = false
+	if not got.has("crew_screen_shot"):
+		got["crew_screen_shot"] = true
+		await qa.shot("gov_crew")
+	await qa.tap(KEY_6)
+	if not await qa.until(func(): return not g.is_open(), 1.0):
 		await qa.esc_clear()
 	return ok
 
@@ -2229,6 +2293,16 @@ func _status() -> void:
 		row["approval"] = UiApi.approval(s)
 		row["petitions"] = UiApi.petitions(s).size()
 		row["shortage"] = str(UiApi.shortage(s)).left(160)
+		var cr := UiApi.crew(s)          # lane cit-progress: the works crew and the player's public side
+		row["crew"] = "%d/%d@%d" % [int(cr.get("hired", 0)), int(cr.get("slots", 0)), int(cr.get("pay", 0))]
+		row["pub_sites"] = UiApi.public_sites(s).size()
+		var pw := 0
+		var pcap := 0
+		for b in c.buildings:
+			if b.done and int(b.get("own", 0)) == 0:
+				pw += int(b.workers)
+				pcap += int(Defs.bdef(b.kind).get("cap", 0))
+		row["pub_workers"] = "%d/%d" % [pw, pcap]
 	row["chartered"] = Charter.chartered(c)
 	if Charter.chartered(c):
 		row["econ"] = str(c.econ.snapshot().get("ind", {})).left(300)

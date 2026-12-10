@@ -563,6 +563,9 @@ func set_job(aid: int, job: int, jt: int) -> void:
 	elif job != DC.Job.CREW and ci >= 0:
 		_crew.remove_at(ci)
 		host.cit_set_gov(aid, false)
+		if _crew.is_empty() and gov.crew_slots > 0:
+			# Lane cit-progress: an empty crew stops every public building and public site, and nothing else says so.
+			log_line("The works crew is empty: its last member left for better work. Public buildings stand idle; raise the pay (Government, Works crew).")
 		if crew_open():
 			_crew_call(household_of(aid))   # lane cit-crew2: the place they left is offered round at once
 	count_stat("job_changes")

@@ -8,6 +8,7 @@ const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-progress: START_CREW
 
 static func _key(k: Key, pressed := true) -> InputEventKey:
 	var e := InputEventKey.new()
@@ -121,8 +122,11 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	var g = m.cit_ui.gov
 	_tap(m, KEY_6)
 	t.check(g.is_open() and m.menus.open_slot() == 5, "6 opens the Government screen")
+	t.check(int(UiApi.crew(m.sim).slots) == HostColony.START_CREW, "a new citizens world opens with %d crew places: %d" % [
+		HostColony.START_CREW, int(UiApi.crew(m.sim).slots)])
+	m.sim.colony.cit.gov.crew_slots = 0        # lane cit-progress: the hire flow below starts from a crew of 0 (an old save's)
 	g.show_tab("crew")
-	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew starts at 0 with the hire button shown")
+	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew at 0 shows the hire button")
 	var site := _public_site(m)
 	t.check(site > 0, "placed a public site")
 	g.refresh()
@@ -254,10 +258,19 @@ func _public_building(m, kind: String) -> int:
 func scene_test_crew_roster_and_move(t) -> void:
 	var DC = load("res://sim/citizens/defs_cit.gd")
 	var m = _new_main(t, true)
+	# Lane cit-progress-2: written for a world that opens with no crew places. With START_CREW the families fill 3
+	# places in the first steps and their queued reviews later pull a hand-made crew member off the crew (run
+	# 48506116721: crew[1] gone from roster_go, SCRIPT ERROR at the Go check). Close the places before the first tick.
+	m.sim.colony.cit.gov.crew_slots = 0
 	_steps(m, 3)
 	m.cit_ui.sync()
 	var s = m.sim
 	var cit = s.colony.cit
+	# Lane cit-progress: new worlds open with START_CREW places and families may have joined. Close the places first
+	# (a leaver's place is otherwise offered round at once, citizens.gd set_job _crew_call), clear, then open 3.
+	cit.gov.crew_slots = 0
+	for aid in Array(cit.crew_ids()):
+		cit.set_job(int(aid), DC.Job.NONE, 0)
 	cit.gov.crew_slots = 3
 	var crew: Array = []
 	for a in s.colony.agents:
