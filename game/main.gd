@@ -28,6 +28,7 @@ const SleepNode = preload("res://game/sleep.gd")   # lane qol: sleep through the
 const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const DevBadge = preload("res://ui/dev_badge.gd")   # lane dev-channel
 const WorldStore = preload("res://game/world_store.gd")
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 const UiPrefs = preload("res://ui/ui_prefs.gd")
@@ -69,6 +70,7 @@ const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
+const STOW_DB := -9.0                 # lane mp-ux: the Q stow click, this many dB under ui_click (soft, same ui bus)
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
 
 var sim
@@ -223,6 +225,8 @@ var command                   # lane command: game/command_mode.gd (V: free came
 var build_mode                # lane buildmode: game/build_mode.gd (1: free camera + docked picker, place anywhere in the zone)
 
 func _ready() -> void:
+	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
+		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
@@ -328,6 +332,8 @@ func _ready() -> void:
 	hud.prefs = prefs
 	add_child(hud)
 	hud.quit_to_title.connect(quit_to_title)
+	if hud.tab_list != null:   # lane mp-ux: a Tab tap in multiplayer (a hold shows the players list instead)
+		hud.tab_list.people_tapped.connect(func(): press_menu(menus.slot_of("people")))
 	hud.resume_pressed.connect(close_menu)
 	hud_colony = ColonyHud.new()
 	add_child(hud_colony)
@@ -371,6 +377,8 @@ func _ready() -> void:
 	title.prefs = prefs
 	title.seed_hint = _arg("seed")
 	add_child(title)
+	if DevBadge.wanted():                      # lane dev-channel: "DEV <sha> <date>" (dev builds only)
+		add_child(DevBadge.new())
 	title.new_world.connect(_on_new_world)
 	title.play_world.connect(play_world)
 	title.host_world.connect(host_world)       # lane lockstep
@@ -940,7 +948,10 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
 		KEY_B: open_waypoint_here()   # mapfog
-		KEY_TAB: press_menu(menus.slot_of("people"))
+		KEY_TAB:   # lane mp-ux: multiplayer = hold for the players list, tap (on release) for People; open People closes at once
+			var people: int = menus.slot_of("people")
+			if menus.open_slot() == people or hud.tab_list == null or not hud.tab_list.tab_down():
+				press_menu(people)
 		KEY_V: press_menu(menus.slot_of("command"))   # lane command: command mode (= menu slot 2)
 		KEY_G: press_menu(menus.slot_of("economy"))   # lane econui: economy window (= menu slot 6; locked before the charter)
 		KEY_T: open_console("")
@@ -1175,7 +1186,7 @@ func swap_hand() -> void:
 func stow_hand() -> void:
 	if build_kind != "":
 		recent = [build_kind]
-		ui_sound("ui_click")   # lane prewarm: the building went to the off-hand (an empty hand stays silent)
+		ui_sound("ui_click", STOW_DB)   # lane prewarm / mp-ux: a soft click as it goes to the off-hand (an empty hand stays silent)
 	set_hand("", false)
 
 func _sync_hand() -> void:
@@ -2006,9 +2017,10 @@ func try_place() -> bool:
 	return true
 
 ## Lane sfx: a UI / build sound (game/audio/sfx.gd). View-only: no state, no RNG; silent when there is no Sfx node.
-func ui_sound(id: String) -> void:
+## db: added to the id's own level (lane mp-ux: the soft Q stow click).
+func ui_sound(id: String, db := 0.0) -> void:
 	if sfx != null:
-		sfx.play(id)
+		sfx.play(id, "", db)
 
 func _update_ghost() -> void:
 	if selection != null and selection.hides_ghost() and not map_view.visible:

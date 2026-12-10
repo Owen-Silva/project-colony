@@ -57,7 +57,7 @@ const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the 
 # panel; join / leave / removed toasts come from roster diffs. Single player: no session, so none of it shows.
 const ROSTER_POLL_MS := 1000     # backstop for a session that does not emit roster_changed (clients): signature only
 var players_chip                 # ui/players_chip.gd
-var tab_list                     # ui/tab_list.gd (hold ` for the players list with ping; lane ping-list)
+var tab_list                     # ui/tab_list.gd (hold Tab or ` for the players list with ping; lanes ping-list, mp-ux)
 var players_panel                # ui/players_panel.gd (shared with the People screen, group "players_panel")
 var _sess = null                 # the session the chip follows (null = single player)
 var _sess_id := 0
@@ -667,15 +667,16 @@ func _build_notice() -> void:
 	_notice_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(_notice_line)
 
-## Per frame while a notice is live (from set_status): hidden (and its time held) while F1 / a screen hides the badge
-## or a full-screen window is open, else placed. Off once its time is up.
+## Per frame while a notice is live (from set_status): hidden (and its time held) while F1 / a screen hides the badge,
+## a full-screen window is open or the held players list (Tab / backtick) is up, else placed. Off once its time is up.
 func _tick_notice() -> void:
 	var now := Time.get_ticks_msec()
 	if now >= _notice_until:
 		_notice_until = 0
 		notice_box.visible = false
 		return
-	var hold := not _status_off.is_empty() or not open_screen_rects().is_empty()
+	var hold: bool = not _status_off.is_empty() or not open_screen_rects().is_empty() \
+		or (tab_list != null and tab_list.shown)
 	if hold:
 		_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
 	if notice_box.visible == hold:

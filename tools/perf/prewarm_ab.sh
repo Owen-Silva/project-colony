@@ -3,6 +3,7 @@
 # Each run is tools/perf/cloud_spike.sh for ONE world, with every shader disk cache wiped first so each process starts
 # cold (a second Godot process in a job is otherwise warm). Configs (env for game/prewarm.gd):
 #   on    = shipped (no env)            off   = COLONY_PREWARM=0
+#   nosw  = the prewarm without its draw-state swatch (COLONY_PREWARM_SWATCH=0; lane prewarm7)
 # (round 3 also had "press" = a COLONY_PREWARM_PRESS=1 menu-bar probe: no gain, removed.)
 # ORDER (default "on off off on") runs per world in that order, worlds interleaved, to cancel runner drift.
 #   cloudtest --committed ... -- "WORLDS='s7 sb7' GDAYS=4 bash tools/perf/prewarm_ab.sh"
@@ -35,6 +36,7 @@ for cfg in $ORDER; do
 		case "$cfg" in
 			on) EV="" ;;
 			off) EV="COLONY_PREWARM=0" ;;
+			nosw) EV="COLONY_PREWARM_SWATCH=0" ;;
 			*) echo "unknown cfg $cfg"; continue ;;
 		esac
 		rm -rf qa_out/soak                        # cloud_spike.sh greps every *_game.log: only this run's
