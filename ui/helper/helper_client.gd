@@ -4,8 +4,9 @@ extends RefCounted
 ## inside poll()), and the owner calls poll() once per frame while busy() (the panel does it from _process).
 ## Tests drive poll() in a loop against a local fake endpoint.
 ##
-## Sends exactly two things: the per-install id (random, kept in user://helper_id.cfg) and, for /v1/ask, the
-## question text. Headers: Content-Type, Accept, User-Agent "ProjectColony-helper". No save data, no game state.
+## Sends the per-install id (random, kept in user://helper_id.cfg) and, for /v1/ask, the question text plus the
+## optional "world" text summary (ui/helper/world_snapshot.gd: only what the asking player can see, at most
+## WORLD_MAX characters). Headers: Content-Type, Accept, User-Agent "ProjectColony-helper". No save file.
 
 signal finished(result: Dictionary)
 
@@ -17,6 +18,7 @@ const ID_PATH := "user://helper_id.cfg"
 const TIMEOUT_S := 60.0
 const MAX_BODY := 64 * 1024      # a longer response is cut off and reported as bad_response
 const QUESTION_MAX := 400        # API.md: 1-400 characters after trimming
+const WORLD_MAX := 6000          # API.md: the optional world snapshot, at most 6000 characters
 
 var base_url := DEFAULT_URL
 var id_path := ID_PATH
