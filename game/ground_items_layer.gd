@@ -1,6 +1,7 @@
 extends Node2D
 ## Things lying on the ground and the loads people carry (DESIGN "Hauling (real carrying)", lane hauling-view).
-## VIEW ONLY: reads sim.colony.ground (sim/hauling.gd) and the colonists, never writes game state.
+## VIEW ONLY: reads sim.colony.ground (sim/hauling.gd) and the colonists, never writes game state. Multiplayer:
+## this layer draws MY colony's ground + carriers and keeps one child helper layer per other player (see `pid`).
 ##
 ## Piles (felled trunks, log piles, stone / ore / coal heaps; sprites from game/art/haul_art.gd):
 ##  - per chunk that holds piles: one flat CanvasItem in THIS node (under the y-sorted world: pile shadows) +
@@ -25,6 +26,7 @@ const Defs = preload("res://sim/defs.gd")
 const Hauling = preload("res://sim/hauling.gd")
 const Art = preload("res://game/art/art.gd")
 const Px = preload("res://game/art/px.gd")
+const MeView = preload("res://game/me_view.gd")
 const R = Defs.Res
 const TPX := Defs.TILE_PX
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
@@ -59,6 +61,14 @@ var atlas: Texture2D
 ## that tile, so the static trunk waits (see the HOOK breakfx line in main.gd and refresh_tile()).
 var hide_trunk := Callable()
 var view_px := Vector2.ZERO           # tests: view size in world px instead of the viewport's (headless is 64x64)
+## MP-VIEW: `me` = my pid (pushed by main). `pid` -1 = the main layer (draws MY colony's ground: me); >= 0 = a helper
+## layer (a child of the main layer, MP only) bound to another player's colony. Every Hauling ground keeps exactly
+## one drainer: the main layer takes me's, each helper one other pid's. One player: no helper ever exists.
+var me := 0
+var pid := -1
+var _helpers: Array = []              # MP only: child helper layers, one per other pid
+var _hp_n := -1                       # players.size() the helper pids were assigned for
+var _hp_me := -1                      # me the helper pids were assigned for
 
 var _ground = null                    # the sim's Hauling (identity changes on new game / load)
 var _ver := -1                        # ground.version last synced
@@ -102,6 +112,8 @@ func _r(name: String) -> Array:
 
 ## Redraw the chunk holding this tile (breakfx: a fall finished, show the static trunk now).
 func refresh_tile(tile: Vector2i) -> void:
+	for h in _helpers:
+		h.refresh_tile(tile)
 	_ver = -1
 	for k in _live:
 		var e: Dictionary = _live[k]
@@ -134,7 +146,14 @@ func _process(_delta: float) -> void:
 	if main == null or main.sim == null or ysort == null:
 		return
 	var sim = main.sim
-	var g = sim.colony.ground
+	if pid < 0:
+		if not _helpers.is_empty() or MeView.is_mp(sim):
+			_sync_helpers(sim)
+	elif pid >= sim.players.size() or not MeView.is_mp(sim):
+		if _ground != null:
+			_reset(null)                               # (helper with no colony: draw nothing)
+		return
+	var g = _col(sim).ground
 	if g != _ground:
 		_reset(g)
 	var tick: int = sim.tick
@@ -149,6 +168,49 @@ func _process(_delta: float) -> void:
 		_scan_carriers(sim)
 	if not _car.is_empty():
 		_place_carriers()
+
+## The colony this layer draws: the sim's (= player 0's) with one player, as always; else me's (main layer) or the
+## helper's pid's.
+func _col(sim):
+	if pid < 0 and not MeView.is_mp(sim):
+		return sim.colony
+	return MeView.colony(sim, me if pid < 0 else pid)
+
+## MP only (main layer): one helper per other player, pids reassigned when the player count or me changes (an
+## int compare per frame otherwise). A helper whose pid changes sees a new ground and resets itself.
+func _sync_helpers(sim) -> void:
+	var n: int = sim.players.size() if MeView.is_mp(sim) else 1
+	if n == _hp_n and me == _hp_me:
+		for h in _helpers:
+			if h.view_px != view_px:
+				h.view_px = view_px
+		return
+	_hp_n = n
+	_hp_me = me
+	var mine := me if me >= 0 and me < n else 0          # MeView.colony's fallback: never two drainers of one ground
+	var need := n - 1
+	while _helpers.size() < need:
+		var h = get_script().new()
+		h.main = main
+		h.ysort = ysort
+		h.art = art
+		h.atlas = atlas
+		h._hb = _hb
+		h._rec = _rec                                 # same art: share the sprite record cache
+		add_child(h)                                  # this layer sits at (0, 0): the helper's chunk shadows line up
+		_helpers.append(h)
+	var j := 0
+	for p in n:
+		if p == mine or j >= need:
+			continue
+		_helpers[j].pid = p
+		j += 1
+	for i in range(j, _helpers.size()):
+		_helpers[i].pid = 1 << 20                     # out of range: draws nothing (releases its draws)
+	for h in _helpers:
+		h.me = me
+		h.view_px = view_px
+		h.hide_trunk = hide_trunk
 
 func _reset(g) -> void:
 	for k in _live.keys():
@@ -395,7 +457,7 @@ func _scan_carriers(sim) -> void:
 	scans += 1
 	_seen.clear()
 	var ags = main.colony_view.get("_ags") if main.colony_view != null else null
-	for a in sim.colony.agents:
+	for a in _col(sim).agents:
 		if a.inside:
 			continue
 		var t = a.task
