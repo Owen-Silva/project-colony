@@ -57,6 +57,11 @@ var _mk_offer := PackedInt64Array()
 var _mk_want := PackedInt64Array()
 var _mk_value := PackedInt64Array()
 var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day clears (part of the ledger)
+# Lane charter-handover (CITIZENS_CONTRACT 4.4): the town signed its charter. The money economy runs it now: every good
+# is public (claims, carry and escrow went to `pub` at the handover), no market day, no family projects, no reviews;
+# the levers the economy replaces (rations, levy, shelter grant, bounties, petitions) are refused. Saved and hashed
+# only when set, so an unchartered town's save and hash are unchanged.
+var chartered := false
 # Profiling (lane cit-perf-2, bench only: tools/perf/cit_tick_bench.gd --prof): the host sets prof_clock (a usec
 # counter; nothing here reads a clock itself) while its prof_on is set; usec summed into `prof` per part of step:
 # [pay_crew, clock review, event reviews, planner.step, poll_siting, land.step, market, reviews run, the host's
@@ -132,6 +137,9 @@ func form_landing(groups: Array) -> void:
 # --- Tick -------------------------------------------------------------------------------------------------------
 
 func step(tick: int) -> void:
+	if chartered:
+		_step_chartered(tick)
+		return
 	if prof_clock.is_valid():
 		_step_prof(tick)
 		return
@@ -163,6 +171,51 @@ func step(tick: int) -> void:
 		_poll_siting(tick)
 	land.step(tick)
 	_market_step(day, heavy)
+
+## Lane charter-handover: a chartered town's step. The works crew is still paid (it staffs the public buildings) and
+## the land still grows back; families no longer review, plan, build or trade (the economy does).
+func _step_chartered(tick: int) -> void:
+	_tick = tick
+	if hh == null:
+		return
+	gov.pay_crew(self, int(host.cit_day()))
+	land.step(tick)
+
+## Lane charter-handover: the town signs its charter (the host calls this right after the economy accepted it). The
+## families' goods (claims, the levy carry, a market day's escrow) become public stock (the economy pays the families
+## their value in money: ECON_CONTRACT 3.1a); open bounties close; the market day stops. Stock is unchanged.
+func handover() -> void:
+	if chartered or hh == null:
+		return
+	if _mk_state != 0:
+		for i in _mk_ids.size():
+			for r in RES:
+				pub[r] += _mk_escrow[i * RES + r]
+	_mk_state = 0
+	_mk_i = 0
+	_mk_ids = PackedInt32Array()
+	_mk_offer = PackedInt64Array()
+	_mk_want = PackedInt64Array()
+	_mk_value = PackedInt64Array()
+	_mk_escrow = PackedInt64Array()
+	for h in hh.ids():
+		for r in RES:
+			var k: int = h * RES + r
+			var c: int = hh.claims[k]
+			if c > 0:
+				pub[r] += c
+			hh.claims[k] = 0
+			hh.carry[k] = 0
+	var open: Array = []
+	for b in gov.bounties:
+		open.append(int(b.id))
+	for id in open:
+		gov._bounty_cmd({"op": "cancel", "id": id}, self)
+		bounty_closed(id)
+	_siting = PackedInt32Array()
+	_evq = PackedInt32Array()
+	chartered = true
+	log_line("The town signed its charter: the families' goods went to the public stores, paid for in money")
 
 ## step() with each part timed into `prof` (same calls, same order; attribution only).
 func _step_prof(tick: int) -> void:
@@ -646,6 +699,9 @@ func _crew_trim(hid: int) -> void:
 func deposit(owner: int, r: int, n: int) -> void:
 	if n <= 0 or r < 0 or r >= RES:
 		return
+	if chartered:                  # lane charter-handover: every good is public after the charter
+		pub[r] += n
+		return
 	if owner < 0:                  # lane gov-laws: a bounty taker's load: public goods, the bounty pays the family
 		pub[r] += n
 		gov.bounty_delivered(self, (-owner) / DC.BOUNTY_CO, (-owner) % DC.BOUNTY_CO, r, n)
@@ -665,7 +721,7 @@ func deposit(owner: int, r: int, n: int) -> void:
 func redeposit(owner: int, r: int, n: int) -> void:
 	if n <= 0 or r < 0 or r >= RES:
 		return
-	if owner <= 0 or not hh.is_alive(owner):
+	if chartered or owner <= 0 or not hh.is_alive(owner):
 		pub[r] += n
 		return
 	hh.claims[owner * RES + r] += n
@@ -673,7 +729,7 @@ func redeposit(owner: int, r: int, n: int) -> void:
 func take(owner: int, r: int, n: int) -> int:
 	if n <= 0 or r < 0 or r >= RES:
 		return 0
-	if owner <= 0 or not hh.is_alive(owner):
+	if chartered or owner <= 0 or not hh.is_alive(owner):
 		var x: int = mini(n, pub[r])
 		pub[r] -= x
 		return x
@@ -684,7 +740,7 @@ func take(owner: int, r: int, n: int) -> int:
 func held(owner: int, r: int) -> int:
 	if r < 0 or r >= RES:
 		return 0
-	if owner <= 0:
+	if chartered or owner <= 0:
 		return pub[r]
 	return hh.claim(owner, r) if hh.is_alive(owner) else 0
 
@@ -693,13 +749,15 @@ func transfer(from: int, to: int, r: int, n: int) -> int:
 	var x := take(from, r, n)
 	if x <= 0:
 		return 0
-	if to <= 0 or not hh.is_alive(to):
+	if chartered or to <= 0 or not hh.is_alive(to):
 		pub[r] += x
 	else:
 		hh.add_claim(to, r, x)
 	return x
 
 func take_meal(aid: int) -> int:
+	if chartered:                  # lane charter-handover: everyone eats from the public stores (bought with wages)
+		return _public_meal()
 	var hid := household_of(aid)
 	var mode: int = gov.ration_mode()
 	if mode == 2:
@@ -861,6 +919,10 @@ func apply_command(cmd: Dictionary) -> String:
 		return host.cit_set_staff(int(cmd.get("id", 0)), int(cmd.get("n", 0)))
 	if t == "cit_post":            # lane crew-work: Owen puts a crew member at a public building (0 = back to auto)
 		return host.cit_set_post(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))
+	if chartered:
+		var no := _charter_refusal(t, str(cmd.get("name", cmd.get("op", ""))))
+		if no != "":
+			return no
 	var why: String = gov.apply(cmd, self)
 	if why == "" and t == "cit_law":       # lane gov-laws: the colony reads work_day / night_work off plain fields
 		host.cit_laws_changed()
@@ -872,6 +934,20 @@ func apply_command(cmd: Dictionary) -> String:
 		else:
 			bounty_closed(int(cmd.get("id", 0)))
 	return why
+
+## Lane charter-handover: the citizens levers the money economy replaced, refused with where to go instead.
+func _charter_refusal(t: String, law: String) -> String:
+	if t == "cit_law" and law == "rations":
+		return "The town has a charter: the economy feeds people now. Set unemployment benefits (set_benefit) instead of rations."
+	if t == "cit_law" and law == "levy":
+		return "The town has a charter: the economy collects taxes now. Set the tax rates (set_tax) instead of the levy."
+	if t == "cit_law" and law == "shelter_grant":
+		return "The town has a charter: the economy builds homes now. Subsidise housing (set_subsidy) instead of the shelter grant."
+	if t == "cit_bounty" and str(law) != "cancel":
+		return "The town has a charter: the economy buys goods now. Subsidise the good (set_subsidy) instead of a bounty."
+	if t == "cit_petition":
+		return "The town has a charter: families bring their needs to the economy now, not by petition."
+	return ""
 
 # --- Bounties (lane gov-laws) ------------------------------------------------------------------------------------
 
@@ -1022,7 +1098,7 @@ func to_save() -> Dictionary:
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
 		"evq": Array(_evq), "crew": Array(_crew), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"chartered": 1} if chartered else {})
 
 func from_save(d: Dictionary) -> void:
 	hh.from_save(d.get("hh", {}))
@@ -1066,6 +1142,7 @@ func from_save(d: Dictionary) -> void:
 	_mk_want = _i64(d.get("mk_want", []), n)
 	_mk_value = _i64(d.get("mk_value", []), n)
 	_mk_escrow = _i64(d.get("mk_escrow", []), n)
+	chartered = int(d.get("chartered", 0)) == 1
 
 static func _ints(src: Array, n: int) -> Array:
 	var out: Array = []
@@ -1084,4 +1161,6 @@ func canonical() -> Array:
 		Array(_mk_escrow)]
 	if gov.laws_extra() or hh.pet_answered():   # lane gov-laws: bounties / answered petitions, only when there are any
 		out.append(["gl", gov.bounty_canonical(), hh.pet_canonical()])
+	if chartered:
+		out.append(["chartered"])
 	return out

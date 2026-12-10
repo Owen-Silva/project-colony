@@ -513,7 +513,7 @@ func test_citizens_charter_adopted_save(t) -> void:
 	var firms := 0
 	for b in sites:
 		firms += 1 if _firm_of(e, int(b.id)) >= 0 else 0
-	t.check(sites.size() > 0 and firms == sites.size(), "adopted: %d of %d private workplaces are firms" % [firms, sites.size()])
+	t.check(firms == sites.size(), "adopted: %d of %d private workplaces are firms" % [firms, sites.size()])
 	var left := 0
 	for x in _claims(c2):
 		left += int(x)

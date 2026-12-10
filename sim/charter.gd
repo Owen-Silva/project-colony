@@ -29,17 +29,18 @@ static func hall_done(c) -> bool:
 static func chartered(c) -> bool:
 	return c != null and c.econ != null and c.econ.chartered()
 
-## lane v016: a self-running citizens world can't sign yet. The citizens charter handover (plan phase 4,
-## sim/citizens/host_colony.gd) isn't built, so signing would start econ households next to the families.
-## Console /charter and the sandbox cheats call Sandbox.charter directly and skip this, as before.
-const CITIZENS_REASON := "Your families run their own goods, so a self-running citizens world can't sign the town charter yet."
+## Lane charter-handover: a self-running citizens world signs like any other (at a finished Town Hall); the handover
+## (ECON_CONTRACT 3.1a, CITIZENS_CONTRACT 4.4) turns each family's workplace into its firm and pays the families for
+## their goods. This is what the player is told it does (the hall's and Civics' text, the panel).
+## Console /charter and the sandbox cheats call Sandbox.charter directly and skip refusal(), as before.
+const CITIZENS_NOTE := "Signing the charter turns each family's workplace into its own business and pays the families for their stored goods in money; the economy then takes over rations, the levy and bounties."
 
 static func citizens_world(c) -> bool:
 	return c != null and c.get("cit") != null
 
-## lane th-text: the Town Hall's text in a citizens world, in place of Defs' "Sign the town charter here ..." (it can't
-## sign there: refusal). Every other kind, and the hall in any other world, keeps its Defs text.
-const CITIZENS_DESC := "The seat of the town. One per colony. " + CITIZENS_REASON
+## lane th-text: the Town Hall's text in a citizens world, in place of Defs' "Sign the town charter here ..." (what
+## signing does to the families). Every other kind, and the hall in any other world, keeps its Defs text.
+const CITIZENS_DESC := "The seat of the town. One per colony. " + CITIZENS_NOTE
 
 ## The description the player sees for `kind` (`base` = its Defs "desc"); `citizens` = a self-running citizens world
 ## (citizens_world(c), UiApi.on(sim)). The build dock's and E's picker's tooltips show this.
@@ -49,7 +50,7 @@ static func desc(kind: String, base: String, citizens: bool) -> String:
 ## lane th-text: the Civics tech's text in a citizens world, in place of Tech's "... where the camp can sign its town
 ## charter ...". Every other node, and Civics in any other world, keeps its Tech text.
 const CIVICS := "civics"
-const CIVICS_CITIZENS_DESC := "Plan a Town Hall, the seat of the town. " + CITIZENS_REASON
+const CIVICS_CITIZENS_DESC := "Plan a Town Hall, the seat of the town. " + CITIZENS_NOTE
 
 ## The description the player sees for tech node `id` (`base` = its Tech "desc"); `citizens` as in desc(). The tech
 ## screen's card tooltips and detail strip show this.
@@ -60,8 +61,6 @@ static func tech_desc(id: String, base: String, citizens: bool) -> String:
 static func refusal(c) -> String:
 	if chartered(c):
 		return "The town already has a charter."
-	if citizens_world(c):
-		return CITIZENS_REASON
 	if c != null and bool(c.get("sandbox")):
 		return ""
 	if hall(c) == null:

@@ -108,10 +108,11 @@ func test_charter_sign_twice_refused(t) -> void:
 	t.check(_last_event(s) == "The town already has a charter.", "second sign refused: '%s'" % _last_event(s))
 	t.check(Charter.chartered(c) and c.econ.h == h0, "economy untouched by the second sign")
 
-## Lane v016: a self-running citizens world can't sign yet (the citizens charter handover, plan phase 4, isn't built).
-## The econ_charter command is refused with no economy and no econ households; the panel's Sign button is disabled with
-## the reason. The same seed without citizens still signs.
-func test_charter_refused_in_citizens_world(t) -> void:
+## Lane charter-handover (was v016's refusal): a self-running citizens world signs at its finished Town Hall. The panel's
+## Sign button is enabled and says what signing does to the families; the command charters the economy and the
+## citizens layer hands over (every good public, no claims left). The same seed without citizens still signs.
+## (The handover in depth: tests/test_citizens_charter.gd.)
+func test_charter_signs_in_citizens_world(t) -> void:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	s.new_game(SEED)
@@ -122,20 +123,21 @@ func test_charter_refused_in_citizens_world(t) -> void:
 	var id := _hall(s)
 	t.check(id != 0 and Charter.hall_done(c), "finished Town Hall")
 	var fams: int = c.cit.household_ids().size()
-	_send(s, CE.charter(s.tick))
-	t.check(c.econ == null and not Charter.chartered(c), "refused: no economy (econ %s)" % c.econ)
-	t.check(_last_event(s) == Charter.CITIZENS_REASON, "the sim says why: '%s'" % _last_event(s))
-	t.check(c.cit != null and c.cit.household_ids().size() == fams, "families untouched (%d)" % fams)
 	var cp = CharterPanel.new()
 	var sent: Array = []
 	cp.command.connect(func(cmd: Dictionary): sent.append(cmd))
 	cp.show_building(s, id)
-	t.check(cp.visible and cp.sign_btn.visible and cp.sign_btn.disabled, "hall panel: Sign shown but disabled")
-	t.check(cp.info.text == Charter.CITIZENS_REASON and cp.sign_btn.tooltip_text == Charter.CITIZENS_REASON, "reason shown: '%s'" % cp.info.text)
+	t.check(cp.visible and cp.sign_btn.visible and not cp.sign_btn.disabled, "hall panel: Sign shown and enabled")
+	t.check(cp.info.text.contains(Charter.CITIZENS_NOTE), "what signing does is shown: '%s'" % cp.info.text)
 	cp.press_sign()
 	cp.press_confirm()
-	t.check(sent.is_empty() and not cp.confirm_row.visible, "nothing sent")
+	t.check(sent.size() == 1 and String(sent[0].get("type", "")) == "econ_charter", "the panel sends the charter: %s" % str(sent))
 	cp.free()
+	t.check(Charter.refusal(c) == "", "not refused: '%s'" % Charter.refusal(c))
+	_send(s, CE.charter(s.tick))
+	t.check(c.econ != null and Charter.chartered(c), "signed: the economy runs (econ %s)" % c.econ)
+	t.check(c.cit != null and c.cit.household_ids().size() == fams and c.cit.chartered, "families kept, handed over (%d)" % fams)
+	t.check(c.cit.check_ledger() == "", "stock == public stores: '%s'" % c.cit.check_ledger())
 	# Without citizens the same seed still signs, and the Sign button is enabled.
 	var s2 = _sim()
 	var id2 := _hall(s2)
@@ -160,8 +162,8 @@ static func _worlds() -> Array:
 	s2.step()
 	return [s, s2]
 
-## Lane th-text: the Town Hall's text the player sees (Charter.desc) doesn't tell a self-running citizens world to sign
-## the charter (the sim refuses it there); a world without citizens keeps Defs' text exactly; other kinds never change.
+## Lane th-text: the Town Hall's text the player sees (Charter.desc) in a self-running citizens world says what signing
+## does to the families (lane charter-handover); a world without citizens keeps Defs' text exactly; other kinds never change.
 func test_charter_hall_text_by_world(t) -> void:
 	var w := _worlds()
 	var c = w[0].colony
@@ -170,9 +172,9 @@ func test_charter_hall_text_by_world(t) -> void:
 	var base := String(Defs.BUILDINGS_S3[Charter.KIND].desc)
 	t.check(base == HALL_DESC, "Defs text unchanged: '%s'" % base)
 	var txt := Charter.desc(Charter.KIND, base, Charter.citizens_world(c))
-	t.check(txt == Charter.CITIZENS_DESC and txt.ends_with(Charter.CITIZENS_REASON), "citizens: the reason shown: '%s'" % txt)
-	t.check(not txt.contains("Sign") and not txt.contains("charter here") and not txt.contains("start money"),
-		"citizens: no invitation to sign: '%s'" % txt)
+	t.check(txt == Charter.CITIZENS_DESC and txt.ends_with(Charter.CITIZENS_NOTE), "citizens: the handover told: '%s'" % txt)
+	t.check(txt.contains("business") and not txt.contains("charter here") and not txt.contains("start money"),
+		"citizens: says what signing does: '%s'" % txt)
 	t.check(Charter.desc(Charter.KIND, base, Charter.citizens_world(c2)) == HALL_DESC, "non-citizens: unchanged")
 	var well := String(Defs.BUILDINGS_S3["well"].desc)
 	t.check(Charter.desc("well", well, true) == well, "citizens: another kind's text unchanged")
@@ -188,7 +190,7 @@ func test_charter_civics_text_by_world(t) -> void:
 	var base := String(s.colony.tech.node(Charter.CIVICS).desc)
 	t.check(base == CIVICS_DESC, "Tech text unchanged: '%s'" % base)
 	var txt := Charter.tech_desc(Charter.CIVICS, base, Charter.citizens_world(s.colony))
-	t.check(txt == Charter.CIVICS_CITIZENS_DESC and txt.ends_with(Charter.CITIZENS_REASON), "citizens: the reason shown: '%s'" % txt)
+	t.check(txt == Charter.CIVICS_CITIZENS_DESC and txt.ends_with(Charter.CITIZENS_NOTE), "citizens: the handover told: '%s'" % txt)
 	t.check(not txt.contains("can sign") and not txt.contains("money, taxes"), "citizens: no invitation to sign: '%s'" % txt)
 	t.check(Charter.tech_desc(Charter.CIVICS, base, Charter.citizens_world(s2.colony)) == CIVICS_DESC, "non-citizens: unchanged")
 	var roads := String(s.colony.tech.node("roads").desc)
@@ -217,7 +219,7 @@ func scene_test_charter_hall_text_in_ui(t) -> void:
 	t.check(tip.contains(Charter.CITIZENS_DESC) and not tip.contains(HALL_DESC), "citizens: dock tooltip: %s" % tip)
 	dock.refresh(s2)
 	tip = String(dock.rows[Charter.KIND].tooltip_text)
-	t.check(tip.contains(HALL_DESC) and not tip.contains(Charter.CITIZENS_REASON), "non-citizens: dock tooltip: %s" % tip)
+	t.check(tip.contains(HALL_DESC) and not tip.contains(Charter.CITIZENS_NOTE), "non-citizens: dock tooltip: %s" % tip)
 	t.root.remove_child(dock)
 	dock.free()
 	var inv = Inventory.new()
