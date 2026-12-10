@@ -102,7 +102,7 @@ Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down hi
 
 ## Resources
 
-There are 15 resources: logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut stone, coal, iron ore, iron, parts.
+There are 22 resources: logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut stone, coal, iron ore, iron, parts, saltpeter, steel, oil, fuel, gunpowder, explosive, engine.
 Edible resources and the meals one unit feeds: food = 1 meal, bread = 3 meals, meat = 2 meals. Everything else is a building material or an input.
 Colonists eat in this order: food -> meat -> bread (plain food first, so the foods worth more meals per storage slot keep).
 A new colony lands with 5 colonists and a supply crate holding 45 logs, 10 stone, 30 food.
@@ -188,7 +188,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - The hero gathers by holding left click on a tile within 5 tiles (2.5 s by hand). Logs, stone, coal and iron ore land on the ground first (a felled tree is a trunk that is cut into logs, then picked up); berries go straight into the pack.
 - The hero's pack holds 40 items; a full pack stops hand gathering. He deposits or takes goods at a finished crate, Storage or Warehouse within 8 tiles. Knock-outs do not empty the pack. Heavy loads slow the hero.
 - Gathering buildings (Woodcutter, Quarry, Forager) need at least 8 reachable tiles of their resource within their radius to be placed; when nothing is left in range they say they have run out.
-- Colonists carry up to 5 units per trip. Woodcutter, Quarry and Mine workers leave their output on the ground and carry it in themselves once 12 units lie there; idle colonists also pick up piles within 64 tiles of the crate. One tile holds 15 units; extra spills onto the next free tile. Loads slow carriers by 1% per weight unit, at most 40% (weights: logs 3, stone 3, planks 2, cut stone 3, coal 2, iron ore 4, iron 4, parts 2; other goods weigh nothing). The Hand carts tech lets a hauler take 300% of the normal load off the ground and feel only 35% of its weight.
+- Colonists carry up to 5 units per trip. Woodcutter, Quarry and Mine workers leave their output on the ground and carry it in themselves once 12 units lie there; idle colonists also pick up piles within 64 tiles of the crate. One tile holds 15 units; extra spills onto the next free tile. Loads slow carriers by 1% per weight unit, at most 40% (weights: logs 3, stone 3, planks 2, cut stone 3, coal 2, iron ore 4, iron 4, parts 2, saltpeter 1, steel 1, oil 1, fuel 1, gunpowder 1, explosive 1, engine 1; other goods weigh nothing). The Hand carts tech lets a hauler take 300% of the normal load off the ground and feel only 35% of its weight.
 - Idle colonists pick work in this order: supply construction sites, build supplied sites, deliver repair parts and serve high-priority buildings, high-priority work areas, empty building outputs (food first) and pick up ground piles, feed staffed production buildings, the remaining automation inputs and work areas; otherwise they wander near the crate.
 - Storage is one colony-wide pool: the crate (250), each Storage (300) and each Warehouse (800; +50% with Big storage). There are no per-building contents or priorities; goods go to the nearest storage building.
 - Food room: storage keeps space for food that other goods may not fill: the larger of 20 slots and 10 per colonist, at most half the capacity. It applies to hauling, hero deposits and trade.
@@ -299,20 +299,20 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - **Long wires** (50 points; needs Power): Power poles reach 50% farther.
 - **Maintenance** (60 points; needs Machining): Machines wear out half as fast.
 - **Big storage** (60 points; needs Logistics): Warehouses hold 50% more.
-- **Armoury** (40 points; needs Smelting; unlocks smithy): A smithy makes spears, swords, axes, shields and bows for the armoury. Axemen can be trained.
+- **Armoury** (40 points; needs Smelting; unlocks Smithy): A smithy makes spears, swords, axes, shields and bows for the armoury. Axemen can be trained.
 - **Crossbows** (50 points; needs Armoury): The smithy makes crossbows, and crossbowmen can be trained.
-- **Saltpeter** (50 points; needs Mining; unlocks saltpeter_works, nitre_bed): Dig saltpeter from deposits with saltpeter works, or grow it slowly in a nitre bed.
-- **Gunpowder** (80 points; needs Saltpeter, Smelting; unlocks powder_mill): A powder mill grinds saltpeter and coal into gunpowder.
-- **Firearms** (100 points; needs Gunpowder, Machining; unlocks arsenal): An arsenal makes muskets, pistols and grenades. Musketeers, dragoons and grenadiers can be trained. The gunpowder era begins.
+- **Saltpeter** (50 points; needs Mining; unlocks Saltpeter works, Nitre bed): Dig saltpeter from deposits with saltpeter works, or grow it slowly in a nitre bed.
+- **Gunpowder** (80 points; needs Saltpeter, Smelting; unlocks Powder mill): A powder mill grinds saltpeter and coal into gunpowder.
+- **Firearms** (100 points; needs Gunpowder, Machining; unlocks Arsenal): An arsenal makes muskets, pistols and grenades. Musketeers, dragoons and grenadiers can be trained. The gunpowder era begins.
 - **Rifling** (120 points; needs Firearms): The arsenal makes rifles, and riflers can be trained.
 - **Cannon** (120 points; needs Firearms, Blast furnace): The arsenal casts cannon and mortars.
-- **Steelmaking** (150 points; needs Blast furnace, Power; unlocks steel_mill): A steel mill turns iron and coal into steel.
-- **Oil** (120 points; needs Deep mining; unlocks oil_pump, refinery): Pump oil from deposits and refine it into fuel.
-- **Combustion** (180 points; needs Oil, Machining; unlocks engine_works): Engine works build engines from steel and parts.
+- **Steelmaking** (150 points; needs Blast furnace, Power; unlocks Steel mill): A steel mill turns iron and coal into steel.
+- **Oil** (120 points; needs Deep mining; unlocks Oil pump, Refinery): Pump oil from deposits and refine it into fuel.
+- **Combustion** (180 points; needs Oil, Machining; unlocks Engine works): Engine works build engines from steel and parts.
 - **Fortification** (140 points; needs Steelmaking; unlocks concrete_wall, bunker, mg_nest, at_gun): Concrete walls, bunkers, machine-gun nests and anti-tank guns. Stone walls can be upgraded to concrete.
-- **Automatic weapons** (200 points; needs Rifling, Steelmaking; unlocks arms_factory): An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.
+- **Automatic weapons** (200 points; needs Rifling, Steelmaking; unlocks Arms factory): An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.
 - **Explosives** (160 points; needs Cannon, Steelmaking; unlocks landmine): Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.
-- **Motor vehicles** (220 points; needs Combustion, Steelmaking; unlocks vehicle_factory, vehicle_depot): A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.
+- **Motor vehicles** (220 points; needs Combustion, Steelmaking; unlocks Vehicle factory, Vehicle depot): A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.
 - **Armour** (260 points; needs Motor vehicles, Explosives): The vehicle factory builds light tanks and self-propelled artillery.
 - **Heavy armour** (300 points; needs Armour): The vehicle factory builds heavy tanks.
 
@@ -369,9 +369,9 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 - Civilizations live on their own: births, ageing, harvests by season, goods, trade with each other, hunger and unrest. One that drops below 6 people falls: its settlements become ruins and survivors leave. Hovering a settlement shows its name, people and mood (or when it fell). You cannot build on a civilization's land ("belongs to ..."), even after it fell, and colonists do not gather there. There is no diplomacy, war or attacking civilizations in this version.
 - Meeting a civilization: your explored land reaches one of its settlements, its traders reach your storage, or its migrants reach your colony. Unmet civilizations within 1000 tiles send scouting traders from day 2. Exploring: the hero sees 40 tiles, colonists 14, buildings 12 (campfire 16); the map shows only explored land, as last seen.
 - The Trade menu (slot 7) opens at the first contact ("Meet another civilization to trade"). Trade is automatic: each met civilization whose capital is within 3000 tiles checks once a day and sends one caravan at a time when the deal is worth at least 1 coin. Caravans travel 1 s per tile on the long road and 0.8 s per tile for the last 48 tiles, swap at your nearest finished storage building, rest 20 s and go home. A pack animal carries 25 units, a cart 60 (human civilizations from iron age on use carts).
-- All 15 resources can be traded. Base value in coin cents per unit: logs 20, stone 20, food 20, planks 50, wheat 15, flour 30, bread 60, wool 40, cloth 100, meat 40, cut stone 60, coal 40, iron ore 50, iron 150, parts 300. A civilization offers goods of its tech level or lower and takes goods up to one level above; it offers only what it has spare and takes what it has room for.
+- All 22 resources can be traded. Base value in coin cents per unit: logs 20, stone 20, food 20, planks 50, wheat 15, flour 30, bread 60, wool 40, cloth 100, meat 40, cut stone 60, coal 40, iron ore 50, iron 150, parts 300, saltpeter 40, steel 120, oil 60, fuel 90, gunpowder 80, explosive 160, engine 600. A civilization offers goods of its tech level or lower and takes goods up to one level above; it offers only what it has spare and takes what it has room for.
 - Price of a unit = base value x (their price % + your price %) / 200. Each side's price % is 100 at its target stock, up to 400% when empty and down to 40% when full; it is fixed when the caravan arrives. Barter is matched in value. Coin is used when the town is chartered and the civilization is at tech level 2 (iron age) or higher; otherwise it is barter.
-- Per-good settings on the Trade screen: "keep at least" (you buy only below it and give only above it; defaults logs 40, stone 30, food 30, planks 20, wheat 20, flour 10, bread 10, wool 10, cloth 10, meat 10, cut stone 20, coal 20, iron ore 20, iron 10, parts 10; food rises to 10 per colonist), Sell and Buy toggles (Buy on for all; Sell on for all except food). Incoming goods must fit in storage. Each swap shows a message like "Caravan from X: got 12 food for 40 logs."
+- Per-good settings on the Trade screen: "keep at least" (you buy only below it and give only above it; defaults logs 40, stone 30, food 30, planks 20, wheat 20, flour 10, bread 10, wool 10, cloth 10, meat 10, cut stone 20, coal 20, iron ore 20, iron 10, parts 10, saltpeter 10, steel 10, oil 10, fuel 10, gunpowder 10, explosive 10, engine 0; food rises to 10 per colonist), Sell and Buy toggles (Buy on for all; Sell on for all except food). Incoming goods must fit in storage. Each swap shows a message like "Caravan from X: got 12 food for 40 logs."
 
 ## Army (stage 5)
 
