@@ -16,7 +16,10 @@ static func load_list(p := "") -> Array:
 	var fp := _path(p)
 	if not FileAccess.file_exists(fp):
 		return []
-	var data = JSON.parse_string(FileAccess.get_file_as_string(fp))
+	var j := JSON.new()                  # an instance: a broken file is a return code, not a logged engine error
+	if j.parse(FileAccess.get_file_as_string(fp)) != OK:
+		return []
+	var data = j.data
 	return clean(data) if typeof(data) == TYPE_ARRAY else []
 
 static func save_list(list: Array, p := "") -> bool:
