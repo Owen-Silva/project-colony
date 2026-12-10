@@ -24,12 +24,19 @@ extends Node
 ## as long as the process; Godot's shader cache keeps them on disk for the next launch where the driver allows).
 ## Skipped on the headless display (tests, servers: nothing is drawn there). main._enter_world adds it (main.prewarm()).
 ## If the player opens Build or the map during these frames, theirs wins: the restore only undoes what this node did.
+## Lane prewarm3: while the cover is up this node takes every key press first (_input; releases pass, so main's held
+## keys stay true) so no menu, camera or mode key changes what the player cannot see; a quiet "Loading world..." label
+## shows on the still once it has been up LABEL_MS (a fast machine never sees it). COLONY_PREWARM=0 in the environment
+## turns the whole thing off (perf A/B only; unset = shipped behaviour).
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
 const MAP_MAX := 10            # ... and at most (while map_view.regions still has chunks to blit)
 const COVER_LAYER := 100       # above every game layer (title 20, Build 5, map 3)
 const ALPHA := 0.01            # main.badge_zoom: a map at or under 2x this is not "up" (a slide's first frames)
+const LABEL_MS := 250          # the cover's "Loading world..." label shows once the cover has been up this long
+const LABEL_TEXT := "Loading world\u2026"
+const GameTheme = preload("res://ui/game_theme.gd")
 
 static var done := false          # this process has prewarmed (tests reset it)
 static var force := false         # tests: prewarm on the headless display too
@@ -46,10 +53,13 @@ var _map := false                 # this node opened map_view
 var _zoom0 := -1.0                # main.zoom before this node moved it (-1 = not moved)
 var _floor0 := -1.0               # main._zoom_floor_at then (the overscroll beat; _set_zoom touches it)
 var _over := false
+var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
+var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
+var _press := false               # perf probe (COLONY_PREWARM_PRESS=1): also warm the menu press path's bar state
 
 ## Should a world entry prewarm now? Not twice per process, never on the headless display.
 static func wanted() -> bool:
-	return not done and (force or DisplayServer.get_name() != "headless")
+	return not done and (force or DisplayServer.get_name() != "headless") and OS.get_environment("COLONY_PREWARM") != "0"
 
 func _init(p_main) -> void:
 	main = p_main
@@ -68,6 +78,8 @@ func start() -> void:
 			bm.set_process_input(false)   # under the cover: no key / click reaches a Build screen nobody sees
 			if "_z_t" in bm:
 				bm._z_t = 1.0              # hold its enter glide: this frame is Build at the hero zoom
+			if OS.get_environment("COLONY_PREWARM_PRESS") == "1":
+				_warm_press()
 	if not _own_build and bm != null and bm.get("ui") is CanvasLayer and not bm.ui.visible and not bm.is_active() and bm.ui.get_child_count() > 0:
 		var root = bm.ui.get_child(0)
 		if root is Control:
@@ -105,10 +117,51 @@ func _put_cover() -> void:
 	c.mouse_filter = Control.MOUSE_FILTER_STOP   # no click lands on a screen the player cannot see
 	cover.add_child(c)
 	add_child(cover)
+	_t0 = Time.get_ticks_msec()
+
+## The cover's quiet label, bottom right, in the game's own UI theme (PAPER on an INK outline; no new assets).
+func _put_label() -> void:
+	if cover == null or not is_instance_valid(cover) or label != null:
+		return
+	label = Label.new()
+	label.name = "Loading"
+	label.text = LABEL_TEXT
+	var vp := main.get_viewport() as Viewport
+	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
+	label.theme = GameTheme.get_theme(GameTheme.scale_for(sz))
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var m: float = 12.0 * GameTheme.scale_for(sz)
+	label.offset_right = -m
+	label.offset_bottom = -m
+	label.modulate.a = 0.85
+	cover.add_child(label)
+
+## While the cover is up every key press stops here (this node is main's last child: it sees input before main and
+## its other children). Releases go on (main's held keys, a Tab list's hold). Clicks / wheel: the still eats them.
+func _input(e: InputEvent) -> void:
+	if cover == null or _over:
+		return
+	if e is InputEventKey and e.pressed or e is InputEventMouseButton and e.pressed or e is InputEventAction and e.pressed:
+		get_viewport().set_input_as_handled()
+
+## Perf probe (COLONY_PREWARM_PRESS=1, off by default): what a real Build press adds over build_mode.enter(): the menu
+## bar's selected slot and the opened menu's name bubble over it. Put back in _leave_build.
+func _warm_press() -> void:
+	var mb = main.get("menu_bar")
+	if mb == null or main.get("menus") == null:
+		return
+	_press = true
+	mb.sync_open()
+	mb.flash_name(main.menus.slot_of("build"))
 
 func _process(_d: float) -> void:
 	if stage < 0 or stage == DONE_STAGE:
 		return
+	if label == null and cover != null and Time.get_ticks_msec() - _t0 >= LABEL_MS:
+		_put_label()
 	if Engine.get_frames_drawn() <= _f0:
 		return                       # the current stage has not been drawn yet
 	step()
@@ -154,6 +207,14 @@ func _leave_build() -> void:
 	var bm = main.get("build_mode")
 	if bm != null and is_instance_valid(bm) and bm.is_active():
 		bm.leave(true)
+	if _press:
+		_press = false
+		var mb = main.get("menu_bar")
+		if mb != null and is_instance_valid(mb):
+			mb.sync_open()
+			if mb.hint_box != null and mb._hint_slot == main.menus.slot_of("build"):
+				mb._hint_t = 0.0
+				mb.hint_box.visible = false
 
 func _zoom_to(z: float) -> void:
 	if _steering() or main.get("map_view") != null and main.map_view.visible:
@@ -211,6 +272,7 @@ func finish() -> void:
 	if cover != null and is_instance_valid(cover):
 		cover.queue_free()
 	cover = null
+	label = null
 
 func _exit_tree() -> void:
 	finish()   # (freed early: a quit to the title inside the prewarm frames)

@@ -37,6 +37,13 @@ const LOAD_N := 8
 var _cover_ms := 0.0         # lane prewarm2: wall ms of the frames drawn while the prewarm cover was up (the real load)
 var _cover_n := 0
 var _cover_done := false
+# lane prewarm3 (steady-state A/B): plain frames (no tour step window, no cover, not the first STEADY_SKIP world frames)
+# before the first daily tour ("pre": after the load) and after it ("post": after the first Build / map opens).
+# "STEADY <world> seg=pre|post n= med= p95= draw_med= draw_p95=" at the end.
+const STEADY_SKIP := 30
+var _in_tour := false
+var _tours_done := 0
+var _steady := {"pre": [], "post": [], "pre_draw": [], "post_draw": []}
 # lane prewarm bisect (SPIKE_PROBE=1): after load, before the day-1 tour, one cold first-use at a time, each its own
 # window ("PROBE <world> <name> worst=..."): the world zoomed out (what Build's enter tween shows), the Build dock at
 # full alpha (vs the prewarm's 1%), a real Build enter/leave, a real map open/close. Off by default (it warms the tour).
@@ -198,6 +205,7 @@ func _record(f: Dictionary) -> void:
 		elif _cover_n > 0 or _pf > 2:
 			_cover_done = true
 			print("PREWARM %s cover_frames=%d cover_ms=%.1f (load + warm-up until the first frame the player sees)" % [world, _cover_n, _cover_ms])
+	_steady_add(f)
 	if _load.size() < LOAD_N:
 		_load.append(float(f.wall))
 		if _load.size() == LOAD_N:
@@ -220,6 +228,42 @@ func _record(f: Dictionary) -> void:
 		_tour_win = {"step": f.tour[0], "step_ms": f.tour[1], "day": d, "worst": f}
 	elif not _tour_win.is_empty() and float(f.wall) > float(_tour_win.worst.wall):
 		_tour_win.worst = f
+
+func _steady_add(f: Dictionary) -> void:
+	var tr: Array = f.tour
+	if not tr.is_empty():
+		_in_tour = int(tr[0]) < 20
+		if int(tr[0]) == 20:
+			_tours_done += 1
+		return                                   # the frame a step ran in: not plain
+	if _in_tour or _pf <= STEADY_SKIP or main.get_node_or_null("Prewarm") != null:
+		return
+	var seg := "pre" if _tours_done == 0 else "post"
+	(_steady[seg] as Array).append(float(f.wall))
+	(_steady[seg + "_draw"] as Array).append(maxf(0.0, float(f.draw)))
+
+static func _pct(a: Array, q: float) -> float:
+	if a.is_empty():
+		return -1.0
+	var b := a.duplicate()
+	b.sort()
+	return float(b[clampi(int(round(q * (b.size() - 1))), 0, b.size() - 1)])
+
+func _print_steady() -> void:
+	for seg in ["pre", "post"]:
+		var a: Array = _steady[seg]
+		var d: Array = _steady[seg + "_draw"]
+		print("STEADY %s seg=%s n=%d med=%.1f p95=%.1f mean=%.1f draw_med=%.1f draw_p95=%.1f prewarm_env=%s" % [world, seg,
+			a.size(), _pct(a, 0.5), _pct(a, 0.95), _mean(a), _pct(d, 0.5), _pct(d, 0.95),
+			OS.get_environment("COLONY_PREWARM") + "/" + OS.get_environment("COLONY_PREWARM_PRESS")])
+
+static func _mean(a: Array) -> float:
+	if a.is_empty():
+		return -1.0
+	var t := 0.0
+	for v in a:
+		t += float(v)
+	return t / a.size()
 
 func _close_tour() -> void:
 	if _tour_win.is_empty():
@@ -246,6 +290,7 @@ func _push_top(arr: Array, f: Dictionary, n: int) -> void:
 
 func _finish() -> void:
 	_print_day()
+	_print_steady()
 	for f in _top:
 		print("SPIKE END %s %s" % [world, JSON.stringify(f)])
 	super._finish()

@@ -162,6 +162,62 @@ func scene_test_prewarm_badge_zoom_over_map(t) -> void:
 	t.check(is_equal_approx(m.badge_zoom(), float(m.zoom)), "map closed: the world zoom again")
 	m.queue_free()
 
+static func _key(k: Key, down: bool) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = down
+	return e
+
+static func _tap(t, k: Key) -> void:
+	t.root.push_input(_key(k, true))
+	t.root.push_input(_key(k, false))
+
+## Lane prewarm3: under the cover the player's menu, mode and camera keys do nothing unseen, so finish() leaves
+## nothing half-open; once the cover is gone the same keys work again. The quiet label shows after LABEL_MS.
+func scene_test_prewarm_swallows_keys_under_cover(t) -> void:
+	var m = _main(t, "keys")
+	var z0: float = m.zoom
+	var p = _start(m)
+	if p == null:
+		t.check(false, "no Prewarm node")
+		m.queue_free()
+		return
+	t.check(p.label == null, "no label on a fresh cover")
+	_tap(t, KEY_B)
+	_tap(t, KEY_V)
+	t.check(m.build_mode.is_active() and p._own_build and not m.command.is_active(), "stage 0: B / V under the cover change nothing")
+	p._t0 -= Prewarm.LABEL_MS + 50    # the cover has been up longer than LABEL_MS
+	p._process(0.016)
+	t.check(p.label != null and p.cover != null and p.label.get_parent() == p.cover, "the label shows once the cover is LABEL_MS old")
+	if p.label != null:
+		t.check(p.label.text == Prewarm.LABEL_TEXT and p.label.mouse_filter == Control.MOUSE_FILTER_IGNORE, "'%s', clicks go to the still" % p.label.text)
+	while p.stage < 2:
+		p.step()
+	t.check(p._map and m.map_view.visible, "the warm-up's map is up")
+	var slot0: int = m.menus.open_slot()
+	var ppt0: float = m.map_view.ppt
+	for k in [KEY_M, KEY_ESCAPE, KEY_TAB, KEY_1, KEY_2, KEY_5, KEY_V, KEY_G, KEY_R, KEY_P, KEY_E, KEY_T, KEY_F1, KEY_F5, KEY_EQUAL]:
+		_tap(t, k)
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = Vector2(200, 200)
+	t.root.push_input(wheel)
+	t.check(m.map_view.visible and m.menus.open_slot() == slot0, "the map stays the warm-up's own (slot %d -> %d)" % [slot0, m.menus.open_slot()])
+	t.check(not m.build_mode.is_active() and not m.command.is_active() and not m.console.is_open() and not m.hud.menu_open(), "no Build, command mode, console or pause menu opened")
+	t.check(not m.hud_hidden and is_equal_approx(m.map_view.ppt, ppt0), "no HUD toggle, no map zoom")
+	p.finish()
+	t.check(p.cover == null and p.label == null, "finish: cover and label gone")
+	t.check(not m.map_view.visible and m.menus.open_slot() == -1 and not m.build_mode.is_active() and m.world_root.visible, "finish: nothing left half-open")
+	t.check(is_equal_approx(m.zoom, z0) and not m.command.is_active(), "finish: the hero view as before (%s)" % m.zoom)
+	_tap(t, KEY_M)
+	t.check(m.map_view.visible, "after the cover: M opens the map again")
+	m.close_map()
+	p.queue_free()
+	Prewarm.done = false
+	m.queue_free()
+
 func scene_test_prewarm_ui_sounds(t) -> void:
 	var m = _main(t, "sfx")
 	for id: String in ["ui_click", "ui_deny"]:
