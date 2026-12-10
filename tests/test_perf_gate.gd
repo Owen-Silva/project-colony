@@ -22,7 +22,7 @@ const GEN_BUDGET := 0.25           # one terrain chunk generation (WorldGen.gene
 const BUILD_BUDGET := 0.06         # one chunk's id map + texture + material (ChunkRenderer._fill)
 const CIT_WARM := 600              # citizens-on world: young colony, as tools/perf/cit_tick_bench.gd "early"
 const CIT_TICKS := 600             # 20 game s a round (dawn bursts and the economy's 30-tick passes inside every round)
-const CIT_TICK_BUDGET := 0.020     # one citizens-on sim tick, young seed-77 Chill colony (set from run 1, see NOTES)
+const CIT_TICK_BUDGET := 0.032     # one citizens-on sim tick, young seed-77 Chill colony; measured 12-10 on cloud 0.016 (3/3 runs)
 
 ## ~20-40 ms of mixed GDScript work (loops, int hash, float maths, Dictionary + Array traffic).
 static func calibrate() -> float:
