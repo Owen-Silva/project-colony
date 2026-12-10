@@ -13,6 +13,8 @@ const MenuBarUI = preload("res://ui/menu_bar.gd")
 const Console = preload("res://ui/console.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const Overview = preload("res://ui/overview.gd")
+const Hazards = preload("res://sim/hazards.gd")
 
 const MD_PATH := "res://server/helper/guide/GUIDE.md"
 const JS_PATH := "res://server/helper/src/guide.js"
@@ -191,7 +193,7 @@ static func _tech() -> String:
 	var out: Array = ["## Tech tree (stage 3 research)", ""]
 	var hut := Defs.bdef("research_hut")
 	var cr: Dictionary = hut.craft
-	out.append("Research points come from the %s: each cycle takes %s and uses %d planks; with %d cloth added it yields %d points, without cloth %d points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too." % [
+	out.append("Research points come from the %s: each cycle takes %s and uses %d planks; with %d cloth added it yields %d points, without cloth %d points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too. Once every card is researched the Tech screen says \"Research complete: every card is done.\" and its Stop and Clear queue buttons are gone." % [
 		hut.name, t(int(cr.ticks)), int(cr.ins[0][1]), int(cr.opt[0][1]), int(cr.out_n), int(cr.out_n_plain)])
 	out.append("")
 	for n in Tech.NODES:
@@ -231,7 +233,7 @@ static func _controls() -> String:
 				items.append(String(it[1]).replace("  ", " "))
 			line += ": " + ", ".join(items)
 		out.append(line)
-	out.append("More > Overview (Tab) opens the People screen, the same as key 4. With citizens on, that screen is the families list, and its \"Colony overview\" button opens the colony overview.")
+	out.append("More > Overview opens the colony overview. Key 4 or Tab opens the People screen: with citizens off that is the colony overview itself; with citizens on it is the families list, and its \"Colony overview\" button opens the colony overview too. The overview's footer says \"%s\" (with citizens on: \"%s\")." % [Overview.FOOTER_OFF, Overview.FOOTER_CIT])
 	out.append("In a sandbox world every slot opens (a slot whose screen does not exist yet says \"%s\")." % MenuRegistry.HINT_BUILDING)
 	out.append("")
 	out.append("Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands, except /seed and /help. In multiplayer only the host can use the cheats:")
@@ -301,8 +303,8 @@ static func _difficulty() -> String:
 	out.append("- Storms come on every difficulty; storm damage per second to anyone not sheltered: %s." % per_diff(Defs.STORM_DMG))
 	out.append("- Night creatures (night stalkers) per zone: %s; bite damage %s; first one appears %s after nightfall." % [
 		per_diff(Defs.STALKER_PER_ZONE), per_diff(Defs.STALKER_DMG), per_diff(Defs.STALKER_FIRST_SPAWN, tk)])
-	out.append("- Lightning fire chance per storm second, in tenths of a percent: %s. Fire spread chance every %d s: %s percent." % [
-		per_diff(Defs.FIRE_STRIKE_PERMIL), Defs.FIRE_SPREAD_SECONDS, per_diff(Defs.FIRE_SPREAD_PCT)])
+	out.append("- Lightning fire chance per storm second, in tenths of a percent: %s (after Fire safety: %s). Fire spread chance every %d s: %s percent (after Fire safety: %s)." % [
+		per_diff(Defs.FIRE_STRIKE_PERMIL), per_diff(Hazards.FIRE_SAFE_STRIKE_PERMIL), Defs.FIRE_SPREAD_SECONDS, per_diff(Defs.FIRE_SPREAD_PCT), per_diff(Hazards.FIRE_SAFE_SPREAD_PCT)])
 	out.append("- An unfought fire: on Chill it dies out after %s (goods inside the building are lost); on Hard the building burns down after %s. Peaceful has no fire." % [s(int(Defs.FIRE_BURNOUT[1])), s(int(Defs.FIRE_DESTROY[2]))])
 	out.append("- Bucket success chance: %s percent." % per_diff(Defs.DOUSE_PCT))
 	out.append("- Machine wear: 1%% per %s running seconds (0 = no wear)." % per_diff(Defs.WEAR_SECONDS))
@@ -388,7 +390,7 @@ static func _gathering_storage() -> String:
 	out.append("- Storage is one colony-wide pool: the crate (%d), each Storage (%d) and each Warehouse (%d; +%d%% with Big storage). There are no per-building contents or priorities; goods go to the nearest storage building." % [
 		int(Defs.bdef("crate").store), int(Defs.bdef("storage").store), int(Defs.bdef("warehouse").store), Defs.BIG_STORAGE_PCT - 100])
 	out.append("- Food room: storage keeps space for food that other goods may not fill: the larger of %d slots and %d per colonist, at most half the capacity. It applies to hauling, hero deposits and trade." % [Defs.FOOD_ROOM_MIN, Defs.FOOD_ROOM_PER_COLONIST])
-	out.append("- When storage is full a red banner says gathering and production have stopped; buildings stop once %d goods wait in them, and piles wait on the ground." % Defs.OUTPUT_CAP)
+	out.append("- When storage is full a red banner says gathering and production have stopped; buildings stop once %d goods wait in them, and piles wait on the ground. Because the last spaces are kept for food, other goods can stop before the store is full: the banner then reads \"STORAGE FULL (n/cap, the last k kept for food)\" and food still comes in. Deposit all says the same. The fix is more storage." % Defs.OUTPUT_CAP)
 	out.append("- Building rules: every tile of a building must be within %d tiles of the crate, on passable ground, not on another civilization's land, and reachable on foot. The hero can place and open buildings within %d tiles and break tiles or take buildings down within %d. Holding left click on your own building for %.1f s takes it down and refunds %d%% of its cost plus its stored goods (what fits in storage); a construction site is cancelled with a full refund of what was delivered. The crate cannot be removed. A building colonists cannot walk to is skipped and retried every %s." % [
 		Defs.COLONY_RADIUS, Main.PLACE_REACH, Main.BREAK_REACH, Main.DECON_HOLD_S, Defs.DECONSTRUCT_REFUND_PCT, t(Defs.UNREACH_RETRY_TICKS)])
 	out.append("- Up to %d colonists build one site together. Housing with colonists sheltering in it cannot be taken down until they leave." % Colony.MAX_BUILDERS)
@@ -425,6 +427,7 @@ static func _hazards() -> String:
 	out.append("- Fireproof: the Supply crate, %s. Wooden (can burn): %s." % [", ".join(proof), ", ".join(wood)])
 	out.append("- A fire may jump every %d s to one wooden building at most %d tile away. Up to %d colonists (idle ones and workers) fight each fire with buckets: each bucket takes %s and puts it out with the chance listed under Difficulty, +%d points with a finished Well within %d tiles. Colonists sheltering from a storm do not fight fires until it ends." % [
 		Defs.FIRE_SPREAD_SECONDS, Defs.FIRE_SPREAD_GAP, Defs.FIREFIGHTERS, t(Defs.DOUSE_TICKS), Defs.WELL_BONUS_PCT, int(Defs.bdef("well").radius)])
+	out.append("- After the %s research (firebreaks and lightning rods): a fire jumps less often (chances under Difficulty), a building that caught fire from a neighbour never passes it on, so a fire stays at the building it started in and the ones touching it, and lightning strikes less often and never while a fire is burning." % tech_name(Hazards.FIRE_SAFETY))
 	out.append("- Losses: a fire that dies out on its own (Chill) destroys the goods inside the building; a building that burns down (Hard) is gone with its goods, no refund, its workers freed and any penned sheep released. The colony's storage pool is never touched by fire.")
 	return lines(out)
 
@@ -451,7 +454,7 @@ static func _population() -> String:
 		Families.BIRTH_MEALS_PER_HEAD, bp(Families.BIRTH_CHANCE), Families.BIRTH_MEALS_PER_HEAD, Families.BIRTH_MEALS_FULL, day_len(Families.PREGNANCY_DAYS)])
 	out.append("- Migrants come from other civilizations within %d tiles: refugees from civilizations in trouble (famine, crash, crowding, unrest, collapse), and groups of %d-%d young adults from healthy ones while your pull is above %d. They walk in from %d tiles out." % [
 		CivDefs.PLAYER_MIGRATION_RANGE, CivDefs.MIN_GROUP, CivDefs.FRONTIER_GROUP_MAX, CivDefs.FRONTIER_MIN_PULL, Families.MIGRANT_EDGE_TILES])
-	out.append("- Pull (0-100, recomputed daily; the Families card shows it as \"People want to move here: <word>\": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age). Anyone hungry divides the pull by %d." % [
+	out.append("- Pull (0-100, recomputed daily; the Families card shows it as \"People want to move here: <word>\": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (5 less for each death other than old age in the last %s). Anyone hungry divides the pull by %d." % [
 		Families.PULL_BEDS, Families.PULL_FOOD, Families.PULL_JOBS, Families.PULL_SAFETY, day_len(Families.RECENT_TICKS / Defs.DAY_TICKS), Families.PULL_HUNGRY_DIV])
 	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab; with citizens on, People > \"Colony overview\", and the Government Laws tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
 	return lines(out)
@@ -481,7 +484,7 @@ static func _citizens() -> String:
 	out.append("- Works crew: Government > Works crew. \"Hire a works crew of %d\" starts it; Places sets how many crew places there are (- / + / +5, at most %d; Fire all ends it) and Pay sets the meals a day each crew member is paid (default %d), paid at sunrise from the public stock. Adults volunteer when the pay is worth more to their family than their best other work. The works crew build and run public works and take orders in Command mode." % [GovScreen.HIRE_FIRST, DC.CREW_SLOTS_MAX, DC.CREW_PAY_DEFAULT])
 	out.append("- A public building's panel (citizens on) shows \"%s\": one row per person working there, each with a Move button. \"%s\" sends the nearest works crew member the player has not placed anywhere and has given no order. If nobody is free or the building is full, a message says why." % [BldgCrew.HEAD, BldgCrew.ADD])
 	out.append("- Move opens a picker with three groups: Public jobs, Public sites to build and Work areas. The person goes where it says and stays there (shown as \"kept here\").")
-	out.append("- A private building's panel lists the family's own workers, with no Add crew or Move: the government cannot move them.")
+	out.append("- A private building's panel says \"Private - run by Family N. The government can't set its work.\" and lists the family's own workers, with no Add crew or Move and no Automation panel: the government cannot move them or set its rules.")
 	out.append("- With citizens off there are no crews: a building's panel has the Workers - / + row instead, which assigns idle colonists up to the building's worker cap.")
 	out.append("")
 	out.append("Laws (Government > Laws):")
@@ -536,7 +539,7 @@ static func _power_industry() -> String:
 	out.append("- Coal generator: a stoker burns 1 coal every %s for %d s of fuel and stops at %d s stored. Fuel only burns in seconds when something on its network is working. No fuel = no power." % [t(Defs.STOKE_TICKS), Defs.GEN_FUEL_PER_COAL, Defs.GEN_FUEL_MAX])
 	out.append("- Wind turbine: output rises and falls between %d%% and %d%% over %s, and is multiplied by %d%% in a storm." % [int(Defs.WIND_PCT[0]), int(Defs.WIND_PCT[1]), t(Defs.WIND_SWING_TICKS), Defs.WIND_STORM_PCT])
 	out.append("- Wear (Machine shop, Coal generator, Wind turbine): builds only while running (rates under Difficulty; Maintenance halves it). A worn machine slows linearly to %d%% speed at 100%% wear and never breaks. From %d%% wear an idle colonist brings one unit of parts from storage; it is used at once and wear returns to 0. A machine waiting for one shows \"worn\"." % [100 - Defs.WEAR_SLOW_MAX, Defs.WEAR_REPAIR_AT])
-	out.append("- Building rules (in the building's panel: right-click a building within reach, or click it on the map): with Work orders, \"Stop at\" (workers stop while storage holds that many of its output; 0 = off, max %d) and Priority (Low, Normal, High: High is served first by haulers and auto-assign and can take a worker from a Low building); with Logistics, \"Keep\" (haulers keep up to %d of each input stocked in it) and \"Auto-assign idle workers\" (every %s it fills open jobs from idle colonists, keeping 1 idle per %d colonists for hauling). Workers are set with the Workers -/+ buttons. A building at its target shows \"target reached\"." % [
+	out.append("- Building rules (in the building's panel: right-click a building within reach, or click it on the map): with Work orders, \"Stop at\" (workers stop while storage holds that many of its output; 0 = off, max %d) and Priority (Low, Normal, High: High is served first by haulers and auto-assign and can take a worker from a Low building); with Logistics, \"Keep\" (haulers keep up to %d of each input stocked in it) and \"Auto-assign free workers\" (On/Off; every %s it fills open jobs from free colonists, keeping 1 free per %d colonists for hauling). Workers are set with the Workers -/+ buttons. A building at its target shows \"target reached\"." % [
 		Defs.TARGET_MAX, Defs.RESTOCK_MAX, t(Defs.AUTO_ASSIGN_TICKS), Defs.AUTO_IDLE_PER])
 	out.append("- Research huts do nothing until a project is chosen (\"no research set\").")
 	return lines(out)
@@ -565,7 +568,7 @@ static func _economy() -> String:
 	out.append("- State trading office: keeps colony storage at reserve targets (food reserves, set from the colony size at the charter), buying on the market or by tender when short and selling surplus above the reserve.")
 	out.append("- Contracts: the state posts supply contracts (goods into colony storage) or build contracts with a budget and a deadline (default %d days); firms bid; the player awards or turns on auto-award (cheapest or best value). Late work pays a fee and fails after %d late days." % [EContracts.DEFAULT_DAYS, EContracts.FAIL_AFTER_DAYS])
 	out.append("- Exchange: opens by itself once the economy is large (at least %d years after the charter, %d citizens, %d private firms, among other rules); qualifying firms list there and their shares can be bought and sold. Holding %s or more of a firm unlocks directives." % [EExchange.OPEN_MIN_YEARS, EExchange.OPEN_MIN_POP, EExchange.OPEN_MIN_FIRMS, bp(EFirms.CONTROL_BP)])
-	out.append("- Officials: the player can hire officials for roles (%d candidates each, skill %d-%d, paid daily; some are corrupt). While a role is filled, its levers are run by the official and the player's matching commands are refused until they are fired. There are no elections." % [DE.CANDIDATES_PER_ROLE, EOfficials.SKILL_MIN, EOfficials.SKILL_MIN + EOfficials.SKILL_SPAN - 1])
+	out.append("- Officials: the player can hire officials for roles (%d candidates each, skill %d-%d, paid daily; some are corrupt). While a role is filled, its levers are run by the official and the player's matching commands are refused until they are fired. A role that is not in this version cannot be hired: \"The <role> arrives with the army update.\" or \"The <role> arrives in a later update.\" There are no elections." % [DE.CANDIDATES_PER_ROLE, EOfficials.SKILL_MIN, EOfficials.SKILL_MIN + EOfficials.SKILL_SPAN - 1])
 	out.append("- What the player sets (Economy window pages: Overview, Taxes & levers, Contracts, Businesses, Exchange, Officials, News): taxes, the interest rate and its automatic rule, unemployment benefit, minimum wage, public wages, subsidies (up to %s), food reserves, contracts, privatising public buildings or nationalising firms, shares and directives, officials. Everything else runs on its own." % bp(DE.SUBSIDY_MAX_BP))
 	return lines(out)
 
