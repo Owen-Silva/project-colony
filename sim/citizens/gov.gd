@@ -11,6 +11,9 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 
 var laws: Dictionary = DC.LAW_DEFAULTS.duplicate()
 var crew_slots := 0
+## Lane cit-idle: Owen set the crew places himself (a cit_crew command). Until he does, the host grows and shrinks
+## them with the public jobs left empty and the public food that pays them (host_colony._crew_auto).
+var crew_set := false
 var crew_pay := DC.CREW_PAY_DEFAULT
 var pay_day := 0              # last game day the crew was paid
 ## Lane gov-laws: open bounties, ascending id: {"id", "res", "units", "reward" (meals per 10), "done", "paid"}.
@@ -59,6 +62,7 @@ func apply(cmd: Dictionary, c) -> String:
 			return "Crew pay is 0 to 20 meals a day"
 		crew_slots = slots
 		crew_pay = pay
+		crew_set = true
 		c.log_line("Works crew: %d places at %d meals a day" % [slots, pay])
 		return ""
 	if t == "cit_zone":
@@ -406,6 +410,8 @@ func to_save() -> Dictionary:
 	if laws_extra():                          # lane gov-laws: optional keys (an old save loads with none)
 		d["bounties"] = bounties.duplicate(true)
 		d["bounty_next_id"] = bounty_next_id
+	if crew_set:
+		d["crew_set"] = true
 	return d
 
 ## Lane gov-laws: any bounty state off its default (hashed and saved only then).
@@ -421,6 +427,7 @@ func from_save(d: Dictionary) -> void:
 	crew_slots = int(d.get("crew_slots", 0))
 	crew_pay = int(d.get("crew_pay", DC.CREW_PAY_DEFAULT))
 	pay_day = int(d.get("pay_day", 0))
+	crew_set = bool(d.get("crew_set", false))
 	bounties = []
 	for row in d.get("bounties", []):
 		bounties.append({"id": int(row.get("id", 0)), "res": int(row.get("res", 0)), "units": int(row.get("units", 0)),

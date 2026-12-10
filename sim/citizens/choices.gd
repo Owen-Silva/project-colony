@@ -422,8 +422,13 @@ func _work_pass(tick: int) -> int:
 		if cur_job == DC.Job.CREW or _c.crew_open():
 			_consider(DC.Job.CREW, 0, _crew_value(cur_job == DC.Job.CREW), cur_job, cur_jt)
 		for b in _c.gov.bounties:              # lane gov-laws: Owen's bounties, ascending id
+			if _c.commons_dry(hid, int(b.res)):
+				_consider(DC.Job.BOUNTY, int(b.id), 0, cur_job, cur_jt)
+				continue
 			_consider(DC.Job.BOUNTY, int(b.id), _bounty_meals(int(b.id), ls) * maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
 				cur_job, cur_jt)
+		if _bj == DC.Job.NONE:
+			_next_work(cur_job, cur_jt, builders)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
 		if not same:
@@ -454,12 +459,62 @@ func _work_pass(tick: int) -> int:
 			if _bj == DC.Job.NONE:
 				_c.note(hid, "%s #%d rests: needs met, and nothing they could make is short at market. Food %d%% covered." % [
 					who, aid, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+			elif _bv == 0:
+				_c.note(hid, "%s #%d: nothing they could make is short at market; meanwhile %s. Food %d%% covered." % [
+					who, aid, _job_name(_bn), _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
 			else:
 				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
 					aid, _job_name(_bn), _bv, _job_name(_sn), _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
 	_needs(-1)
 	_values()
 	return made
+
+## Lane cit-idle, the next work for an able adult or elder whose every option is worth 0 to the family (needs met,
+## nothing short at market, the hand gathering dry): useful work rather than standing about. In order:
+##   1. the family's own business (a free job there) or its own site (goods on hand, under MAX_BUILDERS);
+##   2. an open bounty on a good they can reach (paid in public meals);
+##   3. the works crew, a place open and the public food able to pay (the crew staffs empty public buildings and builds
+##      public sites; before the charter the pay is meals from the public food, gov.pay_crew);
+##   4. hand gathering of a good not marked dry (room in storage, some in reach), the dearest first (kept or sold);
+##   5. else no job: the colony's idle think hauls and feeds workshops (Colony._think_idle).
+## Sets _bj / _bjt with _bv left at 0 (so any option worth something still wins at the next review, no friction).
+## J1 (v0.2.1 wage jobs) extends this: after the charter a posted wage job is paid in coins and slots in at step 3.
+func _next_work(cur_job: int, cur_jt: int, builders: int) -> void:
+	for j in own_ids.size():
+		if own_done[j] == 0 or not DC.UNITS_DAY.has(own_kind[j]):
+			continue
+		if (cur_job == DC.Job.BUILDING and cur_jt == own_ids[j]) or own_workers[j] < own_cap[j]:
+			_pick0(DC.Job.BUILDING, own_ids[j])
+			return
+	if site > 0 and site_on_hand and site_left > 0:
+		if (cur_job == DC.Job.SITE and cur_jt == site) or builders < DC.MAX_BUILDERS:
+			_pick0(DC.Job.SITE, site)
+			return
+	for b in _c.gov.bounties:
+		if not _c.commons_dry(hid, int(b.res)) and _bounty_meals(int(b.id), 0) > 0:
+			_pick0(DC.Job.BOUNTY, int(b.id))
+			return
+	var on_crew: bool = cur_job == DC.Job.CREW
+	if (on_crew or _c.crew_open()) and _crew_pay_can(on_crew) > 0:
+		_pick0(DC.Job.CREW, 0)
+		return
+	var best := -1
+	var best_v := -1
+	for k in DC.COMMONS.size():
+		var r: int = int(DC.COMMONS[k][0])
+		if _c.commons_dry(hid, r):
+			continue
+		if v[r] > best_v:
+			best = r
+			best_v = v[r]
+	if best >= 0:
+		_pick0(DC.Job.COMMONS, best)
+
+func _pick0(job: int, jt: int) -> void:
+	_bj = job
+	_bjt = jt
+	_bn[0] = job
+	_bn[1] = jt
 
 func _consider(job: int, jt: int, val: int, cur_job: int, cur_jt: int) -> void:
 	if job == cur_job and jt == cur_jt:
@@ -574,6 +629,8 @@ func _bld_value(kind: String, ls: int) -> int:
 
 func _commons_value(k: int, ls: int) -> int:
 	var r: int = int(DC.COMMONS[k][0])
+	if _c.commons_dry(hid, r):
+		return 0                     # lane cit-idle: no room for it, or none in reach of home (citizens.mark_dry)
 	var units: int = int(DC.UNITS_DAY[str(DC.COMMONS[k][1])][1]) * DC.COMMONS_PCT / 100 * _pct(ls) / 100
 	return units * v[r] * (BP - levy) / BP
 

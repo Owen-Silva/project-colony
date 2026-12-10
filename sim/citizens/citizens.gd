@@ -646,6 +646,29 @@ func set_job(aid: int, job: int, jt: int) -> void:
 func crew_open() -> bool:
 	return _crew.size() < gov.crew_slots
 
+## Lane cit-idle (Owen: "half the population is just idle"; measured: 3 adults in 4 stood still by day, nearly all
+## hand gatherers whose job was worth something to the family but could not happen: the town storage had no room for
+## the good, or no tile of it lay within reach of home). The host marks such a family's good "dry" for a while when a
+## hand-gathering think fails; the work pass then values that good at 0, so the person takes the next work. Keyed
+## hid * 8 + r (hid 0 = the crew), value = the tick it lapses. Saved and hashed only when any is set.
+var _dry := {}
+
+func mark_dry(hid: int, r: int, ticks: int) -> void:
+	var key := hid * 8 + r
+	if int(_dry.get(key, 0)) > _tick:
+		return
+	var gone: Array = []
+	for k in _dry:
+		if int(_dry[k]) <= _tick:
+			gone.append(k)
+	for k in gone:
+		_dry.erase(k)
+	_dry[key] = _tick + ticks
+	_queue(hid)                       # the family looks again soon, not at its next clock review
+
+func commons_dry(hid: int, r: int) -> bool:
+	return not _dry.is_empty() and int(_dry.get(hid * 8 + r, 0)) > _tick
+
 func crew_ids() -> PackedInt32Array:
 	return _crew
 
@@ -1039,7 +1062,16 @@ func to_save() -> Dictionary:
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
 		"evq": Array(_evq), "crew": Array(_crew), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged(_dry_save())
+
+func _dry_save() -> Dictionary:
+	if _dry.is_empty():
+		return {}
+	var flat: Array = []
+	for k in _dry:
+		flat.append(int(k))
+		flat.append(int(_dry[k]))
+	return {"dry": flat}
 
 func from_save(d: Dictionary) -> void:
 	hh.from_save(d.get("hh", {}))
@@ -1083,6 +1115,10 @@ func from_save(d: Dictionary) -> void:
 	_mk_want = _i64(d.get("mk_want", []), n)
 	_mk_value = _i64(d.get("mk_value", []), n)
 	_mk_escrow = _i64(d.get("mk_escrow", []), n)
+	_dry = {}
+	var dr: Array = d.get("dry", [])
+	for i in range(0, dr.size() - 1, 2):
+		_dry[int(dr[i])] = int(dr[i + 1])
 
 static func _ints(src: Array, n: int) -> Array:
 	var out: Array = []
@@ -1101,4 +1137,11 @@ func canonical() -> Array:
 		Array(_mk_escrow)]
 	if gov.laws_extra() or hh.pet_answered():   # lane gov-laws: bounties / answered petitions, only when there are any
 		out.append(["gl", gov.bounty_canonical(), hh.pet_canonical()])
+	if not _dry.is_empty():                    # lane cit-idle: only when set (hashes without it unchanged)
+		var dv: Array = ["dry"]
+		for k in _dry:
+			dv.append([int(k), int(_dry[k])])
+		out.append(dv)
+	if gov.crew_set:
+		out.append(["crew_set"])
 	return out

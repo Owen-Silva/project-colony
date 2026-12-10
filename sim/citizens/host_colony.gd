@@ -15,6 +15,10 @@ const Automation = preload("res://sim/automation.gd")
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
 const COMMONS_RADIUS := 14        # tiles round the family's home (the crate before they have one)
+## Lane cit-idle: how long a family's hand gathering of a good stays "dry" (worth 0 to the work pass) after a think
+## found no room for it in storage / no tile of it in reach. Then they try it again (storage empties, plants regrow).
+const COMMONS_FULL_TICKS := 3600  # one review period (2 game minutes)
+const COMMONS_DRY_TICKS := 9000   # half a day
 const COMMONS_ID := 1 << 40       # stand-in building ids for _find_gather's candidate cache (never a real id)
 const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "cl": 0, "hun": 0, "mc": 0, "eh": 0}
 
@@ -395,7 +399,11 @@ func staff_keep() -> int:
 	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
 
 func _staff_step(tick: int) -> void:
-	if tick % STAFF_TICKS != STAFF_TICKS - 1 or cit.crew_ids().is_empty():
+	if tick % STAFF_TICKS != STAFF_TICKS - 1:
+		return
+	if not cit.gov.crew_set:
+		_crew_auto()
+	if cit.crew_ids().is_empty():
 		return
 	var col = c
 	if not pins.is_empty():
@@ -438,6 +446,38 @@ func _staff_step(tick: int) -> void:
 		if int(pick.workers) == before:
 			return
 		free -= 1
+
+## Lane cit-idle, the crew places until Owen sets them (measured on bfab8135: 8-12 adults rested with no job while the
+## 3 default places were full and 13-19 public jobs stood empty with public food to pay them). Every STAFF_TICKS:
+## one more place while every place is taken, every crew member is at a job, a finished public building has a free
+## job it can work, and the public food covers 2 x FOOD_DAYS of the pay for one more; one fewer (never under
+## START_CREW) while the public food is low. Integer only, at most one step a pass.
+func _crew_auto() -> void:
+	var g = cit.gov
+	var n: int = cit.crew_ids().size()
+	if food_low():
+		if g.crew_slots > START_CREW:
+			g.crew_slots -= 1
+		return
+	if n < g.crew_slots or g.crew_slots >= DC.CREW_SLOTS_MAX or g.crew_pay <= 0:
+		return
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += cit.held(0, int(r))
+	if pf < (n + 1) * int(g.crew_pay) * FOOD_DAYS * 2:
+		return
+	var col = c
+	for aid in cit.crew_ids():
+		var a = col.agent(int(aid))
+		if a != null and _free_crew(a):
+			return                       # someone on the crew has no job yet
+	for b in col.buildings:
+		if not b.done or int(b.get("own", 0)) != 0:
+			continue
+		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+		if int(b.workers) < want and Automation._can_work(col, b):
+			g.crew_slots += 1
+			return
 
 ## Lane cit-food (late games ran the public food to ~0: the auto fill put free crew at the emptiest job, food or not,
 ## so a crew paid in meals sat at sawmills while the forager and farm stood half empty): the public food (every
@@ -882,7 +922,11 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		var q0 := int(prof_clock.call())
 		c.room_for(r)
 		prof[5] += int(prof_clock.call()) - q0
-	if kind == "" or c.room_for(r) <= 0:
+	if kind == "":
+		return false
+	if c.room_for(r) <= 0:
+		if hid > 0:
+			cit.mark_dry(hid, r, COMMONS_FULL_TICKS)   # lane cit-idle: no room for it: other work meanwhile
 		return false
 	var anchor: Vector2i = c.home
 	var hb = home_of(a) if hid > 0 else null
@@ -904,6 +948,8 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		prof[7] += p2 - p1
 	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, COMMONS_RADIUS)
 	if tk < 0:
+		if hid > 0:
+			cit.mark_dry(hid, r, COMMONS_DRY_TICKS)    # lane cit-idle: none of it in reach of home
 		return false
 	c.reserved[tk] = a.id
 	a.task = {"k": "gather", "s": "go", "b": 0, "t": tk, "co": co if co != 0 else hid}   # co < 0: a bounty load
