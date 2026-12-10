@@ -355,6 +355,14 @@ func _clear() -> void:
 	if main.command != null and main.command.is_active():
 		main.command.leave(true)
 	await qa.esc_clear(8)
+	# Lane ui-follow item 12: qa._anything_open() does not count the colony overview or the citizens screens
+	# (People / Government), so one left by More > Overview survived _clear and the pause shot's Esc closed it
+	# instead of pausing ('Esc did not open the pause menu' at 2560). Esc them shut here (main.escape order).
+	for i in 4:
+		if not _screen_left():
+			break
+		await qa.tap(KEY_ESCAPE)
+		await qa.frames(2)
 	if main.hud_survival.help.visible:
 		if main.hud_survival.help_close != null and main.hud_survival.help_close.is_visible_in_tree():
 			await qa.click(main.hud_survival.help_close)
@@ -362,6 +370,11 @@ func _clear() -> void:
 			main.hud_survival.close_help()
 	await qa.point(_center() + Vector2(0, -_vp().size.y * 0.3))   # cursor off any panel
 	await qa.frames(3)
+
+func _screen_left() -> bool:
+	var cu = main.get("cit_ui")
+	return main.overview.is_open() or (cu != null and ((cu.people != null and cu.people.is_open()) \
+		or (cu.gov != null and (cu.gov.is_open() or cu.gov.picker_open()))))
 
 ## A menu-bar slot by its key: open, wait, shot (the screen's panel or the hint bubble), close.
 func _slot(i: int, id: String, panel_of: Callable, settle := 0.4) -> void:
