@@ -6,6 +6,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 
 static func _lazy() -> Raids:
@@ -89,3 +90,56 @@ func test_wr_peaceful_and_pin(t) -> void:
 	var q = Sim.new()
 	SaveSystem.from_json(SaveSystem.to_json(s, 1), q)
 	t.check(q.raids.camps == s.raids.camps and q.raids.pinned, "pinned load exact")
+
+## H2/H6: a Hard raid arrives as BANDIT squads (party rows, ASSAULT, the target's families noted); a mid-party save
+## loads to the same hash and stays equal; the party robs, walks out and is resolved (its men gone); a copy whose
+## raiders all die is resolved by the wipe hook (_on_army_dead).
+func test_wr_party_lifecycle(t) -> void:
+	var s = Sim.new()
+	s.new_game(9001)
+	s.enqueue({"type": "difficulty", "value": 2, "tick": 0})
+	var cap: int = Defs.DAY_TICKS * 5
+	while s.raids.parties.is_empty() and s.tick < cap:
+		s.step()
+	if s.raids.parties.is_empty():
+		t.check(false, "a party materialized within 5 days")
+		return
+	var rid: int = s.raids.party_raids()[0]
+	var info: Dictionary = s.raids.raid_info(rid)
+	t.check(int(info.state) == Raids.RS_ASSAULT, "party is assaulting")
+	var men := 0
+	for sq in s.raids.party_squads(rid):
+		men += s.army.squads.size(sq)
+		t.check(s.army.squads.size(sq) <= AD.SQUAD_MAX, "squad within SQUAD_MAX")
+	t.check(men == int(info.units) and men > 0, "every raider on the map (%d of %d)" % [men, int(info.units)])
+	var fam = s.player(int(info.pid)).families
+	t.check(fam == null or not fam._raids.is_empty(), "families noted the raid")
+	var q = Sim.new()
+	var err: String = SaveSystem.from_json(SaveSystem.to_json(s, 1), q)
+	t.check(err == "" and q.state_hash() == s.state_hash(), "mid-party load hash == live hash")
+	t.check(q.raids.parties == s.raids.parties, "party rows loaded")
+	var w = Sim.new()
+	SaveSystem.from_json(SaveSystem.to_json(s, 1), w)
+	for k in 900:
+		s.step()
+		q.step()
+		if k % 30 == 0 and s.state_hash() != q.state_hash():
+			t.check(false, "mid-party hash diverged at tick %d" % s.tick)
+			return
+	t.check(s.state_hash() == q.state_hash(), "mid-party runs equal after 900 ticks")
+	var loot := 0
+	var left := false
+	var end: int = s.tick + Defs.DAY_TICKS * 2
+	while s.tick < end and not s.raids.raid_info(rid).is_empty():
+		loot = maxi(loot, s.raids.raid_loot(rid))
+		left = left or s.raids.raid_state(rid) == Raids.RS_LEAVING
+		s.step()
+	t.check(s.raids.raid_info(rid).is_empty() and s.raids.party_squads(rid).is_empty(), "party resolved")
+	t.check(left, "the party turned back (LEAVING)")
+	t.check(loot > 0, "the party robbed (loot %d)" % loot)
+	var wipe := PackedInt32Array()
+	for sq in w.raids.party_squads(rid):
+		wipe.append_array(w.army.squads.members[sq])
+	for u in wipe:
+		w.army.kill(u)
+	t.check(w.raids.raid_info(rid).is_empty() and w.raids.party_squads(rid).is_empty(), "wiped party resolved")

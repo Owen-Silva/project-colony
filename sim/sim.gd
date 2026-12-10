@@ -851,6 +851,8 @@ func _step_multi() -> void:
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	if army.live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
+	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
+		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -965,6 +967,8 @@ func step() -> void:
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	if army.live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
+	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
+		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -2134,10 +2138,138 @@ static func _raid_wealth(c) -> int:
 			w += int(v)
 	return c.stock_total() + w / 2
 
-## raids.gd H2 (materialize, NOT WIRED YET): arrived parties stay in raids (state ARRIVED, hashed) until the army
-## side spawns them; see the wire-b handoff Left list.
-func _raids_arrive(_rids: PackedInt32Array) -> void:
-	pass
+## raids.gd H2: an arrived party becomes BANDIT squads at its approach edge (kinds in a fixed order, at most
+## AD.SQUAD_MAX a squad, rows registered in raids.parties); a target that is gone sends it home at once. Hard
+## parties are killers (aggressive, and army.gd finishes the downed); the others walk in and fight back.
+const RAID_KINDS := ["bandit_thug", "bandit_archer", "bandit_sapper", "bandit_boss"]
+
+func _raids_arrive(rids: PackedInt32Array) -> void:
+	for rid in rids:
+		var info := raids.raid_info(rid)
+		if info.is_empty():
+			continue
+		var pid: int = info.pid
+		var pl = player(pid)
+		if pl == null or pl.colony == null:
+			raids.resolve_raid(rid, int(info.units), 0, tick)
+			continue
+		var e: Array = info.edge
+		var at := _raid_spawn_tile(int(e[0]), int(e[1]))
+		var hx: int = int(info.target[0])
+		var hy: int = int(info.target[1])
+		var kinds: Dictionary = info.kinds
+		var sq := -1
+		var k := 0
+		for kind in RAID_KINDS:
+			for i in int(kinds[kind]):
+				if sq < 0 or army.squads.size(sq) >= AD.SQUAD_MAX:
+					sq = army.squads.create(AD.Faction.BANDIT)
+					if bool(info.killers):
+						army.squads.stance[sq] = AD.Stance.AGGRESSIVE
+					raids.party_add(rid, sq)
+				var tx := posmod(at.x + k % 4, Defs.WORLD_W)
+				var ty := at.y + (k / 4) % 4
+				if ty < 0 or ty >= Defs.WORLD_H or not world.passable(tx, ty):
+					tx = at.x
+					ty = at.y
+				army.spawn(kind, AD.Faction.BANDIT, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+				k += 1
+		var sqs := raids.party_squads(rid)
+		if sqs.is_empty():
+			raids.resolve_raid(rid, 0, 0, tick)
+			continue
+		for s in sqs:
+			army.set_order(s, AD.Op.MOVE, hx, hy)
+		raids.set_raid_state(rid, Raids.RS_ASSAULT)
+		if pl.families != null:
+			pl.families.note_raid(tick)
+		event("Bandits are raiding your colony (%d of them)." % int(info.units), pid)
+
+## Nearest passable tile to the approach edge (rings out to 6 tiles; terrain and walls, the same answer on every peer).
+func _raid_spawn_tile(x: int, y: int) -> Vector2i:
+	for r in 7:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var tx := posmod(x + dx, Defs.WORLD_W)
+				var ty := y + dy
+				if ty >= 0 and ty < Defs.WORLD_H and world.passable(tx, ty):
+					return Vector2i(tx, ty)
+	return Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
+
+## raids.gd H6: raiders on the map (every PARTY_CHECK_TICKS, only while a party exists). At the target's home (or out
+## of rations) the party robs and turns back; at its edge (or out of time) it leaves the map: survivors and loot go
+## home to the camp (resolve_raid). A party wiped out is resolved by _on_army_dead.
+func _raids_parties() -> void:
+	for rid in raids.party_raids():
+		var info := raids.raid_info(rid)
+		var sqs := raids.party_squads(rid)
+		var lead := -1
+		var alive := 0
+		for sq in sqs:
+			if not army.squads.is_live(sq):
+				continue
+			for u in army.squads.members[sq]:
+				if army.state[u] != AD.St.DOWNED:
+					alive += 1
+			if lead < 0 and army.squads.size(sq) > 0:
+				lead = army.squads.leader[sq] if army.squads.leader[sq] >= 0 else army.squads.members[sq][0]
+		if info.is_empty() or lead < 0:   # (no man left on the map: _on_army_dead normally resolved it already)
+			raids.party_drop(rid)
+			raids.resolve_raid(rid, 0, 0, tick)
+			continue
+		var lx: int = army.x[lead] / AD.SUB
+		var ly: int = army.y[lead] / AD.SUB
+		var arrive: int = info.arrive
+		var pid: int = info.pid
+		var st := raids.raid_state(rid)
+		if st == Raids.RS_ASSAULT:
+			var pl = player(pid)
+			var home: Array = info.target
+			var near := maxi(absi(Defs.wrap_dx(lx, int(home[0]))), absi(ly - int(home[1]))) <= Raids.LOOT_REACH_TILES
+			if pl == null or pl.colony == null or near or tick >= arrive + Raids.STAY_TICKS:
+				var got := 0
+				if near and pl != null and pl.colony != null:
+					got = _raid_rob(pl.colony, int(info.loot_cap_pct), alive * Raids.CARRY_PER_UNIT)
+				raids.add_loot(rid, got)
+				raids.set_raid_state(rid, Raids.RS_LEAVING)
+				var edge: Array = info.edge
+				for sq in sqs:
+					if army.squads.is_live(sq):
+						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
+				if got > 0:
+					event("Bandits carried off %d goods." % got, pid)
+		elif st == Raids.RS_LEAVING:
+			var edge: Array = info.edge
+			var out := maxi(absi(Defs.wrap_dx(lx, int(edge[0]))), absi(ly - int(edge[1]))) <= 2
+			if out or tick >= arrive + Raids.STAY_TICKS + Raids.LEAVE_TICKS:
+				var loot := raids.raid_loot(rid)
+				raids.party_drop(rid)   # first: these removals are not a wipe (_on_army_dead)
+				for sq in sqs:
+					if army.squads.is_live(sq):
+						for u in army.squads.members[sq].duplicate():
+							army.kill(u)
+				raids.resolve_raid(rid, alive, loot, tick)
+
+## raids.gd H6 loot: up to loot_cap_pct of the target's stock and what the party can carry, taken from every resource
+## in proportion (Defs.Res order), then any rounding remainder from the lowest resource up (Colony.stock_take).
+static func _raid_rob(c, cap_pct: int, carry: int) -> int:
+	var total: int = c.stock_total()
+	var want := mini(total * cap_pct / 100, carry)
+	if want <= 0:
+		return 0
+	var got := 0
+	var n: int = c.stock.size()
+	for r in n:
+		var s := int(c.stock[r])
+		if s > 0:
+			got += c.stock_take(r, s * want / total)
+	for r in n:
+		if got >= want:
+			break
+		got += c.stock_take(r, want - got)
+	return got
 
 ## Decision 1 load: the dormant camps at the last processed tick, from the players' homes and joined ticks, then the
 ## presence relations kept (offline / return window; relations saves those slots).
@@ -2218,7 +2350,16 @@ func _mil_tick() -> void:
 			CA.tick(p.colony, army, tick)
 
 ## barracks.gd B4: an army row died; a soldier's colonist leaves its colony (pop, household, family counts).
+## raids.gd H6 wipe: the last man of a raid's last squad fell = the party is resolved (no survivors; its loot is lost).
 func _on_army_dead(u: int, fac: int, cause: String) -> void:
+	if fac == AD.Faction.BANDIT:
+		if not raids.parties.is_empty():
+			var sq: int = army.squad[u]
+			if sq >= 0 and not army.squads.is_live(sq):
+				var rid := raids.party_drop_sq(sq)
+				if rid >= 0 and raids.party_squads(rid).is_empty():
+					raids.resolve_raid(rid, 0, 0, tick)
+		return
 	var pl = player(AD.faction_pid(fac))
 	if pl != null and pl.colony != null and pl.colony.mil != null:
 		CA.on_unit_dead(pl.colony, u, cause)
