@@ -2744,6 +2744,7 @@ func _army_ui_init() -> void:
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)
 	army_overlay.command.connect(_enqueue_ui_command)
+	_army_ui_attach(sim, false)   # the boot world (--no-title, tools) never goes through _attach
 
 ## A new world drops the squad selection, the placement tool and the screen; a re-attach (keep) only re-points them.
 func _army_ui_attach(s, keep: bool) -> void:
