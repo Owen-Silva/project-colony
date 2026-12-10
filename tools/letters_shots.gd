@@ -1,14 +1,19 @@
 extends SceneTree
 ## Letters UI screenshots (lane letters-ui), each at 1280x720, 1366x768 and 2560x1440 ("<name>_<height>.png"):
 ##   write      the write dialog to Mia with a gift of logs (To, text + counter, gift + amount, travel estimate)
+##   finding    Send pressed: "Finding a road to Mia's colony..." while the road search runs, Send greyed out
+##              (a stand-in Job that never finishes, so the state holds for the shot; nothing is sent)
 ##   inbox      the mailbox Inbox: two new letters (one with a gift) above two read ones
 ##   sent       the mailbox Sent tab: on the way, delivered (gift kept in part), lost on the road
+##   giftonly   the Inbox with a gift sent on its own (no text): "A gift from Leo" + "+ 12 food", marked New
 ##   toast      a letter arriving: the toast and the Letters button's badge beside the players chip
-##   syslines   bottom-left system lines (names tinted in the player's colour)
+##   syslines   bottom-left system lines (names tinted in the player's colour), on layer 8 over the goal cards (7);
+##              the goal panel (layer 9) is closed first so nothing covers them
 ##   panel      the Players panel with "Write letter" on the other players' rows
 ## A real game underneath (--no-title); the letters UI follows a fake host (fake sim with three colonies, a real
 ## sim/letters.gd) and a fake session bound to the HUD, so nothing reaches the real sim.
-## Every saved shot logs "LETTERS SHOT <name> <size>".
+## Letters in the fake sim are hand-made with every field (nothing goes through the real sim, so no routes needed).
+## Every saved shot logs one line "LETTERS SHOT <name> <size> <path>".
 ## Usage: <godot> --path . --resolution 1280x720 -s tools/letters_shots.gd -- --no-title --out=DIR
 ## Cloud: tools/cloud_letters_shots.sh
 
@@ -65,6 +70,13 @@ class FakeSim extends RefCounted:
 	var players: Array = []
 	var letters = null
 
+## A road search that never ends: holds the "Finding a road..." state for the shot.
+class StuckJob extends RefCounted:
+	var done := false
+	var keys := PackedInt32Array()
+	func step(_budget_usec: int) -> bool:
+		return false
+
 class FakeHost extends Node:
 	var sim = null
 	var me := 0
@@ -116,17 +128,24 @@ func _process(d: float) -> bool:
 func _shot(name: String) -> void:
 	var img: Image = root.get_texture().get_image()
 	var p := "%s/%s.png" % [out, name]
-	img.save_png(p)
-	print("LETTERS SHOT %s %s" % [name, img.get_size()])
+	var err: int = img.save_png(p)
+	if err != OK:
+		print("LETTERS SHOT FAILED %s error %d" % [p, err])
+		return
+	print("LETTERS SHOT %s %s %s" % [name, img.get_size(), p])
 
 func _steps(tag: String) -> void:
 	_q.append([0.1, func(): _setup()])
 	_q.append([0.8, func(): _open_write()])
 	_q.append([0.6, func(): _shot("write_%s" % tag)])
+	_q.append([0.1, func(): _finding()])
+	_q.append([0.6, func(): _shot("finding_%s" % tag)])
 	_q.append([0.1, func(): _to_inbox()])
 	_q.append([0.6, func(): _shot("inbox_%s" % tag)])
 	_q.append([0.1, func(): _ui.mailbox.show_tab("sent")])
 	_q.append([0.6, func(): _shot("sent_%s" % tag)])
+	_q.append([0.1, func(): _gift_only()])
+	_q.append([0.6, func(): _shot("giftonly_%s" % tag)])
 	_q.append([0.1, func(): _arrive()])
 	_q.append([0.6, func(): _shot("toast_%s" % tag)])
 	_q.append([0.1, func(): _sys_lines()])
@@ -205,6 +224,17 @@ func _open_write() -> void:
 	wd.set_amount(15)
 	wd.body.release_focus()
 
+func _finding() -> void:
+	var wd = _ui.write_dialog
+	wd.job_fn = func(_w, _a: Vector2i, _b: Vector2i): return StuckJob.new()
+	wd.send()
+
+func _gift_only() -> void:
+	_ui.mailbox.close()
+	_add(2, 0, "", 20, "delivered", false, "food", 12, 12)
+	_ui._check()
+	_ui.toggle_mailbox()
+
 func _to_inbox() -> void:
 	_ui.write_dialog.close()
 	_ui.toggle_mailbox()
@@ -215,6 +245,9 @@ func _arrive() -> void:
 	_ui._check()
 
 func _sys_lines() -> void:
+	var gc: Node = main.get_node_or_null("GoalCards")
+	if gc != null and String(gc.get("shown")) == "panel" and gc.has_method("_show"):
+		gc.call("_show", "wait")      # the "Choose a goal" panel (layer 9) would sit over the lines
 	var now := Time.get_ticks_msec()
 	for ln in [{"text": "Mia joined the world", "pid": 1, "color": 1, "ms": now},
 			{"text": "Ana left", "pid": 3, "color": 3, "ms": now},
