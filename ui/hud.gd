@@ -377,6 +377,11 @@ func _place_toast() -> void:
 		var hc: Rect2 = _clock_hud.help_rect()
 		if hc.has_area():
 			keep_off.append(hc.grow(2 * k))
+	# lane polish (10b): nor over the open right-click area menu ("Shelter finished" sat on it); no clear spot = the
+	# toast waits hidden until the menu closes.
+	var menu := _area_menu_rect()
+	if menu.has_area():
+		keep_off.append(menu.grow(2 * k))
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
 	var screens := open_screen_rects()
@@ -389,8 +394,24 @@ func _place_toast() -> void:
 			toast_box.visible = false
 			_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
 			return
+	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
+		toast_box.visible = false
+		_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+		return
 	toast_box.position = pos
 	toast_box.size = sz
+
+## Lane polish (10b): the right-click area menu's card (ui/area_menu.gd, owned by main's selection layer) while it is
+## open, as a screen rect; else empty.
+func _area_menu_rect() -> Rect2:
+	var par := get_parent()
+	var sel = par.get("selection") if par != null else null
+	if sel == null or not is_instance_valid(sel):
+		return Rect2()
+	var m = sel.get("menu")
+	if m == null or not is_instance_valid(m) or not m.has_method("is_open") or not m.is_open():
+		return Rect2()
+	return (m.card as Control).get_global_rect()
 
 ## lane cit-ui2: a full-screen window (Government, People, Economy, Trade, Tech, Build, Storage, Overview...) is open:
 ## the toast never covers it (it sat on Government's tab row). ONE rule for all of them: the toast goes into the
