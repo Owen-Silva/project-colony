@@ -10,6 +10,7 @@ extends "res://ui/econ/econ_page.gd"
 ## honesty, portrait}}, day and the currency. Portraits: official/candidate `portrait` seed, else a hash of the name.
 
 const Art = preload("res://game/art/econ_art.gd")
+const Officials = preload("res://sim/econ/officials.gd")   # polish-1210b: later_words (one wording)
 
 const LIST_W := 360
 const DETAIL_W := 244
@@ -213,10 +214,10 @@ func _cands_of(r: int) -> Array:
 static func _stage(r: int) -> int:
 	return int(DE.ROLES[r].get("stage", 4))
 
-## polish-1210: a role that is not in the game yet, in a player's words (never "stage N"): the army roles
-## (stage 5) as the 8 Army slot says it (MenuRegistry.HINT_ARMY), anything later as "a later update".
+## polish-1210: a role that is not in the game yet, in a player's words (never "stage N"). polish-1210b: one
+## wording with the sim's hire refusal (Officials.later_words).
 static func later_words(r: int) -> String:
-	return "Arrives with the army update" if _stage(r) == 5 else "Arrives in a later update"
+	return Officials.later_words(r)
 
 static func _seed(p: Dictionary) -> int:
 	return int(p.portrait) if p.has("portrait") else Art.name_seed(String(p.get("name", "")))
