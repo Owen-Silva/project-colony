@@ -11,7 +11,7 @@ The game talks about stages, but there is no stage counter in the game: each lay
 - Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.
 - Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).
 - Trade: the Trade menu opens on first contact with another civilization.
-- Army (stage 5): not in the game yet; the Army menu stays locked.
+- Army (stage 5): bandit raids are in the game (see Army), but the Army menu stays locked: there are no soldiers, walls or defences to build yet.
 
 ## Difficulty levels
 
@@ -357,7 +357,9 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 
 ## Army (stage 5)
 
-- Not playable in this version. The Army menu (slot 8) is locked with "Arrives with the army update", and nothing in normal play unlocks it; in a sandbox world it says "Arrives in a later update". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers.
+- Bandit raids: bandit camps appear 80 to 140 tiles from each colony (one at first, up to 4 per colony as the days pass). From game day 3 on Chill (day 2 on Hard) a camp may send a raid; Peaceful worlds have no raids. A new colony is not raided during its first 2 game days, and a colony whose player has been offline for 5 real minutes is not raided while they stay away.
+- When a raid arrives, News says "Bandits are raiding your colony (<n> of them)." The bandits walk to the colony's home, take a share of its stock and walk back to their camp. On Chill they are thieves and take at most 10% of the stock per raid; on Hard there is no cap and they come to fight.
+- Not playable yet: bandits and their camps are not drawn on the map, and nothing in the game can fight them (the hero's attack only hits creatures). Soldiers, the barracks, walls, gates, towers, turrets and spike traps are in the game's rules but in no menu. The Army menu (slot 8) is locked with "Arrives with the army update", and nothing in normal play unlocks it; in a sandbox world it says "Arrives in a later update". The console cannot spawn soldiers. Combat the player can take part in is the hero against night stalkers and grazers.
 
 ## Common causes (why did this happen)
 
@@ -395,4 +397,4 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 - Kick and ban (host's Players panel): Kick removes an online player now; they see "You were kicked.", their colony stays and they can rejoin. Ban asks first ("Ban for good?": "Press again to ban <name> for good. Their colony stays."); the banned player sees "You were banned from this world.", can never join it again, and that world's Rejoin row is removed from their list. The panel also shows the invite code with Copy, and "New invite code": a new code stops the old one for new players; everyone with a colony there can still rejoin.
 - Moving a colony to a new PC: the host presses "Move to new PC" on that player's row to get a one-time claim code (Copy, Cancel). The player types it in the Claim code box on the Multiplayer page and joins. It works once, for 24 hours; after that the old PC can't play that colony ("The host moved your colony to another PC."). A bad code says "Wrong claim code. Check it, or ask the host for a new one (each code works once)." or "That claim code has expired. Ask the host for a new one." The host's own colony can't be moved this way. "Link another PC" on a player's row makes a one-time link code instead: typed the same way, it adds the other PC, and after that both PCs can play the colony (linked PCs are listed with Remove). On a server the admin can link its own colony this way too.
 - There is no player-to-player chat. The T console only runs commands (anything else is "Unknown command").
-- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.
+- PvP (fighting other players) is not playable in this version: there are no soldiers, so players cannot attack each other's colonies, heroes or colonists.
