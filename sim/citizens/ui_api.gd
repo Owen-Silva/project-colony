@@ -6,16 +6,27 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony / orders (player 0 in single player: the old reads)
 
 ## Laws the colony host applies (lane gov-laws: work_day scales work output DC.WORK_DAY_PCT, night_work "fires" keeps
 ## workers by a campfire working at night). A law marked false here shows "Coming" with its buttons disabled.
 const LAW_APPLIED := {"rations": true, "levy": true, "shelter_grant": true, "work_day": true, "night_work": true}
 
+## MY colony (Contract.colony: players[me].colony in multiplayer, sim.colony in single player), or null.
+static func my_colony(sim):
+	return Contract.colony(sim) if sim != null else null
+
+## MY orders (Contract.orders), or null.
+static func my_orders(sim):
+	return Contract.orders(sim) if sim != null else null
+
 static func on(sim) -> bool:
-	return sim != null and sim.colony != null and sim.colony.cit != null
+	var c = my_colony(sim)
+	return c != null and c.cit != null
 
 static func cit(sim):
-	return sim.colony.cit if on(sim) else null
+	var c = my_colony(sim)
+	return c.cit if c != null else null
 
 ## The current laws (a copy): rations "off"/"hungry"/"equal", levy bp, shelter_grant 0/1, work_day, night_work.
 static func laws(sim) -> Dictionary:
@@ -35,7 +46,7 @@ static func public_sites(sim) -> Array:
 	var out: Array = []
 	if not on(sim):
 		return out
-	for b in sim.colony.buildings:
+	for b in my_colony(sim).buildings:
 		if b == null or b.done or int(b.get("own", 0)) != 0 or b.kind == "crate":
 			continue
 		out.append({"id": int(b.id), "kind": String(b.kind), "x": int(b.x), "y": int(b.y),
@@ -47,7 +58,7 @@ static func public_buildings(sim) -> Array:
 	var out: Array = []
 	if not on(sim):
 		return out
-	for b in sim.colony.buildings:
+	for b in my_colony(sim).buildings:
 		if b == null or not b.done or int(b.get("own", 0)) != 0:
 			continue
 		var d: Dictionary = Defs.bdef(b.kind)
@@ -82,15 +93,16 @@ static func family(sim, hid: int) -> Dictionary:
 		return d
 	d["size"] = int(d.adults) + int(d.children) + int(d.elders)
 	d["home_kind"] = ""
-	var hb = sim.colony.building(int(d.home)) if int(d.home) > 0 else null
+	var mc = my_colony(sim)
+	var hb = mc.building(int(d.home)) if int(d.home) > 0 else null
 	if hb != null:
 		d["home_kind"] = String(hb.kind)
-		var o: Vector2i = sim.colony.home
+		var o: Vector2i = mc.home
 		d["home_dx"] = wrapi(int(hb.x) - o.x, -Defs.WORLD_W / 2, Defs.WORLD_W / 2)
 		d["home_dy"] = int(hb.y) - o.y
 	var owned := {}
 	for bid in c.owned(hid):
-		var b = sim.colony.building(bid)
+		var b = mc.building(bid)
 		if b != null:
 			var k: String = String(b.kind) + ("" if b.done else " (site)")
 			owned[k] = int(owned.get(k, 0)) + 1
@@ -141,8 +153,9 @@ static func stock_rows(sim) -> Array:
 	if not on(sim):
 		return out
 	var c = cit(sim)
+	var stock = my_colony(sim).stock
 	for r in Defs.RES_COUNT:
-		var total: int = int(sim.colony.stock[r])
+		var total: int = int(stock[r])
 		var pub: int = c.public_stock(r)
 		if total == 0 and pub == 0:
 			continue
@@ -174,7 +187,7 @@ static func people(sim) -> int:
 static func where(sim, a) -> Dictionary:
 	if not on(sim) or a == null:
 		return {}
-	var col = sim.colony
+	var col = my_colony(sim)
 	var w := {"down": bool(a.get("down", false)), "shelter": false, "order": "", "site": "", "area": 0,
 		"area_kind": "", "job": "", "jid": 0, "n": 0, "cap": 0, "pinned": false, "task": "", "res": "", "to": "",
 		"to_site": false}
@@ -185,7 +198,8 @@ static func where(sim, a) -> Dictionary:
 		w.n = int(jb.workers)
 		w.cap = int(Defs.bdef(jb.kind).get("cap", 0))
 		w.pinned = col.cit_host != null and col.cit_host.pin_of(int(a.id)) == int(jb.id)
-	var o: Dictionary = sim.orders.get_order(int(a.id)) if sim.orders != null else {}
+	var ord = my_orders(sim)
+	var o: Dictionary = ord.get_order(int(a.id)) if ord != null else {}
 	if not o.is_empty():
 		w.order = String(o.get("k", ""))
 		if w.order == "build":
@@ -193,7 +207,7 @@ static func where(sim, a) -> Dictionary:
 			w.site = String(sb.kind) if sb != null else ""
 		elif w.order == "area":
 			w.area = int(o.get("area", 0))
-			var ar = sim.orders.areas.get(w.area)
+			var ar = ord.areas.get(w.area)
 			w.area_kind = String(ar.kind) if ar != null else ""
 	var t: Dictionary = a.task
 	w.task = String(t.get("k", ""))
@@ -278,7 +292,7 @@ static func crew_rows(sim) -> Array:
 	var out: Array = []
 	if not on(sim):
 		return out
-	var col = sim.colony
+	var col = my_colony(sim)
 	for aid in cit(sim).crew_ids():
 		var a = col.agent(int(aid))
 		if a == null:
@@ -302,7 +316,7 @@ static func post_options(sim, aid: int) -> Dictionary:
 	var out := {"buildings": [], "sites": [], "areas": []}
 	if not on(sim):
 		return out
-	var col = sim.colony
+	var col = my_colony(sim)
 	var a = col.agent(aid)
 	var here: int = int(a.b) if a != null else 0
 	for b in col.buildings:
@@ -315,11 +329,12 @@ static func post_options(sim, aid: int) -> Dictionary:
 			"full": int(b.workers) >= cap and int(b.id) != here, "here": int(b.id) == here})
 	out.buildings.sort_custom(func(p, q): return int(p.id) < int(q.id))
 	out.sites = public_sites(sim)
-	if sim.orders != null:
-		var ids: Array = sim.orders.areas.keys()
+	var ord = my_orders(sim)
+	if ord != null:
+		var ids: Array = ord.areas.keys()
 		ids.sort()
 		for id in ids:
-			var ar: Dictionary = sim.orders.areas[id]
+			var ar: Dictionary = ord.areas[id]
 			if (ar.left as Array).is_empty():
 				continue
 			out.areas.append({"id": int(id), "kind": String(ar.kind), "left": (ar.left as Array).size(),
