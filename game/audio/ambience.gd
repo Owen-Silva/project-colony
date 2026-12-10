@@ -12,6 +12,7 @@ extends Node
 ## .import; _loop forces it again on the stream).
 
 const Defs = preload("res://sim/defs.gd")
+const AudioExit = preload("res://game/audio/audio_exit.gd")
 const T = Defs.Terrain
 
 const TICK_S := 0.25
@@ -49,6 +50,17 @@ func _ready() -> void:
 	_timer.timeout.connect(tick)
 	add_child(_timer)
 	refresh()
+
+## Quit: the beds loop forever, so two are always playing when the game quits (the day or night bed + the biome
+## bed). Stop them and let the audio thread drop their playbacks (game/audio/audio_exit.gd), or each bed's .ogg and
+## its packet sequence outlive the resource check: v0.1.8 dry run "4 resources still in use at exit".
+func _exit_tree() -> void:
+	for id in _fades:
+		var tw: Tween = _fades[id]
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_fades.clear()
+	AudioExit.stop_and_flush(_players.values())
 
 ## Start the timer if any ambience id can sound, else stop it and every bed (after a test injects streams).
 ## Sfx.has_sound never loads a file, so this costs nothing at startup (the takes are still loading then).
