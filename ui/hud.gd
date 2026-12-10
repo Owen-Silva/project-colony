@@ -9,6 +9,8 @@ signal resume_pressed
 const SettingsRes = preload("res://ui/settings.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")   # lane mp-ui-s4: multiplayer players list
+const PlayersChip = preload("res://ui/players_chip.gd")
 const OPTIONS_PATH := "res://ui/options_panel.gd"
 
 var settings
@@ -29,6 +31,17 @@ var _colony_hud                  # sibling ui/colony_hud.gd (found under the sam
 var _screen_nodes: Array = []    # siblings with a `root` + `panel` (full-screen windows), rescanned on child-count change
 var _screen_scan := -1
 const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the screen shows this long after it closes
+# lane mp-ui-s4: multiplayer only. The chip ("<n>/6 online" + colour dots) under the status badge opens the Players
+# panel; join / leave / removed toasts come from roster diffs. Single player: no session, so none of it shows.
+const ROSTER_POLL_MS := 1000     # backstop for a session that does not emit roster_changed (clients): signature only
+var players_chip                 # ui/players_chip.gd
+var players_panel                # ui/players_panel.gd (shared with the People screen, group "players_panel")
+var _sess = null                 # the session the chip follows (null = single player)
+var _sess_id := 0
+var _sess_forced := false        # tests / tools: bind_session() wins over the live lookup
+var _seen := {}                  # pid -> [name, online, banned] at the last roster (for the toasts)
+var _seen_sig := ""
+var _roster_poll_at := 0
 
 func _ready() -> void:
 	layer = 10
@@ -46,6 +59,9 @@ func _ready() -> void:
 	status_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_build_menu()
 	_build_toast()
+	players_chip = PlayersChip.new()
+	root.add_child(players_chip)
+	players_chip.pressed.connect(open_players)
 	_layout()
 	if ResourceLoader.exists(OPTIONS_PATH):
 		options = load(OPTIONS_PATH).new()
@@ -69,6 +85,7 @@ func _layout() -> void:
 	status_label.offset_bottom = top
 	_place_menu()
 	_place_toast()
+	_place_chip()
 
 ## The badge sits under a top-right box (main's minimap: its bottom edge in px), or at the top when y < 0.
 ## At 1080p the minimap is 36 px from the top and the 3x badge text is taller than that: they overlapped.
@@ -99,6 +116,7 @@ func status_off(reason: String, off: bool) -> void:
 	else:
 		_status_off.erase(reason)
 	status_label.visible = _status_off.is_empty()
+	_chip_visible()
 
 func _label(pos: Vector2) -> Label:
 	var l := Label.new()
@@ -419,9 +437,139 @@ func toast(msg: String) -> void:
 	_place_toast()
 
 func set_status(speed_text: String) -> void:
+	_watch_session()
 	status_label.text = speed_text
 	var on := Time.get_ticks_msec() < _toast_until and not _status_off.has("f1")
 	if toast_box.visible != on:
 		toast_box.visible = on
 	if on:
 		_place_toast()                  # follows the resource bar (it grows a row as goods appear)
+
+# --- Multiplayer: players chip, Players panel and roster toasts (lane mp-ui-s4) ------------------------------------
+
+## Tests and tools: follow this (duck-typed) session instead of the live one; null = back to the live lookup.
+func bind_session(s) -> void:
+	_sess_forced = s != null
+	_follow(s)
+
+## The session the HUD follows: bind_session()'s, else the live one (Contract's, else main's `net`).
+func _live_session():
+	if _sess_forced:
+		return _sess if is_instance_valid(_sess) else null
+	return PlayersPanel.live_session(self)
+
+## Per frame (from set_status): an id compare only; the chip redraws on roster_changed (plus a 1 s signature
+## backstop for a session that never emits it, e.g. a client), never every frame.
+func _watch_session() -> void:
+	var s = _live_session()
+	var id: int = s.get_instance_id() if s != null else 0
+	if id != _sess_id:
+		_follow(s)
+	elif s != null and Time.get_ticks_msec() >= _roster_poll_at:
+		_roster_poll_at = Time.get_ticks_msec() + ROSTER_POLL_MS
+		if roster_sig(s.players_info()) != _seen_sig:
+			_on_roster()
+			if players_panel != null and players_panel.session == s:
+				players_panel._on_roster()
+
+func _follow(s) -> void:
+	if is_instance_valid(_sess) and _sess.has_signal("roster_changed") and _sess.roster_changed.is_connected(_on_roster):
+		_sess.roster_changed.disconnect(_on_roster)
+	_sess = s
+	_sess_id = s.get_instance_id() if s != null else 0
+	_seen.clear()
+	PlayersPanel.removed_pids.clear()
+	if s != null and s.has_signal("roster_changed"):
+		s.roster_changed.connect(_on_roster)
+	if players_panel != null and is_instance_valid(players_panel):
+		players_panel.bind(s)
+		if s == null:
+			players_panel.close()
+	_refresh_chip(false)
+
+func _on_roster() -> void:
+	_refresh_chip(true)
+
+func _roster() -> Array:
+	return _sess.players_info() if is_instance_valid(_sess) else []
+
+## Redraw the chip from the roster; with `news` also toast who joined / left / was removed since the last one.
+func _refresh_chip(news: bool) -> void:
+	var list := _roster()
+	if news:
+		var msg := roster_news(_seen, list, PlayersPanel.removed_pids)
+		if msg != "":
+			toast(msg)
+	for p in list:
+		if bool(p.get("online", false)):
+			PlayersPanel.removed_pids.erase(int(p.get("pid", -1)))
+	_seen = roster_snapshot(list)
+	_seen_sig = roster_sig(list)
+	players_chip.show_roster(list)
+	players_chip.set_meta("has_roster", not list.is_empty())
+	_chip_visible()
+
+func _chip_visible() -> void:
+	if players_chip == null:
+		return
+	var on: bool = is_instance_valid(_sess) and bool(players_chip.get_meta("has_roster", false)) and _status_off.is_empty()
+	if players_chip.visible != on:
+		players_chip.visible = on
+	if on:
+		_place_chip()
+
+## Top right, right under the speed badge (its line kept even when it is empty, so the chip never jumps).
+func _place_chip() -> void:
+	if players_chip == null or not players_chip.visible:
+		return
+	var k := GameTheme.ui_scale
+	var sz: Vector2 = players_chip.get_combined_minimum_size()
+	var right_x: float = (_view().x - 4.0 * k) if _status_right < 0.0 else _status_right
+	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
+	players_chip.position = Vector2(right_x - sz.x, top + float(status_label.get_line_height()) + 2.0 * k)
+	players_chip.size = sz
+
+## The chip's click (and anything else that wants it): the Players panel on the followed session.
+func open_players() -> void:
+	if not is_instance_valid(_sess):
+		return
+	if players_panel == null or not is_instance_valid(players_panel):
+		players_panel = PlayersPanel.shared(self)
+	players_panel.open(_sess)
+
+static func roster_snapshot(list: Array) -> Dictionary:
+	var out := {}
+	for p in list:
+		out[int(p.get("pid", 0))] = [PlayersPanel.name_of(p), bool(p.get("online", false)), bool(p.get("banned", false))]
+	return out
+
+static func roster_sig(list: Array) -> String:
+	var parts: Array = []
+	for p in list:
+		parts.append("%d:%d:%d:%d" % [int(p.get("pid", 0)), int(p.get("online", false)), int(p.get("banned", false)), int(p.get("color", 0))])
+	return ",".join(parts)
+
+## The toast for a roster change: "<name> joined", "<name> left", "<name> was removed by the host" (several in one
+## line). `seen` = roster_snapshot() before, `list` = players_info() now, `removed` = pids the host removed here.
+## My own row is never news.
+static func roster_news(seen: Dictionary, list: Array, removed: Dictionary) -> String:
+	var out: Array = []
+	var now := {}
+	for p in list:
+		var pid := int(p.get("pid", 0))
+		now[pid] = true
+		if bool(p.get("me", false)):
+			continue
+		var nm := PlayersPanel.name_of(p)
+		var on := bool(p.get("online", false))
+		var was: Array = seen.get(pid, [])
+		var was_on := not was.is_empty() and bool(was[1])
+		var banned_now := bool(p.get("banned", false)) and not (not was.is_empty() and bool(was[2]))
+		if on and not was_on:
+			out.append("%s joined" % nm)
+		elif was_on and not on:
+			out.append(("%s was removed by the host" if removed.has(pid) or banned_now else "%s left") % nm)
+	for pid in seen:
+		if not now.has(pid) and bool(seen[pid][1]):
+			out.append(("%s was removed by the host" if removed.has(pid) else "%s left") % String(seen[pid][0]))
+	return ", ".join(out)
