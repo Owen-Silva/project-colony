@@ -167,6 +167,25 @@ func _ready() -> void:
 		_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		layer.add_child(_label)
 
+## Lane mp-quit-polish-hud: the HUD puts the status line just under its resource bar (at y=6 it drew over the bar's
+## first row) and sizes it to the UI scale: centred across the screen, top edge at `y` (screen px). Called on follow /
+## resize / the bar changing height only, never per frame. Returns the line's height in px (0 = no line: headless).
+func place_line(y: float, font_px: int, outline_px: int) -> float:
+	if _label == null:
+		return 0.0
+	_label.custom_minimum_size = Vector2.ZERO
+	_label.anchor_left = 0.0
+	_label.anchor_right = 1.0
+	_label.anchor_top = 0.0
+	_label.anchor_bottom = 0.0
+	_label.offset_left = 0.0
+	_label.offset_right = 0.0
+	_label.offset_top = y
+	_label.offset_bottom = y
+	_label.add_theme_font_size_override("font_size", font_px)
+	_label.add_theme_constant_override("outline_size", outline_px)
+	return float(_label.get_line_height())
+
 func _process(delta: float) -> void:
 	if drive:
 		tick(delta)
