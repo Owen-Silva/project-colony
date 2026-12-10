@@ -45,6 +45,8 @@ const TechScreen = preload("res://ui/tech_screen.gd")   # stage 3 research tree 
 const MenuRegistry = preload("res://ui/menu_registry.gd")   # lane menubar: the 9 menus behind keys 1-9
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
+const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of one player's things (me = my pid)
+const Player = preload("res://sim/player.gd")
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -66,6 +68,14 @@ const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
 
 var sim
+## MP-VIEW: my pid (net/MP_CONTRACT.md 2): net.my_pid in a session, else the --me=K debug flag, else 0. Set in _attach
+## (and at boot); a change hands it to every view that declares `var me := 0` (_push_me). Never derive it elsewhere.
+var me := 0:
+	set(v):
+		if v != me:
+			me = v
+			if is_inside_tree():
+				_push_me()
 var clock
 var settings
 var sfx: Node                   # lane sfx: game/audio/sfx.gd
@@ -188,7 +198,7 @@ func _ready() -> void:
 	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)
 	world_store = WorldStore.new(worlds_dir)
 	bench_on = _arg("bench") != ""
-	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "":
+	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "" or _arg("mp-shots") != "":
 		show_title = false
 	var seed := _arg("seed").to_int() if _arg("seed") != "" else _random_seed()
 	seed = seed & 0x7fffffff
@@ -197,6 +207,9 @@ func _ready() -> void:
 		sim.new_game(seed, Defs.WORLD_W - 3, Sim.seam_row(World.new(seed), 12, 16))   # colony on the seam
 	else:
 		sim.new_game(seed)
+	if _arg("mp-players") != "":   # MP-VIEW debug: N colonies in the boot world (bench, shots), before the first attach
+		add_debug_players(sim, _arg("mp-players").to_int())
+	me = _pick_me()                # MP-VIEW: --me=K (no session at boot); pushed to the views at the end of _ready
 	clock = SimClock.new(sim)
 
 	# World layers, bottom to top: terrain chunks, object shadows + grass decor, actor/building
@@ -343,6 +356,25 @@ func _ready() -> void:
 		gs.main = self
 		gs.out_dir = _arg("game-shots")
 		add_child(gs)
+	if _arg("mp-shots") != "" and ResourceLoader.exists("res://tools/mp_view_shots.gd"):   # MP-VIEW: lane D's shots tool
+		var ms = load("res://tools/mp_view_shots.gd").new()
+		ms.main = self
+		ms.out_dir = _arg("mp-shots")
+		add_child(ms)
+	_push_me()   # MP-VIEW: every view (and the shots tool) starts with my pid
+
+## MP-VIEW debug (--mp-players=N, 2..Player.MAX; tests too): grow the world to N players, each new colony landing
+## round player 0's home (find_landing from a fixed offset per pid: the same seed always gives the same spots).
+## Player k gets colour k and no name ("Player k+1"). Uses only the sim's public add_player / find_landing.
+const MP_DEBUG_OFFSETS := [Vector2i(32, 0), Vector2i(-32, 0), Vector2i(0, 32), Vector2i(0, -32), Vector2i(32, 32)]
+static func add_debug_players(s, n: int) -> void:
+	var h: Vector2i = s.players[0].colony.home
+	for k in range(s.players.size(), clampi(n, 1, Player.MAX)):
+		var o: Vector2i = MP_DEBUG_OFFSETS[(k - 1) % MP_DEBUG_OFFSETS.size()]
+		var at: Vector2i = s.find_landing(posmod(h.x + o.x, Defs.WORLD_W), h.y + o.y)
+		if s.add_player("", "", k, at) == null:
+			push_warning("--mp-players: no colony for player %d" % k)
+			return
 
 func _add_screens() -> void:
 	console = Console.new()
@@ -1249,9 +1281,40 @@ func save_world() -> String:
 	_play_t = 0.0
 	return world_store.save_sim(world_id, sim, Settings.VERSION)
 
+## MP-VIEW: my pid for the attached sim: the session's (net.my_pid) when one is attached, else the --me=K debug flag,
+## else 0; clamped to the sim's players so a bad flag (or a pid not in this world yet) never indexes past them.
+func _pick_me() -> int:
+	var k := 0
+	if net != null and int(net.my_pid) >= 0:
+		k = int(net.my_pid)
+	elif _arg("me") != "":
+		k = _arg("me").to_int()
+	if sim == null:
+		return 0
+	return clampi(k, 0, sim.players.size() - 1)
+
+## MP-VIEW: hand `me` to every node under main that declares it (`var me := 0`), and to main's own helper objects that
+## live outside the tree (RefCounted views held in a main variable). Runs at every attach and whenever `me` changes;
+## never per frame (it walks the tree).
+func _push_me() -> void:
+	for n in find_children("*", "", true, false):
+		if n != net and "me" in n:
+			n.me = me
+	for prop in get_property_list():
+		if (int(prop.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0 or String(prop.name) == "net":
+			continue
+		var o: Variant = get(prop.name)
+		if typeof(o) == TYPE_OBJECT and is_instance_valid(o) and not (o is Node) and "me" in o:
+			o.me = me
+
 ## mp (lane lockstep): a multiplayer world: never touch the sim's state here (every machine must keep the same).
 func _attach(s, mp := false) -> void:
 	sim = s
+	var k := _pick_me()   # MP-VIEW: before the view resets, so the camera lands on MY hero
+	if k != me:
+		me = k            # (the setter pushes it)
+	else:
+		_push_me()
 	if sleep != null:
 		sleep.wake_up("")               # lane qol: a load / new game never starts asleep
 	if not mp:
