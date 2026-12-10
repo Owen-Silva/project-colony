@@ -159,6 +159,7 @@ func test_indirect_arc_lands_after_flight(t) -> void:
 	var d2 := dx * dx
 	var h0: int = a.hp[v]
 	var am0: int = a.ammo[gun]
+	t.check(am0 > 0, "the mortar row has no rounds")
 	a.now = 200
 	a.strike(gun, v, d2, false)
 	var fl: int = Army.flight_ticks(d2)
@@ -201,7 +202,7 @@ func test_fire_area_order(t) -> void:
 	var gun := _put(a, "mortar", 0, BX, BY, sq)
 	var v := _put(a, "bandit_thug", 1, BX + 10, BY)
 	t.check(not a.fire_area_act(gun), "fired with no area order")
-	a.fire_area(sq, BX + 10, BY)
+	a.set_order(sq, AD.Op.FIRE_AREA, BX + 10, BY)     # the squad's op must be FIRE_AREA (else the tile is dropped)
 	a.now = 50
 	t.check(a.fire_area_act(gun), "area fire in range not handled")
 	t.check(a.shells_n == 1 and a.shells[Army.SH_FL] == 1, "no area shell pushed")
@@ -225,6 +226,7 @@ func test_fire_area_command_end_to_end(t) -> void:
 	var gun := _put(a, "mortar", 0, BX, BY, sq)
 	var x0: int = a.x[gun]
 	var am0: int = a.ammo[gun]
+	t.check(am0 > 0, "the mortar row has no rounds")
 	var e: String = a.apply_command(CA.army_order(0, [sq], "fire_area", BX + 32, BY))
 	t.check(e == "", "fire_area refused: %s" % e)
 	t.check(a.squads.op[sq] == AD.Op.FIRE_AREA and a.fire_area_tx(sq) == BX + 32, "the order did not set the tile")
@@ -364,8 +366,8 @@ func test_old_save_loads_and_hash_unchanged(t) -> void:
 		if a.state[u] == AD.St.FREE:
 			continue
 		want.append(u)
-		for f in Army.FIELDS:
-			want.append(a.get(f)[u])
+		for i in Army.FIELDS_V020:     # (L7's vehicle fields hash only on rows that use them; none here)
+			want.append(a.get(Army.FIELDS[i])[u])
 	t.check(a.rows_canonical() == want, "the empty shell state changed the rows hash")
 	# an old save (no keys) into an army that had shells: the pool empties, the hash matches the source
 	var b = _arena()

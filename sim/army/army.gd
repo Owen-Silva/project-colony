@@ -461,6 +461,7 @@ func tick(s) -> void:
 		_rebuild_lists()
 	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
 	var mph := now % AD.MORALE_TICKS
+	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
 	for i in _hot_n:
 		var u := _hot[i]
 		var st := state[u]
@@ -479,6 +480,8 @@ func tick(s) -> void:
 		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
 			_think(u)
 			st = state[u]
+		if fa_on and (st == AD.St.IDLE or st == AD.St.MOVE) and (flags[u] & AD.F_INDIRECT) != 0 and fire_area_act(u):
+			continue     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading)
 		# IDLE rows (and GARRISON rows with no target) do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
 		if st == AD.St.FIGHT:
 			if stand[u] == 1 and ready[u] > now:
@@ -509,8 +512,8 @@ func tick(s) -> void:
 		if st == AD.St.ROUT and x[u] == gx[u] and y[u] == gy[u]:
 			continue     # a router at its goal: _think returns at once and _act would change nothing
 		_think(u)
-		if state[u] != AD.St.IDLE:
-			_act(u, AD.WARM_K)
+		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AD.F_INDIRECT) != 0):
+			_act(u, AD.WARM_K)     # (an IDLE indirect gun on a FIRE_AREA order shells from _act's head)
 	_wide = false
 	var sph := now % AD.MORALE_TICKS
 	for sq in range(sph, squads.n, AD.MORALE_TICKS):

@@ -37,6 +37,10 @@
 #   20261210-201657-3d99f6): town seed 3 200 min = count_town_3.json.gz (51054 cmds, end hash 2653343472, pop 98),
 #   army = end hash 3929138251 at tick 9000 (both start from a sandbox town); seed 11 fixture unchanged (not sandbox);
 #   recorder_match diff=0 both, count copy same hashes, script errors 0)
+#   Re-recorded 12-10 on lane/v021-modern 18f8bb53 (cit_town only; it was recorded on v020-int d90b7605 before
+#   v021-tech's sandbox unlock, run 20261210-215114-820290): MODE=record START=cit_town SEEDS=11 MINUTES=60 =
+#   fixture_cit_town_11.json.gz (end hash 577737832 at tick 108000, pop 45); recorder_match diff=0; the other three
+#   fixtures replayed ok in the same run)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
