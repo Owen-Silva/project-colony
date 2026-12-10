@@ -2305,11 +2305,10 @@ func host_world(id: String) -> void:
 	net.attached.connect(_net_attached)
 	# MP-UI hand-off 2: the host's civilization from the title's names page (else the default for the saved name).
 	net.my_civ = title.host_civ if title.host_civ != "" else Session.default_civ(Session.saved_name("Host"))
-	# MP-UI hand-off 3: the PvP choice. No session/sim PvP rule exists yet (mp-world / mp-net-int own it): main keeps
-	# it, and hands it over only once the session has the field.
+	# MP-UI hand-off 3: the PvP choice. main keeps it. The session's PvP is the world's own lobby setting (mp.json,
+	# Session.pvp() / set_pvp(), v0.2.0); the title's row is hidden (SHOW_PVP) until soldiers exist, so its default
+	# never overwrites a world's saved setting here.
 	host_pvp = bool(title.host_pvp)
-	if "pvp" in net:
-		net.pvp = host_pvp
 	var err: String = net.start_host(sim, Session.saved_name("Host"), host_port)
 	if err != "":
 		_net_close()

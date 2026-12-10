@@ -9,6 +9,8 @@
 #       PVP XPLAT FAIL os=<os> <reasons>
 #   MODE=record: tools/army_xplat_fixture.gd --scenario=pvp -> xplat_out/lockstep_xplat_army_pvp.json + _off.json,
 #     then replays both here (the verdict as above); copy them to tools/fixtures/ to commit.
+#     Re-recorded 12-10 on lane/v020-int 60ef27e7 (run 20261210-161353-731635): on = end hash 4161004737, off =
+#     332355451, both at tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"

@@ -29,6 +29,10 @@
 #   Re-recorded 12-10 on army-int after wire-b2 raids + stone_gate fix (wire-d6, run 20261210-140750-6869d9): seed 11
 #   480 min = fixture_11 (12773 cmds, end hash 1348778201, pop 20), town seed 3 200 min = count_town_3.json.gz (51054
 #   cmds, end hash 841247872, pop 36 -> 98); recorder_match diff=0 both, count copy same hashes both)
+#   Re-recorded 12-10 on lane/v020-int 60ef27e7 (rc2 v0.1.10 + army-int + goal-cards, run 20261210-161353-731635):
+#   seed 11 480 min = fixture_11 (12773 cmds, end hash 1348778201, pop 20; byte-identical to the army-int file),
+#   town seed 3 200 min = count_town_3.json.gz (51054 cmds, end hash 745731348, pop 98), army = end hash 2959945038
+#   at tick 9000; recorder_match diff=0 all three, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

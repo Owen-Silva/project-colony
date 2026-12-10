@@ -127,7 +127,9 @@ func save() -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
 		var d := {"code": code, "players": players, "banned": banned, "created": created, "claims": _wire(claims),
-			"moved": moved, "settings": settings}
+			"moved": moved}
+		if settings != defaults():   # (only once a setting left its default: an untouched world keeps the old shape)
+			d["settings"] = settings
 		if not linked.is_empty():   # (only once a PC was linked: a world without links keeps the old shape)
 			d["linked"] = linked
 		if not links.is_empty():

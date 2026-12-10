@@ -265,7 +265,8 @@ of one commit measured 1.033).
 
 The host's lobby settings live in `mp.json` under the optional key `"settings"` (`net/world_mp.gd`
 `SETTINGS_DEFAULT`, `setting(k)`, `set_setting(k, v) -> changed`); a missing key, a missing file or a value of the
-wrong type reads as the default, unknown keys are ignored. They never go into the save or the hash themselves: each
+wrong type reads as the default, unknown keys are ignored. The key is written only once a setting differs from its
+default (v0.2.0: an untouched world keeps the pre-settings `mp.json` shape, as `linked` / `links` do). They never go into the save or the hash themselves: each
 reaches the sim only as a WORLD command the host grants (`Session.grant` -> `ls.host_sys`, stamped `by = -1` and the
 turn's tick by the lockstep). Single player has no session and sends nothing (the sim default applies).
 
