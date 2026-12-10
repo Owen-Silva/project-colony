@@ -136,7 +136,7 @@ func scene_test_polish_1210b_people_plan_row_wraps(t) -> void:
 		t.check(v.get_line_count() <= PeopleScreen.PLAN_LINES or v.get_visible_line_count() <= PeopleScreen.PLAN_LINES,
 			"%s: Plan stays within %d lines" % [vp, PeopleScreen.PLAN_LINES])
 		t.check(v.get_visible_line_count() >= v.get_line_count(), "%s: the whole plan shows (%d of %d lines)" % [vp, v.get_visible_line_count(), v.get_line_count()])
-		var pr := ps.panel.get_global_rect()
+		var pr: Rect2 = ps.panel.get_global_rect()
 		t.check(pr.end.y <= vp.y + 0.5 and pr.position.y >= -0.5, "%s: People panel %s on screen" % [vp, pr])
 		t.check(v.tooltip_text == long, "%s: full plan on hover" % vp)
 		sv.get_parent().remove_child(sv)
