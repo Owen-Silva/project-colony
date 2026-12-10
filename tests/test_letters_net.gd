@@ -1,17 +1,23 @@
 extends RefCounted
-## Lane chat-gift (net/MP_CONTRACT.md "Chat and gifts"): the "gift" PLAYER command (Sim._gift: all or nothing, every
-## refusal changes nothing hashed), the session's chat (clean_chat, the per-sender rate limit, the host relay to active
-## players only, host-player chat, gift lines from Sim.gifts) and a real WebSocket host + client: join line, chat both
-## ways, a gift over lockstep (same stock and hash on both machines, a line for each side), leave line.
+## Lane letters-net (net/MP_CONTRACT.md "Letters and couriers"): free-text chat is gone; letters ride with couriers.
+## Covers the host's letter gate (Lockstep.letter_gate / letter_ok inside _build_bundle: malformed and oversized
+## letters dropped, the per-colony rate limit, letter_read checks, max letters fit the packet limits), the session's
+## system lines (shape, cap, join / leave words, the "slow" note routed only to the sender), the letter news worded
+## per player (sender, recipient, stopper; a third player hears nothing), the helper's letters section (only my own
+## letters, never any text, never another pair's letters), and a real WebSocket host + client: join lines, a 4th
+## letter in a burst refused with a "slow" line on the sender's screen only, no desync, leave line.
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Session = preload("res://net/session.gd")
+const Lockstep = preload("res://net/lockstep.gd")
+const Letters = preload("res://sim/letters.gd")
+const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 const NetPorts = preload("res://tests/net_ports.gd")
 
-const HOST_KEY := "chat-host-key-0123456789abcdef"
-const SAM_KEY := "chat-sam-key-0123456789abcdef"
+const HOST_KEY := "letters-host-key-0123456789abcdef"
+const SAM_KEY := "letters-sam-key-0123456789abcdef"
 
 class Probe extends RefCounted:
 	var ended := ""
@@ -21,221 +27,366 @@ class Probe extends RefCounted:
 		c.ended.connect(func(w): ended = w)
 		c.attached.connect(func(s, _first): sim = s)
 
-## A 2-player world: player 0 "Owen" from new_game, player 1 "Sam" (add_player, explicit landing as a fallback).
-static func _duo(t, seed: int):
-	var s = Sim.new()
-	s.new_game(seed)
-	s.players[0].name = "Owen"
-	var p = s.add_player("Sam", "Free Folk", 1)
-	if p == null:
-		var h: Vector2i = s.players[0].colony.home
-		p = s.add_player("Sam", "Free Folk", 1, s.find_landing(posmod(h.x + 400, Defs.WORLD_W), h.y))
-	t.check(p != null and s.players.size() == 2, "two players")
-	return s if p != null else null
+## Just what Session (names, colours), Lockstep.stop and WorldSnapshot.mail read from a sim.
+class FakePlayer extends RefCounted:
+	var name := ""
+	var civ := ""
+	var color := 0
+	func _init(n: String, c: int) -> void:
+		name = n
+		color = c
 
-static func _gift(s, by, to: int, res: String, n: int) -> void:
-	var c := Commands.gift(s.tick, to, res, n)
-	if by != null:
-		c["by"] = by
-	s.enqueue_net(c)
-	s.apply_due()
+class FakeSim extends RefCounted:
+	var players: Array = []
+	var letters = null
+	var net_out = null
+	func _init() -> void:
+		players = [FakePlayer.new("Owen", 0), FakePlayer.new("Sam", 1), FakePlayer.new("Jake", 2)]
 
-static func _stock(s, pid: int, r: int) -> int:
-	return int(s.players[pid].colony.stock[r])
-
-static func _ledger(s, pid: int) -> String:
-	var col = s.players[pid].colony
-	return col.cit.check_ledger() if col.cit != null else ""
-
-## Events since index `from` for pid (or everyone).
-static func _events_for(s, pid: int, from: int) -> Array:
-	var out: Array = []
-	for i in range(from, s.events.size()):
-		var to := int(s.event_to[i]) if i < s.event_to.size() else -1
-		if to == pid or to == -1:
-			out.append(String(s.events[i]))
-	return out
-
-func test_chat_gift_command_shape(t) -> void:
-	t.check(Commands.scope_of("gift") == Commands.PLAYER, "gift is a PLAYER command")
-	var c := Commands.gift(7, 1, "logs", 40)
-	t.check(c == {"type": "gift", "tick": 7, "to": 1, "res": "logs", "n": 40}, "constructor: %s" % [c])
-	for r in Commands.GIFTABLE:
-		t.check(Defs.res_index(r) >= 0, "giftable %s is a resource" % r)
-	for r in ["planks", "flour", "cloth", "cut_stone", "iron", "parts"]:
-		t.check(not Commands.GIFTABLE.has(r), "crafted %s is not giftable" % r)
-
-func test_chat_gift_moves_stock_both_ways(t) -> void:
-	var s = _duo(t, 515)
-	if s == null:
-		return
-	var L := Defs.Res.LOGS
-	s.players[0].colony.deposit_goods(L, 100)
-	var a0 := _stock(s, 0, L)
-	var b0 := _stock(s, 1, L)
-	var e0: int = s.events.size()
-	_gift(s, 0, 1, "logs", 40)
-	t.check(_stock(s, 0, L) == a0 - 40 and _stock(s, 1, L) == b0 + 40,
-		"40 logs moved: %d -> %d, %d -> %d" % [a0, _stock(s, 0, L), b0, _stock(s, 1, L)])
-	t.check(_events_for(s, 0, e0).has("You sent Sam 40 logs."), "sender hears: %s" % [_events_for(s, 0, e0)])
-	t.check(_events_for(s, 1, e0).has("Owen sent you 40 logs."), "receiver hears: %s" % [_events_for(s, 1, e0)])
-	t.check(s.gifts == [{"from": 0, "to": 1, "res": L, "n": 40}], "Sim.gifts: %s" % [s.gifts])
-	t.check(_ledger(s, 0) == "" and _ledger(s, 1) == "", "citizens ledgers hold: %s / %s" % [_ledger(s, 0), _ledger(s, 1)])
-	t.check(s._acting == 0, "acting player back to 0")
-	# Sam gives back (by 1); food goes into the food room.
-	var F := Defs.Res.FOOD
-	s.players[1].colony.deposit_goods(F, 30)
-	var f0 := _stock(s, 0, F)
-	var f1 := _stock(s, 1, F)
-	_gift(s, 1, 0, "food", 25)
-	t.check(_stock(s, 0, F) == f0 + 25 and _stock(s, 1, F) == f1 - 25, "Sam gave 25 food")
-	t.check(s.gifts.size() == 2 and int(s.gifts[1].from) == 1, "second gift listed")
-	# The list stays short when nobody drains it.
-	for i in Sim.GIFTS_KEEP + 5:
-		_gift(s, 0, 1, "logs", 1)
-	t.check(s.gifts.size() <= Sim.GIFTS_KEEP, "gifts capped at %d: %d" % [Sim.GIFTS_KEEP, s.gifts.size()])
-	s.free()
-
-func test_chat_gift_refusals_change_nothing(t) -> void:
-	var s = _duo(t, 515)
-	var s2 = _duo(t, 515)
-	if s == null or s2 == null:
-		return
-	var L := Defs.Res.LOGS
-	var e0: int = s.events.size()
-	var free0: int = _stock(s, 0, L) - int(s.players[0].colony.stock_reserved[L])
-	var cases := [[0, 0, "logs", 1, "self"], [0, 5, "logs", 1, "no such player"], [0, -1, "logs", 1, "pid -1"],
-		[0, 1, "planks", 1, "crafted"], [0, 1, "gold", 1, "unknown"], [0, 1, "logs", 0, "zero"], [0, 1, "logs", -4, "negative"],
-		[0, 1, "logs", free0 + 1000000, "more than I have"]]
-	for c in cases:
-		var a := _stock(s, 0, L)
-		var b := _stock(s, 1, L)
-		_gift(s, c[0], c[1], c[2], c[3])
-		t.check(_stock(s, 0, L) == a and _stock(s, 1, L) == b and s.gifts.is_empty(), "refused (%s): nothing moved" % c[4])
-	t.check(_events_for(s, 0, e0).size() >= 5, "the sender hears why: %s" % [_events_for(s, 0, e0)])
-	# The receiver's storehouses are full of stone: no room for logs.
-	var rc = s.players[1].colony
-	rc.deposit_goods(Defs.Res.STONE, 1000000)
-	s.players[0].colony.deposit_goods(L, 50)
-	var room: int = rc.room_for(L)
-	if room < 50:
-		var a := _stock(s, 0, L)
-		_gift(s, 0, 1, "logs", room + 1)
-		t.check(_stock(s, 0, L) == a and s.gifts.is_empty(), "no room: refused whole (room %d)" % room)
-		var ev := _events_for(s, 0, e0)
-		t.check(String(ev[-1]).contains("room for only"), "the sender hears about the room: %s" % [ev[-1]])
-	else:
-		t.check(false, "could not fill Sam's storage (room %d)" % room)
-	# A defeated colony takes nothing; a sender who is not present cannot send.
-	s.players[1].defeated = true
-	var a2 := _stock(s, 0, L)
-	_gift(s, 0, 1, "logs", 1)
-	t.check(_stock(s, 0, L) == a2 and s.gifts.is_empty(), "defeated receiver: refused")
-	s.players[1].defeated = false
-	s.players[1].present = false
-	var b2 := _stock(s, 1, L)
-	_gift(s, 1, 0, "logs", 1)
-	t.check(_stock(s, 1, L) == b2 and s.gifts.is_empty(), "an absent sender's command is ignored")
-	s.free()
-	# Refused gifts leave the hash alone: two equal worlds, one sent nonsense gifts, same hash after 60 ticks.
-	var s3 = _duo(t, 515)
-	if s3 != null:
-		for c in cases:
-			_gift(s3, c[0], c[1], c[2], c[3])
-		for i in 60:
-			s2.step()
-			s3.step()
-		t.check(s2.state_hash() == s3.state_hash(), "refused gifts change no hash: %d / %d" % [s2.state_hash(), s3.state_hash()])
-		s3.free()
-	s2.free()
-
-func test_chat_gift_clean_chat(t) -> void:
-	t.check(Session.clean_chat("  hi\tthere\nfriend  ") == "hi there friend", "tabs/newlines -> spaces, trimmed")
-	t.check(Session.clean_chat("a\u0001b\u0007c\u007fd\u0085e") == "abcde", "control characters dropped")
-	t.check(Session.clean_chat("x‮y⁦z​w﻿") == "xyzw", "bidi / zero-width dropped")
-	t.check(Session.clean_chat("[b]bold[/b] [url=x]y[/url]") == "[b]bold[/b] [url=x]y[/url]",
-		"markup is kept as literal text (the UI never parses it)")
-	var long := "é".repeat(500)
-	t.check(Session.clean_chat(long).length() == Session.CHAT_MAX, "capped at %d" % Session.CHAT_MAX)
-	t.check(Session.clean_chat("\n\t \u0001") == "", "nothing left = empty")
-
-func test_chat_gift_rate_limit(t) -> void:
-	var s = Session.new()
-	s.ms_override = 10000
-	var b := {}
-	var got: Array = []
-	for i in 4:
-		got.append(s._chat_take(b))
-	t.check(got == [true, true, true, false], "burst of 3 then refused: %s" % [got])
-	s.ms_override = 10000 + Session.CHAT_EVERY_MS - 1
-	t.check(not s._chat_take(b), "not yet after %d ms" % (Session.CHAT_EVERY_MS - 1))
-	s.ms_override = 10000 + Session.CHAT_EVERY_MS
-	t.check(s._chat_take(b), "one more after %d ms" % Session.CHAT_EVERY_MS)
-	t.check(not s._chat_take(b), "then refused again")
-	s.ms_override = 60000
-	got = []
-	for i in 4:
-		got.append(s._chat_take(b))
-	t.check(got == [true, true, true, false], "a long quiet refills only to the burst: %s" % [got])
-	s.free()
-
-func test_chat_gift_host_relay(t) -> void:
-	var sim = _duo(t, 515)
-	if sim == null:
-		return
+static func _session(sim, me: int):
 	var s = Session.new()
 	s.log_lines = false
-	s.role = "host"
-	s.my_pid = 0
+	s.my_pid = me
 	s.ls.sim = sim
 	s.ms_override = 5000
-	s._peers = {1: {"state": "active", "slot": 1, "pid": 1, "q": []}, 2: {"state": "joining", "slot": 2, "pid": 2, "q": []},
-		3: {"state": "active", "slot": -1, "pid": -1, "q": []}}
-	var heard: Array = []
-	s.chat_line.connect(func(ln): heard.append(ln))
-	s._host_msg(1, {"t": "chat", "text": " hi [b]all[/b]\n"})
-	var q: Array = s._peers[1].q
-	var m = JSON.parse_string(String(q[0])) if q.size() == 1 else {}
-	t.check(m is Dictionary and String(m.get("t", "")) == "chat" and int(m.get("pid", -1)) == 1 and m.get("name") == "Sam"
-		and m.get("text") == "hi [b]all[/b]" and m.get("kind") == "chat" and int(m.get("color", -1)) == 1, "relayed: %s" % [m])
-	t.check(s._peers[2].q.is_empty(), "a joining peer gets no chat")
-	t.check(s._peers[3].q.size() == 1, "every active peer gets it")
-	t.check(heard.size() == 1 and heard[0].name == "Sam" and heard[0].kind == "chat" and s.chat_lines.size() == 1,
-		"the host's own list: %s" % [heard])
-	s._host_msg(2, {"t": "chat", "text": "early"})
-	s._host_msg(3, {"t": "chat", "text": "no colony"})
-	s._host_msg(1, {"t": "chat", "text": 42})
-	s._host_msg(1, {"t": "chat", "text": "   "})
-	t.check(s.chat_lines.size() == 1, "joining / no pid / not text / empty: dropped")
-	s._host_msg(1, {"t": "chat", "text": "2"})
-	s._host_msg(1, {"t": "chat", "text": "3"})
-	s._host_msg(1, {"t": "chat", "text": "4 too fast"})
-	var last = JSON.parse_string(String(s._peers[1].q[-1]))
-	t.check(s.chat_lines.size() == 3 and last is Dictionary and String(last.get("t", "")) == "chat_no",
-		"4th in a burst: chat_no to the sender only (%d lines, %s)" % [s.chat_lines.size(), last])
-	t.check(s._peers[3].q.size() == 3, "others never see the refused one")
-	# The host player chats too (its own bucket).
-	t.check(s.send_chat("hello from the host") == "" and s.chat_lines[-1].pid == 0 and s.chat_lines[-1].name == "Owen",
-		"host player chat: %s" % [s.chat_lines[-1]])
-	s.send_chat("b")
-	s.send_chat("c")
-	t.check(s.send_chat("d") == Session.CHAT_SLOW and s.chat_lines[-1].kind == "note", "the host is rate limited too")
-	# Gift lines: the giver and the receiver each get one; the list is drained.
-	sim.gifts = [{"from": 1, "to": 0, "res": Defs.Res.LOGS, "n": 40}, {"from": 0, "to": 1, "res": Defs.Res.FOOD, "n": 5}]
-	var n0: int = s.chat_lines.size()
-	s._gift_lines()
-	t.check(sim.gifts.is_empty(), "gifts drained")
-	var g: Array = s.chat_lines.slice(n0)
-	t.check(g.size() == 2 and g[0].kind == "gift" and g[0].name == "Sam" and g[0].text == "sent you 40 logs."
-		and g[1].text == "You sent Sam 5 food." and g[1].name == "", "gift lines: %s" % [g])
-	for i in Session.CHAT_KEEP + 10:
-		s._chat_add(-1, "n%d" % i, "note")
-	t.check(s.chat_lines.size() == Session.CHAT_KEEP, "scrollback capped at %d" % Session.CHAT_KEEP)
+	return s
+
+static func _done(s) -> void:
 	s._peers = {}   # (fake peers have no socket to close)
 	s.close()
-	t.check(s.chat_lines.is_empty(), "close clears the lines")
 	s.free()
-	sim.free()
+
+static func _texts(s) -> Array:
+	var out: Array = []
+	for ln in s.sys_lines:
+		out.append(String(ln.text))
+	return out
+
+static func _letter(text: String, res := "", n := 0, to := 1) -> Dictionary:
+	return Commands.letter(10, to, text, res, n)
+
+# --- the gate ------------------------------------------------------------------------------------------------------
+
+func test_letters_net_gate_drops_malformed_and_oversized(t) -> void:
+	t.check(Commands.scope_of("letter") == Commands.PLAYER and Commands.scope_of("letter_read") == Commands.PLAYER,
+		"letter / letter_read are PLAYER commands")
+	t.check(Lockstep.LETTER_CHARS == Letters.MAX_TEXT and Lockstep.LETTER_BYTES == 4 * Letters.MAX_TEXT,
+		"limits: %d chars, %d bytes" % [Lockstep.LETTER_CHARS, Lockstep.LETTER_BYTES])
+	var raw := "  hi [b]Sam[/b]\nhow are you  "
+	var ok := Lockstep.letter_ok(_letter(raw))
+	t.check(ok == {"type": "letter", "tick": 10, "to": 1, "text": Letters.clean(raw), "res": "", "n": 0},
+		"a letter is rebuilt with the cleaned text: %s" % [ok])
+	t.check(not String(ok.get("text", "")).contains("[") and not String(ok.get("text", "")).contains("\n"),
+		"plain text only: %s" % [ok.get("text")])
+	var with_by := _letter("hi")
+	with_by["by"] = 1
+	t.check(not Lockstep.letter_ok(with_by).has("by") and not Lockstep.letter_ok(with_by).is_empty(),
+		"a stray by is accepted but never forwarded (the lockstep stamps it)")
+	var gift := Lockstep.letter_ok(_letter("", "logs", Letters.GIFT_CAP))
+	t.check(gift.get("n") == Letters.GIFT_CAP and gift.get("res") == "logs" and gift.get("text") == "",
+		"a gift with no text is a letter: %s" % [gift])
+	t.check(Lockstep.letter_ok(_letter("x".repeat(Letters.MAX_TEXT))).size() == 6, "280 characters pass")
+	t.check(Lockstep.letter_ok(_letter("x".repeat(Letters.MAX_TEXT + 1))).is_empty(), "281 characters: dropped")
+	var wide := String.chr(0x1F600).repeat(Letters.MAX_TEXT)
+	t.check(wide.to_utf8_buffer().size() == Lockstep.LETTER_BYTES and not Lockstep.letter_ok(_letter(wide)).is_empty(),
+		"280 four-byte characters (%d bytes) pass" % wide.to_utf8_buffer().size())
+	var bad: Array = [
+		[_letter(""), "empty text, no gift"],
+		[_letter("   \n\t "), "only spaces"],
+		[_letter("[b][/b]"), "only tags"],
+		[_letter("hi", "planks", 5), "a crafted good"],
+		[_letter("hi", "gold", 5), "not a resource"],
+		[_letter("hi", "logs", Letters.GIFT_CAP + 1), "over the gift cap"],
+		[_letter("hi", "logs", -1), "negative goods"],
+		[_letter("hi", "", 5), "goods with no resource"],
+		[_letter("hi", "", 0, -1), "to -1"],
+		[_letter("hi", "", 0, 4096), "to 4096"],
+	]
+	var odd := _letter("hi")
+	odd["to"] = 1.5
+	bad.append([odd, "to 1.5"])
+	odd = _letter("hi")
+	odd["to"] = "1"
+	bad.append([odd, "to as text"])
+	odd = _letter("hi")
+	odd["text"] = 42
+	bad.append([odd, "text not a String"])
+	odd = _letter("hi")
+	odd["text"] = ["hi"]
+	bad.append([odd, "text an Array"])
+	odd = _letter("hi", "logs", 5)
+	odd["n"] = 2.5
+	bad.append([odd, "n not whole"])
+	odd = _letter("hi", "logs", 5)
+	odd["res"] = 3
+	bad.append([odd, "res not a String"])
+	odd = _letter("hi")
+	odd["x"] = 1
+	bad.append([odd, "an unknown key"])
+	odd = _letter("hi")
+	odd["n"] = INF
+	bad.append([odd, "n infinite"])
+	for b in bad:
+		t.check(Lockstep.letter_ok(b[0]).is_empty(), "dropped: %s" % b[1])
+	# Packet size: the biggest letter a turn can carry, 6 colonies x 3 letters, fits every limit with room to spare.
+	var big := Lockstep.letter_ok(_letter(wide, "iron_ore", Letters.GIFT_CAP, 4095))
+	big["by"] = 5
+	var one := JSON.stringify(big).to_utf8_buffer().size()
+	var c: Array = []
+	for s in 6:
+		c.append([s, [big, big, big]])
+	var bundle := JSON.stringify({"u": 999999, "c": c}).to_utf8_buffer().size()
+	t.check(one < 4000 and bundle < Session.MAX_BUFFERED and bundle < Session.WS_BUFFER,
+		"max letter %d B, 18 of them in one bundle %d B (chunk %d, buffered %d, buffer %d)" % [one, bundle,
+		Session.CHUNK, Session.MAX_BUFFERED, Session.WS_BUFFER])
+
+func test_letters_net_rate_limit(t) -> void:
+	t.check(Lockstep.LETTER_BURST == 3 and Lockstep.LETTER_EVERY == Lockstep.TURN_HZ * 10, "burst 3, then one per 10 s")
+	t.check(Session.T_SLOW.contains("one letter every %d seconds" % (Lockstep.LETTER_EVERY / Lockstep.TURN_HZ)),
+		"the slow line says the real rate: %s" % Session.T_SLOW)
+	var ls = Lockstep.new()
+	var dropped: Array = []
+	ls.letter_dropped.connect(func(pid, why): dropped.append([pid, why]))
+	var u := 100
+	for i in 3:
+		t.check(not ls.letter_gate(1, _letter("hi %d" % i), u).is_empty(), "letter %d of the burst passes" % (i + 1))
+	t.check(ls.letter_gate(1, _letter("4th"), u).is_empty() and dropped == [[1, "slow"]], "the 4th is dropped: %s" % [dropped])
+	t.check(not ls.letter_gate(2, _letter("hi"), u).is_empty(), "another colony has its own allowance")
+	t.check(ls.letter_gate(1, _letter("hi"), u + Lockstep.LETTER_EVERY - 1).is_empty(), "one turn early: still dropped")
+	t.check(not ls.letter_gate(1, _letter("hi"), u + Lockstep.LETTER_EVERY).is_empty(), "10 s later: one more")
+	t.check(ls.letter_gate(1, _letter("hi"), u + Lockstep.LETTER_EVERY).is_empty(), "...and only one")
+	var later := u + 100 * Lockstep.LETTER_EVERY
+	var n := 0
+	for i in 10:
+		if not ls.letter_gate(1, _letter("hi"), later).is_empty():
+			n += 1
+	t.check(n == Lockstep.LETTER_BURST, "a long quiet spell refills only the burst: %d" % n)
+	var d0 := dropped.size()
+	t.check(ls.letter_gate(3, _letter(""), u).is_empty() and dropped.size() == d0, "a malformed letter: dropped, no slow note")
+	for i in 3:
+		t.check(not ls.letter_gate(3, _letter("ok"), u).is_empty(), "...and it cost no allowance (%d)" % (i + 1))
+	t.check(ls.letter_gate(-1, _letter("hi"), u).is_empty() and dropped.size() == d0,
+		"the host's own system slot never sends letters, silently")
+	# letter_read: checked, rebuilt, never rate limited.
+	var r := Commands.letter_read(10, [1, 2.0, 3])
+	t.check(ls.letter_gate(1, r, u) == {"type": "letter_read", "tick": 10, "ids": [1, 2, 3]}, "letter_read rebuilt")
+	for i in 10:
+		t.check(not ls.letter_gate(1, Commands.letter_read(10, [i]), u).is_empty(), "letter_read %d: no limit" % i)
+	var many: Array = []
+	for i in Letters.KEEP + 1:
+		many.append(i)
+	t.check(ls.letter_gate(1, Commands.letter_read(10, many), u).is_empty(), "more than KEEP ids: dropped")
+	t.check(ls.letter_gate(1, Commands.letter_read(10, [-1]), u).is_empty(), "a negative id: dropped")
+	t.check(ls.letter_gate(1, Commands.letter_read(10, [1.5]), u).is_empty(), "a fractional id: dropped")
+	t.check(ls.letter_gate(1, {"type": "letter_read", "tick": 10, "ids": "1"}, u).is_empty(), "ids not an Array: dropped")
+
+func test_letters_net_build_bundle_gates_letters(t) -> void:
+	var ls = Lockstep.new()
+	ls.is_host = true
+	ls.me = 0
+	ls.turn = 40
+	ls.roster = {0: {"name": "Owen", "from": 0, "pid": 0}, 1: {"name": "Sam", "from": 0, "pid": 1}}
+	var dropped: Array = []
+	ls.letter_dropped.connect(func(pid, why): dropped.append([pid, why]))
+	var mv := {"type": "move", "tick": 10, "dx": 1, "dy": 0}
+	var evil := _letter("hi")
+	evil["evil"] = true
+	ls._inputs = {40: {1: [_letter("one [b]x[/b]"), _letter("two"), mv, evil, _letter("three"), _letter("four"),
+		Commands.letter_read(10, [0])]}}
+	var b = JSON.parse_string(ls._build_bundle())
+	var cmds: Array = b.c[0][1] if b is Dictionary and b.has("c") else []
+	var kinds: Array = []
+	for c in cmds:
+		kinds.append(String(c.type) + (":" + String(c.text) if c.has("text") else ""))
+	t.check(kinds == ["letter:" + Letters.clean("one [b]x[/b]"), "letter:two", "move", "letter:three", "letter_read"],
+		"the bundle every peer runs: %s" % [kinds])
+	t.check(dropped == [[1, "slow"]], "one slow note, for Sam: %s" % [dropped])
+	t.check(int(b.c[0][0]) == 1 and not JSON.stringify(b).contains("evil") and not JSON.stringify(b).contains("four"),
+		"nothing dropped reaches the stream")
+
+# --- system lines --------------------------------------------------------------------------------------------------
+
+func test_letters_net_sys_lines_and_slow_note(t) -> void:
+	var sim := FakeSim.new()
+	var s = _session(sim, 0)
+	s.role = "host"
+	s._peers = {1: {"state": "active", "slot": 1, "pid": 1, "q": []}, 2: {"state": "joining", "slot": 2, "pid": 2, "q": []},
+		3: {"state": "active", "slot": 3, "pid": 2, "q": []}}
+	var heard: Array = []
+	s.sys_line.connect(func(ln): heard.append(ln))
+	s._sys_out(1, "join", "joined")
+	var m = JSON.parse_string(String(s._peers[1].q[0])) if s._peers[1].q.size() == 1 else {}
+	t.check(m is Dictionary and m.get("t") == "sys" and m.get("kind") == "join" and int(m.get("pid", -1)) == 1
+		and m.get("name") == "Sam" and int(m.get("color", -1)) == 1, "join sent to peers: %s" % [m])
+	t.check(s._peers[2].q.is_empty() and s._peers[3].q.size() == 1, "active peers only")
+	var ln: Dictionary = s.sys_lines[-1] if s.sys_lines.size() == 1 else {}
+	t.check(ln == {"kind": "join", "text": "Sam joined", "pid": 1, "color": 1, "ms": 5000}, "the line shape: %s" % [ln])
+	t.check(heard.size() == 1 and heard[0] == ln, "sys_line emitted with the same line")
+	s._sys_out(1, "leave", "left")
+	s._sys_out(2, "leave", "timeout")
+	s._sys_out(0, "join", "joined")
+	t.check(_texts(s).slice(1) == ["Sam left", "Jake lost connection", "You joined"], "words: %s" % [_texts(s)])
+	sim.players[1].name = "[b]Bob[/b]\n" + "x".repeat(80)
+	s._sys_out(1, "join", "joined")
+	var nm := String(JSON.parse_string(String(s._peers[1].q[-1])).name)
+	t.check(nm.length() <= Session.NAME_CHARS and not nm.contains("[") and not nm.contains("\n"), "a name is cleaned: %s" % nm)
+	sim.players[1].name = "Sam"
+	# The slow note: to the sender only, at most one per colony per second; the host's own colony gets a local line.
+	var q1: int = s._peers[1].q.size()
+	var q3: int = s._peers[3].q.size()
+	s.ls.letter_dropped.emit(1, "slow")
+	t.check(s._peers[1].q.size() == q1 + 1 and JSON.parse_string(String(s._peers[1].q[-1])) == {"t": "letter_no", "why": "slow"},
+		"Sam's PC gets letter_no")
+	t.check(s._peers[3].q.size() == q3, "Jake's PC gets nothing")
+	s.ls.letter_dropped.emit(1, "slow")
+	t.check(s._peers[1].q.size() == q1 + 1, "a second drop in the same second: no second note")
+	s.ms_override = 6000
+	s.ls.letter_dropped.emit(1, "slow")
+	t.check(s._peers[1].q.size() == q1 + 2, "a second later: one more")
+	var n0: int = s.sys_lines.size()
+	s.ls.letter_dropped.emit(-1, "slow")
+	t.check(s.sys_lines.size() == n0, "the system slot: nothing")
+	s.ls.letter_dropped.emit(0, "slow")
+	t.check(s.sys_lines.size() == n0 + 1 and s.sys_lines[-1].kind == "slow" and s.sys_lines[-1].text == Session.T_SLOW
+		and int(s.sys_lines[-1].pid) == -1, "the host player's own slow line: %s" % [s.sys_lines[-1]])
+	for i in Session.SYS_KEEP + 10:
+		s._sys_add("slow", "n%d" % i)
+	t.check(s.sys_lines.size() == Session.SYS_KEEP and s.sys_lines[0].text == "n10" and s.sys_lines[-1].text == "n%d" % (Session.SYS_KEEP + 9),
+		"capped at %d, oldest first" % Session.SYS_KEEP)
+	t.check(not ("chat_lines" in s) and not s.has_method("send_chat") and not s.has_signal("chat_line"), "no chat left")
+	s._peers = {}
+	s.close()
+	t.check(s.sys_lines.is_empty(), "close clears the lines")
+	s.free()
+
+static func _news() -> Array:
+	var L := Defs.Res.LOGS
+	return [
+		{"kind": "sent", "from": 0, "to": 1, "letter": 0, "res": -1, "n": 0, "kept": -1},
+		{"kind": "sent", "from": 0, "to": 1, "letter": 1, "res": L, "n": 20, "kept": -1},
+		{"kind": "arrived", "from": 1, "to": 0, "letter": 2, "res": -1, "n": 0, "kept": -1},
+		{"kind": "arrived", "from": 1, "to": 0, "letter": 3, "res": L, "n": 20, "kept": 20},
+		{"kind": "arrived", "from": 1, "to": 0, "letter": 4, "res": L, "n": 20, "kept": 15},
+		{"kind": "arrived", "from": 1, "to": 0, "letter": 5, "res": L, "n": 20, "kept": 0},
+		{"kind": "home", "from": 0, "to": 1, "letter": 1, "res": L, "n": 5, "kept": 15},
+		{"kind": "home", "from": 0, "to": 1, "letter": 0, "res": -1, "n": 0, "kept": -1},
+		{"kind": "lost", "from": 0, "to": 2, "letter": 7, "res": -1, "n": 0, "kept": -1},
+		{"kind": "home", "from": 0, "to": 2, "letter": 7, "res": -1, "n": 0, "kept": -1},
+		{"kind": "stopped", "from": 2, "to": 1, "letter": 8, "res": -1, "n": 0, "kept": -1, "by": 0},
+	]
+
+static func _lt() -> Object:
+	var lt = Letters.new()
+	lt.letters = [
+		{"id": 0, "from": 0, "to": 1, "text": "hello Sam", "res": -1, "n": 0, "got": 0, "sent": 1, "state": "delivered", "at": 9, "read": false},
+		{"id": 1, "from": 0, "to": 1, "text": "logs for you", "res": Defs.Res.LOGS, "n": 20, "got": 15, "sent": 2, "state": "delivered", "at": 9, "read": true},
+		{"id": 7, "from": 0, "to": 2, "text": "hi Jake", "res": -1, "n": 0, "got": -1, "sent": 3, "state": "lost", "at": 9, "read": false},
+		{"id": 8, "from": 2, "to": 1, "text": "JAKE-TO-SAM secret", "res": Defs.Res.WOOL, "n": 13, "got": -1, "sent": 4, "state": "lost", "at": 9, "read": false},
+	]
+	lt.news = _news()
+	return lt
+
+func test_letters_net_news_worded_per_player(t) -> void:
+	t.check(Defs.RES_NAMES[Defs.Res.LOGS] == "logs", "logs are called logs")
+	var sim := FakeSim.new()
+	var want := {
+		0: [["letter", "Your courier left for Sam's colony", 1], ["letter", "Your courier left for Sam's colony with 20 logs", 1],
+			["letter", "A letter from Sam arrived (L to read)", 1],
+			["letter", "A letter from Sam arrived (L to read)", 1], ["gift", "Sam sent you 20 logs", 1],
+			["letter", "A letter from Sam arrived (L to read)", 1], ["gift", "Sam sent you 20 logs: 15 fit in storage, 5 went back", 1],
+			["letter", "A letter from Sam arrived (L to read)", 1], ["gift", "Sam sent you 20 logs: none fit in storage, so it all went back", 1],
+			["letter", "Your courier is back from Sam's colony with 5 logs that didn't fit", 1],
+			["letter", "Your courier is back from Sam's colony", 1],
+			["lost", "Your courier to Jake never arrived.", 2], ["letter", "Your courier is back home.", 2],
+			["stopped", "Your soldiers stopped a courier from Jake's colony.", 2]],
+		1: [],
+		2: [["lost", "Your courier to Sam never arrived.", 1]],
+	}
+	for me in [0, 1, 2]:
+		var s = _session(sim, me)
+		var lt = _lt()
+		var heard: Array = []
+		s.sys_line.connect(func(ln): heard.append(ln))
+		s._letter_news(lt)
+		var got: Array = []
+		for ln in s.sys_lines:
+			got.append([String(ln.kind), String(ln.text), int(ln.pid)])
+			t.check(ln.keys() == ["kind", "text", "pid", "color", "ms"] and int(ln.color) == int(sim.players[int(ln.pid)].color)
+				and int(ln.ms) == 5000, "line shape: %s" % [ln])
+		t.check(got == want[me], "player %d hears exactly: %s" % [me, got])
+		t.check(heard.size() == got.size(), "one signal per line")
+		t.check((lt.news as Array).is_empty(), "news drained")
+		for ln in s.sys_lines:
+			for l in lt.letters:
+				t.check(not String(ln.text).contains(String(l.text)), "a line never carries a letter's text")
+		# Lost then stopped for the same letter: one lost line.
+		lt.news = [{"kind": "stopped", "from": 0, "to": 2, "letter": 7, "res": -1, "n": 0, "kept": -1, "by": 1}]
+		var n0: int = s.sys_lines.size()
+		s._letter_news(lt)
+		t.check(s.sys_lines.size() == n0 + (1 if me == 1 else 0), "player %d: no second lost line for letter 7" % me)
+		_done(s)
+	# Sam's view of the news Sam is part of (the arrived ones are from Sam, so Sam hears nothing about them: the
+	# sender's "sent" line came when it left).
+	var s1 = _session(sim, 1)
+	var lt1 = _lt()
+	lt1.news = [{"kind": "sent", "from": 1, "to": 0, "letter": 2, "res": -1, "n": 0, "kept": -1},
+		{"kind": "arrived", "from": 0, "to": 1, "letter": 0, "res": -1, "n": 0, "kept": -1}]
+	s1._letter_news(lt1)
+	t.check(_texts(s1) == ["Your courier left for Owen's colony", "A letter from Owen arrived (L to read)"], "Sam: %s" % [_texts(s1)])
+	_done(s1)
+	# The friends server (no colony of its own) words nothing, and still drains.
+	var srv = _session(sim, -1)
+	var lt2 = _lt()
+	srv._letter_news(lt2)
+	t.check(srv.sys_lines.is_empty() and (lt2.news as Array).is_empty(), "the server: no lines, news drained")
+	_done(srv)
+
+# --- the helper ----------------------------------------------------------------------------------------------------
+
+func test_letters_net_helper_sees_only_my_letters(t) -> void:
+	var sim := FakeSim.new()
+	var snap = WorldSnapshot.new()
+	var names: Array = []
+	for c in snap.sections():
+		names.append((c as Callable).get_method())
+	t.check(names.has("mail"), "the letters section is in the summary: %s" % [names])
+	t.check(snap.mail({"sim": sim, "me": 0}).lines.is_empty(), "no letters yet: no section")
+	sim.letters = _lt()
+	sim.letters.news = []
+	sim.letters.couriers = [{"id": 7, "pid": 0, "to": 2, "letter": 7, "leg": 1, "path": PackedInt32Array(), "t0": 0, "res": -1, "n": 0, "lost": true}]
+	var all := ""
+	for me in [0, 1, 2]:
+		var text := "\n".join(snap.mail({"sim": sim, "me": me}).lines)
+		all += text
+		for l in sim.letters.letters:
+			t.check(not text.contains(String(l.text)), "player %d: never a letter's text (%s)" % [me, l.text])
+		if me == 0:
+			t.check(text.contains("3 letters, 1 unread") == false and text.contains("3 letters, 0 unread, 1 of 3 couriers out."),
+				"Owen's counts: %s" % text)
+			t.check(text.contains("To \"Sam\": delivered, gift 20 logs (15 fit).") and text.contains("To \"Jake\": lost on the way."),
+				"Owen's letters: %s" % text)
+			t.check(not text.contains("wool") and not text.contains("13"), "Owen never sees Jake's letter to Sam: %s" % text)
+		elif me == 1:
+			t.check(text.contains("3 letters, 1 unread, 0 of 3 couriers out.") and text.contains("From \"Owen\": delivered, unread.")
+				and text.contains("From \"Jake\": lost on the way, gift 13 wool."), "Sam's letters: %s" % text)
+		else:
+			t.check(text.contains("2 letters") and not text.contains("logs") and not text.contains("\"Sam\": delivered"),
+				"Jake sees his two letters only: %s" % text)
+	t.check(not all.contains("secret") and not all.contains("hello") and not all.contains("logs for you"), "no text anywhere")
+	# No other path: the snapshot source reads letters only through visible_to / out_count, in mail() alone.
+	var src := FileAccess.get_file_as_string("res://ui/helper/world_snapshot.gd")
+	t.check(src.count("get(\"letters\")") == 1, "sim.letters is read once (mail)")
+	var rx := RegEx.new()
+	rx.compile("\\blt\\.([A-Za-z_]+)")
+	var used := {}
+	for m in rx.search_all(src):
+		used[m.get_string(1)] = true
+	t.check(used.keys().all(func(k): return k in ["visible_to", "out_count"]), "letters reads: %s" % [used.keys()])
+	var body := src.substr(src.find("func mail("), src.find("func recent_events(") - src.find("func mail("))
+	t.check(body.length() > 100 and not body.contains(".text") and not body.contains("\"text\"") and not body.contains("lt.letters"),
+		"mail() never touches a letter's text or the raw list")
+
+# --- over a real socket --------------------------------------------------------------------------------------------
 
 func _pump(sessions: Array, done: Callable, ms: int) -> void:
 	var t0 := Time.get_ticks_msec()
@@ -245,18 +396,18 @@ func _pump(sessions: Array, done: Callable, ms: int) -> void:
 		OS.delay_usec(500)
 
 static func _has_line(s, kind: String, pid: int, text := "") -> bool:
-	for ln in s.chat_lines:
+	for ln in s.sys_lines:
 		if ln.kind == kind and int(ln.pid) == pid and (text == "" or ln.text == text):
 			return true
 	return false
 
-func test_chat_gift_websocket(t) -> void:
+func test_letters_net_websocket(t) -> void:
 	var sim = Sim.new()
 	sim.new_game(515)
 	var h = Session.new()
 	h.log_lines = false
 	h.key_override = HOST_KEY
-	h.mp_path = t.tmp_dir + "chat_gift/mp.json"
+	h.mp_path = t.tmp_dir + "letters_net/mp.json"
 	var err: String = NetPorts.start_host(h, sim, "Owen")
 	t.check(err == "", "host listens: %s" % err)
 	if err != "":
@@ -277,38 +428,21 @@ func test_chat_gift_websocket(t) -> void:
 	var desyncs: Array = []
 	h.ls.desynced.connect(func(i): desyncs.append(i))
 	c.ls.desynced.connect(func(i): desyncs.append(i))
-	t.check(_has_line(h, "join", 1) and _has_line(c, "join", 1), "both see Sam's join line")
-	# Chat both ways; the sender's own line comes back from the host.
-	t.check(c.send_chat("hello [i]host[/i]") == "", "Sam sends")
-	_pump([h, c], func(): return _has_line(c, "chat", 1), 4000)
-	t.check(_has_line(h, "chat", 1, "hello [i]host[/i]") and _has_line(c, "chat", 1, "hello [i]host[/i]"), "Sam's line on both")
-	h.send_chat("hi Sam")
-	_pump([h, c], func(): return _has_line(c, "chat", 0), 4000)
-	var ln: Dictionary = {}
-	for x in c.chat_lines:
-		if x.kind == "chat" and int(x.pid) == 0:
-			ln = x
-	t.check(ln.get("name") == "Owen" and ln.get("text") == "hi Sam" and int(ln.get("color", -1)) == int(c.ls.sim.players[0].color),
-		"the host's line on Sam's screen, named and coloured by the host: %s" % [ln])
-	# Sam gives the host 5 logs over lockstep.
-	var L := Defs.Res.LOGS
+	t.check(_has_line(h, "join", 1, "Sam joined") and _has_line(c, "join", 1, "You joined"), "both see Sam's join line: %s / %s"
+		% [_texts(h), _texts(c)])
+	# Sam sends 4 letters at once: the host's gate lets 3 through and tells Sam's PC to slow down.
 	var cs = c.ls.sim
-	var have: int = int(cs.players[1].colony.stock[L]) - int(cs.players[1].colony.stock_reserved[L])
-	if cs.players[1].colony.cit != null:
-		have = mini(have, cs.players[1].colony.cit.public_stock(L))
-	t.check(have >= 5, "Sam has 5 free logs to give: %d" % have)
-	c.ls.local_command(Commands.gift(cs.tick, 0, "logs", 5))
-	_pump([h, c], func(): return _has_line(h, "gift", 1) and _has_line(c, "gift", -1), 6000)
-	t.check(_has_line(h, "gift", 1, "sent you 5 logs."), "host: Sam sent you 5 logs")
-	t.check(_has_line(c, "gift", -1, "You sent Owen 5 logs."), "Sam: You sent Owen 5 logs")
-	t.check(h.ls.sim.gifts.is_empty() and c.ls.sim.gifts.is_empty(), "both drained Sim.gifts")
+	for i in 4:
+		c.ls.local_command(Commands.letter(cs.tick, 0, "letter %d" % i))
+	_pump([h, c], func(): return _has_line(c, "slow", -1), 6000)
+	t.check(_has_line(c, "slow", -1, Session.T_SLOW), "Sam: %s" % [_texts(c)])
+	t.check(not _has_line(h, "slow", -1), "the host's screen has no slow line")
 	var goal: int = h.ls.turn + 100
 	_pump([h, c], func(): return c.ls.turn >= goal, 8000)
 	t.check(c.ls.turn >= goal and desyncs.is_empty(), "100 more turns, hashes compared, no desync: turn %d, %s" % [c.ls.turn, desyncs])
-	# Sam leaves: the host sees a leave line.
 	c.close()
 	_pump([h], func(): return _has_line(h, "leave", 1), 6000)
-	t.check(_has_line(h, "leave", 1), "host: Sam left")
+	t.check(_has_line(h, "leave", 1), "host: Sam left: %s" % [_texts(h)])
 	c.free()
 	h.close()
 	h.free()
