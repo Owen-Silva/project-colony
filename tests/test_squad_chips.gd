@@ -101,6 +101,53 @@ func scene_test_chips_select_and_order(t) -> void:
 	t.check(c.clear() and not c.has_selection() and not c.clear(), "clear once, then nothing to clear")
 	c.queue_free()
 
+## The strip's chips and buttons as one screen rect (the row spans its width and centres them).
+func _strip(c) -> Rect2:
+	var r: Rect2 = c._row.get_global_rect()
+	var w: float = c._row.get_combined_minimum_size().x
+	return Rect2(r.position.x + (r.size.x - w) * 0.5, r.position.y, w, r.size.y)
+
+## The placement maths with plain controls (exact rects without a frame): the strip lifts over a bar it is told
+## about, moves left of a card at the right edge that reaches into its row, and goes back once they hide.
+func scene_test_chips_keep_clear_of_bars_and_the_key_card(t) -> void:
+	var r := AS._with_squad(SEED)
+	var s = r[0]
+	if (r[2] as Array).is_empty():
+		t.check(false, "no squad")
+		return
+	var c = _chips(t, s)
+	var vp: Vector2 = c._row.get_viewport().get_visible_rect().size
+	var r0 := _strip(c)
+	t.check(r0.size.x > 0.0 and r0.end.y <= vp.y and r0.position.y > vp.y * 0.5, "the strip starts at the bottom (%s)" % [r0])
+	var holder := Control.new()
+	t.root.add_child(holder)
+	var bar := Control.new()
+	holder.add_child(bar)
+	bar.position = Vector2(r0.position.x - 20.0, r0.position.y + 4.0)
+	bar.size = Vector2(r0.size.x + 40.0, r0.size.y)
+	var card := Control.new()
+	holder.add_child(card)
+	card.position = Vector2(r0.get_center().x, r0.position.y - 30.0)
+	card.size = Vector2(vp.x - 4.0 - r0.get_center().x, r0.size.y + 60.0)
+	card.visible = false
+	c.above.append(bar)
+	c.beside.append(card)
+	c.refresh()
+	var r1 := _strip(c)
+	t.check(not r1.intersects(bar.get_global_rect()) and r1.end.y <= bar.get_global_rect().position.y,
+		"the strip sits over the bar (%s vs %s)" % [r1, bar.get_global_rect()])
+	bar.visible = false
+	card.visible = true
+	c.refresh()
+	var r2 := _strip(c)
+	t.check(not r2.intersects(card.get_global_rect()) and r2.position.x >= 0.0 and is_equal_approx(r2.end.y, r0.end.y),
+		"the strip moves left of the card at its own height (%s vs %s)" % [r2, card.get_global_rect()])
+	card.visible = false
+	c.refresh()
+	t.check(_strip(c).is_equal_approx(r0), "both hidden: the strip is back (%s)" % [_strip(c)])
+	holder.queue_free()
+	c.queue_free()
+
 func scene_test_chips_refresh_does_not_rebuild_when_nothing_changed(t) -> void:
 	var r := AS._with_squad(SEED)
 	var s = r[0]
