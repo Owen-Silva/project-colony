@@ -277,20 +277,21 @@ func _east_edge() -> Vector2:
 func _plan_shots() -> void:
 	var edge := func(z: float, name: String):
 		_cam(_east_edge(), z)
-		_after(1.5, func(): _shot(name))
+		_after(1.5, _shot_diff.bind(name))
 	_steps = [
 		[func(): edge.call(0.25, "edge_025"), 0.0],
 		[func(): edge.call(1.0, "edge_1x"), 0.5],
 		[func(): _army(), 0.5],
 		[func(): _cam(_army_px, 1.0), 2.0],
-		[func(): _shot("army_1x"), 0.0],
+		[_shot_diff.bind("army_1x"), 0.0],
 		[func(): _cam(_army_px, 0.5), 1.5],
-		[func(): _shot("army_05"), 0.0],
+		[_shot_diff.bind("army_05"), 0.0],
 		[func(): _cam(_hero_px(), 0.25), 2.0],
 		[func(): main.world_fog.visible = false, 0.2],
 		[func(): _shot("nofog_025"), 0.0],
 		[func(): _pan_start(), 0.0],
 		[func(): _pan_end(), 4.0],
+		[func(): _diff("pan_025"), 0.0],
 		[func(): _done(), 0.0],
 	]
 	_si = 0
@@ -389,3 +390,87 @@ func _pan_end() -> void:
 
 func _done() -> void:
 	print("WFT SHOTS done tag=%s" % tag)
+
+## Lane world-fog2: the block cache against the direct draw, everything but the fog hidden: L1 (direct), C (cache),
+## L2 (direct again: what moved on its own). "WFT DIFF ... <pair>=<pixels differing>/<of them by more than 8>/<max>".
+var _d_name := ""
+var _d_hid := []
+var _d_l1: Image
+var _d_c: Image
+var _d_bakes := 0
+
+func _shot_diff(name: String) -> void:
+	_shot(name)
+	_diff(name)
+
+func _diff(name: String) -> void:
+	var wf = main.world_fog
+	if wf.get("legacy") == null:
+		print("WFT DIFF tag=%s shot=%s skipped (no cache)" % [tag, name])
+		return
+	_d_name = name
+	_d_hid = []
+	for c in main.world_root.get_children():
+		if c != wf and c is CanvasItem and c.visible:
+			c.visible = false
+			_d_hid.append(c)
+	for c in root.find_children("*", "CanvasLayer", true, false):
+		if c.visible:
+			c.visible = false
+			_d_hid.append(c)
+	wf.legacy = true
+	_after(0.4, _diff_l1)
+
+func _diff_l1() -> void:
+	_d_l1 = root.get_texture().get_image()
+	main.world_fog.legacy = false
+	_after(0.4, _diff_c)
+
+func _diff_c() -> void:
+	_d_c = root.get_texture().get_image()
+	_d_bakes = main.world_fog.bakes
+	main.world_fog.legacy = true
+	_after(0.4, _diff_l2)
+
+func _diff_l2() -> void:
+	var l2: Image = root.get_texture().get_image()
+	main.world_fog.legacy = false
+	for n in _d_hid:
+		n.visible = true
+	_d_hid = []
+	var a := _ndiff(_d_l1, _d_c)
+	var b := _ndiff(_d_c, l2)
+	var c := _ndiff(_d_l1, l2)
+	print("WFT DIFF tag=%s shot=%s l1_c=%d/%d/%d c_l2=%d/%d/%d l1_l2=%d/%d/%d bakes=%d" % [tag, _d_name,
+		a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], _d_bakes])
+	if _d_name == "edge_1x" or _d_name == "edge_025":
+		DirAccess.make_dir_recursive_absolute(out)
+		_d_l1.save_png("%s/wf_%s_%s_fogL.png" % [out, tag, _d_name])
+		_d_c.save_png("%s/wf_%s_%s_fogC.png" % [out, tag, _d_name])
+
+## [pixels differing, of them by more than 8 in a channel, the largest channel difference] (-1s: sizes differ).
+static func _ndiff(a: Image, b: Image) -> Array:
+	if a.get_size() != b.get_size():
+		return [-1, -1, -1]
+	a = a.duplicate()
+	b = b.duplicate()
+	a.convert(Image.FORMAT_RGB8)
+	b.convert(Image.FORMAT_RGB8)
+	var da := a.get_data()
+	var db := b.get_data()
+	var w := a.get_width() * 3
+	var n := 0
+	var big := 0
+	var mx := 0
+	for y in a.get_height():
+		var o := y * w
+		if da.slice(o, o + w) == db.slice(o, o + w):
+			continue
+		for i in range(o, o + w, 3):
+			var d := maxi(absi(da[i] - db[i]), maxi(absi(da[i + 1] - db[i + 1]), absi(da[i + 2] - db[i + 2])))
+			if d > 0:
+				n += 1
+				mx = maxi(mx, d)
+				if d > 8:
+					big += 1
+	return [n, big, mx]

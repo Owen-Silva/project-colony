@@ -352,12 +352,12 @@ func _log_rects(fl: Dictionary) -> void:
 			x1 = 0
 			y0 = cpc
 			y1 = 0
-			for r in cpc:
-				var rb := (m >> (r * cpc)) & 0xFF
+			for row in cpc:
+				var rb := (m >> (row * cpc)) & 0xFF
 				if rb == 0:
 					continue
-				y0 = mini(y0, r)
-				y1 = r + 1
+				y0 = mini(y0, row)
+				y1 = row + 1
 				for b in cpc:
 					if rb & (1 << b):
 						x0 = mini(x0, b)
@@ -365,10 +365,10 @@ func _log_rects(fl: Dictionary) -> void:
 		var tx := float(cx * Defs.CHUNK_SIZE)
 		var ty := float(cy * Defs.CHUNK_SIZE)
 		var sh := _near_shift(tx + Defs.CHUNK_SIZE * 0.5)
-		var r := _tile_blocks(tx + sh + x0 * cell - SLACK, ty + y0 * cell - SLACK,
+		var box := _tile_blocks(tx + sh + x0 * cell - SLACK, ty + y0 * cell - SLACK,
 			tx + sh + x1 * cell + SLACK, ty + y1 * cell + SLACK).intersection(_B)
-		if r.has_area():
-			_pend.append(r)
+		if box.has_area():
+			_pend.append(box)
 		for dy in range(-1, 2):
 			for dx in range(-1, 2):
 				_cover.erase((cy + dy) * wc + posmod(cx + dx, wc))
