@@ -177,7 +177,7 @@ func test_arms_market_prices(t) -> void:
 	# inputs 2 x 10 = 20; labour 600 x 2 x 40 / 12600 = 3; cost 23; x (10000 + 2000) / 10000 = 27
 	t.check(m.quote(5, A.SPEAR) == 27, "standard price 27 (got %d)" % m.quote(5, A.SPEAR))
 	h.grade = 1
-	t.check(m.quote(5, A.SPEAR) == 31, "fine premium 15 % -> 31 (got %d)" % m.quote(5, A.SPEAR))
+	t.check(m.quote(5, A.SPEAR) == 31, "fine premium 15%% -> 31 (got %d)" % m.quote(5, A.SPEAR))
 	h.grade = 0
 	t.check(m.material_cost(A.SPEAR) == 20 and m.material_cost(A.ARROWS) == 1, "material cost = inputs / n")
 	t.check(m.material_cost(A.MUSKET) == -1 and m.quote(5, A.MUSKET) == -1, "musket locked")
@@ -417,7 +417,9 @@ func test_arms_market_money(t) -> void:
 	_run(m2, h2, 45)
 	t.check(m2.deals_view()[0]["waiting_pay"] and m2.deals_view()[0]["short"] == 116, "treasury short: waits")
 	h2.treasury = 1000
-	_run(m2, h2, 405)
+	_run(m2, h2, 434)
+	t.check(h2.paid.is_empty() and m2.deals_view()[0]["state"] == MarketScr.CART, "left at 75 once payable, arrives 435")
+	_run(m2, h2, 435)
 	t.check(h2.paid == [[5, 7, 216]], "vp deal converted %s" % str(h2.paid))
 
 # --- cancel / loot ---------------------------------------------------------------------------------------------------
