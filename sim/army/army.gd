@@ -874,6 +874,19 @@ func _target_ok(u: int, v: int, op: int) -> bool:
 			return false     # past the post radius plus the stance's leash
 	return true
 
+## Bit f set for every player faction (relations.gd H14b: the PvP part of a HOSM row).
+static func _mk_pvp_fmask() -> int:
+	var m := 0
+	for f in AD.FACTION_MAX:
+		if AD.is_player(f):
+			m |= 1 << f
+	return m
+
+static var PVP_FMASK: int = _mk_pvp_fmask()
+
+## relations.gd H5 (wire-d): N-A by equivalence. relations.may_kill(a, b) is `difficulty == HARD` and ignores its
+## pids; army.difficulty is sim.difficulty every tick, and sim._set_difficulty hands the same value to
+## relations.set_difficulty, so this inline form is may_kill for a PvP victim (test_army_wire_d test_wd2_may_kill).
 func _can_finish(u: int) -> bool:
 	return difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)
 
@@ -921,6 +934,14 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var fu := faction[u]
 	# the hostile factions with rows in the hash: only their fine chains are walked (chain bases in _hb)
 	var hm: int = spatial.fpres & HOSM[fu]
+	# relations.gd H14 (wire-d H14b): a player squad picks another player's units or hero only while
+	# orders.pvp_intent(sq) (attack / engage / guard). HOSM has player bits only while PvP tables are up, so peace
+	# pays one AND; squadless units (garrisons) keep defending.
+	var nopvp := false
+	if (HOSM[fu] & PVP_FMASK) != 0 and squad[u] >= 0 and orders != null and AD.is_player(fu) \
+			and not orders.pvp_intent(squad[u]):
+		nopvp = true
+		hm &= ~PVP_FMASK
 	var nh := 0
 	var g := 0
 	while hm != 0:
@@ -1033,7 +1054,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
 		aware[u] = now + AD.AWARE_TICKS
-	if acq > 0 and sim != null:
+	if acq > 0 and sim != null and not nopvp:   # every hero is a player's (H14b above)
 		for pid in sim.players.size():
 			if _hero_ok(u, acq, pid) and (not leash or orders.leash_ok(self, lsq, sim.players[pid].hero.x, sim.players[pid].hero.y)):
 				var h = sim.players[pid].hero

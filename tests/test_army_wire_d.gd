@@ -7,6 +7,9 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const WB = preload("res://tests/test_army_wire_b.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const OA = preload("res://sim/army/orders_army.gd")
+const Core = preload("res://tests/test_army_core.gd")
 
 const SEED_D := 7303
 
@@ -107,3 +110,56 @@ func test_wd2_breach_notes_raid(t) -> void:
 	t.check(fam._raids.size() == n0 + 1, "W6b: a breach should note one raid on the owner's families")
 	t.check(c1.walls.breaches.is_empty(), "W6b: breaches cleared after the pass")
 	t.check(s.players[0].families._raids.size() == 0, "W6b: only the owner hears of the breach")
+
+## relations.gd H14b (army.gd _pick): with PvP tables up, a player squad without PvP intent (no order / a move)
+## auto-targets no other player's unit; an engage order (intent) lets it pick the same unit.
+func test_wd2_pvp_intent_gates_auto_targeting(t) -> void:
+	var a = Core._arena()
+	var f2: int = AD.player_faction(2)
+	var n: int = AD.FACTION_MAX
+	var hos := PackedByteArray()
+	hos.resize(n * n)
+	var hosm := PackedInt32Array()
+	hosm.resize(n)
+	for i in n:
+		for j in n:
+			var on: bool = AD.hostile(i, j) or (i == 0 and j == f2) or (i == f2 and j == 0)
+			if on and i != j:
+				hos[i * n + j] = 1
+				hosm[i] |= 1 << j
+	a.set_hostility(hos, hosm)
+	var s0: int = a.squads.create(0)
+	var s2: int = a.squads.create(f2)
+	var u: int = Core._put(a, "militia", 0, Core.BX, Core.BY, s0)
+	var v: int = Core._put(a, "militia", f2, Core.BX + 1, Core.BY, s2)
+	var hv: int = a.hp[v]
+	var hu: int = a.hp[u]
+	for i in 40:
+		a.tick(null)
+	t.check(a.target[u] != v and a.target[v] != u, "H14b: squads without PvP intent picked each other (%d %d)" % [a.target[u], a.target[v]])
+	t.check(a.hp[v] == hv and a.hp[u] == hu, "H14b: no PvP blow without intent")
+	t.check(a.orders.apply_order(a, OA.order(0, [s0], "engage", Core.BX + 1, Core.BY), 0) == "" and a.orders.pvp_intent(s0),
+			"H14b: the engage order was refused or carries no intent")
+	for i in 40:
+		a.tick(null)
+	t.check(a.target[u] == v or a.hp[v] < hv, "H14b: with intent, player 0's squad should pick player 2's unit")
+
+## relations.gd H5 may_kill: N-A by equivalence. army.gd _can_finish reads army.difficulty (sim.difficulty every
+## tick); sim._set_difficulty hands the same value to relations.set_difficulty, and may_kill(a, b) is
+## `difficulty == HARD`. Chill: a PvP finisher only knocks out; Hard: it finishes, both ways agreeing.
+func test_wd2_may_kill(t) -> void:
+	var r: Array = WB._duo(t, SEED_D)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var a = s.army
+	var uv: Array = WB._pair(s, 0, 1, s.players[0].colony.home + Vector2i(0, 6))
+	var u: int = uv[0]
+	a.flags[u] |= AD.F_FINISHER
+	for d in [Defs.Difficulty.CHILL, Defs.Difficulty.HARD]:
+		s.difficulty = d
+		s._set_difficulty(d)   # the "difficulty" command path (sim.gd)
+		s.step()               # army.tick refreshes army.difficulty from the sim
+		t.check(a.difficulty == d and s.relations.difficulty == d, "H5: army and relations difficulty out of step")
+		t.check(a._can_finish(u) == s.relations.may_kill(0, 1), "H5: _can_finish disagrees with relations.may_kill")
+		t.check(a._can_finish(u) == (d == Defs.Difficulty.HARD), "H5: a PvP finisher kills only on Hard")
