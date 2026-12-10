@@ -290,6 +290,25 @@ func _sc_march() -> void:
 	_order(m, AD.Op.MOVE, b.x + 28, b.y + 2, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
 	_order(r, AD.Op.MOVE, b.x + 27, b.y + 4, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
 
+## Vehicles (96 x 64 cells, ground point (48, 56)) beside soldiers: tanks, an APC and guns of mine on the move,
+## bandit technicals closing.
+func _sc_vehicles() -> void:
+	var b := _find(30, 12, 12, 44)
+	if b.x < 0 and b.y < 0:
+		return
+	_frame(b.x + 10, b.y + 5, 1.0)
+	var tk := _squad(AD.Faction.PLAYER, "light_tank", 2, b.x + 4, b.y + 2, 2)
+	_squad(AD.Faction.PLAYER, "heavy_tank", 1, b.x + 4, b.y + 4, 1, tk)
+	var ap := _squad(AD.Faction.PLAYER, "apc", 1, b.x + 3, b.y + 6, 1)
+	_squad(AD.Faction.PLAYER, "armored_car", 1, b.x + 5, b.y + 6, 1, ap)
+	var gn := _squad(AD.Faction.PLAYER, "cannon", 2, b.x + 2, b.y + 8, 2)
+	_squad(AD.Faction.PLAYER, "militia", 6, b.x + 6, b.y + 8, 3)
+	var bt := _squad(AD.Faction.BANDIT, "bandit_technical", 2, b.x + 22, b.y + 4, 2)
+	_order(tk, AD.Op.MOVE, b.x + 16, b.y + 3, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
+	_order(ap, AD.Op.MOVE, b.x + 15, b.y + 6, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
+	_order(bt, AD.Op.MOVE, b.x + 10, b.y + 4, AD.Stance.AGGRESSIVE)
+	_order(gn, AD.Op.MOVE, b.x + 6, b.y + 9, AD.Stance.DEFENSIVE)
+
 func _sc_fight() -> void:
 	var b := _find(26, 12, 12, 44)
 	if b.x < 0 and b.y < 0:
@@ -500,7 +519,7 @@ func _party_mean() -> Vector2i:
 func _plan() -> void:
 	var sc := [["march", _sc_march, 2.5], ["fight", _sc_fight, 4.0], ["gate", _sc_gate, 2.0],
 		["turrets", _sc_turrets, 3.0], ["beasts", _sc_beasts, 3.0], ["pvp", _sc_pvp, 3.5],
-		["raid_march", _sc_raid_march, 2.5], ["raid_arrive", _sc_raid_arrive, 2.0]]
+		["raid_march", _sc_raid_march, 2.5], ["raid_arrive", _sc_raid_arrive, 2.0], ["vehicles", _sc_vehicles, 3.0]]
 	for x in sc:
 		_jobs.append({"name": "%s_1x" % x[0], "setup": x[1], "settle": float(x[2]), "zoom": 1.0})
 		_jobs.append({"name": "%s_z" % x[0], "setup": null, "settle": 0.9, "zoom": ZOOM_IN})
