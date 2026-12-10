@@ -107,7 +107,8 @@ var chunks_built: int:         # debug/bench
 var power_overlay := false    # stage 3: networks / wires / short machines (toggle_power_overlay; P in main)
 var _power_btn: Button
 var _power_legend: Label
-var _zi := 3
+const DEFAULT_ZI := 3            # ZOOMS[3] = 3 px per tile: the zoom every open starts at
+var _zi := DEFAULT_ZI
 var _terrain: Control
 var _overlay: Control
 var _fogbg: Control
@@ -192,6 +193,12 @@ func _ready() -> void:
 	_keys_panel.name = "MapKeys"
 	_keys_panel.theme_type_variation = &"GamePanel"
 	_keys_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# lane fix-map-opts: anchored to the bottom-right corner and grown up / left, so a minimum size that changes after
+	# the last layout (a fresh theme's font sizes reach the labels a frame late) still leaves the card on screen. It was
+	# placed at (viewport - stale minimum) and then grew rightwards off the edge at 1920 / 2560 (MapKeys @1550 495 wide).
+	_keys_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_keys_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_keys_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	# in a full-screen holder like PowerUI below (every direct child of the map view fills the screen)
 	var kui := Control.new()
 	kui.name = "KeysUI"
@@ -373,6 +380,10 @@ func open(p_sim, center_x: float, center_y: float) -> void:
 		reset(p_sim)
 	mcx = center_x
 	mcy = center_y
+	# lane fix-map-opts: every open starts at the default zoom (3 px per tile). It kept the last zoom, so after a
+	# far zoom-out the next open showed the island as a ~40 px blob with no waypoint labels. zoom_out_to_map
+	# (main.gd) sets its own zoom right after this.
+	set_zoom_index(DEFAULT_ZI)
 	visible = true
 
 func center_on(x: float, y: float) -> void:
@@ -495,7 +506,7 @@ func update_frame(_delta: float) -> void:
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
 	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top \
-			or _keys_panel.size != _keys_panel.get_combined_minimum_size():
+			or _keys_panel.size != _keys_panel.get_combined_minimum_size() or _keys_panel.get_rect().end != _keys_end():
 		_layout_ui()
 	_update_wp_list()
 	_update_civ_tip()
@@ -568,10 +579,19 @@ func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
 	var grid := _keys_panel.get_child(0) as GridContainer
 	grid.add_theme_constant_override("h_separation", int(6.0 * k))
 	grid.add_theme_constant_override("v_separation", 0)
-	_keys_panel.reset_size()
 	var ms := _keys_panel.get_combined_minimum_size()
-	_keys_panel.position = (vs - ms - Vector2(4, 4) * k).floor()
-	_keys_panel.size = ms
+	var m := floorf(4.0 * k)
+	# offsets from the bottom-right anchors (lane fix-map-opts): the card ends 4 art px from both edges whatever its size
+	_keys_panel.offset_right = -m
+	_keys_panel.offset_bottom = -m
+	_keys_panel.offset_left = -m - ms.x
+	_keys_panel.offset_top = -m - ms.y
+
+## Where the key card's bottom-right corner belongs: 4 art px in from its full-screen holder's corner (in the
+## holder's coordinates, like get_rect()).
+func _keys_end() -> Vector2:
+	var holder := _keys_panel.get_parent() as Control
+	return holder.size - Vector2.ONE * floorf(4.0 * float(GameTheme.scale_for(get_viewport_rect().size)))
 
 ## The power legend's lines from PowerOverlay.summary ("POWER  1 network   supply 9 / demand 6   1 machine
 ## short   (green enough, ...)"): one fact per line; the colour key is drawn under them (swatches), so the
