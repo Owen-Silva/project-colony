@@ -13,6 +13,7 @@ const WorldGen = preload("res://sim/world_gen.gd")
 const Sim = preload("res://sim/sim.gd")
 const Player = preload("res://sim/player.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const CD = preload("res://sim/civs/civ_defs.gd")
 const T = Defs.Terrain
 
 const SHARE_SEEDS := 20
@@ -21,13 +22,15 @@ const SHARE_HI := 65.0        # their rings on one continent, and real seas betw
 const BIG_NODES := 900        # a "big" landmass: 900 nodes of 64 x 64 tiles (about 3.7 M tiles)
 const LANDING_SEEDS := 6
 const MP_SEEDS := [3, 11]
+const DX8 := [1, -1, 0, 0, 1, 1, -1, -1]
+const DY8 := [0, 0, 1, -1, 1, -1, 1, -1]
 
 ## Land share (% of sampled tiles between the polar margins that are not ocean), landmass count (>= 64 nodes) and
 ## the biggest landmass (nodes) of a gen 2 world. Samples every `step` tiles.
 static func share(g, step: int) -> Array:
 	var land := 0
 	var n := 0
-	for y in range(WorldGen.LAT_MARGIN, Defs.WORLD_H - WorldGen.LAT_MARGIN, step):
+	for y in range(CD.LAT_MARGIN, Defs.WORLD_H - CD.LAT_MARGIN, step):
 		for x in range(0, Defs.WORLD_W, step):
 			var e_q := int(g.elevation_at(x, y) * 65536.0)
 			if g.cont_c(x, y) + (clampi(e_q, -WorldGen.OC_EB, WorldGen.OC_EB) >> 2) >= WorldGen.OC_SEA:
@@ -86,8 +89,8 @@ static func reach(w, a: Vector2i, b: Vector2i, budget: int) -> Array:
 			return [true, exp]
 		var g0: int = gs[k]
 		for d in 8:
-			var dx: int = [1, -1, 0, 0, 1, 1, -1, -1][d]
-			var dy: int = [0, 0, 1, -1, 1, -1, 1, -1][d]
+			var dx: int = DX8[d]
+			var dy: int = DY8[d]
 			var nx := posmod(x + dx, Defs.WORLD_W)
 			var ny := y + dy
 			if not walk_ok(w, nx, ny, memo):
@@ -161,14 +164,14 @@ static func mp_world(sd: int, civ_paths: bool, budget: int) -> Array:
 		var hp: Vector2i = p.colony.home
 		homes.append(hp)
 		if g.land_label(hp.x, hp.y) != lab0:
-			bad.append("player %d home %s on landmass %d (home %d)" % [p.id, hp, g.land_label(hp.x, hp.y), lab0])
+			bad.append("player %d home %s on landmass %d (home %d)" % [p.pid, hp, g.land_label(hp.x, hp.y), lab0])
 		if g.is_ocean(hp.x, hp.y):
-			bad.append("player %d home %s in the sea" % [p.id, hp])
-		if p.id > 0:
+			bad.append("player %d home %s in the sea" % [p.pid, hp])
+		if p.pid > 0:
 			var r := reach(w, home, hp, budget)
 			worst = maxi(worst, r[1])
 			if not r[0]:
-				bad.append("player %d home %s: no walk from the landing (%d tiles tried)" % [p.id, hp, r[1]])
+				bad.append("player %d home %s: no walk from the landing (%d tiles tried)" % [p.pid, hp, r[1]])
 	# bandit camps: every colony's start camp and its next ones (the hashed schedule, generated terrain)
 	for pid in s.players.size():
 		for k in 2:
