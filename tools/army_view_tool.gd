@@ -293,7 +293,7 @@ func _sc_march() -> void:
 ## Vehicles (96 x 64 cells, ground point (48, 56)) beside soldiers: tanks, an APC and guns of mine on the move,
 ## bandit technicals closing.
 func _sc_vehicles() -> void:
-	var b := _find(30, 12, 12, 44)
+	var b := _find(30, 12, 12, 90)      # wide search: the near ring is taken by the other scenes or forest
 	if b.x < 0 and b.y < 0:
 		return
 	_frame(b.x + 10, b.y + 5, 1.0)
