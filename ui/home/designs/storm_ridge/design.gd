@@ -13,6 +13,7 @@ extends Control
 signal singleplayer_pressed
 signal options_pressed
 signal quit_pressed
+signal multiplayer_pressed            # only when show_multiplayer (the title sets it before add_child)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const ThemeArt = preload("res://ui/theme/game_theme.gd")
@@ -55,7 +56,8 @@ var version_text := GameVersion.text():
 		if _version_label:
 			_version_label.text = v
 
-var buttons: Array = []               # Singleplayer, Options, Quit
+var show_multiplayer := false         # true: a Multiplayer button second (read once, when the buttons are built)
+var buttons: Array = []               # Singleplayer, [Multiplayer,] Options, Quit
 var build_ms := 0.0                   # startup cost of _ready (art bake + nodes)
 var freeze := false                   # tools: hold the loop phase still
 var _t := 0.0
@@ -342,7 +344,11 @@ func _build_ui() -> void:
 	_planet_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_planet_label.modulate = Color(P.ICE[2], 0.85)
 	v.add_child(_planet_label)
-	for spec in [["Singleplayer", singleplayer_pressed], ["Options", options_pressed], ["Quit", quit_pressed]]:
+	var specs := [["Singleplayer", singleplayer_pressed]]
+	if show_multiplayer:
+		specs.append(["Multiplayer", multiplayer_pressed])
+	specs.append_array([["Options", options_pressed], ["Quit", quit_pressed]])
+	for spec in specs:
 		var b := Button.new()
 		b.name = spec[0]
 		b.text = spec[0]

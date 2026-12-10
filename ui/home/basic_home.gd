@@ -7,6 +7,7 @@ extends Control
 signal singleplayer_pressed
 signal options_pressed
 signal quit_pressed
+signal multiplayer_pressed            # only when show_multiplayer (the title sets it before add_child)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -43,7 +44,8 @@ var _stars: Array = []                # [x frac, y frac, size, phase]
 var _trees: Array = []                # [x in period, scale] on the near hill
 var _planet_label: Label
 var _version_label: Label
-var buttons: Array = []               # Singleplayer, Options, Quit
+var show_multiplayer := false         # true: a Multiplayer button second (read once, when the buttons are built)
+var buttons: Array = []               # Singleplayer, [Multiplayer,] Options, Quit
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -83,7 +85,11 @@ func _build_ui() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 26)
 	v.add_child(gap)
-	for spec in [["Singleplayer", singleplayer_pressed], ["Options", options_pressed], ["Quit", quit_pressed]]:
+	var specs := [["Singleplayer", singleplayer_pressed]]
+	if show_multiplayer:
+		specs.append(["Multiplayer", multiplayer_pressed])
+	specs.append_array([["Options", options_pressed], ["Quit", quit_pressed]])
+	for spec in specs:
 		var b := Button.new()
 		b.name = spec[0]
 		b.text = spec[0]
