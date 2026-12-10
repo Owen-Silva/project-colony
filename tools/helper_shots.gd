@@ -1,7 +1,8 @@
 extends SceneTree
 ## Lane helper: screenshots of the "?" helper panel in a running world, against the test file's fake endpoint
 ## (never the real host). Shots: the controls card (F4 line), a short conversation (an answer + a strategy
-## refusal), then the daily limit with Request more. Usage (window size via --resolution):
+## refusal), then the daily limit with Request more, then the switched-off "paused for now" line. Usage (window
+## size via --resolution):
 ##   godot --path . --resolution 1280x720 -s tools/helper_shots.gd --no-title --seed=424242 -- --out=shots --tag=720
 ## Prints "HELPER SHOT <png> <size>" per shot and "HELPER SHOTS errors: N" at the end.
 
