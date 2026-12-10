@@ -516,7 +516,8 @@ func _find_target(s, kinds: Array) -> Variant:
 					continue
 				for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					var q: Vector2i = p + o
-					if s.hero_free(posmod(q.x, Defs.WORLD_W), q.y):
+					# hero_free takes sub-tile units (sim.gd hero_free divides by SUB), not tiles
+					if s.hero_free(posmod(q.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
 						return [p, Vector2i(posmod(q.x, Defs.WORLD_W), q.y)]
 	return null
 
@@ -577,6 +578,11 @@ func _run_fx() -> void:
 	main._on_new_world(String(meta.id))
 	for i in 30:
 		await process_frame
+	# a new world opens on the Landing laws modal; while it is up the hero never starts the gather (cac3b9 rerun 43a72b)
+	if main.landing_laws != null and main.landing_laws.is_open():
+		main.landing_laws.close()
+		for i in 10:
+			await process_frame
 	var s = main.sim
 	var res := {"world": meta.id}
 	res["tree"] = await _break_seq(s, [T.FOREST], "tree")
