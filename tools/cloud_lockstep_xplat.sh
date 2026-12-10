@@ -46,6 +46,7 @@ FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixture
 START=${START:-survival}
 PFX=""
 [ "$START" = "town" ] && PFX="town_"
+[ "$START" = "cit_town" ] && PFX="cit_town_"
 SEEDS=${SEEDS:-11}
 MINUTES=${MINUTES:-150}
 OUT=xplat_out
@@ -113,7 +114,7 @@ if [ "$MODE" = "record" ]; then
 	for sd in $SEEDS; do
 		echo "== seed $sd"
 		grep -h "^REC types" "$OUT/record_$sd.log"
-		grep -h "^REC end" "$OUT/record_$sd.log" "$OUT/count_$sd.log"
+		grep -h "^REC end\|^REC charter" "$OUT/record_$sd.log" "$OUT/count_$sd.log"
 		grep -h "^REC dawn" "$OUT/count_$sd.log"
 		A=$(grep "^REC tick=\|^REC end" "$OUT/record_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
 		B=$(grep "^REC tick=\|^REC end" "$OUT/count_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
