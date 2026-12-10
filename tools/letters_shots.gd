@@ -182,8 +182,9 @@ func _setup() -> void:
 	_lt = Letters.new()
 	_host.sim.letters = _lt
 	_next_id = 1
-	_add(2, 0, "Thanks for the stone. The wall is up on the east side now.", 900, "delivered", true)
+	# oldest first: the sim appends letters as they are sent (its inbox orders by that)
 	_add(3, 0, "Hello neighbour! We are camped by the river south of you.", 1500, "delivered", true)
+	_add(2, 0, "Thanks for the stone. The wall is up on the east side now.", 900, "delivered", true)
 	_add(2, 0, "Wolves on the ridge again last night. Keep your herd close until it snows.", 160)
 	_add(1, 0, "Our wheat failed this autumn. Sending some bread to trade later, if you can spare logs.", 70,
 		"delivered", false, "bread", 6, 6)

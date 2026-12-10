@@ -246,6 +246,12 @@ func _refresh() -> void:
 		(to_swatch.get_theme_stylebox(&"panel") as StyleBoxFlat).bg_color = LettersView.color_of(sim, to, roster)
 		to_swatch.queue_redraw()
 	var gifting := res != ""
+	var gi := 0                      # keep the dropdown on the picked gift (pick_gift from code doesn't go through it)
+	for i in _gifts.size():
+		if String(_gifts[i][0]) == res:
+			gi = i + 1
+	if gift_pick.selected != gi and gi < gift_pick.item_count:
+		gift_pick.select(gi)
 	minus_btn.disabled = not gifting or amount <= 1
 	var mx := LettersView.gift_max(_colony(), res)
 	plus_btn.disabled = not gifting or amount >= mx
