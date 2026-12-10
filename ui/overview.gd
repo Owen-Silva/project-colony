@@ -20,6 +20,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const StorageScreen = preload("res://ui/storage_screen.gd")   # KEY_PUBLIC / KEY_FAMILY / FAMILY_TIP: one wording
 const PlayersPanel = preload("res://ui/players_panel.gd")   # MP-UI: the shared Players panel (multiplayer only)
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")   # polish-b: idle_parts, the HUD's unassigned / resting split
 
 const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
@@ -98,8 +99,9 @@ func _init() -> void:
 	cards.add_child(left)
 
 	var people := _card(left, "People")
-	for k in ["Colonists", "Working", "Idle", "Beds", "Sheltered", "Downed"]:
+	for k in ["Colonists", "Working", "Idle", "Resting", "Beds", "Sheltered", "Downed"]:
 		values[k] = _kv(people, k)
+	(values["Resting"] as Label).get_parent().visible = false   # shown with citizens on (refresh)
 	var food := _card(left, "Food & work")
 	for k in ["Food", "Productivity"]:
 		values[k] = _kv(food, k)
@@ -194,10 +196,22 @@ func refresh(sim) -> void:
 	var c = Contract.colony(sim)
 	clock_label.text = SurvivalHud.clock_text(int(sim.day), int(sim.day_time))
 	var pop := int(c.population())
-	var idle := int(c.orders.idle_count(c) if c.orders != null else c.idle_count())   # ordered people are not idle (lane orders2)
+	# polish-b: the HUD's split (ColonyHud.idle_parts). Citizens off: the old Idle row (orders.idle_count: ordered
+	# people are not idle, lane orders2). Citizens on: Unassigned + Resting, Working = everyone else.
+	var ip: Vector2i = ColonyHud.idle_parts(c)
+	var cit_rows: bool = ip.y >= 0
 	_put("Colonists", str(pop))
-	_put("Working", str(pop - idle))
-	_put("Idle", str(idle))
+	_put("Working", str(pop - ip.x - maxi(ip.y, 0)))
+	_put("Idle", str(ip.x))
+	var idle_key := (values["Idle"] as Label).get_parent().get_child(0) as Label
+	var want_key: String = "Unassigned" if cit_rows else "Idle"
+	if idle_key.text != want_key:
+		idle_key.text = want_key
+	var rest_row := (values["Resting"] as Label).get_parent() as Control
+	if rest_row.visible != cit_rows:
+		rest_row.visible = cit_rows
+	if cit_rows:
+		_put("Resting", str(ip.y))
 	_put("Beds", "%d / %d" % [pop, int(c.housing_capacity())] if c.has_method("housing_capacity") else "-")
 	_put("Sheltered", "%d / %d places" % [int(c.sheltered_count()), int(c.shelter_capacity())])
 	var down := int(c.downed_count())

@@ -1213,8 +1213,18 @@ func _sb_sig(sb: StyleBox) -> String:
 		var f := sb as StyleBoxFlat
 		return "flat %s %s %d%d%d%d" % [f.bg_color, f.border_color, f.border_width_left, f.border_width_top, f.border_width_right, f.border_width_bottom]
 	if sb is StyleBoxTexture:
+		# polish-b: the art theme's boxes are code-built ImageTextures with no resource_path, so the old "path +
+		# modulate" signature made every state box look the same (false "hover looks like normal" fails, fix-map-opts).
+		# The texture's identity (a path when it has one, else its instance id), region, margins and modulate: the
+		# same box matches itself, two state boxes built from different images differ.
 		var t := sb as StyleBoxTexture
-		return "tex %s %s" % [t.texture.resource_path if t.texture else "none", t.modulate_color]
+		var tid := "none"
+		if t.texture != null:
+			tid = t.texture.resource_path if t.texture.resource_path != "" else "#%d" % t.texture.get_instance_id()
+		return "tex %s %s %s m%d,%d,%d,%d c%d,%d,%d,%d %d%d %s" % [tid, t.region_rect, t.modulate_color,
+			int(t.texture_margin_left), int(t.texture_margin_top), int(t.texture_margin_right), int(t.texture_margin_bottom),
+			int(t.content_margin_left), int(t.content_margin_top), int(t.content_margin_right), int(t.content_margin_bottom),
+			t.axis_stretch_horizontal, t.axis_stretch_vertical, t.draw_center]
 	return "%s#%d" % [sb.get_class(), sb.get_instance_id()]
 
 func _btn_audit(screen: String) -> void:

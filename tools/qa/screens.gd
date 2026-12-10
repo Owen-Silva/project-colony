@@ -557,7 +557,12 @@ func _map_screens() -> void:
 		await qa.wait(0.3)
 		await _shot("waypoint_dialog", main.wp_dialog.panel, "key B")
 		await qa.fill(main.wp_dialog.edit, "QA camp")
-		await qa.tap(KEY_ENTER)
+		# One world is shot at every resolution, so saving each pass piled up identical "QA camp" pins (3-5 in the
+		# sandbox shots). Save it once; later passes shoot the same dialog and cancel it (Esc), keeping one.
+		if qa.wp_find("QA camp").is_empty():
+			await qa.tap(KEY_ENTER)
+		else:
+			await qa.tap(KEY_ESCAPE)
 		await qa.until(func(): return not main.wp_dialog.is_open(), 2.0)
 	await _clear()
 	await qa.tap(KEY_M)
