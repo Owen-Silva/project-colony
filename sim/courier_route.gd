@@ -32,6 +32,7 @@ const STEP_TD := 23              # = Letters.STEP_TD (ticks per diagonal step)
 const GOAL_R := 2                # check(): the route's last tile must be within Chebyshev GOAL_R of `to`
 const BLOCK := 8                 # component block side (tiles); label arrays assume 8 (64 tiles + 1 flag)
 const CS := Defs.CHUNK_SIZE
+const CSH := 5                   # log2(CS): land_ok's chunk maths (tests check 1 << CSH == CS)
 const FRAME := 4096              # local frame (tiles) centred on `from`'s chunk; the search never leaves it
 const FRAME_BW := FRAME / BLOCK  # 512 blocks
 const HB := Defs.WORLD_H / BLOCK
@@ -57,12 +58,14 @@ const D_OF := [5, 6, 7, 4, -1, 0, 3, 2, 1]   # index (dy+1)*3 + (dx+1) -> direct
 ## Debug/tests only (never read by the sim): [coarse nodes expanded, blocks labelled, fine tiles expanded,
 ## route blocks, chunks touched] of the last plan() call.
 static var last_stats := PackedInt32Array([0, 0, 0, 0, 0])
+static var last_phase_us := PackedInt32Array()   # debug/tests: plan()'s time per Job phase (PH_* index)
 
 static func plan(world, from: Vector2i, to: Vector2i) -> PackedInt32Array:
 	var j := Job.new(world, from, to)
 	while not j.step(1 << 40):
 		pass
 	last_stats = PackedInt32Array([j.cpops, j.nlab, j.fexp, j.rblocks, j.chunks.size()])
+	last_phase_us = j.phase_us
 	return j.keys
 
 static func encode(keys: PackedInt32Array) -> String:
@@ -129,11 +132,16 @@ static func land_ok(world, start: Vector2i, route: String) -> String:
 	if n < 1 or n > MAX_STEPS or route.length() != n:
 		return "length"
 	var y := start.y
-	if y < 0 or y >= Defs.WORLD_H:
+	var hh: int = Defs.WORLD_H
+	var ww: int = Defs.WORLD_W
+	if y < 0 or y >= hh:
 		return "start"
 	var x := Defs.wrap_x(start.x)
 	var blk: Dictionary = world.blocked
 	var pa: Array = Defs.PASSABLE
+	var dxa := PackedInt32Array(DIR_X)
+	var dya := PackedInt32Array(DIR_Y)
+	var cm := CS - 1
 	var ccx := -1
 	var ccy := -1
 	var bytes := PackedByteArray()
@@ -142,29 +150,27 @@ static func land_ok(world, start: Vector2i, route: String) -> String:
 		var d := b[k] - 48
 		if d < 0 or d > 7:
 			return "char"
-		var ddx: int = DIR_X[d]
-		var ddy: int = DIR_Y[d]
-		x += ddx
+		x += dxa[d]
 		if x < 0:
-			x += Defs.WORLD_W
-		elif x >= Defs.WORLD_W:
-			x -= Defs.WORLD_W
-		y += ddy
-		if y < 0 or y >= Defs.WORLD_H:
+			x += ww
+		elif x >= ww:
+			x -= ww
+		y += dya[d]
+		if y < 0 or y >= hh:
 			return "edge"
 		if k == n - 1:
 			break
-		if blk.has(y * Defs.WORLD_W + x):
+		if blk.has(y * ww + x):
 			return "building"
-		var cx := x / CS
-		var cy := y / CS
+		var cx := x >> CSH
+		var cy := y >> CSH
 		if cx != ccx or cy != ccy:
 			ccx = cx
 			ccy = cy
 			have = world.has_chunk(cx, cy)
 			if have:
 				bytes = world.get_chunk(cx, cy)
-		if have and not pa[bytes[(y % CS) * CS + x % CS]]:
+		if have and not pa[bytes[((y & cm) << CSH) | (x & cm)]]:
 			return "water"
 	return ""
 
@@ -192,6 +198,9 @@ class Job:
 	var done := false
 	var keys := PackedInt32Array()     # empty = no land route
 	var stats := {}                    # debug only
+	var phase_us := PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 0])   # debug/tests: time per phase (PH_* index)
+	var _phs := 0
+	var _lph := 0
 	var world
 	var phase := PH_INIT
 	var fromv := Vector2i.ZERO
@@ -291,6 +300,8 @@ class Job:
 		_budget = budget_usec
 		_did = 0
 		_yield = false
+		_phs = _t0
+		_lph = phase
 		while not done:
 			if phase == PH_FINE:
 				_fine_unit()
@@ -310,6 +321,11 @@ class Job:
 				_size_unit()
 			else:
 				_init_unit()
+			if phase != _lph:
+				var pnow := Time.get_ticks_usec()
+				phase_us[_lph] += pnow - _phs
+				_phs = pnow
+				_lph = phase
 			if _yield:
 				break
 			_did += 1
@@ -318,6 +334,7 @@ class Job:
 				_wk = 0
 				if Time.get_ticks_usec() - _t0 >= budget_usec:
 					break
+		phase_us[_lph] += Time.get_ticks_usec() - _phs
 		return done
 
 	## Local block (bx, by)'s chunk is cached (or off the map): true. Otherwise generate it as a unit of its own and

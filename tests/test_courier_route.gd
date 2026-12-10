@@ -100,6 +100,13 @@ static func paint(w, x0: int, y0: int, x1: int, y1: int, terr: int) -> void:
 		for x: int in range(x0, x1 + 1):
 			w.set_tile(Defs.wrap_x(x), y, terr)
 
+## Load (generate) every chunk on row y from x0 to x1: set_tile alone only edits chunks already cached, and
+## land_ok checks terrain only in loaded chunks.
+static func load_row(w, x0: int, x1: int, y: int) -> void:
+	for x: int in range(x0, x1 + 1, 8):
+		w.tile(x, y)
+	w.tile(x1, y)
+
 static func ms_since(t0: int) -> float:
 	return float(Time.get_ticks_usec() - t0) / 1000.0
 
@@ -222,6 +229,7 @@ func test_courier_route_constants(t) -> void:
 	# = Letters.STEP_T / STEP_TD (16 / 23)
 	t.check(CR.STEP_T == 16 and CR.STEP_TD == 23, "step costs 16 / 23 (as Letters)")
 	t.check(CR.BLOCK == 8, "label arrays assume 8x8 blocks")
+	t.check(1 << CR.CSH == Defs.CHUNK_SIZE, "land_ok chunk shift matches CHUNK_SIZE")
 	print("ROUTE caps: MAX_REACH=%d MAX_BLOCKS=%d MAX_COARSE=%d MAX_STEPS=%d MARGIN_B=%d WAYPT_K=%d CHECK_EVERY=%d" % [
 		CR.MAX_REACH, CR.MAX_BLOCKS, CR.MAX_COARSE, CR.MAX_STEPS, CR.MARGIN_B, CR.WAYPT_K, CR.CHECK_EVERY])
 
@@ -259,12 +267,14 @@ func test_courier_route_real_worlds(t) -> void:
 				var p_cold := CR.plan(wc, from, to)
 				var cold_ms := ms_since(t0)
 				var st := stat_str()
+				var ph_cold := str(CR.last_phase_us)
 				if p_cold.is_empty():
 					print("ROUTE after seed=%d dist=%d none (%s) ms=%.2f" % [sd, dist, st, cold_ms])
 					continue
 				t0 = Time.get_ticks_usec()
 				var p_warm := CR.plan(wc, from, to)
 				var warm_ms := ms_since(t0)
+				var ph_warm := str(CR.last_phase_us)
 				var p_other := CR.plan(w, from, to)
 				t.check(p_cold == p_warm, "seed %d: cold and warm plans equal" % sd)
 				t.check(p_cold == p_other, "seed %d: plans equal across two worlds" % sd)
@@ -296,9 +306,9 @@ func test_courier_route_real_worlds(t) -> void:
 				worst_gate_us = maxi(worst_gate_us, int(gt[0]))
 				print(("ROUTE after seed=%d dist=%d len=%d ticks=%d optimal=%d ratio_x100=%d ms=%.2f warm_ms=%.2f "
 					+ "slices=%d worst_step_ms=%.2f warm_slices=%d warm_worst_ms=%.2f sliced_total_ms=%.2f gen_us=%d "
-					+ "gate_us=%d %s") % [sd, dist, p_cold.size(), tk, rt, ratio, cold_ms, warm_ms, int(sc["slices"]),
+					+ "gate_us=%d %s phase_us(init,coarse,cor,fine,blk,start,corb,size,trace) cold=%s warm=%s") % [sd, dist, p_cold.size(), tk, rt, ratio, cold_ms, warm_ms, int(sc["slices"]),
 					float(int(sc["worst_us"])) / 1000.0, int(sw["slices"]), float(int(sw["worst_us"])) / 1000.0,
-					float(int(sc["total_us"])) / 1000.0, int(sc["gen_us"]), int(gt[0]), st])
+					float(int(sc["total_us"])) / 1000.0, int(sc["gen_us"]), int(gt[0]), st, ph_cold, ph_warm])
 				if band == 1:
 					print("TARGET warm_plan_550_ms=%.2f (<= 20)" % warm_ms)
 				if ok:
@@ -551,6 +561,7 @@ func test_courier_route_encode_check_gate(t) -> void:
 	var ry := 4000
 	var rx := 6000
 	paint(w, rx - 2, ry - 2, rx + 60, ry + 2, Defs.Terrain.GRASS)
+	load_row(w, rx - 2, rx + 60, ry)
 	var a := Vector2i(rx, ry)
 	t.check(CR.land_ok(w, a, "0".repeat(50)) == "", "land_ok: a grass road passes")
 	w.set_tile(rx + 20, ry, Defs.Terrain.WATER)
@@ -575,11 +586,14 @@ func test_courier_route_encode_check_gate(t) -> void:
 	var gw = World.new(778)
 	var gy := 3600
 	paint(gw, 100, gy, 100 + CR.MAX_STEPS, gy, Defs.Terrain.GRASS)
+	load_row(gw, 100, 100 + CR.MAX_STEPS, gy)
+	var gcached: int = gw.cached_count()
 	var gt := gate_time(gw, Vector2i(100, gy), "0".repeat(CR.MAX_STEPS), 5)
 	t.check(String(gt[1]) == "", "gate worst case: the long road passes (%s)" % String(gt[1]))
 	t.check(int(gt[0]) <= GATE_GUARD_US * 4, "gate worst case %d us" % int(gt[0]))
 	var gt2 := gate_time(gw, Vector2i(100, gy), "0".repeat(900), 5)
-	print("ROUTE GATE_US max_steps=%d steps=%d | 900 steps=%d us" % [int(gt[0]), CR.MAX_STEPS, int(gt2[0])])
+	print("ROUTE GATE_US max_steps=%d steps=%d | 900 steps=%d us (chunks loaded %d)" % [int(gt[0]), CR.MAX_STEPS,
+		int(gt2[0]), gcached])
 	print("TARGET GATE_US at %d steps=%d, at 900 steps=%d (<= 1000)" % [CR.MAX_STEPS, int(gt[0]), int(gt2[0])])
 
 ## Two real Sim colonies (crate homes are blocked tiles) ~280 tiles apart: a non-empty route both ways, ending
