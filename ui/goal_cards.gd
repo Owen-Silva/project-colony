@@ -5,7 +5,11 @@ extends CanvasLayer
 ## - No active goal: a strip of up to three cards in the left column ("Choose a goal"); each card has its steps and
 ##   a Choose button. The x hides the strip ("dismiss"); a small "Goals" button brings it back ("show").
 ## - The strip held back (no room under the Controls card / banner): the same small "Goals" button stands in, so a
-##   waiting choice stays visible; pressing it puts the Controls card away so the strip has room (shown "wait").
+##   waiting choice stays visible (shown "wait"). Pressing it ALWAYS shows the choice in that same refresh (lane
+##   goal-cards-4): it puts the Controls card away; if the strip still has no room (STORAGE FULL up at 720p), the
+##   compact strip (titles + steps, descriptions folded; same placement rules) stands in; if even that has no room,
+##   the "Choose a goal" panel (the same cards side by side, centred under the banner on layer 9, under the toasts)
+##   opens: it closes on a pick, the x, Esc or a click outside (shown "panel").
 ## - An active goal: a small pinned checklist, the next missing step highlighted; its x drops the goal.
 ## - Ignoring goals is fine: nothing here ever blocks play.
 ## Placement: the left column under the clock card, under the Controls card while that is up, under the STORAGE
@@ -31,8 +35,12 @@ const HEAD_PAD := 0.45                       # the "Choose a goal" header keeps 
 var main                                     # game/main.gd (sim, me, hud_survival, hud_colony, _modal)
 var root: Control
 var col: VBoxContainer                       # what is shown now (rebuilt when the signature changes)
-var shown := ""                              # "strip", "check", "reopen", "wait" or "" (tests, shots)
+var shown := ""                              # "strip", "check", "reopen", "wait", "panel" or "" (tests, shots)
 var wait_btn: Button                         # stands in for a held-back strip (lane goal-cards-2)
+var backdrop: Control                        # the panel's click-outside catcher (lane goal-cards-4)
+var compact_ok := true                       # shots set false to exercise the panel
+var form := ""                               # how the strip is drawn: "" full, "compact" or "panel" (lane goal-cards-4)
+var _full_size := Vector2.ZERO               # the full strip's size when last placed (compact goes back to full)
 var offered: Array = []                      # card ids in the strip
 var placed := Rect2()                        # the column's screen rect while shown
 var auto_refresh := true                     # tests and shots refresh by hand
@@ -59,9 +67,17 @@ func _init() -> void:
 	col = VBoxContainer.new()
 	col.name = "GoalColumn"
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop = Control.new()
+	backdrop.name = "GoalBackdrop"
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.visible = false
+	backdrop.gui_input.connect(_on_backdrop)
+	root.add_child(backdrop)
 	root.add_child(col)
 	col.visible = false
-	wait_btn = _button("Goals", "A goal is waiting: put the Controls card away to choose one", _on_wait)
+	set_process_input(false)
+	wait_btn = _button("Goals", "A goal is waiting: show the goal cards", _on_wait)
 	wait_btn.name = "GoalsWaiting"
 	wait_btn.visible = false
 	root.add_child(wait_btn)
@@ -69,7 +85,7 @@ func _init() -> void:
 func _ready() -> void:
 	var scaler := GameTheme.apply(root)
 	if scaler != null and scaler.has_signal("rescaled"):
-		scaler.rescaled.connect(func(_s): _sig = "")
+		scaler.rescaled.connect(func(_s): _sig = ""; _full_size = Vector2.ZERO)
 
 func _process(delta: float) -> void:
 	if not auto_refresh:
@@ -117,7 +133,11 @@ func refresh() -> void:
 	else:
 		offered = g.offer(c, int(p.pid))
 		mode = "strip" if not offered.is_empty() else ""
-	var sig := "%s|%d|%s|%s" % [mode, GameTheme.ui_scale, g.active, ",".join(PackedStringArray(offered))]
+	if mode != "strip":
+		form = ""                                # the choice is over (picked, hidden or nothing offered)
+	elif form == "panel":
+		mode = "panel"
+	var sig := "%s|%s|%d|%s|%s" % [mode, form, GameTheme.ui_scale, g.active, ",".join(PackedStringArray(offered))]
 	if mode == "check":
 		for row: Array in g.checklist(c):      # one pass over the buildings (sim/goals.gd count_kinds)
 			sig += "|%d%d/%d" % [int(row[0]), int(row[1]), int(row[2])]
@@ -136,16 +156,45 @@ func _show(mode: String) -> void:
 	shown = mode
 	col.visible = mode != "" and mode != "wait"
 	wait_btn.visible = mode == "wait"
+	var pan := mode == "panel"
+	backdrop.visible = pan
+	if layer != (9 if pan else 7):
+		layer = 9 if pan else 7                  # the panel: over every HUD and screen card, under the toasts (10)
+	if is_processing_input() != pan:
+		set_process_input(pan)                   # Esc closes the panel; no input work otherwise
 	if mode == "":
 		placed = Rect2()
 
-## The held-back strip's "Goals" button: put the Controls card away so the strip has room, then refresh.
+## The held-back strip's "Goals" button: an explicit ask, so the choice shows in this same refresh, whatever else is
+## on screen. Put the Controls card away; still no room: the compact strip; still none: the centred panel.
 func _on_wait() -> void:
 	var hs = main.hud_survival if "hud_survival" in main else null
 	if hs != null and hs.has_method("close_help"):
 		hs.close_help()
+	for f: String in ["", "compact", "panel"]:
+		if f == "compact" and not compact_ok:
+			continue
+		form = f
+		_sig = ""
+		refresh()
+		if shown != "wait":
+			return
+
+## The panel closes (Esc, a click outside) without hiding goals: the choice waits again (button or strip).
+func _close_panel() -> void:
+	form = ""
 	_sig = ""
 	refresh()
+
+func _on_backdrop(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+		backdrop.accept_event()
+		_close_panel()
+
+func _input(e: InputEvent) -> void:
+	if shown == "panel" and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		_close_panel()
 
 # ---- building the column ----
 
@@ -155,7 +204,7 @@ func _build(mode: String, g, c) -> void:
 		ch.queue_free()
 	GameTheme.set_sep(col, int(GAP))
 	match mode:
-		"strip": _build_strip(g, c)
+		"strip", "panel": _build_strip(c)
 		"check": _build_check(g, c)
 		"reopen":
 			var b := _button("Goals", "Choose a goal (goal cards)", func(): _send(Commands.goal_op(_tick(), "show")))
@@ -163,7 +212,8 @@ func _build(mode: String, g, c) -> void:
 			col.add_child(b)
 	col.reset_size()
 
-func _build_strip(_g, c) -> void:
+## The cards: a column (form "" full, "compact" without descriptions) or, for the panel, one row of full cards.
+func _build_strip(c) -> void:
 	var head := _panel()
 	var hb := HBoxContainer.new()
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -175,11 +225,18 @@ func _build_strip(_g, c) -> void:
 		func(): _send(Commands.goal_op(_tick(), "dismiss"))))
 	col.add_child(head)
 	_trim_pad(head)
+	var holder: Container = col
+	if form == "panel":
+		head.name = "PanelHead"
+		holder = HBoxContainer.new()
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		GameTheme.set_sep(holder, int(GAP))
+		col.add_child(holder)
 	for id in offered:
 		var cd := Goals.card(id)
 		var card := _panel()
 		card.name = "Card_" + String(id)
-		col.add_child(card)                      # in the tree first: _wrap measures with the theme's pixel font
+		holder.add_child(card)                   # in the tree first: _wrap measures with the theme's pixel font
 		var v := VBoxContainer.new()
 		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		GameTheme.set_sep(v, 0)
@@ -192,13 +249,14 @@ func _build_strip(_g, c) -> void:
 		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var pick_id := String(id)
 		row.add_child(_button("Choose", "Make this your goal", func(): _send(Commands.goal_pick(_tick(), pick_id))))
-		var d := _label(v, "")
-		d.text = _wrap(d, String(cd.desc), GameTheme.px(CARD_TEXT_W))
-		d.add_theme_color_override("font_color", DESC_COL)
-		var gap := Control.new()
-		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		GameTheme.set_min(gap, Vector2(0, DESC_GAP))
-		v.add_child(gap)
+		if form != "compact":
+			var d := _label(v, "")
+			d.text = _wrap(d, String(cd.desc), GameTheme.px(CARD_TEXT_W))
+			d.add_theme_color_override("font_color", DESC_COL)
+			var gap := Control.new()
+			gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			GameTheme.set_min(gap, Vector2(0, DESC_GAP))
+			v.add_child(gap)
 		var parts := PackedStringArray()
 		for st in cd.steps:
 			parts.append(Goals.step_text(st, c))
@@ -315,28 +373,28 @@ func _send(cmd: Dictionary) -> void:
 # ---- placement ----
 
 ## The left column: under the clock card, the Controls card and the banner (where they reach the column), above the
-## bottom cluster and the menu bar. Not enough room: hidden until there is.
+## bottom cluster and the menu bar. Not enough room: hidden until there is (a waiting strip: the "Goals" button).
+## The panel: centred under everything above it (see _place_panel).
 func _place() -> void:
 	var k := GameTheme.ui_scale
 	var view := root.size if root.size.x > 0.0 else Vector2(get_viewport().get_visible_rect().size)
 	var sz := col.get_combined_minimum_size()
 	col.size = sz
+	if shown == "panel":
+		_place_panel(view, sz)
+		return
 	var x := 6.0 * k
-	var top := 4.0 * k
-	var bottom := view.y - 4.0 * k
-	var span := Rect2(x, 0.0, sz.x, view.y)
-	var hs = main.hud_survival if "hud_survival" in main else null
-	if hs != null:
-		for r: Rect2 in [hs.card_rect(), hs.help_rect(), hs.banner_rect()]:
-			if r.has_area() and _cols_meet(r, span):
-				top = maxf(top, r.end.y + GAP * k)
-	var hc = main.hud_colony if "hud_colony" in main else null
-	if hc != null:
-		for r: Rect2 in [hc.bottom_rect(), hc.menu_bar_rect()]:
-			if r.has_area() and _cols_meet(r, span):
-				bottom = minf(bottom, r.position.y - GAP * k)
-		if hc.top_rect().has_area() and _cols_meet(hc.top_rect(), span):
-			top = maxf(top, hc.top_rect().end.y + GAP * k)
+	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, false)
+	var top := room.x
+	var bottom := room.y
+	if shown == "strip" and form == "":
+		_full_size = sz
+	elif shown == "strip" and form == "compact" and _full_size != Vector2.ZERO:
+		# The compact strip goes back to the full one once that fits again (a few rect tests; rebuilt next refresh).
+		var fr := _room(Rect2(x, 0.0, _full_size.x, view.y), view, false)
+		if fr.x + _full_size.y <= fr.y:
+			form = ""
+			_sig = ""
 	if top + sz.y > bottom:
 		# No room now (the Controls card is up on a small screen): a waiting strip shows the small "Goals" button
 		# in its place; anything else waits hidden.
@@ -350,6 +408,43 @@ func _place() -> void:
 			_show("")
 		return
 	col.position = Vector2(x, top)
+	placed = Rect2(col.position, sz)
+
+## Vector2(top, bottom) of the free room for a column over `span`'s x range: under the clock card, the Controls card,
+## the banner and the res bar where they meet it, above the bottom cluster and the menu bar (and, for the panel,
+## under a toast too).
+func _room(span: Rect2, view: Vector2, toast: bool) -> Vector2:
+	var k := GameTheme.ui_scale
+	var top := 4.0 * k
+	var bottom := view.y - 4.0 * k
+	var hs = main.hud_survival if "hud_survival" in main else null
+	if hs != null:
+		for r: Rect2 in [hs.card_rect(), hs.help_rect(), hs.banner_rect()]:
+			if r.has_area() and _cols_meet(r, span):
+				top = maxf(top, r.end.y + GAP * k)
+	var hc = main.hud_colony if "hud_colony" in main else null
+	if hc != null:
+		for r: Rect2 in [hc.bottom_rect(), hc.menu_bar_rect()]:
+			if r.has_area() and _cols_meet(r, span):
+				bottom = minf(bottom, r.position.y - GAP * k)
+		if hc.top_rect().has_area() and _cols_meet(hc.top_rect(), span):
+			top = maxf(top, hc.top_rect().end.y + GAP * k)
+	if toast and "hud" in main and main.hud != null and main.hud.toast_box != null and main.hud.toast_box.visible:
+		var t: Rect2 = main.hud.toast_box.get_global_rect()
+		if t.has_area() and _cols_meet(t, span):
+			top = maxf(top, t.end.y + GAP * k)
+	return Vector2(top, bottom)
+
+## The "Choose a goal" panel: centred across the screen, under the banner (never over its text), the clock card, the
+## res bar and a toast; centred in the room above the bottom cluster when it fits there, else straight under the
+## top things (it sits above the HUD layers, so it may reach over the bottom cluster on a tiny window).
+func _place_panel(view: Vector2, sz: Vector2) -> void:
+	var x := maxf(0.0, floorf((view.x - sz.x) * 0.5))
+	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, true)
+	var y := room.x
+	if room.x + sz.y <= room.y:
+		y = floorf(room.x + (room.y - room.x - sz.y) * 0.5)
+	col.position = Vector2(x, y)
 	placed = Rect2(col.position, sz)
 
 static func _cols_meet(r: Rect2, span: Rect2) -> bool:
