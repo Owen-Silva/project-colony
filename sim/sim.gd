@@ -2111,13 +2111,13 @@ func _wall_tile_why(c, tx: int, ty: int) -> String:
 		return "off the map"
 	if Defs.tile_dist(Vector2i(tx, ty), c.home) > Defs.COLONY_RADIUS:
 		return "too far from your colony"
-	if not world.passable(tx, ty):
-		return "the ground there is blocked"
 	for p in players:
 		if p.colony != null and p.colony.walls.piece_at(tx, ty) >= 0:
 			return "there is a wall here already"
 		if hero_tile_for(p.pid) == Vector2i(tx, ty):
 			return "someone is standing there"
+	if not world.passable(tx, ty):
+		return "the ground there is blocked"
 	return ""
 
 ## "wall" (PLAYER): pieces along Industry.road_run (x, y) -> (x2, y2), paid from the acting colony's stock. Over one
