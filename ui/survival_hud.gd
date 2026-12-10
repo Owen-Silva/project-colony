@@ -32,7 +32,8 @@ var help_more: Button             # qa-1210: "More keys" / "Fewer keys" (starter
 var help_label: Label
 var help_full := false            # the card shows HELP_TEXT (true) or STARTER_TEXT
 var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click "Place storage"
-var _banner_dodge := Rect2()      # the help card rect the banner was last placed clear of
+var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
+const BANNER_MIN_W := 150         # art px: the narrowest the banner text wraps to before it gives up and centres
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
@@ -424,31 +425,109 @@ func refresh(sim) -> void:
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	clock_bar.queue_redraw()
 
-## The banner: centred under the resource bar, slid right of the Controls card while that card is up and would be
-## covered (qa-1210: at 1366x768 it hid the card's x). `force` re-places it; otherwise only when the card rect changed.
+## The banner: centred under the resource bar, else in the free stretch of its line nearest the centre: clear of
+## the Controls card (qa-1210: at 1366x768 it hid the card's x), the open building panel and the rest of the right
+## column (colony HUD side_rects: it covered the panel's title, "odcutter" at 1280) and the Speed/Zoom badge. With no
+## stretch wide enough its text wraps to the widest one. Sits under the resource bar when the bar is taller than
+## usual (a 5-row bar). `force` re-places it; otherwise only when one of those rects changed (a few rect reads).
 func _place_banner(force: bool) -> void:
-	var k := GameTheme.ui_scale
-	var dodge := help_rect()
-	if not force and dodge == _banner_dodge:
+	var k := float(GameTheme.ui_scale)
+	var inputs := _banner_inputs()
+	if not force and inputs == _banner_dodge:
 		return
-	_banner_dodge = dodge
-	banner.reset_size()
-	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * k)
-	if not dodge.has_area():
-		return
-	var view_w := root.size.x if root.size.x > 0.0 else float(get_viewport().get_visible_rect().size.x)
+	_banner_dodge = inputs
+	var view_w: float = inputs[0]
+	var top: float = inputs[1]
+	var offs: Array = inputs[2]
+	_banner_wrap(0.0)
 	var sz := banner.get_combined_minimum_size()
-	var left := floorf((view_w - sz.x) * 0.5)
-	var top := 60.0 * k
-	if not Rect2(left, top, sz.x, sz.y).intersects(dodge.grow(2 * k)):
-		return
-	left = minf(dodge.end.x + 4 * k, view_w - 4 * k - sz.x)
-	if Rect2(left, top, sz.x, sz.y).intersects(dodge.grow(2 * k)):
-		top = dodge.end.y + 4 * k      # too wide to sit beside the card: under it instead
-		left = floorf((view_w - sz.x) * 0.5)
+	var x := -1.0
+	if not offs.is_empty():
+		x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+		if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
+			var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
+			var pad := sz.x - banner_label.get_combined_minimum_size().x
+			if span.y - span.x >= BANNER_MIN_W * k:
+				_banner_wrap(span.y - span.x - pad)
+				sz = banner.get_combined_minimum_size()
+				x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+				if x < 0.0:
+					x = span.x
+	if x < 0.0:
+		x = floorf((view_w - sz.x) * 0.5)
 	banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	banner.position = Vector2(left, top)
+	banner.position = Vector2(floorf(x), top)
 	banner.size = sz
+
+## [view width, top of the banner's line, the rects it keeps clear of], compared to skip re-placing when unchanged.
+func _banner_inputs() -> Array:
+	var k := float(GameTheme.ui_scale)
+	var view_w := root.size.x if root.size.x > 0.0 else float(get_viewport().get_visible_rect().size.x)
+	var top := 60.0 * k
+	var offs: Array = []
+	var h := help_rect()
+	if h.has_area():
+		offs.append(h)
+	var hc = get_parent().get("hud_colony") if get_parent() != null else null
+	if hc != null and is_instance_valid(hc):
+		if hc.has_method("top_rect"):
+			var bar: Rect2 = hc.top_rect()
+			if bar.has_area():
+				top = maxf(top, bar.end.y + 3.0 * k)
+		if hc.has_method("side_rects"):
+			for r: Rect2 in hc.side_rects():
+				if r.has_area():
+					offs.append(r)
+		if hc.has_method("badge_rect"):
+			var b: Rect2 = hc.badge_rect()
+			if b.has_area():
+				offs.append(b)
+	return [view_w, top, offs]
+
+## The banner text on one line per sentence (w <= 0), or wrapped to w screen px.
+func _banner_wrap(w: float) -> void:
+	var on := w > 0.0
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if on else TextServer.AUTOWRAP_OFF
+	banner_label.custom_minimum_size.x = floorf(w) if on else 0.0
+	banner.reset_size()
+
+## The x intervals (from, to) the rects leave free on the line [top, top + h], between the screen margins.
+static func _banner_spans(offs: Array, top: float, h: float, view_w: float, margin: float, gap: float) -> Array:
+	var cut: Array = []
+	for r: Rect2 in offs:
+		if r.position.y < top + h + gap and r.end.y + gap > top:
+			cut.append(Vector2(r.position.x - gap, r.end.x + gap))
+	cut.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	cut.append(Vector2(view_w - margin, view_w - margin))
+	var out: Array = []
+	var from := margin
+	for c: Vector2 in cut:
+		var to := minf(c.x, view_w - margin)
+		if to > from:
+			out.append(Vector2(from, to))
+		from = maxf(from, c.y)
+	return out
+
+## Left x of a `size` banner on the line at `top` in the free stretch nearest the screen centre; -1 when none fits.
+static func banner_free_x(offs: Array, top: float, size: Vector2, view_w: float, margin: float, gap: float) -> float:
+	var want := (view_w - size.x) * 0.5
+	var best := -1.0
+	var best_d := INF
+	for s: Vector2 in _banner_spans(offs, top, size.y, view_w, margin, gap):
+		if s.y - s.x >= size.x:
+			var x := clampf(want, s.x, s.y - size.x)
+			if absf(x - want) < best_d:
+				best_d = absf(x - want)
+				best = x
+	return best
+
+## The widest free stretch (from, to) on the line at `top`, h tall; (0, 0) when the line is all taken.
+static func banner_widest(offs: Array, top: float, h: float, view_w: float, margin: float, gap: float) -> Vector2:
+	var best := Vector2.ZERO
+	for s: Vector2 in _banner_spans(offs, top, h, view_w, margin, gap):
+		if s.y - s.x > best.y - best.x:
+			best = s
+	return best
 
 ## The Controls card's on-screen rect (empty while hidden): the banner and the HUD's toast keep clear of it.
 func help_rect() -> Rect2:
