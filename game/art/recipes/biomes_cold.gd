@@ -2170,15 +2170,24 @@ static func _tg_bog(seed: int) -> Image:
 	return im
 
 ## Dark lake water: deep blue-black with soft swells, broken ripple glints and a rare sky sparkle.
+## The deep troughs and lit swells are half-dithered into the body tone, so the 64 px tile's noise
+## shapes do not read as a repeating dark stamp across a big lake.
 static func _tg_lake(seed: int) -> Image:
 	var w := LAKE
-	var im := Terrain._base(seed, [w[0], w[1], w[1], w[2]], [0.28, 0.6, 0.86], 16.0)
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			var v := Px.noise(x, y, seed, 16.0, 64) * 0.7 + Px.noise(x, y, seed + 77, 8.0, 64) * 0.3
+			var c: Color = w[1]
+			if Px.bayer(x, y) < 0.5:
+				c = w[0] if v < 0.28 else (w[2] if v > 0.86 else w[1])
+			im.set_pixel(x, y, c)
 	Terrain._scatter(im, seed + 3, 8, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 3 + h % 4
 		for i in n:
 			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < n - 1 else w[2])
 		Terrain._wput(m, x + 1, y + 1, w[1]))
-	Terrain._scatter(im, seed + 5, 16, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, seed + 5, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, w[5]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x - 1, y, w[4]))
 	return im
 
@@ -2545,10 +2554,18 @@ static func _taiga_panel() -> Dictionary:
 	o.append(Hub.obj(tb + "wolf/walk", 13.0, 23.5))
 	o.append(Hub.obj(tb + "wolf/idle", 7.5, 23.3))
 	o.append(Hub.obj(tb + "wolf/idle", 26.0, 32.5, true))
-	# snow falling over the 1x view (8 x 10 tiles of 64 px around FOCUS)
+	# snow falling over the 1x view (8 x 10 tiles of 64 px around FOCUS). Flakes over dark open water
+	# read as a starfield: none over blocks that are all lake, faint over blocks touching the shore.
 	var over: Array = []
 	for i in 80:
-		over.append([tb + "snow", 256 + (i % 8) * 64, 256 + (i >> 3) * 64, 0.7])
+		var ox := 256 + (i % 8) * 64
+		var oy := 256 + (i >> 3) * 64
+		var wet := 0
+		for d in 4:
+			if Hub.at(m, (ox >> 5) + (d & 1), (oy >> 5) + (d >> 1)) == "~":
+				wet += 1
+		if wet < 4:
+			over.append([tb + "snow", ox, oy, 0.7 if wet == 0 else 0.3])
 	return {"id": "taiga", "title": "Taiga", "tag": "start planet", "grounds": g, "water": "~",
 		"shallow": LAKE[3], "foam": TAIGA_ICE[3], "mountain": "^", "cliff_top": SNOW[4], "map": Hub.rows(m),
 		"objects": o, "over": over}
@@ -4560,7 +4577,7 @@ static func _steppe_ramps() -> Dictionary:
 		"water": [
 			{"name": "slate", "STEPPE_RIVER": STEPPE_RIVER},
 			{"name": "meltwater teal", "STEPPE_RIVER": _hex("1e3e46 285e64 3c8482 66aea4 a6dccc")},
-			{"name": "silty loess", "STEPPE_RIVER": _hex("3a3a30 5a5640 7e7854 a69c70 ccc29a")},
+			{"name": "silty loess", "STEPPE_RIVER": _hex("1e2420 383f34 5a5c42 8f8a5e cfcaa8")},
 			{"name": "deep cobalt", "STEPPE_RIVER": _hex("182a54 1f437c 2c64a2 4e8ec2 94c4e0")},
 		],
 	}
