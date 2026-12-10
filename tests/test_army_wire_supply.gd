@@ -21,7 +21,6 @@ const CA = preload("res://sim/army/commands_army.gd")
 const Defences = preload("res://sim/army/defences.gd")
 const Supply = preload("res://sim/army/supply.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
-const R = preload("res://sim/res.gd")
 
 const SEED_S := 6161
 const SUP_ROW := 1 << 30   # combat.gd SUP_ROW: army row u's supply turret key = SUP_ROW + u

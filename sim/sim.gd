@@ -1970,8 +1970,14 @@ func _state_p0() -> Array:
 		+ ([colony.cit_host.canonical()] if colony.cit_host != null else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
+## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
 func _army_state() -> Array:
-	return [army.canonical()] if army != null and (army.live > 0 or army.squads.n > 0) else []
+	if army == null or (army.live == 0 and army.squads.n == 0):
+		return []
+	var sp = army.get("supply")
+	if sp == null or sp.is_empty():
+		return [army.canonical()]
+	return [army.canonical() + sp.canonical()]
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -2007,7 +2013,8 @@ func to_dict() -> Dictionary:
 	var dd: Dictionary = defences.to_dict() if defences != null else {}
 	if not dd.is_empty():
 		d["defences"] = dd   # defences.gd H11 (optional key: absent = none placed)
-	var sd: Dictionary = army.supply.to_dict() if army != null else {}
+	var sp = army.get("supply") if army != null else null
+	var sd: Dictionary = sp.to_dict() if sp != null else {}
 	if not sd.is_empty():
 		d["army_supply"] = sd   # wire-c H7 (optional key: absent = nothing tracked; older saves migrate in _supply_load)
 	var ld: Dictionary = relations.save_dict(tick) if relations != null else {}
@@ -2404,8 +2411,17 @@ func _war_state() -> Array:
 			a.append([p.pid, p.colony.walls.canonical()])
 	if defences != null and not defences.is_empty():
 		a.append(defences.canonical())   # defences.gd H12 (only with a turret, trap or garrison)
-	if army != null and not army.supply.is_empty():
-		a.append(army.supply.canonical())   # wire-c H7 (only while a squad or turret is tracked)
+	# wire-c H7: with no army entry (only defences turrets tracked) the supply words follow the defences entry, folded
+	# into it so the entry count stays as before
+	if army != null and army.live == 0 and army.squads.n == 0:
+		var sp = army.get("supply")
+		if sp != null and not sp.is_empty():
+			var sc: PackedInt32Array = sp.canonical()
+			if a.size() > 0 and defences != null and not defences.is_empty():
+				var last: PackedInt32Array = a[a.size() - 1]
+				a[a.size() - 1] = last + sc
+			else:
+				a.append(sc)
 	return a
 
 ## wire-c H7: the army's Supply from a save (key "army_supply"), or an older save migrated: each turret (a defences
