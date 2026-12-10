@@ -171,6 +171,7 @@ func test_helper_error_codes_reach_the_caller(t) -> void:
 		[429, {"ok": false, "error": "limit", "remaining": 0, "limit": 150, "resets_at": _now() + 60, "request_pending": false}, "limit"],
 		[429, {"ok": false, "error": "burst", "retry_after": 2}, "burst"],
 		[503, {"ok": false, "error": "paused", "resets_at": _now() + 60}, "paused"],
+		[503, {"ok": false, "error": "unavailable"}, "unavailable"],
 		[502, {"ok": false, "error": "upstream"}, "upstream"],
 		[400, {"ok": false, "error": "bad_request", "message": "Question too long."}, "bad_request"],
 	]
@@ -316,6 +317,26 @@ func scene_test_helper_panel_ask_limit_request_more(t) -> void:
 	p.ask("still there?")
 	_drive(p, srv)
 	t.check(p.status_label.text.contains("resting"), "paused status: %s" % p.status_label.text)
+	t.check(p.log_box.get_child(p.log_box.get_child_count() - 1).text.contains("daily reset (00:00 UTC)"), "budget pause message missing")
+	# Switched off by hand (or no key): its own wording, no reset time, no Request more; a budget pause after it
+	# goes back to the daily-reset wording.
+	srv.replies["/v1/ask"] = [503, JSON.stringify({"ok": false, "error": "unavailable"})]
+	p.ask("are you off?")
+	_drive(p, srv)
+	var off_msg: String = p.log_box.get_child(p.log_box.get_child_count() - 1).text
+	t.check(off_msg == "Helper: " + HelperPanel.MSG.unavailable and off_msg.contains("paused for now"), "unavailable message: %s" % off_msg)
+	t.check(not off_msg.contains("reset") and not off_msg.contains("UTC"), "unavailable message names a reset: %s" % off_msg)
+	t.check(p.status_label.text == "The helper is paused for now. Try again later.", "unavailable status: %s" % p.status_label.text)
+	t.check(not p.request_button.visible, "Request more offered while switched off")
+	# The status poll: unavailable -> paused-for-now; a status without the field (older Worker) -> daily-reset wording.
+	p._on_result({"path": "/v1/status", "ok": true, "error": "", "data": {"ok": true, "remaining": 0, "limit": 150, "resets_at": reset, "request_pending": false, "paused": true, "unavailable": true}})
+	t.check(p.status_label.text == "The helper is paused for now. Try again later." and not p.request_button.visible, "status unavailable: %s" % p.status_label.text)
+	p._on_result({"path": "/v1/status", "ok": true, "error": "", "data": {"ok": true, "remaining": 0, "limit": 150, "resets_at": reset, "request_pending": false, "paused": true}})
+	t.check(p.status_label.text == "The helper is resting until the daily reset.", "status paused (no unavailable field): %s" % p.status_label.text)
+	srv.replies["/v1/ask"] = [503, JSON.stringify({"ok": false, "error": "paused", "resets_at": reset})]
+	p.ask("and now?")
+	_drive(p, srv)
+	t.check(p.status_label.text == "The helper is resting until the daily reset.", "budget pause after off: %s" % p.status_label.text)
 	# Offline: a dead address shows the offline line and frees the button.
 	var probe := TCPServer.new()
 	probe.listen(0, "127.0.0.1")

@@ -94,6 +94,16 @@ func _process(d: float) -> bool:
 		6:
 			if _t > 0.6:
 				_shot("limit")
+				srv.replies["/v1/ask"] = [503, JSON.stringify({"ok": false, "error": "unavailable"})]
+				p.ask("Are you there?")
+				_step = 7
+		7:
+			if _idle(p):
+				_t = 0.0
+				_step = 8
+		8:
+			if _t > 0.6:
+				_shot("paused")
 				srv.stop()
 				print("HELPER SHOTS errors: %d" % _errs.count)
 				return true
