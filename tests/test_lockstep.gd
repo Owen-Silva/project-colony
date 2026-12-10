@@ -40,8 +40,9 @@ class Loop extends RefCounted:
 			for sg in o.get_signal_list():
 				for c in o.get_signal_connection_list(sg.name):
 					o.disconnect(sg.name, c.callable)
-	func join() -> void:
-		host.host_add_player(1, "Guest")
+	## The guest joins on slot 1 as a new colony; returns its pid (1: the host's colony is 0).
+	func join() -> int:
+		return host.host_add_player(1, "Guest")
 	func pump() -> void:
 		if not cut and not held.is_empty():
 			to_host.append_array(held)
@@ -100,12 +101,19 @@ func test_lockstep_loopback_two_players_stay_equal(t) -> void:
 	t.check(Lockstep.state_hash(L.cl.sim) == Lockstep.state_hash(L.host.sim), "same state hash at turn %d (tick %d)" % [L.host.turn, L.host.sim.tick])
 	t.check(L.host.sim.tick == L.cl.sim.tick, "same tick %d / %d" % [L.host.sim.tick, L.cl.sim.tick])
 	t.check(L.host.sim.tick > 900, "speed changes ran: tick %d after %d turns" % [L.host.sim.tick, L.host.turn])
-	# Both players' commands landed on both machines: the guest's waypoint is on the host, the host's speed on the guest.
+	# Both players' commands landed on both machines: the guest's waypoint is on the host (on the guest's own colony's
+	# map, players[1]), the host's speed on the guest.
+	t.check(L.host.sim.players.size() == 2 and L.cl.sim.players.size() == 2, "two colonies: %d / %d" % [L.host.sim.players.size(), L.cl.sim.players.size()])
 	var guest_wp := false
-	for w in L.host.sim.explore.waypoints:
+	for w in L.host.sim.players[1].explore.waypoints:
 		if String(w.get("name", "")).begins_with("P1 "):
 			guest_wp = true
 	t.check(guest_wp, "the guest's waypoint reached the host")
+	var host_wp := false
+	for w in L.host.sim.players[0].explore.waypoints:
+		if String(w.get("name", "")).begins_with("P1 "):
+			host_wp = true
+	t.check(not host_wp, "the guest's waypoint is not on the host's map")
 	t.check(hb.log_cmds > 20 and cb.log_cmds > 20, "both bots acted: %d / %d" % [hb.log_cmds, cb.log_cmds])
 	L.dispose()
 
@@ -114,7 +122,7 @@ func test_lockstep_join_round_trip_mid_game(t) -> void:
 	var hb := Bot.new(0)
 	L.run(200, hb)
 	var before: int = L.host.sim.tick
-	L.join()
+	t.check(L.join() == 1, "the guest gets colony 1")
 	L.run(3, hb)
 	t.check(L.cl.sim != null and L.cl.sim != L.host.sim, "joined after %d ticks" % before)
 	t.check(Lockstep.state_hash(L.cl.sim) == Lockstep.state_hash(L.host.sim) or L.cl.turn != L.host.turn, "same state right after the join")
@@ -166,24 +174,42 @@ func test_lockstep_leave_unblocks_the_host(t) -> void:
 	t.check(L.host.turn >= at + 19, "host runs on after the guest left: %d -> %d" % [at, L.host.turn])
 	L.dispose()
 
+## WORLD commands: the host's pause and speed apply at once; a guest's pause or speed-up is a request to the host
+## (request signal, not applied); a guest's resume or slow-down applies at once.
 func test_lockstep_pause_and_speed_are_shared(t) -> void:
 	var L := Loop.new(3)
-	L.join()
+	var reqs: Array = []
+	L.host.request.connect(func(slot, pid, cmd): reqs.append([slot, pid, String(cmd.get("type", ""))]))
+	t.check(L.join() == 1, "the guest gets colony 1")
 	L.run(20)
 	L.cl.sim.enqueue(Commands.set_paused(L.cl.sim.tick, true))
 	L.run(Lockstep.INPUT_DELAY + 4)
-	t.check(L.host.sim.paused and L.cl.sim.paused, "a guest's pause pauses both")
+	t.check(not L.host.sim.paused and not L.cl.sim.paused, "a guest's pause is not applied: %s / %s" % [L.host.sim.paused, L.cl.sim.paused])
+	t.check(reqs.size() == 1 and reqs[0] == [1, 1, "pause"], "a guest's pause reaches the host as a request: %s" % [reqs])
+	L.host.sim.enqueue(Commands.set_paused(L.host.sim.tick, true))
+	L.run(Lockstep.INPUT_DELAY + 4)
+	t.check(L.host.sim.paused and L.cl.sim.paused, "the host's pause pauses both")
 	var tk: int = L.host.sim.tick
 	L.run(10)
 	t.check(L.host.sim.tick == tk, "paused: no ticks")
-	L.host.sim.enqueue(Commands.set_paused(L.host.sim.tick, false))
+	L.cl.sim.enqueue(Commands.set_paused(L.cl.sim.tick, false))
+	L.run(Lockstep.INPUT_DELAY + 4)
+	t.check(not L.host.sim.paused and not L.cl.sim.paused, "a guest's resume applies at once")
 	L.host.sim.enqueue(Commands.set_speed(L.host.sim.tick, 3))
 	L.run(Lockstep.INPUT_DELAY + 4)
-	t.check(not L.cl.sim.paused and L.cl.sim.speed == 3, "the host's unpause + speed reach the guest")
+	t.check(L.host.sim.speed == 3 and L.cl.sim.speed == 3, "the host's speed reaches the guest: %d / %d" % [L.host.sim.speed, L.cl.sim.speed])
 	var t0: int = L.host.sim.tick
 	var u0: int = L.host.turn
 	L.run(10)
 	t.check(L.host.sim.tick - t0 == 3 * (L.host.turn - u0), "3x: 3 ticks per turn (%d ticks / %d turns)" % [L.host.sim.tick - t0, L.host.turn - u0])
+	L.cl.sim.enqueue(Commands.set_speed(L.cl.sim.tick, 1))
+	L.run(Lockstep.INPUT_DELAY + 4)
+	t.check(L.host.sim.speed == 1 and L.cl.sim.speed == 1, "a guest's slow-down applies at once: %d / %d" % [L.host.sim.speed, L.cl.sim.speed])
+	L.cl.sim.enqueue(Commands.set_speed(L.cl.sim.tick, 2))
+	L.run(Lockstep.INPUT_DELAY + 4)
+	t.check(L.host.sim.speed == 1 and L.cl.sim.speed == 1, "a guest's speed-up is not applied: %d / %d" % [L.host.sim.speed, L.cl.sim.speed])
+	t.check(reqs.size() == 2 and reqs[1] == [1, 1, "speed"], "a guest's speed-up reaches the host as a request: %s" % [reqs])
+	t.check(L.desyncs.is_empty(), "no desync: %s" % [L.desyncs])
 	L.dispose()
 
 func test_lockstep_names_and_codes(t) -> void:
@@ -335,11 +361,20 @@ func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	Session.mp_ui = was
 	m.queue_free()
 
-## Without --mp nothing about multiplayer shows: no Host / Join buttons, no Join page, and main refuses to host.
-func scene_test_lockstep_hidden_without_mp_flag(t) -> void:
+## Multiplayer shows without any flag (v0.1.9); with --no-mp (mp_ui 0) nothing about it shows: no Host / Join
+## buttons, no Join page, and main refuses to host or join.
+func scene_test_lockstep_hidden_with_no_mp_flag(t) -> void:
 	var was: int = Session.mp_ui
 	Session.mp_ui = -1
-	t.check(not Session.mp_enabled(), "the suite runs without --mp")
+	t.check(Session.mp_enabled(), "the suite runs without --no-mp: multiplayer shows by default")
+	Session.mp_ui = 1
+	var m1 = t._new_main()
+	var texts1 := []
+	for b in m1.title.find_children("*", "Button", true, false):
+		texts1.append(String(b.text))
+	t.check(texts1.has("Host Selected World") and texts1.has("Join a Friend"), "multiplayer buttons missing by default: %s" % str(texts1))
+	t.check(m1.title._pages.has("join"), "Join page not built by default")
+	m1.free()
 	Session.mp_ui = 0
 	var m = t._new_main()
 	Session.mp_ui = was
@@ -347,9 +382,9 @@ func scene_test_lockstep_hidden_without_mp_flag(t) -> void:
 	for b in m.title.find_children("*", "Button", true, false):
 		texts.append(String(b.text))
 	t.check(not texts.has("Host Selected World") and not texts.has("Join a Friend"), "multiplayer buttons shown: %s" % str(texts))
-	t.check(not m.title._pages.has("join"), "Join page built without --mp")
+	t.check(not m.title._pages.has("join"), "Join page built with --no-mp")
 	m.title.show_page("join")
-	t.check(m.title._page != "join", "Join page opened without --mp")
+	t.check(m.title._page != "join", "Join page opened with --no-mp")
 	m.join_world("ABCD-1234", "Sam")
-	t.check(m.net == null, "join_world ran without --mp")
+	t.check(m.net == null, "join_world ran with --no-mp")
 	m.queue_free()

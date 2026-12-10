@@ -19,7 +19,8 @@ const WAIT_DIST := 3 * AD.SUB
 
 var clock := 0                      # own tick counter when run without a Sim (arena); saved
 var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived)
-var focus := PackedInt32Array()     # army_focus points (SUB x, y pairs); saved
+var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pairs); saved
+var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
 var orders = null                   # lane A2 hook: orders.squad_second(army, sq) once a second per squad
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
@@ -133,7 +134,7 @@ func _down(v: int, by: int) -> void:
 		if squads.leader[sq] == v and (squads.lead_t[sq] < 0 or now - squads.lead_t[sq] >= AD.LEADER_SETTLE):
 			shock_squad(sq, AD.LEADER_DEATH_SHOCK)
 			_why("leader", sq, AD.LEADER_DEATH_SHOCK, "squad %d lost its leader" % sq)
-	if faction[v] == AD.Faction.PLAYER and state[v] != AD.St.DOWNED:
+	if AD.is_player(faction[v]) and state[v] != AD.St.DOWNED:
 		_clear_attackers(v)
 		release_target(v)
 		_occ_dec(tk[v])
@@ -530,10 +531,17 @@ func _rebuild_lists() -> void:
 func _classify() -> void:
 	var pts := PackedInt32Array()
 	if sim != null:
-		pts.append(sim.hero_x); pts.append(sim.hero_y)
-		if sim.colony != null:
-			pts.append(sim.colony.home.x * AD.SUB + AD.SUB / 2); pts.append(sim.colony.home.y * AD.SUB + AD.SUB / 2)
+		# every present player's hero, every colony's home, then every player's focus list (pid order)
+		var ps: Array = sim.players
+		for pid in ps.size():
+			var p = ps[pid]
+			if p.present:
+				pts.append(p.hero.x); pts.append(p.hero.y)
+			if p.colony != null:
+				pts.append(p.colony.home.x * AD.SUB + AD.SUB / 2); pts.append(p.colony.home.y * AD.SUB + AD.SUB / 2)
 	pts.append_array(focus)
+	for fl in focus_mp:
+		pts.append_array(fl)
 	var changed := false
 	var cand: Array = []
 	var want := PackedInt32Array()
@@ -619,7 +627,7 @@ func _think(u: int) -> void:
 		release_target(u)
 		stand[u] = 0
 		v = -1
-	elif v == -2 and not _hero_ok(u, sight[u] * 3 / 2):
+	elif v <= -2 and not _hero_ok(u, sight[u] * 3 / 2, -2 - v):
 		target[u] = -1
 		stand[u] = 0
 		v = -1
@@ -634,7 +642,7 @@ func _think(u: int) -> void:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
 	if op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
-		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and AD.hostile(faction[u], faction[ot]):
+		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and HOS[faction[u] * AD.FACTION_MAX + faction[ot]] != 0:
 			_set_target(u, ot)
 			v = ot
 	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
@@ -691,7 +699,7 @@ func _order_goal(u: int, sq: int) -> void:
 	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
 
 func _target_ok(u: int, v: int, op: int) -> bool:
-	if not is_live(v) or not AD.hostile(faction[u], faction[v]):
+	if not is_live(v) or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
 		return false
 	if state[v] == AD.St.DOWNED and not _can_finish(u):
 		return false
@@ -714,13 +722,17 @@ func _target_ok(u: int, v: int, op: int) -> bool:
 func _can_finish(u: int) -> bool:
 	return difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)
 
-func _hero_ok(u: int, lim: int) -> bool:
-	if sim == null or not AD.hostile(faction[u], AD.Faction.PLAYER):
+## True when player pid's hero is a target for u within lim SUB: hostile, present, up, not guarded.
+func _hero_ok(u: int, lim: int, pid: int = 0) -> bool:
+	if sim == null or HOS[faction[u] * AD.FACTION_MAX + (0 if pid == 0 else AD.PLAYER_FAC_BASE + pid - 1)] == 0 \
+			or pid >= sim.players.size():
 		return false
-	if sim.hero_down > 0 or sim.hero_guard > 0:
+	var p = sim.players[pid]
+	var h = p.hero
+	if h.down > 0 or h.guard > 0 or not p.present:
 		return false
-	var dx := Defs.wrap_delta_sub(sim.hero_x, x[u])
-	var dy: int = sim.hero_y - y[u]
+	var dx := Defs.wrap_delta_sub(h.x, x[u])
+	var dy: int = h.y - y[u]
 	return dx * dx + dy * dy <= lim * lim
 
 func _set_target(u: int, v: int) -> void:
@@ -734,7 +746,7 @@ func _set_target(u: int, v: int) -> void:
 ## Best target within `acq` SUB: score = counter x threat x 1024 / (8 + distance in tiles), halved twice
 ## for a melee target with every slot taken; doubled for a shooter whose enemy is already in melee reach.
 ## Concealed enemies (forest, bush, crops; not fired for 5 s) are seen only within CONCEAL_DETECT.
-## Ties go to the lower id. Returns -1 none, -2 the hero.
+## Ties go to the lower id. Returns -1 none, -2 - pid a player's hero.
 func _pick(u: int, acq: int, det: int) -> int:
 	if det < acq:
 		det = acq
@@ -862,12 +874,16 @@ func _pick(u: int, acq: int, det: int) -> int:
 		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
 		aware[u] = now + AD.AWARE_TICKS
-	if acq > 0 and _hero_ok(u, acq):
-		var dx := Defs.wrap_delta_sub(sim.hero_x, x[u])
-		var dy: int = sim.hero_y - y[u]
-		var sc := AD.counter(cu, AD.Cls.BLADE) * 3 * 1024 / (8 + (maxi(absi(dx), absi(dy)) >> 8))
-		if sc > best_s:
-			best = -2
+	if acq > 0 and sim != null:
+		for pid in sim.players.size():
+			if _hero_ok(u, acq, pid):
+				var h = sim.players[pid].hero
+				var dx := Defs.wrap_delta_sub(h.x, x[u])
+				var dy: int = h.y - y[u]
+				var sc := AD.counter(cu, AD.Cls.BLADE) * 3 * 1024 / (8 + (maxi(absi(dx), absi(dy)) >> 8))
+				if sc > best_s:
+					best = -2 - pid
+					best_s = sc
 	return best
 
 var _cw := PackedInt32Array()     # _pick candidates (ids, scores) when walls exist; reused, never shrunk
@@ -1000,8 +1016,8 @@ func _act(u: int, dt: int) -> void:
 	var st := state[u]
 	if st == AD.St.FIGHT:
 		var v := target[u]
-		if v == -2:
-			_act_hero(u, dt)
+		if v <= -2:
+			_act_hero(u, dt, -2 - v)
 			return
 		if v < 0 or state[v] == AD.St.FREE:
 			stand[u] = 0
@@ -1111,30 +1127,33 @@ func _los_now(u: int, v: int) -> bool:
 	los_ok[u] = 1 if ok else 0
 	return ok
 
-func _act_hero(u: int, dt: int) -> void:
-	if sim == null:
+func _act_hero(u: int, dt: int, pid: int) -> void:
+	if sim == null or pid >= sim.players.size():
 		target[u] = -1
 		return
-	var dx := Defs.wrap_delta_sub(sim.hero_x, x[u])
-	var dy: int = sim.hero_y - y[u]
+	var h = sim.players[pid].hero
+	var hx: int = h.x
+	var hy: int = h.y
+	var dx := Defs.wrap_delta_sub(hx, x[u])
+	var dy: int = hy - y[u]
 	var reach := maxi(rng[u], MELEE_REACH)
 	if dx * dx + dy * dy <= reach * reach:
 		stand[u] = 1
 		if ready[u] < now + dt:
-			strike_hero(u)
+			strike_hero(u, pid)
 		return
 	stand[u] = 0
 	var near := reach + spe[u] * dt
 	if dt == 1 or dx * dx + dy * dy > near * near:
-		_step(u, sim.hero_x, sim.hero_y, dt)
+		_step(u, hx, hy, dt)
 		return
-	var k := _walk_in(u, sim.hero_x, sim.hero_y, reach, dt)
+	var k := _walk_in(u, hx, hy, reach, dt)
 	if k > 0 and k < dt:
 		stand[u] = 1
 		if ready[u] < now + k:
 			ready[u] = now + k
 		if ready[u] < now + dt:
-			strike_hero(u)
+			strike_hero(u, pid)
 
 ## Breaking a wall piece in the way (melee units blocked for STUCK_TICKS by a hostile wall).
 func _act_break(u: int, dt: int) -> void:
@@ -1327,14 +1346,18 @@ func damage(u: int, milli: int, by: int = -1) -> void:
 	if hp[u] <= 0:
 		_down(u, by)
 
-## The hostile-to-player unit nearest SUB (px, py) within `reach` SUB, for the hero's attack; -1 none.
-func hero_target(px: int, py: int, reach: int) -> int:
+## The unit hostile to player pid nearest SUB (px, py) within `reach` SUB, for that hero's attack; -1 none.
+## pid -1 = the acting player (sim.acting; 0 when no Sim is bound, as between ticks).
+func hero_target(px: int, py: int, reach: int, pid: int = -1) -> int:
+	if pid < 0:
+		pid = sim.acting if sim != null else 0
+	var pf := AD.player_faction(pid) * AD.FACTION_MAX
 	var cnt: int = spatial.query(px, py, 1, _pbuf)
 	var best := -1
 	var bd := reach * reach + 1
 	for i in cnt:
 		var w := _pbuf[i]
-		if state[w] == AD.St.FREE or state[w] == AD.St.DOWNED or not AD.hostile(AD.Faction.PLAYER, faction[w]):
+		if state[w] == AD.St.FREE or state[w] == AD.St.DOWNED or HOS[pf + faction[w]] == 0:
 			continue
 		var dx := Defs.wrap_delta_sub(x[w], px)
 		var dy := y[w] - py
@@ -1396,11 +1419,19 @@ func apply_command(cmd: Dictionary) -> String:
 					continue
 				set_order(sq, AD.Op.IDLE if stop else opn, int(cmd.get("x", -1)), int(cmd.get("y", -1)), int(cmd.get("target", -1)))
 		"army_focus":
-			focus = PackedInt32Array()
+			# one list per player (contract decision B): the sender's (by; absent = player 0, as sim.acting)
+			var fl := PackedInt32Array()
 			var pts: Array = cmd.get("points", [])
 			for i in mini(AD.FOCUS_MAX, pts.size()):
-				focus.append(int(pts[i][0]) * AD.SUB + AD.SUB / 2)
-				focus.append(int(pts[i][1]) * AD.SUB + AD.SUB / 2)
+				fl.append(int(pts[i][0]) * AD.SUB + AD.SUB / 2)
+				fl.append(int(pts[i][1]) * AD.SUB + AD.SUB / 2)
+			var pid := int(cmd.get("by", 0))
+			if pid <= 0:
+				focus = fl
+			elif pid < AD.PLAYERS_MAX:
+				while focus_mp.size() < pid:
+					focus_mp.append(PackedInt32Array())
+				focus_mp[pid - 1] = fl
 		"squad_set":
 			var sq := int(cmd.sq)
 			if not squads.is_live(sq):
@@ -1446,8 +1477,22 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 # --- Save / hash --------------------------------------------------------------------------------------
 
 func to_dict() -> Dictionary:
-	return {"v": 1, "clock": clock, "rows": rows_to_dict(), "squads": squads.to_dict(), "focus": Array(focus),
+	var d := {"v": 1, "clock": clock, "rows": rows_to_dict(), "squads": squads.to_dict(), "focus": Array(focus),
 		"hero_frac": hero_frac, "lod_force": lod_force}
+	# players 1..5 (multiplayer only; a single-player save never has these keys)
+	var fm := {}
+	for i in focus_mp.size():
+		if not focus_mp[i].is_empty():
+			fm[str(i + 1)] = Array(focus_mp[i])
+	if not fm.is_empty():
+		d["focus_mp"] = fm
+	var hf := {}
+	for i in hero_frac_mp.size():
+		if hero_frac_mp[i] != 0:
+			hf[str(i + 1)] = hero_frac_mp[i]
+	if not hf.is_empty():
+		d["hero_frac_mp"] = hf
+	return d
 
 func from_dict(d: Dictionary) -> void:
 	clock = int(d.get("clock", 0))
@@ -1457,6 +1502,26 @@ func from_dict(d: Dictionary) -> void:
 	for v in d.get("focus", []):
 		focus.append(int(v))
 	hero_frac = int(d.get("hero_frac", 0))
+	focus_mp = []
+	var fm: Dictionary = d.get("focus_mp", {})
+	for k in fm:
+		var pid := int(k)
+		if pid < 1 or pid >= AD.PLAYERS_MAX:
+			continue
+		while focus_mp.size() < pid:
+			focus_mp.append(PackedInt32Array())
+		var fl := PackedInt32Array()
+		for v in fm[k]:
+			fl.append(int(v))
+		focus_mp[pid - 1] = fl
+	hero_frac_mp = PackedInt32Array()
+	var hf: Dictionary = d.get("hero_frac_mp", {})
+	for k in hf:
+		var pid := int(k)
+		if pid >= 1 and pid < AD.PLAYERS_MAX:
+			if hero_frac_mp.size() < pid:
+				hero_frac_mp.resize(pid)
+			hero_frac_mp[pid - 1] = int(hf[k])
 	lod_force = int(d.get("lod_force", -1))
 	_rebuild_derived()
 
@@ -1482,6 +1547,16 @@ func canonical() -> PackedInt32Array:
 	out.append(hero_frac)
 	out.append(lod_force)
 	out.append_array(focus)
+	# players 1..5 (multiplayer only): appended only when set, so a single-player hash is unchanged
+	for i in focus_mp.size():
+		if not focus_mp[i].is_empty():
+			out.append(-1000 - (i + 1))
+			out.append(focus_mp[i].size())
+			out.append_array(focus_mp[i])
+	for i in hero_frac_mp.size():
+		if hero_frac_mp[i] != 0:
+			out.append(-2000 - (i + 1))
+			out.append(hero_frac_mp[i])
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------

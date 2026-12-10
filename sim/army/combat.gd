@@ -17,7 +17,8 @@ var sim = null                 # the Sim (hero, difficulty, events); null in the
 var difficulty := 1            # Defs.Difficulty
 var env_sight_pct := 100       # night / storm cut sight ...
 var env_ranged_hit := 0        # ... and ranged accuracy (bp)
-var hero_frac := 0             # damage remainder on the hero (1/1024 milli-hp)
+var hero_frac := 0             # damage remainder on player 0's hero (1/1024 milli-hp)
+var hero_frac_mp := PackedInt32Array()   # the same for pids 1.. (index pid - 1); saved / hashed only when non-zero
 var fx := PackedInt32Array()   # view-only ring of recent hits: [tick, attacker, target, milli] x FX_RING
 var fx_head := 0
 var log_why: Array = []        # recent causes (dicts) for Army.why() and news; bounded, view/report only
@@ -296,19 +297,50 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	fired[u] = now
 	face[u] = Los.dir8(Defs.wrap_delta_sub(tx * AD.SUB + AD.SUB / 2, x[u]), ty * AD.SUB + AD.SUB / 2 - y[u])   # it faces the piece it hacks
 
-## u hits the hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
-func strike_hero(u: int) -> void:
+## u hits player pid's hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
+func strike_hero(u: int, pid: int = 0) -> void:
 	if sim == null:
 		return
 	var q := damage_q(dmg[u] * AD.MILLI, clampi(hitb[u] + rank[u] * AD.RANK_HIT, AD.HIT_MIN, AD.HIT_MAX),
 		AD.counter(cls[u], AD.Cls.BLADE), -pen[u], 1000, Defs.HERO_HP * AD.MILLI)
-	hero_frac += q
-	var whole := hero_frac / (AD.MILLI << AD.FRAC_BITS)
-	hero_frac -= whole * (AD.MILLI << AD.FRAC_BITS)
+	var whole := 0
+	if pid == 0:
+		hero_frac += q
+		whole = hero_frac / (AD.MILLI << AD.FRAC_BITS)
+		hero_frac -= whole * (AD.MILLI << AD.FRAC_BITS)
+	else:
+		if hero_frac_mp.size() < pid:
+			hero_frac_mp.resize(pid)
+		var f := hero_frac_mp[pid - 1] + q
+		whole = f / (AD.MILLI << AD.FRAC_BITS)
+		hero_frac_mp[pid - 1] = f - whole * (AD.MILLI << AD.FRAC_BITS)
 	ready[u] = maxi(ready[u], now) + cdmax[u]
 	fired[u] = now
 	if whole > 0:
-		sim.hurt_hero(whole, "a %s" % String(AD.UNITS[kind[u]].id).replace("_", " "))
+		_hurt_hero(pid, whole, "a %s" % String(AD.UNITS[kind[u]].id).replace("_", " "))
+
+## Damage to player pid's hero. The acting player's goes through Sim.hurt_hero (shared phases: player 0).
+## Another player's: Sim.hurt_hero's rules applied to that player's Hero here (safe: only the acting player's
+## hero is mirrored in Sim's compat fields). Hand-off to MP-CORE: a `pid` on Sim.hurt_hero replaces this copy.
+func _hurt_hero(pid: int, dmg_hp: int, cause: String) -> void:
+	if pid == sim.acting:
+		sim.hurt_hero(dmg_hp, cause)
+		return
+	var p = sim.players[pid]
+	var h = p.hero
+	if h.down > 0 or dmg_hp <= 0 or h.guard > 0 or not p.present:
+		return
+	h.hp -= dmg_hp
+	h.calm = 0
+	if h.hp <= 0:
+		h.hp = 0
+		h.down = Defs.HERO_RESPAWN_TICKS
+		h.gather = -1
+		h.work = 0
+		h.cold = 0
+		sim.event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE], pid)
+		if p.explore != null:
+			p.explore.knocked_out(h.x / Defs.SUB, h.y / Defs.SUB)
 
 ## A sudden shock to squad sq (ambush, charge, rear blow, leader down): it adds to the squad's decaying shock
 ## (which lowers every member's morale target) and SHOCK_NOW_PCT of what was added drops current morale at once.

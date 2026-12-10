@@ -8,16 +8,30 @@ extends Node
 ## in the next turn; after that turn every machine reloads from JSON and the joiner gets the host's save text.
 ## Messages are JSON text frames ("t" = kind; a frame without "t" is a turn bundle); the save travels as
 ## zstd-compressed binary chunks.
+## MP-NET handshake (plan section 3): hello {proto, ver, code, key} -> who {known, name, civ}. A known key (it owns a
+## colony here) gets welcome {slot, pid, name} at once, without the invite code. A new key needs the code, then sends
+## names {name, civ}; the host checks them live (names_refused {field, why}) and locks key -> new colony in mp.json
+## (net/world_mp.gd) when the welcome goes out. Slot = this connection, pid = the colony (never reused). Leaving or
+## dropping takes the hero out of the world (player_offline); rejoining brings it back home (player_online).
+## Host admin: kick (they can rejoin), ban (refused at hello), new invite code (known players still rejoin).
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
 signal status(text: String)         # connecting / waiting / desync lines (the join page and the in-game line)
+signal need_names                   # client: the host does not know this key; call send_names(name, civ)
+signal names_refused(field: String, why: String)   # client: pick again ("name" / "civ"); unconnected = ended(why)
+signal world_request(pid: int, cmd: Dictionary)   # host: a player asked for a WORLD change (grant: grant(cmd))
+signal roster_changed               # host: someone joined, left, was kicked or banned (players_info changed)
 
 const Lockstep = preload("res://net/lockstep.gd")
+const WorldMp = preload("res://net/world_mp.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
+const Commands = preload("res://sim/commands.gd")
 
-const PROTO := 1
+const PROTO := 2
+const MAX_COLONIES := 6
+const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may take its time
 const PORT := 41730
 const DEFAULT_URL := "wss://colony.atlasstudio.software"
 const CHUNK := 32768
@@ -37,15 +51,22 @@ var my_name := ""
 var alpha := 1.0
 var drive := true                   # false: the owner calls tick(delta) (headless tools)
 var key_override := ""              # tests/tools: a fixed player key (two instances on one machine)
-var players_path := ""              # host: name locks (key hash -> name); "" = not kept on disk
+var world_id := ""                  # host: the world folder id (mp.json lives in user://worlds/<id>/)
+var mp_path := ""                   # host, tests/tools: mp.json's path ("" = from world_id / players_path)
+var players_path := ""              # host, before MP-NET: user://mp/players_<id>.json (gives the world id; moved in)
+var wm = WorldMp.new()              # host: the world's mp.json (code, key -> pid, bans)
+var my_civ := ""
+var my_pid := -1                    # client: my colony (from the welcome)
 var line := ""                      # the current status line
 var log_lines := true               # print joins / leaves / desyncs
 
 var _server: TCPServer
-var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/joining/active), "q", "t0", "seen", "name", "kh"}
+var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
+									#   "seen", "name", "civ", "kh", "pid"}
 var _next_peer := 1
 var _next_slot := 1
-var _players := {}                  # host: key hash -> {"name"}
+var _host_kh := ""
+var _new_seats := {}                # host: pid -> [name, civ] of colonies made this session (until they land)
 var _ws: WebSocketPeer              # client
 var _hello_sent := false
 var _snap := {}                     # client: the snapshot header being received
@@ -61,6 +82,9 @@ func _init() -> void:
 	ls.to_host.connect(_send_client)
 	ls.snapshot_out.connect(_send_snapshot)
 	ls.desynced.connect(_on_desync)
+	ls.want_parts.connect(_want_parts)
+	ls.desync_part.connect(_on_desync_part)
+	ls.request.connect(func(_slot, pid, cmd): world_request.emit(pid, cmd))
 
 func _ready() -> void:
 	process_priority = -10          # before main._process, which reads `alpha`
@@ -104,13 +128,45 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	if err != OK:
 		return "could not listen on port %d (%s)" % [port, error_string(err)]
 	role = "host"
-	code = new_code()
-	my_name = name
-	_load_players()
-	_lock_name(player_key(), name)
-	ls.start_host(sim, name)
+	my_pid = 0
+	_host_kh = WorldMp.key_hash(player_key())
+	_open_world(sim)
+	var first: bool = not sim.mp_world()
+	if not first and String(sim.players[0].name) != "":
+		my_name = String(sim.players[0].name)   # the host's colony keeps its name
+		my_civ = String(sim.players[0].civ)
+	else:
+		my_name = name
+		if my_civ == "":
+			my_civ = default_civ(name)
+	code = wm.code if wm.code != "" else new_code()
+	wm.set_code(code)
+	wm.lock(_host_kh, 0)
+	ls.start_host(sim, my_name, 0)
+	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
+		# friends, or an mp world from before names): it gets them
+		ls.host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
+	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
+		if int(pl.pid) != 0 and bool(pl.present):
+			ls.host_sys(Commands.player_offline(0, int(pl.pid)))
 	_say("Hosting: friends join with code %s" % code)
 	return ""
+
+## mp.json: mp_path, else user://worlds/<world_id>/mp.json (the id also comes from the old players_path). The old
+## user://mp/players_<id>.json name locks move in for colonies whose names match.
+func _open_world(sim) -> void:
+	var p := mp_path
+	var id := world_id
+	if id == "" and players_path != "":
+		id = WorldMp.world_id_from_legacy(players_path)
+	if p == "" and id != "":
+		p = WorldMp.path_for(id)
+	var legacy := players_path if players_path != "" else (WorldMp.legacy_path_for(id) if id != "" else "")
+	var names: Array = []
+	for pl in sim.players:
+		names.append(String(pl.name))
+	wm = WorldMp.new()
+	wm.open(p, legacy, names)
 
 func _poll_host() -> void:
 	while _server != null and _server.is_connection_available():
@@ -120,16 +176,22 @@ func _poll_host() -> void:
 		ws.max_queued_packets = 8192
 		ws.accept_stream(_server.take_connection())
 		_peers[_next_peer] = {"ws": ws, "slot": -1, "state": "hello", "q": [], "t0": Time.get_ticks_msec(),
-			"seen": Time.get_ticks_msec(), "name": "", "kh": ""}
+			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1}
 		_next_peer += 1
 	var now := Time.get_ticks_msec()
 	for id in _peers.keys():
+		if not _peers.has(id):   # dropped while handling another peer (same key reconnected)
+			continue
 		var p: Dictionary = _peers[id]
 		var ws: WebSocketPeer = p.ws
 		ws.poll()
 		var st := ws.get_ready_state()
-		if st == WebSocketPeer.STATE_CLOSED or (p.state == "hello" and now - int(p.t0) > HELLO_TIMEOUT_MS) \
-				or (p.state != "hello" and now - int(p.seen) > KICK_AFTER_MS):
+		var late := false
+		match String(p.state):
+			"hello": late = now - int(p.t0) > HELLO_TIMEOUT_MS
+			"naming": late = now - int(p.t0) > NAMING_TIMEOUT_MS   # a person is typing: no silence rule
+			_: late = now - int(p.seen) > KICK_AFTER_MS
+		if st == WebSocketPeer.STATE_CLOSED or late:
 			_drop(id, "left" if st == WebSocketPeer.STATE_CLOSED else "timed out")
 			continue
 		while st == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
@@ -141,6 +203,8 @@ func _poll_host() -> void:
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
 			_host_msg(id, m)
+			if not _peers.has(id):   # dropped (kicked, refused names twice...): peer ids are never reused
+				break
 
 func _host_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
@@ -148,8 +212,14 @@ func _host_msg(id: int, m: Dictionary) -> void:
 		"hello":
 			if p.state == "hello":
 				_hello(id, m)
+		"names":
+			if p.state == "naming":
+				_names(id, m)
+		"parts":
+			if p.state == "active" and m.get("p") is Array:
+				ls.host_parts(int(p.slot), int(m.get("u", -1)), m.p)
 		"in":
-			if p.state != "hello" and m.get("c") is Array:
+			if int(p.slot) >= 0 and m.get("c") is Array:
 				ls.host_input(int(p.slot), int(m.get("u", -1)), m.c)
 		"hash":
 			if p.state == "active":
@@ -158,50 +228,131 @@ func _host_msg(id: int, m: Dictionary) -> void:
 			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(m.get("info", {}))])
 			_say("%s's world no longer matches (desync): they need to rejoin." % String(p.name))
 
+## hello {proto, ver, code, key} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
+## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
 func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
 	var why := ""
-	var name := String(m.get("name", "")).strip_edges()
 	var key := String(m.get("key", ""))
+	var kh := WorldMp.key_hash(key)
+	var pid := -1
 	if int(m.get("proto", 0)) != PROTO or String(m.get("ver", "")) != game_version():
 		why = "Version mismatch: you have %s, the host has %s. Update the game first." % [String(m.get("ver", "?")), game_version()]
-	elif normalize_code(String(m.get("code", ""))) != normalize_code(code):
-		why = "Wrong invite code."
 	elif key.length() < 16:
 		why = "Bad player key."
-	elif ls.roster.size() + _joining() >= 6:
-		why = "The world is full (6 players)."
+	elif wm.is_banned(kh):
+		why = "You can't join this world"
+	elif kh == _host_kh:
+		why = "That is the host's own player key. To run a second copy on this PC, start it with --profile=2."
 	else:
-		why = name_error(name)
-	if why == "":
-		var kh := key.sha256_text()
-		for q in _peers.values():
-			if q.kh == kh:
-				why = "You are already in this world."
-		if why == "":
-			name = _lock_name(key, name)
-			if name.begins_with("!"):
-				why = name.substr(1)
+		pid = wm.pid_of(kh)
+		if pid >= ls.host_next_pid():   # locked, but its colony never landed (the host closed first): start over
+			wm.forget(kh)
+			pid = -1
+		if pid < 0:
+			if normalize_code(String(m.get("code", ""))) != normalize_code(code):
+				why = "Wrong invite code."
+			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
+				why = "This world has %d colonies" % MAX_COLONIES
 	if why != "":
-		_queue(id, JSON.stringify({"t": "refuse", "why": why}))
-		_flush(id)
-		p.ws.close(4001, why.left(120))   # the reason rides on the close too
-		p.state = "closing"
-		_log("refused a player: " + why)
+		_refuse(id, why)
 		return
+	for other in _peers.keys():   # the same player again (a crash, a new window): the old connection goes
+		if other != id and String(_peers[other].kh) == kh:
+			_drop(other, "reconnected")
+	p.kh = kh
+	if pid >= 0:
+		var nm := _seat(pid)
+		_queue(id, JSON.stringify({"t": "who", "known": true, "name": nm[0], "civ": nm[1]}))
+		_welcome(id, pid, nm[0], nm[1])
+	else:
+		p.state = "naming"
+		p.t0 = Time.get_ticks_msec()
+		_queue(id, JSON.stringify({"t": "who", "known": false, "name": "", "civ": ""}))
+
+## names {name, civ} from a new player: checked now (both lists, the AI civs); the colony is theirs from the welcome.
+func _names(id: int, m: Dictionary) -> void:
+	var name := String(m.get("name", "")).strip_edges()
+	var civ := String(m.get("civ", "")).strip_edges()
+	if civ == "":
+		civ = default_civ(name)
+	var bad := names_problem(name, civ)
+	if not bad.is_empty():
+		_queue(id, JSON.stringify({"t": "names_refused", "field": bad[0], "why": bad[1]}))
+		return
+	if ls.host_next_pid() >= MAX_COLONIES:
+		_refuse(id, "This world has %d colonies" % MAX_COLONIES)
+		return
+	var pid := ls.host_next_pid()
+	wm.lock(String(_peers[id].kh), pid)
+	_new_seats[pid] = [name, civ]
+	_welcome(id, pid, name, civ)
+
+## [field, why] if these names cannot be used here, else []. Names are unique ignoring case across every colony's
+## player and civ names (and the AI civs'), counting colonies promised but not yet landed.
+func names_problem(name: String, civ: String) -> Array:
+	var e := name_error(name)
+	if e != "":
+		return ["name", e]
+	e = name_error(civ)
+	if e != "":
+		return ["civ", e.replace("A name", "A civ name")]
+	if name.to_lower() == civ.to_lower():
+		return ["civ", "Pick a civ name that is not your name."]
+	var used := {}
+	var s = ls.sim
+	if s != null:
+		for pl in s.players:
+			used[String(pl.name).to_lower()] = true
+			used[String(pl.civ).to_lower()] = true
+		if s.civs != null:
+			for cid in s.civs.civ_ids():
+				used[String(s.civs.civ_name(cid)).to_lower()] = true
+	for pid in _new_seats:
+		used[String(_new_seats[pid][0]).to_lower()] = true
+		used[String(_new_seats[pid][1]).to_lower()] = true
+	if role == "host":   # the host's names may still be on their way into the world (first bundle)
+		used[my_name.to_lower()] = true
+		used[my_civ.to_lower()] = true
+	used.erase("")
+	if used.has(name.to_lower()):
+		return ["name", "That name is taken in this world. Pick another."]
+	if used.has(civ.to_lower()):
+		return ["civ", "That civ name is taken in this world. Pick another."]
+	return []
+
+func _welcome(id: int, pid: int, name: String, civ: String) -> void:
+	var p: Dictionary = _peers[id]
 	p.slot = _next_slot
 	_next_slot += 1
 	p.name = name
-	p.kh = key.sha256_text()
+	p.civ = civ
+	p.pid = pid
 	p.state = "joining"
-	ls.host_add_player(int(p.slot), name)
-	_queue(id, JSON.stringify({"t": "welcome", "slot": p.slot, "name": name}))
-	_log("%s is joining (slot %d)" % [name, p.slot])
+	ls.host_add_player(int(p.slot), name, pid, civ)
+	_queue(id, JSON.stringify({"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}))
+	_log("%s is joining (slot %d, colony %d)" % [name, p.slot, pid])
+	roster_changed.emit()
 
-func _joining() -> int:
+## [name, civ] of colony pid (landed, or promised in this session).
+func _seat(pid: int) -> Array:
+	var s = ls.sim
+	if s != null and pid < s.players.size():
+		return [String(s.players[pid].name), String(s.players[pid].civ)]
+	return _new_seats.get(pid, ["player %d" % pid, ""])
+
+func _refuse(id: int, why: String) -> void:
+	var p: Dictionary = _peers[id]
+	_queue(id, JSON.stringify({"t": "refuse", "why": why}))
+	_flush(id)
+	p.ws.close(4001, why.left(120))   # the reason rides on the close too
+	p.state = "closing"
+	_log("refused a player: " + why)
+
+func _count(state: String) -> int:
 	var n := 0
 	for p in _peers.values():
-		if p.state == "joining":
+		if p.state == state:
 			n += 1
 	return n
 
@@ -209,11 +360,91 @@ func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
 	if int(p.slot) >= 0:
 		ls.host_remove_player(int(p.slot))
+		p.slot = -1
 		_log("%s %s" % [String(p.name), why])
 		_say("%s %s" % [String(p.name), why])
+		roster_changed.emit()
 	if p.ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
 		p.ws.close()
 	_peers.erase(id)
+
+# --- Host admin (MP-UI's player list) ----------------------------------------------------------------------------
+
+## Remove a player now: their colony stays (offline) and they can rejoin. Returns "" or why not.
+func kick(pid: int, why := "Removed by the host") -> String:
+	if role != "host" or pid == 0:
+		return "The host cannot remove themselves."
+	var id := _peer_of_pid(pid)
+	if id < 0:
+		return "That player is not here."
+	var p: Dictionary = _peers[id]
+	_say("%s was removed" % String(p.name))
+	_log("%s was removed (%s)" % [String(p.name), why])
+	if int(p.slot) >= 0:
+		ls.host_remove_player(int(p.slot))
+		p.slot = -1
+	_refuse(id, why)
+	roster_changed.emit()
+	return ""
+
+## Kick and never let this player's key back in (their colony stays, offline).
+func ban(pid: int) -> String:
+	if role != "host" or pid == 0:
+		return "The host cannot ban themselves."
+	var kh := wm.pid_key(pid)
+	if kh == "":
+		for p in _peers.values():
+			if int(p.pid) == pid:
+				kh = String(p.kh)
+	if kh == "":
+		return "No player key is known for that colony."
+	wm.ban(kh)
+	if _peer_of_pid(pid) >= 0:
+		kick(pid, "You can't join this world")
+	roster_changed.emit()
+	return ""
+
+## A new invite code: the old one stops working for new players; everyone who has a colony still rejoins.
+func rotate_code() -> String:
+	code = new_code()
+	wm.set_code(code)
+	_say("New invite code: %s" % code)
+	return code
+
+## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned}] (host and clients).
+func players_info() -> Array:
+	var out: Array = []
+	var s = ls.sim
+	if s == null:
+		return out
+	var on := {}
+	for slot in ls.roster:
+		on[int(ls.roster[slot].get("pid", slot))] = true
+	var n: int = ls.host_next_pid() if role == "host" else s.players.size()
+	for pid in n:
+		var nm := _seat(pid)
+		out.append({"pid": pid, "name": nm[0], "civ": nm[1],
+			"color": int(s.players[pid].color) if pid < s.players.size() else pid % 6,
+			"online": on.has(pid), "host": pid == 0, "me": pid == my_pid,
+			"banned": role == "host" and wm.is_banned(wm.pid_key(pid))})
+	return out
+
+## Host: grant a WORLD request (world_request) as asked; it runs for everyone in the next bundle.
+func grant(cmd: Dictionary) -> void:
+	if role == "host":
+		ls.host_sys(cmd)
+
+func _peer_of_pid(pid: int) -> int:
+	for id in _peers:
+		if int(_peers[id].pid) == pid and int(_peers[id].slot) >= 0:
+			return id
+	return -1
+
+func _peer_of_slot(slot: int) -> int:
+	for id in _peers:
+		if int(_peers[id].slot) == slot:
+			return id
+	return -1
 
 func _broadcast_bundle(text: String) -> void:
 	for id in _peers:
@@ -267,41 +498,31 @@ func _on_desync(info: Dictionary) -> void:
 	else:
 		_send_client({"t": "desync_seen", "info": info})
 
-## Host: the name this key is locked to. A known key keeps its first name; a new key cannot take a used name.
-## Returns the name, or "!" + the reason.
-func _lock_name(key: String, name: String) -> String:
-	var kh := key.sha256_text()
-	if _players.has(kh):
-		return String(_players[kh].name)
-	for k in _players:
-		if String(_players[k].name).to_lower() == name.to_lower():
-			return "!That name is taken in this world. Pick another."
-	_players[kh] = {"name": name}
-	_save_players()
-	return name
+## Host: a window hash differed; ask that player for its per-part records to name the part (section 2 report).
+func _want_parts(slot: int, u: int) -> void:
+	var id := _peer_of_slot(slot)
+	if id >= 0:
+		_queue(id, JSON.stringify({"t": "parts?", "u": u}))
 
-func _load_players() -> void:
-	_players = {}
-	if players_path != "" and FileAccess.file_exists(players_path):
-		var d = JSON.parse_string(FileAccess.get_file_as_string(players_path))
-		if typeof(d) == TYPE_DICTIONARY:
-			_players = d
-
-func _save_players() -> void:
-	if players_path == "":
-		return
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(players_path.get_base_dir()))
-	var f := FileAccess.open(players_path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(_players, "\t"))
+## Host: the part that differs is known; everyone sees it.
+func _on_desync_part(text: String, info: Dictionary) -> void:
+	_log("DESYNC PART %s %s" % [text, JSON.stringify(info)])
+	_say(text)
+	for id in _peers:
+		if _peers[id].state == "active":
+			_queue(id, JSON.stringify({"t": "desync_part", "why": text, "info": info}))
 
 # --- Client --------------------------------------------------------------------------------------------------------
 
-func start_join(url: String, p_code: String, name: String) -> String:
-	var why := name_error(name.strip_edges())
+## Join a world. name / civ are used if the host does not know this player key yet (a new colony): with nothing
+## connected to need_names they are sent at once; MP-UI connects need_names and calls send_names itself. A player
+## who already has a colony there comes back to it (its names are kept; the code may be blank or old).
+func start_join(url: String, p_code: String, name: String, civ := "") -> String:
+	var why := name_error(name.strip_edges()) if name.strip_edges() != "" or need_names.get_connections().is_empty() else ""
 	if why != "":
 		return why
-	if normalize_code(p_code).length() != 8:
+	var nc := normalize_code(p_code).length()
+	if nc != 8 and nc != 0:
 		return "An invite code has 8 letters and numbers."
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = WS_BUFFER
@@ -313,15 +534,23 @@ func start_join(url: String, p_code: String, name: String) -> String:
 	role = "client"
 	code = p_code
 	my_name = name.strip_edges()
+	my_civ = civ.strip_edges()
 	_say("Connecting...")
 	return ""
+
+## Client: the names for a new colony (after need_names or names_refused).
+func send_names(name: String, civ := "") -> void:
+	my_name = name.strip_edges()
+	my_civ = civ.strip_edges() if civ.strip_edges() != "" else default_civ(my_name)
+	_send_client({"t": "names", "name": my_name, "civ": my_civ})
+	_say("Joining...")
 
 func _poll_client() -> void:
 	_ws.poll()
 	var st := _ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN and not _hello_sent:
 		_hello_sent = true
-		_send_client({"t": "hello", "proto": PROTO, "ver": game_version(), "code": code, "name": my_name, "key": player_key()})
+		_send_client({"t": "hello", "proto": PROTO, "ver": game_version(), "code": code, "key": player_key()})
 		_say("Joining...")
 	while _ws.get_available_packet_count() > 0 and not _ended:   # (also after a close: a refusal arrives just before it)
 		var pkt := _ws.get_packet()
@@ -338,9 +567,32 @@ func _poll_client() -> void:
 			"refuse":
 				_end(String(m.get("why", "The host refused.")))
 				return
+			"who":
+				if bool(m.get("known", false)):
+					my_name = String(m.get("name", my_name))
+					my_civ = String(m.get("civ", my_civ))
+				elif need_names.get_connections().is_empty():
+					send_names(my_name, my_civ)
+				else:
+					_say("Pick your names")
+					need_names.emit()
+			"names_refused":
+				var why := String(m.get("why", "Pick other names."))
+				if names_refused.get_connections().is_empty():
+					_end(why)
+					return
+				_say(why)
+				names_refused.emit(String(m.get("field", "name")), why)
 			"welcome":
 				my_name = String(m.get("name", my_name))
+				my_civ = String(m.get("civ", my_civ))
+				my_pid = int(m.get("pid", -1))
 				_say("Downloading the world...")
+			"parts?":
+				_send_client({"t": "parts", "u": int(m.get("u", -1)), "p": ls.window_recs(int(m.get("u", -1)))})
+			"desync_part":
+				ls.stopped = String(m.get("why", ls.stopped))
+				_say(ls.stopped)
 			"snap":
 				_snap = m.duplicate()
 				_snap_buf = PackedByteArray()
@@ -353,7 +605,10 @@ func _poll_client() -> void:
 				_say(ls.stopped)
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
 		var r := _ws.get_close_reason()
-		_end("The host closed the world." if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
+		if _ws.get_close_code() == 4001 and r != "":   # _refuse: the close frame can overtake the "refuse" message
+			_end(r)
+		else:
+			_end("The host closed the world." if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
 	if _snap.is_empty():
@@ -463,43 +718,68 @@ static func name_error(n: String) -> String:
 static func game_version() -> String:
 	return String(ProjectSettings.get_setting("application/config/version", "0"))
 
-## This install's secret player key (created once): the world ties your name (and later your colony) to it.
+## A new colony's civ name when the player gave none: "House <name>" (16 characters at most).
+static func default_civ(name: String) -> String:
+	return ("House " + name.strip_edges()).left(16).strip_edges()
+
+## This install's secret player key (created once): the world ties your colony to it.
 func player_key() -> String:
 	if key_override != "":
 		return key_override
-	if FileAccess.file_exists(KEY_PATH):
-		var k := FileAccess.get_file_as_string(KEY_PATH).strip_edges()
+	var kp := key_path()
+	if FileAccess.file_exists(kp):
+		var k := FileAccess.get_file_as_string(kp).strip_edges()
 		if k.length() >= 32:
 			return k
 	var key := Crypto.new().generate_random_bytes(32).hex_encode()
-	var f := FileAccess.open(KEY_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(kp, FileAccess.WRITE)
 	if f != null:
 		f.store_string(key)
 	return key
 
+## --profile=N (N >= 2, before or after --): a second copy of the game on the same PC is another player, with its
+## own key and name (user://player_key_N.txt). Tests set profile_n directly (-1 = read the args).
+static var profile_n := -1
+
+static func profile() -> int:
+	if profile_n < 0:
+		profile_n = 1
+		for a in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+			if String(a).begins_with("--profile=") and String(a).substr(10).is_valid_int():
+				profile_n = maxi(1, int(String(a).substr(10)))
+	return profile_n
+
+static func key_path() -> String:
+	return KEY_PATH if profile() <= 1 else "user://player_key_%d.txt" % profile()
+
+static func name_path() -> String:
+	return NAME_PATH if profile() <= 1 else "user://player_name_%d.txt" % profile()
+
 ## The player's name as typed last time on the Join page (user://player_name.txt).
 static func saved_name(fallback: String) -> String:
-	if FileAccess.file_exists(NAME_PATH):
-		var n := FileAccess.get_file_as_string(NAME_PATH).strip_edges()
+	var np := name_path()
+	if FileAccess.file_exists(np):
+		var n := FileAccess.get_file_as_string(np).strip_edges()
 		if name_error(n) == "":
 			return n
 	return fallback
 
 static func save_name(n: String) -> void:
-	var f := FileAccess.open(NAME_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(name_path(), FileAccess.WRITE)
 	if f != null:
 		f.store_string(n.strip_edges())
 
-## Multiplayer is hidden from players until the tunnel is live: the title's Host / Join buttons and the Join page
-## exist only when the game runs with --mp (before or after --). Tests set mp_ui = 1 / 0 directly (-1 = read the args).
+## Multiplayer shows in every build (v0.1.9, friends server): the title's Host / Join buttons and the Join page are
+## there without any flag. --no-mp (before or after --) hides them again (a kill switch for a broken tunnel). Tests
+## set mp_ui = 1 / 0 directly (-1 = read the args).
 static var mp_ui := -1
 
 static func mp_enabled() -> bool:
 	if mp_ui < 0:
-		mp_ui = 0
+		mp_ui = 1
 		for a in OS.get_cmdline_user_args() + OS.get_cmdline_args():
-			if String(a) == "--mp":
-				mp_ui = 1
+			if String(a) == "--no-mp":
+				mp_ui = 0
 	return mp_ui == 1
 
 ## The server to join: --mp-url=... (after --), COLONY_MP_URL, or DEFAULT_URL.
