@@ -26,12 +26,6 @@ static func free_port(from := 41790) -> int:
 	return -1
 
 ## net/session.gd has this field (sm-net's server mode).
-static func _session_has(field: String) -> bool:
-	for p in Session.get_script_property_list():
-		if String(p.name) == field:
-			return true
-	return false
-
 ## A main that runs as a server: `args` are its user args (after --), its worlds under `dir`.
 static func _server(t, dir: String, args: Array):
 	var m = load("res://game/main.gd").new()
@@ -119,8 +113,7 @@ func scene_test_server_app_lands_hosts_stops(t) -> void:
 		return
 	s.net.log_lines = false
 	t.check(String(s.net.role) == "host" and m.net == s.net, "its session hosts (role %s)" % s.net.role)
-	if _session_has("server"):
-		t.check(bool(s.net.server) and int(s.net.my_pid) == -1, "server mode: the server plays no colony (my_pid %d)" % s.net.my_pid)
+	t.check(bool(s.net.server) and int(s.net.my_pid) == -1, "server mode: the server plays no colony (my_pid %d)" % s.net.my_pid)
 	t.check(String(s.net.my_name) == "Admin" and String(s.net.my_civ) == "Testers", "colony 0's names from --name / --civ")
 	t.check(Session.port_problem(port) != "", "it listens on --port %d" % port)
 	t.check(s.ready_line == "COLONY SERVER READY port=%d world=%s code=%s" % [port, id, s.net.code], "READY line: %s" % s.ready_line)
@@ -249,9 +242,6 @@ func scene_test_server_app_title_spawn(t) -> void:
 ## The whole Run as server flow with the server in this process: the title's join gets colony 0 (this install's key)
 ## as the server's admin; Stop server saves, ends the server with 0 and sends the player back to the title.
 func scene_test_server_app_title_joins(t) -> void:
-	if not _session_has("server"):
-		t.check(true, "net/session.gd has no server mode yet: join check skipped")
-		return
 	var was: int = Session.mp_ui
 	Session.mp_ui = 1
 	var dir := _tmp(t) + "server_app_join/"
