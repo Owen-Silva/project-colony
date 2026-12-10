@@ -206,6 +206,9 @@ var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var cit_ui                    # ui/cit_ui.gd (lane cit-ui)
 var landing_laws              # ui/landing_laws.gd (lane landing-laws): open = the sim does not advance
 var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's slot 7 reads this exact name)
+var army_screen               # army-ui: ui/army_screen.gd (the menu bar's "army" entry reads this exact name)
+var squad_chips               # army-ui: ui/squad_chips.gd (my squads; the squad selection)
+var army_overlay              # army-ui: ui/map_overlays.gd (rings, order paths, right-click orders, army placement)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
 var wp_markers                # mapfog: game/waypoint_markers.gd
@@ -472,6 +475,7 @@ func _add_screens() -> void:
 	for scr in [inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
+	_army_ui_init()   # army-ui
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
@@ -703,6 +707,8 @@ func _process(delta: float) -> void:
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated())
 	hud.status_off("f1", hud_hidden)
+	if squad_chips != null:
+		squad_chips.shown = show_hud   # army-ui
 	qol_wp.update(self)   # lane qol-wp
 	target.visible = show_hud
 	if minimap != null:
@@ -735,7 +741,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open())   # mapfog, lane econui, lane trade, lane helper
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -830,6 +836,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if map_view.visible and (e is InputEventMouseButton or e is InputEventMouseMotion):
 		_map_input(e)
 		return
+	if army_overlay != null and army_overlay.world_input(e):   # army-ui: squad orders / army placement (before the modes)
+		get_viewport().set_input_as_handled()
+		return
 	if command != null and command.handle_input(e):   # lane command: every click / wheel while on
 		get_viewport().set_input_as_handled()
 		return
@@ -871,6 +880,8 @@ func _screen_key(e: InputEventKey) -> bool:
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
+	if k >= KEY_1 and k <= KEY_9 and _army_ui_digit(k - KEY_1 + 1, e.shift_pressed):   # army-ui: 1-9 = squads on the map
+		return true
 	# Menu bar: 1-9 open/close the 9 menus from anywhere but the console (above) and the pause menu.
 	if k >= KEY_1 and k <= KEY_9 and not hud.menu_open():
 		press_menu(k - KEY_1)
@@ -960,6 +971,8 @@ func escape() -> void:
 		econ_screen.close()
 	elif trade_screen.is_open():   # lane trade
 		trade_screen.close()
+	elif _army_ui_escape():   # army-ui: Army screen > placement tool > order drag > squad selection
+		pass
 	elif cit_ui != null and cit_ui.escape():   # lane cit-ui
 		pass
 	elif hud.menu_open():
@@ -1522,6 +1535,7 @@ func _attach(s, mp := false, keep := false) -> void:
 	clock.sim = s
 	clock.reset()
 	trade_screen.sim = s   # lane trade
+	_army_ui_attach(s, keep)   # army-ui
 	chunks.setup(sim.world)
 	if keep:
 		_repoint_view()
@@ -1620,6 +1634,7 @@ func quit_to_title() -> void:
 	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		if scr.is_open():
 			scr.close()
+	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
 	title.open()
 
 func _auto_path(i: int) -> String:
@@ -1691,6 +1706,8 @@ func close_map() -> void:
 ## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) opens a building,
 ## right click places the building in hand anywhere in the build zone.
 func _map_input(e: InputEvent) -> void:
+	if army_overlay != null and army_overlay.map_input(e):   # army-ui
+		return
 	if e is InputEventMouseButton:
 		if e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP:
 			if map_view.at_closest_zoom():         # lane qol: one more step in = back to the world
@@ -2706,3 +2723,64 @@ func _unwatch_join() -> void:
 	var tree := get_tree()
 	if tree != null and tree.process_frame.is_connected(_join_watch):
 		tree.process_frame.disconnect(_join_watch)
+
+# --- army-ui (v0.2.0): the Army screen, the squad chips and the army map overlays ------------------------------
+# Every army action is a command through _enqueue_ui_command (never a write to the sim). Hooks elsewhere, one line
+# each, tagged "army-ui": _army_ui_init (screens setup), _army_ui_attach (_attach), army_overlay first in
+# _unhandled_input / _map_input, _army_ui_digit (_screen_key), _army_ui_escape (escape), _modal, _process (F1).
+
+func _army_ui_init() -> void:
+	army_screen = preload("res://ui/army_screen.gd").new()
+	add_child(army_screen)
+	army_screen.command.connect(_enqueue_ui_command)
+	army_screen.place.connect(_army_ui_place)
+	army_screen.select_squads.connect(func(ids: Array): squad_chips.set_selection(ids))
+	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
+	squad_chips = preload("res://ui/squad_chips.gd").new()
+	add_child(squad_chips)
+	squad_chips.command.connect(_enqueue_ui_command)
+	squad_chips.changed.connect(_army_ui_changed)
+	squad_chips.look_at.connect(_army_ui_look)
+	army_overlay = preload("res://ui/map_overlays.gd").new()
+	add_child(army_overlay)
+	army_overlay.command.connect(_enqueue_ui_command)
+
+## A new world drops the squad selection, the placement tool and the screen; a re-attach (keep) only re-points them.
+func _army_ui_attach(s, keep: bool) -> void:
+	army_screen.sim = s
+	if keep:
+		squad_chips.sim = s
+		army_overlay.sim = s
+		return
+	if army_screen.is_open():
+		army_screen.close()
+	squad_chips.setup(s, me)
+	army_overlay.setup(self, squad_chips, s, me)
+
+## 1-9 while the map is open pick my squads (when I own that many); otherwise they stay the menu keys.
+func _army_ui_digit(n: int, shift: bool) -> bool:
+	return map_view.visible and not hud.menu_open() and not _modal() and squad_chips.key_digit(n, shift)
+
+func _army_ui_escape() -> bool:
+	if army_screen.is_open():
+		army_screen.close()
+		return true
+	return army_overlay.escape()
+
+## The Army screen's Place: the overlay's placement tool takes over (the building in hand goes away).
+func _army_ui_place(kind: String) -> void:
+	if build_kind != "":
+		set_hand("")
+	army_overlay.start_place(kind)
+
+## Squads selected: the colonist selection lets go (right-click is the squads' now); the Army screen marks them.
+func _army_ui_changed(ids: PackedInt32Array) -> void:
+	if not ids.is_empty() and selection != null:
+		selection.clear()
+	army_screen.set_selected(Array(ids))
+
+func _army_ui_look(tx: float, ty: float) -> void:
+	if map_view.visible:
+		map_view.center_on(tx, ty)
+	elif command != null:
+		command.centre_on(Vector2(tx, ty) * Defs.TILE_PX)

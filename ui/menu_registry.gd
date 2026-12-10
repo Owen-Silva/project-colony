@@ -34,7 +34,7 @@ const NAMES := {"build": "Build", "command": "Command mode", "map": "Map", "peop
 ## Hints for the slots that start locked (Owen-facing text).
 const HINT_COMING := "Coming soon"
 const HINT_TRADE := "Meet another civilization to trade"
-const HINT_ARMY := "Arrives with the army update"   # QA 12-10: v0.1.10 has no army; plain locked state, no stage talk
+const HINT_ARMY := "Build a barracks to raise soldiers"   # army-ui: shown only if the Army screen is missing
 const HINT_ECONOMY := "Research Civics, build the Town Hall, then sign the town charter there"   # lane charter: the real path
 
 var entries: Array = []              # one Dictionary per slot, ORDER order

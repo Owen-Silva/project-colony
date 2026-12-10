@@ -138,6 +138,7 @@ func _screens(m) -> Dictionary:
 		2: func(): return m.map_view.visible,
 		3: func(): return m.overview.is_open(),
 		4: func(): return m.tech_screen.is_open(),
+		7: func(): return m.army_screen.is_open(),   # army-ui (v0.2.0)
 		8: func(): return m.menu_bar.more_open(),
 	}
 
@@ -263,7 +264,7 @@ func scene_test_recent_strip_and_wheel(t) -> void:
 func scene_test_locked_menus_show_hint(t) -> void:
 	var m = _new_main(t)
 	m.hud_colony.refresh(m.sim, 0)
-	for pair in [[7, KEY_8, MenuRegistry.HINT_ARMY], [6, KEY_7, "Meet another civilization to trade"]]:
+	for pair in [[6, KEY_7, "Meet another civilization to trade"]]:
 		var i: int = pair[0]
 		_tap(m, pair[1])
 		t.check(m.menus.open_slot() == -1, "locked slot %d opened something" % (i + 1))
@@ -273,8 +274,14 @@ func scene_test_locked_menus_show_hint(t) -> void:
 			"slot %d lock mark / tooltip hint missing ('%s')" % [i + 1, m.menu_bar.slots[i].tooltip_text])
 	# A click on a locked slot: the same hint, nothing opens.
 	m.menu_bar.hint_box.visible = false
-	m.menu_bar.slot_pressed.emit(7)
-	t.check(m.menu_bar.hint_box.visible and m.menus.open_slot() == -1, "click on locked Army")
+	m.menu_bar.slot_pressed.emit(6)
+	t.check(m.menu_bar.hint_box.visible and m.menus.open_slot() == -1, "click on locked Trade")
+	# army-ui (v0.2.0): the Army slot (8) is open from the start: 8 opens the Army screen, 8 again closes it.
+	t.check(m.menus.is_unlocked(7) and not m.menu_bar._locks[7].visible, "Army slot still locked")
+	_tap(m, KEY_8)
+	t.check(m.menus.open_slot() == 7 and m.army_screen.is_open(), "8 did not open the Army screen (slot %d)" % m.menus.open_slot())
+	_tap(m, KEY_8)
+	t.check(m.menus.open_slot() == -1 and not m.army_screen.is_open(), "8 again did not close the Army screen")
 	# Command mode / Economy: lanes not on this branch = "Coming soon"; once merged (main has the member) they open.
 	for pair in [[1, "command"], [5, "econ_screen"]]:
 		var i: int = pair[0]

@@ -279,6 +279,9 @@ func _place_input(e: InputEvent) -> bool:
 	if b.button_index != MOUSE_BUTTON_LEFT:
 		return false   # wheel / middle: zoom and pan as before
 	_hover_at(b.position)
+	if _in_map() and not main.map_view.can_place():
+		_p0 = Vector2i(-1, -1)
+		return true   # too far out to see a tile: the label says zoom in
 	if b.pressed:
 		if _place_kind in RUN_KINDS:
 			_p0 = _hover
@@ -469,6 +472,8 @@ func _draw_place() -> void:
 		label = "%s x%d" % [nm, _run.size()]
 	if _why != "":
 		label += " - " + _why
+	if _in_map() and not main.map_view.can_place():
+		label = "Zoom the map in to place " + nm
 	var at := _mouse + Vector2(18, 28)
 	var fs := 16
 	root.draw_string_outline(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, SHADOW)
