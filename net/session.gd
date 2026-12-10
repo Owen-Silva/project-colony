@@ -29,7 +29,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 
-const PROTO := 2
+const PROTO := 3                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
 const MAX_COLONIES := 6
 const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may take its time
 const PORT := 41730
@@ -75,6 +75,9 @@ var _host_wait: Array = []          # client: names the host says it waits for
 var _waiting_sent: Array = []       # host: last "wait" broadcast
 var _ended := false
 var _label: Label
+var _note := ""                     # a short line shown for NOTE_MS (a healed desync), then the usual line again
+var _note_until := 0
+const NOTE_MS := 5000
 
 func _init() -> void:
 	ls.reloaded.connect(func(s): attached.emit(s, false))
@@ -84,6 +87,8 @@ func _init() -> void:
 	ls.desynced.connect(_on_desync)
 	ls.want_parts.connect(_want_parts)
 	ls.desync_part.connect(_on_desync_part)
+	ls.resynced.connect(_on_resynced)
+	ls.resync_refused.connect(_on_resync_refused)
 	ls.request.connect(func(_slot, pid, cmd): world_request.emit(pid, cmd))
 
 func _ready() -> void:
@@ -225,8 +230,10 @@ func _host_msg(id: int, m: Dictionary) -> void:
 			if p.state == "active":
 				ls.host_hash(int(p.slot), int(m.get("u", -1)), int(m.get("h", 0)), int(m.get("tick", 0)))
 		"desync_seen":
-			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(m.get("info", {}))])
-			_say("%s's world no longer matches (desync): they need to rejoin." % String(p.name))
+			var info = m.get("info", {})
+			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info)])
+			if p.state == "active" and int(p.slot) >= 0:
+				ls.host_resync(int(p.slot), int(info.get("turn", -1)) if info is Dictionary else -1)
 
 ## hello {proto, ver, code, key} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
 ## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
@@ -457,14 +464,17 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 	var parts := ceili(float(z.size()) / CHUNK)
 	for id in _peers:
 		var p: Dictionary = _peers[id]
-		if p.state != "joining" or not slots.has(int(p.slot)):
+		# A joiner, or an active player whose world fell out of step (a resync: it goes on from this world).
+		if (p.state != "joining" and p.state != "active") or not slots.has(int(p.slot)):
 			continue
+		var again: bool = p.state == "active"
 		_queue(id, JSON.stringify({"t": "snap", "u": turn, "me": p.slot, "roster": ls.roster, "parts": parts,
 			"raw": raw.size(), "z": z.size()}))
 		for i in parts:
 			_queue(id, z.slice(i * CHUNK, mini((i + 1) * CHUNK, z.size())))
 		p.state = "active"
-		_log("sent the world to %s: %d KB (%d KB packed), turn %d" % [p.name, raw.size() / 1024, z.size() / 1024, turn])
+		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d" % [p.name, " again (desync)" if again else "",
+			raw.size() / 1024, z.size() / 1024, turn])
 
 func _queue(id: int, pkt) -> void:
 	_peers[id].q.append(pkt)
@@ -490,13 +500,40 @@ func _flush(id: int) -> void:
 	if sent > 0:
 		p.q = q.slice(sent)
 
+## A checkpoint differs. Nobody stops any more: the host reloads that player's world from its own at the next bundle
+## (Lockstep.host_resync); a client tells the host (desync_seen, a second trigger) and shows "reloading" meanwhile.
 func _on_desync(info: Dictionary) -> void:
 	_log("DESYNC " + JSON.stringify(info))
 	if role == "host":
-		for id in _peers:
-			_queue(id, JSON.stringify({"t": "desync", "why": ls.stopped, "info": info}))
+		if bool(info.get("healing", false)):
+			var who := String(ls.roster.get(int(info.get("who", -1)), {}).get("name", "A player"))
+			_note_for("%s's world fell out of step: sending them yours." % who)
 	else:
 		_send_client({"t": "desync_seen", "info": info})
+
+## The desync healed: this machine loaded the host's world (client), or sent it (host).
+func _on_resynced(info: Dictionary) -> void:
+	_log("RESYNC " + JSON.stringify(info))
+	if role == "client":
+		_note_for("Your world fell out of step with the host's: reloaded it. Carry on.")
+
+## Host: a player desynced RESYNC_MAX times in a few minutes (a reload does not fix it): drop them; they can rejoin.
+func _on_resync_refused(slot: int, why: String) -> void:
+	var id := _peer_of_slot(slot)
+	if id < 0:
+		return
+	var p: Dictionary = _peers[id]
+	_log("%s keeps desyncing: dropped (%s)" % [String(p.name), why])
+	_note_for("%s keeps falling out of step: they need to rejoin." % String(p.name))
+	ls.host_remove_player(slot)
+	p.slot = -1
+	_refuse(id, why)
+	roster_changed.emit()
+
+func _note_for(t: String) -> void:
+	_note = t
+	_note_until = Time.get_ticks_msec() + NOTE_MS
+	status.emit(t)
 
 ## Host: a window hash differed; ask that player for its per-part records to name the part (section 2 report).
 func _want_parts(slot: int, u: int) -> void:
@@ -504,10 +541,9 @@ func _want_parts(slot: int, u: int) -> void:
 	if id >= 0:
 		_queue(id, JSON.stringify({"t": "parts?", "u": u}))
 
-## Host: the part that differs is known; everyone sees it.
+## Host: the part that differs is known (the desync is healing meanwhile); it goes in every log, for the bug report.
 func _on_desync_part(text: String, info: Dictionary) -> void:
 	_log("DESYNC PART %s %s" % [text, JSON.stringify(info)])
-	_say(text)
 	for id in _peers:
 		if _peers[id].state == "active":
 			_queue(id, JSON.stringify({"t": "desync_part", "why": text, "info": info}))
@@ -591,8 +627,7 @@ func _poll_client() -> void:
 			"parts?":
 				_send_client({"t": "parts", "u": int(m.get("u", -1)), "p": ls.window_recs(int(m.get("u", -1)))})
 			"desync_part":
-				ls.stopped = String(m.get("why", ls.stopped))
-				_say(ls.stopped)
+				_log("DESYNC PART %s %s" % [String(m.get("why", "")), JSON.stringify(m.get("info", {}))])
 			"snap":
 				_snap = m.duplicate()
 				_snap_buf = PackedByteArray()
@@ -622,6 +657,12 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	var err := SaveSystem.from_json(text, s)
 	if err != "":
 		_end("The world did not load: " + err)
+		return
+	if ls.sim != null:                 # a resync: the host's world replaces mine at my "rs" bundle (Lockstep.client_snap)
+		var u := int(_snap.u)
+		var roster: Dictionary = _snap.roster
+		_snap = {}
+		ls.client_snap(s, u, roster)
 		return
 	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
@@ -657,6 +698,10 @@ func _update_line() -> void:
 	var t := ""
 	if ls.stopped != "":
 		t = ls.stopped + " Leave and rejoin to continue."
+	elif ls.out_of_step != "" or ls.awaiting_world():
+		t = "Your world fell out of step with the host's. Reloading it..."
+	elif _note != "" and Time.get_ticks_msec() < _note_until:
+		t = _note
 	elif ls.sim != null and ls.stall_ms() > STALL_NOTICE_MS:
 		if role == "host":
 			var names: Array = []

@@ -30,9 +30,13 @@ class Loop extends RefCounted:
 		host.bundle_out.connect(func(t): to_cl.append(["b", t]))
 		host.snapshot_out.connect(func(slots, u, text): to_cl.append(["snap", [u, text, host.roster.duplicate(true)]]))
 		host.desynced.connect(func(i): desyncs.append(i))
-		cl.desynced.connect(func(i): desyncs.append(i))
+		cl.desynced.connect(_cl_desync)
 		cl.to_host.connect(func(m): (held if cut else to_host).append(JSON.stringify(m)))
 		cl.reloaded.connect(func(_s): reloads += 1)
+	## As the session does: the client tells the host it saw a desync (a second trigger for the reload).
+	func _cl_desync(i: Dictionary) -> void:
+		desyncs.append(i)
+		(held if cut else to_host).append(JSON.stringify({"t": "desync_seen", "info": i}))
 	## Drop the lambdas (they hold this Loop: a cycle) so the sims are freed.
 	func dispose() -> void:
 		for o in [host, cl]:
@@ -55,7 +59,10 @@ class Loop extends RefCounted:
 				var s2 = Sim.new()
 				SaveSystem.from_json(m[1][1], s2)
 				var r = JSON.parse_string(JSON.stringify(m[1][2]))
-				cl.start_client(s2, 1, m[1][0], r)
+				if cl.sim != null:
+					cl.client_snap(s2, m[1][0], r)        # a resync (Session._snap_chunk does the same)
+				else:
+					cl.start_client(s2, 1, m[1][0], r)
 		to_cl.clear()
 		for t in to_host:
 			var m = JSON.parse_string(t)
@@ -63,6 +70,8 @@ class Loop extends RefCounted:
 				host.host_input(1, int(m.u), m.c)
 			elif m.t == "hash":
 				host.host_hash(1, int(m.u), int(m.h), int(m.tick))
+			elif m.t == "desync_seen":
+				host.host_resync(1, int(m.info.turn))
 		to_host.clear()
 	## Up to n host turns, each followed by the client catching up; bots act on their own machine.
 	func run(n: int, hb = null, cb = null) -> void:
@@ -130,6 +139,57 @@ func test_lockstep_join_round_trip_mid_game(t) -> void:
 	t.check(L.desyncs.is_empty(), "no desync after a mid-game join: %s" % [L.desyncs])
 	L.dispose()
 
+## The guard for desync recovery (a player reloads the host's world mid-game): with two colonies and both players
+## acting, a world loaded from the host's save mid-run equals the live one, then and at every later turn, when a
+## replica fed the host's bundles runs it beside the live game.
+func test_lockstep_two_player_save_load_mid_run_equals_live(t) -> void:
+	var L := Loop.new(31337)
+	var hb := Bot.new(0)
+	var cb := Bot.new(1)
+	L.run(120, hb)
+	L.join()
+	L.run(240, hb, cb)
+	t.check(L.cl.sim != null and L.desyncs.is_empty(), "two colonies running, no desync: %s" % [L.desyncs])
+	t.check(L.host.sim.players.size() >= 2, "two colonies (%d)" % L.host.sim.players.size())
+	var copy = Sim.new()
+	var err := SaveSystem.from_json(SaveSystem.to_json(L.host.sim, L.host.settings_version), copy)
+	t.check(err == "", "the save loads: '%s'" % err)
+	t.check(Lockstep.state_hash(copy) == Lockstep.state_hash(L.host.sim), "loaded == live at tick %d" % L.host.sim.tick)
+	var feed: Array = []
+	var tap := func(tx: String) -> void: feed.append(tx)
+	L.host.bundle_out.connect(tap)
+	var rep = Lockstep.new()
+	rep.pace = false
+	rep.start_client(copy, 9, L.host.turn, L.host.roster.duplicate(true))
+	var rounds := 0
+	for r in 6:
+		L.run(Lockstep.HASH_EVERY * 2, hb, cb)
+		for tx in feed:
+			rep.client_bundle(JSON.parse_string(tx))
+		feed.clear()
+		while rep.ready():
+			rep.run_next()
+		if rep.turn != L.host.turn:
+			t.check(false, "round %d: the replica is at turn %d, the host at %d" % [r, rep.turn, L.host.turn])
+			break
+		var same: bool = Lockstep.state_hash(rep.sim) == Lockstep.state_hash(L.host.sim)
+		t.check(same, "round %d: loaded copy == live at turn %d (tick %d)" % [r, rep.turn, L.host.sim.tick])
+		if not same:
+			break
+		rounds += 1
+	var cps := 0
+	for u in rep._hashes:
+		if L.host._hashes.has(u):
+			t.check(int(rep._hashes[u]) == int(L.host._hashes[u]), "checkpoint %d agrees" % int(u))
+			cps += 1
+	t.check(rounds == 6 and cps >= 6, "%d rounds, %d checkpoints compared" % [rounds, cps])
+	t.check(L.desyncs.is_empty(), "the live game stayed in step: %s" % [L.desyncs])
+	L.host.bundle_out.disconnect(tap)
+	rep.stop()
+	L.dispose()
+
+## A desync is reported with its tick, then heals by itself: the client reloads the host's world (no rejoin), nobody
+## stops, and the next checkpoints agree.
 func test_lockstep_desync_is_reported_with_tick(t) -> void:
 	var L := Loop.new(99)
 	L.join()
@@ -140,8 +200,24 @@ func test_lockstep_desync_is_reported_with_tick(t) -> void:
 	if not L.desyncs.is_empty():
 		var d: Dictionary = L.desyncs[0]
 		t.check(int(d.tick) > 0 and int(d.turn) > 0, "desync has a tick: %s" % [d])
-	t.check(L.host.stopped.begins_with("Desync at tick") or L.cl.stopped.begins_with("Desync at tick"),
-		"clear message: '%s' / '%s'" % [L.host.stopped, L.cl.stopped])
+		t.check(String(d.get("why", "")).begins_with("Desync at tick"), "clear message: '%s'" % String(d.get("why", "")))
+	t.check(L.host.stopped == "" and L.cl.stopped == "", "nobody stops: '%s' / '%s'" % [L.host.stopped, L.cl.stopped])
+	t.check(L.host.resyncs == 1 and L.cl.resyncs == 1, "the host sent its world once, the client loaded it once (%d, %d)"
+		% [L.host.resyncs, L.cl.resyncs])
+	t.check(L.cl.out_of_step == "" and not L.cl.awaiting_world(), "the client is back in step: '%s'" % L.cl.out_of_step)
+	var n := L.desyncs.size()
+	L.run(Lockstep.HASH_EVERY * 4)
+	t.check(L.desyncs.size() == n, "no desync after the reload: %s" % [L.desyncs.slice(n)])
+	var same := 0
+	for u in L.cl._hashes:
+		if L.host._hashes.has(u):
+			t.check(int(L.cl._hashes[u]) == int(L.host._hashes[u]), "checkpoint %d agrees after the reload" % int(u))
+			same += 1
+	t.check(same >= 3, "%d checkpoints compared after the reload" % same)
+	while L.cl.ready():
+		L.cl.run_next()
+	t.check(L.cl.turn == L.host.turn and Lockstep.state_hash(L.cl.sim) == Lockstep.state_hash(L.host.sim),
+		"same world at turn %d / %d" % [L.cl.turn, L.host.turn])
 	L.dispose()
 
 func test_lockstep_stalled_player_pauses_the_world(t) -> void:
