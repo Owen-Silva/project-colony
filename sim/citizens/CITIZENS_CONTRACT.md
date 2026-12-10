@@ -312,5 +312,5 @@ Owen: "every family won't have a farm"; families buy from each other's businesse
   A good it holds below max(SURPLUS_KEEP, sell_cap) keeps its surplus value while the market is short of it; a food
   business keeps working for market while food was short at the last market day, up to a day of output past its keep.
 - Food's value in a project's payback (`_gain_day`) includes the market food shortage (`BP + short_bp[FOOD]`).
-- Nothing new is saved: every input (kind_count, plans, short_days, the shortage list) is already in the save and in
-  `canonical()`.
+- Nothing new is saved: every input is already saved (`kind_count` from the indexed buildings, plans, `short_days`,
+  the shortage list `short`); `canonical()` carries `short_days`, the plans and the barter state the list comes from.
