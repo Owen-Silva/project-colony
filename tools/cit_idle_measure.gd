@@ -1,0 +1,313 @@
+extends SceneTree
+## Lane cit-idle measure (2026-12-10): "half the population is just idle". One citizens-ON world played by the
+## stage 3 brain (tests/test_stage3_pacing.gd S3Player, as tools/cit_herd_measure.gd) for --min game minutes, printing
+## CITIDLE lines. READ-ONLY on the sim (agents, buildings, orders.idle_count, cit crew / short_days), so the same file
+## runs unchanged on a base tree and a lane tree (tools/qa/cloud_cit_idle.sh copies it in). CPU-heavy: cloud only.
+##   godot --headless --path . -s tools/cit_idle_measure.gd -- --seed=7 [--diff=1] [--min=360] [--crew=player|default]
+## --crew=player: the brain manages the works crew as in the pacing test (raises places and pay). --crew=default:
+## the brain never touches the crew (the slots stay at the new world's start), like a player who never opens the
+## Government screen. Everything else the brain does (public buildings, research, orders) is the same.
+##
+## Every half game minute (7 of 10 samples a day are daytime), each able adult (Families.can_work, in a household):
+##   night       sim day_time >= NIGHT_START: "asleep" (whatever their job)
+##   biz         job BUILDING at a family building          site     job SITE (their family's project)
+##   commons     job COMMONS (by hand for the family)        bounty   job BOUNTY
+##   crew_at     job CREW at a public building (b != 0)      crew_free job CREW, no building
+##   haul        job NONE carrying or hauling                 rest     job NONE, anything else (wander / waiting)
+##   other       anything else
+## hud = what the v0.1.9 HUD "(N idle)" shows (orders.idle_count). still = a daytime adult standing: no task, a wait,
+## or a wander (what Owen sees on screen), any job. Each daytime rest / still adult gets one reason code (see _why).
+## pub_open = places at finished public buildings that could work (Automation._can_work) and have no worker.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Families = preload("res://sim/families.gd")
+const Automation = preload("res://sim/automation.gd")
+const S3 = preload("res://tests/test_stage3_pacing.gd")
+const TPM := 1800
+const STEP := 900
+const STARVE_HUN := 5
+const BUCKETS := ["asleep", "biz", "site", "commons", "bounty", "crew_at", "crew_free", "haul", "rest", "other"]
+const BUSY_K := {"gather": 1, "farm": 1, "mill": 1, "craft": 1, "build": 1, "tend": 1, "herd": 1, "douse": 1,
+	"area": 1, "free": 1}
+
+class IdlePlayer extends S3.S3Player:
+	var crew_auto := true
+
+	func _init(sd: int, diff: int) -> void:
+		super(sd, diff)
+
+	func _cit_crew() -> void:
+		if crew_auto:
+			super._cit_crew()
+
+var p
+var c
+
+func _arg(name: String, def: String) -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--%s=" % name):
+			return a.substr(name.length() + 3)
+	return def
+
+func _initialize() -> void:
+	var sd := _arg("seed", "7").to_int()
+	var def_diff := {1: Defs.Difficulty.PEACEFUL, 7: Defs.Difficulty.CHILL, 11: Defs.Difficulty.HARD}
+	var diff := _arg("diff", str(int(def_diff.get(sd, Defs.Difficulty.CHILL)))).to_int()
+	var minutes := _arg("min", "360").to_int()
+	var crew_mode := _arg("crew", "player")
+	var t0 := Time.get_ticks_msec()
+	var was: bool = Sim.citizens_new_worlds
+	Sim.citizens_new_worlds = true
+	p = IdlePlayer.new(sd, diff)
+	Sim.citizens_new_worlds = was
+	p.crew_auto = crew_mode != "default"
+	c = p.s.colony
+	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
+	if c.cit == null:
+		print("CITIDLE %s ERROR citizens are off in this world" % tag)
+		quit(1)
+		return
+	var bsum := {}          # bucket -> sum over daytime samples (asleep: over night samples)
+	var bmax := {}
+	for k in BUCKETS:
+		bsum[k] = 0
+		bmax[k] = 0
+	var why_sum := {}       # reason -> sum over daytime samples
+	var still_job := {}     # bucket -> daytime "still" sum
+	var nd := 0             # daytime samples
+	var nn := 0             # night samples
+	var adults_d := 0
+	var hud_d := 0
+	var hud_max := 0
+	var hud_n := 0
+	var hud_nmax := 0
+	var rest_d := 0
+	var rest_max := 0
+	var rest_n := 0
+	var still_d := 0
+	var still_max := 0
+	var pub_open_d := 0
+	var pub_open_max := 0
+	var pub_places_d := 0
+	var slots_d := 0
+	var hired_d := 0
+	var hungry_sum := 0
+	var hungry_max := 0
+	var starve_sum := 0
+	var starve_max := 0
+	var ns := 0
+	var first_tech := -1
+	var first_tech_id := ""
+	var samples := minutes * TPM / STEP
+	# per-hour daytime rest and still means (6 hours of 360 min)
+	var hour_rest := {}
+	var hour_still := {}
+	var hour_hud := {}
+	var hour_nd := {}
+	for i in samples:
+		p.run(STEP, "")
+		ns += 1
+		var night: bool = int(p.s.day_time) >= Defs.NIGHT_START
+		var hu := 0
+		var st := 0
+		for a in c.agents:
+			var h := int(a.get("hun", 0))
+			hu += int(h > 0)
+			st += int(h >= STARVE_HUN)
+		hungry_sum += hu
+		hungry_max = maxi(hungry_max, hu)
+		starve_sum += st
+		starve_max = maxi(starve_max, st)
+		var hud: int = int(c.orders.idle_count(c)) if c.orders != null else int(c.idle_count())
+		if first_tech < 0 and not c.tech.done.is_empty():
+			first_tech = (i + 1) * STEP / TPM
+			first_tech_id = str(c.tech.done.keys()[0])
+		if night:
+			nn += 1
+			hud_n += hud
+			hud_nmax = maxi(hud_nmax, hud)
+			var asl := 0
+			for a in c.agents:
+				if int(a.get("hh", 0)) != 0 and Families.can_work(a):
+					asl += 1
+			bsum["asleep"] += asl
+			bmax["asleep"] = maxi(bmax["asleep"], asl)
+			var rn := 0
+			for a in c.agents:
+				if int(a.get("hh", 0)) != 0 and Families.can_work(a) and int(a.get("job", 0)) == DC.Job.NONE:
+					rn += 1
+			rest_n += rn
+			continue
+		nd += 1
+		var hr := i * STEP / TPM / 60
+		hour_nd[hr] = int(hour_nd.get(hr, 0)) + 1
+		hud_d += hud
+		hud_max = maxi(hud_max, hud)
+		hour_hud[hr] = int(hour_hud.get(hr, 0)) + hud
+		# the town this sample: open public places, families with a finished business
+		var pub_open := 0
+		var pub_places := 0
+		for b in c.buildings:
+			if not b.done or int(b.get("own", 0)) != 0:
+				continue
+			var cap := int(Defs.bdef(b.kind).get("cap", 0))
+			if cap <= 0:
+				continue
+			pub_places += cap
+			if int(b.workers) < cap and Automation._can_work(c, b):
+				pub_open += cap - int(b.workers)
+		pub_open_d += pub_open
+		pub_open_max = maxi(pub_open_max, pub_open)
+		pub_places_d += pub_places
+		var biz := {}
+		for b in c.buildings:
+			var o := int(b.get("own", 0))
+			if o != 0 and b.done and DC.UNITS_DAY.has(String(b.kind)) and not DC.is_home(String(b.kind)):
+				biz[o] = true
+		var ct = c.cit
+		var slots := int(ct.gov.crew_slots)
+		var hired: int = ct.crew_ids().size()
+		slots_d += slots
+		hired_d += hired
+		var pf := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			pf += int(ct.pub[r])
+		var cnt := {}
+		for k in BUCKETS:
+			cnt[k] = 0
+		var still := 0
+		var rest := 0
+		var ad := 0
+		for a in c.agents:
+			if int(a.get("hh", 0)) == 0 or not Families.can_work(a):
+				continue
+			ad += 1
+			var bk := _bucket(a)
+			cnt[bk] += 1
+			var k: String = String(a.task.get("k", ""))
+			var is_still: bool = int(a.carry) < 0 and (k == "" or k == "wander")
+			if bk == "rest":
+				rest += 1
+			if is_still:
+				still += 1
+				still_job[bk] = int(still_job.get(bk, 0)) + 1
+			if bk == "rest" or is_still:
+				var w := _why(a, bk, biz, slots, hired, pub_open, pf)
+				why_sum[w] = int(why_sum.get(w, 0)) + 1
+		adults_d += ad
+		for k in BUCKETS:
+			bsum[k] += int(cnt[k])
+			bmax[k] = maxi(int(bmax[k]), int(cnt[k]))
+		rest_d += rest
+		rest_max = maxi(rest_max, rest)
+		still_d += still
+		still_max = maxi(still_max, still)
+		hour_rest[hr] = int(hour_rest.get(hr, 0)) + rest
+		hour_still[hr] = int(hour_still.get(hr, 0)) + still
+	var fd := float(maxi(1, nd))
+	var fn := float(maxi(1, nn))
+	var parts := PackedStringArray()
+	for k in BUCKETS:
+		var m: float = (bsum[k] / fn) if k == "asleep" else (bsum[k] / fd)
+		parts.append("%s=%.2f/%d" % [k, m, int(bmax[k])])
+	print("CITIDLE %s day buckets (mean/max per daytime sample; asleep per night sample) %s" % [tag, " ".join(parts)])
+	print("CITIDLE %s day adults_mean=%.2f hud_mean=%.2f hud_max=%d rest_mean=%.2f rest_max=%d still_mean=%.2f still_max=%d" % [
+		tag, adults_d / fd, hud_d / fd, hud_max, rest_d / fd, rest_max, still_d / fd, still_max])
+	print("CITIDLE %s night hud_mean=%.2f hud_max=%d rest_mean=%.2f" % [tag, hud_n / fn, hud_nmax, rest_n / fn])
+	var sj := PackedStringArray()
+	for k in BUCKETS:
+		if still_job.has(k):
+			sj.append("%s=%.2f" % [k, int(still_job[k]) / fd])
+	print("CITIDLE %s still_by_job %s" % [tag, " ".join(sj) if sj.size() > 0 else "-"])
+	var wk := why_sum.keys()
+	wk.sort()
+	var wp := PackedStringArray()
+	for k in wk:
+		wp.append("%s=%.2f" % [k, int(why_sum[k]) / fd])
+	print("CITIDLE %s why (rest or still, mean per daytime sample) %s" % [tag, " ".join(wp) if wp.size() > 0 else "-"])
+	print("CITIDLE %s public open_mean=%.2f open_max=%d places_mean=%.2f crew_slots_mean=%.2f crew_hired_mean=%.2f" % [
+		tag, pub_open_d / fd, pub_open_max, pub_places_d / fd, slots_d / fd, hired_d / fd])
+	var hp := PackedStringArray()
+	for hr in hour_nd.keys():
+		var hn := float(maxi(1, int(hour_nd[hr])))
+		hp.append("h%d:hud=%.1f,rest=%.1f,still=%.1f" % [hr, int(hour_hud.get(hr, 0)) / hn, int(hour_rest.get(hr, 0)) / hn,
+			int(hour_still.get(hr, 0)) / hn])
+	print("CITIDLE %s by_hour %s" % [tag, " ".join(hp)])
+	var fs := float(maxi(1, ns))
+	var stt: Dictionary = c.cit.stats()
+	print("CITIDLE %s hunger hungry_mean=%.2f hungry_max=%d starving_mean=%.2f starving_max=%d" % [tag, hungry_sum / fs,
+		hungry_max, starve_sum / fs, starve_max])
+	print("CITIDLE %s tech first=%s first_id=%s done=%d" % [tag, str(first_tech) if first_tech >= 0 else "never",
+		first_tech_id if first_tech_id != "" else "-", c.tech.done.size()])
+	print("CITIDLE %s stats %s" % [tag, _kv(stt)])
+	print("CITIDLE END %s min=%d pop=%d hh=%d deaths=%d cpu=%ds hash=%d" % [tag, minutes, c.population(),
+		c.cit.household_ids().size(), int(p.deaths), (Time.get_ticks_msec() - t0) / 1000, p.s.state_hash()])
+	quit(0)
+
+func _bucket(a: Dictionary) -> String:
+	var job := int(a.get("job", 0))
+	match job:
+		DC.Job.BUILDING:
+			return "biz"
+		DC.Job.SITE:
+			return "site"
+		DC.Job.COMMONS:
+			return "commons"
+		DC.Job.BOUNTY:
+			return "bounty"
+		DC.Job.CREW:
+			return "crew_at" if int(a.b) != 0 else "crew_free"
+		DC.Job.NONE:
+			var k: String = String(a.task.get("k", ""))
+			if int(a.carry) >= 0 or k == "haul":
+				return "haul"
+			if int(a.b) != 0:
+				return "other"
+			return "rest"
+	return "other"
+
+## One reason code for a daytime adult resting (job NONE) or standing still.
+func _why(a: Dictionary, bk: String, biz: Dictionary, slots: int, hired: int, pub_open: int, pf: int) -> String:
+	var k: String = String(a.task.get("k", ""))
+	var ws := "" if bk == "rest" else "still_"
+	if String(a.task.get("k", "")) == "shelter":
+		return ws + "sheltering"
+	match bk:
+		"commons", "crew_free", "bounty":
+			var r := int(a.get("jt", 0))
+			if bk == "crew_free":
+				r = Defs.Res.LOGS
+			if bk == "bounty":
+				r = int(c.cit.gov.bounty_res(int(a.get("jt", 0))))
+			if r >= 0 and int(c.room_for(r)) <= 0:
+				return ws + bk + "_storage_full"
+			return ws + bk + "_no_target_or_wait"
+		"biz":
+			return ws + "biz_wait"
+		"site":
+			return ws + "site_wait"
+		"crew_at":
+			return ws + "crew_at_wait"
+		"haul", "other":
+			return ws + bk
+	# job NONE
+	var hid := int(a.get("hh", 0))
+	var fam := "biz" if biz.has(hid) else "nobiz"
+	var crew_open: bool = hired < slots
+	if not crew_open and pub_open > 0:
+		return ws + "crew_full_pub_open_" + fam + ("_slots0" if slots == 0 else "")
+	if crew_open and pf / (hired + 1) <= 0:
+		return ws + "crew_open_nopay_" + fam
+	if crew_open:
+		return ws + "crew_open_" + fam + ("_pub_open" if pub_open > 0 else "")
+	return ws + "no_pub_work_" + fam + ("_wander" if k == "wander" else "")
+
+static func _kv(d: Dictionary) -> String:
+	var ks := d.keys()
+	ks.sort()
+	var out := PackedStringArray()
+	for k in ks:
+		out.append("%s=%s" % [str(k).replace(" ", "_"), str(d[k])])
+	return " ".join(out) if out.size() > 0 else "-"
