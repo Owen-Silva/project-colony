@@ -58,6 +58,15 @@ var _commons := {}                # derived: hid * 8 + res -> stand-in building 
 var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
 var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+# derived (lane charter-perf; never saved): the firm sync cache (_firm_sync / _firm_rows). Per handover row: building
+# id, owner household, ceil(firm workers / ECON_SCALE), the kind the cap was read for ("" = not yet) and min(cap, that).
+var _fs_econ = null
+var _fs_snap: Array = []
+var _fs_bid := PackedInt64Array()
+var _fs_owner := PackedInt64Array()
+var _fs_need := PackedInt64Array()
+var _fs_want := PackedInt64Array()
+var _fs_kind: Array = []
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
 #  think: room_for, reach, cands; full check: total, enclosed, cut_off, gather, field, colony part]. The probe slots
@@ -364,24 +373,48 @@ func step(tick: int) -> void:
 ## a firm's building keeps min(cap, ceil(firm workers / ECON_SCALE)) visible workers. Every tick (after the economy's
 ## hour ran), a few compares per firm; a building over the count lets its highest-id workers go, one under it takes
 ## idle grown-ups: the owning family's first, then anyone's, ascending id. Nothing here when the counts already match.
+## (Lane charter-perf: the rows and each firm's ceil(workers / ECON_SCALE) are cached and rebuilt only when the economy
+## state they come from changed (econ.handover_same); the cap is looked up again only when a building's kind changes.
+## Same rows, same order, same counts as reading them every tick: the results are identical.)
 func _firm_sync() -> void:
 	var e = c.econ
 	if e == null or not e.chartered():
 		return
-	var scale := ECON_SCALE
-	for row in e.handover_firms():
-		var b = c.building(int(row[0]))
+	if not is_same(e, _fs_econ) or not e.handover_same(_fs_snap):
+		_firm_rows(e)
+	for i in _fs_bid.size():
+		var b = c.building(_fs_bid[i])
 		if b == null or not b.done:
 			continue
-		var w := 0
-		for k in DE.WORK_CLS:
-			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
-		var want: int = mini(int(Defs.bdef(b.kind).get("cap", 0)), (w + scale - 1) / scale)
+		if b.kind != _fs_kind[i]:
+			_fs_kind[i] = b.kind
+			_fs_want[i] = mini(int(Defs.bdef(b.kind).get("cap", 0)), _fs_need[i])
+		var want: int = _fs_want[i]
 		var have := int(b.workers)
 		if have > want:
 			_firm_shed(int(b.id), have - want)
 		elif have < want:
-			_firm_take(int(b.id), int(row[2]), want - have)
+			_firm_take(int(b.id), _fs_owner[i], want - have)
+
+## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
+func _firm_rows(e) -> void:
+	_fs_econ = e
+	_fs_snap = e.handover_snap()
+	_fs_bid.clear()
+	_fs_owner.clear()
+	_fs_need.clear()
+	_fs_want.clear()
+	_fs_kind.clear()
+	var scale := ECON_SCALE
+	for row in e.handover_firms():
+		var w := 0
+		for k in DE.WORK_CLS:
+			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
+		_fs_bid.append(int(row[0]))
+		_fs_owner.append(int(row[2]))
+		_fs_need.append((w + scale - 1) / scale)
+		_fs_want.append(0)
+		_fs_kind.append("")
 
 func _firm_shed(bid: int, n: int) -> void:
 	var i: int = c.agents.size() - 1

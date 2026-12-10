@@ -115,6 +115,10 @@ func _micro(s) -> void:
 	var t2 := Time.get_ticks_usec()
 	print("CITPROF micro handover_firms_us=%.1f firm_loop_us=%.1f rows=%d mismatched_rows=%d" % [
 		float(t1 - t0) / N, float(t2 - t1) / N, e.handover_firms().size(), mism / N])
+	var t3 := Time.get_ticks_usec()
+	for i in N:
+		c.cit_host._firm_sync()     # (after the run; with every count matched this changes nothing)
+	print("CITPROF micro firm_sync_us=%.1f" % (float(Time.get_ticks_usec() - t3) / N))
 	var idle := 0
 	for ag in c.agents:
 		if HostColony._firm_idle(ag):
