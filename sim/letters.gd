@@ -19,6 +19,8 @@ extends RefCounted
 ## marks_list: Array of {to, from, x, y}: the first delivered letter from a colony to a player places a map
 ##   marker at the sender's home tile (x, y) for that recipient.
 
+const Defs = preload("res://sim/defs.gd")   # (not an autoload: every sim file preloads it)
+
 const MAX_TEXT := 280
 const MAX_OUT := 3          # couriers on the road (either leg) per player
 const KEEP := 50            # letters kept per player (sent + received); older ones are dropped
@@ -223,5 +225,465 @@ static func _face(keys: PackedInt32Array, i: int) -> int:
 	return 1 if dx >= 0 else -1
 
 # --- sim side (letters-sim lane) -----------------------------------------------------------
-# apply_letter(sim, p, cmd), apply_read(sim, p, cmd), step(sim), on_restart(sim, pid), canonical() -> Array,
-# to_dict() -> Dictionary, from_dict(d) -> void. See handoffs/letters.md.
+# apply_letter(sim, p, cmd), apply_read(sim, p, cmd), step(sim), on_restart(sim, pid), has_state(), canonical() -> Array,
+# to_dict() -> Dictionary, from_dict(sim, d) -> void. See handoffs/letters.md.
+#
+# Each courier record also holds "agent": the colonist's own dictionary while it is away (out of colony.agents, but
+# still in colony.population() through colony.couriers, its household and its family). Every rule here is integer
+# and ordered (letters and couriers in id order, army rows in row order), so peers agree tick for tick.
+
+const CourierRoute = preload("res://sim/courier_route.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const CA = preload("res://sim/colony_army.gd")
+const Families = preload("res://sim/families.gd")
+const Commands = preload("res://sim/commands.gd")
+
+const PVP_EVERY := 15                     # ticks between PvP checks while a courier is on its way out
+const PVP_REACH := Defs.SUB * 3 / 2       # 1.5 tiles (SUB, Euclidean)
+const FAR := 1 << 50                      # next_due with nothing due (exact as a JSON double)
+const HASH_P := 2147483647
+
+var next_id := 1                          # next letter (= courier) id
+
+## Lane letters (Sim._run "letter"): p writes to cmd.to. Every refusal is one event to p and changes nothing.
+func apply_letter(sim, p: int, cmd: Dictionary) -> void:
+	var to := int(cmd.get("to", -1))
+	var rp = sim.player(to)
+	if to == p:
+		sim.event("You can't send a letter to yourself.", p)
+		return
+	if rp == null or rp.colony == null:
+		sim.event("There is no such player to write to.", p)
+		return
+	if bool(rp.defeated):
+		sim.event("%s's colony has fallen; no courier can reach it." % _name(rp), p)
+		return
+	var text := clean(String(cmd.get("text", "")))
+	if text == "":
+		sim.event("The letter is empty.", p)
+		return
+	var rs := String(cmd.get("res", ""))
+	var n := int(cmd.get("n", 0))
+	var r := -1
+	if rs != "" or n != 0:
+		if not Commands.GIFTABLE.has(rs):
+			sim.event("That can't be sent as a gift.", p)
+			return
+		if n < 0 or n > GIFT_CAP:
+			sim.event("A courier carries at most %d of a gift." % GIFT_CAP, p)
+			return
+		if n > 0:
+			r = Defs.res_index(rs)
+	var sp = sim.players[p]
+	var col = sp.colony
+	if r >= 0:
+		var free := maxi(0, int(col.stock[r]) - int(col.stock_reserved[r]))
+		if col.cit != null:
+			free = mini(free, int(col.cit.public_stock(r)))
+		if free < n:
+			sim.event("Not enough %s to send %d (%d free)." % [rs.replace("_", " "), n, free], p)
+			return
+	else:
+		n = 0
+	if out_count(p) >= MAX_OUT:
+		sim.event("All %d of your couriers are already on the road." % MAX_OUT, p)
+		return
+	if col.agents.size() <= 1:
+		sim.event("Your colony needs more than one colonist to spare a courier.", p)
+		return
+	var a = _pick(col)
+	if a == null:
+		sim.event("No colonist is free to carry the letter.", p)
+		return
+	var route: PackedInt32Array = CourierRoute.plan(sim.world, col.home, rp.colony.home)
+	if route.is_empty():
+		sim.event("No land route to %s's colony." % _name(rp), p)
+		return
+	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
+	if int(a.b) != 0 or not (a.get("task", {}) as Dictionary).is_empty():
+		col._release(a)
+		if int(a.b) != 0:
+			var wb = col.building(int(a.b))
+			if wb != null:
+				wb.workers -= 1
+			a.b = 0
+		a.task = {}
+	if not (a.get("path", []) as Array).is_empty():
+		a.path = []
+	a.inside = false
+	col.agents.erase(a)
+	col.couriers += 1
+	var got := 0
+	if r >= 0:
+		got = col.withdraw(r, n)
+	var now: int = sim.tick
+	var id := next_id
+	next_id += 1
+	letters.append({"id": id, "from": p, "to": to, "text": text, "res": r, "n": got, "got": -1, "sent": now,
+		"state": "road", "at": -1, "read": false})
+	couriers.append({"id": id, "pid": p, "to": to, "letter": id, "leg": 0, "path": route, "t0": now, "res": r,
+		"n": got, "lost": false, "agent": a})
+	_news("sent", p, to, id, r, got, -1)
+	_trim(p)
+	_trim(to)
+	_reschedule(now)
+
+## Lane letters (Sim._run "letter_read"): p marks delivered letters addressed to p as read.
+func apply_read(_sim, p: int, cmd: Dictionary) -> void:
+	var ids = cmd.get("ids", [])
+	if typeof(ids) != TYPE_ARRAY and typeof(ids) != TYPE_PACKED_INT32_ARRAY and typeof(ids) != TYPE_PACKED_INT64_ARRAY:
+		return
+	var want := {}
+	for v in ids:
+		want[int(v)] = true
+	var hit := false
+	for l in letters:
+		if want.has(int(l.id)) and int(l.to) == p and String(l.state) == "delivered" and not bool(l.read):
+			l.read = true
+			hit = true
+	if hit:
+		version += 1
+
+## The sim's gate: `if letters != null and tick >= letters.next_due: letters.step(self)` (acting player 0).
+func step(sim) -> void:
+	var now: int = sim.tick
+	if now % PVP_EVERY == 0:
+		_pvp_pass(sim, now)
+	var i := 0
+	while i < couriers.size():
+		var c: Dictionary = couriers[i]
+		if int(c.leg) == 0 and now >= leg_end(c):
+			_arrive(sim, c, now)
+		if int(c.leg) == 1 and now >= leg_end(c):
+			_home(sim, c)
+			couriers.remove_at(i)
+			forget(c)
+			continue
+		i += 1
+	_reschedule(now)
+
+## A restart of pid (relations H11, Sim._rel_restart, where the old colony's soldiers go): the old colony's couriers
+## are gone with it, their letters still on the road are lost. Couriers walking TO pid carry on (they deliver into
+## pid's colony of the day).
+func on_restart(sim, pid: int) -> void:
+	var now: int = sim.tick
+	var hit := false
+	var i := 0
+	while i < couriers.size():
+		var c: Dictionary = couriers[i]
+		if int(c.pid) != pid:
+			i += 1
+			continue
+		var l := letter(int(c.letter))
+		if not l.is_empty() and String(l.state) == "road":
+			l.state = "lost"
+			l.at = now
+			_news("lost", pid, int(c.to), int(c.letter), int(c.res), int(c.n), 0)
+		couriers.remove_at(i)
+		forget(c)
+		hit = true
+	if hit:
+		_trim(pid)
+		_reschedule(now)
+
+func has_state() -> bool:
+	return not letters.is_empty() or not couriers.is_empty() or not marks_list.is_empty()
+
+## Hashed state (ints only; text and the colonist dict by a stable codepoint hash, never String.hash()).
+func canonical() -> Array:
+	var a: Array = [next_id, next_due, letters.size(), couriers.size(), marks_list.size()]
+	for l in letters:
+		a.append_array([int(l.id), int(l.from), int(l.to), _shash(String(l.text)), int(l.res), int(l.n), int(l.got),
+			int(l.sent), _state_code(String(l.state)), int(l.at), 1 if bool(l.read) else 0])
+	for c in couriers:
+		var keys: PackedInt32Array = c.path
+		var ag: Dictionary = c.agent
+		a.append_array([int(c.id), int(c.pid), int(c.to), int(c.letter), int(c.leg), keys.size(),
+			keys[0] if keys.size() > 0 else -1, keys[keys.size() - 1] if keys.size() > 0 else -1, _phash(keys),
+			int(c.t0), int(c.res), int(c.n), 1 if bool(c.lost) else 0,
+			int(ag.get("id", -1)), _shash(JSON.stringify(ag, "", true))])
+	for m in marks_list:
+		a.append_array([int(m.to), int(m.from), int(m.x), int(m.y)])
+	return a
+
+func to_dict() -> Dictionary:
+	var cl: Array = []
+	for c in couriers:
+		var pa: Array = []
+		for k in (c.path as PackedInt32Array):
+			pa.append(k)
+		cl.append({"id": c.id, "pid": c.pid, "to": c.to, "letter": c.letter, "leg": c.leg, "path": pa, "t0": c.t0,
+			"res": c.res, "n": c.n, "lost": c.lost, "agent": (c.agent as Dictionary).duplicate(true)})
+	var ll: Array = []
+	for l in letters:
+		ll.append((l as Dictionary).duplicate())
+	var ml: Array = []
+	for m in marks_list:
+		ml.append((m as Dictionary).duplicate())
+	return {"letters": ll, "couriers": cl, "marks": ml, "next_id": next_id, "next_due": next_due}
+
+## Load (after every player's colony): ints back from JSON doubles, the derived caches and colony.couriers rebuilt.
+func from_dict(sim, d: Dictionary) -> void:
+	letters.clear()
+	couriers.clear()
+	marks_list.clear()
+	_cum.clear()
+	news.clear()
+	for e in d.get("letters", []):
+		letters.append({"id": int(e.id), "from": int(e.from), "to": int(e.to), "text": String(e.text),
+			"res": int(e.res), "n": int(e.n), "got": int(e.got), "sent": int(e.sent), "state": String(e.state),
+			"at": int(e.at), "read": bool(e.read)})
+	for e in d.get("couriers", []):
+		var keys := PackedInt32Array()
+		for k in e.get("path", []):
+			keys.append(int(k))
+		couriers.append({"id": int(e.id), "pid": int(e.pid), "to": int(e.to), "letter": int(e.letter),
+			"leg": int(e.leg), "path": keys, "t0": int(e.t0), "res": int(e.res), "n": int(e.n), "lost": bool(e.lost),
+			"agent": CA._ints(e.get("agent", {}))})
+	for e in d.get("marks", []):
+		marks_list.append({"to": int(e.to), "from": int(e.from), "x": int(e.x), "y": int(e.y)})
+	next_id = int(d.get("next_id", 1))
+	next_due = int(d.get("next_due", FAR))
+	recount(sim)
+	version += 1
+
+## colony.couriers (derived) = this player's couriers on the road.
+func recount(sim) -> void:
+	for pl in sim.players:
+		if pl.colony != null:
+			pl.colony.couriers = 0
+	for c in couriers:
+		var pl = sim.player(int(c.pid))
+		if pl != null and pl.colony != null:
+			pl.colony.couriers += 1
+
+# --- internals ------------------------------------------------------------------------------
+
+## The colonist who carries the letter: recruit order (idle first, then busy), able to work, up, empty-handed.
+static func _pick(col):
+	for pass_ in 2:
+		for a in col.agents:
+			if (int(a.b) == 0) != (pass_ == 0):
+				continue
+			if not Families.can_work(a) or bool(a.get("down", false)) or int(a.get("carry", -1)) >= 0:
+				continue
+			return a
+	return null
+
+## End of leg 0: deliver into the recipient's colony of the day (up to room_for; the rest rides home), turn round.
+func _arrive(sim, c: Dictionary, now: int) -> void:
+	var l := letter(int(c.letter))
+	var to := int(c.to)
+	var from := int(c.pid)
+	var got := 0
+	var rp = sim.player(to)
+	if not bool(c.lost) and int(c.res) >= 0 and int(c.n) > 0 and rp != null and rp.colony != null:
+		got = rp.colony.deposit_goods(int(c.res), int(c.n))
+		c.n = int(c.n) - got
+	if not l.is_empty() and String(l.state) == "road":
+		l.state = "delivered"
+		l.at = now
+		l.got = got
+	var sp = sim.player(from)
+	if sp != null and sp.colony != null and _mark_at(to, from) < 0:
+		marks_list.append({"to": to, "from": from, "x": int(sp.colony.home.x), "y": int(sp.colony.home.y)})
+	_news("arrived", from, to, int(c.letter), int(c.res), int(l.get("n", 0)) if not l.is_empty() else 0, got)
+	var keys: PackedInt32Array = c.path
+	var back := PackedInt32Array()
+	back.resize(keys.size())
+	for k in keys.size():
+		back[k] = keys[keys.size() - 1 - k]
+	c.path = back
+	c.leg = 1
+	c.t0 = now
+	forget(c)
+	_trim(from)
+	_trim(to)
+
+## End of leg 1: the colonist is back in colony.agents (id order) at the path's last tile, leftover goods stored.
+func _home(sim, c: Dictionary) -> void:
+	var from := int(c.pid)
+	var sp = sim.player(from)
+	if sp == null or sp.colony == null:
+		return
+	var col = sp.colony
+	var a: Dictionary = c.agent
+	var keys: PackedInt32Array = c.path
+	var t := Defs.key_tile(keys[keys.size() - 1]) if keys.size() > 0 else col.home
+	var x := t.x * Defs.SUB + Defs.SUB / 2
+	var y := t.y * Defs.SUB + Defs.SUB / 2
+	a.x = x; a.y = y; a.px = x; a.py = y
+	a.b = 0
+	a.task = {}
+	a.path = []
+	CA._insert_agent(col, a)
+	col.couriers = maxi(0, int(col.couriers) - 1)
+	var back := 0
+	if not bool(c.lost) and int(c.res) >= 0 and int(c.n) > 0:
+		back = col.deposit_goods(int(c.res), int(c.n))
+	c.n = 0
+	_news("home", from, int(c.to), int(c.letter), int(c.res), back, -1)
+
+## Every PVP_EVERY ticks with PvP on: the first live soldier (row order) of a player that can damage the sender,
+## within PVP_REACH of the tile an outgoing courier stands on, stops it. Hard (may_kill): the colonist dies.
+## Chill: knocked out, the letter and goods are lost and it walks home the way it came.
+func _pvp_pass(sim, now: int) -> void:
+	var rel = sim.relations
+	var army = sim.army
+	if rel == null or army == null or int(army.live) == 0 or not rel.pvp_on():
+		return
+	var i := 0
+	while i < couriers.size():
+		var c: Dictionary = couriers[i]
+		if int(c.leg) != 0 or bool(c.lost):
+			i += 1
+			continue
+		var sender := int(c.pid)
+		var t := tile_at(c, now)
+		var cx := t.x * Defs.SUB + Defs.SUB / 2
+		var cy := t.y * Defs.SUB + Defs.SUB / 2
+		var by := -1
+		var n: int = army.n
+		for u in n:
+			var st: int = army.state[u]
+			if st != AD.St.IDLE and st != AD.St.MOVE and st != AD.St.FIGHT:
+				continue
+			var o := AD.faction_pid(int(army.faction[u]))
+			if o < 0 or o == sender:
+				continue
+			var dy: int = int(army.y[u]) - cy
+			if dy > PVP_REACH or dy < -PVP_REACH:
+				continue
+			var dx := Defs.wrap_delta_sub(int(army.x[u]), cx)
+			if dx * dx + dy * dy > PVP_REACH * PVP_REACH:
+				continue
+			if not rel.can_damage(o, sender, now):
+				continue
+			by = o
+			break
+		if by < 0:
+			i += 1
+			continue
+		if _stop(sim, c, now, by, bool(rel.may_kill(by, sender))):
+			couriers.remove_at(i)
+			forget(c)
+			continue
+		i += 1
+
+## Returns true when the courier is gone (Hard: dead).
+func _stop(sim, c: Dictionary, now: int, by: int, kill: bool) -> bool:
+	var from := int(c.pid)
+	var to := int(c.to)
+	var l := letter(int(c.letter))
+	if not l.is_empty() and String(l.state) == "road":
+		l.state = "lost"
+		l.at = now
+	var n0 := int(c.n)
+	_news("lost", from, to, int(c.letter), int(c.res), n0, 0)
+	var ne := _news("stopped", from, to, int(c.letter), int(c.res), n0, 0)
+	ne["by"] = by
+	var sp = sim.player(from)
+	if kill:
+		if sp != null and sp.colony != null:
+			var col = sp.colony
+			col.couriers = maxi(0, int(col.couriers) - 1)
+			var a: Dictionary = c.agent
+			if col.cit_host != null:
+				col.cit_host.removed(a)          # the household loses a member (as colony._kill / on_unit_dead)
+			if col.families != null:
+				col.families.on_death(col, a, "battle")
+		_trim(from)
+		return true
+	# Chill: walk home from the tile it stood on, back along the path it came.
+	var keys: PackedInt32Array = c.path
+	var idx := 0                          # the tile it stands on (tile_at's half-step rule)
+	var cum := cum_of(c)
+	var dt := now - int(c.t0)
+	if dt > 0 and keys.size() > 1:
+		idx = _seg(cum, dt)
+		if dt >= cum[keys.size() - 1]:
+			idx = keys.size() - 1
+		elif (dt - cum[idx]) * 2 >= cum[idx + 1] - cum[idx]:
+			idx += 1
+	var back := PackedInt32Array()
+	back.resize(idx + 1)
+	for k in idx + 1:
+		back[k] = keys[idx - k]
+	c.path = back
+	c.leg = 1
+	c.t0 = now
+	c.lost = true
+	c.n = 0
+	forget(c)
+	_trim(from)
+	return false
+
+## Keep the newest KEEP letters pid is part of (sent or received); never drop one on the road.
+func _trim(pid: int) -> void:
+	var cnt := 0
+	for l in letters:
+		if int(l.from) == pid or int(l.to) == pid:
+			cnt += 1
+	if cnt <= KEEP:
+		return
+	var i := 0
+	while cnt > KEEP and i < letters.size():
+		var l: Dictionary = letters[i]
+		if (int(l.from) == pid or int(l.to) == pid) and String(l.state) != "road":
+			letters.remove_at(i)
+			cnt -= 1
+			continue
+		i += 1
+
+func _reschedule(now: int) -> void:
+	var nd := FAR
+	var out := false
+	for c in couriers:
+		nd = mini(nd, leg_end(c))
+		if int(c.leg) == 0 and not bool(c.lost):
+			out = true
+	if out:
+		nd = mini(nd, (now / PVP_EVERY + 1) * PVP_EVERY)
+	next_due = maxi(nd, now + 1) if nd != FAR else FAR
+	version += 1
+
+func _mark_at(to: int, from: int) -> int:
+	for i in marks_list.size():
+		var m: Dictionary = marks_list[i]
+		if int(m.to) == to and int(m.from) == from:
+			return i
+	return -1
+
+func _news(kind: String, from: int, to: int, id: int, res: int, n: int, kept: int) -> Dictionary:
+	var e := {"kind": kind, "from": from, "to": to, "letter": id, "res": res, "n": n, "kept": kept}
+	news.append(e)
+	while news.size() > NEWS_CAP:
+		news.pop_front()
+	version += 1
+	return e
+
+static func _name(p) -> String:
+	return String(p.name) if String(p.name) != "" else "another player"
+
+static func _state_code(st: String) -> int:
+	match st:
+		"road":
+			return 0
+		"delivered":
+			return 1
+		"lost":
+			return 2
+	return 3
+
+## Stable text hash: Unicode codepoints, rolling mod 2^31-1 (the same on every OS and build).
+static func _shash(s: String) -> int:
+	var h := s.length()
+	for i in s.length():
+		h = (h * 31 + s.unicode_at(i)) % HASH_P
+	return h
+
+static func _phash(keys: PackedInt32Array) -> int:
+	var h := 0
+	for k in keys:
+		h = (h * 31 + k) % HASH_P
+	return h
