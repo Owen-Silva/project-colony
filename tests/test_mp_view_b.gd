@@ -6,6 +6,7 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const MapView = preload("res://game/map_view.gd")
+const Explore = preload("res://sim/explore.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")
 const SEED := 4242
@@ -61,6 +62,14 @@ static func _duo(t):
 	t.check(p != null and s.players.size() == 2, "second player landed")
 	return s if p != null else null
 
+## Test poke: tile (tx, ty) explored and live in explore `ex`.
+static func _see(ex, tx: int, ty: int) -> void:
+	var cx := posmod(tx, Defs.WORLD_W) / Explore.CELL
+	var cy := ty / Explore.CELL
+	var ck := Explore.chunk_of_cell(cx, cy)
+	ex.masks[ck] = Explore._mask(ex.masks.get(ck, 0)) | Explore.cell_bit(cx, cy)
+	ex.counts[Explore.cell_key(cx, cy)] = 1
+
 func test_mp_view_b_solo_reads_compat_fields(t) -> void:
 	var s = _solo()
 	t.check(not MapView.is_mp(s), "one player is not MP")
@@ -89,6 +98,12 @@ func test_mp_view_b_marks_every_colony_and_hero(t) -> void:
 		return
 	var v := FakeView.new()
 	v.me = 1
+	# PvP fog (lane fogm): player 0's buildings show to me (1) only where I have explored, its hero only in my live
+	# vision; let me see them here (the fog itself is tested in test_mp_view_fogm).
+	var ex1 = s.players[1].explore
+	for b in s.players[0].colony.buildings:
+		_see(ex1, int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
+	_see(ex1, s.hero_x / Defs.SUB, s.hero_y / Defs.SUB)
 	var o := Recorder.new()
 	MapView.draw_marks(o, v, s, 0)
 	for pid in 2:

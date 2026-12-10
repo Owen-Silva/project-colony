@@ -14,6 +14,7 @@ const Commands = preload("res://sim/commands.gd")
 const Explore = preload("res://sim/explore.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
+const MeView = preload("res://game/me_view.gd")
 
 var root: Control
 var panel: PanelContainer
@@ -31,6 +32,7 @@ var x_edit: LineEdit
 var y_edit: LineEdit
 
 var sim = null
+var me := 0                   # MP-VIEW: my pid (main._push_me); my waypoints = MY explore in a shared world
 var wp_id := 0                # 0 = a new waypoint
 var tile := Vector2i.ZERO
 var color := 0
@@ -135,17 +137,22 @@ func _init() -> void:
 # --- Public API ------------------------------------------------------------------------
 
 ## A new waypoint at tile (x, y): name prefilled "Waypoint N", the next colour in turn.
+## MP-VIEW: my explore (waypoints) in a shared world; N = 1 (or a stand-in sim): the sim's explore, as before.
+func _ex(s):
+	var ps = s.get(&"players")
+	return MeView.explore(s, me) if ps != null and ps.size() > 1 else s.explore
+
 func open_new(p_sim, x: int, y: int) -> void:
 	sim = p_sim
 	wp_id = 0
 	tile = Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
-	var ex = sim.explore
+	var ex = _ex(sim)
 	color = posmod(int(ex.wp_next) - 1, Explore.WP_COLORS.size())
 	_show("New waypoint", default_name(ex))   # lane qol-wp: numbered by the player's own waypoints
 
 ## Edit waypoint `id` (does nothing if it is gone).
 func open_edit(p_sim, id: int) -> void:
-	var w: Dictionary = p_sim.explore.waypoint(id)
+	var w: Dictionary = _ex(p_sim).waypoint(id)
 	if w.is_empty():
 		return
 	sim = p_sim
@@ -177,7 +184,7 @@ func save() -> void:
 	if wp_id == 0:
 		sim.enqueue(Commands.waypoint_add(sim.tick, at.x, at.y, nm, color))
 	else:
-		var w: Dictionary = sim.explore.waypoint(wp_id)
+		var w: Dictionary = _ex(sim).waypoint(wp_id)
 		var moved: bool = not w.is_empty() and (at.x != int(w.x) or at.y != int(w.y)) and w.auto != "home"
 		if not w.is_empty() and (nm != "" and nm != String(w.name) or color != int(w.color) or moved):
 			sim.enqueue(Commands.waypoint_edit(sim.tick, wp_id, nm if nm != "" else String(w.name), color, at if moved else null))
@@ -214,7 +221,7 @@ static func default_name(ex) -> String:
 func toggle_hidden() -> void:
 	if not _open or wp_id == 0:
 		return
-	var w: Dictionary = sim.explore.waypoint(wp_id)
+	var w: Dictionary = _ex(sim).waypoint(wp_id)
 	if w.is_empty():
 		close()
 		return
@@ -256,18 +263,19 @@ func _show(heading: String, nm: String) -> void:
 	_open_frame = Engine.get_process_frames()
 	title.text = heading
 	edit.text = nm
-	var w: Dictionary = sim.explore.waypoint(wp_id) if wp_id != 0 else {}
+	var w: Dictionary = _ex(sim).waypoint(wp_id) if wp_id != 0 else {}
 	var home: bool = w.get("auto", "") == "home"
 	hide_btn.visible = wp_id != 0
 	delete_btn.visible = wp_id != 0 and not home     # lane qol-wp: Home can be hidden, never deleted
-	xy_row.visible = Explore.coords_on(sim)          # lane qol-wp: Surveying
+	var ps = sim.get(&"players")                     # MP-VIEW: MY Surveying in a shared world
+	xy_row.visible = Explore.coords_on(sim, me) if ps != null and ps.size() > 1 else Explore.coords_on(sim)   # lane qol-wp: Surveying
 	x_edit.text = str(tile.x)
 	y_edit.text = str(tile.y)
 	x_edit.editable = not home                       # Home follows the town hall
 	y_edit.editable = not home
 	hide_btn.text = "Show" if bool(w.get("hidden", false)) else "Hide"
 	_refresh_delete()
-	info.text = info_text(sim, tile)
+	info.text = info_text(sim, tile, me)
 	root.visible = true
 	for b in swatches:
 		(b as Button).queue_redraw()
@@ -283,9 +291,12 @@ func _refresh_delete() -> void:
 	delete_btn.text = "Yes" if _armed else "Delete"
 
 ## "Tile 1234, 567   128 t away" (shortest way round the wrap).
-static func info_text(p_sim, t: Vector2i) -> String:
-	var hx: float = float(p_sim.hero_x) / Defs.SUB
-	var hy: float = float(p_sim.hero_y) / Defs.SUB
+## MP-VIEW: `p_me` = my pid; the distance is from MY hero in a shared world (N = 1: sim.hero_x / hero_y, as before).
+static func info_text(p_sim, t: Vector2i, p_me: int = 0) -> String:
+	var ps = p_sim.get(&"players")
+	var mp: bool = ps != null and ps.size() > 1
+	var hx: float = float(MeView.hero_x(p_sim, p_me) if mp else p_sim.hero_x) / Defs.SUB
+	var hy: float = float(MeView.hero_y(p_sim, p_me) if mp else p_sim.hero_y) / Defs.SUB
 	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
 

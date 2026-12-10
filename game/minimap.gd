@@ -223,25 +223,32 @@ func _dots_hash(ex) -> int:
 	_dots_h = h
 	return h
 
-## MP-VIEW: the other colonies' buildings (count, done), their people in my live vision and every other present
-## hero (minimap px, down), the same things MapView.draw_marks draws for them.
+## MP-VIEW: the other colonies' buildings I see (on my explored tiles: count, done), their people in my live vision
+## and every other present hero in my live vision (minimap px, down): the same things MapView.draw_marks draws for
+## them under the PvP fog, so a rival thing coming into / out of sight changes the hash (and the cached minimap).
 func _dots_hash_others(h: int, ex, q: float) -> int:
 	for pid in sim.players.size():
 		if pid == me:
 			continue
 		var oc = sim.players[pid].colony
+		var seen := 0
 		var done := 0
 		for b in oc.buildings:
+			if not MapView.sees_built_b(ex, b):
+				continue
+			seen += 1
 			if b.done:
 				done += 1
-		h = h * 31 + oc.buildings.size() * 7919 + done
+		h = h * 31 + seen * 7919 + done
 		for a in oc.agents:
-			if a.inside or (ex != null and not ex.is_live(a.x / Defs.SUB, a.y / Defs.SUB)):
+			if a.inside or not MeView.sees_live(ex, a.x / Defs.SUB, a.y / Defs.SUB):
 				continue
 			h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
 		if MeView.present(sim, pid):
-			h = h * 31 + floori(MeView.hero_x(sim, pid) * q) * 7919 + floori(MeView.hero_y(sim, pid) * q) * 2 \
-				+ (1 if MeView.hero_down(sim, pid) > 0 else 0)
+			var hx := MeView.hero_x(sim, pid)
+			var hy := MeView.hero_y(sim, pid)
+			if MeView.sees_live(ex, hx / Defs.SUB, hy / Defs.SUB):
+				h = h * 31 + floori(hx * q) * 7919 + floori(hy * q) * 2 + (1 if MeView.hero_down(sim, pid) > 0 else 0)
 	return h
 
 ## Screen point (local to the minimap) of a tile position, at the wrapped copy nearest the centre.
