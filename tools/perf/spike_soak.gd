@@ -79,6 +79,79 @@ var _skip1 := false           # c67*: no press1/leave1 (the first open is press2
 var _churn := false           # +churn: post 40, one frame of ~190 fresh GL draw states (llvmpipe variant LRU eviction test)
 var _churn_n = null
 var _night_off := false
+var _rw := false              # +rw: post 60, one frame at 0.5 (a late "prewarm" with the content of post 60); +svw: the
+var _svw_on := false          # same post-60 content drawn once into a tiny SubViewport (shared World2D, default filter
+var _svw = null               # mipmapped) while the main view stays at the hero zoom (invisible warm test)
+var _rwz := -1.0
+var _rwt := 0
+
+## +rw / +svw (see the vars): set at post 60, measured + undone at 61, the next frame measured at 62.
+func _rw_tick() -> void:
+	var now := Time.get_ticks_usec()
+	if _post == 60 + _late and _rwt == 0:
+		_rwz = main.zoom
+		_rwt = now
+		if _svw_on:
+			_svw_make()
+		else:
+			main._set_zoom(0.5)
+		print("RW %s %s set post=%d zoom=%.2f dc=%d" % [world, _var, _post, _rwz, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
+	elif _post == 61 + _late and _rwt > 0:
+		print("RW %s %s frame_ms=%.1f" % [world, _var, (now - _rwt) / 1000.0])
+		_rwt = now
+		if _svw != null:
+			_svw.queue_free()
+			_svw = null
+			main._set_zoom(main.zoom)
+		else:
+			main._set_zoom(_rwz)
+	elif _post == 62 + _late and _rwt > 0:
+		print("RW %s %s next_ms=%.1f" % [world, _var, (now - _rwt) / 1000.0])
+		_rwt = -1
+
+## The view the glide's 0.5x frame shows, squeezed into 64x36 px; the world inherits the SubViewport's default filter
+## (mipmapped linear) there while the main view resolves the same inherited filter to the project default (nearest).
+func _svw_make() -> void:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(64, 36)
+	sv.world_2d = main.get_viewport().world_2d
+	sv.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var vr: Vector2 = main.get_viewport().get_visible_rect().size
+	var s := 64.0 / (vr.x / 0.5)
+	var c: Vector2 = main.camera.get_screen_center_position()
+	sv.canvas_transform = Transform2D(0.0, Vector2(s, s), 0.0, Vector2(32, 18) - c * s)
+	main.world_root.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+	root.add_child(sv)
+	_svw = sv
+
+## Per world_root child: visible canvas items under it, and their distinct materials / explicit filters.
+func _kidstat(what: String) -> void:
+	var out := []
+	var i := 0
+	for c in main.world_root.get_children():
+		var st := {"n": 0, "m": {}}
+		_kid_walk(c, st)
+		out.append("%d:%s n=%d %s" % [i, c.name, st.n, ",".join(st.m.keys())])
+		i += 1
+	print("KIDSTAT %s %s:%s post=%d dc=%d | %s" % [world, _var, what, _post, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)), " | ".join(out)])
+
+func _kid_walk(n: Node, st: Dictionary) -> void:
+	if n is CanvasItem:
+		if not n.visible:
+			return
+		st.n += 1
+		var m = n.material
+		if m is ShaderMaterial and m.shader != null:
+			st.m[m.shader.resource_path.get_file() if m.shader.resource_path != "" else "sh%d" % (m.shader.get_instance_id() % 10000)] = 1
+		elif m is CanvasItemMaterial:
+			st.m["cim_b%d_l%d" % [m.blend_mode, m.light_mode]] = 1
+		if n.texture_filter != CanvasItem.TEXTURE_FILTER_PARENT_NODE:
+			st.m["tf%d" % n.texture_filter] = 1
+		if n is Sprite2D and n.texture != null:
+			st.m["spr%dx%d" % [n.texture.get_width(), n.texture.get_height()]] = 1
+	for k in n.get_children():
+		_kid_walk(k, st)
 
 ## +churn: draw ~190 tiny rects, each a new sampler/texture/blend state for llvmpipe (formats x POT-ness x mips x
 ## blend), so its fragment variant cache must make room (LRU) if it is near its instruction cap.
@@ -124,6 +197,8 @@ func _initialize() -> void:
 	_hide_at = "press2" if _var.contains("+p2") else "press1"
 	_skip1 = _b.begins_with("c67")
 	_churn = _var.contains("+churn")
+	_svw_on = _var.contains("+svw")
+	_rw = _svw_on or _var.contains("+rw")
 	if OS.get_environment("SPIKE_Z") != "":
 		_zq = float(OS.get_environment("SPIKE_Z"))
 	for a in OS.get_cmdline_user_args():
@@ -226,6 +301,8 @@ func _probe2_tick() -> void:
 	var at := int(PROBES2[_pi][0])
 	if at > 21:
 		at += _late
+	if _rw and _rwt >= 0:
+		_rw_tick()
 	if _churn and _post == 40 + _late:
 		_do_churn()
 	elif _churn_n != null and _post >= 43 + _late:
@@ -270,6 +347,7 @@ func _probe2_tick() -> void:
 			else:
 				return
 		"perf1", "perf2":
+			_kidstat(what)
 			if not _perf:
 				return
 			var tag := "cold" if what == "perf1" else "warm"
@@ -296,6 +374,12 @@ func _probe2_tick() -> void:
 					var c = main.world_root.get_child(int(k))
 					print("HIDE %s %s:%s child=%s %s" % [world, _var, what, k, c.name])
 					_hide(c)
+			if _b.begins_with("only") and what == _hide_at:
+				var keep := _b.substr(4).split("_", false)
+				for k in main.world_root.get_child_count():
+					if not keep.has(str(k)):
+						_hide(main.world_root.get_child(k))
+				print("HIDE %s %s:%s only=%s of %d" % [world, _var, what, keep, main.world_root.get_child_count()])
 			if _b.begins_with("nonight") and what == _hide_at:
 				main.night.visible = false
 				_night_off = true
