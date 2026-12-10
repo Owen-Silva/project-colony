@@ -1318,6 +1318,7 @@ static func _t_cotton(v: int, sd: int) -> Dictionary:
 	var src := im.duplicate()
 	var ink := P.INK.to_rgba32()
 	var wool := [COTTON[0].to_rgba32(), COTTON[1].to_rgba32(), COTTON[2].to_rgba32()]
+	var rim: Color = COTTON[0]
 	for y in hgt:
 		for x in w:
 			if src.get_pixel(x, y).to_rgba32() != ink:
@@ -1337,7 +1338,7 @@ static func _t_cotton(v: int, sd: int) -> Dictionary:
 					by_other = true
 			if by_wool and not by_other:
 				var up := y > 0 and wool.has(src.get_pixel(x, y - 1).to_rgba32())
-				im.set_pixel(x, y, COTTON[0] if up else Color(0, 0, 0, 0))
+				im.set_pixel(x, y, rim if up else Color(0, 0, 0, 0))
 	for k in tops.size():
 		var e: Array = stems[k]
 		var t: Vector2i = tops[k] + off
