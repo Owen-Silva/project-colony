@@ -69,5 +69,62 @@ grep -iE "OpenGL|ANGLE|Vulkan|D3D|renderer|video adapter" build/smoke_window.log
 check window build/smoke_window.log $E
 if [ "$E" != "0" ] && [ "$E" != "124" ]; then BAD=1; fi
 
+# 4. The exported exe as a headless world server: the editor binary makes a meta-only world (both share the user dir
+# "Project Colony": no custom user dir in project.godot), the exe lands and hosts it with stdout redirected to a file
+# (the READY line must reach that pipe while the server runs), the editor binary joins with this install's key (= the
+# server's colony 0 = admin) and asks it to stop; the exe must exit 0 with "COLONY SERVER STOPPED" and a save.
+# The client is the editor binary running tools/server_join_check.gd: the export excludes tools/*, so the exported exe
+# cannot run that script.
+SV="ok"
+sv_bad() { [ "$SV" = "ok" ] && SV="BAD($1)"; BAD=1; }
+timeout 120 "$G" --headless --path . -s tools/server_join_check.gd -- --create="Export Server" >build/server_create.log 2>&1
+SID=$(grep -a "^CHECK WORLD " build/server_create.log | tr -d '\r' | awk '{print $3}')
+if [ -z "$SID" ]; then
+	tail -10 build/server_create.log
+	sv_bad "no world made"
+else
+	SP=41795
+	S=$(date +%s)
+	timeout 300 run/ProjectColony.exe --headless --log-file "$PWD/build/server_export.log" -- --server "$SID" --port=$SP --name=Owner --civ=Owners >build/server_export.out 2>&1 &
+	SRV=$!
+	PIPE=no; LOGAT=0
+	for i in $(seq 1 120); do
+		if grep -aq "COLONY SERVER READY" build/server_export.out; then PIPE=yes; break; fi
+		if [ "$LOGAT" = "0" ] && grep -aq "COLONY SERVER READY" build/server_export.log 2>/dev/null; then LOGAT=$i; fi
+		if [ "$LOGAT" != "0" ] && [ $(( i - LOGAT )) -ge 15 ]; then break; fi
+		kill -0 $SRV 2>/dev/null || break
+		sleep 1
+	done
+	echo "server: READY on the pipe=$PIPE (log file had it after ${LOGAT} s; $(( $(date +%s) - S )) s since start)"
+	grep -a "COLONY SERVER\|Project Colony server" build/server_export.out build/server_export.log 2>/dev/null | tr -d '\r' | head -6
+	if [ "$PIPE" = "no" ]; then
+		if [ "$LOGAT" != "0" ]; then
+			sv_bad "READY printed but not on the stdout pipe within 15 s: expected until application/run/flush_stdout_on_print=true is in project.godot"
+		else
+			sv_bad "no READY line in 120 s"
+		fi
+	fi
+	if kill -0 $SRV 2>/dev/null; then
+		timeout 120 "$G" --headless --path . -s tools/server_join_check.gd -- --join --port=$SP --stop --timeout=90 >build/server_join.log 2>&1
+		grep -a "^CHECK " build/server_join.log | tr -d '\r'
+		grep -aq "^CHECK JOIN OK pid=0 admin=true stop=true" build/server_join.log || sv_bad "the admin join/stop failed"
+		for _ in $(seq 1 60); do kill -0 $SRV 2>/dev/null || break; sleep 1; done
+	fi
+	if kill -0 $SRV 2>/dev/null; then
+		kill $SRV 2>/dev/null; wait $SRV; SE=999
+	else
+		wait $SRV; SE=$?
+	fi
+	echo "server exe exit: $SE ($(( $(date +%s) - S )) s)"
+	cat build/server_export.out >>build/server_export.log
+	check server build/server_export.log $SE
+	[ "$SE" = "0" ] || sv_bad "exe exit $SE"
+	grep -aq "COLONY SERVER STOPPED world=$SID" build/server_export.log || sv_bad "no STOPPED line"
+	timeout 120 "$G" --headless --path . -s tools/server_join_check.gd -- --saved="$SID" >build/server_saved.log 2>&1
+	grep -a "^CHECK " build/server_saved.log | tr -d '\r'
+	grep -aq "^CHECK SAVED yes" build/server_saved.log || sv_bad "no save after the stop"
+fi
+[ "$SV" = "ok" ] || BAD=1
+
 ls run "$(cygpath "$APPDATA")/Godot/app_userdata/Project Colony" 2>/dev/null | head
-if [ "$BAD" = "0" ]; then echo "SMOKE OK"; else echo "SMOKE BAD"; exit 1; fi
+if [ "$BAD" = "0" ]; then echo "SMOKE OK server=$SV"; else echo "SMOKE BAD server=$SV"; exit 1; fi
