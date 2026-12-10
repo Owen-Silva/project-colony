@@ -335,8 +335,14 @@ func _material(p: Dictionary, ids: Dictionary, s) -> ShaderMaterial:
 	m.set_shader_parameter("spread", spread)
 	m.set_shader_parameter("wobble", wobble)
 	m.set_shader_parameter("edge_col", edge)
-	m.set_shader_parameter("water_id", ids.get(p.get("water", ""), 255))
-	m.set_shader_parameter("mountain_id", ids.get(p.get("mountain", ""), 255))
+	var kind_of := PackedInt32Array()   # the shader's kind per id (terrain_material: K_WATER 4, K_HIGH 5, else 0)
+	kind_of.resize(64)
+	if ids.has(p.get("water", "")):
+		kind_of[ids[p["water"]]] = 4
+	if ids.has(p.get("mountain", "")):
+		kind_of[ids[p["mountain"]]] = 5
+	TM.set_kinds(m, kind_of)                # kind_of + the water / high-ground bit masks
+	m.set_shader_parameter("cliff_cells", p.get("cliff_cells", 0))   # cliff sheet pieces (0 = classic cliff)
 	m.set_shader_parameter("cliff_layer", layers.find(cliff))
 	m.set_shader_parameter("mirror_mask", mirror)
 	m.set_shader_parameter("zoom", 2.0)

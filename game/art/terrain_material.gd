@@ -54,11 +54,38 @@ static func kinds() -> PackedInt32Array:
 			out.append((id - Defs.TERRAIN_COUNT) % 8)
 	return out
 
+const BIO_SLOTS := 6          # planet biome slots 1-6 (the shader's bio_* arrays, index slot - 1)
+const SHADER := "res://game/art/terrain.gdshader"
+
+static var _variants := {}    # NO_SHEETS + 2 x NO_SLOTS -> Shader (main thread only, like make())
+
+## terrain.gdshader with the biome code a material never uses compiled out: no_sheets drops the cliff-sheet
+## branches (no slot has a sheet), no_slots makes every id draw slot 0's water / cliff looks (every slot's
+## looks equal slot 0's). Same pixels as the full shader for such a material; the full one costs ~3% FPS on
+## llvmpipe in a gen 1 world (lane bio-int-perf) for branches that never run.
+static func shader_for(no_sheets: bool, no_slots: bool) -> Shader:
+	var key := int(no_sheets) + 2 * int(no_slots)
+	if _variants.has(key):
+		return _variants[key]
+	var sh: Shader = load(SHADER)
+	if key != 0:
+		var head := "shader_type canvas_item;"
+		var code := sh.code
+		if not code.begins_with(head):
+			push_error("terrain.gdshader must start with '%s'; using the full shader" % head)
+		else:
+			sh = Shader.new()
+			sh.code = head + ("\n#define NO_SHEETS" if no_sheets else "") + ("\n#define NO_SLOTS" if no_slots else "") \
+				+ code.substr(head.length())
+	_variants[key] = sh
+	return sh
+
 ## The terrain material. rows / kind (64 each, biome_bake.gd's planet table) default to base_rows() / kinds():
-## a gen 1 world draws ids 0-15 exactly as before the biome ids existed.
-static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Array()) -> ShaderMaterial:
+## a gen 1 world draws ids 0-15 exactly as before the biome ids existed. extras (biome_bake.gd Planet.extras,
+## slot -> {} or the slot biome's proof panel looks: cliff, cells, foam, shallow, cliff_top, nomirror) set the
+## shader's per-slot water and cliff looks; a slot without them draws slot 0's (the scalar uniforms).
+static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Array(), extras: Array = []) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = load("res://game/art/terrain.gdshader")
 	if rows.is_empty():
 		rows = base_rows()
 	if kind.is_empty():
@@ -80,8 +107,15 @@ static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Arra
 	m.set_shader_parameter("spread", spread)
 	m.set_shader_parameter("wobble", wobble)
 	m.set_shader_parameter("edge_col", edge)
-	m.set_shader_parameter("kind_of", kind)
+	set_kinds(m, kind)
 	m.set_shader_parameter("cliff_layer", s.ground_layer("cliff"))
+	var bx := bio_params(s, extras)
+	m.shader = shader_for(not bx["sheets"], not bx["slots"])
+	for k in bx:
+		if k in ["nomirror", "sheets", "slots"]:
+			continue
+		m.set_shader_parameter(k, bx[k])
+	var nomirror: Array = bx["nomirror"]
 	var mirror := 0
 	var mirror_hi := 0
 	var lk := look()
@@ -90,7 +124,8 @@ static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Arra
 			mirror |= 1 << s.ground_layer(g)
 	for id in range(Defs.TERRAIN_COUNT, MAT_COUNT):     # a planet biome's ground layers (kinds 0-6) tile like grass
 		var L: int = s.ground_layer(rows[id][0])
-		if kind[id] <= Biomes.Kind.ICE and L >= 0 and L < 64 and not lk.has(rows[id][0]):
+		if kind[id] <= Biomes.Kind.ICE and L >= 0 and L < 64 and not lk.has(rows[id][0]) \
+				and not (rows[id][0] in nomirror[(id - Defs.TERRAIN_COUNT) / 8]):
 			if L < 32:
 				mirror |= 1 << L
 			else:
@@ -105,6 +140,46 @@ static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Arra
 	m.set_shader_parameter("cliff_top_col", P.MOUNTAIN[4])
 	m.set_shader_parameter("ink", P.INK)
 	return m
+
+## The shader's kind_of (material id -> kind) plus the same water / high-ground kinds as the bit masks its
+## per-pixel tests read (water_lo / water_hi, high_lo / high_hi: bit id & 31, ids 0-31 / 32-63).
+static func set_kinds(m: ShaderMaterial, kind: PackedInt32Array) -> void:
+	m.set_shader_parameter("kind_of", kind)
+	var kb := [0, 0, 0, 0]
+	for id in mini(kind.size(), MAT_COUNT):
+		if kind[id] == Biomes.Kind.WATER or kind[id] == Biomes.Kind.HIGH:
+			kb[(2 if kind[id] == Biomes.Kind.HIGH else 0) + (id >> 5)] |= 1 << (id & 31)
+	for i in 4:
+		m.set_shader_parameter(["water_lo", "water_hi", "high_lo", "high_hi"][i], kb[i] - (1 << 32 if kb[i] >= 1 << 31 else 0))
+
+## The shader's per-slot uniforms (bio_cliff_layer, bio_cliff_cells, bio_foam, bio_shallow, bio_cliff_top, index
+## slot - 1) from Planet.extras, plus "nomirror" (index slot - 1 -> layer names; not a uniform). A slot with no
+## extras, or a cliff layer missing from the set, keeps slot 0's look (the "cliff" layer, no sheet). "sheets" /
+## "slots" (not uniforms): some slot has a cliff sheet / some slot's looks differ from slot 0's (shader_for).
+static func bio_params(s, extras: Array) -> Dictionary:
+	var cl := PackedInt32Array()
+	var cells := PackedInt32Array()
+	var foam := PackedColorArray()
+	var shallow := PackedColorArray()
+	var top := PackedColorArray()
+	var nomirror: Array = []
+	var base_cliff: int = s.ground_layer("cliff")
+	for i in BIO_SLOTS:
+		var x: Dictionary = extras[i + 1] if i + 1 < extras.size() and extras[i + 1] is Dictionary else {}
+		var L: int = s.ground_layer(String(x.get("cliff", "cliff")))
+		cl.append(L if L >= 0 else base_cliff)
+		cells.append(int(x.get("cells", 0)) if L >= 0 else 0)
+		foam.append(x.get("foam", P.FOAM))
+		shallow.append(x.get("shallow", P.WATER[3]))
+		top.append(x.get("cliff_top", P.MOUNTAIN[4]))
+		nomirror.append(x.get("nomirror", []))
+	var sheets := false
+	var slots := false
+	for i in BIO_SLOTS:
+		sheets = sheets or cells[i] > 0
+		slots = slots or cells[i] != 0 or cl[i] != base_cliff or foam[i] != P.FOAM or shallow[i] != P.WATER[3] or top[i] != P.MOUNTAIN[4]
+	return {"bio_cliff_layer": cl, "bio_cliff_cells": cells, "bio_foam": foam, "bio_shallow": shallow,
+		"bio_cliff_top": top, "nomirror": nomirror, "sheets": sheets, "slots": slots}
 
 ## R8 id map texture from a 2D array of terrain ids (rows of ints).
 static func id_texture(rows: Array) -> ImageTexture:

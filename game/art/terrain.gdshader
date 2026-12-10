@@ -6,6 +6,9 @@ shader_type canvas_item;
 // small drop shadow on the lower terrain. Water gets an animated foam band and moving glints;
 // mountain tiles above a non-mountain tile become a cliff face. Pixels are quantised to the
 // 32 px/tile art grid at zoom >= 1 (crisp); below 1x the ground is mip-sampled (strategy view).
+// Variants (terrain_material.gd shader_for): NO_SHEETS compiles the cliff-sheet code out and NO_SLOTS makes every
+// id draw slot 0's water / cliff looks, for materials that never use them (a gen 1 world: both). Same pixels;
+// branches that never run still cost on llvmpipe and weak GPUs when compiled in.
 
 uniform sampler2DArray ground : filter_nearest_mipmap, repeat_enable;
 uniform int layer_of[64];          // material id -> ground layer (0-15 = terrain ids, 16+ = planet biomes)
@@ -16,6 +19,14 @@ uniform vec4 edge_col[64];         // outline colour of a material's edge
 uniform int kind_of[64];           // material id -> Biomes.Kind (4 = water, 5 = high ground; edit kinds get 7)
 const int K_WATER = 4;
 const int K_HIGH = 5;
+// The same water / high-ground kinds as bit masks (bit id & 31 of _lo for ids 0-31, _hi for 32-63; set with kind_of
+// by terrain_material.gd): the per-pixel kind tests are ALU, not uniform-array reads (llvmpipe gathers per lane).
+uniform int water_lo = 0;
+uniform int water_hi = 0;
+uniform int high_lo = 0;
+uniform int high_hi = 0;
+bool is_water(int id) { return (((id < 32 ? water_lo : water_hi) >> (id & 31)) & 1) != 0; }
+bool is_high(int id) { return (((id < 32 ? high_lo : high_hi) >> (id & 31)) & 1) != 0; }
 uniform int cliff_layer = 10;
 uniform vec2 origin_tiles = vec2(0.0); // world tile of the map's top-left (noise continuity)
 uniform float zoom = 2.0;              // camera zoom (screen px per art px)
@@ -25,6 +36,14 @@ uniform vec4 deep_col : source_color = vec4(0.12, 0.25, 0.43, 1.0);
 uniform vec4 shadow_col : source_color = vec4(0.16, 0.09, 0.24, 0.30);
 uniform vec4 cliff_top_col : source_color = vec4(0.73, 0.67, 0.66, 1.0);
 uniform vec4 ink : source_color = vec4(0.11, 0.09, 0.16, 1.0);
+// Per planet biome slot 1-6 (index slot - 1) water and cliff looks (biome_bake.gd extras, the proof panels'
+// values); slot 0 (ids 0-15) keeps the scalars above / cliff_cells below. Read only inside the water and
+// cliff branches, never on the common land path.
+uniform int bio_cliff_layer[6];
+uniform int bio_cliff_cells[6];
+uniform vec4 bio_foam[6] : source_color;
+uniform vec4 bio_shallow[6] : source_color;
+uniform vec4 bio_cliff_top[6] : source_color;
 
 const float TILE = 32.0;
 const float PERIOD = 4096.0;   // noise period in px; divides the world width in px -> seamless wrap
@@ -81,13 +100,25 @@ vec4 ground_px(int layer, vec2 wpx, float lod) {
 // repeats on the tile grid; the pieces share their joint column, so any order is seamless.
 uniform int cliff_cells = 0;
 
-vec4 cliff_px(vec2 wpx, float row, float face_row, float lod) {
-	float pw = 64.0 / float(cliff_cells);
+// Material id -> planet biome slot (0 = the shared ids 0-15; BIOMES_CONTRACT.md section 7), and that slot's
+// cliff layer / sheet pieces.
+#ifdef NO_SLOTS
+int slot_of(int id) { return 0; }
+#else
+int slot_of(int id) { return id < 16 ? 0 : (id - 16) / 8 + 1; }
+#endif
+int cl_layer(int s) { return s == 0 ? cliff_layer : bio_cliff_layer[s - 1]; }
+int cl_cells(int s) { return s == 0 ? cliff_cells : bio_cliff_cells[s - 1]; }
+
+vec4 cliff_px(vec2 wpx, float row, float face_row, float lod, int s) {
+	int cells = cl_cells(s);
+	int layer = cl_layer(s);
+	float pw = 64.0 / float(cells);
 	float cx = floor(wpx.x / pw);
 	uint h = hash_u(uvec2(uint(mod(cx, PERIOD / pw)), uint(face_row)) + uvec2(5u, 11u));
-	vec2 l = vec2(float(h % uint(cliff_cells)) * pw + (wpx.x - cx * pw), clamp(row, 0.0, 63.0));
-	if (lod <= 0.0) return textureLod(ground, vec3((floor(l) + 0.5) / 64.0, float(cliff_layer)), 0.0);
-	return textureLod(ground, vec3(l / 64.0, float(cliff_layer)), lod);
+	vec2 l = vec2(float(h % uint(cells)) * pw + (wpx.x - cx * pw), clamp(row, 0.0, 63.0));
+	if (lod <= 0.0) return textureLod(ground, vec3((floor(l) + 0.5) / 64.0, float(layer)), 0.0);
+	return textureLod(ground, vec3(l / 64.0, float(layer)), lod);
 }
 
 // Face rows are anchored to the lip (sheet row 8 = the lip, whatever its noise does), easing back to the
@@ -97,14 +128,14 @@ float cliff_row(float y, float top) {
 }
 
 // Plateau snow, the lip band (light rim, ink line) and the rock below, at depth y of a face lipped at top.
-vec4 cliff_wall(vec2 wpx, float y, float top, float lod, vec4 snow) {
+vec4 cliff_wall(vec2 wpx, float y, float top, float lod, vec4 snow, int s) {
 	if (y > top + 1.0) {
-		vec4 c = cliff_px(wpx, cliff_row(y, top), floor(wpx.y / TILE), lod);
+		vec4 c = cliff_px(wpx, cliff_row(y, top), floor(wpx.y / TILE), lod, s);
 		c.rgb *= mix(1.0, 0.74, clamp((y - top) / 24.0, 0.0, 1.0));
 		return c;
 	}
 	if (y > top) return ink;
-	if (y > top - 2.0) return cliff_top_col;
+	if (y > top - 2.0) return s == 0 ? cliff_top_col : bio_cliff_top[s - 1];
 	return snow;
 }
 
@@ -116,18 +147,20 @@ float cliff_cap(float s, float y) {
 }
 
 // Water: shallows near land, animated foam band, drifting glints (land_d = px to the shore).
-vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time) {
+vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time, int s) {
+	vec4 shallow_c = s == 0 ? shallow_col : bio_shallow[s - 1];
+	vec4 foam_c = s == 0 ? foam_col : bio_foam[s - 1];
 	float sh = clamp(1.0 - land_d / 14.0, 0.0, 1.0);
-	col = mix(col, shallow_col, step(0.5, sh) * 0.55);
+	col = mix(col, shallow_c, step(0.5, sh) * 0.55);
 	float wave = 2.0 + 1.5 * sin(time * 1.7 + (wpx.x + wpx.y) * 0.045);
-	if (land_d < wave) col = foam_col;
-	else if (land_d < wave + 1.0) col = mix(col, foam_col, 0.35);
+	if (land_d < wave) col = foam_c;
+	else if (land_d < wave + 1.0) col = mix(col, foam_c, 0.35);
 	if (lod <= 0.0) {   // strategy zoom: calm water (glints would turn into noise)
 		float ring = 6.0 + 2.0 * sin(time * 1.1 + wpx.x * 0.03);
-		if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_col, 0.55);
+		if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_c, 0.55);
 		vec2 gp = floor((wpx + vec2(time * 6.0, time * 2.0)) / 3.0);
 		float g = hash(gp + floor(time * 0.7));
-		if (g > 0.993) col = mix(col, foam_col, 0.8);
+		if (g > 0.993) col = mix(col, foam_c, 0.8);
 	}
 	return col;
 }
@@ -175,6 +208,7 @@ void fragment() {
 	float foot_in = -1.0;      // cliff sheet: px inside the foot of the face above (> 0: drawn)
 	float side_in = -1.0;      // cliff sheet: px inside a side mountain's plateau edge / face end
 	vec4 side_c = vec4(0.0);
+	int foot_s = 0;            // cliff sheet: biome slot of the face above (its sheet draws the foot)
 	// Fast path (most pixels): all 8 neighbours are the same terrain -> no edges, no edge noise.
 	bool flat_area = true;
 	bool has_mtn = false;   // mountains keep the square cliff logic below
@@ -183,7 +217,7 @@ void fragment() {
 		for (int dx = -1; dx <= 1; dx++) {
 			int nb = id_at(t + ivec2(dx, dy));
 			if (nb != own) flat_area = false;
-			if (kind_of[nb] == K_HIGH) has_mtn = true;
+			if (is_high(nb)) has_mtn = true;
 		}
 	}
 	float n1 = flat_area ? 0.5 : vnoise(wpx, 5.0);
@@ -217,12 +251,12 @@ void fragment() {
 			float thr = 0.5 - (spread[X] + wobble[X] * pn) / TILE;
 			float dpx = (fld - thr) * TILE / max(length(vec2(dfx, dfy)), 0.25);   // px inside X's edge
 			bool all_x = i0 + i1 + i2 + i3 > 3.5;
-			if (kind_of[X] != K_WATER && pr > land_p) {
+			if (!is_water(X) && pr > land_p) {
 				// the shore (any land over water) for the foam: distance from the highest land's edge
-				float l0 = kind_of[q[0]] != K_WATER ? 1.0 : 0.0;
-				float l1 = kind_of[q[1]] != K_WATER ? 1.0 : 0.0;
-				float l2 = kind_of[q[2]] != K_WATER ? 1.0 : 0.0;
-				float l3 = kind_of[q[3]] != K_WATER ? 1.0 : 0.0;
+				float l0 = !is_water(q[0]) ? 1.0 : 0.0;
+				float l1 = !is_water(q[1]) ? 1.0 : 0.0;
+				float l2 = !is_water(q[2]) ? 1.0 : 0.0;
+				float l3 = !is_water(q[3]) ? 1.0 : 0.0;
 				float lf = (1.0 - wx) * (1.0 - wy) * l0 + wx * (1.0 - wy) * l1 + (1.0 - wx) * wy * l2 + wx * wy * l3;
 				float lgx = (1.0 - wy) * (l1 - l0) + wy * (l3 - l2);
 				float lgy = (1.0 - wx) * (l2 - l0) + wx * (l3 - l1);
@@ -235,7 +269,7 @@ void fragment() {
 				shade = max(shade, 1.0 - (-dpx) / 3.0);     // drop shadow under a higher edge above
 			}
 		}
-		if (kind_of[best] == K_WATER || prio[best] >= 6.5) shade = 0.0;   // no drop shadow on water / high ground
+		if (is_water(best) || prio[best] >= 6.5) shade = 0.0;   // no drop shadow on water / high ground
 	}
 	for (int dy = -1; dy <= 1; dy++) {
 		if (flat_area || rounded) break;
@@ -243,15 +277,16 @@ void fragment() {
 			if (dx == 0 && dy == 0) continue;
 			int n = id_at(t + ivec2(dx, dy));
 			float d = box_dist(f, vec2(float(dx), float(dy)));
-			if (kind_of[own] == K_WATER && kind_of[n] != K_WATER) {
+			if (is_water(own) && !is_water(n)) {
 				land_d = min(land_d, d - (spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5)));
 			}
 			if (prio[n] <= prio[own]) continue;
 			float reach = spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5);
-			if (cliff_cells > 0 && kind_of[n] == K_HIGH && dy <= 0) {
+#ifndef NO_SHEETS
+			if (dy <= 0 && is_high(n) && cl_cells(slot_of(n)) > 0) {
 				// cliff sheet: the foot of the face above, and at the sides the plateau edge (snow, then the
 				// lip) over a rounded face end; corners above add nothing (the foot and the sides cover them)
-				if (dx == 0) foot_in = reach + 18.0 - d;
+				if (dx == 0) { foot_in = reach + 18.0 - d; foot_s = slot_of(n); }
 				else if (dy == 0) {
 					float y = f.y * TILE;
 					float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
@@ -261,7 +296,7 @@ void fragment() {
 						side_in = sin_;
 						vec4 c = ground_px(layer_of[n], wpx, lod);
 						if (face && y > top - 2.0) {
-							c = cliff_wall(wpx, y, top, lod, c);
+							c = cliff_wall(wpx, y, top, lod, c, slot_of(n));
 							if (y > top + 1.0 && sin_ <= 3.0) c.rgb *= dx > 0 ? 1.15 : 0.85;   // lit west ends
 							if (sin_ <= 1.0 && lod <= 0.0) c = ink;
 						} else if (sin_ <= 1.0 && lod <= 0.0) c = edge_col[n];
@@ -271,23 +306,24 @@ void fragment() {
 				}
 				continue;
 			}
-			if (kind_of[n] == K_HIGH && dy == -1 && dx == 0) reach += 12.0;   // cliff wall hangs into the tile below
+#endif
+			if (is_high(n) && dy == -1 && dx == 0) reach += 12.0;   // cliff wall hangs into the tile below
 			float inside = reach - d;
 			if (inside > 0.0) {
 				if (prio[n] > bp) {
 					best = n; bp = prio[n]; depth = inside;
-					cliff_spill = (kind_of[n] == K_HIGH && dy == -1);
+					cliff_spill = (is_high(n) && dy == -1);
 				} else if (n == best) {
-					if (inside > depth) { depth = inside; cliff_spill = cliff_spill || (kind_of[n] == K_HIGH && dy == -1); }
+					if (inside > depth) { depth = inside; cliff_spill = cliff_spill || (is_high(n) && dy == -1); }
 				}
-			} else if (dy <= 0 && -inside < 3.0 && kind_of[own] != K_WATER) {
+			} else if (dy <= 0 && -inside < 3.0 && !is_water(own)) {
 				shade = max(shade, 1.0 - (-inside) / 3.0);
 			}
 		}
 	}
 
 	float dv = 0.0;   // OCEANS: deep blend (water pixels only; 0 = shelf, lakes, rivers, gen 1)
-	if (kind_of[best] == K_WATER) {
+	if (is_water(best)) {
 		vec2 g = tp - 0.5;
 		ivec2 g0 = ivec2(floor(g));
 		vec2 gf = fract(g);
@@ -302,20 +338,22 @@ void fragment() {
 	vec4 col;
 	if (rounded) {
 		col = ground_px(layer_of[best], wpx, lod);
-		if (kind_of[best] == K_WATER) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME);
+		if (is_water(best)) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, slot_of(best));
 		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else if (best == own) {
 		col = ground_px(layer_of[own], wpx, lod);
-		if (kind_of[own] == K_WATER) {
-			col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME);
-		} else if (kind_of[own] == K_HIGH && kind_of[id_at(t + ivec2(0, 1))] != K_HIGH) {
+		if (is_water(own)) {
+			col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, slot_of(own));
+		} else if (is_high(own) && !is_high(id_at(t + ivec2(0, 1)))) {
 			// cliff face on the south edge: plateau above, rock wall below
 			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
 			float y = f.y * TILE;
-			if (cliff_cells > 0) {
-				col = cliff_wall(wpx, y, top, lod, col);
+			int cs = slot_of(own);
+#ifndef NO_SHEETS
+			if (cl_cells(cs) > 0) {
+				col = cliff_wall(wpx, y, top, lod, col, cs);
 				float s = spread[own] + wobble[own] * (n1 * 0.75 + n2 * 0.25 - 0.5);
 				float lx = f.x * TILE;
 				for (int sd = -1; sd <= 1; sd += 2) {
@@ -333,29 +371,32 @@ void fragment() {
 						else if (s - ds <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[own].rgb, 0.35);
 					}
 				}
-			} else if (y > top + 1.0) {
-				col = ground_px(cliff_layer, wpx, lod);
+			} else
+#endif
+			if (y > top + 1.0) {
+				col = ground_px(cl_layer(cs), wpx, lod);
 				col.rgb *= mix(1.0, 0.74, clamp((y - top) / 24.0, 0.0, 1.0));
 			} else if (y > top) col = ink;
-			else if (y > top - 2.0) col = cliff_top_col;
+			else if (y > top - 2.0) col = cs == 0 ? cliff_top_col : bio_cliff_top[cs - 1];
 		}
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else {
 		if (cliff_spill) {
-			col = ground_px(cliff_layer, wpx, lod);
+			col = ground_px(cl_layer(slot_of(best)), wpx, lod);
 			col.rgb *= mix(0.74, 0.6, clamp(f.y * 2.0, 0.0, 1.0));
 		} else {
 			col = ground_px(layer_of[best], wpx, lod);
 		}
 		if (depth <= 1.0 && lod <= 0.0) col = edge_col[best];
-		else if (depth <= 2.0 && lod <= 0.0 && kind_of[best] != K_HIGH) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
+		else if (depth <= 2.0 && lod <= 0.0 && !is_high(best)) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 	}
-	if (cliff_cells > 0 && kind_of[own] != K_HIGH) {
+#ifndef NO_SHEETS
+	if ((foot_in > 0.0 || side_in > 0.0) && !is_high(own)) {   // set only next to a cliff sheet slot's face
 		if (foot_in > 0.0) {
 			// the foot of the face above (talus, scree fans; alpha 0 = this tile's ground), rounded off
 			// under an open end of the face
 			float y = floor(f.y * TILE);
-			vec4 c = cliff_px(wpx, 32.0 + y, mod(floor(wpx.y / TILE) - 1.0, PERIOD / TILE), lod);
+			vec4 c = cliff_px(wpx, 32.0 + y, mod(floor(wpx.y / TILE) - 1.0, PERIOD / TILE), lod, foot_s);
 			c.rgb *= mix(0.74, 0.95, clamp(y / 14.0, 0.0, 1.0));
 			for (int sd = -1; sd <= 1; sd += 2) {
 				if (kind_of[id_at(t + ivec2(sd, -1))] == K_HIGH) continue;
@@ -368,8 +409,9 @@ void fragment() {
 		}
 		if (side_in > 0.0) col = side_c;
 	}
+#endif
 	// large-scale tone drift (sunny / shady patches) so no two screens look tiled
-	if (kind_of[best] != K_WATER) {
+	if (!is_water(best)) {
 		float mv = vnoise(wpx + vec2(1000.0), 160.0) * 0.7 + vnoise(wpx + vec2(37.0), 48.0) * 0.3;
 		col.rgb *= mix(vec3(0.93, 0.95, 0.99), vec3(1.05, 1.04, 0.96), mv);
 	}
