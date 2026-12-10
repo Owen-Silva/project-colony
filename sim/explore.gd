@@ -24,11 +24,13 @@ extends RefCounted
 ## only where is_live(); remember what you saw of it yourself (e.g. on enter/leave of its cell).
 
 const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 # --- Tunables (kept here, not in defs.gd, per the lane brief) -------------------------
 const CELL := 4                       # tiles per vision cell side (chunk = 8x8 cells = 64 bits)
 const HERO_VISION := 40               # tiles (about the screen at the default zoom on 1080p)
 const COLONIST_VISION := 14           # tiles
+const ARMY_VISION := COLONIST_VISION  # tiles: my own army units (foot, riders, vehicles) see like colonists (lane world-fog)
 const BUILDING_VISION := 12           # tiles from the building's edge (half its footprint is added)
 const KIND_VISION := {"campfire": 16}  # per-kind override of BUILDING_VISION (later: watchtowers)
 const AGENT_STRIDE := 8               # each colonist's cell is checked every 8 ticks (round robin; < 1 cell of walking)
@@ -66,6 +68,7 @@ var seen := {}        # chunk key -> {tile key: terrain id} last-seen diffs of r
 var hero_src := Vector3i(-1, -1, 0)   # registered (cell x, cell y, radius tiles); x -1 = none
 var src_a := {}       # colonist id -> Vector3i(cell x, cell y, radius)
 var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
+var src_c := {}       # army unit row -> Vector3i(cell x, cell y, radius): this player's own units in the field (lane world-fog)
 var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("", "ko" or "home")}, id order
 var wp_next := 1
 var ko_auto := true         # lane qol-wp: death waypoints on (Options "Death waypoint"; op "ko_auto")
@@ -192,6 +195,9 @@ func step(sim) -> void:
 	var ag: Array = sim.colony.agents
 	for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
 		_sync_agent(ag[i])
+	var army = sim.get("army")
+	if army != null and (army.n > 0 or not src_c.is_empty()):
+		_sync_army(army, _faction(sim), sim.tick % AGENT_STRIDE, AGENT_STRIDE)
 	if sim.tick % SWEEP_TICKS == 0:
 		_sweep(sim, false)
 	if not _before.is_empty():
@@ -202,6 +208,9 @@ func reveal_now(sim) -> void:
 	_sync_hero(sim)
 	for a in sim.colony.agents:
 		_sync_agent(a)
+	var army = sim.get("army")
+	if army != null and (army.n > 0 or not src_c.is_empty()):
+		_sync_army(army, _faction(sim), 0, 1)
 	_sweep(sim, true)
 	_settle(sim.world)
 
@@ -230,6 +239,44 @@ func _sync_agent(a: Dictionary) -> void:
 	var c := Vector3i(cx, cy, COLONIST_VISION)
 	_move(old, c)
 	src_a[a.id] = c
+
+## The army faction whose units are this explore's sources: the player acting now (Sim enters each player before
+## its explore.step; one player = pid 0).
+static func _faction(sim) -> int:
+	var pid = sim.get("_acting")
+	return AD.player_faction(int(pid) if pid != null else 0)
+
+## lane world-fog: my army units are vision sources, checked round robin like colonists (rows first + k * stride).
+## A row counts while it is one of my units standing in the field (not free, downed or garrisoned); anything else
+## (another faction now: rows are reused) drops its source. Rows past the high-water mark go too.
+func _sync_army(army, fac: int, first: int, stride: int) -> void:
+	var n: int = army.n
+	var fa: PackedInt32Array = army.faction
+	var st: PackedInt32Array = army.state
+	var ax: PackedInt32Array = army.x
+	var ay: PackedInt32Array = army.y
+	for u in range(first, n, stride):
+		var s: int = st[u]
+		if fa[u] != fac or s == AD.St.FREE or s == AD.St.DOWNED or s == AD.St.GARRISON:
+			if src_c.has(u):
+				_move(src_c[u], Vector3i(-1, -1, 0))
+				src_c.erase(u)
+			continue
+		var cx: int = ax[u] / SUB_CELL
+		var cy: int = clampi(ay[u] / SUB_CELL, 0, CELLS_H - 1)
+		var old = src_c.get(u)
+		if old == null:
+			old = Vector3i(-1, -1, 0)
+		elif old.x == cx and old.y == cy:
+			continue
+		var c := Vector3i(posmod(cx, CELLS_W), cy, ARMY_VISION)
+		_move(old, c)
+		src_c[u] = c
+	if not src_c.is_empty() and first == 0:       # once per round: rows above the high-water mark (army shrank)
+		for u in src_c.keys():
+			if u >= n:
+				_move(src_c[u], Vector3i(-1, -1, 0))
+				src_c.erase(u)
 
 static func building_vision(b: Dictionary) -> int:
 	return int(KIND_VISION.get(b.kind, BUILDING_VISION)) + maxi(int(b.w), int(b.h)) / 2
@@ -584,7 +631,8 @@ func canonical() -> Array:
 		for tk in seen[ck]:
 			ssum += hash([tk, seen[ck][tk]])
 	return [masks.size(), msum, live.size(), counts.size(), ssum, hero_src, src_a.size(), src_b.size(),
-		JSON.stringify(waypoints), wp_next] + ([] if ko_auto else ["ko_off"])   # lane qol-wp: default on = old hash shape
+		JSON.stringify(waypoints), wp_next] + ([] if ko_auto else ["ko_off"]) \
+		+ ([] if src_c.is_empty() else ["army", src_c.size()])   # lane qol-wp / world-fog: defaults = old hash shape
 
 static func _b64(a: PackedInt64Array) -> String:
 	if a.is_empty():
@@ -625,6 +673,8 @@ func to_dict() -> Dictionary:
 		src.append_array(PackedInt64Array([0, id, src_a[id].x, src_a[id].y, src_a[id].z]))
 	for id in src_b:
 		src.append_array(PackedInt64Array([1, id, src_b[id].x, src_b[id].y, src_b[id].z]))
+	for u in src_c:                     # lane world-fog: army unit rows (type 2)
+		src.append_array(PackedInt64Array([2, u, src_c[u].x, src_c[u].y, src_c[u].z]))
 	var wps: Array = []
 	for w in waypoints:
 		wps.append(w.duplicate())
@@ -666,6 +716,8 @@ func load_dict(sim, d: Dictionary) -> void:
 				var c := Vector3i(src[i + 2], src[i + 3], src[i + 4])
 				if src[i] == 0:
 					src_a[src[i + 1]] = c
+				elif src[i] == 2:
+					src_c[src[i + 1]] = c
 				else:
 					src_b[src[i + 1]] = c
 				_move(Vector3i(-1, -1, 0), c)
