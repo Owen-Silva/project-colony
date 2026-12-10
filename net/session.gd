@@ -102,6 +102,9 @@ var server := false                 # host, set before start_host: run the world
 var _admin := false                 # client: the welcome said "admin" (I play colony 0 on a server)
 var _srv := false                   # client: the welcome said "server"
 var _admin_info := {}               # client (admin): the last admin_info from the host
+var _unsent := false                # host: a roster/SYS command waits for the next bundle (idle(); _queued)
+var _unsent_next := false           # host: one was queued while a bundle was being built: it waits for the bundle after
+var _in_build := false              # host: ls.request fired, so a bundle is being built (bundle_out ends it)
 
 var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
@@ -196,10 +199,10 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	ls.start_host(sim, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
 	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
 		# friends, or an mp world from before names): it gets them
-		ls.host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
+		_host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
 		if (int(pl.pid) != 0 or server) and bool(pl.present):   # (a server: colony 0's player is not here either)
-			ls.host_sys(Commands.player_offline(0, int(pl.pid)))
+			_host_sys(Commands.player_offline(0, int(pl.pid)))
 	_say(("Server running: players join with code %s" if server else "Hosting: friends join with code %s") % code)
 	return ""
 
@@ -211,7 +214,27 @@ func idle() -> bool:
 	for p in _peers.values():
 		if p.state == "joining" or p.state == "active":
 			return false
-	return ls._sys.is_empty() and ls._joins.is_empty()
+	return not _unsent
+
+## Host: every lockstep call that queues a roster/SYS command for the next bundle goes through these three, so idle()
+## knows a bundle still has to go out without reading the lockstep's lists (the session sees each bundle: bundle_out).
+func _host_sys(cmd: Dictionary) -> void:
+	ls.host_sys(cmd)
+	_queued()
+
+func _host_add(slot: int, name: String, pid: int, civ: String) -> void:
+	ls.host_add_player(slot, name, pid, civ)
+	_queued()
+
+func _host_remove(slot: int) -> void:
+	ls.host_remove_player(slot)   # (it queues player_offline for a listed or waiting player: every caller's case)
+	_queued()
+
+func _queued() -> void:
+	if _in_build:   # ls.request fired: the bundle being built is already sealed, this goes in the one after it
+		_unsent_next = true
+	else:
+		_unsent = true
 
 ## Lane server-mode: "" when this PC can host on `port`, else a plain line saying why not (one host per port: another
 ## copy of the game, or a Colony server, already hosts here). The probe listens and lets go at once.
@@ -380,7 +403,7 @@ func _hello(id: int, m: Dictionary) -> void:
 			if other != id and int(_peers[other].pid) == claimed and String(_peers[other].state) != "closing":
 				var op: Dictionary = _peers[other]
 				if int(op.slot) >= 0:            # as kick(): the slot goes now, the reason rides on a 4001 close
-					ls.host_remove_player(int(op.slot))
+					_host_remove(int(op.slot))
 					op.slot = -1
 					_log("%s moved to a new PC" % String(op.name))
 					_say("%s moved to a new PC" % String(op.name))
@@ -393,7 +416,7 @@ func _hello(id: int, m: Dictionary) -> void:
 			if other != id and int(_peers[other].pid) == pid and String(_peers[other].state) != "closing":
 				var op: Dictionary = _peers[other]
 				if int(op.slot) >= 0:
-					ls.host_remove_player(int(op.slot))
+					_host_remove(int(op.slot))
 					op.slot = -1
 					_log("%s opened the colony on another PC" % String(op.name))
 					roster_changed.emit()
@@ -470,7 +493,7 @@ func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> voi
 	p.civ = civ
 	p.pid = pid
 	p.state = "joining"
-	ls.host_add_player(int(p.slot), name, pid, civ)
+	_host_add(int(p.slot), name, pid, civ)
 	var w := {"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}
 	if invite != "":   # a claim or link: the joiner never typed the invite code (the title's Rejoin list keeps it)
 		w["code"] = invite
@@ -507,7 +530,7 @@ func _count(state: String) -> int:
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
 	if int(p.slot) >= 0:
-		ls.host_remove_player(int(p.slot))
+		_host_remove(int(p.slot))
 		p.slot = -1
 		_log("%s %s" % [String(p.name), why])
 		_say("%s %s" % [String(p.name), why])
@@ -531,7 +554,7 @@ func kick(pid: int, why := "Removed by the host") -> String:
 	_say("%s was removed" % String(p.name))
 	_log("%s was removed (%s)" % [String(p.name), why])
 	if int(p.slot) >= 0:
-		ls.host_remove_player(int(p.slot))
+		_host_remove(int(p.slot))
 		p.slot = -1
 	_refuse(id, why)
 	roster_changed.emit()
@@ -699,7 +722,7 @@ func unlink(pid: int, pc: String) -> String:
 		var op: Dictionary = _peers[other]
 		if String(op.kh) == kh and String(op.state) != "closing":
 			if int(op.slot) >= 0:
-				ls.host_remove_player(int(op.slot))
+				_host_remove(int(op.slot))
 				op.slot = -1
 				_say("%s left (PC unlinked)" % String(op.name))
 			_refuse(other, "This PC was unlinked from its colony.")
@@ -788,8 +811,9 @@ func _send_admin_info() -> void:
 ## ls.request: a player's WORLD change. On a server colony 0's player is the admin: granted (next bundle). Otherwise
 ## world_request (the host decides: grant(cmd)).
 func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
+	_in_build = true   # (the lockstep asks while it builds a bundle: what we queue now goes in the next one)
 	if server and role == "host" and pid == 0:
-		ls.host_sys(cmd)
+		_host_sys(cmd)
 	else:
 		world_request.emit(pid, cmd)
 
@@ -855,7 +879,7 @@ func _ping_round(now: int) -> void:
 ## Host: grant a WORLD request (world_request) as asked; it runs for everyone in the next bundle.
 func grant(cmd: Dictionary) -> void:
 	if role == "host":
-		ls.host_sys(cmd)
+		_host_sys(cmd)
 
 func _peer_of_pid(pid: int) -> int:
 	for id in _peers:
@@ -870,6 +894,9 @@ func _peer_of_slot(slot: int) -> int:
 	return -1
 
 func _broadcast_bundle(text: String) -> void:
+	_unsent = _unsent_next   # (this bundle carries everything queued before it was built)
+	_unsent_next = false
+	_in_build = false
 	for id in _peers:
 		if _peers[id].state == "active":
 			_queue(id, text)
@@ -941,7 +968,7 @@ func _on_resync_refused(slot: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
 	_log("%s keeps desyncing: dropped (%s)" % [String(p.name), why])
 	_note_for("%s keeps falling out of step: they need to rejoin." % String(p.name))
-	ls.host_remove_player(slot)
+	_host_remove(slot)
 	p.slot = -1
 	_refuse(id, why)
 	roster_changed.emit()
@@ -1085,7 +1112,8 @@ func _poll_client() -> void:
 					_late = late
 					pings_changed.emit()
 			"desync":
-				ls._stop(String(m.get("why", "Desync")))
+				ls.stopped = String(m.get("why", "Desync"))   # (as Lockstep._stop: the run stops here)
+				push_warning("Lockstep stopped: " + ls.stopped)
 				_say(ls.stopped)
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
 		var r := _ws.get_close_reason()
@@ -1141,6 +1169,9 @@ func close() -> void:
 	_admin = false
 	_srv = false
 	_admin_info = {}
+	_unsent = false
+	_unsent_next = false
+	_in_build = false
 
 func _end(why: String) -> void:
 	_ended = true
