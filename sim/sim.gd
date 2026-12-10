@@ -94,6 +94,7 @@ var hero_cd: int = 0                     # ticks until the hero can swing again
 var hero_swing: int = 0                  # ticks left of the current swing (view)
 var hero_guard: int = 0                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
+var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
 var attack_on: bool = false              # attack intent (held), from the "attack" command
 var attack_id: int = 0                   # preferred target creature (0 = nearest in reach)
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
@@ -198,6 +199,7 @@ func _enter_player(p) -> void:
 	hero_swing = h.swing
 	hero_guard = h.guard
 	hero_stuck = h.stuck
+	hero_air = h.air
 	attack_on = h.attack_on
 	attack_id = h.attack_id
 	pack = h.pack
@@ -209,7 +211,7 @@ func _enter_player(p) -> void:
 func _flush_hero() -> void:
 	if _ah != null:
 		_ah.put(hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
-			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack)
+			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack, hero_air)
 
 ## Back to player 0 (the acting player between steps, in shared phases, views and tests).
 func _leave_player() -> void:
@@ -423,6 +425,7 @@ func _reset_survival() -> void:
 	hero_swing = 0
 	hero_guard = 0
 	hero_stuck = 0
+	hero_air = 0
 	attack_on = false
 	attack_id = 0
 	game_over = false
@@ -657,6 +660,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		if why != "":
 			event(why, _acting)
 		return
+	if ty in SWIM_NO_BUILD and hero_swimming():
+		event("You can't build while swimming.", _acting)   # swim lane: back on land first (bridges come in v0.2.2)
+		return
 	match ty:
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)
@@ -696,6 +702,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"attack":
 			attack_on = bool(cmd.get("on", false))
 			attack_id = int(cmd.get("id", 0))
+			if attack_on and hero_swimming():
+				event("You can't fight while swimming.", _acting)
 		"deconstruct":
 			var why: String = colony.deconstruct(int(cmd.get("id", 0)))
 			if why != "":
@@ -1200,6 +1208,10 @@ func _tick_hero_health() -> void:
 			if hero_down == 0:
 				_respawn()
 		return
+	if hero_air > 0 or hero_swimming():
+		_tick_hero_breath()
+		if hero_down > 0:
+			return
 	hero_calm += 1
 	if tick % Defs.TICK_RATE == 0:
 		var dmg := 0
@@ -1217,6 +1229,41 @@ func _tick_hero_health() -> void:
 	if hero_calm >= Defs.HERO_REGEN_DELAY and hero_cold == 0 and hero_hp < Defs.HERO_HP \
 			and tick % Defs.HERO_REGEN_EVERY == 0:
 		hero_hp += 1
+
+## Swimming: BREATH_REFILL_TICKS of hero_air a tick in water (HERO_BREATH_TICKS ticks of breath), then drowning,
+## DROWN_PCT_PER_SEC of max hp a second until land (the knock-out path: back at base). On land the breath comes
+## back in BREATH_REFILL_TICKS ticks.
+func _tick_hero_breath() -> void:
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	if not hero_swimming():
+		hero_air = maxi(0, mini(hero_air, full) - Defs.HERO_BREATH_TICKS)
+		return
+	var hit := false
+	if hero_air < full:
+		hero_air += Defs.BREATH_REFILL_TICKS
+		if hero_air >= full:
+			hero_air = full
+			hit = true
+	else:
+		hero_air += 1
+		if hero_air >= full + Defs.TICK_RATE:
+			hero_air = full
+			hit = true
+	if hit:
+		hurt_hero(maxi(1, Defs.HERO_HP * Defs.DROWN_PCT_PER_SEC / 100), "drowning")
+
+## The acting hero stands in water (its centre tile): swimming, slow, can't build or fight.
+const SWIM_NO_BUILD := ["place", "wall", "trap", "road"]
+
+func hero_swimming() -> bool:
+	return world.tile(hero_x >> 8, hero_y >> 8) == Defs.Terrain.WATER
+
+## Breath left for the HUD: 0..100 (100 = full); -1 = not swimming and full (bar hidden).
+func hero_breath_pct() -> int:
+	if hero_air == 0 and not hero_swimming():
+		return -1
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	return maxi(0, (full - mini(hero_air, full)) * 100 / full)
 
 ## `pid` (MP-CORE): whose hero; -1 = the acting player's. Another player's: that player acts for the call (the same
 ## rules on its values: event to that pid, its explore's knock-out waypoint), then the previous one again.
@@ -1237,6 +1284,7 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		hero_gather = -1
 		hero_work = 0
 		hero_cold = 0
+		hero_air = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE], _acting)
 		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
@@ -1252,6 +1300,7 @@ func _respawn() -> void:
 	hero_calm = 0
 	hero_cold = 0
 	hero_stuck = 0
+	hero_air = 0
 	hero_guard = Defs.HERO_RESPAWN_GUARD
 	event("You're back at base.", _acting)
 
@@ -1348,8 +1397,8 @@ func _tick_hero_attack() -> void:
 		hero_cd -= 1
 	if hero_swing > 0:
 		hero_swing -= 1
-	if not attack_on or hero_cd > 0:
-		return
+	if not attack_on or hero_cd > 0 or hero_swimming():
+		return                                       # (no strikes from the water: swim lane)
 	hero_cd = Defs.HERO_ATTACK_TICKS
 	hero_swing = 6
 	var c = creatures.in_reach(self, attack_id)
@@ -1374,6 +1423,8 @@ func _tick_hero_gather() -> void:
 		hero_work = 0
 		_pack_full_msg()
 		return
+	if hero_swimming():
+		return                                       # swim lane: no work from the water (the target is kept)
 	hero_work += 1
 	if hero_work < hero_work_need(step, p):
 		return
@@ -1566,6 +1617,8 @@ func _move_hero() -> void:
 		v = v * Defs.HERO_COLD_SLOW_PCT / 100
 	if not pack.is_empty():
 		v = v * Hauling.hero_pct(pack) / 100         # lane hauling: a heavy pack slows the hero
+	if hero_swimming():
+		v = v * Defs.SWIM_SPEED_PCT / 100            # swimming (rivers and lakes until bridges in v0.2.2)
 	if move_dx != 0:
 		_move_axis(move_dx * v, 0)
 	if move_dy != 0:
@@ -1576,14 +1629,14 @@ func _move_axis(ax: int, ay: int) -> void:
 	var amount := absi(ax + ay)
 	var sx := signi(ax)
 	var sy := signi(ay)
-	if not hero_free(hero_x, hero_y) or hero_free(hero_x + ax, hero_y + ay):
+	if not hero_swim_free(hero_x, hero_y) or hero_swim_free(hero_x + ax, hero_y + ay):
 		_set_hero(hero_x + ax, hero_y + ay)
 		return
 	var lo := 0
 	var hi := amount
 	while hi - lo > 1:
 		var mid := (lo + hi) / 2
-		if hero_free(hero_x + sx * mid, hero_y + sy * mid):
+		if hero_swim_free(hero_x + sx * mid, hero_y + sy * mid):
 			lo = mid
 		else:
 			hi = mid
@@ -1606,6 +1659,19 @@ func hero_free(x: int, y: int) -> bool:
 	for ty in range(ty0, ty1 + 1):
 		for tx in range(tx0, tx1 + 1):
 			if not world.passable(tx, ty):
+				return false
+	return true
+
+## hero_free for walking: the hero also swims, so open water counts as free (hero_free stays land-only: safe spots).
+func hero_swim_free(x: int, y: int) -> bool:
+	var h := Defs.HERO_HALF
+	var tx0 := _fdiv(x - h, Defs.SUB)
+	var tx1 := _fdiv(x + h - 1, Defs.SUB)
+	var ty0 := _fdiv(y - h, Defs.SUB)
+	var ty1 := _fdiv(y + h - 1, Defs.SUB)
+	for ty in range(ty0, ty1 + 1):
+		for tx in range(tx0, tx1 + 1):
+			if not world.passable(tx, ty) and (world.tile(tx, ty) != Defs.Terrain.WATER or world.blocked.has(Defs.tkey(tx, ty))):
 				return false
 	return true
 
@@ -1963,6 +2029,8 @@ func player_state(pid: int, with_colony := true) -> Array:
 	var a := [p.present, p.defeated, h.x, h.y, h.prev_x, h.prev_y, h.move_dx, h.move_dy, h.gait, h.gather, h.work,
 		h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck, h.attack_on, h.attack_id,
 		JSON.stringify(h.pack, "", true), p.explore.canonical()]
+	if h.air != 0:
+		a.append(["air", h.air])   # swimming breath: only while short of it (dry hashes unchanged)
 	if not p.orders.is_empty():
 		a.append(p.orders.canonical())
 	if not c.ground.is_empty():
@@ -1990,7 +2058,8 @@ func _state_p0() -> Array:
 		+ ([trade.canonical()] if trade != null and trade.has_state() else []) \
 		+ _army_state() + _war_state() \
 		+ ([colony.cit_host.canonical()] if colony.cit_host != null else []) \
-		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
+		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else []) \
+		+ ([["air", hero_air]] if hero_air != 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 ## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
@@ -2065,7 +2134,7 @@ func _player_dict(p) -> Dictionary:
 		"hero": [h.x, h.y], "prev": [h.prev_x, h.prev_y], "move": [h.move_dx, h.move_dy], "gait": h.gait,
 		"hero_gather": h.gather, "hero_work": h.work,
 		"colony": c.to_dict(),
-		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck],
+		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck] + ([h.air] if h.air != 0 else []),
 		"attack": [h.attack_on, h.attack_id], "game_over": p.defeated,
 		"pack": h.pack.duplicate(),
 		"explore": p.explore.to_dict(),
@@ -2133,6 +2202,7 @@ func from_dict(d: Dictionary) -> void:
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
 	hero_guard = int(hh[6]) if hh.size() > 6 else 0     # QA-1 fields (older v4 saves: 0)
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
+	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = d.get("attack", [false, 0])
 	attack_on = bool(at[0]); attack_id = int(at[1])
 	game_over = bool(d.get("game_over", false))
@@ -3399,6 +3469,7 @@ func _load_player(e: Dictionary) -> void:
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
 	hero_guard = int(hh[6]) if hh.size() > 6 else 0
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
+	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = e.get("attack", [false, 0])
 	attack_on = bool(at[0]); attack_id = int(at[1])
 	game_over = bool(e.get("game_over", false))
