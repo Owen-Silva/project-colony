@@ -187,7 +187,8 @@ func scene_test_world_lock_quit_stops_own_server(t) -> void:
 		t.check(m._srv_in == m.net.get_instance_id() and bool(m.net.is_admin()), "as its admin, on that server")
 		t.check(String(WorldLock.read(m.world_store.world_dir(id)).get("kind", "")) == "server", "the server holds the world")
 		t.check(m._stop_own_server(), "quit as admin: Stop server asked")
-		App._pump(func(): return [srv.net, m.net], func(): return srv.state == "done" and m.net == null, 8000)
+		# the server quits from its _process after the flush frames (no engine frames here: run it after each poll)
+		App._pump(func(): return [srv.net, m.net], func(): return srv.state == "done" and m.net == null, 8000, func(): srv._process(0.0))
 		t.check(srv.state == "done" and srv.exit_code == ServerMain.EXIT_OK and srv.save_error == "",
 			"the server saved and quit 0 (state %s, exit %d)" % [srv.state, srv.exit_code])
 		t.check(WorldLock.read(m.world_store.world_dir(id)).is_empty(), "and let the world go")
