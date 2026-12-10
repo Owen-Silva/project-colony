@@ -59,7 +59,7 @@ func _init() -> void:
 		var names: Array = []
 		for b in set_:
 			names.append(Biomes.NAMES[b])
-		print("BIOLAND seed %d set %s | landing %.0f ms (new_game %.0f ms)%s" % [sd, ", ".join(names), land_ms, game_ms,
+		print("BIOLAND seed %d set %s | landing %.0f ms (new_game %.0f ms)%s" % [sd, ", ".join(PackedStringArray(names)), land_ms, game_ms,
 			"" if spot == s.colony.home else " SPOT MISMATCH %s" % spot])
 		for p in s.players:
 			var h: Vector2i = p.colony.home
@@ -87,7 +87,7 @@ func _init() -> void:
 			nearest_all.append(best if best >= 0 else rmax + 1)
 			print("BIOLAND seed %d p%d home %d,%d temperate %d%% coast %d | nearest other %s | within %d: %d | %s (%.0f ms)" % [
 				sd, p.pid, h.x, h.y, share, g.coast_dist(h.x, h.y, 7), str(best) if best >= 0 else ">%d" % rmax, NEAR,
-				within, " | ".join(parts), (Time.get_ticks_usec() - t1) / 1000.0])
+				within, " | ".join(PackedStringArray(parts)), (Time.get_ticks_usec() - t1) / 1000.0])
 	nearest_all.sort()
 	times.sort()
 	print("BIOLAND SUMMARY seeds %d landings %d | >=1 other biome within %d: %d | >=2: %d | nearest other biome median %d (p25 %d, p75 %d, max %d) | min temperate share %d%% | landing ms median %.0f max %.0f | %d s" % [
