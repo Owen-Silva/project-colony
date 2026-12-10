@@ -75,9 +75,13 @@ func test_mp_view_debug_players_near_and_deterministic(t) -> void:
 		var hk: Vector2i = a.players[k].colony.home
 		t.check(hk == b.players[k].colony.home, "player %d placed the same way twice: %s / %s" % [k, hk, b.players[k].colony.home])
 		var dx: int = absi(Defs.wrap_delta_sub(hk.x * Defs.SUB, h0.x * Defs.SUB)) / Defs.SUB
-		# (an offset of <= 32 tiles each way, then find_landing's widest ring, LANDING_SEARCH_STAGES' last: 400)
-		t.check(maxi(dx, absi(hk.y - h0.y)) <= 448, "player %d lands near player 0: %s vs %s" % [k, hk, h0])
+		# (an offset of <= MP_DEBUG_SPACING tiles each way, then find_landing's widest ring, LANDING_SEARCH_STAGES' last: 400)
+		var near: int = int(load("res://game/main.gd").MP_DEBUG_SPACING) + 416
+		t.check(maxi(dx, absi(hk.y - h0.y)) <= near, "player %d lands near player 0: %s vs %s" % [k, hk, h0])
 		t.check(hk != h0, "player %d has its own home" % k)
+		for j in k:                  # mp-bench: lands never overlap, so every debug colony can build in full
+			var hj: Vector2i = a.players[j].colony.home
+			t.check(Defs.tile_dist(hk, hj) > 2 * Defs.COLONY_RADIUS, "players %d and %d share land: %s vs %s" % [k, j, hk, hj])
 	var c = _mp_sim(99)
 	t.check(c.players.size() == 6, "--mp-players clamps to Player.MAX (6): %d" % c.players.size())
 	var one = _mp_sim(1)
