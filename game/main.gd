@@ -171,7 +171,7 @@ var worlds_dir := "user://worlds/"   # tests point this elsewhere
 var world_store
 var world_id := ""            # "" = a dev game with no world folder
 var net = null                # lane lockstep: net/session.gd while a multiplayer world runs (host or guest)
-var host_pvp := true          # MP-UI hand-off 3: the title's PvP choice when this machine hosts (no sim/net rule yet)
+var host_pvp := true          # MP-UI hand-off 3: the title's PvP choice when this machine hosts (saved with the world)
 var host_port: int = Session.PORT   # lane server-mode: the port host_world listens on (tests pick a free one)
 var load_error := ""          # lane server-mode: why the last play_world failed ("" = it loaded)
 var mp_key := ""              # lane server-mode: tests/tools: the session's player key ("" = this install's key)
@@ -2306,14 +2306,15 @@ func host_world(id: String) -> void:
 	# MP-UI hand-off 2: the host's civilization from the title's names page (else the default for the saved name).
 	net.my_civ = title.host_civ if title.host_civ != "" else Session.default_civ(Session.saved_name("Host"))
 	# MP-UI hand-off 3: the PvP choice. main keeps it. The session's PvP is the world's own lobby setting (mp.json,
-	# Session.pvp() / set_pvp(), v0.2.0); the title's row is hidden (SHOW_PVP) until soldiers exist, so its default
-	# never overwrites a world's saved setting here.
+	# Session.pvp() / set_pvp(), v0.2.0). The title's row starts at the selected world's saved setting, so hosting
+	# saves the row's choice with the world: set_pvp writes mp.json and grants the WORLD "pvp" command only on a change.
 	host_pvp = bool(title.host_pvp)
 	var err: String = net.start_host(sim, Session.saved_name("Host"), host_port)
 	if err != "":
 		_net_close()
 		_host_failed("Could not host: " + err)
 		return
+	net.set_pvp(host_pvp)
 	Contract.bind_net(net)   # MP-UI hand-off 6: the host's session is MY session at once (the title binds it too)
 	DisplayServer.clipboard_set(net.code)
 	hud.toast("Hosting. Invite code %s (copied)" % net.code)
