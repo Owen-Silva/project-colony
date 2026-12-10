@@ -293,8 +293,10 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
 Owen: "every family won't have a farm"; families buy from each other's businesses. A household's project choice
 (`choices._choose_project`, only while its plan is NONE) follows these rules:
 - Business kinds = `DC.BUSINESS_KINDS` (farm, forager, woodcutter, quarry, sawmill, mill, bakery, weaver, mason).
-  Pipeline of a kind = `kind_count(kind)` (finished + under construction; a site is indexed when placed) + other
-  households' SITING plans of it. Open plans of a kind = other households' plans of it in any state before done.
+  Pipeline of a kind = `own_kind_count(kind)` (household-owned, finished + under construction; a site is indexed when
+  placed) + other households' SITING plans of it. Public buildings never count: the market is households only, and a
+  public building stocks the public store (one public sawmill once blocked every family sawmill while planks stayed
+  short at market every day). Open plans of a kind = other households' plans of it in any state before done.
 - Coordinated entry (`_entry_open(kind, out)`): a business kind opens only when (a) no other household's plan of that
   kind is open, (b) its good `out` was short `SHORT_DAYS_FOR_BUILD` market days running, and (c) the last market's gap
   (`short_gap(out)` = wanted - offered) is more than the pipeline of every business kind making `out` can make in
@@ -306,11 +308,14 @@ Owen: "every family won't have a farm"; families buy from each other's businesse
 - Food is a business: no family builds a farm or forager to feed itself. It gathers by hand, joins the crew or buys
   at market; a farm or forager opens under coordinated entry for a food gap (forager first while fewer than
   `FORAGERS_MAX` exist). Starvation guard: while food is short (the family's tier-1 food under 100 %, or food short at
-  the last market) and the town has no farm or forager at all (built, being built or sited), the family opens one at
-  once, ahead of the project limit. Only one can: the next family sees it in the pipeline.
+  the last market) and no family owns a farm or forager at all (built, being built or sited; public ones do not
+  count), the family opens one at once, ahead of the project limit. Only one can: the next family sees it in the pipeline.
 - Sale stock (`sell_cap`): a household's finished businesses keep a day of their output (`UNITS_DAY` x cap) for sale.
-  A good it holds below max(SURPLUS_KEEP, sell_cap) keeps its surplus value while the market is short of it; a food
-  business keeps working for market while food was short at the last market day, up to a day of output past its keep.
+  A good it holds below max(SURPLUS_KEEP, sell_cap) keeps its surplus value while the market is short of it. Food
+  follows the same rule past the family's keep (`need_2d`): while food was short at the last market day, food held
+  below need_2d + max(SURPLUS_KEEP, sell_cap[FOOD]) meals keeps its surplus value (by hand, or a food business's day
+  of output); otherwise food past the keep is worth nothing and idle hands rest.
 - Food's value in a project's payback (`_gain_day`) includes the market food shortage (`BP + short_bp[FOOD]`).
-- Nothing new is saved: every input is already saved (`kind_count` from the indexed buildings, plans, `short_days`,
-  the shortage list `short`); `canonical()` carries `short_days`, the plans and the barter state the list comes from.
+- Nothing new is saved: every input is already saved (plans, `short_days`, the shortage list `short`) or derived
+  (`own_kind_count`, rebuilt with the building index on load); `canonical()` carries `short_days`, the plans and the
+  barter state the list comes from.

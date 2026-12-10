@@ -293,7 +293,7 @@ func _food_mult() -> int:
 	if _c.hh.get_sat(hid, DC.Tier.FOOD) < BP:
 		return need_mult(DC.Tier.FOOD)
 	if held_meals >= need_2d:
-		if sell_cap[FOOD] > 0 and _c.short_days[FOOD] > 0 and held_meals < need_2d + sell_cap[FOOD]:
+		if _c.short_days[FOOD] > 0 and held_meals < need_2d + maxi(DC.SURPLUS_KEEP, sell_cap[FOOD]):
 			return DC.SURPLUS_BP
 		return 0
 	return DC.SURPLUS_BP

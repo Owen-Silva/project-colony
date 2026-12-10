@@ -221,3 +221,27 @@ func test_herd_lockstep_pair_no_herding(t) -> void:
 		built.append("%s=%d" % [kind, a[1].own_kind_count(kind)])
 	print("CITHERD lockstep seed 7 15 min: %s worst=%d food_short_at=%d food_seen=%s own %s" % [ha.substr(0, 12), worst,
 		short_at, food_seen, " ".join(built)])
+
+## Food is a market good like any other: past the family's keep (need_2d), hand food is worth its surplus value only
+## while food was short at the last market day, and only up to SURPLUS_KEEP meals past the keep (then it rests).
+func test_herd_spare_food_sells_while_short(t) -> void:
+	var pair := _colony(1)
+	var cit = pair[1]
+	var h: int = cit.hh.ids()[0]
+	var ch = cit.ch
+	_market(cit, [], 0)
+	ch.value_snapshot(cit, h)
+	var top: int = ch.need_2d + 5 - ch.held_meals
+	if top > 0:
+		cit.hh.add_claim(h, FOOD, top)
+	ch.value_snapshot(cit, h)
+	t.check(ch.held_meals >= ch.need_2d and ch.held_meals < ch.need_2d + DC.SURPLUS_KEEP and ch.sell_cap[FOOD] == 0,
+		"no food business, %d meals held, keep %d" % [ch.held_meals, ch.need_2d])
+	t.check(ch.v[FOOD] == 0, "food not short at market: food past the keep is worth nothing (%d vp)" % ch.v[FOOD])
+	_market(cit, [[FOOD, 100, 0]], 1)
+	ch.value_snapshot(cit, h)
+	t.check(ch.v[FOOD] > 0, "food short at market: hand food past the keep sells (%d vp)" % ch.v[FOOD])
+	cit.hh.add_claim(h, FOOD, DC.SURPLUS_KEEP)
+	ch.value_snapshot(cit, h)
+	t.check(ch.v[FOOD] == 0, "%d meals, %d past the keep: enough to sell, it rests (%d vp)" % [ch.held_meals,
+		ch.held_meals - ch.need_2d, ch.v[FOOD]])
