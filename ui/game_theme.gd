@@ -221,7 +221,7 @@ static func build_fallback() -> Theme:
 		t.set_stylebox(k[0], "GameButton", k[1])
 	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		t.set_color(c, "GameButton", INK)
-	t.set_color("font_disabled_color", "GameButton", Color(0.2, 0.18, 0.2))
+	t.set_color("font_disabled_color", "GameButton", Color(0.84, 0.8, 0.75))   # muted parchment, ~3.8:1 on the grey box (dark ink was ~2.2:1)
 	t.set_font_size("font_size", "GameButton", 18)
 
 	# World list rows: plum cards, amber edge when selected (toggle_mode buttons).

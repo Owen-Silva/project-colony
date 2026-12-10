@@ -108,7 +108,10 @@ static func populate(t: Theme, k: int = 2) -> void:
 		t.set_color(&"font_focus_color", type, light)
 		t.set_color(&"font_pressed_color", type, P.BRASS[3])
 		t.set_color(&"font_hover_pressed_color", type, P.BRASS[4])
-		t.set_color(&"font_disabled_color", type, Color(light, 0.5))
+		# polish-b: an opaque muted stone grey (MOUNTAIN[4], ~3.6:1 on the greyed disabled face) instead of the cream
+		# at half alpha, which blended into the grey wood (~3.1:1, washed out on the pixel font). Still reads as
+		# disabled: grey, not cream, and dimmer than the enabled text.
+		t.set_color(&"font_disabled_color", type, P.MOUNTAIN[4])
 		t.set_color(&"icon_normal_color", type, Color.WHITE)
 		t.set_constant(&"h_separation", type, 3 * k)
 	t.set_type_variation(&"GameButton", &"Button")

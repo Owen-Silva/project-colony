@@ -64,6 +64,9 @@ var item_name: Label                 # the hand's name (menu_bar.item_name)
 var pack_box: PanelContainer
 var pack_label: Label
 var _pack_bar: ProgressBar
+var pack_hidden := false             # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
+var _pack_on := false                # the hero has a pack (last refresh)
+var _map: CanvasItem                 # main's map view (lane polish): the Pack bar hides while the map is up
 var panel: PanelContainer
 var tip: Label
 var _tip_box: PanelContainer
@@ -121,6 +124,10 @@ func _ready() -> void:
 	tip = _label(_tip_box, 13)
 	_layout()
 	_setup_cache()
+	var mv = get_parent().get("map_view") if get_parent() != null else null
+	if mv is CanvasItem:
+		_map = mv
+		mv.visibility_changed.connect(_sync_pack)
 
 ## Places everything that sits at code offsets (in art px, so 720p and 1080p look the same).
 func _layout() -> void:
@@ -232,6 +239,14 @@ func _build_hotbar() -> void:
 	pr.add_child(_pack_bar)
 	pack_box.visible = false
 
+## The Pack bar shows when the hero has a pack, unless Build mode or the map is up (lane polish). On change only.
+func set_pack_hidden(v: bool) -> void:
+	pack_hidden = v
+	_sync_pack()
+
+func _sync_pack() -> void:
+	pack_box.visible = _pack_on and not pack_hidden and not (_map != null and _map.visible)
+
 ## The building in hand + the recent strip (main). The column hugs its content again when the strip hides.
 func set_hand(kind: String, recent: Array) -> void:
 	var was: bool = menu_bar.recent_box.visible
@@ -285,8 +300,9 @@ func refresh(sim, selected_id: int) -> void:
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
-	pack_box.visible = Contract.has_pack(sim)
-	if pack_box.visible:
+	_pack_on = Contract.has_pack(sim)
+	_sync_pack()
+	if _pack_on:
 		var tot := Contract.pack_total(sim)
 		var lim := maxi(1, Contract.pack_limit(sim))
 		pack_label.text = "Pack %d/%d " % [tot, lim]

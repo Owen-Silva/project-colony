@@ -30,7 +30,6 @@ const NO_PACK_NOTE := "Your pack arrives with the stage-2 update. Until then, ev
 const PACK_EMPTY := "Your pack is empty: nothing to deposit."
 const STORE_FULL := "Storage is full: nothing in your pack fits. Build more storage."
 const STORE_SHORT := "Storage is nearly full: not all of your pack may fit."
-const DISABLED_TEXT := Color(0.93, 0.9, 0.86)   # ~4.8:1 on GameButton's disabled grey (theme ink there is ~2.3:1)
 const DEP_ALL_H := 26                            # art px: Deposit all's height (small while the pack is empty)
 const DEP_ALL_SMALL_H := 17
 
@@ -359,7 +358,6 @@ func _button(parent: Control, text: String, size: int) -> Button:
 	b.theme_type_variation = &"GameButton"
 	GameTheme.set_font(b, 1 if size < 22 else 2)
 	GameTheme.set_min(b, (Vector2(0, 34)) / 2.0)
-	b.add_theme_color_override("font_disabled_color", DISABLED_TEXT)
 	parent.add_child(b)
 	return b
 

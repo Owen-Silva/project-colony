@@ -754,6 +754,10 @@ func pin_citizen(aid: int, sp: Vector2) -> bool:
 	return true
 
 func _hover(delta: float) -> void:
+	if tip_layer.visible and _covered():   # QA 12-10: the card stayed over the waypoint dialog (checked only while up)
+		_pin_t = 0.0
+		_hide_tip()
+		return
 	var sp: Vector2 = main._mouse_pos()
 	if _pin_t > 0.0:
 		_pin_t -= delta
@@ -772,11 +776,25 @@ func _hover(delta: float) -> void:
 	_hover_t += delta
 	if _hover_t < HOVER_S or _hover_t - delta >= HOVER_S:
 		return
-	if main._modal() or main.map_view.visible or main.get_viewport().gui_get_hovered_control() != null:
+	if _covered() or main.get_viewport().gui_get_hovered_control() != null:
 		return
 	var hit := hover_at(sp)
 	if not hit.is_empty():
 		_show_tip(hit.text, sp, hit.what, int(hit.get("own", -2)))
+
+## A dialog, the map or a full screen is up: no world tooltip (one already showing goes). Build and Command mode
+## are world modes and keep their tooltips; so does the More popup.
+const COVER_SLOTS := ["map", "people", "tech", "economy", "trade", "army"]
+func _covered() -> bool:
+	if main._modal() or main.map_view.visible:
+		return true
+	var reg = main.get("menus")
+	if reg != null:
+		for id: String in COVER_SLOTS:
+			var i: int = reg.slot_of(id)
+			if i >= 0 and reg.is_open(i):
+				return true
+	return false
 
 ## What a tooltip at screen point sp would show: {"what", "text"} or {} (tests call it directly). A building or
 ## site (public too, lane pub-priv) adds "own" (OwnershipView.code: -1 public, n family n, 0 its family is gone) and

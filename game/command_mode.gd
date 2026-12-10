@@ -770,7 +770,14 @@ func _place_card() -> void:
 			break
 		top = next
 	_set_compact(true)
-	_put_card(Vector2(maxf(0.0, (view.x - card.size.x) * 0.5), _first_top()))
+	var at := Vector2(maxf(0.0, (view.x - card.size.x) * 0.5), _first_top())
+	var hs = main.get("hud_survival")
+	var bn = hs.get("banner") if hs != null else null
+	if bn is Control and bn.is_visible_in_tree():   # lane polish: even the last resort never sits on the STORAGE FULL banner
+		var r: Rect2 = bn.get_global_rect()
+		if Rect2(at, card.size).intersects(r.grow(gap)):
+			at.y = r.end.y + gap
+	_put_card(at)
 
 ## Left x of a `size` card on the line at `top`, in the free stretch nearest the screen centre; -1 when none fits.
 static func _free_x(blocks: Array, top: float, size: Vector2, view_w: float, margin: float, gap: float) -> float:
