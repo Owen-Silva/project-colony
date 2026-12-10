@@ -343,9 +343,13 @@ func step(tick: int) -> void:
 		_staff_step(tick)
 		return
 	var t0 := int(prof_clock.call())
+	cit.prof_clock = prof_clock
 	cit.step(tick)
+	var t1 := int(prof_clock.call())
 	_staff_step(tick)
-	prof[0] += int(prof_clock.call()) - t0
+	var t2 := int(prof_clock.call())
+	prof[0] += t2 - t0
+	cit.prof[8] += t2 - t1
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 

@@ -94,6 +94,12 @@ func _prof_window(s, name: String, n: int) -> void:
 	var cs := PackedInt64Array(); cs.resize(4)
 	var hs := PackedInt64Array(); hs.resize(5)
 	var tot := 0
+	var hostobj = s.colony.get("cit_host")
+	var cobj = hostobj.get("cit") if hostobj != null else null
+	var cprof = cobj.get("prof") if cobj != null else null   # lane cit-perf-2: citizens.step parts (lane tree only)
+	if cprof is PackedInt64Array:
+		cprof.fill(0)
+		cobj.set("prof", cprof)
 	for i in n:
 		for k in CitHost.prof.size():
 			CitHost.prof[k] = 0
@@ -112,3 +118,8 @@ func _prof_window(s, name: String, n: int) -> void:
 			o.append("%.2f" % (float(x) / n))
 		return ",".join(o)
 	print("CITPROF %s sim=%s colony=%s cit=%s total_us=%.2f" % [name, f.call(ss), f.call(cs), f.call(hs), float(tot) / n])
+	if cprof is PackedInt64Array:
+		var cp: PackedInt64Array = cobj.get("prof")
+		print("CITSTEP %s pay=%.2f review=%.2f event=%.2f planner=%.2f siting=%.2f land=%.2f market=%.2f reviews_run=%d staff=%.2f"
+			% [name, cp[0] / float(n), cp[1] / float(n), cp[2] / float(n), cp[3] / float(n), cp[4] / float(n),
+			cp[5] / float(n), cp[6] / float(n), cp[7], cp[8] / float(n)])

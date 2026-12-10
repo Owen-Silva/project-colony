@@ -57,6 +57,12 @@ var _mk_offer := PackedInt64Array()
 var _mk_want := PackedInt64Array()
 var _mk_value := PackedInt64Array()
 var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day clears (part of the ledger)
+# Profiling (lane cit-perf-2, bench only: tools/perf/cit_tick_bench.gd --prof): the host sets prof_clock (a usec
+# counter; nothing here reads a clock itself) while its prof_on is set; usec summed into `prof` per part of step:
+# [pay_crew, clock review, event reviews, planner.step, poll_siting, land.step, market, reviews run, the host's
+# _staff_step]. Never saved.
+var prof_clock := Callable()
+var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> void:
 	host = p_host
@@ -126,6 +132,9 @@ func form_landing(groups: Array) -> void:
 # --- Tick -------------------------------------------------------------------------------------------------------
 
 func step(tick: int) -> void:
+	if prof_clock.is_valid():
+		_step_prof(tick)
+		return
 	_tick = tick
 	if hh == null:
 		return
@@ -154,6 +163,52 @@ func step(tick: int) -> void:
 		_poll_siting(tick)
 	land.step(tick)
 	_market_step(day, heavy)
+
+## step() with each part timed into `prof` (same calls, same order; attribution only).
+func _step_prof(tick: int) -> void:
+	_tick = tick
+	if hh == null:
+		return
+	var t := int(prof_clock.call())
+	var day: int = int(host.cit_day())
+	gov.pay_crew(self, day)
+	t = _lap(0, t)
+	var n: int = hh.count()
+	var heavy := false
+	if n > 0:
+		_acc += n
+		if _acc >= DC.REVIEW_TICKS:
+			_acc -= DC.REVIEW_TICKS
+			if _acc >= DC.REVIEW_TICKS:
+				_acc = DC.REVIEW_TICKS - 1
+			heavy = _review(_next_hid(), false)
+			if heavy:
+				prof[7] += 1
+	t = _lap(1, t)
+	for _i in DC.EVENT_REVIEWS_PER_TICK:
+		if heavy or _evq.size() == 0:
+			break
+		var e: int = _evq[0]
+		_evq.remove_at(0)
+		heavy = _review(e, true)
+		if heavy:
+			prof[7] += 1
+	t = _lap(2, t)
+	if not heavy:
+		planner.step(tick)
+	t = _lap(3, t)
+	if _siting.size() > 0:
+		_poll_siting(tick)
+	t = _lap(4, t)
+	land.step(tick)
+	t = _lap(5, t)
+	_market_step(day, heavy)
+	_lap(6, t)
+
+func _lap(k: int, t: int) -> int:
+	var now := int(prof_clock.call())
+	prof[k] += now - t
+	return now
 
 func _next_hid() -> int:
 	var ids: PackedInt32Array = hh.ids()
