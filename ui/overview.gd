@@ -143,7 +143,18 @@ func _init() -> void:
 		var v := _label(h, "0", 16)
 		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_stock.append(v)
-	values["Stored"] = _kv(stock, "Stored")
+	# lane polish-1210c: "Stored" rides on the Stock head line (right side), not a row of its own, so the middle column
+	# is one row shorter and the Families card's Immigration row + pull line fit at 720p with no scroll (same fonts).
+	var head := stock.get_child(0) as Label
+	var head_row := HBoxContainer.new()
+	head_row.name = "StockHead"
+	GameTheme.set_sep(head_row, 6)
+	stock.add_child(head_row)
+	stock.move_child(head_row, 0)
+	head.reparent(head_row, false)
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	values["Stored"] = _kv(head_row, "Stored")
+	values["Stored"].get_parent().size_flags_vertical = Control.SIZE_SHRINK_END   # sits on the head's baseline side
 	mid.add_child(preload("res://ui/families_panel.gd").new())   # lane families: the Families card (refreshes itself)
 
 	var bcard := _card(cards, "Buildings")
