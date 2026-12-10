@@ -147,7 +147,9 @@ func _shot_title_page(page: String, tag: String) -> void:
 
 func _show_design(id: String) -> void:
 	_drop_holder()
-	var d: Node = HomeLoader.load_design(id)
+	# "basic" is the hidden fallback: load_design("basic") resolves to the default design, so instance it directly.
+	var d: Node = (load(HomeLoader.BASIC) as PackedScene).instantiate() if id == HomeLoader.FALLBACK_ID \
+		else HomeLoader.load_design(id)
 	if d == null:
 		_skip("home_%s" % id, "load_design returned null")
 		return
