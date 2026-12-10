@@ -10,4 +10,8 @@ $G --headless --path . --import >/dev/null 2>&1
 git log --oneline -1
 COLONY_CIT_CHARTER=1 $G --headless --path . -s tools/run_test_file.gd -- tests/test_citizens_charter.gd >cit_out/charter.log 2>&1
 grep -E "^(PASS|FAIL|SKIP)|CITCHARTER|SCRIPT ERROR|^  \[|^[0-9]+ passed" cit_out/charter.log | cut -c1-900
-grep -qE "^[0-9]+ passed, 0 failed" cit_out/charter.log && ! grep -q "SCRIPT ERROR" cit_out/charter.log
+$G --headless --path . -s tools/run_test_file.gd -- tests/test_charter.gd >cit_out/test_charter.log 2>&1
+echo "== tests/test_charter.gd"
+grep -E "^FAIL|SCRIPT ERROR|^  \[|^[0-9]+ passed" cit_out/test_charter.log | cut -c1-600
+grep -qE "^[0-9]+ passed, 0 failed" cit_out/charter.log && ! grep -q "SCRIPT ERROR" cit_out/charter.log &&
+	grep -qE "^[0-9]+ passed, 0 failed" cit_out/test_charter.log
