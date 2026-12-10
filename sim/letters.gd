@@ -244,6 +244,9 @@ const FAR := 1 << 50                      # next_due with nothing due (exact as 
 const HASH_P := 2147483647
 
 var next_id := 1                          # next letter (= courier) id
+## Test seam (never saved or hashed): when valid, called as plan_fn.call(world, from, to) instead of
+## CourierRoute.plan, so the courier rules can be tested on any map. The game never sets it.
+var plan_fn := Callable()
 
 ## Lane letters (Sim._run "letter"): p writes to cmd.to. Every refusal is one event to p and changes nothing.
 func apply_letter(sim, p: int, cmd: Dictionary) -> void:
@@ -295,7 +298,8 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	if a == null:
 		sim.event("No colonist is free to carry the letter.", p)
 		return
-	var route: PackedInt32Array = CourierRoute.plan(sim.world, col.home, rp.colony.home)
+	var route: PackedInt32Array = plan_fn.call(sim.world, col.home, rp.colony.home) if plan_fn.is_valid() \
+		else CourierRoute.plan(sim.world, col.home, rp.colony.home)
 	if route.is_empty():
 		sim.event("No land route to %s's colony." % _name(rp), p)
 		return
