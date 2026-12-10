@@ -21,6 +21,13 @@ func test_army_atlas_builds_once(t) -> void:
 	t.check(AA.SIZE.x <= 4096 and AA.SIZE.y <= 4096, "atlas fits a 4096 texture")
 	t.check(AA.material() == AA.material() and AA.material().shader != null, "one shared material")
 	print("    army atlas %dx%d built in %.0f ms, walls baked: %s" % [AA.SIZE.x, AA.SIZE.y, AA.build_ms, AA.walls_baked()])
+	var cold := AA.build_ms
+	var d0 := Px.digest(im)
+	AA._bake_lock.lock()
+	AA._build()                             # warm: the recipes' own caches are filled; same pixels
+	AA._bake_lock.unlock()
+	print("    army atlas rebuilt (warm) in %.0f ms (cold %.0f ms)" % [AA.build_ms, cold])
+	t.check(Px.digest(AA.image()) == d0, "a rebuild bakes the same atlas")
 
 func test_army_atlas_every_unit_resolves(t) -> void:
 	t.check(Defs.UNITS.size() == AA.SPRITES, "SPRITES %d == UNITS %d" % [AA.SPRITES, Defs.UNITS.size()])
