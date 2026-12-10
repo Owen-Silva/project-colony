@@ -2,7 +2,7 @@ extends RefCounted
 ## MP-NET (net/MP_CONTRACT.md): colonies tied to player keys (rejoin, kick, ban), invite codes, the 6-colony cap,
 ## name checks, the sliced desync report and mp.json. Loopback tests wire one host and several client Locksteps in
 ## memory (every message goes through JSON like on the wire); the WebSocket tests run real host and client Sessions
-## over ws://127.0.0.1 in this process (each test on its own ports; keys fixed per player; mp.json in t.tmp_dir).
+## over ws://127.0.0.1 in this process (OS-picked ports; keys fixed per player; mp.json in t.tmp_dir).
 
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -10,6 +10,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
 const WorldMp = preload("res://net/world_mp.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 
 const HOST_KEY := "host-key-0123456789abcdef"
 const SAM_KEY := "sam-key-0123456789abcdef"
@@ -319,11 +320,9 @@ func test_mp_net_sliced_desync_names_the_part(t) -> void:
 
 # --- WebSocket -----------------------------------------------------------------------------------------------------
 
-## Distinct ports per test (k < 24), away from test_lockstep's 42000-43899.
-static func _port(k: int) -> int:
-	return 44000 + (OS.get_process_id() % 250) * 24 + k
-
-func _host(t, port: int, mp: String, sim = null, key := HOST_KEY):
+## Lane flaky-tests: hosts listen on a port the OS says is free, retried on a bind failure (tests/net_ports.gd); the
+## fixed per-PID ports (44000-49999) once failed "Already in use" on the runner. The port is NetPorts.port_of(h).
+func _host(t, mp: String, sim = null, key := HOST_KEY):
 	var s = sim
 	if s == null:
 		s = Sim.new()
@@ -332,8 +331,8 @@ func _host(t, port: int, mp: String, sim = null, key := HOST_KEY):
 	h.log_lines = false
 	h.key_override = key
 	h.mp_path = mp
-	var err: String = h.start_host(s, "Owen", port)
-	t.check(err == "", "host listens on %d: %s" % [port, err])
+	var err: String = NetPorts.start_host(h, s, "Owen")
+	t.check(err == "", "host listens on %d: %s" % [NetPorts.port_of(h) if err == "" else -1, err])
 	if err != "":
 		h.free()
 		return null
@@ -394,10 +393,10 @@ func _close(sessions: Array) -> void:
 
 ## Rejoin by key (same colony, any code), a spoofed `by`, kick (can rejoin), ban (cannot), no desync throughout.
 func test_mp_net_websocket_rejoin_kick_ban(t) -> void:
-	var port := _port(0)
-	var h = _host(t, port, t.tmp_dir + "mp_rejoin/mp.json")
+	var h = _host(t, t.tmp_dir + "mp_rejoin/mp.json")
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	var desyncs: Array = []
 	h.ls.desynced.connect(func(i): desyncs.append(i))
@@ -479,10 +478,10 @@ func test_mp_net_websocket_rejoin_kick_ban(t) -> void:
 ## Invite codes and keys: the host's own key and a short key are refused; a known player rejoins with an old or
 ## blank code after rotate_code; a new key needs the current code.
 func test_mp_net_websocket_codes_and_keys(t) -> void:
-	var port := _port(4)
-	var h = _host(t, port, t.tmp_dir + "mp_codes/mp.json")
+	var h = _host(t, t.tmp_dir + "mp_codes/mp.json")
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	var c = _client(HOST_KEY)
 	var pr := Probe.new(c)
@@ -523,10 +522,10 @@ func test_mp_net_websocket_codes_and_keys(t) -> void:
 ## names_refused: a taken player name, a taken civ name (the host's), an AI civ's name and a civ equal to the name;
 ## the player picks again in the same session and joins.
 func test_mp_net_websocket_names_refused(t) -> void:
-	var port := _port(8)
-	var h = _host(t, port, t.tmp_dir + "mp_names/mp.json")
+	var h = _host(t, t.tmp_dir + "mp_names/mp.json")
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	var c = _client(SAM_KEY)
 	var pr := Probe.new(c, true)
@@ -583,14 +582,14 @@ func test_mp_net_websocket_six_colony_cap(t) -> void:
 		if s.add_player(n, n + " Folk", s.players.size()) != null:
 			made += 1
 	t.check(made == 4 and s.players.size() == 5, "four more colonies: %d" % s.players.size())
-	var port := _port(12)
 	var mp: String = t.tmp_dir + "mp_cap/mp.json"
 	var wm := WorldMp.new()
 	wm.open(mp)
 	wm.lock(WorldMp.key_hash(ANN_KEY), 1)            # Ada's key
-	var h = _host(t, port, mp, s)
+	var h = _host(t, mp, s)
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	t.check(h.ls.host_next_pid() == 5, "next colony 5: %d" % h.ls.host_next_pid())
 	var url := "ws://127.0.0.1:%d" % port
 	var a = _client(SAM_KEY)                          # picking names: holds the last colony
@@ -622,11 +621,11 @@ func test_mp_net_websocket_six_colony_cap(t) -> void:
 
 ## mp.json keeps the code, the key -> colony locks and the bans: a new host session on the saved world reads them.
 func test_mp_net_mp_json_survives_a_new_host_session(t) -> void:
-	var port := _port(16)
 	var mp: String = t.tmp_dir + "mp_keep/mp.json"
-	var h = _host(t, port, mp)
+	var h = _host(t, mp)
 	if h == null:
 		return
+	var port: int = NetPorts.port_of(h)
 	var url := "ws://127.0.0.1:%d" % port
 	for e in [[SAM_KEY, "Sam", 1], [BOB_KEY, "Bob", 2]]:
 		var c = _client(e[0])
@@ -652,10 +651,10 @@ func test_mp_net_mp_json_survives_a_new_host_session(t) -> void:
 	_close([h])
 	var s2 = Sim.new()
 	t.check(SaveSystem.from_json(text, s2) == "", "the save loads")
-	h = _host(t, port + 1, mp, s2)
+	h = _host(t, mp, s2)                 # the restarted host: a fresh free port (the clients rejoin by url)
 	if h == null:
 		return
-	url = "ws://127.0.0.1:%d" % (port + 1)
+	url = "ws://127.0.0.1:%d" % NetPorts.port_of(h)
 	t.check(h.code == code, "the code survives: %s / %s" % [h.code, code])
 	t.check(h.wm.pid_of(WorldMp.key_hash(SAM_KEY)) == 1 and h.wm.is_banned(WorldMp.key_hash(BOB_KEY)), "locks and bans survive")
 	t.check(String(h.ls.sim.players[0].name) == "Owen", "the host keeps its colony's name")
@@ -684,17 +683,17 @@ func test_mp_net_legacy_players_file_moves_in(t) -> void:
 	f.store_string(JSON.stringify({WorldMp.key_hash(SAM_KEY): {"name": "sam"}, WorldMp.key_hash(BOB_KEY): {"name": "Nobody"}}))
 	f.close()
 	t.check(WorldMp.world_id_from_legacy(legacy) == "w808", "world id from the old name")
-	var port := _port(20)
 	var h = Session.new()
 	h.log_lines = false
 	h.key_override = HOST_KEY
 	h.players_path = legacy
 	h.mp_path = t.tmp_dir + "worlds/w808/mp.json"
-	var err: String = h.start_host(s, "Owen", port)
+	var err: String = NetPorts.start_host(h, s, "Owen")
 	t.check(err == "", "host listens: %s" % err)
 	if err != "":
 		h.free()
 		return
+	var port: int = NetPorts.port_of(h)
 	h.ls.pace = false
 	t.check(h.wm.pid_of(WorldMp.key_hash(SAM_KEY)) == 1 and h.wm.pid_of(WorldMp.key_hash(BOB_KEY)) == -1,
 		"Sam's lock moved in, the unknown name did not: %s" % [h.wm.players])

@@ -9,6 +9,7 @@ const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")   # lane flaky-tests: OS-picked ports, retried
 const Bot = preload("res://tests/lockstep_bot.gd")
 
 ## Host + one client in memory. Messages queue up and are delivered by pump() (ordered, like a socket).
@@ -299,20 +300,19 @@ func test_lockstep_names_and_codes(t) -> void:
 ## Real sockets: host + client Session in this process over ws://127.0.0.1. Wrong code refused; a name another
 ## key holds is refused; the right code joins and both stay equal while bots play.
 func test_lockstep_websocket_localhost(t) -> void:
-	var port := 42000 + OS.get_process_id() % 900
 	var s = Sim.new()
 	s.new_game(31337)
 	var host = Session.new()
 	host.log_lines = false
 	host.key_override = "host-key-0123456789abcdef"
 	host.players_path = t.tmp_dir + "players.json"
-	var err: String = host.start_host(s, "Owen", port)
+	var err: String = NetPorts.start_host(host, s, "Owen")
 	t.check(err == "", "host listens: %s" % err)
 	if err != "":
 		host.free()
 		return
 	host.ls.pace = false
-	var url := "ws://127.0.0.1:%d" % port
+	var url := "ws://127.0.0.1:%d" % NetPorts.port_of(host)
 	# 1. wrong code
 	var bad = Session.new()
 	bad.log_lines = false
@@ -385,13 +385,13 @@ func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	Session.mp_ui = 1                          # as if launched with --mp (the title builds the Join page; join_world runs)
 	var m = t._new_main()
 	m._process(0.05)
-	var port := 43000 + OS.get_process_id() % 900
 	m.net = Session.new()
 	m.net.log_lines = false
 	m.net.key_override = "main-host-key-0123456789"
 	m.add_child(m.net)
 	m.net.attached.connect(m._net_attached)
-	t.check(m.net.start_host(m.sim, "Owen", port) == "", "main hosts")
+	t.check(NetPorts.start_host(m.net, m.sim, "Owen") == "", "main hosts")
+	var port: int = NetPorts.port_of(m.net)
 	var cl = Session.new()
 	cl.log_lines = false
 	cl.key_override = "main-guest-key-0123456789"
