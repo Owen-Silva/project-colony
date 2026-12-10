@@ -167,6 +167,51 @@ func test_one_moves_to_food_a_step_and_pins_stay(t) -> void:
 	_step(s2)
 	t.check(_workers(s2, saw2) == 2 and _workers(s2, farm2) == 0, "pinned crew stay at their post even when food is low")
 
+## Under FOOD_DAYS days but over one day's pay (need 1): nobody moves, the fill only ranks food first; and a research
+## hut never gives anyone to a food job, however short the food.
+func test_move_only_under_a_day_and_never_from_research(t) -> void:
+	var s = _world(SEED + 5)
+	var c = s.colony
+	var crew := _crew(s, 3)
+	var saw := _build(s, "sawmill")
+	var cut := _build(s, "woodcutter")
+	var farm := _build(s, "farm")
+	if crew.size() < 3 or saw == 0 or cut == 0 or farm == 0:
+		t.check(false, "setup: crew %d, sawmill %d, woodcutter %d, farm %d" % [crew.size(), saw, cut, farm])
+		return
+	c.cit.gov.crew_pay = 5
+	c.set_workers(saw, 2)
+	c.set_workers(cut, 1)
+	var day: int = 3 * 5
+	_pub_food(s, day + day / 2)
+	var h = _host(s)
+	t.check(h.food_need() == 1 and h.food_low(), "1.5 days of pay: need 1 (got %d)" % h.food_need())
+	_step(s)
+	t.check(_workers(s, farm) == 0 and _workers(s, saw) == 2 and _workers(s, cut) == 1,
+		"need 1, none free: nobody moves (farm %d, sawmill %d, woodcutter %d)" % [_workers(s, farm), _workers(s, saw), _workers(s, cut)])
+	_pub_food(s, day - 1)
+	t.check(h.food_need() == 2, "under a day of pay: need 2 (got %d)" % h.food_need())
+	# research: crew at a research hut stay put
+	var s2 = _world(SEED + 5)
+	var c2 = s2.colony
+	var crew2 := _crew(s2, 3)
+	var hut := _build(s2, "research_hut")
+	var saw2 := _build(s2, "sawmill")
+	var farm2 := _build(s2, "farm")
+	if crew2.size() < 3 or hut == 0 or saw2 == 0 or farm2 == 0:
+		t.check(false, "setup 2: crew %d, hut %d, sawmill %d, farm %d" % [crew2.size(), hut, saw2, farm2])
+		return
+	c2.cit.gov.crew_pay = 5
+	c2.set_workers(hut, 2)
+	c2.set_workers(saw2, 1)
+	t.check(_workers(s2, hut) == 2 and _workers(s2, saw2) == 1, "setup 2: hut 2, sawmill 1")
+	_pub_food(s2, 0)
+	_step(s2)
+	_step(s2)
+	t.check(_workers(s2, farm2) == 1 and _workers(s2, saw2) == 0 and _workers(s2, hut) == 2,
+		"need 2: the sawmill gives one, the research hut none (farm %d, sawmill %d, hut %d)"
+		% [_workers(s2, farm2), _workers(s2, saw2), _workers(s2, hut)])
+
 func test_site_never_takes_from_food_when_low(t) -> void:
 	for low in [true, false]:
 		var s = _world(SEED + 2)
