@@ -20,6 +20,7 @@ extends Node2D
 ## - Night: `glow_names` / `glow_hosts` / `glow_n` (working smelters, fuelled generators) and `lit(id)` for
 ##   game/night_overlay.gd (glow sprites over the grade, their LIT lights only while working).
 
+const MeView = preload("res://game/me_view.gd")
 const Defs = preload("res://sim/defs.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const IndustryDraw = preload("res://game/art/industry_draw.gd")
@@ -138,6 +139,7 @@ func update(delta: float) -> void:
 	if sim == null:
 		return
 	var c = sim.colony
+	var mp: bool = MeView.is_mp(sim)   # MP-VIEW: every colony's FX and wires (N=1: exactly the one-colony path)
 	if not sim.fx.is_empty():
 		_drain(sim)
 	_place_wires()
@@ -148,13 +150,19 @@ func update(delta: float) -> void:
 	var z: float = cv.zoom
 	if sim.tick != _tick or _force:
 		_tick = sim.tick
-		_refresh(c)
+		if mp:
+			_refresh_all(sim)
+		else:
+			_refresh(c)
 		if sim.tick / 30 != _wire_sec or _force:
 			_wire_sec = sim.tick / 30
-			var sig: int = c.power.links.hash() ^ c.buildings.size()
+			var sig: int = _wire_sig_all(sim) if mp else c.power.links.hash() ^ c.buildings.size()
 			if sig != _wire_sig or _force:
 				_wire_sig = sig
-				_rebuild_wires(c)
+				if mp:
+					_rebuild_wires_all(sim)
+				else:
+					_rebuild_wires(c)
 		_force = false
 	if z != _wire_zoom:
 		_wire_zoom = z
@@ -168,9 +176,25 @@ func update(delta: float) -> void:
 # --- Per-building FX ----------------------------------------------------------------------------------
 
 func _refresh(c) -> void:
+	_refresh_begin()
+	_refresh_sweep(_refresh_colony(c))
+
+## MP-VIEW: one pass over every player's colony (building ids are world-unique, so _fx / _working stay keyed by id).
+func _refresh_all(sim) -> void:
+	_refresh_begin()
+	var seen := 0
+	for pl in sim.players:
+		if pl.colony != null:
+			seen += _refresh_colony(pl.colony)
+	_refresh_sweep(seen)
+
+func _refresh_begin() -> void:
 	_gen += 1
 	glow_n = 0
 	_view = _view_rect()
+
+## One colony's FX pass; returns how many FX entries it saw.
+func _refresh_colony(c) -> int:
 	for a in c.agents:
 		var t = a.task
 		if t is Dictionary and t.get("k", "") == "craft" and t.get("w", false):
@@ -200,6 +224,9 @@ func _refresh(c) -> void:
 			if e.root.visible != vis:
 				e.root.visible = vis
 		_apply(e, b, fire, wear, wind)
+	return seen
+
+func _refresh_sweep(seen: int) -> void:
 	if seen != _fx.size():
 		for id in _fx.keys():
 			if _fx[id].seen != _gen:
@@ -368,11 +395,34 @@ func _place_wires() -> void:
 ## Rebuild the per-cell wire lists from power.links; only buckets whose list changed redraw.
 func _rebuild_wires(c) -> void:
 	_anchor_wx = float(c.home.x * TPX)
+	var lists := {}
+	wire_count = 0
+	_wire_lists(c, lists)
+	_apply_wire_lists(lists)
+
+## MP-VIEW: every colony's wires, wrapped relative to MY colony's home (cv.me; main sets it).
+func _rebuild_wires_all(sim) -> void:
+	var mine = MeView.colony(sim, cv.me)
+	_anchor_wx = float((mine if mine != null else sim.colony).home.x * TPX)
+	var lists := {}
+	wire_count = 0
+	for pl in sim.players:
+		if pl.colony != null:
+			_wire_lists(pl.colony, lists)
+	_apply_wire_lists(lists)
+
+func _wire_sig_all(sim) -> int:
+	var sig := 0
+	for pl in sim.players:
+		if pl.colony != null:
+			sig = sig * 31 + (pl.colony.power.links.hash() ^ pl.colony.buildings.size())
+	return sig
+
+## One colony's spanning wires into `lists` (cell -> PackedVector2Array of segment ends).
+func _wire_lists(c, lists: Dictionary) -> void:
 	var by_id := {}
 	for b in c.buildings:
 		by_id[b.id] = b
-	var lists := {}
-	wire_count = 0
 	for l in spanning_links(c.power.links, by_id):
 		var a = by_id[l[0]]
 		var b = by_id[l[1]]
@@ -389,6 +439,8 @@ func _rebuild_wires(c) -> void:
 		arr.append(pb)
 		lists[cell] = arr
 		wire_count += 1
+
+func _apply_wire_lists(lists: Dictionary) -> void:
 	for cell in lists:
 		var wb: WireBucket = _buckets.get(cell)
 		if wb == null:
@@ -460,9 +512,10 @@ func _wire_off(b: Dictionary, toward_dx: float) -> Vector2:
 # --- sim.fx --------------------------------------------------------------------------------------------
 
 func _drain(sim) -> void:
+	var mp: bool = MeView.is_mp(sim)
 	for f in sim.fx:
 		var k: String = f.get("k", "")
-		var b = sim.colony.building(int(f.get("id", 0)))
+		var b = _building_any(sim, int(f.get("id", 0))) if mp else sim.colony.building(int(f.get("id", 0)))
 		var w: int = b.w if b != null else 1
 		var h: int = b.h if b != null else 1
 		var foot: Vector2 = cv._tile_pos(int(f.get("x", 0)), int(f.get("y", 0))) + Vector2(w * TPX * 0.5, h * TPX - 1)
@@ -478,6 +531,15 @@ func _drain(sim) -> void:
 			"repaired":
 				_puff("fx/smelter_sparks", foot + Vector2(w * TPX * 0.5 - 7, -h * TPX - 6), 0.6)
 	sim.fx.clear()
+
+## MP-VIEW: a building by id in any colony (ids are world-unique).
+func _building_any(sim, id: int):
+	for pl in sim.players:
+		if pl.colony != null:
+			var b = pl.colony.building(id)
+			if b != null:
+				return b
+	return null
 
 func _strike(at: Vector2) -> void:
 	var pts := PackedVector2Array()
