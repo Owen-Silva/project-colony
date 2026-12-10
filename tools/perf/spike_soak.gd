@@ -61,11 +61,15 @@ var _z0 := 1.0
 # frames, put back at "restore"), "press2" = the warm open. perf: a system-wide perf record around each open.
 # "PROBE <world> <var>:<window> worst=..." per window, "TRACE <world> <var>:<press> i=0.. wall= draw= zoom=" for the
 # first frames after each open (i=0 = the press frame; zoom = the zoom that frame drew), then quit.
-const PROBES2 := [[15, "pre"], [21, "pre_undo"], [25, "perf1"], [31, "press1"], [41, "restore"], [51, "leave1"],
+const PROBES2 := [[15, "pre"], [18, "pre_mid"], [21, "pre_undo"], [25, "perf1"], [31, "press1"], [41, "restore"], [51, "leave1"],
 	[61, "perf2"], [67, "press2"], [81, "leave2"], [91, "quit"]]
 const TRACE_N := 5
 var _probe2 := false
 var _var := ""
+var _b := ""                  # SPIKE_VAR before any "+flag" (+perf: perf windows, +late: the opens LATE frames later)
+var _perf := false
+var _late := 0
+const LATE := 270
 var _zq := 1.12               # SPIKE_Z: the zoom of the glide's first frame (2.0 -> 0.5 over 0.3 s, ~0.1 s frames)
 var _post := 0                # frames recorded since the prewarm cover went
 var _trace := {}
@@ -80,6 +84,9 @@ func _initialize() -> void:
 	_probe_on = OS.get_environment("SPIKE_PROBE") == "1"
 	_probe2 = OS.get_environment("SPIKE_PROBE") == "2"
 	_var = OS.get_environment("SPIKE_VAR")
+	_b = _var.get_slice("+", 0)
+	_perf = _var == "perf" or _var.contains("+perf")
+	_late = LATE if _var.contains("+late") else 0
 	if OS.get_environment("SPIKE_Z") != "":
 		_zq = float(OS.get_environment("SPIKE_Z"))
 	for a in OS.get_cmdline_user_args():
@@ -146,7 +153,7 @@ func _on_frame_start() -> void:
 		var sn := _snapshot()
 		var ms := func(a: int, b: int) -> float: return snappedf(maxf(0.0, (b - a) / 1000.0), 0.01)
 		var f := {"frame": _frame_no, "tick": sn.tick, "day": (int(sn.tick) - start_tick) / DAY if sn.tick >= 0 else -1,
-			"wall": ms.call(_fs, now), "soak": ms.call(_fs, _t_first), "own_steps": snappedf(_own / 1000.0, 0.01),
+			"wall": ms.call(_fs, now), "fs": _fs, "soak": ms.call(_fs, _t_first), "own_steps": snappedf(_own / 1000.0, 0.01),
 			"nodes": ms.call(_t_first, _t_last), "flush": ms.call(_t_last, _t_pre) if _t_pre >= _t_last else -1.0,
 			"draw": ms.call(_t_pre, _t_post) if _t_post >= _t_pre and _t_pre >= _t_last else -1.0,
 			"rest": ms.call(_t_post, now) if _t_post >= _t_last else -1.0, "tour": _tour.duplicate(), "main": {},
@@ -177,7 +184,12 @@ func _on_frame_start() -> void:
 		_probe2_tick()
 
 func _probe2_tick() -> void:
-	if _pi >= PROBES2.size() or _post < int(PROBES2[_pi][0]):
+	if _pi >= PROBES2.size():
+		return
+	var at := int(PROBES2[_pi][0])
+	if at > 21:
+		at += _late
+	if _post < at:
 		return
 	var what: String = PROBES2[_pi][1]
 	_pi += 1
@@ -186,38 +198,47 @@ func _probe2_tick() -> void:
 	match what:
 		"pre":
 			_z0 = main.zoom
-			if _var == "z112":
+			if _b == "z112":
 				main._set_zoom(_zq)
-			elif _var == "bhold112":
+			elif _b == "bhold112":
 				bm.enter()
 				bm._z_t = 1.0                 # held, as the prewarm's stage 0, then the glide's first-frame zoom
 				main._set_zoom(_zq)
-			elif _var == "bglide":
+			elif _b == "bglide":
 				main.press_menu(0)            # a real (unheld) open + leave before the measured one
+			elif _b == "zmid":
+				main._set_zoom(0.7)           # zoom only (no Build): the glide's in-between zooms below 1
+			else:
+				return
+		"pre_mid":
+			if _b == "zmid":
+				main._set_zoom(0.85)
 			else:
 				return
 		"pre_undo":
-			if _var == "z112":
+			if _b == "z112":
 				main._set_zoom(_z0)
-			elif _var == "bhold112":
+			elif _b == "bhold112":
 				bm.leave(true)
 				main._set_zoom(_z0)
-			elif _var == "bglide":
+			elif _b == "bglide":
 				main.press_menu(0)
+			elif _b == "zmid":
+				main._set_zoom(_z0)
 			else:
 				return
 		"perf1", "perf2":
-			if _var != "perf":
+			if not _perf:
 				return
 			var tag := "cold" if what == "perf1" else "warm"
-			var pid := OS.create_process("bash", ["-c", "sudo -n perf record -a -F 999 -o qa_out/probe/perf_%s.data -- sleep 1.5 >qa_out/probe/perf_%s.log 2>&1" % [tag, tag]])
-			print("PERFSTART %s %s pid=%d post=%d t=%d" % [world, tag, pid, _post, Time.get_ticks_msec()])
+			var pid := OS.create_process("bash", ["-c", "sudo -n perf record -a -F 999 -k CLOCK_MONOTONIC -o qa_out/probe/perf_%s.data -- sleep 1.5 >qa_out/probe/perf_%s.log 2>&1" % [tag, tag]])
+			print("PERFSTART %s %s pid=%d post=%d t=%d up=%s" % [world, tag, pid, _post, Time.get_ticks_msec(), _uptime()])
 			return
 		"press1", "press2":
-			print("PRESS %s %s:%s post=%d t=%d" % [world, _var, what, _post, Time.get_ticks_msec()])
+			print("PRESS %s %s:%s post=%d t=%d up=%s gpid=%d" % [world, _var, what, _post, Time.get_ticks_msec(), _uptime(), OS.get_process_id()])
 			main.press_menu(0)
 			if what == "press1":
-				match _var:
+				match _b:
 					"hold2":
 						bm._z_t = 1.0             # no glide: Build at the hero zoom (what the prewarm drew)
 					"instant":
@@ -235,13 +256,13 @@ func _probe2_tick() -> void:
 						_hide(main.colony_view)
 					"noworld":
 						_hide(main.world_root)
-			_trace = {"name": _var + ":" + what, "i": 0}
+			_trace = {"name": _var + ":" + what, "i": 0, "t0": Time.get_ticks_usec()}
 		"restore":
 			for n in _hidden:
 				if is_instance_valid(n):
 					RenderingServer.canvas_item_set_visible(n.get_canvas_item(), n.visible)
 			_hidden.clear()
-			if _var == "noui" and bm.is_active():
+			if _b == "noui" and bm.is_active():
 				bm.ui.visible = true
 		"leave1", "leave2":
 			main.press_menu(0)
@@ -250,6 +271,10 @@ func _probe2_tick() -> void:
 			quit(0)
 			return
 	_pw = {"name": _var + ":" + what, "zoom": main.zoom, "worst": {}}
+
+## Seconds since boot (/proc/uptime; = CLOCK_MONOTONIC on the runner, no suspend): lines PRESS up with perf -k mono.
+func _uptime() -> String:
+	return FileAccess.get_file_as_string("/proc/uptime").get_slice(" ", 0)
 
 ## Hide a canvas item at the server only (the node's own visible stays, so code that sets it each frame can't undo it).
 func _hide(n) -> void:
@@ -300,8 +325,8 @@ func _close_probe() -> void:
 func _record(f: Dictionary) -> void:
 	_pf += 1
 	if not _trace.is_empty():
-		print("TRACE %s %s i=%d wall=%.1f draw=%.1f flush=%.1f nodes=%.1f zoom=%.3f draws=%d d_nodes=%d d_objects=%d d_chunks=%d d_tex_mb=%.2f" % [
-			world, String(_trace.name), int(_trace.i), float(f.wall), float(f.draw), float(f.flush), float(f.nodes),
+		print("TRACE %s %s i=%d at=%.0f wall=%.1f draw=%.1f flush=%.1f nodes=%.1f zoom=%.3f draws=%d d_nodes=%d d_objects=%d d_chunks=%d d_tex_mb=%.2f" % [
+			world, String(_trace.name), int(_trace.i), (int(f.fs) - int(_trace.t0)) / 1000.0, float(f.wall), float(f.draw), float(f.flush), float(f.nodes),
 			float(f.zoom), int(f.draws), int(f.d_nodes), int(f.d_objects), int(f.d_chunks), float(f.d_tex_mb)])
 		_trace.i = int(_trace.i) + 1
 		if int(_trace.i) >= TRACE_N:
