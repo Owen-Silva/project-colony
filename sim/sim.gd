@@ -2145,7 +2145,7 @@ const RAID_KINDS := ["bandit_thug", "bandit_archer", "bandit_sapper", "bandit_bo
 
 func _raids_arrive(rids: PackedInt32Array) -> void:
 	for rid in rids:
-		var info := raids.raid_info(rid)
+		var info: Dictionary = raids.raid_info(rid)
 		if info.is_empty():
 			continue
 		var pid: int = info.pid
@@ -2174,7 +2174,7 @@ func _raids_arrive(rids: PackedInt32Array) -> void:
 					ty = at.y
 				army.spawn(kind, AD.Faction.BANDIT, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
 				k += 1
-		var sqs := raids.party_squads(rid)
+		var sqs: PackedInt32Array = raids.party_squads(rid)
 		if sqs.is_empty():
 			raids.resolve_raid(rid, 0, 0, tick)
 			continue
@@ -2203,8 +2203,8 @@ func _raid_spawn_tile(x: int, y: int) -> Vector2i:
 ## home to the camp (resolve_raid). A party wiped out is resolved by _on_army_dead.
 func _raids_parties() -> void:
 	for rid in raids.party_raids():
-		var info := raids.raid_info(rid)
-		var sqs := raids.party_squads(rid)
+		var info: Dictionary = raids.raid_info(rid)
+		var sqs: PackedInt32Array = raids.party_squads(rid)
 		var lead := -1
 		var alive := 0
 		for sq in sqs:
@@ -2223,7 +2223,7 @@ func _raids_parties() -> void:
 		var ly: int = army.y[lead] / AD.SUB
 		var arrive: int = info.arrive
 		var pid: int = info.pid
-		var st := raids.raid_state(rid)
+		var st: int = raids.raid_state(rid)
 		if st == Raids.RS_ASSAULT:
 			var pl = player(pid)
 			var home: Array = info.target
@@ -2244,7 +2244,7 @@ func _raids_parties() -> void:
 			var edge: Array = info.edge
 			var out := maxi(absi(Defs.wrap_dx(lx, int(edge[0]))), absi(ly - int(edge[1]))) <= 2
 			if out or tick >= arrive + Raids.STAY_TICKS + Raids.LEAVE_TICKS:
-				var loot := raids.raid_loot(rid)
+				var loot: int = raids.raid_loot(rid)
 				raids.party_drop(rid)   # first: these removals are not a wipe (_on_army_dead)
 				for sq in sqs:
 					if army.squads.is_live(sq):
@@ -2356,7 +2356,7 @@ func _on_army_dead(u: int, fac: int, cause: String) -> void:
 		if not raids.parties.is_empty():
 			var sq: int = army.squad[u]
 			if sq >= 0 and not army.squads.is_live(sq):
-				var rid := raids.party_drop_sq(sq)
+				var rid: int = raids.party_drop_sq(sq)
 				if rid >= 0 and raids.party_squads(rid).is_empty():
 					raids.resolve_raid(rid, 0, 0, tick)
 		return
