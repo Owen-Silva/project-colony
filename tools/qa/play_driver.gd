@@ -57,6 +57,8 @@ const R = Defs.Res
 const Charter = preload("res://sim/charter.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")      # lane econ-tab-fix: TABS for the stage 4 citizens tour
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
 
@@ -70,7 +72,8 @@ var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.
 # Lane qa-play-1210: --citizens=default|on|off (survival create form's Citizens toggle; default = leave the pref,
 # which is ON for new worlds), --sbstart=town|empty (sandbox start), --laws=<preset id> (landing laws card tile;
 # "" = the lit default), --status=N (a STATUS line every N game min, play.json "status"), --stage4=1 (build the
-# Town Hall once civics is in, open its panel and sign the charter by clicks; a citizens world must refuse).
+# Town Hall once civics is in, open its panel and sign the charter by clicks; a citizens world signs too since
+# charter-handover, then tours every Government tab and every Economy-window tab, lane econ-tab-fix).
 # Chunking (lane qanight-play): a run is played in chunks of <= ~20 real min. At the end of a chunk the world is saved
 # by real input (Esc, Save & Quit to Title); the next chunk (--continue=<world name> --prev=<previous chunk's
 # play.json>) loads it from the title (Singleplayer, the world's row, Play Selected World), re-derives the brain's
@@ -2311,8 +2314,9 @@ func _status() -> void:
 	qa.say("STATUS", str(row))
 
 ## Stage 4 by real input: once civics is in and the stage 3 plan is placed, staff makers for the Town Hall's cost,
-## place it (Build picker), and when it is done open its panel and sign the charter (Sign, then Sign it). A citizens
-## world must refuse (no enabled Sign button, the reason shown). Then the economy / government window (G) gets a shot.
+## place it (Build picker), and when it is done open its panel and sign the charter (Sign, then Sign it). Then the
+## economy window (G) gets a shot. Lane econ-tab-fix: a citizens world signs too (charter-handover); there G opens the
+## Government screen and _s4_cit_tour() clicks every Government tab and every Economy-window tab with a check each.
 func _stage4() -> void:
 	if int(cfg.stage4) != 1 or s4 == "done" or main.sim.tick < _s4_retry:
 		return
@@ -2388,9 +2392,65 @@ func _stage4() -> void:
 		await _tres("charter", "PASS" if signed else "FAIL", "Sign, then Sign it: the colony is chartered",
 			"chartered %s, confirm shown %s" % [signed, yes != null and yes.is_visible_in_tree()], "HIGH")
 	await qa.esc_clear()
+	if Charter.citizens_world(main.sim.colony) and main.cit_ui != null:
+		await _s4_cit_tour()
+		s4 = "done"
+		return
 	await qa.tap(KEY_G)
 	await qa.wait(0.8)
 	await qa.shot("economy_window")
 	qa.say("STATE", "G: econ_screen open %s modal %s" % [main.econ_screen.is_open(), qa.modal()])
 	await qa.esc_clear()
 	s4 = "done"
+
+## Lane econ-tab-fix: a chartered citizens world. G opens Government; click each of its tabs (a shot + TOUR check
+## each; Economy must show "Open the Economy window"), click that button, then each Economy-window tab likewise.
+func _s4_cit_tour() -> void:
+	var g = main.cit_ui.gov
+	var chartered: bool = Charter.chartered(main.sim.colony)
+	qa.say("STATUS", "s4 citizens tour: chartered %s econ_chartered %s" % [chartered, main.econ_chartered()])
+	await qa.tap(KEY_G)
+	await qa.wait(0.8)
+	await _tres("s4_gov_open", _pf(g.is_open()), "G opens the Government screen in a citizens world",
+		"gov open %s, econ_screen open %s" % [g.is_open(), main.econ_screen.is_open()], "HIGH")
+	if not g.is_open():
+		await qa.esc_clear()
+		return
+	for t in GovScreen.TABS:
+		var id := String(t[0])
+		await qa.click(g.tab_buttons[id])
+		await qa.wait(0.6)
+		var ok: bool = g.current == id and (g.pages[id] as Control).is_visible_in_tree()
+		var got := "current '%s', page shown %s" % [g.current, (g.pages[id] as Control).is_visible_in_tree()]
+		var want := "the %s tab shows" % t[1]
+		var sev := "MED"
+		if id == "economy":
+			var btn: bool = g.econ_open_button.is_visible_in_tree()
+			ok = ok and (btn or not chartered)
+			got += ", note '%s', Open the Economy window visible %s" % [g.econ_note.text.replace("\n", " "), btn]
+			want = "the Economy tab with a visible 'Open the Economy window' after the charter"
+			sev = "HIGH"
+		qa.say("STATUS", "s4 gov tab %s: %s" % [id, got])
+		await _tres("s4_gov_" + id, _pf(ok), want, got, sev)
+	if not g.econ_open_button.is_visible_in_tree():
+		await qa.esc_clear()
+		return
+	await qa.click(g.econ_open_button)
+	await qa.wait(0.8)
+	var es = main.econ_screen
+	await _tres("s4_econ_open", _pf(es.is_open() and not g.is_open()), "Open the Economy window opens it (Government closes)",
+		"econ_screen open %s, gov open %s" % [es.is_open(), g.is_open()], "HIGH")
+	if not es.is_open():
+		await qa.esc_clear()
+		return
+	for pg in EconScreen.PAGES:
+		var pid := String(pg[0])
+		var b: Button = es.tab_buttons[pid]
+		var off: bool = b.disabled
+		await qa.click(b)
+		await qa.wait(0.6)
+		var ok2: bool = es.current == pid or off
+		var got2 := "current '%s'%s" % [es.current, " (tab disabled: %s)" % b.tooltip_text if off else ""]
+		qa.say("STATUS", "s4 econ tab %s: %s" % [pid, got2])
+		await _tres("s4_econ_" + pid, _pf(ok2), "the %s page shows (or its tab is disabled)" % pg[1], got2)
+	await qa.esc_clear()
