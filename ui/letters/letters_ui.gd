@@ -137,9 +137,11 @@ func _process(_dt: float) -> void:
 func _check() -> void:
 	var s = _sim()
 	var lt = LettersView.letters_of(s)
-	if lt == null:
-		return
 	var sid: int = s.get_instance_id() if s != null else 0
+	if lt == null:
+		_seen_sim_id = sid       # seen this world with no letters yet: its first letter is news (toast), not a load
+		_seen_version = -1
+		return
 	if int(lt.version) == _seen_version and sid == _seen_sim_id:
 		return
 	var fresh := sid != _seen_sim_id          # a new world (load / join): what is there now is not news
