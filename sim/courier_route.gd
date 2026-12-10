@@ -8,6 +8,8 @@ extends RefCounted
 ## orthogonal neighbours passable), the last tile passable and within Chebyshev 2 of `to`. Empty = no land route.
 ## Deterministic (integers only, fixed tie-breaks) and computed in one call (no state kept between calls).
 
+const Defs = preload("res://sim/defs.gd")   # (letters-sim: the stub did not parse without it; drop if the route lane has it)
+
 static func plan(world, from: Vector2i, to: Vector2i) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var x := from.x
