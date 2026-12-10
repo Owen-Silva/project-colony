@@ -520,11 +520,42 @@ func _update_hero() -> void:
 		var down: bool = sim.hero_down > 0
 		var moving: bool = sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y
 		_pose_hero(n, _hero_shadow, down, moving, sim.hero_swing > 0 or sim.hero_work > 0 and sim.hero_gather >= 0, sim.hero_cold > 0)
+		_hero_wet = not down and _in_water(sim.hero_x, sim.hero_y)
 	else:
 		_pose_hero(n, _hero_shadow, h.down > 0, h.x != h.prev_x or h.y != h.prev_y, h.swing > 0 or h.work > 0 and h.gather >= 0, h.cold > 0)
+		_hero_wet = h.down <= 0 and _in_water(h.x, h.y)
 	if absf(hero_face.x) > 0.01:
 		_hero_left = hero_face.x < 0
 	_face(n, _hero_left)
+	_wet(n, _hero_shadow, _hero_wet, 0)
+
+# --- Swimming (swim lane): a hero in water shows waist-deep (the sprite clipped at the water line and sunk to it),
+# bobbing gently, with a ripple ring round the waist (_hero_extras). Derived from the hero's tile, so every player
+# sees every hero swim with no extra state on the wire.
+const HERO_WAIST := 12.0         # art px above the feet where the water line cuts the hero
+var _hero_wet := false
+static var _wet_mat: ShaderMaterial = null
+
+static func wet_material() -> ShaderMaterial:
+	if _wet_mat == null:
+		var sh := Shader.new()
+		sh.code = "shader_type canvas_item;\nuniform float cut = -12.0;\nvarying float wl_y;\n" \
+			+ "void vertex() { wl_y = VERTEX.y; }\nvoid fragment() { if (wl_y > cut) { discard; } }\n"
+		_wet_mat = ShaderMaterial.new()
+		_wet_mat.shader = sh
+		_wet_mat.set_shader_parameter("cut", -HERO_WAIST)
+	return _wet_mat
+
+func _in_water(x: int, y: int) -> bool:
+	return sim.world.tile(x >> 8, y >> 8) == Defs.Terrain.WATER
+
+func _wet(n: AnimatedSprite2D, sh: Sprite2D, wet: bool, phase: int) -> void:
+	if wet:
+		n.material = wet_material()
+		n.position.y += HERO_WAIST + roundf(sin(Time.get_ticks_msec() * 0.004 + phase) * 1.2)
+		sh.visible = false
+	elif n.material != null:
+		n.material = null
 
 ## One hero's pose (mine and every other player's: the same art and animations).
 func _pose_hero(n: AnimatedSprite2D, sh: Sprite2D, down: bool, moving: bool, attacking: bool, cold: bool) -> void:
@@ -617,7 +648,7 @@ func _update_others() -> void:
 	var n: int = sim.players.size()
 	while _others.size() < n - 1:
 		var nr := {"n": _anim("hero", "idle"), "sh": art.make_sprite("shadow/m"), "left": false, "p": Vector2.ZERO,
-			"on": false, "hp": 0, "down": 0, "swing": 0}
+			"on": false, "hp": 0, "down": 0, "swing": 0, "wet": false}
 		ysort.add_child(nr.n)
 		shadows.add_child(nr.sh)
 		_others.append(nr)
@@ -648,6 +679,8 @@ func _update_others() -> void:
 		_pose_hero(nd, sh, _hv[HV_DOWN] > 0, dx != 0 or _hv[HV_Y] != _hv[HV_PY],
 			_hv[HV_SWING] > 0 or _hv[HV_WORK] > 0 and _hv[HV_GATHER] >= 0, _hv[HV_COLD] > 0)
 		_face(nd, r.left)
+		r.wet = _hv[HV_DOWN] <= 0 and _in_water(_hv[HV_X], _hv[HV_Y])
+		_wet(nd, sh, r.wet, pid)
 		r.p = p
 		r.on = true
 		r.hp = _hv[HV_HP]
@@ -848,16 +881,23 @@ func _bar(at: Vector2, f: float, col: Color) -> void:
 func _draw_hero_extras() -> void:
 	var h = _my_hero()
 	if h == null:
-		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp)
+		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp, _hero_wet)
 	else:
-		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp)
+		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp, _hero_wet)
 	for r in _others:   # empty at N=1
 		if r.on:
-			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp)
+			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp, r.wet)
 
-func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int) -> void:
+func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int, wet: bool = false) -> void:
 	if down > 0:
 		return
+	if wet:              # swimming: a ripple ring at the water line and a wake ring spreading from it
+		var ph := fposmod(Time.get_ticks_msec() * 0.0009, 1.0)
+		draw_set_transform(at + Vector2(0, -1), 0.0, Vector2(1.0, 0.38))
+		draw_arc(Vector2.ZERO, 15.0 + 8.0 * ph, 0.0, TAU, 28, Color(0.86, 0.95, 1.0, 0.45 * (1.0 - ph)), 2.0)
+		draw_arc(Vector2.ZERO, 11.0, 0.0, TAU, 24, Color(0.86, 0.95, 1.0, 0.85), 2.4)
+		draw_set_transform(Vector2.ZERO)
+		at.y += HERO_WAIST   # the health bar rides down with the sunk sprite
 	if swing > 0:
 		var f := 1.0 - float(swing) / 6.0
 		var ang := face.angle()
