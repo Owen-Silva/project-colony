@@ -5,7 +5,9 @@ extends RefCounted
 ## with main). Gen 2: golden digests (terrain + biome, home sets and the 7-biome sets with real e_q; Linux ==
 ## Windows via tools/cloud_biomes_gen2.sh), the biome byte == Climate.biome_chunk(terrain, e_q), tile path ==
 ## chunk path (seam, poles, hotspot discs), World.biome / biome_chunk / biome_set, clone, the temperate landing,
-## the save "gen" field (v6; v5 saves load as gen 1), the deposit split, /worldgen, and the gen 2 cost.
+## the save "gen" field (v6; v5 saves load as gen 1), the deposit split, no /worldgen switch, and the gen 2 cost.
+## Lane bio-int: the game's Create New World lands gen 2 (Sim.GEN_GAME, tests/test_bioint_gen.gd); the sim's own
+## default (tools, tests, bench) stays gen 1.
 ## Prints "BIOGEN ..." lines for the lead. tools/biomes_gen2.gd prints the same digests and costs at full size.
 
 const Defs = preload("res://sim/defs.gd")
@@ -205,8 +207,7 @@ static func gen2_cost(g1, g2, chunks: Array, rounds: int) -> Array:
 # --- Gen 1: frozen ----------------------------------------------------------------------------------------------
 
 func test_biomes_gen1_untouched(t) -> void:
-	var env2 := OS.get_environment("COLONY_WORLDGEN") == "2"
-	t.check(Sim.gen_new_worlds == (2 if env2 else 1), "new worlds default to gen 1 (gen_new_worlds %d)" % Sim.gen_new_worlds)
+	t.check(Sim.gen_new_worlds == 1, "Sim.new_game's default stays gen 1 (gen_new_worlds %d)" % Sim.gen_new_worlds)
 	var bad := 0
 	for s in [1, 77]:
 		var g = WorldGen.new(s)
@@ -284,7 +285,7 @@ func test_biomes_gen2_landing(t) -> void:
 		if row[3] != B.TEMPERATE or row[6] != 2:
 			not_temp.append(row[0])
 	t.check(not_temp.is_empty(), "gen 2 landings on TEMPERATE (seeds 1-%d; not: %s)" % [LANDING_SEEDS, not_temp])
-	t.check(Sim.gen_new_worlds == (2 if OS.get_environment("COLONY_WORLDGEN") == "2" else 1), "switch restored")
+	t.check(Sim.gen_new_worlds == 1, "switch restored")
 
 func test_biomes_gen2_save(t) -> void:
 	var was: int = Sim.gen_new_worlds
@@ -346,19 +347,14 @@ func test_biomes_gen2_deposits(t) -> void:
 	t.check(deps > 50 and same_pos > 10, "deposits found (%d) and temperate cells shared with gen 1 (%d)" % [deps, same_pos])
 	t.check(mism == 0, "temperate keeps gen 1's coal / iron split (%d differ)" % mism)
 
+## Lane bio-int: the dev switch is gone (no /worldgen cheat, no COLONY_WORLDGEN env); an old /worldgen command in a
+## replay is a no-op.
 func test_biomes_gen2_cheat(t) -> void:
-	var was: int = Sim.gen_new_worlds
 	var s = Sim.new()
 	s.new_game(3)
 	s._cheat("worldgen", [2])
-	var on: int = Sim.gen_new_worlds
-	s._cheat("worldgen", [7])
-	var still: int = Sim.gen_new_worlds
-	s._cheat("worldgen", [1])
-	var off: int = Sim.gen_new_worlds
-	Sim.gen_new_worlds = was
-	t.check(on == 2 and still == 2 and off == 1, "/worldgen 2 / 7 (ignored) / 1: %d %d %d" % [on, still, off])
-	t.check(s.world.gen_ver == (2 if OS.get_environment("COLONY_WORLDGEN") == "2" else 1), "the running world keeps its gen")
+	t.check(Sim.gen_new_worlds == 1 and s.world.gen_ver == 1, "/worldgen is gone: no-op (default %d, world %d)" % [
+		Sim.gen_new_worlds, s.world.gen_ver])
 
 func test_biomes_gen2_cost(t) -> void:
 	var r := gen2_cost(WorldGen.new(77), WorldGen.new(77, 2), _mid_chunks(40, 1), Gate.ROUNDS)

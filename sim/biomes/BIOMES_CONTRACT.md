@@ -168,16 +168,20 @@ offset and `RIVER_PM` (BIO-GEN), `STORM` kind (BIO-CLIMATE), `GRAZER`/`PREDATOR`
 | SPACE-* | roll PlanetParams, families, `NATIVE_LIFE` weights | the home planet's neutral params |
 | ALIEN-A/B/C | `alien_rules.gd`, alien rows in 9 | the alien ids, centres (gen 3) |
 
-## 12. BIO-GEN API (lane BIO-GEN; gen 2 sits behind a dev switch, gen 1 stays the default)
+## 12. BIO-GEN API (lane BIO-GEN; since lane bio-int new game worlds are gen 2, old worlds stay gen 1)
 
 - **Generation version** `gen_ver` (int). **1** = today's terrain, frozen bit-identical forever (pinned by
   `GOLD_TERRAIN` in `tests/test_biomes_core.gd` and the per-seed gen 1 pins in `tests/test_biomes_gen.gd`).
   **2** = biomes. `WorldGen.new(seed, gen_ver := 1)`, `World.new(seed, gen_ver := 1)`. `world.gen` stays the
   WorldGen object (`world.gen.seed`, `world.gen.terrain_at` unchanged); the version is `world.gen_ver`
   (== `world.gen.gen_ver`).
-- **Switch.** `Sim.gen_new_worlds` (static int, default **1**); `new_game` builds `World.new(seed,
-  Sim.gen_new_worlds)`; dev chat command `/worldgen 1|2` (new worlds only; a world keeps the gen it was made with).
-  The lead flips the default when all 13 start biomes have art.
+- **Which gen a new world gets** (lane bio-int, v0.2.0). The game's Create New World lands gen 2: `game/main.gd`
+  `new_sim(seed, difficulty, citizens, gen := Sim.GEN_GAME)` (`Sim.GEN_GAME` = 2) serves single player, New World to
+  Host and the dedicated server. `Sim.new_game(seed, sx, sy, gen := 0)` builds `World.new(seed, gen)`, or
+  `Sim.gen_new_worlds` (static int, default **1**) when no gen is passed, so the sim tools, tests, fixtures and the
+  bench keep the frozen gen 1 worlds. The boot world (`--seed`, `--bench`, shots) is gen 1 unless `--worldgen=2`.
+  The `/worldgen` chat command and the `COLONY_WORLDGEN` env switch are gone. A world keeps its gen for life; a
+  multiplayer joiner builds the host's world from the host's save text, so it always gets the host's gen.
 - **Save.** `Sim.to_dict` writes `"gen"` on every save; `from_dict` reads `d.get("gen", 1)` (missing = gen 1, so
   every older save loads as gen 1). `SaveSystem.SAVE_VERSION` 6 (the v5 -> v6 step adds nothing). The gen is not in
   `state_hash`; biome bytes are never saved. A join snapshot is a `to_dict`, so it carries the gen.

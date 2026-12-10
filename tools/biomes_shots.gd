@@ -42,7 +42,6 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	OS.add_logger(_errs)
 	SimS = load("res://sim/sim.gd")
-	SimS.gen_new_worlds = 2
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	for s in seeds:
@@ -68,16 +67,14 @@ func _process(d: float) -> bool:
 	var a: Dictionary = _q.pop_front()
 	var s = main.sim
 	if a.has("seed"):
-		SimS.gen_new_worlds = a.gen
 		var sync: bool = a.get("sync", false)
 		if sync:
 			Bake.reset()                         # the set is cached from this seed's first landing: bake it again
 			main.chunks.async_bake = false
 		var t0 := Time.get_ticks_usec()
-		main.start_new_game(a.seed, 0)
+		main.start_new_game(a.seed, 0, -1, a.gen)
 		var start_ms := (Time.get_ticks_usec() - t0) / 1000.0
 		main.chunks.async_bake = true
-		SimS.gen_new_worlds = 2
 		if a.gen == 2:
 			_land = {"seed": a.seed, "mode": "sync" if sync else "async", "start": start_ms, "n": 0, "worst": 0.0, "first": 0.0, "tail": false}
 		print("BIOSHOT world seed %d gen %d (world gen_ver %d) set %s" % [a.seed, a.gen, main.sim.world.gen_ver,

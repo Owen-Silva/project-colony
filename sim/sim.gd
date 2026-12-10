@@ -29,10 +29,13 @@ const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
 const Hero = preload("res://sim/hero.gd")
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
-## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): the world gen new games use. 1 = original worlds (default, frozen);
-## 2 = biome worlds (dev/test only until every start biome has art): /worldgen 1|2, or the env COLONY_WORLDGEN=2 for
-## headless tools and cloud runs (the balance harnesses, the suite). A world keeps its gen (saved).
-static var gen_new_worlds := 2 if OS.get_environment("COLONY_WORLDGEN") == "2" else 1
+## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): world gens. 1 = the original worlds (frozen forever), 2 = biome worlds.
+## A world keeps the gen it was made with for life (saved as "gen"; a save with no "gen" is gen 1). GEN_GAME is the gen
+## the game's Create New World lands (game/main.gd new_sim: single player, New World to Host and the dedicated server).
+## gen_new_worlds is new_game's default when no gen is passed: 1, so the sim tools, tests, fixtures and the bench
+## (--worldgen=N) keep building the frozen gen 1 worlds unless they ask for gen 2.
+const GEN_GAME := 2
+static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 
 var seed: int = 0
@@ -368,12 +371,13 @@ func land_owner(x: int, y: int) -> int:
 			return p.pid
 	return -1
 
-## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
-func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
+## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests). gen: the world
+## gen (1 or 2; 0 = gen_new_worlds). The game's Create New World passes GEN_GAME.
+func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0) -> void:
 	_reset_players()
 	seed = world_seed
 	tick = 0
-	world = World.new(seed, gen_new_worlds)
+	world = World.new(seed, gen if gen > 0 else gen_new_worlds)
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
 	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
@@ -1938,11 +1942,6 @@ func _cheat(name: String, args: Array) -> void:
 				citizens_new_worlds = v == "on"
 			event("Citizens: %s for new worlds (this world: %s). Usage: /citizens on|off" % [
 				"on" if citizens_new_worlds else "off", "on" if colony.cit != null else "off"])
-		"worldgen":   # BIO-GEN: the world gen for new worlds (dev/test); a world keeps the gen it was made with
-			var g := _arg_int(a0, 0)
-			if g == 1 or g == 2:
-				gen_new_worlds = g
-			event("World gen: %d for new worlds (this world: %d). Usage: /worldgen 1|2" % [gen_new_worlds, world.gen_ver])
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)

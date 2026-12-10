@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # BIO-VIEW bench A/B on one runner (cloudtest, Linux + xvfb + llvmpipe): the real game bench (--seed=77 --bench=40)
 # at BASE_SHA (default origin/main; needs --fetch-depth 0) and at this tree, BENCH_REPS times each, interleaved,
-# then GEN2_REPS runs of this tree with COLONY_WORLDGEN=2 (gen 2 is off by default; info only, no base exists).
+# then GEN2_REPS runs of this tree with --worldgen=2 (the bench world is gen 1 unless asked; info only, no base exists).
 # Prints every "BENCH result" line and the medians per side. CPU numbers (tick, chunk gen/build ms) are the gate;
 # FPS is software GL (compare A vs B on the same runner only).
 # cloudtest --committed --display --timeout 40 --fetch-depth 0 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "bench_out/**" -- "bash tools/cloud_biomes_view_bench_ab.sh"
@@ -16,9 +16,9 @@ git worktree add -q ../base_tree "$BASE" 2>bench_out/wt.err || { echo "BVBENCH b
 echo "BVBENCH base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
 $G --headless --path ../base_tree --import >bench_out/import_base.log 2>&1
 $G --headless --path . --import >bench_out/import_head.log 2>&1
-one() {   # side rep dir [env]
+one() {   # side rep dir [extra game arg]
 	local side=$1 rep=$2 dir=$3
-	timeout 400 env ${4:-COLONY_BV=1} $G --path "$dir" --seed=77 --bench=40 --resolution 1280x720 --rendering-driver opengl3 >bench_out/bench_${side}_$rep.log 2>&1
+	timeout 400 $G --path "$dir" --seed=77 --bench=40 ${4:-} --resolution 1280x720 --rendering-driver opengl3 >bench_out/bench_${side}_$rep.log 2>&1
 	echo "BVBENCH $side r$rep $(grep -m1 'BENCH result' bench_out/bench_${side}_$rep.log || echo 'BENCH result <missing>')"
 }
 for rep in $(seq 1 ${BENCH_REPS:-5}); do
@@ -26,7 +26,7 @@ for rep in $(seq 1 ${BENCH_REPS:-5}); do
 	one head $rep .
 done
 for rep in $(seq 1 ${GEN2_REPS:-3}); do
-	one gen2 $rep . COLONY_WORLDGEN=2
+	one gen2 $rep . --worldgen=2
 done
 med() {   # side key
 	grep -h -m1 "BENCH result" bench_out/bench_$1_*.log 2>/dev/null | grep -oE "$2=[0-9.]+" | cut -d= -f2 | sort -g \
