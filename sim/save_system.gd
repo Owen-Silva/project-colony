@@ -14,12 +14,13 @@ extends RefCounted
 ## Multiplayer (MP-CORE, net/MP_CONTRACT.md 5; no version bump): "sim" may carry an optional "players" array, written
 ## only for a multiplayer world (Sim.mp_world()): player 0's identity, then every pid >= 1 player with the same keys
 ## player 0 has at the top level. Player 0 stays at the top level; no key = one player; older builds ignore it.
+## v6 (BIO-GEN): "sim" carries "gen" (1 = original worlds, 2 = biome worlds); older saves have none = gen 1.
 ## Older versions are migrated in _migrate(), never rejected.
 
 const Defs = preload("res://sim/defs.gd")
 
 const SAVE_FORMAT := "project-colony-save"
-const SAVE_VERSION := 5
+const SAVE_VERSION := 6
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
@@ -79,6 +80,9 @@ static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 		# v4 had no stage 3: Colony.from_dict starts the tech tree empty, with no roads, nothing mined
 		# and auto-assign off; the 4 new resources pad in as zeros (like v3 -> v4).
 		d["version"] = 5
+	if from_version < 6:
+		# v5 had no world gen: Sim.from_dict reads a missing "gen" as 1 (the original worlds, bit-identical).
+		d["version"] = 6
 	return d
 
 static func save_file(path: String, sim, settings_version: int) -> String:

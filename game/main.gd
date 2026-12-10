@@ -248,7 +248,7 @@ func _ready() -> void:
 	seed = seed & 0x7fffffff
 	sim = Sim.new()
 	if bench_on:
-		sim.new_game(seed, Defs.WORLD_W - 3, Sim.seam_row(World.new(seed), 12, 16))   # colony on the seam
+		sim.new_game(seed, Defs.WORLD_W - 3, Sim.seam_row(World.new(seed, Sim.gen_new_worlds), 12, 16))   # colony on the seam
 	else:
 		sim.new_game(seed)
 	if _arg("mp-players") != "":   # MP-VIEW debug: N colonies in the boot world (bench, shots), before the first attach
