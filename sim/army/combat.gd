@@ -11,8 +11,12 @@ const Los = preload("res://sim/army/los.gd")
 
 var now := 0                   # current tick (set at the top of Army.tick)
 var los                        # sim/army/los.gd (terrain reads)
+var walls_by := false          # los.walls has damage_by (the sim's colony walls); arena walls only damage (set_walls)
 var spatial                    # sim/army/spatial.gd (units, 8-tile cells)
 var squads                     # sim/army/squads.gd
+var supply = null               # sim/army/supply.gd (wire-c H1; army.gd _init creates it): squads' food / ammo, turret rounds
+var _sup_tu := false           # wire-c H4: some army turret row (F_FIXED) is tracked by supply (sticky; army.sup_sync on load)
+const SUP_ROW := 1 << 30       # supply turret key of army row u = SUP_ROW + u (defences' tile keys stay below WORLD_W * WORLD_H)
 var sim = null                 # the Sim (hero, difficulty, events); null in the arena harness
 var difficulty := 1            # Defs.Difficulty
 var env_sight_pct := 100       # night / storm cut sight ...
@@ -26,12 +30,33 @@ var _qbuf := PackedInt32Array()
 var _hb := PackedInt32Array()    # fine-chain bases (faction << fbits) of the factions a scan walks
 const FX_RING := 256
 const HALF_W := Defs.WORLD_W_SUB / 2
+## The army spatial hash's fixed geometry: army.gd builds it as Spatial.new(SP_SHIFT, SP_BITS), and spatial.gd _init
+## derives the rest the same way. The hot scans use these constants, not SP_SHIFT / .bits / ... (each of those is
+## a dynamic property read on the untyped spatial; army.gd _init asserts they match).
+const SP_SHIFT := 11
+const SP_BITS := 8
+const SP_MASK := (1 << SP_BITS) - 1
+const SP_FSHIFT := SP_SHIFT - 1
+const SP_FMASK := SP_MASK
+const SP_FBITS := SP_BITS * 2
+## Per squad: the latest tick a member took a blow from behind (flank_t[v] = now below), never saved; army.gd
+## _rebuild_derived recomputes it from flank_t on load. It is >= every member's flank_t (members join as fresh rows,
+## flank_t only rises at that write), so now - _sqft[sq] > FLANK_MEMORY means no member is flanked: _flanked and
+## _flanked_n are 0 without walking the members. Indices past its size count as "never".
+var _sqft := PackedInt32Array()
 
 ## Exact lookup copies of army_defs functions for the hot loops (built once when the script loads):
 ## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
 static var CTR := _mk_ctr()
-static var HOS := _mk_hos()
-static var HOSM := _mk_hosm()       # HOSM[a] bit b: b != a and AD.hostile(a, b) (the factions a target scan walks)
+static var HOS0 := _mk_hos()
+static var HOSM0 := _mk_hosm()      # HOSM0[a] bit b: b != a and AD.hostile(a, b) (the factions a target scan walks)
+## relations.gd H3 (wire-b): this army's tables. The defaults share HOS0/HOSM0 (copy on write, no per-army copy);
+## an MP world at war swaps in tables built from relations.hostile / may_target (army.gd set_hostility).
+var HOS: PackedByteArray = HOS0
+var HOSM: PackedInt32Array = HOSM0
+## relations.gd H4 (wire-b): PVPF[a * FACTION_MAX + b] = 1 when a and b are two different players' factions (the
+## blows that go through relations.pvp_hit at damage time). One byte read per blow; peace never calls relations.
+static var PVPF := _mk_pvpf()
 static var CTR1K := _mk_ctr1k()     # CTR x 1024 (the target score's numerator)
 static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
 ## AD.FORMS as ints: FORM_T[form * FT_N + FT_*] == int(AD.FORMS[form][field]).
@@ -84,6 +109,36 @@ static func _mk_hos() -> PackedByteArray:
 		for b in AD.FACTION_MAX:
 			t[a * AD.FACTION_MAX + b] = 1 if AD.hostile(a, b) else 0
 	return t
+
+static func _mk_pvpf() -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(AD.FACTION_MAX * AD.FACTION_MAX)
+	for a in AD.FACTION_MAX:
+		for b in AD.FACTION_MAX:
+			var pa := AD.faction_pid(a)
+			var pb := AD.faction_pid(b)
+			t[a * AD.FACTION_MAX + b] = 1 if pa >= 0 and pb >= 0 and pa != pb else 0
+	return t
+
+## relations.gd H4/H6 (wire-b): a blow by player faction fa on player b_pid's unit, hero or wall, at DAMAGE time.
+## Records the attempt (relations.pvp_hit; flips its hash gate past the war check). No relations bound = no PvP.
+func _pvp_lands(fa: int, b_pid: int) -> bool:
+	if sim == null or sim.relations == null:
+		return false
+	return sim.relations.pvp_hit(AD.faction_pid(fa), b_pid, now)
+
+## defences.gd H5 / relations.gd H6 (wire-d): player fa's strike on player b_pid's structure (wall piece, turret, trap)
+## goes through Defences.pvp_building_milli -> relations.building_damage at damage time: pvp_hit's war, protection and
+## offline-shield gates plus the Chill floor (others_left = b_pid's buildings). Returns the milli to apply (0 = none).
+func _pvp_struct_milli(fa: int, b_pid: int, milli: int) -> int:
+	if sim == null or sim.relations == null:
+		return 0
+	var df = get(&"defences")
+	if df == null:
+		return milli if _pvp_lands(fa, b_pid) else 0
+	var pl = sim.player(b_pid)
+	var left: int = pl.colony.buildings.size() if pl != null and pl.colony != null else 0
+	return int(df.building_milli(fa, b_pid, false, left, milli, now))
 
 static func _mk_hosm() -> PackedInt32Array:
 	var t := PackedInt32Array()
@@ -209,6 +264,17 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 
 ## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
 func strike(u: int, v: int, d2: int, fallback: bool) -> void:
+	if PVPF[faction[u] * AD.FACTION_MAX + faction[v]] != 0 and not _pvp_lands(faction[u], AD.faction_pid(faction[v])):
+		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # relations.gd H4:
+		fired[u] = now                                                                      # the blow lands nothing
+		return
+	var sk := -1
+	if _sup_tu and (flags[u] & (AD.F_FIXED | AD.F_RANGED)) == (AD.F_FIXED | AD.F_RANGED) and not fallback:
+		sk = SUP_ROW + u                     # wire-c H4: an army turret row spends supply's rounds
+		if not supply.fire(sk, now):
+			ammo[u] = 0                      # dry: no shot (it waits a cooldown; _act then falls back with no rounds)
+			ready[u] = maxi(ready[u], now) + cdmax[u]
+			return
 	var terms := strike_terms(u, v, d2, fallback)
 	var hit := terms[0]
 	var mult := terms[1]
@@ -227,7 +293,9 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	face[u] = Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
 	var ranged := (flags[u] & AD.F_RANGED) != 0 and not fallback
 	if ranged:
-		if ammomax[u] > 0:
+		if sk >= 0:
+			ammo[u] = supply.turret_amount(sk, "ammo")   # wire-c H4: mirror (the view and _act read ammo)
+		elif ammomax[u] > 0:
 			ammo[u] -= 1
 		if sps[u] > 0:
 			_suppress(v, sps[u])
@@ -236,6 +304,8 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 		if sv >= 0 and not _flanked(sv):
 			shock_squad(sv, AD.REAR_SHOCK)     # a fresh blow from behind shakes the whole squad (once per attack)
 		flank_t[v] = now
+		if sv >= 0:
+			_sqft_set(sv)
 		if sv >= 0 and squads.front[sv] >= 0:
 			squads.rear_t[sv] = now     # from behind its line (not just the man's back): the squad has foes at its back
 	if (fl & 2) != 0 and sv >= 0:
@@ -271,6 +341,8 @@ func _from_behind(u: int, v: int, fl: int) -> bool:
 ## True when a member of squad sq took a blow from behind in the last FLANK_MEMORY ticks: the squad already
 ## knows it is flanked, so a further rear blow adds no new squad shock (the struck members still feel FLANKED).
 func _flanked(sq: int) -> bool:
+	if sq >= _sqft.size() or now - _sqft[sq] > AD.FLANK_MEMORY:
+		return false
 	for w in squads.members[sq]:
 		if now - flank_t[w] <= AD.FLANK_MEMORY:
 			return true
@@ -278,11 +350,22 @@ func _flanked(sq: int) -> bool:
 
 ## How many members of squad sq took a blow from behind in the last FLANK_MEMORY ticks.
 func _flanked_n(sq: int) -> int:
+	if sq >= _sqft.size() or now - _sqft[sq] > AD.FLANK_MEMORY:
+		return 0
 	var c := 0
 	for w in squads.members[sq]:
 		if now - flank_t[w] <= AD.FLANK_MEMORY:
 			c += 1
 	return c
+
+## _sqft[sq] = now (grown on demand; new slots read as "never").
+func _sqft_set(sq: int) -> void:
+	var k := _sqft.size()
+	if sq >= k:
+		_sqft.resize(sq + 1)
+		for i in range(k, sq + 1):
+			_sqft[i] = -AD.FLANK_MEMORY - 1
+	_sqft[sq] = now
 
 ## Strike a wall piece at tile (tx, ty) through the walls hook (breaching). Same maths with struct multiplier.
 func strike_wall(u: int, tx: int, ty: int) -> void:
@@ -292,7 +375,16 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	var a := int(w.armour_at(tx, ty))
 	var hm := int(w.hpmax_at(tx, ty))
 	var q := damage_q(dmg[u] * AD.MILLI * strc[u] / 1000, AD.HIT_MAX, 100, a - pen[u], 1000, hm)
-	w.damage(tx, ty, q >> AD.FRAC_BITS)
+	var milli := q >> AD.FRAC_BITS
+	var op := int(w.pid_at(tx, ty)) if walls_by and AD.is_player(faction[u]) else -1
+	if op >= 0 and PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(op)] != 0:
+		milli = _pvp_struct_milli(faction[u], op, milli)   # defences.gd H5 / relations.gd H6 (wire-d): 0 = no landing
+	if not walls_by:
+		w.damage(tx, ty, milli)   # arena walls (tools/army_scenarios.gd)
+	elif milli > 0 and w.damage_by(tx, ty, milli, faction[u]):   # walls.gd hooks: PvP wall protection at damage time
+		var df = get(&"defences")   # defences.gd H5 (wire-b8): a broken turret piece takes its gun with it at once
+		if df != null:
+			df.remove_turret(tx, ty)   # no turret there = a no-op
 	ready[u] = maxi(ready[u], now) + cdmax[u]
 	fired[u] = now
 	face[u] = Los.dir8(Defs.wrap_delta_sub(tx * AD.SUB + AD.SUB / 2, x[u]), ty * AD.SUB + AD.SUB / 2 - y[u])   # it faces the piece it hacks
@@ -300,6 +392,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 ## u hits player pid's hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
 func strike_hero(u: int, pid: int = 0) -> void:
 	if sim == null:
+		return
+	if PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(pid)] != 0 and not _pvp_lands(faction[u], pid):
+		ready[u] = maxi(ready[u], now) + cdmax[u]   # relations.gd H4: another player's hero, the blow lands nothing
+		fired[u] = now
 		return
 	var q := damage_q(dmg[u] * AD.MILLI, clampi(hitb[u] + rank[u] * AD.RANK_HIT, AD.HIT_MIN, AD.HIT_MAX),
 		AD.counter(cls[u], AD.Cls.BLADE), -pen[u], 1000, Defs.HERO_HP * AD.MILLI)
@@ -367,10 +463,10 @@ func _suppress(v: int, amount: int) -> void:
 	# the fine hash cells (4 tiles) that reach the SUPP_RADIUS disc around v
 	var head: PackedInt32Array = spatial.fhead
 	var nxt: PackedInt32Array = spatial.fnxt
-	var sh: int = spatial.fshift
-	var msk: int = spatial.fmask
-	var bt: int = spatial.bits
-	var fb: int = fv << spatial.fbits     # only v's own faction's fine chains
+	var sh: int = SP_FSHIFT
+	var msk: int = SP_FMASK
+	var bt: int = SP_BITS
+	var fb: int = fv << SP_FBITS     # only v's own faction's fine chains
 	var cx := xv >> sh
 	var cy := yv >> sh
 	var fx := xv - (cx << sh)

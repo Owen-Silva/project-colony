@@ -13,6 +13,8 @@ extends "res://sim/army/morale.gd"
 
 const Spatial = preload("res://sim/army/spatial.gd")
 const Squads = preload("res://sim/army/squads.gd")
+const OrdersArmy = preload("res://sim/army/orders_army.gd")
+const Supply = preload("res://sim/army/supply.gd")
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
@@ -22,7 +24,15 @@ var occ := {}                       # tile key -> (faction + 1) << 16 | count of
 var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pairs); saved
 var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
-var orders = null                   # lane A2 hook: orders.squad_second(army, sq) once a second per squad
+var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
+var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
+var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
+var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
+# derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
+# trap slows pays no untyped reads per think / pick / step:
+var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
+var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
+var _avoid := false                 # defences.gd H7b: some trap exists this tick (bandits treat armed hostile traps as blocked)
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
 var prof_ticks := 0
 var prof_sum_us := 0
@@ -44,8 +54,14 @@ func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
 	assert(AD.LOCAL_R <= 8 * AD.SUB and AD.SUPP_RADIUS <= 8 * AD.SUB, "LOCAL_R / SUPP_RADIUS beyond the fine hash's 8 tiles")
 	los = Los.new()
-	spatial = Spatial.new(11, 8)
+	spatial = Spatial.new(SP_SHIFT, SP_BITS)
+	assert(spatial.shift == SP_SHIFT and spatial.bits == SP_BITS and spatial.mask == SP_MASK and spatial.fshift == SP_FSHIFT
+			and spatial.fmask == SP_FMASK and spatial.fbits == SP_FBITS, "combat.gd SP_* constants out of step with spatial.gd")
 	squads = Squads.new()
+	orders = OrdersArmy.new()
+	supply = Supply.new()          # wire-c H1 (combat.gd member): squads' food / ammo, army turret rows' rounds
+	supply.attach_squads(squads)   # supply writes squads.hungry / squads.food (morale reads hungry: H6, no morale_bp)
+	supply.attach_army(self)       # wire-d4: army turret rows' owner / tile / ammo mirror (weak ref)
 	for i in AD.WARM_K:
 		_warm.append(PackedInt32Array())
 	fac_n.resize(AD.FACTION_MAX)
@@ -66,6 +82,7 @@ func attach_world(w) -> void:
 ## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
 func set_walls(w) -> void:
 	los.walls = w
+	walls_by = w != null and w.has_method("damage_by")
 
 func is_empty() -> bool:
 	return live == 0
@@ -93,8 +110,17 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 		squads.add(sq, u)
 		lod[u] = squads.lod[sq] if lod_force < 0 else lod_force    # forced (tests, arena): from the first tick
 		_pick_leader(sq)
+		if AD.is_player(fac) and not supply.has_squad(sq):
+			supply.add_squad(sq, _sup_now())   # wire-c H2: player squads (raid parties / bandits stay untracked)
+	if (flags[u] & AD.F_FIXED) != 0 and ammomax[u] > 0:
+		supply.add_turret(SUP_ROW + u, _sup_now(), {"ammo": ammomax[u]})   # wire-c H4: army turret rows' rounds
+		_sup_tu = true
 	_lists_dirty = true
 	return u
+
+## The tick supply stamps a change made outside Army.tick with (commands, spawns, kills between ticks).
+func _sup_now() -> int:
+	return int(sim.tick) if sim != null else clock
 
 ## Remove a unit row now (no casualty effects). Lanes use it for discharge and garrison hand-offs.
 func kill(u: int) -> void:
@@ -109,12 +135,17 @@ func _die(u: int, by: int, cause: String) -> void:
 	if state[u] != AD.St.DOWNED:
 		_occ_dec(tk[u])
 	spatial.remove(u)
+	if _sup_tu and (flags[u] & AD.F_FIXED) != 0:
+		supply.remove_turret(SUP_ROW + u)   # wire-c H4 (row ids are reused)
 	var sq := squad[u]
 	if sq >= 0:
 		var led: bool = squads.leader[sq] == u
 		squads.remove(sq, u)
 		if squads.size(sq) == 0:
+			supply.remove_squad(sq)   # wire-c H2: before destroy (squad ids are reused lowest-first)
 			squads.destroy(sq)
+			if orders != null:
+				orders.clear(sq)
 		else:
 			_pick_leader(sq)
 			if led:
@@ -123,6 +154,10 @@ func _die(u: int, by: int, cause: String) -> void:
 	if by >= 0 and is_live(by):
 		xp[by] += 10
 	fac_n[faction[u]] -= 1
+	if on_dead.is_valid():
+		dead_by = by   # raids.gd H7: the Sim credits a fallen camp to the last hitter
+		on_dead.call(u, faction[u], cause)   # barracks.gd B4: a soldier who dies leaves its colony's pop
+		dead_by = -1
 	free_row(u)
 
 func _down(v: int, by: int) -> void:
@@ -156,9 +191,9 @@ func _down(v: int, by: int) -> void:
 func _clear_attackers(v: int) -> void:
 	var head: PackedInt32Array = spatial.head
 	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
-	var bt: int = spatial.bits
+	var sh: int = SP_SHIFT
+	var msk: int = SP_MASK
+	var bt: int = SP_BITS
 	var cx := x[v] >> sh
 	var cy := y[v] >> sh
 	var ws := PackedInt32Array()
@@ -363,6 +398,14 @@ func _behind_line(sq: int, ax: int, ay: int, w: int) -> bool:
 	var c := absi(px * -fy + py * fx) - sp
 	return c <= 0 or c * c <= half2
 
+## relations.gd H3 (wire-b): swap this army's hostility tables (sim.gd _rel_sync, on a relations.matrix_key change).
+## HOS[a * FACTION_MAX + b] = relations.hostile(a, b, t); HOSM[a] bit b = b != a and relations.may_target(a, b, t).
+## Empty arrays = back to the AD.hostile defaults. _foe is recomputed on the next tick.
+func set_hostility(hos: PackedByteArray, hosm: PackedInt32Array) -> void:
+	HOS = hos if not hos.is_empty() else HOS0
+	HOSM = hosm if not hosm.is_empty() else HOSM0
+	_fmask = -1
+
 func tick(s) -> void:
 	if live == 0:
 		return
@@ -378,6 +421,14 @@ func tick(s) -> void:
 	else:
 		now = clock
 	clock = now + 1
+	if orders != null:
+		orders.tick(self, now)     # queues: returns at once while no squad was ever queued an order or given a post
+		_posts = orders.posted     # after orders.tick (it may leave a post behind)
+	else:
+		_posts = false
+	supply.tick(now)               # wire-c H1: the away squads' slice (returns at once with none away)
+	_slows = defences != null and defences.has_slows()
+	_avoid = defences != null and not defences.r_key.is_empty()   # (traps are added/removed by commands, never mid-tick)
 	los.begin_tick()
 	var fm := 0
 	for g in AD.FACTION_MAX:
@@ -389,7 +440,7 @@ func tick(s) -> void:
 		for f in AD.FACTION_MAX:
 			var any := 0
 			for g in AD.FACTION_MAX:
-				if (fm & (1 << g)) != 0 and AD.hostile(f, g):
+				if (fm & (1 << g)) != 0 and HOS[f * AD.FACTION_MAX + g] != 0:   # (relations.gd H3: this army's table)
 					any = 1
 					break
 			_foe[f] = any
@@ -417,7 +468,7 @@ func tick(s) -> void:
 		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
 			_think(u)
 			st = state[u]
-		# IDLE and GARRISON rows do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
+		# IDLE rows (and GARRISON rows with no target) do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
 		if st == AD.St.FIGHT:
 			if stand[u] == 1 and ready[u] > now:
 				continue
@@ -428,6 +479,8 @@ func tick(s) -> void:
 				state[u] = AD.St.IDLE
 		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
 			_step(u, gx[u], gy[u], 1)
+		elif st == AD.St.GARRISON and target[u] >= 0 and not (stand[u] == 1 and ready[u] > now):
+			_act_garrison(u, 1)
 	if _close.size() > 0:
 		_closing_tick()
 	_wide = true
@@ -453,8 +506,8 @@ func tick(s) -> void:
 		if squads.alive[sq] != 0:
 			squads.second(sq, 1)
 			_squad_front(sq)
-			if orders != null:
-				orders.squad_second(self, sq)
+			if AD.is_player(squads.faction[sq]):
+				_sup_home(sq)
 	if profile:
 		var dt_us := Time.get_ticks_usec() - t0
 		prof_ticks += 1
@@ -615,6 +668,9 @@ func _think(u: int) -> void:
 	var st := state[u]
 	if st == AD.St.ROUT or st == AD.St.DOWNED or st == AD.St.FREE:
 		return
+	if st == AD.St.GARRISON:
+		_think_garrison(u)
+		return
 	var sq := squad[u]
 	var op := AD.Op.ENGAGE
 	var stn := AD.Stance.AGGRESSIVE
@@ -638,7 +694,10 @@ func _think(u: int) -> void:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
 		elif op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
 			acq = mini(acq, reach_of(u, 0) + 2 * AD.SUB)
-		if _wavers(u):
+		elif _posts and sq >= 0 and stn == AD.Stance.AGGRESSIVE and squads.post_x[sq] >= 0 and orders != null \
+				and orders.head_kind(sq) == OrdersArmy.Kind.GUARD:
+			acq = maxi(acq, squads.post_r[sq])    # an aggressive guard sees its whole post (the leash keeps it there)
+		if morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0:   # _wavers(u), inline
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
 	if op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
@@ -667,19 +726,29 @@ func _think(u: int) -> void:
 	if (flags[u] & AD.F_FIXED) != 0:
 		state[u] = AD.St.IDLE
 		return
-	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not _wavers(u))):
+	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not (morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0))):   # (_wavers(u), inline)
 		_order_goal(u, sq)
 		var dx := gx[u] - x[u]
 		if dx > HALF_W or dx <= -HALF_W:
 			dx = Defs.wrap_delta_sub(gx[u], x[u])
 		var dy := gy[u] - y[u]
 		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
+	elif _posts and sq >= 0 and op == AD.Op.HOLD and squads.post_x[sq] >= 0 and orders != null:
+		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
+		gx[u] = g.x
+		gy[u] = g.y
+		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
 		state[u] = AD.St.IDLE
 
 ## A1's simple formation goal: members on a line through the order point, perpendicular to the squad's
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
 func _order_goal(u: int, sq: int) -> void:
+	if orders != null:
+		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
+		gx[u] = g.x
+		gy[u] = g.y
+		return
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
 	var cnt := m.size()
@@ -698,8 +767,93 @@ func _order_goal(u: int, sq: int) -> void:
 	gx[u] = posmod(squads.ox[sq] + px, Defs.WORLD_W_SUB)
 	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
 
+## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
+## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
+## A ranged row with rounds (not HOLD_FIRE) keeps a unit target only while it is in reach (the tower's
+## +GARRISON_RANGE is in rng) and, on its look phase or when struck, picks the best one in reach. Melee rows watch.
+func _think_garrison(u: int) -> void:
+	var v := target[u]
+	var sq := squad[u]
+	var arm: bool = (flags[u] & AD.F_RANGED) != 0 and (ammomax[u] == 0 or ammo[u] > 0) \
+			and (sq < 0 or squads.stance[sq] != AD.Stance.HOLD_FIRE)
+	if v != -1 and (not arm or v <= -2 or _garrison_d2(u, v) < 0):
+		if v >= 0:
+			release_target(u)
+		target[u] = -1
+		stand[u] = 0
+		v = -1
+	if not arm or v != -1 or _foe[faction[u]] == 0:
+		return
+	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
+	if not look and wait_t[u] >= 0:
+		return
+	var r := reach_of(u, 0)
+	var best := _pick(u, r, r)
+	wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)
+	if best >= 0 and _garrison_d2(u, best) >= 0:
+		_set_target(u, best)     # (gx, gy) stay on the tower tile
+		if aware[u] < now + AD.AWARE_TICKS:
+			aware[u] = now + AD.AWARE_TICKS
+
+## Squared distance (SUB) from garrisoned u to unit v when v is a live, hostile, visible target inside u's exact reach
+## (reach_of(u, elev[v])); -1 otherwise.
+func _garrison_d2(u: int, v: int) -> int:
+	if v < 0 or v >= n or state[v] == AD.St.FREE or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
+		return -1
+	if state[v] == AD.St.DOWNED and not _can_finish(u):
+		return -1
+	var dx := x[v] - x[u]
+	if dx > HALF_W or dx <= -HALF_W:
+		dx = Defs.wrap_delta_sub(x[v], x[u])
+	var dy := y[v] - y[u]
+	var d2 := dx * dx + dy * dy
+	var r := reach_of(u, elev[v])
+	if d2 > r * r:
+		return -1
+	if conc[v] != 0 and now - fired[v] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT * 4:
+		return -1
+	return d2
+
+## A garrisoned row shoots its target from the tower (never steps). Out of reach, out of sight or out of rounds: it
+## lets the target go (its next think picks again).
+func _act_garrison(u: int, dt: int) -> void:
+	var v := target[u]
+	if v < 0:
+		return
+	var d2 := _garrison_d2(u, v)
+	if d2 < 0 or (ammomax[u] > 0 and ammo[u] <= 0) or not _los_now(u, v):
+		release_target(u)
+		target[u] = -1
+		stand[u] = 0
+		return
+	_strikes(u, v, d2, false, dt)
+
+## wire-c H3 (once a second per live player squad): home = its leader within Defs.COLONY_RADIUS tiles of its
+## colony's home (wrap-aware); no Sim or no colony = home (no burn). Leaving starts the burn; coming back refills the
+## squad (supply.set_home) and tops the members' own rounds up for free (top_up_units). A live squad supply does not
+## track yet (an older save) is tracked here, at home and full.
+func _sup_home(sq: int) -> void:
+	if not supply.has_squad(sq):
+		supply.add_squad(sq, now)
+	var inside := true
+	var l: int = squads.leader[sq]
+	if sim != null and l >= 0:
+		var p = sim.player(AD.faction_pid(squads.faction[sq]))
+		if p != null and p.colony != null:
+			inside = Defs.tile_dist(Vector2i(x[l] >> 8, y[l] >> 8), p.colony.home) <= Defs.COLONY_RADIUS
+	var away: bool = supply.is_away(sq)
+	if inside == away:
+		supply.set_home(sq, inside, now)
+		if inside:
+			supply.top_up_units(self, sq, now)
+
+## wire-c H4: _sup_tu (army turret rows tracked by supply) from the loaded supply (keys SUP_ROW + u sort last).
+func sup_sync() -> void:
+	var tk: PackedInt32Array = supply._tu_keys
+	_sup_tu = tk.size() > 0 and tk[tk.size() - 1] >= SUP_ROW
+
 func _target_ok(u: int, v: int, op: int) -> bool:
-	if not is_live(v) or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
+	if v < 0 or v >= n or state[v] == AD.St.FREE or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:   # not is_live(v)
 		return false
 	if state[v] == AD.St.DOWNED and not _can_finish(u):
 		return false
@@ -717,8 +871,25 @@ func _target_ok(u: int, v: int, op: int) -> bool:
 			return false
 	if conc[v] != 0 and now - fired[v] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT * 4:
 		return false
+	if _posts:
+		var sq := squad[u]
+		if sq >= 0 and squads.post_x[sq] >= 0 and orders != null and not orders.leash_ok(self, sq, x[v], y[v]):
+			return false     # past the post radius plus the stance's leash
 	return true
 
+## Bit f set for every player faction (relations.gd H14b: the PvP part of a HOSM row).
+static func _mk_pvp_fmask() -> int:
+	var m := 0
+	for f in AD.FACTION_MAX:
+		if AD.is_player(f):
+			m |= 1 << f
+	return m
+
+static var PVP_FMASK: int = _mk_pvp_fmask()
+
+## relations.gd H5 (wire-d): N-A by equivalence. relations.may_kill(a, b) is `difficulty == HARD` and ignores its
+## pids; army.difficulty is sim.difficulty every tick, and sim._set_difficulty hands the same value to
+## relations.set_difficulty, so this inline form is may_kill for a PvP victim (test_army_wire_d test_wd2_may_kill).
 func _can_finish(u: int) -> bool:
 	return difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)
 
@@ -752,10 +923,10 @@ func _pick(u: int, acq: int, det: int) -> int:
 		det = acq
 	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
 	var nxt: PackedInt32Array = spatial.fnxt
-	var sh: int = spatial.fshift
-	var msk: int = spatial.fmask
-	var bt: int = spatial.bits
-	var fbt: int = spatial.fbits
+	var sh: int = SP_FSHIFT
+	var msk: int = SP_FMASK
+	var bt: int = SP_BITS
+	var fbt: int = SP_FBITS
 	var rc := (det + (1 << sh) - 1) >> sh
 	var xu := x[u]
 	var yu := y[u]
@@ -766,6 +937,14 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var fu := faction[u]
 	# the hostile factions with rows in the hash: only their fine chains are walked (chain bases in _hb)
 	var hm: int = spatial.fpres & HOSM[fu]
+	# relations.gd H14 (wire-d H14b): a player squad picks another player's units or hero only while
+	# orders.pvp_intent(sq) (attack / engage / guard). HOSM has player bits only while PvP tables are up, so peace
+	# pays one AND; squadless units (garrisons) keep defending.
+	var nopvp := false
+	if (HOSM[fu] & PVP_FMASK) != 0 and squad[u] >= 0 and orders != null and AD.is_player(fu) \
+			and not orders.pvp_intent(squad[u]):
+		nopvp = true
+		hm &= ~PVP_FMASK
 	var nh := 0
 	var g := 0
 	while hm != 0:
@@ -778,7 +957,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var crow := cu * AD.CLS_COUNT
 	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
-	var fin := _can_finish(u)
+	var fin := difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)   # _can_finish(u)
 	var dn := -1 if fin else AD.St.DOWNED     # a downed enemy counts only for a finisher
 	var acq2 := acq * acq
 	var see2 := det * det
@@ -789,6 +968,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var seen := false
 	var walled: bool = los.walls != null and not ranged
 	var nc := 0
+	var lsq := squad[u]     # a squad with a post (hold, guard, patrol, a finished move) fights only within its leash
+	var leash: bool = _posts and lsq >= 0 and squads.post_x[lsq] >= 0 and orders != null
 	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
 	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
 	var mshift := 2 if ranged else 1
@@ -836,47 +1017,49 @@ func _pick(u: int, acq: int, det: int) -> int:
 								var ady := dy if dy >= 0 else -dy
 								var sc := CTR1K[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
 								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
-									if sw == AD.St.DOWNED:
-										sc /= 8
-									elif stand[w] == 1 and target[w] != u:
-										# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
-										var d8 := 0
-										if adx * 5 > ady * 12:
-											d8 = 0 if dx <= 0 else 4
-										elif ady * 5 > adx * 12:
-											d8 = 2 if dy <= 0 else 6
-										elif dx <= 0:
-											d8 = 1 if dy <= 0 else 7
-										else:
-											d8 = 3 if dy <= 0 else 5
-										var rel := (d8 - face[w]) & 7
-										if rel >= 3 and rel <= 5:
-											sc *= 2      # take the flank
-									if ranged:
-										if d2 <= mr4:
-											sc *= 2
-									elif w != tu:
-										var mm := mmask[w]
-										if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
-											sc /= 4    # every melee slot on it taken (_slots_full)
-									if walled:
-										if _cw.size() <= nc:
-											_cw.resize(nc + 32)
-											_cs.resize(nc + 32)
-										_cw[nc] = w
-										_cs[nc] = sc
-										nc += 1
-									elif sc > best_s or (sc == best_s and w < best):
-										best_s = sc
-										best = w
+									# a squad with a post fights only within its leash (checked past the score bound: a row that cannot win needs no check)
+									if not leash or orders.leash_ok(self, lsq, x[w], y[w]):
+										if sw == AD.St.DOWNED:
+											sc /= 8
+										elif stand[w] == 1 and target[w] != u:
+											# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+											var d8 := 0
+											if adx * 5 > ady * 12:
+												d8 = 0 if dx <= 0 else 4
+											elif ady * 5 > adx * 12:
+												d8 = 2 if dy <= 0 else 6
+											elif dx <= 0:
+												d8 = 1 if dy <= 0 else 7
+											else:
+												d8 = 3 if dy <= 0 else 5
+											var rel := (d8 - face[w]) & 7
+											if rel >= 3 and rel <= 5:
+												sc *= 2      # take the flank
+										if ranged:
+											if d2 <= mr4:
+												sc *= 2
+										elif w != tu:
+											var mm := mmask[w]
+											if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+												sc /= 4    # every melee slot on it taken (_slots_full)
+										if walled:
+											if _cw.size() <= nc:
+												_cw.resize(nc + 32)
+												_cs.resize(nc + 32)
+											_cw[nc] = w
+											_cs[nc] = sc
+											nc += 1
+										elif sc > best_s or (sc == best_s and w < best):
+											best_s = sc
+											best = w
 					w = nxt[w]
 	if walled and nc > 0:
 		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
 		aware[u] = now + AD.AWARE_TICKS
-	if acq > 0 and sim != null:
+	if acq > 0 and sim != null and not nopvp:   # every hero is a player's (H14b above)
 		for pid in sim.players.size():
-			if _hero_ok(u, acq, pid):
+			if _hero_ok(u, acq, pid) and (not leash or orders.leash_ok(self, lsq, sim.players[pid].hero.x, sim.players[pid].hero.y)):
 				var h = sim.players[pid].hero
 				var dx := Defs.wrap_delta_sub(h.x, x[u])
 				var dy: int = h.y - y[u]
@@ -1022,7 +1205,7 @@ func _act(u: int, dt: int) -> void:
 		if v < 0 or state[v] == AD.St.FREE:
 			stand[u] = 0
 			return
-		var wav := _wavers(u)
+		var wav := morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0     # _wavers(u), inline
 		if brk[u] >= 0:
 			if wav:
 				brk[u] = -1     # wavering: no more hacking at the wall in its way
@@ -1047,11 +1230,13 @@ func _act(u: int, dt: int) -> void:
 				reach = reach_of(u, elev[v])
 		var can := d2 <= reach * reach
 		var hs := squad[u]
-		var holds: bool = wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)   # wavering men hold where they stand
+		# holds = wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD) (wavering men hold where they stand), read only where
+		# it matters: a man striking from his slot tile never needs it (the dynamic squads.op read is skipped)
 		if can and melee and reach < AD.SECOND_RANK_REACH:
 			if slot[u] < 0:
 				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
-			elif not holds and stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)):
+			elif stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)) \
+					and not (wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)):
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
@@ -1069,7 +1254,7 @@ func _act(u: int, dt: int) -> void:
 		stand[u] = 0
 		if (fl & AD.F_FIXED) != 0:
 			return
-		if holds:
+		if wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD):
 			return        # holding ground: never step out of position toward a target (re-picks one in reach)
 		var tx := x[v]
 		var ty := y[v]
@@ -1088,6 +1273,8 @@ func _act(u: int, dt: int) -> void:
 	elif st == AD.St.MOVE or st == AD.St.ROUT:
 		if _step(u, gx[u], gy[u], dt) and st == AD.St.MOVE:
 			state[u] = AD.St.IDLE
+	elif st == AD.St.GARRISON:
+		_act_garrison(u, dt)
 
 ## u strikes v for every cooldown that ends inside this act's window [now, now + dt) (hot: dt = 1).
 func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
@@ -1221,6 +1408,8 @@ func _unstick(u: int, v: int) -> void:
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	var budget := spe[u] * dt
+	if _slows:   # defences.gd H7: a sprung spike trap slows (defences.has_slows(), read once at the top of tick)
+		budget = budget * defences.speed_pct(u, now) / 100
 	if budget <= 0:
 		return false
 	var moved := 0
@@ -1302,6 +1491,8 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		y[u] = ny
 		return true
 	var f := faction[u]
+	if _avoid and f == AD.Faction.BANDIT and defences.avoids(ntx, nty, f):
+		return false   # defences.gd H7b: bandits step around an armed trap (the slide in _step tries the other axes)
 	# enemy-held tile first (the common refusal in a press; every check here is a pure read, so the order
 	# does not change the answer)
 	var nk := nty * Defs.WORLD_W + ntx     # Defs.tkey (ntx is already in 0..WORLD_W-1)
@@ -1312,19 +1503,27 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		if _narrow(ntx, nty, f) and state[u] != AD.St.ROUT and (state[u] == AD.St.FIGHT or stuck[u] < AD.GAP_SQUEEZE):
 			return false     # a 1-tile gap holds one man: the rest queue (routers push through; a marcher stuck
 			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
-	if not los.walkable(ntx, nty, f):
+	# walkable, no squeezing diagonally between two blocked tiles (wall corners, a plugged gap), then the new
+	# tile's elev and conceal: one los call (Los.enter_info), -1 = refused
+	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f)
+	if ei < 0:
 		return false
-	var otx := x[u] >> 8
-	var oty := y[u] >> 8
-	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
-		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
-	_occ_dec(tk[u])
-	_occ_inc(nk, f)
+	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline
+	var ok0 := tk[u]
+	var oo: int = occ.get(ok0, 0)
+	if oo != 0:
+		oo -= 1
+		if (oo & 0xffff) == 0:
+			occ.erase(ok0)
+		else:
+			occ[ok0] = oo
+	oo = occ.get(nk, 0)
+	occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
 	x[u] = nx
 	y[u] = ny
 	tk[u] = nk
-	elev[u] = los.elev(ntx, nty)
-	conc[u] = los.conceal(ntx, nty)
+	elev[u] = ei >> 1
+	conc[u] = ei & 1
 	spatial.move(u, nx, ny)
 	return true
 
@@ -1406,6 +1605,10 @@ func snapshot() -> Dictionary:
 ## Apply an army command (validated by commands_army.gd). Returns "" or the refusal reason.
 func apply_command(cmd: Dictionary) -> String:
 	const CA = preload("res://sim/army/commands_army.gd")
+	if String(cmd.get("type", "")) == "army_order" and orders != null:
+		# queues, patrol / guard, shift-queue ("q"), formations and ownership (all-or-nothing): orders_army.gd.
+		# "by" absent = single player, tests and replays: any squad (as before); >= 0 = only that player's squads
+		return orders.apply_order(self, cmd, int(cmd.get("by", -1)))
 	var e: String = CA.validate(cmd)
 	if e != "":
 		return e
@@ -1415,7 +1618,7 @@ func apply_command(cmd: Dictionary) -> String:
 			var stop := String(cmd.op) == "stop"
 			for s in cmd.get("squads", []):
 				var sq := int(s)
-				if not squads.is_live(sq):
+				if not squads.is_live(sq) or opn < 0 and not stop:
 					continue
 				set_order(sq, AD.Op.IDLE if stop else opn, int(cmd.get("x", -1)), int(cmd.get("y", -1)), int(cmd.get("target", -1)))
 		"army_focus":
@@ -1461,8 +1664,9 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 	squads.oy[sq] = ty * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
 	squads.otarget[sq] = tgt
 	for u in squads.members[sq]:
-		if state[u] == AD.St.DOWNED or state[u] == AD.St.ROUT:
-			continue
+		var su := state[u]
+		if su == AD.St.DOWNED or su == AD.St.ROUT or su == AD.St.GARRISON:
+			continue     # a garrisoned row holds its tower (ungarrison takes it out)
 		if op == AD.Op.RETREAT or op == AD.Op.MOVE or op == AD.Op.IDLE:
 			if op != AD.Op.MOVE or squads.stance[sq] != AD.Stance.AGGRESSIVE:
 				release_target(u)
@@ -1492,6 +1696,10 @@ func to_dict() -> Dictionary:
 			hf[str(i + 1)] = hero_frac_mp[i]
 	if not hf.is_empty():
 		d["hero_frac_mp"] = hf
+	if orders != null:
+		var od: Dictionary = orders.to_dict()     # {} while no squad has orders (older saves have no key)
+		if not od.is_empty():
+			d["orders"] = od
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -1523,7 +1731,18 @@ func from_dict(d: Dictionary) -> void:
 				hero_frac_mp.resize(pid)
 			hero_frac_mp[pid - 1] = int(hf[k])
 	lod_force = int(d.get("lod_force", -1))
+	if orders != null:
+		orders.from_dict(d.get("orders", {}))
+		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
+		var any := false
+		for sq in squads.n:
+			if squads.post_x[sq] >= 0:
+				any = true
+				break
+		orders.posted = any
+		_posts = any
 	_rebuild_derived()
+	sup_sync()   # wire-c H4 (the Sim loads supply after the army and syncs again)
 
 ## Derived data (never saved): spatial hash, occupancy, LOD lists.
 func _rebuild_derived() -> void:
@@ -1539,6 +1758,13 @@ func _rebuild_derived() -> void:
 		if state[u] != AD.St.DOWNED:
 			_occ_inc(tk[u], faction[u])
 	_lists_dirty = true
+	# combat.gd _sqft: each squad's latest member rear blow, from the loaded flank_t
+	_sqft.resize(squads.n)
+	_sqft.fill(-AD.FLANK_MEMORY - 1)
+	for sq in squads.n:
+		for w in squads.members[sq]:
+			if flank_t[w] > _sqft[sq]:
+				_sqft[sq] = flank_t[w]
 
 func canonical() -> PackedInt32Array:
 	var out := rows_canonical()
@@ -1557,6 +1783,12 @@ func canonical() -> PackedInt32Array:
 		if hero_frac_mp[i] != 0:
 			out.append(-2000 - (i + 1))
 			out.append(hero_frac_mp[i])
+	if orders != null:
+		var oc: PackedInt32Array = orders.canonical()     # empty while no squad has orders: hash as before
+		if not oc.is_empty():
+			out.append(-3000)
+			out.append(oc.size())
+			out.append_array(oc)
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------

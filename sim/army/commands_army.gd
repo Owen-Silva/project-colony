@@ -8,7 +8,9 @@ extends RefCounted
 const AD = preload("res://sim/army/army_defs.gd")
 
 const TYPES := ["army_order", "army_focus", "squad_set", "army_spawn"]
-const ORDER_OPS := ["idle", "move", "engage", "hold", "attack", "retreat", "stop"]
+const ORDER_OPS := ["idle", "move", "engage", "hold", "attack", "retreat", "stop", "patrol", "guard"]
+# army_order also takes "q" (bool: shift-queue) and "arg" (int: guard radius tiles / hold ticks); Army.apply_command
+# hands army_order to orders_army.gd (OrdersArmy.validate + apply_order). Use Commands.army_order for q / arg.
 const SQUAD_KEYS := ["formation", "stance", "rally"]
 
 ## Squads `squads` (ids) get order `op` at tile (x, y) (move/engage/retreat), or unit `target` (attack).
@@ -39,8 +41,10 @@ static func validate(cmd: Dictionary) -> String:
 			if typeof(cmd.get("squads")) != TYPE_ARRAY or (cmd.squads as Array).is_empty():
 				return "no squads selected"
 			var op := String(cmd.op)
-			if (op == "move" or op == "engage" or op == "retreat") and int(cmd.get("x", -1)) < 0:
+			if (op == "move" or op == "engage" or op == "patrol" or op == "guard") and int(cmd.get("x", -1)) < 0:
 				return "no destination"
+			if cmd.has("q") and typeof(cmd.q) != TYPE_BOOL and typeof(cmd.q) != TYPE_INT and typeof(cmd.q) != TYPE_FLOAT:
+				return "bad order field"
 			if op == "attack" and int(cmd.get("target", -1)) < 0:
 				return "no target"
 		"army_focus":
@@ -65,3 +69,104 @@ static func validate(cmd: Dictionary) -> String:
 		_:
 			return "not an army command"
 	return ""
+
+# --- wire-b8: watchtower garrisons, the army-row side (defences.gd H4 / H3) ------------------------------------
+# The Sim calls these (army rows are written here and in sim.gd, never in army.gd). A garrisoned soldier keeps its
+# row id (no row swap), so the barracks soldier record (colony_army.gd sol[u]) needs no CA.rekey.
+
+const Defs = preload("res://sim/defs.gd")
+const Defences = preload("res://sim/army/defences.gd")
+const Walls = preload("res://sim/army/walls.gd")
+
+const GARRISON_REACH := 3   # tiles (Chebyshev, wrap-aware) a soldier may stand from the tower to climb in
+
+## Soldier u of faction fac climbs into the tower at (tx, ty): "" = in, else the refusal reason. In: the defences
+## slot, St.GARRISON, onto the tower tile, +Defences.GARRISON_RANGE reach, its target released.
+static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> String:
+	if u < 0 or u >= int(army.n) or not army.is_live(u):
+		return "no such soldier"
+	if int(army.faction[u]) != fac:
+		return "not your soldier"
+	var st: int = army.state[u]
+	if st == AD.St.DOWNED or st == AD.St.ROUT:
+		return "that soldier cannot climb in now"
+	if defences.garrison_tower(u) >= 0:
+		return "already in a tower"
+	var w = defences.walls
+	if w == null or int(w.kind_at(tx, ty)) != Walls.TOWER or int(w.owner_at(tx, ty)) != fac:
+		return "no watchtower of yours there"
+	if defences.garrison_count(tx, ty) >= Defences.GARRISON_SLOTS:
+		return "the tower is full"
+	var dx: int = posmod(int(army.x[u]) / AD.SUB - tx + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	if maxi(absi(dx), absi(int(army.y[u]) / AD.SUB - ty)) > GARRISON_REACH:
+		return "too far from the tower"
+	if not defences.garrison_add(tx, ty, u, fac):
+		return "the tower is full"
+	army.release_target(u)
+	army.stand[u] = 0
+	army.state[u] = AD.St.GARRISON
+	army.rng[u] = int(army.rng[u]) + Defences.GARRISON_RANGE
+	put(army, u, tx, ty)
+	return ""
+
+## Soldier u has left its tower's garrison (the caller already ran defences.garrison_remove(u), or the defences
+## sweep evicted it): -GARRISON_RANGE reach; a GARRISON / FIGHT row goes IDLE (DOWNED / ROUT keep their state);
+## standing on a tile it cannot walk (the tower still stands) it steps to the first walkable neighbour (E, W, S, N,
+## then the diagonals). A row that is no longer live is left alone.
+static func garrison_out(army, u: int) -> void:
+	if u < 0 or u >= int(army.n) or not army.is_live(u):
+		return
+	army.rng[u] = int(army.rng[u]) - Defences.GARRISON_RANGE
+	var st: int = army.state[u]
+	if st == AD.St.GARRISON or st == AD.St.FIGHT:
+		army.release_target(u)
+		army.stand[u] = 0
+		army.state[u] = AD.St.IDLE
+	var k: int = army.tk[u]
+	var tx: int = k % Defs.WORLD_W
+	var ty: int = k / Defs.WORLD_W
+	var fac: int = army.faction[u]
+	if army.los.walkable(tx, ty, fac):
+		return
+	for d in 8:
+		var nx: int = posmod(tx + _OX[d], Defs.WORLD_W)
+		var ny: int = ty + _OY[d]
+		if ny >= 0 and ny < Defs.WORLD_H and army.los.walkable(nx, ny, fac):
+			put(army, u, nx, ny)
+			return
+
+const _OX := [1, -1, 0, 0, 1, -1, 1, -1]
+const _OY := [0, 0, 1, -1, 1, 1, -1, -1]
+
+## Moves row u to the middle of tile (tx, ty) at once (occupancy, tile caches, spatial grid and move goal kept in
+## step, as army._enter does for a walking step).
+static func put(army, u: int, tx: int, ty: int) -> void:
+	var px: int = tx * AD.SUB + AD.SUB / 2
+	var py: int = ty * AD.SUB + AD.SUB / 2
+	var nk: int = ty * Defs.WORLD_W + tx
+	var ok: int = army.tk[u]
+	if ok != nk:
+		army._occ_dec(ok)
+		army._occ_inc(nk, int(army.faction[u]))
+		army.tk[u] = nk
+		army.elev[u] = army.los.elev(tx, ty)
+		army.conc[u] = army.los.conceal(tx, ty)
+	army.x[u] = px
+	army.y[u] = py
+	army.gx[u] = px
+	army.gy[u] = py
+	army.spatial.move(u, px, py)
+
+## Every tick with a garrison (from the Sim's _defences_tick, after defences.tick): a DOWNED or routing row leaves
+## the tower (garrison_remove + garrison_out). army.gd's think handles St.GARRISON itself (wire-c: a garrisoned row
+## never moves, never leaves GARRISON, shoots only what is in reach), so nothing else needs pinning. Ascending-id
+## order is not needed (each row is independent); runs from the top so removals do not skip a row.
+static func pin(army, defences) -> void:
+	for i in range(defences.g_u.size() - 1, -1, -1):
+		var u: int = defences.g_u[i]
+		if not army.is_live(u):
+			continue
+		var st: int = army.state[u]
+		if st == AD.St.DOWNED or st == AD.St.ROUT:
+			defences.garrison_remove(u)
+			garrison_out(army, u)

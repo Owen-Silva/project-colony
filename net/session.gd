@@ -46,6 +46,9 @@ extends Node
 ## its answer is admin {op: "grant"|"deny", pid, id} -> world_done {id, op, why} (why "" = done, else world_note(why)).
 ## The server runs the cmd it holds, never the admin's copy. With no admin online the request is dropped (a log line).
 ## One request waits per colony per type (a newer one replaces it) for ASK_SECONDS; world_requests() lists them.
+## Lobby settings (host only, kept in mp.json with the world, MP_CONTRACT "Lobby settings"): "pvp" (default on). The
+## sim default is on, so the host grants {"type": "pvp", "on": false} once at start when the world's setting is off,
+## and set_pvp(on) grants {"type": "pvp", "on": on} only when the value changes. Single player never sends it.
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
@@ -234,6 +237,8 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
 		if (int(pl.pid) != 0 or server) and bool(pl.present):   # (a server: colony 0's player is not here either)
 			_host_sys(Commands.player_offline(0, int(pl.pid)))
+	if not pvp():   # the sim starts with PvP on: tell it once that this world has it off
+		grant(pvp_cmd(false))
 	_say(("Server running: players join with code %s" if server else "Hosting: friends join with code %s") % code)
 	return ""
 
@@ -1007,6 +1012,23 @@ func _answer(op: String, cmd: Dictionary, pid: int) -> String:
 	_asks.erase(k)
 	_send_client({"t": "admin", "op": op, "pid": int(a.pid), "id": String(a.id)})
 	return ""
+
+## The world's PvP lobby setting (default true; the host's mp.json, read before hosting too).
+func pvp() -> bool:
+	return bool(wm.setting("pvp"))
+
+## Host: switch PvP for this world. Saved in mp.json; a change grants {"type": "pvp", "on": on} (runs for everyone
+## in the next bundle); the same value grants nothing. Returns "" or why it was refused (not the host).
+func set_pvp(on: bool) -> String:
+	if role != "host":
+		return "only the host can change PvP"
+	if wm.set_setting("pvp", on):
+		grant(pvp_cmd(on))
+	return ""
+
+## The WORLD command for the "pvp" lobby setting (the sim side: relations H9).
+static func pvp_cmd(on: bool) -> Dictionary:
+	return {"type": "pvp", "on": on}
 
 func _peer_of_pid(pid: int) -> int:
 	for id in _peers:

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Lane lockstep-xplat: same command stream -> same state hashes on every OS / CPU. Downloads Godot 4.7.2 for the
 # runner (Linux x86_64, Windows win64 console exe under Git Bash, macOS universal), imports, then:
-#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default both committed fixtures:
-#     tools/fixtures/lockstep_xplat.json = seed 11 balance player, and tools/fixtures/lockstep_xplat_town.json = the
-#     sandbox town driven by two lockstep bots; FIXTURE=one overrides), RUNS times each, all in parallel (default 2:
+#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default the three committed fixtures:
+#     tools/fixtures/lockstep_xplat.json = seed 11 balance player, tools/fixtures/lockstep_xplat_town.json = the
+#     sandbox town driven by two lockstep bots, tools/fixtures/lockstep_xplat_army.json = the N=1 army fixture: walls,
+#     a gate, a tower, squads with patrol / guard / focus / engage, a bandit band; FIXTURE=one overrides), RUNS times each, all in parallel (default 2:
 #     same-OS repeatability), EVERY (1800) ticks per checkpoint, optional DENSE=A-B:M. Logs
 #     xplat_out/<os>_<fixture name>_run<N>.log (full, with the per-part lines); per fixture prints the XPLAT
 #     tick/rec/end lines of run 1, "XPLAT [<name>] runs equal: yes|NO", checkpoints and "XPLAT [<name>] ok|BAD"; then
@@ -25,13 +26,19 @@
 #   51055 cmds, pop 36 -> 93; = fixture_town_3.json.gz unzipped, plus the count copy's exact "drops" / end idle counts).
 #   Re-recorded 12-09 after merging main 73666a3 (v0.1.5 + charter + tradeperf changed the game): seed 11 480 min
 #   (fixture_11), town seed 3 200 min = count_town_3.json.gz (51054 cmds, pop 36 -> 99); recorder_match diff=0 both)
+#   Re-recorded 12-10 on army-int after wire-b2 raids + stone_gate fix (wire-d6, run 20261210-140750-6869d9): seed 11
+#   480 min = fixture_11 (12773 cmds, end hash 1348778201, pop 20), town seed 3 200 min = count_town_3.json.gz (51054
+#   cmds, end hash 841247872, pop 36 -> 98); recorder_match diff=0 both, count copy same hashes both)
+# Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
+#   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
+#   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
 # macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).
 set -u
 MODE=${MODE:-replay}
 RUNS=${RUNS:-2}
 EVERY=${EVERY:-1800}
 DENSE=${DENSE:-}
-FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json}
+FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json res://tools/fixtures/lockstep_xplat_army.json}
 START=${START:-survival}
 PFX=""
 [ "$START" = "town" ] && PFX="town_"
@@ -63,6 +70,20 @@ fi
 echo "os=$OSN arch=$(uname -m) godot=$G"
 git log --oneline -1 2>/dev/null
 "$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
+
+if [ "$MODE" = "army_record" ]; then
+	ABS=$(pwd)
+	"$G" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army --out="$ABS/$OUT/lockstep_xplat_army.json" \
+		>"$OUT/army_record.log" 2>&1
+	grep -h "^GEN" "$OUT/army_record.log"
+	"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$ABS/$OUT/lockstep_xplat_army.json" --every=300 \
+		--parts=0 >"$OUT/army_replay.log" 2>&1
+	grep -h "^XPLAT end\|^XPLAT recorder_match\|XPLAT rec tick=[0-9]* DIFF" "$OUT/army_replay.log" | head -5
+	ERRS=$(cat "$OUT/army_record.log" "$OUT/army_replay.log" | grep -c "SCRIPT ERROR")
+	echo "script errors: $ERRS"
+	grep -h -A3 "SCRIPT ERROR" "$OUT/army_record.log" "$OUT/army_replay.log" | head -20
+	exit 0
+fi
 
 if [ "$MODE" = "record" ]; then
 	ABS=$(pwd)

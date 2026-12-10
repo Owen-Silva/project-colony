@@ -148,8 +148,10 @@ const SCOPE := {
 	"research_queue": PLAYER, "set_target": PLAYER, "set_restock": PLAYER, "set_priority": PLAYER,
 	"auto_assign": PLAYER, "road": PLAYER, "road_remove": PLAYER, "waypoint": PLAYER, "order": PLAYER,
 	"trade": PLAYER, "set_immigration_policy": PLAYER, "army_order": PLAYER, "army_focus": PLAYER,
-	"squad_set": PLAYER,
-	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD,
+	"squad_set": PLAYER, "wall": PLAYER, "wall_remove": PLAYER, "gate_lock": PLAYER,
+	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
+	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
+	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
 
@@ -177,3 +179,60 @@ static func player_offline(tick: int, pid: int) -> Dictionary:
 ## SYS: set a player's identity (first host locks the host's names on pid 0; host admin rename).
 static func player_names(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
 	return {"type": "player_names", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}
+
+# --- Stage 5 army wiring (lane army-wire-sim; sim/army/ARMY_CONTRACT.md) ------------------------------------------
+const OrdersArmy = preload("res://sim/army/orders_army.gd")
+
+## PLAYER: army order (sim/army/orders_army.gd). op: move, attack, engage, hold, patrol, retreat, guard, stop, idle at
+## tile (x, y); q = shift-queue behind the running order; arg = guard radius tiles / hold ticks (0 = default);
+## (x2, y2) = the formation drag line's end; target = unit id (attack). All squads must be the sender's.
+static func army_order(tick: int, squads: Array, op: String, x: int = -1, y: int = -1, q: bool = false, arg: int = 0,
+		x2: int = -1, y2: int = -1, target: int = -1) -> Dictionary:
+	return OrdersArmy.order(tick, squads, op, x, y, q, arg, x2, y2, target)
+
+## PLAYER: wall pieces (sim/army/walls.gd KINDS id or name) on an L-shaped run like road (along x first, then y);
+## pass x2 = x, y2 = y for one tile. Each tile is checked and paid on its own; a piece on a road tile is a gate.
+static func wall(tick: int, x: int, y: int, x2: int, y2: int, kind) -> Dictionary:
+	return {"type": "wall", "tick": tick, "x": x, "y": y, "x2": x2, "y2": y2, "kind": kind}
+
+## PLAYER: take down the sender's own wall pieces on the run (refund into its stock: cost x hp / hpmax).
+static func wall_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "wall_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## PLAYER: lock (on) or unlock the sender's own gate at (x, y) (defences.gd H4 / colony.gd gate_lock: a locked gate is a
+## wall to everyone, its own colonists included, and enters world.blocked).
+static func gate_lock(tick: int, x: int, y: int, on: bool) -> Dictionary:
+	return {"type": "gate_lock", "tick": tick, "x": x, "y": y, "on": on}
+
+## PLAYER: spike traps (Defs.BUILDINGS_ARMY.spike_trap cost each) on the L-shaped run like wall; one tile = x2 = x,
+## y2 = y. Each tile is checked and paid on its own; stops at the first it cannot pay for (defences.gd H4).
+static func trap(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "trap", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## PLAYER: take up the sender's own spike traps on the run (refund into its stock: cost x hp / hpmax, as walls).
+static func trap_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "trap_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## PLAYER: the sender's soldiers `ids` (army row ids) climb into its watchtower at (x, y) (defences.gd GARRISON_SLOTS;
+## each must stand within CommandsArmy.GARRISON_REACH tiles of it). In the tower: +Defences.GARRISON_RANGE reach.
+static func garrison(tick: int, x: int, y: int, ids: Array) -> Dictionary:
+	return {"type": "garrison", "tick": tick, "x": x, "y": y, "ids": ids.duplicate()}
+
+## PLAYER: the sender's garrisoned soldiers `ids` climb down (onto a free tile next to their tower).
+static func ungarrison(tick: int, ids: Array) -> Dictionary:
+	return {"type": "ungarrison", "tick": tick, "ids": ids.duplicate()}
+
+## PLAYER: draft n colonists at barracks building id `barracks` as class `cls` (barracks.gd B1; colony_army.gd recruit:
+## all or nothing; Barracks.validate checks the fields, n = 1..RECRUIT_MAX_PER_CMD).
+static func recruit(tick: int, barracks: int, cls: String, n: int) -> Dictionary:
+	return {"type": "recruit", "tick": tick, "barracks": barracks, "cls": cls, "n": n}
+
+## PLAYER: return soldiers to the labour pool (barracks.gd B1): army unit ids, or squad >= 0 = every soldier of the
+## sender's colony in that squad. All or nothing.
+static func discharge(tick: int, ids: Array, squad: int = -1) -> Dictionary:
+	return {"type": "discharge", "tick": tick, "ids": ids, "squad": squad}
+
+## WORLD (host only): PvP on / off (sim/army/relations.gd set_pvp). The sim default is ON; an unchanged value is a
+## no-op (no notice re-arm, no hash change); OFF -> ON re-arms the 1-day notice.
+static func pvp(tick: int, on: bool) -> Dictionary:
+	return {"type": "pvp", "tick": tick, "on": on}
