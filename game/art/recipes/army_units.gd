@@ -32,6 +32,11 @@ const HEAD_H := 25
 const HEAD_P := Vector2i(3, 5)
 ## Below the ground line nothing is drawn (feet on row 41; rows 45+ stay empty).
 const FLOOR_Y := 45
+## The bandit archer's crude bow is canted forward: limb axis + forward direction.
+const CANT_A := Vector2(-0.34, 0.94)
+const CANT_F := Vector2(0.94, 0.34)
+## The sapper's fuse end, from the keg centre.
+const KEG_FUSE := Vector2(-3.0, -10.0)
 const ANIMS := ["idle", "walk", "attack", "down"]
 
 # 4-frame walk: contact / passing / contact / passing. Near leg, far leg [dx, lift], body bob, head (lags a
@@ -91,7 +96,7 @@ static func _base_pose(kind: String) -> Dictionary:
 		"archer":    # bow held out in front, string at rest
 			return {"fh": Vector2(9, -2), "bh": Vector2(-6, 2), "draw": 0}
 		"guard":     # tower shield planted in front, mace cocked upright behind; taller, wider, heavier
-			return {"fh": Vector2(5, 0), "bh": Vector2(-8, -1), "fa": -100.0, "tall": 1}
+			return {"fh": Vector2(5, 0), "bh": Vector2(-8, -1), "fa": -125.0, "tall": 1}
 		"rifleman":  # musket held across the body (port arms), bayonet up past the hat
 			return {"fh": Vector2(4, 2), "ta": -60.0}
 		"medic":     # staff upright in the far hand behind, near hand open in front
@@ -132,9 +137,9 @@ static func _attack_poses(kind: String) -> Array:
 			return [
 				{"bh": Vector2(-5, -11), "fa": -150.0, "lean": -1, "by": -1, "hb": -1},
 				{"bh": Vector2(6, -9), "fa": -40.0, "lean": 1, "fl": [1, 0], "bl": [-2, 0],
-					"smear": [-160.0, -35.0, 18.0, 5.0], "sc": "far"},
+					"smear": [-160.0, -35.0, 18.0, 5.0], "sc": "far", "mfront": true},
 				{"bh": Vector2(8, -5), "fa": 8.0, "lean": 2, "by": 1, "hb": 1, "sq": 1, "fl": [1, 0], "bl": [-2, 0],
-					"hit": true, "smear": [-80.0, 6.0, 16.0, 3.0], "sc": "far"},
+					"hit": true, "smear": [-80.0, 6.0, 16.0, 3.0], "sc": "far", "mfront": true},
 			]
 		"rifleman":  # shoulder + aim -> FIRE (recoil, muzzle flash) -> smoke
 			return [
@@ -159,15 +164,15 @@ static func _attack_poses(kind: String) -> Array:
 				{"fh": Vector2(0, -11), "ta": -115.0, "back": true, "lean": -1, "by": -1, "hb": -1, "bh": Vector2(-5, -1)},
 				{"fh": Vector2(7, -5), "ta": -20.0, "lean": 2, "smear": [-150.0, -22.0, 19.0, 5.0], "sc": "near",
 					"fl": [1, 0], "bl": [-2, 0]},
-				{"fh": Vector2(8, 2), "ta": 30.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true,
+				{"fh": Vector2(8, -1), "ta": 30.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true,
 					"fl": [1, 0], "bl": [-2, 0]},
 			]
 		"bandit_boss":   # axe heaved overhead -> cleave (big smear) -> blade bites the ground (burst, squash)
 			return [
 				{"fh": Vector2(-1, -12), "ta": -125.0, "back": true, "lean": -1, "by": -1, "hb": -1},
-				{"fh": Vector2(6, -6), "ta": -25.0, "lean": 2, "smear": [-155.0, -25.0, 21.0, 6.0], "sc": "near",
+				{"fh": Vector2(4, -6), "ta": -40.0, "lean": 2, "smear": [-155.0, -25.0, 21.0, 6.0], "sc": "near",
 					"fl": [1, 0], "bl": [-2, 0]},
-				{"fh": Vector2(7, 0), "ta": 45.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true,
+				{"fh": Vector2(7, -5), "ta": 40.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true,
 					"fl": [1, 0], "bl": [-2, 0]},
 			]
 		_:           # bandit: club up overhead -> smash (smear) -> impact on the ground (burst, squash)
@@ -185,40 +190,53 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 	var im := Px.img(CELL, CELL)
 	var by: int = q.get("by", 0)
 	var hunch: int = q.get("hunch", 0)
-	var hb: int = q.get("hb", by) + hunch
+	var tall: int = q.get("tall", 0)
+	var hb: int = q.get("hb", by) + hunch - tall
 	var lean: int = q.get("lean", 0)
 	var sq: int = q.get("sq", 0) + hunch
+	var fi: int = q.get("fi", 0)
 	var cx := 24.0 + lean
-	var cy := 33.0 + by
+	var cy := 33.0 + by - tall
 	var c := Vector2(cx, cy)
 	var fl: Array = q.get("fl", [0, 0])
 	var bl: Array = q.get("bl", [0, 0])
 	var fh: Vector2 = c + q.get("fh", Vector2(6, 2))
 	var bh: Vector2 = c + q.get("bh", Vector2(-7, 2))
+	if TWO_HAND.has(kind):    # two-handed weapon: the far hand rides the shaft ahead of the near hand
+		var grip: float = TWO_HAND[kind]
+		var ga: float = q.get("ta", 0.0)
+		bh = fh + Vector2.from_angle(deg_to_rad(ga)) * grip
 	var sf := Vector2(cx + 3.0, cy - 3.0)
 	var sb := Vector2(cx - 3.5, cy - 3.0)
 	var sleeve := _sleeves(kind)
 	var legs := _legs(kind)
+	var keg := Vector2(cx - 9.0, cy - 5.0)
+	var mfront: bool = q.get("mfront", false)
 	var L: Image
-	# back gear: archer quiver (feathers over the far shoulder)
-	if kind == "archer":
+	# back gear: archer quiver, bandit arrows stuck in the rope belt, sapper powder keg
+	if kind == "archer" or kind == "bandit_archer" or kind == "bandit_sapper":
 		L = Px.img(CELL, CELL)
-		_quiver(L, cx, cy)
+		if kind == "archer":
+			_quiver(L, cx, cy)
+		elif kind == "bandit_archer":
+			_belt_arrows(L, cx, cy)
+		else:
+			_keg(L, keg)
 		C._layer_on(im, L)
-	# far arm (+ the swordsman's blade)
-	if kind == "swordsman":
+	# far arm (+ the swordsman's blade, the guard's mace, the medic's staff)
+	if (kind == "swordsman" or kind == "guard" or kind == "medic") and not mfront:
 		L = Px.img(CELL, CELL)
-		C._tool(L, "sword", bh, q.get("fa", -118.0))
+		_far_gear(L, kind, q, bh)
 		C._layer_on(im, L)
 	L = Px.img(CELL, CELL)
 	C._arm(L, sb, bh, sleeve[0], P.SKIN[1], P.SKIN[2])
 	C._layer_on(im, L)
-	# legs: far, near
+	# legs: far, near (the guard and the boss stand on thicker legs)
 	L = Px.img(CELL, CELL)
-	C._leg(L, 20 + bl[0], 37 + by, 41 - bl[1], legs[0], legs[1])
+	_leg_of(L, kind, 20 + bl[0], 37 + by - tall, 41 - bl[1], legs[0], legs[1], false)
 	C._layer_on(im, L)
 	L = Px.img(CELL, CELL)
-	C._leg(L, 25 + fl[0], 37 + by, 41 - fl[1], legs[1], legs[2])
+	_leg_of(L, kind, 25 + fl[0], 37 + by - tall, 41 - fl[1], legs[1], legs[2], true)
 	C._layer_on(im, L)
 	# torso
 	L = Px.img(CELL, CELL)
@@ -226,18 +244,37 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 	C._layer_on(im, L)
 	var back: bool = q.get("back", false)
 	if back:
-		_near(im, kind, q, sf, fh, sleeve[1])
-	# head
+		_near(im, kind, q, sf, fh, bh, sleeve[1])
+	# head (a 26x25 canvas, so helms, crests and horns can overhang the 20x20 face)
 	var head: Image = heads["blink" if q.get("blink", false) else "open"]
 	L = Px.img(CELL, CELL)
-	L.blit_rect(head, Rect2i(Vector2i.ZERO, head.get_size()), Vector2i(int(cx) - 9, 12 + hb))
+	_blit_at(L, head, Vector2i(int(cx) - 9 - HEAD_P.x, 12 + hb - HEAD_P.y))
 	C._layer_on(im, L)
 	if not back:
-		_near(im, kind, q, sf, fh, sleeve[1])
+		_near(im, kind, q, sf, fh, bh, sleeve[1])
+	if mfront:    # the guard's mace comes down over the top of the shield
+		L = Px.img(CELL, CELL)
+		_far_gear(L, kind, q, bh)
+		C._layer_on(im, L)
 	C._ink(im)
-	# effects on empty pixels only: bow string + arrow streak, smear, speed lines, impact burst
-	if kind == "archer":
-		_bow_string(im, fh, bh, q.get("draw", 0))
+	# effects on empty pixels only: bow strings + arrow streak, muzzle flash + smoke, heal sparkles,
+	# fuse spark, smear, speed lines, impact burst
+	match kind:
+		"archer":
+			_bow_string(im, fh, bh, q.get("draw", 0))
+		"bandit_archer":
+			_bow_string(im, fh, bh, q.get("draw", 0), CANT_A, CANT_F, true)
+		"rifleman":
+			var ra: float = q.get("ta", 0.0)
+			var u := Vector2.from_angle(deg_to_rad(ra))
+			if q.get("flash", false):
+				_muzzle_flash(im, fh + u * 14.0, u)
+			if q.get("smoke", false):
+				_smoke(im, fh + u * 14.0)
+		"medic":
+			_sparkles(im, fh, q.get("spark", 0))
+		"bandit_sapper":
+			_fuse_spark(im, keg + KEG_FUSE, fi)
 	var sm: Array = q.get("smear", [])
 	if not sm.is_empty():
 		C._smear(im, sb if q.get("sc", "near") == "far" else sf, sm[2], sm[3], sm[0], sm[1])
@@ -247,6 +284,7 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 			C._fx_seg(im, Vector2(fh.x - 14 + k * 2, y), Vector2(fh.x - 6 + k * 2, y), P.WHITE)
 	if q.get("hit", false):
 		C._burst(im, _tip(kind, q, fh, bh), true)
+	im.fill_rect(Rect2i(0, FLOOR_Y, CELL, CELL - FLOOR_Y), CLEAR)    # nothing below the ground band
 	return im
 
 ## Where the weapon lands (for the impact burst).
@@ -257,48 +295,105 @@ static func _tip(kind: String, q: Dictionary, fh: Vector2, bh: Vector2) -> Vecto
 			return fh + Vector2.from_angle(deg_to_rad(q.get("ta", -90.0))) * (33.0 - sb)
 		"swordsman":
 			return bh + Vector2.from_angle(deg_to_rad(q.get("fa", 0.0))) * 14.0
+		"guard":
+			return bh + Vector2.from_angle(deg_to_rad(q.get("fa", 0.0))) * 9.5
+		"bandit_sapper":    # the leading point of the pick
+			var u := Vector2.from_angle(deg_to_rad(q.get("ta", 0.0)))
+			return fh + u * 6.5 - u.orthogonal() * 5.0
+		"bandit_boss":      # the middle of the axe's cutting edge
+			var w := Vector2.from_angle(deg_to_rad(q.get("ta", 0.0)))
+			return fh + w * 12.0 + Vector2(-w.y, w.x) * 7.0
 		_:
 			return fh + Vector2.from_angle(deg_to_rad(q.get("ta", 0.0))) * 10.0
 
-## Near arm + the near-hand gear (spear / shield / bow / club).
-static func _near(im: Image, kind: String, q: Dictionary, sf: Vector2, fh: Vector2, sleeve: Color) -> void:
+## Far-hand gear, drawn behind the body: sword, mace, staff.
+static func _far_gear(im: Image, kind: String, q: Dictionary, bh: Vector2) -> void:
+	match kind:
+		"swordsman":
+			C._tool(im, "sword", bh, q.get("fa", -118.0))
+		"guard":
+			_mace(im, bh, q.get("fa", -125.0))
+		"medic":
+			_staff(im, Vector2(bh.x - 1.0, minf(bh.y + 9.0, 41.0)), bh + Vector2(1.0, -21.0))
+
+## Near arm + the near-hand gear (spear / shield / bow / club / musket / pick / axe).
+static func _near(im: Image, kind: String, q: Dictionary, sf: Vector2, fh: Vector2, bh: Vector2, sleeve: Color) -> void:
 	var L := Px.img(CELL, CELL)
+	var draw: int = q.get("draw", 0)
 	match kind:
 		"militia":
 			_spear(L, fh, q.get("ta", -90.0), q.get("sb", 8.0))
 		"archer":
-			_bow(L, fh, Vector2(0, 1), Vector2(1, 0), 5.0 if q.get("draw", 0) == 2 else 3.0, q.get("draw", 0) == 2)
+			_bow(L, fh, Vector2(0, 1), Vector2(1, 0), 5.0 if draw == 2 else 3.0, draw == 2)
+		"bandit_archer":
+			_crude_bow(L, fh, CANT_A, CANT_F, 4.0 if draw == 2 else 2.5, draw == 2)
 		"bandit_thug":
 			_club(L, fh, q.get("ta", -48.0))
-	if not L.get_used_rect().has_area():
-		pass
-	else:
-		C._layer_on(im, L)
+		"rifleman":
+			_musket(L, fh, q.get("ta", -60.0))
+		"bandit_sapper":
+			_pick(L, fh, q.get("ta", -35.0))
+		"bandit_boss":
+			_great_axe(L, fh, q.get("ta", -62.0), 1.0)
+	C._layer_on(im, L)
 	L = Px.img(CELL, CELL)
 	C._arm(L, sf, fh, sleeve, P.SKIN[2], P.SKIN[3])
 	C._layer_on(im, L)
-	if kind == "archer" and q.get("draw", 0) in [1, 2]:
+	if (kind == "archer" or kind == "bandit_archer") and (draw == 1 or draw == 2):
 		L = Px.img(CELL, CELL)
-		var bh: Vector2 = Vector2(24.0 + q.get("lean", 0), 33.0 + q.get("by", 0)) + q.get("bh", Vector2.ZERO)
-		var nock := Vector2(fh.x - 3.0, fh.y) if q.get("draw", 0) == 1 else bh
-		_arrow(L, nock, Vector2(fh.x + 4.0, fh.y - 0.0))
+		var nock := Vector2(fh.x - 3.0, fh.y) if draw == 1 else bh
+		_arrow(L, nock, Vector2(fh.x + 4.0, fh.y))
 		C._layer_on(im, L)
-	if kind == "swordsman":
-		L = Px.img(CELL, CELL)
-		_shield(L, fh + Vector2(1, 0))
-		C._layer_on(im, L)
+	L = Px.img(CELL, CELL)
+	match kind:
+		"swordsman":
+			_shield(L, fh + Vector2(1, 0))
+		"guard":
+			_tower(L, fh + Vector2(2, 1), 6.0, 8.5)
+		"medic":
+			if q.get("bandage", false):
+				_bandage(L, fh)
+	C._layer_on(im, L)
 
 static func _sleeves(kind: String) -> Array:
 	match kind:
-		"swordsman": return [P.METAL[1], P.METAL[2]]
-		"bandit_thug": return [P.SKIN[1], P.SKIN[2]]      # bare, brawny arms
-		_: return [P.CLOTH_CREAM[1], P.CLOTH_CREAM[2]]   # padded gambeson sleeves
+		"swordsman", "guard": return [P.METAL[1], P.METAL[2]]
+		"bandit_thug", "bandit_boss": return [P.SKIN[1], P.SKIN[2]]      # bare, brawny arms
+		"rifleman": return [KEY[1], KEY[2]]                              # coat sleeves
+		"bandit_archer": return [P.DIRT[1], P.DIRT[2]]
+		"bandit_sapper": return [P.CANVAS[0], P.CANVAS[1]]
+		_: return [P.CLOTH_CREAM[1], P.CLOTH_CREAM[2]]   # padded gambeson sleeves / the medic's tunic
 
 static func _legs(kind: String) -> Array:
 	match kind:
-		"swordsman": return [P.METAL[0], P.METAL[1], P.METAL[2]]    # greaves
-		"bandit_thug": return [P.BARK[0], P.BARK[1], P.BARK[2]]
+		"swordsman", "guard": return [P.METAL[0], P.METAL[1], P.METAL[2]]    # greaves
+		"bandit_thug", "bandit_archer", "bandit_sapper", "bandit_boss": return [P.BARK[0], P.BARK[1], P.BARK[2]]
+		"rifleman": return [P.CLOTH_CREAM[1], P.CLOTH_CREAM[2], P.CLOTH_CREAM[3]]    # breeches
 		_: return [P.LEATHER[0], P.LEATHER[1], P.LEATHER[2]]
+
+## One leg: the guard and the boss get 4 px legs on 5 px boots; the rifleman gets dark gaiters.
+static func _leg_of(im: Image, kind: String, x: int, top: int, bottom: int, base: Color, hi: Color, near: bool) -> void:
+	if kind == "guard" or kind == "bandit_boss":
+		var lx: int = x if near else x - 1
+		Px.rect(im, lx, top, 4, bottom - top + 1, base)
+		Px.rect(im, lx, top, 1, bottom - top - 1, hi)
+		Px.rect(im, lx, bottom - 1, 5, 2, base)
+		Px.rect(im, lx, bottom - 1, 2, 1, hi)
+		return
+	C._leg(im, x, top, bottom, base, hi)
+	if kind == "rifleman":
+		var g0: Color = P.STONE[1] if near else P.STONE[0]
+		var g1: Color = P.STONE[2] if near else P.STONE[1]
+		for y in range(bottom - 2, bottom + 1):
+			for xx in range(x, x + 4):
+				if Px.get_a(im, xx, y) > 0.5:
+					im.set_pixel(xx, y, g1 if (xx == x and y < bottom) else g0)
+
+## blit_rect clipped to the destination (the head canvas can hang off the cell edge).
+static func _blit_at(dst: Image, src: Image, p: Vector2i) -> void:
+	var r := Rect2i(p, src.get_size()).intersection(Rect2i(Vector2i.ZERO, dst.get_size()))
+	if r.has_area():
+		dst.blit_rect(src, Rect2i(r.position - p, r.size), r.position)
 
 # --- Torsos ----------------------------------------------------------------------------------------
 
