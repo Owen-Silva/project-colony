@@ -297,6 +297,23 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - **Maintenance** (60 points; needs Machining): Machines wear out half as fast.
 - **Big storage** (60 points; needs Logistics): Warehouses hold 50% more.
 
+## Goal cards
+
+With no goal chosen, the game offers up to 3 goal cards on the left of the screen; pick one and it becomes a checklist that stays on screen, with the next missing step marked. Goals are optional: close the cards with x (a Goals button brings them back) or drop a chosen goal with x at any time. Cards come from your current stage first, then earlier stages: stage 1 until you have beds, stage 2 once you have beds, stage 3 once any tech is researched. Goals you have finished or already meet are not offered. A step stays ticked once met. The goal is checked every 1 s of game time; when every step is ticked it counts as done, a toast and the Milestones alert chime play, and new cards appear. Goals give no reward. In a shared game each player has their own goal, and the Players list shows each player's goal and how many they have finished.
+
+- **A roof overhead** (stage 1): Shelter, warmth and a place to keep things. Build shelter; Build campfire; Build storage.
+- **Full bellies** (stage 1): Food from the bushes and the fields. Build forager; Build farm; Make 20 wheat.
+- **Lumber yard** (stage 1): Logs in, planks out. Build woodcutter; Build sawmill; Make 20 planks.
+- **Proper homes** (stage 2): Wooden houses with room to grow. Build 2 houses; Have 16 beds.
+- **Daily bread** (stage 2): Wheat to flour to bread. Build mill; Build bakery; Make 10 bread.
+- **Warm cloth** (stage 2): Sheep, wool and a weaver. Build ranch; Build weaver; Make 10 cloth.
+- **Stonework** (stage 2): Cut stone and a bigger store. Build quarry; Build mason; Build warehouse.
+- **Open the lab** (stage 2): Build a research hut and learn something new. Build research hut; Research any tech.
+- **Iron age** (stage 3): Dig ore and smelt iron. Research Smelting; Build mine; Build smelter; Make 10 iron.
+- **Power up** (stage 3): Coal power and a machine shop making parts. Build coal generator; Build power pole; Build machine shop; Make 1 parts.
+- **Safe town** (stage 3): Wells for fires and wind for power. Research Fire safety; Build well; Research Wind power; Build wind turbine.
+- **Found a town** (stage 3): Civics, a town hall and stone houses. Research Civics; Build town hall; Build 2 stone houses.
+
 ## Industry, power, wear and automation
 
 - Deposits: iron and coal deposits sit under the terrain (at most one per 16x16-tile cell). A Mine must be placed on one; iron deposits hold 900-1200 units and coal 1100-1500. A used-up deposit stops its mine, and a mine cannot be placed on one.
