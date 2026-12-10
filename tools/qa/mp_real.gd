@@ -363,6 +363,7 @@ func _host() -> void:
 	var code := await _host_start()
 	if code == "":
 		return
+	var ok := false
 	flag("code", code)
 	# --- joins
 	var got_all := await wait_flag("cara_in", 240.0) != "" and await wait_flag("bob_in", 30.0) != ""
@@ -748,7 +749,7 @@ func _recent_rejoin(code: String, who: String) -> String:
 
 func _cara2() -> void:
 	var code3 := await wait_flag("code3", 600.0)
-	var pids := JSON.parse_string(read_flag("pids"))
+	var pids = JSON.parse_string(read_flag("pids"))
 	var r := await _recent_rejoin(code3, "cara")
 	var ok := await until(func(): return main.playing, 40.0)
 	await qa.wait(3.0)
@@ -839,10 +840,10 @@ func _perf() -> void:
 	var max_stall := 0
 	var cur := 0
 	var frames := 0
-	var keys := [KEY_W, KEY_D, KEY_S, KEY_A]
+	var keys: Array[Key] = [KEY_W, KEY_D, KEY_S, KEY_A]
 	var ki := 0
 	var next_key := 0.0
-	var held := -1
+	var held: Key = KEY_NONE
 	while Time.get_ticks_msec() - t0 < int(play_s * 1000.0):
 		await process_frame
 		frames += 1
@@ -852,7 +853,7 @@ func _perf() -> void:
 			break
 		var el := (Time.get_ticks_msec() - t0) / 1000.0
 		if el >= next_key:   # walk: one direction for 2 s, then the next
-			if held >= 0:
+			if held != KEY_NONE:
 				qa.key(held, false)
 			held = keys[ki % 4]
 			ki += 1
@@ -869,7 +870,7 @@ func _perf() -> void:
 					stalls_notice += 1
 				max_stall = maxi(max_stall, cur)
 			cur = 0
-	if held >= 0:
+	if held != KEY_NONE:
 		qa.key(held, false)
 	var secs := (Time.get_ticks_msec() - t0) / 1000.0
 	n = net()
