@@ -177,6 +177,7 @@ func scene_test_panel_actions(t) -> void:
 	p.buttons["ban_2"].pressed.emit()
 	t.check(s.calls.size() == 1, "first Ban press only asks")
 	t.check(p.buttons["ban_2"].text == "Ban for good?", "Ban asks to confirm")
+	t.check(p.msg_label.text.begins_with("Press again to ban"), "the ask replaces the last action's line: %s" % p.msg_label.text)
 	p.buttons["ban_2"].pressed.emit()
 	t.check(s.calls.size() == 2 and s.calls[1] == ["ban", 2], "second press bans: %s" % str(s.calls))
 	t.check(p.rows[2].get_node("Status").text == "Banned", "banned row shown")

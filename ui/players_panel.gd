@@ -596,6 +596,7 @@ func _ban_pressed(pid: int) -> void:
 		var b: Button = buttons.get("ban_%d" % pid)
 		if b != null:
 			b.text = "Ban for good?"
+		_say("Press again to ban %s for good. Their colony stays." % _name_of_pid(pid))   # (never the last action's line)
 		return
 	ban_player(pid)
 
@@ -738,6 +739,7 @@ func _stop_pressed() -> void:
 	if not _stop_ask:
 		_stop_ask = true
 		stop_button.text = "Stop for everyone?"
+		_say("")                                   # the last action's line would read as this one's
 		return
 	stop_server()
 
