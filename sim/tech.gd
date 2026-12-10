@@ -250,6 +250,13 @@ func unlock_all(modern: bool = false) -> void:
 	points.clear()
 	queue.clear()
 
+## How many of the v0.2.0 tree's BASE_NODE_COUNT nodes are researched (QA "complete": the modern nodes are optional).
+func base_done() -> int:
+	var n := 0
+	for i in BASE_NODE_COUNT:
+		n += int(done.has(String(NODES[i].id)))
+	return n
+
 func to_dict() -> Dictionary:
 	var d_done: Array = []
 	var d_points: Array = []

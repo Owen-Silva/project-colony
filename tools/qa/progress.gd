@@ -245,11 +245,13 @@ class PP extends S3.S3Player:
 		if queued and not tree_queued:
 			tree_queued = true
 			tree_tick = s.tick
-			for n in Tech.NODES:   # skip what is done, current or queued already (else "Can't queue that" events)
-				var nid := String(n.id)
+			# v0.2.1: the v0.2.0 tree only (BASE_NODE_COUNT); the modern military nodes are optional, so pacing stays
+			# comparable with v0.2.0 runs
+			for i in Tech.BASE_NODE_COUNT:   # skip what is done, current or queued already (else "Can't queue that" events)
+				var nid := String(Tech.NODES[i].id)
 				if not c.tech.done.has(nid) and c.tech.current != nid and not c.tech.queue.has(nid):
 					s.enqueue(Commands.research_queue(s.tick, nid, "add"))
-			print("TREE seed=%d diff=%s queued all %d nodes at %.1f" % [seed_v, dname, Tech.NODES.size(), s.tick / 1800.0])
+			print("TREE seed=%d diff=%s queued all %d nodes at %.1f" % [seed_v, dname, Tech.BASE_NODE_COUNT, s.tick / 1800.0])
 		# Save/load round trip: power on and the machine shop staffed and powered.
 		if saveload.is_empty() and mir == null and save_at > 0 and s.tick >= save_at:
 			_start_saveload()
@@ -301,7 +303,7 @@ class PP extends S3.S3Player:
 		if trace_min > 0 and s.tick % (trace_min * MIN) == 0:
 			_timeline()
 			_write(_result())
-		var all_done: bool = c.tech.done.size() >= Tech.NODES.size()
+		var all_done: bool = c.tech.base_done() >= Tech.BASE_NODE_COUNT   # v0.2.1: the v0.2.0 tree, not the modern nodes
 		for id in BASE_MS:
 			if not ms.has(id) and not (id == "road" and road.get("state", "") == "failed"):
 				all_done = false
