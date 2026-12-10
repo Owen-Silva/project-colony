@@ -44,7 +44,9 @@ const EYES := [[7.0, 3.4, -50.0, 6.0, 0.0], [30.0, 2.6, 64.0, 4.0, 2.0], [55.0, 
 const SHOOTING_STAR := [43.0, 1.1]       # start, duration
 const PLANKS := [["Singleplayer", 1, 172], ["Options", -1, 138], ["Quit", 1, 112]]   # label, dir, width
 # With show_multiplayer: a fourth plank second; the arrows keep alternating and the boards keep narrowing.
-const PLANKS_MP := [["Singleplayer", 1, 172], ["Multiplayer", -1, 158], ["Options", 1, 138], ["Quit", -1, 112]]
+# A left-pointing plank starts at post_x + 22 - width (= 156 - width art px), so Multiplayer stays <= 148 wide to
+# keep an 8 px margin from the screen edge.
+const PLANKS_MP := [["Singleplayer", 1, 172], ["Multiplayer", -1, 148], ["Options", 1, 138], ["Quit", -1, 112]]
 const PLANK_H := 24
 const PLANK_GAP := 6
 
