@@ -13,6 +13,7 @@ const Combat = preload("res://sim/army/combat.gd")
 const WB = preload("res://tests/test_army_wire_b.gd")
 const TD = preload("res://tests/test_army_defences.gd")
 const Core = preload("res://tests/test_army_core.gd")
+const WD2 = preload("res://tests/test_army_wire_defences2.gd")
 
 const SEED_D3 := 7311
 const BX := TD.BX
@@ -196,3 +197,100 @@ func test_wd3_bandit_steps_around_armed_trap(t) -> void:
 		p4.append(a.x[u])
 		p4.append(a.y[u])
 	t.check(p4 == p0, "H7b: a sprung trap is walked over like open ground")
+
+# --- Job 3 (H13): "No way out: add a gate." --------------------------------------------------------------------
+
+const NO_WAY := "No way out: add a gate."
+
+static func _put_hero(s, x: int, y: int) -> void:
+	s.hero_x = posmod(x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_y = y * Defs.SUB + Defs.SUB / 2
+
+static func _wall1(s, x: int, y: int, kind: String) -> void:
+	var px := posmod(x, Defs.WORLD_W)
+	WD2._apply_now(s, [Commands.wall(0, px, y, px, y, kind)])
+
+static func _lock(s, x: int, y: int, on: bool) -> void:
+	WD2._apply_now(s, [Commands.gate_lock(0, posmod(x, Defs.WORLD_W), y, on)])
+
+static func _cuts(s, x: int, y: int) -> bool:
+	return Defences.cuts(s._enc_walls(), posmod(x, Defs.WORLD_W), y, AD.player_faction(0), s.defences.hos,
+		s._enc_blocked)
+
+## Clears the view-only toasts (not saved, not hashed) so the next command's events stand alone.
+static func _quiet(s) -> void:
+	s.events.clear()
+	s.event_to.clear()
+
+## A pen round the hero (the seven RING palisades + a gate at LAST) with posts two tiles out east and west of it:
+## a palisade at (hx + 2, hy) or a locked gate at (hx - 2, hy) then splits its ring (cuts) without closing anything
+## off, so H13 floods. Open pen gate = no note; pen locked with the hero back inside (a respawn) = the note, once.
+func test_wd3_no_way_out_note(t) -> void:
+	var s = WD2._solo(SEED_D3)
+	var b: Vector2i = WD2._free_block(s, s.colony, 9, 5)
+	if b.x < 0:
+		t.check(false, "no free 9 x 5 block")
+		return
+	var hx: int = posmod(b.x + 4, Defs.WORLD_W)
+	var hy: int = b.y + 2
+	var w = s.colony.walls
+	var fac: int = AD.player_faction(0)
+	var r := Defences.ENCLOSE_RADIUS
+	var ex: int = posmod(hx + 2, Defs.WORLD_W)
+	var gx: int = posmod(hx - 2, Defs.WORLD_W)
+	var lx: int = posmod(hx + WD2.LAST.x, Defs.WORLD_W)
+	var ly: int = hy + WD2.LAST.y
+	_put_hero(s, hx, hy)
+	_quiet(s)
+	for o: Vector2i in WD2.RING:
+		_wall1(s, hx + o.x, hy + o.y, "palisade")
+	_wall1(s, lx, ly, "gate")
+	_wall1(s, hx + 3, hy, "palisade")
+	_wall1(s, hx - 3, hy, "palisade")
+	var n := 0
+	for o: Vector2i in WD2.RING + [WD2.LAST, Vector2i(3, 0), Vector2i(-3, 0)]:
+		if w.piece_at(posmod(hx + o.x, Defs.WORLD_W), hy + o.y) >= 0:
+			n += 1
+	t.check(n == 10, "setup: the pen (seven palisades + a gate) and two posts are up (%d of 10)" % n)
+	t.check(not s.events.has(NO_WAY), "H13: building the pen posts no note (%s)" % str(s.events))
+	# open pen gate: a cutting wall piece and a cutting gate lock both go through without a note
+	t.check(_cuts(s, ex, hy), "setup: a piece at (hx + 2, hy) splits its ring")
+	_quiet(s)
+	_wall1(s, ex, hy, "palisade")
+	t.check(w.piece_at(ex, hy) >= 0, "the cutting palisade is placed")
+	t.check(not s.events.has(NO_WAY), "H13: open pen gate, wall run: no note (%s)" % str(s.events))
+	_wall1(s, gx, hy, "gate")
+	_quiet(s)
+	_lock(s, gx, hy, true)
+	t.check(w.is_locked(gx, hy) and _cuts(s, gx, hy), "setup: the east-west gate locks and splits its ring")
+	t.check(not s.events.has(NO_WAY), "H13: open pen gate, gate lock: no note (%s)" % str(s.events))
+	_lock(s, gx, hy, false)
+	# the hero steps out, the pen gate locks (nothing inside), the hero respawns inside
+	_put_hero(s, hx, hy - 2)
+	_quiet(s)
+	_lock(s, lx, ly, true)
+	t.check(w.is_locked(lx, ly), "setup: the empty pen locks")
+	t.check(not s.events.has(NO_WAY), "H13: an empty locked pen: no note (%s)" % str(s.events))
+	_put_hero(s, hx, hy)
+	t.check(Defences.enclosed(s._enc_walls(), hx, hy, fac, s.defences.hos, r, s._enc_blocked),
+		"setup: the hero is walled in")
+	t.check(not Defences.enclosed(null, hx, hy, fac, s.defences.hos, r, s._enc_terrain),
+		"setup: not by terrain alone")
+	# gateless: the same lock and the same wall piece now post the note, once each
+	_quiet(s)
+	_lock(s, gx, hy, true)
+	t.check(w.is_locked(gx, hy), "H13: the lock still goes through (the hero was shut in already, not newly)")
+	t.check(s.events == [NO_WAY], "H13: gate lock next to a gateless pen: one note (%s)" % str(s.events))
+	WD2._apply_now(s, [Commands.wall_remove(0, ex, hy)])
+	t.check(w.piece_at(ex, hy) < 0, "setup: the east post comes down")
+	_quiet(s)
+	_wall1(s, ex, hy, "palisade")
+	t.check(w.piece_at(ex, hy) >= 0, "H13: the wall still goes up")
+	t.check(s.events == [NO_WAY], "H13: wall run next to a gateless pen: one note (%s)" % str(s.events))
+	# a gate fixes it: pen gate open again, the same lock is quiet
+	_lock(s, lx, ly, false)
+	_lock(s, gx, hy, false)
+	_quiet(s)
+	_lock(s, gx, hy, true)
+	t.check(w.is_locked(gx, hy), "the lock goes through")
+	t.check(not s.events.has(NO_WAY), "H13: pen gate open again: no note (%s)" % str(s.events))

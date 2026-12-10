@@ -761,6 +761,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				event("This closes off the %s: add a gate." % shut, _acting)
 			elif not colony.gate_lock(lx, ly, lon):
 				event("Can't lock that: no gate of yours there.", _acting)
+			elif lon and Defences.cuts(_enc_walls(), lx, ly, Player.faction_of(_acting), defences.hos, _enc_blocked):
+				_gateless_note(colony, _acting, PackedInt32Array([Defs.tkey(lx, ly)]))   # H13 (wire-d3)
 		"trap":   # wire-b8 (defences.gd H4): spike traps along a run, each paid on its own
 			_trap_run(cmd)
 		"trap_remove":
@@ -2886,6 +2888,7 @@ func _wall_run(cmd: Dictionary) -> void:
 	var why := ""
 	var placed := 0
 	var turrets: Array = []
+	var cut := PackedInt32Array()   # H13 (wire-d3): placed blocking pieces that split their ring
 	for t in Industry.road_run(x, y, int(cmd.get("x2", x)), int(cmd.get("y2", y))):
 		var tx: int = t.x
 		var ty: int = t.y
@@ -2908,6 +2911,9 @@ func _wall_run(cmd: Dictionary) -> void:
 		placed += 1
 		if k != Walls.GATE:
 			c.wall_block(tx, ty, true)
+		if not (Walls.KINDS[k] in Walls.GATES) \
+				and Defences.cuts(_enc_walls(), tx, ty, Player.faction_of(pid), defences.hos, _enc_blocked):
+			cut.append(Defs.tkey(tx, ty))
 		if k == Walls.TURRET:
 			turrets.append(Vector2i(tx, ty))   # defences.gd H4: the gun registers once the walls view sees the piece
 	if why != "":
@@ -2916,6 +2922,36 @@ func _wall_run(cmd: Dictionary) -> void:
 		_walls_view()
 	for tt: Vector2i in turrets:
 		defences.add_turret(tt.x, tt.y, pid, tick, true)   # defences.gd H4 (paid with the piece; starts full)
+	_gateless_note(c, pid, cut)
+
+## H13 (wire-d3, defences.gd H13): after a wall run or gate lock that went through, pid's anchors (building doors, the
+## hero; _enc_anchors) that its walkers can no longer leave get ONE note, "No way out: add a gate." `near` = the tile
+## keys of the placed / locked pieces that split their ring (Defences.cuts): only those change who reaches what, and
+## only for anchors within ENCLOSE_RADIUS of them (enclosed() floods that box), so nothing else is flooded. Catches
+## the pockets _closes_why lets through (a ring wider than its box, an area already walled in, e.g. the hero back
+## inside); an anchor shut in by terrain and buildings alone (_enc_terrain) is not reported: no gate fixes that.
+## Command time only.
+func _gateless_note(c, pid: int, near: PackedInt32Array) -> void:
+	if near.is_empty():
+		return
+	var an: Dictionary = _enc_anchors(c, pid, -1)
+	var keys := PackedInt32Array()
+	var r := Defences.ENCLOSE_RADIUS
+	for k in an.keys():
+		var ak: int = k
+		for nk in near:
+			var dx: int = posmod(ak % Defs.WORLD_W - nk % Defs.WORLD_W + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+			if absi(dx) <= r and absi(ak / Defs.WORLD_W - nk / Defs.WORLD_W) <= r:
+				keys.append(ak)
+				break
+	if keys.is_empty():
+		return
+	var fac: int = Player.faction_of(pid)
+	var h: PackedByteArray = defences.hos
+	for ak in Defences.gateless(_enc_walls(), fac, keys, h, r, _enc_blocked):
+		if not Defences.enclosed(null, ak % Defs.WORLD_W, ak / Defs.WORLD_W, fac, h, r, _enc_terrain):
+			event("No way out: add a gate.", pid)
+			return
 
 ## "wall_remove" (PLAYER): the acting colony's own pieces along the run come down, refunded (walls.gd remove_by).
 func _wall_unrun(cmd: Dictionary) -> void:
@@ -2954,6 +2990,10 @@ func _wall_unrun(cmd: Dictionary) -> void:
 ## locked gates, all in world.blocked).
 func _enc_blocked(x: int, y: int) -> bool:
 	return not world.passable(x, y)
+
+## H13: _enc_blocked without the wall pieces (terrain and building footprints only): what no gate can open.
+func _enc_terrain(x: int, y: int) -> bool:
+	return not Defs.is_passable(world.tile(x, y)) or int(world.blocked.get(Defs.tkey(x, y), 0)) > 0
 
 ## The walls the enclosure checks read: the acting colony's layer with one player, a WallsView over every layer with
 ## more. Live (not army.los.walls): pieces placed earlier in the same run count.
