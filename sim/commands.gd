@@ -76,6 +76,14 @@ static func cheat(tick: int, name: String, args: Array = [], pid: int = 0) -> Di
 static func research_set(tick: int, node: String) -> Dictionary:
 	return {"type": "research_set", "tick": tick, "node": node}
 
+## Goal cards (lane goal-cards, sim/goals.gd): op "pick" (the card id goes in "goal": saved commands cast "id" to
+## int), "drop" (abandon the active goal), "dismiss" (hide the offer) or "show" (offer again).
+static func goal_pick(tick: int, id: String) -> Dictionary:
+	return {"type": "goal", "tick": tick, "op": "pick", "goal": id}
+
+static func goal_op(tick: int, op: String) -> Dictionary:
+	return {"type": "goal", "tick": tick, "op": op}
+
 ## op "add" (also queues missing prereqs first), "remove" or "clear".
 static func research_queue(tick: int, node: String, op: String = "add") -> Dictionary:
 	return {"type": "research_queue", "tick": tick, "node": node, "op": op}
@@ -151,6 +159,7 @@ const SCOPE := {
 	"squad_set": PLAYER, "wall": PLAYER, "wall_remove": PLAYER, "gate_lock": PLAYER,
 	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
 	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
+	"goal": PLAYER,   # lane goal-cards (sim/goals.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }

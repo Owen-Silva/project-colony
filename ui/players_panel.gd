@@ -27,6 +27,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
 const PingBars = preload("res://ui/ping_bars.gd")
+const Goals = preload("res://sim/goals.gd")   # lane goal-cards: each row's goal line
 
 const GROUP := &"players_panel"     # one panel per game: the HUD chip and the People screen share it
 const MAX_PLAYERS := 6
@@ -232,6 +233,9 @@ func _on_pings() -> void:
 		var h = rows.get(int(p.get("pid", -1)))
 		if h != null and is_instance_valid(h) and h.has_node("Ping"):
 			PingBars.update_cell(h.get_node("Ping"), p, false)
+		var gl = list_box.get_node_or_null("Goal_%d" % int(p.get("pid", -1)))   # lane goal-cards
+		if gl != null:
+			gl.text = goal_line(_sim(), int(p.get("pid", -1)))
 
 ## Esc closes the panel before the game sees the key (main reads Esc in _unhandled_input).
 func _input(e: InputEvent) -> void:
@@ -537,6 +541,9 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
 	GameTheme.set_min(st, Vector2(_status_art(st), 0))
+	var gtext := goal_line(_sim(), pid)   # lane goal-cards: the player's goal under the row (in a game only)
+	if gtext != "":
+		EUI.note(list_box, gtext).name = "Goal_%d" % pid
 	if not host:
 		return
 	# polish-1210c: the host's buttons sit in one right-aligned box, so a row's ping + status can be held in line with
@@ -613,6 +620,16 @@ func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 		"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
 	lk.pressed.connect(link_pc.bind(pid))
 	buttons["link_%d" % pid] = lk
+
+## Lane goal-cards: one player's goal line ("Goal: Iron age, 2 done"; "" without a sim or that player).
+static func goal_line(s, pid: int) -> String:
+	if s == null or pid < 0 or pid >= s.players.size():
+		return ""
+	var g = s.players[pid].goals
+	return "    Goal: %s, %d done" % ["none" if g.active == "" else Goals.name_of(g.active), g.done.size()]
+
+func _sim():
+	return session.ls.sim if session != null and "ls" in session and session.ls != null else null
 
 ## A small code-drawn colour square with the ink outline (dimmed when the player is offline).
 static func swatch(c: Color, on: bool = true) -> Panel:
