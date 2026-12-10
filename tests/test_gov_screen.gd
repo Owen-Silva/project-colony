@@ -262,6 +262,8 @@ func scene_test_crew_roster_and_move(t) -> void:
 	m.cit_ui.sync()
 	var s = m.sim
 	var cit = s.colony.cit
+	for aid in Array(cit.crew_ids()):   # lane cit-progress: new worlds open with START_CREW places; families may have joined
+		cit.set_job(int(aid), DC.Job.NONE, 0)
 	cit.gov.crew_slots = 3
 	var crew: Array = []
 	for a in s.colony.agents:

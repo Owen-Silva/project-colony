@@ -727,7 +727,7 @@ func _do(c: Dictionary) -> void:
 		"attack": await _attack(bool(c.on), int(c.get("id", 0)))
 		"set_target", "set_restock", "set_priority", "auto_assign":
 			await _act("rule_" + String(c.type), await _rule(c), c)
-		"cit_crew": await _act("crew", await _crew(int(c.get("slots", 0))), c)
+		"cit_crew": await _act("crew", await _crew(int(c.get("slots", 0)), int(c.get("pay", -1))), c)
 		_: _assist(c)
 
 ## Records an action result; a failed one goes through as ASSIST so the run continues.
@@ -1173,7 +1173,8 @@ func _research(id: String, queue: bool) -> bool:
 ## Lane cit-progress: the brain's works crew order as a player gives it: 6 opens the Government screen, the Works crew
 ## tab, Hire crew (no places yet) or + / +5 until the places read the brain's number (UiApi.crew, after the sim took
 ## each order), then 6 closes it. False (the order then goes through as ASSIST) if a step did not answer.
-func _crew(slots: int) -> bool:
+## Works crew order: places up to `slots`, then the pay to `pay` (-1 = leave it) with the screen's pay buttons.
+func _crew(slots: int, pay: int = -1) -> bool:
 	var ui = main.get("cit_ui")
 	var g = ui.gov if ui != null else null
 	if g == null or not UiApi.on(main.sim):
@@ -1205,6 +1206,24 @@ func _crew(slots: int) -> bool:
 		if not await qa.until(func(): return int(UiApi.crew(main.sim).get("slots", 0)) != cur, 2.0):
 			await _shot_anomaly("crew", "%s did not change the places (%d, want %d)" % [bname, cur, slots], "MED")
 			break
+	if ok and pay >= 0:
+		for i in 22:
+			var cp := int(UiApi.crew(main.sim).get("pay", 0))
+			if cp == pay:
+				break
+			var pname := "PayUp" if cp < pay else "PayDown"
+			var pbtn := qa.node(pname, g.root) as Control
+			if pbtn == null:
+				_anomaly("crew", "no %s button on the Works crew tab (pay %d, want %d)" % [pname, cp, pay], "MED")
+				ok = false
+				break
+			await qa.click(pbtn)
+			if not await qa.until(func(): return int(UiApi.crew(main.sim).get("pay", 0)) != cp, 2.0):
+				await _shot_anomaly("crew", "%s did not change the pay (%d, want %d)" % [pname, cp, pay], "MED")
+				ok = false
+				break
+		if ok and int(UiApi.crew(main.sim).get("pay", 0)) != pay:
+			ok = false
 	if not got.has("crew_screen_shot"):
 		got["crew_screen_shot"] = true
 		await qa.shot("gov_crew")
@@ -2272,7 +2291,7 @@ func _status() -> void:
 		row["petitions"] = UiApi.petitions(s).size()
 		row["shortage"] = str(UiApi.shortage(s)).left(160)
 		var cr := UiApi.crew(s)          # lane cit-progress: the works crew and the player's public side
-		row["crew"] = "%d/%d" % [int(cr.get("hired", 0)), int(cr.get("slots", 0))]
+		row["crew"] = "%d/%d@%d" % [int(cr.get("hired", 0)), int(cr.get("slots", 0)), int(cr.get("pay", 0))]
 		row["pub_sites"] = UiApi.public_sites(s).size()
 		var pw := 0
 		var pcap := 0

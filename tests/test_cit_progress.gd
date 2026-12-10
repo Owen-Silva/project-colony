@@ -94,12 +94,23 @@ static func _state(p) -> String:
 		if not p.ids.has(i):
 			next = String(S3.TB.PLAN[i][0])
 			break
-	return ("pop=%d crew=%d/%d raises=%d stores=%d pub_workers=%d/%d idle=%d food_pub=%d logs_pub=%d stone_pub=%d planks_pub=%d "
-		+ "stock=%d/%d room_logs=%d fam_sites=%d next=%s techs=%s cur=%s pub=%s sites=%s") % [
-		c.population(), int(cr.get("hired", 0)), int(cr.get("slots", 0)), int(p.crew_raises), int(p.stores), pw, pcap,
+	return ("pop=%d crew=%d/%d pay=%d raises=%d pay_raises=%d stores=%d pub_workers=%d/%d idle=%d food_pub=%d logs_pub=%d "
+		+ "stone_pub=%d planks_pub=%d stock=%d/%d room_logs=%d fam_sites=%d next=%s techs=%s cur=%s pub=%s sites=%s why=%s") % [
+		c.population(), int(cr.get("hired", 0)), int(cr.get("slots", 0)), int(cr.get("pay", 0)), int(p.crew_raises),
+		int(p.pay_raises), int(p.stores), pw, pcap,
 		c.idle_count(), int(c.cit.held(0, R.FOOD)), int(c.cit.held(0, R.LOGS)), int(c.cit.held(0, R.STONE)),
 		int(c.cit.held(0, R.PLANKS)), c.stock_total(), c.capacity(), c.room_for(R.LOGS), fam_sites, next,
-		str(c.tech.done.keys()), String(c.tech.current), ",".join(pub_done), ";".join(sites)]
+		str(c.tech.done.keys()), String(c.tech.current), ",".join(pub_done), ";".join(sites), _crew_why(c)]
+
+## The newest family note that weighed the works crew (lowest family id first): why places sit empty.
+static func _crew_why(c) -> String:
+	var hh = c.cit.hh
+	for hid in hh.ids():
+		var q: PackedStringArray = hh.reasons[hid]
+		for i in range(q.size() - 1, -1, -1):
+			if q[i].contains("works crew"):
+				return "F%d:%s" % [hid, q[i]]
+	return "-"
 
 # --- Tests ---------------------------------------------------------------------------------------
 
@@ -112,6 +123,30 @@ func test_cit_progress_quick(t) -> void:
 	print("CITPROG quick s7 Chill 25m %s | %s" % [mile, _state(p)])
 	t.check(mile.has("crew_1"), "seed 7 Chill: a family member joins the works crew within 25 min")
 	t.check(mile.has("pub_built"), "seed 7 Chill: the player's first public site is built within 25 min")
+
+## Item (b): the crew emptying says so in the town log (the public buildings stop and nothing else tells the player).
+func test_cit_progress_crew_empty_logged(t) -> void:
+	var p = _player(1, Defs.Difficulty.CHILL)
+	var s = p.s
+	var cit = s.colony.cit
+	while cit.household_ids().size() == 0 and s.tick < 600:
+		s.step()
+	var aid := -1
+	for a in s.colony.agents:
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0:
+			aid = int(a.id)
+			break
+	t.check(aid > 0 and int(cit.gov.crew_slots) > 0, "a landing adult (%d) and crew places (%d)" % [aid, int(cit.gov.crew_slots)])
+	if aid <= 0:
+		return
+	for x in Array(cit.crew_ids()):
+		cit.set_job(int(x), DC.Job.NONE, 0)
+	cit.set_job(aid, DC.Job.CREW, 0)
+	cit.set_job(aid, DC.Job.NONE, 0)
+	var said := false
+	for line in cit.town_log(DC.LOG_KEPT):
+		said = said or String(line).contains("works crew is empty")
+	t.check(said and cit.crew_ids().is_empty(), "the last crew member leaving logs 'works crew is empty': %s" % str(cit.town_log(3)))
 
 func test_cit_progress_full(t) -> void:
 	if not _full():

@@ -8,12 +8,12 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 MIN=${MIN:-180}
 mkdir -p citprog_out
 $G --headless --path . --import >citprog_out/import.log 2>&1
-for part in 1 7 11 sbx; do
+for part in ${PARTS:-1 7 11 sbx}; do
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_cit_progress COLONY_CIT_PROGRESS=1 COLONY_CIT_PROGRESS_MIN=$MIN \
 		COLONY_CIT_PROGRESS_SEED=$part $G --headless --path . -s tests/run_tests.gd >"citprog_out/part_$part.log" 2>&1 &
 done
 wait
-for part in 1 7 11 sbx; do
+for part in ${PARTS:-1 7 11 sbx}; do
 	L="citprog_out/part_$part.log"
 	echo "== part $part"
 	grep -E "^CITPROG|^CITSBX|^(FAIL|PASS)|\[FAIL\]|SCRIPT ERROR|^[0-9]+ passed, [0-9]+ failed" "$L" | cut -c1-900 | head -40
