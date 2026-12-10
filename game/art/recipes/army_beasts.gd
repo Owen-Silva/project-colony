@@ -667,11 +667,11 @@ static func _swarmer(q: Dictionary) -> Image:
 			if (grp_a and g == 0) or (not grp_a and g == 2):
 				lift = 2.0
 		var fdx: float = SW_FOOT[j]
-		var root := Vector2(bx + 6.5 + (j - 1) * 1.5 - side, 35.5 + oy - side)
+		var root := Vector2(bx + 6.5 + (j - 1) * 1.5 - side, 37.5 + oy - side)
 		var foot := Vector2(root.x + fdx * (1.0 - side * 0.15) + off - side, 41.0 - lift)
 		if air:
 			foot = root + Vector2(fdx * 0.8 - 2.0, 5.0)
-		var knee := Vector2((root.x + foot.x) * 0.5 + fdx * 0.35, minf(root.y, foot.y) - 3.5)
+		var knee := Vector2((root.x + foot.x) * 0.5 + fdx * 0.5, minf(root.y, foot.y) - 1.0)
 		var L := far if side == 1 else near
 		var col: Color = P.STALKER[1] if side == 1 else P.STALKER[3]
 		C._seg(L, root, knee, col, 1)
