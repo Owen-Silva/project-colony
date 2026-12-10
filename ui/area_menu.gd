@@ -205,7 +205,63 @@ func _place() -> void:
 	var y := _at.y + 2.0 * k
 	if y + sz.y > low:
 		y = _at.y - sz.y - 2.0 * k
-	card.position = Vector2(x, clampf(y, 0.0, maxf(0.0, low - sz.y)))
+	var at := Vector2(x, clampf(y, 0.0, maxf(0.0, low - sz.y)))
+	var keeps := _hud_keeps()
+	if not keeps.is_empty():        # lane polish (10a): nor over the resource bar, the minimap / badge, the building panel
+		var bar := GameMenuBar.reserve_px(vp)
+		keeps.append(Rect2(0.0, vp.y - bar, vp.x, bar))
+		keeps.append(cl)
+		at = clear_spot(at, sz, keeps, vp, EDGE * k)
+	card.position = at
+
+## Lane polish (10a): main's colony HUD rects the card keeps off (resource bar, building panel, minimap, the
+## speed / zoom badge's line), screen px; empty when there is no colony HUD (the tests' bare viewports).
+func _hud_keeps() -> Array:
+	var p := get_parent()
+	var hc = p.get("hud_colony") if p != null else null
+	if hc == null or not is_instance_valid(hc) or not hc.has_method("top_rect"):
+		return []
+	var out: Array = [hc.top_rect()]
+	if hc.has_method("side_rects"):
+		out.append_array(hc.side_rects())
+	if hc.has_method("badge_rect"):
+		out.append(hc.badge_rect())
+	return out
+
+## The nearest spot to `p` (summed x + y move) where a card of size `sz` stays on the `view` and clear of every
+## rect in `keeps` grown by `e`: candidates are p's own x / y and each rect's sides. None = p unchanged. Runs on
+## open / a state change only (a few dozen rect tests).
+static func clear_spot(p: Vector2, sz: Vector2, keeps: Array, view: Vector2, e: float) -> Vector2:
+	var gs: Array = []
+	for r: Rect2 in keeps:
+		if r.has_area():
+			gs.append(r.grow(e))
+	if not _hits(Rect2(p, sz), gs):
+		return p
+	var xs: Array = [p.x]
+	var ys: Array = [p.y]
+	for g: Rect2 in gs:
+		xs.append_array([g.position.x - sz.x, g.end.x])
+		ys.append_array([g.position.y - sz.y, g.end.y])
+	var best := p
+	var best_d := INF
+	for cx: float in xs:
+		if cx < 0.0 or cx + sz.x > view.x:
+			continue
+		for cy: float in ys:
+			var d := absf(cx - p.x) + absf(cy - p.y)
+			if cy < 0.0 or cy + sz.y > view.y or d >= best_d:
+				continue
+			if not _hits(Rect2(cx, cy, sz.x, sz.y), gs):
+				best = Vector2(cx, cy)
+				best_d = d
+	return best
+
+static func _hits(r: Rect2, gs: Array) -> bool:
+	for g: Rect2 in gs:
+		if r.intersects(g):
+			return true
+	return false
 
 ## Esc shuts the menu first (before main's own Esc chain sees it). Lane qol-zones: Delete / Backspace = Remove (the
 ## area whose menu is open is the "selected" one, drawn filled); not while a text box (console, a dialog) has focus.
