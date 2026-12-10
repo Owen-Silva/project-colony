@@ -266,7 +266,7 @@ func test_server_mode_admin_ops(t) -> void:
 		_close([s, a, h])
 		return
 	t.check(s.server_mode() and not s.is_admin(), "Sam: server, not admin")
-	t.check(s.kick(0) == Session.NOT_ADMIN and s.new_link(1) == Session.NOT_ADMIN and s.rotate_code() == ""
+	t.check(s.kick(0) == "The host cannot remove themselves." and s.new_link(1) == Session.NOT_ADMIN and s.rotate_code() == ""
 		and s.stop_server() == Session.NOT_ADMIN, "Sam's admin ops are refused at once")
 	var sn := Note.new(s)
 	var old: String = h.code
@@ -329,7 +329,8 @@ func test_server_mode_normal_host_refuses(t) -> void:
 	var why := _join([h], s, sp, url, h.code, "Sam")
 	t.check(sp.sim != null and s.my_pid == 1, "Sam joins as colony 1: '%s'" % why)
 	t.check(not s.server_mode() and not s.is_admin(), "the welcome has no server/admin")
-	t.check(s.new_link(1) == Session.NOT_ADMIN and s.kick(0) == Session.NOT_ADMIN, "a client is no admin")
+	t.check(s.new_link(1) == Session.NOT_ADMIN and s.kick(0) == "The host cannot remove themselves."
+		and s.new_claim(1) == "Only the host can move a colony.", "a client is no admin (old messages kept)")
 	if sp.sim != null:
 		_run([h, s], 10)
 		_equal(t, h, s, "normal hosting")

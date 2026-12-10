@@ -521,7 +521,7 @@ func _drop(id: int, why: String) -> void:
 ## Remove a player now: their colony stays (offline) and they can rejoin. Returns "" or why not.
 func kick(pid: int, why := "Removed by the host") -> String:
 	if role == "client":
-		return _ask("kick", pid)
+		return _ask("kick", pid, "", "The host cannot remove themselves.")
 	if role != "host" or pid == 0:
 		return "The host cannot remove themselves."
 	var id := _peer_of_pid(pid)
@@ -540,7 +540,7 @@ func kick(pid: int, why := "Removed by the host") -> String:
 ## Kick and never let this player's key back in (their colony stays, offline).
 func ban(pid: int) -> String:
 	if role == "client":
-		return _ask("ban", pid)
+		return _ask("ban", pid, "", "The host cannot ban themselves.")
 	if role != "host" or pid == 0:
 		return "The host cannot ban themselves."
 	var ks: Array = wm.keys_of(pid)   # every PC of the colony (its own key and the linked ones)
@@ -572,7 +572,7 @@ func rotate_code() -> String:
 ## the code is claim_info(pid).code.
 func new_claim(pid: int) -> String:
 	if role == "client":
-		return _ask("new_claim", pid)
+		return _ask("new_claim", pid, "", "Only the host can move a colony.")
 	if role != "host":
 		return "Only the host can move a colony."
 	if pid == 0 or pid == my_pid:
@@ -596,7 +596,7 @@ func claim_info(pid: int) -> Dictionary:
 ## Host: stop colony pid's claim code. Returns "" or why not.
 func cancel_claim(pid: int) -> String:
 	if role == "client":
-		return _ask("cancel_claim", pid)
+		return _ask("cancel_claim", pid, "", "Only the host can move a colony.")
 	if role != "host":
 		return "Only the host can move a colony."
 	if wm.claim_of(pid, _now()).is_empty():
@@ -620,9 +620,9 @@ func server_mode() -> bool:
 	return (role == "host" and server) or (role == "client" and _srv)
 
 ## Client: ask the server for an admin op (the answer arrives as admin_note(op, why) + roster_changed).
-func _ask(op: String, pid := -1, pc := "") -> String:
-	if not _admin:
-		return NOT_ADMIN
+func _ask(op: String, pid := -1, pc := "", why_not := NOT_ADMIN) -> String:
+	if not _admin:   # a plain client keeps the message it always had (normal hosting unchanged)
+		return why_not
 	_send_client({"t": "admin", "op": op, "pid": pid, "id": pc})
 	return ""
 
