@@ -1761,6 +1761,8 @@ func _think_idle(a: Dictionary) -> void:
 			return
 		if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
 			return
+	elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
+		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -1947,10 +1949,16 @@ func _think_supply(a: Dictionary) -> bool:
 
 ## The most urgent open, unclaimed ammo request among this colony's turrets (defences.t_pid == pid): `first` (the
 ## sim-wide most urgent) when it is ours, else the fewest rounds, ties to the lower key (all turrets share one cap,
-## so this is supply's own order). -1 none. Single-player: `first` is always ours.
+## so this is supply's own order). -1 none. wire-d4 (Left 7): this colony's army turret rows (F_FIXED gun_turret unit
+## rows, supply keys _SUP_ROW + u, owned by the row's faction's pid) are restocked the same way; a row wins over the
+## defences pick only on a strictly lower fill (ties to the lower key = the defences one). No rows: one O(1) check.
+const _SUP_ROW := 1 << 30   # = combat.gd SUP_ROW = supply.ROW_KEY
+
 func _supply_own(first: int) -> int:
-	var tk: PackedInt32Array = defences.t_key
-	var tp: PackedInt32Array = defences.t_pid
+	if first >= _SUP_ROW and supply.row_pid(first) == pid:
+		return first
+	var tk: PackedInt32Array = defences.t_key if defences != null else PackedInt32Array()
+	var tp: PackedInt32Array = defences.t_pid if defences != null else PackedInt32Array()
 	var best := -1
 	var best_amt := 0
 	for i in tk.size():
@@ -1965,6 +1973,10 @@ func _supply_own(first: int) -> int:
 		if best < 0 or am < best_amt or (am == best_amt and key < best):
 			best = key
 			best_amt = am
+	if supply.has_rows():
+		var rk: int = supply.own_row_request(pid, "ammo")
+		if rk >= 0 and (best < 0 or supply.fill_bp(rk, "ammo") < supply.fill_bp(best, "ammo")):
+			best = rk
 	return best
 
 ## Ranch worker: shear ready fleeces, butcher a sheep when the pen is crowded, else bring in
@@ -2464,10 +2476,16 @@ func _go(a: Dictionary) -> void:
 				goals = _ring_goals(b)
 				aim = center(b)
 			else:
-				if defences == null:
+				if int(t.j) >= _SUP_ROW:
+					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
+				elif defences == null:
 					_abort(a)
 					return
-				aim = defences.key_tile(int(t.j))
+				else:
+					aim = defences.key_tile(int(t.j))
+				if aim.x < 0:
+					_abort(a)
+					return
 				goals = _tile_goals(aim, true)
 		"herd":
 			if t.s == "go":
