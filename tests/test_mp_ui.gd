@@ -304,8 +304,12 @@ class FakeLineSession extends FakeSession:
 ## the toast starts under its strip; placing happens on follow only, never per frame; single player has no strip.
 func scene_test_hud_session_line_under_bar(t) -> void:
 	_done()
+	# under its own parent: the toast steers clear of sibling screens / menus, and earlier tests' nodes under t.root
+	# (freed at frame end) must not count as open windows here (suite run 1: the toast stayed hidden at y 0)
+	var holder := Node.new()
+	t.root.add_child(holder)
 	var hud = Hud.new()
-	t.root.add_child(hud)
+	holder.add_child(hud)
 	var k: int = GameTheme.ui_scale
 	var s := FakeLineSession.new()
 	s.list = _three().list
@@ -322,7 +326,7 @@ func scene_test_hud_session_line_under_bar(t) -> void:
 	t.check(hud.toast_box.position.y >= 2.0 * k + 20.0, "toast under the line: %s" % hud.toast_box.position.y)
 	hud.bind_session(null)
 	t.check(is_equal_approx(hud._bars().x, 0.0), "single player: no strip: %s" % hud._bars().x)
-	hud.queue_free()
+	holder.queue_free()
 	_done()
 
 ## The Esc menu: "Paused" in single player; "Menu" + a line saying the world keeps running in multiplayer.
@@ -332,14 +336,17 @@ func scene_test_hud_menu_title_sp_mp(t) -> void:
 	t.root.add_child(hud)
 	hud.open_menu()
 	t.check(hud.menu_title.text == "Paused" and not hud._menu_note.visible, "single player: Paused: %s" % hud.menu_title.text)
+	var sp_size: Vector2 = hud.panel.get_combined_minimum_size()
 	hud.close_menu()
 	hud.bind_session(_three())
 	hud.open_menu()
 	t.check(hud.menu_title.text == "Menu" and hud._menu_note.visible, "multiplayer: Menu: %s" % hud.menu_title.text)
 	t.check(hud._menu_note.text == "The world keeps running in multiplayer.", "note: %s" % hud._menu_note.text)
-	var view: Vector2 = hud._view()
-	var r := Rect2(hud.panel.position, hud.panel.size)
-	t.check(r.position.y >= 0.0 and r.end.y <= view.y and r.end.x <= view.x, "menu fits the screen: %s in %s" % [r, view])
+	# the note wraps to the buttons' width: never a wider panel; and the menu still fits a 720 px screen with
+	# the top and bottom bars. (Not against _view(): the headless window is 64x64, suite run 1.)
+	var mp_size: Vector2 = hud.panel.get_combined_minimum_size()
+	t.check(mp_size.x <= sp_size.x + 0.5, "the note does not widen the menu: %s -> %s" % [sp_size, mp_size])
+	t.check(mp_size.y <= 720.0 * 0.6, "menu fits a 720 px screen with the bars: %s (scale %s)" % [mp_size, GameTheme.ui_scale])
 	hud.close_menu()
 	hud.bind_session(null)
 	hud.open_menu()
