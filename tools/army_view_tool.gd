@@ -183,9 +183,21 @@ func _track() -> void:
 func _pass(tx: int, ty: int) -> bool:
 	return ty >= 1 and ty < Defs.WORLD_H - 1 and s.world.passable(posmod(tx, Defs.WORLD_W), ty)
 
+## Open ground for a shot: passable and no forest (tall canopies hide the units walking under them).
+func _open(tx: int, ty: int) -> bool:
+	return _pass(tx, ty) and s.world.tile(posmod(tx, Defs.WORLD_W), ty) != Defs.Terrain.FOREST
+
 ## Top-left tile of a w x h box (rings rmin..rmax round home) with at least `need` % passable tiles and clear of
-## the boxes given out before (3-tile margin). (-1, -1) when none.
+## the boxes given out before (3-tile margin). (-1, -1) when none. Shots first look for a box on open ground
+## (no forest in it or in the 2 rows under it, whose canopies would cover it); the bench keeps the plain test.
 func _find(w: int, h: int, rmin: int, rmax: int, need: int = 100) -> Vector2i:
+	if mode == "shots":
+		var o := _find_in(w, h, rmin, rmax, need, true)
+		if o.x >= 0 or o.y >= 0:
+			return o
+	return _find_in(w, h, rmin, rmax, need, false)
+
+func _find_in(w: int, h: int, rmin: int, rmax: int, need: int, open: bool) -> Vector2i:
 	for r in range(rmin, rmax + 1, 2):
 		for k in range(-r, r + 1, 2):
 			for side in 4:
@@ -203,9 +215,9 @@ func _find(w: int, h: int, rmin: int, rmax: int, need: int = 100) -> Vector2i:
 					continue
 				var bad := 0
 				var lim := w * h * (100 - need) / 100
-				for yy in h:
+				for yy in h + (2 if open else 0):
 					for xx in w:
-						if not _pass(bx + xx, by + yy):
+						if not (_open(bx + xx, by + yy) if open else _pass(bx + xx, by + yy)):
 							bad += 1
 					if bad > lim:
 						break
