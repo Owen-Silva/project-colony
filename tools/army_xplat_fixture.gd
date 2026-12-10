@@ -281,7 +281,7 @@ func _gate_lock(gate: Vector2i, on: bool) -> void:
 		if on:
 			skipped.append("gate_lock (command not on this tree)")
 		return
-	_send(Commands.call("gate_lock", 0, gate.x, gate.y, on))
+	_send(_cmds_scr().call("gate_lock", 0, gate.x, gate.y, on))
 
 func _recruit(h: Vector2i) -> void:
 	if not hk.get("recruit", false):
@@ -301,7 +301,7 @@ func _recruit_send() -> void:
 	var at: Vector2i = _a["barracks_at"]
 	for b in s.colony.buildings:
 		if String(b.get("kind", "")) == "barracks" and int(b.get("x", -1)) == at.x and int(b.get("y", -1)) == at.y:
-			_send(Commands.call("recruit", 0, int(b.get("id", -1)), "militia", 3))
+			_send(_cmds_scr().call("recruit", 0, int(b.get("id", -1)), "militia", 3))
 			notes["barracks_done"] = bool(b.get("done", false))
 			return
 	skipped.append("recruit (barracks not placed)")
@@ -409,3 +409,8 @@ func _act_pvp(t: int) -> void:
 			_send(Commands.player_online(0, C), -1)
 		54000:
 			_order(["A1"], "retreat", _home(A), 0, A)
+
+## commands.gd as a plain Variant, so constructors a newer tree adds (gate_lock, recruit) are called by name at run
+## time (a direct Commands.gate_lock() would not parse on a tree without it).
+func _cmds_scr():
+	return load("res://sim/commands.gd")
