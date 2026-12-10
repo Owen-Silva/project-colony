@@ -224,6 +224,13 @@ func rows_from_dict(d: Dictionary) -> void:
 			a[u] = int(r[int(col[f])]) if col.has(f) and int(col[f]) < r.size() else 0
 		if state[u] != AD.St.FREE:
 			live += 1
+			if not col.has("mover"):
+				# a pre-v0.2.1 save: vehicle / crew stats from the unit table (full tank); foot rows stay all 0
+				var row: Dictionary = AD.UNITS[kind[u]]
+				fuelmax[u] = int(row.fuelmax) if (int(row.flags) & AD.F_VEHICLE) != 0 else 0
+				fuel[u] = fuelmax[u]
+				mover[u] = int(row.mover)
+				crew[u] = int(row.crew)
 	for u in range(n - 1, -1, -1):
 		if state[u] == AD.St.FREE:
 			free_ids.append(u)
