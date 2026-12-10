@@ -11,6 +11,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const HelperClient = preload("res://ui/helper/helper_client.gd")
+const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 
 const KEY := KEY_F4
 const PANEL_W := 380              # art px (the HUD canvas is 640 x 360 art px)
@@ -48,6 +49,7 @@ const MSG := {
 
 var main                          # game/main.gd (null in some tests)
 var client := HelperClient.new()
+var events = WorldSnapshot.Events.new()   # my recent messages (main._update_hud feeds it; sent in "world")
 var root: Control
 var center: CenterContainer
 var panel: PanelContainer
@@ -218,13 +220,25 @@ func can_open() -> bool:
 	return not main._modal()
 
 ## Sends the question (trimmed, at most 400 characters). Ignored while a question is on its way.
+## The "world" an ask sends (ui/helper/world_snapshot.gd): what is really going on in my game, at most
+## HelperClient.WORLD_MAX characters; "" (no world key sent) without a game or when it can't be built.
+func world_text() -> String:
+	if main == null or not is_instance_valid(main):
+		return ""
+	var w := WorldSnapshot.new().build(main, events)
+	return w if w.length() <= HelperClient.WORLD_MAX else w.substr(0, HelperClient.WORLD_MAX)
+
 func ask(text: String) -> void:
 	var q := HelperClient.clean_question(text)
 	if q == "" or _asking():
 		return
 	edit.text = ""
 	_add_entry("You", q, AMBER)
-	_send("/v1/ask", {"question": q})
+	var fields := {"question": q}
+	var w := world_text()
+	if w != "":
+		fields["world"] = w
+	_send("/v1/ask", fields)
 	_render_status()
 
 func request_more() -> void:
