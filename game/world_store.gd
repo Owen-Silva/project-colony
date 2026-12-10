@@ -3,6 +3,8 @@ extends RefCounted
 ##   <root>/<id>/meta.json        name, planet name, seed, difficulty, dates, play time (+ any keys main adds, e.g. "hotbar")
 ##   <root>/<id>/world.json       the sim save (sim/save_system.gd format), written via a tmp file
 ##   <root>/<id>/world.prev.json  the previous good save (load falls back to it and sets load_note for the player)
+##   <root>/<id>/world.day<N>.json  a copy of the first world.json saved on in-game day N in this run (N unpadded);
+##                                  only the KEEP_DAYS highest days are kept, older ones are deleted after each new copy
 ##   <root>/<id>/world.unread-<unix>.json / world.unsaved-<unix>.json  newer files a fallback load kept (never deleted here)
 ## The id is the folder name: a filesystem-safe slug of the world's first name (+ "-2", "-3"... if taken).
 ## Renaming changes the display name only. Every function returns quietly on bad input (no engine errors).
@@ -17,6 +19,8 @@ const META_FILE := "meta.json"
 const SAVE_FILE := "world.json"
 const PREV_FILE := "world.prev.json"
 const TMP_FILE := "world.tmp.json"
+const BACKUP_PREFIX := "world.day"   # + <N> + ".json", see _backup_day_of
+const KEEP_DAYS := 7
 const INT_KEYS := ["version", "seed", "difficulty", "created", "last_played", "play_time"]
 const LEGACY_FILES := ["quick.json", "auto_0.json", "auto_1.json", "auto_2.json"]
 const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
@@ -25,6 +29,7 @@ const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "
 var root: String
 var _frac := {}          # id -> fractional play seconds not yet written
 var load_note := ""      # set by load_sim: "" or what the player must be told (an older save was loaded, files kept)
+var _backed := {}        # id -> the in-game day whose world.day<N>.json this store already wrote in this run
 
 func _init(dir: String = ROOT) -> void:
 	root = dir if dir.ends_with("/") else dir + "/"
@@ -202,6 +207,7 @@ func delete_world(id: String) -> bool:
 	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
 		return false
 	_frac.erase(id)
+	_backed.erase(id)
 	return _remove_tree(world_dir(id))
 
 static func _remove_tree(dir: String) -> bool:
@@ -249,9 +255,46 @@ func save_sim(id: String, sim, settings_version: int) -> String:
 			return "cannot keep the previous save"
 	if DirAccess.rename_absolute(dir + TMP_FILE, dir + SAVE_FILE) != OK:
 		return "cannot move the new save into place"
+	_backup_day(id, dir, int(sim.day))
 	m["last_played"] = _now()
 	save_meta(m)
 	return ""
+
+## After a landed save: copies world.json to world.day<N>.json (overwriting) the first time this store saves world id
+## on day N, then deletes every world.day<N>.json but the KEEP_DAYS highest N. Never fails the save: a problem is a
+## push_warning (and the copy is retried on the next save that day).
+func _backup_day(id: String, dir: String, day: int) -> void:
+	if _backed.has(id) and int(_backed[id]) == day:
+		return
+	var err := DirAccess.copy_absolute(dir + SAVE_FILE, dir + "%s%d.json" % [BACKUP_PREFIX, day])
+	if err != OK:
+		push_warning("WorldStore '%s': day %d backup not written (%s)" % [id, day, error_string(err)])
+		return
+	_backed[id] = day
+	var found: Array = []   # [day, file name]
+	for f in DirAccess.get_files_at(dir):
+		var n := _backup_day_of(f)
+		if n >= 0:
+			found.append([n, f])
+	if found.size() <= KEEP_DAYS:
+		return
+	found.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) > int(b[0]))
+	for i in range(KEEP_DAYS, found.size()):
+		var gone := String(found[i][1])
+		if DirAccess.remove_absolute(dir + gone) != OK:
+			push_warning("WorldStore '%s': old backup %s not deleted" % [id, gone])
+
+## N for a file named exactly world.day<N>.json (N = 1-18 ASCII digits), else -1.
+static func _backup_day_of(file: String) -> int:
+	if not file.begins_with(BACKUP_PREFIX) or not file.ends_with(".json"):
+		return -1
+	var digits := file.substr(BACKUP_PREFIX.length(), file.length() - BACKUP_PREFIX.length() - 5)
+	if digits.is_empty() or digits.length() > 18:
+		return -1
+	for c in digits:
+		if c < "0" or c > "9":
+			return -1
+	return digits.to_int()
 
 ## "" = ok. world.json first; if it is missing or unreadable, world.prev.json. Never silent: after any load, load_note
 ## is "" (world.json loaded, nothing newer on disk) or the message the player must see (the previous save was used,

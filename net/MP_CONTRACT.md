@@ -178,6 +178,11 @@ no re-record). `mp_world()` adds player 0's identity and `player_state(p)` for e
   turns WORLD ones into requests (votes, or host admin into `sys`). The sim ignores them anyway.
 - Join: `player_join` goes in `sys` and `j` carries `{slot, name, from, pid}` in the same bundle; rejoin:
   `player_online`; leave or drop: `player_offline`.
+- Desync recovery (PROTO 3): a desync never stops the run. The host lists the slots whose checkpoint differed in the
+  next bundle's **`rs`**; after that turn every machine reloads its own world from JSON (as for `j`), except a slot in
+  `rs`, which waits for the host's world (the `snap` message, as for a join) and goes on from it. The view gets
+  `Lockstep.reloaded(new_sim)` (Session `attached(sim, false)`) exactly as after a join. A slot that needs a 4th reload
+  within 5 minutes is dropped with a reason instead (it can rejoin).
 - On first host of a world: `player_names` for pid 0. When hosting starts: `player_offline` for every present pid
   without a connection.
 - Until `by` is stamped, lockstep runs exactly as today (no `by` = player 0).
