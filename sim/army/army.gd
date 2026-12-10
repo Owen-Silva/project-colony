@@ -439,6 +439,8 @@ func tick(s) -> void:
 	los.begin_tick()
 	if veh.busy(self):
 		veh.tick(self, now)        # v0.2.1 L7: queued vehicle paths (<= 4 a tick), mechanics' repairs once a second
+	if shells_n > 0:
+		shells_step()              # v0.2.1 L6: shells due this tick land (before the lists: a kill frees its row)
 	var fm := 0
 	for g in AD.FACTION_MAX:
 		if fac_n[g] > 0:
@@ -686,6 +688,9 @@ func _think(u: int) -> void:
 	if sq >= 0:
 		op = squads.op[sq]
 		stn = squads.stance[sq]
+		if op == AD.Op.FIRE_AREA and (flags[u] & AD.F_INDIRECT) != 0 and fire_area_tx(sq) >= 0:
+			_think_fire_area(u, sq)
+			return
 	var v := target[u]
 	var lost := st == AD.St.FIGHT   # still fighting but its target fell or got away: look for the next one now
 	if v >= 0 and not _target_ok(u, v, op):
@@ -718,7 +723,11 @@ func _think(u: int) -> void:
 	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
 	var scan := v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0))
 	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
-		var best := _pick(u, acq, sight[u] * env_sight_pct / 100)
+		var best := -1
+		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
+			best = indirect_pick(u)   # v0.2.1 L6: a hostile in range its side knows of, no line of sight needed
+		if best == -1:
+			best = _pick(u, acq, sight[u] * env_sight_pct / 100)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
 		if best != v and best != -1:
 			_set_target(u, best)
@@ -749,6 +758,23 @@ func _think(u: int) -> void:
 		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
 		state[u] = AD.St.IDLE
+
+## v0.2.1 (L6 hook): an F_INDIRECT row under a FIRE_AREA order drops its target and walks toward the tile until it
+## is in range (or out of rounds), then stands; _act's fire_area_act shells the tile from there.
+func _think_fire_area(u: int, sq: int) -> void:
+	if target[u] != -1:
+		release_target(u)
+	stand[u] = 0
+	var px := _fa[sq * 2] * AD.SUB + AD.SUB / 2
+	var py := _fa[sq * 2 + 1] * AD.SUB + AD.SUB / 2
+	var dx := Defs.wrap_delta_sub(px, x[u])
+	var dy := py - y[u]
+	if dx * dx + dy * dy <= rng[u] * rng[u] or (ammomax[u] > 0 and ammo[u] <= 0):
+		state[u] = AD.St.IDLE
+	else:
+		gx[u] = px
+		gy[u] = py
+		state[u] = AD.St.MOVE
 
 ## A1's simple formation goal: members on a line through the order point, perpendicular to the squad's
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
@@ -1206,6 +1232,9 @@ func _gap_tile(b: int, fac: int) -> int:
 
 func _act(u: int, dt: int) -> void:
 	var st := state[u]
+	if not _fa.is_empty() and (st == AD.St.IDLE or st == AD.St.MOVE) and (flags[u] & AD.F_INDIRECT) != 0 \
+			and fire_area_act(u):
+		return     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading)
 	if st == AD.St.FIGHT:
 		var v := target[u]
 		if v <= -2:
@@ -1247,7 +1276,7 @@ func _act(u: int, dt: int) -> void:
 			elif stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)) \
 					and not (wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)):
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
-		if can and not melee and not fallback and not _los_now(u, v):
+		if can and not melee and not fallback and (fl & AD.F_INDIRECT) == 0 and not _los_now(u, v):
 			can = false
 		if can:
 			_strikes(u, v, d2, fallback, dt)
@@ -1775,6 +1804,10 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 	squads.ox[sq] = tx * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
 	squads.oy[sq] = ty * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
 	squads.otarget[sq] = tgt
+	if op == AD.Op.FIRE_AREA:
+		fire_area(sq, tx, ty)      # v0.2.1 L6: the squad's indirect guns shell this tile (combat.gd fire_area_act)
+	elif not _fa.is_empty() and fire_area_tx(sq) >= 0:
+		fire_area(sq, -1, 0)       # another order ends the barrage
 	for u in squads.members[sq]:
 		var su := state[u]
 		if su == AD.St.DOWNED or su == AD.St.ROUT or su == AD.St.GARRISON:
@@ -1786,7 +1819,7 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 		wait_t[u] = -1      # a new order: every member looks round at its next think (not at its scan phase)
 		if target[u] == -1:
 			state[u] = AD.St.IDLE
-			if squads.ox[sq] >= 0 and op != AD.Op.IDLE and op != AD.Op.HOLD:
+			if squads.ox[sq] >= 0 and op != AD.Op.IDLE and op != AD.Op.HOLD and op != AD.Op.FIRE_AREA:
 				_order_goal(u, sq)
 				state[u] = AD.St.MOVE
 
@@ -1954,5 +1987,6 @@ static func side_dps(att: Dictionary, def: Dictionary, night_hit: int) -> int:
 			var per_s := (q >> AD.FRAC_BITS) * AD.TPS / int(ra.cd)
 			if ranged:
 				per_s = per_s * int(att.get("ammo_pct", 100)) / 100
+			per_s = cold_splash_dps(per_s, AD.kind_index(ka))   # v0.2.1 L6: a shell hits several men
 			out += per_s * na * int(def[kd]) / total_def
 	return out

@@ -387,8 +387,8 @@ const FORMS := [
 ]
 enum Stance { HOLD_FIRE, DEFENSIVE, AGGRESSIVE }
 ## Squad orders run by A1 (A2 adds defend, follow, patrol, garrison and queues on top).
-enum Op { IDLE, MOVE, ENGAGE, HOLD, ATTACK, RETREAT }
-const OP_NAMES := ["idle", "move", "engage", "hold", "attack", "retreat"]
+enum Op { IDLE, MOVE, ENGAGE, HOLD, ATTACK, RETREAT, FIRE_AREA }   # FIRE_AREA (v0.2.1 L6): indirect guns shell a tile
+const OP_NAMES := ["idle", "move", "engage", "hold", "attack", "retreat", "fire_area"]
 const LEASH_AGGRESSIVE := 20 * SUB
 const SQUAD_MAX := 12
 

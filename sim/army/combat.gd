@@ -153,8 +153,7 @@ const ERA_GATED := AD.F_VEHICLE | AD.F_INDIRECT
 var _era_t := -1                        # tick of the _era_c cache (derived, never saved)
 var _era_c := PackedInt32Array()        # colony era per pid this tick (-1 = not read yet)
 
-## Quality (L7 adds the `qual` row field): read through get() until then; a missing field = grade 0 (no change).
-static var _HAS_QUAL: bool = FIELDS.has("qual")
+## Quality: the `qual` row field (units.gd, L7), grade 0 = no change.
 
 ## Shell ring (§7.3): a fired F_SPLASH / F_INDIRECT shot is a pending impact, saved and hashed. Fixed capacity
 ## SHELLS_MAX rows of SH_N ints, kept in push (seq) order; allocated on the first shot, so an army that never
@@ -227,10 +226,7 @@ func _era_ok(fa: int, b_pid: int, aflags: int) -> bool:
 
 ## Quality grade of row u (0 when the field is missing).
 func _qual_of(u: int) -> int:
-	if not _HAS_QUAL:
-		return 0
-	var qa: PackedInt32Array = get(&"qual")
-	return clampi(qa[u], 0, AD.QUAL_HIT.size() - 1) if u < qa.size() else 0
+	return clampi(qual[u], 0, AD.QUAL_HIT.size() - 1)
 
 ## Hit chance (bp) with quality grade q: + QUAL_HIT, capped at HIT_MAX.
 static func qual_hit(hit: int, q: int) -> int:
@@ -429,8 +425,8 @@ func _fire_shell(u: int, v: int, d2: int) -> void:
 	var hit := terms[0]
 	var mult := terms[1]
 	var dm := dmg[u] * AD.MILLI
-	if _HAS_QUAL:
-		var qg := _qual_of(u)
+	var qg := qual[u]     # v0.2.1 quality grade (0 = no change)
+	if qg != 0:
 		hit = qual_hit(hit, qg)
 		dm = qual_dmg(dm, qg)
 	shell_push(u, x[v], y[v], now + flight_ticks(d2), hit, dm, mult, 0)
@@ -492,8 +488,8 @@ func fire_area_act(u: int) -> bool:
 		return true
 	var hit := clampi(hitb[u] + rank[u] * AD.RANK_HIT - env_ranged_hit, AD.HIT_MIN, AD.HIT_MAX)
 	var dm := dmg[u] * AD.MILLI
-	if _HAS_QUAL:
-		var qg := _qual_of(u)
+	var qg := qual[u]     # v0.2.1 quality grade (0 = no change)
+	if qg != 0:
 		hit = qual_hit(hit, qg)
 		dm = qual_dmg(dm, qg)
 	shell_push(u, px, py, now + flight_ticks(d2), hit, dm, 1000, 1)
@@ -593,7 +589,7 @@ func rows_from_dict(d: Dictionary) -> void:
 func rows_canonical() -> PackedInt32Array:
 	var out := super()
 	if shells_n > 0:
-		out.append(-4000)
+		out.append(-4002)     # (units.gd's vehicle-field tail is -4000)
 		out.append(_shell_seq)
 		out.append(shells_n)
 		out.append_array(shells.slice(0, shells_n * SH_N))
@@ -746,8 +742,8 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	var mult := terms[1]
 	var fl := terms[2]
 	var dm := dmg[u] * AD.MILLI
-	if _HAS_QUAL:
-		var qg := _qual_of(u)     # v0.2.1 quality grade
+	var qg := qual[u]     # v0.2.1 quality grade (0 = no change)
+	if qg != 0:
 		hit = qual_hit(hit, qg)
 		dm = qual_dmg(dm, qg)
 	if fallback:

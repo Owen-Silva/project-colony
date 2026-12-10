@@ -54,7 +54,7 @@ const PVP_NEEDS_INTENT := true           # only attack / engage / guard orders s
 
 enum Kind { MOVE, ATTACK, ENGAGE, HOLD, PATROL, RETREAT, GUARD }
 const KIND_NAMES := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard"]
-const OPS := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard", "stop", "idle"]
+const OPS := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard", "stop", "idle", "fire_area"]
 const F_KIND := 0
 const F_X := 1
 const F_Y := 2
@@ -117,7 +117,7 @@ static func validate(cmd: Dictionary) -> String:
 		return "bad order field"
 	var x := int(cmd.get("x", -1))
 	var y := int(cmd.get("y", -1))
-	if (op == "move" or op == "engage" or op == "patrol" or op == "guard") and x < 0:
+	if (op == "move" or op == "engage" or op == "patrol" or op == "guard" or op == "fire_area") and x < 0:
 		return "no destination"
 	if x >= 0 and (y < 0 or y >= Defs.WORLD_H):
 		return "bad destination"
@@ -173,6 +173,16 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 			S.post_y[sq] = -1
 			S.post_r[sq] = 0
 			army.set_order(sq, AD.Op.IDLE, -1, -1)
+		return ""
+	if op == "fire_area":
+		# v0.2.1 (L6 hook): a barrage on tile (x, y); immediate (never queued): its indirect guns walk into range and
+		# shell the tile until the squad gets another order (combat.gd fire_area / fire_area_act)
+		for sq in _ids:
+			clear(sq)
+			S.post_x[sq] = -1
+			S.post_y[sq] = -1
+			S.post_r[sq] = 0
+			army.set_order(sq, AD.Op.FIRE_AREA, posmod(int(cmd.get("x", -1)), Defs.WORLD_W), int(cmd.get("y", -1)))
 		return ""
 	var kind := KIND_NAMES.find(op)
 	var queued := bool(cmd.get("q", false))

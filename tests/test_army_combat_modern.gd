@@ -78,10 +78,8 @@ static func _expect_loss(a, k: int, w: int, hit: int, dm: int, mult: int) -> int
 	var q: int = Army.damage_q(dm, hit, Army.CTR[int(row.cls) * AD.CLS_COUNT + a.cls[w]], a.arm[w] - int(row.pen), mult, a.hpmax[w])
 	return q >> AD.FRAC_BITS
 
-## One tick of a scene with the shell hook at the start of the combat step.
+## One tick of a scene (army.gd tick runs shells_step at the start of the combat step).
 static func _step(a) -> void:
-	a.now = a.clock
-	a.shells_step()
 	a.tick(null)
 
 # --- Splash --------------------------------------------------------------------------------------------------
@@ -217,6 +215,34 @@ func test_fire_area_order(t) -> void:
 	t.check(not a.fire_area_act(gun), "fired out of range")
 	a.fire_area(sq, -1, 0)
 	t.check(a.fire_area_tx(sq) == -1 and a._fa.is_empty(), "clearing left state behind")
+
+## Coordinator wiring: the army_order "fire_area" command walks the squad's mortar into range of the tile, shells it,
+## and any other order ends the barrage.
+func test_fire_area_command_end_to_end(t) -> void:
+	const CA = preload("res://sim/army/commands_army.gd")
+	var a = _arena()
+	var sq: int = a.squads.create(0)
+	var gun := _put(a, "mortar", 0, BX, BY, sq)
+	var x0: int = a.x[gun]
+	var am0: int = a.ammo[gun]
+	var e: String = a.apply_command(CA.army_order(0, [sq], "fire_area", BX + 32, BY))
+	t.check(e == "", "fire_area refused: %s" % e)
+	t.check(a.squads.op[sq] == AD.Op.FIRE_AREA and a.fire_area_tx(sq) == BX + 32, "the order did not set the tile")
+	var fired := -1
+	for i in 4000:
+		_step(a)
+		if a.ammo[gun] < am0:
+			fired = i
+			break
+	t.check(fired >= 0, "the mortar never fired on its tile")
+	t.check(a.x[gun] > x0, "the mortar did not walk into range")
+	var tx := (BX + 32) * AD.SUB + AD.SUB / 2
+	var dx: int = Defs.wrap_delta_sub(tx, a.x[gun])
+	t.check(dx <= a.rng[gun], "fired from out of range (%d > %d)" % [dx, a.rng[gun]])
+	t.check(dx >= a.rng[gun] - 2 * AD.SUB, "walked far past its range (%d)" % dx)
+	e = a.apply_command(CA.army_order(1, [sq], "stop"))
+	t.check(e == "" and a.fire_area_tx(sq) == -1 and a._fa.is_empty(), "stop did not end the barrage")
+	t.check(a.apply_command(CA.army_order(2, [sq], "fire_area")) != "", "fire_area with no tile was accepted")
 
 # --- Era gate ------------------------------------------------------------------------------------------------------
 

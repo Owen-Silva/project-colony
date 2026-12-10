@@ -8,7 +8,7 @@ extends RefCounted
 const AD = preload("res://sim/army/army_defs.gd")
 
 const TYPES := ["army_order", "army_focus", "squad_set", "army_spawn"]
-const ORDER_OPS := ["idle", "move", "engage", "hold", "attack", "retreat", "stop", "patrol", "guard"]
+const ORDER_OPS := ["idle", "move", "engage", "hold", "attack", "retreat", "stop", "patrol", "guard", "fire_area"]
 # army_order also takes "q" (bool: shift-queue) and "arg" (int: guard radius tiles / hold ticks); Army.apply_command
 # hands army_order to orders_army.gd (OrdersArmy.validate + apply_order). Use Commands.army_order for q / arg.
 const SQUAD_KEYS := ["formation", "stance", "rally"]
@@ -41,7 +41,7 @@ static func validate(cmd: Dictionary) -> String:
 			if typeof(cmd.get("squads")) != TYPE_ARRAY or (cmd.squads as Array).is_empty():
 				return "no squads selected"
 			var op := String(cmd.op)
-			if (op == "move" or op == "engage" or op == "patrol" or op == "guard") and int(cmd.get("x", -1)) < 0:
+			if (op == "move" or op == "engage" or op == "patrol" or op == "guard" or op == "fire_area") and int(cmd.get("x", -1)) < 0:
 				return "no destination"
 			if cmd.has("q") and typeof(cmd.q) != TYPE_BOOL and typeof(cmd.q) != TYPE_INT and typeof(cmd.q) != TYPE_FLOAT:
 				return "bad order field"
