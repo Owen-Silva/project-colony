@@ -164,10 +164,10 @@ static func magnitude(it: Dictionary) -> Array:
 		return ["+%d jobs" % a, EUI.GOOD]
 	return ["", P.UI_TEXT]
 
-## Absolute econ hour -> "Y2 D5 14:00" (same year/day numbering as the header's date).
+## Absolute econ hour -> "Y2 D5": charter year and day, same numbering as the header (no hour: the game clock is the one clock).
 static func time_text(h: int) -> String:
 	var d := h / DE.HOURS_PER_DAY
-	return "Y%d D%d %02d:00" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1, h % DE.HOURS_PER_DAY]
+	return "Y%d D%d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
 
 ## No commands on this page.
 func test_actions() -> Array:

@@ -16,7 +16,7 @@ const PLAQUES := [
 	["infl", "Inflation", "infl_bp", -1, DE.Ind.INFL_BP],
 	["wage", "Average wage", "wage_index", 1, DE.Ind.WAGE_INDEX],
 	["rate", "Interest rate", "rate_bp", 0, DE.Ind.RATE_BP],
-	["pop", "Population", "pop", 1, DE.Ind.POP],
+	["pop", "Citizens", "pop", 1, DE.Ind.POP],
 	["debt", "Public debt", "gov_debt", -1, DE.Ind.GOV_DEBT],
 ]
 
@@ -135,7 +135,7 @@ func update(s: Dictionary) -> void:
 	var bal_y := budget_balance_y(s)
 	var days := hist_days(hist)
 	var d0 := maxi(0, int(s.get("day", 0)) - days + 1)
-	var since := (" since year %d, day %d" % [d0 / DE.YEAR_DAYS + 1, d0 % DE.YEAR_DAYS + 1]) if days > 1 else ""
+	var since := (" since charter year %d, day %d" % [d0 / DE.YEAR_DAYS + 1, d0 % DE.YEAR_DAYS + 1]) if days > 1 else ""
 
 	# Treasury
 	var tre := int(ind.get("treasury", 0))
@@ -146,8 +146,10 @@ func update(s: Dictionary) -> void:
 	# GDP: growth on the change line
 	var gdp := int(ind.get("gdp_y", 0))
 	var g := int(ind.get("gdp_growth_bp", 0))
-	_fill(s, "gdp", money_short(gdp), "output", [g, EUI.pct_signed(g) + " yr"],
-		"GDP %s a year, %s on last year." % [money(gdp), EUI.pct_signed(g)])
+	var closed := int((s.get("stats", {}) as Dictionary).get("days", 1))
+	_fill(s, "gdp", money_short(gdp), "output" if closed > 0 else "after day 1", [g, EUI.pct_signed(g) + " yr"] if closed > 0 else [],
+		("GDP %s a year, %s on last year." % [money(gdp), EUI.pct_signed(g)]) if closed > 0
+			else "GDP is counted at the end of each economy day: the first day isn't over yet.")
 	# Unemployment
 	var u := int(ind.get("u_bp", 0))
 	_fill(s, "unemp", EUI.pct(u), "%s looking" % EUI.short(out_of_work), _chg_pts(hist, "u_bp"),
@@ -174,7 +176,7 @@ func update(s: Dictionary) -> void:
 	# Population
 	var pop := int(ind.get("pop", _sum(s, "hh", "pop")))
 	_fill(s, "pop", EUI.num(pop), "%s at work" % EUI.short(at_work), _chg_abs(hist, "pop"),
-		"Population %s; %s at work, %s looking." % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work)])
+		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
 	var dg := int(ind.get("debt_gdp_bp", 0))
@@ -250,7 +252,7 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	var day := int(s.get("day", 0))
 	var xl := func(i: int, n: int) -> String:
 		var d := day - (n - 1 - i)
-		return "Year %d, day %d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
+		return "Charter year %d, day %d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
 	var gdp: Array = hist.get("gdp_y", [])
 	var u: Array = hist.get("u_bp", [])
 	var inf: Array = hist.get("infl_bp", [])
@@ -288,7 +290,7 @@ func _update_news(s: Dictionary) -> void:
 		var it: Dictionary = items[i]
 		var h := int(it.get("h", 0))
 		var d := h / DE.HOURS_PER_DAY
-		(r.when as Label).text = "Y%d D%d %02d:00" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1, h % DE.HOURS_PER_DAY]
+		(r.when as Label).text = "Y%d D%d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
 		var t := EUI.news_text(s, it)
 		(r.text as Label).text = t
 		if EUI.is_big(it):
@@ -391,10 +393,21 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([5, "The treasury is behind on its bills: raise taxes or cut spending now (Taxes & levers)."])
 	var bal := budget_balance_y(s)
 	var cash := int(ind.get("treasury", 0))
+	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
+	var fix_budget := _budget_action(s)
+	var tf := falling_streak(hist.get("treasury", []))   # [days, from, to] or []
 	if bal < 0:
 		var days := _days_left(cash, bal)
-		out.append([4 if days < 2 * DE.YEAR_DAYS else 1, "The budget loses %s a year: the treasury lasts about %d days at this pace." % [money_short(-bal), days]])
-	if inf > rate:
+		var sev := 4 if days < 2 * DE.YEAR_DAYS else (3 if not tf.is_empty() else 1)
+		out.append([sev, "Budget %s a year, cash for about %d days: %s" % [money_short(bal), days, fix_budget]])
+	elif not tf.is_empty():
+		out.append([3, "Treasury down %s in %d days: %s" % [EUI.pct(int((int(tf[1]) - int(tf[2])) * 10000 / maxi(1, int(tf[1])))),
+			int(tf[0]), fix_budget]])
+	var ir := rising_streak(hist.get("infl_bp", []))      # [days, from, to] or []
+	if not ir.is_empty() and inf > 0:
+		out.append([3, "Inflation up from %s to %s in %d days: %s" % [EUI.pct(int(ir[1])), EUI.pct(int(ir[2])), int(ir[0]),
+			_cool_prices_action(s)]])
+	elif inf > rate:
 		var who := "the bank will likely raise it" if bool(bank.get("auto", false)) else ("the governor may raise it"
 			if not EUI.owner_row(s, "econ_set_rate").is_empty() else "raising it cools prices (Taxes & levers)")
 		out.append([3 if inf - rate > 200 else 2, "Inflation %s is above the rate %s: %s." % [EUI.pct(inf), EUI.pct(rate), who]])
@@ -409,6 +422,8 @@ func advisor_hints(s: Dictionary) -> Array:
 	var dg := int(ind.get("debt_gdp_bp", 0))
 	if dg > 6000:
 		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(int(ind.get("gov_debt", 0)) * rate / 10000)]])
+	if out.is_empty() and int((s.get("stats", {}) as Dictionary).get("days", 1)) <= 0:
+		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
 	if out.is_empty():
 		out.append([0, "No warnings: prices, jobs and the budget look steady."])
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
@@ -416,6 +431,60 @@ func advisor_hints(s: Dictionary) -> Array:
 	for o in out.slice(0, 2):
 		lines.append(String(o[1]))
 	return lines
+
+## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least
+## min_bp (relative to the start, in bp; for rates: percentage points in bp) counts as "keeps rising/falling".
+const TREND_DAYS := 3            # day-to-day steps in a row
+const TREND_FALL_BP := 300       # treasury: at least 3 % lower over the run
+const TREND_RISE_BP := 100       # inflation: at least 1 point higher over the run
+
+## [days, from, to] when the newest TREND_DAYS+ steps of a never rise and it fell by TREND_FALL_BP of its start.
+static func falling_streak(a: Array) -> Array:
+	var n := _streak(a, -1)
+	if n < TREND_DAYS:
+		return []
+	var v0 := int(a[a.size() - 1 - n])
+	var v1 := int(a[a.size() - 1])
+	if v0 <= 0 or (v0 - v1) * 10000 < v0 * TREND_FALL_BP:
+		return []
+	return [n, v0, v1]
+
+## [days, from, to] when the newest TREND_DAYS+ steps of a never fall and it rose TREND_RISE_BP (absolute bp).
+static func rising_streak(a: Array) -> Array:
+	var n := _streak(a, 1)
+	if n < TREND_DAYS:
+		return []
+	var v0 := int(a[a.size() - 1 - n])
+	var v1 := int(a[a.size() - 1])
+	if v1 - v0 < TREND_RISE_BP:
+		return []
+	return [n, v0, v1]
+
+## Steps at the end of a that move in direction dir (1 up, -1 down) or stay flat; flat-only runs count 0.
+static func _streak(a: Array, dir: int) -> int:
+	var n := 0
+	var moved := false
+	for i in range(a.size() - 1, 0, -1):
+		var d := signi(int(a[i]) - int(a[i - 1]))
+		if d == -dir:
+			break
+		moved = moved or d == dir
+		n += 1
+	return n if moved else 0
+
+## One concrete step against a falling treasury (short: the Advisor line is one row).
+static func _budget_action(s: Dictionary) -> String:
+	if not EUI.owner_row(s, "econ_set_tax").is_empty():
+		return "cut public wages or take back taxes (Taxes & levers)."
+	return "raise a tax or cut public wages (Taxes & levers)."
+
+## One concrete step against rising inflation for whoever holds the bank rate.
+static func _cool_prices_action(s: Dictionary) -> String:
+	if not EUI.owner_row(s, "econ_set_rate").is_empty():
+		return "take the rate back and raise it a step (Taxes & levers)."
+	if bool((s.get("bank", {}) as Dictionary).get("auto", false)):
+		return "turn rate Auto off and raise it a step (Taxes & levers)."
+	return "raise the bank rate a step (Taxes & levers)."
 
 ## No commands on this page.
 func test_actions() -> Array:
