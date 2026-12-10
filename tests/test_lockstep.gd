@@ -361,11 +361,20 @@ func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	Session.mp_ui = was
 	m.queue_free()
 
-## Without --mp nothing about multiplayer shows: no Host / Join buttons, no Join page, and main refuses to host.
-func scene_test_lockstep_hidden_without_mp_flag(t) -> void:
+## Multiplayer shows without any flag (v0.1.9); with --no-mp (mp_ui 0) nothing about it shows: no Host / Join
+## buttons, no Join page, and main refuses to host or join.
+func scene_test_lockstep_hidden_with_no_mp_flag(t) -> void:
 	var was: int = Session.mp_ui
 	Session.mp_ui = -1
-	t.check(not Session.mp_enabled(), "the suite runs without --mp")
+	t.check(Session.mp_enabled(), "the suite runs without --no-mp: multiplayer shows by default")
+	Session.mp_ui = 1
+	var m1 = t._new_main()
+	var texts1 := []
+	for b in m1.title.find_children("*", "Button", true, false):
+		texts1.append(String(b.text))
+	t.check(texts1.has("Host Selected World") and texts1.has("Join a Friend"), "multiplayer buttons missing by default: %s" % str(texts1))
+	t.check(m1.title._pages.has("join"), "Join page not built by default")
+	m1.free()
 	Session.mp_ui = 0
 	var m = t._new_main()
 	Session.mp_ui = was
@@ -373,9 +382,9 @@ func scene_test_lockstep_hidden_without_mp_flag(t) -> void:
 	for b in m.title.find_children("*", "Button", true, false):
 		texts.append(String(b.text))
 	t.check(not texts.has("Host Selected World") and not texts.has("Join a Friend"), "multiplayer buttons shown: %s" % str(texts))
-	t.check(not m.title._pages.has("join"), "Join page built without --mp")
+	t.check(not m.title._pages.has("join"), "Join page built with --no-mp")
 	m.title.show_page("join")
-	t.check(m.title._page != "join", "Join page opened without --mp")
+	t.check(m.title._page != "join", "Join page opened with --no-mp")
 	m.join_world("ABCD-1234", "Sam")
-	t.check(m.net == null, "join_world ran without --mp")
+	t.check(m.net == null, "join_world ran with --no-mp")
 	m.queue_free()

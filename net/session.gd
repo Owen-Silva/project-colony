@@ -769,16 +769,17 @@ static func save_name(n: String) -> void:
 	if f != null:
 		f.store_string(n.strip_edges())
 
-## Multiplayer is hidden from players until the tunnel is live: the title's Host / Join buttons and the Join page
-## exist only when the game runs with --mp (before or after --). Tests set mp_ui = 1 / 0 directly (-1 = read the args).
+## Multiplayer shows in every build (v0.1.9, friends server): the title's Host / Join buttons and the Join page are
+## there without any flag. --no-mp (before or after --) hides them again (a kill switch for a broken tunnel). Tests
+## set mp_ui = 1 / 0 directly (-1 = read the args).
 static var mp_ui := -1
 
 static func mp_enabled() -> bool:
 	if mp_ui < 0:
-		mp_ui = 0
+		mp_ui = 1
 		for a in OS.get_cmdline_user_args() + OS.get_cmdline_args():
-			if String(a) == "--mp":
-				mp_ui = 1
+			if String(a) == "--no-mp":
+				mp_ui = 0
 	return mp_ui == 1
 
 ## The server to join: --mp-url=... (after --), COLONY_MP_URL, or DEFAULT_URL.
