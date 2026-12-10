@@ -32,7 +32,9 @@ var rects := 0                    # rects issued by the last _draw (tests / benc
 var last_usec := 0                # update + draw cost of the last frame (bench)
 
 const MARGIN := 64                # blocks painted past the view each side (a pan re-paints strips, not the view)
-const SLACK := 12                 # tiles round a changed cell box its fog can reach (the filter's 3 cells)
+const SLACK := 6                  # tiles round a changed cell box its fog can reach: the shader's 4 LINEAR taps half a
+                                  # cell from the block centre touch texels up to 1.5 cells away, so a cell's texel
+                                  # reaches 1 cell (4 tiles) past its box; +2 tiles of float slack
 const CLEAR_SHADER := "shader_type canvas_item;\nrender_mode blend_disabled;\nvoid fragment() { COLOR = vec4(0.0); }\n"
 const BLIT_SHADER := "shader_type canvas_item;\nvoid fragment() { vec4 t = texture(TEXTURE, UV); COLOR = vec4(t.rgb, t.a * COLOR.a); }\n"
 var legacy := false               # true: always draw straight from the region textures (the pre-cache path: A/B, tests)
@@ -60,6 +62,13 @@ var _built := {}                  # region key -> the fog texture it was painted
 var _last_cb := -1
 var _want_plan := false
 var _blit_dirty := false
+var show_blit := true             # false: bake but don't blit (bench: the blit's fill vs the bakes')
+var us_reg := 0                   # last frame's cost by part (bench): region upkeep when the fog drives it,
+var us_plan := 0                  #   the plan (logs, rects), the painters' _draw, the blit's _draw
+var us_paint := 0
+var us_blit := 0
+var bake_texels := 0              # cache texels painted so far (bench)
+var blit_draws := 0               # blit re-issues so far (bench)
 
 func setup(m) -> void:
 	main = m
@@ -138,8 +147,13 @@ func update_view(cam_local: Vector2, ox: float, oy: float, zoom: float, view_siz
 	var mv = main.map_view
 	var mm = main.minimap
 	var fed: bool = (mv != null and mv.visible) or (mm != null and mm is CanvasItem and mm.is_visible_in_tree())
+	us_reg = 0
+	us_plan = 0
+	us_paint = 0
+	us_blit = 0
 	if not fed:
 		regions.update(_mcx, _mcy, BUILD_BUDGET_USEC)
+		us_reg = Time.get_ticks_usec() - t0
 	var px := maxf(1.0, roundf(2.0 * zoom))   # dither block: an art pixel at 1x, a screen px when zoomed out
 	var e = regions.ex
 	# zooming at 1 px blocks: a bake would cost a full view of fog plus the blit; drawing direct is cheaper
@@ -267,7 +281,7 @@ func _cache_view(px: float) -> void:
 		_D = _b0
 		_blit_dirty = true
 	_blit.position = Vector2(_D - _b0) * px
-	_blit.visible = true
+	_blit.visible = show_blit
 	_want_plan = true
 
 func _process(_delta: float) -> void:
@@ -295,9 +309,8 @@ func _plan() -> void:
 		_blit_dirty = true
 	var fl = regions.fog_log
 	if fl != null and not fl.is_empty():
-		_log_rects(fl)
+		_log_rects(fl)                          # sets _blit_dirty only if a blitted chunk's cover flipped
 		fl.clear()
-		_blit_dirty = true
 	if regions.chunks_built != _last_cb:
 		_last_cb = regions.chunks_built
 		_built_rects()
@@ -306,7 +319,8 @@ func _plan() -> void:
 	if _blit_dirty:
 		_blit_dirty = false
 		_blit.queue_redraw()
-	last_usec += Time.get_ticks_usec() - t0
+	us_plan = Time.get_ticks_usec() - t0
+	last_usec += us_plan
 
 ## nb minus ov (ov inside nb) as up to 4 strips.
 static func _minus(nb: Rect2i, ov: Rect2i) -> Array[Rect2i]:
@@ -369,9 +383,16 @@ func _log_rects(fl: Dictionary) -> void:
 			tx + sh + x1 * cell + SLACK, ty + y1 * cell + SLACK).intersection(_B)
 		if box.has_area():
 			_pend.append(box)
+		# the cache texture already holds the new fog; the blit's rects only change where a chunk's cover flips
 		for dy in range(-1, 2):
 			for dx in range(-1, 2):
-				_cover.erase((cy + dy) * wc + posmod(cx + dx, wc))
+				var k := (cy + dy) * wc + posmod(cx + dx, wc)
+				var old = _cover.get(k)
+				if old == null:
+					continue
+				_cover.erase(k)
+				if _covers(cx + dx, cy + dy) != old:
+					_blit_dirty = true
 
 ## Regions in the cache whose texture appeared since they were painted (painted as unbuilt): re-paint them.
 func _built_rects() -> void:
@@ -418,6 +439,7 @@ func _bake() -> void:
 			if qr.has_area():
 				_pieces[q].append(qr)
 				_clr_rects.append(Rect2i(qr.position - a - o, qr.size))
+				bake_texels += qr.get_area()
 	_pend.clear()
 	if _clr_rects.is_empty():
 		return
@@ -487,7 +509,9 @@ func _paint(q: int) -> void:
 						if cr.has_area():
 							p.draw_texture_rect(deep, cr, false)
 						x = x1
-	last_usec += Time.get_ticks_usec() - t0
+	var u := Time.get_ticks_usec() - t0
+	us_paint += u
+	last_usec += u
 
 ## Whether chunk (x unwrapped, y) needs the fog blitted: an unbuilt region, or a cell within the filter's reach
 ## unexplored (the direct draw's DEEP / MIXED runs minus the all-explored MIXED ones, which draw nothing).
@@ -573,7 +597,9 @@ func _blit_draw() -> void:
 	var be := (cy1 + 1) * cpb
 	if be != floorf(be):
 		_blit_band(tex, floori(be), floori(be) + 1, _union(prev, _row_iv(cy1 + 1, cx0, cx1, cpb)))
-	last_usec += Time.get_ticks_usec() - t0
+	blit_draws += 1
+	us_blit = Time.get_ticks_usec() - t0
+	last_usec += us_blit
 
 ## Block rows [y0, y1) x the intervals, clipped to the cache rect, split where the cache wraps.
 func _blit_band(tex: Texture2D, y0: int, y1: int, ivs: Array) -> void:

@@ -47,6 +47,10 @@ var _si := 0
 var _wait := 0.0
 var _pan_worst := 0
 var _pan_need := 0
+var fogm := "cache"
+var _parts := {}                # view bench: part -> PackedFloat64Array of per-frame us (world_fog.us_*)
+var _bt0 := 0
+var _bd0 := 0
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -59,6 +63,8 @@ func _initialize() -> void:
 		elif a.begins_with("--view="):
 			mode = "view"
 			vz = a.substr(7).to_float()
+		elif a.begins_with("--fog="):          # view bench: cache (default) | noblit (bake, no blit) | direct | off (hidden)
+			fogm = a.substr(6)
 		elif a.begins_with("--tag="):
 			tag = a.substr(6)
 		elif a.begins_with("--out="):
@@ -228,11 +234,29 @@ func _view_frame(_d: float) -> bool:
 		_frames.append((now - _last) / 1000.0)
 		if wf != null:
 			_fog.append(float(wf.last_usec))
+			for k in ["us_reg", "us_plan", "us_paint", "us_blit"]:
+				if wf.get(k) != null:
+					if not _parts.has(k):
+						_parts[k] = PackedFloat64Array()
+					_parts[k].append(float(wf.get(k)))
 	_last = now
 	if _phase == 0:
+		if wf != null:
+			match fogm:
+				"noblit":
+					if wf.get("show_blit") != null:
+						wf.show_blit = false
+				"direct":
+					if wf.get("legacy") != null:
+						wf.legacy = true
+				"off":
+					wf.visible = false
 		if _t > 3.0:                                     # warm-up: chunks streamed, fog regions built
 			_phase = 1
 			_t = 0.0
+			if wf != null and wf.get("bake_texels") != null:
+				_bt0 = wf.bake_texels
+				_bd0 = wf.blit_draws
 		return false
 	var tps := 1.5 / vz
 	s.hero_x = int(_x0 + _t * tps * Defs.SUB)
@@ -245,6 +269,14 @@ func _view_frame(_d: float) -> bool:
 		print("WFT VIEW tag=%s zoom=%.2f frames=%d avg_ms=%.2f p99_ms=%.2f fog_us=%.1f fog_p99_us=%.0f fog_worst_us=%.0f" % [
 			tag, vz, f.size(), _mean(f), _pct(f, 0.99), _mean(g) if g.size() > 0 else -1.0,
 			_pct(g, 0.99) if g.size() > 0 else -1.0, g[g.size() - 1] if g.size() > 0 else -1.0])
+		if not _parts.is_empty():
+			var ln := "WFT PARTS tag=%s zoom=%.2f fog=%s" % [tag, vz, fogm]
+			for k in _parts:
+				var a: PackedFloat64Array = _parts[k].duplicate()
+				a.sort()
+				ln += " %s=%.1f/p99=%.0f/max=%.0f" % [k.substr(3), _mean(a), _pct(a, 0.99), a[a.size() - 1]]
+			ln += " bake_texels_per_frame=%.0f blit_draws=%d" % [float(wf.bake_texels - _bt0) / maxi(1, f.size()), wf.blit_draws - _bd0]
+			print(ln)
 		return true
 	return false
 
