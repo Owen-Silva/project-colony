@@ -120,6 +120,8 @@ static func pick_landing(sim, p: int) -> Vector2i:
 					idx += 1
 					if y < lat0 or y >= lat1:
 						continue
+					if not _land_same(sim, x, y):   # OCEANS (gen 2): only on the shared landmass
+						continue
 					var dn := _land_near_v(x, y, homes)
 					if dn < LAND_RING_MIN or dn > r_hi:
 						continue
@@ -138,14 +140,16 @@ static func pick_landing(sim, p: int) -> Vector2i:
 			n += 1
 			var got := _land_site(sim, int(c[3]), int(c[4]))
 			var spot: Vector2i = got[0]
-			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads):
+			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads) \
+					and _land_same(sim, spot.x, spot.y):
 				return spot
 			var sb: Vector2i = got[2]
-			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads):
+			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads) \
+					and _land_same(sim, sb.x, sb.y):
 				share_n = int(got[3])
 				share_best = sb
 			var cl: Vector2i = got[1]
-			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads) and _land_same(sim, cl.x, cl.y):
 				clear_best = cl
 	# Best partial site: the AI clearance relaxed (smallest shortfall first), still every player rule and the tests.
 	partial.sort_custom(_land_before)
@@ -153,18 +157,24 @@ static func pick_landing(sim, p: int) -> Vector2i:
 		var c: Array = partial[k]
 		var got := _land_site(sim, int(c[4]), int(c[5]))
 		var spot: Vector2i = got[0]
-		if spot.x >= 0 and _land_players_ok(spot, homes, roads):
+		if spot.x >= 0 and _land_players_ok(spot, homes, roads) and _land_same(sim, spot.x, spot.y):
 			return spot
 		var sb: Vector2i = got[2]
-		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sb, homes, roads):
+		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sb, homes, roads) and _land_same(sim, sb.x, sb.y):
 			share_n = int(got[3])
 			share_best = sb
 		var cl: Vector2i = got[1]
-		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads) and _land_same(sim, cl.x, cl.y):
 			clear_best = cl
 	if share_best.x >= 0:
 		return share_best             # BIO-LAND: every test but the temperate share passed; highest share wins
 	return clear_best
+
+## OCEANS (gen 2): the tile is on the landmass every colony shares (WorldGen.home_land; -1 = no rule; gen 1: always).
+## No boats before v0.2.1, and PvP is on from day 1: every landing must be reachable without crossing the sea.
+static func _land_same(sim, x: int, y: int) -> bool:
+	var g = sim.world.gen
+	return g.gen_ver < 2 or g.home_land < 0 or g.land_label(x, y) == g.home_land
 
 ## Point t (0 .. 8r-1) along the square ring of Chebyshev radius r, clockwise from the east side's top
 ## (integer only: the same tile on every machine).

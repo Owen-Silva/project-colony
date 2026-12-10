@@ -381,7 +381,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
 	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
-	var spot := find_landing(sx, sy)
+	var spot := _ocean_landing(sx, sy, spawn_x >= 0)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 	prev_x = hero_x
@@ -484,6 +484,36 @@ static func _rng_seed(s: int) -> int:
 ## order on ties), as before. Gen 1 skips all of it (unchanged).
 ## Each ring walks only its own tiles (whole top and bottom rows, both ends of the rows between), in the same order
 ## as filtering the full square (BIO-LAND-3: that filter cost O(r^3) loop steps, ~85 M at r 400).
+## OCEANS (gen 2): the first landing goes on a big continent near a coast (world_gen.coast_starts), and that
+## landmass becomes world.gen.home_land: every later player, AI colony and bandit camp lands on it (no boats
+## before v0.2.1). Derived from the seed and the saved home, never saved. Gen 1 = find_landing as before.
+const OCEAN_COAST_MAX := 400   # tiles from the landing to the open sea (test_oceans checks it)
+func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
+	var g = world.gen
+	g.home_land = -1
+	if g.gen_ver < 2:
+		return find_landing(sx, sy)
+	var spot := Vector2i(-1, -1)
+	if not explicit or g.is_ocean(sx, sy):
+		var fb := Vector2i(-1, -1)
+		for st in g.coast_starts(sx, sy, 6, 900, 1280, 3):
+			var c := find_landing(st.x, st.y)
+			var lab: int = g.land_label(c.x, c.y)
+			if lab < 0 or lab != g.land_label(st.x, st.y):
+				continue
+			if fb.x < 0:
+				fb = c
+			var cd: int = g.coast_dist(c.x, c.y, 7)
+			if cd >= 0 and cd <= OCEAN_COAST_MAX:
+				spot = c
+				break
+		if spot.x < 0:
+			spot = fb
+	if spot.x < 0:
+		spot = find_landing(sx, sy)
+	g.home_land = g.land_label(spot.x, spot.y)
+	return spot
+
 func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, wide: bool = true) -> Vector2i:
 	var bad := {}
 	var r0 := 0
@@ -2284,6 +2314,7 @@ func from_dict(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
+	world.gen.home_land = world.gen.land_label(colony.home.x, colony.home.y) if world.gen.gen_ver >= 2 else -1   # OCEANS: derived, not saved
 	colony.ground.from_dict(d.get("ground", []))   # lane hauling: optional key
 	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
 	orders.from_dict(d.get("orders", {}))
@@ -2348,7 +2379,10 @@ func from_dict(d: Dictionary) -> void:
 ## dormant world's camps are a pure function of the seed and the colonies' homes (Decision 1 rebuild).
 static func _raid_site_ok(w) -> Callable:
 	return func(tx: int, ty: int) -> bool:
-		return ty >= 0 and ty < Defs.WORLD_H and Defs.is_passable(w.base_tile(tx, ty))
+		if ty < 0 or ty >= Defs.WORLD_H or not Defs.is_passable(w.base_tile(tx, ty)):
+			return false
+		var g = w.gen   # OCEANS (gen 2): camps only on the players' landmass (no boats before v0.2.1)
+		return g.gen_ver < 2 or g.home_land < 0 or g.land_label(tx, ty) == g.home_land
 
 ## raids.gd H1, regrow of a fallen camp: a passable land tile with no building or wall (world.blocked) within
 ## REGROW_CLEAR_TILES. Static, so the lambda holds the World only (no Sim reference, no RefCounted cycle).
