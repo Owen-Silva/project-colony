@@ -534,6 +534,7 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 		buttons["kick_%d" % pid] = k
 	if session.has_method("new_claim"):
 		var mv := EUI.button(h, "Move to new PC")
+		mv.visible = _ban_ask != pid          # hidden while this row asks "Ban for good?" (keeps the house name in view)
 		mv.name = "Move"
 		mv.tooltip_text = "%s is on a new PC or lost their save? Make a one-time claim code that moves their colony there." % name_of(p)
 		mv.pressed.connect(move_player.bind(pid))
@@ -554,6 +555,7 @@ func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 	lk.tooltip_text = "Make a one-time link code that adds another PC to %s. Both PCs can play it." % (
 		"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
 	lk.pressed.connect(link_pc.bind(pid))
+	lk.visible = _ban_ask != pid
 	buttons["link_%d" % pid] = lk
 
 ## A small code-drawn colour square with the ink outline (dimmed when the player is offline).
@@ -592,13 +594,23 @@ func kick_player(pid: int) -> String:
 
 func _ban_pressed(pid: int) -> void:
 	if _ban_ask != pid:
+		_ban_asking(_ban_ask, false)      # an earlier ask on another row goes back to plain "Ban"
 		_ban_ask = pid
-		var b: Button = buttons.get("ban_%d" % pid)
-		if b != null:
-			b.text = "Ban for good?"
+		_ban_asking(pid, true)
 		_say("Press again to ban %s for good. Their colony stays." % _name_of_pid(pid))   # (never the last action's line)
 		return
 	ban_player(pid)
+
+## One row's ban ask on or off: the button reads "Ban for good?" and that row's Move / Link buttons step aside so the
+## wider button doesn't squeeze the house name out of the row.
+func _ban_asking(pid: int, on: bool) -> void:
+	var b: Button = buttons.get("ban_%d" % pid)
+	if b != null:
+		b.text = "Ban for good?" if on else "Ban"
+	for k in ["move_%d" % pid, "link_%d" % pid]:
+		var o: Button = buttons.get(k)
+		if o != null:
+			o.visible = not on
 
 func ban_player(pid: int) -> String:
 	_ban_ask = -1

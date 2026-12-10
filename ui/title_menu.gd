@@ -1164,6 +1164,7 @@ func _snap_list(sc: ScrollContainer) -> void:
 func _open_multiplayer(fresh: bool) -> void:
 	if fresh:
 		_join_label.text = JOIN_HINT
+		_ink_join(JOIN_HINT)
 		host_status("")
 	_refresh_host_list()
 	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
@@ -1258,8 +1259,17 @@ func join_status(text: String) -> void:
 	if text == BANNED_LINE:
 		_forget_banned()
 	_join_label.text = text
+	_ink_join(text)
 	if _page == "names" and _names_mode != "host" and _names_note != null:
 		_names_note.text = text
+
+## The join line's ink: progress ("Connecting...", "Joining..."), "Pick your names" and the hint keep the page's ink;
+## anything else is why a join failed or a session ended (wrong code, kicked, banned, lost the host), in ERR_INK.
+func _ink_join(text: String) -> void:
+	if text.ends_with("...") or text == "Pick your names" or text == JOIN_HINT:
+		_join_label.remove_theme_color_override("font_color")
+	else:
+		_join_label.add_theme_color_override("font_color", ERR_INK)
 
 ## The host's kick / ban refusal said plainly; any other line as it came.
 static func plain_why(why: String) -> String:

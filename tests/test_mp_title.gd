@@ -366,12 +366,17 @@ func scene_test_mp_title_fake_net_drives_pages(t) -> void:
 	m.join_status("Removed by the host")
 	t.check(m._join_label.text == TitleMenu.KICKED_LINE and TitleMenu.KICKED_LINE == "You were kicked.",
 		"a kick reads plainly (%s)" % m._join_label.text)
+	t.check(m._join_label.get_theme_color("font_color") == TitleMenu.ERR_INK, "a kick is in the error ink")
 	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).size() == 1, "a kicked player keeps Rejoin")
 	m.join_status("You can't join this world")
 	t.check(m._join_label.text == "You were banned from this world.", "a ban reads plainly (%s)" % m._join_label.text)
 	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).is_empty() and MpRecent.load_list(m.recent_path).is_empty(),
 		"no Rejoin after a ban (that world leaves the recent list)")
 	t.check(TitleMenu.plain_why("Wrong invite code.") == "Wrong invite code.", "other refusals are shown as they came")
+	m.join_status("Connecting...")
+	t.check(m._join_label.get_theme_color("font_color") != TitleMenu.ERR_INK, "progress keeps the page's ink")
+	m.join_status("Wrong invite code.")
+	t.check(m._join_label.get_theme_color("font_color") == TitleMenu.ERR_INK, "a wrong code is in the error ink")
 	_done(c)
 
 func scene_test_mp_title_host_flow(t) -> void:
