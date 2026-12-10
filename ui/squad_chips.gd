@@ -1,0 +1,294 @@
+## Squad chips (army-ui, v0.2.0): one chip per squad I own, in a strip above the menu bar. Click a chip to select
+## that squad (Shift+click adds or removes it), double-click to look at it. While the map is open the number keys
+## 1-9 pick chips (in the world view they stay the menu keys). The selection lives here; ui/map_overlays.gd draws
+## it on the world / map and turns right-clicks into orders. Pure reads of the sim: nothing here changes it.
+## Refreshes 4x a second (only while I own a squad); chips are reused buttons, rebuilt only when a squad changed.
+extends CanvasLayer
+
+signal changed(ids: PackedInt32Array)       # the selection changed (main: ui/map_overlays.gd redraws)
+signal look_at(tx: float, ty: float)        # double-click / double-tap: centre the view on the squad (tiles)
+
+const AD = preload("res://sim/army/army_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+
+const REFRESH := 0.25          # seconds between reads of the sim
+const MAX_CHIPS := 12          # chips shown; more squads show as "+N"
+const DOUBLE_TAP := 0.4        # seconds: the same number key twice = look at that squad
+const GAP_ART := 6.0           # art px between the strip and the menu bar
+const SEL := Color(0.98, 0.82, 0.42)
+const HUNGRY := Color(0.95, 0.45, 0.35)
+
+var me := 0
+var sim = null
+var selected := PackedInt32Array()     # selected squad ids, ascending
+var root: Control
+var shown := true                      # main: false while the HUD is hidden / a menu is open
+
+var _row: HBoxContainer
+var _more: Label
+var _chips: Array[Button] = []
+var _ids := PackedInt32Array()         # chip i -> squad id (my squads, ascending)
+var _sig := PackedInt32Array()         # what the chips were built from
+var _buf := PackedInt32Array()
+var _t := 0.0
+var _tap_n := -1
+var _tap_at := 0.0
+
+func _init() -> void:
+	layer = 10
+	root = Control.new()
+	root.name = "SquadChips"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	_row = HBoxContainer.new()
+	_row.name = "ChipRow"
+	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	GameTheme.set_sep(_row, 4)
+	root.add_child(_row)
+	for i in MAX_CHIPS:
+		var b := Button.new()
+		b.name = "Chip%d" % i
+		b.focus_mode = Control.FOCUS_NONE
+		b.toggle_mode = true
+		b.visible = false
+		b.mouse_filter = Control.MOUSE_FILTER_STOP
+		b.gui_input.connect(_chip_input.bind(i))
+		_row.add_child(b)
+		_chips.append(b)
+	_more = Label.new()
+	_more.visible = false
+	_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_row.add_child(_more)
+	root.visible = false
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_place)
+	_place()
+
+## Bottom centre, just above the menu bar's reserve.
+func _place() -> void:
+	if _row == null or not _row.is_inside_tree():
+		return
+	var vp := _row.get_viewport().get_visible_rect().size
+	var k := float(GameTheme.scale_for(vp))
+	var h := _row.get_combined_minimum_size().y
+	var bottom := vp.y - GameMenuBar.reserve_px(vp) - GAP_ART * k
+	_row.position = Vector2(0, bottom - h)
+	_row.size = Vector2(vp.x, h)
+
+func setup(p_sim, p_me: int) -> void:
+	sim = p_sim
+	me = p_me
+	selected.clear()
+	_sig.clear()
+	_ids.clear()
+	refresh()
+
+func _process(delta: float) -> void:
+	if sim == null:
+		return
+	_t += delta
+	if _t < REFRESH:
+		return
+	_t = 0.0
+	refresh()
+
+func _army():
+	if sim == null:
+		return null
+	var a = sim.get("army")
+	return a if a != null and a.get("squads") != null else null
+
+## My live squads, ascending (into `out`).
+func _mine(army, out: PackedInt32Array) -> void:
+	out.clear()
+	if army == null:
+		return
+	var S = army.squads
+	var fac := AD.player_faction(me)
+	for sq in S.n:
+		if S.alive[sq] != 0 and S.faction[sq] == fac and S.members[sq].size() > 0:
+			out.append(sq)
+
+## Read the sim: rebuild the chips only when one of my squads changed; drop selected squads that are gone.
+func refresh() -> void:
+	var army = _army()
+	_mine(army, _ids)
+	_buf.clear()
+	for sq in _ids:
+		var m: PackedInt32Array = army.squads.members[sq]
+		var up := 0
+		var mor := 0
+		for u in m:
+			if army.state[u] != AD.St.DOWNED:
+				up += 1
+				mor += army.morale[u]
+		_buf.append(sq)
+		_buf.append(m.size())
+		_buf.append(up)
+		_buf.append(army.squads.op[sq])
+		_buf.append(mor / maxi(1, up) / 1000)
+		_buf.append(army.squads.hungry[sq])
+	var keep := PackedInt32Array()
+	for sq in selected:
+		if _ids.has(sq):
+			keep.append(sq)
+	if keep.size() != selected.size():
+		selected = keep
+		changed.emit(selected)
+	if _buf != _sig:
+		_sig = _buf.duplicate()
+		_rebuild(army)
+	var on := shown and not _ids.is_empty()
+	if root.visible != on:
+		root.visible = on
+	if on:
+		_place()
+
+func _rebuild(army) -> void:
+	for i in MAX_CHIPS:
+		var b: Button = _chips[i]
+		if i >= _ids.size():
+			b.visible = false
+			continue
+		var sq := _ids[i]
+		var r := i * 6
+		b.visible = true
+		b.text = chip_text(i, kind_name(army, sq), _buf[r + 2], _buf[r + 1], _buf[r + 3], _buf[r + 5] != 0)
+		b.tooltip_text = "Morale %d%%. Click to select, Shift+click to add, double-click to look at it." % (_buf[r + 4] * 10)
+		b.add_theme_color_override("font_color", HUNGRY if _buf[r + 5] != 0 else GameTheme.PAPER)
+		b.set_pressed_no_signal(selected.has(sq))
+	var extra := _ids.size() - MAX_CHIPS
+	_more.visible = extra > 0
+	if extra > 0:
+		_more.text = "+%d" % extra
+
+## "1  Militia 6/6", "+ moving", "(hungry)". Digit only for the first nine (the map's number keys).
+static func chip_text(i: int, kind: String, up: int, n: int, op: int, hungry: bool) -> String:
+	var s := ("%d  " % (i + 1)) if i < 9 else ""
+	s += "%s %d/%d" % [kind, up, n]
+	if op > 0 and op < AD.OP_NAMES.size():
+		s += "  " + String(AD.OP_NAMES[op])
+	if hungry:
+		s += "  hungry"
+	return s
+
+## The squad's leader's kind ("Militia"), else its first member's.
+static func kind_name(army, sq: int) -> String:
+	var m: PackedInt32Array = army.squads.members[sq]
+	if m.is_empty():
+		return "Squad"
+	var u: int = army.squads.leader[sq]
+	if u < 0 or not m.has(u):
+		u = m[0]
+	var k: int = army.kind[u]
+	return String(AD.UNITS[k].id).capitalize() if k >= 0 and k < AD.UNITS.size() else "Squad"
+
+func _chip_input(e: InputEvent, i: int) -> void:
+	if not (e is InputEventMouseButton) or not e.pressed or e.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if i >= _ids.size():
+		return
+	root.accept_event()
+	if e.double_click:
+		select_only(_ids[i])
+		_look(_ids[i])
+	else:
+		pick(_ids[i], e.shift_pressed)
+
+# --- Selection API (main, ui/map_overlays.gd, the Army screen) -----------------------------------------
+
+## Select squad `sq` (add = Shift: toggle it in the selection).
+func pick(sq: int, add: bool) -> void:
+	if add:
+		var at := selected.find(sq)
+		if at >= 0:
+			selected.remove_at(at)
+		else:
+			selected.append(sq)
+			selected.sort()
+	else:
+		selected = PackedInt32Array([sq])
+	_sync()
+
+func select_only(sq: int) -> void:
+	selected = PackedInt32Array([sq])
+	_sync()
+
+## Replace the selection (ids that are not mine are dropped).
+func set_selection(ids: Array) -> void:
+	var army = _army()
+	_mine(army, _ids)
+	var out := PackedInt32Array()
+	for v in ids:
+		var sq := int(v)
+		if _ids.has(sq) and not out.has(sq):
+			out.append(sq)
+	out.sort()
+	selected = out
+	_sync()
+
+func clear() -> bool:
+	if selected.is_empty():
+		return false
+	selected = PackedInt32Array()
+	_sync()
+	return true
+
+func has_selection() -> bool:
+	return not selected.is_empty()
+
+func _sync() -> void:
+	for i in MAX_CHIPS:
+		_chips[i].set_pressed_no_signal(i < _ids.size() and selected.has(_ids[i]))
+	changed.emit(selected)
+
+## Number keys 1-9 (main calls this while the map is open): pick chip n (1-based); Shift adds. The same key twice
+## quickly = look at the squad. False when there is no chip n (the key then does what it did before).
+func key_digit(n: int, shift: bool) -> bool:
+	if n < 1 or n > 9 or n > _ids.size():
+		return false
+	var sq := _ids[n - 1]
+	var now := Time.get_ticks_msec() / 1000.0
+	if _tap_n == n and now - _tap_at < DOUBLE_TAP and not shift:
+		_look(sq)
+	else:
+		pick(sq, shift)
+	_tap_n = n
+	_tap_at = now
+	return true
+
+## True when I own at least one squad (main: the number keys pick chips on the map only then).
+func has_squads() -> bool:
+	return not _ids.is_empty()
+
+func _look(sq: int) -> void:
+	var c := squad_centre(_army(), sq)
+	if c.x >= 0:
+		look_at.emit(c.x / float(Defs.SUB), c.y / float(Defs.SUB))
+
+## Middle of a squad's standing members (SUB), (-1, -1) if none stand. Read only.
+static func squad_centre(army, sq: int) -> Vector2i:
+	if army == null or sq < 0 or sq >= army.squads.n or army.squads.alive[sq] == 0:
+		return Vector2i(-1, -1)
+	var rx := -1
+	var sx := 0
+	var sy := 0
+	var c := 0
+	for u in army.squads.members[sq]:
+		var s: int = army.state[u]
+		if s == AD.St.FREE or s == AD.St.DOWNED:
+			continue
+		if rx < 0:
+			rx = army.x[u]
+		sx += Defs.wrap_delta_sub(army.x[u], rx)
+		sy += army.y[u]
+		c += 1
+	if c == 0:
+		return Vector2i(-1, -1)
+	return Vector2i(posmod(rx + sx / c, Defs.WORLD_W_SUB), sy / c)
