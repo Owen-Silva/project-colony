@@ -517,11 +517,11 @@ static func _brute(q: Dictionary) -> Image:
 	var nearL := _layer()
 	_brute_leg(nearL, Vector2(21.0 + lean * 0.5, 32.0 + oy), ln, P.DIRT[2])
 	var head := _layer()
-	_brute_head(head, Vector2(34.0 + lean, 23.0 + oy), false)
+	_brute_head(head, Vector2(35.5 + lean, 19.5 + oy), false)
 	var nearA := _layer()
 	_brute_arm(nearA, sn, fn, P.DIRT[2], 6, 5, true)
 	var F := _layer()
-	for part: Image in [farA, farL, spk, body, nearL, head, nearA]:
+	for part: Image in [farA, farL, spk, body, nearL, nearA, head]:
 		C._layer_on(F, part)
 	C._ink(F)
 	if atk == 1:
@@ -579,17 +579,19 @@ static func _brute_spikes(S: Image, o: Vector2) -> void:
 
 static func _brute_head(H: Image, c: Vector2, shut: bool) -> void:
 	Px.shaded_ellipse(H, c.x, c.y, 4.5, 4.0, P.DIRT, 1, 3, false, 0.6)
-	Px.shaded_ellipse(H, c.x + 1.5, c.y + 2.5, 3.5, 2.0, P.DIRT, 0, 2, false, 0.6)
+	Px.shaded_ellipse(H, c.x + 2.0, c.y + 2.5, 4.0, 2.4, P.SKIN, 0, 2, false, 0.6)
 	var ix := roundi(c.x)
 	var iy := roundi(c.y)
 	Px.rect(H, ix - 2, iy - 3, 6, 2, P.BARK[1])
 	Px.rect(H, ix - 2, iy - 3, 6, 1, P.BARK[2])
 	if shut:
-		Px.rect(H, ix + 1, iy - 1, 2, 1, P.INK)
+		Px.rect(H, ix + 1, iy - 1, 3, 1, P.INK)
 	else:
-		Px.rect(H, ix + 1, iy - 1, 2, 1, P.EYE_GLOW)
-	Px.rect(H, ix + 1, iy + 3, 4, 1, P.INK)
-	Px.rect(H, ix + 4, iy + 1, 1, 2, P.CLOTH_CREAM[3])
+		Px.rect(H, ix + 1, iy - 1, 3, 1, P.INK)
+		Px.rect(H, ix + 2, iy - 1, 2, 1, P.EYE_GLOW)
+	Px.rect(H, ix + 2, iy + 3, 4, 1, P.INK)
+	Px.rect(H, ix + 5, iy + 1, 1, 2, P.CLOTH_CREAM[3])
+	Px.rect(H, ix + 2, iy + 1, 1, 2, P.CLOTH_CREAM[3])
 	C._seg(H, Vector2(c.x - 3.0, c.y - 0.5), Vector2(c.x - 1.5, c.y + 1.5), KEY[3], 1)
 	C._seg(H, Vector2(c.x - 2.0, c.y - 0.5), Vector2(c.x - 0.5, c.y + 1.5), KEY[2], 1)
 
@@ -669,9 +671,9 @@ static func _swarmer(q: Dictionary) -> Image:
 		var foot := Vector2(root.x + fdx * (1.0 - side * 0.15) + off - side, 41.0 - lift)
 		if air:
 			foot = root + Vector2(fdx * 0.8 - 2.0, 5.0)
-		var knee := Vector2((root.x + foot.x) * 0.5 + fdx * 0.15, minf(root.y, foot.y) - 8.0)
+		var knee := Vector2((root.x + foot.x) * 0.5 + fdx * 0.35, minf(root.y, foot.y) - 3.5)
 		var L := far if side == 1 else near
-		var col: Color = P.STALKER[1] if side == 1 else P.STALKER[2]
+		var col: Color = P.STALKER[1] if side == 1 else P.STALKER[3]
 		C._seg(L, root, knee, col, 1)
 		C._seg(L, knee, foot, col, 1)
 	var body := _layer()
@@ -679,15 +681,16 @@ static func _swarmer(q: Dictionary) -> Image:
 	Px.ellipse(body, bx + 6.5, 35.5 + oy, 3.5, 3.2, P.STALKER[2])
 	C._shade_blob(body, bx + 2.0, 33.0 + oy, 9.0, 5.0, P.STALKER, 1, 3)
 	C._rim(body, P.STALKER[0])
+	var shell := _layer()
+	Px.shaded_ellipse(shell, bx - 0.5, 34.0 + oy, 6.2, 4.0, KEY, 0, 3, false, 0.5)
+	var cut := roundi(35.5 + oy)
+	for y in range(cut, 48):
+		for x in 48:
+			shell.set_pixel(x, y, CLEAR)
+	_stamp(body, shell)
 	for sx: float in [-3.0, 1.0, 4.5]:
 		for y in range(roundi(30.0 + oy), roundi(40.0 + oy)):
-			Px.tint(body, roundi(bx + sx), y, P.STALKER[1])
-	var spots := _layer()
-	for sp: Vector2 in [Vector2(-5.5, -2.0), Vector2(-1.5, -3.0), Vector2(2.0, -1.5)]:
-		var p := Vector2(bx, 35.0 + oy) + sp
-		Px.rect(spots, roundi(p.x), roundi(p.y), 3, 2, KEY[2])
-		Px.rect(spots, roundi(p.x), roundi(p.y), 2, 1, KEY[3])
-	_stamp(body, spots)
+			Px.tint(body, roundi(bx + sx), y, KEY[0] if y < cut else P.STALKER[1])
 	var head := _layer()
 	var hx := bx + 10.0
 	var hy := 36.0 + oy
@@ -699,7 +702,7 @@ static func _swarmer(q: Dictionary) -> Image:
 	C._seg(head, Vector2(hx + 2.5, hy - 0.5), Vector2(hx + 4.5, hy - 1.0 - m), P.CLOTH_CREAM[3], 1)
 	C._seg(head, Vector2(hx + 2.5, hy + 1.0), Vector2(hx + 4.5, hy + 1.5 + m), P.CLOTH_CREAM[2], 1)
 	var F := _layer()
-	for part: Image in [far, near, body, head]:
+	for part: Image in [far, body, near, head]:
 		C._layer_on(F, part)
 	C._ink(F)
 	if atk == 1:
@@ -726,8 +729,8 @@ static func _swarmer_down() -> Image:
 		Px.tint(body, x, 35, P.CLOTH_CREAM[1])
 		Px.tint(body, x, 36, P.CLOTH_CREAM[0] if x % 3 == 0 else P.CLOTH_CREAM[1])
 	var spots := _layer()
-	Px.rect(spots, 14, 39, 3, 2, KEY[2])
-	Px.rect(spots, 19, 40, 3, 2, KEY[1])
+	Px.ellipse(spots, 19.0, 40.5, 6.5, 2.2, KEY[2])
+	Px.rect(spots, 13, 41, 13, 1, KEY[1])
 	_stamp(body, spots)
 	var head := _layer()
 	C._seg(head, Vector2(31, 37), Vector2(35, 34), P.STALKER[1], 1)
