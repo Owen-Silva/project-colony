@@ -581,6 +581,7 @@ func _draw_tags(bl: Dictionary) -> void:
 		order.resize(TAG_SHOWN_MAX)
 	draw_set_transform_matrix(xf.affine_inverse())   # draw in screen px from here
 	var placed: Array = []
+	var shown: Array = []                         # [spot, anchor, tag, level], drawn after placement
 	var words := 0
 	for o in order:
 		var tg: Dictionary = _tags[o[1]]
@@ -600,7 +601,11 @@ func _draw_tags(bl: Dictionary) -> void:
 		placed.append(spot)
 		if lv < 2:
 			words += 1
-		_draw_tag_box(spot, a, tg, lv, two, k)
+		shown.append([spot, a, tg, lv])
+	for d in shown:                               # leaders first, so no leader runs across another tag's words
+		_draw_tag_leader(d[0], d[1], k)
+	for d in shown:
+		_draw_tag_box(d[0], d[2], d[3], two, k)
 	draw_set_transform(Vector2.ZERO)
 
 static func _hit(p: Vector2, rects: Array) -> bool:
@@ -642,12 +647,14 @@ static func _tag_spot(a: Vector2, sz: Vector2, view: Vector2, edge: float, k: fl
 				return r
 	return Rect2()
 
-## One tag at screen rect `r` (outer, ink border included): parchment, crest swatch, words or the family number.
-## Moved off its site (stacked or nudged): a thin ink leader from the box down to the site.
-func _draw_tag_box(r: Rect2, a: Vector2, tg: Dictionary, lv: int, two: bool, k: float) -> void:
+## Moved off its site (stacked or nudged): a thin ink leader from the box at screen rect `r` down to the site `a`.
+func _draw_tag_leader(r: Rect2, a: Vector2, k: float) -> void:
 	var foot := Vector2(clampf(a.x, r.position.x + 2.0 * k, r.end.x - 2.0 * k), r.end.y)
 	if foot.distance_squared_to(a) > 16.0 * k * k:
 		draw_line(foot, a, Color(P.INK, 0.75), k)
+
+## One tag at screen rect `r` (outer, ink border included): parchment, crest swatch, words or the family number.
+func _draw_tag_box(r: Rect2, tg: Dictionary, lv: int, two: bool, k: float) -> void:
 	var box := r.grow(-k)
 	draw_rect(r, P.INK)
 	draw_rect(box, P.PARCHMENT[3])
