@@ -36,6 +36,7 @@ extends RefCounted
 const CD = preload("res://sim/civs/civ_defs.gd")
 const CivGen = preload("res://sim/civs/civ_gen.gd")
 const CivLife = preload("res://sim/civs/civ_life.gd")
+const Player = preload("res://sim/player.gd")
 const Defs = preload("res://sim/defs.gd")
 
 var seed := 0
@@ -176,10 +177,29 @@ func step(tick: int) -> void:
 	if life == null or tick < life.next_due:
 		return
 	var s = _sim.get_ref() if _sim != null else null
-	life.step(tick, s.colony if s != null else null)
+	life.step(tick, _colonies(s))
 	next_due = life.next_due
 
-## Run every due step up to `tick` against `colony` (tests and soaks; the sim uses step()).
+## MP-WORLD: what civ life steps against: one player = that colony (the single-player call, no allocation);
+## more = every player colony in pid order, and the players' civ names for shared news.
+func _colonies(s):
+	if s == null:
+		return null
+	var ps = s.get("players")
+	if ps == null or ps.is_empty():
+		return s.colony
+	if ps.size() == 1:
+		return ps[0].colony
+	var cols: Array = []
+	var names: Array = []
+	for p in ps:
+		cols.append(p.colony)
+		names.append(civ_name(Player.civ_id_of(int(p.pid))))
+	life.player_names = names
+	return cols
+
+## Run every due step up to `tick` against `colony` (tests and soaks; the sim uses step()). `colony` may also be
+## an Array of colonies indexed by pid (civ_life.step).
 func advance_to(tick: int, colony = null) -> void:
 	life.advance_to(tick, colony)
 	next_due = life.next_due
@@ -235,7 +255,8 @@ func groups_on_road() -> Array:
 		return out
 	for g in life.groups:
 		out.append({"from": int(g.from), "to": int(g.to), "adults": int(g.adults), "children": int(g.children),
-			"elders": int(g.elders), "reason": String(g.reason), "arrive": int(g.arrive), "home": bool(g.home)})
+			"elders": int(g.elders), "reason": String(g.reason), "arrive": int(g.arrive), "home": bool(g.home),
+			"pid": CivLife.pid_of_dest(int(g.to)) if not bool(g.home) else -1})   # MP-WORLD: the player it walks to, -1 = a civ
 	return out
 
 ## A settlement's share of its civ's people (by settlement cap; the capital takes the remainder).
@@ -347,8 +368,24 @@ func owner_at(x: int, y: int) -> int:
 			return int(s.civ)
 	return -1
 
+## An AI civ's name, or a player's (MP-WORLD: virtual civ id Player.civ_id_of(pid), net/MP_CONTRACT.md 1): their
+## civ name, else "<username>'s colony", else "your colony" (single player: no names), "" when unknown.
 func civ_name(id: int) -> String:
-	return String(civs[id].name) if civs.has(id) else ""
+	if civs.has(id):
+		return String(civs[id].name)
+	var pid := Player.pid_of_civ(id)
+	if pid < 0:
+		return ""
+	var s = _sim.get_ref() if _sim != null else null
+	var ps = s.get("players") if s != null else null
+	if ps == null or pid >= ps.size():
+		return ""
+	var p = ps[pid]
+	if String(p.civ) != "":
+		return String(p.civ)
+	if String(p.name) != "":
+		return "%s's colony" % String(p.name)
+	return "your colony" if ps.size() == 1 else "colony %d" % (pid + 1)
 
 ## Layout of settlement `sid` now (see CivGen.stage). The plan is built once per settlement; a stage is
 ## rebuilt only when the settlement gains or loses a building, a field, a size tier or a tech tier.

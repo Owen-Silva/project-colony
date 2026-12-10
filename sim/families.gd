@@ -111,6 +111,8 @@ var _colony: WeakRef = null     # the colony (weak: the colony holds us as colon
 ## optional "families" save key (null / missing in older saves). Sets colony.families.
 func setup(sim, saved = null):
 	seed = int(sim.seed)
+	if sim.colony.has_method("salted_seed"):   # MP-WORLD (net/MP_CONTRACT.md 7): pid 0 keeps the world seed
+		seed = int(sim.colony.salted_seed(seed))
 	_colony = weakref(sim.colony)
 	sim.colony.families = self
 	adopt(sim.colony, int(sim.tick))
@@ -262,14 +264,20 @@ func think_child(c, a: Dictionary) -> bool:
 func apply_policy(sim, cmd: Dictionary) -> void:
 	var p := String(cmd.get("policy", ""))
 	if not POLICIES.has(p):
-		sim.event("Can't set the immigration policy: \"%s\" is not open, limited or closed." % p)
+		sim.event("Can't set the immigration policy: \"%s\" is not open, limited or closed." % p, _pid())
 		return
 	if p != policy:
 		policy = p
 		var c = _colony.get_ref() if _colony != null else null
 		if c != null:
 			_pull = _compute_pull(c)      # lane civlife: the new policy counts from now, not from tomorrow
-		sim.event("Immigration policy: %s." % p)
+		sim.event("Immigration policy: %s." % p, _pid())
+
+## MP-WORLD: the pid of the colony we belong to (its messages go to that player), -1 = unknown (everyone).
+func _pid() -> int:
+	var c = _colony.get_ref() if _colony != null else null
+	var p = c.get("pid") if c != null else null
+	return int(p) if p != null else -1
 
 ## CONTRACT: a group of migrants asks to move in. Returns how many were accepted: open = up to the free
 ## beds + MIGRANT_OVERFLOW sleeping rough (overall), limited = free beds only and at most LIMITED_PER_DAY a
