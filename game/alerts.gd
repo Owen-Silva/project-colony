@@ -18,6 +18,9 @@ const AudioExit = preload("res://game/audio/audio_exit.gd")
 const Settings = preload("res://ui/settings.gd")
 const Defs = preload("res://sim/defs.gd")
 const MeView = preload("res://game/me_view.gd")
+const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")   # _stage(): the one stage rule (helper, HUD)
+const EconDefs = preload("res://sim/econ/defs_econ.gd")
+const Tech = preload("res://sim/tech.gd")
 
 const POLL_S := 0.25
 const SOUND_GAP_MS := 1200                    # at most one chime per 1.2 s (later news still toasts)
@@ -52,6 +55,14 @@ var _menu_open: Array[bool] = []
 var _pop_best := 0
 var _last_sound_ms := -1000000
 var _warm_task := -1                          # WorkerThreadPool task loading the chimes
+## qa-1210 stage-up: the HUD's notice card ("Stage 3 reached" + what it opened), from the game's own unlock data
+## (menus, stage 3 building kinds, research now open, econ roles of that stage): never a hand-typed list. It is not
+## a toast: `last_toast` / `fired` stay the done alerts'; the milestone chime only when this poll played none.
+var stage := 0                                # my colony's stage at the last poll (WorldSnapshot._stage)
+var stage_ups := 0                            # stage-up notices raised
+var last_stage_text := ""                     # "Stage N reached: <what's new>"
+var last_stage_line := ""                     # the what's-new line alone
+var _unl := {}                                # unlock snapshot at the last stage: "menu:id" / "kind:id" / "tech:id" -> name
 
 func _exit_tree() -> void:
 	chimes_ready(true)
@@ -94,6 +105,13 @@ func poll() -> void:
 	_buildings(c, items)
 	_trade(s, items)
 	_milestones(c, items)
+	var up := _stage_check(c)
+	var s0 := sounds
+	_deliver(items)
+	if up > 0:
+		_stage_notice(up, sounds == s0)
+
+func _deliver(items: Array) -> void:
 	if items.is_empty():
 		return
 	var st = _settings()
@@ -126,6 +144,105 @@ func prime() -> void:
 		for i in main.menus.ORDER.size():
 			_menu_open.append(main.menus.is_unlocked(i))
 	_pop_best = c.population()
+	stage = _stage_now(c)
+	_unl = _unlocks(c)
+
+# --- Stage-up (qa-1210) ----------------------------------------------------------------------------------------------
+
+func _stage_now(c) -> int:
+	var ctx := {}
+	if "menus" in main and main.menus != null and main.menus.has_method("slot_of"):
+		var i: int = main.menus.slot_of("army")
+		ctx["stage5"] = i >= 0 and bool(main.menus.is_unlocked(i))
+	return WorldSnapshot._stage(c, ctx)
+
+## The new stage (0 = none). Sandbox has no stages to reach; a drop (should not happen) only moves the baseline.
+func _stage_check(c) -> int:
+	if _sandbox:
+		return 0
+	var n := _stage_now(c)
+	if n == stage:
+		return 0
+	var was := stage
+	stage = n
+	if n < was:
+		_unl = _unlocks(c)
+		return 0
+	var now := _unlocks(c)
+	last_stage_text = "Stage %d reached" % n
+	last_stage_line = whats_new(_unl, now, n)
+	if last_stage_line != "":
+		last_stage_text += ": " + last_stage_line
+	_unl = now
+	return n
+
+func _stage_notice(n: int, chime: bool) -> void:
+	var st = _settings()
+	if st != null and not st.alert_on("milestone"):
+		return
+	stage_ups += 1
+	if main.hud != null and main.hud.has_method("notice"):
+		main.hud.notice("Stage %d reached" % n, last_stage_line)
+	if chime:
+		play("milestone")
+
+## Everything open now: menus, stage 3 building kinds, research that can be started. Called on prime and stage-up
+## only (a few hundred dictionary reads).
+func _unlocks(c) -> Dictionary:
+	var out := {}
+	if "menus" in main and main.menus != null:
+		var order: Array = main.menus.ORDER
+		for i in order.size():
+			if main.menus.is_unlocked(i):
+				var id := String(order[i])
+				out["menu:" + id] = "%s menu (%d)" % [String(main.menus.NAMES.get(id, id)), i + 1]
+	var tech = c.get("tech") if c != null else null
+	if tech == null:
+		return out
+	for kind: String in Defs.BUILD_ORDER_S3:
+		if tech.kind_unlocked(kind):
+			out["kind:" + kind] = String(Defs.bdef(kind).get("name", kind))
+	for nd: Dictionary in Tech.NODES:
+		var tid := String(nd.id)
+		if tech.available(tid):
+			out["tech:" + tid] = tech.name_of(tid)
+	return out
+
+## "New: Economy menu (6), Town Hall, 6 official roles. Research: Masonry, Wells" (what opened since the last
+## stage, at most MAX names a group plus "+N more"); nothing new = what to research next; "" = nothing at all.
+const NEW_MAX := 3
+static func whats_new(before: Dictionary, now: Dictionary, n: int) -> String:
+	var opened: Array = []
+	var research: Array = []
+	var open_now: Array = []
+	for key: String in now:
+		if key.begins_with("tech:"):
+			open_now.append(now[key])
+		if before.has(key):
+			continue
+		if key.begins_with("tech:"):
+			research.append(now[key])
+		else:
+			opened.append(now[key])
+	var roles := 0
+	for r: Dictionary in EconDefs.ROLES:
+		if int(r.get("stage", 0)) == n:
+			roles += 1
+	if roles > 0:
+		opened.append("%d official role%s" % [roles, "" if roles == 1 else "s"])
+	var out: Array = []
+	if not opened.is_empty():
+		out.append("New: " + _names(opened))
+	if not research.is_empty():
+		out.append("Research: " + _names(research))
+	if out.is_empty() and not open_now.is_empty():
+		out.append("Next: research " + _names(open_now))
+	return ". ".join(out)
+
+static func _names(a: Array) -> String:
+	if a.size() <= NEW_MAX:
+		return ", ".join(a)
+	return ", ".join(a.slice(0, NEW_MAX)) + " (+%d more)" % (a.size() - NEW_MAX)
 
 func _research(c, items: Array) -> void:
 	var done: Dictionary = c.tech.done

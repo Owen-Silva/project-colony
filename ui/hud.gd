@@ -28,6 +28,20 @@ var _clock_hud                     # ui/survival_hud.gd (found by card_rect()), 
 var _toast_until := 0
 var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
 var _toast_label: Label
+var _toast_row: HBoxContainer    # _toast_label, then (roster news only) the coloured word labels
+## qa-1210: a short card under the toast ("Stage 3 reached" + what it unlocked; "You are Ana, blue" on joining a
+## shared world). Its own box so it never replaces a toast; hidden while a screen / F1 hides the badge.
+const NOTICE_MS := 7000
+## The notice card's title: a deep amber (GameTheme.AMBER is too pale on the cream tooltip card).
+const NOTICE_TITLE_COL := Color(0.6, 0.33, 0.04)
+const COLOR_WORDS := ["gold", "blue", "red", "green", "purple", "teal"]   # sim/player.gd COLORS, same order
+var notice_box: PanelContainer
+var notice_text := ""            # title + ": " + line of the last notice (tests, tools)
+var _notice_title: Label
+var _notice_line: Label
+var _notice_head: HBoxContainer
+var _notice_until := 0
+var _you_shown := 0              # the session id the "You are" card was shown for
 var _colony_hud                  # sibling ui/colony_hud.gd (found under the same parent): its bars' rects
 var _screen_nodes: Array = []    # siblings with a `root` + `panel` (full-screen windows), rescanned on child-count change
 var _screen_scan := -1
@@ -65,6 +79,7 @@ func _ready() -> void:
 	root.add_child(players_chip)
 	players_chip.pressed.connect(open_players)
 	tab_list = TabList.new()
+	tab_list.hud = self
 	root.add_child(tab_list)
 	_layout()
 	if ResourceLoader.exists(OPTIONS_PATH):
@@ -247,9 +262,14 @@ func close_menu() -> void:
 	if options != null:
 		options.visible = false
 
-## Esc inside the menu: options -> the menu, the menu -> closed. Returns true if it closed the menu.
+## Esc inside the menu goes back ONE layer: Options > Sound -> Options, Options -> the menu, the menu -> closed.
+## Returns true if it closed the menu. (qa-1210: Esc on the Sound page closed all of Options.)
 func back() -> bool:
 	if options != null and options.visible:
+		var sp = options.get("sound_page")
+		if sp != null and is_instance_valid(sp) and sp.visible and options.has_method("show_sound_page"):
+			options.show_sound_page(false)
+			return false
 		close_options()
 		return false
 	close_menu()
@@ -295,7 +315,34 @@ func _build_toast() -> void:
 	GameTheme.set_font(_toast_label, 1)
 	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	toast_box.add_child(_toast_label)
+	_toast_row = HBoxContainer.new()
+	_toast_row.name = "Row"
+	_toast_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	toast_box.add_child(_toast_row)
+	_toast_row.add_child(_toast_label)
+
+## Roster news in the players' own colours: `parts` = [[text, Color or null], ...], one label per word group, the
+## row's gap = one space. The plain label keeps the whole message (tests, held toasts) but hides while parts show.
+func _set_toast_parts(parts: Array) -> void:
+	for i in range(_toast_row.get_child_count() - 1, 0, -1):
+		var ch := _toast_row.get_child(i)
+		_toast_row.remove_child(ch)
+		ch.queue_free()
+	_toast_label.visible = parts.is_empty()
+	if parts.is_empty():
+		return
+	var f := _toast_label.get_theme_font(&"font")
+	var gap := f.get_string_size(" ", HORIZONTAL_ALIGNMENT_LEFT, -1, _toast_label.get_theme_font_size(&"font_size")).x if f != null else GameTheme.px(3)
+	_toast_row.add_theme_constant_override(&"separation", int(gap))
+	for p: Array in parts:
+		var l := Label.new()
+		GameTheme.set_font(l, 1)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.text = String(p[0])
+		if p.size() > 1 and p[1] is Color:
+			l.add_theme_color_override(&"font_color", p[1])
+		_toast_row.add_child(l)
 
 func _place_toast() -> void:
 	if toast_box == null or not toast_box.visible:
@@ -319,6 +366,15 @@ func _place_toast() -> void:
 		below = maxf(below, r.end.y + 4 * k)
 	if card.has_area():
 		below = maxf(below, card.end.y + 4 * k)
+	# qa-1210: nor over the Controls card (its x) or the STORAGE FULL banner ("Saved" sat on both at 1366x768).
+	if _clock_hud != null and _clock_hud.has_method("banner_rect"):
+		var bn: Rect2 = _clock_hud.banner_rect()
+		if bn.has_area():
+			keep_off.append(bn.grow(2 * k))
+			below = maxf(below, bn.end.y + 4 * k)
+		var hc: Rect2 = _clock_hud.help_rect()
+		if hc.has_area():
+			keep_off.append(hc.grow(2 * k))
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
 	var screens := open_screen_rects()
@@ -433,10 +489,11 @@ func _clock_card_rect() -> Rect2:
 					break
 	return _clock_hud.card_rect() if _clock_hud != null else Rect2()
 
-func toast(msg: String) -> void:
+func toast(msg: String, parts: Array = []) -> void:
 	_toast = msg
 	_toast_until = Time.get_ticks_msec() + 2500
 	_toast_label.text = msg
+	_set_toast_parts(parts)
 	toast_box.visible = not _status_off.has("f1")
 	_place_toast()
 
@@ -448,6 +505,115 @@ func set_status(speed_text: String) -> void:
 		toast_box.visible = on
 	if on:
 		_place_toast()                  # follows the resource bar (it grows a row as goods appear)
+	if _notice_until > 0:
+		_tick_notice()
+
+# --- Notice card (qa-1210) -------------------------------------------------------------------------------------------
+
+## Show a short card: `title` (amber), an optional wrapped `line`, an optional colour swatch (a.a > 0) before the title.
+func notice(title: String, line: String = "", col: Color = Color(0, 0, 0, 0), ms: int = NOTICE_MS) -> void:
+	if notice_box == null:
+		_build_notice()
+	notice_text = title if line == "" else "%s: %s" % [title, line]
+	for ch in _notice_head.get_children():
+		if ch != _notice_title:
+			_notice_head.remove_child(ch)
+			ch.queue_free()
+	if col.a > 0.0:
+		var sw := PlayersPanel.swatch(col)
+		_notice_head.add_child(sw)
+		_notice_head.move_child(sw, 0)
+	_notice_title.text = title
+	_notice_line.text = SurvivalHud._wrap(_notice_line, line, GameTheme.px(230))
+	_notice_line.visible = line != ""
+	_notice_until = Time.get_ticks_msec() + ms
+	notice_box.visible = false
+	_tick_notice()
+
+func _build_notice() -> void:
+	notice_box = PanelContainer.new()
+	notice_box.name = "Notice"
+	notice_box.theme_type_variation = &"GameTooltip"
+	notice_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_box.visible = false
+	root.add_child(notice_box)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override(&"separation", int(GameTheme.px(2)))
+	notice_box.add_child(col)
+	_notice_head = HBoxContainer.new()
+	_notice_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice_head.alignment = BoxContainer.ALIGNMENT_CENTER
+	_notice_head.add_theme_constant_override(&"separation", int(GameTheme.px(4)))
+	col.add_child(_notice_head)
+	_notice_title = Label.new()
+	GameTheme.set_font(_notice_title, 1)
+	_notice_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice_title.add_theme_color_override(&"font_color", NOTICE_TITLE_COL)
+	_notice_head.add_child(_notice_title)
+	_notice_line = Label.new()
+	GameTheme.set_font(_notice_line, 1)
+	_notice_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_notice_line)
+
+## Per frame while a notice is live (from set_status): hidden (and its time held) while F1 / a screen hides the badge
+## or a full-screen window is open, else placed. Off once its time is up.
+func _tick_notice() -> void:
+	var now := Time.get_ticks_msec()
+	if now >= _notice_until:
+		_notice_until = 0
+		notice_box.visible = false
+		return
+	var hold := not _status_off.is_empty() or not open_screen_rects().is_empty()
+	if hold:
+		_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
+	if notice_box.visible == hold:
+		notice_box.visible = not hold
+	if not hold:
+		_place_notice()
+
+## Centred under the resource bar, then pushed down past anything it would cover: the toast, the clock card, the
+## Controls card, the STORAGE FULL banner, a right-docked panel. A few rect tests, only while the card is up.
+func _place_notice() -> void:
+	var k := GameTheme.ui_scale
+	var view := _view()
+	var sz := notice_box.get_combined_minimum_size()
+	var keep: Array = []
+	if toast_box.visible:
+		keep.append(Rect2(toast_box.position, toast_box.size))
+	var card := _clock_card_rect()
+	if card.has_area():
+		keep.append(card)
+	if _clock_hud != null and _clock_hud.has_method("banner_rect"):
+		for r: Rect2 in [_clock_hud.banner_rect(), _clock_hud.help_rect()]:
+			if r.has_area():
+				keep.append(r)
+	if _colony_hud != null and _colony_hud.has_method("side_rects"):
+		keep.append_array(_colony_hud.side_rects())
+	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
+	for _i in 8:
+		var moved := false
+		for r: Rect2 in keep:
+			if Rect2(pos, sz).intersects(r.grow(2 * k)):
+				pos.y = r.end.y + 4 * k
+				moved = true
+		if not moved:
+			break
+	notice_box.position = pos
+	notice_box.size = sz
+
+## "You are <name>, <colour>": once per session, on hosting or joining a shared world (my own roster row).
+func _show_you_are(list: Array) -> void:
+	if _sess_id == 0 or _you_shown == _sess_id:
+		return
+	for p in list:
+		if bool(p.get("me", false)):
+			_you_shown = _sess_id
+			var ci := posmod(int(p.get("color", 0)), COLOR_WORDS.size())
+			notice("You are %s, %s" % [PlayersPanel.name_of(p), COLOR_WORDS[ci]],
+				"Your colour is your colony flag, your name tag and your marks on the map.", PlayersPanel.color_of(p))
+			return
 
 # --- Multiplayer: players chip, Players panel and roster toasts (lane mp-ui-s4) ------------------------------------
 
@@ -503,9 +669,10 @@ func _roster() -> Array:
 func _refresh_chip(news: bool) -> void:
 	var list := _roster()
 	if news:
-		var msg := roster_news(_seen, list, PlayersPanel.removed_pids)
-		if msg != "":
-			toast(msg)
+		var ev := roster_events(_seen, list, PlayersPanel.removed_pids)
+		if not ev.is_empty():
+			toast(_news_text(ev), roster_news_parts(ev))
+	_show_you_are(list)
 	for p in list:
 		if bool(p.get("online", false)):
 			PlayersPanel.removed_pids.erase(int(p.get("pid", -1)))
@@ -546,7 +713,8 @@ func open_players() -> void:
 static func roster_snapshot(list: Array) -> Dictionary:
 	var out := {}
 	for p in list:
-		out[int(p.get("pid", 0))] = [PlayersPanel.name_of(p), bool(p.get("online", false)), bool(p.get("banned", false))]
+		out[int(p.get("pid", 0))] = [PlayersPanel.name_of(p), bool(p.get("online", false)), bool(p.get("banned", false)),
+			PlayersPanel.color_of(p)]
 	return out
 
 static func roster_sig(list: Array) -> String:
@@ -559,6 +727,10 @@ static func roster_sig(list: Array) -> String:
 ## line). `seen` = roster_snapshot() before, `list` = players_info() now, `removed` = pids the host removed here.
 ## My own row is never news.
 static func roster_news(seen: Dictionary, list: Array, removed: Dictionary) -> String:
+	return _news_text(roster_events(seen, list, removed))
+
+## The same news as events: [[name, Color, verb], ...] (verb = "joined", "left", "was removed by the host").
+static func roster_events(seen: Dictionary, list: Array, removed: Dictionary) -> Array:
 	var out: Array = []
 	var now := {}
 	for p in list:
@@ -572,10 +744,26 @@ static func roster_news(seen: Dictionary, list: Array, removed: Dictionary) -> S
 		var was_on := not was.is_empty() and bool(was[1])
 		var banned_now := bool(p.get("banned", false)) and not (not was.is_empty() and bool(was[2]))
 		if on and not was_on:
-			out.append("%s joined" % nm)
+			out.append([nm, PlayersPanel.color_of(p), "joined"])
 		elif was_on and not on:
-			out.append(("%s was removed by the host" if removed.has(pid) or banned_now else "%s left") % nm)
+			out.append([nm, PlayersPanel.color_of(p), "was removed by the host" if removed.has(pid) or banned_now else "left"])
 	for pid in seen:
-		if not now.has(pid) and bool(seen[pid][1]):
-			out.append(("%s was removed by the host" if removed.has(pid) else "%s left") % String(seen[pid][0]))
+		var w: Array = seen[pid]
+		if not now.has(pid) and bool(w[1]):
+			var c: Color = w[3] if w.size() > 3 and w[3] is Color else PlayersPanel.color_of({"pid": pid})
+			out.append([String(w[0]), c, "was removed by the host" if removed.has(pid) else "left"])
+	return out
+
+static func _news_text(ev: Array) -> String:
+	var out: Array = []
+	for e: Array in ev:
+		out.append("%s %s" % [e[0], e[2]])
 	return ", ".join(out)
+
+## Toast parts for roster news: each name in its player's colour, the verb in the toast's own ink.
+static func roster_news_parts(ev: Array) -> Array:
+	var parts: Array = []
+	for i in ev.size():
+		parts.append([String(ev[i][0]), ev[i][1]])
+		parts.append([String(ev[i][2]) + ("," if i < ev.size() - 1 else ""), null])
+	return parts
