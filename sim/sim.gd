@@ -851,6 +851,8 @@ func _step_multi() -> void:
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	if army.live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
+		if tick % 30 == 0 and raids.camp_count() > 0:
+			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
 	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
 		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
@@ -967,6 +969,8 @@ func step() -> void:
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	if army.live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
+		if tick % 30 == 0 and raids.camp_count() > 0:
+			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
 	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
 		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
@@ -2353,8 +2357,10 @@ func _mil_tick() -> void:
 ## raids.gd H6 wipe: the last man of a raid's last squad fell = the party is resolved (no survivors; its loot is lost).
 func _on_army_dead(u: int, fac: int, cause: String) -> void:
 	if fac == AD.Faction.BANDIT:
+		var sq: int = army.squad[u]
+		if not raids.garr.is_empty() and sq >= 0:
+			_garr_dead(sq, cause)   # raids.gd H7: a camp's man fell
 		if not raids.parties.is_empty():
-			var sq: int = army.squad[u]
 			if sq >= 0 and not army.squads.is_live(sq):
 				var rid: int = raids.party_drop_sq(sq)
 				if rid >= 0 and raids.party_squads(rid).is_empty():
@@ -2363,6 +2369,124 @@ func _on_army_dead(u: int, fac: int, cause: String) -> void:
 	var pl = player(AD.faction_pid(fac))
 	if pl != null and pl.colony != null and pl.colony.mil != null:
 		CA.on_unit_dead(pl.colony, u, cause)
+
+## raids.gd H7: player squads at bandit camps (every 30 ticks, only while unit rows and camps exist). A live camp with
+## a live player squad within CAMP_TOUCH_TILES (leader tile, Chebyshev; the nearest, lowest squad id on a tie) gets
+## its men at home (camp_garrison) as BANDIT squads holding the camp: boss first from Raids.BOSS_TIER, every 5th an
+## archer, the rest thugs, AD.SQUAD_MAX a squad, rows [camp, squad, toucher pid] in raids.garr (materializing wakes
+## the raids). No player squad near: the rows go FIRST, then the men go home unharmed (army.kill = "removed": the
+## camp's strength only drops on kills, in _garr_dead).
+const CAMP_TOUCH_TILES := 40
+
+func _camps_pass() -> void:
+	var near := PackedInt32Array()   # [pid, leader tile x, y] of every live player squad, squad id order
+	for sq in army.squads.n:
+		if not army.squads.is_live(sq) or army.squads.size(sq) == 0:
+			continue
+		var f: int = army.squads.faction[sq]
+		if not AD.is_player(f):
+			continue
+		var ld: int = army.squads.leader[sq]
+		if ld < 0:
+			ld = army.squads.members[sq][0]
+		var lx: int = army.x[ld] / AD.SUB
+		var ly: int = army.y[ld] / AD.SUB
+		near.append(AD.faction_pid(f))
+		near.append(lx)
+		near.append(ly)
+	if near.is_empty() and raids.garr.is_empty():
+		return
+	for c in raids.camp_count():
+		if not raids.camp_alive(c):
+			continue   # (a fallen camp's rows went with its last man: _garr_dead)
+		var at: Vector2i = raids.camp_xy(c)
+		var pid := -1
+		var best := CAMP_TOUCH_TILES + 1
+		for i in range(0, near.size(), 3):
+			var d := maxi(absi(Defs.wrap_dx(near[i + 1], at.x)), absi(near[i + 2] - at.y))
+			if d < best:
+				best = d
+				pid = near[i]
+		var has: bool = raids.garr_has(c)
+		if pid < 0:
+			if has:
+				var sqs: PackedInt32Array = raids.garr_squads(c)
+				raids.garr_drop(c)   # first: these removals are not kills (_on_army_dead)
+				for s in sqs:
+					if army.squads.is_live(s):
+						for v in army.squads.members[s].duplicate():
+							army.kill(v)
+			continue
+		if has:
+			continue
+		var n: int = raids.camp_garrison(c)
+		if n <= 0:
+			continue
+		var tier: int = raids.camp_field(c, Raids.C_TIER)
+		var sp := _raid_spawn_tile(at.x, at.y)
+		var sq := -1
+		for i in n:
+			var kind := "bandit_thug"
+			if i == 0 and tier >= Raids.BOSS_TIER:
+				kind = "bandit_boss"
+			elif i % 5 == 4:
+				kind = "bandit_archer"
+			if sq < 0 or army.squads.size(sq) >= AD.SQUAD_MAX:
+				sq = army.squads.create(AD.Faction.BANDIT)
+				raids.garr_add(c, sq, pid)
+			var tx := posmod(sp.x + i % 4, Defs.WORLD_W)
+			var ty := sp.y + (i / 4) % 4
+			if ty < 0 or ty >= Defs.WORLD_H or not world.passable(tx, ty):
+				tx = sp.x
+				ty = sp.y
+			army.spawn(kind, AD.Faction.BANDIT, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+		for s in raids.garr_squads(c):
+			army.set_order(s, AD.Op.HOLD, at.x, at.y)
+		event("Your soldiers came upon a bandit camp: %d bandits hold it." % n, pid)
+
+## raids.gd H7: a garrison man of a camp died. A kill (not a removal) costs the camp one man (damage_camp, a grudge on
+## the attacker); the attacker is the killer row's player when known, else the squad that touched the camp. The last
+## man = the camp falls: its loot goes to that player's colony as food (what does not fit is lost), the rows go, and
+## any man left (the camp shrank meanwhile) goes home. A garrison squad that died out leaves raids.garr.
+func _garr_dead(sq: int, cause: String) -> void:
+	var c: int = raids.garr_cid(sq)
+	if c < 0:
+		return
+	if cause != "removed":
+		var pid: int = raids.garr_pid(sq)
+		var by: int = army.dead_by
+		if by >= 0 and army.is_live(by):
+			var bf: int = army.faction[by]
+			if AD.is_player(bf):
+				pid = AD.faction_pid(bf)
+		var loot: int = raids.damage_camp(c, 1, pid, tick)
+		if loot > 0:
+			var sqs: PackedInt32Array = raids.garr_squads(c)
+			raids.garr_drop(c)   # first: the rest go as removals
+			var got := 0
+			var pl = player(pid)
+			if pl != null and pl.colony != null:
+				got = pl.colony.deposit_goods(Defs.Res.FOOD, loot)
+			event("Your soldiers took a bandit camp and carried home %d food." % got, pid)
+			for s in sqs:
+				if army.squads.is_live(s):
+					for v in army.squads.members[s].duplicate():
+						army.kill(v)
+			return
+	if not army.squads.is_live(sq):
+		raids.garr_drop_sq(sq)
+
+## raids.gd H11 (relations.gd H6 contract): after `relations.building_lost(att, vic, ...)` returned true, on Chill the
+## victim was defeated: the raids give it the same fresh protection window (raids.reprotect) and both hear of it.
+## UNREACHABLE for now: the army has no army->building damage path, so building_lost has no caller and neither
+## does this. The future building-damage hook calls it right after a true building_lost.
+func _rel_defeated(att: int, vic: int) -> void:
+	if difficulty != Defs.Difficulty.CHILL:
+		return
+	raids.reprotect(vic, tick)
+	event("Your colony was defeated: raiders leave it alone for %d days." % Raids.PROTECTION_DAYS, vic)
+	if att >= 0 and att != vic:
+		event("You defeated a rival colony.", att)
 
 func _defences_tick() -> void:
 	defences.tick(tick)

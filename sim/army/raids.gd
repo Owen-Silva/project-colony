@@ -171,6 +171,7 @@ var _next_world := 0                       # next world day boundary
 var _next_event := 0
 var _arrived := PackedInt32Array()         # raid ids arrived this tick; the sim takes them at once (H2)
 var parties := PackedInt64Array()          # [rid, army squad] rows, ascending (H2/H6; saved and hashed when any)
+var garr := PackedInt64Array()             # [camp, army squad, toucher pid] rows, ascending (H7 garrisons; saved and hashed when any)
 
 # --- Dormant rule (wave 1 coordinator Decision 1; army-model 7.1 lazy sources) -----------------------------
 # The Sim sets `lazy`. A lazy Raids is DORMANT until its first army event (a raid launches, a player squad
@@ -800,6 +801,68 @@ func party_raids() -> PackedInt32Array:
 
 # --- Camps under attack (H7)--------------------------------------------------------------------------------
 
+## H7 garrison rows: the Sim materializes a camp's men as BANDIT squads while a player squad is near. `pid` is the
+## player whose squad touched the camp (credited for the fall when the killer is unknown). Materializing is an army
+## event (Decision 1): the raids wake.
+func garr_add(c: int, sq: int, pid: int) -> void:
+	awake = true
+	var i := garr.size()
+	garr.resize(i + 3)
+	while i > 0 and (garr[i - 3] > c or (garr[i - 3] == c and garr[i - 2] > sq)):
+		garr[i] = garr[i - 3]
+		garr[i + 1] = garr[i - 2]
+		garr[i + 2] = garr[i - 1]
+		i -= 3
+	garr[i] = c
+	garr[i + 1] = sq
+	garr[i + 2] = pid
+
+## The camp a squad garrisons, -1 for none.
+func garr_cid(sq: int) -> int:
+	for i in range(0, garr.size(), 3):
+		if garr[i + 1] == sq:
+			return int(garr[i])
+	return -1
+
+## The toucher pid of a garrison squad's row, -1 for none.
+func garr_pid(sq: int) -> int:
+	for i in range(0, garr.size(), 3):
+		if garr[i + 1] == sq:
+			return int(garr[i + 2])
+	return -1
+
+func garr_has(c: int) -> bool:
+	for i in range(0, garr.size(), 3):
+		if garr[i] == c:
+			return true
+	return false
+
+## The garrison squads of a camp, ascending.
+func garr_squads(c: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for i in range(0, garr.size(), 3):
+		if garr[i] == c:
+			out.append(int(garr[i + 1]))
+	return out
+
+## Forget one squad (it died out); returns its camp, -1 if it was none.
+func garr_drop_sq(sq: int) -> int:
+	for i in range(0, garr.size(), 3):
+		if garr[i + 1] == sq:
+			var c := int(garr[i])
+			garr = garr.slice(0, i) + garr.slice(i + 3)
+			return c
+	return -1
+
+func garr_drop(c: int) -> void:
+	var keep := PackedInt64Array()
+	for i in range(0, garr.size(), 3):
+		if garr[i] != c:
+			keep.append(garr[i])
+			keep.append(garr[i + 1])
+			keep.append(garr[i + 2])
+	garr = keep
+
 ## Defenders a player squad meets at the camp: the men at home.
 func camp_garrison(c: int) -> int:
 	if c < 0 or c >= camps.size() / C_N or camps[c * C_N + C_ALIVE] == 0:
@@ -876,6 +939,11 @@ func canonical() -> PackedInt32Array:
 		out.append(parties.size())
 		for v in parties:
 			out.append(v & 0xffffffff)
+	if not garr.is_empty():   # camp garrisons on the map (H7): only while one exists
+		out.append(0x67617272)   # tag: keeps these words apart from the party rows
+		out.append(garr.size())
+		for v in garr:
+			out.append(v & 0xffffffff)
 	return out
 
 ## Plain ints only (JSON-safe: every value stays at or under 2^50; the seed is a string, as in Sim.to_dict).
@@ -893,6 +961,8 @@ func to_dict() -> Dictionary:
 		d["pinned"] = true
 	if not parties.is_empty():
 		d["parties"] = Array(parties)
+	if not garr.is_empty():
+		d["garr"] = Array(garr)
 	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = fresh (keeps seed/difficulty).
@@ -914,6 +984,7 @@ func from_dict(d: Dictionary) -> void:
 	camps = _ints(d.get("camps", []), C_N)
 	raids = _ints(d.get("raids", []), R_N)
 	parties = _ints(d.get("parties", []), 2)
+	garr = _ints(d.get("garr", []), 3)
 	var kc := _ints(d.get("cols", []), K_N)
 	if kc.size() == PLAYERS * K_N:
 		cols = kc
@@ -938,6 +1009,7 @@ func rebuild(regs: Array, t_last: int) -> void:
 	_next_event = 0
 	_arrived = PackedInt32Array()
 	parties = PackedInt64Array()
+	garr = PackedInt64Array()
 	awake = false
 	pinned = false
 	_ran = false
