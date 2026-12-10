@@ -26,12 +26,13 @@ const WARN := Color(1.0, 0.55, 0.45)
 ## The player-facing privacy text. Each claim is enforced in code: what the game sends = HelperClient.start()
 ## (install id + question + the world summary from ui/helper/world_snapshot.gd, built only when you press Ask);
 ## "only what you can see" = WorldSnapshot reads your own colony and uses the renderer's fog/vision rules for
-## anyone else, and never includes chat, letters or agreements; "never stores the summary" = server/helper never
+## anyone else, and never includes agreements or what letters say (WorldSnapshot.mail lists only my own letters,
+## via Letters.visible_to, without their text); "never stores the summary" = server/helper never
 ## writes or logs `world` (test/player.test.js); what the server keeps and for how long = server/helper (questions table,
 ## never answers; hourly purge of rows older than 30 days).
 const PRIVACY_TEXT := "Your question goes to Owen's server, which passes it to Claude, an AI made by Anthropic, " \
 	+ "and sends back the answer. With it the game sends a random id for this copy of the game and a short text " \
-	+ "summary of what's happening in your game right now (only what you can see; never chat or letters). " \
+	+ "summary of what's happening in your game right now (only what you can see; never what letters say). " \
 	+ "Owen's server never stores the summary. It keeps your questions (never the answers) with that id so he can " \
 	+ "review requests for more questions, and deletes each one after 30 days. Answers come from an AI and can be wrong."
 const INTRO_TEXT := "Ask how something in Project Colony works, or why something happened. " \
