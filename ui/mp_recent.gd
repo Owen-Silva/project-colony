@@ -1,0 +1,72 @@
+## Recent multiplayer worlds: the title's Rejoin buttons (MP-UI). One JSON file, user://mp/recent.json:
+## [{code, world, host, url, t}] newest first, at most MAX, one entry per invite code (the code compared without its
+## dash and case). Every function takes the file path ("" = PATH) so tests and shot tools never touch the real file.
+extends RefCounted
+
+const Session = preload("res://net/session.gd")
+
+const PATH := "user://mp/recent.json"
+const MAX := 5
+
+static func _path(p: String) -> String:
+	return p if p != "" else PATH
+
+## The saved list, cleaned: entries with a code, newest first, deduped by code, capped. A missing or broken file = [].
+static func load_list(p := "") -> Array:
+	var fp := _path(p)
+	if not FileAccess.file_exists(fp):
+		return []
+	var data = JSON.parse_string(FileAccess.get_file_as_string(fp))
+	return clean(data) if typeof(data) == TYPE_ARRAY else []
+
+static func save_list(list: Array, p := "") -> bool:
+	var fp := _path(p)
+	DirAccess.make_dir_recursive_absolute(fp.get_base_dir())
+	var f := FileAccess.open(fp, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(clean(list), "\t"))
+	return true
+
+## Remember a world we just joined (moves it to the top). t < 0 = now. Returns the saved list.
+static func add(code: String, world: String, host: String, url: String, t: int = -1, p := "") -> Array:
+	if Session.normalize_code(code) == "":
+		return load_list(p)
+	var e := {"code": display_code(code), "world": world.strip_edges(), "host": host.strip_edges(), "url": url.strip_edges(),
+		"t": t if t >= 0 else int(Time.get_unix_time_from_system())}
+	var list := [e]
+	list.append_array(load_list(p))
+	list = clean(list)
+	save_list(list, p)
+	return list
+
+## Valid entries only, newest first (a stable sort: equal times keep their order), one per code, at most MAX.
+static func clean(list: Array) -> Array:
+	var out: Array = []
+	for e in list:
+		if typeof(e) != TYPE_DICTIONARY or Session.normalize_code(String(e.get("code", ""))) == "":
+			continue
+		out.append({"code": display_code(String(e.code)), "world": String(e.get("world", "")),
+			"host": String(e.get("host", "")), "url": String(e.get("url", "")), "t": int(e.get("t", 0))})
+	var sorted: Array = []
+	for e in out:                                    # insertion sort: stable, and the list is tiny
+		var i := sorted.size()
+		while i > 0 and int(sorted[i - 1].t) < int(e.t):
+			i -= 1
+		sorted.insert(i, e)
+	var seen := {}
+	var res: Array = []
+	for e in sorted:
+		var k := Session.normalize_code(String(e.code))
+		if seen.has(k):
+			continue
+		seen[k] = true
+		res.append(e)
+		if res.size() >= MAX:
+			break
+	return res
+
+## "abcd1234" / "ABCD-1234" -> "ABCD-1234" (8 characters get the dash; anything else is shown as typed, upper case).
+static func display_code(c: String) -> String:
+	var n := Session.normalize_code(c)
+	return n.left(4) + "-" + n.substr(4) if n.length() == 8 else n
