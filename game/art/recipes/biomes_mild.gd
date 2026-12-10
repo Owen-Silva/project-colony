@@ -1742,7 +1742,9 @@ static func _au_leaves(im: Image, sd: int, step: int, chance: float, ramps: Arra
 ## Autumn meadow: tawny-green grass with short lit blades, dry gold stalks and a few blown-in leaves.
 static func _au_meadow(sd: int) -> Image:
 	var g := AU_GRASS
-	var im := Terrain._base(sd, [g[2], g[3], g[3], g[3]], [0.24, 0.5, 0.8], 10.0)
+	# dark patches stay rare and small: the panel mirrors 64 px cells, and a big patch cut by a cell edge
+	# mirrors into a bracket or ring glyph on the open meadow
+	var im := Terrain._base(sd, [g[2], g[3], g[3], g[3]], [0.19, 0.5, 0.8], 10.0)
 	Terrain._scatter(im, sd + 4, 6, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 2 + h % 2
 		var lean := 1 if (h >> 3) % 3 == 0 else (-1 if (h >> 3) % 3 == 1 else 0)
