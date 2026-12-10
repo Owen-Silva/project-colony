@@ -101,8 +101,8 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, cit_*, econ_*, goal` (v0.2.0: `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd) |
-| world | `pause, speed, difficulty, cheat, army_spawn` |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal` (v0.2.0: `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
+| world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
 | sys | `player_join, player_online, player_offline, player_names` |
 
 **Ownership is structural.** A PLAYER command resolves every id inside the sender's own things: buildings and

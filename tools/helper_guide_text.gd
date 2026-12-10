@@ -14,6 +14,7 @@ const Console = preload("res://ui/console.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Hauling = preload("res://sim/hauling.gd")
 const Goals = preload("res://sim/goals.gd")
+const Raids = preload("res://sim/army/raids.gd")   # v0.2.0: bandit raids (army wave 1)
 const Overview = preload("res://ui/overview.gd")
 const Hazards = preload("res://sim/hazards.gd")
 
@@ -301,7 +302,7 @@ static func _intro() -> String:
 	out.append("- Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.")
 	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).")
 	out.append("- Trade: the Trade menu opens on first contact with another civilization.")
-	out.append("- Army (stage 5): not in the game yet; the Army menu stays locked.")
+	out.append("- Army (stage 5): bandit raids are in the game (see Army), but the Army menu stays locked: there are no soldiers, walls or defences to build yet.")
 	return lines(out)
 
 static func _difficulty() -> String:
@@ -609,7 +610,11 @@ static func _trade_civs() -> String:
 
 static func _army() -> String:
 	var out: Array = ["## Army (stage 5)", ""]
-	out.append("- Not playable in this version. The Army menu (slot 8) is locked with \"%s\", and nothing in normal play unlocks it; in a sandbox world it says \"%s\". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers." % [MenuRegistry.HINT_ARMY, MenuRegistry.HINT_BUILDING])
+	out.append("- Bandit raids: bandit camps appear %d to %d tiles from each colony (one at first, up to %d per colony as the days pass). From game day %d on Chill (day %d on Hard) a camp may send a raid; Peaceful worlds have no raids. A new colony is not raided during its first %d game days, and a colony whose player has been offline for %d real minutes is not raided while they stay away." % [
+		Raids.CAMP_DIST_MIN, Raids.CAMP_DIST_MAX, Raids.CAMPS_PER_COLONY_MAX, Raids.FIRST_RAID_DAY[Defs.Difficulty.CHILL],
+		Raids.FIRST_RAID_DAY[Defs.Difficulty.HARD], Raids.PROTECTION_DAYS, Raids.OFFLINE_GRACE_TICKS / (60 * 30)])
+	out.append("- When a raid arrives, News says \"Bandits are raiding your colony (<n> of them).\" The bandits walk to the colony's home, take a share of its stock and walk back to their camp. On Chill they are thieves and take at most %d%% of the stock per raid; on Hard there is no cap and they come to fight." % Raids.LOOT_CAP_PCT[Defs.Difficulty.CHILL])
+	out.append("- Not playable yet: bandits and their camps are not drawn on the map, and nothing in the game can fight them (the hero's attack only hits creatures). Soldiers, the barracks, walls, gates, towers, turrets and spike traps are in the game's rules but in no menu. The Army menu (slot 8) is locked with \"%s\", and nothing in normal play unlocks it; in a sandbox world it says \"%s\". The console cannot spawn soldiers. Combat the player can take part in is the hero against night stalkers and grazers." % [MenuRegistry.HINT_ARMY, MenuRegistry.HINT_BUILDING])
 	return lines(out)
 
 static func _sandbox_saves() -> String:
@@ -661,5 +666,5 @@ static func _multiplayer() -> String:
 	out.append("- Kick and ban (host's Players panel): Kick removes an online player now; they see \"You were kicked.\", their colony stays and they can rejoin. Ban asks first (\"Ban for good?\": \"Press again to ban <name> for good. Their colony stays.\"); the banned player sees \"You were banned from this world.\", can never join it again, and that world's Rejoin row is removed from their list. The panel also shows the invite code with Copy, and \"New invite code\": a new code stops the old one for new players; everyone with a colony there can still rejoin.")
 	out.append("- Moving a colony to a new PC: the host presses \"Move to new PC\" on that player's row to get a one-time claim code (Copy, Cancel). The player types it in the Claim code box on the Multiplayer page and joins. It works once, for 24 hours; after that the old PC can't play that colony (\"The host moved your colony to another PC.\"). A bad code says \"Wrong claim code. Check it, or ask the host for a new one (each code works once).\" or \"That claim code has expired. Ask the host for a new one.\" The host's own colony can't be moved this way. \"Link another PC\" on a player's row makes a one-time link code instead: typed the same way, it adds the other PC, and after that both PCs can play the colony (linked PCs are listed with Remove). On a server the admin can link its own colony this way too.")
 	out.append("- There is no player-to-player chat. The T console only runs commands (anything else is \"Unknown command\").")
-	out.append("- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.")
+	out.append("- PvP (fighting other players) is not playable in this version: there are no soldiers, so players cannot attack each other's colonies, heroes or colonists.")
 	return lines(out)
