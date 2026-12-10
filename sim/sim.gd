@@ -2927,7 +2927,7 @@ func _walls_attach() -> void:
 		if c == null or c.walls.is_empty():
 			continue
 		for kk in c.walls.sorted_keys():
-			if c.walls.kind_at(kk % Defs.WORLD_W, kk / Defs.WORLD_W) != Walls.GATE:
+			if Walls.K_GATE[c.walls.kind_at(kk % Defs.WORLD_W, kk / Defs.WORLD_W)] == 0:   # wire-d6: every gate kind (stone_gate too)
 				world.blocked[kk] = Colony.WALL_BLOCK
 	_walls_view()
 
@@ -3004,7 +3004,7 @@ func _wall_run(cmd: Dictionary) -> void:
 				why = e
 			break
 		placed += 1
-		if k != Walls.GATE:
+		if Walls.K_GATE[k] == 0:   # wire-d6: an unlocked stone_gate passes its owner like a wooden gate
 			c.wall_block(tx, ty, true)
 		if not (Walls.KINDS[k] in Walls.GATES) \
 				and Defences.cuts(_enc_walls(), tx, ty, Player.faction_of(pid), defences.hos, _enc_blocked):
