@@ -74,6 +74,40 @@ var _zq := 1.12               # SPIKE_Z: the zoom of the glide's first frame (2.
 var _post := 0                # frames recorded since the prewarm cover went
 var _trace := {}
 var _hidden: Array = []
+var _hide_at := "press1"      # +p2: the nowc*/nonight hide is done at press2 (press1 = hold2), else at press1
+var _skip1 := false           # c67*: no press1/leave1 (the first open is press2, post 67)
+var _churn := false           # +churn: post 40, one frame of ~190 fresh GL draw states (llvmpipe variant LRU eviction test)
+var _churn_n = null
+var _night_off := false
+
+## +churn: draw ~190 tiny rects, each a new sampler/texture/blend state for llvmpipe (formats x POT-ness x mips x
+## blend), so its fragment variant cache must make room (LRU) if it is near its instruction cap.
+func _do_churn() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 99
+	var fmts := [Image.FORMAT_L8, Image.FORMAT_LA8, Image.FORMAT_R8, Image.FORMAT_RG8, Image.FORMAT_RGB8, Image.FORMAT_RGBA8,
+		Image.FORMAT_RGBA4444, Image.FORMAT_RGB565, Image.FORMAT_RF, Image.FORMAT_RGBAF, Image.FORMAT_RH, Image.FORMAT_RGBAH]
+	var n := 0
+	for f in fmts:
+		for sz in [Vector2i(16, 16), Vector2i(17, 16), Vector2i(16, 17), Vector2i(17, 17)]:
+			for mip in [false, true]:
+				for add in [false, true]:
+					var img := Image.create(sz.x, sz.y, mip, f)
+					img.fill(Color(0.5, 0.5, 0.5, 1.0))
+					var tr := TextureRect.new()
+					tr.texture = ImageTexture.create_from_image(img)
+					tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+					tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if mip else CanvasItem.TEXTURE_FILTER_LINEAR
+					if add:
+						var m := CanvasItemMaterial.new()
+						m.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+						tr.material = m
+					tr.size = Vector2(2, 2)
+					layer.add_child(tr)
+					n += 1
+	main.add_child(layer)
+	_churn_n = layer
+	print("CHURN %s %s post=%d items=%d" % [world, _var, _post, n])
 
 class Marker extends Node:
 	var cb: Callable
@@ -87,6 +121,9 @@ func _initialize() -> void:
 	_b = _var.get_slice("+", 0)
 	_perf = _var == "perf" or _var.contains("+perf")
 	_late = LATE if _var.contains("+late") else 0
+	_hide_at = "press2" if _var.contains("+p2") else "press1"
+	_skip1 = _b.begins_with("c67")
+	_churn = _var.contains("+churn")
 	if OS.get_environment("SPIKE_Z") != "":
 		_zq = float(OS.get_environment("SPIKE_Z"))
 	for a in OS.get_cmdline_user_args():
@@ -189,6 +226,11 @@ func _probe2_tick() -> void:
 	var at := int(PROBES2[_pi][0])
 	if at > 21:
 		at += _late
+	if _churn and _post == 40 + _late:
+		_do_churn()
+	elif _churn_n != null and _post >= 43 + _late:
+		_churn_n.queue_free()
+		_churn_n = null
 	if _post < at:
 		return
 	var what: String = PROBES2[_pi][1]
@@ -235,10 +277,30 @@ func _probe2_tick() -> void:
 			print("PERFSTART %s %s pid=%d post=%d t=%d up=%s" % [world, tag, pid, _post, Time.get_ticks_msec(), _uptime()])
 			return
 		"press1", "press2":
+			if _skip1 and what == "press1":
+				print("SKIP %s %s:press1 post=%d (first open is press2)" % [world, _var, _post])
+				return
 			print("PRESS %s %s:%s post=%d t=%d up=%s gpid=%d dt=%d dark=%.2f live=%d dc=%d" % [world, _var, what, _post, Time.get_ticks_msec(), _uptime(), OS.get_process_id(),
 				int(main.sim.day_time), preload("res://game/night_overlay.gd").darkness_at(int(main.sim.day_time)), main.chunks._live.size(),
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
 			main.press_menu(0)
+			if what == "press1":
+				var names := []
+				for c in main.world_root.get_children():
+					names.append(c.name)
+				print("WORLDKIDS %s" % [names])
+			if _b.begins_with("nowc") and what == _hide_at:
+				for k in _b.substr(4).split("_", false):
+					if int(k) >= main.world_root.get_child_count():
+						continue
+					var c = main.world_root.get_child(int(k))
+					print("HIDE %s %s:%s child=%s %s" % [world, _var, what, k, c.name])
+					_hide(c)
+			if _b.begins_with("nonight") and what == _hide_at:
+				main.night.visible = false
+				_night_off = true
+			if what == "press1" and _hide_at == "press2":
+				bm._z_t = 1.0                     # +p2: press1 = hold2 (Build at the hero zoom); the cold glide is press2
 			if what == "press1":
 				match _b:
 					"hold2":
@@ -264,9 +326,14 @@ func _probe2_tick() -> void:
 				if is_instance_valid(n):
 					RenderingServer.canvas_item_set_visible(n.get_canvas_item(), n.visible)
 			_hidden.clear()
+			if _night_off:
+				main.night.visible = true
+				_night_off = false
 			if _b == "noui" and bm.is_active():
 				bm.ui.visible = true
 		"leave1", "leave2":
+			if _skip1 and what == "leave1":
+				return
 			main.press_menu(0)
 		"quit":
 			print("PROBE2 END %s %s" % [world, _var])
@@ -276,7 +343,8 @@ func _probe2_tick() -> void:
 
 ## Seconds since boot (/proc/uptime; = CLOCK_MONOTONIC on the runner, no suspend): lines PRESS up with perf -k mono.
 func _uptime() -> String:
-	return FileAccess.get_file_as_string("/proc/uptime").get_slice(" ", 0)
+	var f := FileAccess.open("/proc/uptime", FileAccess.READ)   # (get_file_as_string reads 0 bytes: /proc size is 0)
+	return f.get_line().get_slice(" ", 0) if f != null else ""
 
 ## Hide a canvas item at the server only (the node's own visible stays, so code that sets it each frame can't undo it).
 func _hide(n) -> void:
