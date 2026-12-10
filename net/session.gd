@@ -61,6 +61,7 @@ signal pings_changed                # a ping table went out (host) or arrived (c
 signal admin_note(op: String, why: String)   # admin client (server mode): the host's answer to an admin op ("" = done)
 signal stop_requested               # host (server mode): the admin asked to stop the server (main saves, then quits)
 signal world_note(why: String)      # admin client (server mode): the server could not apply a WORLD answer (world_done)
+signal chat_line(line: Dictionary)  # lane chat-gift: a chat or system line arrived (chat_lines; keys in _chat_add)
 
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldMp = preload("res://net/world_mp.gd")
@@ -69,9 +70,11 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Ping = preload("res://net/ping.gd")
 const Names = preload("res://sim/names.gd")
+const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 4                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
+const PROTO := 5                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
 									# 4: ping / pong / pings messages and "wait".pids (lane ping-list; session layer only)
+									# 5: chat / chat_no messages and the "gift" PLAYER command (lane chat-gift)
 const PING_EVERY_MS := 2000         # ping round + pings table broadcast interval
 const MAX_COLONIES := 6
 const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may take its time
@@ -138,6 +141,9 @@ var _ended := false
 var _label: Label
 var _note := ""                     # a short line shown for NOTE_MS (a healed desync), then the usual line again
 var _note_until := 0
+var chat_lines: Array = []          # lane chat-gift: the last CHAT_KEEP chat / system lines, oldest first (_chat_add)
+var ms_override := -1               # tests: the chat clock in ms (-1 = Time.get_ticks_msec())
+var _chat_me := {}                  # my own chat bucket (the host checks every sender's again: _chat_take)
 const NOTE_MS := 5000
 
 func _init() -> void:
@@ -201,6 +207,8 @@ func tick(delta: float) -> void:
 		_poll_client()
 	if ls.sim != null and ls.stopped == "" and not idle():
 		alpha = ls.advance(delta)
+	if ls.sim != null and not ls.sim.gifts.is_empty():
+		_gift_lines()
 	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
 		_ping_round(Time.get_ticks_msec())
 	if role == "host":
@@ -306,7 +314,7 @@ func _poll_host() -> void:
 		ws.max_queued_packets = 8192
 		ws.accept_stream(_server.take_connection())
 		_peers[_next_peer] = {"ws": ws, "slot": -1, "state": "hello", "q": [], "t0": Time.get_ticks_msec(),
-			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
+			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1, "chat": {}}
 		_next_peer += 1
 	var now := Time.get_ticks_msec()
 	for id in _peers.keys():
@@ -360,6 +368,15 @@ func _host_msg(id: int, m: Dictionary) -> void:
 		"pong":
 			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
 				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - int(m.ms))
+		"chat":   # lane chat-gift: relay to every active player (never the sim); the sender's rate limit is checked here
+			if p.state == "active" and int(p.pid) >= 0 and m.get("text") is String:
+				var text := clean_chat(m.text)
+				if text == "":
+					pass
+				elif not _chat_take(p.get_or_add("chat", {})):
+					_queue(id, JSON.stringify({"t": "chat_no", "why": CHAT_SLOW}))
+				else:
+					_chat_out(int(p.pid), text)
 		"admin":
 			_admin_msg(id, m)
 		"desync_seen":
@@ -570,6 +587,8 @@ func _drop(id: int, why: String) -> void:
 		p.slot = -1
 		_log("%s %s" % [String(p.name), why])
 		_say("%s %s" % [String(p.name), why])
+		if p.state == "active" and why != "reconnected" and int(p.pid) >= 0:
+			_chat_out(int(p.pid), why, "leave")
 		roster_changed.emit()
 	if p.ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
 		p.ws.close()
@@ -1065,6 +1084,8 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 		for i in parts:
 			_queue(id, z.slice(i * CHUNK, mini((i + 1) * CHUNK, z.size())))
 		p.state = "active"
+		if not again and int(p.pid) >= 0:
+			_chat_out(int(p.pid), "joined", "join")
 		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d" % [p.name, " again (desync)" if again else "",
 			raw.size() / 1024, z.size() / 1024, turn])
 
@@ -1233,6 +1254,16 @@ func _poll_client() -> void:
 				if String(m.get("code", "")) != "":
 					code = String(m.code)
 				roster_changed.emit()
+			"chat":   # lane chat-gift: a line the host relayed (plain text; cleaned again here all the same)
+				if (m.get("pid") is float or m.get("pid") is int) and m.get("text") is String:
+					var kind := String(m.get("kind", "chat"))
+					if not (kind in ["chat", "join", "leave"]):
+						kind = "chat"
+					var col = m.get("color", -1)
+					_chat_add(int(m.pid), clean_chat(m.text), kind, clean_chat(String(m.get("name", ""))).left(NAME_CHARS),
+						int(col) if (col is float or col is int) else -1)
+			"chat_no":   # lane chat-gift: the host dropped my message (rate limit)
+				_chat_add(-1, clean_chat(String(m.get("why", CHAT_SLOW))), "note")
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
@@ -1306,6 +1337,111 @@ func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_ws.send_text(JSON.stringify(m))
 
+# --- Chat (lane chat-gift, net/MP_CONTRACT.md "Chat and gifts") ---------------------------------------------------
+## Chat rides the session only: never a sim command, never in a turn, the state hash or a save. A player sends
+## {"t": "chat", "text"}; the host checks the sender is an active player, cleans the text (clean_chat), applies the
+## sender's rate limit and relays {"t": "chat", "pid", "name", "color", "kind", "text"} to every active player and its
+## own list (a host player sees it; a server just keeps it). Over the limit: {"t": "chat_no", "why"} to the sender.
+## The host also sends join / leave lines. Gift lines come from Sim.gifts (_gift_lines). Text is shown as plain text.
+
+const CHAT_MAX := 120               # characters per message after clean_chat
+const CHAT_BURST := 3               # each sender may send 3 at once...
+const CHAT_EVERY_MS := 500          # ...then one per half second (a token bucket)
+const CHAT_KEEP := 100              # lines kept for the scrollback
+const NAME_CHARS := 40              # a relayed name is cut to this
+const CHAT_SLOW := "Slow down: one message every half second."
+
+## Say something (ui/chat.gd). Returns "" (sent, or nothing to send) or why not; the rate limit also adds a note line.
+func send_chat(text: String) -> String:
+	var t := clean_chat(text)
+	if t == "":
+		return ""
+	if role == "" or my_pid < 0 or ls.sim == null:
+		return "Chat works once you are in a multiplayer world."
+	if not _chat_take(_chat_me):
+		_chat_add(-1, CHAT_SLOW, "note")
+		return CHAT_SLOW
+	if role == "host":
+		_chat_out(my_pid, t)
+	else:
+		_send_client({"t": "chat", "text": t})
+	return ""
+
+## Plain one-line text: control characters (C0, DEL, C1), zero-width and bidi override characters removed, tabs and
+## line breaks become spaces, ends trimmed, at most CHAT_MAX characters. The UI never parses markup either.
+static func clean_chat(t: String) -> String:
+	var out := ""
+	for i in mini(t.length(), CHAT_MAX * 4):
+		var c := t.unicode_at(i)
+		if c == 9 or c == 10 or c == 13:
+			out += " "
+		elif c < 32 or (c >= 127 and c <= 159) or (c >= 0x200B and c <= 0x200F) or (c >= 0x202A and c <= 0x202E) \
+				or (c >= 0x2066 and c <= 0x2069) or c == 0xFEFF:
+			continue
+		else:
+			out += String.chr(c)
+	return out.strip_edges().left(CHAT_MAX)
+
+## Token bucket b = {"tok", "at"} ({} = full): true spends one message, false = too soon (nothing spent).
+func _chat_take(b: Dictionary) -> bool:
+	var now := _ms()
+	var tok: float = minf(float(CHAT_BURST),
+		float(b.get("tok", CHAT_BURST)) + float(maxi(0, now - int(b.get("at", now)))) / CHAT_EVERY_MS)
+	b["at"] = now
+	if tok < 1.0:
+		b["tok"] = tok
+		return false
+	b["tok"] = tok - 1.0
+	return true
+
+func _ms() -> int:
+	return ms_override if ms_override >= 0 else Time.get_ticks_msec()
+
+## Host: one line to every active player and to my own list. The host names the speaker (its own seat table).
+func _chat_out(pid: int, text: String, kind := "chat") -> void:
+	var name := String(_seat(pid)[0])
+	var color := _color_of(pid)
+	var pkt := JSON.stringify({"t": "chat", "pid": pid, "name": name, "color": color, "kind": kind, "text": text})
+	for id in _peers:
+		if _peers[id].state == "active":
+			_queue(id, pkt)
+	_chat_add(pid, text, kind, name, color)
+
+func _color_of(pid: int) -> int:
+	var s = ls.sim
+	return int(s.players[pid].color) if s != null and pid >= 0 and pid < s.players.size() else -1
+
+## Add a line: {pid, name, color, text, kind, ms}. kind "chat" (name: text), "join" / "leave" (name text, e.g. "Sam
+## joined"), "gift" (name text, or text alone when name is ""), "note" (text alone: a local notice). color = index
+## into Player.COLORS or -1. pid -1 = nobody.
+func _chat_add(pid: int, text: String, kind: String, name := "", color := -1) -> void:
+	if pid >= 0:
+		if name == "":
+			name = String(_seat(pid)[0])
+		if name == "":
+			name = "player %d" % pid
+		if color < 0:
+			color = _color_of(pid)
+	var ln := {"pid": pid, "name": name, "color": color, "text": text, "kind": kind, "ms": _ms()}
+	chat_lines.append(ln)
+	if chat_lines.size() > CHAT_KEEP:
+		chat_lines.pop_front()
+	chat_line.emit(ln)
+
+## The gifts the sim made since the last frame (Sim.gifts, view-only): a line for the giver and the receiver.
+## Everyone drains the list (a server too), so it never grows.
+func _gift_lines() -> void:
+	var s = ls.sim
+	for g in s.gifts:
+		var from := int(g.from)
+		var to := int(g.to)
+		var what := "%d %s" % [int(g.n), String(Defs.RES_NAMES[int(g.res)])]
+		if from == my_pid:
+			_chat_add(-1, "You sent %s %s." % [String(_seat(to)[0]), what], "gift")
+		elif to == my_pid:
+			_chat_add(from, "sent you %s." % what, "gift")
+	s.gifts.clear()
+
 # --- Both ----------------------------------------------------------------------------------------------------------
 
 func close() -> void:
@@ -1329,6 +1465,8 @@ func close() -> void:
 	_unsent_next = false
 	_in_build = false
 	_asks.clear()
+	chat_lines.clear()
+	_chat_me = {}
 
 func _end(why: String) -> void:
 	_ended = true
