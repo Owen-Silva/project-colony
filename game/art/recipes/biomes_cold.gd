@@ -2740,8 +2740,29 @@ static func _hl_moor(seed: int) -> Image:
 	var hh := HIGH_HEATHER
 	var bl := HIGH_BLOOM
 	var im := Terrain._base(seed, [m0[1], hh[1], hh[1], hh[2]], [0.16, 0.42, 0.8], 8.0)
+	# bloom drifts: 8 px patches, levelled so every row and column of the cell blooms the same on average; a
+	# bare (or pink) row at the cell edge would meet its mirror twin and stripe the moor every 64 px
+	var dr := PackedFloat32Array()
+	dr.resize(64 * 64)
+	var rs := PackedFloat32Array()
+	rs.resize(64)
+	rs.fill(0.0)
+	var cs := PackedFloat32Array()
+	cs.resize(64)
+	cs.fill(0.0)
+	var tot := 0.0
+	for iy in 64:
+		for ix in 64:
+			var v := Px.noise(ix, iy, seed + 5, 8.0, 64) * 0.75 + Px.rand01(ix, iy, seed + 6) * 0.35
+			dr[iy * 64 + ix] = v
+			rs[iy] += v
+			cs[ix] += v
+			tot += v
+	for iy in 64:
+		for ix in 64:
+			dr[iy * 64 + ix] += 0.55 + tot / 4096.0 - (rs[iy] + cs[ix]) / 64.0
 	var drift := func(x: int, y: int) -> float:
-		return Px.noise(x, y, seed + 5, 16.0, 64) * 0.75 + Px.rand01(x, y, seed + 6) * 0.35
+		return dr[posmod(y, 64) * 64 + posmod(x, 64)]
 	for p: Vector2i in _hl_marks(seed + 3, 5.0, 2.0):
 		var h := Px.hash3(p.x, p.y, seed + 4)
 		var rx := 1.2 + float(h % 100) / 100.0 * 1.0
@@ -2767,8 +2788,9 @@ static func _hl_moor(seed: int) -> Image:
 				elif bloom and r < 0.3:
 					c = bl[2]
 				Terrain._wput(im, p.x + dx, p.y + dy, c)
-	# loose bloom between the tufts: single pink pixels, some with a dark pixel under them, in the drifts only
-	for p: Vector2i in _hl_marks(seed + 8, 3.0, 1.0):
+	# loose bloom between the tufts: single pink pixels, some with a dark pixel under them, in the drifts only;
+	# right up to the seam (a twin there is a 2 px pink dash, like any tuft top, where a margin left a bare lane)
+	for p: Vector2i in _hl_marks(seed + 8, 3.0, 0.0):
 		if float(drift.call(p.x, p.y)) < 0.56:
 			continue
 		var r := Px.rand01(p.x, p.y, seed + 9)
@@ -2782,16 +2804,18 @@ static func _hl_moor(seed: int) -> Image:
 		Terrain._wput(im, p.x + 2, p.y + 1, HIGH_GRASS[3]); Terrain._wput(im, p.x + 2, p.y + 2, HIGH_GRASS[1])
 	return im
 
-## Marks for a mirrored highlands ground: _spread's even blue noise without the marks whose centre lies within
-## e px (the mark's own half-size) of a cell edge, so a mark never merges with its mirrored twin across a seam.
-## The noise has no rows or columns, so the few twins never line up into stripes or rings, and the margin is too
-## thin to leave an empty lane along the seams.
+## Marks for a mirrored highlands ground: _spread's even blue noise with no centre within e px (the mark's own
+## half-size) of a cell edge, so a mark never merges with its mirrored twin across a seam. The edge band is
+## blocked before the spread (one-pixel avoid points), not culled after it: a culled point would still have
+## kept its r-wide neighbourhood empty and left a bare lane along every seam. The noise has no rows or columns,
+## so the twins never line up into stripes or rings.
 static func _hl_marks(seed: int, r: float, e: float) -> Array:
-	var out: Array = []
-	for p: Vector2i in _spread(seed, r):
-		if minf(p.x, 63 - p.x) >= e and minf(p.y, 63 - p.y) >= e:
-			out.append(p)
-	return out
+	var edge: Array = []
+	for y in 64:
+		for x in 64:
+			if minf(x, 63 - x) < e or minf(y, 63 - y) < e:
+				edge.append(Vector2i(x, y))
+	return _spread(seed, r, edge, 0.5)
 
 ## Peat bog: dark wet peat with soft sheen glints of uneven length (some step a row, a few shadow pixels under
 ## them; no open water), rounded sphagnum hummocks of mixed size (green, some rusty red) and rare small
@@ -2837,7 +2861,7 @@ static func _hl_peat(seed: int) -> Image:
 		for i in range(1, cw + (1 if nick != 2 else 0)):
 			if ((h >> (14 + i)) % 4) != 0:
 				Terrain._wput(im, x + i, y + rows, p[0])
-	for q: Vector2i in _hl_marks(seed + 13, 18.0, 2.0):
+	for q: Vector2i in _hl_marks(seed + 13, 18.0, 3.0):
 		var h := Px.hash3(q.x, q.y, seed + 14)
 		if h % 5 < 2:
 			continue
