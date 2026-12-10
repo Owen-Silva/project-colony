@@ -15,9 +15,9 @@ extends RefCounted
 ## world-unique); light comes from every colony's campfires; the safe radius holds round every colony's crate.
 ## Every loop runs in pid order (players, then each colony's agents in list order), so every machine agrees.
 ## With one player each loop has one entry and the RNG draws, targets and saves are exactly the old ones.
-## One player online (single-player, N=1): step() runs _step1 instead, the pre-multiplayer single-hero code
-## (e987d01b's, under *1 names; lane mp-creatures4): the MP path's per-tick player scan and per-creature lookups
-## made a one-player tick ~3% slower. Both paths give the same results with one present player (hashes equal).
+## One player online (single-player, N=1): step() runs the pre-multiplayer single-hero code instead (e987d01b's
+## step inline, its helpers under *1 names; lane mp-creatures4): the MP path's per-tick player scan and per-creature
+## lookups made a one-player tick ~3% slower. Both paths give the same results with one present player (hashes equal).
 ##
 ## Creature fields: id, k (Defs.Creature), x, y, px, py (SUB; px/py = last tick, for render
 ## interpolation), hp, s (state: idle/walk/flee for grazers, hunt/leave/gone for stalkers),
@@ -63,9 +63,46 @@ var _acol = null            # the colony _agent() found its colonist in
 
 func step(sim) -> void:
 	var ps: Array = sim.players
-	if ps.size() == 1 and ps[0].present:
-		_step1(sim)             # N=1: the single-hero path (one check per tick)
+	if ps.size() != 1 or not ps[0].present:
+		_step_mp(sim)           # two or more players, or one offline (an MP world opened alone)
 		return
+	# One player online (N=1): e987d01b's single-hero step, inline so single-player pays one check and no extra call
+	# (see "One player" below). Two changes, same results: refresh(sim) is inlined (one player: sim.colony is his),
+	# and the despawn check (e987d01b's _far) reads the hero tile and the home once per tick, not once per creature
+	# (nothing in this step moves the hero or the home).
+	_fires = sim.colony.campfire_tiles()
+	var night: bool = sim.is_night()
+	night_ticks = night_ticks + 1 if night else 0
+	spawn_timer -= 1
+	if spawn_timer <= 0:
+		spawn_timer = Defs.CREATURE_SPAWN_EVERY
+		_spawn1(sim, night)
+		_warm_ready = false
+	elif spawn_timer % WARM_GAP == 0 and (not _warm_ready or spawn_timer == WARM_GAP or spawn_timer == WARM_RECHECK):
+		_warm_home1(sim)
+	var ht: Vector2i = sim.hero_tile()
+	var hm: Vector2i = sim.colony.home
+	var gone: Array = []
+	for c in list:
+		c.px = c.x
+		c.py = c.y
+		if c.hit > 0:
+			c.hit -= 1
+		if c.k == C.GRAZER:
+			_tick_grazer1(sim, c)
+		else:
+			_tick_stalker1(sim, c, night)
+		if c.hp <= 0 or c.s == "gone":
+			gone.append(c)
+		else:
+			var p := Vector2i(c.x / SUB, c.y / SUB)
+			if Defs.tile_dist(p, ht) > Defs.CREATURE_DESPAWN and Defs.tile_dist(p, hm) > Defs.CREATURE_DESPAWN:
+				gone.append(c)
+	for c in gone:
+		list.erase(c)
+
+## Two or more players, or one who is offline: every present player, in pid order.
+func _step_mp(sim) -> void:
 	refresh(sim)
 	_scan_players(sim)
 	var night: bool = sim.is_night()
@@ -638,38 +675,12 @@ func hit(sim, c: Dictionary, dmg: int) -> void:
 
 # --- One player (N=1) ------------------------------------------------------------------------
 # lane mp-creatures4: step() runs these when the world has one player and he is online (single-player). They are
-# e987d01b's (pre-multiplayer) step and its single-hero helpers, verbatim but for the *1 names: one hero
-# (sim.hero_x / hero_y, the compat names, always the only player's), one colony (sim.colony), target 0 = the hero.
+# e987d01b's (pre-multiplayer) single-hero helpers (its step is inline in step()), verbatim but for the *1 names: one
+# hero (sim.hero_x / hero_y, the compat names, always the only player's), one colony (sim.colony), target 0 = the hero.
 # No player scan, no per-creature nearest-hero / nearest-home lookups. With one present player the multiplayer
 # functions above give the same results (same RNG draws, targets, moves; the perf A/B's hashes prove it), so a world
-# can switch paths between ticks (a second player joining or leaving) with nothing to carry over: _step1 reads none
-# of the derived player lists and the multiplayer step() rebuilds them on its first tick.
-
-func _step1(sim) -> void:
-	_fires = sim.colony.campfire_tiles()       # = refresh(sim) with one player
-	var night: bool = sim.is_night()
-	night_ticks = night_ticks + 1 if night else 0
-	spawn_timer -= 1
-	if spawn_timer <= 0:
-		spawn_timer = Defs.CREATURE_SPAWN_EVERY
-		_spawn1(sim, night)
-		_warm_ready = false
-	elif spawn_timer % WARM_GAP == 0 and (not _warm_ready or spawn_timer == WARM_GAP or spawn_timer == WARM_RECHECK):
-		_warm_home1(sim)
-	var gone: Array = []
-	for c in list:
-		c.px = c.x
-		c.py = c.y
-		if c.hit > 0:
-			c.hit -= 1
-		if c.k == C.GRAZER:
-			_tick_grazer1(sim, c)
-		else:
-			_tick_stalker1(sim, c, night)
-		if c.hp <= 0 or c.s == "gone" or _far1(sim, c):
-			gone.append(c)
-	for c in gone:
-		list.erase(c)
+# can switch paths between ticks (a second player joining or leaving) with nothing to carry over: the one-player step
+# reads none of the derived player lists and _step_mp rebuilds them on its first tick.
 
 func _warm_home1(sim) -> void:
 	var col = sim.colony
@@ -686,11 +697,6 @@ func _warm_home1(sim) -> void:
 	if Pathfind.warm_area(sim.world, home, goals):
 		warm_calls += 1
 		_warm_ready = false             # more may be left: keep going every WARM_GAP ticks
-
-func _far1(sim, c: Dictionary) -> bool:
-	var p := tile_of(c)
-	return Defs.tile_dist(p, sim.hero_tile()) > Defs.CREATURE_DESPAWN \
-		and Defs.tile_dist(p, sim.colony.home) > Defs.CREATURE_DESPAWN
 
 func _spawn1(sim, night: bool) -> void:
 	var hero: Vector2i = sim.hero_tile()

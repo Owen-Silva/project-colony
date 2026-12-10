@@ -4,7 +4,8 @@ extends "res://tools/qa/creature_prof.gd"
 ## (outside its timing), each suspect is timed on the live one-player state, REP calls per call site, two ways:
 ##   mp  = the multiplayer helper (what d9608b45 ran at N=1: _scan_players, _far, _target_ok, _retarget,
 ##         _target_pos, _nearest_hero for fleeing grazers, _nearest_home for stalkers at dawn)
-##   one = its single-hero twin (e987d01b's code, the *1 functions step() now runs at N=1; inline for flee / dawn)
+##   one = its single-hero twin (e987d01b's code, the *1 functions step() now runs at N=1; inline for flee / dawn;
+##         far = step()'s inline despawn check, hero tile and home read once a tick)
 ## times the call sites that tick has (all creatures for far; hunting stalkers for target_ok / target_pos; the
 ## stalkers due a retarget; fleeing grazers; leaving stalkers). Prints per run, per suspect:
 ##   "FNPROF side=.. seed=.. what=<suspect> calls_per_tick=.. mp_us_per_tick=.. one_us_per_tick=.. delta_us_per_tick=.."
@@ -14,6 +15,7 @@ extends "res://tools/qa/creature_prof.gd"
 ## end hash must equal the plain run's.
 ## <godot> --headless --path . -s tools/qa/creature_fnprof.gd -- --mode=sim --seed=2 --days=10 --prof=1 --side=lane
 
+const Defs = preload("res://sim/defs.gd")
 const _EVERY := 11
 const _REP := 16
 const _WHAT := ["scan", "far", "target_ok", "target_pos", "retarget", "flee", "dawn"]
@@ -64,13 +66,21 @@ func _probe(s) -> void:
 		for c in crs:
 			cr._far(c)
 	var a := Time.get_ticks_usec() - t0
+	var sub: int = _CR.SUB
+	var dd: int = Defs.CREATURE_DESPAWN
+	var gone := false
 	t0 = Time.get_ticks_usec()
 	for i in _REP:
+		var ht: Vector2i = s.hero_tile()           # one: step()'s inline check (hero tile + home read once a tick)
+		var hm: Vector2i = s.colony.home
 		for c in crs:
-			cr._far1(s, c)
+			var p := Vector2i(c.x / sub, c.y / sub)
+			gone = Defs.tile_dist(p, ht) > dd and Defs.tile_dist(p, hm) > dd
 	_add("far", crs.size(), a, Time.get_ticks_usec() - t0)
 	for c in crs:
-		if cr._far(c) != cr._far1(s, c):
+		var p := Vector2i(c.x / sub, c.y / sub)
+		gone = Defs.tile_dist(p, s.hero_tile()) > dd and Defs.tile_dist(p, s.colony.home) > dd
+		if cr._far(c) != gone:
 			_fp_bad += 1
 	# target_ok / target_pos: hunting stalkers
 	t0 = Time.get_ticks_usec()
@@ -137,7 +147,6 @@ func _probe(s) -> void:
 		if hi < 0 or cr._hero_s[hi] != Vector2i(s.hero_x, s.hero_y):
 			_fp_bad += 1
 	# dawn: the home a leaving stalker runs from (mp: nearest present home; one: the colony's)
-	var sub: int = _CR.SUB
 	t0 = Time.get_ticks_usec()
 	for i in _REP:
 		for c in leave:
