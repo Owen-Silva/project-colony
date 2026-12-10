@@ -11,6 +11,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
+const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
 
 var clock_bar: Control
 var clock_label: Label
@@ -21,6 +22,7 @@ var breath_label: Label
 var _breath_fill: StyleBox = null
 var _breath_red: StyleBox = null
 var _breath_dim: StyleBox = null
+var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
@@ -245,15 +247,14 @@ func _update_breath(sim) -> void:
 	breath_bar.visible = pct >= 0 and hp_bar.visible
 	if not breath_bar.visible:
 		return
-	if _breath_fill == null:
-		var base := breath_bar.get_theme_stylebox("fill")
-		_breath_fill = base.duplicate()
-		_breath_red = base.duplicate()
-		_breath_dim = base.duplicate()
-		if _breath_fill is StyleBoxFlat:
-			(_breath_fill as StyleBoxFlat).bg_color = Color(0.36, 0.72, 0.95)
-			(_breath_red as StyleBoxFlat).bg_color = Color(0.95, 0.2, 0.2)
-			(_breath_dim as StyleBoxFlat).bg_color = Color(0.5, 0.1, 0.1)
+	if _breath_k != GameTheme.ui_scale:
+		# the Health capsule's art with a water-blue bubble medallion (not the red gem) and a water-blue fill;
+		# empty: the fill flashes health red / dark red
+		_breath_k = GameTheme.ui_scale
+		breath_bar.add_theme_stylebox_override("background", UiArt.box(UiArt.breath_bg(), _breath_k))
+		_breath_fill = UiArt.box(UiArt.health_fill(UiArt.BREATH), _breath_k)
+		_breath_red = UiArt.box(UiArt.health_fill(), _breath_k)
+		_breath_dim = UiArt.box(UiArt.health_fill(UiArt.BREATH_DIM), _breath_k)
 	var empty := pct <= 0
 	breath_bar.value = 100 if empty else pct      # empty: the whole bar flashes red (bright / dark, 0.5 s each)
 	breath_bar.add_theme_stylebox_override("fill", _breath_fill if not empty \
