@@ -267,14 +267,15 @@ func _show(heading: String, nm: String) -> void:
 	var home: bool = w.get("auto", "") == "home"
 	hide_btn.visible = wp_id != 0
 	delete_btn.visible = wp_id != 0 and not home     # lane qol-wp: Home can be hidden, never deleted
-	xy_row.visible = Explore.coords_on(sim)          # lane qol-wp: Surveying
+	var ps = sim.get(&"players")                     # MP-VIEW: MY Surveying in a shared world
+	xy_row.visible = Explore.coords_on(sim, me) if ps != null and ps.size() > 1 else Explore.coords_on(sim)   # lane qol-wp: Surveying
 	x_edit.text = str(tile.x)
 	y_edit.text = str(tile.y)
 	x_edit.editable = not home                       # Home follows the town hall
 	y_edit.editable = not home
 	hide_btn.text = "Show" if bool(w.get("hidden", false)) else "Hide"
 	_refresh_delete()
-	info.text = info_text(sim, tile)
+	info.text = info_text(sim, tile, me)
 	root.visible = true
 	for b in swatches:
 		(b as Button).queue_redraw()
@@ -290,9 +291,12 @@ func _refresh_delete() -> void:
 	delete_btn.text = "Yes" if _armed else "Delete"
 
 ## "Tile 1234, 567   128 t away" (shortest way round the wrap).
-static func info_text(p_sim, t: Vector2i) -> String:
-	var hx: float = float(p_sim.hero_x) / Defs.SUB
-	var hy: float = float(p_sim.hero_y) / Defs.SUB
+## MP-VIEW: `p_me` = my pid; the distance is from MY hero in a shared world (N = 1: sim.hero_x / hero_y, as before).
+static func info_text(p_sim, t: Vector2i, p_me: int = 0) -> String:
+	var ps = p_sim.get(&"players")
+	var mp: bool = ps != null and ps.size() > 1
+	var hx: float = float(MeView.hero_x(p_sim, p_me) if mp else p_sim.hero_x) / Defs.SUB
+	var hy: float = float(MeView.hero_y(p_sim, p_me) if mp else p_sim.hero_y) / Defs.SUB
 	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
 
