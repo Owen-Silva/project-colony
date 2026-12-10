@@ -221,10 +221,10 @@ static func banner(tint: Color, f: int) -> Image:
 	var rows := 9
 	for r in rows:
 		var y := top + r
-		var len := px - 1 + (f if r % 2 == 1 else 0)
+		var ln := px - 1 + (f if r % 2 == 1 else 0)
 		if r >= 3 and r <= 5:                  # the swallowtail notch
-			len -= 2 - absi(r - 4)
-		var x0 := px - len
+			ln -= 2 - absi(r - 4)
+		var x0 := px - ln
 		for x in range(x0, px):
 			var c := lit if r < 3 else (tint if r < 6 else dark)
 			if x == x0 or r == 0 or r == rows - 1:
