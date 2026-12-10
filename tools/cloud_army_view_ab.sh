@@ -7,6 +7,7 @@
 #   D = C with the view detached (--off: army_view.main = null) -> the view's whole cost = C - D;
 #   E = this lane, big (1200 units, 50 squads a side, closing), camera fixed at 0.5x;  F = E --off.
 # Interleaved A..F x REPS so contention hits all alike. Judge by the "AVT TABLE" lines.
+# BASE_SCENES=1 (env) adds G = battle and H = big at BASE, for a lane-vs-base view cost on the same scenes.
 # cloudtest --committed --display --timeout 50 --setup "$SGL" -- "bash tools/cloud_army_view_ab.sh"
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -34,6 +35,10 @@ for rep in $(seq 1 $REPS); do
 	run D . --avbench=battle --off
 	run E . --avbench=big
 	run F . --avbench=big --off
+	if [ -n "${BASE_SCENES:-}" ]; then   # BASE_SCENES=1: also G = battle and H = big at BASE (the tool copied in)
+		run G ../main_src --avbench=battle
+		run H ../main_src --avbench=big
+	fi
 done
 python3 - "$OUT/all.log" <<'PY'
 import re, sys
@@ -42,7 +47,7 @@ for line in open(sys.argv[1]):
     m = re.search(r"AVT RESULT tag=(\w) case=(\w+) off=(\d) frames=(\d+) avg_ms=([\d.]+) p99_ms=([\d.]+) view_us=(-?[\d.]+) worst_us=(-?\d+) units=(\d+) drawn=(-?\d+) errors=(\d+)", line)
     if m:
         rows.setdefault(m.group(1), []).append(m.groups())
-for t in "ABCDEF":
+for t in "ABCDEFGH":
     r = rows.get(t, [])
     if not r:
         print("AVT TABLE %s: no runs" % t); continue
