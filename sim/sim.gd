@@ -3263,6 +3263,13 @@ func _garrison_cmd(cmd: Dictionary) -> void:
 	if why != "":
 		event("Can't garrison: %s." % why, _acting)
 
+## Lane letters: the letters object is made on the first "letter" command (a refused one leaves it empty, and an
+## empty one is neither saved nor hashed, so games with no letters keep their old hashes).
+func _letter_cmd(cmd: Dictionary) -> void:
+	if letters == null:
+		letters = Letters.new()
+	letters.apply_letter(self, _acting, cmd)
+
 ## "ungarrison" (PLAYER) {ids}: the sender's garrisoned soldiers climb down.
 func _ungarrison_cmd(cmd: Dictionary) -> void:
 	var fac: int = Player.faction_of(_acting)
