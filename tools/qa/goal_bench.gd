@@ -100,14 +100,13 @@ func _time_calls(c, g, tag: String) -> void:
 	for i in n:
 		g.offer(c, 0)
 	print("GOAL BENCH call offer %s buildings=%d usec=%.1f" % [tag, nb, float(Time.get_ticks_usec() - t0) / n])
-	# the checklist's refresh: is_met + step_progress for each step (ui/goal_cards.gd refresh's signature)
+	# the checklist's refresh (ui/goal_cards.gd refresh's signature): g.checklist (one pass over the buildings,
+	# lane goal-cards-2); before that, is_met + step_progress for each step
 	g.active = "power"
 	var cd := Goals.card("power")
 	t0 = Time.get_ticks_usec()
 	for i in n:
-		for k in cd.steps.size():
-			g.is_met(c, k)
-			Goals.step_progress(c, cd.steps[k])
+		g.checklist(c)
 	print("GOAL BENCH call checklist_sig %s buildings=%d usec=%.1f" % [tag, nb, float(Time.get_ticks_usec() - t0) / n])
 	g.active = ""
 	g.steps = 0

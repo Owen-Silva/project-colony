@@ -540,3 +540,32 @@ func test_goals_every_card_completable(t) -> void:
 			_op(s, "drop")
 	t.check(g.done.size() == Goals.CARDS.size(), "every card done: %s" % [g.done])
 	t.check(g.offer(c, 0).is_empty(), "nothing left to offer")
+
+## lane goal-cards-2: the one-pass building counts (count_kinds / checklist / offer) read the same as the per-step walk.
+func test_goals_counts_match_per_step(t) -> void:
+	var s = _sbx()
+	var c = s.colony
+	var g = s.players[0].goals
+	_build(s, "shelter")
+	_build(s, "shelter")
+	_build(s, "campfire")
+	var cnt := {}
+	for cd in Goals.CARDS:
+		var sts: Array = cd.steps
+		Goals.count_kinds(c, sts, cnt)
+		for st in sts:
+			t.check(Goals.step_met(c, st, cnt) == Goals.step_met(c, st), "%s %s: met with counts = met by walk" % [cd.id, st])
+			t.check(Goals.step_progress(c, st, cnt) == Goals.step_progress(c, st), "%s %s: progress with counts = by walk" % [cd.id, st])
+		g.active = String(cd.id)
+		g.steps = 0
+		var rows: Array = g.checklist(c)
+		t.check(rows.size() == sts.size(), "%s: a checklist row per step" % cd.id)
+		for i in sts.size():
+			var pr: Array = Goals.step_progress(c, sts[i])
+			t.check(rows[i] == [g.is_met(c, i), int(pr[0]), int(pr[1])], "%s step %d: checklist row %s" % [cd.id, i, rows[i]])
+	g.active = ""
+	g.steps = 0
+	Goals.count_kinds(c, Goals.card("roof").steps, cnt, 0b11)
+	t.check(not cnt.has("shelter") and not cnt.has("campfire") and cnt.get("storage", -1) == _count(c, "storage"),
+		"count_kinds skips the steps already met: %s" % cnt)
+	t.check(int(Goals.card("roof").steps.size()) == 3 and g.offer(c, 0) == g.offer(c, 0), "offer stable across calls")
