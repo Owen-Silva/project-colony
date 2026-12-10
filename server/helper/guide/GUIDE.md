@@ -35,8 +35,8 @@ The controls card (More > Controls) shows:
     WASD move   Ctrl / double-tap W sprint   Shift sneak
     Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
     1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
-    E build   Q empty hand   wheel: recent buildings   R tech   M map   B waypoint   Tab people   T or / console
-    Esc menu   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F4 ask the helper   F5 zoom
+    E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people   T or / console
+    Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F4 ask the helper   F5 zoom
 
 The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:
 - 1 Build: Build mode (also E for the full picker)
@@ -44,7 +44,7 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 3 Map: also M
 - 4 People: also Tab
 - 5 Tech: also R
-- 6 Economy: locked (hint "Unlocks at stage 4: build the Town Hall and sign the charter") until the town is chartered; key G is the same as 6
+- 6 Economy: locked (hint "Research Civics, build the Town Hall, then sign the town charter there") until the town is chartered; key G is the same as 6
 - 7 Trade: locked (hint "Meet another civilization to trade") until you meet another civilization
 - 8 Army: always locked (hint "Unlocks at stage 5: Army"); there is no army screen yet
 - 9 More: Options, Save, Controls, Console (T), Overview (Tab)
@@ -53,7 +53,7 @@ In a sandbox world every slot opens (a slot whose screen does not exist yet says
 Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands:
 - /time set day|night|<tick>
 - /weather clear|storm
-- /give <resource> <1-9999>
+- /give <resource> <1-9999> (public stockpile)
 - /tp <x> <y>
 - /spawn <grazer|stalker> [1-20]
 - /difficulty peaceful|chill|hard
@@ -62,8 +62,17 @@ Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down hi
 - /instant on|off
 - /unlockall
 - /charter
+- /gift <resource> [1-99999] (families' own stocks; sandbox citizens worlds)
+- /law <name> <value>
+- /citizens on|off
 - /seed
 - /help
+
+## Sound and music
+
+- Sound effects are recorded audio (56 sound ids, each with one or more takes); music has 4 tracks.
+- More > Options > Sounds: Master (default 100), Music (default 70) and one slider per sound group: Interface (default 70), Hero actions (default 80), Ambience (default 60), Creatures (default 70), Citizens (default 50). Each is 0-100 with its own on/off; 0 mutes it.
+- Done alerts: one on/off switch per kind (research, building, milestone, trade); the alert chimes play on the Interface group.
 
 ## Build mode, command mode, orders and the map
 
@@ -87,6 +96,7 @@ Every entry of the build menu (slot 1 / E), in menu order. Build work is the tim
 - **Shelter** (Housing, 2x2 tiles): cost 45 logs; build work 20 s for one builder; 4 beds; wooden (can burn). Sleeps 4 colonists through cold nights and storms.
 - **House** (Housing, 2x2 tiles): cost 45 logs, 30 planks; build work 30 s for one builder; 6 beds; wooden (can burn). Homes 6 colonists. Free beds plus spare food bring new settlers.
 - **Stone house** (Housing, 3x3 tiles): cost 40 planks, 15 cloth, 60 cut stone; build work 50 s for one builder; 12 beds; fireproof. Homes 12 colonists. Needs cut stone and cloth.
+- **Town Hall** (Housing, 3x3 tiles): cost 40 logs, 100 planks, 20 cloth, 80 cut stone; build work 60 s for one builder; needs tech Civics; fireproof. The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses.
 
 ### Storage
 - **Storage** (Storage, 2x2 tiles): cost 40 logs; build work 20 s for one builder; stores 300 goods; wooden (can burn). Holds 300 more goods. Colonists and the hero drop goods off here.
@@ -102,7 +112,7 @@ Every entry of the build menu (slot 1 / E), in menu order. Build work is the tim
 
 ### Food
 - **Forager** (Food, 2x2 tiles): cost 25 logs; build work 16.7 s for one builder; 2 workers; work radius 12 tiles; wooden (can burn). Workers pick berries from nearby bushes.
-- **Farm** (Food, 2x2 tiles): cost 35 logs; build work 20 s for one builder; 2 workers; work radius 3 tiles; wooden (can burn). Workers till, plant and harvest 12 fields. Grows wheat once a mill and a bakery are staffed.
+- **Farm** (Food, 2x2 tiles): cost 35 logs; build work 20 s for one builder; 2 workers; work radius 3 tiles; wooden (can burn). Workers till, plant and harvest 12 fields. Grows wheat while a mill is staffed and the colony is short of wheat.
 - **Ranch** (Food, 3x3 tiles): cost 60 logs, 20 planks; build work 25 s for one builder; 2 workers; work radius 40 tiles; pen holds 12 sheep; wooden (can burn). A sheep pen. Workers bring in wild grazers, shear wool and butcher spare sheep for meat. Sheep breed slowly.
 - **Mill** (Food, 2x2 tiles): cost 45 logs, 20 stone, 30 planks; build work 30 s for one builder; 2 workers; wooden (can burn). Grinds wheat into flour.
 - **Bakery** (Food, 2x2 tiles): cost 20 stone, 40 planks, 6 cut stone; build work 30 s for one builder; 2 workers; fireproof. Bakes flour into bread: 3 meals a loaf. Needs cut stone.
@@ -183,7 +193,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - The first storm never comes before 12 min 30 s; after a storm ends the next comes 10 min to 25 min later; a storm lasts 45 s to 90 s. The HUD warns 30 s ahead.
 - In a storm everyone moves at 70%, colonists shelter, and on Hard anyone not inside housing loses health (a campfire does not protect). Wind turbines make double power.
 - Fire and machine wear start only on Chill and Hard and only after the first technology has been researched. Lightning in a storm can set one finished wooden building alight.
-- Fireproof: the Supply crate, Stone house, Warehouse, Campfire, Bakery, Smelter, Machine shop, Coal generator, Wind turbine, Well. Wooden (can burn): Shelter, House, Storage, Woodcutter, Quarry, Forager, Farm, Ranch, Sawmill, Mill, Weaver, Mason, Research hut, Mine, Power pole.
+- Fireproof: the Supply crate, Stone house, Warehouse, Campfire, Bakery, Smelter, Machine shop, Coal generator, Wind turbine, Well, Town Hall. Wooden (can burn): Shelter, House, Storage, Woodcutter, Quarry, Forager, Farm, Ranch, Sawmill, Mill, Weaver, Mason, Research hut, Mine, Power pole.
 - A fire may jump every 30 s to one wooden building at most 1 tile away. Up to 4 colonists (idle ones and workers) fight each fire with buckets: each bucket takes 3 s and puts it out with the chance listed under Difficulty, +40 points with a finished Well within 12 tiles. Colonists sheltering from a storm do not fight fires until it ends.
 - Losses: a fire that dies out on its own (Chill) destroys the goods inside the building; a building that burns down (Hard) is gone with its goods, no refund, its workers freed and any penned sheep released. The colony's storage pool is never touched by fire.
 
@@ -205,12 +215,55 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - Pull (0-100, recomputed daily; the People screen shows it as "People want to move here"): free beds up to 30 points, stored food up to 30 (0 while anyone is hungry), open jobs up to 25, safety up to 15 (lowered for 2 game days (20 min at 1x) after deaths other than old age and after raids). Anyone hungry divides the pull by 4.
 - Immigration policy (Families card in the People screen, key 4 or Tab): open (free beds plus 3 sleeping rough), limited (free beds only, at most 4 people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders.
 
+## Citizens worlds: families, the government, crews and laws
+
+- New survival worlds have a setting "Self-running citizens: On/Off" on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.
+- With citizens on, menu slot 6 is Government (key G); its tabs are: Laws, Works crew, Priorities, Petitions, Bounties, Stockpile, Economy. Its Economy tab opens the Economy window after the town charter. With citizens off, slot 6 is Economy as described under Controls.
+- Landing laws: a new citizens world shows a "Landing laws" card once, with three choices: Common camp (rations: everyone eats public food first; levy 40%; shelter grant on); Balanced (rations: public food if a family runs out; levy 15%; shelter grant on); Free families (rations: no public food; levy 5%; shelter grant off). Esc or closing keeps Balanced, which is the default. The same three are the Quick set row of the Laws tab.
+
+Public and private:
+- Everything the player places is public (the government's): the works crew build and work there. Families build their own private buildings; the government cannot use them or move their workers.
+- Marks are always shown on buildings: public = a slate standard with a brass crossbar and border; private = the family's swallowtail pennant with its number. In Command mode (V) every footprint is framed: public = a solid brass frame, private = a dashed frame in the family's colour.
+
+Crews (who works where):
+- Works crew: Government > Works crew. "Hire a works crew of 3" starts it; Places sets how many crew places there are (- / + / +5, at most 50; Fire all ends it) and Pay sets the meals a day each crew member is paid (default 5), paid at sunrise from the public stock. Adults volunteer when the pay is worth more to their family than their best other work. The works crew build and run public works and take orders in Command mode.
+- A public building's panel (citizens on) shows "Who works here": one row per person working there, each with a Move button. "Add crew" sends the nearest works crew member the player has not placed anywhere and has given no order. If nobody is free or the building is full, a message says why.
+- Move opens a picker with three groups: Public jobs, Public sites to build and Work areas. The person goes where it says and stays there (shown as "kept here").
+- A private building's panel lists the family's own workers, with no Add crew or Move: the government cannot move them.
+- With citizens off there are no crews: a building's panel has the Workers - / + row instead, which assigns idle colonists up to the building's worker cap.
+
+Laws (Government > Laws):
+- Rations (public food for families who run out): Off: no public food; Hungry only: public food if a family runs out; Equal shares: everyone eats public food first.
+- Shelter grant (public logs for a family's first shelter): Off: no help with shelters; On: public help with each first shelter.
+- Work day (how hard everyone works): Short: 85% work output, families like it more (approval +5); Normal: 100% work output; Long: 115% work output, families like it less (approval -10).
+- Night work (work in campfire light): Home at dusk: everyone stops work and shelters at nightfall; By the fires: workplaces near a campfire keep working at night; out of the light it is cold.
+- Default laws: rations Hungry only, levy 15%, shelter grant On, work day Normal, night work Home at dusk.
+- Night work "By the fires": at dusk a worker keeps working through the night when their workplace is a finished building within 5 tiles of a finished campfire. Never in a storm or its warning, and never children, downed colonists or anyone already sheltering. Anyone who walks out of the light meets the night cold.
+- Levy: the share of what families deposit that goes to the public stock, 0% to 50% in steps of 5%. Above 30% it lowers approval (1 point of the approval target per 1% over); below 10% it raises the target by 5.
+- Immigration on the Laws tab: Open / Limited / Closed (the same policy as described under Population).
+- Approval (0-100, each family starts at 60) drifts toward a target: base 70; -25 while the family is hungry, -10 while it lives on rations; the levy and work day effects above; +10 when its shelter need is fully met; -5 while it has an open petition that has not been granted.
+
+Petitions (Government > Petitions): a family asks for a public work only the government can provide. One open petition per family.
+- Grant: a public site is placed now and approval rises by 5. If the need is not met within 2 game days, approval falls by 15 and the petition reopens.
+- Any petition whose need is met gives +10 approval.
+- Decline: approval falls by 10 and that family makes no new petition for 3 days.
+
+Bounties (Government > Bounties): the player posts "N units of a good, R meals per 10 delivered".
+- Goods: Food, Logs, Stone. N is 10 to 500 in steps of 10; R is 1 to 50. At most 3 bounties are open at once.
+- Deliveries go to the public stock and are paid from public food to the delivering family as they arrive. Families decide whether to work a bounty; when a bounty closes (filled or cancelled) its takers choose again.
+
+Priorities (Government > Priorities):
+- "Public works waiting" lists public sites still to build ("not started" or "N% built"); the works crew and the hero build them.
+- "Haul priority" sets Low / Normal / High per public building that makes or takes goods; haulers serve high-priority public buildings first. Locked until Work orders is researched.
+- Government > Stockpile shows public, family and total amounts of each good and the last market day's shortages.
+
 ## Tech tree (stage 3 research)
 
 Research points come from the Research hut: each cycle takes 30 s and uses 2 planks; with 1 cloth added it yields 5 points, without cloth 3 points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too.
 
 - **Mining** (20 points; needs nothing; unlocks Mine): Dig iron ore and coal from deposits with mines.
 - **Fire safety** (25 points; needs nothing; unlocks Well): Wells help colonists put out fires nearby.
+- **Surveying** (15 points; needs nothing): Shows tile coordinates (yours and the cursor's) on the HUD and map; type X / Y into waypoints.
 - **Work orders** (30 points; needs nothing): Set production targets and priorities for buildings.
 - **Hand carts** (20 points; needs nothing): Haulers push hand carts: three times the load per trip off the ground, and it feels lighter.
 - **Smelting** (40 points; needs Mining; unlocks Smelter): Smelt iron ore with coal into iron.
@@ -218,6 +271,7 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - **Roads** (40 points; needs Mining): Build roads that everyone walks faster on.
 - **Power** (60 points; needs Smelting; unlocks Coal generator, Power pole): Burn coal for power and carry it with poles.
 - **Logistics** (50 points; needs Work orders): Haulers restock buildings and idle workers are assigned automatically.
+- **Civics** (100 points; needs Logistics; unlocks Town Hall): Plan a Town Hall, where the camp can sign its town charter: money, taxes, wages and businesses.
 - **Machining** (80 points; needs Power; unlocks Machine shop): Machine shops turn iron into parts.
 - **Wind power** (70 points; needs Power; unlocks Wind turbine): Wind turbines make free power that follows the wind.
 - **Deep mining** (60 points; needs Better tools, Smelting): Mines dig 25% faster.
@@ -239,7 +293,7 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 
 ## Economy (stage 4)
 
-- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Unlocks at stage 4: build the Town Hall and sign the charter", but this version has no Town Hall building: the charter is signed with the console command /charter (or /unlockall), and a sandbox world started as a "Developed town" comes chartered. Sandbox worlds open every menu anyway.
+- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Research Civics, build the Town Hall, then sign the town charter there", but this version has no Town Hall building: the charter is signed with the console command /charter (or /unlockall), and a sandbox world started as a "Developed town" comes chartered. Sandbox worlds open every menu anyway.
 - The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as 5 citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin.
 - Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.
 - Time: one economy hour is 25 s, one economy day is a game day (10 min), a quarter is 3 days, a year 12 days.
