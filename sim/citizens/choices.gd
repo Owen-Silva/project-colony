@@ -56,6 +56,12 @@ var site_on_hand := false
 var site_left := 0
 var project_gain := 0
 var stage := 1
+## Lane cit-herd: per good, a day of output of the household's own finished businesses making it (sale stock: it
+## keeps working for the market past its keep while the good is short there, up to this much more).
+var sell_cap := PackedInt32Array()
+# the town's business pipeline, by DC.BUSINESS_KINDS index (filled by _pipeline during a project choice)
+var _pn_plan := PackedInt32Array()    # other households' open plans of the kind (siting, supplying, building)
+var _pn_all := PackedInt32Array()     # buildings of the kind (built or under construction) + sites still being chosen
 # best option bookkeeping during one person's choice
 var _bj := 0
 var _bjt := 0
@@ -69,6 +75,9 @@ func _init() -> void:
 	v.resize(RES)
 	lack.resize(RES)
 	need_r.resize(RES)
+	sell_cap.resize(RES)
+	_pn_plan.resize(DC.BUSINESS_KINDS.size())
+	_pn_all.resize(DC.BUSINESS_KINDS.size())
 
 ## One household review. Returns the number of decisions made (job changes + a project started).
 func review(c, h: int, tick: int) -> int:
@@ -155,6 +164,11 @@ func _snapshot(h: int) -> void:
 			home_level = int(DC.HOME_LEVEL.get(kind, 0))
 			home_pos = Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))
 	want = n_members + 1 if home_bid != 0 and beds <= n_members and adults >= 2 else n_members
+	sell_cap.fill(0)
+	for j in own_ids.size():
+		if own_done[j] == 1 and DC.UNITS_DAY.has(own_kind[j]):
+			var su: Array = DC.UNITS_DAY[own_kind[j]]
+			sell_cap[int(su[0])] += int(su[1]) * own_cap[j]
 	lack.fill(0)
 	need_r.fill(0)
 	site = 0
@@ -271,10 +285,15 @@ func _values_food() -> void:
 ## with spare goods always worth 30 %, a covered family gathers food, logs and stone for ever (any positive value
 ## beats resting); the depots fill, ALL output pauses (food included) and logs that nobody eats can fill the store
 ## until the town starves. Nobody works for goods it can neither eat, use nor sell, so past the keep it rests.
+## Lane cit-herd: a food business (a finished farm or forager of its own) keeps working for the market while food was
+## short at the last market day, up to a day of its output past the keep: families no longer each build their own
+## food, so the ones that farm sell to the rest (the market day offers what is held past RESERVE_FOOD_DAYS).
 func _food_mult() -> int:
 	if _c.hh.get_sat(hid, DC.Tier.FOOD) < BP:
 		return need_mult(DC.Tier.FOOD)
 	if held_meals >= need_2d:
+		if sell_cap[FOOD] > 0 and _c.short_days[FOOD] > 0 and held_meals < need_2d + sell_cap[FOOD]:
+			return DC.SURPLUS_BP
 		return 0
 	return DC.SURPLUS_BP
 
@@ -285,10 +304,12 @@ func _value_of(r: int, m_food: int) -> int:
 		m = m_food
 	elif lack[r] > 0:
 		m = maxi(need_mult(tier if tier >= 0 else DC.Tier.SHELTER), BP) * DC.PROJECT_BONUS_BP / BP
-	elif _c.hh.claim(hid, r) >= DC.SURPLUS_KEEP or _c.short_days[r] <= 0:
+	elif _c.hh.claim(hid, r) >= maxi(DC.SURPLUS_KEEP, sell_cap[r]) or _c.short_days[r] <= 0:
 		# TUNING (cit0): spare goods past a market day's worth are worth nothing (see _food_mult); and (shadow run) a
 		# spare good fetches its 30 % only while the market wants it (short at the last market day): unwanted stone
 		# and logs gathered "to sell" filled the crate, and a full crate pauses all output, food included.
+		# Lane cit-herd: a business keeps a day of its own output for sale (sell_cap), since one sawmill now serves the
+		# town's planks gap instead of nine each stocking 20.
 		m = 0
 	var sb: int = _c.short_bp[r]
 	if sb > 0:
@@ -568,7 +589,8 @@ func _gain_day(kind: String) -> int:
 	var hands: int = mini(2, workers.size())
 	if DC.FOOD_KINDS.has(kind):
 		var commons: int = int(DC.UNITS_DAY["forager"][1]) * DC.COMMONS_PCT / 100
-		var food_v: int = int(DC.BASE_VP[FOOD]) * need_mult(DC.Tier.FOOD) / BP
+		# lane cit-herd: or what it fetches at market while food is short there (a food business sells to the town)
+		var food_v: int = int(DC.BASE_VP[FOOD]) * maxi(need_mult(DC.Tier.FOOD), BP + _c.short_bp[FOOD]) / BP
 		return maxi(0, int(u[1]) - commons) * hands * food_v
 	var vpu: int = int(DC.BASE_VP[out]) * (BP + _c.short_bp[out]) / BP
 	var g2: int = int(u[1]) * vpu
@@ -601,8 +623,8 @@ func _choose_project(tick: int) -> bool:
 	# the rare free one went to a forager.
 	var active: int = _c.active_projects()
 	var limit_hit: bool = active >= limit
-	if limit_hit and home_bid != 0 and beds >= want:
-		return false
+	if limit_hit and home_bid != 0 and beds >= want and _c.kind_count("farm") + _c.kind_count("forager") > 0:
+		return false        # (with no food building anywhere, the starvation guard below may still start one)
 	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
 	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
 	var best := ""
@@ -643,37 +665,40 @@ func _choose_project(tick: int) -> bool:
 				return _start(best, why, tick)
 			if funded != "":
 				return _start(funded, "%d people, %d beds" % [n_members, beds], tick)
-	if limit_hit:
-		return false
-	# 2. Food: its own food buildings make less than it eats.
-	var own_food := 0
-	var food_site := false
+	# 2. Food businesses (lane cit-herd; Owen: "every family won't have a farm", they buy from each other's businesses).
+	# A family no longer builds a farm or forager to feed itself: it gathers by hand, joins the crew or buys at market,
+	# and a food business opens under the same coordinated entry as any other (below) when market food is short. The
+	# starvation guard: while food is short (this family's, or at market) and the town has no food building at all,
+	# finished, under construction or planned, the family opens one at once, ahead of the project limit.
+	_pipeline()
+	var own_food_b := false
 	for j in own_ids.size():
 		if DC.FOOD_KINDS.has(own_kind[j]):
-			if own_done[j] == 1:
-				own_food += int(DC.UNITS_DAY[own_kind[j]][1]) * mini(own_cap[j], workers.size())
-			else:
-				food_site = true
-	if own_food < need_day and not food_site:
-		var fk := "farm"
-		if _c.kind_count("forager") < DC.FORAGERS_MAX and not _failed("forager", tick):
+			own_food_b = true
+	var fk := ""
+	if not own_food_b:
+		if _pn_all[1] < DC.FORAGERS_MAX and not _failed("forager", tick) and _unlocked("forager"):
 			fk = "forager"
-		if _failed(fk, tick):
-			fk = "" if fk == "farm" else "farm"
-		if fk != "" and not _failed(fk, tick) and _unlocked(fk):
-			var fs: int = _gain_day(fk) * DC.PAYBACK_DAYS - DC.cost_vp(fk)
-			if fs > best_score:
-				best = fk
-				best_score = fs
-				why = "grows %d of the %d meals a day it eats" % [own_food, need_day]
-	# 3-4. Raw buildings and workshops for goods short at market day after day.
+		elif not _failed("farm", tick) and _unlocked("farm"):
+			fk = "farm"
+	if fk != "" and _pn_all[0] + _pn_all[1] == 0 and (food_sat < BP or _c.short_days[FOOD] > 0):
+		return _start(fk, "nobody farms and food is short (%d%% covered)" % (food_sat / 100), tick)
+	if limit_hit:
+		return false
+	if fk != "" and _entry_open(fk, FOOD):
+		var fs: int = _gain_day(fk) * DC.PAYBACK_DAYS - DC.cost_vp(fk)
+		if fs > best_score:
+			best = fk
+			best_score = fs
+			why = _entry_why(FOOD)
+	# 3-4. Raw buildings and workshops for goods short at market day after day, under the same coordinated entry.
 	if food_ok and workers.size() >= 2:
 		for kind in DC.RAW_KINDS + DC.WORKSHOP_KINDS:
 			if not _unlocked(kind) or _owns(kind) or _failed(kind, tick):
 				continue
 			var u: Array = DC.UNITS_DAY[kind]
 			var out: int = int(u[0])
-			if _c.short_days[out] < DC.SHORT_DAYS_FOR_BUILD:
+			if not _entry_open(kind, out):
 				continue
 			var inr: int = int(u[2])
 			if inr >= 0 and hh.claim(hid, inr) <= 0 and _c.short_days[inr] > 0:
@@ -682,10 +707,54 @@ func _choose_project(tick: int) -> bool:
 			if s3 > best_score:
 				best = kind
 				best_score = s3
-				why = "%s short %d market days running" % [Defs.RES_NAMES[out], _c.short_days[out]]
+				why = _entry_why(out)
 	if best == "":
 		return false
 	return _start(best, why, tick)
+
+## Lane cit-herd: the town's business pipeline, once per project choice (households ascending; the one choosing has no
+## open plan, so it never counts itself). Sites are indexed when placed, so kind_count is built + under construction.
+func _pipeline() -> void:
+	_pn_plan.fill(0)
+	for k in DC.BUSINESS_KINDS.size():
+		_pn_all[k] = _c.kind_count(DC.BUSINESS_KINDS[k])
+	var hh = _c.hh
+	for h in hh.ids():
+		var st: int = hh.plan_state[h]
+		if st == DC.Plan.NONE or h == hid:
+			continue
+		var k: int = DC.BUSINESS_KINDS.find(hh.plan_kind[h])
+		if k < 0:
+			continue
+		_pn_plan[k] += 1
+		if st == DC.Plan.SITING:
+			_pn_all[k] += 1
+
+## Coordinated entry (lane cit-herd, CITIZENS_CONTRACT 9): `kind` may open for good `out` only when no other family's
+## plan of it is open, the good was short SHORT_DAYS_FOR_BUILD market days running, and the last market's gap (wanted -
+## offered) is more than the whole pipeline of the good's kinds can make in ENTRY_COVER_DAYS at ENTRY_HANDS each.
+## Among families that qualify, the first reviewed takes it (the review cursor walks households in ascending id; the
+## best score wins within one family's choice); the next waits until the gap outgrows what is built.
+func _entry_open(kind: String, out: int) -> bool:
+	var k: int = DC.BUSINESS_KINDS.find(kind)
+	if k < 0 or _pn_plan[k] > 0:
+		return false
+	if _c.short_days[out] < DC.SHORT_DAYS_FOR_BUILD:
+		return false
+	return _c.short_gap(out) > _cover(out)
+
+## Units of good `out` the pipeline makes in ENTRY_COVER_DAYS (every business kind making it, ENTRY_HANDS each).
+func _cover(out: int) -> int:
+	var n := 0
+	for k in DC.BUSINESS_KINDS.size():
+		var u: Array = DC.UNITS_DAY[DC.BUSINESS_KINDS[k]]
+		if int(u[0]) == out:
+			n += _pn_all[k] * int(u[1])
+	return n * DC.ENTRY_HANDS * DC.ENTRY_COVER_DAYS
+
+func _entry_why(out: int) -> String:
+	return "%s short %d market days running, %d more wanted than the town's %d can cover" % [Defs.RES_NAMES[out],
+		_c.short_days[out], _c.short_gap(out) - _cover(out), _cover(out)]
 
 func _start(kind: String, why: String, tick: int) -> bool:
 	var hh = _c.hh

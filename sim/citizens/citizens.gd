@@ -578,6 +578,13 @@ func _rebuild_index() -> void:
 func kind_count(kind: String) -> int:
 	return int(_kind_n.get(kind, 0))
 
+## Lane cit-herd: how many more units of good r were wanted than offered at the last market day (0 = not short).
+func short_gap(r: int) -> int:
+	for row in _short:
+		if int(row[0]) == r:
+			return maxi(0, int(row[1]) - int(row[2]))
+	return 0
+
 func has_campfire() -> bool:
 	return _campfires.size() > 0
 

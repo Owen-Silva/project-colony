@@ -63,6 +63,13 @@ const PROJECTS_DIV := 3             # at most ceil(households / 3) private proje
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
 const MAX_BUILDERS := 3             # own adults on one project
 const FORAGERS_MAX := 2             # colony-wide: beyond this the bushes run out, so food projects become farms
+## Lane cit-herd (coordinated entry; Owen: "every family won't have a farm", 9 families planned a sawmill at once):
+## a business (FOOD_KINDS, RAW_KINDS, WORKSHOP_KINDS) opens only for a gap the town's pipeline cannot cover. The
+## pipeline is every building of the good's kinds (built, under construction, a site still being chosen), each counted
+## at ENTRY_HANDS workers for ENTRY_COVER_DAYS days of output; the gap is the last market day's wanted - offered.
+## And never a second of one kind while another family's plan of it is open (siting, supplying or building).
+const ENTRY_HANDS := 2
+const ENTRY_COVER_DAYS := 2
 
 enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY }
 const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty"]
@@ -104,6 +111,8 @@ const COMMONS := [[Defs.Res.FOOD, "forager"], [Defs.Res.LOGS, "woodcutter"], [De
 const FOOD_KINDS := ["farm", "forager"]
 const RAW_KINDS := ["woodcutter", "quarry"]
 const WORKSHOP_KINDS := ["sawmill", "mill", "bakery", "weaver", "mason"]
+## Every business kind a household opens (lane cit-herd: the pipeline counts, index order = this order).
+const BUSINESS_KINDS := ["farm", "forager", "woodcutter", "quarry", "sawmill", "mill", "bakery", "weaver", "mason"]
 
 # --- Government (plan 3) ------------------------------------------------------------------------------------
 const LAW_NAMES := ["rations", "levy", "shelter_grant", "work_day", "night_work"]
