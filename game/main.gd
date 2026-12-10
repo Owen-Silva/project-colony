@@ -50,6 +50,8 @@ const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to t
 const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of one player's things (me = my pid)
 const Player = preload("res://sim/player.gd")
 const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
+const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
+const LettersView = preload("res://ui/letters/letters_view.gd")
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -208,6 +210,7 @@ var landing_laws              # ui/landing_laws.gd (lane landing-laws): open = t
 var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's slot 7 reads this exact name)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
+var letters_ui = null         # lane letters-ui: ui/letters/letters_ui.gd, made on the first multiplayer attach (never in SP)
 var wp_markers                # mapfog: game/waypoint_markers.gd
 var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoint toggle -> sim, Surveying coordinates line
 var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
@@ -735,7 +738,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open())   # mapfog, lane econui, lane trade, lane helper
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (letters_ui != null and letters_ui.is_open())   # mapfog, lane econui, lane trade, lane helper, lane letters-ui
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -868,6 +871,8 @@ func _screen_key(e: InputEventKey) -> bool:
 		return landing_laws.key(k)
 	if _wp_open():   # mapfog: the waypoint dialog swallows keys (Enter saves)
 		return wp_dialog.key(k)
+	if letters_ui != null and letters_ui.is_open():   # lane letters-ui: the mailbox / write dialog swallow keys (L closes the mailbox)
+		return letters_ui.key(k)
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
@@ -921,6 +926,10 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
 		KEY_B: open_waypoint_here()   # mapfog
+		KEY_L:                        # lane letters-ui: the mailbox (multiplayer only; never while typing in a field)
+			if net == null or letters_ui == null or not letters_ui.is_on() or LettersView.typing(get_viewport()):
+				return false
+			letters_ui.toggle_mailbox()
 		KEY_TAB: press_menu(menus.slot_of("people"))
 		KEY_V: press_menu(menus.slot_of("command"))   # lane command: command mode (= menu slot 2)
 		KEY_G: press_menu(menus.slot_of("economy"))   # lane econui: economy window (= menu slot 6; locked before the charter)
@@ -944,6 +953,8 @@ func escape() -> void:
 		landing_laws.close()
 	elif _wp_open():   # mapfog
 		wp_dialog.close()
+	elif letters_ui != null and letters_ui.is_open():   # lane letters-ui
+		letters_ui.escape()
 	elif console.is_open():
 		console.close()
 	elif menu_bar != null and menu_bar.more_open():
@@ -2660,6 +2671,10 @@ func join_world(code: String, name: String) -> void:
 func _net_attached(s, first: bool) -> void:
 	Contract.bind_net(net)        # MP-UI hand-off 6: MY pid for the UI even if the title is gone (idempotent)
 	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
+	if letters_ui == null:        # lane letters-ui: letters exist in multiplayer only
+		letters_ui = LettersUI.new()
+		add_child(letters_ui)
+	letters_ui.attach(self, net)
 	if first:
 		_enter_world("", {})
 		hud.toast("Joined %s" % planet_name)
@@ -2672,6 +2687,8 @@ func _net_ended(why: String) -> void:
 	title.join_status(why)
 
 func _net_close() -> void:
+	if letters_ui != null:   # lane letters-ui: no session = no letters UI (button, key, panels all off)
+		letters_ui.detach()
 	if net != null:
 		net.close()
 		net.queue_free()
