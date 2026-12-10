@@ -45,6 +45,8 @@ const TechScreen = preload("res://ui/tech_screen.gd")   # stage 3 research tree 
 const MenuRegistry = preload("res://ui/menu_registry.gd")   # lane menubar: the 9 menus behind keys 1-9
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
+const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of one player's things (me = my pid)
+const Player = preload("res://sim/player.gd")
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -66,6 +68,14 @@ const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
 
 var sim
+## MP-VIEW: my pid (net/MP_CONTRACT.md 2): net.my_pid in a session, else the --me=K debug flag, else 0. Set in _attach
+## (and at boot); a change hands it to every view that declares `var me := 0` (_push_me). Never derive it elsewhere.
+var me := 0:
+	set(v):
+		if v != me:
+			me = v
+			if is_inside_tree():
+				_push_me()
 var clock
 var settings
 var sfx: Node                   # lane sfx: game/audio/sfx.gd
@@ -188,7 +198,7 @@ func _ready() -> void:
 	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)
 	world_store = WorldStore.new(worlds_dir)
 	bench_on = _arg("bench") != ""
-	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "":
+	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "" or _arg("mp-shots") != "":
 		show_title = false
 	var seed := _arg("seed").to_int() if _arg("seed") != "" else _random_seed()
 	seed = seed & 0x7fffffff
@@ -197,6 +207,9 @@ func _ready() -> void:
 		sim.new_game(seed, Defs.WORLD_W - 3, Sim.seam_row(World.new(seed), 12, 16))   # colony on the seam
 	else:
 		sim.new_game(seed)
+	if _arg("mp-players") != "":   # MP-VIEW debug: N colonies in the boot world (bench, shots), before the first attach
+		add_debug_players(sim, _arg("mp-players").to_int())
+	me = _pick_me()                # MP-VIEW: --me=K (no session at boot); pushed to the views at the end of _ready
 	clock = SimClock.new(sim)
 
 	# World layers, bottom to top: terrain chunks, object shadows + grass decor, actor/building
@@ -343,6 +356,25 @@ func _ready() -> void:
 		gs.main = self
 		gs.out_dir = _arg("game-shots")
 		add_child(gs)
+	if _arg("mp-shots") != "" and ResourceLoader.exists("res://tools/mp_view_shots.gd"):   # MP-VIEW: lane D's shots tool
+		var ms = load("res://tools/mp_view_shots.gd").new()
+		ms.main = self
+		ms.out_dir = _arg("mp-shots")
+		add_child(ms)
+	_push_me()   # MP-VIEW: every view (and the shots tool) starts with my pid
+
+## MP-VIEW debug (--mp-players=N, 2..Player.MAX; tests too): grow the world to N players, each new colony landing
+## round player 0's home (find_landing from a fixed offset per pid: the same seed always gives the same spots).
+## Player k gets colour k and no name ("Player k+1"). Uses only the sim's public add_player / find_landing.
+const MP_DEBUG_OFFSETS := [Vector2i(32, 0), Vector2i(-32, 0), Vector2i(0, 32), Vector2i(0, -32), Vector2i(32, 32)]
+static func add_debug_players(s, n: int) -> void:
+	var h: Vector2i = s.players[0].colony.home
+	for k in range(s.players.size(), clampi(n, 1, Player.MAX)):
+		var o: Vector2i = MP_DEBUG_OFFSETS[(k - 1) % MP_DEBUG_OFFSETS.size()]
+		var at: Vector2i = s.find_landing(posmod(h.x + o.x, Defs.WORLD_W), h.y + o.y)
+		if s.add_player("", "", k, at) == null:
+			push_warning("--mp-players: no colony for player %d" % k)
+			return
 
 func _add_screens() -> void:
 	console = Console.new()
@@ -408,14 +440,15 @@ static func _random_seed() -> int:
 	return r.randi() & 0x7fffffff
 
 func _reset_view() -> void:
-	_seen_x = sim.hero_x
-	_ux = sim.hero_x
+	var hx: int = MeView.hero_x(sim, me)   # MP-VIEW: the camera follows MY hero (pid 0 = the compat fields)
+	_seen_x = hx
+	_ux = hx
 	laps = 0
 	chunks.clear()
 	colony_view.reset()
 	civ_layer.reset()   # lane civs
 	caravan_layer.reset()   # lane trade
-	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
+	chunks.set_origin(snappedf(hx / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(MeView.hero_y(sim, me) / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
 
@@ -530,7 +563,7 @@ func _process(delta: float) -> void:
 	_update_left(delta)
 	_send_attack_intent()
 	# Title / game-over screen; lane landing-laws: the Landing laws card (only the landing tick runs before it).
-	var frozen: bool = title.visible or sim.game_over or (landing_laws != null and landing_laws.is_open())
+	var frozen: bool = title.visible or my_defeated() or (landing_laws != null and landing_laws.is_open())
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
@@ -539,12 +572,14 @@ func _process(delta: float) -> void:
 		_play_t += delta
 
 	# Track an unwrapped x so the camera glides across the seam instead of jumping W tiles.
-	var d := Defs.wrap_delta_sub(sim.hero_x, _seen_x)
+	# MP-VIEW: MY hero (pid 0 reads the compat fields, so one player is unchanged).
+	var hx: int = MeView.hero_x(sim, me)
+	var d := Defs.wrap_delta_sub(hx, _seen_x)
 	_ux += d
-	_seen_x = sim.hero_x
+	_seen_x = hx
 	laps = floori(float(_ux) / Defs.WORLD_W_SUB)
-	var rx := float(_ux) - float(Defs.wrap_delta_sub(sim.hero_x, sim.prev_x)) * (1.0 - alpha)
-	var ry := lerpf(float(sim.prev_y), float(sim.hero_y), alpha)
+	var rx := float(_ux) - float(Defs.wrap_delta_sub(hx, MeView.prev_x(sim, me))) * (1.0 - alpha)
+	var ry := lerpf(float(MeView.prev_y(sim, me)), float(MeView.hero_y(sim, me)), alpha)
 	render_px = Vector2(rx / SUB_PER_PX, ry / SUB_PER_PX)   # (float32 only for the debug copy)
 	var px := rx / SUB_PER_PX
 	var py := ry / SUB_PER_PX
@@ -600,7 +635,7 @@ func _process(delta: float) -> void:
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
-	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
+	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated())
 	hud.status_off("f1", hud_hidden)
 	qol_wp.update(self)   # lane qol-wp
 	target.visible = show_hud
@@ -663,7 +698,7 @@ func _send_move_intent() -> void:
 		_sent_gait = g
 		var c: Dictionary = Commands.move(sim.tick, m.x, m.y)
 		c["gait"] = g                           # sim reads it once lane/stage2 lands sprint/sneak (ignored before)
-		sim.enqueue(c)
+		_enq(c)
 
 ## Hold left: on a creature = attack it, on your building = take it down, else swing at the nearest.
 func _send_attack_intent() -> void:
@@ -679,7 +714,7 @@ func _send_attack_intent() -> void:
 		_attack_click_id = 0
 	if on != _sent_attack[0] or id != _sent_attack[1]:
 		_sent_attack = [on, id]
-		sim.enqueue(Commands.attack(sim.tick, on, id))
+		_enq(Commands.attack(sim.tick, on, id))
 
 ## lane buildmode: the mode whose free camera drives the view (command mode or Build mode), or null.
 func _free_cam():
@@ -707,7 +742,7 @@ func _notification(what: int) -> void:
 		_held.clear()
 		_left_released()
 		_right_held = false
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not sim.game_over:
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not my_defeated():
 		autosave()
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -802,7 +837,9 @@ func _screen_key(e: InputEventKey) -> bool:
 			if map_view.visible:
 				map_view.toggle_power_overlay()       # stage 3: the map's power overlay (P outside the map pauses)
 			else:
-				sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
+				var on: bool = not _pause_target()
+				_enq(Commands.set_paused(sim.tick, on))
+				_pend_note("pause", 0, int(on))   # MP-VIEW: a WORLD request in multiplayer (the session routes it)
 				ui_sound("ui_pause")
 		KEY_R: press_menu(menus.slot_of("tech"))
 		KEY_MINUS, KEY_KP_SUBTRACT: change_speed(-1)
@@ -822,11 +859,11 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_C:
 			if not map_view.visible:
 				return false
-			map_view.center_on(sim.colony.home.x + 0.5, sim.colony.home.y + 0.5)
+			map_view.center_on(my_colony().home.x + 0.5, my_colony().home.y + 0.5)
 		KEY_H:
 			if not map_view.visible:
 				return false
-			map_view.center_on(_ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
+			map_view.center_on(_ux / float(Defs.SUB), MeView.hero_y(sim, me) / float(Defs.SUB))
 		_:
 			return false
 	return true
@@ -876,14 +913,14 @@ func escape() -> void:
 func open_menu() -> void:
 	_release_hands()
 	if not _pause_target() and net == null:   # lane lockstep: the menu never pauses a shared world
-		sim.enqueue(Commands.set_paused(sim.tick, true))
+		_enq(Commands.set_paused(sim.tick, true))
 		_menu_paused = true
 	hud.open_menu(planet_name)
 
 func close_menu() -> void:
 	hud.close_menu()
 	if _menu_paused:
-		sim.enqueue(Commands.set_paused(sim.tick, false))
+		_enq(Commands.set_paused(sim.tick, false))
 		_menu_paused = false
 
 func _release_hands() -> void:
@@ -892,6 +929,8 @@ func _release_hands() -> void:
 
 ## Pause state after any still-queued pause commands land (so double-taps toggle correctly).
 func _pause_target() -> bool:
+	if sim.net_out != null:                     # MP-VIEW: multiplayer: my commands wait in the session, not in _queue
+		return _pend_value("pause", 0, int(sim.paused)) != 0
 	var p: bool = sim.paused
 	for c in sim._queue:
 		if c.get("type") == "pause":
@@ -900,17 +939,53 @@ func _pause_target() -> bool:
 
 func change_speed(d: int) -> void:
 	var s: int = sim.speed
-	for c in sim._queue:
-		if c.get("type") == "speed":
-			s = int(c.get("value"))
-	sim.enqueue(Commands.set_speed(sim.tick, clampi(s + d, 1, 3)))
+	if sim.net_out != null:                     # MP-VIEW: the local pending mirror (see _pend)
+		s = _pend_value("speed", 0, s)
+	else:
+		for c in sim._queue:
+			if c.get("type") == "speed":
+				s = int(c.get("value"))
+	_enq(Commands.set_speed(sim.tick, clampi(s + d, 1, 3)))
+	_pend_note("speed", 0, clampi(s + d, 1, 3))
 	ui_sound("ui_speed" if clampi(s + d, 1, 3) != s else "ui_deny")
+
+## MP-VIEW: the local pending mirror. In multiplayer Sim.enqueue hands a command to the session (net_out); it comes
+## back agreed INPUT_DELAY turns later (a guest's pause / speed-up as the host's grant of a WORLD request), so it never
+## sits in sim._queue for the view to peek at. The commands I sent that stack (pause, speed, crew counts) are noted
+## here as [type, id, value, msec]: double-taps and rapid + / - stack on them as they do on _queue in single player.
+## An entry goes once the agreed value equals the last value I asked for (landed, or cancelled out), or after PEND_MS
+## (refused, or clamped by the sim). Single player (no net_out) never notes anything.
+const PEND_MS := 2000
+var _pend: Array = []
+
+func _pend_note(ty: String, id: int, v: int) -> void:
+	if sim != null and sim.net_out != null:
+		_pend.append([ty, id, v, Time.get_ticks_msec()])
+
+## The value `ty` (for id) will have once my pending commands land; `now` = the agreed value.
+func _pend_value(ty: String, id: int, now: int) -> int:
+	var t := Time.get_ticks_msec()
+	while not _pend.is_empty() and t - int(_pend[0][3]) > PEND_MS:   # (noted in time order: the oldest go first)
+		_pend.pop_front()
+	var last := -1
+	for i in range(_pend.size() - 1, -1, -1):
+		if _pend[i][0] == ty and int(_pend[i][1]) == id:
+			last = i
+			break
+	if last < 0:
+		return now
+	var v := int(_pend[last][2])
+	if v == now:                                # landed (or my taps cancelled out): nothing of `ty` is pending
+		for i in range(_pend.size() - 1, -1, -1):
+			if _pend[i][0] == ty and int(_pend[i][1]) == id:
+				_pend.remove_at(i)
+	return v
 
 func _enqueue_ui_command(cmd: Dictionary) -> void:
 	if String(cmd.get("type", "")) == "cheat" and String(cmd.get("name", "")) == "citizens" and prefs != null:
 		prefs.citizens = String(cmd.get("args", ["on"])[0]) == "on"   # lane cit-bal: /citizens on|off is the saved setting
 		prefs.save_cfg()
-	sim.enqueue(cmd)
+	_enq(cmd)
 
 # --- Hand + menu bar (lane menubar) ------------------------------------------------------------
 
@@ -920,7 +995,7 @@ func _enqueue_ui_command(cmd: Dictionary) -> void:
 func _setup_menus() -> void:
 	menu_bar = hud_colony.menu_bar
 	menus = MenuRegistry.new()
-	menus.sandbox = func(): return sim != null and sim.colony != null and sim.colony.sandbox   # lane sandbox: nothing locked
+	menus.sandbox = func(): return sim != null and my_colony() != null and my_colony().sandbox   # lane sandbox: nothing locked
 	# lane buildmode: slot 1 = Build mode (free camera + docked picker); it also counts as open while E's full picker is up
 	menus.register("build", {"open": build_mode.enter, "close": close_build,
 		"is_open": func(): return build_mode.is_active() or inventory.is_open()})
@@ -1079,9 +1154,10 @@ func open_econ() -> void:
 
 ## Menu slot 6's lock rule: the colony has a chartered economy (colony.econ from the econ core, stage 4).
 func econ_chartered() -> bool:
-	if sim == null or sim.colony == null or not "econ" in sim.colony or sim.colony.econ == null:
+	var c = my_colony() if sim != null else null   # MP-VIEW: my colony's charter
+	if c == null or not "econ" in c or c.econ == null:
 		return false
-	return bool(sim.colony.econ.chartered())
+	return bool(c.econ.chartered())
 
 func open_tech() -> void:
 	_release_hands()
@@ -1192,10 +1268,10 @@ func _on_new_world(id: String) -> void:
 ## the crate down), so the card is read over the landed camp, not an empty world. The card stamps its pick with the
 ## tick after it, so the pick is still an ordinary command, applied at the start of the next step.
 func _open_landing_laws() -> void:
-	if landing_laws == null or net != null or sim.colony.cit == null or sim.colony.sandbox:
+	if landing_laws == null or net != null or my_colony().cit == null or my_colony().sandbox:
 		return
-	var host = sim.colony.cit_host
-	if host != null and not host.landed and not sim.paused and not sim.game_over:
+	var host = my_colony().cit_host
+	if host != null and not host.landed and not sim.paused and not my_defeated():
 		sim.step()
 	if landing_laws.open():
 		hud_survival.close_help()
@@ -1238,7 +1314,7 @@ func save_world() -> String:
 	var meta: Dictionary = world_store.world_meta(world_id)
 	meta["recent"] = recent.duplicate()
 	meta["hand"] = build_kind
-	if sim.colony.sandbox:
+	if my_colony().sandbox:
 		meta["world_type"] = "sandbox"          # lane sandbox: the world list tag follows /sandbox on|off
 	else:
 		meta.erase("world_type")
@@ -1249,10 +1325,63 @@ func save_world() -> String:
 	_play_t = 0.0
 	return world_store.save_sim(world_id, sim, Settings.VERSION)
 
+## MP-VIEW: my pid for the attached sim: the session's (net.my_pid) when one is attached, else the --me=K debug flag,
+## else 0; clamped to the sim's players so a bad flag (or a pid not in this world yet) never indexes past them.
+func _pick_me() -> int:
+	var k := 0
+	if net != null and int(net.my_pid) >= 0:
+		k = int(net.my_pid)
+	elif _arg("me") != "":
+		k = _arg("me").to_int()
+	if sim == null:
+		return 0
+	return clampi(k, 0, sim.players.size() - 1)
+
+## MP-VIEW: hand `me` to every node under main that declares it (`var me := 0`), and to main's own helper objects that
+## live outside the tree (RefCounted views held in a main variable). Runs at every attach and whenever `me` changes;
+## never per frame (it walks the tree).
+func _push_me() -> void:
+	for n in find_children("*", "", true, false):
+		if n != net and "me" in n:
+			n.me = me
+	for prop in get_property_list():
+		if (int(prop.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0 or String(prop.name) == "net":
+			continue
+		var o: Variant = get(prop.name)
+		if typeof(o) == TYPE_OBJECT and is_instance_valid(o) and not (o is Node) and "me" in o:
+			o.me = me
+
+## MP-VIEW: the view's reads of MY things. me == 0 reads the compat fields exactly as before (one player: unchanged).
+func my_colony():
+	return sim.colony if me == 0 else MeView.colony(sim, me)
+
+## MP-VIEW: frozen / game over is MY player's `defeated` (sim.game_over is the acting player's = player 0's).
+func my_defeated() -> bool:
+	if sim == null:
+		return false
+	return sim.game_over if me == 0 else bool(MeView.player(sim, me).defeated)
+
+func my_hero_tile() -> Vector2i:
+	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)
+
+func my_hero_step(t: Vector2i) -> String:
+	return sim.hero_step(t) if me == 0 else sim.hero_step_for(t, me)
+
+func my_placement_error(kind: String, x: int, y: int) -> String:
+	return sim.placement_error(kind, x, y) if me == 0 else sim.placement_error_for(kind, x, y, me)
+
 ## mp (lane lockstep): a multiplayer world: never touch the sim's state here (every machine must keep the same).
-func _attach(s, mp := false) -> void:
+## keep (MP-VIEW): a re-attach after a join (the session's attached(s, false)): every machine re-loaded the same world
+## at the same turn, so the camera (unwrapped x, laps, floating origin), the map, build mode, the open screens, the Esc
+## menu, held keys and the selection all stay; only the views that hold the old Sim object are re-pointed.
+func _attach(s, mp := false, keep := false) -> void:
 	sim = s
-	if sleep != null:
+	var k := _pick_me()   # MP-VIEW: before the view resets, so the camera lands on MY hero
+	if k != me:
+		me = k            # (the setter pushes it)
+	else:
+		_push_me()
+	if sleep != null and not keep:
 		sleep.wake_up("")               # lane qol: a load / new game never starts asleep
 	if not mp:
 		sim.paused = false          # a loaded world always starts running (older saves stored the Esc menu's pause)
@@ -1260,6 +1389,13 @@ func _attach(s, mp := false) -> void:
 	clock.reset()
 	trade_screen.sim = s   # lane trade
 	chunks.setup(sim.world)
+	if keep:
+		_repoint_view()
+		map_view.reset(s)
+		_setup_minimap()
+		if cit_ui != null: cit_ui.sync()
+		return
+	_pend.clear()
 	_reset_view()
 	end_build()
 	deselect()
@@ -1293,6 +1429,19 @@ func _attach(s, mp := false) -> void:
 	_autosave_t = 0.0
 	if cit_ui != null: cit_ui.sync()   # lane cit-ui
 
+## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
+## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
+func _repoint_view() -> void:
+	chunks.clear()
+	colony_view.reset()
+	civ_layer.reset()
+	caravan_layer.reset()
+	if selected_id != 0:
+		if my_colony().building(selected_id) != null:
+			select_building(selected_id)        # (the building panel re-reads the re-loaded sim)
+		else:
+			deselect()
+
 func load_latest() -> void:
 	if world_id != "" and world_store.has_save(world_id):
 		if play_world(world_id):
@@ -1311,7 +1460,7 @@ func load_latest() -> void:
 func quit_to_title() -> void:
 	if _menu_paused:
 		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
-	if playing and not sim.game_over:
+	if playing and not my_defeated():
 		_autosave_t = 0.0
 		var err := save_world()
 		if err != "" and Time.get_ticks_msec() - _quit_fail_ms > QUIT_RETRY_MS:
@@ -1324,7 +1473,8 @@ func quit_to_title() -> void:
 				hud._toast_until = Time.get_ticks_msec() + LOAD_NOTE_MS
 			print("Project Colony: Save & Quit could not save world '%s': %s" % [world_id, err])
 			return
-		hud.toast("Autosaved" if err == "" else "Left without saving: " + err)
+		if not _is_guest():                # MP-VIEW: a guest saves nothing (save_world returns ""): never "Autosaved"
+			hud.toast("Autosaved" if err == "" else "Left without saving: " + err)
 	_net_close()
 	playing = false
 	close_map()
@@ -1343,7 +1493,20 @@ func _auto_path(i: int) -> String:
 func autosave() -> void:
 	_autosave_t = 0.0
 	var err := save_world()
+	if _is_guest():
+		return                         # MP-VIEW: a guest never saves (the host owns the world): no "Autosaved"
 	hud.toast("Autosaved" if err == "" else "Autosave failed: " + err)
+
+## MP-VIEW: every command the view makes. --me=K with no session (a local --mp-players world): my PLAYER commands carry
+## by = K so they act on MY colony, as a session stamps them (WORLD ones carry none: the sim drops a player's WORLD
+## command). me == 0 or any session: exactly Sim.enqueue.
+func _enq(cmd: Dictionary) -> void:
+	if me != 0 and sim.net_out == null and Commands.scope_of(String(cmd.get("type", ""))) == Commands.PLAYER:
+		cmd["by"] = me
+	sim.enqueue(cmd)
+
+func _is_guest() -> bool:
+	return net != null and net.role == "client"
 
 func _dev_autosave() -> String:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(save_dir))
@@ -1370,7 +1533,7 @@ func toggle_map() -> void:
 
 func open_map() -> void:
 	_end_map_slide()   # lane qol: a plain open (M / 3) is never half faded
-	map_view.open(sim, _ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
+	map_view.open(sim, _ux / float(Defs.SUB), MeView.hero_y(sim, me) / float(Defs.SUB))
 	world_root.visible = false
 	_release_hands()
 
@@ -1439,7 +1602,13 @@ static func status_text(paused: bool, speed: int, z: float) -> String:
 
 func _update_hud() -> void:
 	if not sim.events.is_empty():
-		hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
+		if MeView.is_mp(sim):   # MP-VIEW: the newest of MY messages (to me, or to everyone)
+			for i in range(sim.events.size() - 1, -1, -1):
+				if MeView.event_is_mine(sim, i, me):
+					hud.toast(sim.events[i])
+					break
+		else:
+			hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
 		sim.events.clear()
 		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
 	hud.set_status(status_text(sim.paused, sim.speed, zoom))
@@ -1448,8 +1617,8 @@ func _update_hud() -> void:
 	if build_mode != null and build_mode.is_active():
 		build_mode.sync_hero_bars()   # lane buildmode: the hero's Health / Pack bars stay hidden in Build mode
 	if storage_screen.is_open():
-		var sb = sim.colony.building(storage_screen.storage_id)
-		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or sim.hero_down > 0:
+		var sb = my_colony().building(storage_screen.storage_id)
+		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or MeView.hero_down(sim, me) > 0:
 			storage_screen.close()          # knocked out, teleported or the building is gone
 		else:
 			storage_screen.refresh(sim)
@@ -1462,7 +1631,7 @@ func _update_hud() -> void:
 	if not hud.debug_label.visible:
 		_worst_frame_ms = 0.0
 		return
-	var t: Vector2i = sim.hero_tile()
+	var t: Vector2i = my_hero_tile()
 	hud.debug_label.text = "\n".join([
 		"FPS %d   frame %.2f ms (worst %.1f)" % [Engine.get_frames_per_second(), _frame_ms, _worst_frame_ms],
 		"Sim %d ticks/s (target %d at %dx)%s   tick %d" % [clock.ticks_last_second, Defs.TICK_RATE * sim.speed, sim.speed, "  PAUSED" if sim.paused else "", sim.tick],
@@ -1518,7 +1687,7 @@ static func break_reach() -> int:
 	return mini(BREAK_REACH, Defs.HERO_REACH)
 
 func _dist(t: Vector2i) -> int:
-	return Defs.tile_dist(sim.hero_tile(), t)
+	return Defs.tile_dist(my_hero_tile(), t)
 
 ## The finished-or-site building under a tile, or 0.
 func building_at(t: Vector2i) -> int:
@@ -1536,22 +1705,22 @@ func _left_press(sp: Vector2) -> void:
 		_attack_click_id = cid          # hold to keep swinging at it (in reach)
 		var c = sim.creatures.by_id(cid)
 		if c != null:
-			colony_view.hero_face = Vector2(Defs.wrap_delta_sub(c.x, sim.hero_x), c.y - sim.hero_y).normalized()
+			colony_view.hero_face = Vector2(Defs.wrap_delta_sub(c.x, MeView.hero_x(sim, me)), c.y - MeView.hero_y(sim, me)).normalized()
 		return
 	var t := screen_to_tile(sp)
 	var bid := building_at(t)
 	if bid != 0:
-		var b = sim.colony.building(bid)
+		var b = my_colony().building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
 			_left_mode = "decon"
 			_decon_id = bid
 		return
-	if build_kind == Contract.ROAD and sim.colony.is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
-		sim.enqueue(Commands.road_remove(sim.tick, t.x, t.y))   # road tool: left on a road takes it up (refund)
+	if build_kind == Contract.ROAD and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
+		_enq(Commands.road_remove(sim.tick, t.x, t.y))   # road tool: left on a road takes it up (refund)
 		ui_sound("ui_cancel")
 		_left_mode = ""
 		return
-	if sim.hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
+	if my_hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
 
 func _left_released() -> void:
@@ -1564,7 +1733,7 @@ func _left_released() -> void:
 func _update_left(delta: float) -> void:
 	if _left_mode != "decon" or not _left_held:
 		return
-	var b = sim.colony.building(_decon_id)
+	var b = my_colony().building(_decon_id)
 	if b == null or _modal() or map_view.visible or building_at(screen_to_tile(_mouse_pos())) != _decon_id:
 		decon_t = 0.0
 		if b == null:
@@ -1575,9 +1744,9 @@ func _update_left(delta: float) -> void:
 	decon_t += delta
 	if decon_t >= DECON_HOLD_S:
 		if b.done:
-			sim.enqueue(Contract.deconstruct(sim.tick, _decon_id))
+			_enq(Contract.deconstruct(sim.tick, _decon_id))
 		else:
-			sim.enqueue(Commands.cancel(sim.tick, _decon_id))   # a site: cancel = full refund
+			_enq(Commands.cancel(sim.tick, _decon_id))   # a site: cancel = full refund
 		ui_sound("ui_cancel")
 		if selected_id == _decon_id:
 			deselect()
@@ -1650,12 +1819,12 @@ func try_place() -> bool:
 		hud.toast("Zoom the map in to place buildings")
 		ui_sound("ui_deny")
 		return false
-	var err: String = sim.placement_error(build_kind, ghost_tile.x, ghost_tile.y)
+	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y)
 	if err != "":
 		hud.toast("Can't build here: " + err)
 		ui_sound("ui_deny")
 		return false
-	sim.enqueue(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
+	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
 	_last_place = ghost_tile
 	ui_sound("ui_place")
 	return true
@@ -1705,7 +1874,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		fy = w[1] / Defs.TILE_PX
 	# Footprint centred on the cursor.
 	ghost_tile = Vector2i(posmod(floori(fx - (size.x - 1) * 0.5), Defs.WORLD_W), floori(fy - (size.y - 1) * 0.5))
-	var err: String = sim.placement_error(build_kind, ghost_tile.x, ghost_tile.y)
+	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y)
 	if map_view.visible and err == "" and not map_view.can_place():
 		err = "zoom the map in to place"
 	ghost_ok = err == ""
@@ -1724,7 +1893,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 ## Why the road tool can't pave tile t ("" = it can). A read-only mirror of sim/industry.gd road(); the
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
 func road_error(t: Vector2i) -> String:
-	var c = sim.colony
+	var c = my_colony()
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
@@ -1748,7 +1917,7 @@ func _lay_road(t: Vector2i, loud: bool) -> bool:
 			hud.toast("Can't lay road: " + err)
 			ui_sound("ui_deny")
 		return false
-	sim.enqueue(Commands.road(sim.tick, t.x, t.y))
+	_enq(Commands.road(sim.tick, t.x, t.y))
 	ui_sound("ui_road")
 	return true
 
@@ -1764,7 +1933,7 @@ func _hold_road() -> void:
 	for i in range(1 if steps <= 2 * PLACE_REACH else steps, steps + 1):   # a stale start: just this tile
 		var p := Vector2i(posmod(from.x + roundi(float(dx * i) / steps), Defs.WORLD_W), from.y + roundi(float(dy * i) / steps))
 		if _dist(p) <= PLACE_REACH and road_error(p) == "":
-			sim.enqueue(Commands.road(sim.tick, p.x, p.y))
+			_enq(Commands.road(sim.tick, p.x, p.y))
 			ui_sound("ui_road")             # Sfx's 40 ms same-id gap keeps a fast drag from machine-gunning
 
 var _road_err := "-"
@@ -1811,7 +1980,7 @@ func _update_target() -> void:
 		target.set_target(false)
 		return
 	if _left_mode == "decon" and _decon_id != 0:
-		var b = sim.colony.building(_decon_id)
+		var b = my_colony().building(_decon_id)
 		if b != null:
 			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "decon", decon_t / DECON_HOLD_S)
 			return
@@ -1819,13 +1988,13 @@ func _update_target() -> void:
 	var d := _dist(t)
 	var bid := building_at(t)
 	if bid != 0 and d <= PLACE_REACH:
-		var b = sim.colony.building(bid)
+		var b = my_colony().building(bid)
 		target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
 		return
-	if sim.hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
+	if my_hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
 		var crack := -1.0
-		if sim.hero_gather == Defs.tkey(t.x, t.y):
-			crack = sim.hero_work_frac()
+		if MeView.hero_gather(sim, me) == Defs.tkey(t.x, t.y):
+			crack = sim.hero_work_frac() if me == 0 else sim.hero_work_frac_for(me)
 		target.set_target(true, t, Vector2i.ONE, "break", crack)
 		return
 	target.set_target(false)
@@ -1844,30 +2013,34 @@ func deselect() -> void:
 
 func request_cancel_selected() -> void:
 	if selected_id != 0:
-		sim.enqueue(Commands.cancel(sim.tick, selected_id))
+		_enq(Commands.cancel(sim.tick, selected_id))
 		ui_sound("ui_cancel")
 		deselect()
 
 func _on_workers_delta(d: int) -> void:
-	var b = sim.colony.building(selected_id)
+	var b = my_colony().building(selected_id)
 	if b == null:
 		return
 	# Lane cit-crew2: in a citizens world a public building's + / - is cit_staff (the count stays Owen's; free crew
 	# fill the rest on their own), and + with no free crew member says so instead of doing nothing.
-	var pub: bool = sim.colony.cit_host != null and int(b.get("own", 0)) == 0
+	var pub: bool = my_colony().cit_host != null and int(b.get("own", 0)) == 0
 	var ty := "cit_staff" if pub else "workers"
 	var n: int = b.workers
-	for c in sim._queue:      # stack rapid clicks on top of still-queued changes
-		if c.get("type") == ty and int(c.get("id")) == selected_id:
-			n = int(c.get("n"))
+	if sim.net_out != null:   # MP-VIEW: multiplayer: stack on my commands still in the session (the pending mirror)
+		n = _pend_value(ty, selected_id, n)
+	else:
+		for c in sim._queue:      # stack rapid clicks on top of still-queued changes
+			if c.get("type") == ty and int(c.get("id")) == selected_id:
+				n = int(c.get("n"))
 	if pub and d > 0 and n >= b.workers:
-		var why: String = HostColony.no_crew_reason(sim.colony)
+		var why: String = HostColony.no_crew_reason(my_colony())
 		if why != "":
 			hud.toast(why)
 	if pub:
-		sim.enqueue({"type": "cit_staff", "tick": sim.tick, "id": selected_id, "n": n + d})
+		_enq({"type": "cit_staff", "tick": sim.tick, "id": selected_id, "n": n + d})
 	else:
-		sim.enqueue(Commands.set_workers(sim.tick, selected_id, n + d))
+		_enq(Commands.set_workers(sim.tick, selected_id, n + d))
+	_pend_note(ty, selected_id, n + d)
 
 ## The creature drawn under a screen point (within its sprite), or 0.
 func creature_at(sp: Vector2) -> int:
@@ -1897,16 +2070,16 @@ func sub_to_screen(x: int, y: int) -> Vector2:
 func _update_gather() -> void:
 	var want := -1
 	if _left_held and _left_mode == "gather" and not _modal() and move_override == null and not map_view.visible \
-			and sim.hero_down == 0 and not title.visible:
+			and MeView.hero_down(sim, me) == 0 and not title.visible:
 		var mt := screen_to_tile(_mouse_pos())
-		if sim.can_hero_gather(mt) and _dist(mt) <= break_reach():
+		if (sim.can_hero_gather(mt) if me == 0 else sim.can_hero_gather_for(mt, me)) and _dist(mt) <= break_reach():
 			want = Defs.tkey(mt.x, mt.y)
-	var stale: bool = want >= 0 and sim.hero_gather != want and sim.tick > _sent_gather_tick + 1
+	var stale: bool = want >= 0 and MeView.hero_gather(sim, me) != want and sim.tick > _sent_gather_tick + 1
 	if want != _sent_gather or stale:
 		_sent_gather = want
 		_sent_gather_tick = sim.tick
 		var p := Defs.key_tile(want) if want >= 0 else Vector2i(-1, 0)
-		sim.enqueue(Commands.gather(sim.tick, p.x, p.y))
+		_enq(Commands.gather(sim.tick, p.x, p.y))
 
 # --- Waypoints (lane mapfog) ------------------------------------------------------------
 
@@ -1927,7 +2100,7 @@ func open_waypoint_here() -> void:
 	if sim == null or sim.get("explore") == null:
 		return
 	_release_hands()
-	var t: Vector2i = sim.hero_tile()
+	var t: Vector2i = my_hero_tile()
 	wp_dialog.open_new(sim, t.x, t.y)
 
 ## Map right click on a waypoint mark: edit it. False when there is none (or no map support yet).
@@ -1983,7 +2156,7 @@ func join_world(code: String, name: String) -> void:
 
 ## A world from the session: the first one (we joined) or a re-load after someone else joined (same view).
 func _net_attached(s, first: bool) -> void:
-	_attach(s, true)
+	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
 	if first:
 		_enter_world("", {})
 		hud.toast("Joined %s" % planet_name)
