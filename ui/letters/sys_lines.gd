@@ -21,12 +21,13 @@ var root: Control
 var box: VBoxContainer
 var session = null
 var avoid: Control = null       # a bottom-left card to sit above while it shows (the selection panel's card)
+var covered: Callable           # true while a full screen / modal is up: the lines hide (they share layer 8)
 var shown: Array = []           # [{line, node, until}] oldest first (tests read it)
 var builds := 0                 # tests: chips built (one per line, never per frame)
 var _now_override := -1         # tests / shots: a fixed clock
 
 func _init() -> void:
-	layer = 8                     # over the goal cards (7) that fill the bottom-left early on; under the goal panel (9), toasts (10) and modals (12)
+	layer = 8                     # over the goal cards (7) that fill the bottom-left early on; under the goal panel (9), toasts (10) and modals (12); hidden while a full screen (also 8) is open
 	root = Control.new()
 	root.name = "SysLines"
 	GameTheme.apply(root)
@@ -85,6 +86,7 @@ func _add(ln: Dictionary, until: int) -> void:
 	while shown.size() > MAX_SHOWN:
 		(shown.pop_front().node as Node).queue_free()
 	_place()
+	_cover()
 	set_process(true)
 
 func _process(_dt: float) -> void:
@@ -101,8 +103,16 @@ func _process(_dt: float) -> void:
 			(e.node as CanvasItem).modulate.a = clampf(float(left) / FADE_MS, 0.0, 1.0)
 	if gone or avoid != null:
 		_place()
+	_cover()
 	if shown.is_empty():
 		set_process(false)
+
+## Hide the lines while a full screen (also layer 8, drawn over or under depending on tree order) or a modal is
+## open; they keep ageing and come back when it closes. Runs only while a line is shown.
+func _cover() -> void:
+	var hide_now: bool = covered.is_valid() and bool(covered.call())
+	if root.visible == hide_now:
+		root.visible = not hide_now
 
 func _place() -> void:
 	if not root.is_inside_tree():
