@@ -8,6 +8,7 @@ signal title_pressed
 signal place_storage_pressed      # the STORAGE FULL banner's button (storage in hand; see _on_place_storage)
 
 const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 
@@ -32,6 +33,7 @@ var help_more: Button             # qa-1210: "More keys" / "Fewer keys" (starter
 var help_label: Label
 var help_full := false            # the card shows HELP_TEXT (true) or STARTER_TEXT
 var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click "Place storage"
+var _help_bar := Rect2()          # polish-1210: the resource bar rect the Controls card was last placed against
 var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
 const BANNER_MIN_W := 150         # art px: the narrowest the banner text wraps to before it gives up and centres
 
@@ -215,8 +217,22 @@ func _place_help() -> void:
 	var y := _card.position.y + maxf(_card.size.y, _card.get_combined_minimum_size().y) + 3 * k
 	var view_h := root.size.y if root.size.y > 0.0 else float(get_viewport().get_visible_rect().size.y)
 	var sz := help.get_combined_minimum_size()
+	# polish-1210 (1366x768 shot 12): the card reached over the left end of the centred resource bar and hid the
+	# family count. When the two would overlap and the card still fits below the bar, it hangs under the bar instead.
+	var bar := _bar_rect()
+	_help_bar = bar
+	if bar.has_area() and 6 * k + sz.x > bar.position.x and y < bar.end.y and y + sz.y > bar.position.y \
+			and bar.end.y + 3 * k + sz.y <= view_h - 3 * k:
+		y = bar.end.y + 3 * k
 	help.position = Vector2(6 * k, maxf(minf(y, view_h - 3 * k - sz.y), 0.0))
 	help.size = sz
+
+## The colony HUD's resource bar (empty: no colony HUD, or the bar is hidden). One rect read.
+func _bar_rect() -> Rect2:
+	var hc = get_parent().get("hud_colony") if get_parent() != null else null
+	if hc != null and is_instance_valid(hc) and hc.has_method("top_rect"):
+		return hc.top_rect()
+	return Rect2()
 
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
@@ -274,16 +290,10 @@ func _build_game_over() -> void:
 	game_over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	game_over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
-## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00.
+## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00. The time is the citizens town log's
+## own (sim/citizens/defs_cit.gd clock_text), so the log and this clock never disagree (QA 12-10).
 static func clock_text(day: int, t: int) -> String:
-	var hours: float
-	if t < Defs.NIGHT_START:
-		hours = 6.0 + 14.0 * t / Defs.NIGHT_START
-	else:
-		hours = 20.0 + 10.0 * (t - Defs.NIGHT_START) / (Defs.DAY_TICKS - Defs.NIGHT_START)
-	var h := int(hours) % 24
-	var mins := int((hours - floorf(hours)) * 60.0)
-	return "Day %d  %02d:%02d" % [day, h, mins]
+	return "Day %d  %s" % [day, DC.clock_text(t)]
 
 ## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
 func set_coords(text: String) -> void:
@@ -421,6 +431,8 @@ func refresh(sim) -> void:
 			_place_banner(false)
 	else:
 		banner.visible = false
+	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
+		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	clock_bar.queue_redraw()

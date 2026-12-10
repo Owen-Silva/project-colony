@@ -42,6 +42,7 @@ const MAX_ART := Vector2(720, 400)   # panel cap in art px (ultra-wide screens)
 const SCROLLBAR_W := 8           # catalog scrollbar width in art px (the theme art is 8 px wide)
 const BLOCK_GAP := 8             # art px between category blocks side by side (tiles in a block: 4)
 const SLOT_NAME_W := 30          # art px a recent-slot name may use (slot 34, frame 2 each side)
+const K_FROM_BIG := 1000         # polish-1210: short_num's k style starts here in a column that reaches 10k
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
@@ -71,6 +72,7 @@ var _slot_names: Array = []
 var _stock_labels: Array = []
 var _cap_label: Label
 var _stock_tip_key := PackedInt64Array()   # lane fix-screens: per resource (public << 32 | total) the row tip was made for
+var _shown := PackedInt32Array()           # polish-1210: the stock column's shown counts (reused: no alloc per refresh)
 var _pack_box: Control
 var _pack_head: Label
 var _pack_labels: Array = []
@@ -311,12 +313,18 @@ func refresh(sim) -> void:
 		_apply_locks(sim)
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
 	var cit = UiApi.cit(sim)              # lane fix-screens: one stock rule everywhere (the HUD bar's): with citizens on
+	if _shown.size() != Defs.RES_COUNT:
+		_shown.resize(Defs.RES_COUNT)
+	var top := 0
 	for r in Defs.RES_COUNT:              # a count is the PUBLIC share (a site takes only that share), families' extra in the tip
+		var n0 := int(c.stock[r])
+		_shown[r] = clampi(int(cit.public_stock(r)), 0, n0) if cit != null else n0
+		top = maxi(top, _shown[r])
+	var kf: int = K_FROM_BIG if top >= 10000 else 10000   # polish-1210: one style down the column ("9.9k" over "10k", never "9999")
+	for r in Defs.RES_COUNT:
 		var n := int(c.stock[r])
-		var shown := n
-		if cit != null:
-			shown = clampi(int(cit.public_stock(r)), 0, n)
-		_show_amount(_stock_labels[r], r, shown, true)
+		var shown := _shown[r]
+		_show_amount(_stock_labels[r], r, shown, true, kf)
 		var key := (shown << 32) | n if cit != null else -1
 		if _stock_tip_key.size() != Defs.RES_COUNT:
 			_stock_tip_key.resize(Defs.RES_COUNT)
@@ -332,7 +340,10 @@ func refresh(sim) -> void:
 				tip += "\nFamilies hold %d more: theirs, the government can't use them." % (n - shown)
 		if row.tooltip_text != tip:
 			row.tooltip_text = tip
-	_cap_label.text = "%s / %s" % [short_num(int(c.stock_total())), short_num(int(c.capacity()))]
+	var tot := int(c.stock_total())
+	var cap := int(c.capacity())
+	var kc: int = K_FROM_BIG if maxi(tot, cap) >= 10000 else 10000
+	_cap_label.text = "%s / %s" % [short_num(tot, kc), short_num(cap, kc)]
 	var has := Contract.has_pack(sim)
 	_pack_box.visible = has
 	if has:
@@ -827,8 +838,8 @@ func _res_grid(parent: Control) -> GridContainer:
 
 ## Pack: resources you carry none of are hidden (the four basics always show). Colony stock (`all`): every
 ## resource always shows, zero dimmed, so the box lists the whole economy.
-func _show_amount(l: Label, r: int, n: int, all: bool = false) -> void:
-	l.text = short_num(n)
+func _show_amount(l: Label, r: int, n: int, all: bool = false, k_from: int = 10000) -> void:
+	l.text = short_num(n, k_from)
 	var row := l.get_parent() as Control
 	row.visible = all or n > 0 or r < 4
 	row.modulate.a = 0.5 if all and n == 0 else 1.0
@@ -836,9 +847,13 @@ func _show_amount(l: Label, r: int, n: int, all: bool = false) -> void:
 ## A count in at most 4 characters (9999, 10k, 999k, 1.2M, 12M): the stock column keeps the width it has with
 ## 4-digit stock, so a sandbox's 5- and 6-digit stock doesn't squeeze the catalog and push a group below the
 ## fold (QA V-3). Exact numbers: the Storage screen and the Overview.
-static func short_num(n: int) -> String:
-	if n < 10000:
+## k_from (polish-1210): where the k style starts. A column whose biggest number is 10k or more passes K_FROM_BIG,
+## so 1000..9999 read "1.0k".."9.9k" next to "10k" instead of a bare "9999" (rounded down, like the rest).
+static func short_num(n: int, k_from: int = 10000) -> String:
+	if n < k_from:
 		return str(n)
+	if n < 10000:
+		return "%d.%dk" % [n / 1000, (n / 100) % 10]
 	if n < 1000000:
 		return "%dk" % (n / 1000)
 	if n < 10000000:

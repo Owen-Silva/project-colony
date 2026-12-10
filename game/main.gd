@@ -1115,8 +1115,16 @@ func _more_action(a: String) -> void:
 		"console":
 			open_console("")
 		"overview":
+			# QA 12-10: the colony overview itself. With citizens on, slot 4 / Tab is the People screen, so going
+			# through press_menu("people") opened People under this row's name.
 			if not overview.is_open():
-				press_menu(menus.slot_of("people"))
+				_release_hands()
+				hud_survival.close_help()
+				if storage_screen.is_open():
+					storage_screen.close()
+				menus.close_all()
+				overview.open(sim)
+				menu_bar.sync_open()
 
 ## Hold `kind` ("" = empty hand). Lane qol (off-hand, Minecraft-like): remember = a pick (Build picker, a new
 ## building): the building held before goes to the one off-hand slot (`recent`); the wheel / F / a click on the slot

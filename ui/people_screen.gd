@@ -55,7 +55,6 @@ var _open := false
 var _since := 0.0
 var _crest_api = null
 var _log_raw := "\u0001"          # the town log lines the footer was made from (rebuilt only when they change)
-static var _stamp_rx: RegEx = null
 var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel)
 
 func _init() -> void:
@@ -287,12 +286,9 @@ func refresh() -> void:
 	var lg := UiApi.town_log(s, LOG_SHOWN)
 	lg.reverse()
 	var raw := "\n".join(lg) if not lg.is_empty() else ""
-	if raw != _log_raw:                  # lane fix-screens: restamped in the HUD clock only when the log changes
+	if raw != _log_raw:                  # set only when the log changes (its stamps are the HUD clock's: DC.clock_text)
 		_log_raw = raw
-		var shown: Array = []
-		for line in lg:
-			shown.append(hud_stamp(String(line)))
-		_put(log_label, "\n".join(shown))
+		_put(log_label, raw)
 		log_label.tooltip_text = log_label.text
 		log_label.mouse_filter = Control.MOUSE_FILTER_PASS if raw != "" else Control.MOUSE_FILTER_IGNORE
 
@@ -341,32 +337,10 @@ func _fill_detail(c: Dictionary) -> void:
 			if String(pair[1]) == "":
 				EUI.note(why_box, String(pair[0])).add_theme_color_override(&"font_color", DIM_TEXT)   # the "Day N" row
 				continue
-			# the hover is "Day N HH:MM <whole line><scores>" (a trimmed "..." row's full text); lane fix-screens: its time
-			# written on the HUD clock
-			var l := EUI.hover_label(why_box, String(pair[0]), hud_stamp(String(pair[1])))
+			# the hover is "Day N HH:MM <whole line><scores>" (a trimmed "..." row's full text), on the HUD clock
+			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-
-## lane fix-screens: the town log is stamped by the citizens sim with DC.clock_text (a straight 24 h over the day's
-## ticks, sunrise 06:00), the HUD clock with SurvivalHud.clock_text (day 06:00-20:00 over NIGHT_START ticks, night
-## 20:00-06:00 over the rest), so "Day 16 14:27" in the log was the HUD's 13:02. This turns a log line's leading
-## "Day N HH:MM" back into its tick (to within a log minute) and writes it the HUD's way; other text is unchanged.
-## Keep in step with ui/survival_hud.gd clock_text and sim/citizens/defs_cit.gd clock_text.
-static func hud_stamp(line: String) -> String:
-	if _stamp_rx == null:
-		_stamp_rx = RegEx.create_from_string("^Day (\\d+) (\\d\\d):(\\d\\d)")
-	var m := _stamp_rx.search(line)
-	if m == null:
-		return line
-	var mins := (int(m.get_string(2)) * 60 + int(m.get_string(3)) - 360 + 1440) % 1440
-	var t := ceili(mins * Defs.DAY_TICKS / 1440.0)   # the first tick DC.clock_text writes as this minute
-	var hours: float
-	if t < Defs.NIGHT_START:
-		hours = 6.0 + 14.0 * t / Defs.NIGHT_START
-	else:
-		hours = 20.0 + 10.0 * (t - Defs.NIGHT_START) / (Defs.DAY_TICKS - Defs.NIGHT_START)
-	var hm := "%02d:%02d" % [int(hours) % 24, int((hours - floorf(hours)) * 60.0)]
-	return "Day %s %s%s" % [m.get_string(1), hm, line.substr(m.get_end())]
 
 static func _kind_name(kind: String) -> String:
 	return String(Defs.bdef(kind).get("name", kind))

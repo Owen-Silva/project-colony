@@ -21,7 +21,6 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
-const OwnershipView = preload("res://game/ownership_view.gd")
 
 const TARGET_STEP := 10
 const RESTOCK_STEP := 2
@@ -30,10 +29,9 @@ const ASSIGN_TIP := "Every %d s, puts workers with no job into open jobs (High p
 const BIG := 5                       # shift-click multiplier
 const PENDING_TICKS := Defs.TICK_RATE  # show a clicked value this long while the command is in flight
 const PRIO_NAMES := ["Low", "Normal", "High"]
-# QA 1210: a family's own building (own != 0) runs on the family's say; its per-building rows are hidden
-# and this one line says why. The colony-wide auto-assign toggle stays (the government can use it).
-const PRIVATE_NOTE := "Run by Family %d: the government can't set its work."
-const PRIVATE_GONE_NOTE := "Privately run: the government can't set its work."
+# polish-1210: a family's own building (own != 0) runs on the family's say: the whole panel stays hidden there
+# (no government controls, no locked-rule text); the building panel's ownership line (own_marks.gd PRIVATE_LINE)
+# is the one line that says so.
 
 var building_id := 0
 var head: Label
@@ -46,7 +44,6 @@ var out_icon: TextureRect
 var out_name: Label
 var prio_btns: Array = []            # Low, Normal, High (toggle buttons in one group)
 var assign_btn: Button
-var private_note: Label              # shown in place of the per-building rows on a private building
 var _sim = null
 var _pending := {}                   # rule -> [value, until tick]
 
@@ -68,13 +65,6 @@ func _init() -> void:
 	out_name = _label(rows.target, "")
 	rows.target.move_child(lock_notes.target, -1)
 	_value_row("restock", "Keep")
-	private_note = _label(self, "")
-	private_note.name = "PrivateNote"
-	private_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	GameTheme.set_min(private_note, Vector2(150, 0))   # as BldgCrew's note: wraps, never a one-word-wide column
-	private_note.add_theme_color_override(&"font_color", P.ROOF[1])
-	private_note.visible = false
-	move_child(private_note, 1)                  # right under the title, above the rows
 	_label(rows.restock, "each")                 # short: keeps the building panel narrow (it sits right of the resource bar)
 	rows.restock.tooltip_text = "Haulers keep this many of each input here (auto = the building's default)"
 	rows.restock.move_child(lock_notes.restock, -1)
@@ -148,20 +138,15 @@ func building():
 func refresh(sim) -> void:
 	_sim = sim
 	var b = building()
-	visible = b != null and _has_rules(b)
-	if b == null:
+	visible = b != null and _has_rules(b) and not _private(b)
+	if not visible:
 		return
 	var c = Contract.colony(sim)
-	var priv := _private(b)
-	private_note.visible = priv
-	if priv:
-		var k := OwnershipView.code(sim, b)
-		private_note.text = PRIVATE_GONE_NOTE if k == 0 else PRIVATE_NOTE % k
 	for rule in rows:
 		var st := "" if rule == "auto_assign" and c.tech.rule_unlocked(Automation.RULE_TECH[rule]) else \
 			("locked" if rule == "auto_assign" else rule_state(sim, b, rule))
 		var row: HBoxContainer = rows[rule]
-		row.visible = st != "n/a" and not (priv and rule != "auto_assign")
+		row.visible = st != "n/a"
 		var locked := st == "locked"
 		# locked: the row keeps its name and says what to research in place of its controls (keeps
 		# the building panel narrow); the controls stay disabled too
