@@ -46,6 +46,7 @@ var skipped: PackedStringArray = []
 var known := {}              # squad id -> true (already named)
 var sq := {}                 # name -> squad id
 var pending: Array = []      # [[name, faction], ...] spawned this tick, named after step()
+var pre_live := {}           # squad id -> true: live before this tick's step (a freed id is reused by squads.create)
 var notes := {}
 
 func _initialize() -> void:
@@ -80,20 +81,36 @@ func _send(cmd: Dictionary, by: int = -2) -> void:
 	s.enqueue_net(cmd)
 
 func _spawn(name: String, kind: String, fac: int, at: Vector2i, n: int, by: int = -2) -> void:
+	if pending.is_empty() and s.army != null:
+		pre_live.clear()
+		var sqs = s.army.squads
+		for i in sqs.n:
+			if sqs.is_live(i):
+				pre_live[i] = true
 	_send(CA.army_spawn(0, kind, fac, at.x, at.y, n, -2), by)
 	pending.append([name, fac])
 
 ## After step(): name the squads the spawns of this tick created (lowest new live id of the wanted faction first).
+## squads.create reuses a freed id (free_ids): an id named before, dead before this step and live again after it is
+## new too (W1500 got B3's id once B3 died in the trap field). The first pass alone is the old rule (pvp unchanged).
 func _name_new() -> void:
 	if pending.is_empty() or s.army == null:
 		return
 	var sqs = s.army.squads
+	var now := {}
 	for pe in pending:
 		for i in sqs.n:
 			if sqs.is_live(i) and not known.has(i) and int(sqs.faction[i]) == int(pe[1]):
 				known[i] = true
+				now[i] = true
 				sq[pe[0]] = i
 				break
+		if not sq.has(pe[0]):
+			for i in sqs.n:
+				if sqs.is_live(i) and not pre_live.has(i) and not now.has(i) and int(sqs.faction[i]) == int(pe[1]):
+					now[i] = true
+					sq[pe[0]] = i
+					break
 		if not sq.has(pe[0]):
 			sq[pe[0]] = -1
 			skipped.append("squad %s not created" % pe[0])
@@ -249,13 +266,7 @@ func _gen_army(sd: int, ticks: int, every: int, out: String) -> bool:
 	obs = Callable()
 	print("GEN reached army %s" % _reached_line(["a", "b", "c", "d"]))
 	print("GEN army corridor at=%s events=%s" % [_a.get("cor", Vector2i(-1, -1)), str(_a.get("cor_ev", []))])
-	if s.defences != null:
-		var tl: PackedStringArray = []
-		var am: Dictionary = _a.get("ammo", {})
-		for k in s.defences.t_key:
-			tl.append("%d,%d:min=%d end=%d" % [k % Defs.WORLD_W, k / Defs.WORLD_W, int(am.get(-k - 1, -1)),
-				s.defences.turret_ammo(k % Defs.WORLD_W, k / Defs.WORLD_W)])
-		print("GEN army turrets n=%d %s" % [s.defences.t_key.size(), " ".join(tl)])
+	print("GEN army rows %s" % _rows_line())
 	var w = s.colony.walls
 	notes = {"walls": w.n, "squads": s.army.squads.n if s.army != null else 0,
 		"fx_head": s.army.fx_head if s.army != null else 0, "squad_ids": sq}
@@ -466,9 +477,10 @@ func _act_pvp(t: int) -> void:
 
 # --- army scenario: every command type + behaviours (a) trap struck back, (b) bandit steps around an armed trap,
 # (c) "No way out: add a gate." (a palisade corridor wider than the enclosure box shuts a campfire site in), (d) haulers
-# restock a turret the bandit waves ran below the request line -----------------------------------------------------
+# restock an army gun_turret row (wire-d4: F_FIXED unit rows T1/T2) the bandit waves ran below the request line ----------
 
 const NO_WAY := "No way out: add a gate."
+const ROW_KEY := 1 << 30     # = supply.ROW_KEY / combat.gd SUP_ROW: army turret row u's supply key is ROW_KEY + u
 var reached := {}            # behaviour -> first tick seen (read-only observation of sim state)
 var obs := Callable()        # called after each step (before the event clear)
 
@@ -523,6 +535,16 @@ func _act_army_x(t: int) -> void:
 	elif t == 420 and _a.get("cor", Vector2i(-1, -1)).x >= 0:
 		var c2: Vector2i = _a["cor"]       # open the corridor again
 		_send(Commands.wall_remove(0, c2.x, c2.y + 2, c2.x, c2.y + 2))
+	elif t == 1400:   # (d) wire-d4: two player gun_turret ARMY rows (F_FIXED; supply key ROW_KEY + u) in the waves' reach
+		_send(Commands.cheat(0, "give", ["iron", 600]))   # the haulers' ammo crates (Defs.ARMY_JOB_RES "ammo" = iron)
+		for j in 2:
+			var ra := _row_at(j)
+			if ra.x >= 0:
+				_spawn("T%d" % (j + 1), "gun_turret", AD.player_faction(0), ra, 1)
+			else:
+				skipped.append("no open tile for turret row T%d" % (j + 1))
+	elif t == 4600:   # the waves are over: iron for the restock whatever the builders took
+		_send(Commands.cheat(0, "give", ["iron", 400]))
 	match t:
 		600:
 			_order(["P2"], "move", tower + Vector2i(-1, 1))
@@ -551,6 +573,69 @@ func _act_army_x(t: int) -> void:
 			_spawn("W%d" % t, "bandit_thug", AD.Faction.BANDIT, wat + Vector2i(1, 1), 10)
 		else:
 			skipped.append("no open ground for wave W%d" % t)
+
+## (d) Turret row j's tile: east of the palisade between the two defences turrets (r1 + (8, 4) / (8, 8)), 6..10 tiles
+## from the waves (gun_turret rng 110 = 11 tiles); without the layout 15 east of home. A taken tile (wall piece, road,
+## trap, building) moves to the nearest open one.
+func _row_at(j: int) -> Vector2i:
+	var r1: Vector2i = _a["r1"]
+	var hh: Vector2i = _a["h"]
+	var at: Vector2i = r1 + Vector2i(8, 4 + 4 * j) if r1.x >= 0 else hh + Vector2i(15, -2 + 4 * j)
+	at.x = posmod(at.x, Defs.WORLD_W)
+	var k := Defs.tkey(at.x, at.y)
+	if s.world.blocked.has(k) or not s.world.passable(at.x, at.y) or s.colony.roads.has(k) \
+			or s.colony.walls.piece_at(at.x, at.y) >= 0 or (s.defences != null and s.defences.has_trap(at.x, at.y)):
+		return _free_rect(at, 1, 1)
+	return at
+
+## (d) Read-only: the rows' rounds (supply.turret_amount(ROW_KEY + u, "ammo")); reached d = a row at or below the
+## request line (REQ_PCT of army.ammomax) got rounds back (a hauler's delivery: nothing else adds row rounds).
+func _obs_rows(t: int) -> void:
+	var ar = s.army
+	if ar == null or (not _a.has("rows") and not sq.has("T1")):
+		return
+	if not _a.has("rows"):
+		var ru: Array = []
+		for nm in ["T1", "T2"]:
+			var u0 := _unit_of(nm)
+			if u0 >= 0 and ar.supply.has_turret(ROW_KEY + u0):
+				ru.append(u0)
+			else:
+				skipped.append("turret row %s not tracked" % nm)
+		_a["rows"] = ru
+		_a["row_st"] = {}
+	var st: Dictionary = _a["row_st"]
+	for u in _a["rows"]:
+		var ui := int(u)
+		var e: Dictionary = st.get(ui, {"lo": -1, "dry": -1, "up": -1, "gone": -1, "end": -1})
+		var k: int = ROW_KEY + ui
+		if int(e["gone"]) < 0 and (not ar.is_live(ui) or not ar.supply.has_turret(k)):
+			e["gone"] = t
+		if int(e["gone"]) < 0:
+			var am: int = ar.supply.turret_amount(k, "ammo")
+			var lo: int = int(e["lo"])
+			if lo < 0 or am < lo:
+				e["lo"] = am
+			elif am > lo and lo * 100 <= int(ar.ammomax[ui]) * Defences.REQ_PCT and int(e["up"]) < 0:
+				e["up"] = t
+				if not reached.has("d"):
+					reached["d"] = t   # a row at or below the request line got rounds back
+			if am == 0 and int(e["dry"]) < 0:
+				e["dry"] = t
+			e["end"] = am
+		st[ui] = e
+
+func _rows_line() -> String:
+	var parts: PackedStringArray = []
+	var st: Dictionary = _a.get("row_st", {})
+	for u in _a.get("rows", []):
+		var e: Dictionary = st.get(int(u), {})
+		var at := Vector2i(-1, -1)
+		if s.army != null and s.army.is_live(int(u)):
+			at = Defs.key_tile(int(s.army.tk[int(u)]))
+		parts.append("u%d@%s:min=%d dry@%d up@%d gone@%d end=%d" % [int(u), str(at), int(e.get("lo", -1)),
+			int(e.get("dry", -1)), int(e.get("up", -1)), int(e.get("gone", -1)), int(e.get("end", -1))])
+	return "n=%d %s" % [parts.size(), " ".join(parts)]
 
 ## (c) The top-left of a 38 x 4 corridor whose tiles and a 1-tile margin (40 x 6) are open ground with no road (a
 ## road piece would be a gate), trap, wall piece or building, inside the colony radius and 3+ tiles from the hero (a
@@ -592,6 +677,7 @@ func _obs_army() -> void:
 				_a["cor_ev"] = _a.get("cor_ev", []) + ["%d:%s" % [t, es]]
 	if not reached.has("c") and s.events.has(NO_WAY):
 		reached["c"] = t
+	_obs_rows(t)
 	if d == null:
 		return
 	var full: int = Defences.TRAP_HP * AD.MILLI
@@ -623,17 +709,6 @@ func _obs_army() -> void:
 				reached["b"] = int(cand[k])
 				break
 		_a["b_cand"] = cand
-	if not reached.has("d"):
-		var last: Dictionary = _a.get("ammo", {})
-		for k in d.t_key:
-			var am: int = d.turret_ammo(k % Defs.WORLD_W, k / Defs.WORLD_W)
-			var lo: int = int(last.get(-k - 1, am))
-			if am < lo:
-				last[-k - 1] = am
-			elif am > lo and lo * 100 <= 300 * Defences.REQ_PCT:
-				reached["d"] = t   # a turret at or below the request line got rounds back
-			last[k] = am
-		_a["ammo"] = last
 
 func _reached_line(keys: Array) -> String:
 	var parts: PackedStringArray = []
