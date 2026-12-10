@@ -247,9 +247,14 @@ func close_menu() -> void:
 	if options != null:
 		options.visible = false
 
-## Esc inside the menu: options -> the menu, the menu -> closed. Returns true if it closed the menu.
+## Esc inside the menu goes back ONE layer: Options > Sound -> Options, Options -> the menu, the menu -> closed.
+## Returns true if it closed the menu. (qa-1210: Esc on the Sound page closed all of Options.)
 func back() -> bool:
 	if options != null and options.visible:
+		var sp = options.get("sound_page")
+		if sp != null and is_instance_valid(sp) and sp.visible and options.has_method("show_sound_page"):
+			options.show_sound_page(false)
+			return false
 		close_options()
 		return false
 	close_menu()
