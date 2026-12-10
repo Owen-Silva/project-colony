@@ -65,7 +65,12 @@ func _initialize() -> void:
 	Sim.citizens_new_worlds = was
 	p.crew_auto = crew_mode != "default"
 	c = p.s.colony
+	var mode := _arg("mode", "15").to_int()
+	if c.cit != null and "idle_mode" in c.cit:
+		c.cit.idle_mode = mode
 	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
+	if mode != 15:
+		tag += " mode=%d" % mode
 	if c.cit == null:
 		print("CITIDLE %s ERROR citizens are off in this world" % tag)
 		quit(1)
@@ -110,6 +115,8 @@ func _initialize() -> void:
 	for i in samples:
 		p.run(STEP, "")
 		ns += 1
+		if (i + 1) * STEP % (TPM * 30) == 0 and c.cit != null:
+			_series(tag, (i + 1) * STEP / TPM)
 		var night: bool = int(p.s.day_time) >= Defs.NIGHT_START
 		var hu := 0
 		var st := 0
@@ -246,6 +253,32 @@ func _initialize() -> void:
 	print("CITIDLE END %s min=%d pop=%d hh=%d deaths=%d cpu=%ds hash=%d" % [tag, minutes, c.population(),
 		c.cit.household_ids().size(), int(p.deaths), (Time.get_ticks_msec() - t0) / 1000, p.s.state_hash()])
 	quit(0)
+
+## Every 30 game minutes: pop, hungry / starving now, the public food, the crew (members / places), job counts by
+## DC.Job, the dry marks, job changes and reviews so far.
+func _series(tag: String, m: int) -> void:
+	var cit = c.cit
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += cit.held(0, int(r))
+	var hu := 0
+	var st := 0
+	var jobs := {}
+	for a in c.agents:
+		var h := int(a.get("hun", 0))
+		hu += int(h > 0)
+		st += int(h >= STARVE_HUN)
+		if int(a.get("hh", 0)) != 0 and Families.can_work(a):
+			var j := int(a.get("job", 0))
+			jobs[j] = int(jobs.get(j, 0)) + 1
+	var js := PackedStringArray()
+	for j in 6:
+		js.append(str(int(jobs.get(j, 0))))
+	var stt: Dictionary = cit.stats()
+	print("CITIDLE %s series m=%d pop=%d hungry=%d starving=%d pubfood=%d crew=%d/%d jobs(n,b,c,s,cr,bo)=%s dry=%d jc=%d rv=%d ev=%d" % [
+		tag, m, c.population(), hu, st, pf, cit.crew_ids().size(), int(cit.gov.crew_slots), ",".join(js),
+		cit._dry.size() if "_dry" in cit else -1, int(stt.get("job_changes", 0)), int(stt.get("reviews", 0)),
+		int(stt.get("event_reviews", 0))])
 
 func _bucket(a: Dictionary) -> String:
 	var job := int(a.get("job", 0))

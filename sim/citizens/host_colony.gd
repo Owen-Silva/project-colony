@@ -401,7 +401,7 @@ func staff_keep() -> int:
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
 		return
-	if not cit.gov.crew_set:
+	if not cit.gov.crew_set and cit.idle_mode & 4:
 		_crew_auto()
 	if cit.crew_ids().is_empty():
 		return

@@ -427,7 +427,7 @@ func _work_pass(tick: int) -> int:
 				continue
 			_consider(DC.Job.BOUNTY, int(b.id), _bounty_meals(int(b.id), ls) * maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
 				cur_job, cur_jt)
-		if _bj == DC.Job.NONE:
+		if _bj == DC.Job.NONE and _c.idle_mode & 2:
 			_next_work(cur_job, cur_jt, builders)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
@@ -495,7 +495,7 @@ func _next_work(cur_job: int, cur_jt: int, builders: int) -> void:
 			_pick0(DC.Job.BOUNTY, int(b.id))
 			return
 	var on_crew: bool = cur_job == DC.Job.CREW
-	if (on_crew or _c.crew_open()) and _crew_pay_can(on_crew) > 0:
+	if _c.idle_mode & 8 and (on_crew or _c.crew_open()) and _crew_pay_can(on_crew) > 0:
 		_pick0(DC.Job.CREW, 0)
 		return
 	var best := -1

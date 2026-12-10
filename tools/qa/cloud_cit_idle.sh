@@ -12,6 +12,7 @@ SIDES=${SIDES:-v019=3a6e250b herd=bfab8135 lane=.}
 SEEDS=${SEEDS:-1 7 11}
 CREWS=${CREWS:-player default}
 MIN=${MIN:-360}
+MODES=${MODES:-15}       # lane tree only: --mode (citizens.idle_mode bits; 15 = the fix as shipped)
 OUT=$PWD/citidle_out
 mkdir -p "$OUT"
 TOOL=$PWD/tools/cit_idle_measure.gd
@@ -43,22 +44,31 @@ done
 for n in "${NAMES[@]}"; do
 	for sd in $SEEDS; do
 		for cm in $CREWS; do
-			(cd "${DIR[$n]}" && $G --headless --path . -s tools/cit_idle_measure.gd -- --seed=$sd --min=$MIN --crew=$cm) \
-				>"$OUT/${n}_s${sd}_$cm.log" 2>&1 &
+			for md in $MODES; do
+				[ "$md" != 15 ] && [ "${DIR[$n]}" != "$PWD" ] && continue
+				sfx=""; [ "$md" != 15 ] && sfx="_m$md"
+				(cd "${DIR[$n]}" && $G --headless --path . -s tools/cit_idle_measure.gd -- --seed=$sd --min=$MIN --crew=$cm --mode=$md) \
+					>"$OUT/${n}_s${sd}_$cm$sfx.log" 2>&1 &
+			done
 		done
 	done
 done
 wait
 for sd in $SEEDS; do
-	for cm in $CREWS; do
+	for cm0 in $CREWS; do
+	for md in $MODES; do
+		cm=$cm0; [ "$md" != 15 ] && cm="${cm0}_m$md"
 		echo "== seed $sd crew $cm"
 		for n in "${NAMES[@]}"; do
+			[ -f "$OUT/${n}_s${sd}_$cm.log" ] || continue
 			grep -E "^CITIDLE" "$OUT/${n}_s${sd}_$cm.log" | cut -c1-1500 | sed "s/^/$n /"
 		done
 		for n in "${NAMES[@]}"; do
 			L="$OUT/${n}_s${sd}_$cm.log"
+			[ -f "$L" ] || continue
 			echo "$n seed $sd crew $cm script errors: $(grep -c "SCRIPT ERROR" "$L")"
 			grep -A3 "SCRIPT ERROR" "$L" | head -8
 		done
 	done
+done
 done

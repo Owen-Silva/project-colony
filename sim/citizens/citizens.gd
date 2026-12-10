@@ -652,8 +652,13 @@ func crew_open() -> bool:
 ## hand-gathering think fails; the work pass then values that good at 0, so the person takes the next work. Keyed
 ## hid * 8 + r (hid 0 = the crew), value = the tick it lapses. Saved and hashed only when any is set.
 var _dry := {}
+## Lane cit-idle tuning knob for tools/cit_idle_measure.gd --mode (never saved, never set by the game): bit 1 dry marks,
+## bit 2 choices._next_work, bit 4 host._crew_auto, bit 8 the crew step of _next_work. Default all on.
+var idle_mode := 15
 
 func mark_dry(hid: int, r: int, ticks: int) -> void:
+	if (idle_mode & 1) == 0:
+		return
 	var key := hid * 8 + r
 	if int(_dry.get(key, 0)) > _tick:
 		return
