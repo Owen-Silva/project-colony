@@ -613,6 +613,20 @@ func land_size(lab: int) -> int:
 		_lm_build()
 	return _lm_size[lab] if lab < _lm_size.size() else 0
 
+## Tile (x, y) pairs of every node of landmass `lab` (node order: rows, then columns). Empty for gen 1 or lab < 0.
+## Main thread only.
+func land_nodes(lab: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if gen_ver < 2 or lab < 0:
+		return out
+	if _lm_lab.is_empty():
+		_lm_build()
+	for k in _lm_lab.size():
+		if _lm_lab[k] == lab:
+			out.append((k % OC_NX) * OC_G)
+			out.append((k / OC_NX) * OC_G)
+	return out
+
 ## The largest landmass label (-1 if none). Gen 2, main thread only.
 func land_biggest() -> int:
 	if gen_ver < 2:
