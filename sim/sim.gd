@@ -28,6 +28,7 @@ const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
 const Hero = preload("res://sim/hero.gd")
+const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
 
 var seed: int = 0
@@ -113,11 +114,11 @@ var defences                              # army wave 1: sim/army/defences.gd; n
 var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
+var letters = null                        # lane letters: sim/letters.gd; null = no letter ever = unsaved, unhashed, never ticked
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 var event_to: Array = []                  # MP-CORE: recipient pid per `events` entry, -1 = everyone (view-only)
-var gifts: Array = []                     # lane chat-gift: {from, to, res, n} per gift made, for chat lines (view-only: not saved, not hashed; Session drains it)
 var view_rev := 0                         # mapfog: +1 per applied command; view caches (minimap) skip work while tick and this stand (not saved, not hashed)
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
@@ -409,6 +410,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	raids.set_colony(0, colony.home.x, colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding (inputs on events)
 
 func _reset_survival() -> void:
+	letters = null   # lane letters
 	day_time = Defs.START_DAY_TIME
 	day = 1
 	storm_t = 0
@@ -780,8 +782,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
 			orders.apply(self, cmd)
-		"gift":                      # lane chat-gift: {"to", "res", "n"} (_gift)
-			_gift(int(cmd.get("to", -1)), String(cmd.get("res", "")), int(cmd.get("n", 0)))
+		"letter":                    # lane letters: {"to", "text", "res", "n"} (sim/letters.gd apply_letter)
+			_letter_cmd(cmd)
+		"letter_read":               # lane letters: {"ids"} (sim/letters.gd apply_read)
+			if letters != null: letters.apply_read(self, _acting, cmd)
 		"trade":                     # lane trade: {"op": "policy" | "reset", ...} (Trade.cmd_policy / cmd_reset)
 			if trade != null: trade.apply_cmd(self, cmd)
 		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
@@ -958,6 +962,7 @@ func _step_multi() -> void:
 		prof[6] = Time.get_ticks_usec() - pt
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
+	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
 	tick += 1
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
@@ -1063,6 +1068,7 @@ func step() -> void:
 	# No flush here (lane mp-core5, perf): with one player nothing reads players[0].hero between ticks except through
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
 	# fields until then (net/MP_CONTRACT.md, changes 11).
+	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------
@@ -1547,47 +1553,6 @@ func _land_error(x: int, y: int, s: Vector2i) -> String:
 					return ("that land belongs to the %s" % p.civ) if p.civ != "" else "that land belongs to another colony"
 	return ""
 
-const GIFTS_KEEP := 32   # lane chat-gift: `gifts` never grows past this when nobody drains it
-
-## Lane chat-gift (Commands.gift): the acting player gives n of res to player `to`, all or nothing. Both sides are
-## checked before anything moves, so a refusal changes nothing; the sender hears why. Sender: unreserved stock, and
-## with citizens only the public share (Colony.withdraw). Receiver: Colony.room_for (food room kept free), public.
-func _gift(to: int, res: String, n: int) -> void:
-	var me := _acting
-	if to < 0 or to >= players.size() or to == me:
-		event("Gift: pick another player.", me)
-		return
-	var tp = players[to]
-	if tp.defeated or tp.colony == null:
-		event("Gift: %s has no colony to receive it." % _who(tp), me)
-		return
-	var r := Defs.res_index(res)
-	if r < 0 or not Commands.GIFTABLE.has(res):
-		event("Gift: that cannot be gifted.", me)
-		return
-	if n <= 0:
-		return
-	var free: int = maxi(0, colony.stock[r] - colony.stock_reserved[r])
-	if colony.cit != null:
-		free = mini(free, colony.cit.public_stock(r))
-	var rn: String = Defs.RES_NAMES[r]
-	if free < n:
-		event("Gift: you have only %d %s free." % [free, rn], me)
-		return
-	var room: int = tp.colony.room_for(r)
-	if room < n:
-		event("Gift: %s's storehouses have room for only %d %s." % [_who(tp), room, rn], me)
-		return
-	var got: int = colony.withdraw(r, n)
-	var put: int = tp.colony.deposit_goods(r, got)
-	if put < got:   # cannot happen after the checks above; keep the goods rather than lose them
-		colony.deposit_goods(r, got - put)
-	event("You sent %s %d %s." % [_who(tp), put, rn], me)
-	event("%s sent you %d %s." % [_who(players[me]), put, rn], to)
-	gifts.append({"from": me, "to": to, "res": r, "n": put})
-	if gifts.size() > GIFTS_KEEP:
-		gifts.pop_front()
-
 ## A player's name for messages.
 static func _who(p) -> String:
 	return p.name if p.name != "" else "another player"
@@ -1985,6 +1950,8 @@ func state_array() -> Array:
 		a.append([p0.name, p0.civ, p0.color, p0.joined, p0.present])
 		for i in range(1, players.size()):
 			a.append(player_state(i))
+	if letters != null and letters.has_state():
+		a.append(letters.canonical())   # lane letters: only once a letter exists (older hashes unchanged)
 	return a
 
 ## The shared (world) part of the hashed state: clock, weather, RNG, queue, terrain diffs, creatures, army.
@@ -2089,6 +2056,8 @@ func to_dict() -> Dictionary:
 		for i in range(1, players.size()):
 			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
 		d["players"] = pl
+	if letters != null and letters.has_state():
+		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	return d
 
 ## A player's identity (the "players" save entries).
@@ -2215,6 +2184,9 @@ func from_dict(d: Dictionary) -> void:
 	_walls_attach()   # army wave 1: every colony loaded; wall pieces back in world.blocked, the army's view
 	if relations.active():
 		_rel_sync()   # relations.gd H3 / walls H6: tables and shield masks right after load, before army.tick
+	if typeof(d.get("letters")) == TYPE_DICTIONARY:   # lane letters: after every colony (couriers counted back in)
+		letters = Letters.new()
+		letters.from_dict(self, d["letters"])
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
@@ -2737,6 +2709,7 @@ func _rel_restart(p) -> void:
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
 		_enter_player(players[1 if pid == 0 else 0])
 	_rel_clear_army(pid, old)
+	if letters != null: letters.on_restart(self, pid)   # lane letters: the old colony's couriers go with it
 	var home := Vector2i(-1, -1)
 	var got := 0
 	var by: int = relations.killer(pid)
@@ -3289,6 +3262,13 @@ func _garrison_cmd(cmd: Dictionary) -> void:
 			why = e
 	if why != "":
 		event("Can't garrison: %s." % why, _acting)
+
+## Lane letters: the letters object is made on the first "letter" command (a refused one leaves it empty, and an
+## empty one is neither saved nor hashed, so games with no letters keep their old hashes).
+func _letter_cmd(cmd: Dictionary) -> void:
+	if letters == null:
+		letters = Letters.new()
+	letters.apply_letter(self, _acting, cmd)
 
 ## "ungarrison" (PLAYER) {ids}: the sender's garrisoned soldiers climb down.
 func _ungarrison_cmd(cmd: Dictionary) -> void:
