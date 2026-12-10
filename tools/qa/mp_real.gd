@@ -482,9 +482,10 @@ func _host_start() -> String:
 	await shot("title_mp")
 	var pvp := qa.node("PvpRow", null, false) as Control
 	var pvp_txt := texts_with("pvp")
-	check("PvP hidden on the host page (SHOW_PVP=false)", "PvpRow hidden, no visible 'PvP' text",
-		"row visible %s, texts %s" % [pvp.is_visible_in_tree() if pvp != null else "no row", str(pvp_txt)],
-		(pvp == null or not pvp.is_visible_in_tree()) and pvp_txt.is_empty())
+	var prot_txt := texts_with("protected for their first 2 days")
+	check("PvP row shown on the host page (v0.2.0)", "PvpRow visible with 'PvP' text and the 2-day note",
+		"row visible %s, texts %s, note %s" % [pvp.is_visible_in_tree() if pvp != null else "no row", str(pvp_txt),
+		str(prot_txt)], pvp != null and pvp.is_visible_in_tree() and not pvp_txt.is_empty() and not prot_txt.is_empty())
 	await click_text("New World to Host")
 	ok = await until(func(): return title_page() == "create", 5.0)
 	check("New World to Host -> create page", "create", title_page(), ok)
