@@ -569,3 +569,19 @@ func test_goals_counts_match_per_step(t) -> void:
 	t.check(not cnt.has("shelter") and not cnt.has("campfire") and cnt.get("storage", -1) == _count(c, "storage"),
 		"count_kinds skips the steps already met: %s" % cnt)
 	t.check(int(Goals.card("roof").steps.size()) == 3 and g.offer(c, 0) == g.offer(c, 0), "offer stable across calls")
+	# A loaded colony (save -> JSON -> load): its building kinds must still hit count_kinds' String keys
+	# (lane goal-cards-3 review: a StringName/int kind would make cnt.has(b.kind) miss silently).
+	var s2 = _reload(s)
+	t.check(s2 != null, "the colony reloads")
+	if s2 == null:
+		return
+	var c2 = s2.colony
+	var typed := true
+	for b in c2.buildings:
+		typed = typed and typeof(b.kind) == TYPE_STRING
+	t.check(typed and c2.buildings.size() == c.buildings.size(), "loaded buildings keep String kinds")
+	for cd in Goals.CARDS:
+		Goals.count_kinds(c2, cd.steps, cnt)
+		for st in cd.steps:
+			t.check(Goals.step_met(c2, st, cnt) == Goals.step_met(c, st) and Goals.step_progress(c2, st, cnt) == Goals.step_progress(c, st),
+				"%s %s: loaded colony counts = original walk" % [cd.id, st])
