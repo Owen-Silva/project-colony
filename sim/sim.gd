@@ -855,6 +855,8 @@ func _step_multi() -> void:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
 	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
 		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
+	if tick % 30 == 0 and relations != null and relations.active():
+		_rel_pass()   # relations.gd H7 theft (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -973,6 +975,8 @@ func step() -> void:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
 	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
 		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
+	if tick % 30 == 0 and relations != null and relations.active():
+		_rel_pass()   # relations.gd H7 theft (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -2260,19 +2264,31 @@ func _raids_parties() -> void:
 ## in proportion (Defs.Res order), then any rounding remainder from the lowest resource up (Colony.stock_take).
 static func _raid_rob(c, cap_pct: int, carry: int) -> int:
 	var total: int = c.stock_total()
-	var want := mini(total * cap_pct / 100, carry)
-	if want <= 0:
+	return _take_split(c, mini(total * cap_pct / 100, carry), total, null)
+
+## The raiders' split, for an exact amount (relations.gd H7 theft reuses it): `want` (<= total = c.stock_total()) goods
+## out of c, every resource in proportion (Defs.Res order), then the rounding remainder from the lowest resource up
+## (Colony.stock_take). With `dst`, each resource taken goes into dst's storage (deposit_goods: what does not fit is
+## lost). Returns what left c.
+static func _take_split(c, want: int, total: int, dst) -> int:
+	if want <= 0 or total <= 0:
 		return 0
 	var got := 0
 	var n: int = c.stock.size()
 	for r in n:
 		var s := int(c.stock[r])
 		if s > 0:
-			got += c.stock_take(r, s * want / total)
+			var k: int = c.stock_take(r, s * want / total)
+			got += k
+			if dst != null and k > 0:
+				dst.deposit_goods(r, k)
 	for r in n:
 		if got >= want:
 			break
-		got += c.stock_take(r, want - got)
+		var k: int = c.stock_take(r, want - got)
+		got += k
+		if dst != null and k > 0:
+			dst.deposit_goods(r, k)
 	return got
 
 ## Decision 1 load: the dormant camps at the last processed tick, from the players' homes and joined ticks, then the
@@ -2487,6 +2503,74 @@ func _rel_defeated(att: int, vic: int) -> void:
 	event("Your colony was defeated: raiders leave it alone for %d days." % Raids.PROTECTION_DAYS, vic)
 	if att >= 0 and att != vic:
 		event("You defeated a rival colony.", att)
+
+## Relations hooks that run every 30 ticks while relations.active() (two or more colonies; never in single player),
+## in both step paths after the army's passes: H7 theft.
+func _rel_pass() -> void:
+	if army.live != 0 and relations.war(tick):
+		_rel_rob()
+
+## relations.gd H7 theft (wire-b5, the wire-b3 design; Owen 2026-12-10: "a successful assault on a storage or depot
+## lets the attacker carry off up to 10% of stored goods per assault, capped, never more"). A live player squad set
+## on fighting (no orders module, or orders pvp_intent: ATTACK / ENGAGE / GUARD) whose leader stands within
+## Raids.LOOT_REACH_TILES of another player's finished store building (crate / storage / warehouse), with no standing
+## (non-downed) unit of that player within the same reach of the leader, has won the assault: it carries off up to
+## (standing men) * Raids.CARRY_PER_UNIT goods. relations.rob caps that at 10 % of the victim's stock per assault (a
+## new assault only after ASSAULT_GAP_TICKS without theft), refuses a protected or offline-shielded victim (can_rob)
+## and records the PvP event. The goods leave by the raiders' split and go into the attacker's storage. No command.
+func _rel_rob() -> void:
+	var reach := Raids.LOOT_REACH_TILES
+	var rad := Defs.COLONY_RADIUS + reach
+	for sq in army.squads.n:
+		if not army.squads.is_live(sq) or army.squads.size(sq) == 0:
+			continue
+		var f: int = army.squads.faction[sq]
+		if not AD.is_player(f) or (army.orders != null and not army.orders.pvp_intent(sq)):
+			continue
+		var att: int = AD.faction_pid(f)
+		var pa = player(att)
+		if pa == null or pa.colony == null:
+			continue
+		var alive := 0
+		for u in army.squads.members[sq]:
+			if int(army.state[u]) != AD.St.DOWNED:
+				alive += 1
+		if alive == 0:
+			continue
+		var ld: int = army.squads.leader[sq]
+		if ld < 0:
+			ld = army.squads.members[sq][0]
+		var at := Vector2i(int(army.x[ld]) / AD.SUB, int(army.y[ld]) / AD.SUB)
+		for pv in players:
+			var c = pv.colony
+			if pv.pid == att or c == null or not relations.can_rob(att, pv.pid, tick):
+				continue   # (a protected or shielded victim: nothing, and no PvP event)
+			if maxi(absi(Defs.wrap_dx(at.x, c.home.x)), absi(at.y - c.home.y)) > rad:
+				continue
+			if not _rel_at_store(c, at, reach) or _rel_guarded(AD.player_faction(pv.pid), at, reach):
+				continue
+			var total: int = c.stock_total()
+			var got: int = relations.rob(att, pv.pid, total, alive * Raids.CARRY_PER_UNIT, tick)
+			if got <= 0:
+				continue
+			_take_split(c, got, total, pa.colony)
+			event("Raiders from %s carried off %d goods." % [pa.name, got], pv.pid)
+			event("Your soldiers carried off %d goods from %s." % [got, pv.name], att)
+
+## A finished store building (crate, storage, warehouse) of colony c within `reach` tiles of `at` (footprint, Chebyshev).
+static func _rel_at_store(c, at: Vector2i, reach: int) -> bool:
+	for b in c.buildings:
+		if b.done and Colony._store_of(b.kind) > 0 and c.dist_to_building(at, b) <= reach:
+			return true
+	return false
+
+## A standing (live, not downed) unit of faction vf within `reach` tiles of `at` (Chebyshev, row order).
+func _rel_guarded(vf: int, at: Vector2i, reach: int) -> bool:
+	for u in army.n:
+		if army.is_live(u) and int(army.faction[u]) == vf and int(army.state[u]) != AD.St.DOWNED \
+				and maxi(absi(Defs.wrap_dx(at.x, int(army.x[u]) / AD.SUB)), absi(at.y - int(army.y[u]) / AD.SUB)) <= reach:
+			return true
+	return false
 
 func _defences_tick() -> void:
 	defences.tick(tick)
