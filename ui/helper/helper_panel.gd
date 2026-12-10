@@ -225,7 +225,11 @@ func can_open() -> bool:
 func world_text() -> String:
 	if main == null or not is_instance_valid(main):
 		return ""
-	var w := WorldSnapshot.new().build(main, events)
+	# Untyped on purpose: if building it ever hits a script error the call returns null, and the question must
+	# still go (with no world key) rather than abort ask().
+	var w = WorldSnapshot.new().build(main, events)
+	if typeof(w) != TYPE_STRING:
+		return ""
 	return w if w.length() <= HelperClient.WORLD_MAX else w.substr(0, HelperClient.WORLD_MAX)
 
 func ask(text: String) -> void:

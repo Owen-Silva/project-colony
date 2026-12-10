@@ -30,6 +30,7 @@ const Charter = preload("res://sim/charter.gd")
 const ArmyDefs = preload("res://sim/army/army_defs.gd")
 
 const MAX := 6000            # == HelperClient.WORLD_MAX (API.md)
+const EVENT_CHARS := 200     # one stored message, at most
 const NAME_MAX := 40         # player-typed strings (colony / player / unit names)
 const LINE_MAX := 220        # any one line (a long building_lines row, a toast)
 const EVENTS_MAX := 40       # the ring buffer's size
@@ -72,7 +73,9 @@ class Events:
 			sim_id = sid
 		for i in sim.events.size():
 			if MeView.event_is_mine(sim, i, me):
-				push(int(sim.day), int(sim.day_time), String(sim.events[i]))
+				# One line each, capped: messages can carry player-typed names.
+				push(int(sim.day), int(sim.day_time),
+						String(sim.events[i]).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
 
 	## Oldest first.
 	func items() -> Array:
