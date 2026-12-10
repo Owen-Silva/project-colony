@@ -1633,7 +1633,7 @@ func _rules_building(need_output: bool):
 	for b in c.buildings:
 		if not bool(b.done):
 			continue
-		if int(b.get("own", 0)) != 0:      # a family's own building: the automation panel hides its rules (PrivateNote)
+		if int(b.get("own", 0)) != 0:      # a family's own building: the automation panel is hidden there (polish-1210)
 			continue
 		var has_out: bool = Automation.output_res(c, b) >= 0
 		if need_output and not has_out:

@@ -213,6 +213,11 @@ func _cands_of(r: int) -> Array:
 static func _stage(r: int) -> int:
 	return int(DE.ROLES[r].get("stage", 4))
 
+## polish-1210: a role that is not in the game yet, in a player's words (never "stage N"): the army roles
+## (stage 5) as the 8 Army slot says it (MenuRegistry.HINT_ARMY), anything later as "a later update".
+static func later_words(r: int) -> String:
+	return "Arrives with the army update" if _stage(r) == 5 else "Arrives in a later update"
+
 static func _seed(p: Dictionary) -> int:
 	return int(p.portrait) if p.has("portrait") else Art.name_seed(String(p.get("name", "")))
 
@@ -244,7 +249,7 @@ static func levers_text(r: int) -> String:
 			t = t.trim_suffix(".") + " (food goods only)."
 		return _wrap2(t, 44)
 	if _stage(r) > 4:
-		return _wrap2("Arrives in stage %d: %s." % [_stage(r), String(ROLE_JOB.get(rid, "later systems"))], 44)
+		return _wrap2("%s: %s." % [later_words(r), String(ROLE_JOB.get(rid, "later systems"))], 44)
 	return _wrap2("No levers yet. Job: %s." % String(ROLE_JOB.get(rid, "advising")), 44)
 
 ## Split at the last space before `n` chars into at most two lines.
@@ -289,7 +294,7 @@ func update(_s: Dictionary) -> void:
 			(cells[2] as Label).text = ""
 			(cells[3] as Label).text = ""
 		(ui.btn as Button).tooltip_text = "%s: %s" % [String(DE.ROLES[r].name),
-			String(off.get("name", "")) if on else (("arrives in stage %d" % _stage(r)) if later else "vacant, you run it")]
+			String(off.get("name", "")) if on else (later_words(r).to_lower() if later else "vacant, you run it")]
 	summary.text = "%d of %d offices filled. Salaries %s a day." % [filled, open, money(pay)]
 	if sel < 0:
 		sel = 0

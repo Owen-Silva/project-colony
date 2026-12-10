@@ -373,8 +373,25 @@ func _clear() -> void:
 			await qa.click(main.hud_survival.help_close)
 		else:
 			main.hud_survival.close_help()
-	await qa.point(_center() + Vector2(0, -_vp().size.y * 0.3))   # cursor off any panel
+	await _park()                                # cursor off any panel, off any tooltip, off the world
 	await qa.frames(3)
+
+## polish-1210: the old park spot (centre, 30% up) now lands on the resource bar's Colonists line, so its tooltip
+## stood in later shots (and elsewhere a building's world-hover tip). Park on a 10x10 invisible blocker in the
+## bottom-right corner instead: a hovered control with no tooltip, so no GUI tip and no world-hover tip.
+var _parker: Control = null
+func _park() -> void:
+	if _parker == null or not is_instance_valid(_parker):
+		var cl := CanvasLayer.new()
+		cl.name = "QaCursorPark"
+		cl.layer = 128
+		main.add_child(cl)
+		_parker = Control.new()
+		_parker.mouse_filter = Control.MOUSE_FILTER_STOP
+		cl.add_child(_parker)
+		_parker.size = Vector2(10, 10)
+	_parker.position = _vp().size - Vector2(10, 10)   # re-placed every park: the resolution changes between passes
+	await qa.point(_parker.position + Vector2(5, 5))
 
 ## Which main.escape layer the next Esc will close (for the pause shot's note).
 func _esc_layer() -> String:
@@ -543,11 +560,14 @@ func _pause() -> void:
 	await qa.wait(0.3)
 	await _shot("pause_options", main.hud.options, "pause > Options")
 
-func _find_done(kinds: Array) -> Dictionary:
+## own: -1 any, 0 public only (own 0), 1 private only (a family's: own != 0).
+func _find_done(kinds: Array, own := -1) -> Dictionary:
 	for k in kinds:
 		for b in main.sim.colony.buildings:
 			if b.kind == k and b.done:
-				return b
+				var priv: bool = int(b.get("own", 0)) != 0
+				if own == -1 or (own == 1) == priv:
+					return b
 	return {}
 
 func _storage() -> void:
@@ -564,7 +584,12 @@ func _storage() -> void:
 ## A building with workers (stage 1: a woodcutter placed + finished directly), then one with the automation panel.
 func _building_panels() -> void:
 	await _clear()
-	var b := _find_done(["woodcutter", "sawmill", "quarry", "forager", "farm", "campfire"])
+	# polish-1210: this shot shows a family's own building when there is one (the one private line), the next one a
+	# public building (the Automation controls); either falls back to any building
+	var kinds := ["woodcutter", "sawmill", "quarry", "forager", "farm", "campfire"]
+	var b := _find_done(kinds, 1)
+	if b.is_empty():
+		b = _find_done(kinds)
 	if b.is_empty() and world == "s1":
 		b = _place_near_hero(["woodcutter", "forager", "campfire"])
 	if b.is_empty():
@@ -572,9 +597,12 @@ func _building_panels() -> void:
 	else:
 		main.select_building(int(b.id))
 		await qa.wait(0.5)
-		await _shot("building_panel", main.hud_colony.panel, "direct select_building(%s #%d)" % [b.kind, b.id])
+		await _shot("building_panel", main.hud_colony.panel, "direct select_building(%s #%d own %d)" % [b.kind, b.id, int(b.get("own", 0))])
 	await _clear()
-	var m := _find_done(["machine_shop", "smelter", "mine", "generator", "coal_generator", "sawmill", "woodcutter"])
+	var mk := ["machine_shop", "smelter", "mine", "generator", "coal_generator", "sawmill", "woodcutter"]
+	var m := _find_done(mk, 0)
+	if m.is_empty():
+		m = _find_done(mk)
 	if m.is_empty():
 		_missing("automation_panel", "no building that could carry the automation panel")
 		return
@@ -582,7 +610,7 @@ func _building_panels() -> void:
 	await qa.wait(0.5)
 	var auto = main.hud_colony.auto
 	var shown: bool = auto != null and auto is Control and (auto as Control).is_visible_in_tree()
-	await _shot("automation_panel", main.hud_colony.panel, "direct select_building(%s #%d) automation shown %s%s" % [m.kind, m.id, shown,
+	await _shot("automation_panel", main.hud_colony.panel, "direct select_building(%s #%d own %d) automation shown %s%s" % [m.kind, m.id, int(m.get("own", 0)), shown,
 		(" rect " + _r(QaLib.rect_of(auto))) if shown else ""])
 
 func _place_near_hero(kinds: Array) -> Dictionary:

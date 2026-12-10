@@ -33,6 +33,7 @@ var help_more: Button             # qa-1210: "More keys" / "Fewer keys" (starter
 var help_label: Label
 var help_full := false            # the card shows HELP_TEXT (true) or STARTER_TEXT
 var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click "Place storage"
+var _help_bar := Rect2()          # polish-1210: the resource bar rect the Controls card was last placed against
 var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
 const BANNER_MIN_W := 150         # art px: the narrowest the banner text wraps to before it gives up and centres
 
@@ -216,8 +217,22 @@ func _place_help() -> void:
 	var y := _card.position.y + maxf(_card.size.y, _card.get_combined_minimum_size().y) + 3 * k
 	var view_h := root.size.y if root.size.y > 0.0 else float(get_viewport().get_visible_rect().size.y)
 	var sz := help.get_combined_minimum_size()
+	# polish-1210 (1366x768 shot 12): the card reached over the left end of the centred resource bar and hid the
+	# family count. When the two would overlap and the card still fits below the bar, it hangs under the bar instead.
+	var bar := _bar_rect()
+	_help_bar = bar
+	if bar.has_area() and 6 * k + sz.x > bar.position.x and y < bar.end.y and y + sz.y > bar.position.y \
+			and bar.end.y + 3 * k + sz.y <= view_h - 3 * k:
+		y = bar.end.y + 3 * k
 	help.position = Vector2(6 * k, maxf(minf(y, view_h - 3 * k - sz.y), 0.0))
 	help.size = sz
+
+## The colony HUD's resource bar (empty: no colony HUD, or the bar is hidden). One rect read.
+func _bar_rect() -> Rect2:
+	var hc = get_parent().get("hud_colony") if get_parent() != null else null
+	if hc != null and is_instance_valid(hc) and hc.has_method("top_rect"):
+		return hc.top_rect()
+	return Rect2()
 
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
@@ -416,6 +431,8 @@ func refresh(sim) -> void:
 			_place_banner(false)
 	else:
 		banner.visible = false
+	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
+		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	clock_bar.queue_redraw()

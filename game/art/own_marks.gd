@@ -18,8 +18,9 @@ const CHIP_SIZE := Vector2i(11, 13)         # menu chips (public seal banner / f
 const PUBLIC_WORD := "Public"
 const FAMILY_WORD := "Family"
 const PUBLIC_LINE := "Public - the government's. Your works crew work here."
-const PRIVATE_LINE := "Private - Family %d's. The government can't use it."
-const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't use it."   # own != 0, household dissolved
+# polish-1210 (lead: one clear line on a private building: it is private, who runs it, the government can't set its work)
+const PRIVATE_LINE := "Private - run by Family %d. The government can't set its work."
+const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't set its work."   # own != 0, household dissolved
 const CREW_NO_LINE := "Your works crew can't work here: it's Family %d's."                # crew selected, private thing
 const CREW_NO_GONE_LINE := "Your works crew can't work here: it's private."
 const PUBLIC_TEXT := Color("#a3632a")       # BRASS[1]: the word on parchment

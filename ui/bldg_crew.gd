@@ -5,8 +5,9 @@ extends VBoxContainer
 ##     Owen put them there) with Move (the Government roster's own picker: ui/gov_screen.gd open_picker, through
 ##     cit_ui), and "Add crew": the nearest works crew member Owen has not put anywhere (no cit_post pin, no order of
 ##     his) goes there by cit_post. Nobody free or no room: a toast says why.
-##   Private building (own != 0): who works there (the family's own people), no Add or Move, and one line in the
-##     public / private wording (game/art/own_marks.gd): the government can't move them.
+##   Private building (own != 0): who works there (the family's own people), no Add or Move, and a short caption
+##     naming the family (polish-1210: the panel's ownership line above already says the government can't set its
+##     work, so the caption no longer repeats it; a gone family's building shows no caption).
 ## UI only: it reads the sim and sends command dicts (`command`, with the tick); the sim (cit_post) decides.
 ## Cost: colony_hud refreshes the open panel 4x a second; this walks the agents once then and rebuilds its rows only
 ## when the people at the building (or their pins) changed. Never built in a world with citizens off.
@@ -29,8 +30,7 @@ const NOBODY := "Nobody works here yet"
 const ADD := "Add crew"
 const ADD_TIP := "Send the nearest works crew member you haven't put anywhere"
 const MOVE_TIP := "Send them to another public job, a site or a work area"
-const PRIVATE_NOTE := "Family %d's own people. The government can't add or move them."
-const PRIVATE_GONE_NOTE := "Private: the government can't add or move anyone here."
+const PRIVATE_NOTE := "Family %d's own people."
 const NO_CREW := "No works crew yet. Hire them in Government (G)."
 const NONE_FREE := "No free crew: each one is kept at a job or on an order you gave. Move one, or hire more in Government (G)."
 const FULL := "%s is full (%d of %d)."
@@ -95,7 +95,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var h := "%s  %d/%d" % [NOBODY if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
-	var nt := "" if _pub else (PRIVATE_GONE_NOTE if k == 0 else PRIVATE_NOTE % k)
+	var nt := "" if _pub or k == 0 else PRIVATE_NOTE % k
 	if _note.text != nt:
 		_note.text = nt
 		_note.visible = nt != ""

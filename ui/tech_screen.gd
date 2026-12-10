@@ -363,7 +363,7 @@ func refresh(sim) -> void:
 	elif open_n > 0:                     # QA sb2560 05: only point at cards that can actually be started
 		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
 	elif done_n == cards.size():
-		line = "Researching: nothing. Every card is done."
+		line = "Research complete: every card is done."
 	else:
 		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
 	if not tech.queue.is_empty():
