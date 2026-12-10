@@ -4,7 +4,8 @@ extends RefCounted
 ## settings. Quick (the suite): seed 7 Chill, 25 min: the start crew volunteers and the player's first public site is
 ## built. Full (COLONY_CIT_PROGRESS=1): seeds 1 Peaceful, 7 Chill, 11 Hard to 180 min (COLONY_CIT_PROGRESS_MIN),
 ## each must reach its first tech; CITPROG lines carry the milestones and a minute-by-minute trace every 15 min;
-## then the Developed-town sandbox (QA F3) prints who staffs what for 60 min (CITSBX lines).
+## then the Developed-town sandbox (QA F3) prints who staffs what for 60 min (CITSBX lines). COLONY_CIT_PROGRESS_SEED
+## picks seeds (e.g. "1,11"; "sbx" = the sandbox trace); tools/qa/cloud_cit_progress.sh runs them in parallel.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -131,7 +132,8 @@ func test_cit_progress_full(t) -> void:
 		print("CITPROG END %s %dm cpu=%ds deaths=%d miles=%s | %s" % [tag, minutes, (Time.get_ticks_msec() - t0) / 1000,
 			int(p.deaths), mile, _state(p)])
 		t.check(mile.has("first_tech"), "%s: first tech within %d min (miles %s)" % [tag, minutes, mile])
-	_sandbox_f3()
+	if only == "" or Array(only.split(",")).has("sbx"):
+		_sandbox_f3()
 
 ## QA F3 (sandbox Developed town, citizens ON, s7: the woodcutter and sawmill "Nobody works here yet" with a crew of
 ## 4): who staffs what, with no player, over 60 min.
