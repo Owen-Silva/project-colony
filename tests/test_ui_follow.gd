@@ -114,3 +114,20 @@ func scene_test_title_continue_last_world(t) -> void:
 	t.check(not btn.visible, "Continue hidden off the home page")
 	t.check(TitleMenu.continue_text({"name": "A very long world name that runs on"}).length() <= 37, "long names are cut")
 	_done(m)
+
+## Item 9: news class words agree with their counts ("1 skilled worker", not "1 skilled workers").
+func test_news_class_words_agree_with_count(t) -> void:
+	var News = load("res://sim/econ/news.gd")
+	var DE = load("res://sim/econ/defs_econ.gd")
+	var n = News.new()
+	var hire1: String = n.text_of({"kind": DE.NewsKind.HIRE, "subject": 1, "a": 1})
+	t.check(hire1.begins_with("1 skilled worker hired"), "one hire: %s" % hire1)
+	var hire3: String = n.text_of({"kind": DE.NewsKind.HIRE, "subject": 1, "a": 3})
+	t.check(hire3.begins_with("3 skilled workers hired"), "three hires: %s" % hire3)
+	var lay1: String = n.text_of({"kind": DE.NewsKind.LAYOFF, "subject": 0, "a": 1})
+	t.check(lay1.begins_with("1 labourer lost their job:"), "one layoff: %s" % lay1)
+	var mig1: String = n.text_of({"kind": DE.NewsKind.MIGRATION, "subject": 3, "a": 1, "b": 0})
+	t.check(mig1.begins_with("1 labourer became an owner"), "one class move: %s" % mig1)
+	var mig2: String = n.text_of({"kind": DE.NewsKind.MIGRATION, "subject": 2, "a": 4, "b": 5})
+	t.check(mig2.begins_with("1 professional moved to town"), "one arrival: %s" % mig2)
+	t.check(News._cls(2, 2) == "professionals" and News._cls(9, 1) == "person", "plural default, unknown class")
