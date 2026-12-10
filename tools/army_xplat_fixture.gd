@@ -1,0 +1,411 @@
+extends SceneTree
+## Lane army-xplat: generates the army lockstep fixtures (recorder schema of tools/lockstep_record.gd, so
+## tools/lockstep_replay.gd and tools/army_pvp_replay.gd replay them). A scripted bot reads the world (homes, free
+## ground, the squad ids its spawns got) and sends commands the way a lockstep peer does: each command is stamped with
+## the tick it lands on, recorded as [tick, cmd] (a deep copy, before any JSON round trip) and enqueued with
+## enqueue_net before step(); hashes + per-part hashes every `every` ticks. Commands never depend on combat outcomes,
+## so the stream is the same on every tree that has the same world, homes and squad ids.
+##
+##   --scenario=army  (job b) N=1 sandbox town, seed 11: palisade run crossing a road (the crossing tile = a gate), a
+##       stone wall, a tower, militia + archer squads with formation / stance, patrol / guard / focus, a bandit band
+##       attacking the gate, engage, part of the stone wall taken down, retreat / stop. gate_lock and barracks recruit
+##       are added only when this tree has them (see hooks(); else skipped and listed in "skipped").
+##       -> tools/fixtures/lockstep_xplat_army.json
+##   --scenario=pvp   (job f) 6 players, seed 11: host + joins (pid p at p * 300; E = pid 5 joins late at 30000 and
+##       stays protected), walls for B and E, then (after the others' protection ends) A raids B, B counterattacks A,
+##       C joins the fight near B and goes offline mid-fight (host-stamped player_offline at 40200, back at 52000).
+##       Writes TWO fixtures from one stream: role "on" (world PvP on = the default) and role "off" (the same commands
+##       + a host "pvp off" at tick 0; on today's tree this is the "PvP off = today's hashes" baseline).
+##       -> tools/fixtures/lockstep_xplat_army_pvp.json + lockstep_xplat_army_pvp_off.json
+## Both runs carry the Probe facts of tools/army_pvp_replay.gd ("probe"), the hooks seen ("hooks") and the skipped
+## steps ("skipped"). Regenerate after the army wiring lands (cloud): tools/cloud_lockstep_xplat.sh MODE=army_record
+## and tools/cloud_army_pvp_xplat.sh MODE=record (both write to xplat_out/; copy into tools/fixtures/ to commit).
+## godot --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army|pvp [--seed=11 --ticks=N --every=E
+##     --out=path(.json|.json.gz) --out_off=path]
+
+const Sim = preload("res://sim/sim.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Commands = preload("res://sim/commands.gd")
+const CA = preload("res://sim/army/commands_army.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const R = preload("res://tools/lockstep_replay.gd")
+const PR = preload("res://tools/army_pvp_replay.gd")
+
+const E_PID := 5
+const C_PID := 3
+const C_OFF := 40200
+const C_ON := 52000
+
+var s
+var rec: Array = []          # [[tick, cmd], ...]
+var hk := {}
+var skipped: PackedStringArray = []
+var known := {}              # squad id -> true (already named)
+var sq := {}                 # name -> squad id
+var pending: Array = []      # [[name, faction], ...] spawned this tick, named after step()
+var notes := {}
+
+func _initialize() -> void:
+	var args := {}
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	var sc := String(args.get("scenario", "army"))
+	var sd := int(args.get("seed", "11"))
+	hk = PR.hooks()
+	print("GEN hooks %s" % PR.hooks_line(hk))
+	var ok := false
+	if sc == "army":
+		ok = _gen_army(sd, int(args.get("ticks", "9000")), int(args.get("every", "300")),
+			String(args.get("out", "res://tools/fixtures/lockstep_xplat_army.json")))
+	elif sc == "pvp":
+		ok = _gen_pvp(sd, int(args.get("ticks", "57000")), int(args.get("every", "900")),
+			String(args.get("out", "res://tools/fixtures/lockstep_xplat_army_pvp.json")),
+			String(args.get("out_off", "res://tools/fixtures/lockstep_xplat_army_pvp_off.json")))
+	else:
+		print("GEN error: unknown scenario ", sc)
+	quit(0 if ok else 1)
+
+# --- Sending ---------------------------------------------------------------------------------------------------------
+
+## Stamp, record, enqueue (the lockstep recorder's net_out). by: absent = player 0 (N=1), -1 = host list, p = player.
+func _send(cmd: Dictionary, by: int = -2) -> void:
+	cmd["tick"] = s.tick
+	if by != -2:
+		cmd["by"] = by
+	rec.append([s.tick, cmd.duplicate(true)])
+	s.enqueue_net(cmd)
+
+func _spawn(name: String, kind: String, fac: int, at: Vector2i, n: int, by: int = -2) -> void:
+	_send(CA.army_spawn(0, kind, fac, at.x, at.y, n, -2), by)
+	pending.append([name, fac])
+
+## After step(): name the squads the spawns of this tick created (lowest new live id of the wanted faction first).
+func _name_new() -> void:
+	if pending.is_empty() or s.army == null:
+		return
+	var sqs = s.army.squads
+	for pe in pending:
+		for i in sqs.n:
+			if sqs.is_live(i) and not known.has(i) and int(sqs.faction[i]) == int(pe[1]):
+				known[i] = true
+				sq[pe[0]] = i
+				break
+		if not sq.has(pe[0]):
+			sq[pe[0]] = -1
+			skipped.append("squad %s not created" % pe[0])
+	pending.clear()
+
+func _order(names: Array, op: String, at: Vector2i, arg: int = 0, by: int = -2, at2: Vector2i = Vector2i(-1, -1)) -> void:
+	var ids: Array = []
+	for nm in names:
+		if int(sq.get(nm, -1)) >= 0:
+			ids.append(int(sq[nm]))
+	if ids.is_empty():
+		skipped.append("order %s %s: no squad" % [op, str(names)])
+		return
+	_send(Commands.army_order(0, ids, op, at.x, at.y, false, arg, at2.x, at2.y), by)
+
+## A w x h rectangle of open ground (passable, nothing built) near `near`, scanning rings outward like
+## Sandbox._spot; Vector2i(-1, -1) if none within 30 tiles.
+func _free_rect(near: Vector2i, w: int, h: int) -> Vector2i:
+	for r in range(2, 30):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var x := posmod(near.x + ox, Defs.WORLD_W)
+				var y := near.y + oy
+				var ok := true
+				for ry in h:
+					for rx in w:
+						if s.world.blocked.has(Defs.tkey(x + rx, y + ry)) or not s.world.passable(x + rx, y + ry):
+							ok = false
+							break
+					if not ok:
+						break
+				if ok:
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+func _home(pid: int) -> Vector2i:
+	if pid < s.players.size() and s.players[pid].colony != null:
+		return s.players[pid].colony.home
+	return s.colony.home
+
+# --- Recording loop ----------------------------------------------------------------------------------------------------
+
+## Runs `ticks` ticks calling act(tick) before each step (it sends that tick's commands), the Probe after each step,
+## and records hashes / parts every `every` ticks. Returns {hashes, parts, probe, end}.
+func _run(ticks: int, every: int, act: Callable, probe) -> Dictionary:
+	var hashes: Array = []
+	var part_rows: Array = []
+	for i in ticks:
+		act.call(s.tick)
+		s.step()
+		_name_new()
+		probe.step(s)
+		if s.tick % 64 == 0:
+			s.events.clear()
+			s.event_to.clear()
+			Pathfind.fail_log.clear()
+		if s.tick % every == 0:
+			var h: int = s.state_hash()
+			hashes.append([s.tick, h])
+			var pd := {}
+			for pr in R.parts(s):
+				pd[pr[0]] = pr[1]
+			part_rows.append([s.tick, pd])
+			if s.tick % (every * 10) == 0:
+				print("GEN tick=%d hash=%d cmds=%d squads=%d pvp_hits=%d" % [s.tick, h, rec.size(),
+					s.army.squads.n if s.army != null else 0, probe.pvp_total()])
+	return {"hashes": hashes, "parts": part_rows, "probe": JSON.parse_string(JSON.stringify(probe.facts())),
+		"end": {"tick": s.tick, "hash": s.state_hash()}}
+
+func _write(out: String, doc: Dictionary) -> bool:
+	var text := JSON.stringify(doc)
+	var f := FileAccess.open(out, FileAccess.WRITE)
+	if f == null:
+		print("GEN error: cannot write ", out)
+		return false
+	if out.ends_with(".gz"):
+		f.store_buffer(text.to_utf8_buffer().compress(FileAccess.COMPRESSION_GZIP))
+	else:
+		f.store_string(text)
+	f.close()
+	print("GEN wrote %s bytes=%d" % [out, text.length()])
+	return true
+
+func _doc(sd: int, start: String, ticks: int, every: int, run: Dictionary, extra: Dictionary) -> Dictionary:
+	var types := {}
+	for r in rec:
+		var ty := String(r[1].get("type", "?"))
+		types[ty] = int(types.get(ty, 0)) + 1
+	print("GEN types %s" % JSON.stringify(types, "", true))
+	var d := {"seed": sd, "start": start, "ticks": ticks, "every": every, "cmds": rec, "hashes": run["hashes"],
+		"parts": run["parts"], "end": run["end"], "probe": run["probe"], "hooks": hk, "skipped": Array(skipped),
+		"made_by": "tools/army_xplat_fixture.gd", "engine": Engine.get_version_info().string, "os": OS.get_name(),
+		"arch": Engine.get_architecture_name()}
+	d.merge(extra)
+	return d
+
+# --- (b) N=1 army fixture ---------------------------------------------------------------------------------------------
+
+var _a := {}   # layout of the army scenario (tiles), filled at tick 0
+
+func _gen_army(sd: int, ticks: int, every: int, out: String) -> bool:
+	s = Sim.new()
+	s.new_game(sd)
+	Sandbox.setup_new(s, "town", true)
+	var h: Vector2i = s.colony.home
+	var r1 := _free_rect(h + Vector2i(10, -6), 11, 13)     # road across the middle row, palisade down the middle col
+	var r2 := _free_rect(h + Vector2i(-14, -6), 1, 13)     # stone wall column
+	_a = {"r1": r1, "r2": r2, "h": h}
+	print("GEN army home=%s r1=%s r2=%s" % [h, r1, r2])
+	if r1.x < 0:
+		skipped.append("no 11x13 open ground for the palisade + road")
+	if r2.x < 0:
+		skipped.append("no 1x13 open ground for the stone wall")
+	var probe = PR.Probe.new(-1)
+	var run := _run(ticks, every, _act_army, probe)
+	var w = s.colony.walls
+	notes = {"walls": w.n, "squads": s.army.squads.n if s.army != null else 0,
+		"fx_head": s.army.fx_head if s.army != null else 0, "squad_ids": sq}
+	print("GEN army end tick=%d hash=%d walls=%d squads=%d fx_head=%d skipped=%s" % [s.tick, s.state_hash(), w.n,
+		notes["squads"], notes["fx_head"], str(skipped)])
+	return _write(out, _doc(sd, "town", ticks, every, run, {"scenario": "army", "notes": notes}))
+
+func _act_army(t: int) -> void:
+	var r1: Vector2i = _a["r1"]
+	var r2: Vector2i = _a["r2"]
+	var h: Vector2i = _a["h"]
+	var gate := r1 + Vector2i(5, 6)
+	match t:
+		30:
+			_send(Commands.cheat(0, "give", ["logs", 400]))
+			_send(Commands.cheat(0, "give", ["stone", 400]))
+		60:
+			if r1.x >= 0:
+				_send(Commands.road(0, r1.x, gate.y, r1.x + 10, gate.y))
+		90:
+			if r1.x >= 0:
+				_send(Commands.wall(0, gate.x, r1.y, gate.x, r1.y + 12, "palisade"))
+		120:
+			if r2.x >= 0:
+				_send(Commands.wall(0, r2.x, r2.y, r2.x, r2.y + 12, "stone_wall"))
+		150:
+			if r1.x >= 0:
+				_send(Commands.wall(0, gate.x + 1, r1.y, gate.x + 1, r1.y, "tower"))
+		200:
+			_spawn("P1", "militia", AD.player_faction(0), h + Vector2i(2, 2), 8)
+		201:
+			_spawn("P2", "archer", AD.player_faction(0), h + Vector2i(-2, 2), 4)
+		230:
+			if int(sq.get("P1", -1)) >= 0:
+				_send(CA.squad_set(0, int(sq["P1"]), "formation", AD.Form.COLUMN))
+				_send(CA.squad_set(0, int(sq["P1"]), "stance", AD.Stance.AGGRESSIVE))
+			if int(sq.get("P2", -1)) >= 0:
+				_send(CA.squad_set(0, int(sq["P2"]), "formation", AD.Form.LOOSE))
+				_send(CA.squad_set(0, int(sq["P2"]), "rally", [h.x - 1, h.y + 3]))
+		260:
+			var tgt := gate + Vector2i(-6, 0) if r1.x >= 0 else h + Vector2i(8, 0)
+			_order(["P1"], "patrol", tgt, 0, -2, h + Vector2i(3, 0))
+			_order(["P2"], "guard", h + Vector2i(1, 3), 10)
+		300:
+			_send(CA.army_focus(0, [[gate.x, gate.y] if r1.x >= 0 else [h.x + 8, h.y], [h.x, h.y]]))
+		900:   # a bandit band outside the gate (bandit squads run on their own AI; army_order moves own squads only)
+			_spawn("B1", "bandit_thug", AD.Faction.BANDIT, _bandit_at(0), 6)
+		901:
+			_spawn("B2", "bandit_archer", AD.Faction.BANDIT, _bandit_at(2), 3)
+		2400:   # the militia go out through the gate at them
+			_order(["P1"], "engage", _bandit_at(0))
+		3600:
+			if r2.x >= 0:
+				_send(Commands.wall_remove(0, r2.x, r2.y + 5, r2.x, r2.y + 7))
+		3700:
+			_gate_lock(gate, true)
+		4000:
+			_recruit(h)
+		5000:
+			_gate_lock(gate, false)
+		6000:
+			_order(["P1"], "retreat", h)
+			_order(["P2"], "stop", Vector2i(-1, -1))
+		7000:   # colonists had 3000 ticks to build the barracks placed at 4000
+			_recruit_send()
+
+func _gate_lock(gate: Vector2i, on: bool) -> void:
+	if not hk.get("gate_lock", false):
+		if on:
+			skipped.append("gate_lock (command not on this tree)")
+		return
+	_send(Commands.call("gate_lock", 0, gate.x, gate.y, on))
+
+func _recruit(h: Vector2i) -> void:
+	if not hk.get("recruit", false):
+		skipped.append("recruit (barracks recruit not on this tree)")
+		return
+	var at := Sandbox._spot(s, "barracks", h)
+	if at.x < 0:
+		skipped.append("recruit (no barracks spot)")
+		return
+	_send(Commands.place(0, "barracks", at.x, at.y))
+	_a["barracks_at"] = at
+
+## recruit at the barracks placed at 4000 (building id read from the colony; refused, still recorded, if unbuilt).
+func _recruit_send() -> void:
+	if not _a.has("barracks_at"):
+		return
+	var at: Vector2i = _a["barracks_at"]
+	for b in s.colony.buildings:
+		if String(b.get("kind", "")) == "barracks" and int(b.get("x", -1)) == at.x and int(b.get("y", -1)) == at.y:
+			_send(Commands.call("recruit", 0, int(b.get("id", -1)), "militia", 3))
+			notes["barracks_done"] = bool(b.get("done", false))
+			return
+	skipped.append("recruit (barracks not placed)")
+
+## The bandit band's spawn tile: on the road outside the gate (or east of home without the palisade layout).
+func _bandit_at(dy: int) -> Vector2i:
+	var r1: Vector2i = _a["r1"]
+	if r1.x >= 0:
+		return r1 + Vector2i(10 + 6, 6 + dy)
+	return _a["h"] + Vector2i(22, dy)
+
+# --- (f) 6-player PvP war ---------------------------------------------------------------------------------------------
+
+func _gen_pvp(sd: int, ticks: int, every: int, out: String, out_off: String) -> bool:
+	s = Sim.new()
+	s.new_game(sd)
+	var probe = PR.Probe.new(E_PID)
+	var run := _run(ticks, every, _act_pvp, probe)
+	var stream: Array = rec.duplicate(true)
+	print("GEN pvp on end tick=%d hash=%d players=%d squads=%s pvp_hits=%d e_hits=%d flips=%s prot=%s skipped=%s" % [
+		s.tick, s.state_hash(), s.players.size(), str(sq), probe.pvp_total(), probe.e_hits, str(probe.flips),
+		str(probe.prot_flips), str(skipped)])
+	var meta := {"scenario": "pvp", "protected": E_PID, "offline": [C_PID, C_OFF, C_ON], "war_pair": [1, 2],
+		"squad_ids": sq}
+	var d_on := _doc(sd, "survival", ticks, every, run, meta)
+	d_on["pvp"] = "on"
+	var ok := _write(out, d_on)
+	# role "off": the same stream with the world's PvP setting off from tick 0 (what Session sends at start).
+	s = Sim.new()
+	s.new_game(sd)
+	rec = [[0, Commands.pvp(0, false)]]
+	rec[0][1]["by"] = -1
+	for r in stream:
+		rec.append(r)
+	var probe_off = PR.Probe.new(E_PID)
+	var ci := [0]
+	var replay := func(t: int) -> void:
+		while ci[0] < rec.size() and int(rec[ci[0]][0]) == t:
+			s.enqueue_net((rec[ci[0]][1] as Dictionary).duplicate(true))
+			ci[0] += 1
+	var run_off := _run(ticks, every, replay, probe_off)
+	print("GEN pvp off end tick=%d hash=%d pvp_hits=%d flips=%s" % [s.tick, s.state_hash(), probe_off.pvp_total(),
+		str(probe_off.flips)])
+	var d_off := _doc(sd, "survival", ticks, every, run_off, meta)
+	d_off["pvp"] = "off"
+	return _write(out_off, d_off) and ok
+
+func _act_pvp(t: int) -> void:
+	if t == 0:
+		_send(Commands.player_names(0, 0, "Host", "Free Folk", 0), -1)
+	for p in range(1, 5):
+		if t == p * 300:
+			_send(Commands.player_join(0, p, "P%d" % p, "Free Folk", p), -1)
+	if t == 30000:
+		_send(Commands.player_join(0, E_PID, "P5", "Free Folk", E_PID), -1)
+	var A := 1
+	var B := 2
+	var C := C_PID
+	var D := 4
+	match t:
+		31000:
+			for p in [B, E_PID]:
+				_send(Commands.cheat(0, "give", ["logs", 300], p), -1)
+		31030:
+			for p in [B, E_PID]:
+				var at := _free_rect(_home(p) + Vector2i(-4, -9), 9, 1)
+				if at.x >= 0:
+					_send(Commands.wall(0, at.x, at.y, at.x + 8, at.y, "palisade"), p)
+				else:
+					skipped.append("no open ground for pid %d's palisade" % p)
+		36000:
+			_spawn("A1", "swordsman", AD.player_faction(A), _home(B) + Vector2i(-14, -3), 8, -1)
+		36001:
+			_spawn("A2", "archer", AD.player_faction(A), _home(B) + Vector2i(-16, 1), 4, -1)
+		36002:
+			_spawn("A3", "swordsman", AD.player_faction(A), _home(E_PID) + Vector2i(-12, 0), 6, -1)
+		36003:
+			_spawn("B1", "militia", AD.player_faction(B), _home(B) + Vector2i(1, 1), 8, -1)
+		36004:
+			_spawn("B2", "archer", AD.player_faction(B), _home(B) + Vector2i(-1, 3), 4, -1)
+		36005:
+			_spawn("B3", "guard", AD.player_faction(B), _home(A) + Vector2i(14, 2), 6, -1)
+		36006:
+			_spawn("A4", "militia", AD.player_faction(A), _home(A) + Vector2i(1, 1), 4, -1)
+		36007:
+			_spawn("C1", "guard", AD.player_faction(C), _home(B) + Vector2i(10, -6), 6, -1)
+		36008:
+			_spawn("D1", "militia", AD.player_faction(D), _home(D) + Vector2i(2, 2), 4, -1)
+		36009:
+			_spawn("E1", "militia", AD.player_faction(E_PID), _home(E_PID) + Vector2i(1, 1), 6, -1)
+		37800:
+			_order(["A1", "A2"], "engage", _home(B), 0, A)
+			_order(["A3"], "engage", _home(E_PID), 0, A)
+			_order(["E1"], "guard", _home(E_PID), 8, E_PID)
+			_order(["D1"], "patrol", _home(D) + Vector2i(6, 0), 0, D, _home(D) + Vector2i(-6, 0))
+			_order(["B1", "B2"], "guard", _home(B), 10, B)
+		38400:
+			_order(["C1"], "engage", _home(B) + Vector2i(2, -2), 0, C)
+		39600:
+			_order(["B3"], "engage", _home(A), 0, B)
+			_order(["A4"], "guard", _home(A), 8, A)
+		C_OFF:
+			_send(Commands.player_offline(0, C), -1)
+		C_ON:
+			_send(Commands.player_online(0, C), -1)
+		54000:
+			_order(["A1"], "retreat", _home(A), 0, A)
