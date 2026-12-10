@@ -76,8 +76,14 @@ func test_herd_entry_needs_gap_over_cover(t) -> void:
 	t.check(_probe(cit, h1, "sawmill", PLANKS), "planks short %d days, gap 500, nothing built: sawmill opens" % DC.SHORT_DAYS_FOR_BUILD)
 	_market(cit, [], 0)
 	t.check(not _probe(cit, h1, "sawmill", PLANKS), "no planks gap: no sawmill")
+	# A public sawmill stocks the public store, not the market (households only trade there): it covers nothing.
+	var pub := _place_done(host, "sawmill", 0)
+	t.check(pub > 0 and cit.kind_count("sawmill") == 1 and cit.own_kind_count("sawmill") == 0,
+		"a public sawmill is indexed but owned by no family (%d, own %d)" % [cit.kind_count("sawmill"), cit.own_kind_count("sawmill")])
+	_market(cit, [[PLANKS, 500, 0]], DC.SHORT_DAYS_FOR_BUILD)
+	t.check(_probe(cit, h1, "sawmill", PLANKS), "a public sawmill does not cover the market's planks gap: a family's opens")
 	var saw := _place_done(host, "sawmill", ids[1])
-	t.check(saw > 0 and cit.kind_count("sawmill") == 1, "a finished sawmill counts in the pipeline (%d)" % cit.kind_count("sawmill"))
+	t.check(saw > 0 and cit.own_kind_count("sawmill") == 1, "a family's finished sawmill counts in the pipeline (%d)" % cit.own_kind_count("sawmill"))
 	var cover := _cover_of("sawmill", 1)
 	_market(cit, [[PLANKS, cover + 40, 40]], 3)
 	t.check(not _probe(cit, h1, "sawmill", PLANKS), "gap %d = what one sawmill covers: no second sawmill" % cover)
@@ -119,7 +125,7 @@ func test_herd_starvation_guard_starts_exactly_one(t) -> void:
 	var pair := _colony(3)
 	var cit = pair[1]
 	var ids: PackedInt32Array = cit.hh.ids()
-	t.check(cit.kind_count("farm") + cit.kind_count("forager") == 0, "no food building at landing")
+	t.check(cit.own_kind_count("farm") + cit.own_kind_count("forager") == 0, "no family food business at landing")
 	_market(cit, [[FOOD, 30, 0]], 1)
 	var ch = cit.ch
 	var food_plans := 0
@@ -177,6 +183,7 @@ func test_herd_lockstep_pair_no_herding(t) -> void:
 	var worst := 0
 	var worst_kind := ""
 	var food_seen := false
+	var short_at := -1               # first sampled tick food was short at market (the starvation guard's trigger)
 	var hist_a: Array = []
 	var hist_b: Array = []
 	for tk in ticks:
@@ -191,8 +198,10 @@ func test_herd_lockstep_pair_no_herding(t) -> void:
 			if n > worst:
 				worst = n
 				worst_kind = kind
-		if a[1].kind_count("farm") + a[1].kind_count("forager") + _open_plans(a[1], "farm") + _open_plans(a[1], "forager") > 0:
+		if a[1].own_kind_count("farm") + a[1].own_kind_count("forager") + _open_plans(a[1], "farm") + _open_plans(a[1], "forager") > 0:
 			food_seen = true
+		if short_at < 0 and a[1].short_days[FOOD] > 0:
+			short_at = tk
 		if tk % 1800 == 0:
 			for pr in [[a[1], hist_a], [b[1], hist_b]]:
 				var row: Array = []
@@ -200,12 +209,15 @@ func test_herd_lockstep_pair_no_herding(t) -> void:
 					row.append("%d:%s:%d" % [h, pr[0].hh.plan_kind[h], pr[0].hh.plan_state[h]])
 				pr[1].append(str(row))
 	t.check(worst <= 1, "never two open plans of one business kind (worst %d, %s)" % [worst, worst_kind])
-	t.check(food_seen, "a food business was planned or built within 15 minutes")
+	# Once food is short at market a family's food business follows (the guard, or entry): allow two minutes of reviews.
+	t.check(food_seen or short_at < 0 or short_at > ticks - 3600,
+		"food short at market from tick %d: a family's food business was planned or built (seen %s)" % [short_at, food_seen])
 	t.check(hist_a.size() == 15 and str(hist_a) == str(hist_b), "same plan history on both machines (%d samples)" % hist_a.size())
 	var ha: String = JSON.stringify(a[1].canonical()).sha256_text()
 	var hb: String = JSON.stringify(b[1].canonical()).sha256_text()
 	t.check(ha == hb, "same canonical state on both machines (%s)" % ha.substr(0, 12))
 	var built := PackedStringArray()
 	for kind in DC.BUSINESS_KINDS:
-		built.append("%s=%d" % [kind, a[1].kind_count(kind)])
-	print("CITHERD lockstep seed 7 15 min: %s worst=%d %s" % [ha.substr(0, 12), worst, " ".join(built)])
+		built.append("%s=%d" % [kind, a[1].own_kind_count(kind)])
+	print("CITHERD lockstep seed 7 15 min: %s worst=%d food_short_at=%d food_seen=%s own %s" % [ha.substr(0, 12), worst,
+		short_at, food_seen, " ".join(built)])

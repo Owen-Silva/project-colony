@@ -47,6 +47,7 @@ var _owned: Array = []                 # hid -> PackedInt32Array of building ids
 var _bown := PackedInt32Array()        # building id -> owner + 1 (0 = not indexed)
 var _bkind := PackedStringArray()      # building id -> kind
 var _kind_n: Dictionary = {}           # kind -> buildings indexed (counts only, never iterated in a decision)
+var _kind_own: Dictionary = {}         # lane cit-herd: kind -> household-owned buildings indexed (counts only)
 var _campfires := PackedInt32Array()
 # market day
 var _mk_state := 0                     # 0 idle, 1 preparing (one household a tick), 2 clearing
@@ -530,6 +531,7 @@ func _index(bid: int) -> void:
 	_bkind[bid] = kind
 	_kind_n[kind] = int(_kind_n.get(kind, 0)) + 1
 	if own > 0:
+		_kind_own[kind] = int(_kind_own.get(kind, 0)) + 1
 		_grow_owned()
 		var l: PackedInt32Array = _owned[own]
 		var i := 0
@@ -546,6 +548,8 @@ func _unindex(bid: int) -> void:
 	var own: int = _bown[bid] - 1
 	var kind: String = _bkind[bid]
 	_kind_n[kind] = maxi(0, int(_kind_n.get(kind, 0)) - 1)
+	if own > 0:
+		_kind_own[kind] = maxi(0, int(_kind_own.get(kind, 0)) - 1)
 	if own > 0 and own < _owned.size():
 		var l: PackedInt32Array = _owned[own]
 		var i := l.find(bid)
@@ -562,6 +566,7 @@ func _rebuild_index() -> void:
 	_bown.fill(0)
 	_bkind.fill("")
 	_kind_n.clear()
+	_kind_own.clear()
 	_campfires.resize(0)
 	_owned.clear()
 	_grow_owned()
@@ -577,6 +582,11 @@ func _rebuild_index() -> void:
 
 func kind_count(kind: String) -> int:
 	return int(_kind_n.get(kind, 0))
+
+## Lane cit-herd: household-owned buildings of `kind` (built or under construction). Public buildings stock the
+## public store, not the market (market participants are households only), so they never cover a market gap.
+func own_kind_count(kind: String) -> int:
+	return int(_kind_own.get(kind, 0))
 
 ## Lane cit-herd: how many more units of good r were wanted than offered at the last market day (0 = not short).
 func short_gap(r: int) -> int:

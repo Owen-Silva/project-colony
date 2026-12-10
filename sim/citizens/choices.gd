@@ -285,9 +285,10 @@ func _values_food() -> void:
 ## with spare goods always worth 30 %, a covered family gathers food, logs and stone for ever (any positive value
 ## beats resting); the depots fill, ALL output pauses (food included) and logs that nobody eats can fill the store
 ## until the town starves. Nobody works for goods it can neither eat, use nor sell, so past the keep it rests.
-## Lane cit-herd: a food business (a finished farm or forager of its own) keeps working for the market while food was
-## short at the last market day, up to a day of its output past the keep: families no longer each build their own
-## food, so the ones that farm sell to the rest (the market day offers what is held past RESERVE_FOOD_DAYS).
+## Lane cit-herd: food is a market good like any other now that families no longer each build their own food: while
+## food was short at the last market day, food past the keep is worth its surplus value up to SURPLUS_KEEP meals (by
+## hand, like a spare log), or a day of its output for a food business (a finished farm or forager of its own). The
+## market day offers what is held past RESERVE_FOOD_DAYS, so the extra goes to the families short of it.
 func _food_mult() -> int:
 	if _c.hh.get_sat(hid, DC.Tier.FOOD) < BP:
 		return need_mult(DC.Tier.FOOD)
@@ -623,8 +624,8 @@ func _choose_project(tick: int) -> bool:
 	# the rare free one went to a forager.
 	var active: int = _c.active_projects()
 	var limit_hit: bool = active >= limit
-	if limit_hit and home_bid != 0 and beds >= want and _c.kind_count("farm") + _c.kind_count("forager") > 0:
-		return false        # (with no food building anywhere, the starvation guard below may still start one)
+	if limit_hit and home_bid != 0 and beds >= want and _c.own_kind_count("farm") + _c.own_kind_count("forager") > 0:
+		return false        # (with no family food business anywhere, the starvation guard below may still start one)
 	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
 	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
 	var best := ""
@@ -668,8 +669,8 @@ func _choose_project(tick: int) -> bool:
 	# 2. Food businesses (lane cit-herd; Owen: "every family won't have a farm", they buy from each other's businesses).
 	# A family no longer builds a farm or forager to feed itself: it gathers by hand, joins the crew or buys at market,
 	# and a food business opens under the same coordinated entry as any other (below) when market food is short. The
-	# starvation guard: while food is short (this family's, or at market) and the town has no food building at all,
-	# finished, under construction or planned, the family opens one at once, ahead of the project limit.
+	# starvation guard: while food is short (this family's, or at market) and no family owns a food business at all,
+	# finished, under construction or being sited, the family opens one at once, ahead of the project limit.
 	_pipeline()
 	var own_food_b := false
 	for j in own_ids.size():
@@ -713,11 +714,12 @@ func _choose_project(tick: int) -> bool:
 	return _start(best, why, tick)
 
 ## Lane cit-herd: the town's business pipeline, once per project choice (households ascending; the one choosing has no
-## open plan, so it never counts itself). Sites are indexed when placed, so kind_count is built + under construction.
+## open plan, so it never counts itself). Sites are indexed when placed, so own_kind_count is built + under
+## construction. Only household-owned buildings count: a public one stocks the public store, never the market.
 func _pipeline() -> void:
 	_pn_plan.fill(0)
 	for k in DC.BUSINESS_KINDS.size():
-		_pn_all[k] = _c.kind_count(DC.BUSINESS_KINDS[k])
+		_pn_all[k] = _c.own_kind_count(DC.BUSINESS_KINDS[k])
 	var hh = _c.hh
 	for h in hh.ids():
 		var st: int = hh.plan_state[h]

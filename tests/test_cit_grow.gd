@@ -90,6 +90,9 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 					expecting = true
 	print("CITGROW planned_tick=%d home=%d moved=%s expecting=%s members %d -> %d tick=%d" % [planned, home, moved,
 		expecting, n1, hh.members[hid].size(), s.tick])
+	# the conception gates at the end (lane cit-herd: which one held, when it did not conceive)
+	print("CITGROW gates hunger=%d meals=%d pop=%d pregnant=%d housing=%d slots=%d" % [int(c.hunger), c.food_meals(),
+		c.population(), s.families.pregnant.size(), int(c.housing_capacity()), c._slots_used(home) if home > 0 else -1])
 	if not moved:
 		return
 	t.check(expecting, "a child was conceived in the new home")
