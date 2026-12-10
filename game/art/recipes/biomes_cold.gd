@@ -2819,7 +2819,8 @@ static func _hl_marks(seed: int, r: float, e: float) -> Array:
 
 ## Peat bog: dark wet peat with soft sheen glints of uneven length (some step a row, a few shadow pixels under
 ## them; no open water), rounded sphagnum hummocks of mixed size (green, some rusty red) and rare small
-## clusters of cotton grass on stems, all on mirror-safe blue noise (_hl_marks): no grid and no stripes.
+## clusters of cotton grass on stems, all on mirror-safe blue noise (_hl_marks), the hummocks thinned into
+## clumps and open peat: no grid, no rows and no stripes.
 static func _hl_peat(seed: int) -> Image:
 	var p := HIGH_PEAT
 	var g := HIGH_GRASS
@@ -2836,9 +2837,19 @@ static func _hl_peat(seed: int) -> Image:
 			Terrain._wput(im, x + i, y, p[3] if mid else p[2])
 			if ((h >> (8 + i)) % 3) == 0:
 				Terrain._wput(im, x + i + 1, y + 1, p[0])
-	for q: Vector2i in _hl_marks(seed + 5, 6.5, 2.5):
+	for q: Vector2i in _hl_marks(seed + 5, 5.0, 2.5):
+		# clumps: a two-octave field thins the blue noise into carpets and open peat (no even lattice, no rows);
+		# hummocks grow big only in the clump cores, the fringes keep small ones
+		var c := Px.noise(q.x, q.y, seed + 15, 16.0, 64) * 0.6 + Px.noise(q.x, q.y, seed + 16, 9.0, 64) * 0.3 \
+			+ Px.rand01(q.x, q.y, seed + 17) * 0.3
+		if c < 0.6:
+			continue
 		var h := Px.hash3(q.x, q.y, seed + 6)
 		var size := h % 10
+		if c < 0.66:
+			size = mini(size, 4)
+		elif c < 0.72:
+			size = mini(size, 7)
 		if minf(q.x, 63 - q.x) < 4 or minf(q.y, 63 - q.y) < 4:
 			size = mini(size, 7)
 		var red := ((h >> 5) % 4) == 0
@@ -2994,15 +3005,15 @@ static func _hl_cliff(seed: int) -> Image:
 		{"drape": [[6, 2.2, 5], [12.5, 1.6, -2]], "base": [[4, 2, 1.5], [11, 2.5, -1.5]],
 			"facet": [[3, 2, 0.7], [9, 2, -0.6], [13.5, 1.5, 0.5]],
 			"ledges": [[16, [[5, 3, 2]], [[3, 2, 0.9], [13, 1.5, 0.6]]], [24, [[11, 3, -1.5]], [[10, 2.5, 1.0]]]],
-			"fis": [[8, 21, 9], [12, 13, 6]], "drips": [5, 8], "fans": [[4, 4, 6]], "blocks": []},
+			"fis": [[8, 21, 9], [12, 13, 6]], "drips": [5, 8], "fans": [[4, 4, 8]], "blocks": []},
 		{"drape": [[8.5, 2.2, -4], [2.5, 1.4, 2], [13.5, 1.2, 1.5]], "base": [[3, 2, -1.5], [10, 3, 2]],
 			"facet": [[9, 3, 0.6], [2, 1.5, -0.5]],
 			"ledges": [[16, [[9, 2.5, -2]], [[9, 3, 1]]], [24, [[4, 3, 1.5]], [[5, 2, 0.7]]]],
-			"fis": [[11, 12, 9], [3, 22, 6]], "drips": [], "fans": [[11, 3, 5]], "blocks": []},
+			"fis": [[11, 12, 9], [3, 22, 6]], "drips": [], "fans": [[11, 3, 7]], "blocks": []},
 		{"drape": [[4, 2, 2.5], [10.5, 2.5, -1.5], [14, 1.2, 1]], "base": [[7, 2, 1.5], [13, 1.5, -1]],
 			"facet": [[6, 2.5, -0.6], [12, 2, 0.6]],
 			"ledges": [[16, [[12, 2, 1.5]], [[7, 3, 1]]], [24, [[6, 3.5, 2]], [[4, 2, 0.8]]]],
-			"fis": [[6, 14, 8], [10, 23, 10]], "drips": [4, 13], "fans": [[13, 3, 5]], "blocks": []},
+			"fis": [[6, 14, 8], [10, 23, 10]], "drips": [4, 13], "fans": [[12, 3, 7]], "blocks": []},
 		{"drape": [[10, 2.2, 4], [4, 1.8, -2]], "base": [[2.5, 2, 1], [9, 3, -2]],
 			"facet": [[3, 2, 0.6], [9, 3, -0.5]],
 			"ledges": [[16, [[3, 2.5, -1.5]], [[4, 2.5, 0.9]]], [24, [[10, 3, -2]], [[10, 3, 1]]]],
@@ -3160,7 +3171,7 @@ static func _hl_cliff(seed: int) -> Image:
 		for x in 16:
 			for t in 7:
 				var y: int = base[x] + t
-				var pr := 0.55 * pow(1.0 - float(t) / 7.0, 2.0)
+				var pr := 0.65 * pow(1.0 - float(t) / 7.0, 2.0)
 				if im.get_pixel(ox + x, y).a > 0.0 or Px.rand01(ox + x, y, hk + 15) > pr:
 					continue
 				var r3 := Px.rand01(ox + x, y, hk + 16)
