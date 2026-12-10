@@ -19,6 +19,7 @@ const TM = preload("res://game/art/terrain_material.gd")
 const IndustryDraw = preload("res://game/art/industry_draw.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const MeView = preload("res://game/me_view.gd")
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
 const MAP := Defs.CHUNK_SIZE + 2        # id map side incl. the apron
 
@@ -83,6 +84,15 @@ var colony                     # sim Colony (read-only: deposit_left, roads); ma
 var ground_redraws := 0        # Ground _draw calls (tests, bench)
 var _art
 var _colony_world = null       # world the colony lookup ran for
+var me := 0:                   # MP: whose deposits read as spent (main sets it; never derived here)
+	set(v):
+		if v != me:
+			me = v
+			_colony_world = null   # re-pick my colony on the next update_view
+var _sim = null                # the sim `colony` was found through (MP: every colony's roads, my colony)
+var _pn := 1                   # _sim.players.size() at the last lookup (> 1 = MP)
+var _mp_roads := {}            # MP: every colony's roads merged (refilled in place; objects.roads points at it)
+var _mp_roads_n := -1          # sum of the colonies' road counts when merged; -1 = stale
 var _road_idx := {}            # chunk key -> Array of road tile keys (from colony.roads)
 var _road_idx_n := -1          # roads.size() when indexed; -1 = stale
 var _spent := {}               # deposit ids already seen used up
@@ -212,6 +222,9 @@ func refresh_dirty() -> void:
 	var dirty: Dictionary = world.dirty_chunks.duplicate()
 	world.dirty_chunks.clear()
 	_road_idx_n = -1                               # roads change only through dirty chunks (sim/industry.gd _dirty)
+	if _pn > 1 and colony != null:                 # MP: refill the merged roads before objects rebuild
+		_mp_roads_n = -1
+		_roads()
 	for k: Vector2i in _live.keys():
 		var hit := false
 		var own := false
@@ -230,7 +243,7 @@ func refresh_dirty() -> void:
 
 ## center_*: camera centre in unwrapped world px. view: visible size in world px.
 func update_view(center_x: float, center_y: float, view: Vector2) -> void:
-	if _colony_world != world or (colony != null and colony.world != world):
+	if _colony_world != world or (colony != null and colony.world != world) or (_sim != null and _sim.players.size() != _pn):
 		_find_colony()
 	refresh_dirty()
 	_check_ground()
@@ -411,6 +424,9 @@ func _release(k: Vector2i) -> void:
 ## nearest ancestor that has one (main). Without one (bare renderer in tests) deposits draw fresh, no roads.
 func _find_colony() -> void:
 	_colony_world = world
+	var was_mp := _pn > 1
+	if was_mp or (_sim != null and _sim.players.size() > 1):
+		colony = null                             # MP: re-pick (me or the player list changed)
 	if colony == null or colony.world != world:
 		colony = null
 		var n := get_parent()
@@ -418,14 +434,36 @@ func _find_colony() -> void:
 			if "sim" in n:
 				var s = n.get("sim")
 				if s != null and "colony" in s and s.colony != null and s.colony.world == world:
-					colony = s.colony
+					_sim = s if "players" in s else null    # stand-in sims (tests) have no player list: N=1
+					_pn = s.players.size() if _sim != null else 1
+					colony = MeView.colony(s, me) if _pn > 1 else s.colony
 					break
 			n = n.get_parent()
+	_mp_roads_n = -1
 	if objects != null:
-		objects.roads = colony.roads if colony != null and "roads" in colony else null   # grass decor skips road tiles
+		objects.roads = _roads() if colony != null and "roads" in colony else null   # grass decor skips road tiles
 	_road_idx_n = -1
 	_spent.clear()
 	_blocked_n = -1
+	if was_mp or _pn > 1:                         # MP: my colony / the road set changed under drawn chunks
+		for k: Vector2i in _live:
+			_ground_refresh(k, _live[k], true)
+
+## The roads to draw: my colony's at N=1 (same dict as before); in MP every colony's, merged into one dict
+## that is refilled only when a colony's road count changes (or refresh_dirty marks it stale).
+func _roads() -> Dictionary:
+	if _pn <= 1 or _sim == null:
+		return colony.roads
+	var tot := 0
+	for p in _sim.players:
+		tot += p.colony.roads.size()
+	if tot != _mp_roads_n:
+		_mp_roads.clear()
+		for p in _sim.players:
+			_mp_roads.merge(p.colony.roads)
+		_mp_roads_n = tot
+		_road_idx_n = -1
+	return _mp_roads
 
 ## Cheap per-update look for deposit changes that mark no chunk dirty: a building footprint placed or
 ## removed (world.blocked size, every call) and deposits used up (colony.mined, every SPENT_CHECK_FRAMES).
@@ -493,7 +531,7 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 	var ids: Array = []
 	var keys: Array = []
 	var hits := 0
-	var roads: Dictionary = colony.roads if colony != null else {}
+	var roads: Dictionary = _roads() if colony != null else {}
 	var deps: Array = world.deposits_in_rect(x0, y0, n, n)
 	if deps.is_empty():
 		g.dep_ids = ids
@@ -530,9 +568,9 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 
 ## Road tiles of chunk k: [lx, ly, wx, y, neighbour mask (NB_* bits, across chunk edges), clip].
 func _road_items(k: Vector2i) -> Array:
-	if colony == null or colony.roads.is_empty():
+	if colony == null or _roads().is_empty():
 		return []
-	var roads: Dictionary = colony.roads
+	var roads: Dictionary = _roads()
 	if _road_idx_n != roads.size():
 		_road_idx.clear()
 		for tk: int in roads:
