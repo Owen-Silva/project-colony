@@ -601,7 +601,7 @@ func _build_ui() -> void:
 	crew_chip = Label.new()                   # lane cit-view: citizens on = only the crew take orders
 	GameTheme.set_font(crew_chip, 1)
 	crew_chip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	crew_chip.add_theme_color_override("font_color", P.BRASS[3])
+	crew_chip.add_theme_color_override("font_color", P.BRASS[0])   # QA 12-10: pale BRASS[3] was unreadable on the cream card
 	crew_chip.mouse_filter = Control.MOUSE_FILTER_PASS
 	crew_chip.tooltip_text = CREW_TIP
 	crew_chip.visible = false
