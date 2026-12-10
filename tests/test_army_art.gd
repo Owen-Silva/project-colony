@@ -10,7 +10,7 @@ const AU = preload("res://game/art/recipes/army_units.gd")
 
 ## Locked once the sheets were approved (lane army-art2, gate 1). Any change to a recipe changes it: re-look at the
 ## sheets (tools/cloud_army_art_variants.sh), then update. Empty = not locked yet.
-const ATLAS_DIGEST := "9db17c28489cef9f58e2022c2ebcbef8"
+const ATLAS_DIGEST := "39d5abc6785436045707c670b87236f0"
 
 func test_army_atlas_builds_once(t) -> void:
 	var tex := AA.texture()
