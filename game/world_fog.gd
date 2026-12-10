@@ -162,3 +162,103 @@ func covers_tile(t: Vector2i) -> bool:
 	if k == MapView.FOG_MIXED:
 		return regions.fog_texel(t.x, t.y) == 0
 	return false
+
+# --- Free camera bounds (lane world-fog: Build mode and command mode can't pan past what I have explored) ---------
+
+var _box_ex = null
+var _box_ver := -1
+var _box := PackedFloat64Array()
+
+## My explored land's bounding box, world px [x0, x1, y0, y1] (x unwrapped: x0 in [0, world), x1 > x0, a span of
+## the whole world = explored all round), or empty (no explore / nothing explored). Cached by explore version.
+func explored_box_px() -> PackedFloat64Array:
+	var e = ex()
+	if e == null:
+		return PackedFloat64Array()
+	if e != _box_ex or e.version != _box_ver:
+		_box_ex = e
+		_box_ver = e.version
+		_box = explored_box(e)
+	return _box
+
+## The explored cells' bounding box (see explored_box_px). East-west: the box skips the widest run of chunk
+## columns with nothing explored (the world wraps), then is trimmed to the outermost explored cell columns.
+static func explored_box(e) -> PackedFloat64Array:
+	var wc := Defs.WORLD_WIDTH_CHUNKS
+	var cpc := Explore.CPC
+	var colmin := PackedInt32Array()
+	colmin.resize(wc)
+	colmin.fill(cpc)
+	var colmax := PackedInt32Array()
+	colmax.resize(wc)
+	colmax.fill(-1)
+	var y0 := 1 << 30
+	var y1 := -1
+	for ck in e.masks:
+		var m: int = e.chunk_bits(ck)[0]
+		if m == 0:
+			continue
+		var cols := 0
+		var rmin := -1
+		var rmax := -1
+		for r in cpc:
+			var rb := (m >> (r * cpc)) & 0xFF
+			if rb != 0:
+				cols |= rb
+				if rmin < 0:
+					rmin = r
+				rmax = r
+		var kx: int = ck % wc
+		var ky: int = ck / wc
+		y0 = mini(y0, ky * cpc + rmin)
+		y1 = maxi(y1, ky * cpc + rmax)
+		var lo := 0
+		while (cols & (1 << lo)) == 0:
+			lo += 1
+		var hi := cpc - 1
+		while (cols & (1 << hi)) == 0:
+			hi -= 1
+		colmin[kx] = mini(colmin[kx], lo)
+		colmax[kx] = maxi(colmax[kx], hi)
+	if y1 < 0:
+		return PackedFloat64Array()
+	var best_len := 0
+	var best_end := -1
+	var run := 0
+	for i in 2 * wc:
+		if colmax[i % wc] < 0:
+			run += 1
+			if run > best_len and run < wc:
+				best_len = run
+				best_end = i
+		else:
+			run = 0
+	var cpx := float(Explore.CELL * Defs.TILE_PX)
+	var x0 := 0.0
+	var x1 := float(Explore.CELLS_W)
+	if best_len > 0:
+		var first := (best_end + 1) % wc
+		var last := posmod(best_end - best_len, wc)
+		x0 = first * cpc + colmin[first]
+		x1 = (last if last >= first else last + wc) * cpc + colmax[last] + 1
+	return PackedFloat64Array([x0 * cpx, x1 * cpx, y0 * cpx, (y1 + 1) * cpx])
+
+## Soft clamp of a free camera centre p (unwrapped world px) to my explored box + half the view at `zoom` each
+## side, never past the world's rows. prev = the centre before this frame's move: a centre already outside (zoomed
+## in at the edge, the box's margin shrank) may move back in but never further out, so nothing ever snaps back.
+func clamp_center(p: Vector2, prev: Vector2, view_size: Vector2, zoom: float) -> Vector2:
+	var out := p
+	var ylo := 0.0
+	var yhi := float(Defs.WORLD_H * Defs.TILE_PX)
+	var b := explored_box_px()
+	if b.size() == 4:
+		var mx := view_size.x * 0.5 / zoom
+		var my := view_size.y * 0.5 / zoom
+		ylo = maxf(ylo, b[2] - my)
+		yhi = minf(yhi, b[3] + my)
+		var wpx := float(Defs.WORLD_W * Defs.TILE_PX)
+		if b[1] - b[0] < wpx:
+			var shift := roundf((prev.x - (b[0] + b[1]) * 0.5) / wpx) * wpx   # the box's copy nearest the camera
+			out.x = clampf(p.x, minf(b[0] + shift - mx, prev.x), maxf(b[1] + shift + mx, prev.x))
+		out.y = clampf(p.y, minf(ylo, prev.y), maxf(yhi, prev.y))
+	return Vector2(out.x, clampf(out.y, 0.0, float(Defs.WORLD_H * Defs.TILE_PX)))
