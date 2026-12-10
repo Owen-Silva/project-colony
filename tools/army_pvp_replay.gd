@@ -1,20 +1,29 @@
 extends SceneTree
 ## Lane army-xplat (f): replays a 6-player PvP war fixture (tools/army_xplat_fixture.gd --scenario=pvp) on a fresh Sim,
 ## exactly like tools/lockstep_replay.gd (every tick: the recorded commands for that tick, JSON round-tripped, through
-## enqueue_net, then step()), and watches the war with Probe (below; the generator runs the same Probe while recording):
+## enqueue_net, then step()), and watches the war with Probe (below; the generator runs the same Probe while recording).
+## Every relations hook is wired on this tree (hooks() must say yes to all; a "no" is a FAIL, never a stub).
+## role=on (the war as recorded):
 ##   * the recorder's own hashes (fixture "hashes") must match: same state on this OS as on the recording machine;
-##   * Probe facts must equal the fixture's "probe" (shield / protection flip ticks, player-vs-player hit counts);
-##   * the protected colony (fixture "protected", default pid 5 = E, the late joiner) takes zero PvP damage: no hit
-##     on its units by a player's unit, no wall hp lost, no building lost, nothing stolen (relations pairs P_AS_TAKEN);
+##   * Probe facts must equal the fixture's "probe" (shield / protection flip ticks, hits, theft, siege damage);
+##   * the protected colony (fixture "protected", pid 5 = E, the late joiner) takes zero PvP damage: no hit on its
+##     units by a player's unit, no wall hp lost, no building damage (relations bdmg), no building lost, nothing
+##     stolen (relations pairs P_AS_TAKEN), and exactly one protection flip 0 -> 1 (at its join);
 ##   * the offline player C (fixture "offline": [pid, off tick, on tick]) walks shield_state 1 -> 2 -> 3 -> 0 with
-##     gaps OFFLINE_GRACE_TICKS and RETURN_WINDOW_TICKS (only once relations H8 presence is wired, else "stub");
-##   * A and B exchange hits (only once H3 hostility / H4 damage gate are wired, else "stub");
-##   * role=off (the same stream + a host "pvp off" at tick 0): no player-vs-player hit at all.
+##     gaps OFFLINE_GRACE_TICKS and RETURN_WINDOW_TICKS, the first and third flips at the host-stamped off / on ticks;
+##     no other player's shield flips;
+##   * A > B and B > A hits both > 0 (fixture "war_pair"), theft from B > 0, and B loses a non-crate building to the
+##     siege (bdmg reached the building's hp and it fell).
+## role=off (the same stream with a host "pvp off" at tick 0): no player-vs-player hit, no theft, no building damage,
+##   no building lost to a player. The OFF replay's hashes are compared to the OFF recording's own hashes (never to
+##   the ON recording's); the OFF fixture carries "on_end" (the ON recording's end hash) and the end hash here must
+##   differ from it (printed as "PVP onoff").
 ## Output (grep "^PVP"):
 ##   PVP start role=on|off ...       PVP tick=T hash=H       PVP rec tick=T same|DIFF
 ##   PVP flip pid=P tick=T shield=S  PVP prot pid=P tick=T on=0|1
-##   PVP hooks h2=.. h3h4=.. h6=.. h7=.. h8=.. recruit=.. gate_lock=..   (wired = yes; stubbed = no)
+##   PVP hooks h2=.. h3h4=.. h6=.. h7=.. h8=.. recruit=.. discharge=.. gate_lock=.. trap=.. garrison=.. bdmg=..
 ##   PVP end ...                     PVP recorder_match checked=N diff=D first_diff=T
+##   PVP onoff on_end=H off_end=H differ|SAME   (role=off only)
 ##   PVP RESULT role=R ok [notes] | FAIL <reasons>
 ## godot --headless --path . -s tools/army_pvp_replay.gd -- --fixture=res://tools/fixtures/lockstep_xplat_army_pvp.json
 ## Cloud: tools/cloud_army_pvp_xplat.sh (prints the one verdict line "PVP XPLAT ok ..." / "PVP XPLAT FAIL ...").
@@ -47,7 +56,15 @@ static func hooks() -> Dictionary:
 		"recruit": cmd_src.contains("static func recruit(") and sim_src.contains("\"recruit\""),
 		"discharge": cmd_src.contains("static func discharge(") and sim_src.contains("\"discharge\""),
 		"gate_lock": cmd_src.contains("static func gate_lock(") and sim_src.contains("\"gate_lock\""),
+		"trap": cmd_src.contains("static func trap(") and sim_src.contains("\"trap\":") \
+			and cmd_src.contains("static func trap_remove(") and sim_src.contains("\"trap_remove\":"),
+		"garrison": cmd_src.contains("static func garrison(") and sim_src.contains("\"garrison\":") \
+			and cmd_src.contains("static func ungarrison(") and sim_src.contains("\"ungarrison\":"),
+		"bdmg": all.contains("relations.add_bld_damage(") and all.contains("_rel_siege_fall("),
 	}
+
+## Every hook key, in print order. All must be yes on a tree that runs this replay.
+const HOOK_KEYS := ["h2", "h3h4", "h6", "h7", "h8", "recruit", "discharge", "gate_lock", "trap", "garrison", "bdmg"]
 
 ## Source text without comments (everything from a "#" on), so documented-but-unwired hooks do not count.
 static func _code(path: String) -> String:
@@ -61,7 +78,7 @@ static func _code(path: String) -> String:
 
 static func hooks_line(h: Dictionary) -> String:
 	var bits: PackedStringArray = []
-	for k in ["h2", "h3h4", "h6", "h7", "h8", "recruit", "discharge", "gate_lock"]:
+	for k in HOOK_KEYS:
 		bits.append("%s=%s" % [k, "yes" if h.get(k, false) else "no"])
 	return " ".join(bits)
 
@@ -85,15 +102,20 @@ class Probe:
 	var walls_loss := 0
 	var bld_last := -1
 	var bld_lost := 0
-	var stolen := 0
-	var h2_seen := false               # prot_pid ever protected() (relations H2 founding wired)
-	var h8_seen := false               # anyone ever left shield_state 0 (relations H8 presence wired)
+	var stolen := 0                    # = stolen_from[prot_pid] (0 when prot_pid < 0)
+	var stolen_from := PackedInt32Array()  # [pid] max seen of sum over attackers of relations pairs P_AS_TAKEN
+	var bd_max := PackedInt32Array()   # [pid] max seen of the pid's summed relations bdmg (siege damage)
+	var fell := PackedInt32Array()     # [pid] buildings whose bdmg key left with the building (fell to a siege)
+	var bd_prev := {}                  # relations bdmg at the previous step
 
 	func _init(p: int = 5) -> void:
 		prot_pid = p
 		ss.resize(N)
 		pr.resize(N)
 		hits.resize(N * N)
+		stolen_from.resize(N)
+		bd_max.resize(N)
+		fell.resize(N)
 
 	func step(s) -> void:
 		var t: int = s.tick
@@ -104,13 +126,10 @@ class Probe:
 				if st != ss[p]:
 					ss[p] = st
 					flips.append([p, t, st])
-					h8_seen = true
 				var pv := 1 if rel.protected(p, t) else 0
 				if pv != pr[p]:
 					pr[p] = pv
 					prot_flips.append([p, t, pv])
-					if p == prot_pid and pv == 1:
-						h2_seen = true
 		var a = s.army
 		if a != null and a.fx_head != fx_last:
 			var newn: int = a.fx_head - fx_last
@@ -146,11 +165,43 @@ class Probe:
 				if bld_last >= 0 and nb < bld_last:
 					bld_lost += bld_last - nb
 				bld_last = nb
-			if rel != null and rel.pairs.size() >= N * N * RelP.P_N:
+		if rel != null and t % 30 == 0 and rel.pairs.size() >= N * N * RelP.P_N:
+			for vic in N:
 				var got := 0
 				for att in N:
-					got += int(rel.pairs[(att * N + prot_pid) * RelP.P_N + RelP.P_AS_TAKEN])
-				stolen = maxi(stolen, got)
+					if att != vic:
+						got += int(rel.pairs[(att * N + vic) * RelP.P_N + RelP.P_AS_TAKEN])
+				stolen_from[vic] = maxi(stolen_from[vic], got)
+			if prot_pid >= 0:
+				stolen = stolen_from[prot_pid]
+		if rel != null and (not rel.bdmg.is_empty() or not bd_prev.is_empty()):
+			_scan_bdmg(s, rel)
+
+	## Siege damage per pid (max of the summed bdmg) and falls: a bdmg key that left together with its building.
+	func _scan_bdmg(s, rel) -> void:
+		for k in bd_prev:
+			if rel.bdmg.has(k):
+				continue
+			var pid: int = int(k) >> RelP.BLD_SHIFT
+			var bid: int = int(k) & 0xFFFFFFFF
+			if pid >= 0 and pid < N and pid < s.players.size() and s.players[pid].colony != null \
+					and s.players[pid].colony.building(bid) == null:
+				fell[pid] += 1
+		bd_prev = rel.bdmg.duplicate()
+		var sums := PackedInt32Array()
+		sums.resize(N)
+		for k in bd_prev:
+			var pid: int = int(k) >> RelP.BLD_SHIFT
+			if pid >= 0 and pid < N:
+				sums[pid] += int(bd_prev[k])
+		for p in N:
+			bd_max[p] = maxi(bd_max[p], sums[p])
+
+	func total(arr: PackedInt32Array) -> int:
+		var n := 0
+		for x in arr:
+			n += x
+		return n
 
 	func pvp_total() -> int:
 		var n := 0
@@ -168,16 +219,28 @@ class Probe:
 			if hits[k] > 0:
 				hl.append([k / N, k % N, hits[k]])
 		return {"flips": flips, "prot_flips": prot_flips, "hits": hl, "fx_over": fx_over, "e_hits": e_hits,
-			"e_milli": e_milli, "walls_loss": walls_loss, "bld_lost": bld_lost, "stolen": stolen}
+			"e_milli": e_milli, "walls_loss": walls_loss, "bld_lost": bld_lost, "stolen": stolen,
+			"stolen_from": Array(stolen_from), "bd_max": Array(bd_max), "fell": Array(fell)}
 
 ## Verdict for one role. fx = the fixture, p = the Probe after the run, h = hooks() of this tree. Returns
-## [ok: bool, reasons: PackedStringArray, notes: PackedStringArray].
+## [ok: bool, reasons: PackedStringArray, notes: PackedStringArray]. No stubs: every hook must be wired.
 static func judge(fx: Dictionary, p, h: Dictionary, role: String) -> Array:
 	var bad: PackedStringArray = []
 	var notes: PackedStringArray = []
+	for k in HOOK_KEYS:
+		if not h.get(k, false):
+			bad.append("hook_%s=no" % k)
+	if p.fx_over > 0:
+		notes.append("fx_overflow=%d" % p.fx_over)
 	if role == "off":
 		if p.pvp_total() != 0:
 			bad.append("pvp_off_hits=%d" % p.pvp_total())
+		if p.total(p.stolen_from) != 0:
+			bad.append("pvp_off_stolen=%s" % str(Array(p.stolen_from)))
+		if p.total(p.bd_max) != 0:
+			bad.append("pvp_off_bdmg=%s" % str(Array(p.bd_max)))
+		if p.total(p.fell) != 0:
+			bad.append("pvp_off_fell=%s" % str(Array(p.fell)))
 		return [bad.is_empty(), bad, notes]
 	var e := int(fx.get("protected", 5))
 	if p.e_hits != 0:
@@ -186,55 +249,51 @@ static func judge(fx: Dictionary, p, h: Dictionary, role: String) -> Array:
 		bad.append("protected_walls_loss=%d" % p.walls_loss)
 	if p.bld_lost != 0:
 		bad.append("protected_buildings_lost=%d" % p.bld_lost)
-	if p.stolen != 0:
-		bad.append("protected_stolen=%d" % p.stolen)
-	if h.get("h2", false) or p.h2_seen:
-		var on_flips: Array = []
-		for f in p.prot_flips:
-			if int(f[0]) == e:
-				on_flips.append(f)
-		if on_flips.size() != 1 or int(on_flips[0][2]) != 1:
-			bad.append("protected_pid%d_flips=%s (want one 0->1 at join, still protected at end)" % [e, str(on_flips)])
+	if p.stolen_from[e] != 0:
+		bad.append("protected_stolen=%d" % p.stolen_from[e])
+	if p.bd_max[e] != 0 or p.fell[e] != 0:
+		bad.append("protected_bdmg=%d fell=%d" % [p.bd_max[e], p.fell[e]])
+	var on_flips: Array = []
+	for f in p.prot_flips:
+		if int(f[0]) == e:
+			on_flips.append(f)
+	if on_flips.size() != 1 or int(on_flips[0][2]) != 1:
+		bad.append("protected_pid%d_flips=%s (want one 0->1 at join, still protected at end)" % [e, str(on_flips)])
 	else:
-		notes.append("protection=stub(h2)")
+		notes.append("prot_pid%d_on@%d" % [e, int(on_flips[0][1])])
 	var off: Array = fx.get("offline", [3, 0, 0])
 	var c := int(off[0])
-	if h.get("h8", false) or p.h8_seen:
-		var seq: Array = []
-		for f in p.flips:
-			if int(f[0]) == c:
-				seq.append(f)
-		var states: Array = seq.map(func(f): return int(f[2]))
-		if states != [1, 2, 3, 0]:
-			bad.append("shield_pid%d_states=%s (want [1,2,3,0])" % [c, str(seq)])
-		else:
-			var g1 := int(seq[1][1]) - int(seq[0][1])
-			var g2 := int(seq[3][1]) - int(seq[2][1])
-			if absi(g1 - Rel.OFFLINE_GRACE_TICKS) > 1 or absi(g2 - Rel.RETURN_WINDOW_TICKS) > 1:
-				bad.append("shield_pid%d_gaps=%d,%d (want %d,%d)" % [c, g1, g2, Rel.OFFLINE_GRACE_TICKS,
-					Rel.RETURN_WINDOW_TICKS])
-			if absi(int(seq[0][1]) - int(off[1])) > 1 or absi(int(seq[2][1]) - int(off[2])) > 1:
-				bad.append("shield_pid%d_ticks=%s (off %d on %d)" % [c, str(seq), int(off[1]), int(off[2])])
-		for f in p.flips:
-			if int(f[0]) != c:
-				bad.append("unexpected_shield_flip=%s" % str(f))
-				break
+	var seq: Array = []
+	for f in p.flips:
+		if int(f[0]) == c:
+			seq.append(f)
+	var states: Array = seq.map(func(f): return int(f[2]))
+	if states != [1, 2, 3, 0]:
+		bad.append("shield_pid%d_states=%s (want [1,2,3,0])" % [c, str(seq)])
 	else:
-		notes.append("shield=stub(h8)")
+		var g1 := int(seq[1][1]) - int(seq[0][1])
+		var g2 := int(seq[3][1]) - int(seq[2][1])
+		if absi(g1 - Rel.OFFLINE_GRACE_TICKS) > 1 or absi(g2 - Rel.RETURN_WINDOW_TICKS) > 1:
+			bad.append("shield_pid%d_gaps=%d,%d (want %d,%d)" % [c, g1, g2, Rel.OFFLINE_GRACE_TICKS,
+				Rel.RETURN_WINDOW_TICKS])
+		if absi(int(seq[0][1]) - int(off[1])) > 1 or absi(int(seq[2][1]) - int(off[2])) > 1:
+			bad.append("shield_pid%d_ticks=%s (off %d on %d)" % [c, str(seq), int(off[1]), int(off[2])])
+		notes.append("shield_pid%d@%d,%d,%d,%d" % [c, int(seq[0][1]), int(seq[1][1]), int(seq[2][1]), int(seq[3][1])])
+	for f in p.flips:
+		if int(f[0]) != c:
+			bad.append("unexpected_shield_flip=%s" % str(f))
+			break
 	var ab: Array = fx.get("war_pair", [1, 2])
-	var hab: int = p.pair(int(ab[0]), int(ab[1])) + p.pair(int(ab[1]), int(ab[0]))
-	if h.get("h3h4", false):
-		if p.pair(int(ab[0]), int(ab[1])) == 0 or p.pair(int(ab[1]), int(ab[0])) == 0:
-			bad.append("war_pair_hits=%d>%d:%d %d>%d:%d (want both > 0)" % [int(ab[0]), int(ab[1]),
-				p.pair(int(ab[0]), int(ab[1])), int(ab[1]), int(ab[0]), p.pair(int(ab[1]), int(ab[0]))])
-	else:
-		notes.append("war=stub(h3h4) ab_hits=%d" % hab)
-		if p.pvp_total() != 0:
-			bad.append("pvp_hits_without_h3h4=%d" % p.pvp_total())
-	if not h.get("h7", false):
-		notes.append("theft=stub(h7)")
-	if p.fx_over > 0:
-		notes.append("fx_overflow=%d" % p.fx_over)
+	var a := int(ab[0])
+	var b := int(ab[1])
+	if p.pair(a, b) == 0 or p.pair(b, a) == 0:
+		bad.append("war_pair_hits=%d>%d:%d %d>%d:%d (want both > 0)" % [a, b, p.pair(a, b), b, a, p.pair(b, a)])
+	if p.stolen_from[b] <= 0:
+		bad.append("theft_from_pid%d=%d (want > 0)" % [b, p.stolen_from[b]])
+	if p.fell[b] <= 0:
+		bad.append("siege_pid%d bdmg=%d fell=%d (want a non-crate building down)" % [b, p.bd_max[b], p.fell[b]])
+	notes.append("ab=%d ba=%d stolen_b=%d bdmg_b=%d fell_b=%d" % [p.pair(a, b), p.pair(b, a), p.stolen_from[b],
+		p.bd_max[b], p.fell[b]])
 	return [bad.is_empty(), bad, notes]
 
 func _initialize() -> void:
@@ -311,14 +370,22 @@ func _initialize() -> void:
 	var hl: PackedStringArray = []
 	for x in facts["hits"]:
 		hl.append("%d>%d:%d" % x)
-	print("PVP end ticks=%d hash=%d players=%d squads=%d pvp_hits=%d [%s] e_hits=%d walls_loss=%d bld_lost=%d stolen=%d fx_over=%d ms=%d" % [
-		s.tick, s.state_hash(), s.players.size(), s.army.squads.n if s.army != null else 0, p.pvp_total(),
-		" ".join(hl), p.e_hits, p.walls_loss, p.bld_lost, p.stolen, p.fx_over, Time.get_ticks_msec() - t0])
+	var end_hash: int = s.state_hash()
+	print("PVP end ticks=%d hash=%d players=%d squads=%d pvp_hits=%d [%s] e_hits=%d walls_loss=%d bld_lost=%d stolen=%d stolen_from=%s bdmg=%s fell=%s fx_over=%d ms=%d" % [
+		s.tick, end_hash, s.players.size(), s.army.squads.n if s.army != null else 0, p.pvp_total(),
+		" ".join(hl), p.e_hits, p.walls_loss, p.bld_lost, p.stolen, str(Array(p.stolen_from)), str(Array(p.bd_max)),
+		str(Array(p.fell)), p.fx_over, Time.get_ticks_msec() - t0])
 	print("PVP recorder_match checked=%d diff=%d first_diff=%d" % [checked, ndiff, first_diff])
 	var j := judge(fx, p, h, role)
 	var bad: PackedStringArray = j[1]
 	if checked == 0 or ndiff != 0:
 		bad.append("recorder_match checked=%d diff=%d first_diff=%d" % [checked, ndiff, first_diff])
+	if role == "off":
+		# The OFF run is checked against the OFF recording's own hashes (above); its end must differ from the ON end.
+		var on_end := int(fx.get("on_end", 0))
+		print("PVP onoff on_end=%d off_end=%d %s" % [on_end, end_hash, "SAME" if on_end == end_hash else "differ"])
+		if not fx.has("on_end") or on_end == end_hash:
+			bad.append("onoff on_end=%d off_end=%d (want present and different)" % [on_end, end_hash])
 	var want = fx.get("probe")
 	if want != null and JSON.stringify(want, "", true) != JSON.stringify(JSON.parse_string(JSON.stringify(facts)), "", true):
 		bad.append("probe_differs rec=%s replay=%s" % [JSON.stringify(want, "", true), JSON.stringify(facts, "", true)])
