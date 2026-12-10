@@ -1664,6 +1664,7 @@ func hero_free(x: int, y: int) -> bool:
 
 ## hero_free for walking: the hero also swims, so open water counts as free (hero_free stays land-only: safe spots).
 func hero_swim_free(x: int, y: int) -> bool:
+	return hero_free(x, y)   # PROBE (reverted next commit): hero can't enter water -> do dry fixtures match?
 	var h := Defs.HERO_HALF
 	var tx0 := _fdiv(x - h, Defs.SUB)
 	var tx1 := _fdiv(x + h - 1, Defs.SUB)
