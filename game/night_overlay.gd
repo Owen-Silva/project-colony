@@ -15,6 +15,7 @@ const Defs = preload("res://sim/defs.gd")
 const P = preload("res://game/art/palette.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
+const MeView = preload("res://game/me_view.gd")
 const MAX_LIGHTS := 32
 const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
 const HERO_LIGHT_TILES := 3.5
@@ -38,6 +39,7 @@ const FLASH_ALPHA := 0.45           # lightning: white over the whole screen at 
 const MAX_WINDOWS := 24
 
 var mode := "grade"
+var me := 0                       # MP: whose hero carries the lamp (main sets it; never derived here)
 var rect: ColorRect
 var mat: ShaderMaterial
 var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_at)
@@ -183,18 +185,21 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	var view := Rect2(Vector2(-margin, -margin), size + Vector2(margin, margin) * 2.0)
 	var centre := size * 0.5
 	var i := 0
+	var np: int = sim.players.size() if MeView.is_mp(sim) else 1   # MP: every colony's lights; N=1: sim.colony only
 	for kind in LIT:
 		var spec: Array = LIT[kind]
 		var found: Array = []
-		for b in sim.colony.buildings:
-			if not b.done or b.kind != kind:
-				continue
-			if iv != null and Industry.LIGHTS.has(kind) and not iv.lit(b.id):
-				continue
-			var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
-			var p: Vector2 = tl + (spec[3] as Vector2) * tpx
-			if view.has_point(p):
-				found.append(p)
+		for pid in np:
+			var mine: bool = np == 1 or pid == me
+			for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
+				if not b.done or b.kind != kind:
+					continue
+				if Industry.LIGHTS.has(kind) and (iv != null and not iv.lit(b.id) if mine else true):
+					continue     # works lights: only my colony's industry view knows (ids are per colony)
+				var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
+				var p: Vector2 = tl + (spec[3] as Vector2) * tpx
+				if view.has_point(p):
+					found.append(p)
 		found.sort_custom(func(a, b): return a.distance_squared_to(centre) < b.distance_squared_to(centre))
 		for p: Vector2 in found:
 			if out.size() >= MAX_LIGHTS - 1:
@@ -206,18 +211,19 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 				continue
 			out.append(Vector4(p.x, p.y, spec[0] * tpx * (1.0 + fl * 0.5), clampf(str_ * (1.0 + fl), 0.0, 1.0)))
 			i += 1
-	for b in sim.colony.buildings:          # fires: a light per burning building, by day a little too
-		if out.size() >= MAX_LIGHTS - 1:
-			break
-		if int(b.get("fire", 0)) <= 0:
-			continue
-		var c: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) + (Vector2(b.w, b.h) * 0.5 - Vector2(0.5, 0.75)) * tpx
-		if not view.has_point(c):
-			continue
-		var ff: float = FIRE_LIGHT[2] * (sin(_t * 13.0 + b.id * 1.7) * 0.5 + sin(_t * 19.1 + b.id) * 0.5)
-		var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx
-		out.append(Vector4(c.x, c.y, rad * (1.0 + ff * 0.5), clampf(FIRE_LIGHT[1] * (1.0 + ff), 0.0, 1.0)))
-	if sim.hero_down == 0:
+	for pid in np:
+		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):   # fires: a light per burning building, by day a little too
+			if out.size() >= MAX_LIGHTS - 1:
+				break
+			if int(b.get("fire", 0)) <= 0:
+				continue
+			var c: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) + (Vector2(b.w, b.h) * 0.5 - Vector2(0.5, 0.75)) * tpx
+			if not view.has_point(c):
+				continue
+			var ff: float = FIRE_LIGHT[2] * (sin(_t * 13.0 + b.id * 1.7) * 0.5 + sin(_t * 19.1 + b.id) * 0.5)
+			var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx
+			out.append(Vector4(c.x, c.y, rad * (1.0 + ff * 0.5), clampf(FIRE_LIGHT[1] * (1.0 + ff), 0.0, 1.0)))
+	if (sim.hero_down if np == 1 else MeView.hero_down(sim, me)) == 0:
 		var hp: Vector2 = main.screen_center() + Vector2(0, -14) * z
 		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * tpx, 0.55 * darkness))
 	return out

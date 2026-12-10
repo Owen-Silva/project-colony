@@ -71,6 +71,7 @@ const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
+const MeView = preload("res://game/me_view.gd")
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
@@ -85,6 +86,13 @@ const FOG_ST_W := CHUNKS_PER_REGION + 2     # chunk-bits grid side (the region's
 const VOID := Color("#2a1f26")              # beyond the poles (the map clamps its centre to the world's rows)
 
 var sim
+## MP-VIEW: my pid (main._push_me sets it; never derived here). My fog, waypoints and colony in a shared world;
+## the region cache (shared with the minimap) follows it.
+var me := 0:
+	set(v):
+		me = v
+		if regions != null:
+			regions.me = v
 var ppt := 3.0                 # screen px per tile
 var mcx := 0.0                 # map centre, unwrapped tiles (float64)
 var mcy := 0.0
@@ -430,11 +438,13 @@ func at_closest_zoom() -> bool:
 func pick_building(sp: Vector2) -> int:
 	var t := screen_to_tile(sp)
 	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
-	if bid != null:
+	var mp := is_mp(sim)
+	var c = MeView.colony(sim, me) if mp else sim.colony
+	if bid != null and (not mp or c.building(int(bid)) != null):   # MP: only my colony's buildings open
 		return bid
 	var best := 0
 	var best_d := 6.0
-	for b in sim.colony.buildings:
+	for b in c.buildings:
 		var r := _building_rect(b)
 		var d := maxf(maxf(r.position.x - sp.x, sp.x - r.end.x), maxf(r.position.y - sp.y, sp.y - r.end.y))
 		if d < best_d:
@@ -475,7 +485,7 @@ func update_frame(_delta: float) -> void:
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
-	if power_overlay and _power_legend != null and sim != null and "power" in sim.colony:
+	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
 		var src := PowerOverlay.summary(sim)
 		if src != _legend_src:
 			_legend_src = src
@@ -590,7 +600,7 @@ func zoom_readout() -> float:
 ## Rows follow sim.explore.waypoints: nothing happens unless explore.version moved (then rows are compared
 ## field by field and only a changed id list rebuilds them); distances re-text only when the rounded value changes.
 func _update_wp_list() -> void:
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me)
 	if ex == null:
 		if _wp_rows.get_child_count() > 0:
 			_rebuild_rows([])
@@ -601,8 +611,9 @@ func _update_wp_list() -> void:
 		_sync_rows(ex.waypoints)
 	if _row_ids.is_empty():
 		return
-	var hx := floorf(sim.hero_x / float(Defs.SUB)) + 0.5
-	var hy := floorf(sim.hero_y / float(Defs.SUB)) + 0.5
+	var mp := is_mp(sim)
+	var hx := floorf((MeView.hero_x(sim, me) if mp else sim.hero_x) / float(Defs.SUB)) + 0.5
+	var hy := floorf((MeView.hero_y(sim, me) if mp else sim.hero_y) / float(Defs.SUB)) + 0.5
 	var wps: Array = ex.waypoints
 	for i in _row_ids.size():
 		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
@@ -750,16 +761,19 @@ func _draw_swatch(sw: Control) -> void:
 
 func _on_wp_new() -> void:
 	if wp_dialog != null and sim != null:
-		wp_dialog.open_new(sim, posmod(floori(sim.hero_x / float(Defs.SUB)), Defs.WORLD_W), floori(sim.hero_y / float(Defs.SUB)))
+		var mp := is_mp(sim)
+		var hx: int = MeView.hero_x(sim, me) if mp else sim.hero_x
+		var hy: int = MeView.hero_y(sim, me) if mp else sim.hero_y
+		wp_dialog.open_new(sim, posmod(floori(hx / float(Defs.SUB)), Defs.WORLD_W), floori(hy / float(Defs.SUB)))
 
 func _on_wp_row(id: int) -> void:
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me)
 	var w: Dictionary = ex.waypoint(id) if ex != null else {}
 	if not w.is_empty():
 		center_on(mcx + Explore.wp_offset(mcx, mcy, w).x, float(w.y) + 0.5)
 
 func _on_wp_eye(id: int) -> void:
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me)
 	var w: Dictionary = ex.waypoint(id) if ex != null else {}
 	if not w.is_empty():
 		sim.enqueue(Commands.waypoint_hide(sim.tick, id, not w.hidden))
@@ -786,7 +800,7 @@ func _wp_px() -> int:
 ## Id of the visible (not hidden) waypoint whose pin is under screen point sp (the pin's rect grown
 ## 3 px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
 func waypoint_at(sp: Vector2) -> int:
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me)
 	if ex == null:
 		return 0
 	var s := float(_wp_px())
@@ -821,6 +835,12 @@ func waypoint_right_click(sp: Vector2) -> void:
 ## the minimap; whoever is on screen calls update() (it drains World.map_dirty, so keep one per sim).
 class Regions extends RefCounted:
 	var sim
+	var me := 0                # MP-VIEW: my pid (the map view's `me`): in a shared world the cache shows MY fog
+
+	## MeView.is_mp, tolerant of stand-in sims without `players` (tests).
+	static func _mp(s) -> bool:
+		var ps = s.get(&"players") if s != null else null
+		return ps != null and ps.size() > 1
 	var regions := {}          # Vector2i(region x wrapped, region y) -> [terrain Image, its texture, deposit Image,
 	                           # its texture, fog Image, its texture, chunk bits (_fog_build), fog runs (null = redo)]
 	var built := {}            # chunk key -> true
@@ -851,7 +871,7 @@ class Regions extends RefCounted:
 		if not sim.world.has_method("deposits_in_rect"):
 			return
 		for d in sim.world.deposits_in_rect(x0 - Defs.DEPOSIT_CELL, y0 - Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL):
-			var used: bool = sim.colony.deposit_left(int(d.id)) <= 0
+			var used: bool = _dep_colony().deposit_left(int(d.id)) <= 0
 			if used:
 				spent[int(d.id)] = true
 			var id: int = DEP_ID + int(d.kind) - 1 + (2 if used else 0)
@@ -875,14 +895,24 @@ class Regions extends RefCounted:
 
 	## Deposits the colony used up since the last look: re-blit the chunks they cover (cheap: only
 	## mined deposits are checked, every SPENT_CHECK_FRAMES calls).
+	## The colony whose mining marks deposits used up: mine in a shared world (deposits are per colony).
+	func _dep_colony():
+		return MeView.colony(sim, me) if _mp(sim) else sim.colony
+
+	## The explored-chunk set the cache follows: sim.explored (= the acting player's masks) at N=1, as
+	## before; in a shared world MY explore's masks (between steps sim.explored is player 0's).
+	func _masks() -> Dictionary:
+		return ex.masks if ex != null and _mp(sim) else sim.explored
+
 	func _queue_spent() -> void:
 		_spent_tick += 1
-		if _spent_tick < SPENT_CHECK_FRAMES or not ("mined" in sim.colony):
+		var col = _dep_colony()
+		if _spent_tick < SPENT_CHECK_FRAMES or not ("mined" in col):
 			return
 		_spent_tick = 0
 		var wc := Defs.WORLD_WIDTH_CHUNKS
-		for id in sim.colony.mined:
-			if spent.has(int(id)) or sim.colony.deposit_left(int(id)) > 0:
+		for id in col.mined:
+			if spent.has(int(id)) or col.deposit_left(int(id)) > 0:
 				continue
 			spent[int(id)] = true
 			for t: Vector2i in sim.world.deposit(int(id)).get("tiles", []):
@@ -895,6 +925,8 @@ class Regions extends RefCounted:
 	func reset(p_sim) -> void:
 		sim = p_sim
 		ex = p_sim.get("explore") if p_sim != null else null
+		if ex != null and _mp(p_sim):     # MP-VIEW: my fog (N=1: the sim's explore, as before)
+			ex = MeView.explore(p_sim, me)
 		regions.clear()
 		built.clear()
 		pending.clear()
@@ -912,6 +944,8 @@ class Regions extends RefCounted:
 	func update(cx: float, cy: float, budget_usec: int) -> void:
 		if sim == null:
 			return
+		if ex != null and _mp(sim) and ex != MeView.explore(sim, me):   # MP: me arrived / changed (or a player joined)
+			reset(sim)
 		var fresh := _drain_explore()
 		_queue_new_chunks(cx, cy, fresh)
 		_queue_spent()
@@ -983,7 +1017,8 @@ class Regions extends RefCounted:
 			wd.clear()
 		# Chunks explored through sim.explore were queued by _drain_explore; a full scan only when
 		# something else added explored chunks (old code / tests set sim.explored[ck] = true directly).
-		var n: int = sim.explored.size()
+		var exd: Dictionary = _masks()
+		var n: int = exd.size()
 		if n == explored_seen:
 			return
 		if explored_seen >= 0 and n == explored_seen + fresh:
@@ -991,7 +1026,7 @@ class Regions extends RefCounted:
 			return
 		explored_seen = n
 		var add: Array = []
-		for ck in sim.explored:
+		for ck in exd:
 			if not built.has(ck) and not queued.has(ck):
 				add.append(ck)
 				queued[ck] = true
@@ -1008,13 +1043,14 @@ class Regions extends RefCounted:
 		if pending.is_empty():
 			return
 		var t0 := Time.get_ticks_usec()
+		var exd: Dictionary = _masks()
 		var touched := {}
 		var n := Defs.CHUNK_SIZE
 		var wc := Defs.WORLD_WIDTH_CHUNKS
 		while not pending.is_empty() and (touched.is_empty() or Time.get_ticks_usec() - t0 < budget_usec):
 			var ck: int = pending.pop_front()
 			queued.erase(ck)
-			if not sim.explored.has(ck):      # never explored (e.g. an edit next to the fog): not generated
+			if not exd.has(ck):               # never explored (e.g. an edit next to the fog): not generated
 				continue
 			var cx := ck % wc
 			var cy := ck / wc
@@ -1329,7 +1365,7 @@ static func _draw_icon(o, kind: String, rect: Rect2, col: Color, a: float) -> vo
 func colony_outline_rect() -> Rect2:
 	if sim == null or ghost.is_empty():
 		return Rect2()
-	var c = sim.colony
+	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
 	var r := float(Defs.COLONY_RADIUS)
 	var p0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r).round()
 	var p1 := tile_pos_to_screen(c.home.x + 0.5 + r, c.home.y + 0.5 + r).round()
@@ -1339,7 +1375,7 @@ func _draw_overlay() -> void:
 	if sim == null:                 # drawn before the first open (e.g. added visible by a tool)
 		return
 	var o := _overlay
-	var c = sim.colony
+	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
 	var cr := colony_outline_rect()
 	if cr.has_area():
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
@@ -1376,7 +1412,7 @@ const DEP_ICONS := ["", "icon/iron ore", "icon/coal"]     # by Defs.Deposit kind
 ## centre's vision cell explored); used-up deposits are drawn faded and grey.
 static func draw_deposit_icons(o, v, regs) -> void:
 	var art = Art.get_set()
-	var ex = sim_explore(regs.sim)
+	var ex = sim_explore(regs.sim, regs.me)
 	var side := 16.0 * maxf(1.0, floorf(float(v.ppt) / 8.0))
 	var view := Rect2(Vector2(-side, -side), (o as Control).size + Vector2(side, side) * 2.0) if o is Control else Rect2(-1e9, -1e9, 2e9, 2e9)
 	for id in regs.dep_marks:
@@ -1393,8 +1429,24 @@ static func draw_deposit_icons(o, v, regs) -> void:
 		var dst := Rect2((p - Vector2(side, side) * 0.5).round(), Vector2(side, side))
 		o.draw_texture_rect_region(art.atlas, dst, Rect2(art.regions[name]), Color(0.6, 0.6, 0.66, 0.6) if used else Color.WHITE)
 
-static func sim_explore(s):
-	return s.get(&"explore") if s != null else null
+## MP-VIEW: `me` = whose fog / waypoints (my pid). N=1 (or a sim without players): the sim's explore, as before.
+static func sim_explore(s, me: int = 0):
+	if s == null:
+		return null
+	var ex = s.get(&"explore")
+	if ex != null and is_mp(s):
+		return MeView.explore(s, me)
+	return ex
+
+## MeView.is_mp for duck-typed callers (tests pass stand-in sims without `players`).
+static func is_mp(s) -> bool:
+	var ps = s.get(&"players") if s != null else null
+	return ps != null and ps.size() > 1
+
+## My pid as the view `v` holds it (MapView / Minimap `me`; a stand-in view without one = 0).
+static func me_of(v) -> int:
+	var m = v.get(&"me") if v is Object else null
+	return int(m) if m != null else 0
 
 ## The marks layer, shared with the minimap: campfire light circles, buildings (icons from 4 px per
 ## tile, else kind-coloured rects), colonist / creature dots and the hero. `v` is the view: it has
@@ -1407,39 +1459,63 @@ static func sim_explore(s):
 static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2(), hero: bool = true, wp_label_k: int = 0) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
+	# MP-VIEW: in a shared world every colony is drawn, each building framed in its owner's colour; my pid from
+	# the view. N = 1: one colony (sim.colony), no frame: exactly as before.
+	var mp := is_mp(sim)
+	var me := me_of(v) if mp else 0
+	var np: int = sim.players.size() if mp else 1
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
 	if ppt >= DEP_ICON_PPT and v.regions != null:
 		draw_deposit_icons(o, v, v.regions)
 	# Campfire light = where night creatures won't go.
-	for b in c.buildings:
-		if b.done and b.kind == "campfire":
-			var fp: Vector2 = v.tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
-			o.draw_circle(fp, (Defs.LIGHT_RADIUS + 0.5) * ppt, Color(1.0, 0.6, 0.2, 0.16))
-	for b in c.buildings:
-		var rect := building_rect(v, b)
-		var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
-		if ppt >= 4.0:
-			_draw_icon(o, b.kind, rect, col, 1.0 if b.done else 0.45)
-		else:
-			o.draw_rect(rect, col if b.done else Color(col, 0.45))
-			o.draw_rect(rect, Color(0.08, 0.06, 0.05), false, 1.0)
-		if not b.done:
-			o.draw_rect(rect.grow(1), Color(1, 1, 1, 0.6), false, 1.0)
-		if b.id == selected:
-			o.draw_rect(rect.grow(2), Color(1, 0.95, 0.4), false, 2.0)
-			var d: Dictionary = Defs.bdef(b.kind)
-			if d.has("radius"):
-				var rr := float(d.radius)
-				var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
-				o.draw_rect(Rect2(tl, Vector2(2 * rr + 1, 2 * rr + 1) * ppt), Color(1, 0.95, 0.4, 0.5), false, 1.0)
+	for pid in np:
+		if mp:
+			c = sim.players[pid].colony
+		for b in c.buildings:
+			if b.done and b.kind == "campfire":
+				var fp: Vector2 = v.tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
+				o.draw_circle(fp, (Defs.LIGHT_RADIUS + 0.5) * ppt, Color(1.0, 0.6, 0.2, 0.16))
+	for pid in np:
+		var oc := Color.WHITE
+		if mp:
+			c = sim.players[pid].colony
+			oc = MeView.color(sim, pid)
+		for b in c.buildings:
+			var rect := building_rect(v, b)
+			var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
+			if ppt >= 4.0:
+				_draw_icon(o, b.kind, rect, col, 1.0 if b.done else 0.45)
+				if mp:
+					o.draw_rect(rect, oc, false, 1.0)
+			else:
+				o.draw_rect(rect, col if b.done else Color(col, 0.45))
+				o.draw_rect(rect, oc if mp else Color(0.08, 0.06, 0.05), false, 1.0)
+			if not b.done:
+				o.draw_rect(rect.grow(1), Color(1, 1, 1, 0.6), false, 1.0)
+			if b.id == selected:
+				o.draw_rect(rect.grow(2), Color(1, 0.95, 0.4), false, 2.0)
+				var d: Dictionary = Defs.bdef(b.kind)
+				if d.has("radius"):
+					var rr := float(d.radius)
+					var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
+					o.draw_rect(Rect2(tl, Vector2(2 * rr + 1, 2 * rr + 1) * ppt), Color(1, 0.95, 0.4, 0.5), false, 1.0)
 	var dot := maxf(2.0, ppt * 0.8)
-	for a in c.agents:
-		if a.inside:
-			continue
-		var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
-		var col := Color(0.95, 0.3, 0.25) if a.down else Color(0.55, 0.8, 1.0)
-		o.draw_rect(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot)), col)
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me)
+	for pid in np:
+		var mine := pid == me
+		var oc := Color(0.55, 0.8, 1.0)
+		if mp:
+			c = sim.players[pid].colony
+			if not mine:
+				oc = MeView.color(sim, pid)
+		for a in c.agents:
+			if a.inside:
+				continue
+			if not mine and ex != null and not ex.is_live(a.x / Defs.SUB, a.y / Defs.SUB):
+				continue                         # MP: another colony's people show only inside my live vision
+			var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
+			var col := Color(0.95, 0.3, 0.25) if a.down else oc
+			o.draw_rect(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot)), col)
 	# Foreign things (creatures now; other civilizations' units, buildings and borders in later lanes)
 	# show only where the player sees them now: check ex.is_live(tile) for every foreign mark.
 	for cr in sim.creatures.list:
@@ -1457,16 +1533,52 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 		draw_hero(o, v, sim)
 
 ## The hero: an orange diamond (grey when knocked out), in its exact colour over everything below it.
+## MP-VIEW (shared world): every present hero, each in its owner's colour (grey when down); the others first,
+## a little smaller and without the halo, then mine (the view's `me`) on top with the halo.
 static func draw_hero(o, v, sim) -> void:
 	var ppt: float = v.ppt
-	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	var hs := maxf(HERO_MIN_PX, ppt * 1.2)     # integ4: never the old 5 px speck at far zooms
 	var hh := hs + HERO_HALO_PX
+	if is_mp(sim):
+		_draw_heroes_mp(o, v, sim, hs, hh)
+		return
+	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
 	o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))   # light halo: reads on dark forest and on water
 	o.draw_set_transform(hp, 0.0, Vector2(hs, hs))
 	o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
 	o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 2.0 / hs)
+	o.draw_set_transform(Vector2.ZERO)
+
+const OTHER_HERO_K := 0.75   # MP: another player's diamond, relative to mine
+
+static func _draw_heroes_mp(o, v, sim, hs: float, hh: float) -> void:
+	var me := me_of(v)
+	var n: int = sim.players.size()
+	for pass_mine in 2:
+		for pid in n:
+			if (pid == me) != (pass_mine == 1) or not MeView.present(sim, pid):
+				continue
+			var hx: int
+			var hy: int
+			var down: int
+			if pid == 0:                        # player 0: the compat fields (live between steps)
+				hx = sim.hero_x
+				hy = sim.hero_y
+				down = sim.hero_down
+			else:
+				var h = sim.players[pid].hero
+				hx = h.x
+				hy = h.y
+				down = h.down
+			var hp: Vector2 = v.tile_pos_to_screen(hx / float(Defs.SUB), hy / float(Defs.SUB))
+			var s := hs if pass_mine == 1 else hs * OTHER_HERO_K
+			if pass_mine == 1:
+				o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
+				o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))
+			o.draw_set_transform(hp, 0.0, Vector2(s, s))
+			o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if down > 0 else MeView.color(sim, pid))
+			o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 2.0 / s)
 	o.draw_set_transform(Vector2.ZERO)
 
 # --- Waypoint marks (static: shared with the minimap) ----------------------------------------
@@ -1591,7 +1703,7 @@ static func pin_rect(p: Vector2, s: float) -> Rect2:
 ## edge (arrow tip ~4 px inside) with an arrow pointing outward along the ray from the rect's centre, the
 ## shortest way round the wrap (Explore.wp_offset from v.mcx / v.mcy). Nothing is allocated per call.
 static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2(), label_k: int = 0) -> void:
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me_of(v) if is_mp(sim) else 0)
 	if ex == null or ex.waypoints.is_empty():
 		return
 	var tex := _wp_atlas()

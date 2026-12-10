@@ -23,6 +23,7 @@ extends Control
 const CivMarks = preload("res://game/civ_marks.gd")
 const Defs = preload("res://sim/defs.gd")
 const MapView = preload("res://game/map_view.gd")
+const MeView = preload("res://game/me_view.gd")
 
 const SIZE := Vector2(208, 156)     # px
 const MARGIN := 8.0                 # from the right edge
@@ -31,6 +32,13 @@ const BUILD_BUDGET_USEC := 1000     # while the map view is closed (gameplay fra
 const GameTheme = preload("res://ui/game_theme.gd")
 
 var sim
+## MP-VIEW: my pid (main._push_me sets it): the minimap follows MY hero and shows my fog; with its own region
+## cache it passes `me` on (a shared cache gets it from the map view).
+var me := 0:
+	set(v):
+		me = v
+		if _own_regions != null:
+			_own_regions.me = v
 var ppt := 2.0                      # screen px per tile (104 x 78 tiles at SIZE)
 var mcx := 0.0                      # view centre in tiles (follows the hero)
 var mcy := 0.0
@@ -113,24 +121,32 @@ func setup(p_sim, map_view = null) -> void:
 	else:
 		if _own_regions == null:
 			_own_regions = MapView.Regions.new()
+			_own_regions.me = me
 		regions = _own_regions
 		regions.reset(p_sim)
 	if sim != null:
-		mcx = sim.hero_x / float(Defs.SUB)
-		mcy = sim.hero_y / float(Defs.SUB)
+		mcx = _hero_x() / float(Defs.SUB)
+		mcy = _hero_y() / float(Defs.SUB)
+
+## My hero (sub-tile units): the compat fields at N = 1, as before; MeView in a shared world.
+func _hero_x() -> int:
+	return MeView.hero_x(sim, me) if MapView.is_mp(sim) else sim.hero_x
+
+func _hero_y() -> int:
+	return MeView.hero_y(sim, me) if MapView.is_mp(sim) else sim.hero_y
 
 func _process(_delta: float) -> void:
 	if _map_view != null and _map_view.sim != sim and _map_view.sim != null:
 		setup(_map_view.sim, _map_view)          # main reset the map view for a new game / load
 	if sim != null:
-		CivMarks.of(sim).update(sim)              # lane worldview: copy settlements in sight even while hidden (cheap when idle)
+		CivMarks.of(sim).update(sim, me)          # lane worldview: copy settlements in sight even while hidden (cheap when idle)
 	if sim == null or not is_visible_in_tree():
 		return
 	if get_viewport_rect().size != _laid_for:
 		_layout()
 	# Centre snapped to whole minimap px: terrain, fog and marks move together, one px at a time.
-	mcx = floorf(sim.hero_x / float(Defs.SUB) * ppt) / ppt
-	mcy = floorf(sim.hero_y / float(Defs.SUB) * ppt) / ppt
+	mcx = floorf(_hero_x() / float(Defs.SUB) * ppt) / ppt
+	mcy = floorf(_hero_y() / float(Defs.SUB) * ppt) / ppt
 	if _map_view == null or not _map_view.visible:
 		regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	MapView.set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, 1.0)
@@ -151,7 +167,7 @@ func _process(_delta: float) -> void:
 func _signature() -> int:
 	var h := floori(mcx * ppt) * 92821 + floori(mcy * ppt)
 	h = h * 31 + int(size.x) * 7919 + int(size.y)
-	var ex = MapView.sim_explore(sim)
+	var ex = MapView.sim_explore(sim, me)
 	if ex != null:
 		h = h * 31 + int(ex.version)
 	if regions != null:
@@ -159,7 +175,7 @@ func _signature() -> int:
 		h = h * 31 + regions.spent.size()
 	var cm = CivMarks.of(sim)                     # lane worldview: remembered civ settlements (drawn by draw_marks)
 	if cm != null:
-		cm.update(sim)
+		cm.update(sim, me)
 		h = h * 31 + int(cm.version)
 	return h * 31 + _dots_hash(ex)
 
@@ -169,12 +185,18 @@ func _signature() -> int:
 ## hash stands (frames between ticks, paused games): no scan. The scan itself is the one it always was
 ## (a per-dot on-minimap test measured slower than hashing every dot: 55 vs 32 us at pop 60).
 func _dots_hash(ex) -> int:
-	var c = sim.colony
+	var mp := MapView.is_mp(sim)
+	var c = MeView.colony(sim, me) if mp else sim.colony
 	var k0: int = sim.tick
 	var k1: int = sim.view_rev
 	var k2: int = floori(mcx * ppt) * 92821 + floori(mcy * ppt)
 	var k3: int = int(ex.version) if ex != null else 0
 	var k4: int = c.buildings.size() * 92821 + c.agents.size() * 7919 + sim.creatures.list.size()
+	if mp:                                        # MP-VIEW: every colony and present hero (draw_marks)
+		k4 = k4 * 31 + me
+		for pid in sim.players.size():
+			var p = sim.players[pid]
+			k4 = k4 * 31 + p.colony.buildings.size() * 92821 + p.colony.agents.size() * 7919 + (1 if MeView.present(sim, pid) else 0)
 	var k5: int = int(ppt * 64.0) * 92821 + int(size.x) * 7919 + int(size.y)
 	if _dots_sim == sim and _dk[0] == k0 and _dk[1] == k1 and _dk[2] == k2 and _dk[3] == k3 and _dk[4] == k4 and _dk[5] == k5:
 		return _dots_h
@@ -186,17 +208,40 @@ func _dots_hash(ex) -> int:
 		if b.done:
 			done += 1
 	h = h * 31 + c.buildings.size() * 7919 + done
-	h = h * 31 + (1 if sim.hero_down > 0 else 0)
+	h = h * 31 + (1 if (MeView.hero_down(sim, me) if mp else sim.hero_down) > 0 else 0)
 	var q := ppt / float(Defs.SUB)
 	for a in c.agents:
 		if a.inside:
 			continue
 		h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
+	if mp:
+		h = _dots_hash_others(h, ex, q)
 	for cr in sim.creatures.list:
 		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
 			continue
 		h = h * 31 + floori(cr.x * q) * 7919 + floori(cr.y * q)
 	_dots_h = h
+	return h
+
+## MP-VIEW: the other colonies' buildings (count, done), their people in my live vision and every other present
+## hero (minimap px, down), the same things MapView.draw_marks draws for them.
+func _dots_hash_others(h: int, ex, q: float) -> int:
+	for pid in sim.players.size():
+		if pid == me:
+			continue
+		var oc = sim.players[pid].colony
+		var done := 0
+		for b in oc.buildings:
+			if b.done:
+				done += 1
+		h = h * 31 + oc.buildings.size() * 7919 + done
+		for a in oc.agents:
+			if a.inside or (ex != null and not ex.is_live(a.x / Defs.SUB, a.y / Defs.SUB)):
+				continue
+			h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
+		if MeView.present(sim, pid):
+			h = h * 31 + floori(MeView.hero_x(sim, pid) * q) * 7919 + floori(MeView.hero_y(sim, pid) * q) * 2 \
+				+ (1 if MeView.hero_down(sim, pid) > 0 else 0)
 	return h
 
 ## Screen point (local to the minimap) of a tile position, at the wrapped copy nearest the centre.

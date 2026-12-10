@@ -12,6 +12,7 @@ const Explore = preload("res://sim/explore.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
+const MeView = preload("res://game/me_view.gd")
 
 ## The pin, art px (tip = bottom centre). '#' ink, h highlight, c colour, d shade, w light dot.
 const PIN := ["..#####..", ".#hhccc#.", "#hhccccd#", "#hcwwccd#", "#hcwwccd#", "#hccccdd#",
@@ -27,6 +28,7 @@ const NAME_COL := Color(1.0, 0.96, 0.88)
 const DIST_COL := Color(0.9, 0.86, 0.78)
 
 var main                      # game/main.gd
+var me := 0                   # MP-VIEW: my pid (main._push_me): my waypoints in a shared world
 var canvas: Control
 var redraws := 0              # how often the layer actually drew (needs a renderer)
 var requests := 0             # how often _process asked for a redraw (tests: unchanged state = no request)
@@ -99,7 +101,7 @@ func _process(_delta: float) -> void:
 	var hero: Vector2 = main.render_px
 	var z: float = main.zoom
 	var view := canvas.get_viewport_rect().size
-	var ver: int = s.explore.version
+	var ver: int = _ex(s).version
 	var safe := _safe_rect(view)
 	var mm := _minimap_rect()
 	if hero == _k_hero and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm \
@@ -184,7 +186,7 @@ func _draw_markers() -> void:
 	_taken.clear()
 	if _k_mm.size != Vector2.ZERO:
 		_taken.append(_k_mm)          # labels never hide under the minimap
-	for wp in s.explore.waypoints:
+	for wp in _ex(s).waypoints:
 		if wp.hidden:
 			continue
 		var lay := layout_in(hero_screen, hero_tile, wp, ppt, _k_safe)
@@ -303,3 +305,7 @@ static func _pin_tex(i: int, home := false) -> Texture2D:
 	var tex := ImageTexture.create_from_image(img)
 	_pins[key] = tex
 	return tex
+
+## MP-VIEW: whose waypoints: the sim's explore at N = 1 (as before), MY explore in a shared world.
+func _ex(s):
+	return MeView.explore(s, me) if MeView.is_mp(s) else s.explore

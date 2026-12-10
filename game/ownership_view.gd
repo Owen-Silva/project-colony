@@ -21,6 +21,7 @@ const CitArt = preload("res://game/art/citizens_art.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
+const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 
 const MARK_C := 1.0                         # world marks: scale k = clamp(MARK_C / zoom, 1, MARK_KMAX[size])
@@ -31,6 +32,7 @@ const HATCH_A := 0.26
 const STRIDE := 4                           # items: [id, code, w, h] per thing
 
 var main
+var me := 0                                 # MP: whose colony is framed (main sets it; never derived here)
 var items := PackedInt32Array()
 var _sprites: Array = []                    # the building sprite of each item (its foot anchors the frame)
 var draws := 0
@@ -96,7 +98,8 @@ func sync(sim) -> void:
 	var bl: Dictionary = main.colony_view._bld
 	var n := 0
 	var sum := 17
-	for b in sim.colony.buildings:
+	var col = MeView.colony(sim, me) if MeView.is_mp(sim) else sim.colony   # MP: my colony (colony_view's ids)
+	for b in col.buildings:
 		if NO_MARK.has(String(b.kind)) and int(b.get("own", 0)) == 0:
 			continue
 		var e = bl.get(b.id)

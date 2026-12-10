@@ -28,6 +28,7 @@ const CD = preload("res://sim/civs/civ_defs.gd")
 const Explore = preload("res://sim/explore.gd")
 const P = preload("res://game/art/palette.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const MeView = preload("res://game/me_view.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const META := &"civ_marks"
@@ -42,6 +43,7 @@ var passes := 0                       # update passes that did work (tests, benc
 var _ex_ver := -1
 var _tick := -(1 << 40)
 var _civs_id := 0
+var _ex_id := 0                       # MP-VIEW: the explore the marks were made from (my pid's; a new one = start over)
 var _cells := {}                      # sid -> [[explore chunk key, cell bits]] of the site
 var _snapped := {}                    # sid -> tick of the last copy
 
@@ -73,13 +75,20 @@ static func site_cells(s: Dictionary) -> Array:
 	return out
 
 ## Look at the sites again (cheap when nothing moved). Call once a frame while a map or the minimap shows.
-func update(sim) -> void:
+## MP-VIEW: `me` = my pid; in a shared world the marks come from MY explore (my fog, my civ_seen memory).
+func update(sim, me: int = 0) -> void:
 	if sim == null or sim.get("civs") == null or sim.get("explore") == null:
 		return
 	var civs = sim.civs
 	var ex = sim.explore
-	if civs.get_instance_id() != _civs_id:      # a new world / load: forget everything
+	var ps = sim.get("players")
+	var ex_id := 0                              # N = 1: not compared (as before)
+	if ps != null and ps.size() > 1:
+		ex = MeView.explore(sim, me)
+		ex_id = ex.get_instance_id()
+	if civs.get_instance_id() != _civs_id or ex_id != _ex_id:   # a new world / load / (MP) my explore: start over
 		_civs_id = civs.get_instance_id()
+		_ex_id = ex_id
 		marks.clear()
 		_cells.clear()
 		_snapped.clear()
