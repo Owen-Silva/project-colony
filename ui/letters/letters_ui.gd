@@ -180,8 +180,9 @@ func _arrived(news: Array) -> void:
 	var col := LettersView.color_of(_sim(), from, roster())
 	var parts: Array
 	if news.size() == 1:
-		last_toast = "A letter from %s arrived (L to read)" % nm
-		parts = [["A letter from"], [nm, col], ["arrived (L to read)"]]
+		var lead := "A gift from" if LettersView.gift_only(l) else "A letter from"   # C3: a gift sent on its own
+		last_toast = "%s %s arrived (L to read)" % [lead, nm]
+		parts = [[lead], [nm, col], ["arrived (L to read)"]]
 	else:
 		last_toast = "%d letters arrived (L to read)" % news.size()
 		parts = []
