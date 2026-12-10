@@ -295,3 +295,32 @@ func scene_test_mp_view_ui_me_flag_sets_override(t) -> void:
 	t.check(m.me == 0 and Contract.me_override == -1, "single player, no flag: unchanged (%d / %d)" % [m.me, Contract.me_override])
 	m.queue_free()
 	_reset()
+
+## Lane letters-int: a hero name plate never prints over a waypoint pin or its name/distance ("Sam" sat on Home's
+## "2 t" when Sam stood on the Home pin, close_1x_2560x1440). ColonyView.plate_spot moves it right, else left, else up.
+func test_name_plate_keeps_off_waypoint_marks(t) -> void:
+	var CV = load("res://game/colony_view.gd")
+	var pin := Rect2(1258, 600, 44, 64)
+	var name_box := Rect2(1228, 560, 104, 30)
+	var dist := Rect2(1250, 668, 60, 30)
+	var marks := [pin, name_box, dist]
+	var clear := Rect2(400, 400, 80, 34)
+	t.check(CV.plate_spot(clear, marks, 4.0) == Vector2.ZERO, "a plate clear of every mark stays put")
+	var plate := Rect2(1240, 636, 80, 34)        # over the pin's foot and the distance
+	var off: Vector2 = CV.plate_spot(plate, marks, 4.0)
+	var moved := Rect2(plate.position + off, plate.size)
+	var hits := 0
+	for m: Rect2 in marks:
+		if m.intersects(moved):
+			hits += 1
+	t.check(hits == 0 and off.y == 0.0 and moved.position.x >= dist.end.x, "moved right of the pin + distance: %s" % [moved])
+	# Right side blocked by another marker: goes left.
+	var marks2 := marks + [Rect2(1325, 620, 200, 80)]
+	var off2: Vector2 = CV.plate_spot(plate, marks2, 4.0)
+	var m2 := Rect2(plate.position + off2, plate.size)
+	var hits2 := 0
+	for m: Rect2 in marks2:
+		if m.intersects(m2):
+			hits2 += 1
+	t.check(hits2 == 0 and m2.end.x <= pin.position.x, "right blocked = left: %s" % [m2])
+	t.check(CV.plate_spot(plate, [], 4.0) == Vector2.ZERO, "no markers = no move")

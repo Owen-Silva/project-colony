@@ -2289,6 +2289,7 @@ func _add_waypoints() -> void:
 	wp_markers = WaypointMarkers.new()
 	wp_markers.main = self
 	add_child(wp_markers)
+	colony_view.wp_markers = wp_markers   # lane letters-int: hero name plates keep off the pins/labels
 	if "wp_dialog" in map_view:
 		map_view.wp_dialog = wp_dialog
 
