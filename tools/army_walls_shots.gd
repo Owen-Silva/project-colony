@@ -11,14 +11,14 @@ const TINTS := [Color(0.30, 0.55, 0.95), Color(0.90, 0.30, 0.25)]
 var _out := "shots/walls"
 var _shots := 0
 var _errors := 0
-var S: GDScript
+var S
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="): _out = a.substr(6)
 	DirAccess.make_dir_recursive_absolute(_out)
-	S = load("res://game/art/recipes/army_walls.gd") as GDScript
-	if S == null or not S.can_instantiate():
+	S = load("res://game/art/recipes/army_walls.gd")
+	if S == null or not (S as GDScript).can_instantiate():
 		_err("army_walls.gd failed to compile")
 	else:
 		var t0 := Time.get_ticks_msec()
