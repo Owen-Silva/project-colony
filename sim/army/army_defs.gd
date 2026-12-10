@@ -21,9 +21,11 @@ const PLAYER_FAC_BASE := 16      # == Player.FACTION_BASE (no preload: Player is
 const PLAYERS_MAX := 6           # == Player.MAX
 
 ## Unit classes: the rows and columns of the counter matrix. Append only (saves store the class per unit).
-enum Cls { SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED }
-const CLS_COUNT := 9
-const CLS_NAMES := ["spear", "blade", "archer", "rifle", "cavalry", "medic", "beast", "swarm", "fixed"]
+## v0.2.1 (army-modern 4) appends ARMOR 9, ARTY 10, AT 11; SHIP 12 and PLANE 13 are reserved for navy/air (not
+## in the enum yet: CLS_COUNT sizes the flat counter table in combat.gd, which strides by it for every class).
+enum Cls { SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED, ARMOR, ARTY, AT }
+const CLS_COUNT := 12
+const CLS_NAMES := ["spear", "blade", "archer", "rifle", "cavalry", "medic", "beast", "swarm", "fixed", "armor", "arty", "at"]
 
 ## Movement domains (room for ships, planes and starships: later stages add rows and a mover per domain).
 enum Domain { LAND, SEA, AIR, SPACE }
@@ -42,6 +44,45 @@ const F_BREACHER := 32       # prefers walls (sappers)
 const F_LEADER := 64         # boss: leader aura
 const F_CHARGE := 128        # cavalry: charge bonus after a run-up
 const F_HEALER := 256        # medic
+# v0.2.1 (army-modern 4), appended at the next free bits. F_BIG (4) already exists and is reused by vehicles.
+const F_SPLASH := 512        # shots land as a pending impact and hit up to SPLASH_MAX targets in its "splash" radius
+const F_INDIRECT := 1024     # fires at a tile without line of sight (needs a spotter: any friendly unit aware of it)
+const F_VEHICLE := 2048      # never healed by medics, never routs, burns fuel (fuelmax 0 = never burns: bandits)
+const F_CREW := 4096         # has "crew" soldiers inside (bail out when it dies)
+const F_REPAIR := 8192       # repairs F_VEHICLE units (the medic code path with the filter flipped)
+const F_AA := 16384          # reserved for air (v0.2.1 navy/air lane); no row sets it yet
+
+## Eras (army-modern 3.1: worked out from techs, never saved). Row column "era".
+const ERA_COUNT := 3         # 0 hand-made, 1 gunpowder, 2 modern
+## Row column "mover" (army-modern 7.2): the nav cost profile.
+enum Mover { FOOT, WHEELED, TRACKED }
+
+## Arms ids, frozen by army-modern 3.2 (ids 0-27, save-stable). The source of truth is the Arms enum in
+## sim/army/arms.gd (lane L4); this local copy only spells the "kit" columns below (army_defs never preloads
+## arms.gd). Must stay equal to arms.gd's ids.
+enum Arm {
+	SPEAR, SWORD, AXE, SHIELD, BOW, CROSSBOW,                                # 0-5 era 0
+	MUSKET, RIFLE, PISTOL, GRENADE, CANNON, MORTAR,                          # 6-11 era 1
+	ASSAULT_RIFLE, MACHINE_GUN, SNIPER_RIFLE, ROCKET_LAUNCHER, ARTILLERY_GUN, LANDMINE,   # 12-17 era 2
+	ARROWS, SHOT, SHELLS, CARTRIDGES, ROCKETS,                               # 18-22 ammo
+	ARMORED_CAR, APC, LIGHT_TANK, HEAVY_TANK, SP_ARTILLERY,                  # 23-27 vehicles
+}
+const ARMS_COUNT := 28
+const KIT_MAX := 3           # a row's "kit" lists at most 3 arms ids (recruit validation reads at most 3 entries)
+
+## Arms quality (army-modern 3.4), by grade 0 Standard, 1 Fine, 2 Superior (stored on the unit as "qual").
+## QUAL_HIT is added to the hit chance in bp (like RANK_HIT); QUAL_DMG scales damage and QUAL_HP_VEH scales a
+## vehicle's max hp, both as bp on top of 10000 (v x (10000 + bp) / 10000). Vehicles take QUAL_HP_VEH instead of
+## the hit and damage bonus.
+const QUAL_GRADES := 3
+const QUAL_HIT := [0, 300, 600]
+const QUAL_DMG := [0, 500, 1000]
+const QUAL_HP_VEH := [0, 500, 1000]
+
+## Splash (army-modern 7.3): a row's "splash" is its radius in tenths of a tile (like rng; SUB at spawn), capped
+## at SPLASH_R_MAX; one impact hits at most SPLASH_MAX targets, in ascending id order.
+const SPLASH_MAX := 8
+const SPLASH_R_MAX := 2 * SUB
 
 ## Level of detail (Units.lod, Squads.lod). See ARMY_CONTRACT "LOD".
 enum Lod { HOT, WARM, COLD }
@@ -51,42 +92,132 @@ enum Lod { HOT, WARM, COLD }
 ## rng tenths of a tile, pen armour penetration, hit base hit chance in bp (expected value, never rolled),
 ## spd percent of BASE_SPEED, supp suppression per shot, ammo rounds carried (0 = none needed), slots melee
 ## slots on it, sight tiles, threat for target picks, struct per-mille damage vs walls/structures.
+## v0.2.1 columns (army-modern 4; every row has them): era 0..2; kit up to KIT_MAX arms ids (enum Arm, army-modern
+## 3.2; militia's is empty, 12 E); crew soldiers inside (F_CREW); fuelmax fuel points (F_VEHICLE; 0 = never burns);
+## splash radius in tenths of a tile (F_SPLASH); mover (enum Mover); carry soldiers it can carry (apc).
 const BASE_SPEED := Defs.COLONIST_SPEED     # 24 SUB/tick = 2.8 tiles/s
 const UNITS := [
 	{"id": "militia", "cls": Cls.SPEAR, "hp": 100, "arm": 20, "dmg": 11, "cd": 24, "rng": 20, "pen": 0, "hit": 7500,
-		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "guard", "cls": Cls.BLADE, "hp": 110, "arm": 60, "dmg": 15, "cd": 20, "rng": 15, "pen": 10, "hit": 7500,
-		"spd": 90, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
+		"spd": 90, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0,
+		"era": 0, "kit": [Arm.SPEAR, Arm.SHIELD], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "swordsman", "cls": Cls.BLADE, "hp": 100, "arm": 20, "dmg": 13, "cd": 22, "rng": 15, "pen": 5, "hit": 7500,
-		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0,
+		"era": 0, "kit": [Arm.SWORD], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "archer", "cls": Cls.ARCHER, "hp": 90, "arm": 20, "dmg": 9, "cd": 36, "rng": 90, "pen": 10, "hit": 6500,
-		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 13, "threat": 3, "struct": 300, "flags": F_RANGED},
+		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 13, "threat": 3, "struct": 300, "flags": F_RANGED,
+		"era": 0, "kit": [Arm.BOW, Arm.ARROWS], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "rifleman", "cls": Cls.RIFLE, "hp": 100, "arm": 20, "dmg": 18, "cd": 45, "rng": 120, "pen": 40, "hit": 7000,
-		"spd": 100, "supp": 4, "ammo": 30, "slots": 4, "sight": 14, "threat": 3, "struct": 400, "flags": F_RANGED},
+		"spd": 100, "supp": 4, "ammo": 30, "slots": 4, "sight": 14, "threat": 3, "struct": 400, "flags": F_RANGED,
+		"era": 1, "kit": [Arm.MUSKET, Arm.SHOT], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "rider", "cls": Cls.CAVALRY, "hp": 130, "arm": 30, "dmg": 14, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
-		"spd": 200, "supp": 0, "ammo": 0, "slots": 6, "sight": 14, "threat": 3, "struct": 600, "flags": F_CHARGE | F_BIG},
+		"spd": 200, "supp": 0, "ammo": 0, "slots": 6, "sight": 14, "threat": 3, "struct": 600, "flags": F_CHARGE | F_BIG,
+		"era": 0, "kit": [Arm.SPEAR], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "medic", "cls": Cls.MEDIC, "hp": 90, "arm": 20, "dmg": 4, "cd": 30, "rng": 10, "pen": 0, "hit": 7000,
-		"spd": 110, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 1, "struct": 200, "flags": F_HEALER},
+		"spd": 110, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 1, "struct": 200, "flags": F_HEALER,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "bandit_thug", "cls": Cls.BLADE, "hp": 100, "arm": 0, "dmg": 15, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
-		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "bandit_archer", "cls": Cls.ARCHER, "hp": 80, "arm": 0, "dmg": 8, "cd": 36, "rng": 80, "pen": 5, "hit": 6500,
-		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 12, "threat": 3, "struct": 300, "flags": F_RANGED},
+		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 12, "threat": 3, "struct": 300, "flags": F_RANGED,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "bandit_sapper", "cls": Cls.BLADE, "hp": 70, "arm": 0, "dmg": 10, "cd": 20, "rng": 10, "pen": 0, "hit": 7500,
-		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 2, "struct": 6000, "flags": F_BREACHER},
+		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 2, "struct": 6000, "flags": F_BREACHER,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "bandit_boss", "cls": Cls.BLADE, "hp": 150, "arm": 40, "dmg": 16, "cd": 24, "rng": 15, "pen": 10, "hit": 7500,
-		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 13, "threat": 3, "struct": 400, "flags": F_LEADER},
+		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 13, "threat": 3, "struct": 400, "flags": F_LEADER,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "bandit_rider", "cls": Cls.CAVALRY, "hp": 120, "arm": 20, "dmg": 13, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
-		"spd": 190, "supp": 0, "ammo": 0, "slots": 6, "sight": 14, "threat": 3, "struct": 600, "flags": F_CHARGE | F_BIG},
+		"spd": 190, "supp": 0, "ammo": 0, "slots": 6, "sight": 14, "threat": 3, "struct": 600, "flags": F_CHARGE | F_BIG,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "brute", "cls": Cls.BEAST, "hp": 220, "arm": 20, "dmg": 18, "cd": 30, "rng": 15, "pen": 0, "hit": 7500,
-		"spd": 90, "supp": 0, "ammo": 0, "slots": 8, "sight": 12, "threat": 3, "struct": 3000, "flags": F_NO_ROUT | F_BIG | F_FINISHER},
+		"spd": 90, "supp": 0, "ammo": 0, "slots": 8, "sight": 12, "threat": 3, "struct": 3000, "flags": F_NO_ROUT | F_BIG | F_FINISHER,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "swarmer", "cls": Cls.SWARM, "hp": 30, "arm": 0, "dmg": 5, "cd": 15, "rng": 10, "pen": 0, "hit": 7500,
-		"spd": 140, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 2, "struct": 500, "flags": F_NO_ROUT | F_FINISHER},
+		"spd": 140, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 2, "struct": 500, "flags": F_NO_ROUT | F_FINISHER,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "gun_turret", "cls": Cls.FIXED, "hp": 250, "arm": 60, "dmg": 10, "cd": 8, "rng": 110, "pen": 20, "hit": 7000,
-		"spd": 0, "supp": 6, "ammo": 300, "slots": 8, "sight": 12, "threat": 3, "struct": 300, "flags": F_RANGED | F_FIXED | F_NO_ROUT | F_BIG},
+		"spd": 0, "supp": 6, "ammo": 300, "slots": 8, "sight": 12, "threat": 3, "struct": 300, "flags": F_RANGED | F_FIXED | F_NO_ROUT | F_BIG,
+		"era": 1, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
 	{"id": "arc_turret", "cls": Cls.FIXED, "hp": 200, "arm": 40, "dmg": 14, "cd": 15, "rng": 70, "pen": 100, "hit": 8000,
-		"spd": 0, "supp": 8, "ammo": 0, "slots": 8, "sight": 8, "threat": 3, "struct": 300, "flags": F_RANGED | F_FIXED | F_NO_ROUT | F_BIG},
+		"spd": 0, "supp": 8, "ammo": 0, "slots": 8, "sight": 8, "threat": 3, "struct": 300, "flags": F_RANGED | F_FIXED | F_NO_ROUT | F_BIG,
+		"era": 0, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	# --- v0.2.1, appended (army-modern 4). Old kind ids 0-15 unchanged. Era 0, hand-made:
+	{"id": "axeman", "cls": Cls.BLADE, "hp": 100, "arm": 20, "dmg": 15, "cd": 26, "rng": 15, "pen": 20, "hit": 7000,
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 1200, "flags": 0,
+		"era": 0, "kit": [Arm.AXE], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "crossbowman", "cls": Cls.ARCHER, "hp": 90, "arm": 20, "dmg": 14, "cd": 54, "rng": 100, "pen": 50, "hit": 7000,
+		"spd": 95, "supp": 2, "ammo": 20, "slots": 4, "sight": 13, "threat": 3, "struct": 400, "flags": F_RANGED,
+		"era": 0, "kit": [Arm.CROSSBOW, Arm.ARROWS], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	# Era 1, gunpowder (rifleman above is the era 1 "Musketeer"):
+	{"id": "rifler", "cls": Cls.RIFLE, "hp": 100, "arm": 20, "dmg": 22, "cd": 50, "rng": 160, "pen": 50, "hit": 7500,
+		"spd": 100, "supp": 4, "ammo": 30, "slots": 4, "sight": 15, "threat": 3, "struct": 400, "flags": F_RANGED,
+		"era": 1, "kit": [Arm.RIFLE, Arm.SHOT], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "dragoon", "cls": Cls.CAVALRY, "hp": 130, "arm": 30, "dmg": 16, "cd": 30, "rng": 50, "pen": 30, "hit": 7000,
+		"spd": 190, "supp": 2, "ammo": 12, "slots": 4, "sight": 14, "threat": 4, "struct": 400, "flags": F_RANGED | F_CHARGE | F_BIG,
+		"era": 1, "kit": [Arm.PISTOL, Arm.SWORD, Arm.SHOT], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "grenadier", "cls": Cls.RIFLE, "hp": 100, "arm": 30, "dmg": 30, "cd": 120, "rng": 50, "pen": 30, "hit": 6500,
+		"spd": 100, "supp": 10, "ammo": 6, "slots": 4, "sight": 12, "threat": 4, "struct": 3000, "flags": F_RANGED | F_SPLASH | F_BREACHER,
+		"era": 1, "kit": [Arm.GRENADE], "crew": 0, "fuelmax": 0, "splash": 10, "mover": 0, "carry": 0},
+	{"id": "cannon", "cls": Cls.ARTY, "hp": 300, "arm": 40, "dmg": 70, "cd": 180, "rng": 220, "pen": 80, "hit": 6000,
+		"spd": 50, "supp": 20, "ammo": 20, "slots": 4, "sight": 16, "threat": 6, "struct": 5000, "flags": F_RANGED | F_SPLASH | F_BIG | F_CREW,
+		"era": 1, "kit": [Arm.CANNON, Arm.SHELLS], "crew": 3, "fuelmax": 0, "splash": 10, "mover": 0, "carry": 0},
+	{"id": "mortar", "cls": Cls.ARTY, "hp": 150, "arm": 20, "dmg": 50, "cd": 210, "rng": 260, "pen": 40, "hit": 5500,
+		"spd": 70, "supp": 25, "ammo": 15, "slots": 4, "sight": 12, "threat": 5, "struct": 3000, "flags": F_RANGED | F_SPLASH | F_INDIRECT | F_CREW,
+		"era": 1, "kit": [Arm.MORTAR, Arm.SHELLS], "crew": 2, "fuelmax": 0, "splash": 15, "mover": 0, "carry": 0},
+	# Era 2, modern (machine_gunner: one strike = one burst; engineer spends PARTS, repairs and lays landmines):
+	{"id": "trooper", "cls": Cls.RIFLE, "hp": 110, "arm": 40, "dmg": 20, "cd": 20, "rng": 150, "pen": 70, "hit": 7500,
+		"spd": 105, "supp": 6, "ammo": 120, "slots": 4, "sight": 15, "threat": 4, "struct": 400, "flags": F_RANGED,
+		"era": 2, "kit": [Arm.ASSAULT_RIFLE, Arm.CARTRIDGES], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "machine_gunner", "cls": Cls.RIFLE, "hp": 110, "arm": 40, "dmg": 30, "cd": 15, "rng": 180, "pen": 60, "hit": 6000,
+		"spd": 85, "supp": 15, "ammo": 400, "slots": 4, "sight": 15, "threat": 5, "struct": 400, "flags": F_RANGED,
+		"era": 2, "kit": [Arm.MACHINE_GUN, Arm.CARTRIDGES], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "sniper", "cls": Cls.RIFLE, "hp": 90, "arm": 20, "dmg": 90, "cd": 120, "rng": 260, "pen": 120, "hit": 9000,
+		"spd": 95, "supp": 10, "ammo": 20, "slots": 4, "sight": 26, "threat": 4, "struct": 400, "flags": F_RANGED,
+		"era": 2, "kit": [Arm.SNIPER_RIFLE, Arm.CARTRIDGES], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "rocket_soldier", "cls": Cls.AT, "hp": 100, "arm": 30, "dmg": 250, "cd": 150, "rng": 140, "pen": 220, "hit": 6000,
+		"spd": 95, "supp": 10, "ammo": 4, "slots": 4, "sight": 15, "threat": 6, "struct": 5000, "flags": F_RANGED | F_SPLASH,
+		"era": 2, "kit": [Arm.ROCKET_LAUNCHER, Arm.ROCKETS], "crew": 0, "fuelmax": 0, "splash": 5, "mover": 0, "carry": 0},
+	{"id": "engineer", "cls": Cls.MEDIC, "hp": 100, "arm": 30, "dmg": 6, "cd": 30, "rng": 10, "pen": 0, "hit": 7000,
+		"spd": 105, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 2, "struct": 2000, "flags": F_REPAIR,
+		"era": 2, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "artillery", "cls": Cls.ARTY, "hp": 400, "arm": 60, "dmg": 120, "cd": 240, "rng": 300, "pen": 150, "hit": 5500,
+		"spd": 40, "supp": 30, "ammo": 30, "slots": 4, "sight": 14, "threat": 8, "struct": 8000, "flags": F_RANGED | F_SPLASH | F_INDIRECT | F_BIG | F_CREW,
+		"era": 2, "kit": [Arm.ARTILLERY_GUN, Arm.SHELLS], "crew": 4, "fuelmax": 0, "splash": 20, "mover": 0, "carry": 0},
+	{"id": "armored_car", "cls": Cls.ARMOR, "hp": 900, "arm": 120, "dmg": 30, "cd": 15, "rng": 160, "pen": 60, "hit": 6500,
+		"spd": 220, "supp": 12, "ammo": 300, "slots": 4, "sight": 18, "threat": 8, "struct": 2000, "flags": F_RANGED | F_VEHICLE | F_CREW | F_BIG | F_NO_ROUT,
+		"era": 2, "kit": [Arm.ARMORED_CAR, Arm.CARTRIDGES], "crew": 2, "fuelmax": 400, "splash": 0, "mover": 1, "carry": 0},
+	{"id": "apc", "cls": Cls.ARMOR, "hp": 1000, "arm": 140, "dmg": 20, "cd": 15, "rng": 140, "pen": 50, "hit": 6000,
+		"spd": 180, "supp": 10, "ammo": 300, "slots": 4, "sight": 16, "threat": 7, "struct": 2000, "flags": F_RANGED | F_VEHICLE | F_CREW | F_BIG | F_NO_ROUT,
+		"era": 2, "kit": [Arm.APC, Arm.CARTRIDGES], "crew": 2, "fuelmax": 400, "splash": 0, "mover": 1, "carry": 8},
+	{"id": "light_tank", "cls": Cls.ARMOR, "hp": 1600, "arm": 170, "dmg": 80, "cd": 60, "rng": 180, "pen": 160, "hit": 7000,
+		"spd": 160, "supp": 20, "ammo": 60, "slots": 4, "sight": 18, "threat": 10, "struct": 6000, "flags": F_RANGED | F_VEHICLE | F_CREW | F_BIG | F_NO_ROUT | F_SPLASH,
+		"era": 2, "kit": [Arm.LIGHT_TANK, Arm.SHELLS], "crew": 3, "fuelmax": 500, "splash": 8, "mover": 2, "carry": 0},
+	{"id": "heavy_tank", "cls": Cls.ARMOR, "hp": 3000, "arm": 220, "dmg": 130, "cd": 75, "rng": 200, "pen": 220, "hit": 7000,
+		"spd": 100, "supp": 30, "ammo": 50, "slots": 4, "sight": 18, "threat": 14, "struct": 10000, "flags": F_RANGED | F_VEHICLE | F_CREW | F_BIG | F_NO_ROUT | F_SPLASH,
+		"era": 2, "kit": [Arm.HEAVY_TANK, Arm.SHELLS], "crew": 4, "fuelmax": 600, "splash": 10, "mover": 2, "carry": 0},
+	{"id": "sp_artillery", "cls": Cls.ARTY, "hp": 1200, "arm": 120, "dmg": 140, "cd": 240, "rng": 320, "pen": 160, "hit": 5500,
+		"spd": 130, "supp": 35, "ammo": 30, "slots": 4, "sight": 16, "threat": 12, "struct": 9000, "flags": F_RANGED | F_VEHICLE | F_CREW | F_BIG | F_NO_ROUT | F_SPLASH | F_INDIRECT,
+		"era": 2, "kit": [Arm.SP_ARTILLERY, Arm.SHELLS], "crew": 3, "fuelmax": 500, "splash": 20, "mover": 2, "carry": 0},
+	# Bandits by era (no kit: bandits never draw from an armoury; bandit_technical burns no fuel, fuelmax 0):
+	{"id": "bandit_musket", "cls": Cls.RIFLE, "hp": 90, "arm": 0, "dmg": 16, "cd": 50, "rng": 110, "pen": 30, "hit": 6000,
+		"spd": 100, "supp": 3, "ammo": 20, "slots": 4, "sight": 13, "threat": 3, "struct": 400, "flags": F_RANGED,
+		"era": 1, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "bandit_bomber", "cls": Cls.RIFLE, "hp": 80, "arm": 0, "dmg": 25, "cd": 120, "rng": 40, "pen": 20, "hit": 6000,
+		"spd": 105, "supp": 8, "ammo": 4, "slots": 4, "sight": 12, "threat": 3, "struct": 4000, "flags": F_RANGED | F_SPLASH | F_BREACHER,
+		"era": 1, "kit": [], "crew": 0, "fuelmax": 0, "splash": 8, "mover": 0, "carry": 0},
+	{"id": "bandit_gunner", "cls": Cls.RIFLE, "hp": 100, "arm": 20, "dmg": 25, "cd": 15, "rng": 160, "pen": 50, "hit": 5500,
+		"spd": 90, "supp": 12, "ammo": 200, "slots": 4, "sight": 14, "threat": 4, "struct": 400, "flags": F_RANGED,
+		"era": 2, "kit": [], "crew": 0, "fuelmax": 0, "splash": 0, "mover": 0, "carry": 0},
+	{"id": "bandit_technical", "cls": Cls.ARMOR, "hp": 700, "arm": 80, "dmg": 25, "cd": 15, "rng": 150, "pen": 50, "hit": 6000,
+		"spd": 210, "supp": 10, "ammo": 200, "slots": 4, "sight": 16, "threat": 8, "struct": 1500, "flags": F_RANGED | F_VEHICLE | F_BIG | F_LEADER,
+		"era": 2, "kit": [], "crew": 2, "fuelmax": 0, "splash": 0, "mover": 1, "carry": 0},
 ]
-const KIND_COUNT := 16   # == UNITS.size() (checked by tests)
+const KIND_COUNT := 38   # == UNITS.size() (checked by tests); 16 before v0.2.1
+const KIND_COUNT_V020 := 16   # kinds 0..15 are the v0.2.0 rows (save-stable ids)
 
 ## Structures that are military things but not unit rows (A3 walls.gd stores pieces; these are their stats).
 ## hp whole hp, arm armour, cover bp given to a unit adjacent behind it, los: blocks sight past the adjacent tile.
@@ -107,17 +238,25 @@ const STRUCTS := {
 ## close; archers beat slow infantry at range.
 const COUNTER_MIN := 60
 const COUNTER_MAX := 180
+## v0.2.1 (army-modern 5): 9 x 9 grew to 12 x 12, append only. The first 9 cells of the old rows are unchanged;
+## the ARMOR/ARTY/AT columns and rows are appended. combat.gd flattens it as CTR[a * CLS_COUNT + d], so every old
+## (a, d) pair still reads the same value. Tanks beat infantry and gun crews; rockets and AT guns beat tanks;
+## infantry beat rockets up close; artillery beats walls, turrets and packed infantry; fast armour and cavalry
+## overrun artillery.
 const COUNTER := [
-	# SPEAR BLADE ARCHER RIFLE  CAV MEDIC BEAST SWARM FIXED       <- defender
-	[100,   85,   120,   120,  180,  120,  130,  100,   60],   # SPEAR
-	[125,  100,   150,   150,   90,  130,  100,  110,   70],   # BLADE
-	[130,  120,   100,   100,   70,  110,  100,   80,   60],   # ARCHER
-	[130,  130,   110,   100,  120,  110,  110,   90,   70],   # RIFLE
-	[ 60,  100,   180,   170,  100,  150,   90,  120,   60],   # CAVALRY
-	[100,  100,   100,   100,  100,  100,  100,  100,   60],   # MEDIC
-	[100,  100,   120,   120,  100,  120,  100,  100,   80],   # BEAST
-	[100,   90,   120,   120,  100,  120,  100,  100,   60],   # SWARM
-	[110,  110,   110,   110,  120,  110,  110,  100,  100],   # FIXED
+	# SPEAR BLADE ARCHER RIFLE  CAV MEDIC BEAST SWARM FIXED ARMOR ARTY  AT     <- defender
+	[100,   85,   120,   120,  180,  120,  130,  100,   60,   60, 140, 110],   # SPEAR
+	[125,  100,   150,   150,   90,  130,  100,  110,   70,   60, 150, 120],   # BLADE
+	[130,  120,   100,   100,   70,  110,  100,   80,   60,   60, 110, 100],   # ARCHER
+	[130,  130,   110,   100,  120,  110,  110,   90,   70,   70, 120, 110],   # RIFLE
+	[ 60,  100,   180,   170,  100,  150,   90,  120,   60,   60, 160, 130],   # CAVALRY
+	[100,  100,   100,   100,  100,  100,  100,  100,   60,   60, 100, 100],   # MEDIC
+	[100,  100,   120,   120,  100,  120,  100,  100,   80,   80, 120, 110],   # BEAST
+	[100,   90,   120,   120,  100,  120,  100,  100,   60,   60, 120, 110],   # SWARM
+	[110,  110,   110,   110,  120,  110,  110,  100,  100,  110, 110, 110],   # FIXED
+	[140,  140,   140,   130,  150,  120,  130,  160,  130,  100, 150,  90],   # ARMOR
+	[120,  120,   130,   130,  110,  120,  110,  150,  170,   80, 110, 120],   # ARTY
+	[ 70,   70,    80,    80,  120,   80,  120,   60,  150,  180, 120,  90],   # AT
 ]
 
 const HIT_MIN := 2000            # bp: even a bad shot does real damage (expected value)
@@ -283,6 +422,17 @@ static func faction_pid(f: int) -> int:
 ## Counter multiplier (percent) for attacker class a vs defender class d, bounded.
 static func counter(a: int, d: int) -> int:
 	return clampi(int(COUNTER[a][d]), COUNTER_MIN, COUNTER_MAX)
+
+## v0.2.1 row columns read by kind id (army-modern 4). A missing column reads 0 (rows saved by name, 9.3).
+static func era_of(k: int) -> int:
+	return int(UNITS[k].get("era", 0))
+
+static func kit_of(k: int) -> Array:
+	return UNITS[k].get("kit", [])
+
+## Quality bonus in bp for grade q (clamped to 0..QUAL_GRADES - 1) from one of QUAL_HIT, QUAL_DMG, QUAL_HP_VEH.
+static func qual_bp(table: Array, q: int) -> int:
+	return int(table[clampi(q, 0, QUAL_GRADES - 1)])
 
 ## Cosmetic hash for the view (hit/miss sparks). Never read by the sim.
 static func ihash(ns: int, a: int, b: int, c: int) -> int:
