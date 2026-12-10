@@ -513,9 +513,9 @@ func _home(sim, c: Dictionary) -> void:
 	var col = sp.colony
 	var a: Dictionary = c.agent
 	var keys: PackedInt32Array = c.path
-	var t := Defs.key_tile(keys[keys.size() - 1]) if keys.size() > 0 else col.home
-	var x := t.x * Defs.SUB + Defs.SUB / 2
-	var y := t.y * Defs.SUB + Defs.SUB / 2
+	var t: Vector2i = Defs.key_tile(keys[keys.size() - 1]) if keys.size() > 0 else col.home
+	var x: int = t.x * Defs.SUB + Defs.SUB / 2
+	var y: int = t.y * Defs.SUB + Defs.SUB / 2
 	a.x = x; a.y = y; a.px = x; a.py = y
 	a.b = 0
 	a.task = {}
