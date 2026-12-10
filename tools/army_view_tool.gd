@@ -309,6 +309,28 @@ func _sc_vehicles() -> void:
 	_order(bt, AD.Op.MOVE, b.x + 10, b.y + 4, AD.Stance.AGGRESSIVE)
 	_order(gn, AD.Op.MOVE, b.x + 6, b.y + 9, AD.Stance.DEFENSIVE)
 
+## v0.2.1: every new soldier kind (2 each, one row per era), the guns the vehicles scene leaves out, and the modern
+## bandits facing them (they walk left, so the mirrored row shows).
+func _sc_modern() -> void:
+	var b := _find(30, 14, 12, 120)
+	if b.x < 0 and b.y < 0:
+		return
+	_frame(b.x + 12, b.y + 6, 1.0)
+	var rows := [["axeman", "crossbowman", "rifler", "dragoon", "grenadier"],
+		["trooper", "machine_gunner", "sniper", "rocket_soldier", "engineer"]]
+	for r in rows.size():
+		for i in rows[r].size():
+			_squad(AD.Faction.PLAYER, rows[r][i], 2, b.x + 2 + i * 3, b.y + 1 + r * 3, 2)
+	_squad(AD.Faction.PLAYER, "mortar", 1, b.x + 2, b.y + 8, 1)
+	_squad(AD.Faction.PLAYER, "artillery", 1, b.x + 5, b.y + 8, 1)
+	_squad(AD.Faction.PLAYER, "sp_artillery", 1, b.x + 9, b.y + 8, 1)
+	var bm := _squad(AD.Faction.BANDIT, "bandit_musket", 2, b.x + 24, b.y + 2, 2)
+	var bb := _squad(AD.Faction.BANDIT, "bandit_bomber", 2, b.x + 24, b.y + 5, 2)
+	var bg := _squad(AD.Faction.BANDIT, "bandit_gunner", 2, b.x + 24, b.y + 8, 2)
+	_order(bm, AD.Op.MOVE, b.x + 20, b.y + 2, AD.Stance.DEFENSIVE)
+	_order(bb, AD.Op.MOVE, b.x + 20, b.y + 5, AD.Stance.DEFENSIVE)
+	_order(bg, AD.Op.MOVE, b.x + 20, b.y + 8, AD.Stance.DEFENSIVE)
+
 func _sc_fight() -> void:
 	var b := _find(26, 12, 12, 44)
 	if b.x < 0 and b.y < 0:
@@ -519,7 +541,8 @@ func _party_mean() -> Vector2i:
 func _plan() -> void:
 	var sc := [["march", _sc_march, 2.5], ["fight", _sc_fight, 4.0], ["gate", _sc_gate, 2.0],
 		["turrets", _sc_turrets, 3.0], ["beasts", _sc_beasts, 3.0], ["pvp", _sc_pvp, 3.5],
-		["raid_march", _sc_raid_march, 2.5], ["raid_arrive", _sc_raid_arrive, 2.0], ["vehicles", _sc_vehicles, 3.0]]
+		["raid_march", _sc_raid_march, 2.5], ["raid_arrive", _sc_raid_arrive, 2.0], ["vehicles", _sc_vehicles, 3.0],
+		["modern", _sc_modern, 2.5]]
 	for x in sc:
 		_jobs.append({"name": "%s_1x" % x[0], "setup": x[1], "settle": float(x[2]), "zoom": 1.0})
 		_jobs.append({"name": "%s_z" % x[0], "setup": null, "settle": 0.9, "zoom": ZOOM_IN})
