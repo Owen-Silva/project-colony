@@ -91,6 +91,8 @@ func _ready() -> void:
 		options.grow_vertical = Control.GROW_DIRECTION_BOTH
 		if options.has_signal("closed"):
 			options.closed.connect(close_options)
+		# polish item 4: the panel changes height (Credits expanded, the Sound page): place it again, on change only
+		options.minimum_size_changed.connect(_place_menu)
 
 ## Code-placed labels, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
