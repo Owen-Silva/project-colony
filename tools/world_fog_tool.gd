@@ -151,6 +151,14 @@ func _tick_bench() -> void:
 		s.step()
 		st.append(Time.get_ticks_usec() - t0)
 		s6.append(Sim.prof[6])
+		if i % 600 == 0 or i == ticks - 1:   # army sources over the run + my rows by state (is the bench measuring them?)
+			var sc = s.explore.get("src_c")
+			var by := {}
+			for u in s.army.n:
+				if s.army.faction[u] == AD.Faction.PLAYER:
+					var k: int = s.army.state[u]
+					by[k] = int(by.get(k, 0)) + 1
+			print("WFT SRC tag=%s tick=%d army_src=%d acting=%s mine_by_state=%s" % [tag, s.tick, sc.size() if sc != null else -1, s.get("_acting"), by])
 	var src = s.explore.get("src_c")
 	print("WFT TICK tag=%s units=%d live=%d ticks=%d step_us=%.1f step_p99=%d slot6_us=%.1f slot6_p99=%d army_src=%d hash=%d" % [
 		tag, units, s.army.live, ticks, _mean(st), _pct(st, 0.99), _mean(s6), _pct(s6, 0.99),
