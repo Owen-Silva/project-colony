@@ -11,7 +11,10 @@ signal finished(result: Dictionary)
 
 const DEFAULT_URL := "https://colony-helper.atlasstudio.software"
 const ID_PATH := "user://helper_id.cfg"
-const TIMEOUT_S := 25.0          # whole request, from start() to the last body byte
+## Whole request, from start() to the last body byte. Longer than the Worker's worst case: its Anthropic call
+## is 25 s per attempt with one retry (server/helper/src/app.js), and an answer that lands after the game gave
+## up still counts against the day's questions. test_helper_timeout_outlasts_the_worker checks the two agree.
+const TIMEOUT_S := 60.0
 const MAX_BODY := 64 * 1024      # a longer response is cut off and reported as bad_response
 const QUESTION_MAX := 400        # API.md: 1-400 characters after trimming
 

@@ -222,10 +222,28 @@ func test_helper_offline_and_timeout(t) -> void:
 	srv.silent = true
 	c.base_url = srv.url()
 	c.start("/v1/ask", {"question": "q"})
-	r = _run(c, srv, 4000, 1.0)   # 1 s of game time per step: the 25 s budget runs out fast
+	r = _run(c, srv, 4000, 1.0)   # 1 s of game time per step: the TIMEOUT_S budget runs out fast
 	t.check(not r.ok and r.error == "timeout", "silent server: %s" % r)
 	t.check(not c.busy(), "client still busy after a timeout")
 	srv.stop()
+
+## Contract: the game waits longer than the Worker can take (Anthropic timeout x attempts), or a slow answer is
+## counted against the player's day while the panel says it took too long.
+func test_helper_timeout_outlasts_the_worker(t) -> void:
+	var src := FileAccess.get_file_as_string("res://server/helper/src/app.js")
+	var re := RegEx.new()
+	re.compile("maxRetries:\\s*(\\d+)")
+	var m_retries := re.search(src)
+	re.compile("timeout:\\s*([\\d_]+)")
+	var m_timeout := re.search(src)
+	t.check(m_retries != null and m_timeout != null, "app.js: maxRetries / timeout not found")
+	if m_retries == null or m_timeout == null:
+		return
+	var attempts := m_retries.get_string(1).to_int() + 1
+	var per_try_s := m_timeout.get_string(1).replace("_", "").to_int() / 1000.0
+	var worker_s := attempts * per_try_s + 5.0   # + retry backoff, D1 reads and writes
+	t.check(HelperClient.TIMEOUT_S >= worker_s, "client gives up at %.0f s, the Worker can take %.0f s" \
+		% [HelperClient.TIMEOUT_S, worker_s])
 
 func test_helper_base_url_with_path_prefix(t) -> void:
 	var srv := FakeServer.new()
