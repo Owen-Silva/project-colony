@@ -135,7 +135,8 @@ var _slive := 0
 var _fx_seen := -1
 
 # Corpses: a ring of y-sorted items showing the DOWN frame, then fading.
-var _dci: Array[RID] = []
+var _dci: Array[RID] = []           # corpse: shadow item (no material)
+var _dcs: Array[RID] = []           # corpse: sprite child (team shader)
 var _dwx := PackedFloat64Array()
 var _dwy := PackedFloat64Array()
 var _dt := PackedFloat64Array()    # spawn ms, -1 free
@@ -184,7 +185,8 @@ var _rscan := 0.0
 var _rkinds := PackedInt32Array()  # MARCH_FIGS sprite kinds per raid
 var _rlabel: Array[String] = []
 var _rsec := PackedInt32Array()    # seconds shown in the label
-var _mci: Array[RID] = []          # march figure items
+var _mci: Array[RID] = []          # march figure items: shadow (no material)
+var _mcs: Array[RID] = []          # march figure sprite children (team shader)
 var _mkey := PackedInt32Array()
 var _mvis := PackedByteArray()
 
@@ -354,8 +356,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	var wsig := 0
 	for p in nplay:
 		var w = sim.players[p].colony.walls
-		if w != null:
-			wsig += int(w.nav_version) * 1000003 + int(w.n) * 7 + p
+		if w != null and (int(w.n) > 0 or int(w.nav_version) > 0):
+			wsig += (int(w.nav_version) * 1000003 + int(w.n) * 7 + 1) * (p + 1)
 	var ncamp: int = raids.camp_count() if raids != null else 0
 	var nraid: int = raids.raid_count() if raids != null else 0
 	var nturret: int = defs.t_key.size() if defs != null else 0
@@ -462,8 +464,14 @@ func _grow(nr: int) -> void:
 	_rows = to
 
 func _exit_tree() -> void:
+	for r in _cs:
+		RenderingServer.free_rid(r)    # children first, then their parents
+	for r in _dcs:
+		RenderingServer.free_rid(r)
+	for r in _mcs:
+		RenderingServer.free_rid(r)
 	for r in _ci:
-		RenderingServer.free_rid(r)    # frees its child sprite item too
+		RenderingServer.free_rid(r)
 	for r in _dci:
 		RenderingServer.free_rid(r)
 	for r in _wci:
@@ -472,7 +480,7 @@ func _exit_tree() -> void:
 		RenderingServer.free_rid(r)
 	for r in _mci:
 		RenderingServer.free_rid(r)
-	_ci.clear(); _cs.clear(); _dci.clear(); _wci.clear(); _cci.clear(); _mci.clear()
+	_ci.clear(); _cs.clear(); _dci.clear(); _dcs.clear(); _wci.clear(); _cci.clear(); _mci.clear(); _mcs.clear()
 	_rows = 0
 
 # ---------------------------------------------------------------- units
@@ -699,8 +707,11 @@ func _corpse(wx: float, wy: float, k: int, f: int, side: int) -> void:
 	if _dci.size() < MAX_DEAD:
 		var it := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(it, ysort.get_canvas_item())
-		RenderingServer.canvas_item_set_material(it, _mat_rid)
+		var its := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(its, it)
+		RenderingServer.canvas_item_set_material(its, _mat_rid)
 		_dci.append(it)
+		_dcs.append(its)
 	var i := _dnext % _dci.size()
 	_dnext = (i + 1) % MAX_DEAD
 	var it2 := _dci[i]
@@ -709,9 +720,11 @@ func _corpse(wx: float, wy: float, k: int, f: int, side: int) -> void:
 	_dt[i] = _ms
 	_dwx[i] = wx
 	_dwy[i] = wy
+	var its2 := _dcs[i]
 	RenderingServer.canvas_item_clear(it2)
 	RenderingServer.canvas_item_add_polygon(it2, _shadow, _c_shadow)
-	RenderingServer.canvas_item_add_texture_rect_region(it2, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+	RenderingServer.canvas_item_clear(its2)
+	RenderingServer.canvas_item_add_texture_rect_region(its2, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
 		_tex_rid, ART.frame_rect(k, ART.Anim.DOWN, 0, side), _tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
 	RenderingServer.canvas_item_set_modulate(it2, Color(1, 1, 1, 1))
 	RenderingServer.canvas_item_set_transform(it2, Transform2D(0.0, Vector2(_near_x(wx) - _origin.x, wy - _origin.y)))
@@ -1223,9 +1236,13 @@ func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> vo
 	while _mci.size() <= i:
 		var ci := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(ci, ysort.get_canvas_item())
-		RenderingServer.canvas_item_set_material(ci, _mat_rid)
 		RenderingServer.canvas_item_set_visible(ci, false)
+		RenderingServer.canvas_item_add_polygon(ci, _shadow, _c_shadow)
+		var cs := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(cs, ci)
+		RenderingServer.canvas_item_set_material(cs, _mat_rid)
 		_mci.append(ci)
+		_mcs.append(cs)
 		_mkey.append(-1)
 		_mvis.append(0)
 	var lx := _near_x(p.x) - _origin.x
@@ -1246,9 +1263,9 @@ func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> vo
 	var key := (k * 16 + col) * 2 + (1 if side < 0 else 0)
 	if key != _mkey[i]:
 		_mkey[i] = key
-		RenderingServer.canvas_item_clear(it)
-		RenderingServer.canvas_item_add_polygon(it, _shadow, _c_shadow)
-		RenderingServer.canvas_item_add_texture_rect_region(it, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+		var its := _mcs[i]
+		RenderingServer.canvas_item_clear(its)
+		RenderingServer.canvas_item_add_texture_rect_region(its, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
 			_tex_rid, ART.frame_rect(k, ART.Anim.WALK, fi, side), _tints[AD.Faction.BANDIT])
 
 # ---------------------------------------------------------------- overlay (above the world)
@@ -1273,7 +1290,7 @@ func _draw() -> void:
 			var a := Vector2(_near_x(_shots[b]) - ox, _shots[b + 1] - oy)
 			var z := Vector2(_near_x(_shots[b + 2]) - ox, _shots[b + 3] - oy)
 			var hit := _shots[b + 7] > 0.5
-			var seed := _shots[b + 8]
+			var sd := _shots[b + 8]
 			if kind == Shot.FLASH:
 				var k1 := 1.0 - clampf(age / 90.0, 0.0, 1.0)
 				if k1 > 0.0:
@@ -1285,7 +1302,7 @@ func _draw() -> void:
 					var prev := a
 					for s in 5:
 						var t := float(s + 1) / 5.0
-						var j := 0.0 if s == 4 else sin(seed + float(s) * 2.3 + age * 0.05) * 6.0
+						var j := 0.0 if s == 4 else sin(sd + float(s) * 2.3 + age * 0.05) * 6.0
 						var nxt := a.lerp(z, t) + Vector2(-(z - a).y, (z - a).x).normalized() * j
 						draw_line(prev, nxt, Color(ZAP_COL, ka), 2.0)
 						draw_line(prev, nxt, Color(1, 1, 1, ka), 1.0)
@@ -1315,7 +1332,7 @@ func _draw() -> void:
 				if hit:
 					_draw_spark(z, hage, Color(1.0, 0.45, 0.25), 1.0)
 				else:
-					var mz := z + Vector2(sin(seed) * 10.0, 6.0 + cos(seed) * 4.0)
+					var mz := z + Vector2(sin(sd) * 10.0, 6.0 + cos(sd) * 4.0)
 					_draw_puff(mz, hage, 240.0, 3.0, DUST_COL)
 				continue
 			if kind == Shot.SPARK:
@@ -1327,7 +1344,7 @@ func _draw() -> void:
 				_draw_puff(z + Vector2(5, -3), age - 60.0, 460.0, 4.0, DUST_COL)
 				var kc := clampf(age / 300.0, 0.0, 1.0)
 				for c in 3:
-					var dirc := Vector2(cos(seed + c * 2.1), -0.6 - 0.4 * sin(seed + c))
+					var dirc := Vector2(cos(sd + c * 2.1), -0.6 - 0.4 * sin(sd + c))
 					draw_rect(Rect2(z + dirc * (4.0 + 14.0 * kc) + Vector2(0.0, 18.0 * kc * kc), Vector2(2, 2)),
 						Color(0.45, 0.38, 0.30, 1.0 - kc))
 			elif kind == Shot.BURST:
