@@ -38,7 +38,8 @@ extends Node
 ## banner at the parent filter). So stage 1 also draws one tiny, near-transparent SWATCH of each of those classes at
 ## the screen centre (under the cover, the world and the labels layer each), and it is freed before stage 2's frame.
 ## Nothing of it is ever seen (the cover is on top, and it is gone before the cover goes). COLONY_PREWARM_SWATCH=0
-## turns it off (perf A/B only).
+## turns it off (perf A/B only); a string of part letters keeps only those parts (probe attribution; SWATCH_PARTS
+## lists them; unset = all). COLONY_PREWARM_LOG=1 prints what the swatch put and its build ms (the probe sets it).
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
@@ -52,6 +53,7 @@ const CitArt = preload("res://game/art/citizens_art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const SWATCH_PX := 6.0         # world px per swatch piece (3 screen px at FAR_ZOOM)
 const SWATCH_ALPHA := 0.05     # near-transparent as well as under the cover (0 would be culled: no draw, no compile)
+const SWATCH_PARTS := "toswlb"        # world: t tunic, o objects, s sash, w draws; labels: l draws, b banner
 
 static var done := false          # this process has prewarmed (tests reset it)
 static var force := false         # tests: prewarm on the headless display too
@@ -251,8 +253,12 @@ func _sync_labels() -> void:
 ## Lane prewarm7: the swatch (see the header) for stage 1's frame. Null-safe: a missing part only skips its pieces.
 func _put_swatch() -> void:
 	_drop_swatch()
-	if OS.get_environment("COLONY_PREWARM_SWATCH") == "0" or main.get("world_root") == null:
+	var parts := OS.get_environment("COLONY_PREWARM_SWATCH")
+	if parts == "0" or main.get("world_root") == null:
 		return
+	if parts == "" or parts == "1":
+		parts = SWATCH_PARTS
+	var t0 := Time.get_ticks_usec()
 	var cam = main.get("camera")
 	var c: Vector2 = cam.get_screen_center_position() if cam is Camera2D else Vector2.ZERO
 	var icon: Texture2D = null
@@ -277,26 +283,36 @@ func _put_swatch() -> void:
 		at.atlas = atlas
 		at.region = Rect2(0, 0, 8, 8)
 		at.filter_clip = true
-		_swatch_sprite(w, at, CitArt.tunic_material(1), 0)
-		if omat != null:
+		if parts.contains("t"):
+			_swatch_sprite(w, at, CitArt.tunic_material(1), 0)
+		if omat != null and parts.contains("o"):
 			_swatch_sprite(w, at, omat, 1)
-	_swatch_sprite(w, _sash_strip(), null, 2)
-	var wd := SwatchDraw.new()
-	wd.icon = icon
-	wd.position = Vector2(3, 0) * SWATCH_PX
-	w.add_child(wd)
+	if parts.contains("s"):
+		_swatch_sprite(w, _sash_strip(), null, 2)
+	if parts.contains("w"):
+		var wd := SwatchDraw.new()
+		wd.icon = icon
+		wd.position = Vector2(3, 0) * SWATCH_PX
+		w.add_child(wd)
 	main.world_root.add_child(w)
 	_swatch.append(w)
 	# the citizen labels layer (its own filter, synced above): tags, bubbles, a banner at the parent filter
 	var cv = main.get_node_or_null("CitizenLabels/CitizenView")
-	if cv != null:
+	if cv != null and (parts.contains("l") or parts.contains("b")):
 		var l := _swatch_root("PrewarmSwatch", c)
-		var ld := SwatchDraw.new()
-		ld.icon = icon
-		l.add_child(ld)
-		_swatch_sprite(l, CitArt.banner(1), null, 1)
+		if parts.contains("l"):
+			var ld := SwatchDraw.new()
+			ld.icon = icon
+			l.add_child(ld)
+		if parts.contains("b"):
+			_swatch_sprite(l, CitArt.banner(1), null, 1)
 		cv.add_child(l)
 		_swatch.append(l)
+	if OS.get_environment("COLONY_PREWARM_LOG") == "1":
+		var n := 0
+		for r in _swatch:
+			n += r.get_child_count()
+		print("SWATCH parts=%s pieces=%d build_ms=%.2f" % [parts, n, (Time.get_ticks_usec() - t0) / 1000.0])
 
 func _swatch_root(nm: String, at: Vector2) -> Node2D:
 	var r := Node2D.new()

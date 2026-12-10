@@ -301,6 +301,11 @@ func _initialize() -> void:
 	_late = LATE if _var.contains("+late") else 0
 	if _var.contains("+nosw"):
 		OS.set_environment("COLONY_PREWARM_SWATCH", "0")   # lane prewarm7: the prewarm without its swatch (A/B)
+	for p in _var.split("+"):   # +sw<letters>: only those swatch parts (prewarm.SWATCH_PARTS; attribution)
+		if p.begins_with("sw") and p.length() > 2:
+			OS.set_environment("COLONY_PREWARM_SWATCH", p.substr(2))
+	if _probe2:
+		OS.set_environment("COLONY_PREWARM_LOG", "1")   # prewarm prints its SWATCH line (parts, build ms)
 	_hide_at = "press2" if _var.contains("+p2") else "press1"
 	_skip1 = _b.begins_with("c67")
 	_churn = _var.contains("+churn")
