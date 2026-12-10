@@ -45,6 +45,21 @@ static func add(code: String, world: String, host: String, url: String, t: int =
 	save_list(list, p)
 	return list
 
+## Drop the entries of a world (same world + host, or the same invite code; blank arguments match nothing), e.g. after
+## a ban. Saves only when something went. Returns the list left.
+static func forget(code: String, world: String, host: String, p := "") -> Array:
+	var list := load_list(p)
+	var kc := Session.normalize_code(code)
+	var kw := key({"world": world, "host": host, "code": ""}) if world.strip_edges() != "" or host.strip_edges() != "" else ""
+	var out: Array = []
+	for e in list:
+		if (kc != "" and Session.normalize_code(String(e.code)) == kc) or (kw != "" and key(e) == kw):
+			continue
+		out.append(e)
+	if out.size() != list.size():
+		save_list(out, p)
+	return out
+
 ## Valid entries only, newest first (a stable sort: equal times keep their order), one per world + host and one per
 ## code (an older entry sharing either with a newer one is dropped), at most MAX.
 static func clean(list: Array) -> Array:

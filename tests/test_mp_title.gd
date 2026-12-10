@@ -79,7 +79,13 @@ func test_mp_recent_round_trip(t) -> void:
 		{"code": "BBBB2222", "world": "Veyra", "host": "Ann", "t": 9}, {"code": "CCCC3333", "t": 5}])
 	t.check(mig.size() == 2 and mig[0].code == "BBBB-2222" and mig[1].code == "CCCC-3333",
 		"an old code-keyed file migrates: one entry per world + host, newest code kept (got %s)" % str(mig))
-	l2 = l3
+	var fg := MpRecent.forget("", "WORLD 4B", "host 4", p)
+	t.check(fg.size() == 4 and MpRecent.load_list(p).size() == 4 and fg[0].code == "ABCD-2006",
+		"forget drops a world by world + host (got %s)" % str(fg))
+	t.check(MpRecent.forget("abcd-2006", "", "", p).size() == 3, "forget drops a world by its code")
+	t.check(MpRecent.forget("", "", "", p).size() == 3, "forget with nothing to match drops nothing")
+	l2 = MpRecent.add("WXYZ9999", "World 4b", "Host 4", "ws://z", 250, p)
+	l2 = MpRecent.add("ABCD2006", "World 6", "Host 6", "ws://x", 106, p)
 	t.check(JSON.stringify(MpRecent.add("--", "X", "Y", "", 300, p)) == JSON.stringify(l2), "an entry with no code is ignored")
 	var c := MpRecent.clean([{"code": "AAAA2222", "t": 1}, {"code": "BBBB3333", "t": 5}, "junk", {"world": "no code"}])
 	t.check(c.size() == 2 and c[0].code == "BBBB-3333", "clean sorts newest first and drops bad entries")
@@ -357,6 +363,15 @@ func scene_test_mp_title_fake_net_drives_pages(t) -> void:
 	f2.need_names.emit()
 	m.back()                                         # names Back: give up this join
 	t.check(f2.closed and m.current_page() == "multiplayer" and m._live_net() == null, "names Back closes the join")
+	m.join_status("Removed by the host")
+	t.check(m._join_label.text == TitleMenu.KICKED_LINE and TitleMenu.KICKED_LINE == "You were kicked.",
+		"a kick reads plainly (%s)" % m._join_label.text)
+	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).size() == 1, "a kicked player keeps Rejoin")
+	m.join_status("You can't join this world")
+	t.check(m._join_label.text == "You were banned from this world.", "a ban reads plainly (%s)" % m._join_label.text)
+	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).is_empty() and MpRecent.load_list(m.recent_path).is_empty(),
+		"no Rejoin after a ban (that world leaves the recent list)")
+	t.check(TitleMenu.plain_why("Wrong invite code.") == "Wrong invite code.", "other refusals are shown as they came")
 	_done(c)
 
 func scene_test_mp_title_host_flow(t) -> void:
