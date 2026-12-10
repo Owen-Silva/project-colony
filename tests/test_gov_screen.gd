@@ -447,3 +447,50 @@ func scene_test_gov_bounties(t) -> void:
 	t.check(pb.disabled and g.bounty_why.text.contains("cancel one"), "post disabled at %d open: '%s'" % [most, g.bounty_why.text])
 	g.close()
 	m.free()
+
+## Lane econ-tab-fix (Owen 12-10): a citizens town signs the charter at its Town Hall (the panel's Sign + Confirm, as
+## the player does); the econ core is then chartered (slot 6's Economy window unlocks) and the Government screen's
+## Economy tab says so and shows "Open the Economy window", which opens the Economy window. cit_ui never wired
+## gov.chartered before, so the tab said "No economy yet" for ever.
+func scene_test_gov_economy_tab_after_citizens_charter(t) -> void:
+	const Charter = preload("res://sim/charter.gd")
+	const Sandbox = preload("res://sim/sandbox.gd")
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	t.check(m.cit_ui.is_on(), "citizens world")
+	var g = m.cit_ui.gov
+	t.check(g.chartered.is_valid(), "cit_ui wires gov.chartered")
+	var s = m.sim
+	var c = s.colony
+	c.tech.unlock("civics")
+	var p: Vector2i = Sandbox._spot(s, Charter.KIND, s.hero_tile() + Vector2i(2, -4))
+	if p.x < 0:
+		p = Sandbox._spot(s, Charter.KIND, c.home)
+	var hid: int = c.place_checked(Charter.KIND, p.x, p.y) if p.x >= 0 else 0
+	t.check(hid != 0, "placed a Town Hall at %s" % p)
+	if hid == 0:
+		m.free()
+		return
+	c.debug_complete(hid)
+	_tap(m, KEY_6)
+	g.show_tab("economy")
+	t.check(not g.econ_open_button.visible and g.econ_note.text.begins_with("No economy yet"),
+		"before the charter: '%s'" % g.econ_note.text)
+	g.close()
+	m.select_building(hid)
+	m.hud_colony.charter.press_sign()
+	m.hud_colony.charter.press_confirm()
+	_steps(m, 3)
+	t.check(c.econ != null and c.econ.chartered(), "a citizens charter charters the econ core")
+	t.check(m.econ_chartered(), "main.econ_chartered (slot 6's lock) is true")
+	m.deselect()
+	_tap(m, KEY_6)
+	t.check(g.is_open() and g.current == "economy", "6 opens Government on its Economy tab (current '%s')" % g.current)
+	t.check(g.econ_note.text == "Money, taxes, wages and businesses run in the Economy window.",
+		"Economy tab after the charter: '%s'" % g.econ_note.text)
+	t.check(g.econ_open_button.visible and g.econ_open_button.is_visible_in_tree(), "Open the Economy window is visible")
+	_press(g.root, "OpenEcon")
+	t.check(m.econ_screen.is_open() and not g.is_open(), "the button opens the Economy window")
+	m.econ_screen.close()
+	m.free()
