@@ -8,7 +8,7 @@ const Px = preload("res://game/art/px.gd")
 const Defs = preload("res://sim/defs.gd")
 
 const DEPOSIT_VARIANTS := 4
-const DEPOSIT_PREFIX := ["", "deposit/iron/", "deposit/coal/"]   # by Defs.Deposit
+const DEPOSIT_PREFIX := ["", "deposit/iron/", "deposit/coal/", "deposit/saltpeter/", "deposit/oil/"]   # by Defs.Deposit (modern_icons.gd draws the last two)
 const SPENT := Color(0.55, 0.55, 0.62, 0.65)                      # used-up deposit modulate
 
 ## Points of a sagging wire from `a` to `b` (a parabola, close to a catenary at these spans): the
