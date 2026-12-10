@@ -496,10 +496,10 @@ static func _citizens() -> String:
 	out.append("- Night work \"By the fires\": at dusk a worker keeps working through the night when their workplace is a finished building within %d tiles of a finished campfire. Never in a storm or its warning, and never children, downed colonists or anyone already sheltering. Anyone who walks out of the light meets the night cold." % Defs.WARM_RADIUS)
 	out.append("- Levy: the share of what families deposit that goes to the public stock, %s to %s in steps of %s. Above %s it lowers approval (1 point of the approval target per 1%% over); below 10%% it raises the target by 5." % [bp(0), bp(DC.LEVY_MAX), bp(GovScreen.LEVY_STEP), bp(DC.LEVY_UNPOPULAR)])
 	out.append("- Immigration on the Laws tab: %s (the same policy as described under Population)." % " / ".join(GovScreen.IMMIGRATION.map(func(i): return String(i[1]))))
-	out.append("- Approval (0-100, each family starts at %d) drifts toward a target: base 70; -25 while the family is hungry, -10 while it lives on rations; the levy and work day effects above; +10 when its shelter need is fully met; -5 while a granted petition is still waiting." % DC.APPROVAL_START)
+	out.append("- Approval (0-100, each family starts at %d) drifts toward a target: base 70; -25 while the family is hungry, -10 while it lives on rations; the levy and work day effects above; +10 when its shelter need is fully met; -5 while it has an open petition that has not been granted." % DC.APPROVAL_START)
 	out.append("")
 	out.append("Petitions (Government > Petitions): a family asks for a public work only the government can provide. One open petition per family.")
-	out.append("- Grant: a public site is placed now and approval rises by %d. If the need is met within %d game days nothing more happens; if not, approval falls by %d and the petition reopens." % [DC.GRANT_GAIN, DC.PROMISE_DAYS, DC.PROMISE_BROKEN])
+	out.append("- Grant: a public site is placed now and approval rises by %d. If the need is not met within %d game days, approval falls by %d and the petition reopens." % [DC.GRANT_GAIN, DC.PROMISE_DAYS, DC.PROMISE_BROKEN])
 	out.append("- Any petition whose need is met gives +10 approval.")
 	out.append("- Decline: approval falls by %d and that family makes no new petition for %d days." % [DC.DECLINE_HIT, DC.DECLINE_QUIET_DAYS])
 	out.append("")
@@ -510,7 +510,7 @@ static func _citizens() -> String:
 	out.append("Priorities (Government > Priorities):")
 	out.append("- \"Public works waiting\" lists public sites still to build (\"not started\" or \"N% built\"); the works crew and the hero build them.")
 	out.append("- \"Haul priority\" sets Low / Normal / High per public building that makes or takes goods; haulers serve high-priority public buildings first. Locked until %s is researched." % tech_name("work_orders"))
-	out.append("- Stockpile shows public, family and total amounts of each good and the last market day's shortages.")
+	out.append("- Government > Stockpile shows public, family and total amounts of each good and the last market day's shortages.")
 	return lines(out)
 
 static func _sound() -> String:
