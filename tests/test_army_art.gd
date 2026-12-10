@@ -6,6 +6,7 @@ const Defs = preload("res://sim/army/army_defs.gd")
 const Player = preload("res://sim/player.gd")
 const Px = preload("res://game/art/px.gd")
 const AV = preload("res://game/art/recipes/army_vehicles.gd")
+const AU = preload("res://game/art/recipes/army_units.gd")
 
 ## Locked once the sheets were approved (lane army-art2, gate 1). Any change to a recipe changes it: re-look at the
 ## sheets (tools/cloud_army_art_variants.sh), then update. Empty = not locked yet.
@@ -115,7 +116,7 @@ func test_army_atlas_vehicles(t) -> void:
 
 ## Ids with no recipe yet bake a per-class placeholder that a recipe really draws (dropped when the soldier art lands).
 func test_army_atlas_placeholders(t) -> void:
-	var beasts: Script = load(AA.BEASTS_PATH) if ResourceLoader.exists(AA.BEASTS_PATH) else null
+	var beasts: Variant = load(AA.BEASTS_PATH) if ResourceLoader.exists(AA.BEASTS_PATH) else null
 	var n := 0
 	for s in AA.SPRITES:
 		var src := AA.baked_from(s)
@@ -123,16 +124,13 @@ func test_army_atlas_placeholders(t) -> void:
 			continue
 		n += 1
 		var kind := src.get_slice(":", 1)
-		var ok := AU_KINDS().has(kind) or (beasts != null and beasts.KINDS.has(kind))
+		var ok := AU.KINDS.has(kind) or (beasts != null and beasts.KINDS.has(kind))
 		t.check(ok, "%s placeholder %s is drawn by a recipe" % [Defs.UNITS[s].id, kind])
 		t.check(not AA.is_vehicle(s), "%s placeholder is a 48 px cell" % Defs.UNITS[s].id)
 	print("    army atlas: %d placeholder sprites" % n)
 	for c in AA.BAKE_FALLBACK.size():
 		var fb: String = AA.BAKE_FALLBACK[c]
-		t.check(AU_KINDS().has(fb) or (beasts != null and beasts.KINDS.has(fb)), "class %d fallback %s is drawn" % [c, fb])
-
-static func AU_KINDS() -> Array:
-	return AA.AU.KINDS
+		t.check(AU.KINDS.has(fb) or (beasts != null and beasts.KINDS.has(fb)), "class %d fallback %s is drawn" % [c, fb])
 
 func test_army_atlas_fallback_by_class(t) -> void:
 	for c in AA.CLASS_REP.size():
