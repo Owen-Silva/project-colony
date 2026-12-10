@@ -3,8 +3,11 @@
 export const DAY_SECONDS = 86400;
 export const RETENTION_SECONDS = 30 * DAY_SECONDS;
 export const REVIEW_LOOKBACK_SECONDS = 7 * DAY_SECONDS;
-export const MAX_BODY_BYTES = 4096;
+// 16 KB: room for the optional world snapshot (6000 characters, mostly ASCII) plus the question.
+export const MAX_BODY_BYTES = 16384;
 export const MAX_QUESTION_CHARS = 400;
+// The optional world snapshot is cut to this many characters (never rejected for length).
+export const MAX_WORLD_CHARS = 6000;
 export const INSTALL_ID_RE = /^[0-9a-f]{32}$/;
 
 function num(value, fallback) {

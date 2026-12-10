@@ -10,7 +10,7 @@ export function createWorker(overrides = {}) {
   const deps = {
     now: () => Date.now(),
     fetch: (...args) => fetch(...args),
-    // Never pass question text or install ids here.
+    // Never pass question text, world snapshots or install ids here.
     log: (...args) => console.error(...args),
     clientOptions: {},
     ...overrides,

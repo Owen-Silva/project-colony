@@ -1,9 +1,10 @@
 // Player endpoints: POST /v1/ask, /v1/status, /v1/request-more (API.md "Player endpoints").
-// Never logs question text or install ids.
+// Never logs question text, world snapshots or install ids; never stores the world snapshot.
 import Anthropic from "@anthropic-ai/sdk";
 import { FIXED_LINES, MAX_TOKENS, MODEL, OUTPUT_SCHEMA, SYSTEM_TEXT, cleanAnswer } from "./rules.js";
 import {
   MAX_QUESTION_CHARS,
+  MAX_WORLD_CHARS,
   badRequest,
   costMicroUsd,
   json,
@@ -14,14 +15,29 @@ import {
 } from "./util.js";
 import * as q from "./db.js";
 
+// The optional world snapshot (API.md /v1/ask): cut to MAX_WORLD_CHARS code points, control characters other
+// than newline and tab removed, and anything that could close or open the wrapping tag defused, so player-typed
+// names inside it can't break out of the block. Returns "" when there is nothing to send.
+export function cleanWorld(world) {
+  if (typeof world !== "string") return "";
+  let s = world.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  s = s.replace(/<\s*\/?\s*(world_snapshot|question)\b[^>]*>?/gi, "[tag]");
+  const chars = [...s];
+  if (chars.length > MAX_WORLD_CHARS) s = chars.slice(0, MAX_WORLD_CHARS).join("");
+  return s.trim();
+}
+
 // The request body sent to the Messages API. Single turn, no history, no sampling parameters, no
-// prefill, thinking left at the model default (adaptive) with low effort.
-export function buildMessageParams(question) {
+// prefill, thinking left at the model default (adaptive) with low effort. The world snapshot (when sent) goes in
+// the user turn, after the cached system prompt, so the cache still hits; without one the user turn is unchanged.
+export function buildMessageParams(question, world = "") {
+  const q = `<question>\n${question}\n</question>`;
+  const content = world ? `<world_snapshot>\n${world}\n</world_snapshot>\n\n${q}` : q;
   return {
     model: MODEL,
     max_tokens: MAX_TOKENS,
     system: [{ type: "text", text: SYSTEM_TEXT, cache_control: { type: "ephemeral", ttl: "1h" } }],
-    messages: [{ role: "user", content: `<question>\n${question}\n</question>` }],
+    messages: [{ role: "user", content }],
     output_config: { effort: "low", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
   };
 }
@@ -30,8 +46,8 @@ class UpstreamError extends Error {}
 
 // Calls Claude and turns the response into { kind, answer, usage }. Throws UpstreamError (with any
 // usage already billed attached) when there is no usable answer.
-async function callClaude(client, question) {
-  const msg = await client.messages.create(buildMessageParams(question));
+async function callClaude(client, question, world) {
+  const msg = await client.messages.create(buildMessageParams(question, world));
   const usage = msg.usage;
   if (msg.stop_reason === "refusal") return { kind: "declined", answer: FIXED_LINES.declined, usage };
   if (msg.stop_reason !== "end_turn") {
@@ -72,6 +88,10 @@ export async function handleAsk(request, env, deps) {
   const chars = [...question].length;
   if (chars < 1) return badRequest("question is empty");
   if (chars > MAX_QUESTION_CHARS) return badRequest(`question over ${MAX_QUESTION_CHARS} characters`);
+  // Optional (older game builds send none). Too long is cut, never refused; it is never stored or logged.
+  const rawWorld = parsed.data.world;
+  if (rawWorld !== undefined && typeof rawWorld !== "string") return badRequest("world must be a string");
+  const world = cleanWorld(rawWorld);
 
   const cfg = readConfig(env);
   const db = env.DB;
@@ -107,7 +127,7 @@ export async function handleAsk(request, env, deps) {
   const client = deps.makeClient(env);
   let result;
   try {
-    result = await callClaude(client, question);
+    result = await callClaude(client, question, world);
   } catch (err) {
     await q.refundQuestion(db, installId, day);
     if (err?.usage) await q.addSpend(db, day, costMicroUsd(err.usage, cfg.prices));
