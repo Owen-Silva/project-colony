@@ -18,6 +18,7 @@ extends SceneTree
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const Contract = preload("res://ui/contract.gd")
 
 class FakeSession extends RefCounted:
 	signal roster_changed
@@ -188,6 +189,9 @@ func _game_steps(tag: String) -> void:
 	_q.append([0.1, func(): _open_panel(_client)])
 	_q.append([0.6, func(): _shot("panel_client_%s" % tag)])
 	_q.append([0.1, func(): _close_panel()])
+	_q.append([0.1, func(): _open_overview()])
+	_q.append([0.6, func(): _shot("overview_mp_%s" % tag)])
+	_q.append([0.1, func(): _close_overview()])
 
 func _hud():
 	return main.hud if main != null and "hud" in main and main.hud != null else null
@@ -229,3 +233,17 @@ func _close_panel() -> void:
 	var p = PlayersPanel.find(main)
 	if p != null:
 		p.close()
+
+## The Colony overview with a live session bound: its header shows the Players button (multiplayer only).
+func _open_overview() -> void:
+	if main == null or not ("overview" in main) or main.overview == null or _host == null:
+		_skip("overview_mp", "no overview / session")
+		return
+	Contract.bind_net(_host)
+	main.overview.open(main.sim)
+	print("MP UI overview players_btn visible=%s" % main.overview.players_btn.visible)
+
+func _close_overview() -> void:
+	if main != null and "overview" in main and main.overview != null:
+		main.overview.close()
+	Contract.unbind_net()
