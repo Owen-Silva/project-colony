@@ -376,6 +376,22 @@ func _clear() -> void:
 	await qa.point(_center() + Vector2(0, -_vp().size.y * 0.3))   # cursor off any panel
 	await qa.frames(3)
 
+## Which main.escape layer the next Esc will close (for the pause shot's note).
+func _esc_layer() -> String:
+	if main.selected_id != 0:
+		return "selected %d" % main.selected_id
+	if main.map_view.visible:
+		return "map"
+	if main.command != null and main.command.is_active():
+		return "command"
+	if main.build_mode != null and main.build_mode.get("active") == true:
+		return "build mode"
+	if main.hud_survival.help.visible:
+		return "help"
+	if _screen_left():
+		return "overview/citizens"
+	return "selection or unknown"
+
 func _screen_left() -> bool:
 	var cu = main.get("cit_ui")
 	return main.overview.is_open() or (cu != null and ((cu.people != null and cu.people.is_open()) \
@@ -496,12 +512,26 @@ func _more_rows() -> void:
 
 func _pause() -> void:
 	await _clear()
-	await qa.tap(KEY_ESCAPE)
-	if not await qa.until(func(): return main.hud.panel.visible, 2.0):
-		_missing("pause", "Esc did not open the pause menu")
+	# Lane ui-follow item 12: Esc peels one layer at a time (main.escape: ... selected, map, command, build hand,
+	# selection, help, then the pause menu). At 2560 a layer _clear cannot see survived (run 4), so tap again and
+	# name what each extra Esc closed in the note; MISSING only if 4 Escs never reach the menu.
+	var peeled: Array = []
+	var opened := false
+	for i in 4:
+		var layer := _esc_layer()
+		await qa.tap(KEY_ESCAPE)
+		if await qa.until(func(): return main.hud.panel.visible, 1.0 if i < 3 else 2.0):
+			opened = true
+			break
+		peeled.append(layer)
+	if not opened:
+		_missing("pause", "Esc did not open the pause menu (4 Escs closed: %s)" % ", ".join(peeled))
 		return
 	await qa.wait(0.2)
-	await _shot("pause", main.hud.panel, "Esc")
+	var note := "Esc" if peeled.is_empty() else "Esc x%d (first closed: %s)" % [peeled.size() + 1, ", ".join(peeled)]
+	if not peeled.is_empty():
+		print("SCREENS NOTE pause: %s" % note)
+	await _shot("pause", main.hud.panel, note)
 	var opt: Button = qa.button("Options", main.hud.panel)
 	if opt == null:
 		opt = qa.button("Options")
