@@ -210,7 +210,7 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 	var sb := Vector2(cx - 3.5, cy - 3.0)
 	var sleeve := _sleeves(kind)
 	var legs := _legs(kind)
-	var keg := Vector2(cx - 9.0, cy - 5.0)
+	var keg := Vector2(cx - 12.0, cy - 1.0)   # slung low on the back so it sticks out past the shoulder
 	var mfront: bool = q.get("mfront", false)
 	var L: Image
 	# back gear: archer quiver, bandit arrows stuck in the rope belt, sapper powder keg
@@ -594,13 +594,14 @@ static func _tricorn(big: Image, blink: bool) -> void:
 	C._eyes(big, 15, 17, blink)
 	Px.rect(big, 18, 19, 2, 1, P.SKIN[3].lerp(P.BERRY[3], 0.55))
 	var hat := Px.img(HEAD_W, HEAD_H)
-	Px.shaded_ellipse(hat, 12.5, 11.0, 6.5, 5.0, P.STONE, 0, 2, false, 0.35)
-	hat.fill_rect(Rect2i(0, 11, HEAD_W, HEAD_H - 11), CLEAR)
-	Px.poly(hat, PackedVector2Array([Vector2(1.5, 5.5), Vector2(6.0, 10.0), Vector2(12.5, 11.0), Vector2(19.0, 10.0),
-		Vector2(23.5, 5.5), Vector2(23.0, 9.5), Vector2(19.5, 12.5), Vector2(12.5, 14.0), Vector2(5.5, 12.5),
+	Px.shaded_ellipse(hat, 12.5, 9.5, 6.0, 4.5, P.STONE, 0, 2, false, 0.35)
+	hat.fill_rect(Rect2i(0, 10, HEAD_W, HEAD_H - 10), CLEAR)
+	# cocked brim: the turned-up flaps fill up to the crown (a near-flat top with blunt corners, never horn tips)
+	Px.poly(hat, PackedVector2Array([Vector2(2.0, 6.5), Vector2(7.0, 7.5), Vector2(12.5, 8.0), Vector2(18.0, 7.5),
+		Vector2(23.0, 6.5), Vector2(23.0, 9.5), Vector2(19.5, 12.5), Vector2(12.5, 14.0), Vector2(5.5, 12.5),
 		Vector2(2.0, 9.5)]), P.STONE[1])
 	C._rim(hat, P.STONE[0])
-	var lace := [Vector2(1.5, 5.5), Vector2(6.0, 10.0), Vector2(12.5, 11.0), Vector2(19.0, 10.0), Vector2(23.5, 5.5)]
+	var lace := [Vector2(2.0, 6.5), Vector2(7.0, 7.5), Vector2(12.5, 8.0), Vector2(18.0, 7.5), Vector2(23.0, 6.5)]
 	for k in 4:
 		C._seg(hat, lace[k], lace[k + 1], P.BRASS[2], 1)
 	C._layer_on(big, hat)
