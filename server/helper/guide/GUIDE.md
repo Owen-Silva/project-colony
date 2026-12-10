@@ -311,7 +311,7 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 - **Stonework** (stage 2): Cut stone and a bigger store. Build quarry; Build mason; Build warehouse.
 - **Open the lab** (stage 2): Build a research hut and learn something new. Build research hut; Research any tech.
 - **Iron age** (stage 3): Dig ore and smelt iron. Research Smelting; Build mine; Build smelter; Make 10 iron.
-- **Power up** (stage 3): Coal power and a machine shop making parts. Build coal generator; Build power pole; Build machine shop; Make 1 parts.
+- **Power up** (stage 3): Coal power and a machine shop making parts. Build coal generator; Build power pole; Build machine shop; Make 5 parts.
 - **Safe town** (stage 3): Wells for fires and wind for power. Research Fire safety; Build well; Research Wind power; Build wind turbine.
 - **Found a town** (stage 3): Civics, a town hall and stone houses. Research Civics; Build town hall; Build 2 stone houses.
 
