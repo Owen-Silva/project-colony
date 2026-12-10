@@ -56,6 +56,7 @@ var stop_button: Button              # admin of a server only: "Stop server" (as
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var _open := false
+var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
 var _stop_ask := false               # "Stop server" asks "Stop for everyone?" (second press stops)
 var _asked := {}                     # op -> pid the admin client last asked for (names the admin_note line)
@@ -306,6 +307,7 @@ func rebuild() -> void:
 		_row(p, host, server)
 		if host and _linkable(p, server):
 			_pcs(p)
+	_even_actions()
 	if list.is_empty():
 		EUI.note(list_box, "No players yet.")
 	host_box.visible = host
@@ -513,24 +515,41 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	civ.clip_text = true
 	GameTheme.set_min(civ, Vector2(ROW_CIV_ART, 0))
 	civ.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# polish-1210e: every row fills the same three right-hand columns (ping, status, the host's buttons), so the
+	# ping and "Online" sit in one column on every row: the host's row shows "Host" where the others show a ping,
+	# an offline row an empty slot of the same width.
 	if bool(p.get("host", false)):
 		var hm := EUI.heading(h, "Host")
 		hm.name = "HostMark"
-	if on:
-		PingBars.cell(h, p, false)          # bars + "123 ms" (the host's row has its Host mark, so nothing here)
+		hm.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		GameTheme.set_min(hm, Vector2(ping_art(), 0))
+	elif on:
+		var pc := PingBars.cell(h, p, false)  # bars + "123 ms"
+		pc.alignment = BoxContainer.ALIGNMENT_END
+		GameTheme.set_min(pc, Vector2(ping_art(), 0))
+	else:
+		var slot := Control.new()
+		slot.name = "PingSlot"
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(slot)
+		GameTheme.set_min(slot, Vector2(ping_art(), 0))
 	var st := EUI.label(h, "Banned" if banned else ("Online" if on else "Offline"))
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
-	if not host or banned:
+	GameTheme.set_min(st, Vector2(_status_art(st), 0))
+	if not host:
 		return
-	var own := bool(p.get("host", false)) or bool(p.get("me", false)) or (server and pid == 0)   # colony 0: never kicked
 	# polish-1210c: the host's buttons sit in one right-aligned box, so a row's ping + status can be held in line with
 	# the other rows while its Move / Link buttons step aside for "Ban for good?" (_ban_asking keeps the box's width).
-	if own and not _linkable(p, server):
-		return
+	# polish-1210e: every row gets the box (empty where there are no buttons); rebuild() gives them all one width.
 	var acts := EUI.hbox(h, 4)
 	acts.name = "Actions"
 	acts.alignment = BoxContainer.ALIGNMENT_END
+	if banned:
+		return
+	var own := bool(p.get("host", false)) or bool(p.get("me", false)) or (server and pid == 0)   # colony 0: never kicked
+	if own and not _linkable(p, server):
+		return
 	if own:
 		_link_button(acts, p)             # a server's admin links another PC to their own colony 0
 		return
@@ -554,6 +573,35 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	buttons["ban_%d" % pid] = b
 	if _ban_ask == pid:
 		_ban_asking(pid, true)            # a rebuild mid-ask (roster / pings) keeps the ask and the row's width
+
+## The ping column's width in art px: a full ping cell (3 bars, the box gap, "999 ms").
+static func ping_art() -> float:
+	return PingBars.ART.x + 2.0 + float(PingBars.MS_ART)
+
+## The status column's width in art px: the widest of Online / Offline / Banned in this label's font (+1).
+static func _status_art(st: Label) -> float:
+	var f := st.get_theme_font(&"font")
+	var fs := st.get_theme_font_size(&"font_size")
+	var w := 0.0
+	if f != null:
+		for word in ["Online", "Offline", "Banned"]:
+			w = maxf(w, f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	return ceilf(w / float(maxi(GameTheme.ui_scale, 1))) + 1.0
+
+## polish-1210e: every row's button box gets the widest box's width (all of its buttons shown), so the status and
+## ping columns line up on every row, the host's own and banned rows included. Once per rebuild, never per frame.
+func _even_actions() -> void:
+	var w := 0.0
+	var boxes: Array = []
+	for pid in rows:
+		var h = rows[pid]
+		if h != null and is_instance_valid(h) and (h as Node).has_node("Actions"):
+			var a := (h as Node).get_node("Actions") as Control
+			boxes.append(a)
+			w = maxf(w, a.get_combined_minimum_size().x)
+	_acts_art = ceilf(w / float(maxi(GameTheme.ui_scale, 1)))
+	for a: Control in boxes:
+		GameTheme.set_min(a, Vector2(_acts_art, 0))
 
 func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 	if not session.has_method("new_link"):
@@ -621,7 +669,7 @@ func _ban_asking(pid: int, on: bool) -> void:
 			if on and acts.custom_minimum_size.x <= 0.0:
 				acts.custom_minimum_size.x = acts.get_combined_minimum_size().x   # Move / Link still shown, "Ban"
 			elif not on:
-				acts.custom_minimum_size.x = 0.0
+				GameTheme.set_min(acts, Vector2(_acts_art, 0))   # back to the column width every row shares
 		b.text = "Ban for good?" if on else "Ban"
 	for k in ["move_%d" % pid, "link_%d" % pid]:
 		var o: Button = buttons.get(k)

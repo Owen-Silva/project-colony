@@ -204,7 +204,7 @@ func scene_test_panel_ping_cells(t) -> void:
 	t.root.add_child(p)
 	p.open(s)
 	t.check(p.rows[1].has_node("Ping") and p.rows[1].get_node("Ping/Ms").text == "48 ms", "online row: bars + ms")
-	t.check(p.rows[0].has_node("Ping") and p.rows[0].get_node("Ping/Ms").text == "", "host row: its Host mark, no ms")
+	t.check(not p.rows[0].has_node("Ping") and p.rows[0].get_node("HostMark").text == "Host", "host row: Host in the ping column, no ms")
 	t.check(not p.rows[2].has_node("Ping"), "offline row: no ping")
 	var b0: int = p.builds
 	var kick = p.buttons.get("kick_1")
