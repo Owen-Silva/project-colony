@@ -103,6 +103,10 @@ var _away := PackedInt32Array()          # ascending squad ids that are away (th
 
 var squads_ref = null                    # squads.gd object (H1); supply writes hungry / food when set
 const ROW_KEY := 1 << 30                 # = combat.gd SUP_ROW: army turret row u's key is ROW_KEY + u (sorts last)
+## Perf gate (lane army-perf-n1): gate[0] != 0 once a key >= ROW_KEY (an army turret row) entered _tu_keys (load
+## included). Never cleared, so gate[0] == 0 implies not has_rows(); each colony holds this same Array (by
+## reference) and tests gate[0] (a typed member read) before calling has_rows(). Not saved, not hashed.
+var gate: Array = [0]
 var _army_w: WeakRef = null              # wire-d4: the army (weak: army owns this object), runtime only, never saved
 
 func _init() -> void:
@@ -227,7 +231,7 @@ func add_turret(key: int, now: int, caps: Dictionary = {}, full: bool = true) ->
 	var h := _new_holder(Kind.TURRET, key)
 	stamp[h] = now
 	_tu[key] = h
-	_ins(_tu_keys, key)
+	_ins(_tu_keys, key); gate[0] = gate[0] | int(key >= ROW_KEY)
 	_set_caps(h, caps if not caps.is_empty() else {"ammo": TURRET_AMMO_CAP}, full)
 	for r in R:
 		_check_req(h, r, now)
@@ -687,7 +691,7 @@ func load_dict(d: Dictionary) -> void:
 		var key := int(row[0])
 		var h := _new_holder(Kind.TURRET, key)
 		_tu[key] = h
-		_ins(_tu_keys, key)
+		_ins(_tu_keys, key); gate[0] = gate[0] | int(key >= ROW_KEY)
 		_load_map(amt, h, row[1]); _load_map(cap, h, row[2]); _load_map(req, h, row[3])
 		_load_map(claim, h, row[4]); _load_map(req_t, h, row[5])
 

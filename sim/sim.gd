@@ -112,6 +112,7 @@ var relations                             # army wave 1: sim/army/relations.gd; 
 var defences                              # army wave 1: sim/army/defences.gd; none placed = unsaved, unhashed, never ticked
 var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
+var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
@@ -437,6 +438,7 @@ func _reset_survival() -> void:
 	relations = Relations.new()   # relations.gd H1: PvP on by default (the lobby's setting arrives as a host "pvp" command)
 	relations.setup(difficulty, true)
 	defences = Defences.new()   # defences.gd H1 (fresh; no turret / trap / garrison = not saved, hashed or ticked)
+	_def_gate = defences.gate   # army-perf-n1: the shared perf gate (step tests it before defences.is_empty())
 	defences.set_army(army)
 	defences.pvp_hit_fn = relations.pvp_hit
 	defences.building_damage_fn = relations.building_damage
@@ -883,7 +885,7 @@ func _step_multi() -> void:
 	var live: int = army.live
 	if live != 0:
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
-	if not defences.is_empty():
+	if _def_gate[0] != 0 and not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	if live != 0:
 		live = army.live   # (rows may have died this tick; none can appear without rows)
@@ -1007,7 +1009,7 @@ func step() -> void:
 	if live != 0:
 		_flush_hero()
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
-	if not defences.is_empty():
+	if _def_gate[0] != 0 and not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	if live != 0:
 		live = army.live   # (rows may have died this tick; none can appear without rows)
