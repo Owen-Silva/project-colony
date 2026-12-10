@@ -346,7 +346,7 @@ func test_wsup_twin_hash_and_roundtrip(t) -> void:
 	var j = JSON.parse_string(SaveSystem.to_json(s, 1))
 	j["sim"].erase("army_supply")
 	var o = Sim.new()
-	var err: String = SaveSystem.from_json(JSON.stringify(j), o)
+	var err: String = SaveSystem.from_json(JSON.stringify(j, "", true, true), o)
 	t.check(err == "", "old save loads (%s)" % err)
 	var u: int = rs[3]
 	t.check(o.army.supply.has_squad(sq) and o.army.supply.has_turret(k) and o.army.supply.has_turret(SUP_ROW + u), "old save: squad and turrets tracked")
@@ -372,12 +372,12 @@ func test_wsup_mp_peer_commands(t) -> void:
 	var q = rb[0]
 	var hm: Vector2i = s.players[1].colony.home
 	var fac: int = AD.player_faction(1)
-	var fx: int = posmod(hm.x + 70, Defs.WORLD_W)
+	var fx: int = posmod(hm.x + 68, Defs.WORLD_W)   # just outside COLONY_RADIUS (64): away
 	var script := {
 		2: [CA.army_spawn(0, "archer", fac, fx, hm.y, 3, -2)],
 	}
 	var sq := -1
-	for i in 400:
+	for i in 560:
 		if script.has(i):
 			for cmd in script[i]:
 				var ca: Dictionary = cmd.duplicate(true)
@@ -392,7 +392,7 @@ func test_wsup_mp_peer_commands(t) -> void:
 					sq = k
 			t.check(sq >= 0 and s.army.supply.is_away(sq) and q.army.supply.is_away(sq), "peer squad away on both")
 			if sq >= 0:
-				var o := _by(Commands.army_order(0, [sq], "move", hm.x + 3, hm.y + 3), 1)
+				var o := _by(Commands.army_order(0, [sq], "move", posmod(hm.x + 54, Defs.WORLD_W), hm.y), 1)   # back inside
 				var oa: Dictionary = o.duplicate(true)
 				var ob: Dictionary = o.duplicate(true)
 				oa["tick"] = s.tick
@@ -407,3 +407,5 @@ func test_wsup_mp_peer_commands(t) -> void:
 	t.check(s.state_hash() == q.state_hash(), "peers hash equal at the end")
 	if sq >= 0:
 		t.check(s.army.supply.amount(sq, "food", s.tick) == q.army.supply.amount(sq, "food", q.tick), "same rations on both")
+		t.check(not s.army.supply.is_away(sq) and not q.army.supply.is_away(sq), "the peer's order brought it home on both")
+		t.check(s.army.supply.amount(sq, "food", s.tick) == Supply.SQUAD_FOOD_CAP, "home: refilled")
