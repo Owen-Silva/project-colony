@@ -64,6 +64,9 @@ func _process(d: float) -> bool:
 					s.players[k].name = names[k]
 				_home = Vector2i(s.hero_x / Defs.SUB, s.hero_y / Defs.SUB)
 				_setup_letters(s)
+				if _lt == null or _c.size() < 4:
+					_fail("letters setup failed (see the SCRIPT ERROR above)")
+					return _done()
 				s.events.clear()
 				main._set_zoom(1.0)
 				print("COURIER SHOT setup: me %d, hero %s, homes %s %s %s, day_time %d, colours %s" % [main.me, _home,
@@ -196,7 +199,7 @@ func _setup_letters(s) -> void:
 		var c: Dictionary = _c[k]
 		_lt.couriers.append(c)
 		_lt.letters.append({"id": int(c.letter), "from": int(c.pid), "to": int(c.to), "text": "a private letter",
-			"tick": int(s.tick), "read": false})
+			"res": int(c.res), "n": int(c.n), "got": -1, "sent": int(s.tick), "state": "road", "at": -1, "read": false})
 	for k in [1, 2]:   # the first letter from each has reached me: their colony is marked on my map
 		var hm: Vector2i = s.players[k].colony.home
 		_lt.marks_list.append({"to": 0, "from": k, "x": hm.x, "y": hm.y})
