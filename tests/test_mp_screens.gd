@@ -9,7 +9,6 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Explore = preload("res://sim/explore.gd")
 const Charter = preload("res://sim/charter.gd")
-const Sandbox = preload("res://sim/sandbox.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Contract = preload("res://ui/contract.gd")
 const TradeScreen = preload("res://ui/trade_screen.gd")
@@ -196,13 +195,16 @@ func test_mp_screens_charter_follows_me(t) -> void:
 	if s == null:
 		return
 	var c1 = s.players[1].colony
-	c1.tech.unlock("civics")
-	var at: Vector2i = Sandbox._spot(s, Charter.KIND, c1.home)
-	var id: int = c1.place_checked(Charter.KIND, at.x, at.y) if at.x >= 0 else 0
-	t.check(id != 0, "a town hall placed in player 1's colony (at %s)" % at)
-	if id == 0:
+	t.check(c1.buildings.size() > 0, "player 1's colony starts with a building to stand in for a hall")
+	if c1.buildings.is_empty():
 		return
-	c1.debug_complete(id)
+	# Free land near a fresh home is not guaranteed, so dress an existing building up as a finished hall.
+	var hall: Dictionary = c1.buildings[0]
+	var id: int = int(hall.id)
+	var was_kind = hall.kind
+	var was_done = hall.done
+	hall.kind = Charter.KIND
+	hall.done = true
 	var cp = CharterPanel.new()
 	Contract.me_override = 1
 	cp.show_building(s, id)
@@ -211,7 +213,10 @@ func test_mp_screens_charter_follows_me(t) -> void:
 	cp.refresh(s)
 	var b0 = s.colony.building(id)
 	var want: bool = b0 != null and String(b0.kind) == Charter.KIND and bool(b0.done)
+	t.check(not want, "ids are world-unique: sim.colony has no finished hall %d" % id)
 	t.check(cp.visible == want, "me 0: the panel follows sim.colony's building %d (%s)" % [id, want])
+	hall.kind = was_kind
+	hall.done = was_done
 	cp.free()
 
 func test_mp_screens_bldg_crew_and_landing(t) -> void:

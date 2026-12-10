@@ -342,7 +342,7 @@ func _refresh_laws(s) -> void:
 	for law in law_buttons:
 		var cur := ""
 		if law == "immigration":
-			var fam = Contract.families(s)
+			var fam = Contract.families(s) if "families" in s else null
 			cur = String(fam.policy) if fam != null else ""
 		else:
 			cur = str(laws.get(law, ""))

@@ -75,7 +75,7 @@ func setup(sim) -> void:
 
 func refresh(sim) -> void:
 	_sim = sim
-	var f = Contract.families(sim) if sim != null else null
+	var f = Contract.families(sim) if sim != null and "families" in sim else null   # older sims without families: "No family data"
 	var has := f != null
 	if _none.visible == has:
 		_none.visible = not has
@@ -122,7 +122,7 @@ func _find_sim():
 	return null
 
 func _on_policy(p: String) -> void:
-	var f = Contract.families(_sim) if _sim != null else null
+	var f = Contract.families(_sim) if _sim != null and "families" in _sim else null
 	if f == null:
 		return
 	# Keep showing the sim's policy until the command applies (no local fake).
