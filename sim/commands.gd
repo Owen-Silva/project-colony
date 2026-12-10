@@ -176,8 +176,10 @@ static func scope_of(type: String) -> String:
 
 ## PLAYER (lane letters, sim/letters.gd): send a letter to player `to`, carried by a courier colonist who walks there and
 ## back. text is plain (Letters.clean, max 280 chars); optional gift: n (1..Letters.GIFT_CAP) of GIFTABLE resource res.
-static func letter(tick: int, to: int, text: String, res := "", n := 0) -> Dictionary:
-	return {"type": "letter", "tick": tick, "to": to, "text": text, "res": res, "n": n}
+## A letter with a gift may have empty text. route = CourierRoute.encode(keys) of the sender's planned land route
+## from its colony.home to the recipient's colony.home (the sim checks its geometry, never plans).
+static func letter(tick: int, to: int, text: String, res := "", n := 0, route := "") -> Dictionary:
+	return {"type": "letter", "tick": tick, "to": to, "text": text, "res": res, "n": n, "route": route}
 
 ## PLAYER (lane letters): mark letters `ids` (Array of letter ids sent to the acting player) as read.
 static func letter_read(tick: int, ids: Array) -> Dictionary:

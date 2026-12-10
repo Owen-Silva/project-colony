@@ -244,9 +244,6 @@ const FAR := 1 << 50                      # next_due with nothing due (exact as 
 const HASH_P := 2147483647
 
 var next_id := 1                          # next letter (= courier) id
-## Test seam (never saved or hashed): when valid, called as plan_fn.call(world, from, to) instead of
-## CourierRoute.plan, so the courier rules can be tested on any map. The game never sets it.
-var plan_fn := Callable()
 
 ## Lane letters (Sim._run "letter"): p writes to cmd.to. Every refusal is one event to p and changes nothing.
 func apply_letter(sim, p: int, cmd: Dictionary) -> void:
@@ -262,9 +259,6 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 		sim.event("%s's colony has fallen; no courier can reach it." % _name(rp), p)
 		return
 	var text := clean(String(cmd.get("text", "")))
-	if text == "":
-		sim.event("The letter is empty.", p)
-		return
 	var rs := String(cmd.get("res", ""))
 	var n := int(cmd.get("n", 0))
 	var r := -1
@@ -277,6 +271,9 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 			return
 		if n > 0:
 			r = Defs.res_index(rs)
+	if text == "" and r < 0:   # a gift (GIFTABLE res, n > 0) may travel without words; nothing at all may not
+		sim.event("The letter is empty.", p)
+		return
 	var sp = sim.players[p]
 	var col = sp.colony
 	if r >= 0:
@@ -298,9 +295,13 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	if a == null:
 		sim.event("No colonist is free to carry the letter.", p)
 		return
-	var route: PackedInt32Array = plan_fn.call(sim.world, col.home, rp.colony.home) if plan_fn.is_valid() \
-		else CourierRoute.plan(sim.world, col.home, rp.colony.home)
-	if route.is_empty():
+	# The route comes planned in the command (CourierRoute.encode, home to home); the sim only checks its geometry
+	# and never reads the world for it. decode gives the walking-order keys, keys[0] = col.home.
+	var rt := String(cmd.get("route", ""))
+	var route := PackedInt32Array()
+	if rt != "" and CourierRoute.check(col.home, rt, rp.colony.home):
+		route = CourierRoute.decode(col.home, rt)
+	if route.size() < 2:
 		sim.event("No land route to %s's colony." % _name(rp), p)
 		return
 	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
