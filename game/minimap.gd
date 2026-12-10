@@ -220,8 +220,22 @@ func _dots_hash(ex) -> int:
 		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
 			continue
 		h = h * 31 + floori(cr.x * q) * 7919 + floori(cr.y * q)
+	if mp and sim.get(&"letters") != null:        # letters (v0.2.0): only once the first letter exists
+		h = _dots_hash_letters(h, ex)
 	_dots_h = h
 	return h
+
+## Letters: every courier I may see (MapView.courier_icons: the same fog rule draw_letters uses) at its position
+## in minimap px, and the sender-colony marks count, so the minimap redraws as couriers walk and when a mark
+## appears. The scan runs only when the dots key changed (a new tick), like the rest of _dots_hash.
+var _ci: Array = []                               # courier_icons scratch (reused)
+func _dots_hash_letters(h: int, ex) -> int:
+	var n := MapView.courier_icons(sim, me, ex, _ci)
+	h = h * 31 + n
+	for i in n:
+		var tp: Vector2 = _ci[i][0]
+		h = h * 31 + floori(tp.x * ppt) * 7919 + floori(tp.y * ppt) * 2
+	return h * 31 + int(sim.letters.marks_list.size())
 
 ## MP-VIEW: the other colonies' buildings I see (on my explored tiles: count, done), their people in my live vision
 ## and every other present hero in my live vision (minimap px, down): the same things MapView.draw_marks draws for
