@@ -160,6 +160,7 @@ const SCOPE := {
 	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
 	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
 	"goal": PLAYER,   # lane goal-cards (sim/goals.gd)
+	"gift": PLAYER,   # lane chat-gift (Sim._gift)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -172,6 +173,17 @@ static func scope_of(type: String) -> String:
 	if type.begins_with("cit_") or type.begins_with("econ_"):
 		return PLAYER
 	return ""
+
+## PLAYER (lane chat-gift, net/MP_CONTRACT.md 3): give `n` of resource `res` (Defs.RES_IDS) from the sender's storage to
+## player `to`'s, all or nothing, in the tick it runs. Refused (an event to the sender, nothing moves) unless `to` is
+## another player who is not defeated, n > 0, res is in GIFTABLE, the sender has n free (unreserved; citizens: public)
+## and `to` has room for n.
+static func gift(tick: int, to: int, res: String, n: int) -> Dictionary:
+	return {"type": "gift", "tick": tick, "to": to, "res": res, "n": n}
+
+## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
+## them, so each colony still climbs its own workshop and smelter ladder.
+const GIFTABLE := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "coal", "iron_ore"]
 
 ## SYS: a new player lands (Sim.add_player). Ignored unless pid == sim.players.size().
 static func player_join(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
