@@ -1,7 +1,7 @@
 extends RefCounted
 ## Raids core (stage 5 army, wave 0 lane A5a): bandit camps, the daily raid decision, the co-op scaling
-## function, raid target selection, difficulty (Peaceful = no raids) and the offline / new-colony reduced-
-## strength rules. Pure sim state: integers only, ids ascending, no Dictionary iteration in rules, no RNG
+## function, raid target selection, difficulty (Peaceful = no raids) and the offline / new-colony full
+## shields (mod 0). Pure sim state: integers only, ids ascending, no Dictionary iteration in rules, no RNG
 ## (every pick is our own integer hash of the world seed, an id and a tick). Model: research/army-model.md s7,
 ## research/army-plan.md s4. This file is self-contained: nothing in the sim calls it until wave 1 wires it.
 ##
@@ -19,7 +19,9 @@ extends RefCounted
 ##     `raids.arrived_count() > 0`: for each rid in `raids.take_arrived()`: read `raids.raid_info(rid)` and
 ##     materialize the party with `army.spawn(kind, AD.Faction.BANDIT, px, py, sq)` per `info.kinds` at
 ##     `info.edge` (the APPROACH point 60 tiles out on the camp->colony line), give the squad an attack order
-##     on the target colony, call `families.note_raid(tick)` and log `info.cause` to News.
+##     on the target colony, call the TARGET's `players[info.pid].families.note_raid(tick)` (not the acting
+##     player's compat `families`) and log `info.cause` to News. A raid whose target is shielded on arrival is
+##     called off inside tick() (survivors home, no loot) and never appears in take_arrived().
 ##  H3 sim.gd step(): colony inputs, deterministic and on the same tick on every peer: every
 ##     INPUT_REFRESH_TICKS (tick % INPUT_REFRESH_TICKS == 0, before raids.tick) and when a colony is founded,
 ##     `raids.set_colony(pid, cx, cy, wealth, defence, founded_tick, has_walls)`.
@@ -40,9 +42,10 @@ extends RefCounted
 ##  H10 join snapshot (mp-net-int): same dict as H8.
 ##  H11 relations.gd (army-pvp): a defeated Chill colony's 2-day re-protection also calls
 ##     `raids.reprotect(pid, tick)`; PvP protection itself lives in relations.gd, not here.
-##  H12 creatures.gd (army-raids-wire, after mp-creatures releases it): creature raids size their packs with
-##     the same static `Raids.raid_units(day, difficulty, undefended, n_present, mod_bp)` and
-##     `Raids.strength_mod_bp(...)` via `raids.colony_mod_bp(pid, tick)`; `raids.present_players()`.
+##  H12 creatures.gd (done, A5b): creatures.gd has `var raids = null` (not saved). sim.gd sets
+##     `creatures.raids = raids` wherever either is (re)created (_reset_survival, load). Its multiplayer spawn
+##     sizes each present player's night pack with `Raids.creature_pack(per, raids.colony_mod_bp(pid, tick))`:
+##     unchanged at full strength, 0 while that colony is shielded. raids null (or the N=1 path) = no change.
 ##  H13 view (read only): `camp_count()`, `camp_xy(cid)`, `camp_alive(cid)`, `camp_strength(cid)`,
 ##     `raid_count()`, `raid_info(...)` for map dots and ETA.
 ## ---------------------------------------------------------------------------------------------------------
@@ -78,17 +81,19 @@ const PATIENCE_CAP_BP := 3000
 const GRUDGE_BP := 1500
 const GRUDGE_DAYS := 10
 const RISK_BP := 6000                      # risk = defence * RISK_BP / camp power
-# Reduced strength (Owen's open questions 2 and 5, plan defaults):
-# offline colonies: raids still hit at OFFLINE_RAID_BP after a grace, until RETURN_WINDOW after reconnect.
-const OFFLINE_RAID_BP := 5000
-const OFFLINE_GRACE_TICKS := 5 * 60 * 30   # 5 real minutes at 30 tps
-const RETURN_WINDOW_TICKS := 2 * 60 * 30   # 2 real minutes
-# New colonies: PvP-protected for PROTECTION_DAYS (relations.gd). The plan says bandit/creature raids still hit
-# a protected colony at reduced strength ("a story, not a safe room"), so this is a reduction, not a shield.
-# Set PROTECTED_RAID_BP to 0 to make protection a full raid shield.
+# Shields (Owen's answered table, plan s7 DECIDED; binding for wave 1): both are FULL shields, mod 0.
+# "colonies can't be raided while their owner is offline": after OFFLINE_GRACE_TICKS of being offline (a crash or
+# lag is not an exploit) until RETURN_WINDOW_TICKS after reconnecting. At 30 tps and /speed 1 that is 5 and 2 real
+# minutes; at /speed 2 or 3 the sim runs 2-3x the ticks per real second, so the windows are 1/2 or 1/3 as long.
+# "new colonies can't be attacked for their first 2 in-game days": PROTECTION_TICKS from the founding tick; a
+# defeated Chill colony's reprotect() gives the same full shield. A colony at mod 0 is never picked as a target,
+# a raid marching at it is called off when it arrives, and creature packs use creature_pack() (0 at mod 0).
+const OFFLINE_RAID_BP := 0
+const OFFLINE_GRACE_TICKS := 5 * 60 * 30   # 9000 ticks: 5 real minutes at 30 tps (Defs.DAY_TICKS = 30 * 600)
+const RETURN_WINDOW_TICKS := 2 * 60 * 30   # 3600 ticks: 2 real minutes
 const PROTECTION_DAYS := 2
 const PROTECTION_TICKS := PROTECTION_DAYS * DAY
-const PROTECTED_RAID_BP := 5000
+const PROTECTED_RAID_BP := 0
 # Targeting (plan s4): most undefended wealth, round robin on ties, per-colony cooldown, never twice in a row.
 const TARGET_COOLDOWN_TICKS := DAY
 # Camps (army-model 7.1).
@@ -152,6 +157,7 @@ var next_raid_id := 0
 var last_target := -1
 var sched_hash := 0                        # rolling hash of every launch (tick, camp, pid, units)
 var launched := 0
+var called_off := 0                        # raids that reached a target that was shielded by then (went home)
 var _next_world := 0                       # next world day boundary
 var _next_event := 0
 var _arrived := PackedInt32Array()         # raid ids arrived this tick; the sim takes them at once (H2)
@@ -297,8 +303,26 @@ func colony_protected(pid: int, t: int) -> bool:
 	var f: int = cols[pid * K_N + K_PROT_FROM]
 	return t >= f and t < f + PROTECTION_TICKS
 
+## Raid strength on colony pid at tick t in basis points: 10000 full, 0 = shielded. A pid raids does not know
+## (out of range or never registered) has no shield: 10000.
 func colony_mod_bp(pid: int, t: int) -> int:
+	if pid < 0 or pid >= PLAYERS or cols[pid * K_N + K_ON] == 0:
+		return 10000
 	return strength_mod_bp(colony_offline_reduced(pid, t), colony_protected(pid, t))
+
+## Shielded (offline after the grace, in the return window, or protected): no raid and no creature pack.
+func colony_shielded(pid: int, t: int) -> bool:
+	return colony_mod_bp(pid, t) <= 0
+
+## H12, THE creature pack rule (shared with raid_units' mod handling): `per` creatures at full strength, 0 at a
+## full shield, scaled half up (at least 1) in between. Integer only; per is unchanged at mod 10000, so creature
+## hashes stay equal whenever no shield applies.
+static func creature_pack(per: int, mod_bp: int) -> int:
+	if per <= 0 or mod_bp <= 0:
+		return 0
+	if mod_bp >= 10000:
+		return per
+	return maxi(1, (per * mod_bp + 5000) / 10000)
 
 # --- Ticking ----------------------------------------------------------------------------------------------
 
@@ -326,11 +350,20 @@ func _process(t: int) -> void:
 		if camps[c * C_N + C_NEXT] <= t:
 			_camp_turn(c, t)
 	var nr := raids.size() / R_N
+	var off := PackedInt32Array()
 	for r in nr:
 		var o := r * R_N
 		if raids[o + R_STATE] == RS_MARCH and raids[o + R_ARRIVE] <= t:
+			var pid: int = raids[o + R_PID]
+			if cols[pid * K_N + K_ON] == 0 or colony_mod_bp(pid, t) <= 0:
+				off.append(int(raids[o + R_ID]))   # the target went offline / got re-protected / left: called off
+				continue
 			raids[o + R_STATE] = RS_ARRIVED
 			_arrived.append(int(raids[o + R_ID]))
+	for rid in off:   # ids ascending; every man walks home, no loot
+		var q := _raid_row(rid) * R_N
+		resolve_raid(rid, int(raids[q + R_UNITS]), 0, t)
+		called_off += 1
 	_recompute_next()
 
 func _recompute_next() -> void:
@@ -707,6 +740,8 @@ func canonical() -> PackedInt32Array:
 		return out
 	out.append_array(PackedInt32Array([VERSION, difficulty, next_raid_id, last_target, sched_hash, launched,
 		_next_world & 0x7fffffff, camps.size(), raids.size()]))
+	if called_off != 0:
+		out.append(called_off)
 	for v in camps:
 		out.append(v & 0xffffffff)
 	for v in raids:
@@ -719,9 +754,12 @@ func canonical() -> PackedInt32Array:
 func to_dict() -> Dictionary:
 	if is_empty():
 		return {}
-	return {"v": VERSION, "diff": difficulty, "seed": str(seed), "next_raid": next_raid_id, "last": last_target,
+	var d := {"v": VERSION, "diff": difficulty, "seed": str(seed), "next_raid": next_raid_id, "last": last_target,
 		"hash": sched_hash, "launched": launched, "next_world": _next_world, "next_event": _next_event,
 		"camps": Array(camps), "raids": Array(raids), "cols": Array(cols), "arrived": Array(_arrived)}
+	if called_off != 0:
+		d["off"] = called_off
+	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = fresh (keeps seed/difficulty).
 func from_dict(d: Dictionary) -> void:
@@ -733,6 +771,7 @@ func from_dict(d: Dictionary) -> void:
 	last_target = int(d.get("last", -1))
 	sched_hash = int(d.get("hash", 0))
 	launched = int(d.get("launched", 0))
+	called_off = int(d.get("off", 0))
 	_next_world = int(d.get("next_world", 0))
 	_next_event = int(d.get("next_event", 0))
 	camps = _ints(d.get("camps", []), C_N)
