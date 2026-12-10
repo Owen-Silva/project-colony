@@ -122,23 +122,486 @@ static func _mk_pvpf() -> PackedByteArray:
 
 ## relations.gd H4/H6 (wire-b): a blow by player faction fa on player b_pid's unit, hero or wall, at DAMAGE time.
 ## Records the attempt (relations.pvp_hit; flips its hash gate past the war check). No relations bound = no PvP.
-func _pvp_lands(fa: int, b_pid: int) -> bool:
+## v0.2.1 §6.4: aflags = the attacker's row flags; F_VEHICLE / F_INDIRECT blows land nothing ERA_GAP eras down.
+func _pvp_lands(fa: int, b_pid: int, aflags: int = 0) -> bool:
 	if sim == null or sim.relations == null:
+		return false
+	if (aflags & ERA_GATED) != 0 and not _era_ok(fa, b_pid, aflags):
 		return false
 	return sim.relations.pvp_hit(AD.faction_pid(fa), b_pid, now)
 
 ## defences.gd H5 / relations.gd H6 (wire-d): player fa's strike on player b_pid's structure (wall piece, turret, trap)
 ## goes through Defences.pvp_building_milli -> relations.building_damage at damage time: pvp_hit's war, protection and
 ## offline-shield gates plus the Chill floor (others_left = b_pid's buildings). Returns the milli to apply (0 = none).
-func _pvp_struct_milli(fa: int, b_pid: int, milli: int) -> int:
+func _pvp_struct_milli(fa: int, b_pid: int, milli: int, aflags: int = 0) -> int:
 	if sim == null or sim.relations == null:
+		return 0
+	if (aflags & ERA_GATED) != 0 and not _era_ok(fa, b_pid, aflags):
 		return 0
 	var df = get(&"defences")
 	if df == null:
-		return milli if _pvp_lands(fa, b_pid) else 0
+		return milli if _pvp_lands(fa, b_pid, aflags) else 0
 	var pl = sim.player(b_pid)
 	var left: int = pl.colony.buildings.size() if pl != null and pl.colony != null else 0
 	return int(df.building_milli(fa, b_pid, false, left, milli, now))
+
+## ---- v0.2.1 modern combat (plan §6.4, §7.3): era gate, quality, shells, splash, indirect and area fire ----
+
+## §6.4: vehicles and indirect fire do no PvP damage to a colony whose era is at least ERA_GAP below the attacker's.
+const ERA_GAP := 2
+const ERA_GATED := AD.F_VEHICLE | AD.F_INDIRECT
+var _era_t := -1                        # tick of the _era_c cache (derived, never saved)
+var _era_c := PackedInt32Array()        # colony era per pid this tick (-1 = not read yet)
+
+## Quality (L7 adds the `qual` row field): read through get() until then; a missing field = grade 0 (no change).
+static var _HAS_QUAL: bool = FIELDS.has("qual")
+
+## Shell ring (§7.3): a fired F_SPLASH / F_INDIRECT shot is a pending impact, saved and hashed. Fixed capacity
+## SHELLS_MAX rows of SH_N ints, kept in push (seq) order; allocated on the first shot, so an army that never
+## fires one has no pool, no save key and no hash change.
+const SHELLS_MAX := 512
+const SH_N := 11
+const SH_LAND := 0      # tick it lands
+const SH_X := 1         # impact point (SUB)
+const SH_Y := 2
+const SH_KIND := 3      # shooter's kind (splash radius, class, pen, suppression, struct)
+const SH_FAC := 4       # shooter's faction
+const SH_SEQ := 5       # push order (ties of SH_LAND resolve in it)
+const SH_U := 6         # shooter row (xp credit only while that row is still the same kind and faction)
+const SH_HIT := 7       # hit chance (bp) at firing
+const SH_DM := 8        # damage (milli-hp) at firing, quality included
+const SH_MULT := 9      # situational multiplier (per mille) at firing
+const SH_FL := 10       # bit 1 = area fire (FIRE_AREA order: also hits a wall piece on the tile)
+var shells := PackedInt32Array()
+var shells_n := 0
+var _shell_seq := 0
+var _shell_min := 0                     # earliest SH_LAND of the pool (derived)
+var _shb := PackedInt32Array()          # due rows of one step (reused)
+var _spb := PackedInt32Array()          # splash targets of one impact, ascending id (reused)
+var _ipb := PackedInt32Array()          # indirect_pick candidates (reused)
+## FIRE_AREA: per squad [tx, ty] (tile; -1 = none). Saved / hashed only when non-empty (trailing empties trimmed).
+var _fa := PackedInt32Array()
+static var _FA_OP: int = int(AD.Op.get("FIRE_AREA", -1))
+
+## Per kind copies of the row fields an impact reads (the shooter row may be gone when its shell lands).
+static var K_CLS := _mk_k("cls", 1)
+static var K_PEN := _mk_k("pen", 1)
+static var K_STRC := _mk_k("struct", 1)
+static var K_SPS := _mk_k("supp", 1)
+static var K_FL := _mk_k("flags", 1)
+static var K_SPLR := _mk_k("splash", 0)  # splash radius (SUB), SUB / 2 .. SPLASH_R_MAX
+
+static func _mk_k(f: String, mode: int) -> PackedInt32Array:
+	var t := PackedInt32Array()
+	t.resize(AD.UNITS.size())
+	for k in AD.UNITS.size():
+		var v := int(AD.UNITS[k].get(f, 0))
+		if mode == 0:
+			v = clampi(v * AD.SUB / 10, AD.SUB / 2, AD.SPLASH_R_MAX)
+		t[k] = v
+	return t
+
+## Colony era of player pid this tick (sim/tech.gd era_of; cached per tick, derived).
+func _era_pid(pid: int) -> int:
+	if pid < 0 or sim == null:
+		return 0
+	if _era_t != now:
+		_era_t = now
+		_era_c.fill(-1)
+	if pid >= _era_c.size():
+		var k := _era_c.size()
+		_era_c.resize(pid + 1)
+		for i in range(k, pid + 1):
+			_era_c[i] = -1
+	if _era_c[pid] < 0:
+		var pl = sim.player(pid)     # Tech.era_of(colony), inline (no preload of sim/tech.gd from the army)
+		var t = pl.colony.get("tech") if pl != null and pl.colony != null else null
+		_era_c[pid] = 0 if t == null else int(t.era())
+	return _era_c[pid]
+
+## §6.4: may a blow with row flags aflags by player faction fa hurt player b_pid at all? Foot always may.
+func _era_ok(fa: int, b_pid: int, aflags: int) -> bool:
+	if (aflags & ERA_GATED) == 0 or sim == null:
+		return true
+	return _era_pid(b_pid) > _era_pid(AD.faction_pid(fa)) - ERA_GAP
+
+## Quality grade of row u (0 when the field is missing).
+func _qual_of(u: int) -> int:
+	if not _HAS_QUAL:
+		return 0
+	var qa: PackedInt32Array = get(&"qual")
+	return clampi(qa[u], 0, AD.QUAL_HIT.size() - 1) if u < qa.size() else 0
+
+## Hit chance (bp) with quality grade q: + QUAL_HIT, capped at HIT_MAX.
+static func qual_hit(hit: int, q: int) -> int:
+	return mini(hit + AD.qual_bp(AD.QUAL_HIT, q), AD.HIT_MAX)
+
+## Damage (milli) with quality grade q: x (10000 + QUAL_DMG) / 10000.
+static func qual_dmg(dm: int, q: int) -> int:
+	return dm * (10000 + AD.qual_bp(AD.QUAL_DMG, q)) / 10000
+
+## Flight time (ticks) over d2 (SUB^2): 2 ticks per tile + 6.
+static func flight_ticks(d2: int) -> int:
+	return (AD.isqrt(d2) >> 8) * 2 + 6
+
+## Push a shell landing at (px, py) on tick land. Ring full: the oldest lands at once first.
+func shell_push(u: int, px: int, py: int, land: int, hit: int, dm: int, mult: int, fl: int) -> void:
+	if shells_n >= SHELLS_MAX:
+		_impact(0)
+		shells_n -= 1
+		for i in shells_n * SH_N:
+			shells[i] = shells[i + SH_N]
+		_shell_min_calc()
+	if shells.size() < SHELLS_MAX * SH_N:
+		shells.resize(SHELLS_MAX * SH_N)
+	var b := shells_n * SH_N
+	shells[b + SH_LAND] = land
+	shells[b + SH_X] = posmod(px, Defs.WORLD_W_SUB)
+	shells[b + SH_Y] = py
+	shells[b + SH_KIND] = kind[u]
+	shells[b + SH_FAC] = faction[u]
+	shells[b + SH_SEQ] = _shell_seq
+	shells[b + SH_U] = u
+	shells[b + SH_HIT] = hit
+	shells[b + SH_DM] = dm
+	shells[b + SH_MULT] = mult
+	shells[b + SH_FL] = fl
+	_shell_seq += 1
+	_shell_min = land if shells_n == 0 else mini(_shell_min, land)
+	shells_n += 1
+
+func _shell_min_calc() -> void:
+	var m := 0
+	for i in shells_n:
+		var l := shells[i * SH_N + SH_LAND]
+		if i == 0 or l < m:
+			m = l
+	_shell_min = m
+	if shells_n == 0:
+		_shell_seq = 0
+
+## Land every due shell, in (land tick, seq) order. Coordinator hook: army.gd tick calls
+## `if shells_n > 0: shells_step()` at the start of the combat step (after `now` is set).
+func shells_step() -> void:
+	if shells_n == 0 or now < _shell_min:
+		return
+	var nd := 0
+	for i in shells_n:
+		var li := shells[i * SH_N + SH_LAND]
+		if li > now:
+			continue
+		if nd >= _shb.size():
+			_shb.resize(maxi(16, _shb.size() * 2))
+		var j := nd
+		while j > 0 and shells[_shb[j - 1] * SH_N + SH_LAND] > li:   # rows sit in seq order: stable
+			_shb[j] = _shb[j - 1]
+			j -= 1
+		_shb[j] = i
+		nd += 1
+	for k in nd:
+		_impact(_shb[k])
+	var w := 0
+	for i in shells_n:
+		var b := i * SH_N
+		if shells[b + SH_LAND] <= now:
+			continue
+		if w != i:
+			var o := w * SH_N
+			for f in SH_N:
+				shells[o + f] = shells[b + f]
+		w += 1
+	shells_n = w
+	_shell_min_calc()
+
+## One impact: up to SPLASH_MAX hostile rows within the kind's splash radius, ascending id; full damage inside half
+## the radius, half outside; PvP per target at damage time (era gate included); never friendly.
+func _impact(i: int) -> void:
+	var b := i * SH_N
+	var px := shells[b + SH_X]
+	var py := shells[b + SH_Y]
+	var k := shells[b + SH_KIND]
+	var fa := shells[b + SH_FAC]
+	var su := shells[b + SH_U]
+	var by := -1
+	if su >= 0 and su < n and state[su] != AD.St.FREE and state[su] != AD.St.DOWNED and kind[su] == k and faction[su] == fa:
+		by = su
+	var r := K_SPLR[k]
+	var r2 := r * r
+	var h2 := r2 / 4
+	# the SPLASH_MAX lowest ids within r, kept sorted
+	var cnt := 0
+	if _spb.size() < AD.SPLASH_MAX:
+		_spb.resize(AD.SPLASH_MAX)
+	var head: PackedInt32Array = spatial.fhead
+	var nxt: PackedInt32Array = spatial.fnxt
+	var cx := px >> SP_FSHIFT
+	var cy := py >> SP_FSHIFT
+	var rr := (r + (1 << SP_FSHIFT) - 1) >> SP_FSHIFT
+	var hm: int = spatial.fpres & HOSM[fa]     # only hostile factions with linked rows (their fine chains exist)
+	var g := -1
+	while hm != 0:
+		g += 1
+		var on := (hm & 1) != 0
+		hm >>= 1
+		if not on:
+			continue
+		var fb := g << SP_FBITS
+		for oy in range(-rr, rr + 1):
+			var row := fb | (((cy + oy) & SP_FMASK) << SP_BITS)
+			for ox in range(-rr, rr + 1):
+				var w := head[row | ((cx + ox) & SP_FMASK)]
+				while w >= 0:
+					if state[w] != AD.St.DOWNED and state[w] != AD.St.FREE and (cnt < AD.SPLASH_MAX or w < _spb[cnt - 1]):
+						var dx := x[w] - px
+						if dx > HALF_W or dx <= -HALF_W:
+							dx = Defs.wrap_delta_sub(x[w], px)
+						var dy := y[w] - py
+						if dx * dx + dy * dy <= r2:
+							var j := mini(cnt, AD.SPLASH_MAX - 1)
+							while j > 0 and _spb[j - 1] > w:
+								_spb[j] = _spb[j - 1]
+								j -= 1
+							_spb[j] = w
+							if cnt < AD.SPLASH_MAX:
+								cnt += 1
+					w = nxt[w]
+	var hit := shells[b + SH_HIT]
+	var dm := shells[b + SH_DM]
+	var mult := shells[b + SH_MULT]
+	var kc := K_CLS[k] * AD.CLS_COUNT
+	var kp := K_PEN[k]
+	var ks := K_SPS[k]
+	var kf := K_FL[k]
+	for z in cnt:
+		var w := _spb[z]
+		if state[w] == AD.St.DOWNED or state[w] == AD.St.FREE:
+			continue
+		if PVPF[fa * AD.FACTION_MAX + faction[w]] != 0 and not _pvp_lands(fa, AD.faction_pid(faction[w]), kf):
+			continue
+		var dx := Defs.wrap_delta_sub(x[w], px)
+		var dy := y[w] - py
+		var q := damage_q(dm if dx * dx + dy * dy <= h2 else dm / 2, hit, CTR[kc + cls[w]], arm[w] - kp, mult, hpmax[w])
+		var tot := q + hpf[w]
+		var lost := tot >> AD.FRAC_BITS
+		hpf[w] = tot & ((1 << AD.FRAC_BITS) - 1)
+		hp[w] -= lost
+		if ks > 0:
+			var sw := squad[w]
+			var add := ks * (100 if sw < 0 else FORM_T[squads.form[sw] * FT_N + FT_SUPP]) / 100
+			if add > 0:
+				supp[w] = mini(AD.SUPP_MAX, supp[w] + add)
+		aware[w] = now + AD.AWARE_TICKS
+		if target[w] == -1:
+			wait_t[w] = -1
+		_fx(by if by >= 0 else w, w, lost)
+		if hp[w] <= 0:
+			if by >= 0:
+				xp[by] += 10
+			_down(w, by)
+	if (shells[b + SH_FL] & 1) != 0 and los != null and los.walls != null:
+		_impact_wall(fa, k, px / AD.SUB, py / AD.SUB, dm)
+
+## Area fire on a wall piece at tile (tx, ty): strike_wall's maths with the shooter kind's struct multiplier.
+func _impact_wall(fa: int, k: int, tx: int, ty: int, dm: int) -> void:
+	var w = los.walls
+	var hm := int(w.hpmax_at(tx, ty))
+	if hm <= 0:
+		return
+	if w.has_method("owner_at"):
+		var ow := int(w.owner_at(tx, ty))
+		if ow == fa or (ow >= 0 and HOS[fa * AD.FACTION_MAX + ow] == 0):
+			return     # never friendly
+	var q := damage_q(dm * K_STRC[k] / 1000, AD.HIT_MAX, 100, int(w.armour_at(tx, ty)) - K_PEN[k], 1000, hm)
+	var milli := q >> AD.FRAC_BITS
+	var op := int(w.pid_at(tx, ty)) if walls_by and AD.is_player(fa) else -1
+	if op >= 0 and PVPF[fa * AD.FACTION_MAX + AD.player_faction(op)] != 0:
+		milli = _pvp_struct_milli(fa, op, milli, K_FL[k])
+	if not walls_by:
+		w.damage(tx, ty, milli)
+	elif milli > 0 and w.damage_by(tx, ty, milli, fa):
+		var df = get(&"defences")
+		if df != null:
+			df.remove_turret(tx, ty)
+
+## u (F_SPLASH or F_INDIRECT, ranged) fires a shell at v's spot: the terms are taken now, the damage lands later.
+func _fire_shell(u: int, v: int, d2: int) -> void:
+	var terms := strike_terms(u, v, d2, false)
+	var hit := terms[0]
+	var mult := terms[1]
+	var dm := dmg[u] * AD.MILLI
+	if _HAS_QUAL:
+		var qg := _qual_of(u)
+		hit = qual_hit(hit, qg)
+		dm = qual_dmg(dm, qg)
+	shell_push(u, x[v], y[v], now + flight_ticks(d2), hit, dm, mult, 0)
+	ready[u] = maxi(ready[u], now) + cdmax[u]
+	fired[u] = now
+	run[u] = 0
+	face[u] = Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
+	if ammomax[u] > 0:
+		ammo[u] -= 1
+
+## FIRE_AREA order: squad sq's indirect guns shell tile (tx, ty) until the order changes; tx < 0 clears.
+## Coordinator hook: AD.Op gains FIRE_AREA (+ OP_NAMES "fire_area") and apply_command / orders route to this.
+func fire_area(sq: int, tx: int, ty: int) -> void:
+	if sq < 0:
+		return
+	if tx < 0:
+		if sq * 2 < _fa.size():
+			_fa[sq * 2] = -1
+			_fa[sq * 2 + 1] = -1
+			var m := _fa.size()
+			while m >= 2 and _fa[m - 2] < 0:
+				m -= 2
+			_fa.resize(m)
+		return
+	var k := _fa.size()
+	if k < (sq + 1) * 2:
+		_fa.resize((sq + 1) * 2)
+		for i in range(k, (sq + 1) * 2):
+			_fa[i] = -1
+	_fa[sq * 2] = posmod(tx, Defs.WORLD_W)
+	_fa[sq * 2 + 1] = ty
+
+## Squad sq's area-fire tile x (-1 none).
+func fire_area_tx(sq: int) -> int:
+	return _fa[sq * 2] if sq >= 0 and sq * 2 < _fa.size() else -1
+
+## An F_INDIRECT row under a FIRE_AREA order shells the tile when in range and loaded. True = handled (fired or
+## reloading); false = not applicable or out of range / dry (the caller moves or fights as usual).
+## Coordinator hook: army.gd _act calls it first for F_INDIRECT rows.
+func fire_area_act(u: int) -> bool:
+	if (flags[u] & AD.F_INDIRECT) == 0:
+		return false
+	var sq := squad[u]
+	if sq < 0 or sq * 2 >= _fa.size() or _fa[sq * 2] < 0:
+		return false
+	if _FA_OP >= 0 and squads.op[sq] != _FA_OP:
+		fire_area(sq, -1, 0)     # the order changed: drop the tile
+		return false
+	if ammomax[u] > 0 and ammo[u] <= 0:
+		return false
+	var px := _fa[sq * 2] * AD.SUB + AD.SUB / 2
+	var py := _fa[sq * 2 + 1] * AD.SUB + AD.SUB / 2
+	var dx := Defs.wrap_delta_sub(px, x[u])
+	var dy := py - y[u]
+	var d2 := dx * dx + dy * dy
+	if d2 > rng[u] * rng[u]:
+		return false
+	if ready[u] > now:
+		return true
+	var hit := clampi(hitb[u] + rank[u] * AD.RANK_HIT - env_ranged_hit, AD.HIT_MIN, AD.HIT_MAX)
+	var dm := dmg[u] * AD.MILLI
+	if _HAS_QUAL:
+		var qg := _qual_of(u)
+		hit = qual_hit(hit, qg)
+		dm = qual_dmg(dm, qg)
+	shell_push(u, px, py, now + flight_ticks(d2), hit, dm, 1000, 1)
+	ready[u] = maxi(ready[u], now) + cdmax[u]
+	fired[u] = now
+	run[u] = 0
+	face[u] = Los.dir8(dx, dy)
+	if ammomax[u] > 0:
+		ammo[u] -= 1
+	return true
+
+## Indirect target for F_INDIRECT row u: a hostile within its range that its side knows of (within u's sight, or
+## striking a friendly row, or the target of a squad mate), no line of sight needed. Highest threat, then nearest,
+## then lowest id; -1 none. Stateless. Coordinator hook: army.gd _think uses it for F_INDIRECT rows (re-target every
+## 15 ticks) and skips the LOS chase for them.
+func indirect_pick(u: int) -> int:
+	var fu := faction[u]
+	var r := rng[u]
+	var r2 := r * r
+	var sg := sight[u] * env_sight_pct / 100
+	var sg2 := sg * sg
+	var su := squad[u]
+	var rc := (r >> SP_SHIFT) + 1
+	var cnt: int = spatial.query(x[u], y[u], rc, _ipb)
+	var best := -1
+	var bt := -1
+	var bd := 0
+	for c in cnt:
+		var v := _ipb[c]
+		if state[v] == AD.St.DOWNED or state[v] == AD.St.FREE or HOS[fu * AD.FACTION_MAX + faction[v]] == 0:
+			continue
+		var dx := Defs.wrap_delta_sub(x[v], x[u])
+		var dy := y[v] - y[u]
+		var d2 := dx * dx + dy * dy
+		if d2 > r2:
+			continue
+		var known := d2 <= sg2
+		if not known:
+			var tv := target[v]
+			known = tv >= 0 and tv < n and state[tv] != AD.St.FREE and faction[tv] == fu
+		if not known and su >= 0:
+			for m in squads.members[su]:
+				if target[m] == v:
+					known = true
+					break
+		if not known:
+			continue
+		var th := threat[v]
+		if th > bt or (th == bt and (d2 < bd or (d2 == bd and v < best))):
+			best = v
+			bt = th
+			bd = d2
+	return best
+
+## COLD resolver (army.gd side_dps hook): splash rows count as dps x (1 + min(targets, 4)) / 2, targets estimated
+## from the splash radius (3 per square tile of radius, 1..SPLASH_MAX). Others unchanged.
+static func cold_splash_dps(dps: int, k: int) -> int:
+	if k < 0 or k >= K_FL.size() or (K_FL[k] & AD.F_SPLASH) == 0:
+		return dps
+	var rt := int(AD.UNITS[k].get("splash", 0))   # tenths of a tile
+	var t := clampi(3 * rt * rt / 100, 1, AD.SPLASH_MAX)
+	return dps * (1 + mini(t, 4)) / 2
+
+## Save / hash: the shells and area-fire tiles ride with the rows; nothing is added while both are empty.
+func rows_to_dict() -> Dictionary:
+	var d := super()
+	if shells_n > 0:
+		d["shells"] = {"w": SH_N, "seq": _shell_seq, "d": Array(shells.slice(0, shells_n * SH_N))}
+	if not _fa.is_empty():
+		d["fire_area"] = Array(_fa)
+	return d
+
+func rows_from_dict(d: Dictionary) -> void:
+	super(d)
+	shells_n = 0
+	_shell_seq = 0
+	_shell_min = 0
+	_era_t = -1
+	_fa = PackedInt32Array()
+	var sd = d.get("shells")
+	if sd is Dictionary and int(sd.get("w", SH_N)) == SH_N:
+		var arr: Array = sd.get("d", [])
+		var rows := mini(arr.size() / SH_N, SHELLS_MAX)
+		if rows > 0:
+			if shells.size() < SHELLS_MAX * SH_N:
+				shells.resize(SHELLS_MAX * SH_N)
+			for i in rows * SH_N:
+				shells[i] = int(arr[i])
+			shells_n = rows
+			_shell_min_calc()
+			_shell_seq = int(sd.get("seq", rows))
+	var fl = d.get("fire_area")
+	if fl is Array:
+		for e in fl:
+			_fa.append(int(e))
+
+func rows_canonical() -> PackedInt32Array:
+	var out := super()
+	if shells_n > 0:
+		out.append(-4000)
+		out.append(_shell_seq)
+		out.append(shells_n)
+		out.append_array(shells.slice(0, shells_n * SH_N))
+	if not _fa.is_empty():
+		out.append(-4001)
+		out.append(_fa.size())
+		out.append_array(_fa)
+	return out
 
 static func _mk_hosm() -> PackedInt32Array:
 	var t := PackedInt32Array()
@@ -264,7 +727,10 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 
 ## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
 func strike(u: int, v: int, d2: int, fallback: bool) -> void:
-	if PVPF[faction[u] * AD.FACTION_MAX + faction[v]] != 0 and not _pvp_lands(faction[u], AD.faction_pid(faction[v])):
+	if not fallback and (flags[u] & (AD.F_SPLASH | AD.F_INDIRECT)) != 0 and (flags[u] & (AD.F_RANGED | AD.F_FIXED)) == AD.F_RANGED:
+		_fire_shell(u, v, d2)     # v0.2.1 §7.3: a shell; PvP and damage are settled where and when it lands
+		return
+	if PVPF[faction[u] * AD.FACTION_MAX + faction[v]] != 0 and not _pvp_lands(faction[u], AD.faction_pid(faction[v]), flags[u]):
 		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # relations.gd H4:
 		fired[u] = now                                                                      # the blow lands nothing
 		return
@@ -280,6 +746,10 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	var mult := terms[1]
 	var fl := terms[2]
 	var dm := dmg[u] * AD.MILLI
+	if _HAS_QUAL:
+		var qg := _qual_of(u)     # v0.2.1 quality grade
+		hit = qual_hit(hit, qg)
+		dm = qual_dmg(dm, qg)
 	if fallback:
 		dm = dm * AD.MELEE_FALLBACK_PCT / 100
 	var q := damage_q(dm, hit, AD.counter(cls[u], cls[v]), arm[v] - pen[u], mult, hpmax[v])
@@ -378,7 +848,7 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	var milli := q >> AD.FRAC_BITS
 	var op := int(w.pid_at(tx, ty)) if walls_by and AD.is_player(faction[u]) else -1
 	if op >= 0 and PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(op)] != 0:
-		milli = _pvp_struct_milli(faction[u], op, milli)   # defences.gd H5 / relations.gd H6 (wire-d): 0 = no landing
+		milli = _pvp_struct_milli(faction[u], op, milli, flags[u])   # defences.gd H5 / relations.gd H6 (wire-d): 0 = no landing
 	if not walls_by:
 		w.damage(tx, ty, milli)   # arena walls (tools/army_scenarios.gd)
 	elif milli > 0 and w.damage_by(tx, ty, milli, faction[u]):   # walls.gd hooks: PvP wall protection at damage time
@@ -393,7 +863,7 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 func strike_hero(u: int, pid: int = 0) -> void:
 	if sim == null:
 		return
-	if PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(pid)] != 0 and not _pvp_lands(faction[u], pid):
+	if PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(pid)] != 0 and not _pvp_lands(faction[u], pid, flags[u]):
 		ready[u] = maxi(ready[u], now) + cdmax[u]   # relations.gd H4: another player's hero, the blow lands nothing
 		fired[u] = now
 		return
