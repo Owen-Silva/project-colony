@@ -33,7 +33,7 @@ func _initialize() -> void:
 	for i in SIZES.size():
 		var sz: Vector2i = SIZES[i]
 		var tag := str(sz.y)
-		_q.append([0.2, func(): root.get_window().size = sz])
+		_q.append([0.2, func(): root.get_window().size = sz; Input.warp_mouse(Vector2(sz) - Vector2(4, 4))])
 		_q.append([1.0, func(): print("GOAL window %s (asked %s) ui_scale %s" % [root.get_window().size, sz, load("res://ui/game_theme.gd").ui_scale])])
 		_steps(tag)
 	_q.append([0.3, func(): print("GOAL SHOTS total %d" % _shots); print("GOAL DONE")])
@@ -90,6 +90,7 @@ func _goal_state(mode: String) -> void:
 		return
 	u._hold = 0.0
 	u.refresh()
+	print("GOAL STATE %s shown=%s offered=%s col_min=%s view=%s placed=%s help=%s" % [mode, u.shown, u.offered, u.col.get_combined_minimum_size(), u.root.size, u.placed, _sh().help_rect()])
 
 func _steps(tag: String) -> void:
 	_q.append([0.1, func(): _sh().close_help(); _fill(false); _goal_state("strip")])
