@@ -7,6 +7,7 @@ const SfxScript = preload("res://game/audio/sfx.gd")
 const Ev = preload("res://game/audio/sfx_events.gd")
 const Amb = preload("res://game/audio/ambience.gd")
 const Defs = preload("res://sim/defs.gd")
+const AudioExit = preload("res://game/audio/audio_exit.gd")
 
 func _tone() -> AudioStreamWAV:
 	var w := AudioStreamWAV.new()
@@ -177,6 +178,42 @@ func scene_test_ambience_off_until_picked(t) -> void:
 	t.check(float(a.want.get("amb_rain", 0.0)) == 0.0, "beds wanted with sound off")
 	m.sim.storm_t = 0
 	m.queue_free()
+
+## v0.1.8 dry run (Mac + Windows export smoke, new-world run): the ambience beds loop, so two were still playing
+## when the game quit, and the Ambience node never stopped them: "4 resources still in use at exit" (each bed's .ogg
+## and its packet sequence, held by the AudioServer's playback list). The game leaving the tree must stop every bed
+## and let the audio thread drop it (game/audio/audio_exit.gd), like tests/test_music.gd's v0.1.5 song check.
+func scene_test_exit_releases_ambience_beds(t) -> void:
+	var m = _main(t, "exit")
+	var a = m.ambience
+	_give(m, Amb.LOOPS)
+	a.refresh()
+	m.sim.storm_t = 100                       # storm: the day/night bed + rain + wind all start
+	a.tick()
+	var live := 0
+	for id in a._players:
+		if a._players[id].has_stream_playback():
+			live += 1
+	t.check(live >= 2, "fewer than 2 beds playing before exit: %s" % [a._players.keys()])
+	t.root.remove_child(m)
+	for id in a._players:
+		t.check(not a._players[id].has_stream_playback(), "bed %s still has a playback after the game left the tree" % id)
+	m.sim.storm_t = 0
+	m.free()
+
+## The quit flush takes every player kind: sfx.gd's positional voices are AudioStreamPlayer2D, which the old
+## `as AudioStreamPlayer` cast skipped (stopped nothing, waited nothing).
+func scene_test_exit_flush_stops_positional_players(t) -> void:
+	var p := AudioStreamPlayer2D.new()
+	p.stream = _tone()
+	t.root.add_child(p)
+	p.play()
+	t.check(p.has_stream_playback(), "positional player did not start")
+	var ms: int = AudioExit.stop_and_flush([p, null])
+	t.check(ms >= 0 and ms < AudioExit.MAX_WAIT_MS, "flush skipped the 2D player or saw no mix (%d ms)" % ms)
+	t.check(not p.has_stream_playback(), "2D player still has a playback after the flush")
+	p.free()
+	t.check(AudioExit.stop_and_flush([p]) == -1, "a freed player was not skipped")
 
 func test_biome_hook_and_steps(t) -> void:
 	t.check(Amb.biome_bed(Defs.Terrain.GRASS) == "amb_temperate", "grass is not temperate")

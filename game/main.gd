@@ -173,6 +173,7 @@ var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
 var console                   # ui/console.gd
+var helper                    # ui/helper/helper_panel.gd: the "?" helper (F4), lane helper
 var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
@@ -294,6 +295,7 @@ func _ready() -> void:
 	_add_screens()
 	_add_minimap()
 	_add_waypoints()   # mapfog
+	helper = preload("res://ui/helper/helper_panel.gd").attach(self)   # lane helper: "?" panel, F4
 	_setup_menus()
 	cit_ui = CitUi.attach(self)   # lane cit-ui: swaps slots 4 and 6 in a citizens world
 	landing_laws = LandingLaws.new()   # lane landing-laws
@@ -671,7 +673,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open()   # mapfog, lane econui, lane trade
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open())   # mapfog, lane econui, lane trade, lane helper
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO

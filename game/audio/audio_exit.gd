@@ -15,10 +15,13 @@ const MIXES := 2
 static func stop_and_flush(players: Array) -> int:
 	var stopped := false
 	for p in players:
-		var pl := p as AudioStreamPlayer
+		# Any player kind: sfx.gd's positional sounds are AudioStreamPlayer2D (an `as AudioStreamPlayer` cast skipped
+		# them). Validity first: a freed player cannot be cast or asked anything.
+		if not is_instance_valid(p) or not (p is AudioStreamPlayer or p is AudioStreamPlayer2D or p is AudioStreamPlayer3D):
+			continue
 		# has_stream_playback, not `playing`: during tree exit `playing` already reads false while the playback is live.
-		if pl != null and is_instance_valid(pl) and pl.has_stream_playback():
-			pl.stop()
+		if p.has_stream_playback():
+			p.stop()
 			stopped = true
 	if not stopped:
 		return -1
