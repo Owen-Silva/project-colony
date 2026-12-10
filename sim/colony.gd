@@ -90,6 +90,7 @@ var families = null              # lane families: sim/families.gd (life stages, 
 var tech = Tech.new()
 var power = Power.new()
 const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
+const AD = preload("res://sim/army/army_defs.gd")   # army wave 1: factions (defences H10)
 const WALL_BLOCK := -1                              # world.blocked value of a wall piece (building ids are > 0)
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
@@ -287,6 +288,21 @@ func wall_block(tx: int, ty: int, on: bool) -> void:
 	elif int(world.blocked.get(t, 0)) == WALL_BLOCK:
 		world.blocked.erase(t)
 		_note_change(b, false, world.passable(tx, ty), crate0)
+
+## Army wave 1 (defences H10): this colony's colonists walk through its own unlocked gates (gates never enter
+## world.blocked, see wall_block); a LOCKED gate is shut to them like a wall. The gate-lock command calls this (not
+## walls.set_locked directly) so the gate enters / leaves world.blocked with it. False when (tx, ty) holds no gate of
+## this colony. Path cost is untouched: no walls / no locked gate = no new check anywhere.
+func gate_lock(tx: int, ty: int, on: bool) -> bool:
+	if walls.is_empty() or not walls.set_locked(tx, ty, on):
+		return false
+	wall_block(tx, ty, on)
+	return true
+
+## Defences H10 query: can a colonist of this colony stand on (tx, ty) as far as this colony's walls go (own unlocked
+## gate yes; wall, tower, locked gate no; no piece yes). Same answer as walls.passable(tx, ty, own faction).
+func colonist_passes_wall(tx: int, ty: int) -> bool:
+	return walls.is_empty() or walls.passable(tx, ty, AD.player_faction(pid))
 
 # --- Queries (also used by the UI; read-only) ---------------------------------------------
 
@@ -3171,6 +3187,10 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 		_by_id[b.id] = b
 		for t in footprint(b):
 			world.blocked[t] = b.id
+	if not walls.is_empty():                     # defences H10: locked gates stay shut (the Sim re-adds the other pieces)
+		for kk in walls.sorted_keys():
+			if walls.is_locked(kk % Defs.WORLD_W, kk / Defs.WORLD_W):
+				world.blocked[kk] = WALL_BLOCK
 	power.refresh(self)
 
 ## A per-resource Array padded with zeros to RES_COUNT (older saves had fewer resources).

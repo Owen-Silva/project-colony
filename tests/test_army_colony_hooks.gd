@@ -260,3 +260,52 @@ func test_army_colony_hooks_restock_unreachable_skips(t) -> void:
 	t.check(c._think_arm(a) and a.task.k == "arm", "after the retry tick it is offered again")
 	c._release(a)
 	t.check(d.r_claim[0] == -1 and c.stock_reserved[R.IRON] == 0, "release undoes it")
+
+# --- defences H10: own gates ---------------------------------------------------------------------------------
+
+const Walls = preload("res://sim/army/walls.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+
+## A free tile 3+ tiles from home (passable, with a passable west neighbour to walk from), or (-1, -1).
+static func _gate_spot(c) -> Vector2i:
+	for off: Vector2i in Colony._rings(14):
+		if absi(off.x) + absi(off.y) < 3:
+			continue
+		var x: int = posmod(c.home.x + off.x, Defs.WORLD_W)
+		var y: int = c.home.y + off.y
+		if c.world.passable(x, y) and c.world.passable(x - 1, y) and c.walls.can_place(x, y, Walls.GATE) == "":
+			return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+func test_army_colony_hooks_own_gates(t) -> void:
+	var c = _sim().colony
+	var fac: int = AD.player_faction(c.pid)
+	var g := _gate_spot(c)
+	t.check(g.x >= 0, "found a gate spot")
+	if g.x < 0:
+		return
+	t.check(not c.gate_lock(g.x, g.y, true), "no gate there: gate_lock is a no-op")
+	t.check(c.walls.place(g.x, g.y, Walls.GATE, fac, c.pid) == "", "gate placed")
+	var from := Vector2i(g.x - 1, g.y)
+	var goal := {Defs.tkey(g.x, g.y): true}
+	t.check(c.world.passable(g.x, g.y) and c.colonist_passes_wall(g.x, g.y), "own colonists walk through their own gate")
+	t.check(Pathfind.find(c.world, from, goal, g) != null, "a colonist path reaches the open gate")
+	t.check(not c.walls.passable(g.x, g.y, AD.player_faction(c.pid + 1)), "enemies: a gate still shuts out other factions")
+	t.check(c.gate_lock(g.x, g.y, true) and c.walls.is_locked(g.x, g.y), "locked")
+	t.check(not c.world.passable(g.x, g.y) and not c.colonist_passes_wall(g.x, g.y), "a locked gate shuts its own colonists out")
+	t.check(Pathfind.find(c.world, from, goal, g) == null, "no colonist path onto a locked gate")
+	t.check(not c.walls.passable(g.x, g.y, fac), "locked: closed to the owner's units too")
+	# save / load keeps it shut (the Sim re-adds only the non-gate pieces)
+	var d: Dictionary = JSON.parse_string(JSON.stringify(c.to_dict()))
+	c.world.blocked.erase(Defs.tkey(g.x, g.y))
+	c.from_dict(d)
+	t.check(c.walls.is_locked(g.x, g.y) and not c.world.passable(g.x, g.y), "a loaded locked gate is still shut")
+	t.check(c.gate_lock(g.x, g.y, false) and c.world.passable(g.x, g.y), "unlocked: open to its colonists again")
+	t.check(Pathfind.find(c.world, from, goal, g) != null, "the path is back")
+	# walls never pass
+	var w := Vector2i(g.x, g.y + 1)
+	if c.world.passable(w.x, w.y) and c.walls.place(w.x, w.y, "stone_wall", fac, c.pid) == "":
+		c.wall_block(w.x, w.y, true)
+		t.check(not c.world.passable(w.x, w.y) and not c.colonist_passes_wall(w.x, w.y), "a wall is never walkable")
+		t.check(not c.gate_lock(w.x, w.y, false), "gate_lock ignores walls")
