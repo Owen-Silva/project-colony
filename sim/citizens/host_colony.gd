@@ -1020,6 +1020,10 @@ func cit_stage() -> int:
 func cit_center() -> Vector2i:
 	return c.home
 
+## Lane cit-idle r2: free storage for good r (Colony.room_for: food room counted apart).
+func cit_room(r: int) -> int:
+	return c.room_for(r)
+
 func cit_radius() -> int:
 	return Defs.COLONY_RADIUS
 

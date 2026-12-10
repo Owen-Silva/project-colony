@@ -62,6 +62,8 @@ const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
 const MAX_BUILDERS := 3             # own adults on one project
+## Lane cit-idle r2 (B, full town): the depot a family builds when the town's storage is full for its goods.
+const FAMILY_DEPOT := "storage"
 const FORAGERS_MAX := 2             # colony-wide: beyond this the bushes run out, so food projects become farms
 ## Lane cit-herd (coordinated entry; Owen: "every family won't have a farm", 9 families planned a sawmill at once):
 ## a business (FOOD_KINDS, RAW_KINDS, WORKSHOP_KINDS) opens only for a gap the town's pipeline cannot cover. The

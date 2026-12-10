@@ -231,6 +231,14 @@ func test_citizens_answer_a_public_works(t) -> void:
 	var sb2 = s.colony.building(sid)
 	print("CITANSA short site: storage placed at %d with %d public logs, done at %d (delivered %s)" % [placed_at,
 		logs_have, short_done, int(sb2.delivered[Defs.Res.LOGS]) if sb2 != null else -1])
+	var free_crew := 0
+	for aid in cit.crew_ids():
+		var ca = s.colony.agent(int(aid))
+		if ca != null and HostColony._free_crew(ca):
+			free_crew += 1
+	print("CITANSA short site end: room_for logs %d, storage free %d of %d, crew %d free %d keep %d, crew_gather %d" % [
+		s.colony.room_for(Defs.Res.LOGS), s.colony.storage_free(), s.colony.capacity(), cit.crew_ids().size(), free_crew,
+		s.colony.cit_host.staff_keep(), s.colony.cit_host._crew_gather()])
 	# Measured, not a speed bar: lane cit-crew2 saw 21 of 40 logs in 8 minutes (half the crew free, gathering by hand).
 	t.check(sb2 != null and int(sb2.get("own", 0)) == 0 and int(sb2.delivered[Defs.Res.LOGS]) > logs_have,
 		"the crew gathered logs the public did not have for the short storage: delivered %d, public had %d" % [

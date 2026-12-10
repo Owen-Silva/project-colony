@@ -667,6 +667,14 @@ func _choose_project(tick: int) -> bool:
 	# the rare free one went to a forager.
 	var active: int = _c.active_projects()
 	var limit_hit: bool = active >= limit
+	# Lane cit-idle r2 (B, full town; Owen: "half the population is just idle"): the town's storage is full for a
+	# good this family gathers, so that hand work is marked dry and its members would rest. A housed, fed family
+	# holding a storage's whole cost builds one (one family depot plan in the town at a time): it needs nothing from
+	# the market, its members build it, and it holds 300 more goods for everyone (plan 1.2: "Full depots are
+	# everyone's problem"); then they gather again. Ahead of the project limit like a funded home: it takes no goods
+	# a food or workshop project is waiting on.
+	if home_bid != 0 and _store_full_job(tick):
+		return _start(DC.FAMILY_DEPOT, "the town's storage is full", tick)
 	if limit_hit and home_bid != 0 and beds >= want and _c.own_kind_count("farm") + _c.own_kind_count("forager") > 0 \
 			and _c.short_days[FOOD] < DC.SHORT_DAYS_FOR_BUILD:
 		return false        # (the starvation guard and a food business for food short days running skip the limit)
@@ -759,6 +767,25 @@ func _choose_project(tick: int) -> bool:
 	if best == "":
 		return false
 	return _start(best, why, tick)
+
+## Lane cit-idle r2 (B): a family storage is worth building now (see _choose_project).
+func _store_full_job(tick: int) -> bool:
+	var kind: String = DC.FAMILY_DEPOT
+	if _failed(kind, tick) or _c.hh.get_sat(hid, DC.Tier.FOOD) < DC.FOOD_FIRST_BP or not _holds_cost(kind):
+		return false
+	var full := false
+	for k in DC.COMMONS.size():
+		var r: int = int(DC.COMMONS[k][0])
+		if _c.commons_dry(hid, r) and _c.host.cit_room(r) <= 0:
+			full = true
+			break
+	if not full:
+		return false
+	var hh = _c.hh
+	for h in hh.ids():
+		if h != hid and hh.plan_state[h] != DC.Plan.NONE and hh.plan_kind[h] == kind:
+			return false
+	return true
 
 ## Lane cit-herd: the town's business pipeline, once per project choice (households ascending; the one choosing has no
 ## open plan, so it never counts itself). Sites are indexed when placed, so own_kind_count is built + under
