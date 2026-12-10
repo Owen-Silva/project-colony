@@ -11,19 +11,19 @@ extends SceneTree
 ## Commands are stamped, JSON round-tripped and recorded as [tick, cmd] (record enqueues the same round-tripped copy the
 ## replay enqueues). Hashes are recorded every `every` ticks (as strings) with per-part hashes for diagnosis.
 ##
-## Routes: CourierRoute.plan is a stub today, so by default both record and replay install a deterministic synthetic
-## route through the Letters.plan_fn test seam: from the tile next to the sender's home, straight (diagonal while the
-## rows differ) toward the recipient's home, stopping 2 tiles short of it or after --route_len steps (default 40), wrap
-## aware, terrain ignored. sim.letters is created up front for that (it is null until the first letter otherwise; an
-## empty Letters has no state, so it is neither hashed nor saved and the hashes are those of a lazily created one).
-## --real-route leaves sim.letters null and plan_fn unset (the real planner): re-record with it once letters-route
-## merges. The fixture's "route" key tells the replay which one to use.
+## Routes are real, and only real: record plans each letter at the tick it is sent with CourierRoute.plan on the
+## live world (sender's colony home -> recipient's colony home) and stores CourierRoute.encode(keys) in the command's
+## "route" (contract C1/C2: the sim checks + decodes it and never plans). Replay applies the recorded commands exactly
+## as recorded and never plans; a fixture whose "route" is not "real" is refused (re-record it). The ambush squads stand
+## on tiles of the recorded route (the courier's decoded path). There is no synthetic route and no --real-route flag.
 ##
-## godot --headless --path . -s tools/letters_xplat_fixture.gd -- [--seed=11 --ticks=5400 --every=150 --route_len=40
-##     --real-route --out=path.json]                     (record)
+## godot --headless --path . -s tools/letters_xplat_fixture.gd -- [--seed=11 --ticks=5400 --every=150 --out=path.json]
+##     (record; prints LETTERS REC start / routes / travel / counts / facts / end, then
+##      LETTERS REC os=<os> end=<hash> sha=<sha256 of the fixture JSON without its "os" and "arch" keys>)
 ## godot --headless --path . -s tools/letters_xplat_fixture.gd -- --replay=path.json   (replay + verdict)
-## Replay prints: LETTERS XPLAT start ..., LETTERS counts ..., LETTERS recorder_match checked=N diff=M, then one of
-##   LETTERS XPLAT ok os=<os> ...   |   LETTERS XPLAT FAIL os=<os> <reasons>
+## Replay prints: LETTERS XPLAT start ..., LETTERS routes ..., LETTERS travel ..., LETTERS counts ...,
+##   LETTERS recorder_match checked=N diff=M, then one of
+##   LETTERS XPLAT ok os=<os> checked=.. end=<hash> route=real ...   |   LETTERS XPLAT FAIL os=<os> <reasons>
 ## The fixture JSON is not committed (tools/cloud_letters_xplat.sh records into xplat_out/).
 
 const Sim = preload("res://sim/sim.gd")
@@ -32,7 +32,7 @@ const Commands = preload("res://sim/commands.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
-const Letters = preload("res://sim/letters.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const R = preload("res://tools/lockstep_replay.gd")
 
@@ -44,8 +44,8 @@ const P2 := 2
 var s
 var rec: Array = []          # [[tick, cmd], ...] (JSON round-tripped)
 var todo: Array = []         # record: [[tick, cmd, by], ...] still to send (insertion order within a tick)
-var synthetic := true
-var route_len := 40
+var routes := {}            # "from>to" -> route length in steps (from the letter commands as enqueued)
+var no_route: PackedStringArray = []   # "from>to" of letters enqueued with an empty route
 var facts := {}              # "from>to" -> {id, sent, n, arrived, got, home, back, lost, stopped, kill}
 var counts := {"sent": 0, "delivered": 0, "lost": 0, "home": 0, "gift_got": 0, "leftover": 0, "stopped": 0,
 	"kills": 0}
@@ -60,8 +60,6 @@ func _initialize() -> void:
 		_replay(String(args["replay"]))
 		quit(0)
 		return
-	synthetic = not args.has("real-route")
-	route_len = maxi(2, int(args.get("route_len", "40")))
 	var ok := _record(int(args.get("seed", "11")), int(args.get("ticks", "5400")), int(args.get("every", "150")),
 		String(args.get("out", "res://xplat_out/letters_xplat.json")))
 	quit(0 if ok else 1)
@@ -70,31 +68,60 @@ func _initialize() -> void:
 
 ## Non-command world setup, called before the tick's commands in record AND replay (same ticks, same effect).
 func _setup(t: int) -> void:
-	if t == 0 and synthetic:
-		s.letters = Letters.new()
-		s.letters.plan_fn = Callable(self, "_synth_route")
 	if t == PROT_T and s.relations != null:
 		var c: PackedInt64Array = s.relations.cols
 		for p in s.players.size():
 			c[p * Rel.K_N + Rel.K_PROT_UNTIL] = t
 		s.relations.cols = c
 
-## The synthetic route (Letters.plan_fn): tile keys in walking order from the tile next to `a` toward `b`.
-func _synth_route(_world, a: Vector2i, b: Vector2i) -> PackedInt32Array:
-	var out := PackedInt32Array()
-	var x := a.x
-	var y := a.y
-	var sx := signi(Defs.wrap_dx(b.x, a.x))
-	var sy := signi(b.y - a.y)
-	while out.size() < route_len:
-		if Defs.wrap_dx(b.x, x) != 0:
-			x = posmod(x + sx, Defs.WORLD_W)
-		if y != b.y:
-			y += sy
-		out.append(Defs.tkey(x, y))
-		if Defs.tile_dist(Vector2i(x, y), b) <= 2:
-			break
-	return out
+## Notes a letter command as it is enqueued (record and replay alike): its route length, or no_route when empty.
+func _note_route(cmd: Dictionary) -> void:
+	if String(cmd.get("type", "")) != "letter":
+		return
+	var k := "%d>%d" % [int(cmd.get("by", -1)), int(cmd.get("to", -1))]
+	var rt := String(cmd.get("route", ""))
+	routes[k] = rt.length()
+	if rt == "":
+		no_route.append(k)
+
+## The route and travel lines (pre = "LETTERS REC " in record, "LETTERS " in replay). travel ticks run from the step
+## the letter was sent to the step it arrived (or was lost); -1 when neither happened.
+func _route_lines(pre: String) -> void:
+	var ks: Array = routes.keys()
+	ks.sort()
+	var lens: PackedStringArray = []
+	for k in ks:
+		lens.append("%s:%d" % [k, int(routes[k])])
+	print("%sroutes route=real lens=%s no_route=%d" % [pre, ",".join(lens), no_route.size()])
+	for k in ks:
+		var f: Dictionary = facts.get(k, {})
+		var sent: int = int(f.get("sent", -1))
+		var arr: int = int(f.get("arrived", -1))
+		var lost: int = int(f.get("lost", -1))
+		var stop_t: int = arr if arr >= 0 else lost
+		var how: String = "arrived" if arr >= 0 else ("lost" if lost >= 0 else "none")
+		var tt: int = -1
+		if sent >= 0 and stop_t >= 0:
+			tt = stop_t - sent
+		print("%stravel %s len=%d sent=%d %s=%d ticks=%d sec=%.1f" % [pre, k, int(routes[k]), sent, how, stop_t, tt,
+			float(tt) / float(Defs.TICK_RATE) if tt >= 0 else -1.0])
+
+## The real route from `by`'s colony home to `to`'s (CourierRoute.plan on the live world, then encode); "" when either
+## colony is missing or the planner found nothing that passes check().
+func _real_route(by: int, to: int) -> String:
+	var a = s.player(by)
+	var b = s.player(to)
+	if a == null or b == null or a.colony == null or b.colony == null:
+		return ""
+	var ah: Vector2i = a.colony.home
+	var bh: Vector2i = b.colony.home
+	var keys: PackedInt32Array = CourierRoute.plan(s.world, ah, bh)
+	if keys.size() < 2:
+		return ""
+	var rt: String = CourierRoute.encode(keys)
+	if not CourierRoute.check(ah, rt, bh):
+		return ""
+	return rt
 
 ## One tick: setup, the tick's commands (enq), step, the news drained into facts / counts, housekeeping.
 func _tick(enq: Callable) -> Array:
@@ -161,6 +188,8 @@ func _new_sim(sd: int) -> void:
 ## The scenario's requirements, [] when all were met.
 func _unmet() -> PackedStringArray:
 	var bad: PackedStringArray = []
+	for k in no_route:
+		bad.append("no_route(%s)" % k)
 	var g: Dictionary = facts.get("0>1", {})
 	if g.is_empty() or int(g.arrived) < 0 or int(g.got) <= 0:
 		bad.append("no_gift_delivered(0>1 %s)" % JSON.stringify(g))
@@ -197,15 +226,18 @@ func _send_due(t: int) -> void:
 		var cmd: Dictionary = d[1]
 		cmd["tick"] = t
 		cmd["by"] = int(d[2])
+		if String(cmd.get("type", "")) == "letter" and String(cmd.get("route", "")) == "":
+			cmd["route"] = _real_route(int(d[2]), int(cmd.get("to", -1)))   # planned now, on the live world
 		var c: Dictionary = JSON.parse_string(JSON.stringify(cmd))
 		rec.append([t, c.duplicate(true)])
+		_note_route(c)
 		s.enqueue_net(c)
 	todo = keep
 
 func _record(sd: int, ticks: int, every: int, out: String) -> bool:
 	_new_sim(sd)
-	print("LETTERS REC start seed=%d ticks=%d every=%d route=%s route_len=%d os=%s" % [sd, ticks, every,
-		"synthetic" if synthetic else "real", route_len, OS.get_name()])
+	print("LETTERS REC start seed=%d ticks=%d every=%d route=real os=%s" % [sd, ticks, every,
+		OS.get_name().to_lower()])
 	_plan(0, Commands.player_names(0, HOST, "Host", "Free Folk", 0), -1)
 	_plan(0, Commands.set_difficulty(0, Defs.Difficulty.HARD), -1)
 	_plan(0, Commands.pvp(0, true), -1)              # the default: a no-op that puts the type in the stream
@@ -231,16 +263,24 @@ func _record(sd: int, ticks: int, every: int, out: String) -> bool:
 			part_rows.append([s.tick, pd])
 	var end_h := str(s.state_hash())
 	var bad := _unmet()
+	_route_lines("LETTERS REC ")
 	print("LETTERS REC counts %s" % _counts_line())
 	print("LETTERS REC facts %s" % _canon(facts))
 	print("LETTERS REC end tick=%d hash=%s cmds=%d checks=%d unsent=%d scenario=%s" % [s.tick, end_h, rec.size(),
 		hashes.size(), todo.size(), "ok" if bad.is_empty() else "; ".join(bad)])
 	var doc := {"made_by": "tools/letters_xplat_fixture.gd", "seed": sd, "ticks": ticks, "every": every,
-		"route": "synthetic" if synthetic else "real", "route_len": route_len, "prot_t": PROT_T, "cmds": rec,
+		"route": "real", "prot_t": PROT_T, "cmds": rec,
 		"hashes": hashes, "parts": part_rows, "end": {"tick": s.tick, "hash": end_h}, "facts": facts,
 		"counts": counts, "engine": Engine.get_version_info().string, "os": OS.get_name(),
 		"arch": Engine.get_architecture_name()}
-	return _write(out, doc)
+	var core: Dictionary = doc.duplicate()
+	core.erase("os")
+	core.erase("arch")
+	var sha: String = JSON.stringify(core).sha256_text()   # host-independent: equal on every OS iff the content is
+	var ok := _write(out, JSON.stringify(doc))
+	if ok:
+		print("LETTERS REC os=%s end=%s sha=%s" % [OS.get_name().to_lower(), end_h, sha])
+	return ok
 
 ## Record-only reactions to what happened this step (scheduled as commands, so the replay just replays them).
 func _react(e: Dictionary) -> void:
@@ -292,8 +332,7 @@ func _open_index(keys: PackedInt32Array, want: int) -> int:
 				return k
 	return want
 
-func _write(out: String, doc: Dictionary) -> bool:
-	var text := JSON.stringify(doc)
+func _write(out: String, text: String) -> bool:
 	var dir := out.get_base_dir()
 	if dir != "" and not DirAccess.dir_exists_absolute(dir):
 		DirAccess.make_dir_recursive_absolute(dir)
@@ -316,8 +355,10 @@ func _replay(path: String) -> void:
 		print("LETTERS error: cannot read fixture %s" % path)
 		print("LETTERS XPLAT FAIL os=%s no_fixture" % osn)
 		return
-	synthetic = String(fx.get("route", "synthetic")) == "synthetic"
-	route_len = int(fx.get("route_len", 40))
+	var fx_route := String(fx.get("route", "synthetic"))
+	if fx_route != "real":
+		print("LETTERS XPLAT FAIL os=%s fixture_route=%s (re-record: routes are real only)" % [osn, fx_route])
+		return
 	var ticks := int(fx.get("ticks", 0))
 	var every := int(fx.get("every", 150))
 	var cmds: Array = fx.get("cmds", [])
@@ -327,15 +368,17 @@ func _replay(path: String) -> void:
 	var want_parts := {}
 	for row in fx.get("parts", []):
 		want_parts[int(row[0])] = row[1]
-	print("LETTERS XPLAT start os=%s arch=%s engine=%s seed=%d ticks=%d every=%d cmds=%d route=%s route_len=%d rec_os=%s fixture=%s" % [
+	print("LETTERS XPLAT start os=%s arch=%s engine=%s seed=%d ticks=%d every=%d cmds=%d route=real rec_os=%s fixture=%s" % [
 		osn, Engine.get_architecture_name(), Engine.get_version_info().string, int(fx.get("seed", 11)), ticks, every,
-		cmds.size(), "synthetic" if synthetic else "real", route_len, String(fx.get("os", "?")), path])
+		cmds.size(), String(fx.get("os", "?")), path])
 	var t0 := Time.get_ticks_msec()
 	_new_sim(int(fx.get("seed", 11)))
 	var ci := [0]
 	var enq := func(t: int) -> void:
 		while ci[0] < cmds.size() and int(cmds[ci[0]][0]) == t:
-			s.enqueue_net((cmds[ci[0]][1] as Dictionary).duplicate(true))
+			var c: Dictionary = (cmds[ci[0]][1] as Dictionary).duplicate(true)
+			_note_route(c)
+			s.enqueue_net(c)
 			ci[0] += 1
 	var checked := 0
 	var ndiff := 0
@@ -355,6 +398,7 @@ func _replay(path: String) -> void:
 	var end_h := str(s.state_hash())
 	var fend: Dictionary = fx.get("end", {})
 	var end_ok: bool = int(fend.get("tick", -1)) == s.tick and String(fend.get("hash", "")) == end_h
+	_route_lines("LETTERS ")
 	print("LETTERS counts %s" % _counts_line())
 	print("LETTERS facts %s" % _canon(facts))
 	print("LETTERS end tick=%d hash=%s rec_hash=%s %s unapplied_cmds=%d ms=%d" % [s.tick, end_h,
@@ -372,7 +416,7 @@ func _replay(path: String) -> void:
 	if _canon(counts) != _canon(fx.get("counts", {})):
 		bad.append("counts_differ rec=%s replay=%s" % [_canon(fx.get("counts", {})), _canon(counts)])
 	if bad.is_empty():
-		print("LETTERS XPLAT ok os=%s checked=%d end=%s route=%s %s" % [osn, checked, end_h,
-			"synthetic" if synthetic else "real", _counts_line().replace(" ", ",")])
+		print("LETTERS XPLAT ok os=%s checked=%d end=%s route=real %s" % [osn, checked, end_h,
+			_counts_line().replace(" ", ",")])
 	else:
 		print("LETTERS XPLAT FAIL os=%s %s" % [osn, "; ".join(bad)])

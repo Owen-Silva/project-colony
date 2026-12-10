@@ -2,19 +2,21 @@
 # Lane letters-fix: the letters + couriers cross-platform fixture on this OS (tools/letters_xplat_fixture.gd).
 # Downloads Godot 4.7.2 for the runner (Linux x86_64, Windows win64 console exe under Git Bash, macOS universal) like
 # tools/cloud_army_pvp_xplat.sh, imports, then:
-#   MODE=record (default): records xplat_out/letters_xplat.json here (REAL_ROUTE=1 adds --real-route: the real
-#     CourierRoute planner instead of the synthetic Letters.plan_fn route), then replays it here.
+#   MODE=record (default): records xplat_out/letters_xplat.json here (real routes: CourierRoute.plan + encode at send
+#     time, stored in each letter command), then replays it here.
 #   MODE=replay: replays FIXTURE=<path> (a JSON recorded on another OS, e.g. a downloaded artifact copied into the tree).
+#     ALSO_RECORD=1 also records one here afterwards (xplat_out/letters_xplat_<os>.json), so the LETTERS REC
+#     os=<os> end=<hash> sha=<sha> lines of two OSes can be compared; the verdict is still the replay's.
 # Logs: xplat_out/letters_record.log, xplat_out/letters_<os>_replay.log, xplat_out/import_<os>.log.
-# Prints the LETTERS REC lines (record), the LETTERS start / counts / facts / end / recorder_match lines (replay),
+# Prints the LETTERS REC lines (record, incl. routes / travel and LETTERS REC os=<os> end=<hash> sha=<sha>), the
+# LETTERS start / routes / travel / counts / facts / end / recorder_match lines (replay),
 # "script errors: N", then ONE verdict line:
 #   LETTERS XPLAT ok os=<os> ...       |       LETTERS XPLAT FAIL os=<os> <reasons>
 # NOTE: the fixture JSON is NOT committed. It is recorded per run into xplat_out/ (take it from the artifacts to replay
-# it on another OS). The default route is synthetic (CourierRoute.plan is a stub today); the lead re-records with
-# REAL_ROUTE=1 (--real-route) after the letters-route lane merges.
+# it on another OS). Routes are real only (REAL_ROUTE / --real-route are gone); old synthetic fixtures are refused.
 # Linux:   cloudtest --committed --timeout 30 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_letters_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 30 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_letters_xplat.sh"
-# Replay:  cloudtest ... -- "MODE=replay FIXTURE=xplat_in/letters_xplat.json bash tools/cloud_letters_xplat.sh"
+# Replay:  cloudtest ... -- "MODE=replay FIXTURE=xplat_in/letters_xplat.json [ALSO_RECORD=1] bash tools/cloud_letters_xplat.sh"
 set -u
 MODE=${MODE:-record}
 OUT=xplat_out
@@ -48,16 +50,20 @@ git log --oneline -1 2>/dev/null
 
 WHY=""
 LOGS=""
+# record_here <out.json>: records a fixture on this OS into <out.json>, log xplat_out/letters_record.log.
+record_here() {
+	rm -f "$1"
+	"$G" --headless --path . -s tools/letters_xplat_fixture.gd -- --out="$1" >"$OUT/letters_record.log" 2>&1
+	LOGS="$LOGS $OUT/letters_record.log"
+	echo "== record $1"
+	grep -h "^LETTERS" "$OUT/letters_record.log" | head -20
+	[ -f "$1" ] || WHY="$WHY record_wrote_nothing"
+	grep -q "^LETTERS REC end .*scenario=ok" "$OUT/letters_record.log" || WHY="$WHY record_scenario_unmet"
+	grep -q "^LETTERS REC os=" "$OUT/letters_record.log" || WHY="$WHY no_rec_line"
+}
 if [ "$MODE" = "record" ]; then
 	FX="$ABS/$OUT/letters_xplat.json"
-	EXTRA=""
-	[ "${REAL_ROUTE:-0}" = "1" ] && EXTRA="--real-route"
-	rm -f "$FX"
-	"$G" --headless --path . -s tools/letters_xplat_fixture.gd -- --out="$FX" $EXTRA >"$OUT/letters_record.log" 2>&1
-	LOGS="$OUT/letters_record.log"
-	echo "== record"
-	grep -h "^LETTERS" "$OUT/letters_record.log" | head -20
-	[ -f "$FX" ] || WHY="$WHY record_wrote_nothing"
+	record_here "$FX"
 elif [ -z "$FX" ]; then
 	echo "MODE=replay needs FIXTURE=<path>"
 	echo "LETTERS XPLAT FAIL os=$OSN no_fixture_given"
@@ -77,6 +83,9 @@ if [ -f "$FX" ] || [ "${FX#res://}" != "$FX" ]; then
 	grep -h "^LETTERS" "$RL" | grep -v "^LETTERS XPLAT ok\|^LETTERS XPLAT FAIL" | head -30
 else
 	WHY="$WHY fixture_missing($FX)"
+fi
+if [ "$MODE" = "replay" ] && [ "${ALSO_RECORD:-0}" = "1" ]; then
+	record_here "$ABS/$OUT/letters_xplat_$OSN.json"
 fi
 
 ERRS=0
