@@ -427,8 +427,19 @@ static func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 	return from
 
 ## A valid spot near `near` with a free walkway ring around the footprint.
+## mp-fog item 5: with several players a spot on another player's land is skipped by a cheap test first, the same
+## test as the sim's (Sim._land_error: a footprint tile within Defs.COLONY_RADIUS of another player's home). The sim
+## runs its own colony checks first (reachability floods, about 1 ms a spot), so the crowded --mp-players colonies
+## (homes 32 tiles apart, radius 64) spent ~3,500 of those per building that finds no spot: N=6 never finished its
+## setup inside the bench timeout. Same spots as before (a skipped spot always failed the sim's land check); one
+## player: no extra test.
 static func _spot(sim, kind: String, near: Vector2i, pid := 0) -> Vector2i:
 	var sz: Vector2i = Defs.bdef(kind).size
+	var homes: Array = []   # other players' homes (empty with one player)
+	if sim.players.size() > 1:
+		for p in sim.players:
+			if int(p.pid) != pid and p.colony != null:
+				homes.append(p.colony.home)
 	for r in range(2, 30):
 		for oy in range(-r, r + 1):
 			for ox in range(-r, r + 1):
@@ -436,6 +447,8 @@ static func _spot(sim, kind: String, near: Vector2i, pid := 0) -> Vector2i:
 					continue
 				var x := posmod(near.x + ox, Defs.WORLD_W)
 				var y := near.y + oy
+				if not homes.is_empty() and _on_other_land(homes, x, y, sz):
+					continue
 				if (sim.placement_error(kind, x, y) if pid == 0 else sim.placement_error_for(kind, x, y, pid)) != "":
 					continue
 				var ok := true
@@ -446,6 +459,16 @@ static func _spot(sim, kind: String, near: Vector2i, pid := 0) -> Vector2i:
 				if ok:
 					return Vector2i(x, y)
 	return Vector2i(-1, -1)
+
+## True if a footprint tile of size sz at (x, y) lies within Defs.COLONY_RADIUS of one of these homes (the sim's
+## other-player land test, Sim._land_error, without its colony checks in front of it).
+static func _on_other_land(homes: Array, x: int, y: int, sz: Vector2i) -> bool:
+	for home: Vector2i in homes:
+		for oy in sz.y:
+			for ox in sz.x:
+				if Defs.tile_dist(Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy), home) <= Defs.COLONY_RADIUS:
+					return true
+	return false
 
 func _ab_node():
 	if ab.begins_with("~"):                 # ~member: toggled by modulate alpha 0 (main resets .visible every frame)
