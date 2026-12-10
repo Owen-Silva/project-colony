@@ -12,6 +12,7 @@ extends RefCounted
 ##     for lane L5 to spawn the crew from (take_bailouts()).
 ## Every saved / hashed section is empty on an army with no vehicles, so such an army saves and hashes as before.
 
+const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const T = Defs.Terrain
 
