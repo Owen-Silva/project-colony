@@ -2700,6 +2700,8 @@ static func _build_highlands(s, seed: int) -> void:
 		_add(s, w + "krummholz%d" % v, _hl_krummholz(v, seed + 7140 + v))
 	for v in 3:
 		_add(s, w + "flowers%d" % v, _hl_flowers(v, seed + 7160 + v))
+	for v in 3:
+		_add(s, w + "snowpatch%d" % v, _hl_snowpatch(v, seed + 7200 + v))
 	var bsz := [[11.0, 8.0], [8.0, 6.0]]
 	for v in 2:
 		var b := _snow_rock(seed + 7180 + v, bsz[v][0], bsz[v][1], v)
@@ -2750,49 +2752,71 @@ static func _hl_meadow(seed: int) -> Image:
 		Terrain._wput(m, x + 1, y + 1, gr[1]); Terrain._wput(m, x + 1, y + 2, g[0]); Terrain._wput(m, x + 2, y + 1, g[0]))
 	return im
 
-## Heather moor: dusky peaty soil under dense heather tufts (olive stems, purple bloom on the lit tops).
+## Heather moor: a carpet of heather cushions (5-7 px domes: dark underside, olive body, lit top-left),
+## most of them carrying purple bloom on their tops; the dusky peaty soil shows only in the gaps.
 static func _hl_moor(seed: int) -> Image:
 	var m0 := HIGH_MOOR
 	var hh := HIGH_HEATHER
 	var bl := HIGH_BLOOM
-	var im := Terrain._base(seed, [m0[1], hh[1], m0[2], hh[2]], [0.24, 0.5, 0.8], 8.0)
-	Terrain._scatter(im, seed + 3, 4, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, hh[3]); Terrain._wput(m, x + 1, y, hh[2])
-		Terrain._wput(m, x - 1, y + 1, hh[2]); Terrain._wput(m, x, y + 1, hh[2]); Terrain._wput(m, x + 1, y + 1, hh[1])
-		Terrain._wput(m, x, y + 2, hh[0]); Terrain._wput(m, x + 1, y + 2, m0[0])
-		if h % 5 == 0:
-			Terrain._wput(m, x, y - 1, bl[3]); Terrain._wput(m, x + 1, y - 1, bl[2]); Terrain._wput(m, x + 1, y, bl[1])
-		elif h % 5 == 1:
-			Terrain._wput(m, x - 1, y, bl[1]); Terrain._wput(m, x, y, bl[2]))
-	Terrain._scatter(im, seed + 8, 9, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+	var im := Terrain._base(seed, [m0[1], hh[1], hh[1], hh[2]], [0.16, 0.42, 0.8], 8.0)
+	var cushion := func(m: Image, x: int, y: int, h: int) -> void:
+		var cw := 5 + h % 3
+		var kind := (h >> 3) % 10
+		var mid := cw / 2
+		for i in range(1, cw):
+			Terrain._wput(m, x + i, y + 3, hh[0])
+		for i in cw:
+			Terrain._wput(m, x + i, y + 2, hh[2] if i < mid else hh[1])
+			var c1: Color = hh[3] if i < mid else hh[2]
+			if kind < 4:
+				c1 = bl[2] if i < mid else bl[1]
+			elif kind < 7 and (i + h) % 3 == 0:
+				c1 = bl[2]
+			Terrain._wput(m, x + i, y + 1, c1)
+		for i in range(1, cw - 1):
+			var c0: Color = hh[4] if i < mid else hh[3]
+			if kind < 4:
+				c0 = bl[3] if i < mid else bl[2]
+			elif kind < 7 and (i + h) % 2 == 0:
+				c0 = bl[3] if i < mid else bl[2]
+			Terrain._wput(m, x + i, y, c0)
+	Terrain._scatter(im, seed + 3, 6, 0.92, cushion)
+	Terrain._scatter(im, seed + 4, 9, 0.5, cushion)
+	Terrain._scatter(im, seed + 8, 11, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, HIGH_GRASS[3]); Terrain._wput(m, x, y + 1, HIGH_GRASS[2])
 		Terrain._wput(m, x + 2, y + 1, HIGH_GRASS[3]); Terrain._wput(m, x + 2, y + 2, HIGH_GRASS[1]))
 	return im
 
-## Peat bog: dark wet peat, green sphagnum cushions, small black pools (shaded far rim, sky glint, lit
-## near rim) and white cotton-grass heads.
+## Peat bog: dark wet peat with soft sheen streaks (no open water), rounded sphagnum hummocks (green, some
+## rusty red) and rare small clusters of cotton grass on stems.
 static func _hl_peat(seed: int) -> Image:
 	var p := HIGH_PEAT
 	var g := HIGH_GRASS
-	var w := HIGH_TARN
-	var im := Terrain._base(seed, [p[1], p[2], p[2], p[3]], [0.2, 0.55, 0.85], 9.0)
-	Terrain._scatter(im, seed + 5, 8, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y, g[2] if h % 2 == 0 else g[3])
-		Terrain._wput(m, x - 1, y + 1, g[2]); Terrain._wput(m, x, y + 1, g[2]); Terrain._wput(m, x + 1, y + 1, g[1])
-		Terrain._wput(m, x + 2, y + 1, g[1]); Terrain._wput(m, x, y + 2, p[0]); Terrain._wput(m, x + 1, y + 2, p[0]))
-	Terrain._scatter(im, seed + 9, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
-		var pw := 5 + h % 4
-		for i in pw:
-			Terrain._wput(m, x + i, y, p[0])
-			Terrain._wput(m, x + i, y + 1, w[3] if i == 1 else (w[2] if i < pw - 1 else w[1]))
-			Terrain._wput(m, x + i, y + 2, w[1])
-			Terrain._wput(m, x + i, y + 3, p[3] if i > 0 else p[2])
-		Terrain._wput(m, x + 1, y + 1, w[5]); Terrain._wput(m, x + pw, y + 2, p[3]))
-	Terrain._scatter(im, seed + 13, 11, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, SNOW[4]); Terrain._wput(m, x + 1, y, SNOW[2]); Terrain._wput(m, x, y + 1, g[2])
-		Terrain._wput(m, x, y + 2, g[1])
-		if h % 2 == 0:
-			Terrain._wput(m, x + 3, y + 1, SNOW[4]); Terrain._wput(m, x + 3, y + 2, g[2]); Terrain._wput(m, x + 3, y + 3, g[1]))
+	var im := Terrain._base(seed, [p[0], p[1], p[1], p[2]], [0.2, 0.55, 0.86], 9.0)
+	Terrain._scatter(im, seed + 9, 12, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 4 + h % 6
+		for i in ln:
+			Terrain._wput(m, x + i, y, p[3] if (i > 0 and i < ln - 1) else p[2])
+			Terrain._wput(m, x + i + 1, y + 1, p[0]))
+	Terrain._scatter(im, seed + 5, 7, 0.72, func(m: Image, x: int, y: int, h: int) -> void:
+		var red := h % 4 == 0
+		var hi: Color = LICHEN[1] if red else g[3]
+		var bo: Color = LICHEN[0] if red else g[2]
+		var lo: Color = p[3] if red else g[1]
+		var cw := 4 + h % 2
+		for i in range(1, cw - 1):
+			Terrain._wput(m, x + i, y, hi if i == 1 else bo)
+		for i in cw:
+			Terrain._wput(m, x + i, y + 1, hi if i == 0 else (bo if i < cw - 1 else lo))
+		for i in cw:
+			Terrain._wput(m, x + i, y + 2, bo if i < 2 else lo)
+		for i in range(1, cw + 1):
+			Terrain._wput(m, x + i, y + 3, p[0]))
+	Terrain._scatter(im, seed + 13, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		for k in 2 + h % 2:
+			var hx := x + k * 2
+			var hy := y + (k + h) % 2
+			Terrain._wput(m, hx, hy, HIGH_SNOW[3]); Terrain._wput(m, hx, hy + 1, g[2]); Terrain._wput(m, hx, hy + 2, g[1]))
 	return im
 
 ## Scree: loose angular granite stones of mixed sizes heaped on dark grit; each stone has a lit top facet and
@@ -2861,25 +2885,24 @@ static func _hl_granite(seed: int) -> Image:
 			Terrain._wput(m, x + 1, y + 1, LICHEN[1]))
 	return im
 
-## Snowfield: wind-carved sastrugi (lit crest over a blue shadow line), blue hollows, granite tips poking
-## through with blue shade on their lee side, rare sparkles.
+## Snowfield: soft white snow with blue-grey hollows and a few long, gently arched drift ridges (lit crest
+## over a blue-grey lee that fades out). Low density and irregular lengths, so no dot lattice.
 static func _hl_snow(seed: int) -> Image:
-	var sn := SNOW
-	var gr := HIGH_GRANITE
-	var im := Terrain._base(seed, [sn[2], sn[3], sn[3], sn[4]], [0.12, 0.45, 0.88], 12.0)
-	Terrain._scatter(im, seed + 3, 8, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 5 + h % 5
+	var sn := HIGH_SNOW
+	var im := Terrain._base(seed, [sn[2], sn[3], sn[4], sn[4]], [0.1, 0.4, 0.74], 14.0)
+	Terrain._scatter(im, seed + 3, 16, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 12 + h % 13
+		var arch := 1.0 + float((h >> 4) % 3)
 		for i in ln:
-			var oy := -1 if i >= 2 and i < ln - 1 else 0
+			var u := float(i) / float(ln)
+			var oy := -roundi(sin(u * PI) * arch)
 			Terrain._wput(m, x + i, y + oy, sn[4])
-			Terrain._wput(m, x + i, y + oy + 1, sn[2]))
-	Terrain._scatter(im, seed + 7, 16, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, gr[4]); Terrain._wput(m, x + 1, y, gr[3])
-		Terrain._wput(m, x - 1, y + 1, gr[3]); Terrain._wput(m, x, y + 1, gr[2]); Terrain._wput(m, x + 1, y + 1, gr[1])
-		Terrain._wput(m, x, y + 2, sn[1]); Terrain._wput(m, x + 1, y + 2, sn[1]); Terrain._wput(m, x + 2, y + 1, sn[1])
-		Terrain._wput(m, x + 2, y + 2, sn[2]); Terrain._wput(m, x - 1, y + 2, sn[2]))
-	Terrain._scatter(im, seed + 5, 11, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, P.WHITE))
+			if i > 1 and i < ln - 2:
+				Terrain._wput(m, x + i, y + oy + 1, sn[2])
+				if i > 3 and i < ln - 4 and (i + h) % 2 == 0:
+					Terrain._wput(m, x + i, y + oy + 2, sn[3])
+			else:
+				Terrain._wput(m, x + i, y + oy + 1, sn[3]))
 	return im
 
 ## Tarn: deep cold water, wind ripples (lit crest over a dark trough) and sparse sky glints.
@@ -3015,6 +3038,74 @@ static func _hl_dust(c: Image, sd: int, ymax: int, split_x: float, every: int) -
 					if Px.hash3(x, 4, sd) % 2 == 0 and y + 1 < ymax and src.get_pixel(x, y + 1).a > 0.5:
 						c.set_pixel(x, y + 1, HIGH_SNOW[2])
 				break
+
+## Lingering snow patch lying flat on the meadow (origin on its top-centre row, so anything standing on it
+## sorts in front): a ragged melting outline with a few holes, lit upper lip and top-left surface, a blue
+## shaded lower rim (its thickness), a 1 px shadow on the grass below and grass tips poking through.
+static func _hl_snowpatch(v: int, sd: int) -> Dictionary:
+	var sizes := [[76, 32], [58, 26], [44, 20]]
+	var sz: Array = sizes[v]
+	var w: int = sz[0]
+	var h: int = sz[1]
+	var sn := HIGH_SNOW
+	var g := HIGH_GRASS
+	var c := Px.img(w, h)
+	var cx := w * 0.5
+	var cy := h * 0.46
+	var rx := w * 0.5 * 0.8
+	var ry := h * 0.5 * 0.74
+	var inside := PackedByteArray()
+	inside.resize(w * h)
+	var mv := PackedFloat32Array()
+	mv.resize(w * h)
+	for y in h:
+		for x in w:
+			var dx := (x + 0.5 - cx) / rx
+			var dy := (y + 0.5 - cy) / ry
+			var k := (1.0 - (dx * dx + dy * dy) + (Px.noise(x, y, sd, 9.0) - 0.5) * 0.75
+				+ (Px.noise(x, y, sd + 9, 3.0) - 0.5) * 0.3)
+			mv[y * w + x] = k
+			var on := k > 0.0 and x > 0 and x < w - 1 and y > 0 and y < h - 2
+			if on and k < 0.1 and (x + y) % 2 == 0:
+				on = false
+			if on and k < 0.7 and Px.noise(x, y, sd + 21, 4.0) > 0.8:
+				on = false
+			inside[y * w + x] = 1 if on else 0
+	for y in h:
+		for x in w:
+			var here := inside[y * w + x] == 1
+			var up := y > 0 and inside[(y - 1) * w + x] == 1
+			if not here:
+				if up:
+					c.set_pixel(x, y, g[0])
+				continue
+			var dn := y + 1 < h and inside[(y + 1) * w + x] == 1
+			var dn2 := y + 2 < h and inside[(y + 2) * w + x] == 1
+			var lf := x > 0 and inside[y * w + x - 1] == 1
+			var lit := (x - cx) / rx + (y - cy) / ry * 1.3
+			var col: Color = sn[3]
+			if not up:
+				col = sn[4]
+			elif not dn:
+				col = sn[1]
+			elif not dn2:
+				col = sn[2]
+			elif not lf and lit < 0.3:
+				col = sn[4]
+			elif lit < -0.55 or (lit < -0.2 and (x + y) % 2 == 0):
+				col = sn[4]
+			elif lit > 0.75 or (lit > 0.45 and (x + y) % 2 == 0):
+				col = sn[2]
+			c.set_pixel(x, y, col)
+	# grass tips through the thin melting margin
+	for i in w / 6:
+		var tx := 2 + Px.hash3(i, 1, sd) % (w - 4)
+		var ty := 2 + Px.hash3(i, 2, sd) % (h - 5)
+		var k: float = mv[ty * w + tx]
+		if inside[ty * w + tx] == 1 and inside[(ty + 1) * w + tx] == 1 and k < 0.35:
+			c.set_pixel(tx, ty, g[3])
+			c.set_pixel(tx, ty + 1, g[2])
+	return {"img": c, "origin": Vector2i(w / 2, 0)}
 
 ## The sample's two-pass shrub: a flat dark back rim per lobe, then lit lobes painted over it.
 static func _hl_shrub(c: Image, cx: float, gy: float, parts: Array, ramp: Array, sd: int, lobe: float,
@@ -3675,7 +3766,7 @@ static func _highlands_panel() -> Dictionary:
 	var hg := _highlands_grounds()
 	var g := {
 		".": hg[K_OPEN], "h": hg[K_FOREST], "k": hg[K_FOREST], "r": hg[K_ROCK], "s": hg[K_SHORE],
-		"~": hg[K_WATER], "^": hg[K_HIGH], "n": hg[K_ICE], "p": hg[K_SPARE],
+		"~": hg[K_WATER], "^": hg[K_HIGH], "n": hg[K_OPEN], "p": hg[K_SPARE],
 		"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
 	}
 	var m := Hub.grid(".")
@@ -3749,6 +3840,11 @@ static func _highlands_panel() -> Dictionary:
 			["heather1", 18.3, 21.5], ["heather2", 17.4, 22.2], ["juniper0", 16.1, 17.5], ["juniper1", 15.6, 20.5],
 			["flowers0", 16.3, 19.1], ["flowers1", 15.5, 18.5], ["flowers2", 16.9, 20.3], ["flowers0", 14.9, 21.1]]:
 		o.append(Hub.obj(w + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0 and not t[0].begins_with("krumm"), true))
+	# lingering snow patches on the meadow ("n" = meadow kept clear of scatter): 2-3 flat patch sprites each
+	for t in [["snowpatch0", 4.4, 19.2], ["snowpatch2", 5.6, 20.0], ["snowpatch1", 3.4, 20.1],
+			["snowpatch1", 28.6, 21.6], ["snowpatch0", 29.6, 22.2], ["snowpatch2", 27.7, 22.6],
+			["snowpatch1", 18.0, 27.6], ["snowpatch2", 1.6, 13.1]]:
+		o.append(Hub.obj(w + t[0], t[1], t[2]))
 	o.append(Hub.obj(w + "boulder1", 16.6, 16.7, true))
 	o.append(Hub.obj(w + "boulder0", 17.1, 19.7))
 	# the goat stands on the ledge watching the leopard stalk in from the stand; a second goat grazes below
@@ -3837,7 +3933,7 @@ static func _highlands_ramps() -> Dictionary:
 			{"name": "red granite", "HIGH_GRASS": _hex("22343a 365240 557548 7c9c58 a8c47c"),
 				"HIGH_MOOR": _hex("2a1c22 462c30 66403a 8a5c46 b0845e"),
 				"HIGH_PEAT": _hex("1c1418 2e2022 44302a 5e4634"),
-				"HIGH_GRANITE": _hex("3a282e 603c4c 8a5e72 b08898 d2bad0")},
+				"HIGH_GRANITE": _hex("3a2230 64384a 905660 b87e7c e0aea6")},
 			{"name": "limestone", "HIGH_GRASS": _hex("2c3a3e 4a5c52 708262 9aa87a c8d0a4"),
 				"HIGH_MOOR": _hex("2e2c36 4a4650 6a6468 8e8880 b6b0a2"),
 				"HIGH_PEAT": _hex("1e1e26 30303a 46464c 62625e"),
