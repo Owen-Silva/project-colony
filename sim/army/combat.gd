@@ -14,6 +14,9 @@ var los                        # sim/army/los.gd (terrain reads)
 var walls_by := false          # los.walls has damage_by (the sim's colony walls); arena walls only damage (set_walls)
 var spatial                    # sim/army/spatial.gd (units, 8-tile cells)
 var squads                     # sim/army/squads.gd
+var supply = null               # sim/army/supply.gd (wire-c H1; army.gd _init creates it): squads' food / ammo, turret rounds
+var _sup_tu := false           # wire-c H4: some army turret row (F_FIXED) is tracked by supply (sticky; army.sup_sync on load)
+const SUP_ROW := 1 << 30       # supply turret key of army row u = SUP_ROW + u (defences' tile keys stay below WORLD_W * WORLD_H)
 var sim = null                 # the Sim (hero, difficulty, events); null in the arena harness
 var difficulty := 1            # Defs.Difficulty
 var env_sight_pct := 100       # night / storm cut sight ...
@@ -252,6 +255,13 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # relations.gd H4:
 		fired[u] = now                                                                      # the blow lands nothing
 		return
+	var sk := -1
+	if _sup_tu and (flags[u] & (AD.F_FIXED | AD.F_RANGED)) == (AD.F_FIXED | AD.F_RANGED) and not fallback:
+		sk = SUP_ROW + u                     # wire-c H4: an army turret row spends supply's rounds
+		if not supply.fire(sk, now):
+			ammo[u] = 0                      # dry: no shot (it waits a cooldown; _act then falls back with no rounds)
+			ready[u] = maxi(ready[u], now) + cdmax[u]
+			return
 	var terms := strike_terms(u, v, d2, fallback)
 	var hit := terms[0]
 	var mult := terms[1]
@@ -270,7 +280,9 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	face[u] = Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
 	var ranged := (flags[u] & AD.F_RANGED) != 0 and not fallback
 	if ranged:
-		if ammomax[u] > 0:
+		if sk >= 0:
+			ammo[u] = supply.turret_amount(sk, "ammo")   # wire-c H4: mirror (the view and _act read ammo)
+		elif ammomax[u] > 0:
 			ammo[u] -= 1
 		if sps[u] > 0:
 			_suppress(v, sps[u])

@@ -276,6 +276,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.fx = fx
 	colony.creatures = creatures
 	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
+	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	colony.orders = orders
 	colony.civs = civs
 	var cit_h = CitHost.new().pre(self) if c0 != null and c0.cit_host != null else null
@@ -388,6 +389,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony.fx = fx
 	colony.creatures = creatures
 	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
+	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	orders = Orders.new()        # lane orders
 	colony.orders = orders
 	var cit_h = CitHost.new().pre(self) if citizens_new_worlds else null   # citizens (lane cit1)
@@ -439,10 +441,12 @@ func _reset_survival() -> void:
 	defences.pvp_hit_fn = relations.pvp_hit
 	defences.building_damage_fn = relations.building_damage
 	army.defences = defences   # defences.gd H7 (trap slows, read only while defences.has_slows())
+	defences.set_supply(army.supply)   # wire-c H8: turret rounds live in the army's supply (one store, saved once)
 	army.on_dead = _on_army_dead   # barracks.gd B4 (a Callable holds the object id, not a reference: no Sim <-> Army cycle)
 	for p in players:   # (new_game, add_player and a load set the ref on the colonies they build)
 		if p.colony != null:
 			p.colony.defences = defences
+			p.colony.supply = army.supply   # wire-c H1b
 	_rel_key = -1   # (the fresh army has the default tables; the first sync also sets every walls.shield_mask)
 	_walls_on = false
 	events.clear()
@@ -868,20 +872,25 @@ func _step_multi() -> void:
 	if _acting != 0: _leave_player()   # (flushes the player left)
 	else: _flush_hero()
 	creatures.step(self)
-	if tick >= raids._next_event:
+	var ne: int = raids._next_event   # wire-c: typed locals for the untyped raids / army reads (none-rung cost)
+	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
 	if relations != null and (relations.active() or _rel_key > 0):
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
-	army.tick(self)     # stage 5: returns at once with no unit rows
+	var live: int = army.live
+	if live != 0:
+		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
 	if not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
-	if army.live != 0:
+	if live != 0:
+		live = army.live   # (rows may have died this tick; none can appear without rows)
+	if live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
 		if tick % 30 == 0 and raids.camp_count() > 0:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
-	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
-		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
+	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
+		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
@@ -989,19 +998,23 @@ func step() -> void:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
 	creatures.step(self)
-	if tick >= raids._next_event:
+	var ne: int = raids._next_event   # wire-c: typed locals for the untyped raids / army reads (none-rung cost)
+	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
-	if army.live != 0:
+	var live: int = army.live
+	if live != 0:
 		_flush_hero()
-	army.tick(self)     # stage 5: returns at once with no unit rows
+		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
 	if not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
-	if army.live != 0:
+	if live != 0:
+		live = army.live   # (rows may have died this tick; none can appear without rows)
+	if live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
 		if tick % 30 == 0 and raids.camp_count() > 0:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
-	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
-		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
+	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
+		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
@@ -1957,8 +1970,14 @@ func _state_p0() -> Array:
 		+ ([colony.cit_host.canonical()] if colony.cit_host != null else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
+## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
 func _army_state() -> Array:
-	return [army.canonical()] if army != null and (army.live > 0 or army.squads.n > 0) else []
+	if army == null or (army.live == 0 and army.squads.n == 0):
+		return []
+	var sp = army.get("supply")
+	if sp == null or sp.is_empty():
+		return [army.canonical()]
+	return [army.canonical() + sp.canonical()]
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -1994,6 +2013,10 @@ func to_dict() -> Dictionary:
 	var dd: Dictionary = defences.to_dict() if defences != null else {}
 	if not dd.is_empty():
 		d["defences"] = dd   # defences.gd H11 (optional key: absent = none placed)
+	var sp = army.get("supply") if army != null else null
+	var sd: Dictionary = sp.to_dict() if sp != null else {}
+	if not sd.is_empty():
+		d["army_supply"] = sd   # wire-c H7 (optional key: absent = nothing tracked; older saves migrate in _supply_load)
 	var ld: Dictionary = relations.save_dict(tick) if relations != null else {}
 	if not ld.is_empty():
 		d["relations"] = ld   # relations.gd H13 (optional key: absent = rebuilt from the players' joined ticks)
@@ -2064,6 +2087,7 @@ func from_dict(d: Dictionary) -> void:
 	colony.fx = fx
 	colony.creatures = creatures
 	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
+	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	if typeof(d.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(d["colony"])
 	else:
@@ -2103,6 +2127,7 @@ func from_dict(d: Dictionary) -> void:
 		raids.from_dict(d["raids"])
 	if typeof(d.get("defences")) == TYPE_DICTIONARY:   # defences.gd H11 (optional: absent = none placed)
 		defences.load_dict(d["defences"])
+	_supply_load(d.get("army_supply"))   # wire-c H7: after the army and defences rows it tracks
 	if typeof(d.get("relations")) == TYPE_DICTIONARY:   # relations.gd H13 (ensure_colony waits for colony_founded, wire-b)
 		relations.from_dict(d["relations"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
@@ -2386,7 +2411,70 @@ func _war_state() -> Array:
 			a.append([p.pid, p.colony.walls.canonical()])
 	if defences != null and not defences.is_empty():
 		a.append(defences.canonical())   # defences.gd H12 (only with a turret, trap or garrison)
+	# wire-c H7: with no army entry (only defences turrets tracked) the supply words follow the defences entry, folded
+	# into it so the entry count stays as before
+	if army != null and army.live == 0 and army.squads.n == 0:
+		var sp = army.get("supply")
+		if sp != null and not sp.is_empty():
+			var sc: PackedInt32Array = sp.canonical()
+			if a.size() > 0 and defences != null and not defences.is_empty():
+				var last: PackedInt32Array = a[a.size() - 1]
+				a[a.size() - 1] = last + sc
+			else:
+				a.append(sc)
 	return a
+
+## wire-c H7: the army's Supply from a save (key "army_supply"), or an older save migrated: each turret (a defences
+## gun turret, an army F_FIXED row) gets its saved own-mode rounds (supply then owns them: defences H8, combat H4), each
+## live player squad its full rations (at home; army.gd's once-a-second pass marks it away). Then garrisoned rows
+## saved outside St.GARRISON (the old per-tick pin reset them) are put back in it, and army.gd's turret-row flag is
+## rebuilt. Runs after army.from_dict and defences.load_dict.
+const _SUP_ROW := 1 << 30   # = combat.gd SUP_ROW: an army row u's supply turret key is _SUP_ROW + u
+
+func _supply_load(sd) -> void:
+	var sp = army.supply
+	if typeof(sd) == TYPE_DICTIONARY:
+		sp.load_dict(sd)
+	else:
+		var tk: PackedInt32Array = defences.t_key
+		var ta: PackedInt32Array = defences.t_ammo
+		for i in tk.size():
+			_supply_turret(sp, tk[i], Defences.T_CAP, ta[i])
+		var an: int = army.n
+		for u in an:
+			if army.is_live(u) and (int(army.flags[u]) & AD.F_FIXED) != 0 and int(army.ammomax[u]) > 0:
+				_supply_turret(sp, _SUP_ROW + u, int(army.ammomax[u]), int(army.ammo[u]))
+		var sq_n: int = army.squads.n
+		for sq in sq_n:
+			if army.squads.is_live(sq) and AD.is_player(int(army.squads.faction[sq])):
+				sp.add_squad(sq, tick)
+	var gu: PackedInt32Array = defences.g_u
+	for i in gu.size():
+		var u: int = gu[i]
+		if not army.is_live(u):
+			continue
+		var st: int = army.state[u]
+		if st != AD.St.GARRISON and st != AD.St.DOWNED and st != AD.St.ROUT:
+			army.release_target(u)
+			army.stand[u] = 0
+			army.state[u] = AD.St.GARRISON
+	army.sup_sync()
+
+## Old-save migration: turret key k tracked by sp with cap rounds, holding `rounds` (its request opened if low).
+func _supply_turret(sp, k: int, cap: int, rounds: int) -> void:
+	sp.add_turret(k, tick, {"ammo": cap}, true)
+	var h: int = sp._tu.get(k, -1)
+	var ar: int = sp.res_index("ammo")
+	if h < 0 or ar < 0:
+		return
+	var j: int = h * int(sp.R) + ar
+	var am: PackedInt32Array = sp.amt
+	am[j] = clampi(rounds, 0, cap)
+	sp.amt = am
+	var rq: PackedInt32Array = sp.req
+	rq[j] = 0
+	sp.req = rq
+	sp._check_req(h, ar, tick)
 
 ## defences.gd H3: after army.tick (army.sim still bound, so a turret kill takes the army's normal death path), only
 ## while a turret, trap or garrison exists. Garrisons have no command yet, so `evicted` is only cleared here.
@@ -2626,6 +2714,7 @@ func _rel_clear_army(pid: int, old) -> void:
 				army.kill(u)
 		for sq in army.squads.n:
 			if army.squads.is_live(sq) and int(army.squads.faction[sq]) == fac:
+				army.supply.remove_squad(sq)   # wire-c H2 (an empty squad's ids are reused)
 				army.squads.destroy(sq)
 				if army.orders != null:
 					army.orders.clear(sq)
@@ -3133,6 +3222,7 @@ func _load_player(e: Dictionary) -> void:
 	colony.fx = fx
 	colony.creatures = creatures
 	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
+	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	if typeof(e.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(e["colony"], true)   # keep the other colonies' footprints
 	else:

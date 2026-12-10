@@ -157,11 +157,10 @@ static func put(army, u: int, tx: int, ty: int) -> void:
 	army.gy[u] = py
 	army.spatial.move(u, px, py)
 
-## Every tick with a garrison (from the Sim's _defences_tick, after defences.tick): army.gd's think does not know
-## St.GARRISON yet (handoff: "For the next army.gd owner"), so a garrisoned row that walked off is put back on its
-## tower, and one _think set to IDLE / MOVE is set back to GARRISON (FIGHT stays: it shoots from the tower with the
-## bonus reach). A DOWNED or routing row leaves the tower (garrison_remove + garrison_out). Ascending-id order is
-## not needed (each row is independent); runs from the top so removals do not skip a row.
+## Every tick with a garrison (from the Sim's _defences_tick, after defences.tick): a DOWNED or routing row leaves
+## the tower (garrison_remove + garrison_out). army.gd's think handles St.GARRISON itself (wire-c: a garrisoned row
+## never moves, never leaves GARRISON, shoots only what is in reach), so nothing else needs pinning. Ascending-id
+## order is not needed (each row is independent); runs from the top so removals do not skip a row.
 static func pin(army, defences) -> void:
 	for i in range(defences.g_u.size() - 1, -1, -1):
 		var u: int = defences.g_u[i]
@@ -171,10 +170,3 @@ static func pin(army, defences) -> void:
 		if st == AD.St.DOWNED or st == AD.St.ROUT:
 			defences.garrison_remove(u)
 			garrison_out(army, u)
-			continue
-		var k: int = defences.g_key[i]
-		if int(army.tk[u]) != k or int(army.x[u]) != (k % Defs.WORLD_W) * AD.SUB + AD.SUB / 2 \
-				or int(army.y[u]) != (k / Defs.WORLD_W) * AD.SUB + AD.SUB / 2:
-			put(army, u, k % Defs.WORLD_W, k / Defs.WORLD_W)
-		if st != AD.St.GARRISON and st != AD.St.FIGHT:
-			army.state[u] = AD.St.GARRISON
