@@ -10,6 +10,15 @@ const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")
 
+## Lane flaky-tests: the scene tests ran on main's random boot seed, and some worlds have no farm site within 14
+## tiles of the hero (or no free landed adult), so "a farm" failed on those seeds only. Every test here now lands on
+## this fixed world, the same one the other scene tests use. COLONY_BLDGCREW_SEED=<n> overrides it for a seed sweep.
+const SCENE_SEED := 4242
+
+static func _seed() -> int:
+	var e := OS.get_environment("COLONY_BLDGCREW_SEED")
+	return e.to_int() if e.is_valid_int() else SCENE_SEED
+
 func _new_main(t, citizens: bool):
 	Sim.citizens_new_worlds = citizens
 	var m = load("res://game/main.gd").new()
@@ -18,7 +27,11 @@ func _new_main(t, citizens: bool):
 	m.worlds_dir = t.tmp_dir + "bldgcrew_worlds/"
 	t.root.add_child(m)
 	m.quick_path = m.save_dir + "quick.json"
+	var s = Sim.new()                  # the boot world exactly (Sim.new + new_game, citizens as asked), fixed seed
+	s.new_game(_seed())
 	Sim.citizens_new_worlds = false
+	m._attach(s)                       # no m._process here: the sim runs no tick before each test's own steps
+	t.check(m.sim.seed == _seed(), "bldg crew runs on the fixed seed %d" % _seed())
 	return m
 
 func _steps(m, n: int) -> void:
