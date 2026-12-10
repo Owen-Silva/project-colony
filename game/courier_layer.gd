@@ -156,6 +156,16 @@ class Sink extends RefCounted:
 		tex[name] = ImageTexture.create_from_image(im)
 		org[name] = Vector2(origin)
 
+## The world hidden (map open, title): the CanvasLayers do not inherit that, so hide the labels and the card
+## here; the next update_view after the world shows again turns them back on.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		if _plates_layer != null:
+			_plates_layer.visible = false
+		if _hover_layer != null:
+			_hover_layer.visible = false
+		_hover_id = -1
+
 func _exit_tree() -> void:
 	for w: Walker in _all:
 		if is_instance_valid(w.node):
