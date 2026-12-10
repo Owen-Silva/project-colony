@@ -42,7 +42,7 @@ for r in $(seq 1 "$REPS"); do
 	for k in $(seq 0 $((np - 1))); do
 		p=${pts[$(( (k + r) % np ))]}
 		(cd "${DIR[$p]}" && $G --headless --path . -s tools/perf/cit_tick_bench.gd -- $ARGS 2>&1) \
-			| grep -E "^CITBENCH|^CITPROF|^CITSTEP|SCRIPT ERROR|ERROR" | sed "s/^/$p r$r: /" | tee -a "$OUT/cit.log"
+			| grep -E "^CITBENCH|^CITPROF|^CITSTEP|^CITPLAN|SCRIPT ERROR|ERROR" | sed "s/^/$p r$r: /" | tee -a "$OUT/cit.log"
 	done
 done
 python3 - "$OUT/cit.log" "${pts[0]}" <<'PY'
@@ -84,9 +84,9 @@ for (p, w), rows in sorted(prof.items(), key=lambda kv: (kv[0][1], order.index(k
         ",".join("%.1f" % x for x in med[11:16]), med[16], len(rows)))
 cs = {}
 for line in open(sys.argv[1]):
-    m = re.match(r"(\S+) r\d+: CITSTEP (\w+) (.*)", line)
+    m = re.match(r"(\S+) r\d+: (CITSTEP|CITPLAN) (\w+) (.*)", line)
     if m:
-        cs.setdefault((m.group(1), m.group(2)), []).append(dict((kv.split("=")[0], float(kv.split("=")[1])) for kv in m.group(3).split()))
-for (p, w), rows in sorted(cs.items()):
-    print("CITSTEP median %-5s %-9s %s n %d" % (w, p, " ".join("%s=%.2f" % (k, statistics.median(r[k] for r in rows)) for k in rows[0]), len(rows)))
+        cs.setdefault((m.group(2), m.group(1), m.group(3)), []).append(dict((kv.split("=")[0], float(kv.split("=")[1])) for kv in m.group(4).split()))
+for (tag, p, w), rows in sorted(cs.items()):
+    print("%s median %-5s %-9s %s n %d" % (tag, w, p, " ".join("%s=%.2f" % (k, statistics.median(r[k] for r in rows)) for k in rows[0]), len(rows)))
 PY

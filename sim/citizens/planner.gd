@@ -129,6 +129,12 @@ var _rx := 0
 var _ry := 0
 var _c_front := 0
 
+# Profiling (lane cit-perf-3, bench only: tools/perf/cit_tick_bench.gd --prof): citizens._step_prof hands over its
+# prof_clock (a usec counter; nothing here reads a clock itself); usec summed into `prof` per state served by step:
+# [START, COLLECT, PATCH, SCAN, CONFIRM warm part, CONFIRM full check, candidates scanned, searches started]. Never saved.
+var prof_clock := Callable()
+var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
+
 func _init() -> void:
 	_cells.resize(PATCH_SIDE * PATCH_SIDE)
 	_cells.fill(0)
@@ -182,8 +188,21 @@ func step(tick: int) -> void:
 	var full_ok: bool = tick - _last_full >= DefsCit.PLAN_FULL_EVERY and slot_ok
 	var heavy := false                 # one heavy host call a tick: a warm part or the full check
 	var guard := 0
+	var pon := prof_clock.is_valid()
+	var p_slot := -1
+	var p_t := 0
 	while not _q_hid.is_empty() and _used < DefsCit.PLAN_CHEAP_PER_TICK and guard < 64:
 		guard += 1
+		if pon:
+			var now := int(prof_clock.call())
+			if p_slot >= 0:
+				prof[p_slot] += now - p_t
+			p_t = now
+			p_slot = _state
+			if _state == St.CONFIRM and _warm >= WARM_PARTS:
+				p_slot = 5
+			elif _state == St.START:
+				prof[7] += 1
 		if _state == St.START:
 			_start()
 		elif _state == St.COLLECT:
@@ -206,6 +225,8 @@ func step(tick: int) -> void:
 			while _used + DefsCit.PLAN_SCAN_COST <= DefsCit.PLAN_CHEAP_PER_TICK and _d <= _dmax:
 				_scan_one()
 				_used += DefsCit.PLAN_SCAN_COST
+				if pon:
+					prof[6] += 1
 			if _d > _dmax:
 				_after_scan()
 			else:
@@ -225,6 +246,8 @@ func step(tick: int) -> void:
 			full_ok = false
 			heavy = true
 			_confirm(tick)
+	if pon and p_slot >= 0:
+		prof[p_slot] += int(prof_clock.call()) - p_t
 	cheap_last = _used
 	cheap_max = maxi(cheap_max, _used)
 
