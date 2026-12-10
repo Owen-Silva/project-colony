@@ -36,7 +36,7 @@ fi
 
 echo "== checklist RES=$RES SEED=$SEED SANDBOX=$SANDBOX cap=${CAP}s"
 timeout $((CAP + 120)) "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution "$FIRST" \
-	-s tools/qa/checklist.gd -- --out="$OUT" --res="$RES" --seed="$SEED" --cap="$CAP" --sandbox="$SANDBOX" > "$OUT/godot.log" 2>&1
+	-s tools/qa/checklist.gd -- --late --out="$OUT" --res="$RES" --seed="$SEED" --cap="$CAP" --sandbox="$SANDBOX" > "$OUT/godot.log" 2>&1
 CODE=$?
 echo "== exit $CODE"
 echo "== files: $(ls "$OUT" | grep -c png) png in $OUT"
