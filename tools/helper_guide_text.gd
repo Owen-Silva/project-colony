@@ -109,6 +109,7 @@ static func build() -> String:
 		_army(),
 		_why(),
 		_sandbox_saves(),
+		_multiplayer(),
 	]
 	var text := "\n".join(parts)
 	return text.strip_edges() + "\n"
@@ -618,4 +619,22 @@ static func _why() -> String:
 	out.append("- A colonist died: only on Hard (cold, storm or night stalker bites), or of old age on any difficulty.")
 	out.append("- The hero was knocked out: night cold on Hard (on Chill, cold alone stops at %d hp), storm damage (Hard) or night stalker bites; he respawns after %s and keeps his pack." % [int(Defs.HERO_COLD_FLOOR[1]), t(Defs.HERO_RESPAWN_TICKS)])
 	out.append("- A building cannot be placed: messages include \"too far from the colony\" (over %d tiles from the crate), \"blocked by terrain\", \"overlaps a building\", \"belongs to <civilization>\", \"no ... in range\" or \"only N ... in range (needs %d)\" for gatherers, \"no soil for fields here\" and \"colonists can't reach it\"; stage 3 buildings also need their tech." % [Defs.COLONY_RADIUS, Defs.GATHER_MIN_TILES])
+	return lines(out)
+
+const Player = preload("res://sim/player.gd")
+
+static func _multiplayer() -> String:
+	var out: Array = ["## Multiplayer", ""]
+	out.append("- Multiplayer is in this version: up to %d colonies share one world, one per player. Each player has their own hero, landing party, colonists, storage, research, trade and families. Multiplayer questions are about this game." % Player.MAX)
+	out.append("- The home screen has \"Singleplayer\" and \"Multiplayer\". The Multiplayer page has \"Join a Friend's World\" (an \"Invite code\" box and the \"Join a Friend\" button; ask the host for the invite code on their screen), \"Rejoin a recent world\" (worlds you joined before) and \"Host a World\" (pick a world and press \"Host Selected World\", or \"New World to Host\"), plus \"Back\".")
+	out.append("- The first time you join or host a world you pick a Username and a Civilization name. They can't be changed in that world. Your colony is tied to this install's own secret key, so rejoining from the same install brings your colony and hero back where you left them.")
+	out.append("- Right now the shared world runs on Owen's computer: when he is not hosting, joining fails with \"Could not reach the host\". The Host button works, but friends cannot reach a world hosted on another computer yet. Multiplayer needs an internet connection. What is sent: your username, civilization name, the random key and your moves. The save file stays with the host; a guest's game never saves.")
+	out.append("- Other players' heroes show with their names in their own colour, and every colony plants a flag in its owner's colour. The \"<n>/%d online\" chip on the HUD (click it) and the \"Players\" button (People screen and Colony overview) open the Players panel: one row per player with colour, name, civilization, online or offline, \"(you)\" and the host marker. A note pops up when someone joins or leaves." % Player.MAX)
+	out.append("- What you can see of other colonies: their buildings, fields, roads and fires only on land you have explored, and their colonists and hero only while they are in your sight. Their storage, research and trade are their own.")
+	out.append("- Land: you cannot build inside another player's colony land (\"that land belongs to the <civilization>\"). New players land on a ring around the existing colonies, clear of the computer civilizations.")
+	out.append("- Leaving or losing the connection: your hero leaves the world (keeping his pack) but your colony stays and keeps running: colonists work, eat and sleep while you are away. Rejoining puts your hero back at home. If the host closes the world everyone is sent back with \"The host closed the world.\" Creatures hunt whichever players are online. If the players' games ever fall out of step, the game reloads the host's world by itself.")
+	out.append("- Time in a shared world: pause and speed apply to everyone and the host controls them; a guest's pause or speed-up does not take effect, though a guest can resume or slow down. The Esc menu does not pause a shared world, and Sleep (Z) is off. Cheat commands are host only (\"Only the host can use cheats in multiplayer.\"); /help and /seed work for everyone.")
+	out.append("- The host's Players panel adds Kick (an online player; they can rejoin), Ban (for good; that player cannot join again), the invite code with Copy, and \"New invite code\" (players already in the world still rejoin).")
+	out.append("- There is no player-to-player chat. The T console only runs commands (anything else is \"Unknown command\").")
+	out.append("- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.")
 	return lines(out)
