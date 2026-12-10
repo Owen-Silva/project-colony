@@ -204,6 +204,21 @@ func _doc(sd: int, start: String, ticks: int, every: int, run: Dictionary, extra
 		var ty := String(r[1].get("type", "?"))
 		types[ty] = int(types.get(ty, 0)) + 1
 	print("GEN types %s" % JSON.stringify(types, "", true))
+	var miss: PackedStringArray = []
+	for ty in ["army_order", "army_focus", "squad_set", "wall", "wall_remove", "gate_lock", "recruit", "discharge",
+			"trap", "trap_remove", "garrison", "ungarrison", "army_spawn", "pvp", "place"]:
+		if int(types.get(ty, 0)) == 0:
+			miss.append(ty)
+	var ops := {}
+	for r in rec:
+		if String(r[1].get("type", "")) == "army_order":
+			ops[String(r[1].get("op", ""))] = true
+			if bool(r[1].get("q", false)):
+				ops["q"] = true
+	for op in CA.ORDER_OPS + ["q"]:
+		if not ops.has(op):
+			miss.append("op:" + op)
+	print("GEN types missing %s" % ("none" if miss.is_empty() else ",".join(miss)))
 	var d := {"seed": sd, "start": start, "ticks": ticks, "every": every, "cmds": rec, "hashes": run["hashes"],
 		"parts": run["parts"], "end": run["end"], "probe": run["probe"], "hooks": hk, "skipped": Array(skipped),
 		"made_by": "tools/army_xplat_fixture.gd", "engine": Engine.get_version_info().string, "os": OS.get_name(),
