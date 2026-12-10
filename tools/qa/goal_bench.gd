@@ -103,7 +103,6 @@ func _time_calls(c, g, tag: String) -> void:
 	# the checklist's refresh (ui/goal_cards.gd refresh's signature): g.checklist (one pass over the buildings,
 	# lane goal-cards-2); before that, is_met + step_progress for each step
 	g.active = "power"
-	var cd := Goals.card("power")
 	t0 = Time.get_ticks_usec()
 	for i in n:
 		g.checklist(c)

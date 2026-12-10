@@ -101,7 +101,7 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, cit_*, econ_*` |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, cit_*, econ_*, goal` (v0.2.0: `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn` |
 | sys | `player_join, player_online, player_offline, player_names` |
 
