@@ -1,10 +1,13 @@
 extends CanvasLayer
 ## Multiplayer: the Players panel (lane mp-ui-s4). One row per player with a colony in this world: their colour
 ## swatch (Player.COLORS[info.color]), name, civ, online / offline, "(you)" and a Host marker. The host also gets
-## Kick (online players), Ban (asks once more first) and the invite code with Copy and "New invite code".
+## Kick (online players), Ban (asks once more first), "Move to new PC" (a one-time claim code for that colony, shown
+## under the invite code with Copy and Cancel, to send to the friend privately) and the invite code with Copy and
+## "New invite code".
 ## Opens from the People screen's "Players" button and from the HUD's "<n>/6 online" chip (multiplayer only).
 ## The session is duck-typed (net/session.gd, or a fake in tests and tools/mp_ui_shots.gd): players_info(),
-## signal roster_changed, vars role / code, funcs kick(pid) / ban(pid) -> "" or why not, rotate_code() -> code.
+## signal roster_changed, vars role / code, funcs kick(pid) / ban(pid) -> "" or why not, rotate_code() -> code;
+## optional new_claim(pid) / cancel_claim(pid) -> "" or why not, claim_info(pid) -> {code, expires} (info.claim).
 ## Cost: closed = nothing (hidden, not connected). Open = rows rebuilt only on roster_changed (never per frame).
 
 signal closed
@@ -32,9 +35,11 @@ var count_label: Label
 var list_box: VBoxContainer
 var host_box: VBoxContainer          # host only: the invite code row
 var code_label: Label
+var claim_box: VBoxContainer         # host only: the working claim codes (Move to new PC), hidden when none
 var msg_label: Label                 # the last action's result, in friendly words
 var rows := {}                       # pid -> the row's HBoxContainer (tests read these)
-var buttons := {}                    # "kick_<pid>" / "ban_<pid>" / "copy" / "new_code" -> Button
+var buttons := {}                    # "kick_<pid>" / "ban_<pid>" / "move_<pid>" / "claim_copy_<pid>" /
+                                     # "claim_cancel_<pid>" / "copy" / "new_code" -> Button
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var _open := false
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
@@ -95,6 +100,9 @@ func _init() -> void:
 	nc.pressed.connect(new_code)
 	buttons["new_code"] = nc
 	EUI.note(host_box, "A new code stops the old one for new players. Everyone with a colony here can still rejoin.")
+	claim_box = EUI.vbox(host_box, 2)
+	claim_box.name = "Claims"
+	claim_box.visible = false
 	msg_label = EUI.note(col, "")
 	msg_label.name = "Message"
 	msg_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -221,7 +229,8 @@ func rebuild() -> void:
 	EUI.clear(list_box)
 	rows.clear()
 	for k in buttons.keys():
-		if String(k).begins_with("kick_") or String(k).begins_with("ban_"):
+		if String(k).begins_with("kick_") or String(k).begins_with("ban_") or String(k).begins_with("move_") \
+				or String(k).begins_with("claim_"):
 			buttons.erase(k)
 	var host := is_host()
 	count_label.text = "%d/%d online" % [online_count(list), MAX_PLAYERS]
@@ -232,6 +241,41 @@ func rebuild() -> void:
 	host_box.visible = host
 	if host:
 		code_label.text = String(session.code) if String(session.code) != "" else "(none)"
+	_claims(list if host else [])
+
+## The working claim codes: "Claim code for Sam  ABCD-EFGH  [Copy] [Cancel]" plus how to use it.
+func _claims(list: Array) -> void:
+	EUI.clear(claim_box)
+	var any := false
+	for p in list:
+		var c := String(p.get("claim", ""))
+		if c == "" or bool(p.get("host", false)):
+			continue
+		if not any:
+			EUI.heading(claim_box, "Move to a new PC")
+			any = true
+		var pid := int(p.get("pid", 0))
+		var r := EUI.hbox(claim_box, 4)
+		r.name = "Claim_%d" % pid
+		EUI.label(r, "Claim code for %s" % name_of(p))
+		var cl := EUI.label(r, c)
+		cl.name = "ClaimCode"
+		EUI.spacer(r)
+		var cp := EUI.button(r, "Copy")
+		cp.name = "ClaimCopy"
+		cp.pressed.connect(copy_claim.bind(pid))
+		buttons["claim_copy_%d" % pid] = cp
+		var cx := EUI.button(r, "Cancel")
+		cx.name = "ClaimCancel"
+		cx.tooltip_text = "Stop this claim code. %s's colony stays with their old PC." % name_of(p)
+		cx.pressed.connect(cancel_claim.bind(pid))
+		buttons["claim_cancel_%d" % pid] = cx
+	if any:
+		var n := EUI.note(claim_box, "Send it to them privately. On the new PC they type it in Join > \"Moving to a new PC?\". "
+			+ "It works once, for 24 hours; their old PC can't play that colony after.")
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		n.custom_minimum_size.x = GameTheme.px(PANEL_ART.x - 20)
+	claim_box.visible = any
 
 func _row(p: Dictionary, host: bool) -> void:
 	var pid := int(p.get("pid", 0))
@@ -263,6 +307,12 @@ func _row(p: Dictionary, host: bool) -> void:
 		k.tooltip_text = "Remove %s now. Their colony stays and they can rejoin." % name_of(p)
 		k.pressed.connect(kick_player.bind(pid))
 		buttons["kick_%d" % pid] = k
+	if session.has_method("new_claim"):
+		var mv := EUI.button(h, "Move to new PC")
+		mv.name = "Move"
+		mv.tooltip_text = "%s is on a new PC or lost their save? Make a one-time claim code that moves their colony there." % name_of(p)
+		mv.pressed.connect(move_player.bind(pid))
+		buttons["move_%d" % pid] = mv
 	var b := EUI.button(h, "Ban for good?" if _ban_ask == pid else "Ban")
 	b.name = "Ban"
 	b.tooltip_text = "Remove %s and never let them back in. Their colony stays." % name_of(p)
@@ -327,6 +377,40 @@ func ban_player(pid: int) -> String:
 	if _open:
 		rebuild()                          # the session emits roster_changed too; this covers a quiet fake
 	return ""
+
+## Move to new PC: a new one-time claim code for this colony (the old one stops), shown under the invite code.
+func move_player(pid: int) -> String:
+	if not is_host() or not session.has_method("new_claim"):
+		return _say("Only the host can move a colony.")
+	var who := _name_of_pid(pid)
+	var err := String(session.new_claim(pid))
+	if err != "":
+		return _say(friendly(err, who))
+	if _open:
+		rebuild()                          # the session emits roster_changed too; this covers a quiet fake
+	return _say("Claim code for %s: %s. Send it to them privately." % [who, claim_of(pid)])
+
+func claim_of(pid: int) -> String:
+	if not is_host() or not session.has_method("claim_info"):
+		return ""
+	return String(session.claim_info(pid).get("code", ""))
+
+func copy_claim(pid: int) -> void:
+	var c := claim_of(pid)
+	if c == "":
+		return
+	DisplayServer.clipboard_set(c)
+	_say("Claim code copied. Send it only to %s." % _name_of_pid(pid))
+
+func cancel_claim(pid: int) -> String:
+	if not is_host() or not session.has_method("cancel_claim"):
+		return _say("Only the host can move a colony.")
+	var err := String(session.cancel_claim(pid))
+	if err != "":
+		return _say(err)
+	if _open:
+		rebuild()
+	return _say("Claim code for %s cancelled." % _name_of_pid(pid))
 
 func new_code() -> String:
 	if not is_host():

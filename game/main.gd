@@ -2167,7 +2167,8 @@ func join_world(code: String, name: String) -> void:
 	net.attached.connect(_net_attached)
 	net.ended.connect(_net_ended)
 	net.status.connect(func(t: String): title.join_status(t))
-	var err: String = net.start_join(Session.url_from_args(), code, name)
+	var claim: String = title.claim_text() if title != null and title.has_method("claim_text") else ""   # Move to new PC
+	var err: String = net.start_join(Session.url_from_args(), code, name, "", claim)
 	if err != "":
 		title.join_status(err)
 		_net_close()

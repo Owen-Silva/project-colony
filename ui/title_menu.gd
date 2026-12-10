@@ -838,6 +838,7 @@ var _host_btn: Button
 var _pvp_buttons: Array = []
 var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
 var _join_label: Label                 # the join line: the hint, Connecting..., or why the host said no
+var _join_claim: LineEdit              # optional claim code (the host's "Move to new PC"): main.join_world reads claim_text()
 var _recent_box: VBoxContainer
 var _recent_empty: Label
 var _recent_preview = null             # preview_recent(list): shown instead of the file (shot tools)
@@ -866,6 +867,15 @@ func _page_multiplayer() -> Control:
 	_join_code.placeholder_text = "ABCD-1234"
 	_join_code.max_length = 12
 	_join_code.text_submitted.connect(func(_t: String): _join_pressed())
+	var mv := _label(jl, "Moving to a new PC? Add the claim code from the host:", 15)
+	mv.name = "ClaimHint"
+	mv.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mv.modulate = Color(1, 1, 1, 0.75)
+	_join_claim = _field(jl, "Claim code", "")
+	_join_claim.name = "ClaimCode"
+	_join_claim.placeholder_text = "optional"
+	_join_claim.max_length = 12
+	_join_claim.text_submitted.connect(func(_t: String): _join_pressed())
 	_button(jl, "Join a Friend", _join_pressed)
 	_join_label = _label(jl, JOIN_HINT, 16)
 	_join_label.name = "JoinStatus"
@@ -1047,7 +1057,13 @@ func _fit_rejoin(b: Button) -> void:
 
 func rejoin(code: String) -> void:
 	_join_code.text = MpRecent.display_code(code)
+	if _join_claim != null:
+		_join_claim.text = ""                    # a Rejoin is my own colony already: no claim
 	_join_pressed()
+
+## The Join page's claim code box (moving my colony to this PC), "" when empty or no page.
+func claim_text() -> String:
+	return _join_claim.text.strip_edges() if _join_claim != null else ""
 
 ## Join a Friend: main.join_world makes the session; a new colony's names come from the names page (need_names).
 func _join_pressed() -> void:
@@ -1334,6 +1350,8 @@ func _on_attached(sim, first: bool) -> void:
 	Contract.bind_net(n)
 	_names_wait = false
 	_names_mode = ""
+	if first and String(n.get("role")) == "client" and _join_claim != null:
+		_join_claim.text = ""                    # a claim code works once: never send it again
 	if first and String(n.get("role")) == "client":
 		MpRecent.add(String(n.get("code")), _sim_world(sim), _sim_host(sim), Session.url_from_args(), -1, recent_path)
 
