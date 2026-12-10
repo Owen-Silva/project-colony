@@ -118,6 +118,7 @@ func scene_test_prewarm_player_open_wins(t) -> void:
 		if active:
 			t.check(m.build_mode.ui.visible, "the player's Build screen stays up")
 			m.build_mode.leave(true)
+			t.check(is_equal_approx(m.zoom, z0), "leaving Build goes back to the player's zoom, not the warm-up's (%s)" % m.zoom)
 		p1.queue_free()
 	# freed early (a quit inside the frames): _exit_tree restores
 	var p2 = _start(m)

@@ -150,6 +150,12 @@ func _put_zoom_back() -> void:
 	if not _steering():
 		main._set_zoom(_zoom0)
 		main._zoom_floor_at = _floor0
+	else:
+		# The player entered Build / command mode on one of these frames: it keeps its camera, but its way back
+		# (leave() restores the zoom it found at enter) goes to the player's zoom, not this node's.
+		for cm in [main.get("build_mode"), main.get("command")]:
+			if cm != null and cm.has_method("is_active") and cm.is_active() and "_restore_zoom" in cm and (is_equal_approx(float(cm._restore_zoom), MID_ZOOM) or is_equal_approx(float(cm._restore_zoom), FAR_ZOOM)):
+				cm._restore_zoom = _zoom0
 	_zoom0 = -1.0
 
 func _put_build_back() -> void:
