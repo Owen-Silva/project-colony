@@ -452,3 +452,174 @@ static func _rider_down(F: Image, bandit: bool) -> void:
 	_rider_arm(A, bandit, Vector2(24, 28), Vector2(26, 35))
 	for part: Image in [T, Hd, A]:
 		C._layer_on(F, part)
+
+## Tint every opaque pixel of `dst` that `src` covers (masks a stripe/strap to a body part).
+static func _stamp(dst: Image, src: Image) -> void:
+	for y in CELL:
+		for x in CELL:
+			var c := src.get_pixel(x, y)
+			if c.a > 0.5:
+				Px.tint(dst, x, y, c)
+
+# --- Brute: a hunched knuckle-walker, DIRT hide, bone back spikes, KEY war-straps -----------------------
+
+const BRUTE_SW := [2, 0, -2, 0]
+const BRUTE_LIFT := [0, 0, 0, 2]
+const BRUTE_OY := [0, -1, 0, -1]
+const BRUTE_ATK := [[Vector2(27, 5), Vector2(23, 6)], [Vector2(42, 19), Vector2(40, 17)],
+	[Vector2(40, 41), Vector2(36, 41)]]
+const BRUTE_LEAN := [-2.0, 1.0, 3.0]
+const BRUTE_ATK_OY := [-3.0, -1.0, 1.0]
+
+static func _brute_frames() -> Dictionary:
+	var idle: Array = []
+	for i in 2:
+		idle.append(_brute({"oy": float(i), "fn": Vector2(37, 41), "ff": Vector2(31, 41)}))
+	var walk: Array = []
+	for g in 4:
+		var h := (g + 2) % 4
+		var fn := Vector2(37.0 + BRUTE_SW[g], 41.0 - BRUTE_LIFT[g])
+		var ff := Vector2(31.0 + BRUTE_SW[h], 41.0 - BRUTE_LIFT[h])
+		walk.append(_brute({"oy": float(BRUTE_OY[g]), "fn": fn, "ff": ff,
+			"ln": Vector2(BRUTE_SW[h], BRUTE_LIFT[h]), "lf": Vector2(BRUTE_SW[g], BRUTE_LIFT[g])}))
+	var atk: Array = []
+	for a in 3:
+		var fists: Array = BRUTE_ATK[a]
+		atk.append(_brute({"oy": BRUTE_ATK_OY[a], "lean": BRUTE_LEAN[a], "fn": fists[0], "ff": fists[1],
+			"atk": a}))
+	return _pack(idle, walk, atk, _brute_down())
+
+static func _brute(q: Dictionary) -> Image:
+	var oy: float = q.get("oy", 0.0)
+	var lean: float = q.get("lean", 0.0)
+	var atk: int = q.get("atk", -1)
+	var fn: Vector2 = q["fn"]
+	var ff: Vector2 = q["ff"]
+	var ln: Vector2 = q.get("ln", Vector2.ZERO)
+	var lf: Vector2 = q.get("lf", Vector2.ZERO)
+	var sn := Vector2(28.0 + lean, 21.0 + oy)
+	var sf := Vector2(22.0 + lean, 19.0 + oy)
+	var farA := _layer()
+	_brute_arm(farA, sf, ff, P.DIRT[1], 5, 4, false)
+	var farL := _layer()
+	_brute_leg(farL, Vector2(14.0 + lean * 0.5, 31.0 + oy), lf, P.DIRT[1])
+	var spk := _layer()
+	_brute_spikes(spk, Vector2(lean, oy))
+	var body := _layer()
+	Px.ellipse(body, 18.5 + lean, 28.0 + oy, 9.0, 7.0, P.DIRT[2])
+	Px.ellipse(body, 23.5 + lean, 20.0 + oy, 10.5, 8.5, P.DIRT[2])
+	C._shade_blob(body, 21.5 + lean, 22.0 + oy, 12.0, 11.0, P.DIRT, 1, 3)
+	C._rim(body, P.DIRT[0])
+	var strap := _layer()
+	C._seg(strap, Vector2(15.0 + lean, 12.0 + oy), Vector2(25.0 + lean, 32.0 + oy), KEY[2], 3)
+	C._seg(strap, Vector2(16.0 + lean, 14.0 + oy), Vector2(25.0 + lean, 32.0 + oy), KEY[3], 1)
+	_stamp(body, strap)
+	var nearL := _layer()
+	_brute_leg(nearL, Vector2(21.0 + lean * 0.5, 32.0 + oy), ln, P.DIRT[2])
+	var head := _layer()
+	_brute_head(head, Vector2(34.0 + lean, 23.0 + oy), false)
+	var nearA := _layer()
+	_brute_arm(nearA, sn, fn, P.DIRT[2], 6, 5, true)
+	var F := _layer()
+	for part: Image in [farA, farL, spk, body, nearL, head, nearA]:
+		C._layer_on(F, part)
+	C._ink(F)
+	if atk == 1:
+		C._smear(F, sn, 17.0, 5.0, -120.0, 10.0)
+	elif atk == 2:
+		C._burst(F, fn + Vector2(2, -3), true)
+		C._burst(F, ff + Vector2(-2, -4), false)
+		_puff(F, Vector2(45, 40), 2.5)
+		_puff(F, Vector2(30, 41), 2.0)
+	_clip(F)
+	return F
+
+## Brute arm: shoulder -> elbow (bowed forward) -> fist. A fist on the ground sits 2 px above its point.
+static func _brute_arm(A: Image, s: Vector2, gp: Vector2, col: Color, wu: int, wl: int, near: bool) -> void:
+	var f := gp - Vector2(0, 2) if gp.y >= 38.0 else gp
+	var v := f - s
+	var d := maxf(v.length(), 0.01)
+	var orth := Vector2(v.y, -v.x) / d
+	var el := (s + f) * 0.5 + orth * minf(3.0, sqrt(maxf(0.0, 121.0 - d * d / 4.0)))
+	C._seg(A, s, el, col, wu)
+	C._seg(A, el, f, col, wl)
+	var fr := 3.0 if near else 2.6
+	Px.shaded_ellipse(A, f.x, f.y, fr, fr - 0.4, P.DIRT, 1, 3, false, 0.6)
+	if not near:
+		return
+	var band := _layer()
+	var u := (el - s).normalized()
+	var nu := Vector2(u.y, -u.x)
+	for t: float in [2.0, 5.0]:
+		var c := s + u * t
+		C._seg(band, c - nu * 4.0, c + nu * 4.0, KEY[2], 2)
+	var u2 := (f - el).normalized()
+	var n2 := Vector2(u2.y, -u2.x)
+	var w := el.lerp(f, 0.72)
+	C._seg(band, w - n2 * 4.0, w + n2 * 4.0, KEY[3], 2)
+	_stamp(A, band)
+
+static func _brute_leg(L: Image, hip: Vector2, step: Vector2, col: Color) -> void:
+	var foot := Vector2(hip.x + step.x, 39.0 - step.y)
+	var knee := Vector2((hip.x + foot.x) * 0.5 + 2.0, (hip.y + foot.y) * 0.5)
+	C._seg(L, hip, knee, col, 5)
+	C._seg(L, knee, foot, col, 5)
+	Px.shaded_ellipse(L, foot.x + 1.0, 40.2 - step.y, 3.2, 1.6, P.DIRT, 0, 2, false, 0.6)
+
+static func _brute_spikes(S: Image, o: Vector2) -> void:
+	var ctr := Vector2(23.5, 20.0) + o
+	for b: Vector2 in [Vector2(14, 19), Vector2(18, 13.5), Vector2(24, 11.5)]:
+		var base := b + o
+		var dir := (base - ctr).normalized()
+		var side := Vector2(dir.y, -dir.x)
+		var lit := side if side.x + side.y < 0.0 else -side
+		var tip := base + dir * 5.0
+		Px.poly(S, PackedVector2Array([base - side * 2.2 - dir, tip, base + side * 2.2 - dir]), P.CLOTH_CREAM[2])
+		C._seg(S, base + lit * 1.5, tip, P.CLOTH_CREAM[3], 1)
+
+static func _brute_head(H: Image, c: Vector2, shut: bool) -> void:
+	Px.shaded_ellipse(H, c.x, c.y, 4.5, 4.0, P.DIRT, 1, 3, false, 0.6)
+	Px.shaded_ellipse(H, c.x + 1.5, c.y + 2.5, 3.5, 2.0, P.DIRT, 0, 2, false, 0.6)
+	var ix := roundi(c.x)
+	var iy := roundi(c.y)
+	Px.rect(H, ix - 2, iy - 3, 6, 2, P.BARK[1])
+	Px.rect(H, ix - 2, iy - 3, 6, 1, P.BARK[2])
+	if shut:
+		Px.rect(H, ix + 1, iy - 1, 2, 1, P.INK)
+	else:
+		Px.rect(H, ix + 1, iy - 1, 2, 1, P.EYE_GLOW)
+	Px.rect(H, ix + 1, iy + 3, 4, 1, P.INK)
+	Px.rect(H, ix + 4, iy + 1, 1, 2, P.CLOTH_CREAM[3])
+	C._seg(H, Vector2(c.x - 3.0, c.y - 0.5), Vector2(c.x - 1.5, c.y + 1.5), KEY[3], 1)
+	C._seg(H, Vector2(c.x - 2.0, c.y - 0.5), Vector2(c.x - 0.5, c.y + 1.5), KEY[2], 1)
+
+## Down: flat on its back, legs and the far arm in the air, near arm limp on the ground, eye shut.
+static func _brute_down() -> Image:
+	var up := _layer()
+	C._seg(up, Vector2(14, 34), Vector2(11, 27), P.DIRT[1], 5)
+	Px.shaded_ellipse(up, 10.5, 25.5, 3.0, 2.0, P.DIRT, 0, 2, false, 0.6)
+	C._seg(up, Vector2(20, 34), Vector2(20, 27), P.DIRT[2], 5)
+	Px.shaded_ellipse(up, 20.5, 25.5, 3.0, 2.0, P.DIRT, 0, 2, false, 0.6)
+	C._seg(up, Vector2(27, 35), Vector2(29, 29), P.DIRT[1], 4)
+	Px.shaded_ellipse(up, 29.5, 28.0, 2.6, 2.2, P.DIRT, 1, 3, false, 0.6)
+	var spk := _layer()
+	for b: Vector2 in [Vector2(11, 38), Vector2(15, 40)]:
+		Px.poly(spk, PackedVector2Array([b + Vector2(0, -2), b + Vector2(-5, 1), b + Vector2(0, 1.5)]),
+			P.CLOTH_CREAM[2])
+	var body := _layer()
+	Px.ellipse(body, 21.0, 36.5, 11.5, 5.0, P.DIRT[2])
+	C._shade_blob(body, 21.0, 34.5, 12.0, 6.0, P.DIRT, 1, 3)
+	C._rim(body, P.DIRT[0])
+	var strap := _layer()
+	C._seg(strap, Vector2(12, 33), Vector2(30, 38), KEY[2], 3)
+	_stamp(body, strap)
+	var arm := _layer()
+	_brute_arm(arm, Vector2(28, 37), Vector2(42, 41), P.DIRT[2], 6, 5, true)
+	var head := _layer()
+	_brute_head(head, Vector2(34, 34), true)
+	var F := _layer()
+	for part: Image in [up, spk, body, arm, head]:
+		C._layer_on(F, part)
+	C._ink(F)
+	_clip(F)
+	return F
