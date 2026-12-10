@@ -108,6 +108,21 @@ var _road_hit := {}            # chunk key -> true: chunks that gained a road th
 const ROAD_FOG_FRAMES := 15    # a pass over the fogged cells starts at most every N updates, only if explore changed
 const ROAD_FOG_SLICE := 64     # fogged cells re-checked per update during a pass
 const ROAD_SEEN_MAX := 65536
+# MP fog (lane mp-fog): terrain the sim changed on a tile I have NOT explored (a rival's cleared footprint: Colony
+# place_checked sets T.DIRT under every building; its felled trees, fields, mined rock: World._diff_by_chunk) draws as
+# the generated terrain, here and in the object layer (objects.fog = self), so a hidden rival colony leaves no mark.
+# N=1 (or a sim without exploration): _fog_ex stays null and every path below is skipped.
+var _fog_ex = null             # MY explore while MP; null = the world's bytes as they are
+var _fog_world = null          # world _fog_base was read from
+var _fog_cache := {}           # chunk key -> [view bytes (null: nothing hidden), explored bits, edit_ver, hidden cell bits]
+var _fog_base := {}            # tile key -> generated terrain (World.base_tile is a noise sample)
+var _fog_ver := -1             # my explore version at the last reveal pass
+var _fog_wait := 0             # update_view calls since that pass
+var _fog_hit := {}             # chunk key -> true: chunks whose hidden tiles came out of fog (reused)
+var _fog_all := false          # the cache was dropped: every drawn chunk re-fills on the next update
+const TERRAIN_FOG_FRAMES := 15  # a reveal pass at most every N updates, and only when my explore changed
+const FOG_CACHE_MAX := 4096
+const FOG_BASE_MAX := 65536
 var _spent := {}               # deposit ids already seen used up
 var _blocked_n := -1           # world.blocked.size() at the last look
 var _spent_tick := 0
@@ -261,6 +276,8 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	refresh_dirty()
 	if _pn > 1 and colony != null:
 		_road_fog_step()
+		if _fog_ex != null:
+			_terrain_fog_step()
 	_check_ground()
 	var half := view * 0.5
 	if async_gen:
@@ -363,9 +380,9 @@ func id_map(k: Vector2i) -> PackedByteArray:
 		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 			ids.append_array(ice)                        # above the top / below the bottom: ice
 			continue
-		var w: PackedByteArray = world.get_chunk(k.x - 1, cy)
-		var c: PackedByteArray = world.get_chunk(k.x, cy)
-		var e: PackedByteArray = world.get_chunk(k.x + 1, cy)
+		var w: PackedByteArray = world.get_chunk(k.x - 1, cy) if _fog_ex == null else view_chunk(k.x - 1, cy)
+		var c: PackedByteArray = world.get_chunk(k.x, cy) if _fog_ex == null else view_chunk(k.x, cy)
+		var e: PackedByteArray = world.get_chunk(k.x + 1, cy) if _fog_ex == null else view_chunk(k.x + 1, cy)
 		var sy0 := 0 if dy == 0 else (n - 1 if dy < 0 else 0)
 		var sy1 := n - 1 if dy == 0 else sy0
 		for sy in range(sy0, sy1 + 1):
@@ -374,6 +391,72 @@ func id_map(k: Vector2i) -> PackedByteArray:
 			ids.append_array(c.slice(row, row + n))
 			ids.append(e[row])
 	return ids
+
+## The terrain bytes the view draws for chunk (cx, cy) (cx wraps). N=1 / no exploration: World.get_chunk's own array.
+## MP: a tile the world changed (World._diff_by_chunk) on a cell I have not explored (MeView.sees_built false; read
+## here as the chunk's explored bits, the same test) shows its generated terrain, so a rival's footprint, stumps or
+## fields stay hidden until I explore there. A copy only for chunks hiding something, cached until the chunk's edits
+## (World.edit_ver) or my explored bits there change. Read-only on the sim.
+func view_chunk(cx: int, cy: int) -> PackedByteArray:
+	var c: PackedByteArray = world.get_chunk(cx, cy)
+	if _fog_ex == null:
+		return c
+	var ck: int = world.chunk_key(cx, cy)
+	var dk = world._diff_by_chunk.get(ck)
+	if dk == null or dk.is_empty():
+		return c
+	var em: int = Explore._mask(_fog_ex.masks.get(ck, 0))
+	if em == -1:
+		return c                                   # every cell explored: the world as it is
+	var ev: int = int(world.edit_ver.get(ck, 0))
+	var e = _fog_cache.get(ck)
+	if e != null and e[1] == em and e[2] == ev:
+		return c if e[0] == null else e[0]
+	var out := PackedByteArray()
+	var hid := 0
+	var ww := Defs.WORLD_W
+	var n := Defs.CHUNK_SIZE
+	for tk: int in dk:
+		var bit := Explore._tile_bit(tk)
+		if em & bit != 0:
+			continue                               # explored: the changed tile shows as it is now
+		if hid == 0:
+			out = c.duplicate()
+		var b = _fog_base.get(tk)
+		if b == null:
+			if _fog_base.size() >= FOG_BASE_MAX:
+				_fog_base.clear()
+			b = world.base_tile(tk % ww, tk / ww)
+			_fog_base[tk] = b
+		out[((tk / ww) % n) * n + (tk % ww) % n] = b
+		hid |= bit
+	if _fog_cache.size() >= FOG_CACHE_MAX:
+		_fog_cache.clear()
+		_fog_all = true                            # drawn chunks re-fill next update (their hidden bits are gone)
+	_fog_cache[ck] = [out if hid != 0 else null, em, ev, hid]
+	return out if hid != 0 else c
+
+## MP fog: (re)bind MY explore after a colony lookup (MP on / off, me changed, new world). Drawn chunks re-fill
+## (terrain and objects) when the binding changed; N=1 -> N=1 does nothing.
+func _fog_bind() -> void:
+	var fx = MeView.explore(_sim, me) if _pn > 1 and _sim != null else null
+	if objects != null and "fog" in objects:
+		objects.fog = self if fx != null else null
+	if fx == _fog_ex and _fog_world == world:
+		return
+	var had := _fog_ex != null or fx != null
+	_fog_ex = fx
+	_fog_cache.clear()
+	if _fog_world != world:
+		_fog_base.clear()
+		_fog_world = world
+	_fog_ver = -1
+	_fog_wait = 0
+	if had:
+		for k: Vector2i in _live:
+			_fill(k, _live[k])
+			if objects != null:
+				objects.rebuild(k)
 
 func _build(k: Vector2i) -> void:
 	var t0 := Time.get_ticks_usec()
@@ -461,6 +544,7 @@ func _find_colony() -> void:
 	_spent.clear()
 	_blocked_n = -1
 	if was_mp or _pn > 1:                         # MP: my colony / the road set changed under drawn chunks
+		_fog_bind()
 		for k: Vector2i in _live:
 			_ground_refresh(k, _live[k], true)
 
@@ -567,6 +651,52 @@ func _road_fog_step() -> void:
 			_ground_refresh(k, _live[k], own)
 	_road_hit.clear()
 
+## MP fog: hidden changed tiles come out of fog once I explore their cell (explored land only grows). A pass at most
+## every TERRAIN_FOG_FRAMES updates and only when my explore changed: one bit test per cached chunk that hides
+## something. Drawn chunks whose hidden tiles were explored re-fill (and their neighbours, whose aprons read them),
+## their objects rebuild; deposits re-check where a rival footprint in fog was drawn over. Allocates nothing idle.
+func _terrain_fog_step() -> void:
+	if MeView.explore(_sim, me) != _fog_ex:
+		_colony_world = null                      # explore replaced (load / reset): re-bind on the next update
+		return
+	if _fog_all:
+		_fog_all = false
+		_fog_ver = -1
+		for k: Vector2i in _live:
+			_fill(k, _live[k])
+			if objects != null:
+				objects.rebuild(k)
+			_ground_refresh(k, _live[k], true)
+		return
+	_fog_wait += 1
+	var v: int = int(_fog_ex.version)
+	if _fog_wait < TERRAIN_FOG_FRAMES or v == _fog_ver:
+		return
+	_fog_wait = 0
+	_fog_ver = v
+	for ck: int in _fog_cache:
+		var hid: int = _fog_cache[ck][3]
+		if hid != 0 and Explore._mask(_fog_ex.masks.get(ck, 0)) & hid != 0:
+			_fog_hit[ck] = true
+	for k: Vector2i in _live:
+		var spr: Sprite2D = _live[k]
+		var own := _fog_hit.has(world.chunk_key(k.x, k.y))
+		var hit := own
+		if not own and not _fog_hit.is_empty():
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					if k.y + dy >= 0 and _fog_hit.has(world.chunk_key(k.x + dx, k.y + dy)):
+						hit = true
+		if hit:
+			_fill(k, spr)
+		if own and objects != null:
+			objects.rebuild(k)
+		if spr.get_child_count() >= 2:
+			var g: Ground = spr.get_child(0)
+			if own or g.fog_hits > 0:
+				_ground_set(g, _deposit_items(k, g))
+	_fog_hit.clear()
+
 ## Cheap per-update look for deposit changes that mark no chunk dirty: a building footprint placed or
 ## removed (world.blocked size, every call) and deposits used up (colony.mined, every SPENT_CHECK_FRAMES).
 ## Only chunks whose deposit state really changed re-record their deposit layer.
@@ -633,12 +763,14 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 	var ids: Array = []
 	var keys: Array = []
 	var hits := 0
+	var fog := 0
 	var roads: Dictionary = _roads() if colony != null else {}
 	var deps: Array = world.deposits_in_rect(x0, y0, n, n)
 	if deps.is_empty():
 		g.dep_ids = ids
 		g.dep_keys = keys
 		g.blocked_hits = 0
+		g.fog_hits = 0
 		return out
 	var above := _rows_above(k)
 	var row0 := y0 * Defs.WORLD_W
@@ -657,7 +789,9 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 			keys.append(tk)
 			if world.blocked.has(tk):
 				hits += 1
-				continue
+				if _fog_ex == null or MeView.sees_built(_fog_ex, t.x, t.y):
+					continue
+				fog += 1                                   # MP fog: a footprint on land I have not explored hides no ore
 			if roads.has(tk):
 				continue
 			out.append([kind, t.x, t.y, lx, ly, spent, CLIFF_PX if above[ly * n + lx] == Defs.Terrain.MOUNTAIN else 0])
@@ -666,6 +800,7 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 	g.dep_ids = ids
 	g.dep_keys = keys
 	g.blocked_hits = hits
+	g.fog_hits = fog
 	return out
 
 ## Road tiles of chunk k: [lx, ly, wx, y, neighbour mask (NB_* bits, across chunk edges), clip].
@@ -1050,6 +1185,7 @@ class Ground extends Node2D:
 	var dep_ids: Array = []      # deposits with tiles in this chunk
 	var dep_keys: Array = []     # their tile keys in this chunk
 	var blocked_hits := 0        # how many of those were under a footprint at the last look
+	var fog_hits := 0            # MP fog: of those, how many were drawn anyway (a footprint on land I have not explored)
 
 	func _draw() -> void:
 		draws += 1

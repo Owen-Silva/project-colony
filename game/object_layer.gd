@@ -43,6 +43,7 @@ var atlas: Texture2D
 var mat: ShaderMaterial
 var lod_decor := true           # tufts + flowers (off at the far strategy zoom)
 var roads = null                # colony.roads (tile key -> 1; chunk_renderer sets it): no tufts/flowers on a road
+var fog = null                  # MP fog (chunk_renderer sets it to itself): terrain via fog.view_chunk; null = the world's bytes
 
 var _live := {}                 # Vector2i key -> {"decor": Items, "rows": Node2D, "ready", "count"}
 var _jobs := {}                 # Vector2i key -> pending build {ly, rows, decor, count} (insertion order = nearest first)
@@ -293,7 +294,7 @@ static func dst_rect(foot: Vector2, o: Vector2, size: Vector2, flip: bool) -> Re
 func _fill_row(k: Vector2i, job: Dictionary) -> void:
 	var n := Defs.CHUNK_SIZE
 	var ly: int = job.ly
-	var data: PackedByteArray = world.get_chunk(k.x, k.y)
+	var data: PackedByteArray = world.get_chunk(k.x, k.y) if fog == null else fog.view_chunk(k.x, k.y)
 	var wx0 := posmod(k.x, Defs.WORLD_WIDTH_CHUNKS) * n
 	var wy := k.y * n + ly
 	var row_y := float(ly * TPX + ROW_FOOT)
