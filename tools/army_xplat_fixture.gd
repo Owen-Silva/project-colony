@@ -338,6 +338,7 @@ func _gen_pvp(sd: int, ticks: int, every: int, out: String, out_off: String) -> 
 	var probe = PR.Probe.new(E_PID)
 	var run := _run(ticks, every, _act_pvp, probe)
 	var stream: Array = rec.duplicate(true)
+	print("GEN reached pvp %s" % _pvp_reached(probe))
 	print("GEN pvp on end tick=%d hash=%d players=%d squads=%s pvp_hits=%d e_hits=%d flips=%s prot=%s skipped=%s" % [
 		s.tick, s.state_hash(), s.players.size(), str(sq), probe.pvp_total(), probe.e_hits, str(probe.flips),
 		str(probe.prot_flips), str(skipped)])
@@ -345,14 +346,22 @@ func _gen_pvp(sd: int, ticks: int, every: int, out: String, out_off: String) -> 
 		"squad_ids": sq}
 	var d_on := _doc(sd, "survival", ticks, every, run, meta)
 	d_on["pvp"] = "on"
+	d_on["reached"] = _pvp_reached(probe)
 	var ok := _write(out, d_on)
 	# role "off": the same stream with the world's PvP setting off from tick 0 (what Session sends at start).
 	s = Sim.new()
 	s.new_game(sd)
-	rec = [[0, Commands.pvp(0, false)]]
-	rec[0][1]["by"] = -1
+	var off_cmd := Commands.pvp(0, false)
+	off_cmd["by"] = -1
+	rec = []
+	var put := false
 	for r in stream:
+		if not put and int(r[0]) > 0:
+			rec.append([0, off_cmd])
+			put = true
 		rec.append(r)
+	if not put:
+		rec.append([0, off_cmd])
 	var probe_off = PR.Probe.new(E_PID)
 	var ci := [0]
 	var replay := func(t: int) -> void:
@@ -364,6 +373,8 @@ func _gen_pvp(sd: int, ticks: int, every: int, out: String, out_off: String) -> 
 		str(probe_off.flips)])
 	var d_off := _doc(sd, "survival", ticks, every, run_off, meta)
 	d_off["pvp"] = "off"
+	d_off["on_end"] = int(d_on["end"]["hash"])
+	print("GEN reached pvp_off %s" % _pvp_reached(probe_off))
 	return _write(out_off, d_off) and ok
 
 func _act_pvp(t: int) -> void:
@@ -378,6 +389,7 @@ func _act_pvp(t: int) -> void:
 	var B := 2
 	var C := C_PID
 	var D := 4
+	_act_pvp_x(t)
 	match t:
 		31000:
 			for p in [B, E_PID]:
@@ -410,11 +422,11 @@ func _act_pvp(t: int) -> void:
 		36009:
 			_spawn("E1", "militia", AD.player_faction(E_PID), _home(E_PID) + Vector2i(1, 1), 6, -1)
 		37800:
-			_order(["A1", "A2"], "engage", _home(B), 0, A)
+			_order(["A1", "A2"], "engage", _home(B) + Vector2i(-14, -3), 0, A)
 			_order(["A3"], "engage", _home(E_PID), 0, A)
 			_order(["E1"], "guard", _home(E_PID), 8, E_PID)
 			_order(["D1"], "patrol", _home(D) + Vector2i(6, 0), 0, D, _home(D) + Vector2i(-6, 0))
-			_order(["B1", "B2"], "guard", _home(B), 10, B)
+			_order(["B1", "B2"], "engage", _home(B) + Vector2i(-14, -3), 0, B)
 		38400:
 			_order(["C1"], "engage", _home(B) + Vector2i(2, -2), 0, C)
 		39600:
@@ -557,3 +569,101 @@ func _reached_line(keys: Array) -> String:
 	for k in keys:
 		parts.append("%s=%s" % [k, ("yes@%d" % int(reached[k])) if reached.has(k) else "no"])
 	return " ".join(parts)
+
+# --- pvp scenario: every command type; theft (A6 on B's crate while B1/B2 fight A1/A2 in the field) and a siege
+# (A5 on B's remote barracks until it falls) -----------------------------------------------------------------------
+
+var _p := {}
+
+func _crate(pid: int) -> Vector2i:
+	var c = s.players[pid].colony if pid < s.players.size() else null
+	if c == null or c.buildings.is_empty():
+		return _home(pid)
+	return Vector2i(int(c.buildings[0].x), int(c.buildings[0].y))
+
+## B's building id of kind `kind` at tile `at` (-1 if not there).
+func _bid(pid: int, kind: String, at: Vector2i) -> int:
+	for b in s.players[pid].colony.buildings:
+		if String(b.kind) == kind and int(b.x) == at.x and int(b.y) == at.y:
+			return int(b.id)
+	return -1
+
+func _act_pvp_x(t: int) -> void:
+	var A := 1
+	var B := 2
+	if t == 0:
+		_send(Commands.pvp(0, true), -1)      # no-op on (the default): the type is in the stream
+	match t:
+		31001:
+			for g in [["stone", 200], ["planks", 200], ["iron", 120], ["parts", 20], ["logs", 200]]:
+				for p in [A, B]:
+					_send(Commands.cheat(0, "give", g, p), -1)
+		31040:   # B: a gate at the palisade's end, a watchtower, a trap row; A: a gun turret
+			var at := _free_rect(_home(B) + Vector2i(-4, -9), 9, 1)
+			_p["bgate"] = Vector2i(at.x + 9, at.y) if at.x >= 0 else Vector2i(-1, -1)
+			if at.x >= 0:
+				_send(Commands.wall(0, at.x + 9, at.y, at.x + 9, at.y, "gate"), B)
+			var tw := _free_rect(_home(B) + Vector2i(2, 2), 1, 1)
+			_p["btower"] = tw
+			_send(Commands.wall(0, tw.x, tw.y, tw.x, tw.y, "tower"), B)
+			var tr := _free_rect(_home(B) + Vector2i(-7, 2), 1, 3)
+			_p["btrap"] = tr
+			_send(Commands.trap(0, tr.x, tr.y, tr.x, tr.y + 2), B)
+			var gt := _free_rect(_home(A) + Vector2i(4, -4), 1, 1)
+			_send(Commands.wall(0, gt.x, gt.y, gt.x, gt.y, "gun_turret"), A)
+			_send(Commands.wall_remove(0, gt.x, gt.y), A)
+			_send(Commands.wall(0, gt.x, gt.y, gt.x, gt.y, "gun_turret"), A)
+		31050, 31051, 31052, 31053:   # B places four barracks (the last, farthest out, is the siege target)
+			var offs := [Vector2i(5, 5), Vector2i(-9, 5), Vector2i(5, -10), Vector2i(12, 0)]
+			var bt := _free_rect(_home(B) + offs[t - 31050], 3, 3)
+			if bt.x >= 0:
+				_send(Commands.place(0, "barracks", bt.x, bt.y), B)
+				_p["bar%d" % (t - 31050)] = bt
+		33000:
+			var bg: Vector2i = _p.get("bgate", Vector2i(-1, -1))
+			_send(Commands.gate_lock(0, bg.x, bg.y, true), B)
+		34000:
+			var bg2: Vector2i = _p.get("bgate", Vector2i(-1, -1))
+			_send(Commands.gate_lock(0, bg2.x, bg2.y, false), B)
+		36010:
+			_spawn("A6", "swordsman", AD.player_faction(A), _crate(B) + Vector2i(-11, 0), 6, -1)
+		36011:
+			var tgt: Vector2i = _p.get("bar3", _home(B) + Vector2i(12, 0))
+			_spawn("A5", "swordsman", AD.player_faction(A), tgt + Vector2i(8, 1), 8, -1)
+		36300:
+			var tw2: Vector2i = _p.get("btower", Vector2i(-1, -1))
+			_send(Commands.garrison(0, tw2.x, tw2.y, [_unit_of("B2", 0), _unit_of("B2", 1)]), B)
+		37000:
+			if int(sq.get("A1", -1)) >= 0:
+				_send(CA.squad_set(0, int(sq["A1"]), "formation", AD.Form.LOOSE), A)
+				_send(CA.squad_set(0, int(sq["A1"]), "stance", AD.Stance.AGGRESSIVE), A)
+			if int(sq.get("B1", -1)) >= 0:
+				_send(CA.squad_set(0, int(sq["B1"]), "rally", [_home(B).x, _home(B).y + 2]), B)
+			_send(CA.army_focus(0, [[_home(B).x, _home(B).y]]), A)
+		37700:
+			_send(Commands.ungarrison(0, [_unit_of("B2", 0), _unit_of("B2", 1)]), B)
+		37800:   # the raid: A6 on B's crate, A5 on the remote barracks
+			_order(["A6"], "engage", _crate(B), 0, A)
+			_order(["A5"], "engage", _p.get("bar3", _home(B) + Vector2i(12, 0)), 0, A)
+		38400:
+			_order(["A5"], "guard", _p.get("bar3", _home(B) + Vector2i(12, 0)) + Vector2i(1, 1), 3, A)
+		40000:
+			_drill("A4", "B3", _home(A) + Vector2i(3, 0), A)
+		45000:
+			var b0: Vector2i = _p.get("bar0", Vector2i(-1, -1))
+			_send(Commands.recruit(0, _bid(B, "barracks", b0), "militia", 2), B)
+		50000:
+			var tr2: Vector2i = _p.get("btrap", Vector2i(-1, -1))
+			_send(Commands.trap_remove(0, tr2.x, tr2.y), B)
+			_send(Commands.discharge(0, [], int(sq.get("B3", -1))), B)
+			_send(Commands.discharge(0, [_unit_of("B1", 0)]), B)
+		55000:
+			_order(["B1", "B2"], "stop", Vector2i(-1, -1), 0, B)
+
+func _pvp_reached(probe) -> String:
+	var on_c := false
+	for f in probe.flips:
+		if int(f[0]) == C_PID:
+			on_c = true
+	return "theft=%d siege_fall=%d bdmg=%d ab=%d ba=%d c_off=%s e_hits=%d" % [probe.stolen_from[2], probe.fell[2],
+		probe.bd_max[2], probe.pair(1, 2), probe.pair(2, 1), "yes" if on_c else "no", probe.e_hits]
