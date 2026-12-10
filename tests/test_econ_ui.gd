@@ -448,3 +448,25 @@ func scene_test_econ_ui_menu_slot_6(t) -> void:
 	t.check(m.econ_screen.is_open() and not m.tech_screen.is_open(), "one menu at a time (tech closed)")
 	_tap(m, KEY_ESCAPE)
 	m.queue_free()
+
+## Overview plaque sub notes are whole or absent, never clipped ("balanc", "after d..." at 1080p before): fit_sub picks
+## the first wording that fits beside the 2x value at every value width the plaques can show.
+func test_econ_ui_overview_sub_notes_fit(t) -> void:
+	var Over = load("res://ui/econ/page_overview.gd")
+	var PF = load("res://ui/theme/pixel_font.gd")
+	t.check(Over.fit_sub("22.0k PST", ["balanced", "even"]) == "even", "treasury 22.0k: 'balanced' does not fit, 'even' does")
+	t.check(Over.fit_sub("0.00 PST", ["after day 1", "pending"]) == "pending", "GDP before day 1: 'pending'")
+	t.check(Over.fit_sub("160k PTR", ["deficit"]) == "deficit", "treasury 160k: 'deficit' fits")
+	t.check(Over.fit_sub("4%", ["governor"]) == "governor", "a short value keeps the long wording")
+	t.check(Over.fit_sub("15.67 PTR", ["a day"]) == "a day", "wage: 'a day' fits")
+	# The widest values a money plaque can show (digits are all one width): whatever fit_sub picks fits by the plaque's
+	# own sums, and the treasury always keeps a budget word.
+	for v in ["9,999 PST", "99.99 MWM", "99.9k PST", "999k PST", "99.9M PST"]:
+		var room: int = Over.PLAQUE_W - Over.PLAQUE_PAD - Over.SUB_SEP - 2 * (PF.text_width(v) + 1)
+		for subs in [["deficit"], ["surplus", "saving"], ["balanced", "even"], ["125.5% of GDP", "125.5% GDP"]]:
+			var got: String = Over.fit_sub(v, subs)
+			t.check(got == "" or PF.text_width(got) + 1 <= room, "%s: '%s' fits its room %d" % [v, got, room])
+	for v in ["9,999 PST", "99.9k PST"]:
+		for subs in [["deficit"], ["surplus", "saving"], ["balanced", "even"]]:
+			t.check(Over.fit_sub(v, subs) != "", "treasury %s keeps a budget word from %s" % [v, subs])
+	t.check(Over.fit_sub("123,456", ["99.9k at work", "99.9k work"]) == "99.9k work", "citizens 123,456: the short 'work' form")
