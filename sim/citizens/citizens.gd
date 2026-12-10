@@ -40,6 +40,10 @@ var _acc := 0                          # review accumulator
 var _cursor := 0                       # last hid reviewed on the clock
 var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
 var _crew := PackedInt32Array()        # crew agent ids, ascending
+## Lane cit-idle r2 (Owen: a volunteer hired for the day stays till paid): the game day each crew member was hired or
+## last chose to stay, parallel to _crew. While gov.pay_day <= it they are held (choices._work_pass skips them unless
+## their family goes hungry or the public cannot pay): no quitting mid-day when a dry mark lapses. Saved; 0 = free.
+var _crew_day := PackedInt32Array()
 var _siting := PackedInt32Array()      # households waiting for a site
 # indexes rebuilt from the host on load (never saved)
 var _hh_of := PackedInt32Array()       # agent id -> household id
@@ -632,9 +636,11 @@ func set_job(aid: int, job: int, jt: int) -> void:
 		while i < _crew.size() and _crew[i] < aid:
 			i += 1
 		_crew.insert(i, aid)
+		_crew_day.insert(i, int(host.cit_day()))
 		host.cit_set_gov(aid, true)
 	elif job != DC.Job.CREW and ci >= 0:
 		_crew.remove_at(ci)
+		_crew_day.remove_at(ci)
 		host.cit_set_gov(aid, false)
 		if _crew.is_empty() and gov.crew_slots > 0:
 			# Lane cit-progress: an empty crew stops every public building and public site, and nothing else says so.
@@ -645,6 +651,17 @@ func set_job(aid: int, job: int, jt: int) -> void:
 
 func crew_open() -> bool:
 	return _crew.size() < gov.crew_slots
+
+## Lane cit-idle r2: crew member aid was hired (or last chose to stay) today and has not been paid since.
+func crew_held(aid: int) -> bool:
+	var ci := _crew.find(aid)
+	return ci >= 0 and gov.pay_day <= _crew_day[ci]
+
+## Lane cit-idle r2: a paid crew member chose to stay at their review: hired again for today.
+func crew_stay(aid: int) -> void:
+	var ci := _crew.find(aid)
+	if ci >= 0:
+		_crew_day[ci] = int(host.cit_day())
 
 ## Lane cit-idle (Owen: "half the population is just idle"; measured: 3 adults in 4 stood still by day, nearly all
 ## hand gatherers whose job was worth something to the family but could not happen: the town storage had no room for
@@ -696,16 +713,22 @@ func deposit(owner: int, r: int, n: int) -> void:
 		return
 	if owner < 0:                  # lane gov-laws: a bounty taker's load: public goods, the bounty pays the family
 		pub[r] += n
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			gov.food_in[0] += n         # lane cit-idle r2: public food income (host._crew_auto)
 		gov.bounty_delivered(self, (-owner) / DC.BOUNTY_CO, (-owner) % DC.BOUNTY_CO, r, n)
 		return
 	if owner <= 0 or not hh.is_alive(owner):
 		pub[r] += n
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			gov.food_in[0] += n
 		return
 	var k: int = owner * RES + r
 	var owed: int = n * gov.levy_bp() + hh.carry[k]
 	var p: int = owed / BP
 	hh.carry[k] = owed % BP
 	pub[r] += p
+	if p > 0 and int(Defs.MEAL_VALUE[r]) > 0:
+		gov.food_in[0] += p
 	hh.claims[k] += n - p
 
 ## Goods that left storage out of `owner`'s own claim (take) and come back unused: credited in full, no levy (lane
@@ -846,6 +869,7 @@ func on_agent_removed(aid: int) -> void:
 	var ci := _crew.find(aid)
 	if ci >= 0:
 		_crew.remove_at(ci)
+		_crew_day.remove_at(ci)
 	if hid <= 0:
 		return
 	_hh_of[aid] = 0
@@ -1068,7 +1092,7 @@ func to_save() -> Dictionary:
 	return {"v": 1, "hh": hh.to_save(), "pub": Array(pub), "gov": gov.to_save(), "planner": planner.to_save(),
 		"land": land.to_save(), "barter": barter.to_save(), "short_days": Array(short_days), "short": _short.duplicate(true),
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
-		"evq": Array(_evq), "crew": Array(_crew), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
+		"evq": Array(_evq), "crew": Array(_crew), "crew_day": Array(_crew_day), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
 		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged(_dry_save())
 
@@ -1111,6 +1135,11 @@ func from_save(d: Dictionary) -> void:
 	_evq = PackedInt32Array(_ints(ev, ev.size()))
 	var cr: Array = d.get("crew", [])
 	_crew = PackedInt32Array(_ints(cr, cr.size()))
+	var cd: Array = d.get("crew_day", [])
+	_crew_day = PackedInt32Array(_ints(cd, cd.size())) if cd.size() == _crew.size() else PackedInt32Array()
+	if _crew_day.size() != _crew.size():
+		_crew_day.resize(_crew.size())   # an older save: every member free (0)
+		_crew_day.fill(0)
 	var si: Array = d.get("siting", [])
 	_siting = PackedInt32Array(_ints(si, si.size()))
 	_mk_state = int(d.get("mk_state", 0))
@@ -1152,4 +1181,6 @@ func canonical() -> Array:
 		out.append(dv)
 	if gov.crew_set:
 		out.append(["crew_set"])
+	if not _crew_day.is_empty():               # lane cit-idle r2: only when there is a crew
+		out.append(["crew_day", Array(_crew_day)])
 	return out

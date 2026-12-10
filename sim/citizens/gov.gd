@@ -16,6 +16,9 @@ var crew_slots := 0
 var crew_set := false
 var crew_pay := DC.CREW_PAY_DEFAULT
 var pay_day := 0              # last game day the crew was paid
+## Lane cit-idle r2: meals credited to the public food (pub jobs, the levy, bounty loads; not the landing): today,
+## yesterday, the day before. Rolled at each sunrise (pay_crew); host._crew_auto keeps the crew bill within it.
+var food_in := PackedInt32Array([0, 0, 0])
 ## Lane gov-laws: open bounties, ascending id: {"id", "res", "units", "reward" (meals per 10), "done", "paid"}.
 var bounties: Array = []
 var bounty_next_id := 1
@@ -172,6 +175,9 @@ func pay_crew(c, day: int) -> void:
 	if day == pay_day:
 		return
 	pay_day = day
+	food_in[2] = food_in[1]
+	food_in[1] = food_in[0]
+	food_in[0] = 0
 	if crew_pay <= 0:
 		return
 	var short := 0
@@ -412,6 +418,7 @@ func to_save() -> Dictionary:
 		d["bounty_next_id"] = bounty_next_id
 	if crew_set:
 		d["crew_set"] = true
+	d["food_in"] = Array(food_in)
 	return d
 
 ## Lane gov-laws: any bounty state off its default (hashed and saved only then).
@@ -428,6 +435,10 @@ func from_save(d: Dictionary) -> void:
 	crew_pay = int(d.get("crew_pay", DC.CREW_PAY_DEFAULT))
 	pay_day = int(d.get("pay_day", 0))
 	crew_set = bool(d.get("crew_set", false))
+	food_in = PackedInt32Array([0, 0, 0])
+	var fi: Array = d.get("food_in", [])
+	for i in mini(3, fi.size()):
+		food_in[i] = int(fi[i])
 	bounties = []
 	for row in d.get("bounties", []):
 		bounties.append({"id": int(row.get("id", 0)), "res": int(row.get("res", 0)), "units": int(row.get("units", 0)),
@@ -442,7 +453,12 @@ func canonical() -> Array:
 	out.append(crew_slots)
 	out.append(crew_pay)
 	out.append(pay_day)
+	out.append(Array(food_in))
 	return out
+
+## Lane cit-idle r2: the meals a day the public food took in over the last two whole days.
+func food_income() -> int:
+	return (food_in[1] + food_in[2]) / 2
 
 ## Lane gov-laws: the bounty block for the hash ([] at the default: citizens.canonical then leaves it out).
 func bounty_canonical() -> Array:

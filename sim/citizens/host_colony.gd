@@ -450,21 +450,25 @@ func _staff_step(tick: int) -> void:
 ## Lane cit-idle, the crew places until Owen sets them (measured on bfab8135: 8-12 adults rested with no job while the
 ## 3 default places were full and 13-19 public jobs stood empty with public food to pay them). Every STAFF_TICKS:
 ## one more place while every place is taken, every crew member is at a job, a finished public building has a free
-## job it can work, and the public food covers 2 x FOOD_DAYS of the pay for one more; one fewer (never under
-## START_CREW) while the public food is low. Integer only, at most one step a pass.
+## job it can work, the daily bill with it stays within the public food's income (gov.food_income: the last two whole
+## days) and the public food covers 2 x FOOD_DAYS of that bill. One fewer (never under START_CREW) when the public
+## food falls under FOOD_DAYS of the full places' bill (the reserve) or that bill runs over 3/2 of the income. The gaps
+## (income x1 to grow, x3/2 to shrink; reserve x2 to grow, x1 to shrink) are the hysteresis: round 1 swung 32 -> 3.
+## Integer only, at most one step a pass.
 func _crew_auto() -> void:
 	var g = cit.gov
 	var n: int = cit.crew_ids().size()
-	if food_low():
-		if g.crew_slots > START_CREW:
-			g.crew_slots -= 1
-		return
-	if n < g.crew_slots or g.crew_slots >= DC.CREW_SLOTS_MAX or g.crew_pay <= 0:
-		return
+	var pay: int = int(g.crew_pay)
 	var pf := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		pf += cit.held(0, int(r))
-	if pf < (n + 1) * int(g.crew_pay) * FOOD_DAYS * 2:
+	var inc: int = g.food_income()
+	if g.crew_slots > START_CREW and (pf < g.crew_slots * pay * FOOD_DAYS or g.crew_slots * pay * 2 > inc * 3):
+		g.crew_slots -= 1
+		return
+	if n < g.crew_slots or g.crew_slots >= DC.CREW_SLOTS_MAX or pay <= 0:
+		return
+	if (g.crew_slots + 1) * pay > inc or pf < (g.crew_slots + 1) * pay * FOOD_DAYS * 2:
 		return
 	var col = c
 	for aid in cit.crew_ids():
@@ -677,6 +681,7 @@ func _land() -> void:
 		if n > 0:
 			c.stock[r] += n
 			cit.deposit(0, r, n)
+	cit.gov.food_in.fill(0)   # lane cit-idle r2: the landing's supplies are not public food income
 	c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
 	if bool(p["campfire"]):
 		_land_campfire()

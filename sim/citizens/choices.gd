@@ -383,6 +383,8 @@ func _work_pass(tick: int) -> int:
 		var ls: int = wls[i]
 		var cur_job: int = wjob[i]
 		var cur_jt: int = wjt[i]
+		if cur_job == DC.Job.CREW and _c.crew_held(aid) and _c.hh.hungry[hid] == 0 and _crew_pay_can(true) > 0:
+			continue     # lane cit-idle r2: hired for the day, stays till paid at sunrise (unless hungry or unpaid)
 		_food_sat(i)
 		_values_food()
 		var pg := project_gain
@@ -438,6 +440,8 @@ func _work_pass(tick: int) -> int:
 				go = true     # its job is worth nothing to the family now: take the best, or rest (no friction)
 			else:
 				go = _bv * BP > _cv * (BP + DC.SWITCH_BP)
+		if not go and cur_job == DC.Job.CREW:
+			_c.crew_stay(aid)   # lane cit-idle r2: paid and staying: hired again for today
 		if go:
 			_c.set_job(aid, _bj, _bjt)
 			if cur_job == DC.Job.BUILDING:
