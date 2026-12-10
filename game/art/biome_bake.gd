@@ -159,6 +159,7 @@ static var _current: Planet = null
 static var _pending: Planet = null     # the planet worker tasks are baking (begin threaded); finish() installs it
 static var _orphans: Array = []        # superseded pending planets: their tasks are waited for, never installed
 static var _recipes = null             # Array of [path, Script]
+static var _preloading := {}           # recipe path -> true while preload_recipes() has it on the loader threads
 static var bakes := 0                  # planets baked this process (tests, shots)
 
 ## The planet for a biome set (slot order) + palette values; cached (the same set returns the same object).
@@ -325,27 +326,52 @@ static func recipes() -> Array:
 	if _recipes != null:
 		return _recipes
 	_recipes = []
-	var seen := {}
-	var files := Array(DirAccess.get_files_at(RECIPE_DIR))
-	files.sort()
-	for f0: String in files:
-		var f := f0.trim_suffix(".remap")
-		if f.ends_with(".gdc"):
-			f = f.trim_suffix(".gdc") + ".gd"
-		if not f.ends_with(".gd") or seen.has(f) or f in SKIP_RECIPES:
-			continue
-		if not (f.begins_with("biomes_") or f.begins_with("alien_")):
-			continue
-		seen[f] = true
-		var scr = load(RECIPE_DIR + f)
+	for path: String in recipe_paths():
+		var scr = ResourceLoader.load_threaded_get(path) if _preloading.has(path) else load(path)
+		if scr == null and _preloading.has(path):
+			scr = load(path)                      # a failed threaded load: the plain one reports why
 		if scr == null:
 			continue
 		var m := {}
 		for d: Dictionary in scr.get_script_method_list():
 			m[d.name] = true
 		if m.has("build_variant") and m.has("grounds"):
-			_recipes.append([RECIPE_DIR + f, scr, m])
+			_recipes.append([path, scr, m])
+	_preloading.clear()
 	return _recipes
+
+## The recipe script paths recipes() loads, path order (exports list .gd.remap / .gdc; load() takes the .gd path).
+static func recipe_paths() -> Array:
+	var out: Array = []
+	var files := Array(DirAccess.get_files_at(RECIPE_DIR))
+	files.sort()
+	for f0: String in files:
+		var f := f0.trim_suffix(".remap")
+		if f.ends_with(".gdc"):
+			f = f.trim_suffix(".gdc") + ".gd"
+		if not f.ends_with(".gd") or out.has(RECIPE_DIR + f) or f in SKIP_RECIPES:
+			continue
+		if not (f.begins_with("biomes_") or f.begins_with("alien_")):
+			continue
+		out.append(RECIPE_DIR + f)
+	return out
+
+## Start loading the recipe scripts on the engine's loader threads (the title screen: the boot world is gen 1, so
+## the first gen 2 landing would otherwise load them all on the main thread, ~0.75 s on a cloud runner).
+## recipes() picks them up with load_threaded_get, waiting only for whatever is still loading.
+static func preload_recipes() -> void:
+	if _recipes != null or not _preloading.is_empty():
+		return
+	for path: String in recipe_paths():
+		if ResourceLoader.load_threaded_request(path) == OK:
+			_preloading[path] = true
+
+## True when every preload_recipes() script has finished loading (or none was started).
+static func recipes_preloaded() -> bool:
+	for path: String in _preloading:
+		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+	return true
 
 ## The recipe that draws biome b, or null (no recipe yet: slot 0's look).
 static func recipe_for(b: int):

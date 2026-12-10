@@ -32,6 +32,7 @@ var _shots := 0
 var _wx_missing := 0
 var _wrong := 0
 var _land = null            # a gen 2 landing being timed until its bake is swapped in (see _track_landing)
+var _pre := -1              # usec the recipe preload started (main's title screen does it), until it is done
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -43,7 +44,9 @@ func _initialize() -> void:
 	OS.add_logger(_errs)
 	SimS = load("res://sim/sim.gd")
 	main = load("res://main.tscn").instantiate()
+	_pre = Time.get_ticks_usec()
 	root.add_child(main)
+	Bake.preload_recipes()                   # what the title screen does (a no-op when main already started it)
 	for s in seeds:
 		_q.append({"seed": s, "gen": 2})
 		_q.append({"plan": s})
@@ -55,6 +58,11 @@ func _initialize() -> void:
 func _process(d: float) -> bool:
 	if _land != null and _track_landing(d):
 		return false
+	if _pre >= 0:                            # a player is on the title screen while the recipes load
+		if not Bake.recipes_preloaded():
+			return false
+		print("BIOSHOT recipes preloaded on the loader threads %.0f ms after boot" % ((Time.get_ticks_usec() - _pre) / 1000.0))
+		_pre = -1
 	_t += d
 	if _t < _wait:
 		return false

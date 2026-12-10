@@ -381,6 +381,9 @@ func _ready() -> void:
 			print("Project Colony: migrated %d stage-1B save(s) into worlds" % n)
 		title.open()
 		playing = false
+		# BIO-INT: the boot world is gen 1; load the biome recipe scripts on the loader threads while the title is
+		# up, so the first Create New World / gen 2 load does not load them on the main thread (~0.75 s freeze).
+		ChunkRenderer.Bake.preload_recipes()
 	else:
 		title.visible = false
 		playing = true
