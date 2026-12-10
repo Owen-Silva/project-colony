@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# BIO-INT-BAKE in one cloud job (Linux + xvfb + llvmpipe): the full headless suite (tools/cloud_suite.sh), gen 1
+# pixels vs MAIN_REF (tools/cloud_biomes_view_gen1.sh) and the gen 2 shots (tools/cloud_biomes_view.sh, SEEDS
+# optional) one after the other, then the three judge lines again at the end:
+#   "summary: N passed, 0 failed" + "script errors: 0", "GEN1 PIXELS: IDENTICAL (n lines)",
+#   "BIOSHOTS shots: N, errors: 0, weather_missing: 0, wrong_biome: 0".
+# cloudtest --committed --display --timeout 75 --artifacts "suite_out/**" --artifacts "shots/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip xvfb >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "MAIN_REF=lane/v020-int bash tools/cloud_bioint_bake.sh"
+# PARTS=suite,gen1,shots (default all) picks the parts.
+set -u
+PARTS=${PARTS:-suite,gen1,shots}
+mkdir -p suite_out shots
+: > ../bioint_judge.txt
+if [[ ",$PARTS," == *",suite,"* ]]; then
+	echo "===== SUITE"
+	bash tools/cloud_suite.sh 2>&1 | tee suite_out/cloud_suite.out | tail -60
+	grep -E "summary:|script errors:|passed, .* failed" suite_out/cloud_suite.out | tail -3 >> ../bioint_judge.txt
+fi
+if [[ ",$PARTS," == *",gen1,"* ]]; then
+	echo "===== GEN1"
+	bash tools/cloud_biomes_view_gen1.sh 2>&1 | tee ../gen1.out | tail -40
+	grep -E "^GEN1 PIXELS" ../gen1.out >> ../bioint_judge.txt
+fi
+if [[ ",$PARTS," == *",shots,"* ]]; then
+	echo "===== SHOTS"
+	bash tools/cloud_biomes_view.sh 2>&1 | tee ../shots.out
+	grep -E "^BIOSHOTS" ../shots.out >> ../bioint_judge.txt
+fi
+echo "===== JUDGE"
+cat ../bioint_judge.txt
