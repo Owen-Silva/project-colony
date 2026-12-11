@@ -913,6 +913,8 @@ func _screen_key(e: InputEventKey) -> bool:
 		return false
 	if k >= KEY_1 and k <= KEY_9 and _army_ui_digit(k - KEY_1 + 1, e.shift_pressed):   # army-ui: 1-9 = squads on the map
 		return true
+	if map_view.visible and not hud.menu_open() and not _modal() and army_overlay != null and army_overlay.map_key(e):   # army-ui: map-command keys
+		return true
 	# Menu bar: 1-9 open/close the 9 menus from anywhere but the console (above) and the pause menu.
 	if k >= KEY_1 and k <= KEY_9 and not hud.menu_open():
 		press_menu(k - KEY_1)
