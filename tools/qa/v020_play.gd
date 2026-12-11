@@ -708,8 +708,8 @@ func _army(hall) -> void:
 		await qa.wait(0.4)
 	s.apply_due()
 	_res("squad_move", int(s.army.squads.op[sq]) == AD.Op.MOVE or _squad_near(sq, dest, 4), "select (%s) %s + right click %s: op %d" % [sel_how, selb != null, dest, s.army.squads.op[sq]])
-	_assist("sim stepped 900 ticks (squad walks to the wall)")
-	for i in 900:
+	_assist("sim stepped 1600 ticks (squad walks to the wall; run 4 had stragglers at 900)")
+	for i in 1600:
 		s.step()
 	await qa.wait(1.0)
 	await _shot("a06_squad_at_wall")
@@ -721,6 +721,9 @@ func _army(hall) -> void:
 	main.mouse_override = Vector2(-4000, -4000)
 	_daylight()
 	await _hud(true)
+	await qa.wait(0.3)
+	if main.econ_screen != null and main.econ_screen.toast != null:
+		_res("f1_econ_toast", not main.econ_screen.toast.visible, "economy news toast hidden under F1")
 	_look_at(strip + Vector2i(4, 1), 2.5)
 	await qa.wait(2.0)
 	await _shot("m_army_z2_5")

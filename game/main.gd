@@ -741,6 +741,9 @@ func _process(delta: float) -> void:
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated())
 	hud.status_off("f1", hud_hidden)
+	# F1 = clean screen: the economy window's big-news toast lives outside the HUD, hide it too (v0.2.0 QA).
+	if hud_hidden and econ_screen != null and econ_screen.toast != null and econ_screen.toast.visible:
+		econ_screen.toast.visible = false
 	if squad_chips != null:
 		squad_chips.shown = show_hud   # army-ui
 	qol_wp.update(self)   # lane qol-wp
@@ -2256,8 +2259,9 @@ func _update_target() -> void:
 	var bid := building_at(t)
 	if bid != 0 and d <= PLACE_REACH:
 		var b = my_colony().building(bid)
-		target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
-		return
+		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
+			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
+			return
 	if my_hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
 		var crack := -1.0
 		if MeView.hero_gather(sim, me) == Defs.tkey(t.x, t.y):

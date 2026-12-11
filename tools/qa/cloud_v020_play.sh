@@ -30,7 +30,7 @@ for P in $PARTS; do
 	grep -A3 "SCRIPT ERROR" "$OUT/godot.log" | head -40
 	grep -q "^V020 END" "$OUT/godot.log" || { echo "V020 END part=$P MISSING (crash or timeout)"; tail -30 "$OUT/godot.log"; }
 done
-SUITE=${SUITE:-test_goals test_letters_ui}
+SUITE=${SUITE:-test_goals test_letters_ui test_wall_target}
 for f in $SUITE; do
 	echo "== suite $f"
 	COLONY_TEST_ONLY=$f timeout 600 $G --headless --path . -s tests/run_tests.gd >"qa_out/v020/suite_$f.log" 2>&1
