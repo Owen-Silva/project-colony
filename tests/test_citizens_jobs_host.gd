@@ -99,25 +99,45 @@ func test_jobs_host_hire_works_and_is_paid(t) -> void:
 	var b = c.building(bid)
 	t.check(int(a.job) == DC.Job.HIRED and int(a.b) == bid, "the hire's job is HIRED at the business (job %d b %d)" % [int(a.job), int(a.b)])
 	t.check(int(b.workers) >= 1, "the hire counts as the building's worker: %d" % int(b.workers))
-	var day0: int = int(s.day)
 	var wk_max := 0
-	var guard: int = Defs.DAY_TICKS + 900
+	for _i in 300:                                  # phase 1: the hire works (Colony._work -> work_jobs -> a.wk)
+		s.step()
+		if c.cit.jobs.employer(aid) == bid:
+			wk_max = maxi(wk_max, int(c.agent(aid).get("wk", 0)))
+	t.check(wk_max > 0, "the hire's worked ticks reached the agent (a.wk peak %d)" % wk_max)
+	# Phase 2: the sunrise pay. The worker's family reviews its work in the day and may leave a wage job for its own
+	# (choices.gd; J1's balance, not the host's), so the hire is made again at the end of the night if it was left,
+	# with the wage handed to the owner then, and the pay is watched through the sunrise.
+	var day0: int = int(s.day)
+	var guard: int = Defs.DAY_TICKS
+	while int(s.day_time) < Defs.DAY_TICKS - 40 and int(s.day) == day0 and guard > 0:
+		s.step()
+		guard -= 1
+	var left_day: bool = c.cit.jobs.employer(aid) != bid
+	var a_end = c.agent(aid)
+	var left_job: int = int(a_end.job) if a_end != null else -1
+	var j = c.cit.jobs
+	var own: int = int(hs.own)
+	var funded: int = c.cit.transfer(0, own, Defs.Res.FOOD, HIRE_WAGE * 2)
+	t.check(funded >= HIRE_WAGE, "the owner holds the wage for the sunrise (%d food)" % funded)
+	if left_day and a_end != null:
+		j.hire(c.cit, aid, bid, HIRE_WAGE, int(c.cit_host.cit_day()))
+	c.agent(aid)["wk"] = 50                         # a known count the pay's cit_take_worked must take
+	guard = 200
 	while int(s.day) == day0 and guard > 0:
 		s.step()
 		guard -= 1
-		if c.cit.jobs.employer(aid) == bid:
-			wk_max = maxi(wk_max, int(c.agent(aid).get("wk", 0)))
-	_steps(s, 120)                                  # the sunrise pay slices
-	var j = c.cit.jobs
+	_steps(s, 120)                                  # the sunrise pay slices (PAY_SLICE a tick)
 	var still: bool = j.employer(aid) == bid
-	print("CITJOBSHOST hire seed 7: kind %s still %s job %d jt %d wk_max %d pay %d/%d pay_day %d unpaid %d sk %s hires %d openings %d" % [
-		hs.kind, still, int(c.agent(aid).job), int(c.agent(aid).get("jt", 0)), wk_max, j.pay_i, j.pay.size(), j.pay_day, j.unpaid[aid] if aid < j.na else -1,
-		str(c.agent(aid).get("sk", "-")), int(c.cit.stats().get("hires", 0)), int(c.cit.stats().get("openings", 0))])
+	print("CITJOBSHOST hire seed 7: kind %s left in the day %s (job %d) still %s wk_max %d pay %d/%d pay_day %d unpaid %d wk %d sk %s hires %d openings %d" % [
+		hs.kind, left_day, left_job, still, wk_max, j.pay_i, j.pay.size(), j.pay_day, j.unpaid[aid] if aid < j.na else -1,
+		int(c.agent(aid).get("wk", -1)), str(c.agent(aid).get("sk", "-")), int(c.cit.stats().get("hires", 0)),
+		int(c.cit.stats().get("openings", 0))])
 	t.check(int(c.cit.stats().get("hires", 0)) > 0, "hires > 0 by day %d" % int(s.day))
-	t.check(wk_max > 0, "the hire's worked ticks reached the agent (a.wk peak %d)" % wk_max)
-	t.check(still, "the hire kept the job through the first sunrise")
+	t.check(int(s.day) == day0 + 1, "the sunrise came (day %d -> %d)" % [day0, int(s.day)])
+	t.check(j.pay.has(aid) and j.pay_i >= j.pay.size() and j.pay_day == day0, "the sunrise pay ran for the hire (day %d)" % day0)
+	t.check(still, "the hire kept the job through the sunrise pay")
 	if still:
-		t.check(j.pay.has(aid) and j.pay_i >= j.pay.size() and j.pay_day == day0, "the sunrise pay ran for the hire (day %d)" % day0)
 		t.check(j.unpaid[aid] == 0, "the wage was paid in full (unpaid %d)" % j.unpaid[aid])
 		t.check(int(c.agent(aid).get("wk", 0)) <= 120, "the pay took the worked ticks (cit_take_worked resets): %d" % int(c.agent(aid).get("wk", 0)))
 	var lerr: String = c.cit.check_ledger()
