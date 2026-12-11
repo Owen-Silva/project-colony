@@ -207,6 +207,13 @@ class ProfArmy extends TimedArmy:
 		super()
 		_k("_rebuild_lists", t0)
 	func _closing_tick() -> void:
+		# v021-ladder2: closing rows walking in that sit out this tick (CLOSE_K cadence; counted before the timer, from
+		# the state at the loop's start, so a think that changes a row's state is not seen)
+		var sk := 0
+		for u in _close:
+			if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + now) % CLOSE_K != 0:
+				sk += 1
+		cur["#cl_skip"] = int(cur.get("#cl_skip", 0)) + sk
 		depth += 1
 		var t0 := Time.get_ticks_usec()
 		super()
@@ -227,6 +234,8 @@ class ProfArmy extends TimedArmy:
 		super(u)
 		_k("_think", t0)
 	func _act(u: int, dt: int) -> void:
+		if _sdt > 1:
+			cur["#cl_k"] = int(cur.get("#cl_k", 0)) + 1     # v021-ladder2: a closing row's CLOSE_K-tick act
 		depth += 1
 		var t0 := Time.get_ticks_usec()
 		super(u, dt)

@@ -19,6 +19,9 @@ const Vehicles = preload("res://sim/army/vehicles.gd")
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
+# v021-ladder2: a closing row walking in (FIGHT, not standing) acts every CLOSE_K-th tick by id phase and walks
+# CLOSE_K ticks' worth then (_closing_tick): its blows start at most CLOSE_K - 1 ticks late, never early
+const CLOSE_K := 3
 
 var clock := 0                      # own tick counter when run without a Sim (arena); saved
 var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived)
@@ -52,6 +55,8 @@ var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (
 var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
+var _sdt := 1                       # v021-ladder2: _act's walk-in step covers dt x _sdt ticks (CLOSE_K on a closing row's
+                                    # cadence act, else 1; set and reset around that one call, never saved)
 var _rp := PackedInt32Array()       # v021-ladder2: a kill's attackers due to re-think, (due tick, row) pairs (saved; see _clear_attackers)
 var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
 var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
@@ -593,8 +598,23 @@ func _closing_tick() -> void:
 			st = state[u]
 		if st == AD.St.IDLE or st == AD.St.GARRISON:
 			continue
-		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
-			continue
+		if st == AD.St.FIGHT:
+			if stand[u] == 1:
+				if ready[u] > now:
+					continue
+			elif target[u] >= -1 and brk[u] < 0:
+				# v021-ladder2: walking in (or waiting out of the press, or holding with no blow in reach): it acts on every
+				# CLOSE_K-th tick, by id phase, and walks CLOSE_K ticks' worth then (_sdt). Its first blow comes at most
+				# CLOSE_K - 1 ticks after a hot row's would, never before (it strikes one tick's blows, dt = 1); once it
+				# stands and strikes it is back on the every-tick path above. (A hero target or a wall to break: every
+				# tick, as before.) Drawn smoothly only with the army_view hook that draws a warm row's step over the
+				# ticks since its last one (handoffs/v021-ladder2.md, Hooks)
+				if (u + now) % CLOSE_K != 0:
+					continue
+				_sdt = CLOSE_K
+				_act(u, 1)
+				_sdt = 1
+				continue
 		if st == AD.St.ROUT or st == AD.St.MOVE:
 			if st == AD.St.MOVE:
 				if _step(u, gx[u], gy[u], 1):
@@ -1460,7 +1480,7 @@ func _act(u: int, dt: int) -> void:
 				ty = gy[u]
 			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and (POP8[mmask[v]] if mmask[v] < 256 else _popcount(mmask[v])) >= slots[v]:
 				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
-		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
+		if not _step(u, tx, ty, dt * _sdt) and stuck[u] >= AD.STUCK_TICKS:
 			_unstick(u, v)
 	elif st == AD.St.MOVE or st == AD.St.ROUT:
 		if _step(u, gx[u], gy[u], dt) and st == AD.St.MOVE:
