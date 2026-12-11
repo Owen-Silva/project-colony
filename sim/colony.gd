@@ -1741,7 +1741,7 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 			if gk < 0 or not ground.start_haul(self, a, gk):
 				a.wait = 60
 		return
-	if d.has("craft"):
+	if d.has("craft") or Industry.uses_crafts(d):   # v0.2.1 L12: menu workshops (smithy, arsenal...) have only "crafts"
 		Industry.think_craft(self, a, b)
 		return
 	if d.has("gather"):

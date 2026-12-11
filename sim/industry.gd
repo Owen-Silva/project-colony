@@ -8,6 +8,15 @@ const Defs = preload("res://sim/defs.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const R = Defs.Res
+const ArmsScr = preload("res://sim/army/arms.gd")
+
+const IDLE_WAIT := 150        # v0.2.1 L12: an arms/multi-recipe workshop with no order or a short input re-checks this slowly
+const NEED_ARMS := 1000       # b.need >= NEED_ARMS: waiting for armoury item (need - NEED_ARMS), e.g. SP artillery's gun
+const NEED_ORDERS := -1       # b.need == NEED_ORDERS: staffed but no order to fill
+const ARMS_NAMES := ["spears", "swords", "axes", "shields", "bows", "crossbows", "muskets", "rifles", "pistols",
+	"grenades", "cannon", "mortars", "assault rifles", "machine guns", "sniper rifles", "rocket launchers",
+	"artillery guns", "landmines", "arrows", "shot", "shells", "cartridges", "rockets", "armored cars", "APCs",
+	"light tanks", "heavy tanks", "SP artillery"]
 
 const ROAD_RUN_MAX := 160
 ## Tiles a road refuses (the object layer draws them on top of the road): terrain -> what to clear first.
@@ -83,6 +92,9 @@ static func on_place(c, b: Dictionary) -> void:
 ## sets a task or a wait.
 static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 	var d := Defs.bdef(b.kind)
+	if uses_crafts(d):
+		think_crafts(c, a, b, d)
+		return
 	var rc: Dictionary = d.craft
 	var out := str(rc.out)
 	if out == "research" and c.tech.current == "":
@@ -127,6 +139,9 @@ static func arrive_craft(c, a: Dictionary) -> void:
 	if b == null or not b.done or int(b.get("fire", 0)) > 0:
 		c._end(a)
 		return
+	if t.has("rc"):
+		arrive_crafts(c, a, b)
+		return
 	var rc: Dictionary = Defs.bdef(b.kind).craft
 	for e in rc.ins:
 		if b.inp[e[0]] < int(e[1]):
@@ -148,7 +163,9 @@ static func arrive_craft(c, a: Dictionary) -> void:
 ## A cycle finished.
 static func finish_craft(c, a: Dictionary) -> void:
 	var b = c.building(a.task.b)
-	if b != null:
+	if b != null and a.task.has("rc"):
+		finish_crafts(c, a, b)
+	elif b != null:
 		var rc: Dictionary = Defs.bdef(b.kind).craft
 		var n := int(rc.out_n)
 		if rc.has("opt") and not a.task.get("opt", false):
@@ -181,13 +198,261 @@ static func release_craft(c, a: Dictionary) -> void:
 	if not t.get("w", false):
 		return
 	var b = c.building(t.b)
-	if b != null:
+	if b != null and t.has("rc"):
+		release_crafts(c, t, b)
+	elif b != null:
 		var rc: Dictionary = Defs.bdef(b.kind).craft
 		for e in rc.ins:
 			b.inp[e[0]] += int(e[1])
 		if t.get("opt", false):
 			for e in rc.opt:
 				b.inp[e[0]] += int(e[1])
+
+# --- v0.2.1 L12: workshops with a recipe menu ("crafts") ---------------------------------------
+# Plan 7.1: a building whose def has "crafts" (and no single "craft", or more than one row) picks a
+# row per cycle. Arms rows: a public workshop (own 0) fills the public order queue
+# (Arms.next_public_job), output to the armoury (Arms.add + job_done); a family workshop fills its
+# market deals (ArmsMarket.next_job), output ArmsMarket.made. Grade per finished cycle =
+# Arms.grade_for(colony, bid). Res rows (powder mill, refinery): rotate between outputs, output to
+# b.out like any recipe. Inputs come through the normal haul-in (public stockpile, or the owner's
+# share when citizens are on). A short input sets b.need and re-checks every IDLE_WAIT ticks.
+# Integer math, ascending row / queue order, no RNG. Tasks carry "rc" = the row index.
+
+## True when this def runs on its "crafts" menu (single-row material works keep the old path).
+static func uses_crafts(d: Dictionary) -> bool:
+	if not d.has("crafts") or d.crafts.size() == 0:
+		return false
+	return d.crafts.size() > 1 or not d.has("craft")
+
+static func _arms(c):
+	var v = c.get("arms")
+	if v == null and c.has_meta("arms"):
+		v = c.get_meta("arms")
+	return v
+
+static func _market(c):
+	var v = c.get("arms_market")
+	if v == null and c.has_meta("arms_market"):
+		v = c.get_meta("arms_market")
+	return v
+
+static func _tech_ok(c, row: Dictionary) -> bool:
+	var tk := str(row.get("tech", ""))
+	return tk == "" or c.tech.has(tk)
+
+## How much of res r this building can still get: already in or on the way, plus what the
+## stockpile can give it (the owner's share when citizens are on).
+static func _can_get(c, b: Dictionary, r: int) -> int:
+	var n: int = b.inp[r] + b.inp_inc[r]
+	var avail: int = c.stock[r] - c.stock_reserved[r]
+	if c.cit_host != null:
+		avail = mini(avail, c.cit_host.avail_for(b, r))
+	return n + maxi(0, avail)
+
+## First input of the row this building can't get enough of: res id, NEED_ARMS + item, or -2 (none short).
+static func _short(c, b: Dictionary, row: Dictionary) -> int:
+	for e in row["in"]:
+		if _can_get(c, b, int(e[0])) < int(e[1]):
+			return int(e[0])
+	for e in row.get("arms_in", []):
+		var arms = _arms(c)
+		if int(b.get("own", 0)) != 0 or arms == null or arms.total(int(e[0])) < int(e[1]):
+			return NEED_ARMS + int(e[0])
+	return -2
+
+## Row index of an arms row making `item`, tech-unlocked, and (full) with every input gettable.
+static func _row_for(c, b: Dictionary, d: Dictionary, item: int, full: bool) -> int:
+	var rows: Array = d.crafts
+	for i in rows.size():
+		var row: Dictionary = rows[i]
+		if not row.get("arms", false) or int(row.out) != item or not _tech_ok(c, row):
+			continue
+		if not full or _short(c, b, row) == -2:
+			return i
+	return -1
+
+static func _set_need(b: Dictionary, v: int) -> void:
+	if int(b.get("need", -2)) != v:
+		b["need"] = v
+
+static func _clear_need(b: Dictionary) -> void:
+	if b.has("need"):
+		b.erase("need")
+
+## The row this cycle makes, or -1 (idle: no order, tech-locked, or an input short; b.need says which).
+static func pick_row(c, b: Dictionary, d: Dictionary) -> int:
+	var rows: Array = d.crafts
+	if rows[0].get("arms", false):
+		var item := -1
+		if int(b.get("own", 0)) == 0:
+			var arms = _arms(c)
+			if arms == null:
+				_set_need(b, NEED_ORDERS)
+				return -1
+			item = arms.next_public_job(func(it: int) -> bool: return _row_for(c, b, d, it, true) >= 0)
+			if item >= 0:
+				_clear_need(b)
+				return _row_for(c, b, d, item, true)
+			item = arms.next_public_job(func(it: int) -> bool: return _row_for(c, b, d, it, false) >= 0)
+		else:
+			var market = _market(c)
+			item = market.next_job(int(b.id)) if market != null else -1
+			if item >= 0:
+				var i := _row_for(c, b, d, item, true)
+				if i >= 0:
+					_clear_need(b)
+					return i
+		var j := _row_for(c, b, d, item, false) if item >= 0 else -1
+		_set_need(b, _short(c, b, rows[j]) if j >= 0 else NEED_ORDERS)
+		return -1
+	# Res rows: rotate after the last row made; a row whose output an earlier row also makes
+	# yields to that earlier row when it can run (refinery: oil before coal).
+	var n := rows.size()
+	var start := int(b.get("rr", -1))
+	var first_ok := -1
+	for k in n:
+		var i := (start + 1 + k) % n
+		var row: Dictionary = rows[i]
+		if not _tech_ok(c, row):
+			continue
+		if first_ok < 0:
+			first_ok = i
+		if _short(c, b, row) != -2:
+			continue
+		for j in i:
+			if int(rows[j].out) == int(row.out) and _tech_ok(c, rows[j]) and _short(c, b, rows[j]) == -2:
+				i = j
+				break
+		_clear_need(b)
+		return i
+	_set_need(b, _short(c, b, rows[first_ok]) if first_ok >= 0 else NEED_ORDERS)
+	return -1
+
+## Haul one short input in; like colony._haul_in, but the buffer holds at least one full cycle
+## (vehicle rows need up to 45 steel; Automation.in_cap reads only the single "craft").
+static func _haul_row(c, a: Dictionary, b: Dictionary, r: int, need: int) -> bool:
+	var space: int = maxi(Automation.in_cap(b), need) - b.inp[r] - b.inp_inc[r]
+	var avail: int = c.stock[r] - c.stock_reserved[r]
+	if c.cit_host != null:
+		avail = mini(avail, c.cit_host.avail_for(b, r))
+	var n := mini(Defs.CARRY_MAX, mini(space, avail))
+	if n <= 0 or (space < 2 and b.inp[r] > 0):
+		return false
+	c.stock_reserved[r] += n
+	b.inp_inc[r] += n
+	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
+	return true
+
+static func think_crafts(c, a: Dictionary, b: Dictionary, d: Dictionary) -> void:
+	if int(d.get("power_use", 0)) > 0 and int(b.get("pw", 0)) <= 0:
+		a.wait = 60
+		return
+	var i := pick_row(c, b, d)
+	if i < 0:
+		a.wait = IDLE_WAIT
+		return
+	var row: Dictionary = d.crafts[i]
+	var missing := -1
+	var miss_n := 0
+	var waiting := false
+	for e in row["in"]:
+		var r: int = e[0]
+		if b.inp[r] < int(e[1]):
+			if b.inp_inc[r] > 0:
+				waiting = true
+			elif missing < 0:
+				missing = r
+				miss_n = int(e[1])
+	if missing < 0 and not waiting:
+		b["rr"] = i
+		a.task = {"k": "craft", "s": "go", "b": b.id, "rc": i}
+	elif missing >= 0 and _haul_row(c, a, b, missing, miss_n):
+		pass
+	else:
+		a.wait = 30 if waiting else 60
+
+static func arrive_crafts(c, a: Dictionary, b: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var d := Defs.bdef(b.kind)
+	var i := int(t.rc)
+	if not d.has("crafts") or i < 0 or i >= d.crafts.size():
+		c._end(a)
+		return
+	var row: Dictionary = d.crafts[i]
+	for e in row["in"]:
+		if b.inp[int(e[0])] < int(e[1]):
+			c._end(a)
+			return
+	var got: Array = []
+	if row.has("arms_in"):
+		var arms = _arms(c)
+		for e in row.arms_in:
+			if int(b.get("own", 0)) != 0 or arms == null or arms.total(int(e[0])) < int(e[1]):
+				_give_back(arms, got)
+				c._end(a)
+				return
+			for gn in arms.take_best(int(e[0]), int(e[1])):
+				got.append([int(e[0]), int(gn[0]), int(gn[1])])
+	for e in row["in"]:
+		b.inp[int(e[0])] -= int(e[1])
+	if got.size() > 0:
+		t.ai = got
+	t.w = true
+	a.work = int(row.ticks) * 100
+
+static func _give_back(arms, got: Array) -> void:
+	if arms == null:
+		return
+	for g in got:
+		arms.add(int(g[0]), int(g[1]), int(g[2]))
+
+static func finish_crafts(c, a: Dictionary, b: Dictionary) -> void:
+	var d := Defs.bdef(b.kind)
+	var i := int(a.task.rc)
+	if not d.has("crafts") or i < 0 or i >= d.crafts.size():
+		return
+	var row: Dictionary = d.crafts[i]
+	var n := int(row.n)
+	var out := int(row.out)
+	if not row.get("arms", false):
+		b.out[out] += n
+		c.produced[out] += n
+		return
+	var g := ArmsScr.grade_for(c, int(b.id))
+	if int(b.get("own", 0)) == 0:
+		var arms = _arms(c)
+		if arms != null:
+			arms.add(out, g, n)
+			arms.job_done(out)
+	else:
+		var market = _market(c)
+		if market != null:
+			market.made(int(b.id), out, g, n)
+
+static func release_crafts(c, t: Dictionary, b: Dictionary) -> void:
+	var d := Defs.bdef(b.kind)
+	var i := int(t.rc)
+	if not d.has("crafts") or i < 0 or i >= d.crafts.size():
+		return
+	for e in d.crafts[i]["in"]:
+		b.inp[int(e[0])] += int(e[1])
+	if t.has("ai"):
+		_give_back(_arms(c), t.ai)
+
+## What a menu workshop is waiting for: a Res id, NEED_ARMS + arms id, NEED_ORDERS, or -2 (nothing).
+static func waiting_for(b: Dictionary) -> int:
+	return int(b.get("need", -2))
+
+## "waiting for iron" / "waiting for artillery guns" / "no orders" / "" (for the UI, L16).
+static func waiting_text(b: Dictionary) -> String:
+	var v := waiting_for(b)
+	if v == NEED_ORDERS:
+		return "no orders"
+	if v >= NEED_ARMS and v - NEED_ARMS < ARMS_NAMES.size():
+		return "waiting for " + str(ARMS_NAMES[v - NEED_ARMS])
+	if v >= 0 and v < Defs.RES_NAMES.size():
+		return "waiting for " + str(Defs.RES_NAMES[v])
+	return ""
 
 ## Stage 3 checks for any worker before its normal job: fires come first; a building at its
 ## production target rests. True if it set a task or a wait.
@@ -250,6 +515,8 @@ static func status(c, b: Dictionary) -> String:
 			return "deposit used up"
 	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
 		return "no research set"
+	if b.workers > 0 and uses_crafts(d) and b.has("need"):
+		return waiting_text(b)
 	if Automation.target_reached(c, b):
 		return "target reached"
 	if int(d.get("power_use", 0)) > 0 and b.workers > 0 and int(b.get("pw", 0)) < 100:
