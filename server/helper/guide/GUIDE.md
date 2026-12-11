@@ -292,7 +292,7 @@ Skills:
 
 Qualifications (who may work where):
 - Most jobs are open to anyone. These need a skill level and/or a credential: Mine: Crafting 40 or School; Smelter: Crafting 40 or School; Machine shop: Crafting 40 or School; Research hut: School; School: Learning 40 and School; University: Learning 60 and a degree; Clinic: Healing 25 and School; Smithy: Crafting 30 or School; Arsenal: Crafting 30 or School; Arms factory: Crafting 50 and School; Vehicle factory: Crafting 50 and School. "Or" means either one is enough; "and" means both. The same rule applies to family hands, hires and the works crew, at public and private buildings alike.
-- Credentials: the School certificate (from a school) and three university degrees: School. A new world starts with nobody holding a degree, and a university lecturer must hold one; the research hut, school and clinic need schooled workers, so they stay empty until someone with the Medicine, Science, Engineering certificate takes the job.
+- Credentials: the School certificate (from a school) and three university degrees: Medicine, Science, Engineering. A new world starts with nobody holding a degree, and a university lecturer must hold one; the research hut, school and clinic need schooled workers, so they stay empty until someone with the School certificate takes the job.
 - An Arms factory or Vehicle factory needs one hand with the Engineering degree; without one it runs at 60%. An engineer on staff also adds 10 to the quality of what it makes (quality is the staff's skill level; arms of quality 75+ are the best grade, 50+ the middle one).
 - Placing a worker who does not qualify (Move, Add crew) is refused with a message such as "School needs Learning 40 and a School credential."
 
