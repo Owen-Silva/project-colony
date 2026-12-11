@@ -262,7 +262,7 @@ func refresh() -> void:
 		UiApi.family_ids(s).size(), UiApi.approval(s)])
 	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
 		var cr := UiApi.crew(s)
-		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay)))
+		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay), int(cr.get("places", -1))))
 	match current:
 		"laws": _refresh_laws(s)
 		"crew": _refresh_crew(s)
@@ -464,10 +464,10 @@ func _build_crew(pg: VBoxContainer) -> void:
 	hire_button.pressed.connect(func(): _send_crew(HIRE_FIRST, -1))
 	crew_rows = EUI.hbox(pg, 3)
 	var r1: HBoxContainer = crew_rows
-	EUI.cell(r1, "Places", 34)
-	var fire := EUI.button(r1, "Fire all")
-	fire.name = "CrewFireAll"
-	fire.pressed.connect(func(): _send_crew(0, -1))
+	var pl := EUI.cell(r1, "Places", 34)
+	pl.name = "CrewPlacesHead"
+	pl.tooltip_text = PLACES_TIP
+	pl.mouse_filter = Control.MOUSE_FILTER_PASS
 	var dn := EUI.button(r1, " - ")
 	dn.name = "CrewDown"
 	dn.pressed.connect(func(): _step_crew(-1, 0))
@@ -479,7 +479,7 @@ func _build_crew(pg: VBoxContainer) -> void:
 	var up5 := EUI.button(r1, "+5")
 	up5.name = "CrewUp5"
 	up5.pressed.connect(func(): _step_crew(5, 0))
-	EUI.cell(r1, "", 12)
+	EUI.cell(r1, "", 3)            # the same 3 px gap the Places group uses (was 12)
 	EUI.cell(r1, "Pay", 22)
 	var pdn := EUI.button(r1, " - ")
 	pdn.name = "PayDown"
@@ -489,10 +489,17 @@ func _build_crew(pg: VBoxContainer) -> void:
 	var pup := EUI.button(r1, " + ")
 	pup.name = "PayUp"
 	pup.pressed.connect(func(): _step_crew(0, 1))
+	EUI.cell(r1, "", 14)           # set apart: Fire all ends the row, away from the steppers
+	var fire := EUI.button(r1, "Fire all")
+	fire.name = "CrewFireAll"
+	fire.tooltip_text = "Set the places you pay for to 0 (public buildings keep their own jobs)"
+	fire.pressed.connect(func(): _send_crew(0, -1))
 	crew_status = EUI.label(pg, "")
 	crew_status.name = "CrewStatus"
 	crew_status.tooltip_text = "Adults volunteer when the pay is worth more to their family than their best other work."
 	crew_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	crew_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # the public-buildings sentence is long
+	GameTheme.set_min(crew_status, Vector2(PAGE_ART.x - 8, 0))
 	crew_cost = EUI.note(pg, "")
 	crew_cost.name = "CrewCost"
 	crew_hint = EUI.label(pg, "")
@@ -501,6 +508,16 @@ func _build_crew(pg: VBoxContainer) -> void:
 	crew_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(crew_hint, Vector2(PAGE_ART.x - 8, 0))
 	_build_roster(pg)
+
+const PLACES_TIP := "The places you set here. Public buildings add their own places on top while the public food can pay them."
+
+## The Works crew status line (also read by tests). places = UiApi.crew().places (citizens.crew_places): the slots
+## you set, or more while public buildings add their own jobs.
+static func crew_status_text(slots: int, places: int, hired: int) -> String:
+	if places > slots:
+		return "Hired: %d of %d places: the %d you set, plus %d job%s in public buildings." % [hired, places, slots,
+			places - slots, "" if places - slots == 1 else "s"]
+	return "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"]
 
 ## The hint shown when public works wait (also read by tests): "" = nothing to say.
 static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, food: int) -> String:
@@ -521,7 +538,7 @@ func _refresh_crew(s) -> void:
 	hire_button.visible = slots == 0
 	_put(crew_slots_label, str(slots))
 	_put(crew_pay_label, "%d meal%s a day" % [pay, "" if pay == 1 else "s"])
-	_put(crew_status, "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"])
+	_put(crew_status, crew_status_text(slots, int(cr.get("places", slots)), hired))
 	var food := 0
 	var cit = Contract.colony(s).cit
 	for r in Defs.FOOD_EAT_ORDER:
@@ -759,13 +776,18 @@ func _send_crew(slots: int, pay: int) -> void:
 	var cr := UiApi.crew(s)
 	var n := clampi(slots, 0, DC.CREW_SLOTS_MAX)
 	var p: int = int(cr.pay) if pay < 0 else clampi(pay, 0, 20)
-	_send({"type": "cit_crew", "slots": n, "pay": p}, crew_line(n, int(cr.hired), p))
+	var places := maxi(n, int(cr.get("places", n))) if n > 0 and p > 0 else n   # a guess until the next poll rewrites it
+	_send({"type": "cit_crew", "slots": n, "pay": p}, crew_line(n, int(cr.hired), p, places))
 
 const CREW_LINE_HEAD := "Works crew: "
-## The bottom status line after a crew order; _refresh_crew rewrites it from the sim each poll.
-static func crew_line(slots: int, hired: int, pay: int) -> String:
-	return "%s%d place%s, %d hired, %d meal%s a day each" % [CREW_LINE_HEAD, slots, "" if slots == 1 else "s", hired, pay,
-		"" if pay == 1 else "s"]
+## The bottom status line after a crew order; the poll rewrites it from the sim. places (UiApi.crew().places) above
+## slots = public buildings adding their own jobs, said the same way as the crew tab's status line.
+static func crew_line(slots: int, hired: int, pay: int, places: int = -1) -> String:
+	var meals := "%d meal%s a day each" % [pay, "" if pay == 1 else "s"]
+	if places > slots:
+		return "%s%d places (%d set + %d in public buildings), %d hired, %s" % [CREW_LINE_HEAD, places, slots,
+			places - slots, hired, meals]
+	return "%s%d place%s, %d hired, %s" % [CREW_LINE_HEAD, slots, "" if slots == 1 else "s", hired, meals]
 
 func _step_crew(d_slots: int, d_pay: int) -> void:
 	var s = _sim()

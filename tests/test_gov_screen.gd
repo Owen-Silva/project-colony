@@ -97,6 +97,15 @@ func test_law_effect_text(t) -> void:
 func test_crew_line(t) -> void:
 	t.check(GovScreen.crew_line(6, 6, 5) == "Works crew: 6 places, 6 hired, 5 meals a day each", GovScreen.crew_line(6, 6, 5))
 	t.check(GovScreen.crew_line(1, 0, 1) == "Works crew: 1 place, 0 hired, 1 meal a day each", GovScreen.crew_line(1, 0, 1))
+	t.check(GovScreen.crew_line(6, 6, 5, 6) == GovScreen.crew_line(6, 6, 5), "places == slots: the old footer")
+	t.check(GovScreen.crew_line(50, 144, 5, 144) ==
+		"Works crew: 144 places (50 set + 94 in public buildings), 144 hired, 5 meals a day each", GovScreen.crew_line(50, 144, 5, 144))
+	# v0.2.1 lane ownerflags: "Hired: 144 of 50" read as a bug; the total is citizens.crew_places(), said in words
+	t.check(GovScreen.crew_status_text(50, 144, 144) ==
+		"Hired: 144 of 144 places: the 50 you set, plus 94 jobs in public buildings.", GovScreen.crew_status_text(50, 144, 144))
+	t.check(GovScreen.crew_status_text(5, 6, 6).ends_with("plus 1 job in public buildings."), GovScreen.crew_status_text(5, 6, 6))
+	t.check(GovScreen.crew_status_text(3, 3, 2) == "Hired: 2 of 3 places filled" and
+		GovScreen.crew_status_text(1, 0, 0) == "Hired: 0 of 1 place filled", GovScreen.crew_status_text(3, 3, 2))
 
 func test_kind_roles(t) -> void:
 	t.check(UiApi.kind_role("storage") == "public" and UiApi.kind_role("town_hall") == "public", "depots and the hall are public")
@@ -153,18 +162,24 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	t.check(int(UiApi.crew(m.sim).slots) == 3 and g.crew_slots_label.text == "3" and not g.hire_button.visible,
 		"crew of 3 hired (sim %d, label %s)" % [int(UiApi.crew(m.sim).slots), g.crew_slots_label.text])
 	var cr3 := UiApi.crew(m.sim)
-	t.check(g.status_label.text == GovScreen.crew_line(3, int(cr3.hired), int(cr3.pay)), "status line reads the live crew: '%s'" % g.status_label.text)
+	t.check(g.status_label.text == GovScreen.crew_line(3, int(cr3.hired), int(cr3.pay), int(cr3.places)), "status line reads the live crew: '%s'" % g.status_label.text)
+	t.check(g.crew_status.text == GovScreen.crew_status_text(3, int(cr3.places), int(cr3.hired)), "crew status: '%s'" % g.crew_status.text)
+	var row: Control = g.crew_rows
+	t.check(row.get_child(row.get_child_count() - 1).name == "CrewFireAll", "Fire all ends the Places row")
+	var ph: Control = row.find_child("CrewPlacesHead", false, false)
+	t.check(ph != null and ph.tooltip_text.contains("Public buildings add their own places"), "Places tooltip")
 	_press(g.root, "CrewUp")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 4, "+ adds a place")
 	g.refresh()
 	var cr4 := UiApi.crew(m.sim)
-	t.check(g.status_label.text == GovScreen.crew_line(4, int(cr4.hired), int(cr4.pay)) and g.status_label.text.contains("4 places"),
+	t.check(g.status_label.text == GovScreen.crew_line(4, int(cr4.hired), int(cr4.pay), int(cr4.places)) and
+		(g.status_label.text.contains("4 places") or g.status_label.text.contains("4 set")),
 		"status line follows cit_crew: '%s'" % g.status_label.text)
 	g.show_tab("laws")                         # the crew line follows the sim on every tab, never a stale order
 	m.sim.colony.cit.gov.crew_slots = 5
 	g.refresh()
-	t.check(g.status_label.text.contains("5 places"), "crew status line live on the Laws tab: '%s'" % g.status_label.text)
+	t.check(g.status_label.text.contains("5 places") or g.status_label.text.contains("(5 set"), "crew status line live on the Laws tab: '%s'" % g.status_label.text)
 	g.show_tab("crew")
 	_press(g.root, "CrewFireAll")
 	_steps(m, 2)
