@@ -16,6 +16,8 @@ const Gov = preload("res://sim/citizens/gov.gd")
 const Planner = preload("res://sim/citizens/planner.gd")
 const Land = preload("res://sim/citizens/land.gd")
 const Barter = preload("res://sim/citizens/barter.gd")
+const Skills = preload("res://sim/citizens/skills.gd")
+const Jobs = preload("res://sim/citizens/jobs.gd")
 
 const RES := DC.RES
 const BP := DC.BP
@@ -29,6 +31,11 @@ var gov = null           # Gov
 var planner = null
 var land = null
 var barter = null
+# v0.2.1 jobs (lane v021-J1, research/jobs-plan.md): OFF by default. Off = no state, no save key, no hash row, no
+# decision changed (every hook below is behind `if jobs_on`). jobs_switch_on() turns it on for good.
+var jobs_on := false
+var sk = null            # Skills (only while jobs_on)
+var jobs = null          # Jobs (only while jobs_on); sim/army/arms.gd reads jobs.quality_of(bid)
 var pub := PackedInt64Array()          # the public stockpile's share of stock
 var short_days := PackedInt32Array()   # market days running each good was short
 var short_bp := PackedInt32Array()     # the value signal that gives (choices.gd)
@@ -137,7 +144,41 @@ func form_landing(groups: Array) -> void:
 			people += 1
 		_queue(hid)
 	_rebuild_index()
+	if jobs_on:
+		jobs.seed_landing(self, groups, int(host.cit_day()))
 	log_line("Landing: %d families, %d people" % [groups.size(), people])
+
+## v0.2.1 jobs: switch wage jobs and skills on (idempotent; never off again). A new game calls it with
+## seed_old = false before form_landing (the landing seeds by hash); a world that ran without jobs (an old save, or a
+## game started before the switch) calls it with seed_old = true: skills come from the work everyone is doing now.
+func jobs_switch_on(seed_old: bool = true) -> void:
+	if jobs_on:
+		return
+	jobs_on = true
+	sk = Skills.new()
+	jobs = Jobs.new()
+	jobs.sk = sk
+	var day: int = int(host.cit_day())
+	jobs.last_day = day
+	if seed_old and hh != null:
+		jobs.seed_old(self, day)
+	log_line("Wage jobs and skills are on: families may hire hands for their businesses")
+
+## v0.2.1 jobs, view read: {} with jobs off, else skills (level, label per family), credentials, employer, wage,
+## notice day and the open application.
+func jobs_info(aid: int) -> Dictionary:
+	if not jobs_on:
+		return {}
+	var lv: Array = []
+	for s in DC.SK_COUNT:
+		lv.append(sk.level(aid, s))
+	return {"levels": lv, "cred": sk.cred_of(aid), "emp": jobs.employer(aid), "wage": jobs.wage_of(aid),
+		"notice": jobs.notice[aid] if aid > 0 and aid < jobs.na else 0,
+		"app": jobs.app[aid] if aid > 0 and aid < jobs.na else 0}
+
+## v0.2.1 jobs: may aid work a building of `kind` (DC.QUAL_OF_KIND)? Always true with jobs off.
+func jobs_qualifies(aid: int, kind: String) -> bool:
+	return not jobs_on or jobs.qualifies(aid, kind)
 
 # --- Tick -------------------------------------------------------------------------------------------------------
 
@@ -176,6 +217,8 @@ func step(tick: int) -> void:
 		_poll_siting(tick)
 	land.step(tick)
 	_market_step(day, heavy)
+	if jobs_on:
+		jobs.step(self, day, heavy)
 
 ## Lane charter-handover: a chartered town's step. The works crew is still paid (it staffs the public buildings) and
 ## the land still grows back; families no longer review, plan, build or trade (the economy does).
@@ -262,6 +305,8 @@ func _step_prof(tick: int) -> void:
 	land.step(tick)
 	t = _lap(5, t)
 	_market_step(day, heavy)
+	if jobs_on:
+		jobs.step(self, day, heavy)
 	_lap(6, t)
 
 func _lap(k: int, t: int) -> int:
@@ -299,6 +344,10 @@ func _review(hid: int, event: bool) -> bool:
 			hh.plan_state[hid] = DC.Plan.BUILDING
 		_grant(hid)
 	_crew_trim(hid)
+	if jobs_on:
+		var dj: int = int(host.cit_day())
+		for aid in hh.members[hid]:
+			jobs.credit(self, aid, dj)
 	ch.review(self, hid, _tick)
 	gov.update_approval(self, hid)
 	gov.update_petition(self, hid)
@@ -683,6 +732,8 @@ func _holds_plan_goods(h: int) -> bool:
 
 func set_job(aid: int, job: int, jt: int) -> void:
 	host.cit_set_job(aid, job, jt)
+	if jobs_on:
+		jobs.on_job_change(aid, job, jt)
 	var ci := _crew.find(aid)
 	if job == DC.Job.CREW and ci < 0:
 		var i := 0
@@ -955,6 +1006,8 @@ func on_agent_added(aid: int, parent_aid: int, arrival: bool = false) -> void:
 			host.cit_set_home(aid, hh.home[hid])
 		if arrival:              # phase 1: a migrant group is one family; the others join the first one's household
 			count_stat("arrivals")
+			if jobs_on:
+				jobs.seed_arrival(self, aid, int(host.cit_day()))
 		else:
 			log_line("A baby was born to Family %d" % hh.crest[hid])
 			count_stat("births")
@@ -964,10 +1017,14 @@ func on_agent_added(aid: int, parent_aid: int, arrival: bool = false) -> void:
 		_join(aid, hid)
 		log_line("A settler arrived and founded Family %d" % hh.crest[hid])
 		count_stat("arrivals")
+		if jobs_on:
+			jobs.seed_arrival(self, aid, int(host.cit_day()))
 	_queue(hid)
 
 func on_agent_removed(aid: int) -> void:
 	count_stat("deaths")
+	if jobs_on:
+		jobs.on_agent_removed(aid)
 	var hid := household_of(aid)
 	var ci := _crew.find(aid)
 	if ci >= 0:
@@ -1013,6 +1070,8 @@ func on_building_done(bid: int) -> void:
 func on_building_removed(bid: int) -> void:
 	var own: int = _bown[bid] - 1 if bid > 0 and bid < _bown.size() and _bown[bid] > 0 else 0
 	var kind: String = _bkind[bid] if bid > 0 and bid < _bkind.size() else ""
+	if jobs_on:
+		jobs.on_building_removed(self, bid)
 	_unindex(bid)
 	if own <= 0 or not hh.is_alive(own):
 		return
@@ -1215,7 +1274,13 @@ func to_save() -> Dictionary:
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
 		"evq": Array(_evq), "crew": Array(_crew), "crew_day": Array(_crew_day), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged(_dry_save()).merged({"chartered": 1} if chartered else {})
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
+
+## v0.2.1 jobs: the "jobs" key only while jobs are on (a save without jobs is byte-identical to before).
+func _jobs_save() -> Dictionary:
+	if not jobs_on:
+		return {}
+	return {"jobs": {"on": 1, "sk": sk.to_save(), "jb": jobs.to_save()}}
 
 func _dry_save() -> Dictionary:
 	if _dry.is_empty():
@@ -1278,6 +1343,16 @@ func from_save(d: Dictionary) -> void:
 	for i in range(0, dr.size() - 1, 2):
 		_dry[int(dr[i])] = int(dr[i + 1])
 	chartered = int(d.get("chartered", 0)) == 1
+	var jd: Dictionary = d.get("jobs", {})
+	jobs_on = int(jd.get("on", 0)) == 1
+	sk = null
+	jobs = null
+	if jobs_on:
+		sk = Skills.new()
+		sk.from_save(jd.get("sk", {}))
+		jobs = Jobs.new()
+		jobs.sk = sk
+		jobs.from_save(jd.get("jb", {}))
 
 static func _ints(src: Array, n: int) -> Array:
 	var out: Array = []
@@ -1307,4 +1382,6 @@ func canonical() -> Array:
 		out.append(["crew_day", Array(_crew_day)])
 	if chartered:
 		out.append(["chartered"])
+	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
+		out.append(["jobs", sk.canonical(), jobs.canonical()])
 	return out

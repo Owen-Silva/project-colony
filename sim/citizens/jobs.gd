@@ -504,10 +504,10 @@ func seek(c, aid: int, ls: int, held_job: int, held_value: int, meal: int, day: 
 		return
 	_ga(aid)
 	var mine: int = c.household_of(aid)
-	var free: bool = held_job == DC.Job.NONE or held_value <= 0
+	var loose: bool = held_job == DC.Job.NONE or held_value <= 0
 	if held_job == DC.Job.HIRED and emp[aid] > 0:
 		if notice[aid] > 0 or unpaid[aid] > 0:
-			free = true
+			loose = true
 		elif day - hired[aid] < DC.MIN_STAY_DAYS:
 			return
 	var best := 0
@@ -531,7 +531,7 @@ func seek(c, aid: int, ls: int, held_job: int, held_value: int, meal: int, day: 
 			best = bid
 	if best == 0:
 		return
-	if not free and bv * DC.BP <= held_value * (DC.BP + DC.JOB_SWITCH_BP):
+	if not loose and bv * DC.BP <= held_value * (DC.BP + DC.JOB_SWITCH_BP):
 		return
 	if app[aid] == best:
 		app_day[aid] = day

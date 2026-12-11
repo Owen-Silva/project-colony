@@ -94,6 +94,8 @@ func review(c, h: int, tick: int) -> int:
 		_needs(-1)
 		_values()
 		made += _work_pass(tick)
+	if c.jobs_on:        # v0.2.1 jobs (J1): the owner posts openings / lets hands go with this family's values
+		c.jobs.owner_review(c, self, h, maxi(v[FOOD], int(DC.BASE_VP[FOOD])), int(c.host.cit_day()))
 	_c = null
 	return made
 
@@ -388,6 +390,8 @@ func _work_pass(tick: int) -> int:
 		var ls: int = wls[i]
 		var cur_job: int = wjob[i]
 		var cur_jt: int = wjt[i]
+		if cur_job == DC.Job.STUDY:
+			continue     # v0.2.1 jobs: a student's day belongs to the school (J3a), not the family's work pass
 		if cur_job == DC.Job.CREW and _c.crew_held(aid) and _c.hh.hungry[hid] == 0 and _crew_pay_can(true) > 0:
 			continue     # lane cit-idle r2: hired for the day, stays till paid at sunrise (unless hungry or unpaid)
 		_food_sat(i)
@@ -417,6 +421,8 @@ func _work_pass(tick: int) -> int:
 			var mine: bool = cur_job == DC.Job.BUILDING and cur_jt == own_ids[j]
 			if not mine and own_workers[j] >= own_cap[j]:
 				continue
+			if not mine and _c.jobs_on and not _c.jobs.qualifies(aid, kind):
+				continue     # v0.2.1 jobs: the qualification gate (DC.QUAL_OF_KIND) holds for family hands too
 			_consider(DC.Job.BUILDING, own_ids[j], _bld_value(kind, ls), cur_job, cur_jt)
 		for k in DC.COMMONS.size():
 			var r: int = int(DC.COMMONS[k][0])
@@ -434,6 +440,8 @@ func _work_pass(tick: int) -> int:
 				continue
 			_consider(DC.Job.BOUNTY, int(b.id), _bounty_meals(int(b.id), ls) * maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
 				cur_job, cur_jt)
+		if cur_job == DC.Job.HIRED and _c.jobs_on:   # v0.2.1 jobs: the hired job is worth its wage to the family
+			_consider(DC.Job.HIRED, cur_jt, _c.jobs.wage_value(aid, maxi(v[FOOD], int(DC.BASE_VP[FOOD]))), cur_job, cur_jt)
 		if _bj == DC.Job.NONE:
 			_next_work(cur_job, cur_jt, builders)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
@@ -474,6 +482,9 @@ func _work_pass(tick: int) -> int:
 			else:
 				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
 					aid, _job_name(_bn), _bv, _job_name(_sn), _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+		if _c.jobs_on:   # v0.2.1 jobs: apply to a better-paid opening (jobs.gd fills it; this never sets a job)
+			_c.jobs.seek(_c, aid, ls, wjob[i], _bv if go else maxi(_cv, 0), maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
+				int(_c.host.cit_day()))
 	_needs(-1)
 	_values()
 	return made
@@ -536,6 +547,8 @@ func _job_name(n: PackedInt32Array) -> String:
 			return "build their %s" % _c.hh.plan_kind[hid]
 		DC.Job.CREW:
 			return "join the works crew"
+		DC.Job.HIRED:
+			return "keep their hired job at the %s" % (_c._bkind[n[1]] if n[1] > 0 and n[1] < _c._bkind.size() else "")
 		DC.Job.BOUNTY:
 			var b: Dictionary = _c.gov.bounty(n[1])
 			return "take bounty %d on %s" % [n[1], Defs.RES_NAMES[int(b.res)] if not b.is_empty() else "goods"]
@@ -768,6 +781,8 @@ func _choose_project(tick: int) -> bool:
 			return _start(f, _food_why(), tick)
 	if limit_hit:
 		return false
+	if _c.jobs_on and _business_count() >= DC.MAX_BUSINESSES:
+		return false     # v0.2.1 jobs: a family runs at most MAX_BUSINESSES; more work is found as a hired hand
 	# 3-4. Raw buildings and workshops for goods short at market day after day, under the same coordinated entry.
 	if food_ok and workers.size() >= 2:
 		for kind in DC.RAW_KINDS + DC.WORKSHOP_KINDS:
@@ -788,6 +803,14 @@ func _choose_project(tick: int) -> bool:
 	if best == "":
 		return false
 	return _start(best, why, tick)
+
+## v0.2.1 jobs: the family's businesses (own buildings of a business kind, finished or not).
+func _business_count() -> int:
+	var n := 0
+	for k in own_kind:
+		if DC.is_business(k):
+			n += 1
+	return n
 
 ## Lane cit-idle r2 (B): a family storage is worth building now (see _choose_project).
 func _store_full_job(tick: int) -> bool:
