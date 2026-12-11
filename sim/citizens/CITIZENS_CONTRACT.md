@@ -402,14 +402,16 @@ only, never a building; any other job is still refused) and `Colony._think` send
 before the children's play think, so seated children attend under the colony host as well.
 
 **The work-day unit (lane v021-hooks).** Skill growth (`skills.gain`, `skills.days`) and school attendance
-(`schools.days_done`, graduation) count one design day per `DC.WORK_DAY` worked ticks (630 =
-`DAY_WORK_TICKS / WORK_DAY_DIV`, `WORK_DAY_DIV` = 20). Source: the colony host counts a worked tick only while
-hands are on the job (`Colony._work` -> `work_jobs`; walking, hauling and meals are not work), and hires at a
-forager post through a whole working day logged 540-770 such ticks (lane v021-jobsbal probe 4, seed 12, Chill);
-tests/test_citizens_jobs_host.gd `test_jobs_host_work_day_unit` measures it again and prints CITWORKDAY. Every other
-source of worked ticks is put on that scale: a school sit counts `STUDY_SIT / WORK_DAY_DIV` (3; a whole working day
-at school = 630) and a host without `cit_take_worked` (host_stub) counts elapsed ticks x `WORK_DAY / Defs.DAY_TICKS`
-(a whole game day = 630). So a full-time worker or student gains one design day a game day on either host.
+(`schools.days_done`, graduation) count one design day per `DC.WORK_DAY` worked ticks (3150 =
+`DAY_WORK_TICKS / WORK_DAY_DIV`, `WORK_DAY_DIV` = 4). Source: the colony host counts a worked tick only while
+hands are on the job (`Colony._work` -> `work_jobs`; walking, hauling and meals are not work), and over one whole
+game day the working adults of a jobs-on town logged 2841-4630 such ticks, median 3625 (tests/test_citizens_jobs_host.gd
+`test_jobs_host_work_day_unit`, which prints CITWORKDAY and keeps the median within WORK_DAY / 3 .. 3 x WORK_DAY).
+Lane v021-jobsbal probe 4's 540-770 "a day" was one household review (`REVIEW_TICKS` 3600; `jobs.credit` takes the
+counter at every review). Every other source of worked ticks is put on that scale: a school sit counts
+`STUDY_SIT / WORK_DAY_DIV` (15; a whole working day at school = 3150) and a host without `cit_take_worked`
+(host_stub) counts elapsed ticks x `WORK_DAY / Defs.DAY_TICKS` (a whole game day = 3150). So a full-time worker or
+student gains about one design day a game day on either host.
 `DAY_WORK_TICKS` itself is unchanged (production units, the stub's UNIT, prices).
 
 **Qualifications (jobs on).** `may_staff`, `cit_set_post` and `_staff_step` (a free crew member must qualify for

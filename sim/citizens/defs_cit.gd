@@ -62,14 +62,16 @@ const COMMONS_PCT := 60             # gathering by hand = 60 % of the building's
 const DAY_WORK_TICKS := Defs.NIGHT_START   # working ticks in a game day (12600)
 ## The work-day unit (lane v021-hooks): WORK_DAY worked ticks = one design day of skill growth (skills.gain / days)
 ## and of school attendance (schools.gd). The colony host counts a worked tick only while hands are on the job
-## (Colony._work -> host_colony.work_jobs; walking, hauling and meals are not work): hires at a forager post through
-## a whole working day logged 540-770 ticks (lane v021-jobsbal probe 4, seed 12, Chill), about 1/20 of
-## DAY_WORK_TICKS. So WORK_DAY = DAY_WORK_TICKS / WORK_DAY_DIV = 630, and every other worked-tick source is put on
-## the same scale: a school sit (host_colony.STUDY_SIT = 60 ticks there) counts STUDY_SIT / WORK_DAY_DIV = 3, so a
-## student sitting the whole working day counts 630; a host without cit_take_worked (the test stub) counts elapsed
-## ticks x WORK_DAY / Defs.DAY_TICKS (a whole game day = 630). A full-time worker or student = one day per game day.
-const WORK_DAY_DIV := 20
-const WORK_DAY := DAY_WORK_TICKS / WORK_DAY_DIV   # 630
+## (Colony._work -> host_colony.work_jobs; walking, hauling and meals are not work). Measured over one whole game day
+## (test_citizens_jobs_host test_jobs_host_work_day_unit, CITWORKDAY seed 22): working adults logged 2841-4630 such
+## ticks, median 3625, about 1/4 of DAY_WORK_TICKS. (Lane v021-jobsbal probe 4's 540-770 was one household review,
+## REVIEW_TICKS 3600: jobs.credit takes the counter at every review, five a day.) So WORK_DAY = DAY_WORK_TICKS /
+## WORK_DAY_DIV = 3150, and every other worked-tick source is put on the same scale: a school sit
+## (host_colony.STUDY_SIT = 60 ticks there) counts STUDY_SIT / WORK_DAY_DIV = 15, so a student sitting the whole
+## working day counts 3150; a host without cit_take_worked (the test stub) counts elapsed ticks x WORK_DAY /
+## Defs.DAY_TICKS (a whole game day = 3150). A full-time worker or student = about one day per game day.
+const WORK_DAY_DIV := 4
+const WORK_DAY := DAY_WORK_TICKS / WORK_DAY_DIV   # 3150
 const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
