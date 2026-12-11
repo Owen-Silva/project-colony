@@ -202,6 +202,8 @@ func _cit_world(seed := 41):
 	_keep.append(s)
 	s.new_game(seed)
 	Sim.citizens_new_worlds = false
+	if not bool(s.colony.cit.jobs_on):
+		s.colony.cit.jobs_switch_on()               # the stump petition is a v0.2.1 (jobs on) petition
 	for i in 3:
 		s.step()
 	return s

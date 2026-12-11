@@ -1721,13 +1721,13 @@ func _tick_hero_gather() -> void:
 func hero_step(p: Vector2i) -> String:
 	var tk := Defs.tkey(p.x, p.y)
 	var cur: int = world.tile(p.x, p.y)
-	if (Defs.GATHER.has(cur) or Defs.DIG.has(cur)) and not world.blocked.has(tk):   # lane v021-qol2: stumps dug out
+	if Defs.GATHER.has(cur) and not world.blocked.has(tk):
 		return "cut"
-	if colony == null or colony.ground.is_empty():
-		return ""
-	var g = colony.ground.get_pile(tk)
+	# Lane v021-qol2: a stump is dug out only once nothing lies on it, so felling a tree (trunk, logs, pick up) ends
+	# with the stump left standing; working the bare stump again digs it out.
+	var g = null if colony == null or colony.ground.is_empty() else colony.ground.get_pile(tk)
 	if g == null:
-		return ""
+		return "cut" if Defs.DIG.has(cur) and not world.blocked.has(tk) else ""
 	if int(g[Hauling.K]) == Hauling.TRUNK:
 		return "buck"
 	return "take" if colony.ground.free_units(tk) > 0 else ""

@@ -1779,6 +1779,8 @@ func _think(a: Dictionary) -> void:
 	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
 		return
+	if cit_host != null and orders != null and int(a.get("gov", 0)) == 1 and orders.crew_dig(self, a):
+		return                                     # lane v021-qol2: the crew dig out a granted stump petition first
 	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
 		return
 	if a.b != 0:

@@ -133,6 +133,7 @@ var _w_tap_t := -10.0
 var _sprint_latched := false
 var _left_held := false
 var _left_mode := ""          # "", "gather", "attack" (a creature), "swing" (nearest in reach), "decon"
+var _left_dig := false        # lane v021-qol2: the gather press began on a stump (holding on digs stumps; else it never does)
 var _decon_id := 0
 var decon_t := 0.0            # seconds held on the building being taken down
 var _right_held := false
@@ -2011,6 +2012,7 @@ func _left_press(sp: Vector2) -> void:
 		return
 	if my_hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
+		_left_dig = Defs.DIG.has(sim.world.tile(t.x, t.y))
 
 func _left_released() -> void:
 	_left_held = false
@@ -2368,8 +2370,9 @@ func _update_gather() -> void:
 	if _left_held and _left_mode == "gather" and not _modal() and move_override == null and not map_view.visible \
 			and MeView.hero_down(sim, me) == 0 and not title.visible:
 		var mt := screen_to_tile(_mouse_pos())
-		if (sim.can_hero_gather(mt) if me == 0 else sim.can_hero_gather_for(mt, me)) and _dist(mt) <= break_reach():
-			want = Defs.tkey(mt.x, mt.y)
+		if (sim.can_hero_gather(mt) if me == 0 else sim.can_hero_gather_for(mt, me)) and _dist(mt) <= break_reach() \
+				and (_left_dig or not Defs.DIG.has(sim.world.tile(mt.x, mt.y)) or MeView.hero_gather(sim, me) == Defs.tkey(mt.x, mt.y)):
+			want = Defs.tkey(mt.x, mt.y)   # lane v021-qol2: holding on after a tree falls leaves its stump standing
 	var stale: bool = want >= 0 and MeView.hero_gather(sim, me) != want and sim.tick > _sent_gather_tick + 1
 	if want != _sent_gather or stale:
 		_sent_gather = want

@@ -237,6 +237,7 @@ func scene_test_qol2_night_slept_exact(t) -> void:
 	s.day_time = Defs.NIGHT_START + 30
 	t.check(_shelter_by_hero(s), "test setup: no shelter spot by the hero")
 	_beds_for_all(s)
+	s.hero_guard = Defs.DAY_TICKS                    # no night stalker / cold wakes the hero: this test is the clean night
 	var twin = Sim.new()
 	twin.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 	t.check(twin.state_hash() == s.state_hash(), "test setup: the twin does not start equal")

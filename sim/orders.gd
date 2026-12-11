@@ -81,6 +81,7 @@ var next_area := 1
 var _ex = null                 # lane integ3: the Sim's explore (set by apply(); not saved) or null = all explored
 var _open: Array = []         # lane command: open area ids, highest priority first, then oldest (derived, not saved)
 var _open_dirty := true
+var _open_dig := 0            # lane v021-qol2: open "stumps" areas among _open (derived, not saved)
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
 var probe_spent := 0          # bench / tests only: expansions the sliced searches used in the last tick that ran one
 var pick_spent := 0           # listed tiles the area picks went through this tick (PICK_VISITS caps it)
@@ -439,9 +440,12 @@ func _cancel(c, ar: Dictionary, misfits: bool) -> void:
 func _rebuild_open() -> void:
 	_open_dirty = false
 	_open.clear()
+	_open_dig = 0
 	for id in _sorted(areas):
 		if int(areas[id].get("open", 0)) != 0:
 			_open.append(id)
+			if String(areas[id].kind) == "stumps":
+				_open_dig += 1
 	_open.sort_custom(func(p, q):
 		var pp := int(areas[p].prio)
 		var qp := int(areas[q].prio)
@@ -599,7 +603,7 @@ func think(c, a: Dictionary) -> bool:
 ## True = they took work (they may stand for a few ticks while the path search runs).
 ## Lane integ3: `haul_d` >= 0 = a Normal area tile is taken only when it is nearer (tile distance) than the
 ## hauling job this colonist would do instead (see free_pick_vs_haul); a tie goes to hauling.
-func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
+func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1, only: String = "") -> bool:
 	if areas.is_empty():
 		return false
 	if _open_dirty:
@@ -617,6 +621,8 @@ func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 			continue
 		if int(ar.prio) < min_prio:
 			break
+		if only != "" and String(ar.kind) != only:
+			continue
 		if int(ar.paused) != 0 or int(ar.get("full", 0)) > int(c.tick) or not _room(c, String(ar.kind)):
 			continue
 		_budget_tick(c)
@@ -634,6 +640,16 @@ func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 		a.wait = 0
 		return _launch(c, a, {"k": "free", "area": int(aid)}, task)
 	return false
+
+## Lane v021-qol2: a granted stump petition (an open "stumps" area, sim/citizens/gov.gd _grant_stumps) is a promise
+## to a family: the crew go dig before their own work, posts included (Colony._think). False at once while none is
+## open, so nothing else changes.
+func crew_dig(c, a: Dictionary) -> bool:
+	if areas.is_empty():
+		return false
+	if _open_dirty:
+		_rebuild_open()
+	return _open_dig > 0 and free_pick(c, a, 0, -1, "stumps")
 
 ## Lane integ3 (lead's rule): High areas beat hauling (Colony._think_idle asks free_pick(.., 2) first), NORMAL
 ## areas compete with hauling, nearest job first, LOW areas come after hauling (the last free_pick). Called by

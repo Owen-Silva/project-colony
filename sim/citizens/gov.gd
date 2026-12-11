@@ -216,8 +216,9 @@ func update_petition(c, hid: int) -> void:
 		want = PET_CAMPFIRE
 	elif c.host.cit_depots().size() == 0:
 		want = PET_DEPOT
-	elif hh.home[hid] > 0 and (cur == PET_STUMPS or (cur == "" and hh.pet_quiet[hid] == 0)):
-		# Lane v021-qol2: stumps crowding the home plot (no stump left = met). Only scanned while it can matter.
+	elif bool(c.jobs_on) and hh.home[hid] > 0 and (cur == PET_STUMPS or (cur == "" and hh.pet_quiet[hid] == 0)):
+		# Lane v021-qol2: stumps crowding the home plot (no stump left = met). Only scanned while it can matter. A
+		# v0.2.1 petition: worlds without jobs (old saves) keep their v0.2.0 petitions exactly (CIT_JOBS off_control).
 		var n := _home_stumps(c, hid)
 		if n >= DC.PET_STUMPS_MIN or (n > 0 and cur == PET_STUMPS):
 			want = PET_STUMPS
