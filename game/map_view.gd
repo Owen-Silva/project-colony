@@ -122,6 +122,8 @@ var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
 var _keys_panel: PanelContainer     # the map's key list card, bottom right (V-9)
 var _key_labels: Array[Label] = []  # key | action labels, row by row
+var army_keys := false              # main, every frame: squads are picked on the map, so the card lists ARMY_KEYS
+var _keys_army := false             # what the labels show now
 var _power_box: PanelContainer      # the power legend's card (holds _power_legend + the colour key)
 var _power_swatches: Array[Control] = []
 var _legend_src := ""               # PowerOverlay.summary the legend was last built from
@@ -279,6 +281,7 @@ func _ready() -> void:
 func _build_wp_panel(holder: Control) -> void:
 	_wp_panel = PanelContainer.new()
 	_wp_panel.name = "WaypointPanel"
+	_wp_panel.add_to_group(&"banner_dodge")   # the STORAGE FULL banner keeps clear of the list
 	GameTheme.apply(_wp_panel)
 	_wp_panel.theme_type_variation = &"GamePanel"
 	_wp_panel.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks on the list never reach the map
@@ -513,6 +516,12 @@ func update_frame(_delta: float) -> void:
 			_legend_src = src
 			_power_legend.text = legend_text(src)
 			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
+	if army_keys != _keys_army and _key_labels.size() == MAP_KEYS.size() * 2:
+		_keys_army = army_keys
+		var rows: Array = ARMY_KEYS if army_keys else MAP_KEYS
+		for i in rows.size():
+			for j in 2:
+				_key_labels[i * 2 + j].text = rows[i][j]
 	# lane worldview2: also when the key card's minimum size moved after its last layout. A window resize lays out
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
@@ -1453,6 +1462,8 @@ func _draw_overlay() -> void:
 		return
 	var o := _overlay
 	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
+	if c != null and ppt >= ROAD_MIN_PPT and "roads" in c and not c.roads.is_empty():
+		_draw_roads(o, c.roads)
 	var cr := colony_outline_rect()
 	if cr.has_area():
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
@@ -1470,6 +1481,26 @@ func _draw_overlay() -> void:
 	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
 	draw_hero(o, self, sim)
 
+const ROAD_MIN_PPT := 3.0                        # roads show once a tile is 3 px (zoom 3x and closer)
+const ROAD_COL := Color(0.80, 0.65, 0.42)        # packed dirt, the world's road tiles
+const ROAD_SHADE := Color(0.55, 0.40, 0.25)      # the lower lip (6x and closer)
+
+## My colony's roads, so a blockade can be aimed across one (v0.2.1 map-command: the map showed no roads).
+## One rect per road tile in view; the nearest wrapped copy, as every map mark.
+func _draw_roads(o: Control, roads: Dictionary) -> void:
+	var w := Defs.WORLD_W
+	var view := Rect2(Vector2(-ppt, -ppt), size + Vector2(ppt, ppt))
+	var cell := Vector2(ppt, ppt)
+	var lip := floorf(ppt / 6.0)
+	for k in roads:
+		var key := int(k)
+		var sp := tile_pos_to_screen(float(key % w), float(key / w))
+		if not view.has_point(sp):
+			continue
+		o.draw_rect(Rect2(sp, cell), ROAD_COL)
+		if lip > 0.0:
+			o.draw_rect(Rect2(sp + Vector2(0, ppt - lip), Vector2(ppt, lip)), ROAD_SHADE)
+
 const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
 ## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
@@ -1477,6 +1508,11 @@ static var _ICON_NAMES := {}
 const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "open building"],
 	["Right-click", "place / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
 	["P", "power overlay"], ["M, Esc", "close the map"]]
+## v0.2.1 fix: the same card while squads are picked (map_overlays.map_key: B / H / ... are then the army's tools, not
+## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
+const ARMY_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Right-click", "order the squads"],
+	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X", "hold / retreat"],
+	["Ctrl+A", "all my squads"], ["M, Esc", "close the map"]]
 const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
 const HERO_HALO_PX := 3.0   # light rim around it

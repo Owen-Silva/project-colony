@@ -411,7 +411,7 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 	for ck in touched:
 		_remember(world, ck, touched[ck] & ~int(live.get(ck, 0)))
 		fog_dirty[ck] = true
-	version += 1
+	version += 1   # every call, even with no change: sim/trade.gd rescans contact when this moves (skipping it drifted lockstep fixtures)
 
 ## Remembered cells (bits) of a chunk take the world's diffs as they are now.
 func _remember(world, ck: int, bits: int) -> void:

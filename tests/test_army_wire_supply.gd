@@ -20,6 +20,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const Defences = preload("res://sim/army/defences.gd")
 const Supply = preload("res://sim/army/supply.gd")
+const Arms = preload("res://sim/army/arms.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 
 const SEED_S := 6161
@@ -141,10 +142,13 @@ func test_wsup_burn_away_refill_home(t) -> void:
 	var am: int = a.ammomax[u]
 	t.check(am > 0, "archers carry rounds")
 	a.ammo[u] = 0
+	s.colony.arms.add(Arms.Arms.ARROWS, 0, am * 2 + 10)   # L11 (L8 item 1): home top-ups draw the colony's arrows
+	var arrows0: int = s.colony.arms.total(Arms.Arms.ARROWS)
 	_bring_home(s, 0, r)
 	for i in 40:
 		s.step()
 	t.check(not sp.is_away(sq), "H3: back inside the colony = home")
+	t.check(s.colony.arms.total(Arms.Arms.ARROWS) <= arrows0 - am, "home: the archer's rounds came out of the colony's arrows")
 	t.check(sp.amount(sq, "food", s.tick) == Supply.SQUAD_FOOD_CAP, "home: food refilled to cap")
 	t.check(int(a.squads.food[sq]) == Supply.SQUAD_FOOD_CAP / 10, "home: squads.food full again")
 	t.check(int(a.ammo[u]) == am, "home: top_up_units gave the archer its rounds back (%d / %d)" % [int(a.ammo[u]), am])

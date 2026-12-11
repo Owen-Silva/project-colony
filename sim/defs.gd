@@ -530,6 +530,20 @@ const BUILDINGS_ARMY := {
 		"build": 450, "tech": "machining", "wood": false, "ammo": 300, "cat": "Defence", "desc": "Fires at enemies in range while it has ammo. Colonists bring more."},
 	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 90, "tech": "smelting", "wood": false, "hp": 80, "cat": "Defence", "desc": "Hurts and slows the first enemy to step on it. Re-arming takes 1 iron."},
+	# v0.2.1 L11 (L10 item 4; army-modern s6): the modern pieces (tech "fortification"; cost == Walls.cost, so they pay
+	# STEEL) and the landmine (tech "explosives"; "piece" "" = a defences trap laid with the "mine" command; it costs
+	# 1 LANDMINE from the armoury, so no stock cost here). Not in BUILD_ORDER_ARMY / CATALOG_ORDER_ARMY: the army
+	# menu (lane L16) decides where they show. Upgrades in place: the wall_upgrade command (Walls.UPGRADE).
+	"concrete_wall": {"name": "Concrete wall", "piece": "concrete_wall", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0],
+		"build": 240, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "Reinforced concrete. Shrugs off small arms and fire."},
+	"bunker":     {"name": "Bunker", "piece": "bunker", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0],
+		"build": 900, "tech": "fortification", "wood": false, "garrison": 4, "cat": "Defence", "desc": "Holds four soldiers behind thick concrete; they shoot further."},
+	"mg_nest":    {"name": "MG nest", "piece": "mg_nest", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 6, 0, 6, 0, 0, 0, 0, 0],
+		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "A machine gun that sweeps infantry. Colonists bring cartridges."},
+	"at_gun":     {"name": "AT gun", "piece": "at_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 10, 0, 0, 0, 0, 0],
+		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "Slow, heavy shots that punch through armour. Colonists bring shells."},
+	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+		"build": 60, "tech": "explosives", "wood": false, "cat": "Defence", "desc": "Buried; blows up under the first enemy. Uses one landmine from the armoury."},
 	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in
 	# housing_capacity(). tech "" until a "drill" tech exists in sim/tech.gd (then set it here).
 	"barracks":   {"name": "Barracks", "size": Vector2i(3, 3), "cost": [20, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],

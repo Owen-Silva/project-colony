@@ -160,6 +160,8 @@ const SCOPE := {
 	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
 	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
 	"goal": PLAYER,   # lane goal-cards (sim/goals.gd)
+	"arms_order": PLAYER, "arms_offer": PLAYER, "arms_request": PLAYER, "arms_deal": PLAYER, "retrain": PLAYER,
+	"wall_upgrade": PLAYER, "wall_upgrade_cancel": PLAYER, "mine": PLAYER,   # v0.2.1 L11 (CommandsArmy.TYPES_V021)
 	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
@@ -246,6 +248,43 @@ static func garrison(tick: int, x: int, y: int, ids: Array) -> Dictionary:
 ## PLAYER: the sender's garrisoned soldiers `ids` climb down (onto a free tile next to their tower).
 static func ungarrison(tick: int, ids: Array) -> Dictionary:
 	return {"type": "ungarrison", "tick": tick, "ids": ids.duplicate()}
+
+## v0.2.1 L11 (PLAYER; CommandsArmy.validate_v021 / apply_v021, "" or a refusal shown to the sender). Arms items are
+## an Arms id or its enum name. arms_order op: add {item, n, keep} / remove {row} / reorder {row, to} / keep {row, keep}.
+static func arms_order(tick: int, op: String, fields: Dictionary = {}) -> Dictionary:
+	var d := {"type": "arms_order", "tick": tick, "op": op}
+	d.merge(fields)
+	return d
+
+## PLAYER: accept / decline a family maker's offer `id`.
+static func arms_offer(tick: int, id: int, op: String) -> Dictionary:
+	return {"type": "arms_offer", "tick": tick, "id": id, "op": op}
+
+## PLAYER: op post {item, count, due_day, max_price, auto} / cancel {id} / pick {id, row: 0-2 bid, -1 public} / auto {id, on}.
+static func arms_request(tick: int, op: String, fields: Dictionary = {}) -> Dictionary:
+	var d := {"type": "arms_request", "tick": tick, "op": op}
+	d.merge(fields)
+	return d
+
+## PLAYER: cancel deal `id` (before the maker starts, or 2+ days late).
+static func arms_deal(tick: int, id: int) -> Dictionary:
+	return {"type": "arms_deal", "tick": tick, "op": "cancel", "id": id}
+
+## PLAYER: soldiers `ids` retrain to class `cls` (ColonyArmy.retrain: all or nothing, 1 day, rank kept).
+static func retrain(tick: int, ids: Array, cls: String) -> Dictionary:
+	return {"type": "retrain", "tick": tick, "ids": ids.duplicate(), "cls": cls}
+
+## PLAYER: upgrade the sender's piece at (x, y) in place to kind `to` (name or id; Walls.UPGRADE): paid now, built by
+## a colonist (colony task "wupg"). wall_upgrade_cancel refunds a pending one.
+static func wall_upgrade(tick: int, x: int, y: int, to) -> Dictionary:
+	return {"type": "wall_upgrade", "tick": tick, "x": x, "y": y, "to": to}
+
+static func wall_upgrade_cancel(tick: int, x: int, y: int) -> Dictionary:
+	return {"type": "wall_upgrade_cancel", "tick": tick, "x": x, "y": y}
+
+## PLAYER: lay one landmine at (x, y) (tech explosives; 1 LANDMINE from the armoury; open ground in the colony radius).
+static func mine(tick: int, x: int, y: int) -> Dictionary:
+	return {"type": "mine", "tick": tick, "x": x, "y": y}
 
 ## PLAYER: draft n colonists at barracks building id `barracks` as class `cls` (barracks.gd B1; colony_army.gd recruit:
 ## all or nothing; Barracks.validate checks the fields, n = 1..RECRUIT_MAX_PER_CMD).

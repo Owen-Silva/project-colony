@@ -728,6 +728,7 @@ func _process(delta: float) -> void:
 			pan.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(_key(KEY_W) or _key(KEY_UP))
 		map_view.pan(pan, delta)
 		map_view.selected_id = selected_id
+		map_view.army_keys = army_overlay != null and squad_chips != null and army_overlay.panel_on() and squad_chips.has_selection()
 		map_view.update_frame(delta)
 	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, world_on)
@@ -912,6 +913,8 @@ func _screen_key(e: InputEventKey) -> bool:
 	if console.is_open():
 		return false
 	if k >= KEY_1 and k <= KEY_9 and _army_ui_digit(k - KEY_1 + 1, e.shift_pressed):   # army-ui: 1-9 = squads on the map
+		return true
+	if map_view.visible and not hud.menu_open() and not _modal() and army_overlay != null and army_overlay.map_key(e):   # army-ui: map-command keys
 		return true
 	# Menu bar: 1-9 open/close the 9 menus from anywhere but the console (above) and the pause menu.
 	if k >= KEY_1 and k <= KEY_9 and not hud.menu_open():
