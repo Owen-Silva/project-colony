@@ -1832,15 +1832,7 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
-	if _def_gate[0] != 0 or _sup_gate[0] != 0:   # army-perf-n1: both 0 = defences empty and no army turret row (no-op)
-		if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
-			if _think_arm(a):                               # defences H9: restock
-				return
-			if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
-				return
-		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
-			return
-	if (_wupg_dirty or not _wupg.is_empty()) and _think_wupg(a):   # v0.2.1 L11: wall upgrades (O(1) when none)
+	if think_army(a):
 		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
@@ -1923,6 +1915,21 @@ func _think_idle(a: Dictionary) -> void:
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 30
+
+## The army jobs an idle colonist takes before any other (after fires): defences restock (H9), turret ammo (supply
+## H5), wall upgrades (v0.2.1 L11). True = a task. O(1) when the colony has none of them. v0.2.1 crew: also the
+## citizens crew's first look (host_colony._think), whose hand gathering otherwise came before _think_idle every
+## time, so in a citizens game nobody ever restocked a turret, re-armed a mine or upgraded a wall.
+func think_army(a: Dictionary) -> bool:
+	if _def_gate[0] != 0 or _sup_gate[0] != 0:   # army-perf-n1: both 0 = defences empty and no army turret row (no-op)
+		if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
+			if _think_arm(a):                               # defences H9: restock
+				return true
+			if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
+				return true
+		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
+			return true
+	return (_wupg_dirty or not _wupg.is_empty()) and _think_wupg(a)   # v0.2.1 L11: wall upgrades (O(1) when none)
 
 ## Army wave 1 (defences H9): an idle colonist takes the neediest open restock job of this colony's defences (gun
 ## turret ammo, a sprung trap's iron): reserves the goods in storage, claims the job and walks storage -> piece (task
