@@ -8,12 +8,12 @@ mkdir -p suite_out
 LOG=suite_out/dcb.log
 : >"$LOG"
 $G --headless --path . --import >suite_out/import.log 2>&1
-for C in town city city big; do
+for C in ${DCB_HEADLESS:-town city city big}; do
 	echo "== headless $C" | tee -a "$LOG"
 	timeout 1200 $G --headless --path . -s tools/dev_city_bench.gd -- --case=$C >>"$LOG" 2>&1
 	echo "exit $?" | tee -a "$LOG"
 done
-for C in town city big; do
+for C in ${DCB_WINDOWED:-town city big}; do
 	echo "== windowed $C" | tee -a "$LOG"
 	timeout 1200 $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/dev_city_bench.gd -- --case=$C --fps >>"$LOG" 2>&1
 	echo "exit $?" | tee -a "$LOG"

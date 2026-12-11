@@ -8,7 +8,8 @@ extends RefCounted
 ## takes work again. Same seed = same city (no RNG of its own; placement scans in a fixed order).
 ##
 ## Population: the economy counts Colony.ECON_SCALE (5) citizens per colonist, so the exchange's 1,500-citizen bar
-## is met by ~300 colonists (FAMILIES families) with beds for them.
+## is met by ~300 colonists; FAMILIES builds 420 (2,100 citizens) so the econ's own migration kept it over the bar
+## (8 seeds of 8 tried).
 
 const Defs = preload("res://sim/defs.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
@@ -17,7 +18,9 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const Families = preload("res://sim/families.gd")
 
 const START_CITY := "city"
-const FAMILIES := 96                 # x the pattern below = 336 colonists = 1,680 econ citizens
+const FAMILIES := 120                # x the pattern below = 420 colonists = 2,100 econ citizens (the ~2,000 reference
+                                     # town; 96 families = 1,680 opened the exchange on 3 seeds of 8: the econ's own
+                                     # migration took it under 1,500 first. 120 opened on 8 of 8, econ day 27-111)
 const FAMILY_PATTERN := [[2, 1, 0], [2, 2, 0], [3, 1, 1], [2, 0, 0], [2, 1, 1], [3, 0, 0]]   # adults, children, elders
 const STONE_HOUSE_EVERY := 6         # one family in six lives in a stone house, the rest in houses
 const SHELTERS := 2                  # spare beds (and the kind is built)
@@ -37,7 +40,7 @@ const DEFENCES := [["palisade", 4], ["stone_wall", 4], ["gate", 1], ["stone_gate
 	["gun_turret", 1], ["spike_trap", 3]]
 const SUPPLY_DAYS := 14              # finite stock: this many days of meals and of every workshop's input
 const BUILD_GOODS := 300             # and this much of each building good (logs, stone, planks, ...)
-const OPEN_MAX_DAYS := 96            # give up waiting for the exchange after this many econ days (8 econ years)
+const OPEN_MAX_DAYS := 240           # give up waiting for the exchange after this many econ days (20 econ years)
 const AFTER_OPEN_DAYS := 6           # econ days run after the exchange opens (chart points, first moves)
 
 ## Build the city on a fresh citizens world (right after Sim.new_game, before tick 0). Returns
