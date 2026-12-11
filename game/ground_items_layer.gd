@@ -545,7 +545,7 @@ func _place_carriers() -> void:
 	var cv = main.colony_view
 	for id in _car:
 		var e: Dictionary = _car[id]
-		var n: AnimatedSprite2D = e.n
+		var n = e.n   # untyped: a typed assign of a freed sprite errors before is_instance_valid can run (paused sim)
 		var p: Vector2
 		var left := false
 		var over := true
