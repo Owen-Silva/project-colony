@@ -85,8 +85,10 @@ const FOOD_SELL_DAYS := 2
 ## starving family of 2 fetched logs for its sawmill for 3 game days with no food in hand.
 const FLOOR_FOOD_BP := 5000
 
-enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY }
-const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty"]
+## v0.2.1 jobs (lane v021-J1): HIRED (target = another family's building bid) and STUDY (target = school bid) are
+## APPENDED, never reordered, so old saves' job ints keep their meaning. Only set while citizens.jobs_on.
+enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY, HIRED, STUDY }
+const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty", "hired", "study"]
 enum Plan { NONE, SITING, SUPPLYING, BUILDING }
 const PLAN_NAMES := ["none", "siting", "supplying", "building"]
 
@@ -127,6 +129,137 @@ const RAW_KINDS := ["woodcutter", "quarry"]
 const WORKSHOP_KINDS := ["sawmill", "mill", "bakery", "weaver", "mason"]
 ## Every business kind a household opens (lane cit-herd: the pipeline counts, index order = this order).
 const BUSINESS_KINDS := ["farm", "forager", "woodcutter", "quarry", "sawmill", "mill", "bakery", "weaver", "mason"]
+
+# --- Jobs (v0.2.1, lane v021-J1; research/jobs-plan.md 3-6). Only read while citizens.jobs_on ---------------
+## Skill families (3.1). Index = the slot in skills.gd's packed arrays (aid * SK_COUNT + s); append only.
+const SK_FARM := 0
+const SK_GATHER := 1
+const SK_BUILD := 2
+const SK_CRAFT := 3
+const SK_LEARN := 4
+const SK_HEAL := 5
+const SK_COUNT := 6
+const SKILL_NAMES := ["Farming", "Gathering", "Building", "Crafting", "Learning", "Healing"]
+## Level labels (3.2): Novice 0-24 / Trained 25-49 / Skilled 50-74 / Expert 75-100.
+const SKILL_LABELS := ["Novice", "Trained", "Skilled", "Expert"]
+const LVL_TRAINED := 25
+const LVL_SKILLED := 50
+const LVL_EXPERT := 75
+## Credentials (bits in skills.cred[aid]).
+const CRED_SCHOOL := 1
+const CRED_MED := 2
+const CRED_SCI := 4
+const CRED_ENG := 8
+const CRED_DEGREE := 14              # any university degree (MED | SCI | ENG)
+const CRED_NAMES := ["School", "Medicine", "Science", "Engineering"]
+## Growth (3.3): gain = XP_DAY * (100 - level) / 100 * worked / DAY_WORK_TICKS, remainder carried.
+const XP_DAY := 600
+const XP_MAX := 10000                # level = xp / 100
+const STUDY_GAIN_PCT := 150          # studying: Learning gain x1.5
+const APPRENTICE_PCT := 125          # an Expert co-worker at the same building: +25 %
+## Decay (3.4): after SKILL_RUST_DAYS unused, -1 level every SKILL_DECAY_EVERY days; floored at SKILL_FLOOR if the
+## skill ever reached SKILL_FLOOR_AT ("you never fully forget").
+const SKILL_RUST_DAYS := 6
+const SKILL_DECAY_EVERY := 2
+const SKILL_FLOOR := 25
+const SKILL_FLOOR_AT := 50
+## Effects (3.5): output pct = SKILL_PCT_BASE + level / 2 (80 .. 130).
+const SKILL_PCT_BASE := 80
+## Starting skills (3.6): landing adults get 1-2 skills at 20-40, the rest 0-10; LANDING_SCHOOLED by difficulty
+## (Easy, Normal, Hard). Old saves: the current job kind's skill at min(SEED_OLD_BASE + age_days / 2, SEED_OLD_CAP);
+## age unknown -> SEED_OLD_FLAT. Current researchers get School; current crew get Building SEED_CREW_BUILD.
+const LANDING_SCHOOLED := [3, 2, 1]
+const SEED_OLD_BASE := 15
+const SEED_OLD_CAP := 45
+const SEED_OLD_FLAT := 25
+const SEED_CREW_BUILD := 30
+## Kind -> skill family (3.1). Unknown kinds -> SK_GATHER so a new building never crashes. Lookup only.
+const SKILL_OF_KIND := {
+	"farm": SK_FARM, "ranch": SK_FARM, "mill": SK_FARM, "bakery": SK_FARM,
+	"forager": SK_GATHER, "woodcutter": SK_GATHER, "quarry": SK_GATHER, "mine": SK_GATHER, "oil_pump": SK_GATHER,
+	"sawmill": SK_CRAFT, "weaver": SK_CRAFT, "mason": SK_CRAFT, "smelter": SK_CRAFT, "machine_shop": SK_CRAFT,
+	"smithy": SK_CRAFT, "arsenal": SK_CRAFT, "arms_factory": SK_CRAFT, "vehicle_factory": SK_CRAFT,
+	"saltpeter_works": SK_CRAFT, "powder_mill": SK_CRAFT, "steel_mill": SK_CRAFT, "refinery": SK_CRAFT,
+	"engine_works": SK_CRAFT,
+	"research_hut": SK_LEARN, "school": SK_LEARN, "university": SK_LEARN,
+	"clinic": SK_HEAL,
+}
+## Qualifications (4.1): kind -> [skill, level, cred mask, mode]. mode QM_NONE: open to all; QM_OR: level OR any cred
+## bit; QM_AND: level AND any cred bit. Military rows (smithy / arsenal / arms_factory / vehicle_factory) are the
+## army-modern kinds in sim/defs.gd; they apply to private and public shops alike (6.4).
+const QM_NONE := 0
+const QM_OR := 1
+const QM_AND := 2
+const QUAL_OF_KIND := {
+	"mine": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR], "smelter": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR],
+	"machine_shop": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR],
+	"research_hut": [SK_LEARN, 0, CRED_SCHOOL, QM_AND],
+	"school": [SK_LEARN, 40, CRED_SCHOOL, QM_AND],
+	"university": [SK_LEARN, 60, CRED_DEGREE, QM_AND],
+	"clinic": [SK_HEAL, 25, CRED_SCHOOL, QM_AND],
+	"smithy": [SK_CRAFT, 30, CRED_SCHOOL, QM_OR], "arsenal": [SK_CRAFT, 30, CRED_SCHOOL, QM_OR],
+	"arms_factory": [SK_CRAFT, 50, CRED_SCHOOL, QM_AND], "vehicle_factory": [SK_CRAFT, 50, CRED_SCHOOL, QM_AND],
+}
+## One lead-engineer slot per factory needs the Engineering degree; without one the factory runs at LEAD_MISSING_PCT
+## (read by the host / army lane). quality_of adds QUALITY_ENG_BONUS when an Engineering-degree holder is on staff.
+const LEAD_ENG_KINDS := ["arms_factory", "vehicle_factory"]
+const LEAD_MISSING_PCT := 60
+const QUALITY_ENG_BONUS := 10
+## Hiring (5): going wage starts at CREW_PAY_DEFAULT meals a day; EMA weight 1 / WAGE_EMA_DIV per hire.
+const OWNER_MARGIN := 20             # open a slot when the next worker's value >= wage * (100 + 20) / 100
+const WAGE_RESERVE_DAYS := 2         # claims must cover 2 days of every hire's wage
+const WAGE_STEP_SKILLED := 15        # +15 % when the slot wants Skilled
+const WAGE_STEP_EXPERT := 30         # +30 % for Expert or a credential slot
+const WAGE_EMA_DIV := 4
+const MAX_OFFERS := 4                # openings a worker sees per pass
+const JOB_SWITCH_BP := 3000          # an opening must beat the current job by 30 %
+const MIN_STAY_DAYS := 2
+const APP_LAPSE_DAYS := 1
+const SCORE_PER_LEVEL := 4
+const SCORE_DAYS_CAP := 20
+const SCORE_CRED := 30
+## Pay day / firing (5.5, 6.1).
+const UNPAID_QUIT_DAYS := 2
+const LOSS_DAYS := 2
+const NOSHOW_PCT := 30               # under 30 % of DAY_WORK_TICKS worked = a missed day
+const NOSHOW_DAYS := 2
+const SICK_DAYS := 3                 # hurt / sick days excused
+const PROBATION_DAYS := 2
+const BETTER_SCORE := 80
+const NOTICE_DAYS := 1
+const FIRE_GAP_DAYS := 2             # at most one firing per business per 2 days
+const RETRAIN_DAYS := 3
+## Herd changes on the jobs path (1.2): a family owns at most MAX_BUSINESSES businesses (open plans count).
+const MAX_BUSINESSES := 2
+## Kinds counted as businesses besides BUSINESS_KINDS (seam for lane H1, e.g. "housebuilder"). Lookup only.
+const BUSINESS_EXTRA := []
+
+static func is_business(kind: String) -> bool:
+	return BUSINESS_KINDS.has(kind) or BUSINESS_EXTRA.has(kind)
+
+static func skill_of_kind(kind: String) -> int:
+	return int(SKILL_OF_KIND.get(kind, SK_GATHER))
+
+## [skill, level, cred mask, mode]; QM_NONE row for an open kind.
+static func qual_of_kind(kind: String) -> Array:
+	if QUAL_OF_KIND.has(kind):
+		return QUAL_OF_KIND[kind]
+	return [skill_of_kind(kind), 0, 0, QM_NONE]
+
+## True when a worker with `level` in the row's skill and credential bits `cred` may be hired for `kind`.
+static func qual_ok(kind: String, level: int, cred: int) -> bool:
+	var q: Array = qual_of_kind(kind)
+	var mode := int(q[3])
+	if mode == QM_NONE:
+		return true
+	var lv_ok := level >= int(q[1])
+	var cr_ok := (cred & int(q[2])) != 0
+	if mode == QM_OR:
+		return lv_ok or cr_ok
+	return lv_ok and cr_ok
+
+static func skill_label(level: int) -> String:
+	return SKILL_LABELS[clampi(level / 25, 0, 3)]
 
 # --- Government (plan 3) ------------------------------------------------------------------------------------
 const LAW_NAMES := ["rations", "levy", "shelter_grant", "work_day", "night_work"]
@@ -242,6 +375,8 @@ static func arrival_born(tick: int, ls: int, id: int, seed: int) -> int:
 const SALT_AGE := 0xc17a
 const SALT_CREST := 0xc2e5
 const SALT_PAIR := 0xb0a2
+const SALT_SKILL := 0x5c1d   # v021-J1 jobs: starting skills
+const SALT_HIRE := 0x41e0    # v021-J1 jobs: hiring tie salt (reserved; ties go to the lower aid)
 
 static func hash3(a: int, b: int, c: int) -> int:
 	var h := ((a & 0x7fffffff) * 374761393 + (b & 0x7fffffff) * 668265263 + (c & 0xffffffff) * 1103515245) & 0xffffffff
