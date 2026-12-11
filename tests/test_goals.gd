@@ -605,3 +605,20 @@ func test_goals_cards_clear_side_panels(t) -> void:
 		"free span %s lies between the dock (ends %s) and the right panel (starts %s)" % [span, dock.end.x, right.position.x])
 	var whole: Vector2 = GC._free_span(view, [])
 	t.check(is_equal_approx(whole.x, 0.0) and is_equal_approx(whole.y, view.x), "no side panel: the whole width")
+
+## v0.2.0 QA: F1 (main.hud_hidden) hid the HUD but left the "Choose a goal" strip / checklist on screen.
+class _HudHiddenMain extends RefCounted:
+	var sim = {"colony": {}}
+	var playing := true
+	var title = null
+	var hud_hidden := true
+
+func test_goals_cards_hide_with_f1(t) -> void:
+	var g = load("res://ui/goal_cards.gd").new()
+	var m := _HudHiddenMain.new()
+	g.main = m
+	t.check(g._hidden_now(), "F1 (hud_hidden): the goal cards hide with the rest of the HUD")
+	m.hud_hidden = false
+	m.playing = false
+	t.check(g._hidden_now(), "not playing: still hidden (the old rule unchanged)")
+	g.free()

@@ -26,6 +26,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Families = preload("res://sim/families.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Raids = preload("res://sim/army/raids.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 
 var cfg := {"part": "city", "seed": 4242, "out": "qa_out/v020", "real": 40, "families": 120, "after": 12}
@@ -150,12 +151,27 @@ func _look_at(t: Vector2i, zoom: float) -> void:
 	main._set_zoom(zoom)
 	main._reset_view()
 
+var _f1_checked := false
+
 func _hud(hidden: bool) -> void:
 	if bool(main.hud_hidden) != hidden:
 		await qa.tap(KEY_F1)
 		await qa.wait(0.3)
 	if bool(main.hud_hidden) != hidden:
 		_info("f1", "F1 did not set hud_hidden %s" % hidden)
+	if hidden:
+		await qa.wait(0.4)   # (goal cards refresh every 0.25 s)
+		var gu = null
+		for kid in main.get_children():
+			if kid.get("goal_ui") != null:
+				gu = kid.goal_ui
+		var col = qa.node("GoalColumn")
+		var wb = qa.node("GoalsWaiting")
+		var clean: bool = col == null and wb == null
+		if not _f1_checked:
+			_f1_checked = true
+			_res("f1_hides_goals", clean, "F1: goal cards shown '%s', column visible %s, Goals button visible %s" % [
+				gu.shown if gu != null else "?", col != null, wb != null])
 
 func _daylight() -> void:
 	var s = main.sim
@@ -265,6 +281,7 @@ func _part_city() -> void:
 				pg._select(int(ids[0]))
 				await qa.wait(0.6)
 				await _shot("c10_exchange_AFTER_stock")
+				await _buy_stake(pg, int(ids[0]))
 		await _econ_tab("business", "c11_businesses_after")
 		_firm_check("businesses_after", true)
 		await qa.esc_clear()
@@ -465,7 +482,7 @@ func _open_econ_window() -> void:
 	await qa.wait(0.8)
 	if es.is_open():
 		return
-	_info("econ_key_g", "G did not open the Economy window; trying Government -> Economy")
+	_info("econ_key_g", "G opens Government in a citizens world (ui/cit_ui.gd re-registers the economy slot); Government -> Economy")
 	var g = main.cit_ui.gov if main.cit_ui != null else null
 	if g == null or not g.is_open():
 		_res("gov_open", false, "G did not open the Government screen")
@@ -534,6 +551,38 @@ func _exchange_check() -> void:
 			rows.append("%s px %d pe_x10 %d div_bp %d gov_bp %d hist %d" % [st.get("sym", "?"), st.get("price", 0), st.get("pe_x10", 0), st.get("div_bp", -1), st.get("gov_pct", 0), hl.size()])
 	_res("exchange_after", ids.size() > 0 and hist >= 2, "%d listed; with P/E %d, dividend shown %d, gov stake %d, longest chart %d closes | %s" % [ids.size(), pe, div, gov, hist, "; ".join(rows)])
 
+## Buy a treasury stake by input: the Shares stepper's + up to ~12 % of the company, then Buy (page_exchange.gd _trade).
+func _buy_stake(pg, fid: int) -> void:
+	var s = main.sim
+	var ex = s.colony.econ.exchange
+	var st: Dictionary = ex.stock(fid)
+	var total := int(st.get("shares", 0))
+	var want := clampi(int(ceil(total * 0.12 / 100.0)) * 100, 100, 10000)
+	var step = qa.node("Shares", pg)
+	var plus_found := false
+	for i in 120:
+		if step == null or int(step.value) >= want:
+			break
+		var plus = qa.node("Plus", step)
+		if plus == null:
+			break
+		plus_found = true
+		await qa.click(plus)
+		await qa.wait(0.05)
+	var buy = qa.node("Buy", pg) as Button
+	var before := int(st.get("gov_pct", 0))
+	_info("buy_ui", "%s: %d shares out, want %d; stepper %s at %s, Plus %s, Buy %s disabled %s, treasury %s" % [st.get("sym", "?"), total, want,
+		step != null, step.value if step != null else "-", plus_found, buy != null, buy.disabled if buy != null else "-",
+		s.colony.econ.get("treasury") if "treasury" in s.colony.econ else "?"])
+	if buy != null and not buy.disabled:
+		await qa.click(buy)
+		await qa.wait(0.5)
+		s.apply_due()
+		await qa.wait(0.8)
+	var after := int(ex.stock(fid).get("gov_pct", 0))
+	_res("gov_stake_buy", after > before, "Buy %s: treasury stake %d -> %d bp" % [st.get("sym", "?"), before, after])
+	await _shot("c10b_exchange_gov_stake")
+
 func _marketing_town(hall) -> void:
 	await qa.esc_clear()
 	main.mouse_override = Vector2(-4000, -4000)
@@ -573,12 +622,12 @@ func _army(hall) -> void:
 	var bar = _first_building("barracks")
 	_info("barracks", "barracks %s labour %d" % [bar.id if bar != null else -1, load("res://sim/colony_army.gd").labour(c)])
 	var before: int = c.mil.count() if c.mil != null else 0
-	await _recruit(scr, bar)
+	await _recruit(scr, bar, 8)
 	var after: int = c.mil.count() if c.mil != null else 0
 	if after <= before:
 		c.add_colonists(12)
 		_assist("add_colonists(12): the developed town has every adult in a job (recruiting needs free labour)")
-		await _recruit(scr, bar)
+		await _recruit(scr, bar, 8)
 		after = c.mil.count() if c.mil != null else 0
 	_assist("sim stepped 300 ticks for training")
 	for i in 300:
@@ -632,7 +681,8 @@ func _army(hall) -> void:
 	await _army_open()
 	await qa.click(qa.node("Tab_Squads", scr.root))
 	await qa.wait(0.5)
-	var selb = qa.node("Select_%d" % sq, scr.root)
+	await qa.until(func(): return qa.node("Select_%d" % sq, scr.root) != null, 2.0)
+	var selb = _army_btn(scr, "Select_%d" % sq, "Select")
 	if selb != null:
 		await qa.click(selb)
 		await qa.wait(0.5)
@@ -672,25 +722,40 @@ func _army_open() -> bool:
 		await qa.until(func(): return scr.is_open(), 1.5)
 	return scr.is_open()
 
-func _recruit(scr, bar) -> void:
+## One army-screen button, looked up fresh (every click rebuilds the screen: ui/army_screen.gd _refresh(true)).
+func _army_btn(scr, nm: String, txt := "") -> Button:
+	var b = qa.node(nm, scr.root)
+	if b == null and txt != "":
+		b = qa.button(txt, scr.root)
+	return b as Button
+
+func _recruit(scr, bar, want: int) -> void:
 	if bar != null:
-		var bb = qa.node("Bar_%d" % int(bar.id), scr.root)
+		var bb := _army_btn(scr, "Bar_%d" % int(bar.id))
 		if bb != null:
 			await qa.click(bb)
-			await qa.wait(0.3)
-	var cl = qa.node("Cls_militia", scr.root)
-	if cl != null:
+			await qa.wait(0.4)
+	var cl := _army_btn(scr, "Cls_militia", "Militia")
+	var cl_found := cl != null
+	if cl != null and not cl.button_pressed:
 		await qa.click(cl)
-		await qa.wait(0.3)
-	var plus = qa.node("Plus", scr.root)
-	for i in 3:
-		if plus != null:
-			await qa.click(plus)
-			await qa.wait(0.15)
-	var go = qa.node("Recruit", scr.root)
-	_info("recruit_ui", "Bar %s Cls_militia %s Plus %s Recruit %s disabled %s count '%s'" % [bar != null, cl != null, plus != null, go != null,
-		(go as Button).disabled if go != null else "-", (qa.node("Count", scr.root) as Label).text if qa.node("Count", scr.root) != null else "-"])
-	if go != null and not (go as Button).disabled:
+		await qa.wait(0.4)
+	var plus_found := false
+	for i in 60:
+		var cnt := qa.node("Count", scr.root) as Label
+		if cnt == null or int(cnt.text) >= want:
+			break
+		var plus := _army_btn(scr, "Plus", "+")
+		if plus == null:
+			break
+		plus_found = true
+		await qa.click(plus)
+		await qa.wait(0.2)
+	var go := _army_btn(scr, "Recruit")
+	var cnt2 := qa.node("Count", scr.root) as Label
+	_info("recruit_ui", "Bar %s Cls_militia %s Plus %s Recruit %s disabled %s count '%s' (want %d)" % [bar != null, cl_found,
+		plus_found, go != null, go.disabled if go != null else "-", cnt2.text if cnt2 != null else "-", want])
+	if go != null and not go.disabled:
 		await qa.click(go)
 		await qa.wait(0.5)
 		main.sim.apply_due()
@@ -716,14 +781,26 @@ func _raid(c) -> void:
 		_res("raid", false, "no raids system")
 		return
 	var camp: int = rd.add_camp(posmod(c.home.x + 40, Defs.WORLD_W), c.home.y - 30, int(main.me), s.tick)
+	var pid := int(main.me)
+	var prot_before: bool = rd.colony_protected(pid, s.tick)
+	# A new colony is shielded for Raids.PROTECTION_DAYS (2 game days); this town is a few minutes old.
+	rd.cols[pid * Raids.K_N + Raids.K_PROT_FROM] = s.tick - Raids.PROTECTION_TICKS - 1
 	if camp >= 0:
-		rd._launch(camp, int(main.me), 9, s.tick, 0, 0, 0, 0, 0, 0)
-	_assist("raid camp %d at home+(40,-30) launched (9 bandits)" % camp)
+		rd._launch(camp, pid, 9, s.tick, 0, 0, 0, 0, 0, 0)
+	rd._next_event = mini(int(rd._next_event), s.tick + 1)   # (_launch from outside _process: wake the event clock)
+	_assist("raid camp %d at home+(40,-30) launched (9 bandits); the 2-day new-colony shield lifted (was on: %s); mod_bp now %d" % [
+		camp, prot_before, rd.colony_mod_bp(pid, s.tick)])
 	var raids_n: int = rd.raid_count()
-	for i in 400:
-		s.step()
-	var bt := _bandit_tile()
-	_res("raid", raids_n > 0 and bt.x >= 0, "raids %d, a bandit at %s" % [raids_n, bt])
+	var bt := Vector2i(-1, -1)
+	var stepped := 0
+	while stepped < 3000 and bt.x < 0:
+		for i in 60:
+			s.step()
+		stepped += 60
+		bt = _bandit_tile()
+	_assist("sim stepped %d ticks for the raid" % stepped)
+	_res("raid", raids_n > 0 and bt.x >= 0, "raids %d, a bandit at %s after %d ticks (raids now %d)" % [raids_n, bt, stepped,
+		rd.raid_count()])
 	var scr = main.army_screen
 	if await _army_open():
 		await qa.click(qa.node("Tab_Raids", scr.root))
@@ -770,7 +847,14 @@ func _part_world() -> void:
 
 func _goals() -> void:
 	var col = null
-	var ok: bool = await qa.until(func(): return qa.node("GoalColumn") != null, 30.0)
+	var ok: bool = await qa.until(func(): return qa.node("GoalColumn") != null or qa.node("GoalsWaiting") != null, 30.0)
+	var wb = qa.node("GoalsWaiting")
+	if wb != null:
+		# The strip is held back under the Controls card: the small "Goals" button stands in (ui/goal_cards.gd "wait").
+		_info("goal_wait", "the strip waits behind the Goals button (no room under the Controls card); pressing it")
+		await _shot("w03a_goals_button")
+		await qa.click(wb)
+		ok = await qa.until(func(): return qa.node("GoalColumn") != null, 3.0)
 	col = qa.node("GoalColumn")
 	await _shot("w03_goal_cards")
 	var cards: Array = []

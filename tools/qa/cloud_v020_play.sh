@@ -30,6 +30,13 @@ for P in $PARTS; do
 	grep -A3 "SCRIPT ERROR" "$OUT/godot.log" | head -40
 	grep -q "^V020 END" "$OUT/godot.log" || { echo "V020 END part=$P MISSING (crash or timeout)"; tail -30 "$OUT/godot.log"; }
 done
+SUITE=${SUITE:-test_goals test_letters_ui}
+for f in $SUITE; do
+	echo "== suite $f"
+	COLONY_TEST_ONLY=$f timeout 600 $G --headless --path . -s tests/run_tests.gd >"qa_out/v020/suite_$f.log" 2>&1
+	grep -E "^FAIL|passed,|script errors|SCRIPT ERROR" "qa_out/v020/suite_$f.log" | head -20
+done
 echo "== summary"
 grep -h "^V020 END" qa_out/v020/*/godot.log
+for f in $SUITE; do echo "SUITE $f: $(grep -E 'passed,' qa_out/v020/suite_$f.log | tail -1)"; done
 ls -la qa_out/v020/*/ | head -120
