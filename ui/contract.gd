@@ -119,16 +119,23 @@ static func catalog() -> Array:
 
 static var _entries := {}   # id -> catalog_all() entry, built once (the catalog is static data); read-only
 
-## Any build-menu entry by id (stage 1-2, stage 3 or the road; catalog_all()); {} if unknown.
-## Shared dict: read it, never write it.
+## Any build-menu entry by id (stage 1-2, stage 3 or the road; catalog_all()), falling back to the wage-jobs
+## kinds (Defs.catalog_jobs(): School, University, Clinic, which the build dock lists only in a jobs-on world);
+## {} if unknown. Shared dict: read it, never write it.
 static func entry(id: String) -> Dictionary:
 	if _entries.is_empty():
 		for e in catalog_all():
 			_entries[String(e.get("id", ""))] = e
+		for e in Defs.catalog_jobs():
+			var k := String(e.get("id", ""))
+			if not _entries.has(k):
+				_entries[k] = e
 	return _entries.get(id, {})
 
+## True for every kind the hand can hold: stage 1-2, stage 3, the road and the wage-jobs kinds (Defs.BUILD_ORDER_JOBS).
 static func is_buildable(id: String) -> bool:
-	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or id == ROAD)
+	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
+		or id == ROAD)
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
