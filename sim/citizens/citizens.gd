@@ -55,7 +55,7 @@ var _evq := PackedInt32Array()         # households waiting for an event review 
 const RV_STAFF := 150                  # host_colony.STAFF_TICKS: the host's _staff_step runs at tick % 150 == 149
 var _rv_hid := -1                      # the household under a phased review (-1: none)
 var _rv_ph := 0                        # its next phase (1..5)
-const RV_PROF := [15, 16, 17, 18, 18, 19]  # prof slot of each phase (housing, work pass, project pick x2, owner)
+const RV_PROF := [15, 16, 17, 18, 23, 19]  # prof slot of each phase (housing, work pass, project pick, its work pass, owner)
 var _crew := PackedInt32Array()        # crew agent ids, ascending
 ## Lane cit-idle r2 (Owen: a volunteer hired for the day stays till paid): the game day each crew member was hired or
 ## last chose to stay, parallel to _crew. While gov.pay_day <= it they are held (choices._work_pass skips them unless
@@ -90,9 +90,10 @@ var chartered := false
 # _staff_step, jobs.step, schools.step] (the last two are also inside slot 6); inside a review (lane v021-citperf):
 # [11 pair / grant / crew trim, 12 jobs.credit, 13 ch.review, 14 gov approval + petition], inside ch.review
 # [15 snapshot, 16 housing review, 17 work pass, 18 project pick (+ its work pass), 19 owner review], inside the work
-# passes [20 jobs.seek, 21 notes, 22 set_job]. Never saved.
+# passes [20 jobs.seek, 21 notes, 22 set_job], phased reviews [23 the project's work pass, 24 each phase's snapshot +
+# needs + values (taken out of the phase's own slot)]. Never saved.
 var prof_clock := Callable()
-var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> void:
 	host = p_host
@@ -440,9 +441,12 @@ func _rv_phase() -> bool:
 	var pon := prof_clock.is_valid()
 	var pt := int(prof_clock.call()) if pon else 0
 	var ph := _rv_ph
+	var s0: int = prof[24] if pon else 0
 	var nx: int = ch.review_phase(self, hid, _tick, ph)
 	if pon:
-		pt = _lap(RV_PROF[clampi(ph, 0, 5)], pt)
+		var rk: int = RV_PROF[clampi(ph, 0, 5)]
+		pt = _lap(rk, pt)
+		prof[rk] -= prof[24] - s0
 	if nx > 0:
 		_rv_ph = nx
 		return true

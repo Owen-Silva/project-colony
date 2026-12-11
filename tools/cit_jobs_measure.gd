@@ -15,9 +15,10 @@ extends SceneTree
 ## --worst=N (default 10, 0 = off; lane v021-citperf) also prints the N worst citizens + market ticks, one line each:
 ##   CITJOBS WORST rank= day= tod=<tick of day> cm_ms= dom=<biggest part> <part>=usec ... reviews= mk=<market state
 ##   before> jroll= sroll=<jobs / schools day roll ran> hh=<households> plan=<planner slots usec>
-## and CITJOBS OVER n=<ticks over 0.40 ms> dom=<part:count,...> tod=<tick of day:count,... top 12> (recurrence).
-## sub = cit.prof 11..22 (review: pair+grant+crew trim, jobs.credit, ch.review, gov; ch.review: snapshot, housing,
-## work pass, project pick, owner review; work pass: jobs.seek, notes, set_job).
+## and CITJOBS OVER n=<ticks over 0.40 ms> dom=<part:count,...; a review part as review.s<its biggest cit.prof slot>> tod=<tick of day:count,... top 12> (recurrence).
+## sub = cit.prof 11..24 (review: pair+grant+crew trim, jobs.credit, ch.review, gov; ch.review: snapshot, housing,
+## work pass, project pick, owner review; work pass: jobs.seek, notes, set_job; 23 phased project work pass,
+## 24 phased snapshot + needs + values).
 ## Parts: cit.prof deltas (pay, clock review, event reviews, planner, siting, land, market = slot 6 - jobs - schools,
 ## jobs, schools, staff = the host's _staff_step) and other = cm - those (landing, firm sync, call glue).
 ## Runs unchanged on a tree without jobs (the d6920264 jobs-off control): everything jobs-only is read dynamically.
@@ -213,7 +214,18 @@ func _initialize() -> void:
 						var dk: int = _dom(d)
 						if big:
 							over_n += 1
-							over_dom[PART_NAMES[dk]] = int(over_dom.get(PART_NAMES[dk], 0)) + 1
+							var ok_name: String = PART_NAMES[dk]
+							if dk == 1 or dk == 2:          # a review tick: name its biggest cit.prof sub-slot (11..)
+								var sk := -1
+								var sv := -1
+								for k in range(11, mini(p0.size(), wc.prof.size())):
+									var dv: int = int(wc.prof[k]) - int(p0[k])
+									if dv > sv:
+										sv = dv
+										sk = k
+								if sk >= 0:
+									ok_name = "%s.s%d" % [ok_name, sk]
+							over_dom[ok_name] = int(over_dom.get(ok_name, 0)) + 1
 							over_tod[tod] = int(over_tod.get(tod, 0)) + 1
 						if worst.size() < worst_n or cm > int(worst[worst.size() - 1]["cm"]):
 							var pl := PackedStringArray()

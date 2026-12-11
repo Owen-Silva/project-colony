@@ -124,9 +124,13 @@ func review(c, h: int, tick: int) -> int:
 ## review. Returns the next phase, or 0 when the review is done.
 func review_phase(c, h: int, tick: int, ph: int) -> int:
 	_c = c
+	var pon: bool = c.prof_clock.is_valid()       # bench only (citizens.prof slot 24)
+	var pt: int = int(c.prof_clock.call()) if pon else 0
 	_snapshot(h)
 	_needs(-1)
 	_values()
+	if pon:
+		c._lap(24, pt)
 	var nx := 0
 	match ph:
 		1:
