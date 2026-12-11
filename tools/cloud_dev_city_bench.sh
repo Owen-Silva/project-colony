@@ -22,4 +22,4 @@ grep -E "^DCB (BUILD|CITY|KINDS|TICK|FPS)" "$LOG"
 grep -E "^DCB Q" "$LOG" | awk 'NR%4==1' | head -60
 ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
 echo "script errors: $ERRS"
-grep -m 8 -A3 "SCRIPT ERROR" "$LOG"
+grep -m 8 -A3 "SCRIPT ERROR" "$LOG" || true   # no match = no errors, not a failure
