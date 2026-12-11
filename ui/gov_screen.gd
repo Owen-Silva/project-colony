@@ -100,6 +100,7 @@ var crew_rows: Control
 var crew_pay_ctl: Array = []     # lane v021-crewwage: the meal Pay controls (hidden after the charter: money wages)
 var pub_head: Label              # lane v021-crewwage: "Running public buildings"
 var pub_box: VBoxContainer
+var pub_scroll: ScrollContainer   # lane v021-govfix C1: the building rows scroll past PUB_ROWS_MAX rows
 var pub_fire_all: Button
 var pub_rows := {}               # bid -> {"staff": Label, "down": Button, "up": Button, "fire": Button}
 var roster_head: Label
@@ -597,15 +598,33 @@ static func crew_status_text(slots: int, places: int, hired: int, money := false
 	return "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"]
 
 ## The hint shown when public works wait (also read by tests): "" = nothing to say.
-static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, food: int) -> String:
+## Lane v021-govfix F1/C4: the real cause first: with no public food (or less than one member's day of pay) nobody
+## can be paid, so nobody volunteers, whatever the pay is set to.
+static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, food: int, pay := 1) -> String:
 	if sites > 0 and slots == 0:
 		return "%d public site%s waiting and no works crew: only the hero can build %s. Hire a crew above." % [
 			sites, "" if sites == 1 else "s", "it" if sites == 1 else "them"]
 	if slots > 0 and hired == 0:
+		if food <= 0:
+			return "Public food is empty: nobody can be paid, so nobody volunteers. Fill the public stock first (Bounties)."
+		if food < pay:
+			return "Public food holds %d meal%s, less than one day's pay of %d: nobody can be paid, so nobody volunteers." % [
+				food, "" if food == 1 else "s", pay]
 		return "No volunteers yet. Families decide about every 2 game minutes; raise the pay if the places stay empty."
 	if pay_need > food:
+		if food <= 0:
+			return "Public food is empty: nobody on the crew can be paid at sunrise."
 		return "The public stock holds %d food: not enough to pay the whole crew at sunrise." % food
 	return ""
+
+## Lane v021-govfix F1/C4: after the charter, why places stay empty (also read by tests): the crew takes on only adults
+## with no job, and only at sunrise (citizens._charter_crew_day), while companies hire idle adults all day.
+static func crew_empty_text(places: int, hired: int, idle: int) -> String:
+	if hired >= places:
+		return ""
+	var n := places - hired
+	return ("%d place%s empty: the crew hires only at sunrise, and only adults with no job, while companies hire idle " +
+		"adults all day (%d idle now).") % [n, "" if n == 1 else "s", idle]
 
 ## Lane v021-crewwage: the Works crew money line after the charter (also read by tests). cls = [[workers, wage]]
 ## per work class (UiApi.crew().cls: the state's headcount at its public wage), fmt = the economy's money format.
@@ -621,9 +640,14 @@ static func crew_money_text(hired: int, cls: Array, fmt: Callable) -> String:
 		jobs += w
 		if w > 0:
 			parts.append("%d %s x %s" % [w, CLS_WORD[i] if i < CLS_WORD.size() else "worker", fmt.call(p)])
+	# lane v021-govfix C2: plain wording, "4 crew (20 public jobs: 17 labour x 12.00 + 3 skilled x 21.60) = 268.80 TRF a day"
 	if parts.is_empty():
-		parts.append("0 public jobs")
-	return "Paid the public wage from the treasury: %d crew = %s = %s a day." % [hired, " + ".join(parts), fmt.call(total)]
+		return "%d crew (no public jobs) = %s a day." % [hired, fmt.call(total)]
+	return "%d crew (%d public job%s: %s) = %s a day." % [hired, jobs, "" if jobs == 1 else "s", " + ".join(parts), fmt.call(total)]
+
+## Lane v021-govfix C2: the money note turns red only when the treasury cannot pay the day's public wage bill.
+static func crew_money_short(treasury: int, bill: int) -> bool:
+	return bill > 0 and treasury < bill
 
 const CLS_WORD := ["labour", "skilled", "professional"]
 
@@ -656,8 +680,16 @@ func _refresh_crew(s) -> void:
 		if cr.has("fmt"):
 			var fmt: Callable = cr.fmt
 			_put(crew_cost, crew_money_text(hired, cr.cls, fmt))
-			_put(crew_hint, crew_money_note(int(cr.posts), int(cr.heads), fmt.call(int(cr.treasury)), int(cr.leaving),
-				HostColony.ECON_SCALE))
+			var note := crew_money_note(int(cr.posts), int(cr.heads), fmt.call(int(cr.treasury)), int(cr.leaving),
+				HostColony.ECON_SCALE)
+			var short := crew_money_short(int(cr.treasury), int(cr.get("bill", 0)))
+			if short:
+				note += " Not enough for today's wage bill of %s." % fmt.call(int(cr.bill))
+			var empty := crew_empty_text(int(cr.get("places", slots)), hired, _idle_adults(s))
+			if empty != "":
+				note += " " + empty
+			_put(crew_hint, note)
+			_hint_warn(short)
 		else:
 			_put(crew_cost, "Paid the public wage from the treasury once the economy runs.")
 			_put(crew_hint, "")
@@ -671,10 +703,26 @@ func _refresh_crew(s) -> void:
 	var need := hired * pay
 	_put(crew_cost, "Paid at sunrise from public food: %d x %d = %d meals a day (public food now %d)." % [hired, pay,
 		need, food])
-	var t := crew_hint_text(slots, hired, UiApi.public_sites(s).size(), need, food)
+	var t := crew_hint_text(slots, hired, UiApi.public_sites(s).size(), need, food, pay)
 	_put(crew_hint, t)
+	_hint_warn(true)
 	crew_hint.visible = t != ""
 	_refresh_roster(s)
+
+## Lane v021-govfix C2: the hint in red (a warning) or the normal text colour (the after-charter money note).
+func _hint_warn(on: bool) -> void:
+	if on:
+		crew_hint.add_theme_color_override(&"font_color", WARN)
+	else:
+		crew_hint.remove_theme_color_override(&"font_color")
+
+## Lane v021-govfix F1/C4: adults the state could hire onto the crew right now (read-only; host_colony.cit_idle_adults).
+static func _idle_adults(s) -> int:
+	var col = Contract.colony(s)
+	var cit = col.cit if col != null else null
+	if cit == null or cit.host == null or not cit.host.has_method("cit_idle_adults"):
+		return 0
+	return cit.host.cit_idle_adults().size()
 
 # --- Running public buildings (lane v021-crewwage) ----------------------------------------------------------------
 ## Owen 12-11: "an easy way to fire the people that manage buildings through the menus ... maybe not just fire all".
@@ -686,19 +734,32 @@ func _refresh_crew(s) -> void:
 const PUB_HEAD := "Running public buildings"
 const PUB_STOPPED := "Stopped: no staff"
 const PUB_FIRE_ALL := "Fire all building staff"
+const PUB_ROWS_MAX := 3    # lane v021-govfix C1: building rows shown before the list scrolls
+const PUB_ROW_H := 16      # art px: a 15 px button row + the 1 px gap
 
 func _build_pub_staff(pg: VBoxContainer) -> void:
-	pub_head = EUI.heading(pg, PUB_HEAD)
+	# lane v021-govfix C1: "Fire all building staff" sits on the heading's row and the rows scroll past PUB_ROWS_MAX,
+	# so the page never grows over the status footer (1280x720 and 1920x1080).
+	var hr := EUI.hbox(pg, 6)
+	hr.name = "PubHeadRow"
+	pub_head = EUI.heading(hr, PUB_HEAD)
 	pub_head.name = "PubHead"
-	pub_box = EUI.vbox(pg, 1)
+	pub_box = EUI.scroll(pg, Vector2(0, PUB_ROW_H))
 	pub_box.name = "PubRows"
-	pub_fire_all = EUI.button(pg, PUB_FIRE_ALL)
+	pub_scroll = pub_box.get_parent() as ScrollContainer
+	pub_scroll.name = "PubScroll"
+	pub_scroll.size_flags_vertical = Control.SIZE_FILL
+	pub_fire_all = EUI.button(hr, PUB_FIRE_ALL)
 	pub_fire_all.name = "PubFireAll"
 	pub_fire_all.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	pub_fire_all.tooltip_text = "Set every public building's staff to 0: they stop, and their staff leave the works crew's places"
 	pub_fire_all.pressed.connect(_fire_all_staff)
 
 ## A row's staff words (also read by tests): "3 of 4", or "Stopped: no staff" when its count is 0.
+## Lane v021-govfix C1: the building list's height in art px for n rows (capped at PUB_ROWS_MAX; it scrolls past).
+static func pub_scroll_h(n: int) -> int:
+	return clampi(n, 1, PUB_ROWS_MAX) * PUB_ROW_H - 1
+
 static func pub_staff_text(staff: int, want: int, cap: int) -> String:
 	if want <= 0:
 		return PUB_STOPPED + (" (%d still there)" % staff if staff > 0 else "")
@@ -746,6 +807,9 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 		any = any or want > 0
 	pub_head.visible = not rows.is_empty()
 	pub_fire_all.visible = not rows.is_empty()
+	(pub_head.get_parent() as Control).visible = not rows.is_empty()
+	pub_scroll.visible = not rows.is_empty()
+	GameTheme.set_min(pub_scroll, Vector2(0, pub_scroll_h(rows.size())))
 	pub_fire_all.disabled = not any
 
 func _pub_row(bid: int) -> Dictionary:
@@ -797,7 +861,7 @@ static func pub_fire_all_line(n: int) -> String:
 func _build_roster(pg: VBoxContainer) -> void:
 	roster_head = EUI.heading(pg, "Who works where")
 	roster_head.name = "RosterHead"
-	roster_box = EUI.scroll(pg, Vector2(0, 46))
+	roster_box = EUI.scroll(pg, Vector2(0, 24))   # lane v021-govfix C1: was 46; it takes the rest and scrolls
 	roster_box.name = "Roster"
 	_build_picker()
 

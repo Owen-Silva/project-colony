@@ -6,6 +6,7 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const HUD = preload("res://ui/hud.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-progress: START_CREW
@@ -76,6 +77,49 @@ func test_crew_hint_text(t) -> void:
 	t.check(GovScreen.crew_hint_text(3, 0, 2, 0, 50).contains("No volunteers"), "places open, none filled")
 	t.check(GovScreen.crew_hint_text(3, 3, 0, 15, 10).contains("not enough"), "public food short of the crew's pay")
 	t.check(GovScreen.crew_hint_text(3, 3, 1, 15, 40) == "", "crew hired and paid: no hint")
+	# lane v021-govfix F1/C4: the real cause, never "raise the pay", when nobody can be paid
+	var e0 := GovScreen.crew_hint_text(3, 0, 0, 0, 0, 3)
+	t.check(e0.contains("Public food is empty") and not e0.contains("raise the pay"), "no public food: %s" % e0)
+	var e1 := GovScreen.crew_hint_text(3, 0, 0, 0, 2, 3)
+	t.check(e1.contains("less than one day's pay of 3") and not e1.contains("raise the pay"), "food under one day's pay: %s" % e1)
+	t.check(GovScreen.crew_hint_text(3, 0, 0, 0, 9, 3).contains("raise the pay"), "food enough: the pay is the cause")
+	t.check(GovScreen.crew_hint_text(3, 3, 0, 9, 0, 3).contains("Public food is empty"), "hired, no food: says so")
+	var ce := GovScreen.crew_empty_text(10, 4, 0)
+	t.check(ce.begins_with("6 places empty") and ce.contains("only at sunrise") and ce.contains("companies hire") and ce.contains("(0 idle now)"), ce)
+	t.check(GovScreen.crew_empty_text(4, 4, 7) == "" and GovScreen.crew_empty_text(4, 6, 7) == "", "full or over: nothing to say")
+	t.check(GovScreen.crew_empty_text(2, 1, 3).begins_with("1 place empty"), GovScreen.crew_empty_text(2, 1, 3))
+
+## Lane v021-govfix C1/C2: the building list caps at 3 rows; the money note is red only when the treasury can't pay.
+func test_crew_layout_and_warn(t) -> void:
+	t.check(GovScreen.pub_scroll_h(1) == 15 and GovScreen.pub_scroll_h(3) == 47 and GovScreen.pub_scroll_h(9) == 47,
+		"rows 1/3/9 -> %d/%d/%d" % [GovScreen.pub_scroll_h(1), GovScreen.pub_scroll_h(3), GovScreen.pub_scroll_h(9)])
+	t.check(not GovScreen.crew_money_short(500, 400) and not GovScreen.crew_money_short(400, 400), "treasury covers the bill")
+	t.check(GovScreen.crew_money_short(399, 400), "treasury short of the bill")
+	t.check(not GovScreen.crew_money_short(0, 0), "no bill: never red")
+
+## Lane v021-govfix G1/G2/F2: what the charter locks, why Post bounty is greyed, the food warning.
+func test_charter_locks_and_bounty_block(t) -> void:
+	for law in ["rations", "levy", "shelter_grant"]:
+		t.check(GovScreen.law_locked(law, true) and not GovScreen.law_locked(law, false), "%s locked only after the charter" % law)
+	t.check(not GovScreen.law_locked("immigration", true), "laws outside the charter list stay open")
+	t.check(GovScreen.bounty_block(false, false, 0, 3, 50) != "", "not in the build")
+	t.check(GovScreen.bounty_block(true, true, 0, 3, 50) == GovScreen.BOUNTY_CHARTER_SHORT, "chartered: says why")
+	t.check(GovScreen.bounty_block(true, false, 3, 3, 50).contains("3 bounties open"), "max open")
+	t.check(GovScreen.bounty_block(true, false, 0, 3, 0).contains("Public food is empty"), "no food")
+	t.check(GovScreen.bounty_block(true, false, 1, 3, 50) == "", "may post")
+	var w: Array = GovScreen.bounty_cost_line(15, 10)
+	t.check(bool(w[1]) and String(w[0]).contains("less than the 15 meals"), "food under the cost warns: %s" % [w])
+	var ok: Array = GovScreen.bounty_cost_line(15, 40)
+	t.check(not bool(ok[1]) and String(ok[0]).contains("now 40"), "food covers it: %s" % [ok])
+
+## Lane v021-govfix G11: with no free spot round the windows the toast sits centred just inside the highest top edge.
+func test_toast_over_screens(t) -> void:
+	var view := Vector2(1280, 720)
+	var sz := Vector2(400, 30)
+	var p: Vector2 = HUD.toast_over_screens([Rect2(100, 120, 1000, 500), Rect2(0, 90, 300, 300)], sz, view, 2.0)
+	t.check(p == Vector2(440, 98), "centred on the highest top edge + 4k: %s" % p)
+	var q: Vector2 = HUD.toast_over_screens([Rect2(0, 710, 100, 10)], sz, view, 2.0)
+	t.check(q.y + sz.y <= view.y, "kept on screen: %s" % q)
 
 func test_law_effect_text(t) -> void:
 	t.check(GovScreen.law_effect("work_day", "short") == "Short: 85% work output, families like it more (approval +5)", GovScreen.law_effect("work_day", "short"))
@@ -128,9 +172,9 @@ func test_crew_line(t) -> void:
 	t.check(GovScreen.crew_status_text(3, 3, 2, true) == GovScreen.crew_status_text(3, 3, 2), "money, under the places: same words")
 	var fmt := func(v: int) -> String: return "$%d" % v
 	t.check(GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt) ==
-		"Paid the public wage from the treasury: 2 crew = 7 labour x $100 + 3 skilled x $200 = $1300 a day.",
+		"2 crew (10 public jobs: 7 labour x $100 + 3 skilled x $200) = $1300 a day.",
 		GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt))
-	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt).ends_with("0 crew = 0 public jobs = $0 a day."), GovScreen.crew_money_text(0, [[0, 100]], fmt))
+	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt).== "0 crew (no public jobs) = $0 a day.", GovScreen.crew_money_text(0, [[0, 100]], fmt))
 	t.check(GovScreen.crew_money_note(10, 9, "$5", 0, 5) ==
 		"Each crew member is 5 public jobs in the economy: 10 jobs, 9 filled. The treasury holds $5.", GovScreen.crew_money_note(10, 9, "$5", 0, 5))
 	t.check(GovScreen.crew_money_note(10, 9, "$5", 3, 5).ends_with(" 3 leaving at sunrise, paid one last day."), GovScreen.crew_money_note(10, 9, "$5", 3, 5))
