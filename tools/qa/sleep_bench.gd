@@ -109,6 +109,19 @@ func _start() -> void:
 	var s = main.sim
 	main.set_hand("")
 	s.day_time = Defs.NIGHT_START + 30
+	# The bench times a whole night, so nothing may wake the hero: respawn protection (no damage, no stalker
+	# target) for the night, the same on both sides. A packed town has no room for a new shelter by the hero:
+	# stand him by a finished house instead.
+	s.hero_guard = 1 << 30
+	if not s.hero_near_shelter():
+		for b in s.colony.buildings:
+			if b.done and s.colony.is_housing_kind(b.kind):
+				var ct: Vector2i = s.colony.center(b)
+				s.hero_x = ct.x * Defs.SUB + Defs.SUB / 2
+				s.hero_y = ct.y * Defs.SUB + Defs.SUB / 2
+				s.prev_x = s.hero_x
+				s.prev_y = s.hero_y
+				break
 	_shelters()
 	_beds()
 	var ok: bool = main.sleep.request()
