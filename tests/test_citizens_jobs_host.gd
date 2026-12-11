@@ -220,10 +220,11 @@ func test_jobs_host_study(t) -> void:
 	a.x = p.x * Defs.SUB + Defs.SUB / 2
 	a.y = p.y * Defs.SUB + Defs.SUB / 2
 	t.check(c.cit_host._study(a, school), "_study handles the student")
-	t.check(int(a.wait) == HostColony.STUDY_SIT and int(a.get("wk", 0)) == HostColony.STUDY_SIT,
-		"at school: sits %d ticks, counted %d" % [int(a.wait), int(a.get("wk", 0))])
-	t.check(c.cit_host.cit_take_worked(aid) == HostColony.STUDY_SIT and c.cit_host.cit_take_worked(aid) == 0,
-		"cit_take_worked takes the attended ticks once")
+	var credit: int = HostColony.STUDY_SIT / DC.WORK_DAY_DIV
+	t.check(int(a.wait) == HostColony.STUDY_SIT and int(a.get("wk", 0)) == credit,
+		"at school: sits %d ticks, counted %d (credit %d per sit)" % [int(a.wait), int(a.get("wk", 0)), credit])
+	t.check(c.cit_host.cit_take_worked(aid) == credit and c.cit_host.cit_take_worked(aid) == 0,
+		"cit_take_worked takes the attended credit once")
 	# Away from it: a walk to the lowest ring tile, nothing counted.
 	a.x = (int(b.x) + Defs.WORLD_W / 2) % Defs.WORLD_W * Defs.SUB
 	a.wait = 0

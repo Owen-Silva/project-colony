@@ -73,18 +73,18 @@ func _business(host, cit, kind: String) -> Array:
 func test_jobs_skill_growth_and_decay(t) -> void:
 	var s = Skills.new()
 	# Growth: XP_DAY * (100 - level) / 100 a full work day, diminishing; study pays 150 %.
-	var l1: int = s.gain(5, DC.SK_FARM, DC.DAY_WORK_TICKS, 1, 100)
+	var l1: int = s.gain(5, DC.SK_FARM, DC.WORK_DAY, 1, 100)
 	t.check(l1 == DC.XP_DAY / 100, "a full day from level 0 gives %d levels (got %d)" % [DC.XP_DAY / 100, l1])
 	var x1: int = s.xp[5 * DC.SK_COUNT + DC.SK_FARM]
-	var l2: int = s.gain(5, DC.SK_FARM, DC.DAY_WORK_TICKS, 2, 100)
+	var l2: int = s.gain(5, DC.SK_FARM, DC.WORK_DAY, 2, 100)
 	var x2: int = s.xp[5 * DC.SK_COUNT + DC.SK_FARM]
 	t.check(x2 - x1 < x1 and x2 - x1 == DC.XP_DAY * (100 - l1) / 100, "the second day gains less (%d then %d xp)" % [x1, x2 - x1])
 	t.check(l2 > l1, "levels grow with work (%d -> %d)" % [l1, l2])
-	s.gain(6, DC.SK_LEARN, DC.DAY_WORK_TICKS, 1, DC.STUDY_GAIN_PCT)
+	s.gain(6, DC.SK_LEARN, DC.WORK_DAY, 1, DC.STUDY_GAIN_PCT)
 	t.check(s.xp[6 * DC.SK_COUNT + DC.SK_LEARN] == DC.XP_DAY * DC.STUDY_GAIN_PCT / 100, "study gains 150 %")
 	t.check(s.days(5, DC.SK_FARM) == 2, "two full days at the skill counted (%d)" % s.days(5, DC.SK_FARM))
 	# Integer carry: a tick of work is worth a fraction of an xp; the remainder carries until it adds up.
-	var den: int = 100 * DC.DAY_WORK_TICKS * 100
+	var den: int = 100 * DC.WORK_DAY * 100
 	var per: int = DC.XP_DAY * 100 * 1 * 100
 	var need: int = (den + per - 1) / per
 	for i in need - 1:

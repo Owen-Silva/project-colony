@@ -60,6 +60,16 @@ const SWITCH_BP := 1500             # a person changes job only for >= 15 % more
 const PAYBACK_DAYS := 6
 const COMMONS_PCT := 60             # gathering by hand = 60 % of the building's rate
 const DAY_WORK_TICKS := Defs.NIGHT_START   # working ticks in a game day (12600)
+## The work-day unit (lane v021-hooks): WORK_DAY worked ticks = one design day of skill growth (skills.gain / days)
+## and of school attendance (schools.gd). The colony host counts a worked tick only while hands are on the job
+## (Colony._work -> host_colony.work_jobs; walking, hauling and meals are not work): hires at a forager post through
+## a whole working day logged 540-770 ticks (lane v021-jobsbal probe 4, seed 12, Chill), about 1/20 of
+## DAY_WORK_TICKS. So WORK_DAY = DAY_WORK_TICKS / WORK_DAY_DIV = 630, and every other worked-tick source is put on
+## the same scale: a school sit (host_colony.STUDY_SIT = 60 ticks there) counts STUDY_SIT / WORK_DAY_DIV = 3, so a
+## student sitting the whole working day counts 630; a host without cit_take_worked (the test stub) counts elapsed
+## ticks x WORK_DAY / Defs.DAY_TICKS (a whole game day = 630). A full-time worker or student = one day per game day.
+const WORK_DAY_DIV := 20
+const WORK_DAY := DAY_WORK_TICKS / WORK_DAY_DIV   # 630
 const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
@@ -152,7 +162,7 @@ const CRED_SCI := 4
 const CRED_ENG := 8
 const CRED_DEGREE := 14              # any university degree (MED | SCI | ENG)
 const CRED_NAMES := ["School", "Medicine", "Science", "Engineering"]
-## Growth (3.3): gain = XP_DAY * (100 - level) / 100 * worked / DAY_WORK_TICKS, remainder carried.
+## Growth (3.3): gain = XP_DAY * (100 - level) / 100 * worked / WORK_DAY, remainder carried.
 const XP_DAY := 600
 const XP_MAX := 10000                # level = xp / 100
 const STUDY_GAIN_PCT := 150          # studying: Learning gain x1.5

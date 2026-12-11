@@ -1226,8 +1226,8 @@ func _study(a: Dictionary, bid: int) -> bool:
 			return true
 	if _by(a, b):
 		a.wait = STUDY_SIT
-		if at_school:
-			a["wk"] = int(a.get("wk", 0)) + STUDY_SIT
+		if at_school:                   # lane v021-hooks: on the work-day scale (DC.WORK_DAY: 3 a sit, 630 a day)
+			a["wk"] = int(a.get("wk", 0)) + STUDY_SIT / DC.WORK_DAY_DIV
 		return true
 	var g: Dictionary = c._ring_goals(b)
 	if g.is_empty():
