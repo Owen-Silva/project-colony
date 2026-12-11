@@ -86,3 +86,39 @@ func scene_test_farzoom_refresh_on_terrain_edit(t) -> void:
 	r.update_view(10.5 * ChunkRenderer.CHUNK_PX, 6.5 * ChunkRenderer.CHUNK_PX, Vector2(1280, 720) / 0.5)
 	t.check(not r._ftiles[hit].dirty and r.far_renders > n0, "edited tile not re-rendered")
 	r.get_parent().queue_free()
+
+## No frozen water: any tile whose 3x3 block mixes land and water (the foam band) or shelf and deep water (the
+## drop's sway) lies in a motion cell that refreshes; cells with neither are still pictures. 128 px tiles at 0.25x.
+func scene_test_farzoom_motion_cells_cover_moving_water(t) -> void:
+	var r = _make(t)
+	r.set_zoom(0.25)
+	_view(r, 0.25)
+	t.check(r.far_tile_px() == 128 and not r._ftiles.is_empty(), "0.25x: not 128 px tiles")
+	r._far_kinds()
+	var per: int = Defs.CHUNK_SIZE / ChunkRenderer.FAR_CELL
+	var n := Defs.CHUNK_SIZE
+	var m: int = ChunkRenderer.MAP
+	var bad := 0
+	var mixed := 0
+	var still := 0
+	for k in r._live:
+		var bits: int = r._chunk_motion(k)
+		if r._fkind.is_empty():
+			bad += 0 if bits == (1 << (per * per)) - 1 else 1
+			continue
+		var ids: PackedByteArray = r.id_map(k)
+		for ty in n:
+			for tx in n:
+				var seen := 0
+				for dy in 3:
+					for dx in 3:
+						seen |= 1 << r._fkind[ids[(ty + dy) * m + tx + dx]]
+				if ((seen & 1) != 0 and (seen & 6) != 0) or (seen & 6) == 6:
+					mixed += 1
+					if ((bits >> (tx / ChunkRenderer.FAR_CELL + per * (ty / ChunkRenderer.FAR_CELL))) & 1) == 0:
+						bad += 1
+		for c in per * per:
+			still += 1 - ((bits >> c) & 1)
+	t.check(bad == 0, "%d moving tiles in still cells (%d mixed)" % [bad, mixed])
+	print("  farzoom motion: %d live chunks, %d mixed tiles, %d still cells, water table %s" % [r._live.size(), mixed, still, not r._fkind.is_empty()])
+	r.get_parent().queue_free()

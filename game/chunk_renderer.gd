@@ -77,7 +77,8 @@ var _tview: Sprite2D
 # (>= FAR_REFRESH_FRAMES, ~FAR_MAX_HZ). Panning slides the tiles; FAR_MARGIN screen px of tiles around the
 # view are pre-rendered (FAR_PREFETCH per frame). At zoom >= FAR_ZOOM nothing changes.
 const FAR_ZOOM := 1.0
-const FAR_TILE := 256
+const FAR_TILE := 256            # tile side in screen px at 0.5x (128 at 0.25x): half a chunk either way
+const FAR_CELL := 8               # motion mask cell side in tiles (4 x 4 cells per chunk)
 const FAR_MARGIN := 96.0
 const FAR_PREFETCH := 2
 const FAR_REFRESH_FRAMES := 3
@@ -88,12 +89,12 @@ var far := false               # currently drawing through the far tiles
 var far_renders := 0           # tile renders so far (tests / bench)
 var far_drops := 0             # whole-cache drops (zoom changes, far mode off)
 var far_period_fixed := 0      # bench only (--bench-farperiod=N): water refresh every N frames, 0 = auto
-var far_tile := FAR_TILE       # tile size in screen px (bench: --bench-fartile=N, set before the first far frame)
+var far_tile := 0              # bench only (--bench-fartile=N): tile size in screen px, 0 = auto (far_tile_px)
 var _fw: World2D
 var _fhold: Node2D
 var _ftiles := {}              # unwrapped tile key -> FarTile
 var _fpool: Array = []
-var _fanim := {}               # chunk key -> its terrain moves at far zoom (lazy; erased on refill/release)
+var _fanim := {}               # chunk key -> its motion mask at far zoom (_chunk_motion; lazy; erased on refill/release)
 var _fkind := PackedByteArray()   # id byte -> 0 land, 1 shelf water, 2 deep water (for _fanim)
 var _fkind_of: ShaderMaterial
 
@@ -526,6 +527,12 @@ func far_period() -> int:
 		return far_period_fixed
 	return maxi(FAR_REFRESH_FRAMES, ceili(Engine.get_frames_per_second() / FAR_MAX_HZ))
 
+## Tile side in screen px: half a chunk of world (128 px at 0.25x, 256 at 0.5x and up to 1x).
+func far_tile_px() -> int:
+	if far_tile > 0:
+		return far_tile
+	return FAR_TILE / 2 if zoom <= 0.375 else FAR_TILE
+
 ## Every tile back to the pool (zoom change / far off): the next update renders the view afresh.
 func _far_drop() -> void:
 	if _ftiles.is_empty():
@@ -545,7 +552,6 @@ func _far_new(t: Vector2i) -> FarTile:
 	if _fpool.is_empty():
 		ft = FarTile.new()
 		ft.vp = SubViewport.new()
-		ft.vp.size = Vector2i(far_tile, far_tile)
 		ft.vp.world_2d = _fw
 		ft.vp.transparent_bg = true                # outside the world rows: the window's clear colour, as before
 		ft.vp.disable_3d = true
@@ -561,6 +567,9 @@ func _far_new(t: Vector2i) -> FarTile:
 	else:
 		ft = _fpool.pop_back()
 		ft.spr.visible = true
+	var px := far_tile_px()
+	if ft.vp.size != Vector2i(px, px):
+		ft.vp.size = Vector2i(px, px)
 	ft.key = t
 	ft.dirty = true
 	ft.last = -1000000
@@ -570,7 +579,7 @@ func _far_new(t: Vector2i) -> FarTile:
 
 ## Tile t = the world square from t * FAR_TILE / zoom (unwrapped world px), drawn at screen resolution.
 func _far_place(ft: FarTile) -> void:
-	var lo := Vector2(ft.key) * (far_tile / zoom) - Vector2(origin_x, origin_y)
+	var lo := Vector2(ft.key) * (far_tile_px() / zoom) - Vector2(origin_x, origin_y)
 	ft.spr.position = lo
 	ft.spr.scale = Vector2.ONE / zoom
 	ft.vp.canvas_transform = Transform2D(0.0, Vector2(zoom, zoom), 0.0, -lo * zoom)
@@ -586,7 +595,7 @@ func _far_render(ft: FarTile, frame: int) -> void:
 ## Keep the tiles of the view + FAR_MARGIN; render new / changed on-screen ones now, FAR_PREFETCH margin ones
 ## per frame, and the oldest moving-water ones so each refreshes about every far_period() frames.
 func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
-	var tw := far_tile / zoom
+	var tw := far_tile_px() / zoom
 	var vis := Rect2(Vector2(center_x, center_y) - view * 0.5, view)
 	var keep := vis.grow(FAR_MARGIN / zoom)
 	var rows := ceili(Defs.WORLD_HEIGHT_CHUNKS * CHUNK_PX / tw) - 1
@@ -634,7 +643,7 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 func _far_dirty(r: Rect2) -> void:
 	if _ftiles.is_empty():
 		return
-	var tw := far_tile / zoom
+	var tw := far_tile_px() / zoom
 	for ty in range(floori(r.position.y / tw), floori((r.end.y - 0.01) / tw) + 1):
 		for tx in range(floori(r.position.x / tw), floori((r.end.x - 0.01) / tw) + 1):
 			var ft: FarTile = _ftiles.get(Vector2i(tx, ty))
@@ -647,37 +656,49 @@ func _far_dirty_chunk(k: Vector2i, pad := 0.0) -> void:
 		_fanim.erase(k)                            # its ids may have changed
 	_far_dirty(Rect2(Vector2(k) * CHUNK_PX, Vector2(CHUNK_PX, CHUNK_PX)).grow(pad))
 
-## A tile moves when a chunk under it has water that animates at far zoom.
+## A tile moves when a motion cell under it has water that animates at far zoom.
 func _far_anim(t: Vector2i) -> bool:
-	var tw := far_tile / zoom
+	var tw := far_tile_px() / zoom
 	var a := Vector2(t) * tw
-	for ky in range(floori(a.y / CHUNK_PX), floori((a.y + tw - 0.01) / CHUNK_PX) + 1):
-		for kx in range(floori(a.x / CHUNK_PX), floori((a.x + tw - 0.01) / CHUNK_PX) + 1):
-			if _chunk_moves(Vector2i(kx, ky)):
+	var cw := float(FAR_CELL * Defs.TILE_PX)
+	var per := Defs.CHUNK_SIZE / FAR_CELL
+	for cy in range(floori(a.y / cw), floori((a.y + tw - 0.01) / cw) + 1):
+		for cx in range(floori(a.x / cw), floori((a.x + tw - 0.01) / cw) + 1):
+			var k := Vector2i(floori(float(cx) / per), floori(float(cy) / per))
+			if (_chunk_motion(k) >> (posmod(cx, per) + per * posmod(cy, per))) & 1:
 				return true
 	return false
 
 ## Below 1x the shader animates only the foam band (water within ~4.5 px of land) and the sway on the
-## deep-shelf drop (dv ~0.5): a chunk moves when its id map (apron included) holds water AND land, or shelf
-## AND deep water. All-land, all-shelf and all-deep chunks are still pictures. Unknown chunks count as moving.
-func _chunk_moves(k: Vector2i) -> bool:
+## deep-shelf drop (dv ~0.5); both read only the 3x3 tiles around a pixel. Chunk k's motion mask: bit
+## (cx + 4 cy) set when 8x8-tile cell (cx, cy) plus a 1-tile apron holds water AND land, or shelf AND deep
+## water. All-land, all-shelf and all-deep cells are still pictures. No water table: every cell moves.
+func _chunk_motion(k: Vector2i) -> int:
 	if not _live.has(k):
-		return false
+		return 0
 	var m = _fanim.get(k)
 	if m != null:
 		return m
 	_far_kinds()
-	var seen := 0                                   # bit 0 land, bit 1 shelf, bit 2 deep
+	var per := Defs.CHUNK_SIZE / FAR_CELL
+	var bits := 0
 	if _fkind.is_empty():
-		seen = 7                                    # no water table: treat as moving (never frozen water)
+		bits = (1 << (per * per)) - 1               # never frozen water
 	else:
-		for b in id_map(k):
-			seen |= 1 << _fkind[b]
-			if seen == 7:
-				break
-	var moves := ((seen & 1) != 0 and (seen & 6) != 0) or (seen & 6) == 6
-	_fanim[k] = moves
-	return moves
+		var ids := id_map(k)
+		for cy in per:
+			for cx in per:
+				var seen := 0                           # bit 0 land, bit 1 shelf, bit 2 deep
+				for y in range(cy * FAR_CELL, cy * FAR_CELL + FAR_CELL + 2):   # map rows = tile rows - 1 .. + FAR_CELL
+					var row := y * MAP
+					for x in range(cx * FAR_CELL, cx * FAR_CELL + FAR_CELL + 2):
+						seen |= 1 << _fkind[ids[row + x]]
+					if seen == 7:
+						break
+				if ((seen & 1) != 0 and (seen & 6) != 0) or (seen & 6) == 6:
+					bits |= 1 << (cx + per * cy)
+	_fanim[k] = bits
+	return bits
 
 ## id byte (id | 128 deep) -> 0 land, 1 shelf water, 2 deep water, from the material's water words.
 func _far_kinds() -> void:
