@@ -133,6 +133,17 @@ func _ready() -> void:
 	for a in OS.get_cmdline_args() + OS.get_cmdline_user_args():
 		if a == "--bench-s3":
 			s3 = true
+		if a.begins_with("--bench-farperiod="):     # lane v021-farzoom: fixed water refresh period (frames)
+			main.chunks.far_period_fixed = int(a.trim_prefix("--bench-farperiod="))
+		if a.begins_with("--bench-fartile="):
+			main.chunks.far_tile = int(a.trim_prefix("--bench-fartile="))
+		if a.begins_with("--bench-farshots=") and ResourceLoader.exists("res://tools/farzoom_shots.gd"):   # lane v021-farzoom
+			var fs = load("res://tools/farzoom_shots.gd").new()
+			fs.main = main
+			fs.out_dir = a.trim_prefix("--bench-farshots=")
+			main.add_child(fs)
+			set_process(false)                     # the shot tool drives the run and quits
+			return
 	if s3 and fixed_zoom <= 0.0:
 		fixed_zoom = 2.0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -159,6 +170,9 @@ func _ready() -> void:
 			main.chunks._set_offscreen(false)
 		if n == "hudcache":
 			main.hud_colony.set_cache(false)
+		if n == "farcache":                        # lane v021-farzoom: draw direct below 1x (the before)
+			main.chunks.farcache_on = false
+			main.chunks._set_far(false)
 		if n == "minimap_off":
 			main.prefs.minimap = false
 		if n == "industry":
@@ -484,8 +498,8 @@ func _process(delta: float) -> void:
 	_t += delta
 	if _t > WARMUP:
 		_deltas.append(delta)
-		if ab == "hudcache" or ab == "terrainbuf":             # A/B of a perf path: shown = on, hidden = off
-			var on: bool = main.hud_colony.cache_on if ab == "hudcache" else main.chunks.offscreen
+		if ab == "hudcache" or ab == "terrainbuf" or ab == "farcache":   # A/B of a perf path: shown = on, hidden = off
+			var on: bool = main.hud_colony.cache_on if ab == "hudcache" else (main.chunks.far if ab == "farcache" else main.chunks.offscreen)
 			var bin_c := 0 if on else 1
 			_ab_ms[bin_c] += delta * 1000.0
 			_ab_n[bin_c] += 1
@@ -494,6 +508,9 @@ func _process(delta: float) -> void:
 			if on != want:
 				if ab == "hudcache":
 					main.hud_colony.set_cache(want)
+				elif ab == "farcache":
+					main.chunks.farcache_on = want
+					main.chunks._set_far(want and main.zoom < main.chunks.FAR_ZOOM)
 				else:
 					main.chunks._set_offscreen(want)
 		elif ab != "":
@@ -803,6 +820,10 @@ func _print_spikes() -> void:
 		return
 	var pc := func(p: float) -> float: return s[clampi(int(p * n), 0, n - 1)]
 	print("BENCH dist ms: p50=%.2f p90=%.2f p99=%.2f p99.9=%.2f max=%.2f" % [pc.call(0.5), pc.call(0.9), pc.call(0.99), pc.call(0.999), s[n - 1]])
+	var ch = main.chunks                           # lane v021-farzoom: the far-view cache's state for the table
+	print("BENCH far: zoom=%s p50=%.2f p95=%.2f far=%s farcache_on=%s tiles=%d renders=%d (%.2f/frame) drops=%d period=%d avg_draw_calls=%.0f" % [
+		str(main.zoom), pc.call(0.5), pc.call(0.95), str(ch.far), str(ch.farcache_on), ch._ftiles.size(), ch.far_renders,
+		ch.far_renders / maxf(1.0, n), ch.far_drops, ch.far_period(), _draws / maxf(1.0, _deltas.size())])
 	var edges := [4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 33.0, 1e9]
 	var cnt := []
 	cnt.resize(edges.size())
