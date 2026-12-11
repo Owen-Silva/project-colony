@@ -606,11 +606,14 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 		return
 	var idle_ad := PackedInt32Array()     # resting adults, ascending (lane v021-jobsbal: a free hand per kind)
 	var fam_at := {}
+	var n_work := 0                       # working adults of the family (lane v021-jobsbal: the swap's loss test)
 	for aid in c.hh.members[hid]:
 		var a: Dictionary = c.host.cit_agent(aid)
 		if a.is_empty() or int(a.get("ls", 0)) == 1:
 			continue
 		var job: int = int(a.get("job", 0))
+		if job != DC.Job.NONE and int(a.get("ls", 0)) == 0:
+			n_work += 1
 		if job == DC.Job.NONE:
 			if int(a.get("ls", 0)) == 0:
 				idle_ad.append(aid)
@@ -692,7 +695,14 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 		var low := 1 << 30
 		for aid in st:
 			low = mini(low, wage[aid])
-		if val < low * meal:
+		# Lane v021-jobsbal: a hire that frees a family hand pays when either covers its wage: its own output, or what
+		# the freed hand earns gathering (alt) while a family adult works off this business. Measured (probe 2):
+		# judged on output alone, both swap hires were laid off within 2 days when food stopped being short (a
+		# forager's spare food fell to 30 %) and the family hands walked back to the business.
+		var cover: int = val
+		if n_work > int(fam_at.get(bid, 0)):
+			cover = maxi(val, alt)
+		if cover < low * meal:
 			if b_loss_day[bid] != day:
 				b_loss_day[bid] = day
 				b_loss[bid] += 1
