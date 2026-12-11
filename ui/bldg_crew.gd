@@ -8,6 +8,10 @@ extends VBoxContainer
 ##   Private building (own != 0): who works there (the family's own people), no Add or Move, and a short caption
 ##     naming the family (polish-1210: the panel's ownership line above already says the government can't set its
 ##     work, so the caption no longer repeats it; a gone family's building shows no caption).
+##   Lane v021-J4 (wage jobs on, cit.jobs_on): one row per person in both kinds of building, each with a dim line of
+##     their skill for this work and, for a hire, the wage ("Crafting 41 Trained", then "6 meals/day, on notice"); hires who
+##     are away right now show too ("off shift"); and the building's open job, if any ("1 opening: 6 meals/day" / "Needs
+##     School"). Jobs off: exactly the rows above.
 ## UI only: it reads the sim and sends command dicts (`command`, with the tick); the sim (cit_post) decides.
 ## Cost: colony_hud refreshes the open panel 4x a second; this walks the agents once then and rebuilds its rows only
 ## when the people at the building (or their pins) changed. Never built in a world with citizens off.
@@ -44,6 +48,9 @@ var _box: VBoxContainer
 var _sig := ""
 var _pub := true
 var _sim = null
+var _jobs := false
+var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
+var _opening: Label            # the open job line (jobs on only; made on first use)
 
 func _init() -> void:
 	name = "BldgCrew"
@@ -90,33 +97,37 @@ func show_building(sim, b: Dictionary) -> void:
 	var cap := int(Defs.bdef(b.kind).get("cap", 0))
 	var k := OwnershipView.code(sim, b)
 	_pub = k < 0
-	var people := rows_at(sim, building_id)
+	_jobs = UiApi.jobs_on(sim)
+	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
 	var h := "%s  %d/%d" % [NOBODY if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
-	var nt := "" if _pub or k == 0 else PRIVATE_NOTE % k
+	var nt := "" if _pub or k == 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
 	if _note.text != nt:
 		_note.text = nt
 		_note.visible = nt != ""
 	if add_button.visible != _pub:
 		add_button.visible = _pub
-	var sig := "%d|%s|" % [building_id, _pub]
+	_show_opening(sim, String(b.kind))
+	var sig := "%d|%s|%s|" % [building_id, _pub, _jobs]
 	for r in people:
-		sig += "%d:%d:%d:%d," % [int(r.aid), int(r.crest), int(r.pinned), int(r.crew)]
+		sig += "%d:%d:%d:%d:%d," % [int(r.aid), int(r.crest), int(r.pinned), int(r.crew), int(r.get("off", false))]
 	if sig == _sig:
+		_show_tails(sim, String(b.kind))
 		return
 	_sig = sig
 	for c in _box.get_children():
 		_box.remove_child(c)
 		c.queue_free()
 	rows.clear()
+	_tails.clear()
 	# a private building: one row per family ("Family 5 x2"), not one per person; the government can't
 	# move them, so a row each only repeats the name (QA 1210 s3 1280 20). rows[] keys the first member.
 	var fam_row := {}                  # crest -> [label, count] (private only)
 	for r in people:
 		var aid := int(r.aid)
-		if not _pub and fam_row.has(int(r.crest)):
+		if not _pub and not _jobs and fam_row.has(int(r.crest)):
 			var fr: Array = fam_row[int(r.crest)]
 			fr[1] = int(fr[1]) + 1
 			(fr[0] as Label).text = "Family %d  x%d" % [int(r.crest), int(fr[1])]
@@ -127,7 +138,8 @@ func show_building(sim, b: Dictionary) -> void:
 		_box.add_child(row)
 		CitUi.crest_rect(row, int(r.crest))
 		var l := _label(row, 13)
-		l.text = "Family %d%s" % [int(r.crest), ", kept here" if bool(r.pinned) else ""]
+		l.text = "Family %d%s%s" % [int(r.crest), ", kept here" if bool(r.pinned) else "",
+			", off shift" if bool(r.get("off", false)) else ""]
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if not _pub:
 			fam_row[int(r.crest)] = [l, 1]
@@ -137,6 +149,40 @@ func show_building(sim, b: Dictionary) -> void:
 			mv.tooltip_text = MOVE_TIP
 			mv.pressed.connect(func(): move.emit(aid))
 		rows[aid] = row
+		if _jobs:
+			var t := _label(_box, 12)
+			t.name = "CrewSkill_%d" % aid
+			t.modulate = Color(1, 1, 1, 0.75)
+			t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			GameTheme.set_min(t, Vector2(140, 0))
+			_tails[aid] = t
+	_show_tails(sim, String(b.kind))
+
+## Lane v021-J4: each row's skill / wage line (labels change only on a new value).
+func _show_tails(sim, kind: String) -> void:
+	for aid in _tails:
+		var t: Label = _tails[aid]
+		var s := "   " + UiApi.staff_tail(sim, int(aid), kind).replace("\n", "\n   ")
+		if t.text != s:
+			t.text = s
+
+## Lane v021-J4: the open job line under the rows ("" = hidden; never made with jobs off).
+func _show_opening(sim, kind: String) -> void:
+	var t := UiApi.opening_text(sim, building_id, kind) if _jobs else ""
+	if t == "" and _opening == null:
+		return
+	if _opening == null:
+		_opening = _label(self, 12)
+		_opening.name = "CrewOpening"
+		_opening.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		GameTheme.set_min(_opening, Vector2(150, 0))
+		_opening.tooltip_text = "An open job here. An adult who qualifies may take it at the wage shown."
+		_opening.mouse_filter = Control.MOUSE_FILTER_PASS
+		move_child(_opening, _box.get_index() + 1)
+	if _opening.text != t:
+		_opening.text = t
+	if _opening.visible != (t != ""):
+		_opening.visible = t != ""
 
 ## Forget the shown rows (a fresh open rebuilds them).
 func reset() -> void:
@@ -170,6 +216,33 @@ static func rows_at(sim, bid: int) -> Array:
 ## and no order of his (a build order, a work area...). Distance: straight line to the building's middle, the world
 ## wrapping east-west; a tie goes to the lower id. Integer maths only. cit_posts still in the queue count: their person
 ## is taken and, sent here, fills a place (rapid clicks never send one person twice or overfill).
+## Lane v021-J4 (jobs on): rows_at plus the building's hires who are away right now (Jobs.hires_of), marked
+## "off" and kept in ascending id order. Same as rows_at with jobs off.
+static func staff_rows(sim, bid: int) -> Array:
+	var out := rows_at(sim, bid)
+	var hires := UiApi.hires_of(sim, bid)
+	if hires.is_empty():
+		return out
+	var col = _cit_col(sim)
+	var c = col.cit
+	var here := {}
+	for r in out:
+		here[int(r.aid)] = true
+	var added := false
+	for aid in hires:
+		if here.has(int(aid)):
+			continue
+		var a = col.agent(int(aid))
+		if a == null:
+			continue
+		var hid := int(a.get("hh", 0))
+		out.append({"aid": int(aid), "hid": hid, "crest": int(c.hh.crest[hid]) if c.hh.is_alive(hid) else 0,
+			"pinned": false, "crew": false, "off": true})
+		added = true
+	if added:
+		out.sort_custom(func(p, q): return int(p.aid) < int(q.aid))
+	return out
+
 static func add_pick(sim, bid: int) -> Dictionary:
 	var col = _cit_col(sim)
 	if col == null:

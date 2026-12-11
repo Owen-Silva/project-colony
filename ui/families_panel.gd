@@ -15,6 +15,7 @@ const Families = preload("res://sim/families.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 const P = preload("res://game/art/palette.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")   # lane v021-J4: the house market line (jobs-on worlds only)
 const TITLE := P.BRASS[1]                 # overview's amber head is too faint on the parchment ResourceBar
 const COL_GAP := 12                      # art px between the two Counts columns (polish-1210c)
 const POLICY_NAMES := {"open": "Open", "limited": "Limited", "closed": "Closed"}
@@ -22,6 +23,7 @@ const POLICY_NAMES := {"open": "Open", "limited": "Limited", "closed": "Closed"}
 var _sim = null
 var _body: VBoxContainer
 var _none: Label
+var _houses: Label                        # lane v021-J4: "Houses: 2 for sale · 1 for rent" (hidden with jobs off)
 var _bands := {}                 # "children"/"adults"/"elders" -> value Label
 var _births: Label
 var _deaths: Label
@@ -74,6 +76,11 @@ func _init() -> void:
 		_buttons[String(p)] = b
 	_pull = _label(_body, "", 17)
 	_pull.name = "Pull"
+	_houses = _label(_body, "", 17)
+	_houses.name = "Houses"
+	_houses.tooltip_text = "Houses families have put on the market: bought outright, or let for a daily rent"
+	_houses.mouse_filter = Control.MOUSE_FILTER_PASS
+	_houses.visible = false
 	_body.visible = false
 
 # --- Public API --------------------------------------------------------------------------------
@@ -100,6 +107,12 @@ func refresh(sim) -> void:
 	_put_text(_migrants, str(int(f.migrants_year)))
 	_put_text(_pull, "People want to move here: " + Families.pull_words(int(f.pull_score())))
 	_sync_policy(String(f.policy))
+	var jobs := UiApi.jobs_on(sim)
+	if _houses.visible != jobs:
+		_houses.visible = jobs
+	if jobs:
+		var hl := UiApi.houses_listed(sim)
+		_put_text(_houses, "Houses: %d for sale · %d for rent" % [hl.x, hl.y])
 
 ## The policy the buttons currently show (for tests / the lead).
 func shown_policy() -> String:

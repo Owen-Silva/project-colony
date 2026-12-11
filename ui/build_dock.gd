@@ -57,6 +57,7 @@ var _text_w := TEXT_W_MIN
 var _k := 0                          # ui scale the row boxes were styled for
 var _cit_on := false                 # citizens on in the refreshed sim (the note, tags and tooltip lines follow it)
 var _cit_note: VBoxContainer         # under the title: the Public / Family key (filled on first citizens on; hidden off)
+var _jobs := {}                      # lane v021-J4: id -> true for the wage-jobs kinds' rows (made on first jobs-on world)
 var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 
 func _init() -> void:
@@ -118,6 +119,49 @@ func _build_rows() -> void:
 		list.add_child(h)
 		for e in by_cat[c]:
 			list.add_child(_make_row(e))
+
+## Lane v021-J4: the wage-jobs kinds (Defs.catalog_jobs: School, University, Clinic) join the list under their
+## category ("Civic") the first time a jobs-on world is refreshed, and hide again in a world with jobs off. Listed
+## while still locked, like every other row ("Research Writing first").
+var _jobs_head: Label = null
+
+func _make_jobs_rows() -> void:
+	var at := list.get_child_count()
+	var cat := ""
+	for e in Defs.catalog_jobs():
+		var c := String(e.get("category", "Civic"))
+		if c != cat:
+			cat = c
+			var h = list.get_node_or_null("Heading_" + c)
+			if h == null:
+				h = Label.new()
+				h.name = "Heading_" + c
+				h.text = c
+				GameTheme.set_font(h, 1)
+				h.add_theme_color_override("font_color", HEADING)
+				h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				list.add_child(h)
+				_jobs_head = h
+				at = list.get_child_count()
+			else:
+				at = h.get_index() + 1
+				while at < list.get_child_count() and not String(list.get_child(at).name).begins_with("Heading_"):
+					at += 1
+		var r := _make_row(e)
+		list.add_child(r)
+		list.move_child(r, at)
+		at += 1
+		_jobs[String(e.id)] = true
+		_restyle(r)
+
+## A jobs kind's lock: "Research Writing first" until the colony's tech unlocks it (Tech.kind_unlocked), "" after.
+static func jobs_locked_text(sim, id: String) -> String:
+	var col = Contract.colony(sim)
+	var tech = col.tech if col != null else null
+	if tech == null or tech.kind_unlocked(id):
+		return ""
+	var node := String(Defs.bdef(id).get("tech", ""))
+	return "Research %s first" % (tech.name_of(node) if node != "" else "more")
 
 func _make_row(e: Dictionary) -> Control:
 	var id := String(e.id)
@@ -213,11 +257,20 @@ func refresh(sim) -> void:
 		_cit_note.visible = on
 		for id in _cit_tags:
 			(_cit_tags[id] as Control).visible = on
+	var jon := UiApi.jobs_on(sim)        # lane v021-J4: the School / University / Clinic rows follow the jobs system
+	if jon and _jobs.is_empty():
+		_make_jobs_rows()
+		n = -2 if n == _tech_n else n    # their locks are new: compute them below
+	for id in _jobs:
+		if (rows[id] as Control).visible != jon:
+			(rows[id] as Control).visible = jon
+	if _jobs_head != null and _jobs_head.visible != jon:
+		_jobs_head.visible = jon
 	if n != _tech_n:
 		_tech_n = n
 		all = true
 		for id in rows:
-			var txt := Contract.locked_text(sim, id) if sim != null else ""
+			var txt := (jobs_locked_text(sim, id) if _jobs.has(id) else Contract.locked_text(sim, id)) if sim != null else ""
 			if txt != "":
 				_locked[id] = txt
 			else:
