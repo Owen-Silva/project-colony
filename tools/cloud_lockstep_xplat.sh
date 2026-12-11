@@ -87,15 +87,43 @@ fi
 [ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "XPLAT BAD"; exit 1; }
 echo "os=$OSN arch=$(uname -m) godot=$G"
 git log --oneline -1 2>/dev/null
+# Hang guard (L11-fix): a parse error in a script a runner loads stops it before quit(), and headless Godot then idles
+# until the cloud job times out (gate run 48719070686 sat 60 min). gd_run <log> <godot args...> runs Godot with its
+# output in <log>, kills it at the first "Parse Error"/"Compile Error" line (or after GD_MAX_MIN minutes) and says so.
+# Passing runs never print those lines (any SCRIPT ERROR already fails the check), so they are unchanged.
+GD_MAX_MIN=${GD_MAX_MIN:-45}
+gd_run() {
+	local log=$1 pid n=0
+	shift
+	"$G" "$@" >"$log" 2>&1 &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep 2
+		n=$((n + 2))
+		if grep -q "Parse Error\|Compile Error" "$log" 2>/dev/null; then
+			kill -9 "$pid" 2>/dev/null
+			echo "GUARD FAIL parse error, Godot killed: $log"
+			grep -m3 -A2 "Parse Error\|Compile Error" "$log"
+			break
+		fi
+		if [ "$n" -ge $((GD_MAX_MIN * 60)) ]; then
+			kill -9 "$pid" 2>/dev/null
+			echo "GUARD FAIL no exit after $GD_MAX_MIN min, Godot killed: $log"
+			break
+		fi
+	done
+	wait "$pid" 2>/dev/null
+	return 0
+}
 "$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
 
 if [ "$MODE" = "army_record" ]; then
 	ABS=$(pwd)
-	"$G" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army --out="$ABS/$OUT/lockstep_xplat_army.json" \
-		>"$OUT/army_record.log" 2>&1
+	gd_run "$OUT/army_record.log" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army \
+		--out="$ABS/$OUT/lockstep_xplat_army.json"
 	grep -h "^GEN" "$OUT/army_record.log"
-	"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$ABS/$OUT/lockstep_xplat_army.json" --every=300 \
-		--parts=0 >"$OUT/army_replay.log" 2>&1
+	gd_run "$OUT/army_replay.log" --headless --path . -s tools/lockstep_replay.gd -- \
+		--fixture="$ABS/$OUT/lockstep_xplat_army.json" --every=300 --parts=0
 	grep -h "^XPLAT end\|^XPLAT recorder_match\|XPLAT rec tick=[0-9]* DIFF" "$OUT/army_replay.log" | head -5
 	ERRS=$(cat "$OUT/army_record.log" "$OUT/army_replay.log" | grep -c "SCRIPT ERROR")
 	echo "script errors: $ERRS"
@@ -113,15 +141,15 @@ if [ "$MODE" = "record" ]; then
 	grep -n -A1 "if _idle_left == 0:" ../count_src/sim/colony.gd
 	(cd ../count_src && "$ABS/$G" --headless --path . --import >/dev/null 2>&1)
 	for sd in $SEEDS; do
-		"$G" --headless --path . -s tools/lockstep_record.gd -- --mp --seed="$sd" --minutes="$MINUTES" --every="$EVERY" \
-			--start="$START" --out="$ABS/$OUT/fixture_$PFX$sd.json.gz" >"$OUT/record_$sd.log" 2>&1 &
-		(cd ../count_src && "$ABS/$G" --headless --path . -s tools/lockstep_record.gd -- --mp --seed="$sd" --minutes="$MINUTES" \
-			--every="$EVERY" --start="$START" --out="$ABS/$OUT/count_$PFX$sd.json.gz") >"$OUT/count_$sd.log" 2>&1 &
+		gd_run "$OUT/record_$sd.log" --headless --path . -s tools/lockstep_record.gd -- --mp --seed="$sd" --minutes="$MINUTES" \
+			--every="$EVERY" --start="$START" --out="$ABS/$OUT/fixture_$PFX$sd.json.gz" &
+		(cd ../count_src && G="$ABS/$G" gd_run "$ABS/$OUT/count_$sd.log" --headless --path . -s tools/lockstep_record.gd -- --mp \
+			--seed="$sd" --minutes="$MINUTES" --every="$EVERY" --start="$START" --out="$ABS/$OUT/count_$PFX$sd.json.gz") &
 	done
 	wait
 	for sd in $SEEDS; do
-		"$G" --headless --path . -s tools/lockstep_replay.gd -- --mp --fixture="$ABS/$OUT/fixture_$PFX$sd.json.gz" --every="$EVERY" \
-			>"$OUT/replay_$sd.log" 2>&1 &
+		gd_run "$OUT/replay_$sd.log" --headless --path . -s tools/lockstep_replay.gd -- --mp \
+			--fixture="$ABS/$OUT/fixture_$PFX$sd.json.gz" --every="$EVERY" &
 	done
 	wait
 	for sd in $SEEDS; do
@@ -144,8 +172,8 @@ for fx in $FIXTURES; do
 	tag=$(basename "$fx"); tag=${tag%.gz}; tag=${tag%.json}
 	i=1
 	while [ "$i" -le "$RUNS" ]; do
-		"$G" --headless --path . -s tools/lockstep_replay.gd -- --mp --fixture="$fx" --every="$EVERY" ${DENSE:+--dense=$DENSE} \
-			>"$OUT/${OSN}_${tag}_run$i.log" 2>&1 &
+		gd_run "$OUT/${OSN}_${tag}_run$i.log" --headless --path . -s tools/lockstep_replay.gd -- --mp --fixture="$fx" \
+			--every="$EVERY" ${DENSE:+--dense=$DENSE} &
 		i=$((i + 1))
 	done
 done

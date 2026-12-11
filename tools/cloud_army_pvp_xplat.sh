@@ -45,13 +45,41 @@ fi
 [ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "PVP XPLAT FAIL no_godot"; exit 1; }
 echo "os=$OSN arch=$(uname -m) godot=$G"
 git log --oneline -1 2>/dev/null
+# Hang guard (L11-fix): a parse error in a script a runner loads stops it before quit(), and headless Godot then idles
+# until the cloud job times out (gate run 48719070686 sat 60 min). gd_run <log> <godot args...> runs Godot with its
+# output in <log>, kills it at the first "Parse Error"/"Compile Error" line (or after GD_MAX_MIN minutes) and says so.
+# Passing runs never print those lines (any SCRIPT ERROR already fails the check), so they are unchanged.
+GD_MAX_MIN=${GD_MAX_MIN:-45}
+gd_run() {
+	local log=$1 pid n=0
+	shift
+	"$G" "$@" >"$log" 2>&1 &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep 2
+		n=$((n + 2))
+		if grep -q "Parse Error\|Compile Error" "$log" 2>/dev/null; then
+			kill -9 "$pid" 2>/dev/null
+			echo "GUARD FAIL parse error, Godot killed: $log"
+			grep -m3 -A2 "Parse Error\|Compile Error" "$log"
+			break
+		fi
+		if [ "$n" -ge $((GD_MAX_MIN * 60)) ]; then
+			kill -9 "$pid" 2>/dev/null
+			echo "GUARD FAIL no exit after $GD_MAX_MIN min, Godot killed: $log"
+			break
+		fi
+	done
+	wait "$pid" 2>/dev/null
+	return 0
+}
 "$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
 
 if [ "$MODE" = "record" ]; then
 	ON="$ABS/$OUT/lockstep_xplat_army_pvp.json"
 	OFF="$ABS/$OUT/lockstep_xplat_army_pvp_off.json"
-	"$G" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=pvp --out="$ON" --out_off="$OFF" \
-		>"$OUT/pvp_record.log" 2>&1
+	gd_run "$OUT/pvp_record.log" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=pvp --out="$ON" \
+		--out_off="$OFF"
 	grep -h "^GEN" "$OUT/pvp_record.log" | grep -v "^GEN tick="
 	grep -h -A3 "SCRIPT ERROR" "$OUT/pvp_record.log" | head -20
 fi
@@ -61,7 +89,7 @@ for role in on off; do
 	[ "$role" = "off" ] && fx=$OFF
 	i=1
 	while [ "$i" -le "$RUNS" ]; do
-		"$G" --headless --path . -s tools/army_pvp_replay.gd -- --fixture="$fx" >"$OUT/pvp_${OSN}_${role}_run$i.log" 2>&1 &
+		gd_run "$OUT/pvp_${OSN}_${role}_run$i.log" --headless --path . -s tools/army_pvp_replay.gd -- --fixture="$fx" &
 		i=$((i + 1))
 	done
 done
