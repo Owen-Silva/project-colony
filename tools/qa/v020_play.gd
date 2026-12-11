@@ -650,18 +650,22 @@ func _army(hall) -> void:
 	s.apply_due()
 	_res("formation_line", int(s.army.squads.form[sq]) == AD.Form.LINE, "squad %d form %d (LINE %d), button found %s" % [sq, s.army.squads.form[sq], AD.Form.LINE, fb != null])
 	await _shot("a03_squads_tab_line")
-	# Defences tab, Place palisade, drag a run south of the hall.
+	# Defences tab, Place palisade, drag a run on open ground near the hall (the developed town packs houses round it).
+	var strip := _open_strip(c, hall)
+	_info("open_strip", "open 10x4 ground for the wall + squad at %s (hall %s)" % [strip, Vector2i(int(hall.x), int(hall.y))])
+	if strip.x < 0:
+		strip = Vector2i(int(hall.x) - 4, int(hall.y) + 6)
 	await qa.click(qa.node("Tab_Defences", scr.root))
 	await qa.wait(0.6)
 	await _shot("a04_defences_tab")
 	var pl = qa.node("Place_palisade", scr.root)
-	var wall_a := Vector2i(int(hall.x) - 4, int(hall.y) + 6)
-	var wall_b := Vector2i(int(hall.x) + 6, int(hall.y) + 6)
+	var wall_a := strip
+	var wall_b := strip + Vector2i(9, 0)
 	var placed := false
 	if pl != null and not (pl as Button).disabled:
 		await qa.click(pl)
 		await qa.wait(0.5)
-		_look_at(Vector2i(int(hall.x) + 1, int(hall.y) + 6), 2.0)
+		_look_at(strip + Vector2i(4, 1), 2.0)
 		await qa.wait(0.8)
 		var pa = qa.world_point(wall_a)
 		var pb = qa.world_point(wall_b)
@@ -683,32 +687,44 @@ func _army(hall) -> void:
 	await qa.wait(0.5)
 	await qa.until(func(): return qa.node("Select_%d" % sq, scr.root) != null, 2.0)
 	var selb = _army_btn(scr, "Select_%d" % sq, "Select")
+	var sel_how := "Select"
 	if selb != null:
 		await qa.click(selb)
 		await qa.wait(0.5)
-	var dest := Vector2i(int(hall.x) + 1, int(hall.y) + 8)
-	_look_at(Vector2i(int(hall.x) + 1, int(hall.y) + 6), 2.0)
+	else:
+		_info("select_btn", "no Select_%d on the Squads tab (tab %s, open %s); using the squad chip" % [sq, scr.tab, scr.is_open()])
+		await qa.esc_clear()
+		selb = qa.node("Chip0")
+		sel_how = "Chip0"
+		if selb != null:
+			await qa.click(selb)
+			await qa.wait(0.4)
+	var dest := strip + Vector2i(4, 2)
+	_look_at(strip + Vector2i(4, 1), 2.0)
 	await qa.wait(0.8)
 	var dp = qa.world_point(dest)
 	if dp != null:
 		await qa.click(dp, MOUSE_BUTTON_RIGHT)
 		await qa.wait(0.4)
 	s.apply_due()
-	_res("squad_move", int(s.army.squads.op[sq]) == AD.Op.MOVE or _squad_near(sq, dest, 4), "select %s + right click %s: op %d" % [selb != null, dest, s.army.squads.op[sq]])
-	_assist("sim stepped 600 ticks (squad walks to the wall)")
-	for i in 600:
+	_res("squad_move", int(s.army.squads.op[sq]) == AD.Op.MOVE or _squad_near(sq, dest, 4), "select (%s) %s + right click %s: op %d" % [sel_how, selb != null, dest, s.army.squads.op[sq]])
+	_assist("sim stepped 900 ticks (squad walks to the wall)")
+	for i in 900:
 		s.step()
 	await qa.wait(1.0)
 	await _shot("a06_squad_at_wall")
 	# Marketing: the squad in line beside the walls, HUD hidden.
 	var lead := _squad_tile(sq)
+	_info("squad_at", "squad %d leader at %s, dest %s, near %s" % [sq, lead, dest, _squad_near(sq, dest, 3)])
+	if main.squad_chips != null:
+		main.squad_chips.set_selection([])   # no selection rings / order line in the marketing frames
 	main.mouse_override = Vector2(-4000, -4000)
 	_daylight()
 	await _hud(true)
-	_look_at(lead if lead.x >= 0 else dest, 2.5)
+	_look_at(strip + Vector2i(4, 1), 2.5)
 	await qa.wait(2.0)
 	await _shot("m_army_z2_5")
-	_look_at(lead if lead.x >= 0 else dest, 1.5)
+	_look_at(strip + Vector2i(4, 1), 1.5)
 	await qa.wait(1.5)
 	await _shot("m_army_z1_5")
 	await _hud(false)
@@ -762,6 +778,29 @@ func _recruit(scr, bar, want: int) -> void:
 		for i in 60:
 			main.sim.step()
 	await _shot("a02_recruited")
+
+## The nearest 10x4 run of open ground (a wall may go on every tile: sim._wall_tile_why, no ocean) round the hall.
+func _open_strip(c, hall) -> Vector2i:
+	var s = main.sim
+	var h := Vector2i(int(hall.x), int(hall.y))
+	for r in range(6, 36):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var ok := true
+				for dy in 4:
+					for dx in 10:
+						var x := h.x + ox + dx
+						var y := h.y + oy + dy
+						if s._wall_tile_why(c, x, y) != "" or s.world.gen.is_ocean(x, y):
+							ok = false
+							break
+					if not ok:
+						break
+				if ok:
+					return Vector2i(h.x + ox, h.y + oy)
+	return Vector2i(-1, -1)
 
 func _squad_tile(sq: int) -> Vector2i:
 	var a = main.sim.army
