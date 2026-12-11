@@ -551,6 +551,40 @@ func test_l4_privatize_and_nationalize(t) -> void:
 	# needs L3: the stake itself (firms.set_gov_stake / gov_stake are stubs at the base).
 	t.check(int(e.firms.gov_stake(fid)) == DE.BP, "needs L3: the state holds 100 %% after nationalising (gov_stake %d)" % int(e.firms.gov_stake(fid)))
 
+## Lane v021-govfix G4: a state company with no public building sells the state's stake back at fair value (the
+## inverse of nationalise, no premium); the command validates as econ_privatize with bldg -1 + fid.
+func test_l4_privatize_firm_sells_the_stake(t) -> void:
+	var p := _new()
+	var e = p[0]
+	_api(t, e)
+	var led = e.ledger
+	var gv = e.gov
+	var m0: int = led.money_supply()
+	var bldg := int(gv.pub_jobs[0][0])
+	var s0: int = e.news.seq()
+	t.check(gv.privatize(bldg) == "", "privatise building %d" % bldg)
+	var pr := _logged(e, s0, DE.NewsKind.PRIVATIZED, bldg)
+	var fid := int(pr[0].a) if pr.size() == 1 else -1
+	t.check(fid >= 0, "a firm runs the sold building")
+	t.check(gv.privatize_firm(fid) != "", "a company the state holds no part of is refused")
+	t.check(gv.nationalize(fid) == "", "nationalise it")
+	t.check(int(e.firms.gov_stake(fid)) == DE.BP, "the state holds it all")
+	var fair: int = gv.fair_value(fid)
+	var g0: int = led.bal(DE.ACC_GOV)
+	var o0: int = led.bal(DE.ACC_HH + DE.Cls.OWN)
+	s0 = e.news.seq()
+	t.check(gv.privatize_firm(fid) == "", "sell the state's stake")
+	t.check(led.bal(DE.ACC_GOV) - g0 == fair and o0 - led.bal(DE.ACC_HH + DE.Cls.OWN) == fair, "owners paid fair value %d to the treasury" % fair)
+	t.check(int(e.firms.gov_stake(fid)) == 0 and e.firms.status_of(fid) == DE.FS_ACTIVE, "private again, still running")
+	var pz := _logged(e, s0, DE.NewsKind.PRIVATIZED, -1)
+	t.check(pz.size() == 1 and int(pz[0].a) == fid and int(pz[0].b) == fair, "PRIVATIZED news names the company: %s" % [pz])
+	t.check(gv.privatize_firm(fid) != "" and gv.privatize_firm(9999) != "", "twice / no such company refused")
+	t.check(led.money_supply() == m0 and e.check_invariants().is_empty(), "no money created")
+	var c: Dictionary = CE.privatize_firm(5, fid)
+	t.check(CE.validate(c) == "" and int(c.bldg) == -1 and int(c.fid) == fid, "privatize_firm command validates: %s" % [CE.validate(c)])
+	t.check(CE.validate({"type": "econ_privatize", "tick": 5, "bldg": 3, "fid": fid}) != "", "bldg and fid together refused")
+	t.check(CE.validate(CE.privatize(5, bldg)) == "", "the building form still validates")
+
 ## The buyers' working capital is financing, not the new firm's first-day profit (else the first quarter shows a
 ## windfall, pays profit tax and dividends on it, and the exchange's earnings read it as income).
 func test_l4_privatized_capital_not_profit(t) -> void:

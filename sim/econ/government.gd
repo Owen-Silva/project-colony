@@ -471,6 +471,29 @@ func nationalize(fid: int, cause: int = DE.Cause.PLAYER) -> String:
 	e.news.log(DE.NewsKind.NATIONALIZED, fid, cause, DE.BP - stake, price, 0)
 	return ""
 
+## Lane v021-govfix G4: sell the state's stake in company fid back to the owners' pool at fair value (no premium; the
+## inverse of nationalize). The treasury gets the price; the company, its jobs and its wages stay as they are. A listed
+## company's state shares trade on the exchange instead (exchange keeps the stake in step with its shares).
+func privatize_firm(fid: int, cause: int = DE.Cause.PLAYER) -> String:
+	var e = econ()
+	var st: int = e.firms.status_of(fid)
+	if st == DE.FS_FREE or st == DE.FS_LIQUIDATING:
+		return "There is no such company."
+	var nm: String = e.firms.name_of(fid)
+	var stake := int(e.firms.gov_stake(fid))
+	if stake <= 0:
+		return "The state holds no part of %s." % nm
+	if e.exchange.listed(fid):
+		return "%s is listed: sell the state's shares on the Exchange page." % nm
+	var price := F.muldiv(fair_value(fid), stake, DE.BP)
+	var own: int = e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)
+	if own < price:
+		return "The owners cannot raise %s for %s (they hold %s)." % [_fmt(price), nm, _fmt(own)]
+	e.ledger.transfer(DE.ACC_HH + DE.Cls.OWN, DE.ACC_GOV, price, DE.Tag.STATE_SALE, cause)
+	e.firms.set_gov_stake(fid, 0, DE.Cause.CONTROL)
+	e.news.log(DE.NewsKind.PRIVATIZED, -1, cause, 0, fid, price)
+	return ""
+
 # --- Day phases -----------------------------------------------------------------------------------------------------
 
 ## Slot 5 at day end (after firms.pay_day): income tax, public payroll, benefits.
