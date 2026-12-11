@@ -133,6 +133,10 @@ func _ready() -> void:
 	for a in OS.get_cmdline_args() + OS.get_cmdline_user_args():
 		if a == "--bench-s3":
 			s3 = true
+		if a.begins_with("--bench-farperiod="):     # lane v021-farzoom: fixed water refresh period (frames)
+			main.chunks.far_period_fixed = int(a.trim_prefix("--bench-farperiod="))
+		if a.begins_with("--bench-fartile="):
+			main.chunks.far_tile = int(a.trim_prefix("--bench-fartile="))
 		if a.begins_with("--bench-farshots=") and ResourceLoader.exists("res://tools/farzoom_shots.gd"):   # lane v021-farzoom
 			var fs = load("res://tools/farzoom_shots.gd").new()
 			fs.main = main

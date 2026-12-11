@@ -87,6 +87,8 @@ var farcache_on := true        # false: draw direct below 1x as before (A/B, tes
 var far := false               # currently drawing through the far tiles
 var far_renders := 0           # tile renders so far (tests / bench)
 var far_drops := 0             # whole-cache drops (zoom changes, far mode off)
+var far_period_fixed := 0      # bench only (--bench-farperiod=N): water refresh every N frames, 0 = auto
+var far_tile := FAR_TILE       # tile size in screen px (bench: --bench-fartile=N, set before the first far frame)
 var _fw: World2D
 var _fhold: Node2D
 var _ftiles := {}              # unwrapped tile key -> FarTile
@@ -520,6 +522,8 @@ func _set_far(on: bool) -> void:
 
 ## Frames between two renders of a moving-water tile: ~FAR_MAX_HZ, never more often than FAR_REFRESH_FRAMES.
 func far_period() -> int:
+	if far_period_fixed > 0:
+		return far_period_fixed
 	return maxi(FAR_REFRESH_FRAMES, ceili(Engine.get_frames_per_second() / FAR_MAX_HZ))
 
 ## Every tile back to the pool (zoom change / far off): the next update renders the view afresh.
@@ -541,7 +545,7 @@ func _far_new(t: Vector2i) -> FarTile:
 	if _fpool.is_empty():
 		ft = FarTile.new()
 		ft.vp = SubViewport.new()
-		ft.vp.size = Vector2i(FAR_TILE, FAR_TILE)
+		ft.vp.size = Vector2i(far_tile, far_tile)
 		ft.vp.world_2d = _fw
 		ft.vp.transparent_bg = true                # outside the world rows: the window's clear colour, as before
 		ft.vp.disable_3d = true
@@ -566,7 +570,7 @@ func _far_new(t: Vector2i) -> FarTile:
 
 ## Tile t = the world square from t * FAR_TILE / zoom (unwrapped world px), drawn at screen resolution.
 func _far_place(ft: FarTile) -> void:
-	var lo := Vector2(ft.key) * (FAR_TILE / zoom) - Vector2(origin_x, origin_y)
+	var lo := Vector2(ft.key) * (far_tile / zoom) - Vector2(origin_x, origin_y)
 	ft.spr.position = lo
 	ft.spr.scale = Vector2.ONE / zoom
 	ft.vp.canvas_transform = Transform2D(0.0, Vector2(zoom, zoom), 0.0, -lo * zoom)
@@ -582,7 +586,7 @@ func _far_render(ft: FarTile, frame: int) -> void:
 ## Keep the tiles of the view + FAR_MARGIN; render new / changed on-screen ones now, FAR_PREFETCH margin ones
 ## per frame, and the oldest moving-water ones so each refreshes about every far_period() frames.
 func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
-	var tw := FAR_TILE / zoom
+	var tw := far_tile / zoom
 	var vis := Rect2(Vector2(center_x, center_y) - view * 0.5, view)
 	var keep := vis.grow(FAR_MARGIN / zoom)
 	var rows := ceili(Defs.WORLD_HEIGHT_CHUNKS * CHUNK_PX / tw) - 1
@@ -630,7 +634,7 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 func _far_dirty(r: Rect2) -> void:
 	if _ftiles.is_empty():
 		return
-	var tw := FAR_TILE / zoom
+	var tw := far_tile / zoom
 	for ty in range(floori(r.position.y / tw), floori((r.end.y - 0.01) / tw) + 1):
 		for tx in range(floori(r.position.x / tw), floori((r.end.x - 0.01) / tw) + 1):
 			var ft: FarTile = _ftiles.get(Vector2i(tx, ty))
@@ -645,7 +649,7 @@ func _far_dirty_chunk(k: Vector2i, pad := 0.0) -> void:
 
 ## A tile moves when a chunk under it has water that animates at far zoom.
 func _far_anim(t: Vector2i) -> bool:
-	var tw := FAR_TILE / zoom
+	var tw := far_tile / zoom
 	var a := Vector2(t) * tw
 	for ky in range(floori(a.y / CHUNK_PX), floori((a.y + tw - 0.01) / CHUNK_PX) + 1):
 		for kx in range(floori(a.x / CHUNK_PX), floori((a.x + tw - 0.01) / CHUNK_PX) + 1):
