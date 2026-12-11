@@ -53,13 +53,13 @@ func _family(s) -> int:
 			best = hid
 	return best
 
-## A household id that is not alive (a gone family), 0 = none found.
+## A household id that is not alive (a gone family): a dissolved slot, else the first id past the table.
 func _gone_family(s) -> int:
 	var hh = s.colony.cit.hh
 	for hid in range(1, int(hh.cap)):
 		if not hh.is_alive(hid):
 			return hid
-	return 0
+	return int(hh.cap)
 
 ## The first of KINDS that fits near the landing, owned by `own` (0 = public); finished when `done`. 0 = none.
 func _place(s, own: int, done: bool) -> int:
@@ -255,10 +255,12 @@ func test_simfollow_jobs_texts(t) -> void:
 	if sc._row(sch) < 0:
 		sc.on_building_done(c, sch, "school")
 	var i: int = sc._row(sch)
+	if i >= 0:
+		sc.staff[i] = 2                               # test setup: two teachers at the last sunrise
 	if i >= 0 and sc.free_units(sch) > 0:
 		sc._seat(c, kid, i, DC.CRED_SCHOOL, true, day)
 		var ln2 := UiApi.member_jobs(s, s.colony.agent(kid))
 		t.check(ln2.begins_with("at the school") and ln2.find("Learning 9") >= 0 and ln2.find("Farming") < 0,
 			"seated: Learning ('%s')" % ln2)
 	else:
-		t.check(false, "the school has a row and room (row %d)" % i)
+		t.check(false, "the school has a row and room (row %d, free %d)" % [i, sc.free_units(sch)])
