@@ -114,7 +114,9 @@ func test_mapcmd_scout_reveals_fog(t) -> void:
 	t.check(not ex.is_explored(ax + 6, ay), "test spot already explored")
 	s.enqueue(CA.army_spawn(0, "militia", AD.Faction.PLAYER, ax, ay, 3))
 	Core._run_to(s, 40)
-	t.check(not ex.is_explored(ax + 6, ay), "soldiers revealed fog without a scout order")
+	# v0.2.0 army vision (lane world-fog): my own units see ARMY_VISION tiles round themselves, scout order or not;
+	# the scout order is what carries that sight out to the ring (ax + 20 stays fogged until the sweep)
+	t.check(ex.is_explored(ax + 6, ay), "army vision: idle soldiers did not reveal round themselves")
 	var sq := -1
 	for i in s.army.squads.n:
 		if s.army.squads.is_live(i) and int(s.army.squads.faction[i]) == AD.Faction.PLAYER:

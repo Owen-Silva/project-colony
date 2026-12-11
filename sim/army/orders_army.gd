@@ -57,7 +57,7 @@ const STANDING_YIELDS := true            # hold-forever / guard / patrol give wa
 const PVP_NEEDS_INTENT := true           # only attack / engage / guard orders start a fight with a player
 const SCOUT_R_DEFAULT := 10              # tiles: scout area radius when the order gives none
 const SCOUT_R_MAX := 32
-const SCOUT_SIGHT := 10                  # tiles: fog a scouting squad uncovers round its centre (soldiers else reveal none)
+const SCOUT_SIGHT := 10                  # tiles: fog a scouting squad uncovers round its centre (plus army vision)
 const SCOUT_INNER_FROM := 2 * SCOUT_SIGHT  # radius past which the sweep adds an inner ring at r / 2
 const SCOUT_ARRIVE_R := 2 * SUB          # a sweep waypoint counts as reached this close (ARRIVE_R would cut the ring short)
 const BLOCKADE_HALF_DEFAULT := 3         # tiles: half-length of a clicked (not dragged) blockade line
@@ -651,8 +651,8 @@ static func scout_point(cx: int, cy: int, r: int, i: int) -> Vector2i:
 	return Vector2i(posmod(cx + ((int(Formations.DIR_X[d]) * rr + 128) >> 8), Defs.WORLD_W),
 			clampi(cy + ((int(Formations.DIR_Y[d]) * rr + 128) >> 8), 0, Defs.WORLD_H - 1))
 
-## A scouting squad uncovers its owner's fog round its centre (soldiers reveal none otherwise, so a game without a
-## scout order explores exactly as before). Idempotent: explore.reveal_disc only marks cells not yet explored.
+## A scouting squad uncovers its owner's fog round its centre (on top of v0.2.0 army vision: every unit of mine sees
+## Explore.ARMY_VISION round itself; the scout order sweeps that sight out over the ring). Idempotent: explore.reveal_disc only marks cells not yet explored.
 func _scout_reveal(army, sq: int) -> void:
 	var s = army.sim
 	if s == null:

@@ -36,11 +36,10 @@ static func _built() -> Array:
 		_ar = got[1]
 	return [_a, _ar]
 
+## v0.2.1: "every tech" = the v0.2.0 tree (Tech.BASE_NODE_COUNT; QA "complete"); the modern nodes are optional and the
+## Developed city keeps unlock_all() without them (no modern building is placed there).
 static func _all_tech(s) -> bool:
-	for n in Tech.NODES:
-		if not s.colony.tech.unlocked(String(n.id)):
-			return false
-	return true
+	return s.colony.tech.base_done() == Tech.BASE_NODE_COUNT
 
 ## Every buildable kind (colony catalogs + army catalog) missing from the colony: buildings, wall pieces, traps.
 static func _absent(s) -> Array:
