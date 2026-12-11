@@ -472,7 +472,7 @@ static func refresh_palette() -> void:
 		if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
 			var tree := _trees_avg(p.species[row].get("tree", []) if row < p.species.size() else [])
 			if tree.a > 0.0:
-				ground = tree.lerp(ground, 0.25)
+				ground = tree.lerp(ground, 0.15)
 			else:
 				ground = ground.darkened(0.3)
 		cols.append(ground)
@@ -539,10 +539,17 @@ static func _trees_avg(names: Array) -> Color:
 			var a: int = bytes[i * 4 + 3]
 			if a < 128:
 				continue
-			r += bytes[i * 4]
-			g += bytes[i * 4 + 1]
-			bl += bytes[i * 4 + 2]
-			w += 1.0
+			var pr: int = bytes[i * 4]
+			var pg: int = bytes[i * 4 + 1]
+			var pb: int = bytes[i * 4 + 2]
+			var hi := maxi(pr, maxi(pg, pb))
+			if pr + pg + pb < 150:                              # outlines, trunks, deep shade: not the canopy colour
+				continue
+			var k := 0.25 + float(hi - mini(pr, mini(pg, pb))) / float(hi)   # the canopy reads by its hue: weight by saturation
+			r += pr * k
+			g += pg * k
+			bl += pb * k
+			w += k
 	var c := Color(r / w / 255.0, g / w / 255.0, bl / w / 255.0) if w > 0.0 else Color(0, 0, 0, 0)
 	_pal_avg[key] = c
 	return c
