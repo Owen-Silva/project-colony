@@ -511,6 +511,13 @@ static func _layer_avg(name: String) -> Color:
 	_pal_avg[key] = c
 	return c
 
+
+static func _sum(a: PackedFloat32Array) -> float:
+	var t := 0.0
+	for v in a:
+		t += v
+	return t
+
 ## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the list; alpha 0 = none.
 static func _trees_avg(names: Array) -> Color:
 	if names.is_empty():
@@ -519,10 +526,13 @@ static func _trees_avg(names: Array) -> Color:
 	if _pal_avg.has(key):
 		return _pal_avg[key]
 	var set = Art.get_set()
-	var r := 0.0
-	var g := 0.0
-	var bl := 0.0
-	var w := 0.0
+	# The canopy reads by its dominant hue (an autumn wood is red-orange in the world, but a plain RGB mean of
+	# its red, orange and green trees is mud brown): sum the sampled pixels into 12 hue buckets weighted by
+	# saturation, take the heaviest bucket's mean colour, then lean it a quarter toward the overall mean.
+	var br := PackedFloat32Array(); br.resize(12)
+	var bg := PackedFloat32Array(); bg.resize(12)
+	var bb := PackedFloat32Array(); bb.resize(12)
+	var bw := PackedFloat32Array(); bw.resize(12)
 	for nm in names.slice(0, 3):
 		var im = set.images.get(nm)
 		if im == null:
@@ -542,15 +552,25 @@ static func _trees_avg(names: Array) -> Color:
 			var pr: int = bytes[i * 4]
 			var pg: int = bytes[i * 4 + 1]
 			var pb: int = bytes[i * 4 + 2]
-			var hi := maxi(pr, maxi(pg, pb))
 			if pr + pg + pb < 150:                              # outlines, trunks, deep shade: not the canopy colour
 				continue
-			var k := 0.25 + float(hi - mini(pr, mini(pg, pb))) / float(hi)   # the canopy reads by its hue: weight by saturation
-			r += pr * k
-			g += pg * k
-			bl += pb * k
-			w += k
-	var c := Color(r / w / 255.0, g / w / 255.0, bl / w / 255.0) if w > 0.0 else Color(0, 0, 0, 0)
+			var hc := Color8(pr, pg, pb)
+			var k := 0.25 + hc.s
+			var bi := int(hc.h * 12.0) % 12
+			br[bi] += pr * k
+			bg[bi] += pg * k
+			bb[bi] += pb * k
+			bw[bi] += k
+	var w := 0.0
+	var top := 0
+	for bi in 12:
+		w += bw[bi]
+		if bw[bi] > bw[top]:
+			top = bi
+	var c := Color(0, 0, 0, 0)
+	if w > 0.0:
+		var mean := Color(_sum(br) / w / 255.0, _sum(bg) / w / 255.0, _sum(bb) / w / 255.0)
+		c = Color(br[top] / bw[top] / 255.0, bg[top] / bw[top] / 255.0, bb[top] / bw[top] / 255.0).lerp(mean, 0.25)
 	_pal_avg[key] = c
 	return c
 
