@@ -7,15 +7,35 @@
 #   B  the same again                                  -> runs_equal: every day's hash A == B
 #   C  load A's day-SAVE_DAY save, run to DAYS         -> round_trip: the load hash and days SAVE_DAY+1..DAYS == A
 #   D  jobs off on this tree, OFF_DAYS days, saved     -> off_control: every day's hash and the final save == E,
-#   E  jobs off on BASE (d6920264, before J2)              no "jobs" key in D's save
+#   E  jobs off on BASE (8e3c6c32, jobs code present,      no "jobs" key in D's save
+#      switched off through HostColony.jobs_new_worlds; see "BASE" below)
 #   invariants: tools/qa/cit_jobs_check.gd every day in A B C D (money, food, stock, ledger, hired, study, landlord,
 #   seats, ints, jobs_off); 0 failures. EXPECT_HIRES=1 (or --expect-hires) also fails a seed whose run A hired nobody.
 #   unit: tests/test_citizens_jobs*.gd (COLONY_TEST_ONLY=citizens_jobs) first, unless UNIT=0.
 # Prints PASS/FAIL per check and seed, a per-seed table (A's SUMMARY) and the last line CIT_JOBS OK | CIT_JOBS FAIL n.
 # Everything lands in qa_out/ (logs, per-day hash lists, saves). Hires are reported, not required, without
 # EXPECT_HIRES: organic hiring is 0 until v021-jobsbal. The ms are measured with P runs in parallel (P = nproc).
+#
+# BASE (the jobs-off control anchor). off_control promises a jobs-off world (an old save) plays exactly as before the
+# jobs work. It was d6920264 (before J2); since 2026-12-11 it is 8e3c6c32. Proof chain (cloud runs of this script with
+# BASE / SHAS / SEEDS overrides via tools/qa/offctl_bisect.sh; ids are cloudtest run ids):
+#   d6920264 == 9a3574ec  jobs off, seeds 1/7/11 (20261211-202947-fef738). 9a3574ec already holds the J2+ jobs code,
+#                         so with jobs off the jobs code leaks nothing into the world.
+#   2e736226 (armyview2 merge) vs its first parent 9a3574ec: differs only by army ladder2/3, seed 11 from day 21, day-30
+#                         save byte-identical (transient) (20261211-204005-8dd3e0, 20261211-213403-63f5b8). Intended;
+#                         fixtures re-recorded in that merge.
+#   c3b713ab (ladder4/5 merge) vs its first parent 3b76394f: differs only by army ladder4/5 (morale every MORALE_K=2 s,
+#                         re-pick cap REPICK_NEAR), all seeds from day 6, save different (20261211-213300-f6d51a).
+#                         Intended; fixtures re-recorded in that merge.
+#   8e3c6c32 == 70dc3584 (+ probe tool only) jobs off, seeds 1/7/11, CIT_JOBS OK (20261211-213403-63f5b8).
+# Rule for moving BASE: only when a merge INTENTIONALLY changes every world and re-records the fixtures (never to hide
+# a jobs leak). Bisect the drift to that merge alone (vs its first parent, all seeds, tools/qa/offctl_bisect.sh), show
+# the old BASE == the merge's first parent and the new BASE == the tip with jobs off, then set BASE to that merge (or
+# a later first-parent commit with the same proof) and add the runs to this chain.
+# Nothing here needs a BASE without jobs code: the measure tool and checker read the jobs setting dynamically and
+# turn jobs off on a tree that has them; off_no_jobs_key and the invariants check D (this tree) only, E is shown.
 set -u
-BASE=${BASE:-d6920264}
+BASE=${BASE:-8e3c6c32}
 SEEDS=${SEEDS:-1 7 11}
 DAYS=${DAYS:-60}
 SAVE_DAY=${SAVE_DAY:-30}
