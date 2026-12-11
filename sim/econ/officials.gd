@@ -392,6 +392,7 @@ func _vacate(role: int, cause: int, kind: int = DE.NewsKind.OFFICIAL_FIRED) -> v
 	salary[role] = 0
 	gen[role] += 1
 	_clear_term(role)
+	(holds[role] as Array).clear()   # the office is empty: every setting is the player's (values stay as they are)
 	if role == R_EDU:
 		edu_set = PackedInt64Array([-1, -1])
 

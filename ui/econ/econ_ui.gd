@@ -260,7 +260,7 @@ static func is_big(it: Dictionary) -> bool:
 ## {} = the player holds the lever, else {role, role_id, role_name, official, reason} (= econ.lever_owner).
 static func lever_owner_snap(snap: Dictionary, cmd: Dictionary) -> Dictionary:
 	var ty := String(cmd.get("type", ""))
-	if ty in ["econ_hire_official", "econ_fire_official", "econ_investigate"]:
+	if ty in ["econ_hire_official", "econ_fire_official", "econ_investigate", "econ_hand_back"]:
 		return {}
 	var offs: Dictionary = snap.get("officials", {})
 	for row in offs.get("roles", []):

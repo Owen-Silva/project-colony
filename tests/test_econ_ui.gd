@@ -294,31 +294,32 @@ func test_econ_ui_open_screen_rewrites_only_on_new_snapshot(t) -> void:
 
 # --- Commands -------------------------------------------------------------------------------------------------
 
-func test_econ_ui_take_back_flow(t) -> void:
+## v021-edminister (Owen 12-11): an official's lever is overruled, never a confirm box; the official stays on.
+func test_econ_ui_overrule_flow(t) -> void:
 	var s = _screen(null, "crash")                # finance minister holds taxes
 	s.open(null)
 	var cmd := CE.set_tax(0, "income", 0, 900)
 	s.submit(cmd)
-	t.check(s.sent.is_empty(), "locked lever: nothing sent before yes")
-	t.check(s.confirm.visible, "locked lever: take-back box shown")
+	t.check(s.sent.size() == 1 and s.sent[0] == cmd, "locked lever: the command goes straight through: %s" % [s.sent])
+	t.check(not ("confirm" in s), "no take-back box any more")
 	var off := ""
 	for row in s._snap.officials.roles:
 		if row.id == "finance":
 			off = row.official.name
-	t.check(off != "" and s.confirm_text.text.contains(off), "box names the official: " + s.confirm_text.text)
-	s.confirm_take_back()
-	t.check(s.sent.size() == 2, "fire + command sent: %s" % [s.sent])
-	if s.sent.size() == 2:
-		t.check(s.sent[0].type == "econ_fire_official" and s.sent[0].role == "finance", "fire first: %s" % s.sent[0])
-		t.check(s.sent[1] == cmd, "then the command: %s" % s.sent[1])
-		t.check(int(s.sent[0].tick) == int(s.sent[1].tick), "same tick")
-		t.check(CE.validate(s.sent[0]) == "" and CE.validate(s.sent[1]) == "", "both valid")
+	t.check(off != "" and s.toast.visible and s.toast_label.text.begins_with("You overruled " + off + " (finance minister).")
+		and s.toast_label.text.ends_with("stays on."), "toast names the official: " + s.toast_label.text)
+	for c in s.sent:
+		t.check(String(c.type) != "econ_fire_official", "nobody fired")
 	s.sent.clear()
-	s.submit(cmd)
-	s.cancel_take_back()
-	t.check(s.sent.is_empty() and not s.confirm.visible, "cancel sends nothing")
-	s.submit(CE.set_subsidy(0, "bread", 500))     # the player's lever: straight through
-	t.check(s.sent.size() == 1 and s.sent[0].type == "econ_set_subsidy", "free lever sent at once")
+	s.hand_back("finance", "tax:income:0")
+	t.check(s.sent.size() == 1 and s.sent[0].type == "econ_hand_back" and CE.validate(s.sent[0]) == "", "hand back sent: %s" % [s.sent])
+	s.sent.clear()
+	s.fire("finance")
+	t.check(s.sent.size() == 1 and s.sent[0].type == "econ_fire_official", "fire only on purpose")
+	s.sent.clear()
+	s.toast.visible = false
+	s.submit(CE.set_subsidy(0, "bread", 500))     # the player's lever: straight through, no toast
+	t.check(s.sent.size() == 1 and s.sent[0].type == "econ_set_subsidy" and not s.toast.visible, "free lever sent at once")
 	s.free()
 
 ## Every page lists its controls in test_actions(); each must emit exactly the expected, valid commands.
@@ -336,7 +337,6 @@ func scene_test_econ_ui_every_control_emits_its_command(t) -> void:
 		for a in acts:
 			s.use_fake(Fake.make(String(a.get("scenario", "boom"))))
 			s.show_page(id)
-			s.cancel_take_back()
 			s.sent.clear()
 			(a.do as Callable).call()
 			var want: Array = a.expect

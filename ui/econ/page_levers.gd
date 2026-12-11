@@ -6,8 +6,9 @@ extends "res://ui/econ/econ_page.gd"
 ##   below Subsidies & reserves: a carved-button good picker, subsidy (bp) and state reserve (units) for it
 ##   and an "Expected" strip with the instant estimate for the lever being changed.
 ## Each lever: EconStepper -> pending value (brass plaque) -> estimate worked out at once from the snapshot ->
-## Apply sends the CE command through send() (the host offers "Take back control" when an official runs it).
-## A lever group run by an official shows a brass line "Run by <name>, <role> (<style>)" + "Take back control".
+## Apply sends the CE command through send() (an official's lever still moves: the host toasts the overrule).
+## A lever group run by an official shows a brass line "Run by <name>, <role> (<style>)"; settings the player holds
+## from them add "Set by you: ..." and a "Hand back" button at the end of the heading row (v021-edminister).
 
 const SCROLL_H := 196        # art px of the scrolling lever area
 const COL_W := 290           # art px of each lever column
@@ -29,7 +30,10 @@ const PICK_NAMES := {"household": "Household", "luxury": "Luxury", "constr": "Bu
 const PICK_COLS := 7
 
 var lv := {}                 # key -> lever dict {key, ty, st, ap, dl, cur, dirty, make, fx, ctx}
-var locks := {}              # group -> {row, label, btn, role_id}
+var locks := {}              # group -> {row, label, btn, role_id, keys}
+## Held-setting key prefixes (officials.setting_key) per lever group.
+const GROUP_KEYS := {"tax": ["tax"], "rate": ["rate"], "wages": ["min_wage", "benefit", "pub_wage", "jobs"],
+	"subsidy": ["subsidy"], "reserve": ["reserve"]}
 var budget_cells := {}       # rev / spend / interest / balance / debt -> Label
 var budget_head: Label
 var fx_a: Label
@@ -199,8 +203,9 @@ func _lever(parent: Control, key: String, label: String, ty: String, fmt: Callab
 	lv[key] = d
 	return d
 
-## Brass "Run by ..." line (full column width, under the group heading) + "Take back control" at the end of the
-## heading row `head`. Both hidden while the player holds the lever.
+## Brass "Run by ..." line (full column width, under the group heading) + "Hand back" at the end of the heading row
+## `head` (shown only while the player holds some of the group's settings from the official). Hidden while nobody
+## else runs the lever.
 func _lock_row(parent: Control, head: HBoxContainer, group: String, ty: String) -> void:
 	var pc := PanelContainer.new()
 	pc.name = "Lock_" + group
@@ -210,12 +215,13 @@ func _lock_row(parent: Control, head: HBoxContainer, group: String, ty: String) 
 	parent.add_child(pc)
 	var row := pc
 	var l := EUI.cell(pc, "", 40)
-	var b := EUI.button(head, "Take back control", 15)
-	b.name = "TakeBack_" + group
-	var lk := {"row": row, "pc": pc, "label": l, "btn": b, "role_id": "", "ty": ty}
+	var b := EUI.button(head, "Hand back", 15)
+	b.name = "HandBack_" + group
+	var lk := {"row": row, "pc": pc, "label": l, "btn": b, "role_id": "", "ty": ty, "keys": []}
 	b.pressed.connect(func():
 		if String(lk.role_id) != "":
-			take_back(String(lk.role_id)))
+			for k in lk.keys:
+				hand_back(String(lk.role_id), String(k)))
 	row.visible = false
 	b.visible = false
 	locks[group] = lk
@@ -296,8 +302,8 @@ func _show_effect(d: Dictionary) -> void:
 	var r: Array = (d.fx as Callable).call(int(d.st.value))
 	fx_a.text = String(r[1])
 	var own := owner_of((d.make as Callable).call(int(d.st.value)))
-	fx_b.text = String(r[2]) + (("  Run by the %s: Apply asks to take back control first." % String(own.role_name).to_lower())
-		if not own.is_empty() else "")
+	fx_b.text = String(r[2]) + (("  Run by the %s: Apply overrules them (they stay on)." % String(own.role_name).to_lower())
+		if not own.is_empty() and not bool(own.get("held", false)) else ("  Set by you." if not own.is_empty() else ""))
 	fx_a.tooltip_text = fx_a.text
 	fx_b.tooltip_text = fx_b.text
 
@@ -305,11 +311,10 @@ func _apply(d: Dictionary) -> void:
 	if not bool(d.dirty):
 		return
 	var cmd: Dictionary = (d.make as Callable).call(int(d.st.value))
-	var free := owner_of(cmd).is_empty()
 	send(cmd)
 	d.dirty = false
 	(d.ap as Button).disabled = true
-	if free:
+	if not cmd.is_empty():
 		status("Sent: %s. It takes effect within the hour." % fx_a.text.get_slice(":", 0))
 
 func _toggle_auto() -> void:
@@ -329,7 +334,8 @@ func _update_lock(group: String) -> void:
 		if not own.is_empty():
 			row = _role_row(int(own.role))
 	(lk.row as Control).visible = not row.is_empty()
-	(lk.btn as Control).visible = not row.is_empty()
+	(lk.btn as Control).visible = false
+	lk.keys = []
 	if row.is_empty():
 		lk.role_id = ""
 		return
@@ -339,9 +345,18 @@ func _update_lock(group: String) -> void:
 	var role_name := String(row.get("name", EUI.role_name(r)))
 	var style := String(off.get("style", ""))
 	var t := "Run by %s, %s%s" % [String(off.get("name", "an official")), role_name, (" (%s)" % style) if style != "" else ""]
+	var mine: Array = []
+	for h in row.get("held", []):
+		var k := String((h as Dictionary).get("key", ""))
+		if k.get_slice(":", 0) in GROUP_KEYS.get(group, []):
+			lk.keys.append(k)
+			mine.append(String((h as Dictionary).get("label", k)))
+	if not mine.is_empty():
+		t += "   Set by you: " + ", ".join(mine)
 	(lk.label as Label).text = t
-	(lk.pc as Control).tooltip_text = t + "\nThe levers still work: Apply asks to take back control (the official is fired) first."
-	(lk.btn as Button).tooltip_text = "Fire the %s now; the levers return to you." % role_name.to_lower()
+	(lk.pc as Control).tooltip_text = t + "\nThe levers still work: Apply overrules the official, who stays on. What you set stays yours until you hand it back."
+	(lk.btn as Control).visible = not mine.is_empty()
+	(lk.btn as Button).tooltip_text = "Give %s back to the %s." % [", ".join(mine), role_name.to_lower()]
 
 func _role_row(r: int) -> Dictionary:
 	for row in (snap.get("officials", {}) as Dictionary).get("roles", []):
@@ -672,15 +687,13 @@ func test_actions() -> Array:
 			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
 			step.call("reserve"),
 			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": 30}]},
-		{"name": "locked income tax (finance minister)", "scenario": "crash", "do": func():
-			step.call("inc0")
-			screen.confirm_take_back(),
-			"expect": [{"type": "econ_fire_official", "role": "finance"},
-				{"type": "econ_set_tax", "which": "income", "cls": 0, "bp": 1250}]},
-		{"name": "locked rate (governor)", "scenario": "crash", "do": func():
-			step.call("rate")
-			screen.confirm_take_back(),
-			"expect": [{"type": "econ_fire_official", "role": "governor"}, {"type": "econ_set_rate", "bp": 925}]},
-		{"name": "take back taxes", "scenario": "crash", "do": func(): (locks.tax.btn as Button).pressed.emit(),
-			"expect": [{"type": "econ_fire_official", "role": "finance"}]},
+		{"name": "overrule income tax (finance minister stays)", "scenario": "crash", "do": func(): step.call("inc0"),
+			"expect": [{"type": "econ_set_tax", "which": "income", "cls": 0, "bp": 1250}]},
+		{"name": "overrule rate (governor stays)", "scenario": "crash", "do": func(): step.call("rate"),
+			"expect": [{"type": "econ_set_rate", "bp": 925}]},
+		{"name": "hand back taxes", "scenario": "crash", "do": func():
+			locks.tax.role_id = "finance"
+			locks.tax.keys = ["tax:income:0"]
+			(locks.tax.btn as Button).pressed.emit(),
+			"expect": [{"type": "econ_hand_back", "role": "finance", "key": "tax:income:0"}]},
 	]
