@@ -700,9 +700,12 @@ var _dry := {}
 ## set are a floor, the banked public food opens more (host.bank_places); bit 256 also stops the colony's growth
 ## settlers while anyone has no bed tonight (Colony.growth_rate, host.rough_sleepers). Round 4 measure (player s1: ~7 of
 ## the crew stood still with no public site open and no log tile near the crate): bit 2048 host._crew_hand: the free crew
-## look as far as COMMONS_FAR_RADIUS, then take the next good with a tile and room (logs, stone, food).
-## Default 4095; 0 = the herd behaviour.
-var idle_mode := 4095
+## look as far as COMMONS_FAR_RADIUS, then take the next good with a tile and room (logs, stone, food). Round 4b
+## (default s11 Hard: a settler let in with nobody outside but no bed for him, a family that could site no home, dead
+## in the next storm, 9 times over): bit 4096 (with 256) Colony.growth_rate: a growth settler comes only while a
+## newcomer bed waits (host.newcomer_beds), as migrants do.
+## Default 8191; 0 = the herd behaviour.
+var idle_mode := 8191
 
 ## review: the family looks again soon (an event review), not at its next clock review.
 func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:

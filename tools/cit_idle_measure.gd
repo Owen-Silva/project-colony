@@ -65,7 +65,7 @@ func _initialize() -> void:
 	Sim.citizens_new_worlds = was
 	p.crew_auto = crew_mode != "default"
 	c = p.s.colony
-	var mode := _arg("mode", "4095").to_int()
+	var mode := _arg("mode", "8191").to_int()
 	if c.cit != null and "idle_mode" in c.cit:
 		c.cit.idle_mode = mode
 	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
@@ -270,8 +270,9 @@ func _initialize() -> void:
 	# Lane cit-idle4: migrants accepted (families.migrants_total) and the crew places today (citizens.crew_places when
 	# the tree has it), for the newcomer-bed gate and the banked-food crew places.
 	var places: int = int(c.cit.crew_places()) if c.cit.has_method("crew_places") else int(c.cit.gov.crew_slots)
-	print("CITIDLE %s arrivals migrants=%d crew_places=%d crew_hired=%d" % [tag,
-		int(c.families.migrants_total) if c.families != null else -1, places, c.cit.crew_ids().size()])
+	print("CITIDLE %s arrivals migrants=%d crew_places=%d crew_hired=%d adults_in=%d adults_in_nobed=%d" % [tag,
+		int(c.families.migrants_total) if c.families != null else -1, places, c.cit.crew_ids().size(), _arr_adult,
+		_arr_nobed])
 	print("CITIDLE END %s min=%d pop=%d hh=%d deaths=%d cpu=%ds hash=%d" % [tag, minutes, c.population(),
 		c.cit.household_ids().size(), int(p.deaths), (Time.get_ticks_msec() - t0) / 1000, p.s.state_hash()])
 	quit(0)
@@ -280,8 +281,44 @@ func _initialize() -> void:
 ## and who vanished: life stage, last job, whether their family had a home, night or day, and where they were from
 ## the family home (tiles). Totals by cause and last job go on the deaths_by line.
 var _ev_prev: Array = []
-var _last := {}          # aid -> [job, hh, x, y, age-stage text]
+var _last := {}          # aid -> [job, hh, x, y, age-stage text, task, cold, hp, inside, refuge kind, refuge dist]
 var _death_why := {}
+# Lane cit-idle4 round 4b: the bed balance before each sample (_beds) and the adults who came in (settlers, migrants)
+# in all and while no newcomer bed waited (the balance at or below 0), both sides alike.
+var _scanned := false
+var _bal_prev := 0
+var _arr_adult := 0
+var _arr_nobed := 0
+
+## [public beds (done, nobody's own), the bed balance (host_colony._bed_balance: public beds - members past each
+## family's own home beds - people with no family), people whose family has no done home of its own (or no family)].
+func _beds() -> Array:
+	var free := 0
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0:
+			free += int(Defs.bdef(b.kind).get("beds", 0))
+	var pub := free
+	var n_of := {}
+	var loose := 0
+	for a in c.agents:
+		var hid := int(a.get("hh", 0))
+		if hid > 0:
+			n_of[hid] = int(n_of.get(hid, 0)) + 1
+		else:
+			loose += 1
+	var nohome := loose
+	for hid in n_of:
+		var n: int = int(n_of[hid])
+		var own_beds := 0
+		var bid: int = int(c.cit.hh.home[hid]) if c.cit.hh != null else 0
+		var hb = c.building(bid) if bid > 0 else null
+		if hb != null and hb.done and int(hb.get("own", 0)) == int(hid):
+			own_beds = int(Defs.bdef(hb.kind).get("beds", 0))
+		else:
+			nohome += n
+		free -= maxi(0, n - own_beds)
+	free -= loose
+	return [pub, free, nohome]
 
 func _deaths_scan(m: int) -> void:
 	var ev: Array = c.events
@@ -325,13 +362,40 @@ func _deaths_scan(m: int) -> void:
 				dist = absi(int(l[2]) / Defs.SUB - int(hb.x)) + absi(int(l[3]) / Defs.SUB - int(hb.y))
 		var key := "%s/job%d" % [cause.replace(" ", "_"), int(l[0])]
 		_death_why[key] = int(_death_why.get(key, 0)) + 1
-		print("CITIDLE death m=%d aid=%d cause=%s stage=%s job=%d hh=%d home=%d dist=%d night=%s task=%s cold=%d hp=%d inside=%s" % [
-			m, aid, cause, l[4], int(l[0]), hid, home, dist, night, l[5], int(l[6]), int(l[7]), l[8]])
+		print("CITIDLE death m=%d aid=%d cause=%s stage=%s job=%d hh=%d home=%d dist=%d night=%s task=%s cold=%d hp=%d inside=%s ref=%s rdist=%d" % [
+			m, aid, cause, l[4], int(l[0]), hid, home, dist, night, l[5], int(l[6]), int(l[7]), l[8], l[9], int(l[10])])
+	# Round 4b: who came in this sample (new ids; children are births) and the bed balance they came to.
+	var adults_in := 0
+	var kids_in := 0
+	if _scanned:
+		for a in c.agents:
+			if not _last.has(int(a.id)):
+				if Families.can_work(a):
+					adults_in += 1
+				else:
+					kids_in += 1
+	if adults_in > 0:
+		_arr_adult += adults_in
+		if _bal_prev <= 0:
+			_arr_nobed += adults_in
+			print("CITIDLE arrive_nobed m=%d adults=+%d kids=+%d bal_before=%d pop=%d" % [m, adults_in, kids_in, _bal_prev,
+				c.population()])
+	_scanned = true
+	_bal_prev = int(_beds()[1])
 	_last.clear()
 	for a in c.agents:
 		var stg := "child" if not Families.can_work(a) else "adult"
+		var rk := "-"
+		var rd := -1
+		if String(a.task.get("k", "")) == "shelter":
+			var rb = c.building(int(a.task.get("dest", 0))) if int(a.task.get("dest", 0)) > 0 else null
+			if rb != null:
+				rk = String(rb.kind)
+				rd = absi(int(a.x) / Defs.SUB - int(rb.x)) + absi(int(a.y) / Defs.SUB - int(rb.y))
+			else:
+				rk = "none"
 		_last[int(a.id)] = [int(a.get("job", 0)), int(a.get("hh", 0)), int(a.x), int(a.y), stg,
-			String(a.task.get("k", "")), int(a.get("cold", 0)), int(a.get("hp", 0)), bool(a.get("inside", false))]
+			String(a.task.get("k", "")), int(a.get("cold", 0)), int(a.get("hp", 0)), bool(a.get("inside", false)), rk, rd]
 
 ## Every 30 game minutes: pop, hungry / starving now, the public food, the crew (members / places), job counts by
 ## DC.Job, the dry marks, job changes and reviews so far.
@@ -378,6 +442,10 @@ func _series(tag: String, m: int) -> void:
 		inc = int(cit.gov.food_income())
 	print("CITIDLE %s pfood m=%d pfb=%s inc=%d" % [tag, m, ",".join(ps), inc])
 	var stt: Dictionary = cit.stats()
+	var bd: Array = _beds()
+	print("CITIDLE %s beds m=%d pub=%d bal=%d nohome=%d hh=%d migrants=%d adults_in=%d adults_in_nobed=%d" % [tag, m,
+		int(bd[0]), int(bd[1]), int(bd[2]), cit.household_ids().size(),
+		int(c.families.migrants_total) if c.families != null else -1, _arr_adult, _arr_nobed])
 	print("CITIDLE %s series m=%d pop=%d hungry=%d starving=%d pubfood=%d crew=%d/%d jobs(n,b,c,s,cr,bo)=%s dry=%d jc=%d rv=%d ev=%d" % [
 		tag, m, c.population(), hu, st, pf, cit.crew_ids().size(), int(cit.gov.crew_slots), ",".join(js),
 		cit._dry.size() if "_dry" in cit else -1, int(stt.get("job_changes", 0)), int(stt.get("reviews", 0)),

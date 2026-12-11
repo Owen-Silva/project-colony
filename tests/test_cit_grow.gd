@@ -74,11 +74,23 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 	c.stock[Defs.Res.FOOD] = int(c.stock[Defs.Res.FOOD]) + FOOD_GIFT
 	c.cit.pub[Defs.Res.FOOD] += FOOD_GIFT
 	t.check(c.cit.check_ledger() == "", "ledger after the gift: %s" % c.cit.check_ledger())
+	# Lane cit-idle4: the gift (not under test) fills the town's storage, and a family holding a storage's cost builds
+	# a family depot first (lane cit-idle r2 B), spending the house's logs on it. This test is about the home choice,
+	# so the family's depot waits out the test (the one retry slot a failed siting would also use).
+	hh.fail_kind[hid] = DC.FAMILY_DEPOT
+	hh.fail_until[hid] = end
 	var planned := -1                # tick the family first had a house plan open
+	var seen_kind := ""
 	while s.tick < end and hh.home[hid] == shelter:
 		s.step()
+		if hh.plan_kind[hid] != seen_kind:
+			seen_kind = hh.plan_kind[hid]
+			print("CITGROW plan tick=%d kind=%s state=%s fail=%s" % [s.tick, seen_kind, str(hh.plan_state[hid]),
+				hh.fail_kind[hid]])
 		if planned < 0 and hh.plan_kind[hid] == "house":
 			planned = s.tick
+	if planned < 0:
+		print("CITGROW no house plan; reasons: %s" % " | ".join(hh.reasons[hid]))
 	t.check(planned >= 0, "the full family planned a house")
 	var home: int = hh.home[hid]
 	var moved: bool = home != shelter and home != 0 and int(c.def(str(c.building(home).kind)).get("beds", 0)) > 4

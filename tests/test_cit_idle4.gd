@@ -9,7 +9,8 @@ extends RefCounted
 ## own growth settlers; player s1's free crew stood still with no log tile near the crate): (d) bit 256 also holds the
 ## colony's growth while anyone has no bed tonight (Colony.growth_rate, host_colony.rough_sleepers); (e) bit 2048: a
 ## free crew member's hand work looks as far as COMMONS_FAR_RADIUS, then the next good, and marks a good with no tile
-## dry for the crew (hid 0) (host_colony._crew_hand).
+## dry for the crew (hid 0) (host_colony._crew_hand). Round 4b (default s11 Hard: settlers let in with nobody outside
+## but no bed for them died in the next storm, one after another): (f) bit 4096 holds growth until a newcomer bed waits.
 ## Pure tests on the real Sim with citizens on.
 
 const Sim = preload("res://sim/sim.gd")
@@ -233,6 +234,24 @@ func test_growth_waits_for_rough_sleepers(t) -> void:
 	t.check(h.rough_sleepers() == 0 and h.newcomer_beds() > 0,
 		"the same houses public: nobody outside (%d), %d newcomer beds" % [h.rough_sleepers(), h.newcomer_beds()])
 	t.check(c.growth_rate() > 0, "bit 256, everyone in a bed: it grows (%d)" % c.growth_rate())
+	# bit 4096: nobody outside but no newcomer bed either (the public beds all taken, the spare beds a family's second
+	# house): no settler; 4096 off: the round 4a rule (nobody outside) lets one in.
+	var spare := _build(s, "house")
+	if spare == 0:
+		t.check(false, "setup: a spare house for the family")
+		return
+	c.building(spare).own = hid
+	var added := 0
+	while h.newcomer_beds() > 0 and added < 40:
+		c.agents.append(c._new_agent(c.home))
+		added += 1
+	c.hunger = 0
+	t.check(h.newcomer_beds() == 0 and h.rough_sleepers() == 0 and c.housing_capacity() > c.population(),
+		"setup: no newcomer bed (%d), nobody outside (%d), %d beds for %d people" % [h.newcomer_beds(), h.rough_sleepers(), c.housing_capacity(), c.population()])
+	t.check(c.growth_rate() == 0, "bit 4096: no newcomer bed, no settler (rate %d)" % c.growth_rate())
+	cit.idle_mode &= ~4096
+	t.check(c.growth_rate() > 0, "bit 4096 off: nobody outside is enough (rate %d)" % c.growth_rate())
+	cit.idle_mode |= 4096
 
 ## Every tile within `radius` rings of the crate's stand-in for each of `kinds` reserved by nobody (-99); only the
 ## kind's own gather tiles with `only_gather`. The keys it reserved (the caller erases them).

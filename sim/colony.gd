@@ -403,13 +403,19 @@ func growth_eta() -> int:
 ## food-poor map still grows); GROWTH_RATE_SURPLUS with a food surplus (stored meals >=
 ## GROWTH_MEALS_PER_COLONIST per colonist). Lane cit-idle4 (citizens, idle_mode bit 256): also 0 while
 ## anyone has no bed tonight (CitHost.rough_sleepers: family homes sleep only their family, so their
-## spare beds are no room for a settler; round 4 player s11 lost 13 such settlers outside).
+## spare beds are no room for a settler; round 4 player s11 lost 13 such settlers outside). With bit 4096 too
+## (round 4b, default s11 Hard: with nobody outside a settler still came to no bed, founded a family that could site
+## no home, and died in the next storm; then the next one came, 9 times): only while a newcomer bed waits for him.
 func growth_rate() -> int:
 	var pop := agents.size()
 	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
 		return 0
-	if cit != null and (int(cit.idle_mode) & 256) != 0 and int(cit_host.rough_sleepers()) > 0:
-		return 0
+	if cit != null and (int(cit.idle_mode) & 256) != 0:
+		if (int(cit.idle_mode) & 4096) != 0:
+			if int(cit_host.newcomer_beds()) <= 0:
+				return 0
+		elif int(cit_host.rough_sleepers()) > 0:
+			return 0
 	if food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST:
 		return Defs.GROWTH_RATE_SURPLUS
 	return Defs.GROWTH_RATE_FED
