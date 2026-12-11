@@ -552,7 +552,20 @@ func tick(s) -> void:
 			continue     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading)
 		# IDLE rows (and GARRISON rows with no target) do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
 		if st == AD.St.FIGHT:
-			if stand[u] == 1 and ready[u] > now:
+			if stand[u] == 1:
+				if ready[u] > now:
+					continue
+			elif target[u] >= -1 and brk[u] < 0:
+				# v021-ladder3: walking in (or waiting out of the press, or holding with no blow in reach), exactly as a
+				# closing row (_closing_tick, v021-ladder2): it acts on every CLOSE_K-th tick, by id phase, and walks
+				# CLOSE_K ticks' worth then (_sdt); its first blow comes at most CLOSE_K - 1 ticks after it would have,
+				# never before, and once it stands and strikes it is back on the every-tick path. Drawn smoothly only with
+				# the army_view hook that draws a row's step over the ticks since its last one (handoffs/v021-ladder3.md)
+				if (u + now) % CLOSE_K != 0:
+					continue
+				_sdt = CLOSE_K
+				_act(u, 1)
+				_sdt = 1
 				continue
 			_act(u, 1)
 		elif st == AD.St.MOVE:

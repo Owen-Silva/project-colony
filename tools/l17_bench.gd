@@ -165,6 +165,17 @@ class ProfArmy extends TimedArmy:
 	func tick(s) -> void:
 		cur = {}
 		depth = 0
+		# v021-ladder3: hot rows walking in that sit out this tick (the CLOSE_K cadence; counted before the timer, from
+		# the state at the tick's start; on 4c8e8fe7, which has _npk but no hot cadence, the rows that would sit out)
+		if get("_npk") != null and get("_sdt") != null:
+			var hk := 0
+			var ck := int(get("CLOSE_K"))
+			var nw: int = s.tick if s != null else now
+			for i in _hot_n:
+				var u := _hot[i]
+				if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + nw) % ck != 0:
+					hk += 1
+			cur["#h_skip"] = hk
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		cur["_total"] = Time.get_ticks_usec() - t0
