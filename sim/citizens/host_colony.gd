@@ -19,6 +19,9 @@ const COMMONS_RADIUS := 14        # tiles round the family's home (the crate bef
 ## found no room for it in storage / no tile of it in reach. Then they try it again (storage empties, plants regrow).
 const COMMONS_FULL_TICKS := 3600  # one review period (2 game minutes)
 const COMMONS_DRY_TICKS := 9000   # half a day
+## Round 2c: berries regrow every Defs.BUSH_REGROW_TICKS, so a no-bush-in-reach food mark lasts half of that (a
+## 9000-tick mark skipped two regrow cycles: s1 families sat idle beside regrown bushes while the public food ran out).
+const COMMONS_FOOD_DRY_TICKS := Defs.BUSH_REGROW_TICKS / 2
 const COMMONS_ID := 1 << 40       # stand-in building ids for _find_gather's candidate cache (never a real id)
 const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "cl": 0, "hun": 0, "mc": 0, "eh": 0}
 
@@ -811,7 +814,10 @@ func pub_stocked(b: Dictionary, part: int = 4) -> bool:
 	var r: int = Automation.output_res(c, b)
 	if r < 0 or int(Defs.MEAL_VALUE[r]) > 0:
 		return false
-	return cit.held(0, r) * 4 >= (PUB_KEEP + _site_need(0, r)) * part
+	var h4: int = cit.held(0, r) * 4
+	if h4 < PUB_KEEP * part:
+		return false              # under the line even with no site need: skips the per-tick site scan (CPU)
+	return h4 >= (PUB_KEEP + _site_need(0, r)) * part
 
 ## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
 static func yield_owner(a: Dictionary) -> int:
@@ -1029,7 +1035,7 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, COMMONS_RADIUS)
 	if tk < 0:
 		if hid > 0:
-			cit.mark_dry(hid, r, COMMONS_DRY_TICKS)    # lane cit-idle: none of it in reach of home
+			cit.mark_dry(hid, r, COMMONS_FOOD_DRY_TICKS if r == Defs.Res.FOOD else COMMONS_DRY_TICKS)    # lane cit-idle: none of it in reach of home
 		return false
 	c.reserved[tk] = a.id
 	a.task = {"k": "gather", "s": "go", "b": 0, "t": tk, "co": co if co != 0 else hid}   # co < 0: a bounty load
