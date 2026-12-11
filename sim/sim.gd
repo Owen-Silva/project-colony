@@ -1720,7 +1720,8 @@ func _tick_hero_gather() -> void:
 ## trunk lying there into logs), "take" (pick a pile up into the pack) or "" (nothing to do there).
 func hero_step(p: Vector2i) -> String:
 	var tk := Defs.tkey(p.x, p.y)
-	if Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(tk):
+	var cur: int = world.tile(p.x, p.y)
+	if (Defs.GATHER.has(cur) or Defs.DIG.has(cur)) and not world.blocked.has(tk):   # lane v021-qol2: stumps dug out
 		return "cut"
 	if colony == null or colony.ground.is_empty():
 		return ""
@@ -1751,6 +1752,9 @@ func hero_work_need(step: String, p: Vector2i) -> int:
 		"take":
 			return Hauling.HERO_PICKUP_TICKS
 	var cut := Defs.HERO_WORK_TICKS
+	if Defs.DIG.has(world.tile(p.x, p.y)):   # lane v021-qol2: dig a stump (then pick its log up): 2 s in all
+		cut = int(Defs.DIG[world.tile(p.x, p.y)][3]) - Hauling.HERO_PICKUP_TICKS
+		return cut * 100 / tools
 	var g = Defs.GATHER.get(world.tile(p.x, p.y))
 	if g != null and Hauling.is_ground_res(int(g[0])):
 		cut -= Hauling.HERO_PICKUP_TICKS + (Hauling.HERO_BUCK_TICKS if world.tile(p.x, p.y) == Defs.Terrain.FOREST else 0)

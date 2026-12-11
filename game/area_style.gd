@@ -7,11 +7,11 @@ const P = preload("res://game/art/palette.gd")
 const Art = preload("res://game/art/art.gd")
 
 const KINDS := ["chop", "mine", "gather", "clear"]          # toolbar order (keys Z X F K in command mode)
-const NAMES := {"chop": "Chop", "mine": "Mine", "gather": "Gather", "clear": "Clear all"}
+const NAMES := {"chop": "Chop", "mine": "Mine", "gather": "Gather", "clear": "Clear all", "stumps": "Dig stumps"}   # (stumps: sim-made, no toolbar key)
 ## Dashes / fills: leaf green, stone blue-grey, berry pink, brass (the old work-area colour).
-const COLOR := {"chop": P.LEAF[3], "mine": P.STONE[3], "gather": P.BERRY[3], "clear": P.BRASS[3]}
+const COLOR := {"chop": P.LEAF[3], "mine": P.STONE[3], "gather": P.BERRY[3], "clear": P.BRASS[3], "stumps": P.LEAF[2]}
 ## Art set icon per kind (what the area yields); "clear" has none in the set: icon() draws one.
-const ICON := {"chop": "icon/logs", "mine": "icon/stone", "gather": "icon/food"}
+const ICON := {"chop": "icon/logs", "mine": "icon/stone", "gather": "icon/food", "stumps": "icon/logs"}
 const PRIO_NAMES := ["Low", "Normal", "High"]
 ## Lane qol-zones: command mode's erase tool (not an area kind: its drag removes areas). Red, a code-drawn X.
 const ERASE := "erase"
