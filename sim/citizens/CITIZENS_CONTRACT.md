@@ -137,6 +137,13 @@ cit_set_staff(bid: int, n: int) -> String  # lane cit-crew2: Owen's + / - on a p
                                          # _staff_step). The stub refuses.
 cit_set_post(aid: int, bid: int) -> String  # lane crew-work: command cit_post {aid, bid}; "" = done, else why
                                          # not. Colony: pins the crew member there (host_colony.pins). Stub refuses.
+                                         # v0.2.1 jobs on: refused with HostColony.qual_why(kind) unless aid
+                                         # qualifies for the kind (cit.jobs_qualifies).
+cit_take_worked(aid: int) -> int         # v0.2.1 jobs (optional; jobs.take_worked falls back to elapsed ticks):
+                                         # the ticks aid worked (Colony._work) or sat at school since the last take;
+                                         # resets to 0. 0 for a gone agent. Colony: kept on the agent as a.wk.
+cit_set_skill_pct(aid: int, pct: int) -> void   # v0.2.1 jobs (optional): aid's output pct (100 = the old output);
+                                         # jobs.credit calls it when the pct changes. Colony: a.sk.
 ```
 The host runs the people: walking, hauling, the job itself, building a site, eating on its own clock, night. It
 reports every stock change through the ledger hooks. Commons work (`Job.COMMONS`) = gathering that good by hand
@@ -351,3 +358,53 @@ Owen: "every family won't have a farm"; families buy from each other's businesse
 - Nothing new is saved: every input is already saved (plans, `short_days`, the shortage list `short`, `fail_kind` /
   `fail_until`) or derived (`own_kind_count`, rebuilt with the building index on load; `_pn_fail` each review); `canonical()` carries `short_days`, the plans and the
   barter state the list comes from.
+
+## 10. Wage jobs on the colony host (v0.2.1, lane v021-J2)
+
+The J1 core (`citizens.jobs_on`, `sim/citizens/jobs.gd`, `skills.gd`) runs on the real host as follows. Jobs off
+(the default) changes nothing: no save key, no hash row, no agent key; every hook below is one bool test.
+
+**The setting (per world, default off; stored like the citizens setting).** `ui_prefs.jobs` (cfg `game` /
+`jobs_new_worlds`), set by `/jobs on|off` (main keeps the cheat out of the sim: a setting, never a command). A new
+world: `main.new_sim(seed, difficulty, citizens, gen, jobs)` sets the static `HostColony.jobs_new_worlds` around
+`new_game` (restored after; -1 = leave it, off for tools and tests); `attach` latches it for a world landing new and
+`_land` / `land_town` call `jobs_switch_on(false)` BEFORE `cit.form_landing`. A disk load (main.load_game,
+main.play_world, server_main): `HostColony.jobs_after_load(sim, prefs.jobs)` after the load; switches a world with
+no "jobs" state on with `cit.jobs_switch_on(true)` (skills seeded from the work being done); nothing when off,
+already on or chartered. Never on the lockstep re-load (SaveSystem / Sim.from_dict): every machine loads the state
+the host sent.
+
+**Host functions (host_colony.gd).**
+```
+static var jobs_new_worlds := false      # the new-world setting (main.new_sim sets / restores it)
+jobs_switch_on(seed_old: bool) -> void   # cit.jobs_switch_on + colony.cit_jobs = cit.jobs_on (idempotent)
+static jobs_after_load(sim, on: bool) -> void   # the disk-load switch above
+may_staff(a, b) -> bool                  # now an instance func: crew at public buildings; jobs on: + qualifies
+static qual_why(kind) -> String          # "X needs Crafting 40 or a School credential." (cit_set_post refusal)
+work_jobs(a, t, prod) -> int             # Colony._work's hook while colony.cit_jobs: a.wk += 1; prod x a.sk / 100;
+                                         # a DC.LEAD_ENG_KINDS factory (not while building it) with no CRED_ENG hand
+                                         # at a.b this tick: x DC.LEAD_MISSING_PCT / 100
+cit_take_worked(aid) / cit_set_skill_pct(aid, pct)   # section 3
+```
+`colony.cit_jobs` (derived, never saved) mirrors `cit.jobs_on`; set at attach (loads) and after every switch-on;
+sim/army/arms.gd reads it.
+
+**Job.HIRED** is staffed like `Job.BUILDING` (target = the employer's bid): `cit_set_job` puts the hire on the
+building (`a.b`, workers + 1), both hosts count and walk them the same way (host_stub: `_set_rate`, `_count_worker`,
+the production branch, `_workers_on`, `_job_tile`). Output goes to the building's owner as for family work.
+
+**Job.STUDY** (target = the school's bid; the host never names a school kind): in work hours the student walks to
+the building (a wander task to its lowest free ring tile) and sits there `HostColony.STUDY_SIT` ticks at a time,
+each sit counted into a.wk (attended ticks, `cit_take_worked`). Not the building's worker (`a.b` = 0, no output). A
+missing or unfinished school, or target 0: the student stays home (nothing counted).
+
+**Qualifications (jobs on).** `may_staff`, `cit_set_post` and `_staff_step` (a free crew member must qualify for
+the kind) use `cit.jobs_qualifies(aid, kind)` (`DC.QUAL_OF_KIND`). A new jobs world has nobody with a credential
+until schools give them, so kinds that need one (research_hut, school, clinic, the factories) stay unstaffed by crew.
+
+**Government jobs laws (gov.gd; plan 6.3, minimal levers).** `study_grant` and `post_bonus`, 0..`JOBS_LAW_MAX` (10)
+meals a day, `/law` like any law; refused with jobs off. At the daily crew pay (`pay_crew`, before its early return)
+the public food pays `study_grant` to each STUDY agent's household (agents in list order) and `post_bonus` to the
+household of each crew member posted at a kind with a qualification row (crew order). Saved (`study_grant` /
+`post_bonus`) and hashed (`["jobs_laws", grant, bonus]`) only when nonzero. Plan 6.4 unchanged: the government
+alone makes military goods.
