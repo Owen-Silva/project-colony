@@ -25,6 +25,10 @@ var families := -1
 var wseed := 7
 var fps := false
 var secs := 20.0
+var days := DevCity.OPEN_MAX_DAYS
+var build_only := false
+var _elig_max := 0
+var _pop_min := 1 << 40
 var _t := 0.0
 var _boot := true
 var _phase := 0
@@ -42,13 +46,18 @@ func _initialize() -> void:
 			wseed = a.substr(7).to_int()
 		elif a.begins_with("--secs="):
 			secs = a.substr(7).to_float()
+		elif a.begins_with("--days="):
+			days = a.substr(7).to_int()
+		elif a == "--build-only":
+			build_only = true
 		elif a == "--fps":
 			fps = true
 	if families < 0:
 		families = BIG_FAMILIES if kase == "big" else DevCity.FAMILIES
 	if not fps:
 		_build()
-		_ticks()
+		if not build_only:
+			_ticks()
 		quit(0)
 		return
 	Engine.max_fps = 0
@@ -57,6 +66,8 @@ func _initialize() -> void:
 	root.add_child(main)
 
 func _q(e, day: int) -> void:
+	_pop_min = mini(_pop_min, e.households.pop_total())
+	_elig_max = maxi(_elig_max, int(e.exchange.n_elig))
 	if day % DE.QUARTER_DAYS != 0 and not e.exchange.is_open:
 		return
 	var sp: Dictionary = e.exchange.snapshot_part()
@@ -82,7 +93,7 @@ func _build() -> void:
 		return
 	var r: Dictionary = DevCity.setup_new(s, families, false)
 	var t2 := Time.get_ticks_msec()
-	var o: Dictionary = DevCity.run_to_open(s, _q) if String(r.get("charter", "x")) == "" else {"open_day": -1, "days": 0}
+	var o: Dictionary = DevCity.run_to_open(s, _q, days) if String(r.get("charter", "x")) == "" else {"open_day": -1, "days": 0}
 	var econ_ms := Time.get_ticks_msec() - t2
 	var c = s.colony
 	print("DCB BUILD case=%s families=%d new_game_ms=%d place_ms=%d people_ms=%d charter_ms=%d econ_ms=%d total_ms=%d"
@@ -92,6 +103,9 @@ func _build() -> void:
 		% [kase, c.agents.size(), c.buildings.size(), int(r.get("placed", 0)), str(r.get("missed", [])),
 		c.housing_capacity(), int(r.get("crew", 0)), String(r.get("charter", "")), int(o.open_day), int(o.days),
 		c.econ.households.pop_total() if c.econ != null else -1])
+	print("DCB SWEEP seed=%d families=%d agents=%d open_day=%d econ_days=%d pop_end=%d pop_min=%d elig_max=%d total_ms=%d"
+		% [wseed, families, c.agents.size(), int(o.open_day), int(o.days),
+		c.econ.households.pop_total() if c.econ != null else -1, _pop_min, _elig_max, Time.get_ticks_msec() - t0])
 	var kinds := {}
 	for b in c.buildings:
 		kinds[String(b.kind)] = int(kinds.get(String(b.kind), 0)) + 1

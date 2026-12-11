@@ -194,11 +194,11 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 
 ## Run econ hours until the exchange has been open AFTER_OPEN_DAYS days (or OPEN_MAX_DAYS pass). `each_day`, when
 ## valid, is called with (econ, day) after every econ day. Returns {"open_day": d or -1, "days": days run}.
-static func run_to_open(sim, each_day: Callable = Callable()) -> Dictionary:
+static func run_to_open(sim, each_day: Callable = Callable(), max_days: int = OPEN_MAX_DAYS) -> Dictionary:
 	var e = sim.colony.econ
 	var open_day := -1
 	var days := 0
-	while days < OPEN_MAX_DAYS:
+	while days < max_days:
 		for _h in DE.HOURS_PER_DAY:
 			e.hour(sim)
 		days += 1
@@ -293,11 +293,15 @@ static func _stock_to(sim, want: Array, plenty: bool) -> void:
 	var cit = c.cit
 	for r in Defs.RES_COUNT:
 		var to: int = int(want[r]) * (10 if plenty else 1)
-		var have: int = int(c.stock[r])
-		if to > have:
-			cit.deposit(0, r, to - have)
-		elif to < have:
-			cit.take(0, r, have - to)
+		# The ledger's own total (public + family claims), not c.stock: the wall tool pays straight from c.stock
+		# (sim/army/walls.gd place_paid), so after _defences the two differ by the walls' cost.
+		var led: int = int(cit.pub[r])
+		for h in cit.hh.ids():
+			led += int(cit.hh.claim(h, r))
+		if to > led:
+			cit.deposit(0, r, to - led)
+		elif to < led:
+			cit.take(0, r, led - to)
 		c.stock[r] = to
 
 ## One of every army piece: short runs on open ground east of the city, through the Sim's wall / trap commands.

@@ -69,6 +69,27 @@ static func _has_trap(s) -> bool:
 				return true
 	return false
 
+## Keys (two levels deep: "colony/stock", "econ/...") whose JSON differs between two to_dict() snapshots.
+static func _diff_keys(a: Dictionary, b: Dictionary, pre: String = "", depth: int = 0) -> Array:
+	var out: Array = []
+	var keys := {}
+	for k in a:
+		keys[k] = true
+	for k in b:
+		keys[k] = true
+	for k in keys:
+		var x = a.get(k)
+		var y = b.get(k)
+		if JSON.stringify(x) == JSON.stringify(y):
+			continue
+		if depth < 2 and x is Dictionary and y is Dictionary:
+			out.append_array(_diff_keys(x, y, pre + str(k) + "/", depth + 1))
+		else:
+			out.append(pre + str(k))
+		if out.size() > 12:
+			break
+	return out
+
 static func _listed(e) -> int:
 	var sp: Dictionary = e.exchange.snapshot_part()
 	var l = sp.get("listed", 0)
@@ -169,7 +190,9 @@ func scene_test_dev_city_main_lands(t) -> void:
 	t.check(card != null and card.is_inside_tree(), "busy card shows")
 	card.free()
 	var h: int = m.sim.state_hash()
+	var d0: Dictionary = JSON.parse_string(JSON.stringify(m.sim.to_dict()))
 	t.check(m.play_world(String(meta.id)) and m.sim.colony.econ != null and m.sim.colony.econ.exchange.is_open, "reloaded city: exchange still open")
-	t.check(m.sim.state_hash() == h, "reloaded city: same hash")
+	var d1: Dictionary = JSON.parse_string(JSON.stringify(m.sim.to_dict()))
+	t.check(m.sim.state_hash() == h, "reloaded city: same hash (differs: %s)" % [_diff_keys(d0, d1)])
 	m.prefs.citizens = true
 	m.queue_free()
