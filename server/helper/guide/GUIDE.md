@@ -309,9 +309,9 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - **Steelmaking** (150 points; needs Blast furnace, Power; unlocks Steel mill): A steel mill turns iron and coal into steel.
 - **Oil** (120 points; needs Deep mining; unlocks Oil pump, Refinery): Pump oil from deposits and refine it into fuel.
 - **Combustion** (180 points; needs Oil, Machining; unlocks Engine works): Engine works build engines from steel and parts.
-- **Fortification** (140 points; needs Steelmaking; unlocks concrete_wall, bunker, mg_nest, at_gun): Concrete walls, bunkers, machine-gun nests and anti-tank guns. Stone walls can be upgraded to concrete.
+- **Fortification** (140 points; needs Steelmaking; unlocks Concrete wall, Bunker, MG nest, AT gun): Concrete walls, bunkers, machine-gun nests and anti-tank guns. Stone walls can be upgraded to concrete.
 - **Automatic weapons** (200 points; needs Rifling, Steelmaking; unlocks Arms factory): An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.
-- **Explosives** (160 points; needs Cannon, Steelmaking; unlocks landmine): Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.
+- **Explosives** (160 points; needs Cannon, Steelmaking; unlocks Landmine): Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.
 - **Motor vehicles** (220 points; needs Combustion, Steelmaking; unlocks Vehicle factory, Vehicle depot): A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.
 - **Armour** (260 points; needs Motor vehicles, Explosives): The vehicle factory builds light tanks and self-propelled artillery.
 - **Heavy armour** (300 points; needs Armour): The vehicle factory builds heavy tanks.
