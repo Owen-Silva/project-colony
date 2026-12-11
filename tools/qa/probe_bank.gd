@@ -106,7 +106,6 @@ func _initialize() -> void:
 	s = Sim.new()
 	s.new_game(sd)
 	Sim.citizens_new_worlds = false
-	HostColony.jobs_new_worlds = false
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
 	var r: Dictionary = DevCity.setup_new(s)
 	c = s.colony
@@ -223,6 +222,7 @@ func _initialize() -> void:
 			tday = Time.get_ticks_msec()
 			_day_line(fired)
 	_summary(deaths0)
+	HostColony.jobs_new_worlds = false
 	quit(0)
 
 func _day_line(fired: bool) -> void:
