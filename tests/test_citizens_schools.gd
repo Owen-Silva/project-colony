@@ -344,7 +344,7 @@ func test_citizens_schools_round_trip_and_two_runs(t) -> void:
 	var cit2 = Citizens.new()
 	cit2.setup(host2, 13, 1, d)
 	cit2.idle_mode = cit.idle_mode   # a run setting, not saved (see _colony: the stub has no pub_food_short)
-	host2.attach(cit2)
+	host2.cit = cit2                 # rebind only: attach() would deposit the host's stock into pub a second time
 	t.check(cit2.schools != null and _hash(cit2) == ha, "jobs on: save round trip hashes the same")
 	t.check(cit2.schools.free_units(runs[1][2]) == sc.free_units(runs[0][2]), "seat units recounted on load")
 	# The loaded copy decides the same as the original from here on (host2 is in the same state as host 1).
