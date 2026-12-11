@@ -128,6 +128,16 @@ A4: sources/raids/forces (COLD), supply sets `squads.hungry` / `food` and refill
 A6: reads rows + `fx` ring (`[tick, attacker, target, milli] x 256`, head `fx_head`) + `snapshot()`; cosmetic
 misses from `AD.ihash(AD.NS_FX, tick, u, v) % 10000 < hit`. Hostility: `AD.hostile(a, b)` (stage 6 diplomacy).
 
+Raids (A4, `sim/army/raids.gd`): PINNED (coordinator decision 2, army wave 1): raids stay dormant until the first army event; while dormant they are neither hashed nor saved and camps are rebuilt on load. Deviation: a dormant raids state that cannot be rebuilt is SAVED but still NOT hashed.
+
+Couriers (lane letters, v0.2.0; net/MP_CONTRACT.md "Letters and couriers"): a courier is a colonist of the sender
+walking a letter (and up to 20 goods) along a stored tile path in `sim.letters.couriers`; it is NOT an army unit and
+has no row in `Units`. With PvP on, `sim/letters.gd` checks every 15 ticks while couriers are on the road: a standing
+hostile player soldier (`AD.hostile`) within 1.5 tiles stops it (hard: the colonist dies; chill,
+`relations.may_kill` false: knocked out) and the letter and goods are lost; the courier walks home. The army never
+targets couriers on its own and gains nothing from one; the check reads unit rows only (no army state written), so
+army hashes are unchanged when no letters exist.
+
 ## 9. Not in A1 (stated plainly)
 
 Creature adapter (stalkers/grazers as targets): not wired; A2/A4 add proxy rows or read `creatures` into the hash.

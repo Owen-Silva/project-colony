@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Lane army-xplat (f): the 6-player PvP war replay on this OS. Downloads Godot 4.7.2 for the runner (Linux x86_64,
+# Windows win64 console exe under Git Bash, macOS universal) like tools/cloud_lockstep_xplat.sh, imports, then:
+#   MODE=replay (default): tools/army_pvp_replay.gd on the ON and OFF fixtures (tools/fixtures/lockstep_xplat_army_pvp
+#     .json / _pvp_off.json; FIXTURE_ON / FIXTURE_OFF override), RUNS (1) times each, in parallel. Logs
+#     xplat_out/pvp_<os>_<role>_run<N>.log. Prints the PVP start/hooks/flip/prot/end/recorder_match/RESULT lines of
+#     run 1, then "script errors: N" and ONE verdict line:
+#       PVP XPLAT ok os=<os> on=<notes> off=ok            (both roles ok, recorder hashes equal, no script error)
+#       PVP XPLAT FAIL os=<os> <reasons>
+#   MODE=record: tools/army_xplat_fixture.gd --scenario=pvp -> xplat_out/lockstep_xplat_army_pvp.json + _off.json,
+#     then replays both here (the verdict as above); copy them to tools/fixtures/ to commit.
+#     Re-recorded 12-10 on lane/v020-int 60ef27e7 (run 20261210-161353-731635): on = end hash 4161004737, off =
+#     332355451, both at tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-10 on lane/world-fog 880df62b (army units are vision sources; run 20261210-210629-49084a):
+#     on = 3005436025, off = 2924749757, tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+# Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
+# Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
+# Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"
+set -u
+MODE=${MODE:-replay}
+RUNS=${RUNS:-1}
+OUT=xplat_out
+mkdir -p "$OUT"
+ABS=$(pwd)
+ON=${FIXTURE_ON:-res://tools/fixtures/lockstep_xplat_army_pvp.json}
+OFF=${FIXTURE_OFF:-res://tools/fixtures/lockstep_xplat_army_pvp_off.json}
+REL=https://github.com/godotengine/godot/releases/download/4.7.2-stable
+GD=../godot_dl
+mkdir -p "$GD"
+case "$(uname -s)" in
+	Linux*) OSN=linux; ZIP=Godot_v4.7.2-stable_linux.x86_64.zip; G=$GD/Godot_v4.7.2-stable_linux.x86_64 ;;
+	MINGW*|MSYS*|CYGWIN*) OSN=windows; ZIP=Godot_v4.7.2-stable_win64.exe.zip; G=$GD/Godot_v4.7.2-stable_win64_console.exe ;;
+	Darwin*) OSN=macos; ZIP=Godot_v4.7.2-stable_macos.universal.zip; G=$GD/Godot.app/Contents/MacOS/Godot ;;
+	*) echo "unknown OS $(uname -s)"; echo "PVP XPLAT FAIL unknown_os"; exit 1 ;;
+esac
+if [ ! -x "$G" ]; then
+	curl -sSL -o "$GD/g.zip" "$REL/$ZIP" || { echo "godot download failed"; echo "PVP XPLAT FAIL no_godot"; exit 1; }
+	if command -v unzip >/dev/null 2>&1; then
+		unzip -q -o "$GD/g.zip" -d "$GD"
+	elif [ "$OSN" != "windows" ]; then
+		python3 -m zipfile -e "$GD/g.zip" "$GD"
+	else
+		powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cd "$GD" && pwd -W)/g.zip' -DestinationPath '$(cd "$GD" && pwd -W)'"
+	fi
+	chmod +x "$G" 2>/dev/null
+fi
+[ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "PVP XPLAT FAIL no_godot"; exit 1; }
+echo "os=$OSN arch=$(uname -m) godot=$G"
+git log --oneline -1 2>/dev/null
+"$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
+
+if [ "$MODE" = "record" ]; then
+	ON="$ABS/$OUT/lockstep_xplat_army_pvp.json"
+	OFF="$ABS/$OUT/lockstep_xplat_army_pvp_off.json"
+	"$G" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=pvp --out="$ON" --out_off="$OFF" \
+		>"$OUT/pvp_record.log" 2>&1
+	grep -h "^GEN" "$OUT/pvp_record.log" | grep -v "^GEN tick="
+	grep -h -A3 "SCRIPT ERROR" "$OUT/pvp_record.log" | head -20
+fi
+
+for role in on off; do
+	fx=$ON
+	[ "$role" = "off" ] && fx=$OFF
+	i=1
+	while [ "$i" -le "$RUNS" ]; do
+		"$G" --headless --path . -s tools/army_pvp_replay.gd -- --fixture="$fx" >"$OUT/pvp_${OSN}_${role}_run$i.log" 2>&1 &
+		i=$((i + 1))
+	done
+done
+wait
+WHY=""
+NOTE_ON=""
+for role in on off; do
+	L="$OUT/pvp_${OSN}_${role}"
+	echo "== role $role"
+	grep -h "^PVP start\|^PVP hooks\|^PVP note\|^PVP flip\|^PVP prot\|^PVP rec tick=[0-9]* DIFF\|^PVP end\|^PVP recorder_match\|^PVP RESULT\|^PVP error" "${L}_run1.log" | head -60
+	i=1
+	while [ "$i" -le "$RUNS" ]; do
+		R=$(grep "^PVP RESULT" "${L}_run$i.log")
+		if [ -z "$R" ]; then
+			WHY="$WHY $role:run$i:no_result"
+		elif ! echo "$R" | grep -q " ok"; then
+			WHY="$WHY $role:run$i:$(echo "$R" | sed 's/^PVP RESULT role=[a-z]* FAIL //' | cut -c1-300)"
+		elif [ "$role" = "on" ] && [ "$i" = "1" ]; then
+			NOTE_ON=$(echo "$R" | sed 's/^PVP RESULT role=on ok //' | tr ' ' ',')
+		fi
+		i=$((i + 1))
+	done
+	if [ "$RUNS" -gt 1 ]; then
+		a=$(grep "^PVP tick=\|^PVP end\|^PVP flip\|^PVP prot" "${L}_run1.log" | sed 's/ ms=.*//' | cksum)
+		i=2
+		while [ "$i" -le "$RUNS" ]; do
+			b=$(grep "^PVP tick=\|^PVP end\|^PVP flip\|^PVP prot" "${L}_run$i.log" | sed 's/ ms=.*//' | cksum)
+			[ "$a" = "$b" ] || WHY="$WHY $role:run$i:runs_differ"
+			i=$((i + 1))
+		done
+	fi
+done
+ERRS=$(cat "$OUT"/pvp_"${OSN}"_*_run*.log | grep -c "SCRIPT ERROR")
+echo "script errors: $ERRS"
+[ "$ERRS" = "0" ] || { WHY="$WHY script_errors=$ERRS"; grep -h -A3 "SCRIPT ERROR" "$OUT"/pvp_"${OSN}"_*_run*.log | head -20; }
+if [ -z "$WHY" ]; then
+	echo "PVP XPLAT ok os=$OSN on=${NOTE_ON:-ok} off=ok"
+else
+	echo "PVP XPLAT FAIL os=$OSN$WHY"
+fi

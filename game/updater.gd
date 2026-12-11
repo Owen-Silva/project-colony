@@ -27,6 +27,14 @@ extends Node
 ## Test-only args (never a token): --update-url=<releases/latest JSON url> (also enables the updater in a source run),
 ## --update-auto (start the update as soon as a newer version is found), --update-shot=<png> (save a screenshot once
 ## the button shows, then quit), --update-exit-after-check (quit once a check is answered: a clean exit flushes the log).
+##
+## Dev channel (lane dev-channel, game/dev_build.gd): a dev build (feature tag "dev", the "Windows Dev" preset) never
+## reads releases/latest. It checks the rolling GitHub prerelease tagged "dev" (DEV_URL; tools/publish_dev.sh keeps it
+## current) with the assets ProjectColony-dev.exe + ProjectColony-dev.exe.sha256, and offers it whenever that release's
+## build sha (the "<version>-dev.<sha>" line in its name or notes) differs from its own: a rolling channel has no
+## version order. Release builds keep releases/latest, which never returns a prerelease, and parse_release() refuses
+## prereleases and the non-version "dev" tag anyway. The test args above work the same in both (--update-url points a
+## dev build at a fake dev-release JSON).
 
 const UpdaterUI = preload("res://game/updater_ui.gd")
 
@@ -35,6 +43,11 @@ const EXE_ASSET := "ProjectColony.exe"
 const SHA_ASSET := "ProjectColony.exe.sha256"
 const MAC_ZIP_ASSET := "ProjectColony-macos.zip"
 const MAC_SHA_ASSET := "ProjectColony-macos.zip.sha256"
+const DevBuild = preload("res://game/dev_build.gd")
+const DEV_TAG := "dev"
+const DEV_URL := "https://api.github.com/repos/Owen-Silva/project-colony/releases/tags/dev"
+const DEV_EXE_ASSET := "ProjectColony-dev.exe"
+const DEV_SHA_ASSET := "ProjectColony-dev.exe.sha256"
 const CHECK_INTERVAL_S := 1800.0
 const USER_AGENT := "ProjectColony-Updater"
 const CA_BUNDLE := "res://game/certs/ca-bundle.crt"   # Mozilla roots, see game/certs/README.txt (exported via include_filter)
@@ -46,6 +59,7 @@ signal changed   # state, progress or release info moved (the UI redraws)
 
 var active := false               # this run checks for updates at all
 var current_version := ""
+var dev := false                  # a dev build: follows the "dev" prerelease by build sha (see the header)
 var state := State.IDLE
 var latest := {}                  # parse_release() of the newest release seen that is newer than us
 var progress := 0.0               # 0..1 while downloading (-1 = size unknown)
@@ -174,6 +188,67 @@ static func parse_release(text: String) -> Dictionary:
 				SHA_ASSET:
 					out["sha_url"] = url
 	return out
+
+## Dev channel: the "dev" prerelease's JSON (releases/tags/dev) -> {tag, version, sha, html_url, exe_url, sha_url,
+## assets}; {} when unusable (bad JSON, a draft, another tag, no "<x.y.z>-dev.<sha>" line in its name or notes).
+## exe_url / sha_url are the ProjectColony-dev.exe pair ("" when missing: Update now opens the download page).
+static func parse_dev_release(text: String) -> Dictionary:
+	var j := JSON.new()
+	if j.parse(text) != OK:
+		return {}
+	var d = j.data
+	if not (d is Dictionary):
+		return {}
+	if d.get("draft", false) == true or d.get("tag_name", "") != DEV_TAG:
+		return {}
+	var version := ""
+	for field in ["name", "body"]:
+		var f = d.get(field, "")
+		if version == "" and f is String:
+			version = dev_version_in(f)
+	if version == "":
+		return {}
+	var out := {
+		"tag": DEV_TAG,
+		"version": version,
+		"sha": DevBuild.sha_of(version),
+		"html_url": String(d.get("html_url", "")) if d.get("html_url", "") is String else "",
+		"exe_url": "",
+		"sha_url": "",
+		"assets": {},
+	}
+	var assets = d.get("assets", [])
+	if assets is Array:
+		for a in assets:
+			if not (a is Dictionary) or not (a.get("browser_download_url", "") is String):
+				continue
+			var url: String = a["browser_download_url"]
+			if a.get("name", "") is String and a["name"] != "":
+				out["assets"][a["name"]] = url
+			match a.get("name", ""):
+				DEV_EXE_ASSET:
+					out["exe_url"] = url
+				DEV_SHA_ASSET:
+					out["sha_url"] = url
+	return out
+
+## The first "<x.y.z>-dev.<hex sha>" in a text ("" when none), e.g. "build 0.1.10-dev.c2755ac (2026-12-10)".
+static func dev_version_in(text: String) -> String:
+	var re := RegEx.create_from_string("v?(\\d+\\.\\d+(?:\\.\\d+)?-dev\\.[0-9a-fA-F]{7,40})(?![0-9a-zA-Z])")
+	var m := re.search(text)
+	return m.get_string(1).to_lower() if m != null else ""
+
+## Dev channel: offer the dev release with build sha `remote_sha` to a dev build running `current` (a stamped
+## "<x.y.z>-dev.<sha>")? Any other sha is an update (the channel rolls; there is no order). Shas of different lengths
+## match on the shorter one. An unstamped current build takes any stamped dev release; no remote sha never offers.
+static func dev_is_newer(remote_sha: String, current: String) -> bool:
+	var r := remote_sha.strip_edges().to_lower()
+	if r.length() < 7:
+		return false
+	var c := DevBuild.sha_of(current)
+	if c == "":
+		return true
+	return not (r.begins_with(c) or c.begins_with(r))
 
 ## ".sha256" file text ("<hex>" or "<hex>  ProjectColony.exe") -> lowercase hex, or "" when it holds no sha256.
 static func parse_sha256_text(text: String) -> String:
@@ -315,12 +390,15 @@ static func _arg(name: String) -> String:
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	current_version = String(ProjectSettings.get_setting("application/config/version", ""))
+	dev = DevBuild.is_dev()
 	var override := _arg("update-url")
 	active = should_check(OS.has_feature("template"), override)
 	if not active:
 		set_process(false)
 		return
-	print("UPDATER: running v%s" % current_version)
+	if dev:
+		_check_url = DEV_URL       # lane dev-channel: the rolling "dev" prerelease, never releases/latest
+	print("UPDATER: running v%s%s" % [current_version, " (dev channel)" if dev else ""])
 	if override != "":
 		_check_url = override
 	_auto = _arg("update-auto") != ""
@@ -469,6 +547,9 @@ func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		print("UPDATER: check failed (result %d, http %d, %s); retry later" % [result, code, _tls_tried(_http_check)])
 		return
+	if dev:
+		_handle_dev_check(body)
+		return
 	var rel := parse_release(body.get_string_from_utf8())
 	if rel.is_empty():
 		print("UPDATER: check: no usable release")
@@ -478,6 +559,25 @@ func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 		return
 	if not latest.is_empty() and compare_versions(rel["version"], latest["version"]) < 0:
 		return                       # never step the offer back
+	latest = rel
+	print("UPDATER: update available v%s" % rel["version"])
+	if state == State.IDLE:
+		state = State.AVAILABLE
+	changed.emit()
+	if _auto and state == State.AVAILABLE:
+		start_update()
+
+## Dev channel: the "dev" prerelease replaces the offer whenever its build sha is not ours (no version order).
+func _handle_dev_check(body: PackedByteArray) -> void:
+	var rel := parse_dev_release(body.get_string_from_utf8())
+	if rel.is_empty():
+		print("UPDATER: check: no usable dev release")
+		return
+	if not dev_is_newer(rel["sha"], current_version):
+		print("UPDATER: up to date (dev build %s)" % rel["sha"])
+		return
+	if not latest.is_empty() and latest.get("sha", "") == rel["sha"]:
+		return
 	latest = rel
 	print("UPDATER: update available v%s" % rel["version"])
 	if state == State.IDLE:

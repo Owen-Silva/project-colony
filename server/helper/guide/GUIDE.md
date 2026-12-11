@@ -11,7 +11,7 @@ The game talks about stages, but there is no stage counter in the game: each lay
 - Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.
 - Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).
 - Trade: the Trade menu opens on first contact with another civilization.
-- Army (stage 5): not in the game yet; the Army menu stays locked.
+- Army (stage 5): the Army menu is open from the start: build a Barracks, recruit soldiers, order their squads on the map, and build walls, gates, towers, turrets and traps against bandit raids (see Army).
 
 ## Difficulty levels
 
@@ -37,17 +37,19 @@ The controls card (More > Controls) shows:
     Left click (hold): gather, attack
     (on your building: take it down)
     Right click: place / open
-    1-9 open menus:
+    1-9 menus (map: squads):
     1 Build  2 Command mode  3 Map
     4 People  5 Tech  6 Economy
     7 Trade  8 Army  9 More
     E Build  V Command mode  M Map
     R Tech  G Economy  N minimap
-    Tab People, hold ` ping list
+    Tab People, hold: player list
     Q empty hand  Del cancel site
     F / wheel: off-hand building
     Ctrl+wheel/F5 zoom  B waypoint
     Map: C home  H you  P power
+    Squads: click, right click order
+    Shift queue, right-drag a line
     T or / console  Esc menu
     Z sleep  P pause  - / = speed
     F1 hide HUD  F2 screenshot
@@ -62,7 +64,7 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 5 Tech: also R
 - 6 Economy: locked (hint "Research Civics, build the Town Hall, then sign the town charter there") until the town is chartered; key G is the same as 6
 - 7 Trade: locked (hint "Meet another civilization to trade") until you meet another civilization
-- 8 Army: always locked (hint "Arrives with the army update"); there is no army screen yet
+- 8 Army: the Army screen: Recruit, Squads, Supply, Raids, Relations and Defences tabs (see Army)
 - 9 More: Options, Save, Controls, Console (T), Overview
 More > Overview opens the colony overview. Key 4 or Tab opens the People screen: with citizens off that is the colony overview itself; with citizens on it is the families list, and its "Colony overview" button opens the colony overview too. The overview's footer says "Tab or Esc to close" (with citizens on: "Tab or Esc to close. Tab again opens People.").
 In a sandbox world every slot opens (a slot whose screen does not exist yet says "Arrives in a later update").
@@ -298,6 +300,23 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - **Maintenance** (60 points; needs Machining): Machines wear out half as fast.
 - **Big storage** (60 points; needs Logistics): Warehouses hold 50% more.
 
+## Goal cards
+
+With no goal chosen, the game offers up to 3 goal cards on the left of the screen; pick one and it becomes a checklist that stays on screen, with the next missing step marked. Goals are optional: close the cards with x (a Goals button brings them back) or drop a chosen goal with x at any time. When the cards have no room on the left (the Controls card or the STORAGE FULL banner is in the way), a small Goals button waits in their place; pressing it always shows the choice: it puts the Controls card away and, if that is not enough, shows the cards without their descriptions, or as a panel in the middle of the screen (Esc or a click outside closes it). Cards come from your current stage first, then earlier stages: stage 1 until you have beds, stage 2 once you have beds, stage 3 once any tech is researched. Goals you have finished or already meet are not offered. A step stays ticked once met. The goal is checked every 1 s of game time; when every step is ticked it counts as done, a toast and the Milestones alert chime play, and new cards appear. Goals give no reward. In a shared game each player has their own goal, and the Players list shows each player's goal and how many they have finished.
+
+- **A roof overhead** (stage 1): Shelter, warmth and a place to keep things. Build shelter; Build campfire; Build storage.
+- **Full bellies** (stage 1): Food from the bushes and the fields. Build forager; Build farm; Make 20 wheat.
+- **Lumber yard** (stage 1): Logs in, planks out. Build woodcutter; Build sawmill; Make 20 planks.
+- **Proper homes** (stage 2): Wooden houses with room to grow. Build 2 houses; Have 16 beds.
+- **Daily bread** (stage 2): Wheat to flour to bread. Build mill; Build bakery; Make 10 bread.
+- **Warm cloth** (stage 2): Sheep, wool and a weaver. Build ranch; Build weaver; Make 10 cloth.
+- **Stonework** (stage 2): Cut stone and a bigger store. Build quarry; Build mason; Build warehouse.
+- **Open the lab** (stage 2): Build a research hut and learn something new. Build research hut; Research any tech.
+- **Iron age** (stage 3): Dig ore and smelt iron. Research Smelting; Build mine; Build smelter; Make 10 iron.
+- **Power up** (stage 3): Coal power and a machine shop making parts. Build coal generator; Build power pole; Build machine shop; Make 5 parts.
+- **Safe town** (stage 3): Wells for fires and wind for power. Research Fire safety; Build well; Research Wind power; Build wind turbine.
+- **Found a town** (stage 3): Civics, a town hall and stone houses. Research Civics; Build town hall; Build 2 stone houses.
+
 ## Industry, power, wear and automation
 
 - Deposits: iron and coal deposits sit under the terrain (at most one per 16x16-tile cell). A Mine must be placed on one; iron deposits hold 900-1200 units and coal 1100-1500. A used-up deposit stops its mine (its status says "deposit used up - build a new mine on another ore or coal deposit"), and a mine cannot be placed on one.
@@ -312,7 +331,7 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 ## Economy (stage 4)
 
 - The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Research Civics, build the Town Hall, then sign the town charter there". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press "Sign the town charter", then "Sign it" (or "Not yet"). Signing can't be undone. With fewer than 60 people it warns that businesses start slowly (60 or more is better), but you can still sign. Without a finished Town Hall the charter is refused ("Build the Town Hall first: the charter is signed there." or "Finish the Town Hall first: the charter is signed there."). After signing, the panel names the new money and points to the Economy menu (G).
-- With citizens on (self-running families), the charter can't be signed yet: "Your families run their own goods, so a self-running citizens world can't sign the town charter yet." In a sandbox world with citizens off the charter needs no Town Hall, and a "Developed town" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once.
+- With citizens on (self-running families), signing hands the town to the economy: "Signing the charter turns each family's workplace into its own business and pays the families for their stored goods in money; the economy then takes over rations, the levy and bounties." Each family workplace keeps its workers as the family's business (the town shows one worker per 5 in the economy, up to the building's places); homes stay with their families; public buildings stay public. The Government screen's rations, levy, shelter grant and bounties are refused after that: use the Economy menu's benefits, taxes and subsidies. In a sandbox world with citizens off the charter needs no Town Hall, and a "Developed town" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once.
 - The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as 5 citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin.
 - Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.
 - Time: one economy hour is 25 s, one economy day is a game day (10 min), a quarter is 3 days, a year 12 days.
@@ -340,7 +359,15 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 
 ## Army (stage 5)
 
-- Not playable in this version. The Army menu (slot 8) is locked with "Arrives with the army update", and nothing in normal play unlocks it; in a sandbox world it says "Arrives in a later update". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers.
+- Bandit raids: bandit camps appear 80 to 140 tiles from each colony (one at first, up to 4 per colony as the days pass). From game day 3 on Chill (day 2 on Hard) a camp may send a raid; Peaceful worlds have no raids. A new colony is not raided during its first 2 game days, and a colony whose player has been offline for 5 real minutes is not raided while they stay away.
+- When a raid arrives, News says "Bandits are raiding your colony (<n> of them)." The bandits walk to the colony's home, take a share of its stock and walk back to their camp. On Chill they are thieves and take at most 10% of the stock per raid; on Hard there is no cap and they come to fight.
+- The hero's attack only hits creatures; soldiers are what fight bandits (and other players, see Multiplayer).
+- The Army screen (slot 8, key 8) has six tabs: Recruit, Squads, Supply, Raids, Relations and Defences.
+- Recruit: soldiers train at a Barracks (3x3, costs 20 logs, 20 stone, 10 planks; "Place Barracks" on this tab). Pick a finished barracks, a class (Militia, Guard, Swordsman, Archer, Rifleman, Rider, Medic) and how many (1 to 50 per order), then "Recruit". Recruits are adults from your colony, free ones first; the colony always keeps at least 4 workers, so an order that would leave fewer is refused. Training takes 3 game days, and recruits fight at half strength until trained. Recruits form squads by class, up to 12 soldiers per squad.
+- Squads: every squad you own, with its formation (Line, Column, Tight, Loose), its stance (Hold fire, Defensive, Aggressive), Select, and Discharge (press again to confirm; the soldiers go back to being colonists). Supply shows each squad's food (days left, "OUT OF SUPPLY" in red) and ammunition and each gun turret's ammo, Raids shows raids on your colony and the bandit camps, Relations shows the other players.
+- Defences: palisade, stone wall, gate, stone gate, watchtower, gun turret (needs Machining) and spike trap (needs Smelting), each with its cost; "Place" picks one. Palisades, stone walls and spike traps are laid in a line: press on the first tile and drag to the last. Gates, towers and turrets go one per click; the barracks goes once and the tool closes. Every tile shows green (can go) or red (cannot), with the reason under the cursor (for example "too far from your colony"). Right-click or Esc stops placing.
+- Ordering soldiers: click one of your soldiers (in the world or on the map), or its squad chip in the strip above the menu bar, to select its squad; Shift+click adds or removes a squad; double-click a chip to look at the squad. Then right-click the ground to move there, or an enemy to attack it. Shift+right-click queues the order after the current ones, Ctrl+right-click moves but fights on the way, and a right-drag draws a line the squad forms up along. Selected squads show a ring and their order path. The chip strip has Hold, Stop and Retreat for the selected squads. While the map is open, keys 1-9 pick squad chips (in the world view they stay the menu keys). Esc first closes the Army screen, then stops placing, then drops a drag, then drops the squad selection.
+- Swimming: you and your soldiers can swim across rivers and lakes (slowly, at 40% speed, and they can't fight, build or garrison while in water); wagons, guns and other wheeled units need bridges, which come later, and stop at the bank. Breath runs out after about 10 tiles of swimming: then the swimmer starts to drown, losing 10% of its health every second until it reaches land (a drowned soldier dies; the hero is knocked out and wakes at base). On land breath comes back in about 3 seconds. A move order that needs more than 8 tiles of open water in a row is refused, and a move never ends in water (soldiers stop on the nearest land). Colonists and animals never swim.
 
 ## Common causes (why did this happen)
 
@@ -377,5 +404,11 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - Time in a shared world: pause, speed and difficulty apply to everyone. The host (or a server's admin) changes them at once. When a guest pauses, speeds up or changes the difficulty, the host (on a server, its admin) gets a card "<name> asks to pause the world" (or set the speed, or the difficulty) with Allow and Deny; it waits 30 seconds. A guest's resume or slow-down happens at once. The Esc menu does not pause a shared world: it is titled "Menu" and says "The world keeps running in multiplayer." Sleep (Z) is off. Cheat commands are host only ("Only the host can use cheats in multiplayer."); /help and /seed work for everyone.
 - Kick and ban (host's Players panel): Kick removes an online player now; they see "You were kicked.", their colony stays and they can rejoin. Ban asks first ("Ban for good?": "Press again to ban <name> for good. Their colony stays."); the banned player sees "You were banned from this world.", can never join it again, and that world's Rejoin row is removed from their list. The panel also shows the invite code with Copy, and "New invite code": a new code stops the old one for new players; everyone with a colony there can still rejoin.
 - Moving a colony to a new PC: the host presses "Move to new PC" on that player's row to get a one-time claim code (Copy, Cancel). The player types it in the Claim code box on the Multiplayer page and joins. It works once, for 24 hours; after that the old PC can't play that colony ("The host moved your colony to another PC."). A bad code says "Wrong claim code. Check it, or ask the host for a new one (each code works once)." or "That claim code has expired. Ask the host for a new one." The host's own colony can't be moved this way. "Link another PC" on a player's row makes a one-time link code instead: typed the same way, it adds the other PC, and after that both PCs can play the colony (linked PCs are listed with Remove). On a server the admin can link its own colony this way too.
-- There is no player-to-player chat. The T console only runs commands (anything else is "Unknown command").
-- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.
+- Players list with ping: in multiplayer, hold Tab (or the ` key above it) to see every player in the world: colour, name, civilization, signal bars and ping in ms, and "waiting" next to anyone the world is waiting for. It hides when you let go. A quick tap of Tab still opens the People screen. In single player Tab only opens People.
+- There is no chat box: players talk by letters, and a letter has to be carried. The T console only runs commands (anything else is "Unknown command").
+- Letters and couriers (multiplayer only): press L to open your letters. Write up to 280 characters of plain text to another player's colony; you can add a gift of up to 20 units of one resource from your storage (the goods leave your storage when the courier sets off). One of your colonists becomes the courier and walks the letter there: about 53 s per 100 tiles, so a neighbour 250 to 300 tiles away gets it in about 2 to 3 minutes at normal speed, more on a winding route. You can have 3 couriers on the road at once, and a colony needs more than one colonist to send one. Letters reach a player who is offline too; they read it when they come back. Each player keeps their last 50 letters.
+- A courier is easy to spot: a colonist in a courier's outfit with a letter satchel and a small pennant in the sending colony's colour, labelled "Courier" with the sending colony's name, and an envelope in that colour on the map and minimap. Everyone can see where a courier is from; only the sender and the recipient see where it is going.
+- Letter notes: "Your courier left for <name>'s colony" (" with 20 logs" when it carries a gift), "A letter from <name> arrived (L to read)", "<name> sent you 20 logs" (if your storage is full: "K fit in storage, M went back" or "none fit in storage, so it all went back"; what doesn't fit rides back home with the courier), "Your courier is back from <name>'s colony". Sending too fast says "Slow down: one letter every 10 seconds." (3 letters at once, then one every 10 seconds).
+- With PvP on, another player's soldiers standing near a courier's road can stop it: the letter and any gift are lost (on Hard the courier dies; otherwise it is knocked out and walks home). The sender sees "Your courier to <name> never arrived." and the soldiers' owner sees "Your soldiers stopped a courier from <name>'s colony."
+- The in-game helper only knows how many letters you have, who they are to or from, and whether they arrived; it never sees what a letter says, and never sees other players' letters.
+- PvP (fighting other players): the Host a World column has a "PvP" row with On and Off (On by default). The choice is saved with the world, and "Run as server" uses it too. With PvP on, soldiers can fight other players' soldiers and attack their colonies; New colonies are protected for their first 2 days. Peaceful worlds always have PvP off.

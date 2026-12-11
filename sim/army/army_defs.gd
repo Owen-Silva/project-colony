@@ -42,6 +42,13 @@ const F_BREACHER := 32       # prefers walls (sappers)
 const F_LEADER := 64         # boss: leader aura
 const F_CHARGE := 128        # cavalry: charge bonus after a run-up
 const F_HEALER := 256        # medic
+const F_WHEELS := 512        # wagons, guns, anything on wheels or tracks: never swims (bridges come in v0.2.2)
+
+## Swimming: foot soldiers, riders and bandits swim; beasts, swarms, emplacements and wheels don't.
+static func can_swim(cls: int, faction: int, flags: int) -> bool:
+	if faction == Faction.BEAST or (flags & (F_FIXED | F_WHEELS)) != 0:
+		return false
+	return cls != Cls.BEAST and cls != Cls.SWARM and cls != Cls.FIXED
 
 ## Level of detail (Units.lod, Squads.lod). See ARMY_CONTRACT "LOD".
 enum Lod { HOT, WARM, COLD }
@@ -95,6 +102,10 @@ const STRUCTS := {
 	"stone_wall": {"hp": 800, "arm": 60, "cover": 7500, "los": true, "elev": 0},
 	"gate": {"hp": 600, "arm": 50, "cover": 5000, "los": true, "elev": 0},
 	"tower": {"hp": 900, "arm": 60, "cover": 7500, "los": false, "elev": 2},
+	# army-defences (A3b), appended: stone gate (army-model 6.1) and the gun turret's emplacement piece (hp/arm =
+	# the gun_turret UNITS row; the gun itself lives in sim/army/defences.gd).
+	"stone_gate": {"hp": 1000, "arm": 70, "cover": 7500, "los": true, "elev": 0},
+	"gun_turret": {"hp": 250, "arm": 60, "cover": 5000, "los": false, "elev": 0},
 }
 
 # --- Fight rules (exact maths, no dice) -------------------------------------------------------------

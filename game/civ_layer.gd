@@ -1526,8 +1526,8 @@ func _cull() -> void:
 			tw.ground.visible = on
 		if tw.rows != null:
 			tw.rows.visible = on
-		if tw.glow != null:
-			tw.glow.visible = on
+		if tw.glow != null:   # lane world-fog: no window glow over the fog (the glow layer draws above it)
+			tw.glow.visible = on and not (main != null and main.has_method(&"fog_hides_tile") and main.fog_hides_tile(Vector2i(tw.sx, tw.sy)))
 
 func _update_glow() -> void:
 	var s := smoothstep(0.05, 0.5, darkness)
@@ -1564,7 +1564,8 @@ func _update_hover(delta: float) -> void:
 	if tile != _hover_tile or due:
 		_hover_tile = tile
 		var sid := -1
-		if mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr):   # the real mouse: inside the window
+		var fogged: bool = main != null and main.has_method(&"fog_hides_tile") and main.fog_hides_tile(tile)   # lane world-fog
+		if not fogged and (mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr)):   # the real mouse: inside the window
 			for tw: Town in _order:
 				var dx := tile.x - tw.ux
 				var dy := tile.y - tw.sy

@@ -202,9 +202,15 @@ static func pull_words(score: int) -> String:
 		return "low"
 	return "very low"
 
-## Raids scare migrants off for RECENT_TICKS (hook for the army lane).
+## Raids scare migrants off for RECENT_TICKS. Army H2: sim.gd calls it on the TARGET colony's families when a raid
+## party arrives (players[info.pid].families.note_raid(tick)). Integer ticks, kept ascending (the day pass prunes
+## from the front); saved under the optional "raids" key and in has_state() only once non-empty, so a raid-free
+## colony saves and hashes as before and old saves load with none.
 func note_raid(tick: int) -> void:
-	_raids.append(tick)
+	var t := int(tick)
+	if not _raids.is_empty() and t < int(_raids[_raids.size() - 1]):
+		t = int(_raids[_raids.size() - 1])
+	_raids.append(t)
 
 # --- Sim hooks ---------------------------------------------------------------------------------
 

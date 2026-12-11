@@ -5,7 +5,9 @@ extends RefCounted
 const Hero = preload("res://sim/hero.gd")
 const Orders = preload("res://sim/orders.gd")
 const Defs = preload("res://sim/defs.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")   # BIO-LAND: gen 2 landing rules
 const CD = preload("res://sim/civs/civ_defs.gd")
+const Goals = preload("res://sim/goals.gd")   # lane goal-cards
 
 const MAX := 6               # players per world
 ## Player colours (index = Player.color). The sim never reads them; views and the names page do.
@@ -27,6 +29,7 @@ var explore = null           # sim/explore.gd
 var orders = Orders.new()    # sim/orders.gd (== colony.orders)
 var trade = null             # sim/trade.gd or null
 var families = null          # sim/families.gd or null (== colony.families)
+var goals = Goals.new()      # sim/goals.gd: the chosen goal card, done cards (lane goal-cards; optional "goals" key)
 
 func _init(p_pid: int = 0) -> void:
 	pid = p_pid
@@ -59,7 +62,30 @@ const LAND_SITE_R := 8           # a site test searches this square radius round
 const LAND_TESTS_FIRST := 4      # site tests (the expensive part: ~2-15 ms each, chunk generation included) on the
 const LAND_TESTS_WIDEN := 2      # first ring, on each widening's new rings, and on the partial fallback: <= 15 per
 const LAND_TESTS_PARTIAL := 3    # call (typical worlds pass on the first or second)
-const LAND_FLOODS_MAX := 4       # open-land floods per site test (each failed one rules out a whole pocket)
+const LAND_TESTS_SCAN := 12      # OCEANS (gen 2): site tests over the shared landmass's nodes when the rings fail
+const LAND_FLOODS_MAX := 4      # open-land floods per site test (each failed one rules out a whole pocket)
+# BIO-WIDE random landing (gen 2; Owen 2026-12-10: "I just want it completely random"):
+const LAND_RANDOM_TRIES := 12    # random points per join (each: one bounded site search round it)
+const LAND_RANDOM_DRAWS := 64    # draws per point until one sits on the shared landmass (OCEANS reachability rule)
+const LAND_RANDOM_R := 40        # a random point's site search: this square radius outward (find_landing's tests)
+const LAND_POLAR_MARGIN := 64    # random points stay this far outside the polar ice band (Defs.POLAR_BAND)
+static var last_land_mode := ""  # diagnostics for tools: "random", "rings" or "" (gen 1 / no other players)
+
+## BIO-WIDE: the local landing rng of player p (seed, p); never sim.rng, so a join never moves the sim's stream.
+static func land_rng(world_seed: int, p: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = (int(world_seed) * 2654435761 + (p + 1) * 40503 + 0x2b1d41) & 0x7fffffffffff
+	return rng
+
+## BIO-WIDE: one random point anywhere on the world outside the polar ice (any x, any latitude in between).
+static func land_draw(rng: RandomNumberGenerator) -> Vector2i:
+	var x := rng.randi_range(0, Defs.WORLD_W - 1)
+	var y := rng.randi_range(Defs.POLAR_BAND + LAND_POLAR_MARGIN, Defs.WORLD_H - Defs.POLAR_BAND - LAND_POLAR_MARGIN - 1)
+	return Vector2i(x, y)
+
+## BIO-WIDE: player p's first random landing point (Sim.new_game's gen 2 search start for player 0).
+static func land_point(world_seed: int, p: int) -> Vector2i:
+	return land_draw(land_rng(world_seed, p))
 
 ## A fair landing tile for player `p` joining a running world (plan section 4, MP_CONTRACT `pick_landing`).
 ## Candidates sit on square rings (Chebyshev distance) round every other player's home, clockwise from a start
@@ -88,6 +114,13 @@ static func pick_landing(sim, p: int) -> Vector2i:
 	var ai := PackedInt32Array()   # x, y, clearance triples: every AI territory and settlement site
 	var caps := PackedInt32Array() # x, y pairs: every AI capital
 	_land_ai(sim.civs, ai, caps)
+	last_land_mode = ""
+	if sim.world.gen_ver >= 2:
+		var rnd := _land_random(sim, p, homes, roads, ai)
+		if rnd.x >= 0:
+			last_land_mode = "random"
+			return rnd
+		last_land_mode = "rings"   # no random point passed: the ring search below and its partial fallbacks
 	var cap0 := -1                 # player 0's distance to the nearest AI capital at their landing
 	if p != 0 and sim.players.size() > 0 and sim.players[0] != null and sim.players[0].colony != null:
 		cap0 = _land_near(sim.players[0].colony.home.x, sim.players[0].colony.home.y, caps, 2)
@@ -98,6 +131,8 @@ static func pick_landing(sim, p: int) -> Vector2i:
 	var lat1: int = Defs.WORLD_H - CD.LAT_MARGIN
 	var partial: Array = []        # [shortfall, cap key, mid key, idx, x, y]: kept every player rule, not the AI one
 	var clear_best := Vector2i(-1, -1)   # first clear 3x3 met (best order) that failed only forest / open land
+	var share_best := Vector2i(-1, -1)   # BIO-LAND (gen 2): best site that failed only the temperate share
+	var share_n := -1
 	var idx := 0
 	var r_from := LAND_RING_MIN
 	for w in LAND_WIDEN_MAX + 1:
@@ -114,6 +149,8 @@ static func pick_landing(sim, p: int) -> Vector2i:
 					var y := h.y + d.y
 					idx += 1
 					if y < lat0 or y >= lat1:
+						continue
+					if not _land_same(sim, x, y):   # OCEANS (gen 2): only on the shared landmass
 						continue
 					var dn := _land_near_v(x, y, homes)
 					if dn < LAND_RING_MIN or dn > r_hi:
@@ -133,10 +170,16 @@ static func pick_landing(sim, p: int) -> Vector2i:
 			n += 1
 			var got := _land_site(sim, int(c[3]), int(c[4]))
 			var spot: Vector2i = got[0]
-			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads):
+			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads) \
+					and _land_same(sim, spot.x, spot.y):
 				return spot
+			var sb: Vector2i = got[2]
+			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads) \
+					and _land_same(sim, sb.x, sb.y):
+				share_n = int(got[3])
+				share_best = sb
 			var cl: Vector2i = got[1]
-			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads) and _land_same(sim, cl.x, cl.y):
 				clear_best = cl
 	# Best partial site: the AI clearance relaxed (smallest shortfall first), still every player rule and the tests.
 	partial.sort_custom(_land_before)
@@ -144,12 +187,112 @@ static func pick_landing(sim, p: int) -> Vector2i:
 		var c: Array = partial[k]
 		var got := _land_site(sim, int(c[4]), int(c[5]))
 		var spot: Vector2i = got[0]
-		if spot.x >= 0 and _land_players_ok(spot, homes, roads):
+		if spot.x >= 0 and _land_players_ok(spot, homes, roads) and _land_same(sim, spot.x, spot.y):
 			return spot
+		var sb: Vector2i = got[2]
+		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sb, homes, roads) and _land_same(sim, sb.x, sb.y):
+			share_n = int(got[3])
+			share_best = sb
 		var cl: Vector2i = got[1]
-		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads) and _land_same(sim, cl.x, cl.y):
 			clear_best = cl
+	if share_best.x >= 0:
+		return share_best             # BIO-LAND: every test but the temperate share passed; highest share wins
+	if clear_best.x < 0 and sim.world.gen_ver >= 2 and sim.world.gen.home_land >= 0:
+		return _land_scan(sim, homes, roads, ai)   # OCEANS: the rings found nothing on the shared landmass
 	return clear_best
+
+## BIO-WIDE (gen 2): LAND_RANDOM_TRIES random points from player p's local rng (each the first of up to
+## LAND_RANDOM_DRAWS draws on the shared landmass); round each, a site search outward to LAND_RANDOM_R with
+## find_landing's tests (mild biome, clear 3x3, forest within reach, mild share, open land). The first site that also
+## keeps the safety rules wins: LAND_PLAYER_GAP from every other home and off their roads, clear of every AI
+## territory and settlement, on the shared landmass. None: the best site that failed only the mild share (same
+## safety rules), else (-1, -1) and pick_landing runs its ring search and partial fallbacks. Fixed order, bounded:
+## at most LAND_RANDOM_TRIES site searches.
+static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
+	var rng := land_rng(sim.seed, p)
+	var share_best := Vector2i(-1, -1)
+	var share_n := -1
+	for t in LAND_RANDOM_TRIES:
+		var pt := Vector2i(-1, -1)
+		for k in LAND_RANDOM_DRAWS:
+			var q := land_draw(rng)
+			if sim.world.gen.land_label(q.x, q.y) >= 0 and _land_same(sim, q.x, q.y):
+				pt = q
+				break
+		if pt.x < 0:
+			continue
+		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
+		var spot: Vector2i = got[0]
+		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads) \
+				and _land_same(sim, spot.x, spot.y):
+			return spot
+		var sb: Vector2i = got[2]
+		if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads) \
+				and _land_same(sim, sb.x, sb.y):
+			share_n = int(got[3])
+			share_best = sb
+	return share_best
+
+## OCEANS (gen 2), only when the rings found nothing: the shared landmass is small or crowded (its TEMPERATE land
+## taken by AI clearances or out of the rings). Every node of the landmass at least LAND_RING_MIN from every home,
+## least AI shortfall first, then nearest the other homes, then node order; up to LAND_TESTS_SCAN site tests (pass,
+## below-share and clear 3x3 kept as in the rings), then the same nodes with any biome (clear 3x3 + open land).
+## (-1, -1) only when the whole landmass has no such tile.
+static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
+	var g = sim.world.gen
+	var nodes: PackedInt32Array = g.land_nodes(g.home_land)
+	var cands: Array = []
+	for i in range(0, nodes.size(), 2):
+		var x: int = nodes[i]
+		var y: int = nodes[i + 1]
+		if y < CD.LAT_MARGIN or y >= Defs.WORLD_H - CD.LAT_MARGIN:
+			continue
+		var dn := _land_near_v(x, y, homes)
+		if dn < LAND_RING_MIN:
+			continue
+		cands.append([maxi(_land_short(x, y, ai), 0), dn, i, x, y])
+	cands.sort_custom(_land_before)
+	var clear := Vector2i(-1, -1)
+	for k in mini(cands.size(), LAND_TESTS_SCAN):
+		var c: Array = cands[k]
+		var got := _land_site(sim, int(c[3]), int(c[4]))
+		for j in [0, 2, 1]:
+			var v: Vector2i = got[j]
+			if v.x >= 0 and _land_players_ok(v, homes, roads) and _land_same(sim, v.x, v.y):
+				if j != 1:
+					return v
+				if clear.x < 0:
+					clear = v
+	if clear.x >= 0:
+		return clear
+	var tested := 0
+	for c: Array in cands:
+		if tested >= LAND_TESTS_SCAN:
+			break
+		tested += 1
+		var bad := {}
+		var cx := int(c[3])
+		var cy := int(c[4])
+		for r in LAND_SITE_R + 1:
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(cx + ox, Defs.WORLD_W)
+					var y := cy + oy
+					if bad.has(Defs.tkey(x, y)) or not sim._clear3(x, y):
+						continue
+					var v := Vector2i(x, y)
+					if _land_players_ok(v, homes, roads) and _land_same(sim, x, y) and sim._open_land(x, y, bad):
+						return v
+	return Vector2i(-1, -1)
+
+## OCEANS (gen 2): the tile is on the landmass every colony shares (WorldGen.home_land; -1 = no rule; gen 1: always).
+## No boats before v0.2.1, and PvP is on from day 1: every landing must be reachable without crossing the sea.
+static func _land_same(sim, x: int, y: int) -> bool:
+	var g = sim.world.gen
+	return g.gen_ver < 2 or g.home_land < 0 or g.land_label(x, y) == g.home_land
 
 ## Point t (0 .. 8r-1) along the square ring of Chebyshev radius r, clockwise from the east side's top
 ## (integer only: the same tile on every machine).
@@ -227,30 +370,51 @@ static func _land_players_ok(t: Vector2i, homes: Array, roads: Array) -> bool:
 ## the same order (clear 3x3, LANDING_FOREST_MIN forest within reach, open land; failed pockets skipped). The
 ## forest table is built only once a clear 3x3 turns up (water and mountains cost no table), and only as big as
 ## the counts need (same counts as find_landing's larger table). At most LAND_FLOODS_MAX floods.
-## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1)].
-static func _land_site(sim, cx: int, cy: int) -> Array:
+## BIO-LAND (gen 2): tiles must be mild (BIO-WIDE: any biome but Biomes.LAND_HARSH), and a pass also needs
+## Sim.land_share_ok on the mild count in the LANDING_TEMPERATE_RADIUS box (same rule as find_landing); a below-share
+## tile that passed the rest is kept as a fallback. site_r: the search radius (LAND_SITE_R; random points LAND_RANDOM_R).
+## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1), the best below-share tile or (-1, -1),
+## its temperate count (-1 if none)].
+static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
-	var box := LAND_SITE_R + rad
+	var box := site_r + rad
+	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
+	var mild := Biomes.land_mild_table()
+	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
 	var sat = null
+	var tsat = null
 	var bad := {}
 	var first := Vector2i(-1, -1)
-	for r in LAND_SITE_R + 1:
+	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
+	var fb_n := -1
+	for r in site_r + 1:
 		for oy in range(-r, r + 1):
 			var ox := -r
 			while ox <= r:
 				var x := posmod(cx + ox, Defs.WORLD_W)
 				var y := cy + oy
-				if not bad.has(Defs.tkey(x, y)) and sim._clear3(x, y):
+				if not bad.has(Defs.tkey(x, y)) and (not g2 or mild[sim.world.biome(x, y)] == 1) \
+						and sim._clear3(x, y):
 					if first.x < 0:
 						first = Vector2i(x, y)
 					if sat == null:
 						sat = sim._forest_sat(cx, cy, box)
 					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
-						if floods >= LAND_FLOODS_MAX:
-							return [Vector2i(-1, -1), first]
-						floods += 1
-						if sim._open_land(x, y, bad):
-							return [Vector2i(x, y), first]
+						var n := -1
+						if g2:
+							if tsat == null:
+								tsat = sim._temperate_sat(cx, cy, tbox)
+							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
+						var low: bool = g2 and not sim.land_share_ok(n)
+						if not low or n > fb_n:
+							if floods >= LAND_FLOODS_MAX:
+								return [Vector2i(-1, -1), first, fb, fb_n]
+							floods += 1
+							if sim._open_land(x, y, bad):
+								if not low:
+									return [Vector2i(x, y), first, fb, fb_n]
+								fb_n = n
+								fb = Vector2i(x, y)
 				ox += 1 if r == 0 or absi(oy) == r else 2 * r
-	return [Vector2i(-1, -1), first]
+	return [Vector2i(-1, -1), first, fb, fb_n]

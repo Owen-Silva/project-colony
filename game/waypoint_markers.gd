@@ -46,6 +46,7 @@ var _k_scale := 0
 var _label_w := {}            # waypoint id -> [name, width px, font size]
 var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
 var _taken: Array[Rect2] = []  # label boxes drawn this redraw (de-clutter; reused)
+var _marks: Array[Rect2] = []  # lane letters-int: pins + their labels drawn this redraw, screen px (hero name plates step aside)
 var _pin_s := {}              # waypoint id -> [int distance, name, "Lake  328 t", width px, font size] (pinned)
 
 func _init() -> void:
@@ -184,6 +185,7 @@ func _draw_markers() -> void:
 	var pin_r := Vector2(PIN_W, PIN_H) * ps * 0.5
 	var mm_pad := _k_mm.grow(pin_r.y + sc * 4.0) if _k_mm.size != Vector2.ZERO else Rect2()
 	_taken.clear()
+	_marks.clear()
 	if _k_mm.size != Vector2.ZERO:
 		_taken.append(_k_mm)          # labels never hide under the minimap
 	for wp in _ex(s).waypoints:
@@ -211,6 +213,7 @@ func _draw_markers() -> void:
 				Vector2(p.x - side - dw * 0.5, p.y)], dw, fs)
 			canvas.draw_string(font, Vector2(nb.position.x, nb.end.y), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
 			canvas.draw_string(font, Vector2(db.position.x, db.end.y), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+			_marks.append_array([Rect2(tl, Vector2(PIN_W, PIN_H) * ps), nb, db])
 			continue
 		# Pinned: keep clear of the minimap, then pin + arrow pointing the way + the distance.
 		if mm_pad.has_point(p):
@@ -244,6 +247,15 @@ func _draw_markers() -> void:
 			at = box.position
 			_taken.append(box)
 		canvas.draw_string(font, Vector2(at.x, at.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+		_marks.append_array([Rect2(c - pin_r, pin_r * 2.0), _taken[_taken.size() - 1]])
+
+## Lane letters-int: the pins and labels on screen now (screen px), for colony_view's hero name plates to keep off
+## ("Sam" printed over Home's "2 t" when Sam stood on the Home pin). Empty while the markers are hidden.
+func mark_rects() -> Array[Rect2]:
+	if canvas == null or not canvas.visible:
+		var none: Array[Rect2] = []
+		return none
+	return _marks
 
 ## A label's box (baseline point `base`, centred, kept on screen); position = its top-left.
 func _label_box(base: Vector2, w: float, fs: int) -> Rect2:

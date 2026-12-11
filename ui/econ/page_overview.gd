@@ -5,8 +5,12 @@ extends "res://ui/econ/econ_page.gd"
 ## Four pixel charts from stats.hist (GDP, unemployment, inflation + rate, treasury), the three latest headlines
 ## and one-line advisor hints worked out from the numbers. Read-only: no commands.
 
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+
 const CHART_H := 86          # art px of each chart
 const PLAQUE_W := 149        # art px of each plaque (4 per row)
+const PLAQUE_PAD := 14       # art px of the ResourceBar frame's left + right content margins (7 + 7)
+const SUB_SEP := 4           # art px between the 2x value and the sub note
 
 ## Plaque keys in display order: [key, title, hist key, good_up (1 up good, -1 up bad, 0 neutral), Ind].
 const PLAQUES := [
@@ -87,7 +91,7 @@ func _plaque(parent: Control, def: Array) -> void:
 	var arrow := Arrow.new()
 	top.add_child(arrow)
 	var chg := EUI.label(top, "")
-	var bot := EUI.hbox(v, 4)
+	var bot := EUI.hbox(v, SUB_SEP)
 	var val := EUI.hover_label(bot, "-")
 	GameTheme.set_font(val, 2)
 	val.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
@@ -139,7 +143,7 @@ func update(s: Dictionary) -> void:
 
 	# Treasury
 	var tre := int(ind.get("treasury", 0))
-	_fill(s, "treasury", money_short(tre), "deficit" if bal_y < 0 else ("surplus" if bal_y > 0 else "balanced"),
+	_fill(s, "treasury", money_short(tre), ["deficit"] if bal_y < 0 else (["surplus", "saving"] if bal_y > 0 else ["balanced", "even"]),
 		_chg_rel(hist, "treasury"), "Treasury %s. The budget runs %s a year%s." % [money(tre),
 			("a surplus of " + money(bal_y)) if bal_y >= 0 else ("a deficit of " + money(-bal_y)),
 			(": at that pace the treasury lasts about %d days" % _days_left(tre, bal_y)) if bal_y < 0 else ""])
@@ -147,21 +151,21 @@ func update(s: Dictionary) -> void:
 	var gdp := int(ind.get("gdp_y", 0))
 	var g := int(ind.get("gdp_growth_bp", 0))
 	var closed := int((s.get("stats", {}) as Dictionary).get("days", 1))
-	_fill(s, "gdp", money_short(gdp), "output" if closed > 0 else "after day 1", [g, EUI.pct_signed(g) + " yr"] if closed > 0 else [],
+	_fill(s, "gdp", money_short(gdp), ["output"] if closed > 0 else ["after day 1", "pending"], [g, EUI.pct_signed(g) + " yr"] if closed > 0 else [],
 		("GDP %s a year, %s on last year." % [money(gdp), EUI.pct_signed(g)]) if closed > 0
 			else "GDP is counted at the end of each economy day: the first day isn't over yet.")
 	# Unemployment
 	var u := int(ind.get("u_bp", 0))
-	_fill(s, "unemp", EUI.pct(u), "%s looking" % EUI.short(out_of_work), _chg_pts(hist, "u_bp"),
+	_fill(s, "unemp", EUI.pct(u), ["%s looking" % EUI.short(out_of_work)], _chg_pts(hist, "u_bp"),
 		"Unemployment %s: %s of %s in the labour force are looking for work." % [EUI.pct(u), EUI.num(out_of_work),
 			EUI.num(_sum(s, "hh", "lf"))])
 	# Inflation
 	var inf := int(ind.get("infl_bp", 0))
-	_fill(s, "infl", EUI.pct(inf), "prices %s" % EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), _chg_pts(hist, "infl_bp"),
+	_fill(s, "infl", EUI.pct(inf), ["prices %s" % EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE)))], _chg_pts(hist, "infl_bp"),
 		"Inflation %s a year (price index %s, 100 at the charter)." % [EUI.pct(inf), EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE)))])
 	# Average wage (employment-weighted market wage)
 	var aw := avg_wage(s)
-	_fill(s, "wage", money(aw), "a day", _chg_rel(hist, "wage_index"),
+	_fill(s, "wage", money(aw), ["a day"], _chg_rel(hist, "wage_index"),
 		"Average wage %s a day (wage index %s). %s" % [money(aw), EUI.index_text(int(ind.get("wage_index", DE.INDEX_BASE))),
 			_class_wages(s)])
 	# Interest rate
@@ -169,18 +173,18 @@ func update(s: Dictionary) -> void:
 	var mode := "auto" if bool(bank.get("auto", false)) else "manual"
 	if not gov_row.is_empty():
 		mode = "governor"
-	_fill(s, "rate", EUI.pct(rate), mode, _chg_pts(hist, "rate_bp"),
+	_fill(s, "rate", EUI.pct(rate), [mode], _chg_pts(hist, "rate_bp"),
 		"Interest rate %s (%s). Real rate after inflation: %s.%s" % [EUI.pct(rate),
 			"auto: the bank follows inflation and jobs" if mode == "auto" else ("set by the central bank governor" if mode == "governor" else "set by you"),
 			EUI.pct(rate - inf), "" if inf <= rate else " Inflation is above the rate: money is cheap."])
 	# Population
 	var pop := int(ind.get("pop", _sum(s, "hh", "pop")))
-	_fill(s, "pop", EUI.num(pop), "%s at work" % EUI.short(at_work), _chg_abs(hist, "pop"),
+	_fill(s, "pop", EUI.num(pop), ["%s at work" % EUI.short(at_work), "%s work" % EUI.short(at_work)], _chg_abs(hist, "pop"),
 		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
 	var dg := int(ind.get("debt_gdp_bp", 0))
-	_fill(s, "debt", money_short(debt), "", _chg_rel(hist, "gov_debt"),
+	_fill(s, "debt", money_short(debt), [], _chg_rel(hist, "gov_debt"),
 		"Government debt %s (%s of GDP). Interest: about %s a year." % [money(debt), EUI.pct(dg),
 			money(debt * rate / 10000)])
 	# Debt: the debt/GDP ratio takes the change line when there is no debt history (the 2x value leaves no room).
@@ -189,7 +193,7 @@ func update(s: Dictionary) -> void:
 		(dp.chg as Label).text = "%s of GDP" % EUI.pct(dg)
 		(dp.chg as Label).add_theme_color_override(&"font_color", EUI.BAD if dg > 6000 else EUI.MUTED)
 	else:
-		(dp.sub as Label).text = "%s GDP" % EUI.pct(dg)
+		(dp.sub as Label).text = fit_sub((dp.val as Label).text, ["%s of GDP" % EUI.pct(dg), "%s GDP" % EUI.pct(dg)])
 	(plaques.treasury.sub as Label).add_theme_color_override(&"font_color", EUI.BAD if bal_y < 0 else (EUI.GOOD if bal_y > 0 else EUI.MUTED))
 	for k in plaques:
 		(plaques[k].pc as Control).tooltip_text += ("\nChange%s." % since) if since != "" else ""
@@ -202,15 +206,26 @@ func update(s: Dictionary) -> void:
 		l.text = String(hints[i]) if i < hints.size() else ""
 		l.tooltip_text = l.text
 
-## Fill one plaque. chg = [signed change for the arrow/colour, text] or [] (no history).
-func _fill(s: Dictionary, key: String, val: String, sub: String, chg: Array, head: String) -> void:
+## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
+## Widths in art px from the pixel font, so the same choice at every UI scale (720p 2x, 1080p 3x): the value takes
+## 2 x (its text + the 1 px trailing advance), the note its text + 1, with SUB_SEP between them.
+static func fit_sub(val: String, subs: Array) -> String:
+	var room := PLAQUE_W - PLAQUE_PAD - SUB_SEP - 2 * (PixelFont.text_width(val) + 1)
+	for sub in subs:
+		if PixelFont.text_width(String(sub)) + 1 <= room:
+			return String(sub)
+	return ""
+
+## Fill one plaque. subs = the sub note, longest wording first (fit_sub picks); chg = [signed change for the
+## arrow/colour, text] or [] (no history).
+func _fill(s: Dictionary, key: String, val: String, subs: Array, chg: Array, head: String) -> void:
 	var p: Dictionary = plaques[key]
 	var def: Array = []
 	for d in PLAQUES:
 		if d[0] == key:
 			def = d
 	(p.val as Label).text = val
-	(p.sub as Label).text = sub
+	(p.sub as Label).text = fit_sub(val, subs)
 	var up := int(def[3])
 	var tip := EUI.why_text(s, head, why(int(def[4])))
 	(p.pc as Control).tooltip_text = tip

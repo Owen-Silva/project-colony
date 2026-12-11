@@ -21,6 +21,7 @@ const MeView = preload("res://game/me_view.gd")
 const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")   # _stage(): the one stage rule (helper, HUD)
 const EconDefs = preload("res://sim/econ/defs_econ.gd")
 const Tech = preload("res://sim/tech.gd")
+const Goals = preload("res://sim/goals.gd")   # lane goal-cards
 
 const POLL_S := 0.25
 const SOUND_GAP_MS := 1200                    # at most one chime per 1.2 s (later news still toasts)
@@ -62,6 +63,8 @@ var stage := 0                                # my colony's stage at the last po
 var stage_ups := 0                            # stage-up notices raised
 var last_stage_text := ""                     # "Stage N reached: <what's new>"
 var last_stage_line := ""                     # the what's-new line alone
+var goal_ui = null                            # lane goal-cards: ui/goal_cards.gd, attached on the first real poll
+var _goals_done := 0                          # my finished goal count at the last poll
 var _unl := {}                                # unlock snapshot at the last stage: "menu:id" / "kind:id" / "tech:id" -> name
 
 func _exit_tree() -> void:
@@ -97,6 +100,8 @@ func poll() -> void:
 		return
 	var s = main.sim
 	var c = _col(s)
+	if goal_ui == null and main is Node and main.has_method("_modal") and main.is_inside_tree():
+		goal_ui = load("res://ui/goal_cards.gd").attach(main)   # lane goal-cards: the card strip + checklist
 	if s != _sim or bool(c.sandbox) != _sandbox or (me != _me_seen and MeView.is_mp(s)):
 		prime()
 		return
@@ -105,6 +110,7 @@ func poll() -> void:
 	_buildings(c, items)
 	_trade(s, items)
 	_milestones(c, items)
+	_goals(s, items)
 	var up := _stage_check(c)
 	var s0 := sounds
 	_deliver(items)
@@ -144,6 +150,7 @@ func prime() -> void:
 		for i in main.menus.ORDER.size():
 			_menu_open.append(main.menus.is_unlocked(i))
 	_pop_best = c.population()
+	_goals_done = MeView.player(s, me).goals.done.size()
 	stage = _stage_now(c)
 	_unl = _unlocks(c)
 
@@ -321,6 +328,17 @@ func _trade(s, items: Array) -> void:
 		items.append(["trade", "Caravan from %s: %s." % [tr.civ_name(s, int(last.civ)), tr.deal_text(last)]])
 	else:
 		items.append(["trade", "%d trade deals done" % d])
+
+## Lane goal-cards: my goal just finished (the done count grew) -> the milestone toast + chime.
+func _goals(s, items: Array) -> void:
+	var g = MeView.player(s, me).goals
+	var n: int = g.done.size()
+	if n == _goals_done:
+		return
+	var up := n > _goals_done
+	_goals_done = n
+	if up:
+		items.append(["milestone", "Goal complete: %s. Choose your next goal." % Goals.name_of(String(g.done.back()))])
 
 func _milestones(c, items: Array) -> void:
 	if "menus" in main and main.menus != null:

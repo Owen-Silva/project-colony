@@ -188,6 +188,23 @@ report() -> Dictionary                   # meals, missed, rations, hungry_now, h
 - A household that dissolves passes its claims and buildings to its heir (the household sharing its home, else
   the lowest-id household with a member born in it), else to the public.
 
+### 4.4 The charter handover (lane charter-handover)
+
+Signing the charter in a citizens world calls `cit.handover()` right after `colony.econ` is chartered (Sandbox.charter):
+- Every claim, every market escrow and every levy carry folds into `pub`; the market is cleared (`_mk_state = 0`), open
+  bounties are cancelled (`bounty_closed`), siting and the event queue are cleared, `chartered = true`.
+  The families are paid for those goods in money by the econ (ECON_CONTRACT 3.1a). The ledger invariant still holds
+  (`stock == pub`, all claims 0).
+- After that `deposit`/`redeposit`/`take`/`held`/`transfer` all use `pub`; `take_meal` eats public food.
+- `step()` runs only crew pay and land; the money economy owns rations, the levy and bounties. `apply_command` refuses
+  `cit_law` rations, `levy`, `shelter_grant`, `cit_bounty` (not cancel) and `cit_petition` with a pointer to the econ
+  command that replaces it (`set_benefit`, `set_tax`, `set_subsidy`).
+- The host (`host_colony._firm_sync`) keeps each handover firm's building staffed with
+  `min(cap, ceil(econ workers / ECON_SCALE))` colonists: the owner family's idle members first, then any idle adult;
+  when the firm sheds workers the highest agent ids leave first.
+- Save: `{"chartered": 1}` is merged into the citizens save only when true; `canonical()` appends `["chartered"]` only
+  when true, so unchartered hashes are byte-identical.
+
 ## 5. Internal module APIs (CIT-LAND builds these; citizens.gd calls them)
 
 **`planner.gd`** (site search, sliced):

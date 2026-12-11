@@ -66,12 +66,14 @@ const KIND_COLORS := {
 ## map, the minimap and every zoom get them for free): id = DEP_ID + Defs.Deposit kind - 1, + 2 when
 ## used up, DEP_NONE (transparent) elsewhere. The terrain id image stays exactly the World's tiles.
 const DEP_ID := 40
+const OCEAN_DEEP := 36                      # OCEANS (gen 2): a deep ocean water tile on the map / minimap
 const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
+const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
@@ -366,6 +368,7 @@ static func palette_texture() -> ImageTexture:
 		for i in DEP_COLORS.size():
 			img.set_pixel(DEP_ID + i, 0, DEP_COLORS[i])
 		img.set_pixel(DEP_NONE, 0, Color(0, 0, 0, 0))
+		img.set_pixel(OCEAN_DEEP, 0, P.WATER[0].lerp(P.WATER[1], 0.35))
 		img.set_pixel(255, 0, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
 		_palette_tex = ImageTexture.create_from_image(img)
 	return _palette_tex
@@ -900,6 +903,9 @@ class Regions extends RefCounted:
 	var _spent_tick := 0
 	var ex                     # sim.explore (null: a sim without exploration = everything shown)
 	var fog_updates := 0       # fog texture uploads (debug/bench)
+	var resets := 0            # reset() calls (the world fog's cache starts over)
+	var fog_log = null         # world fog (lane world-fog2): {} -> chunk key: mask of explored cells changed since
+	                           # its last read (bit = cy * 8 + cx; -1 = the whole chunk). null = off
 	var _fog_touched := {}
 	var _cell_buf := PackedByteArray()
 	var _cell_img := Image.create_empty(Explore.CPC, Explore.CPC, false, Image.FORMAT_RG8)
@@ -982,6 +988,7 @@ class Regions extends RefCounted:
 		spent.clear()
 		dep_marks.clear()
 		fog_updates = 0
+		resets += 1
 		if ex != null:              # a fresh cache: every region's fog is built from the explore state
 			ex.fog_dirty.clear()
 			ex.view_chunks.clear()
@@ -1031,6 +1038,13 @@ class Regions extends RefCounted:
 			var ry := ccy / CHUNKS_PER_REGION
 			var lcx := ccx % CHUNKS_PER_REGION
 			var lcy := ccy % CHUNKS_PER_REGION
+			if fog_log != null:         # world fog: which explored cells changed (its own region's grid, before the update)
+				var own = regions.get(Vector2i(rx, ry))
+				var ch := -1
+				if own != null and own[5] != null:
+					ch = (own[6] as PackedInt64Array)[2 * ((lcy + 1) * FOG_ST_W + lcx + 1)] ^ e
+				if ch != 0:
+					fog_log[ck] = int(fog_log.get(ck, 0)) | ch
 			# its own region, plus the neighbours whose 1-cell apron it borders
 			for dy in range(-1, 2):
 				if (dy == -1 and lcy != 0) or (dy == 1 and lcy != CHUNKS_PER_REGION - 1):
@@ -1108,6 +1122,7 @@ class Regions extends RefCounted:
 					data = data.duplicate()
 					for i in range(0, patch.size(), 2):
 						data[patch[i]] = patch[i + 1]
+			data = _deep_ocean(data, cx * n, cy * n, n)
 			var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, data)
 			var rk := Vector2i(cx * n / REGION, cy * n / REGION)
 			var reg = regions.get(rk)
@@ -1304,7 +1319,24 @@ class Regions extends RefCounted:
 			return 0
 		return 2 if c.g >= 0.5 else 1
 
-	## Terrain id drawn for a tile (255 = not blitted; -1 = region not built). For tests and tools.
+	## OCEANS (gen 2): the chunk's deep ocean water tiles drawn as OCEAN_DEEP (a copy; `data` is returned as is
+	## when there are none). Pure world data, like the deposits.
+	func _deep_ocean(data: PackedByteArray, x0: int, y0: int, n: int) -> PackedByteArray:
+		var g = sim.world.get(&"gen")
+		if g == null or g.gen_ver < 2 or not data.has(Defs.Terrain.WATER):
+			return data
+		var m: PackedByteArray = g.ocean_deep_rect(x0, y0, n, n)
+		var out := data
+		var copied := false
+		for i in m.size():
+			if m[i] != 0 and data[i] == Defs.Terrain.WATER:
+				if not copied:
+					out = data.duplicate()
+					copied = true
+				out[i] = OCEAN_DEEP
+		return out
+
+	## Terrain id drawn for a tile (255 = not blitted; -1 = region not built; OCEAN_DEEP = deep ocean). For tests and tools.
 	func terrain_texel(x: int, y: int) -> int:
 		var wx := posmod(x, Defs.WORLD_W)
 		var reg = regions.get(Vector2i(wx / REGION, y / REGION))
@@ -1580,6 +1612,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
 	CivMarks.draw(o, v, sim, wp_px + 1, wp_labels and not wp_edge.has_area(), wp_label_k)   # lane worldview: remembered settlements
 	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge, wp_label_k)
+	if mp:                                       # letters (v0.2.0): sender-colony marks and couriers; MP only
+		draw_letters(o, v, sim, me, ex, wp_labels and not wp_edge.has_area(), wp_px, wp_edge, wp_label_k)
 	if hero:
 		draw_hero(o, v, sim)
 
@@ -1655,6 +1689,20 @@ const WP_HOME := ["....#....", "...#o#...", "..#hoo#..", ".#hooos#.", "#hooooos#
 	".#wwwww#.", ".#wwdww#.", ".#wwdww#.", ".#######.", "...#s#...", "....#...."]
 const WP_HOME_SMALL := ["...#...", "..#o#..", ".#hoo#.", "#hooos#", "#######", ".#wdw#.", ".#wdw#.",
 	".#####.", "...#..."]
+## Letters (v0.2.0): a courier's envelope ('o' body = the SENDER's colour, 'h' the light flap above the V, '#' INK
+## outline and V flap line, 's' shade), map and minimap size; drawn centred on the courier.
+const WP_ENV := ["#########", "##hhhhh##", "#o#hhh#o#", "#oo#h#oo#", "#ooo#ooo#", "#oooooss#", "#########"]
+const WP_ENV_SMALL := ["#######", "##hhh##", "#o#h#o#", "#oo#os#", "#######"]
+## The sender-colony marker: the envelope on a post ('d' post wood), the same size and tip as the pin / small
+## pin (pin_rect, the label rule and the tip-on-tile-centre placement hold).
+const WP_LETTER := ["#########", "##hhhhh##", "#o#hhh#o#", "#oo#h#oo#", "#ooo#ooo#", "#oooooss#", "#########",
+	"...#d#...", "...#d#...", "...#d#...", "...#d#...", "....#...."]
+const WP_LETTER_SMALL := ["#######", "##hhh##", "#o#h#o#", "#oo#os#", "#######", "..#d#..", "..#d#..",
+	"..#d#..", "...#..."]
+const _SRC_ENV := 10                            # _wp_src index of each letters bitmap's fill (+ 1 = its ink layer)
+const _SRC_ENV_SMALL := 12
+const _SRC_LETTER := 14
+const _SRC_LETTER_SMALL := 16
 ## List glyphs ('#' ink, y / r / w = pencil wood, eraser, lead): eye, pencil.
 const WP_EYE := ["....###....", "..##...##..", ".#..###..#.", "#..#####..#", ".#..###..#.", "..##...##..",
 	"....###...."]
@@ -1663,7 +1711,8 @@ const WP_PENCIL := [".......##", "......#rr", ".....#yy#", "....#yy#.", "...#yy#
 const WP_LABEL_COL := Color("#fbf1d8")          # P.UI_TEXT_LIGHT on the HUD's outlined pixel font
 static var _wp_tex: ImageTexture
 static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink,
-                                                # home fill, home ink, small home fill, small home ink (lane qol-wp)
+                                                # home fill, home ink, small home fill, small home ink (lane qol-wp),
+                                                # then letters: envelope, small envelope, marker, small marker (_SRC_*)
 static var _wp_cols: Array = []                 # Color per Explore.WP_COLORS (parsed once)
 static var _glyphs: Array = []                  # ImageTexture: eye, eye hover, eye shut, eye shut hover, pencil, pencil hover
 ## Minimap edge arrow: unit triangle, base on x = 0, tip at x = 1 (drawn with a transform).
@@ -1675,7 +1724,7 @@ static var _wp_arrow_line := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8)
 static func _wp_atlas() -> ImageTexture:
 	if _wp_tex != null:
 		return _wp_tex
-	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC, WP_HOME, WP_HOME_SMALL]
+	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC, WP_HOME, WP_HOME_SMALL, WP_ENV, WP_ENV_SMALL, WP_LETTER, WP_LETTER_SMALL]
 	var iw := 0
 	for bm in bms:
 		iw += 2 * (String(bm[0]).length() + 1)
@@ -1761,10 +1810,10 @@ static func pin_rect(p: Vector2, s: float) -> Rect2:
 ## edge (arrow tip ~4 px inside) with an arrow pointing outward along the ray from the rect's centre, the
 ## shortest way round the wrap (Explore.wp_offset from v.mcx / v.mcy). Nothing is allocated per call.
 static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2(), label_k: int = 0) -> void:
+	_wp_taken.clear()                         # before the early out: draw_letters' names test against this call's boxes
 	var ex = sim_explore(sim, me_of(v) if is_mp(sim) else 0)
 	if ex == null or ex.waypoints.is_empty():
 		return
-	_wp_taken.clear()
 	var tex := _wp_atlas()
 	var s := float(maxi(1, px))
 	var small := edge.has_area()
@@ -1842,8 +1891,9 @@ static func _wp_label_at(r: Rect2, nm: String, font: Font, fs: int, lk: float, s
 
 ## Minimap: an off-rect waypoint as a disc on the edge (inset so the arrow's tip is ~4 px inside) and an
 ## arrow pointing along `off` (the waypoint's offset from the rect centre c, in screen px).
-static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rect2, col: Color, s: float) -> void:
-	var dsrc: Rect2 = _wp_src[4]
+## src: the _wp_src fill index of the bitmap on the edge (4 = the disc; letters marks pass _SRC_ENV_SMALL).
+static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rect2, col: Color, s: float, src: int = 4) -> void:
+	var dsrc: Rect2 = _wp_src[src]
 	var r := dsrc.size.x * s * 0.5
 	var al := 4.0 * s + 1.0                # arrow length (5 px at 720p)
 	var inset := 4.0 + al + r + 1.0
@@ -1852,13 +1902,137 @@ static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rec
 	var t := minf(hx / maxf(absf(off.x), 0.001), hy / maxf(absf(off.y), 0.001))
 	var q := c + off * t
 	var dn := off.normalized()
-	var dr := Rect2((q - Vector2(r, r)).round(), dsrc.size * s)
+	var dr := Rect2((q - dsrc.size * s * 0.5).round(), dsrc.size * s)   # centred on q (the disc: q - (r, r) as before)
 	o.draw_set_transform(q + dn * (r + 0.5), dn.angle(), Vector2(al, al))
 	o.draw_colored_polygon(_wp_arrow_poly, col)
 	o.draw_polyline(_wp_arrow_line, P.INK, 1.0 / al)
 	o.draw_set_transform(Vector2.ZERO)
 	o.draw_texture_rect_region(tex, dr, dsrc, col)
-	o.draw_texture_rect_region(tex, dr, _wp_src[5], Color.WHITE)
+	o.draw_texture_rect_region(tex, dr, _wp_src[src + 1], Color.WHITE)
+
+# --- Letters (v0.2.0, multiplayer only; static: shared with the minimap) ------------------------
+
+static var _courier_buf: Array = []             # courier_icons scratch for draw_letters (reused every call)
+static var _lm_id := 0                          # marks cache key: the Letters object's instance id, its version,
+static var _lm_ver := -1                        # its marks_list size and the pid it was made for
+static var _lm_n := -1
+static var _lm_me := -1
+static var _lm_marks: Array = []                # sim.letters.marks(me) at that key: {from, x, y}
+static var _lm_cols: Array = []                 # the sender's colour per mark
+static var _lm_names: Array = []                # "Sam's colony" per mark
+
+## The couriers I may see, for the map, the minimap and tests: clears `out`, fills it with [Vector2 tile pos
+## (sim.letters.courier_pos at float(sim.tick)), Color sender colour] pairs and returns the count. Fog (PvP,
+## the rule for every other player's walking units): my own couriers always; another sender's only where
+## MeView.sees_live(ex, tile) (ex = MY explore). No letters yet (sim.letters null) = one null check.
+static func courier_icons(sim, me: int, ex, out: Array) -> int:
+	out.clear()
+	var lt = CourierLayer.letters_of(sim)
+	if lt == null or lt.couriers.is_empty():
+		return 0
+	var tf := float(sim.tick)
+	for c in lt.couriers:
+		var pr: Array = lt.courier_pos(c, tf)
+		var p: Vector2 = pr[0]
+		var pid := int(c.pid)
+		if pid != me and not MeView.sees_live(ex, floori(p.x), floori(p.y)):
+			continue
+		out.append([p, MeView.color(sim, pid)])
+	return out.size()
+
+## sim.letters.marks(me) with each sender's colour and "<name>'s colony" label, rebuilt only when the letters
+## object, its version, its marks count or `me` changes (no per-frame allocation). Returns the mark count.
+static func _letter_marks(sim, lt, me: int) -> int:
+	var id: int = lt.get_instance_id()
+	var ver := int(lt.version)
+	var n: int = lt.marks_list.size()
+	if id == _lm_id and ver == _lm_ver and n == _lm_n and me == _lm_me:
+		return _lm_marks.size()
+	_lm_id = id
+	_lm_ver = ver
+	_lm_n = n
+	_lm_me = me
+	_lm_marks = lt.marks(me)
+	_lm_cols.clear()
+	_lm_names.clear()
+	for m in _lm_marks:
+		var fp := int(m.from)
+		_lm_cols.append(MeView.color(sim, fp))
+		_lm_names.append(MeView.label(sim, fp) + "'s colony")
+	return _lm_marks.size()
+
+## Letters on the map / minimap (draw_marks calls it after the waypoints, before the hero): each sender-colony
+## mark (sim.letters.marks(me)) as the envelope-on-a-post pin in the sender's colour, tip on the sender's home
+## tile, named like a waypoint ("Sam's colony", labels only); then every courier I may see (courier_icons) as an
+## envelope in the sender's colour centred on it. edge (the minimap: a rect with area) = the small bitmaps, and
+## a mark outside the rect = the small envelope pinned to its edge with an arrow (as waypoints do). Zero work
+## beyond one null check until the first letter, and two is_empty checks while there are no couriers or marks.
+static func draw_letters(o, v, sim, me: int, ex, labels: bool = false, px: int = 1, edge: Rect2 = Rect2(), label_k: int = 0) -> void:
+	var lt = CourierLayer.letters_of(sim)
+	if lt == null:
+		return
+	var nmk := 0
+	if not lt.marks_list.is_empty():
+		nmk = _letter_marks(sim, lt, me)
+	if nmk == 0 and lt.couriers.is_empty():
+		return
+	var tex := _wp_atlas()
+	var s := float(maxi(1, px))
+	var small := edge.has_area()
+	var view := Rect2(-1e9, -1e9, 2e9, 2e9)
+	if small:
+		view = edge
+	elif o is Control:
+		view = Rect2(Vector2.ZERO, (o as Control).size).grow(float(WP_LETTER.size()) * s)
+	if nmk > 0:
+		var fi := _SRC_LETTER_SMALL if small else _SRC_LETTER
+		var fsrc: Rect2 = _wp_src[fi]
+		var osrc: Rect2 = _wp_src[fi + 1]
+		var half := Vector2(fsrc.size.x * 0.5, fsrc.size.y) * s
+		var font: Font = null
+		var fs := 0
+		var lk := maxi(maxi(1, px), label_k)
+		if labels and not small:
+			font = GameTheme.get_theme(lk).get_font(&"font", &"HudLabel")
+			fs = PixelFont.size_for(lk)
+		var centre := edge.get_center()
+		for i in nmk:
+			var m: Dictionary = _lm_marks[i]
+			var col: Color = _lm_cols[i]
+			var p: Vector2
+			if small:
+				var off: Vector2 = Explore.wp_offset(v.mcx, v.mcy, m) * float(v.ppt)
+				p = centre + off
+				if not edge.has_point(p):
+					_draw_wp_edge(o, tex, centre, off, edge, col, s, _SRC_ENV_SMALL)
+					continue
+			else:
+				p = v.tile_pos_to_screen(float(m.x) + 0.5, float(m.y) + 0.5)
+				if not view.has_point(p):
+					continue
+			var r := Rect2((p - half).round(), fsrc.size * s)
+			o.draw_texture_rect_region(tex, r, fsrc, col)
+			o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
+			if font != null:
+				var nm: String = _lm_names[i]
+				var at := _wp_label_at(r, nm, font, fs, float(lk), s)
+				o.draw_string(font, at, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+	var n := courier_icons(sim, me, ex, _courier_buf)
+	if n == 0:
+		return
+	var ei := _SRC_ENV_SMALL if small else _SRC_ENV
+	var esrc: Rect2 = _wp_src[ei]
+	var eink: Rect2 = _wp_src[ei + 1]
+	var eh := esrc.size * s * 0.5
+	for i in n:
+		var it: Array = _courier_buf[i]
+		var tp: Vector2 = it[0]
+		var p: Vector2 = v.tile_pos_to_screen(tp.x, tp.y)
+		if not view.has_point(p):
+			continue
+		var r := Rect2((p - eh).round(), esrc.size * s)
+		o.draw_texture_rect_region(tex, r, esrc, it[1])
+		o.draw_texture_rect_region(tex, r, eink, Color.WHITE)
 
 # --- Civ hover note (lane worldview) ------------------------------------------------------------
 

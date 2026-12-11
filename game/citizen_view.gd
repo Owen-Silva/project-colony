@@ -802,6 +802,8 @@ func _covered() -> bool:
 func hover_at(sp: Vector2) -> Dictionary:
 	if not _on or main.sim == null:
 		return {}
+	if main.has_method(&"fog_hides_at") and main.fog_hides_at(sp):   # lane world-fog: nothing to read under the fog
+		return {}
 	var sim = main.sim
 	var cs = _cit_sim(sim)
 	var id: int = main.selection.colonist_at(sp)

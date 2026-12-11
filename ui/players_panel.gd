@@ -20,6 +20,7 @@ extends CanvasLayer
 signal closed
 signal removing(pid: int)           # the host is kicking / banning this player from here (sent BEFORE the call:
                                     # the session emits roster_changed inside kick(), and the HUD's toast says why)
+signal write_letter(pid: int)         # lane letters-ui: a row's "Write letter" (the letters controller opens the dialog)
 signal kept(pid: int)               # ...and the session refused it after all
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -27,6 +28,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
 const PingBars = preload("res://ui/ping_bars.gd")
+const Goals = preload("res://sim/goals.gd")   # lane goal-cards: each row's goal line
 
 const GROUP := &"players_panel"     # one panel per game: the HUD chip and the People screen share it
 const MAX_PLAYERS := 6
@@ -56,6 +58,7 @@ var stop_button: Button              # admin of a server only: "Stop server" (as
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var _open := false
+var _letters_on := false             # lane letters-ui: I play in this world (a row is mine): other rows get "Write letter"
 var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
 var _stop_ask := false               # "Stop server" asks "Stop for everyone?" (second press stops)
@@ -232,6 +235,9 @@ func _on_pings() -> void:
 		var h = rows.get(int(p.get("pid", -1)))
 		if h != null and is_instance_valid(h) and h.has_node("Ping"):
 			PingBars.update_cell(h.get_node("Ping"), p, false)
+		var gl = list_box.get_node_or_null("Goal_%d" % int(p.get("pid", -1)))   # lane goal-cards
+		if gl != null:
+			gl.text = goal_line(_sim(), int(p.get("pid", -1)))
 
 ## Esc closes the panel before the game sees the key (main reads Esc in _unhandled_input).
 func _input(e: InputEvent) -> void:
@@ -303,11 +309,18 @@ func rebuild() -> void:
 	var host := is_admin()
 	var server := server_mode()
 	count_label.text = "%d/%d online" % [online_count(list), MAX_PLAYERS]
+	_letters_on = false
+	for p in list:
+		_letters_on = _letters_on or bool(p.get("me", false))
+	for k in buttons.keys():
+		if String(k).begins_with("letter_"):
+			buttons.erase(k)
 	for p in list:
 		_row(p, host, server)
 		if host and _linkable(p, server):
 			_pcs(p)
 	_even_actions()
+	_even_letters()
 	if list.is_empty():
 		EUI.note(list_box, "No players yet.")
 	host_box.visible = host
@@ -537,6 +550,11 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
 	GameTheme.set_min(st, Vector2(_status_art(st), 0))
+	if _letters_on:
+		_letter_button(h, p)
+	var gtext := goal_line(_sim(), pid)   # lane goal-cards: the player's goal under the row (in a game only)
+	if gtext != "":
+		EUI.note(list_box, gtext).name = "Goal_%d" % pid
 	if not host:
 		return
 	# polish-1210c: the host's buttons sit in one right-aligned box, so a row's ping + status can be held in line with
@@ -573,6 +591,44 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	buttons["ban_%d" % pid] = b
 	if _ban_ask == pid:
 		_ban_asking(pid, true)            # a rebuild mid-ask (roster / pings) keeps the ask and the row's width
+
+## lane letters-ui: "Write letter" on every OTHER player's row (not banned); my own row (and a banned one) gets an
+## empty slot of the same width so the columns stay in line. Only when I play in this world (a row is mine).
+func _letter_button(h: HBoxContainer, p: Dictionary) -> void:
+	var pid := int(p.get("pid", 0))
+	if bool(p.get("me", false)) or bool(p.get("banned", false)):
+		var slot := Control.new()
+		slot.name = "LetterSlot"
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(slot)
+		return
+	var b := EUI.button(h, "Write letter")
+	b.name = "Letter"
+	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
+	b.pressed.connect(_write_pressed.bind(pid))
+	buttons["letter_%d" % pid] = b
+
+func _write_pressed(pid: int) -> void:
+	write_letter.emit(pid)
+	if is_inside_tree():
+		get_tree().call_group(&"letters_ui", &"open_write", pid)
+
+## lane letters-ui: the letter slots get the button's width (once per rebuild, never per frame).
+func _even_letters() -> void:
+	var w := 0.0
+	var cells: Array = []
+	for pid in rows:
+		var h = rows[pid]
+		if h == null or not is_instance_valid(h):
+			continue
+		for nm in ["Letter", "LetterSlot"]:
+			if (h as Node).has_node(nm):
+				var c := (h as Node).get_node(nm) as Control
+				cells.append(c)
+				w = maxf(w, c.get_combined_minimum_size().x)
+	var art := ceilf(w / float(maxi(GameTheme.ui_scale, 1)))
+	for c: Control in cells:
+		GameTheme.set_min(c, Vector2(art, 15 if c is Button else 0))
 
 ## The ping column's width in art px: a full ping cell (3 bars, the box gap, "999 ms").
 static func ping_art() -> float:
@@ -613,6 +669,16 @@ func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 		"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
 	lk.pressed.connect(link_pc.bind(pid))
 	buttons["link_%d" % pid] = lk
+
+## Lane goal-cards: one player's goal line ("Goal: Iron age, 2 done"; "" without a sim or that player).
+static func goal_line(s, pid: int) -> String:
+	if s == null or pid < 0 or pid >= s.players.size():
+		return ""
+	var g = s.players[pid].goals
+	return "    Goal: %s, %d done" % ["none" if g.active == "" else Goals.name_of(g.active), g.done.size()]
+
+func _sim():
+	return session.ls.sim if session != null and "ls" in session and session.ls != null else null
 
 ## A small code-drawn colour square with the ink outline (dimmed when the player is offline).
 static func swatch(c: Color, on: bool = true) -> Panel:

@@ -11,6 +11,8 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
@@ -83,6 +85,15 @@ var _bank := 0                    # derived: bank_places() at _bank_tick
 var _room_tick := -1              # derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
 var _room := false                # derived: hand_food_room() at _room_tick
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+# derived (lane charter-perf; never saved): the firm sync cache (_firm_sync / _firm_rows). Per handover row: building
+# id, owner household, ceil(firm workers / ECON_SCALE), the kind the cap was read for ("" = not yet) and min(cap, that).
+var _fs_econ = null
+var _fs_snap: Array = []
+var _fs_bid := PackedInt64Array()
+var _fs_owner := PackedInt64Array()
+var _fs_need := PackedInt64Array()
+var _fs_want := PackedInt64Array()
+var _fs_kind: Array = []
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
 #  think: room_for, reach, cands; full check: total, enclosed, cut_off, gather, field, colony part]. The probe slots
@@ -156,7 +167,8 @@ static var adopt_old_saves := false
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
-## already chartered (the economy runs its people; the citizens' charter handover is plan phase 4, not built).
+## already chartered (an old save signed without citizens: the economy runs its people; the citizens' charter
+## handover, lane charter-handover, applies to towns that signed as citizens).
 static func on_load(p_sim, saved) -> void:
 	if typeof(saved) == TYPE_DICTIONARY:
 		if not saved.has("off"):
@@ -370,15 +382,99 @@ func step(tick: int) -> void:
 	if not prof_on:
 		cit.step(tick)
 		_staff_step(tick)
+		if cit.chartered:
+			_firm_sync()
 		return
 	var t0 := int(prof_clock.call())
 	cit.prof_clock = prof_clock
 	cit.step(tick)
 	var t1 := int(prof_clock.call())
 	_staff_step(tick)
+	if cit.chartered:
+		_firm_sync()
 	var t2 := int(prof_clock.call())
 	prof[0] += t2 - t0
 	cit.prof[8] += t2 - t1
+
+# --- Chartered town: the firms' people (lane charter-handover; CITIZENS_CONTRACT 4.4) -----------------------------
+
+## After the charter each family workplace is a firm in the economy (ECON_CONTRACT 3.1a). The town shows its people:
+## a firm's building keeps min(cap, ceil(firm workers / ECON_SCALE)) visible workers. Every tick (after the economy's
+## hour ran), a few compares per firm; a building over the count lets its highest-id workers go, one under it takes
+## idle grown-ups: the owning family's first, then anyone's, ascending id. Nothing here when the counts already match.
+## (Lane charter-perf: the rows and each firm's ceil(workers / ECON_SCALE) are cached and rebuilt only when the economy
+## state they come from changed (econ.handover_same); the cap is looked up again only when a building's kind changes.
+## Same rows, same order, same counts as reading them every tick: the results are identical.)
+func _firm_sync() -> void:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return
+	if not is_same(e, _fs_econ) or not e.handover_same(_fs_snap):
+		_firm_rows(e)
+	var by: Dictionary = c._by_id      # (= c.building(id) without a call per row)
+	for i in _fs_bid.size():
+		var b = by.get(_fs_bid[i])
+		if b == null or not b.done:
+			continue
+		if b.kind != _fs_kind[i]:
+			_fs_kind[i] = b.kind
+			_fs_want[i] = mini(int(Defs.bdef(b.kind).get("cap", 0)), _fs_need[i])
+		var want: int = _fs_want[i]
+		var have := int(b.workers)
+		if have > want:
+			_firm_shed(int(b.id), have - want)
+		elif have < want:
+			_firm_take(int(b.id), _fs_owner[i], want - have)
+
+## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
+func _firm_rows(e) -> void:
+	_fs_econ = e
+	_fs_snap = e.handover_snap()
+	_fs_bid.clear()
+	_fs_owner.clear()
+	_fs_need.clear()
+	_fs_want.clear()
+	_fs_kind.clear()
+	var scale := ECON_SCALE
+	for row in e.handover_firms():
+		var w := 0
+		for k in DE.WORK_CLS:
+			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
+		_fs_bid.append(int(row[0]))
+		_fs_owner.append(int(row[2]))
+		_fs_need.append((w + scale - 1) / scale)
+		_fs_want.append(0)
+		_fs_kind.append("")
+
+func _firm_shed(bid: int, n: int) -> void:
+	var i: int = c.agents.size() - 1
+	while i >= 0 and n > 0:
+		var a = c.agents[i]
+		i -= 1
+		if int(a.b) == bid:
+			cit_set_job(int(a.id), DC.Job.NONE, 0)
+			n -= 1
+
+func _firm_take(bid: int, owner: int, n: int) -> void:
+	if owner > 0 and cit.hh.is_alive(owner):
+		for aid in cit.hh.members[owner]:
+			if n <= 0:
+				return
+			var a = c.agent(int(aid))
+			if a != null and _firm_idle(a):
+				cit_set_job(int(aid), DC.Job.BUILDING, bid)
+				if int(a.b) == bid:
+					n -= 1
+	for a in c.agents:
+		if n <= 0:
+			return
+		if _firm_idle(a):
+			cit_set_job(int(a.id), DC.Job.BUILDING, bid)
+			if int(a.b) == bid:
+				n -= 1
+
+static func _firm_idle(a) -> bool:
+	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a)
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 

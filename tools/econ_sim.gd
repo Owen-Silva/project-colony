@@ -8,15 +8,17 @@ extends SceneTree
 ##          --profile (time every slot; debug checks off while timing)   --no-checks   --quiet (no CSV on stdout)
 ##          --synth[=K] (L2: K synthetic producers per sector + a stand-in payroll/tax/benefit government and owner
 ##          investment, so markets, households and labour have a circular flow before L3/L4 land; harness only)
+##          --cit (a citizens town's charter: family workplaces become firms, family goods paid in money; 3.1a)
 ## Long runs (100 years x many seeds) go through cloudtest, not Owen's laptop.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const Defs = preload("res://sim/defs.gd")
 
 var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "firms": 0, "out": "", "profile": false,
-	"checks": true, "quiet": false, "synth": 0, "diag": false}
+	"checks": true, "quiet": false, "synth": 0, "diag": false, "cit": false}
 
 func _init() -> void:
 	_parse(OS.get_cmdline_user_args())
@@ -62,8 +64,36 @@ func _parse(args: PackedStringArray) -> void:
 				opt.quiet = true
 			"diag":
 				opt.diag = true
+			"cit":
+				opt.cit = true
 			"synth":
 				opt.synth = int(v) if v != "" else 2
+
+## --cit (lane charter-handover): a citizens town's charter input. Every other building is a family workplace
+## (own = household id) and the colony's stock is split: a third public, the rest held as family claims (households
+## of 2 colonists = 2 x ECON_SCALE citizens), as Colony._cit_charter_input sends it.
+static func _cit_input(inp: Dictionary, pop: int) -> void:
+	var nh := maxi(1, pop / 10)
+	var stock: Array = inp.get("stock", [])
+	var pub: Array = []
+	var hhs: Array = []
+	for h in nh:
+		var cl: Array = []
+		cl.resize(Defs.RES_COUNT)
+		cl.fill(0)
+		hhs.append({"hid": h + 1, "members": 2, "claims": cl})
+	for r in Defs.RES_COUNT:
+		var n: int = int(stock[r]) if r < stock.size() else 0
+		var held: int = n * 2 / 3
+		pub.append(n - held)
+		for h in nh:
+			hhs[h].claims[r] = held / nh + (1 if h < held % nh else 0)
+	var i := 0
+	for b in inp.get("buildings", []):
+		b["own"] = (i / 2) % nh + 1 if i % 2 == 0 else 0
+		i += 1
+	inp["households"] = hhs
+	inp["public_stock"] = pub
 
 func _policy(e, host) -> void:
 	var p: String = opt.policy
@@ -106,10 +136,16 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 	var host = Host.new(seed, int(opt.pop), 12, 2000) if int(opt.synth) > 0 else Host.new(seed, int(opt.pop))
 	var e = Econ.new()
 	e.debug_checks = bool(opt.checks) and not bool(opt.profile)
-	var why: String = e.charter(host.colony.econ_charter_input(), 0)
+	var inp: Dictionary = host.colony.econ_charter_input()
+	if bool(opt.cit):
+		_cit_input(inp, int(opt.pop))
+	var why: String = e.charter(inp, 0)
 	if why != "":
 		print("seed=%d charter refused: %s" % [seed, why])
 		return 1
+	if bool(opt.cit) and seed == int(opt.seeds[0]):
+		print("CIT handover seed=%d firms=%d claims_value=%d capital=%d" % [seed, e.handover_firms().size(),
+			int(e.cit_hand.get("claims_value", 0)), int(e.cit_hand.get("capital", 0))])
 	for i in int(opt.firms):
 		e.firms.create(DE.SECTORS[i % DE.SECTORS.size()].kind, i, DE.ACC_HH + DE.Cls.OWN)
 	_policy(e, host)

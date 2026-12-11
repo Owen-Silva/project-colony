@@ -23,6 +23,7 @@ const OptionsPanel = preload("res://ui/options_panel.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const Contract = preload("res://ui/contract.gd")     # MP-UI: the mp gate (mp_on) and MY pid (bind_net)
 const MpRecent = preload("res://ui/mp_recent.gd")    # MP-UI: recent worlds for the Rejoin buttons
+const WorldLock = preload("res://game/world_lock.gd")   # PvP: Run as server never rewrites a held world's mp.json
 const WorldMp = preload("res://net/world_mp.gd")     # MP-UI: a world hosted before has user://worlds/<id>/mp.json
 
 const SEP := "  |  "   # planet | difficulty; ASCII so the pixel font has it (a middle dot drew as tofu)
@@ -84,6 +85,15 @@ var _instant_btn: Button
 var _citizens_box: HBoxContainer   # lane cit-bal: the citizens toggle (survival worlds; bound to prefs.citizens)
 var _citizens_btn: Button
 var _type_label: Label
+# Lane exchange-start: dev builds only (game/dev_build.gd dev_starts()): a survival world may start as the Developed
+# city (sim/dev_city.gd). Saved in meta.json as the optional key dev_start "city".
+var survival_start := "fresh"
+var _sv_start_box: HBoxContainer
+var _sv_start_buttons: Array = []
+const DevBuild = preload("res://game/dev_build.gd")
+const SURVIVAL_STARTS := ["fresh", "city"]
+const SURVIVAL_START_NAMES := ["New landing", "Developed city (everything built)"]
+const CITY_TEXT := "Dev: a citizens city with every tech, every building, ~420 colonists (2,100 citizens) and the stock exchange open after its econ years. Stocks are finite (two weeks). Takes a few seconds to build."
 const WORLD_TYPES := ["survival", "sandbox"]
 const WORLD_TYPE_NAMES := ["Survival", "Sandbox"]
 const SANDBOX_STARTS := ["empty", "town"]
@@ -652,6 +662,10 @@ func _page_create() -> Control:
 	_type_buttons = _choice_buttons(trow, "Type_", WORLD_TYPE_NAMES, func(i: int): set_world_type(WORLD_TYPES[i]))
 	_type_label = _label(v, "", 15)
 	_type_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sv_start_box = _field_row(v, "Start")          # lane exchange-start (dev builds only)
+	_sv_start_box.name = "SurvivalStartRow"
+	_sv_start_buttons = _choice_buttons(_sv_start_box, "SvStart_", SURVIVAL_START_NAMES,
+		func(i: int): set_survival_start(SURVIVAL_STARTS[i]))
 	_sandbox_box = VBoxContainer.new()
 	_sandbox_box.name = "SandboxOptions"
 	_sandbox_box.add_theme_constant_override("separation", 10)
@@ -755,9 +769,22 @@ func set_world_type(t: String) -> void:
 	_type_label.text = TYPE_TEXT[world_type]
 	_sandbox_box.visible = world_type == "sandbox"
 	_citizens_box.visible = world_type != "sandbox"   # a sandbox world keeps the old colony
+	set_survival_start(survival_start)
 	set_sandbox_start(sandbox_start)
 	set_instant_build(instant_build)
 	_show_citizens()
+
+## Lane exchange-start: the survival Start row (dev builds only; hidden, and "fresh", otherwise). The Developed city is
+## always a citizens world, so the Citizens toggle hides while it is picked.
+func set_survival_start(st: String) -> void:
+	var shown := DevBuild.dev_starts()
+	survival_start = st if shown and SURVIVAL_STARTS.has(st) else "fresh"
+	for j in _sv_start_buttons.size():
+		_sv_start_buttons[j].set_pressed_no_signal(SURVIVAL_STARTS[j] == survival_start)
+	_sv_start_box.visible = shown and world_type == "survival"
+	var city := world_type == "survival" and survival_start == "city"
+	_type_label.text = CITY_TEXT if city else TYPE_TEXT[world_type]
+	_citizens_box.visible = world_type != "sandbox" and not city
 
 func set_sandbox_start(st: String) -> void:
 	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
@@ -824,6 +851,7 @@ func _open_create() -> void:
 	set_difficulty(Defs.Difficulty.CHILL)
 	sandbox_start = "town"
 	instant_build = true
+	survival_start = "fresh"
 	set_world_type("survival")
 	_update_preview()
 	_name_edit.grab_focus()
@@ -871,6 +899,9 @@ func create_from_page() -> String:
 		meta["sandbox_start"] = sandbox_start
 		meta["instant_build"] = instant_build
 		store.save_meta(meta)
+	elif survival_start == "city" and DevBuild.dev_starts():   # lane exchange-start (dev builds only)
+		meta["dev_start"] = "city"
+		store.save_meta(meta)
 	if _host_new:                                # MP-UI: "New World to Host": names (first time), then host it
 		_host_new = false
 		begin_host(String(meta.id))
@@ -880,13 +911,14 @@ func create_from_page() -> String:
 
 ## Test hook: fill the Create New World form and press Create. planet "" = keep the generated one.
 func create_from_form(name: String, seed_text: String, difficulty: int, planet: String = "", type: String = "survival",
-		start: String = "town", instant: bool = true) -> String:
+		start: String = "town", instant: bool = true, sv_start: String = "fresh") -> String:
 	show_page("create")
 	_name_edit.text = name
 	_seed_edit.text = seed_text
 	_seed_changed()
 	set_difficulty(difficulty)
 	set_world_type(type)
+	set_survival_start(sv_start)
 	set_sandbox_start(start)
 	set_instant_build(instant)
 	if planet != "":
@@ -958,7 +990,7 @@ static func seed_from_text(t: String) -> int:
 
 # --- Multiplayer (MP-UI) -----------------------------------------------------------------
 # Home > Multiplayer: join a friend with the invite code, Rejoin a recent world, Host one of my worlds (or a new one),
-# PvP on/off (hidden: SHOW_PVP). Home > Multiplayer > names: the username + civilization a new colony gets (a joiner after need_names;
+# PvP on/off (the selected world's saved setting; saved with it when hosted). Home > Multiplayer > names: the username + civilization a new colony gets (a joiner after need_names;
 # the host the first time a world is hosted). main creates the session inside join_world / host_world; right after
 # the emit the title binds it (bind_net) for need_names / names_refused / attached / ended. Built once; refreshed
 # only when a page opens (no per-frame work).
@@ -971,9 +1003,9 @@ const HOST_BANNED := "You can't join this world"
 const KICKED_LINE := "You were kicked."
 const BANNED_LINE := "You were banned from this world."
 const ERR_INK := Color("#a8282f")      # the panels' error ink on cream (= ui/econ/econ_ui.gd BAD, the Players panel's "Banned")
-# The PvP row + note stay hidden until PvP and new-colony protection exist in the sim/net (the army update, v0.2.0,
-# turns this on). The row, host_pvp and set_host_pvp are still built so that update only flips this flag.
-const SHOW_PVP := false
+# The PvP row + note on the Host column (v0.2.0: the army update backs them with the world's "pvp" lobby setting,
+# net/session.gd pvp() / set_pvp(), and the sim's 2-day new-colony protection). v0.1.10 hid them (false).
+const SHOW_PVP := true
 const PVP_NOTE := "New colonies are protected for their first 2 days."
 const LOCK_NOTE := "These can't be changed in this world."
 const JOIN_NAMES_NOTE := "Your friend's world needs a name for you and your colony."
@@ -982,7 +1014,9 @@ const PLACEHOLDER_NAME := "Player"     # main's join fallback name; never prefil
 const MP_ROWS := 3                     # the Rejoin and Host lists are this many WHOLE rows tall (more rows scroll)
 const MP_W_PER_SCALE := 470.0          # Multiplayer panel width per ui scale step: 940 at 720p, 1410 at 1080p, 1880 at 1440p
 
-var host_pvp := true                   # the PvP toggle (default ON); main reads it when it hosts (not saved yet)
+var host_pvp := true                   # the PvP toggle: the selected world's saved setting (never hosted = ON); main
+                                       # reads it when it hosts and saves it with the world (Session.set_pvp)
+var _pvp_touched := false              # the player picked On/Off since the row was last seeded from a world
 var host_civ := ""                     # the host's civilization from the names page ("" = Session.default_civ)
 var recent_path := ""                  # ui/mp_recent.gd file ("" = user://mp/recent.json; tests use a temp path)
 var remember_name := true              # Continue saves the username (Session.save_name); tests turn it off
@@ -1068,7 +1102,7 @@ func _page_multiplayer() -> Control:
 	var pvp_row := _field_row(hr, "PvP")
 	pvp_row.name = "PvpRow"
 	pvp_row.visible = SHOW_PVP             # hidden rows take no space or separation in the column (no gap)
-	_pvp_buttons = _choice_buttons(pvp_row, "Pvp", ["On", "Off"], func(i: int): set_host_pvp(i == 0))
+	_pvp_buttons = _choice_buttons(pvp_row, "Pvp", ["On", "Off"], func(i: int): pick_host_pvp(i == 0))
 	var note := _label(hr, PVP_NOTE, 15)
 	note.name = "PvpNote"
 	note.visible = SHOW_PVP
@@ -1342,7 +1376,10 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 	return b
 
 func select_host(id: String) -> void:
+	var prev := _host_sel
 	_host_sel = id if _host_rows.has(id) else ""
+	if _host_sel != prev or not _pvp_touched:   # the row shows this world's saved PvP (a pick on it survives a refresh)
+		seed_host_pvp(_host_sel)
 	for k in _host_rows:
 		_host_rows[k].set_pressed_no_signal(k == _host_sel)
 	_host_btn.disabled = _host_sel == ""
@@ -1360,8 +1397,41 @@ func server_selected() -> bool:
 
 func new_world_to_host() -> void:
 	_as_server = false
+	if not _pvp_touched:   # a new world starts with PvP on unless the player picked Off on the row
+		set_host_pvp(true)
 	show_page("create")
 	_host_new = true                         # Create's Create / Cancel come back here (create_from_page, back)
+
+## The player's On/Off pick on the Host column's PvP row.
+func pick_host_pvp(on: bool) -> void:
+	_pvp_touched = true
+	set_host_pvp(on)
+
+## The row starts at world id's saved PvP setting ("" or a world never hosted = the default, On).
+func seed_host_pvp(id: String) -> void:
+	_pvp_touched = false
+	set_host_pvp(saved_pvp(id))
+
+## World id's saved PvP lobby setting (its mp.json "settings.pvp"; no mp.json or no setting = On).
+func saved_pvp(id: String) -> bool:
+	if id == "" or not hosted_before(id):
+		return bool(WorldMp.SETTINGS_DEFAULT.pvp)
+	var wm = WorldMp.new()
+	wm.open(_mp_path(id))
+	return bool(wm.setting("pvp"))
+
+## Run as server: the server process opens the world's mp.json itself (net/session.gd start_host grants PvP off once
+## when it is saved off), so the row's choice is written there before main starts it. Hosting in this game saves it
+## in main (net.set_pvp after start_host). A world another process holds is left alone (a running server is joined
+## as it is: its own setting stands; any other holder makes main refuse).
+func save_pvp_for_server(id: String) -> void:
+	if store == null or id == "" or host_pvp == saved_pvp(id):
+		return
+	if not WorldLock.holder(store.world_dir(id)).is_empty():
+		return
+	var wm = WorldMp.new()
+	wm.open(_mp_path(id))
+	wm.set_setting("pvp", host_pvp)
 
 func set_host_pvp(on: bool) -> void:
 	host_pvp = on
@@ -1386,12 +1456,16 @@ func begin_host(id: String) -> bool:
 
 ## A world hosted before has its mp.json (net/world_mp.gd) next to its meta.
 func hosted_before(id: String) -> bool:
-	return store != null and FileAccess.file_exists(store.world_dir(id) + WorldMp.path_for(id).get_file())
+	return store != null and FileAccess.file_exists(_mp_path(id))
+
+func _mp_path(id: String) -> String:
+	return store.world_dir(id) + WorldMp.path_for(id).get_file()
 
 func _emit_host(id: String) -> void:
 	_names_mode = ""
 	_names_wait = false
 	if _as_server:   # main runs the server and joins it (its join session is not bound here: its retries end often)
+		save_pvp_for_server(id)
 		server_world.emit(id)
 		return
 	host_world.emit(id)

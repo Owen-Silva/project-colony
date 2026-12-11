@@ -47,6 +47,7 @@ static func attach(m) -> Node:
 func _setup() -> void:
 	gov = GovScreen.new()
 	gov.sim_getter = func(): return main.sim
+	gov.chartered = main.econ_chartered    # the Economy tab's lock (was never set: the tab always said "No economy yet")
 	main.add_child(gov)
 	gov.command.connect(main._enqueue_ui_command)
 	gov.open_econ.connect(_open_econ)

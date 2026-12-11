@@ -89,6 +89,34 @@ var families = null              # lane families: sim/families.gd (life stages, 
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
 var power = Power.new()
+const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
+const AD = preload("res://sim/army/army_defs.gd")   # army wave 1: factions (defences H10)
+const WALL_BLOCK := -1                              # world.blocked value of a wall piece (building ids are > 0)
+var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
+const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
+var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
+var couriers := 0                # letters: colonists away as couriers (sim/letters.gd holds them; derived, not saved)
+var defences = null:             # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
+	set(v):
+		defences = v
+		_def_gate = _gate_of(v)
+var supply = null:               # army wave 1 (supply H5): the Sim's Supply (runtime ref, set by the Sim; never saved or hashed)
+	set(v):
+		supply = v
+		_sup_gate = _gate_of(v)
+# Perf (lane army-perf-n1): the `gate` Arrays of defences / supply (shared by reference, see defences.gd / supply.gd).
+# [0] == 0 = no piece / no army turret row ever: _think_idle skips its two method calls on one typed read each.
+# null -> _GATE_OFF (the old checks were false); an object without a gate (a test stub) -> _GATE_ON (always check).
+const _GATE_OFF := [0]
+const _GATE_ON := [1]
+var _def_gate: Array = _GATE_OFF
+var _sup_gate: Array = _GATE_OFF
+
+static func _gate_of(o) -> Array:
+	if o == null:
+		return _GATE_OFF
+	var g = o.get("gate")
+	return g if g is Array else _GATE_ON
 var roads := {}
 var mined := {}
 var auto_assign := false
@@ -268,6 +296,35 @@ func _add_building(b: Dictionary) -> void:
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
 
+## Army wave 1 (walls.gd hooks): a wall piece enters (on) or leaves world.blocked at (tx, ty), logged like a 1x1
+## building so the path and reach caches see it. Gates never enter (colonists walk through them).
+func wall_block(tx: int, ty: int, on: bool) -> void:
+	var t := Defs.tkey(tx, ty)
+	var crate0 = buildings[0] if not buildings.is_empty() else null
+	var b := {"x": posmod(tx, Defs.WORLD_W), "y": ty, "w": 1, "h": 1}
+	if on:
+		var was_open: bool = world.passable(tx, ty)
+		world.blocked[t] = WALL_BLOCK
+		_note_change(b, true, was_open, crate0)
+	elif int(world.blocked.get(t, 0)) == WALL_BLOCK:
+		world.blocked.erase(t)
+		_note_change(b, false, world.passable(tx, ty), crate0)
+
+## Army wave 1 (defences H10): this colony's colonists walk through its own unlocked gates (gates never enter
+## world.blocked, see wall_block); a LOCKED gate is shut to them like a wall. The gate-lock command calls this (not
+## walls.set_locked directly) so the gate enters / leaves world.blocked with it. False when (tx, ty) holds no gate of
+## this colony. Path cost is untouched: no walls / no locked gate = no new check anywhere.
+func gate_lock(tx: int, ty: int, on: bool) -> bool:
+	if walls.is_empty() or not walls.set_locked(tx, ty, on):
+		return false
+	wall_block(tx, ty, on)
+	return true
+
+## Defences H10 query: can a colonist of this colony stand on (tx, ty) as far as this colony's walls go (own unlocked
+## gate yes; wall, tower, locked gate no; no piece yes). Same answer as walls.passable(tx, ty, own faction).
+func colonist_passes_wall(tx: int, ty: int) -> bool:
+	return walls.is_empty() or walls.passable(tx, ty, AD.player_faction(pid))
+
 # --- Queries (also used by the UI; read-only) ---------------------------------------------
 
 func building(id: int):
@@ -358,8 +415,10 @@ func idle_count() -> int:
 			n += 1
 	return n
 
+## Soldiers (army barracks B5) and couriers away with a letter still count: they take beds and food, but are not in
+## `agents` (no labour).
 func population() -> int:
-	return agents.size()
+	return agents.size() + couriers + (0 if mil == null else mil.count())
 
 ## Work speed in percent (100 = normal). The single place that scales colonist output:
 ## hunger now; part B adds cold/night/storm modifiers here.
@@ -407,7 +466,7 @@ func growth_eta() -> int:
 ## (round 4b, default s11 Hard: with nobody outside a settler still came to no bed, founded a family that could site
 ## no home, and died in the next storm; then the next one came, 9 times): only while a newcomer bed waits for him.
 func growth_rate() -> int:
-	var pop := agents.size()
+	var pop := population()
 	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
 		return 0
 	if cit != null and (int(cit.idle_mode) & 256) != 0:
@@ -524,6 +583,22 @@ func withdraw(r: int, n: int) -> int:
 		stock[r] -= got
 	return got
 
+## Army wave 1 (raids loot, relations H7 theft): goods taken out of storage by force. Removes up to `want` of Defs.Res
+## `r` from `stock` (never below 0) and returns what it took. Thieves ignore promises: reserved goods can go too, and
+## `stock_reserved` is left as it is, exactly like a hauler's pickup whose stock vanished (it takes mini(n, stock[r])
+## and releases its whole reservation), so every reservation still unwinds to 0. Citizens: the public share goes
+## first, then households (Citizens.lose).
+func stock_take(r: int, want: int) -> int:
+	if r < 0 or r >= stock.size():
+		return 0
+	var got := mini(want, int(stock[r]))
+	if got <= 0:
+		return 0
+	stock[r] -= got
+	if cit != null:
+		cit.lose(r, got)
+	return got
+
 ## A finished storage building (crate, storage, warehouse) by id, else null.
 func storage_building(id: int):
 	var b = building(id)
@@ -604,6 +679,12 @@ func _kill(a: Dictionary, cause: String) -> void:
 func placement_error(kind: String, x: int, y: int) -> String:
 	if not Defs.has_kind(kind) or not def(kind).get("buildable", true):
 		return "unknown building"
+	if Defs.BUILDINGS_ARMY.has(kind):       # army wave 1 (H14): pieces go through the wall tool; tech locks
+		if Defs.is_army_piece(kind):
+			return "placed with the wall tool"
+		var at: String = String(def(kind).get("tech", ""))
+		if at != "" and not tech.unlocked(at):
+			return "locked: research %s first" % tech.name_of(at)
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
 		return e3
@@ -1706,6 +1787,14 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
+	if _def_gate[0] != 0 or _sup_gate[0] != 0:   # army-perf-n1: both 0 = defences empty and no army turret row (no-op)
+		if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
+			if _think_arm(a):                               # defences H9: restock
+				return
+			if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
+				return
+		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
+			return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -1785,6 +1874,142 @@ func _think_idle(a: Dictionary) -> void:
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 30
+
+## Army wave 1 (defences H9): an idle colonist takes the neediest open restock job of this colony's defences (gun
+## turret ammo, a sprung trap's iron): reserves the goods in storage, claims the job and walks storage -> piece (task
+## "arm": s "src" -> "dst", j = the piece's tile key). Nothing in stock: no claim. A piece this colonist could not
+## reach is skipped by it for UNREACH_RETRY_TICKS (agent key "ask" = [key, until tick], saved with the agent).
+func _think_arm(a: Dictionary) -> bool:
+	var k: int = defences.job_find(pid)
+	if k < 0:
+		return false
+	var sk = a.get("ask")
+	if sk != null and int(sk[0]) == k and tick < int(sk[1]):
+		return false
+	var want: Array = defences.job_want(k)
+	if want.is_empty() or not Defs.ARMY_JOB_RES.has(want[0]):
+		return false
+	var r: int = Defs.ARMY_JOB_RES[want[0]]
+	var avail: int = stock[r] - stock_reserved[r]
+	if cit != null:
+		avail = mini(avail, cit.public_stock(r))   # citizens: from the public share
+	var n := mini(Defs.CARRY_MAX, mini(int(want[1]), avail))
+	if n <= 0 or defences.job_claim(k, int(a.id), tick) <= 0:
+		return false
+	stock_reserved[r] += n
+	a.task = {"k": "arm", "s": "src", "j": k, "r": r, "n": n}
+	return true
+
+func _arm_pickup(a: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var r: int = t.r
+	var n: int = t.n
+	stock_reserved[r] -= n
+	var take := mini(n, stock[r])        # stock may have gone (stock_take): carry what is left
+	if cit != null:
+		a.co = 0
+		a.cl = 1
+		take = cit.take(0, r, take)
+	stock[r] -= take
+	t.s = "dst"
+	if take <= 0:
+		_arm_unclaim(t, int(a.id))
+		_end(a)
+		return
+	t.n = take
+	a.carry = r
+	a.amt = take
+
+func _arm_deliver(a: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var used := 0
+	if t.has("sp"):                      # supply H5: crates -> rounds; a partly used crate is used up (as own mode)
+		if supply != null and a.carry == int(t.r):
+			var rpc: int = Defs.ARMY_ROUNDS_PER_CRATE
+			var put: int = supply.deliver(int(t.j), "ammo", mini(a.amt, int(t.n)) * rpc, int(a.id), tick)
+			used = clampi((put + rpc - 1) / rpc, 0, a.amt)
+			supply.unclaim_by(int(a.id))
+	elif defences != null and a.carry == int(t.r):
+		used = clampi(defences.job_deliver(int(t.j), mini(a.amt, int(t.n)), int(a.id), tick), 0, a.amt)
+		defences.job_unclaim_by(int(a.id))
+	a.amt -= used
+	if a.amt <= 0:
+		a.carry = -1
+		a.amt = 0
+	_end(a)                              # what did not fit stays in hand: _think_carrying takes it back
+
+## The "arm" task's claim goes back to whoever issued it: the Supply ("sp", turret ammo) or the Defences.
+func _arm_unclaim(t: Dictionary, id: int) -> void:
+	if t.has("sp"):
+		if supply != null:
+			supply.unclaim_by(id)
+	elif defences != null:
+		defences.job_unclaim_by(id)
+
+## Army wave 1 (supply H5): with the Sim's Supply bound to the defences (defences H8) a gun turret's restock is a
+## supply request (defences.job_find then offers traps only). An idle colonist takes the most urgent open request
+## of THIS colony's turrets, reserves ammo crates in storage (1 iron = Defs.ARMY_ROUNDS_PER_CRATE rounds; no ammo
+## good yet), claims it and walks storage -> turret as the "arm" task marked "sp": 1; supply.deliver takes the
+## rounds. Nothing in stock: no claim. Cost: one supply.find_request scan of the turret keys; -1 (no open request
+## anywhere) ends it. Unreachable turrets are skipped through the agent's "ask" key, as for the H9 job.
+func _think_supply(a: Dictionary) -> bool:
+	var k: int = supply.find_request("ammo")
+	if k < 0:
+		return false
+	k = _supply_own(k)
+	if k < 0:
+		return false
+	var sk = a.get("ask")
+	if sk != null and int(sk[0]) == k and tick < int(sk[1]):
+		return false
+	var r: int = Defs.ARMY_JOB_RES["ammo"]
+	var rpc: int = Defs.ARMY_ROUNDS_PER_CRATE
+	var avail: int = stock[r] - stock_reserved[r]
+	if cit != null:
+		avail = mini(avail, cit.public_stock(r))   # citizens: from the public share
+	if mini(avail, int(supply.request_amount(k, "ammo"))) <= 0:
+		return false
+	var rounds: int = supply.claim_request(k, "ammo", int(a.id), tick)   # cap - current (>= the open amount)
+	var n := mini(Defs.CARRY_MAX, mini((rounds + rpc - 1) / rpc, avail))
+	if n <= 0:
+		if rounds > 0:
+			supply.unclaim_by(int(a.id))
+		return false
+	stock_reserved[r] += n
+	a.task = {"k": "arm", "s": "src", "j": k, "r": r, "n": n, "sp": 1}
+	return true
+
+## The most urgent open, unclaimed ammo request among this colony's turrets (defences.t_pid == pid): `first` (the
+## sim-wide most urgent) when it is ours, else the fewest rounds, ties to the lower key (all turrets share one cap,
+## so this is supply's own order). -1 none. wire-d4 (Left 7): this colony's army turret rows (F_FIXED gun_turret unit
+## rows, supply keys _SUP_ROW + u, owned by the row's faction's pid) are restocked the same way; a row wins over the
+## defences pick only on a strictly lower fill (ties to the lower key = the defences one). No rows: one O(1) check.
+const _SUP_ROW := 1 << 30   # = combat.gd SUP_ROW = supply.ROW_KEY
+
+func _supply_own(first: int) -> int:
+	if first >= _SUP_ROW and supply.row_pid(first) == pid:
+		return first
+	var tk: PackedInt32Array = defences.t_key if defences != null else PackedInt32Array()
+	var tp: PackedInt32Array = defences.t_pid if defences != null else PackedInt32Array()
+	var best := -1
+	var best_amt := 0
+	for i in tk.size():
+		if tp[i] != pid:
+			continue
+		var key: int = tk[i]
+		if key == first:
+			return first
+		if int(supply.request_amount(key, "ammo")) <= 0 or int(supply.claimed_by(key, "ammo")) >= 0:
+			continue
+		var am: int = supply.turret_amount(key, "ammo")
+		if best < 0 or am < best_amt or (am == best_amt and key < best):
+			best = key
+			best_amt = am
+	if supply.has_rows():
+		var rk: int = supply.own_row_request(pid, "ammo")
+		if rk >= 0 and (best < 0 or supply.fill_bp(rk, "ammo") < supply.fill_bp(best, "ammo")):
+			best = rk
+	return best
 
 ## Ranch worker: shear ready fleeces, butcher a sheep when the pen is crowded, else bring in
 ## wild grazers while the pen holds fewer than RANCH_CAPTURE_UNTIL, else wait.
@@ -2307,6 +2532,26 @@ func _go(a: Dictionary) -> void:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
 			goals = _ring_goals(b)
 			aim = center(b)
+		"arm":                                     # army wave 1 (defences H9): storage, then the piece's tile (last: perf, army-perf-n1)
+			if t.s == "src":
+				var b = _nearest_storage(a)
+				if b == null:
+					_abort(a)
+					return
+				goals = _ring_goals(b)
+				aim = center(b)
+			else:
+				if int(t.j) >= _SUP_ROW:
+					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
+				elif defences == null:
+					_abort(a)
+					return
+				else:
+					aim = defences.key_tile(int(t.j))
+				if aim.x < 0:
+					_abort(a)
+					return
+				goals = _tile_goals(aim, true)
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	_paths_left -= 1
@@ -2325,6 +2570,8 @@ func _go(a: Dictionary) -> void:
 				b.skip.append([t.t, -world_mark()])     # simfix4: until the world changes (see _find_gather)
 		elif t.k == "haul" and t.s == "src" and int(t.from) == -2:
 			ground.mark_skip(self, t.g)            # lane hauling: nobody can reach that pile for a while
+		elif t.k == "arm":
+			a["ask"] = [int(t.j), tick + Defs.UNREACH_RETRY_TICKS]   # defences H9: this colonist skips that piece
 		elif t.k == "herd" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
@@ -2355,6 +2602,8 @@ func _target_building(a: Dictionary):
 			return building(int(t.get("b", t.get("dest", 0))))
 		"gather", "farm", "herd":
 			return building(t.b) if t.s != "go" else null
+		"arm":                                 # army wave 1 (last: perf, army-perf-n1)
+			return _nearest_storage(a) if t.s == "src" else null
 	return null
 
 ## QA-1: a building nobody can walk to (walled in, across water) is flagged (UI hook:
@@ -2490,6 +2739,11 @@ func _arrive(a: Dictionary) -> void:
 				return
 			a.inside = is_housing_kind(b.kind)
 			t.w = true             # stay until the call is over (see _tick_agent)
+		"arm":                                 # army wave 1 (last: perf, army-perf-n1)
+			if t.s == "src":
+				_arm_pickup(a)
+			else:
+				_arm_deliver(a)
 
 ## Where to sit out the night/storm: the shelter we have a place in, else the nearest shelter
 ## with room, else the nearest campfire (warm, lit), else the nearest storage (cold, dark).
@@ -2839,6 +3093,10 @@ func _release(a: Dictionary) -> void:
 			"shelter":
 				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
+			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job (last: perf)
+				if t.s == "src":
+					stock_reserved[int(t.r)] -= int(t.n)
+				_arm_unclaim(t, int(a.id))
 	_end(a)
 
 func _abort(a: Dictionary) -> void:
@@ -2974,6 +3232,10 @@ func to_dict() -> Dictionary:
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,
 	}
+	if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:
+		out["walls"] = walls.to_dict()   # army wave 1 (optional key: absent = never had a wall)
+	if mil != null and not mil.is_empty():
+		out["mil"] = mil.to_dict()                    # army barracks B5 (optional key: absent = no soldiers)
 	if sandbox:
 		out["sandbox"] = {"instant": instant_build}   # lane sandbox (optional key)
 	if econ != null and econ.chartered():
@@ -2989,6 +3251,10 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
+	walls = Walls.new()
+	if d.has("walls"):
+		walls.load_dict(d["walls"])   # army wave 1 (the Sim puts the pieces back in world.blocked once every colony loaded)
+	mil = ColonyArmy.load_from(d0.get("mil", {}))   # army barracks B5 (absent = null: old saves load)
 	buildings = d.buildings
 	agents = d.agents
 	if keep_blocked:
@@ -3042,6 +3308,10 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 		_by_id[b.id] = b
 		for t in footprint(b):
 			world.blocked[t] = b.id
+	if not walls.is_empty():                     # defences H10: locked gates stay shut (the Sim re-adds the other pieces)
+		for kk in walls.sorted_keys():
+			if walls.is_locked(kk % Defs.WORLD_W, kk / Defs.WORLD_W):
+				world.blocked[kk] = WALL_BLOCK
 	power.refresh(self)
 
 ## A per-resource Array padded with zeros to RES_COUNT (older saves had fewer resources).
@@ -3084,13 +3354,40 @@ func econ_charter_input() -> Dictionary:
 		if b.kind == "crate":
 			w += spare * ECON_SCALE
 			cap += spare * ECON_SCALE
-		rows.append({"id": int(b.id), "kind": String(b.kind), "workers": w, "cap": cap, "done": bool(b.done)})
+		var row := {"id": int(b.id), "kind": String(b.kind), "workers": w, "cap": cap, "done": bool(b.done)}
+		if cit != null:
+			row["own"] = int(b.get("own", 0))   # lane charter-handover: the owning household (0 = public)
+		rows.append(row)
 	var reserve := Defs.zeros()
 	for r in Defs.FOOD_EAT_ORDER:
 		reserve[r] = agents.size() * 2
-	return {"seed": salted_seed(int(world.gen.seed)), "tick": tick, "difficulty": difficulty,   # MP-CORE: pid 0 = the world seed
+	var x := {"seed": salted_seed(int(world.gen.seed)), "tick": tick, "difficulty": difficulty,   # MP-CORE: pid 0 = the world seed
 		"pop": agents.size() * ECON_SCALE, "beds": housing_capacity() * ECON_SCALE,
 		"stock": stock.duplicate(), "reserve": reserve, "buildings": rows}
+	if cit != null:
+		_cit_charter_input(x)
+	return x
+
+## Lane charter-handover (ECON_CONTRACT 3.1a): a citizens town's charter input also carries "households"
+## [{hid, members, claims[RES]}] (ascending hid; a market day's escrow counts as its family's goods) and "public_stock"
+## (the public stores' share of stock). Absent in every other world.
+func _cit_charter_input(x: Dictionary) -> void:
+	var cz = cit
+	var esc := {}
+	if int(cz._mk_state) != 0:
+		for i in cz._mk_ids.size():
+			esc[int(cz._mk_ids[i])] = i
+	var hhs: Array = []
+	for h in cz.hh.ids():
+		var cl: Array = []
+		for r in Defs.RES_COUNT:
+			var v: int = int(cz.hh.claim(h, r))
+			if esc.has(int(h)):
+				v += int(cz._mk_escrow[int(esc[int(h)]) * Defs.RES_COUNT + r])
+			cl.append(v)
+		hhs.append({"hid": int(h), "members": cz.hh.members[h].size(), "claims": cl})
+	x["households"] = hhs
+	x["public_stock"] = Array(cz.pub)
 
 func econ_stock(r: int) -> int:
 	return int(stock[r]) if r >= 0 and r < stock.size() else 0
@@ -3118,6 +3415,8 @@ func canonical_keys() -> PackedStringArray:
 		k.append("sandbox")
 	if econ != null and econ.chartered():
 		k.append("econ")
+	if mil != null and not mil.is_empty():
+		k.append("mil")
 	k.sort()
 	return k
 
@@ -3175,6 +3474,9 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 		"econ":
 			if econ != null and econ.chartered():
 				v = econ.to_dict()
+		"mil":
+			if mil != null and not mil.is_empty():
+				v = mil.to_dict()
 	return JSON.stringify(v, "", true)
 
 ## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.

@@ -679,6 +679,7 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 		tax = e.gov.collect(acct, F.mulbp(pq, int(e.gov.tax_bp("profit", -1))), DE.Tag.TAX_PROFIT, DE.Cause.TAX)
 	tax_last[fid] = tax
 	var after := pq - tax
+	var paid := 0
 	if status[fid] == DE.FS_ACTIVE and after > 0:
 		var cash: int = lg.bal(acct)
 		var res := reserve(fid)
@@ -692,6 +693,8 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 			div = mini(div, cash - res)
 			if div > 0:
 				_pay_out(e, fid, acct, div, DE.Tag.DIVIDEND, DE.Cause.EARNINGS)
+				paid = div
+	e.exchange.note_dividend(fid, paid)     # the listed stock's dividend yield (a no-op for private firms)
 	loss_q[fid] = loss_q[fid] + 1 if pq < 0 else 0
 	low_util_q[fid] = low_util_q[fid] + 1 if util_ema[fid] < SHRINK_UTIL_BP else 0
 	if pq > 0:

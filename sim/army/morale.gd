@@ -37,8 +37,10 @@ func morale_tick(u: int, secs: int) -> void:
 	var w := wound(u)
 	spe[u] = spd[u] * int(AD.WOUND_SPEED_PCT[w]) / 100 * (20000 - fat[u]) / 20000
 	var sq := squad[u]
+	var frm := 0     # squads.form[sq], read once (each read is a dynamic property lookup on the untyped squads)
 	if sq >= 0:
-		spe[u] = spe[u] * FORM_T[squads.form[sq] * FT_N + FT_SPEED] / 100
+		frm = squads.form[sq]
+		spe[u] = spe[u] * FORM_T[frm * FT_N + FT_SPEED] / 100
 	if (flags[u] & AD.F_NO_ROUT) != 0:
 		morale[u] = AD.MORALE_MAX
 		return
@@ -53,10 +55,10 @@ func morale_tick(u: int, secs: int) -> void:
 	var loc2 := AD.LOCAL_R * AD.LOCAL_R
 	var head: PackedInt32Array = spatial.fhead
 	var nxt: PackedInt32Array = spatial.fnxt
-	var sh: int = spatial.fshift
-	var msk: int = spatial.fmask
-	var bt: int = spatial.bits
-	var fbt: int = spatial.fbits
+	var sh: int = SP_FSHIFT
+	var msk: int = SP_FMASK
+	var bt: int = SP_BITS
+	var fbt: int = SP_FBITS
 	var cx := xu >> sh
 	var cy := yu >> sh
 	var fx := xu - (cx << sh)
@@ -98,7 +100,12 @@ func morale_tick(u: int, secs: int) -> void:
 			mine = true
 			if cf >= 0:
 				fcl = cls[cf]
-		var oy := j % nr - rr
+		# rows nearest first (oy = 0, -1, 1, -2, 2, ...): u's own chains reach fcap friends and own >= foe sooner, so
+		# the walk stops earlier (no result depends on the order, see above)
+		var k := j % nr
+		var oy := (k + 1) >> 1
+		if (k & 1) != 0:
+			oy = -oy
 		var ey := 0
 		if oy > 0:
 			ey = (oy << sh) - fy
@@ -162,7 +169,7 @@ func morale_tick(u: int, secs: int) -> void:
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:
-		t += FORM_T[squads.form[sq] * FT_N + FT_COH]
+		t += FORM_T[frm * FT_N + FT_COH]
 		var ld: int = squads.leader[sq]
 		if ld >= 0 and ld != u and state[ld] != AD.St.DOWNED and state[ld] != AD.St.FREE:
 			var lx := Defs.wrap_delta_sub(x[ld], x[u])
@@ -197,12 +204,16 @@ func morale_tick(u: int, secs: int) -> void:
 	var fl_pen := AD.FLANKED_MORALE if now - flank_t[u] <= AD.FLANK_MEMORY else 0
 	if sq >= 0 and squads.flank[sq] != 0:
 		fl_pen = AD.TWO_FIRES_MORALE    # the whole squad: pinned in front, foes on its back
-	if sq >= 0 and fl_pen < AD.FLANKED_MORALE:
-		fl_pen = maxi(fl_pen, mini(AD.FLANKED_MORALE, AD.FLANKED_MORALE * AD.FLANK_SHARE * _flanked_n(sq) / maxi(1, squads.size(sq))))
+	# (_sqft, combat.gd: no member of sq struck from behind lately -> no share, without walking the members; a share
+	# of 0 struck is 0, which leaves fl_pen >= 0 as it is)
+	if sq >= 0 and fl_pen < AD.FLANKED_MORALE and sq < _sqft.size() and now - _sqft[sq] <= AD.FLANK_MEMORY:
+		var fln := _flanked_n(sq)
+		if fln > 0:
+			fl_pen = maxi(fl_pen, mini(AD.FLANKED_MORALE, AD.FLANKED_MORALE * AD.FLANK_SHARE * fln / maxi(1, squads.size(sq))))
 	t -= fl_pen
 	if own > 0 and foe > own:
 		var pen := mini(AD.OUTNUMBER_MAX, (foe * 10000 / own - 10000) / AD.OUTNUMBER_DIV)
-		if elev[u] > 0 or (los.walls != null and _by_wall(u)) or (sq >= 0 and FORM_T[squads.form[sq] * FT_N + FT_ALLR] != 0):
+		if elev[u] > 0 or (los.walls != null and _by_wall(u)) or (sq >= 0 and FORM_T[frm * FT_N + FT_ALLR] != 0):
 			pen = pen * AD.FORTIFIED_OUTNUMBER_PCT / 100    # on high ground, at a wall or in closed ranks: numbers frighten less
 		t -= pen
 	t -= supp[u] * AD.SUPP_MORALE
@@ -252,9 +263,9 @@ func rout(u: int) -> void:
 	var c2 := AD.CONTAGION_R * AD.CONTAGION_R
 	var head: PackedInt32Array = spatial.head
 	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
-	var bt: int = spatial.bits
+	var sh: int = SP_SHIFT
+	var msk: int = SP_MASK
+	var bt: int = SP_BITS
 	var cx := xu >> sh
 	var cy := yu >> sh
 	for oy in 3:

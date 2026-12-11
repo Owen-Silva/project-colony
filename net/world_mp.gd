@@ -2,11 +2,13 @@ extends RefCounted
 ## MP-NET: the host's private record of one multiplayer world, user://worlds/<id>/mp.json (never in world.json, never
 ## sent to anyone): the invite code, which player key owns which colony (sha256(key) -> pid), and the banned keys.
 ## {"code": "ABCD-EFGH", "players": {"<sha256 hex>": pid}, "banned": ["<sha256 hex>"], "created": unix seconds,
-##  "claims": {"<pid>": {"code": "ABCD-EFGH", "expires": unix seconds}}, "moved": ["<sha256 hex>"]}
+##  "claims": {"<pid>": {"code": "ABCD-EFGH", "expires": unix seconds}}, "moved": ["<sha256 hex>"], "settings": {"pvp": true}}
 ## Claims (move a colony to a new PC): the host makes a one-time claim code for one colony; a hello carrying it binds
 ## that colony to the new key and the old key lets go. One per colony (a new one replaces it), CLAIM_TTL real seconds,
 ## gone on first use or cancel. Pending claims are kept in mp.json across host sessions (an mp.json without "claims"
 ## = none). Host-only data: never in world.json, the sim, the lockstep hash or any message to another player.
+## "settings" = the host's lobby settings (SETTINGS_DEFAULT; optional: a missing key or file = the default). They reach
+## the sim only as WORLD commands the host grants (net/session.gd, MP_CONTRACT "Lobby settings").
 ## Only the host reads or writes it. path "" = kept in memory only (tests, tools).
 ## Links (lane server-mode: "Link another PC"): a link code ADDS a key to a colony (the colony's other keys keep it),
 ## so one player can play from two PCs (one connection at a time). Several key hashes may map to one pid in
@@ -27,6 +29,13 @@ var linked := {}           # key hash -> unix seconds it was linked to its colon
 var links := {}            # pid (int) -> {"code": "ABCD-EFGH", "expires": unix seconds}: pending link codes
 
 const CLAIM_TTL := 86400   # a claim code works for 24 h of real time
+var settings := defaults()  # lobby settings (host only): key -> value, only SETTINGS_DEFAULT keys, each of its type
+
+## Lobby settings and their defaults. "difficulty" joins here later (wave 2); only "pvp" is wired.
+const SETTINGS_DEFAULT := {"pvp": true}
+
+static func defaults() -> Dictionary:
+	return SETTINGS_DEFAULT.duplicate(true)
 
 static func path_for(world_id: String) -> String:
 	return "user://worlds/%s/mp.json" % world_id
@@ -55,6 +64,7 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 	moved = []
 	linked = {}
 	links = {}
+	settings = defaults()
 	if path != "" and FileAccess.file_exists(path):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
 		if typeof(d) == TYPE_DICTIONARY:
@@ -79,6 +89,7 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 			if typeof(mv) == TYPE_ARRAY:
 				for k in mv:
 					moved.append(String(k))
+			_load_settings(d.get("settings", {}))
 			return false
 	created = int(Time.get_unix_time_from_system())
 	if legacy != "" and FileAccess.file_exists(legacy):
@@ -117,11 +128,45 @@ func save() -> void:
 	if f != null:
 		var d := {"code": code, "players": players, "banned": banned, "created": created, "claims": _wire(claims),
 			"moved": moved}
+		if settings != defaults():   # (only once a setting left its default: an untouched world keeps the old shape)
+			d["settings"] = settings
 		if not linked.is_empty():   # (only once a PC was linked: a world without links keeps the old shape)
 			d["linked"] = linked
 		if not links.is_empty():
 			d["links"] = _wire(links)
 		f.store_string(JSON.stringify(d, "\t"))
+
+## Known keys only, each kept as its default's type (bool / int); anything else in the file is ignored.
+func _load_settings(st) -> void:
+	if typeof(st) != TYPE_DICTIONARY:
+		return
+	var keys := SETTINGS_DEFAULT.keys()
+	keys.sort()
+	for k in keys:
+		if not st.has(k):
+			continue
+		var v = st[k]
+		match typeof(SETTINGS_DEFAULT[k]):
+			TYPE_BOOL:
+				if typeof(v) == TYPE_BOOL or typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+					settings[k] = bool(v)
+			TYPE_INT:
+				if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+					settings[k] = int(v)
+
+## A lobby setting's value (its default when unset; null for an unknown key).
+func setting(k: String):
+	return settings.get(k, SETTINGS_DEFAULT.get(k))
+
+## Set a known lobby setting and save. Returns true when the value changed (false: unknown key or the same value).
+func set_setting(k: String, v) -> bool:
+	if not SETTINGS_DEFAULT.has(k) or typeof(v) != typeof(SETTINGS_DEFAULT[k]):
+		return false
+	if settings.has(k) and settings[k] == v:
+		return false
+	settings[k] = v
+	save()
+	return true
 
 ## The colony this key owns, or -1.
 func pid_of(kh: String) -> int:

@@ -13,6 +13,10 @@ const MenuBarUI = preload("res://ui/menu_bar.gd")
 const Console = preload("res://ui/console.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const Goals = preload("res://sim/goals.gd")
+const Raids = preload("res://sim/army/raids.gd")   # v0.2.0: bandit raids (army wave 1)
+const Barracks = preload("res://sim/army/barracks.gd")   # army-ui: the Army screen's Recruit rules
+const TitleMenu = preload("res://ui/title_menu.gd")   # army-ui: the Host column's PvP note
 const Overview = preload("res://ui/overview.gd")
 const Hazards = preload("res://sim/hazards.gd")
 
@@ -105,6 +109,7 @@ static func build() -> String:
 		_population(),
 		_citizens(),
 		_tech(),
+		_goals(),
 		_power_industry(),
 		_economy(),
 		_trade_civs(),
@@ -209,6 +214,18 @@ static func _tech() -> String:
 		out.append("- **%s** (%s): %s" % [n.name, "; ".join(bits), n.desc])
 	return lines(out)
 
+## Lane goal-cards: the goal cards and their checklists, straight from sim/goals.gd.
+static func _goals() -> String:
+	var out: Array = ["## Goal cards", ""]
+	out.append("With no goal chosen, the game offers up to %d goal cards on the left of the screen; pick one and it becomes a checklist that stays on screen, with the next missing step marked. Goals are optional: close the cards with x (a Goals button brings them back) or drop a chosen goal with x at any time. When the cards have no room on the left (the Controls card or the STORAGE FULL banner is in the way), a small Goals button waits in their place; pressing it always shows the choice: it puts the Controls card away and, if that is not enough, shows the cards without their descriptions, or as a panel in the middle of the screen (Esc or a click outside closes it). Cards come from your current stage first, then earlier stages: stage 1 until you have beds, stage 2 once you have beds, stage 3 once any tech is researched. Goals you have finished or already meet are not offered. A step stays ticked once met. The goal is checked every %s of game time; when every step is ticked it counts as done, a toast and the Milestones alert chime play, and new cards appear. Goals give no reward. In a shared game each player has their own goal, and the Players list shows each player's goal and how many they have finished." % [Goals.OFFER_N, t(Goals.CHECK_TICKS)])
+	out.append("")
+	for cd in Goals.CARDS:
+		var st: Array = []
+		for x in cd.steps:
+			st.append(Goals.step_text(x))
+		out.append("- **%s** (stage %d): %s %s." % [cd.name, int(cd.tier), cd.desc, "; ".join(st)])
+	return lines(out)
+
 static func _controls() -> String:
 	var out: Array = ["## Controls and menus", ""]
 	out.append("The controls card (More > Controls) shows:")
@@ -220,7 +237,7 @@ static func _controls() -> String:
 	var hints := {
 		"economy": "locked (hint \"%s\") until the town is chartered; key G is the same as 6" % MenuRegistry.HINT_ECONOMY,
 		"trade": "locked (hint \"%s\") until you meet another civilization" % MenuRegistry.HINT_TRADE,
-		"army": "always locked (hint \"%s\"); there is no army screen yet" % MenuRegistry.HINT_ARMY,
+		"army": "the Army screen: Recruit, Squads, Supply, Raids, Relations and Defences tabs (see Army)",
 		"build": "Build mode (also E for the full picker)", "command": "also V", "map": "also M", "people": "also Tab", "tech": "also R"}
 	for i in MenuRegistry.ORDER.size():
 		var id := String(MenuRegistry.ORDER[i])
@@ -287,7 +304,7 @@ static func _intro() -> String:
 	out.append("- Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.")
 	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).")
 	out.append("- Trade: the Trade menu opens on first contact with another civilization.")
-	out.append("- Army (stage 5): not in the game yet; the Army menu stays locked.")
+	out.append("- Army (stage 5): the Army menu is open from the start: build a Barracks, recruit soldiers, order their squads on the map, and build walls, gates, towers, turrets and traps against bandit raids (see Army).")
 	return lines(out)
 
 static func _difficulty() -> String:
@@ -549,7 +566,7 @@ const Charter = preload("res://sim/charter.gd")
 static func _economy() -> String:
 	var out: Array = ["## Economy (stage 4)", ""]
 	out.append("- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says \"%s\". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press \"Sign the town charter\", then \"Sign it\" (or \"Not yet\"). Signing can't be undone. With fewer than %d people it warns that businesses start slowly (%d or more is better), but you can still sign. Without a finished Town Hall the charter is refused (\"Build the Town Hall first: the charter is signed there.\" or \"Finish the Town Hall first: the charter is signed there.\"). After signing, the panel names the new money and points to the Economy menu (G)." % [MenuRegistry.HINT_ECONOMY, Charter.WARN_POP, Charter.WARN_POP])
-	out.append("- With citizens on (self-running families), the charter can't be signed yet: \"%s\" In a sandbox world with citizens off the charter needs no Town Hall, and a \"Developed town\" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once." % Charter.CITIZENS_REASON)
+	out.append("- With citizens on (self-running families), signing hands the town to the economy: \"%s\" Each family workplace keeps its workers as the family's business (the town shows one worker per %d in the economy, up to the building's places); homes stay with their families; public buildings stay public. The Government screen's rations, levy, shelter grant and bounties are refused after that: use the Economy menu's benefits, taxes and subsidies. In a sandbox world with citizens off the charter needs no Town Hall, and a \"Developed town\" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once." % [Charter.CITIZENS_NOTE, Colony.ECON_SCALE])
 	out.append("- The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as %d citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin." % Colony.ECON_SCALE)
 	out.append("- Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.")
 	out.append("- Time: one economy hour is %s, one economy day is a game day (%s), a quarter is 3 days, a year %d days." % [t(DE.HOUR_TICKS), t(Defs.DAY_TICKS), LC.YEAR_DAYS])
@@ -595,8 +612,34 @@ static func _trade_civs() -> String:
 
 static func _army() -> String:
 	var out: Array = ["## Army (stage 5)", ""]
-	out.append("- Not playable in this version. The Army menu (slot 8) is locked with \"%s\", and nothing in normal play unlocks it; in a sandbox world it says \"%s\". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers." % [MenuRegistry.HINT_ARMY, MenuRegistry.HINT_BUILDING])
+	out.append("- Bandit raids: bandit camps appear %d to %d tiles from each colony (one at first, up to %d per colony as the days pass). From game day %d on Chill (day %d on Hard) a camp may send a raid; Peaceful worlds have no raids. A new colony is not raided during its first %d game days, and a colony whose player has been offline for %d real minutes is not raided while they stay away." % [
+		Raids.CAMP_DIST_MIN, Raids.CAMP_DIST_MAX, Raids.CAMPS_PER_COLONY_MAX, Raids.FIRST_RAID_DAY[Defs.Difficulty.CHILL],
+		Raids.FIRST_RAID_DAY[Defs.Difficulty.HARD], Raids.PROTECTION_DAYS, Raids.OFFLINE_GRACE_TICKS / (60 * 30)])
+	out.append("- When a raid arrives, News says \"Bandits are raiding your colony (<n> of them).\" The bandits walk to the colony's home, take a share of its stock and walk back to their camp. On Chill they are thieves and take at most %d%% of the stock per raid; on Hard there is no cap and they come to fight." % Raids.LOOT_CAP_PCT[Defs.Difficulty.CHILL])
+	out.append("- The hero's attack only hits creatures; soldiers are what fight bandits (and other players, see Multiplayer).")
+	out.append("- The Army screen (slot 8, key 8) has six tabs: Recruit, Squads, Supply, Raids, Relations and Defences.")
+	var bar_cost: Array = []
+	var bc: Array = Defs.bdef(Barracks.KIND).get("cost", [])
+	for r in mini(bc.size(), Defs.RES_COUNT):
+		if int(bc[r]) > 0:
+			bar_cost.append("%d %s" % [int(bc[r]), res_name(r)])
+	var classes: Array = []
+	for row in Barracks.CLASSES:
+		classes.append(String(row.id).capitalize())
+	out.append("- Recruit: soldiers train at a Barracks (3x3, costs %s; \"Place Barracks\" on this tab). Pick a finished barracks, a class (%s) and how many (1 to %d per order), then \"Recruit\". Recruits are adults from your colony, free ones first; the colony always keeps at least %d workers, so an order that would leave fewer is refused. Training takes %d game days, and recruits fight at half strength until trained. Recruits form squads by class, up to %d soldiers per squad." % [
+		", ".join(bar_cost), ", ".join(classes), Barracks.RECRUIT_MAX_PER_CMD, Barracks.WORK_FLOOR_MIN, Barracks.TRAIN_DAYS, Barracks.SQUAD_SIZE])
+	out.append("- Squads: every squad you own, with its formation (Line, Column, Tight, Loose), its stance (Hold fire, Defensive, Aggressive), Select, and Discharge (press again to confirm; the soldiers go back to being colonists). Supply shows each squad's food (days left, \"OUT OF SUPPLY\" in red) and ammunition and each gun turret's ammo, Raids shows raids on your colony and the bandit camps, Relations shows the other players.")
+	out.append("- Defences: palisade, stone wall, gate, stone gate, watchtower, gun turret (needs %s) and spike trap (needs %s), each with its cost; \"Place\" picks one. Palisades, stone walls and spike traps are laid in a line: press on the first tile and drag to the last. Gates, towers and turrets go one per click; the barracks goes once and the tool closes. Every tile shows green (can go) or red (cannot), with the reason under the cursor (for example \"too far from your colony\"). Right-click or Esc stops placing." % [
+		_tech_name(String(Defs.bdef("gun_turret").get("tech", ""))), _tech_name(String(Defs.bdef("spike_trap").get("tech", "")))])
+	out.append("- Ordering soldiers: click one of your soldiers (in the world or on the map), or its squad chip in the strip above the menu bar, to select its squad; Shift+click adds or removes a squad; double-click a chip to look at the squad. Then right-click the ground to move there, or an enemy to attack it. Shift+right-click queues the order after the current ones, Ctrl+right-click moves but fights on the way, and a right-drag draws a line the squad forms up along. Selected squads show a ring and their order path. The chip strip has Hold, Stop and Retreat for the selected squads. While the map is open, keys 1-9 pick squad chips (in the world view they stay the menu keys). Esc first closes the Army screen, then stops placing, then drops a drag, then drops the squad selection.")
+	out.append("- Swimming: you and your soldiers can swim across rivers and lakes (slowly, at %d%% speed, and they can't fight, build or garrison while in water); wagons, guns and other wheeled units need bridges, which come later, and stop at the bank. Breath runs out after about %d tiles of swimming: then the swimmer starts to drown, losing %d%% of its health every second until it reaches land (a drowned soldier dies; the hero is knocked out and wakes at base). On land breath comes back in about %d seconds. A move order that needs more than %d tiles of open water in a row is refused, and a move never ends in water (soldiers stop on the nearest land). Colonists and animals never swim." % [Defs.SWIM_SPEED_PCT, Defs.HERO_BREATH_TICKS * Defs.HERO_SPEED * Defs.SWIM_SPEED_PCT / 100 / Defs.SUB, Defs.DROWN_PCT_PER_SEC, Defs.BREATH_REFILL_TICKS / Defs.TICK_RATE, Defs.SWIM_RUN_MAX])
 	return lines(out)
+
+static func _tech_name(id: String) -> String:
+	for row in Tech.NODES:
+		if String(row.id) == id:
+			return String(row.name)
+	return id
 
 static func _sandbox_saves() -> String:
 	var out: Array = ["## Worlds, saving and sandbox", ""]
@@ -631,6 +674,8 @@ static func _why() -> String:
 
 const Player = preload("res://sim/player.gd")
 const Session = preload("res://net/session.gd")
+const Lockstep = preload("res://net/lockstep.gd")   # lane letters-net: the letter rate limit
+const Letters = preload("res://sim/letters.gd")     # lane letters: couriers and gifts
 
 static func _multiplayer() -> String:
 	var out: Array = ["## Multiplayer", ""]
@@ -646,6 +691,12 @@ static func _multiplayer() -> String:
 	out.append("- Time in a shared world: pause, speed and difficulty apply to everyone. The host (or a server's admin) changes them at once. When a guest pauses, speeds up or changes the difficulty, the host (on a server, its admin) gets a card \"<name> asks to pause the world\" (or set the speed, or the difficulty) with Allow and Deny; it waits %d seconds. A guest's resume or slow-down happens at once. The Esc menu does not pause a shared world: it is titled \"Menu\" and says \"The world keeps running in multiplayer.\" Sleep (Z) is off. Cheat commands are host only (\"Only the host can use cheats in multiplayer.\"); /help and /seed work for everyone." % Session.ASK_SECONDS)
 	out.append("- Kick and ban (host's Players panel): Kick removes an online player now; they see \"You were kicked.\", their colony stays and they can rejoin. Ban asks first (\"Ban for good?\": \"Press again to ban <name> for good. Their colony stays.\"); the banned player sees \"You were banned from this world.\", can never join it again, and that world's Rejoin row is removed from their list. The panel also shows the invite code with Copy, and \"New invite code\": a new code stops the old one for new players; everyone with a colony there can still rejoin.")
 	out.append("- Moving a colony to a new PC: the host presses \"Move to new PC\" on that player's row to get a one-time claim code (Copy, Cancel). The player types it in the Claim code box on the Multiplayer page and joins. It works once, for 24 hours; after that the old PC can't play that colony (\"The host moved your colony to another PC.\"). A bad code says \"Wrong claim code. Check it, or ask the host for a new one (each code works once).\" or \"That claim code has expired. Ask the host for a new one.\" The host's own colony can't be moved this way. \"Link another PC\" on a player's row makes a one-time link code instead: typed the same way, it adds the other PC, and after that both PCs can play the colony (linked PCs are listed with Remove). On a server the admin can link its own colony this way too.")
-	out.append("- There is no player-to-player chat. The T console only runs commands (anything else is \"Unknown command\").")
-	out.append("- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.")
+	out.append("- Players list with ping: in multiplayer, hold Tab (or the ` key above it) to see every player in the world: colour, name, civilization, signal bars and ping in ms, and \"waiting\" next to anyone the world is waiting for. It hides when you let go. A quick tap of Tab still opens the People screen. In single player Tab only opens People.")
+	out.append("- There is no chat box: players talk by letters, and a letter has to be carried. The T console only runs commands (anything else is \"Unknown command\").")
+	out.append("- Letters and couriers (multiplayer only): press L to open your letters. Write up to %d characters of plain text to another player's colony; you can add a gift of up to %d units of one resource from your storage (the goods leave your storage when the courier sets off). One of your colonists becomes the courier and walks the letter there: about %s per 100 tiles, so a neighbour 250 to 300 tiles away gets it in about 2 to 3 minutes at normal speed, more on a winding route. You can have %d couriers on the road at once, and a colony needs more than one colonist to send one. Letters reach a player who is offline too; they read it when they come back. Each player keeps their last %d letters." % [Letters.MAX_TEXT, Letters.GIFT_CAP, s(100 * Letters.STEP_T / 30), Letters.MAX_OUT, Letters.KEEP])
+	out.append("- A courier is easy to spot: a colonist in a courier's outfit with a letter satchel and a small pennant in the sending colony's colour, labelled \"Courier\" with the sending colony's name, and an envelope in that colour on the map and minimap. Everyone can see where a courier is from; only the sender and the recipient see where it is going.")
+	out.append("- Letter notes: \"Your courier left for <name>'s colony\" (\" with 20 logs\" when it carries a gift), \"A letter from <name> arrived (L to read)\", \"<name> sent you 20 logs\" (if your storage is full: \"K fit in storage, M went back\" or \"none fit in storage, so it all went back\"; what doesn't fit rides back home with the courier), \"Your courier is back from <name>'s colony\". Sending too fast says \"Slow down: one letter every 10 seconds.\" (%d letters at once, then one every %d seconds)." % [Lockstep.LETTER_BURST, Lockstep.LETTER_EVERY / Lockstep.TURN_HZ])
+	out.append("- With PvP on, another player's soldiers standing near a courier's road can stop it: the letter and any gift are lost (on Hard the courier dies; otherwise it is knocked out and walks home). The sender sees \"Your courier to <name> never arrived.\" and the soldiers' owner sees \"Your soldiers stopped a courier from <name>'s colony.\"")
+	out.append("- The in-game helper only knows how many letters you have, who they are to or from, and whether they arrived; it never sees what a letter says, and never sees other players' letters.")
+	out.append("- PvP (fighting other players): the Host a World column has a \"PvP\" row with On and Off (On by default). The choice is saved with the world, and \"Run as server\" uses it too. With PvP on, soldiers can fight other players' soldiers and attack their colonies; %s Peaceful worlds always have PvP off." % TitleMenu.PVP_NOTE)
 	return lines(out)

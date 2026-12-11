@@ -83,6 +83,11 @@ var brk := PackedInt32Array()       # wall tile key it is breaking, -1 none
 var spe := PackedInt32Array()       # effective speed SUB/tick (wounds, fatigue, formation; updated once a second)
 var stand := PackedInt32Array()     # 1 = standing in reach of its target (skips the per-tick check while cooling down)
 var closing := PackedInt32Array()   # 1 = WARM, closing in on its target: acts every tick until its next warm step
+## Swimming (v0.2.0). Outside FIELDS so a save / hash with nobody swimming is unchanged: `air` is saved and hashed
+## only when some row's is non-zero (Army.to_dict / canonical); `swm` and `wet` are derived.
+var swm := PackedInt32Array()       # 1 = this kind swims (AD.can_swim: foot, riders, bandits; never beasts or wheels)
+var wet := PackedInt32Array()       # 1 = standing in water (cached on tile change)
+var air := PackedInt32Array()       # breath used, in 1/BREATH_REFILL_TICKS ticks (0 = full; >= ARMY_BREATH_TICKS * REFILL = empty)
 
 func _grow(want: int) -> void:
 	if want <= cap:
@@ -95,6 +100,9 @@ func _grow(want: int) -> void:
 		a.resize(c)
 	strv.resize(c)
 	strh.resize(c)
+	swm.resize(c)
+	wet.resize(c)
+	air.resize(c)
 	cap = c
 
 ## A fresh row for `kind` (index into ArmyDefs.UNITS) at SUB position (px, py). Lowest free id first.
@@ -124,6 +132,7 @@ func alloc(k: int, fac: int, px: int, py: int) -> int:
 	aware[u] = 0; fired[u] = -AD.REVEAL_TICKS - 1; flank_t[u] = -AD.FLANK_MEMORY - 1; down_t[u] = 0
 	slot[u] = -1; mmask[u] = 0; stuck[u] = 0; los_ok[u] = 0; los_a[u] = -1; los_b[u] = -1; run[u] = 0
 	lod[u] = AD.Lod.HOT; stand[u] = 0; closing[u] = 0; wait_t[u] = 0; elev[u] = 0; conc[u] = 0; tk[u] = -1; brk[u] = -1
+	swm[u] = 1 if AD.can_swim(cls[u], fac, flags[u]) else 0; wet[u] = 0; air[u] = 0
 	live += 1
 	return u
 
@@ -193,6 +202,9 @@ func rows_from_dict(d: Dictionary) -> void:
 		set(f, PackedInt32Array())
 	strv = PackedInt64Array()
 	strh = PackedInt32Array()
+	swm = PackedInt32Array()
+	wet = PackedInt32Array()
+	air = PackedInt32Array()
 	var hn := int(d.get("n", 0))
 	_grow(maxi(hn, 1))
 	n = hn

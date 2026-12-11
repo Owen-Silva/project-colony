@@ -62,6 +62,7 @@ var _others: Array = []          # pooled rigs of the other heroes {"n","sh","le
 var _hv := PackedInt32Array()    # scratch: one hero's values (HV_* order), filled by _read_hero (no per-frame allocation)
 var _names = null                # HeroNames (on its own CanvasLayer): every present hero's name in its owner colour
 var _names_layer: CanvasLayer = null
+var wp_markers = null            # lane letters-int: game/waypoint_markers.gd (main sets it); name plates step off its pins/labels
 var _flags := {}                 # pid -> Sprite2D: the owner standard planted behind that colony's landing crate
 var _mp_shown := false           # any MP extra is up (so leaving MP parks them once, and N=1 never looks)
 var _name_n := 0                 # name plates this frame
@@ -520,11 +521,42 @@ func _update_hero() -> void:
 		var down: bool = sim.hero_down > 0
 		var moving: bool = sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y
 		_pose_hero(n, _hero_shadow, down, moving, sim.hero_swing > 0 or sim.hero_work > 0 and sim.hero_gather >= 0, sim.hero_cold > 0)
+		_hero_wet = not down and _in_water(sim.hero_x, sim.hero_y)
 	else:
 		_pose_hero(n, _hero_shadow, h.down > 0, h.x != h.prev_x or h.y != h.prev_y, h.swing > 0 or h.work > 0 and h.gather >= 0, h.cold > 0)
+		_hero_wet = h.down <= 0 and _in_water(h.x, h.y)
 	if absf(hero_face.x) > 0.01:
 		_hero_left = hero_face.x < 0
 	_face(n, _hero_left)
+	_wet(n, _hero_shadow, _hero_wet, 0)
+
+# --- Swimming (swim lane): a hero in water shows waist-deep (the sprite clipped at the water line and sunk to it),
+# bobbing gently, with a ripple ring round the waist (_hero_extras). Derived from the hero's tile, so every player
+# sees every hero swim with no extra state on the wire.
+const HERO_WAIST := 12.0         # art px above the feet where the water line cuts the hero
+var _hero_wet := false
+static var _wet_mat: ShaderMaterial = null
+
+static func wet_material() -> ShaderMaterial:
+	if _wet_mat == null:
+		var sh := Shader.new()
+		sh.code = "shader_type canvas_item;\nuniform float cut = -12.0;\nvarying float wl_y;\n" \
+			+ "void vertex() { wl_y = VERTEX.y; }\nvoid fragment() { if (wl_y > cut) { discard; } }\n"
+		_wet_mat = ShaderMaterial.new()
+		_wet_mat.shader = sh
+		_wet_mat.set_shader_parameter("cut", -HERO_WAIST)
+	return _wet_mat
+
+func _in_water(x: int, y: int) -> bool:
+	return sim.world.tile(x >> 8, y >> 8) == Defs.Terrain.WATER
+
+func _wet(n: AnimatedSprite2D, sh: Sprite2D, wet: bool, phase: int) -> void:
+	if wet:
+		n.material = wet_material()
+		n.position.y += HERO_WAIST + roundf(sin(Time.get_ticks_msec() * 0.004 + phase) * 1.2)
+		sh.visible = false
+	elif n.material != null:
+		n.material = null
 
 ## One hero's pose (mine and every other player's: the same art and animations).
 func _pose_hero(n: AnimatedSprite2D, sh: Sprite2D, down: bool, moving: bool, attacking: bool, cold: bool) -> void:
@@ -617,7 +649,7 @@ func _update_others() -> void:
 	var n: int = sim.players.size()
 	while _others.size() < n - 1:
 		var nr := {"n": _anim("hero", "idle"), "sh": art.make_sprite("shadow/m"), "left": false, "p": Vector2.ZERO,
-			"on": false, "hp": 0, "down": 0, "swing": 0}
+			"on": false, "hp": 0, "down": 0, "swing": 0, "wet": false}
 		ysort.add_child(nr.n)
 		shadows.add_child(nr.sh)
 		_others.append(nr)
@@ -648,6 +680,8 @@ func _update_others() -> void:
 		_pose_hero(nd, sh, _hv[HV_DOWN] > 0, dx != 0 or _hv[HV_Y] != _hv[HV_PY],
 			_hv[HV_SWING] > 0 or _hv[HV_WORK] > 0 and _hv[HV_GATHER] >= 0, _hv[HV_COLD] > 0)
 		_face(nd, r.left)
+		r.wet = _hv[HV_DOWN] <= 0 and _in_water(_hv[HV_X], _hv[HV_Y])
+		_wet(nd, sh, r.wet, pid)
 		r.p = p
 		r.on = true
 		r.hp = _hv[HV_HP]
@@ -684,11 +718,43 @@ func _draw_names(ci: CanvasItem) -> void:
 	var inv := 1.0 / maxf(zoom, 0.01)
 	var fs := PixelFont.size_for(s)
 	var font := PixelFont.get_font_outlined()
+	var marks: Array = wp_markers.mark_rects() if wp_markers != null else []
+	var xf := ci.get_global_transform_with_canvas() if not marks.is_empty() else Transform2D.IDENTITY
 	for i in _name_n:
 		var pid := _name_pid[i]
-		ci.draw_set_transform(_name_pos[i], 0.0, Vector2(inv, inv))
+		var at: Vector2 = _name_pos[i]
+		if not marks.is_empty():
+			# Lane letters-int: a plate over a waypoint pin or its name/distance steps aside (screen px, then back).
+			var sp: Vector2 = xf * at
+			var w: float = _name_w[pid] * s
+			var off := plate_spot(Rect2(sp.x - w * 0.5, sp.y - fs, w, fs + s), marks, 2.0 * s)
+			if off != Vector2.ZERO:
+				at = (xf.affine_inverse() * (sp + off)).round()
+		ci.draw_set_transform(at, 0.0, Vector2(inv, inv))
 		ci.draw_string(font, Vector2(-_name_w[pid] * s * 0.5, 0.0), _name_txt[pid], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, _name_col[i])
 	ci.draw_set_transform(Vector2.ZERO)
+
+## Lane letters-int: where a name plate's box (screen px) goes so it meets none of `marks`: as is, else just right
+## of the marks it meets, else just left, else just above; all blocked = right. Returns the offset to add.
+static func plate_spot(box: Rect2, marks: Array, gap: float) -> Vector2:
+	var hit := Rect2()
+	for m: Rect2 in marks:
+		if m.intersects(box):
+			hit = m if hit.size == Vector2.ZERO else hit.merge(m)
+	if hit.size == Vector2.ZERO:
+		return Vector2.ZERO
+	var tries := [Vector2(hit.end.x + gap - box.position.x, 0.0), Vector2(hit.position.x - gap - box.end.x, 0.0),
+		Vector2(0.0, hit.position.y - gap - box.end.y)]
+	for t: Vector2 in tries:
+		var b := Rect2(box.position + t, box.size)
+		var free := true
+		for m: Rect2 in marks:
+			if m.intersects(b):
+				free = false
+				break
+		if free:
+			return t
+	return tries[0]
 
 ## Each colony's owner standard (OwnerArt: a flag in the owner's colour) planted behind its landing crate. PvP fog:
 ## a rival's standard only once I have explored its crate's tile.
@@ -848,16 +914,23 @@ func _bar(at: Vector2, f: float, col: Color) -> void:
 func _draw_hero_extras() -> void:
 	var h = _my_hero()
 	if h == null:
-		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp)
+		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp, _hero_wet)
 	else:
-		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp)
+		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp, _hero_wet)
 	for r in _others:   # empty at N=1
 		if r.on:
-			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp)
+			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp, r.wet)
 
-func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int) -> void:
+func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int, wet: bool = false) -> void:
 	if down > 0:
 		return
+	if wet:              # swimming: a ripple ring at the water line and a wake ring spreading from it
+		var ph := fposmod(Time.get_ticks_msec() * 0.0009, 1.0)
+		draw_set_transform(at + Vector2(0, -1), 0.0, Vector2(1.0, 0.38))
+		draw_arc(Vector2.ZERO, 15.0 + 8.0 * ph, 0.0, TAU, 28, Color(0.86, 0.95, 1.0, 0.45 * (1.0 - ph)), 2.0)
+		draw_arc(Vector2.ZERO, 11.0, 0.0, TAU, 24, Color(0.86, 0.95, 1.0, 0.85), 2.4)
+		draw_set_transform(Vector2.ZERO)
+		at.y += HERO_WAIST   # the health bar rides down with the sunk sprite
 	if swing > 0:
 		var f := 1.0 - float(swing) / 6.0
 		var ang := face.angle()
