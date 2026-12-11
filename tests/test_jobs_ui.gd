@@ -93,6 +93,14 @@ func scene_test_jobs_ui_chip_counts(t) -> void:
 		n += int(a != null)
 	t.check(p[0] == n, "chip total %d = the colony's people %d (families' members: %d)" % [p[0], n, UiApi.people(s)])
 	t.check(p[0] > 0 and p[1] + p[2] + p[3] + p[4] == p[0], "the four parts sum to the total (%s)" % str(p))
+	# lane v021-uipolish: the colony overview's People card counts the chip's groups (its Working = the chip's work)
+	m.overview.refresh(s)
+	var ov: Dictionary = m.overview.values
+	var got := [int((ov["Colonists"] as Label).text), int((ov["Working"] as Label).text), int((ov["At school"] as Label).text),
+		int((ov["Looking for work"] as Label).text), int((ov["Home/kids"] as Label).text)]
+	t.check(got == Array(p), "overview People = the chip (%s vs %s)" % [str(got), str(p)])
+	t.check(not (ov["Idle"] as Label).get_parent().visible and not (ov["Resting"] as Label).get_parent().visible,
+		"overview: Unassigned / Resting step aside with jobs on")
 	var full := Hud.people_text(p)
 	var short := Hud.people_text(p, true)
 	t.check(h.res_label.text.begins_with(full) or h.res_label.text.begins_with(short),
@@ -294,6 +302,10 @@ func scene_test_jobs_ui_off_unchanged(t) -> void:
 			var base := preload("res://game/ownership_view.gd").with_own_line(s, c.building(farm), "")
 			t.check(base == "" or h._info.text.find(base) >= 0, "off: the own line as before")
 			t.check(h._info.text.find("Teachers") < 0 and h._info.text.find("Public:") < 0, "off: no jobs lines")
+			m.overview.refresh(s)
+			var ov: Dictionary = m.overview.values
+			t.check(not (ov["At school"] as Label).get_parent().visible and (ov["Idle"] as Label).get_parent().visible,
+				"off: the overview's People rows as before")
 			if citizens:   # lane v021-uipolish: with jobs off a family's building stays removable, as before
 				var own := 0
 				for a in s.colony.agents:
