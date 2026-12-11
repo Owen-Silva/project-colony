@@ -704,6 +704,9 @@ func hurt(a: Dictionary, dmg: int, cause: String, defer: bool = false) -> bool:
 	if a.hp > 0:
 		return false
 	if difficulty == Defs.Difficulty.HARD:
+		if cit_jobs and families != null and families.clinic_save(self, a, cause):
+			cit.count_stat("clinic_saves")   # v0.2.1 jobs (lane v021-hooks): a clinic pulls them through (jobs on only)
+			return false
 		if not defer:
 			_kill(a, cause)
 		return true
@@ -1751,6 +1754,9 @@ static func _agent_tile(a: Dictionary) -> Vector2i:
 func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
 		_think_carrying(a)
+		return
+	if cit_jobs and int(a.get("job", 0)) == DefsCit.Job.STUDY and int(a.get("ls", 0)) == Families.CHILD:
+		cit_host._study(a, int(a.get("jt", 0)))   # v0.2.1 jobs (lane v021-hooks): a seated child goes to school
 		return
 	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job

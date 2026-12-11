@@ -395,12 +395,36 @@ the production branch, `_workers_on`, `_job_tile`). Output goes to the building'
 
 **Job.STUDY** (target = the school's bid; the host never names a school kind): in work hours the student walks to
 the building (a wander task to its lowest free ring tile) and sits there `HostColony.STUDY_SIT` ticks at a time,
-each sit counted into a.wk (attended ticks, `cit_take_worked`). Not the building's worker (`a.b` = 0, no output). A
-missing or unfinished school, or target 0: the student stays home (nothing counted).
+each sit counted into a.wk as `STUDY_SIT / DC.WORK_DAY_DIV` (attended ticks on the work-day scale below,
+`cit_take_worked`). Not the building's worker (`a.b` = 0, no output). A missing or unfinished school, or target 0:
+the student stays home (nothing counted). Lane v021-hooks: a CHILD takes `Job.STUDY` / `Job.NONE` too (job and jt
+only, never a building; any other job is still refused) and `Colony._think` sends a studying child to `_study`
+before the children's play think, so seated children attend under the colony host as well.
+
+**The work-day unit (lane v021-hooks).** Skill growth (`skills.gain`, `skills.days`) and school attendance
+(`schools.days_done`, graduation) count one design day per `DC.WORK_DAY` worked ticks (3150 =
+`DAY_WORK_TICKS / WORK_DAY_DIV`, `WORK_DAY_DIV` = 4). Source: the colony host counts a worked tick only while
+hands are on the job (`Colony._work` -> `work_jobs`; walking, hauling and meals are not work), and over one whole
+game day the working adults of a jobs-on town logged 2841-4630 such ticks, median 3625 (tests/test_citizens_jobs_host.gd
+`test_jobs_host_work_day_unit`, which prints CITWORKDAY and keeps the median within WORK_DAY / 3 .. 3 x WORK_DAY).
+Lane v021-jobsbal probe 4's 540-770 "a day" was one household review (`REVIEW_TICKS` 3600; `jobs.credit` takes the
+counter at every review). Every other source of worked ticks is put on that scale: a school sit counts
+`STUDY_SIT / WORK_DAY_DIV` (15; a whole working day at school = 3150) and a host without `cit_take_worked`
+(host_stub) counts elapsed ticks x `WORK_DAY / Defs.DAY_TICKS` (a whole game day = 3150). So a full-time worker or
+student gains about one design day a game day on either host.
+`DAY_WORK_TICKS` itself is unchanged (production units, the stub's UNIT, prices).
 
 **Qualifications (jobs on).** `may_staff`, `cit_set_post` and `_staff_step` (a free crew member must qualify for
 the kind) use `cit.jobs_qualifies(aid, kind)` (`DC.QUAL_OF_KIND`). A new jobs world has nobody with a credential
-until schools give them, so kinds that need one (research_hut, school, clinic, the factories) stay unstaffed by crew.
+until schools give them, so kinds that need one (research_hut, the factories) stay unstaffed by crew. Lane
+v021-hooks: school, university and clinic posts (`HostColony.OPEN_POST_KINDS`) are open to any crew member: a degree
+needs a lecturer and a lecturer a degree, so gating them would lock the university for good.
+
+**Other jobs-on hooks (lane v021-hooks).** `Colony.hurt` on Hard, before the kill: `families.clinic_save` (a clinic's
+`clinic_save_pct` chance; hp 1, down) and `cit.count_stat("clinic_saves")`; never called with jobs off.
+`cit_agent` carries `"born"` (school age). A load with jobs on turns the tech jobs block on in `attach` (citizens'
+own load also asks through `host.c`). `citizens.on_building_done`: a housebuilder's finished house goes on the
+housing market (`housing.on_home_done`) and the family keeps its old home (its review still queued).
 
 **Government jobs laws (gov.gd; plan 6.3, minimal levers).** `study_grant` and `post_bonus`, 0..`JOBS_LAW_MAX` (10)
 meals a day, `/law` like any law; refused with jobs off. At the daily crew pay (`pay_crew`, before its early return)

@@ -423,6 +423,11 @@ func cit_depots() -> PackedInt32Array:
 func cit_laws_changed() -> void:
 	pass
 
+## Lane v021-hooks (J3a hook 7): choices._next_work asks the host whether the public food is short (idle_mode bit 2);
+## the stub's public store never runs short.
+func pub_food_short() -> bool:
+	return false
+
 func cit_set_job(aid: int, job: int, target: int) -> void:
 	if not _aidx.has(aid):
 		return
