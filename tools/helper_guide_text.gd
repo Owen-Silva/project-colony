@@ -108,6 +108,7 @@ static func build() -> String:
 		_creatures(),
 		_population(),
 		_citizens(),
+		_jobs(),
 		_tech(),
 		_goals(),
 		_power_industry(),
@@ -534,6 +535,85 @@ static func _citizens() -> String:
 	out.append("- \"Public works waiting\" lists public sites still to build (\"not started\" or \"N% built\"); the works crew and the hero build them.")
 	out.append("- \"Haul priority\" sets Low / Normal / High per public building that makes or takes goods; haulers serve high-priority public buildings first. Locked until %s is researched." % tech_name("work_orders"))
 	out.append("- Government > Stockpile shows public, family and total amounts of each good and the last market day's shortages.")
+	return lines(out)
+
+# --- Wage jobs (v0.2.1, lane v021-J5; research/jobs-plan.md 9.4) ------------------------------------------------
+const CitUi = preload("res://sim/citizens/ui_api.gd")
+const CitSchools = preload("res://sim/citizens/schools.gd")
+const CitHousing = preload("res://sim/citizens/housing.gd")
+const CitGov = preload("res://sim/citizens/gov.gd")
+const CitHost = preload("res://sim/citizens/host_colony.gd")
+const CitArms = preload("res://sim/army/arms.gd")
+
+static func _jobs() -> String:
+	var out: Array = ["## Wage jobs, skills, schools and houses (only in worlds with \"Wage jobs\" on)", ""]
+	out.append("- Everything in this section exists ONLY in a citizens world whose \"Wage jobs\" setting is on. The new-world screen has a \"Wage jobs: On/Off\" button (default Off; it needs self-running citizens, so it greys out while citizens are off; the console's /jobs on|off sets the same saved setting). It applies to new worlds and to loading a saved citizens world: with it On, a loaded citizens world that never had jobs switches them on (skills are seeded from the work people were doing). With Wage jobs off none of this is in the game: no skills, no hiring, no schools, no house market.")
+	out.append("- With wage jobs on, families still choose their own work, but adults can also take a paid job at another family's business, everyone has skills that grow with work, some jobs need a qualification, and towns can build schools, a university and a clinic.")
+	out.append("")
+	out.append("Skills:")
+	var by_skill: Array = []
+	for s in DC.SK_COUNT:
+		var kinds: Array = []
+		for k in DC.SKILL_OF_KIND:
+			if int(DC.SKILL_OF_KIND[k]) == s:
+				kinds.append(building_name(String(k)).to_lower())
+		by_skill.append("%s (%s)" % [DC.SKILL_NAMES[s], ", ".join(kinds) if not kinds.is_empty() else "no building"])
+	out.append("- Every person has %d skills, 0 to 100 each: %s. The building's kind decides which skill its work uses and trains." % [DC.SK_COUNT, "; ".join(by_skill)])
+	out.append("- Levels are named %s %d-%d, %s %d-%d, %s %d-%d and %s %d-100." % [DC.SKILL_LABELS[0], 0, DC.LVL_TRAINED - 1, DC.SKILL_LABELS[1], DC.LVL_TRAINED, DC.LVL_SKILLED - 1, DC.SKILL_LABELS[2], DC.LVL_SKILLED, DC.LVL_EXPERT - 1, DC.SKILL_LABELS[3], DC.LVL_EXPERT])
+	out.append("- A worker's output is %d%% + half their skill level in that job (%d%% at 0, %d%% at 100). Skills grow by working: about %d levels per day of work at level 0 (a day of work = %d ticks with hands on the job, about what a full-time worker puts in over one game day; walking, hauling and meals do not count), slower the higher the level. Working beside an %s at the same building speeds learning by %d%%; studying grows Learning %d%% as fast." % [DC.SKILL_PCT_BASE, DC.SKILL_PCT_BASE, DC.SKILL_PCT_BASE + 50, DC.XP_DAY / 100, DC.WORK_DAY, DC.SKILL_LABELS[3], DC.APPRENTICE_PCT - 100, DC.STUDY_GAIN_PCT])
+	out.append("- An unused skill rusts: after %d days unused it drops 1 level every %d days, but a skill that ever reached %d never falls below %d." % [DC.SKILL_RUST_DAYS, DC.SKILL_DECAY_EVERY, DC.SKILL_FLOOR_AT, DC.SKILL_FLOOR])
+	out.append("- Starting skills: each person at the landing (and each newcomer) gets 1-2 skills at 20-40 and the rest at 0-10. Landing adults with the School certificate: %s." % per_diff(DC.LANDING_SCHOOLED))
+	out.append("")
+	out.append("Qualifications (who may work where):")
+	var quals: Array = []
+	for k in DC.QUAL_OF_KIND:
+		if CitHost.OPEN_POST_KINDS.has(String(k)):
+			continue
+		quals.append("%s: %s" % [building_name(String(k)), CitUi.needs_text(String(k))])
+	out.append("- Most jobs are open to anyone. These need a skill level and/or a credential: %s. \"Or\" means either one is enough; \"and\" means both. The same rule applies to family hands, hires and the works crew, at public and private buildings alike." % "; ".join(quals))
+	var open_names: Array = []
+	for k in CitHost.OPEN_POST_KINDS:
+		open_names.append(building_name(String(k)))
+	out.append("- Exception: the %s posts are open to any works crew member; no skill or credential is checked there (a degree needs a lecturer and a lecturer a degree, so a check would lock the university for good). The skill notes in their build-menu descriptions (\"Teachers (Learning 40+, schooled)\" and so on) describe the ideal staff, not a requirement. How many staff work there sets the seats and the clinic's care, whoever they are." % (", ".join(open_names.slice(0, -1)) + " and " + String(open_names[-1])))
+	out.append("- Credentials: the %s certificate (from a school) and three university degrees: %s. A new world starts with nobody holding a degree; a staffed university is the only way to earn one. A research hut needs a worker with the %s certificate, so it stays empty until someone has one." % [DC.CRED_NAMES[0], ", ".join(DC.CRED_NAMES.slice(1)), DC.CRED_NAMES[0]])
+	out.append("- An %s or %s needs one hand with the Engineering degree; without one it runs at %d%%. An engineer on staff also adds %d to the quality of what it makes (quality is the staff's skill level; arms of quality %d+ are the best grade, %d+ the middle one)." % [building_name(DC.LEAD_ENG_KINDS[0]), building_name(DC.LEAD_ENG_KINDS[1]), DC.LEAD_MISSING_PCT, DC.QUALITY_ENG_BONUS, CitArms.GRADE_SUPERIOR_Q, CitArms.GRADE_FINE_Q])
+	out.append("- Placing a worker who does not qualify (Move, Add crew) is refused with a message such as \"%s\"" % CitHost.qual_why("mine"))
+	out.append("")
+	out.append("Openings, hiring and wages:")
+	out.append("- A family that owns a finished business posts an opening (one at a time per building) when a hired hand pays: the next hand's work is worth at least the wage plus %d%%, and it holds %d days of all its hires' wages in food. A family owns at most %d businesses." % [DC.OWNER_MARGIN, DC.WAGE_RESERVE_DAYS, DC.MAX_BUSINESSES])
+	out.append("- Openings are posted at the town's going wage for that skill, in meals a day. The going wage starts at %d (the works crew's default pay) and moves a quarter of the way toward each new hire's wage." % DC.CREW_PAY_DEFAULT)
+	out.append("- Adults of other families apply to the best of the first %d openings they qualify for, when it beats their current work by %d%% (a jobless adult, or one on notice or unpaid, needs no margin). A hire stays at least %d days before switching." % [DC.MAX_OFFERS, DC.JOB_SWITCH_BP / 100, DC.MIN_STAY_DAYS])
+	out.append("- The best applicant wins: %d points per skill level, plus 1 per day at that skill (up to %d), plus %d for holding the credential the job asks for; ties go to the lower id. A %s hand is paid %d%% over the posted wage, an %s hand %d%% over." % [DC.SCORE_PER_LEVEL, DC.SCORE_DAYS_CAP, DC.SCORE_CRED, DC.SKILL_LABELS[2], DC.WAGE_STEP_SKILLED, DC.SKILL_LABELS[3], DC.WAGE_STEP_EXPERT])
+	out.append("- Pay day is sunrise: the employer pays the wage in meals from its own food. What the hire makes goes to the owning family, as for family work.")
+	out.append("")
+	out.append("Quitting, no-shows and firing:")
+	out.append("- %d sunrises in a row not paid in full: the worker quits." % DC.UNPAID_QUIT_DAYS)
+	out.append("- %d no-shows in a row (a day without working at the post): fired. Sick or hurt days are excused, up to %d." % [DC.NOSHOW_DAYS, DC.SICK_DAYS])
+	out.append("- A hand whose work is worth less than the lowest wage for %d days is laid off with %d day's notice." % [DC.LOSS_DAYS, DC.NOTICE_DAYS])
+	out.append("- After a %d-day probation, the worst hand can be replaced by an applicant who scores %d points better." % [DC.PROBATION_DAYS, DC.BETTER_SCORE])
+	out.append("- A business lets at most one person go every %d days. A worker who loses a job is free again and their family chooses their next work." % DC.FIRE_GAP_DAYS)
+	out.append("")
+	out.append("Schools, university and clinic (public buildings, listed in the build menu only with wage jobs on):")
+	for e in Defs.catalog_jobs():
+		var d: Dictionary = Defs.bdef(String(e.id))
+		out.append("- **%s** (%dx%d tiles): cost %s; build work %s for one builder; %d workers; needs tech %s; %s. %s" % [e.name, e.size.x, e.size.y, Contract.cost_text(e.cost), t(int(d.build)), int(d.cap), tech_name(String(e.tech)), "wooden (can burn)" if Defs.burns(String(e.id)) else "fireproof", e.desc])
+	out.append("- School: each teacher takes %d children or %d adults. Children attend from %d game days old when a school has a free seat (a seated child walks to the school and sits there through the working day); %d days of attendance earn the %s certificate. An adult earns it in %d days of full-time study. A day of attendance = sitting at the school through one full working day, so a full-time pupil earns about one a game day." % [CitSchools.TEACHER_UNITS / CitSchools.KID_UNITS, CitSchools.TEACHER_UNITS / CitSchools.ADULT_UNITS, CitSchools.SCHOOL_AGE_DAYS, CitSchools.SCHOOL_DAYS, DC.CRED_NAMES[0], CitSchools.ADULT_SCHOOL_DAYS])
+	out.append("- Graduating from school: every skill +%d, and Learning +%d more." % [CitSchools.GRAD_ALL, CitSchools.GRAD_LEARN])
+	out.append("- University: each lecturer takes %d students. %d days of study earn a degree (%s, by the student's best skill); the degree's skill rises +%d." % [CitSchools.LECTURER_SEATS, CitSchools.UNI_DAYS, ", ".join(DC.CRED_NAMES.slice(1)), CitSchools.GRAD_DEGREE])
+	out.append("- Families decide who studies: at most one adult of a family at a time, when the better wage it leads to (weighed over %d days, %d%% for a member with no job; a degree's job counted at the going wage +%d%%) is worth the days off work. Students are counted as \"at school\", not working." % [CitSchools.STUDY_HORIZON_DAYS, CitSchools.JOBLESS_BONUS_PCT, CitSchools.DEGREE_WAGE_PCT - 100])
+	out.append("- Clinic: its workers are nurses. A staffed clinic makes the hurt heal %d more hp a day and saves %d%% of deaths that are not old age (they go down instead). A doctor (a worker with the Medicine degree) doubles both. No nurse at work = no effect." % [CitSchools.CLINIC_HEAL_HP, CitSchools.CLINIC_SAVE_PCT])
+	out.append("- Two optional laws, set with the console's /law: study_grant (meals a day the public stock pays each student's family) and post_bonus (meals a day paid to the family of each works crew member posted at a job that needs a qualification), 0 to %d each, default 0. Refused in a world without wage jobs." % CitGov.JOBS_LAW_MAX)
+	out.append("")
+	out.append("Houses for sale and for rent:")
+	out.append("- Families build houses to sell or let, not just to live in. A family may hold at most %d spare houses (any house that is not its own home). A business that builds them is a housebuilder (it needs a member at Building %d or more); it builds no new one while %d stand empty on the market." % [CitHousing.MAX_SPARE, CitHousing.BUILDER_LVL, CitHousing.VACANT_MAX])
+	out.append("- Price = materials + labour (builders paid at the going Building wage) + %d%%. Daily rent = price / %d. Prices and rent are paid in goods (food first, keeping the family's own food, then other goods), never coins." % [CitHousing.MARGIN_PCT, CitHousing.RENT_DIV])
+	out.append("- A family short of room buys a house when it holds the price and not the goods to build its own, or rents one when it holds %d days' rent; a renter may buy the house it rents when the owner lists it for sale. An owner rich enough to hold the house's price waits for rent; a poorer one sells." % CitHousing.RENT_DAYS_MIN)
+	out.append("- A paying tenant cannot be evicted. A tenant who misses %d days' rent gets a day's notice, then leaves. The owner family sets prices and listings; the government (the player) cannot." % CitHousing.MISS_NOTICE)
+	out.append("")
+	out.append("Where the player sees it (wage jobs on):")
+	out.append("- A building's panel shows a badge under its title: \"Private: owned by Family N / Government can't use it\", \"Public: open to every family\" (school, university, clinic) or \"Public: government-run\". Its staff rows show each worker's skill in that job and level name, a hire's wage and \"on notice\"; an opening shows \"1 opening: N meals/day\" and what it needs (\"Needs ...\", or \"No training needed\" when it asks no skill level or credential). Schools, the university and the clinic list teachers, pupils and seats; a market house lists its owner, tenant, price and rent.")
+	out.append("- The player cannot take down or cancel a living family's building: its panel has no remove hint and no Cancel, and trying says \"A family owns that: the government can't remove it\". Public buildings, a gone family's building and every building with wage jobs off can be removed as before.")
+	out.append("- The HUD's people chip replaces the idle count: \"N people: W working, S at school, L looking for work, H home/kids\" (the chip separates them with dots). The People screen sums up hires, openings, who has School or a degree, houses for sale and for rent, and the going wage per skill. A family card's Work row lists each member's job, wage, best skill and credentials (a pupil shows the Learning skill they are studying, e.g. \"at the school: day 3 of 8, Learning 21 Novice\"), and its Home row says whether it owns or rents. The Overview's People card shows the same groups (Working, At school, Looking for work, Home/kids) in place of Idle and Resting.")
 	return lines(out)
 
 static func _sound() -> String:

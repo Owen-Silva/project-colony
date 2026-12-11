@@ -24,6 +24,8 @@ const Defs = preload("res://sim/defs.gd")
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const CitHost = preload("res://sim/citizens/host_colony.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
@@ -41,6 +43,7 @@ const SCAN_MAX := 600        # buildings checked with building_status (gatherers
 const FAMILIES_MAX := 6      # families with their latest "why"
 const COLONISTS_MAX := 8     # selected colonists listed
 const LETTERS_MAX := 5       # my latest letters listed (lane letters-net)
+const OPENINGS_MAX := 6       # open posts listed (lane v021-J5)
 const NOTABLE_MAX := 20      # rows per notable kind on screen
 
 ## The client-side history of MY messages (the game keeps none: main._update_hud toasts the newest and clears
@@ -289,6 +292,8 @@ func colony(ctx: Dictionary) -> Dictionary:
 			for row in sh:
 				sl2.append("%s (wanted %d, offered %d)" % [_pick(Defs.RES_IDS, int(row[0])), int(row[1]), int(row[2])])
 			lines.append("Market shortages: %s." % ", ".join(sl2))
+		if UiApi.jobs_on(sim):   # v0.2.1 wage jobs: nothing here with the setting off (that snapshot stays as it was)
+			lines.append_array(jobs_lines(sim))
 	# Charter and taxes
 	if Charter.chartered(c):
 		var gov = c.econ.get("gov") if c.econ != null else null
@@ -524,6 +529,91 @@ func _notable(sim, me: int, c, ex, mp: bool, cam: Vector2i, half: Vector2i) -> A
 
 ## Joins the blocks under MAX: blocks with the higher prio lose lines first (events from the front = oldest first,
 ## the rest from the end); prio 0 is never cut. Then ASCII-folded, and a last hard cut that can only reach the end.
+## Lane v021-J5: the wage-jobs lines of the colony block (empty with jobs off): who works / studies / looks for work,
+## the job mix, going wages, credentials, houses on the market, open posts and the posts nobody in town can take.
+## Read-only: UiApi's jobs reads plus the jobs / skills state's own read functions.
+static func jobs_lines(sim) -> Array:
+	var out: Array = []
+	if not UiApi.jobs_on(sim):
+		return out
+	var col = UiApi.my_colony(sim)
+	var cit = UiApi.cit(sim)
+	var j = cit.jobs
+	var pp: PackedInt32Array = UiApi.people_parts(sim)
+	out.append("Jobs: people %d = working %d, at school %d, looking for work %d, home/kids/hurt %d." % [pp[0], pp[1],
+		pp[2], pp[3], pp[4]])
+	var mix := PackedInt32Array()
+	mix.resize(DC.JOB_NAMES.size())
+	var hired := 0
+	var schooled := 0
+	var degreed := 0
+	var adults: Array = []   # agent ids of able adults (ls 0): who could take a post
+	for a in col.agents:
+		if a == null:
+			continue
+		var aid := int(a.id)
+		var jb := int(a.get("job", 0))
+		if jb >= 0 and jb < mix.size():
+			mix[jb] += 1
+		hired += int(j.employer(aid) > 0)
+		var cr: int = cit.sk.cred_of(aid)
+		schooled += int(cr & DC.CRED_SCHOOL != 0)
+		degreed += int(cr & DC.CRED_DEGREE != 0)
+		if int(a.get("ls", 0)) == 0:
+			adults.append(aid)
+	var ml: Array = []
+	for i in mix.size():
+		if mix[i] > 0:
+			ml.append("%s %d" % [DC.JOB_NAMES[i], mix[i]])
+	out.append("Job mix: %s; %d hired for a wage." % [", ".join(ml) if not ml.is_empty() else "none", hired])
+	var wl: Array = []
+	for s in mini(j.going.size(), DC.SKILL_NAMES.size()):
+		if int(j.going[s]) > 0:
+			wl.append("%s %d" % [DC.SKILL_NAMES[s], int(j.going[s])])
+	out.append("Going wage (meals/day): %s." % (", ".join(wl) if not wl.is_empty() else "none set yet"))
+	var hl: Vector2i = UiApi.houses_listed(sim)
+	out.append("Schooled %d, degreed %d. Houses for sale %d, for rent %d." % [schooled, degreed, hl.x, hl.y])
+	# Open posts (families' businesses), with who could take each
+	var kinds := {}   # bid -> kind, done buildings only
+	for b in col.buildings:
+		if b != null and b.done:
+			kinds[int(b.id)] = String(b.kind)
+	var ol: Array = []
+	for i in j.op_bid.size():
+		if ol.size() >= OPENINGS_MAX:
+			ol.append("%d more" % (j.op_bid.size() - i))
+			break
+		var bid := int(j.op_bid[i])
+		var kind := String(kinds.get(bid, ""))
+		var need := UiApi.needs_text(kind) if kind != "" else ""
+		var row := "%s #%d %d meals/day since day %d" % [_bname(kind), bid, int(j.op_wage[i]), int(j.op_day[i])]
+		if need != "":
+			var n := _qualified(cit, adults, kind)
+			row += ", needs %s (%s)" % [need, "nobody in town qualifies" if n == 0 else "%d adults qualify" % n]
+		ol.append(row)
+	out.append("Open posts %d%s" % [j.op_bid.size(), (": " + "; ".join(ol) + ".") if not ol.is_empty() else "."])
+	# Buildings whose work asks for a qualification nobody in town holds: they stay unstaffed until someone does
+	# (school, university and clinic posts are open to any crew member: CitHost.OPEN_POST_KINDS, never listed)
+	var stuck := {}
+	for bid in kinds:
+		var kind: String = kinds[bid]
+		if stuck.has(kind) or CitHost.OPEN_POST_KINDS.has(kind) or UiApi.needs_text(kind) == "":
+			continue
+		if _qualified(cit, adults, kind) == 0:
+			stuck[kind] = UiApi.needs_text(kind)
+	if not stuck.is_empty():
+		var sl: Array = []
+		for kind in stuck:
+			sl.append("%s (needs %s)" % [_bname(kind), stuck[kind]])
+		out.append("Can't be staffed, nobody in town qualifies: %s." % ", ".join(sl))
+	return out
+
+static func _qualified(cit, adults: Array, kind: String) -> int:
+	var n := 0
+	for aid in adults:
+		n += int(cit.jobs_qualifies(int(aid), kind))
+	return n
+
 static func fit(blocks: Array) -> String:
 	# Flatten: on_screen's "tail" (notable) becomes its own block with tail_prio.
 	var bs: Array = []
