@@ -23,7 +23,7 @@ class Errs extends Logger:
 	func _log_error(_f: String, file: String, line: int, code: String, why: String, _e: bool, kind: int,
 			_bt: Array[ScriptBacktrace]) -> void:
 		if kind == ERROR_TYPE_ERROR or kind == ERROR_TYPE_SCRIPT:
-			if (why + code).contains("res://game/audio/"):
+			if (why + code).contains("res://game/audio/") or (why + code).contains(".ogg"):
 				audio += 1
 				return
 			count += 1
@@ -182,14 +182,16 @@ func _staff(bid: int, n: int) -> void:
 	if b.is_empty():
 		return
 	var got := 0
-	for a in s.colony.agents:
-		if got >= n:
-			break
-		if a == null or int(a.get("hh", 0)) == 0 or int(a.get("ls", 0)) != 0 or int(a.id) == _hired \
-				or int(a.get("b", 0)) == _pf or int(a.get("b", 0)) == _school or c.jobs.employer(int(a.id)) > 0:
-			continue
-		a.b = bid
-		got += 1
+	for pass_crew in [true, false]:       # the works crew first: they staff public buildings (jobs plan, QA F3)
+		for a in s.colony.agents:
+			if got >= n:
+				break
+			if a == null or int(a.get("hh", 0)) == 0 or int(a.get("ls", 0)) != 0 or int(a.id) == _hired \
+					or int(a.get("b", 0)) == _pf or int(a.get("b", 0)) == _school or int(a.get("b", 0)) == bid \
+					or c.jobs.employer(int(a.id)) > 0 or (int(a.get("gov", 0)) == 1) != pass_crew:
+				continue
+			a.b = bid
+			got += 1
 	b.workers = got
 	var i: int = c.schools._row(bid)
 	if i >= 0:

@@ -467,14 +467,25 @@ static func house_text(sim, bid: int) -> String:
 	var tn: int = hs.tenant_of(bid)
 	lines.append("Owner: Family %d" % crest_of(c, o) if o > 0 else "Owner: none")
 	if tn > 0:
-		lines.append("Tenant: Family %d, %d a day rent" % [crest_of(c, tn), hs.rent_of(bid)])
+		lines.append("Tenant: Family %d, rent %s a day" % [crest_of(c, tn), _goods(hs.rent_of(bid))])
 	if hs.for_sale(bid):
-		lines.append("For sale: %d value" % hs.price_of(bid))
+		lines.append("For sale: %s" % _goods(hs.price_of(bid)))
 	if hs.for_rent(bid) and tn <= 0:
-		lines.append("For rent: %d a day" % hs.rent_of(bid))
+		lines.append("For rent: %s a day" % _goods(hs.rent_of(bid)))
 	if lines.size() == 1 and tn <= 0:
 		lines.append("Not on the market")
 	return "\n".join(lines)
+
+## A house price or rent (value points, paid in food then other goods): "3,240 in goods", the arms market's
+## pre-charter wording.
+static func _goods(vp: int) -> String:
+	var d := str(maxi(vp, 0))
+	var out := ""
+	for i in d.length():
+		if i > 0 and (d.length() - i) % 3 == 0:
+			out += ","
+		out += d[i]
+	return out + " in goods"
 
 ## [for sale, for rent] across the town's market houses (Vector2i.ZERO with jobs off or no market yet).
 static func houses_listed(sim) -> Vector2i:
@@ -520,6 +531,8 @@ static func member_jobs(sim, a: Dictionary) -> String:
 	elif int(a.get("ls", 0)) == 0 and int(a.get("job", 0)) == DC.Job.NONE and not bool(a.get("down", false)):
 		parts.append("looking for work")
 	var top: int = c.sk.top_skill(aid)
+	if seat <= 0 and emp > 0 and mc.building(emp) != null:
+		top = DC.skill_of_kind(String(mc.building(emp).kind))   # a hand's line names the skill their job uses
 	if top >= 0:
 		var lv: int = c.sk.level(aid, top)
 		if lv > 0:
@@ -555,7 +568,8 @@ static func jobs_summary(sim) -> String:
 	for s in mini(j.going.size(), DC.SKILL_NAMES.size()):
 		if int(j.going[s]) > 0:
 			wages.append("%s %d" % [DC.SKILL_NAMES[s], int(j.going[s])])
-	var t := "%d hired, %d openings. %d with School, %d with a degree." % [hired, j.op_bid.size(), schooled, degreed]
+	var t := "%d hired, %d opening%s. %d with School, %d with a degree." % [hired, j.op_bid.size(),
+		"" if j.op_bid.size() == 1 else "s", schooled, degreed]
 	var hl := houses_listed(sim)
 	t += "   Houses: %d for sale · %d for rent" % [hl.x, hl.y]
 	if not wages.is_empty():
@@ -582,8 +596,9 @@ static func family_work(sim, hid: int) -> String:
 			lines.append("%s: %s" % [STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
 	return "\n".join(lines)
 
-## Lane v021-J4: how the family holds its home, for the front of the card's Home row ("" with jobs off or no
-## market record): "Rents from Family 3 (4 a day)" / "Owns it, for sale at 120" / "Owns it, plus 1 house to sell or let".
+## Lane v021-J4: how the family holds its home, for the front of the card's Home row ("" with no housing market):
+## "Rents from Family 3 (4 a day)" / "Owns it" / "Owns it, for sale". Its spare houses go on the Owns row
+## (houses_note), so the Home row stays one line at 1280.
 static func home_tenure(sim, hid: int) -> String:
 	var hs = _housing(sim)
 	if hs == null:
@@ -600,8 +615,40 @@ static func home_tenure(sim, hid: int) -> String:
 	if home > 0:
 		t = "Owns it"
 		if hs.has_house(home) and hs.owner_of(home) == hid and hs.for_sale(home):
-			t += ", for sale at %d" % hs.price_of(home)
-	var sp: int = hs.spares_of(hid) - int(home > 0 and hs.has_house(home) and hs.owner_of(home) == hid)
-	if sp > 0:
-		t += ("%s%d house%s to sell or let" % [", plus " if t != "" else "Owns ", sp, "" if sp == 1 else "s"])
+			t += ", for sale"
 	return t
+
+## Lane v021-J4: the family's spare houses on the market, for the end of the card's Owns row ("" with none):
+## " (houses: 1 for sale, 1 let to Family 2)". Their own home is not one of them.
+static func houses_note(sim, hid: int) -> String:
+	var hs = _housing(sim)
+	if hs == null:
+		return ""
+	var c = cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var home: int = int(c.hh.home[hid])
+	var sale := 0
+	var free := 0
+	var idle := 0
+	var lets: Array = []
+	for i in hs.bid.size():
+		if int(hs.owner[i]) != hid or int(hs.bid[i]) == home:
+			continue
+		if int(hs.tenant[i]) > 0:
+			lets.append("1 let to Family %d" % crest_of(c, int(hs.tenant[i])))
+		elif int(hs.mode[i]) == 1:                     # housing.gd Mode.SALE
+			sale += 1
+		elif int(hs.mode[i]) == 2:                     # Mode.RENT
+			free += 1
+		else:
+			idle += 1
+	var parts: Array = []
+	if sale > 0:
+		parts.append("%d for sale" % sale)
+	if free > 0:
+		parts.append("%d for rent" % free)
+	parts.append_array(lets)
+	if idle > 0:
+		parts.append("%d empty" % idle)
+	return (" (houses: %s)" % ", ".join(parts)) if not parts.is_empty() else ""

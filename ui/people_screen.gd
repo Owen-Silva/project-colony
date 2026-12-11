@@ -363,7 +363,7 @@ func _fill_detail(c: Dictionary) -> void:
 		var parts := String(k).split(" ")
 		var nm := _kind_name(parts[0]) + (" (site)" if parts.size() > 1 else "")
 		ow.append(nm if int(od[k]) == 1 else "%d %s" % [int(od[k]), nm])
-	_put(d["owns"], ", ".join(ow) if not ow.is_empty() else "no buildings")
+	_put(d["owns"], (", ".join(ow) if not ow.is_empty() else "no buildings") + UiApi.houses_note(s, int(c.hid)))
 	var sat: Array = c.sat
 	for i in mini(sat.size(), need_bars.size()):
 		(need_bars[i] as ProgressBar).value = int(sat[i])

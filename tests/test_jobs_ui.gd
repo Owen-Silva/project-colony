@@ -228,6 +228,8 @@ func scene_test_jobs_ui_school_clinic_house(t) -> void:
 				"house lines ('%s')" % h._info.text)
 			var hl := UiApi.houses_listed(s)
 			t.check(hl.x >= 1, "houses for sale counted (%s)" % str(hl))
+			var hn := UiApi.houses_note(s, hid)
+			t.check(hn.contains("1 for sale"), "the family card's Owns row names the listing ('%s')" % hn)
 	m.free()
 
 func scene_test_jobs_ui_off_unchanged(t) -> void:
@@ -254,4 +256,10 @@ func scene_test_jobs_ui_off_unchanged(t) -> void:
 			var base := preload("res://game/ownership_view.gd").with_own_line(s, c.building(farm), "")
 			t.check(base == "" or h._info.text.find(base) >= 0, "off: the own line as before")
 			t.check(h._info.text.find("Teachers") < 0 and h._info.text.find("Public:") < 0, "off: no jobs lines")
+		if citizens:
+			var ad := _adults(m)
+			var hid := int(s.colony.agent(ad[0]).hh) if not ad.is_empty() else 0
+			t.check(hid > 0 and UiApi.jobs_summary(s) == "" and UiApi.home_tenure(s, hid) == ""
+				and UiApi.houses_note(s, hid) == "" and UiApi.family_work(s, hid) == "",
+				"off: no jobs rows on the family card (Family hid %d)" % hid)
 		m.free()
