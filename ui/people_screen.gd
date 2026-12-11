@@ -415,17 +415,19 @@ static func member_line(sim, a: Dictionary) -> String:
 	if t == "" or c.schools == null:
 		return t
 	var aid := int(a.id)
-	if c.schools.seat_of(aid) <= 0:
+	var seated: bool = c.schools.seat_of(aid) > 0
+	# v0.2.1 hooks (v021-int d6ab42ea): a pupil holds Job.STUDY (a.jt = the school) and walks there through the day
+	if not seated and int(a.get("job", 0)) != DC.Job.STUDY:
 		return t
+	var ps := Array(t.split(", "))           # seated: [0] = "at the school: day d of n" (no commas), then the skill, credentials
+	if not seated:
+		ps.insert(0, "studying")             # Job.STUDY without a seat row yet: member_jobs wrote no school part
 	var top: int = c.sk.top_skill(aid)
-	if top == DC.SK_LEARN:
-		return t
-	var ps := Array(t.split(", "))           # [0] = "at the school: day d of n" (no commas), then the skill, credentials
 	var old := skill_text(c, aid, top)
-	if old != "" and ps.size() > 1 and String(ps[1]) == old:
+	if top != DC.SK_LEARN and old != "" and ps.size() > 1 and String(ps[1]) == old:
 		ps.remove_at(1)
 	var learn := skill_text(c, aid, DC.SK_LEARN)
-	if learn != "":
+	if learn != "" and not ps.has(learn):
 		ps.insert(1, learn)
 	return ", ".join(ps)
 

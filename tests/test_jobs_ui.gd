@@ -243,6 +243,26 @@ func scene_test_jobs_ui_school_clinic_house(t) -> void:
 					"the pupil's line names Learning ('%s' from '%s')" % [ln, UiApi.member_jobs(s, s.colony.agent(kid))])
 				var fw := PeopleScreen.family_work(s, int(s.colony.agent(kid).hh))
 				t.check(fw.find("Learning 12") >= 0, "the family card's Work row has it ('%s')" % fw)
+			# v021-int hooks: a child holding Job.STUDY (a.jt = the school) reads as a pupil even before a seat row
+			var kid2 := 0
+			for a in s.colony.agents:
+				if a != null and int(a.get("ls", 0)) == 1 and int(a.get("hh", 0)) != 0 and sc.seat_of(int(a.id)) <= 0:
+					kid2 = int(a.id)
+					break
+			if kid2 > 0:
+				var day2 := int(c.host.cit_day())
+				c.sk.set_level(kid2, DC.SK_FARM, 40, day2)
+				c.sk.set_level(kid2, DC.SK_LEARN, 9, day2)
+				var a2: Dictionary = s.colony.agent(kid2)
+				var job0 := int(a2.get("job", 0))
+				var jt0 := int(a2.get("jt", 0))
+				a2.job = DC.Job.STUDY
+				a2.jt = sch
+				var ln2 := PeopleScreen.member_line(s, a2)
+				t.check(ln2.begins_with("studying") and ln2.find("Learning 9") >= 0 and ln2.find("Farming") < 0,
+					"a Job.STUDY child's line names Learning ('%s')" % ln2)
+				a2.job = job0
+				a2.jt = jt0
 		m.select_building(sch)
 		_hud_refresh(m, sch)
 		t.check(h._info.text.find("Teachers: 2") >= 0, "school lines ('%s')" % h._info.text)
