@@ -227,6 +227,25 @@ func plan_started(h: int, old_home: int, is_spec: bool) -> void:
 	p_old[j] = old_home
 	p_spec[j] = 1 if is_spec else 0
 
+## Hook 2 (citizens.on_building_done, jobs on, home kinds): true when house `b` just finished by family `h` is a
+## housebuilder's house; it goes on the registry (listed at the family's next review) and the caller then skips the
+## home switch, so the family keeps its old home. False = not a spec build, or the family is at MAX_SPARE (the
+## caller does its usual switch; _plans then sorts it out as today).
+func on_home_done(c, h: int, b: int) -> bool:
+	var j := _pfind(h)
+	if j < 0 or p_spec[j] != 1 or b <= 0 or _find(b) >= 0 or spares_of(h) >= MAX_SPARE:
+		return false
+	var bd: Dictionary = c.host.cit_building(b)
+	if bd.is_empty() or int(bd.get("own", 0)) != h or not DC.is_home(str(bd.get("kind", ""))):
+		return false
+	_premove(j)
+	var day: int = int(c.host.cit_day())
+	_add(b, h, int(bd.get("beds", 0)), price_for(c, str(bd.get("kind", ""))), 1, Mode.NONE, day)
+	n_spec += 1
+	c.note(h, "built a house to sell or let")
+	c.log_line("Family %d built a house to sell or let" % c.hh.crest[h])
+	return true
+
 # --- Internals ----------------------------------------------------------------------------------------------------
 
 func _pfind(h: int) -> int:

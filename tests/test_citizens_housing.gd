@@ -169,6 +169,29 @@ func test_housing_eviction_after_missed_rent(t) -> void:
 	t.check(hs.tenant_of(rb) == 0 and cit.hh.home[poor] == 0 and hs.n_evicted == 1, "the tenant left after the notice day")
 	t.check(hs.check(cit) == "", "invariant after the eviction: %s" % hs.check(cit))
 
+## Hook 2 helper: a housebuilder's finished house goes on the registry and the family keeps its home.
+func test_housing_spec_hook_keeps_home(t) -> void:
+	var col := _colony(36, true)
+	var host = col[0]
+	var cit = col[1]
+	var h: int = cit.hh.ids()[3]
+	var home: int = cit.hh.home[h]
+	t.check(home > 0, "family has a home after landing")
+	if home <= 0:
+		return
+	var hs = cit.hh.hs()
+	var p: Vector2i = host.free_spot("house", host.cit_center())
+	var b: int = host.place_done("house", p.x, p.y, 0)
+	t.check(b > 0, "house placed")
+	cit._set_owner(b, h)
+	t.check(not hs.on_home_done(cit, h, b), "no spec plan: the hook declines")
+	hs.plan_started(h, home, true)
+	t.check(hs.on_home_done(cit, h, b), "spec plan: the hook takes the house")
+	t.check(hs.has_house(b) and hs.owner_of(b) == h and cit.hh.home[h] == home and hs.n_spec == 1,
+		"the house is a spare of the builder, which keeps its home")
+	t.check(hs._pfind(h) < 0 and not hs.on_home_done(cit, h, b), "the plan is used once")
+	t.check(hs.check(cit) == "", "invariant after the hook: %s" % hs.check(cit))
+
 func test_housing_two_runs_equal_and_save_round_trip(t) -> void:
 	var hashes: Array = []
 	var last = null
