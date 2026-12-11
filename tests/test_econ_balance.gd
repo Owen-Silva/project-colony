@@ -30,9 +30,11 @@ static func _sector(fm, fid: int) -> String:
 
 ## Called after each econ hour k: the office ran slice k (resource k) in the hour's last slot, so a good a family firm
 ## makes must not be on sale from the office beyond the demand the firms leave unmet (gov.cit_unmet), read at the moment
-## the office decided. A full store spills a few units back on sale, so a small slack (UNDERCUT_SLACK units) is
-## allowed; the pre-fix office put thousands of units on sale.
-static func _undercut(e, k: int, bad: Array) -> void:
+## the office decided. Units the colony store has no room for go back on sale (`gov._store`: physical spill, not a
+## choice), so the check skips a slice taken with the store full (`colony.storage_free()` <= UNDERCUT_SLACK) and
+## counts it in spill[0]; a small slack (UNDERCUT_SLACK units) is allowed otherwise. The pre-fix office put thousands
+## of units on sale with room to spare.
+static func _undercut(e, k: int, bad: Array, spill: Array) -> void:
 	var m = e.market
 	if k >= DE.Defs.RES_COUNT:
 		return
@@ -41,7 +43,12 @@ static func _undercut(e, k: int, bad: Array) -> void:
 		var cap: int = int(e.gov.cit_unmet(e, g))
 		var off: int = int(m.offered(DE.ACC_GOV, g))
 		if off > cap + UNDERCUT_SLACK:
-			bad.append("d%d %s %d>%d" % [int(e.h) / DE.HOURS_PER_DAY, DE.GOOD_IDS[g], off, cap])
+			var hst = e.host()
+			var free: int = int(hst.storage_free()) if hst != null and hst.has_method("storage_free") else 1 << 30
+			if free <= UNDERCUT_SLACK:
+				spill[0] += 1
+				return
+			bad.append("d%d %s %d>%d free %d" % [int(e.h) / DE.HOURS_PER_DAY, DE.GOOD_IDS[g], off, cap, free])
 
 func test_econ_balance_charter_town(t) -> void:
 	var s = PayT._town_signed()
@@ -56,6 +63,7 @@ func test_econ_balance_charter_town(t) -> void:
 		t.check(g[0] == g[1] and g[2] == g[0], "class %d: state posts after the handover = its workers (want %d, work %d, auth %d)" % [c, g[0], g[1], g[2]])
 	var staff0 := -1
 	var bad: Array = []
+	var spill: Array = [0]
 	var rev := {}
 	var gov_paid := 0
 	var gov_days := 0
@@ -63,7 +71,7 @@ func test_econ_balance_charter_town(t) -> void:
 		for _h in DE.HOURS_PER_DAY:
 			var k: int = int(e.h) % DE.HOURS_PER_DAY
 			e.hour(s)
-			_undercut(e, k, bad)
+			_undercut(e, k, bad, spill)
 		if d + 1 == STAFF_DAY:
 			staff0 = _firm_staff(fm)
 		for fid in fm.active_ids():
@@ -112,6 +120,7 @@ func test_econ_balance_charter_town(t) -> void:
 		skl += int(fm.workers_c[fid * DE.CLS_COUNT + 1])
 	print("econ_balance town: skilled workers at family firms %d, state %s" % [skl, str(_gov(e, 1))])
 	t.check(skl > 0, "family firms employ skilled workers (%d)" % skl)
+	print("econ_balance town: office slices over the cap with the store full (spill) %d" % int(spill[0]))
 	t.check(bad.is_empty(), "the office offers no more than the unmet demand in goods families make (%s)" % str(bad.slice(0, 8)))
 	# 3. No new state: a save mid-run reloads to the same hash and runs on in step.
 	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
