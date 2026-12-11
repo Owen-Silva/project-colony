@@ -4,8 +4,8 @@ extends "res://ui/econ/econ_page.gd"
 ## delivery, late fees, failure and re-tender. Left: the board in three views: Open (every bid with price, days,
 ## reputation and an Award button; Cancel), Active (winner, price, delivered/qty bar, due, LATE) and History (outcome).
 ## Right: the "Post a job" form (carved steppers only; budget defaults to an estimate) and the auto-award rule.
-## Works minister in office: the header names them with "Take back control"; every button still works (the host
-## asks to fire them first). Reads snap.contracts / gov.cash / market.price / labor.wage / officials only.
+## Works minister in office: the header names them; every button still works (the host toasts the overrule and
+## they stay on). Auto-award set by the player shows "set by you" and a "Hand back" button (v021-edminister). Reads snap.contracts / gov.cash / market.price / labor.wage / officials only.
 ## Rows are rebuilt in update() (once per econ hour or after a command), never per frame.
 
 const LIST_H := 228        # art px of the board list (page body is 235 tall)
@@ -68,10 +68,10 @@ func build() -> void:
 	lock_label = EUI.cell(lock_box, "", 190, true)
 	lock_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	lock_label.add_theme_color_override(&"font_color", EUI.BAD)
-	take_btn = EUI.button(lock_box, "Take back control")
-	take_btn.name = "TakeBack"
-	take_btn.tooltip_text = "Fire the works minister: posting, awarding and cancelling come back to you at once."
-	take_btn.pressed.connect(func(): take_back("works"))
+	take_btn = EUI.button(lock_box, "Hand back")
+	take_btn.name = "HandBack"
+	take_btn.tooltip_text = "Give the auto-award rule back to the works minister."
+	take_btn.pressed.connect(func(): hand_back("works", "auto_award"))
 	lock_box.visible = false
 
 	var body := EUI.hbox(self, 4)
@@ -180,8 +180,12 @@ func update(s: Dictionary) -> void:
 	lock_box.visible = not row.is_empty()
 	if not row.is_empty():
 		var who := String((row.get("official", {}) as Dictionary).get("name", ""))
-		lock_label.text = "Run by %s, Works minister" % (who if who != "" else "an official")
-		lock_label.tooltip_text = "The works minister posts, awards and cancels contracts.\nAny change you make here asks to fire them first."
+		var held := false
+		for h in row.get("held", []):
+			held = held or String((h as Dictionary).get("key", "")) == "auto_award"
+		lock_label.text = "Run by %s, Works minister%s" % [who if who != "" else "an official", "   Auto-award: set by you" if held else ""]
+		lock_label.tooltip_text = "The works minister posts, awards and cancels contracts.\nYou can still act here: it overrules them and they stay on."
+		take_btn.visible = held
 	var n := {"open": 0, "active": 0, "history": 0}
 	for it in _items():
 		n[_bucket(String(it.get("state", "")))] += 1
@@ -603,14 +607,12 @@ func _set_auto(on: bool, mode: String) -> void:
 		_rebuild()
 	_sync_auto()
 
-## Send through the host; true when the player holds the lever (sent at once), false when an official runs it
-## (the host shows the take-back box; nothing changes here until the snapshot says so).
+## Send through the host (an official's lever still moves: the host toasts the overrule). Always true now.
 func _act(cmd: Dictionary, msg: String) -> bool:
-	var free := owner_of(cmd).is_empty()
 	send(cmd)
-	if free and msg != "":
+	if msg != "":
 		status(msg)
-	return free
+	return true
 
 # --- Test hooks (scene_test_econ_ui_every_control_emits_its_command) ---------------------------------------------
 
@@ -631,10 +633,10 @@ func test_actions() -> Array:
 		{"name": "cancel", "scenario": "boom", "do": func(): _t_cancel(cid), "expect": [{"type": "econ_cancel_contract", "cid": cid}]},
 		{"name": "auto-award best value, on", "scenario": "boom", "do": _t_auto,
 			"expect": [{"type": "econ_auto_award", "on": false, "mode": "best_value"}, {"type": "econ_auto_award", "on": true, "mode": "best_value"}]},
-		{"name": "locked post (works minister)", "scenario": "crash", "do": _t_locked_post,
-			"expect": [{"type": "econ_fire_official", "role": "works"}, {"type": "econ_post_contract"}]},
-		{"name": "take back control", "scenario": "crash", "do": func(): take_btn.pressed.emit(),
-			"expect": [{"type": "econ_fire_official", "role": "works"}]},
+		{"name": "overrule post (works minister stays)", "scenario": "crash", "do": _t_post_build,
+			"expect": [{"type": "econ_post_contract"}]},
+		{"name": "hand back auto-award", "scenario": "crash", "do": func(): take_btn.pressed.emit(),
+			"expect": [{"type": "econ_hand_back", "role": "works", "key": "auto_award"}]},
 	]
 
 func _t_post_build() -> void:
@@ -667,7 +669,3 @@ func _t_auto() -> void:
 	(mode_btns.best_value as Button).pressed.emit()
 	auto_btn.pressed.emit()
 
-func _t_locked_post() -> void:
-	_t_post_build()
-	if screen != null:
-		screen.confirm_take_back()

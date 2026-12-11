@@ -66,6 +66,8 @@ func _run() -> void:
 				hits.append("button")
 			if not m.age_note_clear():
 				hits.append("age_note")
+			if phase == "after" and absf(m.continue_panel_gap()) >= 0.5:
+				hits.append("gap %.1f" % m.continue_panel_gap())   # lane v021-ownerflags: right edges line up
 			if phase == "after" and not hits.is_empty():
 				bad += 1
 			var fpath := "%s/%dx%d_%s.png" % [OUT, sz.x, sz.y, phase]

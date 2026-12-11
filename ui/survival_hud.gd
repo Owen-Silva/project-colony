@@ -74,7 +74,7 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "Shift queue, right-drag a line
 " 	+ "T or / console  Esc menu
 " 	+ "Z sleep  P pause  - / = speed
-" 	+ "F1 hide HUD  F2 screenshot
+" 	+ "F1 hide HUD  F2 shot  O owners
 " 	+ "F3 debug  F4 ask the helper"
 ## qa-1210: a new world's card is a short starter (the 26-line list was a wall on the first screen); its "More keys"
 ## button opens the full HELP_TEXT in place.

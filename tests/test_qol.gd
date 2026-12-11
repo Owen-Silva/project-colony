@@ -263,6 +263,14 @@ func scene_test_qol2_night_slept_exact(t) -> void:
 	t.check(not m.sleep.sleeping and not m.sleep.world_hidden(), "still asleep after dawn")
 	t.check(m.world_root.visible and m.hud_colony.visible, "the first awake frame does not show the world (%s) and HUD (%s)" % [m.world_root.visible, m.hud_colony.visible])
 	t.check(s.day_time <= 1, "woke %d ticks past dawn (batched past it)" % s.day_time)
+	# lane v021-ownerflags: the first frame after the sleep is the dawn: the HUD refreshed on the wake frame (not up to
+	# 0.25 s stale, "05:33 Night"), and the dark stays opaque that one frame while the world redraws under it.
+	t.check(not m.hud_survival.clock_label.text.contains("Night"), "the wake frame kept a stale night HUD: '%s'" % m.hud_survival.clock_label.text)
+	m.sleep._process(1.0 / 60.0)
+	t.check(m.sleep._fade >= 1.0 and m.sleep._dim.color.a >= 1.0, "the wake frame was shown before the world redrew (fade %.2f)" % m.sleep._fade)
+	m._process(1.0 / 60.0)
+	m.sleep._process(1.0 / 60.0)
+	t.check(m.sleep._fade < 1.0, "the sunrise did not start the frame after the wake (fade %.2f)" % m.sleep._fade)
 	while twin.tick < s.tick:
 		twin.step()
 	t.check(twin.state_hash() == s.state_hash(), "a night slept changed the simulation (hash differs from plain stepping)")

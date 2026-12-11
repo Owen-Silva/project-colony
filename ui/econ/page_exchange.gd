@@ -5,7 +5,7 @@ extends "res://ui/econ/econ_page.gd"
 ## name, price, day change, market cap, P/E, dividend, treasury stake) and the selected company: price chart,
 ## fundamentals, the treasury's stake with its 10 / 25 / 50 % badges, a share stepper (100s) with Buy / Sell,
 ## and with control (>= 50 %) the directives. While a Sovereign fund manager is in office the trade lever is
-## theirs: the page says so and offers "Take back control" (a trade still goes through the host's take-back box).
+## theirs: the page says so; a trade still goes through (the host toasts the overrule, the manager stays on).
 ## Built once; update(snap) rewrites texts in place (rows are rebuilt only when the listed set changes).
 ## Reads: exch {open, stocks[], index_hist[], ready | progress, index, index_chg_bp}, stocks[] {fid, sym, name,
 ## price, prev, chg_bp, shares, gov_shares | gov_pct, cap, eps, div_bp, hist[], directive}, firms.kind,
@@ -65,7 +65,6 @@ var badge_icons: Array = []
 var share_step
 var buy_btn: Button
 var sell_btn: Button
-var take_btn: Button
 var d_hint: Label
 var d_lock: Label
 var dir_box: VBoxContainer
@@ -177,11 +176,6 @@ func _build_detail(body: HBoxContainer) -> void:
 	sell_btn = EUI.button(tr, "Sell")
 	sell_btn.name = "Sell"
 	sell_btn.pressed.connect(_sell)
-	EUI.spacer(tr)
-	take_btn = EUI.button(tr, "Take back control")
-	take_btn.name = "TakeBack"
-	take_btn.tooltip_text = "Fire the Sovereign fund manager: trading returns to you at once."
-	take_btn.pressed.connect(func(): take_back("fund"))
 	d_hint = EUI.cell(dc, "", INNER_W)
 	d_lock = EUI.cell(dc, "", INNER_W)
 	d_lock.add_theme_color_override(&"font_color", EUI.BAD)
@@ -513,11 +507,10 @@ func _trade_state() -> void:
 	d_hint.text = "%s shares (%s) ~ %s. Treasury %s" % [EUI.num(n), EUI.pct(part), money(cost), money_short(cash)]
 	var own := EUI.owner_row(snap, "econ_buy_shares")
 	var locked := not own.is_empty()
-	take_btn.visible = locked
 	d_lock.visible = locked
 	if locked:
 		var who := String((own.get("official", {}) as Dictionary).get("name", ""))
-		d_lock.text = "Run by %s, Sovereign fund manager" % (who if who != "" else "an official")
+		d_lock.text = "Run by %s, Sovereign fund manager. Your trades overrule them; they stay on." % (who if who != "" else "an official")
 
 # --- Commands -----------------------------------------------------------------------------------------------
 
@@ -533,9 +526,8 @@ func _trade(buy: bool) -> void:
 		return
 	var n := int(share_step.value)
 	var cmd := CE.buy_shares(tick(), sel_fid, n) if buy else CE.sell_shares(tick(), sel_fid, n)
-	var mine := owner_of(cmd).is_empty()
 	send(cmd)
-	if mine:
+	if not cmd.is_empty():
 		status("%s %s %s shares for about %s." % ["Buying" if buy else "Selling", EUI.num(n), String(st.get("sym", "")),
 			money(n * int(st.get("price", 0)))])
 
@@ -565,10 +557,8 @@ func test_actions() -> Array:
 			"expect": [{"type": "econ_set_directive", "fid": 5, "d": {"kind": "jobs", "arg": 25}}]},
 		{"name": "directive: expand", "scenario": "boom", "do": _t_expand,
 			"expect": [{"type": "econ_set_directive", "fid": 5, "d": {"kind": "expand", "arg": 0}}]},
-		{"name": "locked buy (fund manager)", "scenario": "big", "do": _t_locked_buy,
-			"expect": [{"type": "econ_fire_official", "role": "fund"}, {"type": "econ_buy_shares", "fid": 5, "n": 100}]},
-		{"name": "take back control", "scenario": "big", "do": func(): take_btn.pressed.emit(),
-			"expect": [{"type": "econ_fire_official", "role": "fund"}]},
+		{"name": "overrule buy (fund manager stays)", "scenario": "big", "do": _t_locked_buy,
+			"expect": [{"type": "econ_buy_shares", "fid": 5, "n": 100}]},
 	]
 
 func _t_pick(fid: int) -> void:
@@ -600,8 +590,6 @@ func _t_expand() -> void:
 func _t_locked_buy() -> void:
 	_t_pick(5)
 	buy_btn.pressed.emit()
-	if screen != null:
-		screen.confirm_take_back()
 
 # --- Ticker tape --------------------------------------------------------------------------------------------
 

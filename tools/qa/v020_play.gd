@@ -300,7 +300,7 @@ func _build_unsigned(sim, families: int) -> Dictionary:
 		return out
 	c.sandbox = false
 	c.instant_build = false
-	c.tech.unlock_all()
+	c.tech.unlock_all(true)   # in step with DevCity.setup_new (v0.2.1: the modern tree too)
 	var sites: Array = []
 	var cursor := {}
 	for step in DevCity._plan(families):

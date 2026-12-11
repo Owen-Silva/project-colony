@@ -107,6 +107,7 @@ var _ux := 0                 # unwrapped hero x (SUB): keeps counting past the s
 var _frame_ms := 0.0
 var _worst_frame_ms := 0.0
 var _hud_timer := 0.0
+var _was_dark := false   # lane v021-ownerflags: last frame was fully asleep (sleep.world_hidden)
 var render_px := Vector2.ZERO   # last drawn hero position in unwrapped world px (debug/bench)
 var laps := 0
 var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and scripts)
@@ -702,6 +703,14 @@ func _process(delta: float) -> void:
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
 	camera.position = local
 	var dark: bool = sleep.world_hidden()   # lane v021-qol2: fully asleep = an opaque dark: skip the world and HUD under it
+	# lane v021-ownerflags: the frame the sleep ends, everything throttled (HUD 4 Hz, minimap) refreshes now, under one
+	# more frame of the opaque dark (sleep.cover_wake_frame), so the first frame you see is the dawn, never the night.
+	var woke: bool = _was_dark and not dark
+	_was_dark = dark
+	if woke:
+		sleep.cover_wake_frame()
+		_hud_timer = 0.0
+		_minimap_t = 0.0
 	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark   # lane qol: drawn under a sliding map
 	world_root.visible = world_on
 	if world_on:
@@ -980,6 +989,7 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_F5: cycle_zoom()
 		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
+		KEY_O: toggle_owners()   # v021-ownerflags: the Owners view (every building's owner flag; off by default)
 		KEY_B: open_waypoint_here()   # mapfog
 		KEY_L:                        # lane letters-ui: the mailbox (multiplayer only; never while typing in a field)
 			if net == null or letters_ui == null or not letters_ui.is_on() or LettersView.typing(get_viewport()):
@@ -2297,6 +2307,18 @@ func _update_target() -> void:
 		target.set_target(true, t, Vector2i.ONE, "break", crack)
 		return
 	target.set_target(false)
+
+## v021-ownerflags (Owen 12-11): owner flags fly only on the selected building; O shows them on every building
+## (families' flags, the public standard, empty families' grey flags) until pressed again. Never saved.
+const OWNERS_ON_TOAST := "Owners view: every building shows who owns it (O to hide)"
+const OWNERS_OFF_TOAST := "Owners view off: click a building to see who owns it"
+
+func toggle_owners() -> void:
+	if colony_view == null:
+		return
+	colony_view.owners_on = not colony_view.owners_on
+	if hud != null:
+		hud.toast(OWNERS_ON_TOAST if colony_view.owners_on else OWNERS_OFF_TOAST)
 
 func select_building(id: int) -> void:
 	selected_id = id

@@ -76,12 +76,13 @@ enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOT
 	HIRE, LAYOFF, RATE_CHANGE, TAX_CHANGE, POLICY_CHANGE, SHOCK, CONTRACT_POSTED, CONTRACT_AWARDED, CONTRACT_DONE,
 	CONTRACT_FAILED, LISTING, STOCK_MOVE, CONTROL_STAKE, PRIVATIZED, NATIONALIZED, RECESSION, RECOVERY, INFLATION,
 	DEFLATION, FIN_CRISIS, MIGRATION, EXCHANGE_OPEN, OFFICIAL_HIRED, OFFICIAL_FIRED, OFFICIAL_DECISION,
-	OFFICIAL_CAUGHT, INVESTIGATION }
+	OFFICIAL_CAUGHT, INVESTIGATION, OFFICIAL_OVERRULED, OFFICIAL_RESIGNED, SCHOOL_ORDERED }   # last 3: v021-edminister
 const NEWS_IDS := ["charter", "price_move", "wage_move", "firm_open", "firm_expand", "firm_mothball", "firm_distress",
 	"firm_bankrupt", "hire", "layoff", "rate_change", "tax_change", "policy_change", "shock", "contract_posted",
 	"contract_awarded", "contract_done", "contract_failed", "listing", "stock_move", "control_stake", "privatized",
 	"nationalized", "recession", "recovery", "inflation", "deflation", "fin_crisis", "migration", "exchange_open",
-	"official_hired", "official_fired", "official_decision", "official_caught", "investigation"]
+	"official_hired", "official_fired", "official_decision", "official_caught", "investigation",
+	"official_overruled", "official_resigned", "school_ordered"]
 const NEWS_RING := 512                  # saved cause/news ring entries
 const NEWS_FIELDS := 8                  # [seq, h, kind, subject, cause, mag_bp, a, b]
 
@@ -137,10 +138,13 @@ const ROLES := [
 	{"id": "statistics", "name": "Statistics chief", "cmds": [], "stage": 4},
 	{"id": "defence", "name": "Defence minister", "cmds": [], "stage": 5},
 	{"id": "foreign", "name": "Foreign minister", "cmds": [], "stage": 6},
+	# v0.2.1 (lane v021-edminister): appended last so the other roles keep their index and candidate hashes. Runs the
+	# school levers (the families' government's study_grant / post_bonus) and orders schools when seats run short.
+	{"id": "education", "name": "Education minister", "cmds": ["econ_set_school"], "stage": 4},
 ]
 const ROLE_IDS := ["governor", "finance", "works", "labour", "trade", "planning", "energy", "industry", "food",
-	"transport", "fund", "regulator", "anticorruption", "statistics", "defence", "foreign"]
-const ROLE_COUNT := 16
+	"transport", "fund", "regulator", "anticorruption", "statistics", "defence", "foreign", "education"]
+const ROLE_COUNT := 17
 const CANDIDATES_PER_ROLE := 3          # (unsure) shortlist size on the officials screen
 
 # --- Households (model 3.2) ------------------------------------------------------------------------------------
