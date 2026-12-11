@@ -88,9 +88,9 @@ func test_topbar_people_text(t) -> void:
 	p = PackedInt32Array([1408, 1257, 0, 151, 1100])
 	t.check(ColonyHud.people_text(p, true) == "1408 people · 1257 working\n151 looking · 1100 home",
 		"compact, big town, no school: '%s'" % ColonyHud.people_text(p, true))
-	p = PackedInt32Array([24, 15, 2, 3, 4])
+	p = PackedInt32Array([24, 15, 0, 3, 4])
 	t.check(not ColonyHud.people_text(p, true).contains("\n"), "a short line stays one line: '%s'" % ColonyHud.people_text(p, true))
-	t.check(ColonyHud.people_text(p).begins_with("408 people: 257 working"), "full form kept: '%s'" % ColonyHud.people_text(p))
+	t.check(ColonyHud.people_text(PackedInt32Array([408, 257, 0, 51, 100])).begins_with("408 people: 257 working"), "full form kept: '%s'" % ColonyHud.people_text(PackedInt32Array([408, 257, 0, 51, 100])))
 
 ## A young colony: the 4 basics only; a never-held good stays off the ticker until the colony first holds some.
 func scene_test_topbar_unseen_hidden(t) -> void:
