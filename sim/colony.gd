@@ -1371,10 +1371,26 @@ func _verify_fail(what: String, at: Vector2i) -> void:
 	reach_stats[3] += 1
 	push_error("perf5 reach memo: %s at %s kept a stale answer (tick %d)" % [what, at, tick])
 
+## Lane v021-simfollow: a family's private building is theirs. With citizens' wage jobs on, a building (or site)
+## whose owner household is still alive can't be cancelled or removed by the government, through any command path
+## (UI, helper, script, a multiplayer peer). The same rule as ColonyHud.family_keeps / OwnershipView.code(sim, b) > 0,
+## read from this colony's sim state only (integer own id + Households.alive/crest arrays: identical on every peer).
+## Jobs off (or citizens off): always false, so those games are untouched.
+const FAMILY_KEEPS_REASON := "a family owns it"
+func family_keeps(b) -> bool:
+	if b == null or cit == null or not bool(cit.jobs_on) or cit.jobs == null or cit.sk == null:
+		return false
+	var own := int(b.get("own", 0))
+	return own > 0 and cit.hh.is_alive(own) and int(cit.hh.crest[own]) > 0
+
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
+## Refused (false) for a site a living family owns with jobs on (family_keeps).
 func cancel(id: int) -> bool:
 	var b = building(id)
 	if b == null or b.done:
+		return false
+	if family_keeps(b):
+		_event("Can't cancel that: %s." % FAMILY_KEEPS_REASON)
 		return false
 	_release_all_for(id)
 	var lost := 0
@@ -1418,6 +1434,8 @@ func deconstruct(id: int) -> String:
 		return "the supply crate can't be removed"
 	if Charter.locked_in(self, b):
 		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
+	if family_keeps(b):
+		return FAMILY_KEEPS_REASON     # lane v021-simfollow: a living family's building or site is theirs (jobs on)
 	if not b.done:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
