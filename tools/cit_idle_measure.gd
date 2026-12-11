@@ -65,7 +65,7 @@ func _initialize() -> void:
 	Sim.citizens_new_worlds = was
 	p.crew_auto = crew_mode != "default"
 	c = p.s.colony
-	var mode := _arg("mode", "63").to_int()
+	var mode := _arg("mode", "127").to_int()
 	if c.cit != null and "idle_mode" in c.cit:
 		c.cit.idle_mode = mode
 	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
@@ -356,6 +356,22 @@ func _series(tag: String, m: int) -> void:
 	print("CITIDLE %s store m=%d cap=%d stock=%d free=%d food_room=%d food=%d incoming=%d goods=%s" % [tag, m,
 		c.capacity(), c.stock_total(), c.storage_free(), c.food_room(), c.food_stored(), int(c.storage_incoming),
 		",".join(gs)])
+	# Lane cit-idle3: public food buildings, workers/cap by kind, and the public food income (herd has none: -1)
+	var pfb := {}
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0 and String(b.kind) in ["forager", "farm", "ranch"]:
+			var e: Array = pfb.get(String(b.kind), [0, 0, 0])
+			e[0] += 1
+			e[1] += int(b.workers)
+			e[2] += int(Defs.bdef(b.kind).get("cap", 0))
+			pfb[String(b.kind)] = e
+	var ps := PackedStringArray()
+	for k in pfb:
+		ps.append("%s:%d:%d/%d" % [k, pfb[k][0], pfb[k][1], pfb[k][2]])
+	var inc := -1
+	if "food_in" in cit.gov:
+		inc = int(cit.gov.food_income())
+	print("CITIDLE %s pfood m=%d pfb=%s inc=%d" % [tag, m, ",".join(ps), inc])
 	var stt: Dictionary = cit.stats()
 	print("CITIDLE %s series m=%d pop=%d hungry=%d starving=%d pubfood=%d crew=%d/%d jobs(n,b,c,s,cr,bo)=%s dry=%d jc=%d rv=%d ev=%d" % [
 		tag, m, c.population(), hu, st, pf, cit.crew_ids().size(), int(cit.gov.crew_slots), ",".join(js),

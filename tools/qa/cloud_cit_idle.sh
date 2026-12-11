@@ -12,7 +12,7 @@ SIDES=${SIDES:-v019=3a6e250b herd=bfab8135 lane=.}
 SEEDS=${SEEDS:-1 7 11}
 CREWS=${CREWS:-player default}
 MIN=${MIN:-360}
-MODES=${MODES:-63}       # lane tree only: --mode (citizens.idle_mode bits; 63 = the fix as shipped)
+MODES=${MODES:-127}      # this tree only: --mode (citizens.idle_mode bits; 127 = the fix as shipped); other sides run once
 OUT=$PWD/citidle_out
 mkdir -p "$OUT"
 TOOL=$PWD/tools/cit_idle_measure.gd
@@ -41,34 +41,44 @@ for sv in $SIDES; do
 	fi
 	echo "$n: $(git -C "${DIR[$n]}" log --oneline -1 | cut -c1-120)"
 done
+# Other sides (no idle_mode) run once per seed/crew; this tree runs once per mode in MODES (file suffix _m<mode>).
 for n in "${NAMES[@]}"; do
 	for sd in $SEEDS; do
 		for cm in $CREWS; do
+			if [ "${DIR[$n]}" != "$PWD" ]; then
+				(cd "${DIR[$n]}" && $G --headless --path . -s tools/cit_idle_measure.gd -- --seed=$sd --min=$MIN --crew=$cm --mode=15) \
+					>"$OUT/${n}_s${sd}_$cm.log" 2>&1 &
+				continue
+			fi
 			for md in $MODES; do
-				[ "$md" != 15 ] && [ "${DIR[$n]}" != "$PWD" ] && continue
-				sfx=""; [ "$md" != 15 ] && sfx="_m$md"
 				(cd "${DIR[$n]}" && $G --headless --path . -s tools/cit_idle_measure.gd -- --seed=$sd --min=$MIN --crew=$cm --mode=$md) \
-					>"$OUT/${n}_s${sd}_$cm$sfx.log" 2>&1 &
+					>"$OUT/${n}_s${sd}_${cm}_m$md.log" 2>&1 &
 			done
 		done
 	done
 done
 wait
 for sd in $SEEDS; do
-	for cm0 in $CREWS; do
-	for md in $MODES; do
-		cm=$cm0; [ "$md" != 15 ] && cm="${cm0}_m$md"
+	for cm in $CREWS; do
 		echo "== seed $sd crew $cm"
+		FILES=()
 		for n in "${NAMES[@]}"; do
-			[ -f "$OUT/${n}_s${sd}_$cm.log" ] || continue
-			grep -E "^CITIDLE" "$OUT/${n}_s${sd}_$cm.log" | cut -c1-1500 | sed "s/^/$n /"
+			if [ "${DIR[$n]}" != "$PWD" ]; then
+				FILES+=("$n:$OUT/${n}_s${sd}_$cm.log")
+			else
+				for md in $MODES; do FILES+=("${n}_m$md:$OUT/${n}_s${sd}_${cm}_m$md.log"); done
+			fi
 		done
-		for n in "${NAMES[@]}"; do
-			L="$OUT/${n}_s${sd}_$cm.log"
+		for f in "${FILES[@]}"; do
+			n=${f%%:*}; L=${f#*:}
 			[ -f "$L" ] || continue
-			echo "$n seed $sd crew $cm script errors: $(grep -c "SCRIPT ERROR" "$L")"
+			grep -E "^CITIDLE" "$L" | cut -c1-1500 | sed "s/^/$n /"
+		done
+		for f in "${FILES[@]}"; do
+			n=${f%%:*}; L=${f#*:}
+			[ -f "$L" ] || continue
+			echo "$n $(basename "$L" .log) script errors: $(grep -c "SCRIPT ERROR" "$L")"
 			grep -A3 "SCRIPT ERROR" "$L" | head -8
 		done
 	done
-done
 done
