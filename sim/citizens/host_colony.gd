@@ -1104,6 +1104,11 @@ func _think(a: Dictionary) -> bool:
 	if job == DC.Job.CREW and a.b == 0 and not posts.is_empty() and _take_post(a):
 		return false               # back at the public job a crew member left: the colony's worker think runs now
 	if job == DC.Job.CREW and a.b == 0:
+		# Lane perf-city2: this tick's idle searches are used up: _crew_gather (a walk over every building) could only
+		# end in idle_capped's "handled" (r >= 0) or in "no task" (r < 0), and Colony._think, with a.b still 0, returns
+		# at its own _idle_left == 0 test after a false: nothing happens either way, so skip the walk.
+		if int(c._idle_left) == 0:
+			return false
 		var r := _crew_gather()
 		if r < 0:
 			return false

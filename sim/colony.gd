@@ -144,6 +144,12 @@ var cit_fires := false           # citizens (lane gov-laws): night work "fires",
 var _paths_left := 0
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
+## Lane perf-city2 (derived, never saved): capacity() remembered inside step()'s agent loop (_cap_live), with the
+## party's crate and the researched count it was read with; cleared by complete / _add_building / _remove_building.
+var _cap_live := false
+var _cap_memo := -1
+var _cap_memo_crate := 0
+var _cap_memo_tech := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
@@ -292,6 +298,7 @@ func _add_building(b: Dictionary) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
 	buildings.append(b)
 	_by_id[b.id] = b
+	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	for t in footprint(b):
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
@@ -348,10 +355,15 @@ func capacity() -> int:
 		return _cap_hold          # lane dawn: inside one idle search (see _think)
 	if sandbox:
 		return SANDBOX_CAPACITY   # lane sandbox: storage never fills
+	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
+	# Lane perf-city2: inside the agent loop capacity changes only when a building is placed, finished or removed
+	# (those clear the memo), research completes or the party's crate changes (both checked here): reuse the walk.
+	if _cap_live and _cap_memo >= 0 and _cap_memo_tech == tech.done.size() \
+			and _cap_memo_crate == (int(cit_host.crate_store) if on else 0):
+		return _cap_memo
 	var c := 0
 	var wh = null
 	var n_wh := 0
-	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
 	var crate_x := maxi(0, int(cit_host.crate_store) - _store_of("crate")) if on else 0
 	for b in buildings:
 		if b.done:
@@ -363,6 +375,10 @@ func capacity() -> int:
 				c += crate_x if b.kind == "crate" else int(DefsCit.PANTRY.get(b.kind, 0))
 	if wh != null:
 		c += n_wh * Industry.store_bonus(self, wh)
+	if _cap_live:
+		_cap_memo = c
+		_cap_memo_tech = tech.done.size()
+		_cap_memo_crate = int(cit_host.crate_store) if on else 0
 	return c
 
 ## Lane dawn: a kind's "store" from Defs (kinds and their defs never change at run time; read by capacity()).
@@ -386,6 +402,16 @@ func storage_free() -> int:
 
 static func is_food(r: int) -> bool:
 	return int(Defs.MEAL_VALUE[r]) > 0
+
+## Lane perf-city2: the goods is_food says yes to, in index order (Defs.MEAL_VALUE is constant).
+static var _FOOD_RES: PackedInt32Array = _food_res()
+
+static func _food_res() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for r in Defs.RES_COUNT:
+		if is_food(r):
+			out.append(r)
+	return out
 
 ## Food units in storage (food, meat, bread).
 func food_stored() -> int:
@@ -1416,6 +1442,7 @@ func set_workers(id: int, n: int) -> void:
 
 func complete(b: Dictionary) -> void:
 	b.done = true
+	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	b.progress = int(def(b.kind).build) * 100
 	if b.kind == "farm":
 		b.field = _pick_field(b)
@@ -1445,6 +1472,7 @@ func _remove_building(b: Dictionary) -> void:
 			a.inside = false
 	buildings.erase(b)
 	_by_id.erase(b.id)
+	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_beds_tick = -1
 	var now_open := true
 	for t in footprint(b):
@@ -1480,8 +1508,12 @@ func step(now: int) -> void:
 	_tick_food()
 	var t1 := Time.get_ticks_usec() if prof_on else 0
 	_idle_left = IDLE_THINKS_PER_TICK
+	_cap_memo = -1
+	_cap_live = true
 	for a in agents:
 		_tick_agent(a)
+	_cap_live = false
+	_cap_memo = -1
 	_idle_left = -1
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - t1
@@ -1836,14 +1868,16 @@ func _think_idle(a: Dictionary) -> void:
 			continue                       # only staffed kinds ever hold output
 		if Automation.prio(b) != 1:
 			continue                       # high / low priority: Automation.idle_first / idle_last
-		var nf := 0
-		var no := 0
+		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
+		var ov = b.out
+		var orv = b.out_res
+		var tot := 0
 		for r in Defs.RES_COUNT:
-			var av: int = b.out[r] - b.out_res[r]
-			if is_food(r):
-				nf += av
-			else:
-				no += av
+			tot += int(ov[r] - orv[r])
+		var nf := 0
+		for r in _FOOD_RES:
+			nf += int(ov[r] - orv[r])
+		var no := tot - nf
 		nf = mini(nf, room_food)
 		no = mini(no, room_other)
 		var n := nf + no

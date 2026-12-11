@@ -256,6 +256,8 @@ func _agent_breakdown(c, n: int) -> void:
 		cnt[k] = 0
 	var tk_by := {}
 	var total := 0
+	var has_memo: bool = "_cap_live" in c
+	print("PCP MEMO cap_live=%s" % has_memo)
 	var now: int = s.tick
 	for i in n:
 		now += 1
@@ -263,6 +265,9 @@ func _agent_breakdown(c, n: int) -> void:
 		c._paths_left = Colony.PATHS_PER_TICK
 		c._cap_hold = -1
 		c._idle_left = Colony.IDLE_THINKS_PER_TICK
+		if has_memo:              # lane perf-city2: step()'s capacity memo around the agent loop (absent on older trees)
+			c._cap_memo = -1
+			c._cap_live = true
 		var t_all := Time.get_ticks_usec()
 		for a in c.agents:
 			var k := ""
@@ -303,6 +308,9 @@ func _agent_breakdown(c, n: int) -> void:
 				tk_by[kk][0] += dt
 				tk_by[kk][1] += 1
 		total += Time.get_ticks_usec() - t_all
+		if has_memo:
+			c._cap_live = false
+			c._cap_memo = -1
 		c._idle_left = -1
 	print("PCP AGENTS ticks=%d total_us_per_tick=%d" % [n, total / n])
 	_idle_pieces(c)
