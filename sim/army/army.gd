@@ -284,8 +284,7 @@ func _rethink_due() -> void:
 		dp.sort()
 		_fp = true
 		for w in dp:
-			var sw: int = state[w] if w < n else AD.St.FREE
-			if sw == AD.St.FIGHT or sw == AD.St.IDLE or sw == AD.St.MOVE:     # v021-ladder4: first scans are IDLE / MOVE
+			if w < n and state[w] == AD.St.FIGHT:
 				_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
 				_think(w)
 		_fp = false
@@ -837,7 +836,7 @@ func _think(u: int) -> void:
 	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
 	# but at once when struck with no target or given a new order (wait_t < 0, set by strike and set_order)
 	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
-	var scan := dry and (v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0 or _fp)))
+	var scan := dry and (v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0)))
 	# v021-ladder: a unit that has a target re-picks once wait_t has passed AND on its look think (hot: the think with
 	# now = u mod 32, every 32 ticks as before; warm: every 2nd step, 30 ticks, as before), or at once after an order
 	# or a strike (wait_t < 0). Before, the re-picks kept the phase of the first pick, so after an order every unit
@@ -848,11 +847,8 @@ func _think(u: int) -> void:
 	# picks then whatever the budget (_rethink_due, _fp). When all of a 2000-unit battle's fights open together a tick
 	# had up to 60 picks; the extra ones now move to the next tick. A first pick, a lost target's next one and the
 	# re-picks after an order or a strike never wait
-	# v021-ladder4: first scans (no target, not a lost one: v == -1, not FIGHT) wait the same way past the cap, so the
-	# opening's first picks spread over 2 ticks too; such a row keeps walking its order for that tick, and the forced
-	# re-think (_fp) scans whatever its look phase. A lost target's next pick and the forced picks still never wait
-	if scan and _npk >= PICK_CAP and not _fp and acq > 0 and ((v >= 0 and wait_t[u] >= 0 and stand[u] == 0 \
-			and now >= wait_t[u] and look) or (v == -1 and not lost)):
+	if scan and v >= 0 and _npk >= PICK_CAP and not _fp and wait_t[u] >= 0 and acq > 0 and stand[u] == 0 \
+			and now >= wait_t[u] and look:
 		_rp.append(now + 1)
 		_rp.append(-1 - u)
 	elif scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u] and (look or wait_t[u] < 0 or _fp))):
