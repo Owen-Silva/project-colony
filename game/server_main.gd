@@ -19,6 +19,7 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Settings = preload("res://ui/settings.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-J2: the jobs setting on a load
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 
 const READY_LINE := "COLONY SERVER READY port=%d world=%s code=%s"
@@ -110,11 +111,13 @@ func start() -> int:
 			return _fail(EXIT_WORLD, "Could not load world '%s': %s" % [world_id, err])
 		if String(store.load_note) != "":
 			print("Project Colony server: world '%s': %s" % [world_id, store.load_note])
+		HostColony.jobs_after_load(sim, bool(main.prefs.jobs))   # lane v021-J2: the jobs setting on a disk load
 		settle(sim)
 	else:
 		# A world with only its meta lands here, like main._land_new_world (same sim recipe, same order), and is
 		# saved at once so it can be played again.
-		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), main.land_citizens(meta, main.prefs.citizens))
+		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), main.land_citizens(meta, main.prefs.citizens),
+			Sim.GEN_GAME, 1 if main.prefs.jobs else 0)   # lane v021-J2: the jobs setting
 		settle(sim)
 		main.land_sandbox(sim, meta)
 		var serr := save()
