@@ -121,7 +121,7 @@ var _ay := PackedInt32Array()
 var _bx := PackedInt32Array()
 var _by := PackedInt32Array()
 var _t0 := PackedInt32Array()      # sim tick the step was seen
-var _dur := PackedInt32Array()     # ticks the step is drawn over: the ticks since the row's last step (1..STEP_MAX, WARM 1..WARM_K; 0 = a 1-tick hand-over step with no standing tick)
+var _dur := PackedInt32Array()     # ticks the step is drawn over: the ticks since the row's last step (1..STEP_MAX, WARM 1..WARM_K)
 var _key := PackedInt32Array()     # sprite draw key, -1 none
 var _ring := PackedInt32Array()    # shadow / ring draw key, -1 none
 var _mod := PackedByteArray()      # 1 = drawn see-through (own concealed unit)
@@ -611,22 +611,17 @@ func _unit_pass(army, ex) -> void:
 					odx += WSUB
 				_ax[u] = posmod(_ax[u] + int(roundf(float(odx) * f0)), WSUB)
 				_ay[u] = _ay[u] + int(roundf(float(_by[u] - _ay[u]) * f0))
-				if nd == 1:
-					# v021-armyview2: a row that turns every-tick here (a hot row that stood, then walks) plays this
-					# step over this tick with no standing tick (dur 0), so it never stands a tick part-way and then
-					# jumps the rest; the step after is a plain 1-tick one again
-					nd = 0
 			else:
 				_ax[u] = _bx[u]; _ay[u] = _by[u]
 			_bx[u] = xu; _by[u] = yu
 			_t0[u] = tick
 			_dur[u] = nd
-		# where it is drawn: the step a -> b at this frame's sub-tick, nearest east-west copy to the camera. A 1-tick
-		# step plays over the tick after it is seen (as before); a k-tick step starts at once and ends as the next
-		# one is due, so a cadence row has no standing tick between its steps.
-		# (dur 0: a 1-tick step that plays over the tick it is seen, the hand-over from a longer step)
-		var dur := maxi(_dur[u], 1)
-		var fr := clampf((float(tick - _t0[u] - (1 if _dur[u] == 1 else 0)) + alpha) / float(dur), 0.0, 1.0)
+		# where it is drawn: the step a -> b at this frame's sub-tick, nearest east-west copy to the camera. Every step
+		# starts at once and ends as the next one is due (v021-armyview2: a 1-tick step too, prev -> cur by the frame
+		# alpha as the hero is drawn; it used to play over the tick after it was seen, by which time an every-tick
+		# row's next step had replaced it, so a walking HOT row stood every other frame and snapped a step a tick)
+		var dur := _dur[u]
+		var fr := clampf((float(tick - _t0[u]) + alpha) / float(dur), 0.0, 1.0)
 		var dx := _bx[u] - _ax[u]
 		if dx > WSUB / 2:
 			dx -= WSUB

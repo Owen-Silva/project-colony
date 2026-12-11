@@ -936,7 +936,7 @@ var _wvx: Array = []              # per frame: PackedFloat32Array per row (view,
 var _wvy: Array = []
 var _wsx: Array = []              # per frame: sim position per row (world px)
 var _wsy: Array = []
-var _wcls: Array = []             # per frame: PackedInt32Array per row: -1 none, 0 close, 1 warm, 2 hot
+var _wcls: Array = []             # per frame: PackedInt32Array per row: -1 none, 0 close, 1 warm, 2 hot, 3 hstart, 4 wstart, 5 hfight
 
 func _walkin_setup() -> void:
 	var b := _find(40, 16, 62, 110, 90)
@@ -964,7 +964,11 @@ func _walkin_closing() -> int:
 	var a = s.army
 	var n := 0
 	for u in int(a.n):
-		if int(a.state[u]) == AD.St.FIGHT and int(a.closing[u]) == 1 and int(a.stand[u]) == 0:
+		if int(a.state[u]) != AD.St.FIGHT or int(a.stand[u]) != 0:
+			continue
+		# --hot: every row is HOT and none is "closing" (a WARM-row flag): count the hot rows walking in on ladder3's
+		# 3-tick cadence (FIGHT with a foe picked, army.gd: target >= -1 and no wall break)
+		if (int(a.target[u]) >= 0 and int(a.brk[u]) < 0) if whot else int(a.closing[u]) == 1:
 			n += 1
 	return n
 
@@ -1006,7 +1010,12 @@ func _walkin_step(_d: float) -> bool:
 		if st == AD.St.FREE or st == AD.St.DOWNED or int(a.stand[u]) == 1 or not is_finite(w.x):
 			cl[u] = -1
 		elif int(a.lod[u]) == AD.Lod.HOT:
-			cl[u] = 3 if wstand > 0 and int(s.tick) < _word_tick + WF_HSTART else 2
+			if wstand > 0 and int(s.tick) < _word_tick + WF_HSTART:
+				cl[u] = 3
+			elif st == AD.St.FIGHT and int(a.target[u]) >= -1 and int(a.brk[u]) < 0:
+				cl[u] = 5   # hfight: a HOT row walking in (ladder3: every 3rd tick, a 3-tick step)
+			else:
+				cl[u] = 2
 		elif int(a.closing[u]) == 1 and st == AD.St.FIGHT:
 			cl[u] = 0
 		else:
@@ -1025,15 +1034,15 @@ func _walkin_step(_d: float) -> bool:
 func _walkin_report() -> void:
 	var z: float = main.zoom
 	var nf := _wvx.size()
-	var names := ["close", "warm", "hot", "hstart", "wstart"]
-	var disp: Array = [[], [], [], [], []]   # plain Arrays (by reference): appended in place
-	var lag: Array = [[], [], [], [], []]
-	var lagt: Array = [[], [], [], [], []]
-	var jumps := PackedInt32Array([0, 0, 0, 0, 0])
-	var holds := PackedInt32Array([0, 0, 0, 0, 0])
-	var hmax := PackedInt32Array([0, 0, 0, 0, 0])   # longest run of standing frames by one walking row
+	var names := ["close", "warm", "hot", "hstart", "wstart", "hfight"]
+	var disp: Array = [[], [], [], [], [], []]   # plain Arrays (by reference): appended in place
+	var lag: Array = [[], [], [], [], [], []]
+	var lagt: Array = [[], [], [], [], [], []]
+	var jumps := PackedInt32Array([0, 0, 0, 0, 0, 0])
+	var holds := PackedInt32Array([0, 0, 0, 0, 0, 0])
+	var hmax := PackedInt32Array([0, 0, 0, 0, 0, 0])   # longest run of standing frames by one walking row
 	var hrun := {}
-	var tcls := (3 if whot else 4) if wstand > 0 else 0   # the class the raw lines follow
+	var tcls := (3 if whot else 4) if wstand > 0 else (5 if whot else 0)   # the class the raw lines follow
 	var closeness := {}
 	for f in range(1, nf):
 		var cl: PackedInt32Array = _wcls[f]
@@ -1069,7 +1078,7 @@ func _walkin_report() -> void:
 			var per_tick := walked * z / (float(f1 - f0) * 0.5)   # 2 frames a tick at --fixed-fps 60
 			if per_tick > 0.01:
 				lagt[c].append(l / per_tick)
-	for c in 5:
+	for c in 6:
 		var dv := PackedFloat32Array(disp[c])
 		if dv.size() == 0:
 			print("AVT WALKIN tag=%s class=%s samples=0" % [tag, names[c]])
@@ -1084,7 +1093,7 @@ func _walkin_report() -> void:
 			_mean(lt) if lt.size() > 0 else -1.0])
 	if wstand > 0 and nf > 1:
 		# start wait: frames from a standing row's first sim move to its first drawn move (2 frames a tick)
-		var sw: Array = [[], [], [], [], []]
+		var sw: Array = [[], [], [], [], [], []]
 		var v0x: PackedFloat32Array = _wvx[0]
 		var v0y: PackedFloat32Array = _wvy[0]
 		var s0x: PackedFloat32Array = _wsx[0]
@@ -1106,7 +1115,7 @@ func _walkin_report() -> void:
 			var c: int = (_wcls[fs] as PackedInt32Array)[u] if u < (_wcls[fs] as PackedInt32Array).size() else -1
 			if c >= 0:
 				sw[c].append(float(fv - fs))
-		for c in 5:
+		for c in 6:
 			var w := PackedFloat32Array(sw[c])
 			if w.size() > 0:
 				var wsrt := w.duplicate(); wsrt.sort()

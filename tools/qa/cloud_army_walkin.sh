@@ -5,12 +5,13 @@
 # is the same in every run (only game/army_view.gd is swapped for the base's / mid's copy). Judge by "AVT WALKIN" lines.
 # cloudtest --committed --display --timeout 40 --artifacts "shots/**" --setup "$SGL" -- "bash tools/qa/cloud_army_walkin.sh [BASE [MID]]"
 # Configs (WF_CONFIGS, space separated name:flags with commas for spaces): plain = two warm lines closing in (lane
-# v021-armyview); hotstand = every squad HOT, standing 40 ticks then marching; warmstand = the same with warm rows.
+# v021-armyview); hotplain = every squad HOT, recording once 12 hot rows walk in on ladder3's 3-tick cadence
+# (class hfight); hotstand = every squad HOT, standing 40 ticks then marching; warmstand = the same with warm rows.
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 BASE=${1:-70364768}
 MID=${2:-}
-CONFIGS=${WF_CONFIGS:-"plain: hotstand:--hot,--stand=40 warmstand:--stand=40"}
+CONFIGS=${WF_CONFIGS:-"plain: hotplain:--hot hotstand:--hot,--stand=40 warmstand:--stand=40"}
 mkdir -p shots/wf
 git log --oneline -1
 $G --headless --path . --import >/dev/null 2>&1
