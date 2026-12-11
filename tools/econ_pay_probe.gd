@@ -107,7 +107,7 @@ func _pick(e) -> Array:
 			out.append(fid)
 	print("EPP FIRMS active=%d picked=%s" % [ids.size(), str(out)])
 	for fid in out:
-		print("EPP PICK fid=%d name='%s' sector=%s lvl=%d" % [fid, fm.name_of(fid), String(DE.SECTORS[fm.kind[fid]].id), fm.level[fid]])
+		print("EPP PICK fid=%d name='%s' sector=%s lvl=%d" % [fid, fm.name_of(fid), String(DE.SECTORS[fm.kind[fid]].kind), fm.level[fid]])
 	return out
 
 static func _wk(fm, fid: int) -> int:
