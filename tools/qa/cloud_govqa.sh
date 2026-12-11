@@ -4,6 +4,9 @@
 # SUMMARY lines; "GOVQA GATE OK|BAD" at the end (BAD = a FAIL row, a script error, or a run that never summarised).
 # cloudtest --committed --display --timeout 40 --artifacts "shots/*.png" --setup "<SGL>" -- "bash tools/qa/cloud_govqa.sh"
 set -u
+if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then   # run 3 lost a run to a launch without --display
+	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
+fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
