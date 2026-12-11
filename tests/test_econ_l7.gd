@@ -107,17 +107,21 @@ func test_l7_hire_refuses_player_fire_returns_control(t) -> void:
 	var own: Dictionary = e.lever_owner(CE.set_rate(0, 900))
 	t.check(own.get("role_id", "") == "governor" and String(own.get("official", "")) == e.officials.official_name(GOVERNOR)
 		and String(own.get("reason", "")) != "", "structured refusal names role and official: %s" % [own])
-	var rate0: int = e.bank.rate_bp()
-	t.check(e.apply_command(CE.set_rate(0, 900), host) != "" and e.bank.rate_bp() == rate0, "player refused while the governor holds the rate")
-	t.check(e.refusals.size() == 1 and int(e.refusals[0].role) == GOVERNOR, "refusal queued for the UI")
+	t.check(e.apply_command(CE.set_rate(0, 900), host) == "" and e.bank.rate_bp() == 900, "the player overrules the governor")
+	t.check(e.officials.filled(GOVERNOR) and e.refusals.is_empty(), "the governor stays on; nothing refused")
+	t.check(e.officials.is_held(GOVERNOR, "rate") and bool(e.lever_owner(CE.set_rate(0, 800)).get("held", false)), "the rate is now held by the player")
+	var other := CE.set_rate(0, 700)
+	other["by"] = GOVERNOR + 1
+	t.check(e.apply_command(other, host) != "" and e.refusals.size() == 1 and int(e.refusals[0].role) == GOVERNOR, "another official is still refused")
 	t.check(e.lever_owner(CE.set_tax(0, "sales", -1, 100)).is_empty(), "other levers stay with the player")
 	t.check(e.apply_command(CE.fire_official(0, "governor"), host) == "", "fired")
 	t.check(not e.officials.filled(GOVERNOR) and e.lever_owner(CE.set_rate(0, 900)).is_empty(), "control back at once")
-	t.check(e.apply_command(CE.set_rate(0, 900), host) == "" and e.bank.rate_bp() == 900, "player pulls the lever again")
+	t.check(e.apply_command(CE.set_rate(0, 950), host) == "" and e.bank.rate_bp() == 950, "player pulls the lever again")
+	t.check(not e.officials.is_held(GOVERNOR, "rate"), "a fired official leaves no holds behind")
 	var kinds: Array = []
 	for n in e.news.since(seq0):
 		kinds.append(int(n.kind))
-	t.check(kinds.has(DE.NewsKind.OFFICIAL_HIRED) and kinds.has(DE.NewsKind.OFFICIAL_FIRED), "hire and fire in the news")
+	t.check(kinds.has(DE.NewsKind.OFFICIAL_HIRED) and kinds.has(DE.NewsKind.OFFICIAL_FIRED) and kinds.has(DE.NewsKind.OFFICIAL_OVERRULED), "hire, overrule and fire in the news")
 	# goods-narrowed role: the food minister owns food reserves only
 	var food := DE.ROLE_IDS.find("food")
 	t.check(e.apply_command(CE.hire_official(0, "food", int(e.officials.candidates(food)[0].cand)), host) == "", "food minister hired")

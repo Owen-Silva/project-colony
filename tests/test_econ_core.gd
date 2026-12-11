@@ -480,7 +480,8 @@ func test_econ_commands(t) -> void:
 			all_ok = false
 	t.check(all_ok, "every type refuses a command with no fields")
 
-## Lever ownership: a filled role refuses the player's command with a structured, role-carrying refusal.
+## Lever ownership (v0.2.1 overrule): the player's command goes through over an owned lever; only another
+## official's command (a different "by") is refused, with a structured, role-carrying refusal.
 func test_econ_official_lever_refusal(t) -> void:
 	var r: Array = _new_econ(4, 1000)
 	var e = r[0]
@@ -492,9 +493,13 @@ func test_econ_official_lever_refusal(t) -> void:
 	var own: Dictionary = e.lever_owner(cmd)
 	t.check(own.get("role_id", "") == "governor" and own.get("official", "") == "Ada Venn" and String(own.get("reason", "")) != "",
 		"lever_owner names the role and official: %s" % [own])
-	var why: String = e.apply_command(cmd, host)
-	t.check(why != "" and e.bank.rate_bp() == DE.RATE_START_BP, "player refused while the governor holds the rate")
+	var other := CE.set_rate(0, 700)
+	other["by"] = 1
+	var why: String = e.apply_command(other, host)
+	t.check(why != "" and e.bank.rate_bp() == DE.RATE_START_BP, "another official is refused on the governor's lever")
 	t.check(e.refusals.size() == 1 and e.refusals[0].role == 0 and e.refusals[0].cmd.type == "econ_set_rate", "refusal queued for the UI")
+	t.check(e.apply_command(cmd, host) == "" and e.bank.rate_bp() == 900, "the player overrules: the command goes through")
+	t.check(e.refusals.size() == 1, "an overrule is not a refusal")
 	t.check(e.lever_owner(CE.set_tax(0, "sales", -1, 100)).is_empty(), "other levers stay with the player")
 	t.check(e.apply_official(0, cmd) == "" and e.bank.rate_bp() == 900, "the official pulls the same lever")
 	t.check(e.news.headlines(1)[0].kind == DE.NewsKind.OFFICIAL_DECISION, "official decision logged")

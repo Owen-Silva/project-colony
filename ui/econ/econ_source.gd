@@ -80,6 +80,19 @@ func drain_refusals() -> Array:
 	r.clear()
 	return out
 
+## v021-edminister: the sim's overrule toasts since the last call (each {role, name, key, n, resigned, text}).
+## officials.overrules is derived, view-only state (never saved or hashed), like econ.refusals.
+func drain_overrules() -> Array:
+	var e = econ()
+	if e == null or not "officials" in e or e.officials == null or not "overrules" in e.officials:
+		return []
+	var r: Array = e.officials.overrules
+	if r.is_empty():
+		return []
+	var out := r.duplicate()
+	r.clear()
+	return out
+
 ## Pages that need an economy layer beyond the core (ECON_CONTRACT section 2): page id -> [facade member, a
 ## method only the real layer has (the L1 stub lacks it)]. Until that layer is in the build the page shows
 ## "Not running yet" instead of empty data; it lights up on its own once the layer lands.

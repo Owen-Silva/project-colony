@@ -66,6 +66,10 @@ var last_day := -1
 var cur := 0                         # daily pass: households with id <= cur are done today
 var running := false                 # daily pass in progress
 var grads := 0                       # certificates + degrees given (stat)
+## v021-edminister: true once an Education minister has run the schools of a chartered town. Then the schools keep
+## stepping after the charter (citizens._step_chartered), children only (the economy runs the grown-ups' work).
+## Saved ("ch") and hashed only when true, so a town without that minister saves and hashes as before.
+var charter_on := false
 
 func _ga(aid: int) -> void:
 	if aid < na:
@@ -249,8 +253,8 @@ func _household(c, hid: int, day: int) -> void:
 	for aid in mem:                  # children to school
 		if seat[aid] == 0:
 			_enrol_child(c, aid, day)
-	if not adult_student:
-		_decide(c, hid, day)
+	if not adult_student and not bool(c.chartered):
+		_decide(c, hid, day)         # v021-edminister: after the charter only children are seated (no family study plans)
 
 ## Credit one student and graduate them when the days are in.
 func _attend(c, hid: int, aid: int, day: int) -> void:
@@ -535,8 +539,11 @@ func _brows() -> Array:
 	return out
 
 func to_save() -> Dictionary:
-	return {"st": _rows(), "bl": _brows(), "last_day": last_day, "cur": cur, "run": 1 if running else 0,
+	var d := {"st": _rows(), "bl": _brows(), "last_day": last_day, "cur": cur, "run": 1 if running else 0,
 		"grads": grads}
+	if charter_on:
+		d["ch"] = 1
+	return d
 
 func from_save(d: Dictionary) -> void:
 	seat = PackedInt32Array()
@@ -573,6 +580,56 @@ func from_save(d: Dictionary) -> void:
 	cur = int(d.get("cur", 0))
 	running = int(d.get("run", 0)) == 1
 	grads = int(d.get("grads", 0))
+	charter_on = int(d.get("ch", 0)) == 1
 
 func canonical() -> Array:
-	return ["schools", _rows(), _brows(), last_day, cur, 1 if running else 0, grads]
+	var out := ["schools", _rows(), _brows(), last_day, cur, 1 if running else 0, grads]
+	if charter_on:
+		out.append_array(["ch", 1])
+	return out
+
+## v021-edminister: the Education minister's daily reading (one pass over the families, ascending ids):
+## [children of school age with no seat and no certificate, children seated, free child units in staffed schools,
+##  schools, schools with no staff, universities, anchor x, anchor y]. The anchor is the home of the family with the
+## most children waiting (the lower id on a tie), else the town centre: a new school goes near it.
+func seat_report(c) -> PackedInt64Array:
+	var out := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
+	for i in bids.size():
+		if bk[i] == K.SCHOOL:
+			out[3] += 1
+			if staff[i] <= 0:
+				out[4] += 1
+			out[2] += maxi(0, _cap(i) - used[i])
+		elif bk[i] == K.UNI:
+			out[5] += 1
+	var at: Vector2i = c.host.cit_center()
+	var best := 0
+	var best_hid := 0
+	for hid in c.hh.ids():
+		var w := 0
+		for aid in c.hh.members[hid]:
+			if aid < na and seat[aid] > 0:
+				if kid[aid] == 1:
+					out[1] += 1
+				continue
+			if c.sk != null and c.sk.has_cred(aid, DC.CRED_SCHOOL):
+				continue
+			var a: Dictionary = c.host.cit_agent(aid)
+			if a.is_empty() or int(a.get("ls", 0)) != 1:
+				continue
+			var born = a.get("born")
+			if born != null and (int(c._tick) - int(born)) / Defs.DAY_TICKS < SCHOOL_AGE_DAYS:
+				continue
+			w += 1
+		out[0] += w
+		if w > best:
+			best = w
+			best_hid = hid
+	if best_hid > 0:
+		var hb: int = c.hh.home[best_hid]
+		var b: Dictionary = c.host.cit_building(hb) if hb > 0 else {}
+		if not b.is_empty():
+			at = Vector2i(int(b.get("x", at.x)), int(b.get("y", at.y)))
+	out[6] = at.x
+	out[7] = at.y
+	return out

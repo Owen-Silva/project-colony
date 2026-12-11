@@ -1,8 +1,9 @@
 extends "res://ui/econ/econ_page.gd"
-## "Officials" page (lane econui). Left: the 16 offices as a list (cameo, office, holder or "Vacant", skill bar,
+## "Officials" page (lane econui). Left: the 17 offices as a list (cameo, office, holder or "Vacant", skill bar,
 ## style, pay a day; stage 5/6 offices greyed "later"). Right, for the selected office: what it runs (its levers
 ## in plain words), then either the holder's card (portrait, skill, style, salary, time in office, honesty hint,
-## warnings, Investigate / Fire, and "what they did and why", newest first) or the shortlist (portrait, skill,
+## warnings, how annoyed being overruled made them, the settings the player holds from them each with Hand back
+## (v021-edminister), Investigate / Fire (the only way to fire), and "what they did and why", newest first) or the shortlist (portrait, skill,
 ## style, salary, honesty hint, Hire each). Hiring, firing and investigating are always the player's own levers.
 ## Built once; update(snap) rewrites texts in place (the why log is rebuilt only when it changed).
 ## Reads: officials {roles[] {role, id, name, filled, official {name, skill, style, salary, hired_day, why[],
@@ -30,7 +31,7 @@ const LEVER_WORDS := {"econ_set_rate": "interest rate", "econ_set_rate_auto": "a
 	"econ_set_min_wage": "minimum wage", "econ_set_benefit": "jobless benefit", "econ_set_pub_wage": "public wages",
 	"econ_set_jobs": "public jobs", "econ_zone_paint": "zoning", "econ_approve_project": "approving projects",
 	"econ_set_subsidy": "subsidies", "econ_set_reserve": "food reserves", "econ_buy_shares": "buying shares",
-	"econ_sell_shares": "selling shares"}
+	"econ_sell_shares": "selling shares", "econ_set_school": "building schools, study grant, skilled post bonus"}
 ## The job of offices with no levers yet (DESIGN "Officials (optional)").
 const ROLE_JOB := {"trade": "deals, tariffs and exchange rates", "energy": "the power grid and generators",
 	"transport": "roads and hauling", "regulator": "exchange rules and insider trading",
@@ -55,6 +56,9 @@ var o_pay: Label
 var o_hired: Label
 var o_hint: Label
 var o_warn: Label
+var o_annoy: Label
+var held_box: VBoxContainer     # "Set by you: <setting>  [Hand back]" rows
+var _held_last: Array = []
 var inv_btn: Button
 var fire_btn: Button
 var why_list: VBoxContainer
@@ -140,6 +144,11 @@ func _build_detail(body: HBoxContainer) -> void:
 	o_hint.tooltip_text = HONESTY_TIP
 	o_warn = EUI.cell(off_box, "", INNER_W)
 	o_warn.add_theme_color_override(&"font_color", EUI.BAD)
+	o_annoy = EUI.cell(off_box, "", INNER_W)
+	o_annoy.name = "Annoyed"
+	o_annoy.add_theme_color_override(&"font_color", EUI.BAD)
+	held_box = EUI.vbox(off_box, 1)
+	held_box.name = "Held"
 	var btns := EUI.hbox(off_box, 4)
 	inv_btn = EUI.button(btns, "Investigate")
 	inv_btn.name = "Investigate"
@@ -147,7 +156,7 @@ func _build_detail(body: HBoxContainer) -> void:
 	inv_btn.pressed.connect(_investigate)
 	fire_btn = EUI.button(btns, "Fire")
 	fire_btn.name = "Fire"
-	fire_btn.tooltip_text = "Fire them: their levers come back to you at once."
+	fire_btn.tooltip_text = "Fire them: their levers come back to you at once. (Changing a lever yourself only overrules them.)"
 	fire_btn.pressed.connect(_fire)
 	EUI.heading(off_box, "What they did and why")
 	why_list = EUI.scroll(off_box, Vector2(INNER_W, WHY_H))
@@ -284,7 +293,12 @@ func update(_s: Dictionary) -> void:
 			(cells[1] as Label).add_theme_color_override(&"font_color", P.UI_TEXT)
 			bar.value = int(off.get("skill", 0))
 			bar.self_modulate = Color.WHITE
-			(cells[2] as Label).text = String(off.get("style", ""))
+			var cross := String(off.get("annoyed", "")).begins_with("Annoyed")
+			(cells[2] as Label).text = "annoyed" if cross else String(off.get("style", ""))
+			if cross:
+				(cells[2] as Label).add_theme_color_override(&"font_color", EUI.BAD)
+			else:
+				(cells[2] as Label).remove_theme_color_override(&"font_color")
 			(cells[3] as Label).text = _amt(int(off.get("salary", 0)))
 		else:
 			(ui.cameo as TextureRect).texture = Art.vacant(false)
@@ -322,6 +336,7 @@ func _show_detail() -> void:
 	later_box.visible = not on and later
 	if on:
 		_show_holder(row.get("official", {}))
+		_show_held(row.get("held", []))
 	elif later:
 		later_note.text = later_words(sel) + "."   # polish-1210: no stage talk
 	else:
@@ -347,6 +362,10 @@ func _show_holder(off: Dictionary) -> void:
 		warn.append("Investigated %d days ago" % maxi(0, int(snap.get("day", 0)) - int(off.investigated_day)))
 	o_warn.text = ", ".join(warn)
 	o_warn.visible = not warn.is_empty()
+	o_annoy.text = String(off.get("annoyed", ""))
+	o_annoy.visible = o_annoy.text != ""
+	o_annoy.tooltip_text = "Overrule an official %d times within a few days and they resign. Handing a setting back calms them a little." % int(off.get("quit_at", 5))
+	o_annoy.mouse_filter = Control.MOUSE_FILTER_PASS
 	var why: Array = off.get("why", [])
 	if why != _why_last:
 		_why_last = why.duplicate()
@@ -362,6 +381,30 @@ func _show_holder(off: Dictionary) -> void:
 			GameTheme.set_min(l, Vector2(INNER_W - 12, 0))
 			l.text = "- " + String(line)
 			why_list.add_child(l)
+
+## One row per setting the player holds from this office: "Set by you: Tax (income, class 0)" + Hand back.
+func _show_held(held: Array) -> void:
+	held_box.visible = not held.is_empty()
+	var n := mini(held.size(), 3)
+	GameTheme.set_min(why_list.get_parent() as Control, Vector2(INNER_W, WHY_H - (ROW_H + 1) * n - (12 if o_annoy.visible else 0)))
+	if held == _held_last:
+		return
+	_held_last = held.duplicate(true)
+	EUI.clear(held_box)
+	for i in n:
+		var h: Dictionary = held[i]
+		var hr := EUI.hbox(held_box, 3)
+		var l := EUI.cell(hr, "Set by you: " + String(h.get("label", "")), INNER_W - 54)
+		l.add_theme_color_override(&"font_color", P.BRASS[1])
+		var b := EUI.button(hr, "Hand back", 15)
+		b.name = "HandBack_%d" % i
+		var key := String(h.get("key", ""))
+		b.tooltip_text = "Give this back to the %s; they run it again from their next decision. Calms them a little." % String(DE.ROLES[sel].name).to_lower()
+		b.pressed.connect(func(): _hand_back(key))
+	if held.size() > n:
+		var b := EUI.button(held_box, "Hand back all %d" % held.size(), 15)
+		b.name = "HandBackAll"
+		b.pressed.connect(func(): _hand_back(""))
 
 func _show_cands() -> void:
 	_cands = _cands_of(sel)
@@ -398,6 +441,10 @@ func _investigate() -> void:
 	send(CE.investigate(tick(), DE.ROLE_IDS[sel]))
 	status("Investigation ordered into the %s." % String(DE.ROLES[sel].name).to_lower())
 
+func _hand_back(key: String) -> void:
+	hand_back(DE.ROLE_IDS[sel], key)
+	status("Handed back to the %s." % String(DE.ROLES[sel].name).to_lower())
+
 func _fire() -> void:
 	send(CE.fire_official(tick(), DE.ROLE_IDS[sel]))
 	status("Fired the %s: those levers are yours again." % String(DE.ROLES[sel].name).to_lower())
@@ -412,6 +459,10 @@ func test_actions() -> Array:
 			"expect": [{"type": "econ_investigate", "role": "governor"}]},
 		{"name": "fire the finance minister", "scenario": "boom", "do": _t_fire,
 			"expect": [{"type": "econ_fire_official", "role": "finance"}]},
+		{"name": "hand back a held setting", "scenario": "boom", "do": func():
+			_t_pick("finance")
+			_hand_back("tax:income:0"),
+			"expect": [{"type": "econ_hand_back", "role": "finance", "key": "tax:income:0"}]},
 	]
 
 func _t_pick(rid: String) -> void:

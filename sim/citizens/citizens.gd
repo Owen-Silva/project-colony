@@ -259,6 +259,8 @@ func _step_chartered(tick: int) -> void:
 		return
 	gov.pay_crew(self, int(host.cit_day()))
 	land.step(tick)
+	if jobs_on and schools.charter_on:   # v021-edminister: the Education minister's schools keep teaching children
+		schools.step(self, int(host.cit_day()), false)
 
 ## Lane charter-handover: the town signs its charter (the host calls this right after the economy accepted it). The
 ## families' goods (claims, the levy carry, a market day's escrow) become public stock (the economy pays the families

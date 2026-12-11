@@ -2557,14 +2557,6 @@ func _econ_tabs() -> void:
 			var en: bool = not ap.disabled
 			await qa.click(ap)
 			await qa.frames(3)
-			if es.confirm != null and es.confirm.visible:
-				var yes: Button = null
-				for bt in es.confirm.find_children("*", "Button", true, false):
-					if String((bt as Button).text).to_lower().find("take back") >= 0 or String((bt as Button).text).to_lower().begins_with("yes"):
-						yes = bt
-						break
-				if yes != null:
-					await qa.click(yes)
 			var sent: bool = await _until(func(): return es.sent.size() > n0, 2.0)
 			var sh2 := await _shot("econ_lever_sent")
 			check("click", "sales tax + and Apply send a command", "Apply enabled, a command sent", "apply enabled %s, sent %d -> %d %s" % [en, n0, es.sent.size(),
