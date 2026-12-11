@@ -106,6 +106,13 @@ func test_crew_line(t) -> void:
 	t.check(GovScreen.crew_status_text(5, 6, 6).ends_with("plus 1 job in public buildings."), GovScreen.crew_status_text(5, 6, 6))
 	t.check(GovScreen.crew_status_text(3, 3, 2) == "Hired: 2 of 3 places filled" and
 		GovScreen.crew_status_text(1, 0, 0) == "Hired: 0 of 1 place filled", GovScreen.crew_status_text(3, 3, 2))
+	# more hired than places (places lowered, or the public food stopped paying): say what happens, not "222 of 16"
+	t.check(GovScreen.crew_status_text(16, 16, 222) ==
+		"Hired: 222, more than the 16 places. The extra 206 leave at their family's next review.", GovScreen.crew_status_text(16, 16, 222))
+	t.check(GovScreen.crew_status_text(50, 144, 150) ==
+		"Hired: 150, more than the 144 places (50 you set, plus 94 in public buildings). The extra 6 leave at their family's next review.",
+		GovScreen.crew_status_text(50, 144, 150))
+	t.check(GovScreen.crew_status_text(1, 1, 2).begins_with("Hired: 2, more than the 1 place. "), GovScreen.crew_status_text(1, 1, 2))
 
 func test_kind_roles(t) -> void:
 	t.check(UiApi.kind_role("storage") == "public" and UiApi.kind_role("town_hall") == "public", "depots and the hall are public")

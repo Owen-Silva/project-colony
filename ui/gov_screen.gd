@@ -514,6 +514,11 @@ const PLACES_TIP := "The places you set here. Public buildings add their own pla
 ## The Works crew status line (also read by tests). places = UiApi.crew().places (citizens.crew_places): the slots
 ## you set, or more while public buildings add their own jobs.
 static func crew_status_text(slots: int, places: int, hired: int) -> String:
+	places = maxi(places, slots)
+	if hired > places:   # citizens._crew_trim: the extra leave first-come at their family's review
+		var extra := " (%d you set, plus %d in public buildings)" % [slots, places - slots] if places > slots else ""
+		return "Hired: %d, more than the %d place%s%s. The extra %d leave at their family's next review." % [hired,
+			places, "" if places == 1 else "s", extra, hired - places]
 	if places > slots:
 		return "Hired: %d of %d places: the %d you set, plus %d job%s in public buildings." % [hired, places, slots,
 			places - slots, "" if places - slots == 1 else "s"]
@@ -579,7 +584,7 @@ func _refresh_roster(s) -> void:
 			var h := EUI.hbox(roster_box, 3)
 			h.name = "CrewRow_%d" % aid
 			_crest(h, int(r.crest))
-			EUI.cell(h, "Family %d" % int(r.crest), 50)
+			EUI.cell(h, "Family %d" % int(r.crest), 56)   # 56: "Family 1xx" fits at 1280 and 1920
 			var l := EUI.cell(h, "", 120)
 			l.name = "CrewWhere_%d" % aid
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
