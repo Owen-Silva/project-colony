@@ -465,6 +465,14 @@ func _reset_survival() -> void:
 	defences.set_supply(army.supply)   # wire-c H8: turret rounds live in the army's supply (one store, saved once)
 	army.on_dead = _on_army_dead   # barracks.gd B4 (a Callable holds the object id, not a reference: no Sim <-> Army cycle)
 	army.veh.parts_take = Army.Supply.parts_taker(weakref(self))   # v0.2.1 L8: repair PARTS from the colony (weak: no cycle)
+	army.supply.stock_take = Army.Supply.stock_taker(weakref(self))   # v0.2.1 L11 (L8 item 1): home refills draw the colony's stores
+	var sim_w := weakref(self)   # v0.2.1 L11 (L9 item 1): raid era from the target colony's tech (weak: no Sim -> Raids cycle)
+	raids.colony_era = func(pid: int) -> int:
+		var s = sim_w.get_ref()
+		if s == null:
+			return 0
+		var pl = s.player(pid)
+		return pl.colony.tech.era() if pl != null and pl.colony != null and pl.colony.tech != null else 0
 	for p in players:   # (new_game, add_player and a load set the ref on the colonies they build)
 		if p.colony != null:
 			p.colony.defences = defences
@@ -958,13 +966,23 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var e: String = CA.cmd_discharge(colony, army, cmd, _acting)
 			if e != "":
 				event("Can't discharge: %s." % e, _acting)
+		"arms_order", "arms_offer", "arms_request", "arms_deal", "wall_upgrade", "wall_upgrade_cancel", "mine":   # v0.2.1 L11
+			var e: String = CommandsArmy.apply_v021(colony, defences, world, cmd, _acting, tick)
+			if e != "":
+				event("Can't %s: %s." % [String(_V021_VERB.get(String(cmd.type), "do that")), e], _acting)
+		"retrain":   # v0.2.1 L11 (ColonyArmy.retrain: all or nothing, rank kept)
+			var e: String = CommandsArmy.validate_v021(cmd)
+			if e == "":
+				e = CA.retrain(colony, army, Array(_ids_sorted(cmd.ids)), String(cmd.cls), tick)
+			if e != "":
+				event("Can't retrain: %s." % e, _acting)
 		"gate_lock":   # defences.gd H4 via colony.gate_lock (it also moves the gate in / out of world.blocked)
 			var lx := int(cmd.get("x", 0))
 			var ly := int(cmd.get("y", 0))
 			var lon := bool(cmd.get("on", true))
 			# wire-b8 (H4): locking runs the enclosure check with the gate counted as a wall (an unlocked gate never does)
 			var shut := ""
-			if lon and Walls.KINDS[maxi(0, colony.walls.kind_at(lx, ly))] in Walls.GATES \
+			if lon and Walls.kind_name(maxi(0, colony.walls.kind_at(lx, ly))) in Walls.GATES \
 					and colony.walls.owner_at(lx, ly) == Player.faction_of(_acting) and not colony.walls.is_locked(lx, ly):
 				shut = _closes_why(colony, _acting, lx, ly)
 			if shut != "":
@@ -2451,7 +2469,10 @@ static func _raid_wealth(c) -> int:
 ## raids.gd H2: an arrived party becomes BANDIT squads at its approach edge (kinds in a fixed order, at most
 ## AD.SQUAD_MAX a squad, rows registered in raids.parties); a target that is gone sends it home at once. Hard
 ## parties are killers (aggressive, and army.gd finishes the downed); the others walk in and fight back.
-const RAID_KINDS := ["bandit_thug", "bandit_archer", "bandit_sapper", "bandit_boss"]
+const _V021_VERB := {"arms_order": "change the arms orders", "arms_offer": "answer that offer",
+	"arms_request": "change that request", "arms_deal": "cancel that deal", "wall_upgrade": "upgrade that",
+	"wall_upgrade_cancel": "cancel that upgrade", "mine": "lay a mine"}
+const RAID_KINDS := Raids.KINDS_ALL   # v0.2.1 L11 (L9 item 2): era kinds sit next to the slot they replace; era-0 order unchanged
 
 func _raids_arrive(rids: PackedInt32Array) -> void:
 	for rid in rids:
@@ -2471,7 +2492,7 @@ func _raids_arrive(rids: PackedInt32Array) -> void:
 		var sq := -1
 		var k := 0
 		for kind in RAID_KINDS:
-			for i in int(kinds[kind]):
+			for i in int(kinds.get(kind, 0)):
 				if sq < 0 or army.squads.size(sq) >= AD.SQUAD_MAX:
 					sq = army.squads.create(AD.Faction.BANDIT)
 					if bool(info.killers):
@@ -2482,7 +2503,9 @@ func _raids_arrive(rids: PackedInt32Array) -> void:
 				if ty < 0 or ty >= Defs.WORLD_H or not world.passable(tx, ty):
 					tx = at.x
 					ty = at.y
-				army.spawn(kind, AD.Faction.BANDIT, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+				var ru: int = army.spawn(kind, AD.Faction.BANDIT, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+				if ru >= 0:
+					army.ammomax[ru] = 0   # v0.2.1 L11 (L8 item 3 / L9 item 4): raiders are unsupplied and never burn ammo
 				k += 1
 		var sqs: PackedInt32Array = raids.party_squads(rid)
 		if sqs.is_empty():
@@ -2542,14 +2565,21 @@ func _raids_parties() -> void:
 				var got := 0
 				if near and pl != null and pl.colony != null:
 					got = _raid_rob(pl.colony, int(info.loot_cap_pct), alive * Raids.CARRY_PER_UNIT)
+				var got_arms := 0
+				if near and pl != null and pl.colony != null:   # v0.2.1 L11 (L9 item 3): arms stock and private shops
+					got_arms = Raids.loot_arms(pl.colony.get("arms"), pl.colony.get("arms_market"), int(info.loot_cap_pct),
+						alive * Raids.CARRY_PER_UNIT - got)
+					got += got_arms
 				raids.add_loot(rid, got)
 				raids.set_raid_state(rid, Raids.RS_LEAVING)
 				var edge: Array = info.edge
 				for sq in sqs:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
-				if got > 0:
-					event("Bandits carried off %d goods." % got, pid)
+				if got - got_arms > 0:
+					event("Bandits carried off %d goods." % (got - got_arms), pid)
+				if got_arms > 0:
+					event("Bandits carried off %d arms." % got_arms, pid)
 		elif st == Raids.RS_LEAVING:
 			var edge: Array = info.edge
 			var out := maxi(absi(Defs.wrap_dx(lx, int(edge[0]))), absi(ly - int(edge[1]))) <= 2
@@ -2950,7 +2980,7 @@ func _rel_restart(p) -> void:
 			for kk in old.walls.sorted_keys():
 				var tx: int = kk % Defs.WORLD_W
 				var ty: int = kk / Defs.WORLD_W
-				if old.walls.kind_at(tx, ty) == Walls.TURRET:
+				if Walls.is_gun(old.walls.kind_at(tx, ty)):
 					defences.remove_turret(tx, ty)
 				old.wall_block(tx, ty, false)   # (a no-op unless the tile is blocked: unlocked gates are not)
 		if kp != null and kp.colony != null:
@@ -3164,8 +3194,9 @@ func _rel_guarded(vf: int, at: Vector2i, reach: int) -> bool:
 func _defences_tick() -> void:
 	defences.tick(tick)
 	if not defences.evicted.is_empty():   # H3: the sweep dropped these garrison members (tower gone, faction changed)
-		for u in defences.evicted:
-			CommandsArmy.garrison_out(army, u)
+		for u in defences.evicted:   # v0.2.1 L11: evicted_big (sorted) held BUNKER_RANGE
+			CommandsArmy.garrison_out(army, u, Defences.BUNKER_RANGE if defences.evicted_big.has(u) else Defences.GARRISON_RANGE)
+		defences.evicted_big.clear()
 		defences.evicted.clear()
 	if not defences.g_u.is_empty():
 		CommandsArmy.pin(army, defences)   # wire-b8: holds garrisoned rows on their towers (army.gd think hand-off)
@@ -3243,8 +3274,11 @@ func _wall_run(cmd: Dictionary) -> void:
 	var pid := _acting
 	var kv = cmd.get("kind", "palisade")
 	var k0: int = int(kv) if typeof(kv) == TYPE_INT or typeof(kv) == TYPE_FLOAT else Walls.kind_id(str(kv))
-	if k0 < 0 or k0 >= Walls.KINDS.size():
+	if k0 < 0 or k0 >= Walls.kind_count():
 		event("Can't build wall: unknown wall piece.", pid)
+		return
+	if k0 >= Walls.KINDS.size() and c.tech != null and not c.tech.kind_unlocked(Walls.kind_name(k0)):   # v0.2.1 L11: modern pieces
+		event("Can't build wall: not researched.", pid)
 		return
 	var x := int(cmd.get("x", 0))
 	var y := int(cmd.get("y", 0))
@@ -3261,7 +3295,7 @@ func _wall_run(cmd: Dictionary) -> void:
 				why = e
 			continue
 		var k: int = Walls.GATE if Walls.ROAD_BECOMES_GATE and c.roads.has(Defs.tkey(tx, ty)) else k0
-		if not (Walls.KINDS[k] in Walls.GATES):   # wire-b8 (H4): gates never close off
+		if not (Walls.kind_name(k) in Walls.GATES):   # wire-b8 (H4): gates never close off
 			var shut := _closes_why(c, pid, tx, ty)
 			if shut != "":
 				event("This closes off the %s: add a gate." % shut, pid)   # the run stops here; nothing of this piece changes
@@ -3274,10 +3308,10 @@ func _wall_run(cmd: Dictionary) -> void:
 		placed += 1
 		if Walls.K_GATE[k] == 0:   # wire-d6: an unlocked stone_gate passes its owner like a wooden gate
 			c.wall_block(tx, ty, true)
-		if not (Walls.KINDS[k] in Walls.GATES) \
+		if not (Walls.kind_name(k) in Walls.GATES) \
 				and Defences.cuts(_enc_walls(), tx, ty, Player.faction_of(pid), defences.hos, _enc_blocked):
 			cut.append(Defs.tkey(tx, ty))
-		if k == Walls.TURRET:
+		if Walls.is_gun(k):   # v0.2.1 L11: gun_turret, mg_nest, at_gun
 			turrets.append(Vector2i(tx, ty))   # defences.gd H4: the gun registers once the walls view sees the piece
 	if why != "":
 		event("Can't build wall: %s." % why, pid)
@@ -3332,7 +3366,7 @@ func _wall_unrun(cmd: Dictionary) -> void:
 				if why == "" and p.colony != null and p.colony != c and p.colony.walls.piece_at(tx, ty) >= 0:
 					why = "not your wall"
 			continue
-		var was_turret: bool = c.walls.kind_at(tx, ty) == Walls.TURRET
+		var was_turret: bool = Walls.is_gun(c.walls.kind_at(tx, ty))
 		var e: String = c.walls.remove_by(c.stock, tx, ty, pid)
 		if e != "":
 			if why == "":
@@ -3506,8 +3540,9 @@ func _ungarrison_cmd(cmd: Dictionary) -> void:
 	for u: int in _ids_sorted(cmd.get("ids", [])):
 		if u < 0 or u >= int(army.n) or int(army.faction[u]) != fac or defences.garrison_tower(u) < 0:
 			continue
+		var reach: int = defences.garrison_reach(u)   # v0.2.1 L11: bunker members take BUNKER_RANGE back off
 		defences.garrison_remove(u)
-		CommandsArmy.garrison_out(army, u)
+		CommandsArmy.garrison_out(army, u, reach)
 
 ## A command's id list as ascending unique ints (peers may send any order or repeats; ints / floats only).
 static func _ids_sorted(v) -> PackedInt32Array:

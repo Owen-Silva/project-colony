@@ -91,6 +91,10 @@ var tech = Tech.new()
 var power = Power.new()
 const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
 const AD = preload("res://sim/army/army_defs.gd")   # army wave 1: factions (defences H10)
+const DefencesScr = preload("res://sim/army/defences.gd")   # v0.2.1 L11: restock goods (ammo_item_of / rounds_per)
+const ArmsItems = preload("res://sim/army/arms.gd")         # v0.2.1 L11: SHOT for restock_good
+const WUPG_TICKS := 300          # v0.2.1 L11: colonist work (x100 at full productivity) to finish one wall upgrade
+const ARM_ITEM_CARRY := CARRY_MAX * 10   # v0.2.1 L11: armoury rounds per trip (= CARRY_MAX crates' worth of rounds)
 const WALL_BLOCK := -1                              # world.blocked value of a wall piece (building ids are > 0)
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
@@ -114,6 +118,11 @@ const _GATE_OFF := [0]
 const _GATE_ON := [1]
 var _def_gate: Array = _GATE_OFF
 var _sup_gate: Array = _GATE_OFF
+# v0.2.1 L11: tile keys of this colony's wall pieces with an upgrade ordered (ascending). Derived, never saved: rebuilt
+# from walls (upgrade_pending_at) whenever dirty (a new colony / a load starts dirty; wall_upgrade(+cancel) and a
+# finish set it). Entries are re-checked when used, so a stale list picks exactly what a fresh one would.
+var _wupg := PackedInt32Array()
+var _wupg_dirty := true
 
 static func _gate_of(o) -> Array:
 	if o == null:
@@ -1789,6 +1798,8 @@ func _think_idle(a: Dictionary) -> void:
 				return
 		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
 			return
+	if (_wupg_dirty or not _wupg.is_empty()) and _think_wupg(a):   # v0.2.1 L11: wall upgrades (O(1) when none)
+		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -1873,29 +1884,96 @@ func _think_idle(a: Dictionary) -> void:
 ## turret ammo, a sprung trap's iron): reserves the goods in storage, claims the job and walks storage -> piece (task
 ## "arm": s "src" -> "dst", j = the piece's tile key). Nothing in stock: no claim. A piece this colonist could not
 ## reach is skipped by it for UNREACH_RETRY_TICKS (agent key "ask" = [key, until tick], saved with the agent).
+## v0.2.1 L11 (L10 item 6): the job comes from job_find_v021 / job_want_v021 (every gun kind, spikes and mines);
+## iron goods ("ammo" crates, "iron") come from storage as before, armoury goods ("shot", "cartridges", "shells",
+## "landmine") from colony.arms (task key "it" = the item; taken at pickup, best grade first; no reservation). A pick
+## whose armoury good the colony has none of falls back to _arm_find_stocked, so an empty mg nest / sprung mine
+## never blocks the other jobs. With no armoury goods this is exactly the wave-1 job (same pick, same carry).
 func _think_arm(a: Dictionary) -> bool:
-	var k: int = defences.job_find(pid)
+	var shot: int = arms.total(ArmsItems.Arms.SHOT) if arms != null else 0
+	var k: int = defences.job_find_v021(pid)
 	if k < 0:
 		return false
+	var want: Array = defences.job_want_v021(k, shot)
+	if not want.is_empty() and _arm_item_short(String(want[0])):
+		k = _arm_find_stocked(shot)
+		if k < 0:
+			return false
+		want = defences.job_want_v021(k, shot)
 	var sk = a.get("ask")
 	if sk != null and int(sk[0]) == k and tick < int(sk[1]):
 		return false
-	var want: Array = defences.job_want(k)
-	if want.is_empty() or not Defs.ARMY_JOB_RES.has(want[0]):
+	if want.is_empty():
+		return false
+	var item: int = DefencesScr.ammo_item_of(String(want[0]))
+	if item >= 0:
+		var n_it := mini(ARM_ITEM_CARRY, mini(int(want[1]), arms.total(item)))
+		if n_it <= 0 or defences.job_claim_v021(k, int(a.id), tick, shot).is_empty():
+			return false
+		a.task = {"k": "arm", "s": "src", "j": k, "r": -1, "n": n_it, "it": item, "gd": String(want[0])}
+		return true
+	if not Defs.ARMY_JOB_RES.has(want[0]):
 		return false
 	var r: int = Defs.ARMY_JOB_RES[want[0]]
 	var avail: int = stock[r] - stock_reserved[r]
 	if cit != null:
 		avail = mini(avail, cit.public_stock(r))   # citizens: from the public share
 	var n := mini(Defs.CARRY_MAX, mini(int(want[1]), avail))
-	if n <= 0 or defences.job_claim(k, int(a.id), tick) <= 0:
+	if n <= 0 or defences.job_claim_v021(k, int(a.id), tick, shot).is_empty():
 		return false
 	stock_reserved[r] += n
 	a.task = {"k": "arm", "s": "src", "j": k, "r": r, "n": n}
 	return true
 
+## True when `good` is an armoury item this colony has none of (iron goods never are: their shortage keeps the
+## wave-1 behaviour of waiting for iron).
+func _arm_item_short(good: String) -> bool:
+	var item: int = DefencesScr.ammo_item_of(good)
+	return item >= 0 and (arms == null or arms.total(item) <= 0)
+
+## job_find_v021's order (lowest fill first, sprung traps 0 %, ties to the lower key) over this colony's open jobs
+## whose good it has (see _arm_item_short). -1 none.
+func _arm_find_stocked(shot: int) -> int:
+	var d = defences
+	var best := -1
+	var bp := 101
+	if d.supply == null:
+		for i in d.t_key.size():
+			if d.t_pid[i] != pid or d.t_claim[i] >= 0:
+				continue
+			var g: int = d._gun(i)
+			var cap: int = DefencesScr.G_CAP[g]
+			if d.t_ammo[i] * 100 > cap * DefencesScr.REQ_PCT or _arm_item_short(DefencesScr.restock_good(g, shot)):
+				continue
+			var p: int = d.t_ammo[i] * 100 / maxi(1, cap)
+			if p < bp or (p == bp and d.t_key[i] < best):
+				bp = p
+				best = d.t_key[i]
+	for i in d.r_key.size():
+		if d.r_pid[i] != pid or d.r_armed[i] != 0 or d.r_claim[i] >= 0:
+			continue
+		if d.r_kind[i] == DefencesScr.TRAP_MINE and _arm_item_short("landmine"):
+			continue
+		if 0 < bp or d.r_key[i] < best:
+			bp = 0
+			best = d.r_key[i]
+	return best
+
 func _arm_pickup(a: Dictionary) -> void:
 	var t: Dictionary = a.task
+	if t.has("it"):                      # v0.2.1 L11: armoury goods (held in the task, not in hand)
+		var rows: Array = arms.take_best(int(t.it), int(t.n)) if arms != null else []
+		var got := 0
+		for row in rows:
+			got += int(row[1])
+		t.s = "dst"
+		if got <= 0:
+			_arm_unclaim(t, int(a.id))
+			_end(a)
+			return
+		t.n = got
+		t.g = int(rows[0][0])            # refunds go back at the best grade taken
+		return
 	var r: int = t.r
 	var n: int = t.n
 	stock_reserved[r] -= n
@@ -1916,6 +1994,14 @@ func _arm_pickup(a: Dictionary) -> void:
 
 func _arm_deliver(a: Dictionary) -> void:
 	var t: Dictionary = a.task
+	if t.has("it"):                      # v0.2.1 L11: armoury goods; what does not fit goes back to the armoury
+		var used_it := 0
+		if defences != null:
+			used_it = clampi(defences.job_deliver_v021(int(t.j), String(t.gd), int(t.n), int(a.id), tick), 0, int(t.n))
+			defences.job_unclaim_by(int(a.id))
+		_arm_refund(t, int(t.n) - used_it)
+		_end(a)
+		return
 	var used := 0
 	if t.has("sp"):                      # supply H5: crates -> rounds; a partly used crate is used up (as own mode)
 		if supply != null and a.carry == int(t.r):
@@ -1924,13 +2010,58 @@ func _arm_deliver(a: Dictionary) -> void:
 			used = clampi((put + rpc - 1) / rpc, 0, a.amt)
 			supply.unclaim_by(int(a.id))
 	elif defences != null and a.carry == int(t.r):
-		used = clampi(defences.job_deliver(int(t.j), mini(a.amt, int(t.n)), int(a.id), tick), 0, a.amt)
+		used = clampi(defences.job_deliver_v021(int(t.j), "iron", mini(a.amt, int(t.n)), int(a.id), tick), 0, a.amt)
 		defences.job_unclaim_by(int(a.id))
 	a.amt -= used
 	if a.amt <= 0:
 		a.carry = -1
 		a.amt = 0
 	_end(a)                              # what did not fit stays in hand: _think_carrying takes it back
+
+## v0.2.1 L11: the Sim's wall_upgrade / wall_upgrade_cancel commands call this so the pending list is rebuilt.
+func wupg_dirty() -> void:
+	_wupg_dirty = true
+
+## v0.2.1 L11 (L10 item 2): an idle colonist takes the lowest-key wall piece of this colony with an upgrade ordered
+## that nobody works yet (one worker each) and walks there (task "wupg", b = the tile key); the work ends with
+## walls.upgrade_finish (_wupg_finish). A piece this colonist could not reach is skipped through "ask".
+func _think_wupg(a: Dictionary) -> bool:
+	if _wupg_dirty:
+		_wupg_dirty = false
+		_wupg.clear()
+		for kk in walls.sorted_keys():
+			var p := Defs.key_tile(kk)
+			if walls.upgrade_pending_at(p.x, p.y) >= 0 and walls.pid_at(p.x, p.y) == pid:
+				_wupg.append(kk)
+	var sk = a.get("ask")
+	for kk in _wupg:
+		var p := Defs.key_tile(kk)
+		if walls.upgrade_pending_at(p.x, p.y) < 0 or walls.pid_at(p.x, p.y) != pid or _count_tasks("wupg", kk) > 0:
+			continue
+		if sk != null and int(sk[0]) == kk and tick < int(sk[1]):
+			continue
+		a.task = {"k": "wupg", "s": "go", "b": kk}
+		return true
+	return false
+
+## The upgrade work is done: the piece becomes its new kind (walls keeps its hp %, the blocking class and the gate
+## state). A gun piece re-registers with the defences so its gun, ammo good and cap are the new kind's (it starts
+## empty: the new gun takes a different round; the restock job fills it).
+func _wupg_finish(a: Dictionary) -> void:
+	var p := Defs.key_tile(int(a.task.b))
+	if walls.upgrade_pending_at(p.x, p.y) >= 0 and walls.pid_at(p.x, p.y) == pid and walls.upgrade_finish(p.x, p.y):
+		var kd: int = walls.kind_at(p.x, p.y)
+		if defences != null and Walls.is_gun(kd):
+			defences.remove_turret(p.x, p.y)
+			defences.add_turret(p.x, p.y, pid, tick, false)
+		_wupg_dirty = true
+		_event("A %s is finished." % Walls.kind_name(kd).replace("_", " "))
+	_end(a)
+
+## v0.2.1 L11: n armoury goods of an "arm" task carried (s "dst") go back to colony.arms at grade t.g.
+func _arm_refund(t: Dictionary, n: int) -> void:
+	if n > 0 and arms != null and t.s == "dst":
+		arms.add(int(t.it), int(t.get("g", 0)), n)
 
 ## The "arm" task's claim goes back to whoever issued it: the Supply ("sp", turret ammo) or the Defences.
 func _arm_unclaim(t: Dictionary, id: int) -> void:
@@ -2526,6 +2657,9 @@ func _go(a: Dictionary) -> void:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
 			goals = _ring_goals(b)
 			aim = center(b)
+		"wupg":                                    # v0.2.1 L11: stand next to the wall piece
+			aim = Defs.key_tile(int(t.b))
+			goals = _tile_goals(aim, true)
 		"arm":                                     # army wave 1 (defences H9): storage, then the piece's tile (last: perf, army-perf-n1)
 			if t.s == "src":
 				var b = _nearest_storage(a)
@@ -2566,6 +2700,8 @@ func _go(a: Dictionary) -> void:
 			ground.mark_skip(self, t.g)            # lane hauling: nobody can reach that pile for a while
 		elif t.k == "arm":
 			a["ask"] = [int(t.j), tick + Defs.UNREACH_RETRY_TICKS]   # defences H9: this colonist skips that piece
+		elif t.k == "wupg":
+			a["ask"] = [int(t.b), tick + Defs.UNREACH_RETRY_TICKS]   # v0.2.1 L11: same for an upgrade
 		elif t.k == "herd" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
@@ -2738,6 +2874,13 @@ func _arrive(a: Dictionary) -> void:
 				_arm_pickup(a)
 			else:
 				_arm_deliver(a)
+		"wupg":                                # v0.2.1 L11: still ordered -> work; else nothing to do
+			var p := Defs.key_tile(int(t.b))
+			if walls.upgrade_pending_at(p.x, p.y) < 0 or walls.pid_at(p.x, p.y) != pid:
+				_end(a)
+				return
+			t.w = true
+			a.work = WUPG_TICKS * 100
 
 ## Where to sit out the night/storm: the shelter we have a place in, else the nearest shelter
 ## with room, else the nearest campfire (warm, lit), else the nearest storage (cold, dark).
@@ -2875,6 +3018,8 @@ func _work(a: Dictionary) -> void:
 		"douse":
 			Hazards.douse(self, a, building(t.b))
 			_end(a)
+		"wupg":
+			_wupg_finish(a)
 		"haul":                                # lane hauling: a trunk cut where it lay; now pick the logs up
 			if t.get("buck", false):
 				t.buck = false
@@ -3088,7 +3233,9 @@ func _release(a: Dictionary) -> void:
 				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
 			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job (last: perf)
-				if t.s == "src":
+				if t.has("it"):
+					_arm_refund(t, int(t.n))       # v0.2.1 L11: armoury goods carried go back
+				elif t.s == "src":
 					stock_reserved[int(t.r)] -= int(t.n)
 				_arm_unclaim(t, int(a.id))
 	_end(a)
