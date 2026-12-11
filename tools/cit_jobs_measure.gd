@@ -99,6 +99,26 @@ func _p99(v: PackedInt32Array) -> int:
 func _ms(us: float) -> String:
 	return "%.4f" % (us / 1000.0)
 
+## v021-offctl probe (CITJOBS_PARTS=1 only): "name=hash ..." for state_array() elements (sa<i>), every to_dict() key
+## (d.<key>, sorted full-precision JSON) and the army dict's keys (a.<key>) when a battle is on.
+func _parts(s) -> String:
+	var bits: PackedStringArray = []
+	var sa: Array = s.state_array()
+	for i in sa.size():
+		bits.append("sa%d=%d" % [i, hash(sa[i])])
+	var d: Dictionary = s.to_dict()
+	var keys := d.keys()
+	keys.sort()
+	for k in keys:
+		bits.append("d.%s=%d" % [k, hash(JSON.stringify(d[k], "", true, true))])
+	if d.get("army") is Dictionary:
+		var ad: Dictionary = d["army"]
+		var ak := ad.keys()
+		ak.sort()
+		for k in ak:
+			bits.append("a.%s=%d" % [k, hash(JSON.stringify(ad[k], "", true, true))])
+	return " ".join(bits)
+
 const PART_NAMES := ["pay", "review", "evrev", "planner", "siting", "land", "market", "jobs", "schools", "staff", "other"]
 
 ## Per-tick parts (usec) from cit.prof before / after one step and the tick's cm total.
@@ -334,6 +354,8 @@ func _initialize() -> void:
 			int(cur["clinic_saves"]) - int(prev["clinic_saves"]), int(sc.clinic_save_pct()) if sc != null else 0,
 			houses, listed, sale, rent, rented, sold, lets, evicted, spec, era]
 		print("CITJOBS DAY d=%d %s cm_ms=%s/%s/%s hash=%d" % [day, last, _ms(dmean), _ms(dp99), _ms(dworst), h])
+		if OS.get_environment("CITJOBS_PARTS") == "1":   # v021-offctl probe: per-part hashes (tools/qa/offctl_parts.sh)
+			print("CITJOBS PARTS d=%d %s" % [day, _parts(s)])
 		prev = cur
 		if checking:
 			var fails: PackedStringArray = Check.check(s)
