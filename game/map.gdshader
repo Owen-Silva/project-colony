@@ -1,7 +1,8 @@
 shader_type canvas_item;
 // Map view + minimap (game/map_view.gd, game/minimap.gd). One shader, two passes:
-// mode 0 = terrain: TEXTURE holds terrain ids (R8, one texel per tile); the palette maps each id to a
-//          colour (255 = never blitted = transparent, so the fog shows through).
+// mode 0 = terrain: TEXTURE holds terrain ids (R8, one texel per tile; region textures stack each tile's biome id
+//          below them); the palette (256 ids x 32 biome rows) maps each id to a colour (255 = never blitted =
+//          transparent, so the fog shows through).
 // mode 1 = fog: TEXTURE is a region's fog image (RG8, one texel per 4x4-tile vision cell plus a 1-cell
 //          apron, sampled LINEAR so cell edges come out smooth): R = explored, G = live. Unexplored land
 //          is parchment (mottled, grain, faint graticule every 256 tiles) with a dithered burnt edge and an
@@ -103,7 +104,14 @@ void fragment() {
 	float fade = COLOR.a;   // lane qol: the node's modulate (the zoom -> map slide fades the whole map in)
 	if (mode == 0) {
 		float id = texture(TEXTURE, UV).r * 255.0;
-		COLOR = texture(palette, vec2((id + 0.5) / 256.0, 0.5));
+		// A region texture is 256 x 512: terrain ids on top (drawn as the region's rect), the tile's biome id
+		// below; the biome picks the palette row (row 0 = TEMPERATE = the plain terrain colours). A square
+		// texture (the deposit layer, tests) has no biome half: row 0.
+		float b = 0.0;
+		if (TEXTURE_PIXEL_SIZE.y < TEXTURE_PIXEL_SIZE.x * 0.75) {
+			b = min(texture(TEXTURE, UV + vec2(0.0, 0.5)).r * 255.0, 31.0);
+		}
+		COLOR = texture(palette, vec2((id + 0.5) / 256.0, (b + 0.5) / 32.0));
 	} else {
 		// block-snapped world position (pixel-art dither blocks anchored to the world)
 		// Blocks on the screen's pixel grid (block0 = the world-anchored offset, rounded on the CPU): from

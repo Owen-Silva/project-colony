@@ -149,6 +149,7 @@ func _process(_delta: float) -> void:
 	mcx = floorf(_hero_x() / float(Defs.SUB) * ppt) / ppt
 	mcy = floorf(_hero_y() / float(Defs.SUB) * ppt) / ppt
 	if _map_view == null or not _map_view.visible:
+		MapView.refresh_palette()
 		regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	MapView.set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, 1.0)
 	var h := _signature()

@@ -67,6 +67,14 @@ const KIND_COLORS := {
 ## + 2 when used up; v0.2.1 saltpeter/oil after them (DEP_ID + 4 + kind - 3, + 2 when used up), DEP_NONE
 ## (transparent) elsewhere. The terrain id image stays exactly the World's tiles.
 const DEP_ID := 40
+## Palette rows: one per biome id (Biomes.B, 27 today; room to append). Regions keep each tile's biome in the lower
+## half of their terrain image; the shader picks the row.
+const PAL_ROWS := 32
+const TERRAIN_SRC := Rect2(0, 0, REGION, REGION)   # a region texture's terrain half (the lower half = biome ids)
+const PAL_STEPS_PER_FRAME := 1              # refresh_palette: ground layers / tree lists measured per call
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const BiomeBake = preload("res://game/art/biome_bake.gd")
+const TM = preload("res://game/art/terrain_material.gd")
 const OCEAN_DEEP := 36                      # OCEANS (gen 2): a deep ocean water tile on the map / minimap
 const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e"),   # iron, coal, iron spent, coal spent
@@ -321,6 +329,11 @@ Right-click the map."     # two fixed lines (no autowrap: exact min height)
 	_wp_scroll.visible = false
 
 static var _palette_tex: ImageTexture
+static var _palette_img: Image
+static var _pal_planet = null                   # the BiomeBake planet the palette rows follow (null: fallbacks)
+static var _pal_todo: Array = []                # biome ids whose rows wait for their baked looks
+static var _pal_work: Array = []                # [biome, next kind, colours so far] of the row being measured
+static var _pal_avg := {}                       # ground image instance id / tree list -> mean Color
 
 ## A ShaderMaterial for the fog passes (map.gdshader mode 1), colours from the art palette.
 static func make_fog_material() -> ShaderMaterial:
@@ -369,20 +382,198 @@ static func dep_tile_id(kind: int, used: bool) -> int:
 	var base := kind - 1 if kind <= 2 else kind + 1
 	return DEP_ID + base + (2 if used else 0)
 
-## The 256x1 terrain palette (id -> colour, 255 and unknown ids = UNEXPLORED), built once.
+## The 256 x PAL_ROWS terrain palette: column = terrain id (255 and unknown ids = UNEXPLORED), row = the tile's biome
+## (Biomes.B; the region image's lower half, see Regions). Row 0 (TEMPERATE, every gen 1 tile) = MAP_COLORS exactly,
+## as before biomes; the other rows recolour the biome kinds (Biomes.kind_of) the way the world draws them there:
+## first from Biomes.MAP_RGB (palette_row_fallback), then, once the planet's looks are baked (BiomeBake.current()),
+## from its own ground layers and trees (refresh_palette, a few layers a frame). Edit kinds, ore deposits and the
+## deep ocean are the same in every row. View only: never saved, never hashed.
 static func palette_texture() -> ImageTexture:
 	if _palette_tex == null:
-		var img := Image.create_empty(256, 1, false, Image.FORMAT_RGBA8)
-		img.fill(UNEXPLORED)
-		for i in MAP_COLORS.size():
-			img.set_pixel(i, 0, MAP_COLORS[i])
-		for i in DEP_COLORS.size():
-			img.set_pixel(DEP_ID + i, 0, DEP_COLORS[i])
-		img.set_pixel(DEP_NONE, 0, Color(0, 0, 0, 0))
-		img.set_pixel(OCEAN_DEEP, 0, P.WATER[0].lerp(P.WATER[1], 0.35))
-		img.set_pixel(255, 0, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
-		_palette_tex = ImageTexture.create_from_image(img)
+		_palette_img = Image.create_empty(256, PAL_ROWS, false, Image.FORMAT_RGBA8)
+		_palette_img.fill(UNEXPLORED)
+		for b in PAL_ROWS:
+			_palette_row(b, palette_row_fallback(b))
+		_palette_tex = ImageTexture.create_from_image(_palette_img)
 	return _palette_tex
+
+## Terrain id -> colour (MAP_COLORS.size() entries) for biome b before its looks are baked: row 0's colours with
+## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS).
+static func palette_row_fallback(b: int) -> Array:
+	var out: Array = MAP_COLORS.duplicate()
+	if b <= 0 or b >= Biomes.COUNT:
+		return out
+	var c := Color.hex((Biomes.map_rgb(b) << 8) | 0xff)
+	var by_kind := [c, c.darkened(0.38).lerp(P.LEAF[1], 0.2), P.STONE[2].lerp(c, 0.25), P.SAND[2].lerp(c, 0.3),
+		P.WATER[2].lerp(c, 0.12), P.MOUNTAIN[2].lerp(c, 0.2), P.ICE[2], c]
+	return _row_from_kinds(by_kind)
+
+## A palette row from one colour per Biomes.Kind: the kind terrains take their kind's colour; the objects on open
+## ground (bush, boulder, stump, picked bush) keep their own colour blended into the biome's open ground, so berry
+## bushes and boulders still read on the map; edit kinds keep MAP_COLORS.
+static func _row_from_kinds(by_kind: Array) -> Array:
+	var out: Array = MAP_COLORS.duplicate()
+	for t in MAP_COLORS.size():
+		var k := Biomes.kind_of(t)
+		if k < 0:
+			continue
+		if t == Defs.Terrain.BUSH or t == Defs.Terrain.BOULDER or t == Defs.Terrain.STUMP or t == Defs.Terrain.BUSH_PICKED:
+			out[t] = (MAP_COLORS[t] as Color).lerp(by_kind[Biomes.Kind.OPEN], 0.35)
+		else:
+			out[t] = by_kind[k]
+	return out
+
+static func _palette_row(b: int, cols: Array) -> void:
+	for i in cols.size():
+		_palette_img.set_pixel(i, b, cols[i])
+	for i in DEP_COLORS.size():
+		_palette_img.set_pixel(DEP_ID + i, b, DEP_COLORS[i])
+	_palette_img.set_pixel(DEP_NONE, b, Color(0, 0, 0, 0))
+	_palette_img.set_pixel(OCEAN_DEEP, b, P.WATER[0].lerp(P.WATER[1], 0.35))
+	_palette_img.set_pixel(255, b, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
+
+## Follow the planet's baked looks (main thread; the map and the minimap call it before Regions.update). A new
+## planet resets every row to its fallback and queues its biome rows; then each call measures at most
+## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome
+## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too.
+static func refresh_palette() -> void:
+	palette_texture()
+	var p = BiomeBake.current()
+	if p != _pal_planet:
+		_pal_planet = p
+		_pal_todo.clear()
+		_pal_work = []
+		var dirty := false
+		for b in PAL_ROWS:
+			var row: int = p.row_of[b] if p != null and not p.gen1 and b < 256 else 0
+			if row > 0 and row < p.baked.size():
+				if p.baked[row]:
+					_pal_todo.append(b)
+				else:
+					_palette_row(b, MAP_COLORS)
+					dirty = true
+			else:
+				_palette_row(b, palette_row_fallback(b))
+				dirty = true
+		if dirty:
+			_palette_tex.update(_palette_img)
+	var steps := 0
+	while steps < PAL_STEPS_PER_FRAME and (not _pal_todo.is_empty() or not _pal_work.is_empty()):
+		if _pal_work.is_empty():
+			_pal_work = [_pal_todo.pop_front(), 0, []]          # biome, next Biomes.Kind, colour per kind
+		var b: int = _pal_work[0]
+		var k: int = _pal_work[1]
+		var row: int = p.row_of[b]
+		var cols: Array = _pal_work[2]
+		var mt: int = p.mat(row, TM.KIND_REP[k])
+		var ground: Color = _layer_avg(p.rows[mt][0] if mt < p.rows.size() else "")
+		if ground.a <= 0.0:
+			ground = palette_row_fallback(b)[TM.KIND_REP[k]]
+		if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
+			var tree := _trees_avg(p.species[row].get("tree", []) if row < p.species.size() else [])
+			if tree.a > 0.0:
+				ground = tree.lerp(ground, 0.15)
+			else:
+				ground = ground.darkened(0.3)
+		cols.append(ground)
+		steps += 1
+		_pal_work[1] = k + 1
+		if k + 1 >= Biomes.Kind.SPARE:
+			cols.append(cols[Biomes.Kind.OPEN])
+			_palette_row(b, _row_from_kinds(cols))
+			_palette_tex.update(_palette_img)
+			_pal_work = []
+
+## Mean colour of an art ground layer by name (its 1x1 mip: a box average), cached by image; alpha 0 = no layer.
+static func _layer_avg(name: String) -> Color:
+	if name == "":
+		return Color(0, 0, 0, 0)
+	var set = Art.get_set()
+	var li: int = set.ground_layer(name)
+	if li < 0 or li >= set.ground_images.size():
+		return Color(0, 0, 0, 0)
+	var im: Image = set.ground_images[li]
+	var key := im.get_instance_id()
+	if _pal_avg.has(key):
+		return _pal_avg[key]
+	var c := Color(0, 0, 0, 0)
+	if not im.is_compressed() and im.get_width() > 0:
+		var d := im.duplicate() as Image
+		if d.get_format() != Image.FORMAT_RGBA8:
+			d.convert(Image.FORMAT_RGBA8)
+		if not d.has_mipmaps():
+			d.generate_mipmaps()
+		var n := d.get_mipmap_count()
+		var bytes := d.get_data()
+		var off := d.get_mipmap_offset(n)
+		if off + 3 < bytes.size():
+			c = Color8(bytes[off], bytes[off + 1], bytes[off + 2])
+	_pal_avg[key] = c
+	return c
+
+
+static func _sum(a: PackedFloat32Array) -> float:
+	var t := 0.0
+	for v in a:
+		t += v
+	return t
+
+## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the list; alpha 0 = none.
+static func _trees_avg(names: Array) -> Color:
+	if names.is_empty():
+		return Color(0, 0, 0, 0)
+	var key := ",".join(PackedStringArray(names.slice(0, 3)))
+	if _pal_avg.has(key):
+		return _pal_avg[key]
+	var set = Art.get_set()
+	# The canopy reads by its dominant hue (an autumn wood is red-orange in the world, but a plain RGB mean of
+	# its red, orange and green trees is mud brown): sum the sampled pixels into 12 hue buckets weighted by
+	# saturation squared (vivid leaves over shade), take the heaviest bucket's mean colour, leaning it a tenth toward
+	# the overall mean.
+	var br := PackedFloat32Array(); br.resize(12)
+	var bg := PackedFloat32Array(); bg.resize(12)
+	var bb := PackedFloat32Array(); bb.resize(12)
+	var bw := PackedFloat32Array(); bw.resize(12)
+	for nm in names.slice(0, 3):
+		var im = set.images.get(nm)
+		if im == null:
+			im = set.images.get(String(nm) + "#0")
+		if not (im is Image) or (im as Image).is_compressed():
+			continue
+		var d: Image = im
+		if d.get_format() != Image.FORMAT_RGBA8:
+			d = d.duplicate()
+			d.convert(Image.FORMAT_RGBA8)
+		var bytes := d.get_data()
+		var px := d.get_width() * d.get_height()
+		for i in range(0, px, maxi(2, px / 1024)):            # ~1k samples a sprite: one palette step stays cheap
+			var a: int = bytes[i * 4 + 3]
+			if a < 128:
+				continue
+			var pr: int = bytes[i * 4]
+			var pg: int = bytes[i * 4 + 1]
+			var pb: int = bytes[i * 4 + 2]
+			if pr + pg + pb < 150:                              # outlines, trunks, deep shade: not the canopy colour
+				continue
+			var hc := Color8(pr, pg, pb)
+			var k := 0.1 + hc.s * hc.s
+			var bi := int(hc.h * 12.0) % 12
+			br[bi] += pr * k
+			bg[bi] += pg * k
+			bb[bi] += pb * k
+			bw[bi] += k
+	var w := 0.0
+	var top := 0
+	for bi in 12:
+		w += bw[bi]
+		if bw[bi] > bw[top]:
+			top = bi
+	var c := Color(0, 0, 0, 0)
+	if w > 0.0:
+		var mean := Color(_sum(br) / w / 255.0, _sum(bg) / w / 255.0, _sum(bb) / w / 255.0)
+		c = Color(br[top] / bw[top] / 255.0, bg[top] / bw[top] / 255.0, bb[top] / bw[top] / 255.0).lerp(mean, 0.1)
+	_pal_avg[key] = c
+	return c
 
 ## New world (new game / load): drop every cached region.
 func reset(p_sim) -> void:
@@ -506,6 +697,7 @@ func toggle_power_overlay() -> void:
 	set_power_overlay(not power_overlay)
 
 func update_frame(_delta: float) -> void:
+	refresh_palette()
 	regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
@@ -1145,14 +1337,18 @@ class Regions extends RefCounted:
 			var rk := Vector2i(cx * n / REGION, cy * n / REGION)
 			var reg = regions.get(rk)
 			if reg == null:
-				var ri := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
+				var ri := Image.create_empty(REGION, 2 * REGION, false, Image.FORMAT_R8)
 				ri.fill(Color(1, 0, 0))                     # id 255: not blitted (transparent: fog shows)
+				ri.fill_rect(Rect2i(0, REGION, REGION, REGION), Color(0, 0, 0))   # biome half: TEMPERATE
 				var di := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
 				di.fill(Color(DEP_NONE / 255.0, 0, 0))
 				reg = [ri, null, di, null, null, null, null, null]
 				_fog_build(rk, reg)                         # fog image (reg[4]) + chunk bits (reg[6])
 				regions[rk] = reg
-			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i((cx * n) % REGION, (cy * n) % REGION))
+			var ox := (cx * n) % REGION
+			var oy := (cy * n) % REGION
+			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i(ox, oy))
+			_stamp_biomes(reg[0], cx, cy, ox, oy, n)
 			stamp_deposits(reg[2], cx * n, cy * n, n, (cx * n) % REGION, (cy * n) % REGION)
 			touched[rk] = true
 			built[ck] = true
@@ -1166,6 +1362,22 @@ class Regions extends RefCounted:
 			else:
 				(reg[1] as ImageTexture).update(reg[0])
 				(reg[3] as ImageTexture).update(reg[2])
+
+	## The chunk's biome ids into the region image's lower half (the palette row per tile; view only). A chunk in
+	## one biome (most of them) is one fill_rect; gen 1 worlds (no biome layer, every tile TEMPERATE) keep the
+	## region's TEMPERATE fill. biome_chunk is the world's own cache (adopted with the terrain by get_chunk).
+	func _stamp_biomes(ri: Image, cx: int, cy: int, ox: int, oy: int, n: int) -> void:
+		var w = sim.world
+		if w == null or not w.has_method("biome_chunk"):
+			return
+		var bio: PackedByteArray = w.biome_chunk(cx, cy)
+		if bio.size() != n * n:
+			return
+		var b0: int = bio[0]
+		if bio.count(b0) == bio.size():
+			ri.fill_rect(Rect2i(ox, REGION + oy, n, n), Color(b0 / 255.0, 0, 0))
+		else:
+			ri.blit_rect(Image.create_from_data(n, n, false, Image.FORMAT_R8, bio), Rect2i(0, 0, n, n), Vector2i(ox, REGION + oy))
 
 	# --- Fog (sim.explore) ----------------------------------------------------------------
 	# Each region has an RG8 fog image at vision-cell resolution (4x4 tiles a texel) with a 1-cell apron
@@ -1377,7 +1589,7 @@ class Regions extends RefCounted:
 				if reg == null or reg[1] == null:
 					continue
 				var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
-				ci.draw_texture_rect(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), false)
+				ci.draw_texture_rect_region(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), TERRAIN_SRC)   # its biomes: the lower half
 				ci.draw_texture_rect(reg[3], Rect2(p, Vector2(REGION, REGION) * ppt), false)   # ore deposits
 
 	## The fog pass over the terrain (material map.gdshader mode 1, LINEAR filter), the only fog layer:
