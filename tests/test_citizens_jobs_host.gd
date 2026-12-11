@@ -14,6 +14,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 
 const BUSINESS_TRY := ["woodcutter", "forager", "farm", "quarry"]
+const HIRE_WAGE := 6
 
 ## A Chill citizens world; jobs: the jobs setting at landing (restored after, as main.new_sim does).
 func _world(seed: int, jobs: bool):
@@ -74,8 +75,10 @@ func _hire_setup(s) -> Dictionary:
 	var bid: int = int(bz[0])
 	var aid: int = _worker(s, own) if bid > 0 else 0
 	if bid > 0 and aid > 0:
-		cit.transfer(0, own, Defs.Res.FOOD, 20)      # the owner can pay (from the public food, ledger kept)
-		cit.jobs.hire(cit, aid, bid, 1, int(c.cit_host.cit_day()))
+		cit.transfer(0, own, Defs.Res.FOOD, 40)      # the owner can pay (from the public food, ledger kept)
+		# A generous wage: the worker's family weighs the hired job at wage x meal value each review (choices.gd) and
+		# would leave a 1-meal job for its own work, which ends the employment before the first sunrise.
+		cit.jobs.hire(cit, aid, bid, HIRE_WAGE, int(c.cit_host.cit_day()))
 	return {"own": own, "bid": bid, "kind": bz[1], "aid": aid}
 
 # --- Jobs on: hires, worked ticks, wages ------------------------------------------------------------------------
@@ -83,8 +86,9 @@ func _hire_setup(s) -> Dictionary:
 func test_jobs_host_hire_works_and_is_paid(t) -> void:
 	var s = _world(7, true)
 	var c = s.colony
-	t.check(c.cit != null and c.cit.jobs_on and c.cit_jobs, "jobs on at landing (cit.jobs_on and colony.cit_jobs)")
+	t.check(c.cit != null and not c.cit.jobs_on and not c.cit_jobs, "jobs wait for the landing (the party lands later)")
 	_steps(s, 900)
+	t.check(c.cit.jobs_on and c.cit_jobs, "jobs on after the landing (cit.jobs_on and colony.cit_jobs)")
 	var hs := _hire_setup(s)
 	var bid: int = int(hs.bid)
 	var aid: int = int(hs.aid)
@@ -106,8 +110,8 @@ func test_jobs_host_hire_works_and_is_paid(t) -> void:
 	_steps(s, 120)                                  # the sunrise pay slices
 	var j = c.cit.jobs
 	var still: bool = j.employer(aid) == bid
-	print("CITJOBSHOST hire seed 7: kind %s still %s wk_max %d pay %d/%d pay_day %d unpaid %d sk %s hires %d openings %d" % [
-		hs.kind, still, wk_max, j.pay_i, j.pay.size(), j.pay_day, j.unpaid[aid] if aid < j.na else -1,
+	print("CITJOBSHOST hire seed 7: kind %s still %s job %d jt %d wk_max %d pay %d/%d pay_day %d unpaid %d sk %s hires %d openings %d" % [
+		hs.kind, still, int(c.agent(aid).job), int(c.agent(aid).get("jt", 0)), wk_max, j.pay_i, j.pay.size(), j.pay_day, j.unpaid[aid] if aid < j.na else -1,
 		str(c.agent(aid).get("sk", "-")), int(c.cit.stats().get("hires", 0)), int(c.cit.stats().get("openings", 0))])
 	t.check(int(c.cit.stats().get("hires", 0)) > 0, "hires > 0 by day %d" % int(s.day))
 	t.check(wk_max > 0, "the hire's worked ticks reached the agent (a.wk peak %d)" % wk_max)
