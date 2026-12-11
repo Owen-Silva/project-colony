@@ -37,9 +37,9 @@ static func retrain(t: int, ids: Array, cls: String) -> Dictionary:
 ## Squad loadout (an existing squad_set key): classes = B.CLASSES id strings in slot order.
 static func loadout(t: int, sq: int, classes: Array) -> Dictionary:
 	return {"type": T_SQUAD_SET, "tick": t, "sq": sq, "key": LOADOUT_KEY, "value": classes.duplicate()}
+
 ## Upgrade the wall piece on tile (x, y) to the Walls kind named `to` (Walls.kind_name, e.g. "bunker"; the same
 ## string Walls.upgrade_order takes).
-## Upgrade the wall piece on tile (x, y) to Walls kind `to` (Walls.upgrade_to(from)).
 static func wall_upgrade(t: int, x: int, y: int, to: String) -> Dictionary:
 	return {"type": T_WALL_UPGRADE, "tick": t, "x": x, "y": y, "to": to}
 
