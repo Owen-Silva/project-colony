@@ -35,10 +35,14 @@ const REVIEW_EVERY := 60
 
 class TimedArmy extends "res://sim/army/army.gd":
 	var acc_us := 0
+	var rout_t := PackedInt32Array()     # v021-ladder4: the tick of every break (behaviour check, same job vs AB_REF)
 	func tick(s) -> void:
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		acc_us += Time.get_ticks_usec() - t0
+	func rout(u: int) -> void:
+		rout_t.append(now)
+		super.rout(u)
 
 class TimedMarket extends "res://sim/army/arms_market.gd":
 	var acc_us := 0
@@ -488,6 +492,14 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 		_army_split(ta as ProfArmy, units, ticks)
 		return
 	var ok: bool = r.tick.p99 < TICK_BUDGET_US and r.army.p99 < ARMY_BUDGET_US
+	# v021-ladder4: when the fights break (every rout from the spawn on; ticks are the army clock)
+	var rt := ta.rout_t.duplicate()
+	rt.sort()
+	var rl := "routs=%d" % rt.size()
+	if rt.size() > 0:
+		rl += " rout_first/p25/p50/p75=%d/%d/%d/%d" % [rt[0], rt[rt.size() / 4], rt[rt.size() / 2], rt[rt.size() * 3 / 4]]
+	print("L17 ladder-routs units=%d %s" % [units, rl])
+	r["routs"] = rt.size()
 	var line := "L17 ladder-%d %s units=%d fights=%d live_end=%d tick mean/p99/worst=%s/%s/%s ms army mean/p99/worst=%s/%s/%s ms share=%.1f%% budget(tick p99<33, army p99<8)" % [
 		units, _pf(ok), units, fights, ta.live, _ms(r.tick.mean), _ms(r.tick.p99), _ms(r.tick.worst),
 		_ms(r.army.mean), _ms(r.army.p99), _ms(r.army.worst), r.share]
