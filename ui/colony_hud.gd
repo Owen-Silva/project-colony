@@ -746,8 +746,9 @@ func show_building(sim, id: int) -> void:
 	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop
 	_workers_label.text = " %d / %d " % [b.workers, cap]
 	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
-	_cancel.visible = not b.done
-	_hint.visible = bool(d.get("buildable", true))
+	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
+	_cancel.visible = not b.done and not kept
+	_hint.visible = bool(d.get("buildable", true)) and not kept
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
@@ -780,6 +781,17 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 		v.move_child(_badge, _alert.get_index())
 	if not _badge.visible:
 		_badge.visible = true
+
+## Lane v021-uipolish: with wage jobs on the government can't use a family's private building, so the player can't
+## remove (or cancel) one either: the panel hides the remove hint and Cancel, and the hold-to-remove / cancel inputs
+## (game/main.gd, game/build_mode.gd) refuse it. Only a living family's (OwnershipView.code > 0); a gone family's
+## building, public ones and every building with jobs off stay removable as before.
+static func family_keeps(sim, b) -> bool:
+	if b == null or not UiApi.jobs_on(sim):
+		return false
+	return preload("res://game/ownership_view.gd").code(sim, b) > 0
+
+const FAMILY_KEEPS_TOAST := "A family owns that: the government can't remove it"
 
 ## The badge's words for ownership code k (OwnershipView.code: -1 public, 0 a gone family, else the family's number).
 static func badge_text(k: int, kind: String) -> String:

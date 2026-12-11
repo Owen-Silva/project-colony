@@ -22,6 +22,7 @@ const PlayersPanel = preload("res://ui/players_panel.gd")   # MP-UI: the shared 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")   # polish-b: idle_parts, the HUD's unassigned / resting split
 
+const JOBS_ROWS := ["At school", "Looking for work", "Home/kids"]   # lane v021-uipolish: the chip's groups (jobs on)
 const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
 const FIT_MARGIN := 4             # art px kept clear above and below the panel (and above the menu bar)
@@ -107,9 +108,11 @@ func _init() -> void:
 	cards.add_child(left)
 
 	var people := _card(left, "People")
-	for k in ["Colonists", "Working", "Idle", "Resting", "Beds", "Sheltered", "Downed"]:
+	for k in ["Colonists", "Working"] + JOBS_ROWS + ["Idle", "Resting", "Beds", "Sheltered", "Downed"]:
 		values[k] = _kv(people, k)
 	(values["Resting"] as Label).get_parent().visible = false   # shown with citizens on (refresh)
+	for k in JOBS_ROWS:                                         # lane v021-uipolish: shown with wage jobs on (refresh)
+		(values[k] as Label).get_parent().visible = false
 	var food := _card(left, "Food & work")
 	for k in ["Food", "Productivity"]:
 		values[k] = _kv(food, k)
@@ -227,17 +230,32 @@ func refresh(sim) -> void:
 	# people are not idle, lane orders2). Citizens on: Unassigned + Resting, Working = everyone else.
 	var ip: Vector2i = ColonyHud.idle_parts(c)
 	var cit_rows: bool = ip.y >= 0
-	_put("Colonists", str(pop))
-	_put("Working", str(pop - ip.x - maxi(ip.y, 0)))
-	_put("Idle", str(ip.x))
+	# Lane v021-uipolish: wage jobs on = the HUD people chip's own four groups (UiApi.people_parts, its hover words),
+	# so "Working" here is the chip's "work"; Unassigned / Resting (a different split) step aside. Jobs off: as before.
+	var jobs := UiApi.jobs_on(sim)
+	var pp: PackedInt32Array = UiApi.people_parts(sim) if jobs else PackedInt32Array()
+	_show_row("Idle", not jobs)
+	for k in JOBS_ROWS:
+		_show_row(k, jobs)
+	if jobs:
+		_put("Colonists", str(pp[0]))
+		_put("Working", str(pp[1]))
+		_put("At school", str(pp[2]))
+		_put("Looking for work", str(pp[3]))
+		_put("Home/kids", str(pp[4]))
+		var tip := ColonyHud.people_tip(pp)
+		for k in ["Working"] + JOBS_ROWS:
+			((values[k] as Label).get_parent() as Control).tooltip_text = tip
+	else:
+		_put("Colonists", str(pop))
+		_put("Working", str(pop - ip.x - maxi(ip.y, 0)))
+		_put("Idle", str(ip.x))
 	var idle_key := (values["Idle"] as Label).get_parent().get_child(0) as Label
 	var want_key: String = "Unassigned" if cit_rows else "Idle"
 	if idle_key.text != want_key:
 		idle_key.text = want_key
-	var rest_row := (values["Resting"] as Label).get_parent() as Control
-	if rest_row.visible != cit_rows:
-		rest_row.visible = cit_rows
-	if cit_rows:
+	_show_row("Resting", cit_rows and not jobs)
+	if cit_rows and not jobs:
 		_put("Resting", str(ip.y))
 	_put("Beds", "%d / %d" % [pop, int(c.housing_capacity())] if c.has_method("housing_capacity") else "-")
 	_put("Sheltered", "%d / %d places" % [int(c.sheltered_count()), int(c.shelter_capacity())])
@@ -400,6 +418,11 @@ func _fit() -> void:
 func _num(text: String) -> void:
 	var l := _label(_bld_grid, text, 17)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+func _show_row(key: String, on: bool) -> void:
+	var row := (values[key] as Label).get_parent() as Control
+	if row.visible != on:
+		row.visible = on
 
 func _put(key: String, text: String, color: Color = Color.WHITE) -> void:
 	var l: Label = values[key]
