@@ -2,7 +2,8 @@ extends SceneTree
 ## Lane cit-idle r2 perf census: the perf gate's citizens-on world (seed 77 Chill, citizens on), warmed 600 ticks, then
 ## 1800 ticks; after every tick it counts what each colonist is doing (walking a path, waiting, about to think, working,
 ## going) so an A/B can tell "more work being done" from "the same work done slower". Headless; runs on any tree.
-##   godot --headless --path . -s tools/cit_idle_census.gd
+##   godot --headless --path . -s tools/cit_idle_census.gd [-- --mode=N]
+## --mode=N (lane cit-idle3): citizens.idle_mode for an ablation (a tree without the setting ignores it).
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -11,6 +12,9 @@ func _init() -> void:
 	var s = Sim.new()
 	s.new_game(77)
 	Sim.citizens_new_worlds = false
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--mode="):
+			s.colony.cit.set("idle_mode", a.substr(7).to_int())
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
 	for i in 600:
 		s.step()
