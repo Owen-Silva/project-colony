@@ -198,6 +198,15 @@ func _staff(bid: int, n: int) -> void:
 		c.schools.staff[i] = got
 	print("JOBSUI staffed building %d with %d" % [bid, got])
 
+## First adult in ids not in the works crew (else the first): the crew stay free to staff school and clinic, as the
+## jobs plan has them staff public buildings (QA F3).
+func _non_crew(ids: Array) -> int:
+	for id in ids:
+		var a = main.sim.colony.agent(int(id))
+		if a != null and int(a.get("gov", 0)) != 1:
+			return int(id)
+	return int(ids[0])
+
 ## The direct jobs-on set-up (see the header).
 func _setup() -> void:
 	var s = main.sim
@@ -236,7 +245,7 @@ func _setup() -> void:
 		var owner: int = hids[0]
 		_pf = _place("farm", owner)
 		if _pf > 0:
-			var mem: int = fams[owner][0]
+			var mem: int = _non_crew(fams[owner])
 			s.colony.agent(mem).b = _pf                # set directly: a family member works their farm
 			s.colony.building(_pf).workers = 1
 			var hf: int = hids[1]                      # the hand's family: one with a child at school if any (the card)
@@ -244,7 +253,7 @@ func _setup() -> void:
 				if _kid_fams.has(int(hids[k])):
 					hf = hids[k]
 					break
-			_hired = fams[hf][0]
+			_hired = _non_crew(fams[hf])
 			c.jobs.hire(c, _hired, _pf, 7, day)        # set directly: a hand from another family, 7 meals a day
 			_open_job(_pf, 6)
 	if hids.size() >= 3:
