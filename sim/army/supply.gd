@@ -597,7 +597,7 @@ func _fit(h: int, sq: int) -> void:
 	want.resize(AMMO_LAST - AMMO_FIRST + 1)
 	var tank := 0
 	var modern := false
-	var has_fuel := "fuelmax" in A
+	var has_fuel: bool = "fuelmax" in A
 	for u in A.squads.members[sq]:
 		var a := kind_ammo(A.kind[u])
 		if a >= AMMO_FIRST:
@@ -705,9 +705,9 @@ func top_up_units(army, sq: int, now: int) -> int:
 	var home := away_t[h] < 0
 	var mem: PackedInt32Array = army.squads.members[sq]
 	var given := 0
-	var has_kind := "kind" in army          # (test doubles carry only squads / ammo / ammomax)
-	var has_fuel := "fuelmax" in army
-	var pid := AD.faction_pid(army.squads.faction[sq]) if home and stock_take.is_valid() else -1
+	var has_kind: bool = "kind" in army          # (test doubles carry only squads / ammo / ammomax)
+	var has_fuel: bool = "fuelmax" in army
+	var pid: int = AD.faction_pid(army.squads.faction[sq]) if home and stock_take.is_valid() else -1
 	var rf := res_index("fuel")
 	for u in mem:
 		var kind: int = army.kind[u] if has_kind else -1
