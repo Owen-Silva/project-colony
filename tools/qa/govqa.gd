@@ -208,7 +208,8 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 						break
 					tip = String(up.tooltip_text)
 					up = up.get_parent()
-				if ell and tip != "" and not n.clip_text:
+				# EUI.cell sets clip_text AND the ellipsis; Godot still draws the "..." (B_43), so clip_text alone is no FAIL.
+				if ell and tip != "":
 					hover += 1
 				else:
 					bad.append("trimmed %s '%s' needs %d px has %d%s" % [n.name, _short(n.text), int(w), int(room),
