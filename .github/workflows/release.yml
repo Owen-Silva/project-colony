@@ -87,7 +87,7 @@ jobs:
         run: |
           bash tools/cloud_export_smoke_win.sh 2>&1 | tee smoke.log
           grep -qE '^EXPORT OK [0-9]+ [0-9a-f]{64}$' smoke.log || { echo "::error::no EXPORT OK line"; exit 1; }
-          grep -qx 'SMOKE OK' smoke.log || { echo "::error::no SMOKE OK line"; exit 1; }
+          grep -qE '^SMOKE OK( server=ok)?$' smoke.log || { echo "::error::no SMOKE OK line"; exit 1; }
           grep -E '^EXPORT OK ' smoke.log | tail -1 | awk '{print $4}' > export_sha.txt
           echo "export sha256: $(cat export_sha.txt)"
 
