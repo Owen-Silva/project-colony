@@ -146,8 +146,8 @@ func _build_offers(mk, _today: int) -> void:
 		r.name = "Offer_%d" % id
 		_family_tag(r, int(o.hid))
 		var what := "%d %s %s" % [int(o.count), GRADE_NAMES[clampi(int(o.grade), 0, 2)], _word(int(o.item), int(o.count))]
-		var l := _label(r, "%s   %s each (%d in all)   %s   ends day %d" % [what, _price(int(o.price_each), int(o.cur)),
-			int(o.total), "in stock now" if bool(o.held) else "ready day %d" % (int(o.ready_day) + 1),
+		var l := _label(r, "%s  %s each (%d in all)  %s  ends day %d" % [what, _price(int(o.price_each), int(o.cur)),
+			int(o.total), "in stock" if bool(o.held) else "ready day %d" % (int(o.ready_day) + 1),
 			MarketScr.day_of(int(o.expires_tick)) + 1])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.clip_text = true
@@ -340,7 +340,7 @@ func _build_deals(mk) -> void:
 		_family_tag(r, int(d.hid))
 		var cur := int(d.cur)
 		var txt := "%d of %d %s   %s each   due day %d   %s" % [int(d.made), int(d.count), _word(int(d.item), int(d.count)),
-			_price(int(d.price_each), cur), int(d.due_day) + 1, STATE_NAMES[clampi(int(d.state), 0, 2)]]
+			_price(int(d.price_each), cur), maxi(int(d.due_day) + 1, 1), STATE_NAMES[clampi(int(d.state), 0, 2)]]
 		var l := _label(r, txt)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.clip_text = true
@@ -415,7 +415,7 @@ static func shop_lines(c, b) -> PackedStringArray:
 		return out
 	for d in deals:
 		var s := "Deal: %d of %d %s, due day %d, %s each" % [int(d.made), int(d.count),
-			_word(int(d.item), int(d.count)), int(d.due_day) + 1, _price(int(d.price_each), int(d.cur))]
+			_word(int(d.item), int(d.count)), maxi(int(d.due_day) + 1, 1), _price(int(d.price_each), int(d.cur))]
 		if bool(d.late):
 			s += " (late: pays 25% less)"
 		out.append(s)

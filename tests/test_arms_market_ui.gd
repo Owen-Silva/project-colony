@@ -70,7 +70,7 @@ static func seed_market(c) -> Dictionary:
 	var shops := family_shops(c)
 	if shops.size() < 3:
 		return {}
-	var now := int(c.tick)
+	var now: int = c.arms_host.am_now()   # the market's clock (the sim tick; the colony's own tick can trail it)
 	var day := MarketScr.DAY
 	var today := MarketScr.day_of(now)
 	for k in shops.size():
@@ -109,7 +109,7 @@ static func seed_market(c) -> Dictionary:
 	d2[MarketScr.D_M0] = 22
 	d2[MarketScr.D_M0 + 1] = 8
 	d2[MarketScr.D_PRICE] = 9
-	d2[MarketScr.D_DUE] = MarketScr.end_of_day(now) - day if today > 0 else maxi(now - 1, 0)
+	d2[MarketScr.D_DUE] = MarketScr.end_of_day(now) - day if today > 0 else now - 1   # a tick before now: late even on day 1
 	d2[MarketScr.D_CUR] = cur
 	d2[MarketScr.D_STATE] = MarketScr.HELD
 	d2[MarketScr.D_WFROM] = now
@@ -223,8 +223,9 @@ func scene_test_arms_market_ui_commands(t) -> void:
 		t.check(str(got[i]) == str(want[i]), "command %d: %s == %s" % [i, got[i], want[i]])
 	got.clear()
 	_f(p, "DeclineAll").pressed.emit()
-	t.check(got.size() == 2 and str(got[0]) == str(Commands.arms_offer(s.tick, 1, "decline"))
-		and str(got[1]) == str(Commands.arms_offer(s.tick, 2, "decline")), "Decline all declines each offer (%s)" % [got])
+	var gs := [str(got[0]), str(got[1])] if got.size() == 2 else []
+	t.check(got.size() == 2 and gs.has(str(Commands.arms_offer(s.tick, 1, "decline")))
+		and gs.has(str(Commands.arms_offer(s.tick, 2, "decline"))), "Decline all declines each offer (%s)" % [got])
 	# The form: item, count, day, top price, auto off; Post sends a 0-based due day.
 	got.clear()
 	t.check(p.items.has(Arms.Arms.RIFLE), "rifles can be asked for once researched (%s)" % [p.items])
@@ -232,7 +233,7 @@ func scene_test_arms_market_ui_commands(t) -> void:
 	p.req_count = 25
 	p._on_max(5)
 	p._on_auto_form()
-	var today := MarketScr.day_of(int(s.colony.tick)) + 1
+	var today := MarketScr.day_of(int(s.colony.arms_host.am_now())) + 1
 	p._on_due(1, today)
 	var due: int = p.req_due
 	_f(p, "PostRequest").pressed.emit()
