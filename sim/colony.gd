@@ -403,6 +403,16 @@ func storage_free() -> int:
 static func is_food(r: int) -> bool:
 	return int(Defs.MEAL_VALUE[r]) > 0
 
+## Lane perf-city2: the goods is_food says yes to, in index order (Defs.MEAL_VALUE is constant).
+static var _FOOD_RES: PackedInt32Array = _food_res()
+
+static func _food_res() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for r in Defs.RES_COUNT:
+		if is_food(r):
+			out.append(r)
+	return out
+
 ## Food units in storage (food, meat, bread).
 func food_stored() -> int:
 	var n := 0
@@ -1858,14 +1868,16 @@ func _think_idle(a: Dictionary) -> void:
 			continue                       # only staffed kinds ever hold output
 		if Automation.prio(b) != 1:
 			continue                       # high / low priority: Automation.idle_first / idle_last
-		var nf := 0
-		var no := 0
+		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
+		var ov = b.out
+		var orv = b.out_res
+		var tot := 0
 		for r in Defs.RES_COUNT:
-			var av: int = b.out[r] - b.out_res[r]
-			if is_food(r):
-				nf += av
-			else:
-				no += av
+			tot += int(ov[r] - orv[r])
+		var nf := 0
+		for r in _FOOD_RES:
+			nf += int(ov[r] - orv[r])
+		var no := tot - nf
 		nf = mini(nf, room_food)
 		no = mini(no, room_other)
 		var n := nf + no
