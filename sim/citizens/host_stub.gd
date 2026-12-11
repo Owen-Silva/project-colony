@@ -355,6 +355,16 @@ func crew_posts_sync() -> void:
 func cit_idle_adults() -> PackedInt32Array:
 	return PackedInt32Array()
 
+## Lane v021-crewsim: no public buildings, so no qualified posts to fill first.
+func crew_qual_gaps() -> Array:
+	return []
+
+func crew_qual_idle(_kind: String) -> PackedInt32Array:
+	return PackedInt32Array()
+
+func cit_post_ok(_aid: int, _kind: String) -> bool:
+	return true
+
 func cit_stage() -> int:
 	return stage
 

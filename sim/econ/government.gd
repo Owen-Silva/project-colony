@@ -293,6 +293,21 @@ func set_pub_wage(cls: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 ## Jobs at public building bldg: n split by the building's class mix; the public sector's posts change by the
 ## difference (cuts are layoffs now, cause GOV_CUT; new posts fill at the next match).
 func set_jobs(bldg: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
+	# Lane v021-crewsim: in a chartered citizens town with jobs on the sunrise's sync_crew_rows sets every row from the
+	# works crew, so a row set here was gone by morning (the Labour minister's lever was dead). There the lever sets
+	# the building's staff count (the Works crew -/+ path); the next sunrise hires or trims to it and the rows follow.
+	var col = econ().host()
+	var cit = col.get("cit") if col != null else null
+	if cit != null and col.get("cit_host") != null and cit.crew_money():
+		var b = col.building(bldg)
+		var was: int = int(b.workers) if b != null else 0
+		if col.cit_host.pub_jobs_set(bldg, n) != "":
+			return
+		var sc: int = col.cit_host.pub_jobs_scale()
+		var now: int = int(col.cit_host.pub_staff_want(bldg)) * sc
+		if now != was * sc:
+			econ().news.log(DE.NewsKind.POLICY_CHANGE, News.POL_JOBS, cause, F.ratio_bp(now - was * sc, was * sc), now, bldg)
+		return
 	var i := _row(bldg)
 	if i < 0:
 		return

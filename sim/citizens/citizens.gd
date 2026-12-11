@@ -944,16 +944,66 @@ func _charter_crew_day() -> void:
 				note(hid, "#%d leaves the works crew: fewer places (paid one last day)" % aid)
 			left += 1
 		log_line("%d left the works crew at sunrise (fewer places), paid one last day" % left)
-	elif over < 0:
+	else:
+		var need: int = -over
 		var hired := 0
+		var took := {}
+		# Lane v021-crewsim (research hut #63 at 0 of 2 in the crewwage shots): a post that needs a qualification
+		# nobody free on the crew has (host.crew_qual_gaps) is filled first, by the qualified idle grown-up with the
+		# lowest id. With every place taken, a free crew member who fits none of those posts (the highest id first)
+		# makes way for them (paid one last day, as above): the lowest-id rule alone kept the crew full of people
+		# who could not take the open posts while a schooled grown-up sat idle.
+		for g in host.crew_qual_gaps():
+			var open := int(g[2])
+			for aid in host.crew_qual_idle(String(g[1])):
+				if open <= 0:
+					break
+				if took.has(int(aid)) or _crew.has(int(aid)):
+					continue
+				if hired >= need:
+					var out_id := _crew_spare(took)
+					if out_id <= 0:
+						break
+					var ohid := household_of(out_id)
+					set_job(out_id, DC.Job.NONE, 0)
+					if ohid > 0:
+						note(ohid, "#%d leaves the works crew for a qualified hand (paid one last day)" % out_id)
+					took[out_id] = true
+					need += 1
+				set_job(int(aid), DC.Job.CREW, 0)
+				took[int(aid)] = true
+				hired += 1
+				open -= 1
 		for aid in host.cit_idle_adults():
-			if hired >= -over:
+			if hired >= need:
 				break
-			if household_of(int(aid)) <= 0 or _crew.has(int(aid)):
+			if household_of(int(aid)) <= 0 or _crew.has(int(aid)) or took.has(int(aid)):
 				continue
 			set_job(int(aid), DC.Job.CREW, 0)
 			hired += 1
 	host.crew_posts_sync()
+
+## Lane v021-crewsim: the crew member who makes way for a qualified hand at sunrise: free (no building), not hired
+## this sunrise (took), and qualified for none of the open qualified posts (host.crew_qual_gaps), highest id first.
+## 0 = nobody can go.
+func _crew_spare(took: Dictionary) -> int:
+	var kinds: Array = []
+	for g in host.crew_qual_gaps():
+		if not kinds.has(String(g[1])):
+			kinds.append(String(g[1]))
+	var best := 0
+	for aid in _crew:
+		var a: Dictionary = host.cit_agent(int(aid))
+		if int(aid) <= best or took.has(int(aid)) or int(a.get("b", 0)) != 0:
+			continue
+		var fits := false
+		for k in kinds:
+			if host.cit_post_ok(int(aid), String(k)):
+				fits = true
+				break
+		if not fits:
+			best = int(aid)
+	return best
 
 func crew_open() -> bool:
 	return _crew.size() < crew_places()
