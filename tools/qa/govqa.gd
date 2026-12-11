@@ -202,8 +202,12 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 				# design (News: "Hover a story for the full line"); a hard clip, or an ellipsis with no hover, is a FAIL.
 				var ell: bool = n.text_overrun_behavior in [TextServer.OVERRUN_TRIM_ELLIPSIS, TextServer.OVERRUN_TRIM_WORD_ELLIPSIS]
 				var tip := String(n.tooltip_text)
-				if tip == "" and n.get_parent() is Control:
-					tip = String(n.get_parent().tooltip_text)
+				var up: Node = n.get_parent()
+				for _k in 3:                     # News puts the full line on the row container (page_news.gd:129)
+					if tip != "" or not (up is Control):
+						break
+					tip = String(up.tooltip_text)
+					up = up.get_parent()
 				if ell and tip != "" and not n.clip_text:
 					hover += 1
 				else:
@@ -1327,12 +1331,17 @@ func e_contracts() -> void:
 		row("SKIP", "econ contracts", "Award", "a bid to award", "no bids after a day")
 	var cn: Array = pg.find_children("Cancel_*", "Button", true, false)
 	if not cn.is_empty():
-		var n2 := _n_contracts()
 		var cname := String(cn.back().name)       # the row is rebuilt (freed) after the press
+		var ccid := int(cname.trim_prefix("Cancel_"))
+		var st0 := _contract_state(ccid)
 		var why3 := press(cn.back())
 		await ff(4)
-		row("PASS" if why3 == "" and _n_contracts() != n2 else ("NOEFFECT" if why3 == "" else "FAIL"), "econ contracts",
-			cname, "cancels it", "%s contracts %d -> %d" % [why3, n2, _n_contracts()])
+		# contracts.gd:189 cancel() keeps the item and sets state "cancelled" (it moves to History), so the
+		# check is that contract's state, not the item count.
+		var st1 := _contract_state(ccid)
+		row("PASS" if why3 == "" and st1 == "cancelled" else ("NOEFFECT" if why3 == "" else "FAIL"), "econ contracts",
+			cname, "cancels it (state -> cancelled)", "%s #%d state '%s' -> '%s', button gone %s" % [why3, ccid, st0, st1,
+			fnd(pg, cname) == null])
 	var ab = fnd(pg, "Auto")
 	if ab != null:
 		var why4 := press(ab)
@@ -1341,6 +1350,12 @@ func e_contracts() -> void:
 			String(ab.text)])
 		press(ab)
 		await ff(4)
+
+func _contract_state(cid: int) -> String:
+	for it in ((_snap().get("contracts", {}) as Dictionary).get("items", []) as Array):
+		if int(it.get("cid", -1)) == cid:
+			return String(it.get("state", ""))
+	return "?"
 
 func _n_contracts() -> int:
 	return ((_snap().get("contracts", {}) as Dictionary).get("items", []) as Array).size()
