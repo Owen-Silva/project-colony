@@ -12,6 +12,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Hud = preload("res://ui/colony_hud.gd")
+const BldgCrew = preload("res://ui/bldg_crew.gd")
 
 const SCENE_SEED := 4242
 
@@ -167,10 +168,29 @@ func scene_test_jobs_ui_private_no_rules(t) -> void:
 	var op = h.panel.find_child("CrewOpening", true, false)
 	t.check(op != null and op.visible and String(op.text).begins_with("1 opening: 6 meals/day"), "the opening line ('%s')"
 		% (String(op.text) if op != null else "none"))
+	t.check(op != null and String(op.text).find("Anyone can start") < 0 and String(op.text).find(BldgCrew.NO_NEEDS) >= 0,
+		"the opening says no training is needed ('%s')" % (String(op.text) if op != null else "none"))
+	# lane v021-uipolish: a family's own building can't be removed: no hint, no Cancel, and hold-to-remove refuses it
+	t.check(not h._hint.visible, "private: no remove hint ('%s')" % h._hint.text)
+	t.check(Hud.family_keeps(s, s.colony.building(pf)), "private: family_keeps")
+	t.check(not Hud.family_keeps(s, s.colony.building(pub)), "public: not family_keeps")
+	for bid in [pf, pub]:                                  # the hero stands on it (in reach), then left-presses it
+		var pb = s.colony.building(bid)
+		var bt := Vector2i(int(pb.x), int(pb.y))
+		s.hero_x = bt.x * Defs.SUB + Defs.SUB / 2
+		s.hero_y = bt.y * Defs.SUB + Defs.SUB / 2
+		t.check(m.building_at(bt) == bid, "building %d sits on its tile %s" % [bid, bt])
+		m._left_press(m.tile_to_screen(bt))
+		if bid == pf:
+			t.check(m._left_mode != "decon" and m._decon_id == 0, "private: hold-to-remove doesn't start ('%s')" % m._left_mode)
+		else:
+			t.check(m._left_mode == "decon" and m._decon_id == pub, "public: hold-to-remove starts ('%s')" % m._left_mode)
+		m._left_released()
 	m.select_building(pub)
 	_hud_refresh(m, pub)
 	w = _badge_word(h)
 	t.check(w.begins_with("Public"), "public badge '%s'" % w)
+	t.check(h._hint.visible and h._hint.text.begins_with("Hold left click to remove"), "public: remove hint ('%s')" % h._hint.text)
 	t.check(_visible(h.panel, "CrewAdd"), "public: Add crew shows")
 	t.check(h.panel.find_child("CrewOpening", true, false) == null or not _visible(h.panel, "CrewOpening"), "public: no opening line")
 	m.free()
@@ -256,6 +276,18 @@ func scene_test_jobs_ui_off_unchanged(t) -> void:
 			var base := preload("res://game/ownership_view.gd").with_own_line(s, c.building(farm), "")
 			t.check(base == "" or h._info.text.find(base) >= 0, "off: the own line as before")
 			t.check(h._info.text.find("Teachers") < 0 and h._info.text.find("Public:") < 0, "off: no jobs lines")
+			if citizens:   # lane v021-uipolish: with jobs off a family's building stays removable, as before
+				var own := 0
+				for a in s.colony.agents:
+					if a != null and int(a.get("hh", 0)) > 0:
+						own = int(a.hh)
+						break
+				var pf := _building(m, "farm", own) if own > 0 else 0
+				if pf > 0:
+					m.select_building(pf)
+					_hud_refresh(m, pf)
+					t.check(not Hud.family_keeps(s, c.building(pf)) and h._hint.visible
+						and h._hint.text.begins_with("Hold left click to remove"), "off: a family's farm keeps its remove hint ('%s')" % h._hint.text)
 		if citizens:
 			var ad := _adults(m)
 			var hid := int(s.colony.agent(ad[0]).hh) if not ad.is_empty() else 0
