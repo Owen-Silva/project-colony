@@ -60,7 +60,7 @@ const TOOL_KEYS := {KEY_G: "move", KEY_F: "attack", KEY_E: "scout", KEY_B: "bloc
 ## Single-tile pieces (one click places one); the rest lay a run (drag).
 const ONE_TILE := ["gate", "stone_gate", "tower", "gun_turret"]
 const RUN_KINDS := ["palisade", "stone_wall", "spike_trap"]
-const MINE := Cmd.CMD_MINE                 # v0.2.1 L16: the landmine tool (one tile; not a Defs.BUILDINGS_ARMY row)
+const MINE := Cmd.TOOL_MINE                # v0.2.1 L16: the landmine tool (one tile; id "landmine" = the army screen Place and the L11 Defs row; it sends Cmd.mine)
 
 var main = null                           # game/main.gd (duck-typed: camera, chunks, zoom, map_view, screen_center)
 var chips = null                          # ui/squad_chips.gd: the selection
@@ -940,7 +940,7 @@ func _draw_place() -> void:
 	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_TEXT if _why != "" else TEXT)
 	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
 
-## The placement label's name of `kind` (the landmine is not a Defs.BUILDINGS_ARMY row).
+## The placement label's name of `kind` (the landmine tool has its own title).
 static func place_title(kind: String) -> String:
 	if kind == MINE:
 		return "Landmine"

@@ -180,7 +180,7 @@ func scene_test_army_ui_mine_row(t) -> void:
 	t.check(b != null and not b.disabled, "enabled with 3 landmines")
 	if b != null:
 		b.pressed.emit()
-	t.check(placed == [Cmd.CMD_MINE], "it starts the landmine tool (%s)" % [placed])
+	t.check(placed == [Cmd.TOOL_MINE], "it starts the landmine tool (%s)" % [placed])
 	scr.queue_free()
 
 # --- Map overlay: wall inspector + mine tool ---------------------------------------------------------------
@@ -271,8 +271,8 @@ func scene_test_army_ui_mine_tool(t) -> void:
 		MO._free(rig)
 		return
 	var at := MO._at(ov, p.x, p.y)
-	ov.start_place(Cmd.CMD_MINE)
-	t.check(ov.placing() == Cmd.CMD_MINE, "the landmine tool starts (not a BUILDINGS_ARMY row)")
+	ov.start_place(Cmd.TOOL_MINE)
+	t.check(ov.placing() == Cmd.TOOL_MINE, "the landmine tool starts (not a BUILDINGS_ARMY row)")
 	ov.map_input(MO._move(at))
 	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, true, at))
 	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, false, at))
@@ -280,13 +280,13 @@ func scene_test_army_ui_mine_tool(t) -> void:
 	t.check(ov._why == "no landmines in the armoury", "the label says why (%s)" % ov._why)
 	ov.cancel_place()
 	c.arms.add(Arms.Arms.LANDMINE, 0, 2)
-	ov.start_place(Cmd.CMD_MINE)
+	ov.start_place(Cmd.TOOL_MINE)
 	ov.map_input(MO._move(at))
 	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, true, at))
 	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, false, at))
 	t.check(got.size() == 1 and str(got[0]) == str(Cmd.mine(s.tick, p.x, p.y)), "one landmine command (%s)" % [got])
-	t.check(ov.placing() == Cmd.CMD_MINE, "the tool stays on for the next mine")
-	t.check(ov.place_title(Cmd.CMD_MINE) == "Landmine", "its label")
+	t.check(ov.placing() == Cmd.TOOL_MINE, "the tool stays on for the next mine")
+	t.check(ov.place_title(Cmd.TOOL_MINE) == "Landmine", "its label")
 	t.check(c.arms.total(Arms.Arms.LANDMINE) == 2, "the UI spent nothing")
 	ov.cancel_place()
 	MO._free(rig)

@@ -8,6 +8,7 @@ const T_RETRAIN := "retrain"
 const T_WALL_UPGRADE := "wall_upgrade"
 const T_WALL_UPGRADE_CANCEL := "wall_upgrade_cancel"
 const CMD_MINE := "mine"              # landmine placement: L11's command name (sim/commands.gd mine)
+const TOOL_MINE := "landmine"         # the landmine placement TOOL id (army screen Place, Defs.BUILDINGS_ARMY row); not the command name
 const T_SQUAD_SET := "squad_set"
 const LOADOUT_KEY := "loadout"        # squad_set key; value = Array of B.CLASSES id strings, slot order ([] clears)
 
