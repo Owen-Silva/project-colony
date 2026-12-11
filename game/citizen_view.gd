@@ -387,29 +387,29 @@ func _sync_buildings(sim) -> void:
 			if rec != null:
 				_drop_build(rec)
 			rec = {"s": e.s, "crest": cr, "side": maxi(int(b.w), int(b.h)), "flag": null, "pin": null,
-				"ghost": null, "scroll": null}
+				"pole": null, "ghost": null, "scroll": null}
 			_builds[b.id] = rec
 			var f := Sprite2D.new()
-			var pin := RemoteTransform2D.new()    # places the mark at the building's front-left corner
+			var pin := RemoteTransform2D.new()    # flies the mark from the top of the building's flag pole
+			var spot: Array = cv.flag_spot(b)     # v0.2.1 pennant: same spot as colony_view (citizens off)
 			if cr > 0:
 				f.name = "CrestBanner"
-				f.texture = CitArt.banner(cr)
-				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
+				f.texture = OwnMarks.family_flag(cr)
 				pin.name = "CrestPin"
 			elif cr == 0:
 				f.name = "VacantBanner"
-				f.texture = OwnMarks.vacant_banner()
-				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
+				f.texture = OwnMarks.vacant_flag()
 				pin.name = "VacantPin"
 			else:
 				f.name = "PublicStandard"
 				f.texture = OwnMarks.standard()
-				f.offset = -Vector2(OwnMarks.STANDARD_ORIGIN)
 				pin.name = "StandardPin"
-			f.centered = false
+			pin.position = OwnershipView.pin_standard(f, spot[0]) if cr < 0 else OwnershipView.pin_flag(f, spot[0])
 			_mark_scale(f, rec.side)
 			_banners.add_child(f)
-			pin.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)
+			if int(spot[1]) > 0:
+				rec.pole = OwnershipView.make_pole(spot[0], int(spot[1]))
+				e.s.add_child(rec.pole)
 			pin.update_rotation = false
 			pin.update_scale = false
 			e.s.add_child(pin)
@@ -458,7 +458,7 @@ func _scale_marks() -> void:
 			_mark_scale(r.flag, int(r.side))
 
 func _drop_build(rec: Dictionary) -> void:
-	for k in ["flag", "pin", "ghost", "scroll"]:
+	for k in ["flag", "pin", "pole", "ghost", "scroll"]:
 		var n = rec.get(k)
 		if n != null and is_instance_valid(n):
 			n.queue_free()

@@ -21,6 +21,8 @@ const OwnerArt = preload("res://game/art/owner_art.gd")
 const FamilyArt = preload("res://game/art/family_art.gd")
 const CitArt = preload("res://game/art/citizens_art.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const IndArt = preload("res://game/art/recipes/industry.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -350,7 +352,7 @@ func _update_building(b: Dictionary) -> void:
 		if not e.is_empty():
 			_free_building(b.id)
 		var key := building_sprite_name(b.kind, b.done)
-		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null,
+		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null, "pole": null,
 			"side": maxi(int(b.w), int(b.h))}
 		if art.has(key):
 			e.s = art.make_sprite(key)
@@ -387,24 +389,39 @@ func _update_building(b: Dictionary) -> void:
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
 
-## v0.2.1 arms2 (Owen: "an obvious thing so you can tell public stuff from private stuff"): with citizens off a
-## family's building flies its pennant (CitArt.banner: the swallow-tail in its crest colour with its number), the
-## same mark, size and corner as citizen_view's crest banner (which draws them with citizens on; then pn is 0 here).
-## A public building gets none. A child of the building sprite, made with it: no work per frame.
+## v0.2.1 arms2 + pennant (Owen: "an obvious thing so you can tell public stuff from private stuff"): with citizens
+## off a family's building flies its flag (OwnMarks.family_flag: the big swallowtail in its crest colour with its
+## number) from the top of a pole above its roofline (flag_spot), the same mark and spot as citizen_view uses with
+## citizens on (then pn is 0 here). A public building gets none. Children of the building sprite, made with it: no
+## work per frame.
 func _add_pennant(b: Dictionary, e: Dictionary) -> void:
 	e.pn = OwnershipView.pennant_n(sim, b)
 	if e.pn <= 0:
 		return
+	var spot := flag_spot(b)
+	if int(spot[1]) > 0:
+		e.pole = OwnershipView.make_pole(spot[0], int(spot[1]))
+		e.s.add_child(e.pole)
 	var f := Sprite2D.new()
 	f.name = "FamilyPennant"
-	f.texture = CitArt.banner(e.pn)
-	f.centered = false
-	f.offset = -Vector2(CitArt.BANNER_ORIGIN)
-	f.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)   # the footprint's front-left corner (foot = 0, 0)
+	f.texture = OwnMarks.family_flag(e.pn)
+	f.position = OwnershipView.pin_flag(f, spot[0])
 	_pennant_scale(f, int(e.side))
 	e.s.add_child(f)
 	e.pen = f
 	pennants += 1
+
+## Where b's ownership flag flies, in building-local px (foot = 0, 0): [pole top, height of a pole to plant]. A
+## finished workshop has its own bare pole in the art (IndustryArt.FLAG_POLE: height 0). Other art gets a pole at
+## the footprint's front-left corner reaching 4 px under its canvas top, so the flag clears the roofline.
+func flag_spot(b: Dictionary) -> Array:
+	var kind := String(b.kind)
+	var done := bool(b.get("done", false))
+	if done and IndArt.FLAG_POLE.has(kind) and art.has(building_sprite_name(kind, true)):
+		return [Vector2(IndArt.FLAG_POLE[kind]), 0]
+	var key := building_sprite_name(kind, done)
+	var h := maxi(24, (art.origin(key).y - 3) if art.has(key) else 0)
+	return [Vector2(-int(b.w) * TPX * 0.5 + 5.0, float(1 - h)), h]
 
 ## Zoomed out it grows (OwnershipView.mark_k, as the citizens marks) so it still reads; crisp on whole screen pixels.
 func _pennant_scale(f: Sprite2D, side: int) -> void:

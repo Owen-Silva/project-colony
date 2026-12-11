@@ -4,7 +4,10 @@ extends RefCounted
 ## Public buildings fly none. Citizens on: citizen_view's crest banners do this job, so no pennant here.
 
 const CitArt = preload("res://game/art/citizens_art.gd")
+const P = preload("res://game/art/palette.gd")
 const OwnView = preload("res://game/ownership_view.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const IndArt = preload("res://game/art/recipes/industry.gd")
 const O = preload("res://tests/test_arms2_ownership.gd")
 const CV = preload("res://tests/test_citizen_view.gd")
 
@@ -24,6 +27,13 @@ func test_arms2_pennant_which_buildings(t) -> void:
 	t.check(OwnView.pennant_n(s, s.colony.building(pid)) == 0, "a public smithy: none")
 	t.check(OwnView.pennant_n(s, s.colony.buildings[0]) == 0, "the start crate: none")
 	t.check(OwnView.pennant_n(s, null) == 0, "no building: none")
+	# v0.2.1 pennant: the flag is ~1.7x the old pennant (cloth 18 x 15 vs 10 x 10) with an INK rim; column 0 clear
+	var im: Image = OwnMarks.family_flag(5).get_image()
+	t.check(im.get_size() == OwnMarks.FLAG_SIZE and OwnMarks.FLAG_SIZE.x - 2 >= 15 and OwnMarks.FLAG_SIZE.y - 2 >= 15,
+		"big flag: %s" % im.get_size())
+	t.check(im.get_pixel(19, 2).is_equal_approx(P.INK) and im.get_pixel(5, 0).is_equal_approx(P.INK)
+		and im.get_pixel(0, 5).a < 0.5, "INK rim, hoist column clear")
+	t.check(im.get_data() != OwnMarks.family_flag(3).get_image().get_data(), "each family's flag differs")
 	var cs = CV._cit_sim(4242, 3)
 	var any := 0
 	for b in cs.colony.buildings:
@@ -42,8 +52,14 @@ func scene_test_arms2_pennant_on_the_map(t) -> void:
 	var cv = m.colony_view
 	var e5 = cv._bld.get(int(fam[2]))
 	var ep = cv._bld.get(pid)
-	t.check(e5 != null and e5.pen != null and e5.pen.get_parent() == e5.s and e5.pen.texture == CitArt.banner(5),
-		"Family 5's smithy flies its pennant")
+	t.check(e5 != null and e5.pen != null and e5.pen.get_parent() == e5.s and e5.pen.texture == OwnMarks.family_flag(5),
+		"Family 5's smithy flies its flag")
+	if e5 != null and e5.pen != null:
+		# v0.2.1 pennant (review: "you have to hunt for it"): high on the smithy art's own pole, above the roofline
+		var tl: Vector2 = e5.pen.position + e5.pen.offset
+		t.check(tl == Vector2(IndArt.FLAG_POLE["smithy"] - OwnMarks.FLAG_HOIST) and e5.pole == null,
+			"on the top of the smithy's own pole (image top-left %s)" % tl)
+		t.check(tl.y <= -80.0, "above the roofline, not at the door (%s)" % tl)
 	t.check(ep != null and ep.pen == null and CV._child(ep.s, "FamilyPennant") == null, "the public smithy flies none")
 	t.check(int(cv.pennants) == 3, "3 pennants made (%d)" % int(cv.pennants))
 	if e5 == null or e5.pen == null:
@@ -64,5 +80,17 @@ func scene_test_arms2_pennant_on_the_map(t) -> void:
 	for i in 40:
 		m._process(0.016)
 	var ep2 = cv._bld.get(pid)
-	t.check(ep2 != null and ep2.pen != null and ep2.pen.texture == CitArt.banner(7), "a building that turns private gets its pennant")
+	t.check(ep2 != null and ep2.pen != null and ep2.pen.texture == OwnMarks.family_flag(7), "a building that turns private gets its flag")
+	# art without its own pole (the start crate) gets one planted at its front-left corner, the flag on its top
+	var crate: Dictionary = s.colony.buildings[0]
+	crate.own = int(s.colony.building(int(fam[0])).own)
+	for i in 40:
+		m._process(0.016)
+	var ec = cv._bld.get(int(crate.id))
+	var ok: bool = ec != null and ec.pen != null and ec.pole != null and ec.pole.get_parent() == ec.s
+	t.check(ok, "a private building without a pole in its art: a pole is planted")
+	if ok:
+		var top: Vector2 = ec.pole.position + ec.pole.offset + Vector2(2, 3)    # flag_pole's top pixel
+		t.check(top == ec.pen.position + ec.pen.offset + Vector2(OwnMarks.FLAG_HOIST), "its flag flies from that pole's top")
+		t.check(top.y < -20.0, "the pole reaches up (%s)" % top)
 	m.queue_free()

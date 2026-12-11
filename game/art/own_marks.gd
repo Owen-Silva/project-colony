@@ -169,9 +169,13 @@ const FLAG_SIZE := Vector2i(20, 17)        # cloth x 1..18, y 1..15; INK rim at 
 const FLAG_HOIST := Vector2i(0, 1)
 const FLAG_ANCHOR := Vector2i(0, 16)
 const POLE_W := 4                          # flag_pole image width: INK, lit wood, dark wood, INK
+const STANDARD_TOP := Vector2i(2, 3)       # standard()'s pole-top pixel (right wood column): pinned on a pole's top
 static var _flags := {}
 static var _vacant_flag: ImageTexture
 static var _poles := {}
+
+static func pole_foot(h: int) -> Vector2i:
+	return Vector2i(1, maxi(h, 8) + 1)
 
 ## The family flag for crest / family number n (number % 100 shown).
 static func family_flag(n: int) -> ImageTexture:
@@ -205,8 +209,8 @@ static func vacant_flag() -> ImageTexture:
 	_vacant_flag = ImageTexture.create_from_image(im)
 	return _vacant_flag
 
-## A bare flag pole h px tall above its foot (pin the image's bottom-left at foot - (1, h + 2)): INK rim, lit and dark
-## wood columns, a brass knob, like the workshop art's pole. Its top pixel (right wood column) = foot + (1, -h + 1).
+## A bare flag pole h px tall: INK rim, lit and dark wood columns, a brass knob, like the workshop art's pole.
+## pole_foot(h) (its lowest lit-wood pixel) goes on the ground; its top pixel (right wood column) is that + (1, 2 - h).
 static func flag_pole(h: int) -> ImageTexture:
 	h = maxi(h, 8)
 	if _poles.has(h):

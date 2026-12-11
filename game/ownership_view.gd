@@ -84,6 +84,30 @@ static func pennant_n(sim, b) -> int:
 		return 0
 	return maxi(0, ViewApi.crest(sim, int(b.own)))
 
+## v0.2.1 pennant: pin mark sprite f (centered off) so image pixel top lands on pole top t (building-local px) and it
+## scales about image pixel pivot. Returns the node position (a child's position, or citizen_view's pin position).
+static func pin_mark(f: Sprite2D, t: Vector2, top: Vector2i, pivot: Vector2i) -> Vector2:
+	f.centered = false
+	f.offset = -Vector2(pivot)
+	return t - Vector2(top) + Vector2(pivot)
+
+## A family / vacant flag (OwnMarks.FLAG_SIZE) flying from pole top t: grows up and out from the hoist when zoomed out.
+static func pin_flag(f: Sprite2D, t: Vector2) -> Vector2:
+	return pin_mark(f, t, OwnMarks.FLAG_HOIST, OwnMarks.FLAG_ANCHOR)
+
+## The public standard (citizens on) on the same pole top: its own pole runs down the pole, it grows up from its foot.
+static func pin_standard(f: Sprite2D, t: Vector2) -> Vector2:
+	return pin_mark(f, t, OwnMarks.STANDARD_TOP, OwnMarks.STANDARD_ORIGIN)
+
+## A bare pole h px tall whose top is t (for art without its own pole): a child sprite of the building, never scaled.
+static func make_pole(t: Vector2, h: int) -> Sprite2D:
+	var p := Sprite2D.new()
+	p.name = "FlagPole"
+	p.texture = OwnMarks.flag_pole(h)
+	var foot := OwnMarks.pole_foot(h)
+	p.position = pin_mark(p, t, foot + Vector2i(1, 2 - maxi(h, 8)), foot)
+	return p
+
 ## World mark scale at a zoom, for a footprint whose longer side is side tiles.
 static func mark_k(zoom: float, side: int) -> float:
 	return clampf(MARK_C / maxf(zoom, 0.01), 1.0, MARK_KMAX[clampi(side, 1, 3)])
