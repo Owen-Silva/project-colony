@@ -12,6 +12,7 @@ const Arms = preload("res://sim/army/arms.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Colony = preload("res://sim/colony.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
+const CA = preload("res://sim/army/commands_army.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const WallInspector = preload("res://ui/wall_inspector.gd")
 const AV = preload("res://game/army_view.gd")
@@ -26,10 +27,10 @@ func test_army_cmds_dicts(t) -> void:
 	var a := Cmd.arms_add(7, Arms.Arms.RIFLE, 12, 4)
 	t.check(a == {"type": "arms_order", "tick": 7, "op": "add", "item": Arms.Arms.RIFLE, "n": 12, "keep": 4},
 		"arms_order add keys (%s)" % [a])
-	t.check(Cmd.arms_remove(7, 2) == {"type": "arms_order", "tick": 7, "op": "remove", "i": 2}, "arms_order remove")
-	t.check(Cmd.arms_reorder(7, 2, 1) == {"type": "arms_order", "tick": 7, "op": "reorder", "i": 2, "to": 1},
+	t.check(Cmd.arms_remove(7, 2) == {"type": "arms_order", "tick": 7, "op": "remove", "row": 2}, "arms_order remove")
+	t.check(Cmd.arms_reorder(7, 2, 1) == {"type": "arms_order", "tick": 7, "op": "reorder", "row": 2, "to": 1},
 		"arms_order reorder")
-	t.check(Cmd.arms_keep(7, 0, 5) == {"type": "arms_order", "tick": 7, "op": "keep", "i": 0, "keep": 5}, "arms_order keep")
+	t.check(Cmd.arms_keep(7, 0, 5) == {"type": "arms_order", "tick": 7, "op": "keep", "row": 0, "keep": 5}, "arms_order keep")
 	var r := Cmd.retrain(7, [3, 4], "rifleman")
 	t.check(r.type == "retrain" and r.ids == [3, 4] and r.cls == "rifleman" and int(r.tick) == 7, "retrain (%s)" % [r])
 	var l := Cmd.loadout(7, 1, ["archer", "militia"])
@@ -41,6 +42,14 @@ func test_army_cmds_dicts(t) -> void:
 		"wall_upgrade_cancel")
 	var m := Cmd.mine(7, 10, 11)
 	t.check(m.type == Cmd.CMD_MINE and int(m.x) == 10 and int(m.y) == 11, "landmine (%s)" % [m])
+	# Reconcile with L11: the UI's dicts are exactly L11's constructors and pass its structural check.
+	t.check(m == CA.mine(7, 10, 11) and CA.validate_v021(m) == "", "mine = L11 shape (%s)" % [m])
+	var wu := Cmd.wall_upgrade(7, 10, 11, "bunker")
+	t.check(wu == CA.wall_upgrade(7, 10, 11, "bunker") and CA.validate_v021(wu) == "", "wall_upgrade = L11 shape")
+	t.check(CA.validate_v021(Cmd.wall_upgrade_cancel(7, 10, 11)) == "", "wall_upgrade_cancel passes L11 validate")
+	for c in [Cmd.arms_remove(7, 2), Cmd.arms_reorder(7, 2, 1), Cmd.arms_keep(7, 0, 5), Cmd.retrain(7, [3], "militia")]:
+		t.check(CA.validate_v021(c) == "", "L11 validate accepts %s (%s)" % [c, CA.validate_v021(c)])
+	t.check(Cmd.CMD_MINE in CA.TYPES_V021 and Cmd.T_WALL_UPGRADE in CA.TYPES_V021, "type names are L11's")
 
 func test_army_screen_retrain_rule(t) -> void:
 	var mi := B.cls_index("militia")
