@@ -93,10 +93,12 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 	if defences.garrison_tower(u) >= 0:
 		return "already in a tower"
 	var w = defences.walls
-	if w == null or int(w.kind_at(tx, ty)) != Walls.TOWER or int(w.owner_at(tx, ty)) != fac:
+	var gk: int = int(w.kind_at(tx, ty)) if w != null else -1
+	if w == null or (gk != Walls.TOWER and gk != Walls.BUNKER) or int(w.owner_at(tx, ty)) != fac:   # v0.2.1 L11: bunkers too
 		return "no watchtower of yours there"
-	if defences.garrison_count(tx, ty) >= Defences.GARRISON_SLOTS:
+	if defences.garrison_count(tx, ty) >= defences.garrison_slots_at(tx, ty):
 		return "the tower is full"
+	var gain: int = defences.garrison_range_at(tx, ty)   # tower GARRISON_RANGE, bunker BUNKER_RANGE (read before the add)
 	var dx: int = posmod(int(army.x[u]) / AD.SUB - tx + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
 	if maxi(absi(dx), absi(int(army.y[u]) / AD.SUB - ty)) > GARRISON_REACH:
 		return "too far from the tower"
@@ -105,7 +107,7 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 	army.release_target(u)
 	army.stand[u] = 0
 	army.state[u] = AD.St.GARRISON
-	army.rng[u] = int(army.rng[u]) + Defences.GARRISON_RANGE
+	army.rng[u] = int(army.rng[u]) + gain
 	put(army, u, tx, ty)
 	return ""
 
@@ -113,10 +115,12 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 ## sweep evicted it): -GARRISON_RANGE reach; a GARRISON / FIGHT row goes IDLE (DOWNED / ROUT keep their state);
 ## standing on a tile it cannot walk (the tower still stands) it steps to the first walkable neighbour (E, W, S, N,
 ## then the diagonals). A row that is no longer live is left alone.
-static func garrison_out(army, u: int) -> void:
+## v0.2.1 L11: `reach` = what entry gave (defences.garrison_reach(u) read BEFORE garrison_remove; a bunker's
+## BUNKER_RANGE, else GARRISON_RANGE).
+static func garrison_out(army, u: int, reach: int = Defences.GARRISON_RANGE) -> void:
 	if u < 0 or u >= int(army.n) or not army.is_live(u):
 		return
-	army.rng[u] = int(army.rng[u]) - Defences.GARRISON_RANGE
+	army.rng[u] = int(army.rng[u]) - reach
 	var st: int = army.state[u]
 	if st == AD.St.GARRISON or st == AD.St.FIGHT:
 		army.release_target(u)
@@ -168,5 +172,6 @@ static func pin(army, defences) -> void:
 			continue
 		var st: int = army.state[u]
 		if st == AD.St.DOWNED or st == AD.St.ROUT:
+			var reach: int = defences.garrison_reach(u)
 			defences.garrison_remove(u)
-			garrison_out(army, u)
+			garrison_out(army, u, reach)
