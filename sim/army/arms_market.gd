@@ -203,6 +203,8 @@ var _plan := PackedInt32Array()          # barter payment scratch (RES_COUNT)
 var _t_price := 0                        # _bid_terms results
 var _t_ready := 0
 var _t_grade := 0
+var _mv := true                         # v021-perf: some deal may be HELD or CART (see slow_tick); derived, never saved
+var _mv_n := -1                         # dl.size() when the deal pass last ran
 
 var host:
 	get:
@@ -777,6 +779,7 @@ func accept(offer_id: int) -> bool:
 		dl[db + D_COUNT] = n
 		dl[db + D_MADE] = n
 		dl[db + D_STATE] = HELD
+		_mv = true
 	_margin_add(bid, MARGIN_STEP)
 	of = _cut(of, _offer_idx(offer_id), OC)
 	_dirty()
@@ -969,6 +972,7 @@ func made(bid: int, item: int, grade: int, n: int) -> int:
 		left -= put
 		if dl[b + D_MADE] >= dl[b + D_COUNT]:
 			dl[b + D_STATE] = HELD
+			_mv = true
 	if left > 0:
 		_hold(_maker_idx(bid), item, g, left)
 	return n - left
@@ -1177,14 +1181,33 @@ func slow_tick(t: int) -> void:
 			i -= 1
 	# deals: depart when payable, deliver on arrival. MAKING deals (most of them) need nothing here: one read and on.
 	# (v021-perf: the row count is a local, re-read after every cut or helper call)
-	i = 0
-	n = deals_n()
+	# (v021-perf: _mv false and dl the size this pass last saw: no deal is HELD or CART, so the pass would change
+	# nothing and is skipped. Every write of HELD sets _mv; CART is only reached from HELD, here.)
+	if _mv or dl.size() != _mv_n:
+		_mv = false
+		_deals_pass(t)
+		_mv_n = dl.size()
+	# makers: a full idle day lowers the margin
+	for mi in makers_n():
+		var b := mi * MC
+		if mk[b + M_IDLE] >= 0 and t - mk[b + M_IDLE] >= DAY:
+			mk[b + M_MARGIN] = clampi(mk[b + M_MARGIN] - MARGIN_STEP, MARGIN_MIN, MARGIN_MAX)
+			mk[b + M_IDLE] += DAY
+	# misses older than the demand window
+	while not ms.is_empty() and t - ms[X_TICK] > DEMAND_WINDOW:
+		ms = ms.slice(XC)
+
+## The slow tick's deal pass (v021-perf: split out of slow_tick unchanged; it sets _mv for every HELD or CART deal).
+func _deals_pass(t: int) -> void:
+	var i := 0
+	var n := deals_n()
 	while i < n:
 		var b := i * DC
 		var st: int = dl[b + D_STATE]
 		if st != HELD and st != CART:
 			i += 1
 			continue
+		_mv = true
 		if st == HELD:
 			var bid: int = dl[b + D_BID]
 			if _maker_idx(bid) < 0:
@@ -1212,15 +1235,6 @@ func slow_tick(t: int) -> void:
 			if gone:
 				continue
 		i += 1
-	# makers: a full idle day lowers the margin
-	for mi in makers_n():
-		var b := mi * MC
-		if mk[b + M_IDLE] >= 0 and t - mk[b + M_IDLE] >= DAY:
-			mk[b + M_MARGIN] = clampi(mk[b + M_MARGIN] - MARGIN_STEP, MARGIN_MIN, MARGIN_MAX)
-			mk[b + M_IDLE] += DAY
-	# misses older than the demand window
-	while not ms.is_empty() and t - ms[X_TICK] > DEMAND_WINDOW:
-		ms = ms.slice(XC)
 
 ## Arrival: pay, then the units go into the armoury at their grades. false (kept, retried) when payment is short.
 func _deliver(di: int, t: int) -> bool:
@@ -1393,6 +1407,7 @@ func from_save(d) -> void:
 	rq = _load_rows(d, "r", "rc", RC, R_DEF, REQUESTS_MAX)
 	bd = _load_rows(d, "b", "bc", BC, B_DEF, REQUESTS_MAX * BIDS_MAX)
 	dl = _load_rows(d, "d", "dc", DC, D_DEF, DEALS_MAX)
+	_mv = true
 	ms = _load_rows(d, "x", "xc", XC, X_DEF, MISS_CAP)
 	next_id = maxi(1, int(d.get("id", 1)))
 

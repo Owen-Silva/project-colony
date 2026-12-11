@@ -1141,7 +1141,15 @@ func _pick(u: int, acq: int, det: int) -> int:
 				hi = rc
 			var lo := ((s - fx - 1) >> sh) + 1
 			lo = -rc if lo > rc else -lo
-			for ox in range(lo, hi + 1):
+			# the row's cells nearest first too (ox = 0, -1, 1, -2, 2, ... within lo <= 0 <= hi; v021-perf): the best
+			# score rises sooner, so fewer rows pass the bound (same result: see above)
+			var kn := hi if hi > -lo else -lo
+			for k in kn * 2 + 1:
+				var ox := (k + 1) >> 1
+				if (k & 1) != 0:
+					ox = -ox
+				if ox < lo or ox > hi:
+					continue
 				var w := head[row | ((cx + ox) & msk)]
 				while w >= 0:
 					var sw := state[w]
