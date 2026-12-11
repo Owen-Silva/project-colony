@@ -23,7 +23,7 @@ const TIPS := {
 	"name": "Company name. Click a row for its card.", "sector": "What it makes.",
 	"status": "Active, building, mothballed (idle, keeps its building), in distress (losing money, may go bankrupt), liquidating.",
 	"level": "Size level 1-5: more jobs and output per level.", "workers": "People employed now.",
-	"wage": "Wage it pays a day (labour class).", "profit": "Profit last quarter (red = loss).",
+	"wage": "Wage it pays one worker a day (its mix of classes).", "profit": "Profit last quarter (red = loss).",
 	"cash": "Cash in the bank.", "debt": "Bank loans outstanding.",
 	"owner": "Private, Listed (shares on the exchange), Gov n% (the state holds a stake) or State (state-owned)."}
 const DESC_FIRST := ["workers", "wage", "profit", "cash", "debt", "level", "owner"]   # numbers sort high to low first
@@ -387,7 +387,8 @@ func _detail() -> void:
 	d_status.text = "Status: %s" % _status_name(st)
 	d_status.add_theme_color_override(&"font_color", _status_col(st))
 	d_status.tooltip_text = String(TIPS.status)
-	d_staff.text = "Staff %s, paying %s a day" % [EUI.num(_col(f, "workers", i)), money(_col(f, "wage", i))]
+	d_staff.text = "Staff %s at %s a day (payroll %s)" % [EUI.num(_col(f, "workers", i)), money(_col(f, "wage", i)),
+		money(_col(f, "payroll", i))]
 	var profit := _col(f, "profit_q", i)
 	d_profit.text = "Profit last quarter %s" % EUI.money_signed(snap, profit)
 	d_profit.add_theme_color_override(&"font_color", EUI.trend_color(profit))
