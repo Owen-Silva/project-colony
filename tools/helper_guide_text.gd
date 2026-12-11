@@ -612,7 +612,7 @@ static func _jobs() -> String:
 	out.append("")
 	out.append("Where the player sees it (wage jobs on):")
 	out.append("- A building's panel shows a badge under its title: \"Private: owned by Family N / Government can't use it\", \"Public: open to every family\" (school, university, clinic) or \"Public: government-run\". Its staff rows show each worker's skill in that job and level name, a hire's wage and \"on notice\"; an opening shows \"1 opening: N meals/day\" and what it needs (\"Needs ...\" or \"Anyone can start\"). Schools, the university and the clinic list teachers, pupils and seats; a market house lists its owner, tenant, price and rent.")
-	out.append("- The HUD's people chip replaces the idle count: \"N people: W working · S at school · L looking for work · H home/kids\". The People screen sums up hires, openings, who has School or a degree, houses for sale and for rent, and the going wage per skill. A family card's Work row lists each member's job, wage, best skill and credentials, and its Home row says whether it owns or rents.")
+	out.append("- The HUD's people chip replaces the idle count: \"N people: W working, S at school, L looking for work, H home/kids\" (the chip separates them with dots). The People screen sums up hires, openings, who has School or a degree, houses for sale and for rent, and the going wage per skill. A family card's Work row lists each member's job, wage, best skill and credentials, and its Home row says whether it owns or rents.")
 	return lines(out)
 
 static func _sound() -> String:
