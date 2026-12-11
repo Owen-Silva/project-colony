@@ -234,9 +234,11 @@ func borrow_cmd(amt: int, cause: int) -> String:
 	var led = e.ledger
 	var before: int = led.loan(DE.ACC_GOV)
 	var room := debt_room()
-	var got := _borrow(amt, cause)
+	# Ask only for what the bank will lend: a player's borrowing past the limit is a partial lend, not a refused bill
+	# (asking more would count as refused credit and could set the debt stop, which is for bills the bank refuses).
+	var got := _borrow(mini(amt, room), cause) if room > 0 else 0
 	if got <= 0:
-		if room <= 0 and int(e.bank.debt_gdp_bp()) >= int(e.bank.GOV_DEBT_MAX_BP) - STOP_SLACK_BP:
+		if int(e.bank.debt_gdp_bp()) >= int(e.bank.GOV_DEBT_MAX_BP) - STOP_SLACK_BP:
 			return "The bank will not lend the state more: debt %s is at its limit of %s of GDP." % [_fmt(before),
 				_pct(int(e.bank.GOV_DEBT_MAX_BP))]
 		return "The bank has nothing to lend the state right now (its lending is at its limit)."
@@ -1132,7 +1134,11 @@ func _interest_at(debt: int) -> int:
 	var e = econ()
 	if debt <= 0:
 		return 0
-	var dg: int = F.ratio_bp(debt, maxi(1, int(e.bank.gdp_base())))
+	# The bank's GDP base (bank._gdp): GDP_Y, or half the money stock before the first reading (a loan adds to it).
+	var g: int = int(e.stats.indicator(DE.Ind.GDP_Y))
+	if g <= 0:
+		g = (int(e.bank._money(e.ledger)) + debt - int(e.ledger.loan(DE.ACC_GOV))) / 2
+	var dg: int = F.ratio_bp(debt, maxi(1, g))
 	var r: int = int(e.bank.rate) + clampi((dg - int(e.bank.GOV_DEBT_FREE_BP)) / 20, 0, int(e.bank.GOV_PREM_MAX_BP))
 	return F.mulbp(debt, r)
 
