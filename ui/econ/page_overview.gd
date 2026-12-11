@@ -143,8 +143,10 @@ func update(s: Dictionary) -> void:
 
 	# Treasury
 	var tre := int(ind.get("treasury", 0))
-	_fill(s, "treasury", money_short(tre), ["deficit"] if bal_y < 0 else (["surplus", "saving"] if bal_y > 0 else ["balanced", "even"]),
-		_chg_rel(hist, "treasury"), "Treasury %s. The budget runs %s a year%s." % [money(tre),
+	var pend := budget_pending(s)
+	_fill(s, "treasury", money_short(tre), [] if pend else (["deficit"] if bal_y < 0 else (["surplus", "saving"] if bal_y > 0 else ["balanced", "even"])),
+		_chg_rel(hist, "treasury"), ("Treasury %s. The budget a year shows once the first economy day ends." % money(tre)) if pend
+			else "Treasury %s. The budget runs %s a year%s." % [money(tre),
 			("a surplus of " + money(bal_y)) if bal_y >= 0 else ("a deficit of " + money(-bal_y)),
 			(": at that pace the treasury lasts about %d days" % _days_left(tre, bal_y)) if bal_y < 0 else ""])
 	# GDP: growth on the change line
@@ -183,13 +185,19 @@ func update(s: Dictionary) -> void:
 		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
-	var dg := int(ind.get("debt_gdp_bp", 0))
+	var dg := maxi(0, int(ind.get("debt_gdp_bp", 0)))     # never "-0% of GDP"
 	_fill(s, "debt", money_short(debt), [], _chg_rel(hist, "gov_debt"),
-		"Government debt %s (%s of GDP). Interest: about %s a year." % [money(debt), EUI.pct(dg),
-			money(debt * rate / 10000)])
+		("No borrowing: the treasury has %s. The state borrows when the treasury runs out, or when you press Borrow (Taxes & levers)." % money(tre))
+			if debt <= 0 else "Government debt %s (%s of GDP). Interest: about %s a year." % [money(debt), EUI.pct(dg),
+			money(debt_interest_y(s))])
 	# Debt: the debt/GDP ratio takes the change line when there is no debt history (the 2x value leaves no room).
 	var dp: Dictionary = plaques.debt
-	if (dp.chg as Label).text == "":
+	if debt <= 0:      # v021-govborrow G6: say why the debt is 0
+		(dp.chg as Label).text = _fit_line(["No borrowing: treasury %s" % money_short(tre), "No borrowing: %s" % money_short(tre), "No borrowing"])
+		(dp.chg as Label).add_theme_color_override(&"font_color", EUI.MUTED)
+		(dp.sub as Label).text = ""
+		(dp.arrow as Arrow).set_dir(0, EUI.MUTED)
+	elif (dp.chg as Label).text == "":
 		(dp.chg as Label).text = "%s of GDP" % EUI.pct(dg)
 		(dp.chg as Label).add_theme_color_override(&"font_color", EUI.BAD if dg > 6000 else EUI.MUTED)
 	else:
@@ -365,6 +373,8 @@ func _class_wages(s: Dictionary) -> String:
 static func budget_balance_y(s: Dictionary) -> int:
 	var gov: Dictionary = s.get("gov", {})
 	var b: Dictionary = gov.get("budget", {})
+	if b.has("bal_rate"):           # v021-govborrow: the true yearly rate (gov.budget)
+		return int(b.bal_rate)
 	if b.has("rev") and b.has("spend"):
 		var t := 0
 		for k in b.rev:
@@ -382,10 +392,31 @@ static func budget_balance_y(s: Dictionary) -> int:
 			d -= v
 	return d * DE.YEAR_DAYS
 
+## Days the cash lasts at the yearly rate's daily net (bal_y / YEAR_DAYS: the trailing days' average), integer.
 static func _days_left(cash: int, bal_y: int) -> int:
 	if bal_y >= 0:
 		return 9999
-	return int(float(cash) / (float(-bal_y) / DE.YEAR_DAYS))
+	return maxi(0, cash) * DE.YEAR_DAYS / -bal_y
+
+## No full economy day closed yet: the budget has no yearly rate (gov.budget.rate_days == 0).
+static func budget_pending(s: Dictionary) -> bool:
+	var b: Dictionary = (s.get("gov", {}) as Dictionary).get("budget", {})
+	return b.has("rate_days") and int(b.rate_days) == 0
+
+## Bond interest a year: gov.budget.interest (the bank's rate for the state, as the budget strip), else debt x rate.
+static func debt_interest_y(s: Dictionary) -> int:
+	var b: Dictionary = (s.get("gov", {}) as Dictionary).get("budget", {})
+	if b.has("interest"):
+		return int(b.interest)
+	var rate := int((s.get("bank", {}) as Dictionary).get("rate_bp", (s.get("ind", {}) as Dictionary).get("rate_bp", 0)))
+	return int((s.get("ind", {}) as Dictionary).get("gov_debt", 0)) * rate / 10000
+
+## The first line that fits a plaque's change line.
+static func _fit_line(opts: Array) -> String:
+	for o in opts:
+		if PixelFont.text_width(String(o)) + 1 <= PLAQUE_W - PLAQUE_PAD - 12:     # 12: the arrow + its gap
+			return String(o)
+	return String(opts[opts.size() - 1])
 
 static func hist_days(hist: Dictionary) -> int:
 	var n := 0
@@ -411,7 +442,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
 	var fix_budget := _budget_action(s)
 	var tf := falling_streak(hist.get("treasury", []))   # [days, from, to] or []
-	if bal < 0:
+	if bal < 0 and not budget_pending(s):
 		var days := _days_left(cash, bal)
 		var sev := 4 if days < 2 * DE.YEAR_DAYS else (3 if not tf.is_empty() else 1)
 		out.append([sev, "Budget %s a year, cash for about %d days: %s" % [money_short(bal), days, fix_budget]])
@@ -436,7 +467,7 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
 	var dg := int(ind.get("debt_gdp_bp", 0))
 	if dg > 6000:
-		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(int(ind.get("gov_debt", 0)) * rate / 10000)]])
+		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(debt_interest_y(s))]])
 	if out.is_empty() and int((s.get("stats", {}) as Dictionary).get("days", 1)) <= 0:
 		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
 	if out.is_empty():
