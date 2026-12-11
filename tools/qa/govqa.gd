@@ -625,7 +625,7 @@ func t_petitions() -> void:
 			"%s sim %s -> %s, row '%s'" % [why, _short(str(before)), _short(str(after)), st])
 	await shot("petitions_after")
 
-func _pet(hid: int):
+func _pet(hid: int) -> Dictionary:
 	for p in UiApi.petitions(s):
 		if int(p.get("hid", -1)) == hid:
 			return p
