@@ -1109,6 +1109,11 @@ func _think(a: Dictionary) -> bool:
 		# at its own _idle_left == 0 test after a false: nothing happens either way, so skip the walk.
 		if int(c._idle_left) == 0:
 			return false
+		# v0.2.1 crew: the army jobs (restock, turret ammo, wall upgrades) come before the crew's hand gathering, as
+		# they come first in Colony._think_idle; O(1) when the colony has none. One idle search spent, as there.
+		if c.think_army(a):
+			idle_capped(c)
+			return true
 		var r := _crew_gather()
 		if r < 0:
 			return false

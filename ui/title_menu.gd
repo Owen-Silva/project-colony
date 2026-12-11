@@ -18,6 +18,7 @@ const Defs = preload("res://sim/defs.gd")
 const Names = preload("res://sim/names.gd")
 const Session = preload("res://net/session.gd")   # lane lockstep: the --mp gate + the saved player name
 const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
 const WorldStore = preload("res://game/world_store.gd")
@@ -34,6 +35,7 @@ const DIFF_TEXT := [
 	"The cold, storms and night creatures kill. Lose every colonist and the colony is lost.",
 ]
 const DEFAULT_PLANET := "Veyra"
+const AGE_NOTE := "Not meant for children under 13."   # v0.2.1: the home page's quiet footer line (exact text)
 const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds",
 	"multiplayer": "home", "names": "multiplayer"}
 
@@ -50,6 +52,7 @@ var _overlay: Control
 var _pages := {}
 var _options: Control
 var _continue_btn_home: Button   # ui-follow: one-click Continue on the home page (the last-played world)
+var _age_note: Label             # v0.2.1: "Not meant for children under 13." (home page footer line)
 # World list
 var _list: VBoxContainer
 var _empty_label: Label
@@ -144,6 +147,7 @@ func _ready() -> void:
 		prefs.save_cfg()
 	_apply_design(resolved)
 	_build_continue()
+	_build_age_note()
 	show_page("home")
 
 # --- Design -----------------------------------------------------------------------
@@ -179,7 +183,9 @@ func _apply_design(id: String) -> void:
 	if design is Control:
 		(design as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		(design as Control).resized.connect(func(): _dodge_continue.call_deferred())
+		(design as Control).resized.connect(func(): _place_age_note.call_deferred())
 	_dodge_continue.call_deferred()
+	_place_age_note.call_deferred()
 	_lock_design(_page != "home")
 	if _page == "home" and visible:
 		_focus_design()
@@ -340,6 +346,69 @@ func _dodge_continue() -> void:
 		if not hit:
 			return
 
+## v0.2.1: "Not meant for children under 13." A small, quiet footer line owned by the menu (like Continue, so every
+## design shows it): the designs' own version-line style (HudLabel, the pixel font at the design scale, dimmed),
+## bottom-centre, home page only. It steps up above any design button or bar strip it would cover.
+func _build_age_note() -> void:
+	_age_note = Label.new()
+	_age_note.name = "AgeNote"
+	_age_note.text = AGE_NOTE
+	_age_note.theme_type_variation = &"HudLabel"
+	_age_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_age_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_age_note.modulate = Color(1, 1, 1, 0.6)
+	GameTheme.apply(_age_note)
+	add_child(_age_note)
+	get_viewport().size_changed.connect(func(): _place_age_note.call_deferred())
+	_place_age_note()
+
+func _place_age_note() -> void:
+	var l := _age_note
+	if l == null or not is_instance_valid(l):
+		return
+	var s := get_viewport().get_visible_rect().size
+	var k := GameTheme.scale_for(s)
+	l.add_theme_font_size_override(&"font_size", PixelFont.size_for(k, 1))
+	l.size = l.get_combined_minimum_size()
+	l.position = Vector2(round((s.x - l.size.x) * 0.5), s.y - l.size.y - 5 * k)
+	if design == null or not (design is Control):
+		return
+	var others: Array = _continue_obstacles()
+	if _continue_btn_home != null and _continue_btn_home.visible:
+		others.append(_continue_btn_home)
+	for _pass in others.size():
+		var r := Rect2(l.position, l.size)
+		var hit := false
+		for o in others:
+			var c := o as Control
+			if c == null or not c.is_visible_in_tree():
+				continue
+			var cr := c.get_global_rect()
+			if r.grow(2 * k).intersects(cr):
+				l.position.y = cr.position.y - l.size.y - 3 * k
+				hit = true
+				break
+		if not hit:
+			return
+
+## The age line is shown on the home page and covers no design button, bar strip or Continue (tests + the shot tool).
+func age_note_clear() -> bool:
+	var l := _age_note
+	if l == null or not l.visible or l.text != AGE_NOTE:
+		return false
+	var r := Rect2(l.position, l.size)
+	var vr := get_viewport().get_visible_rect()
+	if not vr.encloses(r):
+		return false
+	var others: Array = _continue_obstacles()
+	if _continue_btn_home != null:
+		others.append(_continue_btn_home)
+	for o in others:
+		var c := o as Control
+		if c != null and c.is_visible_in_tree() and r.intersects(c.get_global_rect()):
+			return false
+	return true
+
 ## What Continue must not cover: every design button, plus a design's bottom bar strip (from_orbit draws its
 ## button bar on a Control named "Bar"; a short strip, never a full-screen layer).
 func _continue_obstacles() -> Array:
@@ -376,6 +445,9 @@ func show_page(name: String) -> void:
 		_pages[k].visible = _pages[k] == cur     # (two names may share a page: "join" = "multiplayer")
 	_lock_design(name != "home")
 	_refresh_continue()
+	if _age_note != null:
+		_age_note.visible = name == "home"
+		_place_age_note.call_deferred()
 	match name:
 		"home":
 			_host_new = false

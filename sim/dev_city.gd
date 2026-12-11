@@ -264,6 +264,9 @@ static func _spot(sim, kind: String, near: Vector2i, r0: int, deposit: bool) -> 
 	return Vector3i(-1, -1, 0)
 
 ## n new colonists on the free walkable tiles nearest the crate (Colony.add_colonists only reaches ring 8).
+## v0.2.1 Bug 14: only on tiles joined to the crate (Colony.crate_reach) while any are left; before, the ring fill put
+## people on the far-bank sand strip and in pockets between the sites, where every path failed and they stood in
+## north-south columns for good. The old rule only for any still short.
 static func _add_people(sim, n: int) -> void:
 	var c = sim.colony
 	var w = sim.world
@@ -271,20 +274,23 @@ static func _add_people(sim, n: int) -> void:
 	for a in c.agents:
 		taken[c._agent_tile(a)] = true
 	var placed := 0
-	for r in range(1, Defs.COLONY_RADIUS):
-		for oy in range(-r, r + 1):
-			for ox in range(-r, r + 1):
-				if placed >= n:
-					return
-				if maxi(absi(ox), absi(oy)) != r:
-					continue
-				var p := Vector2i(posmod(c.home.x + ox, Defs.WORLD_W), c.home.y + oy)
-				if taken.has(p) or not w.passable(p.x, p.y) or w.blocked.has(Defs.tkey(p.x, p.y)):
-					continue
-				taken[p] = true
-				c.agents.append(c._new_agent(p))
-				c.cit_host.added(c.agents[-1], 0)
-				placed += 1
+	for pass_no in 2:
+		for r in range(1, Defs.COLONY_RADIUS):
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if placed >= n:
+						return
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var p := Vector2i(posmod(c.home.x + ox, Defs.WORLD_W), c.home.y + oy)
+					if taken.has(p) or not w.passable(p.x, p.y) or w.blocked.has(Defs.tkey(p.x, p.y)):
+						continue
+					if pass_no == 0 and not c.crate_reach(p, Defs.COLONY_RADIUS + 1):
+						continue
+					taken[p] = true
+					c.agents.append(c._new_agent(p))
+					c.cit_host.added(c.agents[-1], 0)
+					placed += 1
 
 ## The finite stock wanted: SUPPLY_DAYS of meals for `people` and of each owned workshop's input at full staff,
 ## BUILD_GOODS of every other good.
