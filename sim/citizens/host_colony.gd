@@ -442,7 +442,7 @@ func _staff_step(tick: int) -> void:
 	# rations ate the rest): while the public food cannot pay one more crew place (pub_food_short), free crew go to the
 	# public food jobs that pay for themselves first, and those never give anyone back for a site. Nobody is moved off
 	# another job for it (that stays food_low's).
-	var short := not low and (cit.idle_mode & 64) != 0 and pub_food_short()
+	var short: bool = not low and (cit.idle_mode & 64) != 0 and pub_food_short()
 	if low:
 		free = _food_first(free)
 	elif short and free > 0:
