@@ -2,7 +2,7 @@
 # Survival HUD / notice screenshots on cloud (lane fix-hud2): tools/qa/hud2_shots.gd at 1280x720, 1366x768,
 # 1920x1080 and 2560x1440 (starter / full Controls card, STORAGE FULL, stage-up card, "You are" card, join toast).
 # Screenshots only. Judge by the "HUD2 SHOT" lines (7 a size = 28) and no SCRIPT ERROR.
-# Lane v021-topbar: TOPBAR=1 shoots the top bar instead (hud2_shots.gd --topbar: 2 eras x 3 sizes x 4 = 24 shots,
+# Lane v021-topbar: TOPBAR=1 shoots the top bar instead (hud2_shots.gd --topbar: early + late x 3 sizes x 4, jobs-on city x 3 sizes x 2 = 30 shots,
 # "HUD2 TOPBAR" lines with the overlap check) and then benches the frame time (tools/qa/topbar_bench.gd) on this tree
 # and on the lane's base commit (BASE, fetched by sha), lane / base / lane / base: "TOPBAR BENCH" lines.
 # cloudtest --committed --display --timeout 15 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip xvfb >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "shots/*.png" -- "bash tools/qa/cloud_hud2_shots.sh"

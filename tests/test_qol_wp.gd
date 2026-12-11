@@ -268,13 +268,19 @@ func scene_test_qolwp_hud_coords_line(t) -> void:
 	m._process(0.016)
 	t.check(m.qol_wp.text.ends_with("Cursor %d, %d" % [posmod(h.x, Defs.WORLD_W), h.y]), "cursor on the hero: '%s'" % m.qol_wp.text)
 	# lane v021-topbar: the town view keeps the card at name + clock; the line shows with the mouse over the card
-	t.check(not lab.visible, "coordinates up in the town view with the mouse off the card")
+	var card: Rect2 = m.hud_survival.card_rect()
+	var vp: Vector2 = m.get_viewport().get_visible_rect().size
+	t.check(card.size.x > 0 and card.size.x < vp.x * 0.4 and card.size.y < vp.y * 0.4, "clock card %s on a %s screen" % [card, vp])
+	var off: Vector2 = card.end + Vector2(40, 40)          # just past the card's corner (the screen centre is the hero)
+	m.mouse_override = off
+	m._process(0.016)
+	t.check(not lab.visible, "coordinates up in the town view with the mouse off the card (%s, card %s)" % [off, card])
 	m.mouse_override = m.hud_survival.card_rect().get_center()
 	m._process(0.016)
 	t.check(lab.visible and lab.text.begins_with("You "), "mouse on the card: no coordinates ('%s')" % lab.text)
-	m.mouse_override = m.get_viewport().get_visible_rect().size * 0.5
+	m.mouse_override = m.hud_survival.card_rect().end + Vector2(40, 40)
 	m._process(0.016)
-	t.check(not lab.visible, "coordinates stayed up after the mouse left the card")
+	t.check(not lab.visible, "coordinates stayed up after the mouse left the card (card %s)" % m.hud_survival.card_rect())
 	var before: String = m.qol_wp.text
 	m._process(0.016)
 	t.check(m.qol_wp.text == before, "text changed with nothing moving")

@@ -20,6 +20,8 @@ const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), 
 const TB_SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]
 const Defs = preload("res://sim/defs.gd")
 const DevBuild = preload("res://game/dev_build.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 
 class FakeSession extends RefCounted:
 	signal roster_changed
@@ -170,9 +172,12 @@ func _join() -> void:
 ## Lane v021-topbar: the top bar early (start colony) and late (Developed city), town / grid / shortage / M map.
 func _topbar() -> void:
 	_q.append([3.0, func(): main.mouse_override = Vector2(-4000, -4000)])
-	for era in ["early", "late"]:
+	for era in ["early", "late", "jobs"]:
 		if era == "late":
 			_q.append([0.2, func(): _land_city()])
+			_q.append([3.0, func(): pass])
+		if era == "jobs":                 # the same city with wage jobs on: the people row + storage / approval row
+			_q.append([0.2, func(): _land_city(true)])
 			_q.append([3.0, func(): pass])
 		for sz: Vector2i in TB_SIZES:
 			var tag := "%s_%%s_%d" % [era, sz.y]
@@ -180,17 +185,27 @@ func _topbar() -> void:
 			_q.append([1.2, func(): _tb_shot(tag % "town")])
 			_q.append([0.1, func(): main.hud_colony.toggle_grid(true)])
 			_q.append([0.6, func(): _tb_shot(tag % "grid"); main.hud_colony.toggle_grid(false)])
+			if era == "jobs":
+				continue
 			_q.append([0.1, func(): _short(true)])
 			_q.append([0.8, func(): _tb_shot(tag % "short"); _short(false)])
 			_q.append([0.1, func(): main.open_map()])
 			_q.append([1.0, func(): _tb_shot(tag % "map"); main.close_map()])
 	_q.append([0.3, func(): print("HUD2 DONE")])
 
-func _land_city() -> void:
-	var meta: Dictionary = main.world_store.create_world("Topbar city", 4242, Defs.Difficulty.CHILL, "")
+func _land_city(jobs := false) -> void:
+	var meta: Dictionary = main.world_store.create_world("Topbar city" + (" jobs" if jobs else ""), 4242, Defs.Difficulty.CHILL, "")
 	meta["dev_start"] = "city"
 	main.world_store.save_meta(meta)
+	var was = main.prefs.get("jobs") if main.prefs != null else null
+	if jobs and was != null:
+		main.prefs.set("jobs", true)
 	var err: String = main._land_new_world(String(meta.id))
+	if jobs and was != null:
+		main.prefs.set("jobs", was)
+	if jobs:
+		HostColony.jobs_after_load(main.sim, true)
+		print("HUD2 TOPBAR jobs on=%s" % str(UiApi.jobs_on(main.sim)))
 	if main.title != null:
 		main.title.visible = false
 	main.mouse_override = Vector2(-4000, -4000)

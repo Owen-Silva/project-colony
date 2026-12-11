@@ -74,7 +74,7 @@ func test_topbar_glyphs(t) -> void:
 	var p := PackedInt32Array([408, 257, 3, 51, 97])
 	for line: String in [ColonyHud.people_text(p, true), "Approval 75", "58.2k / 82k", "FULL  Hungry 80%", "+2",
 			ColonyHud.TICK_TIP, "MILL 12.50", "Storage 58,210 / 82,000"]:
-		for ch in line:
+		for ch in line.replace("\n", ""):
 			t.check(PixelFont.GLYPHS.has(ch) or PixelFont.EXTRA.has(ch), "glyph '%s' missing (%s)" % [ch, line])
 
 func test_topbar_people_text(t) -> void:
@@ -82,8 +82,13 @@ func test_topbar_people_text(t) -> void:
 	t.check(ColonyHud.people_text(p, true) == "408 people · 257 working · 51 looking · 100 home",
 		"compact, no school: '%s'" % ColonyHud.people_text(p, true))
 	p[2] = 12
-	t.check(ColonyHud.people_text(p, true) == "408 people · 257 working · 12 school · 51 looking · 100 home",
-		"compact, school: '%s'" % ColonyHud.people_text(p, true))
+	t.check(ColonyHud.people_text(p, true) == "408 people · 257 working · 12 school\n51 looking · 100 home",
+		"compact, school (too wide for one line: two): '%s'" % ColonyHud.people_text(p, true))
+	p = PackedInt32Array([1408, 1257, 0, 151, 1100])
+	t.check(ColonyHud.people_text(p, true) == "1408 people · 1257 working\n151 looking · 1100 home",
+		"compact, big town, no school: '%s'" % ColonyHud.people_text(p, true))
+	p = PackedInt32Array([24, 15, 2, 3, 4])
+	t.check(not ColonyHud.people_text(p, true).contains("\n"), "a short line stays one line: '%s'" % ColonyHud.people_text(p, true))
 	t.check(ColonyHud.people_text(p).begins_with("408 people: 257 working"), "full form kept: '%s'" % ColonyHud.people_text(p))
 
 ## A young colony: the 4 basics only; a never-held good stays off the ticker until the colony first holds some.
@@ -109,15 +114,19 @@ func scene_test_topbar_unseen_hidden(t) -> void:
 func scene_test_topbar_shortage_pinned_red(t) -> void:
 	var s = _sim()
 	_plenty(s)
-	s.colony.stock[R.STONE] = 0
+	s.colony.stock[R.PLANKS] = 0
 	var hud = _hud(t)
+	_refresh(hud, s)
+	t.check(hud.pinned.is_empty(), "a basic never held (planks at landing) is no shortage: %s" % [hud.pinned])
+	t.check(hud.tick_shown.has(R.PLANKS), "never-held basic still scrolls (dimmed)")
+	s.colony.stock[R.STONE] = 0              # held 50, now out
 	_refresh(hud, s)
 	t.check(hud.pinned == [R.STONE], "stone out = pinned: %s" % [hud.pinned])
 	t.check(not hud.tick_shown.has(R.STONE), "a pinned good still scrolls")
 	t.check(hud._pin_box.visible and hud._pins[0][0].visible and hud._pins[0][1].texture == Inventory.good_icon(R.STONE),
 		"pin chip not up with the stone icon")
 	var col: Color = hud._pins[0][2].get_theme_color("font_color")
-	t.check(col.r > 0.8 and col.g < 0.6 and col.b < 0.6, "pin count not red: %s" % col)
+	t.check(col.r > 0.6 and col.g < 0.3 and col.b < 0.3, "pin count not red: %s" % col)
 	t.check(hud._pin_box.get_index() < hud._tick_slot.get_index(), "pins not left of the scroll")
 	t.check(hud._tick_row.tooltip_text.contains("Stone"), "row hover does not name the shortage: '%s'" % hud._tick_row.tooltip_text)
 	# food under a meal for everyone pins food
@@ -233,6 +242,8 @@ func scene_test_topbar_people_row(t) -> void:
 		"people row words: '%s'" % hud.res_label.text)
 	t.check(hud.res_label.tooltip_text == ColonyHud.people_tip(p), "people hover names each group")
 	t.check(hud._store_bar.visible and hud._store_label.visible, "storage bar not on the row")
+	t.check(hud._info_row.visible and hud._store_bar.get_parent() == hud._info_row, "storage / approval row not up")
+	_check_bar_clear(t, hud, "jobs world")
 	t.check(int(hud._store_bar.max_value) == maxi(1, s.colony.capacity()) and int(hud._store_bar.value) == s.colony.stock_total(),
 		"storage bar %d / %d" % [hud._store_bar.value, hud._store_bar.max_value])
 	t.check(hud._store_label.text.contains(" / "), "storage numbers: '%s'" % hud._store_label.text)
@@ -259,6 +270,8 @@ func scene_test_topbar_people_row(t) -> void:
 	var c = s2.colony
 	t.check(h2.res_label.text == ColonyHud.status_text(c, ColonyHud.idle_parts(c)), "jobs off: '%s'" % h2.res_label.text)
 	t.check(not h2._store_bar.visible and not h2.cit_label.visible, "jobs off: storage bar / approval shown")
+	t.check(not h2._info_row.visible, "jobs off: an empty third row is up")
+	t.check(h2.res_label.text.contains("\nStorage "), "jobs off: colonists / storage on two lines: '%s'" % h2.res_label.text)
 	h2.queue_free()
 
 ## The bar no longer grows with the goods: every good held is still one ticker row, as wide as a young colony's.
@@ -283,4 +296,14 @@ func scene_test_topbar_width_fixed(t) -> void:
 	t.check(absf(sz.y - h0) < 1.0, "ticker row grew taller with the goods (%.0f -> %.0f)" % [h0, sz.y])
 	t.check(absf(sz.x - w0) < 1.0, "ticker row grew wider with the goods (%.0f -> %.0f)" % [w0, sz.x])
 	t.check(not hud.grid_open(), "grid opened by itself")
+	_check_bar_clear(t, hud, "every good held")
 	hud.queue_free()
+
+## G8 (lane v021-topbar): the bar sits right of the clock card and ends left of the building panel's column
+## (441 art px at 720p and 1080p; the badge / minimap are further right).
+static func _check_bar_clear(t, hud, what: String) -> void:
+	var k := GameTheme.ui_scale
+	var x: float = hud._res_bar.position.x
+	var w: float = hud._res_bar.get_combined_minimum_size().x
+	t.check(absf(x - ColonyHud.BAR_X * k) < 0.5, "%s: bar left edge %.0f, want %d (right of the clock card)" % [what, x, ColonyHud.BAR_X * k])
+	t.check(x + w <= 436 * k, "%s: bar ends at %.0f art px, into the panel column (441)" % [what, (x + w) / k])

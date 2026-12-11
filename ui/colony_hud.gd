@@ -45,7 +45,9 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
 # lane v021-topbar: the top bar is one slim ticker row + one people row; the full grid drops down on a click.
-const TICK_W := 236                  # art px: the ticker row's width (= the bar's: it no longer grows with the goods)
+const TICK_W := 250                  # art px: the ticker row's width (= the bar's: it no longer grows with the goods)
+const PEOPLE_LINE := 48               # chars: a longer compact people line breaks in two (~250 art px at size 14)
+const BAR_X := 146                   # art px: the bar's left edge, right of the survival clock card (at least 4 art past its end)
 const TICK_SPEED := 9.0              # art px a second, right to left
 const TICK_GAP := 9                  # art px between ticker items (and between the loop's end and its start)
 const TICK_POLL_MS := 500            # the ticker's counts and prices are re-read at most this often
@@ -53,9 +55,8 @@ const TICK_ICON := 12                # art px: the ticker's icons (the grid keep
 const PIN_MAX := 3                   # shortages pinned at the row's left end; more = "+N"
 const TICK_STOCKS := 8               # listed companies on the ticker (largest market value first)
 const TICK_TIP := "Click: every good, with the public and families' shares (Esc closes)"
-const UP := Color(0.42, 0.78, 0.36)  # a share price up since yesterday's close (on the dark bar)
-const DOWN := Color(1.0, 0.42, 0.36) # down; also the pinned shortages
-const TICK_TEXT := Color(0.94, 0.9, 0.8)
+const UP := Color(0.18, 0.5, 0.16)   # a share price up since yesterday's close (dark green on the light ResourceBar)
+const DOWN := Color(0.72, 0.14, 0.1) # down; also the pinned shortages (dark red, readable on the parchment)
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
@@ -72,6 +73,8 @@ var people := PackedInt32Array()     # lane v021-J4: the jobs-on people chip's p
 var _people_t := ""                  # its text, recomputed every CIT_POLL_MS (jobs-on worlds only)
 var _people_next := 0
 var _shown := PackedInt32Array()     # lane v021-topbar: this refresh's shown count per good (the public share with citizens on)
+var _res_had := PackedByteArray()    # a good whose shown count was ever above 0 (only those pin red at 0: no "0 planks" at landing)
+var _info_row: HBoxContainer = null  # row 3: storage bar + "58k / 82k", approval, FULL / hungry (shown when any is)
 var tick_renders := 0                # strip re-renders (tests / bench: only on a change)
 var _badge: HBoxContainer = null     # lane v021-J4: the building panel's Public / Private badge (jobs-on worlds only)
 var _badge_key := ""
@@ -226,8 +229,7 @@ func _ready() -> void:
 ## Places everything that sits at code offsets (in art px, so 720p and 1080p look the same).
 func _layout() -> void:
 	var k := GameTheme.ui_scale
-	_res_bar.reset_size()
-	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * k)
+	_fit_bar()
 	_hotbar_col.reset_size()
 	_hotbar_col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 4 * k)
 	menu_bar.place_recent()
@@ -312,7 +314,14 @@ func _build_resource_bar() -> void:
 	col.add_child(_people_row)
 	res_label = _label(_people_row, 14)
 	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cit_label = _label(_people_row, 14)  # lane cit-ui2 -> v021-topbar: "Approval 75" (citizens worlds); the rest is its hover
+	_info_row = HBoxContainer.new()      # row 3: storage, approval, alerts (centred under the people line)
+	_info_row.name = "InfoRow"
+	GameTheme.set_sep(_info_row, 5)
+	_info_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_row.visible = false
+	col.add_child(_info_row)
+	cit_label = _label(_info_row, 14)    # lane cit-ui2 -> v021-topbar: "Approval 75" (citizens worlds); the rest is its hover
 	cit_label.name = "CitLine"
 	cit_label.modulate = Color(1, 1, 1, 0.85)
 	cit_label.visible = false
@@ -323,11 +332,11 @@ func _build_resource_bar() -> void:
 	_store_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_store_bar.mouse_filter = Control.MOUSE_FILTER_PASS
 	_store_bar.visible = false
-	_people_row.add_child(_store_bar)
-	_store_label = _label(_people_row, 14)
+	_info_row.add_child(_store_bar)
+	_store_label = _label(_info_row, 14)
 	_store_label.modulate = Color(1, 1, 1, 0.85)
 	_store_label.visible = false
-	_alert_label = _label(_people_row, 14)
+	_alert_label = _label(_info_row, 14)
 	_alert_label.add_theme_color_override("font_color", WARN)
 	_alert_label.visible = false
 
@@ -382,7 +391,6 @@ func _build_ticker() -> void:
 	root.add_child(_tick_strip)
 	for r in Defs.RES_COUNT:
 		var c := _chip(_tick_strip, Inventory.good_icon(r), TICK_ICON, 14)
-		c[2].add_theme_color_override("font_color", TICK_TEXT)
 		c[0].visible = false
 		_tick_items.append([c[0], c[2]])
 	for i in TICK_STOCKS:
@@ -392,7 +400,6 @@ func _build_ticker() -> void:
 		it.visible = false
 		_tick_strip.add_child(it)
 		var l := _label(it, 14)
-		l.add_theme_color_override("font_color", TICK_TEXT)
 		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var a := Arrow.new()
 		a.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -482,6 +489,7 @@ func refresh(sim, selected_id: int) -> void:
 	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
 	if _shown.size() != Defs.RES_COUNT:
 		_shown.resize(Defs.RES_COUNT)
+		_res_had.resize(Defs.RES_COUNT)
 	for r in Defs.RES_COUNT:
 		var n := int(s[r])
 		var shown := n
@@ -499,6 +507,8 @@ func refresh(sim, selected_id: int) -> void:
 			mark_dirty()
 		if n > 0:
 			_res_seen[r] = true
+		if shown > 0:
+			_res_had[r] = 1
 		if _res_chips[r].visible != _res_seen[r]:
 			_res_chips[r].visible = _res_seen[r]
 			relayout = relayout or _grid.visible
@@ -506,7 +516,7 @@ func refresh(sim, selected_id: int) -> void:
 	if Time.get_ticks_msec() >= _tick_next:
 		_tick_next = Time.get_ticks_msec() + TICK_POLL_MS
 		relayout = _refresh_ticker(sim, c) or relayout
-	if relayout:                     # shrink/grow the bar to its content, kept centred
+	if relayout or absf(_res_bar.position.x - _bar_x()) > 0.5:   # shrink/grow to the content; follow the clock card
 		_fit_bar()
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
 	_pack_on = Contract.has_pack(sim)
@@ -521,9 +531,27 @@ func refresh(sim, selected_id: int) -> void:
 	if panel.visible:
 		show_building(sim, selected_id)
 
+## Lane v021-topbar: the bar sits top-left, just right of the survival clock card (not centred: a centred bar ran
+## under the building panel's column at 720p and pushed it down onto the hotbar). Ends ~410 art px, left of the
+## panel column (441), the badge (524) and the minimap at every size.
 func _fit_bar() -> void:
+	var k := GameTheme.ui_scale
 	_res_bar.reset_size()
-	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
+	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 3 * k)
+	_res_bar.position = Vector2(_bar_x(), 3 * k)
+
+## The bar's left edge in screen px: BAR_X art, or 4 art past the survival HUD's clock card if that is wider (storm
+## warnings widen it). Duck-typed: worlds without the survival HUD use BAR_X.
+func _bar_x() -> float:
+	var k := GameTheme.ui_scale
+	var x := float(BAR_X * k)
+	var p := get_parent()
+	var sv = p.get("hud_survival") if p != null else null
+	if sv != null and is_instance_valid(sv) and sv.has_method("card_rect"):
+		var r: Rect2 = sv.card_rect()
+		if r.size.x > 0:
+			x = maxf(x, r.end.x + 4 * k)
+	return x
 
 ## Lane v021-topbar: row 2. Wage jobs on: "408 people · 257 working · 51 looking · 100 home" (hover: what each group
 ## is), "Approval 75" (citizens on, families formed; hover: families + public / family stores), storage as a thin fill
@@ -583,6 +611,7 @@ func _refresh_people(sim, c) -> bool:
 				alert = (alert + "  " if alert != "" else "") + "Hungry %d%%" % c.productivity()
 		fit = _show(_alert_label, alert != "") or fit
 		fit = _set_text(_alert_label, alert) or fit
+		fit = _show(_info_row, cit_label.visible or _store_bar.visible or _alert_label.visible) or fit
 	return fit
 
 static func _set_text(l: Label, t: String) -> bool:
@@ -605,7 +634,7 @@ static func _set_tip(c: Control, t: String) -> void:
 	if c.mouse_filter != f:
 		c.mouse_filter = f
 
-## Lane v021-topbar: the ticker's poll (every TICK_POLL_MS). Shortages pin (a seen basic good at 0; food when the
+## Lane v021-topbar: the ticker's poll (every TICK_POLL_MS). Shortages pin (a basic good held before, now at 0; food when the
 ## edible goods won't feed everyone a meal), the rest of the seen goods scroll, then the exchange's largest listed
 ## companies (exchange open only; read-only field reads, no sim call that builds anything). The strip re-renders only
 ## when something it shows changed. True when the bar must re-fit (the pins changed).
@@ -622,7 +651,7 @@ func _refresh_ticker(sim, c) -> bool:
 		if r == Defs.Res.FOOD:
 			low = edible == 0 or edible < pop
 		elif r < BASIC_RES:
-			low = int(_shown[r]) == 0
+			low = _res_had[r] != 0 and int(_shown[r]) == 0   # held once, now gone (not "0 planks" at landing)
 		if low:
 			pins.append(r)
 	var changed := false
@@ -905,13 +934,22 @@ static func idle_tip(ip: Vector2i) -> String:
 
 ## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
 ## (UiApi.people_parts; the four parts sum to the people). `compact` (lane v021-topbar: the top bar's people row):
-## "124 people · 61 working · 18 school · 9 looking · 36 home", the school part left out at 0.
+## "124 people · 61 working · 18 school · 9 looking · 36 home", the school part left out at 0; over PEOPLE_LINE chars
+## (wider than the bar) it breaks after "working" (or "school") onto a second line.
 static func people_text(p: PackedInt32Array, compact := false) -> String:
 	if p.size() < 5:
 		return ""
 	if compact:
-		var sch := (" · %d school" % p[2]) if p[2] > 0 else ""
-		return "%d people · %d working%s · %d looking · %d home" % [p[0], p[1], sch, p[3], p[4]]
+		var parts: Array = ["%d people" % p[0], "%d working" % p[1]]
+		if p[2] > 0:
+			parts.append("%d school" % p[2])
+		parts.append("%d looking" % p[3])
+		parts.append("%d home" % p[4])
+		var one := " · ".join(parts)
+		if one.length() <= PEOPLE_LINE:
+			return one
+		var cut := 3 if p[2] > 0 else 2       # too wide for the bar: two lines, people / working (/ school) first
+		return " · ".join(parts.slice(0, cut)) + "\n" + " · ".join(parts.slice(cut))
 	return "%d people: %d working · %d at school · %d looking for work · %d home/kids" % [p[0], p[1], p[2], p[3], p[4]]
 
 ## The people chip's hover: what each group is.
@@ -934,10 +972,11 @@ func _people_text(sim, _c) -> String:
 	return _people_t
 
 ## `who` (lane v021-J4): the people chip in place of the Colonists part (wage jobs on; "" = the Colonists part).
+## Lane v021-topbar: two lines (colonists / storage + alerts) so it fits the slim bar.
 static func status_text(c, ip := Vector2i(-1, -1), who := "") -> String:
 	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
-	var t := "%s   Storage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
+	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
 		t += "  FULL!"
 	if c.productivity() < 100:

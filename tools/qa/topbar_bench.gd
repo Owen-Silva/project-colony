@@ -35,7 +35,7 @@ func _hall(c) -> Vector2i:
 	return c.home
 
 func _ticker_on() -> bool:
-	return main.hud.get("_tick_hover") != null
+	return main.hud_colony.get("_tick_hover") != null
 
 func _stats(ms: Array) -> String:
 	if ms.is_empty():
@@ -85,8 +85,8 @@ func _process(d: float) -> bool:
 			if _block >= 4:
 				print("TOPBAR BENCH %s all %s" % [tag, _stats(_all)])
 				if _ticker_on():
-					print("TOPBAR BENCH %s ticker shown=%d pinned=%d quotes=%d renders=%d" % [tag, main.hud.tick_shown.size(),
-						main.hud.pinned.size(), main.hud.tick_quotes.size(), main.hud.tick_renders])
+					print("TOPBAR BENCH %s ticker shown=%d pinned=%d quotes=%d renders=%d" % [tag, main.hud_colony.tick_shown.size(),
+						main.hud_colony.pinned.size(), main.hud_colony.tick_quotes.size(), main.hud_colony.tick_renders])
 				return true
 			_t = 0.0
 			_start_block()
@@ -100,4 +100,4 @@ func _block_name() -> String:
 func _start_block() -> void:
 	_ms = []
 	if _ticker_on():
-		main.hud._tick_hover = _block % 2 == 1
+		main.hud_colony._tick_hover = _block % 2 == 1
