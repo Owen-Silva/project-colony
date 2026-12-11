@@ -2,6 +2,8 @@ extends RefCounted
 ## v0.2.1 lane arms2: the family pennant colony_view flies on a private building with citizens off
 ## (OwnershipView.pennant_n picks which; colony_view builds it once per building entry, never per frame).
 ## Public buildings fly none. Citizens on: citizen_view's crest banners do this job, so no pennant here.
+## Lane v021-pennant: the flag (OwnMarks.family_flag, 20x17) flies from the top of the workshop art's own pole
+## (industry.gd FLAG_POLE), else from a short planted pole (OwnershipView.make_pole) above the roofline.
 
 const CitArt = preload("res://game/art/citizens_art.gd")
 const P = preload("res://game/art/palette.gd")
