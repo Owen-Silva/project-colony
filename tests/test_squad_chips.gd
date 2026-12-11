@@ -150,6 +150,16 @@ func scene_test_chips_keep_clear_of_bars_and_the_key_card(t) -> void:
 	var r2 := _strip(c)
 	t.check(not r2.intersects(card.get_global_rect()) and r2.position.x >= 0.0 and is_equal_approx(r2.end.y, r0.end.y),
 		"the strip moves left of the card at its own height (%s vs %s)" % [r2, card.get_global_rect()])
+	# v0.2.1 fix: a card reaching so far left that the strip no longer fits beside it: the strip sits above the card
+	# (it was clamped to the room left of the card and drawn over it).
+	var card_x := card.position.x
+	card.position.x = r0.size.x * 0.5
+	card.size.x = vp.x - 4.0 - card.position.x
+	c.refresh()
+	var r3 := _strip(c)
+	t.check(not r3.intersects(card.get_global_rect()) and r3.end.y <= card.get_global_rect().position.y and r3.position.x >= 0.0,
+		"a strip too wide to fit beside the card sits above it (%s vs %s)" % [r3, card.get_global_rect()])
+	card.position.x = card_x
 	card.visible = false
 	c.refresh()
 	t.check(_strip(c).is_equal_approx(r0), "both hidden: the strip is back (%s)" % [_strip(c)])

@@ -122,6 +122,8 @@ var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
 var _keys_panel: PanelContainer     # the map's key list card, bottom right (V-9)
 var _key_labels: Array[Label] = []  # key | action labels, row by row
+var army_keys := false              # main, every frame: squads are picked on the map, so the card lists ARMY_KEYS
+var _keys_army := false             # what the labels show now
 var _power_box: PanelContainer      # the power legend's card (holds _power_legend + the colour key)
 var _power_swatches: Array[Control] = []
 var _legend_src := ""               # PowerOverlay.summary the legend was last built from
@@ -514,6 +516,12 @@ func update_frame(_delta: float) -> void:
 			_legend_src = src
 			_power_legend.text = legend_text(src)
 			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
+	if army_keys != _keys_army and _key_labels.size() == MAP_KEYS.size() * 2:
+		_keys_army = army_keys
+		var rows: Array = ARMY_KEYS if army_keys else MAP_KEYS
+		for i in rows.size():
+			for j in 2:
+				_key_labels[i * 2 + j].text = rows[i][j]
 	# lane worldview2: also when the key card's minimum size moved after its last layout. A window resize lays out
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
@@ -1500,6 +1508,11 @@ static var _ICON_NAMES := {}
 const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "open building"],
 	["Right-click", "place / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
 	["P", "power overlay"], ["M, Esc", "close the map"]]
+## v0.2.1 fix: the same card while squads are picked (map_overlays.map_key: B / H / ... are then the army's tools, not
+## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
+const ARMY_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Right-click", "order the squads"],
+	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X", "hold / retreat"],
+	["Ctrl+A", "all my squads"], ["M, Esc", "close the map"]]
 const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
 const HERO_HALO_PX := 3.0   # light rim around it

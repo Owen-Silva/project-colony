@@ -95,7 +95,7 @@ func _ready() -> void:
 	_place()
 
 ## Bottom centre, just above the menu bar's reserve, lifted over the hero's bars and moved left of the map's key
-## card while those are shown (refresh calls this, so it follows the map opening and the HUD's own layout).
+## card (or lifted over it when the strip is too wide to fit beside it) while those are shown (refresh calls this, so it follows the map opening and the HUD's own layout).
 func _place() -> void:
 	if _row == null or not _row.is_inside_tree():
 		return
@@ -114,7 +114,10 @@ func _place() -> void:
 		if is_instance_valid(c) and c.is_visible_in_tree():
 			var r: Rect2 = c.get_global_rect()
 			if r.position.y < bottom and r.end.y > bottom - h and (vp.x + min_size.x) * 0.5 > r.position.x - gap:
-				right = minf(right, r.position.x - gap)
+				if min_size.x <= r.position.x - gap:
+					right = minf(right, r.position.x - gap)
+				else:   # v0.2.1 fix: no room left of the card (a long strip, a narrow window): sit above it, never on it
+					bottom = minf(bottom, r.position.y - gap)
 	_row.position = Vector2(0, bottom - h)
 	_row.size = Vector2(maxf(right, min_size.x), h)
 

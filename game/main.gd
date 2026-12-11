@@ -728,6 +728,7 @@ func _process(delta: float) -> void:
 			pan.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(_key(KEY_W) or _key(KEY_UP))
 		map_view.pan(pan, delta)
 		map_view.selected_id = selected_id
+		map_view.army_keys = army_overlay != null and squad_chips != null and army_overlay.panel_on() and squad_chips.has_selection()
 		map_view.update_frame(delta)
 	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, world_on)
