@@ -81,6 +81,21 @@ const NODES := [
 		"desc": "The vehicle factory builds heavy tanks.", "col": 11, "row": 2},
 ]
 
+## v0.2.1 jobs (lane v021-J3a, jobs-plan 7 + 4.2): schools, university, clinic. A SEPARATE appended block, not rows
+## of NODES: NODES (its 34 rows, ids, costs, order) stays exactly as it was. These exist only while the jobs system is
+## on (jobs_switch_on(), called by citizens.jobs_switch_on / its load): with jobs off they are unknown to every rule
+## (refused, never available, never listed, never saved), so jobs-off hashes and fixtures stay byte-identical.
+## Writing is cheap with no prereq so a fresh colony can always reach a school (plan 4.2: the landing brings
+## schooled adults, Writing -> School -> research huts' schooled staff).
+const JOBS_NODES := [
+	{"id": "writing", "name": "Writing", "cost": 25, "req": [], "kinds": ["school"], "rule": "", "effect": "",
+		"desc": "Schools: teachers give children and adults a school certificate, which skilled jobs ask for.", "col": 0, "row": 6},
+	{"id": "medicine", "name": "Medicine", "cost": 40, "req": ["writing"], "kinds": ["clinic"], "rule": "", "effect": "",
+		"desc": "Clinics: nurses heal the hurt faster and save some from dying; a doctor doubles it.", "col": 1, "row": 6},
+	{"id": "higher_learning", "name": "Higher learning", "cost": 70, "req": ["writing", "logistics"], "kinds": ["university"], "rule": "", "effect": "",
+		"desc": "Universities: lecturers teach Medicine, Science and Engineering degrees.", "col": 2, "row": 6},
+]
+
 ## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
 ## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
 const BASE_NODE_COUNT := 18
@@ -101,14 +116,34 @@ var current: String = ""        # "" = no project
 var points: Dictionary = {}     # id -> int banked, kept when you switch away
 var queue: Array = []           # ids, researched in order once their prereqs are met
 
-var _idx: Dictionary = {}       # id -> index in NODES (not saved)
+var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j
+var jobs_on := false            # v0.2.1 J3a: JOBS_NODES live (derived from citizens.jobs_on; never saved here)
 
 func _init() -> void:
 	for i in NODES.size():
 		_idx[NODES[i].id] = i
+	for j in JOBS_NODES.size():
+		_idx[JOBS_NODES[j].id] = NODES.size() + j
 
 func node(id: String) -> Dictionary:
-	return NODES[_idx[id]] if _idx.has(id) else {}
+	if not _idx.has(id):
+		return {}
+	var i: int = _idx[id]
+	return NODES[i] if i < NODES.size() else JOBS_NODES[i - NODES.size()]
+
+## v0.2.1 J3a: the jobs system is on for good (citizens.jobs_switch_on and its load call this). Idempotent.
+func jobs_switch_on() -> void:
+	jobs_on = true
+
+## Every node the tree screen should list: NODES, plus JOBS_NODES while the jobs system is on. Allocates (UI only).
+func nodes() -> Array:
+	if not jobs_on:
+		return NODES
+	return NODES + JOBS_NODES
+
+## Known to the rules: a NODES id, or a JOBS_NODES id while the jobs system is on.
+func _known(id: String) -> bool:
+	return _idx.has(id) and (jobs_on or int(_idx[id]) < NODES.size())
 
 func cost(id: String) -> int:
 	return int(node(id).get("cost", 0))
@@ -141,7 +176,7 @@ static func era_of(colony) -> int:
 	return 0 if t == null else int(t.era())
 
 func available(id: String) -> bool:
-	return _idx.has(id) and not done.has(id) and _missing_req(id) == ""
+	return _known(id) and not done.has(id) and _missing_req(id) == ""
 
 func progress(id: String) -> int:
 	return int(points.get(id, 0))
@@ -161,6 +196,8 @@ func kind_unlocked(kind: String) -> bool:
 ## a node's "kinds" wins, then a BUILDINGS_ARMY row's "tech"; anything else (stage 1-2 kinds) stays open. The plan's
 ## new kinds (smithy, arsenal, ...) are listed by string name on their node, so they are gated even before defs has them.
 func _kind_unlocked_v021(kind: String) -> bool:
+	if Defs.BUILDINGS_JOBS.has(kind):   # J3a: school / university / clinic, only with the jobs system on
+		return jobs_on and done.has(String(Defs.BUILDINGS_JOBS[kind].tech))
 	for n in NODES:
 		if n.kinds.has(kind):
 			return done.has(n.id)
@@ -232,7 +269,7 @@ func add_points(n: int) -> Array:
 
 ## Cheat: researched at once; the next queued project takes over if it was current.
 func unlock(id: String) -> void:
-	if not _idx.has(id):
+	if not _known(id):
 		return
 	done[id] = true
 	points.erase(id)
@@ -246,6 +283,9 @@ func unlock_all(modern: bool = false) -> void:
 	for i in (NODES.size() if modern else BASE_NODE_COUNT):
 		var n: Dictionary = NODES[i]
 		done[n.id] = true
+	if modern and jobs_on:   # J3a: the jobs nodes join "all" only while the jobs system is on
+		for n in JOBS_NODES:
+			done[n.id] = true
 	current = ""
 	points.clear()
 	queue.clear()
@@ -261,6 +301,11 @@ func to_dict() -> Dictionary:
 	var d_done: Array = []
 	var d_points: Array = []
 	for n in NODES:
+		if done.has(n.id):
+			d_done.append(n.id)
+		if progress(n.id) > 0:
+			d_points.append([n.id, progress(n.id)])
+	for n in JOBS_NODES:   # J3a: never present with jobs off (nothing can research them), so off saves are unchanged
 		if done.has(n.id):
 			d_done.append(n.id)
 		if progress(n.id) > 0:
@@ -290,7 +335,7 @@ func from_dict(d: Dictionary) -> void:
 # --- internals -------------------------------------------------------------------------------
 
 func _refuse(id: String) -> String:
-	if not _idx.has(id):
+	if not _known(id):
 		return "unknown"
 	if done.has(id):
 		return "already researched"
