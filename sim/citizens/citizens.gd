@@ -697,9 +697,12 @@ var _dry := {}
 ## asleep outside; player s1 work 10.90 vs 15.59, the crew full and public food banked): bit 256 families pull and
 ## accept_migrants count only beds a newcomer could sleep in (host.newcomer_beds; safety part too), bit 512
 ## choices._work_pass: the auto crew never hires a family with no home of its own, bit 1024 crew_places(): the places
-## set are a floor, the banked public food opens more (host.bank_places).
-## Default 2047; 0 = the herd behaviour.
-var idle_mode := 2047
+## set are a floor, the banked public food opens more (host.bank_places); bit 256 also stops the colony's growth
+## settlers while anyone has no bed tonight (Colony.growth_rate, host.rough_sleepers). Round 4 measure (player s1: ~7 of
+## the crew stood still with no public site open and no log tile near the crate): bit 2048 host._crew_hand: the free crew
+## look as far as COMMONS_FAR_RADIUS, then take the next good with a tile and room (logs, stone, food).
+## Default 4095; 0 = the herd behaviour.
+var idle_mode := 4095
 
 ## review: the family looks again soon (an event review), not at its next clock review.
 func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
@@ -715,7 +718,7 @@ func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
 	for k in gone:
 		_dry.erase(k)
 	_dry[key] = _tick + ticks
-	if review or (idle_mode & 8) == 0:
+	if hid > 0 and (review or (idle_mode & 8) == 0):
 		_queue(hid)                   # the family looks again soon, not at its next clock review
 
 func commons_dry(hid: int, r: int) -> bool:

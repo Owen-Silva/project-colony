@@ -5,6 +5,11 @@ extends RefCounted
 ## (host_colony.newcomer_beds: public beds nobody needs), the safety part included; (b) bit 512: the auto crew never
 ## hires from a household with no home of its own (citizens.crew_hires); (c) bit 1024: the crew places set are a floor,
 ## the banked public food opens more for the public jobs there are (citizens.crew_places, host_colony.bank_places).
+## Round 4 review of the first measure (player s11 lost 13 people of one homeless household refilled by the colony's
+## own growth settlers; player s1's free crew stood still with no log tile near the crate): (d) bit 256 also holds the
+## colony's growth while anyone has no bed tonight (Colony.growth_rate, host_colony.rough_sleepers); (e) bit 2048: a
+## free crew member's hand work looks as far as COMMONS_FAR_RADIUS, then the next good, and marks a good with no tile
+## dry for the crew (hid 0) (host_colony._crew_hand).
 ## Pure tests on the real Sim with citizens on.
 
 const Sim = preload("res://sim/sim.gd")
@@ -188,3 +193,160 @@ func test_crew_places_scale_with_banked_food(t) -> void:
 	cit.gov.crew_slots = 0
 	h._bank_tick = -1
 	t.check(cit.crew_places() == 0, "0 places set: no crew (%d)" % cit.crew_places())
+
+## (d) rough_sleepers / growth_rate: houses that are one family's home count in housing_capacity but sleep nobody else,
+## so with everyone else outside the colony grows no settler (bit 256); bit 256 off: it grows as before; the same houses
+## public: everyone has a bed and it grows. newcomer_beds and rough_sleepers are one balance (never both above 0).
+func test_growth_waits_for_rough_sleepers(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var h = c.cit_host
+	var cit = c.cit
+	t.check(h.rough_sleepers() > 0 and h.newcomer_beds() == 0,
+		"the landing: people outside (%d), no newcomer bed (%d)" % [h.rough_sleepers(), h.newcomer_beds()])
+	var hid: int = int(cit.hh.ids()[0])
+	var houses: Array = []
+	for k in 10:
+		if c.housing_capacity() > c.population() + 1:
+			break
+		var id := _build(s, "house")
+		if id == 0:
+			break
+		c.building(id).own = hid
+		houses.append(id)
+	c.hunger = 0
+	if c.housing_capacity() <= c.population() + 1:
+		t.check(false, "setup: family houses for more beds than people (%d beds, %d people)" % [c.housing_capacity(), c.population()])
+		return
+	var out: int = h.rough_sleepers()
+	t.check(out > 0 and h.newcomer_beds() == 0,
+		"%d beds for %d people, all of them one family's: %d still outside" % [c.housing_capacity(), c.population(), out])
+	t.check(c.growth_rate() == 0 and not c._can_grow(), "bit 256: no settler while %d sleep outside (rate %d)" % [out, c.growth_rate()])
+	var g0: int = c.growth
+	c._tick_growth()
+	t.check(c.growth == g0, "bit 256: no growth banked (%d -> %d)" % [g0, c.growth])
+	cit.idle_mode &= ~256
+	t.check(c.growth_rate() > 0, "bit 256 off: the old rule, a fed colony with spare beds grows (%d)" % c.growth_rate())
+	cit.idle_mode |= 256
+	for id in houses:
+		c.building(id).own = 0
+	t.check(h.rough_sleepers() == 0 and h.newcomer_beds() > 0,
+		"the same houses public: nobody outside (%d), %d newcomer beds" % [h.rough_sleepers(), h.newcomer_beds()])
+	t.check(c.growth_rate() > 0, "bit 256, everyone in a bed: it grows (%d)" % c.growth_rate())
+
+## Every tile within `radius` rings of the crate's stand-in for each of `kinds` reserved by nobody (-99); only the
+## kind's own gather tiles with `only_gather`. The keys it reserved (the caller erases them).
+func _reserve_round_home(s, kinds: Array, radius: int, only_gather := false) -> Array:
+	var c = s.colony
+	var keys: Array = []
+	var rings: Array = c._rings(radius)
+	for kind in kinds:
+		var z: Vector2i = Defs.bdef(kind).size
+		var ctr: Vector2i = c.center({"x": c.home.x, "y": c.home.y, "w": z.x, "h": z.y})
+		var idx: Array = []
+		if only_gather:
+			idx = Array(c._gather_cands(null, ctr, radius, c._gather_tab(kind, false)))
+		else:
+			idx = range(rings.size())
+		for j in idx:
+			var off: Vector2i = rings[int(j)]
+			var tk: int = Defs.tkey(ctr.x + off.x, ctr.y + off.y)
+			if not c.reserved.has(tk):
+				c.reserved[tk] = -99
+				keys.append(tk)
+	return keys
+
+func _unreserve(s, keys: Array) -> void:
+	for tk in keys:
+		s.colony.reserved.erase(tk)
+
+## The first tile of `kind` round the crate a crew hand would take: COMMONS_RADIUS, then COMMONS_FAR_RADIUS (-1 = none).
+func _crew_tile(s, kind: String) -> int:
+	var c = s.colony
+	var h = c.cit_host
+	var z: Vector2i = Defs.bdef(kind).size
+	var sb := {"kind": kind, "x": c.home.x, "y": c.home.y, "w": z.x, "h": z.y, "skip": []}
+	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, h.COMMONS_RADIUS)
+	if tk < 0:
+		tk = c._find_gather(sb, Defs.bdef(kind).gather, h.COMMONS_FAR_RADIUS)
+	return tk
+
+## (e) _crew_hand (bit 2048): no log tile within COMMONS_RADIUS of the crate: a free crew member takes the first one
+## out to COMMONS_FAR_RADIUS; no log tile at all: logs dry for the crew (hid 0, no family's mark) and the next good
+## (stone, then berries); nothing anywhere: every good with room dry, no task. Through the think: a crew member with no
+## public site and nothing near works far; bit 2048 off: the old rule (COMMONS_RADIUS only, no task, no mark).
+func test_crew_hand_far_then_next_good(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var h = c.cit_host
+	var cit = c.cit
+	var L: int = Defs.Res.LOGS
+	var S: int = Defs.Res.STONE
+	var F: int = Defs.Res.FOOD
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0:
+			c.debug_complete(int(b.id))
+	if c.room_for(L) <= 0 or c.room_for(S) <= 0:
+		t.check(false, "setup: room for logs %d and stone %d" % [c.room_for(L), c.room_for(S)])
+		return
+	var a: Dictionary = c.agents[0]
+	var kinds: Array = ["woodcutter", "quarry", "forager"]
+	cit._dry.clear()
+	var near: Array = _reserve_round_home(s, kinds, h.COMMONS_RADIUS)
+	var far_tk := _crew_tile(s, "woodcutter")
+	if far_tk < 0:
+		t.check(false, "setup: a log tile between COMMONS_RADIUS and COMMONS_FAR_RADIUS of the crate")
+		return
+	a.task = {}
+	t.check(h._crew_hand(a, L) and int(a.task.get("t", -1)) == far_tk and int(a.task.get("co", -1)) == 0,
+		"nothing near the crate: the first log tile out to %d tiles (%s vs %d)" % [h.COMMONS_FAR_RADIUS, a.task, far_tk])
+	t.check(not cit.commons_dry(0, L), "a log tile found: logs not dry for the crew")
+	c.reserved.erase(far_tk)
+	# Every log tile out to COMMONS_FAR_RADIUS taken: the next good.
+	_unreserve(s, near)
+	var logs: Array = _reserve_round_home(s, ["woodcutter"], h.COMMONS_FAR_RADIUS, true)
+	var want := _crew_tile(s, "quarry")
+	if want < 0 and c.room_for(F) > 0:
+		want = _crew_tile(s, "forager")
+	if want < 0:
+		t.check(false, "setup: stone or berries round the crate")
+		return
+	a.task = {}
+	t.check(h._crew_hand(a, L) and int(a.task.get("t", -1)) == want,
+		"no log tile anywhere: the next good's tile (%s vs %d)" % [a.task, want])
+	t.check(cit.commons_dry(0, L), "no log tile anywhere: logs dry for the crew")
+	var fam := false
+	for hid in cit.hh.ids():
+		fam = fam or cit.commons_dry(int(hid), L)
+	t.check(not fam, "the crew's mark is no family's")
+	c.reserved.erase(want)
+	# Nothing anywhere: no task, every good with room dry.
+	var all: Array = _reserve_round_home(s, kinds, h.COMMONS_FAR_RADIUS)
+	cit._dry.clear()
+	a.task = {}
+	t.check(not h._crew_hand(a, L) and a.task.is_empty(), "nothing in reach: no task (%s)" % a.task)
+	t.check(cit.commons_dry(0, L) and cit.commons_dry(0, S) and (c.room_for(F) <= 0 or cit.commons_dry(0, F)),
+		"nothing in reach: logs, stone and berries dry for the crew")
+	_unreserve(s, all)
+	_unreserve(s, logs)
+	# Through the think: a crew member, no public site, nothing near the crate.
+	cit._dry.clear()
+	near = _reserve_round_home(s, kinds, h.COMMONS_RADIUS)
+	a["job"] = DC.Job.CREW
+	a.b = 0
+	h.posts.clear()
+	var r: int = h._crew_gather()
+	if r < 0:
+		t.check(false, "setup: no public site, a good for the crew's hands (%d)" % r)
+		return
+	a.task = {}
+	t.check(h._think(a) and String(a.task.get("k", "")) == "gather" and not near.has(int(a.task.get("t", -1))),
+		"the think: a free crew member works beyond the crate's %d tiles (%s)" % [h.COMMONS_RADIUS, a.task])
+	c.reserved.erase(int(a.task.get("t", -1)))
+	cit.idle_mode &= ~2048
+	cit._dry.clear()
+	a.task = {}
+	t.check(not h._think(a) and a.task.is_empty(), "bit 2048 off: nothing within %d tiles, no task (%s)" % [h.COMMONS_RADIUS, a.task])
+	t.check(not h._commons_task(a, L, 0) and not cit.commons_dry(0, L), "bit 2048 off: the crew's search marks nothing")
+	cit.idle_mode |= 2048
+	_unreserve(s, near)

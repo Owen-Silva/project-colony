@@ -27,6 +27,9 @@ const COMMONS_ID := 1 << 40       # stand-in building ids for _find_gather's can
 ## food is marked dry (Colony._rings covers at most 20). Its stand-ins take ids from COMMONS_FAR_ID (never a real id).
 const COMMONS_FAR_RADIUS := 20
 const COMMONS_FAR_ID := (1 << 40) + (1 << 36)
+## Lane cit-idle4 (idle_mode bit 2048): the order a free crew member tries the goods by hand after the one the crew
+## needs (_crew_gather) has no tile in reach or no room.
+const CREW_HAND_ORDER := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.FOOD]
 const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "cl": 0, "hun": 0, "mc": 0, "eh": 0}
 
 # No reference cycles (a RefCounted cycle would keep a whole old world alive after New Game or Load): the colony owns
@@ -604,6 +607,16 @@ func bank_places() -> int:
 ## 0), less the people who already need one: each household's members beyond its own finished home's beds (all of them
 ## with no home of its own) and everyone in no household. Never below 0. Integer; a walk over buildings + households.
 func newcomer_beds() -> int:
+	return maxi(0, _bed_balance())
+
+## Lane cit-idle4 (bit 256, round 4: player s11 lost 13 people of one homeless household, refilled by the colony's own
+## growth settlers marrying into it while the family homes' spare beds said there was room): the people with no bed
+## tonight (the shortfall newcomer_beds clamps at 0). Colony.growth_rate waits while it is above 0.
+func rough_sleepers() -> int:
+	return maxi(0, -_bed_balance())
+
+## Public beds less the people who need one (newcomer_beds above 0, rough_sleepers below).
+func _bed_balance() -> int:
 	var free := 0
 	for b in c.buildings:
 		if b.done and int(b.get("own", 0)) == 0:
@@ -621,7 +634,7 @@ func newcomer_beds() -> int:
 				own_beds = int(Defs.bdef(hb.kind).get("beds", 0))
 			free -= maxi(0, n - own_beds)
 	free -= maxi(0, int(c.agents.size()) - housed)
-	return maxi(0, free)
+	return free
 
 ## The public food job with room that the auto fill takes next: fewest workers, then the older (ascending id); null =
 ## none (all full, at Owen's count, or unable to work now). paying (lane cit-idle3): only jobs that pay for themselves.
@@ -998,6 +1011,8 @@ func _think(a: Dictionary) -> bool:
 			return false
 		if idle_capped(c):
 			return true
+		if (cit.idle_mode & 2048) != 0:
+			return _crew_hand(a, r)
 		return _commons_task(a, r, 0)
 	if job == DC.Job.BOUNTY:         # lane gov-laws: by hand for Owen's bounty; the load is the bounty's (citizens.deposit)
 		var hid := int(a.get("hh", 0))
@@ -1089,6 +1104,23 @@ func _crew_gather() -> int:
 		return Defs.Res.LOGS
 	return short
 
+## Lane cit-idle4 (idle_mode bit 2048; round 4 player s1: ~7 of the crew stood still by day, no public site open and
+## no log tile within COMMONS_RADIUS of the crate): a free crew member's hand work for the public. The good the crew
+## needs first, then CREW_HAND_ORDER; each as far as COMMONS_FAR_RADIUS (_commons_task, hid 0). A good with room but
+## no tile anywhere is marked dry for the crew (hid 0) a while, so the next free hand skips the search. True = a task.
+func _crew_hand(a: Dictionary, r: int) -> bool:
+	for k in CREW_HAND_ORDER.size() + 1:
+		var g: int = r if k == 0 else int(CREW_HAND_ORDER[k - 1])
+		if k > 0 and g == r:
+			continue
+		if cit.commons_dry(0, g):
+			continue
+		if _commons_task(a, g, 0):
+			return true
+		if c.room_for(g) > 0:
+			cit.mark_dry(0, g, COMMONS_FOOD_DRY_TICKS if g == Defs.Res.FOOD else COMMONS_DRY_TICKS, false)
+	return false
+
 ## Lane cit-perf (the dawn burst): with citizens on, a hand-gathering think and a child's play think count against
 ## the colony's idle searches a tick (Colony.IDLE_THINKS_PER_TICK, a count, never time); past it the person looks
 ## again next tick (the caller returns "handled" with no task). Outside Colony.step (_idle_left -1): no limit.
@@ -1161,7 +1193,8 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		prof[6] += p1 - p0
 		prof[7] += p2 - p1
 	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, COMMONS_RADIUS)
-	if tk < 0 and hid > 0 and r == Defs.Res.FOOD and (cit.idle_mode & 128) != 0:
+	if tk < 0 and ((hid > 0 and r == Defs.Res.FOOD and (cit.idle_mode & 128) != 0)
+			or (hid == 0 and co == 0 and (cit.idle_mode & 2048) != 0)):
 		# Lane cit-idle3 (bit 128; s1 round 2: at ~100 people every family's berries within COMMONS_RADIUS of home were
 		# gone): look as far as COMMONS_FAR_RADIUS before the food is marked dry.
 		var fb = _commons_far.get(key)

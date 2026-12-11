@@ -401,10 +401,14 @@ func growth_eta() -> int:
 ## Growth points banked per second (lead decision 12-05, HYBRID growth): 0 when growth is stalled
 ## (no free bed, or anyone hungry); GROWTH_RATE_FED for a fed colony (the fallback timer, so a
 ## food-poor map still grows); GROWTH_RATE_SURPLUS with a food surplus (stored meals >=
-## GROWTH_MEALS_PER_COLONIST per colonist).
+## GROWTH_MEALS_PER_COLONIST per colonist). Lane cit-idle4 (citizens, idle_mode bit 256): also 0 while
+## anyone has no bed tonight (CitHost.rough_sleepers: family homes sleep only their family, so their
+## spare beds are no room for a settler; round 4 player s11 lost 13 such settlers outside).
 func growth_rate() -> int:
 	var pop := agents.size()
 	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
+		return 0
+	if cit != null and (int(cit.idle_mode) & 256) != 0 and int(cit_host.rough_sleepers()) > 0:
 		return 0
 	if food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST:
 		return Defs.GROWTH_RATE_SURPLUS

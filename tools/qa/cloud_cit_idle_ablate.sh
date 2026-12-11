@@ -4,7 +4,7 @@
 # mode for ROUNDS interleaved rounds and one prof run. Run from the repo root after the SH setup (Godot in $PWD).
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-MODES=${MODES:-"2047 1791 1535 1023 0"}
+MODES=${MODES:-"4095 2047 3839 3583 3071 0"}
 ROUNDS=${ROUNDS:-3}
 $G --headless --path . --import >/dev/null 2>&1
 for m in $MODES; do

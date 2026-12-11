@@ -12,7 +12,7 @@ SIDES=${SIDES:-v019=3a6e250b herd=bfab8135 lane=.}
 SEEDS=${SEEDS:-1 7 11}
 CREWS=${CREWS:-player default}
 MIN=${MIN:-360}
-MODES=${MODES:-2047}     # this tree only: --mode (citizens.idle_mode bits; 2047 = the fix as shipped); other sides run once
+MODES=${MODES:-4095}     # this tree only: --mode (citizens.idle_mode bits; 4095 = the fix as shipped); other sides run once
 OUT=$PWD/citidle_out
 mkdir -p "$OUT"
 TOOL=$PWD/tools/cit_idle_measure.gd
