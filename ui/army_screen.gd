@@ -487,9 +487,16 @@ func _build_recruit() -> void:
 	if training.size() > TRAIN_ROWS:
 		_label(body, "+%d more" % (training.size() - TRAIN_ROWS), DIM)
 
+## A class id as a title: "machine_gunner" -> "Machine Gunner", "apc" -> "APC", "sp_artillery" -> "SP Artillery".
+static func cls_title(id: String) -> String:
+	var out := PackedStringArray()
+	for w in id.split("_", false):
+		out.append(w.to_upper() if w in ["apc", "sp", "at", "mg"] else w.capitalize())
+	return " ".join(out)
+
 func _cls_button(parent: Control, grp: ButtonGroup, i: int) -> void:
 	var row: Dictionary = B.CLASSES[i]
-	var b := _icon_button(parent, String(row.id).capitalize(), String(row.unit))
+	var b := _icon_button(parent, cls_title(String(row.id)), String(row.unit))
 	b.name = "Cls_%s" % row.id
 	b.toggle_mode = true
 	b.button_group = grp
@@ -885,7 +892,7 @@ func _build_arms() -> void:
 			for k in Arms.GRADES:
 				var v: int = ar.count(item, k)
 				var gl := _label(g, "-" if Arms.is_ammo(item) and k > 0 else str(v), DIM if v == 0 else null)
-				GameTheme.set_min(gl, Vector2(46, 0))
+				GameTheme.set_min(gl, Vector2(56, 0))   # "Standard" is ~46 art px: room for a gap before "Fine"
 		if any and g.get_child_count() % 8 != 0:
 			for _i in 8 - g.get_child_count() % 8:
 				_label(g, "")
@@ -937,6 +944,10 @@ func _build_arms() -> void:
 		var x := _small_button(r, "Remove", Vector2.ZERO)
 		x.name = "Remove_%d" % i
 		x.pressed.connect(_on_arms.bind(Cmd.OP_REMOVE, i, 0))
+		var gap := Control.new()   # keeps "Remove" clear of the scroll bar
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		GameTheme.set_min(gap, Vector2(10, 0))
+		r.add_child(gap)
 	var can := _makeable()
 	if can.is_empty():
 		_wrap(body, "Research the Armoury and build a Smithy to make arms.", DIM)
@@ -1150,14 +1161,14 @@ func _build_kit_row(s: int) -> void:
 	for k in view.size():
 		var v: Array = view[k]
 		var ci := B.cls_index(String(v[0]))
-		var b := _icon_button(lr, String(v[0]).capitalize(), String(B.CLASSES[ci].unit) if ci >= 0 else "")
+		var b := _icon_button(lr, cls_title(String(v[0])), String(B.CLASSES[ci].unit) if ci >= 0 else "")
 		b.name = "Slot_%d_%d" % [s, k]
 		var filled := int(v[1]) >= 0
 		var need := String(v[2])
 		b.add_theme_color_override(&"font_color", GOOD if filled else (WARN if need != "" else DIM))
 		b.tooltip_text = ("filled" if filled else (need if need != "" else "empty: the next recruit of this class joins")) + "\nClick to remove this slot"
 		b.pressed.connect(_on_slot_remove.bind(s, k))
-	var add := _small_button(lr, "+ %s" % String(B.CLASSES[_pick].id).capitalize(), Vector2.ZERO)
+	var add := _small_button(lr, "+ %s" % cls_title(String(B.CLASSES[_pick].id)), Vector2.ZERO)
 	add.name = "SlotAdd_%d" % s
 	add.disabled = view.size() >= B.LOADOUT_MAX or _locked(String(B.CLASSES[_pick].get("tech", ""))) != ""
 	add.pressed.connect(_on_slot_add.bind(s))
@@ -1167,7 +1178,7 @@ func _build_kit_row(s: int) -> void:
 		clr.pressed.connect(_on_slot_clear.bind(s))
 	_gap(lr, 4)
 	var rt: Array = _retrain_ids(s, _pick)
-	var rb := _small_button(lr, "Retrain %d to %s" % [(rt[0] as Array).size(), String(B.CLASSES[_pick].id).capitalize()], Vector2.ZERO)
+	var rb := _small_button(lr, "Retrain %d to %s" % [(rt[0] as Array).size(), cls_title(String(B.CLASSES[_pick].id))], Vector2.ZERO)
 	rb.name = "Retrain_%d" % s
 	var lock := _locked(String(B.CLASSES[_pick].get("tech", "")))
 	rb.disabled = (rt[0] as Array).is_empty() or lock != ""
@@ -1176,7 +1187,7 @@ func _build_kit_row(s: int) -> void:
 	rb.pressed.connect(_on_retrain.bind(s))
 	for v in view:
 		if int(v[1]) < 0 and String(v[2]) != "":
-			_label(body, "    %s slot %s" % [String(v[0]).capitalize(), String(v[2])], WARN)
+			_label(body, "    %s slot %s" % [cls_title(String(v[0])), String(v[2])], WARN)
 			break
 
 func _build_pick_row() -> void:
@@ -1191,7 +1202,7 @@ func _build_pick_row() -> void:
 	var pv := _small_button(pr, "<", Vector2(12, 0))
 	pv.name = "PickPrev"
 	pv.pressed.connect(_on_pick.bind(-1))
-	var b := _icon_button(pr, String(B.CLASSES[_pick].id).capitalize(), String(B.CLASSES[_pick].unit))
+	var b := _icon_button(pr, cls_title(String(B.CLASSES[_pick].id)), String(B.CLASSES[_pick].unit))
 	b.name = "PickName"
 	b.disabled = true
 	var nx := _small_button(pr, ">", Vector2(12, 0))

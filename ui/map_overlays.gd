@@ -101,7 +101,8 @@ func _process(_delta: float) -> void:
 	_active = want
 
 func _wants_draw() -> bool:
-	return sim != null and main != null and (_place_kind != "" or _dragging or (chips != null and chips.has_selection()))
+	return sim != null and main != null and (_place_kind != "" or _dragging or (chips != null and chips.has_selection())
+		or (inspector != null and inspector.is_open()))
 
 func _army():
 	if sim == null:
@@ -424,6 +425,17 @@ func _draw_all() -> void:
 		_draw_drag(army)
 	if _place_kind != "":
 		_draw_place()
+	if inspector != null and inspector.is_open():
+		_draw_inspected(inspector.tile)
+
+## The walls piece the inspector is open on: a ring-coloured frame round its tile (v0.2.1 L16).
+func _draw_inspected(t: Vector2i) -> void:
+	if t.x < 0:
+		return
+	var a := to_screen(t.x, t.y)
+	var r := Rect2(a, to_screen(t.x + 1, t.y + 1) - a).grow(2.0)
+	root.draw_rect(r.grow(1.0), SHADOW, false, 3.0)
+	root.draw_rect(r, RING, false, 2.0)
 
 ## Squad centre -> each queued order point (attack: the target's position).
 func _draw_path(army, sq: int) -> void:

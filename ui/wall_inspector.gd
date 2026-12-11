@@ -14,6 +14,7 @@ const Walls = preload("res://sim/army/walls.gd")
 const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
+const Defences = preload("res://sim/army/defences.gd")
 
 const REFRESH_S := 0.2
 const WARN := Color(1.0, 0.62, 0.5)
@@ -91,7 +92,9 @@ func _layout() -> void:
 		return
 	var k := GameTheme.ui_scale
 	card.reset_size()
-	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
+	# Bottom-left like the selection card (ui/selection_panel.gd): clear of the HUD's Goals panel and banners, and
+	# short lines (the cost has its own line) keep it left of the hotbar and the health bar at 720p.
+	card.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
 
 ## Open on MY piece at (tx, ty). False (and closed) when there is no piece of mine there.
 func open(p_sim, p_me: int, tx: int, ty: int) -> bool:
@@ -140,8 +143,7 @@ func _refresh() -> bool:
 	why.text = String(f.why)
 	why.visible = String(f.why) != ""
 	up_button.visible = int(f.up_to) >= 0 and int(f.pending) < 0
-	up_button.text = "Upgrade to %s (%s)" % [pretty(Walls.kind_name(int(f.up_to))), String(f.cost)] \
-		if int(f.up_to) >= 0 else "Upgrade"
+	up_button.text = "Upgrade to %s" % pretty(Walls.kind_name(int(f.up_to))) if int(f.up_to) >= 0 else "Upgrade"
 	up_button.disabled = String(f.why) != ""
 	up_button.tooltip_text = String(f.why) if String(f.why) != "" else "Pay now; your builders rebuild it in place."
 	cancel_button.visible = int(f.pending) >= 0
@@ -159,8 +161,11 @@ static func card_text(f: Dictionary) -> String:
 	if int(f.gun_cap) > 0:
 		out.append("Rounds %d/%d" % [int(f.ammo), int(f.gun_cap)])
 	if int(f.pending) >= 0:
-		out.append("Upgrading to %s: waiting for the crew" % pretty(Walls.kind_name(int(f.pending))))
-	elif int(f.up_to) < 0:
+		out.append("Upgrading to %s" % pretty(Walls.kind_name(int(f.pending))))
+		out.append("waiting for the crew")
+	elif int(f.up_to) >= 0:
+		out.append("Upgrade cost: %s" % String(f.get("cost", "")))
+	else:
 		out.append("No upgrade for this piece")
 	return "\n".join(out)
 
@@ -180,12 +185,20 @@ static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 	var f := {"kind": kd, "name": pretty(Walls.kind_name(kd)), "hp": int(w.hp_at(tx, ty)) / AD.MILLI,
 		"hp_max": int(w.hpmax_at(tx, ty)) / AD.MILLI, "slots": 0, "garrison": 0, "gun_cap": 0, "ammo": 0,
 		"up_to": Walls.upgrade_to(kd), "cost": "", "pending": int(w.upgrade_pending_at(tx, ty)), "why": ""}
-	if d != null:
+	# Slots and gun cap from the piece kind (the Defences rules): the Sim binds defences.walls only when a walls
+	# command rebuilds its view, so a piece placed any other way (a load, QA, tests) would read 0 slots / a turret cap.
+	f.slots = Defences.BUNKER_SLOTS if kd == Walls.BUNKER else (Defences.GARRISON_SLOTS if kd == Walls.TOWER else 0)
+	var gk := Defences.gun_of_kind(kd)
+	if gk >= 0 and gk < Defences.G_CAP.size():
+		f.gun_cap = int(Defences.G_CAP[gk])
+	if d != null and d.get("walls") != null:
 		f.slots = int(d.garrison_slots_at(tx, ty))
+		if Walls.is_gun(kd):
+			f.gun_cap = int(d.gun_cap(tx, ty))
+	if d != null:
 		if int(f.slots) > 0:
 			f.garrison = int(d.garrison_count(tx, ty))
 		if Walls.is_gun(kd):
-			f.gun_cap = int(d.gun_cap(tx, ty))
 			f.ammo = maxi(0, int(d.turret_ammo(tx, ty)))   # -1 = no gun row yet
 	if int(f.up_to) >= 0:
 		f.cost = _cost_text(w.upgrade_cost(tx, ty))

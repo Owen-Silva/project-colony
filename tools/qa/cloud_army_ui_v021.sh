@@ -11,7 +11,7 @@ mkdir -p shots
 for f in test_army_ui_v021 test_army_screen test_map_overlays; do
 	echo "=== suite $f"
 	COLONY_TEST_ONLY=$f COLONY_SUITE_WATCHDOG_MIN=8 bash tools/cloud_suite.sh 2>&1 | tail -25
-	grep -E "^  \[" suite_out/suite.log | head -30   # t.check failure messages
+	grep -aE "\[[a-z0-9_]+\.gd:(scene_)?test_[a-z0-9_]+\]" suite_out/suite.log | head -30   # t.check failure messages
 done
 RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
