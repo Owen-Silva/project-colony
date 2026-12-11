@@ -47,6 +47,8 @@ func _initialize() -> void:
 	_pub(e, "start")
 	_ui(e, "start")
 	_line(e, pick, 0)
+	_mkt(s, e, "start")
+	_agg(e, 0)
 	for d in range(1, days + 1):
 		if kase == "dev":
 			for _h in DE.HOURS_PER_DAY:
@@ -55,7 +57,11 @@ func _initialize() -> void:
 			for _t in Defs.DAY_TICKS:
 				s.step()
 		_line(e, pick, d)
+		_agg(e, d)
+		if d == 5 or d == days:
+			_mkt(s, e, "d%d" % d)
 	_pub(e, "end")
+	_all(e)
 	_ui(e, "end")
 	_totals(e)
 	print("EPP DONE case=%s days=%d ms=%d" % [kase, days, Time.get_ticks_msec() - t0])
@@ -203,3 +209,79 @@ func _totals(e) -> void:
 		else:
 			zero += 1
 	print("EPP TOTAL status=%s last_q_profit: pos=%d neg=%d zero=%d" % [str(by), pos, neg, zero])
+
+## Lane econ-balance: one line a day of labour totals (lf, employed, state and firm staff / wants, vacancies) and the
+## firms' money (sum of revenue and payroll of the last firm day; last closed quarter's profit sign of every active firm).
+func _agg(e, d: int) -> void:
+	var fm = e.firms
+	var lb = e.labor
+	var hh = e.households
+	var fwk := 0
+	var fwant := 0
+	var rev := 0
+	var pay := 0
+	var pos := 0
+	var neg := 0
+	var zero := 0
+	var nact := 0
+	for fid in fm.active_ids():
+		var st: int = fm.status[fid]
+		if st == DE.FS_BUILDING:
+			continue
+		nact += 1
+		for c in DE.WORK_CLS:
+			fwk += lb.workers_at(DE.ACC_FIRM + fid, c)
+			fwant += lb.wanted_at(DE.ACC_FIRM + fid, c)
+		rev += fm.rev_d[fid]
+		pay += fm.pay_d[fid]
+		var p: int = fm.profit_q(fid, 0)
+		if p > 0:
+			pos += 1
+		elif p < 0:
+			neg += 1
+		else:
+			zero += 1
+	var gw := []
+	var gwant := []
+	for c in DE.WORK_CLS:
+		gw.append(lb.workers_at(DE.ACC_GOV, c))
+		gwant.append(lb.wanted_at(DE.ACC_GOV, c))
+	print("EPP AGG d=%d firms=%d firm_wk=%d firm_want=%d gov_wk=%s gov_want=%s lf=%s emp=%s vac=%s wage_lab=%d rev=%d pay=%d q=%d lastq pos=%d neg=%d zero=%d" % [
+		d, nact, fwk, fwant, str(gw), str(gwant), str([hh.lf_c[0], hh.lf_c[1], hh.lf_c[2]]),
+		str([hh.emp_c[0], hh.emp_c[1], hh.emp_c[2]]), str([lb.vac_c[0], lb.vac_c[1], lb.vac_c[2]]), lb.wage(0) / DE.MILLS,
+		rev / DE.MILLS, pay / DE.MILLS, fm.q_closed, pos, neg, zero])
+
+## Lane econ-balance: the market of every good a firm makes or uses, and the meal goods: price, on offer, sold and
+## consigned per day (EMA), shortage, cost anchor, the state's reserve target and the colony's stock.
+func _mkt(s, e, tag: String) -> void:
+	var fm = e.firms
+	var m = e.market
+	var cnt := {}
+	var goods := {}
+	for fid in fm.active_ids():
+		var si: int = fm.kind[fid]
+		var k := String(DE.SECTORS[si].kind)
+		cnt[k] = int(cnt.get(k, 0)) + 1
+		goods[DE.good(String(DE.SECTORS[si].out))] = true
+		for inp in DE.SECTORS[si]["in"]:
+			goods[DE.good(String(inp[0]))] = true
+	for id in DE.NEEDS[0].goods:
+		goods[DE.good(String(id))] = true
+	print("EPP SECTORS %s %s" % [tag, str(cnt)])
+	var gl: Array = goods.keys()
+	gl.sort()
+	for g in gl:
+		var r := DE.res_of(g)
+		print("EPP MKT %s %s price=%d offer=%d sales_ema=%d supply_ema=%d short_bp=%d ref_cost=%d reserve=%d stock=%d" % [tag,
+			String(DE.GOOD_IDS[g]), m.prices[g], m.supply(g), m.sales_ema[g], m.supply_ema[g], m.short_bp[g], m.ref_cost[g],
+			int(e.gov.reserve[r]) if r >= 0 and r < e.gov.reserve.size() else -1, int(s.colony.econ_stock(r)) if r >= 0 else -1])
+
+## Lane econ-balance: every live firm at the end (sector, status, staff, revenue / payroll of the last day, the last
+## closed quarter's profit, cash, debt).
+func _all(e) -> void:
+	var fm = e.firms
+	for fid in fm.active_ids():
+		print("EPP END fid=%d %s st=%s wk=%d rev_d=%d pay_d=%d prof_q0=%d prof_q1=%d cash=%d debt=%d" % [fid,
+			String(DE.SECTORS[fm.kind[fid]].kind), DE.FS_IDS[fm.status[fid]], fm.workers(fid, 0) + fm.workers(fid, 1) + fm.workers(fid, 2), fm.rev_d[fid] / DE.MILLS,
+			fm.pay_d[fid] / DE.MILLS, fm.profit_q(fid, 0) / DE.MILLS, fm.profit_q(fid, 1) / DE.MILLS,
+			e.ledger.bal(DE.ACC_FIRM + fid) / DE.MILLS, e.ledger.loan(DE.ACC_FIRM + fid) / DE.MILLS])
