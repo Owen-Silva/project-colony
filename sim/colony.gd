@@ -1779,6 +1779,8 @@ func _think(a: Dictionary) -> void:
 	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
 		return
+	if cit_host != null and orders != null and int(a.get("gov", 0)) == 1 and orders.crew_dig(self, a):
+		return                                     # lane v021-qol2: the crew dig out a granted stump petition first
 	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
 		return
 	if a.b != 0:
@@ -2911,6 +2913,8 @@ func _arrive(a: Dictionary) -> void:
 				var p := Defs.key_tile(t.t)
 				var cur: int = world.tile(p.x, p.y)
 				var g = Defs.GATHER.get(cur)
+				if g == null and t.has("dig"):
+					g = Defs.DIG.get(cur)              # lane v021-qol2: an ordered dig (never a building's gatherer)
 				var b = building(t.b)
 				if g == null or (t.b != 0 and (b == null or not def(b.kind).gather.has(cur))):   # b 0 = ordered
 					_abort(a)
@@ -3065,6 +3069,8 @@ func _work(a: Dictionary) -> void:
 			var p := Defs.key_tile(t.t)
 			var cur: int = world.tile(p.x, p.y)
 			var g = Defs.GATHER.get(cur)
+			if g == null and t.has("dig"):
+				g = Defs.DIG.get(cur)                  # lane v021-qol2: an ordered dig
 			reserved.erase(t.t)
 			if g == null:
 				_end(a)
@@ -3165,10 +3171,12 @@ func grows_wheat() -> bool:
 
 ## A gatherable tile was used up: change it and schedule regrowth where it applies.
 func _harvest_tile(p: Vector2i, cur: int) -> void:
-	var g: Array = Defs.GATHER[cur]
+	var g: Array = Defs.GATHER[cur] if Defs.GATHER.has(cur) else Defs.DIG[cur]   # lane v021-qol2: or a stump dug out
 	world.set_tile(p.x, p.y, g[2])
 	var tk := Defs.tkey(p.x, p.y)
-	if cur == T.BUSH:
+	if cur == T.STUMP:
+		regrow.erase(tk)                       # lane v021-qol2: dug out: no tree grows back there
+	elif cur == T.BUSH:
 		regrow[tk] = [tick + Defs.BUSH_REGROW_TICKS, T.BUSH_PICKED, T.BUSH]
 	elif cur == T.FOREST:
 		regrow[tk] = [tick + Defs.STUMP_REGROW_TICKS, T.STUMP, T.FOREST]
@@ -3179,7 +3187,7 @@ func _harvest_tile(p: Vector2i, cur: int) -> void:
 ## chunks) and this returns [] (Sim._tick_hero_gather goes on to cut the trunk and pick the pile up).
 func hero_harvest(p: Vector2i, from: Vector2i = Vector2i(-1, -1)) -> Array:
 	var cur: int = world.tile(p.x, p.y)
-	var g = Defs.GATHER.get(cur)
+	var g = Defs.GATHER.get(cur, Defs.DIG.get(cur))   # lane v021-qol2: the hero digs stumps out too
 	if g == null:
 		return []
 	var tk := Defs.tkey(p.x, p.y)

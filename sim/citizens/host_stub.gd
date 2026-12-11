@@ -382,6 +382,10 @@ func cit_terrain(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return Defs.Terrain.WATER if g < 0 else int(terr[g])
 
+## host_colony.gd cit_dig_area (lane v021-qol2): the stub has no work areas.
+func cit_dig_area(_x: int, _y: int, _x2: int, _y2: int) -> int:
+	return 0
+
 func cit_road(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return 0 if g < 0 else int(road[g])

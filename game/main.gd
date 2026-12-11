@@ -133,6 +133,7 @@ var _w_tap_t := -10.0
 var _sprint_latched := false
 var _left_held := false
 var _left_mode := ""          # "", "gather", "attack" (a creature), "swing" (nearest in reach), "decon"
+var _left_dig := false        # lane v021-qol2: the gather press began on a stump (holding on digs stumps; else it never does)
 var _decon_id := 0
 var decon_t := 0.0            # seconds held on the building being taken down
 var _right_held := false
@@ -700,7 +701,8 @@ func _process(delta: float) -> void:
 		chunks.set_origin(snappedf(px, ChunkRenderer.CHUNK_PX), snappedf(py, ChunkRenderer.CHUNK_PX))
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
 	camera.position = local
-	var world_on: bool = (not in_map or _world_under_map) and not title.visible   # lane qol: drawn under a sliding map
+	var dark: bool = sleep.world_hidden()   # lane v021-qol2: fully asleep = an opaque dark: skip the world and HUD under it
+	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark   # lane qol: drawn under a sliding map
 	world_root.visible = world_on
 	if world_on:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
@@ -731,7 +733,7 @@ func _process(delta: float) -> void:
 	_update_target()
 	if world_on:
 		colony_view.queue_redraw()
-	else:
+	elif not dark:
 		var pan := Vector2.ZERO
 		if not _modal():
 			pan.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
@@ -743,9 +745,9 @@ func _process(delta: float) -> void:
 	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, world_on)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
-	var show_hud: bool = not title.visible and not hud_hidden
+	var show_hud: bool = not title.visible and not hud_hidden and not dark
 	hud_colony.visible = show_hud
-	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated())
+	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated()) and not dark
 	hud.status_off("f1", hud_hidden)
 	# F1 = clean screen: the economy window's big-news toast lives outside the HUD, hide it too (v0.2.0 QA).
 	if hud_hidden and econ_screen != null and econ_screen.toast != null and econ_screen.toast.visible:
@@ -1624,8 +1626,8 @@ func my_defeated() -> bool:
 func my_hero_tile() -> Vector2i:
 	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)
 
-func my_hero_step(t: Vector2i) -> String:
-	return sim.hero_step(t) if me == 0 else sim.hero_step_for(t, me)
+func my_hero_step(t: Vector2i, dig: bool = false) -> String:
+	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
 func my_placement_error(kind: String, x: int, y: int) -> String:
 	return sim.placement_error(kind, x, y) if me == 0 else sim.placement_error_for(kind, x, y, me)
@@ -2013,8 +2015,10 @@ func _left_press(sp: Vector2) -> void:
 		ui_sound("ui_cancel")
 		_left_mode = ""
 		return
-	if my_hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
+	if my_hero_step(t, true) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
+		# lane v021-qol2: only a press on a bare stump (nothing else to do there) digs stumps for this hold
+		_left_dig = Defs.DIG.has(sim.world.tile(t.x, t.y)) and my_hero_step(t) == ""
 
 func _left_released() -> void:
 	_left_held = false
@@ -2286,7 +2290,7 @@ func _update_target() -> void:
 		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
 			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
 			return
-	if my_hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
+	if my_hero_step(t, true) != "" and d <= break_reach():   # lane hauling: trunks and piles too (v021-qol2: and stumps)
 		var crack := -1.0
 		if MeView.hero_gather(sim, me) == Defs.tkey(t.x, t.y):
 			crack = sim.hero_work_frac() if me == 0 else sim.hero_work_frac_for(me)
@@ -2372,14 +2376,15 @@ func _update_gather() -> void:
 	if _left_held and _left_mode == "gather" and not _modal() and move_override == null and not map_view.visible \
 			and MeView.hero_down(sim, me) == 0 and not title.visible:
 		var mt := screen_to_tile(_mouse_pos())
-		if (sim.can_hero_gather(mt) if me == 0 else sim.can_hero_gather_for(mt, me)) and _dist(mt) <= break_reach():
-			want = Defs.tkey(mt.x, mt.y)
+		if (sim.can_hero_gather(mt, _left_dig) if me == 0 else sim.can_hero_gather_for(mt, me, _left_dig)) \
+				and _dist(mt) <= break_reach():
+			want = Defs.tkey(mt.x, mt.y)   # lane v021-qol2: holding on after a tree falls leaves its stump standing
 	var stale: bool = want >= 0 and MeView.hero_gather(sim, me) != want and sim.tick > _sent_gather_tick + 1
 	if want != _sent_gather or stale:
 		_sent_gather = want
 		_sent_gather_tick = sim.tick
 		var p := Defs.key_tile(want) if want >= 0 else Vector2i(-1, 0)
-		_enq(Commands.gather(sim.tick, p.x, p.y))
+		_enq(Commands.gather(sim.tick, p.x, p.y, _left_dig and want >= 0 and Defs.DIG.has(sim.world.tile(p.x, p.y))))
 
 # --- Waypoints (lane mapfog) ------------------------------------------------------------
 

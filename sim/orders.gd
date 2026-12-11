@@ -67,9 +67,12 @@ const SPREAD_RINGS := 4       # orders2: extra people on one tree / rock take a 
 const PICK_VISITS := 1024     # orders2: listed tiles all area picks may go through per tick (the first pick always runs)
 const SCAN_TILES := 2048      # lane integ3: rect tiles new areas may scan per tick (three 64 x 64 at once were one ~13 ms
                               # cloud tick even with the fast scan); the rest is listed over the next ticks (scan_more)
-const KINDS := ["chop", "mine", "gather", "clear"]          # lane command: area kinds
-const KIND_TILES := {"chop": [T.FOREST], "mine": [T.ROCK, T.BOULDER], "gather": [T.BUSH, T.RIPE]}   # clear = every gatherable
-const KIND_VERB := {"chop": "chop", "mine": "mine", "gather": "gather", "clear": "gather"}
+## Lane v021-qol2: "stumps" = dig stumps out (Defs.DIG). Not on the command-mode toolbar (game/area_style.gd KINDS):
+## a granted stump petition opens one for the crew. "clear" still means every GATHERABLE tile (never stumps), so a
+## cleared forest regrows as before. A target order on a stump digs it ("dig": 1 on the order and its task).
+const KINDS := ["chop", "mine", "gather", "clear", "stumps"]          # lane command: area kinds
+const KIND_TILES := {"chop": [T.FOREST], "mine": [T.ROCK, T.BOULDER], "gather": [T.BUSH, T.RIPE], "stumps": [T.STUMP]}   # clear = every gatherable
+const KIND_VERB := {"chop": "chop", "mine": "mine", "gather": "gather", "clear": "gather", "stumps": "dig out"}
 
 var by_agent := {}            # colonist id -> order Dictionary (see the header)
 var areas := {}               # area id -> {"id", "x", "y", "w", "h", "left": Array of tile keys, "members": Array of ids, "kind", "prio", "paused", "open"}
@@ -78,6 +81,7 @@ var next_area := 1
 var _ex = null                 # lane integ3: the Sim's explore (set by apply(); not saved) or null = all explored
 var _open: Array = []         # lane command: open area ids, highest priority first, then oldest (derived, not saved)
 var _open_dirty := true
+var _open_dig := 0            # lane v021-qol2: open "stumps" areas among _open (derived, not saved)
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
 var probe_spent := 0          # bench / tests only: expansions the sliced searches used in the last tick that ran one
 var pick_spent := 0           # listed tiles the area picks went through this tick (PICK_VISITS caps it)
@@ -118,8 +122,19 @@ static func gatherable(c, tk: int) -> bool:
 	var cur: int = c.world.tile(p.x, p.y)
 	return (Defs.GATHER.has(cur) or cur == T.RIPE) and not c.world.blocked.has(tk)
 
+## Lane v021-qol2: a stump someone can dig out (only on purpose: never a building's gatherer).
+static func diggable(c, tk: int) -> bool:
+	var p := Defs.key_tile(tk)
+	return Defs.DIG.has(c.world.tile(p.x, p.y)) and not c.world.blocked.has(tk)
+
+## Gatherable, or diggable for a dig.
+static func workable(c, tk: int, dig: bool) -> bool:
+	return diggable(c, tk) if dig else gatherable(c, tk)
+
 ## Lane command: still gatherable AND of the area kind's terrain (the view counts "N left" with this).
 static func fits(c, tk: int, kind: String) -> bool:
+	if kind == "stumps":
+		return diggable(c, tk)
 	if not gatherable(c, tk):
 		return false
 	if not KIND_TILES.has(kind):
@@ -206,7 +221,8 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 				_assign(c, walkers[i], {"k": "walk", "spot": spots[i]})
 		return
 	var spots := _spots(c, Vector2i(x, y), ids.size())
-	var kind := "gather" if gatherable(c, tk) else "walk"
+	var dig := diggable(c, tk)                 # lane v021-qol2: a stump: dig it out
+	var kind := "gather" if gatherable(c, tk) or dig else "walk"
 	if kind == "gather" and _civ_land(c, x, y):   # lane integ3: never on another civ's land (as placement)
 		c._event("That land belongs to %s" % c.civs.civ_name(c.civs.owner_at(x, y)))
 		return
@@ -214,6 +230,8 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 		var o := {"k": kind, "spot": spots[i]}
 		if kind == "gather":
 			o["t"] = tk
+			if dig:
+				o["dig"] = 1
 		_assign(c, ids[i], o)
 
 func _area(c, ids: Array, x: int, y: int, x2: int, y2: int, kind := "clear", open := false, prio := 1) -> void:
@@ -422,9 +440,12 @@ func _cancel(c, ar: Dictionary, misfits: bool) -> void:
 func _rebuild_open() -> void:
 	_open_dirty = false
 	_open.clear()
+	_open_dig = 0
 	for id in _sorted(areas):
 		if int(areas[id].get("open", 0)) != 0:
 			_open.append(id)
+			if String(areas[id].kind) == "stumps":
+				_open_dig += 1
 	_open.sort_custom(func(p, q):
 		var pp := int(areas[p].prio)
 		var qp := int(areas[q].prio)
@@ -509,8 +530,9 @@ func tick(c) -> void:
 		if ar == null:
 			continue
 		var left: Array = ar.left
+		var dig: bool = String(ar.get("kind", "")) == "stumps"   # lane v021-qol2
 		var i := 0
-		while i < left.size() and not gatherable(c, left[i]):
+		while i < left.size() and not workable(c, left[i], dig):
 			i += 1
 		if i > 0:
 			ar.left = left.slice(i)
@@ -536,7 +558,7 @@ func think(c, a: Dictionary) -> bool:
 	match String(o.k):
 		"gather":
 			var tk := int(o.t)
-			if gatherable(c, tk):
+			if workable(c, tk, o.has("dig")):
 				if int(c.reserved.get(tk, a.id)) != int(a.id) or (not c.others.is_empty() and c.reserved_by_other(tk)):
 					tk = _spread(c, tk)          # someone else is on it (MP-CORE: or another colony's): the nearest free one
 					if tk >= 0:
@@ -581,7 +603,7 @@ func think(c, a: Dictionary) -> bool:
 ## True = they took work (they may stand for a few ticks while the path search runs).
 ## Lane integ3: `haul_d` >= 0 = a Normal area tile is taken only when it is nearer (tile distance) than the
 ## hauling job this colonist would do instead (see free_pick_vs_haul); a tie goes to hauling.
-func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
+func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1, only: String = "") -> bool:
 	if areas.is_empty():
 		return false
 	if _open_dirty:
@@ -599,6 +621,8 @@ func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 			continue
 		if int(ar.prio) < min_prio:
 			break
+		if only != "" and String(ar.kind) != only:
+			continue
 		if int(ar.paused) != 0 or int(ar.get("full", 0)) > int(c.tick) or not _room(c, String(ar.kind)):
 			continue
 		_budget_tick(c)
@@ -616,6 +640,16 @@ func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 		a.wait = 0
 		return _launch(c, a, {"k": "free", "area": int(aid)}, task)
 	return false
+
+## Lane v021-qol2: a granted stump petition (an open "stumps" area, sim/citizens/gov.gd _grant_stumps) is a promise
+## to a family: the crew go dig before their own work, posts included (Colony._think). False at once while none is
+## open, so nothing else changes.
+func crew_dig(c, a: Dictionary) -> bool:
+	if areas.is_empty():
+		return false
+	if _open_dirty:
+		_rebuild_open()
+	return _open_dig > 0 and free_pick(c, a, 0, -1, "stumps")
 
 ## Lane integ3 (lead's rule): High areas beat hauling (Colony._think_idle asks free_pick(.., 2) first), NORMAL
 ## areas compete with hauling, nearest job first, LOW areas come after hauling (the last free_pick). Called by
@@ -666,6 +700,8 @@ static func _gather_task(c, tk: int) -> Dictionary:
 	var p := Defs.key_tile(tk)
 	if c.world.tile(p.x, p.y) == T.RIPE:
 		return {"k": "farm", "s": "go", "b": 0, "t": tk, "op": "harvest"}
+	if Defs.DIG.has(c.world.tile(p.x, p.y)):
+		return {"k": "gather", "s": "go", "b": 0, "t": tk, "dig": 1}   # lane v021-qol2: dig a stump out
 	return {"k": "gather", "s": "go", "b": 0, "t": tk}   # b 0 = ordered: the yield goes to storage
 
 ## Rock and boulder are one kind (both mined); everything else is its own terrain.
@@ -684,7 +720,7 @@ func _spread(c, tk: int) -> int:
 		if off == Vector2i.ZERO or y < 0 or y >= Defs.WORLD_H:
 			continue
 		var k := Defs.tkey(p.x + off.x, y)
-		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y) \
+		if not c.reserved.has(k) and workable(c, k, kind == T.STUMP) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y) \
 				and not (shared and c.reserved_by_other(k)):
 			return k
 	return -1
@@ -719,6 +755,7 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 	var best := -1
 	var best_d := 1 << 30
 	var shared: bool = not c.others.is_empty()   # MP-CORE (plan bug 4): another colony's reserved tiles are taken
+	var dig: bool = String(ar.get("kind", "")) == "stumps"   # lane v021-qol2
 	for tk in ar.left:
 		var p := Defs.key_tile(tk)
 		var dx := absi(Defs.wrap_dx(p.x, at.x))
@@ -727,7 +764,7 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 		if d >= best_d:
 			keep.append(tk)                  # not nearer: not checked now
 			continue
-		if not gatherable(c, tk):
+		if not workable(c, tk, dig):
 			continue
 		keep.append(tk)
 		if int(c.reserved.get(tk, a.id)) != int(a.id):
@@ -756,7 +793,7 @@ func _finish(c, ar: Dictionary) -> void:
 	_open_dirty = true
 	version += 1
 	var kind := String(ar.get("kind", "clear"))
-	c._event("Work area cleared" if kind == "clear" else "%s area cleared" % String(kind).capitalize())
+	c._event("Work area cleared" if kind == "clear" else ("Stumps cleared" if kind == "stumps" else "%s area cleared" % String(kind).capitalize()))
 
 static func _done(o: Dictionary) -> void:
 	o.k = "hold"
@@ -827,7 +864,7 @@ func _wanted(c, id: int, o: Dictionary, task: Dictionary) -> bool:
 	match String(task.k):
 		"gather", "farm":
 			var tk := int(task.t)
-			if not gatherable(c, tk) or int(c.reserved.get(tk, id)) != id:
+			if not workable(c, tk, task.has("dig")) or int(c.reserved.get(tk, id)) != id:
 				return false
 			if String(o.k) == "gather":
 				return int(o.t) == tk
@@ -1060,8 +1097,9 @@ func _unreach(c, a: Dictionary, o: Dictionary, t: Dictionary) -> void:
 ## can still be listed; they must not join a reachable patch to an unreachable one).
 static func _drop_cluster(c, ar: Dictionary, tk: int) -> void:
 	var listed := {}
+	var dig: bool = String(ar.get("kind", "")) == "stumps"   # lane v021-qol2
 	for k in ar.left:
-		if gatherable(c, k):
+		if workable(c, k, dig):
 			listed[k] = true
 	var gone := {tk: true}
 	var todo: Array = [tk]

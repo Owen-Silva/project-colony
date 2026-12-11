@@ -38,6 +38,7 @@ var fires := false
 const PET_CAMPFIRE := "a campfire to sleep by until their home is built"
 const PET_DEPOT := "a depot for their goods"
 const PET_DEPOT_KIND := "storage"   # a granted depot petition places this (the crate is not buildable)
+const PET_STUMPS := "the stumps round their home dug out"   # lane v021-qol2: granted = a public "stumps" work area
 
 func law(name: String) -> Variant:
 	return laws.get(name, null)
@@ -207,14 +208,20 @@ func update_approval(c, hid: int) -> void:
 ## declined one keeps the family quiet until hh.pet_quiet.
 func update_petition(c, hid: int) -> void:
 	var hh = c.hh
+	var cur: String = hh.petition[hid]
+	if hh.pet_quiet[hid] != 0 and int(c.host.cit_day()) >= hh.pet_quiet[hid]:
+		hh.pet_quiet[hid] = 0     # the quiet after a refusal is over
 	var want := ""
 	if hh.home[hid] == 0 and not c.has_campfire():
 		want = PET_CAMPFIRE
 	elif c.host.cit_depots().size() == 0:
 		want = PET_DEPOT
-	var cur: String = hh.petition[hid]
-	if hh.pet_quiet[hid] != 0 and int(c.host.cit_day()) >= hh.pet_quiet[hid]:
-		hh.pet_quiet[hid] = 0     # the quiet after a refusal is over
+	elif bool(c.jobs_on) and hh.home[hid] > 0 and (cur == PET_STUMPS or (cur == "" and hh.pet_quiet[hid] == 0)):
+		# Lane v021-qol2: stumps crowding the home plot (no stump left = met). Only scanned while it can matter. A
+		# v0.2.1 petition: worlds without jobs (old saves) keep their v0.2.0 petitions exactly (CIT_JOBS off_control).
+		var n := _home_stumps(c, hid)
+		if n >= DC.PET_STUMPS_MIN or (n > 0 and cur == PET_STUMPS):
+			want = PET_STUMPS
 	if cur != "" and want == "":
 		hh.petition[hid] = ""
 		hh.approval[hid] = mini(100, hh.approval[hid] + 10)
@@ -287,6 +294,8 @@ func _answer(hid: int, ans: String, c) -> String:
 		c.note(hid, "was refused %s" % cur)
 		c.log_line("%s's petition was declined (%s)" % [fam, cur])
 		return ""
+	if cur == PET_STUMPS:
+		return _grant_stumps(c, hid, fam, day)
 	var kind: String = "campfire" if cur == PET_CAMPFIRE else PET_DEPOT_KIND
 	var bid := _open_site(c, kind)
 	if bid == 0:
@@ -303,6 +312,46 @@ func _answer(hid: int, ans: String, c) -> String:
 	return ""
 
 const NO_SPOT := -(1 << 30)
+
+## Lane v021-qol2: the home plot a stump petition is about: family hid's home footprint grown by DC.PET_STUMPS_R
+## tiles each way (x may run past the seam; the host wraps it). Size 0 = no home.
+func _stump_plot(c, hid: int) -> Rect2i:
+	var hb: int = c.hh.home[hid]
+	if hb <= 0:
+		return Rect2i()
+	var b: Dictionary = c.host.cit_building_pos(hb)
+	if b.is_empty():
+		return Rect2i()
+	var sz: Vector2i = Defs.bdef(str(b.kind)).size
+	var r := DC.PET_STUMPS_R
+	return Rect2i(int(b.x) - r, int(b.y) - r, sz.x + 2 * r, sz.y + 2 * r)
+
+## Stumps on family hid's home plot (about 36 tile reads, once per household review, and only while it can matter).
+func _home_stumps(c, hid: int) -> int:
+	var rc := _stump_plot(c, hid)
+	var n := 0
+	for y in range(rc.position.y, rc.end.y):
+		for x in range(rc.position.x, rc.end.x):
+			if int(c.host.cit_terrain(x, y)) == Defs.Terrain.STUMP:
+				n += 1
+	return n
+
+## Grant a stump petition: a public "stumps" work area over the home plot (the crew dig it out; an open one there
+## already is the promise again). Met when no stump is left on the plot.
+func _grant_stumps(c, hid: int, fam: String, day: int) -> String:
+	var hh = c.hh
+	var rc := _stump_plot(c, hid)
+	var area := 0
+	if rc.size.x > 0:
+		area = int(c.host.cit_dig_area(rc.position.x, rc.position.y, rc.end.x - 1, rc.end.y - 1))
+	if area <= 0:
+		return "There are no stumps left to dig round %s's home" % fam
+	hh.pet_granted[hid] = day
+	hh.approval[hid] = mini(100, hh.approval[hid] + DC.GRANT_GAIN)
+	c.note(hid, "was promised %s" % PET_STUMPS)
+	c.log_line("%s's petition was granted: the crew dig out the stumps round their home (area %d) within %d days" % [
+		fam, area, DC.PROMISE_DAYS])
+	return ""
 
 ## An unfinished public site that answers `kind` (any depot kind for a depot), else 0.
 func _open_site(c, kind: String) -> int:

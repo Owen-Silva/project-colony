@@ -866,7 +866,7 @@ static func _fit(kind: String) -> PackedByteArray:
 		var b := PackedByteArray()
 		b.resize(256)                     # chunk bytes are terrain ids
 		for t in Defs.TERRAIN_COUNT:
-			var ok: bool = Defs.GATHER.has(t) or t == Defs.Terrain.RIPE
+			var ok: bool = Defs.GATHER.has(t) or t == Defs.Terrain.RIPE or (kind == "stumps" and Defs.DIG.has(t))   # lane v021-qol2
 			if ok and Orders.KIND_TILES.has(kind):
 				ok = Orders.KIND_TILES[kind].has(t)
 			b[t] = 1 if ok else 0

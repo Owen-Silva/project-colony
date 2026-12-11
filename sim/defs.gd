@@ -74,6 +74,12 @@ const GATHER := {
 	Terrain.BOULDER: [Res.STONE, 3, Terrain.GRASS, 150],  # BALANCE 12-05: worker 5 s (was 2.5 s), as rock
 	Terrain.BUSH: [Res.FOOD, 2, Terrain.BUSH_PICKED, 90],  # BALANCE 12-05: 2 berries per 3 s (was 3 per 1.5 s): one forager worker no longer feeds a town; growth needs food
 }
+## Lane v021-qol2: digging a stump out, only on purpose (the hero by hand, a target order or a "stumps" work area, a
+## granted stump petition's crew; never a woodcutter). Same shape as GATHER: 1 log (the root), plain grass after (the
+## ground draws in the biome's colours), 2 s of work, and the stump's regrowth is cancelled.
+const DIG := {
+	Terrain.STUMP: [Res.LOGS, 1, Terrain.GRASS, 60],
+}
 const BUSH_REGROW_TICKS := 30 * 150     # 2.5 min
 const STUMP_REGROW_TICKS := 30 * 600    # 10 min: woodcutters slowly get their trees back
 

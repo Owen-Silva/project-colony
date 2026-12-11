@@ -302,6 +302,11 @@ const APPROVAL_START := 60
 ## for DECLINE_QUIET_DAYS days. Granted = approval GRANT_GAIN now; met = the usual +10.
 const PROMISE_DAYS := 2
 const DECLINE_QUIET_DAYS := 3
+## Lane v021-qol2: the stump petition. A family with a home asks for the stumps round it dug out when at least
+## PET_STUMPS_MIN stumps stand on its home plot (the home's footprint grown by PET_STUMPS_R tiles each way): a crowded
+## plot, not the odd stump; only when it has no other open petition and is not in a refusal's quiet days.
+const PET_STUMPS_MIN := 4
+const PET_STUMPS_R := 2
 const GRANT_GAIN := 5
 const DECLINE_HIT := 10
 const PROMISE_BROKEN := 15

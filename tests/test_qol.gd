@@ -184,10 +184,13 @@ func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 	t.check(m.sleep.sleeping, "Z did not start sleep")
 	# Fast, without the wall clock: a cheap tick fills the cap; a very slow tick (a contended runner, a slow laptop)
 	# still gets the floor (plain play at SLEEP_FLOOR_SPEED) and never 0.
-	t.check(SleepNode.plan_steps(50.0, 0.0) == SleepNode.SLEEP_MAX_STEPS, "plan: cheap ticks don't fill the cap (%d)" % SleepNode.plan_steps(50.0, 0.0))
-	t.check(SleepNode.plan_steps(1.0e6, 0.0) == 1, "plan: a 1 s tick doesn't still step 1 (%d)" % SleepNode.plan_steps(1.0e6, 0.0))
-	t.check(SleepNode.plan_steps(1.0e6, 4.5) == 4, "plan: the floor doesn't hold on a slow machine (%d)" % SleepNode.plan_steps(1.0e6, 4.5))
-	t.check(SleepNode.plan_steps(50.0, 99.0) == SleepNode.SLEEP_MAX_STEPS, "plan: the floor goes past the cap")
+	# lane v021-qol2: a wall-clock deadline per frame, not an estimate from the average tick.
+	var B: int = SleepNode.SLEEP_BUDGET_USEC
+	t.check(SleepNode.keep_stepping(0, 0.0, B * 100), "plan: a frame past its budget doesn't still step 1")
+	t.check(SleepNode.keep_stepping(500, 0.0, B / 2), "plan: cheap ticks stop before the budget is spent")
+	t.check(not SleepNode.keep_stepping(1, 0.0, B), "plan: steps on past the budget")
+	t.check(SleepNode.keep_stepping(3, 4.5, B * 100) and not SleepNode.keep_stepping(4, 4.5, B * 100), "plan: the floor doesn't hold on a slow machine (4 of 4.5 owed)")
+	t.check(not SleepNode.keep_stepping(SleepNode.SLEEP_MAX_STEPS, 1.0e9, 0), "plan: the floor goes past the cap")
 	# Real frames (lane sleepfix: several, judged against the guarantee rather than one frame against the runner's
 	# speed): every asleep frame steps >= 1 tick and <= the cap, and all of them together at least what plain play at
 	# SLEEP_FLOOR_SPEED would (1.5 ticks a 1/60 s frame at 3x; plain 1x = 0.5).
@@ -224,6 +227,74 @@ func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 	t.check(not m.sleep.sleeping and m.sleep.woke_reason == "Good morning.", "dawn did not wake: %s" % m.sleep.woke_reason)
 	t.check(s.tick - t0 <= 12, "kept stepping fast after waking: %d" % (s.tick - t0))
 	m.queue_free()
+
+## Lane v021-qol2 (Owen 12-11: "sleeping through the night needs to skip the night way faster"): a whole night slept
+## (to "Good morning.") = the identical state hash to the same ticks stepped plainly; fully dark hides the world and
+## the HUD (nothing drawn under the opaque dim) and the first awake frame shows them again.
+func scene_test_qol2_night_slept_exact(t) -> void:
+	var m = t._new_main()
+	var s = m.sim
+	s.day_time = Defs.NIGHT_START + 30
+	t.check(_shelter_by_hero(s), "test setup: no shelter spot by the hero")
+	_beds_for_all(s)
+	s.hero_guard = Defs.DAY_TICKS                    # no night stalker / cold wakes the hero: this test is the clean night
+	var twin = Sim.new()
+	twin.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(twin.state_hash() == s.state_hash(), "test setup: the twin does not start equal")
+	t.check(m.sleep.request(), "sleep did not start (can_sleep %s)" % SleepNode.can_sleep(s))
+	m.sleep._process(SleepNode.FADE_S + 0.1)          # the fade, done at once (no real frames in a scene test)
+	t.check(m.sleep.world_hidden(), "fully asleep but the world is not hidden")
+	var t0: int = s.tick
+	var frames := 0
+	var wakes: Array = []
+	while frames < 4000 and s.is_night():
+		if not m.sleep.sleeping:
+			wakes.append(m.sleep.woke_reason)
+			if not m.sleep.request():
+				break
+			m.sleep._process(SleepNode.FADE_S + 0.1)
+		m._process(1.0 / 60.0)
+		frames += 1
+		if frames == 1:
+			t.check(not m.world_root.visible and not m.hud_colony.visible, "asleep in the dark: world %s HUD %s still shown" % [m.world_root.visible, m.hud_colony.visible])
+	var night_ticks: int = s.tick - t0
+	print("  qol2 night: %d ticks in %d frames, %.0f ticks/frame, wakes %s, woke '%s'" % [night_ticks, frames, float(night_ticks) / maxf(1.0, float(frames)), wakes, m.sleep.woke_reason])
+	t.check(not s.is_night() and m.sleep.woke_reason == "Good morning.", "slept but no dawn: night %s woke '%s' after %d ticks" % [s.is_night(), m.sleep.woke_reason, night_ticks])
+	t.check(not m.sleep.sleeping and not m.sleep.world_hidden(), "still asleep after dawn")
+	t.check(m.world_root.visible and m.hud_colony.visible, "the first awake frame does not show the world (%s) and HUD (%s)" % [m.world_root.visible, m.hud_colony.visible])
+	t.check(s.day_time <= 1, "woke %d ticks past dawn (batched past it)" % s.day_time)
+	while twin.tick < s.tick:
+		twin.step()
+	t.check(twin.state_hash() == s.state_hash(), "a night slept changed the simulation (hash differs from plain stepping)")
+	m.queue_free()
+
+## Shelters by the hero until every colonist has a bed, each colonist in one (what they reach on their own early in
+## the night; as tools/qol_shots.gd), so the night isn't woken by someone without a bed walking about.
+func _beds_for_all(s) -> void:
+	var c = s.colony
+	var h: Vector2i = s.hero_tile()
+	for r in range(2, 14):
+		if c.shelter_capacity() >= c.population():
+			break
+		for dx in range(-r, r + 1):
+			for dy in [-r, r]:
+				if c.shelter_capacity() >= c.population():
+					break
+				var id: int = c.place("shelter", posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if id != 0:
+					c.debug_complete(id)
+	var free := {}
+	for b in c.buildings:
+		if b.done and c.is_housing_kind(b.kind):
+			free[b.id] = int(c.def(b.kind).get("beds", 0))
+	for a in c.agents:
+		a.sh = 0
+		for id in free:
+			if int(free[id]) > 0:
+				a.sh = id
+				free[id] = int(free[id]) - 1
+				break
+		a.inside = a.sh != 0
 
 # --- 8. zoom out past the farthest zoom slides into the map -------------------------------------------------
 
