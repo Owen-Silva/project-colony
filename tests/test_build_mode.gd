@@ -387,6 +387,7 @@ func scene_test_mine_spots_light_up(t) -> void:
 	_enter(m, t)
 	_pick_row(m, "mine")
 	t.check(m.build_kind == "mine", "the Mine row is locked after unlock_all")
+	m.sim.explore.reveal_disc(m.sim.world, spot.x, spot.y, 8)   # lane world-fog: the Build camera stays over explored land
 	t.check(_pan_to(m, spot), "could not pan to the deposit")
 	_frames(m, 2)
 	t.check(m.build_mode.highlight_tiles > 0, "no deposit tiles lit for the mine in hand")

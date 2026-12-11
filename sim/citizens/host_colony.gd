@@ -17,7 +17,21 @@ const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
 const COMMONS_RADIUS := 14        # tiles round the family's home (the crate before they have one)
+## Lane cit-idle: how long a family's hand gathering of a good stays "dry" (worth 0 to the work pass) after a think
+## found no room for it in storage / no tile of it in reach. Then they try it again (storage empties, plants regrow).
+const COMMONS_FULL_TICKS := 3600  # one review period (2 game minutes)
+const COMMONS_DRY_TICKS := 9000   # half a day
+## Round 2c: berries regrow every Defs.BUSH_REGROW_TICKS, so a no-bush-in-reach food mark lasts half of that (a
+## 9000-tick mark skipped two regrow cycles: s1 families sat idle beside regrown bushes while the public food ran out).
+const COMMONS_FOOD_DRY_TICKS := Defs.BUSH_REGROW_TICKS / 2
 const COMMONS_ID := 1 << 40       # stand-in building ids for _find_gather's candidate cache (never a real id)
+## Lane cit-idle3 (idle_mode bit 128): a family with no berries within COMMONS_RADIUS of home looks this far before the
+## food is marked dry (Colony._rings covers at most 20). Its stand-ins take ids from COMMONS_FAR_ID (never a real id).
+const COMMONS_FAR_RADIUS := 20
+const COMMONS_FAR_ID := (1 << 40) + (1 << 36)
+## Lane cit-idle4 (idle_mode bit 2048): the order a free crew member tries the goods by hand after the one the crew
+## needs (_crew_gather) has no tile in reach or no room.
+const CREW_HAND_ORDER := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.FOOD]
 const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "cl": 0, "hun": 0, "mc": 0, "eh": 0}
 
 # No reference cycles (a RefCounted cycle would keep a whole old world alive after New Game or Load): the colony owns
@@ -53,10 +67,23 @@ const STAFF_TICKS := 150
 ## public food is under FOOD_DAYS days of the crew's pay (food_low).
 const FOOD_KINDS := {"forager": true, "farm": true, "ranch": true}
 const FOOD_DAYS := 2
+## Lane cit-idle3 (idle_mode bit 64): a public food job "pays for itself" when its building's good is eaten (a farm in a
+## wheat world makes wheat, a ranch wool: not) and a worker's day there (DC.UNITS_DAY) is at least this many times the
+## crew's daily pay (farm 15, forager 18 against the default pay 5).
+const FOOD_PAYS_X := 2
 const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
+var _commons_far := {}            # derived (lane cit-idle3, bit 128): the same at COMMONS_FAR_RADIUS (never saved)
 var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
 var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
+var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need was counted for (never saved)
+var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
+var _short_tick := -1             # derived (lane cit-idle2): the sim tick _short was judged for (never saved)
+var _short := false              # derived: pub_food_short() at _short_tick
+var _bank_tick := -1              # derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
+var _bank := 0                    # derived: bank_places() at _bank_tick
+var _room_tick := -1              # derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
+var _room := false                # derived: hand_food_room() at _room_tick
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # derived (lane charter-perf; never saved): the firm sync cache (_firm_sync / _firm_rows). Per handover row: building
 # id, owner household, ceil(firm workers / ECON_SCALE), the kind the cap was read for ("" = not yet) and min(cap, that).
@@ -91,6 +118,8 @@ func pre(p_sim):
 ## this many works crew places at the default pay, filled by volunteers at the families' reviews. Old saves keep their
 ## saved crew (Gov.from_save); Owen can change or fire it on the Government screen (G, Works crew).
 const START_CREW := 3
+const BANK_DAYS := 6               # lane cit-idle4: days of pay the public food holds for each extra crew place
+const PUB_KEEP := 200             # lane cit-idle2: pub_stocked's line (units of the good, over the open sites' need)
 
 ## Step 2: the facade (it reads the town centre, so after colony.land).
 func attach(saved: Dictionary = {}) -> void:
@@ -491,11 +520,20 @@ func staff_keep() -> int:
 	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
 
 func _staff_step(tick: int) -> void:
-	if tick % STAFF_TICKS != STAFF_TICKS - 1 or cit.crew_ids().is_empty():
+	if tick % STAFF_TICKS != STAFF_TICKS - 1:
+		return
+	if not cit.gov.crew_set and cit.idle_mode & 4:
+		_crew_auto()
+	if cit.crew_ids().is_empty():
 		return
 	var col = c
 	if not pins.is_empty():
 		_prune_pins()
+	if cit.idle_mode & 16:
+		# Lane cit-idle2: a public camp or workshop at its stock line gives back one unpinned hand a step.
+		for b in col.buildings:
+			if b.done and int(b.workers) > _pinned_at(int(b.id)) and pub_stocked(b):
+				col.set_workers(int(b.id), int(b.workers) - 1)
 	var free := 0
 	for aid in cit.crew_ids():
 		var a = col.agent(int(aid))
@@ -504,14 +542,21 @@ func _staff_step(tick: int) -> void:
 	# Lane cit-food: the public food short of FOOD_DAYS of the crew's pay: food jobs fill first, before the site's
 	# free hands and the other jobs, and a food job never gives anyone back for a site.
 	var low := food_low()
+	# Lane cit-idle3 (bit 64; round 2 measure: s1's public food fell 467 -> 30 while the crew stood at goods jobs and the
+	# rations ate the rest): while the public food cannot pay one more crew place (pub_food_short), free crew go to the
+	# public food jobs that pay for themselves first, and those never give anyone back for a site. Nobody is moved off
+	# another job for it (that stays food_low's).
+	var short: bool = not low and (cit.idle_mode & 64) != 0 and pub_food_short()
 	if low:
 		free = _food_first(free)
+	elif short and free > 0:
+		free = _food_fill(free)
 	var keep := staff_keep()
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
 		# Lane crew-work: a person Owen put somewhere (cit_post) is never the one given back: only the unpinned count.
-		var most = _busiest(low)
+		var most = _busiest(low or short)
 		if most != null:
 			col.set_workers(int(most.id), int(most.workers) - 1)
 		return
@@ -523,7 +568,7 @@ func _staff_step(tick: int) -> void:
 			if not b.done or int(b.get("own", 0)) != 0:
 				continue
 			var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
-			if int(b.workers) >= want or not Automation._can_work(col, b):
+			if int(b.workers) >= want or not Automation._can_work(col, b) or pub_stocked(b, 3):
 				continue
 			if pick == null or int(b.workers) < int(pick.workers):
 				pick = b
@@ -534,6 +579,75 @@ func _staff_step(tick: int) -> void:
 		if int(pick.workers) == before:
 			return
 		free -= 1
+
+## Lane cit-idle, the crew places until Owen sets them (measured on bfab8135: 8-12 adults rested with no job while the
+## 3 default places were full and 13-19 public jobs stood empty with public food to pay them). Every STAFF_TICKS:
+## one more place while every place is taken, every crew member is at a job, a finished public building has a free
+## job it can work, the daily bill with it stays within the public food's income (gov.food_income: the last two whole
+## days) and the public food covers 2 x FOOD_DAYS of that bill. One fewer (never under START_CREW) when the public
+## food falls under FOOD_DAYS of the full places' bill (the reserve) or that bill runs over 3/2 of the income. The gaps
+## (income x1 to grow, x3/2 to shrink; reserve x2 to grow, x1 to shrink) are the hysteresis: round 1 swung 32 -> 3.
+## Integer only, at most one step a pass.
+## Lane cit-idle3 (bit 64; round 2 measure: s1's berries ran out near home at ~100 people, the rations ate the public
+## food and the levy-paid crew shrank to 3 under open public farms): while the public food cannot pay one more place
+## by the test above (pub_food_short), one more place also opens for a public food job that pays for itself
+## (_food_pays: a worker's day there is at least FOOD_PAYS_X x the pay), with no income or reserve test: the job adds
+## more meals than its pay takes. The places held by crew at such jobs (_food_crew) leave the shrink's bill.
+func _crew_auto() -> void:
+	var g = cit.gov
+	var n: int = cit.crew_ids().size()
+	var pay: int = int(g.crew_pay)
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += cit.held(0, int(r))
+	var inc: int = g.food_income()
+	var fed: int = g.crew_slots - (_food_crew() if (cit.idle_mode & 64) != 0 else 0)
+	if g.crew_slots > START_CREW and (pf < fed * pay * FOOD_DAYS or fed * pay * 2 > inc * 3):
+		g.crew_slots -= 1
+		return
+	if n < g.crew_slots or g.crew_slots >= DC.CREW_SLOTS_MAX or pay <= 0:
+		return
+	var col = c
+	if (g.crew_slots + 1) * pay > inc or pf < (g.crew_slots + 1) * pay * FOOD_DAYS * 2:
+		if (cit.idle_mode & 64) == 0 or _food_pick(true) == null:
+			return
+		for aid in cit.crew_ids():
+			var a = col.agent(int(aid))
+			if a != null and _free_crew(a):
+				return                   # someone on the crew has no job yet
+		g.crew_slots += 1                # a public food job that pays for itself (bit 64)
+		return
+	for aid in cit.crew_ids():
+		var a = col.agent(int(aid))
+		if a != null and _free_crew(a):
+			return                       # someone on the crew has no job yet
+	for b in col.buildings:
+		if not b.done or int(b.get("own", 0)) != 0:
+			continue
+		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+		if int(b.workers) < want and Automation._can_work(col, b) and not pub_stocked(b, 3):
+			g.crew_slots += 1
+			return
+
+## Lane cit-idle2 (round 2 measure: herd's public food came from the levy on hand gatherers who kept gathering food
+## worth nothing more to their fed family; the lane let them rest, and s1 public food fell 955 -> 47 while the crew
+## shrank to 3 under ten open public places): the public food could not pay one more works-crew place, by the same
+## test _crew_auto grows by (income, and a reserve of 2 x FOOD_DAYS of the bill). No crew pay: never. Per tick cache.
+func pub_food_short() -> bool:
+	var t: int = int(c.tick)
+	if t == _short_tick:
+		return _short
+	_short_tick = t
+	var g = cit.gov
+	var pay: int = int(g.crew_pay)
+	_short = false
+	if pay > 0:
+		var pf := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			pf += cit.held(0, int(r))
+		var want: int = (int(g.crew_slots) + 1) * pay
+		_short = pf < want * FOOD_DAYS * 2 or want > int(g.food_income())
+	return _short
 
 ## Lane cit-food (late games ran the public food to ~0: the auto fill put free crew at the emptiest job, food or not,
 ## so a crew paid in meals sat at sawmills while the forager and farm stood half empty): the public food (every
@@ -547,20 +661,126 @@ func food_low() -> bool:
 		pf += cit.held(0, int(r))
 	return pf < bill
 
+## Lane cit-idle4 (idle_mode bit 1024; round 3 player s1: the crew sat 32/32 full, ~14 adults rested with nothing to
+## pay them, while the public food stood at 1212): the crew places the public food can carry. The public food (every
+## edible good, in units as pay_crew pays them) over BANK_DAYS days of the pay, capped by the public jobs there are (the
+## workers each finished public building that can work and is not at its stock line takes: Owen's + / - count, else
+## its cap; ADOPT_CREW_SPARE more while a public site is open) and CREW_SLOTS_MAX. citizens.crew_places() takes the
+## larger of this and the places set. 0 = no pay, or no more than the places set. Integer; per tick cache.
+func bank_places() -> int:
+	var t: int = int(c.tick)
+	if t == _bank_tick:
+		return _bank
+	_bank_tick = t
+	_bank = 0
+	var g = cit.gov
+	var pay: int = int(g.crew_pay)
+	if pay <= 0:
+		return 0
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += cit.held(0, int(r))
+	var by_food: int = mini(DC.CREW_SLOTS_MAX, pf / (pay * BANK_DAYS))
+	if by_food <= int(g.crew_slots):
+		return 0
+	var col = c
+	var jobs := 0
+	var site := false
+	for b in col.buildings:
+		if int(b.get("own", 0)) != 0:
+			continue
+		if not b.done:
+			site = true
+			continue
+		if Automation._can_work(col, b) and not pub_stocked(b, 3):
+			jobs += int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+	if site:
+		jobs += DC.ADOPT_CREW_SPARE
+	_bank = mini(by_food, jobs)
+	return _bank
+
+## Lane cit-idle4 (idle_mode bit 256; round 3 default s11 Hard: 17 of 18 deaths were newcomer households with no
+## home asleep outside while housing_capacity() - population() said beds were free: family beds, and a family home
+## sleeps only its own family): the beds a newcomer could sleep in tonight. Every bed in finished public housing (own
+## 0), less the people who already need one: each household's members beyond its own finished home's beds (all of them
+## with no home of its own) and everyone in no household. Never below 0. Integer; a walk over buildings + households.
+func newcomer_beds() -> int:
+	return maxi(0, _bed_balance())
+
+## Lane cit-idle4 (bit 256, round 4: player s11 lost 13 people of one homeless household, refilled by the colony's own
+## growth settlers marrying into it while the family homes' spare beds said there was room): the people with no bed
+## tonight (the shortfall newcomer_beds clamps at 0). Colony.growth_rate waits while it is above 0.
+func rough_sleepers() -> int:
+	return maxi(0, -_bed_balance())
+
+## Public beds less the people who need one (newcomer_beds above 0, rough_sleepers below).
+func _bed_balance() -> int:
+	var free := 0
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0:
+			free += int(Defs.bdef(b.kind).get("beds", 0))
+	var housed := 0
+	var hh = cit.hh
+	if hh != null:
+		for hid in hh.ids():
+			var n: int = int(hh.size_of(hid))
+			housed += n
+			var bid: int = int(hh.home[hid])
+			var hb = c.building(bid) if bid > 0 else null
+			var own_beds := 0
+			if hb != null and hb.done and int(hb.get("own", 0)) == int(hid):
+				own_beds = int(Defs.bdef(hb.kind).get("beds", 0))
+			free -= maxi(0, n - own_beds)
+	free -= maxi(0, int(c.agents.size()) - housed)
+	return free
+
 ## The public food job with room that the auto fill takes next: fewest workers, then the older (ascending id); null =
-## none (all full, at Owen's count, or unable to work now).
-func _food_pick():
+## none (all full, at Owen's count, or unable to work now). paying (lane cit-idle3): only jobs that pay for themselves.
+func _food_pick(paying: bool = false):
 	var col = c
 	var pick = null
 	for b in col.buildings:
 		if not b.done or int(b.get("own", 0)) != 0 or not FOOD_KINDS.has(String(b.kind)):
 			continue
 		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
-		if int(b.workers) >= want or not Automation._can_work(col, b):
+		if int(b.workers) >= want or (paying and not _food_pays(b)) or not Automation._can_work(col, b):
 			continue
 		if pick == null or int(b.workers) < int(pick.workers):
 			pick = b
 	return pick
+
+## Lane cit-idle3: a worker at public food building b adds more meals than the crew's pay takes (FOOD_PAYS_X).
+func _food_pays(b) -> bool:
+	var r: int = Automation.output_res(c, b)
+	if r < 0 or int(Defs.MEAL_VALUE[r]) <= 0:
+		return false
+	var u = DC.UNITS_DAY.get(String(b.kind))
+	return u != null and int(u[1]) >= FOOD_PAYS_X * int(cit.gov.crew_pay)
+
+## Lane cit-idle3: crew at public food jobs that pay for themselves (their places pay their own way, _crew_auto).
+func _food_crew() -> int:
+	var n := 0
+	for b in c.buildings:
+		if b.done and int(b.workers) > 0 and int(b.get("own", 0)) == 0 and FOOD_KINDS.has(String(b.kind)) and _food_pays(b):
+			n += int(b.workers)
+	return mini(n, cit.crew_ids().size())
+
+## Lane cit-idle3 (bit 64): free crew to the public food jobs that pay for themselves, nobody moved. Returns the free
+## crew left.
+func _food_fill(free: int) -> int:
+	var col = c
+	var guard := 0
+	while free > 0 and guard < 16:
+		guard += 1
+		var pick = _food_pick(true)
+		if pick == null:
+			break
+		var before := int(pick.workers)
+		col.set_workers(int(pick.id), before + 1)
+		if int(pick.workers) == before:
+			break
+		free -= 1
+	return free
 
 ## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped.
 func _busiest(skip_food: bool):
@@ -733,6 +953,7 @@ func _land() -> void:
 		if n > 0:
 			c.stock[r] += n
 			cit.deposit(0, r, n)
+	cit.gov.food_in.fill(0)   # lane cit-idle r2: the landing's supplies are not public food income
 	c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
 	if bool(p["campfire"]):
 		_land_campfire()
@@ -790,8 +1011,52 @@ static func may_staff(a: Dictionary, b: Dictionary) -> bool:
 	return int(b.get("own", 0)) == 0 and int(a.get("gov", 0)) == 1
 
 ## Goods a colonist may draw from stock for building b: the owner's share (public for public buildings).
+## Lane cit-idle2 (sites first): a finished building (a recipe input, Colony._haul_in) draws only the share past what
+## the owner's open sites still need, so idle hands feeding a workshop never take the goods a site waits on (the
+## families' idle adults fed the public sawmill the logs the crew gathered for the public storage site).
 func avail_for(b: Dictionary, r: int) -> int:
-	return cit.held(int(b.get("own", 0)), r)
+	var own := int(b.get("own", 0))
+	var have: int = cit.held(own, r)
+	if have <= 0 or not b.done:
+		return have
+	return have - _site_need(own, r)
+
+## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
+func _site_need(own: int, r: int) -> int:
+	var t := int(sim.tick)
+	if _need_tick != t:
+		_need_tick = t
+		_need.clear()
+		var col = c
+		for s in col.buildings:
+			if s.done or col._skip_unreachable(s):
+				continue
+			var cost: Array = Defs.bdef(s.kind).cost
+			var so := int(s.get("own", 0)) * Defs.RES_COUNT
+			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
+				var rem: int = int(cost[q]) - int(s.delivered[q])
+				if rem > 0:
+					_need[so + q] = int(_need.get(so + q, 0)) + rem
+	if _need.is_empty():
+		return 0
+	return int(_need.get(own * Defs.RES_COUNT + r, 0))
+
+## Lane cit-idle2 (the full town, measured s1: the public store held 4,700 of 5,745 stored goods (logs, planks, wool,
+## cut stone) that only public sites use, so the storage stood full, every family's goods went dry and the crew was
+## paid food to make more): a public camp or workshop with no rule set stops (Automation.target_reached) once the
+## public store holds PUB_KEEP of its good past what the open public sites still need. Food is never capped (it is the
+## crew's pay); a building Owen staffed by hand (held) keeps his count. part 4 = the stop line; part 3 = 3/4 of it,
+## the line under which the staffing pass hires again (hysteresis, so a camp near the line never churns its crew).
+func pub_stocked(b: Dictionary, part: int = 4) -> bool:
+	if (cit.idle_mode & 16) == 0 or int(b.get("own", 0)) != 0 or held.has(int(b.id)):
+		return false
+	var r: int = Automation.output_res(c, b)
+	if r < 0 or int(Defs.MEAL_VALUE[r]) > 0:
+		return false
+	var h4: int = cit.held(0, r) * 4
+	if h4 < PUB_KEEP * part:
+		return false              # under the line even with no site need: skips the per-tick site scan (CPU)
+	return h4 >= (PUB_KEEP + _site_need(0, r)) * part
 
 ## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
 static func yield_owner(a: Dictionary) -> int:
@@ -839,11 +1104,18 @@ func _think(a: Dictionary) -> bool:
 	if job == DC.Job.CREW and a.b == 0 and not posts.is_empty() and _take_post(a):
 		return false               # back at the public job a crew member left: the colony's worker think runs now
 	if job == DC.Job.CREW and a.b == 0:
+		# Lane perf-city2: this tick's idle searches are used up: _crew_gather (a walk over every building) could only
+		# end in idle_capped's "handled" (r >= 0) or in "no task" (r < 0), and Colony._think, with a.b still 0, returns
+		# at its own _idle_left == 0 test after a false: nothing happens either way, so skip the walk.
+		if int(c._idle_left) == 0:
+			return false
 		var r := _crew_gather()
 		if r < 0:
 			return false
 		if idle_capped(c):
 			return true
+		if (cit.idle_mode & 2048) != 0:
+			return _crew_hand(a, r)
 		return _commons_task(a, r, 0)
 	if job == DC.Job.BOUNTY:         # lane gov-laws: by hand for Owen's bounty; the load is the bounty's (citizens.deposit)
 		var hid := int(a.get("hh", 0))
@@ -935,6 +1207,49 @@ func _crew_gather() -> int:
 		return Defs.Res.LOGS
 	return short
 
+## Lane cit-idle4 (idle_mode bit 2048; round 4 player s1: ~7 of the crew stood still by day, no public site open and
+## no log tile within COMMONS_RADIUS of the crate): a free crew member's hand work for the public. The good the crew
+## needs first, then CREW_HAND_ORDER; each as far as COMMONS_FAR_RADIUS (_commons_task, hid 0). A good with room but
+## no tile anywhere is marked dry for the crew (hid 0) a while, so the next free hand skips the search. True = a task.
+func _crew_hand(a: Dictionary, r: int) -> bool:
+	for k in CREW_HAND_ORDER.size() + 1:
+		var g: int = r if k == 0 else int(CREW_HAND_ORDER[k - 1])
+		if k > 0 and g == r:
+			continue
+		if cit.commons_dry(0, g) or _hand_stocked(g):
+			continue
+		if _commons_task(a, g, 0):
+			return true
+		if c.room_for(g) > 0:
+			cit.mark_dry(0, g, COMMONS_FOOD_DRY_TICKS if g == Defs.Res.FOOD else COMMONS_DRY_TICKS, false)
+	return false
+
+## Lane cit-idle4 (idle_mode bit 16384; round 4c measure: free crew hands gathered logs whenever there was room, the
+## public logs reached 4,380 on player s1 and 15,941 on default s7, the town storage stood full all game and every
+## family's hand gathering was marked dry): the crew's hand work skips a building good the public already holds
+## PUB_KEEP of over the open sites' need (pub_stocked's line). Food is never stocked here: it is eaten.
+func _hand_stocked(g: int) -> bool:
+	if (cit.idle_mode & 16384) == 0 or int(Defs.MEAL_VALUE[g]) > 0:
+		return false
+	var h: int = cit.held(0, g)
+	if h < PUB_KEEP:
+		return false              # under the line even with no site need: skips the per-tick site scan (CPU)
+	return h >= PUB_KEEP + _site_need(0, g)
+
+## Lane cit-idle4 (idle_mode bit 32768; round 4c player s1: 13 adults a day rested with nothing worth doing, the food
+## plentiful, while herd's hands kept gathering): the town's storage has room for hand-gathered food, under three
+## quarters full (a quarter stays for the goods the sites and workshops need). choices._next_work. Per tick cache
+## (capacity() walks the buildings).
+func hand_food_room() -> bool:
+	var t: int = int(c.tick)
+	if t == _room_tick:
+		return _room
+	_room_tick = t
+	var col = c
+	var cap: int = int(col.capacity())
+	_room = cap > 0 and int(col.stock_total()) + int(col.storage_incoming) < cap * 3 / 4
+	return _room
+
 ## Lane cit-perf (the dawn burst): with citizens on, a hand-gathering think and a child's play think count against
 ## the colony's idle searches a tick (Colony.IDLE_THINKS_PER_TICK, a count, never time); past it the person looks
 ## again next tick (the caller returns "handled" with no task). Outside Colony.step (_idle_left -1): no limit.
@@ -978,7 +1293,15 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		var q0 := int(prof_clock.call())
 		c.room_for(r)
 		prof[5] += int(prof_clock.call()) - q0
-	if kind == "" or c.room_for(r) <= 0:
+	if kind == "":
+		return false
+	if hid > 0 and cit.commons_dry(hid, r):
+		return false              # lane cit-idle: marked dry, the family's review moves them on; the idle think meanwhile
+	if c.room_for(r) <= 0:
+		if hid > 0:
+			# lane cit-idle: no room for it: other work at the family's next clock review (an event review at once
+			# churned the jobs: storage frees and fills again within a review period); hauling meanwhile
+			cit.mark_dry(hid, r, COMMONS_FULL_TICKS, false)
 		return false
 	var anchor: Vector2i = c.home
 	var hb = home_of(a) if hid > 0 else null
@@ -999,7 +1322,19 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		prof[6] += p1 - p0
 		prof[7] += p2 - p1
 	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, COMMONS_RADIUS)
+	if tk < 0 and ((hid > 0 and r == Defs.Res.FOOD and (cit.idle_mode & 128) != 0)
+			or (hid == 0 and co == 0 and (cit.idle_mode & 2048) != 0)):
+		# Lane cit-idle3 (bit 128; s1 round 2: at ~100 people every family's berries within COMMONS_RADIUS of home were
+		# gone): look as far as COMMONS_FAR_RADIUS before the food is marked dry.
+		var fb = _commons_far.get(key)
+		if fb == null or int(fb.x) != anchor.x or int(fb.y) != anchor.y:
+			var fz: Vector2i = Defs.bdef(kind).size
+			fb = {"id": COMMONS_FAR_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": fz.x, "h": fz.y, "skip": []}
+			_commons_far[key] = fb
+		tk = c._find_gather(fb, Defs.bdef(kind).gather, COMMONS_FAR_RADIUS)
 	if tk < 0:
+		if hid > 0:
+			cit.mark_dry(hid, r, COMMONS_FOOD_DRY_TICKS if r == Defs.Res.FOOD else COMMONS_DRY_TICKS)    # lane cit-idle: none of it in reach of home
 		return false
 	c.reserved[tk] = a.id
 	a.task = {"k": "gather", "s": "go", "b": 0, "t": tk, "co": co if co != 0 else hid}   # co < 0: a bounty load
@@ -1060,6 +1395,10 @@ func cit_stage() -> int:
 
 func cit_center() -> Vector2i:
 	return c.home
+
+## Lane cit-idle r2: free storage for good r (Colony.room_for: food room counted apart).
+func cit_room(r: int) -> int:
+	return c.room_for(r)
 
 func cit_radius() -> int:
 	return Defs.COLONY_RADIUS

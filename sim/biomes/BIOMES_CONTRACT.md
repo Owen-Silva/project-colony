@@ -80,12 +80,23 @@ centre `((2 tb + 1) ONE / 12, (2 mb + 1) ONE / 8)`, squared distance, ties to th
 
 ## 4. Start set (home planet, 14-pool)
 
+**BIO-WIDE (save v7, Owen 2026-12-10).** New gen 2 home planets roll `Climate.roll_start_set_wide(seed)`: a
+Fisher-Yates shuffle of `EARTH_POOL` (`j = _ihash(seed, 180 + i, 991) % (i + 1)`, i = 13 .. 1), the first
+`k = 8 + _ihash(seed, 177, 991) % 7` (8-14) ids, then TEMPERATE (only when rolled) moved to slot 0. Temperate is NOT
+forced and there is no cold / warm / dry / wet guarantee; placement stays latitude-led (the luts' nearest-cell
+fallback covers any set). The set is saved as `"biomes"` (hex); a gen 2 save without it (v6 and older) loads the
+frozen roll 1 below, so its terrain and biomes never move. **Landing** (find_landing, Player.pick_landing): any rolled
+biome except `Biomes.LAND_HARSH` (desert, tundra, volcanic, badlands); the 129 x 129 share rule counts these mild
+tiles. Renderer note: since lane biome-render every rolled biome draws its own recipe's art, slot 0 included when it
+is not temperate (material rows, section 7).
+
+Roll 1 (FROZEN; every pre-v7 gen 2 save and `Climate.new(seed)` without a set):
 - `h = _ihash(seed, 77, 991)`, `k = 4 + h % 3` (4-6 biomes).
 - Slot 0 TEMPERATE (always). Slot 1 cold: `[TAIGA, TUNDRA, STEPPE][(h >> 4) % 3]`. Slot 2 warm:
   `[SAVANNA, DESERT, JUNGLE, BADLANDS, BAMBOO][(h >> 6) % 5]`. Then `i = 0, 1, ...`:
   `EARTH_POOL[_ihash(seed, 78 + i, 991) % 14]`, skipping duplicates, until `k` (at most 64 draws, then ascending
   ids). **The order is the material slot order.**
-- **Landing**: the landing tile's biome must be TEMPERATE (BIO-GEN adds the check to `find_landing`).
+- **Landing** (roll 1 era): the landing tile's biome had to be TEMPERATE; BIO-WIDE widened it to any mild biome (above).
 - Home planet = palette variant 0 everywhere, flora mix 0, climate offsets 0, `mods = 0`.
 - Pinned by the sweep on seeds 1-50: every set biome covers >= 2% of sampled land, and TEMPERATE covers
   >= 15% of land in the landing band `|y - H/2| < H/8`. Tuned result (step 256 and 128): 0 seeds fail; lowest
@@ -111,16 +122,34 @@ start-set roll, and the golden digests in `tests/test_biomes_core.gd`. Gen 1 ter
 BIO-GEN's golden terrain digest. Free to change at any time: map colours, names, art, per-biome rule tables
 (section 9), and performance work that keeps the digests.
 
-## 7. Material ids (view only; plan option B)
+## 7. Material ids (view only; plan option B; rows since lane biome-render)
 
-- 64 ids: **0-15** = the shared terrain ids (slot 0, today's looks; edit kinds DIRT/GRAVEL/FARMLAND/CROP/RIPE
-  share one look per planet), **16 + 8 x (slot - 1) + kind** for slots 1-6. So a planet has **at most 7
-  biomes**; `Biomes.MAX_SET = 7`.
-- Kinds (`Biomes.Kind`): 0 OPEN (GRASS, BUSH*, BOULDER, STUMP), 1 FOREST, 2 ROCK, 3 SHORE (SAND), 4 WATER,
-  5 HIGH (MOUNTAIN), 6 ICE, 7 SPARE (lava or brine). `Biomes.kind_of(terrain)` gives it; edit kinds return -1
-  (shared look). `Biomes.mat_id(slot, terrain)` gives the id.
-- The shader replaces `water_id` / `mountain_id` compares with a per-id `kind[64]` lookup and per-layer mirror
-  flags (BIO-VIEW).
+- Material ids are view only: never saved, never hashed, rebuilt from the set on every load.
+- **Rows, not slots.** `game/art/biome_bake.gd` gives each planet up to 15 material rows:
+  - **Row 0** = ids **0-15**, the shared terrain ids with temperate looks. The edit kinds DIRT/GRAVEL/FARMLAND/CROP/RIPE
+    share one look per planet.
+  - Row 0 also draws TEMPERATE wherever it sits in the set, the ice beyond the poles, unknown ids and any biome
+    past the cap.
+  - **Rows 1-14**: each distinct non-temperate biome of the set, in slot order, gets the next row. Its ids are
+    **16 + 8 x (row - 1) + kind** (`Biomes.mat_id(row, terrain)`), so there are **128 ids** (`TM.MAT_COUNT`).
+    A full 14-biome Earth set fits with one row spare.
+- **Lookups:** `Planet.row_of[biome id]` gives the row and `Planet.mat(row, terrain)` the id; the chunk renderer
+  and the object layer go through these.
+- **Old saves and gen 1 are unchanged.** A set with TEMPERATE in slot 0 has row == slot, so it draws exactly as
+  before. A set without temperate (e.g. bamboo in slot 0) draws its slot-0 biome in row 1 with its own recipe.
+  A biome with no recipe keeps its row and draws row 0's looks.
+- `Biomes.MAX_SET = 7` is legacy and unused. The start-set roll draws 8-14 biomes, and the renderer's cap is the
+  15 rows above.
+- Kinds (`Biomes.Kind`):
+  - 0 OPEN (GRASS, BUSH*, BOULDER, STUMP), 1 FOREST, 2 ROCK, 3 SHORE (SAND), 4 WATER, 5 HIGH (MOUNTAIN), 6 ICE,
+    7 SPARE (lava or brine).
+  - `Biomes.kind_of(terrain)` gives the kind; edit kinds return -1 (shared look).
+- **Shader** (`terrain.gdshader`):
+  - The id map is R8. Bit 7 means deep ocean, so the id is `& 127`.
+  - Water and high ground are per-id bit masks of four 32-bit words (`water_lo/hi/lo2/hi2`,
+    `high_lo/hi/lo2/hi2`), which replaced BIO-VIEW's `kind_of[]` array.
+  - The per-layer mirror flags are 4 words (`mirror_mask`, `_hi`, `_2`, `_3`).
+  - The per-row cliff/foam arrays `bio_*` have 14 entries, one per row 1-14.
 
 ## 8. Art-recipe interface (ART-START lanes export this; taken from the approved sample)
 

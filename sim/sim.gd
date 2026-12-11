@@ -39,6 +39,7 @@ static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, 
 const GEN_GAME := 2
 static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Climate = preload("res://sim/biomes/climate.gd")   # BIO-WIDE: the wide start-set roll for new gen 2 worlds
 
 var seed: int = 0
 var tick: int = 0
@@ -104,6 +105,7 @@ var hero_cd: int = 0                     # ticks until the hero can swing again
 var hero_swing: int = 0                  # ticks left of the current swing (view)
 var hero_guard: int = 0                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
+var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
 var attack_on: bool = false              # attack intent (held), from the "attack" command
 var attack_id: int = 0                   # preferred target creature (0 = nearest in reach)
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
@@ -210,6 +212,7 @@ func _enter_player(p) -> void:
 	hero_swing = h.swing
 	hero_guard = h.guard
 	hero_stuck = h.stuck
+	hero_air = h.air
 	attack_on = h.attack_on
 	attack_id = h.attack_id
 	pack = h.pack
@@ -221,7 +224,7 @@ func _enter_player(p) -> void:
 func _flush_hero() -> void:
 	if _ah != null:
 		_ah.put(hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
-			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack)
+			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack, hero_air)
 
 ## Back to player 0 (the acting player between steps, in shared phases, views and tests).
 func _leave_player() -> void:
@@ -381,10 +384,23 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	_reset_players()
 	seed = world_seed
 	tick = 0
-	world = World.new(seed, gen if gen > 0 else gen_new_worlds)
+	var g := gen if gen > 0 else gen_new_worlds
+	# BIO-WIDE: a new gen 2 home planet rolls 8-14 Earth-like biomes (saved as "biomes"; older gen 2 saves keep
+	# the 4-6 roll they were made with, see from_dict)
+	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 else PackedByteArray())
 	rng.seed = _rng_seed(seed)
-	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
-	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
+	var sx := spawn_x
+	var sy := spawn_y
+	if g >= 2 and spawn_x < 0:
+		# BIO-WIDE (Owen 2026-12-10: "completely random"): the first landing searches from a random point anywhere
+		# outside the polar ice, drawn from a local rng seeded by (seed, player 0), never sim.rng.
+		var p0 := Player.land_point(seed, 0)
+		sx = p0.x
+		sy = p0.y
+	if sx < 0:
+		sx = rng.randi_range(0, Defs.WORLD_W - 1)
+	if sy < 0:
+		sy = Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
 	var spot := _ocean_landing(sx, sy, spawn_x >= 0)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
@@ -437,6 +453,7 @@ func _reset_survival() -> void:
 	hero_swing = 0
 	hero_guard = 0
 	hero_stuck = 0
+	hero_air = 0
 	attack_on = false
 	attack_id = 0
 	game_over = false
@@ -492,9 +509,9 @@ static func _rng_seed(s: int) -> int:
 ## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
 ## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
 ## BIO-LAND (gen 2, lead-approved): the LANDING_TEMPERATE_RADIUS box (129 x 129) round the landing must also be at least
-## `min_pct` % TEMPERATE (counted from a second summed-area table). BIO-LAND-3 (lead-approved): none within the
+## `min_pct` % mild (BIO-WIDE: any biome but Biomes.LAND_HARSH; counted from a second summed-area table). BIO-LAND-3 (lead-approved): none within the
 ## stages (r < 400): the same search goes on outward to LANDING_WIDE_STAGES (_land_wide; `wide` false skips it, for
-## tools); none there either: the passing TEMPERATE tile with the highest share within the stages (first in search
+## tools); none there either: the passing mild tile with the highest share within the stages (first in search
 ## order on ties), as before. Gen 1 skips all of it (unchanged).
 ## Each ring walks only its own tiles (whole top and bottom rows, both ends of the rows between), in the same order
 ## as filtering the full square (BIO-LAND-3: that filter cost O(r^3) loop steps, ~85 M at r 400).
@@ -513,7 +530,7 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 		for st in g.coast_starts(sx, sy, 6, 900, 1280, 3):
 			var c := find_landing(st.x, st.y)
 			var lab: int = g.land_label(c.x, c.y)
-			if lab < 0 or lab != g.land_label(st.x, st.y):
+			if lab < 0 or lab != g.land_label(st.x, st.y) or not _land_ring_same(g, c, lab):
 				continue
 			if fb.x < 0:
 				fb = c
@@ -528,12 +545,25 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 	g.home_land = g.land_label(spot.x, spot.y)
 	return spot
 
+## BIO-WIDE: the colony's crate lands up to 6 tiles from the hero (Colony.land), so a coast landing also needs the
+## corners of that 13 x 13 box on the same landmass (a landing at the very edge of a labelled area could otherwise
+## put the home on an unlabelled tile, outside home_land).
+const LAND_HOME_SLACK := 6
+func _land_ring_same(g, c: Vector2i, lab: int) -> bool:
+	for k in 4:
+		var dx := LAND_HOME_SLACK if (k & 1) == 1 else -LAND_HOME_SLACK
+		var dy := LAND_HOME_SLACK if (k & 2) == 2 else -LAND_HOME_SLACK
+		if g.land_label(c.x + dx, c.y + dy) != lab:
+			return false
+	return true
+
 func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, wide: bool = true) -> Vector2i:
 	var bad := {}
 	var r0 := 0
 	var g2: bool = world.gen_ver >= 2
 	var fb := Vector2i(-1, -1)      # BIO-LAND: best below-share landing so far, and its temperate count
 	var fb_n := -1
+	var mild := Biomes.land_mild_table()
 	for r_end: int in Defs.LANDING_SEARCH_STAGES:
 		var box := r_end + Defs.LANDING_FOREST_RADIUS
 		var sat := _forest_sat(sx, sy, box)
@@ -546,7 +576,7 @@ func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, w
 					var y := sy + oy
 					if bad.has(Defs.tkey(x, y)):
 						continue
-					if world.gen_ver >= 2 and world.biome(x, y) != Biomes.B.TEMPERATE:   # BIO-GEN: land in temperate
+					if world.gen_ver >= 2 and mild[world.biome(x, y)] == 0:   # BIO-WIDE: land in a mild biome
 						continue
 					if not _clear3(x, y):
 						continue
@@ -571,8 +601,8 @@ func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, w
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
 
 ## BIO-LAND-3 (gen 2, lead-approved): find_landing's search carried on outward from ring `r_from` to the last
-## LANDING_WIDE_STAGES radius, with the same tests (TEMPERATE tile, clear 3x3, LANDING_FOREST_MIN forest within
-## reach, the temperate share, open land) and the same order (ring, then row, then column). Band by band (stage
+## LANDING_WIDE_STAGES radius, with the same tests (mild tile, clear 3x3, LANDING_FOREST_MIN forest within
+## reach, the mild share, open land) and the same order (ring, then row, then column). Band by band (stage
 ## to stage): each band is cut into four strips (top, bottom, left, right) with their own summed-area tables, read
 ## a chunk row at a time (the forest table only once a strip has a tile past the share, biome and 3x3 tests); the
 ## band's passing tiles are sorted into ring order and flooded (_open_land, failed pockets into `bad`) in that
@@ -616,6 +646,7 @@ func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int
 	var fw := w + 2 * frad + 1
 	var fsat := PackedInt32Array()
 	var span := 2 * rmax + 1
+	var mild := Biomes.land_mild_table()
 	for j in h:
 		var t0 := j * tw
 		var t1 := (j + td) * tw
@@ -625,7 +656,7 @@ func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int
 			if tsat[t1 + i + td] - tsat[t1 + i] - tsat[t0 + i + td] + tsat[t0 + i] < need:
 				continue
 			var x := sx + ox0 + i
-			if world.biome(x, y) != Biomes.B.TEMPERATE or not _clear3(x, y):
+			if mild[world.biome(x, y)] == 0 or not _clear3(x, y):
 				continue
 			if fsat.is_empty():
 				fsat = _rect_sat(sx + ox0 - frad, sy + oy0 - frad, w + 2 * frad, h + 2 * frad, true)
@@ -639,12 +670,16 @@ func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int
 
 ## BIO-LAND-3: summed-area table over the w x h tiles from (x0, y0), x wrapping: (w + 1) * (h + 1) ints, row-major,
 ## entry [j][i] = matching tiles in local rows < j and columns < i. `forest`: Terrain FOREST (rows off the map have
-## none, as world.tile's ICE); else TEMPERATE biome (rows off the map read the edge row, as world.biome). Same counts
+## none, as world.tile's ICE); else mild biome (BIO-WIDE: not harsh; rows off the map read the edge row, as world.biome). Same counts
 ## as _forest_sat / _temperate_sat, read a chunk row at a time (one cache lookup per 32 tiles).
 func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Array:
 	var n := Defs.CHUNK_SIZE
 	var sw := w + 1
-	var want: int = Defs.Terrain.FOREST if forest else Biomes.B.TEMPERATE
+	var hit := Biomes.land_mild_table()      # biome: mild ids (BIO-WIDE); forest: the FOREST id only
+	if forest:
+		hit = PackedByteArray()
+		hit.resize(256)
+		hit[Defs.Terrain.FOREST] = 1
 	var sat := PackedInt32Array()
 	sat.resize(sw * (h + 1))
 	for j in h:
@@ -666,7 +701,7 @@ func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Arr
 			var k := ly + lx
 			var stop := i + mini(n - lx, w - i)
 			while i < stop:
-				if c[k] == want:
+				if hit[c[k]] == 1:
 					row += 1
 				i += 1
 				k += 1
@@ -676,25 +711,26 @@ func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Arr
 ## BIO-LAND: tiles in the LANDING_TEMPERATE_RADIUS landing box (129 x 129 = 16641).
 const LAND_BOX_AREA := (2 * Defs.LANDING_TEMPERATE_RADIUS + 1) * (2 * Defs.LANDING_TEMPERATE_RADIUS + 1)
 
-## BIO-LAND: `n` TEMPERATE tiles in the landing box make at least `min_pct` % of it (integer math).
+## BIO-LAND: `n` mild (BIO-WIDE: not harsh) tiles in the landing box make at least `min_pct` % of it (integer math).
 static func land_share_ok(n: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -> bool:
 	return n * 100 >= min_pct * LAND_BOX_AREA
 
-## BIO-LAND: TEMPERATE tiles in the landing box round (x, y), for tools and tests (whole percent: n * 100 / LAND_BOX_AREA).
+## BIO-LAND: mild (BIO-WIDE: not harsh) tiles in the landing box round (x, y), for tools and tests (whole percent: n * 100 / LAND_BOX_AREA).
 func landing_temperate(x: int, y: int) -> int:
 	var tsat := _temperate_sat(x, y, Defs.LANDING_TEMPERATE_RADIUS)
 	return _sat_count(tsat, Defs.LANDING_TEMPERATE_RADIUS, 0, 0, Defs.LANDING_TEMPERATE_RADIUS)
 
-## BIO-LAND: _forest_sat's layout, counting TEMPERATE biome tiles (gen 2 only).
+## BIO-LAND: _forest_sat's layout, counting mild (BIO-WIDE: not Biomes.LAND_HARSH) biome tiles (gen 2 only).
 func _temperate_sat(sx: int, sy: int, box: int) -> PackedInt32Array:
 	var w := 2 * box + 2
 	var sat := PackedInt32Array()
 	sat.resize(w * w)
+	var mild := Biomes.land_mild_table()
 	for j in range(1, w):
 		var row := 0
 		var y := sy - box + j - 1
 		for i in range(1, w):
-			if world.biome(sx - box + i - 1, y) == Biomes.B.TEMPERATE:
+			if mild[world.biome(sx - box + i - 1, y)] == 1:
 				row += 1
 			sat[j * w + i] = sat[(j - 1) * w + i] + row
 	return sat
@@ -866,6 +902,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		if why != "":
 			event(why, _acting)
 		return
+	if ty in SWIM_NO_BUILD and hero_swimming():
+		event("You can't build while swimming.", _acting)   # swim lane: back on land first (bridges come in v0.2.2)
+		return
 	match ty:
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)
@@ -905,6 +944,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"attack":
 			attack_on = bool(cmd.get("on", false))
 			attack_id = int(cmd.get("id", 0))
+			if attack_on and hero_swimming():
+				event("You can't fight while swimming.", _acting)
 		"deconstruct":
 			var why: String = colony.deconstruct(int(cmd.get("id", 0)))
 			if why != "":
@@ -1320,11 +1361,16 @@ func _tick_clock() -> void:
 
 ## QA-1: a minute before the dusk call, if some colonists would have no bed and there is no
 ## campfire, say so (every difficulty); at nightfall on Hard, say what the night does.
+## CPU (lane cit-idle-perf): the two warning ticks are checked first, so every other tick of the day skips the bed
+## count and the campfire scan (both pure reads). Same events on the same ticks as before.
 func _night_warnings() -> void:
+	var warn_tick := day_time == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN
+	if not warn_tick and not (day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD):
+		return
 	var short: int = colony.population() - colony.shelter_capacity()
 	if short <= 0 or not colony.campfire_tiles().is_empty():
 		return
-	if day_time == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN:
+	if warn_tick:
 		event("Night falls in a minute: %d colonist%s without a bed. Build a shelter, or a campfire to keep them warm." % [short, "" if short == 1 else "s"], _acting)
 	elif day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD:
 		event("Night: colonists outside a shelter or campfire light will freeze and be hunted.", _acting)
@@ -1429,6 +1475,10 @@ func _tick_hero_health() -> void:
 			if hero_down == 0:
 				_respawn()
 		return
+	if hero_air > 0 or hero_swimming():
+		_tick_hero_breath()
+		if hero_down > 0:
+			return
 	hero_calm += 1
 	if tick % Defs.TICK_RATE == 0:
 		var dmg := 0
@@ -1446,6 +1496,41 @@ func _tick_hero_health() -> void:
 	if hero_calm >= Defs.HERO_REGEN_DELAY and hero_cold == 0 and hero_hp < Defs.HERO_HP \
 			and tick % Defs.HERO_REGEN_EVERY == 0:
 		hero_hp += 1
+
+## Swimming: BREATH_REFILL_TICKS of hero_air a tick in water (HERO_BREATH_TICKS ticks of breath), then drowning,
+## DROWN_PCT_PER_SEC of max hp a second until land (the knock-out path: back at base). On land the breath comes
+## back in BREATH_REFILL_TICKS ticks.
+func _tick_hero_breath() -> void:
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	if not hero_swimming():
+		hero_air = maxi(0, mini(hero_air, full) - Defs.HERO_BREATH_TICKS)
+		return
+	var hit := false
+	if hero_air < full:
+		hero_air += Defs.BREATH_REFILL_TICKS
+		if hero_air >= full:
+			hero_air = full
+			hit = true
+	else:
+		hero_air += 1
+		if hero_air >= full + Defs.TICK_RATE:
+			hero_air = full
+			hit = true
+	if hit:
+		hurt_hero(maxi(1, Defs.HERO_HP * Defs.DROWN_PCT_PER_SEC / 100), "drowning")
+
+## The acting hero stands in water (its centre tile): swimming, slow, can't build or fight.
+const SWIM_NO_BUILD := ["place", "wall", "trap", "road"]
+
+func hero_swimming() -> bool:
+	return world.tile(hero_x >> 8, hero_y >> 8) == Defs.Terrain.WATER
+
+## Breath left for the HUD: 0..100 (100 = full); -1 = not swimming and full (bar hidden).
+func hero_breath_pct() -> int:
+	if hero_air == 0 and not hero_swimming():
+		return -1
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	return maxi(0, (full - mini(hero_air, full)) * 100 / full)
 
 ## `pid` (MP-CORE): whose hero; -1 = the acting player's. Another player's: that player acts for the call (the same
 ## rules on its values: event to that pid, its explore's knock-out waypoint), then the previous one again.
@@ -1466,6 +1551,7 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		hero_gather = -1
 		hero_work = 0
 		hero_cold = 0
+		hero_air = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE], _acting)
 		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
@@ -1481,6 +1567,7 @@ func _respawn() -> void:
 	hero_calm = 0
 	hero_cold = 0
 	hero_stuck = 0
+	hero_air = 0
 	hero_guard = Defs.HERO_RESPAWN_GUARD
 	event("You're back at base.", _acting)
 
@@ -1577,8 +1664,8 @@ func _tick_hero_attack() -> void:
 		hero_cd -= 1
 	if hero_swing > 0:
 		hero_swing -= 1
-	if not attack_on or hero_cd > 0:
-		return
+	if not attack_on or hero_cd > 0 or hero_swimming():
+		return                                       # (no strikes from the water: swim lane)
 	hero_cd = Defs.HERO_ATTACK_TICKS
 	hero_swing = 6
 	var c = creatures.in_reach(self, attack_id)
@@ -1603,6 +1690,8 @@ func _tick_hero_gather() -> void:
 		hero_work = 0
 		_pack_full_msg()
 		return
+	if hero_swimming():
+		return                                       # swim lane: no work from the water (the target is kept)
 	hero_work += 1
 	if hero_work < hero_work_need(step, p):
 		return
@@ -1795,6 +1884,8 @@ func _move_hero() -> void:
 		v = v * Defs.HERO_COLD_SLOW_PCT / 100
 	if not pack.is_empty():
 		v = v * Hauling.hero_pct(pack) / 100         # lane hauling: a heavy pack slows the hero
+	if hero_swimming():
+		v = v * Defs.SWIM_SPEED_PCT / 100            # swimming (rivers and lakes until bridges in v0.2.2)
 	if move_dx != 0:
 		_move_axis(move_dx * v, 0)
 	if move_dy != 0:
@@ -1805,14 +1896,14 @@ func _move_axis(ax: int, ay: int) -> void:
 	var amount := absi(ax + ay)
 	var sx := signi(ax)
 	var sy := signi(ay)
-	if not hero_free(hero_x, hero_y) or hero_free(hero_x + ax, hero_y + ay):
+	if not hero_swim_free(hero_x, hero_y) or hero_swim_free(hero_x + ax, hero_y + ay):
 		_set_hero(hero_x + ax, hero_y + ay)
 		return
 	var lo := 0
 	var hi := amount
 	while hi - lo > 1:
 		var mid := (lo + hi) / 2
-		if hero_free(hero_x + sx * mid, hero_y + sy * mid):
+		if hero_swim_free(hero_x + sx * mid, hero_y + sy * mid):
 			lo = mid
 		else:
 			hi = mid
@@ -1835,6 +1926,19 @@ func hero_free(x: int, y: int) -> bool:
 	for ty in range(ty0, ty1 + 1):
 		for tx in range(tx0, tx1 + 1):
 			if not world.passable(tx, ty):
+				return false
+	return true
+
+## hero_free for walking: the hero also swims, so open water counts as free (hero_free stays land-only: safe spots).
+func hero_swim_free(x: int, y: int) -> bool:
+	var h := Defs.HERO_HALF
+	var tx0 := _fdiv(x - h, Defs.SUB)
+	var tx1 := _fdiv(x + h - 1, Defs.SUB)
+	var ty0 := _fdiv(y - h, Defs.SUB)
+	var ty1 := _fdiv(y + h - 1, Defs.SUB)
+	for ty in range(ty0, ty1 + 1):
+		for tx in range(tx0, tx1 + 1):
+			if not world.passable(tx, ty) and (world.tile(tx, ty) != Defs.Terrain.WATER or world.blocked.has(Defs.tkey(tx, ty))):
 				return false
 	return true
 
@@ -2194,6 +2298,8 @@ func player_state(pid: int, with_colony := true) -> Array:
 	var a := [p.present, p.defeated, h.x, h.y, h.prev_x, h.prev_y, h.move_dx, h.move_dy, h.gait, h.gather, h.work,
 		h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck, h.attack_on, h.attack_id,
 		JSON.stringify(h.pack, "", true), p.explore.canonical()]
+	if h.air != 0:
+		a.append(["air", h.air])   # swimming breath: only while short of it (dry hashes unchanged)
 	if not p.orders.is_empty():
 		a.append(p.orders.canonical())
 	if not c.ground.is_empty():
@@ -2221,7 +2327,8 @@ func _state_p0() -> Array:
 		+ ([trade.canonical()] if trade != null and trade.has_state() else []) \
 		+ _army_state() + _war_state() \
 		+ ([colony.cit_host.canonical()] if colony.cit_host != null else []) \
-		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
+		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else []) \
+		+ ([["air", hero_air]] if hero_air != 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 ## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
@@ -2281,6 +2388,8 @@ func to_dict() -> Dictionary:
 		for i in range(1, players.size()):
 			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
 		d["players"] = pl
+	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
+		d["biomes"] = world.biome_set().hex_encode()
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	return d
@@ -2298,7 +2407,7 @@ func _player_dict(p) -> Dictionary:
 		"hero": [h.x, h.y], "prev": [h.prev_x, h.prev_y], "move": [h.move_dx, h.move_dy], "gait": h.gait,
 		"hero_gather": h.gather, "hero_work": h.work,
 		"colony": c.to_dict(),
-		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck],
+		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck] + ([h.air] if h.air != 0 else []),
 		"attack": [h.attack_on, h.attack_id], "game_over": p.defeated,
 		"pack": h.pack.duplicate(),
 		"explore": p.explore.to_dict(),
@@ -2315,7 +2424,9 @@ func _player_dict(p) -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	_reset_players()   # MP-CORE: player 0 loads below exactly as before; "players" (optional) adds the rest at the end
 	seed = String(d["seed"]).to_int()
-	world = World.new(seed, int(d.get("gen", 1)))   # BIO-GEN: saves before v6 have no "gen" = gen 1
+	# BIO-GEN: saves before v6 have no "gen" = gen 1. BIO-WIDE: gen 2 saves before v7 have no "biomes" = the old
+	# 4-6 roll (Climate.roll_start_set, World's default), so their terrain and biomes stay bit-identical.
+	world = World.new(seed, int(d.get("gen", 1)), String(d.get("biomes", "")).hex_decode())
 	rng.seed = _rng_seed(seed)
 	rng.state = String(d["rng_state"]).to_int()
 	tick = int(d["tick"])
@@ -2367,6 +2478,7 @@ func from_dict(d: Dictionary) -> void:
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
 	hero_guard = int(hh[6]) if hh.size() > 6 else 0     # QA-1 fields (older v4 saves: 0)
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
+	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = d.get("attack", [false, 0])
 	attack_on = bool(at[0]); attack_id = int(at[1])
 	game_over = bool(d.get("game_over", false))
@@ -3684,6 +3796,7 @@ func _load_player(e: Dictionary) -> void:
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
 	hero_guard = int(hh[6]) if hh.size() > 6 else 0
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
+	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = e.get("attack", [false, 0])
 	attack_on = bool(at[0]); attack_id = int(at[1])
 	game_over = bool(e.get("game_over", false))

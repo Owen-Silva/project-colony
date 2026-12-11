@@ -38,6 +38,7 @@ var _ok_at := []                # the last full check that passed [kind, x, y, t
 var _gtab := {}                 # kind -> terrain table for _gather_count (derived)
 var news: Array = []            # cit_news lines, newest last (view only)
 var meals := 0
+var room := 1 << 20              # cit_room (lane cit-idle r2); tests set 0 for a full town
 var missed := 0
 var rations := 0
 var cit = null                  # the facade (attach)
@@ -337,8 +338,16 @@ func cit_day_time() -> int:
 func cit_day() -> int:
 	return _day
 
+## Lane cit-idle4: the stub has no public food to bank (citizens.crew_places = the places set).
+func bank_places() -> int:
+	return 0
+
 func cit_stage() -> int:
 	return stage
+
+## Lane cit-idle r2: free storage for good r (the stub has no depots: `room`, settable by tests).
+func cit_room(_r: int) -> int:
+	return room
 
 func cit_center() -> Vector2i:
 	return CENTER

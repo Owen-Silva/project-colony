@@ -70,7 +70,9 @@ const OC_CORE := OC_SEA + OC_BEACH + OC_EK   # node / tile c at or above: land (
 const OC_DEEP := OC_SEA - 6000            # c below (on ocean water): drawn as deep water
 const OC_LAT := 8                         # landmass nodes stay this many rows (512 tiles) from the poles
 
-func _init(world_seed: int, p_gen_ver: int = 1) -> void:
+## biome_set (gen 2): the planet's start set; empty = Climate's default roll (roll_start_set: the pre-BIO-WIDE
+## worlds). Sim.new_game passes the wide roll for new worlds; Sim.from_dict passes the saved "biomes".
+func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = PackedByteArray()) -> void:
 	seed = world_seed
 	_radius = float(Defs.WORLD_W) / TAU
 	_salt_cell = _mix(seed, 5)
@@ -84,7 +86,7 @@ func _init(world_seed: int, p_gen_ver: int = 1) -> void:
 	gen_ver = p_gen_ver
 	if gen_ver >= 2:
 		_setup(_cont, OC_SALT, OC_FREQ, OC_OCT)
-		climate = load("res://sim/biomes/climate.gd").new(seed)
+		climate = load("res://sim/biomes/climate.gd").new(seed, biome_set)
 		_forest_thr.resize(Biomes.COUNT)
 		_river_w.resize(Biomes.COUNT)
 		_river_s.resize(Biomes.COUNT)
@@ -97,7 +99,7 @@ func _init(world_seed: int, p_gen_ver: int = 1) -> void:
 
 ## A fresh generator for another thread: same seed, gen and settlement sites (the sites dict is shared, read-only).
 func clone():
-	var g = get_script().new(seed, gen_ver)
+	var g = get_script().new(seed, gen_ver, climate.biomes if climate != null else PackedByteArray())
 	g.civ_sites = civ_sites
 	return g
 
@@ -713,7 +715,7 @@ func coast_starts(sx: int, sy: int, want: int, big: int, lat: int, coast: int) -
 		for f: Vector2i in found:
 			if out.size() >= want:
 				break
-			var tmp := biome_at(f.x, f.y) == Biomes.B.TEMPERATE
+			var tmp := Biomes.land_mild(biome_at(f.x, f.y))   # BIO-WIDE: mild (not harsh) coasts first
 			if tmp == (pass_i == 0):
 				out.append(f)
 	return out

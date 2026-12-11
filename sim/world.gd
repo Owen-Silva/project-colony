@@ -35,9 +35,10 @@ var gen_ver := 1
 var _bcache := {}         # gen 2: chunk key -> PackedByteArray of biome ids (generated layer; edits never change it)
 var _b0 := PackedByteArray()   # gen 1: the one shared all-TEMPERATE chunk (read-only)
 
-func _init(world_seed: int, p_gen_ver: int = 1) -> void:
+## biome_set (gen 2, BIO-WIDE): the planet's start set; empty = the pre-BIO-WIDE roll (see WorldGen._init).
+func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = PackedByteArray()) -> void:
 	gen_ver = p_gen_ver
-	gen = WorldGen.new(world_seed, gen_ver)
+	gen = WorldGen.new(world_seed, gen_ver, biome_set)
 	_b0.resize(Defs.CHUNK_SIZE * Defs.CHUNK_SIZE)
 
 static func chunk_key(cx: int, cy: int) -> int:

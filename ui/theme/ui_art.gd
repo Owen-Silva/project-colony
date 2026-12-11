@@ -270,7 +270,7 @@ const HB_H := 18
 const HB_L := 18
 const HB_R := 4
 
-static func health_bg() -> Dictionary:
+static func health_bg(medal: Image = null) -> Dictionary:
 	var im := Px.img(HB_W, HB_H)
 	var cap := plate(HB_W - 8, 12, CUT2, [ink(), wood(2, 2), inset(P.INK_SOFT, P.INK, P.INK_SOFT), fill(P.INK_SOFT)])
 	Px.paste(im, cap, 8, 3)
@@ -278,8 +278,17 @@ static func health_bg() -> Dictionary:
 	for y in range(6, 12):
 		if im.get_pixel(HB_L + 5, y) == P.INK_SOFT:
 			im.set_pixel(HB_L + 5, y, P.INK)
-	Px.paste(im, life_medallion(), 0, 0)
+	Px.paste(im, life_medallion() if medal == null else medal, 0, 0)
 	return {"im": im, "m": [HB_L, 6, HB_R, 6], "c": [HB_L + 1, 9, HB_R + 1, 9], "tile": true}
+
+## Hero breath (swim lane): the Health capsule with the bubble medallion; fill = health_fill(BREATH).
+static func breath_bg() -> Dictionary:
+	return health_bg(breath_medallion())
+
+## The breath fill's ramp (dark -> light, as P.HEALTH): water blue.
+const BREATH := [P.WATER[1], P.WATER[2], P.WATER[3], P.WATER[4]]
+## Out of breath, the flash's dark beat (the bright beat is the plain health fill).
+const BREATH_DIM := [P.HEALTH[0], P.HEALTH[0], P.HEALTH[1], P.HEALTH[1]]
 
 static func health_fill(ramp: Array = P.HEALTH) -> Dictionary:
 	var bg: Image = health_bg()["im"]
@@ -321,6 +330,32 @@ static func life_medallion() -> Image:
 	Px.outline(g, P.INK)
 	g.set_pixel(7, 7, P.WHITE)
 	g.set_pixel(8, 6, P.WHITE)
+	Px.paste(m, g, 0, 0)
+	return m
+
+## 18x18 brass medallion holding a water-blue air bubble (the breath emblem; health's gem is red and faceted,
+## this one is round, so the two bars never read alike).
+static func breath_medallion() -> Image:
+	var m := Px.img(18, 18)
+	Px.shaded_ellipse(m, 9, 9, 7.5, 7.5, P.BRASS, 1, 4)
+	Px.ellipse(m, 9, 9, 5.5, 5.5, P.BRASS[0])
+	Px.outline(m, P.INK)
+	var g := Px.img(18, 18)
+	Px.ellipse(g, 9, 9, 4.5, 4.5, P.WATER[2])
+	for y in 18:
+		for x in 18:
+			if g.get_pixel(x, y).a < 0.5:
+				continue
+			if x + y > 19:
+				g.set_pixel(x, y, P.WATER[1])      # shaded lower right
+			elif x + y < 15:
+				g.set_pixel(x, y, P.WATER[3])      # lit upper left
+	Px.outline(g, P.INK)
+	g.set_pixel(7, 6, P.WHITE)                     # the bubble's glint: a short bright arc
+	g.set_pixel(6, 7, P.WHITE)
+	g.set_pixel(8, 6, P.WATER[4])
+	g.set_pixel(6, 8, P.WATER[4])
+	g.set_pixel(11, 12, P.WATER[4])                # rim light, lower right
 	Px.paste(m, g, 0, 0)
 	return m
 

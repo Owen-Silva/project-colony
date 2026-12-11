@@ -49,7 +49,7 @@ static func input_list(_c, b: Dictionary) -> Array:
 static func target_reached(c, b: Dictionary) -> bool:
 	var t := int(b.get("target", 0))
 	if t <= 0:
-		return false
+		return c.cit != null and c.cit_host.pub_stocked(b)   # citizens (lane cit-idle2): a public building's default line
 	var r := output_res(c, b)
 	return r >= 0 and int(c.stock[r]) >= t
 
@@ -118,11 +118,23 @@ static func _serve(c, a: Dictionary, p: int) -> bool:
 	for b in c.buildings:
 		if not b.done or prio(b) != p or c._skip_unreachable(b) or int(b.get("fire", 0)) > 0:
 			continue
+		if p == 1 and not _kind_has_inputs(b.kind):
+			continue          # lane perf-city2: _wants_inputs is false for a kind with no inputs (and p 1 never empties)
 		if p != 1 and int(Defs.bdef(b.kind).cap) > 0 and c._haul_out(a, b, 1):
 			return true
 		if _wants_inputs(c, b, p) and _feed(c, a, b):
 			return true
 	return false
+
+## Lane perf-city2: inputs(b) is not empty, per kind (it reads only the kind's def; defs never change at run time).
+static var _has_in := {}
+
+static func _kind_has_inputs(kind: String) -> bool:
+	var v = _has_in.get(kind)
+	if v == null:
+		v = not inputs({"kind": kind}).is_empty()
+		_has_in[kind] = v
+	return v
 
 static func _wants_inputs(c, b: Dictionary, p: int) -> bool:
 	var d := Defs.bdef(b.kind)

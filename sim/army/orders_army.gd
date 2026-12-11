@@ -265,6 +265,11 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 			return "order queue full"
 		if kind == Kind.RETREAT and x < 0 and S.rally_x[sq] < 0 and S.post_x[sq] < 0:
 			return "no retreat point"
+		if x >= 0 and kind != Kind.ATTACK and _swims(army, sq):
+			# swimmers cross rivers and narrow lakes only: no plan with more open water than SWIM_RUN_MAX tiles in a row
+			var c := _centre(army, sq)
+			if c.x >= 0 and army.los.max_water_run(c.x / SUB, c.y / SUB, x, y, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX:
+				return "too much water to swim (bridges come later)"
 	var gap := 0
 	if MULTI_SPREAD and _ids.size() > 1 and x >= 0 and kind != Kind.PATROL:
 		for sq in _ids:
@@ -309,6 +314,13 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 		if was == 0:
 			_start(army, sq)
 	return ""
+
+## Does any soldier of squad sq swim (Units.swm)?
+func _swims(army, sq: int) -> bool:
+	for u in army.squads.members[sq]:
+		if int(army.swm[u]) != 0:
+			return true
+	return false
 
 # --- Queue ----------------------------------------------------------------------------------------------
 

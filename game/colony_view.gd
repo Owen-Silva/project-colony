@@ -18,6 +18,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const OwnerArt = preload("res://game/art/owner_art.gd")
+const FamilyArt = preload("res://game/art/family_art.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -361,9 +362,9 @@ func _update_building(b: Dictionary) -> void:
 			e.fx.append(m)
 		_bld[b.id] = e
 	var foot := _building_foot(b)
-	if e.s != null:
+	if e.s != null and e.s.position != foot:   # perf-city: write only on a change (a building moves only with the origin)
 		e.s.position = foot
-	if e.sh != null:
+	if e.sh != null and e.sh.position != foot:
 		e.sh.position = foot
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
@@ -427,11 +428,20 @@ func _update_agent(a: Dictionary) -> void:
 	_seen[a.id] = true
 	var e: Dictionary = _ags.get(a.id, {})
 	if e.is_empty():
-		e = {"n": _anim("colonist", "idle"), "sh": _shadow("m"), "ico": null, "last": Vector2.INF, "left": a.id % 2 == 0, "still": 0.0}
+		e = {"n": _anim("colonist", "idle"), "sh": _shadow("m"), "ico": null, "last": Vector2.INF, "left": a.id % 2 == 0, "still": 0.0,
+			"ls": -1, "an": "", "fa": &"", "fl": false}
 		ysort.add_child(e.n)
 		_ags[a.id] = e
 	var n: AnimatedSprite2D = e.n
-	preload("res://game/art/family_art.gd").dress(art, n, a)   # lane families: child / elder look from a.ls (no-op unless it changed)
+	# perf-city: the per-frame node writes below happen only when the value changed (the same picture: a node's
+	# position / rotation / animation / facing only ever come from here). 420 colonists cost ~10 us each before.
+	var ls := int(a.get("ls", 0))
+	if ls != e.ls:
+		FamilyArt.dress(art, n, a)   # lane families: child / elder look from a.ls (no-op unless it changed)
+		if n.get_meta("kind", "") == FamilyArt.KINDS[clampi(ls, 0, 2)]:
+			e.ls = ls                # dressed (else asked again next frame, as before)
+		e.an = ""                    # dress may have replayed the animation and cleared the facing
+		e.fa = &""
 	var vis: bool = not a.inside
 	n.visible = vis
 	e.sh.visible = vis and not a.down
@@ -447,20 +457,30 @@ func _update_agent(a: Dictionary) -> void:
 	e.last = p
 	# hold "moving" for a few frames so walking doesn't flicker between ticks at high FPS
 	e.still = 0.0 if moving else e.still + 1.0
-	n.position = p
-	e.sh.position = p
+	if n.position != p:
+		n.position = p
+		e.sh.position = p
 	var shs: float = CHILD_SHADOW if int(a.get("ls", 0)) == 1 else 1.0   # lane families: child-size shadow (ls 1 = Families.CHILD)
 	if e.sh.scale.x != shs:
 		e.sh.scale = Vector2(shs, shs)
+	var anim := "idle"
 	if a.down:
-		_play(n, "idle")
-		n.rotation = PI * 0.5
+		if n.rotation != PI * 0.5:
+			n.rotation = PI * 0.5
 		n.modulate = Color(1.0, 0.6, 0.6)
 	else:
-		n.rotation = 0.0
-		_play(n, colonist_anim(a, e.still < 6.0))
+		if n.rotation != 0.0:
+			n.rotation = 0.0
+		anim = colonist_anim(a, e.still < 6.0)
 		n.modulate = Color(0.72, 0.86, 1.0) if a.cold > 0 else Color.WHITE
-	_face(n, e.left)
+	if anim != e.an:
+		_play(n, anim)
+		if n.animation == StringName(anim):
+			e.an = anim              # playing it (else tried again next frame, as before)
+	if n.animation != e.fa or e.left != e.fl:
+		_face(n, e.left)
+		e.fa = n.animation
+		e.fl = e.left
 	# goods other than logs ride above the head as their icon (the carry pose holds a log)
 	var show_ico: bool = not a.down and a.carry >= 0 and not HEAVY_LOADS.has(a.carry)   # lane hauling: the pile layer draws heavy loads
 	if show_ico:
@@ -476,7 +496,9 @@ func _update_agent(a: Dictionary) -> void:
 				ysort.add_child(e.ico)
 		if e.ico != null:
 			e.ico.visible = true
-			e.ico.position = p + Vector2(0, 0.5)          # sorts just in front of its carrier
+			var ip := p + Vector2(0, 0.5)                  # sorts just in front of its carrier
+			if e.ico.position != ip:
+				e.ico.position = ip
 			e.ico.offset = Vector2(-8, -48)
 	elif e.ico != null:
 		e.ico.visible = false
@@ -521,11 +543,42 @@ func _update_hero() -> void:
 		var down: bool = sim.hero_down > 0
 		var moving: bool = sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y
 		_pose_hero(n, _hero_shadow, down, moving, sim.hero_swing > 0 or sim.hero_work > 0 and sim.hero_gather >= 0, sim.hero_cold > 0)
+		_hero_wet = not down and _in_water(sim.hero_x, sim.hero_y)
 	else:
 		_pose_hero(n, _hero_shadow, h.down > 0, h.x != h.prev_x or h.y != h.prev_y, h.swing > 0 or h.work > 0 and h.gather >= 0, h.cold > 0)
+		_hero_wet = h.down <= 0 and _in_water(h.x, h.y)
 	if absf(hero_face.x) > 0.01:
 		_hero_left = hero_face.x < 0
 	_face(n, _hero_left)
+	_wet(n, _hero_shadow, _hero_wet, 0)
+
+# --- Swimming (swim lane): a hero in water shows waist-deep (the sprite clipped at the water line and sunk to it),
+# bobbing gently, with a ripple ring round the waist (_hero_extras). Derived from the hero's tile, so every player
+# sees every hero swim with no extra state on the wire.
+const HERO_WAIST := 12.0         # art px above the feet where the water line cuts the hero
+var _hero_wet := false
+static var _wet_mat: ShaderMaterial = null
+
+static func wet_material() -> ShaderMaterial:
+	if _wet_mat == null:
+		var sh := Shader.new()
+		sh.code = "shader_type canvas_item;\nuniform float cut = -12.0;\nvarying float wl_y;\n" \
+			+ "void vertex() { wl_y = VERTEX.y; }\nvoid fragment() { if (wl_y > cut) { discard; } }\n"
+		_wet_mat = ShaderMaterial.new()
+		_wet_mat.shader = sh
+		_wet_mat.set_shader_parameter("cut", -HERO_WAIST)
+	return _wet_mat
+
+func _in_water(x: int, y: int) -> bool:
+	return sim.world.tile(x >> 8, y >> 8) == Defs.Terrain.WATER
+
+func _wet(n: AnimatedSprite2D, sh: Sprite2D, wet: bool, phase: int) -> void:
+	if wet:
+		n.material = wet_material()
+		n.position.y += HERO_WAIST + roundf(sin(Time.get_ticks_msec() * 0.004 + phase) * 1.2)
+		sh.visible = false
+	elif n.material != null:
+		n.material = null
 
 ## One hero's pose (mine and every other player's: the same art and animations).
 func _pose_hero(n: AnimatedSprite2D, sh: Sprite2D, down: bool, moving: bool, attacking: bool, cold: bool) -> void:
@@ -618,7 +671,7 @@ func _update_others() -> void:
 	var n: int = sim.players.size()
 	while _others.size() < n - 1:
 		var nr := {"n": _anim("hero", "idle"), "sh": art.make_sprite("shadow/m"), "left": false, "p": Vector2.ZERO,
-			"on": false, "hp": 0, "down": 0, "swing": 0}
+			"on": false, "hp": 0, "down": 0, "swing": 0, "wet": false}
 		ysort.add_child(nr.n)
 		shadows.add_child(nr.sh)
 		_others.append(nr)
@@ -649,6 +702,8 @@ func _update_others() -> void:
 		_pose_hero(nd, sh, _hv[HV_DOWN] > 0, dx != 0 or _hv[HV_Y] != _hv[HV_PY],
 			_hv[HV_SWING] > 0 or _hv[HV_WORK] > 0 and _hv[HV_GATHER] >= 0, _hv[HV_COLD] > 0)
 		_face(nd, r.left)
+		r.wet = _hv[HV_DOWN] <= 0 and _in_water(_hv[HV_X], _hv[HV_Y])
+		_wet(nd, sh, r.wet, pid)
 		r.p = p
 		r.on = true
 		r.hp = _hv[HV_HP]
@@ -844,16 +899,27 @@ func _draw() -> void:
 
 ## One colony's building marks and its colonists' health bars.
 func _draw_colony_marks(c) -> void:
+	# perf-city: marks wholly off screen are not drawn (the selected building's work-area outline always is). The
+	# picture on screen is the same; MARK_MARGIN covers the bars and icons drawn just outside a footprint.
+	var vr := _view_rect()
 	for b in c.buildings:
-		_draw_building_marks(b)
+		if b.id == selected_id or vr.intersects(Rect2(_tile_pos(b.x, b.y), Vector2(b.w, b.h) * TPX)):
+			_draw_building_marks(b)
 	for a in c.agents:
-		if a.inside:
-			continue
+		if a.inside or not a.down and a.hp >= Defs.COLONIST_HP:
+			continue                     # no bar to draw (checked before the position: most colonists are well)
 		var p := _lerp_pos(a).round()
 		if a.down:
 			_bar(p + Vector2(0, -26), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
 		elif a.hp < Defs.COLONIST_HP:
 			_bar(p + Vector2(0, -34), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
+
+const MARK_MARGIN := 48.0
+
+## The screen in this node's coordinates, grown by MARK_MARGIN (for culling the overlay marks).
+func _view_rect() -> Rect2:
+	var vr: Rect2 = get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
+	return vr.grow(MARK_MARGIN)
 
 ## MP, PvP fog: a rival colony's marks, only on its drawn buildings (explored: update_sprites made them) and over its
 ## colonists in my live vision.
@@ -881,16 +947,23 @@ func _bar(at: Vector2, f: float, col: Color) -> void:
 func _draw_hero_extras() -> void:
 	var h = _my_hero()
 	if h == null:
-		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp)
+		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp, _hero_wet)
 	else:
-		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp)
+		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp, _hero_wet)
 	for r in _others:   # empty at N=1
 		if r.on:
-			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp)
+			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp, r.wet)
 
-func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int) -> void:
+func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int, wet: bool = false) -> void:
 	if down > 0:
 		return
+	if wet:              # swimming: a ripple ring at the water line and a wake ring spreading from it
+		var ph := fposmod(Time.get_ticks_msec() * 0.0009, 1.0)
+		draw_set_transform(at + Vector2(0, -1), 0.0, Vector2(1.0, 0.38))
+		draw_arc(Vector2.ZERO, 15.0 + 8.0 * ph, 0.0, TAU, 28, Color(0.86, 0.95, 1.0, 0.45 * (1.0 - ph)), 2.0)
+		draw_arc(Vector2.ZERO, 11.0, 0.0, TAU, 24, Color(0.86, 0.95, 1.0, 0.85), 2.4)
+		draw_set_transform(Vector2.ZERO)
+		at.y += HERO_WAIST   # the health bar rides down with the sunk sprite
 	if swing > 0:
 		var f := 1.0 - float(swing) / 6.0
 		var ang := face.angle()

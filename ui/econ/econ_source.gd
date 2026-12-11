@@ -51,6 +51,17 @@ func lever_owner(cmd: Dictionary) -> Dictionary:
 		return e.lever_owner(cmd)
 	return EUI.lever_owner_snap(snapshot(), cmd)
 
+## Lane econ-pay: the host building's kind for a public-jobs row ("" with a fake snapshot or no such building).
+## Read-only; the econ keeps only building ids, so the Businesses page asks the colony what a row is.
+func building_kind(bid: int) -> String:
+	if not fake.is_empty() or sim == null:
+		return ""
+	var col = Contract.colony(sim)
+	if col == null or not col.has_method("building"):
+		return ""
+	var b = col.building(bid)
+	return String(b.get("kind", "")) if b is Dictionary else ""
+
 ## Tick to stamp on a command.
 func tick() -> int:
 	if not fake.is_empty() or sim == null:

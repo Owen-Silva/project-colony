@@ -155,7 +155,11 @@ func test_citizens_integ_smoke(t) -> void:
 	t.check(c.cit.household_ids().size() == n_hh, "a birth makes no household")
 	s.families.policy = "open"
 	var before: int = c.agents.size()
+	# lane cit-idle4: idle_mode bit 256 lets in only as many as there are public beds nobody needs (none in this
+	# 8-minute town; tests/test_cit_idle4.gd covers it). The household founding is under test here: the old room rule.
+	c.cit.idle_mode &= ~256
 	var got: int = s.families.accept_migrants({"adults": 2, "children": 1, "elders": 0})
+	c.cit.idle_mode |= 256
 	var hhs := {}
 	for i in range(before, c.agents.size()):
 		hhs[int(c.agents[i].get("hh", 0))] = true

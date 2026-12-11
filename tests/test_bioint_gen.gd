@@ -37,10 +37,12 @@ func test_bioint_create_new_world_is_gen2(t) -> void:
 	t.check(Sim.GEN_GAME == 2 and Sim.gen_new_worlds == 1, "GEN_GAME %d, sim default %d" % [Sim.GEN_GAME, Sim.gen_new_worlds])
 	var s = Main.new_sim(5, Defs.Difficulty.CHILL, 0)
 	t.check(s.world.gen_ver == 2, "Create New World (main.new_sim) lands gen 2 (got %d)" % s.world.gen_ver)
-	t.check(s.world.biome_set().size() >= 4 and s.world.biome_set()[0] == 0, "a biome planet, slot 0 temperate: %s" % [
-		Array(s.world.biome_set())])
+	var bs: PackedByteArray = s.world.biome_set()
+	t.check(bs.size() >= 8 and (not bs.has(0) or bs[0] == 0), "a biome planet (BIO-WIDE 8-14), temperate in slot 0 when rolled: %s" % [
+		Array(bs)])
 	var h := _hero(s)
-	t.check(s.world.biome(h.x, h.y) == 0, "the landing is temperate")
+	t.check(bs.has(s.world.biome(h.x, h.y)) and not [2, 6, 8, 9].has(s.world.biome(h.x, h.y)),
+		"the landing is a mild rolled biome (not desert, tundra, volcanic or badlands): %d" % s.world.biome(h.x, h.y))
 	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
 	t.check(int(d["sim"].get("gen", 0)) == 2, "its save records gen 2")
 	var s1 = Main.new_sim(5, Defs.Difficulty.CHILL, 0, 1)

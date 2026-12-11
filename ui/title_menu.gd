@@ -85,6 +85,15 @@ var _instant_btn: Button
 var _citizens_box: HBoxContainer   # lane cit-bal: the citizens toggle (survival worlds; bound to prefs.citizens)
 var _citizens_btn: Button
 var _type_label: Label
+# Lane exchange-start: dev builds only (game/dev_build.gd dev_starts()): a survival world may start as the Developed
+# city (sim/dev_city.gd). Saved in meta.json as the optional key dev_start "city".
+var survival_start := "fresh"
+var _sv_start_box: HBoxContainer
+var _sv_start_buttons: Array = []
+const DevBuild = preload("res://game/dev_build.gd")
+const SURVIVAL_STARTS := ["fresh", "city"]
+const SURVIVAL_START_NAMES := ["New landing", "Developed city (everything built)"]
+const CITY_TEXT := "Dev: a citizens city with every tech, every building, ~420 colonists (2,100 citizens) and the stock exchange open after its econ years. Stocks are finite (two weeks). Takes a few seconds to build."
 const WORLD_TYPES := ["survival", "sandbox"]
 const WORLD_TYPE_NAMES := ["Survival", "Sandbox"]
 const SANDBOX_STARTS := ["empty", "town"]
@@ -653,6 +662,10 @@ func _page_create() -> Control:
 	_type_buttons = _choice_buttons(trow, "Type_", WORLD_TYPE_NAMES, func(i: int): set_world_type(WORLD_TYPES[i]))
 	_type_label = _label(v, "", 15)
 	_type_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sv_start_box = _field_row(v, "Start")          # lane exchange-start (dev builds only)
+	_sv_start_box.name = "SurvivalStartRow"
+	_sv_start_buttons = _choice_buttons(_sv_start_box, "SvStart_", SURVIVAL_START_NAMES,
+		func(i: int): set_survival_start(SURVIVAL_STARTS[i]))
 	_sandbox_box = VBoxContainer.new()
 	_sandbox_box.name = "SandboxOptions"
 	_sandbox_box.add_theme_constant_override("separation", 10)
@@ -756,9 +769,22 @@ func set_world_type(t: String) -> void:
 	_type_label.text = TYPE_TEXT[world_type]
 	_sandbox_box.visible = world_type == "sandbox"
 	_citizens_box.visible = world_type != "sandbox"   # a sandbox world keeps the old colony
+	set_survival_start(survival_start)
 	set_sandbox_start(sandbox_start)
 	set_instant_build(instant_build)
 	_show_citizens()
+
+## Lane exchange-start: the survival Start row (dev builds only; hidden, and "fresh", otherwise). The Developed city is
+## always a citizens world, so the Citizens toggle hides while it is picked.
+func set_survival_start(st: String) -> void:
+	var shown := DevBuild.dev_starts()
+	survival_start = st if shown and SURVIVAL_STARTS.has(st) else "fresh"
+	for j in _sv_start_buttons.size():
+		_sv_start_buttons[j].set_pressed_no_signal(SURVIVAL_STARTS[j] == survival_start)
+	_sv_start_box.visible = shown and world_type == "survival"
+	var city := world_type == "survival" and survival_start == "city"
+	_type_label.text = CITY_TEXT if city else TYPE_TEXT[world_type]
+	_citizens_box.visible = world_type != "sandbox" and not city
 
 func set_sandbox_start(st: String) -> void:
 	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
@@ -825,6 +851,7 @@ func _open_create() -> void:
 	set_difficulty(Defs.Difficulty.CHILL)
 	sandbox_start = "town"
 	instant_build = true
+	survival_start = "fresh"
 	set_world_type("survival")
 	_update_preview()
 	_name_edit.grab_focus()
@@ -872,6 +899,9 @@ func create_from_page() -> String:
 		meta["sandbox_start"] = sandbox_start
 		meta["instant_build"] = instant_build
 		store.save_meta(meta)
+	elif survival_start == "city" and DevBuild.dev_starts():   # lane exchange-start (dev builds only)
+		meta["dev_start"] = "city"
+		store.save_meta(meta)
 	if _host_new:                                # MP-UI: "New World to Host": names (first time), then host it
 		_host_new = false
 		begin_host(String(meta.id))
@@ -881,13 +911,14 @@ func create_from_page() -> String:
 
 ## Test hook: fill the Create New World form and press Create. planet "" = keep the generated one.
 func create_from_form(name: String, seed_text: String, difficulty: int, planet: String = "", type: String = "survival",
-		start: String = "town", instant: bool = true) -> String:
+		start: String = "town", instant: bool = true, sv_start: String = "fresh") -> String:
 	show_page("create")
 	_name_edit.text = name
 	_seed_edit.text = seed_text
 	_seed_changed()
 	set_difficulty(difficulty)
 	set_world_type(type)
+	set_survival_start(sv_start)
 	set_sandbox_start(start)
 	set_instant_build(instant)
 	if planet != "":

@@ -26,14 +26,14 @@ func test_biomes_land_gen2_share(t) -> void:
 		var y: int = s.hero_y / Defs.SUB
 		var n: int = s.landing_temperate(x, y)
 		print("BIOLAND seed %d landing (%d, %d) temperate %d/%d = %d%%" % [sd, x, y, n, Sim.LAND_BOX_AREA, n * 100 / Sim.LAND_BOX_AREA])
-		t.check(s.world.gen_ver == 2 and s.world.biome(x, y) == Biomes.B.TEMPERATE, "seed %d lands on TEMPERATE" % sd)
-		t.check(n * 100 >= Defs.LANDING_TEMPERATE_PCT * Sim.LAND_BOX_AREA, "seed %d landing box >= %d%% temperate (%d/%d)" % [
+		t.check(s.world.gen_ver == 2 and Biomes.land_mild(s.world.biome(x, y)), "seed %d lands on a mild biome (BIO-WIDE: not harsh)" % sd)
+		t.check(n * 100 >= Defs.LANDING_TEMPERATE_PCT * Sim.LAND_BOX_AREA, "seed %d landing box >= %d%% mild (%d/%d)" % [
 			sd, Defs.LANDING_TEMPERATE_PCT, n, Sim.LAND_BOX_AREA])
 		# MP joiner's site test round the same spot keeps the same rules
 		var got: Array = Player._land_site(s, x, y)
 		var p: Vector2i = got[0]
-		t.check(p.x >= 0 and s.world.biome(p.x, p.y) == Biomes.B.TEMPERATE
-			and Sim.land_share_ok(s.landing_temperate(p.x, p.y)), "seed %d _land_site passes temperate + share (%s)" % [sd, p])
+		t.check(p.x >= 0 and Biomes.land_mild(s.world.biome(p.x, p.y))
+			and Sim.land_share_ok(s.landing_temperate(p.x, p.y)), "seed %d _land_site passes mild + share (%s)" % [sd, p])
 
 func test_biomes_land_share_math(t) -> void:
 	t.check(Defs.LANDING_TEMPERATE_RADIUS == 64 and Sim.LAND_BOX_AREA == 16641, "landing box is 129 x 129")

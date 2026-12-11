@@ -145,6 +145,31 @@ nobody who had a job starts unemployed. After the normal charter steps 1-4, `_ha
 3. Records `econ.cit_hand = {claims_value, capital, goods[RES], rows: [[bid, fid, owner_hid, serial]], tick}`.
    Reads: `econ.firm_of_building(bid) -> fid or -1`, `econ.handover_firms() -> [[bid, fid, owner_hid]]`
    (rows whose firm is dead or reused, by serial, are skipped).
+4. (Lane econ-balance) Trims the state to the public posts its people fill (`_trim_public`): for each working class
+   the GOV `em_want` drops to what GOV still employs after step 2, and the excess comes off `gov.pub_jobs` rows from
+   the last row back, the camp crew (sector < 0) first, then the rest; a row trimmed to 0 stays (its building keeps
+   its name on the page). Without it the camp crew kept its pre-handover posts (130 LAB wanted, 24 held in the seed-7
+   town), and those permanent vacancies won the vacancy-weighted match every day, draining the family firms to the
+   state. Later `set_jobs` commands and the pay freeze (`_pub_posts`) work on the trimmed rows as before.
+5. (Lane econ-balance) From then on the state gives way to the family firms (`gov._cit_yield`, run by `_pub_posts`
+   each day): when the firms' class-c posts still open after the day's match exceed the class's unemployed, GOV
+   lowers its class-c `em_want` (laying off, cause POLICY) by that excess, at most `PUB_YIELD_BP` (10 %) of its
+   headcount a day and at least 1, never below `PUB_KEEP_BP` (half) of its posts (`_pub_auth`, the trimmed rows).
+   Public headcount never quits (`QUIT_BP` of a few dozen workers truncates to 0), so without it the skilled class
+   stayed in the state (54 of 59 in the seed-7 town) and the mill and the bakery (half skilled) could not hire.
+   `pub_jobs` rows are not changed, so a pay raise re-posts them (one day of re-hiring a quarter at most).
+
+After the handover the state trading office (model 3.5, `gov._state_office`) never undercuts the families' firms
+(3.5a): for a good that a producing firm makes (`firms.producers(si) > 0`: ACTIVE, DISTRESS or MOTHBALL), the office
+keeps at most the demand the firms leave unmet on offer, `gov.cit_unmet(e, g)` = a day's demand (sum of
+`market.dem_cat` over every category but GOV, or today's `dcat_d` so far when larger) less the firms' units on offer
+and their planned output for a day (`firms.sector_rate_h(si) x 24`), and takes the rest of its offer back into colony
+storage. The trim runs on every daily slice, whichever branch follows (refill to reserve, in the band, or selling), so an
+offer left from an earlier day never stays above today's unmet demand. (The first cut, `mulbp(sales_ema, short_bp)`, starved the market: sales are capped by what is on offer, so
+with the firms still unstaffed right after the charter it was 0 and nothing sold at all.) Sales split pro rata by units on offer, so the public stockpile (reserve 0 for every
+non-meal good) took most of every sale and its cover sank the price: farms, the mill, woodcutters, the quarry, the
+sawmill, the mason and the weaver mothballed. Goods no firm makes, shortages (bids, tenders) and every non-citizens
+world (`econ.cit_hand` empty) keep the 3.5 office unchanged. Neither rule adds saved state.
 
 Unchartered and non-citizens worlds never see these keys, so their saves and hashes are unchanged.
 

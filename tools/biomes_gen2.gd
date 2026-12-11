@@ -33,6 +33,11 @@ func _initialize() -> void:
 			worst_x = maxf(worst_x, c[3])
 			worst_ms = maxf(worst_ms, c[2])
 			worst_ratio = maxf(worst_ratio, c[1] / c[4])
+		# BIO-WIDE: the same seed's new-world planet (10-12 biomes, Climate.roll_start_set_wide)
+		var gw = WorldGen.new(s, 2, Climate.roll_start_set_wide(s))
+		var cw: Array = TG.gen2_cost(WorldGen.new(s), gw, chunks, 3)
+		print("GEN2 cost seed %d wide(%d): gen1 %.3f ms gen2 %.3f ms extra %.3f ms = %.4f x cal (cal %.2f ms) gen2/cal %.4f" % [
+			s, gw.climate.biomes.size(), cw[0], cw[1], cw[2], cw[3], cw[4], cw[1] / cw[4]])
 	var bad := []
 	for row in TG.gen2_landings(10, true):
 		print("GEN2 landing seed %d (%d, %d) %s gen %d | set %s | round it: %s" % [row[0], row[1], row[2],

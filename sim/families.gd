@@ -310,6 +310,10 @@ func accept_migrants(group: Dictionary) -> int:
 	else:
 		room = maxi(0, int(c.housing_capacity()) + MIGRANT_OVERFLOW - pop)
 	room = mini(room, Defs.POP_MAX - pop)
+	if c.cit != null and (int(c.cit.idle_mode) & 256) != 0:
+		# Lane cit-idle4 (bit 256): in a citizens town nobody sleeps rough on arrival: only as many as there are beds
+		# a newcomer could sleep in (public beds nobody needs), the rest of the group is turned away.
+		room = mini(room, int(c.cit_host.newcomer_beds()))
 	if room <= 0:
 		return 0
 	na = mini(na, room)
@@ -470,7 +474,14 @@ func _refresh_day(c, t: int) -> void:
 
 func _compute_pull(c) -> int:
 	var pop: int = c.population()
-	var beds := mini(PULL_BEDS, maxi(0, int(c.housing_capacity()) - pop) * PULL_BEDS / 6)
+	var free_beds: int = maxi(0, int(c.housing_capacity()) - pop)
+	# Lane cit-idle4 (idle_mode bit 256; round 3, default s11 Hard: 17 of 18 deaths were newcomer households with no
+	# home, asleep outside, while capacity - pop said beds were free: they were family beds, and a family home sleeps
+	# only its own family): count only the beds a newcomer could sleep in tonight, and gate every part by them (below).
+	var gate: bool = c.cit != null and (int(c.cit.idle_mode) & 256) != 0
+	if gate:
+		free_beds = int(c.cit_host.newcomer_beds())
+	var beds := mini(PULL_BEDS, free_beds * PULL_BEDS / 6)
 	var food := 0
 	if c.hunger == 0:
 		food = mini(PULL_FOOD, int(c.food_meals()) * PULL_FOOD / (maxi(1, pop) * 20))
@@ -479,7 +490,16 @@ func _compute_pull(c) -> int:
 		if b.done:
 			open += maxi(0, int(c.def(b.kind).get("cap", 0)) - int(b.workers))
 	var jobs := mini(PULL_JOBS, maxi(0, open - int(c.idle_count())) * PULL_JOBS / 5)
+	if c.cit != null and (int(c.cit.idle_mode) & 32) != 0:
+		# Lane cit-idle2 (round 2, s11 Hard: open jobs drew 44 settlers vs 16, and homeless groups of 3 died outside):
+		# a job draws a newcomer only as far as a bed waits (full at 6 free beds, as the beds part)
+		# round 2c (s11 player: homeless groups kept coming to a full town for its public food): the food part too
+		var bed_k: int = mini(6, free_beds)
+		jobs = jobs * bed_k / 6
+		food = food * bed_k / 6
 	var safety := maxi(0, PULL_SAFETY - 5 * _bad.size() - 10 * _raids.size())
+	if gate:
+		safety = safety * mini(6, free_beds) / 6   # cit-idle4: a safe town with no bed draws nobody either
 	var p := beds + food + jobs + safety
 	if c.hunger > 0:
 		p /= PULL_HUNGRY_DIV          # lane civlife: a hungry colony draws almost nobody (was: only its food part 0)

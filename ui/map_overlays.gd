@@ -195,6 +195,8 @@ func unit_at(sp: Vector2, want_mine: bool) -> int:
 			continue
 		if (army.faction[u] == fac) != want_mine:
 			continue
+		if not want_mine and main != null and main.has_method(&"fog_hides_tile") and main.fog_hides_tile(Vector2i(army.x[u] / Defs.SUB, army.y[u] / Defs.SUB)):
+			continue   # lane world-fog: a foreign unit under my fog can't be picked
 		var p := to_screen(army.x[u] / float(Defs.SUB), army.y[u] / float(Defs.SUB))
 		var d := p.distance_squared_to(sp)
 		if d <= bd:
