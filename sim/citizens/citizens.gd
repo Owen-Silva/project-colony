@@ -48,7 +48,7 @@ var _tick := 0
 var _acc := 0                          # review accumulator
 var _cursor := 0                       # last hid reviewed on the clock
 var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
-## Lane v021-citperf (plan 1.7 worst-tick budget, jobs on only): a review runs in phases, one a tick (pair / grants /
+## Lane v021-citperf (plan 1.7 worst-tick budget, jobs on only): a clock review runs in phases, one a tick (pair / grants /
 ## crew trim + jobs.credit, then housing, the work pass, the project pick, its work pass, the owner review + gov),
 ## each phase on a fresh snapshot (no choices scratch is held between ticks), never on the host's staff tick.
 ## A whole review measured 0.4-1.7 ms in one tick; a phase is about a fifth of that. Jobs off: one-shot _review.
@@ -368,27 +368,31 @@ func _queue(hid: int) -> void:
 	if hid > 0 and not _evq.has(hid):
 		_evq.append(hid)
 
-## Lane v021-citperf, jobs on: the review clock and the event queue start phased reviews; a review in progress runs
-## its next phase. The host's staff tick runs no phase (that tick already carries the staff step). True only on the
-## project-pick phase (3): that tick's heavy job, so the planner slice, the market's next household and the jobs fill
-## wait a tick, once per review as with the one-tick review. Why only phase 3 (lane v021-citperf2, 12-11): the other
-## phases cost ~0.1 ms on average (measure 2d1efe: cit.prof 11..24 over 12117 phase ticks), and holding the planner,
-## market and jobs fill on all six phase ticks slowed young towns (soak 7e81c0: no family shelter by tick 900, day-7
-## hires not kept to day 10). The project pick is the costly phase (up to ~0.6 ms).
+## Lane v021-citperf, jobs on: the review clock starts phased reviews; a review in progress runs its next phase, one
+## a tick, never on the host's staff tick (that tick already carries the staff step; with 6 families the clock lands
+## on it every time). True only on the project-pick phase (3): that tick's heavy job, so the planner slice, the
+## market's next household and the jobs fill wait a tick, once per review as with the one-tick review.
+## Event reviews stay one-shot (_review, as with jobs off) and wait only while a phased clock review is in progress.
+## Why (lane v021-citperf2, 12-11): the clock reviews were the over-budget ticks (measure 4604fa: 0.5-1.0 ms each, on
+## the staff tick; event reviews over budget 12-33 ticks in 60 days), while phasing the event queue too cut its
+## drain from one review a tick to one per ~6 ticks, which slowed young towns' crew calls and site hand-offs (soak
+## 7e81c0 and 456e20: no family shelter by tick 900, test_jobs_balance_town_hires' day-7 hires; the base d6ab42ea
+## passes all three). Only phase 3 is heavy: the other phases cost ~0.1 ms on average (measure 2d1efe).
 func _phased_step(n: int, tick: int) -> bool:
 	if n > 0:
 		_acc += n
 		if _acc >= 2 * DC.REVIEW_TICKS:
 			_acc = 2 * DC.REVIEW_TICKS - 1          # a review in progress delays the clock, it never stacks reviews
-	if tick % RV_STAFF == RV_STAFF - 1:
-		return false
+	var staff := tick % RV_STAFF == RV_STAFF - 1
 	var pon := prof_clock.is_valid()
 	if _rv_hid >= 0:
+		if staff:
+			return false
 		if pon:
 			prof[7] += 1
 		var ph := _rv_ph
 		return _rv_phase() and ph == 3
-	if n > 0 and _acc >= DC.REVIEW_TICKS:
+	if n > 0 and _acc >= DC.REVIEW_TICKS and not staff:
 		_acc -= DC.REVIEW_TICKS
 		if _rv_begin(_next_hid(), false):
 			if pon:
@@ -399,10 +403,10 @@ func _phased_step(n: int, tick: int) -> bool:
 			break
 		var e: int = _evq[0]
 		_evq.remove_at(0)
-		if _rv_begin(e, true):
+		if _review(e, true):
 			if pon:
 				prof[7] += 1
-			return false
+			return true
 	return false
 
 ## Phase 0 of a phased review: what _review does before ch.review (pair, plan site check, grant, crew trim, the
