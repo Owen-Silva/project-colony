@@ -1,9 +1,10 @@
-PROJECT COLONY v0.1.5 - early playtest build (Mac)
+PROJECT COLONY v0.2.0 - early playtest build (Mac)
 ==================================================
 
 This is an early test version. Expect bugs, rough edges and missing
 features. Your saves are kept when the game updates, but very early
 builds may now and then need you to start a new world.
+Not meant for children under 13.
 
 It runs on Apple Silicon Macs (macOS 13 Ventura or newer) and on
 Intel Macs (macOS 11 Big Sur or newer).
@@ -35,6 +36,10 @@ itself. If the game is not in your Applications folder, the button
 says so instead: move the game to Applications and open it again, or
 download the new version yourself.
 
+MULTIPLAYER
+Multiplayer is in early testing; a server for friends to join is coming
+next. Everyone in a world needs the same version of the game.
+
 WHERE YOUR SAVES ARE
 Your worlds are saved here:
   ~/Library/Application Support/Godot/app_userdata/Project Colony/worlds/
@@ -63,7 +68,9 @@ MAIN CONTROLS
   P                    pause      - and =   game speed
   Control + scroll     zoom (the Control key, not Command)
   F1                   hide the HUD    F2  screenshot
-                       (on a Mac keyboard hold fn for F1 / F2)
+                       (on a Mac keyboard hold fn for F1, F2 and F4)
+  L                    letters to other players (multiplayer)
+  F4                   ask the helper how the game works
   Esc                  close menus / pause menu (Save & Quit is there)
 The full list is in the game: press 9 (More), then Controls.
 

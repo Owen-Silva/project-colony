@@ -1,9 +1,10 @@
-PROJECT COLONY v0.1.5 - early playtest build (Windows, 8 December 2026)
-=======================================================================
+PROJECT COLONY v0.2.0 - early playtest build (Windows, 11 December 2026)
+========================================================================
 
 This is an early test version. Expect bugs, rough edges and missing
 features. Your saves are kept when the game updates, but very early
 builds may now and then need you to start a new world.
+Not meant for children under 13.
 
 HOW TO START IT
 1. Unzip this folder anywhere (for example your Desktop).
@@ -19,6 +20,10 @@ WINDOWS WILL PROBABLY WARN YOU
 The game isn't signed with a paid certificate, so Windows SmartScreen
 shows a blue box saying "Windows protected your PC". To run it:
 click "More info", then click "Run anyway". You only have to do this once.
+
+MULTIPLAYER
+Multiplayer is in early testing; a server for friends to join is coming
+next. Everyone in a world needs the same version of the game.
 
 WHERE YOUR SAVES ARE
 Your worlds are saved here:
@@ -47,6 +52,8 @@ MAIN CONTROLS
   P                    pause      - and =   game speed
   Ctrl + mouse wheel   zoom
   F1                   hide the HUD    F2  screenshot
+  L                    letters to other players (multiplayer)
+  F4                   ask the helper how the game works
   Esc                  close menus / pause menu (Save & Quit is there)
 The full list is in the game: press 9 (More), then Controls.
 
