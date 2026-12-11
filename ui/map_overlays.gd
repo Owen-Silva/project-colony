@@ -920,8 +920,33 @@ func _cursor_label(label: String, hint: String, col: Color) -> void:
 		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	var at := _mouse + Vector2(10.0, 18.0) * k
 	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))
+	at = _off_wp_labels(at, w, fs, k)
 	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
+
+## v0.2.1 polish: on the map the two-line cursor label (title + hint, baseline `at`, `w` wide) never sits on a
+## waypoint's name (the patrol hint covered "Home"): it slides down past the name boxes map_view drew last frame.
+func _off_wp_labels(at: Vector2, w: float, fs: int, k: float) -> Vector2:
+	if not _in_map() or not main.map_view.has_method("wp_label_boxes"):
+		return at
+	var off: Vector2 = main.map_view.overlay_origin() - root.global_position
+	return label_clear_of(at, w, _font.get_ascent(fs), 2.0 * fs + 2.0 * k, main.map_view.wp_label_boxes(), off, 2.0 * k)
+
+## Baseline `at` of a label block (`asc` above the baseline, `h` tall, `w` wide) moved down until the block clears
+## every box (boxes + `off` = this canvas's coordinates) by `gap`. Pure (tests); a few rect tests, no allocation.
+static func label_clear_of(at: Vector2, w: float, asc: float, h: float, boxes: Array[Rect2], off: Vector2, gap: float) -> Vector2:
+	for _pass in boxes.size() + 1:
+		var hit := false
+		var blk := Rect2(at.x, at.y - asc, w, h)
+		for b: Rect2 in boxes:
+			var r := Rect2(b.position + off, b.size)
+			if r.grow(gap).intersects(blk):
+				at.y = r.end.y + gap + asc
+				hit = true
+				break
+		if not hit:
+			break
+	return at
 
 func _draw_place() -> void:
 	var size := Vector2i.ONE
@@ -951,6 +976,7 @@ func _draw_place() -> void:
 		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	var at := _mouse + Vector2(10.0, 18.0) * k
 	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))   # near the right edge it stays on screen
+	at = _off_wp_labels(at, w, fs, k)
 	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_TEXT if _why != "" else TEXT)
 	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
 

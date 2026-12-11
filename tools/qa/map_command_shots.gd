@@ -22,6 +22,8 @@ const OA = preload("res://sim/army/orders_army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Chips = preload("res://ui/squad_chips.gd")
 const Industry = preload("res://sim/industry.gd")
+const GT = preload("res://ui/game_theme.gd")
+const PF = preload("res://ui/theme/pixel_font.gd")
 
 var main
 var out := "shots"
@@ -322,6 +324,7 @@ func _shot(name: String) -> void:
 	print("MC SHOT %s %dx%d map %s panel %s rect %s rows %d tool '%s' selected %s orders %s" % [name, img.get_width(),
 		img.get_height(), main.map_view.visible, P.visible if P != null else false, pr, P.rows.size() if P != null else 0,
 		main.army_overlay.active_tool(), main.squad_chips.selected, _sqs.map(func(sq): return _order_name(int(sq)))])
+	_check_banner_and_hint(name)
 	if P == null or not P.visible:
 		return
 	var vp := Vector2(root.get_window().size)
@@ -333,3 +336,39 @@ func _shot(name: String) -> void:
 	var ch = main.squad_chips
 	if ch.root.visible and pr.intersects(ch._row.get_global_rect()):
 		print("MC OVERLAP %s panel on the chip strip %s" % [name, ch._row.get_global_rect()])
+
+## v0.2.1 polish: on the map the STORAGE FULL banner is a strip that keeps off the map's centre, the ARMY panel and the
+## waypoint list; the cursor label's spot (map_overlays.label_clear_of) is off every waypoint name.
+func _check_banner_and_hint(name: String) -> void:
+	if not main.map_view.visible:
+		return
+	var br: Rect2 = main.hud_survival.banner_rect() if main.hud_survival != null else Rect2()
+	print("MC BANNER %s %s" % [name, br])
+	if br.has_area():
+		var vp := Vector2(root.get_window().size)
+		if br.grow(-1.0).has_point(vp * 0.5):
+			print("MC OVERLAP %s storage banner on the map centre %s" % [name, br])
+		for n in [main.army_overlay.panel, main.map_view.find_child("WaypointPanel", true, false)]:
+			if n is Control and n.is_visible_in_tree() and br.grow(-1.0).intersects(n.get_global_rect()):
+				print("MC OVERLAP %s storage banner on %s %s" % [name, n.name, n.get_global_rect()])
+	# The goal strip / "Goals" button keeps off the map cards and the squad chips (ui/goal_cards.gd map_rects).
+	var al = main.get_node_or_null("Alerts")
+	var g = al.goal_ui if al != null else null
+	if g != null and (g.col.is_visible_in_tree() or g.wait_btn.is_visible_in_tree()):
+		print("MC GOALS %s %s %s" % [name, g.shown, g.placed])
+		for r: Rect2 in g.map_rects():
+			if g.placed.grow(-1.0).intersects(r):
+				print("MC OVERLAP %s goal %s on a map card %s" % [name, g.shown, r])
+	var ov = main.army_overlay
+	if ov.active_tool() == "" or ov._font == null or not main.map_view.has_method("wp_label_boxes"):
+		return
+	var k := float(GT.ui_scale)
+	var fs: int = PF.size_for(GT.ui_scale)
+	var font: Font = ov._font
+	var at: Vector2 = ov._mouse + Vector2(10.0, 18.0) * k
+	at = ov._off_wp_labels(at, 400.0 * k, fs, k)
+	var blk := Rect2(at.x, at.y - font.get_ascent(fs), 400.0 * k, 2.0 * fs + 2.0 * k)
+	var off: Vector2 = main.map_view.overlay_origin()
+	for b: Rect2 in main.map_view.wp_label_boxes():
+		if Rect2(b.position + off, b.size).intersects(blk):
+			print("MC OVERLAP %s cursor label on a waypoint name %s" % [name, b])

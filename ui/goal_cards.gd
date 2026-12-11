@@ -447,7 +447,7 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 		var t: Rect2 = main.hud.toast_box.get_global_rect()
 		if t.has_area() and _cols_meet(t, span):
 			top = maxf(top, t.end.y + GAP * k)
-	for r: Rect2 in sides:
+	for r: Rect2 in sides + map_rects():
 		if r.has_area() and _cols_meet(r, span) and r.end.y > top and r.position.y < bottom:
 			if r.get_center().y > (top + bottom) * 0.5:
 				bottom = minf(bottom, r.position.y - GAP * k)
@@ -468,6 +468,21 @@ func side_rects() -> Array:
 	var hc = main.get("hud_colony") if main != null else null
 	if hc != null and hc.has_method("side_rects"):
 		out.append_array(hc.side_rects())
+	return out
+
+## The map screen's cards the goal UI never covers (lane v021-mcpolish): the "banner_dodge" group (the army panel, the
+## waypoint list) and the squad chip strip, as screen rects. _room stacks the column above/below them like the side
+## panels; with no room left a waiting strip shows the small "Goals" button. Empty off the map. Shots read it too.
+func map_rects() -> Array:
+	var out: Array = []
+	if main == null or not is_inside_tree():
+		return out
+	for n in get_tree().get_nodes_in_group(&"banner_dodge"):
+		if n is Control and n.is_visible_in_tree():
+			out.append((n as Control).get_global_rect())
+	var sc = main.get("squad_chips")
+	if sc != null and is_instance_valid(sc) and sc.get("_row") is Control and (sc._row as Control).is_visible_in_tree():
+		out.append((sc._row as Control).get_global_rect())
 	return out
 
 ## The column's left edge: x0, moved right past every open LEFT side panel (its middle in the screen's left half)

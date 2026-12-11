@@ -7,7 +7,6 @@ extends Control
 ## are never selectable. Reads the sim; every order is a command the overlay (or the chips) emits.
 
 const AD = preload("res://sim/army/army_defs.gd")
-const OA = preload("res://sim/army/orders_army.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -105,17 +104,9 @@ static func lead_cls(army, sq: int) -> int:
 	var k: int = army.kind[u]
 	return int(AD.UNITS[k].cls) if k >= 0 and k < AD.UNITS.size() else -1
 
-## What the squad is doing: its running queued order (orders_army.gd) or else its plain op ("idle", "hold", ...).
+## What the squad is doing: SquadChips.order_name, the same word the squad's chip shows (one source of truth).
 static func order_name(army, sq: int) -> String:
-	var O = army.get("orders")
-	if O != null and O.queue_len(sq) > 0:
-		var k: int = O.head_kind(sq)
-		if k == OA.Kind.BLOCKADE:
-			return "block"
-		if k >= 0 and k < OA.KIND_NAMES.size():
-			return String(OA.KIND_NAMES[k])
-	var op: int = army.squads.op[sq]
-	return String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "idle"
+	return SquadChips.order_name(army, sq)
 
 # --- Layout -------------------------------------------------------------------------------------------------
 
