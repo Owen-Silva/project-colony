@@ -9,6 +9,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const RES := DC.RES
 const TIERS := DC.TIERS
+const Housing = preload("res://sim/citizens/housing.gd")
 
 var cap := 1                              # slots allocated (hid < cap)
 var alive := PackedByteArray([0])
@@ -34,6 +35,9 @@ var founded := PackedInt64Array([0])      # tick it was founded
 var members: Array = [PackedInt32Array()]   # Array of PackedInt32Array (ascending agent ids)
 var reasons: Array = [PackedStringArray()]  # last DC.REASONS_KEPT decision lines, newest last
 var next_crest := 1
+## v0.2.1 housing (lane v021-H1): spare houses for sale / to let (housing.gd). Null while jobs are off and until the
+## first record; saved under "housing" and hashed as a trailing row only when non-empty (jobs off: byte-identical).
+var housing = null
 var _ids := PackedInt32Array()
 var _ids_dirty := true
 
@@ -196,6 +200,8 @@ func to_save() -> Dictionary:
 	if pet_answered():                      # lane gov-laws: optional keys (an old save loads them as 0)
 		d["pet_granted"] = Array(pet_granted)
 		d["pet_quiet"] = Array(pet_quiet)
+	if housing != null and not housing.is_empty():   # lane v021-H1: optional key (jobs on only)
+		d["housing"] = housing.to_save()
 	return d
 
 func from_save(d: Dictionary) -> void:
@@ -222,6 +228,10 @@ func from_save(d: Dictionary) -> void:
 	petition = PackedStringArray(_strs(d.get("petition", []), n))
 	pet_granted = PackedInt32Array(_ints(d.get("pet_granted", []), n))
 	pet_quiet = PackedInt32Array(_ints(d.get("pet_quiet", []), n))
+	housing = null
+	if d.has("housing"):
+		housing = Housing.new()
+		housing.from_save(d["housing"])
 	var mem: Array = d.get("members", [])
 	var why: Array = d.get("reasons", [])
 	for h in cap:
@@ -288,4 +298,12 @@ func canonical() -> Array:
 		for k in TIERS:
 			s.append(sat[h * TIERS + k])
 		out.append(s)
+	if housing != null and not housing.is_empty():   # lane v021-H1: trailing row, jobs on only
+		out.append(housing.canonical())
 	return out
+
+## Lane v021-H1: the housing registry, made on first use (callers check jobs_on).
+func hs():
+	if housing == null:
+		housing = Housing.new()
+	return housing

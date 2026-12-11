@@ -16,6 +16,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const Housing = preload("res://sim/citizens/housing.gd")
 
 const RES := DC.RES
 const BP := DC.BP
@@ -71,6 +72,7 @@ var _bn := PackedInt32Array([0, 0])   # the best option's name as [job, target] 
 var _sv := -1
 var _sn := PackedInt32Array([0, 0])   # the next best's
 var _cv := -1
+var _spec := false                    # lane v021-H1: the next _start is a housebuilder's house (to sell or let)
 
 func _init() -> void:
 	v.resize(RES)
@@ -87,6 +89,11 @@ func review(c, h: int, tick: int) -> int:
 	_snapshot(h)
 	_needs(-1)
 	_values()
+	# v0.2.1 housing (lane v021-H1): rent, sales, finished home plans and moves, once per review (never per tick)
+	if c.jobs_on and c.hh.housing != null and c.hh.housing.review(c, self, h, tick) != 0:
+		_snapshot(h)
+		_needs(-1)
+		_values()
 	var made := _work_pass(tick)
 	if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick):
 		made += 1
@@ -167,6 +174,12 @@ func _snapshot(h: int) -> void:
 			beds = int(b.get("beds", 0))
 			home_level = int(DC.HOME_LEVEL.get(kind, 0))
 			home_pos = Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))
+	if _c.jobs_on and home_bid != 0 and home_level == 0:   # lane v021-H1: a rented home (another family owns it)
+		var rh: Dictionary = host.cit_building(home_bid)
+		if not rh.is_empty():
+			beds = int(rh.get("beds", 0))
+			home_level = int(DC.HOME_LEVEL.get(str(rh.get("kind", "")), 0))
+			home_pos = Vector2i(int(rh.get("x", 0)), int(rh.get("y", 0)))
 	want = n_members + 1 if home_bid != 0 and beds <= n_members and adults >= 2 else n_members
 	sell_cap.fill(0)
 	for j in own_ids.size():
@@ -800,6 +813,9 @@ func _choose_project(tick: int) -> bool:
 				best = kind
 				best_score = s3
 				why = _entry_why(out)
+	if best == "" and _housebuilder_ok(tick):     # lane v021-H1: a house to sell or let (housebuilder business)
+		_spec = true
+		return _start(Housing.SPEC_KIND, "housebuilder: a house to sell or let", tick)
 	if best == "":
 		return false
 	return _start(best, why, tick)
@@ -810,7 +826,28 @@ func _business_count() -> int:
 	for k in own_kind:
 		if DC.is_business(k):
 			n += 1
+	if _c.jobs_on and _c.hh.housing != null and _c.hh.housing.is_builder(hid):
+		n += 1           # lane v021-H1: housebuilder (no building kind of its own; DC.BUSINESS_EXTRA hook)
 	return n
+
+## Lane v021-H1: a housed, fed family with room for itself, a member who has built before and the house's whole cost
+## in hand builds a house to sell or let, while it holds fewer than MAX_SPARE spares and the town has fewer than
+## Housing.VACANT_MAX houses standing empty on the market.
+func _housebuilder_ok(tick: int) -> bool:
+	if not _c.jobs_on or home_bid == 0 or home_level == 0 or beds < want or _own_index(home_bid) < 0:
+		return false
+	if _c.hh.get_sat(hid, DC.Tier.FOOD) < DC.FOOD_FIRST_BP or workers.size() < 2:
+		return false
+	var kind: String = Housing.SPEC_KIND
+	if not _unlocked(kind) or _failed(kind, tick) or not _holds_cost(kind):
+		return false
+	var hs = _c.hh.housing
+	if hs != null and (hs.spares_of(hid) >= Housing.MAX_SPARE or hs.vacant() >= Housing.VACANT_MAX):
+		return false
+	for aid in workers:
+		if _c.sk.level(aid, DC.SK_BUILD) >= Housing.BUILDER_LVL:
+			return true
+	return false
 
 ## Lane cit-idle r2 (B): a family storage is worth building now (see _choose_project).
 func _store_full_job(tick: int) -> bool:
@@ -914,6 +951,9 @@ func _entry_why(out: int) -> String:
 
 func _start(kind: String, why: String, tick: int) -> bool:
 	var hh = _c.hh
+	if _c.jobs_on and DC.is_home(kind) and home_bid != 0:   # lane v021-H1: keep the old home (or build to sell)
+		hh.hs().plan_started(hid, home_bid, _spec)
+	_spec = false
 	hh.plan_kind[hid] = kind
 	hh.plan_state[hid] = DC.Plan.SITING
 	hh.plan_site[hid] = 0
