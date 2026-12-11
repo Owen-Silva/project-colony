@@ -12,6 +12,12 @@ extends SceneTree
 ## cm = citizens + market (+ the hires' staff pass): HostColony.prof[0], usec a tick, budget 0.10 ms mean / 0.40 ms
 ## worst. --expect-hires makes 0 hires over the run a FAIL (organic hiring is still 0 until v021-jobsbal lands).
 ## --save-day writes the JSON save at the end of that day; --load continues a saved world (day numbers continue).
+## --worst=N (default 10, 0 = off; lane v021-citperf) also prints the N worst citizens + market ticks, one line each:
+##   CITJOBS WORST rank= day= tod=<tick of day> cm_ms= dom=<biggest part> <part>=usec ... reviews= mk=<market state
+##   before> jroll= sroll=<jobs / schools day roll ran> hh=<households> plan=<planner slots usec>
+## and CITJOBS OVER n=<ticks over 0.40 ms> dom=<part:count,...> tod=<tick of day:count,... top 12> (recurrence).
+## Parts: cit.prof deltas (pay, clock review, event reviews, planner, siting, land, market = slot 6 - jobs - schools,
+## jobs, schools, staff = the host's _staff_step) and other = cm - those (landing, firm sync, call glue).
 ## Runs unchanged on a tree without jobs (the d6920264 jobs-off control): everything jobs-only is read dynamically.
 
 const Sim = preload("res://sim/sim.gd")
@@ -90,6 +96,35 @@ func _p99(v: PackedInt32Array) -> int:
 func _ms(us: float) -> String:
 	return "%.4f" % (us / 1000.0)
 
+const PART_NAMES := ["pay", "review", "evrev", "planner", "siting", "land", "market", "jobs", "schools", "staff", "other"]
+
+## Per-tick parts (usec) from cit.prof before / after one step and the tick's cm total.
+func _parts(p0: PackedInt64Array, p1: PackedInt64Array, cm: int) -> PackedInt64Array:
+	var d := PackedInt64Array()
+	d.resize(PART_NAMES.size())
+	var n: int = mini(p0.size(), p1.size())
+	var g := func(k: int) -> int: return int(p1[k]) - int(p0[k]) if k < n else 0
+	for k in 6:
+		d[k] = g.call(k)
+	var j: int = g.call(9)
+	var sc: int = g.call(10)
+	d[6] = g.call(6) - j - sc
+	d[7] = j
+	d[8] = sc
+	d[9] = g.call(8)
+	var sum := 0
+	for k in 10:
+		sum += d[k]
+	d[10] = cm - sum
+	return d
+
+func _dom(d: PackedInt64Array) -> int:
+	var b := 0
+	for k in d.size():
+		if d[k] > d[b]:
+			b = k
+	return b
+
 func _initialize() -> void:
 	HC = HostColony
 	Check = load(CHECK_PATH)
@@ -103,6 +138,7 @@ func _initialize() -> void:
 	var save_to := _arg("save-to", "")
 	var load_from := _arg("load", "")
 	var expect_hires := _flag("expect-hires")
+	var worst_n := _arg("worst", "10").to_int()
 	var t_start := Time.get_ticks_msec()
 
 	var s = null
@@ -142,12 +178,25 @@ func _initialize() -> void:
 	var openings_run := 0
 	var era_day := {}
 	var last := ""
+	var worst: Array = []          # dictionaries, cm descending, at most worst_n
+	var over_n := 0
+	var over_dom := {}
+	var over_tod := {}
 	for day in range(day0 + 1, days + 1):
 		var day_cm := PackedInt32Array()
 		day_cm.resize(Defs.DAY_TICKS)
 		for i in Defs.DAY_TICKS:
 			if timing:
 				HostColony.prof[0] = 0
+				var wc = s.colony.cit if worst_n > 0 else null
+				var p0: PackedInt64Array = wc.prof.duplicate() if wc != null else PackedInt64Array()
+				var pl0: PackedInt64Array = wc.planner.prof.duplicate() if wc != null else PackedInt64Array()
+				var tod: int = int(s.tick) % Defs.DAY_TICKS
+				var mk0: int = int(wc.get("_mk_state")) if wc != null else 0
+				var wj = wc.get("jobs") if wc != null else null
+				var ws = wc.get("schools") if wc != null else null
+				var jd0: int = int(wj.last_day) if wj != null else 0
+				var sd0: int = int(ws.last_day) if ws != null else 0
 				var t0 := Time.get_ticks_usec()
 				s.step()
 				step_sum += Time.get_ticks_usec() - t0
@@ -155,6 +204,30 @@ func _initialize() -> void:
 				day_cm[i] = cm
 				cm_sum += cm
 				cm_worst = maxi(cm_worst, cm)
+				if wc != null and s.colony.cit == wc:
+					var big: bool = cm > int(BUDGET_WORST_MS * 1000.0)
+					if big or worst.size() < worst_n or cm > int(worst[worst.size() - 1]["cm"]):
+						var d := _parts(p0, wc.prof, cm)
+						var dk: int = _dom(d)
+						if big:
+							over_n += 1
+							over_dom[PART_NAMES[dk]] = int(over_dom.get(PART_NAMES[dk], 0)) + 1
+							over_tod[tod] = int(over_tod.get(tod, 0)) + 1
+						if worst.size() < worst_n or cm > int(worst[worst.size() - 1]["cm"]):
+							var pl := PackedStringArray()
+							for k in mini(pl0.size(), wc.planner.prof.size()):
+								pl.append(str(int(wc.planner.prof[k]) - int(pl0[k])))
+							var parts := PackedStringArray()
+							for k in d.size():
+								parts.append("%s=%d" % [PART_NAMES[k], int(d[k])])
+							worst.append({"cm": cm, "line": ("day=%d tod=%d cm_ms=%s dom=%s %s reviews=%d mk=%d jroll=%d sroll=%d hh=%d plan=%s") % [
+								day, tod, _ms(cm), PART_NAMES[dk], " ".join(parts),
+								int(wc.prof[7]) - int(p0[7]) if p0.size() > 7 else 0, mk0,
+								int(wj != null and int(wj.last_day) != jd0), int(ws != null and int(ws.last_day) != sd0),
+								int(wc.hh.count()), ",".join(pl)]})
+							worst.sort_custom(func(a, b): return int(a["cm"]) > int(b["cm"]))
+							if worst.size() > worst_n:
+								worst.resize(worst_n)
 			else:
 				s.step()
 		if timing:
@@ -266,6 +339,19 @@ func _initialize() -> void:
 		HostColony.prof_clock = Callable()
 		if c.cit != null:
 			c.cit.prof_clock = Callable()
+	for r in worst.size():
+		print("CITJOBS WORST rank=%d %s" % [r + 1, worst[r]["line"]])
+	if worst_n > 0 and timing:
+		var dl := PackedStringArray()
+		for k in over_dom:
+			dl.append("%s:%d" % [k, int(over_dom[k])])
+		var tk: Array = over_tod.keys()
+		tk.sort_custom(func(a, b): return int(over_tod[a]) > int(over_tod[b]) or (int(over_tod[a]) == int(over_tod[b]) and int(a) < int(b)))
+		var tl := PackedStringArray()
+		for k in tk.slice(0, 12):
+			tl.append("%d:%d" % [int(k), int(over_tod[k])])
+		print("CITJOBS OVER n=%d dom=%s tod=%s" % [over_n, ",".join(dl) if not dl.is_empty() else "-",
+			",".join(tl) if not tl.is_empty() else "-"])
 	var ticks: int = all.size()
 	var cm_mean: float = float(cm_sum) / float(maxi(1, ticks))
 	var cm_p99: int = _p99(all)

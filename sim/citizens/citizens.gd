@@ -79,9 +79,9 @@ var chartered := false
 # Profiling (lane cit-perf-2, bench only: tools/perf/cit_tick_bench.gd --prof): the host sets prof_clock (a usec
 # counter; nothing here reads a clock itself) while its prof_on is set; usec summed into `prof` per part of step:
 # [pay_crew, clock review, event reviews, planner.step, poll_siting, land.step, market, reviews run, the host's
-# _staff_step]. Never saved.
+# _staff_step, jobs.step, schools.step] (the last two are also inside slot 6). Never saved.
 var prof_clock := Callable()
-var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
+var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> void:
 	host = p_host
@@ -322,8 +322,12 @@ func _step_prof(tick: int) -> void:
 	t = _lap(5, t)
 	_market_step(day, heavy)
 	if jobs_on:
+		var j0 := int(prof_clock.call())
 		jobs.step(self, day, heavy)
+		var j1 := int(prof_clock.call())
 		schools.step(self, day, heavy)
+		prof[9] += j1 - j0
+		prof[10] += int(prof_clock.call()) - j1
 	_lap(6, t)
 
 func _lap(k: int, t: int) -> int:
