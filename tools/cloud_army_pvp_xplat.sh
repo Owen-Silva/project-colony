@@ -21,6 +21,9 @@
 #     Re-recorded 12-11 on lane/v021-ladder3 623f9d87 (per-tick pick budget, hot rows walking in act every 3rd
 #     tick; run 20261211-145530-97c4fc): on = 3238763485, off = 440862564, tick 57000, recorder_match checked=63
 #     diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-11 on lane/v021-ladder4 2676422f (morale on a 2 s phase by unit id; run
+#     20261211-172026-9151cb): on = 1782727503, off = 3650950684, tick 57000, recorder_match checked=63 diff=0
+#     both, PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"

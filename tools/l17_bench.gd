@@ -35,10 +35,14 @@ const REVIEW_EVERY := 60
 
 class TimedArmy extends "res://sim/army/army.gd":
 	var acc_us := 0
+	var rout_t := PackedInt32Array()     # v021-ladder4: the tick of every break (behaviour check, same job vs AB_REF)
 	func tick(s) -> void:
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		acc_us += Time.get_ticks_usec() - t0
+	func rout(u: int) -> void:
+		rout_t.append(now)
+		super.rout(u)
 
 class TimedMarket extends "res://sim/army/arms_market.gd":
 	var acc_us := 0
@@ -157,10 +161,17 @@ class ProfArmy extends TimedArmy:
 	var depth := 0
 	var cur := {}
 	var rows: Array = []
+	# v021-ladder5: the profile clock stops while _pick re-runs a capped pick uncapped to compare (skew = time spent so)
+	var skew := 0
+	var cap_tot := {}
+	func _now() -> int:
+		return Time.get_ticks_usec() - skew
+	func _ct(k: String) -> void:
+		cap_tot[k] = int(cap_tot.get(k, 0)) + 1
 	func _k(k: String, t0: int) -> void:
 		depth -= 1
 		var key := k if depth == 0 else k + "@n"
-		cur[key] = int(cur.get(key, 0)) + Time.get_ticks_usec() - t0
+		cur[key] = int(cur.get(key, 0)) + _now() - t0
 		cur["#" + k] = int(cur.get("#" + k, 0)) + 1
 	func tick(s) -> void:
 		cur = {}
@@ -176,9 +187,9 @@ class ProfArmy extends TimedArmy:
 				if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + nw) % ck != 0:
 					hk += 1
 			cur["#h_skip"] = hk
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(s)
-		cur["_total"] = Time.get_ticks_usec() - t0
+		cur["_total"] = _now() - t0
 		# v021-ladder: what the rows were doing at the end of the tick (outside the timed part): h/w = hot/warm,
 		# fs = FIGHT standing (striking), f0 = FIGHT with no slot, fm = FIGHT stepping in, mv/id/rt/dn = MOVE/IDLE/ROUT/DOWNED
 		cur["#closing"] = _close.size()
@@ -216,17 +227,17 @@ class ProfArmy extends TimedArmy:
 		rows.append(cur)
 	func shells_step() -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super()
 		_k("shells_step", t0)
 	func _classify() -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super()
 		_k("_classify", t0)
 	func _rebuild_lists() -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super()
 		_k("_rebuild_lists", t0)
 	func _closing_tick() -> void:
@@ -243,22 +254,22 @@ class ProfArmy extends TimedArmy:
 					sk += 1
 			cur["#cl_skip"] = int(cur.get("#cl_skip", 0)) + sk
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super()
 		_k("_closing_tick", t0)
 	func _breath_tick() -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super()
 		_k("_breath_tick", t0)
 	func morale_tick(u: int, secs: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, secs)
 		_k("morale_tick", t0)
 	func _think(u: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u)
 		_k("_think", t0)
 	func _act(u: int, dt: int) -> void:
@@ -266,18 +277,18 @@ class ProfArmy extends TimedArmy:
 		if sdt != null and int(sdt) > 1:
 			cur["#cl_k"] = int(cur.get("#cl_k", 0)) + 1     # v021-ladder2: a closing row's CLOSE_K-tick act
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, dt)
 		_k("_act", t0)
 	func _act_garrison(u: int, dt: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, dt)
 		_k("_act_garrison", t0)
 	func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		depth += 1
 		var s0 := stuck[u]
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: bool = super(u, tx, ty, dt)
 		_k("_step", t0)
 		# v021-ladder2: blocked steps (stuck grew), and of those the ones skipped by the every-2nd-tick retry
@@ -288,91 +299,135 @@ class ProfArmy extends TimedArmy:
 		return r
 	func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, v, d2, fallback, dt)
 		_k("_strikes", t0)
 	func fire_area_act(u: int) -> bool:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: bool = super(u)
 		_k("fire_area_act", t0)
 		return r
 	func _squad_front(sq: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(sq)
 		_k("_squad_front", t0)
 	# v021-perf: the parts of _think (all nested, so booked as "@n")
 	func _pick(u: int, acq: int, det: int) -> int:
+		# v021-ladder5: what kind of pick: pk_new = no target (a first pick or a lost target's next), pk_re = a re-pick
+		# with a live target (pk_re_sl: holding a melee slot on it; pk_keep: it picked the same target again),
+		# pk_none = nothing found, pk_fp = a put-off re-pick run at the top of the tick (_fp)
+		var v0 := target[u]
+		var sl0 := slot[u]
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: int = super(u, acq, det)
 		_k("_pick", t0)
+		# v021-ladder5: a capped pick (_pcap) re-run uncapped, untimed: does the cap change who it fights? A re-pick
+		# keeps its target when it finds nobody; a kill's capped pick that finds nobody runs the full scan anyway
+		var pc = get("_pcap")
+		if pc != null and int(pc) > 0:
+			var c0 := Time.get_ticks_usec()
+			var aw0 := aware[u]
+			set("_pcap", 0)
+			var rf: int = super(u, acq, det)
+			set("_pcap", pc)
+			aware[u] = aw0
+			var kind := "kill" if v0 == -1 else "re"
+			_ct(kind)
+			var ec := r if r != -1 or v0 == -1 else v0
+			var ef := rf if rf != -1 or v0 == -1 else v0
+			if r == -1 and v0 == -1:
+				_ct(kind + "_none")     # nothing near: the caller runs the full scan, same result
+			elif ec != ef:
+				_ct(kind + "_diff")
+				if ef >= 0 and ec >= 0:
+					var fdx: int = Defs.wrap_delta_sub(x[ef], x[u])
+					var fdy: int = y[ef] - y[u]
+					var cdx: int = Defs.wrap_delta_sub(x[ec], x[u])
+					var cdy: int = y[ec] - y[u]
+					var df := int(sqrt(float(fdx * fdx + fdy * fdy))) / AD.SUB
+					var dc := int(sqrt(float(cdx * cdx + cdy * cdy))) / AD.SUB
+					cap_tot[kind + "_diff_dtiles"] = int(cap_tot.get(kind + "_diff_dtiles", 0)) + df - dc
+					if cls[ef] != cls[ec]:
+						_ct(kind + "_diff_cls")
+			skew += Time.get_ticks_usec() - c0
+		var pk := "#pk_new" if v0 == -1 else "#pk_re"
+		cur[pk] = int(cur.get(pk, 0)) + 1
+		if v0 >= 0 and sl0 >= 0:
+			cur["#pk_re_sl"] = int(cur.get("#pk_re_sl", 0)) + 1
+		if v0 >= 0 and r == v0:
+			cur["#pk_keep"] = int(cur.get("#pk_keep", 0)) + 1
+		if r == -1:
+			cur["#pk_none"] = int(cur.get("#pk_none", 0)) + 1
+		if get("_fp") == true:
+			cur["#pk_fp"] = int(cur.get("#pk_fp", 0)) + 1
 		return r
 	func _pick_walled(u: int, nc: int) -> int:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: int = super(u, nc)
 		_k("_pick_walled", t0)
 		cur["#cand"] = int(cur.get("#cand", 0)) + nc
 		return r
 	func _take_slot(u: int, v: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, v)
 		_k("_take_slot", t0)
 	func _target_ok(u: int, v: int, op: int) -> bool:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: bool = super(u, v, op)
 		_k("_target_ok", t0)
 		return r
 	func indirect_pick(u: int) -> int:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: int = super(u)
 		_k("indirect_pick", t0)
 		return r
 	func _order_goal(u: int, sq: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, sq)
 		_k("_order_goal", t0)
 	func _think_garrison(u: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u)
 		_k("_think_garrison", t0)
 	func _set_target(u: int, v: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, v)
 		_k("_set_target", t0)
 	# v021-ladder: the parts of _act / a kill (nested)
 	func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, v, d2, fallback)
 		_k("strike", t0)
 	func _enter(u: int, nx: int, ny: int) -> bool:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		var r: bool = super(u, nx, ny)
 		_k("_enter", t0)
 		return r
 	func _clear_attackers(v: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(v)
 		_k("_clear_attackers", t0)
 	func _down(v: int, by: int) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(v, by)
 		_k("_down", t0)
 	func _die(u: int, by: int, cause: String) -> void:
 		depth += 1
-		var t0 := Time.get_ticks_usec()
+		var t0 := _now()
 		super(u, by, cause)
 		_k("_die", t0)
 
@@ -488,6 +543,14 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 		_army_split(ta as ProfArmy, units, ticks)
 		return
 	var ok: bool = r.tick.p99 < TICK_BUDGET_US and r.army.p99 < ARMY_BUDGET_US
+	# v021-ladder4: when the fights break (every rout from the spawn on; ticks are the army clock)
+	var rt := ta.rout_t.duplicate()
+	rt.sort()
+	var rl := "routs=%d" % rt.size()
+	if rt.size() > 0:
+		rl += " rout_first/p25/p50/p75=%d/%d/%d/%d" % [rt[0], rt[rt.size() / 4], rt[rt.size() / 2], rt[rt.size() * 3 / 4]]
+	print("L17 ladder-routs units=%d %s" % [units, rl])
+	r["routs"] = rt.size()
 	var line := "L17 ladder-%d %s units=%d fights=%d live_end=%d tick mean/p99/worst=%s/%s/%s ms army mean/p99/worst=%s/%s/%s ms share=%.1f%% budget(tick p99<33, army p99<8)" % [
 		units, _pf(ok), units, fights, ta.live, _ms(r.tick.mean), _ms(r.tick.p99), _ms(r.tick.worst),
 		_ms(r.army.mean), _ms(r.army.p99), _ms(r.army.worst), r.share]
@@ -536,6 +599,16 @@ func _army_split(pa: ProfArmy, units: int, ticks: int = 0) -> void:
 		print("L17 army-split units=%d %s n=%d army(profiled)=%s ms; %s; rest=%s ms; calls/tick %s" % [units,
 			sets[pass_i][0], set_.size(), _ms(float(sums.get("_total", 0)) / n),
 			", ".join(parts), _ms(float(int(sums.get("_total", 0)) - top_sum) / n), ", ".join(counts)])
+	# v021-ladder5: capped picks over the whole profiled run (re = look re-picks, kill = a kill's re-thinks): how many,
+	# how many found nobody near (kill: then the full scan), how many chose a different row than the full scan would,
+	# of those how many a row of another class, and the summed extra tiles to the full scan's choice
+	var ct: Dictionary = pa.cap_tot
+	var keys2: Array = ct.keys()
+	keys2.sort()
+	var cparts: Array = []
+	for k in keys2:
+		cparts.append("%s=%d" % [k, int(ct[k])])
+	print("L17 pick-cap units=%d %s" % [units, ", ".join(cparts) if cparts.size() > 0 else "none (no _pcap)"])
 
 ## v021-ladder: the timed window's profiled army time in 30-tick buckets (mean/max ms, _pick calls per tick) and
 ## the window offsets of its p99 ticks, so a spike's phase (order wave, re-pick bunching, the first deaths) shows.

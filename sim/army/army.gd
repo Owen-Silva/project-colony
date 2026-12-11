@@ -24,6 +24,10 @@ const WAIT_DIST := 3 * AD.SUB
 const CLOSE_K := 3
 ## v021-ladder3: target picks per tick before a look re-pick waits 1 tick (_think; the fights' opening mean was ~35)
 const PICK_CAP := 32
+## v021-ladder5: a look re-pick with a live target scans rows only to that target's distance + REPICK_NEAR (sub units;
+## _think, _pick's _pcap; heroes still at full range). In the press the re-picks are rows walking in to their target,
+## about half of a battle's picks; the full scan chose a row farther out than this on ~8% of them (l17 bench pick-cap)
+const REPICK_NEAR := 3 * AD.SUB
 
 var clock := 0                      # own tick counter when run without a Sim (arena); saved
 var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived)
@@ -63,6 +67,7 @@ var _rp := PackedInt32Array()       # v021-ladder2: a kill's attackers due to re
                                     # v021-ladder3: also (due tick, -1 - row) pairs, re-picks put off by the pick budget (_think)
 var _npk := 0                       # v021-ladder3: target picks so far this tick (0 between ticks: reset at both ends of tick; never saved)
 var _fp := false                    # v021-ladder3: true while _rethink_due runs a put-off re-pick (the pick runs whatever the budget)
+var _pcap := 0                      # v021-ladder5: _pick scans rows only this far (sub units) when > 0 (set round a call; never saved)
 var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
 var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
 var _sty := 0
@@ -528,15 +533,18 @@ func tick(s) -> void:
 	if _rp.size() > 0:
 		_rethink_due()     # v021-ladder2: the last 2 ticks' kills' staggered attackers (v021-ladder3: and put-off re-picks)
 	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
-	var mph := now % AD.MORALE_TICKS
+	# v021-ladder4: morale on a MORALE_K-second phase by id (u mod 60 == now mod 60, secs = MORALE_K): half the rows
+	# per tick, each with the rates of 2 s. The dense opening of a 2000-unit battle paid ~1.9 ms a tick for it
+	var mper := AD.MORALE_TICKS * AD.MORALE_K
+	var mph := now % mper
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
 	for i in _hot_n:
 		var u := _hot[i]
 		var st := state[u]
 		if st == AD.St.FREE:
 			continue
-		if u % AD.MORALE_TICKS == mph:
-			morale_tick(u, 1)
+		if u % mper == mph:
+			morale_tick(u, AD.MORALE_K)
 			st = state[u]
 		if st == AD.St.ROUT:
 			# _think returns at once for a router; _act's ROUT case, inline (one already at its goal changes nothing)
@@ -580,13 +588,15 @@ func tick(s) -> void:
 		_closing_tick()
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
-	var odd := (now / AD.WARM_K) & 1
+	# warm morale: one step in 2 * MORALE_K (every MORALE_K s, as hot rows), by id, with the rates of MORALE_K s
+	var wmk := 2 * AD.MORALE_K
+	var wmph := (now / AD.WARM_K) % wmk
 	for u in bucket:
 		var st := state[u]
 		if st == AD.St.FREE or lod[u] != AD.Lod.WARM:
 			continue
-		if (u & 1) == odd:
-			morale_tick(u, 1)
+		if u % wmk == wmph:
+			morale_tick(u, AD.MORALE_K)
 			st = state[u]
 		if st == AD.St.DOWNED or st == AD.St.FREE:
 			continue
@@ -852,7 +862,18 @@ func _think(u: int) -> void:
 		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
 			best = indirect_pick(u)   # v0.2.1 L6: a hostile in range its side knows of, no line of sight needed
 		if best == -1:
-			best = _pick(u, acq, sight[u] * env_sight_pct / 100)
+			var det := sight[u] * env_sight_pct / 100
+			if v >= 0 and wait_t[u] >= 0 and state[v] != AD.St.DOWNED:
+				# v021-ladder5: a look re-pick with a live target looks only a little past it (REPICK_NEAR)
+				var tdx := x[v] - x[u]
+				if tdx > HALF_W or tdx <= -HALF_W:
+					tdx = Defs.wrap_delta_sub(x[v], x[u])
+				var tdy := y[v] - y[u]
+				_pcap = int(sqrt(float(tdx * tdx + tdy * tdy))) + 1 + REPICK_NEAR
+				best = _pick(u, acq, det)
+				_pcap = 0
+			else:
+				best = _pick(u, acq, det)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
 		if best != -1 and (op != AD.Op.ATTACK or best != squads.otarget[sq]) and _wet_way(u, best):
 			# its own pick across water (not its ATTACK order's target): a chase never wades in (_enter stops it at
@@ -1165,6 +1186,11 @@ func _set_target(u: int, v: int) -> void:
 func _pick(u: int, acq: int, det: int) -> int:
 	if det < acq:
 		det = acq
+	var racq := acq     # v021-ladder5: the rows' reach; _pcap cuts it and the scan disc (heroes below keep acq)
+	if _pcap > 0 and _pcap < det:
+		det = _pcap
+		if racq > det:
+			racq = det
 	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
 	var nxt: PackedInt32Array = spatial.fnxt
 	var sh: int = SP_FSHIFT
@@ -1203,7 +1229,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var ranged := (flags[u] & AD.F_RANGED) != 0
 	var fin := difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)   # _can_finish(u)
 	var dn := -1 if fin else AD.St.DOWNED     # a downed enemy counts only for a finisher
-	var acq2 := acq * acq
+	var acq2 := racq * racq
 	var see2 := det * det
 	var det2 := AD.CONCEAL_DETECT * AD.CONCEAL_DETECT
 	var mr4 := MELEE_REACH * MELEE_REACH * 4
@@ -1217,6 +1243,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
 	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
 	var mshift := 2 if ranged else 1
+	var ctr: PackedInt32Array = CTR1K     # v021-ladder5: the static tables as locals (one read less per row)
+	var pop8: PackedByteArray = POP8
 	# away from the east-west seam x[w] - xu is the wrapped delta of every row within det (see morale_tick)
 	var seam := xu < det or xu >= Defs.WORLD_W_SUB - det
 	# rows nearest first (oy = 0, -1, 1, -2, 2, ...): the best score rises early, so more rows skip the flank and
@@ -1267,10 +1295,22 @@ func _pick(u: int, acq: int, det: int) -> int:
 							if d2 <= acq2:
 								var adx := dx if dx >= 0 else -dx
 								var ady := dy if dy >= 0 else -dy
-								var sc := CTR1K[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
+								var sc := ctr[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
 								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
 									# a squad with a post fights only within its leash (checked past the score bound: a row that cannot win needs no check)
 									if not leash or orders.leash_ok(self, lsq, x[w], y[w]):
+										# v021-ladder5: a melee row's slot check before the flank test: every slot on it taken
+										# (not our own target) caps it at (base x 2) / 4, and a row that cannot win so needs no
+										# flank test (the press: the near rows are full, so most rows stop here)
+										var full := false
+										if not ranged and w != tu:
+											var mm := mmask[w]
+											full = (pop8[mm] if mm < 256 else _popcount(mm)) >= slots[w]
+											if full and sw != AD.St.DOWNED and not walled:
+												var ub := (sc * 2) / 4
+												if ub < best_s or (ub == best_s and w >= best):
+													w = nxt[w]
+													continue
 										if sw == AD.St.DOWNED:
 											sc /= 8
 										elif stand[w] == 1 and target[w] != u:
@@ -1290,10 +1330,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 										if ranged:
 											if d2 <= mr4:
 												sc *= 2
-										elif w != tu:
-											var mm := mmask[w]
-											if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
-												sc /= 4    # every melee slot on it taken (_slots_full)
+										elif full:
+											sc /= 4    # every melee slot on it taken (_slots_full)
 										if walled:
 											if _cw.size() <= nc:
 												_cw.resize(nc + 32)

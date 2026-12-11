@@ -1,6 +1,7 @@
 extends "res://sim/army/combat.gd"
-## Morale, fatigue, suppression decay and routing (model 4.5, 5.5), once a second per unit (every 2 s for
-## warm units, with doubled rates). Exact integer rules; every break records its cause for Army.why().
+## Morale, fatigue, suppression decay and routing (model 4.5, 5.5), every AD.MORALE_K (2) seconds per unit, hot
+## or warm, with the rates of MORALE_K seconds (v021-ladder4; was once a second). Exact integer rules; every break
+## records its cause for Army.why().
 ##   target = 3000 + loyalty/4 + rank*800 + cohesion + leader/hero aura + formation + high ground or cover
 ##            - squad casualties - squad shock - flanked - outnumbered - suppression - no ammo - hungry
 ##            - fatigue/5 - wounds
