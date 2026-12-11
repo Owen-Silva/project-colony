@@ -230,6 +230,62 @@ class ProfArmy extends TimedArmy:
 		var t0 := Time.get_ticks_usec()
 		super(sq)
 		_k("_squad_front", t0)
+	# v021-perf: the parts of _think (all nested, so booked as "@n")
+	func _pick(u: int, acq: int, det: int) -> int:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(u, acq, det)
+		_k("_pick", t0)
+		return r
+	func _pick_walled(u: int, nc: int) -> int:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(u, nc)
+		_k("_pick_walled", t0)
+		cur["#cand"] = int(cur.get("#cand", 0)) + nc
+		return r
+	func _take_slot(u: int, v: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, v)
+		_k("_take_slot", t0)
+	func _target_ok(u: int, v: int, op: int) -> bool:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(u, v, op)
+		_k("_target_ok", t0)
+		return r
+	func indirect_pick(u: int) -> int:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(u)
+		_k("indirect_pick", t0)
+		return r
+	func _order_goal(u: int, sq: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, sq)
+		_k("_order_goal", t0)
+	func _think_garrison(u: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u)
+		_k("_think_garrison", t0)
+	func _set_target(u: int, v: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, v)
+		_k("_set_target", t0)
+
+## v021-perf: counts and times Los.first_block (the straight-line traces of _take_slot / _pick_walled) for ladder-prof.
+class ProfLos extends "res://sim/army/los.gd":
+	var pa = null
+	func first_block(ax: int, ay: int, bx: int, by: int, fac: int) -> int:
+		pa.depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(ax, ay, bx, by, fac)
+		pa._k("first_block", t0)
+		return r
 
 var out := "l17_out"
 
@@ -287,6 +343,9 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 	var ta: TimedArmy
 	if prof:
 		ta = ProfArmy.new()
+		var pl := ProfLos.new()
+		pl.pa = ta
+		ta.los = pl
 	else:
 		ta = TimedArmy.new()
 	ta.attach(s)
@@ -326,6 +385,7 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 		s.step()
 	var r := _timed(s, ta, ticks)
 	if prof:
+		print("L17 ladder-prof walls=%s" % str(ta.los.walls != null))
 		_army_split(ta as ProfArmy, units)
 		return
 	var ok: bool = r.tick.p99 < TICK_BUDGET_US and r.army.p99 < ARMY_BUDGET_US
