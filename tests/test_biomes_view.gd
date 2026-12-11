@@ -399,6 +399,16 @@ func test_bv_bake_ms_per_biome(t) -> void:
 	print("BIOVIEW bake set %s: extras %.1f ms, work %.1f ms, finish %.1f ms, total %.1f ms, %d extra sprites, %d ground layers" % [
 			p.keys, p.ms.get("extras", -1.0), p.ms.get("work", -1.0), p.ms.get("finish", -1.0), p.ms.get("total", -1.0),
 			s.extra_names().size(), s.ground_names.size()])
+	var rest := PackedByteArray([B.TEMPERATE])        # recipes past the first planet (other-world biomes)
+	for b in have:
+		if not bset.has(b) and rest.size() < Bake.ROWS:
+			rest.append(b)
+	if rest.size() > 1:
+		Bake.reset()
+		var q = Bake.planet(rest)
+		for r in range(1, rest.size()):
+			t.check(q.baked[r], "%s has a recipe but did not bake" % q.keys[r])
+			print("BIOVIEW bake %s %.1f ms" % [q.keys[r], q.ms.get(q.keys[r], -1.0)])
 	Bake.reset()
 
 func test_bv_set_extras_keeps_and_restores(t) -> void:
