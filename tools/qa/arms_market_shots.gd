@@ -98,7 +98,7 @@ func _to_market(part: int) -> void:
 			target = n
 			break
 	if target == null:
-		var found := p.find_children(names[part], "", true, false)
+		var found: Array = p.find_children(names[part], "", true, false)
 		if not found.is_empty():
 			target = found[0]
 	if target == null:

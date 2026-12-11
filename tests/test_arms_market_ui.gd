@@ -9,7 +9,7 @@ const Arms = preload("res://sim/army/arms.gd")
 const MarketScr = preload("res://sim/army/arms_market.gd")
 const ColonyArmy = preload("res://sim/colony_army.gd")
 const Commands = preload("res://sim/commands.gd")
-const Panel = preload("res://ui/arms_market_panel.gd")
+const MarketPanel = preload("res://ui/arms_market_panel.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
@@ -121,7 +121,7 @@ static func seed_market(c) -> Dictionary:
 static func _panel(t, s):
 	if s.colony.tech != null:
 		s.colony.tech.unlock_all(true)
-	var p = Panel.new()
+	var p = MarketPanel.new()
 	t.root.add_child(p)
 	p.sync(s, 0, [Arms.Arms.SPEAR, Arms.Arms.RIFLE, Arms.Arms.MACHINE_GUN], true)
 	return p
@@ -277,11 +277,11 @@ func scene_test_arms_market_ui_shop_panel(t) -> void:
 		t.check(false, "seeded the market")
 		return
 	var shop = s.colony.building(int(sd.shops[2]))
-	t.check(Panel.is_private_shop(shop), "a family smithy is a private arms shop")
-	var lines: PackedStringArray = Panel.shop_lines(s.colony, shop)
+	t.check(MarketPanel.is_private_shop(shop), "a family smithy is a private arms shop")
+	var lines: PackedStringArray = MarketPanel.shop_lines(s.colony, shop)
 	t.check(lines.size() == 2 and lines[0].begins_with("Sells to the armoury only"), "sells-to line first (%s)" % [lines])
 	t.check(lines.size() == 2 and lines[1].contains("0 of 10") and lines[1].contains("due day"), "its open deal (%s)" % [lines])
-	var late: PackedStringArray = Panel.shop_lines(s.colony, s.colony.building(int(sd.shops[1])))
+	var late: PackedStringArray = MarketPanel.shop_lines(s.colony, s.colony.building(int(sd.shops[1])))
 	t.check(late.size() == 2 and late[1].contains("25% less"), "a late deal says so (%s)" % [late])
 	var hud = ColonyHud.new()
 	t.root.add_child(hud)
@@ -295,7 +295,7 @@ func scene_test_arms_market_ui_shop_panel(t) -> void:
 	var pid: int = s.colony.place("smithy", p.x, p.y) if p.x >= 0 else 0
 	if pid > 0:
 		s.colony.complete(s.colony.building(pid))
-		t.check(not Panel.is_private_shop(s.colony.building(pid)), "a public smithy is not private")
+		t.check(not MarketPanel.is_private_shop(s.colony.building(pid)), "a public smithy is not private")
 		hud.show_building(s, pid)
 		t.check(not String(hud._info.text).contains("Sells to the armoury only"), "the public smithy: normal lines")
 	hud.queue_free()
