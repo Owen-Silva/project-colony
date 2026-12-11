@@ -885,7 +885,7 @@ func _build_arms() -> void:
 			for k in Arms.GRADES:
 				var v: int = ar.count(item, k)
 				var gl := _label(g, "-" if Arms.is_ammo(item) and k > 0 else str(v), DIM if v == 0 else null)
-				GameTheme.set_min(gl, Vector2(34, 0))
+				GameTheme.set_min(gl, Vector2(46, 0))
 		if any and g.get_child_count() % 8 != 0:
 			for _i in 8 - g.get_child_count() % 8:
 				_label(g, "")
@@ -1047,9 +1047,11 @@ func _on_arms(op: String, a: int, b: int) -> void:
 
 # --- Class art (v0.2.1 L16) ------------------------------------------------------------------------
 
-## A unit's idle frame in team colours, trimmed to its pixels (the same atlas + recipe the map draws). Cached.
-static func unit_icon(unit: String, pid: int) -> Texture2D:
-	var key := "%s|%d" % [unit, pid]
+## Class icon: the unit's idle frame in team colour, cropped; h_px > 0 = scaled (nearest, whole steps) to about
+## h_px tall. Buttons draw it unscaled (expand_icon off: an expanded icon adds nothing to a Button's minimum size,
+## so beside text it got no room and vanished).
+static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
+	var key := "%s|%d|%d" % [unit, pid, h_px]
 	if _icons.has(key):
 		return _icons[key]
 	var tex: Texture2D = null
@@ -1058,19 +1060,20 @@ static func unit_icon(unit: String, pid: int) -> Texture2D:
 		var img: Image = ART.composite_rect(ART.frame_rect(k, ART.Anim.IDLE, 0, 1), ART.team_tint(pid))
 		var u := img.get_used_rect()
 		if u.size.x > 0 and u.size.y > 0:
-			tex = ImageTexture.create_from_image(img.get_region(u))
+			img = img.get_region(u)
+			if h_px > 0:
+				var f := maxi(1, roundi(float(h_px) / float(u.size.y)))
+				img.resize(u.size.x * f, u.size.y * f, Image.INTERPOLATE_NEAREST)
+			tex = ImageTexture.create_from_image(img)
 	_icons[key] = tex
 	return tex
 
 func _icon_button(parent: Control, text: String, unit: String) -> Button:
 	var b := _small_button(parent, text, Vector2.ZERO)
-	var t := unit_icon(unit, me)
+	var t := unit_icon(unit, me, int(ICON_ART * GameTheme.ui_scale))
 	if t != null:
 		b.icon = t
-		b.expand_icon = true
-		var px := ICON_ART * GameTheme.ui_scale
-		b.add_theme_constant_override(&"icon_max_width", int(px * t.get_width() / maxf(1.0, t.get_height())))
-		GameTheme.set_min(b, Vector2(0, ICON_ART + 4))
+		b.expand_icon = false
 	return b
 
 ## "1 rifle, 1 pistol (armoury: 4, 0)" for class ci's kit, or "" for none.

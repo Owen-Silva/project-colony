@@ -120,6 +120,18 @@ func _world() -> void:
 	c.arms.queue_add(A.RIFLE, 8)
 	c.arms.queue_add(A.CARTRIDGES, 200, 300)
 	c.arms.queue_add(A.MACHINE_GUN, 2)
+	# Arms workshops for the Arms tab (brass standard = public, swallow-tail = family shop). The QA world stamps a
+	# worker count and the Industry "need" on each so the rows show the real states (waiting for X / no orders).
+	var shops: Array = []   # [building id, need] - stamped after the steps below (the sim rewrites need/workers)
+	for row in [["smithy", 0, Defs.RES_NAMES.find("iron")], ["arsenal", 0, 1000 + A.SHOT], ["smithy", 3, -1]]:
+		var sp := _spot(c, String(row[0]))
+		if sp.x < 0:
+			continue
+		var sid: int = c.place_for(String(row[0]), sp.x, sp.y, int(row[1]))
+		if sid <= 0:
+			continue
+		c.complete(c.building(sid))
+		shops.append([sid, int(row[2])])
 	var p := _spot(c, B.KIND)
 	var bid := 0
 	if p.x >= 0:
@@ -135,6 +147,12 @@ func _world() -> void:
 		s.apply_due()
 		for i in 160:
 			s.step()
+	for sh in shops:
+		var sb = c.building(int(sh[0]))
+		if sb is Dictionary:
+			sb["workers"] = maxi(2, int(sb.get("workers", 0)))
+			sb["need"] = int(sh[1])
+	print("ARMY arms shops %d of %d" % [shops.size(), _arms_count(c)])
 	var rd = s.raids
 	if rd != null:
 		var camp: int = rd.add_camp(posmod(c.home.x + 70, Defs.WORLD_W), c.home.y - 50, int(main.me), s.tick)
@@ -145,6 +163,13 @@ func _world() -> void:
 	if c.mil != null:
 		n = c.mil.count()
 	print("ARMY soldiers %d squads %d" % [n, scr._my_squads().size()])
+
+func _arms_count(c) -> int:
+	var n := 0
+	for bd in c.buildings:
+		if bool(Defs.bdef(String(bd.get("kind", ""))).get("arms_shop", false)):
+			n += 1
+	return n
 
 func _confirm_and_select() -> void:
 	scr.show_tab(ArmyScreen.T_SQUADS)
