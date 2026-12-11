@@ -17,11 +17,11 @@ const OLD := [
 const NEW := [
 	["armoury", 40, ["smelting"]], ["crossbows", 50, ["armoury"]], ["saltpeter", 50, ["mining"]],
 	["gunpowder", 80, ["saltpeter", "smelting"]], ["firearms", 100, ["gunpowder", "machining"]],
-	["rifling", 120, ["firearms"]], ["cannon", 120, ["firearms", "blast_furnace"]],
-	["steelmaking", 150, ["blast_furnace", "power"]], ["oil", 120, ["deep_mining"]],
-	["combustion", 180, ["oil", "machining"]], ["fortification", 140, ["steelmaking"]],
-	["automatic_weapons", 200, ["rifling", "steelmaking"]], ["explosives", 160, ["cannon", "steelmaking"]],
-	["motor_vehicles", 220, ["combustion", "steelmaking"]], ["armour", 260, ["motor_vehicles", "explosives"]],
+	["rifling", 160, ["firearms"]], ["cannon", 160, ["firearms", "blast_furnace"]],
+	["steelmaking", 200, ["blast_furnace", "power"]], ["oil", 160, ["deep_mining"]],
+	["combustion", 240, ["oil", "machining"]], ["fortification", 180, ["steelmaking"]],
+	["automatic_weapons", 260, ["rifling", "steelmaking"]], ["explosives", 210, ["cannon", "steelmaking"]],
+	["motor_vehicles", 290, ["combustion", "steelmaking"]], ["armour", 260, ["motor_vehicles", "explosives"]],
 	["heavy_armour", 300, ["armour"]],
 ]
 ## kind -> node that unlocks it (plan 7.5 "unlocks" column; building names as the plan writes them).

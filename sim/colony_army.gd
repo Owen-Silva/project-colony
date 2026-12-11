@@ -284,6 +284,21 @@ class ArmsHost extends RefCounted:
 			return -1
 		var o := int(b.get("own", 0))
 		return o if o != 0 else -1
+	## v021-perf: true when am_owner would answer < 0 for some maker bid in rows (rows[off], rows[off + st], ...): its
+	## building is gone or public (own <= 0). The market's slow tick asks this once instead of am_owner per maker and
+	## runs its per-maker backstop only on true, so removals happen on the same tick in the same order.
+	func am_any_lost(rows: PackedInt32Array, st: int, off: int) -> bool:
+		var c = _c.get_ref()
+		if c == null:
+			return true
+		var i := off
+		var n := rows.size()
+		while i < n:
+			var b = c.building(rows[i])
+			if b == null or int(b.get("own", 0)) <= 0:
+				return true
+			i += st
+		return false
 	func am_kind(bid: int) -> String:
 		var b = _b(bid)
 		return "" if b == null else String(b.get("kind", ""))
