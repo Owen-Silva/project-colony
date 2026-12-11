@@ -55,6 +55,33 @@ extends RefCounted
 ##   / open_requests (red = out of supply, "no ammo" badge = not can_fire). Read-only.
 ## - H9 navy/air (v0.2.1): `supply.define_res("fuel", burn_per_day, vital, req_pct)` at startup and per-holder caps
 ##   {"fuel": n}; nothing else changes.
+##
+## v0.2.1 lane L8 (army-modern 3.5 / 8.1): the registry's `src` column, FUEL + the arms ammo rows, the priority order
+## and the kit-to-ammo map.
+## - REG (code constant, append only) lists every row the game knows: id, src, burn, vital, pct, prio, per.
+##   src = where a refill comes from: SRC_NONE (free, the v0.2.0 rule), a colony `Defs.Res` id (0..SRC_ARMS-1), or
+##   SRC_ARMS + an armoury arms id (grade 0; ammo is grade 0 only). per = row units per 1 good (fuel: 100 fuel
+##   points per FUEL, = the vehicle depot), 0 = never drawn from stock. src / prio / per derive from the id, so they
+##   are never saved or hashed.
+## - Rows are defined LAZILY: _init still defines only "food" and "ammo" exactly as v0.2.0, and a modern row
+##   (fuel, arrows, shot, shells, cartridges, rockets) enters the registry the first time a holder gets a cap for it.
+##   So a supply that never sees a modern unit saves and hashes byte for byte as before.
+## - Kit-to-ammo: kind_ammo(kind) = the first ammo id (ARROWS..ROCKETS) in the unit row's kit, else the ammo of its
+##   first weapon (WEAPON_AMMO), else -1. ammo_row(arms_id) = the registry id of that ammo good.
+## - Fitting: a squad LEAVING home is fitted from its live members (through the attached army) when one of them
+##   needs a modern row (an era 1+ ammo good, or a vehicle tank): one cap per kit ammo row = the sum of those
+##   members' ammomax (one reload each), and "fuel" = the sum of the vehicles' fuelmax (one tank each). Era 0 squads
+##   are never fitted and keep the v0.2.0 "ammo" reserve. In a fitted squad every member draws its own kit row;
+##   elsewhere (and for kitless rows) the legacy "ammo" row.
+## - Priority order (3.4 "when public stores are short"): PRIO_FOOD (soldiers' food) < PRIO_FIELD (squad ammo and
+##   fuel) < PRIO_TURRET (turret ammo) < PRIO_ARMS_ORDER (new arms orders, industry's pass). Every refill loop here
+##   walks the rows in prio_order (prio, then id), and a squad's food comes before its ammo and fuel.
+## - Stock hook: `stock_take: Callable(pid, src, n) -> taken` (n goods). While it is unset every refill is free (the
+##   v0.2.0 rule: arena, tests, and the game until a later lane wires it). When set, a squad coming home refills its
+##   rows with per > 0 from stock (priority order) and top_up_units draws the members' rounds (kit good) and fuel
+##   (FUEL) from stock at home. stock_taker(weakref(sim)) builds that Callable on the colony stores (colony_take).
+## - Repair parts: parts_taker(weakref(sim)) builds the Callable for vehicles.gd `parts_take` (sim.gd wires it):
+##   PARTS from the faction's colony stock (Colony.withdraw); no sim / colony / player faction = free (returns n).
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -79,6 +106,47 @@ var res_pct := PackedInt32Array()        # turret restock threshold, % of cap
 var _res_idx := {}                       # id -> index
 var _res_sorted := PackedInt32Array()    # indices in ascending id order (hash / save order)
 var R := 0
+# L8 columns (derived from the id through REG; runtime only, never saved or hashed)
+var res_src := PackedInt32Array()        # SRC_NONE, a Defs.Res id, or SRC_ARMS + arms id
+var res_prio := PackedInt32Array()       # PRIO_* (refill order when stores are short)
+var res_per := PackedInt32Array()        # row units per 1 good drawn from stock, 0 = never from stock
+var _res_prio := PackedInt32Array()      # indices in (prio, id) order: every refill loop walks this
+
+const SRC_NONE := -1
+const SRC_ARMS := 1000                   # src >= SRC_ARMS: armoury arms id (src - SRC_ARMS); below: a Defs.Res id
+const PRIO_FOOD := 0                     # soldiers' food (vital)
+const PRIO_FIELD := 1                    # then squad ammo and fuel resupply
+const PRIO_TURRET := 2                   # then turret ammo
+const PRIO_ARMS_ORDER := 3               # then new arms orders (industry's claim pass reads this constant)
+const FUEL_PER_GOOD := 100               # fuel points per 1 FUEL good (= the vehicle depot, army-modern 7.1)
+
+## The row registry, append only: [id, src, burn per day, vital, restock pct, prio, per].
+## "food": soldiers eat at home from the colony already, so the field ration refills free (per 0) as in v0.2.0.
+## "ammo": the v0.2.0 generic reserve (era 0 squads, turrets' rounds); free. Turret goods are walls/defences'.
+const REG := [
+	["food", Defs.Res.FOOD, 1000, true, REQ_PCT, PRIO_FOOD, 0],
+	["ammo", SRC_NONE, 0, false, REQ_PCT, PRIO_FIELD, 0],
+	["fuel", Defs.Res.FUEL, 0, false, REQ_PCT, PRIO_FIELD, FUEL_PER_GOOD],
+	["arrows", SRC_ARMS + AD.Arm.ARROWS, 0, false, REQ_PCT, PRIO_FIELD, 1],
+	["shot", SRC_ARMS + AD.Arm.SHOT, 0, false, REQ_PCT, PRIO_FIELD, 1],
+	["shells", SRC_ARMS + AD.Arm.SHELLS, 0, false, REQ_PCT, PRIO_FIELD, 1],
+	["cartridges", SRC_ARMS + AD.Arm.CARTRIDGES, 0, false, REQ_PCT, PRIO_FIELD, 1],
+	["rockets", SRC_ARMS + AD.Arm.ROCKETS, 0, false, REQ_PCT, PRIO_FIELD, 1],
+]
+const AMMO_FIRST := AD.Arm.ARROWS
+const AMMO_LAST := AD.Arm.ROCKETS
+const AMMO_ROWS := ["arrows", "shot", "shells", "cartridges", "rockets"]   # index = arms id - AMMO_FIRST
+## Kit-to-ammo fallback for a kit that names a weapon but no ammo good: arms id -> ammo arms id (-1 none).
+const WEAPON_AMMO := [
+	-1, -1, -1, -1, AD.Arm.ARROWS, AD.Arm.ARROWS,                                  # SPEAR SWORD AXE SHIELD BOW CROSSBOW
+	AD.Arm.SHOT, AD.Arm.SHOT, AD.Arm.SHOT, -1, AD.Arm.SHELLS, AD.Arm.SHELLS,                # MUSKET RIFLE PISTOL GRENADE CANNON MORTAR
+	AD.Arm.CARTRIDGES, AD.Arm.CARTRIDGES, AD.Arm.CARTRIDGES, AD.Arm.ROCKETS, AD.Arm.SHELLS, -1,   # AR MG SNIPER RL ARTY MINE
+	-1, -1, -1, -1, -1,                                                      # the ammo goods themselves
+	AD.Arm.CARTRIDGES, AD.Arm.CARTRIDGES, AD.Arm.SHELLS, AD.Arm.SHELLS, AD.Arm.SHELLS,      # ARMORED_CAR APC LIGHT HEAVY SP_ARTY
+]
+static var _kind_ammo := PackedInt32Array()   # kind -> ammo arms id (-1); built once from AD.UNITS (code data)
+
+var stock_take := Callable()             # (pid, src, n goods) -> taken; unset = every refill is free
 
 # --- Holders: structure of arrays, h = 0..nh-1 (compact, swap-remove; order NEVER used by rules) ---
 var nh := 0
@@ -126,15 +194,102 @@ func define_res(id: String, burn: int, vital: bool, pct: int = REQ_PCT) -> int:
 	R += 1
 	res_ids.append(id); res_burn.append(maxi(0, burn)); res_vital.append(1 if vital else 0)
 	res_pct.append(clampi(pct, 0, 100))
+	var g := reg_index(id)   # L8 columns from the id (unknown ids: free, field priority)
+	res_src.append(int(REG[g][1]) if g >= 0 else SRC_NONE)
+	res_prio.append(int(REG[g][5]) if g >= 0 else PRIO_FIELD)
+	res_per.append(int(REG[g][6]) if g >= 0 else 0)
 	_res_idx[id] = old
 	var ids: Array = Array(res_ids)
 	ids.sort()
 	_res_sorted.resize(R)
+	_res_prio.resize(0)
 	for i in R:
 		_res_sorted[i] = _res_idx[ids[i]]
+	for p in PRIO_ARMS_ORDER + 1:   # (prio, id): a stable pass per priority over the id order
+		for i in R:
+			if res_prio[_res_sorted[i]] == p:
+				_res_prio.append(_res_sorted[i])
 	if nh > 0:
 		_restride(old)
 	return old
+
+## L8: index of `id` in REG, -1 = not a known row.
+static func reg_index(id: String) -> int:
+	for g in REG.size():
+		if REG[g][0] == id:
+			return g
+	return -1
+
+## L8: defines a REG row with its table defaults (no-op when defined). Returns its index, -1 = not in REG.
+func ensure_res(id: String) -> int:
+	var r := res_index(id)
+	if r >= 0:
+		return r
+	var g := reg_index(id)
+	if g < 0:
+		return -1
+	return define_res(id, int(REG[g][2]), bool(REG[g][3]), int(REG[g][4]))
+
+## L8: the src of row `id` (SRC_NONE = free / unknown), from REG even before the row is defined.
+static func src_of(id: String) -> int:
+	var g := reg_index(id)
+	return int(REG[g][1]) if g >= 0 else SRC_NONE
+
+static func src_is_arms(src: int) -> bool:
+	return src >= SRC_ARMS
+
+## Row indices in refill order (prio, then id). Read only.
+func prio_order() -> PackedInt32Array:
+	return _res_prio
+
+# --- L8: kit-to-ammo map ------------------------------------------------------------------------------------
+
+## The ammo good a kit draws: its first ammo id (ARROWS..ROCKETS), else its first weapon's ammo, else -1.
+static func kit_ammo(kit: Array) -> int:
+	for a in kit:
+		if int(a) >= AMMO_FIRST and int(a) <= AMMO_LAST:
+			return int(a)
+	for a in kit:
+		var w := int(a)
+		if w >= 0 and w < WEAPON_AMMO.size() and int(WEAPON_AMMO[w]) >= 0:
+			return int(WEAPON_AMMO[w])
+	return -1
+
+## kit_ammo of unit row `kind` (cached once; AD.UNITS is code data). -1 = draws no ammo good.
+static func kind_ammo(kind: int) -> int:
+	if _kind_ammo.size() != AD.UNITS.size():
+		var t := PackedInt32Array()
+		t.resize(AD.UNITS.size())
+		for k in AD.UNITS.size():
+			t[k] = kit_ammo(AD.UNITS[k].get("kit", []))
+		_kind_ammo = t
+	return _kind_ammo[kind] if kind >= 0 and kind < _kind_ammo.size() else -1
+
+## The registry id of ammo arms id `a` ("" = not an ammo good).
+static func ammo_row(a: int) -> String:
+	return AMMO_ROWS[a - AMMO_FIRST] if a >= AMMO_FIRST and a <= AMMO_LAST else ""
+
+## The registry id of unit kind's ammo good ("" = none).
+static func kind_ammo_row(kind: int) -> String:
+	return ammo_row(kind_ammo(kind))
+
+## The row member u of squad holder h draws its rounds from: its kit row when the squad holds a cap of it (a
+## fitted squad), else the legacy "ammo" reserve.
+func _unit_row(h: int, kind: int) -> int:
+	var id := kind_ammo_row(kind)
+	if id != "":
+		var r := res_index(id)
+		if r >= 0 and cap[h * R + r] > 0:
+			return r
+	return res_index("ammo")
+
+## Squad sq's row for a unit of `kind` ("ammo" when unfitted). UI / combat read this to show the right row.
+func unit_row_id(sq: int, kind: int) -> String:
+	var h: int = _sq.get(sq, -1)
+	if h < 0:
+		return "ammo"
+	var r := _unit_row(h, kind)
+	return res_ids[r] if r >= 0 else "ammo"
 
 func res_index(id: String) -> int:
 	return _res_idx.get(id, -1)
@@ -185,9 +340,9 @@ func _drop_holder(h: int) -> void:
 		set(f, a)
 
 func _set_caps(h: int, caps: Dictionary, full: bool) -> void:
-	for id in caps:                      # caps come from the caller; unknown ids are defined (no burn, not vital)
+	for id in caps:                      # caps come from the caller; unknown ids are defined (REG defaults, else no burn, not vital)
 		var r := res_index(String(id))
-		if r < 0:
+		if r < 0 and ensure_res(String(id)) < 0:
 			r = define_res(String(id), 0, false, REQ_PCT)
 	for id in caps:
 		var i := h * R + res_index(String(id))
@@ -395,14 +550,83 @@ func set_home(sq: int, home: bool, now: int) -> void:
 		stamp[h] = now
 		out[h] = 0
 		out_t[h] = -1
-		for r in R:
-			amt[h * R + r] = cap[h * R + r]
+		var pid := _sq_pid(sq)
+		for r in _res_prio:   # L8: priority order; rows with a stock source draw from the stores when hooked
+			var i := h * R + r
+			if amt[i] < cap[i]:
+				amt[i] += _stock_units(pid, r, cap[i] - amt[i])
 		_del(_away, sq)
 	else:
+		_fit(h, sq)   # (still at home: away_t is -1 while fitting)
 		away_t[h] = now
 		stamp[h] = now
 		_ins(_away, sq)
 	_write_squad(h)
+
+## L8: the pid that owns squad sq (through the attached army), -1 = none / bandits / no army.
+func _sq_pid(sq: int) -> int:
+	if _army_w == null:
+		return -1
+	var A = _army_w.get_ref()
+	if A == null or sq < 0 or sq >= A.squads.n:
+		return -1
+	return AD.faction_pid(A.squads.faction[sq])
+
+## L8: up to n units of row r for pid's holder. Free (= n) while stock_take is unset or the row has no stock source;
+## else ceil(n / per) goods from the stores, and what they cover (fuel: 100 points per FUEL, the rest is spilt).
+func _stock_units(pid: int, r: int, n: int) -> int:
+	if n <= 0:
+		return 0
+	if not stock_take.is_valid() or res_src[r] == SRC_NONE or res_per[r] <= 0:
+		return n
+	var per := res_per[r]
+	var got: int = stock_take.call(pid, res_src[r], (n + per - 1) / per)
+	return mini(n, maxi(0, got) * per)
+
+## L8: fits squad holder h (leaving home) from its live members: one reload per kit ammo row and one tank of fuel,
+## only when a member needs a modern row (an ammo good past ARROWS, or a vehicle tank). An era 0 squad keeps only the
+## v0.2.0 rows. Rows it held before keep what they had (home already refilled them); a grown cap is filled from the
+## stores (or free). No army attached (tests, the bare supply) = no fitting.
+func _fit(h: int, sq: int) -> void:
+	if _army_w == null:
+		return
+	var A = _army_w.get_ref()
+	if A == null or not ("kind" in A) or sq < 0 or sq >= A.squads.members.size():
+		return
+	var want := PackedInt32Array()
+	want.resize(AMMO_LAST - AMMO_FIRST + 1)
+	var tank := 0
+	var modern := false
+	var has_fuel: bool = "fuelmax" in A
+	for u in A.squads.members[sq]:
+		var a := kind_ammo(A.kind[u])
+		if a >= AMMO_FIRST:
+			want[a - AMMO_FIRST] += maxi(0, A.ammomax[u])
+			if a > AMMO_FIRST:
+				modern = true
+		if has_fuel and A.fuelmax[u] > 0:
+			tank += A.fuelmax[u]
+			modern = true
+	var old := {}   # row id -> amount held (only rows fitted before; read before any restride)
+	for g in range(2, REG.size()):
+		var r0 := res_index(String(REG[g][0]))
+		if r0 >= 0 and cap[h * R + r0] > 0:
+			old[String(REG[g][0])] = amt[h * R + r0]
+			cap[h * R + r0] = 0
+			amt[h * R + r0] = 0
+	if not modern:
+		return
+	var pid := _sq_pid(sq)
+	for g in range(2, REG.size()):   # REG order: fuel, then the ammo goods
+		var id := String(REG[g][0])
+		var c := tank if id == "fuel" else want[g - 3] if g >= 3 else 0
+		if c <= 0:
+			continue
+		var r := ensure_res(id)
+		var i := h * R + r
+		cap[i] = c
+		amt[i] = mini(c, int(old.get(id, 0)))
+		amt[i] += _stock_units(pid, r, c - amt[i])
 
 func is_away(sq: int) -> bool:
 	var h: int = _sq.get(sq, -1)
@@ -481,16 +705,62 @@ func top_up_units(army, sq: int, now: int) -> int:
 	var home := away_t[h] < 0
 	var mem: PackedInt32Array = army.squads.members[sq]
 	var given := 0
+	var has_kind: bool = "kind" in army          # (test doubles carry only squads / ammo / ammomax)
+	var has_fuel: bool = "fuelmax" in army
+	var pid: int = AD.faction_pid(army.squads.faction[sq]) if home and stock_take.is_valid() else -1
+	var rf := res_index("fuel")
 	for u in mem:
+		var kind: int = army.kind[u] if has_kind else -1
 		var want: int = army.ammomax[u] - army.ammo[u]
-		if want <= 0:
-			continue
-		var got := want if home else draw(sq, "ammo", want, now)
-		if got <= 0:
-			break
-		army.ammo[u] = army.ammo[u] + got
-		given += got
+		if want > 0:
+			var got := 0
+			if home:   # L8: the colony store: the kit's ammo good when hooked, else free
+				var a := kind_ammo(kind)
+				got = want if a < 0 or not stock_take.is_valid() else mini(want, maxi(0, int(stock_take.call(pid, SRC_ARMS + a, want))))
+			else:
+				var r := _unit_row(h, kind) if has_kind else res_index("ammo")
+				got = draw(sq, res_ids[r], want, now)
+			if got > 0:
+				army.ammo[u] = army.ammo[u] + got
+				given += got
+		if has_fuel and army.fuelmax[u] > 0:   # L8: vehicles refuel (home: FUEL goods / free; away: the squad's tank)
+			var need: int = army.fuelmax[u] - army.fuel[u]
+			if need > 0:
+				var f := 0
+				if home:
+					f = need if not stock_take.is_valid() else mini(need, maxi(0, int(stock_take.call(pid, Defs.Res.FUEL, (need + FUEL_PER_GOOD - 1) / FUEL_PER_GOOD))) * FUEL_PER_GOOD)
+				elif rf >= 0 and cap[h * R + rf] > 0:
+					f = draw(sq, "fuel", need, now)
+				if f > 0:
+					army.fuel[u] = army.fuel[u] + f
 	return given
+
+# --- L8: colony stock hooks (sim.gd wires them; static, so the Callables never hold the Sim) -------------------
+
+## n goods of `src` (a Defs.Res id, or SRC_ARMS + arms id at grade 0) out of pid's colony stores. Returns how many
+## it took. No sim / player / colony, or a non-player pid (bandits) = free (n): the arena and the bare tests.
+static func colony_take(sim, pid: int, src: int, n: int) -> int:
+	if n <= 0:
+		return 0
+	if sim == null or pid < 0 or src == SRC_NONE:
+		return n
+	var p = sim.player(pid)
+	if p == null or p.colony == null:
+		return n
+	if src >= SRC_ARMS:
+		return 0 if p.colony.arms == null else int(p.colony.arms.take(src - SRC_ARMS, 0, n))
+	return int(p.colony.withdraw(src, n))
+
+## vehicles.gd `parts_take` (fac, n) -> taken: PARTS out of the faction's colony stores (1 PARTS = PARTS_HP hp).
+## Holds only a WeakRef to the sim (no Sim <-> Army cycle); a freed sim = free.
+static func parts_taker(sim_w: WeakRef) -> Callable:
+	return func(fac: int, n: int) -> int:
+		return colony_take(sim_w.get_ref() if sim_w != null else null, AD.faction_pid(fac), Defs.Res.PARTS, n)
+
+## `stock_take` (pid, src, n) -> taken on pid's colony stores (a later lane wires it; while unset refills are free).
+static func stock_taker(sim_w: WeakRef) -> Callable:
+	return func(pid: int, src: int, n: int) -> int:
+		return colony_take(sim_w.get_ref() if sim_w != null else null, pid, src, n)
 
 # --- Turrets: ammo, fire, restock requests ----------------------------------------------------------------
 
