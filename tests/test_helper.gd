@@ -473,6 +473,9 @@ func scene_test_helper_panel_ask_sends_world(t) -> void:
 	var w := String(ask.body.get("world", ""))
 	t.check(w.length() > 0 and w.length() <= HelperClient.WORLD_MAX, "world length %d" % w.length())
 	t.check(w.contains("== Game") and w.contains("== My colony =="), "world lacks its sections: %s" % w.substr(0, 300))
+	# lane v021-ownerflags: the HUD line stays one line (the top bar's status text has a newline in it).
+	var hud_at := w.find("HUD: ")
+	t.check(hud_at >= 0 and w.substr(hud_at).get_slice("\n", 0).contains("Storage"), "the snapshot's HUD line broke in two: %s" % w.substr(maxi(0, hud_at), 160))
 	# No game: no world key.
 	p.main = null
 	p.ask("and now?")

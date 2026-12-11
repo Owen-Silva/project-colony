@@ -306,7 +306,7 @@ func colony(ctx: Dictionary) -> Dictionary:
 		else:
 			lines.append("Town charter signed.")
 	# Alerts the HUD shows
-	lines.append("HUD: %s" % ColonyHud.status_text(c).strip_edges().replace("   ", ", "))
+	lines.append("HUD: %s" % ColonyHud.status_text(c).strip_edges().replace("\n", "   ").replace("   ", ", "))   # one line (the top bar's text has a newline)
 	if String(ctx.get("toast", "")) != "":
 		lines.append("Last message on screen%s: %s" % [" (showing now)" if bool(ctx.get("toast_on", false)) else "",
 			String(ctx.toast)])
