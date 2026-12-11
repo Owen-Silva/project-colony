@@ -20,6 +20,7 @@ const MarketScr = preload("res://sim/army/arms_market.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const MT = preload("res://tests/test_arms_market.gd")
 const BA = preload("res://tests/test_barracks_arms.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const A = ArmsScr.Arms
 
 const SEED_C := 5151
@@ -52,7 +53,10 @@ static func _solo(seed: int):
 	return s
 
 ## Top-left of a free w x h block near c's home: passable, no road, no hero on it (test_army_wire_defences2).
-static func _free_block(s, c, w: int, h: int) -> Vector2i:
+## `reach`: also the colonists must be able to walk to it (open ground joins the crate to the block, and a path
+## search from the crate reaches its first tile). A test whose colonists walk there needs it: on SEED_C the first
+## passable block (30 tiles left of home) is cut off from the colony, so nobody could ever get there.
+static func _free_block(s, c, w: int, h: int, reach: bool = false) -> Vector2i:
 	var hm: Vector2i = c.home
 	var heroes: Array = []
 	heroes.append(s.hero_tile())
@@ -71,9 +75,20 @@ static func _free_block(s, c, w: int, h: int) -> Vector2i:
 						break
 				if not ok:
 					break
+			if ok and reach:
+				ok = _reachable(c, Vector2i(posmod(hm.x + dx, Defs.WORLD_W), hm.y + dy), w, h)
 			if ok:
 				return Vector2i(posmod(hm.x + dx, Defs.WORLD_W), hm.y + dy)
 	return Vector2i(-1, -1)
+
+static func _reachable(c, p: Vector2i, w: int, h: int) -> bool:
+	if c._cut_off(p.x, p.y, Vector2i(w, h)):
+		return false
+	var start := Vector2i(-1, -1)
+	for k in c._ring_goals(c.buildings[0]):
+		start = Defs.key_tile(k)
+		break
+	return start.x >= 0 and Pathfind.find(c.world, start, c._tile_goals(p, true), p) != null
 
 ## Applies cmd now; returns every event text it raised, joined ("" = accepted silently).
 static func _try(s, cmd: Dictionary) -> String:
@@ -345,7 +360,7 @@ func test_cmd21_wall_upgrade_end_to_end(t) -> void:
 	var s = _solo(SEED_C)
 	var c = s.colony
 	c.tech.unlock_all(true)
-	var at := _free_block(s, c, 2, 1)
+	var at := _free_block(s, c, 2, 1, true)   # colonists walk to it
 	if at.x < 0:
 		t.check(false, "no free tile")
 		return
@@ -385,7 +400,7 @@ func test_cmd21_wall_upgrade_end_to_end(t) -> void:
 func test_cmd21_mine(t) -> void:
 	var s = _solo(SEED_C)
 	var c = s.colony
-	var at := _free_block(s, c, 3, 1)
+	var at := _free_block(s, c, 3, 1, true)   # colonists walk to it
 	if at.x < 0:
 		t.check(false, "no free run")
 		return

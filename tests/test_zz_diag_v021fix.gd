@@ -50,6 +50,8 @@ func test_diag_wupg(t) -> void:
 	var at := T._free_block(s, c, 2, 1)
 	T._apply_now(s, [Commands.wall(0, at.x, at.y, at.x, at.y, "gun_turret")])
 	print("DIAG wupg at=%s home=%s order='%s'" % [str(at), str(c.home), T._try(s, Commands.wall_upgrade(0, at.x, at.y, "mg_nest"))])
+	print("DIAG reach old block %s: cut_off=%s reachable=%s; reach block 2x1=%s 3x1=%s" % [str(at), str(c._cut_off(at.x, at.y, Vector2i(2, 1))),
+		str(T._reachable(c, at, 2, 1)), str(T._free_block(s, c, 2, 1, true)), str(T._free_block(s, c, 3, 1, true))])
 	print("DIAG wupg pending=%d kind=%d pid=%d cpid=%d" % [c.walls.upgrade_pending_at(at.x, at.y), c.walls.kind_at(at.x, at.y),
 		c.walls.pid_at(at.x, at.y), c.pid])
 	_dump("wupg0", s, c)
