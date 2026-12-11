@@ -674,10 +674,11 @@ var _dry := {}
 ## for the family's clock review (off: it asks for a review at once, which churned jobs 3x), bit 16 host.pub_stocked
 ## (a public camp or workshop stops at its good's public stock), bit 32 families pull: the open-jobs part only as far
 ## as free beds, bit 64 (lane cit-idle3) host: free crew fill the public food jobs that pay for themselves first while the
-## public food is short, and the auto crew opens a place for one (host._food_fill, _crew_auto), bit 128 (lane cit-idle3,
-## off by default) host._commons_task: a family with no berries near home looks as far as COMMONS_FAR_RADIUS.
-## Default 127; 0 = the herd behaviour.
-var idle_mode := 127
+## public food is short, and the auto crew opens a place for one (host._food_fill, _crew_auto), bit 128 (lane cit-idle3;
+## round 3 measure: s1 public food 22 -> 1212, hunger peak 45 -> 0) host._commons_task: a family with no berries
+## near home looks as far as COMMONS_FAR_RADIUS.
+## Default 255; 0 = the herd behaviour.
+var idle_mode := 255
 
 ## review: the family looks again soon (an event review), not at its next clock review.
 func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:

@@ -166,6 +166,10 @@ func test_pin_survives_staff_step_and_set_workers(t) -> void:
 		t.check(false, "setup: crew %d, farm %d" % [crew.size(), farm])
 		return
 	t.check(_post(s, crew[0], farm) == "" and _post(s, crew[1], farm) == "", "both crew posted to the farm")
+	# Lane cit-idle3: public food fine by the reserve and the income (idle_mode bit 64 keeps food jobs' hands while the
+	# public food is short; this test is about pins, not that).
+	c.cit.pub[Defs.Res.FOOD] = int(c.cit.pub[Defs.Res.FOOD]) + 1000
+	c.cit.gov.food_in = PackedInt32Array([0, 1000, 1000])
 	var site := _build(s, "quarry", true)
 	t.check(site > 0 and _host(s).staff_keep() >= 1, "a public site is open: the auto fill wants a free crew member")
 	var h = _host(s)
