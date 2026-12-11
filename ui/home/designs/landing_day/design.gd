@@ -79,6 +79,7 @@ var _logo_art := Vector2i.ONE
 var _splash: Label
 var _panel: PanelContainer
 var _header: PanelContainer
+var _panel_top: Control   # G7: invisible Continue-dodge strip over the panel's top band (see _build_ui)
 var _planet_label: Label
 var _version_label: Label
 var _populated_for := Vector2.ZERO
@@ -339,6 +340,15 @@ func _build_ui() -> void:
 	_version_label.modulate = Color(1, 1, 1, 0.85)
 	add_child(_version_label)
 	_panel.minimum_size_changed.connect(_place_ui)
+	# v0.2.1 (G7): the title menu's Continue button steps up above every design button and every short Control
+	# named "*Bar*" (TitleMenu._continue_obstacles). Over this panel it used to stop above Singleplayer, on top of
+	# the "Planet" nameplate. This invisible strip over the panel's top band (padding + nameplate) is one more
+	# obstacle, so Continue now sits clear above the whole panel. It draws nothing and takes no input.
+	_panel_top = Control.new()
+	_panel_top.name = "PanelTopBar"
+	_panel_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel_top.focus_mode = Control.FOCUS_NONE
+	add_child(_panel_top)
 
 func _apply_scale(k: int) -> void:
 	theme = GameTheme.get_theme(k)
@@ -400,6 +410,8 @@ func _place_ui() -> void:
 	_panel.size = ps
 	var m := 14 * k
 	_panel.position = (s - ps - Vector2(m, m)).round()
+	_panel_top.position = _panel.position
+	_panel_top.size = Vector2(ps.x, 12 * k + _header.get_combined_minimum_size().y + 4 * k)
 	var vs := _version_label.get_combined_minimum_size()
 	_version_label.size = vs
 	_version_label.position = Vector2(6 * k, s.y - vs.y - 5 * k)
