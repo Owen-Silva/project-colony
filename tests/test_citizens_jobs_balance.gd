@@ -86,13 +86,16 @@ func _run() -> Array:
 				biz[k] = int(biz.get(k, 0)) + 1
 				if DC.is_business(k):
 					var fam := 0
+					var jobs_s := ""             # owner family: job:jt per member (0 NONE)
 					for m in hh.members[hid]:
 						var a: Dictionary = cit.host.cit_agent(m)
+						if not a.is_empty():
+							jobs_s += " %d:%d" % [int(a.job), int(a.jt)]
 						if not a.is_empty() and int(a.job) == DC.Job.BUILDING and int(a.jt) == bid:
 							fam += 1
 					var nh: int = cit.jobs.hires_of(bid).size() if cit.jobs != null else 0
-					staffing.append("%s %d/%d (fam %d, hired %d, owner adults %d)" % [k, int(b.get("workers", 0)),
-						int(b.get("cap", 0)), fam, nh, hh.members[hid].size()])
+					staffing.append("%s %d/%d (fam %d, hired %d, owner members %d, jobs%s)" % [k, int(b.get("workers", 0)),
+						int(b.get("cap", 0)), fam, nh, hh.members[hid].size(), jobs_s])
 	var rest := 0
 	var adults := 0
 	var hb_lvl := 0
@@ -115,7 +118,7 @@ func _run() -> Array:
 	var line := "CITJOBSBAL seed %d %d days: hires %d openings %d fired %d held %d (day %d: %d, kept %d) houses %d families %d adults %d resting %d going %s biz %s build_lvl max %d >=5 %d | hires by day %s | staffing %s | dbg %s | citizens+market %d us/tick (market %d)" % [
 		SEED, DAYS, int(st.get("hires", 0)), int(st.get("openings", 0)),
 		int(st.get("fired", 0)), now.size(), CHECK_DAY, at_check.size(), kept, spec, hh.count(), adults, rest,
-		str(Array(j.going)) if j != null else "-", str(biz), bmax, hb_lvl, str(by_day), str(staffing), str(Array(j.dbg)) if j != null else "-",
+		str(Array(j.going)) if j != null else "-", str(biz), bmax, hb_lvl, str(by_day), str(staffing), (str(Array(j.dbg)) + " pay " + str(Array(j.dbg_pay))) if j != null else "-",
 		cit_us / n, mk_us / n]
 	print(line)
 	return [{"hires": int(st.get("hires", 0)), "openings": int(st.get("openings", 0)), "held": now.size(),

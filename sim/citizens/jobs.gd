@@ -65,7 +65,8 @@ var dbg := PackedInt32Array()
 enum { D_OR_CALL, D_OR_NOTDONE, D_OR_HAS, D_OR_IDLE, D_OR_FULL, D_OR_VAL0, D_OR_VALLOW, D_OR_FOOD, D_OR_OPEN,
 	D_OR_CLOSE, D_SK_STAY, D_SK_NONE, D_SK_NOTBETTER, D_SK_APPLY, D_SK_RENEW, D_FILL, D_FILL_NOAPP, D_QUIT,
 	D_RELEASE, D_HB_TRY, D_HB_HOME, D_HB_FOOD, D_HB_LOCK, D_HB_COST, D_HB_SPARE, D_HB_LVL, D_HB_OK,
-	D_OR_SWAP, D_HANDOVER, D_COUNT }
+	D_OR_SWAP, D_HANDOVER, D_FIRE_NOSHOW, D_FIRE_LOSS, D_FIRE_BETTER, D_PAY, D_PAY_LOW, D_COUNT }
+var dbg_pay := PackedInt32Array()  # first pays of hires: worked * 1000 + job * 10 + (1 if at the employer's building)
 
 func _init() -> void:
 	going.resize(DC.SK_COUNT)
@@ -330,6 +331,12 @@ func _pay_one(c, aid: int, day: int) -> void:
 	credit(c, aid, day)
 	var worked: int = int(wk[aid])
 	wk[aid] = 0
+	dbg[D_PAY] += 1
+	if worked * 100 < DC.NOSHOW_PCT * DC.DAY_WORK_TICKS:
+		dbg[D_PAY_LOW] += 1
+	if dbg_pay.size() < 24:
+		var pa: Dictionary = c.host.cit_agent(aid)
+		dbg_pay.append(worked * 1000 + int(pa.get("job", 0)) * 10 + (1 if int(pa.get("b", 0)) == bid else 0))
 	if hired[aid] < pay_day and worked * 100 < DC.NOSHOW_PCT * DC.DAY_WORK_TICKS:
 		var a: Dictionary = c.host.cit_agent(aid)
 		if (int(a.get("sick", 0)) > 0 or int(a.get("hurt", 0)) > 0) and sick[aid] < DC.SICK_DAYS:
@@ -339,6 +346,7 @@ func _pay_one(c, aid: int, day: int) -> void:
 			if miss[aid] >= DC.NOSHOW_DAYS:
 				c.log_line("Family %d let a hand go from their %s: missed %d days of work" % [
 					c.hh.crest[own], kind_of(c, bid), miss[aid]])
+				dbg[D_FIRE_NOSHOW] += 1
 				_fired(c, bid, day)
 				release(c, aid, "")
 				return
@@ -725,6 +733,7 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 			continue
 		var why := ""
 		if b_loss[bid] >= DC.LOSS_DAYS:
+			dbg[D_FIRE_LOSS] += 1
 			why = "the %s is losing money" % kind
 			b_loss[bid] = 0
 		elif day - hired[worst] >= DC.PROBATION_DAYS:
@@ -733,6 +742,7 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 				var x: int = int(apps[lo] & 0xffffffff)
 				if x < na and app[x] == bid and day - app_day[x] <= DC.APP_LAPSE_DAYS and qualifies(x, kind) \
 						and score(x, kind) >= ws + DC.BETTER_SCORE:
+					dbg[D_FIRE_BETTER] += 1
 					why = "a better hand applied"
 					break
 				lo += 1
