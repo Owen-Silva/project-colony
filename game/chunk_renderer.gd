@@ -47,7 +47,7 @@ var _land_ms := 0.0            # the landing call's own main-thread time (plan +
 var landing_bake_ms := 0.0     # main-thread ms of the last planet switch: landing call + swap frame (bench)
 var landing_swap_ms := 0.0     # the swap frame alone: install bake + material table + every chunk material + objects
 var landing_wait_ms := 0.0     # landing -> swap wall time (the old look stays on screen meanwhile)
-var _slot_cache := {}          # chunk key -> its one biome slot, or -1 when mixed (biomes never change)
+var _slot_cache := {}          # chunk key -> its one biome's material row, or -1 when mixed (biomes never change)
 var _live := {}                # Vector2i(ucx, cy) -> Sprite2D
 var _pool: Array = []
 var worst_build_ms := 0.0      # gen + encode + upload (+ objects), main thread
@@ -496,7 +496,7 @@ func id_map(k: Vector2i) -> PackedByteArray:
 	if not deep.is_empty():
 		for i in deep.size():
 			if deep[i] != 0:
-				ids[i] |= 128   # terrain.gdshader deep_at: bit 7 = deep ocean (material ids stay < 64)
+				ids[i] |= 128   # terrain.gdshader deep_at: bit 7 = deep ocean (material ids stay < 128)
 	return ids
 
 ## OCEANS (gen 2): 1 on each water tile of the 34x34 map that is deep ocean (world_gen.ocean_deep_rect), else 0;
@@ -515,9 +515,9 @@ func _deep_mask(k: Vector2i, ids: PackedByteArray) -> PackedByteArray:
 				m[i] = 0
 	return m if any else PackedByteArray()
 
-## Gen 2: terrain ids -> material ids by each tile's biome slot (Planet.lut = Biomes.mat_id), reading the same
-## slices of the 3x3 biome chunks that id_map reads of the terrain. A chunk in one biome maps by its slot without
-## reading its bytes; a neighbourhood all in slot 0 is returned as is (ids 0-15 are slot 0's).
+## Gen 2: terrain ids -> material ids by each tile's biome row (Planet.lut, BIOMES_CONTRACT.md section 7), reading
+## the same slices of the 3x3 biome chunks that id_map reads of the terrain. A chunk in one biome maps by its row
+## without reading its bytes; a neighbourhood all in row 0 is returned as is (ids 0-15 are row 0's).
 func _mat_ids(k: Vector2i, ids: PackedByteArray) -> PackedByteArray:
 	var n := Defs.CHUNK_SIZE
 	var sl := PackedInt32Array()
@@ -531,13 +531,13 @@ func _mat_ids(k: Vector2i, ids: PackedByteArray) -> PackedByteArray:
 	if not any:
 		return ids
 	var lut: PackedByteArray = planet.lut
-	var so: PackedByteArray = planet.slot_of
+	var so: PackedByteArray = planet.row_of
 	var none := PackedByteArray()
 	var i := 0
 	for dy in range(-1, 2):
 		var cy := k.y + dy
 		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
-			i += MAP                                     # the ice row beyond the poles: slot 0
+			i += MAP                                     # the ice row beyond the poles: row 0
 			continue
 		var sw := sl[(dy + 1) * 3]
 		var sc := sl[(dy + 1) * 3 + 1]
@@ -634,7 +634,7 @@ func _fog_bind() -> void:
 			if objects != null:
 				objects.rebuild(k)
 
-## The one biome slot of chunk (cx, cy), or -1 when it holds several (cached: biomes never change in play).
+## The material row of chunk (cx, cy)'s one biome, or -1 when it holds several (cached: biomes never change in play).
 func _chunk_slot(cx: int, cy: int) -> int:
 	if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 		return 0
@@ -642,7 +642,7 @@ func _chunk_slot(cx: int, cy: int) -> int:
 	var s = _slot_cache.get(key)
 	if s == null:
 		var b: PackedByteArray = world.biome_chunk(cx, cy)
-		s = int(planet.slot_of[b[0]]) if b.count(b[0]) == b.size() else -1
+		s = int(planet.row_of[b[0]]) if b.count(b[0]) == b.size() else -1
 		if _slot_cache.size() >= 65536:
 			_slot_cache.clear()
 		_slot_cache[key] = s

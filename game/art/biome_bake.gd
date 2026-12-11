@@ -1,9 +1,10 @@
 extends RefCounted
 ## Gen 2 planet looks (BIOMES_CONTRACT.md sections 7-8). Bakes ONLY the planet's own biomes, in
 ## `world.biome_set()` slot order, through the biome recipes' interface: `grounds(b)`, `variants(b)` and
-## `build_variant(s, seed, b, pal)`. Slot 0 is always today's shared looks (material ids 0-15); slot s >= 1 gets
-## ids 16 + 8 x (s - 1) + kind. A biome with no recipe, or a kind its recipe does not restyle, keeps slot 0's
-## look (its rows copy slot 0's row for that kind, see terrain_material.base_rows()).
+## `build_variant(s, seed, b, pal)`. Material row 0 is always today's shared looks (ids 0-15, TEMPERATE); every
+## other biome of the set gets its own row r >= 1 in slot order, ids 16 + 8 x (r - 1) + kind (see ROWS). A biome
+## with no recipe, or a kind its recipe does not restyle, keeps row 0's look (its rows copy row 0's row for that
+## kind, see terrain_material.base_rows()).
 ##
 ## The baked sprites and ground layers go into the shared ArtSet as planet extras (ArtSet.set_extras): base
 ## sprites keep their atlas regions, so every view that already holds the atlas keeps working, and
@@ -19,12 +20,16 @@ const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const RECIPE_DIR := "res://game/art/recipes/"
 const SKIP_RECIPES := ["biomes_sample.gd"]
 const TC := Defs.TERRAIN_COUNT
-const SLOTS := 7                       # Biomes.MAX_SET: slot 6 tops out at material id 63
-const EDGE_STEP := 0.01                # prio bump per slot: a biome border spills like a terrain edge, not a hard seam
+## Material rows (BIOMES_CONTRACT.md section 7): row 0 = ids 0-15, today's temperate looks (TEMPERATE, the edit
+## terrains, the ice beyond the poles, any biome past the cap); every other biome of the set gets the next row
+## r = 1, 2, ... in slot order, ids 16 + 8 x (r - 1) + kind (= Biomes.mat_id(r, t)). 15 rows = ids 0-127: the 13
+## non-temperate Earth biomes all fit. A set with TEMPERATE in slot 0 (every set before rows) has row = slot.
+const ROWS := 15
+const EDGE_STEP := 0.01                # prio bump per row: a biome border spills like a terrain edge, not a hard seam
 
 ## Object-layer species by the first name segment after `bio/<biome>/` (trailing digits dropped, then the part
 ## before "_"): trees stand on FOREST, boulders on BOULDER, tufts and flowers decorate GRASS. Anything else
-## (animals, crops, fx, deposits, water plants) is not a static object. An empty class keeps slot 0's list.
+## (animals, crops, fx, deposits, water plants) is not a static object. An empty class keeps row 0's list.
 const TREE_WORDS := ["tree", "acacia", "baobab", "palm", "date", "cactus", "juniper", "willow", "mangrove", "bamboo",
 	"pine", "spruce", "birch", "oak", "cypress", "kapok", "fir", "cherry", "blossom", "larch", "maple", "aspen"]
 const BOULDER_WORDS := ["boulder", "rock", "hoodoo", "stone", "termite"]
@@ -32,31 +37,33 @@ const TUFT_WORDS := ["tuft", "fern", "reeds", "cattail", "grass", "shrub", "sage
 const FLOWER_WORDS := ["flower", "bloom"]
 
 class Planet:
-	var biomes := PackedByteArray()    # slot -> biome id (slot 0 first)
+	var biomes := PackedByteArray()    # slot -> biome id (slot 0 first); with pal, the cache key
 	var pal := PackedByteArray()       # slot -> 6-bit palette value
-	var gen1 := true                   # one biome: nothing baked, today's looks
-	var rows: Array = []               # 64 material rows for terrain_material.make
-	var kinds := PackedInt32Array()    # 64 shader kinds
-	var keys: Array = []               # slot -> Biomes.key (sprite prefix bio/<key>/)
-	var baked: Array = []              # slot -> true when a recipe built that slot
-	var lut := PackedByteArray()       # slot * 16 + terrain -> material id
-	var slot_of := PackedByteArray()   # biome id -> slot (256 entries; unknown ids -> 0)
-	var species: Array = []            # slot -> {"tree": [...], "boulder": [...], "tuft": [...], "flower": [...], "bush": [...]}
-	var extras: Array = []             # slot -> {} (slot 0's looks) or its proof panel's water / cliff looks (SlotJob.looks)
-	var ms := {}                       # biome key -> build ms, "extras" (pack), "work" (slot bakes, wall), "finish", "total"
-	var task := -1                     # WorkerThreadPool group task baking the slots (begin threaded); -1: none or waited
-	var jobs: Array = []               # SlotJob per slot with a recipe, slot order (workers write only their own job)
+	var gen1 := true                   # no biome but TEMPERATE: nothing baked, today's looks
+	var rows: Array = []               # 128 material rows for terrain_material.make
+	var kinds := PackedInt32Array()    # 128 shader kinds
+	var row_biome := PackedByteArray() # row -> biome id (row 0 = TEMPERATE)
+	var row_pal := PackedByteArray()   # row -> palette value (its biome's first slot)
+	var keys: Array = []               # row -> Biomes.key (sprite prefix bio/<key>/)
+	var baked: Array = []              # row -> true when a recipe built that row
+	var lut := PackedByteArray()       # row * 16 + terrain -> material id (rows past the set: row 0's)
+	var row_of := PackedByteArray()    # biome id -> row (256 entries; TEMPERATE, unknown ids, past the cap -> 0)
+	var species: Array = []            # row -> {"tree": [...], "boulder": [...], "tuft": [...], "flower": [...], "bush": [...]}
+	var extras: Array = []             # row -> {} (row 0's looks) or its proof panel's water / cliff looks (SlotJob.looks)
+	var ms := {}                       # biome key -> build ms, "extras" (pack), "work" (row bakes, wall), "finish", "total"
+	var task := -1                     # WorkerThreadPool group task baking the rows (begin threaded); -1: none or waited
+	var jobs: Array = []               # SlotJob per row with a recipe, row order (workers write only their own job)
 	var batch = null                   # the Batch whose bound method the task runs (a Callable holds no reference)
 	var plan_ms := 0.0
 
-	func mat(slot: int, t: int) -> int:
-		return lut[slot * 16 + t]
+	func mat(row: int, t: int) -> int:
+		return lut[row * 16 + t]
 
-## One slot's bake: build_variant into its OWN ArtSet + the recipe's ground rows. Thread-safe: the recipes only
+## One material row's bake: build_variant into its OWN ArtSet + the recipe's ground rows. Thread-safe: the recipes only
 ## draw into the set they are given (no shared set, no statics); the shared set is touched by finish() alone.
 class SlotJob:
 	const Pal = preload("res://game/art/palette.gd")
-	var slot := 0
+	var row := 0                       # material row (ROWS)
 	var b := 0
 	var pal := 0
 	var seed := 0
@@ -88,7 +95,7 @@ class SlotJob:
 					e[4] = recol(rec, meth, map, e[4])
 		extras = looks(rec, meth, key, b, pal)
 
-	## The proof panel's water and cliff looks for biome b at palette value pal ({} = no panel: slot 0's):
+	## The proof panel's water and cliff looks for biome b at palette value pal ({} = no panel: row 0's):
 	## cliff (wall layer), cells (cliff sheet pieces, 0 = classic), shallow / foam / cliff_top (palette-picked
 	## like the sprites), nomirror (layer names), rain (0..1, the panel's storm streaks; not drawn by the bake).
 	static func looks(r, m: Dictionary, k: String, bb: int, pv: int) -> Dictionary:
@@ -148,7 +155,7 @@ class SlotJob:
 			return Color(to.r, to.g, to.b, c.a)
 		return c
 
-## The slot jobs of one planet as a group task's callable (index -> job).
+## The row jobs of one planet as a group task's callable (index -> job).
 class Batch:
 	var jobs: Array = []
 
@@ -168,9 +175,9 @@ static func planet(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArr
 	return finish(begin(biomes, pal, false))
 
 ## Start the planet for a biome set. The current or pending planet of the same set comes back as is. Gen 1 needs
-## no bake. Gen 2 with `threaded`: one WorkerThreadPool task per baked slot (low priority, in parallel) draws the
+## no bake. Gen 2 with `threaded`: one WorkerThreadPool task per baked row (low priority, in parallel) draws the
 ## recipes while the main thread keeps running; poll ready(p), then finish(p) puts the extras on the shared set
-## (a few ms). Without `threaded` the slots bake here, one after the other. A pending planet of another set is
+## (a few ms). Without `threaded` the rows bake here, one after the other. A pending planet of another set is
 ## dropped (its tasks are still waited for).
 static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArray(), threaded := true) -> Planet:
 	if biomes.is_empty():
@@ -189,13 +196,14 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 	var t0 := Time.get_ticks_usec()
 	var p := _plan(biomes, pv)
 	if not p.gen1:
-		for s in range(1, mini(biomes.size(), SLOTS)):
-			var rec = recipe_for(biomes[s])       # loads the recipe scripts here (main thread), never on a worker
+		for r in range(1, p.row_biome.size()):
+			var b: int = p.row_biome[r]
+			var rec = recipe_for(b)               # loads the recipe scripts here (main thread), never on a worker
 			if rec == null:
 				continue
 			var j := SlotJob.new()
-			j.slot = s; j.b = biomes[s]; j.pal = pv[s]; j.rec = rec; j.seed = Art.ART_SEED; j.part = ArtSet.new()
-			j.key = Biomes.key(biomes[s]); j.meth = methods_of(rec)
+			j.row = r; j.b = b; j.pal = p.row_pal[r]; j.rec = rec; j.seed = Art.ART_SEED; j.part = ArtSet.new()
+			j.key = Biomes.key(b); j.meth = methods_of(rec)
 			p.jobs.append(j)
 	p.plan_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	if p.jobs.is_empty():
@@ -236,7 +244,7 @@ static func finish(p: Planet) -> Planet:
 	var w0 := 0
 	var w1 := 0
 	for j: SlotJob in p.jobs:
-		var s: int = j.slot
+		var s: int = j.row
 		p.ms[p.keys[s]] = j.ms
 		w0 = j.t0 if w0 == 0 else mini(w0, j.t0)
 		w1 = maxi(w1, j.t1)
@@ -263,7 +271,7 @@ static func finish(p: Planet) -> Planet:
 static func current() -> Planet:
 	return _current
 
-## Today's gen 1 table (slot 0 everywhere) without installing anything: what a view draws with while its first
+## Today's gen 1 table (row 0 everywhere) without installing anything: what a view draws with while its first
 ## planet bakes. Never current().
 static func plain() -> Planet:
 	return _plan(PackedByteArray([0]), PackedByteArray([0]))
@@ -284,23 +292,33 @@ static func reset() -> void:
 		Art.get_set().set_extras([])
 	_current = null
 
+## The planet's material table: one row per biome of the set (ROWS), the lut and row_of. Rows are view-only (the
+## sim keeps slots); a set with TEMPERATE in slot 0 gets row = slot, so it draws exactly as before rows existed.
 static func _plan(biomes: PackedByteArray, pv: PackedByteArray) -> Planet:
 	var p := Planet.new()
 	p.biomes = biomes.duplicate()
 	p.pal = pv
-	p.gen1 = biomes.size() <= 1
 	p.rows = TM.base_rows()
 	p.kinds = TM.kinds()
-	p.lut.resize(SLOTS * 16)
-	var n := mini(biomes.size(), SLOTS)
-	for s in SLOTS:
+	p.row_of.resize(256)
+	var t0 := biomes.find(Biomes.B.TEMPERATE)
+	p.row_biome.append(Biomes.B.TEMPERATE)
+	p.row_pal.append(pv[t0] if t0 >= 0 else 0)
+	for s in biomes.size():
+		var b: int = biomes[s]
+		if b == Biomes.B.TEMPERATE or p.row_of[b] != 0 or p.row_biome.size() >= ROWS:
+			continue                                  # row 0, a repeat (its first slot's row), or past the cap
+		p.row_of[b] = p.row_biome.size()
+		p.row_biome.append(b)
+		p.row_pal.append(pv[s])
+	var n := p.row_biome.size()
+	p.gen1 = n <= 1
+	p.lut.resize(ROWS * 16)
+	for r in ROWS:
 		for t in TC:
-			p.lut[s * 16 + t] = Biomes.mat_id(s if s < n else 0, t)
-	p.slot_of.resize(256)
-	for s in range(n - 1, -1, -1):
-		p.slot_of[biomes[s]] = s
-	for s in n:
-		p.keys.append(Biomes.key(biomes[s]))
+			p.lut[r * 16 + t] = Biomes.mat_id(r if r < n else 0, t)
+	for r in n:
+		p.keys.append(Biomes.key(p.row_biome[r]))
 		p.baked.append(false)
 		p.species.append({})
 		p.extras.append({})
@@ -373,7 +391,7 @@ static func recipes_preloaded() -> bool:
 			return false
 	return true
 
-## The recipe that draws biome b, or null (no recipe yet: slot 0's look).
+## The recipe that draws biome b, or null (no recipe yet: row 0's look).
 static func recipe_for(b: int):
 	for r in recipes():
 		var scr = r[1]
@@ -395,7 +413,7 @@ static func methods_of(rec) -> Dictionary:
 			return r[2]
 	return {}
 
-## Biome b's proof panel water / cliff looks at palette value pal, as a planet slot gets them ({} = slot 0's).
+## Biome b's proof panel water / cliff looks at palette value pal, as a planet row gets them ({} = row 0's).
 static func slot_looks(b: int, pal: int = 0) -> Dictionary:
 	var rec = recipe_for(b)
 	if rec == null:
@@ -425,7 +443,7 @@ static func species_word(name: String, key: String) -> String:
 		seg = seg.left(seg.length() - 1)
 	return seg.get_slice("_", 0)
 
-## A baked slot's object lists from its bio/<key>/ sprites; empty classes fall back to `base`.
+## A baked row's object lists from its bio/<key>/ sprites; empty classes fall back to `base`.
 static func slot_species(set, key: String, base: Dictionary) -> Dictionary:
 	var pre := "bio/%s/" % key
 	var out := {"tree": [], "boulder": [], "tuft": [], "flower": []}
