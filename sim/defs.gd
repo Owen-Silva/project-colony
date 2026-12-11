@@ -484,13 +484,16 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_S3[kind]
 	elif BUILDINGS_MODERN.has(kind):
 		d = BUILDINGS_MODERN[kind]
+	elif BUILDINGS_JOBS.has(kind):
+		d = BUILDINGS_JOBS[kind]
 	else:
 		d = BUILDINGS_ARMY[kind]
 	_bdef_c[kind] = d
 	return d
 
 static func has_kind(kind: String) -> bool:
-	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind)
+	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
+		or BUILDINGS_JOBS.has(kind)
 
 ## Army wave 1: a BUILDINGS_ARMY row placed through the walls / defences commands (it has a "piece" key: walls.gd
 ## kind, or "" = spike trap), never as a colony building. The barracks has no "piece": it is a colony building.
@@ -508,6 +511,8 @@ static func burns(kind: String) -> bool:
 		return bool(BUILDINGS_ARMY[kind].get("wood", false))
 	if BUILDINGS_MODERN.has(kind):
 		return bool(BUILDINGS_MODERN[kind].get("wood", false))
+	if BUILDINGS_JOBS.has(kind):
+		return bool(BUILDINGS_JOBS[kind].get("wood", false))
 	return BUILDINGS.has(kind) and not FIREPROOF_KINDS.has(kind)
 
 ## Stage 3 catalog entries (BUILD_ORDER_S3), same shape as catalog() plus "tech" (unlocking node
@@ -759,6 +764,42 @@ static func catalog_modern() -> Array:
 	var out: Array = []
 	for kind in BUILD_ORDER_MODERN:
 		var d: Dictionary = BUILDINGS_MODERN[kind]
+		var cost := {}
+		for r in RES_COUNT:
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc,
+			"tech": d.tech, "owner": d.owner, "flag": d.flag})
+	return out
+
+# --- v0.2.1 J3a: civic job buildings (school, university, clinic) ----------------------------------------------------
+## Kept apart from every other table: listed only while the jobs system is on (citizens.jobs_on; the UI filters with
+## catalog_jobs() + colony.tech.kind_unlocked). A new table changes no existing row, so jobs-off hashes and fixtures
+## stay byte-identical. Public only in v1 (plan section 7). Art: game/art/recipes/civic_jobs.gd.
+const BUILDINGS_JOBS := {
+	"school":     {"name": "School", "size": Vector2i(2, 2), "cost": [20, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
+		"tech": "writing", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
+		"crafts": [],
+		"cat": "Civic", "desc": "Teachers (Learning 40+, schooled) teach 8 children or 4 adults each. Graduates earn a school certificate."},
+	"university": {"name": "University", "size": Vector2i(3, 3), "cost": [0, 30, 0, 30, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1800,
+		"tech": "higher_learning", "wood": false, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
+		"crafts": [],
+		"cat": "Civic", "desc": "Lecturers (Learning 60+, a degree) teach 4 students each: Medicine, Science or Engineering degrees."},
+	"clinic":     {"name": "Clinic", "size": Vector2i(2, 2), "cost": [10, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
+		"tech": "medicine", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
+		"crafts": [],
+		"cat": "Civic", "desc": "Nurses (Healing 25+, schooled) heal the hurt faster and save some from dying. A doctor doubles it."},
+}
+const BUILD_ORDER_JOBS := ["school", "university", "clinic"]
+
+static func is_jobs_kind(kind: String) -> bool:
+	return BUILDINGS_JOBS.has(kind)
+
+## J3a catalog entries (BUILD_ORDER_JOBS), catalog_modern() shape. List them only while the jobs system is on.
+static func catalog_jobs() -> Array:
+	var out: Array = []
+	for kind in BUILD_ORDER_JOBS:
+		var d: Dictionary = BUILDINGS_JOBS[kind]
 		var cost := {}
 		for r in RES_COUNT:
 			if int(d.cost[r]) > 0:
