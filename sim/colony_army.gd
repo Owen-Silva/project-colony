@@ -54,9 +54,14 @@ var sq: Array = [-1, -1, -1]                     # auto squad per class group (m
 var next_grad := -1                              # derived: lowest pending graduation tick, -1 none (never saved)
 var lo := {}                                     # L5: squad id -> Array of CLASSES indices (loadout slots)
 var bail_wait := {}                              # L5: dead vehicle row -> its crew colonists (same tick; not saved)
+var xheads := 0                                  # L5 derived (_refresh_grad, never saved): colonists beyond one per record
 
 func count() -> int:
 	return sol.size()
+
+## Colonists held as soldiers: one per record plus gun / vehicle crews and crews waiting to bail out (L5).
+func heads() -> int:
+	return sol.size() + xheads
 
 func is_empty() -> bool:
 	return sol.is_empty() and lo.is_empty() and bail_wait.is_empty()
@@ -75,7 +80,7 @@ static func count_of(c) -> int:
 
 ## Pop including soldiers (what colony.population() returns once hook B5 is in).
 static func population(c) -> int:
-	return c.agents.size() + count_of(c)
+	return c.agents.size() + (0 if c.mil == null else c.mil.heads())
 
 ## Able workers in the labour pool: adults and elders who are not down (soldiers are not in agents).
 static func labour(c) -> int:
@@ -446,6 +451,7 @@ static func on_unit_dead(c, u: int, cause: String = "battle") -> Dictionary:
 		var crew: Array = [a]
 		crew.append_array(r[R_CREW])
 		m.bail_wait[u] = crew          # L5: bail_out() decides who got out (the kit is lost either way)
+		m._refresh_grad()              # the waiting crew still counts in pop until bail_out
 		return a
 	if m.is_empty():
 		c.mil = null
@@ -669,10 +675,15 @@ static func rekey(c, u_old: int, u_new: int) -> void:
 
 func _refresh_grad() -> void:
 	next_grad = -1
+	var xh := 0
 	for k in sol:
 		var gt: int = sol[k][R_GRAD]
 		if gt >= 0 and (next_grad < 0 or gt < next_grad):
 			next_grad = gt
+		xh += (sol[k][R_CREW] as Array).size()
+	for k in bail_wait:
+		xh += (bail_wait[k] as Array).size()
+	xheads = xh
 
 ## Training progress of soldier u in per mille (view: "training 40 %").
 static func train_permille(c, u: int, now: int) -> int:

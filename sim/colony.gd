@@ -422,7 +422,7 @@ func idle_count() -> int:
 ## Soldiers (army barracks B5) and couriers away with a letter still count: they take beds and food, but are not in
 ## `agents` (no labour).
 func population() -> int:
-	return agents.size() + couriers + (0 if mil == null else mil.count())
+	return agents.size() + couriers + (0 if mil == null else mil.heads())   # L5: crews count
 
 ## Work speed in percent (100 = normal). The single place that scales colonist output:
 ## hunger now; part B adds cold/night/storm modifiers here.
