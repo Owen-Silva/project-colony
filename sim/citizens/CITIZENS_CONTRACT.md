@@ -304,3 +304,50 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
   paths read plain copies, `Colony.cit_wpct` (100) and `Colony.cit_fires` (false), which the host sets through
   `cit_laws_changed()` on attach (new game and load) and after every accepted `cit_law`; a default or citizens-off
   world pays one int / bool test per call, never a host call. The stub host's `cit_laws_changed()` does nothing.
+
+## 9. Coordinated entry and food as a business (lane cit-herd)
+
+Owen: "every family won't have a farm"; families buy from each other's businesses. A household's project choice
+(`choices._choose_project`, only while its plan is NONE) follows these rules:
+- Business kinds = `DC.BUSINESS_KINDS` (farm, forager, woodcutter, quarry, sawmill, mill, bakery, weaver, mason).
+  Pipeline of a kind = `own_kind_count(kind)` (household-owned, finished + under construction; a site is indexed when
+  placed) + other households' SITING plans of it. Public buildings never count: the market is households only, and a
+  public building stocks the public store (one public sawmill once blocked every family sawmill while planks stayed
+  short at market every day). Open plans of a kind = other households' plans of it in any state before done.
+- Coordinated entry (`_entry_open(kind, out)`): a business kind opens only when (a) no other household's plan of that
+  kind is open, (b) its good `out` was short `SHORT_DAYS_FOR_BUILD` market days running, and (c) the last market's gap
+  (`short_gap(out)` = wanted - offered) is more than the pipeline of every business kind making `out` can make in
+  `ENTRY_COVER_DAYS` at `ENTRY_HANDS` workers each (`UNITS_DAY`). So a second family opens a kind only after the first
+  is built and the gap still outgrows what is built. Invariant: never two open plans of one business kind.
+- Tie-break: reviews run one household at a time on the ascending-id cursor, so among families that qualify the first
+  reviewed takes the kind; within one family's choice the best score (gain x PAYBACK_DAYS - cost) wins, ties keep the
+  earlier kind in list order. No global ranking pass (it would need every household's values at once).
+- Town-wide failure memory (`_pn_fail`): a kind whose siting failed for any household lately (its saved `fail_kind` /
+  `fail_until`) is closed to every household until that `fail_until`, so one unsitable kind is tried once per
+  `REVIEW_TICKS` x 2 town-wide, not once per family (seed 11 had 447 sawmill plans that never found a site).
+- Food is a business: no family builds a farm or forager to feed itself. It gathers by hand, joins the crew or buys
+  at market. A farm or forager opens under food entry (`_food_entry_open`): coordinated entry for the food gap, or,
+  food short `SHORT_DAYS_FOR_BUILD` market days running and no open plan or recent failure of that kind, while the
+  pipeline's food cover (`_cover(FOOD)`, ENTRY_HANDS each for ENTRY_COVER_DAYS) is under `FOOD_ENTRY_PCT` % of what
+  the town eats in ENTRY_COVER_DAYS (`need_day` of every member). The market gap alone counts only missing stock, not
+  the daily eating a food business must keep up with. Forager first while fewer than `FORAGERS_MAX` exist; when the
+  forager's entry is closed a farm may open instead. Food entry runs ahead of the project limit (food is tier 1);
+  a family that already owns a food business opens no second one. Starvation guard: while food is short (the
+  family's tier-1 food under 100 %, or food short at the last market) and no family owns a farm or forager at all
+  (built, being built or sited; public ones do not count), the family opens one at once. Only one can: the next
+  family sees it in the pipeline.
+- Food first: a family whose tier-1 food is under `FLOOR_FOOD_BP` skips the project floor for any non-food project
+  (it feeds itself by hand or at market before carrying logs to its sawmill site).
+- Sale stock (`sell_cap`): a household's finished businesses keep a day of their output (`UNITS_DAY` x cap) for sale;
+  a food business keeps `FOOD_SELL_DAYS` days (the town eats every day, so one day of output sold out before the next
+  market). A good it holds below max(SURPLUS_KEEP, sell_cap) keeps its surplus value while the market is short of it.
+  Food follows the same rule past the family's keep (`need_2d`): while food was short at the last market day, food
+  held below need_2d + max(SURPLUS_KEEP, sell_cap[FOOD]) meals keeps its surplus value (by hand, or a food business's
+  output); otherwise food past the keep is worth nothing and idle hands rest.
+- Scarce food price (`_bld_value`, the work pass only): while food is short at market, working a farm or forager
+  values its output at least `BASE_VP[FOOD]` x `MARKET_MAX_BP` (the capped clearing price), not the 30 % surplus value,
+  so the owners work it instead of gathering logs by hand. Gathering by hand keeps the plain value.
+- Food's value in a project's payback (`_gain_day`) includes the market food shortage (`BP + short_bp[FOOD]`).
+- Nothing new is saved: every input is already saved (plans, `short_days`, the shortage list `short`, `fail_kind` /
+  `fail_until`) or derived (`own_kind_count`, rebuilt with the building index on load; `_pn_fail` each review); `canonical()` carries `short_days`, the plans and the
+  barter state the list comes from.

@@ -13,8 +13,11 @@ const CHECK_EVERY := 300               # samples every 10 s of game time
 const HIRE_TICK := 1800                # minute 1 (plan 4: Owen hires a crew of 3 at 1:00-3:00)
 
 ## A crew-hire run: `slots` places at `pay` meals from HIRE_TICK. Returns when the places filled, the crew over time
-## and what the public paid.
-func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = []) -> Dictionary:
+## and what the public paid. Lane cit-idle r2: `depots` finished public storage depots placed by the crate once the
+## landing party is in (room for the families' gathering, so their goods are not marked dry for a full store);
+## `dry_all`: at HIRE_TICK every family's commons goods are marked dry for the whole run (nothing to gather).
+func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = [], depots: int = 0,
+		dry_all: bool = false) -> Dictionary:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	keep.append(s)
@@ -34,8 +37,18 @@ func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = []) -> Di
 	var paid_days := 0
 	var paid_ok := true
 	var paid_meals := 0
+	var placed := 0
+	var dry_at_hire := -1
 	while s.tick < end:
 		var cit = s.colony.cit
+		if placed < depots and not cit.household_ids().is_empty():
+			placed += 1 if _place_done(s, "storage") > 0 else depots
+		if s.tick == HIRE_TICK:
+			if dry_all:
+				for hid in cit.household_ids():
+					for k in DC.COMMONS.size():
+						cit.mark_dry(int(hid), int(DC.COMMONS[k][0]), end, true)
+			dry_at_hire = cit._dry.size()
 		var pd0: int = cit.gov.pay_day
 		var pf0 := _pub_food(s)
 		var n0: int = cit.crew_ids().size()
@@ -78,7 +91,23 @@ func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = []) -> Di
 		"crew_min_after": crew_min_after if crew_min_after < 999 else -1, "per_min": per_min,
 		"crew_end": s.colony.cit.crew_ids().size(), "max_hungry": max_hungry,
 		"max_hungry_crew_fam": max_hungry_crew_fam, "paid_days": paid_days, "paid_meals": paid_meals, "paid_ok": paid_ok,
-		"pub_food": _pub_food(s), "ledger": s.colony.cit.check_ledger(), "hash": s.state_hash()}
+		"pub_food": _pub_food(s), "ledger": s.colony.cit.check_ledger(), "hash": s.state_hash(), "placed": placed,
+		"dry_at_hire": dry_at_hire, "cap": s.colony.capacity(), "free": s.colony.storage_free()}
+
+## A finished building of `kind` on the first free spot near the crate (owner public); its id (0 = none found).
+func _place_done(s, kind: String) -> int:
+	var c = s.colony
+	for off: Vector2i in c._rings(16):
+		if maxi(absi(off.x), absi(off.y)) < 2:
+			continue
+		var x: int = c.home.x + off.x
+		var y: int = c.home.y + off.y
+		if c.placement_error(kind, x, y) == "":
+			var id: int = c.place(kind, x, y)
+			if id > 0:
+				c.debug_complete(id)
+				return id
+	return 0
 
 func _pub_food(s) -> int:
 	var n := 0
@@ -100,12 +129,27 @@ func test_citizens_crew_default_pay_fills(t) -> void:
 		int(r.fed), int(r.pop), int(r.deaths)])
 	t.check(r.ledger == "", "claims ledger: %s" % r.ledger)
 
-## A token wage of 1 meal a day: nobody leaves work worth more for it (the plan's "No volunteers at 1 meal a day");
-## an idle adult in a family still short of shelter or food could, a comfortable one asks more. Seed 1: none join.
+## A token wage of 1 meal a day: nobody leaves work worth more for it (the plan's "No volunteers at 1 meal a day").
+## Lane cit-idle r2 (lead, decision C): the families must have real work, so the town gets room to store what they
+## gather (two public depots: on round 1 seed 1's families had their gathered goods marked dry by minute 1, which left
+## the crew as their only work). With real work, nobody volunteers at 1 meal.
 func test_citizens_crew_token_pay_stays_empty(t) -> void:
-	var r := _run(1, 8, 3, 1)
-	print("CITCREW pay 1 seed 1, 8 min: %s" % r)
-	t.check(int(r.crew_max) == 0, "1 meal a day: crew stays empty: max %d %s" % [int(r.crew_max), r.per_min])
+	var r := _run(1, 8, 3, 1, [], 2)
+	print("CITCREW pay 1 seed 1, 8 min, 2 depots: %s" % r)
+	t.check(int(r.placed) == 2, "two public depots placed: %d (storage %d, free %d)" % [int(r.placed), int(r.cap),
+		int(r.free)])
+	t.check(int(r.crew_max) == 0, "1 meal a day with real work: crew stays empty: max %d %s (dry marks at hire %d)" % [
+		int(r.crew_max), r.per_min, int(r.dry_at_hire)])
+
+## Lane cit-idle r2 (lead, decision C): a family whose goods are all dry (nothing it can gather or store) may take 1 meal
+## a day on the crew: some work beats none. Every family's commons goods are marked dry at the hire: the places fill.
+func test_citizens_crew_token_pay_all_dry_volunteers(t) -> void:
+	var r := _run(1, 8, 3, 1, [], 0, true)
+	print("CITCREW pay 1 seed 1, 8 min, all dry: %s" % r)
+	t.check(int(r.crew_max) >= 1, "1 meal a day, every good dry: someone volunteers: max %d %s" % [int(r.crew_max),
+		r.per_min])
+	t.check(int(r.max_hungry_crew_fam) == 0 and int(r.deaths) == 0, "nobody hungry for the crew: %d, deaths %d" % [
+		int(r.max_hungry_crew_fam), int(r.deaths)])
 
 ## The scoring itself (choices._crew_value): no public food, no pay counted; the posted pay is capped by the public
 ## food over the crew; a meal of pay counts at least at its base value; a short family values it at its food value;
