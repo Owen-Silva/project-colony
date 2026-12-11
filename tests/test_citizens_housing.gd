@@ -175,8 +175,11 @@ func test_housing_spec_hook_keeps_home(t) -> void:
 	var host = col[0]
 	var cit = col[1]
 	var h: int = cit.hh.ids()[3]
+	if cit.hh.home[h] <= 0:                           # (no homes right after landing: it finishes a shelter first)
+		var q: Vector2i = host.free_spot("shelter", host.cit_center())
+		host.place_done("shelter", q.x, q.y, h)
 	var home: int = cit.hh.home[h]
-	t.check(home > 0, "family has a home after landing")
+	t.check(home > 0, "family has a home")
 	if home <= 0:
 		return
 	var hs = cit.hh.hs()
