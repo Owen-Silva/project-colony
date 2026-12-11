@@ -36,7 +36,7 @@ static func check(s) -> PackedStringArray:
 		var led: String = cit.check_ledger()
 		if led != "":
 			_add(f, "ledger", led)
-		if bool(cit.jobs_on):
+		if cit.get("jobs_on") == true:
 			_hired(c, cit, f)
 			_study(c, cit, f)
 			_landlord(c, cit, f)
@@ -229,5 +229,5 @@ static func _jobs_off(c, cit, f: Dictionary) -> void:
 		if a.has("wk") or a.has("sk"):
 			_add(f, "jobs_off", "agent %d carries a.wk / a.sk with jobs off" % int(a.id))
 			break
-	if bool(c.get("cit_jobs")):
+	if c.get("cit_jobs") == true:
 		_add(f, "jobs_off", "colony.cit_jobs true with jobs off")
