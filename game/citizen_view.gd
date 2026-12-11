@@ -193,6 +193,7 @@ func _process(delta: float) -> void:
 		sync_now()
 		_keep_sig = _tag_keep_outs() if not _tags.is_empty() else null
 	elif main.colony_view.owner_rev != _owner_rev:   # v021-ownerflags: a selection / Owners view change shows at once
+		_owner_rev = int(main.colony_view.owner_rev)
 		_sync_buildings(_cit_sim(sim))
 	if main.zoom != _mark_zoom:
 		_scale_marks()

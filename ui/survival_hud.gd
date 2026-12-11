@@ -58,7 +58,7 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "Ctrl / double-tap W sprint
 " 	+ "Left click (hold): gather, attack
 " 	+ "(on your building: take it down)
-" 	+ "Right click: place / open  O owners
+" 	+ "Right click: place / open
 " 	+ "1-9 menus (map: squads):
 " 	+ "1 Build  2 Command mode  3 Map
 " 	+ "4 People  5 Tech  6 Economy
@@ -74,7 +74,7 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "Shift queue, right-drag a line
 " 	+ "T or / console  Esc menu
 " 	+ "Z sleep  P pause  - / = speed
-" 	+ "F1 hide HUD  F2 screenshot
+" 	+ "F1 hide HUD  F2 shot  O owners
 " 	+ "F3 debug  F4 ask the helper"
 ## qa-1210: a new world's card is a short starter (the 26-line list was a wall on the first screen); its "More keys"
 ## button opens the full HELP_TEXT in place.
