@@ -41,10 +41,10 @@ func _spare(host, cit, h: int, kind: String, mode: int) -> int:
 	cit._set_owner(b, h)
 	return b if cit.hh.hs().claim_spare(cit, h, b, mode) else 0
 
-## Goods enter stock the host's way (stock first, then the ledger).
+## Goods enter stock and the family's claim (stock first, then the ledger; no levy).
 func _give(host, cit, h: int, r: int, n: int) -> void:
 	host.stock[r] += n
-	cit.deposit(h, r, n)
+	cit.redeposit(h, r, n)                 # (credited in full: deposit() would charge the levy)
 
 ## The fixture market: family 1 lets a house and a shelter, family 2 sells a house; family 6 (rich in stone, no logs)
 ## can buy, family 7 holds a few days' rent. Returns the household ids.
