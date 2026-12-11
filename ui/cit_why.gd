@@ -81,7 +81,7 @@ static func line(reasons: Array, i: int, card: Dictionary) -> Array:
 ## "work their forager" -> "works their forager" (kind ids -> lower-case display names).
 static func _does(act: String) -> String:
 	var a := _named(act)
-	for v in ["work", "gather", "build", "join"]:
+	for v in ["work", "gather", "build", "join", "keep"]:   # lane v021-J4: "keep their hired job at the sawmill"
 		if a.begins_with(v + " "):
 			return v + "s" + a.substr(v.length())
 	return a
@@ -91,7 +91,8 @@ static func _doing(act: String) -> String:
 	var a := _named(act).trim_suffix(" by hand")
 	if a == "rest":
 		return "resting"
-	for v in [["work", "working"], ["gather", "gathering"], ["build", "building"], ["join", "joining"]]:
+	for v in [["work", "working"], ["gather", "gathering"], ["build", "building"], ["join", "joining"],
+			["keep", "keeping"]]:
 		if a.begins_with(String(v[0]) + " "):
 			return String(v[1]) + a.substr(String(v[0]).length())
 	return a
@@ -235,14 +236,48 @@ static func _other(body: String) -> String:
 	m = _rx("sites", "^sites its ([a-z_]+): (.*)$").search(body)     # polish-b: "sites its farm: farm: on soil"
 	if m != null:
 		return "Sites its %s: %s" % [_kind_name(m.get_string(1)), plain_reason(m.get_string(2))]
+	var j := _jobs_line(body)
+	if j != "":
+		return j
 	return _cap(_named(body))
+
+## Lane v021-J4: the jobs / school / house-market lines in plain words ("" = not one of them).
+static func _jobs_line(body: String) -> String:
+	var m := _rx("lostjob", "^#(\\d+) lost their job at the ([a-z_]+): (.*)$").search(body)
+	if m != null:
+		return "Member #%s lost their job at the %s: %s" % [m.get_string(1), _kind_name(m.get_string(2)), _the_kinds(m.get_string(3))]
+	m = _rx("notice", "^#(\\d+) was given notice at the ([a-z_]+): (.*)$").search(body)
+	if m != null:
+		return "Member #%s was given notice at the %s: %s" % [m.get_string(1), _kind_name(m.get_string(2)), _the_kinds(m.get_string(3))]
+	m = _rx("cert", "^member (\\d+) earned the School certificate").search(body)
+	if m != null:
+		return "Member #%s earned the School certificate" % m.get_string(1)
+	m = _rx("degree", "^member (\\d+) earned a ([A-Za-z]+) degree").search(body)
+	if m != null:
+		return "Member #%s earned a %s degree" % [m.get_string(1), m.get_string(2)]
+	m = _rx("study", "^member (\\d+) is studying at the ([a-z_]+): (.+) earn (\\d+) meals, they earn (\\d+)$").search(body)
+	if m != null:
+		return "Member #%s went to the %s: %s earn %s meals a day, they earned %s" % [m.get_string(1),
+			_kind_name(m.get_string(2)), m.get_string(3), m.get_string(4), m.get_string(5)]
+	m = _rx("keeps", "^keeps its old ([a-z_]+) to (let|sell)$").search(body)
+	if m != null:
+		return "Keeps its old %s to %s" % [_kind_name(m.get_string(1)), m.get_string(2)]
+	return ""
+
+## "the lumber_mill is losing money" -> "the lumber mill is losing money" (every "the <kind id>").
+static func _the_kinds(s: String) -> String:
+	var out := s
+	for m in _rx("thekind", "\\bthe ([a-z_]+)").search_all(s):
+		if Defs.has_kind(m.get_string(1)):
+			out = out.replace("the " + m.get_string(1), "the " + _kind_name(m.get_string(1)))
+	return out
 
 ## Kind ids in a sentence -> lower-case display names ("stone_house" -> "stone house").
 static func _named(s: String) -> String:
 	var m := _rx("kind", "\\b(their|its|a) ([a-z_]+)").search(s)
 	if m != null and Defs.has_kind(m.get_string(2)):
 		return s.substr(0, m.get_start(2)) + _kind_name(m.get_string(2)) + s.substr(m.get_end(2))
-	return s
+	return _the_kinds(s) if s.contains("_") else s   # lane v021-J4: "hired job at the lumber_mill"
 
 static func _kind_name(kind: String) -> String:
 	return String(Defs.bdef(kind).get("name", kind)).to_lower() if Defs.has_kind(kind) else kind.replace("_", " ")
