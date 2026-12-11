@@ -363,6 +363,26 @@ func test_econ_ui_toast_on_big_news_only(t) -> void:
 	t.check(s.scan_news(crash) == "", "same news never toasts twice")
 	s.free()
 
+## v0.2.1: with the window open the panel fills the screen, and the toast at the panel's bottom half-covered the
+## footer buttons. Now it sits on the title row (labels only): its bottom stays above the tab row, far from the
+## footer, and it never overlaps a button or the status line (tools/econ_tabs_shot.gd --toast=1 checks the real
+## rects at 1920x1080 and 1280x720 on cloud).
+func test_econ_ui_toast_open_sits_on_title_row(t) -> void:
+	var s = _screen(t, "boom")
+	s.open()
+	s.show_toast("Ironworks Company went bankrupt: 40 workers out of a job, its loans written off")
+	var view: Vector2 = (s.toast.get_parent() as Control).size
+	var hr: Rect2 = s.open_header_rect(view)
+	var sep := float((s._header.get_parent() as Control).get_theme_constant(&"separation"))
+	var r := Rect2(s.toast.position, s.toast.size)
+	t.check(view.y > 0.0 and r.size.y > 0.0, "toast laid out (%s in %s)" % [r, view])
+	t.check(r.end.y <= hr.end.y + sep, "toast bottom %.0f stays above the tab row (%.0f)" % [r.end.y, hr.end.y + sep])
+	t.check(r.end.y < view.y * 0.25, "toast %s is near the top, far from the footer (view %s)" % [r, view])
+	t.check(r.position.x >= 0.0 and r.end.x <= view.x + 0.5 and r.position.y >= 0.0, "toast %s on screen" % r)
+	s.close()
+	t.check(Rect2(s.toast.position, s.toast.size).end.y > view.y * 0.5, "closed: back above the bottom bars")
+	_free(s)
+
 # --- Layers not in the build yet + menu slot 6 -----------------------------------------------------------------
 
 ## A page whose economy layer is missing (the L1 stub: no probe method) shows "Not running yet" and is never

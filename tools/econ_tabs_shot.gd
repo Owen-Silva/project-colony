@@ -14,7 +14,7 @@ const DevCity = preload("res://sim/dev_city.gd")
 
 const OUT := "suite_out/econ_tabs"
 
-var cfg := {"seed": 7, "days": 20, "city": 0, "econ_only": 0}   # --city=1: the dev-only Developed city (sim/dev_city.gd) instead
+var cfg := {"seed": 7, "days": 20, "city": 0, "econ_only": 0, "toast": 0}   # --city=1: the dev-only Developed city (sim/dev_city.gd) instead
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -52,13 +52,18 @@ func _run() -> void:
 	scr.open(s)
 	var n := 0
 	var bad := 0
+	var toast_bad := 0
 	for id in ["overview", "business", "contracts", "exchange", "officials"]:
 		if not scr.pages.has(id):
 			print("ETS missing page %s" % id)
 			continue
 		scr.show_page(id)
+		if int(cfg.toast) != 0:        # --toast=1 (v0.2.1): a long big-news toast on every tab, its rect checked
+			scr.show_toast(TOAST_TEXT)
 		for f in 6:
 			await process_frame
+		if int(cfg.toast) != 0:
+			toast_bad += _toast_overlap(scr, id)
 		var run: bool = scr.source.layer_running(id)
 		var state := "data" if run and scr.pages[id].visible and not scr.idle_box.visible else "IDLE"
 		if id != "overview" and state != "data":
@@ -68,5 +73,22 @@ func _run() -> void:
 		var err := img.save_png(path)
 		print("ETS shot %s state=%s path=%s err=%d size=%dx%d" % [id, state, path, err, img.get_width(), img.get_height()])
 		n += 1
-	print("ETS END day=%d shots=%d idle_tabs=%d inv_fail=%d" % [int(cfg.days), n, bad, int(e.inv_fail)])
-	quit(0 if bad == 0 else 1)
+	var tail := (" toast_overlap=%d" % toast_bad) if int(cfg.toast) != 0 else ""
+	print("ETS END day=%d shots=%d idle_tabs=%d inv_fail=%d%s" % [int(cfg.days), n, bad, int(e.inv_fail), tail])
+	quit(0 if bad == 0 and toast_bad == 0 else 1)
+
+const TOAST_TEXT := "Ironworks Company went bankrupt: 40 workers out of a job, its loans written off"
+
+## The open window's toast must not cover any visible button (tabs, footer, page controls) or the status line.
+## Prints "ETS toast <tab> overlap=N rect=... hits=[...]"; returns N.
+func _toast_overlap(scr, id: String) -> int:
+	var tr := Rect2(scr.toast.global_position, scr.toast.size)
+	var hits: Array = []
+	var targets: Array = scr.root.find_children("*", "Button", true, false)
+	targets.append(scr.status_label)
+	for o in targets:
+		var c := o as Control
+		if c != null and c.is_visible_in_tree() and c.size.x > 0.0 and tr.intersects(c.get_global_rect()):
+			hits.append(String(c.name))
+	print("ETS toast %s overlap=%d visible=%s rect=%s hits=%s" % [id, hits.size(), scr.toast.visible, tr, hits])
+	return hits.size() + (0 if scr.toast.visible else 1)
