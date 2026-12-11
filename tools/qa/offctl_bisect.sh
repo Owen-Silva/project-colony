@@ -27,6 +27,7 @@ for b in $SHAS; do
 	fi
 	rm -rf "$d"
 done
+[ "${PROBE:-1}" = 1 ] || exit 0   # PROBE=0: control trees only
 echo "PROBE_TREE $(git log --oneline -1 | cut -c1-80)"
 CITJOBS_PARTS=1 SEEDS="$SEEDS" UNIT=0 bash tools/qa/cloud_cit_jobs.sh 2>&1 | sed "s/^/PROBE /"
 for sd in $SEEDS; do

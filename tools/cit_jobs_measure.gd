@@ -354,7 +354,7 @@ func _initialize() -> void:
 			int(cur["clinic_saves"]) - int(prev["clinic_saves"]), int(sc.clinic_save_pct()) if sc != null else 0,
 			houses, listed, sale, rent, rented, sold, lets, evicted, spec, era]
 		print("CITJOBS DAY d=%d %s cm_ms=%s/%s/%s hash=%d" % [day, last, _ms(dmean), _ms(dp99), _ms(dworst), h])
-		if OS.get_environment("CITJOBS_PARTS") == "1":   # v021-offctl probe: per-part hashes (tools/qa/offctl_parts.sh)
+		if OS.get_environment("CITJOBS_PARTS") == "1":   # v021-offctl probe: per-part hashes (tools/qa/offctl_bisect.sh)
 			print("CITJOBS PARTS d=%d %s" % [day, _offctl_parts(s)])
 		prev = cur
 		if checking:
