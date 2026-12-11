@@ -11,6 +11,8 @@ const Contract = preload("res://ui/contract.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 const HelperClient = preload("res://ui/helper/helper_client.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 
 const SEED := 4242
 
@@ -276,3 +278,88 @@ func test_world_snapshot_example(t) -> void:
 	print(text)
 	print("WORLD SNAPSHOT EXAMPLE END")
 	t.check(text.length() > 200, "example too short")
+
+# --- Wage jobs (lane v021-J5) -----------------------------------------------------------------------------------------------
+
+const JOBS_PREFIXES := ["Jobs: people ", "Job mix: ", "Going wage (meals/day): ", "Schooled ", "Open posts ",
+	"Can't be staffed"]
+
+## A citizens world landed with the wage-jobs setting on or off, run a few hundred ticks.
+func _jobs_world(jobs: bool):
+	var was_c: bool = Sim.citizens_new_worlds
+	var was_j: bool = HostColony.jobs_new_worlds
+	Sim.citizens_new_worlds = true
+	HostColony.jobs_new_worlds = jobs
+	var s = Sim.new()
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = was_c
+	HostColony.jobs_new_worlds = was_j
+	for _i in 300:
+		s.step()
+	return s
+
+static func _is_jobs_line(line: String) -> bool:
+	for p in JOBS_PREFIXES:
+		if line.begins_with(p):
+			return true
+	return false
+
+func test_world_snapshot_jobs_on_lines(t) -> void:
+	var s = _jobs_world(true)
+	Contract.me_override = 0
+	var on: bool = UiApi.jobs_on(s)
+	var before := _fingerprint(s)
+	var ws = WorldSnapshot.new()
+	var lines: Array = ws.colony(_ctx(s, 0)).lines
+	var text: String = ws.build_ctx(_ctx(s, 0))
+	var after := _fingerprint(s)
+	Contract.me_override = -1
+	t.check(on, "the jobs world has wage jobs on")
+	t.check(before == after, "the jobs-on snapshot changed the sim")
+	for p in JOBS_PREFIXES.slice(0, 5):
+		var found := false
+		for l in lines:
+			found = found or String(l).begins_with(p)
+		t.check(found, "jobs-on colony block has no '%s' line" % p)
+		t.check(text.contains("\n" + p), "jobs-on snapshot text has no '%s' line" % p)
+	t.check(text.contains("looking for work"), "unemployment (looking for work) missing")
+	t.check(text.contains("for sale") and text.contains("for rent"), "houses for sale / rent missing")
+	t.check(text.contains("degreed"), "schooled / degreed counts missing")
+	t.check(text.length() <= WorldSnapshot.MAX, "jobs-on snapshot over the cap: %d" % text.length())
+	print("JOBS SNAPSHOT SAMPLE BEGIN")
+	for l in lines:
+		if _is_jobs_line(String(l)):
+			print(l)
+	print("JOBS SNAPSHOT SAMPLE END")
+
+func test_world_snapshot_jobs_off_unchanged(t) -> void:
+	# A citizens world with the setting off: no jobs lines anywhere.
+	var s = _jobs_world(false)
+	Contract.me_override = 0
+	var off_on: bool = UiApi.jobs_on(s)
+	var text: String = WorldSnapshot.new().build_ctx(_ctx(s, 0))
+	var none: Array = WorldSnapshot.jobs_lines(s)
+	Contract.me_override = -1
+	t.check(not off_on, "a jobs-off world reports jobs on")
+	t.check(none.is_empty(), "jobs_lines not empty with jobs off: %s" % str(none))
+	for l in text.split("\n"):
+		t.check(not _is_jobs_line(l), "jobs line in a jobs-off snapshot: %s" % l)
+	# The same jobs world read with the setting flipped off: exactly the jobs-on block minus the jobs lines.
+	var sj = _jobs_world(true)
+	var cit = sj.colony.cit
+	Contract.me_override = 0
+	var a: Array = WorldSnapshot.new().colony(_ctx(sj, 0)).lines
+	cit.jobs_on = false
+	var b: Array = WorldSnapshot.new().colony(_ctx(sj, 0)).lines
+	cit.jobs_on = true
+	Contract.me_override = -1
+	var a_wo: Array = []
+	var n_jobs := 0
+	for l in a:
+		if _is_jobs_line(String(l)):
+			n_jobs += 1
+		else:
+			a_wo.append(l)
+	t.check(n_jobs >= 5, "jobs-on block had only %d jobs lines" % n_jobs)
+	t.check("\n".join(b) == "\n".join(a_wo), "jobs-off colony block differs from jobs-on minus the jobs lines:\n%s\n--\n%s"
+		% ["\n".join(b), "\n".join(a_wo)])
