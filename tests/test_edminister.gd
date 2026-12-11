@@ -114,6 +114,17 @@ static func _orders(e) -> Array:
 static func _cost(e) -> int:
 	return maxi(int(e.construction.cost_estimate("school", 1)), DE.WAGE_LAB_START * OF.EDU_COST_MIN_DAYS)
 
+## Tops the treasury up to six schools' price from the households' money (moved, so money is conserved).
+static func _fund(e) -> void:
+	var want: int = _cost(e) * 6
+	for k in DE.CLS_COUNT:
+		var have: int = e.ledger.bal(DE.ACC_GOV)
+		if have >= want:
+			break
+		var take: int = mini(want - have, maxi(0, e.ledger.bal(DE.ACC_HH + k)))
+		if take > 0:
+			e.ledger.transfer(DE.ACC_HH + k, DE.ACC_GOV, take, DE.Tag.MISC, DE.Cause.PLAYER)
+
 ## The run: charter, fund the treasury (households' money moved in, conserved), hire the first candidate, step until
 ## the minister orders a school (at most 1.3 days), check its payment, overrule the post bonus, finish the school,
 ## step past the next sunrise and read its staff and the seats.
@@ -126,15 +137,7 @@ static func _edu_world(seed: int) -> Dictionary:
 		return r
 	r["holder_n0"] = (e.officials.to_dict().get("holder", []) as Array).size()
 	r["ch0"] = bool(c.cit.schools.charter_on)
-	var cost := _cost(e)
-	var want: int = cost * 6
-	for k in DE.CLS_COUNT:
-		var have: int = e.ledger.bal(DE.ACC_GOV)
-		if have >= want:
-			break
-		var take: int = mini(want - have, maxi(0, e.ledger.bal(DE.ACC_HH + k)))
-		if take > 0:
-			e.ledger.transfer(DE.ACC_HH + k, DE.ACC_GOV, take, DE.Tag.MISC, DE.Cause.PLAYER)
+	_fund(e)
 	r["gov0"] = e.ledger.bal(DE.ACC_GOV)
 	r["seats0"] = c.cit.schools.seat_report(c.cit)
 	r["schools0"] = _schools(c).size()
