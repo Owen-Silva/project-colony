@@ -49,13 +49,15 @@ static func code(sim, b: Dictionary) -> int:
 	var own := int(b.get("own", 0))
 	return -1 if own == 0 else ViewApi.crest(sim, own)
 
-## The ownership line ("" when citizens are off).
+## The ownership line. A private thing says whose it is in both modes (v0.2.1 arms2: with citizens off a family
+## arms shop's owner id is its family number, ViewApi.crest). The public line only with citizens on: with them off
+## everything else is the government's and there is no works crew to name, so it stays "".
 static func own_line(sim, b) -> String:
-	if b == null or ViewApi.cit(sim) == null:
+	if b == null:
 		return ""
 	var k := code(sim, b)
 	if k < 0:
-		return OwnMarks.PUBLIC_LINE
+		return OwnMarks.PUBLIC_LINE if ViewApi.cit(sim) != null else ""
 	return OwnMarks.PRIVATE_GONE_LINE if k == 0 else OwnMarks.PRIVATE_LINE % k
 
 ## Why the works crew can't work a thing ("" when it is public or citizens are off).
@@ -67,12 +69,44 @@ static func crew_line(sim, b) -> String:
 		return ""
 	return OwnMarks.CREW_NO_GONE_LINE if k == 0 else OwnMarks.CREW_NO_LINE % k
 
-## text with the ownership line on top (text unchanged when citizens are off). ui/colony_hud.gd show_building.
+## text with the ownership line on top (own_line: a private thing in both modes, a public one with citizens on only).
+## ui/colony_hud.gd show_building; the only place the building panel gets the line (arms shops included).
 static func with_own_line(sim, b, text: String) -> String:
 	var l := own_line(sim, b)
 	if l == "":
 		return text
 	return l if text == "" else l + "\n" + text
+
+## v0.2.1 arms2: the family number of the pennant colony_view flies on b (0 = none). Citizens off only: a private
+## building's family (ViewApi.crest, its owner id); public = none. Citizens on: 0 (citizen_view draws every mark).
+static func pennant_n(sim, b) -> int:
+	if b == null or int(b.get("own", 0)) == 0 or ViewApi.cit(sim) != null:
+		return 0
+	return maxi(0, ViewApi.crest(sim, int(b.own)))
+
+## v0.2.1 pennant: pin mark sprite f (centered off) so image pixel top lands on pole top t (building-local px) and it
+## scales about image pixel pivot. Returns the node position (a child's position, or citizen_view's pin position).
+static func pin_mark(f: Sprite2D, t: Vector2, top: Vector2i, pivot: Vector2i) -> Vector2:
+	f.centered = false
+	f.offset = -Vector2(pivot)
+	return t - Vector2(top) + Vector2(pivot)
+
+## A family / vacant flag (OwnMarks.FLAG_SIZE) flying from pole top t: grows up and out from the hoist when zoomed out.
+static func pin_flag(f: Sprite2D, t: Vector2) -> Vector2:
+	return pin_mark(f, t, OwnMarks.FLAG_HOIST, OwnMarks.FLAG_ANCHOR)
+
+## The public standard (citizens on) on the same pole top: its own pole runs down the pole, it grows up from its foot.
+static func pin_standard(f: Sprite2D, t: Vector2) -> Vector2:
+	return pin_mark(f, t, OwnMarks.STANDARD_TOP, OwnMarks.STANDARD_ORIGIN)
+
+## A bare pole h px tall whose top is t (for art without its own pole): a child sprite of the building, never scaled.
+static func make_pole(t: Vector2, h: int) -> Sprite2D:
+	var p := Sprite2D.new()
+	p.name = "FlagPole"
+	p.texture = OwnMarks.flag_pole(h)
+	var foot := OwnMarks.pole_foot(h)
+	p.position = pin_mark(p, t, foot + Vector2i(1, 2 - maxi(h, 8)), foot)
+	return p
 
 ## World mark scale at a zoom, for a footprint whose longer side is side tiles.
 static func mark_k(zoom: float, side: int) -> float:

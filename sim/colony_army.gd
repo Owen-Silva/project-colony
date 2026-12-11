@@ -324,8 +324,59 @@ class ArmsHost extends RefCounted:
 		return load("res://sim/colony_army.gd").kit_gaps(col(), army.get_ref() if army != null else null)
 	func am_burn(_item: int) -> int:
 		return 0                                              # DEFAULT: no burn signal
-	func am_public_ready(_item: int, _count: int) -> int:
-		return -1                                             # DEFAULT: no public quote
+	## v0.2.1 arms2: the tick the government's own workshops would finish `count` of item if Owen picked the public
+	## row now, from real state. Counted shops: done, public (own 0), staffed, powered when the kind needs power, with
+	## an unlocked recipe for item. Each worker runs one cycle at a time (industry.think_crafts), so a shop's rate is
+	## workers / unit ticks (the market's _unit_ticks, recipe ticks over the working day). pick() appends to the public
+	## queue, so the rows already in it that the same shops can make go first (count + keep shortfall, each at the
+	## counted shops' combined rate for that item), then this batch, plus one day when the first counted shop can't
+	## get one cycle's inputs now (industry._short: the public stockpile's share, the armoury for arms inputs).
+	## Public output lands in the armoury on the spot: no cart. Integer only, buildings and queue in list order.
+	## -1 = no counted shop (the Public row says the public workshops can't make it).
+	func am_public_ready(item: int, count: int) -> int:
+		var c = col()
+		if c == null or count <= 0 or not AS.valid_item(item):
+			return -1
+		var mk = c.get("arms_market")
+		var arms = c.get("arms")
+		if mk == null or arms == null:
+			return -1
+		var shops: Array = []                                   # [bid, kind, workers] of the counted shops
+		for b in c.buildings:
+			if int(b.get("own", 0)) != 0 or not bool(b.get("done", false)) or int(b.get("workers", 0)) <= 0:
+				continue
+			var k := String(b.get("kind", ""))
+			if not mk._is_arms_kind(k) or mk._row_for(k, item).is_empty():
+				continue
+			if int(DF.bdef(k).get("power_use", 0)) > 0 and int(b.get("pw", 0)) <= 0:
+				continue
+			shops.append([int(b.id), k, int(b.workers)])
+		if shops.is_empty():
+			return -1
+		var t := 0
+		for i in int(arms.qn):
+			var qr: PackedInt32Array = arms.queue_row(i)
+			var qi := int(qr[AS.QC_ITEM])
+			var units := int(qr[AS.QC_COUNT]) + maxi(0, int(qr[AS.QC_KEEP]) - int(arms.total(qi)))
+			if units > 0:
+				t += _pub_ticks(mk, shops, qi, units)
+		t += _pub_ticks(mk, shops, item, count)
+		var b0 = _b(int(shops[0][0]))
+		var row0: Dictionary = mk._row_for(String(shops[0][1]), item)
+		if b0 != null and int(load("res://sim/industry.gd")._short(c, b0, row0)) != -2:
+			t += int(DF.DAY_TICKS)               # the market's DAY
+		return am_now() + t
+	## Wall ticks for the counted shops to make n of item together (0 when none of them has its recipe).
+	const PUB_RATE := 1000000                                # rate unit: items per PUB_RATE ticks
+	func _pub_ticks(mk, shops: Array, item: int, n: int) -> int:
+		var rate := 0
+		for s in shops:
+			var row: Dictionary = mk._row_for(String(s[1]), item)
+			if not row.is_empty():
+				rate += int(s[2]) * PUB_RATE / maxi(1, int(mk._unit_ticks(int(s[0]), row)))
+		if rate <= 0:
+			return 0
+		return (n * PUB_RATE + rate - 1) / rate
 	func am_arms():
 		var c = col()
 		return null if c == null else c.arms

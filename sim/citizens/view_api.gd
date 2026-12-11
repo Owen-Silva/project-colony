@@ -24,10 +24,17 @@ static func hid_of(a: Dictionary) -> int:
 static func is_crew(a: Dictionary) -> bool:
 	return int(a.get("gov", 0)) == 1
 
-## The crest number a family is shown with (0 = none).
+## The crest number a family is shown with: "Family N" and its colour (CitArt.color(N)) everywhere in the view.
+## 0 = none (no household, or its family is gone). Citizens on: the household's crest (never reused). Citizens off
+## (v0.2.1 arms2): there are no households, so a private building's owner id IS the family's number; it is what the
+## building saves, so it is stable across save / load and the same on every client.
 static func crest(sim, hid: int) -> int:
+	if hid <= 0:
+		return 0
 	var c = cit(sim)
-	if c == null or not c.hh.is_alive(hid):
+	if c == null:
+		return hid if sim != null and sim.colony != null else 0
+	if not c.hh.is_alive(hid):
 		return 0
 	return int(c.hh.crest[hid])
 

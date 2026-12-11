@@ -358,10 +358,10 @@ func _build_deals(mk) -> void:
 
 # --- Ownership marks ---------------------------------------------------------------------------------------------
 
-## The number a family is shown with: its crest, or its household id when the citizens view has no crest for it.
+## The number a family is shown with: ViewApi.crest in both modes (v0.2.1 arms2: no household-id fallback here;
+## 0 = its family is gone, shown grey).
 static func family_n(s, hid: int) -> int:
-	var n: int = int(ViewApi.crest(s, hid)) if s != null and hid > 0 else 0
-	return n if n > 0 else maxi(hid, 0)
+	return int(ViewApi.crest(s, hid)) if s != null else 0
 
 ## A family row's lead: its banner swatch (the swallow-tail pennant in its crest colour) and "Family N".
 func _family_tag(parent: Control, hid: int) -> HBoxContainer:
@@ -404,7 +404,7 @@ func _chip(parent: Control, tex: Texture2D) -> TextureRect:
 ## Lines for a private arms shop's building panel: who it sells to, then its open deals (plain English).
 static func shop_lines(c, b) -> PackedStringArray:
 	var out := PackedStringArray()
-	out.append("Private arms shop: the government can't use its arms until it buys them.")
+	out.append("Arms shop: the government can't use its arms until it buys them.")   # the one Private line sits on top (ownership_view)
 	out.append("Sells to the armoury only. Never to other colonies.")
 	var mk = c.get("arms_market") if c != null else null
 	if mk == null:

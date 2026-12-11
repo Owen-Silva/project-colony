@@ -18,8 +18,8 @@ const Colony = preload("res://sim/colony.gd")
 
 const SEED := 7272
 
-## A host that quotes the public workshops (the colony host answers "no quote" until the lane that owns the
-## public queue's timing replaces am_public_ready).
+## A host with a fixed public quote (the colony host's real one, lane arms2, needs staffed public workshops; these
+## tests keep a set quote so the panel's public row is there whatever the seed's town holds).
 class QuoteHost extends ColonyArmy.ArmsHost:
 	func am_public_ready(_item: int, n: int) -> int:
 		return am_now() + MarketScr.DAY * (2 + int(n / 20.0))

@@ -389,8 +389,9 @@ func test_citizen_view_ownership_words_and_scale(t) -> void:
 	var cr := ViewApi.crest(cs, hid)
 	t.check(cr > 0 and OwnView.own_line(cs, fam) == OwnMarks.PRIVATE_LINE % cr
 		and OwnView.crew_line(cs, fam) == OwnMarks.CREW_NO_LINE % cr, "a family's words: %s" % OwnView.own_line(cs, fam))
-	var vb: ImageTexture = OwnMarks.vacant_banner()
-	t.check(vb.get_size() == Vector2(CitArt.BANNER_SIZE), "the gone-family pennant is the pennant's size")
+	var vb: ImageTexture = OwnMarks.vacant_flag()
+	t.check(vb.get_size() == Vector2(OwnMarks.FLAG_SIZE) and vb.get_size() == OwnMarks.family_flag(cr).get_size(),
+		"the gone-family flag is the family flag's size")
 
 ## Lane pub-priv (Owen 12-09: "an abvious thing so you can tell public stuff from private stuff the government cant
 ## use"): the public standard on public things, the family pennant on family things; marks grow only on a zoom
@@ -425,13 +426,21 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	t.check(rp != null and rp.flag != null and String(rp.flag.name).begins_with("PublicStandard")
 		and rp.flag.texture == OwnMarks.standard(), "public: the brass standard")
 	t.check(rf != null and rf.flag != null and String(rf.flag.name).begins_with("CrestBanner")
-		and rf.flag.texture == CitArt.banner(cr), "family: its numbered pennant")
+		and rf.flag.texture == OwnMarks.family_flag(cr), "family: its numbered flag (the citizens-off pennant's image)")
 	if rp == null or rf == null or rp.flag == null:
 		m.queue_free()
 		return
 	var pin = _child(m.colony_view._bld[pub].s, "StandardPin")
 	t.check(pin != null and rp.flag.get_parent() == cv._banners
 		and rp.flag.global_position.distance_to(pin.global_position) < 0.01, "the standard stands at its pin, on the label layer")
+	# v0.2.1 pennant: the family flag flies from the top of the building's pole, the same spot as with citizens off
+	var fpin = _child(m.colony_view._bld[priv].s, "CrestPin")
+	var spot: Array = m.colony_view.flag_spot(fb)
+	t.check(fpin != null and fpin.position == spot[0] - Vector2(OwnMarks.FLAG_HOIST) + Vector2(OwnMarks.FLAG_ANCHOR)
+		and rf.flag.offset == -Vector2(OwnMarks.FLAG_ANCHOR) and spot[0].y < -20.0,
+		"the family flag flies high from its pole top (%s, spot %s)" % [fpin.position if fpin != null else null, spot])
+	t.check(pin.position == spot[0] - Vector2(OwnMarks.STANDARD_TOP) + Vector2(OwnMarks.STANDARD_ORIGIN) or pb.kind != fb.kind
+		or pb.done != fb.done, "the standard flies from the same pole top")
 	# marks: 1x at the default zoom; bigger zoomed out; rescaled on a zoom change only
 	m._set_zoom(2.0)
 	cv._process(0.016)
