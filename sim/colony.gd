@@ -94,7 +94,7 @@ const AD = preload("res://sim/army/army_defs.gd")   # army wave 1: factions (def
 const DefencesScr = preload("res://sim/army/defences.gd")   # v0.2.1 L11: restock goods (ammo_item_of / rounds_per)
 const ArmsItems = preload("res://sim/army/arms.gd")         # v0.2.1 L11: SHOT for restock_good
 const WUPG_TICKS := 300          # v0.2.1 L11: colonist work (x100 at full productivity) to finish one wall upgrade
-const ARM_ITEM_CARRY := CARRY_MAX * 10   # v0.2.1 L11: armoury rounds per trip (= CARRY_MAX crates' worth of rounds)
+const ARM_ITEM_CARRY := Defs.CARRY_MAX * 10   # v0.2.1 L11: armoury rounds per trip (= CARRY_MAX crates' worth of rounds)
 const WALL_BLOCK := -1                              # world.blocked value of a wall piece (building ids are > 0)
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)

@@ -466,7 +466,7 @@ func _reset_survival() -> void:
 	army.on_dead = _on_army_dead   # barracks.gd B4 (a Callable holds the object id, not a reference: no Sim <-> Army cycle)
 	army.veh.parts_take = Army.Supply.parts_taker(weakref(self))   # v0.2.1 L8: repair PARTS from the colony (weak: no cycle)
 	army.supply.stock_take = Army.Supply.stock_taker(weakref(self))   # v0.2.1 L11 (L8 item 1): home refills draw the colony's stores
-	var sim_w := weakref(self)   # v0.2.1 L11 (L9 item 1): raid era from the target colony's tech (weak: no Sim -> Raids cycle)
+	var sim_w: WeakRef = weakref(self)   # v0.2.1 L11 (L9 item 1): raid era from the target colony's tech (weak: no Sim -> Raids cycle)
 	raids.colony_era = func(pid: int) -> int:
 		var s = sim_w.get_ref()
 		if s == null:

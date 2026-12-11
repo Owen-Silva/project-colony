@@ -186,7 +186,7 @@ func _run_sim() -> void:
 		if _sqs.size() < 3:
 			break
 		var near := Vector2(_centre(0)).distance_to(Vector2(_scout_at) + Vector2(0.5, 0.5)) < 6.0
-		var manned: bool = OA.blockade_manned(s.army, int(_sqs[1]))
+		var manned: bool = s.army.orders.blockade_manned(s.army, int(_sqs[1]))
 		if near and manned and n >= 300:
 			break
 	_report(n)
@@ -203,7 +203,7 @@ func _report(n: int) -> void:
 	for sq in _sqs:
 		heads.append([sq, _order_name(int(sq))])
 	print("MC sim stepped %d: scout centre %s target %s, scout explored %d/625 around it, blockade manned %s, orders %s" % [n,
-		_centre(0), _scout_at, cnt, OA.blockade_manned(s.army, int(_sqs[1])) if _sqs.size() > 1 else false, heads])
+		_centre(0), _scout_at, cnt, s.army.orders.blockade_manned(s.army, int(_sqs[1])) if _sqs.size() > 1 else false, heads])
 
 func _order_name(sq: int) -> String:
 	return preload("res://ui/army_map_panel.gd").order_name(main.sim.army, sq)

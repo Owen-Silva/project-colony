@@ -892,7 +892,7 @@ func _draw_tool() -> void:
 		label += "  r %d" % scout_radius(_lt0, to_tile(_l1))
 	elif _tool == "patrol" and not _pts.is_empty():
 		label += "  %d point%s" % [_pts.size(), "" if _pts.size() == 1 else "s"]
-	var n := chips.selected.size() if chips != null else 0
+	var n: int = chips.selected.size() if chips != null else 0
 	label += "  (%d squad%s)" % [n, "" if n == 1 else "s"]
 	var hint := String(TOOL_HINT.get(_tool, "")) + " Shift = queue. Esc stops."
 	_cursor_label(label, hint, col.lerp(TEXT, 0.5))

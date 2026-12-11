@@ -11,7 +11,7 @@ const OA = preload("res://sim/army/orders_army.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const AS = preload("res://tests/test_army_screen.gd")
 const MO = preload("res://tests/test_map_overlays.gd")
-const Panel = preload("res://ui/army_map_panel.gd")
+const AMPanel = preload("res://ui/army_map_panel.gd")
 const Overlay = preload("res://ui/map_overlays.gd")
 
 const LMASK := MOUSE_BUTTON_MASK_LEFT
@@ -82,7 +82,7 @@ func scene_test_mapcmd_panel_rows(t) -> void:
 	P.click("row:0", true)
 	t.check(chips.selected == PackedInt32Array([mine[1]]), "Shift-click again removes (%s)" % [chips.selected])
 	# Buttons: every tool has a hit rect; Scout arms the scout tool, again disarms it.
-	for tl in Panel.TOOLS:
+	for tl in AMPanel.TOOLS:
 		t.check(P.hit_rect("tool:" + String(tl[0])).size.x > 0.0, "button %s laid out" % tl[0])
 	P.click("tool:scout", false)
 	t.check(ov.active_tool() == "scout", "Scout button arms the tool (%s)" % ov.active_tool())
@@ -106,8 +106,8 @@ func scene_test_mapcmd_panel_rows(t) -> void:
 	c2["by"] = 0
 	AS._apply_now(s, [c1, c2])
 	s.step()
-	t.check(Panel.order_name(s.army, mine[0]) == "scout", "scouting squad reads scout (%s)" % Panel.order_name(s.army, mine[0]))
-	t.check(Panel.order_name(s.army, mine[1]) == "block", "blockading squad reads block (%s)" % Panel.order_name(s.army, mine[1]))
+	t.check(AMPanel.order_name(s.army, mine[0]) == "scout", "scouting squad reads scout (%s)" % AMPanel.order_name(s.army, mine[0]))
+	t.check(AMPanel.order_name(s.army, mine[1]) == "block", "blockading squad reads block (%s)" % AMPanel.order_name(s.army, mine[1]))
 	# Hidden: the map closed or the HUD off.
 	rig[4].map_view.visible = false
 	P.refresh()
