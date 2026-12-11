@@ -49,6 +49,7 @@ var _k := 2.0
 
 func _init() -> void:
 	name = "ArmyMapPanel"
+	add_to_group(&"banner_dodge")    # the STORAGE FULL banner keeps clear of it (ui/survival_hud.gd _banner_inputs)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 

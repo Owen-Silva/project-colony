@@ -496,6 +496,12 @@ func _banner_inputs() -> Array:
 			var b: Rect2 = hc.badge_rect()
 			if b.has_area():
 				offs.append(b)
+	# Map cards (the army panel, the waypoint list) join the "banner_dodge" group; the banner keeps clear of them too.
+	for n in get_tree().get_nodes_in_group(&"banner_dodge") if is_inside_tree() else []:
+		if n is Control and n.is_visible_in_tree():
+			var gr: Rect2 = (n as Control).get_global_rect()
+			if gr.has_area():
+				offs.append(gr)
 	return [view_w, top, offs]
 
 ## The banner text on one line per sentence (w <= 0), or wrapped to w screen px.

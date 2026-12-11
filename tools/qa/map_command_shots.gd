@@ -238,7 +238,7 @@ func _ctrl_a() -> void:
 	e.ctrl_pressed = true
 	main._input(e)
 	main._unhandled_input(e)   # (not gated on root.is_input_handled(): a synthetic call never resets that flag)
-	main._unhandled_input(_key(KEY_A, false))
+	_release(KEY_A)
 	print("MC ctrl+a selected %s" % [main.squad_chips.selected])
 
 ## A scout drag in progress (held) 6 tiles from the home spot, for the panel shot.
@@ -276,7 +276,14 @@ func _tap(k: Key) -> void:
 	var e := _key(k, true)
 	main._input(e)
 	main._unhandled_input(e)   # (not gated on root.is_input_handled(): a synthetic call never resets that flag)
-	main._unhandled_input(_key(k, false))
+	_release(k)
+
+## The key-up through main._input too: main tracks held keys there (_held), and a held A or D pans the map
+## every frame (run 4's shots drifted west off the island after Ctrl+A).
+func _release(k: Key) -> void:
+	var u := _key(k, false)
+	main._input(u)
+	main._unhandled_input(u)
 
 func _centre(i: int) -> Vector2:
 	if i >= _sqs.size():

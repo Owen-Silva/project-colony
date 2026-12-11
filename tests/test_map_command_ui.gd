@@ -68,6 +68,7 @@ func scene_test_mapcmd_panel_rows(t) -> void:
 	var P = ov.panel
 	t.check(P != null and ov.panel_on() and P.visible, "the panel is up on the map with squads of mine")
 	t.check(P.rows.size() == 2, "one row per squad of mine (%d)" % P.rows.size())
+	t.check(P.is_in_group(&"banner_dodge"), "the STORAGE FULL banner keeps clear of the panel")
 	var ids: Array = []
 	for row in P.rows:
 		ids.append(int(row[0]))
