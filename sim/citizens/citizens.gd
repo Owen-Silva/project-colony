@@ -1543,5 +1543,8 @@ func canonical() -> Array:
 	if chartered:
 		out.append(["chartered"])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
-		out.append(["jobs", sk.canonical(), jobs.canonical(), schools.canonical(), [_rv_hid, _rv_ph]])
+		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
+		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).
+		out.append(["rv", _rv_hid, _rv_ph])
+		out.append(["jobs", sk.canonical(), jobs.canonical(), schools.canonical()])
 	return out
