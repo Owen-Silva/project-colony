@@ -186,7 +186,7 @@ static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 			f.garrison = int(d.garrison_count(tx, ty))
 		if Walls.is_gun(kd):
 			f.gun_cap = int(d.gun_cap(tx, ty))
-			f.ammo = int(d.turret_ammo(tx, ty))
+			f.ammo = maxi(0, int(d.turret_ammo(tx, ty)))   # -1 = no gun row yet
 	if int(f.up_to) >= 0:
 		f.cost = _cost_text(w.upgrade_cost(tx, ty))
 		if int(f.pending) < 0:
