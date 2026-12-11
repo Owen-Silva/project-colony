@@ -318,7 +318,11 @@ func test_world_snapshot_jobs_on_lines(t) -> void:
 	var s = _jobs_world(true)
 	# A finished university (its posts are open to any crew member: never "can't be staffed") and a finished arms
 	# factory (Crafting 50 and School: listed exactly when no able adult in town qualifies).
+	# The arms factory is a modern kind behind research (placement_error: "locked: research ... first"): unlock the
+	# tree first, as test_arms_market_ui does. Crafting 50 AND School 300 ticks in: nobody qualifies, so the
+	# "Can't be staffed" line is exercised (the check below holds either way: listed exactly when n == 0).
 	var c = s.colony
+	c.tech.unlock_all(true)
 	var uid := _jobs_place(s, "university")
 	var fid := _jobs_place(s, "arms_factory")
 	Contract.me_override = 0
@@ -354,6 +358,8 @@ func test_world_snapshot_jobs_on_lines(t) -> void:
 				n += int(c.cit.jobs_qualifies(int(a.id), "arms_factory"))
 		var listed := stuck_line.contains(WorldSnapshot._bname("arms_factory") + " (needs " + UiApi.needs_text("arms_factory"))
 		t.check(listed == (n == 0), "arms factory listed %s but %d adults qualify: %s" % [listed, n, stuck_line])
+		t.check(n > 0 or stuck_line.begins_with("Can't be staffed, nobody in town qualifies: "),
+			"no adult qualifies for the arms factory but no 'Can't be staffed' line: %s" % str(lines))
 	print("JOBS SNAPSHOT SAMPLE BEGIN")
 	for l in lines:
 		if _is_jobs_line(String(l)):
