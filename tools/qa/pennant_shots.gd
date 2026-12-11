@@ -28,7 +28,7 @@ func _initialize() -> void:
 	_q.append([0.1, func(): _world()])
 	_q.append([5.0, func(): pass])   # the research toast fades
 	for z in [2.0, 4.0, 0.5, 0.25]:
-		_q.append([0.1, func(): main._set_zoom(z); _look(7, 4 if z > 3.0 else 6)])
+		_q.append([0.1, func(): main._set_zoom(z); _look(7, 3 if z > 3.0 else (5 if z > 1.0 else 6))])   # the town clear of the stock panel
 		_q.append([0.8, func(): _shot("zoom_%s" % str(z).replace(".", "_"))])
 	_q.append([0.3, func(): print("PEN SHOTS total %d" % _shots); print("PEN DONE")])
 

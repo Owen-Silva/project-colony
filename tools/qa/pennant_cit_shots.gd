@@ -48,6 +48,11 @@ func _land() -> void:
 	if main.title != null:
 		main.title.visible = false
 	main.mouse_override = Vector2(-4000, -4000)
+	if main.get("landing_laws") != null and main.landing_laws.is_open():
+		main.landing_laws.close()
+	var sh = main.get("hud_survival")
+	if sh != null and sh.has_method("close_help"):
+		sh.close_help()   # the Controls card would cover the left of the town
 	var c = main.sim.colony
 	var priv := 0
 	for b in c.buildings:
