@@ -579,6 +579,12 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			return col.cit.apply_command({"type": "cit_law", "name": String(c.name), "value": int(c.n)})
 		"econ_hand_back":
 			return officials.hand_back(DE.ROLE_IDS.find(String(c.role)), String(c.key))
+		"econ_gov_borrow", "econ_gov_repay":   # v021-govborrow: the player borrows / pays back (toast with the real amount)
+			var why: String = gov.borrow_cmd(int(c.n), _by(c)) if ty == "econ_gov_borrow" else gov.repay_cmd(int(c.n), _by(c))
+			_snap_dirty = true
+			if why == "" and sim != null and sim.has_method("event"):
+				sim.event(gov.last_note, int(sim.acting))
+			return why
 	_snap_dirty = true
 	return ""
 

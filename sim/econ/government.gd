@@ -30,6 +30,7 @@ extends "res://sim/econ/econ_module.gd"
 
 const Defs = preload("res://sim/defs.gd")
 const News = preload("res://sim/econ/news.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
 
 # --- tunables (move to defs_econ)
 const CASH_DAYS := 1                 # deficits borrow what falls due; cash above this many days of outlays ...
@@ -95,6 +96,9 @@ var int_due_q := 0                   # bond interest due this quarter, mills (th
 var stop_q := false                  # the bank refused the state at its debt stop this quarter
 var restructures := 0                # debt restructurings so far
 var restruct_h := -1                 # hour of the last one
+var keep_cash := 0                   # v021-govborrow: cash the player chose to borrow (mills). The day-end repay pass
+                                     # leaves it; it shrinks as the treasury spends below it or the player pays back
+var last_note := ""                  # the toast of the last Borrow / Pay back (not saved: read right after the command)
 
 var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
 var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
@@ -128,6 +132,7 @@ func reset() -> void:
 	stop_q = false
 	restructures = 0
 	restruct_h = -1
+	keep_cash = 0
 	_unpaid_d = F.zeros(ARR_TAGS.size())
 
 ## Charter: public jobs from the stage 1-3 buildings, public wages = market wage guess, benefit ON (DESIGN default).
@@ -220,6 +225,78 @@ func _borrow(need: int, cause: int) -> int:
 			e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, cause, DE.BP, got, e.ledger.loan(DE.ACC_GOV))
 			bond_dir = 1
 	return got
+
+## v021-govborrow (Owen 12-11): the player borrows amt for the state through the same lend path as a deficit (the bank
+## lends up to its credit limit: part, or nothing). What is lent is kept (keep_cash) so the day-end repay pass does not
+## pay it straight back. News POL_BORROW (cause PLAYER). Returns "" (last_note = the toast) or why nothing was lent.
+func borrow_cmd(amt: int, cause: int) -> String:
+	var e = econ()
+	var led = e.ledger
+	var before: int = led.loan(DE.ACC_GOV)
+	var room := debt_room()
+	var got := _borrow(amt, cause)
+	if got <= 0:
+		if room <= 0 and int(e.bank.debt_gdp_bp()) >= int(e.bank.GOV_DEBT_MAX_BP) - STOP_SLACK_BP:
+			return "The bank will not lend the state more: debt %s is at its limit of %s of GDP." % [_fmt(before),
+				_pct(int(e.bank.GOV_DEBT_MAX_BP))]
+		return "The bank has nothing to lend the state right now (its lending is at its limit)."
+	keep_cash += got
+	var after: int = led.loan(DE.ACC_GOV)
+	if before > 0:      # _borrow logs the first borrowing itself
+		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, cause, DE.BP, got, after)
+	if got < amt:
+		last_note = "The bank lent only %s of the %s asked: that is all it will lend the state now. Debt %s." % [
+			_fmt(got), _fmt(amt), _fmt(after)]
+	else:
+		last_note = "The state borrowed %s. Debt %s. The cash stays in the treasury until it is spent or paid back." % [
+			_fmt(got), _fmt(after)]
+	return ""
+
+## v021-govborrow: the player pays amt of the debt back from the treasury, never below one day of outlays
+## (CASH_DAYS x day_need, the same floor as the day-end repay pass) and never while in arrears. The kept cash shrinks
+## by what is paid. News POL_BORROW (cause PLAYER). Returns "" (last_note = the toast) or why nothing was paid.
+func repay_cmd(amt: int, cause: int) -> String:
+	var e = econ()
+	var led = e.ledger
+	var debt: int = led.loan(DE.ACC_GOV)
+	if debt <= 0:
+		return "The state has no debt to pay back."
+	if in_arrears():
+		return "The state is behind on its bills (%s owed): it pays those before it pays back the bank." % _fmt(arrears_owed())
+	var bal: int = led.bal(DE.ACC_GOV)
+	var floor_c := day_need() * CASH_DAYS
+	var can := mini(mini(amt, debt), maxi(0, bal - floor_c))
+	if can <= 0:
+		return "Nothing spare to pay back: the treasury (%s) keeps %s for a day of bills." % [_fmt(bal), _fmt(floor_c)]
+	var x: int = led.repay(DE.ACC_GOV, can, cause)
+	repaid_y += x
+	q_bonds -= x
+	keep_cash = maxi(0, keep_cash - x)
+	var after: int = led.loan(DE.ACC_GOV)
+	e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, cause, -DE.BP, -x, after)
+	if after == 0:
+		bond_dir = 0
+		keep_cash = 0
+	if x >= amt:
+		last_note = "Paid back %s. Debt %s." % [_fmt(x), _fmt(after)]
+	elif after == 0:
+		last_note = "Paid back %s: the whole debt." % _fmt(x)
+	else:
+		last_note = "Paid back %s of the %s asked: the treasury keeps %s for a day of bills. Debt %s." % [_fmt(x),
+			_fmt(amt), _fmt(floor_c), _fmt(after)]
+	return ""
+
+## One day of the state's outlays (the day-end repay floor): today's spending or the public payroll, whichever is
+## more, plus today's bond interest (>= 1 mill).
+func day_need() -> int:
+	var e = econ()
+	var spend := 0
+	for t in SPEND_TAGS:
+		spend += e.ledger.flow(t, DE.PER_DAY)
+	return maxi(1, maxi(spend, public_payroll_day()) + int(e.bank.gov_interest_due()))
+
+static func _pct(bp: int) -> String:
+	return ("%d%%" % (bp / 100)) if bp % 100 == 0 else ("%d.%d%%" % [bp / 100, (bp % 100) / 10])
 
 func _arrears(tag: int, amt: int) -> void:
 	var k := ARR_TAGS.find(tag)
@@ -905,19 +982,22 @@ func _treasury(e) -> void:
 	var led = e.ledger
 	var bal: int = led.bal(DE.ACC_GOV)
 	if bal < 0:
+		keep_cash = 0
 		_borrow(-bal, _deficit_cause())
 		return
-	var spend := 0
-	for t in SPEND_TAGS:
-		spend += led.flow(t, DE.PER_DAY)
-	var day_need := maxi(1, maxi(spend, public_payroll_day()) + int(e.bank.gov_interest_due()))
-	if bal > day_need * CASH_DAYS and led.loan(DE.ACC_GOV) > 0 and not in_arrears():
-		var x: int = led.repay(DE.ACC_GOV, F.mulbp(bal - day_need * CASH_DAYS, REPAY_SHARE_BP), DE.Cause.TAX)
+	# v021-govborrow: cash the player borrowed is kept until the treasury spends below it (then the spent part is gone
+	# from the target) or it is paid back; only the cash above one day of outlays + the kept cash repays bonds.
+	keep_cash = mini(keep_cash, bal)
+	var floor_c := day_need() * CASH_DAYS + keep_cash
+	if bal > floor_c and led.loan(DE.ACC_GOV) > 0 and not in_arrears():
+		var x: int = led.repay(DE.ACC_GOV, F.mulbp(bal - floor_c, REPAY_SHARE_BP), DE.Cause.TAX)
 		repaid_y += x
 		q_bonds -= x
 		if x > 0 and led.loan(DE.ACC_GOV) == 0:
 			e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, _surplus_cause(), -DE.BP, -x, 0)
 			bond_dir = 0
+	if led.loan(DE.ACC_GOV) == 0:
+		keep_cash = 0
 
 ## Quarter end: news when the budget turns from bond-financed deficits to surpluses that repay bonds, or back (the
 ## quarter's net bonds >= BOND_NEWS_BP of GDP; L2b's stand-in edge). POLICY_CHANGE POL_BORROW: a = the quarter's net
@@ -998,11 +1078,63 @@ func budget() -> Dictionary:
 		net -= led.flow(t, DE.PER_YEAR)
 	var bal: int = led.bal(DE.ACC_GOV)
 	var debt: int = led.loan(DE.ACC_GOV)
+	var interest: int = F.mulbp(debt, int(e.bank.loan_rate_bp(DE.ACC_GOV)))
+	# v021-govborrow: the true yearly rate (rev / spend above are this year so far). rate_days = closed days behind it
+	# (0 = no full day yet: the UI waits). After the first year: the closed days of this year + last year's share for
+	# the rest (a trailing 12 days). In the charter year: the closed days so far x YEAR_DAYS / days. Today's part-day
+	# flows are left out (they are hourly slices; the payroll lands at day end). Integer only.
+	var dy: int = (int(e.h) % DE.HOURS_PER_YEAR) / DE.HOURS_PER_DAY
+	var first_year: bool = int(e.h) < DE.HOURS_PER_YEAR
+	var rate_days: int = dy if first_year else DE.YEAR_DAYS
+	var rev_r := {}
+	var spend_r := {}
+	var net_r := 0
+	for t in REV_TAGS + SPEND_TAGS:
+		var v := _rate_y(led, t, dy, first_year)
+		if REV_TAGS.has(t):
+			rev_r[DE.TAG_IDS[t]] = v
+			net_r += v
+		else:
+			spend_r[DE.TAG_IDS[t]] = v
+			net_r -= v
+	# The Borrowing box: rate, room, kept cash, the most a Pay back can pay now, and per amount step the cash moved
+	# and the interest a year after it (the bank's government rate at the new debt).
+	var room := debt_room()
+	var repay_max := 0
+	if debt > 0 and not in_arrears():
+		repay_max = mini(debt, maxi(0, bal - day_need() * CASH_DAYS))
+	var b_at: Array = []
+	var r_at: Array = []
+	for n in CE.BORROW_STEPS:
+		var amt: int = int(n) * DE.MILLS
+		var got := mini(amt, room)
+		var paid := mini(amt, repay_max)
+		b_at.append([got, _interest_at(debt + got)])
+		r_at.append([paid, _interest_at(debt - paid)])
 	return {"rev": rev, "spend": spend, "rev_prev": rev_p, "spend_prev": spend_p, "balance": bal, "debt": debt,
-		"interest": F.mulbp(debt, int(e.bank.loan_rate_bp(DE.ACC_GOV))), "borrowed": borrowed_y, "repaid": repaid_y,
+		"interest": interest, "borrowed": borrowed_y, "repaid": repaid_y,
 		"borrowed_prev": borrowed_py, "repaid_prev": repaid_py,
 		"other": bal - bal_y0 - net - borrowed_y + repaid_y, "arrears": arrears_owed(), "in_arrears": in_arrears(),
-		"owed_interest": owed_i, "paid_bp": paid_bp, "restructures": restructures}
+		"owed_interest": owed_i, "paid_bp": paid_bp, "restructures": restructures,
+		"rate_days": rate_days, "rev_rate": rev_r, "spend_rate": spend_r, "bal_rate": net_r - interest,
+		"rate_bp": int(e.bank.loan_rate_bp(DE.ACC_GOV)), "room": room, "keep": keep_cash, "repay_max": repay_max,
+		"day_need": day_need() * CASH_DAYS, "borrow_at": b_at, "repay_at": r_at}
+
+## One budget line a year (see budget): closed days of this year (+ last year's share of the rest after year 1).
+static func _rate_y(led, t: int, dy: int, first_year: bool) -> int:
+	var closed: int = led.flow(t, DE.PER_YEAR) - led.flow(t, DE.PER_DAY)
+	if first_year:
+		return closed * DE.YEAR_DAYS / dy if dy > 0 else 0
+	return closed + led.flow(t, DE.PER_PREV_YEAR) * (DE.YEAR_DAYS - dy) / DE.YEAR_DAYS
+
+## Bond interest a year at this debt (the bank's government rate: policy rate + the debt premium, bank.loan_rate_bp).
+func _interest_at(debt: int) -> int:
+	var e = econ()
+	if debt <= 0:
+		return 0
+	var dg: int = F.ratio_bp(debt, maxi(1, int(e.bank.gdp_base())))
+	var r: int = int(e.bank.rate) + clampi((dg - int(e.bank.GOV_DEBT_FREE_BP)) / 20, 0, int(e.bank.GOV_PREM_MAX_BP))
+	return F.mulbp(debt, r)
 
 ## Why the treasury moved: [{cause, pct_bp, evidence}], top 3. Each government-only budget line's daily rate this
 ## quarter vs the last quarter (levels in the first quarter); evidence.effect < 0 = it worsened the balance.
@@ -1098,7 +1230,7 @@ func to_dict() -> Dictionary:
 		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0, "pub_cpi": pub_cpi, "land_next": land_next,
 		"office_next": office_next, "unpaid_d": F.unpack(_unpaid_d), "owed_i": owed_i, "paid_bp": paid_bp,
 		"q_bonds": q_bonds, "bond_dir": bond_dir, "int_due_q": int_due_q, "stop_q": stop_q, "restructures": restructures,
-		"restruct_h": restruct_h}
+		"restruct_h": restruct_h}.merged({"keep_cash": keep_cash} if keep_cash != 0 else {})
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -1132,6 +1264,7 @@ func from_dict(d: Dictionary) -> void:
 	stop_q = bool(d.get("stop_q", false))
 	restructures = int(d.get("restructures", 0))
 	restruct_h = int(d.get("restruct_h", -1))
+	keep_cash = int(d.get("keep_cash", 0))
 
 func snapshot_part() -> Dictionary:
 	var e = econ()
