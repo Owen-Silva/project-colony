@@ -72,8 +72,6 @@ func _boot() -> void:
 func _world() -> void:
 	var s = main.sim
 	var c = s.players[int(main.me)].colony
-	for i in c.stock.size():
-		c.stock[i] = maxi(int(c.stock[i]), 500)
 	if c.tech != null:
 		c.tech.unlock_all(true)
 	var A = Arms.Arms

@@ -48,6 +48,7 @@ static func family_shops(c) -> Array:
 	for own in [2, 3, 5]:
 		var p := _spot(c, "smithy")
 		if p.x < 0:
+			print("arms market seed: no spot for a smithy (%s)" % c.placement_error("smithy", c.home.x + 3, c.home.y + 3))
 			break
 		var id: int = c.place_for("smithy", p.x, p.y, own)
 		if id <= 0:
@@ -61,6 +62,8 @@ static func family_shops(c) -> Array:
 static func seed_market(c) -> Dictionary:
 	if c.get("arms_market") == null:
 		ColonyArmy.arms_init(c)
+	if c.tech != null:
+		c.tech.unlock_all(true)   # the smithy and the modern arms need their research
 	c.arms_host = QuoteHost.new(c)
 	var m = c.arms_market
 	m.attach(c.arms_host)
@@ -106,7 +109,7 @@ static func seed_market(c) -> Dictionary:
 	d2[MarketScr.D_M0] = 22
 	d2[MarketScr.D_M0 + 1] = 8
 	d2[MarketScr.D_PRICE] = 9
-	d2[MarketScr.D_DUE] = MarketScr.end_of_day(now) - day if today > 0 else -1
+	d2[MarketScr.D_DUE] = MarketScr.end_of_day(now) - day if today > 0 else maxi(now - 1, 0)
 	d2[MarketScr.D_CUR] = cur
 	d2[MarketScr.D_STATE] = MarketScr.HELD
 	d2[MarketScr.D_WFROM] = now
@@ -279,15 +282,17 @@ func scene_test_arms_market_ui_shop_panel(t) -> void:
 	var shop = s.colony.building(int(sd.shops[2]))
 	t.check(MarketPanel.is_private_shop(shop), "a family smithy is a private arms shop")
 	var lines: PackedStringArray = MarketPanel.shop_lines(s.colony, shop)
-	t.check(lines.size() == 2 and lines[0].begins_with("Sells to the armoury only"), "sells-to line first (%s)" % [lines])
-	t.check(lines.size() == 2 and lines[1].contains("0 of 10") and lines[1].contains("due day"), "its open deal (%s)" % [lines])
+	t.check(lines.size() == 3 and lines[0].contains("government can't use"), "the private line first (%s)" % [lines])
+	t.check(lines.size() == 3 and lines[1].begins_with("Sells to the armoury only"), "then who it sells to (%s)" % [lines])
+	t.check(lines.size() == 3 and lines[2].contains("0 of 10") and lines[2].contains("due day"), "its open deal (%s)" % [lines])
 	var late: PackedStringArray = MarketPanel.shop_lines(s.colony, s.colony.building(int(sd.shops[1])))
-	t.check(late.size() == 2 and late[1].contains("25% less"), "a late deal says so (%s)" % [late])
+	t.check(late.size() == 3 and late[2].contains("25% less"), "a late deal says so (%s)" % [late])
 	var hud = ColonyHud.new()
 	t.root.add_child(hud)
 	hud.show_building(s, int(sd.shops[2]))
 	var txt := String(hud._info.text)
-	t.check(txt.contains("Sells to the armoury only"), "the building panel shows the shop lines:\n%s" % txt)
+	t.check(txt.contains("Sells to the armoury only") and txt.contains("government can't use"), "the building panel shows the shop lines:\n%s" % txt)
+	t.check(txt.begins_with("Private - "), "the building panel leads with whose it is:\n%s" % txt)
 	t.check(not hud.auto.visible and not hud._workers_row.visible, "no automation or staffing controls")
 	t.check(hud.crew == null or not hud.crew.visible, "no crew section")
 	# A public smithy keeps its normal panel.

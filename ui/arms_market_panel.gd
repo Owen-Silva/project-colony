@@ -108,9 +108,9 @@ func _signature(mk, today: int) -> int:
 	var c = MeView.colony(sim, me)
 	if c != null:   # owners and crests of the shops in the market (a family can move out)
 		for d in mk.offers_view():
-			h = _mix(h, int(d.hid) * 13 + _crest(int(d.hid)))
+			h = _mix(h, int(d.hid) * 13 + family_n(sim, int(d.hid)))
 		for d in mk.deals_view():
-			h = _mix(h, int(d.hid) * 13 + _crest(int(d.hid)) + 5 * int(bool(d.late)) + 11 * int(bool(d.can_cancel)))
+			h = _mix(h, int(d.hid) * 13 + family_n(sim, int(d.hid)) + 5 * int(bool(d.late)) + 11 * int(bool(d.can_cancel)))
 	return h
 
 # --- Build ------------------------------------------------------------------------------------------------------
@@ -146,8 +146,8 @@ func _build_offers(mk, _today: int) -> void:
 		r.name = "Offer_%d" % id
 		_family_tag(r, int(o.hid))
 		var what := "%d %s %s" % [int(o.count), GRADE_NAMES[clampi(int(o.grade), 0, 2)], _word(int(o.item), int(o.count))]
-		var l := _label(r, "%s   %s each, %s in all   %s   ends day %d" % [what, _price(int(o.price_each), int(o.cur)),
-			_price(int(o.total), int(o.cur)), "in stock now" if bool(o.held) else "ready day %d" % (int(o.ready_day) + 1),
+		var l := _label(r, "%s   %s each (%d in all)   %s   ends day %d" % [what, _price(int(o.price_each), int(o.cur)),
+			int(o.total), "in stock now" if bool(o.held) else "ready day %d" % (int(o.ready_day) + 1),
 			MarketScr.day_of(int(o.expires_tick)) + 1])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.clip_text = true
@@ -358,10 +358,10 @@ func _build_deals(mk) -> void:
 
 # --- Ownership marks ---------------------------------------------------------------------------------------------
 
-func _crest(hid: int) -> int:
-	if sim == null or hid <= 0:
-		return 0
-	return int(ViewApi.crest(sim, hid))
+## The number a family is shown with: its crest, or its household id when the citizens view has no crest for it.
+static func family_n(s, hid: int) -> int:
+	var n: int = int(ViewApi.crest(s, hid)) if s != null and hid > 0 else 0
+	return n if n > 0 else maxi(hid, 0)
 
 ## A family row's lead: its banner swatch (the swallow-tail pennant in its crest colour) and "Family N".
 func _family_tag(parent: Control, hid: int) -> HBoxContainer:
@@ -369,9 +369,9 @@ func _family_tag(parent: Control, hid: int) -> HBoxContainer:
 	t.name = "FamilyTag"
 	GameTheme.set_sep(t, 2)
 	parent.add_child(t)
-	var n := _crest(hid)
+	var n := family_n(sim, hid)
 	_chip(t, OwnMarks.family_chip(n)).name = "FamilyChip"
-	var l := _label(t, "%s %d" % [OwnMarks.FAMILY_WORD, n if n > 0 else maxi(hid, 0)], OwnMarks.FAMILY_TEXT)
+	var l := _label(t, "%s %d" % [OwnMarks.FAMILY_WORD, n], OwnMarks.FAMILY_TEXT)
 	l.name = "FamilyWord"
 	GameTheme.set_min(l, Vector2(44, 0))
 	return t
@@ -404,6 +404,7 @@ func _chip(parent: Control, tex: Texture2D) -> TextureRect:
 ## Lines for a private arms shop's building panel: who it sells to, then its open deals (plain English).
 static func shop_lines(c, b) -> PackedStringArray:
 	var out := PackedStringArray()
+	out.append("Private arms shop: the government can't use its arms until it buys them.")
 	out.append("Sells to the armoury only. Never to other colonies.")
 	var mk = c.get("arms_market") if c != null else null
 	if mk == null:

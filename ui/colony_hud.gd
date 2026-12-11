@@ -680,6 +680,9 @@ func show_building(sim, id: int) -> void:
 		_info.text = "\n".join(building_lines(sim, b))
 	# Lane pub-priv: citizens worlds lead with who owns it (public / Family N's); unchanged with citizens off.
 	_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
+	if arms_shop and not _info.text.begins_with("Private - "):
+		# v0.2.1 L20: a family shop always says whose it is (the ownership line above only shows with citizens on)
+		_info.text = OwnMarks.PRIVATE_LINE % ArmsMarketPanel.family_n(sim, int(b.own)) + "\n" + _info.text
 	var al := alert_line(sim, b)
 	if _alert.text != al:
 		_alert.text = al
