@@ -3,7 +3,8 @@ extends RefCounted
 ## 16.16 fixed point (ONE = 65536), WorldGen._mix / _ihash for every roll, no float anywhere (a source scan in
 ## tests/test_biomes_core.gd enforces it).
 ##   var c = Climate.new(seed)                      # home planet: rolls the 14-pool start set
-##   var c = Climate.new(seed, PackedByteArray([...])) # any set of 1-7 biome ids (order = material slots)
+##   var c = Climate.new(seed, PackedByteArray([...])) # any set of 1-14 biome ids (order = material slots;
+##     the renderer draws slots 0-6, later slots draw slot 0's look)
 ##   c.biome_chunk(cx, cy, terrain)                 # PackedByteArray of 1024 biome ids (row-major, like terrain)
 ##   c.biome_chunk(cx, cy, terrain, elev)           # gen 2 with BIO-GEN's quantised elevation e_q per tile
 ##   c.biome_at(x, y, terrain)                      # one tile, identical to the chunk path
@@ -71,33 +72,28 @@ static func roll_start_set(world_seed: int) -> PackedByteArray:
 		f += 1
 	return out
 
-## BIO-WIDE (Owen: an Earth-like home planet should have more than 4 biomes): new gen 2 home planets roll
-## WIDE_MIN..WIDE_MIN + 2 (10-12) of the 14-pool. Slot order: TEMPERATE, a cold pick, a warm pick, a dry pick
-## (desert / badlands) and a wet pick (swamp / jungle / bamboo) when the cold / warm picks left them out, then the
-## rest by hash. Placement stays the climate's (latitude-led), so cold sits poleward and hot equatorward.
-const WIDE_MIN := 10
-const DRY_PICK := [B.DESERT, B.BADLANDS]
-const WET_PICK := [B.SWAMP, B.JUNGLE, B.BAMBOO]
+## BIO-WIDE (Owen 2026-12-10: an Earth-like home planet has more than 4 biomes; "random temperature isn't always
+## in"): new gen 2 home planets roll a random count WIDE_MIN..WIDE_MAX (8-14) of the 14-pool, picked at random from
+## the seed (a hash-driven Fisher-Yates over EARTH_POOL). No biome is forced in (TEMPERATE included) and there is no
+## cold / warm guarantee. Slot order = the shuffle, except that TEMPERATE, when rolled, moves to slot 0: slot 0 draws
+## with the shared base (temperate) art, so that keeps temperate's look on temperate. Placement stays the climate's
+## (latitude-led): a missing biome's climate cells go to the nearest rolled one.
+const WIDE_MIN := 8
+const WIDE_MAX := 14
 
 static func roll_start_set_wide(world_seed: int) -> PackedByteArray:
-	var h := WorldGen._ihash(world_seed, 177, 991)
-	var k := WIDE_MIN + h % 3
-	var out := PackedByteArray([B.TEMPERATE, Biomes.COLD_PICK[(h >> 4) % 3], Biomes.WARM_PICK[(h >> 6) % 5]])
-	if not (out.has(B.DESERT) or out.has(B.BADLANDS)):
-		out.append(DRY_PICK[(h >> 9) % 2])
-	if not (out.has(B.SWAMP) or out.has(B.JUNGLE) or out.has(B.BAMBOO)):
-		out.append(WET_PICK[(h >> 11) % 3])
-	var i := 0
-	while out.size() < k and i < 96:
-		var b: int = Biomes.EARTH_POOL[WorldGen._ihash(world_seed, 178 + i, 991) % Biomes.EARTH_POOL.size()]
-		if not out.has(b):
-			out.append(b)
-		i += 1
-	var f := 0
-	while out.size() < k:
-		if not out.has(f):
-			out.append(f)
-		f += 1
+	var pool := PackedByteArray(Biomes.EARTH_POOL)
+	for i in range(pool.size() - 1, 0, -1):
+		var j := WorldGen._ihash(world_seed, 180 + i, 991) % (i + 1)
+		var tmp := pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
+	var k := WIDE_MIN + WorldGen._ihash(world_seed, 177, 991) % (WIDE_MAX - WIDE_MIN + 1)
+	var out := pool.slice(0, k)
+	var ti := out.find(B.TEMPERATE)
+	if ti > 0:
+		out.remove_at(ti)
+		out.insert(0, B.TEMPERATE)
 	return out
 
 func _nearest(tb: int, mb: int) -> int:

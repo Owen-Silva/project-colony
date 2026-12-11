@@ -711,7 +711,7 @@ func coast_starts(sx: int, sy: int, want: int, big: int, lat: int, coast: int) -
 		for f: Vector2i in found:
 			if out.size() >= want:
 				break
-			var tmp := biome_at(f.x, f.y) == Biomes.B.TEMPERATE
+			var tmp := Biomes.land_mild(biome_at(f.x, f.y))   # BIO-WIDE: mild (not harsh) coasts first
 			if tmp == (pass_i == 0):
 				out.append(f)
 	return out

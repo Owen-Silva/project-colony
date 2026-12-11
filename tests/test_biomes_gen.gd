@@ -161,13 +161,10 @@ static func gen2_landings(n: int, old_on: bool = false) -> Array:
 	Sim.gen_new_worlds = was
 	return out
 
-## BIO-LAND: new_game's landing search start for seed `sd` (its first sim.rng draws).
+## BIO-LAND: new_game's gen 2 landing search start for seed `sd` (BIO-WIDE: player 0's random point,
+## Player.land_point; the coast search of OCEANS starts there).
 static func landing_start(sd: int) -> Vector2i:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = Sim._rng_seed(sd)
-	var sx := rng.randi_range(0, Defs.WORLD_W - 1)
-	var sy := Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
-	return Vector2i(sx, sy)
+	return Player.land_point(sd, 0)
 
 ## BIO-LAND-3: the find_landing ring of tile `l` searched from `st` (x wraps): max(|dx|, |dy|).
 static func landing_ring(st: Vector2i, l: Vector2i) -> int:
@@ -283,9 +280,9 @@ func test_biomes_gen2_landing(t) -> void:
 		var area: PackedInt32Array = row[5]
 		print("BIOGEN landing seed %d at (%d, %d) biome %s | set %s | 129x129 round it: %s" % [row[0], row[1], row[2],
 			Biomes.NAMES[row[3]], Array(row[4]).map(func(b): return Biomes.NAMES[b]), hist_text(area)])
-		if row[3] != B.TEMPERATE or row[6] != 2:
+		if not Biomes.land_mild(row[3]) or row[6] != 2 or not row[4].has(row[3]):
 			not_temp.append(row[0])
-	t.check(not_temp.is_empty(), "gen 2 landings on TEMPERATE (seeds 1-%d; not: %s)" % [LANDING_SEEDS, not_temp])
+	t.check(not_temp.is_empty(), "gen 2 landings on a mild rolled biome, never harsh (seeds 1-%d; not: %s)" % [LANDING_SEEDS, not_temp])
 	t.check(Sim.gen_new_worlds == 1, "switch restored")
 
 func test_biomes_gen2_save(t) -> void:
@@ -309,7 +306,8 @@ func test_biomes_gen2_save(t) -> void:
 			same = false
 	t.check(same, "loaded gen 2 world has the same biomes and tiles")
 	# BIO-WIDE: a new gen 2 save stores its wide set; a pre-BIO-WIDE gen 2 save (v6, no "biomes") loads with the
-	# frozen 4-6 roll and the very same world as before (digest over a grid round home vs World.new(seed, 2)).
+	# frozen 4-6 roll and the very same generated world as before (digest of the generator's terrain and biome on a
+	# grid round home vs WorldGen.new(seed, 2); the loaded world's tiles also carry the save's own edits).
 	var wide := Climate.roll_start_set_wide(s.seed)
 	t.check(s.world.biome_set() == wide and String(d["sim"].get("biomes", "")) == wide.hex_encode(),
 		"new gen 2 world rolls and saves the wide set (%d biomes)" % wide.size())
@@ -318,9 +316,9 @@ func test_biomes_gen2_save(t) -> void:
 	dold["sim"].erase("biomes")
 	var s5 = Sim.new()
 	err = SaveSystem.from_json(JSON.stringify(dold, "", true, true), s5)
-	var ref = World.new(s.seed, 2)
+	var ref = WorldGen.new(s.seed, 2)
 	var old_set := Climate.roll_start_set(s.seed)
-	t.check(err == "" and s5.world.gen_ver == 2 and s5.world.biome_set() == old_set and ref.biome_set() == old_set,
+	t.check(err == "" and s5.world.gen_ver == 2 and s5.world.biome_set() == old_set and ref.climate.biomes == old_set,
 		"v6 gen 2 save without biomes loads the frozen 4-6 roll (%s, %s)" % [err, s5.world.biome_set().hex_encode() if s5.world else "-"])
 	var ha := HashingContext.new()
 	var hb := HashingContext.new()
@@ -330,10 +328,10 @@ func test_biomes_gen2_save(t) -> void:
 		var ra := PackedByteArray()
 		var rb := PackedByteArray()
 		for x in range(hx - 600, hx + 601, 12):
-			ra.append(s5.world.tile(x, y))
-			ra.append(s5.world.biome(x, y))
-			rb.append(ref.tile(x, y))
-			rb.append(ref.biome(x, y))
+			ra.append(s5.world.gen.terrain_at(x, y))
+			ra.append(s5.world.gen.biome_at(x, y))
+			rb.append(ref.terrain_at(x, y))
+			rb.append(ref.biome_at(x, y))
 		ha.update(ra)
 		hb.update(rb)
 	var da := ha.finish().hex_encode()

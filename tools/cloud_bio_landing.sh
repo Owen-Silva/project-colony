@@ -23,5 +23,8 @@ git log --oneline -1 2>/dev/null
 [ "${BL_EXTRA:-1}" = "0" ] && exit 0
 "$G" --headless --path . -s tools/biomes_gencost.gd 2>&1 | grep -E "BIOGEN|SCRIPT ERROR|ERROR|Error"
 "$G" --headless --path . -s tools/biomes_gen2.gd 2>&1 | grep -E "GEN2|BIOGEN|SCRIPT ERROR|ERROR|Error"
-COLONY_TEST_LOCK=0 COLONY_TEST_ONLY="${BL_TESTS:-test_biomes_}" timeout --signal=KILL 12m "$G" --headless --path . -s tests/run_tests.gd 2>&1 \
-	| grep -E "FAIL|passed|failed|BIOCORE|BIOGEN old|BIOGEN landing|SCRIPT ERROR|Parse Error"
+for only in $(echo "${BL_TESTS:-test_biomes_}" | tr ',' ' '); do   # comma-separated filters, one runner each
+	echo "tests: $only"
+	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY="$only" timeout --signal=KILL 12m "$G" --headless --path . -s tests/run_tests.gd 2>&1 \
+		| grep -E "FAIL|passed|failed|BIOCORE|BIOGEN old|BIOGEN landing|SCRIPT ERROR|Parse Error"
+done

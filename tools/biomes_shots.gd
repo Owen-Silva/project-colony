@@ -161,8 +161,10 @@ func _plan(s) -> Array:
 	var home: Vector2i = s.colony.home
 	var tiles := {}
 	var dist: Dictionary = Probe.nearest(g, home, set_, 6000, tiles)
+	var hb: int = s.world.biome(home.x, home.y)
+	print("BIOSHOT home biome %s at %d,%d" % [Biomes.NAMES[hb], home.x, home.y])
 	for b in set_:
-		if b == Biomes.B.TEMPERATE:
+		if b == hb:
 			continue
 		if dist.has(b):
 			var t: Vector2i = tiles[b]

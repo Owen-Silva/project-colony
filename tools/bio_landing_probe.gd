@@ -11,6 +11,7 @@ const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
 const Sim = preload("res://sim/sim.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Player = preload("res://sim/player.gd")
 const T = Defs.Terrain
 const NEAR := 250
 
@@ -25,7 +26,7 @@ func _init() -> void:
 		for s in range(1, (int(env) if env != "" else 24) + 1):
 			seeds.append(s)
 		seeds.append(1186440069)
-	var mp := int(OS.get_environment("BL_MP")) if OS.get_environment("BL_MP") != "" else 4
+	var mp := int(OS.get_environment("BL_MP")) if OS.get_environment("BL_MP") != "" else 6
 	var rmax := int(OS.get_environment("BL_MAX")) if OS.get_environment("BL_MAX") != "" else 6000
 	var n_land := 0
 	var n_one := 0
@@ -33,6 +34,13 @@ func _init() -> void:
 	var nearest_all: Array = []
 	var times: Array = []
 	var share_lo := 100
+	var join_ms: Array = []        # per join index (1..mp-1): worst pick_landing + add_player ms
+	join_ms.resize(mp)
+	join_ms.fill(0.0)
+	var gaps: Array = []           # every player's nearest other player (tiles, x wraps)
+	var modes := {}
+	var harsh := 0
+	var land_b := {}
 	for sd: int in seeds:
 		var was: int = Sim.gen_new_worlds
 		Sim.gen_new_worlds = 2
@@ -47,14 +55,35 @@ func _init() -> void:
 		s2.seed = sd & 0x7fffffff
 		s2.world = World.new(s2.seed, 2, s.world.biome_set())
 		s2.rng.seed = Sim._rng_seed(s2.seed)
-		var sx: int = s2.rng.randi_range(0, Defs.WORLD_W - 1)
-		var sy: int = Defs.WORLD_H / 2 + s2.rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
+		var p0: Vector2i = Player.land_point(s2.seed, 0)   # BIO-WIDE: new_game's gen 2 random start
+		var sx: int = p0.x
+		var sy: int = p0.y
 		var tl := Time.get_ticks_usec()
 		var spot: Vector2i = s2._ocean_landing(sx, sy, false)
 		var land_ms := (Time.get_ticks_usec() - tl) / 1000.0
 		times.append(land_ms)
 		for i in range(1, mp):
-			s.add_player("P%d" % i, "Free Folk", i)
+			var tj := Time.get_ticks_usec()
+			var pl = s.add_player("P%d" % i, "Free Folk", i)
+			var jm := (Time.get_ticks_usec() - tj) / 1000.0
+			join_ms[i] = maxf(join_ms[i], jm)
+			var mode: String = Player.last_land_mode if pl != null else "none"
+			modes[mode] = int(modes.get(mode, 0)) + 1
+			print("BIOLAND seed %d join p%d %s %.0f ms" % [sd, i, mode, jm])
+		for p in s.players:
+			var best_d := -1
+			for q in s.players:
+				if q == p:
+					continue
+				var a: Vector2i = p.colony.home
+				var b: Vector2i = q.colony.home
+				var dx := absi(a.x - b.x)
+				dx = mini(dx, Defs.WORLD_W - dx)
+				var dd := int(sqrt(float(dx * dx + (a.y - b.y) * (a.y - b.y))))
+				if best_d < 0 or dd < best_d:
+					best_d = dd
+			if best_d >= 0:
+				gaps.append(best_d)
 		var set_: Array = Array(s.world.biome_set())
 		var names: Array = []
 		for b in set_:
@@ -68,8 +97,12 @@ func _init() -> void:
 			var parts: Array = []
 			var best := -1
 			var within := 0
+			var hb: int = s.world.biome(h.x, h.y)
+			land_b[Biomes.NAMES[hb]] = int(land_b.get(Biomes.NAMES[hb], 0)) + 1
+			if not Biomes.land_mild(hb):
+				harsh += 1
 			for b in set_:
-				if b == Biomes.B.TEMPERATE:
+				if b == hb:
 					continue
 				var v: int = d.get(b, -1)
 				parts.append("%s %s" % [Biomes.NAMES[b], str(v) if v >= 0 else ">%d" % rmax])
@@ -85,12 +118,21 @@ func _init() -> void:
 			if within >= 2:
 				n_two += 1
 			nearest_all.append(best if best >= 0 else rmax + 1)
-			print("BIOLAND seed %d p%d home %d,%d temperate %d%% coast %d | nearest other %s | within %d: %d | %s (%.0f ms)" % [
-				sd, p.pid, h.x, h.y, share, g.coast_dist(h.x, h.y, 7), str(best) if best >= 0 else ">%d" % rmax, NEAR,
+			print("BIOLAND seed %d p%d home %d,%d %s mild %d%% coast %d | nearest other %s | within %d: %d | %s (%.0f ms)" % [
+				sd, p.pid, h.x, h.y, Biomes.NAMES[hb], share, g.coast_dist(h.x, h.y, 7), str(best) if best >= 0 else ">%d" % rmax, NEAR,
 				within, " | ".join(PackedStringArray(parts)), (Time.get_ticks_usec() - t1) / 1000.0])
 	nearest_all.sort()
 	times.sort()
-	print("BIOLAND SUMMARY seeds %d landings %d | >=1 other biome within %d: %d | >=2: %d | nearest other biome median %d (p25 %d, p75 %d, max %d) | min temperate share %d%% | landing ms median %.0f max %.0f | %d s" % [
+	gaps.sort()
+	if not gaps.is_empty():
+		print("BIOLAND PLAYERS nearest other player (tiles) over %d homes: min %d p10 %d p25 %d median %d p75 %d p90 %d max %d | under %d: %d" % [
+			gaps.size(), gaps[0], gaps[gaps.size() / 10], gaps[gaps.size() / 4], gaps[gaps.size() / 2], gaps[gaps.size() * 3 / 4],
+			gaps[gaps.size() * 9 / 10], gaps[-1], Player.LAND_PLAYER_GAP, gaps.filter(func(v): return v < Player.LAND_PLAYER_GAP).size()])
+	var jt: Array = []
+	for i in range(1, mp):
+		jt.append("p%d %.0f" % [i, join_ms[i]])
+	print("BIOLAND JOINS worst ms per join: %s | modes %s | landing biomes %s | harsh landings %d" % [", ".join(PackedStringArray(jt)), modes, land_b, harsh])
+	print("BIOLAND SUMMARY seeds %d landings %d | >=1 other biome within %d: %d | >=2: %d | nearest other biome median %d (p25 %d, p75 %d, max %d) | min mild share %d%% | landing ms median %.0f max %.0f | %d s" % [
 		seeds.size(), n_land, NEAR, n_one, n_two, nearest_all[nearest_all.size() / 2], nearest_all[nearest_all.size() / 4],
 		nearest_all[nearest_all.size() * 3 / 4], nearest_all[-1], share_lo, times[times.size() / 2], times[-1],
 		(Time.get_ticks_msec() - t0) / 1000])
