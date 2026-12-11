@@ -4,7 +4,8 @@ extends RefCounted
 ## Each failure is "<name>: <detail>", name one of NAMES. Used once per game day by tools/cit_jobs_measure.gd (the
 ## cloud soak, tools/qa/cloud_cit_jobs.sh) and fed broken worlds by tests/test_citizens_jobs.gd (it must catch them).
 ## Everything is read through get() / untyped vars, so the file also runs on a tree without jobs (it then checks the
-## jobs-off rules only): the soak copies it into the d6920264 base checkout for the jobs-off control.
+## jobs-off rules only): the soak copies it into the BASE checkout for the jobs-off control (BASE has jobs code
+## since 8e3c6c32, switched off; the older d6920264 had none).
 ##   money   the money economy's ledger (after a charter): ledger.check() failures (I1, money limit)
 ##   food    public food, any family's food claim or the colony's food stock below zero
 ##   stock   any other good: public share, a family claim or the colony stock below zero
