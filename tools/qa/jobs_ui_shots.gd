@@ -431,7 +431,29 @@ func _process(d: float) -> bool:
 		var dock: Control = root.find_child("BuildDock", true, false)
 		if dock != null:
 			_crop("11_build_dock_zoom", dock.get_global_rect())
+		# lane v021-uipolish: a School picked from the dock goes into the hand (fix 25072952)
+		if dock != null and jobs:
+			print("JOBSUI dock school locked %s" % str(dock.is_locked("school")))
+			dock.pick("school")
 		main.press_menu(main.menus.slot_of("build"))
+		_step = 32
+		_t = 0.0
+	elif _step == 32 and _t > 0.5:
+		var mb = main.menu_bar
+		print("JOBSUI hand '%s' recent %s name '%s' recent strip %s" % [main.build_kind, str(main.recent),
+			String(mb.item_name.text) if mb != null else "", str(mb.recent_box.visible) if mb != null else "?"])
+		if jobs:
+			_shot("11b_hand_school")
+			if mb != null:
+				var vs: Vector2 = root.get_visible_rect().size   # the bottom-centre band: hand name, bar, off-hand strip
+				_crop("11b_hand_school_zoom", Rect2(vs.x * 0.2, vs.y * 0.72, vs.x * 0.6, vs.y * 0.28), 1)
+			main.stow_hand()
+			print("JOBSUI stowed hand '%s' recent %s" % [main.build_kind, str(main.recent)])
+		_step = 33
+		_t = 0.0
+	elif _step == 33 and _t > 0.4:
+		if jobs:
+			_shot("11c_hand_stowed")
 		main.tech_screen.open(s)
 		_step = 11
 		_t = 0.0
