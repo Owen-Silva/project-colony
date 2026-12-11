@@ -342,6 +342,19 @@ func cit_day() -> int:
 func bank_places() -> int:
 	return 0
 
+## Lane v021-crewwage: the stub has no public buildings, no economy and no idle-adult pool of its own.
+func pub_staff_jobs() -> int:
+	return 0
+
+func pub_staff_rows() -> Array:
+	return []
+
+func crew_posts_sync() -> void:
+	pass
+
+func cit_idle_adults() -> PackedInt32Array:
+	return PackedInt32Array()
+
 func cit_stage() -> int:
 	return stage
 

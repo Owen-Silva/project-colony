@@ -82,6 +82,8 @@ var _short_tick := -1             # derived (lane cit-idle2): the sim tick _shor
 var _short := false              # derived: pub_food_short() at _short_tick
 var _bank_tick := -1              # derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
 var _bank := 0                    # derived: bank_places() at _bank_tick
+var _psj_tick := -1               # derived (lane v021-crewwage): the sim tick _psj was counted for (never saved)
+var _psj := 0                     # derived: pub_staff_jobs() at _psj_tick
 var _room_tick := -1              # derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
 var _room := false                # derived: hand_food_room() at _room_tick
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
@@ -530,6 +532,7 @@ func staff(bid: int, n: int) -> String:
 		held.erase(bid)
 	else:
 		held[bid] = want
+	_psj_tick = -1   # lane v021-crewwage: pub_staff_jobs() recounts (the crew places follow at the next sunrise)
 	if want < int(b.workers):
 		posts.erase(bid)
 	col.set_workers(bid, want)
@@ -735,6 +738,71 @@ func bank_places() -> int:
 		jobs += DC.ADOPT_CREW_SPARE
 	_bank = mini(by_food, jobs)
 	return _bank
+
+## Lane v021-crewwage: the public-building jobs of a chartered town (citizens.crew_places adds them to the places
+## set): every finished public building with workers, at Owen's + / - count (cit_staff; 0 = stopped), else its cap.
+## The same rows the Works crew tab's "Running public buildings" list shows, so the places add up on screen. The
+## treasury pays them (no public-food test after the charter). Integer; per tick cache.
+func pub_staff_jobs() -> int:
+	var t: int = int(c.tick)
+	if t == _psj_tick:
+		return _psj
+	_psj_tick = t
+	_psj = 0
+	for b in c.buildings:
+		if int(b.get("own", 0)) != 0 or not b.done:
+			continue
+		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		if cap > 0:
+			_psj += int(held.get(int(b.id), cap))
+	return _psj
+
+## Lane v021-crewwage: the public buildings the crew can staff, ascending id: [{id, kind, name, staff, cap, want,
+## set}] (staff = workers now, want = the count kept: Owen's or the cap, set = Owen set it). Read only (UI).
+func pub_staff_rows() -> Array:
+	var out: Array = []
+	for b in c.buildings:
+		if int(b.get("own", 0)) != 0 or not b.done:
+			continue
+		var d := Defs.bdef(b.kind)
+		var cap := int(d.get("cap", 0))
+		if cap <= 0:
+			continue
+		var bid := int(b.id)
+		out.append({"id": bid, "kind": String(b.kind), "name": String(d.get("name", b.kind)), "staff": int(b.workers),
+			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid)})
+	out.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
+	return out
+
+## Lane v021-crewwage: the grown-ups the state can hire onto the works crew at a chartered sunrise: in a household,
+## no job, not on the crew, not down, able to work (the firms' own idle test). Ascending id.
+func cit_idle_adults() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for a in c.agents:
+		if int(a.get("hh", 0)) > 0 and _firm_idle(a):
+			out.append(int(a.id))
+	out.sort()
+	return out
+
+## Lane v021-crewwage: after the charter the works crew is paid in money by the economy (WAGE_PUBLIC on the state's
+## heads): at each sunrise (citizens._charter_crew_day) the state's public posts are set from the live crew,
+## a building's crew x ECON_SCALE and the rest on the camp row (government.sync_crew_rows). Same order on every peer.
+func crew_posts_sync() -> void:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return
+	var at := {}
+	var crew: PackedInt32Array = cit.crew_ids()
+	for aid in crew:
+		var a = _agent(int(aid))
+		var bid := int(a.b) if a != null else 0
+		if bid != 0:
+			at[bid] = int(at.get(bid, 0)) + 1
+	var camp := 0
+	for b in c.buildings:
+		if b.kind == "crate" and int(b.get("own", 0)) == 0 and (camp == 0 or int(b.id) < camp):
+			camp = int(b.id)
+	e.gov.sync_crew_rows(at, crew.size(), camp, ECON_SCALE)
 
 ## Lane cit-idle4 (idle_mode bit 256; round 3 default s11 Hard: 17 of 18 deaths were newcomer households with no
 ## home asleep outside while housing_capacity() - population() said beds were free: family beds, and a family home

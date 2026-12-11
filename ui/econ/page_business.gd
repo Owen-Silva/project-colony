@@ -8,6 +8,7 @@ extends "res://ui/econ/econ_page.gd"
 ## labor, gov.pub_jobs / pub_wage / benefit / min_wage, ind.u_bp. Rows are rebuilt in update(), never per frame.
 
 const Defs = preload("res://sim/defs.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-crewwage: ECON_SCALE
 ## [key, header, art width]. Money cells drop the currency symbol (the hint row says which currency).
 const COLS := [
 	["name", "Company", 120], ["sector", "Sector", 66], ["status", "Status", 62], ["level", "Lv", 28],
@@ -498,8 +499,10 @@ func _public_list() -> void:
 		nl.mouse_filter = Control.MOUSE_FILTER_PASS
 		nl.tooltip_text = "Public building #%d.\nJobs: labour %d, skilled %d, professional %d." % [bldg, n[0], n[1], n[2]]
 		if nm == CREW_NAME:
-			nl.tooltip_text = ("The camp crew: every adult with no workplace of their own (haulers, builders, crews) " +
-				"was put on the public payroll at the charter, booked to the supply crate.\nJobs: labour %d, skilled %d, professional %d.") % [n[0], n[1], n[2]]
+			nl.tooltip_text = ("The camp crew: the works crew members with no public building of their own (haulers, " +
+				"builders, crews), booked to the supply crate. With the jobs economy on, every public building's jobs follow " +
+				"the works crew at each sunrise (each member counts as %d jobs), so hiring and firing on the Works crew tab " +
+				"changes them.\nJobs: labour %d, skilled %d, professional %d.") % [HostColony.ECON_SCALE, n[0], n[1], n[2]]
 		var jl := EUI.cell(h, "%d jobs, %s/d" % [jobs, _whole(cost)], 84)
 		jl.mouse_filter = Control.MOUSE_FILTER_PASS
 		jl.tooltip_text = "%d jobs cost the treasury %s a day in public wages." % [jobs, money(cost)]

@@ -257,7 +257,10 @@ func _step_chartered(tick: int) -> void:
 	_tick = tick
 	if hh == null:
 		return
+	var day0: int = int(gov.pay_day)
 	gov.pay_crew(self, int(host.cit_day()))
+	if jobs_on and int(gov.pay_day) != day0:
+		_charter_crew_day()   # lane v021-crewwage: the sunrise after that day's pay (fired members were paid one last day)
 	land.step(tick)
 	if jobs_on and schools.charter_on:   # v021-edminister: the Education minister's schools keep teaching children
 		schools.step(self, int(host.cit_day()), false)
@@ -906,6 +909,52 @@ func set_job(aid: int, job: int, jt: int) -> void:
 			_crew_call(household_of(aid))   # lane cit-crew2: the place they left is offered round at once
 	count_stat("job_changes")
 
+## Lane v021-crewwage: after the charter (with the jobs economy on) the works crew is paid money by the economy
+## (the public wage from the treasury, WAGE_PUBLIC), not meals; the crew is set at each sunrise by _charter_crew_day.
+func crew_money() -> bool:
+	return chartered and jobs_on
+
+## Lane v021-crewwage: a chartered town's sunrise for the works crew, right after that day's pay, in the same order on
+## every peer. (1) Over the places: members leave, free ones (no building) first, then the rest, highest id first;
+## each was on the crew all yesterday, so the state paid them one last day. (2) Under the places: the state hires
+## idle grown-ups (no job, not on the crew), lowest id first; families no longer review after the charter, so this is
+## how anyone joins (the public wage is at least the market wage). (3) The state's public posts follow the crew.
+func _charter_crew_day() -> void:
+	var places := crew_places()
+	var over: int = _crew.size() - places
+	if over > 0:
+		var free: Array = []
+		var busy: Array = []
+		for aid in _crew:
+			var b := int(host.cit_agent(int(aid)).get("b", 0))
+			if b == 0:
+				free.append(int(aid))
+			else:
+				busy.append(int(aid))
+		free.reverse()
+		busy.reverse()
+		var go: Array = free + busy
+		var left := 0
+		for aid in go:
+			if left >= over:
+				break
+			var hid := household_of(aid)
+			set_job(aid, DC.Job.NONE, 0)
+			if hid > 0:
+				note(hid, "#%d leaves the works crew: fewer places (paid one last day)" % aid)
+			left += 1
+		log_line("%d left the works crew at sunrise (fewer places), paid one last day" % left)
+	elif over < 0:
+		var hired := 0
+		for aid in host.cit_idle_adults():
+			if hired >= -over:
+				break
+			if household_of(int(aid)) <= 0 or _crew.has(int(aid)):
+				continue
+			set_job(int(aid), DC.Job.CREW, 0)
+			hired += 1
+	host.crew_posts_sync()
+
 func crew_open() -> bool:
 	return _crew.size() < crew_places()
 
@@ -927,6 +976,12 @@ func crew_hires(hid: int) -> bool:
 ## bank_places, at most CREW_SLOTS_MAX). The auto crew (never set) grows by its own test (host._crew_auto); 0 places set
 ## or no pay: no crew beyond them.
 func crew_places() -> int:
+	if crew_money():
+		# Lane v021-crewwage: after the charter the places are Owen's set places, at least the running public
+		# buildings' staff (each at his + / - count, else its cap; the same max the bank rule used before). Fire all
+		# (slots 0) keeps the building staff; a building's Fire staff (count 0) takes its share away. No meal or
+		# public-food test: the treasury pays.
+		return maxi(int(gov.crew_slots), int(host.pub_staff_jobs()))
 	var n: int = int(gov.crew_slots)
 	if (idle_mode & 1024) != 0 and gov.crew_set and n > 0 and int(gov.crew_pay) > 0:
 		n = maxi(n, int(host.bank_places()))
