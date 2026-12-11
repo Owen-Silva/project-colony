@@ -472,7 +472,6 @@ func _settle_rent(c, ch, h: int, day: int) -> void:
 func _seek(c, ch, h: int, day: int) -> int:
 	if ch == null or ch.hid != h:
 		return 0
-	var hh = c.hh
 	var w := _wealth(c, ch, h)
 	var cur: int = ch.home_bid
 	var rb := rented_by(h)
