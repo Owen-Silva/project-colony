@@ -2473,6 +2473,7 @@ const _V021_VERB := {"arms_order": "change the arms orders", "arms_offer": "answ
 	"arms_request": "change that request", "arms_deal": "cancel that deal", "wall_upgrade": "upgrade that",
 	"wall_upgrade_cancel": "cancel that upgrade", "mine": "lay a mine"}
 const RAID_KINDS := Raids.KINDS_ALL   # v0.2.1 L11 (L9 item 2): era kinds sit next to the slot they replace; era-0 order unchanged
+const RAID_KINDS_V020 := ["bandit_thug", "bandit_archer", "bandit_sapper", "bandit_boss"]   # era-0 kinds keep v0.2.0 ammo (fixtures)
 
 func _raids_arrive(rids: PackedInt32Array) -> void:
 	for rid in rids:
@@ -2504,8 +2505,8 @@ func _raids_arrive(rids: PackedInt32Array) -> void:
 					tx = at.x
 					ty = at.y
 				var ru: int = army.spawn(kind, AD.Faction.BANDIT, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
-				if ru >= 0:
-					army.ammomax[ru] = 0   # v0.2.1 L11 (L8 item 3 / L9 item 4): raiders are unsupplied and never burn ammo
+				if ru >= 0 and not (kind in RAID_KINDS_V020):   # L11-fix: a v0.2.0 bandit_archer keeps its 30 arrows (fixtures)
+					army.ammomax[ru] = 0   # v0.2.1 L11 (L8 item 3 / L9 item 4): era raiders are unsupplied and never burn ammo
 				k += 1
 		var sqs: PackedInt32Array = raids.party_squads(rid)
 		if sqs.is_empty():
