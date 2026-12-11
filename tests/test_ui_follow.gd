@@ -147,17 +147,36 @@ func scene_test_title_continue_dodges_design_buttons(t) -> void:
 ## design), clear of every design button / bar strip and Continue; it steps up above a blocker; off the home page
 ## it is hidden. Cloud shots: tools/title_shot.gd at 1920x1080 and 1280x720.
 func scene_test_title_age_note(t) -> void:
-	var m = _menu(t)
+	# Headless runs a 64x64 window (gate 1 failed on it), so the menu lives in its own SubViewport at real sizes.
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	_rm(ROOT)
+	DirAccess.remove_absolute(PREFS)
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(ROOT)
+	var p = UiPrefs.new()
+	p.path = PREFS
+	m.prefs = p
+	m.version_text = "test build"
+	sv.add_child(m)
+	m.open()
 	m.store.create_world("Alpha", 11, Defs.Difficulty.CHILL, "Veyra")
 	m.show_page("worlds")
 	m.show_page("home")
 	var l: Label = m.find_child("AgeNote", true, false)
 	t.check(l != null and l.text == "Not meant for children under 13.", "the exact under-13 line: %s" % (l.text if l else "none"))
-	for id in HomeLoader.list_designs():
-		m.set_design(id)
-		m._dodge_continue()
-		m._place_age_note()
-		t.check(l.visible and m.age_note_clear(), "%s: age line on screen and clear of the design: %s" % [id, Rect2(l.position, l.size)])
+	if l == null:
+		_done(m)
+		sv.free()
+		return
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1280, 720)]:
+		sv.size = size
+		for id in HomeLoader.list_designs():
+			m.set_design(id)
+			m._dodge_continue()
+			m._place_age_note()
+			t.check(l.visible and m.age_note_clear(), "%s %s: age line on screen and clear of the design: %s" % [size, id, Rect2(l.position, l.size)])
 	var base := Rect2(l.position, l.size)
 	var blocker := Button.new()
 	blocker.name = "QaBlocker"
@@ -174,6 +193,7 @@ func scene_test_title_age_note(t) -> void:
 	m.show_page("home")
 	t.check(l.visible, "back on the home page")
 	_done(m)
+	sv.free()
 
 ## Item 9: news class words agree with their counts ("1 skilled worker", not "1 skilled workers").
 func test_news_class_words_agree_with_count(t) -> void:

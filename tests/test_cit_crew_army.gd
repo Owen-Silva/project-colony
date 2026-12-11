@@ -73,6 +73,11 @@ func test_cit_crew_takes_army_job(t) -> void:
 		return
 	c.cit_host.posts.clear()
 	c._idle_left = -1
+	# No public site to carry to (the case the bug lived in: _crew_gather sent the crew hand gathering only then; the
+	# starting sites, stocked from the rich store, made it answer -1 in gate 1). Marked out of reach, not removed.
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0:
+			b["unreach"] = int(c.tick) + Defs.DAY_TICKS * 10
 	var old_busy := _old_crew_busy(c, a)
 	t.check(old_busy, "setup: the old think would have sent this crew member to gather by hand")
 	# The idle-search budget: used up = no army search either (the next tick looks again).
