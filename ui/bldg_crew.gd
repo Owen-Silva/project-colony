@@ -9,8 +9,8 @@ extends VBoxContainer
 ##     naming the family (polish-1210: the panel's ownership line above already says the government can't set its
 ##     work, so the caption no longer repeats it; a gone family's building shows no caption).
 ##   Lane v021-J4 (wage jobs on, cit.jobs_on): one row per person in both kinds of building, each with a dim line of
-##     their skill for this work and, for a hire, the wage ("Crafting 41 Trained, 6 meals/day, on notice"); hires who
-##     are away right now show too ("off shift"); and the building's open job, if any ("1 opening: 6 meals/day, needs
+##     their skill for this work and, for a hire, the wage ("Crafting 41 Trained", then "6 meals/day, on notice"); hires who
+##     are away right now show too ("off shift"); and the building's open job, if any ("1 opening: 6 meals/day" / "Needs
 ##     School"). Jobs off: exactly the rows above.
 ## UI only: it reads the sim and sends command dicts (`command`, with the tick); the sim (cit_post) decides.
 ## Cost: colony_hud refreshes the open panel 4x a second; this walks the agents once then and rebuilds its rows only
@@ -162,7 +162,7 @@ func show_building(sim, b: Dictionary) -> void:
 func _show_tails(sim, kind: String) -> void:
 	for aid in _tails:
 		var t: Label = _tails[aid]
-		var s := "   " + UiApi.staff_tail(sim, int(aid), kind)
+		var s := "   " + UiApi.staff_tail(sim, int(aid), kind).replace("\n", "\n   ")
 		if t.text != s:
 			t.text = s
 

@@ -396,8 +396,9 @@ static func needs_text(kind: String) -> String:
 		parts.append(" or ".join(creds) if int(q[2]) != DC.CRED_DEGREE else "a degree")
 	return (" or " if int(q[3]) == DC.QM_OR else " and ").join(parts)
 
-## One worker's tail on a building's staff row: "Farming 62 Skilled" plus ", 6 meals/day" for a hire and
-## ", on notice" while on notice. "" with jobs off.
+## One worker's tail on a building's staff row: "Farming 62 Skilled", then for a hire a second line with the wage
+## ("6 meals/day") and ", on notice" while on notice (its own line: one line wraps mid-phrase in the 1280 panel).
+## "" with jobs off.
 static func staff_tail(sim, aid: int, kind: String) -> String:
 	if not jobs_on(sim):
 		return ""
@@ -405,11 +406,12 @@ static func staff_tail(sim, aid: int, kind: String) -> String:
 	var s := DC.skill_of_kind(kind)
 	var lv: int = c.sk.level(aid, s)
 	var t := "%s %d %s" % [DC.SKILL_NAMES[s], lv, DC.skill_label(lv)]
+	var w := ""
 	if c.jobs.employer(aid) > 0:
-		t += ", %d meals/day" % c.jobs.wage_of(aid)
+		w = "%d meals/day" % c.jobs.wage_of(aid)
 	if c.jobs.on_notice(aid):
-		t += ", on notice"
-	return t
+		w += (", " if w != "" else "") + "on notice"
+	return t + ("\n" + w if w != "" else "")
 
 ## Hired staff of building bid (ascending ids; empty with jobs off).
 static func hires_of(sim, bid: int) -> PackedInt32Array:
@@ -417,7 +419,8 @@ static func hires_of(sim, bid: int) -> PackedInt32Array:
 		return PackedInt32Array()
 	return cit(sim).jobs.hires_of(bid)
 
-## The open slot line: "1 opening: 6 meals/day, needs School" ("" = no opening, or jobs off).
+## The open slot lines: "1 opening: 6 meals/day" and "Needs School" / "Anyone can start" under it ("" = no opening,
+## or jobs off).
 static func opening_text(sim, bid: int, kind: String) -> String:
 	if not jobs_on(sim):
 		return ""
@@ -426,7 +429,7 @@ static func opening_text(sim, bid: int, kind: String) -> String:
 	if i < 0:
 		return ""
 	var need := needs_text(kind)
-	return "1 opening: %d meals/day%s" % [int(j.op_wage[i]), (", needs " + need) if need != "" else ", anyone can start"]
+	return "1 opening: %d meals/day\n%s" % [int(j.op_wage[i]), ("Needs " + need) if need != "" else "Anyone can start"]
 
 ## A school / university / clinic's own lines ("" for other kinds or jobs off): staff, pupils here, the town's totals
 ## (Schools.enrolled_counts) and, for a clinic, what it does now (Schools.clinic_heal_hp / clinic_save_pct).

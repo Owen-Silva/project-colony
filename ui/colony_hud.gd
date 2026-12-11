@@ -784,12 +784,12 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 ## The badge's words for ownership code k (OwnershipView.code: -1 public, 0 a gone family, else the family's number).
 static func badge_text(k: int, kind: String) -> String:
 	if k == 0:
-		return "Private: its family is gone. The government can't use it."
+		return "Private: its family is gone\nGovernment can't use it"
 	if k > 0:
-		return "Private: owned by Family %d. The government can't use it." % k
+		return "Private: owned by Family %d\nGovernment can't use it" % k
 	if Defs.is_jobs_kind(kind):
 		return "Public: open to every family"
-	return "Public: the government runs it"
+	return "Public: government-run"
 
 ## Lane v021-J4: a school / university / clinic's staff and pupils, a market house's owner, tenant, price and rent
 ## (UiApi.school_text / house_text; "" for other buildings).

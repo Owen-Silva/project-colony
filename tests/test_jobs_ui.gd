@@ -213,8 +213,9 @@ func scene_test_jobs_ui_school_clinic_house(t) -> void:
 		var hid := int(s.colony.agent(ad[0]).hh)
 		var hb := 0
 		for kind in ["house", "shelter"]:
-			hb = _building(m, kind, hid)
+			hb = _building(m, kind, 0)        # built public (an owned home's family moves in when it is done) ...
 			if hb > 0:
+				c._set_owner(hb, hid)          # ... then handed over as a spare
 				break
 		t.check(hb > 0, "a house of Family %d (%d)" % [int(c.hh.crest[hid]), hb])
 		if hb > 0:

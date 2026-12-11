@@ -19,9 +19,13 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 
 class Errs extends Logger:
 	var count := 0
+	var audio := 0                       # the sound files: no .godot import on a fresh cloud checkout (not the game's)
 	func _log_error(_f: String, file: String, line: int, code: String, why: String, _e: bool, kind: int,
 			_bt: Array[ScriptBacktrace]) -> void:
 		if kind == ERROR_TYPE_ERROR or kind == ERROR_TYPE_SCRIPT:
+			if (why + code).contains("res://game/audio/"):
+				audio += 1
+				return
 			count += 1
 			print("JOBSUI SHOTS error: %s:%d: %s" % [file, line, why if why != "" else code])
 
@@ -40,6 +44,7 @@ var _clinic := 0
 var _sale := 0         # a spare house for sale
 var _rent := 0         # a spare house let to a tenant
 var _tenant := 0
+var _kid_fams := {}                  # families with a child seated at the school by the set-up
 var _hired := 0        # the hired hand (another family's adult)
 var _priv_img: Image
 
@@ -156,6 +161,41 @@ func _adults() -> Dictionary:
 		out_d[hid].append(int(a.id))
 	return out_d
 
+## Set directly: one open job at bid (re-made before the private panel shot: someone may take it meanwhile).
+func _open_job(bid: int, wage: int) -> void:
+	var c = UiApi.cit(main.sim)
+	var j = c.jobs
+	if bid <= 0 or j.opening_index(bid) >= 0:
+		return
+	var at: int = j.op_bid.bsearch(bid)
+	j.op_bid.insert(at, bid)
+	j.op_wage.insert(at, wage)
+	j.op_day.insert(at, int(c.host.cit_day()))
+	j.op_skill.insert(at, DC.skill_of_kind(String(main.sim.colony.building(bid).kind)))
+
+## Set directly (the sim is paused for the panel shots): n free adults work at school / clinic bid, so its crew rows
+## and its staff count (Schools.staff, normally counted at sunrise) agree.
+func _staff(bid: int, n: int) -> void:
+	var s = main.sim
+	var c = UiApi.cit(s)
+	var b: Dictionary = s.colony.building(bid)
+	if b.is_empty():
+		return
+	var got := 0
+	for a in s.colony.agents:
+		if got >= n:
+			break
+		if a == null or int(a.get("hh", 0)) == 0 or int(a.get("ls", 0)) != 0 or int(a.id) == _hired \
+				or int(a.get("b", 0)) == _pf or int(a.get("b", 0)) == _school or c.jobs.employer(int(a.id)) > 0:
+			continue
+		a.b = bid
+		got += 1
+	b.workers = got
+	var i: int = c.schools._row(bid)
+	if i >= 0:
+		c.schools.staff[i] = got
+	print("JOBSUI staffed building %d with %d" % [bid, got])
+
 ## The direct jobs-on set-up (see the header).
 func _setup() -> void:
 	var s = main.sim
@@ -183,6 +223,7 @@ func _setup() -> void:
 			if a != null and int(a.get("ls", 0)) == 1 and int(a.get("hh", 0)) != 0 and sc.seat_of(int(a.id)) <= 0 \
 					and sc.free_units(_school) > 0 and n < 6:
 				sc._seat(c, int(a.id), i, DC.CRED_SCHOOL, true, day)
+				_kid_fams[int(a.hh)] = true
 				n += 1
 		print("JOBSUI seated %d children at the school" % n)
 	var fams := _adults()
@@ -196,15 +237,14 @@ func _setup() -> void:
 			var mem: int = fams[owner][0]
 			s.colony.agent(mem).b = _pf                # set directly: a family member works their farm
 			s.colony.building(_pf).workers = 1
-			_hired = fams[hids[1]][0]
+			var hf: int = hids[1]                      # the hand's family: one with a child at school if any (the card)
+			for k in range(1, hids.size()):
+				if _kid_fams.has(int(hids[k])):
+					hf = hids[k]
+					break
+			_hired = fams[hf][0]
 			c.jobs.hire(c, _hired, _pf, 7, day)        # set directly: a hand from another family, 7 meals a day
-			var j = c.jobs
-			if j.opening_index(_pf) < 0:               # set directly: one open job there
-				var at: int = j.op_bid.bsearch(_pf)
-				j.op_bid.insert(at, _pf)
-				j.op_wage.insert(at, 6)
-				j.op_day.insert(at, day)
-				j.op_skill.insert(at, DC.skill_of_kind("farm"))
+			_open_job(_pf, 6)
 	if hids.size() >= 3:
 		var lord: int = hids[2]
 		var hs = c.hh.hs()
@@ -220,8 +260,9 @@ func _setup() -> void:
 
 func _place_house(hid: int) -> int:
 	for kind in ["house", "stone_house", "shelter"]:
-		var b := _place(kind, hid)
+		var b := _place(kind, 0)            # public while it finishes (an owned home's family moves in on done)
 		if b > 0:
+			UiApi.cit(main.sim)._set_owner(b, hid)
 			return b
 	return 0
 
@@ -272,6 +313,9 @@ func _process(d: float) -> bool:
 		print("JOBSUI chip tip '%s'" % _one(h.res_label.tooltip_text))
 		_shot("01_hud")
 		_crop("01_hud_chip", (h.res_label as Control).get_global_rect())
+		s.paused = true                     # the panels below show the set-up as made (nobody takes the opening meanwhile)
+		if jobs:
+			_open_job(_pf, 6)
 		if _pf > 0:
 			_goto(_pf)
 			_select(_pf)
@@ -300,6 +344,7 @@ func _process(d: float) -> bool:
 			_t = 0.0
 			return false
 		if _school > 0:
+			_staff(_school, 2)
 			_goto(_school)
 			_select(_school)
 		_step = 4
@@ -309,6 +354,7 @@ func _process(d: float) -> bool:
 		_shot("05_school")
 		_crop("05_school_panel", _panel_rect())
 		if _clinic > 0:
+			_staff(_clinic, 1)
 			_goto(_clinic)
 			_select(_clinic)
 		_step = 5
@@ -361,6 +407,14 @@ func _process(d: float) -> bool:
 		_step = 10
 		_t = 0.0
 	elif _step == 10 and _t > 1.2:
+		var dk = root.find_child("BuildDock", true, false)   # scrolled to the wage-jobs rows (School...)
+		var jh = dk.get("_jobs_head") if dk != null else null
+		if jh != null and dk.scroll != null and dk.scroll.get_child_count() > 0:
+			dk.scroll.scroll_vertical = int((jh as Control).global_position.y - (dk.scroll.get_child(0) as Control).global_position.y) - 4
+		print("JOBSUI dock jobs head '%s'" % (String(jh.text) if jh != null else ""))
+		_step = 30
+		_t = 0.0
+	elif _step == 30 and _t > 0.6:
 		_shot("11_build_dock")
 		var dock: Control = root.find_child("BuildDock", true, false)
 		if dock != null:
@@ -370,6 +424,10 @@ func _process(d: float) -> bool:
 		_step = 11
 		_t = 0.0
 	elif _step == 11 and _t > 1.2:
+		main.tech_screen.tree_scroll.scroll_vertical = 1 << 20   # the last row: Writing, Medicine, Higher learning
+		_step = 31
+		_t = 0.0
+	elif _step == 31 and _t > 0.6:
 		_shot("12_tech")
 		main.tech_screen.close()
 		main.title.open()
@@ -385,6 +443,6 @@ func _process(d: float) -> bool:
 		_step = 99
 		_t = 0.0
 	elif _step == 99 and _t > 0.3:
-		print("JOBSUI SHOTS errors: %d" % _errs.count)
+		print("JOBSUI SHOTS errors: %d (audio files not imported on this checkout: %d)" % [_errs.count, _errs.audio])
 		return true
 	return false
