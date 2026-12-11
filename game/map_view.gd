@@ -279,6 +279,7 @@ func _ready() -> void:
 func _build_wp_panel(holder: Control) -> void:
 	_wp_panel = PanelContainer.new()
 	_wp_panel.name = "WaypointPanel"
+	_wp_panel.add_to_group(&"banner_dodge")   # the STORAGE FULL banner keeps clear of the list
 	GameTheme.apply(_wp_panel)
 	_wp_panel.theme_type_variation = &"GamePanel"
 	_wp_panel.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks on the list never reach the map
@@ -1453,6 +1454,8 @@ func _draw_overlay() -> void:
 		return
 	var o := _overlay
 	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
+	if c != null and ppt >= ROAD_MIN_PPT and "roads" in c and not c.roads.is_empty():
+		_draw_roads(o, c.roads)
 	var cr := colony_outline_rect()
 	if cr.has_area():
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
@@ -1469,6 +1472,26 @@ func _draw_overlay() -> void:
 	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
 	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
 	draw_hero(o, self, sim)
+
+const ROAD_MIN_PPT := 3.0                        # roads show once a tile is 3 px (zoom 3x and closer)
+const ROAD_COL := Color(0.80, 0.65, 0.42)        # packed dirt, the world's road tiles
+const ROAD_SHADE := Color(0.55, 0.40, 0.25)      # the lower lip (6x and closer)
+
+## My colony's roads, so a blockade can be aimed across one (v0.2.1 map-command: the map showed no roads).
+## One rect per road tile in view; the nearest wrapped copy, as every map mark.
+func _draw_roads(o: Control, roads: Dictionary) -> void:
+	var w := Defs.WORLD_W
+	var view := Rect2(Vector2(-ppt, -ppt), size + Vector2(ppt, ppt))
+	var cell := Vector2(ppt, ppt)
+	var lip := floorf(ppt / 6.0)
+	for k in roads:
+		var key := int(k)
+		var sp := tile_pos_to_screen(float(key % w), float(key / w))
+		if not view.has_point(sp):
+			continue
+		o.draw_rect(Rect2(sp, cell), ROAD_COL)
+		if lip > 0.0:
+			o.draw_rect(Rect2(sp + Vector2(0, ppt - lip), Vector2(ppt, lip)), ROAD_SHADE)
 
 const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}

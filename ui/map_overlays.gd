@@ -27,6 +27,7 @@ const Cmd = preload("res://ui/army_cmds.gd")            # v0.2.1 L16: wall upgra
 const WallInspector = preload("res://ui/wall_inspector.gd")
 const CA = preload("res://sim/colony_army.gd")
 const Arms = preload("res://sim/army/arms.gd")
+const ArmyMapPanel = preload("res://ui/army_map_panel.gd")   # v0.2.1 map-command: the army panel on the M map
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
 const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
@@ -42,11 +43,24 @@ const BAD_TEXT := Color(1.0, 0.52, 0.45)
 const HINT_TEXT := Color(1.0, 0.96, 0.88, 0.85)
 ## Order path colour by OrdersArmy.Kind: move, attack, engage, hold, patrol, retreat, guard.
 const KIND_COL := [Color(0.95, 0.93, 0.85), Color(1.0, 0.4, 0.35), Color(1.0, 0.55, 0.3), Color(0.98, 0.78, 0.35),
-	Color(0.5, 0.75, 1.0), Color(0.7, 0.7, 0.75), Color(0.6, 0.9, 0.6)]
+	Color(0.5, 0.75, 1.0), Color(0.7, 0.7, 0.75), Color(0.6, 0.9, 0.6), Color(0.55, 0.9, 0.95), Color(0.85, 0.6, 0.35)]
+const SCOUT_COL := Color(0.55, 0.9, 0.95)          # map-command: OrdersArmy.Kind.SCOUT / BLOCKADE (KIND_COL 7, 8)
+const LOG := Color(0.72, 0.48, 0.27)
+const LOG_HI := Color(0.88, 0.66, 0.40)
+const BOX_FILL := Color(0.98, 0.82, 0.42, 0.12)
+## map-command tools (the army panel's buttons / hotkeys): what the cursor label says.
+const TOOL_TITLE := {"move": "Move", "attack": "Attack", "scout": "Scout area", "blockade": "Blockade", "patrol": "Patrol"}
+const TOOL_HINT := {"move": "Click a spot, or drag a line to stand on.",
+	"attack": "Click an enemy, or a spot / a dragged line to fight at.",
+	"scout": "Click the area to sweep; drag to size it.",
+	"blockade": "Drag a line across the road; a click blocks across the way.",
+	"patrol": "Click points; right-click to start the loop."}
+const TOOL_KEYS := {KEY_G: "move", KEY_F: "attack", KEY_E: "scout", KEY_B: "blockade", KEY_R: "patrol", KEY_H: "hold",
+	KEY_X: "retreat"}
 ## Single-tile pieces (one click places one); the rest lay a run (drag).
 const ONE_TILE := ["gate", "stone_gate", "tower", "gun_turret"]
 const RUN_KINDS := ["palisade", "stone_wall", "spike_trap"]
-const MINE := Cmd.CMD_MINE                 # v0.2.1 L16: the landmine tool (one tile; not a Defs.BUILDINGS_ARMY row)
+const MINE := Cmd.TOOL_MINE                # v0.2.1 L16: the landmine tool (one tile; id "landmine" = the army screen Place and the L11 Defs row; it sends Cmd.mine)
 
 var main = null                           # game/main.gd (duck-typed: camera, chunks, zoom, map_view, screen_center)
 var chips = null                          # ui/squad_chips.gd: the selection
@@ -71,6 +85,17 @@ var _run_key := Vector4i(-9, -9, -9, -9)  # what _run was computed for
 var _mouse := Vector2()
 var _font: Font
 var inspector                             # ui/wall_inspector.gd: left-click on my walls piece (v0.2.1 L16)
+var panel                                 # ui/army_map_panel.gd (map-command): my squads + the order buttons, M map
+var _tool := ""                           # map-command: armed order tool ("move", "attack", "scout", "blockade", "patrol")
+var _pts: Array = []                      # patrol tool: Vector2i points clicked so far
+var _ldown := false                       # tool: left press held
+var _ldrag := false
+var _l0 := Vector2()                      # tool / box: left press, screen
+var _l1 := Vector2()
+var _lt0 := Vector2()                     # tool: left press, fractional tiles
+var _lpress := false                      # box-select: left press on empty map (panel open)
+var _boxing := false                      # box-select: dragged past DRAG_PX
+var _lshift := false
 
 func _init() -> void:
 	layer = 4   # above the map (3), under the HUD (10) and the full-screen menus (11)
@@ -83,6 +108,9 @@ func _init() -> void:
 	inspector = WallInspector.new()
 	add_child(inspector)
 	inspector.command.connect(func(c: Dictionary): command.emit(c))
+	panel = ArmyMapPanel.new()
+	panel.ov = self
+	add_child(panel)
 
 func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	main = p_main
@@ -90,19 +118,29 @@ func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	sim = p_sim
 	me = p_me
 	cancel_place()
+	cancel_tool()
 	inspector.close()
 	_rdown = false
 	_dragging = false
+	_lpress = false
+	_boxing = false
 
 func _process(_delta: float) -> void:
+	if _tool != "" and (not _in_map() or chips == null or not chips.has_selection()):
+		cancel_tool()   # the tools live on the M map and act on the selection
 	var want := _wants_draw()
 	if want or _active:
 		root.queue_redraw()
 	_active = want
 
 func _wants_draw() -> bool:
-	return sim != null and main != null and (_place_kind != "" or _dragging or (chips != null and chips.has_selection())
-		or (inspector != null and inspector.is_open()))
+	if sim == null or main == null:
+		return false
+	if _place_kind != "" or _dragging or _tool != "" or _boxing or (chips != null and chips.has_selection()) \
+			or (inspector != null and inspector.is_open()):
+		return true
+	var army = _army()
+	return _in_map() and army != null and army.orders != null and army.orders._blk_any
 
 func _army():
 	if sim == null:
@@ -179,6 +217,10 @@ func _mouse_input(e: InputEvent) -> bool:
 		return false
 	if _place_kind != "":
 		return _place_input(e)
+	if _tool != "":
+		return _tool_input(e)
+	if _box_input(e):
+		return true
 	if e is InputEventMouseMotion:
 		_mouse = e.position
 		if not _rdown:
@@ -200,6 +242,7 @@ func _mouse_input(e: InputEvent) -> bool:
 			if sq >= 0:
 				chips.pick(sq, b.shift_pressed)
 				return true
+		_box_start(b)
 		if chips.has_selection() and not b.shift_pressed:
 			chips.clear()   # a click on anything else drops the squads (the click then does what it did before)
 			return false
@@ -260,6 +303,13 @@ func escape() -> bool:
 	if _place_kind != "":
 		cancel_place()
 		return true
+	if _tool != "":
+		cancel_tool()
+		return true
+	if _boxing:
+		_lpress = false
+		_boxing = false
+		return true
 	if inspector.is_open():
 		inspector.close()
 		return true
@@ -269,6 +319,232 @@ func escape() -> bool:
 		return true
 	return chips != null and chips.clear()
 
+# --- Map-command: the army panel, order tools, box-select (v0.2.1 map-command) -------------------------------
+
+## The army panel is up: the M map is open, the HUD is shown and I have at least one squad.
+func panel_on() -> bool:
+	return _in_map() and chips != null and chips.shown and chips.has_squads()
+
+func active_tool() -> String:
+	return _tool
+
+## A panel button / hotkey. "all" selects every squad of mine, "hold" / "retreat" order the selection at once, the
+## rest arm a tool for the next left-click on the map (the same button again disarms it).
+func start_tool(t: String) -> void:
+	if t == "all":
+		select_all()
+		return
+	if chips == null or not chips.has_selection():
+		return
+	if t == "hold" or t == "retreat":
+		cancel_tool()
+		chips.order(t)
+		return
+	if not TOOL_TITLE.has(t):
+		return
+	if _tool == t:
+		cancel_tool()
+		return
+	cancel_place()
+	inspector.close()
+	_tool = t
+	_pts.clear()
+	_ldown = false
+	_ldrag = false
+	_rdown = false
+	_dragging = false
+
+func cancel_tool() -> void:
+	_tool = ""
+	_pts.clear()
+	_ldown = false
+	_ldrag = false
+
+## Every squad of mine (the panel's All, Ctrl+A).
+func select_all() -> void:
+	if chips == null:
+		return
+	var ids := PackedInt32Array()
+	chips._mine(_army(), ids)
+	chips.set_selection(Array(ids))
+
+## M map keys while the army panel is up (main._screen_key, before its own letters). Ctrl+A = all my squads; with
+## squads selected: G move, F attack, E scout, B blockade, R patrol, H hold, X home. True = used.
+func map_key(e: InputEventKey) -> bool:
+	if not e.pressed or e.echo or not panel_on():
+		return false
+	if e.keycode == KEY_A and (e.ctrl_pressed or e.meta_pressed) and not e.alt_pressed and not e.shift_pressed:
+		select_all()
+		return true
+	if e.ctrl_pressed or e.alt_pressed or e.meta_pressed or not chips.has_selection():
+		return false
+	if TOOL_KEYS.has(e.keycode):
+		start_tool(TOOL_KEYS[e.keycode])
+		return true
+	return false
+
+func _tool_input(e: InputEvent) -> bool:
+	if e is InputEventMouseMotion:
+		_mouse = e.position
+		if not _ldown:
+			return false
+		if not _ldrag and e.position.distance_to(_l0) > DRAG_PX:
+			_ldrag = true
+		if _ldrag:
+			_l1 = e.position
+		return true
+	if not (e is InputEventMouseButton):
+		return false
+	var b := e as InputEventMouseButton
+	if b.button_index == MOUSE_BUTTON_RIGHT:
+		if b.pressed:
+			return true
+		if _tool == "patrol" and not _pts.is_empty():   # right-click finishes the patrol route
+			for c in patrol_cmds(int(sim.tick), Array(chips.selected), _pts, b.shift_pressed):
+				command.emit(c)
+		cancel_tool()
+		return true
+	if b.button_index != MOUSE_BUTTON_LEFT:
+		return false
+	if b.pressed:
+		_ldown = true
+		_ldrag = false
+		_l0 = b.position
+		_l1 = b.position
+		_lt0 = to_tile(b.position)
+		return true
+	if not _ldown:
+		return true
+	_ldown = false
+	var drag := _ldrag
+	_ldrag = false
+	_apply_tool(b.position, drag, b.shift_pressed)
+	return true
+
+## Scout radius (tiles) of a drag from tile a to tile b (wrapped), 1..SCOUT_R_MAX.
+static func scout_radius(a: Vector2, b: Vector2) -> int:
+	var w := float(Defs.WORLD_W)
+	var dx := fposmod(b.x - a.x + w * 0.5, w) - w * 0.5
+	return clampi(roundi(Vector2(dx, b.y - a.y).length()), 1, OrdersArmy.SCOUT_R_MAX)
+
+## Left release with a tool armed: the order for every selected squad. Shift = queue it and keep the tool.
+func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
+	var ids: Array = Array(chips.selected)
+	if ids.is_empty():
+		cancel_tool()
+		return
+	var t := int(sim.tick)
+	var a := _tile_of(_lt0)
+	var te := to_tile(sp)
+	var c := _tile_of(te)
+	if a.y < 0 or a.y >= Defs.WORLD_H or c.y < 0 or c.y >= Defs.WORLD_H:
+		return
+	var cmd := {}
+	match _tool:
+		"move":
+			cmd = Commands.army_order(t, ids, "move", a.x, a.y, queue, 0, c.x, c.y) if drag \
+				else Commands.army_order(t, ids, "move", c.x, c.y, queue)
+		"attack":
+			var foe := -1 if drag else unit_at(sp, false)
+			if foe >= 0:
+				cmd = Commands.army_order(t, ids, "attack", -1, -1, queue, 0, -1, -1, foe)
+			elif drag:
+				cmd = Commands.army_order(t, ids, "engage", a.x, a.y, queue, 0, c.x, c.y)
+			else:
+				cmd = Commands.army_order(t, ids, "engage", c.x, c.y, queue)
+		"scout":
+			cmd = scout_cmd(t, ids, a, scout_radius(_lt0, te) if drag else 0, queue)
+		"blockade":
+			cmd = blockade_cmd(t, ids, a, c if drag else Vector2i(-1, -1), queue)
+		"patrol":
+			if (_pts.is_empty() or _pts[_pts.size() - 1] != c) and _pts.size() < OrdersArmy.QMAX - 1:
+				_pts.append(c)   # (a fresh patrol takes one extra slot for the squad's start point)
+			return
+	if not cmd.is_empty():
+		command.emit(cmd)
+	if not queue:
+		cancel_tool()
+
+## Scout the area around `at` (radius r tiles; 0 = the sim's default).
+static func scout_cmd(t: int, ids: Array, at: Vector2i, r: int, q: bool) -> Dictionary:
+	return Commands.army_order(t, ids, "scout", at.x, at.y, q, clampi(r, 0, OrdersArmy.SCOUT_R_MAX))
+
+## Blockade the line a -> b (b.x < 0 or b == a: a short line across the squad's way at a).
+static func blockade_cmd(t: int, ids: Array, a: Vector2i, b: Vector2i, q: bool) -> Dictionary:
+	if b.x < 0 or b == a:
+		return Commands.army_order(t, ids, "blockade", a.x, a.y, q)
+	return Commands.army_order(t, ids, "blockade", a.x, a.y, q, 0, b.x, b.y)
+
+## A patrol route through pts (Vector2i): the first point replaces the orders (q = queue it instead), the rest
+## are queued; the sim loops the points while only patrol points are queued.
+static func patrol_cmds(t: int, ids: Array, pts: Array, q: bool) -> Array:
+	var out: Array = []
+	for i in pts.size():
+		var p: Vector2i = pts[i]
+		out.append(Commands.army_order(t, ids, "patrol", p.x, p.y, q or i > 0))
+	return out
+
+## Box-select may start: a left press on the open M map (army panel up and unfolded), not on one of my soldiers.
+func _box_start(b: InputEventMouseButton) -> void:
+	if not panel_on() or panel == null or panel.collapsed:
+		return
+	_lpress = true
+	_boxing = false
+	_l0 = b.position
+	_l1 = b.position
+	_lshift = b.shift_pressed
+
+## Box-select: while the left button is held from _box_start, motion draws the box (the map does not pan) and the
+## release selects my squads with a standing soldier inside it (Shift adds). A release without a drag passes on
+## (main opens the building under it). True = used.
+func _box_input(e: InputEvent) -> bool:
+	if not _lpress:
+		return false
+	if e is InputEventMouseMotion:
+		_mouse = e.position
+		if not (e.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			_lpress = false   # the release went elsewhere (a menu, off the window)
+			_boxing = false
+			return false
+		if not _boxing and e.position.distance_to(_l0) > DRAG_PX:
+			_boxing = true
+		_l1 = e.position
+		return true
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
+		_lpress = false
+		if not _boxing:
+			return false
+		_boxing = false
+		var ids := box_ids(Rect2(_l0, e.position - _l0).abs())
+		if _lshift:
+			for sq in chips.selected:
+				if not ids.has(sq):
+					ids.append(sq)
+		if ids.is_empty() and not _lshift:
+			chips.clear()
+		else:
+			chips.set_selection(Array(ids))
+		return true
+	return false
+
+## My squads with a standing soldier inside screen rect r.
+func box_ids(r: Rect2) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var army = _army()
+	if army == null or chips == null:
+		return out
+	var mine := PackedInt32Array()
+	chips._mine(army, mine)
+	for sq in mine:
+		for u in army.squads.members[sq]:
+			var s: int = army.state[u]
+			if s == AD.St.FREE or s == AD.St.DOWNED or s == AD.St.GARRISON:
+				continue
+			if r.has_point(to_screen(army.x[u] / float(Defs.SUB), army.y[u] / float(Defs.SUB))):
+				out.append(sq)
+				break
+	return out
+
 # --- Placement tool -----------------------------------------------------------------------------------------
 
 ## Start placing `kind` (a Defs.BUILDINGS_ARMY id). Left-click places (walls / traps: drag a run), right-click or
@@ -277,6 +553,7 @@ func start_place(kind: String) -> void:
 	if not Defs.BUILDINGS_ARMY.has(kind) and kind != MINE:
 		return
 	inspector.close()
+	cancel_tool()
 	_place_kind = kind
 	_p0 = Vector2i(-1, -1)
 	_run_key = Vector4i(-9, -9, -9, -9)
@@ -397,6 +674,11 @@ func _draw_all() -> void:
 	if _font == null:
 		_font = PixelFont.get_font_outlined()   # the game's pixel letters, ink outline built in
 	var army = _army()
+	if army != null and _in_map() and army.orders != null and army.orders._blk_any:
+		for sq in mini(int(army.squads.n), int(army.orders.cap)):   # my other blockades stay drawn on the map
+			if army.orders.head_kind(sq) == OrdersArmy.Kind.BLOCKADE and army.squads.alive[sq] != 0 \
+					and army.squads.faction[sq] == AD.player_faction(me) and (chips == null or not chips.selected.has(sq)):
+				_draw_blockade(army, sq, 0)
 	if army != null and chips != null and chips.has_selection():
 		var map := _in_map()
 		var ppt := _px_per_tile()
@@ -423,6 +705,13 @@ func _draw_all() -> void:
 				root.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if _dragging:
 		_draw_drag(army)
+	if _boxing:
+		var br := Rect2(_l0, _l1 - _l0).abs()
+		root.draw_rect(br, BOX_FILL)
+		root.draw_rect(br, SHADOW, false, 3.0)
+		root.draw_rect(br, RING, false, 1.5)
+	if _tool != "":
+		_draw_tool()
 	if _place_kind != "":
 		_draw_place()
 	if inspector != null and inspector.is_open():
@@ -449,9 +738,19 @@ func _draw_path(army, sq: int) -> void:
 	if c.x < 0:
 		return
 	var prev := to_screen(c.x / float(Defs.SUB), c.y / float(Defs.SUB))
+	var first := Vector2()
+	var has_first := false
+	var loop := n >= 2
 	for i in n:
 		var b: int = O._rec(sq, i)
 		var k: int = O.q[b + OrdersArmy.F_KIND]
+		if k != OrdersArmy.Kind.PATROL:
+			loop = false
+		if k == OrdersArmy.Kind.BLOCKADE:
+			var m := _draw_blockade(army, sq, i)
+			_dashed(prev, m, KIND_COL[k])
+			prev = m
+			continue
 		var tx: float = O.q[b + OrdersArmy.F_X] + 0.5
 		var ty: float = O.q[b + OrdersArmy.F_Y] + 0.5
 		var tgt: int = O.q[b + OrdersArmy.F_TGT]
@@ -463,9 +762,60 @@ func _draw_path(army, sq: int) -> void:
 		var col: Color = KIND_COL[clampi(k, 0, KIND_COL.size() - 1)]
 		var p := to_screen(tx, ty)
 		_dashed(prev, p, col)
+		if k == OrdersArmy.Kind.SCOUT:
+			_dashed_arc(p, maxf(6.0, O.q[b + OrdersArmy.F_ARG] * _px_per_tile()), col)
 		root.draw_circle(p, 4.0, SHADOW)
 		root.draw_circle(p, 3.0, col)
+		if not has_first:
+			first = p
+			has_first = true
 		prev = p
+	if loop and has_first and prev != first:
+		_dashed(prev, first, KIND_COL[OrdersArmy.Kind.PATROL])   # patrol points cycle: close the loop
+
+## Queue record i of squad sq is a blockade: the barrier (ink + a wooden log with X stakes; faint while the
+## squad is not on the line yet). Returns the line's middle (screen).
+func _draw_blockade(army, sq: int, i: int) -> Vector2:
+	var O = army.orders
+	var e: PackedInt32Array = O.blockade_ends(O._rec(sq, i))
+	var a := to_screen(e[0] + 0.5, e[1] + 0.5)
+	var b := to_screen(e[2] + 0.5, e[3] + 0.5)
+	_draw_barrier(a, b, i == 0 and O.blockade_manned(army, sq))
+	return a.lerp(b, 0.5)
+
+func _draw_barrier(a: Vector2, b: Vector2, manned: bool) -> void:
+	var ppt := _px_per_tile()
+	var w := clampf(ppt * 0.5, 4.0, 12.0)
+	var al := 1.0 if manned else 0.55
+	var d := a.distance_to(b)
+	if d < 1.0:
+		b = a + Vector2(1.0, 0.0)
+		d = 1.0
+	var dir := (b - a) / d
+	var nrm := Vector2(-dir.y, dir.x)
+	root.draw_line(a - dir * w * 0.5, b + dir * w * 0.5, Color(SHADOW, 0.85 * al), w + 4.0)
+	root.draw_line(a - dir * w * 0.5, b + dir * w * 0.5, Color(LOG, al), w)
+	root.draw_line(a - dir * w * 0.5 - nrm * w * 0.25, b + dir * w * 0.5 - nrm * w * 0.25, Color(LOG_HI, al), maxf(1.0, w * 0.22))
+	var step := maxf(12.0, ppt * 1.5)
+	var nst := maxi(1, int(d / step))
+	var s := w * 0.95
+	for j in nst + 1:
+		var p := a.lerp(b, float(j) / nst)
+		for v in [Vector2(s, s), Vector2(s, -s)]:
+			root.draw_line(p - v, p + v, Color(SHADOW, al), 4.0)
+		for v in [Vector2(s, s), Vector2(s, -s)]:
+			root.draw_line(p - v, p + v, Color(LOG_HI, al), 2.0)
+
+## A dashed circle (the scout area).
+func _dashed_arc(c: Vector2, r: float, col: Color) -> void:
+	var segs := clampi(int(r * TAU / 10.0), 12, 96)
+	for j in segs:
+		if j % 2 == 1:
+			continue
+		var a0 := TAU * j / segs
+		var a1 := TAU * (j + 1) / segs
+		root.draw_arc(c, r, a0, a1, 3, SHADOW, 4.0)
+		root.draw_arc(c, r, a0, a1, 3, col, 2.0)
 
 func _dashed(a: Vector2, b: Vector2, col: Color) -> void:
 	var d := a.distance_to(b)
@@ -506,6 +856,71 @@ func _draw_drag(army) -> void:
 	root.draw_line(tip, tip + back.rotated(0.6), RING, 3.0)
 	root.draw_line(tip, tip + back.rotated(-0.6), RING, 3.0)
 
+## The armed tool's preview under the cursor and its label (the placement label's style).
+func _draw_tool() -> void:
+	var ppt := _px_per_tile()
+	var col: Color = KIND_COL[0]
+	match _tool:
+		"move", "attack":
+			col = KIND_COL[OrdersArmy.Kind.MOVE if _tool == "move" else OrdersArmy.Kind.ENGAGE]
+			if _ldown and _ldrag:
+				root.draw_line(_l0, _l1, SHADOW, 5.0)
+				root.draw_line(_l0, _l1, col, 3.0)
+			else:
+				root.draw_arc(_mouse, 6.0, 0.0, TAU, 16, SHADOW, 4.0)
+				root.draw_arc(_mouse, 6.0, 0.0, TAU, 16, col, 2.0)
+		"scout":
+			col = SCOUT_COL
+			var c := _l0 if _ldown else _mouse
+			var r := OrdersArmy.SCOUT_R_DEFAULT * ppt
+			if _ldown and _ldrag:
+				r = scout_radius(_lt0, to_tile(_l1)) * ppt
+			_dashed_arc(c, maxf(6.0, r), col)
+			root.draw_circle(c, 4.0, SHADOW)
+			root.draw_circle(c, 3.0, col)
+		"blockade":
+			col = KIND_COL[OrdersArmy.Kind.BLOCKADE]
+			if _ldown and _ldrag:
+				_draw_barrier(_l0, _l1, true)
+			else:
+				var h := OrdersArmy.BLOCKADE_HALF_DEFAULT * ppt
+				_draw_barrier(_mouse - Vector2(0.0, h), _mouse + Vector2(0.0, h), false)
+		"patrol":
+			col = KIND_COL[OrdersArmy.Kind.PATROL]
+			var prev := Vector2()
+			for i in _pts.size():
+				var sp := to_screen(_pts[i].x + 0.5, _pts[i].y + 0.5)
+				if i > 0:
+					_dashed(prev, sp, col)
+				root.draw_circle(sp, 5.0, SHADOW)
+				root.draw_circle(sp, 4.0, col)
+				prev = sp
+			if not _pts.is_empty():
+				_dashed(prev, _mouse, Color(col, 0.6))
+				if _pts.size() >= 2:
+					_dashed(_mouse, to_screen(_pts[0].x + 0.5, _pts[0].y + 0.5), Color(col, 0.35))
+	var label := String(TOOL_TITLE.get(_tool, _tool))
+	if _tool == "scout" and _ldown and _ldrag:
+		label += "  r %d" % scout_radius(_lt0, to_tile(_l1))
+	elif _tool == "patrol" and not _pts.is_empty():
+		label += "  %d point%s" % [_pts.size(), "" if _pts.size() == 1 else "s"]
+	var n: int = chips.selected.size() if chips != null else 0
+	label += "  (%d squad%s)" % [n, "" if n == 1 else "s"]
+	var hint := String(TOOL_HINT.get(_tool, "")) + " Shift = queue. Esc stops."
+	_cursor_label(label, hint, col.lerp(TEXT, 0.5))
+
+func _cursor_label(label: String, hint: String, col: Color) -> void:
+	if _font == null:
+		_font = PixelFont.get_font_outlined()
+	var k := float(GameTheme.ui_scale)
+	var fs := PixelFont.size_for(GameTheme.ui_scale)
+	var w := maxf(_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
+		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var at := _mouse + Vector2(10.0, 18.0) * k
+	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))
+	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
+
 func _draw_place() -> void:
 	var size := Vector2i.ONE
 	if _place_kind == "barracks":
@@ -537,7 +952,7 @@ func _draw_place() -> void:
 	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_TEXT if _why != "" else TEXT)
 	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
 
-## The placement label's name of `kind` (the landmine is not a Defs.BUILDINGS_ARMY row).
+## The placement label's name of `kind` (the landmine tool has its own title).
 static func place_title(kind: String) -> String:
 	if kind == MINE:
 		return "Landmine"
