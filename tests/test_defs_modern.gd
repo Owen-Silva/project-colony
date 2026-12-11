@@ -62,6 +62,8 @@ func test_every_cost_array_is_res_count_long(t) -> void:
 	# The padding only appended zeros: stage 3 / army rows never cost a new material.
 	for tbl in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY]:
 		for kind in tbl:
+			if kind in ["concrete_wall", "bunker", "mg_nest", "at_gun", "landmine"]:
+				continue   # v0.2.1 L11: the modern defence rows (Walls.COSTS_V021 pay STEEL by design)
 			for r in range(15, Defs.RES_COUNT):
 				t.check(int(tbl[kind].cost[r]) == 0, "%s pays new res %d" % [kind, r])
 	t.check(Defs.catalog().size() > 0 and Defs.catalog_s3().size() == Defs.BUILD_ORDER_S3.size()
