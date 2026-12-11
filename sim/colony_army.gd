@@ -496,7 +496,7 @@ static func bail_out(c, army, recs: PackedInt32Array, pid: int, now: int) -> voi
 				_gone(c, a, "battle")
 				continue
 			a.x = x; a.y = y; a.px = x; a.py = y
-			var s := sq if sq >= 0 and army.squads.is_live(sq) else army.squads.create(fac)
+			var s: int = sq if sq >= 0 and army.squads.is_live(sq) else army.squads.create(fac)
 			var u: int = army.spawn("trooper", fac, x, y, s)
 			if u < 0:
 				_gone(c, a, "battle")
