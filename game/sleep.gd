@@ -48,6 +48,7 @@ var _asleep_card: PanelContainer
 var _asleep_label: Label
 var _sleep_btn: Button
 var _fade := 0.0                 # 0..1 dim amount
+var _cover := 0                  # lane v021-ownerflags: frames the dark stays opaque after a wake (main refreshes under it)
 var _owed := 0.0                 # ticks the SLEEP_FLOOR_SPEED floor has earned but sleep hasn't stepped yet
 var _pct := -1                   # the asleep card's "% of the night" shown (relabel only on change)
 var budget_usec := SLEEP_BUDGET_USEC   # bench / tests only (tools/qa/sleep_bench.gd); the game never changes it
@@ -197,6 +198,12 @@ static func keep_stepping(stepped: int, owed: float, elapsed_usec: int, budget: 
 		return true
 	return elapsed_usec < budget
 
+## main, the frame a full-dark sleep ends: hold the opaque dark this one frame (the world, HUD and minimap refresh under
+## it), so the first frame shown after the sleep is the dawn, not the last night frame (lane v021-ownerflags).
+func cover_wake_frame() -> void:
+	if _fade >= 1.0:
+		_cover = 1
+
 ## True while fully asleep: the dark is opaque, so main skips the world and the HUD under it (drawing and updating).
 func world_hidden() -> bool:
 	return sleeping and _fade >= 1.0
@@ -256,7 +263,9 @@ func _process(delta: float) -> void:
 	if main == null or main.title == null or main.hud == null:
 		return
 	var target := 1.0 if sleeping else 0.0
-	if _fade != target:
+	if _cover > 0:
+		_cover -= 1              # the wake frame: still opaque while main redraws the world and HUD under it
+	elif _fade != target:
 		_fade = move_toward(_fade, target, delta / FADE_S)
 		# lane v021-qol2: in to DIM_ALPHA quickly, then on to fully dark; out the same way (sunrise)
 		_dim.color.a = minf(DIM_ALPHA * _fade * 2.0, DIM_ALPHA) if _fade < 0.5 else lerpf(DIM_ALPHA, DARK_ALPHA, _fade * 2.0 - 1.0)

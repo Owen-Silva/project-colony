@@ -107,6 +107,7 @@ var _ux := 0                 # unwrapped hero x (SUB): keeps counting past the s
 var _frame_ms := 0.0
 var _worst_frame_ms := 0.0
 var _hud_timer := 0.0
+var _was_dark := false   # lane v021-ownerflags: last frame was fully asleep (sleep.world_hidden)
 var render_px := Vector2.ZERO   # last drawn hero position in unwrapped world px (debug/bench)
 var laps := 0
 var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and scripts)
@@ -702,6 +703,14 @@ func _process(delta: float) -> void:
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
 	camera.position = local
 	var dark: bool = sleep.world_hidden()   # lane v021-qol2: fully asleep = an opaque dark: skip the world and HUD under it
+	# lane v021-ownerflags: the frame the sleep ends, everything throttled (HUD 4 Hz, minimap) refreshes now, under one
+	# more frame of the opaque dark (sleep.cover_wake_frame), so the first frame you see is the dawn, never the night.
+	var woke: bool = _was_dark and not dark
+	_was_dark = dark
+	if woke:
+		sleep.cover_wake_frame()
+		_hud_timer = 0.0
+		_minimap_t = 0.0
 	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark   # lane qol: drawn under a sliding map
 	world_root.visible = world_on
 	if world_on:
