@@ -13,6 +13,7 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Hud = preload("res://ui/colony_hud.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")
+const PeopleScreen = preload("res://ui/people_screen.gd")
 
 const SCENE_SEED := 4242
 
@@ -295,3 +296,11 @@ func scene_test_jobs_ui_off_unchanged(t) -> void:
 				and UiApi.houses_note(s, hid) == "" and UiApi.family_work(s, hid) == "",
 				"off: no jobs rows on the family card (Family hid %d)" % hid)
 		m.free()
+
+## Lane v021-uipolish: the family card's Owns row counts ("2 Houses", not "2 House").
+func test_jobs_ui_plural_names(t) -> void:
+	var want := {"House": "Houses", "Shelter": "Shelters", "Ranch": "Ranches", "Smithy": "Smithies",
+		"University": "Universities", "Barracks": "Barracks", "Engine works": "Engine works", "Storage": "Storage",
+		"Research hut": "Research huts"}
+	for nm in want:
+		t.check(PeopleScreen.plural_name(nm) == want[nm], "plural of %s: '%s'" % [nm, PeopleScreen.plural_name(nm)])

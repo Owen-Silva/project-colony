@@ -361,8 +361,12 @@ func _fill_detail(c: Dictionary) -> void:
 	var od: Dictionary = c.get("owned", {})
 	for k in od:
 		var parts := String(k).split(" ")
-		var nm := _kind_name(parts[0]) + (" (site)" if parts.size() > 1 else "")
-		ow.append(nm if int(od[k]) == 1 else "%d %s" % [int(od[k]), nm])
+		var n := int(od[k])
+		var site := parts.size() > 1
+		if n == 1:
+			ow.append(_kind_name(parts[0]) + (" (site)" if site else ""))
+		else:   # lane v021-uipolish: "2 Houses", not "2 House"
+			ow.append("%d %s%s" % [n, plural_name(_kind_name(parts[0])), " (sites)" if site else ""])
 	_put(d["owns"], (", ".join(ow) if not ow.is_empty() else "no buildings") + UiApi.houses_note(s, int(c.hid)))
 	var sat: Array = c.sat
 	for i in mini(sat.size(), need_bars.size()):
@@ -382,6 +386,18 @@ func _fill_detail(c: Dictionary) -> void:
 			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+## Lane v021-uipolish: a building name's plural for "N <name>" counts ("2 Houses", "2 Smithies", "2 Ranches";
+## "Barracks", "Engine works" and other names already ending in s stay as they are).
+const PLURAL_SAME := ["Storage"]
+static func plural_name(nm: String) -> String:
+	if nm.ends_with("s") or nm in PLURAL_SAME:
+		return nm
+	if nm.ends_with("sh") or nm.ends_with("ch") or nm.ends_with("x"):
+		return nm + "es"
+	if nm.length() >= 2 and nm.ends_with("y") and not "aeiou".contains(nm[nm.length() - 2].to_lower()):
+		return nm.substr(0, nm.length() - 1) + "ies"
+	return nm + "s"
 
 static func _kind_name(kind: String) -> String:
 	return String(Defs.bdef(kind).get("name", kind))
