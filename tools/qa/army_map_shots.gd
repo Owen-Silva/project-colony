@@ -22,6 +22,8 @@ const Commands = preload("res://sim/commands.gd")
 const B = preload("res://sim/army/barracks.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Chips = preload("res://ui/squad_chips.gd")
+const Arms = preload("res://sim/army/arms.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 var main
 var out := "shots"
@@ -30,6 +32,7 @@ var _t := 0.0
 var _shots := 0
 var _sq := -1
 var _sent := 0
+var _tower := Vector2i(-1, -1)
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -69,6 +72,16 @@ func _initialize() -> void:
 		_q.append([0.6, func(): _shot("world_place_%s" % tag)])
 		_q.append([0.1, func(): main.army_overlay.cancel_place(); _stop()])
 		_q.append([0.3, func(): pass])
+		# v0.2.1 (L16): left-click my tower = the wall inspector (Upgrade to Bunker + cost, garrison slots), then the
+		# pending state (Cancel), then the landmine tool hovering a tile.
+		_q.append([0.1, func(): _inspect(false)])
+		_q.append([0.5, func(): _click_tower()])
+		_q.append([0.5, func(): _shot("wall_inspector_%s" % tag)])
+		_q.append([0.1, func(): _inspect(true)])
+		_q.append([0.5, func(): _shot("wall_pending_%s" % tag)])
+		_q.append([0.1, func(): _cancel_pending(); main.army_overlay.escape(); _mine_tool()])
+		_q.append([0.5, func(): _shot("mine_tool_%s" % tag)])
+		_q.append([0.1, func(): main.army_overlay.cancel_place()])
 	_q.append([0.3, func(): print("AMAP SHOTS total %d orders sent %d queue %d" % [_shots, _sent, main.sim._queue.size()]); print("AMAP DONE")])
 
 func _size(sz: Vector2i) -> void:
@@ -132,6 +145,12 @@ func _world() -> void:
 	for i in Defs.RES_COUNT:
 		c.stock[i] = maxi(int(c.stock[i]), 500)
 	c.add_colonists(14)   # QA world: room above the work floor for 10 recruits
+	# v0.2.1: archers need a bow + arrows from the armoury; landmines for the mine tool; Fortification for the bunker
+	var A = Arms.Arms
+	for row in [[A.BOW, 0, 8], [A.ARROWS, 0, 200], [A.LANDMINE, 0, 5]]:
+		c.arms.add(int(row[0]), int(row[1]), int(row[2]))
+	if c.tech != null:
+		c.tech.unlock("fortification")
 	var p := _spot(c, B.KIND)
 	var bid := 0
 	if p.x >= 0:
@@ -145,6 +164,52 @@ func _world() -> void:
 		s.apply_due()
 		for i in 40:
 			s.step()
+
+## A tower of mine 5+ tiles from the squad (placed once), the camera on it, a left-click opens the inspector.
+## pending = the sim takes the bunker order (as the wall_upgrade command would) so the card shows Cancel.
+func _inspect(pending: bool) -> void:
+	var s = main.sim
+	var c = s.players[int(main.me)].colony
+	if _tower.x < 0:
+		var sc := _centre()
+		for off: Vector2i in Colony._rings(12):
+			if absi(off.x) + absi(off.y) < 5:
+				continue
+			var x := posmod(int(sc.x) + off.x, Defs.WORLD_W)
+			var y: int = int(sc.y) + off.y
+			if s._wall_tile_why(c, x, y) == "" and c.walls.place(x, y, "tower", AD.player_faction(int(main.me)), int(main.me)) == "":
+				_tower = Vector2i(x, y)
+				break
+	if _tower.x < 0:
+		print("AMAP inspect: no tower tile")
+		return
+	main._army_ui_look(_tower.x + 4.0, _tower.y + 0.5)
+	if pending:
+		print("AMAP upgrade order '%s'" % c.walls.upgrade_order(c.stock, _tower.x, _tower.y, "bunker", int(main.me)))
+		main.army_overlay.inspector._last = ""
+		main.army_overlay.inspector._refresh()
+		return
+
+func _click_tower() -> void:
+	if _tower.x < 0:
+		return
+	var at := _scr(Vector2(_tower) + Vector2(0.5, 0.5))
+	_feed(_mb(MOUSE_BUTTON_LEFT, true, at))
+	_feed(_mb(MOUSE_BUTTON_LEFT, false, at))
+	var ins = main.army_overlay.inspector
+	print("AMAP inspector open %s tile %s up '%s' lines '%s'" % [ins.is_open(), ins.tile, ins.up_button.text, ins.lines.text.replace("\n", " | ")])
+
+func _cancel_pending() -> void:
+	var c = main.sim.players[int(main.me)].colony
+	if _tower.x >= 0:
+		c.walls.upgrade_cancel(c.stock, _tower.x, _tower.y, int(main.me))
+
+## The landmine tool (Defences tab "Landmine") hovering a tile 3 east of the tower.
+func _mine_tool() -> void:
+	main._army_ui_place("landmine")
+	var at := _scr(Vector2(_tower) + Vector2(3.5, 0.5))
+	_feed(_mm(at, 0))
+	print("AMAP mine tool placing '%s' why '%s' mines %d" % [main.army_overlay.placing(), main.army_overlay._why, main.army_overlay.mines_left()])
 
 func _pick() -> void:
 	main.squad_chips.refresh()
