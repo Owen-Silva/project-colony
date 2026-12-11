@@ -177,6 +177,12 @@ class ProfArmy extends TimedArmy:
 		var rp = get("_rp")
 		if rp != null:
 			cur["#rp_pend"] = int(rp.size()) / 2
+			# v021-ladder3: of those, the re-picks the pick budget put off to the next tick (row stored as -1 - row)
+			var pd := 0
+			for i in range(1, rp.size(), 2):
+				if int(rp[i]) < 0:
+					pd += 1
+			cur["#pk_def"] = pd
 		cur["#hot_n"] = _hot_n
 		for u in n:
 			var st := state[u]
