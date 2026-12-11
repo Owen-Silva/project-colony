@@ -56,6 +56,8 @@ var tag := "x"
 var out := "shots/av"
 var wseed := 4242
 var secs := 20.0
+var whot := false            # --walkin --hot: every squad HOT (army.lod_force), so every row steps every tick
+var wstand := 0               # --walkin --stand=N: the squads stand N ticks, then get their order (stand-then-walk)
 var swim := false            # --swim: only the swim lane's scenes (a painted river and lake, the hero and squads in them)
 var _errs := Errs.new()
 var _t := 0.0
@@ -100,6 +102,10 @@ func _initialize() -> void:
 			tag = a.substr(6)
 		elif a.begins_with("--wseed="):
 			wseed = a.substr(8).to_int()
+		elif a == "--hot":
+			whot = true
+		elif a.begins_with("--stand="):
+			wstand = a.substr(8).to_int()
 		elif a.begins_with("--secs="):
 			secs = a.substr(7).to_float()
 	Engine.max_fps = 0
@@ -908,10 +914,19 @@ func _sc_swim_drown() -> void:
 ## drawn row is behind the sim (px, and ticks of its walk):
 ## "AVT WALKIN tag=.. class=.. samples=N disp_mean=.. p99=.. max=.. jumps=N holds=N lag_mean=.. lag_max=.. lag_ticks=.."
 ## plus raw per-frame lines "AVT WF .." for the 4 rows closing in the longest.
+## Lane v021-armyview2: --hot forces every squad HOT (rows step every tick, as near a hero or home); --stand=N leaves
+## the squads standing N ticks, starts recording 2 ticks before their order and records WF_FRAMES_STAND frames. Two
+## more classes then: hstart (a HOT row in the first WF_HSTART ticks after the order) and wstart (a WARM row in the
+## first WF_WSTART ticks); the raw lines follow the 3 rows walking longest in that start class.
 const WF_MIN := 12
 const WF_FRAMES := 60
 const WF_JUMP := 6.0
 const WF_WAIT_S := 45.0
+const WF_FRAMES_STAND := 90
+const WF_HSTART := 6
+const WF_WSTART := 16
+var _word: Array = []             # --stand: [sq, tx, ty] orders held back
+var _word_tick := -1              # --stand: tick the orders go in
 const WF_WALK := 6                # frames either side: a row counts as walking if the sim moved it in that span
 var _wf := -1                     # -1 waiting for the closing rows, else frames recorded
 var _wtick := PackedInt32Array()
@@ -929,13 +944,20 @@ func _walkin_setup() -> void:
 		_ok = false
 		return
 	_frame(b.x + 20, b.y + 8, 1.0)
+	if whot:
+		s.army.lod_force = AD.Lod.HOT   # before the spawns: every row HOT from its first tick
 	for side in 2:
 		var fac: int = AD.Faction.PLAYER if side == 0 else AD.Faction.BANDIT
 		for k in 8:
 			var x0 := (b.x + 3 + (k / 4) * 5) if side == 0 else (b.x + 32 + (k / 4) * 5)
 			var sq := _squad(fac, "militia" if side == 0 else "bandit_thug", 12, x0, b.y + 1 + (k % 4) * 4, 4)
-			_order(sq, AD.Op.ENGAGE, b.x + (34 if side == 0 else 6), b.y + 8, AD.Stance.AGGRESSIVE)
-	print("AVT WALKIN box %s units %d home %s zoom %.2f" % [b, _live(), _home, main.zoom])
+			if wstand > 0:
+				_word.append([sq, b.x + (34 if side == 0 else 6), b.y + 8])
+			else:
+				_order(sq, AD.Op.ENGAGE, b.x + (34 if side == 0 else 6), b.y + 8, AD.Stance.AGGRESSIVE)
+	if wstand > 0:
+		_word_tick = int(s.tick) + wstand
+	print("AVT WALKIN box %s units %d home %s zoom %.2f hot %d stand %d" % [b, _live(), _home, main.zoom, 1 if whot else 0, wstand])
 
 func _walkin_closing() -> int:
 	var a = s.army
@@ -951,6 +973,16 @@ func _walkin_step(_d: float) -> bool:
 	if av == null or not _ok:
 		print("AVT WALKIN errors: %d (no view or setup failed)" % (_errs.count + 1))
 		return true
+	if _wf < 0 and wstand > 0:
+		if int(s.tick) >= _word_tick - 2:
+			print("AVT WALKIN start t %.2f tick %d (orders at tick %d)" % [_t, s.tick, _word_tick])
+			_wf = 0
+		return false
+	if wstand > 0 and _word.size() > 0 and int(s.tick) >= _word_tick:
+		for o in _word:
+			_order(int(o[0]), AD.Op.ENGAGE, int(o[1]), int(o[2]), AD.Stance.AGGRESSIVE)
+		_word = []
+		print("AVT WALKIN orders in at tick %d (frame %d)" % [s.tick, _wf])
 	if _wf < 0:
 		var nc := _walkin_closing()
 		if nc >= WF_MIN or _t > WF_WAIT_S:
@@ -973,16 +1005,18 @@ func _walkin_step(_d: float) -> bool:
 		if st == AD.St.FREE or st == AD.St.DOWNED or int(a.stand[u]) == 1 or not is_finite(w.x):
 			cl[u] = -1
 		elif int(a.lod[u]) == AD.Lod.HOT:
-			cl[u] = 2
+			cl[u] = 3 if wstand > 0 and int(s.tick) < _word_tick + WF_HSTART else 2
+		elif int(a.closing[u]) == 1 and st == AD.St.FIGHT:
+			cl[u] = 0
 		else:
-			cl[u] = 0 if int(a.closing[u]) == 1 and st == AD.St.FIGHT else 1
+			cl[u] = 4 if wstand > 0 and int(s.tick) < _word_tick + WF_WSTART else 1
 	_wvx.append(vx); _wvy.append(vy); _wsx.append(sx); _wsy.append(sy); _wcls.append(cl)
 	_wtick.append(s.tick)
 	_walpha.append(float(av.get("_alpha")))
 	var img: Image = root.get_texture().get_image()
 	img.save_png(out.path_join("wf_%s_%02d.png" % [tag, _wf]))
 	_wf += 1
-	if _wf >= WF_FRAMES:
+	if _wf >= (WF_FRAMES_STAND if wstand > 0 else WF_FRAMES):
 		_walkin_report()
 		return true
 	return false
@@ -990,12 +1024,13 @@ func _walkin_step(_d: float) -> bool:
 func _walkin_report() -> void:
 	var z: float = main.zoom
 	var nf := _wvx.size()
-	var names := ["close", "warm", "hot"]
-	var disp: Array = [[], [], []]   # plain Arrays (by reference): appended in place
-	var lag: Array = [[], [], []]
-	var lagt: Array = [[], [], []]
-	var jumps := PackedInt32Array([0, 0, 0])
-	var holds := PackedInt32Array([0, 0, 0])
+	var names := ["close", "warm", "hot", "hstart", "wstart"]
+	var disp: Array = [[], [], [], [], []]   # plain Arrays (by reference): appended in place
+	var lag: Array = [[], [], [], [], []]
+	var lagt: Array = [[], [], [], [], []]
+	var jumps := PackedInt32Array([0, 0, 0, 0, 0])
+	var holds := PackedInt32Array([0, 0, 0, 0, 0])
+	var tcls := (3 if whot else 4) if wstand > 0 else 0   # the class the raw lines follow
 	var closeness := {}
 	for f in range(1, nf):
 		var cl: PackedInt32Array = _wcls[f]
@@ -1009,7 +1044,7 @@ func _walkin_report() -> void:
 			var walked := Vector2(_wsx[f1][u] - _wsx[f0][u], _wsy[f1][u] - _wsy[f0][u]).length()
 			if walked < 0.01:
 				continue   # not walking around this frame
-			if c == 0:
+			if c == tcls:
 				closeness[u] = int(closeness.get(u, 0)) + 1
 			var d := Vector2(_wvx[f][u] - _wvx[f - 1][u], _wvy[f][u] - _wvy[f - 1][u]).length() * z
 			disp[c].append(d)
@@ -1022,7 +1057,7 @@ func _walkin_report() -> void:
 			var per_tick := walked * z / (float(f1 - f0) * 0.5)   # 2 frames a tick at --fixed-fps 60
 			if per_tick > 0.01:
 				lagt[c].append(l / per_tick)
-	for c in 3:
+	for c in 5:
 		var dv := PackedFloat32Array(disp[c])
 		if dv.size() == 0:
 			print("AVT WALKIN tag=%s class=%s samples=0" % [tag, names[c]])
@@ -1037,7 +1072,7 @@ func _walkin_report() -> void:
 			_mean(lt) if lt.size() > 0 else -1.0])
 	var top: Array = closeness.keys()
 	top.sort_custom(func(p, q): return int(closeness[p]) > int(closeness[q]) or (int(closeness[p]) == int(closeness[q]) and int(p) < int(q)))
-	for i in mini(4, top.size()):
+	for i in mini(3 if wstand > 0 else 4, top.size()):
 		var u := int(top[i])
 		for f in nf:
 			if u >= (_wvx[f] as PackedFloat32Array).size():
