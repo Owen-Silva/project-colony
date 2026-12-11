@@ -146,6 +146,106 @@ func _headless() -> void:
 const ACATS := ["wait", "move", "think_carry", "think_worker", "think_idle", "think_idle_skip", "arrive", "work", "go",
 	"shelter"]
 const Pathfind = preload("res://sim/pathfind.gd")
+## The pieces of one idle think (Colony._think / _think_idle), each timed alone on a copy of an idle colonist (after
+## the hash and the agent replay: the pieces may reserve goods; nothing is printed from the state after this).
+## Sum of the pieces > one real think (a real think stops at the first job found); this says which part is dear.
+const Automation = preload("res://sim/automation.gd")
+const Hazards = preload("res://sim/hazards.gd")
+const IPIECES := ["think_child", "orders_think", "cit_think", "capacity", "douse", "sites_supply", "sites_build",
+	"auto_first", "orders_pick2", "out_scan", "find_haul", "feed_scan", "auto_last", "orders_pick"]
+func _idle_pieces(c) -> void:
+	var idle := []
+	for a in c.agents:
+		if a.carry < 0 and int(a.b) == 0 and not a.get("down", false):
+			idle.append(a)
+	var us := {}
+	for k in IPIECES:
+		us[k] = 0
+	var reps := 0
+	for rep in 4:
+		for a0 in idle:
+			reps += 1
+			for k in IPIECES:
+				var a: Dictionary = a0.duplicate(true)
+				a.task = {}
+				a.path = []
+				c._cap_hold = -1
+				if k != "capacity" and k != "think_child" and k != "orders_think" and k != "cit_think":
+					c._cap_hold = c.capacity()
+				var t0 := Time.get_ticks_usec()
+				_piece(c, a, k)
+				us[k] += Time.get_ticks_usec() - t0
+				c._cap_hold = -1
+	print("PCP IDLE agents=%d samples=%d buildings=%d" % [idle.size(), reps, c.buildings.size()])
+	for k in IPIECES:
+		print("PCP IPIECE %s us_per_call=%.1f" % [k, float(us[k]) / maxi(1, reps)])
+
+func _piece(c, a: Dictionary, k: String) -> void:
+	var cit_on: bool = c.cit_host != null
+	match k:
+		"think_child":
+			if c.families != null:
+				c.families.think_child(c, a)
+		"orders_think":
+			if c.orders != null:
+				c.orders.think(c, a)
+		"cit_think":
+			if cit_on:
+				c.cit_host.think(a)
+		"capacity":
+			c.capacity()
+		"douse":
+			Hazards.think_douse(c, a)
+		"sites_supply":
+			for b in c.buildings:
+				if b.done or c._skip_unreachable(b) or (cit_on and not c.cit_host.may_site(a, b)):
+					continue
+				var cost: Array = c.def(b.kind).cost
+				for r in Defs.RES_COUNT:
+					var rem: int = cost[r] - b.delivered[r] - b.incoming[r]
+					var avail: int = c.stock[r] - c.stock_reserved[r]
+					if cit_on and rem > 0:
+						avail = mini(avail, c.cit_host.avail_for(b, r))
+		"sites_build":
+			for b in c.buildings:
+				if b.done or not c._supplied(b) or c._skip_unreachable(b) or (cit_on and not c.cit_host.may_site(a, b)):
+					continue
+				c._count_tasks("build", b.id)
+		"auto_first":
+			Automation.idle_first(c, a)
+		"orders_pick2":
+			if c.orders != null:
+				c.orders.free_pick(c, a, 2)
+		"out_scan":
+			var room_food: int = c.room_for(Colony.R.FOOD)
+			var room_other: int = c.room_for(Colony.R.LOGS)
+			var food_short: bool = c.food_stored() < c.agents.size() * 2
+			for b in c.buildings:
+				if not b.done or int(c.def(b.kind).cap) == 0 or c._skip_unreachable(b):
+					continue
+				if Automation.prio(b) != 1:
+					continue
+				var nf := 0
+				var no := 0
+				for r in Defs.RES_COUNT:
+					var av: int = b.out[r] - b.out_res[r]
+					if c.is_food(r):
+						nf += av
+					else:
+						no += av
+		"find_haul":
+			c.ground.find_haul(c, a)
+		"feed_scan":
+			for b in c.buildings:
+				if b.done and b.workers > 0 and c.def(b.kind).has("recipe") and Automation.prio(b) == 1 and not c._skip_unreachable(b) \
+						and c._haul_in(a, b, int(c.def(b.kind).recipe["in"])):
+					break
+		"auto_last":
+			Automation.idle_last(c, a)
+		"orders_pick":
+			if c.orders != null:
+				c.orders.free_pick(c, a)
+
 func _agent_breakdown(c, n: int) -> void:
 	var us := {}
 	var pf := {}
@@ -205,6 +305,7 @@ func _agent_breakdown(c, n: int) -> void:
 		total += Time.get_ticks_usec() - t_all
 		c._idle_left = -1
 	print("PCP AGENTS ticks=%d total_us_per_tick=%d" % [n, total / n])
+	_idle_pieces(c)
 	for k in ACATS:
 		print("PCP ACAT %s us_per_tick=%d calls_per_tick=%.1f us_per_call=%.1f pathfind_us_per_tick=%d" % [k, us[k] / n,
 			float(cnt[k]) / n, float(us[k]) / maxi(1, cnt[k]), pf[k] / n])
@@ -337,21 +438,27 @@ func _process(d: float) -> bool:
 				_count_nodes()
 				_case = 0
 				_set_case()
-				_stage = "lwarm"
+				_stage = "split"
+				_split = {}
+				_split_n = 0
 				for ch in main.world_root.get_children():
 					if ch is CanvasItem:
 						_layers.append(ch)
 				_layers.append(null)                          # control: nothing hidden (a drift check)
-				var gc = main.get_node_or_null(^"GoalCards")
-				if gc != null:
-					_layers.append(gc)                        # run 1: hiding it read -91 ms (last in order); check first
-				for ch in main.get_children():
-					if (ch is CanvasLayer) or (ch is CanvasItem and ch != main.world_root):
-						_layers.append(ch)
 				_layers.append(null)                          # control again at the end
 			else:
 				_set_case()
 				_stage = "warm"
+			_t = 0.0
+		return false
+	if _stage == "split":
+		_time_split(d)
+		if _t >= 4.0:
+			var out := []
+			for k in _split:
+				out.append("%s=%.3f" % [k, _split[k] / 1000.0 / maxi(1, _split_n)])
+			print("PCP SPLIT frames=%d ms_per_frame %s" % [_split_n, " ".join(out)])
+			_stage = "lwarm"
 			_t = 0.0
 		return false
 	if _stage == "lwarm":
@@ -385,6 +492,40 @@ func _process(d: float) -> bool:
 			_t = 0.0
 		return false
 	return false
+
+## The sprites pass (colony_view.update_sprites, main.prof "sprites") split by part: each part run once more per
+## frame on its own, timed (the view parts only set node state from the sim, so a second run changes nothing).
+var _split := {}
+var _split_n := 0
+func _time_split(d: float) -> void:
+	var cv = main.colony_view
+	if cv == null or s == null:
+		return
+	var c = s.colony
+	_split_n += 1
+	var t0 := Time.get_ticks_usec()
+	for b in c.buildings:
+		cv._update_building(b)
+	var t1 := Time.get_ticks_usec()
+	for a in c.agents:
+		cv._update_agent(a)
+	var t2 := Time.get_ticks_usec()
+	for cr in s.creatures.list:
+		cv._update_creature(cr)
+	var t3 := Time.get_ticks_usec()
+	if cv.industry != null:
+		cv.industry.update(0.0)
+	var t4 := Time.get_ticks_usec()
+	cv._update_hero()
+	var t5 := Time.get_ticks_usec()
+	cv._update_ambient(0.0)
+	var t6 := Time.get_ticks_usec()
+	cv._update_canopy_fade()
+	var t7 := Time.get_ticks_usec()
+	var ts := [["buildings", t1 - t0], ["agents", t2 - t1], ["creatures", t3 - t2], ["industry", t4 - t3],
+		["hero", t5 - t4], ["ambient", t6 - t5], ["canopy", t7 - t6]]
+	for e in ts:
+		_split[e[0]] = int(_split.get(e[0], 0)) + int(e[1])
 
 func _set_case() -> void:
 	var c: Array = CASES[_case]
