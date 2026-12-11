@@ -55,6 +55,9 @@ var _D := Vector2i.ZERO           # global block at the blit's local (0, 0)
 var _B := Rect2i()                # blocks painted in the cache (global, x unwrapped)
 var _A := Vector2i.ZERO           # paint anchor
 var _pend: Array[Rect2i] = []
+var _later: Array[Rect2i] = []     # off-screen pieces still to paint: a share each frame (spreads strips and built regions)
+const PIECE := 64                  # blocks: pending rects split into pieces this big
+const LATER_FRAMES := 4            # each frame paints 1/this of the off-screen pieces waiting
 var _pieces := [[], [], [], []]
 var _clr_rects: Array[Rect2i] = []
 var _cover := {}                  # chunk key -> blit it (see _covers)
@@ -271,6 +274,7 @@ func _cache_view(px: float) -> void:
 			p.scale = Vector2.ONE / px
 		_B = Rect2i()
 		_pend.clear()
+		_later.clear()
 		_cover.clear()
 		_built.clear()
 		_last_cb = regions.chunks_built
@@ -314,13 +318,47 @@ func _plan() -> void:
 	if regions.chunks_built != _last_cb:
 		_last_cb = regions.chunks_built
 		_built_rects()
-	if not _pend.is_empty():
-		_bake()
+	if not _pend.is_empty() or not _later.is_empty():
+		_sched(n)
+		if not _pend.is_empty():
+			_bake()
 	if _blit_dirty:
 		_blit_dirty = false
 		_blit.queue_redraw()
 	us_plan = Time.get_ticks_usec() - t0
 	last_usec += us_plan
+
+## Pending rects -> pieces: those on screen (n) paint now, the rest wait in _later; then the later pieces that
+## came on screen and 1/LATER_FRAMES of the others join them.
+func _sched(n: Rect2i) -> void:
+	var now: Array[Rect2i] = []
+	for r in _pend:
+		if r.size.x <= PIECE and r.size.y <= PIECE:
+			if r.intersects(n):
+				now.append(r)
+			else:
+				_later.append(r)
+			continue
+		for y in range(r.position.y, r.end.y, PIECE):
+			for x in range(r.position.x, r.end.x, PIECE):
+				var t := Rect2i(x, y, mini(PIECE, r.end.x - x), mini(PIECE, r.end.y - y))
+				if t.intersects(n):
+					now.append(t)
+				else:
+					_later.append(t)
+	_pend = now
+	if _later.is_empty():
+		return
+	var rest: Array[Rect2i] = []
+	for t in _later:
+		if t.intersects(n):
+			_pend.append(t)
+		elif t.intersects(_B):
+			rest.append(t)
+	var k := ceili(rest.size() / float(LATER_FRAMES))
+	for i in k:
+		_pend.append(rest[i])
+	_later = rest.slice(k)
 
 ## nb minus ov (ov inside nb) as up to 4 strips.
 static func _minus(nb: Rect2i, ov: Rect2i) -> Array[Rect2i]:
@@ -353,6 +391,8 @@ func _log_rects(fl: Dictionary) -> void:
 	var wc := Defs.WORLD_WIDTH_CHUNKS
 	var cpc := Explore.CPC
 	var cell := float(Explore.CELL)
+	var rm: PackedInt64Array = MapView.Regions._reach_masks()
+	var chk := {}
 	for ck in fl:
 		var m: int = fl[ck]
 		var cx: int = ck % wc
@@ -383,16 +423,19 @@ func _log_rects(fl: Dictionary) -> void:
 			tx + sh + x1 * cell + SLACK, ty + y1 * cell + SLACK).intersection(_B)
 		if box.has_area():
 			_pend.append(box)
-		# the cache texture already holds the new fog; the blit's rects only change where a chunk's cover flips
+		# the chunks whose reach holds a changed cell (m: -1 = all of them), once each
 		for dy in range(-1, 2):
 			for dx in range(-1, 2):
-				var k := (cy + dy) * wc + posmod(cx + dx, wc)
-				var old = _cover.get(k)
-				if old == null:
-					continue
-				_cover.erase(k)
-				if _covers(cx + dx, cy + dy) != old:
-					_blit_dirty = true
+				if (m & rm[(1 - dy) * 3 + 1 - dx]) != 0:
+					chk[(cy + dy) * wc + posmod(cx + dx, wc)] = true
+	# the cache texture already holds the new fog; the blit's rects only change where a chunk's cover flips
+	for k: int in chk:
+		var old = _cover.get(k)
+		if old == null:
+			continue
+		_cover.erase(k)
+		if not _blit_dirty and _covers(k % wc, k / wc) != old:
+			_blit_dirty = true
 
 ## Regions in the cache whose texture appeared since they were painted (painted as unbuilt): re-paint them.
 func _built_rects() -> void:
@@ -495,15 +538,19 @@ func _paint(q: int) -> void:
 						1.0 + (d.position.y - rr.position.y) * tpu, d.size.x * tpu, d.size.y * tpu), Color.WHITE, false, false)
 					continue
 				_built[rkw] = null
-				for cy in n:
+				var lx0 := clampi(floori((d.position.x - rr.position.x) / cs), 0, n - 1)    # the chunks under d
+				var lx1 := clampi(ceili((d.end.x - rr.position.x) / cs), lx0 + 1, n)
+				var ly0 := clampi(floori((d.position.y - rr.position.y) / cs), 0, n - 1)
+				var ly1 := clampi(ceili((d.end.y - rr.position.y) / cs), ly0 + 1, n)
+				for cy in range(ly0, ly1):
 					var row := (ry * n + cy) * wc + rkw.x * n
-					var x := 0
-					while x < n:
+					var x := lx0
+					while x < lx1:
 						if e.chunk_bits(row + x)[0] != 0:
 							x += 1
 							continue
 						var x1 := x + 1
-						while x1 < n and e.chunk_bits(row + x1)[0] == 0:
+						while x1 < lx1 and e.chunk_bits(row + x1)[0] == 0:
 							x1 += 1
 						var cr := Rect2(rr.position.x + x * cs, rr.position.y + cy * cs, (x1 - x) * cs, cs).intersection(d)
 						if cr.has_area():

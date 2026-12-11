@@ -270,26 +270,42 @@ func _sync_army(army, fac: int, first: int, stride: int) -> void:
 	var st: PackedInt32Array = army.state
 	var ax: PackedInt32Array = army.x
 	var ay: PackedInt32Array = army.y
+	# the hot loop (every stride-th row each tick): locals only, no calls on the common path (unit still in its cell)
+	var s_free: int = AD.St.FREE
+	var s_down: int = AD.St.DOWNED
+	var s_gar: int = AD.St.GARRISON
+	var sc := SUB_CELL
+	var cw := CELLS_W
+	var ch1 := CELLS_H - 1
+	var ak := _akey                   # local (writes stay in it; no copy: the member lets go until the loop ends)
+	_akey = PackedInt32Array()
 	for u in range(first, n, stride):
+		var had: int = ak[u]
 		var s: int = st[u]
-		var had: int = _akey[u]
-		if fa[u] != fac or s == AD.St.FREE or s == AD.St.DOWNED or s == AD.St.GARRISON:
+		if fa[u] != fac or s == s_free or s == s_down or s == s_gar:
 			if had >= 0:
 				_amove(src_c[u], Vector3i(-1, -1, 0))
 				src_c.erase(u)
-				_akey[u] = -1
+				ak[u] = -1
 			continue
-		var cy: int = clampi(ay[u] / SUB_CELL, 0, CELLS_H - 1)
-		var cx: int = posmod(ax[u] / SUB_CELL, CELLS_W)
-		var k: int = cy * CELLS_W + cx
+		var cy: int = ay[u] / sc
+		if cy < 0:
+			cy = 0
+		elif cy > ch1:
+			cy = ch1
+		var cx: int = ax[u] / sc
+		if cx < 0 or cx >= cw:
+			cx = posmod(cx, cw)
+		var k: int = cy * cw + cx
 		if k == had:
 			continue
 		var c := Vector3i(cx, cy, ARMY_VISION)
 		_amove(src_c[u] if had >= 0 else Vector3i(-1, -1, 0), c)
 		src_c[u] = c
-		_akey[u] = k
+		ak[u] = k
 		if u >= _ahi:
 			_ahi = u + 1
+	_akey = ak
 	if n < _ahi and first == 0:       # once per round: rows above the high-water mark (army shrank)
 		for u in src_c.keys():
 			if u >= n:

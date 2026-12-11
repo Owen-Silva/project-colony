@@ -331,12 +331,14 @@ func _plan_shots() -> void:
 
 var _pending: Callable
 var _pend_t := -1.0
+var _pend_f := 0                 # frames the pending call also waits (slow software-GL frames: time alone is too few)
 var _army_px := Vector2.ZERO
 var _panning := false
 
 func _after(w: float, f: Callable) -> void:
 	_pending = f
 	_pend_t = w
+	_pend_f = Engine.get_process_frames() + (1 if w <= 0.0 else 3)
 
 func _shots_frame(d: float) -> bool:
 	if _panning:
@@ -346,7 +348,8 @@ func _shots_frame(d: float) -> bool:
 		_pan_need = c[0]
 	if _pend_t >= 0.0:
 		_pend_t -= d
-		if _pend_t < 0.0:
+		if _pend_t < 0.0 and Engine.get_process_frames() >= _pend_f:
+			_pend_t = -1.0
 			_pending.call()
 		return false
 	_wait -= d
@@ -429,6 +432,7 @@ var _d_name := ""
 var _d_hid := []
 var _d_l1: Image
 var _d_c: Image
+var _d_c0: Image
 var _d_bakes := 0
 
 func _shot_diff(name: String) -> void:
@@ -456,6 +460,11 @@ func _diff(name: String) -> void:
 func _diff_l1() -> void:
 	_d_l1 = root.get_texture().get_image()
 	main.world_fog.legacy = false
+	_after(0.0, _diff_c0)
+
+## The first frame the cache shows after the switch (it re-bakes from nothing): a one-frame-stale cache shows here.
+func _diff_c0() -> void:
+	_d_c0 = root.get_texture().get_image()
 	_after(0.4, _diff_c)
 
 func _diff_c() -> void:
@@ -473,10 +482,13 @@ func _diff_l2() -> void:
 	var a := _ndiff(_d_l1, _d_c)
 	var b := _ndiff(_d_c, l2)
 	var c := _ndiff(_d_l1, l2)
-	print("WFT DIFF tag=%s shot=%s l1_c=%d/%d/%d c_l2=%d/%d/%d l1_l2=%d/%d/%d bakes=%d" % [tag, _d_name,
-		a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], _d_bakes])
-	if _d_name == "edge_1x" or _d_name == "edge_025":
+	var f := _ndiff(_d_l1, _d_c0)
+	print("WFT DIFF tag=%s shot=%s l1_c=%d/%d/%d c_l2=%d/%d/%d l1_l2=%d/%d/%d l1_c0=%d/%d/%d bakes=%d" % [tag, _d_name,
+		a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], f[0], f[1], f[2], _d_bakes])
+	if _d_name == "edge_1x" or _d_name == "edge_025" or a[1] > 1000 or f[1] > 1000:
 		DirAccess.make_dir_recursive_absolute(out)
+		if f[1] > 1000:
+			_d_c0.save_png("%s/wf_%s_%s_fogC0.png" % [out, tag, _d_name])
 		_d_l1.save_png("%s/wf_%s_%s_fogL.png" % [out, tag, _d_name])
 		_d_c.save_png("%s/wf_%s_%s_fogC.png" % [out, tag, _d_name])
 
