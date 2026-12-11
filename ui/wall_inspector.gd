@@ -164,7 +164,7 @@ static func card_text(f: Dictionary) -> String:
 		out.append("Upgrading to %s" % pretty(Walls.kind_name(int(f.pending))))
 		out.append("waiting for the crew")
 	elif int(f.up_to) >= 0:
-		out.append("Upgrade cost: %s" % String(f.get("cost", "")))
+		out.append("Cost: %s" % String(f.get("cost", "")))
 	else:
 		out.append("No upgrade for this piece")
 	return "\n".join(out)

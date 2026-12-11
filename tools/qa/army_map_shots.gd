@@ -183,15 +183,16 @@ func _inspect(pending: bool) -> void:
 	if _tower.x < 0:
 		print("AMAP inspect: no tower tile")
 		return
-	# Frame the tower in open ground right of the squads, clear of the HUD strips at 720p and 1080p (the look target
-	# is shifted by the tower's on-screen miss, in tiles).
-	main._army_ui_look(_tower.x + 0.5, _tower.y + 0.5)
+	# Frame the tower in open ground right of the squads, clear of the HUD strips at 720p and 1080p. A look puts its
+	# tile at the viewport centre but the camera moves a frame later, so the offset is worked out from the centre and
+	# the px per tile (zoom is unchanged), never from a same-frame screen read. The pending shot keeps this framing.
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
 	var want := vs * Vector2(0.69, 0.61)
-	var now := _scr(Vector2(_tower) + Vector2(0.5, 0.5))
-	var ppt: float = maxf(1.0, _scr(Vector2(_tower) + Vector2(1.5, 0.5)).x - now.x)
-	var d := (now - want) / ppt
-	main._army_ui_look(_tower.x + 0.5 + d.x, _tower.y + 0.5 + d.y)
+	if not pending:
+		var a := _scr(Vector2(_tower) + Vector2(0.5, 0.5))
+		var ppt: float = maxf(1.0, _scr(Vector2(_tower) + Vector2(1.5, 0.5)).x - a.x)
+		var d := (vs * 0.5 - want) / ppt
+		main._army_ui_look(_tower.x + 0.5 + d.x, _tower.y + 0.5 + d.y)
 	print("AMAP tower %s on screen %s (wanted %s)" % [_tower, _scr(Vector2(_tower) + Vector2(0.5, 0.5)), want])
 	if pending:
 		print("AMAP upgrade order '%s'" % c.walls.upgrade_order(c.stock, _tower.x, _tower.y, "bunker", int(main.me)))
