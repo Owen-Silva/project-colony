@@ -84,6 +84,7 @@ Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down hi
 - /gift <resource> [1-99999] (families' own stocks; sandbox citizens worlds)
 - /law <name> <value>
 - /citizens on|off
+- /jobs on|off
 - /seed
 - /help
 
