@@ -92,6 +92,9 @@ func _initialize() -> void:
 	var rest_d := 0
 	var rest_max := 0
 	var rest_n := 0
+	var work_d := 0         # round 3: daytime adults moving to or acting on a real job or tile (_working), both sides alike
+	var work_max := 0
+	var nojob_d := 0        # round 3: daytime adults with job NONE (the old no-job count, as a daytime mean)
 	var still_d := 0
 	var still_max := 0
 	var pub_open_d := 0
@@ -189,12 +192,15 @@ func _initialize() -> void:
 		var still := 0
 		var rest := 0
 		var ad := 0
+		var wk := 0
 		for a in c.agents:
 			if int(a.get("hh", 0)) == 0 or not Families.can_work(a):
 				continue
 			ad += 1
 			var bk := _bucket(a)
 			cnt[bk] += 1
+			wk += int(_working(a))
+			nojob_d += int(int(a.get("job", 0)) == DC.Job.NONE)
 			var k: String = String(a.task.get("k", ""))
 			var is_still: bool = int(a.carry) < 0 and (k == "" or k == "wander")
 			if bk == "rest":
@@ -206,6 +212,8 @@ func _initialize() -> void:
 				var w := _why(a, bk, biz, slots, hired, pub_open, pf)
 				why_sum[w] = int(why_sum.get(w, 0)) + 1
 		adults_d += ad
+		work_d += wk
+		work_max = maxi(work_max, wk)
 		for k in BUCKETS:
 			bsum[k] += int(cnt[k])
 			bmax[k] = maxi(int(bmax[k]), int(cnt[k]))
@@ -224,6 +232,8 @@ func _initialize() -> void:
 	print("CITIDLE %s day buckets (mean/max per daytime sample; asleep per night sample) %s" % [tag, " ".join(parts)])
 	print("CITIDLE %s day adults_mean=%.2f hud_mean=%.2f hud_max=%d rest_mean=%.2f rest_max=%d still_mean=%.2f still_max=%d" % [
 		tag, adults_d / fd, hud_d / fd, hud_max, rest_d / fd, rest_max, still_d / fd, still_max])
+	print("CITIDLE %s day work_mean=%.2f work_max=%d nojob_mean=%.2f (work = moving to or acting on a real job or tile)" % [
+		tag, work_d / fd, work_max, nojob_d / fd])
 	print("CITIDLE %s night hud_mean=%.2f hud_max=%d rest_mean=%.2f" % [tag, hud_n / fn, hud_nmax, rest_n / fn])
 	var sj := PackedStringArray()
 	for k in BUCKETS:
@@ -410,6 +420,15 @@ func _why(a: Dictionary, bk: String, biz: Dictionary, slots: int, hired: int, pu
 	if crew_open:
 		return ws + "crew_open_" + fam + ("_pub_open" if pub_open > 0 else "")
 	return ws + "no_pub_work_" + fam + ("_wander" if k == "wander" else "")
+
+## Round 3 (the lead's call: count both sides the same way): an adult is working only while moving to, or acting on,
+## a real job or tile: carrying a load, or a task of a working kind (gather/build/tend/farm/herd/mill/craft/haul/douse/
+## area). Standing still ("" or wander) never counts, whatever the job says (herd's value-0 hand gatherers at no-tile
+## spots stand still with job COMMONS), nor shelter.
+const WORK_K := {"gather": 1, "build": 1, "tend": 1, "farm": 1, "herd": 1, "mill": 1, "craft": 1, "haul": 1, "douse": 1,
+	"area": 1}
+static func _working(a: Dictionary) -> bool:
+	return int(a.carry) >= 0 or WORK_K.has(String(a.task.get("k", "")))
 
 func hid0(a: Dictionary, bk: String) -> int:
 	return 0 if bk == "crew_free" else int(a.get("hh", 0))
