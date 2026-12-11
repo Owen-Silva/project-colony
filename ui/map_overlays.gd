@@ -23,6 +23,10 @@ const MeView = preload("res://game/me_view.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const Cmd = preload("res://ui/army_cmds.gd")            # v0.2.1 L16: wall upgrade / landmine command dicts
+const WallInspector = preload("res://ui/wall_inspector.gd")
+const CA = preload("res://sim/colony_army.gd")
+const Arms = preload("res://sim/army/arms.gd")
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
 const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
@@ -42,6 +46,7 @@ const KIND_COL := [Color(0.95, 0.93, 0.85), Color(1.0, 0.4, 0.35), Color(1.0, 0.
 ## Single-tile pieces (one click places one); the rest lay a run (drag).
 const ONE_TILE := ["gate", "stone_gate", "tower", "gun_turret"]
 const RUN_KINDS := ["palisade", "stone_wall", "spike_trap"]
+const MINE := Cmd.CMD_MINE                 # v0.2.1 L16: the landmine tool (one tile; not a Defs.BUILDINGS_ARMY row)
 
 var main = null                           # game/main.gd (duck-typed: camera, chunks, zoom, map_view, screen_center)
 var chips = null                          # ui/squad_chips.gd: the selection
@@ -65,6 +70,7 @@ var _why := ""                            # first reason a previewed tile cannot
 var _run_key := Vector4i(-9, -9, -9, -9)  # what _run was computed for
 var _mouse := Vector2()
 var _font: Font
+var inspector                             # ui/wall_inspector.gd: left-click on my walls piece (v0.2.1 L16)
 
 func _init() -> void:
 	layer = 4   # above the map (3), under the HUD (10) and the full-screen menus (11)
@@ -74,6 +80,9 @@ func _init() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.draw.connect(_draw_all)
 	add_child(root)
+	inspector = WallInspector.new()
+	add_child(inspector)
+	inspector.command.connect(func(c: Dictionary): command.emit(c))
 
 func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	main = p_main
@@ -81,6 +90,7 @@ func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	sim = p_sim
 	me = p_me
 	cancel_place()
+	inspector.close()
 	_rdown = false
 	_dragging = false
 
@@ -191,7 +201,8 @@ func _mouse_input(e: InputEvent) -> bool:
 				return true
 		if chips.has_selection() and not b.shift_pressed:
 			chips.clear()   # a click on anything else drops the squads (the click then does what it did before)
-		return false
+			return false
+		return inspect_at(b.position)
 	if b.button_index != MOUSE_BUTTON_RIGHT or not chips.has_selection():
 		return false
 	if b.pressed:
@@ -231,10 +242,25 @@ func _order(sp: Vector2, drag: bool, queue: bool, engage: bool) -> void:
 		return
 	command.emit(Commands.army_order(t, ids, op, p.x, p.y, queue))
 
-## Esc: drop the placement tool, then a drag, then the squad selection. True = used.
+## Left-click with nothing else to do: my walls piece under the cursor opens the wall inspector (true = used);
+## anything else closes it and passes the click on.
+func inspect_at(sp: Vector2) -> bool:
+	if _in_map() and not main.map_view.can_place():
+		inspector.close()
+		return false
+	var p := _tile_of(to_tile(sp))
+	if inspector.open(sim, me, p.x, p.y):
+		return true
+	inspector.close()
+	return false
+
+## Esc: drop the placement tool, then the wall inspector, then a drag, then the squad selection. True = used.
 func escape() -> bool:
 	if _place_kind != "":
 		cancel_place()
+		return true
+	if inspector.is_open():
+		inspector.close()
 		return true
 	if _rdown or _dragging:
 		_rdown = false
@@ -247,8 +273,9 @@ func escape() -> bool:
 ## Start placing `kind` (a Defs.BUILDINGS_ARMY id). Left-click places (walls / traps: drag a run), right-click or
 ## Esc stops. The barracks closes the tool once placed.
 func start_place(kind: String) -> void:
-	if not Defs.BUILDINGS_ARMY.has(kind):
+	if not Defs.BUILDINGS_ARMY.has(kind) and kind != MINE:
 		return
+	inspector.close()
 	_place_kind = kind
 	_p0 = Vector2i(-1, -1)
 	_run_key = Vector4i(-9, -9, -9, -9)
@@ -328,8 +355,12 @@ func _refresh_run() -> void:
 		return
 	_run = Industry.road_run(a.x, a.y, _hover.x, _hover.y) if _place_kind in RUN_KINDS else [_hover]
 	var col = MeView.colony(sim, me)
+	if _place_kind == MINE and _why == "" and mines_left() <= 0:
+		_why = "no landmines in the armoury"
 	for p: Vector2i in _run:
 		var e: String = sim._wall_tile_why(col, p.x, p.y) if col != null else "no colony"
+		if e == "" and _place_kind == MINE and _why != "":
+			e = _why
 		_run_ok.append(1 if e == "" else 0)
 		if e != "" and _why == "":
 			_why = e
@@ -345,6 +376,10 @@ func _send_place() -> void:
 			cancel_place()
 		"spike_trap":
 			command.emit(Commands.trap(t, a.x, a.y, _hover.x, _hover.y))
+		MINE:
+			if _run_ok.size() > 0 and _run_ok[0] == 1:
+				command.emit(Cmd.mine(t, a.x, a.y))
+			_run_key = Vector4i(-9, -9, -9, -9)   # the armoury count may have dropped: re-check the tile
 		_:
 			if _place_kind in RUN_KINDS:
 				command.emit(Commands.wall(t, a.x, a.y, _hover.x, _hover.y, _place_kind))
@@ -471,7 +506,7 @@ func _draw_place() -> void:
 		var r := Rect2(a, c - a)
 		root.draw_rect(r, OK_FILL if ok else BAD_FILL)
 		root.draw_rect(r, OK_LINE if ok else BAD_LINE, false, 2.0)
-	var nm := String(Defs.BUILDINGS_ARMY[_place_kind].get("name", _place_kind))
+	var nm := place_title(_place_kind)
 	var label := nm
 	if _place_kind in RUN_KINDS and _run.size() > 1:
 		label = "%s x%d" % [nm, _run.size()]
@@ -489,3 +524,15 @@ func _draw_place() -> void:
 	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))   # near the right edge it stays on screen
 	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_TEXT if _why != "" else TEXT)
 	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
+
+## The placement label's name of `kind` (the landmine is not a Defs.BUILDINGS_ARMY row).
+static func place_title(kind: String) -> String:
+	if kind == MINE:
+		return "Landmine"
+	return String(Defs.BUILDINGS_ARMY.get(kind, {}).get("name", kind))
+
+## Landmines in my armoury (the mine tool spends one per tile), 0 none.
+func mines_left() -> int:
+	var col = MeView.colony(sim, me) if sim != null else null
+	var ar = CA.arms_of(col) if col != null else null
+	return int(ar.total(Arms.Arms.LANDMINE)) if ar != null else 0

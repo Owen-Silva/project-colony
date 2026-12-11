@@ -84,6 +84,8 @@ var _alpha := 1.0
 var _tex_rid := RID()
 var _bake := -1                      # WorkerThreadPool task baking the army atlas (started in _ready, windowed only)
 var _mat_rid := RID()
+var _mod_tex: ImageTexture = null   # v0.2.1 side atlas: concrete wall + bunker / mg_nest / at_gun / landmine (lazy, main thread)
+var _mod_rid := RID()
 var _tints := PackedColorArray()   # per army faction
 var _host := PackedByteArray()     # per army faction: 1 = hostile to me
 var _tint_me := -1                 # (me, players) the tables were built for
@@ -997,15 +999,74 @@ func _draw_piece(c: int) -> void:
 		size = Vector2(ART.CELL, ART.CELL)
 		if stage == 1:
 			tint = tint.darkened(0.3)
+	elif kd >= Walls.CONCRETE:
+		# v0.2.1 kinds (6-9) live in a small side atlas (same detail | fill split, so the shared material fits).
+		_mod_ensure()
+		src = mod_rect(kd, mask, stage)
+		org = ART.WALL_ORIGIN
+		size = Vector2(ART.WALL_SIZE)
+		RenderingServer.canvas_item_add_texture_rect_region(_wci[r], Rect2(Vector2(ox, 0.0) - org, size), _mod_rid, src, tint)
+		return
 	else:
-		src = ART.wall_rect(ART.wall_kind(String(Walls.KINDS[kd])), mask, stage)
+		src = ART.wall_rect(ART.wall_kind(Walls.kind_name(kd)), mask, stage)
 		org = ART.WALL_ORIGIN
 		size = Vector2(ART.WALL_SIZE)
 	RenderingServer.canvas_item_add_texture_rect_region(_wci[r], Rect2(Vector2(ox, 0.0) - org, size), _tex_rid, src, tint)
 
 func _joins(w, tx: int, ty: int) -> bool:
 	var k: int = w.kind_at(tx, ty)
-	return k >= 0 and k != Walls.TURRET
+	return k >= 0 and not Walls.is_gun(k)
+
+## v0.2.1 side atlas layout: MOD_COLS cells per row, each ART.WALL_SIZE padded to MOD_PX x MOD_PY. Cells 0-31 =
+## concrete wall (stage * 16 + mask); 32 + d * 2 + stage = defence d (0 bunker, 1 mg_nest, 2 at_gun, 3 landmine).
+const MOD_COLS := 20
+const MOD_PX := 34
+const MOD_PY := 58
+const MOD_CELLS := 40
+const MOD_DEFS := ["bunker", "mg_nest", "at_gun", "landmine"]
+
+static func mod_cell(kd: int, mask: int, stage: int) -> int:
+	var st := clampi(stage, 0, 1)
+	if kd == Walls.CONCRETE:
+		return st * 16 + (mask & 15)
+	var d := 3                       # landmine (callers pass -1 for a mine)
+	if kd == Walls.BUNKER:
+		d = 0
+	elif kd == Walls.MG_NEST:
+		d = 1
+	elif kd == Walls.AT_GUN:
+		d = 2
+	return 32 + d * 2 + st
+
+static func mod_rect(kd: int, mask: int, stage: int) -> Rect2:
+	var i := mod_cell(kd, mask, stage)
+	return Rect2(float((i % MOD_COLS) * MOD_PX), float((i / MOD_COLS) * MOD_PY), float(ART.WALL_SIZE.x), float(ART.WALL_SIZE.y))
+
+## The side atlas image: detail on the left half, white fill mask at x + half width (fill_offset 0.5, like ART).
+static func mod_image() -> Image:
+	var walls = load(ART.WALLS_PATH)
+	var hw := MOD_COLS * MOD_PX
+	var rows := (MOD_CELLS + MOD_COLS - 1) / MOD_COLS
+	var im := Image.create(2 * hw, rows * MOD_PY, false, Image.FORMAT_RGBA8)
+	for i in MOD_CELLS:
+		var src: Image
+		if i < 32:
+			src = walls.wall("concrete_wall", i % 16, i / 16)
+		else:
+			src = walls.defence(MOD_DEFS[(i - 32) / 2], (i - 32) % 2)
+		var p: Array = ART._split(src, false)
+		var det: Image = p[0]
+		var full := Rect2i(Vector2i.ZERO, det.get_size())
+		var x := (i % MOD_COLS) * MOD_PX
+		var y := (i / MOD_COLS) * MOD_PY
+		im.blit_rect(det, full, Vector2i(x, y))
+		im.blit_rect(p[1], full, Vector2i(x + hw, y))
+	return im
+
+func _mod_ensure() -> void:
+	if _mod_tex == null:
+		_mod_tex = ImageTexture.create_from_image(mod_image())
+		_mod_rid = _mod_tex.get_rid()
 
 ## Row anchors -> local px at the nearest east-west copy (on an origin shift / camera band change only).
 func _walls_place() -> void:
