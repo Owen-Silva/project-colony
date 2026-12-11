@@ -101,9 +101,9 @@ func test_bb_slots_bake_recipe_grounds_and_looks(t) -> void:
 		var fo: PackedColorArray = m.get_shader_parameter("bio_foam")
 		var sh: PackedColorArray = m.get_shader_parameter("bio_shallow")
 		var ct: PackedColorArray = m.get_shader_parameter("bio_cliff_top")
-		var mm: int = m.get_shader_parameter("mirror_mask")
-		var mh: int = m.get_shader_parameter("mirror_mask_hi")
-		t.check(cl.size() == 6 and cc.size() == 6 and fo.size() == 6 and sh.size() == 6 and ct.size() == 6, "bio_* uniforms have 6 slots")
+		var mw: Array = TM.MIRROR_WORDS.map(func(u): return int(m.get_shader_parameter(u)))
+		var nr: int = TM.BIO_ROWS
+		t.check(cl.size() == nr and cc.size() == nr and fo.size() == nr and sh.size() == nr and ct.size() == nr, "bio_* uniforms have %d rows" % nr)
 		for sl in range(1, bs.size()):
 			var b: int = bs[sl]
 			var k := Biomes.key(b)
@@ -138,11 +138,11 @@ func test_bb_slots_bake_recipe_grounds_and_looks(t) -> void:
 				var ln: String = p.rows[TC + 8 * (sl - 1) + kd][0]
 				if ln in w["nomirror"]:
 					var NL: int = s.ground_layer(ln)
-					var bit: int = (mm >> NL) & 1 if NL < 32 else (mh >> (NL - 32)) & 1
+					var bit: int = (mw[NL >> 5] >> (NL & 31)) & 1 if NL >= 0 and NL < 128 else 0
 					t.check(NL >= 0 and bit == 0, "%s nomirror layer %s (%d) is not mirrored" % [k, ln, NL])
-		for sl in range(bs.size(), 7):
+		for sl in range(bs.size(), TM.BIO_ROWS + 1):
 			t.check(cl[sl - 1] == s.ground_layer("cliff") and cc[sl - 1] == 0 and fo[sl - 1].is_equal_approx(P.FOAM),
-					"unused slot %d keeps slot 0's cliff / water" % sl)
+					"unused row %d keeps row 0's cliff / water" % sl)
 		Bake.reset()
 	t.check(seen.size() == 13, "all 13 earth biomes baked in a slot (%d)" % seen.size())
 	t.check(s.extra_names().is_empty(), "Bake.reset restores the base set")
@@ -190,9 +190,9 @@ func test_bb_gen1_material_params_unchanged(t) -> void:
 	t.check(p.gen1 and p.extras.size() == 1 and (p.extras[0] as Dictionary).is_empty(), "gen 1 planet: one empty extras slot")
 	var m0 := TM.make(s, 2.0)
 	var m1 := TM.make(s, 2.0, p.rows, p.kinds, p.extras)
-	for u in ["layer_of", "prio", "spread", "wobble", "edge_col", "kind_of", "cliff_layer", "mirror_mask", "mirror_mask_hi",
-			"zoom", "foam_col", "shallow_col", "shadow_col", "cliff_top_col", "ink", "cliff_cells",
-			"bio_cliff_layer", "bio_cliff_cells", "bio_foam", "bio_shallow", "bio_cliff_top"]:
+	for u in ["layer_of", "prio", "spread", "wobble", "edge_col", "cliff_layer", "zoom", "foam_col", "shallow_col", "shadow_col",
+			"cliff_top_col", "ink", "cliff_cells", "bio_cliff_layer", "bio_cliff_cells", "bio_foam", "bio_shallow", "bio_cliff_top"] \
+			+ TM.MIRROR_WORDS + TM.WATER_WORDS + TM.HIGH_WORDS:
 		t.check(m1.get_shader_parameter(u) == m0.get_shader_parameter(u), "gen 1 planet material %s = the default material's" % u)
 	t.check(m0.get_shader_parameter("cliff_layer") == s.ground_layer("cliff"), "slot 0 cliff layer = cliff")
 	t.check(m0.get_shader_parameter("cliff_cells") in [null, 0], "slot 0 cliff_cells stays unset / 0 (classic cliff)")
@@ -202,13 +202,14 @@ func test_bb_gen1_material_params_unchanged(t) -> void:
 	for g in ["grass", "forest", "rock", "sand", "water", "mountain", "ice", "dirt", "gravel"]:
 		if s.ground_layer(g) >= 0:
 			mirror |= 1 << s.ground_layer(g)
-	t.check(m0.get_shader_parameter("mirror_mask") == mirror and m0.get_shader_parameter("mirror_mask_hi") == 0, "gen 1 mirror masks = main's")
+	t.check(m0.get_shader_parameter("mirror_mask") == mirror and m0.get_shader_parameter("mirror_mask_hi") == 0 \
+			and m0.get_shader_parameter("mirror_mask_2") == 0 and m0.get_shader_parameter("mirror_mask_3") == 0, "gen 1 mirror masks = main's")
 	var cl: PackedInt32Array = m0.get_shader_parameter("bio_cliff_layer")
 	var cc: PackedInt32Array = m0.get_shader_parameter("bio_cliff_cells")
 	var fo: PackedColorArray = m0.get_shader_parameter("bio_foam")
 	var sh: PackedColorArray = m0.get_shader_parameter("bio_shallow")
 	var ct: PackedColorArray = m0.get_shader_parameter("bio_cliff_top")
-	for i in 6:
+	for i in TM.BIO_ROWS:
 		t.check(cl[i] == s.ground_layer("cliff") and cc[i] == 0 and fo[i] == P.FOAM and sh[i] == P.WATER[3] and ct[i] == P.MOUNTAIN[4],
 				"gen 1 bio slot %d = slot 0's looks" % (i + 1))
 	Bake.reset()
@@ -237,7 +238,7 @@ func test_bb_shader_variant_compiles_out_unused_biome_code(t) -> void:
 		var ct: PackedColorArray = m.get_shader_parameter("bio_cliff_top")
 		var sheets := false
 		var same := true
-		for i in 6:
+		for i in TM.BIO_ROWS:
 			sheets = sheets or cc[i] > 0
 			same = same and cc[i] == 0 and cl[i] == s.ground_layer("cliff") and fo[i] == P.FOAM and sh[i] == P.WATER[3] and ct[i] == P.MOUNTAIN[4]
 		var c: String = m.shader.code

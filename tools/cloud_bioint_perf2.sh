@@ -3,7 +3,7 @@
 # with --bench-ab=chunks (half-second terrain shown/hidden toggle) on variant trees built here from git:
 #   base   b19f877e (v0.2.0 base)          pre    43569760 (lane/bio-int, before this lane)
 #   head   HEAD                            oldsh  HEAD + cc0d9f0d's terrain.gdshader (pre bio-view shader)
-#   a16    HEAD shader, uniform arrays [64] -> [16] (diagnostic only: gen 2 needs 64)
+#   a16    HEAD shader, uniform arrays [128] -> [16] (diagnostic only: gen 2 needs 128)
 #   mir    HEAD shader, mirror select back to one mask (diagnostic)
 #   newsh  cc0d9f0d (pre bio-view code) + HEAD's terrain.gdshader + terrain_material.gd
 #   full   HEAD, every material on the full shader (no NO_SHEETS / NO_SLOTS variant; lane bio-int)
@@ -30,10 +30,10 @@ for v in $VARS; do
 		pre) d=$(mk pre 43569760) ;;
 		head) d=$(mk head HEAD) ;;
 		oldsh) d=$(mk oldsh HEAD); git -C "$d" checkout -q cc0d9f0d -- $SH ;;
-		a16) d=$(mk a16 HEAD); sed -i -E 's/^(uniform (int|float|vec4) [a-z_]+)\[64\];/\1[16];/' "$d/$SH"
+		a16) d=$(mk a16 HEAD); sed -i -E 's/^(uniform (int|float|vec4) [a-z_]+)\[128\];/\1[16];/' "$d/$SH"
 			echo "BIPERF2 a16 arrays [16]: $(grep -cE '^uniform (int|float|vec4) [a-z_]+\[16\];' "$d/$SH")" ;;
 		mir) d=$(mk mir HEAD)
-			perl -pi -e 's/\Q(((layer < 32 ? mirror_mask : (layer < 64 ? mirror_mask_hi : 0)) >> (layer & 31)) & 1)\E/((mirror_mask >> layer) & 1)/' "$d/$SH"
+			perl -pi -e 's/\Q((word_of(layer, mirror_mask, mirror_mask_hi, mirror_mask_2, mirror_mask_3) >> (layer & 31)) & 1)\E/((mirror_mask >> layer) & 1)/' "$d/$SH"
 			echo "BIPERF2 mir one-mask lines: $(grep -c '((mirror_mask >> layer) & 1)' "$d/$SH")" ;;
 		newsh) d=$(mk newsh cc0d9f0d); cp $SH "$d/$SH"; cp game/art/terrain_material.gd "$d/game/art/terrain_material.gd" ;;
 		full) d=$(mk full HEAD); sed -i 's/m.shader = shader_for(not bx\["sheets"\], not bx\["slots"\])/m.shader = shader_for(false, false)/' "$d/game/art/terrain_material.gd"

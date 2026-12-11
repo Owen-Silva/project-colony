@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane bio-view: the biome renderer (game/art/biome_bake.gd, terrain_material.gd, chunk_renderer.gd's gen 2 path).
 ## The material id + shader kind table; gen 1 rows / kinds identical to main 311bf7cd (its look() table, its
-## water_id / mountain_id); the missing-recipe fallback (a cold slot draws slot 0's rows); the savanna rows;
+## water_id / mountain_id); the missing-recipe fallback (a biome with no recipe draws row 0's looks); the
+## material row plan (each set biome its own row 1-14; old sets row == slot); the savanna rows;
 ## ArtSet.set_extras keeping the base regions and restoring the base set exactly; the async generator being a
 ## clone() of the world's (a fake gen); a gen 2 id map following each tile's biome across chunk seams; the gen 2
 ## border-chunk build within test_perf_gate.gd's BUILD_BUDGET. Prints the bake ms per biome and the landing
@@ -119,30 +120,30 @@ func test_bv_material_ids_and_kinds(t) -> void:
 	for tt in TC:
 		t.check(Biomes.kind_of(tt) == KIND_WANT[tt], "kind_of(%s) = %d, want %d" % [Defs.TERRAIN_NAMES[tt], Biomes.kind_of(tt), KIND_WANT[tt]])
 	var kinds := TM.kinds()
-	t.check(kinds.size() == TM.MAT_COUNT and TM.MAT_COUNT == 64, "64 shader kinds (got %d)" % kinds.size())
+	t.check(kinds.size() == TM.MAT_COUNT and TM.MAT_COUNT == 128 and Bake.ROWS == 15, "128 shader kinds, 15 rows (got %d)" % kinds.size())
 	for tt in TC:
 		var want: int = KIND_WANT[tt] if KIND_WANT[tt] >= 0 else TM.EDIT_KIND
 		t.check(kinds[tt] == want, "shared id %d kind %d, want %d" % [tt, kinds[tt], want])
 		t.check(Biomes.mat_id(0, tt) == tt, "slot 0 %s -> id %d (want its terrain id)" % [Defs.TERRAIN_NAMES[tt], Biomes.mat_id(0, tt)])
-		# main's shader: water_id = WATER, mountain_id = MOUNTAIN; now kind_of == WATER / HIGH, the same ids
+		# main's shader: water_id = WATER, mountain_id = MOUNTAIN; now the WATER / HIGH kind bits, the same ids
 		t.check((kinds[tt] == K.WATER) == (tt == T.WATER), "only WATER draws as water among ids 0-15 (id %d)" % tt)
 		t.check((kinds[tt] == K.HIGH) == (tt == T.MOUNTAIN), "only MOUNTAIN draws as high ground among ids 0-15 (id %d)" % tt)
 	var used := {}
-	for s in range(1, Biomes.MAX_SET):
+	for s in range(1, Bake.ROWS):     # material rows (Biomes.mat_id(row, t)), not sim slots
 		for tt in TC:
 			var id := Biomes.mat_id(s, tt)
 			if KIND_WANT[tt] < 0:
-				t.check(id == tt, "slot %d edit terrain %s keeps its shared id (got %d)" % [s, Defs.TERRAIN_NAMES[tt], id])
+				t.check(id == tt, "row %d edit terrain %s keeps its shared id (got %d)" % [s, Defs.TERRAIN_NAMES[tt], id])
 				continue
-			t.check(id == TC + 8 * (s - 1) + KIND_WANT[tt], "slot %d %s -> id %d" % [s, Defs.TERRAIN_NAMES[tt], id])
-			t.check(id < TM.MAT_COUNT and kinds[id] == KIND_WANT[tt], "id %d kind %d, want %d" % [id, kinds[mini(id, 63)], KIND_WANT[tt]])
+			t.check(id == TC + 8 * (s - 1) + KIND_WANT[tt], "row %d %s -> id %d" % [s, Defs.TERRAIN_NAMES[tt], id])
+			t.check(id < TM.MAT_COUNT and kinds[id] == KIND_WANT[tt], "id %d kind %d, want %d" % [id, kinds[mini(id, TM.MAT_COUNT - 1)], KIND_WANT[tt]])
 			used[id] = true
-	t.check(used.size() == 6 * 7, "6 slots x 7 kinds of biome ids (got %d)" % used.size())
+	t.check(used.size() == 14 * 7, "14 rows x 7 kinds of biome ids (got %d)" % used.size())
 	for id in range(TC, TM.MAT_COUNT):
 		t.check(kinds[id] == (id - TC) % 8, "biome id %d kind %d" % [id, kinds[id]])
 	var rows := TM.base_rows()
 	for id in range(TC, TM.MAT_COUNT):
-		t.check(rows[id] == rows[TM.KIND_REP[(id - TC) % 8]], "base row %d = its kind's slot 0 row" % id)
+		t.check(rows[id] == rows[TM.KIND_REP[(id - TC) % 8]], "base entry %d = its kind's row 0 entry" % id)
 	for k in 7:     # KIND_REP: the slot 0 terrain of each kind
 		t.check(Biomes.kind_of(TM.KIND_REP[k]) == k, "KIND_REP[%d] = %s has kind %d" % [k, Defs.TERRAIN_NAMES[TM.KIND_REP[k]], Biomes.kind_of(TM.KIND_REP[k])])
 
@@ -154,10 +155,10 @@ func test_bv_gen1_rows_kinds_identical(t) -> void:
 	t.check(is_same(Bake.planet(PackedByteArray()), p) and is_same(Bake.current(), p), "the empty set is the same cached gen 1 planet")
 	t.check(p.rows == TM.base_rows() and p.kinds == TM.kinds(), "gen 1 planet table = the base table")
 	t.check(s.extra_names().is_empty(), "gen 1 adds no extras (%d)" % s.extra_names().size())
-	for sl in Bake.SLOTS:
+	for sl in Bake.ROWS:
 		for tt in TC:
 			if p.mat(sl, tt) != tt:
-				t.check(false, "gen 1 lut slot %d terrain %d -> %d (want %d)" % [sl, tt, p.mat(sl, tt), tt])
+				t.check(false, "gen 1 lut row %d terrain %d -> %d (want %d)" % [sl, tt, p.mat(sl, tt), tt])
 	var w = World.new(4242)
 	t.check(w.biome_set() == PackedByteArray([0]) and w.biome(1234, 2345) == 0, "a gen 1 world has one biome")
 	# the uniforms main's make() set for ids 0-15, from its own look() table
@@ -184,10 +185,12 @@ func test_bv_gen1_rows_kinds_identical(t) -> void:
 		if s.ground_layer(g) >= 0:
 			mirror |= 1 << s.ground_layer(g)
 	t.check(m.get_shader_parameter("mirror_mask") == mirror, "gen 1 mirror_mask %d = main's %d" % [m.get_shader_parameter("mirror_mask"), mirror])
-	t.check(m.get_shader_parameter("mirror_mask_hi") == 0, "gen 1 mirror_mask_hi is 0")
+	for u in ["mirror_mask_hi", "mirror_mask_2", "mirror_mask_3"]:
+		t.check(m.get_shader_parameter(u) == 0, "gen 1 %s is 0" % u)
 	t.check(m.get_shader_parameter("cliff_layer") == s.ground_layer("cliff"), "cliff layer unchanged")
 	var m2 := TM.make(s, 2.0, p.rows, p.kinds)
-	for u in ["layer_of", "prio", "spread", "wobble", "edge_col", "kind_of", "mirror_mask", "mirror_mask_hi"]:
+	for u in ["layer_of", "prio", "spread", "wobble", "edge_col", "mirror_mask", "mirror_mask_hi", "mirror_mask_2", "mirror_mask_3"] \
+			+ TM.WATER_WORDS + TM.HIGH_WORDS:
 		t.check(m2.get_shader_parameter(u) == m.get_shader_parameter(u), "gen 1 planet table material %s = the default material's" % u)
 	Bake.reset()
 
@@ -211,7 +214,7 @@ func test_bv_missing_recipe_is_slot0(t) -> void:
 		t.check(p.rows[TC + k] == p.rows[TM.KIND_REP[k]], "%s kind %d row %s = slot 0's %s" % [Biomes.key(c), k, p.rows[TC + k], p.rows[TM.KIND_REP[k]]])
 	t.check(p.species[1] == p.species[0], "%s draws slot 0's species" % Biomes.key(c))
 	for tt in TC:
-		t.check(p.mat(1, tt) == Biomes.mat_id(1, tt) and p.mat(2, tt) == tt, "lut: slot 1 = mat_id, slots past the set = slot 0 (terrain %d)" % tt)
+		t.check(p.mat(1, tt) == Biomes.mat_id(1, tt) and p.mat(2, tt) == tt, "lut: row 1 = mat_id, rows past the set = row 0 (terrain %d)" % tt)
 	var m := TM.make(s, 2.0, p.rows, p.kinds)
 	var lo: PackedInt32Array = m.get_shader_parameter("layer_of")
 	var pr: PackedFloat32Array = m.get_shader_parameter("prio")
@@ -271,25 +274,142 @@ func test_bv_savanna_rows(t) -> void:
 	Bake.reset()
 	t.check(s.extra_names().is_empty() and s.ground_names.size() == gn0, "Bake.reset restores the base set")
 
+## Material rows (lane biome-render): every non-temperate biome of a set gets its own row 1-14 (slot order, so a set
+## with temperate in slot 0 keeps row == slot: old saves and gen 1 draw as before); temperate, unknown ids and biomes
+## past the cap draw row 0. Planning only (no bake): old sets, a set without temperate, random 8-14 Earth sets, the cap.
+func test_bv_rows_plan(t) -> void:
+	var old := PackedByteArray([B.TEMPERATE, B.SAVANNA, B.DESERT, B.JUNGLE, B.SWAMP, B.TAIGA, B.TUNDRA])
+	var p = Bake._plan(old, _pv(old.size()))
+	for s in old.size():
+		t.check(p.row_of[old[s]] == s, "old set: %s row %d = slot %d" % [Biomes.key(old[s]), p.row_of[old[s]], s])
+	for r in Bake.ROWS:
+		for tt in TC:
+			var want := Biomes.mat_id(r if r < old.size() else 0, tt)
+			t.check(p.mat(r, tt) == want, "old set lut row %d terrain %d = %d (got %d)" % [r, tt, want, p.mat(r, tt)])
+	var g1 = Bake._plan(PackedByteArray([B.TEMPERATE]), _pv(1))
+	t.check(g1.gen1 and g1.row_biome.size() == 1, "gen 1: one row, nothing baked")
+	for i in Bake.ROWS * 16:
+		t.check(g1.lut[i] == (i % 16), "gen 1 lut %d = terrain id" % i)
+	var nt := PackedByteArray([B.BAMBOO, B.TAIGA, B.TUNDRA, B.SAVANNA])
+	var pv := PackedByteArray([5, 9, 13, 17])
+	var q = Bake._plan(nt, pv)
+	t.check(not q.gen1 and q.row_biome.size() == 5 and q.row_biome[0] == B.TEMPERATE and q.row_of[B.TEMPERATE] == 0, "no temperate: row 0 is the temperate base (%s)" % [q.row_biome])
+	for s in nt.size():
+		var r: int = q.row_of[nt[s]]
+		t.check(r == s + 1 and q.row_biome[r] == nt[s] and q.row_pal[r] == pv[s] and q.keys[r] == Biomes.key(nt[s]),
+				"no temperate: %s (slot %d) row %d, pal %d" % [Biomes.key(nt[s]), s, r, q.row_pal[r]])
+		for tt in TC:
+			var id: int = q.mat(r, tt)
+			t.check(id == Biomes.mat_id(r, tt) and (id < TC or (id - TC) / 8 == r - 1), "no temperate: %s terrain %d id %d in row %d" % [Biomes.key(nt[s]), tt, id, r])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var max_id := 0
+	for n in 40:
+		var pool: Array = Biomes.EARTH_POOL.duplicate()
+		for i in range(pool.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var x = pool[i]
+			pool[i] = pool[j]
+			pool[j] = x
+		var size := 14 if n < 8 else rng.randi_range(8, 14)
+		var bs := PackedByteArray(pool.slice(0, size))
+		var e = Bake._plan(bs, _pv(size))
+		var seen := {}
+		for s in size:
+			var b: int = bs[s]
+			var r: int = e.row_of[b]
+			if b == B.TEMPERATE:
+				t.check(r == 0, "set %s: temperate draws row 0" % [bs])
+				continue
+			t.check(r >= 1 and r <= TM.BIO_ROWS and not seen.has(r) and e.row_biome[r] == b, "set %s: %s row %d (distinct, non-base)" % [bs, Biomes.key(b), r])
+			seen[r] = true
+			for tt in TC:
+				max_id = maxi(max_id, e.mat(r, tt))
+		var others := size - (1 if bs.has(B.TEMPERATE) else 0)
+		t.check(seen.size() == others and e.row_biome.size() == others + 1, "set %s: %d biomes, %d rows" % [bs, others, e.row_biome.size()])
+	t.check(max_id < TM.MAT_COUNT, "14-biome sets fit: max material id %d < %d" % [max_id, TM.MAT_COUNT])
+	var cap := PackedByteArray()
+	for b in range(1, mini(Biomes.COUNT, Bake.ROWS + 2)):
+		cap.append(b)
+	var c = Bake._plan(cap, _pv(cap.size()))
+	t.check(c.row_biome.size() == Bake.ROWS, "cap: %d rows for %d biomes" % [c.row_biome.size(), cap.size()])
+	for s in cap.size():
+		var want := s + 1 if s + 1 < Bake.ROWS else 0
+		t.check(c.row_of[cap[s]] == want, "cap: biome %d row %d (want %d)" % [cap[s], c.row_of[cap[s]], want])
+	t.check(c.mat(Bake.ROWS - 1, T.ICE) < TM.MAT_COUNT, "cap: last row's ids < %d" % TM.MAT_COUNT)
+
+static func _pv(n: int) -> PackedByteArray:
+	var pv := PackedByteArray()
+	pv.resize(n)
+	return pv
+
+## Bakes every recipe in ONE planet: a 14-biome set with no temperate in slot 0 (bamboo first, temperate mid-set). Every
+## biome bakes into its own row with its own ground layers; prints the bake ms per biome.
 func test_bv_bake_ms_per_biome(t) -> void:
 	var have: Array = []
 	for b in range(1, Biomes.COUNT):
 		if Bake.recipe_for(b) != null:
 			have.append(b)
 	t.check(have.has(B.SAVANNA), "recipes found: %s" % [have.map(func(b): return Biomes.key(b))])
-	var i := 0
-	while i < have.size():
-		var bset := PackedByteArray([B.TEMPERATE])
-		while bset.size() < Biomes.MAX_SET and i < have.size():
-			bset.append(have[i])
-			i += 1
+	var bset := PackedByteArray([B.BAMBOO, B.TAIGA, B.TUNDRA, B.SAVANNA, B.BLOSSOM, B.DESERT, B.TEMPERATE, B.JUNGLE,
+			B.SWAMP, B.HIGHLANDS, B.VOLCANIC, B.BADLANDS, B.STEPPE, B.AUTUMN])
+	for b in have:
+		if not bset.has(b) and bset.size() < Bake.ROWS:
+			bset.append(b)
+	Bake.reset()
+	var s = Art.get_set()
+	var gn0: int = s.ground_names.size()
+	var p = Bake.planet(bset)
+	t.check(p.row_of[B.TEMPERATE] == 0 and p.row_of[B.BAMBOO] == 1 and p.keys[1] == "bamboo", "bamboo (slot 0) draws row 1, not temperate's")
+	var m := TM.make(s, 2.0, p.rows, p.kinds)
+	var lo: PackedInt32Array = m.get_shader_parameter("layer_of")
+	var own_rows := {}
+	for sl in bset.size():
+		var b: int = bset[sl]
+		if b == B.TEMPERATE:
+			continue
+		var r: int = p.row_of[b]
+		var has_rec: bool = Bake.recipe_for(b) != null
+		t.check(r >= 1 and p.keys[r] == Biomes.key(b) and p.baked[r] == has_rec, "%s (slot %d) row %d baked %s" % [Biomes.key(b), sl, r, p.baked[r] if r < p.baked.size() else null])
+		if not p.baked[r]:
+			continue
+		print("BIOVIEW bake %s %.1f ms" % [p.keys[r], p.ms.get(p.keys[r], -1.0)])
+		var custom := 0
+		var layers := []
+		for k in 8:
+			var id: int = TC + 8 * (r - 1) + k
+			var row: Array = p.rows[id]
+			layers.append(lo[id])
+			t.check(id < TM.MAT_COUNT and p.kinds[id] == k and lo[id] == maxi(s.ground_layer(row[0]), 0), "%s id %d kind %d layer_of %d = its row's layer" % [p.keys[r], id, k, lo[id]])
+			if s.ground_layer(row[0]) >= gn0:
+				custom += 1
+		if custom == 0:
+			print("BIOVIEW note: %s bakes no ground layer of its own (kinds draw the temperate base)" % p.keys[r])
+		else:
+			for o in own_rows:
+				t.check(own_rows[o] != layers, "%s and %s draw the same ground layers %s" % [p.keys[r], p.keys[o], layers])
+			own_rows[r] = layers
+		var sp := 0
+		for cls in p.species[r]:
+			for nm in p.species[r][cls]:
+				if String(nm).begins_with("bio/%s/" % p.keys[r]):
+					sp += 1
+		print("BIOVIEW row %d %s: %d own ground kinds, %d own species" % [r, p.keys[r], custom, sp])
+		t.check(sp > 0, "row %d %s draws some of its own trees / rocks / plants (not only the temperate lists)" % [r, p.keys[r]])
+	t.check(own_rows.size() > 0, "some rows draw their own ground layers")
+	print("BIOVIEW bake set %s: extras %.1f ms (atlas pack on the workers %.1f ms), work %.1f ms, finish %.1f ms, total %.1f ms, %d extra sprites, %d ground layers" % [
+			p.keys, p.ms.get("extras", -1.0), p.ms.get("pack", -1.0), p.ms.get("work", -1.0), p.ms.get("finish", -1.0),
+			p.ms.get("total", -1.0), s.extra_names().size(), s.ground_names.size()])
+	var rest := PackedByteArray([B.TEMPERATE])        # recipes past the first planet (other-world biomes)
+	for b in have:
+		if not bset.has(b) and rest.size() < Bake.ROWS:
+			rest.append(b)
+	if rest.size() > 1:
 		Bake.reset()
-		var p = Bake.planet(bset)
-		for sl in range(1, bset.size()):
-			t.check(p.baked[sl], "%s has a recipe but did not bake" % p.keys[sl])
-			print("BIOVIEW bake %s %.1f ms" % [p.keys[sl], p.ms.get(p.keys[sl], -1.0)])
-		print("BIOVIEW bake set %s: extras %.1f ms, total %.1f ms, %d extra sprites, %d ground layers" % [
-				p.keys, p.ms.get("extras", -1.0), p.ms.get("total", -1.0), Art.get_set().extra_names().size(), Art.get_set().ground_names.size()])
+		var q = Bake.planet(rest)
+		for r in range(1, rest.size()):
+			t.check(q.baked[r], "%s has a recipe but did not bake" % q.keys[r])
+			print("BIOVIEW bake %s %.1f ms" % [q.keys[r], q.ms.get(q.keys[r], -1.0)])
 	Bake.reset()
 
 func test_bv_set_extras_keeps_and_restores(t) -> void:
@@ -431,16 +551,16 @@ func scene_test_bv_gen2_idmap_follows_biome(t) -> void:
 				var wx := k.x * N - 1 + i
 				var wy := k.y * N - 1 + j
 				var tt: int = w.tile(wx, wy)
-				var sl := 0 if wy < 0 or wy >= Defs.WORLD_H else int(p.slot_of[w.biome(wx, wy)])
+				var sl := 0 if wy < 0 or wy >= Defs.WORLD_H else int(p.row_of[w.biome(wx, wy)])
 				slots[sl] = true
 				var want: int = p.lut[sl * 16 + tt]
 				if ids[j * MAP + i] != want:
 					bad += 1
 					if first == "":
-						first = "chunk %s px (%d, %d): id %d, want %d (terrain %d, slot %d)" % [k, i, j, ids[j * MAP + i], want, tt, sl]
+						first = "chunk %s px (%d, %d): id %d, want %d (terrain %d, row %d)" % [k, i, j, ids[j * MAP + i], want, tt, sl]
 	t.check(bad == 0, "%d id map tiles off their biome's material id; first %s" % [bad, first])
-	t.check(slots.size() >= 2, "the border chunks span %d slots" % slots.size())
-	print("BIOVIEW id map: %d chunks (%d border) checked tile by tile, slots %s" % [keys.size(), ks.size(), slots.keys()])
+	t.check(slots.size() >= 2, "the border chunks span %d material rows" % slots.size())
+	print("BIOVIEW id map: %d chunks (%d border) checked tile by tile, rows %s" % [keys.size(), ks.size(), slots.keys()])
 	r.queue_free()
 	Bake.reset()
 	Ambient.view_biome = 0
@@ -494,7 +614,8 @@ func scene_test_bv_landing_rebake(t) -> void:
 			"landing bakes the planet once (swapped after %d frames) and keeps the %d live chunks" % [frames, live])
 	var same := 0
 	for spr: Sprite2D in r._live.values():
-		if (spr.material as ShaderMaterial).get_shader_parameter("kind_of") == p.kinds and (spr.material as ShaderMaterial).get_shader_parameter("layer_of").size() == 64:
+		var lo_now: PackedInt32Array = (spr.material as ShaderMaterial).get_shader_parameter("layer_of")
+		if lo_now != mat0.get_shader_parameter("layer_of") and lo_now.size() == TM.MAT_COUNT:
 			same += 1
 	t.check(same == live, "every live chunk switched to the planet's material (%d of %d)" % [same, live])
 	var lay := 0
@@ -507,9 +628,9 @@ func scene_test_bv_landing_rebake(t) -> void:
 		if p.baked[sl]:
 			baked.append("%s %.1f ms" % [p.keys[sl], p.ms.get(p.keys[sl], -1.0)])
 	var async_ms: float = r.landing_bake_ms
-	print("BIOVIEW landing re-bake: %.1f ms on the main thread (setup %.1f ms + swap call %.1f ms, swap itself %.1f ms; %d live chunks refilled; set %s; baked %s; extras %.1f ms); workers %.1f ms wall, swap %.1f ms after landing; worst update_view while baking %.2f ms over %d calls; bake total %.1f ms" % [
+	print("BIOVIEW landing re-bake: %.1f ms on the main thread (setup %.1f ms + swap call %.1f ms, swap itself %.1f ms; %d live chunks refilled; set %s; baked %s; extras %.1f ms, atlas pack on the workers %.1f ms); workers %.1f ms wall, swap %.1f ms after landing; worst update_view while baking %.2f ms over %d calls; bake total %.1f ms" % [
 			async_ms, call_ms, swap_call, r.landing_swap_ms, live, p.keys, baked, p.ms.get("extras", -1.0),
-			p.ms.get("work", -1.0), r.landing_wait_ms, worst, frames, p.ms.get("total", -1.0)])
+			p.ms.get("pack", -1.0), p.ms.get("work", -1.0), r.landing_wait_ms, worst, frames, p.ms.get("total", -1.0)])
 	for i in 4:
 		r.update_view(c.x, c.y, view)
 	t.check(Ambient.view_biome == w2.biome(floori(c.x / Defs.TILE_PX), floori(c.y / Defs.TILE_PX)), "the weather follows the biome under the camera")
