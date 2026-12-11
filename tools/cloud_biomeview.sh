@@ -43,7 +43,7 @@ if [[ " $WHAT " == *" budget "* ]]; then
 	for tag in before after; do
 		if [ $tag = after ]; then for f in game/map_view.gd game/map.gdshader game/minimap.gd; do cp /tmp/lanemap/$(basename $f) $f; done; fi
 		echo "== budget $tag"
-		timeout 500 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/biomeview_budget.gd -- $tag 2>&1 \
+		timeout 500 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/biomeview_budget_main.gd -- $tag 2>&1 \
 			| grep -E "^BUDGET|SCRIPT ERROR|Parse Error" | head -20
 	done
 	git status --short game/

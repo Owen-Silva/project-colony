@@ -1,14 +1,12 @@
-extends SceneTree
+extends RefCounted
 ## Lane v021-biomeview: map region build cost per update call against the minimap (1000 us) and M map (3000 us)
 ## budgets. Uses only the Regions API that the base (9a3574ec) and the lane share, so tools/cloud_biomeview.sh
 ## runs it on the base map files and on the lane's for a before/after on the same runner. Run under xvfb +
 ## opengl3 so the region texture uploads are real.
-##   godot --path . -s tools/biomeview_budget.gd -- <tag>
+##   godot --path . -s tools/biomeview_budget_main.gd -- <tag>   (the -s entry loads this file at run time: an -s
+##   script is parsed before the global class names are known, so it can't name Sim / Defs / MapView itself)
 
-func _init() -> void:
-	var tag := "lane"
-	for a in OS.get_cmdline_user_args():
-		tag = a
+func run(tag: String) -> void:
 	for seed_ in [1044246578, 77, 31337]:
 		var s = Sim.new()
 		s.new_game(seed_, -1, -1, 2)
@@ -48,4 +46,3 @@ func _init() -> void:
 				print("BUDGET %s seed %d budget %d rep %d: %d chunks, %d calls, p50 %d us, p90 %d us, worst %d us, over %d, %.1f us/chunk" % [
 					tag, seed_, budget, rep, r.chunks_built, times.size(), times[times.size() / 2], times[times.size() * 9 / 10],
 					times[-1], over, float(tot) / maxf(1.0, r.chunks_built)])
-	quit(0)
