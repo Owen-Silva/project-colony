@@ -304,15 +304,15 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 - **Saltpeter** (50 points; needs Mining; unlocks Saltpeter works, Nitre bed): Dig saltpeter from deposits with saltpeter works, or grow it slowly in a nitre bed.
 - **Gunpowder** (80 points; needs Saltpeter, Smelting; unlocks Powder mill): A powder mill grinds saltpeter and coal into gunpowder.
 - **Firearms** (100 points; needs Gunpowder, Machining; unlocks Arsenal): An arsenal makes muskets, pistols and grenades. Musketeers, dragoons and grenadiers can be trained. The gunpowder era begins.
-- **Rifling** (120 points; needs Firearms): The arsenal makes rifles, and riflers can be trained.
-- **Cannon** (120 points; needs Firearms, Blast furnace): The arsenal casts cannon and mortars.
-- **Steelmaking** (150 points; needs Blast furnace, Power; unlocks Steel mill): A steel mill turns iron and coal into steel.
-- **Oil** (120 points; needs Deep mining; unlocks Oil pump, Refinery): Pump oil from deposits and refine it into fuel.
-- **Combustion** (180 points; needs Oil, Machining; unlocks Engine works): Engine works build engines from steel and parts.
-- **Fortification** (140 points; needs Steelmaking; unlocks Concrete wall, Bunker, MG nest, AT gun): Concrete walls, bunkers, machine-gun nests and anti-tank guns. Stone walls can be upgraded to concrete.
-- **Automatic weapons** (200 points; needs Rifling, Steelmaking; unlocks Arms factory): An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.
-- **Explosives** (160 points; needs Cannon, Steelmaking; unlocks Landmine): Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.
-- **Motor vehicles** (220 points; needs Combustion, Steelmaking; unlocks Vehicle factory, Vehicle depot): A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.
+- **Rifling** (160 points; needs Firearms): The arsenal makes rifles, and riflers can be trained.
+- **Cannon** (160 points; needs Firearms, Blast furnace): The arsenal casts cannon and mortars.
+- **Steelmaking** (200 points; needs Blast furnace, Power; unlocks Steel mill): A steel mill turns iron and coal into steel.
+- **Oil** (160 points; needs Deep mining; unlocks Oil pump, Refinery): Pump oil from deposits and refine it into fuel.
+- **Combustion** (240 points; needs Oil, Machining; unlocks Engine works): Engine works build engines from steel and parts.
+- **Fortification** (180 points; needs Steelmaking; unlocks Concrete wall, Bunker, MG nest, AT gun): Concrete walls, bunkers, machine-gun nests and anti-tank guns. Stone walls can be upgraded to concrete.
+- **Automatic weapons** (260 points; needs Rifling, Steelmaking; unlocks Arms factory): An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.
+- **Explosives** (210 points; needs Cannon, Steelmaking; unlocks Landmine): Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.
+- **Motor vehicles** (290 points; needs Combustion, Steelmaking; unlocks Vehicle factory, Vehicle depot): A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.
 - **Armour** (260 points; needs Motor vehicles, Explosives): The vehicle factory builds light tanks and self-propelled artillery.
 - **Heavy armour** (300 points; needs Armour): The vehicle factory builds heavy tanks.
 
