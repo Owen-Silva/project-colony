@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # v0.2.1 lane arms2 on cloud, one run: the lane's test files headless (tests/test_arms_public_quote.gd,
 # tests/test_arms2_ownership.gd, tests/test_arms_market_ui.gd, tests/test_citizen_view.gd through tools/cloud_suite.sh
-# with COLONY_TEST_ONLY), then tools/qa/pennant_shots.gd under xvfb at 1920x1080 (family pennants, citizens off).
+# with COLONY_TEST_ONLY), then tools/qa/pennant_shots.gd under xvfb at 1920x1080 (family pennants, citizens off),
+# then tools/qa/pennant_cit_shots.gd (citizens on, the Developed city, 2x).
 # Judge by each "summary:" line, the PEN SHOT count, "PEN DONE", no SCRIPT ERROR.
 # cloudtest --committed --display --timeout 40 --setup "<SGL>" --artifacts "shots/**" -- "bash tools/qa/cloud_pennant_shots.sh"
 set -u
@@ -24,3 +25,9 @@ echo "exit $?"
 grep -E "PEN|SCRIPT ERROR|ERROR|at: " shots_godot.log | head -60
 echo "PEN SHOT lines: $(grep -c 'PEN SHOT ' shots_godot.log)"
 echo "PEN SCRIPT ERROR lines: $(grep -c 'SCRIPT ERROR' shots_godot.log)"
+echo "=== pennant shots, citizens on (Developed city)"
+timeout 600 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1920x1080 -s tools/qa/pennant_cit_shots.gd -- --no-title --out=shots > shots_cit_godot.log 2>&1
+echo "exit $?"
+grep -E "PENCIT|SCRIPT ERROR|ERROR|at: " shots_cit_godot.log | head -40
+echo "PENCIT SCRIPT ERROR lines: $(grep -c 'SCRIPT ERROR' shots_cit_godot.log)"
+ls shots
