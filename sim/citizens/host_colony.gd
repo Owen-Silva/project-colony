@@ -147,9 +147,30 @@ func attach(saved: Dictionary = {}) -> void:
 	for a in c.agents:
 		_fields(a)
 	cit_laws_changed()
+	c.cit_jobs = bool(cit.jobs_on)   # v0.2.1 jobs: a save's "jobs" key came back in setup (also the lockstep round trip)
 	if saved.is_empty():
 		cit.gov.crew_slots = START_CREW
+		_jobs_new = jobs_new_worlds
 		warm_landing()
+
+## v0.2.1 jobs (lane v021-J2): wage jobs and skills on (citizens.jobs_switch_on; idempotent) and the colony's flag
+## (Colony.cit_jobs, the one bool test in Colony._work; arms.gd reads it). seed_old: an old save's people get their
+## starting skills from their age and job (a new world's landing seeds them in form_landing instead).
+func jobs_switch_on(seed_old: bool) -> void:
+	cit.jobs_switch_on(seed_old)
+	c.cit_jobs = bool(cit.jobs_on)
+
+## v0.2.1 jobs: a world loaded FROM DISK (main.load_game, the world list, the server) while the player's jobs setting
+## is on gains wage jobs if it has none yet (an old save, or a citizens world made with the setting off). Never in
+## Sim.from_dict: lockstep round-trips every machine's state through it, and two machines' settings may differ.
+## No citizens, a chartered town or on == false: nothing.
+static func jobs_after_load(p_sim, on: bool) -> void:
+	if not on or p_sim == null or p_sim.colony == null:
+		return
+	var col = p_sim.colony
+	if col.cit_host == null or col.cit == null or bool(col.cit.chartered) or bool(col.cit.jobs_on):
+		return
+	col.cit_host.jobs_switch_on(true)
 
 ## Lane cit-bal (landing spike, 1.2-9.5 ms on tick 2 on cloud): the families' first hand-gathering thinks each built
 ## the commons reach round the crate cold (Colony._gather_reach: region labels and the flood). A new world works them
@@ -164,6 +185,16 @@ const OFF_SAVE := {"off": 1}
 ## Old saves become citizens worlds at load (answer B). Default OFF, mirroring Sim.citizens_new_worlds: headless
 ## tests, tools and the cross-OS replay fixtures load saves exactly as before. The game turns it on (game/main.gd _ready).
 static var adopt_old_saves := false
+## v0.2.1 jobs (lane v021-J2), the per-world jobs setting. New worlds land with wage jobs and skills on while this is
+## true. Default OFF, like Sim.citizens_new_worlds: headless tests, tools and the cross-OS replay fixtures land
+## without; game/main.gd new_sim sets it for the one call from the player's setting. A world keeps what it landed with
+## (its save's "jobs" key, citizens.to_save); an old save gains jobs only on a disk load (jobs_after_load).
+static var jobs_new_worlds := false
+var _jobs_new := false             # this world is landing new with jobs (land_town reads it after attach; never saved)
+## A STUDY student sits this many ticks at a time at the school (each tick counted as attended, cit_take_worked).
+const STUDY_SIT := 60
+var _eng_tick := -1                # derived: the colony tick _eng was answered for (never saved)
+var _eng := {}                     # derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
@@ -570,6 +601,8 @@ func _staff_step(tick: int) -> void:
 			var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
 			if int(b.workers) >= want or not Automation._can_work(col, b) or pub_stocked(b, 3):
 				continue
+			if col.cit_jobs and not _crew_fits(String(b.kind)):
+				continue               # v0.2.1 jobs: no free crew member qualifies here
 			if pick == null or int(b.workers) < int(pick.workers):
 				pick = b
 		if pick == null:
@@ -857,6 +890,8 @@ func cit_set_post(aid: int, bid: int) -> String:
 		return "%s is not finished yet." % nm
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % nm
+	if c.cit_jobs and int(a.b) != bid and not cit.jobs_qualifies(aid, String(b.kind)):
+		return qual_why(String(b.kind))   # v0.2.1 jobs
 	var cap := int(Defs.bdef(b.kind).cap)
 	if int(a.b) != bid:
 		if int(b.workers) >= cap:
@@ -958,6 +993,8 @@ func _land() -> void:
 	if bool(p["campfire"]):
 		_land_campfire()
 	landed = true
+	if _jobs_new:
+		jobs_switch_on(false)    # v0.2.1 jobs: before the landing families form (form_landing seeds their skills)
 	cit.form_landing(groups)
 
 ## Lane cit-sbx: the sandbox Developed town (sim/sandbox.gd) lands its own families instead of the party: the
@@ -965,6 +1002,8 @@ func _land() -> void:
 func land_town(groups: Array) -> void:
 	cit.difficulty = int(sim.difficulty)
 	landed = true
+	if _jobs_new:
+		jobs_switch_on(false)    # v0.2.1 jobs: as _land
 	cit.form_landing(groups)
 
 func _land_campfire() -> void:
@@ -1006,9 +1045,36 @@ static func may_site(a: Dictionary, b: Dictionary) -> bool:
 	return own == int(a.get("hh", 0))
 
 ## Who may take a job at a building through set_workers (the +/- and auto-assign): crew at public buildings only;
-## families staff their own buildings through their reviews.
-static func may_staff(a: Dictionary, b: Dictionary) -> bool:
-	return int(b.get("own", 0)) == 0 and int(a.get("gov", 0)) == 1
+## families staff their own buildings through their reviews. v0.2.1 jobs (lane v021-J2): with jobs on, only a crew
+## member who qualifies for the kind (DefsCit.QUAL_OF_KIND: skill level and / or credential).
+func may_staff(a: Dictionary, b: Dictionary) -> bool:
+	if int(b.get("own", 0)) != 0 or int(a.get("gov", 0)) != 1:
+		return false
+	return not c.cit_jobs or cit.jobs_qualifies(int(a.id), String(b.kind))
+
+## v0.2.1 jobs: why nobody may take kind's job (cit_set_post's refusal): the skill level and / or credential it needs.
+static func qual_why(kind: String) -> String:
+	var q: Array = DC.qual_of_kind(kind)
+	var nm: String = Defs.bdef(kind).name
+	var parts := PackedStringArray()
+	if int(q[1]) > 0:
+		parts.append("%s %d" % [DC.SKILL_NAMES[int(q[0])], int(q[1])])
+	var cr := PackedStringArray()
+	for i in DC.CRED_NAMES.size():
+		if (int(q[2]) & (1 << i)) != 0:
+			cr.append(String(DC.CRED_NAMES[i]))
+	if not cr.is_empty():
+		parts.append("a " + " or ".join(cr) + " credential")
+	var joint := " or " if int(q[3]) == DC.QM_OR else " and "
+	return "%s needs %s." % [nm, joint.join(parts)]
+
+## v0.2.1 jobs: a free crew member qualifies for kind (_staff_step skips a building nobody free can take).
+func _crew_fits(kind: String) -> bool:
+	for aid in cit.crew_ids():
+		var a = c.agent(int(aid))
+		if a != null and _free_crew(a) and cit.jobs_qualifies(int(aid), kind):
+			return true
+	return false
 
 ## Goods a colonist may draw from stock for building b: the owner's share (public for public buildings).
 ## Lane cit-idle2 (sites first): a finished building (a recipe input, Colony._haul_in) draws only the share past what
@@ -1131,7 +1197,89 @@ func _think(a: Dictionary) -> bool:
 		if idle_capped(c):
 			return true
 		return _commons_task(a, br, hid, -(jt * DC.BOUNTY_CO + hid))
+	if job == DC.Job.STUDY:          # v0.2.1 jobs (lane v021-J2): at school through the working day
+		return _study(a, int(a.get("jt", 0)))
 	return false
+
+## v0.2.1 jobs: a STUDY student (jt = the school's building id; any kind, never named here) walks to the school and
+## sits there through the working day like a posted worker, STUDY_SIT ticks at a time, each tick counted as attended
+## (a.wk, read by cit_take_worked). Not a worker: a.b stays 0, the building's worker count is untouched, nothing is
+## made. Night and storms send them in as everyone (Colony._tick_agent). jt 0, or the school gone or unfinished:
+## they stay home (by their bed, nothing counted).
+func _study(a: Dictionary, bid: int) -> bool:
+	var b = c.building(bid) if bid != 0 else null
+	var at_school: bool = b != null and bool(b.done)
+	if not at_school:
+		b = c.building(int(a.sh)) if int(a.sh) != 0 else null
+		if b == null:
+			a.wait = STUDY_SIT
+			return true
+	if _by(a, b):
+		a.wait = STUDY_SIT
+		if at_school:
+			a["wk"] = int(a.get("wk", 0)) + STUDY_SIT
+		return true
+	var g: Dictionary = c._ring_goals(b)
+	if g.is_empty():
+		a.wait = STUDY_SIT
+		return true
+	var to: int = int(g.keys()[0])     # _ring_goals fills in one fixed scan order: the same tile on every machine
+	a.task = {"k": "wander", "s": "go", "t": to}
+	return true
+
+## a stands on b's ring or inside it (tile terms; the world wraps in x).
+static func _by(a: Dictionary, b: Dictionary) -> bool:
+	var dx: int = posmod(int(a.x) / Defs.SUB - int(b.x) + 1, Defs.WORLD_W)
+	var ty: int = int(a.y) / Defs.SUB
+	return dx <= int(b.w) + 1 and ty >= int(b.y) - 1 and ty <= int(b.y) + int(b.h)
+
+## v0.2.1 jobs (lane v021-J2), Colony._work's one hook while Colony.cit_jobs: the tick counts as worked (a.wk), the
+## worker's skill scales the output (a.sk, cit_set_skill_pct: 100 = the old output) and a factory in
+## DC.LEAD_ENG_KINDS with no Engineering-degree hand runs at DC.LEAD_MISSING_PCT. Integer only.
+func work_jobs(a: Dictionary, t: Dictionary, prod: int) -> int:
+	a["wk"] = int(a.get("wk", 0)) + 1
+	if a.has("sk"):
+		prod = prod * int(a.sk) / 100
+	var bid := int(a.b)
+	if bid != 0 and String(t.get("k", "")) != "build":
+		var b = c.building(bid)
+		if b != null and DC.LEAD_ENG_KINDS.has(String(b.kind)) and not _eng_at(bid):
+			prod = prod * DC.LEAD_MISSING_PCT / 100
+	return prod
+
+## Someone holding the Engineering credential works at bid (a.b), answered once a tick per building (the agents in
+## their fixed list order; a load answers the same at the same tick).
+func _eng_at(bid: int) -> bool:
+	var tk := int(c.tick)
+	if tk != _eng_tick:
+		_eng_tick = tk
+		_eng.clear()
+	if _eng.has(bid):
+		return bool(_eng[bid])
+	var ok := false
+	for o in c.agents:
+		if int(o.b) == bid and cit.sk.has_cred(int(o.id), DC.CRED_ENG):
+			ok = true
+			break
+	_eng[bid] = ok
+	return ok
+
+## v0.2.1 jobs contract (jobs.take_worked): the ticks aid worked (Colony._work) or sat at school since the last take;
+## the counter resets. 0 for a gone agent.
+func cit_take_worked(aid: int) -> int:
+	var a = c.agent(aid)
+	if a == null or not a.has("wk"):
+		return 0
+	var n := int(a.wk)
+	a.wk = 0
+	return n
+
+## v0.2.1 jobs contract (jobs.credit): aid's output in per cent (skills.out_pct; 100 = the old output), kept on the
+## agent as a.sk (saved and hashed with the agent; only ever set with jobs on).
+func cit_set_skill_pct(aid: int, pct: int) -> void:
+	var a = c.agent(aid)
+	if a != null:
+		a["sk"] = pct
 
 ## Lane gov-laws, the work-day law: Colony._work scales every citizen's output by this (short 85 / normal 100 / long
 ## 115 per cent, DefsCit.WORK_DAY_PCT).
@@ -1572,7 +1720,7 @@ func cit_set_job(aid: int, job: int, target: int) -> void:
 	_fields(a)
 	if job == DC.Job.NONE or job == DC.Job.CREW:
 		target = 0
-	var want_b: int = target if job == DC.Job.BUILDING else 0
+	var want_b: int = target if (job == DC.Job.BUILDING or job == DC.Job.HIRED) else 0   # v0.2.1: a hire works there too
 	if want_b != 0:
 		var nb = c.building(want_b)
 		if nb == null or not nb.done:
