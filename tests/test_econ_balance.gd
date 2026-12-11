@@ -34,7 +34,7 @@ static func _sector(fm, fid: int) -> String:
 ## choice), so the check skips a slice taken with the store full (`colony.storage_free()` <= UNDERCUT_SLACK) and
 ## counts it in spill[0]; a small slack (UNDERCUT_SLACK units) is allowed otherwise. The pre-fix office put thousands
 ## of units on sale with room to spare.
-static func _undercut(e, k: int, bad: Array, spill: Array) -> void:
+static func _undercut(e, col, k: int, bad: Array, spill: Array) -> void:
 	var m = e.market
 	if k >= DE.Defs.RES_COUNT:
 		return
@@ -43,8 +43,7 @@ static func _undercut(e, k: int, bad: Array, spill: Array) -> void:
 		var cap: int = int(e.gov.cit_unmet(e, g))
 		var off: int = int(m.offered(DE.ACC_GOV, g))
 		if off > cap + UNDERCUT_SLACK:
-			var hst = e.host()
-			var free: int = int(hst.storage_free()) if hst != null and hst.has_method("storage_free") else 1 << 30
+			var free: int = int(col.storage_free())    # the colony itself: e.host() is null outside e.hour()
 			if free <= UNDERCUT_SLACK:
 				spill[0] += 1
 				return
@@ -71,7 +70,7 @@ func test_econ_balance_charter_town(t) -> void:
 		for _h in DE.HOURS_PER_DAY:
 			var k: int = int(e.h) % DE.HOURS_PER_DAY
 			e.hour(s)
-			_undercut(e, k, bad, spill)
+			_undercut(e, s.colony, k, bad, spill)
 		if d + 1 == STAFF_DAY:
 			staff0 = _firm_staff(fm)
 		for fid in fm.active_ids():
