@@ -595,8 +595,9 @@ static func trap_cost() -> Array:
 static func trap_cost_of(kind: int) -> Array:
 	if kind != TRAP_MINE:
 		return trap_cost()
-	if Defs.BUILDINGS_ARMY.has("landmine"):
-		return Defs.BUILDINGS_ARMY["landmine"]["cost"]
+	var rows: Dictionary = Defs.BUILDINGS_ARMY   # through a var: a const-key index on the const dict is a parse error
+	if rows.has("landmine"):
+		return (rows["landmine"] as Dictionary)["cost"]
 	var z: Array = []
 	z.resize(Defs.RES_COUNT)
 	z.fill(0)
