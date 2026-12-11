@@ -171,6 +171,12 @@ class ProfArmy extends TimedArmy:
 		# v021-ladder: what the rows were doing at the end of the tick (outside the timed part): h/w = hot/warm,
 		# fs = FIGHT standing (striking), f0 = FIGHT with no slot, fm = FIGHT stepping in, mv/id/rt/dn = MOVE/IDLE/ROUT/DOWNED
 		cur["#closing"] = _close.size()
+		# v021-ladder2: kill re-thinks still queued after the tick (pairs in _rp; get(): AB_REF trees lack it). The
+		# queue's own pass (_rethink_due) is not wrapped (an older tree has no such function to call super on); its
+		# re-thinks are booked as top-level _think
+		var rp = get("_rp")
+		if rp != null:
+			cur["#rp_pend"] = int(rp.size()) / 2
 		cur["#hot_n"] = _hot_n
 		for u in n:
 			var st := state[u]
@@ -209,11 +215,16 @@ class ProfArmy extends TimedArmy:
 	func _closing_tick() -> void:
 		# v021-ladder2: closing rows walking in that sit out this tick (CLOSE_K cadence; counted before the timer, from
 		# the state at the loop's start, so a think that changes a row's state is not seen)
-		var sk := 0
-		for u in _close:
-			if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + now) % CLOSE_K != 0:
-				sk += 1
-		cur["#cl_skip"] = int(cur.get("#cl_skip", 0)) + sk
+		# the lane's names are read with get(): AB_REF runs copy this file into an older tree that lacks them
+		var ck = get("CLOSE_K")
+		if get("_sdt") != null:
+			if ck == null:
+				ck = 3
+			var sk := 0
+			for u in _close:
+				if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + now) % int(ck) != 0:
+					sk += 1
+			cur["#cl_skip"] = int(cur.get("#cl_skip", 0)) + sk
 		depth += 1
 		var t0 := Time.get_ticks_usec()
 		super()
@@ -234,7 +245,8 @@ class ProfArmy extends TimedArmy:
 		super(u)
 		_k("_think", t0)
 	func _act(u: int, dt: int) -> void:
-		if _sdt > 1:
+		var sdt = get("_sdt")
+		if sdt != null and int(sdt) > 1:
 			cur["#cl_k"] = int(cur.get("#cl_k", 0)) + 1     # v021-ladder2: a closing row's CLOSE_K-tick act
 		depth += 1
 		var t0 := Time.get_ticks_usec()
@@ -257,12 +269,6 @@ class ProfArmy extends TimedArmy:
 			if dt == 1 and not _wide and s0 > 0 and ((u ^ now) & 1) != 0:
 				cur["#step_skip"] = int(cur.get("#step_skip", 0)) + 1
 		return r
-	func _rethink_due() -> void:
-		depth += 1
-		cur["#rp_pend"] = int(cur.get("#rp_pend", 0)) + _rp.size() / 2
-		var t0 := Time.get_ticks_usec()
-		super()
-		_k("_rethink_due", t0)
 	func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
 		depth += 1
 		var t0 := Time.get_ticks_usec()
