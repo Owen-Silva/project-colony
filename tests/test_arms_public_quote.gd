@@ -54,7 +54,8 @@ func test_arms_public_quote_real_state(t) -> void:
 	c.arms.queue_add(item, 10, 0)
 	var queued := int(h.am_public_ready(item, 5))
 	t.check(queued > two, "a backlog in the public queue: later (%d > %d)" % [queued, two])
-	t.check(queued - now == int(h._pub_ticks(mk, [[sid, "smithy", 2]], item, 15)), "backlog + order at its rate")
+	var sh := [[sid, "smithy", 2]]
+	t.check(queued - now == int(h._pub_ticks(mk, sh, item, 10)) + int(h._pub_ticks(mk, sh, item, 5)), "backlog, then the order, at its rate (%d)" % (queued - now))
 	# Short of inputs: a day later.
 	var keep: PackedInt32Array = c.stock.duplicate()
 	c.stock[Defs.Res.IRON] = 0

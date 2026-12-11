@@ -224,12 +224,15 @@ func update_sprites(delta: float) -> void:
 	var c = sim.colony
 	var mp := MeView.is_mp(sim)
 	_seen.clear()
+	var pen_due := _pennants_due(delta)
 	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
 		_fog_begin()
 		for pid in sim.players.size():
 			var pc = sim.players[pid].colony
 			if pc == null:
 				continue
+			if pen_due:
+				_check_pennants(pc)
 			if pid == _fog_mine:
 				for b in pc.buildings:
 					_update_building(b)
@@ -238,7 +241,8 @@ func update_sprites(delta: float) -> void:
 					if _fog_tile(b.id, b.x + b.w / 2, b.y + b.h / 2):
 						_update_building(b)
 	else:
-		_check_pennants(delta)
+		if pen_due:
+			_check_pennants(c)
 		for b in c.buildings:
 			_update_building(b)
 	for id in _bld.keys():
@@ -408,13 +412,17 @@ func _pennant_scale(f: Sprite2D, side: int) -> void:
 	f.scale = Vector2(k, k)
 	f.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom * k >= 0.99 else CanvasItem.TEXTURE_FILTER_PARENT_NODE
 
-## 2x a second: a building whose pennant should change (a new owner, citizens switched) is rebuilt next frame.
-func _check_pennants(delta: float) -> void:
+## 2x a second (not every frame): is a pennant check due?
+func _pennants_due(delta: float) -> bool:
 	_pen_t -= delta
 	if _pen_t > 0.0:
-		return
+		return false
 	_pen_t = 0.5
-	for b in sim.colony.buildings:
+	return true
+
+## A building of colony c whose pennant should change (a new owner, citizens switched) is rebuilt next frame.
+func _check_pennants(c) -> void:
+	for b in c.buildings:
 		var e = _bld.get(b.id)
 		if e != null and e.s != null and int(e.pn) != OwnershipView.pennant_n(sim, b):
 			_free_building(b.id)
