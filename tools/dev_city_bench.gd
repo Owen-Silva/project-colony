@@ -94,6 +94,8 @@ func _build() -> void:
 	var r: Dictionary = DevCity.setup_new(s, families, false)
 	var t2 := Time.get_ticks_msec()
 	var o: Dictionary = DevCity.run_to_open(s, _q, days) if String(r.get("charter", "x")) == "" else {"open_day": -1, "days": 0}
+	if r.has("want"):
+		DevCity._restock(s, r.want)      # as setup_new does after its own econ run
 	var econ_ms := Time.get_ticks_msec() - t2
 	var c = s.colony
 	print("DCB BUILD case=%s families=%d new_game_ms=%d place_ms=%d people_ms=%d charter_ms=%d econ_ms=%d total_ms=%d"
@@ -114,9 +116,9 @@ func _build() -> void:
 	for k in all:
 		if not kinds.has(k):
 			none.append(k)
-	print("DCB KINDS case=%s distinct=%d absent=%s walls=%d stock_food=%d logs=%d stone=%d planks=%d cap=%d" % [kase,
+	print("DCB KINDS case=%s distinct=%d absent=%s walls=%d stock_food=%d logs=%d stone=%d planks=%d total=%d cap=%d" % [kase,
 		kinds.size(), str(none), c.walls.size(), int(c.stock[Defs.Res.FOOD]), int(c.stock[Defs.Res.LOGS]),
-		int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.PLANKS]), c.capacity()])
+		int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.PLANKS]), c.stock_total(), c.capacity()])
 
 func _ticks() -> void:
 	for i in TICK_WARM:

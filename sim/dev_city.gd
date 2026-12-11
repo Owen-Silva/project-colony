@@ -3,9 +3,9 @@ extends RefCounted
 ## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every tech researched, at least
 ## one of every buildable kind standing, the families' firms chartered (the citizens charter, so the Gov Economy tab
 ## is open) and the stock exchange OPEN with a real history: the economy is run hour by hour (Econ.hour, the same
-## code the game runs) until the exchange opens on its own rules (sim/econ/exchange.gd _ready), then a few more days
-## (a year of trading: listings, earnings, chart points). Not a sandbox: stocks are finite (SUPPLY_DAYS of food and
-## inputs, put back after the econ years with the state reserve raised to them), no top-ups, building
+## code the game runs) until the exchange opens on its own rules (sim/econ/exchange.gd _ready), then AFTER_OPEN_DAYS
+## more (its first listings and chart points). Not a sandbox: stocks are finite (SUPPLY_DAYS of food and inputs,
+## within FILL_MAX_PCT of storage, put back after the econ years with the state reserve raised to them), no top-ups, building
 ## takes work again. Same seed = same city (no RNG of its own; placement scans in a fixed order).
 ##
 ## Population: the economy counts Colony.ECON_SCALE (5) citizens per colonist, so the exchange's 1,500-citizen bar
@@ -34,7 +34,7 @@ const PLAN := [
 	["mason", 3, "home"],
 	["mine", 2, "deposit"], ["smelter", 1, "home"], ["machine_shop", 1, "home"], ["coal_generator", 1, "home"],
 	["wind_turbine", 2, "home"], ["power_pole", 4, "home"], ["barracks", 1, "home"],
-	["warehouse", 32, "home"],
+	["warehouse", 64, "home"],     # room for the two weeks of stock (~56k) at under FILL_MAX_PCT full
 ]
 ## Army pieces go through the wall tool (Sim "wall" / "trap" commands, as a player would): [kind, length].
 const DEFENCES := [["palisade", 4], ["stone_wall", 4], ["gate", 1], ["stone_gate", 1], ["tower", 1],
@@ -42,7 +42,8 @@ const DEFENCES := [["palisade", 4], ["stone_wall", 4], ["gate", 1], ["stone_gate
 const SUPPLY_DAYS := 14              # finite stock: this many days of meals and of every workshop's input
 const BUILD_GOODS := 300             # and this much of each building good (logs, stone, planks, ...)
 const OPEN_MAX_DAYS := 240           # give up waiting for the exchange after this many econ days (20 econ years)
-const AFTER_OPEN_DAYS := 12          # econ days (a year) run after the exchange opens: chart points, 4 listing rounds, earnings
+const AFTER_OPEN_DAYS := 6           # econ days run after the exchange opens (its first listings and chart points)
+const FILL_MAX_PCT := 75             # the landing stock fills at most this much of storage (room for the first days' work)
 
 ## Build the city on a fresh citizens world (right after Sim.new_game, before tick 0). Returns
 ## {"placed", "missed": [kinds], "people", "households", "crew", "charter", "open_day", "econ_days", "ms": {...}}.
@@ -173,7 +174,9 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 	# 6. The finite stock: SUPPLY_DAYS of meals and workshop inputs, BUILD_GOODS of each building good; each family
 	#    gets its own meals and its workshops' inputs out of it (ledger moves, as the Developed town).
 	var want_stock := _supply(sim, people, owner_of)
+	_fit(sim, want_stock)
 	_stock_to(sim, want_stock, false)
+	out["want"] = want_stock
 	var meals_day: int = Defs.DAY_TICKS / Defs.EAT_INTERVAL
 	for fi in groups.size():
 		cit.transfer(0, int(hids[fi]), Defs.Res.FOOD, meals_day * Sandbox.TOWN_FOOD_DAYS * (groups[fi] as Array).size())
@@ -301,6 +304,23 @@ static func _supply(sim, people: int, owner_of: Dictionary) -> Array:
 	for r in inputs:
 		want[r] = maxi(int(want[r]), int(inputs[r]) * SUPPLY_DAYS)
 	return want
+
+## Shrink the workshop inputs above BUILD_GOODS (food and building goods stay) so the whole stock fits in
+## FILL_MAX_PCT of storage: a full store stops gathering and production. With the PLAN's warehouses it already fits.
+static func _fit(sim, want: Array) -> void:
+	var room: int = sim.colony.capacity() * FILL_MAX_PCT / 100
+	var total := 0
+	var extra := 0
+	for r in Defs.RES_COUNT:
+		total += int(want[r])
+		if r != Defs.Res.FOOD:
+			extra += maxi(0, int(want[r]) - BUILD_GOODS)
+	if total <= room or extra == 0:
+		return
+	var keep := maxi(0, extra - (total - room))
+	for r in Defs.RES_COUNT:
+		if r != Defs.Res.FOOD and int(want[r]) > BUILD_GOODS:
+			want[r] = BUILD_GOODS + (int(want[r]) - BUILD_GOODS) * keep / extra
 
 ## Set the colony stock to `want` (x10 when `plenty`, for the wall tool) and the public ledger with it.
 static func _stock_to(sim, want: Array, plenty: bool) -> void:

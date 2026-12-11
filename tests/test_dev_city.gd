@@ -119,6 +119,7 @@ func test_dev_city_built(t) -> void:
 			Defs.RES_NAMES[res]])
 	t.check(int(c.econ.gov.reserve[Defs.Res.FOOD]) >= meals, "the state keeps the food (reserve %d)" % int(c.econ.gov.reserve[Defs.Res.FOOD]))
 	t.check(c.capacity() < 1000000, "finite storage (%d)" % c.capacity())
+	t.check(c.stock_total() * 100 <= c.capacity() * DevCity.FILL_MAX_PCT, "storage not full: %d of %d" % [c.stock_total(), c.capacity()])
 	t.check(c.cit.check_ledger() == "", "ledger balances: %s" % c.cit.check_ledger())
 	var ms: int = int((r.get("ms", {}) as Dictionary).get("total", -1))
 	print("dev_city: created in %d ms (place %s, people %s, charter %s, econ %s), exchange open day %d, %d econ days" % [
