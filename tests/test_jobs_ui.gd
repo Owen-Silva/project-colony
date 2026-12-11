@@ -1,0 +1,256 @@
+extends RefCounted
+## Lane v021-J4: the jobs and housing UI. Wage jobs on: the HUD people chip shows exactly the sim's counts (the four
+## parts sum to the people), a private building shows the "Private: owned by Family N" badge and no rule controls
+## (no automation rules, no Add crew, no Move), a public one the "Public" badge; hired staff rows carry skill and wage,
+## an open job its line; a school / clinic / listed house its own lines. Wage jobs off: the HUD status line, the
+## building panel and the crew section are exactly as before (no badge, no skill rows, no opening, no people chip).
+## Test hires and openings are set directly (organic hiring is 0 until the jobs balance lane lands).
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Hud = preload("res://ui/colony_hud.gd")
+
+const SCENE_SEED := 4242
+
+func _new_main(t, citizens: bool, jobs: bool):
+	Sim.citizens_new_worlds = citizens
+	HostColony.jobs_new_worlds = jobs
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "jobsui_saves/"
+	m.worlds_dir = t.tmp_dir + "jobsui_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	Sim.citizens_new_worlds = false
+	HostColony.jobs_new_worlds = false
+	m._attach(s)
+	if jobs and not UiApi.jobs_on(m.sim):          # a world made before the setting reached it: switch on in place
+		HostColony.jobs_after_load(m.sim, true)
+	t.check(UiApi.jobs_on(m.sim) == jobs, "jobs %s as asked" % ("on" if jobs else "off"))
+	return m
+
+func _steps(m, n: int) -> void:
+	for i in n:
+		m.sim.step()
+
+## A finished building of `kind` near the hero, owned by household `owner` (0 = public). 0 = no site.
+func _building(m, kind: String, owner := 0) -> int:
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	for dx in range(-14, 15):
+		for dy in range(-14, 15):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if Defs.tile_dist(p, h) >= 3 and s.colony.placement_error(kind, p.x, p.y) == "":
+				var id: int = s.colony.place_for(kind, p.x, p.y, owner)
+				if id > 0:
+					s.colony.debug_complete(id)
+				return id
+	return 0
+
+## Landed adults (a family, no building yet), ascending ids.
+func _adults(m) -> Array:
+	var out := []
+	for a in m.sim.colony.agents:
+		if a != null and int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0:
+			out.append(int(a.id))
+	return out
+
+func _hud_refresh(m, sel := 0) -> void:
+	var h = m.hud_colony
+	h._people_next = 0                  # the chip polls every CIT_POLL_MS: read now
+	h.refresh(m.sim, sel)
+
+func _badge_word(h) -> String:
+	if h._badge == null or not h._badge.visible:
+		return ""
+	return String((h._badge.get_node("Word") as Label).text)
+
+func _visible(root: Node, name: String) -> bool:
+	var n = root.find_child(name, true, false)
+	return n != null and (n as Control).is_visible_in_tree()
+
+func scene_test_jobs_ui_chip_counts(t) -> void:
+	var m = _new_main(t, true, true)
+	if not UiApi.jobs_on(m.sim):
+		m.free()
+		return
+	_steps(m, 30)
+	m.cit_ui.sync()
+	var s = m.sim
+	var h = m.hud_colony
+	_hud_refresh(m)
+	var p: PackedInt32Array = UiApi.people_parts(s)
+	t.check(h.people == p, "chip parts are the sim's (%s vs %s)" % [str(h.people), str(p)])
+	var n := 0
+	for a in s.colony.agents:
+		n += int(a != null)
+	t.check(p[0] == n, "chip total %d = the colony's people %d (families' members: %d)" % [p[0], n, UiApi.people(s)])
+	t.check(p[0] > 0 and p[1] + p[2] + p[3] + p[4] == p[0], "the four parts sum to the total (%s)" % str(p))
+	var full := Hud.people_text(p)
+	var short := Hud.people_text(p, true)
+	t.check(h.res_label.text.begins_with(full) or h.res_label.text.begins_with(short),
+		"the status line leads with the chip ('%s')" % h.res_label.text)
+	t.check(h.res_label.tooltip_text == Hud.people_tip(p), "the chip's hover names each group")
+	# a direct seat and a direct hire move the counts the same way in sim and chip
+	var ad := _adults(m)
+	t.check(ad.size() >= 2, "two landed adults (%d)" % ad.size())
+	if ad.size() >= 2:
+		var c = UiApi.cit(s)
+		var hid := int(s.colony.agent(ad[0]).hh)
+		var farm := _building(m, "farm", hid)
+		var other := 0
+		for aid in ad:
+			if int(s.colony.agent(aid).hh) != hid:
+				other = aid
+				break
+		if farm > 0 and other > 0:
+			c.jobs.hire(c, other, farm, 6, int(c.host.cit_day()))
+			_hud_refresh(m)
+			var p2: PackedInt32Array = UiApi.people_parts(s)
+			t.check(h.people == p2 and p2[1] + p2[2] + p2[3] + p2[4] == p2[0], "after a hire the chip is still the sim's (%s)" % str(p2))
+			t.check(int(s.colony.agent(other).job) == DC.Job.HIRED, "the hire took (job %d)" % int(s.colony.agent(other).job))
+	m.free()
+
+func scene_test_jobs_ui_private_no_rules(t) -> void:
+	var m = _new_main(t, true, true)
+	if not UiApi.jobs_on(m.sim):
+		m.free()
+		return
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var h = m.hud_colony
+	var c = UiApi.cit(s)
+	var ad := _adults(m)
+	t.check(not ad.is_empty(), "a landed adult")
+	if ad.is_empty():
+		m.free()
+		return
+	var hid := int(s.colony.agent(ad[0]).hh)
+	var other := 0
+	for aid in ad:
+		if int(s.colony.agent(aid).hh) != hid:
+			other = aid
+			break
+	var pf := _building(m, "farm", hid)
+	var pub := _building(m, "farm")
+	t.check(pf > 0 and pub > 0, "a private farm %d and a public farm %d" % [pf, pub])
+	if pf == 0 or pub == 0:
+		m.free()
+		return
+	if other > 0:
+		c.jobs.hire(c, other, pf, 7, int(c.host.cit_day()))
+	var j = c.jobs                                        # test setup: an open job at the private farm
+	if j.opening_index(pf) < 0:
+		var at: int = j.op_bid.bsearch(pf)
+		j.op_bid.insert(at, pf)
+		j.op_wage.insert(at, 6)
+		j.op_day.insert(at, int(c.host.cit_day()))
+		j.op_skill.insert(at, DC.skill_of_kind("farm"))
+	m.select_building(pf)
+	_hud_refresh(m, pf)
+	var crest := int(c.hh.crest[hid])
+	var w := _badge_word(h)
+	t.check(w.begins_with("Private: owned by Family %d" % crest), "private badge '%s'" % w)
+	t.check(not h.auto.visible, "private: no automation rules")
+	t.check(not _visible(h.panel, "CrewAdd"), "private: no Add crew")
+	t.check(h.panel.find_child("CrewAtMove_*", true, false) == null, "private: no Move")
+	if other > 0:
+		var tail = h.panel.find_child("CrewSkill_%d" % other, true, false)
+		t.check(tail != null and String(tail.text).find("meals/day") >= 0, "the hire's row has skill and wage ('%s')"
+			% (String(tail.text) if tail != null else "none"))
+	var op = h.panel.find_child("CrewOpening", true, false)
+	t.check(op != null and op.visible and String(op.text).begins_with("1 opening: 6 meals/day"), "the opening line ('%s')"
+		% (String(op.text) if op != null else "none"))
+	m.select_building(pub)
+	_hud_refresh(m, pub)
+	w = _badge_word(h)
+	t.check(w.begins_with("Public"), "public badge '%s'" % w)
+	t.check(_visible(h.panel, "CrewAdd"), "public: Add crew shows")
+	t.check(h.panel.find_child("CrewOpening", true, false) == null or not _visible(h.panel, "CrewOpening"), "public: no opening line")
+	m.free()
+
+func scene_test_jobs_ui_school_clinic_house(t) -> void:
+	var m = _new_main(t, true, true)
+	if not UiApi.jobs_on(m.sim):
+		m.free()
+		return
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var h = m.hud_colony
+	var c = UiApi.cit(s)
+	s.colony.tech.unlock("writing")
+	s.colony.tech.unlock("medicine")
+	var sch := _building(m, "school")
+	t.check(sch > 0, "a school (%d)" % sch)
+	var sc = c.schools
+	if sch > 0 and sc != null:
+		if sc._row(sch) < 0:
+			sc.on_building_done(c, sch, "school")
+		var i: int = sc._row(sch)
+		t.check(i >= 0, "the school has a row")
+		if i >= 0:
+			sc.staff[i] = 2                               # test setup: two teachers at the last sunrise
+		m.select_building(sch)
+		_hud_refresh(m, sch)
+		t.check(h._info.text.find("Teachers: 2") >= 0, "school lines ('%s')" % h._info.text)
+		t.check(_badge_word(h).begins_with("Public"), "the school is public")
+	var cl := _building(m, "clinic")
+	t.check(cl > 0, "a clinic (%d)" % cl)
+	if cl > 0:
+		m.select_building(cl)
+		_hud_refresh(m, cl)
+		t.check(h._info.text.find("Nurses:") >= 0, "clinic lines ('%s')" % h._info.text)
+	# a listed house: a family's spare, for sale
+	var ad := _adults(m)
+	if not ad.is_empty():
+		var hid := int(s.colony.agent(ad[0]).hh)
+		var hb := 0
+		for kind in ["house", "shelter"]:
+			hb = _building(m, kind, hid)
+			if hb > 0:
+				break
+		t.check(hb > 0, "a house of Family %d (%d)" % [int(c.hh.crest[hid]), hb])
+		if hb > 0:
+			var hs = c.hh.hs()
+			var ok: bool = hs.claim_spare(c, hid, hb, 1)        # Housing.Mode.SALE
+			t.check(ok, "the house is on the market")
+			m.select_building(hb)
+			_hud_refresh(m, hb)
+			t.check(h._info.text.find("For sale:") >= 0 and h._info.text.find("Owner: Family") >= 0,
+				"house lines ('%s')" % h._info.text)
+			var hl := UiApi.houses_listed(s)
+			t.check(hl.x >= 1, "houses for sale counted (%s)" % str(hl))
+	m.free()
+
+func scene_test_jobs_ui_off_unchanged(t) -> void:
+	for citizens in [false, true]:
+		var m = _new_main(t, citizens, false)
+		_steps(m, 3)
+		if citizens:
+			m.cit_ui.sync()
+		var s = m.sim
+		var h = m.hud_colony
+		_hud_refresh(m)
+		var c = s.colony
+		t.check(h.res_label.text == Hud.status_text(c, Hud.idle_parts(c)), "off (citizens %s): the status line as before ('%s')"
+			% [citizens, h.res_label.text])
+		t.check(h.people.is_empty() or h.people[0] == 0, "off: no people chip parts")
+		var farm := _building(m, "farm")
+		t.check(farm > 0, "off: a farm (%d)" % farm)
+		if farm > 0:
+			m.select_building(farm)
+			_hud_refresh(m, farm)
+			t.check(_badge_word(h) == "" and h.panel.find_child("OwnBadge", true, false) == null, "off: no ownership badge")
+			t.check(h.panel.find_child("CrewOpening", true, false) == null, "off: no opening line")
+			t.check(h.panel.find_child("CrewSkill_*", true, false) == null, "off: no skill rows")
+			var base := preload("res://game/ownership_view.gd").with_own_line(s, c.building(farm), "")
+			t.check(base == "" or h._info.text.find(base) >= 0, "off: the own line as before")
+			t.check(h._info.text.find("Teachers") < 0 and h._info.text.find("Public:") < 0, "off: no jobs lines")
+		m.free()
