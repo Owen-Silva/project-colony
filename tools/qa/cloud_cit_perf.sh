@@ -16,14 +16,27 @@ OUT=perf_out
 mkdir -p "$OUT"
 echo "cpus=$(nproc) seeds=[$SEEDS] days=$DAYS repeat=[$REPEAT] lane: $(git log --oneline -1 | cut -c1-100)"
 "$G" --headless --path . --import >"$OUT/import.log" 2>&1
+# fail fast on a script error (a broken script hangs each world to its timeout): the errors with their "at:" lines
+if grep -q "SCRIPT ERROR" "$OUT/import.log"; then
+	grep -A2 "SCRIPT ERROR" "$OUT/import.log" | head -30
+	echo "CIT_PERF FAIL script errors at import"
+	exit 1
+fi
+timeout 300 "$G" --headless --path . -s tools/cit_jobs_measure.gd -- --seed=1 --days=1 --jobs=1 --check=0 >"$OUT/probe.log" 2>&1
+if grep -q "SCRIPT ERROR" "$OUT/probe.log" || ! grep -q "CITJOBS SUMMARY" "$OUT/probe.log"; then
+	grep -A2 "SCRIPT ERROR" "$OUT/probe.log" | head -30
+	tail -5 "$OUT/probe.log"
+	echo "CIT_PERF FAIL probe world"
+	exit 1
+fi
 N=0
 one() {
 	local tag=$1
 	shift
-	timeout 1200 "$G" --headless --path . -s tools/cit_jobs_measure.gd -- "$@" --check=0 --worst=$WORST >"$OUT/$tag.log" 2>&1
+	timeout 900 "$G" --headless --path . -s tools/cit_jobs_measure.gd -- "$@" --check=0 --worst=$WORST >"$OUT/$tag.log" 2>&1
 	N=$((N + 1))
 	echo "== $tag"
-	grep -m3 "SCRIPT ERROR\|Parse Error" "$OUT/$tag.log"
+	grep -m3 -A1 "SCRIPT ERROR\|Parse Error" "$OUT/$tag.log"
 	grep "CITJOBS SUMMARY" "$OUT/$tag.log" | grep -o "cm_mean_ms=[^ ]* cm_p99_ms=[^ ]* cm_worst_ms=[^ ]* step_mean_ms=[^ ]*.*hash=[^ ]*" | sed 's/ budget_mean.*wall_s/ wall_s/'
 	grep "CITJOBS WORST\|CITJOBS OVER\|CITJOBS PROF" "$OUT/$tag.log" | cut -c1-600
 }

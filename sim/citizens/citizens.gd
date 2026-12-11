@@ -55,6 +55,7 @@ var _evq := PackedInt32Array()         # households waiting for an event review 
 const RV_STAFF := 150                  # host_colony.STAFF_TICKS: the host's _staff_step runs at tick % 150 == 149
 var _rv_hid := -1                      # the household under a phased review (-1: none)
 var _rv_ph := 0                        # its next phase (1..5)
+const RV_PROF := [15, 16, 17, 18, 18, 19]  # prof slot of each phase (housing, work pass, project pick x2, owner)
 var _crew := PackedInt32Array()        # crew agent ids, ascending
 ## Lane cit-idle r2 (Owen: a volunteer hired for the day stays till paid): the game day each crew member was hired or
 ## last chose to stay, parallel to _crew. While gov.pay_day <= it they are held (choices._work_pass skips them unless
@@ -441,7 +442,7 @@ func _rv_phase() -> bool:
 	var ph := _rv_ph
 	var nx: int = ch.review_phase(self, hid, _tick, ph)
 	if pon:
-		pt = _lap([15, 16, 17, 18, 18, 19][clampi(ph, 0, 5)], pt)
+		pt = _lap(RV_PROF[clampi(ph, 0, 5)], pt)
 	if nx > 0:
 		_rv_ph = nx
 		return true
