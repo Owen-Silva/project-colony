@@ -25,6 +25,7 @@ var _breath_dim: StyleBox = null
 var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
+var _bcol: BoxContainer              # the banner's text + button column (a row in the map's strip)
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
 var banner: PanelContainer
 var banner_label: Label
@@ -194,13 +195,17 @@ func _ready() -> void:
 
 	banner = PanelContainer.new()
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bcol := VBoxContainer.new()
+	var bcol := BoxContainer.new()      # vertical; a one-line strip (vertical off) while the map is up (_banner_mode)
+	bcol.vertical = true
+	bcol.alignment = BoxContainer.ALIGNMENT_CENTER
 	bcol.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_sep(bcol, 1)
 	banner.add_child(bcol)
+	_bcol = bcol
 	banner_label = _label(bcol, 15)
 	banner_label.theme_type_variation = &"HudLabel"
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	# qa-1210: one click puts storage in hand (then right-click to place it), instead of only naming the keys.
 	banner_button = Button.new()
 	banner_button.text = "Place storage"
@@ -482,7 +487,12 @@ func refresh(sim) -> void:
 		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
 	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
-		var bt := storage_full_text(c)
+		var strip := _map != null and _map.visible
+		var bt := storage_strip_text(c) if strip else storage_full_text(c)
+		if _bcol.vertical == strip:      # v0.2.1 polish: on the map a one-line strip under the bar, not a block on the map
+			_bcol.vertical = not strip
+			GameTheme.set_sep(_bcol, 4 if strip else 1)
+			banner_label.text = ""         # re-placed below
 		if banner_label.text != bt:
 			banner_label.text = bt
 			_place_banner(true)
@@ -638,6 +648,14 @@ static func storage_full_text(c) -> String:
 		return ("STORAGE FULL (%d/%d, the last %d kept for food): gathering and production of everything but food"
 			+ " have stopped.\nBuild more storage (1 or E: Build, right-click to place).") % [c.stock_total(), c.capacity(), kept]
 	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, right-click to place)." % [c.stock_total(), c.capacity()]
+
+## v0.2.1 polish: the banner as a strip while the map is up (the full text covered the map's centre; QA map-command
+## shots). The Place storage button stays beside it.
+static func storage_strip_text(c) -> String:
+	var kept := food_kept(c)
+	if kept > 0 and c.storage_free() > 0:
+		return "STORAGE FULL (%d/%d, %d kept for food)" % [c.stock_total(), c.capacity(), kept]
+	return "STORAGE FULL (%d/%d)" % [c.stock_total(), c.capacity()]
 
 ## Free space held back for food right now (colony.room_for: non-food goods never fill it).
 static func food_kept(c) -> int:
