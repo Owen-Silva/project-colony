@@ -55,6 +55,11 @@ var crew = null                      # lane bldg-crew: ui/bldg_crew.gd, made on 
 var cit_label: Label                 # lane cit-ui2: third row, citizens worlds only (public / families stock, approval)
 var _cit_next := 0
 const CIT_POLL_MS := 500
+var people := PackedInt32Array()     # lane v021-J4: the jobs-on people chip's parts (UiApi.people_parts; tests read it)
+var _people_t := ""                  # its text, recomputed every CIT_POLL_MS (jobs-on worlds only)
+var _people_next := 0
+var _badge: HBoxContainer = null     # lane v021-J4: the building panel's Public / Private badge (jobs-on worlds only)
+var _badge_key := ""
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
 var _res_counts: Array = []          # one Label per resource (Res order)
 var _res_icons: Array = []           # one TextureRect per resource
@@ -289,13 +294,14 @@ func refresh(sim, selected_id: int) -> void:
 		if _res_chips[r].visible != _res_seen[r]:
 			_res_chips[r].visible = _res_seen[r]
 			relayout = true
-	var ip := idle_parts(c)
-	var t := status_text(c, ip)
+	var jobs := UiApi.jobs_on(sim)          # lane v021-J4: wage jobs on = the people chip in place of the idle counts
+	var ip := Vector2i(-1, -1) if jobs else idle_parts(c)
+	var t := status_text(c, ip, _people_text(sim, c) if jobs else "")
 	_warn(res_label, c.storage_free() <= 0)
 	if res_label.text != t:
 		relayout = relayout or res_label.text.length() != t.length()
 		res_label.text = t
-		var tip := idle_tip(ip)              # lane fix-screens: who the counts are (citizens on), on change only
+		var tip := people_tip(people) if jobs else idle_tip(ip)   # lane fix-screens: who the counts are, on change only
 		if res_label.tooltip_text != tip:
 			res_label.tooltip_text = tip
 	_sync_res_tip()
@@ -370,13 +376,17 @@ func _refresh_cit(sim) -> bool:
 ## Lane land-card: true when row 3 reading `t` would widen the centred resource bar past the minimap's left edge
 ## (or the window's right edge without it), as at 640x360. Measured with the real label, then put back.
 func _cit_too_wide(t: String) -> bool:
-	var old := cit_label.text
-	var was := cit_label.visible
-	cit_label.text = t
-	cit_label.visible = true
+	return _too_wide(cit_label, t)
+
+## The same test for any row label of the bar (lane v021-J4: row 2's people chip too).
+func _too_wide(row: Label, t: String) -> bool:
+	var old := row.text
+	var was := row.visible
+	row.text = t
+	row.visible = true
 	var w := _res_bar.get_combined_minimum_size().x
-	cit_label.text = old
-	cit_label.visible = was
+	row.text = old
+	row.visible = was
 	var limit := root.size.x
 	if _extra != null and _extra.is_visible_in_tree():
 		limit = minf(limit, _extra.get_global_rect().position.x)
@@ -485,10 +495,43 @@ static func idle_tip(ip: Vector2i) -> String:
 		+ " family's review sets them to work (People, 4).\nEveryone else is working: at a building, gathering or"
 		+ " building for their family, or in the works crew.") % [ip.x, ip.y]
 
-static func status_text(c, ip := Vector2i(-1, -1)) -> String:
-	if ip == Vector2i(-1, -1):
+## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
+## (UiApi.people_parts; the four parts sum to the people). `compact` (a narrow window): "124: 61 work · 18 school ·
+## 9 looking · 36 home".
+static func people_text(p: PackedInt32Array, compact := false) -> String:
+	if p.size() < 5:
+		return ""
+	if compact:
+		return "%d: %d work · %d school · %d looking · %d home" % [p[0], p[1], p[2], p[3], p[4]]
+	return "%d people: %d working · %d at school · %d looking for work · %d home/kids" % [p[0], p[1], p[2], p[3], p[4]]
+
+## The people chip's hover: what each group is.
+static func people_tip(p: PackedInt32Array) -> String:
+	if p.size() < 5:
+		return ""
+	return ("Working: %d. Hired at a building for a wage, working for their own family, or in the works crew.\n"
+		+ "At school: %d. Children and adults with a seat at a school or university.\n"
+		+ "Looking for work: %d. Adults with no job right now; they take an opening that pays and that they qualify for.\n"
+		+ "Home/kids: %d. Children not at school, elders with no job, and the hurt.") % [p[1], p[2], p[3], p[4]]
+
+## The chip's text, recomputed every CIT_POLL_MS (one walk of the agents); the short form when the full status line
+## would reach the minimap.
+func _people_text(sim, c) -> String:
+	var now := Time.get_ticks_msec()
+	if _people_t != "" and now < _people_next:
+		return _people_t
+	_people_next = now + CIT_POLL_MS
+	people = UiApi.people_parts(sim)
+	_people_t = people_text(people)
+	if _too_wide(res_label, status_text(c, Vector2i(-1, -1), _people_t)):
+		_people_t = people_text(people, true)
+	return _people_t
+
+## `who` (lane v021-J4): the people chip in place of the Colonists part (wage jobs on; "" = the Colonists part).
+static func status_text(c, ip := Vector2i(-1, -1), who := "") -> String:
+	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
-	var t := "%s   Storage %d/%d" % [colonists_text(c, ip), c.stock_total(), c.capacity()]
+	var t := "%s   Storage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
 		t += "  FULL!"
 	if c.productivity() < 100:
@@ -680,7 +723,16 @@ func show_building(sim, id: int) -> void:
 		_info.text = "\n".join(building_lines(sim, b))
 	# Lane pub-priv: leads with who owns it. A private thing (a family arms shop too) says "Private - run by Family N"
 	# in both modes; the public line shows in citizens worlds only (v0.2.1 arms2: the one place, no second copy).
-	_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
+	# Lane v021-J4: wage jobs on = the Public / Private badge under the title says it instead (no second copy), and
+	# a school / clinic / market house adds its own lines.
+	var jobs := UiApi.jobs_on(sim)
+	if jobs:
+		var more := jobs_lines(sim, b)
+		if more != "":
+			_info.text += ("\n" if _info.text != "" else "") + more
+	else:
+		_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
+	_show_badge(sim, b, jobs)
 	var al := alert_line(sim, b)
 	if _alert.text != al:
 		_alert.text = al
@@ -700,6 +752,56 @@ func show_building(sim, id: int) -> void:
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
+
+## Lane v021-J4 (Owen: "an obvious thing so you can tell public stuff from private stuff the government can't
+## use"): wage jobs on = a badge under the panel title, the ownership chip and a word in its owner's colour, as the
+## map keys (Inventory.own_key). Private: "Private: owned by Family N" and that the government can't use it (its
+## rule controls are gone too: no automation, no Add crew or Move). Public: who it is for. Never made with jobs off.
+func _show_badge(sim, b: Dictionary, on: bool) -> void:
+	if not on:
+		if _badge != null and _badge.visible:
+			_badge.visible = false
+		return
+	var k := preload("res://game/ownership_view.gd").code(sim, b)
+	var t := badge_text(k, String(b.kind))
+	var key := "%s|%s" % [k < 0, t]
+	if key != _badge_key:
+		_badge_key = key
+		if _badge != null:
+			_badge.queue_free()
+		_badge = Inventory.own_key(k < 0, t)
+		_badge.name = "OwnBadge"
+		var w: Label = _badge.get_node("Word")
+		w.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		GameTheme.set_min(w, Vector2(PANEL_WRAP - 16, 0))
+		var v := _info.get_parent()
+		v.add_child(_badge)
+		v.move_child(_badge, _alert.get_index())
+	if not _badge.visible:
+		_badge.visible = true
+
+## The badge's words for ownership code k (OwnershipView.code: -1 public, 0 a gone family, else the family's number).
+static func badge_text(k: int, kind: String) -> String:
+	if k == 0:
+		return "Private: its family is gone. The government can't use it."
+	if k > 0:
+		return "Private: owned by Family %d. The government can't use it." % k
+	if Defs.is_jobs_kind(kind):
+		return "Public: open to every family"
+	return "Public: the government runs it"
+
+## Lane v021-J4: a school / university / clinic's staff and pupils, a market house's owner, tenant, price and rent
+## (UiApi.school_text / house_text; "" for other buildings).
+static func jobs_lines(sim, b: Dictionary) -> String:
+	if not b.done:
+		return ""
+	var bid := int(b.id)
+	var t := UiApi.school_text(sim, bid, String(b.kind))
+	var h := UiApi.house_text(sim, bid)
+	if t != "" and h != "":
+		return t + "\n" + h
+	return t + h
 
 ## Lane bldg-crew: the crew section in place of the - / + row (citizens on only; never made with citizens off).
 func _show_crew(sim, b: Dictionary, on: bool) -> void:
