@@ -141,13 +141,17 @@ static func place_owned(c, kind: String, hid: int) -> int:
 
 ## Tops the market up to 32 deals (requests picked into deals) and 8 open requests. Deterministic: depends only on
 ## the sim state. Returns how many deals it added.
+## What the harness orders: smithy items (spear, arrows) and arsenal items (musket, shot), so both shop kinds take deals
+## (each maker holds at most MAKER_DEALS_MAX = 4; 6 smithies alone stop at 24).
+const ITEMS := [A.SPEAR, A.MUSKET, A.ARROWS, A.SHOT]
+
 static func fill(s, m, shops: Array) -> int:
 	var day: int = int(s.tick) / Defs.DAY_TICKS
 	var added := 0
 	var guard := 0
-	while m.deals_n() < DEALS and guard < 64:
+	while m.deals_n() < DEALS and guard < 160:
 		guard += 1
-		var rid: int = m.post(A.SPEAR if guard % 2 == 0 else A.ARROWS, 2, day + 12, 0, false)
+		var rid: int = m.post(ITEMS[guard % ITEMS.size()], 2, day + 12, 0, false)
 		if rid < 0:
 			break
 		for bid in shops:
@@ -157,7 +161,7 @@ static func fill(s, m, shops: Array) -> int:
 		m.cancel(rid)
 	var k := 0
 	while m.requests_n() < REQUESTS and k < 16:
-		if m.post(A.SPEAR if k % 2 == 0 else A.ARROWS, 5 + k % 4, day + 12, 0, false) < 0:
+		if m.post(ITEMS[k % ITEMS.size()], 5 + k % 4, day + 12, 0, false) < 0:
 			break
 		k += 1
 	return added

@@ -52,6 +52,185 @@ class TimedMarket extends "res://sim/army/arms_market.gd":
 		if on and t % SLOW_TICKS == SLOW_PHASE:
 			slow.append(d)
 
+## Profiling pass only (--mode=market-prof): every helper slow_tick calls, timed per call while a slow tick runs.
+## The wrappers add a call layer, so these numbers are a split, not the budget measurement (that is --mode=market).
+class ProfMarket extends TimedMarket:
+	var in_slow := false
+	var pf := {}          # name -> [calls, usec] summed over on-phase slow ticks
+	var cur := {}         # this slow tick's split
+	var worst_us := 0
+	var worst_split := {}
+	var worst_tick := -1
+	var worst_rows := []
+	func _add(k: String, d: int) -> void:
+		if not in_slow:
+			return
+		var e = cur.get(k, [0, 0])
+		cur[k] = [int(e[0]) + 1, int(e[1]) + d]
+	func slow_tick(t: int) -> void:
+		var phase := t % SLOW_TICKS == SLOW_PHASE
+		in_slow = phase and on
+		cur = {}
+		var rows := [makers_n(), offers_n(), requests_n(), deals_n(), ms.size()]
+		var t0 := Time.get_ticks_usec()
+		super(t)
+		var d := Time.get_ticks_usec() - t0
+		if in_slow:
+			_add("total", d)
+			for k in cur:
+				var e = pf.get(k, [0, 0])
+				pf[k] = [int(e[0]) + int(cur[k][0]), int(e[1]) + int(cur[k][1])]
+			if d > worst_us:
+				worst_us = d
+				worst_split = cur.duplicate()
+				worst_tick = t
+				worst_rows = rows
+		in_slow = false
+	func _pay(di: int, amt: int, apply: bool) -> int:
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(di, amt, apply)
+		_add("_pay", Time.get_ticks_usec() - t0)
+		return r
+	func _deliver(di: int, t: int) -> bool:
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(di, t)
+		_add("_deliver", Time.get_ticks_usec() - t0)
+		return r
+	func _cart_ticks(bid: int) -> int:
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(bid)
+		_add("_cart_ticks", Time.get_ticks_usec() - t0)
+		return r
+	func _drop_request(ri: int) -> void:
+		var t0 := Time.get_ticks_usec()
+		super(ri)
+		_add("_drop_request", Time.get_ticks_usec() - t0)
+	func remove_maker(bid: int) -> void:
+		var t0 := Time.get_ticks_usec()
+		super(bid)
+		_add("remove_maker", Time.get_ticks_usec() - t0)
+	func _margin_add(bid: int, dv: int) -> void:
+		var t0 := Time.get_ticks_usec()
+		super(bid, dv)
+		_add("_margin_add", Time.get_ticks_usec() - t0)
+	func _bid_rows(rid: int) -> PackedInt32Array:
+		var t0 := Time.get_ticks_usec()
+		var r: PackedInt32Array = super(rid)
+		_add("_bid_rows", Time.get_ticks_usec() - t0)
+		return r
+	func _miss_reason(ri: int, now: int) -> int:
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(ri, now)
+		_add("_miss_reason", Time.get_ticks_usec() - t0)
+		return r
+	func _note_miss(t: int, item: int, value: int, why: int) -> void:
+		var t0 := Time.get_ticks_usec()
+		super(t, item, value, why)
+		_add("_note_miss", Time.get_ticks_usec() - t0)
+	func _auto_pick(ri: int) -> bool:
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(ri)
+		_add("_auto_pick", Time.get_ticks_usec() - t0)
+		return r
+
+## The host's am_owner (called once per maker per slow tick), timed into the same split.
+class ProfHost extends Scenes.BenchHost:
+	var mkt = null
+	func am_owner(bid: int) -> int:
+		var t0 := Time.get_ticks_usec()
+		var r: int = super(bid)
+		if mkt != null:
+			mkt._add("host.am_owner", Time.get_ticks_usec() - t0)
+		return r
+
+## Profiling pass only (ladder-prof): times the army's own phases inside tick. Keys timed while another timed call
+## is open are booked as "name@n" (inclusive inside their parent), so the top-level keys add up to the army tick
+## minus "rest" (orders / supply / LOS / vehicles / the list loops themselves). The wrappers cost time too: the
+## split is for finding the hot function, never the budget number.
+class ProfArmy extends TimedArmy:
+	var depth := 0
+	var cur := {}
+	var rows: Array = []
+	func _k(k: String, t0: int) -> void:
+		depth -= 1
+		var key := k if depth == 0 else k + "@n"
+		cur[key] = int(cur.get(key, 0)) + Time.get_ticks_usec() - t0
+		cur["#" + k] = int(cur.get("#" + k, 0)) + 1
+	func tick(s) -> void:
+		cur = {}
+		depth = 0
+		var t0 := Time.get_ticks_usec()
+		super(s)
+		cur["_total"] = Time.get_ticks_usec() - t0
+		rows.append(cur)
+	func shells_step() -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super()
+		_k("shells_step", t0)
+	func _classify() -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super()
+		_k("_classify", t0)
+	func _rebuild_lists() -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super()
+		_k("_rebuild_lists", t0)
+	func _closing_tick() -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super()
+		_k("_closing_tick", t0)
+	func _breath_tick() -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super()
+		_k("_breath_tick", t0)
+	func morale_tick(u: int, secs: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, secs)
+		_k("morale_tick", t0)
+	func _think(u: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u)
+		_k("_think", t0)
+	func _act(u: int, dt: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, dt)
+		_k("_act", t0)
+	func _act_garrison(u: int, dt: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, dt)
+		_k("_act_garrison", t0)
+	func _step(u: int, tx: int, ty: int, dt: int) -> bool:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(u, tx, ty, dt)
+		_k("_step", t0)
+		return r
+	func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, v, d2, fallback, dt)
+		_k("_strikes", t0)
+	func fire_area_act(u: int) -> bool:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(u)
+		_k("fire_area_act", t0)
+		return r
+	func _squad_front(sq: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(sq)
+		_k("_squad_front", t0)
+
 var out := "l17_out"
 
 func _init() -> void:
@@ -62,12 +241,17 @@ func _init() -> void:
 	match mode:
 		"ladder":
 			for u in String(o.get("units", "400,1000,2000")).split(","):
-				_ladder(int(u), int(o.get("ticks", "900")))
+				_ladder(int(u), int(o.get("ticks", "900")), false)
+		"ladder-prof":
+			for u in String(o.get("units", "2000")).split(","):
+				_ladder(int(u), int(o.get("ticks", "900")), true)
 		"modern":
 			_consts()
 			_modern(int(o.get("ticks", "1800")))
 		"market":
-			_market(int(o.get("days", "10")))
+			_market(int(o.get("days", "10")), false)
+		"market-prof":
+			_market(int(o.get("days", "2")), true)
 		"oldsave":
 			_oldsave(String(o.get("in", "")))
 		_:
@@ -96,11 +280,15 @@ func _pf(ok: bool) -> String:
 
 # --- Ladder --------------------------------------------------------------------------------------------------
 
-func _ladder(units: int, ticks: int) -> void:
+func _ladder(units: int, ticks: int, prof: bool) -> void:
 	var fights := maxi(1, units / 200)
 	var per := units / fights
 	var s = Compat.colony60(77)
-	var ta := TimedArmy.new()
+	var ta: TimedArmy
+	if prof:
+		ta = ProfArmy.new()
+	else:
+		ta = TimedArmy.new()
 	ta.attach(s)
 	ta.sim = null
 	s.army = ta
@@ -137,6 +325,9 @@ func _ladder(units: int, ticks: int) -> void:
 	for i in 59:
 		s.step()
 	var r := _timed(s, ta, ticks)
+	if prof:
+		_army_split(ta as ProfArmy, units)
+		return
 	var ok: bool = r.tick.p99 < TICK_BUDGET_US and r.army.p99 < ARMY_BUDGET_US
 	var line := "L17 ladder-%d %s units=%d fights=%d live_end=%d tick mean/p99/worst=%s/%s/%s ms army mean/p99/worst=%s/%s/%s ms share=%.1f%% budget(tick p99<33, army p99<8)" % [
 		units, _pf(ok), units, fights, ta.live, _ms(r.tick.mean), _ms(r.tick.p99), _ms(r.tick.worst),
@@ -145,6 +336,42 @@ func _ladder(units: int, ticks: int) -> void:
 	r["units"] = units
 	r["spawned_ok"] = plan.size() == ta.squads.n
 	_write("ladder_%d.json" % units, r)
+
+## Prints the ladder-prof split: mean per tick over all ticks, then over the ticks at or above the army p99.
+func _army_split(pa: ProfArmy, units: int) -> void:
+	var rows: Array = pa.rows
+	var tot := PackedInt32Array()
+	for r in rows:
+		tot.append(int(r["_total"]))
+	var st := Compat.stats(tot)
+	var top: Array = []
+	for r in rows:
+		if int(r["_total"]) >= int(st.p99):
+			top.append(r)
+	for pass_i in 2:
+		var set_: Array = rows if pass_i == 0 else top
+		var sums := {}
+		for r in set_:
+			for k in r:
+				sums[k] = int(sums.get(k, 0)) + int(r[k])
+		var n := maxi(1, set_.size())
+		var keys: Array = sums.keys()
+		keys.sort_custom(func(a, b): return int(sums[a]) > int(sums[b]))
+		var top_sum := 0
+		var parts: Array = []
+		var counts: Array = []
+		for k in keys:
+			if k == "_total":
+				continue
+			if String(k).begins_with("#"):
+				counts.append("%s=%d" % [String(k).substr(1), int(sums[k]) / n])
+				continue
+			if not String(k).ends_with("@n"):
+				top_sum += int(sums[k])
+			parts.append("%s=%s" % [k, _ms(float(sums[k]) / n)])
+		print("L17 army-split units=%d %s n=%d army(profiled)=%s ms; %s; rest=%s ms; calls/tick %s" % [units,
+			"all-ticks" if pass_i == 0 else "p99-ticks", set_.size(), _ms(float(sums.get("_total", 0)) / n),
+			", ".join(parts), _ms(float(int(sums.get("_total", 0)) - top_sum) / n), ", ".join(counts)])
 
 ## Steps `ticks` times; Sim.step and army times per tick.
 func _timed(s, ta, ticks: int) -> Dictionary:
@@ -208,15 +435,20 @@ func _modern(ticks: int) -> void:
 
 # --- Arms market scene ----------------------------------------------------------------------------------------
 
-func _market(days: int) -> void:
+func _market(days: int, prof: bool) -> void:
 	HostColony.prof_on = true
 	HostColony.prof_clock = Callable(Time, "get_ticks_usec")
-	var tm := TimedMarket.new(null)
+	var tm: TimedMarket = ProfMarket.new(null) if prof else TimedMarket.new(null)
 	var m := Scenes.market_sim(1, tm)
 	var s = m.sim
 	if String(m.why) != "":
 		print("L17 market-setup FAIL %s" % m.why)
 		return
+	if prof:
+		var ph := ProfHost.new(s.colony)
+		ph.mkt = tm
+		s.colony.arms_host = ph
+		tm.attach(ph)
 	var shops: Array = m.shops
 	print("L17 market-setup PASS shops=%d makers=%d offers=%d requests=%d deals=%d bids=%d pop=%d" % [shops.size(),
 		tm.makers_n(), tm.offers_n(), tm.requests_n(), tm.deals_n(), tm.bids_n(), s.colony.population()])
@@ -249,6 +481,17 @@ func _market(days: int) -> void:
 			low_deals = mini(low_deals, tm.deals_n())
 			refills += Scenes.fill(s, tm, shops)
 			tm.on = true
+	if prof:
+		_market_split(tm as ProfMarket)
+		return
+	var over_n := 0
+	for v in both:
+		over_n += int(v > CIT_WORST_US)
+	var slow_over := 0
+	for v in tm.slow:
+		slow_over += int(v >= SLOW_BUDGET_US)
+	print("L17 market-over ticks over 0.40 ms: %d of %d; slow ticks >= 0.02 ms: %d of %d" % [over_n, ticks, slow_over,
+		tm.slow.size()])
 	var sc := Compat.stats(cit)
 	var sm := Compat.stats(mk)
 	var sb := Compat.stats(both)
@@ -266,6 +509,26 @@ func _market(days: int) -> void:
 		"deals_end": tm.deals_n(), "low_deals": low_deals, "refills": refills})
 
 const DEALS_LOW := 1 << 30
+
+func _market_split(pm: ProfMarket) -> void:
+	var n: int = int(pm.pf.get("total", [0, 0])[0])
+	var parts: Array = []
+	var named := 0
+	for k in pm.pf:
+		if k == "total":
+			continue
+		named += int(pm.pf[k][1])
+		parts.append("%s %d calls %.2f us/slow-tick" % [k, int(pm.pf[k][0]), float(pm.pf[k][1]) / maxi(1, n)])
+	var tot := float(pm.pf.get("total", [0, 0])[1])
+	var states := [0, 0, 0]
+	for i in pm.deals_n():
+		var st: int = pm.dl[i * MarketScr.DC + MarketScr.D_STATE]
+		if st >= 0 and st < 3:
+			states[st] += 1
+	print("L17 market-split slow ticks=%d mean=%.2f us; helpers=[%s]; inline loops (rest)=%.2f us/slow-tick; deals making/held/cart=%s" % [
+		n, tot / maxi(1, n), "; ".join(parts), (tot - named) / maxi(1, n), str(states)])
+	print("L17 market-split worst slow tick %d us at tick %d rows(makers,offers,requests,deals,misses)=%s split=%s" % [
+		pm.worst_us, pm.worst_tick, str(pm.worst_rows), JSON.stringify(pm.worst_split)])
 
 # --- v0.2.0 save --------------------------------------------------------------------------------------------
 

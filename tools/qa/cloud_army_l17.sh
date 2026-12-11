@@ -47,6 +47,8 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 		elif echo "$L" | grep -q "^L17 ladder-$u PASS"; then item "1-ladder-$u" PASS "${L#L17 ladder-$u PASS }"
 		else item "1-ladder-$u" FAIL "${L#L17 ladder-$u FAIL }"; fi
 	done
+	timeout 600 $G --headless --path . -s tools/l17_bench.gd -- --mode=ladder-prof --units=2000 --ticks=900 >"$OUT/ladder_prof.log" 2>&1
+	echo "== army split at 2000 units (profiling pass, not the budget measurement)"; grep "^L17 army-split\|SCRIPT ERROR" "$OUT/ladder_prof.log" | cut -c1-1500
 
 	# --- 2 modern + constants ---
 	timeout 900 $G --headless --path . -s tools/l17_bench.gd -- --mode=modern --ticks=1800 >"$OUT/modern.log" 2>&1
@@ -71,6 +73,10 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 		elif echo "$L" | grep -q "^L17 market-$k PASS"; then item "3-market-$k" PASS "${L#L17 market-$k PASS }"
 		else item "3-market-$k" FAIL "${L#L17 market-$k FAIL }"; fi
 	done
+	grep "^L17 market-over" "$OUT/market.log"
+	# profiling pass (split of the slow tick by helper; informational, wrappers add a call layer)
+	timeout 900 $G --headless --path . -s tools/l17_bench.gd -- --mode=market-prof --days=3 >"$OUT/market_prof.log" 2>&1
+	echo "== market split (profiling pass, not the budget measurement)"; grep "^L17 market-split\|SCRIPT ERROR" "$OUT/market_prof.log" | cut -c1-1500
 
 	# --- 4 + 5: v0.2.0 base in this job ---
 	B="${RUNNER_TEMP:-/tmp}/l17_base"

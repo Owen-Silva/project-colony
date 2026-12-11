@@ -36,7 +36,7 @@ func _init() -> void:
 	p.out_dir = out
 	p.cap_ticks = int(_arg("cap_days", "45")) * Defs.DAY_TICKS
 	p.stuck_ticks = 15 * MINUTE
-	p.give_up_ticks = 90 * MINUTE
+	p.give_up_ticks = p.cap_ticks          # timing run: only the cap (or era 2) ends it; PP's stuck metric ignores research
 	p.det_ticks = 0                      # no determinism mirror: this is a timing run
 	p.hold_ticks = 3 * MINUTE
 	p.wall_ms = int(_arg("wall", "50")) * 60 * 1000
@@ -87,5 +87,5 @@ class EraPlayer extends P.PP:
 		# PP ends at "complete" once the v0.2.0 tree is done; this run goes on to era 2 (or the cap / wall / stuck).
 		if end_why == "complete" and e < 2:
 			end_why = ""
-		elif end_why == "" and e >= 2:
+		elif e >= 2 and (end_why == "" or end_why == "complete"):
 			end_why = "era2"
