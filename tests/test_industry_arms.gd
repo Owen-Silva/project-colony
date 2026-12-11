@@ -3,7 +3,7 @@ extends RefCounted
 ## arms order queue from the public stockpile into the armoury at Arms.grade_for; a family workshop
 ## fills its ArmsMarket deal (made); tech-locked rows are skipped; a short input waits and says so,
 ## then resumes; single-"craft" buildings keep the old path; Res-row rotation; same seed, same hash.
-## Pure sim. Until L5 adds colony.arms / colony.arms_market the tests attach them as meta.
+## Pure sim. The tests swap in their own colony.arms / colony.arms_market (real fields since L5).
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -81,10 +81,7 @@ func _build(t, s, kind: String) -> int:
 	return 0
 
 func _attach(c, key: String, v) -> void:
-	if key in c:
-		c.set(key, v)
-	else:
-		c.set_meta(key, v)
+	c.set(key, v)                      # colony.arms / colony.arms_market are real fields since L5
 
 func _armoury(c):
 	var arms = ArmsScr.new()

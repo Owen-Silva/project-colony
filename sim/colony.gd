@@ -95,6 +95,9 @@ const WALL_BLOCK := -1                              # world.blocked value of a w
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
 var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
+var arms = null                  # Arms armoury (v0.2.1 L5; ColonyArmy.arms_init); saved / hashed only when non-empty
+var arms_market = null           # ArmsMarket (v0.2.1 L5); saved / hashed only when non-empty
+var arms_host = null             # ColonyArmy.ArmsHost: kept here because the market holds it by WeakRef
 var couriers := 0                # letters: colonists away as couriers (sim/letters.gd holds them; derived, not saved)
 var defences = null:             # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
 	set(v):
@@ -184,6 +187,7 @@ const _N4Y := [0, 0, 1, -1]
 func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	world = p_world
 	rng = p_rng
+	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
 
 ## MP-CORE: the change-log mirrors (`_chg`, `_chg_base`) from the world again (colony _init, Sim._wire_others).
@@ -418,7 +422,7 @@ func idle_count() -> int:
 ## Soldiers (army barracks B5) and couriers away with a letter still count: they take beds and food, but are not in
 ## `agents` (no labour).
 func population() -> int:
-	return agents.size() + couriers + (0 if mil == null else mil.count())
+	return agents.size() + couriers + (0 if mil == null else mil.heads())   # L5: crews count
 
 ## Work speed in percent (100 = normal). The single place that scales colonist output:
 ## hunger now; part B adds cold/night/storm modifiers here.
@@ -3226,6 +3230,10 @@ func to_dict() -> Dictionary:
 		out["walls"] = walls.to_dict()   # army wave 1 (optional key: absent = never had a wall)
 	if mil != null and not mil.is_empty():
 		out["mil"] = mil.to_dict()                    # army barracks B5 (optional key: absent = no soldiers)
+	if arms != null and not arms.is_empty():
+		out["arms"] = arms.to_save()                  # v0.2.1 L5 (optional key: absent = empty armoury)
+	if arms_market != null and not arms_market.is_empty():
+		out["arms_market"] = arms_market.to_save()    # v0.2.1 L5 (optional key: absent = empty market)
 	if sandbox:
 		out["sandbox"] = {"instant": instant_build}   # lane sandbox (optional key)
 	if econ != null and econ.chartered():
@@ -3245,6 +3253,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	if d.has("walls"):
 		walls.load_dict(d["walls"])   # army wave 1 (the Sim puts the pieces back in world.blocked once every colony loaded)
 	mil = ColonyArmy.load_from(d0.get("mil", {}))   # army barracks B5 (absent = null: old saves load)
+	ColonyArmy.arms_load(self, d0.get("arms", {}), d0.get("arms_market", {}))   # v0.2.1 L5 (absent = empty)
 	buildings = d.buildings
 	agents = d.agents
 	if keep_blocked:
@@ -3407,6 +3416,10 @@ func canonical_keys() -> PackedStringArray:
 		k.append("econ")
 	if mil != null and not mil.is_empty():
 		k.append("mil")
+	if arms != null and not arms.is_empty():
+		k.append("arms")
+	if arms_market != null and not arms_market.is_empty():
+		k.append("arms_market")
 	k.sort()
 	return k
 
@@ -3467,6 +3480,12 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 		"mil":
 			if mil != null and not mil.is_empty():
 				v = mil.to_dict()
+		"arms":
+			if arms != null and not arms.is_empty():
+				v = arms.to_save()
+		"arms_market":
+			if arms_market != null and not arms_market.is_empty():
+				v = arms_market.to_save()
 	return JSON.stringify(v, "", true)
 
 ## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.

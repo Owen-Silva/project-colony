@@ -225,16 +225,10 @@ static func uses_crafts(d: Dictionary) -> bool:
 	return d.crafts.size() > 1 or not d.has("craft")
 
 static func _arms(c):
-	var v = c.get("arms")
-	if v == null and c.has_meta("arms"):
-		v = c.get_meta("arms")
-	return v
+	return c.get("arms")         # colony.arms (L5)
 
 static func _market(c):
-	var v = c.get("arms_market")
-	if v == null and c.has_meta("arms_market"):
-		v = c.get_meta("arms_market")
-	return v
+	return c.get("arms_market")  # colony.arms_market (L5)
 
 static func _tech_ok(c, row: Dictionary) -> bool:
 	var tk := str(row.get("tech", ""))

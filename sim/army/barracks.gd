@@ -65,6 +65,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Arms = preload("res://sim/army/arms.gd")
 
 const KIND := "barracks"
 
@@ -79,12 +80,38 @@ const CLASSES := [
 	{"id": "rifleman", "unit": "rifleman", "group": 1, "tech": ""},
 	{"id": "rider", "unit": "rider", "group": 0, "tech": ""},
 	{"id": "medic", "unit": "medic", "group": 2, "tech": ""},
+	# v0.2.1 lane L5 (army-modern 3.5, 6.1): append only (index = saved class id). "crew" rows (guns and vehicles)
+	# draft `crew` citizens per piece; "depot" rows train at the vehicle depot instead of a barracks.
+	{"id": "axeman", "unit": "axeman", "group": 0, "tech": ""},
+	{"id": "crossbowman", "unit": "crossbowman", "group": 1, "tech": ""},
+	{"id": "rifler", "unit": "rifler", "group": 1, "tech": ""},
+	{"id": "dragoon", "unit": "dragoon", "group": 0, "tech": ""},
+	{"id": "grenadier", "unit": "grenadier", "group": 1, "tech": ""},
+	{"id": "trooper", "unit": "trooper", "group": 1, "tech": ""},
+	{"id": "machine_gunner", "unit": "machine_gunner", "group": 1, "tech": ""},
+	{"id": "sniper", "unit": "sniper", "group": 1, "tech": ""},
+	{"id": "rocket_soldier", "unit": "rocket_soldier", "group": 1, "tech": ""},
+	{"id": "engineer", "unit": "engineer", "group": 2, "tech": ""},
+	{"id": "cannon", "unit": "cannon", "group": 1, "tech": "", "crew": true},
+	{"id": "mortar", "unit": "mortar", "group": 1, "tech": "", "crew": true},
+	{"id": "artillery", "unit": "artillery", "group": 1, "tech": "", "crew": true},
+	{"id": "armored_car", "unit": "armored_car", "group": 3, "tech": "", "crew": true, "depot": true},
+	{"id": "apc", "unit": "apc", "group": 3, "tech": "", "crew": true, "depot": true},
+	{"id": "light_tank", "unit": "light_tank", "group": 3, "tech": "", "crew": true, "depot": true},
+	{"id": "heavy_tank", "unit": "heavy_tank", "group": 3, "tech": "", "crew": true, "depot": true},
+	{"id": "sp_artillery", "unit": "sp_artillery", "group": 3, "tech": "", "crew": true, "depot": true},
 ]
-const GROUPS := 3
+const GROUPS := 3                          # foot auto squads (melee, ranged, medic); saved "sq" always has these 3
+const G_VEH := 3                           # L5: the vehicle auto squad (saved as a 4th "sq" entry only once used)
 const SQUAD_SIZE := 12                     # an auto squad per 12 recruits of a group (army-model 3.4)
 
 const TRAIN_DAYS := 3
 const TRAIN_TICKS := TRAIN_DAYS * Defs.DAY_TICKS
+const RETRAIN_TICKS := 1 * Defs.DAY_TICKS         # L5 (army-modern 3.5): retraining takes 1 day
+const CREW_TICKS := 2 * Defs.DAY_TICKS            # L5 (army-modern 6.1): a gun / vehicle crew trains 2 days
+const LOADOUT_MAX := 12                           # L5: squad loadout slots (one class id each)
+const BAIL_HP_PCT := 30                           # L5 (6.1): bailed-out crew come out at 30 % hp
+const DEPOT_KIND := "vehicle_depot"
 const RANK_XP := [0, 60, 200, 500]          # == morale.gd thresholds: recruit, regular, veteran, elite
 const RANK_NAMES := ["recruit", "regular", "veteran", "elite"]
 const RANK_MAX := 3
@@ -104,6 +131,10 @@ const E_FLOOR := "too few workers would be left (the colony keeps %d)"
 const E_NO_WORKER := "no free adult to recruit"
 const E_NOT_SOLDIER := "that is not one of your soldiers"
 const E_NONE := "nobody to discharge"
+const E_ARMS := "needs %d %s (%d in the armoury)"     # L5 (army-modern 3.5): no kit in the armoury
+const E_DEPOT := "that is not a finished vehicle depot of yours"
+const E_RETRAIN := "can only retrain within the same arm or to a later era"
+const E_LOADOUT := "a loadout holds up to 12 known foot classes"
 
 static func cls_index(id: String) -> int:
 	for i in CLASSES.size():
@@ -138,6 +169,39 @@ static func train_permille(t0: int, grad: int, now: int) -> int:
 ## Able workers the colony must keep after a recruit.
 static func work_floor(pop: int) -> int:
 	return maxi(WORK_FLOOR_MIN, pop * WORK_FLOOR_PCT / 100)
+
+## L5: true for a gun / vehicle class (drafts AD crew citizens per piece), and for one trained at the depot.
+static func is_crewed(ci: int) -> bool:
+	return bool(CLASSES[ci].get("crew", false))
+
+static func is_depot_cls(ci: int) -> bool:
+	return bool(CLASSES[ci].get("depot", false))
+
+static func is_depot(b) -> bool:
+	return b != null and b is Dictionary and String(b.get("kind", "")) == DEPOT_KIND and bool(b.get("done", false))
+
+## L5: the arms ids one soldier of class ci carries (AD "kit" column; [] for militia, medic, engineer).
+static func kit_of_cls(ci: int) -> Array:
+	var k := AD.kind_index(String(CLASSES[ci].unit))
+	return [] if k < 0 else AD.kit_of(k)
+
+## L5: citizens one recruit of class ci takes (the AD "crew" column for guns and vehicles, else 1).
+static func crew_of_cls(ci: int) -> int:
+	if not is_crewed(ci):
+		return 1
+	var k := AD.kind_index(String(CLASSES[ci].unit))
+	return 1 if k < 0 else maxi(1, int(AD.UNITS[k].get("crew", 1)))
+
+static func era_of_cls(ci: int) -> int:
+	var k := AD.kind_index(String(CLASSES[ci].unit))
+	return 0 if k < 0 else AD.era_of(k)
+
+## L5: an arms id as the refusal text spells it ("machine gun", "arrows").
+static func arms_word(item: int, n: int = 1) -> String:
+	var w := String(Arms.item_name(item)).to_lower().replace("_", " ")
+	if n != 1 and not w.ends_with("s"):
+		w += "s"
+	return w
 
 static func is_barracks(b) -> bool:
 	return b != null and b is Dictionary and String(b.get("kind", "")) == KIND and bool(b.get("done", false))

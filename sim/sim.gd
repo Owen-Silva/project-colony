@@ -14,6 +14,7 @@ const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
 const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
 const CA = preload("res://sim/colony_army.gd")            # army wave 1 (barracks.gd B2-B4): soldiers of a colony
+const ArmsMarket = preload("res://sim/army/arms_market.gd")   # v0.2.1 L5: slow tick phase (SLOW_TICKS / SLOW_PHASE)
 const Walls = preload("res://sim/army/walls.gd")           # army wave 1 (walls.gd hooks): colony.walls layers
 const CommandsArmy = preload("res://sim/army/commands_army.gd")   # wire-b8: garrison rows (defences.gd H3 / H4)
 const AD = preload("res://sim/army/army_defs.gd")         # army wave 1: faction ids (relations.gd H3 tables)
@@ -122,6 +123,7 @@ var defences                              # army wave 1: sim/army/defences.gd; n
 var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
+var _bail_wait := false                   # v0.2.1 L5: a crewed player vehicle died this tick (never saved: cleared the same tick)
 var letters = null                        # lane letters: sim/letters.gd; null = no letter ever = unsaved, unhashed, never ticked
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
@@ -1102,6 +1104,8 @@ func _step_multi() -> void:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
 		if tick % 30 == 0 and raids.camp_count() > 0:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
+	if tick % ArmsMarket.SLOW_TICKS == ArmsMarket.SLOW_PHASE or _bail_wait:
+		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
 	if tick % 30 == 0 and relations != null and relations.active():
@@ -1228,6 +1232,8 @@ func step() -> void:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
 		if tick % 30 == 0 and raids.camp_count() > 0:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
+	if tick % ArmsMarket.SLOW_TICKS == ArmsMarket.SLOW_PHASE or _bail_wait:
+		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
 	if tick % 30 == 0 and relations != null and relations.active():
@@ -2727,6 +2733,23 @@ func _mil_tick() -> void:
 		if p.colony != null and p.colony.mil != null:
 			CA.tick(p.colony, army, tick)
 
+## v0.2.1 L5: every colony's arms market slow tick (ArmsMarket works on t % 30 == 15 only) and, when a crewed vehicle of
+## a player died, its crew's bail-out (the army's records are taken only then, so they stay as before otherwise).
+func _arms_tick() -> void:
+	var recs := PackedInt32Array()
+	if _bail_wait:
+		_bail_wait = false
+		if army != null and army.veh != null:
+			recs = army.veh.take_bailouts()
+	for p in players:
+		var c = p.colony
+		if c == null:
+			continue
+		if c.mil != null and not c.mil.bail_wait.is_empty():
+			CA.bail_out(c, army, recs, p.pid, tick)
+		if tick % ArmsMarket.SLOW_TICKS == ArmsMarket.SLOW_PHASE:
+			CA.arms_tick(c, tick, army)
+
 ## barracks.gd B4: an army row died; a soldier's colonist leaves its colony (pop, household, family counts).
 ## raids.gd H6 wipe: the last man of a raid's last squad fell = the party is resolved (no survivors; its loot is lost).
 func _on_army_dead(u: int, fac: int, cause: String) -> void:
@@ -2745,6 +2768,8 @@ func _on_army_dead(u: int, fac: int, cause: String) -> void:
 	var pl = player(AD.faction_pid(fac))
 	if pl != null and pl.colony != null and pl.colony.mil != null:
 		CA.on_unit_dead(pl.colony, u, cause)
+		if pl.colony.mil != null and not pl.colony.mil.bail_wait.is_empty():
+			_bail_wait = true   # v0.2.1 L5: a crewed vehicle died; _arms_tick lets its crew out this tick
 
 ## raids.gd H7: player squads at bandit camps (every 30 ticks, only while unit rows and camps exist). A live camp with
 ## a live player squad within CAMP_TOUCH_TILES (leader tile, Chebyshev; the nearest, lowest squad id on a tie) gets

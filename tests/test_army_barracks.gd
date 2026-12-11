@@ -5,6 +5,7 @@ extends RefCounted
 const B = preload("res://sim/army/barracks.gd")
 const CA = preload("res://sim/colony_army.gd")
 const Defs = preload("res://sim/defs.gd")
+const Arms = preload("res://sim/army/arms.gd")
 
 class FakeSquads:
 	var n := 0
@@ -44,6 +45,7 @@ class FakeArmy:
 class FakeColony:
 	var agents: Array = []
 	var mil = null
+	var arms = null
 	var tech = null
 	var by_id := {}
 	func building(id: int):
@@ -53,6 +55,9 @@ const BID := 500
 
 static func _colony(n_idle: int, n_busy: int = 0, n_kids: int = 0):
 	var c := FakeColony.new()
+	c.arms = Arms.new()     # L5: classes take their kit at enlist; stock plenty of everything
+	for it in Arms.ARMS_COUNT:
+		c.arms.add(it, 0, 1000)
 	c.by_id[BID] = {"id": BID, "kind": "barracks", "done": true, "workers": 0}
 	c.by_id[600] = {"id": 600, "kind": "farm", "done": true, "workers": n_busy}
 	var id := 1
