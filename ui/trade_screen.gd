@@ -63,6 +63,10 @@ var _empty_card: Control
 var deals_box: VBoxContainer
 var deals_scroll: ScrollContainer        # the deal rows: DEAL_ROWS tall when the panel fits above the menu bar, else less (scrolls)
 var _fit_key := ""
+var lever_scroll: ScrollContainer        # v0.2.1: the lever tables: all rows when the panel fits above the menu bar, else less (scrolls)
+var _lever_cols: Control                 # the tables inside lever_scroll (its min height = every visible row)
+var _lever_card: Control                 # the levers card in the middle row (beside the civ column)
+var _civ_col: Control
 var no_deals_label: Label
 var defaults_button: Button
 var civ_cards: Array = []                # one Control per met civ, met_ids() order (tests)
@@ -157,15 +161,26 @@ func _fit() -> void:
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
 	var want := (news_box if _news_on else deals_box).get_combined_minimum_size().y
-	var other := panel.get_combined_minimum_size().y - deals_scroll.custom_minimum_size.y
-	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	var lever_want := _lever_cols.get_combined_minimum_size().y
+	var lever_cmin := lever_scroll.custom_minimum_size.y
+	var mid_min := maxf(_civ_col.get_combined_minimum_size().y, _lever_card.get_combined_minimum_size().y)
+	var chrome := _lever_card.get_combined_minimum_size().y - lever_cmin   # the card without its rows
+	var other := panel.get_combined_minimum_size().y - deals_scroll.custom_minimum_size.y - mid_min
+	var civ_min := _civ_col.get_combined_minimum_size().y
+	var key := "%s|%d|%d|%d|%d|%d" % [vp, int(want), int(lever_want), int(other), int(chrome), int(civ_min)]
 	if key == _fit_key:
 		return
 	_fit_key = key
 	root.offset_bottom = -reserve
 	deals_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	# v0.2.1: 22 goods make the lever tables 11 rows tall: the deals keep at least 2 rows, the levers take what is left
+	# (every row when it fits, else at least 4 and they scroll), then the deals take the rest
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	deals_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, 2 * ROW_H * k), want)))
+	var deals_min := minf(want, 2 * ROW_H * k)
+	var lev := floorf(clampf(avail - deals_min - chrome, minf(lever_want, 4 * ROW_H * k), lever_want))
+	lever_scroll.custom_minimum_size = Vector2(0, lev)
+	var mid_h := maxf(civ_min, chrome + lev)
+	deals_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail - mid_h, deals_min, want)))
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -568,6 +583,7 @@ func _build_civ_column(mid: Control) -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_min(left, Vector2(120, 0))
 	mid.add_child(left)
+	_civ_col = left
 	civ_head = _label(left, "Civilizations", HEADING)
 	civ_scroll = ScrollContainer.new()
 	civ_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -603,9 +619,17 @@ func _build_levers(mid: Control) -> void:
 	var hint := _wrap(v, "Traders bring goods you have less of than you keep, and take only the extra.", DIM)
 	hint.tooltip_text = "Goods promised to haulers are never traded. What arrives must fit in your storage."
 	hint.mouse_filter = Control.MOUSE_FILTER_PASS
+	lever_scroll = ScrollContainer.new()   # v0.2.1: scrolls only when the 22 goods' rows don't fit (see _fit)
+	lever_scroll.name = "LeverScroll"
+	lever_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER   # wheel scrolls; no bar eats the Buy column
+	v.add_child(lever_scroll)
 	var cols := HBoxContainer.new()
 	GameTheme.set_sep(cols, 0)
-	v.add_child(cols)
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lever_scroll.add_child(cols)
+	_lever_cols = cols
+	_lever_card = card
 	var a := _lever_table(cols)
 	cols.add_child(VSeparator.new())
 	var b := _lever_table(cols)

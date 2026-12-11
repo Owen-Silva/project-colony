@@ -73,7 +73,7 @@ var _stock_labels: Array = []
 var _cap_label: Label
 var _stock_tip_key := PackedInt64Array()   # lane fix-screens: per resource (public << 32 | total) the row tip was made for
 var _shown := PackedInt32Array()           # polish-1210: the stock column's shown counts (reused: no alloc per refresh)
-var _stock_seen := PackedByteArray()       # v0.2.1: a modern good (Res >= MODERN_FROM) joins the stock column once held (sticky)
+var _modern_seen := false                  # v0.2.1: the modern goods (Res >= MODERN_FROM) join the stock column together once any is held (sticky)
 var _pack_box: Control
 var _pack_head: Label
 var _pack_labels: Array = []
@@ -190,15 +190,17 @@ func _init() -> void:
 	_cap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cap_label.modulate = Color(1, 1, 1, 0.8)
 	var stock_grid := _res_grid(stock_box)
-	for r in Defs.RES_COUNT:                   # every resource always listed here (zero = dimmed), see refresh()
-		_stock_labels.append(_res_row(stock_grid, goods, r))
+	_stock_labels.resize(Defs.RES_COUNT)
+	for r: int in grid_order():                # every classic resource always listed here (zero = dimmed), see refresh()
+		_stock_labels[r] = _res_row(stock_grid, goods, r)
 	var pack_panel := _side_box(side)
 	_pack_box = pack_panel.get_parent() as Control
 	_pack_head = _label(pack_panel, "Pack", 20)
 	_pack_head.add_theme_color_override("font_color", HEADING)
 	var pack_grid := _res_grid(pack_panel)
-	for r in Defs.RES_COUNT:
-		_pack_labels.append(_res_row(pack_grid, goods, r))
+	_pack_labels.resize(Defs.RES_COUNT)
+	for r: int in grid_order():
+		_pack_labels[r] = _res_row(pack_grid, goods, r)
 
 	var bar_row := CenterContainer.new()
 	_recent_row = bar_row
@@ -320,16 +322,14 @@ func refresh(sim) -> void:
 	for r in Defs.RES_COUNT:              # a count is the PUBLIC share (a site takes only that share), families' extra in the tip
 		var n0 := int(c.stock[r])
 		_shown[r] = clampi(int(cit.public_stock(r)), 0, n0) if cit != null else n0
+		if r >= MODERN_FROM and n0 > 0:
+			_modern_seen = true
 		top = maxi(top, _shown[r])
 	var kf: int = K_FROM_BIG if top >= 10000 else 10000   # polish-1210: one style down the column ("9.9k" over "10k", never "9999")
 	for r in Defs.RES_COUNT:
 		var n := int(c.stock[r])
 		var shown := _shown[r]
-		if _stock_seen.size() != Defs.RES_COUNT:
-			_stock_seen.resize(Defs.RES_COUNT)
-		if n > 0:
-			_stock_seen[r] = 1
-		_show_amount(_stock_labels[r], r, shown, r < MODERN_FROM or _stock_seen[r] == 1, kf)
+		_show_amount(_stock_labels[r], r, shown, r < MODERN_FROM or _modern_seen, kf)
 		var key := (shown << 32) | n if cit != null else -1
 		if _stock_tip_key.size() != Defs.RES_COUNT:
 			_stock_tip_key.resize(Defs.RES_COUNT)
@@ -343,6 +343,8 @@ func refresh(sim) -> void:
 			tip = "%s: %d public, yours to build with" % [String(Defs.RES_NAMES[r]).capitalize(), shown]
 			if n > shown:
 				tip += "\nFamilies hold %d more: theirs, the government can't use them." % (n - shown)
+		elif r >= MODERN_FROM:
+			tip = String(Defs.RES_NAMES[r]).capitalize()   # the name may be trimmed in the row
 		if row.tooltip_text != tip:
 			row.tooltip_text = tip
 	var tot := int(c.stock_total())
@@ -832,6 +834,24 @@ func _side_box(parent: Control) -> VBoxContainer:
 	return v
 
 const MODERN_FROM := 15   # v0.2.1: Res SALTPETER..ENGINE: hidden in both columns until held (the 15 classic goods keep their layout)
+## v0.2.1: grid order of the modern goods after the 15 classic ones (two per row, the 15 classic ones end on a left
+## cell): Steel fills the right cell beside Parts, then the long names (Saltpeter, Gunpowder, Explosive) sit in the
+## left column (as wide as Cut Stone) and the short ones (Oil, Fuel, Engine) in the right one, so the side column
+## keeps its 15-good width (the catalog beside it keeps every group above the fold). They show together (stock).
+const MODERN_ORDER := [16, 15, 17, 19, 18, 20, 21]
+
+## Child order of the stock / pack grids: the classic goods, then MODERN_ORDER (any good not in it at the end).
+static func grid_order() -> Array:
+	var out: Array = []
+	for r in mini(MODERN_FROM, Defs.RES_COUNT):
+		out.append(r)
+	for r: int in MODERN_ORDER:
+		if r < Defs.RES_COUNT:
+			out.append(r)
+	for r in range(MODERN_FROM, Defs.RES_COUNT):
+		if not out.has(r):
+			out.append(r)
+	return out
 
 ## Two resources per row. Tight rows (2 px apart): with 15 resources the stock and pack boxes must still fit the
 ## side column at 1280x720 (tests/test_uifix2.gd: scene_test_catalog_fills_panel_and_fits).
@@ -845,7 +865,7 @@ func _res_grid(parent: Control) -> GridContainer:
 
 ## Pack: resources you carry none of are hidden (the four basics always show). Colony stock (`all`): every
 ## classic resource always shows, zero dimmed, so the box lists the whole economy; a modern good (MODERN_FROM..)
-## joins once the colony has held it (refresh passes `all` for it from then on).
+## joins (all 7 at once) once the colony has held any (refresh passes `all` for them from then on).
 func _show_amount(l: Label, r: int, n: int, all: bool = false, k_from: int = 10000) -> void:
 	l.text = short_num(n, k_from)
 	var row := l.get_parent() as Control
@@ -882,6 +902,8 @@ func _res_row(parent: Control, goods: Array, r: int) -> Label:
 	h.add_child(ic)
 	var nm := _label(h, String(Defs.RES_NAMES[r]).capitalize(), 15)
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if r >= MODERN_FROM:                    # v0.2.1: never widens its column ("Gunpowder" is a hair wider than "Cut Stone"):
+		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS   # trimmed to the cell, full name in the row tip
 	var c := _label(h, "0", 16)
 	c.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	return c

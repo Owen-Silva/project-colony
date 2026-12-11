@@ -260,11 +260,9 @@ func refresh(sim) -> void:
 		var on := n > 0 or r < 4
 		(_stock[r] as Label).get_parent().visible = on
 		shown_n += int(on)
-	# v0.2.1: past 16 goods (the 7 modern ones in stock) the grid goes 3 wide, so the column stays as tall as the old
-	# 15-good one and the Families card's Immigration row + pull line still fit at 720p
-	var cols := 3 if shown_n > 16 else 2
-	if _stock_grid != null and _stock_grid.columns != cols:
-		_stock_grid.columns = cols
+	# v0.2.1: past 16 goods (the 7 modern ones in stock) the grid goes 3 wide with icons + counts only (the name in the
+	# row's tip), so the column stays as tall AND as wide as the old 15-good one and the Families card fits at 720p
+	_set_compact(shown_n > 16)
 	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
 	var food := int(c.stock[Defs.Res.FOOD])
 	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)
@@ -319,6 +317,21 @@ func _make_cit_marks() -> void:
 		fc.tooltip_text = StorageScreen.FAMILY_TIP
 		(_stock[r] as Label).get_parent().add_child(fc)    # after the count, in the row
 		fam_cells.append(fc)
+
+## v0.2.1: compact stock grid (3 wide, icon + count, the good's name in the row tip) or the classic one (2 wide, named).
+func _set_compact(on: bool) -> void:
+	if _stock_grid == null:
+		return
+	var cols := 3 if on else 2
+	if _stock_grid.columns == cols:
+		return
+	_stock_grid.columns = cols
+	for r in _stock.size():
+		var h := (_stock[r] as Label).get_parent() as Control
+		(h.get_child(1) as Control).visible = not on          # the name label (icon, name, count[, family cell])
+		GameTheme.set_min(h, Vector2.ZERO if on else Vector2(150, 0) / 2.0)
+		h.tooltip_text = String(Defs.RES_NAMES[r]).capitalize() if on else ""
+		h.mouse_filter = Control.MOUSE_FILTER_PASS
 
 ## kind -> [built, sites, workers, worker cap] for every kind present.
 static func building_counts(colony) -> Dictionary:

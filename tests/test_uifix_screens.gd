@@ -258,11 +258,15 @@ func scene_test_uifix_trade_fits_and_columns_align(t) -> void:
 		_layout(tr.root)
 		_check_fits(t, "trade", Vector2(vp), tr.panel)
 		var k := float(GameTheme.scale_for(Vector2(vp)))
-		for half in [range(0, TradeScreen.SPLIT), range(TradeScreen.SPLIT, Defs.RES_COUNT)]:
+		for left in [true, false]:                # one lever table at a time (TradeScreen._left_col), shown rows only
 			var xs := {}
-			for r in half:
+			for r in Defs.RES_COUNT:
+				if TradeScreen._left_col(r) != left:
+					continue
 				var lv: Dictionary = tr.levers[r]
 				var have: Label = lv.have
+				if not have.is_visible_in_tree():
+					continue
 				var minus: Button = lv.minus
 				var plus: Button = lv.plus
 				var hr := have.get_global_rect()
