@@ -20,7 +20,11 @@ extends RefCounted
 ## - Fast paths (wire-b7, derived, never saved or hashed): `any_queued` (some order was ever pushed) and `posted` (some
 ##   post was ever set; army.gd from_dict recomputes it from the loaded squads). tick() returns at once while both
 ##   are false; army.gd reads `posted` once a tick so it skips its post / leash reads while no squad has a post.
-## - PvP relations lane: a player squad starts PvP only while orders.pvp_intent(sq) (attack/engage/guard).
+## - PvP relations lane: a player squad starts PvP only while orders.pvp_intent(sq) (attack/engage/guard/blockade).
+## - v0.2.1 map-command lane: SCOUT (sweep a disc with a fixed waypoint pattern, revealing its owner's fog, then
+##   hold; returns fire but never chases) and BLOCKADE (form a short line across a spot and hold it; while it is
+##   manned, units HOSTILE to the squad cannot step onto the line's tiles: army._enter reads `blk`). Appended at the
+##   end of Kind / OPS so no saved value moves. Neither order ever runs in a fixture, so fixtures hash as before.
 ## Commands carry ints; JSON turns them into floats, so every field is cast with int() (as commands_army.gd).
 
 const AD = preload("res://sim/army/army_defs.gd")
@@ -51,10 +55,17 @@ const PATROL_LOOP := true                # patrol waypoints cycle while only pat
 const MULTI_SPREAD := true               # several squads ordered to one point stand side by side
 const STANDING_YIELDS := true            # hold-forever / guard / patrol give way to an order queued behind
 const PVP_NEEDS_INTENT := true           # only attack / engage / guard orders start a fight with a player
+const SCOUT_R_DEFAULT := 10              # tiles: scout area radius when the order gives none
+const SCOUT_R_MAX := 32
+const SCOUT_SIGHT := 10                  # tiles: fog a scouting squad uncovers round its centre (soldiers else reveal none)
+const SCOUT_INNER_FROM := 2 * SCOUT_SIGHT  # radius past which the sweep adds an inner ring at r / 2
+const BLOCKADE_HALF_DEFAULT := 3         # tiles: half-length of a clicked (not dragged) blockade line
+const BLOCKADE_HALF_MAX := 6             # tiles: a dragged line is cut to at most 2 * 6 + 1 tiles
+const BLOCKADE_POST_R := 3               # tiles: post radius of a blockade (it fights what comes into reach)
 
-enum Kind { MOVE, ATTACK, ENGAGE, HOLD, PATROL, RETREAT, GUARD }
-const KIND_NAMES := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard"]
-const OPS := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard", "stop", "idle", "fire_area"]
+enum Kind { MOVE, ATTACK, ENGAGE, HOLD, PATROL, RETREAT, GUARD, SCOUT, BLOCKADE }
+const KIND_NAMES := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard", "scout", "blockade"]
+const OPS := ["move", "attack", "engage", "hold", "patrol", "retreat", "guard", "stop", "idle", "fire_area", "scout", "blockade"]
 const F_KIND := 0
 const F_X := 1
 const F_Y := 2
@@ -81,6 +92,11 @@ var sn := PackedInt32Array()     # member count the slot cache was built for, -1
 var sl := PackedInt32Array()     # cap * NMAX slot index per member index
 var any_queued := false          # some order was pushed since creation / load (sticky; derived, never saved)
 var posted := false              # some post was set since creation / load (sticky; derived; army.gd from_dict sets it)
+# blockades (derived from the saved queues, never saved or hashed; rebuilt at the end of tick() when dirty):
+var blk := {}                    # tile key (ty * WORLD_W + tx) -> faction of the manned blockade on it
+var blk_on := false              # blk is non-empty (army._enter's one-bool fast path)
+var _blk_any := false            # some blockade order was pushed since creation / load (sticky)
+var _blk_dirty := false
 var _ids := PackedInt32Array()
 var _sids := PackedInt32Array()
 var _roles := PackedInt32Array()
@@ -117,9 +133,12 @@ static func validate(cmd: Dictionary) -> String:
 		return "bad order field"
 	var x := int(cmd.get("x", -1))
 	var y := int(cmd.get("y", -1))
-	if (op == "move" or op == "engage" or op == "patrol" or op == "guard" or op == "fire_area") and x < 0:
+	if (op == "move" or op == "engage" or op == "patrol" or op == "guard" or op == "fire_area" or op == "scout" \
+			or op == "blockade") and x < 0:
 		return "no destination"
 	if x >= 0 and (y < 0 or y >= Defs.WORLD_H):
+		return "bad destination"
+	if op == "blockade" and int(cmd.get("x2", -1)) >= 0 and (int(cmd.get("y2", -1)) < 0 or int(cmd.get("y2", -1)) >= Defs.WORLD_H):
 		return "bad destination"
 	if op == "attack" and int(cmd.get("target", -1)) < 0:
 		return "no target"
@@ -128,6 +147,8 @@ static func validate(cmd: Dictionary) -> String:
 		return "bad guard radius"
 	if op == "hold" and (arg < 0 or arg > HOLD_TICKS_MAX):
 		return "bad hold time"
+	if op == "scout" and (arg < 0 or arg > SCOUT_R_MAX):
+		return "bad scout radius"
 	return ""
 
 ## "" when player `by` may order every squad in ids (< 0 = the world / AI: always).
@@ -194,6 +215,35 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 	var arg := int(cmd.get("arg", 0))
 	if kind == Kind.GUARD and arg == 0:
 		arg = GUARD_R_DEFAULT
+	if kind == Kind.SCOUT:
+		arg = SCOUT_R_DEFAULT if arg == 0 else arg
+		tgt = 0          # F_TGT of a scout record = index of its current sweep waypoint
+	var bh := Vector2i.ZERO      # blockade: half-vector (tiles) from the line's middle to its second end
+	if kind == Kind.BLOCKADE:
+		tgt = -1
+		arg = 0
+		if x2 >= 0:
+			var hx := posmod(x2 - x + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+			bh = Vector2i(hx / 2, (y2 - y) / 2)
+		if bh == Vector2i.ZERO:
+			# a click (or a drag too short to make a line): a line across the squad's way to the spot
+			x2 = -1
+			y2 = -1
+			var cb := _centre(army, _ids[0])
+			var fb := 6
+			if cb.x >= 0:
+				fb = Formations.facing_to(Defs.wrap_delta_sub(x * SUB + SUB / 2, cb.x), y * SUB + SUB / 2 - cb.y)
+			var sb := posmod(fb + 2, 8)
+			bh = Vector2i((int(Formations.DIR_X[sb]) * BLOCKADE_HALF_DEFAULT + 128) >> 8,
+					(int(Formations.DIR_Y[sb]) * BLOCKADE_HALF_DEFAULT + 128) >> 8)
+		var bm := maxi(absi(bh.x), absi(bh.y))
+		if bm > BLOCKADE_HALF_MAX:
+			bh = Vector2i(bh.x * BLOCKADE_HALF_MAX / bm, bh.y * BLOCKADE_HALF_MAX / bm)
+		if x2 < 0:
+			x2 = posmod(x + bh.x, Defs.WORLD_W)     # the drag facing below sees the line, its middle stays at (x, y)
+			y2 = clampi(y + bh.y, 0, Defs.WORLD_H - 1)
+			x = posmod(x - bh.x, Defs.WORLD_W)
+			y = clampi(y - bh.y, 0, Defs.WORLD_H - 1)
 	if kind == Kind.ATTACK and (tgt >= army.n or not army.is_live(tgt)):
 		return "no target"
 	var face := -1
@@ -245,7 +295,12 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 		if qfac[sq] < 0:
 			qfac[sq] = S.faction[sq]
 		var was := ql[sq]
-		_push(sq, kind, tx, ty, x2, y2, tgt, arg, face)
+		if kind == Kind.BLOCKADE:
+			# the record keeps the line's middle (x, y) and its second end (x2, y2); the first end mirrors it
+			_blk_any = true
+			_push(sq, kind, tx, ty, posmod(tx + bh.x, Defs.WORLD_W), clampi(ty + bh.y, 0, Defs.WORLD_H - 1), -1, 0, face)
+		else:
+			_push(sq, kind, tx, ty, x2, y2, tgt, arg, face)
 		if kind == Kind.PATROL and was == 0:
 			var c := _centre(army, sq)
 			if c.x >= 0:
@@ -304,6 +359,8 @@ func clear(sq: int) -> void:
 	fc[sq] = 0
 	qfac[sq] = -1
 	sn[sq] = -1
+	if _blk_any:
+		_blk_dirty = true
 
 func queue_len(sq: int) -> int:
 	return ql[sq] if sq >= 0 and sq < cap else 0
@@ -316,7 +373,7 @@ func pvp_intent(sq: int) -> bool:
 	if not PVP_NEEDS_INTENT:
 		return true
 	var k := head_kind(sq)
-	return k == Kind.ATTACK or k == Kind.ENGAGE or k == Kind.GUARD
+	return k == Kind.ATTACK or k == Kind.ENGAGE or k == Kind.GUARD or k == Kind.BLOCKADE
 
 # --- Running orders -------------------------------------------------------------------------------------
 
@@ -388,8 +445,15 @@ func _start(army, sq: int) -> void:
 		Kind.GUARD:
 			_set_post(S, sq, tx, ty, q[b + F_ARG] * SUB)
 			army.set_order(sq, AD.Op.ENGAGE, tx, ty)
-		Kind.HOLD:
-			_set_post(S, sq, tx, ty, HOLD_R * SUB)
+		Kind.SCOUT:
+			S.post_x[sq] = -1
+			S.post_y[sq] = -1
+			var w := scout_wp(b, q[b + F_TGT])
+			army.set_order(sq, AD.Op.MOVE, w.x, w.y)
+		Kind.HOLD, Kind.BLOCKADE:
+			_set_post(S, sq, tx, ty, (BLOCKADE_POST_R if k == Kind.BLOCKADE else HOLD_R) * SUB)
+			if k == Kind.BLOCKADE:
+				_blk_dirty = true
 			var dx := Defs.wrap_delta_sub(tx * SUB + SUB / 2, c.x) if c.x >= 0 else 0
 			var dy := ty * SUB + SUB / 2 - c.y if c.x >= 0 else 0
 			if dx * dx + dy * dy > ARRIVE_R * ARRIVE_R:
@@ -433,6 +497,33 @@ func _check(army, sq: int) -> void:
 					done = true
 			Kind.GUARD:
 				done = STANDING_YIELDS and ql[sq] > 1
+			Kind.SCOUT:
+				_scout_reveal(army, sq)
+				if ph[sq] == 1:
+					done = STANDING_YIELDS and ql[sq] > 1
+				else:
+					_scout_no_chase(army, sq)
+					if _travel_done(army, sq, false):
+						var i := q[b + F_TGT]
+						if i >= scout_n(q[b + F_ARG]) - 1:
+							ph[sq] = 1      # swept: hold the middle of the area
+							st[sq] = army.now
+							_set_post(S, sq, q[b + F_X], q[b + F_Y], HOLD_R * SUB)
+							army.set_order(sq, AD.Op.HOLD, q[b + F_X], q[b + F_Y])
+						else:
+							q[b + F_TGT] = i + 1
+							bd[sq] = BIG
+							bt[sq] = army.now
+							var w := scout_wp(b, i + 1)
+							army.set_order(sq, AD.Op.MOVE, w.x, w.y)
+			Kind.BLOCKADE:
+				if ph[sq] == 1:
+					done = STANDING_YIELDS and ql[sq] > 1
+				elif _travel_done(army, sq, fighting):
+					ph[sq] = 1      # on the line: from now on hostiles cannot cross it
+					st[sq] = army.now
+					_blk_dirty = true
+					army.set_order(sq, AD.Op.HOLD, q[b + F_X], q[b + F_Y])
 			Kind.HOLD:
 				if ph[sq] == 1:
 					var hold_t := q[b + F_ARG]
@@ -471,6 +562,8 @@ func _advance(army, sq: int, k: int) -> void:
 	var parg := q[b + F_ARG]
 	qh[sq] = (qh[sq] + 1) % QMAX
 	ql[sq] -= 1
+	if k == Kind.BLOCKADE:
+		_blk_dirty = true
 	if k == Kind.PATROL and PATROL_LOOP and ql[sq] > 0:
 		var all_patrol := true
 		for i in ql[sq]:
@@ -492,6 +585,8 @@ func _advance(army, sq: int, k: int) -> void:
 			var hy: int = S.oy[sq] / SUB
 			_set_post(S, sq, hx, hy, HOLD_R * SUB)
 			army.set_order(sq, AD.Op.HOLD, hx, hy)
+	elif k == Kind.SCOUT or k == Kind.BLOCKADE:
+		_set_post(S, sq, px, py, HOLD_R * SUB)      # (only when told to stop by a queued order that then ended)
 	elif k == Kind.MOVE or k == Kind.ENGAGE or k == Kind.RETREAT:
 		_set_post(S, sq, px, py, IDLE_POST_R * SUB)
 		if k == Kind.RETREAT:
@@ -516,6 +611,119 @@ func tick(army, now: int) -> void:
 	for sq in range(posmod(-now, CHECK_EVERY), n, CHECK_EVERY):
 		if ql[sq] > 0 or (posted and army.squads.post_x[sq] >= 0):
 			_check(army, sq)
+	if _blk_dirty:
+		_blk_rebuild(army)
+
+# --- Scout / blockade -------------------------------------------------------------------------------------
+
+## Number of sweep waypoints of a scout of radius r: the middle, a ring of 8 at r (plus one of 8 at r / 2 when r
+## is past SCOUT_INNER_FROM), and the middle again (where it then holds).
+static func scout_n(r: int) -> int:
+	return 18 if r > SCOUT_INNER_FROM else 10
+
+## Waypoint i (tiles) of the scout record at q offset b. Fixed pattern: middle, inner ring, outer ring, middle.
+## The rings start east and go round in Formations.DIR order (integers only).
+func scout_wp(b: int, i: int) -> Vector2i:
+	return scout_point(q[b + F_X], q[b + F_Y], q[b + F_ARG], i)
+
+static func scout_point(cx: int, cy: int, r: int, i: int) -> Vector2i:
+	var n := scout_n(r)
+	if i <= 0 or i >= n - 1:
+		return Vector2i(cx, cy)
+	var rr := r
+	var d := i - 1
+	if n == 18:
+		rr = r / 2 if d < 8 else r
+		d = d % 8
+	return Vector2i(posmod(cx + ((int(Formations.DIR_X[d]) * rr + 128) >> 8), Defs.WORLD_W),
+			clampi(cy + ((int(Formations.DIR_Y[d]) * rr + 128) >> 8), 0, Defs.WORLD_H - 1))
+
+## A scouting squad uncovers its owner's fog round its centre (soldiers reveal none otherwise, so a game without a
+## scout order explores exactly as before). Idempotent: explore.reveal_disc only marks cells not yet explored.
+func _scout_reveal(army, sq: int) -> void:
+	var s = army.sim
+	if s == null:
+		return
+	var pid := AD.faction_pid(army.squads.faction[sq])
+	if pid < 0 or pid >= s.players.size():
+		return
+	var ex = s.players[pid].explore
+	if ex == null:
+		return
+	var c := _centre(army, sq)
+	if c.x >= 0:
+		ex.reveal_disc(s.world, c.x / SUB, c.y / SUB, SCOUT_SIGHT)
+
+## A scout returns fire but never chases: drop any target past a member's reach (plus a step).
+func _scout_no_chase(army, sq: int) -> void:
+	for u in army.squads.members[sq]:
+		var v: int = army.target[u]
+		if v < 0:
+			continue
+		var lim: int = army.reach_of(u, 0) + 2 * SUB
+		var dx := Defs.wrap_delta_sub(army.x[v], army.x[u])
+		var dy: int = army.y[v] - army.y[u]
+		if dx * dx + dy * dy > lim * lim:
+			army.release_target(u)
+			army.stand[u] = 0
+
+## Ends (tiles) of the blockade record at q offset b: [x1, y1, x2, y2]; the first end mirrors the second about the middle.
+func blockade_ends(b: int) -> PackedInt32Array:
+	var mx := q[b + F_X]
+	var my := q[b + F_Y]
+	var hx := posmod(q[b + F_X2] - mx + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	var hy := q[b + F_Y2] - my
+	return PackedInt32Array([posmod(mx - hx, Defs.WORLD_W), clampi(my - hy, 0, Defs.WORLD_H - 1), q[b + F_X2], q[b + F_Y2]])
+
+## Ends of squad sq's running blockade (empty when its head order is not a blockade).
+func blockade_of(sq: int) -> PackedInt32Array:
+	if head_kind(sq) != Kind.BLOCKADE:
+		return PackedInt32Array()
+	return blockade_ends(_rec(sq, 0))
+
+## True while squad sq stands on its blockade line (hostiles are kept off it).
+func blockade_manned(army, sq: int) -> bool:
+	return head_kind(sq) == Kind.BLOCKADE and ph[sq] == 1 and int(army.squads.alive[sq]) > 0
+
+## Tiles of the line (x1, y1) -> (x2, y2), 4-connected (a corner step adds the tile beside it, so nothing slips
+## through diagonally). Appends (tx, ty) pairs to out.
+static func line_tiles(x1: int, y1: int, x2: int, y2: int, out: PackedInt32Array) -> void:
+	var dx := posmod(x2 - x1 + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	var dy := y2 - y1
+	var n := maxi(absi(dx), absi(dy))
+	var px := 0
+	var py := 0
+	for i in n + 1:
+		var ox := (2 * dx * i + n) / (2 * n) if n > 0 and dx >= 0 else (-((-2 * dx * i + n) / (2 * n)) if n > 0 else 0)
+		var oy := (2 * dy * i + n) / (2 * n) if n > 0 and dy >= 0 else (-((-2 * dy * i + n) / (2 * n)) if n > 0 else 0)
+		if i > 0 and ox != px and oy != py:
+			out.append(posmod(x1 + ox, Defs.WORLD_W))
+			out.append(y1 + py)
+		out.append(posmod(x1 + ox, Defs.WORLD_W))
+		out.append(y1 + oy)
+		px = ox
+		py = oy
+
+## Rebuild `blk` from the manned blockades, squads ascending (the lowest squad keeps a shared tile).
+func _blk_rebuild(army) -> void:
+	_blk_dirty = false
+	blk.clear()
+	var n := mini(cap, int(army.squads.n))
+	var t := PackedInt32Array()
+	for sq in n:
+		if ql[sq] == 0 or not blockade_manned(army, sq):
+			continue
+		var e := blockade_ends(_rec(sq, 0))
+		t.clear()
+		line_tiles(e[0], e[1], e[2], e[3], t)
+		var f: int = army.squads.faction[sq]
+		for i in range(0, t.size(), 2):
+			if t[i + 1] < 0 or t[i + 1] >= Defs.WORLD_H:
+				continue
+			var key := t[i + 1] * Defs.WORLD_W + t[i]
+			if not blk.has(key):
+				blk[key] = f
+	blk_on = not blk.is_empty()
 
 ## army.gd's existing once-a-second hook; the queues run from tick().
 func squad_second(_army, _sq: int) -> void:
@@ -587,6 +795,10 @@ func from_dict(d: Dictionary) -> void:
 	cap = 0
 	any_queued = false
 	posted = false     # army.gd from_dict sets it from the loaded squads' posts
+	blk.clear()
+	blk_on = false
+	_blk_any = false
+	_blk_dirty = false
 	q.resize(0)
 	qh.resize(0)
 	ql.resize(0)
@@ -614,6 +826,9 @@ func from_dict(d: Dictionary) -> void:
 		for i in n:
 			var o := 9 + i * NF
 			_push(sq, int(r[o]), int(r[o + 1]), int(r[o + 2]), int(r[o + 3]), int(r[o + 4]), int(r[o + 5]), int(r[o + 6]), int(r[o + 7]))
+			if int(r[o]) == Kind.BLOCKADE:
+				_blk_any = true
+				_blk_dirty = true     # rebuilt at the next tick, before any unit steps
 		if sn[sq] >= 0:
 			var o2 := 9 + n * NF
 			for i in NMAX:
