@@ -137,6 +137,81 @@ func _headless() -> void:
 	Colony.prof_on = false
 	HostColony.prof_on = false
 	print("PCP HASH tick=%d hash=%d agents=%d" % [s.tick, s.state_hash(), c.agents.size()])
+	_agent_breakdown(c, 600)
+
+## After the hash (the run's result is already printed): col_agents split by what each colonist does this tick.
+## Replays Colony.step's agent loop alone (its per-tick budgets set as step sets them) for n ticks, timing every
+## _tick_agent call by the branch it takes, and Pathfind.find's time inside each branch. Only the colony's agents
+## move here (the rest of the sim stands still), so it is a profile, not a game.
+const ACATS := ["wait", "move", "think_carry", "think_worker", "think_idle", "think_idle_skip", "arrive", "work", "go",
+	"shelter"]
+const Pathfind = preload("res://sim/pathfind.gd")
+func _agent_breakdown(c, n: int) -> void:
+	var us := {}
+	var pf := {}
+	var cnt := {}
+	for k in ACATS:
+		us[k] = 0
+		pf[k] = 0
+		cnt[k] = 0
+	var tk_by := {}
+	var total := 0
+	var now: int = s.tick
+	for i in n:
+		now += 1
+		c.tick = now
+		c._paths_left = Colony.PATHS_PER_TICK
+		c._cap_hold = -1
+		c._idle_left = Colony.IDLE_THINKS_PER_TICK
+		var t_all := Time.get_ticks_usec()
+		for a in c.agents:
+			var k := ""
+			var tkk: String = String(a.task.get("k", ""))
+			if (c.night_call and not (c.cit_fires and c.cit_host.works_late(a))) or a.down:
+				k = "shelter" if tkk != "shelter" else ""
+			if k == "":
+				if a.wait > 0:
+					k = "wait"
+				elif not a.path.is_empty():
+					k = "move"
+				elif a.task.is_empty():
+					if a.carry >= 0:
+						k = "think_carry"
+					elif a.b != 0:
+						k = "think_worker"
+					elif c._idle_left == 0:
+						k = "think_idle_skip"
+					else:
+						k = "think_idle"
+				elif a.task.get("mv", false):
+					k = "arrive"
+				elif a.task.get("w", false):
+					k = "work"
+				else:
+					k = "go"
+			var p0: int = Pathfind.usec_total
+			var t0 := Time.get_ticks_usec()
+			c._tick_agent(a)
+			var dt := Time.get_ticks_usec() - t0
+			us[k] += dt
+			pf[k] += Pathfind.usec_total - p0
+			cnt[k] += 1
+			if k == "go" or k == "arrive" or k == "work":
+				var kk := k + ":" + tkk
+				if not tk_by.has(kk):
+					tk_by[kk] = [0, 0]
+				tk_by[kk][0] += dt
+				tk_by[kk][1] += 1
+		total += Time.get_ticks_usec() - t_all
+		c._idle_left = -1
+	print("PCP AGENTS ticks=%d total_us_per_tick=%d" % [n, total / n])
+	for k in ACATS:
+		print("PCP ACAT %s us_per_tick=%d calls_per_tick=%.1f us_per_call=%.1f pathfind_us_per_tick=%d" % [k, us[k] / n,
+			float(cnt[k]) / n, float(us[k]) / maxi(1, cnt[k]), pf[k] / n])
+	var ks := tk_by.keys()
+	ks.sort_custom(func(x, y): return tk_by[x][0] > tk_by[y][0])
+	for kk in ks.slice(0, 12):
+		print("PCP ATASK %s us_per_tick=%d calls_per_tick=%.1f" % [kk, tk_by[kk][0] / n, float(tk_by[kk][1]) / n])
 
 # --- windowed -------------------------------------------------------------------------------------------------------
 
@@ -266,9 +341,14 @@ func _process(d: float) -> bool:
 				for ch in main.world_root.get_children():
 					if ch is CanvasItem:
 						_layers.append(ch)
+				_layers.append(null)                          # control: nothing hidden (a drift check)
+				var gc = main.get_node_or_null(^"GoalCards")
+				if gc != null:
+					_layers.append(gc)                        # run 1: hiding it read -91 ms (last in order); check first
 				for ch in main.get_children():
 					if (ch is CanvasLayer) or (ch is CanvasItem and ch != main.world_root):
 						_layers.append(ch)
+				_layers.append(null)                          # control again at the end
 			else:
 				_set_case()
 				_stage = "warm"
@@ -288,14 +368,19 @@ func _process(d: float) -> bool:
 				_report("layers_base speed=1x zoom=0.5")
 			else:
 				var n := maxf(1.0, _frames.size())
-				print("PCP LAYER hidden=%s avg_ms=%.2f saves_ms=%.2f draw_calls=%d prims=%d" % [
-					_layers[_layer].name, _avg_ms(), _base_ms - _avg_ms(), int(_acc.dc / n), int(_acc.prim / n)])
-				_layers[_layer].visible = true
+				var L = _layers[_layer]
+				print("PCP LAYER hidden=%s avg_ms=%.2f saves_ms=%.2f draw_calls=%d prims=%d tick=%d world=%s title=%s modal=%s playing=%s cam=%s" % [
+					"(none)" if L == null else String(L.name), _avg_ms(), _base_ms - _avg_ms(), int(_acc.dc / n),
+					int(_acc.prim / n), s.tick, main.world_root.visible, main.title.visible, main._modal(),
+					main.playing, main.camera.position])
+				if L != null:
+					L.visible = true
 			_layer += 1
 			if _layer >= _layers.size():
 				print("PCP DONE tick=%d" % s.tick)
 				return true
-			_layers[_layer].visible = false
+			if _layers[_layer] != null:
+				_layers[_layer].visible = false
 			_stage = "lwarm"
 			_t = 0.0
 		return false
