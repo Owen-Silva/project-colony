@@ -298,6 +298,16 @@ func _jobs_world(jobs: bool):
 		s.step()
 	return s
 
+func _jobs_place(s, kind: String) -> int:
+	var c = s.colony
+	var p: Vector2i = Sandbox._spot(s, kind, c.home)
+	if p.x < 0:
+		return -1
+	var id: int = c.place_checked(kind, p.x, p.y)
+	if id > 0:
+		c.debug_complete(id)
+	return id
+
 static func _is_jobs_line(line: String) -> bool:
 	for p in JOBS_PREFIXES:
 		if line.begins_with(p):
@@ -306,14 +316,11 @@ static func _is_jobs_line(line: String) -> bool:
 
 func test_world_snapshot_jobs_on_lines(t) -> void:
 	var s = _jobs_world(true)
-	# A finished university: its work needs Learning 60 and a degree, which nobody in a new world holds.
+	# A finished university (its posts are open to any crew member: never "can't be staffed") and a finished arms
+	# factory (Crafting 50 and School: listed exactly when no able adult in town qualifies).
 	var c = s.colony
-	var uid := -1
-	var up: Vector2i = Sandbox._spot(s, "university", c.home)
-	if up.x >= 0:
-		uid = c.place("university", up.x, up.y)
-		if uid > 0:
-			c.debug_complete(uid)
+	var uid := _jobs_place(s, "university")
+	var fid := _jobs_place(s, "arms_factory")
 	Contract.me_override = 0
 	var on: bool = UiApi.jobs_on(s)
 	var before := _fingerprint(s)
@@ -334,13 +341,19 @@ func test_world_snapshot_jobs_on_lines(t) -> void:
 	t.check(text.contains("for sale") and text.contains("for rent"), "houses for sale / rent missing")
 	t.check(text.contains("degreed"), "schooled / degreed counts missing")
 	t.check(text.length() <= WorldSnapshot.MAX, "jobs-on snapshot over the cap: %d" % text.length())
-	t.check(uid > 0, "could not place a university")
-	if uid > 0:
-		var stuck := false
-		for l in lines:
-			stuck = stuck or (String(l).begins_with("Can't be staffed") and String(l).contains("University")
-				and String(l).contains("a degree"))
-		t.check(stuck, "a finished university nobody can staff is not reported with its reason")
+	t.check(uid > 0 and fid > 0, "could not place the university / arms factory (%d, %d)" % [uid, fid])
+	var stuck_line := ""
+	for l in lines:
+		if String(l).begins_with("Can't be staffed"):
+			stuck_line = String(l)
+	t.check(not stuck_line.contains(WorldSnapshot._bname("university")), "an open post listed as unstaffable: " + stuck_line)
+	if fid > 0:
+		var n := 0
+		for a in c.agents:
+			if a != null and int(a.get("ls", 0)) == 0:
+				n += int(c.cit.jobs_qualifies(int(a.id), "arms_factory"))
+		var listed := stuck_line.contains(WorldSnapshot._bname("arms_factory") + " (needs " + UiApi.needs_text("arms_factory"))
+		t.check(listed == (n == 0), "arms factory listed %s but %d adults qualify: %s" % [listed, n, stuck_line])
 	print("JOBS SNAPSHOT SAMPLE BEGIN")
 	for l in lines:
 		if _is_jobs_line(String(l)):

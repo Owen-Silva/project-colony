@@ -25,6 +25,7 @@ const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const CitHost = preload("res://sim/citizens/host_colony.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
@@ -592,10 +593,11 @@ static func jobs_lines(sim) -> Array:
 		ol.append(row)
 	out.append("Open posts %d%s" % [j.op_bid.size(), (": " + "; ".join(ol) + ".") if not ol.is_empty() else "."])
 	# Buildings whose work asks for a qualification nobody in town holds: they stay unstaffed until someone does
+	# (school, university and clinic posts are open to any crew member: CitHost.OPEN_POST_KINDS, never listed)
 	var stuck := {}
 	for bid in kinds:
 		var kind: String = kinds[bid]
-		if stuck.has(kind) or UiApi.needs_text(kind) == "":
+		if stuck.has(kind) or CitHost.OPEN_POST_KINDS.has(kind) or UiApi.needs_text(kind) == "":
 			continue
 		if _qualified(cit, adults, kind) == 0:
 			stuck[kind] = UiApi.needs_text(kind)
