@@ -175,3 +175,254 @@ static func pin(army, defences) -> void:
 			var reach: int = defences.garrison_reach(u)
 			defences.garrison_remove(u)
 			garrison_out(army, u, reach)
+
+# --- v0.2.1 L11: arms, retrain, wall upgrades, landmines (army-modern s7) ---------------------------------------
+# Colony-side PLAYER commands (Commands.SCOPE). Sim._apply runs them on the acting colony: apply_v021 for all but
+# "retrain" (Sim calls ColonyArmy.retrain after validate_v021). Every one returns "" or the refusal reason, which the
+# Sim shows as "Can't <verb>: <reason>." to the sender only. Ints arrive as JSON floats: every field goes through
+# int(). Items are an Arms id (int) or its enum name ("RIFLE", "landmine"; case-insensitive).
+
+const ArmsScr = preload("res://sim/army/arms.gd")
+
+const TYPES_V021 := ["arms_order", "arms_offer", "arms_request", "arms_deal", "retrain", "wall_upgrade",
+	"wall_upgrade_cancel", "mine"]
+const ARMS_ORDER_OPS := ["add", "remove", "reorder", "keep"]
+const ARMS_OFFER_OPS := ["accept", "decline"]
+const ARMS_REQUEST_OPS := ["post", "cancel", "pick", "auto"]
+const ARMS_DEAL_OPS := ["cancel"]
+const RETRAIN_MAX := 64        # soldier ids per retrain command
+const MINE_TECH := "explosives"
+
+## Public workshops' arms queue: add {item, n, keep}, remove {row}, reorder {row, to}, keep {row, keep}.
+static func arms_order(t: int, op: String, fields: Dictionary = {}) -> Dictionary:
+	var d := {"type": "arms_order", "tick": t, "op": op}
+	d.merge(fields)
+	return d
+
+## A family maker's offer: op accept / decline.
+static func arms_offer(t: int, id: int, op: String) -> Dictionary:
+	return {"type": "arms_offer", "tick": t, "id": id, "op": op}
+
+## post {item, count, due_day, max_price, auto} / cancel {id} / pick {id, row: 0-2 a bid, -1 public} / auto {id, on}.
+static func arms_request(t: int, op: String, fields: Dictionary = {}) -> Dictionary:
+	var d := {"type": "arms_request", "tick": t, "op": op}
+	d.merge(fields)
+	return d
+
+## Cancel a deal (before the maker starts, or 2+ days late).
+static func arms_deal(t: int, id: int, op: String = "cancel") -> Dictionary:
+	return {"type": "arms_deal", "tick": t, "op": op, "id": id}
+
+## Soldier ids retrain to class cls (ColonyArmy.retrain: all or nothing, rank kept).
+static func retrain(t: int, ids: Array, cls: String) -> Dictionary:
+	return {"type": "retrain", "tick": t, "ids": ids.duplicate(), "cls": cls}
+
+## Order the piece at (x, y) upgraded in place to kind `to` (name or id); paid now, built by a colonist.
+static func wall_upgrade(t: int, x: int, y: int, to) -> Dictionary:
+	return {"type": "wall_upgrade", "tick": t, "x": x, "y": y, "to": to}
+
+static func wall_upgrade_cancel(t: int, x: int, y: int) -> Dictionary:
+	return {"type": "wall_upgrade_cancel", "tick": t, "x": x, "y": y}
+
+## Lay one landmine (1 LANDMINE from the armoury) at (x, y).
+static func mine(t: int, x: int, y: int) -> Dictionary:
+	return {"type": "mine", "tick": t, "x": x, "y": y}
+
+static func _num(v) -> bool:
+	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
+
+## Arms id of v (int / float id or enum name), -1 unknown.
+static func item_of(v) -> int:
+	if _num(v):
+		var i := int(v)
+		return i if ArmsScr.valid_item(i) else -1
+	if typeof(v) == TYPE_STRING or typeof(v) == TYPE_STRING_NAME:
+		return ArmsScr.Arms.keys().find(String(v).to_upper())
+	return -1
+
+## Structural check of a v0.2.1 colony command (no colony needed): "" = well formed.
+static func validate_v021(cmd: Dictionary) -> String:
+	var op := String(cmd.get("op", ""))
+	match String(cmd.get("type", "")):
+		"arms_order":
+			if not ARMS_ORDER_OPS.has(op):
+				return "unknown op"
+			if op == "add":
+				if item_of(cmd.get("item")) < 0:
+					return "bad item"
+				if not _num(cmd.get("n", 0)) or not _num(cmd.get("keep", 0)):
+					return "bad count"
+				var n := int(cmd.get("n", 0))
+				var k := int(cmd.get("keep", 0))
+				if n < 0 or k < 0 or n > ArmsScr.QTY_MAX or k > ArmsScr.QTY_MAX or (n == 0 and k == 0):
+					return "bad count"
+			else:
+				if not _num(cmd.get("row")):
+					return "no row"
+				if op == "reorder" and not _num(cmd.get("to")):
+					return "no row"
+				if op == "keep" and (not _num(cmd.get("keep")) or int(cmd.keep) < 0 or int(cmd.keep) > ArmsScr.QTY_MAX):
+					return "bad count"
+		"arms_offer":
+			if not ARMS_OFFER_OPS.has(op):
+				return "unknown op"
+			if not _num(cmd.get("id")):
+				return "no offer"
+		"arms_request":
+			if not ARMS_REQUEST_OPS.has(op):
+				return "unknown op"
+			if op == "post":
+				if item_of(cmd.get("item")) < 0:
+					return "bad item"
+				if not _num(cmd.get("count")) or not _num(cmd.get("due_day")) or not _num(cmd.get("max_price", 0)):
+					return "bad request"
+			else:
+				if not _num(cmd.get("id")):
+					return "no request"
+				if op == "pick" and not _num(cmd.get("row")):
+					return "no row"
+		"arms_deal":
+			if not ARMS_DEAL_OPS.has(op):
+				return "unknown op"
+			if not _num(cmd.get("id")):
+				return "no deal"
+		"retrain":
+			if typeof(cmd.get("ids")) != TYPE_ARRAY or (cmd.ids as Array).is_empty():
+				return "no soldiers selected"
+			if (cmd.ids as Array).size() > RETRAIN_MAX:
+				return "too many soldiers"
+			for v in cmd.ids:
+				if not _num(v):
+					return "bad soldier id"
+			if String(cmd.get("cls", "")) == "":
+				return "no class"
+		"wall_upgrade":
+			if not _num(cmd.get("x")) or not _num(cmd.get("y")):
+				return "no tile"
+			var tv = cmd.get("to")
+			var tk: int = int(tv) if _num(tv) else (Walls.kind_id(String(tv)) if typeof(tv) == TYPE_STRING else -1)
+			if tk < 0 or tk >= Walls.kind_count():
+				return "unknown wall piece"
+		"wall_upgrade_cancel", "mine":
+			if not _num(cmd.get("x")) or not _num(cmd.get("y")):
+				return "no tile"
+		_:
+			return "not an arms command"
+	return ""
+
+## Runs a v0.2.1 colony command (not "retrain") on colony c for player pid at tick now. `world` = the Sim's World
+## (mine: passable ground). "" = done, else the refusal reason (nothing changed).
+static func apply_v021(c, defences, world, cmd: Dictionary, pid: int, now: int) -> String:
+	var e := validate_v021(cmd)
+	if e != "":
+		return e
+	if c == null:
+		return "no colony"
+	var op := String(cmd.get("op", ""))
+	match String(cmd.type):
+		"arms_order":
+			var a = c.get("arms")
+			if a == null:
+				return "no armoury"
+			match op:
+				"add":
+					if int(a.queue_size()) >= ArmsScr.QUEUE_CAP:
+						return "the order list is full"
+					if a.queue_add(item_of(cmd.item), int(cmd.get("n", 0)), int(cmd.get("keep", 0))) < 0:
+						return "bad count"
+				"remove":
+					if not a.queue_remove(int(cmd.row)):
+						return "no such row"
+				"reorder":
+					if not a.queue_move(int(cmd.row), int(cmd.to)):
+						return "no such row"
+				"keep":
+					if not a.queue_set_keep(int(cmd.row), int(cmd.keep)):
+						return "no such row"
+		"arms_offer":
+			var m = c.get("arms_market")
+			var id := int(cmd.id)
+			if m == null or not m.offer_open(id):
+				return "no such offer"
+			if op == "accept":
+				if not m.accept(id):
+					return "too many open deals"
+			elif not m.decline(id):
+				return "no such offer"
+		"arms_request":
+			var m = c.get("arms_market")
+			if m == null:
+				return "no colony"
+			match op:
+				"post":
+					var it := item_of(cmd.item)
+					var why: String = m.can_post(it, int(cmd.count), int(cmd.due_day))
+					if why != "":
+						return why
+					if int(m.post(it, int(cmd.count), int(cmd.due_day), int(cmd.get("max_price", 0)), bool(cmd.get("auto", true)))) < 0:
+						return "not posted"
+				"cancel":
+					if not m.cancel(int(cmd.id)):
+						return "no such request"
+				"pick":
+					if not m.request_open(int(cmd.id)):
+						return "no such request"
+					if not m.pick(int(cmd.id), int(cmd.row)):
+						return "that choice is not open"
+				"auto":
+					if not m.set_auto(int(cmd.id), bool(cmd.get("on", true))):
+						return "no such request"
+		"arms_deal":
+			var m = c.get("arms_market")
+			if m == null or not m.deal_exists(int(cmd.id)):
+				return "no such deal"
+			if not m.cancel_deal(int(cmd.id)):
+				return "too late to cancel (or not late enough)"
+		"wall_upgrade":
+			var tv = cmd.to
+			var tk: int = int(tv) if _num(tv) else Walls.kind_id(String(tv))
+			var why: String = c.walls.can_upgrade(int(cmd.x), int(cmd.y), tk, pid)
+			if why != "":
+				return why
+			if c.get("tech") != null and not c.tech.kind_unlocked(Walls.kind_name(tk)):
+				return "not researched"
+			why = c.walls.upgrade_order(c.stock, int(cmd.x), int(cmd.y), tk, pid)
+			if why != "":
+				return why
+			if c.has_method("wupg_dirty"):
+				c.wupg_dirty()
+		"wall_upgrade_cancel":
+			var why: String = c.walls.upgrade_cancel(c.stock, int(cmd.x), int(cmd.y), pid)
+			if why != "":
+				return why
+			if c.has_method("wupg_dirty"):
+				c.wupg_dirty()
+		"mine":
+			return _lay_mine(c, defences, world, int(cmd.x), int(cmd.y), pid, now)
+	return ""
+
+static func _lay_mine(c, defences, world, x: int, y: int, pid: int, now: int) -> String:
+	var tx := posmod(x, Defs.WORLD_W)
+	if y < 0 or y >= Defs.WORLD_H:
+		return "off the map"
+	if c.get("tech") != null and not c.tech.has(MINE_TECH):
+		return "not researched"
+	if defences == null:
+		return "no defences"
+	if Defs.tile_dist(Vector2i(tx, y), c.home) > Defs.COLONY_RADIUS:
+		return "too far from your colony"
+	if world != null and not world.passable(tx, y):
+		return "the ground there is blocked"
+	var why: String = defences.can_add_trap(tx, y)
+	if why != "":
+		return why
+	var a = c.get("arms")
+	if a == null or int(a.total(ArmsScr.Arms.LANDMINE)) < Defences.MINE_REARM:
+		return "no landmine in the armoury"
+	var got: Array = a.take_best(ArmsScr.Arms.LANDMINE, Defences.MINE_REARM)
+	why = defences.add_trap(tx, y, pid, now, Defences.TRAP_MINE)
+	if why != "":   # can_add_trap passed: unreachable, but never lose the mine
+		for row in got:
+			a.add(ArmsScr.Arms.LANDMINE, int(row[0]), int(row[1]))
+		return why
+	return ""

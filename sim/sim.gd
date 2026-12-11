@@ -966,6 +966,16 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var e: String = CA.cmd_discharge(colony, army, cmd, _acting)
 			if e != "":
 				event("Can't discharge: %s." % e, _acting)
+		"arms_order", "arms_offer", "arms_request", "arms_deal", "wall_upgrade", "wall_upgrade_cancel", "mine":   # v0.2.1 L11
+			var e: String = CommandsArmy.apply_v021(colony, defences, world, cmd, _acting, tick)
+			if e != "":
+				event("Can't %s: %s." % [String(_V021_VERB.get(String(cmd.type), "do that")), e], _acting)
+		"retrain":   # v0.2.1 L11 (ColonyArmy.retrain: all or nothing, rank kept)
+			var e: String = CommandsArmy.validate_v021(cmd)
+			if e == "":
+				e = CA.retrain(colony, army, Array(_ids_sorted(cmd.ids)), String(cmd.cls), tick)
+			if e != "":
+				event("Can't retrain: %s." % e, _acting)
 		"gate_lock":   # defences.gd H4 via colony.gate_lock (it also moves the gate in / out of world.blocked)
 			var lx := int(cmd.get("x", 0))
 			var ly := int(cmd.get("y", 0))
@@ -2459,6 +2469,9 @@ static func _raid_wealth(c) -> int:
 ## raids.gd H2: an arrived party becomes BANDIT squads at its approach edge (kinds in a fixed order, at most
 ## AD.SQUAD_MAX a squad, rows registered in raids.parties); a target that is gone sends it home at once. Hard
 ## parties are killers (aggressive, and army.gd finishes the downed); the others walk in and fight back.
+const _V021_VERB := {"arms_order": "change the arms orders", "arms_offer": "answer that offer",
+	"arms_request": "change that request", "arms_deal": "cancel that deal", "wall_upgrade": "upgrade that",
+	"wall_upgrade_cancel": "cancel that upgrade", "mine": "lay a mine"}
 const RAID_KINDS := Raids.KINDS_ALL   # v0.2.1 L11 (L9 item 2): era kinds sit next to the slot they replace; era-0 order unchanged
 
 func _raids_arrive(rids: PackedInt32Array) -> void:
@@ -3183,6 +3196,7 @@ func _defences_tick() -> void:
 	if not defences.evicted.is_empty():   # H3: the sweep dropped these garrison members (tower gone, faction changed)
 		for u in defences.evicted:   # v0.2.1 L11: evicted_big (sorted) held BUNKER_RANGE
 			CommandsArmy.garrison_out(army, u, Defences.BUNKER_RANGE if defences.evicted_big.has(u) else Defences.GARRISON_RANGE)
+		defences.evicted_big.clear()
 		defences.evicted.clear()
 	if not defences.g_u.is_empty():
 		CommandsArmy.pin(army, defences)   # wire-b8: holds garrisoned rows on their towers (army.gd think hand-off)
