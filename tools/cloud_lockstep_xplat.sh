@@ -61,6 +61,11 @@
 #   200 min = fixture_town_3 (50866 cmds, end hash 4099161410, pop 91; army part differs from minute 124);
 #   START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 611631564, pop 37; byte-identical); army = end hash
 #   284236576 at tick 9000; recorder_match diff=0 on all, script errors 0)
+#   Re-recorded 12-11 on lane/v021-ladder3 623f9d87 (per-tick pick budget of 32 look re-picks, hot rows walking in
+#   act every 3rd tick; run 20261211-145530-97c4fc), all four in one run: seed 11 480 min = fixture_11 (end hash
+#   1928533220, pop 20; byte-identical); START=town seed 3 200 min = fixture_town_3 (end hash 4099161410, pop 91;
+#   byte-identical); START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 611631564, pop 37;
+#   byte-identical); army = end hash 1506364057 at tick 9000; recorder_match diff=0 on all, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
