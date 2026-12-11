@@ -24,6 +24,7 @@ const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
+const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short numbers, share prices
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
@@ -43,6 +44,18 @@ const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
+# lane v021-topbar: the top bar is one slim ticker row + one people row; the full grid drops down on a click.
+const TICK_W := 236                  # art px: the ticker row's width (= the bar's: it no longer grows with the goods)
+const TICK_SPEED := 9.0              # art px a second, right to left
+const TICK_GAP := 9                  # art px between ticker items (and between the loop's end and its start)
+const TICK_POLL_MS := 500            # the ticker's counts and prices are re-read at most this often
+const TICK_ICON := 12                # art px: the ticker's icons (the grid keeps 16)
+const PIN_MAX := 3                   # shortages pinned at the row's left end; more = "+N"
+const TICK_STOCKS := 8               # listed companies on the ticker (largest market value first)
+const TICK_TIP := "Click: every good, with the public and families' shares (Esc closes)"
+const UP := Color(0.42, 0.78, 0.36)  # a share price up since yesterday's close (on the dark bar)
+const DOWN := Color(1.0, 0.42, 0.36) # down; also the pinned shortages
+const TICK_TEXT := Color(0.94, 0.9, 0.8)
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
@@ -58,6 +71,8 @@ const CIT_POLL_MS := 500
 var people := PackedInt32Array()     # lane v021-J4: the jobs-on people chip's parts (UiApi.people_parts; tests read it)
 var _people_t := ""                  # its text, recomputed every CIT_POLL_MS (jobs-on worlds only)
 var _people_next := 0
+var _shown := PackedInt32Array()     # lane v021-topbar: this refresh's shown count per good (the public share with citizens on)
+var tick_renders := 0                # strip re-renders (tests / bench: only on a change)
 var _badge: HBoxContainer = null     # lane v021-J4: the building panel's Public / Private badge (jobs-on worlds only)
 var _badge_key := ""
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
@@ -66,6 +81,30 @@ var _res_icons: Array = []           # one TextureRect per resource
 var _res_chips: Array = []           # icon + count box per resource
 var _res_seen: Array = []            # the colony has held some of it (stays shown after)
 var _res_bar: PanelContainer
+# lane v021-topbar: the ticker. `_tick_strip` (every item, laid out once in the main tree for theme and layout) draws
+# only into `_tick_vp`, re-rendered when an item changes (at most every TICK_POLL_MS); `_tick_view` (live, over
+# `_tick_slot`) draws that one texture at a scrolling offset: 1-2 texture draws a frame, no relayout, no strings.
+var _grid: GridContainer             # the full grid of every seen good (the old bar), dropped down on a click
+var _tick_row: HBoxContainer         # pinned shortages + the scrolling window; hover pauses, click opens the grid
+var _tick_slot: Control              # the scrolling window's place in the bar
+var _tick_strip: HBoxContainer
+var _tick_vp: SubViewport
+var _tick_view: TickerView
+var _tick_items: Array = []          # per resource: [item HBox, count Label]
+var _tick_stocks: Array = []         # per stock slot: [item HBox, Label, Arrow]
+var _tick_next := 0
+var _tick_dirty := 0
+var _tick_hover := false
+var _pin_box: HBoxContainer
+var _pins: Array = []                # [chip, icon, count] x PIN_MAX
+var _pin_more: Label
+var pinned: Array = []               # resources pinned now (tests)
+var tick_shown: Array = []           # resources scrolling now (tests)
+var tick_quotes: Array = []          # [sym, price mills, prev close mills] on the ticker now (tests)
+var _people_row: HBoxContainer
+var _store_bar: ProgressBar
+var _store_label: Label
+var _alert_label: Label              # "FULL" / "Hungry 80%" on the people row (jobs-on worlds)
 var menu_bar                         # ui/menu_bar.gd: the bottom column (bar + recent strip + hand name); = _hotbar_col
 var hotbar_box: PanelContainer       # the bar's tray (menu_bar.bar)
 var slots: Array = []                # the 9 menu slots (menu_bar.slots)
@@ -107,6 +146,52 @@ class CacheView extends Control:
 			draw_texture_rect_region(tex, r, r)
 		if not extra.is_empty():
 			draw_texture_rect_region(extra[0], extra[1], Rect2(Vector2.ZERO, extra[1].size))
+
+## Lane v021-topbar: the ticker's window. Draws the prebuilt strip texture (premultiplied, from _tick_vp) at the
+## scroll offset: the strip's tail, then its head again (the loop), never more than 2 draws. Content narrower than the
+## window stands still, centred (a young colony's 4 goods need no scrolling).
+class TickerView extends Control:
+	var tex: Texture2D
+	var content_w := 0.0                 # px: the items' width in the texture
+	var loop_w := 0.0                    # px: content + one gap (the texture's width)
+	var tex_h := 0.0
+	var off := 0.0                       # px scrolled, 0..loop_w
+	var drawn := -1.0
+	func scrolls() -> bool:
+		return content_w > size.x
+	func _draw() -> void:
+		if tex == null or content_w <= 0.0:
+			return
+		var h := minf(tex_h, size.y)
+		var y := floorf((size.y - h) / 2.0)
+		if not scrolls():
+			var x := floorf((size.x - content_w) / 2.0)
+			draw_texture_rect_region(tex, Rect2(x, y, content_w, h), Rect2(0, 0, content_w, h))
+			return
+		var o := floorf(off)
+		var first := minf(loop_w - o, size.x)
+		draw_texture_rect_region(tex, Rect2(0, y, first, h), Rect2(o, 0, first, h))
+		if first < size.x:
+			var rest := size.x - first
+			draw_texture_rect_region(tex, Rect2(first, y, rest, h), Rect2(0, 0, rest, h))
+
+## A share price's mark since yesterday's close: a small up (green) or down (red) triangle, a dash when flat.
+class Arrow extends Control:
+	var dir := 0
+	func set_dir(d: int) -> void:
+		if d != dir:
+			dir = d
+			queue_redraw()
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var m := floorf(h * 0.2)
+		if dir > 0:
+			draw_colored_polygon(PackedVector2Array([Vector2(0, h - m), Vector2(w, h - m), Vector2(w / 2.0, m)]), UP)
+		elif dir < 0:
+			draw_colored_polygon(PackedVector2Array([Vector2(0, m), Vector2(w, m), Vector2(w / 2.0, h - m)]), DOWN)
+		else:
+			draw_rect(Rect2(0, floorf(h / 2.0) - 1.0, w, 2.0), Color(0.7, 0.68, 0.62))
 
 ## A building kind's 16x16 UI icon (ArtSet; placeholder until the art lands).
 static func icon(kind: String) -> Texture2D:
@@ -169,10 +254,15 @@ func _button(parent: Node, text: String) -> Button:
 	parent.add_child(b)
 	return b
 
-## Top strip: one chip (16x16 icon + count) per resource in a grid of RES_COLUMNS, colony status
-## below. Never-had stage 2 goods stay hidden until the colony first holds some (a young colony
-## shows one row of 4); with all 11 it is 2 rows, ~240 art px wide (~480 px at 720p), so it clears
-## the clock card on the left and the status text on the right at any ui scale.
+## Lane v021-topbar (Owen 12-11: "this top is way to cluttered"): the top bar is two slim rows, TICK_W art px wide.
+## Row 1, the ticker: every good the colony has held (the _res_seen rule; basics first) as icon + count, scrolling
+## slowly right to left in a loop, and once the exchange is open the largest listed companies' share prices with an
+## up / down mark since yesterday's close. Shortages (a seen good at 0, food under a day's eating) never scroll: they
+## sit pinned at the row's left end in red. Hover pauses; a click drops the full grid (the old bar: every chip with its
+## public / families tooltip) under the bar; a click again or Esc closes it.
+## Row 2, the people row: "408 people · 257 working · 51 looking · 100 home", approval, storage as a thin fill bar with
+## short numbers; families and the public / family stores are its hover. Worlds without wage jobs keep the colonists /
+## storage line there.
 func _build_resource_bar() -> void:
 	var bar := PanelContainer.new()
 	_res_bar = bar
@@ -183,41 +273,154 @@ func _build_resource_bar() -> void:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_sep(col, 1)
 	bar.add_child(col)
-	var row := GridContainer.new()               # two rows of up to RES_COLUMNS chips
-	row.columns = RES_COLUMNS
-	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	GameTheme.set_sep(row, 4)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(row)
+	_tick_row = HBoxContainer.new()
+	_tick_row.name = "Ticker"
+	GameTheme.set_sep(_tick_row, 4)
+	GameTheme.set_min(_tick_row, Vector2(TICK_W, TICK_ICON + 2))
+	_tick_row.mouse_filter = Control.MOUSE_FILTER_STOP
+	_tick_row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_tick_row.tooltip_text = TICK_TIP
+	_tick_row.mouse_entered.connect(func(): _tick_hover = true)
+	_tick_row.mouse_exited.connect(func(): _tick_hover = false)
+	_tick_row.gui_input.connect(_on_tick_input)
+	col.add_child(_tick_row)
+	_pin_box = HBoxContainer.new()
+	GameTheme.set_sep(_pin_box, 4)
+	_pin_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pin_box.visible = false
+	_tick_row.add_child(_pin_box)
+	for i in PIN_MAX:
+		var pc := _chip(_pin_box, Inventory.good_icon(0), TICK_ICON, 14)
+		pc[2].add_theme_color_override("font_color", DOWN)
+		pc[0].visible = false
+		_pins.append(pc)
+	_pin_more = _label(_pin_box, 14)
+	_pin_more.add_theme_color_override("font_color", DOWN)
+	_pin_more.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_pin_more.visible = false
+	_tick_slot = Control.new()
+	_tick_slot.name = "TickerSlot"
+	_tick_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tick_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tick_row.add_child(_tick_slot)
+
+	_people_row = HBoxContainer.new()
+	_people_row.name = "PeopleRow"
+	GameTheme.set_sep(_people_row, 5)
+	_people_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_people_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_people_row)
+	res_label = _label(_people_row, 14)
+	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cit_label = _label(_people_row, 14)  # lane cit-ui2 -> v021-topbar: "Approval 75" (citizens worlds); the rest is its hover
+	cit_label.name = "CitLine"
+	cit_label.modulate = Color(1, 1, 1, 0.85)
+	cit_label.visible = false
+	_store_bar = ProgressBar.new()       # the theme's slim carved bar
+	_store_bar.name = "StoreBar"
+	_store_bar.show_percentage = false
+	GameTheme.set_min(_store_bar, Vector2(34, 6))
+	_store_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_store_bar.mouse_filter = Control.MOUSE_FILTER_PASS
+	_store_bar.visible = false
+	_people_row.add_child(_store_bar)
+	_store_label = _label(_people_row, 14)
+	_store_label.modulate = Color(1, 1, 1, 0.85)
+	_store_label.visible = false
+	_alert_label = _label(_people_row, 14)
+	_alert_label.add_theme_color_override("font_color", WARN)
+	_alert_label.visible = false
+
+	_grid = GridContainer.new()          # the full grid: every seen good, RES_COLUMNS a row (hidden until a click)
+	_grid.name = "Grid"
+	_grid.columns = RES_COLUMNS
+	_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_sep(_grid, 4)
+	_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grid.visible = false
+	col.add_child(_grid)
 	for r in Defs.RES_COUNT:
-		var chip := HBoxContainer.new()
-		GameTheme.set_sep(chip, 1)
+		var c := _chip(_grid, Inventory.good_icon(r), 16, 16)
+		var chip: HBoxContainer = c[0]
 		chip.tooltip_text = String(Defs.RES_NAMES[r]).capitalize()
 		chip.mouse_filter = Control.MOUSE_FILTER_PASS
-		row.add_child(chip)
-		var ic := TextureRect.new()
-		ic.texture = Inventory.good_icon(r)
-		GameTheme.set_min(ic, Vector2(16, 16))
-		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		ic.mouse_filter = Control.MOUSE_FILTER_PASS
-		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		chip.add_child(ic)
-		var l := _label(chip, 16)
-		l.text = "0"
-		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		c[1].mouse_filter = Control.MOUSE_FILTER_PASS
 		_res_chips.append(chip)
-		_res_icons.append(ic)
-		_res_counts.append(l)
+		_res_icons.append(c[1])
+		_res_counts.append(c[2])
 		_res_seen.append(r < BASIC_RES)
 		chip.visible = r < BASIC_RES
-	res_label = _label(col, 14)
-	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cit_label = _label(col, 14)          # lane cit-ui2: citizens worlds only (hidden = the bar exactly as before)
-	cit_label.name = "CitLine"
-	cit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cit_label.visible = false
+	_build_ticker()
+
+## icon + count, vertically centred: [HBox, TextureRect, Label].
+func _chip(parent: Node, tex: Texture2D, icon_art: int, font: int) -> Array:
+	var chip := HBoxContainer.new()
+	GameTheme.set_sep(chip, 1)
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(chip)
+	var ic := TextureRect.new()
+	ic.texture = tex
+	GameTheme.set_min(ic, Vector2(icon_art, icon_art))
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.add_child(ic)
+	var l := _label(chip, font)
+	l.text = "0"
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return [chip, ic, l]
+
+## The ticker's strip (one item per good, TICK_STOCKS share prices) and the live window that scrolls its texture.
+func _build_ticker() -> void:
+	_tick_strip = HBoxContainer.new()
+	_tick_strip.name = "TickerStrip"
+	GameTheme.set_sep(_tick_strip, TICK_GAP)
+	_tick_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tick_strip.position = Vector2.ZERO
+	root.add_child(_tick_strip)
+	for r in Defs.RES_COUNT:
+		var c := _chip(_tick_strip, Inventory.good_icon(r), TICK_ICON, 14)
+		c[2].add_theme_color_override("font_color", TICK_TEXT)
+		c[0].visible = false
+		_tick_items.append([c[0], c[2]])
+	for i in TICK_STOCKS:
+		var it := HBoxContainer.new()
+		GameTheme.set_sep(it, 2)
+		it.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		it.visible = false
+		_tick_strip.add_child(it)
+		var l := _label(it, 14)
+		l.add_theme_color_override("font_color", TICK_TEXT)
+		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var a := Arrow.new()
+		a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		GameTheme.set_min(a, Vector2(5, 5))
+		a.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		it.add_child(a)
+		_tick_stocks.append([it, l, a])
+	_tick_vp = _new_cache_vp("TickerStrip")
+	_tick_vp.size = Vector2i(8, 8)
+	_tick_view = TickerView.new()
+	_tick_view.name = "TickerView"
+	_tick_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tick_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var m := CanvasItemMaterial.new()
+	m.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_tick_view.material = m
+	_tick_view.tex = _tick_vp.get_texture()
+	root.add_child(_tick_view)
+	_tick_slot.item_rect_changed.connect(_place_ticker)
+	_res_bar.item_rect_changed.connect(_place_ticker)
+	_res_bar.visibility_changed.connect(_place_ticker)
+	_tick_strip.tree_entered.connect(func(): _attach_strip.call_deferred())
+	_attach_strip()
+
+func _attach_strip() -> void:
+	if _tick_strip.is_inside_tree():
+		RenderingServer.canvas_item_set_parent(_tick_strip.get_canvas_item(), _tick_vp.find_world_2d().canvas)
+		_tick_dirty = 2
 
 ## The bottom column is the menu bar (ui/menu_bar.gd); main wires its registry (menu_bar.setup) and signals.
 func _build_hotbar() -> void:
@@ -264,27 +467,32 @@ func set_hand(kind: String, recent: Array) -> void:
 		_hotbar_col.reset_size()
 		_hotbar_col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 4 * GameTheme.ui_scale)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_process_ticker(delta)
 	_update_cache()
 
 static func cost_text(cost) -> String:
 	return Contract.cost_text(cost)
 
-## Resource bar, pack display and (if open) the selected building's panel.
+## The top bar (ticker + people row; the grid's chips), pack display and (if open) the selected building's panel.
 func refresh(sim, selected_id: int) -> void:
 	var c = Contract.colony(sim)
 	var s: Array = c.stock
 	var relayout := false
 	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
+	if _shown.size() != Defs.RES_COUNT:
+		_shown.resize(Defs.RES_COUNT)
 	for r in Defs.RES_COUNT:
 		var n := int(s[r])
 		var shown := n
 		if cit != null:
 			shown = clampi(int(cit.public_stock(r)), 0, n)
+		_shown[r] = shown
 		_res_pub_mark(r, cit != null, n, shown)
 		var txt := str(shown)
-		relayout = relayout or _res_counts[r].text.length() != txt.length()
-		_res_counts[r].text = txt
+		if _res_counts[r].text != txt:
+			relayout = relayout or (_grid.visible and _res_counts[r].text.length() != txt.length())
+			_res_counts[r].text = txt
 		var ca := 1.0 if shown > 0 else 0.5                    # empty (or none public) but known: dimmed, still there
 		if _res_chips[r].modulate.a != ca:
 			_res_chips[r].modulate.a = ca
@@ -293,22 +501,13 @@ func refresh(sim, selected_id: int) -> void:
 			_res_seen[r] = true
 		if _res_chips[r].visible != _res_seen[r]:
 			_res_chips[r].visible = _res_seen[r]
-			relayout = true
-	var jobs := UiApi.jobs_on(sim)          # lane v021-J4: wage jobs on = the people chip in place of the idle counts
-	var ip := Vector2i(-1, -1) if jobs else idle_parts(c)
-	var t := status_text(c, ip, _people_text(sim, c) if jobs else "")
-	_warn(res_label, c.storage_free() <= 0)
-	if res_label.text != t:
-		relayout = relayout or res_label.text.length() != t.length()
-		res_label.text = t
-		var tip := people_tip(people) if jobs else idle_tip(ip)   # lane fix-screens: who the counts are, on change only
-		if res_label.tooltip_text != tip:
-			res_label.tooltip_text = tip
-	_sync_res_tip()
-	relayout = _refresh_cit(sim) or relayout
+			relayout = relayout or _grid.visible
+	relayout = _refresh_people(sim, c) or relayout
+	if Time.get_ticks_msec() >= _tick_next:
+		_tick_next = Time.get_ticks_msec() + TICK_POLL_MS
+		relayout = _refresh_ticker(sim, c) or relayout
 	if relayout:                     # shrink/grow the bar to its content, kept centred
-		_res_bar.reset_size()
-		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
+		_fit_bar()
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
 	_pack_on = Contract.has_pack(sim)
 	_sync_pack()
@@ -321,6 +520,253 @@ func refresh(sim, selected_id: int) -> void:
 		_warn(pack_label, tot >= lim)
 	if panel.visible:
 		show_building(sim, selected_id)
+
+func _fit_bar() -> void:
+	_res_bar.reset_size()
+	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
+
+## Lane v021-topbar: row 2. Wage jobs on: "408 people · 257 working · 51 looking · 100 home" (hover: what each group
+## is), "Approval 75" (citizens on, families formed; hover: families + public / family stores), storage as a thin fill
+## bar + "58k / 82k" (hover: exact numbers + the stores split), "FULL" / "Hungry 80%" in red. Jobs off: the colonists /
+## storage line as before. Texts recomputed at most every CIT_POLL_MS. True when the bar must re-fit.
+func _refresh_people(sim, c) -> bool:
+	var jobs := UiApi.jobs_on(sim)          # lane v021-J4: wage jobs on = the people chip in place of the idle counts
+	var now := Time.get_ticks_msec()
+	var poll := now >= _cit_next
+	var fit := false
+	if jobs:
+		var t := _people_text(sim, c)
+		_warn(res_label, false)
+		fit = _set_text(res_label, t) or fit
+		var tip := people_tip(people)
+		if res_label.tooltip_text != tip:
+			res_label.tooltip_text = tip
+	else:
+		var ip := idle_parts(c)                # every refresh, as before (one walk of the agents, no allocation)
+		var t := status_text(c, ip)
+		_warn(res_label, c.storage_free() <= 0)
+		if res_label.text != t:
+			fit = res_label.text.length() != t.length() or fit
+			res_label.text = t
+			var tip := idle_tip(ip)            # lane fix-screens: who the counts are, on change only
+			if res_label.tooltip_text != tip:
+				res_label.tooltip_text = tip
+	_sync_res_tip()
+	if poll:
+		_cit_next = now + CIT_POLL_MS
+		var on := UiApi.on(sim)
+		var fams := UiApi.family_ids(sim).size() if on else 0
+		var stores := cit_text(sim) if on else ""
+		var appr := ("Approval %d" % UiApi.approval(sim)) if fams > 0 else ""
+		fit = _show(cit_label, appr != "") or fit
+		fit = _set_text(cit_label, appr) or fit
+		_set_tip(cit_label, stores)
+		fit = _show(_store_bar, jobs) or fit
+		fit = _show(_store_label, jobs) or fit
+		var alert := ""
+		if jobs:
+			var tot: int = c.stock_total()
+			var cap: int = maxi(1, c.capacity())
+			if _store_bar.max_value != cap:
+				_store_bar.max_value = cap
+			if _store_bar.value != tot:
+				_store_bar.value = tot
+			fit = _set_text(_store_label, "%s / %s" % [EconUi.short(tot), EconUi.short(cap)]) or fit
+			var st := "Storage %s / %s" % [EconUi.num(tot), EconUi.num(cap)]
+			if stores != "":
+				st += "\n" + stores.replace("   ", "\n")
+			_set_tip(_store_label, st)
+			_set_tip(_store_bar, st)
+			if c.storage_free() <= 0:
+				alert = "FULL"
+			if c.productivity() < 100:
+				alert = (alert + "  " if alert != "" else "") + "Hungry %d%%" % c.productivity()
+		fit = _show(_alert_label, alert != "") or fit
+		fit = _set_text(_alert_label, alert) or fit
+	return fit
+
+static func _set_text(l: Label, t: String) -> bool:
+	if l.text == t:
+		return false
+	var grow := l.text.length() != t.length()
+	l.text = t
+	return grow
+
+static func _show(c: Control, on: bool) -> bool:
+	if c.visible == on:
+		return false
+	c.visible = on
+	return true
+
+static func _set_tip(c: Control, t: String) -> void:
+	if c.tooltip_text != t:
+		c.tooltip_text = t
+	var f := Control.MOUSE_FILTER_PASS if t != "" else Control.MOUSE_FILTER_IGNORE
+	if c.mouse_filter != f:
+		c.mouse_filter = f
+
+## Lane v021-topbar: the ticker's poll (every TICK_POLL_MS). Shortages pin (a seen basic good at 0; food when the
+## edible goods won't feed everyone a meal), the rest of the seen goods scroll, then the exchange's largest listed
+## companies (exchange open only; read-only field reads, no sim call that builds anything). The strip re-renders only
+## when something it shows changed. True when the bar must re-fit (the pins changed).
+func _refresh_ticker(sim, c) -> bool:
+	var pins: Array = []
+	var edible := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		edible += int(_shown[r])
+	var pop: int = c.population()
+	for r in Defs.RES_COUNT:
+		if not _res_seen[r]:
+			continue
+		var low := false
+		if r == Defs.Res.FOOD:
+			low = edible == 0 or edible < pop
+		elif r < BASIC_RES:
+			low = int(_shown[r]) == 0
+		if low:
+			pins.append(r)
+	var changed := false
+	var fit := false
+	if pins != pinned:
+		pinned = pins
+		fit = true
+		_pin_box.visible = not pins.is_empty()
+		for i in PIN_MAX:
+			var pc: Array = _pins[i]
+			pc[0].visible = i < pins.size()
+			if i < pins.size():
+				pc[1].texture = Inventory.good_icon(pins[i])
+		_pin_more.visible = pins.size() > PIN_MAX
+		_pin_more.text = "+%d" % (pins.size() - PIN_MAX)
+		var tip := ""
+		for r in pins:
+			tip += _pin_tip(r) + "\n"
+		_tick_row.tooltip_text = tip + TICK_TIP
+	for i in mini(pins.size(), PIN_MAX):
+		var r: int = pins[i]
+		_set_text(_pins[i][2], EconUi.short(edible if r == Defs.Res.FOOD else int(_shown[r])))
+	var shown_ids: Array = []
+	for r in Defs.RES_COUNT:
+		var it: Array = _tick_items[r]
+		var on: bool = _res_seen[r] and not pins.has(r)
+		if it[0].visible != on:
+			it[0].visible = on
+			changed = true
+		if on:
+			shown_ids.append(r)
+			var t := EconUi.short(int(_shown[r]))
+			if it[1].text != t:
+				it[1].text = t
+				changed = true
+			var a := 1.0 if int(_shown[r]) > 0 else 0.55
+			if it[0].modulate.a != a:
+				it[0].modulate.a = a
+				changed = true
+	tick_shown = shown_ids
+	var q := _quotes(sim)
+	if q != tick_quotes:
+		tick_quotes = q
+		changed = true
+		for i in TICK_STOCKS:
+			var st: Array = _tick_stocks[i]
+			st[0].visible = i < q.size()
+			if i < q.size():
+				var e: Array = q[i]
+				st[1].text = "%s %s" % [e[0], EconUi.money_short({}, int(e[1]))]
+				st[2].set_dir(signi(int(e[1]) - int(e[2])))
+	if changed:
+		_tick_dirty = 2
+	return fit
+
+func _pin_tip(r: int) -> String:
+	var nm := String(Defs.RES_NAMES[r]).capitalize()
+	if r == Defs.Res.FOOD:
+		return "Food is short: the stores hold less than a meal for everyone. Farms, foragers and hunters bring more."
+	return "%s: none left in the public stores." % nm
+
+## [sym, price, previous close] of the TICK_STOCKS largest listed companies (market cap), [] while the exchange is
+## closed. Plain field reads of sim/econ/exchange.gd.
+func _quotes(sim) -> Array:
+	var col = Contract.colony(sim)
+	if col == null or not "econ" in col or col.econ == null:
+		return []
+	var ex = col.econ.exchange
+	if ex == null or not ex.open():
+		return []
+	var ids: PackedInt32Array = ex.listed_ids()
+	var rows: Array = []
+	for fid in ids:
+		rows.append([int(ex.px[fid]) * int(ex.sh[fid]), fid])
+	rows.sort_custom(func(x, y): return x[0] > y[0] or (x[0] == y[0] and x[1] < y[1]))
+	var out: Array = []
+	for i in mini(rows.size(), TICK_STOCKS):
+		var fid: int = rows[i][1]
+		out.append([String(ex.sym[fid]), int(ex.px[fid]), int(ex.pxc[fid])])
+	return out
+
+## Click on the ticker: the full grid drops under the bar (or folds away).
+func _on_tick_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		toggle_grid()
+		_tick_row.accept_event()
+
+func toggle_grid(on := not grid_open()) -> void:
+	if _grid.visible == on:
+		return
+	_grid.visible = on
+	_fit_bar()
+
+func grid_open() -> bool:
+	return _grid != null and _grid.visible
+
+func _input(e: InputEvent) -> void:
+	if grid_open() and e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
+		toggle_grid(false)
+		get_viewport().set_input_as_handled()
+
+## The live window sits on the ticker row's slot; it shows only while the bar does.
+func _place_ticker() -> void:
+	if _tick_view == null:
+		return
+	var r := _tick_slot.get_global_rect()
+	_tick_view.position = r.position
+	_tick_view.size = r.size
+	_tick_view.visible = _res_bar.is_visible_in_tree() and r.size.x > 0.0
+	_tick_view.queue_redraw()
+
+## Re-measure + re-render the strip (on a change only), then scroll: one redraw per whole pixel moved.
+func _process_ticker(delta: float) -> void:
+	if _tick_view == null:
+		return
+	if _tick_dirty > 0:
+		_tick_dirty -= 1
+		_tick_strip.reset_size()
+		var sz := _tick_strip.get_combined_minimum_size()
+		var gap := float(GameTheme.px(TICK_GAP))
+		_tick_view.content_w = sz.x
+		_tick_view.loop_w = sz.x + gap
+		_tick_view.tex_h = sz.y
+		var vs := Vector2i(maxi(1, ceili(sz.x + gap)), maxi(1, ceili(sz.y)))
+		if _tick_vp.size != vs:
+			_tick_vp.size = vs
+		if _tick_slot.custom_minimum_size.y != sz.y:
+			_tick_slot.custom_minimum_size.y = sz.y
+		if _tick_view.off >= _tick_view.loop_w:
+			_tick_view.off = 0.0
+		_tick_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		tick_renders += 1
+		_tick_view.queue_redraw()
+	if tick_paused() or not _tick_view.scrolls():
+		return
+	_tick_view.off = fmod(_tick_view.off + TICK_SPEED * GameTheme.ui_scale * delta, maxf(1.0, _tick_view.loop_w))
+	var o := floorf(_tick_view.off)
+	if o != _tick_view.drawn:
+		_tick_view.drawn = o
+		_tick_view.queue_redraw()
+
+## Hover, an open grid or a hidden bar hold the scroll still.
+func tick_paused() -> bool:
+	return _tick_hover or grid_open() or not _tick_view.visible
 
 ## WARN colour on/off, touched only on a change (an override change re-themes the label and its
 ## container: a relayout + redraw every refresh, which also re-rendered the cache 4x a second).
@@ -353,44 +799,6 @@ static func _warn(l: Label, on: bool) -> void:
 		l.add_theme_color_override("font_color", WARN)
 	else:
 		l.remove_theme_color_override("font_color")
-
-## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
-## lane cit-ui2: with citizens on, one line under the status line counts the families, splits the stock into public
-## and families' goods and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
-## and never computed. True when the bar must re-fit.
-func _refresh_cit(sim) -> bool:
-	var on := UiApi.on(sim)
-	var now := Time.get_ticks_msec()
-	if on == cit_label.visible and (not on or now < _cit_next):
-		return false
-	_cit_next = now + CIT_POLL_MS
-	var t := cit_text(sim) if on else ""
-	if on and _cit_too_wide(t):          # lane land-card: the short form where the full row would reach the minimap
-		t = cit_text(sim, true)
-	var fit := cit_label.visible != on or cit_label.text.length() != t.length()
-	cit_label.visible = on
-	if cit_label.text != t:
-		cit_label.text = t
-	return fit
-
-## Lane land-card: true when row 3 reading `t` would widen the centred resource bar past the minimap's left edge
-## (or the window's right edge without it), as at 640x360. Measured with the real label, then put back.
-func _cit_too_wide(t: String) -> bool:
-	return _too_wide(cit_label, t)
-
-## The same test for any row label of the bar (lane v021-J4: row 2's people chip too).
-func _too_wide(row: Label, t: String) -> bool:
-	var old := row.text
-	var was := row.visible
-	row.text = t
-	row.visible = true
-	var w := _res_bar.get_combined_minimum_size().x
-	row.text = old
-	row.visible = was
-	var limit := root.size.x
-	if _extra != null and _extra.is_visible_in_tree():
-		limit = minf(limit, _extra.get_global_rect().position.x)
-	return (root.size.x + w) / 2.0 > limit - GameTheme.px(2)
 
 ## "6 families   Public stores 150   Family stores 203   Approval 75" (stores = sums over every good in the depots;
 ## "" with citizens off). Lane land-card: the row used to read "Public 360  Families 0  Approval 60" at landing, which
@@ -496,13 +904,14 @@ static func idle_tip(ip: Vector2i) -> String:
 		+ " building for their family, or in the works crew.") % [ip.x, ip.y]
 
 ## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
-## (UiApi.people_parts; the four parts sum to the people). `compact` (a narrow window): "124: 61 work · 18 school ·
-## 9 looking · 36 home".
+## (UiApi.people_parts; the four parts sum to the people). `compact` (lane v021-topbar: the top bar's people row):
+## "124 people · 61 working · 18 school · 9 looking · 36 home", the school part left out at 0.
 static func people_text(p: PackedInt32Array, compact := false) -> String:
 	if p.size() < 5:
 		return ""
 	if compact:
-		return "%d: %d work · %d school · %d looking · %d home" % [p[0], p[1], p[2], p[3], p[4]]
+		var sch := (" · %d school" % p[2]) if p[2] > 0 else ""
+		return "%d people · %d working%s · %d looking · %d home" % [p[0], p[1], sch, p[3], p[4]]
 	return "%d people: %d working · %d at school · %d looking for work · %d home/kids" % [p[0], p[1], p[2], p[3], p[4]]
 
 ## The people chip's hover: what each group is.
@@ -514,17 +923,14 @@ static func people_tip(p: PackedInt32Array) -> String:
 		+ "Looking for work: %d. Adults with no job right now; they take an opening that pays and that they qualify for.\n"
 		+ "Home/kids: %d. Children not at school, elders with no job, and the hurt.") % [p[1], p[2], p[3], p[4]]
 
-## The chip's text, recomputed every CIT_POLL_MS (one walk of the agents); the short form when the full status line
-## would reach the minimap.
-func _people_text(sim, c) -> String:
+## The people row's text, recomputed every CIT_POLL_MS (one walk of the agents).
+func _people_text(sim, _c) -> String:
 	var now := Time.get_ticks_msec()
 	if _people_t != "" and now < _people_next:
 		return _people_t
 	_people_next = now + CIT_POLL_MS
 	people = UiApi.people_parts(sim)
-	_people_t = people_text(people)
-	if _too_wide(res_label, status_text(c, Vector2i(-1, -1), _people_t)):
-		_people_t = people_text(people, true)
+	_people_t = people_text(people, true)
 	return _people_t
 
 ## `who` (lane v021-J4): the people chip in place of the Colonists part (wage jobs on; "" = the Colonists part).
@@ -1117,6 +1523,7 @@ func _attach(it: CanvasItem, vp: SubViewport, cached: bool) -> void:
 func _on_view_resized() -> void:
 	_cache_vp.size = Vector2i(get_viewport().get_visible_rect().size)
 	_cit_next = 0                        # lane land-card: re-pick the citizens row's full or short form now
+	_tick_dirty = 2                      # lane v021-topbar: the strip re-measures at the new ui scale
 	mark_dirty()
 	_extra_dirty = true
 
