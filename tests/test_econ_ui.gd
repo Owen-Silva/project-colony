@@ -114,7 +114,7 @@ func scene_test_econ_ui_pages_build_from_live_econ(t) -> void:
 		else:
 			t.check(not s.pages[id].visible and s.idle_box.visible and s.idle_text.text != "", "live/%s: clean 'not running yet'" % id)
 	s.submit(CE.set_rate(0, 500))
-	t.check(s.sent.size() == 1 or s.confirm.visible, "live submit goes through the facade's lever_owner")
+	t.check(s.sent.size() == 1, "live submit goes straight through (overrule, no confirm box)")
 	_free(s)
 
 ## Lane late-clarity (QA F6): the real econ now feeds the Overview's day history (charts, change arrows, trend
