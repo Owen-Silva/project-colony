@@ -23,6 +23,7 @@ const CitArt = preload("res://game/art/citizens_art.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const IndArt = preload("res://game/art/recipes/industry.gd")
+const CivicJobsArt = preload("res://game/art/recipes/civic_jobs.gd")   # lane v021-J4: school / university / clinic poles
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -412,13 +413,16 @@ func _add_pennant(b: Dictionary, e: Dictionary) -> void:
 	pennants += 1
 
 ## Where b's ownership flag flies, in building-local px (foot = 0, 0): [pole top, height of a pole to plant]. A
-## finished workshop has its own bare pole in the art (IndustryArt.FLAG_POLE: height 0). Other art gets a pole at
+## finished workshop has its own bare pole in the art (IndustryArt.FLAG_POLE: height 0), as do the school, university
+## and clinic (CivicJobsArt.FLAG_POLE, same convention; lane v021-J4). Other art gets a pole at
 ## the footprint's front-left corner reaching 4 px under its canvas top, so the flag clears the roofline.
 func flag_spot(b: Dictionary) -> Array:
 	var kind := String(b.kind)
 	var done := bool(b.get("done", false))
 	if done and IndArt.FLAG_POLE.has(kind) and art.has(building_sprite_name(kind, true)):
 		return [Vector2(IndArt.FLAG_POLE[kind]), 0]
+	if done and CivicJobsArt.FLAG_POLE.has(kind) and art.has(building_sprite_name(kind, true)):
+		return [Vector2(CivicJobsArt.FLAG_POLE[kind]), 0]
 	var key := building_sprite_name(kind, done)
 	var h := maxi(24, (art.origin(key).y - 3) if art.has(key) else 0)
 	return [Vector2(-int(b.w) * TPX * 0.5 + 5.0, float(1 - h)), h]
