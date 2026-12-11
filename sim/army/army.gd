@@ -1222,6 +1222,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
 	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
 	var mshift := 2 if ranged else 1
+	var ctr: PackedInt32Array = CTR1K     # v021-ladder5: the static tables as locals (one read less per row)
+	var pop8: PackedByteArray = POP8
 	# away from the east-west seam x[w] - xu is the wrapped delta of every row within det (see morale_tick)
 	var seam := xu < det or xu >= Defs.WORLD_W_SUB - det
 	# rows nearest first (oy = 0, -1, 1, -2, 2, ...): the best score rises early, so more rows skip the flank and
@@ -1266,16 +1268,35 @@ func _pick(u: int, acq: int, det: int) -> int:
 						if seam and (dx > HALF_W or dx <= -HALF_W):
 							dx = Defs.wrap_delta_sub(x[w], xu)
 						var dy := y[w] - yu
+						var adx := dx if dx >= 0 else -dx
+						var ady := dy if dy >= 0 else -dy
+						var sc := ctr[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
+						var sm := sc << mshift
+						# v021-ladder5: the score bound first. Once a row was seen (any scored row sets seen, so best_s >= 0
+						# implies it) a row that cannot beat the best (ties to the lower id) needs no sight, conceal or
+						# reach test: whatever those say it neither sets seen anew nor wins. Same result, fewer reads
+						if seen and not walled and (sm < best_s or (sm == best_s and w >= best)):
+							w = nxt[w]
+							continue
 						var d2 := dx * dx + dy * dy
 						if d2 <= see2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
 							seen = true
 							if d2 <= acq2:
-								var adx := dx if dx >= 0 else -dx
-								var ady := dy if dy >= 0 else -dy
-								var sc := CTR1K[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
-								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
+								if walled or sm > best_s or (sm == best_s and w < best):
 									# a squad with a post fights only within its leash (checked past the score bound: a row that cannot win needs no check)
 									if not leash or orders.leash_ok(self, lsq, x[w], y[w]):
+										# v021-ladder5: a melee row's slot check before the flank test: every slot on it taken
+										# (not our own target) caps it at (base x 2) / 4, and a row that cannot win so needs no
+										# flank test (the press: the near rows are full, so most rows stop here)
+										var full := false
+										if not ranged and w != tu:
+											var mm := mmask[w]
+											full = (pop8[mm] if mm < 256 else _popcount(mm)) >= slots[w]
+											if full and sw != AD.St.DOWNED and not walled:
+												var ub := (sc * 2) / 4
+												if ub < best_s or (ub == best_s and w >= best):
+													w = nxt[w]
+													continue
 										if sw == AD.St.DOWNED:
 											sc /= 8
 										elif stand[w] == 1 and target[w] != u:
@@ -1295,10 +1316,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 										if ranged:
 											if d2 <= mr4:
 												sc *= 2
-										elif w != tu:
-											var mm := mmask[w]
-											if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
-												sc /= 4    # every melee slot on it taken (_slots_full)
+										elif full:
+											sc /= 4    # every melee slot on it taken (_slots_full)
 										if walled:
 											if _cw.size() <= nc:
 												_cw.resize(nc + 32)

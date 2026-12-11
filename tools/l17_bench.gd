@@ -308,10 +308,25 @@ class ProfArmy extends TimedArmy:
 		_k("_squad_front", t0)
 	# v021-perf: the parts of _think (all nested, so booked as "@n")
 	func _pick(u: int, acq: int, det: int) -> int:
+		# v021-ladder5: what kind of pick: pk_new = no target (a first pick or a lost target's next), pk_re = a re-pick
+		# with a live target (pk_re_sl: holding a melee slot on it; pk_keep: it picked the same target again),
+		# pk_none = nothing found, pk_fp = a put-off re-pick run at the top of the tick (_fp)
+		var v0 := target[u]
+		var sl0 := slot[u]
 		depth += 1
 		var t0 := Time.get_ticks_usec()
 		var r: int = super(u, acq, det)
 		_k("_pick", t0)
+		var pk := "#pk_new" if v0 == -1 else "#pk_re"
+		cur[pk] = int(cur.get(pk, 0)) + 1
+		if v0 >= 0 and sl0 >= 0:
+			cur["#pk_re_sl"] = int(cur.get("#pk_re_sl", 0)) + 1
+		if v0 >= 0 and r == v0:
+			cur["#pk_keep"] = int(cur.get("#pk_keep", 0)) + 1
+		if r == -1:
+			cur["#pk_none"] = int(cur.get("#pk_none", 0)) + 1
+		if get("_fp") == true:
+			cur["#pk_fp"] = int(cur.get("#pk_fp", 0)) + 1
 		return r
 	func _pick_walled(u: int, nc: int) -> int:
 		depth += 1
