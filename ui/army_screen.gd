@@ -417,22 +417,34 @@ func _build_recruit() -> void:
 			b.button_group = g
 			b.set_pressed_no_signal(int(bars[i]) == _bar)
 			b.pressed.connect(_on_bar.bind(int(bars[i])))
-	_head(body, "Class")
-	var cr := HFlowContainer.new()
-	GameTheme.set_sep(cr, 2)
-	body.add_child(cr)
+	_cls = clampi(_cls, 0, B.CLASSES.size() - 1)
 	var cg := ButtonGroup.new()
+	for era in ERA_TITLES.size():
+		var cr: HFlowContainer = null
+		for i in B.CLASSES.size():
+			if B.era_of_cls(i) != era or B.is_depot_cls(i):
+				continue
+			if cr == null:
+				_head(body, "Class: %s" % ERA_TITLES[era])
+				cr = HFlowContainer.new()
+				cr.name = "Era_%d" % era
+				GameTheme.set_sep(cr, 2)
+				body.add_child(cr)
+			_cls_button(cr, cg, i)
+	var vr: HFlowContainer = null
 	for i in B.CLASSES.size():
-		var row: Dictionary = B.CLASSES[i]
-		var b := _small_button(cr, String(row.id).capitalize(), Vector2.ZERO)
-		b.name = "Cls_%s" % row.id
-		b.toggle_mode = true
-		b.button_group = cg
-		var lock := _locked(String(row.get("tech", "")))
-		b.disabled = lock != ""
-		b.tooltip_text = lock if lock != "" else _unit_tip(String(row.unit))
-		b.set_pressed_no_signal(i == _cls)
-		b.pressed.connect(_on_cls.bind(i))
+		if B.is_depot_cls(i):
+			if vr == null:
+				_head(body, "Vehicles (built at a Vehicle depot)")
+				vr = HFlowContainer.new()
+				vr.name = "Vehicles"
+				GameTheme.set_sep(vr, 2)
+				body.add_child(vr)
+			_cls_button(vr, cg, i)
+	var kt := _kit_text(_cls)
+	if kt != "":
+		var kl := _wrap(body, kt, DIM)
+		kl.name = "KitText"
 	var pop: int = CA.population(c)
 	var lab: int = CA.labour(c)
 	var floor_: int = B.work_floor(pop)
@@ -449,7 +461,9 @@ func _build_recruit() -> void:
 	plus.pressed.connect(_on_n.bind(1))
 	var go := _small_button(nr, "Recruit", Vector2.ZERO)
 	go.name = "Recruit"
-	go.disabled = _n > room
+	go.disabled = _n > room or (B.is_depot_cls(_cls) and _depot() < 0)
+	if B.is_depot_cls(_cls) and _depot() < 0:
+		go.tooltip_text = "Build a Vehicle depot first"
 	go.pressed.connect(_on_recruit)
 	_wrap(body, "Workers %d -> %d   Population %d (soldiers still count)   Keeps at least %d workers" %
 		[lab, lab - mini(_n, room) if _n <= room else lab, pop, floor_], DIM if _n <= room else WARN)
@@ -473,6 +487,25 @@ func _build_recruit() -> void:
 	if training.size() > TRAIN_ROWS:
 		_label(body, "+%d more" % (training.size() - TRAIN_ROWS), DIM)
 
+func _cls_button(parent: Control, grp: ButtonGroup, i: int) -> void:
+	var row: Dictionary = B.CLASSES[i]
+	var b := _icon_button(parent, String(row.id).capitalize(), String(row.unit))
+	b.name = "Cls_%s" % row.id
+	b.toggle_mode = true
+	b.button_group = grp
+	var lock := _locked(String(row.get("tech", "")))
+	b.disabled = lock != ""
+	b.tooltip_text = lock if lock != "" else _unit_tip(String(row.unit))
+	b.set_pressed_no_signal(i == _cls)
+	b.pressed.connect(_on_cls.bind(i))
+
+## My first finished vehicle depot id, -1 none (vehicle classes recruit there).
+func _depot() -> int:
+	for bd in _colony().buildings:
+		if B.is_depot(bd):
+			return int(bd.id)
+	return -1
+
 func _on_bar(id: int) -> void:
 	_bar = id
 	_refresh(true)
@@ -488,7 +521,10 @@ func _on_n(d: int) -> void:
 func _on_recruit() -> void:
 	if _bar < 0 or sim == null:
 		return
-	command.emit(Commands.recruit(sim.tick, _bar, String(B.CLASSES[_cls].id), _n))
+	var at := _depot() if B.is_depot_cls(_cls) else _bar
+	if at < 0:
+		return
+	command.emit(Commands.recruit(sim.tick, at, String(B.CLASSES[_cls].id), _n))
 
 func _on_place(kind: String) -> void:
 	place.emit(kind)
@@ -518,6 +554,7 @@ func _build_squads() -> void:
 	var all := _small_button(top, "Select all", Vector2.ZERO)
 	all.name = "SelectAll"
 	all.pressed.connect(_on_select.bind(sqs.duplicate()))
+	_build_pick_row()
 	var c = _colony()
 	var sq = a.squads
 	for s in sqs:
@@ -569,6 +606,7 @@ func _build_squads() -> void:
 			d.name = "Discharge_%d" % s
 			d.tooltip_text = "Send these soldiers back to work (they lose rank and experience)"
 			d.pressed.connect(_on_confirm.bind(s))
+		_build_kit_row(s)
 		for i in mini(mem.size(), SOLDIER_ROWS):
 			var u: int = mem[i]
 			var bits := PackedStringArray([_unit_name(a, u, c), String(B.RANK_NAMES[clampi(int(a.rank[u]), 0, 3)]).capitalize(),
@@ -767,6 +805,432 @@ func _build_defences() -> void:
 		b.disabled = lock != ""
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.pressed.connect(_on_place.bind(id))
+	_build_mine_row()
+
+## v0.2.1 L16: landmines come from the armoury (a Smithy-line item), so they are not a catalog piece with a cost.
+func _build_mine_row() -> void:
+	var ar = CA.arms_of(_colony())
+	var n: int = ar.total(Arms.Arms.LANDMINE) if ar != null else 0
+	var r := _hbox(body)
+	r.name = "MineRow"
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(v, 0)
+	r.add_child(v)
+	_label(v, "Landmine   %d in the armoury" % n, HEADING)
+	_wrap(v, "Hidden from enemies until it goes off. One mine per tile, taken from the armoury." if n > 0 else
+		"Order landmines in the Arms tab first.", DIM if n > 0 else WARN)
+	var b := _small_button(r, "Place", Vector2.ZERO)
+	b.name = "Place_landmine"
+	b.disabled = n <= 0
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.pressed.connect(_on_place.bind("landmine"))
+
+# --- Arms (v0.2.1 L16) -----------------------------------------------------------------------------
+
+## Arms ids the colony's public workshops can make now (any built arms shop kind with the recipe's tech), id order.
+func _makeable() -> Array:
+	var c = _colony()
+	var seen := {}
+	for kind in Defs.BUILDINGS_MODERN:
+		var d: Dictionary = Defs.BUILDINGS_MODERN[kind]
+		if not bool(d.get("arms_shop", false)):
+			continue
+		if c.tech != null and not c.tech.kind_unlocked(String(kind)):
+			continue
+		for row in d.get("crafts", []):
+			if not bool(row.get("arms", false)):
+				continue
+			if _locked(String(row.get("tech", ""))) != "":
+				continue
+			seen[int(row.out)] = true
+	var out: Array = seen.keys()
+	out.sort()
+	return out
+
+## The colony's arms workshops, id order: [building, public?].
+func _arms_shops() -> Array:
+	var out: Array = []
+	for bd in _colony().buildings:
+		if bool(Defs.bdef(String(bd.get("kind", ""))).get("arms_shop", false)):
+			out.append(bd)
+	return out
+
+static func _item_title(item: int) -> String:
+	return String(Industry.ARMS_NAMES[item]).capitalize() if item >= 0 and item < Industry.ARMS_NAMES.size() else "?"
+
+func _build_arms() -> void:
+	var c = _colony()
+	var ar = CA.arms_of(c)
+	# Armoury: stock by grade.
+	_head(body, "Armoury")
+	var any := false
+	if ar != null:
+		var g := GridContainer.new()
+		g.name = "Stock"
+		g.columns = 8
+		GameTheme.set_sep(g, 2)
+		body.add_child(g)
+		for half in 2:
+			_label(g, "Item", DIM)
+			for k in Arms.GRADES:
+				_label(g, GRADE_NAMES[k], DIM)
+		for item in Arms.ARMS_COUNT:
+			if ar.total(item) <= 0:
+				continue
+			any = true
+			var nl := _label(g, _item_title(item))
+			nl.name = "Stock_%d" % item
+			GameTheme.set_min(nl, Vector2(78, 0))
+			for k in Arms.GRADES:
+				var v: int = ar.count(item, k)
+				var gl := _label(g, "-" if Arms.is_ammo(item) and k > 0 else str(v), DIM if v == 0 else null)
+				GameTheme.set_min(gl, Vector2(34, 0))
+		if any and g.get_child_count() % 8 != 0:
+			for _i in 8 - g.get_child_count() % 8:
+				_label(g, "")
+	if not any:
+		_wrap(body, "The armoury is empty. Workshops fill it from the public order queue below.", DIM)
+	# Want list: squads' loadouts still missing kit.
+	var mk = c.get("arms_market")
+	if mk != null:
+		var want: PackedInt32Array = mk.want_list()
+		var parts := PackedStringArray()
+		for item in mini(want.size(), Arms.ARMS_COUNT):
+			if want[item] > 0:
+				parts.append("%d %s" % [want[item], B.arms_word(item, want[item])])
+		if not parts.is_empty():
+			var wl := _wrap(body, "Squads still need " + ", ".join(parts) + ".", WARN)
+			wl.name = "WantList"
+	# Public order queue.
+	var qn: int = ar.queue_size() if ar != null else 0
+	_head(body, "Public orders (%d/%d)" % [qn, Arms.QUEUE_CAP])
+	if qn == 0:
+		_label(body, "No orders: public workshops stay idle.", DIM)
+	for i in mini(qn, QUEUE_ROWS):
+		var row: PackedInt32Array = ar.queue_row(i)
+		var r := _hbox(body)
+		r.name = "Order_%d" % i
+		var txt := "%d. %s" % [i + 1, _item_title(row[0])]
+		var bits := PackedStringArray()
+		if row[1] > 0:
+			bits.append("make %d" % row[1])
+		if row[2] > 0:
+			bits.append("keep %d in stock (%d now)" % [row[2], ar.total(row[0])])
+		var l := _label(r, "%s   %s" % [txt, ", ".join(bits)])
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var up := _small_button(r, "Up", Vector2.ZERO)
+		up.name = "Up_%d" % i
+		up.disabled = i == 0
+		up.pressed.connect(_on_arms.bind(Cmd.OP_REORDER, i, i - 1))
+		var dn := _small_button(r, "Down", Vector2.ZERO)
+		dn.name = "Down_%d" % i
+		dn.disabled = i == qn - 1
+		dn.pressed.connect(_on_arms.bind(Cmd.OP_REORDER, i, i + 1))
+		var km := _small_button(r, "Keep -", Vector2.ZERO)
+		km.name = "KeepMinus_%d" % i
+		km.disabled = row[2] <= 0
+		km.pressed.connect(_on_arms.bind(Cmd.OP_KEEP, i, maxi(0, row[2] - 5)))
+		var kp := _small_button(r, "Keep +", Vector2.ZERO)
+		kp.name = "KeepPlus_%d" % i
+		kp.pressed.connect(_on_arms.bind(Cmd.OP_KEEP, i, row[2] + 5))
+		var x := _small_button(r, "Remove", Vector2.ZERO)
+		x.name = "Remove_%d" % i
+		x.pressed.connect(_on_arms.bind(Cmd.OP_REMOVE, i, 0))
+	var can := _makeable()
+	if can.is_empty():
+		_wrap(body, "Research the Armoury and build a Smithy to make arms.", DIM)
+	else:
+		if not can.has(_ord_item):
+			_ord_item = int(can[0])
+		var ad := HFlowContainer.new()
+		ad.name = "AddOrder"
+		GameTheme.set_sep(ad, 2)
+		body.add_child(ad)
+		_label(ad, "New order:", HEADING)
+		var pv := _small_button(ad, "<", Vector2(12, 0))
+		pv.name = "ItemPrev"
+		pv.pressed.connect(_on_ord_item.bind(-1))
+		var il := _label(ad, _item_title(_ord_item))
+		il.name = "ItemName"
+		GameTheme.set_min(il, Vector2(70, 0))
+		il.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var nx := _small_button(ad, ">", Vector2(12, 0))
+		nx.name = "ItemNext"
+		nx.pressed.connect(_on_ord_item.bind(1))
+		_gap(ad, 4)
+		var m := _small_button(ad, "-", Vector2(12, 0))
+		m.name = "OrdMinus"
+		m.pressed.connect(_on_ord_n.bind(-5))
+		var cl := _label(ad, "make %d" % _ord_n)
+		cl.name = "OrdCount"
+		var p := _small_button(ad, "+", Vector2(12, 0))
+		p.name = "OrdPlus"
+		p.pressed.connect(_on_ord_n.bind(5))
+		_gap(ad, 4)
+		var km2 := _small_button(ad, "-", Vector2(12, 0))
+		km2.name = "OrdKeepMinus"
+		km2.pressed.connect(_on_ord_keep.bind(-5))
+		var kl := _label(ad, "keep %d" % _ord_keep)
+		kl.name = "OrdKeep"
+		var kp2 := _small_button(ad, "+", Vector2(12, 0))
+		kp2.name = "OrdKeepPlus"
+		kp2.pressed.connect(_on_ord_keep.bind(5))
+		var go := _small_button(ad, "Add order", Vector2.ZERO)
+		go.name = "AddOrderGo"
+		go.disabled = qn >= Arms.QUEUE_CAP or (_ord_n == 0 and _ord_keep == 0)
+		go.pressed.connect(_on_arms_add)
+	# Workshops and what they wait for.
+	var shops := _arms_shops()
+	_head(body, "Workshops (%d)" % shops.size())
+	if shops.is_empty():
+		_label(body, "No arms workshops yet.", DIM)
+	for bd in shops:
+		var r := _hbox(body)
+		r.name = "Shop_%d" % int(bd.id)
+		var own := int(bd.get("own", 0))
+		r.add_child(Marks.new(Marks.PUBLIC if own == 0 else Marks.FAMILY, FAMILY_CLOTH[absi(own) % FAMILY_CLOTH.size()]))
+		var st := _shop_status(c, bd)
+		var name_ := String(Defs.bdef(String(bd.kind)).get("name", String(bd.kind)))
+		var l := _label(r, "%s   %s   %s" % [name_, "public" if own == 0 else "family shop", st[0]], st[1])
+		l.name = "ShopText_%d" % int(bd.id)
+	# Arms market (L20 builds the panel; the slot is here so its node path is fixed).
+	_head(body, "Market")
+	if market_slot.get_child_count() == 0:
+		var ml := _label(body, "Family offers and requests appear here.", DIM)
+		ml.name = "MarketPending"
+	body.add_child(market_slot)
+
+## [text, colour] for a workshop row: unfinished / no workers / waiting for X / no orders / at work.
+func _shop_status(c, bd: Dictionary) -> Array:
+	if not bool(bd.get("done", true)):
+		return ["being built", DIM]
+	var w := Industry.waiting_text(bd)
+	if int(bd.get("workers", 0)) <= 0:
+		return ["no workers", DIM]
+	if w == "no orders":
+		return [w, DIM]
+	if w != "":
+		return [w, WARN]
+	var st := Industry.status(c, bd)
+	return [st if st != "" else "at work", GOOD if st == "" else WARN]
+
+func _on_ord_item(d: int) -> void:
+	var can := _makeable()
+	if can.is_empty():
+		return
+	var i := can.find(_ord_item)
+	_ord_item = int(can[posmod(i + d, can.size())])
+	_refresh(true)
+
+func _on_ord_n(d: int) -> void:
+	_ord_n = clampi(_ord_n + d, 0, 500)
+	_refresh(true)
+
+func _on_ord_keep(d: int) -> void:
+	_ord_keep = clampi(_ord_keep + d, 0, 500)
+	_refresh(true)
+
+func _on_arms_add() -> void:
+	if sim == null or _ord_item < 0:
+		return
+	command.emit(Cmd.arms_add(sim.tick, _ord_item, _ord_n, _ord_keep))
+
+## Queue row ops: reorder (a = row, b = to), keep (a = row, b = keep N), remove (a = row).
+func _on_arms(op: String, a: int, b: int) -> void:
+	if sim == null:
+		return
+	match op:
+		Cmd.OP_REORDER: command.emit(Cmd.arms_reorder(sim.tick, a, b))
+		Cmd.OP_KEEP: command.emit(Cmd.arms_keep(sim.tick, a, b))
+		Cmd.OP_REMOVE: command.emit(Cmd.arms_remove(sim.tick, a))
+
+# --- Class art (v0.2.1 L16) ------------------------------------------------------------------------
+
+## A unit's idle frame in team colours, trimmed to its pixels (the same atlas + recipe the map draws). Cached.
+static func unit_icon(unit: String, pid: int) -> Texture2D:
+	var key := "%s|%d" % [unit, pid]
+	if _icons.has(key):
+		return _icons[key]
+	var tex: Texture2D = null
+	var k := ART.sprite_index(unit)
+	if k >= 0:
+		var img: Image = ART.composite_rect(ART.frame_rect(k, ART.Anim.IDLE, 0, 1), ART.team_tint(pid))
+		var u := img.get_used_rect()
+		if u.size.x > 0 and u.size.y > 0:
+			tex = ImageTexture.create_from_image(img.get_region(u))
+	_icons[key] = tex
+	return tex
+
+func _icon_button(parent: Control, text: String, unit: String) -> Button:
+	var b := _small_button(parent, text, Vector2.ZERO)
+	var t := unit_icon(unit, me)
+	if t != null:
+		b.icon = t
+		b.expand_icon = true
+		var px := ICON_ART * GameTheme.ui_scale
+		b.add_theme_constant_override(&"icon_max_width", int(px * t.get_width() / maxf(1.0, t.get_height())))
+		GameTheme.set_min(b, Vector2(0, ICON_ART + 4))
+	return b
+
+## "1 rifle, 1 pistol (armoury: 4, 0)" for class ci's kit, or "" for none.
+func _kit_text(ci: int) -> String:
+	var kit: Array = B.kit_of_cls(ci)
+	if kit.is_empty():
+		return ""
+	var ar = CA.arms_of(_colony())
+	var have := PackedStringArray()
+	var words := PackedStringArray()
+	for item in kit:
+		words.append("1 " + B.arms_word(int(item)))
+		have.append(str(ar.total(int(item)) if ar != null else 0))
+	return "Kit: %s   (in the armoury: %s)" % [", ".join(words), ", ".join(have)]
+
+# --- Loadout and retrain (v0.2.1 L16) ---------------------------------------------------------------
+
+## Foot classes a loadout / retrain can name (not crewed, not a depot vehicle), CLASSES order.
+static func foot_classes() -> Array:
+	var out: Array = []
+	for i in B.CLASSES.size():
+		if not B.is_crewed(i) and not B.is_depot_cls(i):
+			out.append(i)
+	return out
+
+## "" when soldier class oc may retrain into ci, else the reason (the sim's rule, mirrored for the button).
+static func retrain_why(oc: int, ci: int) -> String:
+	if ci < 0 or oc < 0:
+		return "pick a class"
+	if oc == ci:
+		return "already that class"
+	if B.is_crewed(ci) or B.is_crewed(oc):
+		return "crews retrain at a depot"
+	if B.group_of(oc) != B.group_of(ci) and B.era_of_cls(ci) <= B.era_of_cls(oc):
+		return "only within the same arm or to a later era"
+	return ""
+
+## Squad s's soldiers that can retrain into ci (ids), plus the first refusal seen.
+func _retrain_ids(s: int, ci: int) -> Array:
+	var a = _army()
+	var c = _colony()
+	var ids: Array = []
+	var why := ""
+	if a == null or c.mil == null:
+		return [ids, "no soldiers"]
+	for u in (a.squads.members[s] as PackedInt32Array):
+		if not c.mil.sol.has(u):
+			continue
+		var w := retrain_why(int(c.mil.sol[u][0]), ci)
+		if w == "":
+			ids.append(u)
+		elif why == "":
+			why = w
+	return [ids, why]
+
+func _loadout_ids(s: int) -> Array:
+	var out: Array = []
+	var c = _colony()
+	if c.mil != null and c.mil.lo.has(s):
+		for ci in c.mil.lo[s]:
+			out.append(String(B.CLASSES[int(ci)].id))
+	return out
+
+func _build_kit_row(s: int) -> void:
+	var c = _colony()
+	var lr := HFlowContainer.new()
+	lr.name = "Loadout_%d" % s
+	GameTheme.set_sep(lr, 2)
+	body.add_child(lr)
+	_label(lr, "Loadout:", HEADING)
+	var view: Array = CA.loadout_view(c, _army(), s)
+	if view.is_empty():
+		_label(lr, "none", DIM)
+	for k in view.size():
+		var v: Array = view[k]
+		var ci := B.cls_index(String(v[0]))
+		var b := _icon_button(lr, String(v[0]).capitalize(), String(B.CLASSES[ci].unit) if ci >= 0 else "")
+		b.name = "Slot_%d_%d" % [s, k]
+		var filled := int(v[1]) >= 0
+		var need := String(v[2])
+		b.add_theme_color_override(&"font_color", GOOD if filled else (WARN if need != "" else DIM))
+		b.tooltip_text = ("filled" if filled else (need if need != "" else "empty: the next recruit of this class joins")) + "\nClick to remove this slot"
+		b.pressed.connect(_on_slot_remove.bind(s, k))
+	var add := _small_button(lr, "+ %s" % String(B.CLASSES[_pick].id).capitalize(), Vector2.ZERO)
+	add.name = "SlotAdd_%d" % s
+	add.disabled = view.size() >= B.LOADOUT_MAX or _locked(String(B.CLASSES[_pick].get("tech", ""))) != ""
+	add.pressed.connect(_on_slot_add.bind(s))
+	if not view.is_empty():
+		var clr := _small_button(lr, "Clear", Vector2.ZERO)
+		clr.name = "SlotClear_%d" % s
+		clr.pressed.connect(_on_slot_clear.bind(s))
+	_gap(lr, 4)
+	var rt: Array = _retrain_ids(s, _pick)
+	var rb := _small_button(lr, "Retrain %d to %s" % [(rt[0] as Array).size(), String(B.CLASSES[_pick].id).capitalize()], Vector2.ZERO)
+	rb.name = "Retrain_%d" % s
+	var lock := _locked(String(B.CLASSES[_pick].get("tech", "")))
+	rb.disabled = (rt[0] as Array).is_empty() or lock != ""
+	rb.tooltip_text = lock if lock != "" else (String(rt[1]) if (rt[0] as Array).is_empty() else
+		"Takes %s; the old kit goes back to the armoury" % _fmt_ticks(B.RETRAIN_TICKS))
+	rb.pressed.connect(_on_retrain.bind(s))
+	for v in view:
+		if int(v[1]) < 0 and String(v[2]) != "":
+			_label(body, "    %s slot %s" % [String(v[0]).capitalize(), String(v[2])], WARN)
+			break
+
+func _build_pick_row() -> void:
+	var foot := foot_classes()
+	if foot.is_empty():
+		return
+	if not foot.has(_pick):
+		_pick = int(foot[0])
+	var pr := _hbox(body)
+	pr.name = "PickRow"
+	_label(pr, "Class for loadouts and retraining:", HEADING)
+	var pv := _small_button(pr, "<", Vector2(12, 0))
+	pv.name = "PickPrev"
+	pv.pressed.connect(_on_pick.bind(-1))
+	var b := _icon_button(pr, String(B.CLASSES[_pick].id).capitalize(), String(B.CLASSES[_pick].unit))
+	b.name = "PickName"
+	b.disabled = true
+	var nx := _small_button(pr, ">", Vector2(12, 0))
+	nx.name = "PickNext"
+	nx.pressed.connect(_on_pick.bind(1))
+	var lock := _locked(String(B.CLASSES[_pick].get("tech", "")))
+	if lock != "":
+		_label(pr, lock, WARN)
+
+func _on_pick(d: int) -> void:
+	var foot := foot_classes()
+	var i := foot.find(_pick)
+	_pick = int(foot[posmod(i + d, foot.size())])
+	_refresh(true)
+
+func _on_slot_add(s: int) -> void:
+	if sim == null:
+		return
+	var ids := _loadout_ids(s)
+	if ids.size() >= B.LOADOUT_MAX:
+		return
+	ids.append(String(B.CLASSES[_pick].id))
+	command.emit(Cmd.loadout(sim.tick, s, ids))
+
+func _on_slot_remove(s: int, k: int) -> void:
+	if sim == null:
+		return
+	var ids := _loadout_ids(s)
+	if k >= 0 and k < ids.size():
+		ids.remove_at(k)
+	command.emit(Cmd.loadout(sim.tick, s, ids))
+
+func _on_slot_clear(s: int) -> void:
+	if sim != null:
+		command.emit(Cmd.loadout(sim.tick, s, []))
+
+func _on_retrain(s: int) -> void:
+	if sim == null:
+		return
+	var rt: Array = _retrain_ids(s, _pick)
+	if not (rt[0] as Array).is_empty():
+		command.emit(Cmd.retrain(sim.tick, rt[0], String(B.CLASSES[_pick].id)))
 
 # --- Helpers --------------------------------------------------------------------------------------
 
