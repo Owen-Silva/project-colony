@@ -14,6 +14,8 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const DevT = preload("res://tests/test_dev_city.gd")
 const PageBusiness = preload("res://ui/econ/page_business.gd")
+const EconSource = preload("res://ui/econ/econ_source.gd")
+const Colony = preload("res://sim/colony.gd")
 
 const SEED := 31
 const RUN_DAYS := 4                # > one quarter (DE.QUARTER_DAYS = 3)
@@ -124,3 +126,36 @@ func test_econ_pay_dev_city(t) -> void:
 	t.check(int(r[1]) * 10 >= int(r[0]) * 9, "dev city: staffed firms pay their payroll (%d of %d)" % [int(r[1]), int(r[0])])
 	t.check(w > 0, "dev city: wages flow to households (%d mills on the last day)" % w)
 	t.check(int(r[2]) > 0, "dev city: firms post a real profit or loss (%d)" % int(r[2]))
+
+## Owen's "Building #1: 1045 jobs": the charter books every adult with no workplace of their own (haulers, builders,
+## crews) as public jobs at the supply crate (ECON_CONTRACT 10 item 4), so that row is the camp crew, by design. The page
+## names it so; no other public row holds more jobs than its building has places.
+func test_econ_pay_public_jobs_spread(t) -> void:
+	var got: Array = DevT._built()
+	var s = got[0]
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered():
+		t.check(false, "developed city chartered")
+		return
+	var src = EconSource.new()
+	src.sim = s
+	var page = PageBusiness.new()
+	page.screen = {"source": src}
+	var crate_rows := 0
+	for row in e.gov.pub_jobs:
+		var bid := int(row[0])
+		var jobs := int(row[2]) + int(row[3]) + int(row[4])
+		var kind: String = src.building_kind(bid)
+		var nm: String = page._pub_name(bid, int(row[1]))
+		if kind == "crate":
+			crate_rows += 1
+			t.check(nm == PageBusiness.CREW_NAME, "the crate row reads as the camp crew (%s)" % nm)
+			continue
+		t.check(not nm.begins_with("Building #"), "public row %d (%s) has a real name (%s)" % [bid, kind, nm])
+		var b = c.building(bid)
+		var cap: int = int(Colony.def(kind).get("cap", 0)) * Colony.ECON_SCALE if b != null else 0
+		if cap > 0:
+			t.check(jobs <= cap, "public row %d (%s): %d jobs within its %d places" % [bid, kind, jobs, cap])
+	t.check(crate_rows <= 1, "at most one camp crew row (%d)" % crate_rows)
+	page.free()
