@@ -193,7 +193,8 @@ static var adopt_old_saves := false
 ## (its save's "jobs" key, citizens.to_save); an old save gains jobs only on a disk load (jobs_after_load).
 static var jobs_new_worlds := false
 var _jobs_new := false             # this world is landing new with jobs (land_town reads it after attach; never saved)
-## A STUDY student sits this many ticks at a time at the school (each tick counted as attended, cit_take_worked).
+## A STUDY student sits this many ticks at a time at the school; each sit counts STUDY_SIT / DC.WORK_DAY_DIV attended
+## (the work-day unit, defs_cit WORK_DAY; cit_take_worked).
 const STUDY_SIT := 60
 var _eng_tick := -1                # derived: the colony tick _eng was answered for (never saved)
 var _eng := {}                     # derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
@@ -1212,8 +1213,9 @@ func _think(a: Dictionary) -> bool:
 	return false
 
 ## v0.2.1 jobs: a STUDY student (jt = the school's building id; any kind, never named here) walks to the school and
-## sits there through the working day like a posted worker, STUDY_SIT ticks at a time, each tick counted as attended
-## (a.wk, read by cit_take_worked). Not a worker: a.b stays 0, the building's worker count is untouched, nothing is
+## sits there through the working day like a posted worker, STUDY_SIT ticks at a time, each sit counted as
+## STUDY_SIT / DC.WORK_DAY_DIV attended (a.wk, read by cit_take_worked). Not a worker: a.b stays 0, the building's
+## worker count is untouched, nothing is
 ## made. Night and storms send them in as everyone (Colony._tick_agent). jt 0, or the school gone or unfinished:
 ## they stay home (by their bed, nothing counted).
 func _study(a: Dictionary, bid: int) -> bool:
