@@ -216,6 +216,13 @@ static func _coins(mills: int) -> String:
 static func _whole(mills: int) -> String:
 	return EUI.short(mills / DE.MILLS)
 
+## Profit last quarter for the table: "-" when none closed yet (0, e.g. a firm still building), like the detail.
+## v0.2.0 QA nit 4: a bare "0" on every building firm read as a broken column next to the detail's figure.
+static func _profit_cell(mills: int) -> String:
+	if mills == 0:
+		return "-"
+	return ("+" if mills > 0 else "") + (_whole(mills) if absi(mills) >= DE.MILLS else _coins(mills))
+
 static func _col(f: Dictionary, col: String, i: int) -> int:
 	var a = f.get(col, [])
 	return int(a[i]) if i < a.size() else 0
@@ -327,7 +334,7 @@ func _row(f: Dictionary, i: int) -> void:
 	var profit := _col(f, "profit_q", i)
 	var debt := _col(f, "debt", i)
 	var vals := [_name(f, i), EUI.sector_name(_col(f, "kind", i)), _status_name(st), str(_col(f, "level", i)),
-		EUI.num(_col(f, "workers", i)), _coins(_col(f, "wage", i)), ("+" if profit > 0 else "") + _whole(profit),
+		EUI.num(_col(f, "workers", i)), _coins(_col(f, "wage", i)), _profit_cell(profit),
 		_whole(_col(f, "cash", i)), _whole(debt) if debt != 0 else "-", _owner_short(f, i)]
 	for c in COLS.size():
 		var right: bool = c >= 3 and c <= 8
@@ -391,7 +398,7 @@ func _detail() -> void:
 	d_staff.text = "Staff %s at %s a day (payroll %s)" % [EUI.num(_col(f, "workers", i)), money(_col(f, "wage", i)),
 		money(_col(f, "payroll", i))]
 	var profit := _col(f, "profit_q", i)
-	d_profit.text = "Profit last quarter %s" % EUI.money_signed(snap, profit)
+	d_profit.text = ("Profit last quarter %s" % EUI.money_signed(snap, profit)) if profit != 0 else "Profit last quarter: none yet"
 	d_profit.add_theme_color_override(&"font_color", EUI.trend_color(profit))
 	d_money.text = "Cash %s, debt %s" % [money(_col(f, "cash", i)), money(_col(f, "debt", i))]
 	var bp := _col(f, "gov_bp", i)

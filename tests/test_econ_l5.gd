@@ -11,6 +11,7 @@ const F = preload("res://sim/econ/fixed.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
 const Exch = preload("res://sim/econ/exchange.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
 
 const KINDS := ["bakery", "sawmill", "farm", "weaver", "mill", "mason", "workshop", "butcher"]
 const NAMES := ["Amber Mills", "Borealis Foods", "Cedar Works", "Dunmore Cloth", "Elmstead Grain", "Fenwick Stone",
@@ -425,6 +426,30 @@ func test_l5_bubble_bursts_on_earnings_miss(t) -> void:
 	var r2: Dictionary = _bubble_run(9)
 	t.check(r2.px == px and r2.fair == fair, "deterministic price path")
 	t.check(e.inv_fail == 0 and e.ledger.check().is_empty(), "invariants hold")
+
+## v0.2.0 QA bug 2: a Buy / Sell through apply_command (the UI's path) refreshes econ.snapshot() at once, not at the
+## next econ hour (the share levers return early from _dispatch, past its _snap_dirty line).
+func test_l5_snapshot_refreshes_after_share_command(t) -> void:
+	var o: Array = _open_econ(5)
+	var e = o[0]
+	if not _need_open(t, e):
+		return
+	var fid: int = int(o[1][15])
+	t.check(_snap_gov_pct(e, fid) == 0, "snapshot: no stake before the buy")
+	var n: int = int(e.exchange.stock(fid).shares) / 5
+	var res: String = e.apply_command(CE.buy_shares(0, fid, n), null)
+	t.check(res == "", "buy through apply_command: " + res)
+	var st: int = int(e.exchange.stock(fid).gov_pct)
+	t.check(st > 0 and _snap_gov_pct(e, fid) == st, "snapshot shows the new stake now: %d bp (exchange %d)" % [_snap_gov_pct(e, fid), st])
+	res = e.apply_command(CE.sell_shares(0, fid, n), null)
+	t.check(res == "" and _snap_gov_pct(e, fid) == int(e.exchange.stock(fid).gov_pct), "and after the sell: " + res)
+	t.check(e.apply_command(CE.buy_shares(0, int(o[1][0]), 10), null) != "", "a refused command still refuses")
+
+static func _snap_gov_pct(e, fid: int) -> int:
+	for row in e.snapshot().get("exch", {}).get("stocks", []):
+		if int(row.fid) == fid:
+			return int(row.gov_pct)
+	return -1
 
 func test_l5_gov_buy_sell_conserve_and_move_stake(t) -> void:
 	var o: Array = _open_econ(5)
