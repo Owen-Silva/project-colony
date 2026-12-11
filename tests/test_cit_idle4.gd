@@ -11,6 +11,12 @@ extends RefCounted
 ## free crew member's hand work looks as far as COMMONS_FAR_RADIUS, then the next good, and marks a good with no tile
 ## dry for the crew (hid 0) (host_colony._crew_hand). Round 4b (default s11 Hard: settlers let in with nobody outside
 ## but no bed for them died in the next storm, one after another): (f) bit 4096 holds growth until a newcomer bed waits.
+## Round 4c (default s11 Hard: 20 of 31 people in homeless households idle beside an open crew place; player s1 work
+## 11.96 vs herd 15.59 with the storage full of the crew's logs): (g) bit 8192 the auto crew takes a homeless family
+## whose home siting failed while nobody sleeps outside (citizens.crew_hires); (h) bit 16384 the crew's hand work
+## skips a building good the public holds PUB_KEEP of (host_colony._hand_stocked); (i) bit 32768 an adult with
+## nothing worth doing gathers food while the storage is under three quarters full (choices._next_work,
+## host_colony.hand_food_room).
 ## Pure tests on the real Sim with citizens on.
 
 const Sim = preload("res://sim/sim.gd")
@@ -369,3 +375,111 @@ func test_crew_hand_far_then_next_good(t) -> void:
 	t.check(not h._commons_task(a, L, 0) and not cit.commons_dry(0, L), "bit 2048 off: the crew's search marks nothing")
 	cit.idle_mode |= 2048
 	_unreserve(s, near)
+
+## (g) crew_hires bit 8192: the auto crew takes a homeless family whose home siting failed lately, but only while
+## nobody sleeps outside; not once the failure lapses (the family tries its home again), not for a failed depot, not
+## with bit 8192 off (the bit 512 rule).
+func test_auto_crew_hires_homeless_when_home_cannot_be_sited(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var h = c.cit_host
+	var cit = c.cit
+	var hid: int = int(cit.hh.ids()[0])
+	cit.gov.crew_set = false
+	cit.hh.home[hid] = 0
+	cit.hh.fail_kind[hid] = "shelter"
+	cit.hh.fail_until[hid] = int(cit._tick) + DC.REVIEW_TICKS * 2
+	t.check(h.rough_sleepers() > 0, "the landing: people outside (%d)" % h.rough_sleepers())
+	t.check(not cit.crew_hires(hid), "home siting failed but %d sleep outside: not hired" % h.rough_sleepers())
+	for k in 12:
+		if h.rough_sleepers() == 0:
+			break
+		if _build(s, "house") == 0:
+			break
+	if h.rough_sleepers() > 0:
+		t.check(false, "setup: public houses for everyone (%d outside)" % h.rough_sleepers())
+		return
+	t.check(cit.crew_hires(hid), "nobody outside, the family's home siting failed: hired")
+	cit.idle_mode &= ~8192
+	t.check(not cit.crew_hires(hid), "bit 8192 off: the bit 512 rule, not hired")
+	cit.idle_mode |= 8192
+	cit.hh.fail_kind[hid] = DC.FAMILY_DEPOT
+	t.check(not cit.crew_hires(hid), "a failed depot is no failed home: not hired")
+	cit.hh.fail_kind[hid] = "shelter"
+	cit.hh.fail_until[hid] = int(cit._tick)
+	t.check(not cit.crew_hires(hid), "the failure lapsed: the family tries its home again, not hired")
+
+## (h) _hand_stocked bit 16384: logs under PUB_KEEP are gathered by hand; at PUB_KEEP over the open sites' need they
+## are not; food never stops here (it is eaten); bit 16384 off: the bit 2048 rule (every good with room).
+func test_crew_hand_skips_stocked_building_goods(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var h = c.cit_host
+	var cit = c.cit
+	var L: int = Defs.Res.LOGS
+	var F: int = Defs.Res.FOOD
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0:
+			c.debug_complete(int(b.id))
+	h._need_tick = -1                    # the per-tick site scan, taken again after the sites above finished
+	var need: int = h._site_need(0, L)
+	t.check(need == 0, "no public site open: no site need for logs (%d)" % need)
+	cit.pub[L] = h.PUB_KEEP - 1
+	t.check(not h._hand_stocked(L), "under PUB_KEEP: logs by hand")
+	cit.pub[L] = h.PUB_KEEP
+	t.check(h._hand_stocked(L), "PUB_KEEP logs, no site need: no more logs by hand")
+	cit.pub[F] = h.PUB_KEEP * 10
+	t.check(not h._hand_stocked(F), "food never stocked here (%d held)" % cit.pub[F])
+	cit.idle_mode &= ~16384
+	t.check(not h._hand_stocked(L), "bit 16384 off: logs by hand as before")
+	cit.idle_mode |= 16384
+
+## (i) _next_work bit 32768: an adult with nothing worth doing and the public food not short gathers food by hand while
+## the storage is under three quarters full; not past it, not with the food marked dry, not with bit 32768 off.
+func test_idle_adult_gathers_food_while_storage_has_room(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var h = c.cit_host
+	var cit = c.cit
+	var hid: int = int(cit.hh.ids()[0])
+	var F: int = Defs.Res.FOOD
+	var S: int = Defs.Res.STONE
+	cit.gov.crew_pay = 0                 # no crew pay: the public food is never short (round 2 rule off the path)
+	_pub_food(s, 1000)
+	cit._dry.clear()
+	h._room_tick = -1
+	h._short_tick = -1                   # both per-tick caches judged again with the setup above
+	t.check(not h.pub_food_short(), "setup: the public food not short")
+	var cap: int = int(c.capacity())
+	var used: int = int(c.stock_total()) + int(c.storage_incoming)
+	if cap <= 0 or used >= cap * 3 / 4:
+		t.check(false, "setup: the landing storage under three quarters full (%d of %d)" % [used, cap])
+		return
+	t.check(h.hand_food_room(), "%d of %d stored: room for hand food" % [used, cap])
+	var ch = cit.ch
+	ch._c = cit
+	ch.hid = hid
+	ch._bj = DC.Job.NONE
+	ch._bjt = 0
+	ch._next_work(0, 0, 0)
+	t.check(ch._bj == DC.Job.COMMONS and ch._bjt == F, "nothing worth doing, room: food by hand (%d, %d)" % [ch._bj, ch._bjt])
+	cit.idle_mode &= ~32768
+	ch._bj = DC.Job.NONE
+	ch._next_work(0, 0, 0)
+	t.check(ch._bj == DC.Job.NONE, "bit 32768 off: the round 2 rule, rests while the public food is not short")
+	cit.idle_mode |= 32768
+	cit.mark_dry(hid, F, Defs.DAY_TICKS, false)
+	ch._bj = DC.Job.NONE
+	ch._next_work(0, 0, 0)
+	t.check(ch._bj == DC.Job.NONE, "food marked dry for the family: rests")
+	cit._dry.clear()
+	var add: int = cap * 3 / 4 - used + 1
+	c.stock[S] = int(c.stock[S]) + add
+	h._room_tick = -1
+	t.check(not h.hand_food_room(), "three quarters full: no room for hand food")
+	ch._bj = DC.Job.NONE
+	ch._next_work(0, 0, 0)
+	t.check(ch._bj == DC.Job.NONE, "three quarters full: rests")
+	c.stock[S] = int(c.stock[S]) - add
+	h._room_tick = -1
+	ch._c = null

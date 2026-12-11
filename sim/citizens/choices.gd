@@ -491,8 +491,12 @@ func _work_pass(tick: int) -> int:
 ## food could not pay one more crew place (host.pub_food_short): the levy on it is what pays the works crew (herd got
 ## its public food this way). Food only (the dearest good filled the storage, above); never a good marked dry (no
 ## room, or none in reach of home), so the old idle stander with no food in reach still rests.
+## Lane cit-idle4 (bit 32768; round 4c player s1: work 11.96 vs herd 15.59, 13 adults a day resting with the public food
+## banked): also while the town's storage is under three quarters full (host.hand_food_room). Food is eaten, so it
+## never piles like the dearest good did; the last quarter stays for the goods the sites and workshops need.
 func _next_work(_cur_job: int, _cur_jt: int, _builders: int) -> void:
-	if (_c.idle_mode & 2) != 0 and not _c.commons_dry(hid, FOOD) and _c.host.pub_food_short():
+	if (_c.idle_mode & 2) != 0 and not _c.commons_dry(hid, FOOD) and (_c.host.pub_food_short() \
+			or ((_c.idle_mode & 32768) != 0 and _c.host.hand_food_room())):
 		_pick0(DC.Job.COMMONS, FOOD)
 
 func _pick0(job: int, jt: int) -> void:

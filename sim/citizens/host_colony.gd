@@ -80,6 +80,8 @@ var _short_tick := -1             # derived (lane cit-idle2): the sim tick _shor
 var _short := false              # derived: pub_food_short() at _short_tick
 var _bank_tick := -1              # derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
 var _bank := 0                    # derived: bank_places() at _bank_tick
+var _room_tick := -1              # derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
+var _room := false                # derived: hand_food_room() at _room_tick
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
@@ -1113,13 +1115,39 @@ func _crew_hand(a: Dictionary, r: int) -> bool:
 		var g: int = r if k == 0 else int(CREW_HAND_ORDER[k - 1])
 		if k > 0 and g == r:
 			continue
-		if cit.commons_dry(0, g):
+		if cit.commons_dry(0, g) or _hand_stocked(g):
 			continue
 		if _commons_task(a, g, 0):
 			return true
 		if c.room_for(g) > 0:
 			cit.mark_dry(0, g, COMMONS_FOOD_DRY_TICKS if g == Defs.Res.FOOD else COMMONS_DRY_TICKS, false)
 	return false
+
+## Lane cit-idle4 (idle_mode bit 16384; round 4c measure: free crew hands gathered logs whenever there was room, the
+## public logs reached 4,380 on player s1 and 15,941 on default s7, the town storage stood full all game and every
+## family's hand gathering was marked dry): the crew's hand work skips a building good the public already holds
+## PUB_KEEP of over the open sites' need (pub_stocked's line). Food is never stocked here: it is eaten.
+func _hand_stocked(g: int) -> bool:
+	if (cit.idle_mode & 16384) == 0 or int(Defs.MEAL_VALUE[g]) > 0:
+		return false
+	var h: int = cit.held(0, g)
+	if h < PUB_KEEP:
+		return false              # under the line even with no site need: skips the per-tick site scan (CPU)
+	return h >= PUB_KEEP + _site_need(0, g)
+
+## Lane cit-idle4 (idle_mode bit 32768; round 4c player s1: 13 adults a day rested with nothing worth doing, the food
+## plentiful, while herd's hands kept gathering): the town's storage has room for hand-gathered food, under three
+## quarters full (a quarter stays for the goods the sites and workshops need). choices._next_work. Per tick cache
+## (capacity() walks the buildings).
+func hand_food_room() -> bool:
+	var t: int = int(c.tick)
+	if t == _room_tick:
+		return _room
+	_room_tick = t
+	var col = c
+	var cap: int = int(col.capacity())
+	_room = cap > 0 and int(col.stock_total()) + int(col.storage_incoming) < cap * 3 / 4
+	return _room
 
 ## Lane cit-perf (the dawn burst): with citizens on, a hand-gathering think and a child's play think count against
 ## the colony's idle searches a tick (Colony.IDLE_THINKS_PER_TICK, a count, never time); past it the person looks

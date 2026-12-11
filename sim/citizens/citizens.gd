@@ -655,9 +655,15 @@ func crew_open() -> bool:
 ## Lane cit-idle4 (idle_mode bit 512; round 3 default s11: newcomer households hired by the auto crew worked public
 ## sites by day and slept outside by night, their own shelter never built): the auto crew (places never set) takes no
 ## one from a household with no home of its own; it keeps at its house. A crew the player (or the brain) set takes
-## anyone.
+## anyone. Bit 8192 (round 4c default s11 Hard: 20 of 31 people in homeless households idle by day in public beds,
+## their home siting failing on a crowded map, beside an open crew place): the auto crew also takes a homeless family
+## whose home siting failed lately (fail_kind a home kind, before fail_until) while nobody sleeps outside
+## (host.rough_sleepers 0): a family that can site its home still builds it.
 func crew_hires(hid: int) -> bool:
-	return (idle_mode & 512) == 0 or gov.crew_set or hh.home[hid] != 0
+	if (idle_mode & 512) == 0 or gov.crew_set or hh.home[hid] != 0:
+		return true
+	return (idle_mode & 8192) != 0 and DC.HOME_KINDS.has(hh.fail_kind[hid]) and _tick < hh.fail_until[hid] \
+			and int(host.rough_sleepers()) <= 0
 
 ## The works crew's places today. Lane cit-idle4 (idle_mode bit 1024): the places set are a floor; while the public
 ## food holds BANK_DAYS days of pay for each, the crew takes on extra hands for the public jobs there are (host
@@ -703,9 +709,15 @@ var _dry := {}
 ## look as far as COMMONS_FAR_RADIUS, then take the next good with a tile and room (logs, stone, food). Round 4b
 ## (default s11 Hard: a settler let in with nobody outside but no bed for him, a family that could site no home, dead
 ## in the next storm, 9 times over): bit 4096 (with 256) Colony.growth_rate: a growth settler comes only while a
-## newcomer bed waits (host.newcomer_beds), as migrants do.
-## Default 8191; 0 = the herd behaviour.
-var idle_mode := 8191
+## newcomer bed waits (host.newcomer_beds), as migrants do. Round 4c (default s11 Hard: 20 of 31 people in homeless
+## households that could site no home, all in public beds, idle by day beside an open crew place): bit 8192
+## crew_hires: the auto crew also takes a homeless family whose home siting failed lately while nobody sleeps outside;
+## (player s1, s7: free crew hands piled 4,380 and 15,941 public logs, the storage stood full all game and every hand
+## gathering went dry) bit 16384 host._crew_hand skips a building good the public holds PUB_KEEP of over the open
+## sites' need; bit 32768 choices._next_work: an adult with nothing worth doing gathers food by hand while the town's
+## storage is under three quarters full (host.hand_food_room), not only while the public food is short.
+## Default 65535; 0 = the herd behaviour.
+var idle_mode := 65535
 
 ## review: the family looks again soon (an event review), not at its next clock review.
 func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
