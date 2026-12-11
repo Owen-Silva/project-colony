@@ -2,9 +2,10 @@ extends CanvasLayer
 ## The economy window (stage 4, lane econui): one key (G) opens it on the Overview tab; tabs for Taxes & levers,
 ## Contracts, Businesses, Exchange, Officials and News. Every page reads only the ECON_CONTRACT section 8
 ## snapshot through `source` (live sim or a fake) and acts only through Command dicts (`command` signal; main
-## enqueues them like the storage screen's). Lever ownership: submit(cmd) asks source.lever_owner(cmd) first;
-## an official's lever opens "Run by <official>. Take back control?" and yes sends CE.fire_official then the
-## command at the same tick (the queue keeps order, so the fire lands first).
+## enqueues them like the storage screen's). Lever ownership (v021-edminister, Owen 12-11): submit(cmd) always sends;
+## on a lever an official runs it toasts "You overruled <name> (<role>). He stays on." (the sim then holds that
+## setting for the player until Hand back; the sim's own toast text, with how annoyed they are, replaces it a tick
+## later via source.drain_overrules()). There is no confirm box; firing is only the Officials page's Fire button.
 ## Cost: closed = nothing (no _process; pages never update). Open = one is_same() snapshot check every
 ## POLL_S; a page rewrites itself only when the snapshot instance changed. A 1 s toast watcher reads econ.h
 ## (an int) and scans the news only when the hour changed, to toast big events (recession, crash, layoffs).
@@ -18,6 +19,7 @@ signal closed
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
+const OF = preload("res://sim/econ/officials.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const EconSource = preload("res://ui/econ/econ_source.gd")
@@ -67,8 +69,6 @@ var idle_text: Label
 var status_label: Label
 var _status_text := ""      # last set_status message
 var _status_hint := ""      # shown when there is no message (citizens note)
-var confirm: PanelContainer
-var confirm_text: Label
 var toast: PanelContainer
 var toast_label: Label
 var current := "overview"
@@ -78,8 +78,6 @@ var _open := false
 var _snap: Dictionary = {}
 var _stale := {}                   # page id -> true when the snapshot changed since it last updated
 var _since := 0.0
-var _pending: Dictionary = {}      # command waiting on "take back control"
-var _pending_role := ""
 var _toast_t := 0.0
 var _watch_h := -1
 var _news_seq := -1
@@ -172,7 +170,6 @@ func _init() -> void:
 	status_label.name = "Status"
 	status_label.clip_text = true
 	status_label.mouse_filter = Control.MOUSE_FILTER_PASS
-	_build_confirm()
 	_build_toast()
 	_watch_timer = Timer.new()
 	_watch_timer.wait_time = 1.0
@@ -217,8 +214,6 @@ func close() -> void:
 		return
 	_open = false
 	root.visible = false
-	confirm.visible = false
-	_pending = {}
 	set_process(false)
 	_place_toast()
 	closed.emit()
@@ -255,8 +250,8 @@ func _poll() -> void:
 		for id in pages:
 			_stale[id] = true
 		_apply_snapshot()
-	for r in source.drain_refusals():
-		_offer_take_back(r, r.get("cmd", {}))
+	source.drain_refusals()   # only officials' own commands are refused now; nothing to offer
+	_drain_overrules()
 
 func _apply_snapshot() -> void:
 	var on := bool(_snap.get("chartered", false))
@@ -298,45 +293,35 @@ func refresh_current() -> void:
 
 # --- Commands --------------------------------------------------------------------------------------------------
 
-## A page wants to pull a lever: the player holds it -> send now; an official does -> offer to take it back.
+## A page wants to pull a lever: always sent. On a lever an official runs (and not already held by the player) the
+## toast says so at once; the official stays on.
 func submit(cmd: Dictionary) -> void:
 	var own: Dictionary = source.lever_owner(cmd)
-	if own.is_empty():
-		_emit(cmd)
-		return
-	_offer_take_back(own, cmd)
+	_emit(cmd)
+	if not own.is_empty() and not bool(own.get("held", false)):
+		var who := String(own.get("official", ""))
+		show_toast("You overruled %s (%s). %s stays on." % [who if who != "" else "the official",
+			String(own.get("role_name", "official")).to_lower(), OF.pronoun_of(who)])
 
-## Fire the official in role_id now (no command after it).
-func take_back(role_id: String) -> void:
+## Give a held setting back to the official in role_id (key "" = all of them).
+func hand_back(role_id: String, key: String = "") -> void:
+	_emit(CE.hand_back(source.tick(), role_id, key))
+	set_status("Handed back to the %s." % EUI.role_name(EUI.role_index(role_id)).to_lower())
+
+## Fire the official in role_id (the Officials page's Fire button; the only way to fire).
+func fire(role_id: String) -> void:
 	_emit(CE.fire_official(source.tick(), role_id))
-	set_status("Took back control from the %s." % EUI.role_name(EUI.role_index(role_id)).to_lower())
+	set_status("Fired the %s." % EUI.role_name(EUI.role_index(role_id)).to_lower())
 
-## Yes on the confirm box: fire, then the waiting command, same tick.
-func confirm_take_back() -> void:
-	if _pending_role == "":
-		confirm.visible = false
-		return
-	var cmd := _pending
-	var role := _pending_role
-	_pending = {}
-	_pending_role = ""
-	confirm.visible = false
-	_emit(CE.fire_official(int(cmd.get("tick", source.tick())), role))
-	if not cmd.is_empty():
-		_emit(cmd)
-
-func cancel_take_back() -> void:
-	_pending = {}
-	_pending_role = ""
-	confirm.visible = false
-
-func _offer_take_back(own: Dictionary, cmd: Dictionary) -> void:
-	_pending = cmd
-	_pending_role = String(own.get("role_id", ""))
-	var who := String(own.get("official", ""))
-	confirm_text.text = "Run by %s, the %s.\nTake back control? They are fired and your change goes through." % [
-		who if who != "" else "an official", String(own.get("role_name", "official")).to_lower()]
-	confirm.visible = _open
+## The sim's overrule texts (with how annoyed the official is, or that they resigned): the newest one toasts.
+func _drain_overrules() -> String:
+	var ov: Array = source.drain_overrules()
+	if ov.is_empty():
+		return ""
+	var txt := String((ov[ov.size() - 1] as Dictionary).get("text", ""))
+	if txt != "":
+		show_toast(txt)
+	return txt
 
 func _emit(cmd: Dictionary) -> void:
 	sent.append(cmd)
@@ -353,30 +338,7 @@ func _show_status() -> void:
 	status_label.text = _status_text if _status_text != "" else _status_hint
 	status_label.tooltip_text = status_label.text if _status_text != "" else EUI.citizens_tip()
 
-# --- Confirm box and toast ---------------------------------------------------------------------------------------
-
-func _build_confirm() -> void:
-	var c := CenterContainer.new()
-	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(c)
-	confirm = PanelContainer.new()
-	confirm.name = "TakeBack"
-	confirm.theme_type_variation = &"GamePanel"
-	confirm.mouse_filter = Control.MOUSE_FILTER_STOP
-	c.add_child(confirm)
-	var v := EUI.vbox(confirm, 4)
-	EUI.heading(v, "An official runs this")
-	confirm_text = EUI.label(v, "")
-	var row := EUI.hbox(v, 4)
-	EUI.spacer(row)
-	var yes := EUI.button(row, "Take back control")
-	yes.name = "TakeBackYes"
-	yes.pressed.connect(confirm_take_back)
-	var no := EUI.button(row, "Cancel")
-	no.name = "TakeBackNo"
-	no.pressed.connect(cancel_take_back)
-	confirm.visible = false
+# --- Toast ---------------------------------------------------------------------------------------
 
 func _build_toast() -> void:
 	var holder := Control.new()
@@ -461,6 +423,7 @@ func _watch_news() -> void:
 	if e == null:
 		_watch_h = -1
 		return
+	_drain_overrules()
 	var hh := int(e.h)
 	if hh == _watch_h:
 		return
@@ -494,10 +457,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		return
 	var k := (e as InputEventKey).physical_keycode
 	if k == KEY_ESCAPE:
-		if confirm.visible:
-			cancel_take_back()
-		else:
-			close()
+		close()
 		get_viewport().set_input_as_handled()
 	elif k == KEY_G:
 		close()

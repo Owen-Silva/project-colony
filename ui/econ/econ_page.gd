@@ -2,8 +2,8 @@ extends VBoxContainer
 ## Base of every economy page (one tab of ui/econ/econ_screen.gd). A page builds its controls once in
 ## build() and rewrites them in update(snap), which the host calls ONLY when the snapshot changed (once per
 ## econ hour, after a command, or on a tab switch to a stale page) while the screen is open. Never per frame.
-## Actions go through send(cmd) (the host checks lever ownership and offers "Take back control" when an
-## official runs it) or take_back(role_id). Sizes are art px on the 640x360 canvas (x2 at 720p, x3 at 1080p).
+## Actions go through send(cmd) (v021-edminister: a lever an official runs still moves; the host toasts "You
+## overruled ..." and the official stays on) or hand_back(role_id, key) (give a held setting back). Sizes are art px on the 640x360 canvas (x2 at 720p, x3 at 1080p).
 ## Page content area: PAGE_SIZE art px (the host gives every page this box).
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -46,15 +46,22 @@ func refresh(s: Dictionary) -> void:
 func tick() -> int:
 	return screen.source.tick() if screen != null else 0
 
-## Send a command (host: lever-ownership check, take-back offer, then the command signal).
+## Send a command (host: overrule toast when an official runs the lever, then the command signal).
 func send(cmd: Dictionary) -> void:
 	if screen != null:
 		screen.submit(cmd)
 
-## Fire the official in `role_id` (control returns to the player at once).
-func take_back(role_id: String) -> void:
+## Give a setting the player holds back to the official in `role_id` (key "" = every setting held from them).
+func hand_back(role_id: String, key: String = "") -> void:
 	if screen != null:
-		screen.take_back(role_id)
+		screen.hand_back(role_id, key)
+
+## Settings the player holds from role index r: [{key, label}] (snapshot officials.roles[r].held).
+func held_of(r: int) -> Array:
+	for row in (snap.get("officials", {}) as Dictionary).get("roles", []):
+		if int(row.get("role", -1)) == r:
+			return row.get("held", [])
+	return []
 
 ## Who runs this command's lever ({} = the player).
 func owner_of(cmd: Dictionary) -> Dictionary:

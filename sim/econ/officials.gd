@@ -1083,8 +1083,10 @@ func quit_at(role: int) -> int:
 
 ## "He" / "She" from the official's first name (the toast).
 func pronoun(role: int) -> String:
-	var n := official_name(role)
-	return "She" if FEMALE.has(n.get_slice(" ", 0)) else "He"
+	return pronoun_of(official_name(role))
+
+static func pronoun_of(full_name: String) -> String:
+	return "She" if FEMALE.has(full_name.get_slice(" ", 0)) else "He"
 
 ## The player's command cmd went through on a lever role runs. A setting becomes held by the player (taking a setting
 ## already held is not a new overrule); the official remembers it ANNOY_DAYS days and resigns at quit_at(role).

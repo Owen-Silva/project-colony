@@ -470,6 +470,7 @@ func lever_owner(cmd: Dictionary) -> Dictionary:
 		return {}
 	var who: String = officials.official_name(r)
 	return {"role": r, "role_id": DE.ROLE_IDS[r], "role_name": DE.ROLES[r].name, "official": who,
+		"held": officials.is_held(r, officials.setting_key(cmd)),
 		"reason": "The %s%s runs this. You can still set it yourself: they stay on." % [DE.ROLES[r].name.to_lower(),
 			(" (" + who + ")") if who != "" else ""]}
 

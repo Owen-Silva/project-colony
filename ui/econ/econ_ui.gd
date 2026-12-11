@@ -6,6 +6,7 @@ extends RefCounted
 ## tools/econ_ui_fake.gd's header) and talks to the sim only through Command dicts.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
+const OF = preload("res://sim/econ/officials.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const Colony = preload("res://sim/colony.gd")
@@ -24,11 +25,12 @@ const NEWS_TEXT := ["Town charter signed", "Price move", "Wages move", "New busi
 	"Tax changed", "Policy changed", "Shock", "Contract posted", "Contract awarded", "Contract delivered",
 	"Contract failed", "New listing", "Share price move", "Controlling stake", "Privatised", "Nationalised",
 	"Recession", "Recovery", "Inflation rising", "Prices falling", "Financial crisis", "Migration", "Stock exchange opens",
-	"Official hired", "Official fired", "Official's decision", "Official caught", "Investigation"]
+	"Official hired", "Official fired", "Official's decision", "Official caught", "Investigation",
+	"Official overruled", "Official resigned", "New school ordered"]
 
 ## News kinds big enough for a toast while the screens are closed (crash, recession, strike-like waves).
 const BIG_NEWS := [DE.NewsKind.RECESSION, DE.NewsKind.FIN_CRISIS, DE.NewsKind.FIRM_BANKRUPT, DE.NewsKind.EXCHANGE_OPEN,
-	DE.NewsKind.OFFICIAL_CAUGHT, DE.NewsKind.INFLATION, DE.NewsKind.DEFLATION, DE.NewsKind.RECOVERY]
+	DE.NewsKind.OFFICIAL_CAUGHT, DE.NewsKind.OFFICIAL_RESIGNED, DE.NewsKind.INFLATION, DE.NewsKind.DEFLATION, DE.NewsKind.RECOVERY]
 ## Layoffs this big (jobs, news `a`) also toast (the closest thing to a strike the sim logs).
 const BIG_LAYOFF := 25
 
@@ -273,8 +275,12 @@ static func lever_owner_snap(snap: Dictionary, cmd: Dictionary) -> Dictionary:
 		if def.has("goods") and cmd.has("good") and not String(cmd.good) in def.goods:
 			continue
 		var who := String((row.get("official", {}) as Dictionary).get("name", ""))
-		return {"role": r, "role_id": DE.ROLE_IDS[r], "role_name": def.name, "official": who,
-			"reason": "The %s%s runs this. Fire them to take control back." % [String(def.name).to_lower(),
+		var key := OF.setting_key(cmd)
+		var held := false
+		for h in row.get("held", []):
+			held = held or (key != "" and String((h as Dictionary).get("key", "")) == key)
+		return {"role": r, "role_id": DE.ROLE_IDS[r], "role_name": def.name, "official": who, "held": held,
+			"reason": "The %s%s runs this. You can still set it yourself: they stay on." % [String(def.name).to_lower(),
 				(" (" + who + ")") if who != "" else ""]}
 	return {}
 
