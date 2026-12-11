@@ -22,6 +22,7 @@ var _on := false              # coordinates line shown
 var _hero := Vector2i(-1, -1)
 var _cur := Vector2i(-1, -1)
 var _map := false
+var _shown := false           # lane v021-topbar: the line is up (the M map, or the mouse over the clock card)
 var text := ""                # the line as last set (tests)
 
 func update(m) -> void:
@@ -102,6 +103,15 @@ func _coords(m, s) -> void:
 		var wy: float = m.camera.position.y + (sp.y - half.y) / z + float(m.chunks.origin_y)
 		c = Vector2i(posmod(floori(wx / Defs.TILE_PX), Defs.WORLD_W), floori(wy / Defs.TILE_PX))
 	c.y = clampi(c.y, 0, Defs.WORLD_H - 1)
+	# lane v021-topbar (Owen: the top was cluttered): the two lines show on the M map (where you plan trips and
+	# read waypoints) or while the mouse is over the clock card; the town view keeps the card at name + clock.
+	var hs = m.hud_survival
+	var shown: bool = in_map or (hs.has_method("card_rect") and hs.card_rect().has_point(sp))
+	if shown != _shown:
+		_shown = shown
+		if hs.has_method("show_coords"):
+			hs.show_coords(shown)
+		_relayout(m)
 	if _on and h == _hero and c == _cur and in_map == _map:
 		return
 	var was_on := _on

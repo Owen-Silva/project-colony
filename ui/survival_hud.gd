@@ -32,6 +32,8 @@ var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var planet_label: Label
+var _coords_text := ""            # lane v021-topbar: the last line set, shown only while coords_shown
+var coords_shown := false
 var coords_label: Label           # lane qol-wp: "You 1234, 567" / "Cursor 1240, 560" (Surveying; game/qol_wp.gd fills it)
 var root: Control
 var _card: PanelContainer
@@ -360,9 +362,22 @@ static func clock_text(day: int, t: int) -> String:
 	return "Day %d  %s" % [day, DC.clock_text(t)]
 
 ## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
+## Lane v021-topbar: kept, and shown only while show_coords(true) (game/qol_wp.gd: the M map, or the mouse over this
+## card); the label is touched only when what it shows changes.
 func set_coords(text: String) -> void:
-	coords_label.text = text
-	coords_label.visible = text != ""
+	_coords_text = text
+	_apply_coords()
+
+func show_coords(on: bool) -> void:
+	coords_shown = on
+	_apply_coords()
+
+func _apply_coords() -> void:
+	var t := _coords_text if coords_shown else ""
+	if coords_label.text == t and coords_label.visible == (t != ""):
+		return
+	coords_label.text = t
+	coords_label.visible = t != ""
 	_fit_card()
 
 ## The clock card's on-screen rect (empty while hidden): the HUD's toast keeps clear of it (v0.1.5).
