@@ -233,7 +233,7 @@ const RETRAIN_DAYS := 3
 ## Herd changes on the jobs path (1.2): a family owns at most MAX_BUSINESSES businesses (open plans count).
 const MAX_BUSINESSES := 2
 ## Kinds counted as businesses besides BUSINESS_KINDS (seam for lane H1, e.g. "housebuilder"). Lookup only.
-const BUSINESS_EXTRA := []
+const BUSINESS_EXTRA := ["housebuilder"]   # lane v021-H1 hook 1: a housebuilder (housing.is_builder) is a business
 
 static func is_business(kind: String) -> bool:
 	return BUSINESS_KINDS.has(kind) or BUSINESS_EXTRA.has(kind)
