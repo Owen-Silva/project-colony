@@ -37,7 +37,7 @@ func test_dev_city_starts_with_the_modern_tree(t) -> void:
 	Sim.citizens_new_worlds = false
 	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
 	var r: Dictionary = DevCity.setup_new(s, 4, false)
-	t.check(not r.has("charter"), "the Developed city set up (%s)" % r.get("charter", "ok"))
+	t.check(s.colony.cit_host != null and int(r.get("placed", 0)) > 0, "the Developed city set up (placed %s)" % r.get("placed", 0))
 	var tech = s.colony.tech
 	var missing: Array = []
 	for n in Tech.NODES:
@@ -82,9 +82,20 @@ func scene_test_landing_day_continue_clears_the_panel(t) -> void:
 	for size: Vector2i in SIZES:
 		sv.size = size
 		m.set_design("landing_day")
+		var d: Control = m.design
+		_sort(d)   # no frame runs here: lay the panel's column out now, as the first frame would
+		# The bug first: without the PanelTopBar strip Continue stops on the "Planet" nameplate.
+		var strip := d.get_node_or_null("PanelTopBar") as Control
+		t.check(strip != null, "%s: landing_day has the PanelTopBar strip" % size)
+		if strip != null and btn != null:
+			strip.visible = false
+			m._dodge_continue()
+			var old := Rect2(btn.global_position, btn.size)
+			var hd := (d.get_node("Panel/Column/Header") as Control).get_global_rect()
+			t.check(old.intersects(hd), "%s: without the strip Continue %s covers the nameplate %s (the G7 bug)" % [size, old, hd])
+			strip.visible = true
 		m._dodge_continue()
 		m._place_age_note()
-		var d: Control = m.design
 		t.check(String(m._design_id) == "landing_day", "%s: landing_day is the design (%s)" % [size, m._design_id])
 		t.check(btn != null and btn.visible, "%s: Continue shows" % size)
 		if btn == null or d == null:
@@ -104,6 +115,12 @@ func scene_test_landing_day_continue_clears_the_panel(t) -> void:
 		t.check(m.age_note_clear(), "%s: the under-13 line still clear" % size)
 	_done(m)
 	sv.free()
+
+static func _sort(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort(c)
 
 func _done(m) -> void:
 	m.get_parent().remove_child(m)
