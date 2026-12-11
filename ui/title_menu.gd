@@ -87,6 +87,8 @@ var _sandbox_box: VBoxContainer
 var _instant_btn: Button
 var _citizens_box: HBoxContainer   # lane cit-bal: the citizens toggle (survival worlds; bound to prefs.citizens)
 var _citizens_btn: Button
+var _jobs_box: HBoxContainer       # lane v021-J4: the wage jobs toggle (survival worlds; bound to prefs.jobs, /jobs on|off)
+var _jobs_btn: Button
 var _type_label: Label
 # Lane exchange-start: dev builds only (game/dev_build.gd dev_starts()): a survival world may start as the Developed
 # city (sim/dev_city.gd). Saved in meta.json as the optional key dev_start "city".
@@ -765,6 +767,18 @@ func _page_create() -> Control:
 	_mark_selected_style(_citizens_btn)
 	_citizens_btn.toggled.connect(func(on: bool): set_citizens(on))
 	_citizens_box.add_child(_citizens_btn)
+	_jobs_box = _field_row(v, "Jobs")             # lane v021-J4: the saved setting /jobs on|off also sets
+	_jobs_box.name = "JobsRow"
+	_jobs_btn = Button.new()
+	_jobs_btn.name = "Jobs"
+	_jobs_btn.theme_type_variation = &"GameButton"
+	_jobs_btn.toggle_mode = true
+	_jobs_btn.custom_minimum_size = Vector2(0, 40)
+	_jobs_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_jobs_btn.tooltip_text = "Adults take paid jobs at the buildings that hire them, learn skills and go to school.\nNeeds self-running citizens. Applies to new worlds and loads."
+	_mark_selected_style(_jobs_btn)
+	_jobs_btn.toggled.connect(func(on: bool): set_jobs(on))
+	_jobs_box.add_child(_jobs_btn)
 	set_world_type("survival")
 	var srow := _field_row(v, "Seed")
 	_seed_edit = LineEdit.new()
@@ -841,6 +855,7 @@ func set_world_type(t: String) -> void:
 	_type_label.text = TYPE_TEXT[world_type]
 	_sandbox_box.visible = world_type == "sandbox"
 	_citizens_box.visible = world_type != "sandbox"   # a sandbox world keeps the old colony
+	_jobs_box.visible = _citizens_box.visible
 	set_survival_start(survival_start)
 	set_sandbox_start(sandbox_start)
 	set_instant_build(instant_build)
@@ -857,6 +872,7 @@ func set_survival_start(st: String) -> void:
 	var city := world_type == "survival" and survival_start == "city"
 	_type_label.text = CITY_TEXT if city else TYPE_TEXT[world_type]
 	_citizens_box.visible = world_type != "sandbox" and not city
+	_jobs_box.visible = world_type != "sandbox"   # lane v021-J4: the Developed city is a citizens world, jobs still apply
 
 func set_sandbox_start(st: String) -> void:
 	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
@@ -871,6 +887,25 @@ func set_citizens(on: bool) -> void:
 		prefs.save_cfg()
 	_show_citizens()
 
+## Lane v021-J4: wage jobs for new worlds and disk loads (prefs.jobs, ui prefs game/jobs_new_worlds, default off),
+## the same setting /jobs on|off writes. Jobs need self-running citizens, so the button greys while citizens are off.
+func set_jobs(on: bool) -> void:
+	if prefs != null:
+		prefs.jobs = on
+		prefs.save_cfg()
+	_show_jobs()
+
+func jobs_on() -> bool:
+	return prefs != null and bool(prefs.jobs)
+
+func _show_jobs() -> void:
+	if _jobs_btn == null:
+		return
+	var on := jobs_on()
+	_jobs_btn.set_pressed_no_signal(on)
+	_jobs_btn.text = "Wage jobs: On" if on else "Wage jobs: Off"
+	_jobs_btn.disabled = not citizens_on()
+
 func citizens_on() -> bool:
 	return prefs == null or bool(prefs.citizens)
 
@@ -880,6 +915,7 @@ func _show_citizens() -> void:
 	var on := citizens_on()
 	_citizens_btn.set_pressed_no_signal(on)
 	_citizens_btn.text = "Self-running citizens: On" if on else "Self-running citizens: Off"
+	_show_jobs()
 
 func set_instant_build(on: bool) -> void:
 	instant_build = on
