@@ -155,3 +155,96 @@ static func _hall(im: Image, x: int, y: int) -> void:
 		Px.rect(im, cx, y + 3, 1, 3, P.BRASS[3] if cx != x + 3 else P.BRASS[2])
 	Px.rect(im, x, y + 6, 6, 1, P.BRASS[2])
 	Px.rect(im, x - 1, y + 7, 8, 1, P.BRASS[1])
+
+# --- v0.2.1 pennant: the big family flag, flown high (lane v021-pennant) --------------------------------------------
+## Owen: "there needs to be an obvious thing so you can tell public stuff from private stuff the government cant use".
+## A private building flies its family's flag from the TOP of a pole above its roofline: the workshop art's own bare
+## pole (IndustryArt.FLAG_POLE), or flag_pole(h) planted at the footprint's front-left corner for other art. The flag
+## is the family swallowtail at ~1.7x the old pennant (cloth 18 x 15 vs 10 x 10), its number in double-size digits,
+## an INK rim all round. Same image, size and spot with citizens on (citizen_view) and off (colony_view).
+##   flag image top-left = pole top - FLAG_HOIST (as IndustryArt.FLAG_HOIST: the cloth's top-left pixel sits right
+##   beside the pole's top); column 0 stays clear so the pole shows through. Scale pivot = FLAG_ANCHOR (the hoist's
+##   lower end), so zoomed out the flag grows up and out from the pole, off the roof.
+const FLAG_SIZE := Vector2i(20, 17)        # cloth x 1..18, y 1..15; INK rim at x 19 and rows 0 / 16
+const FLAG_HOIST := Vector2i(0, 1)
+const FLAG_ANCHOR := Vector2i(0, 16)
+const POLE_W := 4                          # flag_pole image width: INK, lit wood, dark wood, INK
+static var _flags := {}
+static var _vacant_flag: ImageTexture
+static var _poles := {}
+
+## The family flag for crest / family number n (number % 100 shown).
+static func family_flag(n: int) -> ImageTexture:
+	if _flags.has(n):
+		return _flags[n]
+	var im := Px.img(FLAG_SIZE.x, FLAG_SIZE.y)
+	var r: Array = CitArt.ramp(n)
+	_flag_cloth(im, r)
+	var num := posmod(n, 100)
+	var white: bool = CitArt._lum(r[2]) < 0.55
+	var ink: Color = P.WHITE if white else P.INK
+	var xs: Array = [6] if num < 10 else [3, 10]
+	var ds: Array = [num] if num < 10 else [num / 10, num % 10]
+	if white:                                    # a dark drop shadow under white digits: they read on any crest
+		for i in ds.size():
+			_digit2(im, int(ds[i]), int(xs[i]) + 1, 4, r[0])
+	for i in ds.size():
+		_digit2(im, int(ds[i]), int(xs[i]), 3, ink)
+	_finish(im)
+	var t := ImageTexture.create_from_image(im)
+	_flags[n] = t
+	return t
+
+## The same flag in faded stone, no number: a private thing whose family is gone.
+static func vacant_flag() -> ImageTexture:
+	if _vacant_flag != null:
+		return _vacant_flag
+	var im := Px.img(FLAG_SIZE.x, FLAG_SIZE.y)
+	_flag_cloth(im, [P.STONE[0], P.STONE[1], P.STONE[2], P.STONE[3]])
+	_finish(im)
+	_vacant_flag = ImageTexture.create_from_image(im)
+	return _vacant_flag
+
+## A bare flag pole h px tall above its foot (pin the image's bottom-left at foot - (1, h + 2)): INK rim, lit and dark
+## wood columns, a brass knob, like the workshop art's pole. Its top pixel (right wood column) = foot + (1, -h + 1).
+static func flag_pole(h: int) -> ImageTexture:
+	h = maxi(h, 8)
+	if _poles.has(h):
+		return _poles[h]
+	var im := Px.img(POLE_W, h + 3)
+	Px.rect(im, 1, 3, 1, h - 1, P.WOOD[3])
+	Px.rect(im, 2, 3, 1, h - 1, P.WOOD[1])
+	Px.rect(im, 1, 1, 2, 2, P.BRASS[3])
+	im.set_pixel(2, 2, P.BRASS[1])
+	Px.outline(im, P.INK)
+	var t := ImageTexture.create_from_image(im)
+	_poles[h] = t
+	return t
+
+## Swallow-tailed cloth x 1..18, y 1..15 in a 4-tone ramp (lit top row, shaded hoist column and bottom rows).
+static func _flag_cloth(im: Image, r: Array) -> void:
+	for y in range(1, 16):
+		for x in range(1, 19):
+			var d := absi(y - 8)                     # the notch in the fly end, 4 px deep
+			if (x == 18 and d <= 2) or (x == 17 and d <= 1) or (x == 16 and d == 0):
+				continue
+			var tone := 2
+			if y == 1:
+				tone = 3
+			elif y >= 14 or x == 1:
+				tone = 1
+			im.set_pixel(x, y, r[tone])
+
+## One 3x5 digit drawn at double size (6 x 10) with its top-left at x, y.
+static func _digit2(im: Image, d: int, x: int, y: int, c: Color) -> void:
+	var rows: Array = CitArt.DIGITS[clampi(d, 0, 9)]
+	for ry in 5:
+		for k in 3:
+			if (int(rows[ry]) >> (2 - k)) & 1:
+				Px.rect(im, x + k * 2, y + ry * 2, 2, 2, c)
+
+## INK rim, then column 0 cleared (the pole shows there).
+static func _finish(im: Image) -> void:
+	Px.outline(im, P.INK)
+	for y in im.get_height():
+		im.set_pixel(0, y, Color(0, 0, 0, 0))
