@@ -96,7 +96,7 @@ func _run() -> void:
 # --- Shared helpers -------------------------------------------------------------------------------------------------
 
 ## Title -> Singleplayer -> Create New World -> form (name, seed, Chill, Citizens) -> Create. True once playing.
-func _new_world(name: String, seed: int, citizens: bool) -> bool:
+func _new_world(wname: String, wseed: int, citizens: bool) -> bool:
 	var t = main.title
 	if not await qa.until(func(): return t.visible, 10.0):
 		_res("title_visible", false, "title not visible")
@@ -114,8 +114,8 @@ func _new_world(name: String, seed: int, citizens: bool) -> bool:
 	if not await qa.until(func(): return t.current_page() == "create", 3.0):
 		_res("title_create", false, "page %s" % t.current_page())
 		return false
-	await qa.fill(qa.node("WorldName", t), name)
-	await qa.fill(qa.node("Seed", t), str(seed))
+	await qa.fill(qa.node("WorldName", t), wname)
+	await qa.fill(qa.node("Seed", t), str(wseed))
 	await qa.click(qa.node("Diff_" + Defs.DIFFICULTY_NAMES[1], t))
 	var cb := qa.node("Citizens", t) as Button
 	if cb != null and bool(t.citizens_on()) != citizens:
@@ -787,9 +787,9 @@ func _goals() -> void:
 		await qa.click(ch)
 		await qa.wait(1.0)
 	var gu = null
-	for ch in main.get_children():
-		if ch.get("goal_ui") != null:
-			gu = ch.goal_ui
+	for kid in main.get_children():
+		if kid.get("goal_ui") != null:
+			gu = kid.goal_ui
 	var shown: String = String(gu.shown) if gu != null else "?"
 	_res("goal_choose", shown == "check" or qa.node("Checklist") != null, "Choose on %s: shown '%s', checklist %s" % [cards[0], shown, qa.node("Checklist") != null])
 	await _shot("w04_goal_checklist")
