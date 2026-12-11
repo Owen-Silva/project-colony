@@ -980,6 +980,7 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_F5: cycle_zoom()
 		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
+		KEY_O: toggle_owners()   # v021-ownerflags: the Owners view (every building's owner flag; off by default)
 		KEY_B: open_waypoint_here()   # mapfog
 		KEY_L:                        # lane letters-ui: the mailbox (multiplayer only; never while typing in a field)
 			if net == null or letters_ui == null or not letters_ui.is_on() or LettersView.typing(get_viewport()):
@@ -2297,6 +2298,18 @@ func _update_target() -> void:
 		target.set_target(true, t, Vector2i.ONE, "break", crack)
 		return
 	target.set_target(false)
+
+## v021-ownerflags (Owen 12-11): owner flags fly only on the selected building; O shows them on every building
+## (families' flags, the public standard, empty families' grey flags) until pressed again. Never saved.
+const OWNERS_ON_TOAST := "Owners view: every building shows who owns it (O to hide)"
+const OWNERS_OFF_TOAST := "Owners view off: click a building to see who owns it"
+
+func toggle_owners() -> void:
+	if colony_view == null:
+		return
+	colony_view.owners_on = not colony_view.owners_on
+	if hud != null:
+		hud.toast(OWNERS_ON_TOAST if colony_view.owners_on else OWNERS_OFF_TOAST)
 
 func select_building(id: int) -> void:
 	selected_id = id

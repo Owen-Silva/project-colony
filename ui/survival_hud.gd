@@ -58,7 +58,7 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "Ctrl / double-tap W sprint
 " 	+ "Left click (hold): gather, attack
 " 	+ "(on your building: take it down)
-" 	+ "Right click: place / open
+" 	+ "Right click: place / open  O owners
 " 	+ "1-9 menus (map: squads):
 " 	+ "1 Build  2 Command mode  3 Map
 " 	+ "4 People  5 Tech  6 Economy

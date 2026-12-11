@@ -26,7 +26,8 @@ extends Node2D
 ## world sprites (tunic material, sash, ghost, petition scroll) stay in the world and take the night tint.
 ## Wiring: game/selection_layer.gd setup() makes it (main.selection.cit_view); no main.gd lines.
 ## Public / private (lane pub-priv, Owen 12-09: "an abvious thing so you can tell public stuff from private stuff the
-## government cant use"): every thing gets a mark on its front-left corner: the family's pennant (private), the
+## government cant use"): a thing gets a mark from its flag pole (v021-ownerflags: only while selected, or on every
+## thing while the Owners view is on, colony_view.owner_shown; Owen 12-11 "i should just see it if i press the building"): the family's pennant (private), the
 ## brass-hung public standard (public: OwnMarks.standard), a grey pennant when its family is gone. Marks scale up
 ## when zoomed out (OwnershipView.mark_k, set on a zoom change only) so they read at 0.5x / 0.25x. Command mode
 ## frames every footprint (game/ownership_view.gd, made only when citizens are on); every building tooltip leads
@@ -91,6 +92,7 @@ var redraws := 0        # redraw requests (tests: none while nothing changes)
 var overlay             # lane pub-priv: game/ownership_view.gd (command-mode frames), made when citizens are on
 var mark_scales := 0     # mark rescale passes (tests: one per zoom change, none while the zoom holds)
 var _mark_zoom := -1.0
+var _owner_rev := -1      # v021-ownerflags: colony_view.owner_rev at the last marks sync
 
 var labels: CanvasLayer  # lane cit-view2: parent of this node, above the night grade (see the header)
 var _banners: Node2D     # crest banner sprites (z -1: under the tags drawn by _draw)
@@ -190,6 +192,8 @@ func _process(delta: float) -> void:
 		_acc = 0.0
 		sync_now()
 		_keep_sig = _tag_keep_outs() if not _tags.is_empty() else null
+	elif main.colony_view.owner_rev != _owner_rev:   # v021-ownerflags: a selection / Owners view change shows at once
+		_sync_buildings(_cit_sim(sim))
 	if main.zoom != _mark_zoom:
 		_scale_marks()
 	overlay.tick()
@@ -212,6 +216,7 @@ func sync_now() -> void:
 	var cs = _cit_sim(sim)
 	if ViewApi.cit(cs) == null:
 		return
+	_owner_rev = int(main.colony_view.owner_rev)
 	_sync_plans(cs)
 	_sync_people(cs)
 	_sync_buildings(cs)
@@ -389,6 +394,10 @@ func _sync_buildings(sim) -> void:
 			rec = {"s": e.s, "crest": cr, "side": maxi(int(b.w), int(b.h)), "flag": null, "pin": null,
 				"pole": null, "ghost": null, "scroll": null}
 			_builds[b.id] = rec
+		var shown: bool = cv.owner_shown(int(b.id))   # v021-ownerflags: selected, or the Owners view on
+		if not shown and rec.flag != null:
+			_drop_flag(rec)
+		elif shown and rec.flag == null:
 			var f := Sprite2D.new()
 			var pin := RemoteTransform2D.new()    # flies the mark from the top of the building's flag pole
 			var spot: Array = cv.flag_spot(b)     # v0.2.1 pennant: same spot as colony_view (citizens off)
@@ -456,6 +465,14 @@ func _scale_marks() -> void:
 		var r = _builds[id]
 		if r.flag != null and is_instance_valid(r.flag):
 			_mark_scale(r.flag, int(r.side))
+
+## v021-ownerflags: take the owner mark down (deselected, the Owners view off); the ghost and scroll stay.
+func _drop_flag(rec: Dictionary) -> void:
+	for k in ["flag", "pin", "pole"]:
+		var n = rec.get(k)
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+		rec[k] = null
 
 func _drop_build(rec: Dictionary) -> void:
 	for k in ["flag", "pin", "pole", "ghost", "scroll"]:
