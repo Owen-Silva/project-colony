@@ -126,6 +126,8 @@ const EDU_BONUS_MAX := [3, 5, 8]   # post_bonus ceiling per style (meals a day; 
 const EDU_GRANT := [1, 2, 3]       # study_grant while seats are free and no child waits
 const EDU_BUILD := -2              # record type index of "ordered a school" (CE.TYPES indices are >= 0)
 const EDU_BUILD_UNI := -3
+const EDU_COST_MIN_DAYS := 20      # a school's price is at least this many labourer start wages (no market price yet)
+const FEMALE := ["Ada", "Cora", "Edda", "Greta", "Ines", "Kira", "Mara", "Olga", "Rosa", "Tilde", "Vera", "Yara"]
 
 const STYLES := {"governor": ["hawk", "balanced", "dove"], "finance": ["austere", "balanced", "spender"],
 	"works": ["cautious", "balanced", "builder"], "labour": ["frugal", "balanced", "generous"],
@@ -327,6 +329,8 @@ func hire(role: int, cand: int) -> String:
 		fund_px = {}
 	if role == R_IND:
 		ind_crony = [-1, -1]
+	if role == R_EDU:
+		_edu_mark_now()
 	gen[role] += 1
 	e.news.log(DE.NewsKind.OFFICIAL_HIRED, role, DE.Cause.PLAYER, 0, cand, salary[role])
 	return ""
@@ -388,6 +392,8 @@ func _vacate(role: int, cause: int, kind: int = DE.NewsKind.OFFICIAL_FIRED) -> v
 	salary[role] = 0
 	gen[role] += 1
 	_clear_term(role)
+	if role == R_EDU:
+		edu_set = PackedInt64Array([-1, -1])
 
 # --- Corruption ---------------------------------------------------------------------------------------------------
 
@@ -600,6 +606,8 @@ func _apply(dd: int, r: int, cmd: Dictionary, cause: int, value: int, change: in
 	var ti := CE.TYPES.find(String(cmd.type))
 	if res == "":
 		e.news.log(DE.NewsKind.OFFICIAL_DECISION, r, cause, change, ti, value)
+		if r == R_EDU and String(cmd.type) == "econ_set_school":
+			edu_set[0 if String(cmd.name) == "study_grant" else 1] = int(cmd.n)
 	var rec: Array = record[r]
 	rec.append([dd, ti, value, change, cause, b1, b2, 1 if res == "" else 0])
 	if rec.size() > REC_CAP:
@@ -1004,7 +1012,286 @@ func _chief_scan(d: int) -> void:
 
 # --- Save / snapshot ----------------------------------------------------------------------------------------------
 
+# --- v021-edminister: overruling (the player acts on a lever an official runs; the official stays on) -------------
+
+## The setting a command changes ("" = a one-off: a contract, an award, a share deal, a permit, a zone).
+static func setting_key(cmd: Dictionary) -> String:
+	match String(cmd.get("type", "")):
+		"econ_set_rate", "econ_set_rate_auto":
+			return "rate"
+		"econ_set_tax":
+			return "tax:%s:%d" % [String(cmd.get("which", "")), int(cmd.get("cls", 0))]
+		"econ_set_benefit":
+			return "benefit"
+		"econ_set_min_wage":
+			return "min_wage"
+		"econ_set_pub_wage":
+			return "pub_wage:%d" % int(cmd.get("cls", 0))
+		"econ_set_jobs":
+			return "jobs:%d" % int(cmd.get("bldg", 0))
+		"econ_auto_award":
+			return "auto_award"
+		"econ_set_subsidy":
+			return "subsidy:%s" % String(cmd.get("good", ""))
+		"econ_set_reserve":
+			return "reserve:%s" % String(cmd.get("good", ""))
+		"econ_set_school":
+			return "school:%s" % String(cmd.get("name", ""))
+	return ""
+
+## Plain words for a held setting key ("Tax (income, class 2)", "Study grant").
+static func setting_label(key: String) -> String:
+	var p := key.split(":")
+	match p[0]:
+		"rate":
+			return "Policy rate"
+		"tax":
+			return "Tax (%s%s)" % [p[1] if p.size() > 1 else "", (", class %s" % p[2]) if p.size() > 2 else ""]
+		"benefit":
+			return "Unemployment benefit"
+		"min_wage":
+			return "Minimum wage"
+		"pub_wage":
+			return "Public wage (class %s)" % (p[1] if p.size() > 1 else "")
+		"jobs":
+			return "Public jobs (building %s)" % (p[1] if p.size() > 1 else "")
+		"auto_award":
+			return "Automatic awards"
+		"subsidy":
+			return "Subsidy (%s)" % (p[1] if p.size() > 1 else "")
+		"reserve":
+			return "Food reserve (%s)" % (p[1] if p.size() > 1 else "")
+		"school":
+			return "Study grant" if p.size() > 1 and p[1] == "study_grant" else "Skilled post bonus"
+	return key
+
+func is_held(r: int, key: String) -> bool:
+	return key != "" and r >= 0 and r < holds.size() and (holds[r] as Array).has(key)
+
+## The role whose official the player holds this setting from (-1 = nobody holds it).
+func held_by(key: String) -> int:
+	if key == "":
+		return -1
+	for r in holds.size():
+		if (holds[r] as Array).has(key):
+			return r
+	return -1
+
+## Overrules of role it takes for its official to resign (from the official's style: the bold style is prouder).
+func quit_at(role: int) -> int:
+	return int(QUIT_AT[clampi(_style(role), 0, 2)]) if filled(role) else int(QUIT_AT[1])
+
+## "He" / "She" from the official's first name (the toast).
+func pronoun(role: int) -> String:
+	var n := official_name(role)
+	return "She" if FEMALE.has(n.get_slice(" ", 0)) else "He"
+
+## The player's command cmd went through on a lever role runs. A setting becomes held by the player (taking a setting
+## already held is not a new overrule); the official remembers it ANNOY_DAYS days and resigns at quit_at(role).
+func overruled(role: int, cmd: Dictionary) -> void:
+	if role < 0 or role >= DE.ROLE_COUNT or not filled(role):
+		return
+	var key := setting_key(cmd)
+	if key != "":
+		if is_held(role, key):
+			return
+		var h: Array = holds[role]
+		h.append(key)
+		h.sort()
+	var e = econ()
+	var o: Array = ovr[role]
+	o.append(_day())
+	var n: int = o.size()
+	var lim := quit_at(role)
+	var nm := official_name(role)
+	var rn := String(DE.ROLES[role].name).to_lower()
+	var text := "You overruled %s (%s). %s stays on." % [nm, rn, pronoun(role)]
+	if n >= lim:
+		text = "You overruled %s (%s) once too often: %s resigned." % [nm, rn, pronoun(role).to_lower()]
+	elif n >= lim - 1:
+		text += " Overrule %s again soon and %s quits." % ["her" if pronoun(role) == "She" else "him", pronoun(role).to_lower()]
+	elif n >= ANNOY_SHOW:
+		text += " %s is annoyed." % pronoun(role)
+	overrules.append({"role": role, "name": nm, "key": key, "n": n, "resigned": n >= lim, "text": text})
+	if overrules.size() > 8:
+		overrules.remove_at(0)
+	if n >= lim:
+		_vacate(role, DE.Cause.PLAYER, DE.NewsKind.OFFICIAL_RESIGNED)
+	else:
+		e.news.log(DE.NewsKind.OFFICIAL_OVERRULED, role, DE.Cause.PLAYER, 0, n, lim)
+
+## The player gives a held setting back (key "" = all of the role's). The official runs it again from their next
+## decision; handing back calms them a little (their oldest remembered overrule is forgotten).
+func hand_back(role: int, key: String) -> String:
+	if role < 0 or role >= DE.ROLE_COUNT:
+		return "Unknown office."
+	var h: Array = holds[role]
+	if key == "":
+		if h.is_empty():
+			return "You hold nothing from the %s." % String(DE.ROLES[role].name).to_lower()
+		h.clear()
+	elif not h.has(key):
+		return "You do not hold that setting."
+	else:
+		h.erase(key)
+	var o: Array = ovr[role]
+	if not o.is_empty():
+		o.remove_at(0)
+	if role == R_EDU and filled(R_EDU):
+		_edu_mark_now()
+	return ""
+
+## Overrules older than ANNOY_DAYS are forgotten (start of each day).
+func _calm(d: int) -> void:
+	for r in ovr.size():
+		var o: Array = ovr[r]
+		while not o.is_empty() and d - int(o[0]) >= ANNOY_DAYS:
+			o.remove_at(0)
+
+## Plain words for the row: "" calm, else how annoyed they are.
+func annoyance_text(role: int) -> String:
+	var n: int = (ovr[role] as Array).size() if role < ovr.size() else 0
+	if n <= 0 or not filled(role):
+		return ""
+	var lim := quit_at(role)
+	var times := "once" if n == 1 else "%d times" % n
+	if n >= lim - 1:
+		return "Annoyed: overruled %s in the last few days. Will quit if overruled again soon" % times
+	if n >= ANNOY_SHOW:
+		return "Annoyed: overruled %s in the last few days" % times
+	return "Overruled %s lately; not bothered yet" % times
+
+# --- v021-edminister: the Education minister --------------------------------------------------------------------
+
+## The families' layer when the town has wage jobs on (the schools exist only then), else null.
+func _edu_cit():
+	var e = econ()
+	var col = e.host() if e != null else null
+	if col == null or not ("cit" in col) or col.cit == null or not bool(col.cit.jobs_on):
+		return null
+	return col.cit
+
+func _edu_mark_now() -> void:
+	var cit = _edu_cit()
+	if cit == null:
+		edu_set = PackedInt64Array([-1, -1])
+		return
+	edu_set = PackedInt64Array([int(cit.gov.study_grant), int(cit.gov.post_bonus)])
+
+## Daily, while the role is filled (inside day()'s decisions). Reads the seats, orders a school (or a university)
+## when children wait, then moves the school levers. A school lever the player changed on the families' law screen
+## (not through the minister) counts as an overrule, as through the economy screen.
+func _education(e, d: int) -> void:
+	var cit = _edu_cit()
+	if cit == null:
+		return
+	var sch = cit.schools
+	sch.charter_on = true
+	var g = cit.gov
+	var cur := [int(g.study_grant), int(g.post_bonus)]
+	for i in 2:
+		var nm: String = CE.SCHOOL_LEVERS[i]
+		if edu_set[i] < 0:
+			edu_set[i] = cur[i]
+		elif cur[i] != edu_set[i] and not is_held(R_EDU, "school:" + nm):
+			overruled(R_EDU, CE.set_school(0, nm, cur[i]))
+			if not filled(R_EDU):
+				return
+	var rep: PackedInt64Array = sch.seat_report(cit)
+	var wait: int = rep[0]
+	var free: int = rep[2]
+	var st := _style(R_EDU)
+	var sk: int = int(_t(R_EDU).skill)
+	var need: int = maxi(1, int(EDU_SHORT_AT[st]) - sk / EDU_SKILL_DIV)
+	var short: int = wait - free
+	if short >= need and g._open_site(cit, "school") == 0:
+		_edu_build(e, cit, "school", Vector2i(int(rep[6]), int(rep[7])), wait, free)
+	elif rep[5] == 0 and int(sch.grads) >= EDU_UNI_GRADS and short < need and g._open_site(cit, "university") == 0:
+		_edu_build(e, cit, "university", cit.host.cit_center(), wait, free)
+	if _dec_left <= 0:
+		return
+	# Skilled post bonus: up while children wait or a school has no teacher, down by one when every child has a seat.
+	var pb: int = cur[1]
+	var pb_to := pb
+	if short > 0 or rep[4] > 0:
+		pb_to = mini(int(EDU_BONUS_MAX[st]), pb + 1 + st)
+	elif pb > 0:
+		pb_to = pb - 1
+	if pb_to != pb:
+		_decide(R_EDU, CE.set_school(0, "post_bonus", pb_to), DE.Cause.SHORTAGE if pb_to > pb else DE.Cause.GLUT,
+			pb_to, pb_to - pb, wait, free)
+	if _dec_left <= 0:
+		return
+	# Study grant: paid while grown-ups who started school as children are still at it, else 0.
+	var sg: int = cur[0]
+	var sg_to: int = int(EDU_GRANT[st]) if sch.enrolled_counts()[1] > 0 else 0
+	if sg_to != sg:
+		_decide(R_EDU, CE.set_school(0, "study_grant", sg_to), DE.Cause.POLICY, sg_to, sg_to - sg, wait, free)
+
+## Order a public school / university near `at` if the treasury can pay and keep its reserve. The crew builds it like a
+## school the player placed; the treasury pays the builders' price (a corrupt minister skims a kickback on top).
+func _edu_build(e, cit, kind: String, at: Vector2i, wait: int, free: int) -> void:
+	var st := _style(R_EDU)
+	var cost: int = maxi(int(e.construction.cost_estimate(kind, 1)), DE.WAGE_LAB_START * EDU_COST_MIN_DAYS)
+	if e.ledger.bal(DE.ACC_GOV) < cost * (1 + int(EDU_KEEP_X[st])):
+		return
+	var spot: Vector2i = cit.gov._free_spot(cit, kind, at)
+	if spot.y <= -(1 << 29):        # gov.NO_SPOT: no free spot near the homes
+		return
+	var bid: int = int(cit.host.cit_place(kind, spot.x, spot.y, 0))
+	if bid <= 0:
+		return
+	e.ledger.transfer(DE.ACC_GOV, DE.ACC_HH + DE.Cls.LAB, cost, DE.Tag.CONSTRUCTION, DE.Cause.SHORTAGE)
+	var kick := _kick_bp(_eff(R_EDU))
+	if kick > 0:
+		_skim(R_EDU, DE.ACC_GOV, F.mulbp(cost, kick), DE.Cause.CONTRACT)
+	var uni := kind == "university"
+	e.news.log(DE.NewsKind.SCHOOL_ORDERED, R_EDU, DE.Cause.SHORTAGE, 0, 1 if uni else 0, maxi(0, wait))
+	var rec: Array = record[R_EDU]
+	rec.append([_day(), EDU_BUILD_UNI if uni else EDU_BUILD, wait, free, DE.Cause.SHORTAGE, cost, bid, 1])
+	if rec.size() > REC_CAP:
+		rec.remove_at(0)
+
+# --- Save -------------------------------------------------------------------------------------------------------
+
+## Saved arrays stop at the last role ever touched: a world that never hired the Education minister (role 16, the
+## last) saves 16-long arrays, so its saves and hashes are byte-identical to v0.2.0's.
+func _save_n() -> int:
+	var n: int = DE.ROLE_COUNT
+	while n > 16:
+		var r := n - 1
+		if holder[r] >= 0 or gen[r] != 0 or salary[r] != 0 or hired_d[r] != 0 or unpaid[r] != 0 or paid[r] != 0 \
+				or p_infl[r] != 0 or p_u[r] != 0 or p_def[r] != 0 or skim_total[r] != 0 or skim_n[r] != 0 \
+				or anomaly_n[r] != 0 or inv_n[r] != 0 or inv_d[r] != 0 or not (record[r] as Array).is_empty() \
+				or not (skim_log[r] as Array).is_empty():
+			break
+		n -= 1
+	return n
+
 func to_dict() -> Dictionary:
+	var n := _save_n()
+	var d := _to_dict_all()
+	if n < DE.ROLE_COUNT:
+		for k in ["holder", "gen", "salary", "hired_d", "unpaid", "paid", "p_infl", "p_u", "p_def", "skim_total",
+				"skim_n", "anomaly_n", "inv_n", "inv_d", "record", "skims"]:
+			d[k] = (d[k] as Array).slice(0, n)
+	var hf: Array = []
+	for r in holds.size():
+		for k in holds[r]:
+			hf.append_array([r, String(k)])
+	if not hf.is_empty():
+		d["holds"] = hf
+	var of: Array = []
+	for r in ovr.size():
+		for x in ovr[r]:
+			of.append_array([r, int(x)])
+	if not of.is_empty():
+		d["ovr"] = of
+	if edu_set[0] != -1 or edu_set[1] != -1:
+		d["edu_set"] = F.unpack(edu_set)
+	return d
+
+func _to_dict_all() -> Dictionary:
 	return {"holder": F.unpack(holder), "gen": F.unpack(gen), "salary": F.unpack(salary), "hired_d": F.unpack(hired_d),
 		"unpaid": F.unpack(unpaid), "paid": F.unpack(paid), "p_infl": F.unpack(p_infl), "p_u": F.unpack(p_u),
 		"p_def": F.unpack(p_def), "skim_total": F.unpack(skim_total), "skim_n": F.unpack(skim_n),
@@ -1062,6 +1349,24 @@ func from_dict(d0: Dictionary) -> void:
 	if typeof(fp) == TYPE_ARRAY:
 		for i in range(0, fp.size() - 2, 3):
 			fund_px[int(fp[i])] = [int(fp[i + 1]), int(fp[i + 2])]
+	# v021-edminister (absent in older saves: nothing held, nobody annoyed, the Education role vacant)
+	var hf = d0.get("holds", [])
+	if typeof(hf) == TYPE_ARRAY:
+		for i in range(0, hf.size() - 1, 2):
+			var r := int(hf[i])
+			if r >= 0 and r < DE.ROLE_COUNT and not (holds[r] as Array).has(String(hf[i + 1])):
+				(holds[r] as Array).append(String(hf[i + 1]))
+		for r in DE.ROLE_COUNT:
+			(holds[r] as Array).sort()
+	var of = d.get("ovr", [])
+	if typeof(of) == TYPE_ARRAY:
+		for i in range(0, of.size() - 1, 2):
+			var r := int(of[i])
+			if r >= 0 and r < DE.ROLE_COUNT:
+				(ovr[r] as Array).append(int(of[i + 1]))
+	var es = d.get("edu_set", [])
+	if typeof(es) == TYPE_ARRAY and es.size() == 2:
+		edu_set = PackedInt64Array([int(es[0]), int(es[1])])
 
 static func _pct(bp: int) -> String:
 	var s := "-" if bp < 0 else ""
@@ -1071,10 +1376,16 @@ const LEVER := {"econ_set_rate": "Policy rate", "econ_set_rate_auto": "Automatic
 	"econ_set_benefit": "Unemployment benefit", "econ_set_min_wage": "Minimum wage", "econ_set_pub_wage": "Public wage",
 	"econ_post_contract": "Public works contract", "econ_award": "Contract award", "econ_auto_award": "Automatic awards",
 	"econ_cancel_contract": "Contract cancelled", "econ_approve_project": "Project decision", "econ_set_subsidy": "Subsidy",
-	"econ_set_reserve": "Food reserve", "econ_buy_shares": "Bought shares", "econ_sell_shares": "Sold shares"}
+	"econ_set_reserve": "Food reserve", "econ_buy_shares": "Bought shares", "econ_sell_shares": "Sold shares",
+	"econ_set_school": "School setting"}
 
 ## One line per record entry: what was set and the reading that drove it.
 func _why_line(x: Array) -> String:
+	if int(x[1]) == EDU_BUILD or int(x[1]) == EDU_BUILD_UNI:   # v021-edminister: a school the minister ordered
+		var e = econ()
+		return "Day %d: ordered a new %s: %d children had no school seat, %d seats free (paid %s)" % [int(x[0]),
+			"university" if int(x[1]) == EDU_BUILD_UNI else "school", int(x[2]), int(x[3]),
+			e.currency.format(int(x[5])) if e != null else str(int(x[5]))]
 	var ty: String = CE.TYPES[int(x[1])] if int(x[1]) >= 0 and int(x[1]) < CE.TYPES.size() else ""
 	var what: String = LEVER.get(ty, ty)
 	var cause: String = String(DE.CAUSE_IDS[int(x[4])]).replace("_", " ") if int(x[4]) >= 0 and int(x[4]) < DE.CAUSE_COUNT else ""
@@ -1114,7 +1425,12 @@ func snapshot_part() -> Dictionary:
 				why.append(_why_line(rec[i]))
 			off = {"name": tr.name, "skill": tr.skill, "style": style_name(r, int(tr.style)), "salary": salary[r],
 				"hired_day": hired_d[r], "record": rec.duplicate(true), "why": why, "unpaid_days": unpaid[r],
-				"investigated_day": inv_d[r] - 1}
-		roles.append({"role": r, "id": DE.ROLE_IDS[r], "name": DE.ROLES[r].name, "filled": filled(r), "official": off})
+				"investigated_day": inv_d[r] - 1,
+				"overruled": (ovr[r] as Array).size(), "quit_at": quit_at(r), "annoyed": annoyance_text(r)}
+		var held: Array = []      # v021-edminister: settings the player holds from this office [{key, label}]
+		for k in holds[r]:
+			held.append({"key": String(k), "label": setting_label(String(k))})
+		roles.append({"role": r, "id": DE.ROLE_IDS[r], "name": DE.ROLES[r].name, "filled": filled(r), "official": off,
+			"held": held})
 		cands.append_array(candidates(r))
 	return {"roles": roles, "candidates": cands}

@@ -470,7 +470,7 @@ func lever_owner(cmd: Dictionary) -> Dictionary:
 		return {}
 	var who: String = officials.official_name(r)
 	return {"role": r, "role_id": DE.ROLE_IDS[r], "role_name": DE.ROLES[r].name, "official": who,
-		"reason": "The %s%s runs this. Fire them to take control back." % [DE.ROLES[r].name.to_lower(),
+		"reason": "The %s%s runs this. You can still set it yourself: they stay on." % [DE.ROLES[r].name.to_lower(),
 			(" (" + who + ")") if who != "" else ""]}
 
 ## Validate and apply an econ_* command. Returns "" or a reason the sim shows (sim.event).
@@ -488,13 +488,19 @@ func apply_command(cmd: Dictionary, p_sim) -> String:
 		return charter(p_sim.colony.econ_charter_input(), int(p_sim.tick))
 	if not _chartered:
 		return "The town has no charter yet."
-	if not ty.ends_with("_official") and ty != "econ_investigate":
+	# v021-edminister (Owen 12-11): the player's command on a lever an official runs goes through and the official stays
+	# on (officials.overruled: the setting is held by the player, the official remembers it). Only another official's
+	# command on that lever is refused.
+	var over := -1
+	if not ty.ends_with("_official") and ty != "econ_investigate" and ty != "econ_hand_back":
 		var own := lever_owner(c)
-		if not own.is_empty() and int(c.get("by", -1)) != int(own.role):
+		if not own.is_empty() and c.has("by") and int(c.by) != int(own.role):
 			var rf := own.duplicate()
 			rf["cmd"] = c
 			refusals.append(rf)
 			return String(own.reason)
+		if not own.is_empty() and not c.has("by"):
+			over = int(own.role)
 	var prev_sim = sim                  # officials call this mid-tick: keep the tick's host
 	if p_sim != null:
 		sim = p_sim
@@ -504,6 +510,8 @@ func apply_command(cmd: Dictionary, p_sim) -> String:
 		_snap_dirty = true                # v0.2.0 bug 2: early-return levers (shares, award, privatize) refresh the UI too
 	if c.has("by") and r == "":
 		news.log(DE.NewsKind.OFFICIAL_DECISION, int(c.by), DE.Cause.OFFICIAL, 0, CE.TYPES.find(ty), 0)
+	if over >= 0 and r == "":
+		officials.overruled(over, c)
 	return r
 
 ## An official pulls a lever it owns (same validate + dispatch path as the player). Called from officials.day/quarter.
@@ -563,6 +571,13 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			return officials.fire(DE.ROLE_IDS.find(String(c.role)))
 		"econ_investigate":
 			return officials.investigate(DE.ROLE_IDS.find(String(c.role)))
+		"econ_set_school":          # v021-edminister: the families' school laws, through the families' own path
+			var col = host()
+			if col == null or not ("cit" in col) or col.cit == null or not bool(col.cit.jobs_on):
+				return "Schools need wage jobs on in this world."
+			return col.cit.apply_command({"type": "cit_law", "name": String(c.name), "value": int(c.n)})
+		"econ_hand_back":
+			return officials.hand_back(DE.ROLE_IDS.find(String(c.role)), String(c.key))
 	_snap_dirty = true
 	return ""
 
