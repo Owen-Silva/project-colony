@@ -26,6 +26,7 @@ const LIST_ART := Vector2(184, 214)
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const LOG_SHOWN := 2
+const WORK_LINES := 5               # lane v021-J4: the Work row's member lines (the tooltip has them all)
 const PLAN_LINES := 2               # polish-1210b: the Plan row wraps to this many lines (the tooltip has it all)
 ## What a job id means in a sentence (DC.Job: none, work, gather, build, crew). Job.NONE = "resting" (lane fix-screens:
 ## the family's review "rests: needs met"; the HUD's "(N resting)" counts the same people, ColonyHud.idle_parts).
@@ -39,6 +40,8 @@ var sim_getter: Callable
 var root: Control
 var panel: PanelContainer
 var info: Label
+var jobs_label: Label                # lane v021-J4: the jobs summary under the title (jobs-on worlds only)
+var work_row: HBoxContainer          # lane v021-J4: the family's Work row (jobs-on worlds only)
 var list_box: VBoxContainer
 var rows := {}                     # hid -> Button
 var selected := 0                  # hid shown on the right (0 = the first family)
@@ -99,6 +102,9 @@ func _init() -> void:
 	ov.name = "OpenOverview"
 	ov.pressed.connect(func(): open_overview.emit())
 	EUI.note(top, "4 or Esc to close")
+	jobs_label = EUI.note(col, "")                  # lane v021-J4: the jobs summary (jobs-on worlds only)
+	jobs_label.name = "JobsSummary"
+	jobs_label.visible = false
 	var body := EUI.hbox(col, 6)
 	var lc := EUI.vbox(body, 1)
 	GameTheme.set_min(lc, LIST_ART)
@@ -129,8 +135,9 @@ func _build_detail() -> void:
 	d_title.name = "FamilyTitle"
 	EUI.spacer(h)
 	d["approval"] = EUI.note(h, "")
-	for k in ["members", "home", "doing", "plan", "petition", "goods", "owns"]:
+	for k in ["members", "home", "doing", "work", "plan", "petition", "goods", "owns"]:
 		var r := EUI.hbox(detail, 4)
+		r.name = "Row_" + k
 		var head := EUI.cell(r, k.capitalize(), 50)
 		var v := EUI.label(r, "")
 		v.name = "D_" + k
@@ -138,6 +145,17 @@ func _build_detail() -> void:
 		v.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		v.mouse_filter = Control.MOUSE_FILTER_PASS     # the full text on hover when a long line is trimmed
+		if k == "work":
+			# lane v021-J4: one line per member (job / school / looking for work, skill, credentials); jobs-on worlds only
+			v.clip_text = false
+			v.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			v.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.max_lines_visible = WORK_LINES
+			v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			head.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			head.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			r.visible = false
+			work_row = r
 		if k == "plan":
 			# polish-1210b: the plan + its reasons ("Supplying house: not enough beds (4 for 4 people); in the ring
 			# round ...") is longer than the row at every size: it wraps to PLAN_LINES lines instead of "ro...".
@@ -267,6 +285,9 @@ func refresh() -> void:
 	var cr := UiApi.crew(s)
 	_put(info, "%d people in %d families   Approval %d   Works crew %d" % [UiApi.people(s), ids.size(),
 		UiApi.approval(s), int(cr.get("hired", 0))])
+	var js := UiApi.jobs_summary(s)                 # lane v021-J4: hires, openings, credentials, houses, going wages
+	jobs_label.visible = js != ""
+	_put(jobs_label, js)
 	var sig := ""
 	for hid in ids:
 		var c: Dictionary = cards[hid]
@@ -317,8 +338,13 @@ func _fill_detail(c: Dictionary) -> void:
 		if n > 0:
 			m.append("%d %s" % [n, k[1] if n == 1 else String(k[0])])
 	_put(d["members"], ", ".join(m))
-	_put(d["home"], home_text(c))
+	var s = _sim()
+	var ten := UiApi.home_tenure(s, int(c.hid))    # lane v021-J4: "Rents from Family 3 (4 a day): House, 2 east ..."
+	_put(d["home"], (ten + ": " + home_text(c)) if ten != "" else home_text(c))
 	_put(d["doing"], doing_text(c))
+	var wk := family_work(s, int(c.hid))
+	work_row.visible = UiApi.jobs_on(s)
+	_put(d["work"], wk if wk != "" else "nobody working or at school yet")
 	var plan: Dictionary = c.plan
 	var pt := "none"
 	if String(plan.state) != "none" and String(plan.kind) != "":
@@ -335,9 +361,13 @@ func _fill_detail(c: Dictionary) -> void:
 	var od: Dictionary = c.get("owned", {})
 	for k in od:
 		var parts := String(k).split(" ")
-		var nm := _kind_name(parts[0]) + (" (site)" if parts.size() > 1 else "")
-		ow.append(nm if int(od[k]) == 1 else "%d %s" % [int(od[k]), nm])
-	_put(d["owns"], ", ".join(ow) if not ow.is_empty() else "no buildings")
+		var n := int(od[k])
+		var site := parts.size() > 1
+		if n == 1:
+			ow.append(_kind_name(parts[0]) + (" (site)" if site else ""))
+		else:   # lane v021-uipolish: "2 Houses", not "2 House"
+			ow.append("%d %s%s" % [n, plural_name(_kind_name(parts[0])), " (sites)" if site else ""])
+	_put(d["owns"], (", ".join(ow) if not ow.is_empty() else "no buildings") + UiApi.houses_note(s, int(c.hid)))
 	var sat: Array = c.sat
 	for i in mini(sat.size(), need_bars.size()):
 		(need_bars[i] as ProgressBar).value = int(sat[i])
@@ -356,6 +386,69 @@ func _fill_detail(c: Dictionary) -> void:
 			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
+static func family_work(sim, hid: int) -> String:
+	if not UiApi.jobs_on(sim):
+		return ""
+	var c = UiApi.cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var mc = UiApi.my_colony(sim)
+	var lines: Array = []
+	for aid in c.hh.members[hid]:
+		var a = mc.agent(int(aid))
+		if a == null:
+			continue
+		var t := member_line(sim, a)
+		if t != "":
+			lines.append("%s: %s" % [UiApi.STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
+	return "\n".join(lines)
+
+## Lane v021-uipolish: one member's Work line (UiApi.member_jobs). A pupil's line names the skill they are studying
+## (Learning, what Schools trains), not their best skill ("at the school: day 0 of 8, Learning 21 Novice", never
+## "..., Farming 29 Trained"), as a hand's line names their job's skill. (UiApi is in sim/, not this lane's: the
+## swap is done here; the one-line sim-side change is in handoffs/v021-uipolish.md.)
+static func member_line(sim, a: Dictionary) -> String:
+	var t := UiApi.member_jobs(sim, a)
+	var c = UiApi.cit(sim)
+	if t == "" or c.schools == null:
+		return t
+	var aid := int(a.id)
+	var seated: bool = c.schools.seat_of(aid) > 0
+	# v0.2.1 hooks (v021-int d6ab42ea): a pupil holds Job.STUDY (a.jt = the school) and walks there through the day
+	if not seated and int(a.get("job", 0)) != DC.Job.STUDY:
+		return t
+	var ps := Array(t.split(", "))           # seated: [0] = "at the school: day d of n" (no commas), then the skill, credentials
+	if not seated:
+		ps.insert(0, "studying")             # Job.STUDY without a seat row yet: member_jobs wrote no school part
+	var top: int = c.sk.top_skill(aid)
+	var old := skill_text(c, aid, top)
+	if top != DC.SK_LEARN and old != "" and ps.size() > 1 and String(ps[1]) == old:
+		ps.remove_at(1)
+	var learn := skill_text(c, aid, DC.SK_LEARN)
+	if learn != "" and not ps.has(learn):
+		ps.insert(1, learn)
+	return ", ".join(ps)
+
+## "Learning 21 Novice" ("" at level 0 or no skill), as UiApi.member_jobs writes it.
+static func skill_text(c, aid: int, sk: int) -> String:
+	if sk < 0:
+		return ""
+	var lv: int = c.sk.level(aid, sk)
+	return "%s %d %s" % [DC.SKILL_NAMES[sk], lv, DC.skill_label(lv)] if lv > 0 else ""
+
+## Lane v021-uipolish: a building name's plural for "N <name>" counts ("2 Houses", "2 Smithies", "2 Ranches";
+## "Barracks", "Engine works" and other names already ending in s stay as they are).
+const PLURAL_SAME := ["Storage"]
+static func plural_name(nm: String) -> String:
+	if nm.ends_with("s") or nm in PLURAL_SAME:
+		return nm
+	if nm.ends_with("sh") or nm.ends_with("ch") or nm.ends_with("x"):
+		return nm + "es"
+	if nm.length() >= 2 and nm.ends_with("y") and not "aeiou".contains(nm[nm.length() - 2].to_lower()):
+		return nm.substr(0, nm.length() - 1) + "ies"
+	return nm + "s"
 
 static func _kind_name(kind: String) -> String:
 	return String(Defs.bdef(kind).get("name", kind))

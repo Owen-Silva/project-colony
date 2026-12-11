@@ -72,6 +72,8 @@ var _cit_on := false                 # lane th-text: the shown sim is a citizens
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
+var _nodes: Array = Tech.NODES       # lane v021-J4: the shown sim's tech.nodes() (+ the 3 jobs nodes with jobs on)
+var _jobs := false                   # lane v021-J4: those nodes are in the grid
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
 
 func _init() -> void:
@@ -137,19 +139,7 @@ func _init() -> void:
 	grid.columns = grid_size.x
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tree.add_child(grid)
-	var at := {}
-	for id in layout:
-		at[layout[id]] = id
-	for r in grid_size.y:
-		for c in grid_size.x:
-			var id: String = at.get(Vector2i(c, r), "")
-			if id == "":
-				var hole := Control.new()
-				hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				GameTheme.set_min(hole, CARD)
-				grid.add_child(hole)
-			else:
-				grid.add_child(_make_card(id))
+	_fill_grid()
 
 	detail = _label(col, "")
 	detail.name = "Detail"
@@ -178,11 +168,43 @@ func _ready() -> void:
 
 # --- Pure helpers (tests use these) -----------------------------------------------------------------
 
-## Squeezed grid position per node: Tech.NODES col/row with empty columns and rows removed.
-static func compute_layout() -> Dictionary:
+## The card grid from `layout`: a card per node, an empty cell elsewhere.
+func _fill_grid() -> void:
+	grid.columns = grid_size.x
+	var at := {}
+	for id in layout:
+		at[layout[id]] = id
+	for r in grid_size.y:
+		for c in grid_size.x:
+			var id: String = at.get(Vector2i(c, r), "")
+			if id == "":
+				var hole := Control.new()
+				hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				GameTheme.set_min(hole, CARD)
+				grid.add_child(hole)
+			else:
+				grid.add_child(_make_card(id))
+
+## Lane v021-J4: the shown sim's node list changed (jobs on: Writing, Medicine and Higher learning join row 6;
+## tech.nodes()): the grid is rebuilt from it. Rare (a world switch, or the jobs system switching on).
+func _rebuild(nodes: Array) -> void:
+	_nodes = nodes
+	for ch in grid.get_children():
+		grid.remove_child(ch)
+		ch.queue_free()
+	cards.clear()
+	parts.clear()
+	_drawn.clear()
+	_compute_layout()
+	_fill_grid()
+	_rescale()
+	_cit_on = not _cit_on                # re-apply the card tooltips below
+
+## Squeezed grid position per node: Tech.NODES (or `nodes`: tech.nodes()) col/row with empty columns and rows removed.
+static func compute_layout(nodes: Array = Tech.NODES) -> Dictionary:
 	var cols := {}
 	var rows := {}
-	for n in Tech.NODES:
+	for n in nodes:
 		cols[int(n.col)] = true
 		rows[int(n.row)] = true
 	var ck := cols.keys()
@@ -190,7 +212,7 @@ static func compute_layout() -> Dictionary:
 	var rk := rows.keys()
 	rk.sort()
 	var out := {}
-	for n in Tech.NODES:
+	for n in nodes:
 		out[String(n.id)] = Vector2i(ck.find(int(n.col)), rk.find(int(n.row)))
 	return out
 
@@ -251,7 +273,7 @@ static func describe(tech, id: String, citizens := false) -> String:
 	return s
 
 static func node_icon(id: String) -> String:
-	var n: Dictionary = Tech.NODES[_index(id)]
+	var n: Dictionary = _node(id)
 	if not n.kinds.is_empty():
 		return "icon/" + String(n.kinds[0])
 	return NODE_ICON.get(id, "")
@@ -289,6 +311,16 @@ static func _index(id: String) -> int:
 			return i
 	return -1
 
+## Lane v021-J4: node `id` from Tech.NODES or Tech.JOBS_NODES ({} if neither).
+static func _node(id: String) -> Dictionary:
+	var i := _index(id)
+	if i >= 0:
+		return Tech.NODES[i]
+	for n in Tech.JOBS_NODES:
+		if n.id == id:
+			return n
+	return {}
+
 # --- Public API ---------------------------------------------------------------------------------------
 
 func open(sim) -> void:
@@ -319,11 +351,15 @@ func refresh(sim) -> void:
 	var restyled := false
 	var open_n := 0                      # cards the player can start now (the bright ones)
 	var done_n := 0
+	var jn := bool(tech.jobs_on)          # lane v021-J4: the jobs nodes come and go with the shown sim's jobs system
+	if jn != _jobs:
+		_jobs = jn
+		_rebuild(tech.nodes())
 	var on := Charter.citizens_world(col)
 	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
 		_cit_on = on
 		for id in cards:
-			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(Tech.NODES[_index(id)].desc), on)
+			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(_node(id).desc), on)
 	for id in cards:
 		var st := node_state(tech, id)
 		if st == State.AVAILABLE:
@@ -441,13 +477,13 @@ func _unhandled_key_input(e: InputEvent) -> void:
 # --- Building ---------------------------------------------------------------------------------------
 
 func _compute_layout() -> void:
-	layout = compute_layout()
+	layout = compute_layout(_nodes)
 	grid_size = Vector2i.ZERO
 	for id in layout:
 		grid_size = Vector2i(maxi(grid_size.x, layout[id].x + 1), maxi(grid_size.y, layout[id].y + 1))
 
 func _make_card(id: String) -> Button:
-	var n: Dictionary = Tech.NODES[_index(id)]
+	var n: Dictionary = _node(id)
 	var b := Button.new()
 	b.name = "Card_" + id
 	b.theme_type_variation = &"GameButton"
@@ -528,7 +564,7 @@ func _rescale() -> void:
 func _draw_wires() -> void:
 	var k := float(GameTheme.ui_scale)
 	var tech = Contract.colony(_sim).tech if _sim != null else null
-	for n in Tech.NODES:
+	for n in _nodes:
 		var to: Vector2i = layout[n.id]
 		for r in n.req:
 			var fr: Vector2i = layout[r]

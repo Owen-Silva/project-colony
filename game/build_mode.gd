@@ -23,6 +23,7 @@ const Contract = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Industry = preload("res://sim/industry.gd")   # road_run: the tiles one road command lays
+const ColonyHud = preload("res://ui/colony_hud.gd")   # lane v021-uipolish: family_keeps (a family's own site stays)
 
 const REFRESH_S := 0.5           # dock lock states / highlight redraw at least this often
 
@@ -201,6 +202,9 @@ func cancel_site_at(sp: Vector2) -> bool:
 		return false
 	if b == null or b.done:
 		main.hud.toast("Only construction sites cancel here (open a building's panel to take it down)")
+		return false
+	if ColonyHud.family_keeps(main.sim, b):   # lane v021-uipolish: a family's own site (jobs on) stays
+		main.hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
 		return false
 	main.sim.enqueue(Commands.cancel(main.sim.tick, bid))
 	main.ui_sound("ui_cancel")

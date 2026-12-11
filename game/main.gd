@@ -1119,6 +1119,11 @@ func _enqueue_ui_command(cmd: Dictionary) -> void:
 	if String(cmd.get("type", "")) == "cheat" and String(cmd.get("name", "")) == "citizens" and prefs != null:
 		prefs.citizens = String(cmd.get("args", ["on"])[0]) == "on"   # lane cit-bal: /citizens on|off is the saved setting
 		prefs.save_cfg()
+	if String(cmd.get("type", "")) == "cheat" and String(cmd.get("name", "")) == "jobs" and prefs != null:
+		prefs.jobs = String(cmd.get("args", ["on"])[0]) == "on"   # lane v021-J2: /jobs on|off, the saved setting only
+		prefs.save_cfg()
+		hud.toast("Wage jobs: %s for new worlds and loads" % ("on" if prefs.jobs else "off"))
+		return                 # a setting, never a sim command (lockstep)
 	_enq(cmd)
 
 # --- Hand + menu bar (lane menubar) ------------------------------------------------------------
@@ -1375,6 +1380,7 @@ func load_game(path: String) -> bool:
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return false
+	HostColony.jobs_after_load(s, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
 	_attach(s)
 	hud.toast("Loaded")
 	return true
@@ -1382,8 +1388,8 @@ func load_game(path: String) -> bool:
 ## New game: the difficulty goes in as a command at tick 0. citizens (lane cit-bal): 1 = self-running citizens,
 ## 0 = the old colony, -1 = whatever Sim.citizens_new_worlds says (tools and tests); the static is restored after.
 ## gen (BIO-GEN): the world gen, Sim.GEN_GAME (biome worlds) unless a tool asks for 1.
-func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME) -> void:
-	var s = new_sim(seed, difficulty, citizens, gen)
+func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME, jobs: int = -1) -> void:
+	var s = new_sim(seed, difficulty, citizens, gen, jobs)
 	_attach(s)
 	hud_survival.show_help()
 	hud.toast("Landed on seed %d (%s)" % [s.seed, Defs.DIFFICULTY_NAMES[difficulty]])
@@ -1391,13 +1397,18 @@ func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = S
 ## A new game's sim (seed, difficulty; citizens 1 / 0 = on / off, -1 = Sim's default; gen = the world gen, by default
 ## Sim.GEN_GAME: every world the game creates is a biome world). Lane server-mode: shared with game/server_main.gd,
 ## which lands a world with no view.
-static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME):
+## jobs (lane v021-J2): 1 / 0 = wage jobs on / off, -1 = HostColony.jobs_new_worlds (off: tools and tests).
+static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME, jobs: int = -1):
 	var was: bool = Sim.citizens_new_worlds
 	if citizens >= 0:
 		Sim.citizens_new_worlds = citizens == 1
+	var was_j: bool = HostColony.jobs_new_worlds
+	if jobs >= 0:
+		HostColony.jobs_new_worlds = jobs == 1
 	var s = Sim.new()
 	s.new_game(seed & 0x7fffffff, -1, -1, gen)
 	Sim.citizens_new_worlds = was
+	HostColony.jobs_new_worlds = was_j
 	s.enqueue(Commands.set_difficulty(0, difficulty))
 	return s
 
@@ -1469,7 +1480,8 @@ func _land_new_world(id: String) -> String:
 	if meta.is_empty():
 		return "world not found"
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
-	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), land_citizens(meta, prefs.citizens))
+	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), land_citizens(meta, prefs.citizens),
+		Sim.GEN_GAME, 1 if prefs.jobs else 0)   # lane v021-J2: the jobs setting
 	land_sandbox(sim, meta)   # lane sandbox: rules on (+ the developed town) at creation
 	_enter_world(id, meta)
 	return save_world()
@@ -1505,6 +1517,7 @@ func play_world(id: String) -> bool:
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return false
+	HostColony.jobs_after_load(s, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
 	_stop_other_server(id)   # lane prewarm
 	_attach(s)
 	_enter_world(id, world_store.world_meta(id))
@@ -1984,6 +1997,9 @@ func _left_press(sp: Vector2) -> void:
 	if bid != 0:
 		var b = my_colony().building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
+			if ColonyHud.family_keeps(sim, b):   # lane v021-uipolish: a family's own building (jobs on) stays
+				hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+				return
 			_left_mode = "decon"
 			_decon_id = bid
 		return
@@ -2287,6 +2303,9 @@ func deselect() -> void:
 
 func request_cancel_selected() -> void:
 	if selected_id != 0:
+		if ColonyHud.family_keeps(sim, my_colony().building(selected_id)):   # lane v021-uipolish
+			hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+			return
 		_enq(Commands.cancel(sim.tick, selected_id))
 		ui_sound("ui_cancel")
 		deselect()

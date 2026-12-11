@@ -157,6 +157,7 @@ var cit = null
 var cit_host = null
 var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
 var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
+var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
 var _paths_left := 0
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
@@ -703,6 +704,9 @@ func hurt(a: Dictionary, dmg: int, cause: String, defer: bool = false) -> bool:
 	if a.hp > 0:
 		return false
 	if difficulty == Defs.Difficulty.HARD:
+		if cit_jobs and families != null and families.clinic_save(self, a, cause):
+			cit.count_stat("clinic_saves")   # v0.2.1 jobs (lane v021-hooks): a clinic pulls them through (jobs on only)
+			return false
 		if not defer:
 			_kill(a, cause)
 		return true
@@ -1367,10 +1371,26 @@ func _verify_fail(what: String, at: Vector2i) -> void:
 	reach_stats[3] += 1
 	push_error("perf5 reach memo: %s at %s kept a stale answer (tick %d)" % [what, at, tick])
 
+## Lane v021-simfollow: a family's private building is theirs. With citizens' wage jobs on, a building (or site)
+## whose owner household is still alive can't be cancelled or removed by the government, through any command path
+## (UI, helper, script, a multiplayer peer). The same rule as ColonyHud.family_keeps / OwnershipView.code(sim, b) > 0,
+## read from this colony's sim state only (integer own id + Households.alive/crest arrays: identical on every peer).
+## Jobs off (or citizens off): always false, so those games are untouched.
+const FAMILY_KEEPS_REASON := "a family owns it"
+func family_keeps(b) -> bool:
+	if b == null or cit == null or not bool(cit.jobs_on) or cit.jobs == null or cit.sk == null:
+		return false
+	var own := int(b.get("own", 0))
+	return own > 0 and cit.hh.is_alive(own) and int(cit.hh.crest[own]) > 0
+
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
+## Refused (false) for a site a living family owns with jobs on (family_keeps).
 func cancel(id: int) -> bool:
 	var b = building(id)
 	if b == null or b.done:
+		return false
+	if family_keeps(b):
+		_event("Can't cancel that: %s." % FAMILY_KEEPS_REASON)
 		return false
 	_release_all_for(id)
 	var lost := 0
@@ -1414,6 +1434,8 @@ func deconstruct(id: int) -> String:
 		return "the supply crate can't be removed"
 	if Charter.locked_in(self, b):
 		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
+	if family_keeps(b):
+		return FAMILY_KEEPS_REASON     # lane v021-simfollow: a living family's building or site is theirs (jobs on)
 	if not b.done:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
@@ -1750,6 +1772,9 @@ static func _agent_tile(a: Dictionary) -> Vector2i:
 func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
 		_think_carrying(a)
+		return
+	if cit_jobs and int(a.get("job", 0)) == DefsCit.Job.STUDY and int(a.get("ls", 0)) == Families.CHILD:
+		cit_host._study(a, int(a.get("jt", 0)))   # v0.2.1 jobs (lane v021-hooks): a seated child goes to school
 		return
 	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
@@ -3017,6 +3042,7 @@ func _work(a: Dictionary) -> void:
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
 	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
+	if cit_jobs: prod = cit_host.work_jobs(a, t, prod)   # citizens v0.2.1 jobs (lane v021-J2): worked ticks, skill, lead engineer
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:

@@ -131,10 +131,10 @@ func test_citizens_schools_enrol_learn_graduate(t) -> void:
 		t.check(aw1 > aw0 and sc.att[adult] > 0, "the adult gained Learning ticks studying (%d -> %d)" % [aw0, aw1])
 	# Credentials: the days in -> the certificate at the next pass, +10 every skill and +20 Learning.
 	var lv0: int = cit.sk.level(kid, DC.SK_LEARN)
-	sc.att[kid] = Schools.SCHOOL_DAYS * DC.DAY_WORK_TICKS
+	sc.att[kid] = Schools.SCHOOL_DAYS * DC.WORK_DAY
 	var still: bool = adult > 0 and sc.seat_of(adult) == school
 	if still:
-		sc.att[adult] = Schools.ADULT_SCHOOL_DAYS * DC.DAY_WORK_TICKS
+		sc.att[adult] = Schools.ADULT_SCHOOL_DAYS * DC.WORK_DAY
 	var g0: int = sc.grads
 	k = _next_day(host, cit, k)
 	t.check(cit.sk.has_cred(kid, DC.CRED_SCHOOL), "the child earned the School certificate")
@@ -168,7 +168,7 @@ func test_citizens_schools_enrol_learn_graduate(t) -> void:
 	if us <= 0:
 		return
 	var g: int = sc.goal_of(us)
-	sc.att[us] = Schools.UNI_DAYS * DC.DAY_WORK_TICKS
+	sc.att[us] = Schools.UNI_DAYS * DC.WORK_DAY
 	k = _next_day(host, cit, k)
 	t.check(cit.sk.has_cred(us, g), "the adult earned the %s degree" % Schools._degree_name(g))
 	t.check(cit.check_ledger() == "", "the ledger holds (%s)" % cit.check_ledger())

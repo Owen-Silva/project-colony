@@ -340,3 +340,318 @@ static func post_options(sim, aid: int) -> Dictionary:
 			out.areas.append({"id": int(id), "kind": String(ar.kind), "left": (ar.left as Array).size(),
 				"paused": int(ar.get("paused", 0)) != 0, "x": int(ar.x), "y": int(ar.y)})
 	return out
+
+# --- Wage jobs, schools, houses (lane v021-J4; jobs-on worlds only) -------------------------------------------------
+# Every read below is empty / 0 / "" unless the citizens' jobs system is on (cit.jobs_on), so jobs-off screens never
+# call into Skills / Jobs / Schools / Housing (they are null then) and look exactly as before.
+
+## The jobs system is on in my colony (wage jobs, skills, schools, the house market).
+static func jobs_on(sim) -> bool:
+	if not on(sim):
+		return false
+	var c = cit(sim)
+	return bool(c.jobs_on) and c.jobs != null and c.sk != null
+
+## The HUD people chip (plan 8, QA F2), one walk over the agents: [people, working, at school, looking for work,
+## home/kids]. At school: seated at a school or university (children and adults). Home/kids: children not at school,
+## the hurt, and elders with no job. Working: everyone else on a job (hired, family work, gathering, building, the
+## works crew). Looking for work: able adults with no job and no seat. The four parts always sum to people.
+static func people_parts(sim) -> PackedInt32Array:
+	var out := PackedInt32Array([0, 0, 0, 0, 0])
+	if not jobs_on(sim):
+		return out
+	var col = my_colony(sim)
+	var sc = col.cit.schools
+	for a in col.agents:
+		if a == null:
+			continue
+		out[0] += 1
+		var job := int(a.get("job", 0))
+		var ls := int(a.get("ls", 0))
+		if job == DC.Job.STUDY or (sc != null and sc.seat_of(int(a.id)) > 0):
+			out[2] += 1
+		elif ls == 1 or bool(a.get("down", false)):
+			out[4] += 1
+		elif job != DC.Job.NONE or int(a.get("gov", 0)) == 1 and int(a.b) != 0:
+			out[1] += 1
+		elif ls == 0:
+			out[3] += 1
+		else:
+			out[4] += 1
+	return out
+
+## What a kind's job asks for, in words: "School", "Crafting 40 or School", "Learning 40 and School", "" = anyone.
+static func needs_text(kind: String) -> String:
+	var q: Array = DC.qual_of_kind(kind)
+	if q.size() < 4 or int(q[3]) == 0:
+		return ""
+	var parts: Array = []
+	if int(q[1]) > 0:
+		parts.append("%s %d" % [DC.SKILL_NAMES[int(q[0])], int(q[1])])
+	var creds: Array = []
+	for i in DC.CRED_NAMES.size():
+		if int(q[2]) & (1 << i):
+			creds.append(DC.CRED_NAMES[i])
+	if not creds.is_empty():
+		parts.append(" or ".join(creds) if int(q[2]) != DC.CRED_DEGREE else "a degree")
+	return (" or " if int(q[3]) == DC.QM_OR else " and ").join(parts)
+
+## One worker's tail on a building's staff row: "Farming 62 Skilled", then for a hire a second line with the wage
+## ("6 meals/day") and ", on notice" while on notice (its own line: one line wraps mid-phrase in the 1280 panel).
+## "" with jobs off.
+static func staff_tail(sim, aid: int, kind: String) -> String:
+	if not jobs_on(sim):
+		return ""
+	var c = cit(sim)
+	var s := DC.skill_of_kind(kind)
+	var lv: int = c.sk.level(aid, s)
+	var t := "%s %d %s" % [DC.SKILL_NAMES[s], lv, DC.skill_label(lv)]
+	var w := ""
+	if c.jobs.employer(aid) > 0:
+		w = "%d meals/day" % c.jobs.wage_of(aid)
+	if c.jobs.on_notice(aid):
+		w += (", " if w != "" else "") + "on notice"
+	return t + ("\n" + w if w != "" else "")
+
+## Hired staff of building bid (ascending ids; empty with jobs off).
+static func hires_of(sim, bid: int) -> PackedInt32Array:
+	if not jobs_on(sim):
+		return PackedInt32Array()
+	return cit(sim).jobs.hires_of(bid)
+
+const NO_NEEDS_TEXT := "No training needed"   # lane v021-simfollow: as ui/bldg_crew.gd NO_NEEDS (was "Anyone can start")
+## The open slot lines: "1 opening: 6 meals/day" and "Needs School" / "No training needed" under it ("" = no opening,
+## or jobs off).
+static func opening_text(sim, bid: int, kind: String) -> String:
+	if not jobs_on(sim):
+		return ""
+	var j = cit(sim).jobs
+	var i: int = j.opening_index(bid)
+	if i < 0:
+		return ""
+	var need := needs_text(kind)
+	return "1 opening: %d meals/day\n%s" % [int(j.op_wage[i]), ("Needs " + need) if need != "" else NO_NEEDS_TEXT]
+
+## A school / university / clinic's own lines ("" for other kinds or jobs off): staff, pupils here, the town's totals
+## (Schools.enrolled_counts) and, for a clinic, what it does now (Schools.clinic_heal_hp / clinic_save_pct).
+static func school_text(sim, bid: int, kind: String) -> String:
+	if not jobs_on(sim) or cit(sim).schools == null:
+		return ""
+	var sc = cit(sim).schools
+	var staff: int = sc.staff_of(bid)
+	match kind:
+		"school":
+			var e: PackedInt32Array = sc.enrolled_counts()
+			return ("Teachers: %d (each takes 8 children or 4 adults)\nPupils here: %d, seats free: %d\n"
+				+ "In town: %d children and %d adults at school") % [staff, sc.enrolled(bid), sc.free_units(bid), e[0], e[1]]
+		"university":
+			var e: PackedInt32Array = sc.enrolled_counts()
+			return "Lecturers: %d (each takes 4 students)\nStudents here: %d, seats free: %d\nIn town: %d at university" \
+				% [staff, sc.enrolled(bid), sc.free_units(bid), e[2]]
+		"clinic":
+			var hp: int = sc.clinic_heal_hp()
+			if hp <= 0:
+				return "Nurses: %d\nNo nurse at work yet: it heals nobody" % staff
+			return "Nurses: %d\nThe hurt heal %d more a day; %d%% of deaths are saved\n(a doctor with Medicine doubles both)" \
+				% [staff, hp, sc.clinic_save_pct()]
+	return ""
+
+## The house market lines of house bid ("" when it is not on the market registry, or jobs off): owner, tenant, and
+## its sale price / daily rent while listed. Read-only (the owner family sets them).
+static func house_text(sim, bid: int) -> String:
+	var hs = _housing(sim)
+	if hs == null or not hs.has_house(bid):
+		return ""
+	var c = cit(sim)
+	var lines: Array = []
+	var o: int = hs.owner_of(bid)
+	var tn: int = hs.tenant_of(bid)
+	lines.append("Owner: Family %d" % crest_of(c, o) if o > 0 else "Owner: none")
+	if tn > 0:
+		lines.append("Tenant: Family %d, rent %s a day" % [crest_of(c, tn), _goods(hs.rent_of(bid))])
+	if hs.for_sale(bid):
+		lines.append("For sale: %s" % _goods(hs.price_of(bid)))
+	if hs.for_rent(bid) and tn <= 0:
+		lines.append("For rent: %s a day" % _goods(hs.rent_of(bid)))
+	if lines.size() == 1 and tn <= 0:
+		lines.append("Not on the market")
+	return "\n".join(lines)
+
+## A house price or rent (value points, paid in food then other goods): "3,240 in goods", the arms market's
+## pre-charter wording.
+static func _goods(vp: int) -> String:
+	var d := str(maxi(vp, 0))
+	var out := ""
+	for i in d.length():
+		if i > 0 and (d.length() - i) % 3 == 0:
+			out += ","
+		out += d[i]
+	return out + " in goods"
+
+## [for sale, for rent] across the town's market houses (Vector2i.ZERO with jobs off or no market yet).
+static func houses_listed(sim) -> Vector2i:
+	var hs = _housing(sim)
+	if hs == null:
+		return Vector2i.ZERO
+	var out := Vector2i.ZERO
+	for b in hs.houses():
+		out.x += int(hs.for_sale(b))
+		out.y += int(hs.for_rent(b) and hs.tenant_of(b) <= 0)
+	return out
+
+static func _housing(sim):
+	if not jobs_on(sim):
+		return null
+	return cit(sim).hh.housing
+
+static func crest_of(c, hid: int) -> int:
+	return int(c.hh.crest[hid]) if hid > 0 and c.hh.is_alive(hid) else 0
+
+## One member's jobs line for the family card: "hired at the sawmill (6 meals/day), Crafting 41 Trained, School"
+## / "at school: day 1 of 2" / "looking for work" ... "" with jobs off.
+static func member_jobs(sim, a: Dictionary) -> String:
+	if not jobs_on(sim) or a.is_empty():
+		return ""
+	var c = cit(sim)
+	var aid := int(a.id)
+	var mc = my_colony(sim)
+	var parts: Array = []
+	var seat: int = c.schools.seat_of(aid) if c.schools != null else 0
+	var emp: int = c.jobs.employer(aid)
+	if seat > 0:
+		var sb = mc.building(seat)
+		parts.append("at the %s: day %d of %d" % [_kname(String(sb.kind)).to_lower() if sb != null else "school",
+			c.schools.days_done(aid), c.schools.days_need(c, aid)])
+	elif emp > 0:
+		var eb = mc.building(emp)
+		var who := ""
+		if eb != null and int(eb.get("own", 0)) > 0:
+			who = " (Family %d's)" % crest_of(c, int(eb.own))
+		parts.append("hired at the %s%s, %d meals/day%s" % [_kname(String(eb.kind)).to_lower() if eb != null else "?",
+			who, c.jobs.wage_of(aid), ", on notice" if c.jobs.on_notice(aid) else ""])
+	elif int(a.get("ls", 0)) == 0 and int(a.get("job", 0)) == DC.Job.NONE and not bool(a.get("down", false)):
+		parts.append("looking for work")
+	var top: int = c.sk.top_skill(aid)
+	if seat > 0 or int(a.get("job", 0)) == DC.Job.STUDY:
+		top = DC.SK_LEARN   # lane v021-simfollow: a pupil (seated, or Job.STUDY on the way) is Learning, not their best skill
+	elif emp > 0 and mc.building(emp) != null:
+		top = DC.skill_of_kind(String(mc.building(emp).kind))   # a hand's line names the skill their job uses
+	if top >= 0:
+		var lv: int = c.sk.level(aid, top)
+		if lv > 0:
+			parts.append("%s %d %s" % [DC.SKILL_NAMES[top], lv, DC.skill_label(lv)])
+	var cr: int = c.sk.cred_of(aid)
+	var creds: Array = []
+	for i in DC.CRED_NAMES.size():
+		if cr & (1 << i):
+			creds.append(DC.CRED_NAMES[i])
+	if not creds.is_empty():
+		parts.append(" + ".join(creds))
+	return ", ".join(parts)
+
+## The People screen's jobs summary (one line, "" with jobs off): hires, openings, the going wage per skill and how
+## many hold a certificate / degree.
+static func jobs_summary(sim) -> String:
+	if not jobs_on(sim):
+		return ""
+	var c = cit(sim)
+	var j = c.jobs
+	var hired := 0
+	var schooled := 0
+	var degreed := 0
+	for a in my_colony(sim).agents:
+		if a == null:
+			continue
+		var aid := int(a.id)
+		hired += int(j.employer(aid) > 0)
+		var cr: int = c.sk.cred_of(aid)
+		schooled += int(cr & DC.CRED_SCHOOL != 0)
+		degreed += int(cr & DC.CRED_DEGREE != 0)
+	var wages: Array = []
+	for s in mini(j.going.size(), DC.SKILL_NAMES.size()):
+		if int(j.going[s]) > 0:
+			wages.append("%s %d" % [DC.SKILL_NAMES[s], int(j.going[s])])
+	var t := "%d hired, %d opening%s. %d with School, %d with a degree." % [hired, j.op_bid.size(),
+		"" if j.op_bid.size() == 1 else "s", schooled, degreed]
+	var hl := houses_listed(sim)
+	t += "   Houses: %d for sale · %d for rent" % [hl.x, hl.y]
+	if not wages.is_empty():
+		t += "\nGoing wage (meals/day): " + ", ".join(wages)
+	return t
+
+## Lane v021-J4: the family card's Work row, one line per member with something to show ("" with jobs off):
+## "Adult: hired at the sawmill (Family 4's), 6 meals/day, Farming 62 Skilled, School" / "Child: at the school: day 2 of 4".
+const STAGE_WORDS := ["Adult", "Child", "Elder"]
+static func family_work(sim, hid: int) -> String:
+	if not jobs_on(sim):
+		return ""
+	var c = cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var mc = my_colony(sim)
+	var lines: Array = []
+	for aid in c.hh.members[hid]:
+		var a = mc.agent(int(aid))
+		if a == null:
+			continue
+		var t := member_jobs(sim, a)
+		if t != "":
+			lines.append("%s: %s" % [STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
+	return "\n".join(lines)
+
+## Lane v021-J4: how the family holds its home, for the front of the card's Home row ("" with no housing market):
+## "Rents from Family 3 (4 a day)" / "Owns it" / "Owns it, for sale". Its spare houses go on the Owns row
+## (houses_note), so the Home row stays one line at 1280.
+static func home_tenure(sim, hid: int) -> String:
+	var hs = _housing(sim)
+	if hs == null:
+		return ""
+	var c = cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var rb: int = hs.rented_by(hid)
+	if rb > 0:
+		var o: int = hs.owner_of(rb)
+		return "Rents from %s (%d a day)" % [("Family %d" % crest_of(c, o)) if o > 0 else "the market", hs.rent_of(rb)]
+	var home: int = int(c.hh.home[hid])
+	var t := ""
+	if home > 0:
+		t = "Owns it"
+		if hs.has_house(home) and hs.owner_of(home) == hid and hs.for_sale(home):
+			t += ", for sale"
+	return t
+
+## Lane v021-J4: the family's spare houses on the market, for the end of the card's Owns row ("" with none):
+## " (houses: 1 for sale, 1 let to Family 2)". Their own home is not one of them.
+static func houses_note(sim, hid: int) -> String:
+	var hs = _housing(sim)
+	if hs == null:
+		return ""
+	var c = cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var home: int = int(c.hh.home[hid])
+	var sale := 0
+	var free := 0
+	var idle := 0
+	var lets: Array = []
+	for i in hs.bid.size():
+		if int(hs.owner[i]) != hid or int(hs.bid[i]) == home:
+			continue
+		if int(hs.tenant[i]) > 0:
+			lets.append("1 let to Family %d" % crest_of(c, int(hs.tenant[i])))
+		elif int(hs.mode[i]) == 1:                     # housing.gd Mode.SALE
+			sale += 1
+		elif int(hs.mode[i]) == 2:                     # Mode.RENT
+			free += 1
+		else:
+			idle += 1
+	var parts: Array = []
+	if sale > 0:
+		parts.append("%d for sale" % sale)
+	if free > 0:
+		parts.append("%d for rent" % free)
+	parts.append_array(lets)
+	if idle > 0:
+		parts.append("%d empty" % idle)
+	return (" (houses: %s)" % ", ".join(parts)) if not parts.is_empty() else ""
