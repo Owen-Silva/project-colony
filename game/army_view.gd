@@ -30,6 +30,7 @@ const INV_SUB := float(Defs.TILE_PX) / float(Defs.SUB)    # px per SUB (1/8)
 const VIEW_PAD := 72.0             # px round the view: units just off screen are placed too (no pop-in)
 const ATTACK_TICKS := 9            # ticks an attack pose holds after a blow (3 frames at 10 fps)
 const SNAP_SUB := 6 * Defs.SUB     # a step longer than this snaps (spawn, reused row, teleport)
+const STEP_MAX := 3                # a non-warm row's step is drawn over at most this many ticks (a cadence row's gap)
 const FOG_STRIPES := 8             # a foreign unit re-checks fog once every 8 frames (staggered by row)
 const MAX_BARS := 384
 const MAX_BUBS := 64                   # swim lane: drowning swimmers with a bubble puff drawn per frame
@@ -119,8 +120,8 @@ var _ax := PackedInt32Array()      # SUB: the current step runs from a to b
 var _ay := PackedInt32Array()
 var _bx := PackedInt32Array()
 var _by := PackedInt32Array()
-var _t0 := PackedInt32Array()      # sim tick the step started
-var _dur := PackedInt32Array()     # ticks the step lasts (1 HOT, WARM_K WARM)
+var _t0 := PackedInt32Array()      # sim tick the step was seen
+var _dur := PackedInt32Array()     # ticks the step is drawn over: the ticks since the row's last step (1..STEP_MAX, WARM 1..WARM_K)
 var _key := PackedInt32Array()     # sprite draw key, -1 none
 var _ring := PackedInt32Array()    # shadow / ring draw key, -1 none
 var _mod := PackedByteArray()      # 1 = drawn see-through (own concealed unit)
@@ -591,16 +592,35 @@ func _unit_pass(army, ex) -> void:
 				sdx -= WSUB
 			elif sdx < -WSUB / 2:
 				sdx += WSUB
+			# v021-armyview: a step is drawn over the ticks since the row's last one, so a row that walks k ticks' worth
+			# every k-th tick (warm rows: WARM_K; closing rows: 3, army.gd CLOSE_K) moves evenly, never lagging
+			# or jumping; a row that steps every tick still gets 1. A non-warm row caps at STEP_MAX (a hot row that
+			# stood a while starts walking at once).
+			var gap := tick - _t0[u]
+			var nd := clampi(gap, 1, AD.WARM_K) if lod_a[u] == AD.Lod.WARM else clampi(gap, 1, STEP_MAX)
 			if absi(sdx) > SNAP_SUB or absi(yu - _by[u]) > SNAP_SUB:
 				_ax[u] = xu; _ay[u] = yu
+			elif _dur[u] > 1 and gap < _dur[u]:
+				# the last step is not drawn out yet (a cadence row's skipped step, a warm row turning closing):
+				# the new step starts where the row is drawn now, so it never jumps
+				var f0 := float(gap) / float(_dur[u])
+				var odx := _bx[u] - _ax[u]
+				if odx > WSUB / 2:
+					odx -= WSUB
+				elif odx < -WSUB / 2:
+					odx += WSUB
+				_ax[u] = posmod(_ax[u] + int(roundf(float(odx) * f0)), WSUB)
+				_ay[u] = _ay[u] + int(roundf(float(_by[u] - _ay[u]) * f0))
 			else:
 				_ax[u] = _bx[u]; _ay[u] = _by[u]
 			_bx[u] = xu; _by[u] = yu
 			_t0[u] = tick
-			_dur[u] = AD.WARM_K if lod_a[u] == AD.Lod.WARM else 1
-		# where it is drawn: the step a -> b at this frame's sub-tick, nearest east-west copy to the camera
+			_dur[u] = nd
+		# where it is drawn: the step a -> b at this frame's sub-tick, nearest east-west copy to the camera. A 1-tick
+		# step plays over the tick after it is seen (as before); a k-tick step starts at once and ends as the next
+		# one is due, so a cadence row has no standing tick between its steps.
 		var dur := _dur[u]
-		var fr := clampf((float(tick - _t0[u]) - 1.0 + alpha) / float(dur), 0.0, 1.0)
+		var fr := clampf((float(tick - _t0[u] - (1 if dur == 1 else 0)) + alpha) / float(dur), 0.0, 1.0)
 		var dx := _bx[u] - _ax[u]
 		if dx > WSUB / 2:
 			dx -= WSUB

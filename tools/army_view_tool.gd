@@ -84,6 +84,8 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--shots":
 			mode = "shots"
+		elif a == "--walkin":
+			mode = "walkin"
 		elif a == "--swim":
 			mode = "shots"
 			swim = true
@@ -203,7 +205,7 @@ func _open(tx: int, ty: int) -> bool:
 ## the boxes given out before (3-tile margin). (-1, -1) when none. Shots first look for a box on open ground
 ## (no forest in it or in the 2 rows under it, whose canopies would cover it); the bench keeps the plain test.
 func _find(w: int, h: int, rmin: int, rmax: int, need: int = 100) -> Vector2i:
-	if mode == "shots":
+	if mode != "bench":
 		var o := _find_in(w, h, rmin, rmax, need, true)
 		if o.x >= 0 or o.y >= 0:
 			return o
@@ -795,11 +797,16 @@ func _process(d: float) -> bool:
 			_bench_setup()
 			_phase = 0
 			return false
+		if mode == "walkin":
+			_walkin_setup()
+			return false
 		_plan()
 		_next()
 		return false
 	if mode == "bench":
 		return _bench_step(d)
+	if mode == "walkin":
+		return _walkin_step(d)
 	return _shots_step(d)
 
 # --- swim lane: a painted river and lake (shot-only edits to the tool's own sim) ------------------------------
@@ -889,3 +896,161 @@ func _sc_swim_drown() -> void:
 	s.hero_guard = 30 * 600
 	_goto(_lake.x + LAKE / 2, _lake.y + LAKE / 2, 1.0)
 	s.hero_air = Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+
+# --- walk-in frames (lane v021-armyview) -----------------------------------------------------------------------
+## --walkin [--out=shots/wf] [--tag=after]: run with --fixed-fps 60 (2 frames a sim tick on any machine). Two lines of
+## 96 (militia vs bandit thugs) meet 62+ tiles from home, so every row is WARM (no hero or home within HOT_RADIUS)
+## and the front rows close in on army.gd's 3-tick cadence (CLOSE_K); the free camera holds still at 1x on the
+## meeting point. Once WF_MIN rows are closing in, it records WF_FRAMES frames: each frame's PNG, and per live row the
+## view's own drawn position (army_view.unit_world) and the sim's (the tool runs before the nodes, so both are the
+## frame just drawn). Per class of walking rows (close = WARM and closing, warm, hot) it prints the per-frame screen
+## displacement (mean / p99 / max px, frames over WF_JUMP px, frames standing still while walking) and how far the
+## drawn row is behind the sim (px, and ticks of its walk):
+## "AVT WALKIN tag=.. class=.. samples=N disp_mean=.. p99=.. max=.. jumps=N holds=N lag_mean=.. lag_max=.. lag_ticks=.."
+## plus raw per-frame lines "AVT WF .." for the 4 rows closing in the longest.
+const WF_MIN := 12
+const WF_FRAMES := 60
+const WF_JUMP := 6.0
+const WF_WAIT_S := 45.0
+const WF_WALK := 6                # frames either side: a row counts as walking if the sim moved it in that span
+var _wf := -1                     # -1 waiting for the closing rows, else frames recorded
+var _wtick := PackedInt32Array()
+var _walpha := PackedFloat32Array()
+var _wvx: Array = []              # per frame: PackedFloat32Array per row (view, world px; NAN = not drawn)
+var _wvy: Array = []
+var _wsx: Array = []              # per frame: sim position per row (world px)
+var _wsy: Array = []
+var _wcls: Array = []             # per frame: PackedInt32Array per row: -1 none, 0 close, 1 warm, 2 hot
+
+func _walkin_setup() -> void:
+	var b := _find(40, 16, 62, 110, 90)
+	if b.x < 0 and b.y < 0:
+		print("AVT WALKIN setup failed: no box")
+		_ok = false
+		return
+	_frame(b.x + 20, b.y + 8, 1.0)
+	for side in 2:
+		var fac: int = AD.Faction.PLAYER if side == 0 else AD.Faction.BANDIT
+		for k in 8:
+			var x0 := (b.x + 3 + (k / 4) * 5) if side == 0 else (b.x + 32 + (k / 4) * 5)
+			var sq := _squad(fac, "militia" if side == 0 else "bandit_thug", 12, x0, b.y + 1 + (k % 4) * 4, 4)
+			_order(sq, AD.Op.ENGAGE, b.x + (34 if side == 0 else 6), b.y + 8, AD.Stance.AGGRESSIVE)
+	print("AVT WALKIN box %s units %d home %s zoom %.2f" % [b, _live(), _home, main.zoom])
+
+func _walkin_closing() -> int:
+	var a = s.army
+	var n := 0
+	for u in int(a.n):
+		if int(a.state[u]) == AD.St.FIGHT and int(a.closing[u]) == 1 and int(a.stand[u]) == 0:
+			n += 1
+	return n
+
+func _walkin_step(_d: float) -> bool:
+	_pin_light()
+	var av = _av()
+	if av == null or not _ok:
+		print("AVT WALKIN errors: %d (no view or setup failed)" % (_errs.count + 1))
+		return true
+	if _wf < 0:
+		var nc := _walkin_closing()
+		if nc >= WF_MIN or _t > WF_WAIT_S:
+			print("AVT WALKIN start t %.2f tick %d closing %d" % [_t, s.tick, nc])
+			_wf = 0
+		return false
+	var a = s.army
+	var n: int = int(a.n)
+	var vx := PackedFloat32Array(); vx.resize(n)
+	var vy := PackedFloat32Array(); vy.resize(n)
+	var sx := PackedFloat32Array(); sx.resize(n)
+	var sy := PackedFloat32Array(); sy.resize(n)
+	var cl := PackedInt32Array(); cl.resize(n)
+	for u in n:
+		var st := int(a.state[u])
+		var w: Vector2 = av.unit_world(u)
+		vx[u] = w.x; vy[u] = w.y
+		sx[u] = float(a.x[u]) * float(Defs.TILE_PX) / float(Defs.SUB)
+		sy[u] = float(a.y[u]) * float(Defs.TILE_PX) / float(Defs.SUB)
+		if st == AD.St.FREE or st == AD.St.DOWNED or int(a.stand[u]) == 1 or not is_finite(w.x):
+			cl[u] = -1
+		elif int(a.lod[u]) == AD.Lod.HOT:
+			cl[u] = 2
+		else:
+			cl[u] = 0 if int(a.closing[u]) == 1 and st == AD.St.FIGHT else 1
+	_wvx.append(vx); _wvy.append(vy); _wsx.append(sx); _wsy.append(sy); _wcls.append(cl)
+	_wtick.append(s.tick)
+	_walpha.append(float(av.get("_alpha")))
+	var img: Image = root.get_texture().get_image()
+	img.save_png(out.path_join("wf_%s_%02d.png" % [tag, _wf]))
+	_wf += 1
+	if _wf >= WF_FRAMES:
+		_walkin_report()
+		return true
+	return false
+
+func _walkin_report() -> void:
+	var z: float = main.zoom
+	var nf := _wvx.size()
+	var names := ["close", "warm", "hot"]
+	var disp: Array = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	var lag: Array = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	var lagt: Array = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	var jumps := PackedInt32Array([0, 0, 0])
+	var holds := PackedInt32Array([0, 0, 0])
+	var closeness := {}
+	for f in range(1, nf):
+		var cl: PackedInt32Array = _wcls[f]
+		var cp: PackedInt32Array = _wcls[f - 1]
+		var f0 := maxi(0, f - WF_WALK)
+		var f1 := mini(nf - 1, f + WF_WALK)
+		for u in mini(cl.size(), cp.size()):
+			var c := cl[u]
+			if c < 0 or c != cp[u] or u >= (_wsx[f0] as PackedFloat32Array).size() or u >= (_wsx[f1] as PackedFloat32Array).size():
+				continue
+			var walked := Vector2(_wsx[f1][u] - _wsx[f0][u], _wsy[f1][u] - _wsy[f0][u]).length()
+			if walked < 0.01:
+				continue   # not walking around this frame
+			if c == 0:
+				closeness[u] = int(closeness.get(u, 0)) + 1
+			var d := Vector2(_wvx[f][u] - _wvx[f - 1][u], _wvy[f][u] - _wvy[f - 1][u]).length() * z
+			(disp[c] as PackedFloat32Array).append(d)
+			if d > WF_JUMP:
+				jumps[c] += 1
+			if d < 0.05:
+				holds[c] += 1
+			var l := Vector2(_wsx[f][u] - _wvx[f][u], _wsy[f][u] - _wvy[f][u]).length() * z
+			(lag[c] as PackedFloat32Array).append(l)
+			var per_tick := walked * z / (float(f1 - f0) * 0.5)   # 2 frames a tick at --fixed-fps 60
+			if per_tick > 0.01:
+				(lagt[c] as PackedFloat32Array).append(l / per_tick)
+	for c in 3:
+		var dv: PackedFloat32Array = disp[c]
+		if dv.size() == 0:
+			print("AVT WALKIN tag=%s class=%s samples=0" % [tag, names[c]])
+			continue
+		var ls: PackedFloat32Array = lag[c]
+		var lt: PackedFloat32Array = lagt[c]
+		var ds := dv.duplicate(); ds.sort()
+		var lss := ls.duplicate(); lss.sort()
+		print("AVT WALKIN tag=%s class=%s samples=%d disp_mean=%.2f p99=%.2f max=%.2f jumps=%d holds=%d lag_mean=%.2f lag_p99=%.2f lag_max=%.2f lag_ticks=%.2f" % [
+			tag, names[c], dv.size(), _mean(dv), ds[mini(ds.size() - 1, int(ds.size() * 0.99))], ds[ds.size() - 1],
+			jumps[c], holds[c], _mean(ls), lss[mini(lss.size() - 1, int(lss.size() * 0.99))], lss[lss.size() - 1],
+			_mean(lt) if lt.size() > 0 else -1.0])
+	var top: Array = closeness.keys()
+	top.sort_custom(func(p, q): return int(closeness[p]) > int(closeness[q]) or (int(closeness[p]) == int(closeness[q]) and int(p) < int(q)))
+	for i in mini(4, top.size()):
+		var u := int(top[i])
+		for f in nf:
+			if u >= (_wvx[f] as PackedFloat32Array).size():
+				continue
+			var d := 0.0
+			if f > 0 and u < (_wvx[f - 1] as PackedFloat32Array).size():
+				d = Vector2(_wvx[f][u] - _wvx[f - 1][u], _wvy[f][u] - _wvy[f - 1][u]).length() * z
+			print("AVT WF tag=%s u=%d f=%d tick=%d alpha=%.2f cls=%d view=%.2f,%.2f sim=%.2f,%.2f disp=%.2f" % [tag, u, f,
+				_wtick[f], _walpha[f], _wcls[f][u], _wvx[f][u], _wvy[f][u], _wsx[f][u], _wsy[f][u], d])
+	print("AVT WALKIN errors: %d frames %d zoom %.2f" % [_errs.count, nf, z])
+
+static func _mean(v: PackedFloat32Array) -> float:
+	var t := 0.0
+	for x in v:
+		t += x
+	return t / maxf(1.0, float(v.size()))
