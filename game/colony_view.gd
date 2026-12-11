@@ -18,6 +18,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const OwnerArt = preload("res://game/art/owner_art.gd")
+const FamilyArt = preload("res://game/art/family_art.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -361,9 +362,9 @@ func _update_building(b: Dictionary) -> void:
 			e.fx.append(m)
 		_bld[b.id] = e
 	var foot := _building_foot(b)
-	if e.s != null:
+	if e.s != null and e.s.position != foot:   # perf-city: write only on a change (a building moves only with the origin)
 		e.s.position = foot
-	if e.sh != null:
+	if e.sh != null and e.sh.position != foot:
 		e.sh.position = foot
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
@@ -427,11 +428,20 @@ func _update_agent(a: Dictionary) -> void:
 	_seen[a.id] = true
 	var e: Dictionary = _ags.get(a.id, {})
 	if e.is_empty():
-		e = {"n": _anim("colonist", "idle"), "sh": _shadow("m"), "ico": null, "last": Vector2.INF, "left": a.id % 2 == 0, "still": 0.0}
+		e = {"n": _anim("colonist", "idle"), "sh": _shadow("m"), "ico": null, "last": Vector2.INF, "left": a.id % 2 == 0, "still": 0.0,
+			"ls": -1, "an": "", "fa": &"", "fl": false}
 		ysort.add_child(e.n)
 		_ags[a.id] = e
 	var n: AnimatedSprite2D = e.n
-	preload("res://game/art/family_art.gd").dress(art, n, a)   # lane families: child / elder look from a.ls (no-op unless it changed)
+	# perf-city: the per-frame node writes below happen only when the value changed (the same picture: a node's
+	# position / rotation / animation / facing only ever come from here). 420 colonists cost ~10 us each before.
+	var ls := int(a.get("ls", 0))
+	if ls != e.ls:
+		FamilyArt.dress(art, n, a)   # lane families: child / elder look from a.ls (no-op unless it changed)
+		if n.get_meta("kind", "") == FamilyArt.KINDS[clampi(ls, 0, 2)]:
+			e.ls = ls                # dressed (else asked again next frame, as before)
+		e.an = ""                    # dress may have replayed the animation and cleared the facing
+		e.fa = &""
 	var vis: bool = not a.inside
 	n.visible = vis
 	e.sh.visible = vis and not a.down
@@ -447,20 +457,30 @@ func _update_agent(a: Dictionary) -> void:
 	e.last = p
 	# hold "moving" for a few frames so walking doesn't flicker between ticks at high FPS
 	e.still = 0.0 if moving else e.still + 1.0
-	n.position = p
-	e.sh.position = p
+	if n.position != p:
+		n.position = p
+		e.sh.position = p
 	var shs: float = CHILD_SHADOW if int(a.get("ls", 0)) == 1 else 1.0   # lane families: child-size shadow (ls 1 = Families.CHILD)
 	if e.sh.scale.x != shs:
 		e.sh.scale = Vector2(shs, shs)
+	var anim := "idle"
 	if a.down:
-		_play(n, "idle")
-		n.rotation = PI * 0.5
+		if n.rotation != PI * 0.5:
+			n.rotation = PI * 0.5
 		n.modulate = Color(1.0, 0.6, 0.6)
 	else:
-		n.rotation = 0.0
-		_play(n, colonist_anim(a, e.still < 6.0))
+		if n.rotation != 0.0:
+			n.rotation = 0.0
+		anim = colonist_anim(a, e.still < 6.0)
 		n.modulate = Color(0.72, 0.86, 1.0) if a.cold > 0 else Color.WHITE
-	_face(n, e.left)
+	if anim != e.an:
+		_play(n, anim)
+		if n.animation == StringName(anim):
+			e.an = anim              # playing it (else tried again next frame, as before)
+	if n.animation != e.fa or e.left != e.fl:
+		_face(n, e.left)
+		e.fa = n.animation
+		e.fl = e.left
 	# goods other than logs ride above the head as their icon (the carry pose holds a log)
 	var show_ico: bool = not a.down and a.carry >= 0 and not HEAVY_LOADS.has(a.carry)   # lane hauling: the pile layer draws heavy loads
 	if show_ico:
@@ -476,7 +496,9 @@ func _update_agent(a: Dictionary) -> void:
 				ysort.add_child(e.ico)
 		if e.ico != null:
 			e.ico.visible = true
-			e.ico.position = p + Vector2(0, 0.5)          # sorts just in front of its carrier
+			var ip := p + Vector2(0, 0.5)                  # sorts just in front of its carrier
+			if e.ico.position != ip:
+				e.ico.position = ip
 			e.ico.offset = Vector2(-8, -48)
 	elif e.ico != null:
 		e.ico.visible = false
@@ -877,16 +899,27 @@ func _draw() -> void:
 
 ## One colony's building marks and its colonists' health bars.
 func _draw_colony_marks(c) -> void:
+	# perf-city: marks wholly off screen are not drawn (the selected building's work-area outline always is). The
+	# picture on screen is the same; MARK_MARGIN covers the bars and icons drawn just outside a footprint.
+	var vr := _view_rect()
 	for b in c.buildings:
-		_draw_building_marks(b)
+		if b.id == selected_id or vr.intersects(Rect2(_tile_pos(b.x, b.y), Vector2(b.w, b.h) * TPX)):
+			_draw_building_marks(b)
 	for a in c.agents:
-		if a.inside:
-			continue
+		if a.inside or not a.down and a.hp >= Defs.COLONIST_HP:
+			continue                     # no bar to draw (checked before the position: most colonists are well)
 		var p := _lerp_pos(a).round()
 		if a.down:
 			_bar(p + Vector2(0, -26), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
 		elif a.hp < Defs.COLONIST_HP:
 			_bar(p + Vector2(0, -34), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
+
+const MARK_MARGIN := 48.0
+
+## The screen in this node's coordinates, grown by MARK_MARGIN (for culling the overlay marks).
+func _view_rect() -> Rect2:
+	var vr: Rect2 = get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
+	return vr.grow(MARK_MARGIN)
 
 ## MP, PvP fog: a rival colony's marks, only on its drawn buildings (explored: update_sprites made them) and over its
 ## colonists in my live vision.

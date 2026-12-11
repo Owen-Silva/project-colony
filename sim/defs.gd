@@ -463,12 +463,22 @@ const BIG_STORAGE_PCT := 150            # warehouse capacity
 
 ## Definition of any building kind (stage 1-2 or 3). Cost arrays are RES_COUNT long.
 ## Army wave 1 (defences H14): falls back to BUILDINGS_ARMY (the defence pieces and the barracks).
+## perf-city: one lookup per call (the colony asks this thousands of times per idle think). The cache holds the same
+## row dictionaries as the tables (looked up in the same order the first time), and the tables never change rows.
+static var _bdef_c := {}
+
 static func bdef(kind: String) -> Dictionary:
+	var d = _bdef_c.get(kind)
+	if d != null:
+		return d
 	if BUILDINGS.has(kind):
-		return BUILDINGS[kind]
-	if BUILDINGS_S3.has(kind):
-		return BUILDINGS_S3[kind]
-	return BUILDINGS_ARMY[kind]
+		d = BUILDINGS[kind]
+	elif BUILDINGS_S3.has(kind):
+		d = BUILDINGS_S3[kind]
+	else:
+		d = BUILDINGS_ARMY[kind]
+	_bdef_c[kind] = d
+	return d
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind)
