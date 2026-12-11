@@ -22,4 +22,6 @@ nothing else was changed.
 - **Underwater Theme** (CC0):
   'Underwater Theme' by Cleyton RX (Cleyton Kauffman) (OpenGameArt).
 
-The in-game credit sits under the Music volume slider in Options.
+In game, the credit is the "Credits" button on the Done line at the bottom of Options (opened from the title
+screen or the in-game Esc menu): hovering it lists every track and artist, one a line; pressing it shows the full
+credit line just above the Done line until it is pressed again (it starts hidden each time Options opens).
