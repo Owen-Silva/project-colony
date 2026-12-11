@@ -268,7 +268,7 @@ func refresh() -> void:
 		UiApi.family_ids(s).size(), UiApi.approval(s)])
 	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
 		var cr := UiApi.crew(s)
-		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay), int(cr.get("places", -1))))
+		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay), int(cr.get("places", -1)), bool(cr.get("money", false))))
 	match current:
 		"laws": _refresh_laws(s)
 		"crew": _refresh_crew(s)
@@ -695,8 +695,16 @@ func _pub_row(bid: int) -> Dictionary:
 			return r
 	return {}
 
-func _send_staff(bid: int, n: int) -> void:
-	_send({"type": "cit_staff", "id": bid, "n": n}, "staff")
+func _send_staff(bid: int, n: int, what := "") -> void:
+	if what == "":
+		what = pub_staff_line(String(_pub_row(bid).get("name", "Building")), bid, n, int(_pub_row(bid).get("cap", n)))
+	_send({"type": "cit_staff", "id": bid, "n": n}, what)
+
+## The bottom status line after a staff press (also read by tests).
+static func pub_staff_line(bname: String, bid: int, n: int, cap: int) -> String:
+	if n <= 0:
+		return "%s #%d: staff fired, it stops until you restart it" % [bname, bid]
+	return "%s #%d: staff set to %d of %d" % [bname, bid, n, cap]
 
 func _staff_step(bid: int, d: int) -> void:
 	var r := _pub_row(bid)
@@ -710,9 +718,16 @@ func _staff_fire(bid: int) -> void:
 		_send_staff(bid, int(r.cap) if int(r.want) <= 0 else 0)
 
 func _fire_all_staff() -> void:
+	var n := 0
 	for r in UiApi.pub_staff(_sim()):
 		if int(r.want) > 0:
-			_send_staff(int(r.id), 0)
+			_send_staff(int(r.id), 0, "-")
+			n += 1
+	if n > 0:
+		_set_status(pub_fire_all_line(n))
+
+static func pub_fire_all_line(n: int) -> String:
+	return "Fired the staff of %d public building%s; they stop until you restart them" % [n, "" if n == 1 else "s"]
 
 # --- Crew roster (lane crew-work): who works where, Go, Move -----------------------------------------------------
 ## One row per crew member: crest, family, their job and place in words (UiApi.where_text), Go (cit_ui centres Command
@@ -940,13 +955,15 @@ func _send_crew(slots: int, pay: int) -> void:
 	var n := clampi(slots, 0, DC.CREW_SLOTS_MAX)
 	var p: int = int(cr.pay) if pay < 0 else clampi(pay, 0, 20)
 	var places := maxi(n, int(cr.get("places", n))) if n > 0 and p > 0 else n   # a guess until the next poll rewrites it
-	_send({"type": "cit_crew", "slots": n, "pay": p}, crew_line(n, int(cr.hired), p, places))
+	_send({"type": "cit_crew", "slots": n, "pay": p}, crew_line(n, int(cr.hired), p, places, bool(cr.get("money", false))))
 
 const CREW_LINE_HEAD := "Works crew: "
+const CREW_LINE_WAGE := "paid the public wage"
 ## The bottom status line after a crew order; the poll rewrites it from the sim. places (UiApi.crew().places) above
-## slots = public buildings adding their own jobs, said the same way as the crew tab's status line.
-static func crew_line(slots: int, hired: int, pay: int, places: int = -1) -> String:
-	var meals := "%d meal%s a day each" % [pay, "" if pay == 1 else "s"]
+## slots = public buildings adding their own jobs, said the same way as the crew tab's status line. money (chartered,
+## jobs on: UiApi.crew().money) = the crew is on the public wage, so the meal count is not said (it pays nothing).
+static func crew_line(slots: int, hired: int, pay: int, places: int = -1, money := false) -> String:
+	var meals := CREW_LINE_WAGE if money else "%d meal%s a day each" % [pay, "" if pay == 1 else "s"]
 	if places > slots:
 		return "%s%d places (%d set + %d in public buildings), %d hired, %s" % [CREW_LINE_HEAD, places, slots,
 			places - slots, hired, meals]

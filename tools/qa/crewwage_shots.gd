@@ -4,9 +4,10 @@ extends SceneTree
 ## 1280x720, a sandbox citizens town with wage jobs on:
 ##   cw_1_crew_before    the crew tab before the charter (the meal Pay row)
 ##   cw_2_crew_after     the crew tab two sunrises after the charter (the money line, no Pay row)
-##   cw_3_pub_list       the same tab scrolled to "Running public buildings" (one farm fired: "Stopped: no staff")
+##   cw_3_pub_list       "Running public buildings" with the first row fired ("Stopped: no staff") and a farm running
 ##   cw_4_econ_budget    the Economy window's Taxes & levers page: the budget with Public wages
-##   cw_5_fire_all       after Fire all (the places Owen set) and the next sunrise
+##   cw_5_fire_all       just after Fire all (the places Owen set): the "leaving at sunrise, paid one last day" hint
+##   cw_5b_fire_all_sun  the next sunrise: the crew is what the running buildings hold
 ##   cw_6_fire_staff     after Fire all building staff and the next sunrise (0 on the crew, Hire shows again)
 ## Every shot logs "CW SHOT <name>"; the tab's texts and the sim's numbers log as "CW ..." lines. Ends with "CW DONE".
 ## Run: tools/qa/cloud_crewwage_shots.sh
@@ -33,7 +34,7 @@ func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_q.append([0.2, func(): root.get_window().size = Vector2i(1280, 720)])
-	_q.append([3.0, func(): _land()])
+	_q.append([3.0, func(): _land(); _place_farm()])
 	_q.append([3.0, func(): _days(0.3)])                # the families fill the starting places
 	_q.append([0.1, func(): _open_crew()])
 	_q.append([0.8, func(): _crew_log("before"); _shot("cw_1_crew_before")])
@@ -42,13 +43,13 @@ func _initialize() -> void:
 	_q.append([0.1, func(): _open_crew()])
 	_q.append([0.8, func(): _crew_log("after"); _shot("cw_2_crew_after")])
 	_q.append([0.1, func(): _fire_one()])
-	_q.append([0.6, func(): _scroll_to_pub()])
 	_q.append([0.8, func(): _crew_log("pub"); _shot("cw_3_pub_list")])
 	_q.append([0.1, func(): _close_gov(); _open_econ()])
 	_q.append([1.0, func(): _econ_log(); _shot("cw_4_econ_budget")])
-	_q.append([0.1, func(): main.econ_screen.close(); _open_crew(); _press("CrewFireAll"); _step(1); _sunrise()])
-	_q.append([0.1, func(): _open_crew()])
+	_q.append([0.1, func(): main.econ_screen.close(); _open_crew(); _press("CrewFireAll"); _step(1); _open_crew()])
 	_q.append([0.8, func(): _crew_log("fire_all"); _shot("cw_5_fire_all")])
+	_q.append([0.1, func(): _sunrise(); _open_crew()])
+	_q.append([0.8, func(): _crew_log("fire_all_sun"); _shot("cw_5b_fire_all_sun")])
 	_q.append([0.1, func(): _press("PubFireAll"); _step(1); _sunrise(); _open_crew()])
 	_q.append([0.8, func(): _crew_log("fire_staff"); _shot("cw_6_fire_staff")])
 	_q.append([0.3, func(): print("CW SHOTS total %d" % _shots); print("CW DONE")])
@@ -153,17 +154,25 @@ func _fire_one() -> void:
 	main.cit_ui.gov.refresh()
 	print("CW fired building %d, rows %d" % [_fired, rows.size()])
 
-func _scroll_to_pub() -> void:
-	var g = main.cit_ui.gov
-	g.refresh()
-	var n: Node = g.pub_head
-	while n != null and not (n is ScrollContainer):
-		n = n.get_parent()
-	if n != null:
-		(n as ScrollContainer).ensure_control_visible(g.pub_head)
-		var sc := n as ScrollContainer
-		sc.scroll_vertical = int(g.pub_head.get_global_rect().position.y - sc.get_global_rect().position.y) + sc.scroll_vertical - 4
-	print("CW scroll %s" % ("ok" if n != null else "no ScrollContainer"))
+## A second public building (a farm, 2 jobs) next to the town hall, so the list has a row left running after the first
+## row is fired and "Fire all building staff" still has work to do in cw_6.
+func _place_farm() -> void:
+	var c = main.sim.colony
+	var hall = null
+	for b in c.buildings:
+		if b != null and String(b.kind) == "town_hall":
+			hall = b
+			break
+	var id := 0
+	if hall != null:
+		for r in range(4, 24):
+			for dx in range(-r, r + 1):
+				for dy in [-r, r]:
+					if id == 0 and c.placement_error("farm", int(hall.x) + dx, int(hall.y) + dy) == "":
+						id = int(c.place("farm", int(hall.x) + dx, int(hall.y) + dy))
+						if id > 0:
+							c.debug_complete(id)
+	print("CW farm placed %d (hall %s)" % [id, "yes" if hall != null else "none"])
 
 func _crew_log(tag: String) -> void:
 	var s = main.sim
@@ -173,6 +182,7 @@ func _crew_log(tag: String) -> void:
 	print("CW %s status '%s'" % [tag, g.crew_status.text])
 	print("CW %s cost '%s'" % [tag, g.crew_cost.text])
 	print("CW %s hint '%s'" % [tag, g.crew_hint.text if g.crew_hint.visible else ""])
+	print("CW %s footer '%s'" % [tag, g.status_label.text])
 	print("CW %s pay row visible %s hire visible %s" % [tag, g.crew_pay_ctl[0].is_visible_in_tree() if g.crew_pay_ctl.size() > 0 else "?",
 		g.hire_button.is_visible_in_tree()])
 	var e = s.colony.econ

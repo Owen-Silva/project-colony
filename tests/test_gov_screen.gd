@@ -100,6 +100,14 @@ func test_crew_line(t) -> void:
 	t.check(GovScreen.crew_line(6, 6, 5, 6) == GovScreen.crew_line(6, 6, 5), "places == slots: the old footer")
 	t.check(GovScreen.crew_line(50, 144, 5, 144) ==
 		"Works crew: 144 places (50 set + 94 in public buildings), 144 hired, 5 meals a day each", GovScreen.crew_line(50, 144, 5, 144))
+	# lane v021-crewwage: after the charter the footer never says meals (they pay nothing then)
+	t.check(GovScreen.crew_line(0, 0, 5, 0, true) == "Works crew: 0 places, 0 hired, paid the public wage", GovScreen.crew_line(0, 0, 5, 0, true))
+	t.check(GovScreen.crew_line(2, 6, 5, 6, true) == "Works crew: 6 places (2 set + 4 in public buildings), 6 hired, paid the public wage",
+		GovScreen.crew_line(2, 6, 5, 6, true))
+	t.check(GovScreen.pub_staff_line("Farm", 9, 0, 2) == "Farm #9: staff fired, it stops until you restart it" and
+		GovScreen.pub_staff_line("Farm", 9, 1, 2) == "Farm #9: staff set to 1 of 2", GovScreen.pub_staff_line("Farm", 9, 1, 2))
+	t.check(GovScreen.pub_fire_all_line(1).begins_with("Fired the staff of 1 public building;") and
+		GovScreen.pub_fire_all_line(3).begins_with("Fired the staff of 3 public buildings;"), GovScreen.pub_fire_all_line(3))
 	# v0.2.1 lane ownerflags: "Hired: 144 of 50" read as a bug; the total is citizens.crew_places(), said in words
 	t.check(GovScreen.crew_status_text(50, 144, 144) ==
 		"Hired: 144 of 144 places: the 50 you set, plus 94 jobs in public buildings.", GovScreen.crew_status_text(50, 144, 144))
@@ -622,6 +630,7 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	t.check(int(c.cit_host.held.get(fid, -1)) == 1, "[-]: the farm keeps 1 (held %s)" % str(c.cit_host.held.get(fid, -1)))
 	g.refresh()
 	_press(g.root, "PubFire_%d" % fid)
+	t.check(g.status_label.text == GovScreen.pub_staff_line(String(fr.name), fid, 0, 2), "PubFire footer '%s'" % g.status_label.text)
 	_steps(m, 1)
 	g.refresh()
 	var fb: Button = g.root.find_child("PubFire_%d" % fid, true, false)
@@ -656,6 +665,8 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	cr = UiApi.crew(s)
 	t.check(int(cr.slots) == 0 and int(cr.places) == int(c.cit_host.pub_staff_jobs()), "Fire all: places = the buildings' jobs (%s)" % str(cr))
 	t.check(g.crew_status.text == GovScreen.crew_status_text(0, int(cr.places), int(cr.hired), true), "status '%s'" % g.crew_status.text)
+	t.check(g.status_label.text == GovScreen.crew_line(0, int(cr.hired), int(cr.pay), int(cr.places), true) and
+		not g.status_label.text.contains("meal"), "Fire all footer: no meals after the charter '%s'" % g.status_label.text)
 	if int(cr.leaving) > 0:
 		t.check(g.crew_hint.text.contains("%d leaving at sunrise, paid one last day" % int(cr.leaving)), "hint '%s'" % g.crew_hint.text)
 	CW._sunrise(s)
@@ -664,7 +675,11 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	# Fire all building staff and the next sunrise: nobody on the crew, nobody stuck, Hire shows again
 	g.refresh()
 	var was: PackedInt32Array = c.cit.crew_ids().duplicate()
+	var on_n := 0
+	for r in UiApi.pub_staff(s):
+		on_n += 1 if int(r.want) > 0 else 0
 	_press(g.root, "PubFireAll")
+	t.check(on_n == 0 or g.status_label.text == GovScreen.pub_fire_all_line(on_n), "PubFireAll footer '%s'" % g.status_label.text)
 	_steps(m, 1)
 	t.check(int(c.cit_host.pub_staff_jobs()) == 0, "Fire all building staff: no jobs kept")
 	CW._sunrise(s)
