@@ -991,9 +991,9 @@ func _walkin_report() -> void:
 	var z: float = main.zoom
 	var nf := _wvx.size()
 	var names := ["close", "warm", "hot"]
-	var disp: Array = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
-	var lag: Array = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
-	var lagt: Array = [PackedFloat32Array(), PackedFloat32Array(), PackedFloat32Array()]
+	var disp: Array = [[], [], []]   # plain Arrays (by reference): appended in place
+	var lag: Array = [[], [], []]
+	var lagt: Array = [[], [], []]
 	var jumps := PackedInt32Array([0, 0, 0])
 	var holds := PackedInt32Array([0, 0, 0])
 	var closeness := {}
@@ -1012,23 +1012,23 @@ func _walkin_report() -> void:
 			if c == 0:
 				closeness[u] = int(closeness.get(u, 0)) + 1
 			var d := Vector2(_wvx[f][u] - _wvx[f - 1][u], _wvy[f][u] - _wvy[f - 1][u]).length() * z
-			(disp[c] as PackedFloat32Array).append(d)
+			disp[c].append(d)
 			if d > WF_JUMP:
 				jumps[c] += 1
 			if d < 0.05:
 				holds[c] += 1
 			var l := Vector2(_wsx[f][u] - _wvx[f][u], _wsy[f][u] - _wvy[f][u]).length() * z
-			(lag[c] as PackedFloat32Array).append(l)
+			lag[c].append(l)
 			var per_tick := walked * z / (float(f1 - f0) * 0.5)   # 2 frames a tick at --fixed-fps 60
 			if per_tick > 0.01:
-				(lagt[c] as PackedFloat32Array).append(l / per_tick)
+				lagt[c].append(l / per_tick)
 	for c in 3:
-		var dv: PackedFloat32Array = disp[c]
+		var dv := PackedFloat32Array(disp[c])
 		if dv.size() == 0:
 			print("AVT WALKIN tag=%s class=%s samples=0" % [tag, names[c]])
 			continue
-		var ls: PackedFloat32Array = lag[c]
-		var lt: PackedFloat32Array = lagt[c]
+		var ls := PackedFloat32Array(lag[c])
+		var lt := PackedFloat32Array(lagt[c])
 		var ds := dv.duplicate(); ds.sort()
 		var lss := ls.duplicate(); lss.sort()
 		print("AVT WALKIN tag=%s class=%s samples=%d disp_mean=%.2f p99=%.2f max=%.2f jumps=%d holds=%d lag_mean=%.2f lag_p99=%.2f lag_max=%.2f lag_ticks=%.2f" % [
