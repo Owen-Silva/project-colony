@@ -79,9 +79,12 @@ var chartered := false
 # Profiling (lane cit-perf-2, bench only: tools/perf/cit_tick_bench.gd --prof): the host sets prof_clock (a usec
 # counter; nothing here reads a clock itself) while its prof_on is set; usec summed into `prof` per part of step:
 # [pay_crew, clock review, event reviews, planner.step, poll_siting, land.step, market, reviews run, the host's
-# _staff_step, jobs.step, schools.step] (the last two are also inside slot 6). Never saved.
+# _staff_step, jobs.step, schools.step] (the last two are also inside slot 6); inside a review (lane v021-citperf):
+# [11 pair / grant / crew trim, 12 jobs.credit, 13 ch.review, 14 gov approval + petition], inside ch.review
+# [15 snapshot, 16 housing review, 17 work pass, 18 project pick (+ its work pass), 19 owner review], inside the work
+# passes [20 jobs.seek, 21 notes, 22 set_job]. Never saved.
 var prof_clock := Callable()
-var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> void:
 	host = p_host
@@ -353,6 +356,8 @@ func _review(hid: int, event: bool) -> bool:
 	if not hh.is_alive(hid):
 		return false
 	count_stat("event_reviews" if event else "reviews")
+	var pon := prof_clock.is_valid()
+	var pt := int(prof_clock.call()) if pon else 0
 	_pair(hid)
 	if not hh.is_alive(hid):
 		return true
@@ -365,14 +370,22 @@ func _review(hid: int, event: bool) -> bool:
 			hh.plan_state[hid] = DC.Plan.BUILDING
 		_grant(hid)
 	_crew_trim(hid)
+	if pon:
+		pt = _lap(11, pt)
 	if jobs_on:
 		var dj: int = int(host.cit_day())
 		for aid in hh.members[hid]:
 			jobs.credit(self, aid, dj)
+	if pon:
+		pt = _lap(12, pt)
 	ch.review(self, hid, _tick)
+	if pon:
+		pt = _lap(13, pt)
 	gov.update_approval(self, hid)
 	gov.update_petition(self, hid)
 	hh.rations[hid] = 0
+	if pon:
+		_lap(14, pt)
 	return true
 
 # --- Sites ------------------------------------------------------------------------------------------------------

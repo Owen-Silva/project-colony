@@ -8,7 +8,7 @@
 set -u
 SEEDS=${PERF_SEEDS:-"1 7 11"}
 DAYS=${PERF_DAYS:-60}
-REPEAT=${PERF_REPEAT:-"7"}
+REPEAT=${PERF_REPEAT:-""}
 WORST=${PERF_WORST:-10}
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 [ -x "$G" ] || { echo "godot binary missing: $G"; echo "CIT_PERF FAIL"; exit 1; }
@@ -25,7 +25,7 @@ one() {
 	echo "== $tag"
 	grep -m3 "SCRIPT ERROR\|Parse Error" "$OUT/$tag.log"
 	grep "CITJOBS SUMMARY" "$OUT/$tag.log" | grep -o "cm_mean_ms=[^ ]* cm_p99_ms=[^ ]* cm_worst_ms=[^ ]* step_mean_ms=[^ ]*.*hash=[^ ]*" | sed 's/ budget_mean.*wall_s/ wall_s/'
-	grep "CITJOBS WORST\|CITJOBS OVER" "$OUT/$tag.log" | cut -c1-400
+	grep "CITJOBS WORST\|CITJOBS OVER\|CITJOBS PROF" "$OUT/$tag.log" | cut -c1-600
 }
 for sd in $SEEDS; do
 	one "on_s$sd" --seed=$sd --days=$DAYS --jobs=1

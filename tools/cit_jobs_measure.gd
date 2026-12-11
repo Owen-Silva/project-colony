@@ -16,6 +16,8 @@ extends SceneTree
 ##   CITJOBS WORST rank= day= tod=<tick of day> cm_ms= dom=<biggest part> <part>=usec ... reviews= mk=<market state
 ##   before> jroll= sroll=<jobs / schools day roll ran> hh=<households> plan=<planner slots usec>
 ## and CITJOBS OVER n=<ticks over 0.40 ms> dom=<part:count,...> tod=<tick of day:count,... top 12> (recurrence).
+## sub = cit.prof 11..22 (review: pair+grant+crew trim, jobs.credit, ch.review, gov; ch.review: snapshot, housing,
+## work pass, project pick, owner review; work pass: jobs.seek, notes, set_job).
 ## Parts: cit.prof deltas (pay, clock review, event reviews, planner, siting, land, market = slot 6 - jobs - schools,
 ## jobs, schools, staff = the host's _staff_step) and other = cm - those (landing, firm sync, call glue).
 ## Runs unchanged on a tree without jobs (the d6920264 jobs-off control): everything jobs-only is read dynamically.
@@ -217,14 +219,17 @@ func _initialize() -> void:
 							var pl := PackedStringArray()
 							for k in mini(pl0.size(), wc.planner.prof.size()):
 								pl.append(str(int(wc.planner.prof[k]) - int(pl0[k])))
+							var sub := PackedStringArray()      # cit.prof 11..22: review / ch.review / work pass parts
+							for k in range(11, mini(p0.size(), wc.prof.size())):
+								sub.append(str(int(wc.prof[k]) - int(p0[k])))
 							var parts := PackedStringArray()
 							for k in d.size():
 								parts.append("%s=%d" % [PART_NAMES[k], int(d[k])])
-							worst.append({"cm": cm, "line": ("day=%d tod=%d cm_ms=%s dom=%s %s reviews=%d mk=%d jroll=%d sroll=%d hh=%d plan=%s") % [
+							worst.append({"cm": cm, "line": ("day=%d tod=%d cm_ms=%s dom=%s %s reviews=%d mk=%d jroll=%d sroll=%d hh=%d plan=%s sub=%s") % [
 								day, tod, _ms(cm), PART_NAMES[dk], " ".join(parts),
 								int(wc.prof[7]) - int(p0[7]) if p0.size() > 7 else 0, mk0,
 								int(wj != null and int(wj.last_day) != jd0), int(ws != null and int(ws.last_day) != sd0),
-								int(wc.hh.count()), ",".join(pl)]})
+								int(wc.hh.count()), ",".join(pl), ",".join(sub) if not sub.is_empty() else "-"]})
 							worst.sort_custom(func(a, b): return int(a["cm"]) > int(b["cm"]))
 							if worst.size() > worst_n:
 								worst.resize(worst_n)
@@ -341,6 +346,11 @@ func _initialize() -> void:
 			c.cit.prof_clock = Callable()
 	for r in worst.size():
 		print("CITJOBS WORST rank=%d %s" % [r + 1, worst[r]["line"]])
+	if worst_n > 0 and timing and s.colony.cit != null:
+		var tot := PackedStringArray()
+		for v in s.colony.cit.prof:
+			tot.append(str(int(v)))
+		print("CITJOBS PROF cit.prof=%s planner.prof=%s" % [",".join(tot), ",".join(Array(s.colony.cit.planner.prof).map(func(x): return str(int(x))))])
 	if worst_n > 0 and timing:
 		var dl := PackedStringArray()
 		for k in over_dom:
