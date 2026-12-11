@@ -368,8 +368,9 @@ func _plans(c, ch, h: int, day: int) -> int:
 	return 1
 
 ## Goods h can pay with, in pay order: food (keeping FOOD_DAYS_FULL days of meals), then every other good ascending.
-## Returns PackedInt32Array of [r, units] pairs and the total value in out_total[0].
-func _payable(c, ch, h: int, out_total: PackedInt64Array) -> PackedInt32Array:
+## Returns [r, units] pairs; their total value is left in _pay_total.
+var _pay_total := 0
+func _payable(c, ch, h: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var total := 0
 	var keep_left: int = int(ch.need_2d) if ch != null and ch.hid == h else 0
@@ -391,19 +392,17 @@ func _payable(c, ch, h: int, out_total: PackedInt64Array) -> PackedInt32Array:
 			out.append(r)
 			out.append(n2)
 			total += n2 * int(DC.BASE_VP[r])
-	out_total[0] = total
+	_pay_total = total
 	return out
 
 func _wealth(c, ch, h: int) -> int:
-	var t := PackedInt64Array([0])
-	_payable(c, ch, h, t)
-	return int(t[0])
+	_payable(c, ch, h)
+	return _pay_total
 
 ## Pay vp from h to `to` in goods (claims move; stock unchanged). All or nothing. True when paid.
 func _pay(c, ch, h: int, to: int, vp: int) -> bool:
-	var t := PackedInt64Array([0])
-	var goods := _payable(c, ch, h, t)
-	if t[0] < vp:
+	var goods := _payable(c, ch, h)
+	if _pay_total < vp:
 		return false
 	var left := vp
 	var k := 0
@@ -424,13 +423,18 @@ func _pick_mode(ch, h: int, pr: int) -> int:
 	return Mode.RENT if _wealth(ch._c, ch, h) >= pr else Mode.SALE
 
 func _owner_listings(c, ch, h: int) -> void:
+	var w := -1
 	for i in bid.size():
 		if owner[i] != h:
 			continue
-		if tenant[i] == 0:
+		if mode[i] == Mode.NONE:
 			mode[i] = _pick_mode(ch, h, price[i])
-		elif mode[i] == Mode.NONE:
-			mode[i] = Mode.RENT
+		elif tenant[i] != 0 and mode[i] == Mode.RENT:
+			# an owner short of goods offers its let house to the tenant (plan §4: the renter may buy it)
+			if w < 0:
+				w = _wealth(c, ch, h)
+			if w * 4 < price[i]:
+				mode[i] = Mode.SALE
 
 ## The tenant pays each day's rent; MISS_NOTICE missed days bring a day's notice, then it leaves.
 func _settle_rent(c, ch, h: int, day: int) -> void:
@@ -500,16 +504,21 @@ func _seek(c, ch, h: int, day: int) -> int:
 			best = i
 	if best < 0:
 		return 0
+	return _let(c, ch, h, best, day)
+
+## h moves into the let house at index i and pays the first day's rent at once.
+func _let(c, ch, h: int, i: int, day: int) -> int:
+	var hh = c.hh
 	_leave_home(c, ch, h, day)
-	tenant[best] = h
-	paid[best] = day - 1
-	missed[best] = 0
-	notice[best] = 0
-	_set_home(c, h, bid[best])
+	tenant[i] = h
+	paid[i] = day - 1
+	missed[i] = 0
+	notice[i] = 0
+	_set_home(c, h, bid[i])
 	n_let += 1
-	c.note(h, "rents Family %d's house (%d a day)" % [hh.crest[owner[best]], rent[best]])
-	c.log_line("Family %d rents a house from Family %d" % [hh.crest[h], hh.crest[owner[best]]])
-	_settle_rent(c, ch, h, day)       # the first day's rent at once
+	c.note(h, "rents Family %d's house (%d a day)" % [hh.crest[owner[i]], rent[i]])
+	c.log_line("Family %d rents a house from Family %d" % [hh.crest[h], hh.crest[owner[i]]])
+	_settle_rent(c, ch, h, day)
 	return 1
 
 func _buy(c, ch, h: int, i: int, day: int) -> int:
