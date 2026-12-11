@@ -148,6 +148,8 @@ func attach(saved: Dictionary = {}) -> void:
 		_fields(a)
 	cit_laws_changed()
 	c.cit_jobs = bool(cit.jobs_on)   # v0.2.1 jobs: a save's "jobs" key came back in setup (also the lockstep round trip)
+	if cit.jobs_on and c.tech != null:
+		c.tech.jobs_switch_on()      # lane v021-hooks (J3a hook 2): the jobs tech block on a load (citizens also asks)
 	if saved.is_empty():
 		cit.gov.crew_slots = START_CREW
 		_jobs_new = jobs_new_worlds
@@ -191,7 +193,8 @@ static var adopt_old_saves := false
 ## (its save's "jobs" key, citizens.to_save); an old save gains jobs only on a disk load (jobs_after_load).
 static var jobs_new_worlds := false
 var _jobs_new := false             # this world is landing new with jobs (land_town reads it after attach; never saved)
-## A STUDY student sits this many ticks at a time at the school (each tick counted as attended, cit_take_worked).
+## A STUDY student sits this many ticks at a time at the school; each sit counts STUDY_SIT / DC.WORK_DAY_DIV attended
+## (the work-day unit, defs_cit WORK_DAY; cit_take_worked).
 const STUDY_SIT := 60
 var _eng_tick := -1                # derived: the colony tick _eng was answered for (never saved)
 var _eng := {}                     # derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
@@ -890,7 +893,7 @@ func cit_set_post(aid: int, bid: int) -> String:
 		return "%s is not finished yet." % nm
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % nm
-	if c.cit_jobs and int(a.b) != bid and not cit.jobs_qualifies(aid, String(b.kind)):
+	if c.cit_jobs and int(a.b) != bid and not _post_ok(aid, String(b.kind)):
 		return qual_why(String(b.kind))   # v0.2.1 jobs
 	var cap := int(Defs.bdef(b.kind).cap)
 	if int(a.b) != bid:
@@ -1050,7 +1053,15 @@ static func may_site(a: Dictionary, b: Dictionary) -> bool:
 func may_staff(a: Dictionary, b: Dictionary) -> bool:
 	if int(b.get("own", 0)) != 0 or int(a.get("gov", 0)) != 1:
 		return false
-	return not c.cit_jobs or cit.jobs_qualifies(int(a.id), String(b.kind))
+	return not c.cit_jobs or _post_ok(int(a.id), String(b.kind))
+
+## v0.2.1 jobs (lane v021-hooks, J3a hook 6): the teaching and healing posts are open to any crew member (qualifies is
+## not asked): a degree needs a lecturer and a lecturer a degree, so gating them would lock the university for good.
+## Their staff count (schools.gd) sets the seats and the clinic's care whoever they are. Jobs on only.
+const OPEN_POST_KINDS := ["school", "university", "clinic"]
+
+func _post_ok(aid: int, kind: String) -> bool:
+	return OPEN_POST_KINDS.has(kind) or cit.jobs_qualifies(aid, kind)
 
 ## v0.2.1 jobs: why nobody may take kind's job (cit_set_post's refusal): the skill level and / or credential it needs.
 static func qual_why(kind: String) -> String:
@@ -1072,7 +1083,7 @@ static func qual_why(kind: String) -> String:
 func _crew_fits(kind: String) -> bool:
 	for aid in cit.crew_ids():
 		var a = c.agent(int(aid))
-		if a != null and _free_crew(a) and cit.jobs_qualifies(int(aid), kind):
+		if a != null and _free_crew(a) and _post_ok(int(aid), kind):
 			return true
 	return false
 
@@ -1202,8 +1213,9 @@ func _think(a: Dictionary) -> bool:
 	return false
 
 ## v0.2.1 jobs: a STUDY student (jt = the school's building id; any kind, never named here) walks to the school and
-## sits there through the working day like a posted worker, STUDY_SIT ticks at a time, each tick counted as attended
-## (a.wk, read by cit_take_worked). Not a worker: a.b stays 0, the building's worker count is untouched, nothing is
+## sits there through the working day like a posted worker, STUDY_SIT ticks at a time, each sit counted as
+## STUDY_SIT / DC.WORK_DAY_DIV attended (a.wk, read by cit_take_worked). Not a worker: a.b stays 0, the building's
+## worker count is untouched, nothing is
 ## made. Night and storms send them in as everyone (Colony._tick_agent). jt 0, or the school gone or unfinished:
 ## they stay home (by their bed, nothing counted).
 func _study(a: Dictionary, bid: int) -> bool:
@@ -1216,8 +1228,8 @@ func _study(a: Dictionary, bid: int) -> bool:
 			return true
 	if _by(a, b):
 		a.wait = STUDY_SIT
-		if at_school:
-			a["wk"] = int(a.get("wk", 0)) + STUDY_SIT
+		if at_school:                   # lane v021-hooks: on the work-day scale (DC.WORK_DAY: 15 a sit, 3150 a day)
+			a["wk"] = int(a.get("wk", 0)) + STUDY_SIT / DC.WORK_DAY_DIV
 		return true
 	var g: Dictionary = c._ring_goals(b)
 	if g.is_empty():
@@ -1574,7 +1586,8 @@ func cit_agent(aid: int) -> Dictionary:
 		return {}
 	return {"id": aid, "hh": int(a.get("hh", 0)), "gov": int(a.get("gov", 0)), "ls": int(a.get("ls", 0)),
 		"b": int(a.b), "sh": int(a.sh), "job": int(a.get("job", 0)), "jt": int(a.get("jt", 0)),
-		"x": int(a.x) / Defs.SUB, "y": int(a.y) / Defs.SUB, "hunger": int(a.get("hun", 0))}
+		"x": int(a.x) / Defs.SUB, "y": int(a.y) / Defs.SUB, "hunger": int(a.get("hun", 0)),
+		"born": int(a.get("born", 0))}   # lane v021-hooks (J3a hook 3): school age (schools._enrol_child)
 
 func cit_building_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()
@@ -1718,7 +1731,15 @@ func cit_depots() -> PackedInt32Array:
 ## SITE and NONE = idle (the permission filter keeps a family on its own sites). Children are refused.
 func cit_set_job(aid: int, job: int, target: int) -> void:
 	var a = c.agent(aid)
-	if a == null or int(a.get("ls", 0)) == Families.CHILD:
+	if a == null:
+		return
+	if int(a.get("ls", 0)) == Families.CHILD:
+		# lane v021-hooks (J3a hook 4): a child seated at a school (schools.gd, jobs on) walks there through the day
+		# (Colony._think -> _study); no building job, a.b stays 0. Any other job is refused as before.
+		if job == DC.Job.STUDY or job == DC.Job.NONE:
+			_fields(a)
+			a.job = job
+			a.jt = target if job == DC.Job.STUDY else 0
 		return
 	_fields(a)
 	if job == DC.Job.NONE or job == DC.Job.CREW:

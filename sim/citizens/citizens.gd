@@ -1075,7 +1075,9 @@ func on_building_done(bid: int) -> void:
 		hh.plan_state[own] = DC.Plan.NONE
 		hh.plan_site[own] = 0
 		count_stat("projects_done")
-	if DC.is_home(kind):
+	if DC.is_home(kind) and jobs_on and hh.housing != null and hh.housing.on_home_done(self, own, bid):
+		pass   # lane v021-hooks (H1 hook 2): a housebuilder's house goes on the market; the family keeps its old home
+	elif DC.is_home(kind):
 		var old: int = hh.home[own]
 		hh.home[own] = bid
 		for aid in hh.members[own]:

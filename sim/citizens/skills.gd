@@ -12,7 +12,7 @@ var xp := PackedInt32Array()       # aid * SK + s
 var last := PackedInt32Array()     # aid * SK + s: game day last used (-1 = never)
 var dday := PackedInt32Array()     # aid * SK + s: decay applied through this day (0 = none since last use)
 var peak := PackedByteArray()      # aid * SK + s: 1 once the level reached SKILL_FLOOR_AT
-var wt := PackedInt64Array()       # aid * SK + s: worked ticks in this skill (days at kind = wt / DAY_WORK_TICKS)
+var wt := PackedInt64Array()       # aid * SK + s: worked ticks in this skill (days at kind = wt / DC.WORK_DAY)
 var carry := PackedInt64Array()    # aid * SK + s: gain remainder (numerator)
 var cred := PackedInt32Array()     # aid: DC.CRED_* bits
 var pct := PackedInt32Array()      # aid: output pct last sent to the host (0 = never sent)
@@ -66,7 +66,7 @@ func give_cred(aid: int, bits: int) -> void:
 func days(aid: int, s: int) -> int:
 	if aid <= 0 or aid >= n:
 		return 0
-	return int(wt[aid * SK + s] / DC.DAY_WORK_TICKS)
+	return int(wt[aid * SK + s] / DC.WORK_DAY)
 
 ## The family's best skill (ties -> the lower index).
 func top_skill(aid: int) -> int:
@@ -114,7 +114,7 @@ func decay(aid: int, day: int) -> void:
 		var floor_xp: int = mini(xp[k], DC.SKILL_FLOOR * 100) if peak[k] == 1 else 0
 		xp[k] = maxi(xp[k] - drops * 100, floor_xp)
 
-## `worked` ticks of work in skill s on `day` (3.3): gain = XP_DAY * (100 - level) / 100 * worked / DAY_WORK_TICKS,
+## `worked` ticks of work in skill s on `day` (3.3): gain = XP_DAY * (100 - level) / 100 * worked / WORK_DAY,
 ## times bonus_pct / 100 (study 150, apprentice 125), remainder carried. Returns the new level.
 func gain(aid: int, s: int, worked: int, day: int, bonus_pct: int) -> int:
 	if aid <= 0 or s < 0 or s >= SK or worked <= 0:
@@ -126,7 +126,7 @@ func gain(aid: int, s: int, worked: int, day: int, bonus_pct: int) -> int:
 	wt[k] += worked
 	last[k] = day
 	dday[k] = 0
-	var den: int = 100 * DC.DAY_WORK_TICKS * 100
+	var den: int = 100 * DC.WORK_DAY * 100
 	var num: int = DC.XP_DAY * (100 - lv) * worked * bonus_pct + carry[k]
 	xp[k] = mini(DC.XP_MAX, xp[k] + num / den)
 	carry[k] = num % den if xp[k] < DC.XP_MAX else 0

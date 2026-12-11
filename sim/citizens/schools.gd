@@ -100,7 +100,7 @@ func goal_of(aid: int) -> int:
 
 ## Whole days of attendance so far, and the days the goal needs (0 when not studying).
 func days_done(aid: int) -> int:
-	return int(att[aid] / DC.DAY_WORK_TICKS) if seat_of(aid) > 0 else 0
+	return int(att[aid] / DC.WORK_DAY) if seat_of(aid) > 0 else 0
 
 func days_need(c, aid: int) -> int:
 	if seat_of(aid) <= 0:
@@ -278,7 +278,7 @@ func _attend(c, hid: int, aid: int, day: int) -> void:
 		var w: int = _wt(c, aid)
 		att[aid] += maxi(0, w - w0[aid])
 		w0[aid] = w
-	if att[aid] >= int(_need_days(c, aid)) * DC.DAY_WORK_TICKS:
+	if att[aid] >= int(_need_days(c, aid)) * DC.WORK_DAY:
 		_graduate(c, hid, aid, day)
 
 func _graduate(c, hid: int, aid: int, day: int) -> void:
@@ -399,7 +399,7 @@ func _take(c, aid: int) -> int:
 	tk[aid] = c._tick
 	if t0 < 0:
 		return 0
-	return int((c._tick - t0) * DC.DAY_WORK_TICKS / Defs.DAY_TICKS)
+	return int((c._tick - t0) * DC.WORK_DAY / Defs.DAY_TICKS)
 
 func _wt(c, aid: int) -> int:
 	var sk = c.sk

@@ -190,7 +190,7 @@ func take_worked(c, aid: int, job: int) -> int:
 	tk[aid] = c._tick
 	if t0 < 0 or job == DC.Job.NONE:
 		return 0
-	return int((c._tick - t0) * DC.DAY_WORK_TICKS / Defs.DAY_TICKS)
+	return int((c._tick - t0) * DC.WORK_DAY / Defs.DAY_TICKS)
 
 ## Credit aid's work since the last take (review and sunrise): skill gain, the hire's day counter, the building's
 ## quality sums; with no work, lazy decay. Then the output pct the host applies (J2: host.cit_set_skill_pct).
