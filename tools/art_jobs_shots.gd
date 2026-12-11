@@ -5,7 +5,8 @@ extends SceneTree
 ##   <godot> --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/art_jobs_shots.gd -- --out=artjobs
 ## Files: row_<grass|snow|desert>_1x / _2x (house, smithy, town hall, school, university, clinic; the new
 ## buildings fly the brass standard on their pole), zoom_<kind>_x3 (alone, bare pole and with a family pennant),
-## marks_1x / marks_2x (houses with signs and crests), marks_x5 (signs and crests alone), icons_x6.
+## marks_1x / marks_2x (houses with signs and crests), marks_door_house_x4 / marks_door_stone_x3 (close-ups),
+## marks_x5 (signs and crests alone), icons_x6.
 ## Prints "ART JOBS shot: name WxH digest" per file, "ART JOBS bake ms: ...", "summary: ..." and
 ## "ART JOBS shots: N, errors: E".
 
@@ -183,8 +184,13 @@ func _marks() -> void:
 		x += _width(kind) + 30
 	_save(im, "marks_1x")
 	_save(Px.scaled(im, 2), "marks_2x")
+	# close-ups: the tenant crest over a timber house door, and a stone house with crest + rent sign
+	var hx := 10 + 2 * (_width("house") + 30)
+	_save(Px.scaled(im.get_region(Rect2i(hx - 4, 50, 104, 106)), 4), "marks_door_house_x4")
+	var sx0 := 10 + 4 * (_width("house") + 30) + _width("stone_house") + 30
+	_save(Px.scaled(im.get_region(Rect2i(sx0 - 4, 8, mini(134, im.get_width() - sx0 + 4), 148)), 3), "marks_door_stone_x3")
 	# the marks alone, big
-	var solo := _ground("grass", 150, 34)
+	var solo := _ground("grass", 4 * (HM.SALE_SIZE.x + 3) + 2 + 3 * (HM.RENT_SIZE.x + 3) + 1 + 3 * (HM.CREST_SIZE.x + 2) + 8, 34)
 	var sx := 4
 	for n: int in [1, 5, 9]:
 		_blend(solo, HM.sale_sign(CitArt.ramp(n), n * 3), Vector2i(sx, 4))
@@ -197,7 +203,7 @@ func _marks() -> void:
 	_blend(solo, HM.rent_sign(HM.PUBLIC_RAMP, 0), Vector2i(sx, 2))
 	sx += HM.RENT_SIZE.x + 4
 	for n: int in [1, 4, 8]:
-		_blend(solo, HM.door_crest(CitArt.ramp(n)), Vector2i(sx, 12))
+		_blend(solo, HM.door_crest(CitArt.ramp(n)), Vector2i(sx, 10))
 		sx += HM.CREST_SIZE.x + 2
 	_save(Px.scaled(solo, 5), "marks_x5")
 
