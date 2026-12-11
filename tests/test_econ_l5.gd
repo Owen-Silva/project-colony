@@ -596,7 +596,7 @@ func test_l5_snapshot_carries_page_columns(t) -> void:
 	var cap: int = int(ex.px[fid]) * int(ex.sh[fid])
 	ex.note_dividend(fid, cap / 100)
 	ex.note_dividend(int(ids[1]), 0)
-	var stocks: Array = e.snapshot().exch.stocks
+	var stocks: Array = ex.snapshot_part().stocks
 	var by := {}
 	for s1 in stocks:
 		by[int(s1.fid)] = s1
@@ -630,7 +630,7 @@ func test_l5_snapshot_carries_page_columns(t) -> void:
 	var x3 = e3.exchange
 	t.check(x3.div_bp(fid) == -1 and x3.px[fid] == ex.px[fid] and x3.qh[fid * Exch.QH] == ex.qh[fid * Exch.QH] and x3.rqs[fid] == ex.rqs[fid], "old save: no dividend record, the rest intact")
 	var st3: Dictionary = {}
-	for s3 in e3.snapshot().exch.stocks:
+	for s3 in e3.exchange.snapshot_part().stocks:
 		if int(s3.fid) == fid:
 			st3 = s3
 	t.check(not st3.has("div_bp") and (st3.get("hist", []) as Array).size() == h.size(), "old save snapshot: div_bp absent, hist intact")
