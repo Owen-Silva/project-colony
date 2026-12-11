@@ -369,8 +369,12 @@ func _queue(hid: int) -> void:
 		_evq.append(hid)
 
 ## Lane v021-citperf, jobs on: the review clock and the event queue start phased reviews; a review in progress runs
-## its next phase. True when a phase ran (the tick's heavy job: the planner slice, the market's next household and the
-## jobs fill wait a tick). The host's staff tick runs no phase (that tick already carries the staff step).
+## its next phase. The host's staff tick runs no phase (that tick already carries the staff step). True only on the
+## project-pick phase (3): that tick's heavy job, so the planner slice, the market's next household and the jobs fill
+## wait a tick, once per review as with the one-tick review. Why only phase 3 (lane v021-citperf2, 12-11): the other
+## phases cost ~0.1 ms on average (measure 2d1efe: cit.prof 11..24 over 12117 phase ticks), and holding the planner,
+## market and jobs fill on all six phase ticks slowed young towns (soak 7e81c0: no family shelter by tick 900, day-7
+## hires not kept to day 10). The project pick is the costly phase (up to ~0.6 ms).
 func _phased_step(n: int, tick: int) -> bool:
 	if n > 0:
 		_acc += n
@@ -382,13 +386,14 @@ func _phased_step(n: int, tick: int) -> bool:
 	if _rv_hid >= 0:
 		if pon:
 			prof[7] += 1
-		return _rv_phase()
+		var ph := _rv_ph
+		return _rv_phase() and ph == 3
 	if n > 0 and _acc >= DC.REVIEW_TICKS:
 		_acc -= DC.REVIEW_TICKS
 		if _rv_begin(_next_hid(), false):
 			if pon:
 				prof[7] += 1
-			return true
+			return false
 	for _i in DC.EVENT_REVIEWS_PER_TICK:
 		if _evq.size() == 0:
 			break
@@ -397,7 +402,7 @@ func _phased_step(n: int, tick: int) -> bool:
 		if _rv_begin(e, true):
 			if pon:
 				prof[7] += 1
-			return true
+			return false
 	return false
 
 ## Phase 0 of a phased review: what _review does before ch.review (pair, plan site check, grant, crew trim, the
