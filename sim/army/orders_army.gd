@@ -59,6 +59,7 @@ const SCOUT_R_DEFAULT := 10              # tiles: scout area radius when the ord
 const SCOUT_R_MAX := 32
 const SCOUT_SIGHT := 10                  # tiles: fog a scouting squad uncovers round its centre (soldiers else reveal none)
 const SCOUT_INNER_FROM := 2 * SCOUT_SIGHT  # radius past which the sweep adds an inner ring at r / 2
+const SCOUT_ARRIVE_R := 2 * SUB          # a sweep waypoint counts as reached this close (ARRIVE_R would cut the ring short)
 const BLOCKADE_HALF_DEFAULT := 3         # tiles: half-length of a clicked (not dragged) blockade line
 const BLOCKADE_HALF_MAX := 6             # tiles: a dragged line is cut to at most 2 * 6 + 1 tiles
 const BLOCKADE_POST_R := 3               # tiles: post radius of a blockade (it fights what comes into reach)
@@ -503,7 +504,7 @@ func _check(army, sq: int) -> void:
 					done = STANDING_YIELDS and ql[sq] > 1
 				else:
 					_scout_no_chase(army, sq)
-					if _travel_done(army, sq, false):
+					if _travel_done(army, sq, false, SCOUT_ARRIVE_R):
 						var i := q[b + F_TGT]
 						if i >= scout_n(q[b + F_ARG]) - 1:
 							ph[sq] = 1      # swept: hold the middle of the area
@@ -538,7 +539,7 @@ func _check(army, sq: int) -> void:
 			_advance(army, sq, k)
 	_leash_members(army, sq)
 
-func _travel_done(army, sq: int, fighting: bool) -> bool:
+func _travel_done(army, sq: int, fighting: bool, arrive: int = ARRIVE_R) -> bool:
 	var S = army.squads
 	var c := _centre(army, sq)
 	if c.x < 0 or S.ox[sq] < 0:
@@ -546,7 +547,7 @@ func _travel_done(army, sq: int, fighting: bool) -> bool:
 	var dx := Defs.wrap_delta_sub(S.ox[sq], c.x)
 	var dy: int = S.oy[sq] - c.y
 	var d := dx * dx + dy * dy
-	if d <= ARRIVE_R * ARRIVE_R:
+	if d <= arrive * arrive:
 		return true
 	if fighting or d < bd[sq]:
 		bd[sq] = mini(d, bd[sq])

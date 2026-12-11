@@ -84,8 +84,8 @@ func test_mapcmd_scout_sweeps_then_holds(t) -> void:
 	var seen := {}
 	var last := -1
 	var mono := true
-	for i in 120:
-		_run(a, 50)
+	for i in 800:
+		_run(a, OA.CHECK_EVERY)
 		if o.head_kind(m) != OA.Kind.SCOUT:
 			break
 		var wi: int = o.q[o._rec(m, 0) + OA.F_TGT]
@@ -109,7 +109,7 @@ func test_mapcmd_scout_reveals_fog(t) -> void:
 	s.new_game(Core.SEED)
 	var ax: int = posmod(s.hero_x / Defs.SUB + 160, Defs.WORLD_W)
 	var ay: int = s.hero_y / Defs.SUB
-	Core._paint(s.world, ax, ay, 16)
+	Core._paint(s.world, ax, ay, 24)
 	var ex = s.players[0].explore
 	t.check(not ex.is_explored(ax + 6, ay), "test spot already explored")
 	s.enqueue(CA.army_spawn(0, "militia", AD.Faction.PLAYER, ax, ay, 3))
@@ -122,14 +122,21 @@ func test_mapcmd_scout_reveals_fog(t) -> void:
 	t.check(sq >= 0, "no squad spawned")
 	if sq < 0:
 		return
-	var c: Dictionary = Commands.army_order(s.tick, [sq], "scout", ax, ay, false, 6)
+	t.check(not ex.is_explored(ax + 20, ay), "ring spot already explored")
+	var c: Dictionary = Commands.army_order(s.tick, [sq], "scout", ax, ay, false, 14)
 	c["by"] = 0
 	s.enqueue(c)
 	Core._run_to(s, s.tick + 3 * OA.CHECK_EVERY)
 	t.check(ex.is_explored(ax + 6, ay), "scouting squad revealed nothing round it")
 	t.check(s.army.orders.head_kind(sq) == OA.Kind.SCOUT, "scout order not running in the Sim")
-	Core._run_to(s, s.tick + 1200)
-	t.check(ex.is_explored(ax + 14, ay), "sweep did not reveal the ring (east edge)")
+	# the east ring waypoint is ax + 14 (reached within SCOUT_ARRIVE_R): ax + 20 is in sight from there, not from the middle
+	for i in 40:
+		Core._run_to(s, s.tick + 100)
+		if ex.is_explored(ax + 20, ay):
+			break
+	var cs: Vector2i = s.army.orders._centre(s.army, sq)
+	t.check(ex.is_explored(ax + 20, ay), "sweep did not reveal the ring (east edge; head %d wp %d centre %d,%d vs %d,%d)" % [
+		s.army.orders.head_kind(sq), s.army.orders.q[s.army.orders._rec(sq, 0) + OA.F_TGT], cs.x / Defs.SUB, cs.y / Defs.SUB, ax, ay])
 
 # --- blockade -----------------------------------------------------------------------------------------------
 
@@ -176,6 +183,7 @@ func test_mapcmd_blockade_lifts_when_wiped(t) -> void:
 	var a = _arena_o()
 	var o = a.orders
 	var m: int = Core._squad_of(a, AD.Faction.PLAYER, "militia", 3, BX, BY - 1, 1)
+	Core._squad_of(a, AD.Faction.PLAYER, "militia", 1, BX + 15, BY + 15, 1)   # a bystander: army.tick skips everything at live == 0
 	t.check(o.apply_order(a, OA.order(0, [m], "blockade", BX, BY), 0) == "", "clicked blockade refused")
 	t.check(o.blockade_of(m).size() == 4, "clicked blockade has no line")
 	for i in 60:

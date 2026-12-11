@@ -237,8 +237,7 @@ func _ctrl_a() -> void:
 	var e := _key(KEY_A, true)
 	e.ctrl_pressed = true
 	main._input(e)
-	if not root.is_input_handled():
-		main._unhandled_input(e)
+	main._unhandled_input(e)   # (not gated on root.is_input_handled(): a synthetic call never resets that flag)
 	main._unhandled_input(_key(KEY_A, false))
 	print("MC ctrl+a selected %s" % [main.squad_chips.selected])
 
@@ -276,8 +275,7 @@ func _key(k: Key, pressed: bool) -> InputEventKey:
 func _tap(k: Key) -> void:
 	var e := _key(k, true)
 	main._input(e)
-	if not root.is_input_handled():
-		main._unhandled_input(e)
+	main._unhandled_input(e)   # (not gated on root.is_input_handled(): a synthetic call never resets that flag)
 	main._unhandled_input(_key(k, false))
 
 func _centre(i: int) -> Vector2:
