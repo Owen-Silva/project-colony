@@ -392,7 +392,7 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 	var r := _timed(s, ta, ticks)
 	if prof:
 		print("L17 ladder-prof walls=%s" % str(ta.los.walls != null))
-		_army_split(ta as ProfArmy, units)
+		_army_split(ta as ProfArmy, units, ticks)
 		return
 	var ok: bool = r.tick.p99 < TICK_BUDGET_US and r.army.p99 < ARMY_BUDGET_US
 	var line := "L17 ladder-%d %s units=%d fights=%d live_end=%d tick mean/p99/worst=%s/%s/%s ms army mean/p99/worst=%s/%s/%s ms share=%.1f%% budget(tick p99<33, army p99<8)" % [
@@ -404,8 +404,9 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 	_write("ladder_%d.json" % units, r)
 
 ## Prints the ladder-prof split: mean per tick over all ticks, then over the ticks at or above the army p99.
-func _army_split(pa: ProfArmy, units: int) -> void:
+func _army_split(pa: ProfArmy, units: int, ticks: int = 0) -> void:
 	var rows: Array = pa.rows
+	_army_timeline(rows, units, ticks)
 	var tot := PackedInt32Array()
 	for r in rows:
 		tot.append(int(r["_total"]))
@@ -438,6 +439,38 @@ func _army_split(pa: ProfArmy, units: int) -> void:
 		print("L17 army-split units=%d %s n=%d army(profiled)=%s ms; %s; rest=%s ms; calls/tick %s" % [units,
 			"all-ticks" if pass_i == 0 else "p99-ticks", set_.size(), _ms(float(sums.get("_total", 0)) / n),
 			", ".join(parts), _ms(float(int(sums.get("_total", 0)) - top_sum) / n), ", ".join(counts)])
+
+## v021-ladder: the timed window's profiled army time in 30-tick buckets (mean/max ms, _pick calls per tick) and
+## the window offsets of its p99 ticks, so a spike's phase (order wave, re-pick bunching, the first deaths) shows.
+func _army_timeline(rows: Array, units: int, ticks: int) -> void:
+	if ticks <= 0 or rows.size() < ticks:
+		return
+	var win: Array = rows.slice(rows.size() - ticks)
+	var tot := PackedInt32Array()
+	for r in win:
+		tot.append(int(r["_total"]))
+	var st := Compat.stats(tot)
+	var parts: Array = []
+	var b := 0
+	while b < win.size():
+		var e := mini(win.size(), b + 30)
+		var sum := 0
+		var mx := 0
+		var picks := 0
+		for k in range(b, e):
+			var r: Dictionary = win[k]
+			sum += int(r["_total"])
+			mx = maxi(mx, int(r["_total"]))
+			picks += int(r.get("#_pick", 0))
+		parts.append("%d:%s/%s/%d" % [b, _ms(float(sum) / (e - b)), _ms(mx), picks / (e - b)])
+		b = e
+	var offs: Array = []
+	for k in win.size():
+		if tot[k] >= int(st.p99):
+			offs.append("%d(%s,pk%d)" % [k, _ms(tot[k]), int(win[k].get("#_pick", 0))])
+	print("L17 army-timeline units=%d window=%d p99=%s ms buckets(start:mean/max ms/picks per tick) %s" % [units,
+		ticks, _ms(st.p99), " ".join(parts)])
+	print("L17 army-p99-ticks units=%d %s" % [units, " ".join(offs)])
 
 ## Steps `ticks` times; Sim.step and army times per tick.
 func _timed(s, ta, ticks: int) -> Dictionary:

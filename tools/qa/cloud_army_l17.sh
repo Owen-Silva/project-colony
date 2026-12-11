@@ -48,7 +48,7 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 		else item "1-ladder-$u" FAIL "${L#L17 ladder-$u FAIL }"; fi
 	done
 	timeout 600 $G --headless --path . -s tools/l17_bench.gd -- --mode=ladder-prof --units=2000 --ticks=900 >"$OUT/ladder_prof.log" 2>&1
-	echo "== army split at 2000 units (profiling pass, not the budget measurement)"; grep "^L17 army-split\|SCRIPT ERROR" "$OUT/ladder_prof.log" | cut -c1-1500
+	echo "== army split at 2000 units (profiling pass, not the budget measurement)"; grep "^L17 army-split\|^L17 army-timeline\|^L17 army-p99-ticks\|SCRIPT ERROR" "$OUT/ladder_prof.log" | cut -c1-1500
 
 	# --- 2 modern + constants ---
 	timeout 900 $G --headless --path . -s tools/l17_bench.gd -- --mode=modern --ticks=1800 >"$OUT/modern.log" 2>&1
@@ -77,6 +77,29 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 	# profiling pass (split of the slow tick by helper; informational, wrappers add a call layer)
 	timeout 900 $G --headless --path . -s tools/l17_bench.gd -- --mode=market-prof --days=3 >"$OUT/market_prof.log" 2>&1
 	echo "== market split (profiling pass, not the budget measurement)"; grep "^L17 market-split\|SCRIPT ERROR" "$OUT/market_prof.log" | cut -c1-1500
+
+	# --- AB_REF=<full sha> (optional, informational, not items): the same ladder, ladder-prof and market runs at that
+	# commit in this job, with this tree's bench harness, so a change is judged against its base on the same machine.
+	if [ -n "${AB_REF:-}" ]; then
+		A="${RUNNER_TEMP:-/tmp}/l17_ab"
+		rm -rf "$A"
+		git fetch -q --no-tags --depth=1 origin "$AB_REF" 2>"$OUT/ab_fetch.log" || git fetch -q --no-tags origin "$AB_REF" 2>>"$OUT/ab_fetch.log"
+		if git worktree add -q --detach "$A" "$AB_REF" 2>"$OUT/ab_worktree.log"; then
+			cp tools/l17_bench.gd "$A/tools/l17_bench.gd"
+			cp tools/l17_compat.gd "$A/tools/l17_compat.gd"
+			$G --headless --path "$A" --import >"$OUT/ab_import.log" 2>&1
+			echo "== AB ref $(git -C "$A" rev-parse --short HEAD) (import exit $?)"
+			timeout 900 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=ladder --units=400,1000,2000 --ticks=900 >"$OUT/ab_ladder.log" 2>&1
+			grep "^L17 ladder-" "$OUT/ab_ladder.log" | sed 's/^/AB ref /'
+			timeout 600 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=ladder-prof --units=2000 --ticks=900 >"$OUT/ab_ladder_prof.log" 2>&1
+			grep "^L17 army-split\|^L17 army-timeline\|^L17 army-p99-ticks\|SCRIPT ERROR" "$OUT/ab_ladder_prof.log" | cut -c1-1500 | sed 's/^/AB ref /'
+			timeout 1500 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=market --days=10 >"$OUT/ab_market.log" 2>&1
+			grep "^L17 market-" "$OUT/ab_market.log" | sed 's/^/AB ref /'
+			git worktree remove --force "$A" >/dev/null 2>&1
+		else
+			echo "AB ref worktree failed: $(head -c 300 "$OUT/ab_worktree.log")"
+		fi
+	fi
 
 	# --- 4 + 5: v0.2.0 base in this job ---
 	B="${RUNNER_TEMP:-/tmp}/l17_base"
