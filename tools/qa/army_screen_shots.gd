@@ -13,6 +13,7 @@ const Colony = preload("res://sim/colony.gd")
 const Commands = preload("res://sim/commands.gd")
 const B = preload("res://sim/army/barracks.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
+const Arms = preload("res://sim/army/arms.gd")
 
 var main
 var scr
@@ -43,6 +44,13 @@ func _initialize() -> void:
 			_q.append([0.5, func(): _shot("%s_%s" % [String(ArmyScreen.TABS[k]).to_lower(), tag])])
 		_q.append([0.1, func(): _confirm_and_select()])
 		_q.append([0.5, func(): _shot("squads_confirm_%s" % tag); scr._confirm = -1])
+		# v0.2.1 (L16): modern recruit cards scrolled to the bottom, the Squads loadout + retrain row on a modern pick
+		_q.append([0.1, func(): scr.show_tab(ArmyScreen.T_RECRUIT)])
+		_q.append([0.3, func(): scr.scroll.scroll_vertical = 100000])
+		_q.append([0.4, func(): _shot("recruit_modern_%s" % tag); scr.scroll.scroll_vertical = 0])
+		_q.append([0.1, func(): _loadout_pick()])
+		_q.append([0.3, func(): scr.scroll.scroll_vertical = 100000])
+		_q.append([0.4, func(): _shot("squads_loadout_%s" % tag); scr.scroll.scroll_vertical = 0])
 	_q.append([0.1, func(): _second_player()])
 	for sz in SIZES:
 		_size(sz)
@@ -100,7 +108,30 @@ func _world() -> void:
 	var c = s.players[int(main.me)].colony
 	for i in Defs.RES_COUNT:
 		c.stock[i] = maxi(int(c.stock[i]), 500)
-	c.add_colonists(12)   # QA world: 5 starters leave room for only 1 recruit above the work floor
+	c.add_colonists(24)   # QA world: 5 starters leave room for only 1 recruit above the work floor
+	# v0.2.1: every class needs its kit in the armoury, and the modern classes their research
+	if c.tech != null:
+		c.tech.unlock_all(true)
+	var A = Arms.Arms
+	for row in [[A.BOW, 0, 20], [A.ARROWS, 0, 400], [A.SPEAR, 1, 12], [A.SHIELD, 0, 8], [A.SWORD, 2, 4],
+			[A.RIFLE, 1, 10], [A.SHOT, 0, 300], [A.MACHINE_GUN, 0, 3], [A.ASSAULT_RIFLE, 2, 6],
+			[A.CARTRIDGES, 0, 900], [A.GRENADE, 0, 24], [A.LANDMINE, 0, 6]]:
+		c.arms.add(int(row[0]), int(row[1]), int(row[2]))
+	c.arms.queue_add(A.RIFLE, 8)
+	c.arms.queue_add(A.CARTRIDGES, 200, 300)
+	c.arms.queue_add(A.MACHINE_GUN, 2)
+	# Arms workshops for the Arms tab (brass standard = public, swallow-tail = family shop). The QA world stamps a
+	# worker count and the Industry "need" on each so the rows show the real states (waiting for X / no orders).
+	var shops: Array = []   # [building id, need] - stamped after the steps below (the sim rewrites need/workers)
+	for row in [["smithy", 0, Defs.RES_NAMES.find("iron")], ["arsenal", 0, 1000 + A.SHOT], ["smithy", 3, -1]]:
+		var sp := _spot(c, String(row[0]))
+		if sp.x < 0:
+			continue
+		var sid: int = c.place_for(String(row[0]), sp.x, sp.y, int(row[1]))
+		if sid <= 0:
+			continue
+		c.complete(c.building(sid))
+		shops.append([sid, int(row[2])])
 	var p := _spot(c, B.KIND)
 	var bid := 0
 	if p.x >= 0:
@@ -109,11 +140,19 @@ func _world() -> void:
 			c.complete(c.building(bid))
 	print("ARMY barracks %d at %s labour %d" % [bid, p, load("res://sim/colony_army.gd").labour(c)])
 	if bid > 0:
-		for cmd in [Commands.recruit(s.tick, bid, "militia", 4), Commands.recruit(s.tick, bid, "archer", 2)]:
+		for cmd in [Commands.recruit(s.tick, bid, "militia", 4), Commands.recruit(s.tick, bid, "archer", 2),
+				Commands.recruit(s.tick, bid, "rifler", 2), Commands.recruit(s.tick, bid, "machine_gunner", 1),
+				Commands.recruit(s.tick, bid, "trooper", 2)]:
 			s.enqueue(cmd)
 		s.apply_due()
-		for i in 40:
+		for i in 160:
 			s.step()
+	for sh in shops:
+		var sb = c.building(int(sh[0]))
+		if sb is Dictionary:
+			sb["workers"] = maxi(2, int(sb.get("workers", 0)))
+			sb["need"] = int(sh[1])
+	print("ARMY arms shops %d of %d" % [shops.size(), _arms_count(c)])
 	var rd = s.raids
 	if rd != null:
 		var camp: int = rd.add_camp(posmod(c.home.x + 70, Defs.WORLD_W), c.home.y - 50, int(main.me), s.tick)
@@ -125,12 +164,32 @@ func _world() -> void:
 		n = c.mil.count()
 	print("ARMY soldiers %d squads %d" % [n, scr._my_squads().size()])
 
+func _arms_count(c) -> int:
+	var n := 0
+	for bd in c.buildings:
+		if bool(Defs.bdef(String(bd.get("kind", ""))).get("arms_shop", false)):
+			n += 1
+	return n
+
 func _confirm_and_select() -> void:
 	scr.show_tab(ArmyScreen.T_SQUADS)
 	var sqs: Array = scr._my_squads()
 	if not sqs.is_empty():
 		scr.set_selected([sqs[0]])
 		scr._on_confirm(int(sqs[-1]))
+
+## Squads tab on the first squad with a modern class picked (loadout + retrain row).
+func _loadout_pick() -> void:
+	scr._confirm = -1
+	scr.show_tab(ArmyScreen.T_SQUADS)
+	var sqs: Array = scr._my_squads()
+	if not sqs.is_empty():
+		scr.set_selected([sqs[0]])
+	for i in B.CLASSES.size():
+		if String(B.CLASSES[i].id) == "rifler":
+			scr._pick = i
+	scr._refresh(true)
+	print("ARMY loadout pick %d arms rows %d" % [scr._pick, main.sim.players[int(main.me)].colony.arms.queue_size()])
 
 func _second_player() -> void:
 	var s = main.sim
