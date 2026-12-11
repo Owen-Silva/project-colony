@@ -181,7 +181,7 @@ func step(t: int) -> void:
 		var h := _hunger[i]
 		if h > 0:
 			pct = pct * maxi(hfloor, 100 - h * hstep) / 100
-		if job == DefsCit.Job.BUILDING:
+		if job == DefsCit.Job.BUILDING or job == DefsCit.Job.HIRED:   # v0.2.1: a hire works the employer's building
 			if t < _ready[i] or full or _rate[i] <= 0:
 				continue
 			var acc := _acc[i] + _rate[i] * pct
@@ -442,7 +442,7 @@ func cit_set_job(aid: int, job: int, target: int) -> void:
 	a["jt"] = target
 	_rate[i] = 0
 	_ready[i] = FAR
-	if job == DefsCit.Job.BUILDING and _b.has(target):
+	if (job == DefsCit.Job.BUILDING or job == DefsCit.Job.HIRED) and _b.has(target):   # v0.2.1: a hire works there too
 		_set_rate(i, _b[target])
 	elif job == DefsCit.Job.COMMONS and target >= 0 and target < Defs.RES_COUNT:
 		_rate[i] = _commons_rate[target]
@@ -666,7 +666,7 @@ func _complete(b: Dictionary, notify: bool) -> void:
 			_jt[i] = 0
 			agents[i]["job"] = DefsCit.Job.NONE
 			agents[i]["jt"] = 0
-		elif _job[i] == DefsCit.Job.BUILDING and _jt[i] == bid:
+		elif (_job[i] == DefsCit.Job.BUILDING or _job[i] == DefsCit.Job.HIRED) and _jt[i] == bid:
 			_set_rate(i, b)
 	b["workers"] = _workers_on(bid)
 	if kind == "campfire":
@@ -688,13 +688,13 @@ func _set_rate(i: int, b: Dictionary) -> void:
 func _workers_on(bid: int) -> int:
 	var n := 0
 	for i in _aids.size():
-		if _jt[i] == bid and (_job[i] == DefsCit.Job.BUILDING or _job[i] == DefsCit.Job.SITE):
+		if _jt[i] == bid and (_job[i] == DefsCit.Job.BUILDING or _job[i] == DefsCit.Job.SITE or _job[i] == DefsCit.Job.HIRED):
 			n += 1
 	return n
 
 func _count_worker(i: int, delta: int) -> void:
 	var j := _job[i]
-	if j != DefsCit.Job.BUILDING and j != DefsCit.Job.SITE:
+	if j != DefsCit.Job.BUILDING and j != DefsCit.Job.SITE and j != DefsCit.Job.HIRED:   # v0.2.1: hires count
 		return
 	var bid := _jt[i]
 	if _b.has(bid):
@@ -809,7 +809,7 @@ func _eat(i: int) -> void:
 ## Where the job is done (building top-left; commons near home; crew at the public site).
 func _job_tile(i: int) -> Vector2i:
 	var j := _job[i]
-	if j == DefsCit.Job.BUILDING or j == DefsCit.Job.SITE:
+	if j == DefsCit.Job.BUILDING or j == DefsCit.Job.SITE or j == DefsCit.Job.HIRED:
 		if _b.has(_jt[i]):
 			var b: Dictionary = _b[_jt[i]]
 			return Vector2i(int(b["x"]), int(b["y"]))
