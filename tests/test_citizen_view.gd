@@ -332,9 +332,14 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 	var b: Dictionary = s.colony.building(site)
 	var ghost = _child(e.s, "PlanGhost") if not b.done else null
 	t.check(b.done or (ghost != null and ghost.modulate.a < 0.6), "a faint ghost over the unbuilt site")
+	# v021-ownerflags: no banner in the normal view; selecting the site raises it
+	t.check(_child(e.s, "CrestPin") == null and (not cv._builds.has(site) or cv._builds[site].flag == null),
+		"normal view: the site flies no banner")
+	m.select_building(site)
+	cv._process(0.016)
 	var pin = _child(e.s, "CrestPin")
 	var flag = cv._builds[site].flag if cv._builds.has(site) else null
-	t.check(pin != null and flag != null and flag.get_parent() == cv._banners, "the site carries the family banner (pinned, on the label layer)")
+	t.check(pin != null and flag != null and flag.get_parent() == cv._banners, "selected: the site carries the family banner (pinned, on the label layer)")
 	if pin != null and flag != null:
 		t.check(flag.global_position.distance_to(pin.global_position) < 0.01, "the banner stands at its pin (%s vs %s)" % [flag.global_position, pin.global_position])
 	var tag: Dictionary = {}
@@ -423,6 +428,26 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	var cr := ViewApi.crest(s, int(fb.own))
 	var rp = cv._builds.get(pub)
 	var rf = cv._builds.get(priv)
+	# v021-ownerflags (Owen 12-11): the normal view flies no owner marks; a selected building shows its own; the
+	# Owners view (O) shows every one (the public standard included); off again, all down
+	var cvw = m.colony_view
+	t.check(rp != null and rf != null and rp.flag == null and rf.flag == null and not cvw.owners_on
+		and _count_named(cv, "CrestBanner") + _count_named(cv, "PublicStandard") + _count_named(cv, "VacantBanner") == 0,
+		"normal view: no owner marks anywhere")
+	var rev0: int = cvw.owner_rev
+	m.select_building(priv)
+	cv._process(0.016)
+	t.check(rf != null and rf.flag != null and rp != null and rp.flag == null and cvw.owner_rev == rev0 + 1,
+		"selected: only that building flies its flag, the same frame")
+	m.select_building(pub)
+	cv._process(0.016)
+	t.check(rp.flag != null and rf.flag == null, "another selected: its mark up, the first one down")
+	m.deselect()
+	cv._process(0.016)
+	t.check(rp.flag == null and rf.flag == null, "deselected: none")
+	m.toggle_owners()
+	cv._process(0.016)
+	t.check(cvw.owners_on and rp.flag != null and rf.flag != null, "Owners view: every mark up")
 	t.check(rp != null and rp.flag != null and String(rp.flag.name).begins_with("PublicStandard")
 		and rp.flag.texture == OwnMarks.standard(), "public: the brass standard")
 	t.check(rf != null and rf.flag != null and String(rf.flag.name).begins_with("CrestBanner")
@@ -456,6 +481,17 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	t.check(rp.flag.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "crisp at a whole screen scale")
 	m._set_zoom(2.0)
 	cv._process(0.016)
+	var revs: int = cvw.owner_rev
+	for i in 5:
+		cv._process(0.3)
+	t.check(cvw.owner_rev == revs and rp.flag != null, "no mark churn while nothing changes")
+	m.toggle_owners()
+	cv._process(0.016)
+	t.check(not cvw.owners_on and rp.flag == null and rf.flag == null, "Owners view off: all down again")
+	m.toggle_owners()
+	m.colony_view.reset()
+	t.check(not cvw.owners_on, "a new game / load starts with the Owners view off")
+	m.colony_view.update_sprites(0.016)   # the pooled sprites back (reset drops them)
 	# command mode: footprint frames, redrawn only on a change
 	var ov = cv.overlay
 	t.check(ov != null and not ov.visible and ov.redraws == 0, "no frames outside command mode")
