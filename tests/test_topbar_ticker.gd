@@ -10,6 +10,7 @@ const Sim = preload("res://sim/sim.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Inventory = preload("res://ui/inventory.gd")
 
