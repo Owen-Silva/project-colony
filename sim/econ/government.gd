@@ -740,6 +740,14 @@ func _state_office(e, hst, r: int) -> void:
 	var got: int = m.take_filled(DE.ACC_GOV, g)
 	if got > 0:
 		_store(m, hst, r, g, got)
+	if _cit_private(e, g):
+		# Lane econ-balance (3.5a): what is still on sale from an earlier day comes back down to today's unmet demand
+		# whichever branch runs below (the reserve and band branches never trim the offer).
+		var over0: int = int(m.offered(DE.ACC_GOV, g)) - cit_unmet(e, g)
+		if over0 > 0:
+			var back0: int = m.withdraw(DE.ACC_GOV, g, over0)
+			if back0 > 0:
+				_store(m, hst, r, g, back0)
 	var stock: int = hst.econ_stock(r)
 	var tgt: int = reserve[r]
 	if stock < tgt:
