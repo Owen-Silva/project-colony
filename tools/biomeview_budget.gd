@@ -3,8 +3,11 @@ extends RefCounted
 ## budgets. Uses only the Regions API that the base (9a3574ec) and the lane share, so tools/cloud_biomeview.sh
 ## runs it on the base map files and on the lane's for a before/after on the same runner. Run under xvfb +
 ## opengl3 so the region texture uploads are real.
-##   godot --path . -s tools/biomeview_budget_main.gd -- <tag>   (the -s entry loads this file at run time: an -s
-##   script is parsed before the global class names are known, so it can't name Sim / Defs / MapView itself)
+##   godot --path . -s tools/biomeview_budget_main.gd -- <tag>
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const MapView = preload("res://game/map_view.gd")
 
 func run(tag: String) -> void:
 	for seed_ in [1044246578, 77, 31337]:

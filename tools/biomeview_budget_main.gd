@@ -1,5 +1,5 @@
 extends SceneTree
-## Entry for tools/biomeview_budget.gd (see there). Runs on the first frame, when the global classes are loaded.
+## Entry for tools/biomeview_budget.gd (see there); runs it on the first frame.
 
 var _done := false
 
