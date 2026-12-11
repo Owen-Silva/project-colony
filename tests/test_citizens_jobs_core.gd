@@ -339,6 +339,7 @@ func test_jobs_old_save_switch_on_seeds_from_work(t) -> void:
 	cit.set_job(ca, DC.Job.CREW, 0)
 	for k in 600:
 		host.step(k)
+		cit.step(k)
 	var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
 	t.check(not d.has("jobs"), "a jobs-off save has no jobs key")
 	var cit2 = Citizens.new()
@@ -395,6 +396,7 @@ func test_jobs_off_is_hash_and_save_neutral(t) -> void:
 	var cit = pair[1]
 	for k in 4000:
 		host.step(k)
+		cit.step(k)
 	t.check(not cit.jobs_on and cit.jobs == null and cit.sk == null, "jobs stay off unless switched on")
 	t.check(not cit.to_save().has("jobs"), "no jobs key in the save")
 	for row in cit.canonical():
@@ -425,12 +427,15 @@ func test_jobs_on_two_runs_match_and_round_trip(t) -> void:
 		var t0 := Time.get_ticks_usec()
 		for k in ticks:
 			host.step(k)
+			cit.step(k)
 		us = Time.get_ticks_usec() - t0
 		runs.append(pair)
 	var ha := _hash(runs[0][1])
 	var hb := _hash(runs[1][1])
 	t.check(ha == hb, "jobs on: two runs hash the same (%s)" % ha.substr(0, 12))
 	var cit = runs[0][1]
+	var lerr: String = cit.check_ledger()
+	t.check(lerr == "", "jobs on: ledger holds after wages (%s)" % lerr)
 	t.check(cit.jobs_on and str(cit.canonical()[cit.canonical().size() - 1][0]) == "jobs", "the jobs row is in the hash")
 	t.check(cit.jobs.last_day == int(runs[0][0].cit_day()), "the jobs clock followed the day")
 	var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
