@@ -419,7 +419,8 @@ static func hires_of(sim, bid: int) -> PackedInt32Array:
 		return PackedInt32Array()
 	return cit(sim).jobs.hires_of(bid)
 
-## The open slot lines: "1 opening: 6 meals/day" and "Needs School" / "Anyone can start" under it ("" = no opening,
+const NO_NEEDS_TEXT := "No training needed"   # lane v021-simfollow: as ui/bldg_crew.gd NO_NEEDS (was "Anyone can start")
+## The open slot lines: "1 opening: 6 meals/day" and "Needs School" / "No training needed" under it ("" = no opening,
 ## or jobs off).
 static func opening_text(sim, bid: int, kind: String) -> String:
 	if not jobs_on(sim):
@@ -429,7 +430,7 @@ static func opening_text(sim, bid: int, kind: String) -> String:
 	if i < 0:
 		return ""
 	var need := needs_text(kind)
-	return "1 opening: %d meals/day\n%s" % [int(j.op_wage[i]), ("Needs " + need) if need != "" else "Anyone can start"]
+	return "1 opening: %d meals/day\n%s" % [int(j.op_wage[i]), ("Needs " + need) if need != "" else NO_NEEDS_TEXT]
 
 ## A school / university / clinic's own lines ("" for other kinds or jobs off): staff, pupils here, the town's totals
 ## (Schools.enrolled_counts) and, for a clinic, what it does now (Schools.clinic_heal_hp / clinic_save_pct).
@@ -531,7 +532,9 @@ static func member_jobs(sim, a: Dictionary) -> String:
 	elif int(a.get("ls", 0)) == 0 and int(a.get("job", 0)) == DC.Job.NONE and not bool(a.get("down", false)):
 		parts.append("looking for work")
 	var top: int = c.sk.top_skill(aid)
-	if seat <= 0 and emp > 0 and mc.building(emp) != null:
+	if seat > 0 or int(a.get("job", 0)) == DC.Job.STUDY:
+		top = DC.SK_LEARN   # lane v021-simfollow: a pupil (seated, or Job.STUDY on the way) is Learning, not their best skill
+	elif emp > 0 and mc.building(emp) != null:
 		top = DC.skill_of_kind(String(mc.building(emp).kind))   # a hand's line names the skill their job uses
 	if top >= 0:
 		var lv: int = c.sk.level(aid, top)
