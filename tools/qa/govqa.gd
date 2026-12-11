@@ -171,6 +171,7 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 	var pr: Rect2 = srect(panel).grow(2)
 	var leaves: Array = []
 	var bad: Array = []
+	var hover := 0
 	var stack: Array = [scope]
 	while not stack.is_empty():
 		var n = stack.pop_back()
@@ -197,7 +198,17 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 				w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 			var room: float = n.size.x - ((16.0 if n is Button else 0.0))
 			if w > room + 2.0 and (n.clip_text or n.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING):
-				bad.append("trimmed %s '%s' needs %d px has %d" % [n.name, _short(n.text), int(w), int(room)])
+				# An ellipsis ("...") whose full line is one hover away (the label's or its row's tooltip) is the page's
+				# design (News: "Hover a story for the full line"); a hard clip, or an ellipsis with no hover, is a FAIL.
+				var ell: bool = n.text_overrun_behavior in [TextServer.OVERRUN_TRIM_ELLIPSIS, TextServer.OVERRUN_TRIM_WORD_ELLIPSIS]
+				var tip := String(n.tooltip_text)
+				if tip == "" and n.get_parent() is Control:
+					tip = String(n.get_parent().tooltip_text)
+				if ell and tip != "" and not n.clip_text:
+					hover += 1
+				else:
+					bad.append("trimmed %s '%s' needs %d px has %d%s" % [n.name, _short(n.text), int(w), int(room),
+						"" if ell else " (hard clip, no ...)"])
 	var ov := 0
 	for i in leaves.size():
 		for j in range(i + 1, leaves.size()):
@@ -212,10 +223,10 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 					bad.append("overlap %s '%s' x %s '%s'" % [a.name, _short(a.text), b.name, _short(b.text)])
 	if bad.is_empty():
 		row("PASS", where, "layout", "all %d texts inside screen + panel, none trimmed or overlapping" % leaves.size(),
-			"%d texts ok" % leaves.size())
+			"%d texts ok%s" % [leaves.size(), "" if hover == 0 else " (%d ended '...' with the full line on hover)" % hover])
 	else:
 		row("FAIL", where, "layout", "texts inside screen + panel, none trimmed or overlapping",
-			"%d issue(s): %s" % [bad.size(), "; ".join(bad.slice(0, 8))])
+			"%d issue(s): %s%s" % [bad.size(), "; ".join(bad.slice(0, 8)), "" if hover == 0 else " (+%d '...' with hover, ok)" % hover])
 
 func _scrolled_out(c: Node) -> bool:
 	var p = c.get_parent()
@@ -342,6 +353,40 @@ func gov_pass(chartered: bool) -> void:
 	await settle()
 	check(not g.is_open(), "gov", "Esc", "closes the Government window", "open=%s" % str(g.is_open()))
 
+## The sim's last toast while it is still on screen (a refused command toasts why), else "".
+func toast_now() -> String:
+	var h = main.hud
+	if h == null or not ("_toast" in h):
+		return ""
+	return String(h._toast) if Time.get_ticks_msec() < int(h._toast_until) else ""
+
+func toast_clear() -> void:
+	if main.hud != null and ("_toast" in main.hud):
+		main.hud._toast = ""
+		main.hud._toast_until = 0
+
+## Post-charter the sim refuses rations / levy / shelter grant / bounties / petitions by design (citizens.gd
+## _charter_refusal). The sim half: unchanged + a toast that says why. The page half: the lever is locked or the page
+## says the economy took over. Both are checked; the page half is a real FAIL when the lever looks live.
+func charter_locked(law: String) -> bool:
+	return Charter.chartered(s.colony) and law in ["rations", "levy", "shelter_grant", "bounty", "petition"]
+
+func page_lock_note(pg, b) -> String:
+	if b != null and b is BaseButton and b.disabled:
+		return "lever disabled"
+	for l in pg.find_children("*", "Label", true, false):
+		var t := String(l.text).to_lower()
+		if l.is_visible_in_tree() and (t.contains("charter") or t.contains("the economy")):
+			return "note '%s'" % _short(String(l.text))
+	return ""
+
+func refused_rows(where: String, control: String, what: String, same: bool, toast: String, pg, b, sh := "") -> void:
+	check(same and toast.contains("charter"), where, control, "post-charter: sim refuses %s, toast says why" % what,
+		"sim unchanged=%s, toast '%s'" % [str(same), _short(toast)], sh)
+	var note := page_lock_note(pg, b)
+	check(note != "", where, control + " (page)", "post-charter: the %s lever is locked or the page says the economy took over" % what,
+		note if note != "" else "lever looks live, no lock or note (press = silent no-op on the page)", sh)
+
 func t_laws() -> void:
 	var g = gov()
 	var pg = g.pages.laws
@@ -350,6 +395,22 @@ func t_laws() -> void:
 		var applied: bool = UiApi.LAW_APPLIED.get(law, false)
 		if not applied:
 			row("SKIP", "laws", law, "a law button row", "shows Coming (LAW_APPLIED false)")
+			continue
+		if charter_locked(law):
+			var cur := str(UiApi.laws(s).get(law))
+			var other = null
+			for ch in lr[2]:
+				if str(ch[0]) != cur:
+					other = ch
+					break
+			var bn := "Law_%s_%s" % [law, str(other[0])]
+			var b = fnd(pg, bn)
+			toast_clear()
+			var why := press(b)
+			await ff(4)
+			var tst := toast_now()
+			await settle()
+			refused_rows("laws", bn if why == "" else bn + " (" + why + ")", law, str(UiApi.laws(s).get(law)) == cur, tst, pg, b)
 			continue
 		var choices: Array = lr[2]
 		var order: Array = choices.duplicate()
@@ -379,6 +440,15 @@ func t_laws() -> void:
 	for d in [1, -1]:
 		var bn := "LevyUp" if d > 0 else "LevyDown"
 		var l0 := int(UiApi.laws(s).get("levy", 0))
+		if charter_locked("levy"):
+			toast_clear()
+			var whyl := press(fnd(pg, bn))
+			await ff(4)
+			var tst := toast_now()
+			await settle()
+			refused_rows("laws", bn if whyl == "" else bn + " (" + whyl + ")", "levy",
+				int(UiApi.laws(s).get("levy", 0)) == l0, tst, pg, fnd(pg, bn))
+			continue
 		var why := press(fnd(pg, bn))
 		await ff(4)
 		var l1 := int(UiApi.laws(s).get("levy", 0))
@@ -403,10 +473,18 @@ func t_laws() -> void:
 		await ff(4)
 		var laws := UiApi.laws(s)
 		var miss: Array = []
+		var held: Array = []
 		for k in p[2]:
+			if charter_locked(String(k)):       # refused post-charter by design (checked above); held, not a miss
+				held.append(String(k))
+				continue
 			if str(laws.get(k, "")) != str(p[2][k]):
 				miss.append("%s=%s want %s" % [k, str(laws.get(k, "")), str(p[2][k])])
 		var lit: bool = fnd(pg, bn) != null and fnd(pg, bn).button_pressed
+		if not held.is_empty():
+			check(why == "" and miss.is_empty(), "laws", bn, "post-charter: every law the charter leaves open set (%s held by the economy)" % ",".join(held),
+				"%s %s" % [why, ", ".join(miss) if not miss.is_empty() else "open laws match; lit=%s" % str(lit)])
+			continue
 		check(why == "" and miss.is_empty() and lit, "laws", bn, "every law of the preset in the sim, button lit",
 			"%s lit=%s %s" % [why, str(lit), ", ".join(miss) if not miss.is_empty() else "laws match"])
 
@@ -655,6 +733,15 @@ func t_bounties() -> void:
 		check(why == "" and before != after, "bounties", String(st[0]), "%s changes by %d" % [st[1], st[2]],
 			"%s '%s' -> '%s'" % [why, before, after])
 	var n0 := UiApi.bounty_rows(s).size()
+	if charter_locked("bounty"):
+		toast_clear()
+		var whyp := press(g.bounty_post)
+		await ff(4)
+		var tst := toast_now()
+		await settle()
+		refused_rows("bounties", "Post bounty" if whyp == "" else "Post bounty (" + whyp + ")", "bounty",
+			UiApi.bounty_rows(s).size() == n0, tst, pg, g.bounty_post, await shot("bounty_refused"))
+		return
 	var why := press(g.bounty_post)
 	await ff(4)
 	var rows := UiApi.bounty_rows(s)
@@ -1069,47 +1156,101 @@ func e_business() -> void:
 		if String(l.text) == pg.CREW_NAME:
 			crew = "camp crew row present"
 	var hv := int(head.substr(12).replace(",", "")) if head != "" else -1
+	var sn0 := _snap()
+	var filled := 0
+	for v in ((sn0.get("labor", {}) as Dictionary).get("public", []) as Array):
+		filled += int(v)
+	var posts := 0
+	for r in ((sn0.get("gov", {}) as Dictionary).get("pub_jobs", []) as Array):
+		for k in [2, 3, 4]:
+			posts += int(r[k]) if r.size() > k else 0
 	check(hv == sum, "econ business", "Public jobs total", "'Public jobs N' = sum of the public rows",
-		"'%s' vs rows %d (%s)" % [head, sum, crew], await shot("business_public"))
+		"'%s' vs rows %d (%s); sim: header = labor.public (filled) %d, rows = gov.pub_jobs (posts) %d" % [head, sum, crew,
+		filled, posts], await shot("business_public"))
 	# select a firm, Nationalise, then Privatise it back
 	var firms: Array = pg.find_children("Firm_*", "Button", true, false)
 	if firms.is_empty():
 		row("SKIP", "econ business", "Nationalise", "a firm to select", "no firm rows")
 		return
-	var fb = firms[0]
+	# Nationalise = the state buys the firm out (government.gd nationalize: gov stake -> 100 %, treasury pays fair value
+	# + 15 %); the firm keeps its status and is not a pub_jobs row. Pick a private, running firm.
+	var snap := _snap()
+	var fb = null
+	for f in firms:
+		var id := int(String(f.name).substr(5))
+		if EUI.firm_col(snap, id, "state") == 0 and EUI.firm_col(snap, id, "status") == DE.FS_ACTIVE:
+			fb = f
+			break
+	if fb == null:
+		row("SKIP", "econ business", "Nationalise", "a private running firm", "none of %d rows" % firms.size())
+		return
 	var fid := int(String(fb.name).substr(5))
 	press(fb)
 	await settle()
-	var snap := _snap()
-	var st0 := EUI.firm_col(snap, fid, "status")
-	var w0 := EUI.firm_col(snap, fid, "workers")
-	var bl0 := EUI.firm_col(snap, fid, "bldg")
+	snap = _snap()
 	var t0 := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
-	var pj0 := _pub_has(snap, bl0)
 	var why := press(fnd(pg, "Nationalise"))
 	await ff(2 * HOUR)
-	snap = _snap()
-	var st1 := EUI.firm_col(snap, fid, "status")
-	var t1 := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
-	var pj1 := _pub_has(snap, bl0)
-	var sh: String = await shot("business_nationalised")
-	check(why == "" and (pj1 and not pj0 or st1 != st0) and t1 != t0, "econ business", "Nationalise",
-		"firm #%d becomes public (in pub_jobs, status changes), treasury pays" % fid,
-		"%s status %d->%d, workers %d->%d, building #%d in pub_jobs %s->%s, treasury %s->%s, status line '%s'" % [why,
-		st0, st1, w0, EUI.firm_col(snap, fid, "workers"), bl0, str(pj0), str(pj1), EUI.money(snap, t0), EUI.money(snap, t1),
-		_short(String(main.econ_screen.status_label.text))], sh)
 	await settle()
-	var pb = fnd(pg, "Privatise_%d" % bl0)
+	snap = _snap()
+	var state1 := EUI.firm_col(snap, fid, "state")
+	var stake1 := EUI.firm_col(snap, fid, "gov_stake")
+	var t1 := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
+	var nb = fnd(pg, "Nationalise")
+	var sh: String = await shot("business_nationalised")
+	check(why == "" and state1 == 1 and t1 < t0 and (nb == null or not nb.is_visible_in_tree()), "econ business", "Nationalise",
+		"firm #%d state-owned (stake 100%%), treasury pays, Nationalise no longer offered" % fid,
+		"%s state=%d stake=%d bp, treasury %s->%s, Nationalise visible=%s, status line '%s'" % [why, state1, stake1,
+		EUI.money(snap, t0), EUI.money(snap, t1), str(nb != null and nb.is_visible_in_tree()),
+		_short(String(main.econ_screen.status_label.text))], sh)
+	# Privatise the state company back (PrivatiseFirm shows when the firm is state-owned AND the snapshot has its bldg)
+	var pf = fnd(pg, "PrivatiseFirm")
+	var pfv: bool = pf != null and pf.is_visible_in_tree()
+	if state1 == 1:
+		check(pfv, "econ business", "PrivatiseFirm", "a state-owned company offers Privatise",
+			"shown" if pfv else "hidden: page_business.gd:413 needs firms.bldg >= 0, the sim's firm snapshot has no 'bldg' column (firms.gd ~1027; only tools/econ_ui_fake.gd has it)", sh)
+	if pfv:
+		var t1b := int((_snap().get("ind", {}) as Dictionary).get("treasury", 0))
+		var whyf := press(pf)
+		await ff(2 * HOUR)
+		snap = _snap()
+		var t2f := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
+		check(whyf == "" and EUI.firm_col(snap, fid, "state") == 0 and t2f > t1b, "econ business", "PrivatiseFirm (sold)",
+			"firm #%d private again, treasury gets the price" % fid, "%s state=%d treasury %s->%s, status '%s'" % [whyf,
+			EUI.firm_col(snap, fid, "state"), EUI.money(snap, t1b), EUI.money(snap, t2f),
+			_short(String(main.econ_screen.status_label.text))], await shot("business_privatised"))
+	# Privatise a public building (Public view, Privatise_<bldg>): it leaves pub_jobs, the owners pay the treasury
+	press(fnd(pg, "View_public"))
+	await settle()
+	var pbs: Array = pg.find_children("Privatise_*", "Button", true, false)
+	var pb = null
+	for x in pbs:
+		if x.is_visible_in_tree() and not x.disabled:
+			pb = x
+			break
 	if pb == null:
-		pb = fnd(pg, "PrivatiseFirm")
+		row("SKIP", "econ business", "Privatise_<bldg>", "a public building to sell", "%d Privatise buttons, none live" % pbs.size())
+		return
+	var bl := int(String(pb.name).substr(10))
+	snap = _snap()
+	var tp0 := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
+	var pj0 := _pub_has(snap, bl)
 	var why2 := press(pb)
 	await ff(2 * HOUR)
+	await settle()
 	snap = _snap()
-	var pj2 := _pub_has(snap, bl0)
-	var t2 := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
-	check(why2 == "" and not pj2 and t2 != t1, "econ business", "Privatise", "building #%d leaves the public payroll, treasury gets the price" % bl0,
-		"%s in pub_jobs %s, treasury %s->%s" % [why2, str(pj2), EUI.money(snap, t1), EUI.money(snap, t2)],
-		await shot("business_privatised"))
+	var pj2 := _pub_has(snap, bl)
+	var tp2 := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
+	var stl := String(main.econ_screen.status_label.text)
+	var sh2: String = await shot("business_privatised_public")
+	if why2 == "" and pj2 and (stl.to_lower().contains("cannot") or stl.to_lower().contains("nobody")):
+		row("UNCLEAR", "econ business", "Privatise_%d" % bl, "building leaves pub_jobs, treasury gets the price",
+			"sim refused with a reason: '%s' (pub_jobs %s->%s)" % [_short(stl), str(pj0), str(pj2)], sh2)
+	else:
+		check(why2 == "" and pj0 and not pj2 and tp2 > tp0 and fnd(pg, "Privatise_%d" % bl) == null, "econ business",
+			"Privatise_%d" % bl, "building leaves pub_jobs and the list, treasury gets the price",
+			"%s pub_jobs %s->%s, treasury %s->%s, status '%s'" % [why2, str(pj0), str(pj2), EUI.money(snap, tp0),
+			EUI.money(snap, tp2), _short(stl)], sh2)
 
 func _pub_has(snap: Dictionary, bldg: int) -> bool:
 	for r in (snap.get("gov", {}) as Dictionary).get("pub_jobs", []):
@@ -1128,6 +1269,9 @@ func e_officials() -> void:
 	press(rb)
 	await settle()
 	var filled0 := _office(rid)
+	if filled0.is_empty():                        # never let Hire/Fire pass on an office the snapshot does not list
+		row("FAIL", "econ officials", String(rb.name), "office %s in the snapshot" % rid, "not found")
+		return
 	var hire = fnd(pg, "Hire_0")
 	if not bool(filled0.get("filled", false)):
 		var why := press(hire)
@@ -1148,7 +1292,7 @@ func e_officials() -> void:
 
 func _office(rid: String) -> Dictionary:
 	for r in (_snap().get("officials", {}) as Dictionary).get("roles", []):
-		if String(r.get("role", "")) == rid or str(r.get("id", "")) == rid:
+		if str(r.get("id", "")) == rid or str(r.get("role", "")) == rid:   # role is the int index, id the "governor" name
 			return r
 	return {}
 
@@ -1184,10 +1328,11 @@ func e_contracts() -> void:
 	var cn: Array = pg.find_children("Cancel_*", "Button", true, false)
 	if not cn.is_empty():
 		var n2 := _n_contracts()
+		var cname := String(cn.back().name)       # the row is rebuilt (freed) after the press
 		var why3 := press(cn.back())
 		await ff(4)
 		row("PASS" if why3 == "" and _n_contracts() != n2 else ("NOEFFECT" if why3 == "" else "FAIL"), "econ contracts",
-			String(cn.back().name), "cancels it", "%s contracts %d -> %d" % [why3, n2, _n_contracts()])
+			cname, "cancels it", "%s contracts %d -> %d" % [why3, n2, _n_contracts()])
 	var ab = fnd(pg, "Auto")
 	if ab != null:
 		var why4 := press(ab)
