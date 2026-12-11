@@ -543,6 +543,7 @@ const CitSchools = preload("res://sim/citizens/schools.gd")
 const CitHousing = preload("res://sim/citizens/housing.gd")
 const CitGov = preload("res://sim/citizens/gov.gd")
 const CitHost = preload("res://sim/citizens/host_colony.gd")
+const CitArms = preload("res://sim/army/arms.gd")
 
 static func _jobs() -> String:
 	var out: Array = ["## Wage jobs, skills, schools and houses (only in worlds with \"Wage jobs\" on)", ""]
@@ -568,8 +569,8 @@ static func _jobs() -> String:
 	for k in DC.QUAL_OF_KIND:
 		quals.append("%s: %s" % [building_name(String(k)), CitUi.needs_text(String(k))])
 	out.append("- Most jobs are open to anyone. These need a skill level and/or a credential: %s. \"Or\" means either one is enough; \"and\" means both. The same rule applies to family hands, hires and the works crew, at public and private buildings alike." % "; ".join(quals))
-	out.append("- Credentials: the %s certificate (from a school) and three university degrees: %s. A new world starts with nobody holding a degree, and a university lecturer must hold one; the research hut, school and clinic need schooled workers, so they stay empty until someone with the %s certificate takes the job." % [DC.CRED_NAMES[0], DC.CRED_NAMES[0], ", ".join(DC.CRED_NAMES.slice(1))])
-	out.append("- An %s or %s needs one hand with the Engineering degree; without one it runs at %d%%. An engineer on staff also adds %d to the quality of what it makes (quality is the staff's skill level; arms of quality 75+ are the best grade, 50+ the middle one)." % [building_name(DC.LEAD_ENG_KINDS[0]), building_name(DC.LEAD_ENG_KINDS[1]), DC.LEAD_MISSING_PCT, DC.QUALITY_ENG_BONUS])
+	out.append("- Credentials: the %s certificate (from a school) and three university degrees: %s. A new world starts with nobody holding a degree, and a university lecturer must hold one; the research hut, school and clinic need schooled workers, so they stay empty until someone with the %s certificate takes the job." % [DC.CRED_NAMES[0], ", ".join(DC.CRED_NAMES.slice(1)), DC.CRED_NAMES[0]])
+	out.append("- An %s or %s needs one hand with the Engineering degree; without one it runs at %d%%. An engineer on staff also adds %d to the quality of what it makes (quality is the staff's skill level; arms of quality %d+ are the best grade, %d+ the middle one)." % [building_name(DC.LEAD_ENG_KINDS[0]), building_name(DC.LEAD_ENG_KINDS[1]), DC.LEAD_MISSING_PCT, DC.QUALITY_ENG_BONUS, CitArms.GRADE_SUPERIOR_Q, CitArms.GRADE_FINE_Q])
 	out.append("- Placing a worker who does not qualify (Move, Add crew) is refused with a message such as \"%s\"" % CitHost.qual_why("school"))
 	out.append("")
 	out.append("Openings, hiring and wages:")
