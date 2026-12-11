@@ -49,13 +49,15 @@ static func code(sim, b: Dictionary) -> int:
 	var own := int(b.get("own", 0))
 	return -1 if own == 0 else ViewApi.crest(sim, own)
 
-## The ownership line ("" when citizens are off).
+## The ownership line. A private thing says whose it is in both modes (v0.2.1 arms2: with citizens off a family
+## arms shop's owner id is its family number, ViewApi.crest). The public line only with citizens on: with them off
+## everything else is the government's and there is no works crew to name, so it stays "".
 static func own_line(sim, b) -> String:
-	if b == null or ViewApi.cit(sim) == null:
+	if b == null:
 		return ""
 	var k := code(sim, b)
 	if k < 0:
-		return OwnMarks.PUBLIC_LINE
+		return OwnMarks.PUBLIC_LINE if ViewApi.cit(sim) != null else ""
 	return OwnMarks.PRIVATE_GONE_LINE if k == 0 else OwnMarks.PRIVATE_LINE % k
 
 ## Why the works crew can't work a thing ("" when it is public or citizens are off).
@@ -67,12 +69,20 @@ static func crew_line(sim, b) -> String:
 		return ""
 	return OwnMarks.CREW_NO_GONE_LINE if k == 0 else OwnMarks.CREW_NO_LINE % k
 
-## text with the ownership line on top (text unchanged when citizens are off). ui/colony_hud.gd show_building.
+## text with the ownership line on top (own_line: a private thing in both modes, a public one with citizens on only).
+## ui/colony_hud.gd show_building; the only place the building panel gets the line (arms shops included).
 static func with_own_line(sim, b, text: String) -> String:
 	var l := own_line(sim, b)
 	if l == "":
 		return text
 	return l if text == "" else l + "\n" + text
+
+## v0.2.1 arms2: the family number of the pennant colony_view flies on b (0 = none). Citizens off only: a private
+## building's family (ViewApi.crest, its owner id); public = none. Citizens on: 0 (citizen_view draws every mark).
+static func pennant_n(sim, b) -> int:
+	if b == null or int(b.get("own", 0)) == 0 or ViewApi.cit(sim) != null:
+		return 0
+	return maxi(0, ViewApi.crest(sim, int(b.own)))
 
 ## World mark scale at a zoom, for a footprint whose longer side is side tiles.
 static func mark_k(zoom: float, side: int) -> float:
