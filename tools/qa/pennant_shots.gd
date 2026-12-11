@@ -60,21 +60,26 @@ func _world() -> void:
 		ColonyArmy.arms_init(c)
 	if c.tech != null:
 		c.tech.unlock_all(true)
-	# An open patch near the landing (no trees or water in a 16 x 13 box), so the pennants read against grass.
+	var rows := [["smithy", 2, 0, 3], ["smithy", 3, 5, 3], ["smithy", 5, 10, 3],
+		["arsenal", 8, 0, 8], ["smithy", 0, 5, 8], ["arsenal", 0, 10, 8]]
+	# An open patch near the landing (no trees or water in a 16 x 13 box) where colonists can reach every shop, so the
+	# pennants read against grass; else any patch where all six can be placed.
 	var at := Vector2i(-1, -1)
-	for off: Vector2i in Colony._rings(60):
-		var x: int = c.home.x + off.x
-		var y: int = c.home.y + off.y
-		if _clear(c, x - 1, y - 1, 16, 13):
-			at = Vector2i(x, y)
+	for pass_n in 2:
+		for off: Vector2i in Colony._rings(60):
+			var x: int = c.home.x + off.x
+			var y: int = c.home.y + off.y
+			if (pass_n == 1 or _clear(c, x - 1, y - 1, 16, 13)) and _legal(c, x, y, rows):
+				at = Vector2i(x, y)
+				break
+		if at.x >= 0:
+			print("PEN patch at %s (%s)" % [at, "open grass" if pass_n == 0 else "not all open"])
 			break
 	if at.x < 0:
 		print("PEN no open patch")
 		return
 	var made: Array = []
 	var fam: Array = []
-	var rows := [["smithy", 2, 0, 3], ["smithy", 3, 5, 3], ["smithy", 5, 10, 3],
-		["arsenal", 8, 0, 8], ["smithy", 0, 5, 8], ["arsenal", 0, 10, 8]]
 	for row in rows:
 		var x: int = at.x + int(row[2])
 		var y: int = at.y + int(row[3])
@@ -101,6 +106,12 @@ func _look(dx: int, dy: int) -> void:
 	var hx: int = (_at.x + dx) * Defs.SUB + Defs.SUB / 2
 	var hy: int = (_at.y + dy) * Defs.SUB + Defs.SUB / 2
 	s.hero_x = hx; s.prev_x = hx; s.hero_y = hy; s.prev_y = hy
+
+static func _legal(c, x: int, y: int, rows: Array) -> bool:
+	for row in rows:
+		if c.placement_error(String(row[0]), x + int(row[2]), y + int(row[3])) != "":
+			return false
+	return true
 
 static func _clear(c, x0: int, y0: int, w: int, h: int) -> bool:
 	for y in range(y0, y0 + h):
