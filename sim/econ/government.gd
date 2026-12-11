@@ -55,6 +55,9 @@ const PUB_LAG_BP := 2500             # public posts are refilled only while publ
 const PUB_ATTRITION_BP := 0          # below that the posts freeze at today's headcount (+ this bp a day left unfilled)
 const PUB_LF_MAX_BP := 10000         # the state never staffs more than a class's whole natural labour force (pop x participation)
 const PUB_SHED_BP := 100             # above it, 1 % of the class's public headcount a day is not kept on (cause POLICY)
+const PUB_YIELD_BP := 1000           # lane econ-balance: citizens town, at most 10 % of a class's public headcount a day
+                                    # gives way to family firms' unfilled posts (ECON_CONTRACT 3.1a step 5)
+const PUB_KEEP_BP := 5000            # ... never below half the class's public posts (the rows the handover left)
 
 ## Arrears groups (bit k of arrears_on) and the ledger tag each group's bill carries.
 const ARR_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.CONTRACT_PAY, DE.Tag.STATE_BUY, DE.Tag.SUBSIDY,
@@ -526,8 +529,12 @@ func _pub_posts(lab, c: int) -> void:
 	var cause := DE.Cause.WAGE_COST
 	var hh = econ().households
 	var cap: int = int(hh.pop(c)) * int(hh.part_bp[c]) / DE.BP * PUB_LF_MAX_BP / DE.BP
+	var y: int = _cit_yield(lab, c, have)
 	if have > cap:
 		want = mini(posted, maxi(cap, have - maxi(1, have * PUB_SHED_BP / DE.BP)))
+		cause = DE.Cause.POLICY
+	elif y > 0:
+		want = mini(posted, have) - y
 		cause = DE.Cause.POLICY
 	elif _pub_pay(c) * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
 		want = mini(posted, have - have * PUB_ATTRITION_BP / DE.BP)     # freeze (never a cut below headcount at 0)
@@ -549,6 +556,32 @@ func _pay_review(e) -> void:
 	pub_cpi = maxi(pub_cpi, cpi)
 
 ## Public posts of class c at the public buildings (pub_jobs).
+## Lane econ-balance (ECON_CONTRACT 3.1a step 5): in a citizens town (econ.cit_hand set by the handover) the state's
+## posts give way to the family firms. Public headcount never quits (QUIT_BP x 54 workers truncates to 0 a day) and
+## its posts were the camp's, so the skilled class sat in the state while the mill and the bakery (half skilled) could
+## not hire. When the firms' class-c posts left open after the day's match exceed the unemployed, the state lets go
+## of that many workers (at most PUB_YIELD_BP of its headcount a day, at least 1, never below PUB_KEEP_BP of its
+## posts); they are in the pool at the next match. Integer, account order; no new saved state. Elsewhere 0.
+func _cit_yield(lab, c: int, have: int) -> int:
+	var e = econ()
+	if e.cit_hand.is_empty():
+		return 0
+	var keep: int = _pub_auth(c) * PUB_KEEP_BP / DE.BP
+	if have <= keep:
+		return 0
+	var vac_n := 0
+	var n_acct: int = lab.em_want.size() / DE.WORK_CLS
+	for a in n_acct:
+		if a == DE.ACC_GOV:
+			continue
+		var i: int = a * DE.WORK_CLS + c
+		vac_n += maxi(0, int(lab.em_want[i]) - int(lab.em_work[i]))
+	var hh = e.households
+	vac_n -= maxi(0, int(hh.lf_c[c]) - int(hh.emp_c[c]))
+	if vac_n <= 0:
+		return 0
+	return mini(mini(vac_n, maxi(1, have * PUB_YIELD_BP / DE.BP)), have - keep)
+
 func _pub_auth(c: int) -> int:
 	var auth := 0
 	for row in pub_jobs:
@@ -707,6 +740,14 @@ func _state_office(e, hst, r: int) -> void:
 	var got: int = m.take_filled(DE.ACC_GOV, g)
 	if got > 0:
 		_store(m, hst, r, g, got)
+	if _cit_private(e, g):
+		# Lane econ-balance (3.5a): what is still on sale from an earlier day comes back down to today's unmet demand
+		# whichever branch runs below (the reserve and band branches never trim the offer).
+		var over0: int = int(m.offered(DE.ACC_GOV, g)) - cit_unmet(e, g)
+		if over0 > 0:
+			var back0: int = m.withdraw(DE.ACC_GOV, g, over0)
+			if back0 > 0:
+				_store(m, hst, r, g, back0)
 	var stock: int = hst.econ_stock(r)
 	var tgt: int = reserve[r]
 	if stock < tgt:
@@ -732,11 +773,55 @@ func _state_office(e, hst, r: int) -> void:
 				_store(m, hst, r, g, back2)
 			return
 		var keep: int = maxi(1, F.mulbp(stock - tgt, STATE_SELL_BP))
+		if _cit_private(e, g):
+			# Lane econ-balance (ECON_CONTRACT 3.5a): in a citizens town the office never undercuts the families' own
+			# firms. Sales split pro rata by units on offer, so the public stockpile took most of every sale and its
+			# cover sank the price: farms, mill, woodcutters and the rest mothballed. It offers only the demand the
+			# firms leave unmet (a day's demand less what they have on offer and plan to make in a day).
+			keep = mini(keep, cit_unmet(e, g))
+			var over: int = int(m.offered(DE.ACC_GOV, g)) - keep
+			if over > 0:
+				var back3: int = m.withdraw(DE.ACC_GOV, g, over)
+				if back3 > 0:
+					_store(m, hst, r, g, back3)
 		var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
 		if add > 0:
 			var x: int = hst.econ_remove(r, add)
 			if x > 0:
 				m.supply_add(DE.ACC_GOV, g, x)
+
+## Lane econ-balance (ECON_CONTRACT 3.5a): units of g a day's demand leaves for the state office in a citizens town:
+## the day's demand (households, inputs, building, export; the daily EMA, or today's orders so far when larger: right
+## after the charter the EMA is still empty, and sales are capped by what is on offer, so neither sales nor the unfilled
+## share alone can see demand that nothing supplied) less the firms' units on offer and their planned output for a day.
+## Integer, reads existing fields only.
+func cit_unmet(e, g: int) -> int:
+	var m = e.market
+	var fm = e.firms
+	var dem := 0
+	var today := 0
+	for k in DE.CAT_COUNT:
+		if k == DE.CAT_GOV:
+			continue
+		dem += int(m.dem_cat[g * DE.CAT_COUNT + k])
+		today += int(m.dcat_d[g * DE.CAT_COUNT + k])
+	dem = maxi(dem, today)
+	var firm_q: int = int(m.supply(g)) - int(m.offered(DE.ACC_GOV, g))
+	for si in fm.s_g.size():
+		if int(fm.s_g[si]) == g:
+			firm_q += int(fm.sector_rate_h(si)) * DE.HOURS_PER_DAY
+	return maxi(0, dem - firm_q)
+
+## Lane econ-balance: true in a citizens town (after the charter handover) when a private firm makes good g (live or
+## mothballed: a mothballed firm reopens into the same market). Other towns keep the model 3.5 office unchanged.
+func _cit_private(e, g: int) -> bool:
+	if e.cit_hand.is_empty():
+		return false
+	var fm = e.firms
+	for si in fm.s_g.size():
+		if int(fm.s_g[si]) == g and fm.producers(si) > 0:
+			return true
+	return false
 
 ## Goods the state received (purchases, contract deliveries): into colony storage when the good is a stage resource
 ## and there is room, else back on sale (never lost). Goods with no stage resource are used up by public services.

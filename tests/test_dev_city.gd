@@ -1,0 +1,236 @@
+extends RefCounted
+## Lane exchange-start (sim/dev_city.gd): the dev-only "Developed city" survival start: every tech, one of every
+## buildable kind, the citizens charter signed, the stock exchange open after a real econ history, finite stocks;
+## same seed = same city; saves round-trip; the title shows the start only in dev builds (game/dev_build.gd).
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Tech = preload("res://sim/tech.gd")
+const Commands = preload("res://sim/commands.gd")
+const DevCity = preload("res://sim/dev_city.gd")
+const DevBuild = preload("res://game/dev_build.gd")
+const Walls = preload("res://sim/army/walls.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const TitleMenu = preload("res://ui/title_menu.gd")
+const UiPrefs = preload("res://ui/ui_prefs.gd")
+
+const SEED := 4242
+const CREATE_BUDGET_MS := 15000     # the brief's bar for creation on the cloud runner
+
+static var _a = null                # the city built once for the pure tests (built on first use)
+static var _ar: Dictionary = {}
+
+## A citizens world (as main.new_sim: Chill), then the Developed city. Returns [sim, setup result].
+static func _city(seed: int) -> Array:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new(); s.new_game(seed)
+	Sim.citizens_new_worlds = false
+	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
+	var r: Dictionary = DevCity.setup_new(s)
+	return [s, r]
+
+static func _built() -> Array:
+	if _a == null:
+		var got := _city(SEED)
+		_a = got[0]
+		_ar = got[1]
+	return [_a, _ar]
+
+## v0.2.1: "every tech" = the v0.2.0 tree (Tech.BASE_NODE_COUNT; QA "complete"); the modern nodes are optional and the
+## Developed city keeps unlock_all() without them (no modern building is placed there).
+static func _all_tech(s) -> bool:
+	return s.colony.tech.base_done() == Tech.BASE_NODE_COUNT
+
+## Every buildable kind (colony catalogs + army catalog) missing from the colony: buildings, wall pieces, traps.
+static func _absent(s) -> Array:
+	var c = s.colony
+	var have := {}
+	for b in c.buildings:
+		have[String(b.kind)] = true
+	for i in c.walls.n:
+		have[String(Walls.KINDS[c.walls.kind[i]])] = true
+	var out: Array = []
+	for k in Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3 + Defs.CATALOG_ORDER_ARMY:
+		if have.has(k):
+			continue
+		if k == "spike_trap" and _has_trap(s):
+			continue
+		out.append(k)
+	return out
+
+static func _has_trap(s) -> bool:
+	if s.defences == null:
+		return false
+	var h: Vector2i = s.colony.home
+	for y in range(h.y - Defs.COLONY_RADIUS, h.y + Defs.COLONY_RADIUS):
+		for x in range(h.x - Defs.COLONY_RADIUS, h.x + Defs.COLONY_RADIUS):
+			if s.defences.has_trap(posmod(x, Defs.WORLD_W), y):
+				return true
+	return false
+
+## Keys (two levels deep: "colony/stock", "econ/...") whose JSON differs between two to_dict() snapshots.
+static func _diff_keys(a: Dictionary, b: Dictionary, pre: String = "", depth: int = 0) -> Array:
+	var out: Array = []
+	var keys := {}
+	for k in a:
+		keys[k] = true
+	for k in b:
+		keys[k] = true
+	for k in keys:
+		var x = a.get(k)
+		var y = b.get(k)
+		if JSON.stringify(x) == JSON.stringify(y):
+			continue
+		if depth < 2 and x is Dictionary and y is Dictionary:
+			out.append_array(_diff_keys(x, y, pre + str(k) + "/", depth + 1))
+		else:
+			out.append(pre + str(k))
+		if out.size() > 12:
+			break
+	return out
+
+static func _listed(e) -> int:
+	var sp: Dictionary = e.exchange.snapshot_part()
+	var l = sp.get("listed", 0)
+	return (l as Array).size() if l is Array else int(l)
+
+## The Exchange page's columns (lane exchange-cols): every listed stock carries eps, prev (last close), hist[] and
+## gov_pct; the chart has shape (some stock has more than 1 distinct close); a quarter review has passed since the
+## first listings, so some stock carries div_bp.
+func _check_exchange_cols(t, e) -> void:
+	var stocks: Array = e.exchange.snapshot_part().get("stocks", [])
+	var keys_ok := not stocks.is_empty()
+	var shaped := 0
+	var with_div := 0
+	var pts := 0
+	for st in stocks:
+		keys_ok = keys_ok and st.has("eps") and st.has("prev") and st.has("hist") and st.has("gov_pct") and int(st.prev) > 0
+		var h: Array = st.get("hist", [])
+		var seen := {}
+		for v in h:
+			seen[int(v)] = true
+		pts = maxi(pts, h.size())
+		if seen.size() > 1:
+			shaped += 1
+		if st.has("div_bp"):
+			with_div += 1
+	t.check(keys_ok, "every stock has eps / prev / hist / gov_pct (%d stocks)" % stocks.size())
+	t.check(shaped > 0, "price charts have shape: %d of %d stocks with >1 distinct close (longest %d points)" % [shaped, stocks.size(), pts])
+	t.check(with_div > 0, "dividend yield known for %d of %d stocks" % [with_div, stocks.size()])
+	for st in stocks:
+		print("dev_city exch: %s price %d prev %d eps %d div_bp %s gov_pct %d hist %d pts" % [String(st.sym), int(st.price),
+			int(st.prev), int(st.eps), str(st.get("div_bp", "-")), int(st.gov_pct), (st.hist as Array).size()])
+
+func test_dev_city_built(t) -> void:
+	var got := _built()
+	var s = got[0]
+	var r: Dictionary = got[1]
+	var c = s.colony
+	t.check(String(r.get("charter", "x")) == "", "charter signed: '%s'" % String(r.get("charter", "x")))
+	t.check((r.get("missed", []) as Array).is_empty(), "every planned kind placed (missed %s)" % str(r.get("missed")))
+	t.check(_absent(s).is_empty(), "one of every buildable kind (absent %s)" % str(_absent(s)))
+	t.check(_all_tech(s), "every tech researched")
+	t.check(not c.sandbox and not c.instant_build, "a survival world: no sandbox rules, building takes work")
+	t.check(c.cit != null and c.econ != null and c.econ.chartered(), "citizens world, chartered economy")
+	t.check(c.econ.exchange.is_open, "stock exchange open (opened on econ day %d of %d run)" % [int(r.get("open_day", -1)), int(r.get("econ_days", 0))])
+	t.check(_listed(c.econ) >= 3, "at least 3 listed companies (%d)" % _listed(c.econ))
+	_check_exchange_cols(t, c.econ)
+	var people := int(r.get("people", 0))
+	t.check(people * 5 >= 1500 and c.agents.size() >= people, "~1,500+ econ citizens (%d colonists)" % people)
+	t.check(c.housing_capacity() >= people, "beds for everyone (%d beds, %d people)" % [c.housing_capacity(), people])
+	var meals: int = Defs.DAY_TICKS / Defs.EAT_INTERVAL * DevCity.SUPPLY_DAYS * people
+	var food := int(c.stock[Defs.Res.FOOD])
+	t.check(food >= meals and food <= meals * 2, "two weeks of food, finite: %d (two weeks = %d)" % [food, meals])
+	for res in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
+		t.check(int(c.stock[res]) >= DevCity.BUILD_GOODS, "building goods on hand: %d %s" % [int(c.stock[res]),
+			Defs.RES_NAMES[res]])
+	t.check(int(c.econ.gov.reserve[Defs.Res.FOOD]) >= meals, "the state keeps the food (reserve %d)" % int(c.econ.gov.reserve[Defs.Res.FOOD]))
+	t.check(c.capacity() < 1000000, "finite storage (%d)" % c.capacity())
+	t.check(c.stock_total() * 100 <= c.capacity() * DevCity.FILL_MAX_PCT, "storage not full: %d of %d" % [c.stock_total(), c.capacity()])
+	t.check(c.cit.check_ledger() == "", "ledger balances: %s" % c.cit.check_ledger())
+	var ms: int = int((r.get("ms", {}) as Dictionary).get("total", -1))
+	print("dev_city: created in %d ms (place %s, people %s, charter %s, econ %s), exchange open day %d, %d econ days" % [
+		ms, str(r.ms.get("place")), str(r.ms.get("people")), str(r.ms.get("charter")), str(r.ms.get("econ")),
+		int(r.get("open_day", -1)), int(r.get("econ_days", 0))])
+	t.check(ms >= 0 and ms <= CREATE_BUDGET_MS, "created within %d ms (%d)" % [CREATE_BUDGET_MS, ms])
+
+func test_dev_city_deterministic_and_saves(t) -> void:
+	var a = _built()[0]
+	var b = _city(SEED)[0]
+	t.check(a.state_hash() == b.state_hash(), "same seed, same city (hash at creation)")
+	var v = Sim.new(); v.from_dict(JSON.parse_string(JSON.stringify(a.to_dict())))
+	t.check(v.state_hash() == a.state_hash(), "same hash after a save round trip")
+	t.check(v.colony.econ != null and v.colony.econ.exchange.is_open and _listed(v.colony.econ) == _listed(a.colony.econ), "exchange still open with the same listings after load")
+	t.check(not v.colony.sandbox and v.colony.cit.check_ledger() == "", "loaded city: survival, ledger balances")
+	for i in 800:   # past an econ hour (750 ticks): the city runs on and the loaded copy stays in step
+		a.step()
+		v.step()
+	t.check(a.state_hash() == v.state_hash(), "loaded city runs on identically (800 ticks)")
+	t.check(a.colony.cit.check_ledger() == "", "ledger after 800 ticks: %s" % a.colony.cit.check_ledger())
+
+func scene_test_dev_city_title_dev_only(t) -> void:
+	DevBuild.force_dev_starts = false
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(t.tmp_dir + "devcity_worlds/")
+	var p = UiPrefs.new()
+	p.path = t.tmp_dir + "devcity_prefs.cfg"
+	m.prefs = p
+	m.version_text = "test build"
+	t.root.add_child(m)
+	m.open()
+	m.show_page("create")
+	var row = m.find_child("SurvivalStartRow", true, false)
+	t.check(row != null and not row.visible, "release build: no Start row on a survival world")
+	m.back()
+	var id0: String = m.create_from_form("Plain", "11", Defs.Difficulty.CHILL, "", "survival", "town", true, "city")
+	t.check(not m.store.world_meta(id0).has("dev_start"), "release build: a city pick is ignored (no dev_start key)")
+	DevBuild.force_dev_starts = true
+	m.show_page("create")
+	m.set_world_type("survival")
+	t.check(row.visible and m.find_child("SvStart_Developedcity(everythingbuilt)", true, false) != null, "dev build: Start row with the Developed city")
+	m.set_survival_start("city")
+	t.check(not m.find_child("CitizensRow", true, false).visible, "city: the Citizens toggle hides (always citizens)")
+	m.set_world_type("sandbox")
+	t.check(not row.visible, "sandbox: the survival Start row hides")
+	m.back()
+	var id: String = m.create_from_form("City", "12", Defs.Difficulty.CHILL, "", "survival", "town", true, "city")
+	var meta: Dictionary = m.store.world_meta(id)
+	t.check(String(meta.get("dev_start", "")) == "city" and not meta.has("world_type"), "dev build: meta dev_start=city, a survival world: %s" % meta)
+	var id2: String = m.create_from_form("Fresh", "13", Defs.Difficulty.CHILL)
+	t.check(not m.store.world_meta(id2).has("dev_start"), "a fresh landing writes no dev_start key")
+	DevBuild.force_dev_starts = false
+	m.get_parent().remove_child(m)
+	m.free()
+
+func scene_test_dev_city_main_lands(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "devcity_saves/"
+	m.worlds_dir = t.tmp_dir + "devcity_main_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m.prefs.citizens = false   # the city is a citizens world whatever the setting
+	var meta: Dictionary = m.world_store.create_world("City", SEED + 1, Defs.Difficulty.CHILL, "")
+	meta["dev_start"] = "city"
+	m.world_store.save_meta(meta)
+	t.check(m._land_new_world(String(meta.id)) == "", "main: the city lands and saves")
+	var c = m.sim.colony
+	t.check(c.cit != null and c.econ != null and c.econ.exchange.is_open and not c.sandbox, "main: citizens city with the exchange open")
+	var eco: int = m.menus.slot_of("economy")
+	t.check(m.menus.is_unlocked(eco), "main: the Economy slot is open")
+	var card = m._busy_card("Building the developed city...")
+	t.check(card != null and card.is_inside_tree(), "busy card shows")
+	card.free()
+	var h: int = m.sim.state_hash()
+	var d0: Dictionary = JSON.parse_string(JSON.stringify(m.sim.to_dict()))
+	t.check(m.play_world(String(meta.id)) and m.sim.colony.econ != null and m.sim.colony.econ.exchange.is_open, "reloaded city: exchange still open")
+	var d1: Dictionary = JSON.parse_string(JSON.stringify(m.sim.to_dict()))
+	# The world itself round-trips through the real save path; only the pending command queue may differ (commands
+	# main queues on entering a world, applied at the next step), so it is shown, not checked.
+	var diff: Array = _diff_keys(d0, d1)
+	diff.erase("queue")
+	t.check(diff.is_empty(), "reloaded city: same world (differs: %s)" % [diff])
+	if m.sim.state_hash() != h:
+		print("dev_city: reload queue before %s after %s" % [JSON.stringify(d0.get("queue")), JSON.stringify(d1.get("queue"))])
+	m.prefs.citizens = true
+	m.queue_free()

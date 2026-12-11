@@ -92,6 +92,8 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 	var st: int = army.state[u]
 	if st == AD.St.DOWNED or st == AD.St.ROUT:
 		return "that soldier cannot climb in now"
+	if int(army.wet[u]) != 0:
+		return "that soldier is swimming"
 	if defences.garrison_tower(u) >= 0:
 		return "already in a tower"
 	var w = defences.walls
@@ -159,6 +161,7 @@ static func put(army, u: int, tx: int, ty: int) -> void:
 		army.conc[u] = army.los.conceal(tx, ty)
 	army.x[u] = px
 	army.y[u] = py
+	army.wet[u] = 1 if army.los.tile(tx, ty) == Defs.Terrain.WATER else 0   # put lands on walkable ground (dry)
 	army.gx[u] = px
 	army.gy[u] = py
 	army.spatial.move(u, px, py)

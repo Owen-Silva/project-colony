@@ -38,7 +38,7 @@ static func crew(sim) -> Dictionary:
 		return {}
 	var c = cit(sim)
 	return {"slots": int(c.gov.crew_slots), "pay": int(c.gov.crew_pay), "hired": c.crew_ids().size(),
-		"max": DC.CREW_SLOTS_MAX}
+		"max": DC.CREW_SLOTS_MAX, "places": int(c.crew_places())}
 
 ## Unfinished public sites (owner 0), ascending id: [{id, kind, x, y, progress, build}]. The crew and the hero are the
 ## only builders allowed on them (host site permission filter), so with no crew they wait for the hero.

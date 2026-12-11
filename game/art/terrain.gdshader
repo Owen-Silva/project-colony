@@ -7,26 +7,30 @@ shader_type canvas_item;
 // mountain tiles above a non-mountain tile become a cliff face. Pixels are quantised to the
 // 32 px/tile art grid at zoom >= 1 (crisp); below 1x the ground is mip-sampled (strategy view).
 // Variants (terrain_material.gd shader_for): NO_SHEETS compiles the cliff-sheet code out and NO_SLOTS makes every
-// id draw slot 0's water / cliff looks, for materials that never use them (a gen 1 world: both). Same pixels;
+// id draw row 0's water / cliff looks, for materials that never use them (a gen 1 world: both). Same pixels;
 // branches that never run still cost on llvmpipe and weak GPUs when compiled in.
 
 uniform sampler2DArray ground : filter_nearest_mipmap, repeat_enable;
-uniform int layer_of[64];          // material id -> ground layer (0-15 = terrain ids, 16+ = planet biomes)
-uniform float prio[64];            // material id -> stacking priority (higher spills over lower)
-uniform float spread[64];          // px a material spills into lower neighbours
-uniform float wobble[64];          // px of edge noise
-uniform vec4 edge_col[64];         // outline colour of a material's edge
-uniform int kind_of[64];           // material id -> Biomes.Kind (4 = water, 5 = high ground; edit kinds get 7)
-const int K_WATER = 4;
-const int K_HIGH = 5;
-// The same water / high-ground kinds as bit masks (bit id & 31 of _lo for ids 0-31, _hi for 32-63; set with kind_of
-// by terrain_material.gd): the per-pixel kind tests are ALU, not uniform-array reads (llvmpipe gathers per lane).
+// Material ids 0-127 (BIOMES_CONTRACT.md section 7): 0-15 = terrain ids (row 0), 16 + 8 x (row - 1) + kind.
+uniform int layer_of[128];         // material id -> ground layer (0-15 = terrain ids, 16+ = planet biomes)
+uniform float prio[128];           // material id -> stacking priority (higher spills over lower)
+uniform float spread[128];         // px a material spills into lower neighbours
+uniform float wobble[128];         // px of edge noise
+uniform vec4 edge_col[128];        // outline colour of a material's edge
+// The water / high-ground kinds (Biomes.Kind WATER / HIGH) as bit masks, bit id & 31 of word id >> 5 (_lo ids 0-31,
+// _hi 32-63, _lo2 64-95, _hi2 96-127; terrain_material.gd set_kinds): the per-pixel kind tests are ALU, never
+// uniform-array reads (llvmpipe gathers per lane).
 uniform int water_lo = 0;
 uniform int water_hi = 0;
+uniform int water_lo2 = 0;
+uniform int water_hi2 = 0;
 uniform int high_lo = 0;
 uniform int high_hi = 0;
-bool is_water(int id) { return (((id < 32 ? water_lo : water_hi) >> (id & 31)) & 1) != 0; }
-bool is_high(int id) { return (((id < 32 ? high_lo : high_hi) >> (id & 31)) & 1) != 0; }
+uniform int high_lo2 = 0;
+uniform int high_hi2 = 0;
+int word_of(int id, int a, int b, int c, int d) { return id < 64 ? (id < 32 ? a : b) : (id < 96 ? c : d); }
+bool is_water(int id) { return ((word_of(id, water_lo, water_hi, water_lo2, water_hi2) >> (id & 31)) & 1) != 0; }
+bool is_high(int id) { return ((word_of(id, high_lo, high_hi, high_lo2, high_hi2) >> (id & 31)) & 1) != 0; }
 uniform int cliff_layer = 10;
 uniform vec2 origin_tiles = vec2(0.0); // world tile of the map's top-left (noise continuity)
 uniform float zoom = 2.0;              // camera zoom (screen px per art px)
@@ -36,14 +40,14 @@ uniform vec4 deep_col : source_color = vec4(0.12, 0.25, 0.43, 1.0);
 uniform vec4 shadow_col : source_color = vec4(0.16, 0.09, 0.24, 0.30);
 uniform vec4 cliff_top_col : source_color = vec4(0.73, 0.67, 0.66, 1.0);
 uniform vec4 ink : source_color = vec4(0.11, 0.09, 0.16, 1.0);
-// Per planet biome slot 1-6 (index slot - 1) water and cliff looks (biome_bake.gd extras, the proof panels'
-// values); slot 0 (ids 0-15) keeps the scalars above / cliff_cells below. Read only inside the water and
+// Per material row 1-14 (index row - 1) water and cliff looks (biome_bake.gd extras, the proof panels'
+// values); row 0 (ids 0-15) keeps the scalars above / cliff_cells below. Read only inside the water and
 // cliff branches, never on the common land path.
-uniform int bio_cliff_layer[6];
-uniform int bio_cliff_cells[6];
-uniform vec4 bio_foam[6] : source_color;
-uniform vec4 bio_shallow[6] : source_color;
-uniform vec4 bio_cliff_top[6] : source_color;
+uniform int bio_cliff_layer[14];
+uniform int bio_cliff_cells[14];
+uniform vec4 bio_foam[14] : source_color;
+uniform vec4 bio_shallow[14] : source_color;
+uniform vec4 bio_cliff_top[14] : source_color;
 
 const float TILE = 32.0;
 const float PERIOD = 4096.0;   // noise period in px; divides the world width in px -> seamless wrap
@@ -73,18 +77,20 @@ float vnoise(vec2 p, float cell) {
 }
 
 // TEXTURE is only visible inside fragment(), so the id lookup is a macro.
-#define id_at(t) (int(texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r * 255.0 + 0.5) & 63)
+#define id_at(t) (int(texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r * 255.0 + 0.5) & 127)
 // OCEANS (gen 2): bit 7 of a water tile's texel = deep ocean (chunk_renderer._deep_mask bakes it).
 #define deep_at(t) (texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r > 0.5 ? 1.0 : 0.0)
 
 uniform int mirror_mask = 0;          // bit per layer 0-31: 64 px cells may be mirrored (breaks tiling)
-uniform int mirror_mask_hi = 0;       // the same for layers 32-63 (planet biome grounds)
+uniform int mirror_mask_hi = 0;       // the same for layers 32-63, _2 64-95, _3 96-127 (planet biome grounds)
+uniform int mirror_mask_2 = 0;
+uniform int mirror_mask_3 = 0;
 
 vec4 ground_px(int layer, vec2 wpx, float lod) {
 	vec2 uv = wpx / 64.0;   // materials are 64 px squares
 	if (lod <= 0.0) {
 		vec2 l = floor(mod(wpx, 64.0));
-		if ((((layer < 32 ? mirror_mask : (layer < 64 ? mirror_mask_hi : 0)) >> (layer & 31)) & 1) == 1) {
+		if (layer < 128 && ((word_of(layer, mirror_mask, mirror_mask_hi, mirror_mask_2, mirror_mask_3) >> (layer & 31)) & 1) == 1) {   // layers 128+: never mirrored
 			uint h = hash_u(uvec2(mod(floor(wpx / 64.0), PERIOD / 64.0)) + uvec2(7u, 3u));
 			if ((h & 1u) == 1u) l.x = 63.0 - l.x;
 			if ((h & 2u) == 2u) l.y = 63.0 - l.y;
@@ -100,12 +106,12 @@ vec4 ground_px(int layer, vec2 wpx, float lod) {
 // repeats on the tile grid; the pieces share their joint column, so any order is seamless.
 uniform int cliff_cells = 0;
 
-// Material id -> planet biome slot (0 = the shared ids 0-15; BIOMES_CONTRACT.md section 7), and that slot's
+// Material id -> its material row (0 = the shared ids 0-15; BIOMES_CONTRACT.md section 7), and that row's
 // cliff layer / sheet pieces.
 #ifdef NO_SLOTS
-int slot_of(int id) { return 0; }
+int row_of(int id) { return 0; }
 #else
-int slot_of(int id) { return id < 16 ? 0 : (id - 16) / 8 + 1; }
+int row_of(int id) { return id < 16 ? 0 : (id - 16) / 8 + 1; }
 #endif
 int cl_layer(int s) { return s == 0 ? cliff_layer : bio_cliff_layer[s - 1]; }
 int cl_cells(int s) { return s == 0 ? cliff_cells : bio_cliff_cells[s - 1]; }
@@ -208,7 +214,7 @@ void fragment() {
 	float foot_in = -1.0;      // cliff sheet: px inside the foot of the face above (> 0: drawn)
 	float side_in = -1.0;      // cliff sheet: px inside a side mountain's plateau edge / face end
 	vec4 side_c = vec4(0.0);
-	int foot_s = 0;            // cliff sheet: biome slot of the face above (its sheet draws the foot)
+	int foot_s = 0;            // cliff sheet: material row of the face above (its sheet draws the foot)
 	// Fast path (most pixels): all 8 neighbours are the same terrain -> no edges, no edge noise.
 	bool flat_area = true;
 	bool has_mtn = false;   // mountains keep the square cliff logic below
@@ -283,20 +289,20 @@ void fragment() {
 			if (prio[n] <= prio[own]) continue;
 			float reach = spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5);
 #ifndef NO_SHEETS
-			if (dy <= 0 && is_high(n) && cl_cells(slot_of(n)) > 0) {
+			if (dy <= 0 && is_high(n) && cl_cells(row_of(n)) > 0) {
 				// cliff sheet: the foot of the face above, and at the sides the plateau edge (snow, then the
 				// lip) over a rounded face end; corners above add nothing (the foot and the sides cover them)
-				if (dx == 0) { foot_in = reach + 18.0 - d; foot_s = slot_of(n); }
+				if (dx == 0) { foot_in = reach + 18.0 - d; foot_s = row_of(n); }
 				else if (dy == 0) {
 					float y = f.y * TILE;
 					float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
-					bool face = kind_of[id_at(t + ivec2(dx, 1))] != K_HIGH;
+					bool face = !is_high(id_at(t + ivec2(dx, 1)));
 					float sin_ = (face ? cliff_cap(reach, y) : reach) - d;
 					if (sin_ > max(side_in, 0.0)) {
 						side_in = sin_;
 						vec4 c = ground_px(layer_of[n], wpx, lod);
 						if (face && y > top - 2.0) {
-							c = cliff_wall(wpx, y, top, lod, c, slot_of(n));
+							c = cliff_wall(wpx, y, top, lod, c, row_of(n));
 							if (y > top + 1.0 && sin_ <= 3.0) c.rgb *= dx > 0 ? 1.15 : 0.85;   // lit west ends
 							if (sin_ <= 1.0 && lod <= 0.0) c = ink;
 						} else if (sin_ <= 1.0 && lod <= 0.0) c = edge_col[n];
@@ -338,19 +344,19 @@ void fragment() {
 	vec4 col;
 	if (rounded) {
 		col = ground_px(layer_of[best], wpx, lod);
-		if (is_water(best)) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, slot_of(best));
+		if (is_water(best)) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, row_of(best));
 		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else if (best == own) {
 		col = ground_px(layer_of[own], wpx, lod);
 		if (is_water(own)) {
-			col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, slot_of(own));
+			col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, row_of(own));
 		} else if (is_high(own) && !is_high(id_at(t + ivec2(0, 1)))) {
 			// cliff face on the south edge: plateau above, rock wall below
 			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
 			float y = f.y * TILE;
-			int cs = slot_of(own);
+			int cs = row_of(own);
 #ifndef NO_SHEETS
 			if (cl_cells(cs) > 0) {
 				col = cliff_wall(wpx, y, top, lod, col, cs);
@@ -359,12 +365,12 @@ void fragment() {
 				for (int sd = -1; sd <= 1; sd += 2) {
 					float ds = sd < 0 ? lx : TILE - lx;
 					if (ds >= s + 3.0) continue;
-					if (kind_of[id_at(t + ivec2(sd, 0))] != K_HIGH) {
+					if (!is_high(id_at(t + ivec2(sd, 0)))) {
 						// open end: the face runs on past the tile edge (drawn there); rim it, ink at the bottom
 						float e = cliff_cap(s, y) + ds;
 						if (y > top + 1.0 && e <= 1.0 && lod <= 0.0) col = ink;
 						else if (y > top + 1.0 && e <= 3.0) col.rgb *= sd < 0 ? 1.15 : 0.85;
-					} else if (kind_of[id_at(t + ivec2(sd, 1))] == K_HIGH && y > top - 2.0 && ds < s) {
+					} else if (is_high(id_at(t + ivec2(sd, 1))) && y > top - 2.0 && ds < s) {
 						// the plateau beside runs on south: its edge hides this end of the face
 						col = ground_px(layer_of[own], wpx, lod);
 						if (s - ds <= 1.0 && lod <= 0.0) col = edge_col[own];
@@ -382,7 +388,7 @@ void fragment() {
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else {
 		if (cliff_spill) {
-			col = ground_px(cl_layer(slot_of(best)), wpx, lod);
+			col = ground_px(cl_layer(row_of(best)), wpx, lod);
 			col.rgb *= mix(0.74, 0.6, clamp(f.y * 2.0, 0.0, 1.0));
 		} else {
 			col = ground_px(layer_of[best], wpx, lod);
@@ -391,7 +397,7 @@ void fragment() {
 		else if (depth <= 2.0 && lod <= 0.0 && !is_high(best)) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 	}
 #ifndef NO_SHEETS
-	if ((foot_in > 0.0 || side_in > 0.0) && !is_high(own)) {   // set only next to a cliff sheet slot's face
+	if ((foot_in > 0.0 || side_in > 0.0) && !is_high(own)) {   // set only next to a cliff sheet row's face
 		if (foot_in > 0.0) {
 			// the foot of the face above (talus, scree fans; alpha 0 = this tile's ground), rounded off
 			// under an open end of the face
@@ -399,7 +405,7 @@ void fragment() {
 			vec4 c = cliff_px(wpx, 32.0 + y, mod(floor(wpx.y / TILE) - 1.0, PERIOD / TILE), lod, foot_s);
 			c.rgb *= mix(0.74, 0.95, clamp(y / 14.0, 0.0, 1.0));
 			for (int sd = -1; sd <= 1; sd += 2) {
-				if (kind_of[id_at(t + ivec2(sd, -1))] == K_HIGH) continue;
+				if (is_high(id_at(t + ivec2(sd, -1)))) continue;
 				float ds = sd < 0 ? f.x * TILE : TILE - f.x * TILE;
 				float cut = y * (y / 6.0 + 0.6);
 				if (ds < cut) c.a = 0.0;

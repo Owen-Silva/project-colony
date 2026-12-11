@@ -83,6 +83,15 @@ const QUAL_HP_VEH := [0, 500, 1000]
 ## at SPLASH_R_MAX; one impact hits at most SPLASH_MAX targets, in ascending id order.
 const SPLASH_MAX := 8
 const SPLASH_R_MAX := 2 * SUB
+const F_WHEELS := 32768      # (v0.2.0 swim, was 512 there; no v0.2.0 row set it) wagons, guns, anything on wheels
+                             # or tracks: never swims (bridges come in v0.2.2)
+
+## Swimming: foot soldiers, riders and bandits swim; beasts, swarms, emplacements and wheels don't. v0.2.1: nor
+## vehicles (F_VEHICLE) or crewed weapons (F_CREW: cannon, mortar, artillery and every vehicle).
+static func can_swim(cls: int, faction: int, flags: int) -> bool:
+	if faction == Faction.BEAST or (flags & (F_FIXED | F_WHEELS | F_VEHICLE | F_CREW)) != 0:
+		return false
+	return cls != Cls.BEAST and cls != Cls.SWARM and cls != Cls.FIXED and cls != Cls.ARMOR
 
 ## Level of detail (Units.lod, Squads.lod). See ARMY_CONTRACT "LOD".
 enum Lod { HOT, WARM, COLD }

@@ -68,7 +68,8 @@ const LEVY_STEP := 500
 const HIRE_FIRST := 3
 
 var sim_getter: Callable           # () -> the Sim (cit_ui: main.sim)
-var chartered: Callable            # () -> bool (cit_ui: main.econ_chartered); unset = never
+var chartered: Callable            # () -> bool (cit_ui: main.econ_chartered); unset = an error in debug builds, then never
+var _unwired_said := false         # lane econ-tab-fix: the unset-chartered error is pushed once per screen
 var root: Control
 var panel: PanelContainer
 var title: Label
@@ -1080,6 +1081,11 @@ func _build_economy(pg: VBoxContainer) -> void:
 	econ_open_button.pressed.connect(func(): open_econ.emit())
 
 func _refresh_economy(_s) -> void:
+	# lane econ-tab-fix: an unwired lock used to read as "never chartered" in silence (cit_ui forgot it for a release).
+	# Debug builds and tests say so once, so the suite's "script errors" catches a screen built without it.
+	if not chartered.is_valid() and not _unwired_said and OS.is_debug_build():
+		_unwired_said = true
+		push_error("GovScreen.chartered is not wired (cit_ui sets it to main.econ_chartered): the Economy tab can never unlock")
 	var on: bool = chartered.is_valid() and bool(chartered.call())
 	econ_open_button.visible = on
 	_put(econ_note, "Money, taxes, wages and businesses run in the Economy window." if on

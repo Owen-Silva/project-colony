@@ -32,6 +32,7 @@ const Commands = preload("res://sim/commands.gd")
 const Player = preload("res://sim/player.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const Explore = preload("res://sim/explore.gd")
+const Hud = preload("res://ui/survival_hud.gd")
 
 const PRE_TICKS := 2 * 60 * Defs.TICK_RATE
 const PAN_TPS := 1.5
@@ -55,6 +56,7 @@ var tag := "x"
 var out := "shots/av"
 var wseed := 4242
 var secs := 20.0
+var swim := false            # --swim: only the swim lane's scenes (a painted river and lake, the hero and squads in them)
 var _errs := Errs.new()
 var _t := 0.0
 var _boot := true
@@ -82,6 +84,9 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--shots":
 			mode = "shots"
+		elif a == "--swim":
+			mode = "shots"
+			swim = true
 		elif a.begins_with("--avbench="):
 			mode = "bench"
 			kase = a.substr(10)
@@ -118,6 +123,8 @@ func _build() -> void:
 	for i in PRE_TICKS:
 		s.step()
 	_home = s.colony.home
+	if swim:
+		_swim_paint()   # before the attach, so the chunk images are drawn with the water in them
 	main._attach(s)
 	# Shots: hide the "Choose a goal" strip (a shot-only edit, as tools/qa/goal_shots.gd does) so it covers no army.
 	var g = s.players[int(main.me)].goals
@@ -539,6 +546,13 @@ func _party_mean() -> Vector2i:
 # --- shots ---------------------------------------------------------------------------------------------------
 
 func _plan() -> void:
+	if swim:
+		for x in [["swim_squad", _sc_swim_squad, 0.6], ["swim_bank", _sc_swim_bank, 4.0], ["swim_hero", _sc_swim_hero, 1.5],
+				["swim_drown", _sc_swim_drown, 2.0]]:
+			_jobs.append({"name": "%s_1x" % x[0], "setup": x[1], "settle": float(x[2]), "zoom": 1.0})
+			_jobs.append({"name": "%s_z" % x[0], "setup": null, "settle": 0.6 if x[0] == "swim_squad" else 0.9,
+				"zoom": ZOOM_IN})
+		return
 	var sc := [["march", _sc_march, 2.5], ["fight", _sc_fight, 4.0], ["gate", _sc_gate, 2.0],
 		["turrets", _sc_turrets, 3.0], ["beasts", _sc_beasts, 3.0], ["pvp", _sc_pvp, 3.5],
 		["raid_march", _sc_raid_march, 2.5], ["raid_arrive", _sc_raid_arrive, 2.0], ["vehicles", _sc_vehicles, 3.0],
@@ -571,6 +585,9 @@ var _tfx := -1
 
 func _shutter(name: String) -> bool:
 	var av = _av()
+	if av != null and name.begins_with("swim_squad"):
+		# Swim: the shutter waits (up to HOLD_S more) for a good share of the squad to be in the river.
+		return _wet_share() >= 0.4 or _t > float(_jobs[_j].settle) + HOLD_S
 	if av == null or not name.begins_with("turrets"):
 		return true
 	var f: int = av.turret_fired
@@ -628,6 +645,11 @@ func _shot(name: String) -> void:
 		if int(a.state[u]) != AD.St.FREE:
 			var f: int = int(a.faction[u])
 			fac[mini(f, 3)] += 1
+	if swim:
+		var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+		print("AVT SWIM %s wet %.2f hero tile %d swimming %s air %d/%d hp %d down %d breath %d" % [name, _wet_share(),
+			s.world.tile(s.hero_x >> 8, s.hero_y >> 8), s.hero_swimming(), s.hero_air, full, s.hero_hp, s.hero_down,
+			Hud.breath_pct(s)])
 	print("AVT SHOT %s %s zoom %.2f tick %d units player/bandit/beast/other %d/%d/%d/%d drawn %d walls %d turrets %d raids %d view %d us" % [
 		p, img.get_size(), main.zoom, s.tick, fac[0], fac[1], fac[2], fac[3], av.units_drawn if av != null else -1,
 		s.colony.walls.size(), _turrets(), s.raids.raid_count(), av.last_usec if av != null else -1])
@@ -779,3 +801,91 @@ func _process(d: float) -> bool:
 	if mode == "bench":
 		return _bench_step(d)
 	return _shots_step(d)
+
+# --- swim lane: a painted river and lake (shot-only edits to the tool's own sim) ------------------------------
+
+const RIVER_W := 34          # river box; the river runs north-south through it
+const RIVER_H := 44
+const RIVER_X := 15          # the river's first column in the box
+const RIVER_WIDE := 5        # under SWIM_RUN_MAX: a squad may cross it
+const LAKE := 32             # lake box side; the water fills it bar a 2-tile shore
+var _river := Vector2i(-1, -1)
+var _lake := Vector2i(-1, -1)
+
+func _swim_paint() -> void:
+	_river = _find(RIVER_W, RIVER_H, 14, 70, 60)
+	if _river.x >= 0 or _river.y >= 0:
+		for yy in RIVER_H:
+			for xx in RIVER_W:
+				var w := xx >= RIVER_X and xx < RIVER_X + RIVER_WIDE
+				s.world.set_tile(posmod(_river.x + xx, Defs.WORLD_W), _river.y + yy,
+					Defs.Terrain.WATER if w else Defs.Terrain.GRASS)
+	_lake = _find(LAKE, LAKE, 14, 90, 40)
+	if _lake.x >= 0 or _lake.y >= 0:
+		for yy in LAKE:
+			for xx in LAKE:
+				var w := xx >= 2 and xx < LAKE - 2 and yy >= 2 and yy < LAKE - 2
+				s.world.set_tile(posmod(_lake.x + xx, Defs.WORLD_W), _lake.y + yy,
+					Defs.Terrain.WATER if w else Defs.Terrain.GRASS)
+	print("AVT swim river box %s lake box %s home %s" % [_river, _lake, _home])
+
+## Share (0..1) of the scene's live units in water.
+func _wet_share() -> float:
+	var a = s.army
+	var n := 0
+	var w := 0
+	for u in int(a.n):
+		var st := int(a.state[u])
+		if st == AD.St.FREE or st == AD.St.DOWNED or not _sqs.has(int(a.squad[u])):
+			continue
+		n += 1
+		if int(a.wet[u]) != 0:
+			w += 1
+	return float(w) / float(n) if n > 0 else 0.0
+
+## A mixed foot + rider squad crossing the river (the shutter waits for it to be in the water).
+func _sc_swim_squad() -> void:
+	if _river.x < 0 and _river.y < 0:
+		return
+	var rx := _river.x + RIVER_X
+	var y := _river.y + 6
+	_frame(rx + 2, y + 1, 1.0)
+	_sight(rx + 2, y + 1)
+	var m := _squad(AD.Faction.PLAYER, "militia", 6, rx - 3, y, 2)
+	_squad(AD.Faction.PLAYER, "rider", 4, rx - 6, y, 2, m)
+	_order(m, AD.Op.MOVE, rx + RIVER_WIDE + 6, y + 1, AD.Stance.DEFENSIVE)
+
+## A non-swimmer squad (brutes stand in for the cannon: the sim has no wheeled kind yet) ordered across: it stops at
+## the bank.
+func _sc_swim_bank() -> void:
+	if _river.x < 0 and _river.y < 0:
+		return
+	var rx := _river.x + RIVER_X
+	var y := _river.y + 30
+	_frame(rx + 2, y + 1, 1.0)
+	_sight(rx + 2, y + 1)
+	var b := _squad(AD.Faction.PLAYER, "brute", 4, rx - 4, y, 2)
+	_order(b, AD.Op.MOVE, rx + RIVER_WIDE + 5, y + 1, AD.Stance.DEFENSIVE)
+
+## The hero mid-river (the camera follows him; the Breath bar shows beside Health).
+func _sc_swim_hero() -> void:
+	if _river.x < 0 and _river.y < 0:
+		return
+	main.command.leave(true)
+	_focus = Vector2i(-1, -1)
+	_sqs = PackedInt32Array()
+	s.hero_guard = 30 * 600
+	s.hero_air = 0
+	_goto(_river.x + RIVER_X + RIVER_WIDE / 2, _river.y + 19, 1.0)
+
+## The hero far from shore with no breath left: the Breath bar empty and flashing red ("Drowning!"). The guard keeps
+## him up for the shot (hurt_hero skips while it runs).
+func _sc_swim_drown() -> void:
+	if _lake.x < 0 and _lake.y < 0:
+		return
+	main.command.leave(true)
+	_focus = Vector2i(-1, -1)
+	_sqs = PackedInt32Array()
+	s.hero_guard = 30 * 600
+	_goto(_lake.x + LAKE / 2, _lake.y + LAKE / 2, 1.0)
+	s.hero_air = Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS

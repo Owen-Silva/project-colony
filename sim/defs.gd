@@ -29,6 +29,16 @@ const HERO_GAIT_PCT := {"walk": 100, "sprint": 150, "sneak": 40}   # move comman
 const HERO_SPEED_DIAG := 45                           # round(64 / sqrt(2))
 const HERO_HALF := 80                                 # half the hero hitbox in SUB units (10 px box)
 
+# --- Swimming (v0.2.0: rivers and lakes until bridges and boats land in v0.2.2) --------------
+## Who swims: the hero and army foot/riders/bandits. Citizens, beasts and anything on wheels never do.
+const SWIM_SPEED_PCT := 40              # swimmers move at this percent of their land speed
+const SWIM_COST_PCT := 300              # water costs ~3x land for a swimmer's route (straight-line steering: see SWIM_RUN_MAX)
+const SWIM_RUN_MAX := 8                 # army never plans a continuous water stretch longer than this many tiles
+const HERO_BREATH_TICKS := 100          # full breath: ~10 tiles at the hero's swim speed (64 * 40% = 25.6 SUB/tick)
+const ARMY_BREATH_TICKS := 300          # full breath: ~10 tiles for a 24 SUB/tick soldier at 40%
+const BREATH_REFILL_TICKS := 90         # on land breath refills fully in 3 s
+const DROWN_PCT_PER_SEC := 10           # empty breath: lose this percent of max HP per second until land
+
 # --- Terrain ----------------------------------------------------------------
 ## 0..6 come from generation; BUSH and BOULDER are generated features; the rest only ever
 ## appear through the world-change layer (player/colony edits stored as diffs).
@@ -460,14 +470,24 @@ const BIG_STORAGE_PCT := 150            # warehouse capacity
 
 ## Definition of any building kind (stage 1-2 or 3). Cost arrays are RES_COUNT long.
 ## Army wave 1 (defences H14): falls back to BUILDINGS_ARMY (the defence pieces and the barracks).
+## perf-city: one lookup per call (the colony asks this thousands of times per idle think). The cache holds the same
+## row dictionaries as the tables (looked up in the same order the first time), and the tables never change rows.
+static var _bdef_c := {}
+
 static func bdef(kind: String) -> Dictionary:
+	var d = _bdef_c.get(kind)
+	if d != null:
+		return d
 	if BUILDINGS.has(kind):
-		return BUILDINGS[kind]
-	if BUILDINGS_S3.has(kind):
-		return BUILDINGS_S3[kind]
-	if BUILDINGS_MODERN.has(kind):
-		return BUILDINGS_MODERN[kind]
-	return BUILDINGS_ARMY[kind]
+		d = BUILDINGS[kind]
+	elif BUILDINGS_S3.has(kind):
+		d = BUILDINGS_S3[kind]
+	elif BUILDINGS_MODERN.has(kind):
+		d = BUILDINGS_MODERN[kind]
+	else:
+		d = BUILDINGS_ARMY[kind]
+	_bdef_c[kind] = d
+	return d
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind)

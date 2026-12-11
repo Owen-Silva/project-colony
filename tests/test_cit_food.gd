@@ -82,6 +82,11 @@ func _pub_food(s, food: int) -> void:
 		cit.pub[int(r)] = 0
 	cit.pub[Defs.Res.FOOD] = food
 
+## Lane cit-idle3: the public food's income (gov.food_income: the last two whole days), so "food fine" is fine by the
+## income too (a fresh world has none, and idle_mode bit 64 reads no income as public food short).
+func _income(s, per_day: int) -> void:
+	s.colony.cit.gov.food_in = PackedInt32Array([0, per_day, per_day])
+
 func _workers(s, bid: int) -> int:
 	return int(s.colony.building(bid).workers)
 
@@ -117,6 +122,7 @@ func test_food_jobs_fill_first_when_low(t) -> void:
 			return
 		s.colony.cit.gov.crew_pay = 5
 		_pub_food(s, 0 if low else 1000)
+		_income(s, 0 if low else 1000)
 		t.check(_host(s).food_low() == low, "food_low %s as set" % low)
 		_step(s)
 		if low:
@@ -125,6 +131,34 @@ func test_food_jobs_fill_first_when_low(t) -> void:
 		else:
 			t.check(_workers(s, saw) == 2 and _workers(s, farm) == 1,
 				"food fine: fewest workers then older, as before (sawmill %d, farm %d)" % [_workers(s, saw), _workers(s, farm)])
+
+## Lane cit-idle3 (idle_mode bit 64): the public food above food_low's line but unable to pay one more crew place (no
+## income here): free crew go to the public food jobs that pay for themselves first; nobody is moved for it. Bit 64
+## off: the old fill (fewest workers, then the older building).
+func test_food_short_fills_paying_food_jobs_first(t) -> void:
+	for on in [true, false]:
+		var s = _world()
+		var crew := _crew(s, 3)
+		var saw := _build(s, "sawmill")
+		var farm := _build(s, "farm")
+		if crew.size() < 3 or saw == 0 or farm == 0:
+			t.check(false, "setup: crew %d, sawmill %d, farm %d" % [crew.size(), saw, farm])
+			return
+		var h = _host(s)
+		if not on:
+			s.colony.cit.idle_mode &= ~64
+		s.colony.cit.gov.crew_pay = 5
+		_pub_food(s, 1000)
+		_income(s, 0)
+		t.check(not h.food_low() and h.pub_food_short(), "reserve fine, no income: short, not low")
+		t.check(h._food_pays(s.colony.building(farm)), "a farm pays for its worker at pay 5")
+		_step(s)
+		if on:
+			t.check(_workers(s, farm) == 2 and _workers(s, saw) == 1,
+				"short: the paying farm fills first (farm %d, sawmill %d)" % [_workers(s, farm), _workers(s, saw)])
+		else:
+			t.check(_workers(s, saw) == 2 and _workers(s, farm) == 1,
+				"bit 64 off: the old fill (sawmill %d, farm %d)" % [_workers(s, saw), _workers(s, farm)])
 
 func test_one_moves_to_food_a_step_and_pins_stay(t) -> void:
 	var s = _world(SEED + 1)
@@ -180,6 +214,7 @@ func test_site_never_takes_from_food_when_low(t) -> void:
 		var site := _build(s, "quarry", true)
 		t.check(site > 0 and _host(s).staff_keep() >= 1, "a public site is open")
 		_pub_food(s, 0 if low else 1000)
+		_income(s, 0 if low else 1000)
 		_step(s)
 		if low:
 			t.check(_workers(s, farm) == 2, "low food: the farm keeps both (farm %d)" % _workers(s, farm))

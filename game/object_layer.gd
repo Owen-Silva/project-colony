@@ -337,7 +337,7 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 	var so := PackedByteArray()
 	if g2:
 		bio = world.biome_chunk(k.x, k.y)
-		so = _planet.slot_of
+		so = _planet.row_of
 	var sp: Dictionary = {}
 	for lx in n:
 		var t: int = data[base + lx]
@@ -427,7 +427,7 @@ func object_sprite(wx: int, wy: int, t: int) -> Array:
 	var stumps := _stumps
 	var bush := ["bush/berries", "bush/picked"]
 	if not _sp.is_empty():
-		var sp: Dictionary = _sp[_planet.slot_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
+		var sp: Dictionary = _sp[_planet.row_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
 		trees = sp.tree
 		boulders = sp.boulder
 		stumps = sp.stump

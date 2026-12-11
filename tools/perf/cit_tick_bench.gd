@@ -19,6 +19,7 @@ var EARLY := 3000
 var MID := 9000
 var CIT := true
 var PROF := false
+var MODE := -1
 
 static func calibrate() -> float:   # copy of tests/test_perf_gate.gd calibrate()
 	var t0 := Time.get_ticks_usec()
@@ -63,10 +64,14 @@ func _initialize() -> void:
 			PROF = true
 		elif a.begins_with("--cit="):
 			CIT = a.substr(6) == "on"
+		elif a.begins_with("--mode="):
+			MODE = a.substr(7).to_int()
 	Sim.citizens_new_worlds = CIT
 	var s = Sim.new()
 	s.new_game(77)
 	Sim.citizens_new_worlds = false
+	if MODE >= 0 and s.colony.cit != null:
+		s.colony.cit.set("idle_mode", MODE)   # lane cit-idle3: --mode=N ablation (a tree without the setting ignores it)
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
 	for i in WARM:
 		s.step()

@@ -106,7 +106,7 @@ func test_army_defs_modern_classes_and_flags(t) -> void:
 	var nf := [AD.F_SPLASH, AD.F_INDIRECT, AD.F_VEHICLE, AD.F_CREW, AD.F_REPAIR, AD.F_AA]
 	t.check(nf == [512, 1024, 2048, 4096, 8192, 16384], "new flag bits %s" % [nf])
 	var seen := 0
-	for f: int in nf + [AD.F_RANGED, AD.F_NO_ROUT, AD.F_BIG, AD.F_FIXED, AD.F_FINISHER, AD.F_BREACHER, AD.F_LEADER, AD.F_CHARGE, AD.F_HEALER]:
+	for f: int in nf + [AD.F_RANGED, AD.F_NO_ROUT, AD.F_BIG, AD.F_FIXED, AD.F_FINISHER, AD.F_BREACHER, AD.F_LEADER, AD.F_CHARGE, AD.F_HEALER, AD.F_WHEELS]:
 		t.check(f > 0 and (f & (f - 1)) == 0 and (seen & f) == 0, "flag %d is a fresh single bit" % f)
 		seen |= f
 	t.check(AD.ARMS_COUNT == 28 and AD.Arm.size() == 28, "28 arms ids")

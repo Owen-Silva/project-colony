@@ -249,7 +249,30 @@ func _handover(x: Dictionary, t: int) -> void:
 		hrows.append([int(fr[0]), fid, int(fr[5]), int(firms.serial_of(fid))])
 	for c in W:
 		labor.em_work[DE.ACC_GOV * DE.WORK_CLS + c] = left[c]
+	_trim_public(left)
 	cit_hand = {"claims_value": value, "capital": capital, "goods": F.unpack(goods), "rows": hrows, "tick": t}
+
+## Lane econ-balance: after the handover the state keeps only the public posts its people fill (ECON_CONTRACT 3.1a).
+## The camp's public rows (the crate crew at ECON_SCALE) counted more posts than the town had adults once the
+## family firms took their workers, so the state sat on permanent vacancies, won every vacancy-weighted match and
+## drained the firms' staff. Each class's surplus comes off the rows with no sector first (the camp crew), then the
+## other public rows, last row first (id order is fixed, so this is deterministic); em_want follows the rows.
+func _trim_public(left: PackedInt64Array) -> void:
+	for c in DE.WORK_CLS:
+		var gi := DE.ACC_GOV * DE.WORK_CLS + c
+		var excess: int = int(labor.em_want[gi]) - int(left[c])
+		if excess <= 0:
+			continue
+		labor.em_want[gi] = left[c]
+		for pass_n in 2:
+			var i: int = gov.pub_jobs.size() - 1
+			while i >= 0 and excess > 0:
+				var row: Array = gov.pub_jobs[i]
+				if (int(row[1]) < 0) == (pass_n == 0):
+					var k: int = mini(excess, int(row[2 + c]))
+					row[2 + c] = int(row[2 + c]) - k
+					excess -= k
+				i -= 1
 
 ## Lane charter-handover: the firm a citizens family workplace became at the charter, else -1 (gone, or never one).
 func firm_of_building(bid: int) -> int:
@@ -477,6 +500,8 @@ func apply_command(cmd: Dictionary, p_sim) -> String:
 		sim = p_sim
 	var r := _dispatch(ty, c)
 	sim = prev_sim
+	if r == "":
+		_snap_dirty = true                # v0.2.0 bug 2: early-return levers (shares, award, privatize) refresh the UI too
 	if c.has("by") and r == "":
 		news.log(DE.NewsKind.OFFICIAL_DECISION, int(c.by), DE.Cause.OFFICIAL, 0, CE.TYPES.find(ty), 0)
 	return r

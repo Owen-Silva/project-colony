@@ -225,6 +225,7 @@ var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoi
 var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
 var _road_ghost               # RoadGhost: the road tool's 1x1 ghost (colony_view draws building ghosts)
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
+var world_fog                 # game/world_fog.gd (lane world-fog): the map's fog over the world view
 var ground_items              # game/ground_items_layer.gd (lane hauling): piles on the ground + carried loads / carts
 var command                   # lane command: game/command_mode.gd (V: free camera, area tools)
 var build_mode                # lane buildmode: game/build_mode.gd (1: free camera + docked picker, place anywhere in the zone)
@@ -331,6 +332,9 @@ func _ready() -> void:
 	map_layer.add_child(map_view)
 	map_view.visible = false
 	map_view.reset(sim)
+	world_fog = preload("res://game/world_fog.gd").new()   # lane world-fog: unexplored land fogged in the world view too
+	world_fog.setup(self)
+	selection.z_index = 2   # lane world-fog: the selection UI draws over the fog (z 1)
 	target = TargetOverlay.new()
 	target.main = self
 	add_child(target)
@@ -702,6 +706,7 @@ func _process(delta: float) -> void:
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 		army_view.update_view(px, py, vp, alpha)   # lane army-view
 		courier_layer.update_view(px, py, vp, alpha)   # lane letters
+		world_fog.update_view(local, chunks.origin_x, chunks.origin_y, float(zoom), vp * float(zoom))   # lane world-fog
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -737,6 +742,9 @@ func _process(delta: float) -> void:
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated())
 	hud.status_off("f1", hud_hidden)
+	# F1 = clean screen: the economy window's big-news toast lives outside the HUD, hide it too (v0.2.0 QA).
+	if hud_hidden and econ_screen != null and econ_screen.toast != null and econ_screen.toast.visible:
+		econ_screen.toast.visible = false
 	if squad_chips != null:
 		squad_chips.shown = show_hud   # army-ui
 	qol_wp.update(self)   # lane qol-wp
@@ -1396,20 +1404,62 @@ static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = S
 ## Lane sandbox: a sandbox world's rules (+ the developed town) at creation, from its meta (else nothing). Lane
 ## server-mode: shared with game/server_main.gd.
 static func land_sandbox(s, meta: Dictionary) -> void:
+	if is_dev_city(meta):   # lane exchange-start: the dev-only Developed city (a survival world, not a sandbox)
+		var c0 := Time.get_ticks_usec()
+		var r: Dictionary = preload("res://sim/dev_city.gd").setup_new(s)
+		print("Developed city created in %.1f ms (%d people, exchange open on econ day %d, %d kinds missed)" % [
+			(Time.get_ticks_usec() - c0) / 1000.0, int(r.get("people", 0)), int(r.get("open_day", -1)),
+			(r.get("missed", []) as Array).size()])
+		return
 	if String(meta.get("world_type", "")) != "sandbox":
 		return
 	var t0 := Time.get_ticks_usec()
 	preload("res://sim/sandbox.gd").setup_new(s, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))
 	print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
 
+## Lane exchange-start: a world created as the dev-only Developed city (sim/dev_city.gd; meta key dev_start "city").
+static func is_dev_city(meta: Dictionary) -> bool:
+	return String(meta.get("dev_start", "")) == "city" and String(meta.get("world_type", "survival")) != "sandbox"
+
+## Lane exchange-start: the citizens setting a new world lands with (the Developed city is always a citizens world).
+static func land_citizens(meta: Dictionary, pref_on: bool) -> int:
+	return 1 if pref_on or is_dev_city(meta) else 0
+
 ## Create New World finished on the title: land, then save at once so the world can be played again.
 func _on_new_world(id: String) -> void:
-	if world_store.world_meta(id).is_empty():
+	var meta: Dictionary = world_store.world_meta(id)
+	if meta.is_empty():
 		hud.toast("World not found")
 		return
 	_stop_other_server(id)   # lane prewarm
+	if is_dev_city(meta):   # lane exchange-start: building the city takes seconds, so a card says so first
+		var card := _busy_card("Building the developed city...")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_land_new_world(id)
+		card.queue_free()
+		return
 	_land_new_world(id)
 	_open_landing_laws()
+
+## Lane exchange-start: a plain full-screen card over everything while the game is busy for a few seconds.
+func _busy_card(text: String) -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.name = "BusyCard"
+	layer.layer = 120
+	var bg := ColorRect.new()
+	bg.color = Color(0.07, 0.08, 0.1, 0.92)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 26)
+	layer.add_child(lbl)
+	add_child(layer)
+	return layer
 
 ## Lane server-mode step 0: land a world that has only its meta (Create New World, and New World to Host, whose
 ## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not
@@ -1419,7 +1469,7 @@ func _land_new_world(id: String) -> String:
 	if meta.is_empty():
 		return "world not found"
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
-	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if prefs.citizens else 0)
+	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), land_citizens(meta, prefs.citizens))
 	land_sandbox(sim, meta)   # lane sandbox: rules on (+ the developed town) at creation
 	_enter_world(id, meta)
 	return save_world()
@@ -1879,6 +1929,14 @@ func screen_to_tile(sp: Vector2) -> Vector2i:
 	var w := screen_to_world(sp)
 	return Vector2i(posmod(floori(w[0] / Defs.TILE_PX), Defs.WORLD_W), floori(w[1] / Defs.TILE_PX))
 
+## Lane world-fog: true when the fog hides tile t / the tile under screen point sp (unexplored, MP: by me).
+## Hover and pick ignore what stands there (cursor coordinates still show).
+func fog_hides_tile(t: Vector2i) -> bool:
+	return world_fog != null and world_fog.hides_tile(t)
+
+func fog_hides_at(sp: Vector2) -> bool:
+	return world_fog != null and world_fog.hides_tile(screen_to_tile(sp))
+
 ## Screen point of a tile's centre (the copy of the tile nearest the camera).
 func tile_to_screen(t: Vector2i) -> Vector2:
 	var wpx := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -2204,8 +2262,9 @@ func _update_target() -> void:
 	var bid := building_at(t)
 	if bid != 0 and d <= PLACE_REACH:
 		var b = my_colony().building(bid)
-		target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
-		return
+		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
+			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
+			return
 	if my_hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
 		var crack := -1.0
 		if MeView.hero_gather(sim, me) == Defs.tkey(t.x, t.y):
@@ -2265,6 +2324,8 @@ func creature_at(sp: Vector2) -> int:
 		var p := sub_to_screen(c.x, c.y) + Vector2(0, -10) * zoom
 		var d := p.distance_to(sp)
 		if d < best_d:
+			if fog_hides_tile(Vector2i(floori(c.x / float(Defs.SUB)), floori(c.y / float(Defs.SUB)))):   # lane world-fog
+				continue
 			best_d = d
 			best = c.id
 	return best

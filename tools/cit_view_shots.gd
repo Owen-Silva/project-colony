@@ -348,6 +348,10 @@ func _plan_jobs() -> void:
 	_job("j_tip_pub_day", func(): _look_own_tip(false, false))
 	_job("k_tip_priv_day", func(): _look_own_tip(true, false))
 	_job("l_tip_crew_day", func(): _look_own_tip(true, true))
+	# phase 4 (lane cit-herd): later on, the business plans in town at one moment (spread across kinds, not a stack)
+	_job("", func(): _to_business_plans(), func(): return true, 1.0)
+	_job("m_plans_day", func(): _look_plans(false))
+	_job("m_plans_cmd_day", func(): _look_plans(true))
 
 # --- Camera ------------------------------------------------------------------------------------------------------
 
@@ -487,6 +491,84 @@ func _to_market() -> void:
 			n += 1
 	if n > 0:
 		_goto(Vector2i(ref.x + sx / n, sy / n))
+
+## Lane cit-herd: steps on (headless, one frame) until two or more different business kinds are planned at once, or
+## BIZ_DAYS days pass. Prints each day's business plans and owned businesses per kind, so the log shows whether
+## families stack the same kind.
+const BIZ_DAYS := 20
+
+func _biz_plans() -> Array:
+	var out: Array = []
+	for p in ViewApi.plans(s):
+		if DC.BUSINESS_KINDS.has(String(p.kind)):
+			out.append(p)
+	return out
+
+func _biz_line() -> String:
+	var planned := {}
+	for p in _biz_plans():
+		planned[p.kind] = int(planned.get(p.kind, 0)) + 1
+	var built := {}
+	for b in s.colony.buildings:
+		if int(b.get("own", 0)) != 0 and DC.BUSINESS_KINDS.has(String(b.kind)):
+			var k := String(b.kind) + ("" if b.done else "(unbuilt)")
+			built[k] = int(built.get(k, 0)) + 1
+	return "planned %s built %s" % [planned, built]
+
+func _to_business_plans() -> void:
+	_hold_time = -1
+	_pin_aid = 0
+	var t0 := Time.get_ticks_msec()
+	var cap: int = s.tick + BIZ_DAYS * Defs.DAY_TICKS
+	var last_day := -1
+	while s.tick < cap:
+		for i in 600:
+			s.step()
+		if s.day != last_day:
+			last_day = s.day
+			print("CITVIEW biz day %d: %s" % [s.day, _biz_line()])
+		var kinds := {}
+		for p in _biz_plans():
+			kinds[p.kind] = true
+		if kinds.size() >= 2:
+			break
+	print("CITVIEW biz stop: tick %d day %d time %d, %d ms: %s" % [s.tick, s.day, s.day_time, Time.get_ticks_msec() - t0,
+		_biz_line()])
+	for p in ViewApi.plans(s):
+		print("CITVIEW plan family %d (hid %d): %s %s site %d why '%s' where '%s'" % [p.crest, p.hid, p.kind, p.state, p.site, p.why, p.where])
+
+## The camera on the middle of the business plan sites (wrapped), close (labels) or in the command view.
+func _look_plans(cmd: bool) -> void:
+	_set_night(false)
+	var ps := _biz_plans()
+	if ps.is_empty():
+		ps = ViewApi.plans(s)
+	if ps.is_empty():
+		print("CITVIEW plans: none up")
+		_fail += 1
+		return
+	var sx := 0
+	var sy := 0
+	var n := 0
+	var ref := Vector2i(-1, -1)
+	for p in ps:
+		var b = s.colony.building(int(p.site))
+		if b == null:
+			continue
+		var tt := Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
+		if ref.x < 0:
+			ref = tt
+		sx += Defs.wrap_dx(tt.x, ref.x)
+		sy += tt.y
+		n += 1
+	if n == 0:
+		print("CITVIEW plans: no site found")
+		_fail += 1
+		return
+	print("CITVIEW plans view (%s): %d sites around %d,%d" % ["command" if cmd else "close", n, ref.x + sx / n, sy / n])
+	_goto(Vector2i(ref.x + sx / n, sy / n), 0.5)
+	if cmd:
+		main.command.enter()
 
 func _market_done() -> bool:
 	if int(ViewApi.market(s).day) >= DC.MARKET_FROM_DAY:

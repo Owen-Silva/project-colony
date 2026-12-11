@@ -114,7 +114,7 @@ func start() -> int:
 	else:
 		# A world with only its meta lands here, like main._land_new_world (same sim recipe, same order), and is
 		# saved at once so it can be played again.
-		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if main.prefs.citizens else 0)
+		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), main.land_citizens(meta, main.prefs.citizens))
 		settle(sim)
 		main.land_sandbox(sim, meta)
 		var serr := save()

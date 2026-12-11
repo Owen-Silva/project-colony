@@ -24,7 +24,7 @@ const WX := {
 	"petal_storm": [0.8, Vector2(-60, 30), Color(0.98, 0.72, 0.82, 0.9), 2],
 }
 
-static var view_biome := 0     # Biomes.B id under the camera (0 = TEMPERATE: no weather)
+static var view_biome := 0     # Biomes.B biome id under the camera (not a set slot or material row; 0 = TEMPERATE: no weather)
 
 var weather := ""              # the STORM kind drawn now ("" = none)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)

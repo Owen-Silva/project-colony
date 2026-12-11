@@ -492,6 +492,9 @@ func test_collision_directed() -> void:
 			s.step()
 		var wall := posmod(p.x + 1, Defs.WORLD_W) * Defs.SUB
 		var right_edge: int = s.hero_x + Defs.HERO_HALF
+		if terrain == Defs.Terrain.WATER:   # swim lane: the hero swims in (bridges come in v0.2.2)
+			check(right_edge > wall, "hero did not wade into water: right edge %d vs bank %d" % [right_edge, wall])
+			continue
 		check(right_edge <= wall, "hero entered %s: right edge %d > wall %d" % [Defs.TERRAIN_NAMES[terrain], right_edge, wall])
 		check(right_edge >= wall - 2, "hero stopped short of %s: %d vs %d" % [Defs.TERRAIN_NAMES[terrain], right_edge, wall])
 
@@ -503,7 +506,7 @@ func test_collision_random_walk() -> void:
 		if i % 25 == 0:
 			s.enqueue(Commands.move(s.tick, r.randi_range(-1, 1), r.randi_range(-1, 1)))
 		s.step()
-		if not s.hero_free(s.hero_x, s.hero_y):
+		if not s.hero_swim_free(s.hero_x, s.hero_y):   # (open water is free: the hero swims)
 			bad += 1
 	check(bad == 0, "hero overlapped impassable tiles on %d ticks" % bad)
 

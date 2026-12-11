@@ -52,6 +52,9 @@ var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (
 var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
+var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
+var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
+var _sty := 0
 
 func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
@@ -107,6 +110,9 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	tk[u] = Defs.tkey(tx, ty)
 	elev[u] = los.elev(tx, ty)
 	conc[u] = los.conceal(tx, ty)
+	if los.tile(tx, ty) == Defs.Terrain.WATER:
+		wet[u] = 1
+		_swim_live = true
 	_occ_inc(tk[u], fac)
 	fac_n[fac] += 1
 	if sq >= 0 and squads.is_live(sq):
@@ -518,6 +524,8 @@ func tick(s) -> void:
 		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AD.F_INDIRECT) != 0):
 			_act(u, AD.WARM_K)     # (an IDLE indirect gun on a FIRE_AREA order shells from _act's head)
 	_wide = false
+	if _swim_live:
+		_breath_tick()
 	var sph := now % AD.MORALE_TICKS
 	for sq in range(sph, squads.n, AD.MORALE_TICKS):
 		if squads.alive[sq] != 0:
@@ -699,6 +707,14 @@ func _think(u: int) -> void:
 			return
 	var v := target[u]
 	var lost := st == AD.St.FIGHT   # still fighting but its target fell or got away: look for the next one now
+	var dry := wet[u] == 0
+	if not dry:
+		# swimming: no fighting from the water. It drops its target and takes no FIGHT state; it follows its order or
+		# wades to the nearest bank (below), and picks targets again once dry
+		if v != -1:
+			release_target(u)
+			v = -1
+		lost = false
 	if v >= 0 and not _target_ok(u, v, op):
 		release_target(u)
 		stand[u] = 0
@@ -708,7 +724,7 @@ func _think(u: int) -> void:
 		stand[u] = 0
 		v = -1
 	var acq := 0
-	if stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
+	if dry and stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
 		acq = sight[u] * env_sight_pct / 100
 		if op == AD.Op.HOLD:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
@@ -719,7 +735,7 @@ func _think(u: int) -> void:
 			acq = maxi(acq, squads.post_r[sq])    # an aggressive guard sees its whole post (the leash keeps it there)
 		if morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0:   # _wavers(u), inline
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
-	if op == AD.Op.ATTACK and sq >= 0:
+	if dry and op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
 		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and HOS[faction[u] * AD.FACTION_MAX + faction[ot]] != 0:
 			_set_target(u, ot)
@@ -727,7 +743,7 @@ func _think(u: int) -> void:
 	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
 	# but at once when struck with no target or given a new order (wait_t < 0, set by strike and set_order)
 	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
-	var scan := v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0))
+	var scan := dry and (v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0)))
 	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
 		var best := -1
 		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
@@ -735,6 +751,14 @@ func _think(u: int) -> void:
 		if best == -1:
 			best = _pick(u, acq, sight[u] * env_sight_pct / 100)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
+		if best != -1 and (op != AD.Op.ATTACK or best != squads.otarget[sq]) and _wet_way(u, best):
+			# its own pick across water (not its ATTACK order's target): a chase never wades in (_enter stops it at
+			# the bank), so it lets this one go; the re-pick drops it again while the water still lies between
+			if best == v:
+				release_target(u)
+				stand[u] = 0
+				v = -1
+			best = -1
 		if best != v and best != -1:
 			_set_target(u, best)
 			v = best
@@ -761,9 +785,50 @@ func _think(u: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
 		gx[u] = g.x
 		gy[u] = g.y
+		_dry_goal(u)
 		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
 		state[u] = AD.St.IDLE
+	if not dry and state[u] == AD.St.IDLE:
+		# idle in the water (a fight that spilled in, a slot or goal on the water): wade to the nearest bank rather
+		# than tread water till it drowns. None within SWIM_RUN_MAX tiles: it stays (and drowns)
+		gx[u] = x[u]
+		gy[u] = y[u]
+		_dry_goal(u)
+		if gx[u] != x[u] or gy[u] != y[u]:
+			state[u] = AD.St.MOVE
+
+## True when u, dry, would have to swim to fight v (a row, or -2 - pid a hero): the first tile from u toward v is
+## water and v is out of u's reach. A chase u picked by itself never wades in, so it drops such a target rather than
+## stand at the bank for good or (before swim round 3) step in, go wet, wade back out and re-pick it, a dance at the
+## river's edge. One tile read: O(1).
+func _wet_way(u: int, v: int) -> bool:
+	var vx: int
+	var vy: int
+	var r: int
+	if v >= 0:
+		vx = x[v]
+		vy = y[v]
+		r = reach_of(u, elev[v]) if (flags[u] & AD.F_RANGED) != 0 else maxi(rng[u], MELEE_REACH)
+	else:
+		var pid := -2 - v
+		if sim == null or pid >= sim.players.size():
+			return false
+		var h = sim.players[pid].hero
+		vx = h.x
+		vy = h.y
+		r = maxi(rng[u], MELEE_REACH)
+	var dx := Defs.wrap_delta_sub(vx, x[u])
+	var dy := vy - y[u]
+	if dx * dx + dy * dy <= r * r:
+		return false     # in reach from where it stands (a bowman on the bank shoots over the river)
+	var d := Los.dir8(dx, dy)
+	return los.tile((x[u] >> 8) + Los.DX8[d], (y[u] >> 8) + Los.DY8[d]) == Defs.Terrain.WATER
+
+## True when u's target is its squad's ATTACK order target: that chase may swim (an order crosses water).
+func _ordered_chase(u: int) -> bool:
+	var sq := squad[u]
+	return sq >= 0 and squads.op[sq] == AD.Op.ATTACK and squads.otarget[sq] >= 0 and squads.otarget[sq] == target[u]
 
 ## v0.2.1 (L6 hook): an F_INDIRECT row under a FIRE_AREA order drops its target and walks toward the tile until it
 ## is in range (or out of rounds), then stands; _act's fire_area_act shells the tile from there.
@@ -789,6 +854,7 @@ func _order_goal(u: int, sq: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
 		gx[u] = g.x
 		gy[u] = g.y
+		_dry_goal(u)
 		return
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
@@ -807,6 +873,40 @@ func _order_goal(u: int, sq: int) -> void:
 		px = off
 	gx[u] = posmod(squads.ox[sq] + px, Defs.WORLD_W_SUB)
 	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
+	_dry_goal(u)
+
+## A move never ends in water: a swimmer whose goal tile is water goes to the nearest dry walkable tile instead
+## (rings out to SWIM_RUN_MAX; in the first ring with any, the one closest to the goal, ties to the first scanned
+## row by row, so a goal off a straight bank stays square to it). None in reach: the goal stays.
+func _dry_goal(u: int) -> void:
+	if swm[u] == 0:
+		return
+	var gtx := gx[u] >> 8
+	var gty := gy[u] >> 8
+	if los.tile(gtx, gty) != Defs.Terrain.WATER:
+		return
+	var f := faction[u]
+	for r in range(1, Defs.SWIM_RUN_MAX + 1):
+		var best := -1
+		var bx := 0
+		var by := 0
+		for dy in range(-r, r + 1):
+			var edge := dy == -r or dy == r
+			var dx := -r
+			while dx <= r:
+				var tx := posmod(gtx + dx, Defs.WORLD_W)
+				var ty := gty + dy
+				var d2 := dx * dx + dy * dy
+				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H \
+						and los.tile(tx, ty) != Defs.Terrain.WATER and los.walkable(tx, ty, f):
+					best = d2
+					bx = tx
+					by = ty
+				dx += 1 if edge else 2 * r
+		if best >= 0:
+			gx[u] = bx * AD.SUB + AD.SUB / 2
+			gy[u] = by * AD.SUB + AD.SUB / 2
+			return
 
 ## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
 ## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
@@ -1284,6 +1384,8 @@ func _act(u: int, dt: int) -> void:
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and (fl & AD.F_INDIRECT) == 0 and not _los_now(u, v):
 			can = false
+		if can and wet[u] != 0:
+			can = false    # swimming: no fighting from the water (it can still be hit)
 		if can:
 			_strikes(u, v, d2, fallback, dt)
 			return
@@ -1368,7 +1470,7 @@ func _act_hero(u: int, dt: int, pid: int) -> void:
 	var dx := Defs.wrap_delta_sub(hx, x[u])
 	var dy: int = hy - y[u]
 	var reach := maxi(rng[u], MELEE_REACH)
-	if dx * dx + dy * dy <= reach * reach:
+	if dx * dx + dy * dy <= reach * reach and wet[u] == 0:
 		stand[u] = 1
 		if ready[u] < now + dt:
 			strike_hero(u, pid)
@@ -1379,7 +1481,7 @@ func _act_hero(u: int, dt: int, pid: int) -> void:
 		_step(u, hx, hy, dt)
 		return
 	var k := _walk_in(u, hx, hy, reach, dt)
-	if k > 0 and k < dt:
+	if k > 0 and k < dt and wet[u] == 0:
 		stand[u] = 1
 		if ready[u] < now + k:
 			ready[u] = now + k
@@ -1388,6 +1490,8 @@ func _act_hero(u: int, dt: int, pid: int) -> void:
 
 ## Breaking a wall piece in the way (melee units blocked for STUCK_TICKS by a hostile wall).
 func _act_break(u: int, dt: int) -> void:
+	if wet[u] != 0:
+		return     # no hacking at a wall from the water
 	var w = los.walls
 	var bk := brk[u]
 	var bx := bk % Defs.WORLD_W
@@ -1448,6 +1552,11 @@ func _unstick(u: int, v: int) -> void:
 		slot[u] = -1
 	wait_t[u] = now
 
+## Swim pace: SWIM_SPEED_PCT % of a move budget. The dropped fraction is dithered by (tick, unit), so slow units
+## keep the exact mean pace (6 sub/tick would floor to 2 = 33 %) with integer math only (lockstep-safe).
+func _swim_pace(budget: int, u: int) -> int:
+	return (budget * Defs.SWIM_SPEED_PCT + (now * 61 + u * 37) % 100) / 100
+
 ## Move u toward SUB (tx, ty) for dt ticks at its effective speed, tile by tile (walls, terrain, buildings
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
@@ -1456,8 +1565,13 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	var budget := spe[u] * dt
 	if _slows:   # defences.gd H7: a sprung spike trap slows (defences.has_slows(), read once at the top of tick)
 		budget = budget * defences.speed_pct(u, now) / 100
+	var w0 := wet[u]
+	if w0 != 0:
+		budget = _swim_pace(budget, u)     # swimming
 	if budget <= 0:
 		return false
+	_stx = tx
+	_sty = ty
 	var moved := 0
 	var arrived := false
 	var ptx := posmod(tx, Defs.WORLD_W_SUB)
@@ -1499,6 +1613,10 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		else:
 			stuck[u] += dt
 			break
+		if wet[u] != w0:
+			# into or out of the water mid-window (warm): the rest of the budget at the new pace
+			budget = _swim_pace(budget, u) if w0 == 0 else budget * 100 / Defs.SWIM_SPEED_PCT
+			w0 = wet[u]
 		if x[u] == ptx and y[u] == ty:
 			arrived = true
 			break
@@ -1656,9 +1774,20 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
 	# walkable, no squeezing diagonally between two blocked tiles (wall corners, a plugged gap), then the new
 	# tile's elev and conceal: one los call (Los.enter_info), -1 = refused
-	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f)
+	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f, swm[u] != 0)
 	if ei < 0:
 		return false
+	var w := 0
+	if ei >= Los.WET:
+		# wading in from dry land: only for a swim it can finish (no more than SWIM_RUN_MAX tiles of open water toward
+		# where it is going); else it stops at the bank (a router, a man already swimming keep going). A chase never
+		# wades in unless it is the squad's ATTACK order target (orders cross water; a target it picked itself does not)
+		if wet[u] == 0 and ((state[u] == AD.St.FIGHT and not _ordered_chase(u)) \
+				or los.water_run(ntx, nty, _stx >> 8, _sty >> 8, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX):
+			return false
+		w = 1
+		ei -= Los.WET
+		_swim_live = true
 	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline
 	var ok0 := tk[u]
 	var oo: int = occ.get(ok0, 0)
@@ -1675,8 +1804,55 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	tk[u] = nk
 	elev[u] = ei >> 1
 	conc[u] = ei & 1
+	wet[u] = w
 	spatial.move(u, nx, ny)
 	return true
+
+## Once a tick while anyone swims or is getting their breath back: a swimmer uses BREATH_REFILL_TICKS of `air` a
+## tick (ARMY_BREATH_TICKS ticks of breath); with none left it drowns, DROWN_PCT_PER_SEC of max hp a second, down to
+## death (a knocked-out man in the water drowns at the next one). On dry land the breath comes back in
+## BREATH_REFILL_TICKS ticks. Ascending ids, integers only.
+func _breath_tick() -> void:
+	var full := Defs.ARMY_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	var any := false
+	for u in n:
+		var a := air[u]
+		if wet[u] == 0:
+			if a == 0:
+				continue
+			a = mini(a, full) - Defs.ARMY_BREATH_TICKS
+			air[u] = a if a > 0 else 0
+			any = any or a > 0
+			continue
+		if state[u] == AD.St.FREE:
+			wet[u] = 0
+			air[u] = 0
+			continue
+		any = true
+		var hit := false
+		if a < full:
+			a += Defs.BREATH_REFILL_TICKS
+			if a >= full:
+				a = full
+				hit = true        # out of breath: the first mouthful of water now
+		else:
+			a += 1
+			if a >= full + Defs.TICK_RATE:
+				a = full
+				hit = true
+		air[u] = a
+		if hit:
+			_drown(u)
+	_swim_live = any
+
+func _drown(u: int) -> void:
+	if state[u] != AD.St.DOWNED:
+		hp[u] -= hpmax[u] * Defs.DROWN_PCT_PER_SEC / 100
+		if hp[u] > 0:
+			return
+	_die(u, -1, "drowned")
+	wet[u] = 0
+	air[u] = 0
 
 ## A 1-tile gap for `fac`: blocked (wall, terrain, building) on both sides along x or along y. One fighting man
 ## fills it (_enter), so a gap in a wall really is held by whoever stands in it.
@@ -1858,6 +2034,12 @@ func to_dict() -> Dictionary:
 	var vd: Dictionary = veh.to_dict()            # v0.2.1 L7: {} with no wrecks / records / paths (older saves: no key)
 	if not vd.is_empty():
 		d["veh"] = vd
+	var ad := {}
+	for u in n:
+		if air[u] != 0 and state[u] != AD.St.FREE:
+			ad[str(u)] = air[u]
+	if not ad.is_empty():
+		d["air"] = ad     # swimmers' breath (only while someone is short of it: older saves have no key)
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -1890,6 +2072,11 @@ func from_dict(d: Dictionary) -> void:
 			hero_frac_mp[pid - 1] = int(hf[k])
 	lod_force = int(d.get("lod_force", -1))
 	veh.from_dict(d.get("veh", {}))
+	var ad: Dictionary = d.get("air", {})
+	for k in ad:
+		var u := int(k)
+		if u >= 0 and u < n:
+			air[u] = int(ad[k])
 	if orders != null:
 		orders.from_dict(d.get("orders", {}))
 		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
@@ -1909,9 +2096,14 @@ func _rebuild_derived() -> void:
 	spatial.ensure(maxi(n, 1))
 	occ.clear()
 	fac_n.fill(0)
+	_swim_live = false
 	for u in n:
 		if state[u] == AD.St.FREE:
 			continue
+		swm[u] = 1 if AD.can_swim(cls[u], faction[u], flags[u]) else 0
+		wet[u] = 1 if los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
+		if wet[u] != 0 or air[u] != 0:
+			_swim_live = true
 		fac_n[faction[u]] += 1
 		spatial.insert(u, x[u], y[u], faction[u])
 		if state[u] != AD.St.DOWNED:
@@ -1954,6 +2146,19 @@ func canonical() -> PackedInt32Array:
 		out.append(-5000)
 		out.append(vc.size())
 		out.append_array(vc)
+	if _swim_live:
+		# swimmers' breath, only while someone is short of it (a dry army hashes as before). v0.2.1: one -6000
+		# header + count + (id, air) pairs (v0.2.0 tagged each row -4000 - u, which overlaps the -4000..-4002
+		# vehicle / shell tags)
+		var sc := PackedInt32Array()
+		for u in n:
+			if air[u] != 0 and state[u] != AD.St.FREE:
+				sc.append(u)
+				sc.append(air[u])
+		if not sc.is_empty():
+			out.append(-6000)
+			out.append(sc.size())
+			out.append_array(sc)
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------

@@ -20,9 +20,16 @@ const FEATURE := "dev"
 const DEV_MARK := "-dev."
 const DATE_SETTING := "colony/dev/build_date"
 
+## Lane exchange-start: tests and shot tools set this to see the dev-only world starts in a source run.
+static var force_dev_starts := false
+
 ## This run is a dev build (the "Windows Dev" preset).
 static func is_dev() -> bool:
 	return OS.has_feature(FEATURE)
+
+## Lane exchange-start: the dev-only world starts (Create New World > Start > Developed city) are offered.
+static func dev_starts() -> bool:
+	return force_dev_starts or is_dev()
 
 ## The short sha in a dev version ("0.1.10-dev.c2755ac" -> "c2755ac"); "" when the version is not a stamped dev one.
 static func sha_of(version: String) -> String:

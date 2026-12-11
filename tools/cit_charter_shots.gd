@@ -5,7 +5,8 @@ extends SceneTree
 ## Lands the charter test's town (tests/test_citizens_charter.gd _town: the Developed citizens town + 12 migrant
 ## families = 20, public food trimmed so families work), runs it PRE ticks (8 days, as its day8 scenario), shoots
 ## "1_before", signs through the econ_charter command (as the Town Hall panel does), runs one game day, shoots
-## "2_day_after". The mouse is parked off the town (no hover card). Each step prints
+## "2_day_after", then opens Government on its Economy tab ("3_gov_economy", lane econ-tab-fix) and presses its
+## "Open the Economy window" ("4_econ_overview"). The mouse is parked off the town (no hover card). Each step prints
 ## "CITSHOT sites=<family workplaces> staffed=<with a worker> workers=<sum> firms=<handover firms> chartered=<bool>".
 ## Prints "CITSHOT <png> <size>" per shot and "CITSHOTS errors: N" at the end.
 
@@ -120,6 +121,22 @@ func _process(d: float) -> bool:
 	elif _step == 4 and _t > 2.0:
 		_stats("day_after")
 		_shot("2_day_after")
+		# lane econ-tab-fix: Government (slot 6) on its Economy tab after the charter
+		main.press_menu(main.menus.slot_of("economy"))
+		main.cit_ui.gov.show_tab("economy")
+		_step = 5
+		_t = 0.0
+	elif _step == 5 and _t > 1.5:
+		var g = main.cit_ui.gov
+		print("CITSHOT gov_economy open=%s note='%s' button=%s econ_chartered=%s" % [str(g.is_open()), g.econ_note.text,
+			str(g.econ_open_button.is_visible_in_tree()), str(main.econ_chartered())])
+		_shot("3_gov_economy")
+		g.econ_open_button.pressed.emit()
+		_step = 6
+		_t = 0.0
+	elif _step == 6 and _t > 1.5:
+		print("CITSHOT econ window open=%s" % str(main.econ_screen.is_open()))
+		_shot("4_econ_overview")
 		print("CITSHOTS errors: %d" % _errs.count)
 		return true
 	return false

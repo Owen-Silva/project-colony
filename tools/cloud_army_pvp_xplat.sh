@@ -11,6 +11,8 @@
 #     then replays both here (the verdict as above); copy them to tools/fixtures/ to commit.
 #     Re-recorded 12-10 on lane/v020-int 60ef27e7 (run 20261210-161353-731635): on = end hash 4161004737, off =
 #     332355451, both at tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-10 on lane/world-fog 880df62b (army units are vision sources; run 20261210-210629-49084a):
+#     on = 3005436025, off = 2924749757, tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"

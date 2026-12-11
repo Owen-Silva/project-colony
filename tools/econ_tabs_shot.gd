@@ -10,10 +10,11 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const DevCity = preload("res://sim/dev_city.gd")
 
 const OUT := "suite_out/econ_tabs"
 
-var cfg := {"seed": 7, "days": 20}
+var cfg := {"seed": 7, "days": 20, "city": 0, "econ_only": 0}   # --city=1: the dev-only Developed city (sim/dev_city.gd) instead
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -25,15 +26,25 @@ func _initialize() -> void:
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(OUT)
 	var s = Sim.new()
+	if int(cfg.city) != 0:
+		Sim.citizens_new_worlds = true
 	s.new_game(int(cfg.seed) & 0x7fffffff)
+	Sim.citizens_new_worlds = false
 	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
-	Sandbox.setup_new(s, "town", true)
+	if int(cfg.city) != 0:
+		DevCity.setup_new(s)
+	else:
+		Sandbox.setup_new(s, "town", true)
 	var e = s.colony.econ
 	if e == null or not e.chartered():
 		print("ETS END fail=no_charter")
 		quit(1)
 		return
 	for d in int(cfg.days):
+		if int(cfg.econ_only) != 0:     # --econ_only=1: econ hours only (24 a day), like tools/econ_pay_probe.gd --case=dev;
+			for _h in 24:              # real ticks on the Developed city take far too long for a cloud job
+				e.hour(s)
+			continue
 		for i in Defs.DAY_TICKS:
 			s.step()
 	var scr = EconScreen.new()
