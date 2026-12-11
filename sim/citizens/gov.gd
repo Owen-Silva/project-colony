@@ -23,6 +23,15 @@ var food_in := PackedInt32Array([0, 0, 0])
 var bounties: Array = []
 var bounty_next_id := 1
 ## Derived from laws (set by _set_law and from_save, never saved): read every work tick by the colony.
+## v0.2.1 jobs (lane v021-J2, plan 6.3), two levers for wage jobs and schooling, in meals a day from the public food
+## (0 = off, the default; set only while the world has jobs on): study_grant to a student's family for each member in
+## Job.STUDY; post_bonus on top of the crew pay for a crew member at a skilled post (a kind with a DefsCit.QUAL_OF_KIND
+## row). Plain fields beside `laws` (DefsCit.LAW_NAMES is the J1 list): saved and hashed only when not 0, so a world
+## that never sets them stays byte-identical. Plan 6.4 is unchanged: the military is the government's alone (army
+## buildings stay public; families never own or staff them).
+var study_grant := 0
+var post_bonus := 0
+const JOBS_LAW_MAX := 10
 var wpct := 100
 var fires := false
 
@@ -110,11 +119,63 @@ func _set_law(name: String, value, c) -> String:
 			if not DC.NIGHT_WORK.has(str(value)):
 				return "Night work is home or fires"
 			laws[name] = str(value)
+		"study_grant", "post_bonus":   # v0.2.1 jobs (lane v021-J2)
+			return _set_jobs_law(name, value, c)
 		_:
 			return "Unknown law %s" % name
 	_derive()
 	c.log_line("Law: %s = %s" % [name, str(laws[name])])
 	return ""
+
+## v0.2.1 jobs: study_grant / post_bonus, 0..JOBS_LAW_MAX meals a day; only in a world with wage jobs on.
+func _set_jobs_law(name: String, value, c) -> String:
+	if not bool(c.jobs_on):
+		return "Wage jobs are off in this world"
+	var n := -1
+	if value is String:
+		if str(value).is_valid_int():
+			n = int(value)
+	elif value != null:
+		n = int(value)
+	if n < 0 or n > JOBS_LAW_MAX:
+		return "%s is 0 to %d meals a day" % ["Study grant" if name == "study_grant" else "Skilled post bonus", JOBS_LAW_MAX]
+	if name == "study_grant":
+		study_grant = n
+	else:
+		post_bonus = n
+	c.log_line("Law: %s = %d" % [name, n])
+	return ""
+
+## v0.2.1 jobs: the day's study grants and skilled-post bonuses from the public food (pay_crew, once a day; the
+## agents in their fixed list order, the crew in crew order). Returns the people it could not pay in full.
+func _pay_jobs_laws(c) -> int:
+	var short := 0
+	if study_grant > 0:
+		for aid in c.host.cit_agent_ids():
+			var a: Dictionary = c.host.cit_agent(int(aid))
+			if int(a.get("job", 0)) != DC.Job.STUDY:
+				continue
+			var hid: int = c.household_of(int(aid))
+			if hid > 0 and _pay_meals(c, hid, study_grant) < study_grant:
+				short += 1
+	if post_bonus > 0:
+		for aid in c.crew_ids():
+			var a: Dictionary = c.host.cit_agent(int(aid))
+			var bid := int(a.get("b", 0))
+			if bid <= 0 or int(DC.qual_of_kind(c.jobs.kind_of(c, bid))[3]) == DC.QM_NONE:
+				continue
+			var hid: int = c.household_of(int(aid))
+			if hid > 0 and _pay_meals(c, hid, post_bonus) < post_bonus:
+				short += 1
+	return short
+
+static func _pay_meals(c, hid: int, want: int) -> int:
+	var paid := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		if paid >= want:
+			break
+		paid += c.transfer(0, hid, r, want - paid)
+	return paid
 
 ## Approval drifts a quarter of the way to its target at each review (no dice: every term has a cause).
 func update_approval(c, hid: int) -> void:
@@ -178,6 +239,10 @@ func pay_crew(c, day: int) -> void:
 	food_in[2] = food_in[1]
 	food_in[1] = food_in[0]
 	food_in[0] = 0
+	if (study_grant > 0 or post_bonus > 0) and bool(c.jobs_on):   # v0.2.1 jobs: before the crew pay's early return
+		var js := _pay_jobs_laws(c)
+		if js > 0:
+			c.log_line("The public stock could not pay %d study grants or post bonuses today" % js)
 	if crew_pay <= 0:
 		return
 	var short := 0
@@ -419,6 +484,10 @@ func to_save() -> Dictionary:
 	if crew_set:
 		d["crew_set"] = true
 	d["food_in"] = Array(food_in)
+	if study_grant != 0:                      # v0.2.1 jobs: optional keys (0 = no key)
+		d["study_grant"] = study_grant
+	if post_bonus != 0:
+		d["post_bonus"] = post_bonus
 	return d
 
 ## Lane gov-laws: any bounty state off its default (hashed and saved only then).
@@ -444,6 +513,8 @@ func from_save(d: Dictionary) -> void:
 		bounties.append({"id": int(row.get("id", 0)), "res": int(row.get("res", 0)), "units": int(row.get("units", 0)),
 			"reward": int(row.get("reward", 0)), "done": int(row.get("done", 0)), "paid": int(row.get("paid", 0))})
 	bounty_next_id = int(d.get("bounty_next_id", 1))
+	study_grant = int(d.get("study_grant", 0))
+	post_bonus = int(d.get("post_bonus", 0))
 	_derive()
 
 func canonical() -> Array:
@@ -454,6 +525,8 @@ func canonical() -> Array:
 	out.append(crew_pay)
 	out.append(pay_day)
 	out.append(Array(food_in))
+	if study_grant != 0 or post_bonus != 0:   # v0.2.1 jobs: hashed only when set
+		out.append_array(["jobs_laws", study_grant, post_bonus])
 	return out
 
 ## Lane cit-idle r2: the meals a day the public food took in over the last two whole days.
