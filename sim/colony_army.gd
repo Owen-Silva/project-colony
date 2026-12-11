@@ -392,9 +392,9 @@ static func discharge(c, army, ids_: Array) -> String:
 		var r: Array = m.sol[u]
 		var a: Dictionary = r[R_AGENT]
 		m.sol.erase(u)                 # before army.kill: the death hook then finds no record
-		return_kit(arms, r[R_KIT])     # L5: the kit goes back at the grades it was taken
+		return_kit(arms, _kit_of(r))     # L5: the kit goes back at the grades it was taken
 		var all: Array = [a]
-		all.append_array(r[R_CREW])
+		all.append_array(_crew_of(r))
 		if army != null and army.is_live(u):
 			var x: int = army.x[u]
 			var y: int = army.y[u]
@@ -449,7 +449,7 @@ static func on_unit_dead(c, u: int, cause: String = "battle") -> Dictionary:
 	m._refresh_grad()
 	if B.is_crewed(int(r[R_CLS])):
 		var crew: Array = [a]
-		crew.append_array(r[R_CREW])
+		crew.append_array(_crew_of(r))
 		m.bail_wait[u] = crew          # L5: bail_out() decides who got out (the kit is lost either way)
 		m._refresh_grad()              # the waiting crew still counts in pop until bail_out
 		return a
@@ -540,7 +540,7 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 			return B.E_RETRAIN
 		if B.group_of(oc) != B.group_of(ci) and B.era_of_cls(ci) <= B.era_of_cls(oc):
 			return B.E_RETRAIN
-		var kr: Array = m.sol[u][R_KIT]
+		var kr: Array = _kit_of(m.sol[u])
 		for i in range(0, kr.size() - 1, 2):
 			back[int(kr[i])] = int(back.get(int(kr[i]), 0)) + 1
 	var arms = arms_of(c)
@@ -551,7 +551,7 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 	var unit: String = B.CLASSES[ci].unit
 	for u in want:
 		var r: Array = m.sol[u]
-		return_kit(arms, r[R_KIT])
+		return_kit(arms, _kit_of(r))
 		var kr := take_kit(arms, kit)
 		var nu := u
 		if army != null and army.is_live(u):
@@ -566,6 +566,7 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 		r[R_CLS] = ci
 		r[R_T0] = now
 		r[R_GRAD] = now + B.RETRAIN_TICKS
+		_pad_rec(r)
 		r[R_KIT] = kr
 		m.sol[nu] = r
 		_set_qual(army, nu, kr)
@@ -673,6 +674,17 @@ static func rekey(c, u_old: int, u_new: int) -> void:
 	m.sol[u_new] = m.sol[u_old]
 	m.sol.erase(u_old)
 
+## A record's kit / crew ([] for records built before L5 with only R_AGENT: other lanes' fixtures).
+static func _kit_of(r: Array) -> Array:
+	return r[R_KIT] if r.size() > R_KIT else []
+
+static func _crew_of(r: Array) -> Array:
+	return r[R_CREW] if r.size() > R_CREW else []
+
+static func _pad_rec(r: Array) -> void:
+	while r.size() <= R_CREW:
+		r.append([])
+
 func _refresh_grad() -> void:
 	next_grad = -1
 	var xh := 0
@@ -680,7 +692,7 @@ func _refresh_grad() -> void:
 		var gt: int = sol[k][R_GRAD]
 		if gt >= 0 and (next_grad < 0 or gt < next_grad):
 			next_grad = gt
-		xh += (sol[k][R_CREW] as Array).size()
+		xh += _crew_of(sol[k]).size()
 	for k in bail_wait:
 		xh += (bail_wait[k] as Array).size()
 	xheads = xh
@@ -704,10 +716,10 @@ func to_dict() -> Dictionary:
 	for u in ids():
 		var r: Array = sol[u]
 		var e: Array = [u, r[R_CLS], r[R_BAR], r[R_T0], r[R_GRAD], (r[R_AGENT] as Dictionary).duplicate(true)]
-		if not (r[R_KIT] as Array).is_empty() or not (r[R_CREW] as Array).is_empty():
-			e.append((r[R_KIT] as Array).duplicate())
+		if not _kit_of(r).is_empty() or not _crew_of(r).is_empty():
+			e.append(_kit_of(r).duplicate())
 			var cr: Array = []
-			for a in r[R_CREW]:
+			for a in _crew_of(r):
 				cr.append((a as Dictionary).duplicate(true))
 			e.append(cr)
 		s.append(e)
@@ -775,11 +787,11 @@ func canonical() -> PackedInt32Array:
 		var a: Dictionary = r[R_AGENT]
 		for v in [u, r[R_CLS], r[R_BAR], r[R_T0], r[R_GRAD], int(a.id), int(a.x), int(a.y)]:
 			out.append(int(v))
-		if not (r[R_KIT] as Array).is_empty() or not (r[R_CREW] as Array).is_empty():   # L5 (optional words)
+		if not _kit_of(r).is_empty() or not _crew_of(r).is_empty():   # L5 (optional words)
 			out.append(-1)
-			for v in r[R_KIT]:
+			for v in _kit_of(r):
 				out.append(int(v))
-			for b in r[R_CREW]:
+			for b in _crew_of(r):
 				out.append(int(b.id))
 	if not lo.is_empty():
 		var ks: Array = lo.keys()
