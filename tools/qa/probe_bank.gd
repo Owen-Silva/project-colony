@@ -158,6 +158,7 @@ func _initialize() -> void:
 		var pre_rep: int = e.gov.repaid_y
 		var pre_restr: int = e.gov.restructures
 		var pre_ids: PackedInt32Array = cit.crew_ids().duplicate()
+		var pre_payday: int = int(cit.gov.pay_day)
 		s.step()
 		# government borrowing / repaying (year counters roll at the year end: then the new value is the delta)
 		var db: int = e.gov.borrowed_y - pre_bor if e.gov.borrowed_y >= pre_bor else e.gov.borrowed_y
@@ -173,10 +174,10 @@ func _initialize() -> void:
 		if e.bank.credit_cond != last_cond:
 			cond_moves += 1
 			last_cond = e.bank.credit_cond
-		# sunrise: crew pay (gov.pay_crew runs at the first tick of the new day)
-		if s.day != pre_cday:
-			print("BANKPROBE PAY day=%d crew_before=%d pay=%d meals_due=%d pub_food %d -> %d (drop %d)" % [
-				s.day, pre_crew, pre_pay, pre_crew * pre_pay, pre_food, _pub_food(), pre_food - _pub_food()])
+		# crew pay: the tick on which gov.pay_crew actually ran (its pay_day moved), not the calendar day change
+		if int(cit.gov.pay_day) != pre_payday:
+			print("BANKPROBE PAY day=%d day_time=%d pre_cday=%d crew_before=%d pay=%d meals_due=%d pub_food %d -> %d (drop %d)" % [
+				s.day, s.day_time, pre_cday, pre_crew, pre_pay, pre_crew * pre_pay, pre_food, _pub_food(), pre_food - _pub_food()])
 		# fire all at night of fire_day
 		if not fired and s.day == fire_day and s.day_time >= Defs.DAY_TICKS * frac / 100:
 			fired = true
