@@ -9,7 +9,7 @@ extends RefCounted
 ## gracefully without them):
 ##   stats.hist {ind_id: [daily values, oldest first, <= 60]}      charts on the overview
 ##   stats.why  {ind_id: [{cause, pct_bp, evidence}]}               fake stand-in for econ.why(ind) (live: facade call)
-##   firms.name[] firms.workers[] firms.profit_q[] firms.wage[] firms.state[] (1 = state-owned) firms.gov_bp[]
+##   firms.name[] firms.workers[] firms.profit_q[] firms.wage[] firms.payroll[] firms.state[] (1 = state-owned) firms.gov_bp[]
 ##     (treasury stake, bp) firms.listed[] firms.bldg[] (building id, -1 = none)      parallel to firms.fid[]
 ##   exch.stocks[] of {fid, sym, name, price, prev, chg_bp, shares, gov_shares, cap, eps, div_bp, hist[]}
 ##   exch.index_hist[] (daily), exch.ready {firms, firms_need, pop, pop_need, years, years_need} (while closed)
@@ -125,7 +125,7 @@ static func _series(seed: int, key: int, from: int, to: int, shape: String, wigg
 static func _firms(c: Dictionary) -> Dictionary:
 	var n := int(c.nfirms)
 	var f := {"fid": [], "kind": [], "status": [], "level": [], "cash": [], "debt": [], "name": [], "workers": [],
-		"profit_q": [], "wage": [], "state": [], "gov_bp": [], "listed": [], "bldg": []}
+		"profit_q": [], "wage": [], "payroll": [], "state": [], "gov_bp": [], "listed": [], "bldg": []}
 	var used := {}
 	for i in n:
 		var si := _r(int(c.seed), i, 1, DE.SECTORS.size())
@@ -163,6 +163,7 @@ static func _firms(c: Dictionary) -> Dictionary:
 		f.workers.append(wk)
 		f.profit_q.append(profit)
 		f.wage.append(int(c.wage) * int(DE.sector_wage(si, 10000)) / 10000)
+		f.payroll.append(wk * int(f.wage[f.wage.size() - 1]))
 		var state := 1 if i % 9 == 4 else 0
 		f.state.append(state)
 		f.gov_bp.append(10000 if state == 1 else (5200 if i == 2 and int(c.nlisted) > 0 else (1500 if i == 5 and int(c.nlisted) > 0 else 0)))

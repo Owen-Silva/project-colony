@@ -7,6 +7,7 @@ extends "res://ui/econ/econ_page.gd"
 ## daily cost, Privatise) or jobs by sector (bars). Reads snap.firms (+ the fake header's extension columns), hh,
 ## labor, gov.pub_jobs / pub_wage / benefit / min_wage, ind.u_bp. Rows are rebuilt in update(), never per frame.
 
+const Defs = preload("res://sim/defs.gd")
 ## [key, header, art width]. Money cells drop the currency symbol (the hint row says which currency).
 const COLS := [
 	["name", "Company", 120], ["sector", "Sector", 66], ["status", "Status", 62], ["level", "Lv", 28],
@@ -23,7 +24,7 @@ const TIPS := {
 	"name": "Company name. Click a row for its card.", "sector": "What it makes.",
 	"status": "Active, building, mothballed (idle, keeps its building), in distress (losing money, may go bankrupt), liquidating.",
 	"level": "Size level 1-5: more jobs and output per level.", "workers": "People employed now.",
-	"wage": "Wage it pays a day (labour class).", "profit": "Profit last quarter (red = loss).",
+	"wage": "Wage it pays one worker a day (its mix of classes).", "profit": "Profit last quarter (red = loss).",
 	"cash": "Cash in the bank.", "debt": "Bank loans outstanding.",
 	"owner": "Private, Listed (shares on the exchange), Gov n% (the state holds a stake) or State (state-owned)."}
 const DESC_FIRST := ["workers", "wage", "profit", "cash", "debt", "level", "owner"]   # numbers sort high to low first
@@ -387,7 +388,8 @@ func _detail() -> void:
 	d_status.text = "Status: %s" % _status_name(st)
 	d_status.add_theme_color_override(&"font_color", _status_col(st))
 	d_status.tooltip_text = String(TIPS.status)
-	d_staff.text = "Staff %s, paying %s a day" % [EUI.num(_col(f, "workers", i)), money(_col(f, "wage", i))]
+	d_staff.text = "Staff %s at %s a day (payroll %s)" % [EUI.num(_col(f, "workers", i)), money(_col(f, "wage", i)),
+		money(_col(f, "payroll", i))]
 	var profit := _col(f, "profit_q", i)
 	d_profit.text = "Profit last quarter %s" % EUI.money_signed(snap, profit)
 	d_profit.add_theme_color_override(&"font_color", EUI.trend_color(profit))
@@ -452,6 +454,22 @@ func _side() -> void:
 	else:
 		_sector_list()
 
+const CREW_NAME := "Camp crew"
+
+## A public-jobs row's name: its sector ("Farm #12"), else the host building's own name, the supply crate being the
+## camp crew (ECON_CONTRACT 10 item 4: the charter books every adult without a workplace there), else "Building #id".
+func _pub_name(bldg: int, si: int) -> String:
+	if si >= 0 and si < DE.SECTORS.size():
+		return "%s #%d" % [EUI.sector_name(si), bldg]
+	var k: String = screen.source.building_kind(bldg) if screen != null and screen.source != null else ""
+	if k == "crate":
+		return CREW_NAME
+	if k != "":
+		var nm := String(Defs.bdef(k).get("name", ""))
+		if nm != "":
+			return "%s #%d" % [nm, bldg]
+	return "Building #%d" % bldg
+
 func _public_list() -> void:
 	var pj := _pub_jobs()
 	if pj.is_empty():
@@ -467,11 +485,14 @@ func _public_list() -> void:
 		var n := [_at(r, 2), _at(r, 3), _at(r, 4)]
 		var jobs: int = n[0] + n[1] + n[2]
 		var cost: int = n[0] * _at(pw, 0) + n[1] * _at(pw, 1) + n[2] * _at(pw, 2)
-		var nm := ("%s #%d" % [EUI.sector_name(si), bldg]) if si >= 0 and si < DE.SECTORS.size() else "Building #%d" % bldg
+		var nm := _pub_name(bldg, si)
 		var h := EUI.hbox(side_list, 2)
 		var nl := EUI.cell(h, nm, 116)
 		nl.mouse_filter = Control.MOUSE_FILTER_PASS
 		nl.tooltip_text = "Public building #%d.\nJobs: labour %d, skilled %d, professional %d." % [bldg, n[0], n[1], n[2]]
+		if nm == CREW_NAME:
+			nl.tooltip_text = ("The camp crew: every adult with no workplace of their own (haulers, builders, crews) " +
+				"was put on the public payroll at the charter, booked to the supply crate.\nJobs: labour %d, skilled %d, professional %d.") % [n[0], n[1], n[2]]
 		var jl := EUI.cell(h, "%d jobs, %s/d" % [jobs, _whole(cost)], 84)
 		jl.mouse_filter = Control.MOUSE_FILTER_PASS
 		jl.tooltip_text = "%d jobs cost the treasury %s a day in public wages." % [jobs, money(cost)]
@@ -481,7 +502,9 @@ func _public_list() -> void:
 		b.tooltip_text = "Sell %s as a new private company. The treasury gets the price; its workers move to the company payroll." % nm
 		var bid := bldg
 		b.pressed.connect(func(): _act(CE.privatize(tick(), bid), "Selling %s to private owners." % nm))
-		b.disabled = bldg < 0
+		b.disabled = bldg < 0 or si < 0
+		if si < 0:
+			b.tooltip_text = "Only a public workplace with a trade (a farm, a mill...) can be sold as a company."
 		priv_btns[bldg] = b
 
 func _sector_list() -> void:

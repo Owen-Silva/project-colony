@@ -1007,6 +1007,7 @@ func snapshot_part() -> Dictionary:
 	var names: Array = []; var ser := PackedInt64Array(); var wk := PackedInt64Array(); var wt := PackedInt64Array()
 	var prof := PackedInt64Array(); var sales := PackedInt64Array(); var capd := PackedInt64Array()
 	var gs := PackedInt64Array(); var pj := PackedInt64Array(); var why: Array = []
+	var wg := PackedInt64Array(); var pay := PackedInt64Array(); var stt := PackedInt64Array(); var lst := PackedInt64Array()
 	for fid in ids:
 		k.append(kind[fid]); st.append(status[fid]); lv.append(level[fid])
 		cash.append(e.ledger.bal(DE.ACC_FIRM + fid)); debt.append(e.ledger.loan(DE.ACC_FIRM + fid))
@@ -1018,11 +1019,17 @@ func snapshot_part() -> Dictionary:
 			wn += want_c[fid * DE.CLS_COUNT + c]
 		wk.append(w); wt.append(wn); prof.append(profit_q(fid, 0)); sales.append(sales_ema[fid])
 		capd.append(capacity_day(fid)); gs.append(gov_bp[fid]); pj.append(proj[fid])
+		wg.append(_wage_mix(fid, kind[fid]) if kind[fid] >= 0 else 0); pay.append(pay_d[fid])
+		stt.append(1 if gov_bp[fid] >= DE.BP else 0); lst.append(1 if e.exchange.listed(fid) else 0)
 		var s: int = status[fid]
 		why.append(diagnose(fid) if s == DE.FS_DISTRESS or s == DE.FS_MOTHBALL or s == DE.FS_LIQUIDATING else DE.Cause.NONE)
 	return {"fid": ids, "kind": k, "status": st, "level": lv, "cash": cash, "debt": debt, "name": names,
 		"serial": ser, "workers": wk, "want": wt, "profit": prof, "sales": sales, "cap": capd, "why": why,
-		"gov_stake": gs, "proj": pj, "wages_day": F.unpack(wage_day), "dividends_day": div_day, "vacant": vacant.size()}
+		"gov_stake": gs, "proj": pj, "wages_day": F.unpack(wage_day), "dividends_day": div_day, "vacant": vacant.size(),
+		# The Economy > Businesses columns (ui/econ/page_business.gd; tools/econ_ui_fake.gd names them): a worker's day
+		# wage at the firm's offered wages (sector class mix), the payroll due at its last firm day, last closed
+		# quarter's profit, the state's stake, 1 = fully state-owned, 1 = listed on the exchange.
+		"wage": wg, "payroll": pay, "profit_q": prof, "gov_bp": gs, "state": stt, "listed": lst}
 
 # --- L3-internal helpers other L3 files call (entry, construction, bank) ----------------------------------------------
 
