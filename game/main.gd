@@ -254,7 +254,7 @@ func _ready() -> void:
 		add_child(server)
 		return
 	bench_on = _arg("bench") != ""
-	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "" or _arg("mp-shots") != "":
+	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "" or _arg("mp-shots") != "" or _arg("biome-shots") != "":
 		show_title = false
 	var seed := _arg("seed").to_int() if _arg("seed") != "" else _random_seed()
 	seed = seed & 0x7fffffff
@@ -437,6 +437,11 @@ func _ready() -> void:
 		ms.main = self
 		ms.out_dir = _arg("mp-shots")
 		add_child(ms)
+	if _arg("biome-shots") != "" and ResourceLoader.exists("res://tools/biomeview_shots.gd"):   # lane v021-biomeview
+		var bs = load("res://tools/biomeview_shots.gd").new()
+		bs.main = self
+		bs.out_dir = _arg("biome-shots")
+		add_child(bs)
 	_push_me()   # MP-VIEW: every view (and the shots tool) starts with my pid
 
 ## MP-VIEW debug (--mp-players=N, 2..Player.MAX; tests too): grow the world to N players, each new colony landing
