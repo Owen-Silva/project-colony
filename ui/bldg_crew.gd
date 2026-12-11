@@ -166,9 +166,15 @@ func _show_tails(sim, kind: String) -> void:
 		if t.text != s:
 			t.text = s
 
+const NO_NEEDS := "No training needed"   # lane v021-uipolish: an opening with no skill or credential asked
+
 ## Lane v021-J4: the open job line under the rows ("" = hidden; never made with jobs off).
 func _show_opening(sim, kind: String) -> void:
 	var t := UiApi.opening_text(sim, building_id, kind) if _jobs else ""
+	# Lane v021-uipolish: UiApi's "Anyone can start" means the job needs no skill level or credential (needs_text
+	# ""); on a family's private building next to "Government can't use it" it read like an open door, so say what
+	# it means. (sim/ isn't this lane's: reworded here.)
+	t = t.replace("\nAnyone can start", "\n" + NO_NEEDS)
 	if t == "" and _opening == null:
 		return
 	if _opening == null:
