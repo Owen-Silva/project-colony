@@ -101,7 +101,7 @@ func _ms(us: float) -> String:
 
 ## v021-offctl probe (CITJOBS_PARTS=1 only): "name=hash ..." for state_array() elements (sa<i>), every to_dict() key
 ## (d.<key>, sorted full-precision JSON) and the army dict's keys (a.<key>) when a battle is on.
-func _parts(s) -> String:
+func _offctl_parts(s) -> String:
 	var bits: PackedStringArray = []
 	var sa: Array = s.state_array()
 	for i in sa.size():
@@ -355,7 +355,7 @@ func _initialize() -> void:
 			houses, listed, sale, rent, rented, sold, lets, evicted, spec, era]
 		print("CITJOBS DAY d=%d %s cm_ms=%s/%s/%s hash=%d" % [day, last, _ms(dmean), _ms(dp99), _ms(dworst), h])
 		if OS.get_environment("CITJOBS_PARTS") == "1":   # v021-offctl probe: per-part hashes (tools/qa/offctl_parts.sh)
-			print("CITJOBS PARTS d=%d %s" % [day, _parts(s)])
+			print("CITJOBS PARTS d=%d %s" % [day, _offctl_parts(s)])
 		prev = cur
 		if checking:
 			var fails: PackedStringArray = Check.check(s)
