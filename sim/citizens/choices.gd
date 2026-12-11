@@ -17,6 +17,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Housing = preload("res://sim/citizens/housing.gd")
+const Jobs = preload("res://sim/citizens/jobs.gd")
 
 const RES := DC.RES
 const BP := DC.BP
@@ -454,7 +455,8 @@ func _work_pass(tick: int) -> int:
 			_consider(DC.Job.BOUNTY, int(b.id), _bounty_meals(int(b.id), ls) * maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
 				cur_job, cur_jt)
 		if cur_job == DC.Job.HIRED and _c.jobs_on:   # v0.2.1 jobs: the hired job is worth its wage to the family
-			_consider(DC.Job.HIRED, cur_jt, _c.jobs.wage_value(aid, maxi(v[FOOD], int(DC.BASE_VP[FOOD]))), cur_job, cur_jt)
+			# lane v021-jobsbal: held at more than the plain wage while in good standing (jobs.hold_value)
+			_consider(DC.Job.HIRED, cur_jt, _c.jobs.hold_value(aid, maxi(v[FOOD], int(DC.BASE_VP[FOOD]))), cur_job, cur_jt)
 		if _bj == DC.Job.NONE:
 			_next_work(cur_job, cur_jt, builders)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
@@ -834,19 +836,31 @@ func _business_count() -> int:
 ## in hand builds a house to sell or let, while it holds fewer than MAX_SPARE spares and the town has fewer than
 ## Housing.VACANT_MAX houses standing empty on the market.
 func _housebuilder_ok(tick: int) -> bool:
-	if not _c.jobs_on or home_bid == 0 or home_level == 0 or beds < want or _own_index(home_bid) < 0:
+	if not _c.jobs_on:
+		return false
+	_c.jobs.tally(Jobs.D_HB_TRY)
+	if home_bid == 0 or home_level == 0 or beds < want or _own_index(home_bid) < 0:
+		_c.jobs.tally(Jobs.D_HB_HOME)
 		return false
 	if _c.hh.get_sat(hid, DC.Tier.FOOD) < DC.FOOD_FIRST_BP or workers.size() < 2:
+		_c.jobs.tally(Jobs.D_HB_FOOD)
 		return false
 	var kind: String = Housing.SPEC_KIND
-	if not _unlocked(kind) or _failed(kind, tick) or not _holds_cost(kind):
+	if not _unlocked(kind) or _failed(kind, tick):
+		_c.jobs.tally(Jobs.D_HB_LOCK)
+		return false
+	if not _holds_cost(kind):
+		_c.jobs.tally(Jobs.D_HB_COST)
 		return false
 	var hs = _c.hh.housing
 	if hs != null and (hs.spares_of(hid) >= Housing.MAX_SPARE or hs.vacant() >= Housing.VACANT_MAX):
+		_c.jobs.tally(Jobs.D_HB_SPARE)
 		return false
 	for aid in workers:
 		if _c.sk.level(aid, DC.SK_BUILD) >= Housing.BUILDER_LVL:
+			_c.jobs.tally(Jobs.D_HB_OK)
 			return true
+	_c.jobs.tally(Jobs.D_HB_LVL)
 	return false
 
 ## Lane cit-idle r2 (B): a family storage is worth building now (see _choose_project).

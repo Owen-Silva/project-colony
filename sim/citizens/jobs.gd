@@ -60,10 +60,20 @@ var hr_i := 0                      # hiring cursor into the openings
 
 # Derived (never saved; rebuilt from emp).
 var _staff := {}                   # bid -> PackedInt32Array of hires, ascending
+# Diagnostics (never saved or hashed; the balance test reads them): counts by D_* index.
+var dbg := PackedInt32Array()
+static var bal := true             # TEMP lane v021-jobsbal: A/B toggle for the probe (removed before the gates)
+enum { D_OR_CALL, D_OR_NOTDONE, D_OR_HAS, D_OR_IDLE, D_OR_FULL, D_OR_VAL0, D_OR_VALLOW, D_OR_FOOD, D_OR_OPEN,
+	D_OR_CLOSE, D_SK_STAY, D_SK_NONE, D_SK_NOTBETTER, D_SK_APPLY, D_SK_RENEW, D_FILL, D_FILL_NOAPP, D_QUIT,
+	D_RELEASE, D_HB_TRY, D_HB_HOME, D_HB_FOOD, D_HB_LOCK, D_HB_COST, D_HB_SPARE, D_HB_LVL, D_HB_OK, D_COUNT }
 
 func _init() -> void:
 	going.resize(DC.SK_COUNT)
 	going.fill(DC.CREW_PAY_DEFAULT)
+	dbg.resize(D_COUNT)
+
+func tally(i: int) -> void:
+	dbg[i] += 1
 
 func _ga(aid: int) -> void:
 	if aid < na:
@@ -101,6 +111,17 @@ func on_notice(aid: int) -> bool:
 ## The value a day of aid's hired job to its family: the wage in meals at the family's meal value.
 func wage_value(aid: int, meal: int) -> int:
 	return wage_of(aid) * meal
+
+## What a held hire counts for in the family's work pass (lane v021-jobsbal): its wage at the meal value, times
+## DC.HIRE_HOLD_BP while in good standing (not on notice, paid in full). A family keeps a steady wage over goods it
+## could only sell while the market is short, and leaves it only for work truly better (its own project short of a
+## good, hunger, its own business). Measured: valued at the plain wage, a 5-meal hire lost to 42 spare logs by hand
+## (214 a day) at the family's next review, so the hand quit before the first sunrise and towns showed 0 hires.
+func hold_value(aid: int, meal: int) -> int:
+	var w := wage_value(aid, meal)
+	if not bal or aid <= 0 or aid >= na or emp[aid] <= 0 or notice[aid] > 0 or unpaid[aid] > 0:
+		return w
+	return w * DC.HIRE_HOLD_BP / DC.BP
 
 ## Output quality of a building (0..100): yesterday's worked-tick weighted mean skill level of whoever worked it, plus
 ## QUALITY_ENG_BONUS if an engineer worked an engineering kind. Arms read it (sim/army/arms.gd grade_for).
@@ -368,8 +389,11 @@ func _fill(c, i: int, day: int) -> void:
 				bs = s
 				best = aid
 		j += 1
+	dbg[D_FILL] += 1
 	if best > 0:
 		hire(c, best, bid, offer_for(best, op_wage[i], op_skill[i]), day)
+	else:
+		dbg[D_FILL_NOAPP] += 1
 
 ## Hire aid at bid (the opening's slot is used up): the job becomes HIRED there, applications withdrawn, the going
 ## wage for the skill moves toward this wage.
@@ -406,6 +430,7 @@ func release(c, aid: int, why: String) -> void:
 	if aid >= na or emp[aid] <= 0:
 		return
 	var bid: int = emp[aid]
+	dbg[D_RELEASE] += 1
 	_drop(aid)
 	var a: Dictionary = c.host.cit_agent(aid)
 	if not a.is_empty() and int(a.get("job", 0)) == DC.Job.HIRED:
@@ -463,6 +488,7 @@ func _fired(c, bid: int, day: int) -> void:
 ## citizens.set_job: leaving the hired job (for anything else) ends the employment.
 func on_job_change(aid: int, job: int, jt: int) -> void:
 	if aid < na and emp[aid] > 0 and not (job == DC.Job.HIRED and jt == emp[aid]):
+		dbg[D_QUIT] += 1
 		_drop(aid)
 
 func on_agent_removed(aid: int) -> void:
@@ -504,11 +530,14 @@ func seek(c, aid: int, ls: int, held_job: int, held_value: int, meal: int, day: 
 		return
 	_ga(aid)
 	var mine: int = c.household_of(aid)
+	if bal and held_job == DC.Job.HIRED and emp[aid] > 0:
+		held_value = wage_value(aid, meal)    # another opening is weighed against the plain wage, not the hold
 	var loose: bool = held_job == DC.Job.NONE or held_value <= 0
 	if held_job == DC.Job.HIRED and emp[aid] > 0:
 		if notice[aid] > 0 or unpaid[aid] > 0:
 			loose = true
 		elif day - hired[aid] < DC.MIN_STAY_DAYS:
+			dbg[D_SK_STAY] += 1
 			return
 	var best := 0
 	var bv := 0
@@ -530,12 +559,16 @@ func seek(c, aid: int, ls: int, held_job: int, held_value: int, meal: int, day: 
 			bv = val
 			best = bid
 	if best == 0:
+		dbg[D_SK_NONE] += 1
 		return
 	if not loose and bv * DC.BP <= held_value * (DC.BP + DC.JOB_SWITCH_BP):
+		dbg[D_SK_NOTBETTER] += 1
 		return
 	if app[aid] == best:
+		dbg[D_SK_RENEW] += 1
 		app_day[aid] = day
 		return
+	dbg[D_SK_APPLY] += 1
 	_withdraw(aid)
 	app[aid] = best
 	app_day[aid] = day
@@ -551,6 +584,7 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 	if owned.is_empty():
 		return
 	var idle := false
+	var idle_ad := PackedInt32Array()     # resting adults, ascending (lane v021-jobsbal: a free hand per kind)
 	var fam_at := {}
 	for aid in c.hh.members[hid]:
 		var a: Dictionary = c.host.cit_agent(aid)
@@ -559,6 +593,8 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 		var job: int = int(a.get("job", 0))
 		if job == DC.Job.NONE:
 			idle = true
+			if int(a.get("ls", 0)) == 0:
+				idle_ad.append(aid)
 		elif job == DC.Job.BUILDING:
 			fam_at[int(a.get("jt", 0))] = int(fam_at.get(int(a.get("jt", 0)), 0)) + 1
 	var food := 0
@@ -572,8 +608,10 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 		var kind := kind_of(c, bid)
 		if not DC.is_business(kind):
 			continue
+		dbg[D_OR_CALL] += 1
 		var b: Dictionary = c.host.cit_building(bid)
 		if b.is_empty() or int(b.get("done", 0)) == 0:
+			dbg[D_OR_NOTDONE] += 1
 			continue
 		_gb(bid)
 		var st: PackedInt32Array = hires_of(bid)
@@ -582,9 +620,31 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 		var base: int = maxi(1, going[s])
 		var oi := opening_index(bid)
 		var staff: int = int(fam_at.get(bid, 0)) + st.size() + (1 if oi >= 0 else 0)
-		if oi < 0 and not idle and staff < int(b.get("cap", 0)) \
-				and val * 100 >= base * meal * (100 + DC.OWNER_MARGIN) \
-				and food >= (bill + base) * DC.WAGE_RESERVE_DAYS:
+		# Lane v021-jobsbal: a hand of its own is one that could take this post today: a resting adult who qualifies
+		# for the kind. A resting elder, or an adult kept off it by the qualification gate, no longer blocks every
+		# opening the family has (and no longer closes a posted one at each review).
+		var free_hand := idle
+		if bal:
+			free_hand = false
+			for aid in idle_ad:
+				if qualifies(aid, kind):
+					free_hand = true
+					break
+		var cap: int = int(b.get("cap", 0))
+		if oi >= 0:
+			dbg[D_OR_HAS] += 1
+		elif free_hand:
+			dbg[D_OR_IDLE] += 1
+		elif staff >= cap:
+			dbg[D_OR_FULL] += 1
+		elif val <= 0:
+			dbg[D_OR_VAL0] += 1
+		elif val * 100 < base * meal * (100 + DC.OWNER_MARGIN):
+			dbg[D_OR_VALLOW] += 1
+		elif food < (bill + base) * DC.WAGE_RESERVE_DAYS:
+			dbg[D_OR_FOOD] += 1
+		else:
+			dbg[D_OR_OPEN] += 1
 			var at := op_bid.bsearch(bid)
 			op_bid.insert(at, bid)
 			op_wage.insert(at, base)
@@ -593,7 +653,8 @@ func owner_review(c, ch, hid: int, meal: int, day: int) -> void:
 			if hr_i > at:
 				hr_i += 1
 			c.count_stat("openings")
-		elif oi >= 0 and (idle or staff - 1 >= int(b.get("cap", 0))):
+		if oi >= 0 and (free_hand or staff - 1 >= cap):
+			dbg[D_OR_CLOSE] += 1
 			_close(oi)            # the family has hands of its own again, or the building is full
 		if st.is_empty():
 			b_loss[bid] = 0

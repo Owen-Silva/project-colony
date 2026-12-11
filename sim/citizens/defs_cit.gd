@@ -214,6 +214,7 @@ const WAGE_EMA_DIV := 4
 const MAX_OFFERS := 4                # openings a worker sees per pass
 const JOB_SWITCH_BP := 3000          # an opening must beat the current job by 30 %
 const MIN_STAY_DAYS := 2
+const HIRE_HOLD_BP := 30000          # lane v021-jobsbal: a held hire in good standing counts 3x its wage (jobs.hold_value)
 const APP_LAPSE_DAYS := 1
 const SCORE_PER_LEVEL := 4
 const SCORE_DAYS_CAP := 20
