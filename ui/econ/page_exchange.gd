@@ -260,7 +260,7 @@ func _conditions(ex: Dictionary) -> Array:
 	elif r.has("days_need"):
 		out.append(["days", "Days since charter", int(r.days), int(r.days_need), "%s / %s" % [EUI.num(int(r.days)), EUI.num(int(r.days_need))]])
 	if r.has("gdp_need"):
-		out.append(["gdp", "Yearly output", int(r.gdp), int(r.gdp_need), "%s / %s" % [money_short(int(r.gdp)), money_short(int(r.gdp_need))]])
+		out.append(["gdp", "Yearly output", int(r.gdp), int(r.gdp_need), "%s / %s" % [EUI.money_short({}, int(r.gdp)), money_short(int(r.gdp_need))]])   # G8: the currency once
 	if r.has("loans"):
 		var ok := int(r.loans) > 0
 		out.append(["loans", "Banks lending to firms", 1 if ok else 0, 1, "yes" if ok else "not yet"])
@@ -279,7 +279,9 @@ func _update_closed(ex: Dictionary) -> void:
 			var ic := Art.tex_rect(h, null, Vector2(7, 6))
 			EUI.cell(h, String(c[1]), 120)
 			var b := EUI.bar(h, 120)
-			var v := EUI.cell(h, "", 92, true)
+			var v := EUI.cell(h, "", 110, true)
+			v.size_flags_horizontal = Control.SIZE_EXPAND_FILL   # lane v021-govfix G8: the card's spare width, never a trim
+			v.mouse_filter = Control.MOUSE_FILTER_PASS
 			ready_rows[c[0]] = {"icon": ic, "bar": b, "val": v}
 	var met := 0
 	for c in conds:
@@ -290,6 +292,7 @@ func _update_closed(ex: Dictionary) -> void:
 		(row.bar as ProgressBar).max_value = maxi(1, int(c[3]))
 		(row.bar as ProgressBar).value = clampi(int(c[2]), 0, maxi(1, int(c[3])))
 		(row.val as Label).text = String(c[4])
+		(row.val as Label).tooltip_text = "%s: %s" % [String(c[1]), String(c[4])]
 		(row.val as Label).add_theme_color_override(&"font_color", EUI.GOOD if ok else P.UI_TEXT)
 	if conds.is_empty():
 		EUI.clear(ready_box)
