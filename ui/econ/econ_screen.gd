@@ -271,6 +271,8 @@ func _apply_snapshot() -> void:
 
 ## Switch tab; a stale page rewrites itself from the current snapshot first.
 func show_page(id: String) -> void:
+	if id != "" and id != current and _status_text != "":
+		set_status("")         # lane v021-govfix G9: a page's message never stays on the next page ("Cancelled contract #5.")
 	if id != "":
 		current = id
 	var on := bool(_snap.get("chartered", false))

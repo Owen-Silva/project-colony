@@ -88,6 +88,7 @@ var law_effects := {}              # law -> Label (what the current value does)
 var preset_buttons := {}           # preset id -> Button
 var levy_label: Label
 var levy_note: Label
+var levy_buttons: Array = []       # lane v021-govfix G1: [-5%, +5%] (locked after the charter)
 # Crew
 var hire_button: Button
 var crew_slots_label: Label
@@ -123,6 +124,9 @@ var bounty_units_label: Label
 var bounty_reward_label: Label
 var bounty_post: Button
 var bounty_why: Label
+var bounty_how: Label
+var bounty_form: Array = []        # lane v021-govfix G2: the form's buttons (greyed out after the charter)
+var bounty_wait := {}              # lane v021-govfix G2b: a sent post, {tick, ids, text}; the footer says posted only on the sim's row
 var bounty_res: int = Defs.Res.LOGS
 var bounty_units := 50
 var bounty_reward := 3
@@ -217,6 +221,7 @@ func open(_unused = null) -> void:
 	_since = 0.0
 	_sig.clear()
 	set_process(true)
+	clear_stale_status()
 	show_tab(current)
 
 func close() -> void:
@@ -238,6 +243,8 @@ func is_open() -> bool:
 	return _open
 
 func show_tab(id: String) -> void:
+	if id != current:
+		clear_stale_status()
 	current = id
 	for tid in pages:
 		pages[tid].visible = tid == id
@@ -269,6 +276,7 @@ func refresh() -> void:
 	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
 		var cr := UiApi.crew(s)
 		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay), int(cr.get("places", -1)), bool(cr.get("money", false))))
+	_check_bounty_wait(s)
 	match current:
 		"laws": _refresh_laws(s)
 		"crew": _refresh_crew(s)
@@ -325,12 +333,16 @@ func _build_laws(pg: VBoxContainer) -> void:
 	var minus := EUI.button(lv, "-5%")
 	minus.name = "LevyDown"
 	minus.pressed.connect(func(): _step_levy(-LEVY_STEP))
+	levy_buttons.append(minus)
 	levy_label = EUI.cell(lv, "", 34, true)
 	levy_label.name = "LevyValue"
 	var plus := EUI.button(lv, "+5%")
 	plus.name = "LevyUp"
 	plus.pressed.connect(func(): _step_levy(LEVY_STEP))
+	levy_buttons.append(plus)
 	levy_note = EUI.note(lv, "")
+	levy_note.name = "LevyNote"
+	levy_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	var im := EUI.hbox(pg, 3)
 	EUI.cell(im, "Immigration", NAME_W)
 	law_buttons["immigration"] = {}
@@ -342,9 +354,42 @@ func _build_laws(pg: VBoxContainer) -> void:
 		law_buttons["immigration"][v] = b
 	EUI.note(im, "Who may settle here")
 
+## Lane v021-govfix G1: after the charter the sim refuses these laws (citizens._charter_refusal): the economy runs
+## them. Their buttons grey out and their effect line (the levy: its note) says why, in the rows the page already
+## has (the Laws page is full at 1280x720); Quick set leaves them as they are.
+const CHARTER_LAWS := ["rations", "levy", "shelter_grant"]
+const CHARTER_EFFECT := {
+	"rations": ["Charter: the economy feeds people now (Economy, Taxes & levers)",
+		"The town has a charter: rations are over. Set the unemployment benefit in Economy, Taxes & levers."],
+	"shelter_grant": ["Charter: the economy builds homes now (Economy, Taxes & levers)",
+		"The town has a charter: the shelter grant is over. Subsidise housing in Economy, Taxes & levers."],
+	"levy": ["Charter: set tax rates in Economy, Taxes & levers",
+		"The town has a charter: the levy is over. The economy collects taxes: set the rates in Economy, Taxes & levers."],
+}
+const CHARTER_LAW_TIP := "The town has a charter: the economy runs this now (Economy, Taxes & levers)"
+
+## True while the town has a charter (the money economy runs); false when unwired.
+func _is_chartered() -> bool:
+	return chartered.is_valid() and bool(chartered.call())
+
+## Whether the sim refuses this law now (lane v021-govfix G1; also read by tests).
+static func law_locked(law: String, is_chartered: bool) -> bool:
+	return is_chartered and law in CHARTER_LAWS
+
 func _refresh_laws(s) -> void:
 	var laws := UiApi.laws(s)
+	var ch := _is_chartered()
+	for b: Button in levy_buttons:
+		b.disabled = ch
+		b.tooltip_text = CHARTER_LAW_TIP if ch else ""
 	for law in law_buttons:
+		if law != "immigration":
+			var applied: bool = UiApi.LAW_APPLIED.get(law, false)
+			var locked := law_locked(String(law), ch)
+			for v in law_buttons[law]:
+				var lb: Button = law_buttons[law][v]
+				lb.disabled = not applied or locked
+				lb.tooltip_text = CHARTER_LAW_TIP if locked else ("" if applied else "Coming: the colony does not apply this law yet")
 		var cur := ""
 		if law == "immigration":
 			var fam = Contract.families(s) if "families" in s else null
@@ -356,19 +401,28 @@ func _refresh_laws(s) -> void:
 			b.set_pressed_no_signal(v == cur)
 		if law_effects.has(law):
 			var ef: Label = law_effects[law]
-			_put(ef, law_effect(law, cur))
-			ef.tooltip_text = law_effect_tip(law, cur)
+			if law_locked(String(law), ch):
+				_put(ef, String(CHARTER_EFFECT[law][0]))
+				ef.tooltip_text = String(CHARTER_EFFECT[law][1])
+			else:
+				_put(ef, law_effect(law, cur))
+				ef.tooltip_text = law_effect_tip(law, cur)
 	for p in PRESETS:
 		var on := true
 		var want: Dictionary = p[2]
 		for k in want:
-			if str(laws.get(k, "")) != str(want[k]):
+			if not law_locked(String(k), ch) and str(laws.get(k, "")) != str(want[k]):
 				on = false
 		(preset_buttons[String(p[0])] as Button).set_pressed_no_signal(on)
 	var levy: int = int(laws.get("levy", 0))
 	_put(levy_label, EUI.pct(levy))
-	_put(levy_note, "of every family deposit goes public" + ("; over 30% lowers approval" if levy > DC.LEVY_UNPOPULAR
-		else ""))
+	if ch:
+		_put(levy_note, String(CHARTER_EFFECT.levy[0]))
+		levy_note.tooltip_text = String(CHARTER_EFFECT.levy[1])
+	else:
+		_put(levy_note, "of every family deposit goes public" + ("; over 30% lowers approval" if levy > DC.LEVY_UNPOPULAR
+			else ""))
+		levy_note.tooltip_text = ""
 
 ## What a law's current value does, in one plain line ("" = unknown value). Numbers come from the sim's tables
 ## (DC.WORK_DAY_PCT) and gov.update_approval (long -10, short +5).
@@ -421,9 +475,14 @@ func _send_law(law: String, v) -> void:
 	_send({"type": "cit_law", "name": law, "value": v}, "Law: %s = %s" % [law, str(v)])
 
 func _send_preset(laws: Dictionary) -> void:
-	for cmd in preset_commands(laws):
+	var ch := _is_chartered()
+	var open := {}
+	for k in laws:
+		if not law_locked(String(k), ch):    # lane v021-govfix G1: the economy runs these after the charter
+			open[k] = laws[k]
+	for cmd in preset_commands(open):
 		_send(cmd, "")
-	_set_status("Landing laws sent")
+	_set_status("Landing laws sent" if open.size() == laws.size() else "Landing laws sent (rations, levy and shelter grant stay with the economy)")
 
 ## The cit_law commands (no tick yet) that set a preset's laws; with `current` (the sim's laws) only the laws that
 ## differ, so picking what is already in force sends nothing.
@@ -455,7 +514,7 @@ static func preset(id: String) -> Array:
 
 func _step_levy(d: int) -> void:
 	var s = _sim()
-	if not UiApi.on(s):
+	if not UiApi.on(s) or law_locked("levy", _is_chartered()):
 		return
 	var v := clampi(int(UiApi.laws(s).get("levy", 0)) + d, 0, DC.LEVY_MAX)
 	_send_law("levy", v)
@@ -1108,9 +1167,12 @@ func _answer_petition(hid: int, crest: int, answer: String) -> void:
 ## open. The form (good, amount, pay) is local until Post; the list is the sim's (UiApi.bounty_rows).
 
 func _build_bounties(pg: VBoxContainer) -> void:
-	var how := EUI.note(pg, "Families take a bounty when it pays better than their own work; each delivery is paid from public food.")
+	var how := EUI.note(pg, BOUNTY_HOW)
 	how.name = "BountyHow"
 	how.clip_text = true
+	how.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	how.mouse_filter = Control.MOUSE_FILTER_PASS
+	bounty_how = how
 	GameTheme.set_min(how, Vector2(PAGE_ART.x - 8, 0))
 	bounty_head = EUI.heading(pg, "")
 	bounty_head.name = "BountyHead"
@@ -1125,6 +1187,7 @@ func _build_bounties(pg: VBoxContainer) -> void:
 		b.name = "BountyRes_%d" % r
 		b.pressed.connect(func(): _set_bounty_form(r, bounty_units, bounty_reward))
 		bounty_res_buttons[r] = b
+		bounty_form.append(b)
 	var ur := EUI.hbox(pg, 3)
 	EUI.cell(ur, "Amount", NAME_W)
 	var udn := EUI.button(ur, " - ")
@@ -1150,11 +1213,37 @@ func _build_bounties(pg: VBoxContainer) -> void:
 	bounty_post = EUI.button(po, "Post bounty")
 	bounty_post.name = "BountyPost"
 	bounty_post.pressed.connect(_post_bounty)
+	bounty_form.append_array([udn, uup, pdn, pup])
 	bounty_why = EUI.note(po, "")
 	bounty_why.name = "BountyWhy"
 	bounty_why.clip_text = true
 	bounty_why.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	bounty_why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bounty_why.mouse_filter = Control.MOUSE_FILTER_PASS
+
+const BOUNTY_HOW := "Families take a bounty when it pays better than their own work; each delivery is paid from public food."
+## Lane v021-govfix G2: after the charter the sim refuses every new bounty (citizens._charter_refusal).
+const BOUNTY_CHARTER := "The town has a charter: the economy buys goods now. Subsidise the good in Economy, Taxes & levers."
+const BOUNTY_CHARTER_SHORT := "Charter: subsidise goods in Economy, Taxes & levers"
+
+## Lane v021-govfix G2/F2: why Post bounty is greyed out ("" = it may post), from the sim's state. food = public
+## food now, cost = the most this bounty can pay (meals).
+static func bounty_block(on: bool, is_chartered: bool, open_n: int, most: int, food: int) -> String:
+	if not on:
+		return "Bounties are not in this build yet"
+	if is_chartered:
+		return BOUNTY_CHARTER_SHORT
+	if open_n >= most:
+		return "%d bounties open: cancel one to post another" % most
+	if food <= 0:
+		return "Public food is empty: nobody could be paid for a delivery"
+	return ""
+
+## Lane v021-govfix F2: the cost line under the form; warns (true) when the public food holds less than the cost.
+static func bounty_cost_line(cost: int, food: int) -> Array:
+	if food < cost:
+		return ["Public food %d is less than the %d meals this can cost: late deliveries go unpaid" % [food, cost], true]
+	return ["Costs up to %d meals of public food (now %d), paid as they deliver" % [cost, food], false]
 
 ## "3 meals per 10 logs".
 static func pay_text(res: int, reward: int) -> String:
@@ -1209,25 +1298,63 @@ func _refresh_bounties(s) -> void:
 		(bounty_res_buttons[r] as Button).set_pressed_no_signal(int(r) == bounty_res)
 	_put(bounty_units_label, "%d %s" % [bounty_units, _res_name(bounty_res)])
 	_put(bounty_reward_label, pay_text(bounty_res, bounty_reward))
+	var food := _public_food(s)
+	var ch := _is_chartered()
+	for b: Button in bounty_form:
+		b.disabled = ch
+		b.tooltip_text = BOUNTY_CHARTER if ch else ""
+	_put(bounty_how, BOUNTY_CHARTER if ch else BOUNTY_HOW)
+	bounty_how.tooltip_text = bounty_how.text
+	var why := bounty_block(on, ch, rows.size(), most, food)
+	bounty_post.disabled = why != ""
+	bounty_post.tooltip_text = BOUNTY_CHARTER if ch else why
+	var warn := why != ""
+	if why == "":
+		var cl := bounty_cost_line(bounty_units / BOUNTY_UNITS_STEP * bounty_reward, food)
+		why = String(cl[0])
+		warn = bool(cl[1])
+	_put(bounty_why, why)
+	bounty_why.tooltip_text = why
+	if warn:
+		bounty_why.add_theme_color_override(&"font_color", WARN)
+	else:
+		bounty_why.add_theme_color_override(&"font_color", EUI.MUTED)
+
+## The public food stock (meals), the sum the crew and bounties are paid from.
+static func _public_food(s) -> int:
 	var food := 0
 	var cit = Contract.colony(s).cit
 	for fr in Defs.FOOD_EAT_ORDER:
 		food += cit.public_stock(fr)
-	var why := ""
-	if not on:
-		why = "Bounties are not in this build yet"
-	elif rows.size() >= most:
-		why = "%d bounties open: cancel one to post another" % most
-	bounty_post.disabled = why != ""
-	bounty_post.tooltip_text = why
-	_put(bounty_why, why if why != "" else "Costs up to %d meals of public food (now %d), paid as they deliver" % [
-		bounty_units / BOUNTY_UNITS_STEP * bounty_reward, food])
+	return food
 
 func _post_bounty() -> void:
 	if bounty_post.disabled:
 		return
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	var ids: Array = []
+	for r in UiApi.bounty_rows(s):
+		ids.append(int(r.get("id", 0)))
+	var what := "%d %s at %s" % [bounty_units, _res_name(bounty_res), pay_text(bounty_res, bounty_reward)]
+	bounty_wait = {"tick": int(s.tick), "ids": ids, "text": what}
 	_send({"type": "cit_bounty", "op": "post", "res": bounty_res, "units": bounty_units, "reward": bounty_reward},
-		"Bounty posted: %d %s at %s" % [bounty_units, _res_name(bounty_res), pay_text(bounty_res, bounty_reward)])
+		"Posting bounty: " + what)
+
+## Lane v021-govfix G2b: the footer follows the sim's answer to a post: "Bounty posted" once its row shows, "not
+## posted" once the sim has run past the command's tick with no new row (it refused: the toast says why).
+func _check_bounty_wait(s) -> void:
+	if bounty_wait.is_empty():
+		return
+	for r in UiApi.bounty_rows(s):
+		if not (bounty_wait.ids as Array).has(int(r.get("id", 0))):
+			_set_status("Bounty posted: " + String(bounty_wait.text))
+			bounty_wait = {}
+			return
+	if int(s.tick) >= int(bounty_wait.tick) + 2:
+		_set_status("Bounty not posted: the colony refused it (" + String(bounty_wait.text) + ")")
+		bounty_wait = {}
 
 # --- Stockpile ---------------------------------------------------------------------------------------------------
 
@@ -1320,6 +1447,13 @@ func _send(cmd: Dictionary, what: String) -> void:
 	command.emit(cmd)
 	if what != "":
 		_set_status(what)
+
+## Lane v021-govfix F3: a tab switch (or reopening) clears the footer's last message ("Bounty cancelled" never stays
+## on the Stockpile tab); the live crew line (it follows the sim on every tab) stays.
+func clear_stale_status() -> void:
+	bounty_wait = {}
+	if not status_label.text.begins_with(CREW_LINE_HEAD):
+		_set_status("")
 
 func _set_status(t: String) -> void:
 	_put(status_label, t)
