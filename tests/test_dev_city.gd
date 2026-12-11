@@ -95,6 +95,33 @@ static func _listed(e) -> int:
 	var l = sp.get("listed", 0)
 	return (l as Array).size() if l is Array else int(l)
 
+## The Exchange page's columns (lane exchange-cols): every listed stock carries eps, prev (last close), hist[] and
+## gov_pct; the chart has shape (some stock has more than 1 distinct close); a quarter review has passed since the
+## first listings, so some stock carries div_bp.
+func _check_exchange_cols(t, e) -> void:
+	var stocks: Array = e.exchange.snapshot_part().get("stocks", [])
+	var keys_ok := not stocks.is_empty()
+	var shaped := 0
+	var with_div := 0
+	var pts := 0
+	for st in stocks:
+		keys_ok = keys_ok and st.has("eps") and st.has("prev") and st.has("hist") and st.has("gov_pct") and int(st.prev) > 0
+		var h: Array = st.get("hist", [])
+		var seen := {}
+		for v in h:
+			seen[int(v)] = true
+		pts = maxi(pts, h.size())
+		if seen.size() > 1:
+			shaped += 1
+		if st.has("div_bp"):
+			with_div += 1
+	t.check(keys_ok, "every stock has eps / prev / hist / gov_pct (%d stocks)" % stocks.size())
+	t.check(shaped > 0, "price charts have shape: %d of %d stocks with >1 distinct close (longest %d points)" % [shaped, stocks.size(), pts])
+	t.check(with_div > 0, "dividend yield known for %d of %d stocks" % [with_div, stocks.size()])
+	for st in stocks:
+		print("dev_city exch: %s price %d prev %d eps %d div_bp %s gov_pct %d hist %d pts" % [String(st.sym), int(st.price),
+			int(st.prev), int(st.eps), str(st.get("div_bp", "-")), int(st.gov_pct), (st.hist as Array).size()])
+
 func test_dev_city_built(t) -> void:
 	var got := _built()
 	var s = got[0]
@@ -108,6 +135,7 @@ func test_dev_city_built(t) -> void:
 	t.check(c.cit != null and c.econ != null and c.econ.chartered(), "citizens world, chartered economy")
 	t.check(c.econ.exchange.is_open, "stock exchange open (opened on econ day %d of %d run)" % [int(r.get("open_day", -1)), int(r.get("econ_days", 0))])
 	t.check(_listed(c.econ) >= 3, "at least 3 listed companies (%d)" % _listed(c.econ))
+	_check_exchange_cols(t, c.econ)
 	var people := int(r.get("people", 0))
 	t.check(people * 5 >= 1500 and c.agents.size() >= people, "~1,500+ econ citizens (%d colonists)" % people)
 	t.check(c.housing_capacity() >= people, "beds for everyone (%d beds, %d people)" % [c.housing_capacity(), people])

@@ -214,6 +214,8 @@ var chg := PackedInt64Array()       # last daily change, bp
 var surp := PackedInt64Array()      # last earnings surprise, bp
 var pday := PackedInt64Array()      # the day the stock was last priced
 var rqs := PackedInt64Array()       # the last quarter it reported
+var dvq := PackedInt64Array()       # dividends paid at the firm's last quarter review (mills; firms.note -> note_dividend)
+var dvn := PackedInt64Array()       # quarter reviews seen since listing, capped at 4 (0 = no dividend record yet)
 var bk := PackedInt64Array()        # fid * K: gap to the target by cause (mills of market value)
 var sp := PackedInt64Array()        # fid * K: sentiment parts at the last step, bp
 var lr := PackedInt64Array()        # fid * K: the last day's move by cause (mills of market value)
@@ -222,7 +224,8 @@ var qh := PackedInt64Array()        # fid * QH: closed quarters, newest first: p
 
 const _FID_ARR := ["fser", "fborn", "fflag", "fprof", "feq", "lst"]
 const _STOCK := ["ser", "sh", "gsh", "px", "pxc", "capp", "vprev", "vearn", "bookv", "stot", "rep", "rprev", "gprev",
-	"e_ttm", "e_q", "gema", "raised", "mom", "searn", "strade", "stk", "lday", "pend", "chg", "surp", "pday", "rqs"]
+	"e_ttm", "e_q", "gema", "raised", "mom", "searn", "strade", "stk", "lday", "pend", "chg", "surp", "pday", "rqs",
+	"dvq", "dvn"]                       # new fields go last: older saves' rows lack them (they load as 0)
 
 # Derived (never saved).
 var _ids := PackedInt32Array()      # listed fids, ascending
@@ -233,6 +236,8 @@ var n_elig := 0
 var _s := PackedInt64Array()        # scratch K
 var _snap := {}
 var _snap_ok := false
+var _hcache := {}                   # fid -> _hist(fid) for _hcache_d (the snapshot's per-stock charts)
+var _hcache_d := -1
 
 func reset() -> void:
 	foreign = []
@@ -278,6 +283,8 @@ func reset() -> void:
 	n_elig = 0
 	_s = F.zeros(K)
 	_snap_ok = false
+	_hcache = {}
+	_hcache_d = -1
 
 func _grow(need: int) -> void:
 	if need <= nn:
@@ -337,7 +344,8 @@ func stake_bp(fid: int) -> int:
 	return e.firms.gov_stake(fid) if fid >= 0 and fid < e.firms.n else 0
 
 ## {fid, sym, name, price, chg_bp, shares, cap, gov_pct (bp), control, fair (V per share), eps (ttm per share),
-## pe_x10, surprise_bp, listed_day, hist[] (daily closes, oldest first), why[]} of a listed firm; {} if not listed.
+## pe_x10, prev (last close), div_bp (yearly yield; -1 before the first quarter review), surprise_bp, listed_day,
+## hist[] (daily closes, oldest first), why[]} of a listed firm; {} if not listed.
 func stock(fid: int) -> Dictionary:
 	if not listed(fid):
 		return {}
@@ -347,7 +355,22 @@ func stock(fid: int) -> Dictionary:
 	return {"fid": fid, "sym": sym[fid], "name": e.firms.name_of(fid), "price": px[fid], "chg_bp": chg[fid],
 		"shares": s, "cap": px[fid] * s, "gov_pct": stake_bp(fid), "control": stake_bp(fid) >= CONTROL_BP,
 		"fair": vprev[fid] / maxi(1, s), "eps": eps, "pe_x10": px[fid] * 10 / eps if eps > 0 else 0,
-		"surprise_bp": surp[fid], "listed_day": lday[fid], "hist": _hist(fid), "why": explain_move(fid)}
+		"prev": pxc[fid], "div_bp": div_bp(fid), "surprise_bp": surp[fid], "listed_day": lday[fid], "hist": _hist(fid),
+		"why": explain_move(fid)}
+
+## A listed firm's dividend at its quarter review (amt mills, 0 = none paid). Called by firms for every reviewed firm.
+func note_dividend(fid: int, amt: int) -> void:
+	if not listed(fid):
+		return
+	dvq[fid] = maxi(0, amt)
+	dvn[fid] = mini(4, dvn[fid] + 1)
+	_snap_ok = false
+
+## Dividend yield, bp per year: the last quarter's dividend x 4 / market value; -1 before the first review.
+func div_bp(fid: int) -> int:
+	if not listed(fid) or dvn[fid] <= 0:
+		return -1
+	return F.muldiv(dvq[fid] * 4, DE.BP, maxi(1, px[fid] * sh[fid]))
 
 func _hist(fid: int) -> Array:
 	var out: Array = []
@@ -738,6 +761,7 @@ func _clear_stock(fid: int) -> void:
 	for i in QH:
 		qh[fid * QH + i] = 0
 	sym[fid] = ""
+	_hcache.erase(fid)
 
 func _rebuild_ids() -> void:
 	_ids = PackedInt32Array()
@@ -1335,10 +1359,27 @@ func snapshot_part() -> Dictionary:
 		return _snap
 	var e = econ()
 	var stocks: Array = []
+	if _hcache_d != last_d:
+		_hcache = {}
+		_hcache_d = last_d
 	for fid in _ids:
-		stocks.append({"fid": fid, "sym": sym[fid], "name": e.firms.name_of(fid), "price": px[fid], "chg_bp": chg[fid],
-			"shares": sh[fid], "cap": px[fid] * sh[fid], "gov_pct": stake_bp(fid), "control": stake_bp(fid) >= CONTROL_BP,
-			"fair": vprev[fid] / maxi(1, sh[fid]), "surprise_bp": surp[fid]})
+		var s := sh[fid]
+		var gs := stake_bp(fid)
+		if not _hcache.has(fid):
+			_hcache[fid] = _hist(fid)       # closes change once a day: rebuilt only when last_d moves
+		var row := {"fid": fid, "sym": sym[fid], "name": e.firms.name_of(fid), "price": px[fid], "chg_bp": chg[fid],
+			"prev": pxc[fid], "shares": s, "gov_shares": gsh[fid], "cap": px[fid] * s, "gov_pct": gs,
+			"control": gs >= CONTROL_BP, "fair": vprev[fid] / maxi(1, s), "eps": e_ttm[fid] / maxi(1, s),
+			"surprise_bp": surp[fid], "hist": _hcache[fid]}
+		var dv := div_bp(fid)
+		if dv >= 0:
+			row["div_bp"] = dv
+		if gs >= CONTROL_BP:
+			var dr: Dictionary = e.firms.directive(fid)
+			var dk := int(dr.get("kind", 0))
+			row["directive"] = {"kind": Firms.DIR_IDS[dk] if dk >= 0 and dk < Firms.DIR_IDS.size() else "none",
+				"arg": int(dr.get("arg", 0))}
+		stocks.append(row)
 	var ih: Array = []
 	for i in ihist_n:
 		ih.append(ihist[(last_d - ihist_n + 1 + i + HIST_D * 4) % HIST_D])

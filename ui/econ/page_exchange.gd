@@ -347,7 +347,7 @@ func _update_list(stocks: Array) -> void:
 		(cells[4] as Label).text = _amt(_cap(st))
 		(cells[5] as Label).text = _pe(st)
 		(cells[6] as Label).text = EUI.pct(int(st.div_bp)) if st.has("div_bp") else "-"
-		(cells[7] as Label).text = EUI.pct(bp) if bp > 0 else "-"
+		(cells[7] as Label).text = EUI.pct(bp)     # 0% = the treasury holds none (known, so not "-")
 		(cells[7] as Label).add_theme_color_override(&"font_color", EUI.GOOD if bp >= 5000 else P.UI_TEXT)
 		(row.btn as Button).tooltip_text = "%s (%s): %s a share, %s today" % [String(st.get("name", "")),
 			String(st.get("sym", "")), money(int(st.get("price", 0))), EUI.pct_signed(chg)]

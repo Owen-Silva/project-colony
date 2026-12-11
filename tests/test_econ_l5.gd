@@ -10,6 +10,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const Exch = preload("res://sim/econ/exchange.gd")
 
 const KINDS := ["bakery", "sawmill", "farm", "weaver", "mill", "mason", "workshop", "butcher"]
 const NAMES := ["Amber Mills", "Borealis Foods", "Cedar Works", "Dunmore Cloth", "Elmstead Grain", "Fenwick Stone",
@@ -557,6 +558,82 @@ func test_l5_save_load_idempotent_and_deterministic(t) -> void:
 	_days(e, 33, 50, grow.bind(e))
 	_days(e2, 33, 50, grow.bind(e2))
 	t.check(JSON.stringify(e2.exchange.to_dict()) == JSON.stringify(e.exchange.to_dict()) and e2.exchange.index() == e.exchange.index(), "same future after load (index %d / %d)" % [e.exchange.index(), e2.exchange.index()])
+
+## Lane exchange-cols: the snapshot carries what the Exchange page reads (eps, prev, hist[], div_bp once a review
+## is noted, gov_shares, directive under control); hist has shape after some days; dvq/dvn save and load, and an
+## older save (rows without the two new fields) loads with no dividend record ("-" on the page).
+func test_l5_snapshot_carries_page_columns(t) -> void:
+	var o: Array = _open_econ(13)
+	var e = o[0]
+	if not _need_open(t, e):
+		return
+	var ids: Array = _listed_ids(e)
+	var fid: int = int(ids[0])
+	var grow := func(q: int, ee) -> void:
+		for f in ids:
+			ee.firms.pq[f].append(int(ee.firms.pq[f][-1]) * (100 + 3 * (q % 5)) / 100)
+			ee.firms.rq[f].append(int(ee.firms.rq[f][-1]) * 105 / 100)
+	_days(e, 27, 40, grow.bind(e))
+	var st: Dictionary = {}
+	for s0 in e.snapshot().exch.stocks:
+		if int(s0.fid) == fid:
+			st = s0
+	t.check(not st.is_empty(), "stock in the snapshot")
+	if st.is_empty():
+		return
+	var ex = e.exchange
+	t.check(st.has("eps") and int(st.eps) == int(ex.e_ttm[fid]) / maxi(1, int(ex.sh[fid])) and int(st.eps) > 0, "eps = ttm earnings / shares (%s)" % str(st.get("eps")))
+	t.check(st.has("prev") and int(st.prev) == int(ex.pxc[fid]) and int(st.prev) > 0, "prev = last close (%s)" % str(st.get("prev")))
+	t.check(int(st.get("gov_shares", -1)) == int(ex.gsh[fid]), "gov_shares sent")
+	var h: Array = st.get("hist", [])
+	var seen := {}
+	for v in h:
+		seen[int(v)] = true
+	t.check(h.size() >= 10 and seen.size() > 1, "hist has shape: %d points, %d distinct" % [h.size(), seen.size()])
+	t.check(int(h[h.size() - 1]) == int(ex.hist[fid * Exch.HIST_D + int(ex.last_d) % Exch.HIST_D]), "hist ends at the last close")
+	t.check(not st.has("div_bp"), "no dividend record yet: div_bp absent (page shows -)")
+	# A quarter review paid 1 % of the market value: yield 4 %/yr.
+	var cap: int = int(ex.px[fid]) * int(ex.sh[fid])
+	ex.note_dividend(fid, cap / 100)
+	ex.note_dividend(int(ids[1]), 0)
+	var stocks: Array = e.snapshot().exch.stocks
+	var by := {}
+	for s1 in stocks:
+		by[int(s1.fid)] = s1
+	t.check(int(by[fid].get("div_bp", -1)) == 400, "dividend yield 4%% (%s)" % str(by[fid].get("div_bp")))
+	t.check(int(by[int(ids[1])].get("div_bp", -1)) == 0, "a review without a dividend: 0%, known")
+	ex.note_dividend(-1, 5)
+	ex.note_dividend(e.firms.n + 50, 5)
+	# Save / load keeps it; an older save (rows without dvq / dvn) loads with no dividend record.
+	var d: Dictionary = JSON.parse_string(JSON.stringify(e.to_dict()))
+	var o2: Array = _econ(13, 3000)
+	var e2 = o2[0]
+	for k in ["pq", "rq", "eq", "ser", "dead", "stake", "dirs"]:
+		e2.firms.set(k, e.firms.get(k).duplicate(true))
+	e2.stats.force = e.stats.force.duplicate()
+	e2.from_dict(d)
+	t.check(JSON.stringify(e2.exchange.to_dict()) == JSON.stringify(ex.to_dict()) and e2.exchange.div_bp(fid) == 400, "dividend saved and loaded")
+	var old: Dictionary = JSON.parse_string(JSON.stringify(e.to_dict()))
+	var xs: Dictionary = old.get("exch", old.get("exchange", {}))
+	t.check(xs.has("stocks"), "found the exchange part in the save")
+	var rows: Array = xs.get("stocks", [])
+	var ndrop: int = Exch._STOCK.find("dvq")
+	for r in rows:
+		(r as Array).remove_at(1 + ndrop)
+		(r as Array).remove_at(1 + ndrop)
+	var o3: Array = _econ(13, 3000)
+	var e3 = o3[0]
+	for k in ["pq", "rq", "eq", "ser", "dead", "stake", "dirs"]:
+		e3.firms.set(k, e.firms.get(k).duplicate(true))
+	e3.stats.force = e.stats.force.duplicate()
+	e3.from_dict(old)
+	var x3 = e3.exchange
+	t.check(x3.div_bp(fid) == -1 and x3.px[fid] == ex.px[fid] and x3.qh[fid * Exch.QH] == ex.qh[fid * Exch.QH] and x3.rqs[fid] == ex.rqs[fid], "old save: no dividend record, the rest intact")
+	var st3: Dictionary = {}
+	for s3 in e3.snapshot().exch.stocks:
+		if int(s3.fid) == fid:
+			st3 = s3
+	t.check(not st3.has("div_bp") and (st3.get("hist", []) as Array).size() == h.size(), "old save snapshot: div_bp absent, hist intact")
 
 ## Runs days d0..d1-1 with exchange.hour() every hour the way the facade orders it (hours 0..22, then the day end:
 ## day, quarter close, quarter; hour 23 after it, a no-op). Returns the most stocks priced in one hour.
