@@ -293,6 +293,9 @@ func open_gov() -> bool:
 	var g = gov()
 	if g == null:
 		return false
+	if main.hud.menu_open():                      # the pause menu swallows G: leave it with its own Resume button
+		press(main.hud._resume)
+		await settle()
 	if main.econ_screen.is_open():
 		await key(KEY_ESCAPE)
 	if not g.is_open():
@@ -581,8 +584,12 @@ func t_priorities() -> void:
 		for e in UiApi.public_buildings(s):
 			if int(e.id) == id:
 				now = int(e.prio)
-		var lit = btns[v].button_pressed if is_instance_valid(btns[v]) else false
-		check(why == "" and now == v, "priorities", ["Low", "Normal", "High"][v], "building #%d priority = %d, button lit" % [id,
+		await settle()                            # the row is rebuilt on the next poll; read the lit state from the new buttons
+		btns.clear()
+		for ch in g.prio_box.find_children("*", "Button", true, false):
+			btns.append(ch)
+		var lit: bool = btns.size() > v and is_instance_valid(btns[v]) and btns[v].button_pressed
+		check(why == "" and now == v and lit, "priorities", ["Low", "Normal", "High"][v], "building #%d priority = %d, button lit" % [id,
 			v], "%s prio=%d lit=%s" % [why, now, str(lit)])
 		btns.clear()
 		for ch in g.prio_box.find_children("*", "Button", true, false):
@@ -672,9 +679,10 @@ func t_stock() -> void:
 	var all := " ".join(labels)
 	var miss: Array = []
 	for r in rows:
-		var n := str(int(r[1]))
-		if not all.contains(n):
-			miss.append("res%d public=%s" % [int(r[0]), n])
+		for col in [1, 2, 3]:                     # public, families, total: as the page formats them (EUI.num, "9,100")
+			var n: String = EUI.num(int(r[col]))
+			if not all.contains(n):
+				miss.append("res%d col%d=%s" % [int(r[0]), col, n])
 	check(miss.is_empty(), "stock", "rows", "every public stock number shown (%d rows)" % rows.size(),
 		"missing: %s; shortage '%s'" % [", ".join(miss), _short(txt(g.pages.stock, "Shortage"))] if not miss.is_empty() else
 		"%d rows shown" % rows.size())
@@ -715,8 +723,7 @@ func sign_charter() -> void:
 	var ok: bool = Charter.chartered(c)
 	check(why == "" and why2 == "" and ok, "charter", "Sign + Confirm", "the town is chartered", "%s/%s chartered=%s" % [why,
 		why2, str(ok)], sh)
-	main.deselect()
-	await key(KEY_ESCAPE)
+	main.deselect()                               # no Esc here: with nothing open, Esc opens the pause menu (run 2)
 	await settle()
 	var snap := _snap()
 	var gv: Dictionary = snap.get("gov", {})
