@@ -63,9 +63,17 @@ func test_newcomer_beds_gate_arrivals_and_pull(t) -> void:
 		if not on:
 			c.cit.idle_mode &= ~256
 		f.policy = "open"
+		t.check(h.newcomer_beds() == 0, "the landing: every family still homeless, no newcomer bed (%d)" % h.newcomer_beds())
+		# Public houses until the town's own homeless all have a bed and one is left over (then a house adds exactly its
+		# beds: no clamp at 0 in the way).
+		for k in 12:
+			if h.newcomer_beds() > 0:
+				break
+			if _build(s, "house") == 0:
+				break
 		var nb0: int = h.newcomer_beds()
-		t.check(nb0 <= maxi(0, c.housing_capacity() - c.population()),
-			"newcomer beds %d never above capacity - pop %d" % [nb0, c.housing_capacity() - c.population()])
+		t.check(nb0 > 0 and nb0 <= maxi(0, c.housing_capacity() - c.population()),
+			"newcomer beds %d (> 0 with public houses) never above capacity - pop %d" % [nb0, c.housing_capacity() - c.population()])
 		var hb := _build(s, "house")
 		if hb == 0:
 			t.check(false, "setup: a public house")
@@ -102,6 +110,7 @@ func test_auto_crew_never_hires_homeless(t) -> void:
 	var cit = c.cit
 	var hid: int = int(cit.hh.ids()[0])
 	var home0: int = int(cit.hh.home[hid])
+	t.check(home0 == 0, "the landing: the family has no home yet (%d)" % home0)
 	cit.gov.crew_set = false
 	cit.hh.home[hid] = 0
 	t.check(not cit.crew_hires(hid), "auto crew, no home: not hired")
