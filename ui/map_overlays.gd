@@ -501,6 +501,10 @@ func _box_input(e: InputEvent) -> bool:
 		return false
 	if e is InputEventMouseMotion:
 		_mouse = e.position
+		if not (e.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			_lpress = false   # the release went elsewhere (a menu, off the window)
+			_boxing = false
+			return false
 		if not _boxing and e.position.distance_to(_l0) > DRAG_PX:
 			_boxing = true
 		_l1 = e.position
