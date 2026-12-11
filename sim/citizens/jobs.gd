@@ -332,12 +332,12 @@ func _pay_one(c, aid: int, day: int) -> void:
 	var worked: int = int(wk[aid])
 	wk[aid] = 0
 	dbg[D_PAY] += 1
-	if worked * 100 < DC.NOSHOW_PCT * DC.DAY_WORK_TICKS:
+	if worked < DC.NOSHOW_MIN_TICKS:
 		dbg[D_PAY_LOW] += 1
 	if dbg_pay.size() < 24:
 		var pa: Dictionary = c.host.cit_agent(aid)
 		dbg_pay.append(worked * 1000 + int(pa.get("job", 0)) * 10 + (1 if int(pa.get("b", 0)) == bid else 0))
-	if hired[aid] < pay_day and worked * 100 < DC.NOSHOW_PCT * DC.DAY_WORK_TICKS:
+	if hired[aid] < pay_day and worked < DC.NOSHOW_MIN_TICKS:
 		var a: Dictionary = c.host.cit_agent(aid)
 		if (int(a.get("sick", 0)) > 0 or int(a.get("hurt", 0)) > 0) and sick[aid] < DC.SICK_DAYS:
 			sick[aid] += 1
@@ -350,7 +350,7 @@ func _pay_one(c, aid: int, day: int) -> void:
 				_fired(c, bid, day)
 				release(c, aid, "")
 				return
-	elif worked * 100 >= DC.NOSHOW_PCT * DC.DAY_WORK_TICKS:
+	elif worked >= DC.NOSHOW_MIN_TICKS:
 		miss[aid] = 0
 		sick[aid] = 0
 	var want: int = wage[aid]

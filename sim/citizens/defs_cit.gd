@@ -222,7 +222,11 @@ const SCORE_CRED := 30
 ## Pay day / firing (5.5, 6.1).
 const UNPAID_QUIT_DAYS := 2
 const LOSS_DAYS := 2
-const NOSHOW_PCT := 30               # under 30 % of DAY_WORK_TICKS worked = a missed day
+# A missed day = fewer than NOSHOW_MIN_TICKS ticks worked since the last pay. Lane v021-jobsbal: this was 30 % of
+# DAY_WORK_TICKS, but the colony host counts only ticks spent working at the spot (walking and hauling are not work):
+# hires at their post logged 540-770 of 12,600 a day (probe 4, seed 12), so every real hire was let go as a no-show
+# on its second pay. Turning up and working at all is what a no-show test can judge; output is the owner's notice.
+const NOSHOW_MIN_TICKS := 1
 const NOSHOW_DAYS := 2
 const SICK_DAYS := 3                 # hurt / sick days excused
 const PROBATION_DAYS := 2
