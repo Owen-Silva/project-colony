@@ -4,7 +4,8 @@ extends RefCounted
 ## one of every buildable kind standing, the families' firms chartered (the citizens charter, so the Gov Economy tab
 ## is open) and the stock exchange OPEN with a real history: the economy is run hour by hour (Econ.hour, the same
 ## code the game runs) until the exchange opens on its own rules (sim/econ/exchange.gd _ready), then a few more days
-## so the chart has points. Not a sandbox: stocks are finite (SUPPLY_DAYS of food and inputs), no top-ups, building
+## (a year of trading: listings, earnings, chart points). Not a sandbox: stocks are finite (SUPPLY_DAYS of food and
+## inputs, put back after the econ years with the state reserve raised to them), no top-ups, building
 ## takes work again. Same seed = same city (no RNG of its own; placement scans in a fixed order).
 ##
 ## Population: the economy counts Colony.ECON_SCALE (5) citizens per colonist, so the exchange's 1,500-citizen bar
@@ -41,7 +42,7 @@ const DEFENCES := [["palisade", 4], ["stone_wall", 4], ["gate", 1], ["stone_gate
 const SUPPLY_DAYS := 14              # finite stock: this many days of meals and of every workshop's input
 const BUILD_GOODS := 300             # and this much of each building good (logs, stone, planks, ...)
 const OPEN_MAX_DAYS := 240           # give up waiting for the exchange after this many econ days (20 econ years)
-const AFTER_OPEN_DAYS := 6           # econ days run after the exchange opens (chart points, first moves)
+const AFTER_OPEN_DAYS := 12          # econ days (a year) run after the exchange opens: chart points, 4 listing rounds, earnings
 
 ## Build the city on a fresh citizens world (right after Sim.new_game, before tick 0). Returns
 ## {"placed", "missed": [kinds], "people", "households", "crew", "charter", "open_day", "econ_days", "ms": {...}}.
@@ -191,6 +192,7 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 		var r := run_to_open(sim)
 		out["open_day"] = r.open_day
 		out["econ_days"] = r.days
+		_restock(sim, want_stock)
 		out.ms["econ"] = Time.get_ticks_msec() - t3
 	out.ms["total"] = Time.get_ticks_msec() - t0
 	return out
@@ -212,6 +214,16 @@ static func run_to_open(sim, each_day: Callable = Callable(), max_days: int = OP
 		if open_day >= 0 and days - open_day >= AFTER_OPEN_DAYS:
 			break
 	return {"open_day": open_day, "days": days}
+
+## After the econ years the state office has sold the stock above its charter reserve (2 per colonist) into the
+## market and the rest went to public services, so the city would land with no logs, stone or planks and under a
+## day of food. Put the finite stock back (the same SUPPLY_DAYS / BUILD_GOODS as step 6) and raise the reserve to
+## it, so the state keeps it instead of selling it on (a player can lower it on the Stockpile tab).
+static func _restock(sim, want: Array) -> void:
+	_stock_to(sim, want, false)
+	var g = sim.colony.econ.gov
+	for r in Defs.RES_COUNT:
+		g.reserve[r] = maxi(int(g.reserve[r]), int(want[r]))
 
 ## Every kind the plan builds: homes for `families` (stone houses for one in STONE_HOUSE_EVERY), shelters, PLAN.
 static func _plan(families: int) -> Array:
@@ -301,6 +313,9 @@ static func _stock_to(sim, want: Array, plenty: bool) -> void:
 		var led: int = int(cit.pub[r])
 		for h in cit.hh.ids():
 			led += int(cit.hh.claim(h, r))
+		if int(cit._mk_state) != 0:     # a market day's escrow counts too (as check_ledger)
+			for i in cit._mk_ids.size():
+				led += int(cit._mk_escrow[i * DC.RES + r])
 		if to > led:
 			cit.deposit(0, r, to - led)
 		elif to < led:

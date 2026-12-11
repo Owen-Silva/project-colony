@@ -113,7 +113,11 @@ func test_dev_city_built(t) -> void:
 	t.check(c.housing_capacity() >= people, "beds for everyone (%d beds, %d people)" % [c.housing_capacity(), people])
 	var meals: int = Defs.DAY_TICKS / Defs.EAT_INTERVAL * DevCity.SUPPLY_DAYS * people
 	var food := int(c.stock[Defs.Res.FOOD])
-	t.check(food > 0 and food <= meals, "finite food stock: %d (two weeks = %d)" % [food, meals])
+	t.check(food >= meals and food <= meals * 2, "two weeks of food, finite: %d (two weeks = %d)" % [food, meals])
+	for res in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
+		t.check(int(c.stock[res]) >= DevCity.BUILD_GOODS, "building goods on hand: %d %s" % [int(c.stock[res]),
+			Defs.RES_NAMES[res]])
+	t.check(int(c.econ.gov.reserve[Defs.Res.FOOD]) >= meals, "the state keeps the food (reserve %d)" % int(c.econ.gov.reserve[Defs.Res.FOOD]))
 	t.check(c.capacity() < 1000000, "finite storage (%d)" % c.capacity())
 	t.check(c.cit.check_ledger() == "", "ledger balances: %s" % c.cit.check_ledger())
 	var ms: int = int((r.get("ms", {}) as Dictionary).get("total", -1))

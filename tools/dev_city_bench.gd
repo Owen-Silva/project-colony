@@ -114,8 +114,9 @@ func _build() -> void:
 	for k in all:
 		if not kinds.has(k):
 			none.append(k)
-	print("DCB KINDS case=%s distinct=%d absent=%s walls=%d stock_food=%d cap=%d" % [kase, kinds.size(), str(none),
-		c.walls.size(), int(c.stock[Defs.Res.FOOD]), c.capacity()])
+	print("DCB KINDS case=%s distinct=%d absent=%s walls=%d stock_food=%d logs=%d stone=%d planks=%d cap=%d" % [kase,
+		kinds.size(), str(none), c.walls.size(), int(c.stock[Defs.Res.FOOD]), int(c.stock[Defs.Res.LOGS]),
+		int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.PLANKS]), c.capacity()])
 
 func _ticks() -> void:
 	for i in TICK_WARM:
@@ -131,8 +132,9 @@ func _ticks() -> void:
 		sum += v
 	var sorted := us.duplicate()
 	sorted.sort()
-	print("DCB TICK case=%s agents=%d ticks=%d avg_us=%d p99_us=%d max_us=%d hash=%d" % [kase, s.colony.agents.size(),
-		TICK_N, sum / TICK_N, sorted[int(TICK_N * 0.99)], sorted[TICK_N - 1], s.state_hash()])
+	print("DCB TICK case=%s agents=%d ticks=%d avg_us=%d p99_us=%d max_us=%d hash=%d food_after=%d logs_after=%d" % [kase,
+		s.colony.agents.size(), TICK_N, sum / TICK_N, sorted[int(TICK_N * 0.99)], sorted[TICK_N - 1], s.state_hash(),
+		int(s.colony.stock[Defs.Res.FOOD]), int(s.colony.stock[Defs.Res.LOGS])])
 
 func _goto_home() -> void:
 	var h: Vector2i = s.colony.home
