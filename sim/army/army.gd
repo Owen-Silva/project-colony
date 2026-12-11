@@ -19,6 +19,11 @@ const Vehicles = preload("res://sim/army/vehicles.gd")
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
+# v021-ladder2: a closing row walking in (FIGHT, not standing) acts every CLOSE_K-th tick by id phase and walks
+# CLOSE_K ticks' worth then (_closing_tick): its blows start at most CLOSE_K - 1 ticks late, never early
+const CLOSE_K := 3
+## v021-ladder3: target picks per tick before a look re-pick waits 1 tick (_think; the fights' opening mean was ~35)
+const PICK_CAP := 32
 
 var clock := 0                      # own tick counter when run without a Sim (arena); saved
 var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived)
@@ -52,6 +57,12 @@ var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (
 var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
+var _sdt := 1                       # v021-ladder2: _act's walk-in step covers dt x _sdt ticks (CLOSE_K on a closing row's
+                                    # cadence act, else 1; set and reset around that one call, never saved)
+var _rp := PackedInt32Array()       # v021-ladder2: a kill's attackers due to re-think, (due tick, row) pairs (saved; see _clear_attackers)
+                                    # v021-ladder3: also (due tick, -1 - row) pairs, re-picks put off by the pick budget (_think)
+var _npk := 0                       # v021-ladder3: target picks so far this tick (0 between ticks: reset at both ends of tick; never saved)
+var _fp := false                    # v021-ladder3: true while _rethink_due runs a put-off re-pick (the pick runs whatever the budget)
 var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
 var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
 var _sty := 0
@@ -226,12 +237,57 @@ func _clear_attackers(v: int) -> void:
 	# (a kill can come from the hot loop, a closing row or the warm pass; closing rows think as hot ones)
 	# lockstep-audit: think in id order, not chain order (a cell's chain is newest-arrival first while running but
 	# id order after a load rebuilds it, so a loaded game gave the first free melee slot to another attacker)
+	# v021-ladder2: spread over 3 ticks by id: w % 3 == 0 thinks now, the rest 1 or 2 ticks on (_rethink_due, at the
+	# top of that tick), so a kill's re-picks do not all land on its own tick (a 2000-unit battle's slowest ticks
+	# were the ones with 4+ kills, ~8 attackers each). Each attacker still re-picks within 2 ticks of the kill.
 	ws.sort()
 	var wd := _wide
 	for w in ws:
 		if state[w] == AD.St.FIGHT:
+			var d := w % 3
+			if d != 0:
+				_rp.append(now + d)
+				_rp.append(w)
+				continue
 			_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
 			_think(w)
+	_wide = wd
+
+## v021-ladder2: the kill re-thinks due by this tick (_clear_attackers), in id order, each at its own detail. One that
+## already took a new target on its own think slice, or left the fight, has nothing to do.
+## v021-ladder3: then the re-picks the pick budget put off last tick (_think), in id order, each at its own detail:
+## the row re-thinks and picks whatever the budget (_fp), so a re-pick is never more than 1 tick late.
+func _rethink_due() -> void:
+	var due := PackedInt32Array()
+	var dp := PackedInt32Array()
+	var keep := PackedInt32Array()
+	var i := 0
+	while i < _rp.size():
+		if _rp[i] <= now:
+			var w := _rp[i + 1]
+			if w >= 0:
+				due.append(w)
+			else:
+				dp.append(-1 - w)
+		else:
+			keep.append(_rp[i])
+			keep.append(_rp[i + 1])
+		i += 2
+	_rp = keep
+	due.sort()
+	var wd := _wide
+	for w in due:
+		if w < n and state[w] == AD.St.FIGHT and target[w] == -1:
+			_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
+			_think(w)
+	if dp.size() > 0:
+		dp.sort()
+		_fp = true
+		for w in dp:
+			if w < n and state[w] == AD.St.FIGHT:
+				_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
+				_think(w)
+		_fp = false
 	_wide = wd
 
 ## The leader: highest rank, then the man nearest the squad's middle (model 4.4: he holds the centre, where a
@@ -468,6 +524,9 @@ func tick(s) -> void:
 		_classify()
 	if _lists_dirty:
 		_rebuild_lists()
+	_npk = 0
+	if _rp.size() > 0:
+		_rethink_due()     # v021-ladder2: the last 2 ticks' kills' staggered attackers (v021-ladder3: and put-off re-picks)
 	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
 	var mph := now % AD.MORALE_TICKS
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
@@ -493,7 +552,20 @@ func tick(s) -> void:
 			continue     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading)
 		# IDLE rows (and GARRISON rows with no target) do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
 		if st == AD.St.FIGHT:
-			if stand[u] == 1 and ready[u] > now:
+			if stand[u] == 1:
+				if ready[u] > now:
+					continue
+			elif target[u] >= -1 and brk[u] < 0:
+				# v021-ladder3: walking in (or waiting out of the press, or holding with no blow in reach), exactly as a
+				# closing row (_closing_tick, v021-ladder2): it acts on every CLOSE_K-th tick, by id phase, and walks
+				# CLOSE_K ticks' worth then (_sdt); its first blow comes at most CLOSE_K - 1 ticks after it would have,
+				# never before, and once it stands and strikes it is back on the every-tick path. Drawn smoothly only with
+				# the army_view hook that draws a row's step over the ticks since its last one (handoffs/v021-ladder3.md)
+				if (u + now) % CLOSE_K != 0:
+					continue
+				_sdt = CLOSE_K
+				_act(u, 1)
+				_sdt = 1
 				continue
 			_act(u, 1)
 		elif st == AD.St.MOVE:
@@ -533,6 +605,7 @@ func tick(s) -> void:
 			_squad_front(sq)
 			if AD.is_player(squads.faction[sq]):
 				_sup_home(sq)
+	_npk = 0     # v021-ladder3: 0 between ticks, so a loaded game counts picks made outside tick the same way
 	if profile:
 		var dt_us := Time.get_ticks_usec() - t0
 		prof_ticks += 1
@@ -560,8 +633,23 @@ func _closing_tick() -> void:
 			st = state[u]
 		if st == AD.St.IDLE or st == AD.St.GARRISON:
 			continue
-		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
-			continue
+		if st == AD.St.FIGHT:
+			if stand[u] == 1:
+				if ready[u] > now:
+					continue
+			elif target[u] >= -1 and brk[u] < 0:
+				# v021-ladder2: walking in (or waiting out of the press, or holding with no blow in reach): it acts on every
+				# CLOSE_K-th tick, by id phase, and walks CLOSE_K ticks' worth then (_sdt). Its first blow comes at most
+				# CLOSE_K - 1 ticks after a hot row's would, never before (it strikes one tick's blows, dt = 1); once it
+				# stands and strikes it is back on the every-tick path above. (A hero target or a wall to break: every
+				# tick, as before.) Drawn smoothly only with the army_view hook that draws a warm row's step over the
+				# ticks since its last one (handoffs/v021-ladder2.md, Hooks)
+				if (u + now) % CLOSE_K != 0:
+					continue
+				_sdt = CLOSE_K
+				_act(u, 1)
+				_sdt = 1
+				continue
 		if st == AD.St.ROUT or st == AD.St.MOVE:
 			if st == AD.St.MOVE:
 				if _step(u, gx[u], gy[u], 1):
@@ -749,7 +837,17 @@ func _think(u: int) -> void:
 	# or a strike (wait_t < 0). Before, the re-picks kept the phase of the first pick, so after an order every unit
 	# of a fight re-picked on the same 8 ticks of each 32 (hot) and the same 15 of each 30 (warm) and a 2000-unit
 	# battle spiked on those ticks; now the same number of re-picks is spread evenly by unit id.
-	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u] and (look or wait_t[u] < 0))):
+	# v021-ladder3: a pick budget. A row that has a live target and re-picks only on its look think (not after an order
+	# or a strike) waits 1 tick once PICK_CAP picks have run this tick: it re-thinks at the top of the next tick and
+	# picks then whatever the budget (_rethink_due, _fp). When all of a 2000-unit battle's fights open together a tick
+	# had up to 60 picks; the extra ones now move to the next tick. A first pick, a lost target's next one and the
+	# re-picks after an order or a strike never wait
+	if scan and v >= 0 and _npk >= PICK_CAP and not _fp and wait_t[u] >= 0 and acq > 0 and stand[u] == 0 \
+			and now >= wait_t[u] and look:
+		_rp.append(now + 1)
+		_rp.append(-1 - u)
+	elif scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u] and (look or wait_t[u] < 0 or _fp))):
+		_npk += 1
 		var best := -1
 		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
 			best = indirect_pick(u)   # v0.2.1 L6: a hostile in range its side knows of, no line of sight needed
@@ -1427,7 +1525,7 @@ func _act(u: int, dt: int) -> void:
 				ty = gy[u]
 			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and (POP8[mmask[v]] if mmask[v] < 256 else _popcount(mmask[v])) >= slots[v]:
 				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
-		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
+		if not _step(u, tx, ty, dt * _sdt) and stuck[u] >= AD.STUCK_TICKS:
 			_unstick(u, v)
 	elif st == AD.St.MOVE or st == AD.St.ROUT:
 		if _step(u, gx[u], gy[u], dt) and st == AD.St.MOVE:
@@ -1582,6 +1680,14 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	if w0 != 0:
 		budget = _swim_pace(budget, u)     # swimming
 	if budget <= 0:
+		return false
+	# v021-ladder2: a foot row blocked on its last step (stuck > 0) tries again every 2nd tick, by id parity, while it
+	# acts every tick (a hot or closing row): the press at a crowded front no longer retries every blocked step every
+	# tick. Its stuck count still grows every tick, so _unstick comes on the same tick as before; when the way clears
+	# it walks at most a tick later. A row already where it is going takes the walk (it arrives, as before). Not on
+	# the warm pass (_wide): its _walk_in steps a whole window one tick at a time, all on one sim tick.
+	if dt == 1 and not _wide and stuck[u] > 0 and ((u ^ now) & 1) != 0 and (x[u] != posmod(tx, Defs.WORLD_W_SUB) or y[u] != ty):
+		stuck[u] += 1
 		return false
 	_stx = tx
 	_sty = ty
@@ -2053,6 +2159,8 @@ func to_dict() -> Dictionary:
 			ad[str(u)] = air[u]
 	if not ad.is_empty():
 		d["air"] = ad     # swimmers' breath (only while someone is short of it: older saves have no key)
+	if not _rp.is_empty():
+		d["rp"] = Array(_rp)     # v021-ladder2: kill re-thinks (v021-ladder3: and put-off re-picks) still due (older saves have no key)
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -2090,6 +2198,9 @@ func from_dict(d: Dictionary) -> void:
 		var u := int(k)
 		if u >= 0 and u < n:
 			air[u] = int(ad[k])
+	_rp = PackedInt32Array()
+	for v in d.get("rp", []):
+		_rp.append(int(v))
 	if orders != null:
 		orders.from_dict(d.get("orders", {}))
 		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
@@ -2172,6 +2283,11 @@ func canonical() -> PackedInt32Array:
 			out.append(-6000)
 			out.append(sc.size())
 			out.append_array(sc)
+	if not _rp.is_empty():
+		# v021-ladder2: kill re-thinks still due, (due tick, row) pairs in the order they were queued
+		out.append(-7000)
+		out.append(_rp.size())
+		out.append_array(_rp)
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------

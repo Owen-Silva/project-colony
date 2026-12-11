@@ -56,6 +56,8 @@ var tag := "x"
 var out := "shots/av"
 var wseed := 4242
 var secs := 20.0
+var whot := false            # --walkin --hot: every squad HOT (army.lod_force), so every row steps every tick
+var wstand := 0               # --walkin --stand=N: the squads stand N ticks, then get their order (stand-then-walk)
 var swim := false            # --swim: only the swim lane's scenes (a painted river and lake, the hero and squads in them)
 var _errs := Errs.new()
 var _t := 0.0
@@ -84,6 +86,8 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--shots":
 			mode = "shots"
+		elif a == "--walkin":
+			mode = "walkin"
 		elif a == "--swim":
 			mode = "shots"
 			swim = true
@@ -98,6 +102,10 @@ func _initialize() -> void:
 			tag = a.substr(6)
 		elif a.begins_with("--wseed="):
 			wseed = a.substr(8).to_int()
+		elif a == "--hot":
+			whot = true
+		elif a.begins_with("--stand="):
+			wstand = a.substr(8).to_int()
 		elif a.begins_with("--secs="):
 			secs = a.substr(7).to_float()
 	Engine.max_fps = 0
@@ -203,7 +211,7 @@ func _open(tx: int, ty: int) -> bool:
 ## the boxes given out before (3-tile margin). (-1, -1) when none. Shots first look for a box on open ground
 ## (no forest in it or in the 2 rows under it, whose canopies would cover it); the bench keeps the plain test.
 func _find(w: int, h: int, rmin: int, rmax: int, need: int = 100) -> Vector2i:
-	if mode == "shots":
+	if mode != "bench":
 		var o := _find_in(w, h, rmin, rmax, need, true)
 		if o.x >= 0 or o.y >= 0:
 			return o
@@ -795,11 +803,16 @@ func _process(d: float) -> bool:
 			_bench_setup()
 			_phase = 0
 			return false
+		if mode == "walkin":
+			_walkin_setup()
+			return false
 		_plan()
 		_next()
 		return false
 	if mode == "bench":
 		return _bench_step(d)
+	if mode == "walkin":
+		return _walkin_step(d)
 	return _shots_step(d)
 
 # --- swim lane: a painted river and lake (shot-only edits to the tool's own sim) ------------------------------
@@ -889,3 +902,241 @@ func _sc_swim_drown() -> void:
 	s.hero_guard = 30 * 600
 	_goto(_lake.x + LAKE / 2, _lake.y + LAKE / 2, 1.0)
 	s.hero_air = Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+
+# --- walk-in frames (lane v021-armyview) -----------------------------------------------------------------------
+## --walkin [--out=shots/wf] [--tag=after]: run with --fixed-fps 60 (2 frames a sim tick on any machine). Two lines of
+## 96 (militia vs bandit thugs) meet 62+ tiles from home, so every row is WARM (no hero or home within HOT_RADIUS)
+## and the front rows close in on army.gd's 3-tick cadence (CLOSE_K); the free camera holds still at 1x on the
+## meeting point. Once WF_MIN rows are closing in, it records WF_FRAMES frames: each frame's PNG, and per live row the
+## view's own drawn position (army_view.unit_world) and the sim's (the tool runs before the nodes, so both are the
+## frame just drawn). Per class of walking rows (close = WARM and closing, warm, hot) it prints the per-frame screen
+## displacement (mean / p99 / max px, frames over WF_JUMP px, frames standing still while walking) and how far the
+## drawn row is behind the sim (px, and ticks of its walk):
+## "AVT WALKIN tag=.. class=.. samples=N disp_mean=.. p99=.. max=.. jumps=N holds=N lag_mean=.. lag_max=.. lag_ticks=.."
+## plus raw per-frame lines "AVT WF .." for the 4 rows closing in the longest.
+## Lane v021-armyview2: --hot forces every squad HOT (rows step every tick, as near a hero or home); --stand=N leaves
+## the squads standing N ticks, starts recording 2 ticks before their order and records WF_FRAMES_STAND frames. Two
+## more classes then: hstart (a HOT row in the first WF_HSTART ticks after the order) and wstart (a WARM row in the
+## first WF_WSTART ticks); the raw lines follow the 3 rows walking longest in that start class.
+const WF_MIN := 12
+const WF_FRAMES := 60
+const WF_JUMP := 6.0
+const WF_WAIT_S := 45.0
+const WF_FRAMES_STAND := 90
+const WF_HSTART := 6
+const WF_WSTART := 16
+const WF_WPX := float(Defs.WORLD_W * Defs.TILE_PX)   # world width px (army_view WPX): lag is taken on the nearest copy
+var _word: Array = []             # --stand: [sq, tx, ty] orders held back
+var _word_tick := -1              # --stand: tick the orders go in
+const WF_WALK := 6                # frames either side: a row counts as walking if the sim moved it in that span
+var _wf := -1                     # -1 waiting for the closing rows, else frames recorded
+var _wtick := PackedInt32Array()
+var _walpha := PackedFloat32Array()
+var _wvx: Array = []              # per frame: PackedFloat32Array per row (view, world px; NAN = not drawn)
+var _wvy: Array = []
+var _wsx: Array = []              # per frame: sim position per row (world px)
+var _wsy: Array = []
+var _wcls: Array = []             # per frame: PackedInt32Array per row: -1 none, 0 close, 1 warm, 2 hot, 3 hstart, 4 wstart, 5 hfight
+
+func _walkin_setup() -> void:
+	var b := _find(40, 16, 62, 110, 90)
+	if b.x < 0 and b.y < 0:
+		print("AVT WALKIN setup failed: no box")
+		_ok = false
+		return
+	_frame(b.x + 20, b.y + 8, 1.0)
+	if whot:
+		s.army.lod_force = AD.Lod.HOT   # before the spawns: every row HOT from its first tick
+	for side in 2:
+		var fac: int = AD.Faction.PLAYER if side == 0 else AD.Faction.BANDIT
+		for k in 8:
+			var x0 := (b.x + 3 + (k / 4) * 5) if side == 0 else (b.x + 32 + (k / 4) * 5)
+			var sq := _squad(fac, "militia" if side == 0 else "bandit_thug", 12, x0, b.y + 1 + (k % 4) * 4, 4)
+			if wstand > 0:
+				_word.append([sq, b.x + (34 if side == 0 else 6), b.y + 8])
+			else:
+				_order(sq, AD.Op.ENGAGE, b.x + (34 if side == 0 else 6), b.y + 8, AD.Stance.AGGRESSIVE)
+	if wstand > 0:
+		_word_tick = int(s.tick) + wstand
+	print("AVT WALKIN box %s units %d home %s zoom %.2f hot %d stand %d" % [b, _live(), _home, main.zoom, 1 if whot else 0, wstand])
+
+func _walkin_closing() -> int:
+	var a = s.army
+	var n := 0
+	for u in int(a.n):
+		if int(a.state[u]) != AD.St.FIGHT or int(a.stand[u]) != 0:
+			continue
+		# --hot: every row is HOT and none is "closing" (a WARM-row flag): count the hot rows walking in on ladder3's
+		# 3-tick cadence (FIGHT with a foe picked, army.gd: target >= -1 and no wall break)
+		if (int(a.target[u]) >= 0 and int(a.brk[u]) < 0) if whot else int(a.closing[u]) == 1:
+			n += 1
+	return n
+
+func _walkin_step(_d: float) -> bool:
+	_pin_light()
+	var av = _av()
+	if av == null or not _ok:
+		print("AVT WALKIN errors: %d (no view or setup failed)" % (_errs.count + 1))
+		return true
+	if _wf < 0 and wstand > 0:
+		if int(s.tick) >= _word_tick - 2:
+			print("AVT WALKIN start t %.2f tick %d (orders at tick %d)" % [_t, s.tick, _word_tick])
+			_wf = 0
+		return false
+	if wstand > 0 and _word.size() > 0 and int(s.tick) >= _word_tick:
+		for o in _word:
+			_order(int(o[0]), AD.Op.ENGAGE, int(o[1]), int(o[2]), AD.Stance.AGGRESSIVE)
+		_word = []
+		print("AVT WALKIN orders in at tick %d (frame %d)" % [s.tick, _wf])
+	if _wf < 0:
+		var nc := _walkin_closing()
+		if nc >= WF_MIN or _t > WF_WAIT_S:
+			print("AVT WALKIN start t %.2f tick %d closing %d" % [_t, s.tick, nc])
+			_wf = 0
+		return false
+	var a = s.army
+	var n: int = int(a.n)
+	var vx := PackedFloat32Array(); vx.resize(n)
+	var vy := PackedFloat32Array(); vy.resize(n)
+	var sx := PackedFloat32Array(); sx.resize(n)
+	var sy := PackedFloat32Array(); sy.resize(n)
+	var cl := PackedInt32Array(); cl.resize(n)
+	for u in n:
+		var st := int(a.state[u])
+		var w: Vector2 = av.unit_world(u)
+		vx[u] = w.x; vy[u] = w.y
+		sx[u] = float(a.x[u]) * float(Defs.TILE_PX) / float(Defs.SUB)
+		sy[u] = float(a.y[u]) * float(Defs.TILE_PX) / float(Defs.SUB)
+		if st == AD.St.FREE or st == AD.St.DOWNED or int(a.stand[u]) == 1 or not is_finite(w.x):
+			cl[u] = -1
+		elif int(a.lod[u]) == AD.Lod.HOT:
+			if wstand > 0 and int(s.tick) < _word_tick + WF_HSTART:
+				cl[u] = 3
+			elif st == AD.St.FIGHT and int(a.target[u]) >= -1 and int(a.brk[u]) < 0:
+				cl[u] = 5   # hfight: a HOT row walking in (ladder3: every 3rd tick, a 3-tick step)
+			else:
+				cl[u] = 2
+		elif int(a.closing[u]) == 1 and st == AD.St.FIGHT:
+			cl[u] = 0
+		else:
+			cl[u] = 4 if wstand > 0 and int(s.tick) < _word_tick + WF_WSTART else 1
+	_wvx.append(vx); _wvy.append(vy); _wsx.append(sx); _wsy.append(sy); _wcls.append(cl)
+	_wtick.append(s.tick)
+	_walpha.append(float(av.get("_alpha")))
+	var img: Image = root.get_texture().get_image()
+	img.save_png(out.path_join("wf_%s_%02d.png" % [tag, _wf]))
+	_wf += 1
+	if _wf >= (WF_FRAMES_STAND if wstand > 0 else WF_FRAMES):
+		_walkin_report()
+		return true
+	return false
+
+func _walkin_report() -> void:
+	var z: float = main.zoom
+	var nf := _wvx.size()
+	var names := ["close", "warm", "hot", "hstart", "wstart", "hfight"]
+	var disp: Array = [[], [], [], [], [], []]   # plain Arrays (by reference): appended in place
+	var lag: Array = [[], [], [], [], [], []]
+	var lagt: Array = [[], [], [], [], [], []]
+	var jumps := PackedInt32Array([0, 0, 0, 0, 0, 0])
+	var holds := PackedInt32Array([0, 0, 0, 0, 0, 0])
+	var hmax := PackedInt32Array([0, 0, 0, 0, 0, 0])   # longest run of standing frames by one walking row
+	var hrun := {}
+	var tcls := (3 if whot else 4) if wstand > 0 else (5 if whot else 0)   # the class the raw lines follow
+	var closeness := {}
+	for f in range(1, nf):
+		var cl: PackedInt32Array = _wcls[f]
+		var cp: PackedInt32Array = _wcls[f - 1]
+		var f0 := maxi(0, f - WF_WALK)
+		var f1 := mini(nf - 1, f + WF_WALK)
+		for u in mini(cl.size(), cp.size()):
+			var c := cl[u]
+			if c < 0 or c != cp[u] or u >= (_wsx[f0] as PackedFloat32Array).size() or u >= (_wsx[f1] as PackedFloat32Array).size():
+				continue
+			var walked := Vector2(_wsx[f1][u] - _wsx[f0][u], _wsy[f1][u] - _wsy[f0][u]).length()
+			if walked < 0.01:
+				hrun[u] = 0
+				continue   # not walking around this frame
+			if c == tcls:
+				closeness[u] = int(closeness.get(u, 0)) + 1
+			var d := Vector2(_wvx[f][u] - _wvx[f - 1][u], _wvy[f][u] - _wvy[f - 1][u]).length() * z
+			disp[c].append(d)
+			if d > WF_JUMP:
+				jumps[c] += 1
+			if d < 0.05:
+				holds[c] += 1
+				hrun[u] = int(hrun.get(u, 0)) + 1
+				hmax[c] = maxi(hmax[c], int(hrun[u]))
+			else:
+				hrun[u] = 0
+			# the view draws a row on the east-west copy nearest the camera (army_view WPX wrap): the sim x is
+			# compared on the same copy, else the lag reads one world width (655360 px)
+			var lxd: float = _wsx[f][u] - _wvx[f][u]
+			lxd -= WF_WPX * roundf(lxd / WF_WPX)
+			var l := Vector2(lxd, _wsy[f][u] - _wvy[f][u]).length() * z
+			lag[c].append(l)
+			var per_tick := walked * z / (float(f1 - f0) * 0.5)   # 2 frames a tick at --fixed-fps 60
+			if per_tick > 0.01:
+				lagt[c].append(l / per_tick)
+	for c in 6:
+		var dv := PackedFloat32Array(disp[c])
+		if dv.size() == 0:
+			print("AVT WALKIN tag=%s class=%s samples=0" % [tag, names[c]])
+			continue
+		var ls := PackedFloat32Array(lag[c])
+		var lt := PackedFloat32Array(lagt[c])
+		var ds := dv.duplicate(); ds.sort()
+		var lss := ls.duplicate(); lss.sort()
+		print("AVT WALKIN tag=%s class=%s samples=%d disp_mean=%.2f p99=%.2f max=%.2f jumps=%d holds=%d hold_run_max=%d lag_mean=%.2f lag_p99=%.2f lag_max=%.2f lag_ticks=%.2f" % [
+			tag, names[c], dv.size(), _mean(dv), ds[mini(ds.size() - 1, int(ds.size() * 0.99))], ds[ds.size() - 1],
+			jumps[c], holds[c], hmax[c], _mean(ls), lss[mini(lss.size() - 1, int(lss.size() * 0.99))], lss[lss.size() - 1],
+			_mean(lt) if lt.size() > 0 else -1.0])
+	if wstand > 0 and nf > 1:
+		# start wait: frames from a standing row's first sim move to its first drawn move (2 frames a tick)
+		var sw: Array = [[], [], [], [], [], []]
+		var v0x: PackedFloat32Array = _wvx[0]
+		var v0y: PackedFloat32Array = _wvy[0]
+		var s0x: PackedFloat32Array = _wsx[0]
+		var s0y: PackedFloat32Array = _wsy[0]
+		for u in v0x.size():
+			if not is_finite(v0x[u]):
+				continue
+			var fs := -1
+			var fv := -1
+			for f in range(1, nf):
+				if u >= (_wsx[f] as PackedFloat32Array).size():
+					break
+				if fs < 0 and Vector2(_wsx[f][u] - s0x[u], _wsy[f][u] - s0y[u]).length() > 0.01:
+					fs = f
+				if fv < 0 and is_finite(_wvx[f][u]) and Vector2(_wvx[f][u] - v0x[u], _wvy[f][u] - v0y[u]).length() > 0.05:
+					fv = f
+			if fs < 0 or fv < 0:
+				continue
+			var c: int = (_wcls[fs] as PackedInt32Array)[u] if u < (_wcls[fs] as PackedInt32Array).size() else -1
+			if c >= 0:
+				sw[c].append(float(fv - fs))
+		for c in 6:
+			var w := PackedFloat32Array(sw[c])
+			if w.size() > 0:
+				var wsrt := w.duplicate(); wsrt.sort()
+				print("AVT WALKIN tag=%s class=%s start_rows=%d start_wait_mean=%.2f start_wait_max=%d (frames)" % [
+					tag, names[c], w.size(), _mean(w), int(wsrt[wsrt.size() - 1])])
+	var top: Array = closeness.keys()
+	top.sort_custom(func(p, q): return int(closeness[p]) > int(closeness[q]) or (int(closeness[p]) == int(closeness[q]) and int(p) < int(q)))
+	for i in mini(3 if wstand > 0 else 4, top.size()):
+		var u := int(top[i])
+		for f in nf:
+			if u >= (_wvx[f] as PackedFloat32Array).size():
+				continue
+			var d := 0.0
+			if f > 0 and u < (_wvx[f - 1] as PackedFloat32Array).size():
+				d = Vector2(_wvx[f][u] - _wvx[f - 1][u], _wvy[f][u] - _wvy[f - 1][u]).length() * z
+			print("AVT WF tag=%s u=%d f=%d tick=%d alpha=%.2f cls=%d view=%.2f,%.2f sim=%.2f,%.2f disp=%.2f" % [tag, u, f,
+				_wtick[f], _walpha[f], _wcls[f][u], _wvx[f][u], _wvy[f][u], _wsx[f][u], _wsy[f][u], d])
+	print("AVT WALKIN errors: %d frames %d zoom %.2f" % [_errs.count, nf, z])
+
+static func _mean(v: PackedFloat32Array) -> float:
+	var t := 0.0
+	for x in v:
+		t += x
+	return t / maxf(1.0, float(v.size()))

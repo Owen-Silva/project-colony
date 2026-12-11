@@ -15,6 +15,12 @@
 #     on = 3005436025, off = 2924749757, tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
 #     Re-recorded 12-11 on lane/v021-ladder c9c6e0db (army re-picks staggered by unit id; run 20261211-121452-8392e8):
 #     on = 1701522084, off = 440862564, tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-11 on lane/v021-ladder2 4a80821a (kill re-thinks staggered over 3 ticks, blocked rows retry
+#     every 2nd tick, closing rows act every 3rd tick; run 20261211-135358-0936e8): on = 895188714, off = 440862564,
+#     tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-11 on lane/v021-ladder3 623f9d87 (per-tick pick budget, hot rows walking in act every 3rd
+#     tick; run 20261211-145530-97c4fc): on = 3238763485, off = 440862564, tick 57000, recorder_match checked=63
+#     diff=0 both, PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"

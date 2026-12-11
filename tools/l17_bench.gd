@@ -165,12 +165,35 @@ class ProfArmy extends TimedArmy:
 	func tick(s) -> void:
 		cur = {}
 		depth = 0
+		# v021-ladder3: hot rows walking in that sit out this tick (the CLOSE_K cadence; counted before the timer, from
+		# the state at the tick's start; on 4c8e8fe7, which has _npk but no hot cadence, the rows that would sit out)
+		if get("_npk") != null and get("_sdt") != null:
+			var hk := 0
+			var ck := int(get("CLOSE_K"))
+			var nw: int = s.tick if s != null else now
+			for i in _hot_n:
+				var u := _hot[i]
+				if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + nw) % ck != 0:
+					hk += 1
+			cur["#h_skip"] = hk
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		cur["_total"] = Time.get_ticks_usec() - t0
 		# v021-ladder: what the rows were doing at the end of the tick (outside the timed part): h/w = hot/warm,
 		# fs = FIGHT standing (striking), f0 = FIGHT with no slot, fm = FIGHT stepping in, mv/id/rt/dn = MOVE/IDLE/ROUT/DOWNED
 		cur["#closing"] = _close.size()
+		# v021-ladder2: kill re-thinks still queued after the tick (pairs in _rp; get(): AB_REF trees lack it). The
+		# queue's own pass (_rethink_due) is not wrapped (an older tree has no such function to call super on); its
+		# re-thinks are booked as top-level _think
+		var rp = get("_rp")
+		if rp != null:
+			cur["#rp_pend"] = int(rp.size()) / 2
+			# v021-ladder3: of those, the re-picks the pick budget put off to the next tick (row stored as -1 - row)
+			var pd := 0
+			for i in range(1, rp.size(), 2):
+				if int(rp[i]) < 0:
+					pd += 1
+			cur["#pk_def"] = pd
 		cur["#hot_n"] = _hot_n
 		for u in n:
 			var st := state[u]
@@ -207,6 +230,18 @@ class ProfArmy extends TimedArmy:
 		super()
 		_k("_rebuild_lists", t0)
 	func _closing_tick() -> void:
+		# v021-ladder2: closing rows walking in that sit out this tick (CLOSE_K cadence; counted before the timer, from
+		# the state at the loop's start, so a think that changes a row's state is not seen)
+		# the lane's names are read with get(): AB_REF runs copy this file into an older tree that lacks them
+		var ck = get("CLOSE_K")
+		if get("_sdt") != null:
+			if ck == null:
+				ck = 3
+			var sk := 0
+			for u in _close:
+				if state[u] == AD.St.FIGHT and stand[u] == 0 and target[u] >= -1 and brk[u] < 0 and (u + now) % int(ck) != 0:
+					sk += 1
+			cur["#cl_skip"] = int(cur.get("#cl_skip", 0)) + sk
 		depth += 1
 		var t0 := Time.get_ticks_usec()
 		super()
@@ -227,6 +262,9 @@ class ProfArmy extends TimedArmy:
 		super(u)
 		_k("_think", t0)
 	func _act(u: int, dt: int) -> void:
+		var sdt = get("_sdt")
+		if sdt != null and int(sdt) > 1:
+			cur["#cl_k"] = int(cur.get("#cl_k", 0)) + 1     # v021-ladder2: a closing row's CLOSE_K-tick act
 		depth += 1
 		var t0 := Time.get_ticks_usec()
 		super(u, dt)
@@ -238,9 +276,15 @@ class ProfArmy extends TimedArmy:
 		_k("_act_garrison", t0)
 	func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		depth += 1
+		var s0 := stuck[u]
 		var t0 := Time.get_ticks_usec()
 		var r: bool = super(u, tx, ty, dt)
 		_k("_step", t0)
+		# v021-ladder2: blocked steps (stuck grew), and of those the ones skipped by the every-2nd-tick retry
+		if stuck[u] > s0:
+			cur["#step_blk"] = int(cur.get("#step_blk", 0)) + 1
+			if dt == 1 and not _wide and s0 > 0 and ((u ^ now) & 1) != 0:
+				cur["#step_skip"] = int(cur.get("#step_skip", 0)) + 1
 		return r
 	func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
 		depth += 1
