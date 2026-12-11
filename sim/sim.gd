@@ -464,6 +464,7 @@ func _reset_survival() -> void:
 	army.defences = defences   # defences.gd H7 (trap slows, read only while defences.has_slows())
 	defences.set_supply(army.supply)   # wire-c H8: turret rounds live in the army's supply (one store, saved once)
 	army.on_dead = _on_army_dead   # barracks.gd B4 (a Callable holds the object id, not a reference: no Sim <-> Army cycle)
+	army.veh.parts_take = Army.Supply.parts_taker(weakref(self))   # v0.2.1 L8: repair PARTS from the colony (weak: no cycle)
 	for p in players:   # (new_game, add_player and a load set the ref on the colonies they build)
 		if p.colony != null:
 			p.colony.defences = defences
