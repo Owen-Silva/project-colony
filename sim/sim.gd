@@ -2576,8 +2576,8 @@ func _raids_parties() -> void:
 				for sq in sqs:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
-				if got > 0:
-					event("Bandits carried off %d goods." % got, pid)
+				if got - got_arms > 0:
+					event("Bandits carried off %d goods." % (got - got_arms), pid)
 				if got_arms > 0:
 					event("Bandits carried off %d arms." % got_arms, pid)
 		elif st == Raids.RS_LEAVING:
