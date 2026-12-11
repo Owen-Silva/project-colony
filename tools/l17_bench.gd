@@ -142,6 +142,12 @@ class ProfHost extends Scenes.BenchHost:
 		if mkt != null:
 			mkt._add("host.am_owner", Time.get_ticks_usec() - t0)
 		return r
+	func am_any_lost(rows: PackedInt32Array, st: int, off: int) -> bool:
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(rows, st, off)
+		if mkt != null:
+			mkt._add("host.am_any_lost", Time.get_ticks_usec() - t0)
+		return r
 
 ## Profiling pass only (ladder-prof): times the army's own phases inside tick. Keys timed while another timed call
 ## is open are booked as "name@n" (inclusive inside their parent), so the top-level keys add up to the army tick

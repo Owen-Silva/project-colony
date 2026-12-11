@@ -1143,11 +1143,14 @@ func slow_tick(t: int) -> void:
 			of = _cut(of, i, OC)
 		i -= 1
 	# requests: latest day passed, bid window close (miss record), auto pick
+	# (v021-perf: the row count is a local, re-read after every helper call that could change rq)
 	i = 0
-	while i < requests_n():
+	var n := requests_n()
+	while i < n:
 		var b := i * RC
 		if t > rq[b + R_DUE]:
 			_drop_request(i)
+			n = requests_n()
 			continue
 		if rq[b + R_STATE] == 0 and t >= rq[b + R_POSTED] + BID_WINDOW:
 			rq[b + R_STATE] = 1
@@ -1155,25 +1158,39 @@ func slow_tick(t: int) -> void:
 				var why := _miss_reason(i, t)
 				rq[b + R_MISS] = why
 				_note_miss(t, rq[b + R_ITEM], rq[b + R_COUNT] * maxi(0, material_cost(rq[b + R_ITEM])), why)
-		if rq[b + R_STATE] == 1 and rq[b + R_AUTO] == 1 and _auto_pick(i):
-			continue
+			n = requests_n()
+		if rq[b + R_STATE] == 1 and rq[b + R_AUTO] == 1:
+			var picked := _auto_pick(i)
+			n = requests_n()
+			if picked:
+				continue
 		i += 1
 	# makers whose family or building is gone (L5 should call remove_maker; this is the backstop)
-	i = makers_n() - 1
-	while i >= 0:
-		if int(h.am_owner(mk[i * MC + M_BID])) < 0:
-			remove_maker(mk[i * MC + M_BID])
-		i -= 1
-	# deals: depart when payable, deliver on arrival
+	# v021-perf: a host with am_any_lost(rows, stride, offset) answers "would am_owner be < 0 for any maker?" in one
+	# call; only then does the per-maker loop run, exactly as before (same calls, same order). Hosts without it
+	# (tests' stubs) always take the loop.
+	if not mk.is_empty() and (not h.has_method("am_any_lost") or bool(h.am_any_lost(mk, MC, M_BID))):
+		i = makers_n() - 1
+		while i >= 0:
+			if int(h.am_owner(mk[i * MC + M_BID])) < 0:
+				remove_maker(mk[i * MC + M_BID])
+			i -= 1
+	# deals: depart when payable, deliver on arrival. MAKING deals (most of them) need nothing here: one read and on.
+	# (v021-perf: the row count is a local, re-read after every cut or helper call)
 	i = 0
-	while i < deals_n():
+	n = deals_n()
+	while i < n:
 		var b := i * DC
 		var st: int = dl[b + D_STATE]
+		if st != HELD and st != CART:
+			i += 1
+			continue
 		if st == HELD:
 			var bid: int = dl[b + D_BID]
 			if _maker_idx(bid) < 0:
 				dl = _cut(dl, i, DC)     # shop gone with the batch
 				_dirty()
+				n = deals_n()
 				continue
 			var arrive := t + _cart_ticks(bid)
 			var late := arrive - _waited(i, t) > dl[b + D_DUE]
@@ -1188,8 +1205,11 @@ func slow_tick(t: int) -> void:
 				if dl[b + D_WFROM] < 0:
 					dl[b + D_WFROM] = t
 				dl[b + D_SHORT] = short
+			n = deals_n()
 		elif st == CART and t >= dl[b + D_CART]:
-			if _deliver(i, t):
+			var gone := _deliver(i, t)
+			n = deals_n()
+			if gone:
 				continue
 		i += 1
 	# makers: a full idle day lowers the margin
