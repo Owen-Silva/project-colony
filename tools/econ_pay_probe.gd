@@ -21,6 +21,7 @@ var kase := "dev"
 var days := 30
 var wseed := 7
 var families := -1
+var pre_days := 0      # town: days of play before signing (0 = half a day)
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -32,6 +33,8 @@ func _initialize() -> void:
 			wseed = a.substr(7).to_int()
 		elif a.begins_with("--families="):
 			families = a.substr(11).to_int()
+		elif a.begins_with("--pre="):
+			pre_days = a.substr(6).to_int()
 	var t0 := Time.get_ticks_msec()
 	var s = _dev() if kase == "dev" else _town()
 	if s == null:
@@ -77,13 +80,34 @@ func _town():
 		var hid: int = c.place_checked(Charter.KIND, hp.x, hp.y)
 		if hid != 0:
 			c.debug_complete(hid)
-	while s.tick < Defs.DAY_TICKS / 2 or s.tick % 750 != 5:
+	var pre: int = Defs.DAY_TICKS / 2 if pre_days <= 0 else pre_days * Defs.DAY_TICKS
+	while s.tick < pre or s.tick % 750 != 5:
 		s.step()
+	var at_work := 0
+	var spare := 0
+	for a in c.agents:
+		if int(a.b) != 0:
+			at_work += 1
+		else:
+			spare += 1
+	var fam_w := 0
+	var fam_b := 0
+	for b in c.buildings:
+		if int(b.get("own", 0)) > 0 and bool(b.done) and DE.sector(String(b.kind)) >= 0:
+			fam_b += 1
+			fam_w += int(b.workers)
+	print("EPP SIGN tick=%d agents_at_work=%d no_building=%d family_workplaces=%d their_workers=%d" % [s.tick, at_work, spare, fam_b, fam_w])
 	CitT._send(s, CE.charter(s.tick))
 	if not Charter.chartered(c):
 		print("EPP TOWN charter refused: %s (falling back to Sandbox.charter)" % CitT._last_event(s))
 		Sandbox.charter(s)
 	print("EPP TOWN agents=%d chartered=%s" % [c.agents.size(), str(c.econ != null and c.econ.chartered())])
+	if c.econ != null and c.econ.chartered():
+		var e = c.econ
+		var hh = e.households
+		print("EPP HAND rows=%d lf=%s emp=%s gov_work=%s gov_want=%s" % [(e.cit_hand.get("rows", []) as Array).size(),
+			str(hh.lf_c), str(hh.emp_c), str([e.labor.workers_at(DE.ACC_GOV, 0), e.labor.workers_at(DE.ACC_GOV, 1), e.labor.workers_at(DE.ACC_GOV, 2)]),
+			str([e.labor.wanted_at(DE.ACC_GOV, 0), e.labor.wanted_at(DE.ACC_GOV, 1), e.labor.wanted_at(DE.ACC_GOV, 2)])])
 	return s if c.econ != null and c.econ.chartered() else null
 
 ## Up to 8 firms: the biggest by staff first, then one of each status seen.
