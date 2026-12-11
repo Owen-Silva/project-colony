@@ -368,7 +368,8 @@ const FATIGUE_REST := 400        # recovered per second at rest
 const THINK_SHIFT := 3           # hot units think every 8th tick (u & 7 == tick & 7)
 const RETARGET_TICKS := 32       # a unit not yet in range re-checks for a better target this often
 const WAIT_RETHINK := 16
-const MORALE_TICKS := 30         # morale, fatigue and suppression decay once a second per unit
+const MORALE_TICKS := 30         # morale, fatigue and suppression decay once a second per unit (the rate unit)
+const MORALE_K := 2              # v021-ladder4: a row's morale_tick runs every MORALE_K seconds (secs = MORALE_K)
 const GAP_SCAN := 8               # tiles along a wall run searched for an opening before a melee unit breaks it
 const STUCK_TICKS := 45          # melee unit blocked this long attacks the wall piece in its way / drops its slot
 const GAP_SQUEEZE := 4 * STUCK_TICKS   # a 1-tile gap holds one man; a marcher waiting this long squeezes by

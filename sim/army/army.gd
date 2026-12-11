@@ -528,15 +528,18 @@ func tick(s) -> void:
 	if _rp.size() > 0:
 		_rethink_due()     # v021-ladder2: the last 2 ticks' kills' staggered attackers (v021-ladder3: and put-off re-picks)
 	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
-	var mph := now % AD.MORALE_TICKS
+	# v021-ladder4: morale on a MORALE_K-second phase by id (u mod 60 == now mod 60, secs = MORALE_K): half the rows
+	# per tick, each with the rates of 2 s. The dense opening of a 2000-unit battle paid ~1.9 ms a tick for it
+	var mper := AD.MORALE_TICKS * AD.MORALE_K
+	var mph := now % mper
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
 	for i in _hot_n:
 		var u := _hot[i]
 		var st := state[u]
 		if st == AD.St.FREE:
 			continue
-		if u % AD.MORALE_TICKS == mph:
-			morale_tick(u, 1)
+		if u % mper == mph:
+			morale_tick(u, AD.MORALE_K)
 			st = state[u]
 		if st == AD.St.ROUT:
 			# _think returns at once for a router; _act's ROUT case, inline (one already at its goal changes nothing)
@@ -580,13 +583,15 @@ func tick(s) -> void:
 		_closing_tick()
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
-	var odd := (now / AD.WARM_K) & 1
+	# warm morale: one step in 2 * MORALE_K (every MORALE_K s, as hot rows), by id, with the rates of MORALE_K s
+	var wmk := 2 * AD.MORALE_K
+	var wmph := (now / AD.WARM_K) % wmk
 	for u in bucket:
 		var st := state[u]
 		if st == AD.St.FREE or lod[u] != AD.Lod.WARM:
 			continue
-		if (u & 1) == odd:
-			morale_tick(u, 1)
+		if u % wmk == wmph:
+			morale_tick(u, AD.MORALE_K)
 			st = state[u]
 		if st == AD.St.DOWNED or st == AD.St.FREE:
 			continue
