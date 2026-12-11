@@ -168,6 +168,28 @@ class ProfArmy extends TimedArmy:
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		cur["_total"] = Time.get_ticks_usec() - t0
+		# v021-ladder: what the rows were doing at the end of the tick (outside the timed part): h/w = hot/warm,
+		# fs = FIGHT standing (striking), f0 = FIGHT with no slot, fm = FIGHT stepping in, mv/id/rt/dn = MOVE/IDLE/ROUT/DOWNED
+		cur["#closing"] = _close.size()
+		cur["#hot_n"] = _hot_n
+		for u in n:
+			var st := state[u]
+			if st == AD.St.FREE:
+				continue
+			var k := "#h_" if lod[u] != AD.Lod.WARM else "#w_"
+			if st == AD.St.FIGHT:
+				k += "fs" if stand[u] == 1 else ("f0" if slot[u] < 0 else "fm")
+			elif st == AD.St.MOVE:
+				k += "mv"
+			elif st == AD.St.IDLE:
+				k += "id"
+			elif st == AD.St.ROUT:
+				k += "rt"
+			elif st == AD.St.DOWNED:
+				k += "dn"
+			else:
+				k += "ot"
+			cur[k] = int(cur.get(k, 0)) + 1
 		rows.append(cur)
 	func shells_step() -> void:
 		depth += 1
@@ -282,6 +304,33 @@ class ProfArmy extends TimedArmy:
 		var t0 := Time.get_ticks_usec()
 		super(u, v)
 		_k("_set_target", t0)
+	# v021-ladder: the parts of _act / a kill (nested)
+	func strike(u: int, v: int, d2: int, fallback: bool) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, v, d2, fallback)
+		_k("strike", t0)
+	func _enter(u: int, nx: int, ny: int) -> bool:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		var r: bool = super(u, nx, ny)
+		_k("_enter", t0)
+		return r
+	func _clear_attackers(v: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(v)
+		_k("_clear_attackers", t0)
+	func _down(v: int, by: int) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(v, by)
+		_k("_down", t0)
+	func _die(u: int, by: int, cause: String) -> void:
+		depth += 1
+		var t0 := Time.get_ticks_usec()
+		super(u, by, cause)
+		_k("_die", t0)
 
 ## v021-perf: counts and times Los.first_block (the straight-line traces of _take_slot / _pick_walled) for ladder-prof.
 class ProfLos extends "res://sim/army/los.gd":
@@ -407,16 +456,20 @@ func _ladder(units: int, ticks: int, prof: bool) -> void:
 func _army_split(pa: ProfArmy, units: int, ticks: int = 0) -> void:
 	var rows: Array = pa.rows
 	_army_timeline(rows, units, ticks)
+	# v021-ladder: the timed window only (the order wave before it is not measured by the budget), its dense opening
+	# (the first 150 ticks, where the p99 ticks fall) and its own p99 ticks
+	var win: Array = rows.slice(rows.size() - ticks) if ticks > 0 and rows.size() >= ticks else rows
 	var tot := PackedInt32Array()
-	for r in rows:
+	for r in win:
 		tot.append(int(r["_total"]))
 	var st := Compat.stats(tot)
 	var top: Array = []
-	for r in rows:
+	for r in win:
 		if int(r["_total"]) >= int(st.p99):
 			top.append(r)
-	for pass_i in 2:
-		var set_: Array = rows if pass_i == 0 else top
+	var sets: Array = [["window", win], ["dense0-149", win.slice(0, mini(150, win.size()))], ["p99-ticks", top]]
+	for pass_i in sets.size():
+		var set_: Array = sets[pass_i][1]
 		var sums := {}
 		for r in set_:
 			for k in r:
@@ -437,7 +490,7 @@ func _army_split(pa: ProfArmy, units: int, ticks: int = 0) -> void:
 				top_sum += int(sums[k])
 			parts.append("%s=%s" % [k, _ms(float(sums[k]) / n)])
 		print("L17 army-split units=%d %s n=%d army(profiled)=%s ms; %s; rest=%s ms; calls/tick %s" % [units,
-			"all-ticks" if pass_i == 0 else "p99-ticks", set_.size(), _ms(float(sums.get("_total", 0)) / n),
+			sets[pass_i][0], set_.size(), _ms(float(sums.get("_total", 0)) / n),
 			", ".join(parts), _ms(float(int(sums.get("_total", 0)) - top_sum) / n), ", ".join(counts)])
 
 ## v021-ladder: the timed window's profiled army time in 30-tick buckets (mean/max ms, _pick calls per tick) and

@@ -33,7 +33,7 @@ num() {    # num <key> <line> -> the number after key= (or "")
 med3() {   # median of the numbers given
 	printf "%s\n" "$@" | sort -g | awk '{a[NR]=$1} END {print a[int((NR + 1) / 2)]}'
 }
-echo "== L17 part=$PART cpus=$(nproc) sha=$(git rev-parse --short HEAD 2>/dev/null)"
+echo "== L17 part=$PART cpus=$(nproc) sha=$(git rev-parse --short HEAD 2>/dev/null) cpu=$(lscpu 2>/dev/null | grep -m1 "Model name" | sed "s/.*: *//")"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
 echo "import exit: $?"
 
@@ -48,7 +48,7 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 		else item "1-ladder-$u" FAIL "${L#L17 ladder-$u FAIL }"; fi
 	done
 	timeout 600 $G --headless --path . -s tools/l17_bench.gd -- --mode=ladder-prof --units=2000 --ticks=900 >"$OUT/ladder_prof.log" 2>&1
-	echo "== army split at 2000 units (profiling pass, not the budget measurement)"; grep "^L17 army-split\|^L17 army-timeline\|^L17 army-p99-ticks\|SCRIPT ERROR" "$OUT/ladder_prof.log" | cut -c1-1500
+	echo "== army split at 2000 units (profiling pass, not the budget measurement)"; grep "^L17 army-split\|^L17 army-timeline\|^L17 army-p99-ticks\|SCRIPT ERROR" "$OUT/ladder_prof.log" | cut -c1-3000
 
 	# --- 2 modern + constants ---
 	timeout 900 $G --headless --path . -s tools/l17_bench.gd -- --mode=modern --ticks=1800 >"$OUT/modern.log" 2>&1
@@ -92,7 +92,7 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 			timeout 900 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=ladder --units=400,1000,2000 --ticks=900 >"$OUT/ab_ladder.log" 2>&1
 			grep "^L17 ladder-" "$OUT/ab_ladder.log" | sed 's/^/AB ref /'
 			timeout 600 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=ladder-prof --units=2000 --ticks=900 >"$OUT/ab_ladder_prof.log" 2>&1
-			grep "^L17 army-split\|^L17 army-timeline\|^L17 army-p99-ticks\|SCRIPT ERROR" "$OUT/ab_ladder_prof.log" | cut -c1-1500 | sed 's/^/AB ref /'
+			grep "^L17 army-split\|^L17 army-timeline\|^L17 army-p99-ticks\|SCRIPT ERROR" "$OUT/ab_ladder_prof.log" | cut -c1-3000 | sed 's/^/AB ref /'
 			timeout 1500 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=market --days=10 >"$OUT/ab_market.log" 2>&1
 			grep "^L17 market-" "$OUT/ab_market.log" | sed 's/^/AB ref /'
 			git worktree remove --force "$A" >/dev/null 2>&1
