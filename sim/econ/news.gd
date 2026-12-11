@@ -302,6 +302,14 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s (%s) acted: %s, because of %s." % [_who(s, false), _role(s), ty, c]
 		DE.NewsKind.OFFICIAL_CAUGHT:
 			t = "The %s was caught skimming: %s seized of %s taken." % [_role(s), _money(a), _money(b)]
+		DE.NewsKind.OFFICIAL_OVERRULED:   # v021-edminister: a = overrules in the last few days, b = the number that makes them quit
+			t = "You overruled %s (%s); they stay on%s." % [_who(s, false), _role(s),
+				(", but will quit if overruled again soon" if a >= b - 1 else (", annoyed" if a >= 2 else ""))]
+		DE.NewsKind.OFFICIAL_RESIGNED:
+			t = "The %s resigned after being overruled %d times in a few days; you hold that lever again." % [_role(s), a]
+		DE.NewsKind.SCHOOL_ORDERED:       # a = 0 school / 1 university, b = children without a seat
+			t = "%s (%s) ordered a new %s: %d children have no school seat." % [_who(s, true), _role(s),
+				"university" if a == 1 else "school", b]
 		DE.NewsKind.INVESTIGATION:
 			t = ("The investigation found the %s guilty (evidence %s)." if b == 1 else "The investigation cleared the %s (evidence %s).") \
 				% [_role(s), _pct(a)]

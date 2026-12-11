@@ -102,12 +102,36 @@ const R_FOOD := 8
 const R_FUND := 10
 const R_AC := 12
 const R_STAT := 13
+const R_EDU := 16      # v021-edminister: appended last (DE.ROLES)
+
+# --- v021-edminister: overruling an official (Owen 12-11: "do things that people manage without firing them") ------
+## The player's command on a lever an official runs goes through and the official stays on. A setting (tax, rate,
+## wage, benefit, subsidy, reserve, school lever, automatic awards) is then held by the player: the official leaves it
+## alone until the player hands it back. Every overrule (a one-off, or taking a new setting) is remembered for
+## ANNOY_DAYS days; at ANNOY_SHOW the official is openly annoyed, at quit_at(role) they resign.
+const ANNOY_DAYS := 5
+const ANNOY_SHOW := 2
+const QUIT_AT := [5, 5, 4]      # per style index: the third (boldest) style is the proudest and quits sooner
+const HELD := "held"            # _decide: the player holds that setting
+
+# --- v021-edminister: the Education minister's rule (daily, while in office) -----------------------------------------
+## Seats: children of school age without a seat vs free child seats in staffed schools. A school is ordered when the
+## shortfall reaches EDU_SHORT_AT[style] less skill / EDU_SKILL_DIV (min 1), no school site is open, and the treasury
+## keeps EDU_KEEP_X[style] build costs after paying. A university once EDU_UNI_GRADS have finished school and none is up.
+const EDU_SHORT_AT := [6, 4, 2]
+const EDU_SKILL_DIV := 40
+const EDU_KEEP_X := [3, 1, 0]
+const EDU_UNI_GRADS := 4
+const EDU_BONUS_MAX := [3, 5, 8]   # post_bonus ceiling per style (meals a day; the families' gov caps at 10)
+const EDU_GRANT := [1, 2, 3]       # study_grant while seats are free and no child waits
+const EDU_BUILD := -2              # record type index of "ordered a school" (CE.TYPES indices are >= 0)
+const EDU_BUILD_UNI := -3
 
 const STYLES := {"governor": ["hawk", "balanced", "dove"], "finance": ["austere", "balanced", "spender"],
 	"works": ["cautious", "balanced", "builder"], "labour": ["frugal", "balanced", "generous"],
 	"planning": ["strict", "balanced", "permissive"], "industry": ["free-market", "balanced", "interventionist"],
 	"food": ["lean", "balanced", "hoarder"], "fund": ["cautious", "balanced", "aggressive"],
-	"anticorruption": ["lenient", "balanced", "zealous"]}
+	"anticorruption": ["lenient", "balanced", "zealous"], "education": ["thrifty", "balanced", "builder"]}
 const STYLE_DEFAULT := ["cautious", "balanced", "bold"]
 const FIRST := ["Ada", "Bram", "Cora", "Dmitri", "Edda", "Felix", "Greta", "Hugo", "Ines", "Jonas", "Kira", "Leon",
 	"Mara", "Nils", "Olga", "Piet", "Rosa", "Sven", "Tilde", "Ulric", "Vera", "Wim", "Yara", "Zeno"]
@@ -144,6 +168,11 @@ var _queue_on := false               # derived: day() is deciding (moves queue i
 const QUEUED := "queued"             # _decide's answer for a queued move
 const POST_AWARD := 1                # post action of an award that goes through: [POST_AWARD, win fid, best fid, kick bp, price]
 var _tc_key := PackedInt64Array()    # cand + 1 the cache was built for (0 = none)
+# v021-edminister (saved only when used, so a world that never overrules or hires the Education minister hashes as before)
+var holds: Array = []                # per role: setting keys the player holds (sorted)
+var ovr: Array = []                  # per role: days of the overrules still remembered (oldest first)
+var edu_set := PackedInt64Array([-1, -1])   # study_grant, post_bonus as the minister last left them (-1 = not yet)
+var overrules: Array = []            # derived, not saved: {role, name, key, resigned} for the UI's toast (econ_screen)
 
 func reset() -> void:
 	holder = F.filled(DE.ROLE_COUNT, -1)
@@ -174,6 +203,13 @@ func reset() -> void:
 	_tc = []
 	_tc.resize(DE.ROLE_COUNT)
 	_tc_key = F.zeros(DE.ROLE_COUNT)
+	holds = []
+	ovr = []
+	for _r in DE.ROLE_COUNT:
+		holds.append([])
+		ovr.append([])
+	edu_set = PackedInt64Array([-1, -1])
+	overrules = []
 
 ## Traits of the official in office (cached; the hash and name are built once per holder).
 func _t(r: int) -> Dictionary:
@@ -323,6 +359,8 @@ func _clear_term(role: int) -> void:
 	anomaly_n[role] = 0
 	record[role] = []
 	skim_log[role] = []
+	if role < ovr.size():
+		ovr[role] = []           # v021-edminister: a new term starts calm (the player's held settings stay held)
 	# A term ends (or starts): its moves still queued are dropped (they were the old holder's decisions).
 	var keep: Array = []
 	for x in pending:
@@ -331,13 +369,16 @@ func _clear_term(role: int) -> void:
 	pending = keep
 
 ## The official leaves (fired or caught): savings go to the professional class, the shortlist refreshes.
-func _vacate(role: int, cause: int) -> void:
+func _vacate(role: int, cause: int, kind: int = DE.NewsKind.OFFICIAL_FIRED) -> void:
 	var e = econ()
 	var acct := DE.ACC_OFFICIAL + role
 	var left: int = maxi(0, e.ledger.bal(acct))
 	if left > 0:
 		e.ledger.transfer(acct, DE.ACC_HH + DE.Cls.PRO, left, DE.Tag.MISC, DE.Cause.OFFICIAL)
-	e.news.log(DE.NewsKind.OFFICIAL_FIRED, role, cause, 0, holder[role], salary[role])
+	if kind == DE.NewsKind.OFFICIAL_FIRED:
+		e.news.log(DE.NewsKind.OFFICIAL_FIRED, role, cause, 0, holder[role], salary[role])
+	else:
+		e.news.log(kind, role, cause, 0, ovr[role].size(), holder[role])
 	if role == R_PLAN:
 		# permits waiting on the minister lapse to approved: with no minister the town approves every project
 		for p in e.construction.projects:
@@ -433,6 +474,7 @@ func day(d: int) -> void:
 		return
 	if not pending.is_empty():
 		flush()            # yesterday's moves not applied yet (hour() not called: tests, a harness without slots)
+	_calm(d)
 	var any := false
 	var infl := 0
 	var u := 0
@@ -465,6 +507,8 @@ func day(d: int) -> void:
 		_works_day(e, d)
 	if filled(R_PLAN):
 		_planning_day(e, d)
+	if filled(R_EDU):
+		_education(e, d)
 	_queue_on = false
 	if filled(R_AC) and (d + 1) % DE.QUARTER_DAYS == 0:
 		_chief_scan(d)
@@ -540,6 +584,8 @@ func _style(r: int) -> int:
 ## Pull a lever through the facade (same validators and code path as the player) and log WHY with the cause. Inside
 ## day()'s decisions the move is queued (QUEUED; hour() applies it); post = what follows a move that goes through.
 func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int, post: Array = []) -> String:
+	if is_held(r, setting_key(cmd)):
+		return HELD              # v021-edminister: the player holds this setting until they hand it back
 	_dec_left -= 1
 	if _queue_on:
 		pending.append([_day(), r, cmd, cause, value, change, b1, b2, post])
@@ -548,6 +594,8 @@ func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: i
 
 func _apply(dd: int, r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int, post: Array) -> String:
 	var e = econ()
+	if is_held(r, setting_key(cmd)):
+		return HELD              # queued before the player took the setting: dropped
 	var res: String = e.apply_official(r, cmd)
 	var ti := CE.TYPES.find(String(cmd.type))
 	if res == "":

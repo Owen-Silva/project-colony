@@ -82,12 +82,26 @@ static func fire_official(t: int, role: String) -> Dictionary:
 static func investigate(t: int, role: String) -> Dictionary:
 	return {"type": "econ_investigate", "tick": t, "role": role}
 
+## v0.2.1 (lane v021-edminister): a school lever of the families' government ("study_grant" / "post_bonus", meals a
+## day). The Education minister runs it; the player can still set it (an overrule: the setting stays theirs).
+static func set_school(t: int, name: String, n: int) -> Dictionary:
+	return {"type": "econ_set_school", "tick": t, "name": name, "n": n}
+
+## v0.2.1 (lane v021-edminister): give a setting the player took from an official back to them (key = the setting,
+## officials.setting_key; "" = every setting the player holds in that office).
+static func hand_back(t: int, role: String, key: String) -> Dictionary:
+	return {"type": "econ_hand_back", "tick": t, "role": role, "key": key}
+
+const SCHOOL_LEVERS := ["study_grant", "post_bonus"]
+const SCHOOL_LEVER_MAX := 10    # = citizens gov JOBS_LAW_MAX (meals a day)
+
 ## Every econ command type (the validators below cover exactly these).
 const TYPES := ["econ_charter", "econ_set_tax", "econ_set_rate", "econ_set_rate_auto", "econ_set_benefit",
 	"econ_set_min_wage", "econ_set_pub_wage", "econ_set_jobs", "econ_zone_paint", "econ_approve_project",
 	"econ_post_contract", "econ_award", "econ_auto_award", "econ_cancel_contract", "econ_privatize",
 	"econ_nationalize", "econ_buy_shares", "econ_sell_shares", "econ_set_directive", "econ_set_reserve",
-	"econ_set_subsidy", "econ_hire_official", "econ_fire_official", "econ_investigate"]
+	"econ_set_subsidy", "econ_hire_official", "econ_fire_official", "econ_investigate",
+	"econ_set_school", "econ_hand_back"]   # v021-edminister: appended (record / news keep the older indices)
 
 ## A copy with every int field recast (JSON makes ints doubles) and nested dicts recast too.
 static func normalize(cmd: Dictionary) -> Dictionary:
@@ -202,6 +216,16 @@ static func validate(c: Dictionary) -> String:
 				return "Unknown role."
 			if ty == "econ_hire_official" and not _range(c, "cand", 0, 1 << 30):
 				return "Unknown candidate."
+		"econ_set_school":
+			if not _str(c, "name") or not SCHOOL_LEVERS.has(String(c.name)):
+				return "Unknown school setting."
+			if not _range(c, "n", 0, SCHOOL_LEVER_MAX):
+				return "That is 0 to %d meals a day." % SCHOOL_LEVER_MAX
+		"econ_hand_back":
+			if not _str(c, "role") or DE.ROLE_IDS.find(String(c.role)) < 0:
+				return "Unknown role."
+			if not _str(c, "key"):
+				return "Unknown setting."
 	if c.has("by") and not _range(c, "by", 0, DE.ROLE_COUNT - 1):
 		return "Bad official."
 	return ""
