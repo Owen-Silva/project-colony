@@ -14,8 +14,10 @@ const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Commands = preload("res://sim/commands.gd")
+const OA = preload("res://sim/army/orders_army.gd")
 
 const REFRESH := 0.25          # seconds between reads of the sim
+const BUF_STRIDE := 7         # _buf ints per squad: id, size, up, op, morale, hungry, order_key
 const MAX_CHIPS := 12          # chips shown; more squads show as "+N"
 const DOUBLE_TAP := 0.4        # seconds: the same number key twice = look at that squad
 const GAP_ART := 6.0           # art px between the strip and the menu bar
@@ -174,6 +176,7 @@ func refresh() -> void:
 		_buf.append(army.squads.op[sq])
 		_buf.append(mor / maxi(1, up) / 1000)
 		_buf.append(army.squads.hungry[sq])
+		_buf.append(order_key(army, sq))
 	var keep := PackedInt32Array()
 	for sq in selected:
 		if _ids.has(sq):
@@ -198,9 +201,9 @@ func _rebuild(army) -> void:
 			b.visible = false
 			continue
 		var sq := _ids[i]
-		var r := i * 6
+		var r := i * BUF_STRIDE
 		b.visible = true
-		b.text = chip_text(i, kind_name(army, sq), _buf[r + 2], _buf[r + 1], _buf[r + 3], _buf[r + 5] != 0)
+		b.text = chip_text(i, kind_name(army, sq), _buf[r + 2], _buf[r + 1], order_name(army, sq), _buf[r + 5] != 0)
 		b.tooltip_text = "Morale %d%%. Click to select, Shift+click to add, double-click to look at it." % (_buf[r + 4] * 10)
 		b.add_theme_color_override("font_color", HUNGRY if _buf[r + 5] != 0 else GameTheme.PAPER)
 		b.set_pressed_no_signal(selected.has(sq))
@@ -209,15 +212,37 @@ func _rebuild(army) -> void:
 	if extra > 0:
 		_more.text = "+%d" % extra
 
-## "1  Militia 6/6", "+ moving", "(hungry)". Digit only for the first nine (the map's number keys).
-static func chip_text(i: int, kind: String, up: int, n: int, op: int, hungry: bool) -> String:
+## "1  Militia 6/6  scout  hungry". `order` = order_name (the ARMY panel's word); "idle" is left out. Digit only for
+## the first nine (the map's number keys).
+static func chip_text(i: int, kind: String, up: int, n: int, order: String, hungry: bool) -> String:
 	var s := ("%d  " % (i + 1)) if i < 9 else ""
 	s += "%s %d/%d" % [kind, up, n]
-	if op > 0 and op < AD.OP_NAMES.size():
-		s += "  " + String(AD.OP_NAMES[op])
+	if order != "" and order != "idle":
+		s += "  " + order
 	if hungry:
 		s += "  hungry"
 	return s
+
+## v0.2.1 polish: what the squad is doing, the ONE word both the chips and the ARMY panel (ui/army_map_panel.gd) show:
+## its running queued order (sim/army/orders_army.gd: "scout", "block", "patrol", ...) or else its plain op ("idle",
+## "move", "hold", ...). Before this the chips read only the op, so a scouting squad's chip said "move".
+static func order_name(army, sq: int) -> String:
+	var O = army.get("orders")
+	if O != null and O.queue_len(sq) > 0:
+		var k: int = O.head_kind(sq)
+		if k == OA.Kind.BLOCKADE:
+			return "block"
+		if k >= 0 and k < OA.KIND_NAMES.size():
+			return String(OA.KIND_NAMES[k])
+	var op: int = army.squads.op[sq]
+	return String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "idle"
+
+## What order_name reads, as one int for the chips' rebuild signature: the queued head kind (>= 0), else -1 - op.
+static func order_key(army, sq: int) -> int:
+	var O = army.get("orders")
+	if O != null and O.queue_len(sq) > 0:
+		return O.head_kind(sq)
+	return -1 - int(army.squads.op[sq])
 
 ## The squad's leader's kind ("Militia"), else its first member's.
 static func kind_name(army, sq: int) -> String:

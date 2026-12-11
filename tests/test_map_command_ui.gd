@@ -13,6 +13,7 @@ const AS = preload("res://tests/test_army_screen.gd")
 const MO = preload("res://tests/test_map_overlays.gd")
 const AMPanel = preload("res://ui/army_map_panel.gd")
 const Overlay = preload("res://ui/map_overlays.gd")
+const SquadChips = preload("res://ui/squad_chips.gd")
 
 const LMASK := MOUSE_BUTTON_MASK_LEFT
 
@@ -109,6 +110,15 @@ func scene_test_mapcmd_panel_rows(t) -> void:
 	s.step()
 	t.check(AMPanel.order_name(s.army, mine[0]) == "scout", "scouting squad reads scout (%s)" % AMPanel.order_name(s.army, mine[0]))
 	t.check(AMPanel.order_name(s.army, mine[1]) == "block", "blockading squad reads block (%s)" % AMPanel.order_name(s.army, mine[1]))
+	# v0.2.1 polish: the squad chips show the same word as the panel (one source: SquadChips.order_name), not the op.
+	chips.refresh()
+	for sq in [mine[0], mine[1]]:
+		var ci: int = chips._ids.find(int(sq))
+		var want := AMPanel.order_name(s.army, int(sq))
+		var txt: String = chips._chips[ci].text if ci >= 0 else ""
+		t.check(txt.contains("  " + want), "chip of squad %d says the panel's '%s' (%s)" % [sq, want, txt])
+	t.check(SquadChips.chip_text(0, "Militia", 5, 5, "scout", false) == "1  Militia 5/5  scout", "chip text: digit, kind, count, order")
+	t.check(SquadChips.chip_text(9, "Archer", 3, 4, "idle", true) == "Archer 3/4  hungry", "chip text: idle left out, no digit past 9")
 	# Hidden: the map closed or the HUD off.
 	rig[4].map_view.visible = false
 	P.refresh()
