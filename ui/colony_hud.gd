@@ -806,7 +806,7 @@ static func _warn(l: Label, on: bool) -> void:
 ## supplies all go into the public store (host_colony._land deposits them to owner 0) while its 6 families already
 ## exist. Every number now names what it counts. No families (none formed yet, or all gone): "No families" and
 ## the public stores only; approval is left out, since with nobody to ask it is only the starting value.
-## `compact` (a narrow window, see _cit_too_wide): "6 fam.  Public 150  Family 203  Appr. 75", no wider than row 2.
+## `compact` (a narrow line: "6 fam.  Public 150  Family 203  Appr. 75"); the top bar uses the full form as the approval hover.
 static func cit_text(sim, compact := false) -> String:
 	if not UiApi.on(sim):
 		return ""

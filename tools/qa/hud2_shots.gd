@@ -11,8 +11,15 @@ extends SceneTree
 ## Every shot logs "HUD2 SHOT <name> <size>"; a step that cannot run logs "HUD2 SKIP <name> <why>".
 ## Usage: <godot> --path . --resolution 1280x720 -s tools/qa/hud2_shots.gd -- --no-title --out=DIR
 ## Cloud: tools/qa/cloud_hud2_shots.sh
+## Lane v021-topbar: --topbar shoots the top bar instead ("tb_<early|late>_<town|grid|short|map>_<height>.png" at
+## 1280x720, 1366x768, 1920x1080): early = the starting colony (4 goods), late = the dev-only Developed city (20+ goods,
+## exchange open); grid = the ticker clicked open, short = stone at 0 (a red pin), map = the M map. Each logs
+## "HUD2 TOPBAR <name> bar=<rect> card=<rect> side=<rects> hit=<overlaps>" (bar vs the clock card and the right column).
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const TB_SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]
+const Defs = preload("res://sim/defs.gd")
+const DevBuild = preload("res://game/dev_build.gd")
 
 class FakeSession extends RefCounted:
 	signal roster_changed
@@ -46,6 +53,12 @@ func _initialize() -> void:
 		if a.begins_with("--out="):
 			out = a.substr(6)
 	DirAccess.make_dir_recursive_absolute(out)
+	if OS.get_cmdline_user_args().has("--topbar"):
+		DevBuild.force_dev_starts = true
+		main = load("res://main.tscn").instantiate()
+		root.add_child(main)
+		_topbar()
+		return
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_q.append([3.0, func(): print("HUD2 window %s" % root.get_window().size)])
@@ -153,3 +166,68 @@ func _join() -> void:
 	_sess.list.append({"pid": 3, "name": "Mia", "civ": "Fernreach", "color": 3, "online": true, "me": false})
 	_sess.roster_changed.emit()
 	print("HUD2 TOAST %s" % main.hud._toast)
+
+## Lane v021-topbar: the top bar early (start colony) and late (Developed city), town / grid / shortage / M map.
+func _topbar() -> void:
+	_q.append([3.0, func(): main.mouse_override = Vector2(-4000, -4000)])
+	for era in ["early", "late"]:
+		if era == "late":
+			_q.append([0.2, func(): _land_city()])
+			_q.append([3.0, func(): pass])
+		for sz: Vector2i in TB_SIZES:
+			var tag := "%s_%%s_%d" % [era, sz.y]
+			_q.append([0.2, func(): root.get_window().size = sz])
+			_q.append([1.2, func(): _tb_shot(tag % "town")])
+			_q.append([0.1, func(): main.hud_colony.toggle_grid(true)])
+			_q.append([0.6, func(): _tb_shot(tag % "grid"); main.hud_colony.toggle_grid(false)])
+			_q.append([0.1, func(): _short(true)])
+			_q.append([0.8, func(): _tb_shot(tag % "short"); _short(false)])
+			_q.append([0.1, func(): main.open_map()])
+			_q.append([1.0, func(): _tb_shot(tag % "map"); main.close_map()])
+	_q.append([0.3, func(): print("HUD2 DONE")])
+
+func _land_city() -> void:
+	var meta: Dictionary = main.world_store.create_world("Topbar city", 4242, Defs.Difficulty.CHILL, "")
+	meta["dev_start"] = "city"
+	main.world_store.save_meta(meta)
+	var err: String = main._land_new_world(String(meta.id))
+	if main.title != null:
+		main.title.visible = false
+	main.mouse_override = Vector2(-4000, -4000)
+	var s = main.sim
+	var e = s.colony.econ
+	print("HUD2 TOPBAR city err='%s' open=%s" % [err, str(e != null and e.exchange.open())])
+
+## Stone at 0 for one shot (a red pin), restored after.
+func _short(on: bool) -> void:
+	var c = main.sim.colony
+	if on:
+		_stock = c.stock.duplicate()
+		c.stock[Defs.Res.STONE] = 0
+	elif not _stock.is_empty():
+		for r in _stock.size():
+			c.stock[r] = _stock[r]
+		_stock = []
+	main.hud_colony._tick_next = 0
+
+func _tb_shot(name: String) -> void:
+	var h = main.hud_colony
+	var bar: Rect2 = h._res_bar.get_global_rect()
+	var card := Rect2()
+	if _sh() != null and _sh().has_method("card_rect"):
+		card = _sh().card_rect()
+	var side: Array = h.side_rects()
+	side.append(h.badge_rect())
+	var mm = main.get("minimap")
+	if mm is Control and mm.is_visible_in_tree():
+		side.append(mm.get_global_rect())
+	var hits: Array = []
+	if card.size.x > 0 and bar.intersects(card):
+		hits.append("card")
+	for i in side.size():
+		if side[i] is Rect2 and side[i].size.x > 0 and bar.intersects(side[i]):
+			hits.append("side%d" % i)
+	print("HUD2 TOPBAR %s bar=%s card=%s side=%s hit=%s people='%s' approval='%s' store='%s' shown=%d pinned=%s quotes=%d" % [
+		name, bar, card, side, hits, h.res_label.text, h.cit_label.text if h.cit_label.visible else "",
+		h._store_label.text if h._store_label.visible else "", h.tick_shown.size(), h.pinned, h.tick_quotes.size()])
+	_shot("tb_" + name)
