@@ -67,6 +67,13 @@ func test_cit_crew_takes_army_job(t) -> void:
 	TA._apply_now(s, [Commands.wall(0, at.x, at.y, at.x, at.y, "gun_turret")])
 	t.check(s.defences.has_turret(at.x, at.y), "turret placed")
 	t.check(TA._try(s, Commands.wall_upgrade(0, at.x, at.y, "mg_nest")) == "", "turret -> mg nest ordered")
+	# Storage room again (5,000 of every good filled it: room_for 0 and every good PUB_KEEP-stocked, so the old think
+	# found no hand work in the probe): twice the nest's cost of its goods, some food, none of the rest.
+	var ncost: Array = Defs.BUILDINGS_ARMY["mg_nest"].cost
+	for r in Defs.RES_COUNT:
+		var want: int = 2 * int(ncost[r]) if int(ncost[r]) > 0 else (60 if c.is_food(r) else 0)
+		c.cit.pub[r] = clampi(int(c.cit.pub[r]) + want - int(c.stock[r]), 0, want)
+		c.stock[r] = want
 	var a = _free_crew(c)
 	if a == null:
 		t.check(false, "setup: no adult")
