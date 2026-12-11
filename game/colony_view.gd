@@ -463,6 +463,8 @@ func _check_pennants(c) -> void:
 		if e != null and e.s != null and int(e.pn) != _want_pn(b):
 			for k in ["pen", "pole"]:
 				if e[k] != null and is_instance_valid(e[k]):
+					if e[k].get_parent() != null:
+						e[k].get_parent().remove_child(e[k])   # out now: the new flag keeps its own name
 					e[k].queue_free()
 				e[k] = null
 			_add_pennant(b, e)

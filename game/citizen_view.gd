@@ -472,6 +472,8 @@ func _drop_flag(rec: Dictionary) -> void:
 	for k in ["flag", "pin", "pole"]:
 		var n = rec.get(k)
 		if n != null and is_instance_valid(n):
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)   # out now: a mark raised again this frame keeps its own name
 			n.queue_free()
 		rec[k] = null
 

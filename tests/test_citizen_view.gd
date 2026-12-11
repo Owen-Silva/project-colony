@@ -361,7 +361,12 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 				if String(h.get("what", "")) == "site:%d" % site:
 					hit = h
 	t.check(String(hit.get("text", "")).contains("Why: " + why), "hovering the site reads the reason:\n%s" % hit.get("text", ""))
-	# tags redraw only on change: a still frame does not redraw
+	# tags redraw only on change: a still frame does not redraw (deselected first: the building panel closing moves
+	# the tag keep-outs, one redraw at the next sync)
+	m.deselect()
+	cv._process(0.016)
+	t.check(cv._builds[site].flag == null if cv._builds.has(site) else true, "deselected: the banner comes down")
+	cv._process(0.3)
 	cv._process(0.016)
 	var r0: int = cv.redraws
 	cv._process(0.016)
