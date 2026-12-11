@@ -325,3 +325,27 @@ func scene_test_mapcmd_hotkeys(t) -> void:
 	t.check(ov.escape() and ov.active_tool() == "" and chips.has_selection(), "Esc drops the tool first, then the squads")
 	t.check(ov.escape() and not chips.has_selection(), "second Esc drops the squads")
 	MO._free(rig)
+
+## v0.2.1 polish (a): the cursor label (patrol / scout hint) slides off waypoint names, and leaves a clear spot alone.
+func test_mapcmd_cursor_label_clears_wp_names(t) -> void:
+	var asc := 12.0
+	var h := 34.0
+	var w := 300.0
+	var home := Rect2(100.0, 95.0, 60.0, 16.0)                 # "Home" name box, overlay coordinates
+	var boxes: Array[Rect2] = [home, Rect2(140.0, 113.0, 50.0, 16.0)]   # a second name right under it
+	var at := Vector2(110.0, 104.0)                            # baseline right on top of "Home"
+	var got := Overlay.label_clear_of(at, w, asc, h, boxes, Vector2.ZERO, 2.0)
+	var blk := Rect2(got.x, got.y - asc, w, h)
+	var clear := true
+	for b in boxes:
+		if b.grow(2.0).intersects(blk):
+			clear = false
+	t.check(clear, "label block %s clears every name box" % blk)
+	t.check(got.x == at.x and got.y > at.y, "it only slides down (%s -> %s)" % [at, got])
+	var off := Vector2(0.0, 40.0)                              # the overlay sits 40 px lower than this canvas
+	var got2 := Overlay.label_clear_of(at, w, asc, h, boxes, off, 2.0)
+	t.check(not Rect2(got2.x, got2.y - asc, w, h).intersects(Rect2(home.position + off, home.size)), "boxes are moved by the offset")
+	var free := Vector2(110.0, 400.0)
+	t.check(Overlay.label_clear_of(free, w, asc, h, boxes, Vector2.ZERO, 2.0) == free, "a clear spot is left alone")
+	var none: Array[Rect2] = []
+	t.check(Overlay.label_clear_of(at, w, asc, h, none, Vector2.ZERO, 2.0) == at, "no names: unchanged")

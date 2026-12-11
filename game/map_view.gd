@@ -1905,6 +1905,14 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 
 ## Lane polish (10c): name boxes drawn this call (reused) and name widths (name -> [font size, width]).
 static var _wp_taken: Array[Rect2] = []
+
+## v0.2.1 polish (ui/map_overlays.gd): the waypoint name boxes drawn last frame, in _overlay's coordinates, and
+## where _overlay sits on screen. The cursor label slides off them. Read only; the array is not copied.
+func wp_label_boxes() -> Array[Rect2]:
+	return _wp_taken
+
+func overlay_origin() -> Vector2:
+	return _overlay.global_position if _overlay != null else Vector2.ZERO
 static var _wp_name_w := {}
 
 ## Lane polish (10c): where a waypoint's name goes (baseline start): right of its pin as before, unless that box
