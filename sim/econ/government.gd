@@ -732,11 +732,32 @@ func _state_office(e, hst, r: int) -> void:
 				_store(m, hst, r, g, back2)
 			return
 		var keep: int = maxi(1, F.mulbp(stock - tgt, STATE_SELL_BP))
+		if _cit_private(e, g):
+			# Lane econ-balance (ECON_CONTRACT 3.5a): in a citizens town the office never undercuts the families' own
+			# firms. Sales split pro rata by units on offer, so the public stockpile took most of every sale and its
+			# cover sank the price: farms, mill, woodcutters and the rest mothballed. It offers only the unmet demand.
+			keep = mini(keep, F.mulbp(int(m.sales_ema[g]), int(m.short_bp[g])))
+			var over: int = int(m.offered(DE.ACC_GOV, g)) - keep
+			if over > 0:
+				var back3: int = m.withdraw(DE.ACC_GOV, g, over)
+				if back3 > 0:
+					_store(m, hst, r, g, back3)
 		var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
 		if add > 0:
 			var x: int = hst.econ_remove(r, add)
 			if x > 0:
 				m.supply_add(DE.ACC_GOV, g, x)
+
+## Lane econ-balance: true in a citizens town (after the charter handover) when a private firm makes good g (live or
+## mothballed: a mothballed firm reopens into the same market). Other towns keep the model 3.5 office unchanged.
+func _cit_private(e, g: int) -> bool:
+	if e.cit_hand.is_empty():
+		return false
+	var fm = e.firms
+	for si in fm.s_g.size():
+		if int(fm.s_g[si]) == g and fm.producers(si) > 0:
+			return true
+	return false
 
 ## Goods the state received (purchases, contract deliveries): into colony storage when the good is a stage resource
 ## and there is room, else back on sale (never lost). Goods with no stage resource are used up by public services.
