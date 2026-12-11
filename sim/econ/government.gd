@@ -768,8 +768,9 @@ func _state_office(e, hst, r: int) -> void:
 		if _cit_private(e, g):
 			# Lane econ-balance (ECON_CONTRACT 3.5a): in a citizens town the office never undercuts the families' own
 			# firms. Sales split pro rata by units on offer, so the public stockpile took most of every sale and its
-			# cover sank the price: farms, mill, woodcutters and the rest mothballed. It offers only the unmet demand.
-			keep = mini(keep, F.mulbp(int(m.sales_ema[g]), int(m.short_bp[g])))
+			# cover sank the price: farms, mill, woodcutters and the rest mothballed. It offers only the demand the
+			# firms leave unmet (a day's demand less what they have on offer and plan to make in a day).
+			keep = mini(keep, cit_unmet(e, g))
 			var over: int = int(m.offered(DE.ACC_GOV, g)) - keep
 			if over > 0:
 				var back3: int = m.withdraw(DE.ACC_GOV, g, over)
@@ -780,6 +781,28 @@ func _state_office(e, hst, r: int) -> void:
 			var x: int = hst.econ_remove(r, add)
 			if x > 0:
 				m.supply_add(DE.ACC_GOV, g, x)
+
+## Lane econ-balance (ECON_CONTRACT 3.5a): units of g a day's demand leaves for the state office in a citizens town:
+## the day's demand (households, inputs, building, export; the daily EMA, or today's orders so far when larger: right
+## after the charter the EMA is still empty, and sales are capped by what is on offer, so neither sales nor the unfilled
+## share alone can see demand that nothing supplied) less the firms' units on offer and their planned output for a day.
+## Integer, reads existing fields only.
+func cit_unmet(e, g: int) -> int:
+	var m = e.market
+	var fm = e.firms
+	var dem := 0
+	var today := 0
+	for k in DE.CAT_COUNT:
+		if k == DE.CAT_GOV:
+			continue
+		dem += int(m.dem_cat[g * DE.CAT_COUNT + k])
+		today += int(m.dcat_d[g * DE.CAT_COUNT + k])
+	dem = maxi(dem, today)
+	var firm_q: int = int(m.supply(g)) - int(m.offered(DE.ACC_GOV, g))
+	for si in fm.s_g.size():
+		if int(fm.s_g[si]) == g:
+			firm_q += int(fm.sector_rate_h(si)) * DE.HOURS_PER_DAY
+	return maxi(0, dem - firm_q)
 
 ## Lane econ-balance: true in a citizens town (after the charter handover) when a private firm makes good g (live or
 ## mothballed: a mothballed firm reopens into the same market). Other towns keep the model 3.5 office unchanged.

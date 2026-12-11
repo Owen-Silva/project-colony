@@ -28,7 +28,7 @@ static func _gov(e, c: int) -> Array:
 static func _sector(fm, fid: int) -> String:
 	return String(DE.SECTORS[int(fm.kind[fid])].kind)
 
-## Goods a family firm makes on which the office holds more than the day's unmet demand (should be none). The cap is
+## Goods a family firm makes on which the office holds more than the demand the firms leave unmet (should be none). The cap is
 ## read after the day's market moved its EMAs, not when the office ran, and a full store spills a few units back on
 ## sale, so a small slack (UNDERCUT_SLACK units) is allowed; the pre-fix office put thousands of units on sale.
 static func _undercut(e) -> Array:
@@ -37,7 +37,7 @@ static func _undercut(e) -> Array:
 	for g in DE.G:
 		if not e.gov._cit_private(e, g):
 			continue
-		var cap: int = F.mulbp(int(m.sales_ema[g]), int(m.short_bp[g]))
+		var cap: int = int(e.gov.cit_unmet(e, g))
 		var off: int = int(m.offered(DE.ACC_GOV, g))
 		if off > cap + UNDERCUT_SLACK:
 			bad.append("%s %d>%d" % [DE.GOOD_IDS[g], off, cap])
@@ -85,6 +85,9 @@ func test_econ_balance_charter_town(t) -> void:
 		var pay_q: int = int(fm.pay_d[fid]) * DE.QUARTER_DAYS
 		if fm.profit_q(fid, 0) * 10 >= -pay_q:
 			even += 1
+		else:
+			print("econ_balance loss: fid %d %s wk %d profit_q %d pay_q %d rev_d %d" % [fid, _sector(fm, fid),
+				PayT._workers(fm, fid), int(fm.profit_q(fid, 0)), pay_q, int(fm.rev_d[fid])])
 	var gw := 0
 	for c in DE.WORK_CLS:
 		gw += int(e.labor.workers_at(DE.ACC_GOV, c))

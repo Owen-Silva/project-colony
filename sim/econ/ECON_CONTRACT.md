@@ -161,8 +161,11 @@ nobody who had a job starts unemployed. After the normal charter steps 1-4, `_ha
 
 After the handover the state trading office (model 3.5, `gov._state_office`) never undercuts the families' firms
 (3.5a): for a good that a producing firm makes (`firms.producers(si) > 0`: ACTIVE, DISTRESS or MOTHBALL), the office
-keeps at most the unmet demand on offer, `mulbp(market.sales_ema[g], market.short_bp[g])`, and takes the rest of its
-offer back into colony storage. Sales split pro rata by units on offer, so the public stockpile (reserve 0 for every
+keeps at most the demand the firms leave unmet on offer, `gov.cit_unmet(e, g)` = a day's demand (sum of
+`market.dem_cat` over every category but GOV, or today's `dcat_d` so far when larger) less the firms' units on offer
+and their planned output for a day (`firms.sector_rate_h(si) x 24`), and takes the rest of its offer back into colony
+storage. (The first cut, `mulbp(sales_ema, short_bp)`, starved the market: sales are capped by what is on offer, so
+with the firms still unstaffed right after the charter it was 0 and nothing sold at all.) Sales split pro rata by units on offer, so the public stockpile (reserve 0 for every
 non-meal good) took most of every sale and its cover sank the price: farms, the mill, woodcutters, the quarry, the
 sawmill, the mason and the weaver mothballed. Goods no firm makes, shortages (bids, tenders) and every non-citizens
 world (`econ.cit_hand` empty) keep the 3.5 office unchanged. Neither rule adds saved state.
