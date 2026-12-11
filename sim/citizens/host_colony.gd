@@ -1223,7 +1223,10 @@ func _study(a: Dictionary, bid: int) -> bool:
 	if g.is_empty():
 		a.wait = STUDY_SIT
 		return true
-	var to: int = int(g.keys()[0])     # _ring_goals fills in one fixed scan order: the same tile on every machine
+	var to := -1                        # the lowest goal key: no Dictionary-order dependence
+	for k in g:
+		if to < 0 or int(k) < to:
+			to = int(k)
 	a.task = {"k": "wander", "s": "go", "t": to}
 	return true
 
