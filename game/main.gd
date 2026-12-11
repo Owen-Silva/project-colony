@@ -1398,20 +1398,62 @@ static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = S
 ## Lane sandbox: a sandbox world's rules (+ the developed town) at creation, from its meta (else nothing). Lane
 ## server-mode: shared with game/server_main.gd.
 static func land_sandbox(s, meta: Dictionary) -> void:
+	if is_dev_city(meta):   # lane exchange-start: the dev-only Developed city (a survival world, not a sandbox)
+		var c0 := Time.get_ticks_usec()
+		var r: Dictionary = preload("res://sim/dev_city.gd").setup_new(s)
+		print("Developed city created in %.1f ms (%d people, exchange open on econ day %d, %d kinds missed)" % [
+			(Time.get_ticks_usec() - c0) / 1000.0, int(r.get("people", 0)), int(r.get("open_day", -1)),
+			(r.get("missed", []) as Array).size()])
+		return
 	if String(meta.get("world_type", "")) != "sandbox":
 		return
 	var t0 := Time.get_ticks_usec()
 	preload("res://sim/sandbox.gd").setup_new(s, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))
 	print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
 
+## Lane exchange-start: a world created as the dev-only Developed city (sim/dev_city.gd; meta key dev_start "city").
+static func is_dev_city(meta: Dictionary) -> bool:
+	return String(meta.get("dev_start", "")) == "city" and String(meta.get("world_type", "survival")) != "sandbox"
+
+## Lane exchange-start: the citizens setting a new world lands with (the Developed city is always a citizens world).
+static func land_citizens(meta: Dictionary, pref_on: bool) -> int:
+	return 1 if pref_on or is_dev_city(meta) else 0
+
 ## Create New World finished on the title: land, then save at once so the world can be played again.
 func _on_new_world(id: String) -> void:
-	if world_store.world_meta(id).is_empty():
+	var meta: Dictionary = world_store.world_meta(id)
+	if meta.is_empty():
 		hud.toast("World not found")
 		return
 	_stop_other_server(id)   # lane prewarm
+	if is_dev_city(meta):   # lane exchange-start: building the city takes seconds, so a card says so first
+		var card := _busy_card("Building the developed city...")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_land_new_world(id)
+		card.queue_free()
+		return
 	_land_new_world(id)
 	_open_landing_laws()
+
+## Lane exchange-start: a plain full-screen card over everything while the game is busy for a few seconds.
+func _busy_card(text: String) -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.name = "BusyCard"
+	layer.layer = 120
+	var bg := ColorRect.new()
+	bg.color = Color(0.07, 0.08, 0.1, 0.92)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 26)
+	layer.add_child(lbl)
+	add_child(layer)
+	return layer
 
 ## Lane server-mode step 0: land a world that has only its meta (Create New World, and New World to Host, whose
 ## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not
@@ -1421,7 +1463,7 @@ func _land_new_world(id: String) -> String:
 	if meta.is_empty():
 		return "world not found"
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
-	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if prefs.citizens else 0)
+	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), land_citizens(meta, prefs.citizens))
 	land_sandbox(sim, meta)   # lane sandbox: rules on (+ the developed town) at creation
 	_enter_world(id, meta)
 	return save_world()
