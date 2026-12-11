@@ -14,7 +14,7 @@ const DevCity = preload("res://sim/dev_city.gd")
 
 const OUT := "suite_out/econ_tabs"
 
-var cfg := {"seed": 7, "days": 20, "city": 0}   # --city=1: the dev-only Developed city (sim/dev_city.gd) instead
+var cfg := {"seed": 7, "days": 20, "city": 0, "econ_only": 0}   # --city=1: the dev-only Developed city (sim/dev_city.gd) instead
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -41,6 +41,10 @@ func _run() -> void:
 		quit(1)
 		return
 	for d in int(cfg.days):
+		if int(cfg.econ_only) != 0:     # --econ_only=1: econ hours only (24 a day), like tools/econ_pay_probe.gd --case=dev;
+			for _h in 24:              # real ticks on the Developed city take far too long for a cloud job
+				e.hour(s)
+			continue
 		for i in Defs.DAY_TICKS:
 			s.step()
 	var scr = EconScreen.new()
