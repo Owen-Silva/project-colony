@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
@@ -140,6 +141,38 @@ func scene_test_title_continue_dodges_design_buttons(t) -> void:
 	m.design.remove_child(blocker)
 	m._dodge_continue()
 	t.check(is_equal_approx(btn.global_position.y, corner.position.y), "back in the corner once the way is clear")
+	_done(m)
+
+## v0.2.1: the home page carries the exact line "Not meant for children under 13." (a quiet footer line, every
+## design), clear of every design button / bar strip and Continue; it steps up above a blocker; off the home page
+## it is hidden. Cloud shots: tools/title_shot.gd at 1920x1080 and 1280x720.
+func scene_test_title_age_note(t) -> void:
+	var m = _menu(t)
+	m.store.create_world("Alpha", 11, Defs.Difficulty.CHILL, "Veyra")
+	m.show_page("worlds")
+	m.show_page("home")
+	var l: Label = m.find_child("AgeNote", true, false)
+	t.check(l != null and l.text == "Not meant for children under 13.", "the exact under-13 line: %s" % (l.text if l else "none"))
+	for id in HomeLoader.list_designs():
+		m.set_design(id)
+		m._dodge_continue()
+		m._place_age_note()
+		t.check(l.visible and m.age_note_clear(), "%s: age line on screen and clear of the design: %s" % [id, Rect2(l.position, l.size)])
+	var base := Rect2(l.position, l.size)
+	var blocker := Button.new()
+	blocker.name = "QaBlocker"
+	m.design.add_child(blocker)
+	blocker.global_position = base.position + Vector2(-10, -4)
+	blocker.size = base.size + Vector2(20, 8)
+	t.check(not m.age_note_clear(), "the blocker covers the line before the step-up")
+	m._place_age_note()
+	t.check(m.age_note_clear() and l.position.y + l.size.y <= blocker.get_global_rect().position.y, "the line steps up above the blocker")
+	m.design.remove_child(blocker)
+	blocker.free()
+	m.show_page("options")
+	t.check(not l.visible, "hidden off the home page")
+	m.show_page("home")
+	t.check(l.visible, "back on the home page")
 	_done(m)
 
 ## Item 9: news class words agree with their counts ("1 skilled worker", not "1 skilled workers").
