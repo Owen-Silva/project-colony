@@ -903,6 +903,9 @@ class Regions extends RefCounted:
 	var _spent_tick := 0
 	var ex                     # sim.explore (null: a sim without exploration = everything shown)
 	var fog_updates := 0       # fog texture uploads (debug/bench)
+	var resets := 0            # reset() calls (the world fog's cache starts over)
+	var fog_log = null         # world fog (lane world-fog2): {} -> chunk key: mask of explored cells changed since
+	                           # its last read (bit = cy * 8 + cx; -1 = the whole chunk). null = off
 	var _fog_touched := {}
 	var _cell_buf := PackedByteArray()
 	var _cell_img := Image.create_empty(Explore.CPC, Explore.CPC, false, Image.FORMAT_RG8)
@@ -985,6 +988,7 @@ class Regions extends RefCounted:
 		spent.clear()
 		dep_marks.clear()
 		fog_updates = 0
+		resets += 1
 		if ex != null:              # a fresh cache: every region's fog is built from the explore state
 			ex.fog_dirty.clear()
 			ex.view_chunks.clear()
@@ -1034,6 +1038,13 @@ class Regions extends RefCounted:
 			var ry := ccy / CHUNKS_PER_REGION
 			var lcx := ccx % CHUNKS_PER_REGION
 			var lcy := ccy % CHUNKS_PER_REGION
+			if fog_log != null:         # world fog: which explored cells changed (its own region's grid, before the update)
+				var own = regions.get(Vector2i(rx, ry))
+				var ch := -1
+				if own != null and own[5] != null:
+					ch = (own[6] as PackedInt64Array)[2 * ((lcy + 1) * FOG_ST_W + lcx + 1)] ^ e
+				if ch != 0:
+					fog_log[ck] = int(fog_log.get(ck, 0)) | ch
 			# its own region, plus the neighbours whose 1-cell apron it borders
 			for dy in range(-1, 2):
 				if (dy == -1 and lcy != 0) or (dy == 1 and lcy != CHUNKS_PER_REGION - 1):

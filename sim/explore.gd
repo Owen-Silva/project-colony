@@ -24,11 +24,13 @@ extends RefCounted
 ## only where is_live(); remember what you saw of it yourself (e.g. on enter/leave of its cell).
 
 const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 # --- Tunables (kept here, not in defs.gd, per the lane brief) -------------------------
 const CELL := 4                       # tiles per vision cell side (chunk = 8x8 cells = 64 bits)
 const HERO_VISION := 40               # tiles (about the screen at the default zoom on 1080p)
 const COLONIST_VISION := 14           # tiles
+const ARMY_VISION := COLONIST_VISION  # tiles: my own army units (foot, riders, vehicles) see like colonists (lane world-fog)
 const BUILDING_VISION := 12           # tiles from the building's edge (half its footprint is added)
 const KIND_VISION := {"campfire": 16}  # per-kind override of BUILDING_VISION (later: watchtowers)
 const AGENT_STRIDE := 8               # each colonist's cell is checked every 8 ticks (round robin; < 1 cell of walking)
@@ -66,6 +68,15 @@ var seen := {}        # chunk key -> {tile key: terrain id} last-seen diffs of r
 var hero_src := Vector3i(-1, -1, 0)   # registered (cell x, cell y, radius tiles); x -1 = none
 var src_a := {}       # colonist id -> Vector3i(cell x, cell y, radius)
 var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
+var src_c := {}       # army unit row -> Vector3i(cell x, cell y, radius): this player's own units in the field (lane world-fog)
+## lane world-fog2: army sources are stamped once per occupied cell, not once per unit (a marching block puts a dozen
+## units in each cell, so most cell steps only move a unit between two cells that stay lit). counts then holds, per
+## cell, the hero + colonists + buildings + one per distinct army cell whose disc covers it; the set of cells seen
+## (counts' keys, live, masks, the hash) is exactly the same as stamping every unit.
+var _acell := {}      # army source cell key -> number of my units registered there (> 0 only)
+var _akey := PackedInt32Array()   # army row -> its src_c cell key, -1 = no source (mirror of src_c for the skip test)
+var _amir := false    # _akey/_acell built from src_c (false after a load)
+var _ahi := 0         # every src_c row is below this (the high-water scan only runs when the army shrank under it)
 var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("", "ko" or "home")}, id order
 var wp_next := 1
 var ko_auto := true         # lane qol-wp: death waypoints on (Options "Death waypoint"; op "ko_auto")
@@ -192,6 +203,9 @@ func step(sim) -> void:
 	var ag: Array = sim.colony.agents
 	for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
 		_sync_agent(ag[i])
+	var army = sim.get("army")
+	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
+		_sync_army(army, _faction(sim), sim.tick % AGENT_STRIDE, AGENT_STRIDE)
 	if sim.tick % SWEEP_TICKS == 0:
 		_sweep(sim, false)
 	if not _before.is_empty():
@@ -202,6 +216,9 @@ func reveal_now(sim) -> void:
 	_sync_hero(sim)
 	for a in sim.colony.agents:
 		_sync_agent(a)
+	var army = sim.get("army")
+	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
+		_sync_army(army, _faction(sim), 0, 1)
 	_sweep(sim, true)
 	_settle(sim.world)
 
@@ -230,6 +247,108 @@ func _sync_agent(a: Dictionary) -> void:
 	var c := Vector3i(cx, cy, COLONIST_VISION)
 	_move(old, c)
 	src_a[a.id] = c
+
+## The army faction whose units are this explore's sources: the player acting now (Sim enters each player before
+## its explore.step; one player = pid 0).
+static func _faction(sim) -> int:
+	var pid = sim.get("_acting")
+	return AD.player_faction(int(pid) if pid != null else 0)
+
+## lane world-fog: my army units are vision sources, checked round robin like colonists (rows first + k * stride).
+## A row counts while it is one of my units standing in the field (not free, downed or garrisoned); anything else
+## (another faction now: rows are reused) drops its source. Rows past the high-water mark go too.
+func _sync_army(army, fac: int, first: int, stride: int) -> void:
+	var n: int = army.n
+	if not _amir:
+		_army_mirror()
+	if _akey.size() < n:
+		var o := _akey.size()
+		_akey.resize(n)
+		for i in range(o, n):
+			_akey[i] = -1
+	var fa: PackedInt32Array = army.faction
+	var st: PackedInt32Array = army.state
+	var ax: PackedInt32Array = army.x
+	var ay: PackedInt32Array = army.y
+	# the hot loop (every stride-th row each tick): locals only, no calls on the common path (unit still in its cell)
+	var s_free: int = AD.St.FREE
+	var s_down: int = AD.St.DOWNED
+	var s_gar: int = AD.St.GARRISON
+	var sc := SUB_CELL
+	var cw := CELLS_W
+	var ch1 := CELLS_H - 1
+	var ak := _akey                   # local (writes stay in it; no copy: the member lets go until the loop ends)
+	_akey = PackedInt32Array()
+	for u in range(first, n, stride):
+		var had: int = ak[u]
+		var s: int = st[u]
+		if fa[u] != fac or s == s_free or s == s_down or s == s_gar:
+			if had >= 0:
+				_amove(src_c[u], Vector3i(-1, -1, 0))
+				src_c.erase(u)
+				ak[u] = -1
+			continue
+		var cy: int = ay[u] / sc
+		if cy < 0:
+			cy = 0
+		elif cy > ch1:
+			cy = ch1
+		var cx: int = ax[u] / sc
+		if cx < 0 or cx >= cw:
+			cx = posmod(cx, cw)
+		var k: int = cy * cw + cx
+		if k == had:
+			continue
+		var c := Vector3i(cx, cy, ARMY_VISION)
+		_amove(src_c[u] if had >= 0 else Vector3i(-1, -1, 0), c)
+		src_c[u] = c
+		ak[u] = k
+		if u >= _ahi:
+			_ahi = u + 1
+	_akey = ak
+	if n < _ahi and first == 0:       # once per round: rows above the high-water mark (army shrank)
+		for u in src_c.keys():
+			if u >= n:
+				_amove(src_c[u], Vector3i(-1, -1, 0))
+				src_c.erase(u)
+				if u < _akey.size():
+					_akey[u] = -1
+		_ahi = n
+
+## One army unit's source from cell a to cell b (x -1 = none): the disc is stamped only when a cell gets its first
+## unit and unstamped when it loses its last.
+func _amove(a: Vector3i, b: Vector3i) -> void:
+	if a.x >= 0:
+		var ka: int = a.y * CELLS_W + a.x
+		var m: int = _acell.get(ka, 1) - 1
+		if m > 0:
+			_acell[ka] = m
+			a = Vector3i(-1, -1, 0)
+		else:
+			_acell.erase(ka)
+	if b.x >= 0:
+		var kb: int = b.y * CELLS_W + b.x
+		var m2: int = _acell.get(kb, 0)
+		_acell[kb] = m2 + 1
+		if m2 > 0:
+			b = Vector3i(-1, -1, 0)
+	if a.x >= 0 or b.x >= 0:
+		_move(a, b)
+
+## Rebuild the row mirror (and the high-water mark) from src_c. The cells are already stamped (load_dict uses _amove).
+func _army_mirror() -> void:
+	_amir = true
+	_ahi = 0
+	for i in _akey.size():
+		_akey[i] = -1
+	for u in src_c:
+		if u >= _akey.size():
+			var o := _akey.size()
+			_akey.resize(u + 1)
+			for i in range(o, u + 1):
+				_akey[i] = -1
+		_akey[u] = src_c[u].y * CELLS_W + src_c[u].x
+		_ahi = maxi(_ahi, u + 1)
 
 static func building_vision(b: Dictionary) -> int:
 	return int(KIND_VISION.get(b.kind, BUILDING_VISION)) + maxi(int(b.w), int(b.h)) / 2
@@ -584,7 +703,8 @@ func canonical() -> Array:
 		for tk in seen[ck]:
 			ssum += hash([tk, seen[ck][tk]])
 	return [masks.size(), msum, live.size(), counts.size(), ssum, hero_src, src_a.size(), src_b.size(),
-		JSON.stringify(waypoints), wp_next] + ([] if ko_auto else ["ko_off"])   # lane qol-wp: default on = old hash shape
+		JSON.stringify(waypoints), wp_next] + ([] if ko_auto else ["ko_off"]) \
+		+ ([] if src_c.is_empty() else ["army", src_c.size()])   # lane qol-wp / world-fog: defaults = old hash shape
 
 static func _b64(a: PackedInt64Array) -> String:
 	if a.is_empty():
@@ -625,6 +745,8 @@ func to_dict() -> Dictionary:
 		src.append_array(PackedInt64Array([0, id, src_a[id].x, src_a[id].y, src_a[id].z]))
 	for id in src_b:
 		src.append_array(PackedInt64Array([1, id, src_b[id].x, src_b[id].y, src_b[id].z]))
+	for u in src_c:                     # lane world-fog: army unit rows (type 2)
+		src.append_array(PackedInt64Array([2, u, src_c[u].x, src_c[u].y, src_c[u].z]))
 	var wps: Array = []
 	for w in waypoints:
 		wps.append(w.duplicate())
@@ -666,6 +788,11 @@ func load_dict(sim, d: Dictionary) -> void:
 				var c := Vector3i(src[i + 2], src[i + 3], src[i + 4])
 				if src[i] == 0:
 					src_a[src[i + 1]] = c
+				elif src[i] == 2:
+					src_c[src[i + 1]] = c
+					_amove(Vector3i(-1, -1, 0), c)
+					_amir = false
+					continue
 				else:
 					src_b[src[i + 1]] = c
 				_move(Vector3i(-1, -1, 0), c)

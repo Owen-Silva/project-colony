@@ -225,6 +225,7 @@ var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoi
 var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
 var _road_ghost               # RoadGhost: the road tool's 1x1 ghost (colony_view draws building ghosts)
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
+var world_fog                 # game/world_fog.gd (lane world-fog): the map's fog over the world view
 var ground_items              # game/ground_items_layer.gd (lane hauling): piles on the ground + carried loads / carts
 var command                   # lane command: game/command_mode.gd (V: free camera, area tools)
 var build_mode                # lane buildmode: game/build_mode.gd (1: free camera + docked picker, place anywhere in the zone)
@@ -331,6 +332,9 @@ func _ready() -> void:
 	map_layer.add_child(map_view)
 	map_view.visible = false
 	map_view.reset(sim)
+	world_fog = preload("res://game/world_fog.gd").new()   # lane world-fog: unexplored land fogged in the world view too
+	world_fog.setup(self)
+	selection.z_index = 2   # lane world-fog: the selection UI draws over the fog (z 1)
 	target = TargetOverlay.new()
 	target.main = self
 	add_child(target)
@@ -702,6 +706,7 @@ func _process(delta: float) -> void:
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 		army_view.update_view(px, py, vp, alpha)   # lane army-view
 		courier_layer.update_view(px, py, vp, alpha)   # lane letters
+		world_fog.update_view(local, chunks.origin_x, chunks.origin_y, float(zoom), vp * float(zoom))   # lane world-fog
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -1876,6 +1881,14 @@ func screen_to_tile(sp: Vector2) -> Vector2i:
 	var w := screen_to_world(sp)
 	return Vector2i(posmod(floori(w[0] / Defs.TILE_PX), Defs.WORLD_W), floori(w[1] / Defs.TILE_PX))
 
+## Lane world-fog: true when the fog hides tile t / the tile under screen point sp (unexplored, MP: by me).
+## Hover and pick ignore what stands there (cursor coordinates still show).
+func fog_hides_tile(t: Vector2i) -> bool:
+	return world_fog != null and world_fog.hides_tile(t)
+
+func fog_hides_at(sp: Vector2) -> bool:
+	return world_fog != null and world_fog.hides_tile(screen_to_tile(sp))
+
 ## Screen point of a tile's centre (the copy of the tile nearest the camera).
 func tile_to_screen(t: Vector2i) -> Vector2:
 	var wpx := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -2262,6 +2275,8 @@ func creature_at(sp: Vector2) -> int:
 		var p := sub_to_screen(c.x, c.y) + Vector2(0, -10) * zoom
 		var d := p.distance_to(sp)
 		if d < best_d:
+			if fog_hides_tile(Vector2i(floori(c.x / float(Defs.SUB)), floori(c.y / float(Defs.SUB)))):   # lane world-fog
+				continue
 			best_d = d
 			best = c.id
 	return best
