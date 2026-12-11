@@ -1,6 +1,7 @@
 extends RefCounted
 ## v0.2.1 lane arms2: the family pennant colony_view flies on a private building with citizens off
 ## (OwnershipView.pennant_n picks which; colony_view builds it once per building entry, never per frame).
+## v021-ownerflags: only while that building is selected or the Owners view (O) is on; the normal view flies none.
 ## Public buildings fly none. Citizens on: citizen_view's crest banners do this job, so no pennant here.
 ## Lane v021-pennant: the flag (OwnMarks.family_flag, 20x17) flies from the top of the workshop art's own pole
 ## (industry.gd FLAG_POLE), else from a short planted pole (OwnershipView.make_pole) above the roofline.
@@ -54,6 +55,21 @@ func scene_test_arms2_pennant_on_the_map(t) -> void:
 	var cv = m.colony_view
 	var e5 = cv._bld.get(int(fam[2]))
 	var ep = cv._bld.get(pid)
+	# v021-ownerflags (Owen 12-11: "i should just see it if i press the building"): the normal view flies none
+	t.check(e5 != null and e5.pen == null and int(cv.pennants) == 0 and CV._child(e5.s, "FamilyPennant") == null,
+		"normal view: no pennants (%d made)" % int(cv.pennants))
+	m.select_building(int(fam[2]))
+	m._process(0.016)
+	t.check(e5 != null and e5.pen != null and int(cv.pennants) == 1 and cv._bld.get(int(fam[2])) == e5,
+		"selected: its pennant flies the next frame (the building sprite kept)")
+	m.select_building(int(fam[0]))
+	m._process(0.016)
+	t.check(e5.pen == null and cv._bld[int(fam[0])].pen != null, "another selected: its flag up, the first one down")
+	m.deselect()
+	m._process(0.016)
+	t.check(cv._bld[int(fam[0])].pen == null, "deselected: none")
+	m.toggle_owners()   # the Owners view (O): every family's flag
+	m._process(0.016)
 	t.check(e5 != null and e5.pen != null and e5.pen.get_parent() == e5.s and e5.pen.texture == OwnMarks.family_flag(5),
 		"Family 5's smithy flies its flag")
 	if e5 != null and e5.pen != null:
@@ -63,7 +79,10 @@ func scene_test_arms2_pennant_on_the_map(t) -> void:
 			"on the top of the smithy's own pole (image top-left %s)" % tl)
 		t.check(tl.y <= -80.0, "above the roofline, not at the door (%s)" % tl)
 	t.check(ep != null and ep.pen == null and CV._child(ep.s, "FamilyPennant") == null, "the public smithy flies none")
-	t.check(int(cv.pennants) == 3, "3 pennants made (%d)" % int(cv.pennants))
+	var up := 0
+	for id in cv._bld:
+		up += int(cv._bld[id].pen != null)
+	t.check(up == 3, "Owners view: 3 pennants up (%d)" % up)
 	if e5 == null or e5.pen == null:
 		m.queue_free()
 		return
@@ -95,4 +114,10 @@ func scene_test_arms2_pennant_on_the_map(t) -> void:
 		var top: Vector2 = ec.pole.position + ec.pole.offset + Vector2(2, 3)    # flag_pole's top pixel
 		t.check(top == ec.pen.position + ec.pen.offset + Vector2(OwnMarks.FLAG_HOIST), "its flag flies from that pole's top")
 		t.check(top.y < -20.0, "the pole reaches up (%s)" % top)
+	m.toggle_owners()   # Owners view off: every flag and planted pole down, the buildings kept
+	m._process(0.016)
+	var left := 0
+	for id in cv._bld:
+		left += int(cv._bld[id].pen != null or cv._bld[id].pole != null)
+	t.check(not cv.owners_on and left == 0 and cv._bld.get(int(crate.id)) == ec, "Owners view off: none left (%d)" % left)
 	m.queue_free()

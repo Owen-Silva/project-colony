@@ -104,6 +104,7 @@ func scene_test_landing_day_continue_clears_the_panel(t) -> void:
 		var vr := Rect2(Vector2.ZERO, Vector2(size))
 		t.check(vr.encloses(cr), "%s: Continue on screen %s" % [size, cr])
 		t.check(m.continue_clear_of_design(), "%s: Continue clear of every design button" % size)
+		t.check(absf(m.continue_panel_gap()) < 0.5, "%s: Continue's right edge lines up with the panel's (gap %.1f px)" % [size, m.continue_panel_gap()])
 		for path in ["Panel", "Panel/Column/Header", "Logo", "Splash"]:
 			var c := d.get_node_or_null(path) as Control
 			t.check(c != null, "%s: landing_day has %s" % [size, path])

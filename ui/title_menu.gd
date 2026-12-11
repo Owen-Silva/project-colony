@@ -331,6 +331,7 @@ func _dodge_continue() -> void:
 	if design == null or not (design is Control):
 		return
 	var others: Array = _continue_obstacles()
+	var last: Control = null
 	for _pass in others.size():
 		var r := Rect2(b.global_position, b.size)
 		var hit := false
@@ -344,9 +345,55 @@ func _dodge_continue() -> void:
 				b.offset_top -= dy
 				b.offset_bottom -= dy
 				hit = true
+				last = c
 				break
 		if not hit:
-			return
+			break
+	_align_continue(b, last)
+
+## Lane v021-ownerflags (G7 follow-up): stepped up above a design's button panel, Continue lines its right edge up with
+## that panel's (landing_day's sat a few px past it at 1280x720). Only a panel near the corner; never off screen.
+func _align_continue(b: Button, under: Control) -> void:
+	if under == null:
+		return
+	var p := _panel_below(b.get_global_rect())
+	if p == null:
+		return
+	var right: float = p.get_global_rect().end.x
+	var dx: float = b.get_global_rect().end.x - right
+	if dx != 0.0 and absf(dx) <= 64.0 and right - b.size.x >= 0.0:
+		b.offset_left -= dx
+		b.offset_right -= dx
+
+## The widest visible design panel (PanelContainer) under the rect, overlapping it across; null = none.
+func _panel_below(br: Rect2) -> Control:
+	if design == null:
+		return null
+	var best: Control = null
+	for o in design.find_children("*", "PanelContainer", true, false):
+		var c := o as Control
+		if c != null and c.is_visible_in_tree():
+			var cr := c.get_global_rect()
+			if cr.position.y >= br.end.y - 1.0 and cr.position.x < br.end.x and cr.end.x > br.position.x:
+				if best == null or cr.size.x > best.size.x:
+					best = c
+	return best
+
+## Continue's right edge vs the design panel it sits above (0 = lined up; tests + the shot tool). INF = not above one.
+func continue_panel_gap() -> float:
+	var b := _continue_btn_home
+	if b == null or not b.visible:
+		return INF
+	var p := _panel_below(b.get_global_rect())
+	return INF if p == null else b.get_global_rect().end.x - p.get_global_rect().end.x
+	var br := b.get_global_rect()
+	for o in design.find_children("*", "PanelContainer", true, false):
+		var c := o as Control
+		if c != null and c.is_visible_in_tree():
+			var cr := c.get_global_rect()
+			if cr.position.y >= br.end.y and cr.position.x < br.end.x and cr.end.x > br.position.x:
+				return br.end.x - cr.end.x
+	return INF
 
 ## v0.2.1: "Not meant for children under 13." A small, quiet footer line owned by the menu (like Continue, so every
 ## design shows it): the designs' own version-line style (HudLabel, the pixel font at the design scale, dimmed),

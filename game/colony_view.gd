@@ -40,7 +40,20 @@ var zoom := 2.0
 var ghost_kind := ""
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
-var selected_id := 0
+## v021-ownerflags (Owen 12-11: "i dont need to see whoe owns each building from here i should just see it if i press
+## the building"): owner flags fly only on the selected building, or on every building while the Owners view is on
+## (main's O key). Both setters bump owner_rev and make the next frame re-check the flags: once per change, never per frame.
+var selected_id := 0:
+	set(v):
+		if v != selected_id:
+			selected_id = v
+			_owner_marks_changed()
+var owners_on := false:          # the Owners view (O): off by default, never saved
+	set(v):
+		if v != owners_on:
+			owners_on = v
+			_owner_marks_changed()
+var owner_rev := 0               # bumped on a selection / Owners view change (citizen_view re-syncs its marks then)
 var hero_pos := Vector2.ZERO     # hero position (local px), set by main every frame
 var hero_face := Vector2.RIGHT   # last direction the hero moved/aimed (swing arc, facing)
 var objects                      # game/object_layer.gd (falling-leaf sources) or null
@@ -133,6 +146,7 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 
 ## Drop every pooled sprite (new game / load: sim ids start over).
 func reset() -> void:
+	owners_on = false             # v021-ownerflags: a new game / load starts with the Owners view off
 	_fog_b.clear()
 	_fog_me = -1
 	for id in _bld.keys():
@@ -391,12 +405,12 @@ func _update_building(b: Dictionary) -> void:
 		_update_pen(b, e, foot)
 
 ## v0.2.1 arms2 + pennant (Owen: "an obvious thing so you can tell public stuff from private stuff"): with citizens
-## off a family's building flies its flag (OwnMarks.family_flag: the big swallowtail in its crest colour with its
+## off a family's building (v021-ownerflags: while selected or in the Owners view, owner_shown) flies its flag (OwnMarks.family_flag: the big swallowtail in its crest colour with its
 ## number) from the top of a pole above its roofline (flag_spot), the same mark and spot as citizen_view uses with
 ## citizens on (then pn is 0 here). A public building gets none. Children of the building sprite, made with it: no
 ## work per frame.
 func _add_pennant(b: Dictionary, e: Dictionary) -> void:
-	e.pn = OwnershipView.pennant_n(sim, b)
+	e.pn = _want_pn(b)
 	if e.pn <= 0:
 		return
 	var spot := flag_spot(b)
@@ -441,12 +455,32 @@ func _pennants_due(delta: float) -> bool:
 	_pen_t = 0.5
 	return true
 
-## A building of colony c whose pennant should change (a new owner, citizens switched) is rebuilt next frame.
+## A building of colony c whose pennant should change (a new owner, citizens switched, selected, the Owners view):
+## its flag (and planted pole) is swapped in place; the building sprite stays.
 func _check_pennants(c) -> void:
 	for b in c.buildings:
 		var e = _bld.get(b.id)
-		if e != null and e.s != null and int(e.pn) != OwnershipView.pennant_n(sim, b):
-			_free_building(b.id)
+		if e != null and e.s != null and int(e.pn) != _want_pn(b):
+			for k in ["pen", "pole"]:
+				if e[k] != null and is_instance_valid(e[k]):
+					if e[k].get_parent() != null:
+						e[k].get_parent().remove_child(e[k])   # out now: the new flag keeps its own name
+					e[k].queue_free()
+				e[k] = null
+			_add_pennant(b, e)
+
+## v021-ownerflags: is b's owner mark up? Only on the selected building, or on all while the Owners view is on.
+func owner_shown(id: int) -> bool:
+	return owners_on or (id != 0 and id == selected_id)
+
+## The pennant b should fly now (0 = none): its family's (OwnershipView.pennant_n) when owner_shown, else none.
+func _want_pn(b: Dictionary) -> int:
+	return OwnershipView.pennant_n(sim, b) if owner_shown(int(b.id)) else 0
+
+## A selection / Owners view change: the next frame re-checks every pennant (one pass) and citizen_view its marks.
+func _owner_marks_changed() -> void:
+	owner_rev += 1
+	_pen_t = 0.0
 
 ## Penned sheep: one sprite per head (up to PEN_MAX_SHOWN), placed on a stable jittered grid. They are
 ## children of the ranch sprite (drawn right after it): as y-sorted siblings they sorted BEHIND the ranch,

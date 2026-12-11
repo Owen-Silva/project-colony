@@ -52,7 +52,7 @@ The controls card (More > Controls) shows:
     Shift queue, right-drag a line
     T or / console  Esc menu
     Z sleep  P pause  - / = speed
-    F1 hide HUD  F2 screenshot
+    F1 hide HUD  F2 shot  O owners
     F3 debug  F4 ask the helper
 In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.
 

@@ -36,8 +36,8 @@ static func _built() -> Array:
 		_ar = got[1]
 	return [_a, _ar]
 
-## v0.2.1: "every tech" = the v0.2.0 tree (Tech.BASE_NODE_COUNT; QA "complete"); the modern nodes are optional and the
-## Developed city keeps unlock_all() without them (no modern building is placed there).
+## v0.2.1: "every tech" = at least the v0.2.0 tree (Tech.BASE_NODE_COUNT; QA "complete"). The Developed city unlocks the
+## modern tree too (DevCity.setup_new calls unlock_all(true)); this check counts only the v0.2.0 rows.
 static func _all_tech(s) -> bool:
 	return s.colony.tech.base_done() == Tech.BASE_NODE_COUNT
 
