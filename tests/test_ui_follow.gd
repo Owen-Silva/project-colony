@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
@@ -141,6 +142,58 @@ func scene_test_title_continue_dodges_design_buttons(t) -> void:
 	m._dodge_continue()
 	t.check(is_equal_approx(btn.global_position.y, corner.position.y), "back in the corner once the way is clear")
 	_done(m)
+
+## v0.2.1: the home page carries the exact line "Not meant for children under 13." (a quiet footer line, every
+## design), clear of every design button / bar strip and Continue; it steps up above a blocker; off the home page
+## it is hidden. Cloud shots: tools/title_shot.gd at 1920x1080 and 1280x720.
+func scene_test_title_age_note(t) -> void:
+	# Headless runs a 64x64 window (gate 1 failed on it), so the menu lives in its own SubViewport at real sizes.
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	_rm(ROOT)
+	DirAccess.remove_absolute(PREFS)
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(ROOT)
+	var p = UiPrefs.new()
+	p.path = PREFS
+	m.prefs = p
+	m.version_text = "test build"
+	sv.add_child(m)
+	m.open()
+	m.store.create_world("Alpha", 11, Defs.Difficulty.CHILL, "Veyra")
+	m.show_page("worlds")
+	m.show_page("home")
+	var l: Label = m.find_child("AgeNote", true, false)
+	t.check(l != null and l.text == "Not meant for children under 13.", "the exact under-13 line: %s" % (l.text if l else "none"))
+	if l == null:
+		_done(m)
+		sv.free()
+		return
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1280, 720)]:
+		sv.size = size
+		for id in HomeLoader.list_designs():
+			m.set_design(id)
+			m._dodge_continue()
+			m._place_age_note()
+			t.check(l.visible and m.age_note_clear(), "%s %s: age line on screen and clear of the design: %s" % [size, id, Rect2(l.position, l.size)])
+	var base := Rect2(l.position, l.size)
+	var blocker := Button.new()
+	blocker.name = "QaBlocker"
+	m.design.add_child(blocker)
+	blocker.global_position = base.position + Vector2(-10, -4)
+	blocker.size = base.size + Vector2(20, 8)
+	t.check(not m.age_note_clear(), "the blocker covers the line before the step-up")
+	m._place_age_note()
+	t.check(m.age_note_clear() and l.position.y + l.size.y <= blocker.get_global_rect().position.y, "the line steps up above the blocker")
+	m.design.remove_child(blocker)
+	blocker.free()
+	m.show_page("options")
+	t.check(not l.visible, "hidden off the home page")
+	m.show_page("home")
+	t.check(l.visible, "back on the home page")
+	_done(m)
+	sv.free()
 
 ## Item 9: news class words agree with their counts ("1 skilled worker", not "1 skilled workers").
 func test_news_class_words_agree_with_count(t) -> void:

@@ -54,6 +54,8 @@ var root: Control
 var panel: PanelContainer
 var title: Label
 var date_label: Label
+var _header: HBoxContainer      # the title row (labels only): the toast's spot while open
+var _hint: Label
 var tabs: HBoxContainer
 var tab_buttons := {}              # page id -> Button
 var pages := {}                    # page id -> page node
@@ -109,6 +111,8 @@ func _init() -> void:
 	var col := EUI.vbox(panel, 3)
 
 	var top := EUI.hbox(col, 6)
+	top.name = "Header"
+	_header = top
 	title = Label.new()
 	title.text = "Economy"
 	title.theme_type_variation = &"PanelTitle"
@@ -118,7 +122,7 @@ func _init() -> void:
 	date_label.name = "Date"
 	date_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	EUI.spacer(top)
-	EUI.note(top, "G or Esc to close")
+	_hint = EUI.note(top, "G or Esc to close")
 
 	tabs = EUI.hbox(col, 2)
 	tabs.name = "Tabs"
@@ -403,19 +407,40 @@ func show_toast(text: String) -> void:
 	_toast_t = TOAST_S
 	set_process_internal(true)
 
-## v0.2.0 QA bug 6: never over the tab row or the HUD's resource row. Open: at the bottom of the panel (over the
-## status line); closed: centred above the bottom bars (health / hotbar, survival_hud.gd: 76 art px up).
+## v0.2.0 QA bug 6: never over the tab row or the HUD's resource row. Closed: centred above the bottom bars
+## (health / hotbar, survival_hud.gd: 76 art px up). v0.2.1: open, the panel fills the screen (PANEL_ART), so the
+## old spot (the panel's bottom) half-covered the footer buttons; now it sits on the title row (labels only), in the
+## gap between the date and "G or Esc to close" when it fits, its bottom kept above the tab row. Laid out from
+## min sizes because the panel's rects lag a frame on open.
 func _place_toast() -> void:
 	if toast == null or not toast.visible:
 		return
 	toast.reset_size()
 	var view := (toast.get_parent() as Control).size
-	var y := view.y - toast.size.y - GameTheme.px(80)
-	if _open and panel != null:      # the centred panel's bottom, from its min size (its rect lags a frame on open)
-		var top := GameTheme.px(TOP_ART)
-		var end := top + (view.y - top + panel.get_combined_minimum_size().y) * 0.5
-		y = minf(end, view.y) - toast.size.y - GameTheme.px(4)
-	toast.position = Vector2(view.x * 0.5 - toast.size.x * 0.5, maxf(y, 0.0))
+	var ts := toast.size
+	var y := view.y - ts.y - GameTheme.px(80)
+	var x := view.x * 0.5 - ts.x * 0.5
+	if _open and panel != null and _header != null:
+		var r := open_header_rect(view)
+		var tabs_top := r.end.y + float((_header.get_parent() as Control).get_theme_constant(&"separation"))
+		y = minf(r.position.y + (r.size.y - ts.y) * 0.5, tabs_top - float(GameTheme.px(1)) - ts.y)
+		var sep := float(_header.get_theme_constant(&"separation"))
+		var gap_l := r.position.x + title.get_combined_minimum_size().x + date_label.get_combined_minimum_size().x + sep * 2.0
+		var gap_r := r.end.x - _hint.get_combined_minimum_size().x - sep
+		x = (gap_l + gap_r - ts.x) * 0.5 if ts.x <= gap_r - gap_l else r.position.x + (r.size.x - ts.x) * 0.5
+	toast.position = Vector2(clampf(x, 0.0, maxf(view.x - ts.x, 0.0)), maxf(y, 0.0))
+
+## Where the open panel's title row lands on a view of this size (the centred panel's min size + its stylebox
+## margins; tests + the shot tool read it).
+func open_header_rect(view: Vector2) -> Rect2:
+	var top := float(GameTheme.px(TOP_ART))
+	var pm := panel.get_combined_minimum_size()
+	var pos := Vector2((view.x - pm.x) * 0.5, top + (view.y - top - pm.y) * 0.5)
+	var sb := panel.get_theme_stylebox(&"panel")
+	var ml := sb.get_margin(SIDE_LEFT) if sb != null else 0.0
+	var mt := sb.get_margin(SIDE_TOP) if sb != null else 0.0
+	var mr := sb.get_margin(SIDE_RIGHT) if sb != null else 0.0
+	return Rect2(pos + Vector2(ml, mt), Vector2(pm.x - ml - mr, _header.get_combined_minimum_size().y))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_INTERNAL_PROCESS:

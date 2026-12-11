@@ -363,6 +363,40 @@ func test_econ_ui_toast_on_big_news_only(t) -> void:
 	t.check(s.scan_news(crash) == "", "same news never toasts twice")
 	s.free()
 
+## v0.2.1: with the window open the panel fills the screen, and the toast at the panel's bottom half-covered the
+## footer buttons. Now it sits on the title row (labels only): its bottom stays above the tab row, far from the
+## footer, and it never overlaps a button or the status line (tools/econ_tabs_shot.gd --toast=1 checks the real
+## rects at 1920x1080 and 1280x720 on cloud).
+## A scene test: a pure test has no tree, so the holder had no size (the v021-crew gate 1 caught that); each size is
+## set on the holder like the window would.
+func scene_test_econ_ui_toast_open_sits_on_title_row(t) -> void:
+	var s = _screen(t, "boom")
+	s.open(null)
+	s.show_toast("Ironworks Company went bankrupt: 40 workers out of a job, its loans written off")
+	var holder := s.toast.get_parent() as Control
+	var old := GameTheme.ui_scale
+	for view: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var k := GameTheme.scale_for(view)
+		GameTheme.ui_scale = k
+		s.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(s.root)
+		holder.size = view
+		s._place_toast()
+		var hr: Rect2 = s.open_header_rect(view)
+		var sep := float((s._header.get_parent() as Control).get_theme_constant(&"separation"))
+		var r := Rect2(s.toast.position, s.toast.size)
+		t.check(r.size.y > 0.0, "%s: toast laid out (%s)" % [view, r])
+		t.check(r.end.y <= hr.end.y + sep, "%s: toast bottom %.0f stays above the tab row (%.0f)" % [view, r.end.y, hr.end.y + sep])
+		t.check(r.end.y < view.y * 0.25, "%s: toast %s is near the top, far from the footer" % [view, r])
+		t.check(r.position.x >= 0.0 and r.end.x <= view.x + 0.5 and r.position.y >= 0.0, "%s: toast %s on screen" % [view, r])
+		s.close()
+		t.check(Rect2(s.toast.position, s.toast.size).end.y > view.y * 0.5, "%s: closed: back above the bottom bars" % view)
+		s.open(null)
+	GameTheme.ui_scale = old
+	s.root.theme = GameTheme.get_theme(old)
+	GameTheme.rescale_tree(s.root)
+	_free(s)
+
 # --- Layers not in the build yet + menu slot 6 -----------------------------------------------------------------
 
 ## A page whose economy layer is missing (the L1 stub: no probe method) shows "Not running yet" and is never

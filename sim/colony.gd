@@ -39,6 +39,10 @@ const ECON_SCALE := 5              # citizens per colonist in the economy (ECON_
 const MAX_BUILDERS := 3
 const BUILD_SHIFT := 60          # builders re-think every 2 s so new priorities get picked up
 const WANDER_WAIT := 75
+const PF_HOME := 3               # v0.2.1 Bug 14: failed path searches in a row before an idle colonist walks home
+const PF_WAIT := 150             # ... and each failed walk past that waits this much longer (to PF_WAIT_MAX)
+const PF_WAIT_MAX := 600
+const WANDER_R := 6              # the reach square round the crate the wander pick reads (picks are home +- 4)
 const SKIP_TICKS := 1800         # an unreachable resource tile is ignored for a minute
 const FARM_FIELDS := 12
 const TILLABLE := [T.GRASS, T.DIRT, T.SAND, T.GRAVEL]
@@ -184,6 +188,8 @@ static var reach_verify := false  # perf5 (tests/bench): every answer the memo k
                                   # recomputed from scratch and compared (reach_stats[3] counts mismatches)
 static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
                                   # after a change, misses (no entry), verify mismatches, gather entries patched]
+static var strand_stats := PackedInt64Array([0, 0])   # debug/tests (v0.2.1 Bug 14): [failed wander/home walks,
+                                  # home walks started]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
@@ -250,25 +256,29 @@ func land(hero: Vector2i) -> void:
 		Pathfind.area_sig(world, st, Rect2i(home.x - 40, home.y - 40, 81, 81))
 
 ## Adds n colonists on free tiles around the crate (landing; bench).
+## v0.2.1 Bug 14: tiles joined to the crate first (crate_reach), the old rule only for any still short.
 func add_colonists(n: int) -> void:
 	var placed := 0
-	for off: Vector2i in _rings(8):
-		if placed >= n:
-			break
-		var p := Vector2i(posmod(home.x + off.x, Defs.WORLD_W), home.y + off.y)
-		if off == Vector2i.ZERO or not world.passable(p.x, p.y):
-			continue
-		var taken := false
-		for a in agents:
-			if _agent_tile(a) == p:
-				taken = true
-				break
-		if taken:
-			continue
-		agents.append(_new_agent(p))
-		if cit_host != null:
-			cit_host.added(agents[-1], 0)   # citizens: a settler founds a household
-		placed += 1
+	for pass_no in 2:
+		for off: Vector2i in _rings(8):
+			if placed >= n:
+				return
+			var p := Vector2i(posmod(home.x + off.x, Defs.WORLD_W), home.y + off.y)
+			if off == Vector2i.ZERO or not world.passable(p.x, p.y):
+				continue
+			if pass_no == 0 and not crate_reach(p, 10):
+				continue
+			placed += _add_colonist_at(p)
+
+## One colonist on p unless someone stands there (add_colonists). 1 = added.
+func _add_colonist_at(p: Vector2i) -> int:
+	for a in agents:
+		if _agent_tile(a) == p:
+			return 0
+	agents.append(_new_agent(p))
+	if cit_host != null:
+		cit_host.added(agents[-1], 0)   # citizens: a settler founds a household
+	return 1
 
 func _new_agent(p: Vector2i) -> Dictionary:
 	var x := p.x * Defs.SUB + Defs.SUB / 2
@@ -794,6 +804,24 @@ func _cut_off_calc(x: int, y: int, size: Vector2i) -> Array:
 		if not ring.is_empty():
 			reg = _region_tiles(start, ring.keys())
 	return [result, reg]
+
+## v0.2.1 Bug 14: may a colonist stand on p and walk to the crate? Open ground with a neighbour joined to the crate's
+## ring (Pathfind.reach_area over the square of radius r round the crate's centre, via `_gather_reach`: memoised until
+## a building or wall lands near it), so nobody lands or wanders across the river, behind watchtowers or into a
+## pocket between buildings. No crate, or p outside the square: open ground counts (the old rule).
+func crate_reach(p: Vector2i, r: int) -> bool:
+	if not world.passable(p.x, p.y):
+		return false
+	if buildings.is_empty():
+		return true
+	var cr: Dictionary = buildings[0]
+	var sz: Vector2i = def(cr.kind).size
+	var n := 2 * r + 1
+	var dx := posmod(p.x - (int(cr.x) + sz.x / 2) + r, Defs.WORLD_W)
+	var dy := p.y - (int(cr.y) + sz.y / 2) + r
+	if dx >= n or dy < 0 or dy >= n:
+		return true
+	return _gather_reach(String(cr.kind), int(cr.x), int(cr.y), r)[dy * n + dx] == 1
 
 # --- Player actions (called by Sim._apply for commands) ------------------------------------
 
@@ -1832,15 +1860,7 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
-	if _def_gate[0] != 0 or _sup_gate[0] != 0:   # army-perf-n1: both 0 = defences empty and no army turret row (no-op)
-		if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
-			if _think_arm(a):                               # defences H9: restock
-				return
-			if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
-				return
-		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
-			return
-	if (_wupg_dirty or not _wupg.is_empty()) and _think_wupg(a):   # v0.2.1 L11: wall upgrades (O(1) when none)
+	if think_army(a):
 		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
@@ -1917,12 +1937,36 @@ func _think_idle(a: Dictionary) -> void:
 		return
 	if orders != null and orders.free_pick(self, a):      # lane command: normal / low open work areas
 		return
-	# 5. Nothing to do: wander near the crate.
+	# 5. Nothing to do: wander near the crate. v0.2.1 Bug 14: only onto ground joined to the crate (crate_reach), so a
+	# pick across the river, behind the watchtowers or in a pocket between buildings is never a search that fails;
+	# after PF_HOME failed searches in a row (cut off from the crate: walled in, landed on the far bank) walk home to
+	# the crate's ring instead, each failure waiting longer (_go), so a stranded colonist costs a search every 10 s.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))
-	if world.passable(p.x, p.y):
+	if int(a.get("pf", 0)) >= PF_HOME and not buildings.is_empty():
+		var ring: Array = _ring_goals(buildings[0]).keys()
+		if not ring.is_empty():
+			strand_stats[1] += 1
+			a.task = {"k": "wander", "s": "go", "t": int(ring[posmod(p.x * 7 + p.y, ring.size())])}
+			return
+	if crate_reach(p, WANDER_R):
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 30
+
+## The army jobs an idle colonist takes before any other (after fires): defences restock (H9), turret ammo (supply
+## H5), wall upgrades (v0.2.1 L11). True = a task. O(1) when the colony has none of them. v0.2.1 crew: also the
+## citizens crew's first look (host_colony._think), whose hand gathering otherwise came before _think_idle every
+## time, so in a citizens game nobody ever restocked a turret, re-armed a mine or upgraded a wall.
+func think_army(a: Dictionary) -> bool:
+	if _def_gate[0] != 0 or _sup_gate[0] != 0:   # army-perf-n1: both 0 = defences empty and no army turret row (no-op)
+		if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
+			if _think_arm(a):                               # defences H9: restock
+				return true
+			if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
+				return true
+		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
+			return true
+	return (_wupg_dirty or not _wupg.is_empty()) and _think_wupg(a)   # v0.2.1 L11: wall upgrades (O(1) when none)
 
 ## Army wave 1 (defences H9): an idle colonist takes the neediest open restock job of this colony's defences (gun
 ## turret ammo, a sprung trap's iron): reserves the goods in storage, claims the job and walks storage -> piece (task
@@ -2753,9 +2797,18 @@ func _go(a: Dictionary) -> void:
 			var gz = creatures.by_id(t.c) if creatures != null else null
 			if gz != null:
 				gz["wall"] = tick + Defs.GRAZER_WALL_TICKS   # QA-2: any ranch skips it; a new herd may spawn
+		var pf := int(a.get("pf", 0)) + 1    # v0.2.1 Bug 14: failed searches in a row (the wander pick reads it)
+		a["pf"] = pf
+		var wander: bool = t.k == "wander"
 		_abort(a)
 		a.wait = 30
+		if wander:
+			strand_stats[0] += 1
+			if pf > PF_HOME:                 # its walk home failed too: cut off; try again later and later
+				a.wait = mini(PF_WAIT_MAX, PF_WAIT * (pf - PF_HOME))
 		return
+	if a.has("pf"):
+		a.erase("pf")                    # a way again: the count starts over
 	var tb = _target_building(a)
 	if tb != null and int(tb.get("unreach", 0)) != 0:
 		tb.unreach = 0                 # a way there again: clear the flag
