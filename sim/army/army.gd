@@ -744,7 +744,12 @@ func _think(u: int) -> void:
 	# but at once when struck with no target or given a new order (wait_t < 0, set by strike and set_order)
 	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
 	var scan := dry and (v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0)))
-	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
+	# v021-ladder: a unit that has a target re-picks once wait_t has passed AND on its look think (hot: the think with
+	# now = u mod 32, every 32 ticks as before; warm: every 2nd step, 30 ticks, as before), or at once after an order
+	# or a strike (wait_t < 0). Before, the re-picks kept the phase of the first pick, so after an order every unit
+	# of a fight re-picked on the same 8 ticks of each 32 (hot) and the same 15 of each 30 (warm) and a 2000-unit
+	# battle spiked on those ticks; now the same number of re-picks is spread evenly by unit id.
+	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u] and (look or wait_t[u] < 0))):
 		var best := -1
 		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
 			best = indirect_pick(u)   # v0.2.1 L6: a hostile in range its side knows of, no line of sight needed

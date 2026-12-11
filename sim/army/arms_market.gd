@@ -205,6 +205,18 @@ var _t_ready := 0
 var _t_grade := 0
 var _mv := true                         # v021-perf: some deal may be HELD or CART (see slow_tick); derived, never saved
 var _mv_n := -1                         # dl.size() when the deal pass last ran
+# v021-ladder: the slow tick's offers, requests and idle passes act only on rows that are due (offer expired, request
+# past its latest day or bid window or waiting on an auto pick, maker idle a full day). Each pass notes the earliest
+# tick one of its rows can be due and the row array's size; until then, with the size unchanged, the pass would do
+# nothing and is skipped. Appends and cuts change the size; the in-place writes that can make a row due sooner
+# (_set_idle_if_free, set_auto) zero the stamp. Derived, never saved.
+const _NEVER := 1 << 62
+var _of_due := 0
+var _of_n := -1
+var _rq_due := 0
+var _rq_n := -1
+var _idle_due := 0
+var _idle_n := -1
 
 var host:
 	get:
@@ -557,6 +569,7 @@ func _set_idle_if_free(bid: int, now: int) -> void:
 	var mi := _maker_idx(bid)
 	if mi >= 0 and mk[mi * MC + M_IDLE] < 0 and _open_deals(bid) == 0:
 		mk[mi * MC + M_IDLE] = now
+		_idle_due = 0
 
 # --- the household review: offers and bids (3.6.3, 3.6.4) ----------------------------------------------------
 
@@ -874,6 +887,7 @@ func set_auto(request_id: int, on: bool) -> bool:
 	if ri < 0:
 		return false
 	rq[ri * RC + R_AUTO] = 1 if on else 0
+	_rq_due = 0
 	return true
 
 func can_pick(request_id: int, row: int) -> bool:
@@ -1140,35 +1154,58 @@ func slow_tick(t: int) -> void:
 	if h == null:
 		return
 	# offers: expiry lowers the maker's margin
-	var i := offers_n() - 1
-	while i >= 0:
-		if t >= of[i * OC + O_EXPIRES]:
-			_margin_add(of[i * OC + O_BID], -MARGIN_STEP)
-			of = _cut(of, i, OC)
-		i -= 1
+	# (v021-ladder: skipped while no offer is due and none was added or cut; see _of_due)
+	var i := 0
+	var nd := 0
+	if t >= _of_due or of.size() != _of_n:
+		_of_due = _NEVER
+		nd = _NEVER
+		i = offers_n() - 1
+		while i >= 0:
+			var e: int = of[i * OC + O_EXPIRES]
+			if t >= e:
+				_margin_add(of[i * OC + O_BID], -MARGIN_STEP)
+				of = _cut(of, i, OC)
+			elif e < nd:
+				nd = e
+			i -= 1
+		_of_due = mini(_of_due, nd)
+		_of_n = of.size()
 	# requests: latest day passed, bid window close (miss record), auto pick
 	# (v021-perf: the row count is a local, re-read after every helper call that could change rq)
-	i = 0
-	var n := requests_n()
-	while i < n:
-		var b := i * RC
-		if t > rq[b + R_DUE]:
-			_drop_request(i)
-			n = requests_n()
-			continue
-		if rq[b + R_STATE] == 0 and t >= rq[b + R_POSTED] + BID_WINDOW:
-			rq[b + R_STATE] = 1
-			if _bid_rows(rq[b + R_ID]).is_empty():
-				var why := _miss_reason(i, t)
-				rq[b + R_MISS] = why
-				_note_miss(t, rq[b + R_ITEM], rq[b + R_COUNT] * maxi(0, material_cost(rq[b + R_ITEM])), why)
-			n = requests_n()
-		if rq[b + R_STATE] == 1 and rq[b + R_AUTO] == 1:
-			var picked := _auto_pick(i)
-			n = requests_n()
-			if picked:
+	# (v021-ladder: skipped while no request is due and none was posted or cut; a request waiting on an auto pick is
+	# due every slow tick, since a bid or the public stock can arrive at any time)
+	if t >= _rq_due or rq.size() != _rq_n:
+		_rq_due = _NEVER
+		nd = _NEVER
+		i = 0
+		var n := requests_n()
+		while i < n:
+			var b := i * RC
+			if t > rq[b + R_DUE]:
+				_drop_request(i)
+				n = requests_n()
 				continue
-		i += 1
+			if rq[b + R_STATE] == 0 and t >= rq[b + R_POSTED] + BID_WINDOW:
+				rq[b + R_STATE] = 1
+				if _bid_rows(rq[b + R_ID]).is_empty():
+					var why := _miss_reason(i, t)
+					rq[b + R_MISS] = why
+					_note_miss(t, rq[b + R_ITEM], rq[b + R_COUNT] * maxi(0, material_cost(rq[b + R_ITEM])), why)
+				n = requests_n()
+			if rq[b + R_STATE] == 1 and rq[b + R_AUTO] == 1:
+				var picked := _auto_pick(i)
+				n = requests_n()
+				if picked:
+					continue
+				nd = 0
+			elif rq[b + R_STATE] == 0:
+				nd = mini(nd, mini(rq[b + R_POSTED] + BID_WINDOW, rq[b + R_DUE] + 1))
+			else:
+				nd = mini(nd, rq[b + R_DUE] + 1)
+			i += 1
+		_rq_due = mini(_rq_due, nd)
+		_rq_n = rq.size()
 	# makers whose family or building is gone (L5 should call remove_maker; this is the backstop)
 	# v021-perf: a host with am_any_lost(rows, stride, offset) answers "would am_owner be < 0 for any maker?" in one
 	# call; only then does the per-maker loop run, exactly as before (same calls, same order). Hosts without it
@@ -1188,11 +1225,22 @@ func slow_tick(t: int) -> void:
 		_deals_pass(t)
 		_mv_n = dl.size()
 	# makers: a full idle day lowers the margin
-	for mi in makers_n():
-		var b := mi * MC
-		if mk[b + M_IDLE] >= 0 and t - mk[b + M_IDLE] >= DAY:
-			mk[b + M_MARGIN] = clampi(mk[b + M_MARGIN] - MARGIN_STEP, MARGIN_MIN, MARGIN_MAX)
-			mk[b + M_IDLE] += DAY
+	# (v021-ladder: skipped while no maker is due and none was added or cut; see _idle_due)
+	if t >= _idle_due or mk.size() != _idle_n:
+		_idle_due = _NEVER
+		nd = _NEVER
+		for mi in makers_n():
+			var b := mi * MC
+			var e: int = mk[b + M_IDLE]
+			if e >= 0:
+				if t - e >= DAY:
+					mk[b + M_MARGIN] = clampi(mk[b + M_MARGIN] - MARGIN_STEP, MARGIN_MIN, MARGIN_MAX)
+					e += DAY
+					mk[b + M_IDLE] = e
+				if e + DAY < nd:
+					nd = e + DAY
+		_idle_due = mini(_idle_due, nd)
+		_idle_n = mk.size()
 	# misses older than the demand window
 	while not ms.is_empty() and t - ms[X_TICK] > DEMAND_WINDOW:
 		ms = ms.slice(XC)
@@ -1361,6 +1409,9 @@ func maker_view(bid: int) -> Dictionary:
 # --- save / hash (3.6.9) -------------------------------------------------------------------------------------------
 
 func clear() -> void:
+	_of_due = 0
+	_rq_due = 0
+	_idle_due = 0
 	mk = PackedInt32Array()
 	of = PackedInt32Array()
 	rq = PackedInt32Array()

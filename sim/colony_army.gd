@@ -293,6 +293,17 @@ class ArmsHost extends RefCounted:
 			return true
 		var i := off
 		var n := rows.size()
+		# v021-ladder: Colony.building(id) is _by_id.get(id); read the map directly (one property read here instead
+		# of a script call per maker). Same answer; a colony without the map takes the loop below.
+		var by = c.get("_by_id")
+		if by is Dictionary:
+			var m: Dictionary = by
+			while i < n:
+				var b = m.get(rows[i])
+				if b == null or int(b.get("own", 0)) <= 0:
+					return true
+				i += st
+			return false
 		while i < n:
 			var b = c.building(rows[i])
 			if b == null or int(b.get("own", 0)) <= 0:
