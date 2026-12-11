@@ -553,6 +553,52 @@ static func jobs_summary(sim) -> String:
 		if int(j.going[s]) > 0:
 			wages.append("%s %d" % [DC.SKILL_NAMES[s], int(j.going[s])])
 	var t := "%d hired, %d openings. %d with School, %d with a degree." % [hired, j.op_bid.size(), schooled, degreed]
+	var hl := houses_listed(sim)
+	t += "   Houses: %d for sale · %d for rent" % [hl.x, hl.y]
 	if not wages.is_empty():
 		t += "\nGoing wage (meals/day): " + ", ".join(wages)
+	return t
+
+## Lane v021-J4: the family card's Work row, one line per member with something to show ("" with jobs off):
+## "Adult: hired at the sawmill (Family 4's), 6 meals/day, Farming 62 Skilled, School" / "Child: at the school: day 2 of 4".
+const STAGE_WORDS := ["Adult", "Child", "Elder"]
+static func family_work(sim, hid: int) -> String:
+	if not jobs_on(sim):
+		return ""
+	var c = cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var mc = my_colony(sim)
+	var lines: Array = []
+	for aid in c.hh.members[hid]:
+		var a = mc.agent(int(aid))
+		if a == null:
+			continue
+		var t := member_jobs(sim, a)
+		if t != "":
+			lines.append("%s: %s" % [STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
+	return "\n".join(lines)
+
+## Lane v021-J4: how the family holds its home, for the front of the card's Home row ("" with jobs off or no
+## market record): "Rents from Family 3 (4 a day)" / "Owns it, for sale at 120" / "Owns it, plus 1 house to sell or let".
+static func home_tenure(sim, hid: int) -> String:
+	var hs = _housing(sim)
+	if hs == null:
+		return ""
+	var c = cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var rb: int = hs.rented_by(hid)
+	if rb > 0:
+		var o: int = hs.owner_of(rb)
+		return "Rents from %s (%d a day)" % [("Family %d" % crest_of(c, o)) if o > 0 else "the market", hs.rent_of(rb)]
+	var home: int = int(c.hh.home[hid])
+	var t := ""
+	if home > 0:
+		t = "Owns it"
+		if hs.has_house(home) and hs.owner_of(home) == hid and hs.for_sale(home):
+			t += ", for sale at %d" % hs.price_of(home)
+	var sp: int = hs.spares_of(hid) - int(home > 0 and hs.has_house(home) and hs.owner_of(home) == hid)
+	if sp > 0:
+		t += ("%s%d house%s to sell or let" % [", plus " if t != "" else "Owns ", sp, "" if sp == 1 else "s"])
 	return t

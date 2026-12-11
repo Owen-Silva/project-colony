@@ -26,6 +26,7 @@ const LIST_ART := Vector2(184, 214)
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const LOG_SHOWN := 2
+const WORK_LINES := 5               # lane v021-J4: the Work row's member lines (the tooltip has them all)
 const PLAN_LINES := 2               # polish-1210b: the Plan row wraps to this many lines (the tooltip has it all)
 ## What a job id means in a sentence (DC.Job: none, work, gather, build, crew). Job.NONE = "resting" (lane fix-screens:
 ## the family's review "rests: needs met"; the HUD's "(N resting)" counts the same people, ColonyHud.idle_parts).
@@ -39,6 +40,8 @@ var sim_getter: Callable
 var root: Control
 var panel: PanelContainer
 var info: Label
+var jobs_label: Label                # lane v021-J4: the jobs summary under the title (jobs-on worlds only)
+var work_row: HBoxContainer          # lane v021-J4: the family's Work row (jobs-on worlds only)
 var list_box: VBoxContainer
 var rows := {}                     # hid -> Button
 var selected := 0                  # hid shown on the right (0 = the first family)
@@ -99,6 +102,9 @@ func _init() -> void:
 	ov.name = "OpenOverview"
 	ov.pressed.connect(func(): open_overview.emit())
 	EUI.note(top, "4 or Esc to close")
+	jobs_label = EUI.note(col, "")                  # lane v021-J4: the jobs summary (jobs-on worlds only)
+	jobs_label.name = "JobsSummary"
+	jobs_label.visible = false
 	var body := EUI.hbox(col, 6)
 	var lc := EUI.vbox(body, 1)
 	GameTheme.set_min(lc, LIST_ART)
@@ -129,8 +135,9 @@ func _build_detail() -> void:
 	d_title.name = "FamilyTitle"
 	EUI.spacer(h)
 	d["approval"] = EUI.note(h, "")
-	for k in ["members", "home", "doing", "plan", "petition", "goods", "owns"]:
+	for k in ["members", "home", "doing", "work", "plan", "petition", "goods", "owns"]:
 		var r := EUI.hbox(detail, 4)
+		r.name = "Row_" + k
 		var head := EUI.cell(r, k.capitalize(), 50)
 		var v := EUI.label(r, "")
 		v.name = "D_" + k
@@ -138,6 +145,17 @@ func _build_detail() -> void:
 		v.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		v.mouse_filter = Control.MOUSE_FILTER_PASS     # the full text on hover when a long line is trimmed
+		if k == "work":
+			# lane v021-J4: one line per member (job / school / looking for work, skill, credentials); jobs-on worlds only
+			v.clip_text = false
+			v.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			v.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.max_lines_visible = WORK_LINES
+			v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			head.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			head.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			r.visible = false
+			work_row = r
 		if k == "plan":
 			# polish-1210b: the plan + its reasons ("Supplying house: not enough beds (4 for 4 people); in the ring
 			# round ...") is longer than the row at every size: it wraps to PLAN_LINES lines instead of "ro...".
@@ -267,6 +285,9 @@ func refresh() -> void:
 	var cr := UiApi.crew(s)
 	_put(info, "%d people in %d families   Approval %d   Works crew %d" % [UiApi.people(s), ids.size(),
 		UiApi.approval(s), int(cr.get("hired", 0))])
+	var js := UiApi.jobs_summary(s)                 # lane v021-J4: hires, openings, credentials, houses, going wages
+	jobs_label.visible = js != ""
+	_put(jobs_label, js)
 	var sig := ""
 	for hid in ids:
 		var c: Dictionary = cards[hid]
@@ -317,8 +338,13 @@ func _fill_detail(c: Dictionary) -> void:
 		if n > 0:
 			m.append("%d %s" % [n, k[1] if n == 1 else String(k[0])])
 	_put(d["members"], ", ".join(m))
-	_put(d["home"], home_text(c))
+	var s = _sim()
+	var ten := UiApi.home_tenure(s, int(c.hid))    # lane v021-J4: "Rents from Family 3 (4 a day): House, 2 east ..."
+	_put(d["home"], (ten + ": " + home_text(c)) if ten != "" else home_text(c))
 	_put(d["doing"], doing_text(c))
+	var wk := UiApi.family_work(s, int(c.hid))
+	work_row.visible = UiApi.jobs_on(s)
+	_put(d["work"], wk if wk != "" else "nobody working or at school yet")
 	var plan: Dictionary = c.plan
 	var pt := "none"
 	if String(plan.state) != "none" and String(plan.kind) != "":
