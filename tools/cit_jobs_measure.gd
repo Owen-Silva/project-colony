@@ -350,7 +350,10 @@ func _initialize() -> void:
 		var tot := PackedStringArray()
 		for v in s.colony.cit.prof:
 			tot.append(str(int(v)))
-		print("CITJOBS PROF cit.prof=%s planner.prof=%s" % [",".join(tot), ",".join(Array(s.colony.cit.planner.prof).map(func(x): return str(int(x))))])
+		var ptot := PackedStringArray()
+		for v in s.colony.cit.planner.prof:
+			ptot.append(str(int(v)))
+		print("CITJOBS PROF cit.prof=%s planner.prof=%s" % [",".join(tot), ",".join(ptot)])
 	if worst_n > 0 and timing:
 		var dl := PackedStringArray()
 		for k in over_dom:
