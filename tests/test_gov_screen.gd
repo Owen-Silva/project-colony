@@ -113,6 +113,21 @@ func test_crew_line(t) -> void:
 		"Hired: 150, more than the 144 places (50 you set, plus 94 in public buildings). The extra 6 leave at their family's next review.",
 		GovScreen.crew_status_text(50, 144, 150))
 	t.check(GovScreen.crew_status_text(1, 1, 2).begins_with("Hired: 2, more than the 1 place. "), GovScreen.crew_status_text(1, 1, 2))
+	# lane v021-crewwage: after the charter (money) the extra leave at sunrise, paid one last day; the rest reads the same
+	t.check(GovScreen.crew_status_text(0, 4, 6, true) ==
+		"Hired: 6, more than the 4 places (0 you set, plus 4 in public buildings). The extra 2 leave at sunrise, paid one last day.",
+		GovScreen.crew_status_text(0, 4, 6, true))
+	t.check(GovScreen.crew_status_text(3, 3, 2, true) == GovScreen.crew_status_text(3, 3, 2), "money, under the places: same words")
+	var fmt := func(v: int) -> String: return "$%d" % v
+	t.check(GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt) ==
+		"Paid the public wage from the treasury: 2 crew = 7 labour x $100 + 3 skilled x $200 = $1300 a day.",
+		GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt))
+	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt).ends_with("0 crew = 0 public jobs = $0 a day."), GovScreen.crew_money_text(0, [[0, 100]], fmt))
+	t.check(GovScreen.crew_money_note(10, 9, "$5", 0, 5) ==
+		"Each crew member is 5 public jobs in the economy: 10 jobs, 9 filled. The treasury holds $5.", GovScreen.crew_money_note(10, 9, "$5", 0, 5))
+	t.check(GovScreen.crew_money_note(10, 9, "$5", 3, 5).ends_with(" 3 leaving at sunrise, paid one last day."), GovScreen.crew_money_note(10, 9, "$5", 3, 5))
+	t.check(GovScreen.pub_staff_text(3, 4, 4) == "3 of 4" and GovScreen.pub_staff_text(0, 0, 4) == "Stopped: no staff" and
+		GovScreen.pub_staff_text(2, 0, 4) == "Stopped: no staff (2 still there)", GovScreen.pub_staff_text(2, 0, 4))
 
 func test_kind_roles(t) -> void:
 	t.check(UiApi.kind_role("storage") == "public" and UiApi.kind_role("town_hall") == "public", "depots and the hall are public")
@@ -515,4 +530,151 @@ func scene_test_gov_economy_tab_after_citizens_charter(t) -> void:
 	_press(g.root, "OpenEcon")
 	t.check(m.econ_screen.is_open() and not g.is_open(), "the button opens the Economy window")
 	m.econ_screen.close()
+	m.free()
+
+## Lane v021-crewwage: a chartered town's Works crew tab, pressed for real. Before the charter the meal Pay row shows;
+## after it the money line is the economy's public wage (the line's total = the WAGE_PUBLIC the treasury pays), the
+## Running public buildings list fires and restarts a building (also the panel's Fire staff), and Fire all + the
+## next sunrise leaves nobody on the crew.
+func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
+	const Charter = preload("res://sim/charter.gd")
+	const Sandbox = preload("res://sim/sandbox.gd")
+	const DE = preload("res://sim/econ/defs_econ.gd")
+	const CW = preload("res://tests/test_crew_wage.gd")
+	var was_j: bool = HostColony.jobs_new_worlds
+	HostColony.jobs_new_worlds = true
+	var m = _new_main(t, true)
+	HostColony.jobs_new_worlds = was_j
+	_steps(m, 3)
+	var s = m.sim
+	var c = s.colony
+	if not c.cit.jobs_on:
+		HostColony.jobs_after_load(s, true)
+	m.cit_ui.sync()
+	t.check(m.cit_ui.is_on() and c.cit.jobs_on, "citizens world with jobs")
+	var fid := _public_building(m, "farm")
+	t.check(fid != 0, "a public farm")
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("crew")
+	g.refresh()
+	t.check(g.crew_pay_ctl.size() > 0 and g.crew_pay_ctl[0].is_visible_in_tree(), "before the charter: the meal Pay row shows")
+	t.check(g.crew_cost.text.begins_with("Paid at sunrise from public food"), "before the charter: '%s'" % g.crew_cost.text)
+	g.close()
+	c.tech.unlock("civics")
+	var p: Vector2i = Sandbox._spot(s, Charter.KIND, s.hero_tile() + Vector2i(2, -4))
+	if p.x < 0:
+		p = Sandbox._spot(s, Charter.KIND, c.home)
+	var hid: int = c.place_checked(Charter.KIND, p.x, p.y) if p.x >= 0 else 0
+	t.check(hid != 0 and fid != 0, "placed a Town Hall at %s" % p)
+	if hid == 0 or fid == 0:
+		m.free()
+		return
+	c.debug_complete(hid)
+	m.select_building(hid)
+	m.hud_colony.charter.press_sign()
+	m.hud_colony.charter.press_confirm()
+	_steps(m, 3)
+	t.check(c.econ != null and c.econ.chartered() and c.cit.crew_money(), "chartered with jobs: the crew is paid in money")
+	m.deselect()
+	CW._sunrise(s)
+	CW._sunrise(s)
+	var e = c.econ
+	var fmt := Callable(e.currency, "format")
+	_tap(m, KEY_6)
+	g.show_tab("crew")
+	g.refresh()
+	var cr := UiApi.crew(s)
+	var wd: Dictionary = e.gov.crew_wage_day()
+	print("CW SCENE crew %s wage %s" % [str(cr), str(wd)])
+	t.check(bool(cr.money) and cr.has("fmt"), "UiApi.crew says money")
+	t.check(not g.crew_pay_ctl[0].is_visible_in_tree(), "after the charter: the meal Pay row is hidden")
+	t.check(g.crew_cost.text == GovScreen.crew_money_text(int(cr.hired), wd.cls, fmt) and
+		g.crew_cost.text.ends_with("= %s a day." % fmt.call(int(wd.bill))), "money line: '%s' (bill %d)" % [g.crew_cost.text, int(wd.bill)])
+	t.check(int(wd.posts) == c.cit.crew_ids().size() * HostColony.ECON_SCALE, "posts %d = crew %d x %d" % [int(wd.posts),
+		c.cit.crew_ids().size(), HostColony.ECON_SCALE])
+	t.check(int(wd.heads) > 0, "the state has public staff to pay (%d)" % int(wd.heads))
+	# the line's total is what the treasury pays as WAGE_PUBLIC (a full treasury, nothing owed: no arrears share)
+	var led = e.ledger
+	led.charter_grant(DE.ACC_GOV, int(wd.bill) * 4 + 1000000, DE.Cause.PLAYER)
+	var owed0 := 0
+	for k in e.gov.owed_w:
+		owed0 += int(k)
+	var j0: int = int(led._jhead)
+	e.gov.day_payroll_tax(0)
+	var newn: int = (int(led._jhead) - j0 + DE.JOURNAL_CAP) % DE.JOURNAL_CAP
+	var spent := 0
+	for en in led.journal_tail(newn):
+		if String(en.tag) == "wage_public" and int(en.from) == DE.ACC_GOV:
+			spent += int(en.amt)
+	t.check(owed0 == 0 and spent == int(wd.bill), "WAGE_PUBLIC paid %d = the line's %d (owed before %d)" % [spent, int(wd.bill), owed0])
+	# Running public buildings: the farm's row
+	var fr := {}
+	for r in UiApi.pub_staff(s):
+		if int(r.id) == fid:
+			fr = r
+	t.check(not fr.is_empty() and int(fr.cap) == 2 and g.pub_head.is_visible_in_tree(), "the farm is in Running public buildings")
+	var sl: Label = g.root.find_child("PubStaff_%d" % fid, true, false)
+	t.check(sl != null and sl.text == GovScreen.pub_staff_text(int(fr.get("staff", -1)), int(fr.get("want", -1)), 2),
+		"farm row '%s'" % (sl.text if sl != null else "?"))
+	_press(g.root, "PubDown_%d" % fid)
+	_steps(m, 1)
+	t.check(int(c.cit_host.held.get(fid, -1)) == 1, "[-]: the farm keeps 1 (held %s)" % str(c.cit_host.held.get(fid, -1)))
+	g.refresh()
+	_press(g.root, "PubFire_%d" % fid)
+	_steps(m, 1)
+	g.refresh()
+	var fb: Button = g.root.find_child("PubFire_%d" % fid, true, false)
+	var fb_ = c.building(fid)
+	t.check(int(c.cit_host.held.get(fid, -1)) == 0 and int(fb_.workers) == 0 and sl.text == GovScreen.PUB_STOPPED and fb.text == "Restart",
+		"Fire staff: the farm stops ('%s', workers %d, '%s')" % [sl.text, int(fb_.workers), fb.text])
+	# the building panel's Fire staff / Restart sends the same command
+	g.close()
+	m.select_building(fid)
+	var h = m.hud_colony
+	t.check(h.crew != null and h.crew.fire_button.is_visible_in_tree() and h.crew.fire_button.text == "Restart",
+		"panel: Restart on a stopped farm")
+	_press(h.panel, "CrewFireStaff")
+	_steps(m, 1)
+	t.check(not c.cit_host.held.has(fid), "panel Restart: back to the cap (auto)")
+	m.select_building(fid)
+	_press(h.panel, "CrewFireStaff")
+	_steps(m, 1)
+	t.check(int(c.cit_host.held.get(fid, -1)) == 0, "panel Fire staff: count 0")
+	m.select_building(fid)
+	t.check(h.crew.fire_button.text == "Restart", "panel reads Restart after the fire")
+	_press(h.panel, "CrewFireStaff")
+	_steps(m, 1)
+	m.deselect()
+	# Fire all (the places Owen set) and the next sunrise: the crew is what the running buildings hold
+	_tap(m, KEY_6)
+	g.show_tab("crew")
+	g.refresh()
+	_press(g.root, "CrewFireAll")
+	_steps(m, 1)
+	g.refresh()
+	cr = UiApi.crew(s)
+	t.check(int(cr.slots) == 0 and int(cr.places) == int(c.cit_host.pub_staff_jobs()), "Fire all: places = the buildings' jobs (%s)" % str(cr))
+	t.check(g.crew_status.text == GovScreen.crew_status_text(0, int(cr.places), int(cr.hired), true), "status '%s'" % g.crew_status.text)
+	if int(cr.leaving) > 0:
+		t.check(g.crew_hint.text.contains("%d leaving at sunrise, paid one last day" % int(cr.leaving)), "hint '%s'" % g.crew_hint.text)
+	CW._sunrise(s)
+	t.check(c.cit.crew_ids().size() <= int(UiApi.crew(s).places), "after the sunrise: crew %d within places %d" % [
+		c.cit.crew_ids().size(), int(UiApi.crew(s).places)])
+	# Fire all building staff and the next sunrise: nobody on the crew, nobody stuck, Hire shows again
+	g.refresh()
+	var was: PackedInt32Array = c.cit.crew_ids().duplicate()
+	_press(g.root, "PubFireAll")
+	_steps(m, 1)
+	t.check(int(c.cit_host.pub_staff_jobs()) == 0, "Fire all building staff: no jobs kept")
+	CW._sunrise(s)
+	g.refresh()
+	t.check(c.cit.crew_ids().size() == 0 and int(e.gov.crew_wage_day().posts) == 0, "0 on the crew, 0 public posts")
+	var stuck := 0
+	for aid in was:
+		if int(c.cit_host.cit_agent(int(aid)).get("gov", 0)) != 0:
+			stuck += 1
+	t.check(stuck == 0, "nobody stuck on the crew (%d)" % stuck)
+	t.check(g.hire_button.is_visible_in_tree(), "Hire a works crew shows again")
+	g.close()
 	m.free()
