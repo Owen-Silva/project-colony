@@ -187,3 +187,171 @@ func test_qol2_woodcutter_never_digs_stump(t) -> void:
 	t.check(_count(s, st, T.STUMP) == st.size(), "a woodcutter dug out %d stumps" % (st.size() - _count(s, st, T.STUMP)))
 	for p in st:
 		t.check(s.colony.regrow.has(Defs.tkey(p.x, p.y)), "a stump by the woodcutter lost its regrowth")
+
+# --- part 3: families petition to clear stumps ----------------------------------------------------
+
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Gov = preload("res://sim/citizens/gov.gd")
+const Families = preload("res://sim/families.gd")
+var _keep: Array = []
+
+## A citizens world (seed 41, as tests/test_citizens_laws.gd), three ticks in.
+func _cit_world(seed := 41):
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	_keep.append(s)
+	s.new_game(seed)
+	Sim.citizens_new_worlds = false
+	for i in 3:
+		s.step()
+	return s
+
+## A household with a home (the landing's first homed family, else the first family moved into a finished house by
+## the crate) with no petition open and no quiet; 0 = setup failed.
+func _homed(s) -> int:
+	var c = s.colony
+	var cit = c.cit
+	for h in cit.hh.ids():
+		if int(cit.hh.home[h]) > 0 and c.building(int(cit.hh.home[h])) != null:
+			return _calm(cit, int(h))
+	var ids: Array = cit.hh.ids()
+	if ids.is_empty():
+		return 0
+	var h: int = int(ids[0])
+	var bid := _place_done(s, "house", [Vector2i(-6, -6), Vector2i(6, -6), Vector2i(-6, 5), Vector2i(6, 5), Vector2i(-9, 0)])
+	if bid <= 0:
+		return 0
+	cit._set_owner(bid, h)
+	cit.hh.home[h] = bid
+	for aid in cit.hh.members[h]:
+		c.cit_host.cit_set_home(int(aid), bid)
+	return _calm(cit, h)
+
+static func _calm(cit, h: int) -> int:
+	cit.hh.petition[h] = ""
+	cit.hh.pet_granted[h] = 0
+	cit.hh.pet_quiet[h] = 0
+	return h
+
+## n stumps on family h's home plot (free, unbuilt tiles, row by row); the stump tiles.
+static func _plot_stumps(s, h: int, n: int) -> Array:
+	var rc: Rect2i = s.colony.cit.gov._stump_plot(s.colony.cit, h)
+	var out: Array = []
+	for y in range(rc.position.y, rc.end.y):
+		for x in range(rc.position.x, rc.end.x):
+			if out.size() >= n:
+				return out
+			var xm := posmod(x, Defs.WORLD_W)
+			var tk := Defs.tkey(xm, y)
+			var cur: int = s.world.tile(xm, y)
+			if s.world.blocked.has(tk) or cur == T.WATER or cur == T.MOUNTAIN or cur == T.STUMP:
+				continue
+			s.world.set_tile(xm, y, T.STUMP)
+			out.append(Vector2i(xm, y))
+	return out
+
+static func _plot_count(s, h: int) -> int:
+	return s.colony.cit.gov._home_stumps(s.colony.cit, h)
+
+## At least n crew, every open public site finished first (so the crew is free for the petition's work).
+static func _ensure_crew(s, n: int) -> int:
+	var c = s.colony
+	var cit = c.cit
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0:
+			c.debug_complete(int(b.id))
+	if cit.crew_ids().size() >= n:
+		return cit.crew_ids().size()
+	cit.gov.crew_slots = maxi(int(cit.gov.crew_slots), n)
+	var adults: Array = []
+	for a in c.agents:
+		if int(a.get("hh", 0)) != 0 and Families.can_work(a) and int(a.b) == 0 and int(a.get("gov", 0)) == 0:
+			adults.append(int(a.id))
+	adults.sort()
+	for aid in adults:
+		if cit.crew_ids().size() >= n:
+			break
+		cit.set_job(aid, DC.Job.CREW, 0)
+	return cit.crew_ids().size()
+
+func _answer(s, hid: int, ans: String) -> String:
+	return String(s.colony.cit.apply_command({"type": "cit_petition", "hid": hid, "answer": ans, "tick": s.tick}))
+
+func test_qol2_stump_petition_trigger(t) -> void:
+	var s = _cit_world()
+	var cit = s.colony.cit
+	var h := _homed(s)
+	if h == 0:
+		t.check(false, "setup: no family with a home")
+		return
+	t.check(cit.host.cit_depots().size() > 0, "setup: no depot (the depot petition would come first)")
+	var n0 := _plot_count(s, h)
+	_plot_stumps(s, h, maxi(0, DC.PET_STUMPS_MIN - 1 - n0))
+	t.check(_plot_count(s, h) == DC.PET_STUMPS_MIN - 1, "setup: %d stumps on the plot, want %d" % [_plot_count(s, h), DC.PET_STUMPS_MIN - 1])
+	cit.gov.update_petition(cit, h)
+	t.check(String(cit.hh.petition[h]) == "", "a few stumps already make a petition: '%s'" % cit.hh.petition[h])
+	_plot_stumps(s, h, 1)
+	cit.gov.update_petition(cit, h)
+	t.check(String(cit.hh.petition[h]) == Gov.PET_STUMPS, "a crowded plot (%d stumps) made no stump petition ('%s')" % [_plot_count(s, h), cit.hh.petition[h]])
+
+func test_qol2_stump_petition_grant_cleared_met(t) -> void:
+	var s = _cit_world()
+	var cit = s.colony.cit
+	var hh = cit.hh
+	var h := _homed(s)
+	if h == 0:
+		t.check(false, "setup: no family with a home")
+		return
+	_plot_stumps(s, h, DC.PET_STUMPS_MIN + 1)
+	cit.gov.update_petition(cit, h)
+	if String(hh.petition[h]) != Gov.PET_STUMPS:
+		t.check(false, "setup: no stump petition ('%s')" % hh.petition[h])
+		return
+	t.check(_ensure_crew(s, 3) >= 1, "setup: no crew")
+	hh.approval[h] = 50
+	var a0: int = s.orders.next_area
+	t.check(_answer(s, h, "grant") == "", "a stump petition grant was refused")
+	t.check(s.orders.areas.has(a0) and String(s.orders.areas[a0].kind) == "stumps" and int(s.orders.areas[a0].open) == 1,
+		"a grant made no open stumps work area")
+	t.check(int(hh.approval[h]) == 50 + DC.GRANT_GAIN and int(hh.pet_granted[h]) == maxi(1, int(s.day)), "granted: approval %d, day %d" % [hh.approval[h], hh.pet_granted[h]])
+	var n := _until(s, 5400, func(): return _plot_count(s, h) == 0)
+	t.check(n > 0, "the crew left %d stumps on the plot after 3 min" % _plot_count(s, h))
+	if String(hh.petition[h]) == Gov.PET_STUMPS:
+		var ap: int = hh.approval[h]
+		cit.gov.update_petition(cit, h)
+		t.check(int(hh.approval[h]) == mini(100, ap + 10), "met: approval %d -> %d, want +10" % [ap, hh.approval[h]])
+	t.check(String(hh.petition[h]) == "" and int(hh.pet_granted[h]) == 0, "the stumps gone but the petition is still open")
+	# Save and load after the dig: same hash.
+	var l = Sim.new()
+	_keep.append(l)
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), l) == "", "the save after the petition's dig failed to load")
+	t.check(l.state_hash() == s.state_hash(), "the hash differs across save/load after the petition's dig")
+
+func test_qol2_stump_petition_decline_quiet(t) -> void:
+	var s = _cit_world()
+	var cit = s.colony.cit
+	var hh = cit.hh
+	var h := _homed(s)
+	if h == 0:
+		t.check(false, "setup: no family with a home")
+		return
+	_plot_stumps(s, h, DC.PET_STUMPS_MIN + 1)
+	cit.gov.update_petition(cit, h)
+	if String(hh.petition[h]) != Gov.PET_STUMPS:
+		t.check(false, "setup: no stump petition ('%s')" % hh.petition[h])
+		return
+	_ensure_crew(s, 3)
+	hh.approval[h] = 50
+	var a0: int = s.orders.next_area
+	var st := _plot_count(s, h)
+	t.check(_answer(s, h, "decline") == "", "a stump petition decline was refused")
+	var q: int = int(hh.pet_quiet[h])
+	t.check(String(hh.petition[h]) == "" and int(hh.approval[h]) == 40 and q == maxi(1, int(s.day)) + DC.DECLINE_QUIET_DAYS,
+		"declined: petition '%s', approval %d, quiet to %d" % [hh.petition[h], hh.approval[h], q])
+	t.check(s.orders.next_area == a0, "a decline made a work area")
+	_steps(s, 1800)
+	t.check(_plot_count(s, h) == st, "declined, yet %d stumps were dug" % (st - _plot_count(s, h)))
+	t.check(String(hh.petition[h]) == "", "declined, yet the family asked again within the quiet days")
+	s.day = q
+	cit.gov.update_petition(cit, h)
+	t.check(String(hh.petition[h]) == Gov.PET_STUMPS, "the quiet over, the stumps still there: no new petition")

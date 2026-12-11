@@ -1627,6 +1627,25 @@ func cit_building_pos(bid: int) -> Dictionary:
 func cit_terrain(x: int, y: int) -> int:
 	return int(c.world.tile(posmod(x, Defs.WORLD_W), y))
 
+## Lane v021-qol2: a granted stump petition: an open "stumps" work area (high priority; free crew dig it) from (x, y)
+## to (x2, y2), corners inclusive. An open stumps area already at that corner is the promise again. Returns the area
+## id, 0 when no stump is left there to dig (or no orders).
+func cit_dig_area(x: int, y: int, x2: int, y2: int) -> int:
+	var o = c.orders
+	if o == null:
+		return 0
+	var xm := posmod(x, Defs.WORLD_W)
+	for id in o.areas:
+		var ar: Dictionary = o.areas[id]
+		if str(ar.kind) == "stumps" and int(ar.open) == 1 and int(ar.x) == xm and int(ar.y) == y:
+			return int(id)
+	var n: int = o.next_area
+	o._area(c, [], x, y, x2, y2, "stumps", true, 2)
+	if not o.areas.has(n):
+		return 0
+	o.version += 1
+	return n
+
 func cit_road(x: int, y: int) -> int:
 	return 2 if c.roads.has(Defs.tkey(x, y)) else 0
 
