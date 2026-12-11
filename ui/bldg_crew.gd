@@ -38,10 +38,20 @@ const PRIVATE_NOTE := "Family %d's own people."
 const NO_CREW := "No works crew yet. Hire them in Government (G)."
 const NONE_FREE := "No free crew: each one is kept at a job or on an order you gave. Move one, or hire more in Government (G)."
 const FULL := "%s is full (%d of %d)."
+## Lane v021-crewwage (Owen 12-11: "an easy way to fire the people that manage buildings"): the panel's Fire staff
+## sets the building's staff count to 0 (cit_staff, the Works crew tab's own command): the building stops and its
+## crew go back to the works crew (and, after the charter, the places and public jobs follow at sunrise). Stopped,
+## the button says Restart and sets the count back to the building's cap.
+const FIRE := "Fire staff"
+const RESTART := "Restart"
+const FIRE_TIP := "Stop this building: its staff go back to the works crew (Government, Works crew lists every public building)"
+const RESTART_TIP := "Stopped: no staff. Staff it again from the works crew"
 
 var building_id := 0
 var rows := {}                 # aid -> the row's HBox (tests read it)
 var add_button: Button
+var fire_button: Button        # lane v021-crewwage: Fire staff / Restart (cit_staff 0 / cap), public buildings only
+var _btns: HBoxContainer
 var _head: Label
 var _note: Label
 var _box: VBoxContainer
@@ -67,11 +77,19 @@ func _init() -> void:
 	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(_note, Vector2(150, 0))
 	_note.visible = false
-	add_button = _button(self, ADD)
+	_btns = HBoxContainer.new()
+	_btns.name = "CrewButtons"
+	GameTheme.set_sep(_btns, 4)
+	add_child(_btns)
+	add_button = _button(_btns, ADD)
 	add_button.name = "CrewAdd"
 	add_button.tooltip_text = ADD_TIP
 	add_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	add_button.pressed.connect(add_crew)
+	fire_button = _button(_btns, FIRE)
+	fire_button.name = "CrewFireStaff"
+	fire_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	fire_button.pressed.connect(fire_staff)
 
 static func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
@@ -109,6 +127,13 @@ func show_building(sim, b: Dictionary) -> void:
 		_note.visible = nt != ""
 	if add_button.visible != _pub:
 		add_button.visible = _pub
+	var stopped := _pub and staff_want(sim, building_id, cap) == 0
+	var ft := RESTART if stopped else FIRE
+	if fire_button.text != ft:
+		fire_button.text = ft
+		fire_button.tooltip_text = RESTART_TIP if stopped else FIRE_TIP
+	if fire_button.visible != _pub:
+		fire_button.visible = _pub
 	_show_opening(sim, String(b.kind))
 	var sig := "%d|%s|%s|" % [building_id, _pub, _jobs]
 	for r in people:
@@ -189,6 +214,25 @@ func _show_opening(sim, kind: String) -> void:
 		_opening.text = t
 	if _opening.visible != (t != ""):
 		_opening.visible = t != ""
+
+## Lane v021-crewwage: the staff count kept at public building bid (Owen's + / - or Fire staff; the cap when unset).
+static func staff_want(sim, bid: int, cap: int) -> int:
+	var col = _cit_col(sim)
+	if col == null or col.cit_host == null:
+		return cap
+	return int(col.cit_host.held.get(bid, cap))
+
+## Lane v021-crewwage: Fire staff (count 0: the building stops) or, stopped, Restart (count back to the cap).
+func fire_staff() -> void:
+	if _sim == null or building_id == 0 or not _pub:
+		return
+	var col = _cit_col(_sim)
+	var b = col.building(building_id) if col != null else null
+	if b == null:
+		return
+	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var n := cap if staff_want(_sim, building_id, cap) == 0 else 0
+	command.emit({"type": "cit_staff", "tick": int(_sim.tick), "id": building_id, "n": n})
 
 ## Forget the shown rows (a fresh open rebuilds them).
 func reset() -> void:

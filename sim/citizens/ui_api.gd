@@ -37,8 +37,33 @@ static func crew(sim) -> Dictionary:
 	if not on(sim):
 		return {}
 	var c = cit(sim)
-	return {"slots": int(c.gov.crew_slots), "pay": int(c.gov.crew_pay), "hired": c.crew_ids().size(),
-		"max": DC.CREW_SLOTS_MAX, "places": int(c.crew_places())}
+	var out := {"slots": int(c.gov.crew_slots), "pay": int(c.gov.crew_pay), "hired": c.crew_ids().size(),
+		"max": DC.CREW_SLOTS_MAX, "places": int(c.crew_places()), "money": bool(c.crew_money())}
+	out["leaving"] = maxi(0, int(out.hired) - int(out.places)) if bool(out.money) else 0
+	if bool(out.money):
+		# Lane v021-crewwage: after the charter the economy pays the crew the public wage from the treasury. jobs =
+		# the running public buildings' staff (pub_staff_jobs); cls = [[workers, wage mills]] per work class (the
+		# state's headcount at its public wage); bill = their sum (WAGE_PUBLIC a day, arrears aside); posts = the
+		# public jobs on the rows (the crew x scale after a sunrise); fmt = the economy's money format.
+		out["jobs"] = int(c.host.pub_staff_jobs())
+		var col = my_colony(sim)
+		var e = col.econ if col != null else null
+		if e != null and e.chartered():
+			var wd: Dictionary = e.gov.crew_wage_day()
+			out["bill"] = int(wd.bill)
+			out["posts"] = int(wd.posts)
+			out["heads"] = int(wd.heads)
+			out["treasury"] = int(wd.treasury)
+			out["cls"] = wd.cls
+			out["fmt"] = Callable(e.currency, "format")
+	return out
+
+## Lane v021-crewwage: the running public buildings the works crew staffs (host_colony.pub_staff_rows), ascending id:
+## [{id, kind, name, staff, cap, want, set}]; want 0 = stopped (Fire staff). Empty with citizens off.
+static func pub_staff(sim) -> Array:
+	if not on(sim):
+		return []
+	return cit(sim).host.pub_staff_rows()
 
 ## Unfinished public sites (owner 0), ascending id: [{id, kind, x, y, progress, build}]. The crew and the hero are the
 ## only builders allowed on them (host site permission filter), so with no crew they wait for the hero.

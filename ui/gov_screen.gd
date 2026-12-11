@@ -21,6 +21,7 @@ signal closed
 signal go_to(aid: int, px: Vector2)   # roster Go: cit_ui closes us, enters Command mode on px, selects aid
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-crewwage: ECON_SCALE (jobs a crew member)
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -95,6 +96,11 @@ var crew_status: Label
 var crew_cost: Label
 var crew_hint: Label
 var crew_rows: Control
+var crew_pay_ctl: Array = []     # lane v021-crewwage: the meal Pay controls (hidden after the charter: money wages)
+var pub_head: Label              # lane v021-crewwage: "Running public buildings"
+var pub_box: VBoxContainer
+var pub_fire_all: Button
+var pub_rows := {}               # bid -> {"staff": Label, "down": Button, "up": Button, "fire": Button}
 var roster_head: Label
 var roster_box: VBoxContainer
 var roster_rows := {}              # aid -> where Label (tests read the text)
@@ -480,7 +486,8 @@ func _build_crew(pg: VBoxContainer) -> void:
 	up5.name = "CrewUp5"
 	up5.pressed.connect(func(): _step_crew(5, 0))
 	EUI.cell(r1, "", 3)            # the same 3 px gap the Places group uses (was 12)
-	EUI.cell(r1, "Pay", 22)
+	var ph := EUI.cell(r1, "Pay", 22)
+	ph.name = "CrewPayHead"
 	var pdn := EUI.button(r1, " - ")
 	pdn.name = "PayDown"
 	pdn.pressed.connect(func(): _step_crew(0, -1))
@@ -489,6 +496,7 @@ func _build_crew(pg: VBoxContainer) -> void:
 	var pup := EUI.button(r1, " + ")
 	pup.name = "PayUp"
 	pup.pressed.connect(func(): _step_crew(0, 1))
+	crew_pay_ctl = [ph, pdn, crew_pay_label, pup]
 	EUI.cell(r1, "", 14)           # set apart: Fire all ends the row, away from the steppers
 	var fire := EUI.button(r1, "Fire all")
 	fire.name = "CrewFireAll"
@@ -507,18 +515,23 @@ func _build_crew(pg: VBoxContainer) -> void:
 	crew_hint.add_theme_color_override(&"font_color", WARN)
 	crew_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(crew_hint, Vector2(PAGE_ART.x - 8, 0))
+	_build_pub_staff(pg)
 	_build_roster(pg)
 
 const PLACES_TIP := "The places you set here. Public buildings add their own places on top while the public food can pay them."
+const PLACES_TIP_MONEY := "The places you set here. Public buildings add their own places on top (Running public buildings, below); the treasury pays them all the public wage."
 
 ## The Works crew status line (also read by tests). places = UiApi.crew().places (citizens.crew_places): the slots
 ## you set, or more while public buildings add their own jobs.
-static func crew_status_text(slots: int, places: int, hired: int) -> String:
+## money (lane v021-crewwage: a chartered town with the jobs economy, UiApi.crew().money): the extra leave at the
+## next sunrise (citizens._charter_crew_day), paid one last day; before the charter at their family's next review.
+static func crew_status_text(slots: int, places: int, hired: int, money := false) -> String:
 	places = maxi(places, slots)
 	if hired > places:   # citizens._crew_trim: the extra leave first-come at their family's review
 		var extra := " (%d you set, plus %d in public buildings)" % [slots, places - slots] if places > slots else ""
-		return "Hired: %d, more than the %d place%s%s. The extra %d leave at their family's next review." % [hired,
-			places, "" if places == 1 else "s", extra, hired - places]
+		var when := "at sunrise, paid one last day" if money else "at their family's next review"
+		return "Hired: %d, more than the %d place%s%s. The extra %d leave %s." % [hired,
+			places, "" if places == 1 else "s", extra, hired - places, when]
 	if places > slots:
 		return "Hired: %d of %d places: the %d you set, plus %d job%s in public buildings." % [hired, places, slots,
 			places - slots, "" if places - slots == 1 else "s"]
@@ -535,15 +548,63 @@ static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, fo
 		return "The public stock holds %d food: not enough to pay the whole crew at sunrise." % food
 	return ""
 
+## Lane v021-crewwage: the Works crew money line after the charter (also read by tests). cls = [[workers, wage]]
+## per work class (UiApi.crew().cls: the state's headcount at its public wage), fmt = the economy's money format.
+## The total is exactly the economy's public wage bill a day (government.day_payroll_tax: workers x pub_wage).
+static func crew_money_text(hired: int, cls: Array, fmt: Callable) -> String:
+	var parts: PackedStringArray = []
+	var total := 0
+	var jobs := 0
+	for i in cls.size():
+		var w := int(cls[i][0])
+		var p := int(cls[i][1])
+		total += w * p
+		jobs += w
+		if w > 0:
+			parts.append("%d %s x %s" % [w, CLS_WORD[i] if i < CLS_WORD.size() else "worker", fmt.call(p)])
+	if parts.is_empty():
+		parts.append("0 public jobs")
+	return "Paid the public wage from the treasury: %d crew = %s = %s a day." % [hired, " + ".join(parts), fmt.call(total)]
+
+const CLS_WORD := ["labour", "skilled", "professional"]
+
+## Lane v021-crewwage: the line under the money line: the public jobs, the treasury, and anyone leaving at sunrise.
+static func crew_money_note(posts: int, heads: int, treasury: String, leaving: int, scale: int) -> String:
+	var t := "Each crew member is %d public jobs in the economy: %d jobs, %d filled. The treasury holds %s." % [scale,
+		posts, heads, treasury]
+	if leaving > 0:
+		t += " %d leaving at sunrise, paid one last day." % leaving
+	return t
+
 func _refresh_crew(s) -> void:
 	var cr := UiApi.crew(s)
 	var slots: int = int(cr.slots)
 	var hired: int = int(cr.hired)
 	var pay: int = int(cr.pay)
-	hire_button.visible = slots == 0
+	var money := bool(cr.get("money", false))
+	hire_button.visible = slots == 0 and hired == 0   # lane v021-crewwage item 9: never while anyone is on the crew
 	_put(crew_slots_label, str(slots))
 	_put(crew_pay_label, "%d meal%s a day" % [pay, "" if pay == 1 else "s"])
-	_put(crew_status, crew_status_text(slots, int(cr.get("places", slots)), hired))
+	for ctl in crew_pay_ctl:
+		if ctl.visible == money:
+			ctl.visible = not money
+	var ph: Control = crew_rows.find_child("CrewPlacesHead", false, false)
+	if ph != null:
+		ph.tooltip_text = PLACES_TIP_MONEY if money else PLACES_TIP
+	_put(crew_status, crew_status_text(slots, int(cr.get("places", slots)), hired, money))
+	_refresh_pub_staff(s, money)
+	if money:
+		if cr.has("fmt"):
+			var fmt: Callable = cr.fmt
+			_put(crew_cost, crew_money_text(hired, cr.cls, fmt))
+			_put(crew_hint, crew_money_note(int(cr.posts), int(cr.heads), fmt.call(int(cr.treasury)), int(cr.leaving),
+				HostColony.ECON_SCALE))
+		else:
+			_put(crew_cost, "Paid the public wage from the treasury once the economy runs.")
+			_put(crew_hint, "")
+		crew_hint.visible = crew_hint.text != ""
+		_refresh_roster(s)
+		return
 	var food := 0
 	var cit = Contract.colony(s).cit
 	for r in Defs.FOOD_EAT_ORDER:
@@ -555,6 +616,103 @@ func _refresh_crew(s) -> void:
 	_put(crew_hint, t)
 	crew_hint.visible = t != ""
 	_refresh_roster(s)
+
+# --- Running public buildings (lane v021-crewwage) ----------------------------------------------------------------
+## Owen 12-11: "an easy way to fire the people that manage buildings through the menus ... maybe not just fire all".
+## One row per finished public building with jobs: its name, staff "n of cap" (or "Stopped: no staff"), - / + (the
+## count kept there) and Fire staff (count 0: the building stops; Restart sets it back to the cap); "Fire all building
+## staff" under the list. Every press is the cit_staff command (the building panel's own), never a UI-only change.
+## The places on the Places row include these counts (citizens.crew_places), so firing them shrinks the crew.
+
+const PUB_HEAD := "Running public buildings"
+const PUB_STOPPED := "Stopped: no staff"
+const PUB_FIRE_ALL := "Fire all building staff"
+
+func _build_pub_staff(pg: VBoxContainer) -> void:
+	pub_head = EUI.heading(pg, PUB_HEAD)
+	pub_head.name = "PubHead"
+	pub_box = EUI.vbox(pg, 1)
+	pub_box.name = "PubRows"
+	pub_fire_all = EUI.button(pg, PUB_FIRE_ALL)
+	pub_fire_all.name = "PubFireAll"
+	pub_fire_all.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	pub_fire_all.tooltip_text = "Set every public building's staff to 0: they stop, and their staff leave the works crew's places"
+	pub_fire_all.pressed.connect(_fire_all_staff)
+
+## A row's staff words (also read by tests): "3 of 4", or "Stopped: no staff" when its count is 0.
+static func pub_staff_text(staff: int, want: int, cap: int) -> String:
+	if want <= 0:
+		return PUB_STOPPED + (" (%d still there)" % staff if staff > 0 else "")
+	return "%d of %d" % [staff, cap]
+
+func _refresh_pub_staff(s, _money: bool) -> void:
+	var rows := UiApi.pub_staff(s)
+	var sig := ""
+	for r in rows:
+		sig += "%d," % int(r.id)
+	if _sig.get("pub", "-") != sig:
+		_sig["pub"] = sig
+		EUI.clear(pub_box)
+		pub_rows.clear()
+		for r in rows:
+			var bid := int(r.id)
+			var h := EUI.hbox(pub_box, 3)
+			h.name = "Pub_%d" % bid
+			var nl := EUI.cell(h, "%s #%d" % [String(r.name), bid], 120)
+			nl.name = "PubName_%d" % bid
+			var sl := EUI.cell(h, "", 110)
+			sl.name = "PubStaff_%d" % bid
+			var dn := EUI.button(h, " - ")
+			dn.name = "PubDown_%d" % bid
+			dn.pressed.connect(func(): _staff_step(bid, -1))
+			var up := EUI.button(h, " + ")
+			up.name = "PubUp_%d" % bid
+			up.pressed.connect(func(): _staff_step(bid, 1))
+			var fb := EUI.button(h, "Fire staff")
+			fb.name = "PubFire_%d" % bid
+			fb.pressed.connect(func(): _staff_fire(bid))
+			pub_rows[bid] = {"staff": sl, "down": dn, "up": up, "fire": fb}
+	var any := false
+	for r in rows:
+		var e: Dictionary = pub_rows.get(int(r.id), {})
+		if e.is_empty():
+			continue
+		var want := int(r.want)
+		_put(e.staff, pub_staff_text(int(r.staff), want, int(r.cap)))
+		(e.down as Button).disabled = want <= 0
+		(e.up as Button).disabled = want >= int(r.cap)
+		var ft := "Restart" if want <= 0 else "Fire staff"
+		if (e.fire as Button).text != ft:
+			(e.fire as Button).text = ft
+		any = any or want > 0
+	pub_head.visible = not rows.is_empty()
+	pub_fire_all.visible = not rows.is_empty()
+	pub_fire_all.disabled = not any
+
+func _pub_row(bid: int) -> Dictionary:
+	for r in UiApi.pub_staff(_sim()):
+		if int(r.id) == bid:
+			return r
+	return {}
+
+func _send_staff(bid: int, n: int) -> void:
+	_send({"type": "cit_staff", "id": bid, "n": n}, "staff")
+
+func _staff_step(bid: int, d: int) -> void:
+	var r := _pub_row(bid)
+	if not r.is_empty():
+		_send_staff(bid, clampi(int(r.want) + d, 0, int(r.cap)))
+
+## Fire staff (count 0) or, stopped, Restart (count back to the cap).
+func _staff_fire(bid: int) -> void:
+	var r := _pub_row(bid)
+	if not r.is_empty():
+		_send_staff(bid, int(r.cap) if int(r.want) <= 0 else 0)
+
+func _fire_all_staff() -> void:
+	for r in UiApi.pub_staff(_sim()):
+		if int(r.want) > 0:
+			_send_staff(int(r.id), 0)
 
 # --- Crew roster (lane crew-work): who works where, Go, Move -----------------------------------------------------
 ## One row per crew member: crest, family, their job and place in words (UiApi.where_text), Go (cit_ui centres Command

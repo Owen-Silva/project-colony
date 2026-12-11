@@ -252,6 +252,8 @@ func pay_crew(c, day: int) -> void:
 			c.log_line("The public stock could not pay %d study grants or post bonuses today" % js)
 	if crew_pay <= 0:
 		return
+	if bool(c.chartered) and bool(c.jobs_on):
+		return   # lane v021-crewwage: after the charter the economy pays the crew the public wage in money (no meals)
 	var short := 0
 	for aid in c.crew_ids():
 		var hid: int = c.household_of(aid)

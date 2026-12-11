@@ -312,6 +312,65 @@ func set_jobs(bldg: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 	if old != maxi(0, n):
 		econ().news.log(DE.NewsKind.POLICY_CHANGE, News.POL_JOBS, cause, F.ratio_bp(maxi(0, n) - old, old), maxi(0, n), bldg)
 
+## Lane v021-crewwage (a chartered citizens town with jobs on; host_colony.crew_posts_sync calls it at each sunrise):
+## the public posts follow the town's works crew with the charter's own rule (econ_charter_input: a building's
+## visible workers x scale; the crew with no public building of its own are booked to the camp row, the supply
+## crate). at = {bldg: crew members working there}, crew_n = the whole crew, camp = the crate's id. Every row is
+## set; a row of a building nobody of the crew works goes to 0 posts. The camp row is the crate's row, else the first
+## row with no sector, else a new [camp, -1, 0, 0, 0] row. The class posts change by the difference (as set_jobs:
+## cuts are layoffs, new posts fill at the next match), quietly (a daily sync is not a policy change for the news).
+## So the whole public payroll is the crew x scale: hiring adds public wages, firing takes them away.
+func sync_crew_rows(at: Dictionary, crew_n: int, camp: int, scale: int) -> void:
+	var ci := -1
+	for i in pub_jobs.size():
+		if int(pub_jobs[i][0]) == camp and camp != 0:
+			ci = i
+			break
+	if ci < 0:
+		for i in pub_jobs.size():
+			if int(pub_jobs[i][1]) < 0:
+				ci = i
+				break
+	if ci < 0 and crew_n > 0:
+		pub_jobs.append([camp, -1, 0, 0, 0])
+		ci = pub_jobs.size() - 1
+	var rowed := 0
+	for i in pub_jobs.size():
+		if i != ci:
+			rowed += int(at.get(int(pub_jobs[i][0]), 0))
+	var d := F.zeros(DE.WORK_CLS)
+	for i in pub_jobs.size():
+		var row: Array = pub_jobs[i]
+		var n: int = int(at.get(int(row[0]), 0)) if i != ci else maxi(0, crew_n - rowed)
+		var si := int(row[1])
+		var mix: Array = DE.SECTORS[si].cls_bp if si >= 0 else DE.PUBLIC_DEFAULT_CLS_BP
+		var split := F.alloc_largest_remainder(n * scale, F.pack(mix))
+		for c in DE.WORK_CLS:
+			d[c] += split[c] - int(row[2 + c])
+			row[2 + c] = split[c]
+	var lab = econ().labor
+	for c in DE.WORK_CLS:
+		if d[c] != 0:
+			lab.post(DE.ACC_GOV, c, maxi(0, lab.wanted_at(DE.ACC_GOV, c) + d[c]), _pub_pay(c),
+				DE.Cause.GOV_CUT if d[c] < 0 else DE.Cause.GOV_SPEND)
+
+## Lane v021-crewwage: today's public wage bill at the staff the state has (heads x the public wage, mills), the
+## heads, and the treasury balance: what the Works crew tab says after the charter. Read only.
+func crew_wage_day() -> Dictionary:
+	var lab = econ().labor
+	var heads := 0
+	var bill := 0
+	var cls: Array = []
+	for c in DE.WORK_CLS:
+		var w: int = int(lab.workers_at(DE.ACC_GOV, c))
+		heads += w
+		bill += w * pub_wage[c]
+		cls.append([w, int(pub_wage[c])])
+	var posts := 0
+	for row in pub_jobs:
+		posts += _row_jobs(row)
+	return {"heads": heads, "bill": bill, "posts": posts, "cls": cls, "treasury": int(econ().ledger.bal(DE.ACC_GOV))}
+
 func set_reserve(r: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 	if r >= 0 and r < reserve.size():
 		var old: int = reserve[r]
