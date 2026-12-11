@@ -75,6 +75,8 @@ var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need
 var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
 var _short_tick := -1             # derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short := false              # derived: pub_food_short() at _short_tick
+var _bank_tick := -1              # derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
+var _bank := 0                    # derived: bank_places() at _bank_tick
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
@@ -100,6 +102,7 @@ func pre(p_sim):
 ## this many works crew places at the default pay, filled by volunteers at the families' reviews. Old saves keep their
 ## saved crew (Gov.from_save); Owen can change or fire it on the Government screen (G, Works crew).
 const START_CREW := 3
+const BANK_DAYS := 6               # lane cit-idle4: days of pay the public food holds for each extra crew place
 const PUB_KEEP := 200             # lane cit-idle2: pub_stocked's line (units of the good, over the open sites' need)
 
 ## Step 2: the facade (it reads the town centre, so after colony.land).
@@ -556,6 +559,69 @@ func food_low() -> bool:
 	for r in Defs.FOOD_EAT_ORDER:
 		pf += cit.held(0, int(r))
 	return pf < bill
+
+## Lane cit-idle4 (idle_mode bit 1024; round 3 player s1: the crew sat 32/32 full, ~14 adults rested with nothing to
+## pay them, while the public food stood at 1212): the crew places the public food can carry. The public food (every
+## edible good, in units as pay_crew pays them) over BANK_DAYS days of the pay, capped by the public jobs there are (the
+## workers each finished public building that can work and is not at its stock line takes: Owen's + / - count, else
+## its cap; ADOPT_CREW_SPARE more while a public site is open) and CREW_SLOTS_MAX. citizens.crew_places() takes the
+## larger of this and the places set. 0 = no pay, or no more than the places set. Integer; per tick cache.
+func bank_places() -> int:
+	var t: int = int(c.tick)
+	if t == _bank_tick:
+		return _bank
+	_bank_tick = t
+	_bank = 0
+	var g = cit.gov
+	var pay: int = int(g.crew_pay)
+	if pay <= 0:
+		return 0
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += cit.held(0, int(r))
+	var by_food: int = mini(DC.CREW_SLOTS_MAX, pf / (pay * BANK_DAYS))
+	if by_food <= int(g.crew_slots):
+		return 0
+	var col = c
+	var jobs := 0
+	var site := false
+	for b in col.buildings:
+		if int(b.get("own", 0)) != 0:
+			continue
+		if not b.done:
+			site = true
+			continue
+		if Automation._can_work(col, b) and not pub_stocked(b, 3):
+			jobs += int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+	if site:
+		jobs += DC.ADOPT_CREW_SPARE
+	_bank = mini(by_food, jobs)
+	return _bank
+
+## Lane cit-idle4 (idle_mode bit 256; round 3 default s11 Hard: 17 of 18 deaths were newcomer households with no
+## home asleep outside while housing_capacity() - population() said beds were free: family beds, and a family home
+## sleeps only its own family): the beds a newcomer could sleep in tonight. Every bed in finished public housing (own
+## 0), less the people who already need one: each household's members beyond its own finished home's beds (all of them
+## with no home of its own) and everyone in no household. Never below 0. Integer; a walk over buildings + households.
+func newcomer_beds() -> int:
+	var free := 0
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0:
+			free += int(Defs.bdef(b.kind).get("beds", 0))
+	var housed := 0
+	var hh = cit.hh
+	if hh != null:
+		for hid in hh.ids():
+			var n: int = int(hh.size_of(hid))
+			housed += n
+			var bid: int = int(hh.home[hid])
+			var hb = c.building(bid) if bid > 0 else null
+			var own_beds := 0
+			if hb != null and hb.done and int(hb.get("own", 0)) == int(hid):
+				own_beds = int(Defs.bdef(hb.kind).get("beds", 0))
+			free -= maxi(0, n - own_beds)
+	free -= maxi(0, int(c.agents.size()) - housed)
+	return maxi(0, free)
 
 ## The public food job with room that the auto fill takes next: fewest workers, then the older (ascending id); null =
 ## none (all full, at Owen's count, or unable to work now). paying (lane cit-idle3): only jobs that pay for themselves.

@@ -650,7 +650,24 @@ func set_job(aid: int, job: int, jt: int) -> void:
 	count_stat("job_changes")
 
 func crew_open() -> bool:
-	return _crew.size() < gov.crew_slots
+	return _crew.size() < crew_places()
+
+## Lane cit-idle4 (idle_mode bit 512; round 3 default s11: newcomer households hired by the auto crew worked public
+## sites by day and slept outside by night, their own shelter never built): the auto crew (places never set) takes no
+## one from a household with no home of its own; it keeps at its house. A crew the player (or the brain) set takes
+## anyone.
+func crew_hires(hid: int) -> bool:
+	return (idle_mode & 512) == 0 or gov.crew_set or hh.home[hid] != 0
+
+## The works crew's places today. Lane cit-idle4 (idle_mode bit 1024): the places set are a floor; while the public
+## food holds BANK_DAYS days of pay for each, the crew takes on extra hands for the public jobs there are (host
+## bank_places, at most CREW_SLOTS_MAX). The auto crew (never set) grows by its own test (host._crew_auto); 0 places set
+## or no pay: no crew beyond them.
+func crew_places() -> int:
+	var n: int = int(gov.crew_slots)
+	if (idle_mode & 1024) != 0 and gov.crew_set and n > 0 and int(gov.crew_pay) > 0:
+		n = maxi(n, int(host.bank_places()))
+	return n
 
 ## Lane cit-idle r2: crew member aid was hired (or last chose to stay) today and has not been paid since.
 func crew_held(aid: int) -> bool:
@@ -676,9 +693,13 @@ var _dry := {}
 ## as free beds, bit 64 (lane cit-idle3) host: free crew fill the public food jobs that pay for themselves first while the
 ## public food is short, and the auto crew opens a place for one (host._food_fill, _crew_auto), bit 128 (lane cit-idle3;
 ## round 3 measure: s1 public food 22 -> 1212, hunger peak 45 -> 0) host._commons_task: a family with no berries
-## near home looks as far as COMMONS_FAR_RADIUS.
-## Default 255; 0 = the herd behaviour.
-var idle_mode := 255
+## near home looks as far as COMMONS_FAR_RADIUS. Lane cit-idle4 (round 3: default s11 deaths 18 vs herd 9, newcomers
+## asleep outside; player s1 work 10.90 vs 15.59, the crew full and public food banked): bit 256 families pull and
+## accept_migrants count only beds a newcomer could sleep in (host.newcomer_beds; safety part too), bit 512
+## choices._work_pass: the auto crew never hires a family with no home of its own, bit 1024 crew_places(): the places
+## set are a floor, the banked public food opens more (host.bank_places).
+## Default 2047; 0 = the herd behaviour.
+var idle_mode := 2047
 
 ## review: the family looks again soon (an event review), not at its next clock review.
 func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
@@ -706,7 +727,7 @@ func crew_ids() -> PackedInt32Array:
 ## Fewer crew places than crew: this household's crew members leave first-come at its review.
 func _crew_trim(hid: int) -> void:
 	for aid in hh.members[hid]:
-		if _crew.size() <= gov.crew_slots:
+		if _crew.size() <= crew_places():
 			return
 		if _crew.has(aid):
 			set_job(aid, DC.Job.NONE, 0)

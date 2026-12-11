@@ -65,7 +65,7 @@ func _initialize() -> void:
 	Sim.citizens_new_worlds = was
 	p.crew_auto = crew_mode != "default"
 	c = p.s.colony
-	var mode := _arg("mode", "255").to_int()
+	var mode := _arg("mode", "2047").to_int()
 	if c.cit != null and "idle_mode" in c.cit:
 		c.cit.idle_mode = mode
 	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
@@ -267,6 +267,11 @@ func _initialize() -> void:
 	for k in dk:
 		dp.append("%s=%d" % [k, int(_death_why[k])])
 	print("CITIDLE %s deaths_by %s" % [tag, " ".join(dp) if dp.size() > 0 else "-"])
+	# Lane cit-idle4: migrants accepted (families.migrants_total) and the crew places today (citizens.crew_places when
+	# the tree has it), for the newcomer-bed gate and the banked-food crew places.
+	var places: int = int(c.cit.crew_places()) if c.cit.has_method("crew_places") else int(c.cit.gov.crew_slots)
+	print("CITIDLE %s arrivals migrants=%d crew_places=%d crew_hired=%d" % [tag,
+		int(c.families.migrants_total) if c.families != null else -1, places, c.cit.crew_ids().size()])
 	print("CITIDLE END %s min=%d pop=%d hh=%d deaths=%d cpu=%ds hash=%d" % [tag, minutes, c.population(),
 		c.cit.household_ids().size(), int(p.deaths), (Time.get_ticks_msec() - t0) / 1000, p.s.state_hash()])
 	quit(0)

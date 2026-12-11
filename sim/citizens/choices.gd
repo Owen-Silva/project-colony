@@ -381,6 +381,8 @@ func _work_pass(tick: int) -> int:
 	# Lane cit-idle r2 (lead, decision C): a token pay (no more than a comfortable family's ask, 1 meal a day) draws
 	# only a family with nothing it can gather: every commons good marked dry. A family with real work keeps at it.
 	var crew_join: bool = _c.gov.crew_pay > DC.CREW_ASK_MEALS or _all_dry()
+	if crew_join and not _c.crew_hires(hid):
+		crew_join = false            # lane cit-idle4 (bit 512): the auto crew never hires a family with no home
 	for i in workers.size():
 		var aid: int = workers[i]
 		var ls: int = wls[i]

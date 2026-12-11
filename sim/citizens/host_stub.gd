@@ -338,6 +338,10 @@ func cit_day_time() -> int:
 func cit_day() -> int:
 	return _day
 
+## Lane cit-idle4: the stub has no public food to bank (citizens.crew_places = the places set).
+func bank_places() -> int:
+	return 0
+
 func cit_stage() -> int:
 	return stage
 

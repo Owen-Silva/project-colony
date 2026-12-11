@@ -12,7 +12,7 @@ SIDES=${SIDES:-v019=3a6e250b herd=bfab8135 lane=.}
 SEEDS=${SEEDS:-1 7 11}
 CREWS=${CREWS:-player default}
 MIN=${MIN:-360}
-MODES=${MODES:-255}      # this tree only: --mode (citizens.idle_mode bits; 255 = the fix as shipped); other sides run once
+MODES=${MODES:-2047}     # this tree only: --mode (citizens.idle_mode bits; 2047 = the fix as shipped); other sides run once
 OUT=$PWD/citidle_out
 mkdir -p "$OUT"
 TOOL=$PWD/tools/cit_idle_measure.gd
@@ -42,8 +42,10 @@ for sv in $SIDES; do
 	echo "$n: $(git -C "${DIR[$n]}" log --oneline -1 | cut -c1-120)"
 done
 # Other sides (no idle_mode) run once per seed/crew; this tree runs once per mode in MODES (file suffix _m<mode>).
+# SEEDS_<name> (e.g. SEEDS_herd="23"): that side runs only those seeds (lane cit-idle4: herd's 1/7/11 rows are known).
 for n in "${NAMES[@]}"; do
-	for sd in $SEEDS; do
+	sv_seeds="SEEDS_$n"
+	for sd in ${!sv_seeds:-$SEEDS}; do
 		for cm in $CREWS; do
 			if [ "${DIR[$n]}" != "$PWD" ]; then
 				(cd "${DIR[$n]}" && $G --headless --path . -s tools/cit_idle_measure.gd -- --seed=$sd --min=$MIN --crew=$cm --mode=15) \
