@@ -21,6 +21,12 @@ const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const Arms = preload("res://sim/army/arms.gd")
+const Industry = preload("res://sim/industry.gd")
+const Walls = preload("res://sim/army/walls.gd")
+const ART = preload("res://game/art/army_art.gd")
+const Cmd = preload("res://ui/army_cmds.gd")
+const Marks = preload("res://ui/arms_marks.gd")
 
 const HEADING := Color("#5e3424")
 const DIM := Color("#7d5c47")
@@ -32,8 +38,13 @@ const SCROLL_MAX := 250              # art px: the tab body never grows past thi
 const REFRESH_HZ := 3.0
 const SOLDIER_ROWS := 12             # soldier lines shown per squad (the rest is a "+N more" line)
 const TRAIN_ROWS := 10
-const TABS := ["Recruit", "Squads", "Supply", "Raids", "Relations", "Defences"]
-enum { T_RECRUIT, T_SQUADS, T_SUPPLY, T_RAIDS, T_RELATIONS, T_DEFENCES }
+const TABS := ["Recruit", "Squads", "Supply", "Raids", "Relations", "Defences", "Arms"]
+enum { T_RECRUIT, T_SQUADS, T_SUPPLY, T_RAIDS, T_RELATIONS, T_DEFENCES, T_ARMS }
+const ERA_TITLES := ["Hand-made", "Gunpowder", "Modern"]
+const GRADE_NAMES := ["Standard", "Fine", "Superior"]
+const ICON_ART := 14                 # art px: class icon height on a button
+const QUEUE_ROWS := 16               # == Arms.QUEUE_CAP
+const FAMILY_CLOTH := [Color("#b5452f"), Color("#3f6f9a"), Color("#5f8a3a"), Color("#8a4f9a"), Color("#c07a2a"), Color("#2f7f7a")]
 const STANCE_NAMES := ["Hold fire", "Defensive", "Aggressive"]
 const SHIELD_NAMES := ["", "grace period", "offline shield", "just back"]
 const WOUND_NAMES := ["", "wounded", "badly wounded"]
@@ -60,6 +71,12 @@ var _bar := -1                       # chosen barracks id (-1 = first)
 var _cls := 0                        # B.CLASSES index
 var _n := 1                          # recruits per click
 var _confirm := -1                   # squad id waiting for a discharge confirm
+var _pick := -1                      # Squads tab: B.CLASSES index for loadout add / retrain (-1 = first foot class)
+var _ord_item := -1                  # Arms tab: item for a new public order (-1 = first the workshops can make)
+var _ord_n := 10                     # Arms tab: count for a new order
+var _ord_keep := 0                   # Arms tab: "keep N in stock" for a new order
+var market_slot: VBoxContainer       # Arms tab: L20's ArmsMarketPanel goes in here (kept across rebuilds)
+static var _icons := {}              # "unit|pid" -> Texture2D (class icons, baked once)
 
 func _init() -> void:
 	layer = 11
@@ -119,6 +136,10 @@ func _init() -> void:
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(body, 2)
 	scroll.add_child(body)
+	market_slot = VBoxContainer.new()
+	market_slot.name = "ArmsMarketPanel"   # L20 hosts ui/arms_market_panel.gd here; empty until then
+	market_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(market_slot, 2)
 	var foot := Label.new()
 	foot.text = "Esc to close"
 	GameTheme.set_font(foot, 1)
@@ -127,6 +148,10 @@ func _init() -> void:
 	root.visible = false
 	set_process(false)
 	_restyle(GameTheme.ui_scale)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and is_instance_valid(market_slot) and market_slot.get_parent() == null:
+		market_slot.free()           # off-tab the market host has no parent to free it
 
 func _ready() -> void:
 	get_viewport().size_changed.connect(_fit)
@@ -293,13 +318,51 @@ func _signature() -> int:
 		T_DEFENCES:
 			for row in Defs.catalog_army():
 				h = _mix(h, int(_locked(String(row.get("tech", ""))) != ""))
+			var ar = CA.arms_of(c)
+			h = _mix(h, ar.total(Arms.Arms.LANDMINE) if ar != null else -1)
+		T_ARMS:
+			h = _mix(h, _ord_item * 7919 + _ord_n * 31 + _ord_keep)
+			var ar = CA.arms_of(c)
+			if ar != null:
+				for v in ar.stock:
+					h = _mix(h, v)
+				for i in ar.queue_size():
+					for v in ar.queue_row(i):
+						h = _mix(h, v)
+			for bd in c.buildings:
+				if bool(Defs.bdef(String(bd.get("kind", ""))).get("arms_shop", false)):
+					h = _mix(h, int(bd.id) * 4 + int(bd.get("own", 0)) * 2 + int(bool(bd.get("done", false))))
+					h = _mix(h, int(bd.get("need", -2)) + 7 * int(bd.get("workers", 0)))
+			var mk = c.get("arms_market")
+			if mk != null:
+				for v in mk.want_list():
+					h = _mix(h, v)
+			h = _mix(h, market_slot.get_child_count())
+	if tab == T_SQUADS and c.mil != null:
+		h = _mix(h, _pick)
+		for s in c.mil.lo:
+			h = _mix(h, int(s))
+			for ci in c.mil.lo[s]:
+				h = _mix(h, int(ci))
+		var ar2 = CA.arms_of(c)
+		if ar2 != null:
+			for v in ar2.stock:
+				h = _mix(h, v)
+	elif tab == T_SQUADS:
+		h = _mix(h, _pick)
+	if tab == T_RECRUIT:
+		var ar3 = CA.arms_of(c)
+		if ar3 != null:
+			for item in B.kit_of_cls(clampi(_cls, 0, B.CLASSES.size() - 1)):
+				h = _mix(h, ar3.total(int(item)))
 	return h
 
 func _rebuild() -> void:
 	builds += 1
 	for ch in body.get_children():
 		body.remove_child(ch)
-		ch.queue_free()
+		if ch != market_slot:      # the market host survives a rebuild (L20's panel keeps its own state)
+			ch.queue_free()
 	match tab:
 		T_RECRUIT: _build_recruit()
 		T_SQUADS: _build_squads()
@@ -307,6 +370,7 @@ func _rebuild() -> void:
 		T_RAIDS: _build_raids()
 		T_RELATIONS: _build_relations()
 		T_DEFENCES: _build_defences()
+		T_ARMS: _build_arms()
 	_fit()
 
 # --- Recruit ------------------------------------------------------------------------------------
