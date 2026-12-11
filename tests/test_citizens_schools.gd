@@ -129,7 +129,7 @@ func test_citizens_schools_enrol_learn_graduate(t) -> void:
 	# Credentials: the days in -> the certificate at the next pass, +10 every skill and +20 Learning.
 	var lv0: int = cit.sk.level(kid, DC.SK_LEARN)
 	sc.att[kid] = Schools.SCHOOL_DAYS * DC.DAY_WORK_TICKS
-	var still := adult > 0 and sc.seat_of(adult) == school
+	var still: bool = adult > 0 and sc.seat_of(adult) == school
 	if still:
 		sc.att[adult] = Schools.ADULT_SCHOOL_DAYS * DC.DAY_WORK_TICKS
 	var g0: int = sc.grads
@@ -321,9 +321,9 @@ func test_citizens_schools_round_trip_and_two_runs(t) -> void:
 	for r in 2:
 		var s := _scenario(13)
 		var t0 := Time.get_ticks_usec()
-		var k := _next_day(s[0], s[1], 0, 600)
+		var kk := _next_day(s[0], s[1], 0, 600)
 		us = Time.get_ticks_usec() - t0
-		s.append(k)
+		s.append(kk)
 		runs.append(s)
 	var ha := _hash(runs[0][1])
 	t.check(ha == _hash(runs[1][1]), "jobs on: two runs hash the same (%s)" % ha.substr(0, 12))
