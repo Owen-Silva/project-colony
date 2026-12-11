@@ -306,6 +306,14 @@ static func _is_jobs_line(line: String) -> bool:
 
 func test_world_snapshot_jobs_on_lines(t) -> void:
 	var s = _jobs_world(true)
+	# A finished university: its work needs Learning 60 and a degree, which nobody in a new world holds.
+	var c = s.colony
+	var uid := -1
+	var up: Vector2i = Sandbox._spot(s, "university", c.home)
+	if up.x >= 0:
+		uid = c.place("university", up.x, up.y)
+		if uid > 0:
+			c.debug_complete(uid)
 	Contract.me_override = 0
 	var on: bool = UiApi.jobs_on(s)
 	var before := _fingerprint(s)
@@ -326,6 +334,13 @@ func test_world_snapshot_jobs_on_lines(t) -> void:
 	t.check(text.contains("for sale") and text.contains("for rent"), "houses for sale / rent missing")
 	t.check(text.contains("degreed"), "schooled / degreed counts missing")
 	t.check(text.length() <= WorldSnapshot.MAX, "jobs-on snapshot over the cap: %d" % text.length())
+	t.check(uid > 0, "could not place a university")
+	if uid > 0:
+		var stuck := false
+		for l in lines:
+			stuck = stuck or (String(l).begins_with("Can't be staffed") and String(l).contains("University")
+				and String(l).contains("a degree"))
+		t.check(stuck, "a finished university nobody can staff is not reported with its reason")
 	print("JOBS SNAPSHOT SAMPLE BEGIN")
 	for l in lines:
 		if _is_jobs_line(String(l)):

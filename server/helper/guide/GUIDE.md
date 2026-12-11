@@ -278,6 +278,59 @@ Priorities (Government > Priorities):
 - "Haul priority" sets Low / Normal / High per public building that makes or takes goods; haulers serve high-priority public buildings first. Locked until Work orders is researched.
 - Government > Stockpile shows public, family and total amounts of each good and the last market day's shortages.
 
+## Wage jobs, skills, schools and houses (only in worlds with "Wage jobs" on)
+
+- Everything in this section exists ONLY in a citizens world whose "Wage jobs" setting is on. The new-world screen has a "Wage jobs: On/Off" button (default Off; it needs self-running citizens, so it greys out while citizens are off; the console's /jobs on|off sets the same saved setting). It applies to new worlds and to loading a saved citizens world: with it On, a loaded citizens world that never had jobs switches them on (skills are seeded from the work people were doing). With Wage jobs off none of this is in the game: no skills, no hiring, no schools, no house market.
+- With wage jobs on, families still choose their own work, but adults can also take a paid job at another family's business, everyone has skills that grow with work, some jobs need a qualification, and towns can build schools, a university and a clinic.
+
+Skills:
+- Every person has 6 skills, 0 to 100 each: Farming (farm, ranch, mill, bakery); Gathering (forager, woodcutter, quarry, mine, oil pump); Building (no building); Crafting (sawmill, weaver, mason, smelter, machine shop, smithy, arsenal, arms factory, vehicle factory, saltpeter works, powder mill, steel mill, refinery, engine works); Learning (research hut, school, university); Healing (clinic). The building's kind decides which skill its work uses and trains.
+- Levels are named Novice 0-24, Trained 25-49, Skilled 50-74 and Expert 75-100.
+- A worker's output is 80% + half their skill level in that job (80% at 0, 130% at 100). Skills grow by working: about 6 levels for a full work day at level 0, slower the higher the level. Working beside an Expert at the same building speeds learning by 25%; studying grows Learning 150% as fast.
+- An unused skill rusts: after 6 days unused it drops 1 level every 2 days, but a skill that ever reached 50 never falls below 25.
+- Starting skills: each person at the landing (and each newcomer) gets 1-2 skills at 20-40 and the rest at 0-10. Landing adults with the School certificate: Peaceful 3, Chill 2, Hard 1.
+
+Qualifications (who may work where):
+- Most jobs are open to anyone. These need a skill level and/or a credential: Mine: Crafting 40 or School; Smelter: Crafting 40 or School; Machine shop: Crafting 40 or School; Research hut: School; School: Learning 40 and School; University: Learning 60 and a degree; Clinic: Healing 25 and School; Smithy: Crafting 30 or School; Arsenal: Crafting 30 or School; Arms factory: Crafting 50 and School; Vehicle factory: Crafting 50 and School. "Or" means either one is enough; "and" means both. The same rule applies to family hands, hires and the works crew, at public and private buildings alike.
+- Credentials: the School certificate (from a school) and three university degrees: School. A new world starts with nobody holding a degree, and a university lecturer must hold one; the research hut, school and clinic need schooled workers, so they stay empty until someone with the Medicine, Science, Engineering certificate takes the job.
+- An Arms factory or Vehicle factory needs one hand with the Engineering degree; without one it runs at 60%. An engineer on staff also adds 10 to the quality of what it makes (quality is the staff's skill level; arms of quality 75+ are the best grade, 50+ the middle one).
+- Placing a worker who does not qualify (Move, Add crew) is refused with a message such as "School needs Learning 40 and a School credential."
+
+Openings, hiring and wages:
+- A family that owns a finished business posts an opening (one at a time per building) when a hired hand pays: the next hand's work is worth at least the wage plus 20%, and it holds 2 days of all its hires' wages in food. A family owns at most 2 businesses.
+- Openings are posted at the town's going wage for that skill, in meals a day. The going wage starts at 5 (the works crew's default pay) and moves a quarter of the way toward each new hire's wage.
+- Adults of other families apply to the best of the first 4 openings they qualify for, when it beats their current work by 30% (a jobless adult, or one on notice or unpaid, needs no margin). A hire stays at least 2 days before switching.
+- The best applicant wins: 4 points per skill level, plus 1 per day at that skill (up to 20), plus 30 for holding the credential the job asks for; ties go to the lower id. A Skilled hand is paid 15% over the posted wage, an Expert hand 30% over.
+- Pay day is sunrise: the employer pays the wage in meals from its own food. What the hire makes goes to the owning family, as for family work.
+
+Quitting, no-shows and firing:
+- 2 sunrises in a row not paid in full: the worker quits.
+- 2 no-shows in a row (a day without working at the post): fired. Sick or hurt days are excused, up to 3.
+- A hand whose work is worth less than the lowest wage for 2 days is laid off with 1 day's notice.
+- After a 2-day probation, the worst hand can be replaced by an applicant who scores 80 points better.
+- A business lets at most one person go every 2 days. A worker who loses a job is free again and their family chooses their next work.
+
+Schools, university and clinic (public buildings, listed in the build menu only with wage jobs on):
+- **School** (2x2 tiles): cost 20 logs, 10 stone, 20 planks; build work 30 s for one builder; 2 workers; needs tech writing; wooden (can burn). Teachers (Learning 40+, schooled) teach 8 children or 4 adults each. Graduates earn a school certificate.
+- **University** (3x3 tiles): cost 30 stone, 30 planks, 20 cut stone; build work 60 s for one builder; 3 workers; needs tech higher_learning; fireproof. Lecturers (Learning 60+, a degree) teach 4 students each: Medicine, Science or Engineering degrees.
+- **Clinic** (2x2 tiles): cost 10 logs, 10 stone, 20 planks; build work 30 s for one builder; 2 workers; needs tech medicine; wooden (can burn). Nurses (Healing 25+, schooled) heal the hurt faster and save some from dying. A doctor doubles it.
+- School: each teacher takes 8 children or 4 adults. Children attend from 8 game days old when a school has a free seat; 8 days of attendance earn the School certificate. An adult earns it in 2 days of full-time study.
+- Graduating from school: every skill +10, and Learning +20 more.
+- University: each lecturer takes 4 students. 4 days of study earn a degree (Medicine, Science, Engineering, by the student's best skill); the degree's skill rises +15.
+- Families decide who studies: at most one adult of a family at a time, when the better wage it leads to (weighed over 20 days, 150% for a member with no job; a degree's job counted at the going wage +20%) is worth the days off work. Students are counted as "at school", not working.
+- Clinic: its workers are nurses. A staffed clinic makes the hurt heal 20 more hp a day and saves 25% of deaths that are not old age (they go down instead). A doctor (a worker with the Medicine degree) doubles both. No nurse at work = no effect.
+- Two optional laws, set with the console's /law: study_grant (meals a day the public stock pays each student's family) and post_bonus (meals a day paid to the family of each works crew member posted at a job that needs a qualification), 0 to 10 each, default 0. Refused in a world without wage jobs.
+
+Houses for sale and for rent:
+- Families build houses to sell or let, not just to live in. A family may hold at most 3 spare houses (any house that is not its own home). A business that builds them is a housebuilder (it needs a member at Building 5 or more); it builds no new one while 2 stand empty on the market.
+- Price = materials + labour (builders paid at the going Building wage) + 20%. Daily rent = price / 30. Prices and rent are paid in goods (food first, keeping the family's own food, then other goods), never coins.
+- A family short of room buys a house when it holds the price and not the goods to build its own, or rents one when it holds 3 days' rent; a renter may buy the house it rents when the owner lists it for sale. An owner rich enough to hold the house's price waits for rent; a poorer one sells.
+- A paying tenant cannot be evicted. A tenant who misses 2 days' rent gets a day's notice, then leaves. The owner family sets prices and listings; the government (the player) cannot.
+
+Where the player sees it (wage jobs on):
+- A building's panel shows a badge under its title: "Private: owned by Family N / Government can't use it", "Public: open to every family" (school, university, clinic) or "Public: government-run". Its staff rows show each worker's skill in that job and level name, a hire's wage and "on notice"; an opening shows "1 opening: N meals/day" and what it needs ("Needs ..." or "Anyone can start"). Schools, the university and the clinic list teachers, pupils and seats; a market house lists its owner, tenant, price and rent.
+- The HUD's people chip replaces the idle count: "N people: W working · S at school · L looking for work · H home/kids". The People screen sums up hires, openings, who has School or a degree, houses for sale and for rent, and the going wage per skill. A family card's Work row lists each member's job, wage, best skill and credentials, and its Home row says whether it owns or rents.
+
 ## Tech tree (stage 3 research)
 
 Research points come from the Research hut: each cycle takes 30 s and uses 2 planks; with 1 cloth added it yields 5 points, without cloth 3 points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too. Once every card is researched the Tech screen says "Research complete: every card is done." and its Stop and Clear queue buttons are gone.
