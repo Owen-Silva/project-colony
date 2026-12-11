@@ -351,6 +351,14 @@ func _check_banner_and_hint(name: String) -> void:
 		for n in [main.army_overlay.panel, main.map_view.find_child("WaypointPanel", true, false)]:
 			if n is Control and n.is_visible_in_tree() and br.grow(-1.0).intersects(n.get_global_rect()):
 				print("MC OVERLAP %s storage banner on %s %s" % [name, n.name, n.get_global_rect()])
+	# The goal strip / "Goals" button keeps off the map cards and the squad chips (ui/goal_cards.gd map_rects).
+	var al = main.get_node_or_null("Alerts")
+	var g = al.goal_ui if al != null else null
+	if g != null and (g.col.is_visible_in_tree() or g.wait_btn.is_visible_in_tree()):
+		print("MC GOALS %s %s %s" % [name, g.shown, g.placed])
+		for r: Rect2 in g.map_rects():
+			if g.placed.grow(-1.0).intersects(r):
+				print("MC OVERLAP %s goal %s on a map card %s" % [name, g.shown, r])
 	var ov = main.army_overlay
 	if ov.active_tool() == "" or ov._font == null or not main.map_view.has_method("wp_label_boxes"):
 		return
