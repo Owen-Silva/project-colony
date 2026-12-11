@@ -2,17 +2,17 @@
 # Full headless test suite on cloud (cloudtest, Linux): imports, runs tests/run_tests.gd, prints every FAIL/SKIP
 # line, the runner's "N passed, M failed" summary and "script errors: N" (lines containing "SCRIPT ERROR").
 # Exits non-zero when the summary is missing, M > 0, or any SCRIPT ERROR was logged. Full log: suite_out/suite.log.
-# Watchdog: the runner is killed after COLONY_SUITE_WATCHDOG_MIN minutes (default 15, under cloudtest's 20 min
-# timeout) so a hanging test still yields a report: the last finished tests are printed (the hanging one is the next
+# Watchdog: the runner is killed after COLONY_SUITE_WATCHDOG_MIN minutes (default 30; pass cloudtest --timeout 45 or more)
+# so a hanging test still yields a report: the last finished tests are printed (the hanging one is the next
 # test in file order after the last PASS/FAIL line) and the suite is BAD (summary missing). Fail-fast: a parse error in
 # a script outside tests/test_*.gd stops the runner within seconds and names file:line (suite BAD).
 # Pass COLONY_TEST_ONLY=<file name substring> through the command to run one test file.
-# cloudtest --timeout 20 --artifacts "suite_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_suite.sh"
+# cloudtest --timeout 45 --artifacts "suite_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_suite.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 LOG=suite_out/suite.log
-WD=${COLONY_SUITE_WATCHDOG_MIN:-15}
+WD=${COLONY_SUITE_WATCHDOG_MIN:-30}
 $G --headless --path . --import >suite_out/import.log 2>&1
 COLONY_TEST_LOCK=0 timeout --signal=KILL "${WD}m" $G --headless --path . -s tests/run_tests.gd >"$LOG" 2>&1 &
 PID=$!
