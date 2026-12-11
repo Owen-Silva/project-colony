@@ -3,7 +3,9 @@ extends SceneTree
 ## city (DevCity.setup_new, v0.2.1 jobs on, Chill), stepped with real Sim.step ticks for --days game days; at
 ## --fire (game day offset, at --frac of that day, i.e. at night) it sends the command Fire all sends
 ## ({"type":"cit_crew","slots":0,"pay":unchanged}, ui/gov_screen.gd _send_crew(0, -1)) and keeps printing.
-##   godot --headless --path . -s tools/qa/probe_bank.gd -- [--seed=4242] [--days=16] [--fire=6] [--frac=85]
+##   godot --headless --path . -s tools/qa/probe_bank.gd -- [--seed=4242] [--days=16] [--fire=6] [--frac=85] [--drain=9]
+## --drain: at that day's econ day close the PROBE moves the treasury's cash to the outside world (keeps half a day's
+## public payroll), so the state must borrow from then on (bonds, interest, repay); -1 = off.
 ## Prints BANKPROBE lines: SETUP, ROW (public job rows), DAY (one per game day at sunrise), ECON (one per econ day
 ## close), FIRE, CREWTICK (town crew size changes after the fire), GONE (colonists removed), EVENT, SUMMARY, NEVER.
 ## CPU-heavy: cloud only (tools/qa/probe_bank.sh).
@@ -33,6 +35,9 @@ var rate_moves := 0
 var cond_moves := 0
 var wo_gov0 := 0
 var restr0 := 0
+var drain := -1
+var drained := false
+var start_day := 0
 
 func _arg(name: String, def: String) -> String:
 	for a in OS.get_cmdline_user_args():
@@ -100,6 +105,7 @@ func _initialize() -> void:
 	var days := _arg("days", "16").to_int()
 	var fire := _arg("fire", "6").to_int()
 	var frac := _arg("frac", "85").to_int()
+	drain = _arg("drain", "9").to_int()
 	var t0 := Time.get_ticks_msec()
 	HostColony.jobs_new_worlds = true
 	Sim.citizens_new_worlds = true
@@ -124,6 +130,7 @@ func _initialize() -> void:
 		c.cit_host.bank_places(), pp[0], pp[1], _pub_heads(), str(Array(e.gov.pub_wage))])
 	for row in e.gov.pub_jobs:
 		print("BANKPROBE ROW bldg=%d sector=%d lab=%d skl=%d pro=%d" % [int(row[0]), int(row[1]), int(row[2]), int(row[3]), int(row[4])])
+	start_day = s.day
 	var end_day: int = s.day + days
 	var fire_day: int = s.day + fire
 	var fired := false
@@ -216,6 +223,17 @@ func _initialize() -> void:
 		if eday != last_eday:
 			last_eday = eday
 			_econ_line(eday)
+			if drain >= 0 and not drained and s.day >= start_day + drain:
+				# PROBE-ONLY intervention (no sim file changed): move the treasury's cash out (to the outside world,
+				# tag MISC) down to DRAIN_LEFT of one day's public payroll, so the next bills must be borrowed.
+				drained = true
+				var lg = e.ledger
+				var keep: int = int(e.gov.public_payroll_day()) / 2
+				var amt: int = maxi(0, int(lg.bal(DE.ACC_GOV)) - keep)
+				lg.transfer(DE.ACC_GOV, DE.ACC_FOREIGN, amt, DE.Tag.MISC, 0)
+				print("BANKPROBE DRAIN eday=%d day=%d moved=%s left=%s payroll_day=%s credit_limit_gov=%s debt_gdp_bp=%d" % [
+					eday, s.day, _k(amt), _k(lg.bal(DE.ACC_GOV)), _k(int(e.gov.public_payroll_day())),
+					_k(int(e.bank.credit_limit(DE.ACC_GOV))), int(e.bank.debt_gdp_bp())])
 		if s.day != last_day:
 			last_day = s.day
 			print("BANKPROBE MS day=%d ms=%d" % [s.day, Time.get_ticks_msec() - tday])
@@ -271,13 +289,30 @@ func _econ_line(eday: int) -> void:
 	kv.append("repaid_y=" + _k(e.gov.repaid_y))
 	kv.append("arrears=" + str(b.get("arrears", "")))
 	kv.append("paid_bp=%d" % e.gov.paid_bp)
-	kv.append("ui_interest_y=" + _k(int(b.get("interest", 0))))
-	kv.append("ui_balance_ytd=" + _k(int(b.get("balance", 0))))
-	kv.append("ui_rev_ytd=" + _k(int(b.get("rev", 0))))
-	kv.append("ui_spend_ytd=" + _k(int(b.get("spend", 0))))
+	# the budget strip (ui/econ/page_levers.gd) and the advisor (page_overview.gd budget_balance_y) both use
+	# gov.budget(): PER_YEAR flows = this charter year SO FAR, labelled "a year"
+	var ry := 0
+	var sy := 0
+	for k in b.rev:
+		ry += int(b.rev[k])
+	for k in b.spend:
+		sy += int(b.spend[k])
+	var iy := int(b.get("interest", 0))
+	kv.append("ui_rev_ytd=" + _k(ry))
+	kv.append("ui_spend_ytd=" + _k(sy))
+	kv.append("ui_interest_y=" + _k(iy))
+	kv.append("ui_balance_ytd=" + _k(ry - sy - iy))
+	kv.append("day_of_year=%d" % ((e.h % DE.HOURS_PER_YEAR) / DE.HOURS_PER_DAY))
+	kv.append("econ_pop=%d" % int(e.households.pop_total()))
+	kv.append("host_pop=%d" % int(e.households.host_pop))
+	kv.append("gdp_y=" + _k(e.indicator(DE.Ind.GDP_Y)))
+	kv.append("gdp_growth_bp=%d" % e.indicator(DE.Ind.GDP_GROWTH_BP))
+	kv.append("u_bp=%d" % int(e.indicator(DE.Ind.U_BP)))
+	kv.append("migr=" + str(e.households.migration_terms()).replace(" ", ""))
+	kv.append("sat=" + str(Array(e.households.sat)).replace(" ", ""))
 	kv.append("money_I1=" + _k(lg.charter_total + lg.loans_total + lg.written_off_total))
 	kv.append("money_supply=" + _k(lg.money_supply()))
-	kv.append("cpi=%d infl_bp=%d" % [e.stats.indicator(DE.Ind.CPI), e.stats.indicator(DE.Ind.INFL_BP)])
+	kv.append("cpi=%d infl_bp=%d" % [e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.INFL_BP)])
 	kv.append("rate=%d cond=%d" % [e.bank.rate, e.bank.credit_cond])
 	kv.append("equity=" + _k(e.bank.equity()))
 	kv.append("loans_firm=" + _k(e.bank.loans_firm()))
