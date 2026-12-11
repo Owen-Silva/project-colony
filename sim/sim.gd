@@ -519,7 +519,7 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 		for st in g.coast_starts(sx, sy, 6, 900, 1280, 3):
 			var c := find_landing(st.x, st.y)
 			var lab: int = g.land_label(c.x, c.y)
-			if lab < 0 or lab != g.land_label(st.x, st.y):
+			if lab < 0 or lab != g.land_label(st.x, st.y) or not _land_ring_same(g, c, lab):
 				continue
 			if fb.x < 0:
 				fb = c
@@ -533,6 +533,18 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 		spot = find_landing(sx, sy)
 	g.home_land = g.land_label(spot.x, spot.y)
 	return spot
+
+## BIO-WIDE: the colony's crate lands up to 6 tiles from the hero (Colony.land), so a coast landing also needs the
+## corners of that 13 x 13 box on the same landmass (a landing at the very edge of a labelled area could otherwise
+## put the home on an unlabelled tile, outside home_land).
+const LAND_HOME_SLACK := 6
+func _land_ring_same(g, c: Vector2i, lab: int) -> bool:
+	for k in 4:
+		var dx := LAND_HOME_SLACK if (k & 1) == 1 else -LAND_HOME_SLACK
+		var dy := LAND_HOME_SLACK if (k & 2) == 2 else -LAND_HOME_SLACK
+		if g.land_label(c.x + dx, c.y + dy) != lab:
+			return false
+	return true
 
 func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, wide: bool = true) -> Vector2i:
 	var bad := {}

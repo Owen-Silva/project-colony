@@ -18,6 +18,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Gate = preload("res://tests/test_perf_gate.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const Climate = preload("res://sim/biomes/climate.gd")
+const Player = preload("res://sim/player.gd")
 const T = Defs.Terrain
 const B = Biomes.B
 
