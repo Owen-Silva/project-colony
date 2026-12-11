@@ -33,6 +33,7 @@ const Power = preload("res://sim/power.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: who works here (citizens worlds)
 const Orders = preload("res://sim/orders.gd")                 # lane fix-screens: idle_parts (read-only can_work)
 const DC = preload("res://sim/citizens/defs_cit.gd")          # lane fix-screens: DC.Job.NONE = resting
+const ArmsMarketPanel = preload("res://ui/arms_market_panel.gd")   # v0.2.1 L20: a private arms shop's lines
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -669,9 +670,19 @@ func show_building(sim, id: int) -> void:
 	panel.visible = true
 	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
-	_info.text = "\n".join(building_lines(sim, b))
+	# v0.2.1 L20: a family's arms workshop is private: no recipe, staffing or automation the government can't set,
+	# just who it sells to and its open deals with the armoury.
+	var arms_shop: bool = b.done and ArmsMarketPanel.is_private_shop(b)
+	if arms_shop:
+		_info.text = "\n".join(ArmsMarketPanel.shop_lines(c, b))
+		auto.visible = false
+	else:
+		_info.text = "\n".join(building_lines(sim, b))
 	# Lane pub-priv: citizens worlds lead with who owns it (public / Family N's); unchanged with citizens off.
 	_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
+	if arms_shop and not _info.text.begins_with("Private - "):
+		# v0.2.1 L20: a family shop always says whose it is (the ownership line above only shows with citizens on)
+		_info.text = OwnMarks.PRIVATE_LINE % ArmsMarketPanel.family_n(sim, int(b.own)) + "\n" + _info.text
 	var al := alert_line(sim, b)
 	if _alert.text != al:
 		_alert.text = al
@@ -682,9 +693,9 @@ func show_building(sim, id: int) -> void:
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
-	_workers_row.visible = b.done and cap > 0 and not cit_on
+	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop
 	_workers_label.text = " %d / %d " % [b.workers, cap]
-	_show_crew(sim, b, b.done and cap > 0 and cit_on)
+	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
