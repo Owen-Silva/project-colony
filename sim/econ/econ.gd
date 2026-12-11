@@ -500,6 +500,8 @@ func apply_command(cmd: Dictionary, p_sim) -> String:
 		sim = p_sim
 	var r := _dispatch(ty, c)
 	sim = prev_sim
+	if r == "":
+		_snap_dirty = true                # v0.2.0 bug 2: early-return levers (shares, award, privatize) refresh the UI too
 	if c.has("by") and r == "":
 		news.log(DE.NewsKind.OFFICIAL_DECISION, int(c.by), DE.Cause.OFFICIAL, 0, CE.TYPES.find(ty), 0)
 	return r

@@ -206,6 +206,7 @@ func open(sim = null) -> void:
 		_stale[id] = true
 	set_process(true)
 	_poll()
+	_place_toast()
 
 func close() -> void:
 	if not _open:
@@ -215,6 +216,7 @@ func close() -> void:
 	confirm.visible = false
 	_pending = {}
 	set_process(false)
+	_place_toast()
 	closed.emit()
 
 func toggle(sim = null) -> void:
@@ -397,10 +399,23 @@ func _build_toast() -> void:
 func show_toast(text: String) -> void:
 	toast_label.text = text
 	toast.visible = true
-	toast.reset_size()
-	toast.position = Vector2((toast.get_parent() as Control).size.x * 0.5 - toast.size.x * 0.5, GameTheme.px(40))
+	_place_toast()
 	_toast_t = TOAST_S
 	set_process_internal(true)
+
+## v0.2.0 QA bug 6: never over the tab row or the HUD's resource row. Open: at the bottom of the panel (over the
+## status line); closed: centred above the bottom bars (health / hotbar, survival_hud.gd: 76 art px up).
+func _place_toast() -> void:
+	if toast == null or not toast.visible:
+		return
+	toast.reset_size()
+	var view := (toast.get_parent() as Control).size
+	var y := view.y - toast.size.y - GameTheme.px(80)
+	if _open and panel != null:      # the centred panel's bottom, from its min size (its rect lags a frame on open)
+		var top := GameTheme.px(TOP_ART)
+		var end := top + (view.y - top + panel.get_combined_minimum_size().y) * 0.5
+		y = minf(end, view.y) - toast.size.y - GameTheme.px(4)
+	toast.position = Vector2(view.x * 0.5 - toast.size.x * 0.5, maxf(y, 0.0))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_INTERNAL_PROCESS:
@@ -447,8 +462,7 @@ func scan_news(s: Dictionary) -> String:
 func _rescale() -> void:
 	if center != null:
 		center.offset_top = GameTheme.px(TOP_ART)
-	if toast != null and toast.visible:
-		toast.reset_size()
+	_place_toast()
 
 func _unhandled_key_input(e: InputEvent) -> void:
 	if not _open or not e.is_pressed() or (e as InputEventKey).echo:
