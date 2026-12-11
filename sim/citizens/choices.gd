@@ -119,6 +119,33 @@ func review(c, h: int, tick: int) -> int:
 	_c = null
 	return made
 
+## Lane v021-citperf (jobs on): one phase of a phased review (citizens._phased_step), on a fresh snapshot. Phases:
+## 1 housing, 2 the work pass, 3 the project pick (only with no plan), 4 the new project's work pass, 5 the owner
+## review. Returns the next phase, or 0 when the review is done.
+func review_phase(c, h: int, tick: int, ph: int) -> int:
+	_c = c
+	_snapshot(h)
+	_needs(-1)
+	_values()
+	var nx := 0
+	match ph:
+		1:
+			if c.hh.housing != null:
+				c.hh.housing.review(c, self, h, tick)
+			nx = 2
+		2:
+			_work_pass(tick)
+			nx = 3
+		3:
+			nx = 4 if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick) else 5
+		4:
+			_work_pass(tick)
+			nx = 5
+		_:
+			c.jobs.owner_review(c, self, h, maxi(v[FOOD], int(DC.BASE_VP[FOOD])), int(c.host.cit_day()))
+	_c = null
+	return nx
+
 ## Values only (market day offers and wants use the same numbers as the review).
 func value_snapshot(c, h: int) -> void:
 	_c = c
