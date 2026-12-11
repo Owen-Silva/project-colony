@@ -27,6 +27,7 @@ const Walls = preload("res://sim/army/walls.gd")
 const ART = preload("res://game/art/army_art.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
 const Marks = preload("res://ui/arms_marks.gd")
+const MarketPanel = preload("res://ui/arms_market_panel.gd")
 
 const HEADING := Color("#5e3424")
 const DIM := Color("#7d5c47")
@@ -76,6 +77,7 @@ var _ord_item := -1                  # Arms tab: item for a new public order (-1
 var _ord_n := 10                     # Arms tab: count for a new order
 var _ord_keep := 0                   # Arms tab: "keep N in stock" for a new order
 var market_slot: VBoxContainer       # Arms tab: L20's ArmsMarketPanel goes in here (kept across rebuilds)
+var market                           # ui/arms_market_panel.gd inside market_slot (keeps its request form)
 static var _icons := {}              # "unit|pid" -> Texture2D (class icons, baked once)
 
 func _init() -> void:
@@ -140,6 +142,9 @@ func _init() -> void:
 	market_slot.name = "ArmsMarketPanel"   # L20 hosts ui/arms_market_panel.gd here; empty until then
 	market_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(market_slot, 2)
+	market = MarketPanel.new()
+	market.command.connect(func(x): command.emit(x))
+	market_slot.add_child(market)
 	var foot := Label.new()
 	foot.text = "Esc to close"
 	GameTheme.set_font(foot, 1)
@@ -241,9 +246,20 @@ func _refresh(force: bool) -> void:
 	refreshes += 1
 	var sig := _signature()
 	if not force and sig == _sig:
+		_sync_market(false)
 		return
 	_sig = sig
 	_rebuild()
+	_sync_market(force)
+
+## The arms market panel keeps its own signature (offers, requests, bids, deals, its form): cheap when unchanged.
+func _sync_market(force: bool) -> void:
+	if tab != T_ARMS or market == null or sim == null or _colony() == null:
+		return
+	if market.styles != _styles:
+		market.styles = _styles
+		force = true
+	market.sync(sim, me, _makeable(), force)
 
 static func _mix(h: int, v: int) -> int:
 	return (h * 31 + v) & 0x3fffffffffff
