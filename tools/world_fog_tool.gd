@@ -51,6 +51,8 @@ var fogm := "cache"
 var _parts := {}                # view bench: part -> PackedFloat64Array of per-frame us (world_fog.us_*)
 var _bt0 := 0
 var _bd0 := 0
+var _btl := 0                   # view bench: bake_texels at the last frame (per-frame texels)
+var _worst := []                # view bench: [fog us, plan, paint, blit, texels] of the worst fog frame
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -239,6 +241,11 @@ func _view_frame(_d: float) -> bool:
 					if not _parts.has(k):
 						_parts[k] = PackedFloat64Array()
 					_parts[k].append(float(wf.get(k)))
+			if wf.get("bake_texels") != null:
+				var tx: int = wf.bake_texels - _btl
+				_btl = wf.bake_texels
+				if _worst.is_empty() or wf.last_usec > _worst[0]:
+					_worst = [wf.last_usec, wf.us_plan, wf.us_paint, wf.us_blit, tx]
 	_last = now
 	if _phase == 0:
 		if wf != null:
@@ -257,6 +264,7 @@ func _view_frame(_d: float) -> bool:
 			if wf != null and wf.get("bake_texels") != null:
 				_bt0 = wf.bake_texels
 				_bd0 = wf.blit_draws
+				_btl = wf.bake_texels
 		return false
 	var tps := 1.5 / vz
 	s.hero_x = int(_x0 + _t * tps * Defs.SUB)
@@ -277,6 +285,9 @@ func _view_frame(_d: float) -> bool:
 				ln += " %s=%.1f/p99=%.0f/max=%.0f" % [k.substr(3), _mean(a), _pct(a, 0.99), a[a.size() - 1]]
 			ln += " bake_texels_per_frame=%.0f blit_draws=%d" % [float(wf.bake_texels - _bt0) / maxi(1, f.size()), wf.blit_draws - _bd0]
 			print(ln)
+		if not _worst.is_empty():
+			print("WFT WORST tag=%s zoom=%.2f fog=%s us=%d plan=%d paint=%d blit=%d texels=%d" % [tag, vz, fogm,
+				_worst[0], _worst[1], _worst[2], _worst[3], _worst[4]])
 		return true
 	return false
 

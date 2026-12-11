@@ -361,6 +361,38 @@ func _sched(n: Rect2i) -> void:
 	_later = rest.slice(k)
 
 ## nb minus ov (ov inside nb) as up to 4 strips.
+## Pieces painted the same frame -> fewer, bigger rects (fewer draw calls): joins side-by-side pieces of one row
+## (same y and height, touching), then stacked runs (same x and width, touching). Same texels painted.
+static func _coalesce(rs: Array[Rect2i]) -> Array[Rect2i]:
+	if rs.size() < 2:
+		return rs
+	var a := rs.duplicate()
+	a.sort_custom(func(p: Rect2i, q: Rect2i) -> bool:
+		if p.position.y != q.position.y: return p.position.y < q.position.y
+		if p.size.y != q.size.y: return p.size.y < q.size.y
+		return p.position.x < q.position.x)
+	var h: Array[Rect2i] = []
+	for r: Rect2i in a:
+		if not h.is_empty():
+			var l: Rect2i = h[h.size() - 1]
+			if l.position.y == r.position.y and l.size.y == r.size.y and l.end.x == r.position.x:
+				h[h.size() - 1] = Rect2i(l.position, Vector2i(r.end.x - l.position.x, l.size.y))
+				continue
+		h.append(r)
+	h.sort_custom(func(p: Rect2i, q: Rect2i) -> bool:
+		if p.position.x != q.position.x: return p.position.x < q.position.x
+		if p.size.x != q.size.x: return p.size.x < q.size.x
+		return p.position.y < q.position.y)
+	var v: Array[Rect2i] = []
+	for r: Rect2i in h:
+		if not v.is_empty():
+			var l: Rect2i = v[v.size() - 1]
+			if l.position.x == r.position.x and l.size.x == r.size.x and l.end.y == r.position.y:
+				v[v.size() - 1] = Rect2i(l.position, Vector2i(l.size.x, r.end.y - l.position.y))
+				continue
+		v.append(r)
+	return v
+
 static func _minus(nb: Rect2i, ov: Rect2i) -> Array[Rect2i]:
 	var out: Array[Rect2i] = []
 	if ov.position.y > nb.position.y:
@@ -472,7 +504,7 @@ func _bake() -> void:
 	_clr_rects.clear()
 	for q in 4:
 		(_pieces[q] as Array).clear()
-	for r: Rect2i in _pend:
+	for r: Rect2i in _coalesce(_pend):
 		var p := r.intersection(_B)
 		if not p.has_area():
 			continue
