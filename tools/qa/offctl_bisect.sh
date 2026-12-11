@@ -15,6 +15,12 @@ for b in $SHAS; do
 	echo "CONTROL_TREE $b"
 	if git clone -q https://github.com/Owen-Silva/project-colony.git "$d" && git -C "$d" checkout -q -f "$b"; then
 		[ -x "$ABS/Godot_v4.7.2-stable_linux.x86_64" ] && cp "$ABS/Godot_v4.7.2-stable_linux.x86_64" "$d/"
+		if [ ! -f "$d/tools/qa/cloud_cit_jobs.sh" ]; then   # a lane commit from before the soak: this tree's soak + tool
+			mkdir -p "$d/tools/qa"
+			cp tools/qa/cloud_cit_jobs.sh tools/qa/cit_jobs_check.gd "$d/tools/qa/"
+			cp tools/cit_jobs_measure.gd "$d/tools/"
+			echo "CONTROL_$b (soak, measure tool and checker copied from this tree)"
+		fi
 		(cd "$d" && SEEDS="$SEEDS" UNIT=0 bash tools/qa/cloud_cit_jobs.sh 2>&1 | sed "s/^/CONTROL_$b /")
 	else
 		echo "CONTROL_$b checkout FAILED"
