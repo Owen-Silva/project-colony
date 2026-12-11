@@ -12,6 +12,8 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Families = preload("res://sim/families.gd")
+const Schools = preload("res://sim/citizens/schools.gd")
 
 const BUSINESS_TRY := ["woodcutter", "forager", "farm", "quarry"]
 const HIRE_WAGE := 6
@@ -38,8 +40,12 @@ func _json(s) -> String:
 
 ## The first free spot for a family business near the landing: [bid, kind] (0 = none found). Owned by `own`, done.
 func _business(s, own: int) -> Array:
+	return _place_owned(s, own, BUSINESS_TRY)
+
+## The first of `kinds` that fits near the landing, owned by `own` and finished: [bid, kind] (0 = none found).
+func _place_owned(s, own: int, kinds: Array) -> Array:
 	var c = s.colony
-	for kind in BUSINESS_TRY:
+	for kind in kinds:
 		for off: Vector2i in c._rings(14):
 			if maxi(absi(off.x), absi(off.y)) < 3:
 				continue
@@ -220,10 +226,11 @@ func test_jobs_host_study(t) -> void:
 	a.x = p.x * Defs.SUB + Defs.SUB / 2
 	a.y = p.y * Defs.SUB + Defs.SUB / 2
 	t.check(c.cit_host._study(a, school), "_study handles the student")
-	t.check(int(a.wait) == HostColony.STUDY_SIT and int(a.get("wk", 0)) == HostColony.STUDY_SIT,
-		"at school: sits %d ticks, counted %d" % [int(a.wait), int(a.get("wk", 0))])
-	t.check(c.cit_host.cit_take_worked(aid) == HostColony.STUDY_SIT and c.cit_host.cit_take_worked(aid) == 0,
-		"cit_take_worked takes the attended ticks once")
+	var credit: int = HostColony.STUDY_SIT / DC.WORK_DAY_DIV
+	t.check(int(a.wait) == HostColony.STUDY_SIT and int(a.get("wk", 0)) == credit,
+		"at school: sits %d ticks, counted %d (credit %d per sit)" % [int(a.wait), int(a.get("wk", 0)), credit])
+	t.check(c.cit_host.cit_take_worked(aid) == credit and c.cit_host.cit_take_worked(aid) == 0,
+		"cit_take_worked takes the attended credit once")
 	# Away from it: a walk to the lowest ring tile, nothing counted.
 	a.x = (int(b.x) + Defs.WORLD_W / 2) % Defs.WORLD_W * Defs.SUB
 	a.wait = 0
@@ -350,3 +357,235 @@ func test_jobs_host_off_is_plain(t) -> void:
 	t.check(s2.state_hash() == h2, "jobs_after_load is idempotent")
 	_steps(s2, 600)
 	t.check(s2.colony.cit.check_ledger() == "", "switched-on world runs with the ledger holding")
+
+# --- Lane v021-hooks: the hooks left by J3a / H1 / J6, and the work-day unit ---------------------------------------
+
+## The lowest-id finished public building (own 0): stands in for a school or clinic row (0 = none).
+func _public_bid(c) -> int:
+	for bb in c.buildings:
+		if bool(bb.done) and int(bb.get("own", 0)) == 0:
+			return int(bb.id)
+	return 0
+
+## Registers building bid as a jobs building of `kind` in schools, staffed by one (seat / clinic room). Row or -1.
+func _row_as(c, bid: int, kind: String) -> int:
+	var sc = c.cit.schools
+	if sc == null or bid <= 0:
+		return -1
+	sc.on_building_done(c.cit, bid, kind)
+	var i: int = sc._row(bid)
+	if i >= 0:
+		sc.staff[i] = 1
+	return i
+
+## An adult (ls 0) in a household, not crew, standing free (a.b 0, nothing carried), ascending aid, not in `skip`.
+func _free_adult(c, skip: Array) -> int:
+	var ids: Array = []
+	for a in c.agents:
+		ids.append(int(a.id))
+	ids.sort()
+	for aid in ids:
+		var a = c.agent(aid)
+		if int(a.get("ls", 1)) == 0 and int(a.get("gov", 0)) == 0 and int(a.b) == 0 and int(a.carry) < 0 \
+				and c.cit.household_of(aid) > 0 and not skip.has(aid):
+			return aid
+	return 0
+
+## Sum of aid's worked ticks over every skill (skills.wt) plus the host's untaken counter (a.wk).
+func _worked_total(c, aid: int) -> int:
+	var sk = c.cit.sk
+	var n := 0
+	if aid < sk.n:
+		for s in DC.SK_COUNT:
+			n += int(sk.wt[aid * DC.SK_COUNT + s])
+	var a = c.agent(aid)
+	return n + (int(a.get("wk", 0)) if a != null else 0)
+
+## J3a item 1 / J6: Colony.hurt asks families.clinic_save before a HARD kill, jobs on only. A staffed clinic with a
+## doctor saves CLINIC_SAVE_PCT x 2 % of deaths that are not old age (hp 1, down) and counts the clinic_saves stat;
+## with jobs off the same world kills every time and counts nothing. Deferred kills (hurt's defer), hp restored after.
+func test_jobs_host_clinic_save(t) -> void:
+	for jobs in [true, false]:
+		var s = _world(21, jobs)
+		var c = s.colony
+		_steps(s, 900)
+		t.check(bool(c.cit_jobs) == jobs, "jobs %s: colony.cit_jobs %s" % [jobs, c.cit_jobs])
+		c.difficulty = Defs.Difficulty.HARD
+		var bid := _public_bid(c)
+		if jobs:
+			var i := _row_as(c, bid, "clinic")
+			t.check(i >= 0, "a public building (%d) stands in for a clinic" % bid)
+			if i < 0:
+				return
+			c.cit.schools.doc[i] = 1
+			t.check(c.cit.schools.clinic_save_pct() == Schools.CLINIC_SAVE_PCT * 2, "a doctor doubles the save chance (%d %%)" %
+				c.cit.schools.clinic_save_pct())
+		var tried := 0
+		var saved := 0
+		var down_ok := true
+		var old_saved := 0
+		for _r in 6:
+			for a in c.agents.duplicate():
+				var hp0: int = int(a.hp)
+				var d0: bool = bool(a.down)
+				if hp0 <= 0:
+					continue
+				tried += 1
+				if not c.hurt(a, hp0 + 5, "wolves", true):
+					saved += 1
+					down_ok = down_ok and int(a.hp) == 1 and bool(a.down)
+				a.hp = hp0
+				a.down = d0
+				if not c.hurt(a, hp0 + 5, "old age", true):
+					old_saved += 1
+				a.hp = hp0
+				a.down = d0
+			s.step()
+		var stat: int = int(c.cit.stats().get("clinic_saves", 0))
+		print("CITJOBSHOST clinic jobs %s: tried %d saved %d old-age saved %d stat %d" % [jobs, tried, saved, old_saved, stat])
+		t.check(tried >= 12, "enough deaths tried (%d)" % tried)
+		t.check(old_saved == 0, "old age is never saved (%d)" % old_saved)
+		t.check(stat == saved, "clinic_saves counts every save (stat %d, saved %d)" % [stat, saved])
+		if jobs:
+			t.check(saved > 0 and saved < tried and down_ok, "jobs on: the clinic saves some, not all, as down at hp 1 (%d of %d)" % [saved, tried])
+		else:
+			t.check(saved == 0, "jobs off: no clinic call, every hard death kills (%d saved)" % saved)
+
+## J3a items 3 + 4: cit_agent carries "born", so a newborn is not seated at school and a child of school age is
+## (child Job.STUDY at the school). Then the work-day unit under the colony host: over one game day the seated child
+## and an adult student each count about DC.WORK_DAY (one school day), and the working adults' worked ticks a day
+## (every skill's wt + a.wk) sit around WORK_DAY too, so skills grow at the design rate (XP_DAY at WORK_DAY worked).
+## Prints CITWORKDAY (worked ticks per game day, by job and building kind).
+func test_jobs_host_work_day_unit(t) -> void:
+	var s = _world(22, true)
+	var c = s.colony
+	var cit = c.cit
+	_steps(s, 900)
+	t.check(c.cit_jobs, "jobs on after the landing")
+	var sc = cit.schools
+	var school := _public_bid(c)
+	var row := _row_as(c, school, "school")
+	t.check(row >= 0, "a public building (%d) stands in for the school" % school)
+	var parent_id := 0
+	for aid in cit.hh.ids():
+		for m in cit.hh.members[aid]:
+			var pa = c.agent(int(m))
+			if pa != null and parent_id == 0 and int(pa.get("ls", 1)) == 0 and int(pa.get("sh", 0)) != 0:
+				parent_id = int(m)
+	t.check(parent_id > 0, "a parent with a home (%d)" % parent_id)
+	if row < 0 or parent_id <= 0:
+		return
+	var n0: int = c.agents.size()
+	c.families._birth(c, [0, int(c.agent(parent_id).sh), parent_id])
+	t.check(c.agents.size() == n0 + 1, "a child was born")
+	if c.agents.size() != n0 + 1:
+		return
+	var kid = c.agents[c.agents.size() - 1]
+	var kid_id: int = int(kid.id)
+	var ca: Dictionary = c.cit_host.cit_agent(kid_id)
+	t.check(int(ca.get("ls", 0)) == Families.CHILD and ca.has("born") and int(ca.born) == int(kid.born),
+		"cit_agent carries the child's born tick (%s)" % str(ca.get("born", "-")))
+	var day: int = int(c.cit_host.cit_day())
+	sc._enrol_child(cit, kid_id, day)
+	t.check(sc.seat_of(kid_id) == 0 and int(kid.get("job", 0)) != DC.Job.STUDY, "a newborn is not seated at school")
+	kid.born = int(c.tick) - (Schools.SCHOOL_AGE_DAYS + 1) * Defs.DAY_TICKS
+	sc._enrol_child(cit, kid_id, day)
+	t.check(sc.seat_of(kid_id) == school and int(kid.get("job", 0)) == DC.Job.STUDY and int(kid.get("jt", 0)) == school,
+		"a child of school age is seated, child Job.STUDY at the school (seat %d job %d jt %d)" % [
+		sc.seat_of(kid_id), int(kid.get("job", 0)), int(kid.get("jt", 0))])
+	var adult := _free_adult(c, [parent_id])
+	t.check(adult > 0, "an adult student (%d)" % adult)
+	if adult <= 0 or sc.seat_of(kid_id) != school:
+		return
+	sc._seat(cit, adult, row, DC.CRED_SCHOOL, false, day)
+	t.check(int(c.agent(adult).get("job", 0)) == DC.Job.STUDY, "the adult studies (Job.STUDY)")
+	kid.erase("wk")
+	c.agent(adult).erase("wk")
+	var lw0: int = sc._wt(cit, adult)
+	var lv0: int = cit.sk.level(kid_id, DC.SK_LEARN)
+	var base := {}
+	for a in c.agents:
+		if int(a.get("ls", 1)) == 0 and int(a.id) != adult:
+			base[int(a.id)] = _worked_total(c, int(a.id))
+	_steps(s, Defs.DAY_TICKS)                       # one whole game day: one working day whatever the start
+	kid = c.agent(kid_id)
+	var kid_n: int = (int(sc.att[kid_id]) + int(kid.get("wk", 0))) if kid != null and sc.seat_of(kid_id) == school else -1
+	var ad = c.agent(adult)
+	var ad_seated: bool = ad != null and sc.seat_of(adult) == school and int(ad.get("job", 0)) == DC.Job.STUDY
+	var ad_n: int = (sc._wt(cit, adult) - lw0 + int(ad.get("wk", 0))) if ad != null else -1
+	var lv1: int = cit.sk.level(kid_id, DC.SK_LEARN) if kid != null else -1
+	t.check(kid_n >= DC.WORK_DAY / 2 and kid_n <= DC.WORK_DAY * 3 / 2,
+		"the child completes about one school day in a game day: %d of WORK_DAY %d" % [kid_n, DC.WORK_DAY])
+	t.check(lv1 > lv0, "the child's Learning grows at school (%d -> %d)" % [lv0, lv1])
+	if ad_seated:
+		t.check(ad_n >= DC.WORK_DAY / 2 and ad_n <= DC.WORK_DAY * 3 / 2,
+			"the adult student completes about one school day in a game day: %d of %d" % [ad_n, DC.WORK_DAY])
+	# Working adults: worked ticks over the day, by job / building kind.
+	var by := {}
+	var vals: Array = []
+	for aid in base:
+		var a = c.agent(int(aid))
+		if a == null:
+			continue
+		var n: int = _worked_total(c, int(aid)) - int(base[aid])
+		if n <= 0:
+			continue
+		var bk: String = String(c.building(int(a.b)).kind) if int(a.b) != 0 and c.building(int(a.b)) != null else "-"
+		var key := "job%d/%s" % [int(a.get("job", 0)), bk]
+		if not by.has(key):
+			by[key] = []
+		by[key].append(n)
+		vals.append(n)
+	vals.sort()
+	var med: int = int(vals[vals.size() / 2]) if not vals.is_empty() else 0
+	var parts: Array = []
+	var keys: Array = by.keys()
+	keys.sort()
+	for k in keys:
+		var v: Array = by[k]
+		v.sort()
+		parts.append("%s n%d med %d [%d..%d]" % [k, v.size(), int(v[v.size() / 2]), int(v[0]), int(v[v.size() - 1])])
+	print("CITWORKDAY seed 22: WORK_DAY %d; child student %d, adult student %d (seated %s); workers n%d median %d (%d permille of a design day, xp/day at level 0: %d); %s" % [
+		DC.WORK_DAY, kid_n, ad_n, ad_seated, vals.size(), med, med * 1000 / DC.WORK_DAY, DC.XP_DAY * med / DC.WORK_DAY, ", ".join(PackedStringArray(parts))])
+	t.check(vals.size() > 0, "working adults logged worked ticks over the day (%d)" % vals.size())
+	t.check(med >= DC.WORK_DAY / 3 and med <= DC.WORK_DAY * 3,
+		"a working adult's day is about one design day of skill growth: median %d worked vs WORK_DAY %d" % [med, DC.WORK_DAY])
+	t.check(cit.check_ledger() == "", "claims ledger after the school day")
+
+## H1 hook 2: a home finished by a family with a housebuilder plan (housing.plan_started spec) goes on the housing
+## registry and the family keeps its old home; a home finished without one is moved into (the old switch).
+func test_jobs_host_housebuilder_keeps_home(t) -> void:
+	var s = _world(23, true)
+	var c = s.colony
+	var cit = c.cit
+	_steps(s, 900)
+	var hs = cit.hh.housing
+	t.check(c.cit_jobs and hs != null, "jobs on, housing on")
+	if hs == null:
+		return
+	var own: int = cit.hh.ids()[0]
+	var p1: Array = _place_owned(s, own, ["shelter", "house"])
+	var b1: int = int(p1[0])
+	t.check(b1 > 0 and cit.hh.home[own] == b1, "a plain home build: family %d moves into %s %d (home %d)" % [
+		own, p1[1], b1, cit.hh.home[own]])
+	if b1 <= 0:
+		return
+	var n0: int = hs.n_spec
+	hs.plan_started(own, b1, true)
+	var p2: Array = _place_owned(s, own, ["shelter", "house"])
+	var b2: int = int(p2[0])
+	t.check(b2 > 0 and b2 != b1, "a housebuilder's house finished (%s %d)" % [p2[1], b2])
+	if b2 <= 0:
+		return
+	t.check(cit.hh.home[own] == b1, "the family keeps its old home %d (home %d)" % [b1, cit.hh.home[own]])
+	var moved := 0
+	for m in cit.hh.members[own]:
+		var a = c.agent(int(m))
+		if a != null and int(a.get("sh", 0)) == b2:
+			moved += 1
+	t.check(moved == 0, "no member sleeps in the new house (%d)" % moved)
+	t.check(hs.has_house(b2) and hs.owner_of(b2) == own and hs.n_spec == n0 + 1,
+		"the new house is on the registry, owned by the family (n_spec %d -> %d)" % [n0, hs.n_spec])
+	t.check(hs.check(cit) == "" and cit.check_ledger() == "", "housing and the ledger check out")
+	_steps(s, 300)
+	t.check(cit.hh.home[own] == b1 and hs.has_house(b2), "still so after 300 ticks")
