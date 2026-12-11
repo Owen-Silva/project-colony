@@ -67,6 +67,34 @@ var offscreen := false         # currently drawing through _tvp
 var _tvp: SubViewport
 var _tview: Sprite2D
 
+# Far-view cache (v021-farzoom): below FAR_ZOOM the terrain shader ran once per screen pixel every frame,
+# though at those zooms only the water moves (foam near shores, the sway on the deep-shelf edge). Instead this
+# node's canvas item is re-parented into _fw, a World2D drawn only by FAR_TILE x FAR_TILE SubViewports that
+# each hold one world-aligned square of the view at screen resolution (FarTile; a Sprite2D under _fhold, right
+# above this node, puts it back at 1/zoom scale). A tile renders once when it appears or its chunks change
+# (build, refill, fog, roads, deposits) and every zoom change drops them all; on-screen tiles whose chunks
+# have moving water (_fanim) are re-rendered a few at a time, so each refreshes every far_period() frames
+# (>= FAR_REFRESH_FRAMES, ~FAR_MAX_HZ). Panning slides the tiles; FAR_MARGIN screen px of tiles around the
+# view are pre-rendered (FAR_PREFETCH per frame). At zoom >= FAR_ZOOM nothing changes.
+const FAR_ZOOM := 1.0
+const FAR_TILE := 256
+const FAR_MARGIN := 96.0
+const FAR_PREFETCH := 2
+const FAR_REFRESH_FRAMES := 3
+const FAR_MAX_HZ := 15.0
+const GROUND_PAD := 16.0         # world px a road join / deposit may draw past its chunk
+var farcache_on := true        # false: draw direct below 1x as before (A/B, tests)
+var far := false               # currently drawing through the far tiles
+var far_renders := 0           # tile renders so far (tests / bench)
+var far_drops := 0             # whole-cache drops (zoom changes, far mode off)
+var _fw: World2D
+var _fhold: Node2D
+var _ftiles := {}              # unwrapped tile key -> FarTile
+var _fpool: Array = []
+var _fanim := {}               # chunk key -> its terrain moves at far zoom (lazy; erased on refill/release)
+var _fkind := PackedByteArray()   # id byte -> 0 land, 1 shelf water, 2 deep water (for _fanim)
+var _fkind_of: ShaderMaterial
+
 # Background terrain generation (perf lane): World.get_chunk generates on the main thread (2.5-6 ms on the
 # laptop, the biggest single frame spike while walking). The renderer pre-generates the chunks it will need
 # (the view + PREFETCH chunks around it) one at a time on a WorkerThreadPool task with its OWN WorldGen
@@ -246,12 +274,17 @@ func set_origin(ox: float, oy: float) -> void:
 	origin_y = oy
 	for k in _live:
 		_live[k].position = _chunk_pos(k)
+	for t in _ftiles:
+		_far_place(_ftiles[t])                     # same world square: only the local placement moves
 	if objects != null:
 		objects.set_origin(ox, oy)
 
 func set_zoom(z: float) -> void:
+	if z != zoom:
+		_far_drop()
 	zoom = z
 	_set_offscreen(offscreen_on and z >= OFFSCREEN_ZOOM)
+	_set_far(farcache_on and z < FAR_ZOOM)
 	_base.set_shader_parameter("zoom", z)
 	for k in _live:
 		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
@@ -421,6 +454,12 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 		Ambient.view_biome = 0
 	if offscreen:
 		_place_offscreen(Vector2(center_x - origin_x, center_y - origin_y), view)
+	if far != (farcache_on and zoom < FAR_ZOOM):
+		_set_far(not far)
+	if far:
+		_fhold.visible = visible                   # a hidden terrain node (bench A/B) hides its tiles too
+		if visible:
+			_far_update(center_x, center_y, view)
 
 func _set_offscreen(on: bool) -> void:
 	if on == offscreen or not is_inside_tree():
@@ -443,8 +482,220 @@ func _set_offscreen(on: bool) -> void:
 		get_parent().move_child(_tview, get_index() + 1)
 	offscreen = on
 	_tview.visible = on
-	var parent: RID = _tvp.find_world_2d().canvas if on else get_parent().get_canvas_item()
+	_reparent()
+
+## Where this node's canvas item draws: the art-resolution buffer, else the far tiles' world, else the world.
+func _reparent() -> void:
+	var parent: RID = get_parent().get_canvas_item()
+	if offscreen:
+		parent = _tvp.find_world_2d().canvas
+	elif far:
+		parent = _fw.canvas
 	RenderingServer.canvas_item_set_parent(get_canvas_item(), parent)
+
+# --- Far-view cache ---------------------------------------------------------------------------------
+
+class FarTile:
+	var key := Vector2i.ZERO
+	var spr: Sprite2D
+	var vp: SubViewport
+	var dirty := true
+	var anim := false
+	var last := -1000000                           # process frame of the last render
+
+func _set_far(on: bool) -> void:
+	if on == far or not is_inside_tree():
+		return
+	if on and _fw == null:
+		_fw = World2D.new()
+		_fhold = Node2D.new()
+		_fhold.name = "FarView"
+		get_parent().add_child(_fhold)
+		get_parent().move_child(_fhold, get_index() + 1)
+	far = on
+	if not on:
+		_far_drop()
+	_fhold.visible = on
+	_reparent()
+
+## Frames between two renders of a moving-water tile: ~FAR_MAX_HZ, never more often than FAR_REFRESH_FRAMES.
+func far_period() -> int:
+	return maxi(FAR_REFRESH_FRAMES, ceili(Engine.get_frames_per_second() / FAR_MAX_HZ))
+
+## Every tile back to the pool (zoom change / far off): the next update renders the view afresh.
+func _far_drop() -> void:
+	if _ftiles.is_empty():
+		return
+	far_drops += 1
+	for t in _ftiles.keys():
+		_far_free(t)
+
+func _far_free(t: Vector2i) -> void:
+	var ft: FarTile = _ftiles[t]
+	_ftiles.erase(t)
+	ft.spr.visible = false
+	_fpool.append(ft)
+
+func _far_new(t: Vector2i) -> FarTile:
+	var ft: FarTile
+	if _fpool.is_empty():
+		ft = FarTile.new()
+		ft.vp = SubViewport.new()
+		ft.vp.size = Vector2i(FAR_TILE, FAR_TILE)
+		ft.vp.world_2d = _fw
+		ft.vp.transparent_bg = true                # outside the world rows: the window's clear colour, as before
+		ft.vp.disable_3d = true
+		ft.vp.gui_disable_input = true
+		ft.vp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		ft.vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		ft.spr = Sprite2D.new()
+		ft.spr.centered = false
+		ft.spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ft.spr.add_child(ft.vp)
+		_fhold.add_child(ft.spr)
+		ft.spr.texture = ft.vp.get_texture()
+	else:
+		ft = _fpool.pop_back()
+		ft.spr.visible = true
+	ft.key = t
+	ft.dirty = true
+	ft.last = -1000000
+	_far_place(ft)
+	_ftiles[t] = ft
+	return ft
+
+## Tile t = the world square from t * FAR_TILE / zoom (unwrapped world px), drawn at screen resolution.
+func _far_place(ft: FarTile) -> void:
+	var lo := Vector2(ft.key) * (FAR_TILE / zoom) - Vector2(origin_x, origin_y)
+	ft.spr.position = lo
+	ft.spr.scale = Vector2.ONE / zoom
+	ft.vp.canvas_transform = Transform2D(0.0, Vector2(zoom, zoom), 0.0, -lo * zoom)
+
+func _far_render(ft: FarTile, frame: int) -> void:
+	if ft.dirty:
+		ft.anim = _far_anim(ft.key)
+	ft.dirty = false
+	ft.last = frame
+	ft.vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	far_renders += 1
+
+## Keep the tiles of the view + FAR_MARGIN; render new / changed on-screen ones now, FAR_PREFETCH margin ones
+## per frame, and the oldest moving-water ones so each refreshes about every far_period() frames.
+func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
+	var tw := FAR_TILE / zoom
+	var vis := Rect2(Vector2(center_x, center_y) - view * 0.5, view)
+	var keep := vis.grow(FAR_MARGIN / zoom)
+	var rows := ceili(Defs.WORLD_HEIGHT_CHUNKS * CHUNK_PX / tw) - 1
+	var tx0 := floori(keep.position.x / tw)
+	var tx1 := floori(keep.end.x / tw)
+	var ty0 := maxi(floori(keep.position.y / tw), 0)
+	var ty1 := mini(floori(keep.end.y / tw), rows)
+	for t: Vector2i in _ftiles.keys():
+		if t.x < tx0 - 1 or t.x > tx1 + 1 or t.y < ty0 - 1 or t.y > ty1 + 1:
+			_far_free(t)
+	var vx0 := floori(vis.position.x / tw)
+	var vx1 := floori(vis.end.x / tw)
+	var vy0 := floori(vis.position.y / tw)
+	var vy1 := floori(vis.end.y / tw)
+	var frame := Engine.get_process_frames()
+	var pre := FAR_PREFETCH
+	var moving: Array = []
+	for ty in range(ty0, ty1 + 1):
+		for tx in range(tx0, tx1 + 1):
+			var t := Vector2i(tx, ty)
+			var on := tx >= vx0 and tx <= vx1 and ty >= vy0 and ty <= vy1
+			var ft: FarTile = _ftiles.get(t)
+			if ft == null or ft.dirty:
+				if not on:
+					if pre <= 0:
+						continue
+					pre -= 1
+				if ft == null:
+					ft = _far_new(t)
+				_far_render(ft, frame)
+			elif on and ft.anim and ft.last != frame:
+				moving.append(ft)
+	if moving.is_empty():
+		return
+	moving.sort_custom(func(a, b): return a.last < b.last)
+	var period := far_period()
+	var quota := ceili(float(moving.size()) / period)
+	for i in mini(quota, moving.size()):
+		var ft: FarTile = moving[i]
+		if frame - ft.last < period:
+			break                                  # the rest are fresher (just after a burst of new tiles)
+		_far_render(ft, frame)
+
+## The tiles over unwrapped world rect r need a new render (their chunks' terrain or ground changed).
+func _far_dirty(r: Rect2) -> void:
+	if _ftiles.is_empty():
+		return
+	var tw := FAR_TILE / zoom
+	for ty in range(floori(r.position.y / tw), floori((r.end.y - 0.01) / tw) + 1):
+		for tx in range(floori(r.position.x / tw), floori((r.end.x - 0.01) / tw) + 1):
+			var ft: FarTile = _ftiles.get(Vector2i(tx, ty))
+			if ft != null:
+				ft.dirty = true
+
+## Chunk k's terrain changed: its square. Ground (roads, deposits) may draw a few px past it: `pad` world px.
+func _far_dirty_chunk(k: Vector2i, pad := 0.0) -> void:
+	if pad == 0.0:
+		_fanim.erase(k)                            # its ids may have changed
+	_far_dirty(Rect2(Vector2(k) * CHUNK_PX, Vector2(CHUNK_PX, CHUNK_PX)).grow(pad))
+
+## A tile moves when a chunk under it has water that animates at far zoom.
+func _far_anim(t: Vector2i) -> bool:
+	var tw := FAR_TILE / zoom
+	var a := Vector2(t) * tw
+	for ky in range(floori(a.y / CHUNK_PX), floori((a.y + tw - 0.01) / CHUNK_PX) + 1):
+		for kx in range(floori(a.x / CHUNK_PX), floori((a.x + tw - 0.01) / CHUNK_PX) + 1):
+			if _chunk_moves(Vector2i(kx, ky)):
+				return true
+	return false
+
+## Below 1x the shader animates only the foam band (water within ~4.5 px of land) and the sway on the
+## deep-shelf drop (dv ~0.5): a chunk moves when its id map (apron included) holds water AND land, or shelf
+## AND deep water. All-land, all-shelf and all-deep chunks are still pictures. Unknown chunks count as moving.
+func _chunk_moves(k: Vector2i) -> bool:
+	if not _live.has(k):
+		return false
+	var m = _fanim.get(k)
+	if m != null:
+		return m
+	_far_kinds()
+	var seen := 0                                   # bit 0 land, bit 1 shelf, bit 2 deep
+	if _fkind.is_empty():
+		seen = 7                                    # no water table: treat as moving (never frozen water)
+	else:
+		for b in id_map(k):
+			seen |= 1 << _fkind[b]
+			if seen == 7:
+				break
+	var moves := ((seen & 1) != 0 and (seen & 6) != 0) or (seen & 6) == 6
+	_fanim[k] = moves
+	return moves
+
+## id byte (id | 128 deep) -> 0 land, 1 shelf water, 2 deep water, from the material's water words.
+func _far_kinds() -> void:
+	if _fkind_of == _base:
+		return
+	_fkind_of = _base
+	_fanim.clear()
+	var words := []
+	var any := false
+	for w in TM.WATER_WORDS:
+		var v = _base.get_shader_parameter(w) if _base != null else null
+		var iv: int = int(v) if v != null else 0
+		words.append(iv)
+		any = any or iv != 0
+	_fkind = PackedByteArray()
+	if not any:
+		return
+	_fkind.resize(256)
+	for b in 256:
+		var id := b & 127
+		var water: bool = ((int(words[id >> 5]) >> (id & 31)) & 1) == 1
+		_fkind[b] = 0 if not water else (2 if (b & 128) != 0 else 1)
 
 ## Buffer = the view (world px, local to the floating origin) + 2 px each side, snapped to whole art px,
 ## so buffer texel (i, j) is art px tl + (i, j) and the sprite puts it back at exactly that spot.
@@ -676,9 +927,9 @@ func _build(k: Vector2i) -> void:
 		spr = _pool.pop_back()
 		spr.visible = true
 	_live[k] = spr
+	spr.position = _chunk_pos(k)
 	_fill(k, spr)
 	_ground_refresh(k, spr, true)
-	spr.position = _chunk_pos(k)
 	if objects != null:
 		objects.build(k)
 	built_total += 1
@@ -697,12 +948,14 @@ func _fill(k: Vector2i, spr: Sprite2D) -> void:
 		(spr.texture as ImageTexture).update(img)
 	var wx := posmod(k.x, Defs.WORLD_WIDTH_CHUNKS) * Defs.CHUNK_SIZE - 1
 	(spr.material as ShaderMaterial).set_shader_parameter("origin_tiles", Vector2(wx, k.y * Defs.CHUNK_SIZE - 1))
+	_far_dirty_chunk(k)
 
 func _release(k: Vector2i) -> void:
 	var spr: Sprite2D = _live[k]
 	_live.erase(k)
 	spr.visible = false
 	_pool.append(spr)
+	_far_dirty_chunk(k)
 	if objects != null:
 		objects.release(k)
 
@@ -884,7 +1137,8 @@ func _terrain_fog_step() -> void:
 		if spr.get_child_count() >= 2:
 			var g: Ground = spr.get_child(0)
 			if own or g.fog_hits > 0:
-				_ground_set(g, _deposit_items(k, g))
+				if _ground_set(g, _deposit_items(k, g)):
+					_far_dirty_chunk(k, GROUND_PAD)
 	_fog_hit.clear()
 
 ## Cheap per-update look for deposit changes that mark no chunk dirty: a building footprint placed or
@@ -919,21 +1173,24 @@ func _check_ground() -> void:
 				if world.blocked.has(tk):
 					hits += 1
 			redo = hits != g.blocked_hits
-		if redo:
-			_ground_set(g, _deposit_items(k, g))
+		if redo and _ground_set(g, _deposit_items(k, g)):
+			_far_dirty_chunk(k, GROUND_PAD)
 
 ## Recompute chunk k's ground items (deposits too when `deps`); a layer re-records only if they changed.
 func _ground_refresh(k: Vector2i, spr: Sprite2D, deps: bool) -> void:
 	if spr.get_child_count() < 2:
 		return
+	var changed := false
 	if deps:
 		var gd: Ground = spr.get_child(0)
-		_ground_set(gd, _deposit_items(k, gd))
-	_ground_set(spr.get_child(1), _road_items(k))
+		changed = _ground_set(gd, _deposit_items(k, gd))
+	if _ground_set(spr.get_child(1), _road_items(k)) or changed:
+		_far_dirty_chunk(k, GROUND_PAD)
 
-func _ground_set(g: Ground, items: Array) -> void:
+## True when the layer's items changed (it re-records).
+func _ground_set(g: Ground, items: Array) -> bool:
 	if items == g.items:
-		return
+		return false
 	g.items = items
 	g.visible = not items.is_empty()
 	if items.is_empty():
@@ -941,6 +1198,7 @@ func _ground_set(g: Ground, items: Array) -> void:
 	else:
 		g.queued += 1
 		g.queue_redraw()
+	return true
 
 ## Deposit tiles of chunk k to draw: [kind, wx, y, lx, ly, spent, clip]. Deposit cells (16x16) sit inside
 ## one chunk, but tiles are filtered to the chunk anyway. Skips tiles under a building footprint or a road.
