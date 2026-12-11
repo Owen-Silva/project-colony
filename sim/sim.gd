@@ -91,6 +91,7 @@ var colony:                                   # sim/colony.gd: stockpile, buildi
 		if _act != null: _act.colony = v
 var hero_gather: int = -1                    # tile key the hero is gathering by hand, -1 = none
 var hero_work: int = 0                       # ticks spent on it
+var hero_dig: int = -1                       # lane v021-qol2: the tile the last gather command said to dig out (its "dig" flag), -1 = none
 
 # Stage 1B: day/night, weather, hero health and combat, creatures, exploration.
 var day_time: int = Defs.START_DAY_TIME   # ticks since sunrise, 0..DAY_TICKS-1
@@ -204,6 +205,7 @@ func _enter_player(p) -> void:
 	gait = h.gait
 	hero_gather = h.gather
 	hero_work = h.work
+	hero_dig = h.dig
 	hero_hp = h.hp
 	hero_down = h.down
 	hero_calm = h.calm
@@ -225,6 +227,7 @@ func _flush_hero() -> void:
 	if _ah != null:
 		_ah.put(hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
 			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack, hero_air)
+		_ah.dig = hero_dig
 
 ## Back to player 0 (the acting player between steps, in shared phases, views and tests).
 func _leave_player() -> void:
@@ -938,6 +941,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			if gk != hero_gather:
 				hero_gather = gk
 				hero_work = 0
+			hero_dig = gk if int(cmd.get("dig", 0)) != 0 else -1   # lane v021-qol2: only a flagged gather digs a stump
 		"difficulty":
 			difficulty = clampi(int(cmd.get("value", 1)), 0, Defs.DIFFICULTY_NAMES.size() - 1)
 			_set_difficulty(difficulty)
@@ -1718,27 +1722,28 @@ func _tick_hero_gather() -> void:
 
 ## Lane hauling: what working tile p by hand does next: "cut" (a tree, rock, boulder or bush), "buck" (cut a
 ## trunk lying there into logs), "take" (pick a pile up into the pack) or "" (nothing to do there).
-func hero_step(p: Vector2i) -> String:
+func hero_step(p: Vector2i, dig: bool = false) -> String:
 	var tk := Defs.tkey(p.x, p.y)
 	var cur: int = world.tile(p.x, p.y)
 	if Defs.GATHER.has(cur) and not world.blocked.has(tk):
 		return "cut"
 	# Lane v021-qol2: a stump is dug out only once nothing lies on it, so felling a tree (trunk, logs, pick up) ends
-	# with the stump left standing; working the bare stump again digs it out.
+	# with the stump left standing; working the bare stump digs it out only when asked to (`dig`, or the gather
+	# command's "dig" flag = hero_dig), so an old command stream that gathers at a stump still does nothing there.
 	var g = null if colony == null or colony.ground.is_empty() else colony.ground.get_pile(tk)
 	if g == null:
-		return "cut" if Defs.DIG.has(cur) and not world.blocked.has(tk) else ""
+		return "cut" if Defs.DIG.has(cur) and (dig or tk == hero_dig) and not world.blocked.has(tk) else ""
 	if int(g[Hauling.K]) == Hauling.TRUNK:
 		return "buck"
 	return "take" if colony.ground.free_units(tk) > 0 else ""
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
-func hero_step_for(p: Vector2i, pid: int) -> String:
+func hero_step_for(p: Vector2i, pid: int, dig: bool = false) -> String:
 	if pid < 0 or pid == _acting:
-		return hero_step(p)
+		return hero_step(p, dig)
 	var was := _acting
 	_enter_player(players[pid])
-	var r := hero_step(p)
+	var r := hero_step(p, dig)
 	_enter_player(players[was])
 	return r
 
@@ -1782,16 +1787,16 @@ func hero_work_frac_for(pid: int) -> float:
 func _hero_needs_room(p: Vector2i) -> bool:
 	return hero_step(p) != "buck"
 
-func can_hero_gather(p: Vector2i) -> bool:
-	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH 		and hero_step(p) != ""
+func can_hero_gather(p: Vector2i, dig: bool = false) -> bool:
+	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH 		and hero_step(p, dig) != ""
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
-func can_hero_gather_for(p: Vector2i, pid: int) -> bool:
+func can_hero_gather_for(p: Vector2i, pid: int, dig: bool = false) -> bool:
 	if pid < 0 or pid == _acting:
-		return can_hero_gather(p)
+		return can_hero_gather(p, dig)
 	var was := _acting
 	_enter_player(players[pid])
-	var r := can_hero_gather(p)
+	var r := can_hero_gather(p, dig)
 	_enter_player(players[was])
 	return r
 
@@ -2385,6 +2390,8 @@ func to_dict() -> Dictionary:
 	var ld: Dictionary = relations.save_dict(tick) if relations != null else {}
 	if not ld.is_empty():
 		d["relations"] = ld   # relations.gd H13 (optional key: absent = rebuilt from the players' joined ticks)
+	if pd.has("hero_dig"):
+		d["hero_dig"] = pd["hero_dig"]   # lane v021-qol2: optional (a dig asked of player 0's hero)
 	if pd.has("goals"):
 		d["goals"] = pd["goals"]   # lane goal-cards: player 0's goals at the top level (optional; from_dict reads it)
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
@@ -2421,6 +2428,8 @@ func _player_dict(p) -> Dictionary:
 		"trade": p.trade.to_save() if p.trade != null else null,
 	}
 	d["citizens"] = c.cit_host.to_save() if c.cit_host != null else CitHost.OFF_SAVE   # off = marker (lane cit-bal)
+	if h.dig >= 0:
+		d["hero_dig"] = h.dig   # lane v021-qol2: optional (no key = no dig asked), so saves stay byte-identical
 	if p.goals.has_state():
 		d["goals"] = p.goals.to_save()   # lane goal-cards: optional (no key = no goal)
 	return d
@@ -2453,6 +2462,7 @@ func from_dict(d: Dictionary) -> void:
 	difficulty = int(d.get("difficulty", Defs.Difficulty.CHILL))
 	hero_gather = int(d.get("hero_gather", -1))
 	hero_work = int(d.get("hero_work", 0))
+	hero_dig = int(d.get("hero_dig", -1))
 	world.diffs_from_array(d.get("diffs", []))
 	_reset_survival()
 	colony = Colony.new(world, rng)
@@ -3776,6 +3786,7 @@ func _load_player(e: Dictionary) -> void:
 		gait = "walk"
 	hero_gather = int(e.get("hero_gather", -1))
 	hero_work = int(e.get("hero_work", 0))
+	hero_dig = int(e.get("hero_dig", -1))
 	explore = Explore.new()
 	explored = explore.masks
 	colony = Colony.new(world, rng)

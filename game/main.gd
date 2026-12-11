@@ -1621,8 +1621,8 @@ func my_defeated() -> bool:
 func my_hero_tile() -> Vector2i:
 	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)
 
-func my_hero_step(t: Vector2i) -> String:
-	return sim.hero_step(t) if me == 0 else sim.hero_step_for(t, me)
+func my_hero_step(t: Vector2i, dig: bool = false) -> String:
+	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
 func my_placement_error(kind: String, x: int, y: int) -> String:
 	return sim.placement_error(kind, x, y) if me == 0 else sim.placement_error_for(kind, x, y, me)
@@ -2010,9 +2010,10 @@ func _left_press(sp: Vector2) -> void:
 		ui_sound("ui_cancel")
 		_left_mode = ""
 		return
-	if my_hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
+	if my_hero_step(t, true) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
-		_left_dig = Defs.DIG.has(sim.world.tile(t.x, t.y))
+		# lane v021-qol2: only a press on a bare stump (nothing else to do there) digs stumps for this hold
+		_left_dig = Defs.DIG.has(sim.world.tile(t.x, t.y)) and my_hero_step(t) == ""
 
 func _left_released() -> void:
 	_left_held = false
@@ -2284,7 +2285,7 @@ func _update_target() -> void:
 		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
 			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
 			return
-	if my_hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
+	if my_hero_step(t, true) != "" and d <= break_reach():   # lane hauling: trunks and piles too (v021-qol2: and stumps)
 		var crack := -1.0
 		if MeView.hero_gather(sim, me) == Defs.tkey(t.x, t.y):
 			crack = sim.hero_work_frac() if me == 0 else sim.hero_work_frac_for(me)
@@ -2370,15 +2371,15 @@ func _update_gather() -> void:
 	if _left_held and _left_mode == "gather" and not _modal() and move_override == null and not map_view.visible \
 			and MeView.hero_down(sim, me) == 0 and not title.visible:
 		var mt := screen_to_tile(_mouse_pos())
-		if (sim.can_hero_gather(mt) if me == 0 else sim.can_hero_gather_for(mt, me)) and _dist(mt) <= break_reach() \
-				and (_left_dig or not Defs.DIG.has(sim.world.tile(mt.x, mt.y)) or MeView.hero_gather(sim, me) == Defs.tkey(mt.x, mt.y)):
+		if (sim.can_hero_gather(mt, _left_dig) if me == 0 else sim.can_hero_gather_for(mt, me, _left_dig)) \
+				and _dist(mt) <= break_reach():
 			want = Defs.tkey(mt.x, mt.y)   # lane v021-qol2: holding on after a tree falls leaves its stump standing
 	var stale: bool = want >= 0 and MeView.hero_gather(sim, me) != want and sim.tick > _sent_gather_tick + 1
 	if want != _sent_gather or stale:
 		_sent_gather = want
 		_sent_gather_tick = sim.tick
 		var p := Defs.key_tile(want) if want >= 0 else Vector2i(-1, 0)
-		_enq(Commands.gather(sim.tick, p.x, p.y))
+		_enq(Commands.gather(sim.tick, p.x, p.y, _left_dig and want >= 0 and Defs.DIG.has(sim.world.tile(p.x, p.y))))
 
 # --- Waypoints (lane mapfog) ------------------------------------------------------------
 

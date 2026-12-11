@@ -85,9 +85,10 @@ func test_qol2_hero_digs_stump(t) -> void:
 	var tk := Defs.tkey(p.x, p.y)
 	s.world.set_tile(p.x, p.y, T.STUMP)
 	s.colony.regrow[tk] = [s.tick + Defs.STUMP_REGROW_TICKS, T.STUMP, T.FOREST]
-	t.check(s.hero_step(p) == "cut", "a stump is not a hero step (got '%s')" % s.hero_step(p))
+	t.check(s.hero_step(p, true) == "cut", "a stump is not a hero dig step (got '%s')" % s.hero_step(p, true))
+	t.check(s.hero_step(p) == "", "a stump is a hero step without the dig flag (got '%s')" % s.hero_step(p))
 	var logs0: int = s.pack_count(R.LOGS)
-	s.enqueue(Commands.gather(s.tick, p.x, p.y))
+	s.enqueue(Commands.gather(s.tick, p.x, p.y, true))
 	var n := _until(s, 400, func(): return s.hero_gather < 0 and s.tick > 2)
 	t.check(n > 0, "the hero's dig never ended")
 	t.check(s.world.tile(p.x, p.y) == T.GRASS, "the dug tile is %d, want plain ground %d" % [s.world.tile(p.x, p.y), T.GRASS])
@@ -118,10 +119,26 @@ func test_qol2_hero_fell_then_dig(t) -> void:
 	var n := _until(s, 600, func(): return s.hero_gather < 0 and s.tick > 2)
 	t.check(n > 0 and s.world.tile(p.x, p.y) == T.STUMP, "the felled tree left no stump")
 	t.check(s.colony.regrow.has(tk), "the felled tree has no regrowth entry")
-	s.enqueue(Commands.gather(s.tick, p.x, p.y))
+	s.enqueue(Commands.gather(s.tick, p.x, p.y, true))
 	n = _until(s, 400, func(): return s.hero_gather < 0 and s.world.tile(p.x, p.y) != T.STUMP)
 	t.check(n > 0 and s.world.tile(p.x, p.y) == T.GRASS, "the second click did not dig the stump out")
 	t.check(not s.colony.regrow.has(tk), "the felled tree's regrowth survived the dig")
+
+## An unflagged gather at a bare stump (every command stream recorded before this lane) does nothing there.
+func test_qol2_unflagged_gather_keeps_stump(t) -> void:
+	var s = _new_sim()
+	_clear(s, -8, -6, 8, 6)
+	var h: Vector2i = s.hero_tile()
+	var p := Vector2i(posmod(h.x + 2, Defs.WORLD_W), h.y)
+	var tk := Defs.tkey(p.x, p.y)
+	s.world.set_tile(p.x, p.y, T.STUMP)
+	var logs0: int = s.pack_count(R.LOGS)
+	s.enqueue(Commands.gather(s.tick, p.x, p.y))
+	_steps(s, 200)
+	t.check(s.world.tile(p.x, p.y) == T.STUMP, "an unflagged gather dug the stump (tile %d)" % s.world.tile(p.x, p.y))
+	t.check(s.pack_count(R.LOGS) == logs0 and s.colony.ground.get_pile(tk) == null, "an unflagged gather yielded logs")
+	t.check(not Commands.gather(1, 2, 3).has("dig"), "an unflagged gather command carries a dig key")
+	t.check(not SaveSystem.to_json(s, 1).contains("hero_dig"), "a save with no dig asked writes hero_dig")
 
 # --- a colonist order digs a stump ----------------------------------------------------------------
 

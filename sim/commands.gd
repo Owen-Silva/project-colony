@@ -30,8 +30,12 @@ static func set_workers(tick: int, id: int, n: int) -> Dictionary:
 	return {"type": "workers", "tick": tick, "id": id, "n": n}
 
 ## Hero gathers the tile at (x, y) by hand; x = -1 stops.
-static func gather(tick: int, x: int, y: int) -> Dictionary:
-	return {"type": "gather", "tick": tick, "x": x, "y": y}
+## Lane v021-qol2: dig = dig a stump out there (the player pressed on a bare stump); the key is only sent when set.
+static func gather(tick: int, x: int, y: int, dig: bool = false) -> Dictionary:
+	var d := {"type": "gather", "tick": tick, "x": x, "y": y}
+	if dig:
+		d["dig"] = 1
+	return d
 
 static func set_difficulty(tick: int, value: int) -> Dictionary:
 	return {"type": "difficulty", "tick": tick, "value": value}

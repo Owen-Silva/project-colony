@@ -17,6 +17,7 @@ var move_dy: int = 0
 var gait := "walk"         # "walk" / "sprint" / "sneak"
 var gather: int = -1       # tile key gathered by hand, -1 = none
 var work: int = 0          # ticks spent on it
+var dig: int = -1          # lane v021-qol2: tile the gather command said to dig out (a stump), -1 = none
 var hp: int = Defs.HERO_HP
 var down: int = 0          # ticks until the knocked-out hero respawns (0 = up)
 var calm: int = 0          # ticks since the hero last took damage
