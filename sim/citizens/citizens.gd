@@ -48,6 +48,14 @@ var _tick := 0
 var _acc := 0                          # review accumulator
 var _cursor := 0                       # last hid reviewed on the clock
 var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
+## Lane v021-citperf (plan 1.7 worst-tick budget, jobs on only): a clock review runs in phases, one a tick (pair / grants /
+## crew trim + jobs.credit, then housing, the work pass, the project pick, its work pass, the owner review + gov),
+## each phase on a fresh snapshot (no choices scratch is held between ticks), never on the host's staff tick.
+## A whole review measured 0.4-1.7 ms in one tick; a phase is about a fifth of that. Jobs off: one-shot _review.
+const RV_STAFF := 150                  # host_colony.STAFF_TICKS: the host's _staff_step runs at tick % 150 == 149
+var _rv_hid := -1                      # the household under a phased review (-1: none)
+var _rv_ph := 0                        # its next phase (1..5)
+const RV_PROF := [15, 16, 17, 18, 23, 19]  # prof slot of each phase (housing, work pass, project pick, its work pass, owner)
 var _crew := PackedInt32Array()        # crew agent ids, ascending
 ## Lane cit-idle r2 (Owen: a volunteer hired for the day stays till paid): the game day each crew member was hired or
 ## last chose to stay, parallel to _crew. While gov.pay_day <= it they are held (choices._work_pass skips them unless
@@ -79,9 +87,13 @@ var chartered := false
 # Profiling (lane cit-perf-2, bench only: tools/perf/cit_tick_bench.gd --prof): the host sets prof_clock (a usec
 # counter; nothing here reads a clock itself) while its prof_on is set; usec summed into `prof` per part of step:
 # [pay_crew, clock review, event reviews, planner.step, poll_siting, land.step, market, reviews run, the host's
-# _staff_step]. Never saved.
+# _staff_step, jobs.step, schools.step] (the last two are also inside slot 6); inside a review (lane v021-citperf):
+# [11 pair / grant / crew trim, 12 jobs.credit, 13 ch.review, 14 gov approval + petition], inside ch.review
+# [15 snapshot, 16 housing review, 17 work pass, 18 project pick (+ its work pass), 19 owner review], inside the work
+# passes [20 jobs.seek, 21 notes, 22 set_job], phased reviews [23 the project's work pass, 24 each phase's snapshot +
+# needs + values (taken out of the phase's own slot)]. Never saved.
 var prof_clock := Callable()
-var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
+var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> void:
 	host = p_host
@@ -213,19 +225,22 @@ func step(tick: int) -> void:
 	# CPU (plan 1.7 worst-tick budget): one heavy job a tick. A review is the biggest; a tick that ran one leaves the
 	# event queue, the planner slice and the market day's next household to the following tick (a one-tick delay).
 	var heavy := false
-	if n > 0:
-		_acc += n
-		if _acc >= DC.REVIEW_TICKS:
-			_acc -= DC.REVIEW_TICKS
+	if jobs_on:
+		heavy = _phased_step(n, tick)
+	else:
+		if n > 0:
+			_acc += n
 			if _acc >= DC.REVIEW_TICKS:
-				_acc = DC.REVIEW_TICKS - 1      # at most one clock review a tick
-			heavy = _review(_next_hid(), false)
-	for _i in DC.EVENT_REVIEWS_PER_TICK:
-		if heavy or _evq.size() == 0:
-			break
-		var e: int = _evq[0]
-		_evq.remove_at(0)
-		heavy = _review(e, true)
+				_acc -= DC.REVIEW_TICKS
+				if _acc >= DC.REVIEW_TICKS:
+					_acc = DC.REVIEW_TICKS - 1      # at most one clock review a tick
+				heavy = _review(_next_hid(), false)
+		for _i in DC.EVENT_REVIEWS_PER_TICK:
+			if heavy or _evq.size() == 0:
+				break
+			var e: int = _evq[0]
+			_evq.remove_at(0)
+			heavy = _review(e, true)
 	if not heavy:
 		planner.step(tick)
 	if _siting.size() > 0:
@@ -292,25 +307,30 @@ func _step_prof(tick: int) -> void:
 	t = _lap(0, t)
 	var n: int = hh.count()
 	var heavy := false
-	if n > 0:
-		_acc += n
-		if _acc >= DC.REVIEW_TICKS:
-			_acc -= DC.REVIEW_TICKS
+	if jobs_on:
+		heavy = _phased_step(n, tick)
+		t = _lap(1, t)
+		t = _lap(2, t)
+	else:
+		if n > 0:
+			_acc += n
 			if _acc >= DC.REVIEW_TICKS:
-				_acc = DC.REVIEW_TICKS - 1
-			heavy = _review(_next_hid(), false)
+				_acc -= DC.REVIEW_TICKS
+				if _acc >= DC.REVIEW_TICKS:
+					_acc = DC.REVIEW_TICKS - 1
+				heavy = _review(_next_hid(), false)
+				if heavy:
+					prof[7] += 1
+		t = _lap(1, t)
+		for _i in DC.EVENT_REVIEWS_PER_TICK:
+			if heavy or _evq.size() == 0:
+				break
+			var e: int = _evq[0]
+			_evq.remove_at(0)
+			heavy = _review(e, true)
 			if heavy:
 				prof[7] += 1
-	t = _lap(1, t)
-	for _i in DC.EVENT_REVIEWS_PER_TICK:
-		if heavy or _evq.size() == 0:
-			break
-		var e: int = _evq[0]
-		_evq.remove_at(0)
-		heavy = _review(e, true)
-		if heavy:
-			prof[7] += 1
-	t = _lap(2, t)
+		t = _lap(2, t)
 	if not heavy:
 		planner.prof_clock = prof_clock
 		planner.step(tick)
@@ -322,8 +342,12 @@ func _step_prof(tick: int) -> void:
 	t = _lap(5, t)
 	_market_step(day, heavy)
 	if jobs_on:
+		var j0 := int(prof_clock.call())
 		jobs.step(self, day, heavy)
+		var j1 := int(prof_clock.call())
 		schools.step(self, day, heavy)
+		prof[9] += j1 - j0
+		prof[10] += int(prof_clock.call()) - j1
 	_lap(6, t)
 
 func _lap(k: int, t: int) -> int:
@@ -344,11 +368,55 @@ func _queue(hid: int) -> void:
 	if hid > 0 and not _evq.has(hid):
 		_evq.append(hid)
 
-## One household review; true if it ran (a dead household's queued event is dropped at no cost).
-func _review(hid: int, event: bool) -> bool:
+## Lane v021-citperf, jobs on: the review clock starts phased reviews; a review in progress runs its next phase, one
+## a tick, never on the host's staff tick (that tick already carries the staff step; with 6 families the clock lands
+## on it every time). True only on the project-pick phase (3): that tick's heavy job, so the planner slice, the
+## market's next household and the jobs fill wait a tick, once per review as with the one-tick review.
+## Event reviews stay one-shot (_review, as with jobs off) and wait only while a phased clock review is in progress.
+## Why (lane v021-citperf2, 12-11): the clock reviews were the over-budget ticks (measure 4604fa: 0.5-1.0 ms each, on
+## the staff tick; event reviews over budget 12-33 ticks in 60 days), while phasing the event queue too cut its
+## drain from one review a tick to one per ~6 ticks, which slowed young towns' crew calls and site hand-offs (soak
+## 7e81c0 and 456e20: no family shelter by tick 900, test_jobs_balance_town_hires' day-7 hires; the base d6ab42ea
+## passes all three). Only phase 3 is heavy: the other phases cost ~0.1 ms on average (measure 2d1efe).
+func _phased_step(n: int, tick: int) -> bool:
+	if n > 0:
+		_acc += n
+		if _acc >= 2 * DC.REVIEW_TICKS:
+			_acc = 2 * DC.REVIEW_TICKS - 1          # a review in progress delays the clock, it never stacks reviews
+	var staff := tick % RV_STAFF == RV_STAFF - 1
+	var pon := prof_clock.is_valid()
+	if _rv_hid >= 0:
+		if staff:
+			return false
+		if pon:
+			prof[7] += 1
+		var ph := _rv_ph
+		return _rv_phase() and ph == 3
+	if n > 0 and _acc >= DC.REVIEW_TICKS and not staff:
+		_acc -= DC.REVIEW_TICKS
+		if _rv_begin(_next_hid(), false):
+			if pon:
+				prof[7] += 1
+			return false
+	for _i in DC.EVENT_REVIEWS_PER_TICK:
+		if _evq.size() == 0:
+			break
+		var e: int = _evq[0]
+		_evq.remove_at(0)
+		if _review(e, true):
+			if pon:
+				prof[7] += 1
+			return true
+	return false
+
+## Phase 0 of a phased review: what _review does before ch.review (pair, plan site check, grant, crew trim, the
+## members' work credit). False for a dead household (nothing ran).
+func _rv_begin(hid: int, event: bool) -> bool:
 	if not hh.is_alive(hid):
 		return false
 	count_stat("event_reviews" if event else "reviews")
+	var pon := prof_clock.is_valid()
+	var pt := int(prof_clock.call()) if pon else 0
 	_pair(hid)
 	if not hh.is_alive(hid):
 		return true
@@ -361,14 +429,80 @@ func _review(hid: int, event: bool) -> bool:
 			hh.plan_state[hid] = DC.Plan.BUILDING
 		_grant(hid)
 	_crew_trim(hid)
+	if pon:
+		pt = _lap(11, pt)
+	var dj: int = int(host.cit_day())
+	for aid in hh.members[hid]:
+		jobs.credit(self, aid, dj)
+	if pon:
+		_lap(12, pt)
+	_rv_hid = hid
+	_rv_ph = 1
+	return true
+
+## The next phase of the review in progress (choices.review_phase); the last one also runs the gov updates.
+func _rv_phase() -> bool:
+	var hid := _rv_hid
+	if not hh.is_alive(hid):
+		_rv_hid = -1
+		_rv_ph = 0
+		return false
+	var pon := prof_clock.is_valid()
+	var pt := int(prof_clock.call()) if pon else 0
+	var ph := _rv_ph
+	var s0: int = prof[24] if pon else 0
+	var nx: int = ch.review_phase(self, hid, _tick, ph)
+	if pon:
+		var rk: int = RV_PROF[clampi(ph, 0, 5)]
+		pt = _lap(rk, pt)
+		prof[rk] -= prof[24] - s0
+	if nx > 0:
+		_rv_ph = nx
+		return true
+	gov.update_approval(self, hid)
+	gov.update_petition(self, hid)
+	hh.rations[hid] = 0
+	_rv_hid = -1
+	_rv_ph = 0
+	if pon:
+		_lap(14, pt)
+	return true
+
+## One household review; true if it ran (a dead household's queued event is dropped at no cost).
+func _review(hid: int, event: bool) -> bool:
+	if not hh.is_alive(hid):
+		return false
+	count_stat("event_reviews" if event else "reviews")
+	var pon := prof_clock.is_valid()
+	var pt := int(prof_clock.call()) if pon else 0
+	_pair(hid)
+	if not hh.is_alive(hid):
+		return true
+	var st: int = hh.plan_state[hid]
+	if st == DC.Plan.SUPPLYING or st == DC.Plan.BUILDING:
+		var sb: Dictionary = host.cit_building(hh.plan_site[hid])
+		if sb.is_empty():
+			_end_plan(hid, "its %s site is gone" % hh.plan_kind[hid])
+		elif st == DC.Plan.SUPPLYING and int(sb.get("need", 0)) == 0:
+			hh.plan_state[hid] = DC.Plan.BUILDING
+		_grant(hid)
+	_crew_trim(hid)
+	if pon:
+		pt = _lap(11, pt)
 	if jobs_on:
 		var dj: int = int(host.cit_day())
 		for aid in hh.members[hid]:
 			jobs.credit(self, aid, dj)
+	if pon:
+		pt = _lap(12, pt)
 	ch.review(self, hid, _tick)
+	if pon:
+		pt = _lap(13, pt)
 	gov.update_approval(self, hid)
 	gov.update_petition(self, hid)
 	hh.rations[hid] = 0
+	if pon:
+		_lap(14, pt)
 	return true
 
 # --- Sites ------------------------------------------------------------------------------------------------------
@@ -1303,7 +1437,7 @@ func to_save() -> Dictionary:
 func _jobs_save() -> Dictionary:
 	if not jobs_on:
 		return {}
-	return {"jobs": {"on": 1, "sk": sk.to_save(), "jb": jobs.to_save(), "sc": schools.to_save()}}
+	return {"jobs": {"on": 1, "sk": sk.to_save(), "jb": jobs.to_save(), "sc": schools.to_save(), "rv": [_rv_hid, _rv_ph]}}
 
 func _dry_save() -> Dictionary:
 	if _dry.is_empty():
@@ -1368,6 +1502,9 @@ func from_save(d: Dictionary) -> void:
 	chartered = int(d.get("chartered", 0)) == 1
 	var jd: Dictionary = d.get("jobs", {})
 	jobs_on = int(jd.get("on", 0)) == 1
+	var rv: Array = jd.get("rv", [-1, 0])      # lane v021-citperf: a phased review in progress
+	_rv_hid = int(rv[0]) if rv.size() == 2 else -1
+	_rv_ph = int(rv[1]) if rv.size() == 2 else 0
 	sk = null
 	jobs = null
 	schools = null
@@ -1410,5 +1547,8 @@ func canonical() -> Array:
 	if chartered:
 		out.append(["chartered"])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
+		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
+		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).
+		out.append(["rv", _rv_hid, _rv_ph])
 		out.append(["jobs", sk.canonical(), jobs.canonical(), schools.canonical()])
 	return out

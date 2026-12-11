@@ -198,6 +198,7 @@ var _jobs_new := false             # this world is landing new with jobs (land_t
 const STUDY_SIT := 60
 var _eng_tick := -1                # derived: the colony tick _eng was answered for (never saved)
 var _eng := {}                     # derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
+var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
@@ -262,7 +263,7 @@ func adopt() -> void:
 			continue
 		var grown: Array = []
 		for aid in g:
-			if int(c.agent(int(aid)).get("ls", Families.ADULT)) != Families.CHILD:
+			if int(_agent(int(aid)).get("ls", Families.ADULT)) != Families.CHILD:
 				grown.append(int(aid))
 		if grown.size() < 4 or empty < 2:
 			continue
@@ -371,7 +372,7 @@ func _seat_for(homes: Array, groups: Array, spare: int, adult: bool) -> int:
 func _adults(ids: Array) -> int:
 	var n := 0
 	for aid in ids:
-		var a = c.agent(int(aid))
+		var a = _agent(int(aid))
 		if a != null and int(a.get("ls", Families.ADULT)) == Families.ADULT:
 			n += 1
 	return n
@@ -494,7 +495,7 @@ func _firm_take(bid: int, owner: int, n: int) -> void:
 		for aid in cit.hh.members[owner]:
 			if n <= 0:
 				return
-			var a = c.agent(int(aid))
+			var a = _agent(int(aid))
 			if a != null and _firm_idle(a):
 				cit_set_job(int(aid), DC.Job.BUILDING, bid)
 				if int(a.b) == bid:
@@ -925,7 +926,7 @@ func pinned(a: Dictionary) -> bool:
 func pin_of(aid: int) -> int:
 	if pins.is_empty() or not pins.has(aid):
 		return 0
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	return int(pins[aid]) if a != null and pinned(a) else 0
 
 ## set_workers' - had only pinned workers left (Owen's own - on the building): that person goes back to auto.
@@ -945,7 +946,7 @@ func _pinned_at(bid: int) -> int:
 ## building is gone, unfinished or a family's.
 func _prune_pins() -> void:
 	for aid in pins.keys():
-		var a = c.agent(int(aid))
+		var a = _agent(int(aid))
 		var b = c.building(int(pins[aid]))
 		if a == null or int(a.get("gov", 0)) != 1 or int(a.b) != int(pins[aid]) or b == null or not b.done \
 				or int(b.get("own", 0)) != 0:
@@ -1082,7 +1083,7 @@ static func qual_why(kind: String) -> String:
 ## v0.2.1 jobs: a free crew member qualifies for kind (_staff_step skips a building nobody free can take).
 func _crew_fits(kind: String) -> bool:
 	for aid in cit.crew_ids():
-		var a = c.agent(int(aid))
+		var a = _agent(int(aid))
 		if a != null and _free_crew(a) and _post_ok(int(aid), kind):
 			return true
 	return false
@@ -1282,7 +1283,7 @@ func _eng_at(bid: int) -> bool:
 ## v0.2.1 jobs contract (jobs.take_worked): the ticks aid worked (Colony._work) or sat at school since the last take;
 ## the counter resets. 0 for a gone agent.
 func cit_take_worked(aid: int) -> int:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a == null or not a.has("wk"):
 		return 0
 	var n := int(a.wk)
@@ -1292,7 +1293,7 @@ func cit_take_worked(aid: int) -> int:
 ## v0.2.1 jobs contract (jobs.credit): aid's output in per cent (skills.out_pct; 100 = the old output), kept on the
 ## agent as a.sk (saved and hashed with the agent; only ever set with jobs on).
 func cit_set_skill_pct(aid: int, pct: int) -> void:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a != null:
 		a["sk"] = pct
 
@@ -1574,6 +1575,20 @@ func cit_radius() -> int:
 func cit_stock(r: int) -> int:
 	return int(c.stock[r])
 
+## colony.agent(aid) with a remembered index (lane v021-citperf: the snapshot and the work credit look up every
+## member; colony.agent scans the whole list). The index is checked on every use and a miss rescans, so the answer is
+## always colony.agent's (ids are unique).
+func _agent(aid: int) -> Variant:            # Variant: an untyped return is inferred as null in-class (subscripts then fail to parse)
+	var ags: Array = c.agents
+	var i: int = int(_aidx.get(aid, -1))
+	if i >= 0 and i < ags.size() and ags[i].id == aid:
+		return ags[i]
+	for j in ags.size():
+		if ags[j].id == aid:
+			_aidx[aid] = j
+			return ags[j]
+	return null
+
 func cit_agent_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for a in c.agents:
@@ -1581,7 +1596,7 @@ func cit_agent_ids() -> PackedInt32Array:
 	return out
 
 func cit_agent(aid: int) -> Dictionary:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a == null:
 		return {}
 	return {"id": aid, "hh": int(a.get("hh", 0)), "gov": int(a.get("gov", 0)), "ls": int(a.get("ls", 0)),
@@ -1730,7 +1745,7 @@ func cit_depots() -> PackedInt32Array:
 ## Jobs land on the colony's own fields: BUILDING = a.b (the worker logic runs it), COMMONS / CREW = think() above,
 ## SITE and NONE = idle (the permission filter keeps a family on its own sites). Children are refused.
 func cit_set_job(aid: int, job: int, target: int) -> void:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a == null:
 		return
 	if int(a.get("ls", 0)) == Families.CHILD:
@@ -1775,7 +1790,7 @@ func cit_set_staff(bid: int, n: int) -> String:
 	return staff(bid, n)
 
 func cit_set_gov(aid: int, on: bool) -> void:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a == null:
 		return
 	a["gov"] = 1 if on else 0
@@ -1790,12 +1805,12 @@ func cit_set_gov(aid: int, on: bool) -> void:
 			_post_left(b)
 
 func cit_set_home(aid: int, bid: int) -> void:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a != null:
 		a.sh = bid
 
 func cit_set_hh(aid: int, hid: int) -> void:
-	var a = c.agent(aid)
+	var a = _agent(aid)
 	if a != null:
 		_fields(a)
 		a["hh"] = hid

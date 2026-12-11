@@ -87,25 +87,68 @@ func _init() -> void:
 ## One household review. Returns the number of decisions made (job changes + a project started).
 func review(c, h: int, tick: int) -> int:
 	_c = c
+	var pon: bool = c.prof_clock.is_valid()       # lane v021-citperf: attribution only (c.prof 15..19)
+	var pt: int = int(c.prof_clock.call()) if pon else 0
 	_snapshot(h)
 	_needs(-1)
 	_values()
+	if pon:
+		pt = c._lap(15, pt)
 	# v0.2.1 housing (lane v021-H1): rent, sales, finished home plans and moves, once per review (never per tick)
 	if c.jobs_on and c.hh.housing != null and c.hh.housing.review(c, self, h, tick) != 0:
 		_snapshot(h)
 		_needs(-1)
 		_values()
+	if pon:
+		pt = c._lap(16, pt)
 	var made := _work_pass(tick)
+	if pon:
+		pt = c._lap(17, pt)
 	if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick):
 		made += 1
 		_snapshot(h)
 		_needs(-1)
 		_values()
 		made += _work_pass(tick)
+	if pon:
+		pt = c._lap(18, pt)
 	if c.jobs_on:        # v0.2.1 jobs (J1): the owner posts openings / lets hands go with this family's values
 		c.jobs.owner_review(c, self, h, maxi(v[FOOD], int(DC.BASE_VP[FOOD])), int(c.host.cit_day()))
+	if pon:
+		c._lap(19, pt)
 	_c = null
 	return made
+
+## Lane v021-citperf (jobs on): one phase of a phased review (citizens._phased_step), on a fresh snapshot. Phases:
+## 1 housing, 2 the work pass, 3 the project pick (only with no plan), 4 the new project's work pass, 5 the owner
+## review. Returns the next phase, or 0 when the review is done.
+func review_phase(c, h: int, tick: int, ph: int) -> int:
+	_c = c
+	var pon: bool = c.prof_clock.is_valid()       # bench only (citizens.prof slot 24)
+	var pt: int = int(c.prof_clock.call()) if pon else 0
+	_snapshot(h)
+	_needs(-1)
+	_values()
+	if pon:
+		c._lap(24, pt)
+	var nx := 0
+	match ph:
+		1:
+			if c.hh.housing != null:
+				c.hh.housing.review(c, self, h, tick)
+			nx = 2
+		2:
+			_work_pass(tick)
+			nx = 3
+		3:
+			nx = 4 if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick) else 5
+		4:
+			_work_pass(tick)
+			nx = 5
+		_:
+			c.jobs.owner_review(c, self, h, maxi(v[FOOD], int(DC.BASE_VP[FOOD])), int(c.host.cit_day()))
+	_c = null
+	return nx
 
 ## Values only (market day offers and wants use the same numbers as the review).
 func value_snapshot(c, h: int) -> void:
@@ -387,6 +430,8 @@ func _job_units(job: int, jt: int, ls: int) -> int:
 
 func _work_pass(tick: int) -> int:
 	var made := 0
+	var pon: bool = _c.prof_clock.is_valid()       # lane v021-citperf: attribution only (c.prof 20..22)
+	var pt := 0
 	var builders := 0
 	for i in workers.size():
 		if wjob[i] == DC.Job.SITE and site > 0 and wjt[i] == site:
@@ -471,7 +516,11 @@ func _work_pass(tick: int) -> int:
 		if not go and cur_job == DC.Job.CREW:
 			_c.crew_stay(aid)   # lane cit-idle r2: paid and staying: hired again for today
 		if go:
+			if pon:
+				pt = int(_c.prof_clock.call())
 			_c.set_job(aid, _bj, _bjt)
+			if pon:
+				pt = _c._lap(22, pt)
 			if cur_job == DC.Job.BUILDING:
 				var oj := _own_index(cur_jt)
 				if oj >= 0:
@@ -487,6 +536,8 @@ func _work_pass(tick: int) -> int:
 			wjob[i] = _bj
 			wjt[i] = _bjt
 			made += 1
+			if pon:
+				pt = int(_c.prof_clock.call())
 			var who := "elder" if ls == 2 else "adult"
 			if _bj == DC.Job.NONE:
 				_c.note(hid, "%s #%d rests: needs met, and nothing they could make is short at market. Food %d%% covered." % [
@@ -497,9 +548,15 @@ func _work_pass(tick: int) -> int:
 			else:
 				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
 					aid, _job_name(_bn), _bv, _job_name(_sn), _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+			if pon:
+				_c._lap(21, pt)
 		if _c.jobs_on:   # v0.2.1 jobs: apply to a better-paid opening (jobs.gd fills it; this never sets a job)
+			if pon:
+				pt = int(_c.prof_clock.call())
 			_c.jobs.seek(_c, aid, ls, wjob[i], _bv if go else maxi(_cv, 0), maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
 				int(_c.host.cit_day()))
+			if pon:
+				_c._lap(20, pt)
 	_needs(-1)
 	_values()
 	return made
