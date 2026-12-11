@@ -168,14 +168,13 @@ static func _school(seed: int) -> Image:
 	Px.rect(wall, 11, 61, 50, 1, P.CANVAS[1])
 	B._post(wall, 11, 59, 3, 30, P.CANVAS)
 	B._post(wall, 58, 59, 3, 30, P.CANVAS)
-	# round gable light (rect-built so it stays symmetric)
+	# round gable light (rect-built so it stays symmetric), split by a single mullion
 	Px.rect(wall, 33, 42, 6, 8, P.CANVAS[3])
 	Px.rect(wall, 32, 43, 8, 6, P.CANVAS[3])
 	Px.rect(wall, 34, 43, 4, 6, P.FIRE[3])
 	Px.rect(wall, 33, 44, 6, 4, P.FIRE[3])
 	Px.rect(wall, 36, 43, 2, 6, P.FIRE[2])
-	Px.rect(wall, 35, 43, 2, 6, P.WOOD[1])
-	Px.rect(wall, 33, 45, 6, 2, P.WOOD[1])
+	Px.rect(wall, 35, 43, 2, 6, P.WOOD[1])   # one mullion only: a crossed light would read as the clinic's cross
 	Px.put(wall, 34, 44, P.FIRE[4])
 	# tall many-paned windows with cream heads and sills
 	for wx: int in [16, 48]:

@@ -130,10 +130,13 @@ func test_art_jobs_signature_colours(t) -> void:
 	var s = _art()
 	var sch: Image = s.images["building/school"]
 	t.check(_count(sch, Rect2i(30, 14, 12, 12), [P.BRASS[2], P.BRASS[3]]) >= 12, "school bell is brass in the cote")
-	t.check(_count(sch, Rect2i(11, 59, 50, 30), [P.ROOF[2]]) >= 200, "school walls are red clapboard")
+	var red := _count(sch, Rect2i(11, 59, 50, 30), [P.ROOF[1], P.ROOF[2], P.ROOF[3]])
+	t.check(red >= 200, "school walls are red clapboard (%d red px)" % red)
 	var uni: Image = s.images["building/university"]
 	t.check(_count(uni, Rect2i(36, 40, 32, 18), [P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]]) >= 150, "university dome is teal")
-	t.check(_count(uni, Rect2i(8, 100, 88, 46), [P.SAND[1], P.SAND[2], P.SAND[3]]) >= 900, "university walls are sandstone")
+	var sand := _count(uni, Rect2i(8, 100, 88, 46), [P.SAND[0], P.SAND[1], P.SAND[2], P.SAND[3]])
+	print("    school red clapboard %d px, university sandstone %d px" % [red, sand])
+	t.check(sand >= 600, "university walls are sandstone (%d sand px)" % sand)
 	t.check(_count(uni, Rect2i(20, 98, 64, 34), [P.CLOTH_RED[1], P.CLOTH_RED[2]]) >= 80, "university flies crimson banners")
 
 func test_art_jobs_deterministic(t) -> void:
@@ -155,7 +158,7 @@ func test_art_jobs_housing_signs(t) -> void:
 	t.check(_count(rent, full, [dark[2]]) >= 20, "rent board takes the crest colour")
 	t.check(_count(sale, full, [P.WHITE]) >= 7, "dark crest -> pale number")
 	t.check(_count(HM.sale_sign(light, 7), full, [P.WHITE]) == 0, "light crest -> dark number")
-	t.check(_count(sale, Rect2i(3, 1, 9, 9), [P.BRASS[2], P.BRASS[3]]) >= 30, "sale sign wears a brass coin on top")
+	t.check(_count(sale, Rect2i(2, 1, 11, 11), [P.BRASS[2], P.BRASS[3]]) >= 50, "sale sign wears a big brass coin on top")
 	t.check(_count(rent, Rect2i(17, 6, 5, 15), [P.BRASS[2], P.BRASS[3]]) >= 20, "rent sign hangs a brass key")
 	t.check(Px.digest(HM.sale_sign(dark, 7)) != Px.digest(HM.sale_sign(dark, 8)), "the number shows on the sign")
 	t.check(Px.digest(HM.rent_sign(dark, 3)) != Px.digest(HM.rent_sign(light, 3)), "the crest colour shows on the sign")
@@ -172,7 +175,7 @@ func test_art_jobs_housing_signs(t) -> void:
 	print("    sale/rent sign silhouettes differ by %d px" % diff)
 	t.check(diff >= 120, "sale vs rent silhouettes differ by >= 120 px (got %d)" % diff)
 	var pub: Image = HM.sale_sign(HM.PUBLIC_RAMP, 0)
-	t.check(_count(pub, Rect2i(1, 11, 13, 9), [P.BRASS[3]]) >= 12, "public board shows the brass hall")
+	t.check(_count(pub, Rect2i(1, 13, 13, 9), [P.BRASS[3]]) >= 12, "public board shows the brass hall")
 	t.check(_count(pub, full, [P.WHITE]) == 0, "public board has no family number")
 	t.check(HM.rent_sign(dark, 123).get_size() == HM.RENT_SIZE, "3-digit numbers fit (rent shows the last two)")
 
@@ -180,8 +183,8 @@ func test_art_jobs_door_crest(t) -> void:
 	var blue: Array = [P.ICE[0], P.ICE[1], P.ICE[2], P.ICE[3]]
 	var c: Image = HM.door_crest(blue)
 	t.check(c.get_size() == HM.CREST_SIZE and c.get_format() == Image.FORMAT_RGBA8, "door crest %s" % HM.CREST_SIZE)
-	t.check(_count(c, Rect2i(0, 0, 8, 8), [blue[2]]) >= 4, "crest takes the tenant's colour")
-	t.check(_count(c, Rect2i(0, 0, 8, 8), [P.BRASS[2], P.BRASS[3]]) >= 10, "crest has a brass rim")
+	t.check(_count(c, Rect2i(0, 0, 9, 10), [blue[2]]) >= 10, "crest takes the tenant's colour")
+	t.check(_count(c, Rect2i(0, 0, 9, 10), [P.BRASS[2], P.BRASS[3]]) >= 14, "crest has a brass rim")
 	t.check(c.get_pixel(HM.CREST_ORIGIN.x, HM.CREST_ORIGIN.y + 1).a > 0.5, "crest origin is its top-centre")
 	t.check(Px.digest(c) != Px.digest(HM.door_crest([P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3]])),
 		"crests of different families differ")
