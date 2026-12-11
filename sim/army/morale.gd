@@ -8,6 +8,7 @@ extends "res://sim/army/combat.gd"
 ##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
 
 var _mbuf := PackedInt32Array()
+var _mg := PackedInt32Array()     # morale_tick: the disc rows (hash bits, ox run) shared by its chain walks
 
 func morale_tick(u: int, secs: int) -> void:
 	var st := state[u]
@@ -64,7 +65,8 @@ func morale_tick(u: int, secs: int) -> void:
 	var fx := xu - (cx << sh)
 	var fy := yu - (cy << sh)
 	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
-	# the fine chains of the hostile factions with rows, then of u's own faction (bases in _hb), each over the disc rows
+	# the fine chains of the hostile factions with rows (bases in _hb), then u's own faction's, each over the disc rows
+	# (two loops, v021-ladder: the hostile walk carries no own-faction or early-stop test per row)
 	var hm: int = spatial.fpres & HOSM[fu]
 	var nf := 0
 	var g := 0
@@ -74,35 +76,14 @@ func morale_tick(u: int, secs: int) -> void:
 			nf += 1
 		hm >>= 1
 		g += 1
-	_hb[nf] = fu << fbt
-	nf += 1
 	var nr := rr * 2 + 1
-	var jown := (nf - 1) * nr     # the first row of u's own faction
-	# away from the east-west seam a row within LOCAL_R has x[o] - xu as its wrapped delta, and a row beyond it has
-	# |x[o] - xu| >= its wrapped |delta| (so it fails the disc test either way): no wrap check needed per row
-	var seam := xu < AD.LOCAL_R or xu >= Defs.WORLD_W_SUB - AD.LOCAL_R
-	var friends := 0
-	var foe := 0
-	var foe_near := false
-	var cu := cls[u]
-	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
-	var cf := -1
-	var cbest := loc2 + 1
-	var own := 0
-	var fcl := cu
-	var mine := false
-	# cohesion stops growing at fcap friends: once there are that many and own has reached foe, the rest of u's own
-	# chains can change nothing below, and the walk stops
-	var fcap := (AD.COHESION_MAX + AD.COHESION_PER - 1) / AD.COHESION_PER
-	var stop := false
-	for j in nf * nr:
-		if j == jown:
-			mine = true
-			if cf >= 0:
-				fcl = cls[cf]
-		# rows nearest first (oy = 0, -1, 1, -2, 2, ...): u's own chains reach fcap friends and own >= foe sooner, so
-		# the walk stops earlier (no result depends on the order, see above)
-		var k := j % nr
+	# the disc rows nearest first (oy = 0, -1, 1, -2, 2, ...), worked out once for every chain walked below: per row
+	# k, _mg[3k] = the row's hash bits ((cy + oy) & msk) << bt, _mg[3k + 1..2] = its run of ox, lo..hi (lo > hi: the
+	# row misses the disc). The cells of a row that reach the disc form one run of ox: |near edge| <= s =
+	# isqrt(loc2 - ey) (see _pick)
+	if _mg.size() < nr * 3:
+		_mg.resize(nr * 3)
+	for k in nr:
 		var oy := (k + 1) >> 1
 		if (k & 1) != 0:
 			oy = -oy
@@ -112,55 +93,99 @@ func morale_tick(u: int, secs: int) -> void:
 		elif oy < 0:
 			ey = fy - ((oy + 1) << sh) + 1
 		ey *= ey
+		_mg[k * 3] = ((cy + oy) & msk) << bt
 		if ey > loc2:
+			_mg[k * 3 + 1] = 1
+			_mg[k * 3 + 2] = 0
 			continue
-		var row := _hb[j / nr] | (((cy + oy) & msk) << bt)
-		# the cells of this row that reach the disc form one run of ox: |near edge| <= s = isqrt(loc2 - ey) (see _pick)
 		var s := int(sqrt(float(loc2 - ey)))
 		var hi := (s + fx) >> sh
 		if hi > rr:
 			hi = rr
 		var lo := ((s - fx - 1) >> sh) + 1
 		lo = -rr if lo > rr else -lo
+		_mg[k * 3 + 1] = lo
+		_mg[k * 3 + 2] = hi
+	# away from the east-west seam a row within LOCAL_R has x[o] - xu as its wrapped delta, and a row beyond it has
+	# |x[o] - xu| >= its wrapped |delta| (so it fails the disc test either way): no wrap check needed per row
+	var seam := xu < AD.LOCAL_R or xu >= Defs.WORLD_W_SUB - AD.LOCAL_R
+	var friends := 0
+	var foe := 0
+	var cu := cls[u]
+	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
+	var cf := -1
+	var cbest := loc2 + 1
+	# the hostile factions' chains: the exact enemy sum and the nearest enemy (ties to the lower id)
+	for hk in nf:
+		var fb := _hb[hk]
+		for k in nr:
+			var lo := _mg[k * 3 + 1]
+			var hi := _mg[k * 3 + 2]
+			if lo > hi:
+				continue
+			var row := fb | _mg[k * 3]
+			for ox in range(lo, hi + 1):
+				var o := head[row | ((cx + ox) & msk)]
+				while o >= 0:
+					if state[o] != AD.St.DOWNED:     # rows in the hash are never FREE (_die unlinks before free_row)
+						var dx := x[o] - xu
+						if seam and (dx > HALF_W or dx <= -HALF_W):
+							dx = Defs.wrap_delta_sub(x[o], xu)
+						var dy := y[o] - yu
+						var d2 := dx * dx + dy * dy
+						if d2 <= loc2:
+							var hv := hp[o]
+							if strh[o] != hv:     # (hp >> 10) x dmg x TPS / max(cd, 1), cached per hp (units.gd)
+								var cd := cdmax[o]
+								strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+								strh[o] = hv
+							foe += strv[o] * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
+							if d2 < cbest or (d2 == cbest and o < cf):
+								cbest = d2
+								cf = o
+					o = nxt[o]
+	var foe_near := cf >= 0     # (every standing hostile row in the disc is a nearest-enemy candidate)
+	var own := 0
+	var fcl := cls[cf] if cf >= 0 else cu
+	# then u's own faction's chains: the friends within COHESION_R and the own strength. Cohesion stops growing at
+	# fcap friends: once there are that many and own has reached foe, the rest of the chains can change nothing
+	# below, and the walk stops (rows nearest first: it stops sooner; no result depends on the order)
+	var fcap := (AD.COHESION_MAX + AD.COHESION_PER - 1) / AD.COHESION_PER
+	var stop := false
+	var fown := fu << fbt
+	for k in nr:
+		var lo := _mg[k * 3 + 1]
+		var hi := _mg[k * 3 + 2]
+		if lo > hi:
+			continue
+		var row := fown | _mg[k * 3]
 		for ox in range(lo, hi + 1):
 			var o := head[row | ((cx + ox) & msk)]
 			while o >= 0:
-				if state[o] != AD.St.DOWNED:     # rows in the hash are never FREE (_die unlinks before free_row)
+				if state[o] != AD.St.DOWNED:
 					var dx := x[o] - xu
 					if seam and (dx > HALF_W or dx <= -HALF_W):
 						dx = Defs.wrap_delta_sub(x[o], xu)
 					var dy := y[o] - yu
 					var d2 := dx * dx + dy * dy
 					if d2 <= loc2:
-						if mine:
-							# every term is >= 0 (a standing row has hp > 0): once own reaches foe, `foe > own` below
-							# is false whatever the rest adds, so the rest is not summed
-							if own < foe:
-								var hv := hp[o]
-								if strh[o] != hv:     # (hp >> 10) x dmg x TPS / max(cd, 1), cached per hp (units.gd)
-									var cd := cdmax[o]
-									strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
-									strh[o] = hv
-								own += strv[o] * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
-								if own >= foe and friends >= fcap:
-									stop = true
-									break
-							if d2 <= coh2 and o != u:
-								friends += 1
-								if friends >= fcap and own >= foe:
-									stop = true
-									break
-						else:
+						# every term is >= 0 (a standing row has hp > 0): once own reaches foe, `foe > own` below
+						# is false whatever the rest adds, so the rest is not summed
+						if own < foe:
 							var hv := hp[o]
 							if strh[o] != hv:
 								var cd := cdmax[o]
 								strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
 								strh[o] = hv
-							foe += strv[o] * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
-							foe_near = true
-							if d2 < cbest or (d2 == cbest and o < cf):
-								cbest = d2
-								cf = o
+							own += strv[o] * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
+							if own >= foe and friends >= fcap:
+								stop = true
+								break
+						if d2 <= coh2 and o != u:
+							friends += 1
+							if friends >= fcap and own >= foe:
+								stop = true
+								break
 				o = nxt[o]
 			if stop:
 				break
