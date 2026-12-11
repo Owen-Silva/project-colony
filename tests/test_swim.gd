@@ -280,6 +280,7 @@ func test_swim_fighter_in_water_wades_to_bank(t) -> void:
 	# target, takes no FIGHT state, wades back to the nearest bank without drowning, and fights again once dry
 	var a = _lake_arena([[1, 4]], 40)
 	var u: int = Core._put(a, "militia", 0, BX - 1, BY)
+	a.flags[u] |= AD.F_NO_ROUT     # this test is about wading, not morale: 1 vs 3 must not rout while swimming
 	var b: int = Core._squad_of(a, AD.Faction.BANDIT, "bandit_thug", 3, BX - 3, BY, 1)
 	a.squads.stance[b] = AD.Stance.HOLD_FIRE     # passive targets
 	a.set_order(b, AD.Op.HOLD, -1, -1)
