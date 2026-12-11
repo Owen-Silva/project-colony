@@ -55,6 +55,9 @@ const PUB_LAG_BP := 2500             # public posts are refilled only while publ
 const PUB_ATTRITION_BP := 0          # below that the posts freeze at today's headcount (+ this bp a day left unfilled)
 const PUB_LF_MAX_BP := 10000         # the state never staffs more than a class's whole natural labour force (pop x participation)
 const PUB_SHED_BP := 100             # above it, 1 % of the class's public headcount a day is not kept on (cause POLICY)
+const PUB_YIELD_BP := 1000           # lane econ-balance: citizens town, at most 10 % of a class's public headcount a day
+                                    # gives way to family firms' unfilled posts (ECON_CONTRACT 3.1a step 5)
+const PUB_KEEP_BP := 5000            # ... never below half the class's public posts (the rows the handover left)
 
 ## Arrears groups (bit k of arrears_on) and the ledger tag each group's bill carries.
 const ARR_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.CONTRACT_PAY, DE.Tag.STATE_BUY, DE.Tag.SUBSIDY,
@@ -526,8 +529,12 @@ func _pub_posts(lab, c: int) -> void:
 	var cause := DE.Cause.WAGE_COST
 	var hh = econ().households
 	var cap: int = int(hh.pop(c)) * int(hh.part_bp[c]) / DE.BP * PUB_LF_MAX_BP / DE.BP
+	var y: int = _cit_yield(lab, c, have)
 	if have > cap:
 		want = mini(posted, maxi(cap, have - maxi(1, have * PUB_SHED_BP / DE.BP)))
+		cause = DE.Cause.POLICY
+	elif y > 0:
+		want = mini(posted, have) - y
 		cause = DE.Cause.POLICY
 	elif _pub_pay(c) * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
 		want = mini(posted, have - have * PUB_ATTRITION_BP / DE.BP)     # freeze (never a cut below headcount at 0)
@@ -549,6 +556,32 @@ func _pay_review(e) -> void:
 	pub_cpi = maxi(pub_cpi, cpi)
 
 ## Public posts of class c at the public buildings (pub_jobs).
+## Lane econ-balance (ECON_CONTRACT 3.1a step 5): in a citizens town (econ.cit_hand set by the handover) the state's
+## posts give way to the family firms. Public headcount never quits (QUIT_BP x 54 workers truncates to 0 a day) and
+## its posts were the camp's, so the skilled class sat in the state while the mill and the bakery (half skilled) could
+## not hire. When the firms' class-c posts left open after the day's match exceed the unemployed, the state lets go
+## of that many workers (at most PUB_YIELD_BP of its headcount a day, at least 1, never below PUB_KEEP_BP of its
+## posts); they are in the pool at the next match. Integer, account order; no new saved state. Elsewhere 0.
+func _cit_yield(lab, c: int, have: int) -> int:
+	var e = econ()
+	if e.cit_hand.is_empty():
+		return 0
+	var keep: int = _pub_auth(c) * PUB_KEEP_BP / DE.BP
+	if have <= keep:
+		return 0
+	var vac_n := 0
+	var n_acct: int = lab.em_want.size() / DE.WORK_CLS
+	for a in n_acct:
+		if a == DE.ACC_GOV:
+			continue
+		var i: int = a * DE.WORK_CLS + c
+		vac_n += maxi(0, int(lab.em_want[i]) - int(lab.em_work[i]))
+	var hh = e.households
+	vac_n -= maxi(0, int(hh.lf_c[c]) - int(hh.emp_c[c]))
+	if vac_n <= 0:
+		return 0
+	return mini(mini(vac_n, maxi(1, have * PUB_YIELD_BP / DE.BP)), have - keep)
+
 func _pub_auth(c: int) -> int:
 	var auth := 0
 	for row in pub_jobs:

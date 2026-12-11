@@ -151,6 +151,13 @@ nobody who had a job starts unemployed. After the normal charter steps 1-4, `_ha
    its name on the page). Without it the camp crew kept its pre-handover posts (130 LAB wanted, 24 held in the seed-7
    town), and those permanent vacancies won the vacancy-weighted match every day, draining the family firms to the
    state. Later `set_jobs` commands and the pay freeze (`_pub_posts`) work on the trimmed rows as before.
+5. (Lane econ-balance) From then on the state gives way to the family firms (`gov._cit_yield`, run by `_pub_posts`
+   each day): when the firms' class-c posts still open after the day's match exceed the class's unemployed, GOV
+   lowers its class-c `em_want` (laying off, cause POLICY) by that excess, at most `PUB_YIELD_BP` (10 %) of its
+   headcount a day and at least 1, never below `PUB_KEEP_BP` (half) of its posts (`_pub_auth`, the trimmed rows).
+   Public headcount never quits (`QUIT_BP` of a few dozen workers truncates to 0), so without it the skilled class
+   stayed in the state (54 of 59 in the seed-7 town) and the mill and the bakery (half skilled) could not hire.
+   `pub_jobs` rows are not changed, so a pay raise re-posts them (one day of re-hiring a quarter at most).
 
 After the handover the state trading office (model 3.5, `gov._state_office`) never undercuts the families' firms
 (3.5a): for a good that a producing firm makes (`firms.producers(si) > 0`: ACTIVE, DISTRESS or MOTHBALL), the office
