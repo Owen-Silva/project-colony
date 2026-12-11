@@ -1,11 +1,11 @@
 extends RefCounted
 ## Lane exchange-start: the "Developed city" survival start (dev builds only; the title menu shows it when
-## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every tech researched, at least
-## one of every buildable kind standing, the families' firms chartered (the citizens charter, so the Gov Economy tab
-## is open) and the stock exchange OPEN with a real history: the economy is run hour by hour (Econ.hour, the same
-## code the game runs) until the exchange opens on its own rules (sim/econ/exchange.gd _ready), then AFTER_OPEN_DAYS
-## more (its first listings and chart points). Not a sandbox: stocks are finite (SUPPLY_DAYS of food and inputs,
-## within FILL_MAX_PCT of storage, put back after the econ years with the state reserve raised to them), no top-ups, building
+## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every tech researched (the
+## v0.2.1 modern tree too), at least one of every buildable kind standing, the families' firms chartered (the
+## citizens charter, so the Gov Economy tab is open) and the stock exchange OPEN with a real history: the economy is
+## run hour by hour (Econ.hour, the same code the game runs) until the exchange opens on its own rules
+## (sim/econ/exchange.gd _ready), then AFTER_OPEN_DAYS more (its first listings and chart points).
+## Not a sandbox: stocks are finite (SUPPLY_DAYS of food and inputs, within FILL_MAX_PCT of storage, put back after the econ years with the state reserve raised to them), no top-ups, building
 ## takes work again. Same seed = same city (no RNG of its own; placement scans in a fixed order).
 ##
 ## Population: the economy counts Colony.ECON_SCALE (5) citizens per colonist, so the exchange's 1,500-citizen bar
@@ -56,7 +56,10 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 	var t0 := Time.get_ticks_msec()
 	c.sandbox = false
 	c.instant_build = false
-	c.tech.unlock_all()
+	# v0.2.1 (G4): the modern tree too, as the sandbox starts and /unlock_tech all (Tech.unlock_all(true)). The city's
+	# era becomes 2 (Tech.ERA_2_NODES), so raids may reach the modern era once the world tier allows (Raids.raid_era_for).
+	# No modern building is placed: the econ run, the stock and the open-day tuning stay as they were.
+	c.tech.unlock_all(true)
 	# 1. Every building as a site (families land next, on the walkways left free).
 	var sites: Array = []          # [id, kind]
 	var cursor := {}               # near key -> the ring the last spot was found on (scans resume there)
