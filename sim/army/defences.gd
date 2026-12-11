@@ -83,6 +83,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Combat = preload("res://sim/army/combat.gd")
 const Walls = preload("res://sim/army/walls.gd")
+const Arms = preload("res://sim/army/arms.gd")
 
 const W := Defs.WORLD_W
 const FM := AD.FACTION_MAX
@@ -99,6 +100,29 @@ const TRAP_SLOW_PCT := 50                    # speed while slowed (% of normal)
 const TRAP_SLOW_TICKS := 3 * AD.TPS
 const TRAP_SCAN_TICKS := 4                   # an armed trap checks its tile this often (a unit needs > 4 ticks to cross)
 const TRAP_REARM_IRON := 1
+# v0.2.1 modern defences (lane v021-L10). Gun stats come from the walls piece kind at fire time (no new turret
+# state): GUN_TURRET = the gun_turret row (unchanged), GUN_MG = mg_nest, GUN_AT = at_gun (AD.UNITS rows of that id
+# when present, else GUN_ROWS).
+enum { GUN_TURRET, GUN_MG, GUN_AT }
+const GUN_ROWS := {
+	"mg_nest": {"dmg": 30, "cd": 15, "rng": 180, "pen": 60, "hit": 6000, "ammo": 400},
+	"at_gun": {"dmg": 200, "cd": 150, "rng": 200, "pen": 200, "hit": 7000, "ammo": 40},
+}
+## The ammo item each gun loads from the armoury (arms.gd Arms ids; 1 item = 1 round). The gun turret takes SHOT
+## first and falls back to iron (1 iron = ROUNDS_PER_AMMO rounds).
+const AMMO_ITEM := [19, 21, 20]                # Arms.SHOT, Arms.CARTRIDGES, Arms.SHELLS (tests pin the ids)
+const AMMO_GOOD := ["shot", "cartridges", "shells"]
+const BUNKER_SLOTS := 4                      # a bunker holds 4 soldiers
+const BUNKER_RANGE := 4 * AD.SUB             # +4 tiles of reach while in a bunker
+# trap kinds (r_kind)
+const TRAP_SPIKE := 0
+const TRAP_MINE := 1
+const MINE_HP := 40
+const MINE_DMG_VEHICLE := 400                # hp vs AD.F_VEHICLE, armour applies less MINE_PEN
+const MINE_DMG_FOOT := 60                    # hp vs everything else
+const MINE_PEN := 150
+const MINE_REARM := 1                        # LANDMINE items to re-arm a sprung mine
+const _CANON_V021 := 0x4D494E45              # canonical marker before the v0.2.1 blocks (only when any exist)
 const ENCLOSE_RADIUS := 32                   # flood-fill box half-size (tiles); leaving the box = not enclosed
 
 # gun stats, flattened from the AD.UNITS "gun_turret" row once
@@ -109,6 +133,13 @@ static var T_PEN := 0
 static var T_HIT := 0
 static var T_CAP := 0          # rounds
 static var HOS0 := PackedByteArray()   # default table: AD.hostile (never hostile between player factions)
+# per gun kind (GUN_*): index GUN_TURRET == the T_* values
+static var G_DMG := PackedInt32Array()
+static var G_CD := PackedInt32Array()
+static var G_RNG := PackedInt32Array()
+static var G_PEN := PackedInt32Array()
+static var G_HIT := PackedInt32Array()
+static var G_CAP := PackedInt32Array()
 
 static func _static_init() -> void:
 	for row in AD.UNITS:
@@ -119,6 +150,20 @@ static func _static_init() -> void:
 			T_PEN = int(row.pen)
 			T_HIT = int(row.hit)
 			T_CAP = int(row.ammo)
+	var rows := [{}, GUN_ROWS["mg_nest"], GUN_ROWS["at_gun"]]
+	for row in AD.UNITS:
+		if String(row.id) == "mg_nest":
+			rows[GUN_MG] = row
+		elif String(row.id) == "at_gun":
+			rows[GUN_AT] = row
+	for g in 3:
+		if g == GUN_TURRET:
+			G_DMG.append(T_DMG); G_CD.append(T_CD); G_RNG.append(T_RNG)
+			G_PEN.append(T_PEN); G_HIT.append(T_HIT); G_CAP.append(T_CAP)
+		else:
+			var rw = rows[g]
+			G_DMG.append(int(rw.dmg) * AD.MILLI); G_CD.append(maxi(1, int(rw.cd))); G_RNG.append(int(rw.rng) * AD.SUB / 10)
+			G_PEN.append(int(rw.pen)); G_HIT.append(int(rw.hit)); G_CAP.append(int(rw.ammo))
 	HOS0.resize(FM * FM)
 	for a in FM:
 		for b in FM:
@@ -149,9 +194,11 @@ var r_hp := PackedInt32Array()       # milli
 var r_armed := PackedInt32Array()    # 1 armed, 0 sprung (needs TRAP_REARM_IRON)
 var r_next := PackedInt32Array()     # next tile check tick
 var r_claim := PackedInt32Array()
+var r_kind := PackedInt32Array()     # TRAP_SPIKE / TRAP_MINE (saved as "rk" pairs only for mines)
 # garrison, by unit id
 var g_u := PackedInt32Array()
 var g_key := PackedInt32Array()      # tower tile key
+var g_big := PackedInt32Array()      # sorted unit ids that entered a bunker (BUNKER_RANGE added; saved "gb" when any)
 # trap slows, by unit id
 var s_u := PackedInt32Array()
 ## Perf gate (lane army-perf-n1): gate[0] != 0 once any insert into t_key / r_key / g_u / s_u ran (load included).
@@ -161,6 +208,7 @@ var gate: Array = [0]
 var s_until := PackedInt32Array()
 
 var evicted := PackedInt32Array()    # derived: garrison members dropped by the last tick (wire reads + clears)
+var evicted_big := PackedInt32Array()   # derived: the subset of `evicted` that held BUNKER_RANGE (not GARRISON_RANGE)
 var _buf := PackedInt32Array()
 
 func _init() -> void:
@@ -215,9 +263,33 @@ func gate_passes(tx: int, ty: int, fac: int) -> bool:
 
 # --- turrets ---------------------------------------------------------------------------------------------------
 
-## Registers the gun of the Walls.TURRET piece at (tx, ty) owned by pid. "" = ok.
+## Gun kind (GUN_*) of the walls piece at tile key k: MG_NEST / AT_GUN, anything else the gun turret.
+func _gun_at(k: int) -> int:
+	if walls == null:
+		return GUN_TURRET
+	var kd: int = walls.kind_at(k % W, k / W)
+	return GUN_MG if kd == Walls.MG_NEST else (GUN_AT if kd == Walls.AT_GUN else GUN_TURRET)
+
+func _gun(i: int) -> int:
+	return _gun_at(t_key[i])
+
+## Round capacity of the gun at (tx, ty) (by its piece kind).
+func gun_cap(tx: int, ty: int) -> int:
+	return G_CAP[_gun_at(tkey(tx, ty))]
+
+## Gun kind (GUN_*) of a walls piece kind, -1 not a gun.
+static func gun_of_kind(kd: int) -> int:
+	if kd == Walls.TURRET:
+		return GUN_TURRET
+	if kd == Walls.MG_NEST:
+		return GUN_MG
+	if kd == Walls.AT_GUN:
+		return GUN_AT
+	return -1
+
+## Registers the gun of the gun piece (Walls.TURRET / MG_NEST / AT_GUN) at (tx, ty) owned by pid. "" = ok.
 func add_turret(tx: int, ty: int, pid: int, now: int, full: bool = true) -> String:
-	if walls == null or walls.kind_at(tx, ty) != Walls.TURRET:
+	if walls == null or not Walls.is_gun(walls.kind_at(tx, ty)):
 		return "no turret emplacement here"
 	if walls.owner_at(tx, ty) != AD.player_faction(pid):
 		return "not your emplacement"
@@ -225,15 +297,16 @@ func add_turret(tx: int, ty: int, pid: int, now: int, full: bool = true) -> Stri
 	var i := t_key.bsearch(k)
 	if i < t_key.size() and t_key[i] == k:
 		return "there is a turret here already"
+	var cap: int = G_CAP[_gun_at(k)]
 	t_key.insert(i, k); gate[0] = 1
 	t_pid.insert(i, pid)
-	t_ammo.insert(i, T_CAP if full else 0)
+	t_ammo.insert(i, cap if full else 0)
 	t_ready.insert(i, now)
 	t_tgt.insert(i, -1)
 	t_scan.insert(i, now)
 	t_claim.insert(i, -1)
 	if supply != null:
-		supply.add_turret(k, now, {"ammo": T_CAP}, full)
+		supply.add_turret(k, now, {"ammo": cap}, full)
 	return ""
 
 func remove_turret(tx: int, ty: int) -> bool:
@@ -259,11 +332,11 @@ func turret_ammo(tx: int, ty: int) -> int:
 		return -1
 	return int(supply.turret_amount(t_key[i], "ammo")) if supply != null else t_ammo[i]
 
-## Own-mode ammo (tests, scenarios, cheats); clamped to [0, T_CAP].
+## Own-mode ammo (tests, scenarios, cheats); clamped to [0, the gun's cap].
 func set_turret_ammo(tx: int, ty: int, rounds: int) -> void:
 	var i := _find(t_key, tkey(tx, ty))
 	if i >= 0:
-		t_ammo[i] = clampi(rounds, 0, T_CAP)
+		t_ammo[i] = clampi(rounds, 0, G_CAP[_gun(i)])
 
 ## Cached target of the turret at (tx, ty), -1 none.
 func turret_target(tx: int, ty: int) -> int:
@@ -285,7 +358,7 @@ func _piece_ok(i: int) -> bool:
 	if walls == null:
 		return true
 	var k := t_key[i]
-	return walls.kind_at(k % W, k / W) == Walls.TURRET and walls.owner_at(k % W, k / W) == AD.player_faction(t_pid[i])
+	return Walls.is_gun(walls.kind_at(k % W, k / W)) and walls.owner_at(k % W, k / W) == AD.player_faction(t_pid[i])
 
 func _valid_target(i: int, v: int) -> bool:
 	if v < 0 or not army.is_live(v) or army.state[v] == AD.St.DOWNED:
@@ -295,7 +368,8 @@ func _valid_target(i: int, v: int) -> bool:
 	var k := t_key[i]
 	var dx: int = Defs.wrap_delta_sub(army.x[v], (k % W) * AD.SUB + AD.SUB / 2)
 	var dy: int = army.y[v] - ((k / W) * AD.SUB + AD.SUB / 2)
-	return dx * dx + dy * dy <= T_RNG * T_RNG
+	var rng: int = G_RNG[_gun_at(k)]
+	return dx * dx + dy * dy <= rng * rng
 
 ## Nearest hostile live unit in reach; equal distance -> the lower unit id. -1 none.
 func _scan(i: int) -> int:
@@ -306,10 +380,11 @@ func _scan(i: int) -> int:
 	var k := t_key[i]
 	var px := (k % W) * AD.SUB + AD.SUB / 2
 	var py := (k / W) * AD.SUB + AD.SUB / 2
-	var cells: int = (T_RNG >> sp.shift) + 1
+	var rng: int = G_RNG[_gun_at(k)]
+	var cells: int = (rng >> sp.shift) + 1
 	var cnt: int = sp.query(px, py, cells, _buf)
 	var best := -1
-	var bd := T_RNG * T_RNG + 1
+	var bd := rng * rng + 1
 	var row := fac * FM
 	for j in cnt:
 		var v := _buf[j]
@@ -352,18 +427,19 @@ func _tick_turrets(now: int) -> void:
 			_drop_turret(i)
 			continue
 		if _spend(i, now):              # no round, no shot (stops at 0)
-			t_ready[i] = now + T_CD
-			_shoot(i, v, now)
+			var g := _gun(i)
+			t_ready[i] = now + G_CD[g]
+			_shoot(i, v, now, g)
 		else:
 			t_tgt[i] = -1               # out of ammo: drop the target, no rescans until reloaded
 		i += 1
 
-## One round landed on unit v: PvP gate at damage time, then the gun_turret row's damage.
-func _shoot(i: int, v: int, now: int) -> void:
+## One round landed on unit v: PvP gate at damage time, then the gun's row damage (g = GUN_*).
+func _shoot(i: int, v: int, now: int, g: int = GUN_TURRET) -> void:
 	var vf: int = army.faction[v]
 	if AD.is_player(vf) and pvp_hit_fn.is_valid() and not bool(pvp_hit_fn.call(t_pid[i], AD.faction_pid(vf), now)):
 		return
-	var q := Combat.damage_q(T_DMG, T_HIT, AD.counter(AD.Cls.FIXED, army.cls[v]), maxi(0, army.arm[v] - T_PEN),
+	var q := Combat.damage_q(G_DMG[g], G_HIT[g], AD.counter(AD.Cls.FIXED, army.cls[v]), maxi(0, army.arm[v] - G_PEN[g]),
 		1000, army.hpmax[v])
 	var milli := q >> AD.FRAC_BITS
 	if milli > 0:
@@ -371,16 +447,39 @@ func _shoot(i: int, v: int, now: int) -> void:
 
 # --- watchtower garrison ---------------------------------------------------------------------------------------
 
-## Puts unit u (faction fac) into the Walls.TOWER piece at (tx, ty) owned by fac. False: no tower, not yours,
-## full (GARRISON_SLOTS) or u already garrisoned.
+## Slots of the garrison piece at (tx, ty): tower GARRISON_SLOTS, bunker BUNKER_SLOTS, else 0.
+func garrison_slots_at(tx: int, ty: int) -> int:
+	if walls == null:
+		return 0
+	var kd: int = walls.kind_at(tx, ty)
+	return GARRISON_SLOTS if kd == Walls.TOWER else (BUNKER_SLOTS if kd == Walls.BUNKER else 0)
+
+## Reach a unit gains entering the piece at (tx, ty) now: tower GARRISON_RANGE, bunker BUNKER_RANGE, else 0.
+func garrison_range_at(tx: int, ty: int) -> int:
+	if walls == null:
+		return 0
+	var kd: int = walls.kind_at(tx, ty)
+	return GARRISON_RANGE if kd == Walls.TOWER else (BUNKER_RANGE if kd == Walls.BUNKER else 0)
+
+## Reach unit u was given on entry (what to take back on exit): BUNKER_RANGE / GARRISON_RANGE, 0 not garrisoned.
+func garrison_reach(u: int) -> int:
+	if _find(g_u, u) < 0:
+		return 0
+	return BUNKER_RANGE if _find(g_big, u) >= 0 else GARRISON_RANGE
+
+## Puts unit u (faction fac) into the Walls.TOWER or Walls.BUNKER piece at (tx, ty) owned by fac. False: no
+## garrison piece, not yours, full (GARRISON_SLOTS / BUNKER_SLOTS) or u already garrisoned.
 func garrison_add(tx: int, ty: int, u: int, fac: int) -> bool:
-	if walls == null or walls.kind_at(tx, ty) != Walls.TOWER or walls.owner_at(tx, ty) != fac:
+	var slots := garrison_slots_at(tx, ty)
+	if slots == 0 or walls.owner_at(tx, ty) != fac:
 		return false
-	if _find(g_u, u) >= 0 or garrison_count(tx, ty) >= GARRISON_SLOTS:
+	if _find(g_u, u) >= 0 or garrison_count(tx, ty) >= slots:
 		return false
 	var i := g_u.bsearch(u)
 	g_u.insert(i, u); gate[0] = 1
 	g_key.insert(i, tkey(tx, ty))
+	if walls.kind_at(tx, ty) == Walls.BUNKER:
+		g_big.insert(g_big.bsearch(u), u)
 	return true
 
 func garrison_remove(u: int) -> bool:
@@ -389,6 +488,9 @@ func garrison_remove(u: int) -> bool:
 		return false
 	g_u.remove_at(i)
 	g_key.remove_at(i)
+	var b := _find(g_big, u)
+	if b >= 0:
+		g_big.remove_at(b)
 	return true
 
 func garrison_count(tx: int, ty: int) -> int:
@@ -412,17 +514,27 @@ func garrison_tower(u: int) -> int:
 func _tick_garrison(now: int) -> void:
 	if now % GARRISON_CHECK_TICKS != 0:
 		return
+	if evicted.is_empty():
+		evicted_big.clear()
 	for i in range(g_u.size() - 1, -1, -1):
 		var k := g_key[i]
 		var u := g_u[i]
-		var gone: bool = walls == null or walls.kind_at(k % W, k / W) != Walls.TOWER
+		var gone: bool = walls == null
+		if not gone:
+			var kd: int = walls.kind_at(k % W, k / W)
+			gone = kd != Walls.TOWER and kd != Walls.BUNKER   # a tower upgraded to a bunker keeps its members
 		if not gone and army != null:
 			gone = not army.is_live(u) or army.faction[u] != walls.owner_at(k % W, k / W)
 		if gone:
 			g_u.remove_at(i)
 			g_key.remove_at(i)
 			evicted.append(u)
+			var b := _find(g_big, u)
+			if b >= 0:
+				g_big.remove_at(b)
+				evicted_big.append(u)
 	evicted.sort()
+	evicted_big.sort()
 
 # --- spike traps -----------------------------------------------------------------------------------------------
 
@@ -434,7 +546,8 @@ func can_add_trap(tx: int, ty: int) -> String:
 		return "there is a trap here already"
 	return ""
 
-func add_trap(tx: int, ty: int, pid: int, now: int) -> String:
+## kind: TRAP_SPIKE (default) or TRAP_MINE (a landmine: hidden, single use, re-armed with MINE_REARM LANDMINE).
+func add_trap(tx: int, ty: int, pid: int, now: int, kind: int = TRAP_SPIKE) -> String:
 	var why := can_add_trap(tx, ty)
 	if why != "":
 		return why
@@ -442,11 +555,17 @@ func add_trap(tx: int, ty: int, pid: int, now: int) -> String:
 	var i := r_key.bsearch(k)
 	r_key.insert(i, k); gate[0] = 1
 	r_pid.insert(i, pid)
-	r_hp.insert(i, TRAP_HP * AD.MILLI)
+	r_hp.insert(i, (MINE_HP if kind == TRAP_MINE else TRAP_HP) * AD.MILLI)
 	r_armed.insert(i, 1)
 	r_next.insert(i, now)
 	r_claim.insert(i, -1)
+	r_kind.insert(i, TRAP_MINE if kind == TRAP_MINE else TRAP_SPIKE)
 	return ""
+
+## TRAP_SPIKE / TRAP_MINE at (tx, ty), -1 none.
+func trap_kind(tx: int, ty: int) -> int:
+	var i := _find(r_key, tkey(tx, ty))
+	return -1 if i < 0 else r_kind[i]
 
 func remove_trap(tx: int, ty: int) -> bool:
 	var i := _find(r_key, tkey(tx, ty))
@@ -457,7 +576,7 @@ func remove_trap(tx: int, ty: int) -> bool:
 
 func _drop_trap(i: int) -> void:
 	r_key.remove_at(i); r_pid.remove_at(i); r_hp.remove_at(i); r_armed.remove_at(i)
-	r_next.remove_at(i); r_claim.remove_at(i)
+	r_next.remove_at(i); r_claim.remove_at(i); r_kind.remove_at(i)
 
 func has_trap(tx: int, ty: int) -> bool:
 	return _find(r_key, tkey(tx, ty)) >= 0
@@ -471,15 +590,30 @@ func trap_pid(tx: int, ty: int) -> int:
 static func trap_cost() -> Array:
 	return Defs.BUILDINGS_ARMY["spike_trap"]["cost"]
 
+## Resource cost of a trap kind: the spike trap's row; a landmine costs no resources (it is 1 LANDMINE item from
+## the armoury, which the placing command takes; a Defs.BUILDINGS_ARMY "landmine" row wins when one exists).
+static func trap_cost_of(kind: int) -> Array:
+	if kind != TRAP_MINE:
+		return trap_cost()
+	if Defs.BUILDINGS_ARMY.has("landmine"):
+		return Defs.BUILDINGS_ARMY["landmine"]["cost"]
+	var z: Array = []
+	z.resize(Defs.RES_COUNT)
+	z.fill(0)
+	return z
+
 ## Removal refund of the trap at (tx, ty), the walls rule (walls.gd refund_of): cost x Walls.REFUND_PCT% x hp / hpmax
 ## per resource, floored (a sprung trap refunds by its hp too). Empty Array = no trap.
 func trap_refund(tx: int, ty: int) -> Array:
 	var i := _find(r_key, tkey(tx, ty))
 	if i < 0:
 		return []
-	var c := trap_cost()
 	var out: Array = []
 	out.resize(Defs.RES_COUNT)
+	if r_kind[i] == TRAP_MINE:
+		out.fill(0)              # a mine is not salvaged
+		return out
+	var c := trap_cost()
 	for r in Defs.RES_COUNT:
 		out[r] = int(c[r]) * Walls.REFUND_PCT * r_hp[i] / (100 * TRAP_HP * AD.MILLI)
 	return out
@@ -494,7 +628,7 @@ func avoids(tx: int, ty: int, fac: int) -> bool:
 	if r_key.is_empty() or fac == AD.Faction.BEAST:
 		return false
 	var i := _find(r_key, tkey(tx, ty))
-	return i >= 0 and r_armed[i] != 0 and is_hostile(AD.player_faction(r_pid[i]), fac)
+	return i >= 0 and r_armed[i] != 0 and r_kind[i] == TRAP_SPIKE and is_hostile(AD.player_faction(r_pid[i]), fac)
 
 ## Damage to the trap at (tx, ty) by attacker faction a_fac; PvP goes through relations.building_damage
 ## (others_left = the owner's standing non-HQ buildings, this one included). True when the trap broke.
@@ -563,6 +697,14 @@ func _spring(i: int, v: int, now: int) -> bool:
 	if AD.is_player(vf) and pvp_hit_fn.is_valid() and not bool(pvp_hit_fn.call(r_pid[i], AD.faction_pid(vf), now)):
 		return false
 	r_armed[i] = 0
+	if r_kind[i] == TRAP_MINE:     # landmine: one blast, heavy vs vehicles, no slow, no blow back
+		var veh: bool = (army.flags[v] & AD.F_VEHICLE) != 0
+		var mq := Combat.damage_q((MINE_DMG_VEHICLE if veh else MINE_DMG_FOOT) * AD.MILLI, 10000, 100,
+			maxi(0, army.arm[v] - (MINE_PEN if veh else 0)), 1000, army.hpmax[v])
+		var mm := mq >> AD.FRAC_BITS
+		if mm > 0:
+			army.damage(v, mm, -1)
+		return false
 	var q := Combat.damage_q(TRAP_DMG * AD.MILLI, 10000, 100, maxi(0, army.arm[v]), 1000, army.hpmax[v])
 	var milli := q >> AD.FRAC_BITS
 	if milli > 0:
@@ -617,14 +759,14 @@ func job_find(pid: int) -> int:
 	var bp := 101
 	if supply == null:
 		for i in t_key.size():
-			if t_pid[i] != pid or t_claim[i] >= 0 or t_ammo[i] * 100 > T_CAP * REQ_PCT:
+			if t_pid[i] != pid or t_claim[i] >= 0 or t_ammo[i] * 100 > T_CAP * REQ_PCT or _gun(i) != GUN_TURRET:
 				continue
 			var p := t_ammo[i] * 100 / maxi(1, T_CAP)
 			if p < bp or (p == bp and t_key[i] < best):
 				bp = p
 				best = t_key[i]
 	for i in r_key.size():
-		if r_pid[i] != pid or r_armed[i] != 0 or r_claim[i] >= 0:
+		if r_pid[i] != pid or r_armed[i] != 0 or r_claim[i] >= 0 or r_kind[i] != TRAP_SPIKE:
 			continue
 		if 0 < bp or r_key[i] < best:
 			bp = 0
@@ -635,10 +777,12 @@ func job_find(pid: int) -> int:
 func job_want(k: int) -> Array:
 	var i := _find(t_key, k)
 	if i >= 0 and supply == null:
+		if _gun(i) != GUN_TURRET:
+			return []
 		var gap := T_CAP - t_ammo[i]
 		return ["ammo", (gap + ROUNDS_PER_AMMO - 1) / ROUNDS_PER_AMMO] if gap > 0 else []
 	i = _find(r_key, k)
-	if i >= 0 and r_armed[i] == 0:
+	if i >= 0 and r_armed[i] == 0 and r_kind[i] == TRAP_SPIKE:
 		return ["iron", TRAP_REARM_IRON]
 	return []
 
@@ -675,11 +819,131 @@ func job_deliver(k: int, n: int, by: int, now: int) -> int:
 		return 0
 	if r_claim[i] == by:
 		r_claim[i] = -1
-	if r_armed[i] != 0 or n < TRAP_REARM_IRON:
+	if r_armed[i] != 0 or n < TRAP_REARM_IRON or r_kind[i] != TRAP_SPIKE:
 		return 0
 	r_armed[i] = 1
 	r_next[i] = now
 	return TRAP_REARM_IRON
+
+# --- restock job, v0.2.1 (all guns, both trap kinds, the ammo items) -------------------------------------------
+# Goods: "shot" / "cartridges" / "shells" / "landmine" are armoury items (1 item = 1 round / 1 mine); "ammo" and
+# "iron" are iron crates (ROUNDS_PER_AMMO rounds each for a gun, TRAP_REARM_IRON for a spike trap).
+
+## Rounds one unit of `good` loads.
+static func rounds_per(good: String) -> int:
+	return ROUNDS_PER_AMMO if good == "ammo" or good == "iron" else 1
+
+## The arms.gd item id of an ammo good, -1 for "ammo" / "iron" / unknown.
+static func ammo_item_of(good: String) -> int:
+	if good == "shot":
+		return Arms.Arms.SHOT
+	if good == "cartridges":
+		return Arms.Arms.CARTRIDGES
+	if good == "shells":
+		return Arms.Arms.SHELLS
+	if good == "landmine":
+		return Arms.Arms.LANDMINE
+	return -1
+
+## What gun kind g loads: the gun turret takes "shot" while the colony has any (shot_avail > 0), else iron
+## crates ("ammo"); the mg nest "cartridges"; the AT gun "shells".
+static func restock_good(g: int, shot_avail: int) -> String:
+	if g == GUN_TURRET:
+		return "shot" if shot_avail > 0 else "ammo"
+	return AMMO_GOOD[g]
+
+## True when gun kind g takes `good`.
+static func gun_takes(g: int, good: String) -> bool:
+	if g == GUN_TURRET:
+		return good == "shot" or good == "ammo" or good == "iron"
+	return good == AMMO_GOOD[g]
+
+## job_find over every gun (own mode, at or below REQ_PCT of its own cap) and every sprung trap (spikes and mines).
+func job_find_v021(pid: int) -> int:
+	var best := -1
+	var bp := 101
+	if supply == null:
+		for i in t_key.size():
+			if t_pid[i] != pid or t_claim[i] >= 0:
+				continue
+			var cap: int = G_CAP[_gun(i)]
+			if t_ammo[i] * 100 > cap * REQ_PCT:
+				continue
+			var p := t_ammo[i] * 100 / maxi(1, cap)
+			if p < bp or (p == bp and t_key[i] < best):
+				bp = p
+				best = t_key[i]
+	for i in r_key.size():
+		if r_pid[i] != pid or r_armed[i] != 0 or r_claim[i] >= 0:
+			continue
+		if 0 < bp or r_key[i] < best:
+			bp = 0
+			best = r_key[i]
+	return best
+
+## What job k needs: [good, units]. Guns: restock_good (shot_avail = the colony's SHOT items); units = items, or
+## crates for "ammo". Traps: ["iron", 1] spike, ["landmine", 1] mine. [] none.
+func job_want_v021(k: int, shot_avail: int = 0) -> Array:
+	var i := _find(t_key, k)
+	if i >= 0 and supply == null:
+		var g := _gun(i)
+		var gap: int = G_CAP[g] - t_ammo[i]
+		if gap <= 0:
+			return []
+		var good := restock_good(g, shot_avail)
+		var rp := rounds_per(good)
+		return [good, (gap + rp - 1) / rp]
+	i = _find(r_key, k)
+	if i >= 0 and r_armed[i] == 0:
+		return ["landmine", MINE_REARM] if r_kind[i] == TRAP_MINE else ["iron", TRAP_REARM_IRON]
+	return []
+
+## job_claim with the v0.2.1 want. Returns [good, units] to carry ([] no such job or someone else has it).
+func job_claim_v021(k: int, by: int, _now: int, shot_avail: int = 0) -> Array:
+	var want := job_want_v021(k, shot_avail)
+	if want.is_empty():
+		return []
+	var i := _find(t_key, k)
+	if i >= 0:
+		if t_claim[i] >= 0 and t_claim[i] != by:
+			return []
+		t_claim[i] = by
+		return want
+	i = _find(r_key, k)
+	if r_claim[i] >= 0 and r_claim[i] != by:
+		return []
+	r_claim[i] = by
+	return want
+
+## Colonist `by` arrives at job k with n units of `good`. Returns how many were used (the rest goes back to stock).
+## A good the target does not take is not used (0).
+func job_deliver_v021(k: int, good: String, n: int, by: int, now: int) -> int:
+	if n <= 0:
+		return 0
+	var i := _find(t_key, k)
+	if i >= 0 and supply == null:
+		if t_claim[i] == by:
+			t_claim[i] = -1
+		var g := _gun(i)
+		if not gun_takes(g, good):
+			return 0
+		var cap: int = G_CAP[g]
+		var rp := rounds_per(good)
+		var used := mini(n, (cap - t_ammo[i] + rp - 1) / rp)
+		t_ammo[i] = mini(cap, t_ammo[i] + used * rp)
+		return used
+	i = _find(r_key, k)
+	if i < 0:
+		return 0
+	if r_claim[i] == by:
+		r_claim[i] = -1
+	var need := MINE_REARM if r_kind[i] == TRAP_MINE else TRAP_REARM_IRON
+	var ok := good == "landmine" if r_kind[i] == TRAP_MINE else good == "iron"
+	if r_armed[i] != 0 or n < need or not ok:
+		return 0
+	r_armed[i] = 1
+	r_next[i] = now
+	return need
 
 func job_unclaim_by(by: int) -> void:
 	for i in t_claim.size():
@@ -898,7 +1162,16 @@ func to_dict() -> Dictionary:
 	var s := []
 	for i in s_u.size():
 		s.append_array([s_u[i], s_until[i]])
-	return {"v": 1, "t": t, "r": r, "g": g, "s": s}
+	var out := {"v": 1, "t": t, "r": r, "g": g, "s": s}
+	var rk := []
+	for i in r_key.size():
+		if r_kind[i] != TRAP_SPIKE:
+			rk.append_array([r_key[i], r_kind[i]])
+	if not rk.is_empty():
+		out["rk"] = rk                 # v0.2.1: written only when a landmine exists (old saves stay byte-identical)
+	if not g_big.is_empty():
+		out["gb"] = Array(g_big)
+	return out
 
 ## Drops every turret, trap, garrison and slow (packed arrays are values: reset each member).
 func clear() -> void:
@@ -907,9 +1180,10 @@ func clear() -> void:
 	t_claim = PackedInt32Array()
 	r_key = PackedInt32Array(); r_pid = PackedInt32Array(); r_hp = PackedInt32Array()
 	r_armed = PackedInt32Array(); r_next = PackedInt32Array(); r_claim = PackedInt32Array()
-	g_u = PackedInt32Array(); g_key = PackedInt32Array()
+	r_kind = PackedInt32Array()
+	g_u = PackedInt32Array(); g_key = PackedInt32Array(); g_big = PackedInt32Array()
 	s_u = PackedInt32Array(); s_until = PackedInt32Array()
-	evicted = PackedInt32Array()
+	evicted = PackedInt32Array(); evicted_big = PackedInt32Array()
 
 ## Accepts {} / missing keys (old saves) and JSON floats.
 func load_dict(d: Dictionary) -> void:
@@ -932,7 +1206,15 @@ func load_dict(d: Dictionary) -> void:
 		if j >= r_key.size() or r_key[j] != k:
 			r_key.insert(j, k); r_pid.insert(j, int(r[i + 1])); r_hp.insert(j, int(r[i + 2])); gate[0] = 1
 			r_armed.insert(j, int(r[i + 3])); r_next.insert(j, int(r[i + 4])); r_claim.insert(j, int(r[i + 5]))
+			r_kind.insert(j, TRAP_SPIKE)
 		i += 6
+	var rk: Array = d.get("rk", [])
+	i = 0
+	while i + 1 < rk.size():
+		var j := _find(r_key, int(rk[i]))
+		if j >= 0:
+			r_kind[j] = TRAP_MINE if int(rk[i + 1]) == TRAP_MINE else TRAP_SPIKE
+		i += 2
 	var g: Array = d.get("g", [])
 	i = 0
 	while i + 1 < g.size():
@@ -941,6 +1223,10 @@ func load_dict(d: Dictionary) -> void:
 		if j >= g_u.size() or g_u[j] != u:
 			g_u.insert(j, u); g_key.insert(j, int(g[i + 1])); gate[0] = 1
 		i += 2
+	for x in d.get("gb", []):
+		var u := int(x)
+		if _find(g_u, u) >= 0 and _find(g_big, u) < 0:
+			g_big.insert(g_big.bsearch(u), u)
 	var s: Array = d.get("s", [])
 	i = 0
 	while i + 1 < s.size():
@@ -972,4 +1258,17 @@ func canonical() -> PackedInt32Array:
 	out.append(s_u.size())
 	for i in s_u.size():
 		out.append_array([s_u[i], s_until[i]])
+	# v0.2.1 blocks, only when any exist (states without mines or bunker members hash exactly as before)
+	var mines := 0
+	for i in r_kind.size():
+		if r_kind[i] != TRAP_SPIKE:
+			mines += 1
+	if mines > 0 or not g_big.is_empty():
+		out.append(_CANON_V021)
+		out.append(mines)
+		for i in r_kind.size():
+			if r_kind[i] != TRAP_SPIKE:
+				out.append_array([r_key[i], r_kind[i]])
+		out.append(g_big.size())
+		out.append_array(g_big)
 	return out
