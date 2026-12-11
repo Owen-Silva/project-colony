@@ -19,6 +19,8 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const OwnerArt = preload("res://game/art/owner_art.gd")
 const FamilyArt = preload("res://game/art/family_art.gd")
+const CitArt = preload("res://game/art/citizens_art.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -47,7 +49,9 @@ var ysort: Node2D
 var shadows: Node2D
 var ambient
 var _hero_shadow: Sprite2D
-var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array}
+var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array, "pn": int, "pen": Sprite2D}
+var _pen_t := 0.0                # v0.2.1 arms2: seconds to the next pennant check (2x/s, not every frame)
+var pennants := 0                # family pennants made (tests)
 var _ags := {}                   # agent id -> {"n": AnimatedSprite2D, "sh": Sprite2D, "ico": Sprite2D, "last": Vector2}
 var _crs := {}                   # creature id -> {"n": AnimatedSprite2D, "sh": Sprite2D, "last": Vector2}
 var _amb_t := 0.0
@@ -141,7 +145,13 @@ func reset() -> void:
 		_hide_mp()
 
 func set_zoom(z: float) -> void:
+	if z == zoom:
+		return
 	zoom = z
+	for id in _bld:                  # a zoom change only (not a frame): every family pennant's scale
+		var f = _bld[id].get("pen")
+		if f != null:
+			_pennant_scale(f, int(_bld[id].side))
 
 ## Unwrapped px nearest the camera for a wrapped world px x.
 func near_x(wx: float) -> float:
@@ -228,6 +238,7 @@ func update_sprites(delta: float) -> void:
 					if _fog_tile(b.id, b.x + b.w / 2, b.y + b.h / 2):
 						_update_building(b)
 	else:
+		_check_pennants(delta)
 		for b in c.buildings:
 			_update_building(b)
 	for id in _bld.keys():
@@ -335,7 +346,8 @@ func _update_building(b: Dictionary) -> void:
 		if not e.is_empty():
 			_free_building(b.id)
 		var key := building_sprite_name(b.kind, b.done)
-		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": []}
+		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null,
+			"side": maxi(int(b.w), int(b.h))}
 		if art.has(key):
 			e.s = art.make_sprite(key)
 			ysort.add_child(e.s)
@@ -360,6 +372,8 @@ func _update_building(b: Dictionary) -> void:
 			m.play("turn")
 			e.s.add_child(m)
 			e.fx.append(m)
+		if e.s != null:
+			_add_pennant(b, e)
 		_bld[b.id] = e
 	var foot := _building_foot(b)
 	if e.s != null and e.s.position != foot:   # perf-city: write only on a change (a building moves only with the origin)
@@ -368,6 +382,42 @@ func _update_building(b: Dictionary) -> void:
 		e.sh.position = foot
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
+
+## v0.2.1 arms2 (Owen: "an obvious thing so you can tell public stuff from private stuff"): with citizens off a
+## family's building flies its pennant (CitArt.banner: the swallow-tail in its crest colour with its number), the
+## same mark, size and corner as citizen_view's crest banner (which draws them with citizens on; then pn is 0 here).
+## A public building gets none. A child of the building sprite, made with it: no work per frame.
+func _add_pennant(b: Dictionary, e: Dictionary) -> void:
+	e.pn = OwnershipView.pennant_n(sim, b)
+	if e.pn <= 0:
+		return
+	var f := Sprite2D.new()
+	f.name = "FamilyPennant"
+	f.texture = CitArt.banner(e.pn)
+	f.centered = false
+	f.offset = -Vector2(CitArt.BANNER_ORIGIN)
+	f.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)   # the footprint's front-left corner (foot = 0, 0)
+	_pennant_scale(f, int(e.side))
+	e.s.add_child(f)
+	e.pen = f
+	pennants += 1
+
+## Zoomed out it grows (OwnershipView.mark_k, as the citizens marks) so it still reads; crisp on whole screen pixels.
+func _pennant_scale(f: Sprite2D, side: int) -> void:
+	var k := OwnershipView.mark_k(zoom, side)
+	f.scale = Vector2(k, k)
+	f.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom * k >= 0.99 else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+## 2x a second: a building whose pennant should change (a new owner, citizens switched) is rebuilt next frame.
+func _check_pennants(delta: float) -> void:
+	_pen_t -= delta
+	if _pen_t > 0.0:
+		return
+	_pen_t = 0.5
+	for b in sim.colony.buildings:
+		var e = _bld.get(b.id)
+		if e != null and e.s != null and int(e.pn) != OwnershipView.pennant_n(sim, b):
+			_free_building(b.id)
 
 ## Penned sheep: one sprite per head (up to PEN_MAX_SHOWN), placed on a stable jittered grid. They are
 ## children of the ranch sprite (drawn right after it): as y-sorted siblings they sorted BEHIND the ranch,
