@@ -95,6 +95,19 @@ func _costs() -> void:
 			if x[0] > worst_ms:
 				worst_ms = x[0]
 				worst_ratio = x[1]
+	# BIO-WIDE: the 8-14 biome start sets new gen 2 worlds roll (more borders, fewer one-cell chunks / blocks),
+	# plus the full 14-biome Earth set (ws -1) as the worst case
+	var wide_ms := 0.0
+	var wide_ratio := 0.0
+	for ws in [1, 77, 424242, -1]:
+		var cw := Climate.new(77, PackedByteArray(Biomes.EARTH_POOL) if ws < 0 else Climate.roll_start_set_wide(ws))
+		var rw: Array = _time("climate wide set %d (%d)" % [ws, cw.biomes.size()], mid, func(cx, cy): cw.biome_chunk(cx, cy, cache[Vector2i(cx, cy)]))
+		var rwe: Array = _time("climate wide set %d + e_q" % ws, mid, func(cx, cy): cw.biome_chunk(cx, cy, cache[Vector2i(cx, cy)], elev[Vector2i(cx, cy)]))
+		for x in [rw, rwe]:
+			if x[0] > wide_ms:
+				wide_ms = x[0]
+				wide_ratio = x[1]
+	print("BIOGEN WIDE worst wide-set climate %.3f ms/chunk (ratio %.4f) vs 4-6 start set %.3f ms | target 0.25 ms" % [wide_ms, wide_ratio, start[0]])
 	print("BIOGEN SUMMARY today %.3f ms/chunk (ratio %.4f) | climate start %.3f ms (ratio %.4f) | worst incl 7-sets and e_q %.3f ms (ratio %.4f) | target 0.25 ms" % [
 		today[0], today[1], start[0], start[1], worst_ms, worst_ratio])
 

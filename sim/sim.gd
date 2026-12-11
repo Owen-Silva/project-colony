@@ -38,6 +38,7 @@ static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, 
 const GEN_GAME := 2
 static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Climate = preload("res://sim/biomes/climate.gd")   # BIO-WIDE: the wide start-set roll for new gen 2 worlds
 
 var seed: int = 0
 var tick: int = 0
@@ -381,10 +382,23 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	_reset_players()
 	seed = world_seed
 	tick = 0
-	world = World.new(seed, gen if gen > 0 else gen_new_worlds)
+	var g := gen if gen > 0 else gen_new_worlds
+	# BIO-WIDE: a new gen 2 home planet rolls 8-14 Earth-like biomes (saved as "biomes"; older gen 2 saves keep
+	# the 4-6 roll they were made with, see from_dict)
+	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 else PackedByteArray())
 	rng.seed = _rng_seed(seed)
-	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
-	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
+	var sx := spawn_x
+	var sy := spawn_y
+	if g >= 2 and spawn_x < 0:
+		# BIO-WIDE (Owen 2026-12-10: "completely random"): the first landing searches from a random point anywhere
+		# outside the polar ice, drawn from a local rng seeded by (seed, player 0), never sim.rng.
+		var p0 := Player.land_point(seed, 0)
+		sx = p0.x
+		sy = p0.y
+	if sx < 0:
+		sx = rng.randi_range(0, Defs.WORLD_W - 1)
+	if sy < 0:
+		sy = Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
 	var spot := _ocean_landing(sx, sy, spawn_x >= 0)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
@@ -484,9 +498,9 @@ static func _rng_seed(s: int) -> int:
 ## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
 ## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
 ## BIO-LAND (gen 2, lead-approved): the LANDING_TEMPERATE_RADIUS box (129 x 129) round the landing must also be at least
-## `min_pct` % TEMPERATE (counted from a second summed-area table). BIO-LAND-3 (lead-approved): none within the
+## `min_pct` % mild (BIO-WIDE: any biome but Biomes.LAND_HARSH; counted from a second summed-area table). BIO-LAND-3 (lead-approved): none within the
 ## stages (r < 400): the same search goes on outward to LANDING_WIDE_STAGES (_land_wide; `wide` false skips it, for
-## tools); none there either: the passing TEMPERATE tile with the highest share within the stages (first in search
+## tools); none there either: the passing mild tile with the highest share within the stages (first in search
 ## order on ties), as before. Gen 1 skips all of it (unchanged).
 ## Each ring walks only its own tiles (whole top and bottom rows, both ends of the rows between), in the same order
 ## as filtering the full square (BIO-LAND-3: that filter cost O(r^3) loop steps, ~85 M at r 400).
@@ -505,7 +519,7 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 		for st in g.coast_starts(sx, sy, 6, 900, 1280, 3):
 			var c := find_landing(st.x, st.y)
 			var lab: int = g.land_label(c.x, c.y)
-			if lab < 0 or lab != g.land_label(st.x, st.y):
+			if lab < 0 or lab != g.land_label(st.x, st.y) or not _land_ring_same(g, c, lab):
 				continue
 			if fb.x < 0:
 				fb = c
@@ -520,12 +534,25 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 	g.home_land = g.land_label(spot.x, spot.y)
 	return spot
 
+## BIO-WIDE: the colony's crate lands up to 6 tiles from the hero (Colony.land), so a coast landing also needs the
+## corners of that 13 x 13 box on the same landmass (a landing at the very edge of a labelled area could otherwise
+## put the home on an unlabelled tile, outside home_land).
+const LAND_HOME_SLACK := 6
+func _land_ring_same(g, c: Vector2i, lab: int) -> bool:
+	for k in 4:
+		var dx := LAND_HOME_SLACK if (k & 1) == 1 else -LAND_HOME_SLACK
+		var dy := LAND_HOME_SLACK if (k & 2) == 2 else -LAND_HOME_SLACK
+		if g.land_label(c.x + dx, c.y + dy) != lab:
+			return false
+	return true
+
 func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, wide: bool = true) -> Vector2i:
 	var bad := {}
 	var r0 := 0
 	var g2: bool = world.gen_ver >= 2
 	var fb := Vector2i(-1, -1)      # BIO-LAND: best below-share landing so far, and its temperate count
 	var fb_n := -1
+	var mild := Biomes.land_mild_table()
 	for r_end: int in Defs.LANDING_SEARCH_STAGES:
 		var box := r_end + Defs.LANDING_FOREST_RADIUS
 		var sat := _forest_sat(sx, sy, box)
@@ -538,7 +565,7 @@ func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, w
 					var y := sy + oy
 					if bad.has(Defs.tkey(x, y)):
 						continue
-					if world.gen_ver >= 2 and world.biome(x, y) != Biomes.B.TEMPERATE:   # BIO-GEN: land in temperate
+					if world.gen_ver >= 2 and mild[world.biome(x, y)] == 0:   # BIO-WIDE: land in a mild biome
 						continue
 					if not _clear3(x, y):
 						continue
@@ -563,8 +590,8 @@ func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, w
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
 
 ## BIO-LAND-3 (gen 2, lead-approved): find_landing's search carried on outward from ring `r_from` to the last
-## LANDING_WIDE_STAGES radius, with the same tests (TEMPERATE tile, clear 3x3, LANDING_FOREST_MIN forest within
-## reach, the temperate share, open land) and the same order (ring, then row, then column). Band by band (stage
+## LANDING_WIDE_STAGES radius, with the same tests (mild tile, clear 3x3, LANDING_FOREST_MIN forest within
+## reach, the mild share, open land) and the same order (ring, then row, then column). Band by band (stage
 ## to stage): each band is cut into four strips (top, bottom, left, right) with their own summed-area tables, read
 ## a chunk row at a time (the forest table only once a strip has a tile past the share, biome and 3x3 tests); the
 ## band's passing tiles are sorted into ring order and flooded (_open_land, failed pockets into `bad`) in that
@@ -608,6 +635,7 @@ func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int
 	var fw := w + 2 * frad + 1
 	var fsat := PackedInt32Array()
 	var span := 2 * rmax + 1
+	var mild := Biomes.land_mild_table()
 	for j in h:
 		var t0 := j * tw
 		var t1 := (j + td) * tw
@@ -617,7 +645,7 @@ func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int
 			if tsat[t1 + i + td] - tsat[t1 + i] - tsat[t0 + i + td] + tsat[t0 + i] < need:
 				continue
 			var x := sx + ox0 + i
-			if world.biome(x, y) != Biomes.B.TEMPERATE or not _clear3(x, y):
+			if mild[world.biome(x, y)] == 0 or not _clear3(x, y):
 				continue
 			if fsat.is_empty():
 				fsat = _rect_sat(sx + ox0 - frad, sy + oy0 - frad, w + 2 * frad, h + 2 * frad, true)
@@ -631,12 +659,16 @@ func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int
 
 ## BIO-LAND-3: summed-area table over the w x h tiles from (x0, y0), x wrapping: (w + 1) * (h + 1) ints, row-major,
 ## entry [j][i] = matching tiles in local rows < j and columns < i. `forest`: Terrain FOREST (rows off the map have
-## none, as world.tile's ICE); else TEMPERATE biome (rows off the map read the edge row, as world.biome). Same counts
+## none, as world.tile's ICE); else mild biome (BIO-WIDE: not harsh; rows off the map read the edge row, as world.biome). Same counts
 ## as _forest_sat / _temperate_sat, read a chunk row at a time (one cache lookup per 32 tiles).
 func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Array:
 	var n := Defs.CHUNK_SIZE
 	var sw := w + 1
-	var want: int = Defs.Terrain.FOREST if forest else Biomes.B.TEMPERATE
+	var hit := Biomes.land_mild_table()      # biome: mild ids (BIO-WIDE); forest: the FOREST id only
+	if forest:
+		hit = PackedByteArray()
+		hit.resize(256)
+		hit[Defs.Terrain.FOREST] = 1
 	var sat := PackedInt32Array()
 	sat.resize(sw * (h + 1))
 	for j in h:
@@ -658,7 +690,7 @@ func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Arr
 			var k := ly + lx
 			var stop := i + mini(n - lx, w - i)
 			while i < stop:
-				if c[k] == want:
+				if hit[c[k]] == 1:
 					row += 1
 				i += 1
 				k += 1
@@ -668,25 +700,26 @@ func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Arr
 ## BIO-LAND: tiles in the LANDING_TEMPERATE_RADIUS landing box (129 x 129 = 16641).
 const LAND_BOX_AREA := (2 * Defs.LANDING_TEMPERATE_RADIUS + 1) * (2 * Defs.LANDING_TEMPERATE_RADIUS + 1)
 
-## BIO-LAND: `n` TEMPERATE tiles in the landing box make at least `min_pct` % of it (integer math).
+## BIO-LAND: `n` mild (BIO-WIDE: not harsh) tiles in the landing box make at least `min_pct` % of it (integer math).
 static func land_share_ok(n: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -> bool:
 	return n * 100 >= min_pct * LAND_BOX_AREA
 
-## BIO-LAND: TEMPERATE tiles in the landing box round (x, y), for tools and tests (whole percent: n * 100 / LAND_BOX_AREA).
+## BIO-LAND: mild (BIO-WIDE: not harsh) tiles in the landing box round (x, y), for tools and tests (whole percent: n * 100 / LAND_BOX_AREA).
 func landing_temperate(x: int, y: int) -> int:
 	var tsat := _temperate_sat(x, y, Defs.LANDING_TEMPERATE_RADIUS)
 	return _sat_count(tsat, Defs.LANDING_TEMPERATE_RADIUS, 0, 0, Defs.LANDING_TEMPERATE_RADIUS)
 
-## BIO-LAND: _forest_sat's layout, counting TEMPERATE biome tiles (gen 2 only).
+## BIO-LAND: _forest_sat's layout, counting mild (BIO-WIDE: not Biomes.LAND_HARSH) biome tiles (gen 2 only).
 func _temperate_sat(sx: int, sy: int, box: int) -> PackedInt32Array:
 	var w := 2 * box + 2
 	var sat := PackedInt32Array()
 	sat.resize(w * w)
+	var mild := Biomes.land_mild_table()
 	for j in range(1, w):
 		var row := 0
 		var y := sy - box + j - 1
 		for i in range(1, w):
-			if world.biome(sx - box + i - 1, y) == Biomes.B.TEMPERATE:
+			if mild[world.biome(sx - box + i - 1, y)] == 1:
 				row += 1
 			sat[j * w + i] = sat[(j - 1) * w + i] + row
 	return sat
@@ -2325,6 +2358,8 @@ func to_dict() -> Dictionary:
 		for i in range(1, players.size()):
 			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
 		d["players"] = pl
+	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
+		d["biomes"] = world.biome_set().hex_encode()
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	return d
@@ -2359,7 +2394,9 @@ func _player_dict(p) -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	_reset_players()   # MP-CORE: player 0 loads below exactly as before; "players" (optional) adds the rest at the end
 	seed = String(d["seed"]).to_int()
-	world = World.new(seed, int(d.get("gen", 1)))   # BIO-GEN: saves before v6 have no "gen" = gen 1
+	# BIO-GEN: saves before v6 have no "gen" = gen 1. BIO-WIDE: gen 2 saves before v7 have no "biomes" = the old
+	# 4-6 roll (Climate.roll_start_set, World's default), so their terrain and biomes stay bit-identical.
+	world = World.new(seed, int(d.get("gen", 1)), String(d.get("biomes", "")).hex_decode())
 	rng.seed = _rng_seed(seed)
 	rng.state = String(d["rng_state"]).to_int()
 	tick = int(d["tick"])

@@ -21,6 +21,22 @@ const EARTH_POOL := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 const ALIEN := [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
 const COLD_PICK := [B.TAIGA, B.TUNDRA, B.STEPPE]
 const WARM_PICK := [B.SAVANNA, B.DESERT, B.JUNGLE, B.BADLANDS, B.BAMBOO]
+## BIO-WIDE landing (Owen 2026-12-10): a home planet landing may sit in any rolled biome except these harsh ones; the
+## landing-box share rule counts the rest ("mild"). land_mild_table(): 256 flags by biome id (1 = mild), for the
+## summed-area table loops (built once; integer only).
+const LAND_HARSH := [B.DESERT, B.TUNDRA, B.VOLCANIC, B.BADLANDS]
+static var _mild_t := PackedByteArray()
+
+static func land_mild(b: int) -> bool:
+	return not LAND_HARSH.has(b)
+
+static func land_mild_table() -> PackedByteArray:
+	if _mild_t.is_empty():
+		_mild_t.resize(256)
+		for b in 256:
+			_mild_t[b] = 0 if LAND_HARSH.has(b) else 1
+	return _mild_t
+
 const MAX_SET := 7   # 16 shared ids + 6 slots x 8 kinds = 64 material ids
 
 ## Lower-case key: art layer prefix ("<key>_<ground>") and sprite path ("bio/<key>/...").

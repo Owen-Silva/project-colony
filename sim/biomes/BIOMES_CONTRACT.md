@@ -80,12 +80,23 @@ centre `((2 tb + 1) ONE / 12, (2 mb + 1) ONE / 8)`, squared distance, ties to th
 
 ## 4. Start set (home planet, 14-pool)
 
+**BIO-WIDE (save v7, Owen 2026-12-10).** New gen 2 home planets roll `Climate.roll_start_set_wide(seed)`: a
+Fisher-Yates shuffle of `EARTH_POOL` (`j = _ihash(seed, 180 + i, 991) % (i + 1)`, i = 13 .. 1), the first
+`k = 8 + _ihash(seed, 177, 991) % 7` (8-14) ids, then TEMPERATE (only when rolled) moved to slot 0. Temperate is NOT
+forced and there is no cold / warm / dry / wet guarantee; placement stays latitude-led (the luts' nearest-cell
+fallback covers any set). The set is saved as `"biomes"` (hex); a gen 2 save without it (v6 and older) loads the
+frozen roll 1 below, so its terrain and biomes never move. **Landing** (find_landing, Player.pick_landing): any rolled
+biome except `Biomes.LAND_HARSH` (desert, tundra, volcanic, badlands); the 129 x 129 share rule counts these mild
+tiles. Renderer note: slots >= 7 and slot 0 draw the shared (temperate) looks (biome_bake.gd), so a set without
+temperate shows its slot-0 biome, and slots 7-13, with temperate art until the renderer lifts that cap.
+
+Roll 1 (FROZEN; every pre-v7 gen 2 save and `Climate.new(seed)` without a set):
 - `h = _ihash(seed, 77, 991)`, `k = 4 + h % 3` (4-6 biomes).
 - Slot 0 TEMPERATE (always). Slot 1 cold: `[TAIGA, TUNDRA, STEPPE][(h >> 4) % 3]`. Slot 2 warm:
   `[SAVANNA, DESERT, JUNGLE, BADLANDS, BAMBOO][(h >> 6) % 5]`. Then `i = 0, 1, ...`:
   `EARTH_POOL[_ihash(seed, 78 + i, 991) % 14]`, skipping duplicates, until `k` (at most 64 draws, then ascending
   ids). **The order is the material slot order.**
-- **Landing**: the landing tile's biome must be TEMPERATE (BIO-GEN adds the check to `find_landing`).
+- **Landing** (roll 1 era): the landing tile's biome had to be TEMPERATE; BIO-WIDE widened it to any mild biome (above).
 - Home planet = palette variant 0 everywhere, flora mix 0, climate offsets 0, `mods = 0`.
 - Pinned by the sweep on seeds 1-50: every set biome covers >= 2% of sampled land, and TEMPERATE covers
   >= 15% of land in the landing band `|y - H/2| < H/8`. Tuned result (step 256 and 128): 0 seeds fail; lowest
