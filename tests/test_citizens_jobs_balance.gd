@@ -39,9 +39,7 @@ func _held(cit) -> Dictionary:
 	return out
 
 ## One run: [stats Dictionary, summary String].
-func _run(bal: bool) -> Array:
-	var was_bal: bool = Jobs.bal
-	Jobs.bal = bal
+func _run() -> Array:
 	var s = _world(SEED, true)
 	var c = s.colony
 	var was_on: bool = HostColony.prof_on
@@ -52,9 +50,12 @@ func _run(bal: bool) -> Array:
 	var at_check := {}
 	var cit_us := 0
 	var mk_us := 0
+	var by_day := []                      # hires so far at the start of each day (when the first ones come)
 	for i in n:
 		if i == CHECK_DAY * Defs.DAY_TICKS:
 			at_check = _held(c.cit)
+		if i % Defs.DAY_TICKS == 0 and c.cit != null:
+			by_day.append(int(c.cit.stats().get("hires", 0)))
 		HostColony.prof[0] = 0
 		if c.cit != null:
 			c.cit.prof[6] = 0
@@ -66,7 +67,6 @@ func _run(bal: bool) -> Array:
 	HostColony.prof_clock = was_clk
 	if c.cit != null:
 		c.cit.prof_clock = Callable()
-	Jobs.bal = was_bal
 	var cit = c.cit
 	var st: Dictionary = cit.stats()
 	var now := _held(cit)
@@ -76,6 +76,7 @@ func _run(bal: bool) -> Array:
 			kept += 1
 	# Businesses (done) by kind, resting adults, the best Building level.
 	var biz := {}
+	var staffing := []                    # per done business: kind workers/cap (family hands, hires)
 	var hh = cit.hh
 	for hid in hh.ids():
 		for bid in cit.owned(hid):
@@ -83,6 +84,15 @@ func _run(bal: bool) -> Array:
 			if not b.is_empty() and int(b.get("done", 0)) != 0:
 				var k: String = str(b.get("kind", "?"))
 				biz[k] = int(biz.get(k, 0)) + 1
+				if DC.is_business(k):
+					var fam := 0
+					for m in hh.members[hid]:
+						var a: Dictionary = cit.host.cit_agent(m)
+						if not a.is_empty() and int(a.job) == DC.Job.BUILDING and int(a.jt) == bid:
+							fam += 1
+					var nh: int = cit.jobs.hires_of(bid).size() if cit.jobs != null else 0
+					staffing.append("%s %d/%d (fam %d, hired %d, owner adults %d)" % [k, int(b.get("workers", 0)),
+						int(b.get("cap", 0)), fam, nh, hh.members[hid].size()])
 	var rest := 0
 	var adults := 0
 	var hb_lvl := 0
@@ -102,10 +112,10 @@ func _run(bal: bool) -> Array:
 	if hh.housing != null:
 		spec = int(hh.housing.n_spec)
 	var j = cit.jobs
-	var line := "CITJOBSBAL %s seed %d %d days: hires %d openings %d fired %d held %d (day %d: %d, kept %d) houses %d families %d adults %d resting %d going %s biz %s build_lvl max %d >=5 %d | dbg %s | citizens+market %d us/tick (market %d)" % [
-		"fix" if bal else "base", SEED, DAYS, int(st.get("hires", 0)), int(st.get("openings", 0)),
+	var line := "CITJOBSBAL seed %d %d days: hires %d openings %d fired %d held %d (day %d: %d, kept %d) houses %d families %d adults %d resting %d going %s biz %s build_lvl max %d >=5 %d | hires by day %s | staffing %s | dbg %s | citizens+market %d us/tick (market %d)" % [
+		SEED, DAYS, int(st.get("hires", 0)), int(st.get("openings", 0)),
 		int(st.get("fired", 0)), now.size(), CHECK_DAY, at_check.size(), kept, spec, hh.count(), adults, rest,
-		str(Array(j.going)) if j != null else "-", str(biz), bmax, hb_lvl, str(Array(j.dbg)) if j != null else "-",
+		str(Array(j.going)) if j != null else "-", str(biz), bmax, hb_lvl, str(by_day), str(staffing), str(Array(j.dbg)) if j != null else "-",
 		cit_us / n, mk_us / n]
 	print(line)
 	return [{"hires": int(st.get("hires", 0)), "openings": int(st.get("openings", 0)), "held": now.size(),
@@ -113,9 +123,8 @@ func _run(bal: bool) -> Array:
 
 ## Seed 12, DAYS days, jobs on: organic openings and hires, and hires held from CHECK_DAY to the end.
 func test_jobs_balance_town_hires(t) -> void:
-	var r: Array = _run(true)
+	var r: Array = _run()
 	var d: Dictionary = r[0]
-	_run(false)        # TEMP lane v021-jobsbal probe: the same town before the fix (removed before the gates)
 	t.check(int(d.openings) > 0, "owners post openings on their own (%d)" % int(d.openings))
 	t.check(int(d.hires) > 0, "workers are hired on their own (%d)" % int(d.hires))
 	t.check(int(d.held) > 0, "hires still held at day %d (%d)" % [DAYS, int(d.held)])
