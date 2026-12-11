@@ -238,10 +238,22 @@ class ProfArmy extends TimedArmy:
 		_k("_act_garrison", t0)
 	func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		depth += 1
+		var s0 := stuck[u]
 		var t0 := Time.get_ticks_usec()
 		var r: bool = super(u, tx, ty, dt)
 		_k("_step", t0)
+		# v021-ladder2: blocked steps (stuck grew), and of those the ones skipped by the every-2nd-tick retry
+		if stuck[u] > s0:
+			cur["#step_blk"] = int(cur.get("#step_blk", 0)) + 1
+			if dt == 1 and not _wide and s0 > 0 and ((u ^ now) & 1) != 0:
+				cur["#step_skip"] = int(cur.get("#step_skip", 0)) + 1
 		return r
+	func _rethink_due() -> void:
+		depth += 1
+		cur["#rp_pend"] = int(cur.get("#rp_pend", 0)) + _rp.size() / 2
+		var t0 := Time.get_ticks_usec()
+		super()
+		_k("_rethink_due", t0)
 	func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
 		depth += 1
 		var t0 := Time.get_ticks_usec()

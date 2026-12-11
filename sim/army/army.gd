@@ -52,6 +52,7 @@ var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (
 var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
+var _rp := PackedInt32Array()       # v021-ladder2: a kill's attackers due to re-think, (due tick, row) pairs (saved; see _clear_attackers)
 var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
 var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
 var _sty := 0
@@ -226,10 +227,40 @@ func _clear_attackers(v: int) -> void:
 	# (a kill can come from the hot loop, a closing row or the warm pass; closing rows think as hot ones)
 	# lockstep-audit: think in id order, not chain order (a cell's chain is newest-arrival first while running but
 	# id order after a load rebuilds it, so a loaded game gave the first free melee slot to another attacker)
+	# v021-ladder2: spread over 3 ticks by id: w % 3 == 0 thinks now, the rest 1 or 2 ticks on (_rethink_due, at the
+	# top of that tick), so a kill's re-picks do not all land on its own tick (a 2000-unit battle's slowest ticks
+	# were the ones with 4+ kills, ~8 attackers each). Each attacker still re-picks within 2 ticks of the kill.
 	ws.sort()
 	var wd := _wide
 	for w in ws:
 		if state[w] == AD.St.FIGHT:
+			var d := w % 3
+			if d != 0:
+				_rp.append(now + d)
+				_rp.append(w)
+				continue
+			_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
+			_think(w)
+	_wide = wd
+
+## v021-ladder2: the kill re-thinks due by this tick (_clear_attackers), in id order, each at its own detail. One that
+## already took a new target on its own think slice, or left the fight, has nothing to do.
+func _rethink_due() -> void:
+	var due := PackedInt32Array()
+	var keep := PackedInt32Array()
+	var i := 0
+	while i < _rp.size():
+		if _rp[i] <= now:
+			due.append(_rp[i + 1])
+		else:
+			keep.append(_rp[i])
+			keep.append(_rp[i + 1])
+		i += 2
+	_rp = keep
+	due.sort()
+	var wd := _wide
+	for w in due:
+		if w < n and state[w] == AD.St.FIGHT and target[w] == -1:
 			_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
 			_think(w)
 	_wide = wd
@@ -468,6 +499,8 @@ func tick(s) -> void:
 		_classify()
 	if _lists_dirty:
 		_rebuild_lists()
+	if _rp.size() > 0:
+		_rethink_due()     # v021-ladder2: the last 2 ticks' kills' staggered attackers
 	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
 	var mph := now % AD.MORALE_TICKS
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
@@ -1583,6 +1616,14 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		budget = _swim_pace(budget, u)     # swimming
 	if budget <= 0:
 		return false
+	# v021-ladder2: a foot row blocked on its last step (stuck > 0) tries again every 2nd tick, by id parity, while it
+	# acts every tick (a hot or closing row): the press at a crowded front no longer retries every blocked step every
+	# tick. Its stuck count still grows every tick, so _unstick comes on the same tick as before; when the way clears
+	# it walks at most a tick later. A row already where it is going takes the walk (it arrives, as before). Not on
+	# the warm pass (_wide): its _walk_in steps a whole window one tick at a time, all on one sim tick.
+	if dt == 1 and not _wide and stuck[u] > 0 and ((u ^ now) & 1) != 0 and (x[u] != posmod(tx, Defs.WORLD_W_SUB) or y[u] != ty):
+		stuck[u] += 1
+		return false
 	_stx = tx
 	_sty = ty
 	var moved := 0
@@ -2053,6 +2094,8 @@ func to_dict() -> Dictionary:
 			ad[str(u)] = air[u]
 	if not ad.is_empty():
 		d["air"] = ad     # swimmers' breath (only while someone is short of it: older saves have no key)
+	if not _rp.is_empty():
+		d["rp"] = Array(_rp)     # v021-ladder2: kill re-thinks still due (only within 2 ticks of a kill: older saves have no key)
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -2090,6 +2133,9 @@ func from_dict(d: Dictionary) -> void:
 		var u := int(k)
 		if u >= 0 and u < n:
 			air[u] = int(ad[k])
+	_rp = PackedInt32Array()
+	for v in d.get("rp", []):
+		_rp.append(int(v))
 	if orders != null:
 		orders.from_dict(d.get("orders", {}))
 		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
@@ -2172,6 +2218,11 @@ func canonical() -> PackedInt32Array:
 			out.append(-6000)
 			out.append(sc.size())
 			out.append_array(sc)
+	if not _rp.is_empty():
+		# v021-ladder2: kill re-thinks still due, (due tick, row) pairs in the order they were queued
+		out.append(-7000)
+		out.append(_rp.size())
+		out.append_array(_rp)
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------
