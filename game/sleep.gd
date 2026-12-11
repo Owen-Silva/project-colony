@@ -8,16 +8,27 @@ extends CanvasLayer
 ## player has to press it, like Minecraft beds; this file is single player.
 ##
 ## Perf: the check runs CHECK_S apart (O(colonists), no allocation); per frame only a float or two.
+##
+## Lane v021-qol2 (Owen 12-11: "sleeping through the night needs to skip the night way faster"): asleep, a frame is
+## mostly sim. Ticks step one at a time until SLEEP_BUDGET_USEC of wall time is spent (was 8 ms and at most 36 ticks a
+## frame, from an average tick cost), and once the dim is fully dark (DARK_ALPHA) main stops drawing and updating the
+## world and the HUD under it (world_hidden()), so the frame's time goes to ticks, not to pixels nobody sees. Wake
+## reasons are checked after every tick (the hero-by-a-shelter walk every SHELTER_EVERY ticks and on any hero move).
+## Sunrise: waking shows the world again on that same frame (a full view update) while the dark fades out.
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
 
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
-const SLEEP_MAX_STEPS := 36      # sim ticks a frame at most while asleep (3 x SimClock.MAX_STEPS_PER_FRAME)
-const SLEEP_BUDGET_USEC := 8000  # ... and at most this much sim time a frame (keeps the fade and HUD smooth)
+const SLEEP_MAX_STEPS := 3000    # sim ticks a frame at most while asleep (a cheap early tick: ~40 ms of them)
+## ... and no new tick starts after this much wall time in a frame (~22 FPS asleep: the card, the fade and the Wake
+## button stay responsive; input is read every frame).
+const SLEEP_BUDGET_USEC := 40000
 const SLEEP_FLOOR_SPEED := 3     # ... but never fewer than plain play at this (top) speed: a slow PC still sleeps >= 3x
-const DIM_ALPHA := 0.6
+const SHELTER_EVERY := 12        # ticks between the hero-by-a-shelter walks (O(buildings)) while the hero stands still
+const DIM_ALPHA := 0.6           # the dim while fading (the world still shows through)
+const DARK_ALPHA := 1.0          # ... and fully asleep: opaque, so the world under it isn't drawn (world_hidden)
 const FADE_S := 0.5
 ## MP-VIEW: the sim has no shared sleep yet (net/MP_CONTRACT.md reserves `sleep_ready` / `Sim.can_sleep(pid)` /
 ## `sim.sleeping` for phase 2). Stepping faster on one machine would leave the others behind, so in a shared world
@@ -38,6 +49,8 @@ var _asleep_label: Label
 var _sleep_btn: Button
 var _fade := 0.0                 # 0..1 dim amount
 var _owed := 0.0                 # ticks the SLEEP_FLOOR_SPEED floor has earned but sleep hasn't stepped yet
+var _pct := -1                   # the asleep card's "% of the night" shown (relabel only on change)
+var budget_usec := SLEEP_BUDGET_USEC   # bench / tests only (tools/qa/sleep_bench.gd); the game never changes it
 
 func _init() -> void:
 	layer = 20                   # over the world, the HUD (10) and full screens (8): the night is dark
@@ -153,6 +166,8 @@ func request() -> bool:
 	sleeping = true
 	woke_reason = ""
 	_hp0 = main.sim.hero_hp
+	_pct = -1
+	_asleep_label.text = "Sleeping until dawn..."
 	if main.has_method("_release_hands"):
 		main._release_hands()
 	_sync()
@@ -172,38 +187,70 @@ func wake_up(reason: String) -> void:
 		main.hud.toast(reason)
 	_sync()
 
-## How many ticks one asleep frame steps: as many as SLEEP_BUDGET_USEC buys at the measured average tick cost, never
-## fewer than the floor owes (plain play at SLEEP_FLOOR_SPEED), never fewer than 1, never more than SLEEP_MAX_STEPS.
-static func plan_steps(avg_usec: float, owed: float) -> int:
-	var by_budget := int(SLEEP_BUDGET_USEC / maxf(avg_usec, 20.0))
-	return clampi(maxi(by_budget, int(owed + 0.001)), 1, SLEEP_MAX_STEPS)   # +0.001: 1.5 + 0.5 owes 2, not 1.999...
+## Asleep, one more tick this frame? `stepped` ticks so far, `owed` = what plain play at SLEEP_FLOOR_SPEED owes,
+## `elapsed_usec` = wall time spent stepping this frame. Always >= 1 tick and the floor, never past SLEEP_MAX_STEPS,
+## otherwise as many as the budget buys (a deadline, not an estimate: an expensive tick just ends the frame sooner).
+static func keep_stepping(stepped: int, owed: float, elapsed_usec: int, budget: int = SLEEP_BUDGET_USEC) -> bool:
+	if stepped >= SLEEP_MAX_STEPS:
+		return false
+	if stepped < maxi(1, int(owed + 0.001)):   # +0.001: 1.5 + 0.5 owes 2, not 1.999...
+		return true
+	return elapsed_usec < budget
 
-## main._process: the clock step for this frame. Awake = clock.advance(delta) as always. Asleep = plan_steps() whole
-## ticks via the same SimClock in chunks of its own cap, stopping exactly at the planned tick (stop_at_tick), so a
-## frame steps the same sim.step() calls plain play would, just more of them. Only a wake or a pause stops it early.
+## True while fully asleep: the dark is opaque, so main skips the world and the HUD under it (drawing and updating).
+func world_hidden() -> bool:
+	return sleeping and _fade >= 1.0
+
+## main._process: the clock step for this frame. Awake = clock.advance(delta) as always. Asleep = whole ticks one at a
+## time via the same SimClock (stop_at_tick = the next tick), so a frame steps the same sim.step() calls plain play
+## would, just more of them; after every tick the wake reasons are checked, so a wake stops on the tick it happened.
+## Only a wake or a pause stops it early.
 func advance(clock, delta: float) -> float:
 	if sleeping and _shared():
 		wake_up(MP_WOKE)         # MP-VIEW: never fast-forward a shared world (this frame steps as plain play)
 	if not sleeping or main.sim.paused:
 		_owed = 0.0
 		return clock.advance(delta)
-	var speed: int = maxi(1, main.sim.speed)
+	var sim = main.sim
+	var speed: int = maxi(1, sim.speed)
 	_owed = minf(_owed + delta * float(maxi(speed, SLEEP_FLOOR_SPEED)) / Defs.TICK_DT, float(SLEEP_MAX_STEPS))
-	var avg: float = float(clock.step_usec_total) / float(maxi(1, clock.steps_total))
-	var t0: int = main.sim.tick
-	var stop: int = t0 + plan_steps(avg, _owed)
+	var one: float = Defs.TICK_DT * 1.01 / float(speed)   # exactly one tick of clock time (stop_at_tick caps it)
+	var t0: int = sim.tick
+	var u0 := Time.get_ticks_usec()
+	var hero0: Vector2i = sim.hero_tile()
 	var alpha := 1.0
-	while sleeping and main.sim.tick < stop:
-		var t1: int = main.sim.tick
-		var n := mini(stop - t1, clock.MAX_STEPS_PER_FRAME)
-		alpha = clock.advance(Defs.TICK_DT * (float(n) + 0.01) / float(maxi(1, main.sim.speed)), stop)
-		var why := wake_reason(main.sim, _hp0)
+	while sleeping and keep_stepping(sim.tick - t0, _owed, Time.get_ticks_usec() - u0, budget_usec):
+		var t1: int = sim.tick
+		alpha = clock.advance(one, t1 + 1)
+		if sim.tick == t1:
+			break                # paused (a pause command landed)
+		var why := _quick_reason(sim)
+		if why == "":
+			var h: Vector2i = sim.hero_tile()
+			if h != hero0 or (sim.tick - t0) % SHELTER_EVERY == 0:
+				hero0 = h
+				why = wake_reason(sim, _hp0)
 		if why != "":
 			wake_up(why)
-		if main.sim.tick == t1:
-			break                # paused mid-way (a pause command landed)
-	_owed = maxf(0.0, _owed - float(main.sim.tick - t0))
+	if sleeping and sim.tick != t0:
+		var why := wake_reason(sim, _hp0)   # the full check once more at the frame's end (a shelter lost mid-frame)
+		if why != "":
+			wake_up(why)
+	_owed = maxf(0.0, _owed - float(sim.tick - t0))
 	return alpha
+
+## wake_reason() without the hero-by-a-shelter walk (O(buildings)): what can change on any tick. Same order and text.
+func _quick_reason(sim) -> String:
+	if sim == null or sim.game_over:
+		return "The game ended."
+	if not sim.is_night():
+		return "Good morning."
+	if sim.hero_down > 0 or sim.hero_hp < _hp0:
+		return "Woke up: you were hurt!"
+	for a in sim.colony.agents:
+		if not a.inside:
+			return "Woke up: someone went outside."
+	return ""
 
 func _process(delta: float) -> void:
 	if main == null or main.title == null or main.hud == null:
@@ -211,11 +258,14 @@ func _process(delta: float) -> void:
 	var target := 1.0 if sleeping else 0.0
 	if _fade != target:
 		_fade = move_toward(_fade, target, delta / FADE_S)
-		_dim.color.a = DIM_ALPHA * _fade
+		# lane v021-qol2: in to DIM_ALPHA quickly, then on to fully dark; out the same way (sunrise)
+		_dim.color.a = minf(DIM_ALPHA * _fade * 2.0, DIM_ALPHA) if _fade < 0.5 else lerpf(DIM_ALPHA, DARK_ALPHA, _fade * 2.0 - 1.0)
 		_dim.visible = _fade > 0.0
 	if sleeping:
 		if _shared():
 			wake_up(MP_WOKE)     # MP-VIEW: someone joined (or a session attached) while asleep
+		else:
+			_show_progress()
 		return
 	_check_t -= delta
 	if _check_t > 0.0:
@@ -226,6 +276,17 @@ func _process(delta: float) -> void:
 	if show != offer_visible:
 		offer_visible = show
 		_sync()
+
+## The asleep card: how far through the night ("Sleeping until dawn... 40%"); relabels only when the percent moves.
+func _show_progress() -> void:
+	var sim = main.sim
+	if sim == null or not sim.is_night():
+		return
+	var p: int = clampi((sim.day_time - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
+	if p != _pct:
+		_pct = p
+		_asleep_label.text = "Sleeping until dawn... %d%%" % p
+		_place(_asleep_card)     # the card is centred by offsets: re-centre for the new width
 
 func _sync() -> void:
 	_offer.visible = offer_visible and not sleeping

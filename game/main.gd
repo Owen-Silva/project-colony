@@ -695,7 +695,8 @@ func _process(delta: float) -> void:
 		chunks.set_origin(snappedf(px, ChunkRenderer.CHUNK_PX), snappedf(py, ChunkRenderer.CHUNK_PX))
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
 	camera.position = local
-	var world_on: bool = (not in_map or _world_under_map) and not title.visible   # lane qol: drawn under a sliding map
+	var dark: bool = sleep.world_hidden()   # lane v021-qol2: fully asleep = an opaque dark: skip the world and HUD under it
+	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark   # lane qol: drawn under a sliding map
 	world_root.visible = world_on
 	if world_on:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
@@ -726,7 +727,7 @@ func _process(delta: float) -> void:
 	_update_target()
 	if world_on:
 		colony_view.queue_redraw()
-	else:
+	elif not dark:
 		var pan := Vector2.ZERO
 		if not _modal():
 			pan.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
@@ -738,9 +739,9 @@ func _process(delta: float) -> void:
 	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, world_on)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
-	var show_hud: bool = not title.visible and not hud_hidden
+	var show_hud: bool = not title.visible and not hud_hidden and not dark
 	hud_colony.visible = show_hud
-	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated())
+	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated()) and not dark
 	hud.status_off("f1", hud_hidden)
 	# F1 = clean screen: the economy window's big-news toast lives outside the HUD, hide it too (v0.2.0 QA).
 	if hud_hidden and econ_screen != null and econ_screen.toast != null and econ_screen.toast.visible:
