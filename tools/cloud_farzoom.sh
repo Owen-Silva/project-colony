@@ -19,7 +19,7 @@ run() {   # zoom, extra args
 if [[ " $WHAT " == *" tests "* ]]; then
 	for t in test_farzoom test_perf; do
 		echo "== tests $t"
-		COLONY_TEST_ONLY=$t timeout 600 $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -E "^(PASS|FAIL|SKIP)|passed,|  \[|SCRIPT ERROR|Parse Error|test filter" | tail -40
+		COLONY_TEST_ONLY=$t timeout 600 $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -E "^(PASS|FAIL|SKIP)|passed,|  \[|farzoom motion|SCRIPT ERROR|Parse Error|test filter" | tail -40
 	done
 fi
 if [[ " $WHAT " == *" bench "* ]]; then
