@@ -218,6 +218,23 @@ func scene_test_jobs_ui_school_clinic_house(t) -> void:
 		t.check(i >= 0, "the school has a row")
 		if i >= 0:
 			sc.staff[i] = 2                               # test setup: two teachers at the last sunrise
+			# lane v021-uipolish: a pupil's Work line names Learning, not their best skill
+			var kid := 0
+			for a in s.colony.agents:
+				if a != null and int(a.get("ls", 0)) == 1 and int(a.get("hh", 0)) != 0 and sc.seat_of(int(a.id)) <= 0:
+					kid = int(a.id)
+					break
+			t.check(kid > 0, "a landed child")
+			if kid > 0 and sc.free_units(sch) > 0:
+				var day := int(c.host.cit_day())
+				c.sk.set_level(kid, DC.SK_FARM, 40, day)
+				c.sk.set_level(kid, DC.SK_LEARN, 12, day)
+				sc._seat(c, kid, i, DC.CRED_SCHOOL, true, day)
+				var ln := PeopleScreen.member_line(s, s.colony.agent(kid))
+				t.check(ln.begins_with("at the school") and ln.find("Learning 12") >= 0 and ln.find("Farming") < 0,
+					"the pupil's line names Learning ('%s' from '%s')" % [ln, UiApi.member_jobs(s, s.colony.agent(kid))])
+				var fw := PeopleScreen.family_work(s, int(s.colony.agent(kid).hh))
+				t.check(fw.find("Learning 12") >= 0, "the family card's Work row has it ('%s')" % fw)
 		m.select_building(sch)
 		_hud_refresh(m, sch)
 		t.check(h._info.text.find("Teachers: 2") >= 0, "school lines ('%s')" % h._info.text)

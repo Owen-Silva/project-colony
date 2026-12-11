@@ -342,7 +342,7 @@ func _fill_detail(c: Dictionary) -> void:
 	var ten := UiApi.home_tenure(s, int(c.hid))    # lane v021-J4: "Rents from Family 3 (4 a day): House, 2 east ..."
 	_put(d["home"], (ten + ": " + home_text(c)) if ten != "" else home_text(c))
 	_put(d["doing"], doing_text(c))
-	var wk := UiApi.family_work(s, int(c.hid))
+	var wk := family_work(s, int(c.hid))
 	work_row.visible = UiApi.jobs_on(s)
 	_put(d["work"], wk if wk != "" else "nobody working or at school yet")
 	var plan: Dictionary = c.plan
@@ -386,6 +386,55 @@ func _fill_detail(c: Dictionary) -> void:
 			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
+static func family_work(sim, hid: int) -> String:
+	if not UiApi.jobs_on(sim):
+		return ""
+	var c = UiApi.cit(sim)
+	if not c.hh.is_alive(hid):
+		return ""
+	var mc = UiApi.my_colony(sim)
+	var lines: Array = []
+	for aid in c.hh.members[hid]:
+		var a = mc.agent(int(aid))
+		if a == null:
+			continue
+		var t := member_line(sim, a)
+		if t != "":
+			lines.append("%s: %s" % [UiApi.STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
+	return "\n".join(lines)
+
+## Lane v021-uipolish: one member's Work line (UiApi.member_jobs). A pupil's line names the skill they are studying
+## (Learning, what Schools trains), not their best skill ("at the school: day 0 of 8, Learning 21 Novice", never
+## "..., Farming 29 Trained"), as a hand's line names their job's skill. (UiApi is in sim/, not this lane's: the
+## swap is done here; the one-line sim-side change is in handoffs/v021-uipolish.md.)
+static func member_line(sim, a: Dictionary) -> String:
+	var t := UiApi.member_jobs(sim, a)
+	var c = UiApi.cit(sim)
+	if t == "" or c.schools == null:
+		return t
+	var aid := int(a.id)
+	if c.schools.seat_of(aid) <= 0:
+		return t
+	var top: int = c.sk.top_skill(aid)
+	if top == DC.SK_LEARN:
+		return t
+	var ps := Array(t.split(", "))           # [0] = "at the school: day d of n" (no commas), then the skill, credentials
+	var old := skill_text(c, aid, top)
+	if old != "" and ps.size() > 1 and String(ps[1]) == old:
+		ps.remove_at(1)
+	var learn := skill_text(c, aid, DC.SK_LEARN)
+	if learn != "":
+		ps.insert(1, learn)
+	return ", ".join(ps)
+
+## "Learning 21 Novice" ("" at level 0 or no skill), as UiApi.member_jobs writes it.
+static func skill_text(c, aid: int, sk: int) -> String:
+	if sk < 0:
+		return ""
+	var lv: int = c.sk.level(aid, sk)
+	return "%s %d %s" % [DC.SKILL_NAMES[sk], lv, DC.skill_label(lv)] if lv > 0 else ""
 
 ## Lane v021-uipolish: a building name's plural for "N <name>" counts ("2 Houses", "2 Smithies", "2 Ranches";
 ## "Barracks", "Engine works" and other names already ending in s stay as they are).

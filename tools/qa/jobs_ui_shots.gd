@@ -16,6 +16,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const PeopleScreen = preload("res://ui/people_screen.gd")   # lane v021-uipolish: the card's Work row (pupil fix)
 
 class Errs extends Logger:
 	var count := 0
@@ -403,7 +404,7 @@ func _process(d: float) -> bool:
 	elif _step == 8 and _t > 1.2:
 		var ps = main.cit_ui.people
 		print("JOBSUI people: summary '%s', work '%s'" % [ps.jobs_label.text if ps.jobs_label != null and ps.jobs_label.visible else "",
-			_one(UiApi.family_work(s, int(s.colony.agent(_hired).hh))) if _hired > 0 else ""])
+			_one(PeopleScreen.family_work(s, int(s.colony.agent(_hired).hh))) if _hired > 0 else ""])
 		_shot("09_people_family")
 		ps.close()
 		main.overview.open(s)
