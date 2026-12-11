@@ -48,10 +48,18 @@ extends RefCounted
 ##     unchanged at full strength, 0 while that colony is shielded. raids null (or the N=1 path) = no change.
 ##  H13 view (read only): `camp_count()`, `camp_xy(cid)`, `camp_alive(cid)`, `camp_strength(cid)`,
 ##     `raid_count()`, `raid_info(...)` for map dots and ETA.
+##  H14 v0.2.1 L9 raids by era (army-modern 6.3; wired by L11, nothing here calls the sim):
+##     `raids.colony_era = func(pid): return <that colony's tech.era(), 0 when none>` wherever raids is (re)created
+##     (not saved; unset = every raid era 0 = v0.2.0). The sim spawns `Raids.KINDS_ALL` (not its 4-kind list) from
+##     `raid_info(rid).kinds`. Loot: after the goods `_raid_rob`, `Raids.loot_arms(colony.arms, colony.arms_market,
+##     cap_pct, carry_left)` takes arms goods under the same caps. `raid_info.unsupplied` = never fit, refuel or
+##     reload these squads, and never charge them ammo per shot (bandits are not supplied).
 ## ---------------------------------------------------------------------------------------------------------
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const ArmsScr = preload("res://sim/army/arms.gd")              # L9 arms loot (ids, grades)
+const ArmsMarketScr = preload("res://sim/army/arms_market.gd")  # L9 arms loot (maker rows)
 
 # --- Tunables (army-tune owns the numbers; every open question for Owen is a named const) ------------------
 
@@ -120,6 +128,18 @@ const RANGED_BP := 2000
 const SAPPER_BP := 1000                    # only once the camp has seen walls
 const BOSS_TIER := 2
 const LOOT_CAP_PCT := [0, 10, 100]         # Chill thieves take at most 10 % per raid; Hard has no cap
+# v0.2.1 L9 (army-modern 6.3): raids by era. Raid era = min(colony era, world tier), fixed at launch, 0..ERA_MAX.
+# The v0.2.0 split above (RANGED_BP / SAPPER_BP / boss) is computed first and unchanged; the era only renames
+# slots: era >= 1 arms MUSKET_BP of the thugs with muskets and turns the sapper into a bomber; era 2 turns the
+# archers into gunners, and the boss into a bandit_technical once the camp itself is TECH_CAMP_TIER.
+const ERA_MAX := 2
+const MUSKET_BP := 5000
+const TECH_CAMP_TIER := 3
+const TAG_ERA := 0x65726131                # "era1": keeps the era rows apart in canonical()
+## Every bandit kind a raid can field, in spawn order (era 0 parties spawn exactly the v0.2.0 order: thug,
+## archer, sapper, boss; the era kinds sit next to the slot they replace). raid_info "kinds" has all of them.
+const KINDS_ALL := ["bandit_thug", "bandit_musket", "bandit_archer", "bandit_gunner", "bandit_sapper",
+	"bandit_bomber", "bandit_boss", "bandit_technical"]
 const LOOT_BASE := 20
 const LOOT_PER_TIER := 20
 const REGROW_DAYS := 30
@@ -158,6 +178,8 @@ const VERSION := 1
 var seed := 0
 var difficulty: int = Defs.Difficulty.CHILL
 var site_ok: Callable                      # H1; not saved (the sim sets it on attach)
+var colony_era: Callable                   # L9: (pid) -> the colony's tech era 0..2; not saved; unset = era 0
+var r_era := PackedInt64Array()            # L9: [rid, era, tech] rows for raids with era > 0, ids ascending
 
 var camps := PackedInt64Array()
 var raids := PackedInt64Array()
@@ -641,6 +663,10 @@ func _launch(c: int, pid: int, units: int, t: int, need: int, lure: int, patienc
 	raids[q + R_GRUDGE] = grudge
 	raids[q + R_RISK] = risk
 	raids[q + R_MOD_BP] = mod
+	var era := raid_era_for(pid, t)
+	if era > 0:   # L9: sparse, so era-0 raids save and hash exactly as in v0.2.0
+		var tech := 1 if era >= 2 and boss == 1 and camps[o + C_TIER] >= TECH_CAMP_TIER else 0
+		r_era.append_array(PackedInt64Array([next_raid_id, era, tech]))
 	next_raid_id += 1
 	camps[o + C_COOL] = t + (CAMP_COOLDOWN_BASE_DAYS + camps[o + C_STR] / 2) * DAY
 	camps[o + C_STR] -= units
@@ -651,6 +677,84 @@ func _launch(c: int, pid: int, units: int, t: int, need: int, lure: int, patienc
 	last_target = pid
 	launched += 1
 	sched_hash = _hash3(sched_hash ^ SALT_SCHED, (t & 0xffffffff), c * 4096 + pid * 512 + units)
+
+# --- Raids by era (v0.2.1 L9, army-modern 6.3) --------------------------------------------------------------
+
+## The era a raid launched now against pid would have: min(colony era, world tier), 0..ERA_MAX. Bandits are
+## never ahead of the colony (colony era caps it) nor of the world (tier caps it). No colony_era hook = 0.
+func raid_era_for(pid: int, t: int) -> int:
+	if not colony_era.is_valid():
+		return 0
+	var ce := int(colony_era.call(pid))
+	return clampi(mini(ce, tier_for_day(t / DAY)), 0, ERA_MAX)
+
+func _era_row(rid: int) -> int:
+	for e in r_era.size() / 3:
+		if r_era[e * 3] == rid:
+			return e
+	return -1
+
+## col 1 = era, col 2 = technical flag; 0 when the raid has no era row (era 0 or unknown).
+func _era_col(rid: int, col: int) -> int:
+	var e := _era_row(rid)
+	return int(r_era[e * 3 + col]) if e >= 0 else 0
+
+func raid_era(rid: int) -> int:
+	return _era_col(rid, 1)
+
+## The party by kind (every KINDS_ALL key, in that order) from the v0.2.0 slot counts and the raid's era.
+## Era 0 = the v0.2.0 kinds. Era >= 1: MUSKET_BP of the thugs (rounded down) carry muskets and every sapper
+## slot is a bomber. Era 2: every archer is a gunner; with `tech`, the boss slot is a bandit_technical.
+static func era_kinds(melee: int, ranged: int, sapper: int, boss: int, era: int, tech: int) -> Dictionary:
+	var musket := melee * MUSKET_BP / 10000 if era >= 1 else 0
+	var bomber := sapper if era >= 1 else 0
+	var gunner := ranged if era >= 2 else 0
+	var techn := boss if era >= 2 and tech == 1 else 0
+	return {"bandit_thug": melee - musket, "bandit_musket": musket, "bandit_archer": ranged - gunner,
+		"bandit_gunner": gunner, "bandit_sapper": sapper - bomber, "bandit_bomber": bomber,
+		"bandit_boss": boss - techn, "bandit_technical": techn}
+
+## Arms loot (6.3): up to cap_pct % of the armoury (`arms`, colony.arms) and what the party can still carry
+## (`carry` units, one arms unit = one good), every cell in proportion (item, then grade order), then any rounding
+## remainder from the lowest cell up; then private shops (`market`, colony.arms_market) in ascending building id:
+## the raid reaches bids.size() * cap_pct / 100 of them (so Chill, 10 %, only hits a colony with 10+ shops; Hard
+## all), each one's held stock and made-but-unshipped deal units taken whole by ArmsMarket.loot(bid); what does not
+## fit in the party's carry is scattered (lost). Returns the units carried off. cap_pct 0 (Peaceful) or carry 0 =
+## nothing. Either side may be null. Fixed iteration order, integer math only.
+static func loot_arms(arms, market, cap_pct: int, carry: int) -> int:
+	if cap_pct <= 0 or carry <= 0:
+		return 0
+	var got := 0
+	if arms != null:
+		var cells: int = arms.stock.size()
+		var total := 0
+		for i in cells:
+			total += int(arms.stock[i])
+		var want := mini(total * cap_pct / 100, carry)
+		if want > 0:
+			var g_n: int = ArmsScr.GRADES
+			for i in cells:
+				var s := int(arms.stock[i])
+				if s > 0:
+					got += int(arms.take(i / g_n, i % g_n, s * want / total))
+			for i in cells:
+				if got >= want:
+					break
+				var s := int(arms.stock[i])
+				if s > 0:
+					got += int(arms.take(i / g_n, i % g_n, mini(s, want - got)))
+	if market != null and got < carry:
+		var bids: Array = []
+		for m in int(market.makers_n()):
+			bids.append(int(market.mk[m * ArmsMarketScr.MC + ArmsMarketScr.M_BID]))
+		bids.sort()
+		var reach := bids.size() * cap_pct / 100
+		for j in reach:
+			if got >= carry:
+				break
+			for row in market.loot(int(bids[j])):
+				got += mini(int(row[2]), carry - got)
+	return got
 
 # --- Raid outputs (H2, H6) --------------------------------------------------------------------------------
 
@@ -691,8 +795,10 @@ func raid_info(rid: int) -> Dictionary:
 	var ey := ky + dy * mini(dist, APPROACH_TILES) / dist
 	return {
 		"id": rid, "camp": c, "pid": pid, "faction": AD.Faction.BANDIT, "units": int(raids[q + R_UNITS]),
-		"kinds": {"bandit_thug": int(raids[q + R_MELEE]), "bandit_archer": int(raids[q + R_RANGED]),
-			"bandit_sapper": int(raids[q + R_SAPPER]), "bandit_boss": int(raids[q + R_BOSS])},
+		"kinds": era_kinds(int(raids[q + R_MELEE]), int(raids[q + R_RANGED]), int(raids[q + R_SAPPER]),
+			int(raids[q + R_BOSS]), raid_era(rid), _era_col(rid, 2)),
+		"era": raid_era(rid),
+		"unsupplied": true,   # L9: bandits never burn fuel or ammo (6.3); the sim keeps them off the supply model
 		"from": [cx, cy], "edge": [ex, ey], "target": [kx, ky],
 		"launch": int(raids[q + R_LAUNCH]), "arrive": int(raids[q + R_ARRIVE]),
 		"state": int(raids[q + R_STATE]), "mod_bp": int(raids[q + R_MOD_BP]),
@@ -724,6 +830,12 @@ func resolve_raid(rid: int, survivors: int, loot_taken: int, _t: int) -> bool:
 		if _arrived[i] == rid:
 			_arrived.remove_at(i)
 			break
+	var e := _era_row(rid)
+	if e >= 0:
+		var et := r_era.size() - 3
+		for i in range(e * 3, et):
+			r_era[i] = r_era[i + 3]
+		r_era.resize(et)
 	party_drop(rid)
 	_recompute_next()
 	return true
@@ -944,6 +1056,11 @@ func canonical() -> PackedInt32Array:
 		out.append(garr.size())
 		for v in garr:
 			out.append(v & 0xffffffff)
+	if not r_era.is_empty():   # L9 raid eras: only while an era > 0 raid exists
+		out.append(TAG_ERA)
+		out.append(r_era.size())
+		for v in r_era:
+			out.append(v & 0xffffffff)
 	return out
 
 ## Plain ints only (JSON-safe: every value stays at or under 2^50; the seed is a string, as in Sim.to_dict).
@@ -963,6 +1080,8 @@ func to_dict() -> Dictionary:
 		d["parties"] = Array(parties)
 	if not garr.is_empty():
 		d["garr"] = Array(garr)
+	if not r_era.is_empty():
+		d["r_era"] = Array(r_era)   # L9 (optional key: absent = every raid era 0, as in a v0.2.0 save)
 	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = fresh (keeps seed/difficulty).
@@ -985,6 +1104,7 @@ func from_dict(d: Dictionary) -> void:
 	raids = _ints(d.get("raids", []), R_N)
 	parties = _ints(d.get("parties", []), 2)
 	garr = _ints(d.get("garr", []), 3)
+	r_era = _ints(d.get("r_era", []), 3)
 	var kc := _ints(d.get("cols", []), K_N)
 	if kc.size() == PLAYERS * K_N:
 		cols = kc
@@ -998,6 +1118,7 @@ func from_dict(d: Dictionary) -> void:
 func rebuild(regs: Array, t_last: int) -> void:
 	camps = PackedInt64Array()
 	raids = PackedInt64Array()
+	r_era = PackedInt64Array()
 	for p in PLAYERS:
 		_k_clear(p)
 	next_raid_id = 0
