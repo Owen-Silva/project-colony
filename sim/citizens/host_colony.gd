@@ -1578,7 +1578,7 @@ func cit_stock(r: int) -> int:
 ## colony.agent(aid) with a remembered index (lane v021-citperf: the snapshot and the work credit look up every
 ## member; colony.agent scans the whole list). The index is checked on every use and a miss rescans, so the answer is
 ## always colony.agent's (ids are unique).
-func _agent(aid: int):
+func _agent(aid: int) -> Variant:            # Variant: an untyped return is inferred as null in-class (subscripts then fail to parse)
 	var ags: Array = c.agents
 	var i: int = int(_aidx.get(aid, -1))
 	if i >= 0 and i < ags.size() and ags[i].id == aid:
