@@ -925,6 +925,7 @@ const WF_WAIT_S := 45.0
 const WF_FRAMES_STAND := 90
 const WF_HSTART := 6
 const WF_WSTART := 16
+const WF_WPX := float(Defs.WORLD_W * Defs.TILE_PX)   # world width px (army_view WPX): lag is taken on the nearest copy
 var _word: Array = []             # --stand: [sq, tx, ty] orders held back
 var _word_tick := -1              # --stand: tick the orders go in
 const WF_WALK := 6                # frames either side: a row counts as walking if the sim moved it in that span
@@ -1030,6 +1031,8 @@ func _walkin_report() -> void:
 	var lagt: Array = [[], [], [], [], []]
 	var jumps := PackedInt32Array([0, 0, 0, 0, 0])
 	var holds := PackedInt32Array([0, 0, 0, 0, 0])
+	var hmax := PackedInt32Array([0, 0, 0, 0, 0])   # longest run of standing frames by one walking row
+	var hrun := {}
 	var tcls := (3 if whot else 4) if wstand > 0 else 0   # the class the raw lines follow
 	var closeness := {}
 	for f in range(1, nf):
@@ -1043,6 +1046,7 @@ func _walkin_report() -> void:
 				continue
 			var walked := Vector2(_wsx[f1][u] - _wsx[f0][u], _wsy[f1][u] - _wsy[f0][u]).length()
 			if walked < 0.01:
+				hrun[u] = 0
 				continue   # not walking around this frame
 			if c == tcls:
 				closeness[u] = int(closeness.get(u, 0)) + 1
@@ -1052,7 +1056,15 @@ func _walkin_report() -> void:
 				jumps[c] += 1
 			if d < 0.05:
 				holds[c] += 1
-			var l := Vector2(_wsx[f][u] - _wvx[f][u], _wsy[f][u] - _wvy[f][u]).length() * z
+				hrun[u] = int(hrun.get(u, 0)) + 1
+				hmax[c] = maxi(hmax[c], int(hrun[u]))
+			else:
+				hrun[u] = 0
+			# the view draws a row on the east-west copy nearest the camera (army_view WPX wrap): the sim x is
+			# compared on the same copy, else the lag reads one world width (655360 px)
+			var lxd: float = _wsx[f][u] - _wvx[f][u]
+			lxd -= WF_WPX * roundf(lxd / WF_WPX)
+			var l := Vector2(lxd, _wsy[f][u] - _wvy[f][u]).length() * z
 			lag[c].append(l)
 			var per_tick := walked * z / (float(f1 - f0) * 0.5)   # 2 frames a tick at --fixed-fps 60
 			if per_tick > 0.01:
@@ -1066,10 +1078,40 @@ func _walkin_report() -> void:
 		var lt := PackedFloat32Array(lagt[c])
 		var ds := dv.duplicate(); ds.sort()
 		var lss := ls.duplicate(); lss.sort()
-		print("AVT WALKIN tag=%s class=%s samples=%d disp_mean=%.2f p99=%.2f max=%.2f jumps=%d holds=%d lag_mean=%.2f lag_p99=%.2f lag_max=%.2f lag_ticks=%.2f" % [
+		print("AVT WALKIN tag=%s class=%s samples=%d disp_mean=%.2f p99=%.2f max=%.2f jumps=%d holds=%d hold_run_max=%d lag_mean=%.2f lag_p99=%.2f lag_max=%.2f lag_ticks=%.2f" % [
 			tag, names[c], dv.size(), _mean(dv), ds[mini(ds.size() - 1, int(ds.size() * 0.99))], ds[ds.size() - 1],
-			jumps[c], holds[c], _mean(ls), lss[mini(lss.size() - 1, int(lss.size() * 0.99))], lss[lss.size() - 1],
+			jumps[c], holds[c], hmax[c], _mean(ls), lss[mini(lss.size() - 1, int(lss.size() * 0.99))], lss[lss.size() - 1],
 			_mean(lt) if lt.size() > 0 else -1.0])
+	if wstand > 0 and nf > 1:
+		# start wait: frames from a standing row's first sim move to its first drawn move (2 frames a tick)
+		var sw: Array = [[], [], [], [], []]
+		var v0x: PackedFloat32Array = _wvx[0]
+		var v0y: PackedFloat32Array = _wvy[0]
+		var s0x: PackedFloat32Array = _wsx[0]
+		var s0y: PackedFloat32Array = _wsy[0]
+		for u in v0x.size():
+			if not is_finite(v0x[u]):
+				continue
+			var fs := -1
+			var fv := -1
+			for f in range(1, nf):
+				if u >= (_wsx[f] as PackedFloat32Array).size():
+					break
+				if fs < 0 and Vector2(_wsx[f][u] - s0x[u], _wsy[f][u] - s0y[u]).length() > 0.01:
+					fs = f
+				if fv < 0 and is_finite(_wvx[f][u]) and Vector2(_wvx[f][u] - v0x[u], _wvy[f][u] - v0y[u]).length() > 0.05:
+					fv = f
+			if fs < 0 or fv < 0:
+				continue
+			var c: int = (_wcls[fs] as PackedInt32Array)[u] if u < (_wcls[fs] as PackedInt32Array).size() else -1
+			if c >= 0:
+				sw[c].append(float(fv - fs))
+		for c in 5:
+			var w := PackedFloat32Array(sw[c])
+			if w.size() > 0:
+				var wsrt := w.duplicate(); wsrt.sort()
+				print("AVT WALKIN tag=%s class=%s start_rows=%d start_wait_mean=%.2f start_wait_max=%d (frames)" % [
+					tag, names[c], w.size(), _mean(w), int(wsrt[wsrt.size() - 1])])
 	var top: Array = closeness.keys()
 	top.sort_custom(func(p, q): return int(closeness[p]) > int(closeness[q]) or (int(closeness[p]) == int(closeness[q]) and int(p) < int(q)))
 	for i in mini(3 if wstand > 0 else 4, top.size()):
