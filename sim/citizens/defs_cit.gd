@@ -62,7 +62,26 @@ const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
 const MAX_BUILDERS := 3             # own adults on one project
+## Lane cit-idle r2 (B, full town): the depot a family builds when the town's storage is full for its goods.
+const FAMILY_DEPOT := "storage"
 const FORAGERS_MAX := 2             # colony-wide: beyond this the bushes run out, so food projects become farms
+## Lane cit-herd (coordinated entry; Owen: "every family won't have a farm", 9 families planned a sawmill at once):
+## a business (FOOD_KINDS, RAW_KINDS, WORKSHOP_KINDS) opens only for a gap the town's pipeline cannot cover. The
+## pipeline is every building of the good's kinds (built, under construction, a site still being chosen), each counted
+## at ENTRY_HANDS workers for ENTRY_COVER_DAYS days of output; the gap is the last market day's wanted - offered.
+## And never a second of one kind while another family's plan of it is open (siting, supplying or building).
+const ENTRY_HANDS := 2
+const ENTRY_COVER_DAYS := 2
+## Food (lane cit-herd): while food is short SHORT_DAYS_FOR_BUILD market days running, a food business may also open
+## while the town's food businesses (ENTRY_HANDS each) make under FOOD_ENTRY_PCT of what the town eats a day.
+const FOOD_ENTRY_PCT := 100
+## Lane cit-herd (no-player seed 2 probe): a food business keeps FOOD_SELL_DAYS days of its output for sale (the town's
+## granary now that families no longer each farm); with one day the town held ~4 meals a head and the births gate
+## (10 a head) never opened.
+const FOOD_SELL_DAYS := 2
+## A household whose tier-1 food is under this does not lift project goods to the project's payback (food first): a
+## starving family of 2 fetched logs for its sawmill for 3 game days with no food in hand.
+const FLOOR_FOOD_BP := 5000
 
 enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY }
 const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty"]
@@ -104,6 +123,8 @@ const COMMONS := [[Defs.Res.FOOD, "forager"], [Defs.Res.LOGS, "woodcutter"], [De
 const FOOD_KINDS := ["farm", "forager"]
 const RAW_KINDS := ["woodcutter", "quarry"]
 const WORKSHOP_KINDS := ["sawmill", "mill", "bakery", "weaver", "mason"]
+## Every business kind a household opens (lane cit-herd: the pipeline counts, index order = this order).
+const BUSINESS_KINDS := ["farm", "forager", "woodcutter", "quarry", "sawmill", "mill", "bakery", "weaver", "mason"]
 
 # --- Government (plan 3) ------------------------------------------------------------------------------------
 const LAW_NAMES := ["rations", "levy", "shelter_grant", "work_day", "night_work"]

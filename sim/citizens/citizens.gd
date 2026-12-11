@@ -40,6 +40,10 @@ var _acc := 0                          # review accumulator
 var _cursor := 0                       # last hid reviewed on the clock
 var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
 var _crew := PackedInt32Array()        # crew agent ids, ascending
+## Lane cit-idle r2 (Owen: a volunteer hired for the day stays till paid): the game day each crew member was hired or
+## last chose to stay, parallel to _crew. While gov.pay_day <= it they are held (choices._work_pass skips them unless
+## their family goes hungry or the public cannot pay): no quitting mid-day when a dry mark lapses. Saved; 0 = free.
+var _crew_day := PackedInt32Array()
 var _siting := PackedInt32Array()      # households waiting for a site
 # indexes rebuilt from the host on load (never saved)
 var _hh_of := PackedInt32Array()       # agent id -> household id
@@ -47,6 +51,7 @@ var _owned: Array = []                 # hid -> PackedInt32Array of building ids
 var _bown := PackedInt32Array()        # building id -> owner + 1 (0 = not indexed)
 var _bkind := PackedStringArray()      # building id -> kind
 var _kind_n: Dictionary = {}           # kind -> buildings indexed (counts only, never iterated in a decision)
+var _kind_own: Dictionary = {}         # lane cit-herd: kind -> household-owned buildings indexed (counts only)
 var _campfires := PackedInt32Array()
 # market day
 var _mk_state := 0                     # 0 idle, 1 preparing (one household a tick), 2 clearing
@@ -583,6 +588,7 @@ func _index(bid: int) -> void:
 	_bkind[bid] = kind
 	_kind_n[kind] = int(_kind_n.get(kind, 0)) + 1
 	if own > 0:
+		_kind_own[kind] = int(_kind_own.get(kind, 0)) + 1
 		_grow_owned()
 		var l: PackedInt32Array = _owned[own]
 		var i := 0
@@ -599,6 +605,8 @@ func _unindex(bid: int) -> void:
 	var own: int = _bown[bid] - 1
 	var kind: String = _bkind[bid]
 	_kind_n[kind] = maxi(0, int(_kind_n.get(kind, 0)) - 1)
+	if own > 0:
+		_kind_own[kind] = maxi(0, int(_kind_own.get(kind, 0)) - 1)
 	if own > 0 and own < _owned.size():
 		var l: PackedInt32Array = _owned[own]
 		var i := l.find(bid)
@@ -615,6 +623,7 @@ func _rebuild_index() -> void:
 	_bown.fill(0)
 	_bkind.fill("")
 	_kind_n.clear()
+	_kind_own.clear()
 	_campfires.resize(0)
 	_owned.clear()
 	_grow_owned()
@@ -630,6 +639,18 @@ func _rebuild_index() -> void:
 
 func kind_count(kind: String) -> int:
 	return int(_kind_n.get(kind, 0))
+
+## Lane cit-herd: household-owned buildings of `kind` (built or under construction). Public buildings stock the
+## public store, not the market (market participants are households only), so they never cover a market gap.
+func own_kind_count(kind: String) -> int:
+	return int(_kind_own.get(kind, 0))
+
+## Lane cit-herd: how many more units of good r were wanted than offered at the last market day (0 = not short).
+func short_gap(r: int) -> int:
+	for row in _short:
+		if int(row[0]) == r:
+			return maxi(0, int(row[1]) - int(row[2]))
+	return 0
 
 func has_campfire() -> bool:
 	return _campfires.size() > 0
@@ -668,9 +689,11 @@ func set_job(aid: int, job: int, jt: int) -> void:
 		while i < _crew.size() and _crew[i] < aid:
 			i += 1
 		_crew.insert(i, aid)
+		_crew_day.insert(i, int(host.cit_day()))
 		host.cit_set_gov(aid, true)
 	elif job != DC.Job.CREW and ci >= 0:
 		_crew.remove_at(ci)
+		_crew_day.remove_at(ci)
 		host.cit_set_gov(aid, false)
 		if _crew.is_empty() and gov.crew_slots > 0:
 			# Lane cit-progress: an empty crew stops every public building and public site, and nothing else says so.
@@ -680,7 +703,94 @@ func set_job(aid: int, job: int, jt: int) -> void:
 	count_stat("job_changes")
 
 func crew_open() -> bool:
-	return _crew.size() < gov.crew_slots
+	return _crew.size() < crew_places()
+
+## Lane cit-idle4 (idle_mode bit 512; round 3 default s11: newcomer households hired by the auto crew worked public
+## sites by day and slept outside by night, their own shelter never built): the auto crew (places never set) takes no
+## one from a household with no home of its own; it keeps at its house. A crew the player (or the brain) set takes
+## anyone. Bit 8192 (round 4c default s11 Hard: 20 of 31 people in homeless households idle by day in public beds,
+## their home siting failing on a crowded map, beside an open crew place): the auto crew also takes a homeless family
+## whose home siting failed lately (fail_kind a home kind, before fail_until) while nobody sleeps outside
+## (host.rough_sleepers 0): a family that can site its home still builds it.
+func crew_hires(hid: int) -> bool:
+	if (idle_mode & 512) == 0 or gov.crew_set or hh.home[hid] != 0:
+		return true
+	return (idle_mode & 8192) != 0 and DC.HOME_KINDS.has(hh.fail_kind[hid]) and _tick < hh.fail_until[hid] \
+			and int(host.rough_sleepers()) <= 0
+
+## The works crew's places today. Lane cit-idle4 (idle_mode bit 1024): the places set are a floor; while the public
+## food holds BANK_DAYS days of pay for each, the crew takes on extra hands for the public jobs there are (host
+## bank_places, at most CREW_SLOTS_MAX). The auto crew (never set) grows by its own test (host._crew_auto); 0 places set
+## or no pay: no crew beyond them.
+func crew_places() -> int:
+	var n: int = int(gov.crew_slots)
+	if (idle_mode & 1024) != 0 and gov.crew_set and n > 0 and int(gov.crew_pay) > 0:
+		n = maxi(n, int(host.bank_places()))
+	return n
+
+## Lane cit-idle r2: crew member aid was hired (or last chose to stay) today and has not been paid since.
+func crew_held(aid: int) -> bool:
+	var ci := _crew.find(aid)
+	return ci >= 0 and gov.pay_day <= _crew_day[ci]
+
+## Lane cit-idle r2: a paid crew member chose to stay at their review: hired again for today.
+func crew_stay(aid: int) -> void:
+	var ci := _crew.find(aid)
+	if ci >= 0:
+		_crew_day[ci] = int(host.cit_day())
+
+## Lane cit-idle (Owen: "half the population is just idle"; measured: 3 adults in 4 stood still by day, nearly all
+## hand gatherers whose job was worth something to the family but could not happen: the town storage had no room for
+## the good, or no tile of it lay within reach of home). The host marks such a family's good "dry" for a while when a
+## hand-gathering think fails; the work pass then values that good at 0, so the person takes the next work. Keyed
+## hid * 8 + r (hid 0 = the crew), value = the tick it lapses. Saved and hashed only when any is set.
+var _dry := {}
+## Lane cit-idle tuning knob for tools/cit_idle_measure.gd --mode (never saved, never set by the game): bit 1 dry marks,
+## bit 2 choices._next_work: nothing worth doing -> gather food while the public food is short (round 2), bit 4 host._crew_auto, bit 8 a "storage full" mark waits
+## for the family's clock review (off: it asks for a review at once, which churned jobs 3x), bit 16 host.pub_stocked
+## (a public camp or workshop stops at its good's public stock), bit 32 families pull: the open-jobs part only as far
+## as free beds, bit 64 (lane cit-idle3) host: free crew fill the public food jobs that pay for themselves first while the
+## public food is short, and the auto crew opens a place for one (host._food_fill, _crew_auto), bit 128 (lane cit-idle3;
+## round 3 measure: s1 public food 22 -> 1212, hunger peak 45 -> 0) host._commons_task: a family with no berries
+## near home looks as far as COMMONS_FAR_RADIUS. Lane cit-idle4 (round 3: default s11 deaths 18 vs herd 9, newcomers
+## asleep outside; player s1 work 10.90 vs 15.59, the crew full and public food banked): bit 256 families pull and
+## accept_migrants count only beds a newcomer could sleep in (host.newcomer_beds; safety part too), bit 512
+## choices._work_pass: the auto crew never hires a family with no home of its own, bit 1024 crew_places(): the places
+## set are a floor, the banked public food opens more (host.bank_places); bit 256 also stops the colony's growth
+## settlers while anyone has no bed tonight (Colony.growth_rate, host.rough_sleepers). Round 4 measure (player s1: ~7 of
+## the crew stood still with no public site open and no log tile near the crate): bit 2048 host._crew_hand: the free crew
+## look as far as COMMONS_FAR_RADIUS, then take the next good with a tile and room (logs, stone, food). Round 4b
+## (default s11 Hard: a settler let in with nobody outside but no bed for him, a family that could site no home, dead
+## in the next storm, 9 times over): bit 4096 (with 256) Colony.growth_rate: a growth settler comes only while a
+## newcomer bed waits (host.newcomer_beds), as migrants do. Round 4c (default s11 Hard: 20 of 31 people in homeless
+## households that could site no home, all in public beds, idle by day beside an open crew place): bit 8192
+## crew_hires: the auto crew also takes a homeless family whose home siting failed lately while nobody sleeps outside;
+## (player s1, s7: free crew hands piled 4,380 and 15,941 public logs, the storage stood full all game and every hand
+## gathering went dry) bit 16384 host._crew_hand skips a building good the public holds PUB_KEEP of over the open
+## sites' need; bit 32768 choices._next_work: an adult with nothing worth doing gathers food by hand while the town's
+## storage is under three quarters full (host.hand_food_room), not only while the public food is short.
+## Default 65535; 0 = the herd behaviour.
+var idle_mode := 65535
+
+## review: the family looks again soon (an event review), not at its next clock review.
+func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
+	if (idle_mode & 1) == 0:
+		return
+	var key := hid * 8 + r
+	if int(_dry.get(key, 0)) > _tick:
+		return
+	var gone: Array = []
+	for k in _dry:
+		if int(_dry[k]) <= _tick:
+			gone.append(k)
+	for k in gone:
+		_dry.erase(k)
+	_dry[key] = _tick + ticks
+	if hid > 0 and (review or (idle_mode & 8) == 0):
+		_queue(hid)                   # the family looks again soon, not at its next clock review
+
+func commons_dry(hid: int, r: int) -> bool:
+	return not _dry.is_empty() and int(_dry.get(hid * 8 + r, 0)) > _tick
 
 func crew_ids() -> PackedInt32Array:
 	return _crew
@@ -688,7 +798,7 @@ func crew_ids() -> PackedInt32Array:
 ## Fewer crew places than crew: this household's crew members leave first-come at its review.
 func _crew_trim(hid: int) -> void:
 	for aid in hh.members[hid]:
-		if _crew.size() <= gov.crew_slots:
+		if _crew.size() <= crew_places():
 			return
 		if _crew.has(aid):
 			set_job(aid, DC.Job.NONE, 0)
@@ -704,16 +814,22 @@ func deposit(owner: int, r: int, n: int) -> void:
 		return
 	if owner < 0:                  # lane gov-laws: a bounty taker's load: public goods, the bounty pays the family
 		pub[r] += n
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			gov.food_in[0] += n         # lane cit-idle r2: public food income (host._crew_auto)
 		gov.bounty_delivered(self, (-owner) / DC.BOUNTY_CO, (-owner) % DC.BOUNTY_CO, r, n)
 		return
 	if owner <= 0 or not hh.is_alive(owner):
 		pub[r] += n
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			gov.food_in[0] += n
 		return
 	var k: int = owner * RES + r
 	var owed: int = n * gov.levy_bp() + hh.carry[k]
 	var p: int = owed / BP
 	hh.carry[k] = owed % BP
 	pub[r] += p
+	if p > 0 and int(Defs.MEAL_VALUE[r]) > 0:
+		gov.food_in[0] += p
 	hh.claims[k] += n - p
 
 ## Goods that left storage out of `owner`'s own claim (take) and come back unused: credited in full, no levy (lane
@@ -856,6 +972,7 @@ func on_agent_removed(aid: int) -> void:
 	var ci := _crew.find(aid)
 	if ci >= 0:
 		_crew.remove_at(ci)
+		_crew_day.remove_at(ci)
 	if hid <= 0:
 		return
 	_hh_of[aid] = 0
@@ -1096,9 +1213,18 @@ func to_save() -> Dictionary:
 	return {"v": 1, "hh": hh.to_save(), "pub": Array(pub), "gov": gov.to_save(), "planner": planner.to_save(),
 		"land": land.to_save(), "barter": barter.to_save(), "short_days": Array(short_days), "short": _short.duplicate(true),
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
-		"evq": Array(_evq), "crew": Array(_crew), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
+		"evq": Array(_evq), "crew": Array(_crew), "crew_day": Array(_crew_day), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"chartered": 1} if chartered else {})
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged(_dry_save()).merged({"chartered": 1} if chartered else {})
+
+func _dry_save() -> Dictionary:
+	if _dry.is_empty():
+		return {}
+	var flat: Array = []
+	for k in _dry:
+		flat.append(int(k))
+		flat.append(int(_dry[k]))
+	return {"dry": flat}
 
 func from_save(d: Dictionary) -> void:
 	hh.from_save(d.get("hh", {}))
@@ -1130,6 +1256,11 @@ func from_save(d: Dictionary) -> void:
 	_evq = PackedInt32Array(_ints(ev, ev.size()))
 	var cr: Array = d.get("crew", [])
 	_crew = PackedInt32Array(_ints(cr, cr.size()))
+	var cd: Array = d.get("crew_day", [])
+	_crew_day = PackedInt32Array(_ints(cd, cd.size())) if cd.size() == _crew.size() else PackedInt32Array()
+	if _crew_day.size() != _crew.size():
+		_crew_day.resize(_crew.size())   # an older save: every member free (0)
+		_crew_day.fill(0)
 	var si: Array = d.get("siting", [])
 	_siting = PackedInt32Array(_ints(si, si.size()))
 	_mk_state = int(d.get("mk_state", 0))
@@ -1142,6 +1273,10 @@ func from_save(d: Dictionary) -> void:
 	_mk_want = _i64(d.get("mk_want", []), n)
 	_mk_value = _i64(d.get("mk_value", []), n)
 	_mk_escrow = _i64(d.get("mk_escrow", []), n)
+	_dry = {}
+	var dr: Array = d.get("dry", [])
+	for i in range(0, dr.size() - 1, 2):
+		_dry[int(dr[i])] = int(dr[i + 1])
 	chartered = int(d.get("chartered", 0)) == 1
 
 static func _ints(src: Array, n: int) -> Array:
@@ -1161,6 +1296,15 @@ func canonical() -> Array:
 		Array(_mk_escrow)]
 	if gov.laws_extra() or hh.pet_answered():   # lane gov-laws: bounties / answered petitions, only when there are any
 		out.append(["gl", gov.bounty_canonical(), hh.pet_canonical()])
+	if not _dry.is_empty():                    # lane cit-idle: only when set (hashes without it unchanged)
+		var dv: Array = ["dry"]
+		for k in _dry:
+			dv.append([int(k), int(_dry[k])])
+		out.append(dv)
+	if gov.crew_set:
+		out.append(["crew_set"])
+	if not _crew_day.is_empty():               # lane cit-idle r2: only when there is a crew
+		out.append(["crew_day", Array(_crew_day)])
 	if chartered:
 		out.append(["chartered"])
 	return out

@@ -20,9 +20,13 @@ $G --headless --path . --import >/dev/null 2>&1
 BASE_SHA=${BASE_SHA:-}
 BL=main
 rm -rf ../main_src
+# BASE_SHA=<sha>: the "base" side is a git worktree of that commit (needs fetch-depth 0).
+# BASE=<sha> (lane cit-herd): the "main" side is that commit of the public repo instead of the default branch tip.
 if [ -n "$BASE_SHA" ]; then
 	BL=base
 	git worktree add -q ../main_src "$BASE_SHA" || { echo "LOCKSTEP FAIL: no worktree for $BASE_SHA (fetch-depth 0?)"; exit 1; }
+elif [ -n "${BASE:-}" ]; then
+	git clone -q https://github.com/Owen-Silva/project-colony.git ../main_src && git -C ../main_src checkout -q "$BASE"
 else
 	git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
 fi
