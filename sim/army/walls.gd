@@ -6,7 +6,8 @@ extends RefCounted
 ## runs the arena scenarios on both and compares).
 ##
 ## Interface (tile coords; x wraps like Defs.tkey; hp in milli-hp like the army):
-##   KINDS / kind_id(name) -> int (-1 unknown) / cost(k) -> Array (RES_COUNT, a copy)
+##   KINDS + KINDS_V021 / kind_id(name) -> int (-1 unknown) / kind_name(i) / kind_count() / is_gun(i)
+##   cost(k) -> Array (RES_COUNT, a copy); upgrade in place: see "Upgrade in place" below (v0.2.1)
 ##   can_place(tx, ty, k) -> String       "" ok, else why not (unknown piece, a wall already there, off the map)
 ##   place(tx, ty, k, fac, owner_pid = -1) -> String   k = id or name; fac = owner army faction (gates pass it);
 ##                                        owner_pid = the player who built it (-1: none, e.g. a bandit camp).
@@ -119,8 +120,36 @@ const COSTS := [
 	[[Defs.Res.PLANKS, 8], [Defs.Res.IRON, 12], [Defs.Res.PARTS, 4]],           # gun_turret
 ]
 
+## v0.2.1 (army-modern s6, lane L10): the modern pieces, APPEND-ONLY after KINDS (ids continue at KINDS.size()).
+## Kept out of KINDS so every KINDS name stays a row of AD.STRUCTS (tests/test_army_walls.gd checks that); their
+## stats come from AD.STRUCTS when a row exists there, else from STRUCTS_V021. Use kind_name(i) / kind_count()
+## for any lookup by kind id (never KINDS[i] for an id read off a piece).
+const KINDS_V021 := ["concrete_wall", "bunker", "mg_nest", "at_gun"]
+const CONCRETE := 6
+const BUNKER := 7                   # a tower-like garrison piece (defences.gd: 4 slots, +4 tiles reach)
+const MG_NEST := 8                  # gun emplacement (its gun is in defences.gd, like TURRET)
+const AT_GUN := 9                   # gun emplacement (its gun is in defences.gd, like TURRET)
+const STRUCTS_V021 := {
+	"concrete_wall": {"hp": 2000, "arm": 150, "cover": 8500, "los": true, "elev": 0},
+	"bunker": {"hp": 2500, "arm": 180, "cover": 9000, "los": true, "elev": 0},
+	"mg_nest": {"hp": 800, "arm": 120, "cover": 6000, "los": false, "elev": 0},
+	"at_gun": {"hp": 600, "arm": 100, "cover": 5000, "los": false, "elev": 0},
+}
+const COSTS_V021 := [
+	[[Defs.Res.CUT_STONE, 4], [Defs.Res.STEEL, 2]],                                           # concrete_wall (plan)
+	[[Defs.Res.STONE, 15], [Defs.Res.PLANKS, 10], [Defs.Res.CUT_STONE, 14], [Defs.Res.STEEL, 8]], # bunker
+	[[Defs.Res.PLANKS, 8], [Defs.Res.IRON, 12], [Defs.Res.PARTS, 6], [Defs.Res.STEEL, 6]],     # mg_nest
+	[[Defs.Res.PLANKS, 4], [Defs.Res.PARTS, 8], [Defs.Res.STEEL, 10]],                         # at_gun
+]
+## Upgrade in place (army-modern 6.2): from kind -> to kind. Cost = per-resource max(0, cost(to) - cost(from)).
+const UPGRADE := {0: 1, 1: CONCRETE, GATE: STONE_GATE, TOWER: BUNKER, TURRET: MG_NEST}
+
 const F_LOCKED := 1                # gate locked shut: blocks its owner too
 const F_SITE := 2                  # reserved for army-defences (construction site)
+## flags bits 4..7: a paid upgrade waiting for the crew = target kind + 1 (0 = none). Lives in the saved, hashed
+## flags byte, so no new save key and no hash change while no upgrade exists.
+const UPG_SHIFT := 4
+const UPG_MASK := 0xF0
 
 # per-kind stats from AD.STRUCTS, flattened once (no Dictionary reads on the hot path)
 static var K_HP := PackedInt32Array()       # milli
@@ -134,19 +163,21 @@ static var K_WOOD := PackedByteArray()      # 1: wooden (burns, repaired with lo
 const WOODEN := ["palisade", "gate"]        # wood gate (army-model 6.1); a stone gate would be a new kind
 
 static func _static_init() -> void:
-	for i in KINDS.size():
-		var s: Dictionary = AD.STRUCTS[KINDS[i]]
+	var nk := kind_count()
+	for i in nk:
+		var nm := kind_name(i)
+		var s: Dictionary = AD.STRUCTS[nm] if AD.STRUCTS.has(nm) else STRUCTS_V021[nm]
 		K_HP.append(int(s.hp) * AD.MILLI)
 		K_ARM.append(int(s.arm))
 		K_COVER.append(int(s.cover))
 		K_LOS.append(1 if bool(s.los) else 0)
 		K_ELEV.append(int(s.elev))
-		K_GATE.append(1 if GATES.has(KINDS[i]) else 0)
-		K_WOOD.append(1 if WOODEN.has(KINDS[i]) else 0)
+		K_GATE.append(1 if GATES.has(nm) else 0)
+		K_WOOD.append(1 if WOODEN.has(nm) else 0)
 		var c: Array = []
 		c.resize(Defs.RES_COUNT)
 		c.fill(0)
-		for p in COSTS[i]:
+		for p in (COSTS[i] if i < KINDS.size() else COSTS_V021[i - KINDS.size()]):
 			c[int(p[0])] += int(p[1])
 		K_COST.append(c)
 
@@ -169,13 +200,33 @@ var _sorted_ver := -1
 # --- Kinds and costs -----------------------------------------------------------------------------------------
 
 static func kind_id(name: String) -> int:
-	return KINDS.find(name)
+	var i := KINDS.find(name)
+	if i >= 0:
+		return i
+	i = KINDS_V021.find(name)
+	return -1 if i < 0 else KINDS.size() + i
+
+## Every piece kind: KINDS then KINDS_V021 (ids 0..kind_count()-1).
+static func kind_count() -> int:
+	return KINDS.size() + KINDS_V021.size()
+
+## Name of kind id i ("" unknown). Use this, not KINDS[i], for an id read off a piece.
+static func kind_name(i: int) -> String:
+	if i >= 0 and i < KINDS.size():
+		return KINDS[i]
+	if i >= KINDS.size() and i < kind_count():
+		return KINDS_V021[i - KINDS.size()]
+	return ""
+
+## True for the gun emplacements (gun_turret, mg_nest, at_gun): their gun lives in defences.gd.
+static func is_gun(i: int) -> bool:
+	return i == TURRET or i == MG_NEST or i == AT_GUN
 
 static func _kid(k) -> int:
 	if typeof(k) == TYPE_INT:
-		return k if k >= 0 and k < KINDS.size() else -1
+		return k if k >= 0 and k < kind_count() else -1
 	if typeof(k) == TYPE_STRING or typeof(k) == TYPE_STRING_NAME:
-		return KINDS.find(String(k))
+		return kind_id(String(k))
 	return -1
 
 ## Build cost of kind k (id or name) as a RES_COUNT Array (a copy); empty for an unknown kind.
@@ -238,6 +289,11 @@ func refund_of(tx: int, ty: int) -> Array:
 	out.resize(Defs.RES_COUNT)
 	for r in Defs.RES_COUNT:
 		out[r] = int(c[r]) * REFUND_PCT * hp[s] / (100 * K_HP[i])
+	var up := (int(flags[s]) >> UPG_SHIFT) - 1
+	if up >= 0:                          # a paid upgrade the crew never built: its cost back too, scaled alike
+		var uc := upgrade_cost_kinds(i, up)
+		for r in Defs.RES_COUNT:
+			out[r] += int(uc[r]) * REFUND_PCT * hp[s] / (100 * K_HP[i])
 	return out
 
 ## Remove the piece at (tx, ty) (the owner takes it down). Returns its refund (empty Array = no piece).
@@ -313,6 +369,121 @@ func repair(tx: int, ty: int, milli: int) -> int:
 	var add := mini(milli, K_HP[kind[s]] - hp[s])
 	hp[s] += add
 	return add
+
+# --- Upgrade in place (army-modern 6.2, lane L10) --------------------------------------------------------------
+## Two steps, both deterministic and both inside the saved + hashed flags byte:
+##   upgrade_order(stock, tx, ty, to, by_pid) -> String   owner-only; checks UPGRADE[from] == to, pays the cost
+##        difference out of `stock` and marks the piece "waiting for the crew" (flags bits 4..7). "" = ordered.
+##   upgrade_finish(tx, ty) -> bool       the crew's job is done (called by the colonist task, like a repair):
+##        the piece becomes the target kind on the same tile and slot, keeps its hp% (hp x newmax / oldmax, at
+##        least 1 milli), owner, pid and lock; bumps nav_version (blocking / LOS / gate may change).
+##   upgrade(tx, ty, to) -> bool          instant upgrade without payment or crew (tests, scripted bases).
+##   upgrade_pending_at(tx, ty) -> int    target kind waiting for the crew, -1 none.
+##   upgrade_cancel(stock, tx, ty, by_pid) -> String   owner-only; refunds the paid difference in full.
+## A piece that breaks while waiting loses the paid difference (as any broken piece loses its cost).
+
+## Target kind of an upgrade from kind `from`, -1 none.
+static func upgrade_to(from: int) -> int:
+	return int(UPGRADE.get(from, -1))
+
+## Per-resource max(0, cost(to) - cost(from)) as a RES_COUNT Array.
+static func upgrade_cost_kinds(from: int, to: int) -> Array:
+	var out: Array = []
+	out.resize(Defs.RES_COUNT)
+	out.fill(0)
+	if _kid(from) < 0 or _kid(to) < 0:
+		return out
+	var a: Array = K_COST[from]
+	var b: Array = K_COST[to]
+	for r in Defs.RES_COUNT:
+		out[r] = maxi(0, int(b[r]) - int(a[r]))
+	return out
+
+## Cost of upgrading the piece at (tx, ty) to its UPGRADE target; empty Array = no piece or no upgrade.
+func upgrade_cost(tx: int, ty: int) -> Array:
+	var s: int = _slot.get(_key(tx, ty), -1)
+	if s < 0:
+		return []
+	var to := upgrade_to(int(kind[s]))
+	return [] if to < 0 else upgrade_cost_kinds(int(kind[s]), to)
+
+func upgrade_pending_at(tx: int, ty: int) -> int:
+	var s: int = _slot.get(ty * W + posmod(tx, W), -1)
+	return -1 if s < 0 else (int(flags[s]) >> UPG_SHIFT) - 1
+
+## "" when the owner by_pid may order the piece at (tx, ty) upgraded to kind `to` (id or name), else why not.
+func can_upgrade(tx: int, ty: int, to, by_pid: int) -> String:
+	var s: int = _slot.get(_key(tx, ty), -1)
+	if s < 0:
+		return "no wall here"
+	if pid[s] != by_pid:
+		return "not your wall"
+	var t := _kid(to)
+	if t < 0 or upgrade_to(int(kind[s])) != t:
+		return "cannot upgrade this piece to that"
+	if (int(flags[s]) & UPG_MASK) != 0:
+		return "already being upgraded"
+	return ""
+
+func upgrade_order(stock: Array, tx: int, ty: int, to, by_pid: int) -> String:
+	var why := can_upgrade(tx, ty, to, by_pid)
+	if why != "":
+		return why
+	var s: int = _slot[_key(tx, ty)]
+	var t := _kid(to)
+	var c := upgrade_cost_kinds(int(kind[s]), t)
+	for r in Defs.RES_COUNT:
+		if int(stock[r]) < int(c[r]):
+			return "not enough %s" % Defs.RES_NAMES[r]
+	for r in Defs.RES_COUNT:
+		stock[r] = int(stock[r]) - int(c[r])
+	flags[s] = (int(flags[s]) & ~UPG_MASK) | ((t + 1) << UPG_SHIFT)
+	return ""
+
+func upgrade_cancel(stock: Array, tx: int, ty: int, by_pid: int) -> String:
+	var s: int = _slot.get(_key(tx, ty), -1)
+	if s < 0:
+		return "no wall here"
+	if pid[s] != by_pid:
+		return "not your wall"
+	var t := (int(flags[s]) >> UPG_SHIFT) - 1
+	if t < 0:
+		return "no upgrade ordered"
+	var c := upgrade_cost_kinds(int(kind[s]), t)
+	for r in Defs.RES_COUNT:
+		stock[r] = int(stock[r]) + int(c[r])
+	flags[s] = int(flags[s]) & ~UPG_MASK
+	return ""
+
+func upgrade_finish(tx: int, ty: int) -> bool:
+	var s: int = _slot.get(_key(tx, ty), -1)
+	if s < 0:
+		return false
+	var t := (int(flags[s]) >> UPG_SHIFT) - 1
+	if t < 0:
+		return false
+	flags[s] = int(flags[s]) & ~UPG_MASK
+	_become(s, t)
+	return true
+
+func upgrade(tx: int, ty: int, to) -> bool:
+	var s: int = _slot.get(_key(tx, ty), -1)
+	var t := _kid(to)
+	if s < 0 or t < 0 or upgrade_to(int(kind[s])) != t:
+		return false
+	flags[s] = int(flags[s]) & ~UPG_MASK
+	_become(s, t)
+	return true
+
+## Slot s turns into kind t keeping its hp% (64-bit product, floor, at least 1 milli); a lock survives only on a
+## gate. Bumps nav_version (blocks / LOS / gate can change with the kind).
+func _become(s: int, t: int) -> void:
+	var f := int(kind[s])
+	hp[s] = maxi(1, int(hp[s]) * K_HP[t] / K_HP[f])
+	kind[s] = t
+	if K_GATE[t] == 0:
+		flags[s] = int(flags[s]) & ~F_LOCKED
+	nav_version += 1
 
 ## Player pid of an army faction (Player.faction_of inverse), -1 for bandits, beasts and civs.
 static func fac_pid(f: int) -> int:
@@ -533,7 +704,7 @@ func load_dict(d: Dictionary) -> void:
 	for j in ks.size():
 		var kk := int(ks[j])
 		var i := int(kd[j]) if j < kd.size() else -1
-		if i < 0 or i >= KINDS.size() or _slot.has(kk) or kk < 0:
+		if i < 0 or i >= kind_count() or _slot.has(kk) or kk < 0:
 			continue
 		var h := mini(int(hs[j]) if j < hs.size() else K_HP[i], K_HP[i])
 		if h <= 0:
