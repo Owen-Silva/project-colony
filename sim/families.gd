@@ -80,6 +80,7 @@ const SALT_OLD := 0x0ad1
 const SALT_BIRTH := 0xb127
 const SALT_PLAY := 0x91a3
 const SALT_EDGE := 0xed6e
+const SALT_CLINIC := 0xc11c             # v0.2.1 jobs (J3a): the clinic's save roll
 const DIRS8 := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(-1, -1),
 	Vector2i(0, -1), Vector2i(1, -1)]
 
@@ -367,6 +368,7 @@ func accept_migrants(group: Dictionary) -> int:
 ## The daily check for one person: life stage, old age, conception. True if they died (removed).
 func _daily(c, a: Dictionary) -> bool:
 	var t: int = c.tick
+	clinic_heal(c, a)
 	var days := age_days(a, t)
 	var ls := stage_for(days)
 	var was := int(a.get("ls", ADULT))
@@ -382,6 +384,31 @@ func _daily(c, a: Dictionary) -> bool:
 	if ls == ADULT:
 		_try_conceive(c, a)
 	return false
+
+## v0.2.1 jobs (lane v021-J3a, jobs-plan 7.1): a staffed clinic heals the hurt faster, at the daily pass. Only with
+## the citizens' jobs on (c.cit.schools exists); otherwise nothing changes (jobs-off games stay byte-identical).
+func clinic_heal(c, a: Dictionary) -> void:
+	var cz = c.get("cit")
+	if cz == null or not cz.jobs_on or cz.schools == null:
+		return
+	var h: int = cz.schools.clinic_heal_hp()
+	if h > 0 and int(a.hp) > 0 and int(a.hp) < Defs.COLONIST_HP:
+		a.hp = mini(Defs.COLONIST_HP, int(a.hp) + h)
+
+## v0.2.1 jobs (J3a): a staffed clinic turns clinic_save_pct % of deaths that are not old age into "down" (hp 1); a
+## doctor doubles it. Colony.hurt asks this before a HARD kill (J2 hook). True = saved (the caller does not kill).
+func clinic_save(c, a: Dictionary, cause: String) -> bool:
+	if cause == "old age":
+		return false
+	var cz = c.get("cit")
+	if cz == null or not cz.jobs_on or cz.schools == null:
+		return false
+	var p: int = cz.schools.clinic_save_pct()
+	if p <= 0 or _roll(SALT_CLINIC, int(a.id), int(c.tick)) >= p * 100:
+		return false
+	a.hp = 1
+	a.down = true
+	return true
 
 func _try_conceive(c, a: Dictionary) -> void:
 	var hid := int(a.get("sh", 0))

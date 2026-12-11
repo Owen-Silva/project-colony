@@ -26,6 +26,7 @@ const RECIPES := [
 	"res://game/art/family_art.gd",   # lane families: child/* + elder/* looks (colony_view dresses colonists by a.ls)
 	"res://game/art/caravan_art.gd",   # lane trade: caravans (traders, pack animals, carts)
 	"res://game/art/recipes/modern_icons.gd",   # v0.2.1 L3: modern resource icons + saltpeter/oil deposit decals
+	"res://game/art/recipes/civic_jobs.gd",   # v0.2.1 J3b: school, university, clinic (+ .shadow) + icons
 ]
 
 ## Recipe file that draws the v0.2.1 arms workshops (build_workshops, not part of its build()).

@@ -18,6 +18,7 @@ const Land = preload("res://sim/citizens/land.gd")
 const Barter = preload("res://sim/citizens/barter.gd")
 const Skills = preload("res://sim/citizens/skills.gd")
 const Jobs = preload("res://sim/citizens/jobs.gd")
+const Schools = preload("res://sim/citizens/schools.gd")
 
 const RES := DC.RES
 const BP := DC.BP
@@ -36,6 +37,7 @@ var barter = null
 var jobs_on := false
 var sk = null            # Skills (only while jobs_on)
 var jobs = null          # Jobs (only while jobs_on); sim/army/arms.gd reads jobs.quality_of(bid)
+var schools = null       # Schools (lane v021-J3a; only while jobs_on): schools, university, clinic
 var pub := PackedInt64Array()          # the public stockpile's share of stock
 var short_days := PackedInt32Array()   # market days running each good was short
 var short_bp := PackedInt32Array()     # the value signal that gives (choices.gd)
@@ -160,9 +162,22 @@ func jobs_switch_on(seed_old: bool = true) -> void:
 	jobs.sk = sk
 	var day: int = int(host.cit_day())
 	jobs.last_day = day
+	schools = Schools.new()
+	schools.start(self, day)
+	_tech_jobs_on()
 	if seed_old and hh != null:
 		jobs.seed_old(self, day)
 	log_line("Wage jobs and skills are on: families may hire hands for their businesses")
+
+## Lane v021-J3a: the jobs tech block (Writing, Medicine, Higher learning) is listed only with jobs on. The colony
+## host exposes its colony as host.c (the test stub has none); the colony's own load also calls this (J2 hook).
+func _tech_jobs_on() -> void:
+	var col = host.get("c") if host != null else null
+	if col == null:
+		return
+	var t = col.get("tech")
+	if t != null and t.has_method("jobs_switch_on"):
+		t.jobs_switch_on()
 
 ## v0.2.1 jobs, view read: {} with jobs off, else skills (level, label per family), credentials, employer, wage,
 ## notice day and the open application.
@@ -219,6 +234,7 @@ func step(tick: int) -> void:
 	_market_step(day, heavy)
 	if jobs_on:
 		jobs.step(self, day, heavy)
+		schools.step(self, day, heavy)
 
 ## Lane charter-handover: a chartered town's step. The works crew is still paid (it staffs the public buildings) and
 ## the land still grows back; families no longer review, plan, build or trade (the economy does).
@@ -307,6 +323,7 @@ func _step_prof(tick: int) -> void:
 	_market_step(day, heavy)
 	if jobs_on:
 		jobs.step(self, day, heavy)
+		schools.step(self, day, heavy)
 	_lap(6, t)
 
 func _lap(k: int, t: int) -> int:
@@ -1025,6 +1042,7 @@ func on_agent_removed(aid: int) -> void:
 	count_stat("deaths")
 	if jobs_on:
 		jobs.on_agent_removed(aid)
+		schools.on_agent_removed(aid)
 	var hid := household_of(aid)
 	var ci := _crew.find(aid)
 	if ci >= 0:
@@ -1047,6 +1065,8 @@ func on_building_done(bid: int) -> void:
 	var kind: String = str(b.get("kind", ""))
 	if kind == "campfire" and not _campfires.has(bid):
 		_campfires.append(bid)
+	if jobs_on:
+		schools.on_building_done(self, bid, kind)
 	var own: int = int(b.get("own", 0))
 	if own <= 0 or not hh.is_alive(own):
 		return
@@ -1072,6 +1092,7 @@ func on_building_removed(bid: int) -> void:
 	var kind: String = _bkind[bid] if bid > 0 and bid < _bkind.size() else ""
 	if jobs_on:
 		jobs.on_building_removed(self, bid)
+		schools.on_building_removed(self, bid)
 	_unindex(bid)
 	if own <= 0 or not hh.is_alive(own):
 		return
@@ -1280,7 +1301,7 @@ func to_save() -> Dictionary:
 func _jobs_save() -> Dictionary:
 	if not jobs_on:
 		return {}
-	return {"jobs": {"on": 1, "sk": sk.to_save(), "jb": jobs.to_save()}}
+	return {"jobs": {"on": 1, "sk": sk.to_save(), "jb": jobs.to_save(), "sc": schools.to_save()}}
 
 func _dry_save() -> Dictionary:
 	if _dry.is_empty():
@@ -1347,12 +1368,16 @@ func from_save(d: Dictionary) -> void:
 	jobs_on = int(jd.get("on", 0)) == 1
 	sk = null
 	jobs = null
+	schools = null
 	if jobs_on:
 		sk = Skills.new()
 		sk.from_save(jd.get("sk", {}))
 		jobs = Jobs.new()
 		jobs.sk = sk
 		jobs.from_save(jd.get("jb", {}))
+		schools = Schools.new()
+		schools.from_save(jd.get("sc", {}))
+		_tech_jobs_on()
 
 static func _ints(src: Array, n: int) -> Array:
 	var out: Array = []
@@ -1383,5 +1408,5 @@ func canonical() -> Array:
 	if chartered:
 		out.append(["chartered"])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
-		out.append(["jobs", sk.canonical(), jobs.canonical()])
+		out.append(["jobs", sk.canonical(), jobs.canonical(), schools.canonical()])
 	return out
