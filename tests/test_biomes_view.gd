@@ -395,10 +395,11 @@ func test_bv_bake_ms_per_biome(t) -> void:
 				if String(nm).begins_with("bio/%s/" % p.keys[r]):
 					sp += 1
 		print("BIOVIEW row %d %s: %d own ground kinds, %d own species" % [r, p.keys[r], custom, sp])
+		t.check(sp > 0, "row %d %s draws some of its own trees / rocks / plants (not only the temperate lists)" % [r, p.keys[r]])
 	t.check(own_rows.size() > 0, "some rows draw their own ground layers")
-	print("BIOVIEW bake set %s: extras %.1f ms, work %.1f ms, finish %.1f ms, total %.1f ms, %d extra sprites, %d ground layers" % [
-			p.keys, p.ms.get("extras", -1.0), p.ms.get("work", -1.0), p.ms.get("finish", -1.0), p.ms.get("total", -1.0),
-			s.extra_names().size(), s.ground_names.size()])
+	print("BIOVIEW bake set %s: extras %.1f ms (atlas pack on the workers %.1f ms), work %.1f ms, finish %.1f ms, total %.1f ms, %d extra sprites, %d ground layers" % [
+			p.keys, p.ms.get("extras", -1.0), p.ms.get("pack", -1.0), p.ms.get("work", -1.0), p.ms.get("finish", -1.0),
+			p.ms.get("total", -1.0), s.extra_names().size(), s.ground_names.size()])
 	var rest := PackedByteArray([B.TEMPERATE])        # recipes past the first planet (other-world biomes)
 	for b in have:
 		if not bset.has(b) and rest.size() < Bake.ROWS:
@@ -627,9 +628,9 @@ func scene_test_bv_landing_rebake(t) -> void:
 		if p.baked[sl]:
 			baked.append("%s %.1f ms" % [p.keys[sl], p.ms.get(p.keys[sl], -1.0)])
 	var async_ms: float = r.landing_bake_ms
-	print("BIOVIEW landing re-bake: %.1f ms on the main thread (setup %.1f ms + swap call %.1f ms, swap itself %.1f ms; %d live chunks refilled; set %s; baked %s; extras %.1f ms); workers %.1f ms wall, swap %.1f ms after landing; worst update_view while baking %.2f ms over %d calls; bake total %.1f ms" % [
+	print("BIOVIEW landing re-bake: %.1f ms on the main thread (setup %.1f ms + swap call %.1f ms, swap itself %.1f ms; %d live chunks refilled; set %s; baked %s; extras %.1f ms, atlas pack on the workers %.1f ms); workers %.1f ms wall, swap %.1f ms after landing; worst update_view while baking %.2f ms over %d calls; bake total %.1f ms" % [
 			async_ms, call_ms, swap_call, r.landing_swap_ms, live, p.keys, baked, p.ms.get("extras", -1.0),
-			p.ms.get("work", -1.0), r.landing_wait_ms, worst, frames, p.ms.get("total", -1.0)])
+			p.ms.get("pack", -1.0), p.ms.get("work", -1.0), r.landing_wait_ms, worst, frames, p.ms.get("total", -1.0)])
 	for i in 4:
 		r.update_view(c.x, c.y, view)
 	t.check(Ambient.view_biome == w2.biome(floori(c.x / Defs.TILE_PX), floori(c.y / Defs.TILE_PX)), "the weather follows the biome under the camera")
