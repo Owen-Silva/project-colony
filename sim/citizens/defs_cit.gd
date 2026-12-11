@@ -214,6 +214,7 @@ const WAGE_EMA_DIV := 4
 const MAX_OFFERS := 4                # openings a worker sees per pass
 const JOB_SWITCH_BP := 3000          # an opening must beat the current job by 30 %
 const MIN_STAY_DAYS := 2
+const HIRE_HOLD_BP := 30000          # lane v021-jobsbal: a held hire in good standing counts 3x its wage (jobs.hold_value)
 const APP_LAPSE_DAYS := 1
 const SCORE_PER_LEVEL := 4
 const SCORE_DAYS_CAP := 20
@@ -221,7 +222,11 @@ const SCORE_CRED := 30
 ## Pay day / firing (5.5, 6.1).
 const UNPAID_QUIT_DAYS := 2
 const LOSS_DAYS := 2
-const NOSHOW_PCT := 30               # under 30 % of DAY_WORK_TICKS worked = a missed day
+# A missed day = fewer than NOSHOW_MIN_TICKS ticks worked since the last pay. Lane v021-jobsbal: this was 30 % of
+# DAY_WORK_TICKS, but the colony host counts only ticks spent working at the spot (walking and hauling are not work):
+# hires at their post logged 540-770 of 12,600 a day (probe 4, seed 12), so every real hire was let go as a no-show
+# on its second pay. Turning up and working at all is what a no-show test can judge; output is the owner's notice.
+const NOSHOW_MIN_TICKS := 1
 const NOSHOW_DAYS := 2
 const SICK_DAYS := 3                 # hurt / sick days excused
 const PROBATION_DAYS := 2
@@ -232,7 +237,7 @@ const RETRAIN_DAYS := 3
 ## Herd changes on the jobs path (1.2): a family owns at most MAX_BUSINESSES businesses (open plans count).
 const MAX_BUSINESSES := 2
 ## Kinds counted as businesses besides BUSINESS_KINDS (seam for lane H1, e.g. "housebuilder"). Lookup only.
-const BUSINESS_EXTRA := []
+const BUSINESS_EXTRA := ["housebuilder"]   # lane v021-H1 hook 1: a housebuilder (housing.is_builder) is a business
 
 static func is_business(kind: String) -> bool:
 	return BUSINESS_KINDS.has(kind) or BUSINESS_EXTRA.has(kind)
