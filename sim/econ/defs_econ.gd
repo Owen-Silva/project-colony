@@ -60,16 +60,16 @@ const TAG_COUNT := 35
 ## account (from GOV, a contract payment or a favoured firm), its cause = the decision it rode on; SEIZURE = recovered
 ## money when one is caught (ACC_OFFICIAL+role -> GOV). Ordinary transfers, so skimming is conserved and traceable.
 
-## Causes: why a thing moved. Every news.log / cap change / price move carries one.
+## Causes: why a thing moved. Append only: saves keep the ids and a column per cause in the tallies.
 enum Cause { NONE, DEMAND_UP, DEMAND_DOWN, SHORTAGE, GLUT, INPUT_COST, WAGE_COST, RATE, TAX, GOV_SPEND, GOV_CUT,
 	CREDIT_TIGHT, CREDIT_EASY, FIRE, STORM, RAID, DEPLETION, TECH, POP_GROWTH, POP_DECLINE, TRADE, BANKRUPTCY,
 	COMPETITION, POLICY, CHARTER, CONTRACT, EARNINGS, CONTROL, POWER, MIGRATION, PLAYER, SUBSISTENCE, OFFICIAL,
-	CORRUPTION, SENTIMENT }
+	CORRUPTION, SENTIMENT, DEFICIT }
 const CAUSE_IDS := ["none", "demand_up", "demand_down", "shortage", "glut", "input_cost", "wage_cost", "rate", "tax",
 	"gov_spend", "gov_cut", "credit_tight", "credit_easy", "fire", "storm", "raid", "depletion", "tech", "pop_growth",
 	"pop_decline", "trade", "bankruptcy", "competition", "policy", "charter", "contract", "earnings", "control",
-	"power", "migration", "player", "subsistence", "official", "corruption", "sentiment"]
-const CAUSE_COUNT := 35                 # labour / households / stats weekly tallies are sized by it (old saves shift)
+	"power", "migration", "player", "subsistence", "official", "corruption", "sentiment", "deficit"]
+const CAUSE_COUNT := 36
 
 ## News / cause-log record kinds (ECON_CONTRACT 8.1).
 enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOTHBALL, FIRM_DISTRESS, FIRM_BANKRUPT,

@@ -27,7 +27,7 @@ const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply r
 	"the population grew", "the population shrank", "trade", "bankruptcies", "competition", "a policy change",
 	"the town charter", "a government contract", "earnings", "a change of control", "power shortages", "migration",
 	"your decision", "people living off the land", "an official's decision", "corruption",
-	"market mood"]
+	"market mood", "a budget deficit"]
 const CLS_WORDS := ["labourers", "skilled workers", "professionals", "owners"]
 ## Lane ui-follow: the one-person words, so a count of 1 reads "1 skilled worker", not "1 skilled workers".
 const CLS_ONE := ["labourer", "skilled worker", "professional", "owner"]
@@ -199,7 +199,8 @@ const POL_IDS := ["benefit", "min_wage", "pub_wage", "jobs", "reserve", "subsidy
 func text_of(rec: Dictionary) -> String:
 	var k := int(rec.get("kind", -1))
 	var s := int(rec.get("subject", 0))
-	var c := _cause(int(rec.get("cause", 0)))
+	var cause := int(rec.get("cause", 0))
+	var c := _cause(cause)
 	var m := int(rec.get("mag_bp", 0))
 	var a := int(rec.get("a", 0))
 	var b := int(rec.get("b", 0))
@@ -215,7 +216,7 @@ func text_of(rec: Dictionary) -> String:
 		DE.NewsKind.WAGE_MOVE:
 			t = "Wages for %s %s %s to %s a day: %s." % [_cls(s), _updown(m, "up", "down"), _pct(m), _money(b), c]
 		DE.NewsKind.FIRM_OPEN:
-			t = "%s opened a new %s." % [_firm(s), _sector(a)] if int(rec.get("cause", 0)) == DE.Cause.NONE \
+			t = "%s opened a new %s." % [_firm(s), _sector(a)] if cause == DE.Cause.NONE \
 				else "%s opened a new %s: %s." % [_firm(s), _sector(a), c]
 		DE.NewsKind.FIRM_EXPAND:
 			t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]
@@ -235,7 +236,7 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s tax %s to %s%s: %s." % [TAX_WORDS[s] if s >= 0 and s < 4 else "A", _updown(m, "raised", "cut"),
 				_pct(a), (" for %s" % _cls(b)) if b >= 0 else "", c]
 		DE.NewsKind.POLICY_CHANGE:
-			t = _policy_text(s, a, b, c)
+			t = _policy_text(s, a, b, cause)
 		DE.NewsKind.SHOCK:
 			t = "A %s hit the town: %s of capacity for %d days." % [SHOCK_WORDS[a] if a >= 0 and a < SHOCK_WORDS.size() else "shock",
 				_pct(m), b]
@@ -317,7 +318,8 @@ func text_of(rec: Dictionary) -> String:
 			t = "Something changed: %s." % c
 	return t
 
-func _policy_text(s: int, a: int, b: int, c: String) -> String:
+func _policy_text(s: int, a: int, b: int, cause: int) -> String:
+	var c := _cause(cause)
 	match s:
 		POL_BENEFIT:
 			return "Unemployment benefit set to %s a day: %s." % [_money(a), c]
@@ -352,6 +354,8 @@ func _policy_text(s: int, a: int, b: int, c: String) -> String:
 				return "The state paid off its debt."
 			if a < 0:
 				return "The state is repaying its debt: %s repaid (debt now %s): %s." % [_money(-a), _money(b), c]
+			if cause == DE.Cause.DEFICIT:
+				return "The state borrowed %s from the bank to cover %s (debt now %s)." % [_money(a), c, _money(b)]
 			return "The state borrowed %s from the bank (debt now %s): %s." % [_money(a), _money(b), c]
 		POL_RESTRUCTURE:
 			return "The state restructured its debt: the bank wrote off %s (debt now %s): %s." % [_money(a), _money(b), c]

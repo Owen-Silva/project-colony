@@ -212,6 +212,8 @@ func test_econ_defs_tables(t) -> void:
 		and DE.GOOD_SERVICE.size() == DE.G and DE.GOOD_BASE.size() == DE.G, "goods tables are G long")
 	t.check(DE.TAG_IDS.size() == DE.TAG_COUNT and DE.CAUSE_IDS.size() == DE.CAUSE_COUNT
 		and DE.IND_IDS.size() == DE.IND_COUNT and DE.NEWS_IDS.size() == DE.NewsKind.size(), "id tables match enums")
+	t.check(DE.Cause.size() == DE.CAUSE_COUNT and DE.CAUSE_COUNT == 36 and DE.Cause.SENTIMENT == 34
+		and DE.Cause.DEFICIT == 35 and DE.CAUSE_IDS[DE.Cause.DEFICIT] == "deficit", "DEFICIT follows the 35 saved causes")
 	t.check(DE.ROLES.size() == DE.ROLE_COUNT and DE.ROLE_IDS.size() == DE.ROLE_COUNT, "roles tables")
 	for i in DE.ROLE_COUNT:
 		t.check(DE.ROLES[i].id == DE.ROLE_IDS[i], "role %d id order" % i)
@@ -393,6 +395,29 @@ func test_econ_save_roundtrip_idempotent(t) -> void:
 	t.check(not e3.chartered() and JSON.stringify(e3.to_dict()) == JSON.stringify({"v": 1, "chartered": false}), "unchartered round trip")
 	var pop_now: int = e.indicator(DE.Ind.POP)       # migration moves pop, so compare with the saved state, not 3000
 	t.check(e2.snapshot().chartered and pop_now > 0 and e2.snapshot().ind.pop == pop_now, "snapshot rebuilt after load (%d vs %d)" % [e2.snapshot().ind.pop, pop_now])
+
+## Before DEFICIT each row was 35 wide. Give every cell a different count so a shift between rows shows up.
+func test_econ_save_old_cause_tallies(t) -> void:
+	var p: Array = _new_econ()
+	var old: Dictionary = p[0].to_dict()
+	old.labor.lay_d = range(1, 1 + DE.WORK_CLS * 35)
+	old.labor.lay_w = range(201, 201 + DE.WORK_CLS * 35)
+	old.stats.fev_w = range(401, 401 + 3 * 35)
+	old.hh.migr_w = range(-35, 0)
+	var e = Econ.new()
+	e.from_dict(JSON.parse_string(JSON.stringify(old)))
+	var saved: Dictionary = e.to_dict()
+	for pair in [["labor", "lay_d"], ["labor", "lay_w"], ["stats", "fev_w"], ["hh", "migr_w"]]:
+		var before: Array = old[pair[0]][pair[1]]
+		var after: Array = saved[pair[0]][pair[1]]
+		var want: Array = []
+		for i in range(0, before.size(), 35):
+			want.append_array(before.slice(i, i + 35))
+			want.append(0)
+		t.check(after == want, "%s: all 35 counts kept and a zero for DEFICIT in each row" % pair[1])
+	var e2 = Econ.new()
+	e2.from_dict(JSON.parse_string(JSON.stringify(saved)))
+	t.check(e2.state_hash() == e.state_hash(), "I13 padded cause tallies survive save and load")
 
 ## I4: same seed and script, one run saved/loaded at day 30, identical hashes at days 30, 60, 120.
 func test_econ_determinism_with_reload(t) -> void:

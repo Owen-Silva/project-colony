@@ -86,6 +86,9 @@ func test_gov_borrow_command_lends_keeps_and_logs(t) -> void:
 	var r := _logged(e, s0, N.POL_BORROW)
 	t.check(r.size() == 1 and int(r[0].a) == got and int(r[0].b) == led.loan(DE.ACC_GOV) and int(r[0].cause) == DE.Cause.PLAYER,
 		"one POL_BORROW news line: a = borrowed, b = debt, cause = the player (%s)" % [r])
+	var headline := "The state borrowed %s from the bank (debt now %s): your decision." % [
+		e.currency.format(got), e.currency.format(led.loan(DE.ACC_GOV))]
+	t.check(r.size() == 1 and r[0].text == headline, "Borrow keeps the player's headline: %s" % [r])
 	t.check(String(e.gov.last_note).contains(e.gov._fmt(got)) and String(e.gov.last_note).contains(e.gov._fmt(led.loan(DE.ACC_GOV))),
 		"the toast gives the real amount and the debt: %s" % e.gov.last_note)
 	# A second borrowing (debt already > 0) logs its own line too.

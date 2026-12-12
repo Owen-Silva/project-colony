@@ -170,12 +170,12 @@ func revenue(tag: int) -> int:
 # --- Bills, borrowing, arrears -------------------------------------------------------------------------------------
 
 ## Make sure the treasury holds amt: borrow the gap from the bank (the bank may refuse or lend part). Returns the
-## treasury balance afterwards. cause < 0: the deficit's own cause (why_treasury), worked out only when borrowing.
+## treasury balance afterwards.
 func ensure_cash(amt: int, cause: int) -> int:
 	var led = econ().ledger
 	var bal: int = led.bal(DE.ACC_GOV)
 	if amt > bal:
-		_borrow(amt - bal, cause if cause >= 0 else _deficit_cause())
+		_borrow(amt - bal, cause)
 		bal = led.bal(DE.ACC_GOV)
 	return bal
 
@@ -648,7 +648,7 @@ func day_payroll_tax(_d: int) -> void:
 	if wt + it + bt <= 0:
 		return
 	var led = e.ledger
-	ensure_cash(wt + it + bt, -1)
+	ensure_cash(wt + it + bt, DE.Cause.DEFICIT)
 	# 1. Public wages (owed first), prorated over the classes when the treasury is short (the rest is owed). The income
 	# tax withheld on them comes back to the treasury at once; while wages are still unpaid it goes to the wages too
 	# (rounds shrink by the tax rate; the last one withholds 0 mills), never to the bonds.
@@ -1051,7 +1051,7 @@ func _treasury(e) -> void:
 	var bal: int = led.bal(DE.ACC_GOV)
 	if bal < 0:
 		keep_cash = 0
-		_borrow(-bal, _deficit_cause())
+		_borrow(-bal, DE.Cause.DEFICIT)
 		return
 	# v021-govborrow: cash the player borrowed is kept until the treasury spends below it (then the spent part is gone
 	# from the target) or it is paid back; only the cash above one day of outlays + the kept cash repays bonds.
@@ -1074,7 +1074,7 @@ func _treasury(e) -> void:
 
 ## Quarter end: news when the budget turns from bond-financed deficits to surpluses that repay bonds, or back (the
 ## quarter's net bonds >= BOND_NEWS_BP of GDP; L2b's stand-in edge). POLICY_CHANGE POL_BORROW: a = the quarter's net
-## bonds (< 0 repaid), b = debt after, mag = net bonds / GDP; cause = what drove the deficit, or the surplus.
+## bonds (< 0 repaid), b = debt after, mag = net bonds / GDP; cause = DEFICIT or what drove the surplus.
 func _bond_news(e) -> void:
 	var gdp: int = maxi(1, int(e.bank.gdp_base()))
 	var dir := 0
@@ -1084,7 +1084,7 @@ func _bond_news(e) -> void:
 		dir = -1
 	var debt: int = e.ledger.loan(DE.ACC_GOV)
 	if dir != 0 and dir != bond_dir and debt > 0:
-		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, _deficit_cause() if dir > 0 else _surplus_cause(),
+		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, DE.Cause.DEFICIT if dir > 0 else _surplus_cause(),
 			F.ratio_bp(q_bonds, gdp), q_bonds, debt)
 		bond_dir = dir
 	q_bonds = 0

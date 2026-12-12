@@ -641,7 +641,7 @@ func check_overview(where: String) -> void:
 			"tooltip '%s' advisor '%s'" % [_short(tt), _short(adv)])
 
 ## The newest POL_BORROW record since seq0 on the News page (row tooltip's first line = the sim's text).
-func check_news(where: String, seq0: int, want_prefix: String) -> void:
+func check_news(where: String, seq0: int, want_prefix: String, want_cause: int = DE.Cause.PLAYER) -> void:
 	var recs: Array = econ().news.since(seq0)
 	var rec := {}
 	for r in recs:
@@ -651,7 +651,14 @@ func check_news(where: String, seq0: int, want_prefix: String) -> void:
 		row("FAIL", where, "news", "a POL_BORROW story '%s...'" % want_prefix, "none since seq %d" % seq0)
 		return
 	var t := String(rec.text)
-	check(t.begins_with(want_prefix), where, "news text (sim)", "'%s...'" % want_prefix, "'%s'" % t)
+	check(int(rec.cause) == want_cause, where, "news cause", DE.CAUSE_IDS[want_cause], str(rec.cause))
+	if want_cause == DE.Cause.DEFICIT:
+		# More bills can fall due after the first loan. Use the debt at the time of the story.
+		var want := "The state borrowed %s from the bank to cover a budget deficit (debt now %s)." % [
+			fmt(int(rec.a)), fmt(int(rec.b))]
+		check(t == want, where, "news text (sim)", "'%s'" % want, "'%s'" % t)
+	else:
+		check(t.begins_with(want_prefix), where, "news text (sim)", "'%s...'" % want_prefix, "'%s'" % t)
 	await econ_page("news")
 	var pg = es().pages.news
 	var seen := false
@@ -867,7 +874,7 @@ func t_deficit_day() -> void:
 	else:
 		row("PASS", where, "crew paid on a short day", "paid >= the crew bill %s, nothing owed" % fmt(bill), got_pay)
 	if d0 == 0:
-		await check_news(where, seq0, "The state borrowed ")
+		await check_news(where, seq0, "The state borrowed ", DE.Cause.DEFICIT)
 	else:
 		row("SKIP", where, "news", "a borrow story", "debt was already %s: the day's auto-borrow adds to it without its own story" % fmt(d0))
 	await econ_page("levers")
