@@ -112,6 +112,22 @@ func test_charter_locks_and_bounty_block(t) -> void:
 	var ok: Array = GovScreen.bounty_cost_line(15, 40)
 	t.check(not bool(ok[1]) and String(ok[0]).contains("now 40"), "food covers it: %s" % [ok])
 
+## Lane v021-govfix F3: a tab switch clears the footer's last message but keeps the live crew line.
+func test_footer_clears_on_tab_switch(t) -> void:
+	var g = GovScreen.new()
+	if g.status_label == null:
+		g.status_label = Label.new()
+		g.root.add_child(g.status_label)
+	g._set_status("Bounty cancelled.")
+	g.bounty_wait = {"tick": 1}
+	g.clear_stale_status()
+	t.check(g.status_label.text == "" and g.bounty_wait.is_empty(), "stale message cleared: '%s'" % g.status_label.text)
+	var crew: String = GovScreen.CREW_LINE_HEAD + "3 of 4 at work"
+	g._set_status(crew)
+	g.clear_stale_status()
+	t.check(g.status_label.text == crew, "crew line kept: '%s'" % g.status_label.text)
+	g.free()
+
 ## Lane v021-govfix G11: with no free spot round the windows the toast sits centred just inside the highest top edge.
 func test_toast_over_screens(t) -> void:
 	var view := Vector2(1280, 720)
