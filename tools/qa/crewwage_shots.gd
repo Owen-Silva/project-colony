@@ -14,6 +14,7 @@ extends SceneTree
 
 const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 
@@ -173,6 +174,15 @@ func _place_farm() -> void:
 						if id > 0:
 							c.debug_complete(id)
 	print("CW farm placed %d (hall %s)" % [id, "yes" if hall != null else "none"])
+	# Lane v021-crewsim: a research project chosen, so the research hut can work (with none it stood at 0 of 2: its
+	# row's why says "No research chosen"); its School credential then decides who staffs it (the sunrise hires a
+	# schooled idle grown-up first after the charter).
+	var rid := ""
+	for nd in c.tech.nodes():
+		var nid := String(nd.get("id", "")) if nd is Dictionary else String(nd)
+		if rid == "" and nid != "" and not c.tech.has(nid) and c.tech.set_current(nid) == "":
+			rid = nid
+	print("CW research chosen '%s'" % rid)
 
 func _crew_log(tag: String) -> void:
 	var s = main.sim
@@ -193,8 +203,22 @@ func _crew_log(tag: String) -> void:
 			int(wd.posts) == int(cr.hired) * HostColony.ECON_SCALE])
 	for r in UiApi.pub_staff(s):
 		var sl: Label = g.root.find_child("PubStaff_%d" % int(r.id), true, false)
-		print("CW %s pub %s #%d '%s' (staff %d want %d cap %d)" % [tag, String(r.name), int(r.id), sl.text if sl != null else "?",
-			int(r.staff), int(r.want), int(r.cap)])
+		print("CW %s pub %s #%d '%s' (staff %d want %d cap %d) why '%s'" % [tag, String(r.name), int(r.id), sl.text if sl != null else "?",
+			int(r.staff), int(r.want), int(r.cap), String(r.get("why", ""))])
+	# Lane v021-crewsim: why a public post stays empty (research chosen, who on the crew is free / schooled, the
+	# schooled idle grown-ups, the qualified gaps the sunrise hires for).
+	var col = s.colony
+	var free: Array = []
+	for aid in col.cit.crew_ids():
+		var a: Dictionary = col.cit_host.cit_agent(int(aid))
+		free.append("%d:b%d:s%d" % [int(aid), int(a.get("b", 0)), int(col.cit.jobs.sk.has_cred(int(aid), DC.CRED_SCHOOL))])
+	var sch := 0
+	for aid in col.cit_host.cit_idle_adults():
+		if col.cit.jobs.sk.has_cred(int(aid), DC.CRED_SCHOOL):
+			sch += 1
+	print("CW %s research '%s' crew %s places %d keep %d idle %d schooled_idle %d gaps %s" % [tag, col.tech.current, str(free),
+		col.cit.crew_places(), col.cit_host.staff_keep(), col.cit_host.cit_idle_adults().size(), sch,
+		str(col.cit_host.crew_qual_gaps())])
 
 func _open_econ() -> void:
 	main.econ_screen.open(main.sim)

@@ -538,6 +538,30 @@ func staff(bid: int, n: int) -> String:
 	col.set_workers(bid, want)
 	return ""
 
+## Lane v021-crewsim: the Labour minister's econ_set_jobs in a crew-synced town (government.set_jobs; the sunrise's
+## crew_posts_sync overwrote the posts he set). posts are the economy's (workers x ECON_SCALE); the building keeps
+## ceil(posts / ECON_SCALE) staff through staff() (the Works crew -/+ path, capped at its places), so the crew places
+## and the next sunrise follow it. "" = set, else why not (a building with no jobs: the supply crate's camp row).
+func pub_jobs_set(bid: int, posts: int) -> String:
+	var b = c.building(bid)
+	if b == null:
+		return "That building is gone."
+	if int(Defs.bdef(b.kind).get("cap", 0)) <= 0:
+		return "%s has no jobs to set." % Defs.bdef(b.kind).get("name", b.kind)
+	return staff(bid, (maxi(0, posts) + ECON_SCALE - 1) / ECON_SCALE)
+
+## Lane v021-crewsim: the staff count public building bid keeps (Owen's or the minister's, else its places; 0 when
+## it has none). Read only.
+func pub_staff_want(bid: int) -> int:
+	var b = c.building(bid)
+	if b == null:
+		return 0
+	return int(held.get(bid, int(Defs.bdef(b.kind).get("cap", 0))))
+
+## Lane v021-crewsim: the economy's posts per crew member at a public building (read only).
+func pub_jobs_scale() -> int:
+	return ECON_SCALE
+
 ## A crew member who could take a public job now: on the crew, no job, able to work.
 static func _free_crew(a: Dictionary) -> bool:
 	return int(a.get("gov", 0)) == 1 and int(a.b) == 0 and Families.can_work(a)
@@ -759,6 +783,7 @@ func pub_staff_jobs() -> int:
 
 ## Lane v021-crewwage: the public buildings the crew can staff, ascending id: [{id, kind, name, staff, cap, want,
 ## set}] (staff = workers now, want = the count kept: Owen's or the cap, set = Owen set it). Read only (UI).
+## Lane v021-crewsim: + why = pub_staff_why (the reason a row is under its count; "" when nothing holds it back).
 func pub_staff_rows() -> Array:
 	var out: Array = []
 	for b in c.buildings:
@@ -770,8 +795,102 @@ func pub_staff_rows() -> Array:
 			continue
 		var bid := int(b.id)
 		out.append({"id": bid, "kind": String(b.kind), "name": String(d.get("name", b.kind)), "staff": int(b.workers),
-			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid)})
+			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid), "why": pub_staff_why(bid)})
 	out.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
+	return out
+
+## Lane v021-crewsim (research hut #63 stood at 0 of 2 in the crewwage shots while the farm filled): why public
+## building bid has fewer staff than the count it keeps, in the order the staffing pass (_staff_step ->
+## Automation._can_work, _crew_fits, staff_keep) tests it. "" = full, stopped by Owen (count 0), not a public
+## building, or nothing holds it back (a free crew member takes the post at the next pass, every STAFF_TICKS).
+## Read only (the Works crew tab's hint); one walk of the crew at most.
+func pub_staff_why(bid: int) -> String:
+	var b = c.building(bid)
+	if b == null or not b.done or int(b.get("own", 0)) != 0:
+		return ""
+	var d := Defs.bdef(b.kind)
+	var cap := int(d.get("cap", 0))
+	if cap <= 0 or int(b.workers) >= int(held.get(bid, cap)):
+		return ""
+	if int(b.get("fire", 0)) > 0:
+		return "On fire: nobody works it until the fire is out."
+	if c._skip_unreachable(b):
+		return "The crew cannot reach it."
+	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
+		return "No research chosen: pick a project in Research and the crew staffs it."
+	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
+		return "Nothing left to gather round it."
+	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
+		return "Its deposit is worked out."
+	if Automation.target_reached(c, b) or pub_stocked(b, 3):
+		return "Stocked to its line: the crew works elsewhere until it runs down."
+	var kind := String(b.kind)
+	var free := 0
+	var fits := false
+	for aid in cit.crew_ids():
+		var a = _agent(int(aid))
+		if a != null and _free_crew(a):
+			free += 1
+			if not fits and (not c.cit_jobs or _post_ok(int(aid), kind)):
+				fits = true
+	if c.cit_jobs and free > 0 and not fits:
+		var q := qual_why(kind)
+		if cit.crew_money():
+			if not crew_qual_idle(kind).is_empty():
+				return q + " Nobody free on the crew has it; the state hires one who does at sunrise."
+			return q + " Nobody on the crew or out of work has it."
+		return q + " Nobody free on the crew has it."
+	if free == 0:
+		if cit.crew_money() and cit.crew_ids().size() < cit.crew_places():
+			return "Every crew member is busy; the state hires more at sunrise."
+		return "Every crew member is busy: add crew places in the Works crew tab."
+	if free <= staff_keep():
+		return "The free crew are building a public site first."
+	return ""
+
+## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
+func crew_qual_idle(kind: String) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for aid in cit_idle_adults():
+		if cit.household_of(int(aid)) > 0 and _post_ok(int(aid), kind):
+			out.append(int(aid))
+	return out
+
+## Lane v021-crewsim: the open posts at working public buildings that need a qualification nobody free on the crew
+## has, ascending id: [[bid, kind, open]]. A free crew member who qualifies is counted against one building only
+## (the older first). Only with jobs on; the open posts (teaching, healing) and kinds open to all never show.
+## citizens._charter_crew_day hires for these first (the state hires the qualified idle grown-up, not the lowest id).
+func crew_qual_gaps() -> Array:
+	var out: Array = []
+	if not c.cit_jobs:
+		return out
+	var free: Array = []
+	for aid in cit.crew_ids():
+		var a = _agent(int(aid))
+		if a != null and _free_crew(a):
+			free.append(int(aid))
+	var bs: Array = []
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0:
+			bs.append(b)
+	bs.sort_custom(func(x, y) -> bool: return int(x.id) < int(y.id))
+	for b in bs:
+		var kind := String(b.kind)
+		if OPEN_POST_KINDS.has(kind) or int(DC.qual_of_kind(kind)[3]) == DC.QM_NONE:
+			continue
+		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		var open: int = int(held.get(int(b.id), cap)) - int(b.workers)
+		if open <= 0 or not Automation._can_work(c, b) or pub_stocked(b, 3):
+			continue
+		var i := 0
+		while i < free.size() and open > 0:
+			if _post_ok(int(free[i]), kind):
+				free.remove_at(i)
+				open -= 1
+			else:
+				i += 1
+		if open > 0:
+			out.append([int(b.id), kind, open])
 	return out
 
 ## Lane v021-crewwage: the grown-ups the state can hire onto the works crew at a chartered sunrise: in a household,
@@ -1131,6 +1250,10 @@ const OPEN_POST_KINDS := ["school", "university", "clinic"]
 
 func _post_ok(aid: int, kind: String) -> bool:
 	return OPEN_POST_KINDS.has(kind) or cit.jobs_qualifies(aid, kind)
+
+## Lane v021-crewsim: _post_ok for citizens (who makes way for a qualified hand at sunrise).
+func cit_post_ok(aid: int, kind: String) -> bool:
+	return _post_ok(aid, kind)
 
 ## v0.2.1 jobs: why nobody may take kind's job (cit_set_post's refusal): the skill level and / or credential it needs.
 static func qual_why(kind: String) -> String:
