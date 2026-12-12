@@ -174,6 +174,15 @@ func _place_farm() -> void:
 						if id > 0:
 							c.debug_complete(id)
 	print("CW farm placed %d (hall %s)" % [id, "yes" if hall != null else "none"])
+	# Lane v021-crewsim: a research project chosen, so the research hut can work (with none it stood at 0 of 2: its
+	# row's why says "No research chosen"); its School credential then decides who staffs it (the sunrise hires a
+	# schooled idle grown-up first after the charter).
+	var rid := ""
+	for nd in c.tech.nodes():
+		var nid := String(nd.get("id", "")) if nd is Dictionary else String(nd)
+		if rid == "" and nid != "" and not c.tech.has(nid) and c.tech.set_current(nid) == "":
+			rid = nid
+	print("CW research chosen '%s'" % rid)
 
 func _crew_log(tag: String) -> void:
 	var s = main.sim

@@ -20,17 +20,22 @@ const CW = preload("res://tests/test_crew_wage.gd")
 
 const SEED := 43
 
-## A public building with jobs and at least one worker (else the one with the most places): its id, 0 = none.
-static func _staffed(c) -> int:
-	var best := 0
-	var best_cap := 0
-	for row in c.cit_host.pub_staff_rows():
-		if int(row.staff) > 0 and String(row.kind) != "research_hut":
-			return int(row.id)
-		if int(row.cap) > best_cap:
-			best_cap = int(row.cap)
-			best = int(row.id)
-	return best
+## A public farm (2 jobs, open to all) placed and finished near home after the charter, then two staffing passes so
+## free crew work it (the town's only other public building is the research hut, which needs a School credential).
+## Its id, 0 = no spot.
+static func _staffed(s) -> int:
+	var c = s.colony
+	var id := 0
+	for r in range(4, 24):
+		for dx in range(-r, r + 1):
+			for dy in [-r, r]:
+				if id == 0 and c.placement_error("farm", int(c.home.x) + dx, int(c.home.y) + dy) == "":
+					id = int(c.place("farm", int(c.home.x) + dx, int(c.home.y) + dy))
+					if id > 0:
+						c.debug_complete(id)
+	for i in HostColony.STAFF_TICKS * 2:
+		s.step()
+	return id
 
 static func _jobs_news(e, seq0: int, bid: int) -> Array:
 	var out: Array = []
@@ -76,8 +81,8 @@ func test_crewsim_set_jobs_survives_sunrise(t) -> void:
 	var c = s.colony
 	var e = c.econ
 	t.check(c.cit.crew_money(), "a chartered town with jobs on (crew paid in money)")
-	var bid := _staffed(c)
-	t.check(bid != 0, "a public building with jobs")
+	var bid := _staffed(s)
+	t.check(bid != 0 and int(c.building(bid).workers) > 0, "a staffed public farm")
 	if bid == 0:
 		return
 	var cap: int = int(Defs.bdef(c.building(bid).kind).cap)
@@ -92,8 +97,8 @@ func test_crewsim_set_jobs_survives_sunrise(t) -> void:
 	var w2: int = int(c.building(bid).workers)
 	var want2: int = c.cit_host.pub_staff_want(bid)
 	var posts2 := _row_posts(e, bid)
-	# Raise it to one post (ceil(1 / 5) = 1 staff), then a sunrise and a staffing pass.
-	CW._send(s, CE.set_jobs(s.tick, bid, 1))
+	# Raise it to 6 posts (ceil(6 / 5) = 2 staff = its places: back on auto), then a sunrise and staffing passes.
+	CW._send(s, CE.set_jobs(s.tick, bid, 6))
 	var want3: int = c.cit_host.pub_staff_want(bid)
 	CW._sunrise(s)
 	for i in HostColony.STAFF_TICKS * 2:
@@ -103,19 +108,20 @@ func test_crewsim_set_jobs_survives_sunrise(t) -> void:
 	print("CREWSIM jobs: bid=%d cap=%d w0=%d w1=%d want1=%d news=%d w2=%d want2=%d posts2=%d want3=%d want4=%d w4=%d why=%s" % [
 		bid, cap, w0, w1, want1, nw.size(), w2, want2, posts2, want3, want4, w4, c.cit_host.pub_staff_why(bid)])
 	t.check(want1 == 0 and w1 == 0, "set_jobs 0: the building keeps 0 staff now (%d kept, %d at work)" % [want1, w1])
-	t.check(w0 == 0 or nw.size() == 1, "the news says the jobs changed (%d)" % nw.size())
+	t.check(w0 > 0 and nw.size() == 1, "the news says the jobs changed (%d)" % nw.size())
 	if nw.size() > 0:
 		t.check(int(nw[0].cause) == DE.Cause.PLAYER and int(nw[0].a) == 0, "news: by the player, to 0 posts")
 	t.check(want2 == 0 and w2 == 0, "after the sunrise it still keeps 0 (%d kept, %d at work)" % [want2, w2])
 	t.check(posts2 <= 0, "the sunrise's rows follow the crew: 0 posts there (%d)" % posts2)
-	t.check(want3 == 1 and want4 == 1, "set_jobs 1 post = 1 staff, kept through the sunrise (%d, %d)" % [want3, want4])
-	t.check(w4 <= 1, "never more than the count set (%d)" % w4)
+	t.check(want3 == cap and want4 == cap, "set_jobs 6 posts = %d staff, kept through the sunrise (%d, %d)" % [cap, want3, want4])
+	t.check(w4 == cap, "the sunrise hires to it and the crew fill it again (%d of %d)" % [w4, cap])
 
 func test_crewsim_minister_and_overrule_hold(t) -> void:
 	var s = CW._town(SEED, true)
 	var c = s.colony
 	var e = c.econ
-	var bid := _staffed(c)
+	var bid := _staffed(s)
+	t.check(bid != 0 and int(c.building(bid).workers) > 0, "a staffed public farm")
 	var cands: Array = e.officials.candidates(Officials.R_LAB)
 	t.check(not cands.is_empty(), "a Labour minister can be hired")
 	if cands.is_empty() or bid == 0:
@@ -150,6 +156,24 @@ func test_crewsim_minister_and_overrule_hold(t) -> void:
 	t.check(held and key == "jobs:%d" % bid, "the player's set_jobs holds %s" % key)
 	t.check(want3 == 1, "the player's 5 posts = 1 staff (%d)" % want3)
 	t.check(dec == Officials.HELD and want4 == 1 and want5 == 1, "the minister's own decision there is HELD (%s; %d, %d)" % [dec, want4, want5])
+	# A building nobody works yet (the hut, no research chosen: 0 of 2): the minister setting it to 0 is still a lever
+	# pulled, and the news says so (run 1: the news compared the new count with the staff at work, 0, and said nothing).
+	var h := _hut(s)
+	var hw0: int = int(c.building(h).workers) if h != 0 else -1
+	var hwant0: int = c.cit_host.pub_staff_want(h) if h != 0 else -1
+	var seq1: int = e.news.seq()
+	var hc: Dictionary = CE.set_jobs(s.tick, h, 0)
+	hc["by"] = Officials.R_LAB
+	var hr: String = e.apply_command(hc, s) if h != 0 else "no hut"
+	var hn: Array = _jobs_news(e, seq1, h)
+	var hby := false
+	for n in hn:
+		hby = hby or int(n.cause) == DE.Cause.OFFICIAL
+	print("CREWSIM idle lever: h=%d w0=%d want0=%d r='%s' want=%d news=%d by_off=%s" % [
+		h, hw0, hwant0, hr, c.cit_host.pub_staff_want(h) if h != 0 else -1, hn.size(), hby])
+	if hw0 == 0 and hwant0 > 0:
+		t.check(hr == "" and hby and c.cit_host.pub_staff_want(h) == 0,
+			"a 0-staff building set to 0 by the minister: news by an official (%d records)" % hn.size())
 
 func test_crewsim_research_hut_staffs(t) -> void:
 	var s = CW._town(SEED, true)
@@ -206,7 +230,7 @@ func test_crewsim_research_hut_staffs(t) -> void:
 func test_crewsim_save_load(t) -> void:
 	var s = CW._town(SEED, true)
 	var c = s.colony
-	var bid := _staffed(c)
+	var bid := _staffed(s)
 	if bid == 0:
 		t.check(false, "a public building with jobs")
 		return
