@@ -31,6 +31,21 @@ func to_dict() -> Dictionary:
 func from_dict(_d: Dictionary) -> void:
 	reset()
 
+## Older saves have fewer causes (35 before DEFICIT). Pad each class or event's row separately so the
+## next row's first count stays with it. A partial row gives no stride: keep the cells in place.
+func _load_cause_tallies(a, rows: int = 1) -> PackedInt64Array:
+	var saved := F.pack(a)
+	if saved.size() == rows * DE.CAUSE_COUNT:
+		return saved
+	if saved.size() % rows != 0:
+		return F.pack(saved, rows * DE.CAUSE_COUNT)
+	var out := F.zeros(rows * DE.CAUSE_COUNT)
+	var width := saved.size() / rows
+	for row in rows:
+		for k in mini(width, DE.CAUSE_COUNT):
+			out[row * DE.CAUSE_COUNT + k] = saved[row * width + k]
+	return out
+
 ## Read-only data for the UI snapshot (rebuilt once per econ hour).
 func snapshot_part() -> Dictionary:
 	return {}

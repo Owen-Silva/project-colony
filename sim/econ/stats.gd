@@ -535,7 +535,7 @@ func from_dict(d: Dictionary) -> void:
 	wage0 = F.pack(d.get("wage0", []), DE.WORK_CLS)
 	wgt0 = F.pack(d.get("wgt0", []), DE.WORK_CLS)
 	news_seq = int(d.get("news_seq", 0))
-	fev_w = F.pack(d.get("fev_w", []), 3 * DE.CAUSE_COUNT)
+	fev_w = _load_cause_tallies(d.get("fev_w", []), 3)
 	flags = int(d.get("flags", 0))
 	u_prev = int(d.get("u_prev", 0))
 	day_r = F.pack(d.get("day_r", []), R * DAY_KEYS.size())
