@@ -324,6 +324,7 @@ func _run() -> void:
 	await hire_crew()
 	row("SKIP", "pre-charter", "BorrowNote 'No money until the charter.'", "the box says so before the charter",
 		"not reachable through the real controls: the Economy window opens only from the Government window's Open button, shown after the charter")
+	await t_spend_precharter()
 	await sign_charter()
 	if c.econ == null or not c.econ.chartered():
 		row("FAIL", "charter", "Sign + Confirm", "chartered", "not chartered: stop")
@@ -343,12 +344,15 @@ func _run() -> void:
 	check_strip("levers start")
 	await shot("levers_start")
 	layout("levers start", lev(), es().panel)
+	await t_spendlist()
 	await t_borrow()
 	await t_next_morning()
 	await t_pay_back()
 	await t_deficit_day()
 	q1_evidence("end")
 	await t_old_save()
+	await econ_page("levers")
+	await check_spendlist("spend list end (old save, rates stepped)", "spendlist_end")
 	_finish()
 
 func _finish() -> void:
@@ -963,3 +967,205 @@ func t_old_save() -> void:
 	check(prev == 0 and mono, where + " rate to 0", "days stepped", "the yearly Public wages rate falls to 0, never rising",
 		"rate %s after %d more day(s) (monotone %s)" % [fmt(prev), n, str(mono)])
 	await levers_pub(where + " rate 0", "oldpay_rate0_levers")
+
+# --- v021-spendlist: "Where the money goes" (Taxes & levers, left column) -------------------------------------------
+
+## Row key -> the gov.budget() spending keys the row sums (sale_gov + state_buy = the state's reserve buying).
+const SPEND_ROWS := {"wage_public": ["wage_public"], "benefit": ["benefit"], "contract_pay": ["contract_pay"],
+	"subsidy": ["subsidy"], "reserve": ["sale_gov", "state_buy"], "official_salary": ["official_salary"]}
+
+## Before the charter: the Government window's Economy tab says the state spends nothing yet (the crew eats).
+func t_spend_precharter() -> void:
+	var where := "spend list pre-charter"
+	if not await open_gov():
+		row("FAIL", where, "key G", "Government window", "not open")
+		return
+	await gov_tab("economy")
+	var n = fnd(gov().pages.economy, "EconNote")
+	var t := String(n.text) if n != null else "missing"
+	var sh: String = await shot("spend_precharter")
+	check(t.contains(GovScreen.NO_STATE_SPEND) and not gov().econ_open_button.visible, where, "EconNote (Economy tab)",
+		"'%s' with no Open button (econ chartered=%s)" % [GovScreen.NO_STATE_SPEND, str(econ() != null and econ().chartered())],
+		"'%s'" % _short(t.replace(GovScreen.NO_STATE_SPEND, "<line> ")), sh)
+	await key(KEY_ESCAPE)
+	await settle()
+
+## The list's rows against gov.budget() (the page's own formatters on the sim's numbers): every row's amount, the
+## biggest-first order, the change against last year, rows adding up to the strip's Spending, Interest apart.
+func check_spendlist(where: String, nm := "") -> Dictionary:
+	var pg = lev()
+	var sl = pg.spend_list
+	if sl == null:
+		row("FAIL", where, "SpendList", "the list on Taxes & levers", "missing")
+		return {}
+	pg.show_spend_list()
+	await _frames(4)
+	var b := bud()
+	var sr: Dictionary = b.spend_rate
+	var sp: Dictionary = b.get("spend_prev", {})
+	var pend := int(b.rate_days) == 0
+	var any_prev := false
+	for k in sp:
+		if int(sp[k]) != 0:
+			any_prev = true
+	var covered := {}
+	var vals := {}
+	var bad: Array = []
+	var st := 0
+	for k in sr:
+		st += int(sr[k])
+	for key in SPEND_ROWS:
+		var v := 0
+		var pv := 0
+		for t in SPEND_ROWS[key]:
+			v += int(sr.get(t, 0))
+			pv += int(sp.get(t, 0))
+			covered[t] = true
+		vals[key] = v
+		var rt: Array = sl.row_text(key)
+		var want_amt: String = "-" if pend else String(pg.money_short(v))
+		var want_chg := ""
+		if any_prev and not pend:
+			want_chg = EUI.pct_signed(int((v - pv) * DE.BP / pv)) if pv > 0 else ("new" if v > 0 else "")
+		if rt.is_empty() or String(rt[1]) != want_amt or String(rt[2]) != want_chg or int(rt[4]) != v \
+				or not String(rt[3]).contains("Change it:") or (not pend and not String(rt[3]).contains(String(pg.money(v)))):
+			bad.append("%s got %s want '%s' '%s' (sim %s, last yr %s)" % [key, str(rt.slice(0, 3)) if not rt.is_empty() else "[]",
+				want_amt, want_chg, fmt(v), fmt(pv)])
+	var uncovered: Array = []
+	for k in sr:
+		if not covered.has(String(k)) and int(sr[k]) != 0:
+			uncovered.append(String(k))
+	var parts: Array = []
+	for key in sl.order:
+		parts.append("%s %s" % [String(sl.row_text(String(key))[0]), String(sl.row_text(String(key))[1])])
+	check(bad.is_empty() and uncovered.is_empty(), where, "Where the money goes: rows", "each row = gov.budget() spend_rate (%d days)%s" % [
+		int(b.rate_days), ", change vs spend_prev" if any_prev else ", no change column (charter year)"],
+		("; ".join(bad) + (" uncovered %s" % str(uncovered) if not uncovered.is_empty() else "")) if not (bad.is_empty() and uncovered.is_empty())
+		else " | ".join(parts))
+	var sorted_ok := true
+	var on_screen: Array = []
+	for i in sl.order.size():
+		var key := String(sl.order[i])
+		on_screen.append(key)
+		if i > 0 and int(vals[key]) > int(vals[String(sl.order[i - 1])]):
+			sorted_ok = false
+		if (sl.rows[key].row as Node).get_index() != i:
+			sorted_ok = false
+	check(sorted_ok and sl.order.size() == SPEND_ROWS.size(), where, "Where the money goes: order", "biggest first (screen order = order by sim value)",
+		str(on_screen))
+	var tot: Array = sl.row_text("total")
+	var strip := String(pg.budget_cells.spend.text)
+	check(int(sl.sum_rows) == st and int(tot[4]) == st and strip == "Spending " + String(tot[1]), where, "rows add up to the strip's Spending",
+		"sum of rows = %s = strip '%s'" % [fmt(st), strip], "rows %s, total row '%s' (%s)" % [fmt(int(sl.sum_rows)), String(tot[1]), fmt(int(tot[4]))])
+	var it: Array = sl.row_text("interest")
+	check(String(it[1]) == String(pg.money_short(int(b.interest))) and String(pg.budget_cells.interest.text) == "Interest " + String(it[1]),
+		where, "Interest on debt row", "'%s' (sim interest a year; strip Interest, not in Spending)" % pg.money_short(int(b.interest)),
+		"'%s' strip '%s'" % [String(it[1]), String(pg.budget_cells.interest.text)])
+	var outs: Array = []
+	for c in [sl.head, sl.total.row, sl.interest_row.row]:
+		if _scrolled_out(c) or not (c as Control).is_visible_in_tree():
+			outs.append(String(c.name))
+	check(outs.is_empty(), where, "list in view (after Spending click/scroll)", "heading, total and interest rows in the scroll view",
+		"out: %s" % str(outs) if not outs.is_empty() else "all in view")
+	if nm != "":
+		await shot(nm)
+		layout(where, pg, es().panel)
+	return vals
+
+## Clicking the strip's Spending cell scrolls the list into view (the lever area starts scrolled to the top).
+func t_spend_click(where: String) -> void:
+	var pg = lev()
+	var sc: ScrollContainer = pg.lever_scroll
+	sc.scroll_vertical = 0
+	await _frames(4)
+	var out0 := _scrolled_out(pg.spend_list.total.row)
+	var cell: Control = pg.budget_cells.spend
+	var at: Vector2 = srect(cell).get_center()
+	main.mouse_override = at
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		Input.parse_input_event(ev)
+		await process_frame
+	await _frames(4)
+	var y1: int = sc.scroll_vertical
+	var in1 := not _scrolled_out(pg.spend_list.total.row) and not _scrolled_out(pg.spend_list.head)
+	if in1:
+		check(true, where, "click Spending (budget strip)", "scrolls the list into view", "scroll 0 -> %d, total row was out=%s, now in view" % [
+			y1, str(out0)])
+	else:
+		# The routed click missed (pointer routing in this window manager): press the cell's own input instead.
+		var ev2 := InputEventMouseButton.new()
+		ev2.button_index = MOUSE_BUTTON_LEFT
+		ev2.pressed = true
+		cell.gui_input.emit(ev2)
+		await _frames(4)
+		var in2 := not _scrolled_out(pg.spend_list.total.row)
+		row("UNCLEAR" if in2 else "FAIL", where, "click Spending (budget strip)", "scrolls the list into view",
+			"routed click left scroll at %d; the cell's gui_input %s (scroll %d)" % [y1, "did" if in2 else "did not", sc.scroll_vertical])
+	main.mouse_override = Vector2(4, 4)
+	await settle()
+
+## Hover the Public wages row: what it is and which controls change it.
+func t_spend_hover(where: String) -> void:
+	var pg = lev()
+	var r: Control = pg.spend_list.rows.wage_public.row
+	main.mouse_override = srect(r).get_center()
+	await settle()
+	var tip := String(r.tooltip_text)
+	var sh: String = await shot("spendlist_hover")
+	check(tip.contains("Works crew") and tip.contains("Public Labour") and tip.contains("Government window") and tip.contains("Change it:"),
+		where, "hover Public wages row", "what it is + the controls (Public Labour lever, Works crew on the Government window)",
+		"'%s'" % _short(tip.replace("\n", " / ")), sh)
+	main.mouse_override = Vector2(4, 4)
+	await settle()
+
+## Raise Public Labour (+ +, Apply), step past a day end: the Public wages row moves the way the sim's rate does.
+func t_spend_raise(where: String) -> void:
+	var pg = lev()
+	var st = fnd(pg, "Step_pub0")
+	var w0 := int(econ().gov.pub_wage[0])
+	var before: Dictionary = await check_spendlist(where + " before")
+	var r0 := int(pg.spend_list.row_text("wage_public")[4])
+	var s0 := int(before.get("wage_public", -1))
+	var why := press(fnd(st, "Plus") if st != null else null)
+	var why2 := press(fnd(st, "Plus") if st != null else null)
+	await settle()
+	var why3 := press(fnd(pg, "Apply_pub0"))
+	await ff(4)
+	await settle()
+	var w1 := int(econ().gov.pub_wage[0])
+	check(why + why2 + why3 == "" and w1 > w0, where, "Public Labour + + Apply", "the sim's Labour public wage rises",
+		"%s/%s/%s wage %s -> %s a day" % [why, why2, why3, fmt(w0), fmt(w1)])
+	await key(KEY_ESCAPE)
+	await settle()
+	await ff(Defs.DAY_TICKS / 4)
+	await to_hour_of_day(2)
+	sim_line(where + " a day later")
+	await econ_page("levers")
+	var after: Dictionary = await check_spendlist(where + " a day later", "spendlist_raised")
+	var r1 := int(pg.spend_list.row_text("wage_public")[4])
+	var s1 := int(after.get("wage_public", -1))
+	check(r0 == s0 and r1 == s1 and s1 > s0 and signi(r1 - r0) == signi(s1 - s0), where, "Public wages row after a day",
+		"moves with the sim's rate (up: the wage rose)", "row %s -> %s, sim %s -> %s" % [fmt(r0), fmt(r1), fmt(s0), fmt(s1)])
+	# Put the lever back so the borrowing cases after this run on the usual wages.
+	press(fnd(st, "Minus"))
+	press(fnd(st, "Minus"))
+	await settle()
+	var why4 := press(fnd(pg, "Apply_pub0"))
+	await ff(4)
+	await settle()
+	check(why4 == "" and int(econ().gov.pub_wage[0]) == w0, where, "Public Labour - - Apply", "the wage is back to %s" % fmt(w0),
+		"%s wage %s" % [why4, fmt(int(econ().gov.pub_wage[0]))])
+
+func t_spendlist() -> void:
+	var where := "spend list"
+	await econ_page("levers")
+	await t_spend_click(where)
+	await check_spendlist(where + " start", "spendlist_start")
+	await t_spend_hover(where)
+	await t_spend_raise(where)
+	await econ_page("levers")
