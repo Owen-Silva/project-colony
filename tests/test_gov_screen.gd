@@ -197,7 +197,7 @@ func test_crew_line(t) -> void:
 	t.check(GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt) ==
 		"2 crew (10 public jobs: 7 labour x $100 + 3 skilled x $200) = $1300 a day.",
 		GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt))
-	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt).== "0 crew (no public jobs) = $0 a day.", GovScreen.crew_money_text(0, [[0, 100]], fmt))
+	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt) == "0 crew (no public jobs) = $0 a day.", GovScreen.crew_money_text(0, [[0, 100]], fmt))
 	t.check(GovScreen.crew_money_note(10, 9, "$5", 0, 5) ==
 		"Each crew member is 5 public jobs in the economy: 10 jobs, 9 filled. The treasury holds $5.", GovScreen.crew_money_note(10, 9, "$5", 0, 5))
 	t.check(GovScreen.crew_money_note(10, 9, "$5", 3, 5).ends_with(" 3 leaving at sunrise, paid one last day."), GovScreen.crew_money_note(10, 9, "$5", 3, 5))
