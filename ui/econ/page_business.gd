@@ -54,6 +54,17 @@ var d_owner: Label
 var nat_btn: Button
 var priv_btn: Button
 var d_note: Label
+# v021-statefirm (Owen 12-11): a fully state-owned company's jobs and pay, set by the player (CE.set_state_firm)
+var d_ctl: HBoxContainer
+var jobs_st                # EconStepper: posts
+var jobs_auto: Button
+var pay_st                 # EconStepper: bp of the market wage
+var pay_auto: Button
+var ctl_btn: Button        # "Jobs & pay", disabled with the reason on a company the state does not fully own
+var _sent := {}            # "jobs" / "pay" -> [fid, value, updates when sent]: shown until the snapshot has it
+const SENT_UPDATES := 4    # a refused or lost order stops showing after this many refreshes
+const TIP_MONEY := ("It pays from its own cash and bank loans; the treasury does not cover it. If it runs out of " +
+	"both and cannot pay its workers for 6 days, it goes bankrupt and closes.")
 
 var view := "public"       # right card: "public" | "sectors"
 var view_btns := {}
@@ -109,6 +120,18 @@ func build() -> void:
 	d_profit = _line(d_box)
 	d_money = _line(d_box)
 	d_owner = _line(d_box)
+	d_ctl = EUI.hbox(d_box, 2)
+	d_ctl.name = "StateFirmCtl"
+	EUI.cell(d_ctl, "Jobs", 22)
+	jobs_st = _stepper(d_ctl, 30, "JobsStepper")
+	jobs_st.changed.connect(func(v): _order("jobs", v))
+	jobs_auto = _auto_btn(d_ctl, "JobsAuto", "jobs")
+	var gap := EUI.cell(d_ctl, "", 6)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	EUI.cell(d_ctl, "Pay", 18)
+	pay_st = _stepper(d_ctl, 34, "PayStepper")
+	pay_st.changed.connect(func(v): _order("pay", v))
+	pay_auto = _auto_btn(d_ctl, "PayAuto", "pay")
 	var ar := EUI.hbox(d_box, 4)
 	nat_btn = EUI.button(ar, "Nationalise")
 	nat_btn.name = "Nationalise"
@@ -116,7 +139,10 @@ func build() -> void:
 	priv_btn = EUI.button(ar, "Privatise")
 	priv_btn.name = "PrivatiseFirm"
 	priv_btn.pressed.connect(_privatise_selected)
-	d_note = EUI.cell(ar, "", 190)
+	ctl_btn = EUI.button(ar, "Jobs & pay")
+	ctl_btn.name = "StateCtlLocked"
+	ctl_btn.disabled = true
+	d_note = EUI.cell(ar, "", 120)
 	d_note.add_theme_color_override(&"font_color", EUI.MUTED)
 
 	var rc := EUI.card(bot, Vector2(0, BOTTOM_H))
@@ -135,6 +161,21 @@ func build() -> void:
 	side_list = EUI.scroll(rc, Vector2(0, SIDE_H))
 	_mark_sort()
 	_show_view("public")
+
+## A jobs / pay stepper on the detail card.
+func _stepper(parent: Control, plaque_w: int, nm: String):
+	var st = EconStepper.new()
+	st.name = nm
+	parent.add_child(st)
+	st.set_plaque_width(plaque_w)
+	return st
+
+func _auto_btn(parent: Control, nm: String, what: String) -> Button:
+	var b := EUI.button(parent, "Auto")
+	b.name = nm
+	b.toggle_mode = true
+	b.pressed.connect(func(): _order(what, -1 if what == "jobs" else 0))
+	return b
 
 ## A detail line (clipped to the card).
 func _line(parent: Control) -> Label:
@@ -402,16 +443,32 @@ func _detail() -> void:
 	d_name.tooltip_text = d_name.text
 	d_sub.text = "%s, level %d" % [EUI.sector_name(_col(f, "kind", i)), _col(f, "level", i)]
 	d_status.text = "Status: %s" % _status_name(st)
+	if state:
+		d_status.text += ", owned by the state" + ((" (public building #%d)" % bldg) if bldg >= 0 else "")
 	d_status.add_theme_color_override(&"font_color", _status_col(st))
 	d_status.tooltip_text = String(TIPS.status)
-	d_staff.text = "Staff %s at %s a day (payroll %s)" % [EUI.num(_col(f, "workers", i)), money(_col(f, "wage", i)),
-		money(_col(f, "payroll", i))]
+	var wage := _col(f, "wage", i)
+	var mkt := _col(f, "wage_mkt", i)
+	var vs := (" (%s of market)" % EUI.pct(wage * DE.BP / mkt)) if mkt > 0 and wage > 0 else ""
+	if f.has("want"):
+		d_staff.text = "Staff %s of %s posts, %s a day%s" % [EUI.num(_col(f, "workers", i)), EUI.num(_col(f, "want", i)),
+			money(wage), vs]
+	else:
+		d_staff.text = "Staff %s at %s a day%s" % [EUI.num(_col(f, "workers", i)), money(wage), vs]
+	d_staff.tooltip_text = ("People working there of the posts it has open, and one worker's day wage against the " +
+		"market wage for the same mix of workers.")
 	var profit := _col(f, "profit_q", i)
 	d_profit.text = ("Profit last quarter %s" % EUI.money_signed(snap, profit)) if profit != 0 else "Profit last quarter: none yet"
 	d_profit.add_theme_color_override(&"font_color", EUI.trend_color(profit))
-	d_money.text = "Cash %s, debt %s" % [money(_col(f, "cash", i)), money(_col(f, "debt", i))]
+	d_money.text = "Cash %s, debt %s, payroll %s a day" % [money(_col(f, "cash", i)), money(_col(f, "debt", i)),
+		money(_col(f, "payroll", i))]
 	var bp := _col(f, "gov_bp", i)
 	var listed := _col(f, "listed", i) != 0
+	var live := st != DE.FS_FREE and st != DE.FS_LIQUIDATING and st != DE.FS_BUILDING
+	d_owner.visible = not state
+	d_ctl.visible = state
+	if state:
+		_ctl(f, i, live)
 	if state:
 		d_owner.text = "Owned by the state" + ((", public building #%d" % bldg) if bldg >= 0 else "")
 	elif bp > 0:
@@ -423,24 +480,96 @@ func _detail() -> void:
 	# other sells the state's stake back at fair value). A listed one's state shares sell on the Exchange page.
 	priv_btn.visible = state and st != DE.FS_FREE and st != DE.FS_LIQUIDATING
 	priv_btn.disabled = bldg < 0 and listed
-	# lane v021-govfix G12: only what nationalize does (the stake; jobs and wages stay the company's own)
+	ctl_btn.visible = not state and st != DE.FS_FREE and st != DE.FS_LIQUIDATING
+	if bp > 0:
+		ctl_btn.tooltip_text = ("The state holds only %s of %s, so its board sets its jobs and pay. Nationalise it to " +
+			"own all of it; then you can set them here.") % [EUI.pct(bp), d_name.text]
+	else:
+		ctl_btn.tooltip_text = ("%s is private: its owners set its jobs and pay. Nationalise it to set them " +
+			"yourself.") % d_name.text
+	# v021-statefirm: the promise is real again (the detail card's Jobs and Pay controls)
 	nat_btn.tooltip_text = ("The state buys out %s's private owners at its fair value plus 15%%. Its profits then go to " +
-		"the treasury; it keeps running as a company with its own jobs and wages.") % d_name.text
+		"the treasury, and you can then set its jobs and pay here.") % d_name.text
 	if bldg >= 0:
-		priv_btn.tooltip_text = "Sell %s to private owners. The treasury gets the price; the jobs stay." % d_name.text
+		priv_btn.tooltip_text = ("Sell %s to private owners. The treasury gets the price; the jobs stay, and your jobs " +
+			"and pay settings go back to Auto.") % d_name.text
 	elif listed:
 		priv_btn.tooltip_text = "%s is listed: sell the state's shares on the Exchange page." % d_name.text
 	else:
 		priv_btn.tooltip_text = ("Sell the state's stake in %s back to private owners at its fair value. The treasury " +
-			"gets the price; the company, its jobs and its wages stay.") % d_name.text
+			"gets the price; the company and its workers stay, and your jobs and pay settings go back to Auto (its " +
+			"owners set them).") % d_name.text
 	if nat_btn.visible:
-		d_note.text = "state buys the owners out"
+		d_note.text = "state buys them out"
 	elif priv_btn.visible:
-		d_note.text = "sold to private owners"
+		d_note.text = "sell to private owners"
 	elif st == DE.FS_LIQUIDATING:
 		d_note.text = "being wound up"
 	else:
 		d_note.text = "state company"
+
+## The Jobs / Pay row of a state company: the player's order, else (Auto) what the company does now.
+func _ctl(f: Dictionary, i: int, live: bool) -> void:
+	var oj := _col(f, "ov_jobs", i) if f.has("ov_jobs") else -1
+	var op := _col(f, "ov_pay", i)
+	var jmax := maxi(1, _col(f, "jmax", i))
+	var want := _col(f, "want", i) if f.has("want") else _col(f, "workers", i)
+	var mkt := _col(f, "wage_mkt", i)
+	var now_bp := _col(f, "wage", i) * DE.BP / mkt if mkt > 0 else DE.BP
+	now_bp = clampi((now_bp + CE.STATE_PAY_STEP / 2) / CE.STATE_PAY_STEP * CE.STATE_PAY_STEP, CE.STATE_PAY_MIN, CE.STATE_PAY_MAX)
+	for what in ["jobs", "pay"]:
+		var s: Array = _sent.get(what, [])
+		if s.is_empty():
+			continue
+		var have := oj if what == "jobs" else op
+		if int(s[0]) != sel_fid or have == int(s[1]) or updates - int(s[2]) > SENT_UPDATES:
+			_sent.erase(what)
+		elif what == "jobs":
+			oj = int(s[1])
+		else:
+			op = int(s[1])
+	jobs_st.setup(oj if oj >= 0 else mini(want, jmax), 1, 0, jmax, func(v): return EUI.num(v))
+	pay_st.setup(op if op > 0 else now_bp, CE.STATE_PAY_STEP, CE.STATE_PAY_MIN, CE.STATE_PAY_MAX, func(v): return EUI.pct(v))
+	jobs_auto.set_pressed_no_signal(oj < 0)
+	pay_auto.set_pressed_no_signal(op <= 0)
+	jobs_auto.disabled = oj < 0 or not live
+	pay_auto.disabled = op <= 0 or not live
+	if not live:
+		jobs_st.set_disabled(true)
+		pay_st.set_disabled(true)
+	for c in [jobs_st.plaque, pay_st.plaque]:
+		(c as Label).remove_theme_color_override(&"font_color")
+	if oj < 0:
+		jobs_st.plaque.add_theme_color_override(&"font_color", EUI.MUTED)
+	if op <= 0:
+		pay_st.plaque.add_theme_color_override(&"font_color", EUI.MUTED)
+	var jt := ("Posts it keeps open (most at its size: %s). Auto: it hires for what it sells; the number shown is what " +
+		"it wants now. -/+ sets them yourself (Shift = 10); they stay yours until you press Auto. Extra staff are paid " +
+		"even with no work for them. ") % EUI.num(jmax)
+	var pt := ("Its pay against the market wage, in 5%% steps from 90%% to 200%%. Auto: it sets its own pay (now about " +
+		"%s). Higher pay fills posts faster and costs more; never below the minimum wage. It stays yours until you press " +
+		"Auto. ") % EUI.pct(now_bp)
+	jobs_st.tooltip_text = jt + TIP_MONEY
+	jobs_st.minus.tooltip_text = jt + TIP_MONEY
+	jobs_st.plus.tooltip_text = jt + TIP_MONEY
+	pay_st.minus.tooltip_text = pt + TIP_MONEY
+	pay_st.plus.tooltip_text = pt + TIP_MONEY
+	jobs_auto.tooltip_text = "Auto: the company sets its own jobs again." if oj >= 0 else "Auto: the company sets its own jobs."
+	pay_auto.tooltip_text = "Auto: the company sets its own pay again." if op > 0 else "Auto: the company sets its own pay."
+
+## Send the player's jobs (-1 = Auto) or pay (0 = Auto) order for the selected company.
+func _order(what: String, v: int) -> void:
+	if sel_fid < 0:
+		return
+	var nm := EUI.firm_name(snap, sel_fid)
+	_sent[what] = [sel_fid, v, updates]
+	var msg := ""
+	if what == "jobs":
+		msg = ("%s: jobs back to Auto." % nm) if v < 0 else ("%s: %s posts." % [nm, EUI.num(v)])
+	else:
+		msg = ("%s: pay back to Auto." % nm) if v <= 0 else ("%s: pay %s of the market wage." % [nm, EUI.pct(v)])
+	_act(CE.set_state_firm(tick(), sel_fid, what, v), msg)
+	_detail()
 
 func _nationalise() -> void:
 	if sel_fid < 0:
@@ -609,6 +738,12 @@ func test_actions() -> Array:
 			"expect": [{"type": "econ_privatize", "bldg": state_bldg}]},
 		{"name": "privatise a public building", "scenario": "boom", "do": func(): _t_pub(bldg),
 			"expect": [{"type": "econ_privatize", "bldg": bldg}]},
+		{"name": "state company: more posts", "scenario": "boom", "do": func(): _t_ctl(state_fid, "jobs", 1),
+			"expect": [{"type": "econ_set_state_firm", "fid": state_fid, "what": "jobs"}]},
+		{"name": "state company: pay up 5%", "scenario": "boom", "do": func(): _t_ctl(state_fid, "pay", 1),
+			"expect": [{"type": "econ_set_state_firm", "fid": state_fid, "what": "pay"}]},
+		{"name": "private company: jobs & pay locked", "scenario": "boom", "do": func(): _t_firm(priv_fid, ctl_btn),
+			"expect": []},
 		{"name": "sort by profit sends nothing", "scenario": "crash", "do": func(): (head_btns.profit as Button).pressed.emit(),
 			"expect": []},
 	]
@@ -619,6 +754,14 @@ func _t_firm(fid: int, btn: Button) -> void:
 		r.pressed.emit()
 	if btn.visible:
 		btn.pressed.emit()
+
+func _t_ctl(fid: int, what: String, dir: int) -> void:
+	var r: Button = row_btns.get(fid)
+	if r != null:
+		r.pressed.emit()
+	var st = jobs_st if what == "jobs" else pay_st
+	if d_ctl.visible:
+		(st.plus if dir > 0 else st.minus).pressed.emit()
 
 func _t_pub(bldg: int) -> void:
 	(view_btns.public as Button).pressed.emit()

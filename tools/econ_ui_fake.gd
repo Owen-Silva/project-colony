@@ -125,7 +125,8 @@ static func _series(seed: int, key: int, from: int, to: int, shape: String, wigg
 static func _firms(c: Dictionary) -> Dictionary:
 	var n := int(c.nfirms)
 	var f := {"fid": [], "kind": [], "status": [], "level": [], "cash": [], "debt": [], "name": [], "workers": [],
-		"profit_q": [], "wage": [], "payroll": [], "state": [], "gov_bp": [], "listed": [], "bldg": []}
+		"profit_q": [], "wage": [], "payroll": [], "state": [], "gov_bp": [], "listed": [], "bldg": [],
+		"want": [], "ov_jobs": [], "ov_pay": [], "jmax": [], "wage_mkt": []}
 	var used := {}
 	for i in n:
 		var si := _r(int(c.seed), i, 1, DE.SECTORS.size())
@@ -169,6 +170,11 @@ static func _firms(c: Dictionary) -> Dictionary:
 		f.gov_bp.append(10000 if state == 1 else (5200 if i == 2 and int(c.nlisted) > 0 else (1500 if i == 5 and int(c.nlisted) > 0 else 0)))
 		f.listed.append(int(c.nlisted) > 0 and state == 0 and i <= int(c.nlisted))
 		f.bldg.append(100 + i if state == 1 else -1)
+		f.want.append(wk)    # v021-statefirm: posts wanted, the player's orders (Auto), most posts, the market's wage
+		f.ov_jobs.append(-1)
+		f.ov_pay.append(0)
+		f.jmax.append(wk + int(DE.SECTORS[si].jobs) * DE.LEVEL_MULT[mini(lvl - 1, 4)])
+		f.wage_mkt.append(int(f.wage[f.wage.size() - 1]))
 	return f
 
 static func _ind(c: Dictionary, firms: Dictionary) -> Dictionary:
