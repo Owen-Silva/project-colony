@@ -1493,6 +1493,10 @@ func _build_economy(pg: VBoxContainer) -> void:
 	econ_open_button.name = "OpenEcon"
 	econ_open_button.pressed.connect(func(): open_econ.emit())
 
+## v021-spendlist: before the charter the state spends no money (the Economy window's "Where the money goes" list
+## starts then); the Works crew is paid in meals. Also on the Economy window's no-charter page; tests read it.
+const NO_STATE_SPEND := "No state spending yet: it starts at the charter. The Works crew is paid in meals (Works crew tab)."
+
 func _refresh_economy(_s) -> void:
 	# lane econ-tab-fix: an unwired lock used to read as "never chartered" in silence (cit_ui forgot it for a release).
 	# Debug builds and tests say so once, so the suite's "script errors" catches a screen built without it.
@@ -1502,7 +1506,8 @@ func _refresh_economy(_s) -> void:
 	var on: bool = chartered.is_valid() and bool(chartered.call())
 	econ_open_button.visible = on
 	_put(econ_note, "Money, taxes, wages and businesses run in the Economy window." if on
-		else "No economy yet: " + MenuRegistry.HINT_ECONOMY.to_lower() + ".\nUntil then families barter at market day.")
+		else "No economy yet: " + MenuRegistry.HINT_ECONOMY.to_lower() + ".\nUntil then families barter at market day.\n"
+			+ NO_STATE_SPEND)
 
 # --- Helpers -----------------------------------------------------------------------------------------------------
 
