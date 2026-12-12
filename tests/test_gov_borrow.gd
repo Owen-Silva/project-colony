@@ -52,7 +52,9 @@ func _drain_gov(e, keep: int) -> void:
 		e.ledger.transfer(DE.ACC_FOREIGN, DE.ACC_GOV, -x, DE.Tag.MISC, DE.Cause.NONE)
 
 func _api(t, e) -> bool:
-	var ok: bool = e.gov.has_method("borrow_cmd") and e.gov.has_method("repay_cmd") and CE.has_method("gov_borrow")
+	# CE.gov_borrow / gov_repay are static: the calls below fail to parse if they are missing (CE.has_method on the
+	# class constant is itself a parse error: "Cannot call non-static function has_method()").
+	var ok: bool = e.gov.has_method("borrow_cmd") and e.gov.has_method("repay_cmd")
 	t.check(ok, "the borrow / pay back API is present")
 	return ok
 
