@@ -49,9 +49,15 @@ class Draws extends Node2D:
 	## scale.x = -1 (a negative-width dst rect flips the texture but does NOT move the rect: it drew offset).
 	var tex: Texture2D
 	var items: Array = []
+	## A third entry is a Transform2D (a biome tree lying in break_fx's last fall pose, see _posed).
 	func _draw() -> void:
 		for it in items:
-			draw_texture_rect_region(tex, it[1], it[0])
+			if it.size() > 2:
+				draw_set_transform_matrix(it[2])
+				draw_texture_rect_region(tex, it[1], it[0])
+				draw_set_transform_matrix(Transform2D.IDENTITY)
+			else:
+				draw_texture_rect_region(tex, it[1], it[0])
 
 var main                              # game/main.gd
 var ysort: Node2D
@@ -381,8 +387,15 @@ func _pile_draws(tk: int, p: Array, wx0: int, wy0: int, rows: Dictionary, flat: 
 		if hide_trunk.is_valid() and hide_trunk.call(t):   # a fall animation still owns this tile (main.gd HOOK breakfx)
 			return
 		var d: int = clampi(p[Hauling.DIR], 0, 7)
+		_put(flat, _r("haul/trunk_shadow/%d" % d), foot + TRUNK_OFF[d])
+		# a biome tree (bio/<key>/...) lies as ITSELF: haul/trunk/<style> only has today's three temperate trees
+		var ol = main.get("objects") if main != null else null
+		var sp: Array = ol.object_sprite(t.x, t.y, Defs.Terrain.FOREST) if ol != null else []
+		if not sp.is_empty() and not String(sp[0]).begins_with("tree/"):
+			var tf: Vector2 = sp[1]
+			_posed(rows, _r(sp[0]), Vector2(lx * TPX, ly * TPX) + tf, _pose(d, sp[2]))
+			return
 		foot += TRUNK_OFF[d]
-		_put(flat, _r("haul/trunk_shadow/%d" % d), foot)
 		_sliced(rows, _r("haul/trunk/%d/%d" % [(h % 6) % 3, TRUNK_SRC[d]]), foot, TRUNK_FLIP[d])
 		return
 	var name: String
@@ -444,6 +457,44 @@ static func _sliced(rows: Dictionary, rec: Array, foot: Vector2, flip: bool) -> 
 		if not rows.has(key):
 			rows[key] = []
 		rows[key].append([Rect2(src.position.x, src.position.y + (y - top), src.size.x, y2 - y), Rect2(x, y - row_y, w, y2 - y)])
+		y = y2
+
+## break_fx's last fall pose for a trunk that fell toward Hauling dir d (its modes: sideways for E / W and the
+## diagonals = turned 90 degrees about the foot, N = squashed to half height, S = flipped down at half height),
+## after the standing sprite's own flip. Exact axis maps (no cos(PI / 2) fuzz): pixel art stays crisp.
+static func _pose(d: int, flip: bool) -> Transform2D:
+	var fx := -1.0 if flip else 1.0
+	match d:
+		2:
+			return Transform2D(Vector2(fx, 0.0), Vector2(0.0, -0.5), Vector2.ZERO)
+		6:
+			return Transform2D(Vector2(fx, 0.0), Vector2(0.0, 0.5), Vector2.ZERO)
+		3, 4, 5:
+			return Transform2D(Vector2(0.0, -fx), Vector2(1.0, 0.0), Vector2.ZERO)
+	return Transform2D(Vector2(0.0, fx), Vector2(-1.0, 0.0), Vector2.ZERO)
+
+## A felled biome tree: its standing sprite `rec` (foot at `foot`, chunk px) through `lin` (_pose), cut into the
+## same tile-row bands as _sliced. lin maps axes to axes, so each band is one sprite strip drawn with that transform.
+static func _posed(rows: Dictionary, rec: Array, foot: Vector2, lin: Transform2D) -> void:
+	if rec.is_empty():
+		return
+	var src: Rect2 = rec[0]
+	var o: Vector2 = rec[1]
+	var loc := Rect2(-o, src.size)                    # sprite px, foot at (0, 0)
+	var box := lin * loc                              # foot-relative bounds of the posed sprite
+	var inv := lin.affine_inverse()
+	var y := foot.y + box.position.y
+	var bottom := foot.y + box.end.y
+	while y < bottom:
+		var r := floori((y - ROW_FOOT - SLICE_DY) / TPX) + 1
+		var y2 := minf(float(r * TPX + ROW_FOOT + SLICE_DY), bottom)
+		var part := (inv * Rect2(box.position.x, y - foot.y, box.size.x, y2 - y)).intersection(loc)
+		if part.has_area():
+			var xf := lin
+			xf.origin = foot - Vector2(0.0, r * TPX + ROW_FOOT)
+			if not rows.has(r):
+				rows[r] = []
+			rows[r].append([Rect2(src.position + part.position + o, part.size), part, xf])
 		y = y2
 
 # --- Pools ---------------------------------------------------------------------------------------------
