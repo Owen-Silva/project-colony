@@ -1154,6 +1154,9 @@ func _refresh_priorities(s) -> void:
 
 # --- Petitions ---------------------------------------------------------------------------------------------------
 
+## The petitions note once the town has a charter: the sim refuses grant / decline then, so the page shows no buttons.
+const PET_CHARTER := "The town has a charter: families bring their needs to the economy now, not by petition."
+
 func _build_petitions(pg: VBoxContainer) -> void:
 	var h := EUI.hbox(pg, 6)
 	EUI.heading(h, "Approval")
@@ -1164,6 +1167,8 @@ func _build_petitions(pg: VBoxContainer) -> void:
 	petitions_note = EUI.note(pg, "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
 	petitions_note.name = "PetitionsNote"
 	petitions_note.clip_text = true
+	petitions_note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	petitions_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	GameTheme.set_min(petitions_note, Vector2(PAGE_ART.x - 8, 0))
 	petitions_box = EUI.scroll(pg, Vector2(0, 160))
 	petitions_box.name = "Petitions"
@@ -1173,10 +1178,15 @@ func _refresh_petitions(s) -> void:
 	approval_bar.value = a
 	_put(approval_label, "%d of 100" % a)
 	var ps := UiApi.petitions(s)
-	var answer := UiApi.petitions_answerable(s)
+	var ch := _is_chartered()
+	var answer := UiApi.petitions_answerable(s) and not ch
 	var days: int = int(UiApi.dc("PROMISE_DAYS", 2))
-	_put(petitions_note, ("Grant: a public site for it goes down now; build it within %d days. Decline: approval falls." % days)
-		if answer else "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	if ch:
+		_put(petitions_note, PET_CHARTER)
+	else:
+		_put(petitions_note, ("Grant: a public site for it goes down now; build it within %d days. Decline: approval falls." % days)
+			if answer else "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	petitions_note.tooltip_text = petitions_note.text
 	var sig := "%s|%s|%d" % [str(ps), str(answer), int(s.day)]
 	if _sig.get("pet", "") == sig:
 		return
