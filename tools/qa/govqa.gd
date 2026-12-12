@@ -28,6 +28,7 @@ const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
 const Gov = preload("res://sim/citizens/gov.gd")
 
@@ -1179,6 +1180,7 @@ func econ_pass() -> void:
 	for p in es.PAGES:
 		if not known_ids.has(String(p[0])):
 			row("UNCLEAR", "econ " + String(p[0]), "page", "covered", "new page not in this harness: shot + layout only")
+	await e_state_firm()                 # lane v021-statefirm (before borrowing drains the treasury Nationalise pays from)
 	await e_cross_budget()
 	await e_borrowing()
 
@@ -1827,3 +1829,181 @@ func e_news() -> void:
 	if not first.is_empty():
 		press(first[0])
 		await settle()
+
+# --- lane v021-statefirm: a fully state-owned company's Jobs / Pay controls (Owen 12-11: "yes") ---------------------
+# Real buttons only: Firm_<id> row, Nationalise, JobsStepper/Plus, PayStepper/Plus, JobsAuto, PayAuto, PrivatiseFirm.
+# One private firm per window size (1024x600, then 1280x720); the window is put back to the run's size afterwards.
+
+func e_state_firm() -> void:
+	var es = main.econ_screen
+	if not es.is_open() or not es.source.layer_running("business"):
+		row("SKIP", "econ statefirm", "page", "business page", "Economy window closed or layer not running")
+		return
+	var size0: Vector2i = root.size
+	var used := {}
+	for sz in [Vector2i(1024, 600), Vector2i(1280, 720)]:
+		root.size = sz
+		await _frames(4)
+		await settle()
+		await _state_firm_case(sz, used)
+	root.size = size0
+	await _frames(4)
+	await settle()
+
+func _sf_pick(pg, used: Dictionary):
+	var snap := _snap()
+	var best = null
+	for f in pg.find_children("Firm_*", "Button", true, false):
+		var id := int(String(f.name).substr(5))
+		if used.has(id) or not f.is_visible_in_tree():
+			continue
+		if EUI.firm_col(snap, id, "state") != 0 or EUI.firm_col(snap, id, "status") != DE.FS_ACTIVE:
+			continue
+		if EUI.firm_col(snap, id, "listed") != 0:
+			continue
+		if best == null or EUI.firm_col(snap, id, "workers") > EUI.firm_col(snap, int(String(best.name).substr(5)), "workers"):
+			best = f
+	return best
+
+## The card's staff and money lines as the page writes them, from the sim's snapshot.
+func _sf_lines(snap: Dictionary, fid: int) -> Array:
+	var wage := EUI.firm_col(snap, fid, "wage")
+	var mkt := EUI.firm_col(snap, fid, "wage_mkt")
+	var vs := (" (%s of market)" % EUI.pct(wage * DE.BP / mkt)) if mkt > 0 and wage > 0 else ""
+	var staff := "Staff %s of %s posts, %s a day%s" % [EUI.num(EUI.firm_col(snap, fid, "workers")),
+		EUI.num(EUI.firm_col(snap, fid, "want")), EUI.money(snap, wage), vs]
+	var mon := "Cash %s, debt %s, payroll %s a day" % [EUI.money(snap, EUI.firm_col(snap, fid, "cash")),
+		EUI.money(snap, EUI.firm_col(snap, fid, "debt")), EUI.money(snap, EUI.firm_col(snap, fid, "payroll"))]
+	return [staff, mon]
+
+func _state_firm_case(sz: Vector2i, used: Dictionary) -> void:
+	var es = main.econ_screen
+	var pg = es.pages.business
+	var where := "econ statefirm %dx%d" % [sz.x, sz.y]
+	await econ_page("business")
+	press(fnd(pg, "View_sectors"))
+	await settle()
+	var img_sz := Vector2i(root.get_texture().get_size())
+	check(img_sz == sz, where, "window", "the window is %dx%d" % [sz.x, sz.y], "%dx%d" % [img_sz.x, img_sz.y])
+	var fb = _sf_pick(pg, used)
+	if fb == null:
+		row("SKIP", where, "Firm_*", "a private, unlisted, running company", "none left")
+		return
+	var fid := int(String(fb.name).substr(5))
+	used[fid] = true
+	press(fb)
+	await settle()
+	# Private: the Jobs/Pay row is not offered; the locked button says why on hover.
+	var lk = fnd(pg, "StateCtlLocked")
+	var ctl = fnd(pg, "StateFirmCtl")
+	var lt := String(lk.tooltip_text) if lk != null else "<missing>"
+	check(lk != null and lk.is_visible_in_tree() and lk.disabled and lt.contains("Nationalise") and
+			(ctl == null or not ctl.is_visible_in_tree()), where, "StateCtlLocked (private)",
+		"no Jobs/Pay row; a disabled 'Jobs & pay' button says why on hover",
+		"visible=%s disabled=%s tip '%s'" % [str(lk != null and lk.is_visible_in_tree()), str(lk != null and lk.disabled),
+		_short(lt)], await shot("statefirm_private_%dx%d" % [sz.x, sz.y]))
+	var nt := String(fnd(pg, "Nationalise").tooltip_text) if fnd(pg, "Nationalise") != null else "<missing>"
+	check(nt.contains("you can then set here"), where, "Nationalise hover", "promises you can then set its jobs and pay",
+		"'%s'" % _short(nt))
+	# Nationalise with the real button.
+	var why := press(fnd(pg, "Nationalise"))
+	await ff(2 * HOUR)
+	var snap := _snap()
+	ctl = fnd(pg, "StateFirmCtl")
+	check(why == "" and EUI.firm_col(snap, fid, "state") == 1 and ctl != null and ctl.is_visible_in_tree() and
+			EUI.firm_col(snap, fid, "ov_jobs") == -1 and EUI.firm_col(snap, fid, "ov_pay") == 0, where, "Nationalise",
+		"firm #%d state-owned, the Jobs/Pay row shows, both on Auto" % fid, "%s state=%d ov_jobs=%d ov_pay=%d row=%s" % [why,
+		EUI.firm_col(snap, fid, "state"), EUI.firm_col(snap, fid, "ov_jobs"), EUI.firm_col(snap, fid, "ov_pay"),
+		str(ctl != null and ctl.is_visible_in_tree())], await shot("statefirm_nationalised_%dx%d" % [sz.x, sz.y]))
+	if EUI.firm_col(snap, fid, "state") != 1 or ctl == null:
+		return
+	var jst = fnd(pg, "JobsStepper")
+	var pst = fnd(pg, "PayStepper")
+	var ja = fnd(pg, "JobsAuto")
+	var pa = fnd(pg, "PayAuto")
+	check(ja != null and pa != null and ja.button_pressed and pa.button_pressed, where, "JobsAuto / PayAuto",
+		"both lit (Auto) after Nationalise", "jobs %s pay %s" % [str(ja != null and ja.button_pressed),
+		str(pa != null and pa.button_pressed)])
+	# Jobs: three presses of + (or - when it is already at the most posts its size allows).
+	var j0: int = int(jst.value)
+	var jmax := EUI.firm_col(snap, fid, "jmax")
+	var jb = fnd(jst, "Plus") if j0 + 3 <= jmax else fnd(jst, "Minus")
+	var jdir := 1 if j0 + 3 <= jmax else -1
+	var jwhy := ""
+	for k in 3:
+		jwhy += press(jb)
+		await _frames(2)
+	var want_j := clampi(j0 + 3 * jdir, 0, jmax)
+	# Pay: two presses of + (5 % each), or - at the 200 % top.
+	var p0: int = int(pst.value)
+	var pdir := 1 if p0 + 2 * CE.STATE_PAY_STEP <= CE.STATE_PAY_MAX else -1
+	var pb = fnd(pst, "Plus") if pdir > 0 else fnd(pst, "Minus")
+	var pwhy := ""
+	for k in 2:
+		pwhy += press(pb)
+		await _frames(2)
+	var want_p := clampi(p0 + 2 * pdir * CE.STATE_PAY_STEP, CE.STATE_PAY_MIN, CE.STATE_PAY_MAX)
+	await ff(2 * HOUR)
+	snap = _snap()
+	var oj := EUI.firm_col(snap, fid, "ov_jobs")
+	var op := EUI.firm_col(snap, fid, "ov_pay")
+	check(jwhy == "" and oj == want_j and EUI.firm_col(snap, fid, "want") == want_j and
+			String(jst.plaque.text) == EUI.num(want_j) and not ja.button_pressed and not ja.disabled, where,
+		"JobsStepper/%s x3" % jb.name, "sim posts = %s (was %s), plaque shows it, Auto unlit" % [EUI.num(want_j), EUI.num(j0)],
+		"%s ov_jobs=%d posts=%d plaque '%s' auto=%s" % [jwhy, oj, EUI.firm_col(snap, fid, "want"), jst.plaque.text,
+		str(ja.button_pressed)])
+	check(pwhy == "" and op == want_p and String(pst.plaque.text) == EUI.pct(want_p) and not pa.button_pressed and
+			not pa.disabled, where, "PayStepper/%s x2" % pb.name, "sim pay order %s (was %s), plaque shows it, Auto unlit" % [
+		EUI.pct(want_p), EUI.pct(p0)], "%s ov_pay=%d plaque '%s' auto=%s status '%s'" % [pwhy, op, pst.plaque.text,
+		str(pa.button_pressed), _short(String(es.status_label.text))])
+	# Step two days: the company keeps the posts and pays the ordered level (or the minimum wage, if that is higher).
+	await ff(2 * Defs.DAY_TICKS)
+	snap = _snap()
+	var wage := EUI.firm_col(snap, fid, "wage")
+	var mkt := EUI.firm_col(snap, fid, "wage_mkt")
+	var wbp := wage * DE.BP / mkt if mkt > 0 else 0
+	var st := EUI.firm_col(snap, fid, "status")
+	var ln := _sf_lines(snap, fid)
+	var sh: String = await shot("statefirm_set_%dx%d" % [sz.x, sz.y])
+	if st == DE.FS_ACTIVE or st == DE.FS_DISTRESS:
+		check(EUI.firm_col(snap, fid, "want") == want_j and EUI.firm_col(snap, fid, "ov_jobs") == want_j, where,
+			"posts after 2 days", "the company still keeps %s posts" % EUI.num(want_j), "posts %d, workers %d, status %d" % [
+			EUI.firm_col(snap, fid, "want"), EUI.firm_col(snap, fid, "workers"), st], sh)
+		check(wbp >= want_p - 300, where, "wage after 2 days", "one worker's day wage >= about %s of market" % EUI.pct(want_p),
+			"%s a day = %s of market %s" % [EUI.money(snap, wage), EUI.pct(wbp), EUI.money(snap, mkt)], sh)
+	else:
+		row("UNCLEAR", where, "after 2 days", "a running company", "status %d (shut or failing): orders not checked" % st, sh)
+	check(String(pg.d_staff.text) == String(ln[0]), where, "staff line",
+		"card = sim: '%s'" % ln[0], "'%s'" % pg.d_staff.text, sh)
+	check(String(pg.d_money.text) == String(ln[1]), where, "money line", "card = sim: '%s'" % ln[1], "'%s'" % pg.d_money.text, sh)
+	var tip := String(jst.plus.tooltip_text)
+	check(tip.contains("own cash") and tip.contains("bankrupt"), where, "JobsStepper hover",
+		"says it pays from its own cash and what happens if it runs out", "'%s'" % _short(tip))
+	layout(where + " card", pg.d_box.get_parent(), es.panel)
+	# Auto with the real buttons: both orders cleared in the sim.
+	var jaw := press(ja)
+	await _frames(2)
+	var paw := press(pa)
+	await ff(2 * HOUR)
+	snap = _snap()
+	check(jaw == "" and paw == "" and EUI.firm_col(snap, fid, "ov_jobs") == -1 and EUI.firm_col(snap, fid, "ov_pay") == 0 and
+			ja.button_pressed and pa.button_pressed, where, "JobsAuto + PayAuto", "both orders back to Auto in the sim, buttons lit",
+		"%s%s ov_jobs=%d ov_pay=%d lit %s/%s" % [jaw, paw, EUI.firm_col(snap, fid, "ov_jobs"), EUI.firm_col(snap, fid, "ov_pay"),
+		str(ja.button_pressed), str(pa.button_pressed)], await shot("statefirm_auto_%dx%d" % [sz.x, sz.y]))
+	# Set one order again, then Privatise with the real button: it is private and both settings are Auto.
+	var pf = fnd(pg, "PrivatiseFirm")
+	if pf == null or not pf.is_visible_in_tree() or pf.disabled:
+		row("SKIP", where, "PrivatiseFirm", "Privatise offered", "hidden or disabled")
+		return
+	press(fnd(jst, "Plus") if int(jst.value) < jmax else fnd(jst, "Minus"))
+	await ff(2 * HOUR)
+	var oj1 := EUI.firm_col(_snap(), fid, "ov_jobs")
+	var ptip := String(pf.tooltip_text)
+	var pfw := press(pf)
+	await ff(2 * HOUR)
+	snap = _snap()
+	check(pfw == "" and oj1 >= 0 and EUI.firm_col(snap, fid, "state") == 0 and EUI.firm_col(snap, fid, "ov_jobs") == -1 and
+			EUI.firm_col(snap, fid, "ov_pay") == 0 and ptip.contains("back to Auto"), where, "PrivatiseFirm",
+		"private again; the jobs order (set to %d) is cleared to Auto; the hover said so" % oj1,
+		"%s state=%d ov_jobs=%d ov_pay=%d tip '%s'" % [pfw, EUI.firm_col(snap, fid, "state"), EUI.firm_col(snap, fid, "ov_jobs"),
+		EUI.firm_col(snap, fid, "ov_pay"), _short(ptip)], await shot("statefirm_privatised_%dx%d" % [sz.x, sz.y]))

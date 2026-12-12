@@ -489,7 +489,7 @@ func _detail() -> void:
 			"yourself.") % d_name.text
 	# v021-statefirm: the promise is real again (the detail card's Jobs and Pay controls)
 	nat_btn.tooltip_text = ("The state buys out %s's private owners at its fair value plus 15%%. Its profits then go to " +
-		"the treasury, and you can then set its jobs and pay here.") % d_name.text
+		"the treasury; it keeps running as a company with its own jobs and wages, which you can then set here.") % d_name.text
 	if bldg >= 0:
 		priv_btn.tooltip_text = ("Sell %s to private owners. The treasury gets the price; the jobs stay, and your jobs " +
 			"and pay settings go back to Auto.") % d_name.text
