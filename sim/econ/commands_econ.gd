@@ -55,6 +55,11 @@ static func cancel_contract(t: int, cid: int) -> Dictionary:
 static func privatize(t: int, bldg: int) -> Dictionary:
 	return {"type": "econ_privatize", "tick": t, "bldg": bldg}
 
+## Lane v021-govfix G4: sell the state's stake in company fid (a state company with no public building): the same
+## command type with bldg -1 and the company's fid.
+static func privatize_firm(t: int, fid: int) -> Dictionary:
+	return {"type": "econ_privatize", "tick": t, "bldg": -1, "fid": fid}
+
 static func nationalize(t: int, fid: int) -> Dictionary:
 	return {"type": "econ_nationalize", "tick": t, "fid": fid}
 
@@ -202,7 +207,10 @@ static func validate(c: Dictionary) -> String:
 			if not _range(c, "cid", 0, 1 << 40):
 				return "Bad contract."
 		"econ_privatize":
-			if not _range(c, "bldg", 0, 1 << 40):
+			if c.has("fid"):
+				if not _range(c, "fid", 0, 1 << 40) or int(c.get("bldg", -1)) != -1:
+					return "Bad company."
+			elif not _range(c, "bldg", 0, 1 << 40):
 				return "Bad building."
 		"econ_nationalize":
 			if not _range(c, "fid", 0, 1 << 40):

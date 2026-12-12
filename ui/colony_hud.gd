@@ -99,6 +99,7 @@ var _tick_next := 0
 var _tick_dirty := 0
 var _tick_hover := false
 var _pin_box: HBoxContainer
+var _pin_div: ColorRect              # lane v021-govfix F4: between the pins and the scroll (shows with the pins)
 var _pins: Array = []                # [chip, icon, count] x PIN_MAX
 var _pin_more: Label
 var pinned: Array = []               # resources pinned now (tests)
@@ -300,6 +301,15 @@ func _build_resource_bar() -> void:
 	_pin_more.add_theme_color_override("font_color", DOWN)
 	_pin_more.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_pin_more.visible = false
+	# lane v021-govfix F4: a thin divider (with the box's gap each side) so the pinned shortages read apart from the
+	# scrolling window instead of running into its first item.
+	_pin_div = ColorRect.new()
+	_pin_div.name = "PinDivider"
+	_pin_div.color = Color(DOWN, 0.45)
+	_pin_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pin_div.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_min(_pin_div, Vector2(1, TICK_ICON))
+	_pin_box.add_child(_pin_div)
 	_tick_slot = Control.new()
 	_tick_slot.name = "TickerSlot"
 	_tick_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE

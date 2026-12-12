@@ -71,13 +71,17 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 			if nm in ["Government", "People"]:
 				# these two leave room beside the menu bar at both sizes: the toast must show, not wait
 				t.check(m.hud.toast_box.visible, "%s %s: toast held back though there is room beside the bar" % [vp, nm])
-			if not m.hud.toast_box.visible:
-				# no free spot round this window: the toast waits, then shows once the window closes
-				print("toast-screens %s %s: waits (window %s)" % [vp, nm, panel])
+			t.check(m.hud.toast_box.visible, "%s %s: toast hidden while the window is open" % [vp, nm])
+			if m.hud.toast_over:
+				# lane v021-govfix G11: no free spot round this window: the toast shows at once on the window's top
+				# edge (never waits hidden until it closes: a refused press read as a silent no-op)
+				print("toast-screens %s %s: over the window's top (window %s, toast %s)" % [vp, nm, panel, toast])
+				t.check(toast.position.y >= panel.position.y and toast.position.y <= panel.position.y + 8.0 * GameTheme.ui_scale,
+					"%s %s: toast %s not on the window's top edge %s" % [vp, nm, toast, panel])
+				t.check(absf(toast.get_center().x - vp.x * 0.5) <= 1.0, "%s %s: toast %s not centred" % [vp, nm, toast])
+				t.check(toast.position.x >= 0 and toast.position.y >= 0 and toast.end.x <= vp.x and toast.end.y <= vp.y,
+					"%s %s: toast %s off screen" % [vp, nm, toast])
 				scr.close()
-				m.hud.set_status(m.hud.status_label.text)
-				_settle(m, scr)
-				t.check(m.hud.toast_box.visible and m.hud._toast_label.text == MSG, "%s %s: the held toast never showed" % [vp, nm])
 				continue
 			print("toast-screens %s %s: toast %s window %s" % [vp, nm, toast, panel])
 			# the title / tab row = the panel's top 70 art px; the toast stays off the whole panel

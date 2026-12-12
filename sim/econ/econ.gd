@@ -553,6 +553,8 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 		"econ_cancel_contract":
 			contracts.cancel(int(c.cid))
 		"econ_privatize":
+			if c.has("fid"):   # lane v021-govfix G4: a state company's stake (CE.privatize_firm)
+				return gov.privatize_firm(int(c.fid), _by(c))
 			return gov.privatize(int(c.bldg), _by(c))
 		"econ_nationalize":
 			return gov.nationalize(int(c.fid), _by(c))

@@ -129,6 +129,10 @@ func scene_test_topbar_shortage_pinned_red(t) -> void:
 	var col: Color = hud._pins[0][2].get_theme_color("font_color")
 	t.check(col.r > 0.6 and col.g < 0.3 and col.b < 0.3, "pin count not red: %s" % col)
 	t.check(hud._pin_box.get_index() < hud._tick_slot.get_index(), "pins not left of the scroll")
+	# lane v021-govfix F4: a divider ends the pin box, so a gap + line separates the pins from the scrolling window.
+	t.check(hud._pin_div != null and hud._pin_div.get_parent() == hud._pin_box
+		and hud._pin_div.get_index() == hud._pin_box.get_child_count() - 1 and hud._pin_div.visible,
+		"pin divider missing or not last in the pin box")
 	t.check(hud._tick_row.tooltip_text.contains("Stone"), "row hover does not name the shortage: '%s'" % hud._tick_row.tooltip_text)
 	# food under a meal for everyone pins food
 	s.colony.stock[R.FOOD] = 0

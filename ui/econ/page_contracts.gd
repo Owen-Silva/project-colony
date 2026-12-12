@@ -21,6 +21,7 @@ var lock_label: Label
 var take_btn: Button
 var list: VBoxContainer
 var summary: Label
+const SUMMARY_TIP := "Committed = budgets of open contracts + the unpaid part of signed ones.\nA new post needs the treasury (plus what the bank will lend) to cover it."
 
 var f_kind := "build"      # form kind: "build" | "supply"
 var kind_btns := {}        # "build"/"supply" -> Button
@@ -85,8 +86,9 @@ func build() -> void:
 	_build_auto(right)
 	summary = EUI.note(right, "")
 	summary.clip_text = true
+	summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS   # lane v021-govfix G7: never a hard clip
 	summary.mouse_filter = Control.MOUSE_FILTER_PASS
-	summary.tooltip_text = "Committed = budgets of open contracts + the unpaid part of signed ones.\nA new post needs the treasury (plus what the bank will lend) to cover it."
+	summary.tooltip_text = SUMMARY_TIP
 	_set_kind("build")
 	_show_section("open")
 
@@ -193,8 +195,10 @@ func update(s: Dictionary) -> void:
 		(sec_btns[id] as Button).text = "%s %d" % [String(id).capitalize(), int(n[id])]
 	var gov: Dictionary = s.get("gov", {})
 	var owed := int(c.get("owed", 0))
-	summary.text = "Committed %s of %s treasury%s" % [money_short(int(c.get("committed", 0))), money_short(int(gov.get("cash", 0))),
+	# lane v021-govfix G7: the currency once ("Committed 170 of 166k PTR"); the full line on hover if it still trims
+	summary.text = "Committed %s of %s%s" % [EUI.money_short({}, int(c.get("committed", 0))), money_short(int(gov.get("cash", 0))),
 		(", owed " + money_short(owed)) if owed > 0 else ""]
+	summary.tooltip_text = "%s in the treasury.\n%s" % [summary.text, SUMMARY_TIP]
 	if not _form_ready:
 		_form_ready = true
 		_reestimate()

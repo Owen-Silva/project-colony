@@ -1378,13 +1378,13 @@ func apply_command(cmd: Dictionary) -> String:
 ## Lane charter-handover: the citizens levers the money economy replaced, refused with where to go instead.
 func _charter_refusal(t: String, law: String) -> String:
 	if t == "cit_law" and law == "rations":
-		return "The town has a charter: the economy feeds people now. Set unemployment benefits (set_benefit) instead of rations."
+		return "The town has a charter: the economy feeds people now. Set the unemployment benefit in Economy, Taxes & levers, instead of rations."
 	if t == "cit_law" and law == "levy":
-		return "The town has a charter: the economy collects taxes now. Set the tax rates (set_tax) instead of the levy."
+		return "The town has a charter: the economy collects taxes now. Set the tax rates in Economy, Taxes & levers, instead of the levy."
 	if t == "cit_law" and law == "shelter_grant":
-		return "The town has a charter: the economy builds homes now. Subsidise housing (set_subsidy) instead of the shelter grant."
+		return "The town has a charter: the economy builds homes now. Subsidise housing in Economy, Taxes & levers, instead of the shelter grant."
 	if t == "cit_bounty" and str(law) != "cancel":
-		return "The town has a charter: the economy buys goods now. Subsidise the good (set_subsidy) instead of a bounty."
+		return "The town has a charter: the economy buys goods now. Subsidise the good in Economy, Taxes & levers, instead of a bounty."
 	if t == "cit_petition":
 		return "The town has a charter: families bring their needs to the economy now, not by petition."
 	return ""

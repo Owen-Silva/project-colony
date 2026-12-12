@@ -33,6 +33,7 @@ var _menu_note: Label
 var _toast := ""
 var _clock_hud                     # ui/survival_hud.gd (found by card_rect()), for the toast
 var _toast_until := 0
+var toast_over := false           # lane v021-govfix G11: the toast sits on an open window's top edge (no free spot round it)
 var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
 var _toast_label: Label
 var _toast_row: HBoxContainer    # _toast_label, then (roster news only) the coloured word labels
@@ -421,6 +422,7 @@ func _place_toast() -> void:
 		return
 	var k := GameTheme.ui_scale
 	var view := _view()
+	_fit_toast_width(view.x, k)
 	var sz := toast_box.get_combined_minimum_size()
 	toast_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
@@ -466,21 +468,58 @@ func _place_toast() -> void:
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
 	var screens := open_screen_rects()
+	toast_over = false
 	if screens.is_empty():
 		pos = _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)], sz,
 			keep_off, Vector2(pos.x, below))
 	else:
 		pos = _toast_below_screens(screens, sz, keep_off, view, k)
-		if pos.x < 0.0:                  # no free spot round the window: the toast waits until it closes
-			toast_box.visible = false
-			_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
-			return
+		if pos.x < 0.0:
+			# lane v021-govfix G11: no free spot round the window (the Government / Economy window at 1280x720): the
+			# toast draws over the window's top edge (this layer is above the screens) instead of waiting hidden
+			# until it closes, so a refused press is never a silent no-op on screen.
+			pos = toast_over_screens(screens, sz, view, k)
+			toast_over = true
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
 		_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
 		return
 	toast_box.position = pos
 	toast_box.size = sz
+
+## Lane v021-govfix2 G11: a toast wider than the screen (the charter's refusal at 1280x720 was 1372 px on a 1280 px
+## view and ran off the right edge) wraps onto more lines inside the view instead. Acts on change only.
+func _fit_toast_width(view_w: float, k: float) -> void:
+	var w := 0.0
+	if _toast_label.visible and _toast_label.text != "":
+		var font := _toast_label.get_theme_font(&"font")
+		var fs := _toast_label.get_theme_font_size(&"font_size")
+		var natural := font.get_string_size(_toast_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x if font != null else 0.0
+		var pad := 0.0
+		var sb := toast_box.get_theme_stylebox(&"panel")
+		if sb != null:
+			pad = sb.get_minimum_size().x
+		w = toast_wrap_w(natural, pad, view_w, k)
+	if _toast_label.custom_minimum_size.x != w:
+		_toast_label.autowrap_mode = TextServer.AUTOWRAP_OFF if w <= 0.0 else TextServer.AUTOWRAP_WORD_SMART
+		_toast_label.custom_minimum_size.x = w
+
+## The toast label's wrap width in screen px: 0 = one line (it fits: text + the bubble's padding within the view less
+## a 4 art px margin each side), else the widest the text may be so the bubble fits on screen.
+static func toast_wrap_w(natural_w: float, pad: float, view_w: float, k: float) -> float:
+	var room := view_w - 8.0 * k - pad
+	if natural_w <= room:
+		return 0.0
+	return floorf(maxf(room, 40.0 * k))
+
+## Lane v021-govfix G11: the toast's spot when nothing round the open windows is free: centred, just inside the
+## top edge of the highest window (on screen).
+static func toast_over_screens(screens: Array, sz: Vector2, view: Vector2, k: float) -> Vector2:
+	var high := view.y
+	for r: Rect2 in screens:
+		high = minf(high, r.position.y)
+	var y := clampf(high + 4 * k, 0.0, maxf(0.0, view.y - sz.y))
+	return Vector2(maxf(0.0, floorf((view.x - sz.x) * 0.5)), y)
 
 ## Lane polish (10b): the right-click area menu's card (ui/area_menu.gd, owned by main's selection layer) while it is
 ## open, as a screen rect; else empty.

@@ -100,6 +100,7 @@ func build() -> void:
 	d_name = EUI.heading(nh, "")
 	d_name.clip_text = true
 	d_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	d_name.mouse_filter = Control.MOUSE_FILTER_PASS   # lane v021-govfix G10: the full name on hover when trimmed
 	GameTheme.set_min(d_name, Vector2(170, 0))
 	d_sub = EUI.cell(nh, "", 104)
 	d_sub.add_theme_color_override(&"font_color", EUI.MUTED)
@@ -171,8 +172,13 @@ func _market(s: Dictionary) -> void:
 	(jm.unemp as Label).add_theme_color_override(&"font_color", EUI.BAD if u_bp >= 800 else (EUI.GOOD if u_bp < 400 else P.UI_TEXT))
 	_put(jm.vac, "Vacancies %s" % EUI.num(_sum(vac_c)),
 		"Jobs companies are trying to fill.\n%s\nVacancies while people are unemployed = the wrong skills or too low a wage." % _by_class(vac_c))
-	_put(jm.pub, "Public jobs %s" % EUI.num(_sum(pub_c)),
-		"Jobs in government buildings, paid from the treasury.\n%s\nPublic wage a day: %s." % [_by_class(pub_c), _wages(pw)])
+	# lane v021-govfix G5: the header counts filled public jobs (labor), the rows list each building's posts: say both
+	var posts := 0
+	for row in gov.get("pub_jobs", []):
+		posts += _at(row, 2) + _at(row, 3) + _at(row, 4)
+	_put(jm.pub, "Public jobs %s of %s" % [EUI.num(_sum(pub_c)), EUI.num(posts)],
+		("Jobs in government buildings, paid from the treasury: %s filled of the %s posts the public buildings list " +
+		"below.\n%s\nPublic wage a day: %s.") % [EUI.num(_sum(pub_c)), EUI.num(posts), _by_class(pub_c), _wages(pw)])
 	var f: Dictionary = s.get("firms", {})
 	var st = f.get("status", [])
 	var cnt := [0, 0, 0, 0, 0, 0]
@@ -328,6 +334,7 @@ func _row(f: Dictionary, i: int) -> void:
 	rows_box.add_child(b)
 	b.set_pressed_no_signal(fid == sel_fid)
 	b.pressed.connect(func(): _select(fid))
+	b.tooltip_text = _name(f, i)   # govfix2 G10: a long name ends in "..." in its column; the row's hover shows it whole
 	row_btns[fid] = b
 	var h := EUI.hbox(b, COL_SEP)
 	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -392,6 +399,7 @@ func _detail() -> void:
 	var state := _col(f, "state", i) == 1
 	var bldg := _col(f, "bldg", i) if f.has("bldg") else -1
 	d_name.text = _name(f, i)
+	d_name.tooltip_text = d_name.text
 	d_sub.text = "%s, level %d" % [EUI.sector_name(_col(f, "kind", i)), _col(f, "level", i)]
 	d_status.text = "Status: %s" % _status_name(st)
 	d_status.add_theme_color_override(&"font_color", _status_col(st))
@@ -411,9 +419,20 @@ func _detail() -> void:
 	else:
 		d_owner.text = "Private" + (", listed on the exchange" if listed else "")
 	nat_btn.visible = not state and st != DE.FS_FREE and st != DE.FS_LIQUIDATING
-	priv_btn.visible = state and bldg >= 0
-	nat_btn.tooltip_text = "The state buys %s out; from then on you set its jobs and wages like any public building." % d_name.text
-	priv_btn.tooltip_text = "Sell %s to private owners. The treasury gets the price; the jobs stay." % d_name.text
+	# lane v021-govfix G4: every state company offers Privatise (a public building's company sells the building; any
+	# other sells the state's stake back at fair value). A listed one's state shares sell on the Exchange page.
+	priv_btn.visible = state and st != DE.FS_FREE and st != DE.FS_LIQUIDATING
+	priv_btn.disabled = bldg < 0 and listed
+	# lane v021-govfix G12: only what nationalize does (the stake; jobs and wages stay the company's own)
+	nat_btn.tooltip_text = ("The state buys out %s's private owners at its fair value plus 15%%. Its profits then go to " +
+		"the treasury; it keeps running as a company with its own jobs and wages.") % d_name.text
+	if bldg >= 0:
+		priv_btn.tooltip_text = "Sell %s to private owners. The treasury gets the price; the jobs stay." % d_name.text
+	elif listed:
+		priv_btn.tooltip_text = "%s is listed: sell the state's shares on the Exchange page." % d_name.text
+	else:
+		priv_btn.tooltip_text = ("Sell the state's stake in %s back to private owners at its fair value. The treasury " +
+			"gets the price; the company, its jobs and its wages stay.") % d_name.text
 	if nat_btn.visible:
 		d_note.text = "state buys the owners out"
 	elif priv_btn.visible:
@@ -430,9 +449,15 @@ func _nationalise() -> void:
 	_act(CE.nationalize(tick(), sel_fid), "Nationalising %s." % nm)
 
 func _privatise_selected() -> void:
-	var b := EUI.firm_col(snap, sel_fid, "bldg") if sel_fid >= 0 else -1
+	if sel_fid < 0:
+		return
+	var f: Dictionary = snap.get("firms", {})
+	var b := EUI.firm_col(snap, sel_fid, "bldg") if f.has("bldg") else -1
+	var nm := EUI.firm_name(snap, sel_fid)
 	if b >= 0:
-		_act(CE.privatize(tick(), b), "Selling %s to private owners." % EUI.firm_name(snap, sel_fid))
+		_act(CE.privatize(tick(), b), "Selling %s to private owners." % nm)
+	else:
+		_act(CE.privatize_firm(tick(), sel_fid), "Selling the state's stake in %s to private owners." % nm)   # G4
 
 func _act(cmd: Dictionary, msg: String) -> void:
 	var free := owner_of(cmd).is_empty()
