@@ -26,6 +26,8 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const News = preload("res://sim/econ/news.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
+const OP = preload("res://tests/test_oldsave_pubpay.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 
 const CHUNK := 900
 const SETTLE_S := 0.6                    # > the screens' POLL_S (0.25 s)
@@ -346,6 +348,7 @@ func _run() -> void:
 	await t_pay_back()
 	await t_deficit_day()
 	q1_evidence("end")
+	await t_old_save()
 	_finish()
 
 func _finish() -> void:
@@ -818,3 +821,145 @@ func t_deficit_day() -> void:
 	check(String(g.crew_cost.text) == want, where, "CrewCost (Works crew)", "'%s' (sim crew_wage_day)" % want, "'%s'" % g.crew_cost.text, sh)
 	await key(KEY_ESCAPE)
 	await settle()
+
+# --- Lane v021-oldpay: an old save's invisible public payroll -------------------------------------------------------
+## Owen's world (dev build e75c1407, before the crew sync) keeps the camp's handover row (607 posts) and ~315 state
+## workers nobody sees: the Spending tooltip said "Public wages 98,518 a year" with Places 0 / Hired 10. Here the
+## running town is put into that state through the save path (tests/test_oldsave_pubpay._old_dict: the brief's numbers,
+## never Owen's file), written as a save file and opened with the game's own Load (main.load_game). Then, with the real
+## controls: Economy > Taxes & levers, the Spending cell's hover text against the sim's spend_rate wage_public, the
+## Works crew tab, at the load, after the first sunrise (the crew's bill), and after the crew is fired (Fire all
+## building staff + Fire all) down to 0.
+
+func econ_pub(where: String) -> Dictionary:
+	var e = econ()
+	var wd: Dictionary = e.gov.crew_wage_day()
+	var x := {"crew": s.colony.cit.crew_ids().size(), "posts": int(wd.posts), "heads": int(wd.heads), "bill": int(wd.bill),
+		"paid": int(e.ledger.flow(DE.Tag.WAGE_PUBLIC, DE.PER_PREV_DAY)),
+		"rate": int((bud().spend_rate as Dictionary).get("wage_public", 0)), "day": eday(), "ledger": e.ledger.check().size()}
+	print("GOVBQ OLDPAY %s | %s" % [where, x])
+	return x
+
+## The Spending cell's hover text (the tooltip the cell shows): its "Public wages" line must be the sim's yearly rate.
+func check_pubwage(where: String) -> void:
+	var pg = lev()
+	var cell: Control = pg.budget_cells.spend
+	main.mouse_override = cell.get_global_rect().get_center()     # the pointer on the cell, as a hover
+	await settle()
+	var wp := int((bud().spend_rate as Dictionary).get("wage_public", 0))
+	var tip := String(cell.tooltip_text)
+	var line := ""
+	for l in tip.split("\n"):
+		if String(l).strip_edges().begins_with("Public wages:"):
+			line = String(l).strip_edges()
+	var want: String = "Public wages: " + String(pg.money(wp))
+	check(line == want or (wp == 0 and line == ""), where, "hover Spending: Public wages a year", "'%s' (sim spend_rate wage_public)" %
+		want, "'%s'" % line)
+	main.mouse_override = Vector2(4, 4)
+
+func check_crew_tab(where: String, nm: String) -> String:
+	await open_gov()
+	await gov_tab("crew")
+	var g = gov()
+	var e = econ()
+	var cr: Dictionary = UiApi.crew(s)
+	var wd: Dictionary = e.gov.crew_wage_day()
+	var want: String = GovScreen.crew_money_text(int(cr.hired), wd.cls, Callable(e.currency, "format"))
+	var sh: String = await shot(nm)
+	check(String(g.crew_cost.text) == want, where, "CrewCost (Works crew)", "'%s' (sim crew_wage_day)" % want, "'%s'" % g.crew_cost.text, sh)
+	var ws: String = GovScreen.crew_status_text(int(cr.slots), int(cr.places), int(cr.hired), bool(cr.get("money", false)))
+	check(String(g.crew_status.text) == ws, where, "Works crew status", "'%s' (sim slots %d places %d hired %d)" % [ws,
+		int(cr.slots), int(cr.places), int(cr.hired)], "'%s'" % g.crew_status.text, sh)
+	await key(KEY_ESCAPE)
+	await settle()
+	return sh
+
+func levers_pub(where: String, nm: String) -> void:
+	await open_econ()
+	await econ_page("levers")
+	check_strip(where)
+	await check_pubwage(where)
+	await shot(nm)
+	await key(KEY_ESCAPE)
+	await settle()
+
+## Steps to the next sunrise (the crew sync) and on to the start of the next economy day, so yesterday's WAGE_PUBLIC
+## is a whole day after the sync.
+func past_sunrise() -> void:
+	var d0: int = int(s.colony.cit_host.cit_day())
+	await step_until(func(): return int(s.colony.cit_host.cit_day()) > d0, 2 * Defs.DAY_TICKS)
+	var e0 := eday()
+	await step_until(func(): return eday() > e0 and int(econ().phase_next) == 0 and eh() % DE.HOURS_PER_DAY == 1,
+		2 * Defs.DAY_TICKS)
+
+func t_old_save() -> void:
+	var where := "old save"
+	# Places 0 first (Owen pressed Fire all): the crew keeps the building staff's places.
+	await open_gov()
+	await gov_tab("crew")
+	var why := press(fnd(gov().pages.crew, "CrewFireAll"))
+	await settle()
+	row("PASS" if why == "" else "FAIL", where, "CrewFireAll", "places 0 set", "%s slots %d" % [why, int(UiApi.crew(s).get("slots", -1))])
+	await key(KEY_ESCAPE)
+	await settle()
+	await past_sunrise()
+	var o: Dictionary = OP._old_dict(s)
+	var path := out.path_join("oldpay_%s.json" % tag)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"format": SaveSystem.SAVE_FORMAT, "version": SaveSystem.SAVE_VERSION,
+		"settings_version": 0, "sim": o.d}))
+	f.close()
+	var ok: bool = main.load_game(path)
+	s = main.sim
+	s.paused = true
+	await settle()
+	var l := econ_pub("loaded")
+	check(ok and int(l.heads) == 315 and int(l.ledger) == 0, where, "Load (main.load_game) of the old state",
+		"315 public heads on %d+ posts, ledger sums" % 607, "loaded=%s heads %d posts %d crew %d ledger %d" % [str(ok), int(l.heads),
+		int(l.posts), int(l.crew), int(l.ledger)])
+	sim_line("old save loaded")
+	await levers_pub(where + " loaded", "oldpay_loaded_levers")
+	await check_crew_tab(where + " loaded", "oldpay_loaded_crew")
+	# The first sunrise: the rows follow the crew; the state keeps (and staffs) only the crew's posts.
+	await past_sunrise()
+	var a := econ_pub("sunrise 1")
+	var sc: int = int(s.colony.cit_host.pub_jobs_scale())
+	check(int(a.posts) == int(a.crew) * sc and int(a.heads) == int(a.posts) and int(a.ledger) == 0, where + " sunrise 1",
+		"the next sunrise", "posts = crew x %d, heads = posts (the crew's posts filled)" % sc, "crew %d posts %d heads %d ledger %d" % [
+		int(a.crew), int(a.posts), int(a.heads), int(a.ledger)])
+	check(int(a.bill) > 0 and absi(int(a.paid) - int(a.bill)) <= int(a.bill) / 10, where + " sunrise 1", "WAGE_PUBLIC yesterday",
+		"~ the crew bill %s" % fmt(int(a.bill)), "paid %s, rate %s a year" % [fmt(int(a.paid)), fmt(int(a.rate))])
+	await levers_pub(where + " sunrise 1", "oldpay_sunrise1_levers")
+	await check_crew_tab(where + " sunrise 1", "oldpay_sunrise1_crew")
+	# The crew goes: Fire all building staff, then the next sunrise.
+	await open_gov()
+	await gov_tab("crew")
+	var why2 := press(gov().pub_fire_all)
+	await settle()
+	await key(KEY_ESCAPE)
+	await settle()
+	await past_sunrise()
+	await past_sunrise()
+	var z := econ_pub("crew gone")
+	check(why2 == "" and int(z.crew) == 0 and int(z.posts) == 0 and int(z.heads) == 0 and int(z.paid) == 0 and int(z.ledger) == 0,
+		where + " crew gone", "PubFireAll + 2 sunrises", "crew 0, posts 0, heads 0, WAGE_PUBLIC 0", "%s crew %d posts %d heads %d paid %s ledger %d" % [
+		why2, int(z.crew), int(z.posts), int(z.heads), fmt(int(z.paid)), int(z.ledger)])
+	await levers_pub(where + " crew gone", "oldpay_gone_levers")
+	await check_crew_tab(where + " crew gone", "oldpay_gone_crew")
+	# The yearly rate trails the closed days (budget: up to YEAR_DAYS x 2); step days until it is 0 (first size only).
+	if tag != "1280x720":
+		row("SKIP", where + " rate to 0", "days", "the yearly rate reaches 0", "stepped at 1280x720 only (time)")
+		return
+	var prev := int(z.rate)
+	var mono := true
+	var n := 0
+	while n < 2 * DE.YEAR_DAYS + 2 and int(econ_pub("rate day %d" % n).rate) > 0:
+		await past_sunrise()
+		var r: int = int((bud().spend_rate as Dictionary).get("wage_public", 0))
+		if r > prev:
+			mono = false
+		prev = r
+		n += 1
+	check(prev == 0 and mono, where + " rate to 0", "days stepped", "the yearly Public wages rate falls to 0, never rising",
+		"rate %s after %d more day(s) (monotone %s)" % [fmt(prev), n, str(mono)])
+	await levers_pub(where + " rate 0", "oldpay_rate0_levers")
