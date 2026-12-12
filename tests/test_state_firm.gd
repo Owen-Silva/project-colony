@@ -15,6 +15,8 @@ func _new(seed: int = 7, pop: int = 2000) -> Array:
 	var e = Econ.new()
 	e.debug_checks = true
 	e.charter(host.colony.econ_charter_input(), 0)
+	# The stub starts with only public jobs. Give the first building a private firm before hiring.
+	e.gov.privatize(int(e.gov.pub_jobs[0][0]))
 	return [e, host]
 
 func _days(e, host, n: int) -> void:
