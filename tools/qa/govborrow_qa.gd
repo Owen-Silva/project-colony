@@ -1142,8 +1142,11 @@ func t_spend_raise(where: String) -> void:
 		"%s/%s/%s wage %s -> %s a day" % [why, why2, why3, fmt(w0), fmt(w1)])
 	await key(KEY_ESCAPE)
 	await settle()
-	await ff(Defs.DAY_TICKS / 4)
-	await to_hour_of_day(2)
+	# The public payroll runs early in the econ day (hour 1) and the rate counts closed days only: the raise (made after
+	# today's payroll) is paid at tomorrow's payroll and shows once tomorrow closes, so step past two day ends.
+	for _d in 2:
+		await ff(Defs.DAY_TICKS / 4)
+		await to_hour_of_day(2)
 	sim_line(where + " a day later")
 	await econ_page("levers")
 	var after: Dictionary = await check_spendlist(where + " a day later", "spendlist_raised")
