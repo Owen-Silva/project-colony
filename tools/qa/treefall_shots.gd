@@ -149,10 +149,9 @@ func _shot(name: String, p: Vector2i, h: Vector2i) -> void:
 	await RenderingServer.frame_post_draw
 	var img: Image = root.get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [out, name])
-	# crop around the tree's foot on screen (break_fx's own world -> local map, then its canvas transform)
+	# crop around the tree's foot on screen (main.tile_to_screen gives the tile centre; the foot is 10 px lower)
 	var z: float = root.get_viewport().get_canvas_transform().x.x
-	var bf = main.break_fx
-	var c: Vector2 = bf.get_global_transform_with_canvas() * bf._local(float(p.x * TPX + 16), float(p.y * TPX + 26))
+	var c: Vector2 = main.tile_to_screen(p) + Vector2(0, 10) * z
 	var rc := Rect2i(Vector2i(c) - Vector2i(180, 150), Vector2i(360, 240)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
 	if rc.has_area():
 		var cr := img.get_region(rc)
