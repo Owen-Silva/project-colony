@@ -93,6 +93,9 @@ func test_crew_hint_text(t) -> void:
 func test_crew_layout_and_warn(t) -> void:
 	t.check(GovScreen.pub_scroll_h(1) == 15 and GovScreen.pub_scroll_h(3) == 47 and GovScreen.pub_scroll_h(9) == 47,
 		"rows 1/3/9 -> %d/%d/%d" % [GovScreen.pub_scroll_h(1), GovScreen.pub_scroll_h(3), GovScreen.pub_scroll_h(9)])
+	# lane v021-govfix2: sized from the drawn row (a themed 30 px row + 1 px gap), never shorter than the 16 px floor
+	t.check(GovScreen.pub_scroll_h(1, 31) == 30 and GovScreen.pub_scroll_h(3, 31) == 92 and GovScreen.pub_scroll_h(2, 9) == 31,
+		"drawn rows 1/3 -> %d/%d, floor -> %d" % [GovScreen.pub_scroll_h(1, 31), GovScreen.pub_scroll_h(3, 31), GovScreen.pub_scroll_h(2, 9)])
 	t.check(not GovScreen.crew_money_short(500, 400) and not GovScreen.crew_money_short(400, 400), "treasury covers the bill")
 	t.check(GovScreen.crew_money_short(399, 400), "treasury short of the bill")
 	t.check(not GovScreen.crew_money_short(0, 0), "no bill: never red")
@@ -136,6 +139,10 @@ func test_toast_over_screens(t) -> void:
 	t.check(p == Vector2(440, 98), "centred on the highest top edge + 4k: %s" % p)
 	var q: Vector2 = HUD.toast_over_screens([Rect2(0, 710, 100, 10)], sz, view, 2.0)
 	t.check(q.y + sz.y <= view.y, "kept on screen: %s" % q)
+	# lane v021-govfix2: a toast wider than the view wraps to fit (the charter refusal was 1372 px on 1280)
+	t.check(HUD.toast_wrap_w(600.0, 20.0, 1280.0, 2.0) == 0.0, "fits: one line")
+	var w: float = HUD.toast_wrap_w(1350.0, 20.0, 1280.0, 2.0)
+	t.check(w > 0.0 and w + 20.0 + 16.0 <= 1280.0, "too wide: wraps inside the view (%s)" % w)
 
 func test_law_effect_text(t) -> void:
 	t.check(GovScreen.law_effect("work_day", "short") == "Short: 85% work output, families like it more (approval +5)", GovScreen.law_effect("work_day", "short"))

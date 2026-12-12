@@ -334,6 +334,7 @@ func _row(f: Dictionary, i: int) -> void:
 	rows_box.add_child(b)
 	b.set_pressed_no_signal(fid == sel_fid)
 	b.pressed.connect(func(): _select(fid))
+	b.tooltip_text = _name(f, i)   # govfix2 G10: a long name ends in "..." in its column; the row's hover shows it whole
 	row_btns[fid] = b
 	var h := EUI.hbox(b, COL_SEP)
 	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

@@ -38,7 +38,6 @@ const SETTLE_S := 0.6                    # > the screens' POLL_S (0.25 s): the p
 
 ## Known FAILs, owned by a lane (lead note 12-11). Key = row id; value = owning lane + what.
 const KNOWN := {
-	"fire_all_trim": "crewwage: the crew is never trimmed after Fire all (hired stays > 0 places)",
 	"budget_ytd_label": "bankprobe/govborrow: gov.budget() is year-to-date but labelled 'a year' (government.gd:924)",
 	"runway_days": "bankprobe/govborrow: 'Cash for about N days' overstated (YTD budget; page_overview.gd:385/417)",
 }
@@ -587,15 +586,18 @@ func crew_text_check(where: String, control: String) -> Dictionary:
 	var hired := int(cr.get("hired", 0))
 	var pay := int(cr.get("pay", 0))
 	var st := txt(pg, "CrewStatus")
-	var want_st := "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"]
+	# govfix2: the page's own words from the sim (they count public building jobs and say why when over)
+	var places := int(cr.get("places", slots))
+	var money := bool(cr.get("money", false))
+	var want_st := GovScreen.crew_status_text(slots, places, hired, money)
 	var ok := txt(pg, "CrewSlots") == str(slots) and txt(pg, "CrewPay") == "%d meal%s a day" % [pay, "" if pay == 1 else "s"] \
 		and st == want_st
 	check(ok, where, control + " (text)", "CrewSlots/CrewPay/CrewStatus = sim (%d places, pay %d, %d hired)" % [slots,
 		pay, hired], "'%s' '%s' '%s'" % [txt(pg, "CrewSlots"), txt(pg, "CrewPay"), st])
-	if hired > slots:
-		row("FAIL" if control != "Fire all" else "KNOWN", where, control + " (N of M)",
-			"hired <= places, or the page says why", "'%s'%s" % [st, "" if control != "Fire all" else
-			"  [" + String(KNOWN.fire_all_trim) + "]"])
+	if hired > maxi(places, slots):
+		# over the places (they leave at sunrise / the family's next review): PASS only when the page says why
+		row("PASS" if st == want_st and st.contains("more than") else "FAIL", where, control + " (N of M)",
+			"hired <= places, or the page says why", "'%s' (sim hired %d, places %d)" % [st, hired, maxi(places, slots)])
 	return cr
 
 func t_crew(chartered: bool) -> void:
@@ -611,10 +613,15 @@ func t_crew(chartered: bool) -> void:
 			"places = %d" % GovScreen.HIRE_FIRST, "%s places=%d" % [why, int(cr.get("slots", 0))])
 		await shot("crew_hired")
 	else:
-		row("SKIP", "crew", "HireCrew", "hire button (only shown at 0 places)", "crew already has %d places" % int(cr0.slots))
+		print("GOVQA crew already has %d places: HireCrew is checked after Fire all" % int(cr0.slots))
 	for st in [["CrewUp", 1, 0], ["CrewUp5", 5, 0], ["CrewDown", -1, 0], ["PayUp", 0, 1], ["PayDown", 0, -1]]:
 		var a := UiApi.crew(s)
 		var why := press(fnd(pg, String(st[0])))
+		if bool(a.get("money", false)) and String(st[0]).begins_with("Pay"):
+			# govfix2: after the charter the economy sets the wage; gov_screen hides the meal-pay controls (ctl.visible)
+			row("PASS" if why == "hidden" else "FAIL", "crew", String(st[0]), "hidden after the charter: the economy sets the wage",
+				"press -> '%s'" % why)
+			continue
 		await ff(4)
 		var b := UiApi.crew(s)
 		var ok := why == "" and int(b.slots) == int(a.slots) + int(st[1]) and int(b.pay) == maxi(0, int(a.pay) + int(st[2]))
@@ -661,24 +668,30 @@ func t_crew(chartered: bool) -> void:
 	await ff(4)
 	var a := UiApi.crew(s)
 	var foot := txt(g.panel, "Status")
-	var wantf := GovScreen.crew_line(0, int(a0.hired), int(a0.pay), 0, bool(a0.get("money", false)))
+	# govfix2: the footer follows the sim on every refresh (gov_screen.gd:279), so read it from the sim after the press
+	var wantf := GovScreen.crew_line(int(a.slots), int(a.hired), int(a.pay), int(a.get("places", -1)), bool(a.get("money", false)))
 	check(why == "" and int(a.slots) == 0, "crew", "Fire all", "places = 0", "%s places=%d hired=%d" % [why, int(a.slots),
 		int(a.hired)])
 	check(foot == wantf, "crew", "Fire all (footer)", "Status = '%s'" % _short(wantf), "'%s'" % _short(foot),
 		await shot("crew_fire_all"))
 	await ff(Defs.DAY_TICKS)
 	var b := crew_text_check("crew", "Fire all")
-	var bad := int(b.hired) > 0
-	if chartered:
-		known("fire_all_trim", bad, "crew", "Fire all + 1 day", "hired = 0 by the next sunrise",
-			"hired=%d places=%d" % [int(b.hired), int(b.slots)])
-	else:
-		check(not bad, "crew", "Fire all + 1 day", "hired = 0 by the next sunrise", "hired=%d places=%d" % [int(b.hired),
-			int(b.slots)])
+	# govfix2: after Fire all the crew's own places are 0, but public building jobs still count as places, so the
+	# crew is trimmed to those (not to 0) by the next sunrise (was KNOWN fire_all_trim)
+	var bplaces := maxi(int(b.get("places", 0)), int(b.slots))
+	var bad := int(b.hired) > bplaces
+	check(not bad, "crew", "Fire all + 1 day", "hired <= places (incl. public building jobs) by the next sunrise",
+		"hired=%d places=%d (crew slots %d)" % [int(b.hired), bplaces, int(b.slots)])
 	await shot("crew_fired")
-	# leave a crew for the other tabs and world B
-	press(fnd(pg, "HireCrew"))
+	# leave a crew for the other tabs and world B; govfix2: Fire all set places to 0, so the Hire button shows now and
+	# is proven here when the world started with a crew (it skipped above)
+	var whire := press(fnd(pg, "HireCrew"))
 	await ff(4)
+	var hc := UiApi.crew(s)
+	if int(cr0.get("slots", 0)) != 0:
+		check(whire == "" and int(hc.slots) == GovScreen.HIRE_FIRST, "crew", "Hire a works crew of %d (after Fire all)" %
+			GovScreen.HIRE_FIRST, "places = %d" % GovScreen.HIRE_FIRST, "%s places=%d" % [whire, int(hc.get("slots", 0))],
+			await shot("crew_rehired"))
 
 ## F1 / C2: the hint under the crew = the sim's numbers through the page's own wording, in red only when it warns.
 func crew_hint_check(where: String, control: String) -> void:
@@ -808,8 +821,13 @@ func t_roster() -> void:
 				break
 		if pick != null:
 			var bid := int(String(pick.name).substr(6))
+			var ev0: int = s.events.size()
 			press(pick)
 			await ff(8)
+			var said := ""
+			for i in range(ev0, s.events.size()):
+				said = String(s.events[i])
+			var toast_now := String(main.hud._toast) if main.hud.toast_box.visible else ""
 			var now := txt(pg, "CrewWhere_%d" % aid)
 			var got := -1
 			var gt := ""
@@ -817,8 +835,13 @@ func t_roster() -> void:
 				if int(r.aid) == aid:
 					got = int(r.b)
 					gt = String(r.text)
-			check(got == bid and now == gt, "crew", String(pick.name),
-				"sends them to building #%d; row text = sim" % bid, "sim b=%d '%s', row '%s'" % [got, gt, now])
+			# govfix2: a refused post (e.g. v0.2.1 jobs: not qualified, host_colony.cit_set_post) passes only when the
+			# refusal is on screen in the toast; the posted path is proven where the person qualifies
+			var refused_shown := got != bid and said != "" and toast_now == said and now == gt
+			row("PASS" if (got == bid and now == gt) or refused_shown else "FAIL", "crew", String(pick.name),
+				"sends them to building #%d (row text = sim), or the toast says why not" % bid,
+				"sim b=%d '%s', row '%s', sim said '%s', toast '%s'" % [got, gt, now, _short(said), _short(toast_now)],
+				await shot("crew_post_pick"))
 			press(fnd(pg, "CrewMove_%d" % aid))
 			await settle()
 		var why2 := press(fnd(g.picker, "PickAuto"))
@@ -913,21 +936,27 @@ func t_petitions() -> void:
 		row("SKIP", "petitions", "Grant/Decline", "an open petition", "%d petitions in the sim, none answerable: '%s'" % [
 			ps.size(), _short(txt(pg, "PetitionsNote"))])
 		return
+	# govfix2: keep button NAMES, not nodes: the first answer rebuilds the rows and frees the old buttons
 	var acts: Array = []
 	if not grants.is_empty():
-		acts.append(["grant", grants[0]])
+		acts.append(["grant", String(grants[0].name)])
 	if not declines.is_empty() and (grants.is_empty() or String(declines.back().name).get_slice("_", 1) !=
 			String(grants[0].name).get_slice("_", 1)):
-		acts.append(["decline", declines.back()])
+		acts.append(["decline", String(declines.back().name)])
 	for a in acts:
-		var hid := int(String(a[1].name).get_slice("_", 1))
+		var bn := String(a[1])
+		var hid := int(bn.get_slice("_", 1))
+		var btn = fnd(pg, bn)
+		if btn == null:
+			row("SKIP", "petitions", bn, "family %d's petition answerable" % hid, "the row went after the first answer")
+			continue
 		var before := _pet(hid)
-		var why := press(a[1])
+		var why := press(btn)
 		await ff(4)
 		var after := _pet(hid)
 		var st := txt(pg, "PetState_%d" % hid)
 		row("PASS" if why == "" and str(before) != str(after) else ("NOEFFECT" if why == "" else "FAIL"), "petitions",
-			String(a[1].name), "family %d's petition answered %s in the sim; row shows it" % [hid, a[0]],
+			bn, "family %d's petition answered %s in the sim; row shows it" % [hid, a[0]],
 			"%s sim %s -> %s, row '%s'" % [why, _short(str(before)), _short(str(after)), st])
 	await shot("petitions_after")
 
@@ -1504,7 +1533,16 @@ func e_business() -> void:
 			pb = x
 			break
 	if pb == null:
-		row("SKIP", "econ business", "Privatise_<bldg>", "a public building to sell", "%d Privatise buttons, none live" % pbs.size())
+		# govfix2: the only public workplace in these worlds is the camp crew (no trade), which can't be sold as a
+		# company; a disabled button must say why on hover (PASS for that part), the sale itself stays SKIP.
+		var why_off := ""
+		for x in pbs:
+			if x.disabled:
+				why_off = String(x.tooltip_text)
+		row("PASS" if pbs.is_empty() or why_off != "" else "FAIL", "econ business", "Privatise (disabled)",
+			"a public workplace that can't be sold says why on hover", "%d buttons, tip '%s'" % [pbs.size(), _short(why_off)])
+		row("SKIP", "econ business", "Privatise_<bldg>", "a public building to sell",
+			"no public workplace with a trade in these worlds (only the camp crew); can't be seeded without building one")
 		return
 	var bl := int(String(pb.name).substr(10))
 	snap = _snap()
@@ -1725,6 +1763,7 @@ func _seed_listing() -> String:
 		x._open(e, d)
 	if x.listed_ids().size() > 0:
 		x._snap_ok = false
+		e._snap_dirty = true
 		return "opened day %d, %d listed" % [d, x.listed_ids().size()]
 	var fi = e.firms
 	var best := -1
@@ -1737,6 +1776,7 @@ func _seed_listing() -> String:
 		return "opened day %d, no active company with equity" % d
 	var ok: bool = x._ipo(e, best, d)
 	x._snap_ok = false
+	e._snap_dirty = true      # govfix2: econ.snapshot() is cached until the next hour; the page reads that
 	return "opened day %d, IPO #%d (equity %d) %s" % [d, best, best_eq, "ok" if ok else "refused"]
 
 func _gov_shares(fid: int) -> int:

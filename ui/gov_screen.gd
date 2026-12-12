@@ -757,8 +757,10 @@ func _build_pub_staff(pg: VBoxContainer) -> void:
 
 ## A row's staff words (also read by tests): "3 of 4", or "Stopped: no staff" when its count is 0.
 ## Lane v021-govfix C1: the building list's height in art px for n rows (capped at PUB_ROWS_MAX; it scrolls past).
-static func pub_scroll_h(n: int) -> int:
-	return clampi(n, 1, PUB_ROWS_MAX) * PUB_ROW_H - 1
+## Lane v021-govfix2: row_h = the drawn row's height + the 1 px gap (themed buttons are taller than their 15 px
+## minimum, so a fixed 16 px list let the buttons spill over "Who works where" below).
+static func pub_scroll_h(n: int, row_h: int = PUB_ROW_H) -> int:
+	return clampi(n, 1, PUB_ROWS_MAX) * maxi(row_h, PUB_ROW_H) - 1
 
 static func pub_staff_text(staff: int, want: int, cap: int) -> String:
 	if want <= 0:
@@ -809,7 +811,11 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 	pub_fire_all.visible = not rows.is_empty()
 	(pub_head.get_parent() as Control).visible = not rows.is_empty()
 	pub_scroll.visible = not rows.is_empty()
-	GameTheme.set_min(pub_scroll, Vector2(0, pub_scroll_h(rows.size())))
+	var row_h := PUB_ROW_H
+	if pub_box.get_child_count() > 0:
+		var first := pub_box.get_child(0) as Control
+		row_h = ceili(first.get_combined_minimum_size().y / float(GameTheme.ui_scale)) + 1
+	GameTheme.set_min(pub_scroll, Vector2(0, pub_scroll_h(rows.size(), row_h)))
 	pub_fire_all.disabled = not any
 
 func _pub_row(bid: int) -> Dictionary:
