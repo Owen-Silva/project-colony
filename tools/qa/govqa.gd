@@ -685,10 +685,22 @@ func t_crew(chartered: bool) -> void:
 	await shot("crew_fired")
 	# leave a crew for the other tabs and world B; govfix2: Fire all set places to 0, so the Hire button shows now and
 	# is proven here when the world started with a crew (it skipped above)
+	var hc0 := UiApi.crew(s)
 	var whire := press(fnd(pg, "HireCrew"))
 	await ff(4)
 	var hc := UiApi.crew(s)
-	if int(cr0.get("slots", 0)) != 0:
+	if int(cr0.get("slots", 0)) != 0 and int(hc0.hired) > 0:
+		# crewwage item 9: Hire stays hidden while anyone is still on the crew (here: public building staff, who
+		# keep their posts after Fire all); the crew comes back through Places + instead
+		check(whire == "hidden", "crew", "Hire a works crew (after Fire all, %d still on the crew)" % int(hc0.hired),
+			"hidden while anyone is on the crew; Places + adds places", "%s hired=%d" % [whire, int(hc0.hired)])
+		var s0 := int(hc.slots)
+		var wup := press(fnd(pg, "CrewUp5"))
+		await ff(4)
+		hc = UiApi.crew(s)
+		check(wup == "" and int(hc.slots) == s0 + 5, "crew", "Places +5 (after Fire all)", "places %d -> %d" % [s0, s0 + 5],
+			"%s places=%d" % [wup, int(hc.slots)], await shot("crew_rehired"))
+	elif int(cr0.get("slots", 0)) != 0:
 		check(whire == "" and int(hc.slots) == GovScreen.HIRE_FIRST, "crew", "Hire a works crew of %d (after Fire all)" %
 			GovScreen.HIRE_FIRST, "places = %d" % GovScreen.HIRE_FIRST, "%s places=%d" % [whire, int(hc.get("slots", 0))],
 			await shot("crew_rehired"))
@@ -815,10 +827,23 @@ func t_roster() -> void:
 	if po:
 		layout("crew picker", g.picker, fnd(g.picker, "PickerPanel"))
 		var pick = null
+		# govfix2: a post the sim would refuse (v0.2.1 jobs: not qualified) is greyed out with the sim's own reason
+		var po_rows: Dictionary = {}
+		for ob in UiApi.post_options(s, aid).buildings:
+			po_rows[int(ob.id)] = ob
 		for ch in g.picker_box.get_children():
-			if ch is Button and String(ch.name).begins_with("PickB_") and not ch.disabled:
+			if not (ch is Button and String(ch.name).begins_with("PickB_")):
+				continue
+			var ob = po_rows.get(int(String(ch.name).substr(6)), null)
+			if ob != null and not bool(ob.get("ok", true)):
+				check(ch.disabled and ch.tooltip_text == String(ob.why) and ch.tooltip_text != "", "crew picker",
+					String(ch.name) + " (not qualified)", "greyed out, the tooltip = the sim's refusal",
+					"disabled=%s tip '%s' sim '%s'" % [str(ch.disabled), _short(ch.tooltip_text), _short(String(ob.why))])
+			if pick == null and not ch.disabled:
 				pick = ch
-				break
+		if pick == null:
+			row("SKIP", "crew", "PickB_<bldg>", "sends them to a public building",
+				"every public post is full or needs a qualification this person lacks")
 		if pick != null:
 			var bid := int(String(pick.name).substr(6))
 			var ev0: int = s.events.size()
@@ -837,7 +862,9 @@ func t_roster() -> void:
 					gt = String(r.text)
 			# govfix2: a refused post (e.g. v0.2.1 jobs: not qualified, host_colony.cit_set_post) passes only when the
 			# refusal is on screen in the toast; the posted path is proven where the person qualifies
-			var refused_shown := got != bid and said != "" and toast_now == said and now == gt
+			# main._update_hud moves sim.events into the toast and clears them, so `said` is often '' by now: the
+			# toast itself is the sim's refusal (the only thing that toasts during a crew pick)
+			var refused_shown := got != bid and toast_now != "" and (said == "" or toast_now == said) and now == gt
 			row("PASS" if (got == bid and now == gt) or refused_shown else "FAIL", "crew", String(pick.name),
 				"sends them to building #%d (row text = sim), or the toast says why not" % bid,
 				"sim b=%d '%s', row '%s', sim said '%s', toast '%s'" % [got, gt, now, _short(said), _short(toast_now)],

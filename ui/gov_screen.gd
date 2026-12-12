@@ -1000,7 +1000,7 @@ func _refresh_picker(s) -> void:
 	var op := UiApi.post_options(s, picker_aid)
 	var sig := str(picker_aid) + "|"
 	for b in op.buildings:
-		sig += "b%d:%d:%d:%d," % [int(b.id), int(b.n), int(b.full), int(b.here)]
+		sig += "b%d:%d:%d:%d:%d," % [int(b.id), int(b.n), int(b.full), int(b.here), int(b.get("ok", true))]
 	for st in op.sites:
 		sig += "s%d:%d," % [int(st.id), int(st.progress) / maxi(1, int(st.build))]
 	for ar in op.areas:
@@ -1018,10 +1018,14 @@ func _refresh_picker(s) -> void:
 			t += "   (works here now)"
 		elif bool(b.full):
 			t += "   full"
+		elif not bool(b.get("ok", true)):
+			t += "   not qualified"
 		var btn := EUI.button(picker_box, t)
 		btn.name = "PickB_%d" % int(b.id)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.disabled = bool(b.full)
+		btn.disabled = bool(b.full) or not bool(b.get("ok", true))
+		if not bool(b.get("ok", true)):
+			btn.tooltip_text = String(b.get("why", ""))   # the sim's own refusal words (host_colony.qual_why)
 		var bid: int = int(b.id)
 		var kind: String = String(b.kind)
 		btn.pressed.connect(func(): _pick_building(bid, kind))

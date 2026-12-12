@@ -344,14 +344,20 @@ static func post_options(sim, aid: int) -> Dictionary:
 	var col = my_colony(sim)
 	var a = col.agent(aid)
 	var here: int = int(a.b) if a != null else 0
+	var host = col.cit.host if col.cit != null else null
 	for b in col.buildings:
 		if b == null or not b.done or int(b.get("own", 0)) != 0:
 			continue
 		var cap := int(Defs.bdef(b.kind).get("cap", 0))
 		if cap <= 0:
 			continue
+		# Lane v021-govfix: the same qualification test cit_set_post refuses with (jobs-on worlds), so the picker can
+		# grey out a post the sim would refuse and say why, instead of offering it ("why" = the refusal's own words).
+		var ok: bool = a == null or host == null or not bool(col.cit_jobs) or int(b.id) == here \
+			or host._post_ok(aid, String(b.kind))
 		out.buildings.append({"id": int(b.id), "kind": String(b.kind), "n": int(b.workers), "cap": cap,
-			"full": int(b.workers) >= cap and int(b.id) != here, "here": int(b.id) == here})
+			"full": int(b.workers) >= cap and int(b.id) != here, "here": int(b.id) == here,
+			"ok": ok, "why": "" if ok else String(host.qual_why(String(b.kind)))})
 	out.buildings.sort_custom(func(p, q): return int(p.id) < int(q.id))
 	out.sites = public_sites(sim)
 	var ord = my_orders(sim)
