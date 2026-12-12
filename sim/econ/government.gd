@@ -989,10 +989,15 @@ func _treasury(e) -> void:
 		return
 	# v021-govborrow: cash the player borrowed is kept until the treasury spends below it (then the spent part is gone
 	# from the target) or it is paid back; only the cash above one day of outlays + the kept cash repays bonds.
+	# The player's own loan (the kept part of the debt) is not repaid either: a treasury with idle cash of its own would
+	# otherwise pay the borrowed amount straight back from that cash (the debt gone, the treasury down by the loan).
 	keep_cash = mini(keep_cash, bal)
 	var floor_c := day_need() * CASH_DAYS + keep_cash
-	if bal > floor_c and led.loan(DE.ACC_GOV) > 0 and not in_arrears():
-		var x: int = led.repay(DE.ACC_GOV, F.mulbp(bal - floor_c, REPAY_SHARE_BP), DE.Cause.TAX)
+	if bal > floor_c and led.loan(DE.ACC_GOV) > keep_cash and not in_arrears():
+		var want: int = F.mulbp(bal - floor_c, REPAY_SHARE_BP)
+		if keep_cash > 0:
+			want = mini(want, led.loan(DE.ACC_GOV) - keep_cash)
+		var x: int = led.repay(DE.ACC_GOV, want, DE.Cause.TAX)
 		repaid_y += x
 		q_bonds -= x
 		if x > 0 and led.loan(DE.ACC_GOV) == 0:

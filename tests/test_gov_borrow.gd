@@ -221,6 +221,31 @@ func test_gov_borrow_kept_cash_survives_day_end(t) -> void:
 	e.gov._treasury(e)
 	t.check(e.gov.keep_cash <= 10000 * DE.MILLS, "spent cash leaves the kept amount (%d)" % e.gov.keep_cash)
 
+## A treasury with idle cash of its own: the day-end pass repays at most the old debt, never the player's own loan from
+## that cash (else the borrowed amount is paid straight back overnight: debt gone, treasury down by the loan).
+func test_gov_borrow_kept_with_idle_cash(t) -> void:
+	var p := _new(11)
+	var e = p[0]
+	var host = p[1]
+	if not _api(t, e):
+		return
+	_days(e, host, 3)
+	var K: int = 25000 * DE.MILLS
+	var idle: int = 100000 * DE.MILLS
+	var d0: int = e.ledger.loan(DE.ACC_GOV)                              # whatever the town borrowed by itself
+	var why: String = e.gov.borrow_cmd(K, DE.Cause.PLAYER)
+	var got: int = e.gov.keep_cash
+	t.check(why == "" and got > 0, "the bank lends (%s, %d)" % [why, got])
+	var floor0: int = e.gov.day_need() * e.gov.CASH_DAYS
+	_drain_gov(e, floor0 + got + idle)
+	e.gov._treasury(e)
+	var paid: int = d0 + got - e.ledger.loan(DE.ACC_GOV)
+	print("GOVBORROW idle: d0=%d got=%d paid=%d bal=%d keep=%d" % [d0, got, paid, e.ledger.bal(DE.ACC_GOV), e.gov.keep_cash])
+	t.check(paid == mini(idle, d0) and e.gov.keep_cash == got and e.ledger.loan(DE.ACC_GOV) >= got,
+		"idle cash repays only the old debt (%d of %d), the player's loan %d stays (debt %d)" % [paid, d0, got,
+		e.ledger.loan(DE.ACC_GOV)])
+	t.check(e.ledger.bal(DE.ACC_GOV) == floor0 + got + idle - paid, "the treasury keeps the borrowed cash (%d)" % e.ledger.bal(DE.ACC_GOV))
+
 func test_gov_borrow_save_load(t) -> void:
 	var p := _new()
 	var e = p[0]
