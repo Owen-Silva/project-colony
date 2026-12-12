@@ -10,6 +10,7 @@ extends "res://ui/econ/econ_page.gd"
 ## A lever group run by an official shows a brass line "Run by <name>, <role> (<style>)"; settings the player holds
 ## from them add "Set by you: ..." and a "Hand back" button at the end of the heading row (v021-edminister).
 
+const SpendList = preload("res://ui/econ/spend_list.gd")
 const SCROLL_H := 196        # art px of the scrolling lever area
 const COL_W := 290           # art px of each lever column
 const NAME_W := 64
@@ -46,17 +47,37 @@ var res_title: Label
 var last_key := ""           # the lever the Expected strip describes
 var wage_note: Label
 var bw := {}                 # v021-govborrow Borrowing box: info / step / borrow / repay / note -> Control
+var spend_list = null        # v021-spendlist "Where the money goes" list (ui/econ/spend_list.gd), left column under Taxes
+var lever_scroll: ScrollContainer
 
 func build() -> void:
 	_build_budget()
 	var body := EUI.scroll(self, Vector2(0, SCROLL_H))
 	body.name = "Levers"
 	GameTheme.set_sep(body, 4)
+	lever_scroll = body.get_parent() as ScrollContainer
 	var cols := EUI.hbox(body, 6)
-	_build_taxes(_col(cols))
+	var left := _col(cols)
+	_build_taxes(left)
+	# v021-spendlist: the left column is shorter than the right (Wages & benefit + Borrowing), so the list sits under
+	# the taxes without moving any lever; only Subsidies & reserves (already below the fold) moves down.
+	spend_list = SpendList.new()
+	left.add_child(spend_list)
+	spend_list.build(self)
 	_build_money(_col(cols))
 	_build_goods(body)
 	_build_effect()
+
+## v021-spendlist: scroll the lever area so the whole "Where the money goes" list shows (Spending cell click).
+func show_spend_list() -> void:
+	if spend_list == null or lever_scroll == null:
+		return
+	lever_scroll.ensure_control_visible(spend_list.note if spend_list.note.visible else spend_list.interest_row.row)
+	lever_scroll.ensure_control_visible(spend_list.head)
+
+func _on_spend_click(ev: InputEvent) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		show_spend_list()
 
 func _col(parent: Control) -> VBoxContainer:
 	var v := EUI.vbox(parent, 2)
@@ -75,6 +96,10 @@ func _build_budget() -> void:
 		var l := EUI.cell(h, "", int(k[1]))
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
 		budget_cells[String(k[0])] = l
+	# v021-spendlist: clicking Spending scrolls the "Where the money goes" list into view.
+	budget_cells.spend.mouse_filter = Control.MOUSE_FILTER_STOP
+	budget_cells.spend.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	budget_cells.spend.gui_input.connect(_on_spend_click)
 
 func _build_taxes(col: VBoxContainer) -> void:
 	var h := EUI.hbox(col, 3)
@@ -517,7 +542,7 @@ func _update_budget(s: Dictionary) -> void:
 	budget_cells.rev.text = "Revenue " + ("-" if pending else money_short(rt))
 	budget_cells.rev.tooltip_text = "Revenue a year:\n" + _lines(rev)
 	budget_cells.spend.text = "Spending " + ("-" if pending else money_short(st))
-	budget_cells.spend.tooltip_text = "Spending a year:\n" + _lines(spend)
+	budget_cells.spend.tooltip_text = "Spending a year:\n" + _lines(spend) + "\nClick: see where the money goes."
 	budget_cells.interest.text = "Interest " + money_short(interest)
 	budget_cells.interest.tooltip_text = "Interest on the government's debt, a year (debt x the bank's rate for the state)."
 	budget_cells.balance.text = "Balance " + ("-" if pending else ("+" if bal > 0 else "") + money_short(bal))
@@ -527,6 +552,8 @@ func _update_budget(s: Dictionary) -> void:
 	budget_cells.debt.text = "Debt " + money_short(debt)
 	budget_cells.debt.tooltip_text = "Government debt: %s." % money(debt)
 	budget_head.tooltip_text = _rate_tip(est, days)
+	if spend_list != null:
+		spend_list.show_budget(spend, b.get("spend_prev", {}) if not est else {}, interest, pending)
 
 ## How the yearly rate was made (v021-govborrow: a rate a year, not this year so far).
 static func _rate_tip(est: bool, days: int) -> String:

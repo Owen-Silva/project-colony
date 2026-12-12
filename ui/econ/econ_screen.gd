@@ -153,6 +153,10 @@ func _init() -> void:
 	h1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var t1 := EUI.label(charter_box, "Money, taxes, businesses and the job market start when the camp becomes a town: research Civics,\nbuild the Town Hall, then open it and sign the town charter. Until then the camp shares everything, as before.")
 	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# v021-spendlist: what the state spends before the charter (nothing in money; the crew eats).
+	var t2 := EUI.note(charter_box, "No state spending yet: it starts at the charter. The Works crew is paid in meals (Works crew tab).")
+	t2.name = "NoStateSpend"
+	t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	charter_box.visible = false
 	idle_box = EUI.vbox(null, 4)
 	idle_box.name = "NotRunning"
