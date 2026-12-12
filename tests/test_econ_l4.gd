@@ -174,6 +174,15 @@ func test_l4_progressive_schedule_and_tax_news(t) -> void:
 
 # --- Borrowing and the fiscal crisis --------------------------------------------------------------------------------
 
+func _check_deficit_news(t, e, s0: int, borrowed: int) -> void:
+	var r := _logged(e, s0, DE.NewsKind.POLICY_CHANGE, N.POL_BORROW)
+	var debt: int = e.ledger.loan(DE.ACC_GOV)
+	t.check(r.size() == 1 and int(r[0].a) == borrowed and int(r[0].b) == debt and int(r[0].cause) == DE.Cause.DEFICIT,
+		"one POL_BORROW record: a = borrowed, b = debt, cause = DEFICIT (%s)" % [r])
+	var headline := "The state borrowed %s from the bank to cover a budget deficit (debt now %s)." % [
+		e.currency.format(borrowed), e.currency.format(debt)]
+	t.check(r.size() == 1 and r[0].text == headline, "deficit headline: %s" % [r])
+
 func test_l4_low_treasury_borrows_from_the_bank(t) -> void:
 	var p := _new()
 	var e = p[0]
@@ -182,8 +191,7 @@ func test_l4_low_treasury_borrows_from_the_bank(t) -> void:
 	var s0: int = e.news.seq()
 	e.gov.day_payroll_tax(0)
 	t.check(e.ledger.loan(DE.ACC_GOV) > 0 and e.ledger.bal(DE.ACC_GOV) >= 0, "the state borrowed for its payroll: debt %d" % e.ledger.loan(DE.ACC_GOV))
-	var r := _logged(e, s0, DE.NewsKind.POLICY_CHANGE, N.POL_BORROW)
-	t.check(r.size() == 1 and int(r[0].a) > 0 and int(r[0].b) == e.ledger.loan(DE.ACC_GOV), "one POL_BORROW record: a = borrowed, b = debt")
+	_check_deficit_news(t, e, s0, e.ledger.loan(DE.ACC_GOV))
 	t.check(_logged(e, s0, DE.NewsKind.POLICY_CHANGE, N.POL_ARREARS).is_empty() and not e.gov.in_arrears(), "no arrears while the bank lends")
 	e.gov.day_close(0)
 	# Model 4.6 / the L2b stand-in rule: the state borrows what falls due and holds no idle borrowed cash (it used to
@@ -205,6 +213,27 @@ func test_l4_low_treasury_borrows_from_the_bank(t) -> void:
 	t.check(rep >= debt0 / 2 and e.gov.budget().get("repaid", 0) == rep and e.ledger.money_supply() == m0 - rep,
 		"the surplus repays bonds (%d of %d; repaying burns the money)" % [rep, debt0])
 	t.check(e.ledger.bal(DE.ACC_GOV) <= day_need * e.gov.CASH_DAYS + 1 and e.check_invariants().is_empty(), "only a day of outlays kept; I1 holds")
+
+func test_l4_overdraft_and_quarterly_deficit_news(t) -> void:
+	var p := _new()
+	var e = p[0]
+	var gap: int = e.bank.gdp_base() / 20
+	# Rising benefits still point to falling demand in the budget breakdown.
+	_drain_gov(e, 0)
+	e.ledger.transfer(DE.ACC_GOV, DE.ACC_HH, gap, DE.Tag.BENEFIT, DE.Cause.POLICY)
+	var why: Array = e.gov.why_treasury()
+	t.check(not why.is_empty() and int(why[0].cause) == DE.Cause.DEMAND_DOWN, "benefits lead the budget change")
+	var s0: int = e.news.seq()
+	e.gov._treasury(e)
+	_check_deficit_news(t, e, s0, gap)
+	# After a quarter of repayments the state borrows again, this time with bonds still outstanding.
+	e.gov.bond_dir = -1
+	e.gov.q_bonds = 0
+	_drain_gov(e, -gap)
+	s0 = e.news.seq()
+	e.gov._treasury(e)
+	e.gov._bond_news(e)
+	_check_deficit_news(t, e, s0, gap)
 
 ## Bills in the order the lead set (decision C): public wages first, then bond interest, then benefits; a short
 ## treasury prorates public pay over the classes and the labour board sees the share really paid.
@@ -612,6 +641,8 @@ func test_l4_news_text_every_kind(t) -> void:
 	var p := _new()
 	var e = p[0]
 	_api(t, e)
+	t.check(N.CAUSE_WORDS.size() == DE.CAUSE_COUNT and N.CAUSE_WORDS[DE.Cause.DEFICIT] == "a budget deficit",
+		"news has words for every cause")
 	var fid: int = e.firms.create("sawmill", 0, DE.ACC_HH + DE.Cls.OWN)
 	var bad: Array = []
 	for k in DE.NEWS_IDS.size():
@@ -631,6 +662,9 @@ func test_l4_news_text_every_kind(t) -> void:
 	t.check(tp.begins_with("Planks up 30% to ") and tp.ends_with(": supply ran short."), "price headline: %s" % tp)
 	var ta: String = e.news.text_of({"kind": DE.NewsKind.POLICY_CHANGE, "subject": N.POL_ARREARS, "cause": DE.Cause.TAX, "mag_bp": -DE.BP, "a": 5000, "b": DE.Tag.WAGE_PUBLIC})
 	t.check(ta.contains("could not pay") and ta.contains("public wages") and ta.ends_with("taxes."), "arrears headline: %s" % ta)
+	var old: String = e.news.text_of({"kind": DE.NewsKind.POLICY_CHANGE, "subject": N.POL_BORROW,
+		"cause": DE.Cause.DEMAND_DOWN, "a": 1000, "b": 2000})
+	t.check(old.ends_with("): demand fell."), "old borrow records keep their cause: %s" % old)
 	e.news.log(DE.NewsKind.FIRM_BANKRUPT, fid, DE.Cause.DEMAND_DOWN, 0, 6, 3)
 	var it: Array = e.snapshot().news.items
 	t.check(it.size() >= 1 and String(it[0].text).contains(name), "snapshot items carry text")

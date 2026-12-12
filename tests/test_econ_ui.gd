@@ -65,6 +65,10 @@ func test_econ_ui_number_text(t) -> void:
 	t.check(EUI.money(s, 384000000) == "384,000 VEL", "big money: " + EUI.money(s, 384000000))
 	t.check(EUI.money_short(s, 4200000000) == "4.2M VEL", "short money: " + EUI.money_short(s, 4200000000))
 
+func test_econ_ui_cause_text(t) -> void:
+	t.check(EUI.CAUSE_TEXT.size() == DE.CAUSE_COUNT and EUI.cause_text(DE.Cause.SENTIMENT) == "market mood"
+		and EUI.cause_text(DE.Cause.DEFICIT) == "a budget deficit", "news and tooltips name every cause")
+
 func test_econ_ui_lever_owner_from_snapshot(t) -> void:
 	var s: Dictionary = Fake.make("crash")       # governor, finance, works, labour filled
 	var own := EUI.lever_owner_snap(s, CE.set_rate(0, 500))

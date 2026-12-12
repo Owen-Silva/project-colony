@@ -455,7 +455,7 @@ func from_dict(d: Dictionary) -> void:
 	need_d = F.pack(d.get("need_d", []), DE.CLS_COUNT * DE.TIERS)
 	got_d = F.pack(d.get("got_d", []), DE.CLS_COUNT * DE.TIERS)
 	beds = int(d.get("beds", 0))
-	migr_w = F.pack(d.get("migr_w", []), DE.CAUSE_COUNT)
+	migr_w = _load_cause_tallies(d.get("migr_w", []))
 	migr_carry = F.pack(d.get("migr_carry", []), DE.CLS_COUNT)
 	host_pop = int(d.get("host_pop", -1))
 

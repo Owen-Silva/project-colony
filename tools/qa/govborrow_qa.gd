@@ -6,9 +6,9 @@ extends SceneTree
 ## numbers AND the text the pages then show (the budget strip, the Borrowing box, the Overview treasury / debt tiles,
 ## the runway and the Advisor, the News page, the toast).
 ##
-## One harness-side seed, said in its rows: the forced deficit day drains the treasury to the outside world just
-## before the day-end payroll (and the income tax is cut to 0 % with the real lever), so the state must borrow to pay
-## its crew that day. Everything else is the player's controls.
+## Harness seeds: after Borrow, lower GDP while paused to put the debt at the limit, then restore it. The forced
+## deficit day drains the treasury to the outside world just before the day-end payroll (and the income tax is cut
+## to 0 % with the real lever), so the state must borrow to pay its crew that day.
 ##
 ##   godot --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/govborrow_qa.gd -- --out=shots --tag=1280x720
 ## Cloud: tools/qa/cloud_govborrow.sh (xvfb so the real UI draws).
@@ -177,16 +177,46 @@ func _plaque_of(c: Node) -> Control:
 		p = p.get_parent()
 	return null
 
+## "" when control n shows its whole text, else why not. One line at a time against the label's own text box (its width
+## less the stylebox's side margins; a Button also less its icon). Any clip_text / overrun trim / ellipsis that bites
+## counts; a wrapping Label can only trim when it is out of lines (max_lines_visible) and is checked by its line count.
+func _trimmed_by(n) -> String:
+	var f: Font = n.get_theme_font(&"font")
+	var fs: int = n.get_theme_font_size(&"font_size")
+	if f == null:
+		return ""
+	if n is Label and (n as Label).autowrap_mode != TextServer.AUTOWRAP_OFF:
+		var lb := n as Label
+		if lb.max_lines_visible >= 0 and lb.get_line_count() > lb.max_lines_visible:
+			return "trimmed %s '%s' %d lines, shows %d" % [n.name, _short(lb.text), lb.get_line_count(), lb.max_lines_visible]
+		return ""
+	var sb: StyleBox = n.get_theme_stylebox(&"normal")
+	var room: float = n.size.x
+	if sb != null:
+		room -= sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
+	if n is Button and (n as Button).icon != null:
+		room -= (n as Button).icon.get_width() + float(n.get_theme_constant(&"h_separation"))
+	var w := 0.0
+	for ln in String(n.text).split("\n"):
+		w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var trims: bool = n.clip_text or n.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING
+	if w > room + 0.05:
+		return "%s %s '%s' needs %.1f px has %.1f" % ["trimmed" if trims else "spills", n.name, _short(n.text), w, room]
+	return ""
+
 func _short(t) -> String:
 	var x := String(t).replace("\n", " ")
 	return x if x.length() <= 60 else x.left(57) + "..."
 
 ## Visible texts under scope: inside the viewport and the panel, not trimmed without a hover, no overlaps.
-func layout(where: String, scope: Control, panel: Control) -> void:
+## strict: every text under it (scrolled out or not) must show in full: no hover excuse for a trim or an ellipsis, and the
+## room is the label's width less its stylebox margins (the engine's own text box) with no slack.
+func layout(where: String, scope: Control, panel: Control, strict: Control = null) -> void:
 	var vr: Rect2 = root.get_visible_rect()
 	var pr: Rect2 = srect(panel).grow(2)
 	var leaves: Array = []
 	var bad: Array = []
+	var n_strict := 0
 	var stack: Array = [scope]
 	while not stack.is_empty():
 		var n = stack.pop_back()
@@ -196,6 +226,11 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 			continue
 		if not ((n is Label) or (n is Button)) or String(n.text).strip_edges() == "":
 			continue
+		if strict != null and (n == strict or strict.is_ancestor_of(n)):
+			n_strict += 1
+			var tb := _trimmed_by(n)
+			if tb != "":
+				bad.append(tb)
 		if _scrolled_out(n):
 			continue
 		var r := _clipped(n)
@@ -211,7 +246,8 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 		var f: Font = n.get_theme_font(&"font")
 		var fs: int = n.get_theme_font_size(&"font_size")
 		var wrap: bool = (n is Label) and n.autowrap_mode != TextServer.AUTOWRAP_OFF
-		if f != null and not wrap:
+		var is_strict: bool = strict != null and (n == strict or strict.is_ancestor_of(n))
+		if f != null and not wrap and not is_strict:
 			var w := 0.0
 			for ln in String(n.text).split("\n"):
 				w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
@@ -240,7 +276,8 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 				if ov <= 6:
 					bad.append("overlap %s '%s' x %s '%s'" % [a.name, _short(a.text), b.name, _short(b.text)])
 	if bad.is_empty():
-		row("PASS", where, "layout", "texts inside screen + panel, none trimmed or overlapping", "%d texts ok" % leaves.size())
+		row("PASS", where, "layout", "texts inside screen + panel, none trimmed or overlapping", "%d texts ok%s" % [leaves.size(),
+			(", %d in %s shown in full (no trim, no ellipsis)" % [n_strict, strict.name]) if strict != null else ""])
 	else:
 		row("FAIL", where, "layout", "texts inside screen + panel, none trimmed or overlapping", "%d issue(s): %s" % [
 			bad.size(), "; ".join(bad.slice(0, 8))])
@@ -324,6 +361,7 @@ func _run() -> void:
 	await hire_crew()
 	row("SKIP", "pre-charter", "BorrowNote 'No money until the charter.'", "the box says so before the charter",
 		"not reachable through the real controls: the Economy window opens only from the Government window's Open button, shown after the charter")
+	await t_spend_precharter()
 	await sign_charter()
 	if c.econ == null or not c.econ.chartered():
 		row("FAIL", "charter", "Sign + Confirm", "chartered", "not chartered: stop")
@@ -343,12 +381,16 @@ func _run() -> void:
 	check_strip("levers start")
 	await shot("levers_start")
 	layout("levers start", lev(), es().panel)
+	await t_spendlist()
 	await t_borrow()
+	await t_borrow_limit()
 	await t_next_morning()
 	await t_pay_back()
 	await t_deficit_day()
 	q1_evidence("end")
 	await t_old_save()
+	await econ_page("levers")
+	await check_spendlist("spend list end (old save, rates stepped)", "spendlist_end")
 	_finish()
 
 func _finish() -> void:
@@ -599,7 +641,7 @@ func check_overview(where: String) -> void:
 			"tooltip '%s' advisor '%s'" % [_short(tt), _short(adv)])
 
 ## The newest POL_BORROW record since seq0 on the News page (row tooltip's first line = the sim's text).
-func check_news(where: String, seq0: int, want_prefix: String) -> void:
+func check_news(where: String, seq0: int, want_prefix: String, want_cause: int = DE.Cause.PLAYER) -> void:
 	var recs: Array = econ().news.since(seq0)
 	var rec := {}
 	for r in recs:
@@ -609,7 +651,14 @@ func check_news(where: String, seq0: int, want_prefix: String) -> void:
 		row("FAIL", where, "news", "a POL_BORROW story '%s...'" % want_prefix, "none since seq %d" % seq0)
 		return
 	var t := String(rec.text)
-	check(t.begins_with(want_prefix), where, "news text (sim)", "'%s...'" % want_prefix, "'%s'" % t)
+	check(int(rec.cause) == want_cause, where, "news cause", DE.CAUSE_IDS[want_cause], str(rec.cause))
+	if want_cause == DE.Cause.DEFICIT:
+		# More bills can fall due after the first loan. Use the debt at the time of the story.
+		var want := "The state borrowed %s from the bank to cover a budget deficit (debt now %s)." % [
+			fmt(int(rec.a)), fmt(int(rec.b))]
+		check(t == want, where, "news text (sim)", "'%s'" % want, "'%s'" % t)
+	else:
+		check(t.begins_with(want_prefix), where, "news text (sim)", "'%s...'" % want_prefix, "'%s'" % t)
 	await econ_page("news")
 	var pg = es().pages.news
 	var seen := false
@@ -656,6 +705,9 @@ func t_borrow() -> void:
 	var c0 := cash()
 	var day0 := eday()
 	var seq0: int = econ().news.seq()
+	check(int(b0.room) > 0 and not bw.borrow.disabled and bw.borrow.tooltip_text == "", where, "Borrow with room",
+		"enabled, no refusal", "room %s disabled %s tooltip '%s'" % [fmt(int(b0.room)), str(bw.borrow.disabled),
+		bw.borrow.tooltip_text])
 	why = press(bw.borrow)
 	var status := String(es().status_label.text) if "status_label" in es() and es().status_label != null else "?"
 	check(why == "" and status.contains("borrow"), where, "Borrow", "pressed; status 'Sent: borrow ...'", "%s '%s'" % [why, status])
@@ -682,6 +734,29 @@ func t_borrow() -> void:
 	layout("overview borrowed", ovw(), es().panel)
 	await check_news(where, seq0, "The state borrowed %s from the bank (debt now %s)" % [fmt(got), fmt(loan())])
 	await econ_page("levers")
+
+func t_borrow_limit() -> void:
+	var e = econ()
+	var bw: Dictionary = lev().bw
+	var bb: Button = bw.borrow
+	# Harness seed: put the debt just borrowed over the GDP limit. The page reads the cached economy snapshot.
+	var gdp: int = e.stats.ind[DE.Ind.GDP_Y]
+	e.stats.ind[DE.Ind.GDP_Y] = maxi(1, loan() / 2)
+	e._snap_dirty = true
+	await settle()
+	var amt := int(CEsteps()[int(bw.step.value)]) * DE.MILLS
+	var why: String = e.gov.borrow_why(amt)
+	var room: int = e.gov.debt_room()
+	var sh: String = await shot("borrow_limit")
+	check(room == 0 and why != "" and bb.is_visible_in_tree() and bb.disabled and bb.tooltip_text == why,
+		"borrow limit (lowered GDP)", "Borrow %s" % fmt(amt), "disabled, tooltip '%s'" % why,
+		"room %s disabled %s tooltip '%s'" % [fmt(room), str(bb.disabled), bb.tooltip_text], sh)
+	e.stats.ind[DE.Ind.GDP_Y] = gdp
+	e._snap_dirty = true
+	await settle()
+	if e.gov.debt_room() > 0:
+		check(not bb.disabled and bb.tooltip_text == "", "GDP restored", "Borrow", "enabled, refusal cleared",
+			"disabled %s tooltip '%s'" % [str(bb.disabled), bb.tooltip_text])
 
 func t_next_morning() -> void:
 	var where := "next morning"
@@ -799,7 +874,7 @@ func t_deficit_day() -> void:
 	else:
 		row("PASS", where, "crew paid on a short day", "paid >= the crew bill %s, nothing owed" % fmt(bill), got_pay)
 	if d0 == 0:
-		await check_news(where, seq0, "The state borrowed ")
+		await check_news(where, seq0, "The state borrowed ", DE.Cause.DEFICIT)
 	else:
 		row("SKIP", where, "news", "a borrow story", "debt was already %s: the day's auto-borrow adds to it without its own story" % fmt(d0))
 	await econ_page("levers")
@@ -963,3 +1038,216 @@ func t_old_save() -> void:
 	check(prev == 0 and mono, where + " rate to 0", "days stepped", "the yearly Public wages rate falls to 0, never rising",
 		"rate %s after %d more day(s) (monotone %s)" % [fmt(prev), n, str(mono)])
 	await levers_pub(where + " rate 0", "oldpay_rate0_levers")
+
+# --- v021-spendlist: "Where the money goes" (Taxes & levers, left column) -------------------------------------------
+
+## Row key -> the gov.budget() spending keys the row sums (sale_gov + state_buy = the state's reserve buying).
+const SPEND_ROWS := {"wage_public": ["wage_public"], "benefit": ["benefit"], "contract_pay": ["contract_pay"],
+	"subsidy": ["subsidy"], "reserve": ["sale_gov", "state_buy"], "official_salary": ["official_salary"]}
+
+## Before the charter: the Government window's Economy tab says the state spends nothing yet (the crew eats).
+func t_spend_precharter() -> void:
+	var where := "spend list pre-charter"
+	if not await open_gov():
+		row("FAIL", where, "key G", "Government window", "not open")
+		return
+	await gov_tab("economy")
+	var n = fnd(gov().pages.economy, "EconNote")
+	var t := String(n.text) if n != null else "missing"
+	var sh: String = await shot("spend_precharter")
+	check(t.contains(GovScreen.NO_STATE_SPEND) and not gov().econ_open_button.visible, where, "EconNote (Economy tab)",
+		"'%s' with no Open button (econ chartered=%s)" % [GovScreen.NO_STATE_SPEND, str(econ() != null and econ().chartered())],
+		"'%s'" % _short(t.replace(GovScreen.NO_STATE_SPEND, "<line> ")), sh)
+	await key(KEY_ESCAPE)
+	await settle()
+
+## The list's rows against gov.budget() (the page's own formatters on the sim's numbers): every row's amount, the
+## biggest-first order, the change against last year, rows adding up to the strip's Spending, Interest apart.
+func check_spendlist(where: String, nm := "") -> Dictionary:
+	var pg = lev()
+	var sl = pg.spend_list
+	if sl == null:
+		row("FAIL", where, "SpendList", "the list on Taxes & levers", "missing")
+		return {}
+	pg.show_spend_list()
+	await _frames(4)
+	var b := bud()
+	var sr: Dictionary = b.spend_rate
+	var sp: Dictionary = b.get("spend_prev", {})
+	var pend := int(b.rate_days) == 0
+	var any_prev := false
+	for k in sp:
+		if int(sp[k]) != 0:
+			any_prev = true
+	var covered := {}
+	var vals := {}
+	var bad: Array = []
+	var st := 0
+	for k in sr:
+		st += int(sr[k])
+	for key in SPEND_ROWS:
+		var v := 0
+		var pv := 0
+		for t in SPEND_ROWS[key]:
+			v += int(sr.get(t, 0))
+			pv += int(sp.get(t, 0))
+			covered[t] = true
+		vals[key] = v
+		var rt: Array = sl.row_text(key)
+		var want_amt: String = "-" if pend else String(pg.money_short(v))
+		var want_chg := ""
+		if any_prev and not pend:
+			want_chg = EUI.pct_signed(int((v - pv) * DE.BP / pv)) if pv > 0 else ("new" if v > 0 else "")
+		if rt.is_empty() or String(rt[1]) != want_amt or String(rt[2]) != want_chg or int(rt[4]) != v \
+				or not String(rt[3]).contains("Change it:") or (not pend and not String(rt[3]).contains(String(pg.money(v)))):
+			bad.append("%s got %s want '%s' '%s' (sim %s, last yr %s)" % [key, str(rt.slice(0, 3)) if not rt.is_empty() else "[]",
+				want_amt, want_chg, fmt(v), fmt(pv)])
+	var uncovered: Array = []
+	for k in sr:
+		if not covered.has(String(k)) and int(sr[k]) != 0:
+			uncovered.append(String(k))
+	var parts: Array = []
+	for key in sl.order:
+		parts.append("%s %s" % [String(sl.row_text(String(key))[0]), String(sl.row_text(String(key))[1])])
+	check(bad.is_empty() and uncovered.is_empty(), where, "Where the money goes: rows", "each row = gov.budget() spend_rate (%d days)%s" % [
+		int(b.rate_days), ", change vs spend_prev" if any_prev else ", no change column (charter year)"],
+		("; ".join(bad) + (" uncovered %s" % str(uncovered) if not uncovered.is_empty() else "")) if not (bad.is_empty() and uncovered.is_empty())
+		else " | ".join(parts))
+	var sorted_ok := true
+	var on_screen: Array = []
+	for i in sl.order.size():
+		var key := String(sl.order[i])
+		on_screen.append(key)
+		if i > 0 and int(vals[key]) > int(vals[String(sl.order[i - 1])]):
+			sorted_ok = false
+		if (sl.rows[key].row as Node).get_index() != i:
+			sorted_ok = false
+	check(sorted_ok and sl.order.size() == SPEND_ROWS.size(), where, "Where the money goes: order", "biggest first (screen order = order by sim value)",
+		str(on_screen))
+	var tot: Array = sl.row_text("total")
+	var strip := String(pg.budget_cells.spend.text)
+	check(int(sl.sum_rows) == st and int(tot[4]) == st and strip == "Spending " + String(tot[1]), where, "rows add up to the strip's Spending",
+		"sum of rows = %s = strip '%s'" % [fmt(st), strip], "rows %s, total row '%s' (%s)" % [fmt(int(sl.sum_rows)), String(tot[1]), fmt(int(tot[4]))])
+	var it: Array = sl.row_text("interest")
+	check(String(it[1]) == String(pg.money_short(int(b.interest))) and String(pg.budget_cells.interest.text) == "Interest " + String(it[1]),
+		where, "Debt interest row", "'%s' (sim interest a year; strip Interest, not in Spending)" % pg.money_short(int(b.interest)),
+		"'%s' strip '%s'" % [String(it[1]), String(pg.budget_cells.interest.text)])
+	var outs: Array = []
+	for c in [sl.head, sl.total.row, sl.interest_row.row]:
+		if _scrolled_out(c) or not (c as Control).is_visible_in_tree():
+			outs.append(String(c.name))
+	check(outs.is_empty(), where, "list in view (after Spending click/scroll)", "heading, total and interest rows in the scroll view",
+		"out: %s" % str(outs) if not outs.is_empty() else "all in view")
+	if nm != "":
+		await shot(nm)
+		layout(where, pg, es().panel, pg.spend_list)
+	return vals
+
+## Clicking the strip's Spending cell scrolls the list into view (the lever area starts scrolled to the top).
+func t_spend_click(where: String) -> void:
+	var pg = lev()
+	var sc: ScrollContainer = pg.lever_scroll
+	sc.scroll_vertical = 0
+	await _frames(4)
+	var out0 := _scrolled_out(pg.spend_list.total.row)
+	var cell: Control = pg.budget_cells.spend
+	var at: Vector2 = srect(cell).get_center()
+	main.mouse_override = at
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		ev.global_position = at
+		Input.parse_input_event(ev)
+		await process_frame
+	await _frames(4)
+	var y1: int = sc.scroll_vertical
+	var in1 := not _scrolled_out(pg.spend_list.total.row) and not _scrolled_out(pg.spend_list.head)
+	if in1:
+		check(true, where, "click Spending (budget strip)", "scrolls the list into view", "scroll 0 -> %d, total row was out=%s, now in view" % [
+			y1, str(out0)])
+	else:
+		# The routed click missed (pointer routing in this window manager): press the cell's own input instead.
+		var ev2 := InputEventMouseButton.new()
+		ev2.button_index = MOUSE_BUTTON_LEFT
+		ev2.pressed = true
+		cell.gui_input.emit(ev2)
+		await _frames(4)
+		var in2 := not _scrolled_out(pg.spend_list.total.row)
+		row("UNCLEAR" if in2 else "FAIL", where, "click Spending (budget strip)", "scrolls the list into view",
+			"routed click left scroll at %d; the cell's gui_input %s (scroll %d)" % [y1, "did" if in2 else "did not", sc.scroll_vertical])
+	main.mouse_override = Vector2(4, 4)
+	await settle()
+
+## Hover the Public wages row: what it is and which controls change it.
+func t_spend_hover(where: String) -> void:
+	var pg = lev()
+	var r: Control = pg.spend_list.rows.wage_public.row
+	main.mouse_override = srect(r).get_center()
+	await settle()
+	var tip := String(r.tooltip_text)
+	var sh: String = await shot("spendlist_hover")
+	check(tip.contains("Works crew") and tip.contains("Public Labour") and tip.contains("Government window") and tip.contains("Change it:"),
+		where, "hover Public wages row", "what it is + the controls (Public Labour lever, Works crew on the Government window)",
+		"'%s'" % _short(tip.replace("\n", " / ")), sh)
+	main.mouse_override = Vector2(4, 4)
+	await settle()
+
+## Raise Public Labour (+ x RAISE_CLICKS, Apply), step past a day end: the Public wages row moves the way the sim's rate does.
+const RAISE_CLICKS := 10
+func t_spend_raise(where: String) -> void:
+	var pg = lev()
+	var st = fnd(pg, "Step_pub0")
+	var w0 := int(econ().gov.pub_wage[0])
+	var before: Dictionary = await check_spendlist(where + " before")
+	var r0 := int(pg.spend_list.row_text("wage_public")[4])
+	var s0 := int(before.get("wage_public", -1))
+	# The public payroll (day end, government.day_payroll_tax) first lets up to max(1, 10 %) of each class's public
+	# headcount go to private vacancies (_pub_posts / _cit_yield), then pays heads x the public wage. Run 1 raised by
+	# 1.00 (12.00 -> 13.00) on 13 Labour heads and one was yielded that day: 12 x 13.00 = 13 x 12.00, so the bill
+	# stayed 285.60 to the mill. +5.00 (10 clicks, ~42 %) outweighs any one day's yield in every class.
+	var heads0: Array = econ().gov.crew_wage_day().cls
+	var why := ""
+	for _k in RAISE_CLICKS:
+		why += press(fnd(st, "Plus") if st != null else null)
+	await settle()
+	var why3 := press(fnd(pg, "Apply_pub0"))
+	await ff(4)
+	await settle()
+	var w1 := int(econ().gov.pub_wage[0])
+	check(why + why3 == "" and w1 == w0 + RAISE_CLICKS * 500, where, "Public Labour + x%d + Apply" % RAISE_CLICKS,
+		"the sim's Labour public wage rises by %d x 0.50" % RAISE_CLICKS, "%s/%s wage %s -> %s a day" % [why, why3, fmt(w0), fmt(w1)])
+	await key(KEY_ESCAPE)
+	await settle()
+	# The payroll runs at the econ day end (slot 5 of hour 23) and is booked to the day it closes; the rate counts closed
+	# days, so one day end after the raise is enough (econ.gd _run_slot; government.budget rate_days).
+	await ff(Defs.DAY_TICKS / 4)
+	await to_hour_of_day(2)
+	sim_line(where + " a day later")
+	var heads1: Array = econ().gov.crew_wage_day().cls
+	await econ_page("levers")
+	var after: Dictionary = await check_spendlist(where + " a day later", "spendlist_raised")
+	var r1 := int(pg.spend_list.row_text("wage_public")[4])
+	var s1 := int(after.get("wage_public", -1))
+	check(r0 == s0 and r1 == s1 and s1 > s0 and signi(r1 - r0) == signi(s1 - s0), where, "Public wages row after a day",
+		"moves with the sim's rate (up: the wage rose)", "row %s -> %s, sim %s -> %s; [heads, wage] by class %s -> %s" % [
+			fmt(r0), fmt(r1), fmt(s0), fmt(s1), str(heads0), str(heads1)])
+	# Put the lever back so the borrowing cases after this run on the usual wages.
+	for _k in RAISE_CLICKS:
+		press(fnd(st, "Minus"))
+	await settle()
+	var why4 := press(fnd(pg, "Apply_pub0"))
+	await ff(4)
+	await settle()
+	check(why4 == "" and int(econ().gov.pub_wage[0]) == w0, where, "Public Labour - x%d - Apply" % RAISE_CLICKS, "the wage is back to %s" % fmt(w0),
+		"%s wage %s" % [why4, fmt(int(econ().gov.pub_wage[0]))])
+
+func t_spendlist() -> void:
+	var where := "spend list"
+	await econ_page("levers")
+	await t_spend_click(where)
+	await check_spendlist(where + " start", "spendlist_start")
+	await t_spend_hover(where)
+	await t_spend_raise(where)
+	await econ_page("levers")
