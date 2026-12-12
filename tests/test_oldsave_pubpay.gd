@@ -65,6 +65,16 @@ static func _read(s) -> Dictionary:
 ## buildings, his public wages, the state's labour account at his headcount (the extra heads added to the econ's
 ## pop / lf / emp so nobody else's job or unemployment moves).
 static func _old_save(s) -> Dictionary:
+	var o := _old_dict(s)
+	var s2 = CW.Sim.new()
+	s2.from_dict(o.d)
+	o["s"] = s2
+	return o
+
+## The edited save dict (s.to_dict() with the old public rows / wages / labour account), plus the camp id and the
+## mapping of Owen's building ids onto this world's. Also used by tools/qa/govborrow_qa.gd, which writes it as a save
+## file and loads it through the game's own Load.
+static func _old_dict(s) -> Dictionary:
 	var c = s.colony
 	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
 	var ed: Dictionary = d.colony.econ
@@ -107,9 +117,7 @@ static func _old_save(s) -> Dictionary:
 		ed.hh.pop[cl] = int(ed.hh.pop[cl]) + add
 		ed.hh.lf[cl] = int(ed.hh.lf[cl]) + add
 		ed.hh.emp[cl] = int(ed.hh.emp[cl]) + add
-	var s2 = CW.Sim.new()
-	s2.from_dict(d)
-	return {"s": s2, "camp": camp, "mapped": mapped, "was": was}
+	return {"d": d, "camp": camp, "mapped": mapped, "was": was}
 
 static func _run() -> Dictionary:
 	var s = CW._town(SEED, true)
@@ -182,7 +190,11 @@ func test_oldsave_pubpay_loads_old_state(t) -> void:
 		return
 	var l: Dictionary = r.loaded
 	t.check(_sum(l.heads) == 146 + 169, "the old save loads with ~315 public heads (%s)" % [l.heads])
-	t.check(int(l.posts) == 300 + 339 + 2, "the old rows load as saved: camp + building rows (%d posts)" % int(l.posts))
+	var want_posts: int = OLD_CAMP[0] + OLD_CAMP[1] + OLD_CAMP[2]
+	for k in (r.mapped as Array).size():
+		want_posts += int(OLD_ROWS[k][2]) + int(OLD_ROWS[k][3]) + int(OLD_ROWS[k][4])
+	t.check(int(l.posts) == want_posts, "the old rows load as saved: camp + %d building rows (%d posts, want %d)" % [
+		(r.mapped as Array).size(), int(l.posts), want_posts])
 	t.check(int(l.ledger) == 0, "the ledger sums after the load (%d problems)" % int(l.ledger))
 
 func test_oldsave_pubpay_first_sunrise_rows_follow_crew(t) -> void:
