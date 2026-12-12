@@ -63,6 +63,11 @@ static func privatize_firm(t: int, fid: int) -> Dictionary:
 static func nationalize(t: int, fid: int) -> Dictionary:
 	return {"type": "econ_nationalize", "tick": t, "fid": fid}
 
+## Lane v021-statefirm: the player's order for fully state-owned company fid. what "jobs": n posts (-1 = Auto);
+## what "pay": n bp of the market wage in 5 % steps, STATE_PAY_MIN..STATE_PAY_MAX (0 = Auto).
+static func set_state_firm(t: int, fid: int, what: String, n: int) -> Dictionary:
+	return {"type": "econ_set_state_firm", "tick": t, "fid": fid, "what": what, "n": n}
+
 static func buy_shares(t: int, fid: int, n: int) -> Dictionary:
 	return {"type": "econ_buy_shares", "tick": t, "fid": fid, "n": n}
 
@@ -118,7 +123,12 @@ const TYPES := ["econ_charter", "econ_set_tax", "econ_set_rate", "econ_set_rate_
 	"econ_nationalize", "econ_buy_shares", "econ_sell_shares", "econ_set_directive", "econ_set_reserve",
 	"econ_set_subsidy", "econ_hire_official", "econ_fire_official", "econ_investigate",
 	"econ_set_school", "econ_hand_back",   # v021-edminister: appended (record / news keep the older indices)
-	"econ_gov_borrow", "econ_gov_repay"]   # v021-govborrow: appended
+	"econ_gov_borrow", "econ_gov_repay",   # v021-govborrow: appended
+	"econ_set_state_firm"]   # v021-statefirm: appended
+const STATE_PAY_MIN := 9000     # = firms WAGE_MULT_MIN: the range a firm's own wage rule moves in
+const STATE_PAY_MAX := 20000    # = firms WAGE_MULT_MAX
+const STATE_PAY_STEP := 500     # 5 % of the market wage
+const STATE_JOBS_MAX := 100000  # = exchange JOBS_MAX (the firm's building caps it lower)
 
 ## A copy with every int field recast (JSON makes ints doubles) and nested dicts recast too.
 static func normalize(cmd: Dictionary) -> Dictionary:
@@ -215,6 +225,19 @@ static func validate(c: Dictionary) -> String:
 		"econ_nationalize":
 			if not _range(c, "fid", 0, 1 << 40):
 				return "Bad company."
+		"econ_set_state_firm":
+			if not _range(c, "fid", 0, 1 << 40):
+				return "Bad company."
+			var what := String(c.get("what", "")) if _str(c, "what") else ""
+			if what == "jobs":
+				if not _range(c, "n", -1, STATE_JOBS_MAX):
+					return "Bad number of jobs."
+			elif what == "pay":
+				if not _int(c, "n") or (int(c.n) != 0 and (int(c.n) < STATE_PAY_MIN or int(c.n) > STATE_PAY_MAX
+						or int(c.n) % STATE_PAY_STEP != 0)):
+					return "Bad pay level."
+			else:
+				return "Bad company order."
 		"econ_buy_shares", "econ_sell_shares":
 			if not _range(c, "fid", 0, 1 << 40) or not _range(c, "n", 1, 1 << 40):
 				return "Bad share order."

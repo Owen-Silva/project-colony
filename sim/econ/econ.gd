@@ -558,6 +558,8 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			return gov.privatize(int(c.bldg), _by(c))
 		"econ_nationalize":
 			return gov.nationalize(int(c.fid), _by(c))
+		"econ_set_state_firm":
+			return gov.set_state_firm(int(c.fid), String(c.what), int(c.n))
 		"econ_buy_shares":
 			return exchange.buy_shares(int(c.fid), int(c.n))
 		"econ_sell_shares":
