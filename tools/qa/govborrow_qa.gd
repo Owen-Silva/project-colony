@@ -6,9 +6,9 @@ extends SceneTree
 ## numbers AND the text the pages then show (the budget strip, the Borrowing box, the Overview treasury / debt tiles,
 ## the runway and the Advisor, the News page, the toast).
 ##
-## One harness-side seed, said in its rows: the forced deficit day drains the treasury to the outside world just
-## before the day-end payroll (and the income tax is cut to 0 % with the real lever), so the state must borrow to pay
-## its crew that day. Everything else is the player's controls.
+## Harness seeds: after Borrow, lower GDP while paused to put the debt at the limit, then restore it. The forced
+## deficit day drains the treasury to the outside world just before the day-end payroll (and the income tax is cut
+## to 0 % with the real lever), so the state must borrow to pay its crew that day.
 ##
 ##   godot --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/govborrow_qa.gd -- --out=shots --tag=1280x720
 ## Cloud: tools/qa/cloud_govborrow.sh (xvfb so the real UI draws).
@@ -346,6 +346,7 @@ func _run() -> void:
 	layout("levers start", lev(), es().panel)
 	await t_spendlist()
 	await t_borrow()
+	await t_borrow_limit()
 	await t_next_morning()
 	await t_pay_back()
 	await t_deficit_day()
@@ -660,6 +661,9 @@ func t_borrow() -> void:
 	var c0 := cash()
 	var day0 := eday()
 	var seq0: int = econ().news.seq()
+	check(int(b0.room) > 0 and not bw.borrow.disabled and bw.borrow.tooltip_text == "", where, "Borrow with room",
+		"enabled, no refusal", "room %s disabled %s tooltip '%s'" % [fmt(int(b0.room)), str(bw.borrow.disabled),
+		bw.borrow.tooltip_text])
 	why = press(bw.borrow)
 	var status := String(es().status_label.text) if "status_label" in es() and es().status_label != null else "?"
 	check(why == "" and status.contains("borrow"), where, "Borrow", "pressed; status 'Sent: borrow ...'", "%s '%s'" % [why, status])
@@ -686,6 +690,29 @@ func t_borrow() -> void:
 	layout("overview borrowed", ovw(), es().panel)
 	await check_news(where, seq0, "The state borrowed %s from the bank (debt now %s)" % [fmt(got), fmt(loan())])
 	await econ_page("levers")
+
+func t_borrow_limit() -> void:
+	var e = econ()
+	var bw: Dictionary = lev().bw
+	var bb: Button = bw.borrow
+	# Harness seed: put the debt just borrowed over the GDP limit. The page reads the cached economy snapshot.
+	var gdp: int = e.stats.ind[DE.Ind.GDP_Y]
+	e.stats.ind[DE.Ind.GDP_Y] = maxi(1, loan() / 2)
+	e._snap_dirty = true
+	await settle()
+	var amt := int(CEsteps()[int(bw.step.value)]) * DE.MILLS
+	var why: String = e.gov.borrow_why(amt)
+	var room: int = e.gov.debt_room()
+	var sh: String = await shot("borrow_limit")
+	check(room == 0 and why != "" and bb.is_visible_in_tree() and bb.disabled and bb.tooltip_text == why,
+		"borrow limit (lowered GDP)", "Borrow %s" % fmt(amt), "disabled, tooltip '%s'" % why,
+		"room %s disabled %s tooltip '%s'" % [fmt(room), str(bb.disabled), bb.tooltip_text], sh)
+	e.stats.ind[DE.Ind.GDP_Y] = gdp
+	e._snap_dirty = true
+	await settle()
+	if e.gov.debt_room() > 0:
+		check(not bb.disabled and bb.tooltip_text == "", "GDP restored", "Borrow", "enabled, refusal cleared",
+			"disabled %s tooltip '%s'" % [str(bb.disabled), bb.tooltip_text])
 
 func t_next_morning() -> void:
 	var where := "next morning"

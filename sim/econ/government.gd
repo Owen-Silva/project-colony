@@ -226,22 +226,34 @@ func _borrow(need: int, cause: int) -> int:
 			bond_dir = 1
 	return got
 
+## Why Borrow would lend nothing ("" even for a partial lend). The box and borrow_cmd already know the room.
+func borrow_why(amt: int, room: int = -1) -> String:
+	if room < 0:
+		room = debt_room()
+	if amt > 0 and room > 0:
+		return ""
+	var e = econ()
+	if int(e.bank.debt_gdp_bp()) >= int(e.bank.GOV_DEBT_MAX_BP) - STOP_SLACK_BP:
+		return "The bank will not lend the state more: debt %s is at its limit of %s of GDP." % [_fmt(e.ledger.loan(DE.ACC_GOV)),
+			_pct(int(e.bank.GOV_DEBT_MAX_BP))]
+	return "The bank has nothing to lend the state right now (its lending is at its limit)."
+
 ## v021-govborrow (Owen 12-11): the player borrows amt for the state through the same lend path as a deficit (the bank
 ## lends up to its credit limit: part, or nothing). What is lent is kept (keep_cash) so the day-end repay pass does not
 ## pay it straight back. News POL_BORROW (cause PLAYER). Returns "" (last_note = the toast) or why nothing was lent.
 func borrow_cmd(amt: int, cause: int) -> String:
+	var room := debt_room()
+	var why := borrow_why(amt, room)
+	if why != "":
+		return why
 	var e = econ()
 	var led = e.ledger
 	var before: int = led.loan(DE.ACC_GOV)
-	var room := debt_room()
 	# Ask only for what the bank will lend: a player's borrowing past the limit is a partial lend, not a refused bill
 	# (asking more would count as refused credit and could set the debt stop, which is for bills the bank refuses).
-	var got := _borrow(mini(amt, room), cause) if room > 0 else 0
+	var got := _borrow(mini(amt, room), cause)
 	if got <= 0:
-		if int(e.bank.debt_gdp_bp()) >= int(e.bank.GOV_DEBT_MAX_BP) - STOP_SLACK_BP:
-			return "The bank will not lend the state more: debt %s is at its limit of %s of GDP." % [_fmt(before),
-				_pct(int(e.bank.GOV_DEBT_MAX_BP))]
-		return "The bank has nothing to lend the state right now (its lending is at its limit)."
+		return borrow_why(amt, 0)
 	keep_cash += got
 	var after: int = led.loan(DE.ACC_GOV)
 	if before > 0:      # _borrow logs the first borrowing itself
@@ -1159,7 +1171,7 @@ func budget() -> Dictionary:
 			spend_r[DE.TAG_IDS[t]] = v
 			net_r -= v
 	# The Borrowing box: rate, room, kept cash, the most a Pay back can pay now, and per amount step the cash moved
-	# and the interest a year after it (the bank's government rate at the new debt).
+	# and the interest a year after it (the bank's government rate at the new debt). Borrow also says why it would refuse.
 	var room := debt_room()
 	var repay_max := 0
 	if debt > 0 and not in_arrears():
@@ -1170,7 +1182,7 @@ func budget() -> Dictionary:
 		var amt: int = int(n) * DE.MILLS
 		var got := mini(amt, room)
 		var paid := mini(amt, repay_max)
-		b_at.append([got, _interest_at(debt + got)])
+		b_at.append([got, _interest_at(debt + got), borrow_why(amt, room)])
 		r_at.append([paid, _interest_at(debt - paid)])
 	return {"rev": rev, "spend": spend, "rev_prev": rev_p, "spend_prev": spend_p, "balance": bal, "debt": debt,
 		"interest": interest, "borrowed": borrowed_y, "repaid": repaid_y,

@@ -236,10 +236,12 @@ func _update_borrow(s: Dictionary) -> void:
 	var b_at: Array = b.get("borrow_at", [])
 	var r_at: Array = b.get("repay_at", [])
 	var lines: Array = []
+	var why := ""
 	if i < b_at.size():
 		var got := int(b_at[i][0])
 		var after := int(b_at[i][1])
-		if got <= 0:
+		why = String(b_at[i][2])
+		if why != "":
 			lines.append("Borrow: the bank will not lend the state more now.")
 		elif got < amt:
 			lines.append("Borrow: the bank lends only %s; interest +%s a year." % [money_short(got), money_short(after - interest)])
@@ -261,7 +263,9 @@ func _update_borrow(s: Dictionary) -> void:
 		else:
 			lines.append("Pay back %s: saves %s a year." % [money_short(amt), money_short(interest - after)])
 	note.text = " ".join(lines)
-	(bw.borrow as Button).disabled = i < b_at.size() and int(b_at[i][0]) <= 0
+	var bb: Button = bw.borrow
+	bb.disabled = why != ""
+	bb.tooltip_text = why
 	(bw.repay as Button).disabled = debt <= 0 or bool(b.get("in_arrears", false)) or (i < r_at.size() and int(r_at[i][0]) <= 0)
 
 func _build_goods(body: VBoxContainer) -> void:
