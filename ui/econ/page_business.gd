@@ -122,13 +122,13 @@ func build() -> void:
 	d_owner = _line(d_box)
 	d_ctl = EUI.hbox(d_box, 2)
 	d_ctl.name = "StateFirmCtl"
-	EUI.cell(d_ctl, "Jobs", 22)
+	EUI.cell(d_ctl, "Jobs", 26)
 	jobs_st = _stepper(d_ctl, 30, "JobsStepper")
 	jobs_st.changed.connect(func(v): _order("jobs", v))
 	jobs_auto = _auto_btn(d_ctl, "JobsAuto", "jobs")
 	var gap := EUI.cell(d_ctl, "", 6)
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	EUI.cell(d_ctl, "Pay", 18)
+	EUI.cell(d_ctl, "Pay", 20)
 	pay_st = _stepper(d_ctl, 34, "PayStepper")
 	pay_st.changed.connect(func(v): _order("pay", v))
 	pay_auto = _auto_btn(d_ctl, "PayAuto", "pay")
