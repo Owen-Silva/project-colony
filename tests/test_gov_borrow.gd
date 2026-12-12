@@ -64,7 +64,7 @@ func test_gov_borrow_command_lends_keeps_and_logs(t) -> void:
 		return
 	_days(e, host, 3)
 	t.check(CE.validate(CE.normalize(CE.gov_borrow(0, 0))) != "", "a borrow of 0 is refused by validate")
-	t.check(CE.validate(CE.normalize(CE.gov_borrow(0, 25000))) == "", "a borrow of 25k coins validates")
+	t.check(CE.validate(CE.normalize(CE.gov_borrow(0, 25000 * DE.MILLS))) == "", "a borrow of 25k validates")
 	var led = e.ledger
 	var bal0: int = led.bal(DE.ACC_GOV)
 	var debt0: int = led.loan(DE.ACC_GOV)
@@ -73,8 +73,8 @@ func test_gov_borrow_command_lends_keeps_and_logs(t) -> void:
 	var amt: int = mini(room / 4, 10000 * DE.MILLS)
 	t.check(amt > 0, "the bank has room to lend the state (%d)" % room)
 	var s0: int = e.news.seq()
-	var why: String = e.apply_command(CE.gov_borrow(0, amt / DE.MILLS), host)
-	var got: int = amt / DE.MILLS * DE.MILLS
+	var why: String = e.apply_command(CE.gov_borrow(0, amt), host)      # n = mills
+	var got: int = amt
 	t.check(why == "", "Borrow goes through (%s)" % why)
 	t.check(led.loan(DE.ACC_GOV) == debt0 + got and led.bal(DE.ACC_GOV) == bal0 + got,
 		"debt and treasury both grow by the amount (%d: debt %d -> %d, cash %d -> %d)" % [got, debt0,
@@ -136,8 +136,8 @@ func test_gov_borrow_pay_back(t) -> void:
 	var m0: int = led.money_supply()
 	var x: int = amt / 4
 	var s0: int = e.news.seq()
-	var why: String = e.apply_command(CE.gov_repay(0, x / DE.MILLS), host)
-	var paid: int = x / DE.MILLS * DE.MILLS
+	var why: String = e.apply_command(CE.gov_repay(0, x), host)
+	var paid: int = x
 	t.check(why == "" and led.loan(DE.ACC_GOV) == debt0 - paid and led.bal(DE.ACC_GOV) == bal0 - paid,
 		"Pay back moves the amount from the treasury to the bank (%d: debt %d, cash %d)" % [paid, led.loan(DE.ACC_GOV),
 		led.bal(DE.ACC_GOV)])
@@ -190,30 +190,32 @@ func test_gov_borrow_kept_cash_survives_day_end(t) -> void:
 			return
 		_days(e, host, 3)
 		e.ledger.lend(DE.ACC_GOV, 40000 * DE.MILLS, DE.Cause.GOV_SPEND)   # an old debt the surplus could repay
-		var floor0: int = e.gov.day_need() * e.gov.CASH_DAYS
-		_drain_gov(e, floor0 + spare)                                     # a day of bills + a little spare
-		e.gov.borrow_cmd(K, DE.Cause.PLAYER)
+		var why: String = e.gov.borrow_cmd(K, DE.Cause.PLAYER)
+		var got: int = e.gov.keep_cash                                    # what the bank lent (all of K, or part)
+		t.check(why == "" and got > 0, "the bank lends for the kept-cash twin (%s, %d)" % [why, got])
+		var floor0: int = e.gov.day_need() * e.gov.CASH_DAYS            # (the interest due includes the new loan)
+		_drain_gov(e, floor0 + spare + got)                               # a day of bills + a little spare + the loan
 		if not keep:
 			e.gov.keep_cash = 0
 		var debt0: int = e.ledger.loan(DE.ACC_GOV)
 		e.gov._treasury(e)
 		runs.append({"paid": debt0 - e.ledger.loan(DE.ACC_GOV), "bal": e.ledger.bal(DE.ACC_GOV), "keep": e.gov.keep_cash,
-			"floor": floor0, "e": e, "host": host})
+			"floor": floor0, "got": got, "e": e, "host": host})
 	var a: Dictionary = runs[0]
 	var b: Dictionary = runs[1]
 	print("GOVBORROW kept: keep=%s nokeep=%s" % [[a.paid, a.bal, a.keep], [b.paid, b.bal, b.keep]])
-	t.check(int(a.paid) == spare and int(a.keep) == K and int(a.bal) == int(a.floor) + K,
+	t.check(int(a.paid) == spare and int(a.keep) == int(a.got) and int(a.bal) == int(a.floor) + int(a.got),
 		"day end with the borrowed cash kept: only the spare above a day of bills + the kept cash repays (%d), %d kept" % [
 		int(a.paid), int(a.keep)])
-	t.check(int(b.paid) == spare + K and int(b.bal) == int(b.floor), "the twin without the rule pays the borrowed cash straight back (%d)" % int(b.paid))
+	t.check(int(b.paid) == spare + int(b.got) and int(b.bal) == int(b.floor), "the twin without the rule pays the borrowed cash straight back (%d)" % int(b.paid))
 	# A whole day on: the borrowed cash is still in the treasury next morning (kept = what is left of it).
 	var e = a.e
 	var debt1: int = e.ledger.loan(DE.ACC_GOV)
 	_days(e, a.host, 1)
 	t.check(e.gov.keep_cash > 0 and e.ledger.bal(DE.ACC_GOV) >= e.gov.keep_cash,
 		"next morning: cash %d, kept %d" % [e.ledger.bal(DE.ACC_GOV), e.gov.keep_cash])
-	t.check(debt1 - e.ledger.loan(DE.ACC_GOV) <= maxi(0, e.ledger.bal(DE.ACC_GOV)), "the day end did not repay the kept cash (debt %d -> %d)" % [
-		debt1, e.ledger.loan(DE.ACC_GOV)])
+	t.check(e.ledger.loan(DE.ACC_GOV) >= debt1 - maxi(0, e.ledger.bal(DE.ACC_GOV) - e.gov.keep_cash),
+		"the day end repaid at most the cash above the kept amount (debt %d -> %d)" % [debt1, e.ledger.loan(DE.ACC_GOV)])
 	# Spending below the kept cash: the kept amount follows the treasury down.
 	_drain_gov(e, 10000 * DE.MILLS)
 	e.gov._treasury(e)
