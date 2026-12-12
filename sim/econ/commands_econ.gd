@@ -92,6 +92,17 @@ static func set_school(t: int, name: String, n: int) -> Dictionary:
 static func hand_back(t: int, role: String, key: String) -> Dictionary:
 	return {"type": "econ_hand_back", "tick": t, "role": role, "key": key}
 
+## v0.2.1 (lane v021-govborrow, Owen 12-11): the player borrows n mills from the bank for the state, or pays n back.
+## Borrowed cash is kept (government.keep_cash): the day-end repay pass leaves it until it is spent or paid back.
+static func gov_borrow(t: int, n: int) -> Dictionary:
+	return {"type": "econ_gov_borrow", "tick": t, "n": n}
+
+static func gov_repay(t: int, n: int) -> Dictionary:
+	return {"type": "econ_gov_repay", "tick": t, "n": n}
+
+## The Borrowing box's amount picker (coins; x DE.MILLS); budget() previews each step's interest.
+const BORROW_STEPS := [10000, 25000, 50000, 100000, 250000, 500000]
+
 const SCHOOL_LEVERS := ["study_grant", "post_bonus"]
 const SCHOOL_LEVER_MAX := 10    # = citizens gov JOBS_LAW_MAX (meals a day)
 
@@ -101,7 +112,8 @@ const TYPES := ["econ_charter", "econ_set_tax", "econ_set_rate", "econ_set_rate_
 	"econ_post_contract", "econ_award", "econ_auto_award", "econ_cancel_contract", "econ_privatize",
 	"econ_nationalize", "econ_buy_shares", "econ_sell_shares", "econ_set_directive", "econ_set_reserve",
 	"econ_set_subsidy", "econ_hire_official", "econ_fire_official", "econ_investigate",
-	"econ_set_school", "econ_hand_back"]   # v021-edminister: appended (record / news keep the older indices)
+	"econ_set_school", "econ_hand_back",   # v021-edminister: appended (record / news keep the older indices)
+	"econ_gov_borrow", "econ_gov_repay"]   # v021-govborrow: appended
 
 ## A copy with every int field recast (JSON makes ints doubles) and nested dicts recast too.
 static func normalize(cmd: Dictionary) -> Dictionary:
@@ -226,6 +238,9 @@ static func validate(c: Dictionary) -> String:
 				return "Unknown role."
 			if not _str(c, "key"):
 				return "Unknown setting."
+		"econ_gov_borrow", "econ_gov_repay":
+			if not _range(c, "n", 1, DE.MONEY_LIMIT - 1):
+				return "Amount out of range."
 	if c.has("by") and not _range(c, "by", 0, DE.ROLE_COUNT - 1):
 		return "Bad official."
 	return ""

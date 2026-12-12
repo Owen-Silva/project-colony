@@ -45,6 +45,7 @@ var sub_title: Label
 var res_title: Label
 var last_key := ""           # the lever the Expected strip describes
 var wage_note: Label
+var bw := {}                 # v021-govborrow Borrowing box: info / step / borrow / repay / note -> Control
 
 func build() -> void:
 	_build_budget()
@@ -126,6 +127,117 @@ func _build_money(col: VBoxContainer) -> void:
 		_lever(col, "pub%d" % c, "Public %s" % ["Labour", "Skilled", "Prof."][c], "econ_set_pub_wage", _money_fmt(false),
 			MONEY_STEP, 0, MONEY_HI, func(v): return CE.set_pub_wage(tick(), cc, v), func(v): return _fx_pub(cc, v),
 			"Wage of %s public jobs." % EUI.class_name_of(c), MONEY_PLAQUE, MONEY_NAME_W)
+	_build_borrow(col)
+
+## v021-govborrow (Owen 12-11: "how would i go about borrowing money as the government?"): debt, the bank's rate for
+## the state, interest a year and how much more it lends; an amount; Borrow / Pay back (lockstep commands
+## econ_gov_borrow / econ_gov_repay). The note says what the press does to the interest a year before it is sent.
+func _build_borrow(col: VBoxContainer) -> void:
+	var h := EUI.hbox(col, 3)
+	h.name = "BorrowHead"
+	EUI.heading(h, "Borrowing")
+	EUI.spacer(h)
+	var rl := EUI.hover_label(h, "", "The rate the bank charges the state: the bank rate plus a premium once debt passes 60% of GDP.")
+	rl.add_theme_color_override(&"font_color", EUI.MUTED)
+	var info := EUI.cell(col, "", 60)
+	info.name = "BorrowInfo"
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.mouse_filter = Control.MOUSE_FILTER_PASS
+	var row := EUI.hbox(col, 3)
+	row.name = "Row_borrow"
+	var nl := EUI.cell(row, "Amount", MONEY_NAME_W)
+	nl.mouse_filter = Control.MOUSE_FILTER_PASS
+	nl.tooltip_text = "How much to borrow or pay back (Shift-click: the largest / smallest)."
+	var st = EconStepper.new()
+	st.name = "Step_borrow"
+	var n_steps: int = CE.BORROW_STEPS.size()
+	st.setup(0, 1, 0, n_steps - 1, func(i): return _bare(money_short(_borrow_amt(i))))
+	st.set_plaque_width(MONEY_PLAQUE)
+	row.add_child(st)
+	var bb := EUI.button(row, "Borrow", 15)
+	bb.name = "Borrow"
+	var rb := EUI.button(row, "Pay back", 15)
+	rb.name = "PayBack"
+	var note := EUI.label(col, "")
+	note.name = "BorrowNote"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(note, Vector2(COL_W, 0))
+	note.add_theme_color_override(&"font_color", EUI.MUTED)
+	bw = {"head": h, "rate": rl, "info": info, "row": row, "step": st, "borrow": bb, "repay": rb, "note": note}
+	st.changed.connect(func(_v): _update_borrow(snap))
+	bb.pressed.connect(_borrow_press)
+	rb.pressed.connect(_repay_press)
+
+static func _borrow_amt(i: int) -> int:
+	return int(CE.BORROW_STEPS[clampi(i, 0, CE.BORROW_STEPS.size() - 1)]) * DE.MILLS
+
+func _borrow_press() -> void:
+	var amt := _borrow_amt(int(bw.step.value))
+	send(CE.gov_borrow(tick(), amt))
+	status("Sent: borrow %s. The bank answers within the hour." % money(amt))
+
+func _repay_press() -> void:
+	var amt := _borrow_amt(int(bw.step.value))
+	send(CE.gov_repay(tick(), amt))
+	status("Sent: pay back %s. It goes through within the hour." % money(amt))
+
+## The Borrowing box from gov.budget (debt, rate_bp, interest, room, repay_max, borrow_at / repay_at previews).
+func _update_borrow(s: Dictionary) -> void:
+	if bw.is_empty():
+		return
+	var gov: Dictionary = s.get("gov", {})
+	var b: Dictionary = gov.get("budget", {})
+	var on := bool(s.get("chartered", true))
+	for k in ["info", "row", "rate"]:
+		(bw[k] as Control).visible = on
+	var note: Label = bw.note
+	if not on:
+		note.text = "No money until the charter."
+		return
+	var debt := int(b.get("debt", gov.get("debt", 0)))
+	var rbp := int(b.get("rate_bp", (s.get("bank", {}) as Dictionary).get("rate_bp", 0)))
+	var interest := int(b.get("interest", debt * rbp / DE.BP))
+	var room := int(b.get("room", 0))
+	var keep := int(b.get("keep", 0))
+	(bw.rate as Label).text = "bank lends at %s" % EUI.pct(rbp)
+	var info: Label = bw.info
+	info.text = "Debt %s  Interest %s a year  Room %s" % [_bare(money_short(debt)), _bare(money_short(interest)),
+		_bare(money_short(room))]
+	info.tooltip_text = ("Public debt %s. Interest %s a year at %s. The bank lends the state up to 150%% of GDP: %s more now." %
+		[money(debt), money(interest), EUI.pct(rbp), money(room)]) + (("\nKept from your borrowing: %s (the treasury does not pay it back by itself)." % money(keep)) if keep > 0 else "")
+	var i := int(bw.step.value)
+	var amt := _borrow_amt(i)
+	var b_at: Array = b.get("borrow_at", [])
+	var r_at: Array = b.get("repay_at", [])
+	var lines: Array = []
+	if i < b_at.size():
+		var got := int(b_at[i][0])
+		var after := int(b_at[i][1])
+		if got <= 0:
+			lines.append("Borrow: the bank will not lend the state more now.")
+		elif got < amt:
+			lines.append("Borrow: the bank lends only %s; interest +%s a year." % [money_short(got), money_short(after - interest)])
+		else:
+			lines.append("Borrow %s: interest +%s a year." % [money_short(amt), money_short(after - interest)])
+	if debt <= 0:
+		lines.append("Pay back: no debt.")
+	elif bool(b.get("in_arrears", false)):
+		lines.append("Pay back: not while bills are unpaid.")
+	elif i < r_at.size():
+		var paid := int(r_at[i][0])
+		var after := int(r_at[i][1])
+		if paid <= 0:
+			lines.append("Pay back: nothing spare (keeps %s for a day of bills)." % money_short(int(b.get("day_need", 0))))
+		elif paid < amt and paid >= debt:
+			lines.append("Pay back %s: the whole debt; saves %s a year." % [money_short(paid), money_short(interest - after)])
+		elif paid < amt:
+			lines.append("Pay back: only %s (keeps a day of bills); saves %s a year." % [money_short(paid), money_short(interest - after)])
+		else:
+			lines.append("Pay back %s: saves %s a year." % [money_short(amt), money_short(interest - after)])
+	note.text = " ".join(lines)
+	(bw.borrow as Button).disabled = i < b_at.size() and int(b_at[i][0]) <= 0
+	(bw.repay as Button).disabled = debt <= 0 or bool(b.get("in_arrears", false)) or (i < r_at.size() and int(r_at[i][0]) <= 0)
 
 func _build_goods(body: VBoxContainer) -> void:
 	var h := EUI.hbox(body, 3)
@@ -262,6 +374,7 @@ func update(s: Dictionary) -> void:
 	for c in DE.WORK_CLS:
 		_set_cur("pub%d" % c, int(pw[c]) if c < pw.size() else 0)
 	wage_note.text = ("%s a day" % EUI.sym(s)) if EUI.sym(s) != "" else "a day"
+	_update_borrow(s)
 	_update_goods()
 	for g in locks:
 		_update_lock(g)
@@ -372,7 +485,13 @@ func _update_budget(s: Dictionary) -> void:
 	var spend := {}
 	var interest := 0
 	var est := false
-	if b.has("rev") and b.has("spend"):
+	var days := -1               # closed days behind the yearly rate (-1 = not given)
+	if b.has("rev_rate") and b.has("spend_rate"):
+		rev = b.rev_rate
+		spend = b.spend_rate
+		interest = int(b.get("interest", 0))
+		days = int(b.get("rate_days", DE.YEAR_DAYS))
+	elif b.has("rev") and b.has("spend"):
 		rev = b.rev
 		spend = b.spend
 		interest = int(b.get("interest", 0))
@@ -390,19 +509,33 @@ func _update_budget(s: Dictionary) -> void:
 	var st := _sum_d(spend)
 	var bal := rt - st - interest
 	var debt := int(gov.get("debt", (s.get("ind", {}) as Dictionary).get("gov_debt", 0)))
-	budget_cells.rev.text = "Revenue " + money_short(rt)
+	var pending := days == 0     # no full day closed yet: no yearly rate to show
+	budget_cells.rev.text = "Revenue " + ("-" if pending else money_short(rt))
 	budget_cells.rev.tooltip_text = "Revenue a year:\n" + _lines(rev)
-	budget_cells.spend.text = "Spending " + money_short(st)
+	budget_cells.spend.text = "Spending " + ("-" if pending else money_short(st))
 	budget_cells.spend.tooltip_text = "Spending a year:\n" + _lines(spend)
 	budget_cells.interest.text = "Interest " + money_short(interest)
-	budget_cells.interest.tooltip_text = "Interest on the government's debt, a year."
-	budget_cells.balance.text = "Balance " + ("+" if bal > 0 else "") + money_short(bal)
-	budget_cells.balance.add_theme_color_override(&"font_color", EUI.trend_color(bal))
+	budget_cells.interest.tooltip_text = "Interest on the government's debt, a year (debt x the bank's rate for the state)."
+	budget_cells.balance.text = "Balance " + ("-" if pending else ("+" if bal > 0 else "") + money_short(bal))
+	budget_cells.balance.add_theme_color_override(&"font_color", EUI.MUTED if pending else EUI.trend_color(bal))
 	budget_cells.balance.tooltip_text = "Revenue - spending - interest, a year. Treasury now: %s." % money(int(gov.get("cash",
 		(s.get("ind", {}) as Dictionary).get("treasury", 0))))
 	budget_cells.debt.text = "Debt " + money_short(debt)
 	budget_cells.debt.tooltip_text = "Government debt: %s." % money(debt)
-	budget_head.tooltip_text = ("Estimated from yesterday's flows x %d days." % DE.YEAR_DAYS) if est else "This year's budget so far, a year's worth."
+	budget_head.tooltip_text = _rate_tip(est, days)
+
+## How the yearly rate was made (v021-govborrow: a rate a year, not this year so far).
+static func _rate_tip(est: bool, days: int) -> String:
+	if est:
+		return "Estimated from yesterday's flows x %d days." % DE.YEAR_DAYS
+	if days < 0:
+		return "This year's budget so far."
+	if days == 0:
+		return "The budget a year shows once the first economy day ends (interest and debt are live)."
+	if days >= DE.YEAR_DAYS:
+		return "The last %d days: a year at today's pace (interest at today's debt)." % DE.YEAR_DAYS
+	return "A year at the pace of the %d day%s so far (x %d / %d; interest at today's debt)." % [days,
+		"" if days == 1 else "s", DE.YEAR_DAYS, days]
 
 const FLOW_NAMES := {"tax_income": "Income tax", "tax_profit": "Profit tax", "tax_sales": "Sales tax", "tax_land": "Land tax",
 	"state_sale": "State sales", "wage_public": "Public wages", "benefit": "Benefit", "contract_pay": "Contracts",
@@ -687,6 +820,12 @@ func test_actions() -> Array:
 			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
 			step.call("reserve"),
 			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": 30}]},
+		{"name": "borrow 10k", "scenario": "early", "do": func(): (bw.borrow as Button).pressed.emit(),
+			"expect": [{"type": "econ_gov_borrow", "n": 10000 * DE.MILLS}]},
+		{"name": "pay back 25k", "scenario": "crash", "do": func():
+			bw.step.nudge(1)
+			(bw.repay as Button).pressed.emit(),
+			"expect": [{"type": "econ_gov_repay", "n": 25000 * DE.MILLS}]},
 		{"name": "overrule income tax (finance minister stays)", "scenario": "crash", "do": func(): step.call("inc0"),
 			"expect": [{"type": "econ_set_tax", "which": "income", "cls": 0, "bp": 1250}]},
 		{"name": "overrule rate (governor stays)", "scenario": "crash", "do": func(): step.call("rate"),
