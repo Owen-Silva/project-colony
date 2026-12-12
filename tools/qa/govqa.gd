@@ -1673,6 +1673,8 @@ func _seed_tender() -> String:
 		if cid >= 0:
 			return "seeded #%d (%s, budget %d) " % [cid, DE.GOOD_IDS[g], budget]
 	return "no tender took: '%s' " % String(e.contracts._err)
+
+func _n_contracts() -> int:
 	return ((_snap().get("contracts", {}) as Dictionary).get("items", []) as Array).size()
 
 func e_exchange() -> void:
