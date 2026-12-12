@@ -229,6 +229,8 @@ func _update_borrow(s: Dictionary) -> void:
 		var after := int(r_at[i][1])
 		if paid <= 0:
 			lines.append("Pay back: nothing spare (keeps %s for a day of bills)." % money_short(int(b.get("day_need", 0))))
+		elif paid < amt and paid >= debt:
+			lines.append("Pay back %s: the whole debt; saves %s a year." % [money_short(paid), money_short(interest - after)])
 		elif paid < amt:
 			lines.append("Pay back: only %s (keeps a day of bills); saves %s a year." % [money_short(paid), money_short(interest - after)])
 		else:
