@@ -593,6 +593,20 @@ func nationalize(fid: int, cause: int = DE.Cause.PLAYER) -> String:
 	e.news.log(DE.NewsKind.NATIONALIZED, fid, cause, DE.BP - stake, price, 0)
 	return ""
 
+## Lane v021-statefirm: the player's jobs or pay order for company fid (CE.set_state_firm). Only a fully state-owned
+## company takes one. It still pays from its own cash and bank loans under the usual distress and bankruptcy rules.
+func set_state_firm(fid: int, what: String, n: int) -> String:
+	var e = econ()
+	var st: int = e.firms.status_of(fid)
+	if st == DE.FS_FREE or st == DE.FS_LIQUIDATING:
+		return "There is no such company."
+	var nm: String = e.firms.name_of(fid)
+	var stake := int(e.firms.gov_stake(fid))
+	if stake < DE.BP:
+		return "The state holds %d %% of %s: only a fully state-owned company takes jobs and pay orders. Nationalise it first." % [stake / 100, nm]
+	e.firms.set_state_plan(fid, what, n)
+	return ""
+
 ## Lane v021-govfix G4: sell the state's stake in company fid back to the owners' pool at fair value (no premium; the
 ## inverse of nationalize). The treasury gets the price; the company, its jobs and its wages stay as they are. A listed
 ## company's state shares trade on the exchange instead (exchange keeps the stake in step with its shares).

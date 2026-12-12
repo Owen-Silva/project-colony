@@ -133,6 +133,10 @@ var wage_day := PackedInt64Array()   # ... of the last pay day (income tax base)
 var div_acc := 0
 var div_day := 0
 var vacant: Array = []               # [[si, cell, level], ...] built assets of bankrupt firms, oldest first
+# The player's orders for a fully state-owned firm (econ_set_state_firm): fid -> [jobs, pay]; jobs -1 = Auto else the
+# posts it keeps, pay 0 = Auto else bp of the class market wage. Sparse and saved only when set, so a game that never
+# uses them hashes and saves exactly as before (and an old save loads as Auto).
+var ovr := {}
 
 const _FIELDS := ["status", "kind", "level", "cell", "owner_pool", "trait_eff", "trait_risk", "wage_mult", "inv_out",
 	"prod_acc", "rev_d", "cost_d", "age_d", "distress_d", "serial", "gov_bp", "dir_kind", "dir_arg", "loss_bp", "loss_d",
@@ -181,6 +185,7 @@ func reset() -> void:
 	div_acc = 0
 	div_day = 0
 	vacant = []
+	ovr = {}
 	_names = []
 	_dirty = true
 	if s_upd.is_empty():
@@ -247,6 +252,7 @@ func _grow(need: int) -> void:
 
 ## Zero every field of a (re)used fid (each array taken out of its member first, as in _grow: no whole-array copy).
 func _clear(fid: int) -> void:
+	ovr.erase(fid)
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
 		set(f, PackedInt64Array())
@@ -704,7 +710,9 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 		ref_mat[fid] = vc_mat[fid]
 		ref_int[fid] = int_d[fid]
 		ref_msales[fid] = e.market.sales_ema[g]
-	if status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q and util_ema[fid] < MOTHBALL_UTIL_BP:
+	if state_jobs(fid) >= 0:
+		pass    # the player's jobs order holds: no mothballing or shrinking under it (Auto hands it back)
+	elif status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q and util_ema[fid] < MOTHBALL_UTIL_BP:
 		status[fid] = DE.FS_MOTHBALL
 		_dirty = true
 		var why := diagnose(fid)
@@ -736,14 +744,15 @@ func _pay_out(e, fid: int, acct: int, amt: int, tag: int, cause: int) -> void:
 			div_acc += pv
 
 ## The production plan: output target, jobs (with the hiring/firing steps and the cash limit), wages, input bids.
-func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array) -> void:
+func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = true) -> void:
 	var m = e.market
 	var lg = e.ledger
 	var acct := DE.ACC_FIRM + fid
 	var price: int = m.prices[g]
 	var st: int = status[fid]
+	var oj := state_jobs(fid)
 	if st == DE.FS_MOTHBALL:
-		if price * DE.BP >= vc_unit[fid] * (DE.BP + REOPEN_MARGIN_BP) and m.short_bp[g] > 0:
+		if oj > 0 or (price * DE.BP >= vc_unit[fid] * (DE.BP + REOPEN_MARGIN_BP) and m.short_bp[g] > 0):
 			status[fid] = DE.FS_ACTIVE
 			loss_q[fid] = 0
 			_dirty = true
@@ -792,15 +801,19 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array) -> void:
 	if age_d[fid] <= NEW_FIRM_DAYS:
 		up = maxi(up, jmax * NEW_FIRM_RUN_BP / DE.BP)
 	tgt = clampi(tgt, maxi(0, w_now - maxi(1, w_now * FIRE_STEP_BP / DE.BP)), w_now + up)
-	# Wage rule (model 4.3)
+	# Wage rule (model 4.3); the player's pay order replaces it and leaves the board's own level for Auto to resume.
 	var wm: int = wage_mult[fid]
-	var fill: int = F.ratio_bp(w_now, w_want) if w_want > 0 else DE.BP
-	if fill < FILL_LOW_BP and profit_ema[fid] > 0:
-		wm += WAGE_UP
-	elif fill >= FILL_HIGH_BP and ctx[4] > U_SLACK_BP and profit_ema[fid] < 0:
-		wm -= WAGE_DOWN
-	wm = clampi(wm, WAGE_MULT_MIN, WAGE_MULT_MAX)
-	wage_mult[fid] = wm
+	var op := state_pay(fid)
+	if op > 0:
+		wm = op
+	elif rule:
+		var fill: int = F.ratio_bp(w_now, w_want) if w_want > 0 else DE.BP
+		if fill < FILL_LOW_BP and profit_ema[fid] > 0:
+			wm += WAGE_UP
+		elif fill >= FILL_HIGH_BP and ctx[4] > U_SLACK_BP and profit_ema[fid] < 0:
+			wm -= WAGE_DOWN
+		wm = clampi(wm, WAGE_MULT_MIN, WAGE_MULT_MAX)
+		wage_mult[fid] = wm
 	var wages := PackedInt64Array([0, 0, 0])
 	var wmix := 0
 	for c in DE.WORK_CLS:
@@ -816,6 +829,8 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array) -> void:
 			why = DE.Cause.CREDIT_TIGHT
 	if ctl and dir_kind[fid] == DIR_JOBS:
 		tgt = maxi(tgt, dir_arg[fid])
+	if oj >= 0:
+		tgt = oj    # the player's jobs order: these posts, whatever the steps and the bank say (pay comes from its cash)
 	tgt = clampi(tgt, 0, jmax)
 	var wts := PackedInt64Array()
 	for c in DE.WORK_CLS:
@@ -890,6 +905,7 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 	for c in DE.WORK_CLS:
 		jobs += e.labor.workers_at(acct, c)
 	e.news.log(DE.NewsKind.FIRM_BANKRUPT, fid, cause, 0, si, jobs)
+	ovr.erase(fid)
 	var built: bool = status[fid] != DE.FS_BUILDING
 	status[fid] = DE.FS_LIQUIDATING
 	liq_h[fid] = e.h
@@ -962,6 +978,13 @@ func to_dict() -> Dictionary:
 	var d := {"n": n, "free": Array(free), "next_serial": next_serial, "q_head": q_head, "q_closed": q_closed,
 		"wage_acc": F.unpack(wage_acc), "wage_day": F.unpack(wage_day), "div_acc": div_acc, "div_day": div_day,
 		"vacant": vacant.duplicate(true)}
+	if not ovr.is_empty():
+		var keys: Array = ovr.keys()
+		keys.sort()
+		var rows: Array = []
+		for fid in keys:
+			rows.append([int(fid), int(ovr[fid][0]), int(ovr[fid][1])])
+		d["ovr"] = rows
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
 		d[f] = F.unpack(a.slice(0, n))
@@ -997,6 +1020,10 @@ func from_dict(d: Dictionary) -> void:
 	div_acc = int(d.get("div_acc", 0))
 	div_day = int(d.get("div_day", 0))
 	vacant = F.ints(d.get("vacant", [])).duplicate(true)
+	for r in d.get("ovr", []):
+		var fid := int(r[0])
+		if fid >= 0 and fid < n:
+			ovr[fid] = PackedInt64Array([int(r[1]), int(r[2])])
 	_dirty = true
 
 func snapshot_part() -> Dictionary:
@@ -1008,6 +1035,7 @@ func snapshot_part() -> Dictionary:
 	var prof := PackedInt64Array(); var sales := PackedInt64Array(); var capd := PackedInt64Array()
 	var gs := PackedInt64Array(); var pj := PackedInt64Array(); var why: Array = []
 	var wg := PackedInt64Array(); var pay := PackedInt64Array(); var stt := PackedInt64Array(); var lst := PackedInt64Array()
+	var oj := PackedInt64Array(); var op := PackedInt64Array(); var jm := PackedInt64Array(); var wmk := PackedInt64Array()
 	for fid in ids:
 		k.append(kind[fid]); st.append(status[fid]); lv.append(level[fid])
 		cash.append(e.ledger.bal(DE.ACC_FIRM + fid)); debt.append(e.ledger.loan(DE.ACC_FIRM + fid))
@@ -1021,6 +1049,9 @@ func snapshot_part() -> Dictionary:
 		capd.append(capacity_day(fid)); gs.append(gov_bp[fid]); pj.append(proj[fid])
 		wg.append(_wage_mix(fid, kind[fid]) if kind[fid] >= 0 else 0); pay.append(pay_d[fid])
 		stt.append(1 if gov_bp[fid] >= DE.BP else 0); lst.append(1 if e.exchange.listed(fid) else 0)
+		oj.append(state_jobs(fid)); op.append(state_pay(fid))
+		jm.append(jobs_at(kind[fid], level[fid]) if kind[fid] >= 0 else 0)
+		wmk.append(market_wage_mix(kind[fid]) if kind[fid] >= 0 else 0)
 		var s: int = status[fid]
 		why.append(diagnose(fid) if s == DE.FS_DISTRESS or s == DE.FS_MOTHBALL or s == DE.FS_LIQUIDATING else DE.Cause.NONE)
 	return {"fid": ids, "kind": k, "status": st, "level": lv, "cash": cash, "debt": debt, "name": names,
@@ -1029,7 +1060,10 @@ func snapshot_part() -> Dictionary:
 		# The Economy > Businesses columns (ui/econ/page_business.gd; tools/econ_ui_fake.gd names them): a worker's day
 		# wage at the firm's offered wages (sector class mix), the payroll due at its last firm day, last closed
 		# quarter's profit, the state's stake, 1 = fully state-owned, 1 = listed on the exchange.
-		"wage": wg, "payroll": pay, "profit_q": prof, "gov_bp": gs, "state": stt, "listed": lst}
+		"wage": wg, "payroll": pay, "profit_q": prof, "gov_bp": gs, "state": stt, "listed": lst,
+		# The player's orders for a state company (-1 / 0 = Auto), its most posts at this level, and the market's day
+		# wage for its class mix (what "pay vs market" is measured against).
+		"ov_jobs": oj, "ov_pay": op, "jmax": jm, "wage_mkt": wmk}
 
 # --- L3-internal helpers other L3 files call (entry, construction, bank) ----------------------------------------------
 
@@ -1351,6 +1385,44 @@ func gov_stake(fid: int) -> int:
 func set_gov_stake(fid: int, bp: int, _cause: int) -> void:
 	if fid >= 0 and fid < n and status[fid] != DE.FS_FREE:
 		gov_bp[fid] = clampi(bp, 0, DE.BP)
+		if gov_bp[fid] < DE.BP:
+			ovr.erase(fid)    # privatised or partly sold: the player's jobs and pay orders go back to Auto
+
+## The player's jobs order for a state firm: posts, or -1 = Auto.
+func state_jobs(fid: int) -> int:
+	return int(ovr[fid][0]) if ovr.has(fid) else -1
+
+## The player's pay order: bp of the class market wage, or 0 = Auto.
+func state_pay(fid: int) -> int:
+	return int(ovr[fid][1]) if ovr.has(fid) else 0
+
+## Set the player's order (what "jobs": n posts, -1 = Auto; "pay": n bp, 0 = Auto) and replan the firm now. The caller
+## (gov.set_state_firm) has checked the firm is fully state-owned and running.
+func set_state_plan(fid: int, what: String, v: int) -> void:
+	if fid < 0 or fid >= n:
+		return
+	var o: PackedInt64Array = ovr[fid] if ovr.has(fid) else PackedInt64Array([-1, 0])
+	if what == "jobs":
+		o[0] = maxi(-1, v)
+	else:
+		o[1] = maxi(0, v)
+	if o[0] < 0 and o[1] <= 0:
+		ovr.erase(fid)
+	else:
+		ovr[fid] = o
+	var st: int = status[fid]
+	if st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
+		var e = econ()
+		var si: int = kind[fid]
+		_plan(e, fid, si, s_g[si], _ctx(e), false)
+
+## The market's day wage for one worker of sector si's class mix.
+func market_wage_mix(si: int) -> int:
+	var e = econ()
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += s_cls[si * DE.WORK_CLS + c] * int(e.labor.wage(c)) / DE.BP
+	return w
 
 ## Directive {"kind": DIR_*, "arg": int}.
 func directive(fid: int) -> Dictionary:

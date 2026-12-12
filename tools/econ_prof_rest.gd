@@ -146,8 +146,8 @@ class TOfficials extends "res://sim/econ/officials.gd":
 class TFirmsD extends TFirms:
 	func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 		var t := Time.get_ticks_usec(); super(e, fid, slot, ctx); P.add("f._firm_day", Time.get_ticks_usec() - t)
-	func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array) -> void:
-		var t := Time.get_ticks_usec(); super(e, fid, si, g, ctx); P.add("f._plan", Time.get_ticks_usec() - t)
+	func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = true) -> void:
+		var t := Time.get_ticks_usec(); super(e, fid, si, g, ctx, rule); P.add("f._plan", Time.get_ticks_usec() - t)
 	func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 		var t := Time.get_ticks_usec(); super(e, fid, si, g, acct); P.add("f._review", Time.get_ticks_usec() - t)
 	func _crew_day(e, fid: int) -> void:
