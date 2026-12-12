@@ -449,13 +449,15 @@ func sync_crew_rows(at: Dictionary, crew_n: int, camp: int, scale: int) -> void:
 			tot[c] += int(row[2 + c])
 	var lab = econ().labor
 	for c in DE.WORK_CLS:
-		if d[c] != 0:
+		var was: int = lab.wanted_at(DE.ACC_GOV, c)
+		if d[c] != 0 or was > tot[c]:
 			# Lane v021-oldpay: the posts the state let go (_pub_posts: the labour-force shed, _cit_yield) are carried as
 			# the gap between its rows and its wanted posts. A gap wider than the new rows (a save from before the crew
 			# sync: the camp's handover row of 607 posts with ~315 wanted, then a crew of 10 = 50 posts) used to post 0,
 			# so the crew's posts stayed empty and unpaid for good; the posts then start again from the rows (the daily
-			# shed / yield rules apply to them as before). Never above the rows. Unchanged while the gap fits.
-			var was: int = lab.wanted_at(DE.ACC_GOV, c)
+			# shed / yield rules apply to them as before). Never above the rows: such a save can also want more of a
+			# class than its rows hold (2 professionals on 0 rows), which hired workers nobody sees. Unchanged while
+			# the wanted posts fit the rows.
 			var want: int = was + d[c]
 			if want < 0:
 				want = tot[c]

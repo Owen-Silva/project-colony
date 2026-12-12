@@ -852,7 +852,7 @@ func check_pubwage(where: String) -> void:
 	for l in tip.split("\n"):
 		if String(l).strip_edges().begins_with("Public wages:"):
 			line = String(l).strip_edges()
-	var want := "Public wages: " + pg.money(wp)
+	var want: String = "Public wages: " + String(pg.money(wp))
 	check(line == want or (wp == 0 and line == ""), where, "hover Spending: Public wages a year", "'%s' (sim spend_rate wage_public)" %
 		want, "'%s'" % line)
 	main.mouse_override = Vector2(4, 4)
