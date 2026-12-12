@@ -7,7 +7,7 @@ extends SceneTree
 ##   <look>_2_fall_<ms>   the real fall (break_fx marks the work, then the sim's own hero_harvest fells the tree and
 ##                        drops the TRUNK pile; break_fx sees the tile change and drops the worked sprite)
 ##   <look>_3_ground      the lying trunk (ground_items_layer, after break_fx hands the tile back)
-## Each shot is 1280x720 plus "<name>_crop.png": 200x120 around the tree, x4 nearest.
+## Each shot is 1280x720 plus "<name>_crop.png": 360x240 around the tree's foot, x3 nearest.
 ## A falls east (worker west of it), B falls south (worker north), C falls north (worker south).
 ## Logs "TREEFALL LOOK <tag> <tile> <sprite>", "TREEFALL SHOT <name>" and "TREEFALL DONE".
 ## Usage: <godot> --path . --resolution 1280x720 -s tools/qa/treefall_shots.gd -- --no-title --worldgen=2 --seed=S --out=DIR
@@ -103,15 +103,19 @@ func _ring(c: Vector2i, r: int, k: int) -> Vector2i:
 		2: return c + Vector2i(r - o, r)
 	return c + Vector2i(-r, r - o)
 
-## The worker tile is walkable ground and the 3 tiles the tree falls over hold no other tree.
+## A lone tree: no other tree within 2 tiles of it nor of the 4 tiles it falls over (nothing hides it), and the
+## worker tile is land.
 func _clear(sim, p: Vector2i, from: Vector2i) -> bool:
 	var w := p + from
-	if sim.world.tile(w.x, w.y) == T.FOREST or sim.world.tile(w.x, w.y) == T.WATER:
+	if sim.world.tile(w.x, w.y) == T.WATER:
 		return false
-	for i in range(1, 4):
+	for i in range(0, 5):
 		var q := p - from * i
-		if sim.world.tile(q.x, q.y) == T.FOREST:
-			return false
+		for dy in range(-3, 3):
+			for dx in range(-2, 3):
+				var e := q + Vector2i(dx, dy)
+				if e != p and sim.world.tile(e.x, e.y) == T.FOREST:
+					return false
 	return true
 
 func _look(sim, tag: String, look: Array, from: Vector2i) -> void:
@@ -145,13 +149,14 @@ func _shot(name: String, p: Vector2i, h: Vector2i) -> void:
 	await RenderingServer.frame_post_draw
 	var img: Image = root.get_viewport().get_texture().get_image()
 	img.save_png("%s/%s.png" % [out, name])
-	# crop: the camera follows the hero; the tree sits (p - h) tiles off the screen centre
+	# crop around the tree's foot on screen (break_fx's own world -> local map, then its canvas transform)
 	var z: float = root.get_viewport().get_canvas_transform().x.x
-	var c := Vector2(img.get_size()) / 2.0 + Vector2(p - h) * TPX * z + Vector2(0, 0)
-	var rc := Rect2i(Vector2i(c) - Vector2i(100, 70), Vector2i(200, 120)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	var bf = main.break_fx
+	var c: Vector2 = bf.get_global_transform_with_canvas() * bf._local(float(p.x * TPX + 16), float(p.y * TPX + 26))
+	var rc := Rect2i(Vector2i(c) - Vector2i(180, 150), Vector2i(360, 240)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
 	if rc.has_area():
 		var cr := img.get_region(rc)
-		cr.resize(cr.get_width() * 4, cr.get_height() * 4, Image.INTERPOLATE_NEAREST)
+		cr.resize(cr.get_width() * 3, cr.get_height() * 3, Image.INTERPOLATE_NEAREST)
 		cr.save_png("%s/%s_crop.png" % [out, name])
 	_shots += 1
-	print("TREEFALL SHOT %s (zoom %.2f)" % [name, z])
+	print("TREEFALL SHOT %s (zoom %.2f, tree foot on screen %s)" % [name, z, c])
