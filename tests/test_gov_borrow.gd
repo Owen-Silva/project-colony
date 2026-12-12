@@ -13,7 +13,7 @@ const N = preload("res://sim/econ/news.gd")
 
 ## A bank that refuses every loan (puts the state in arrears when its treasury runs dry).
 class RefuseBank extends "res://sim/econ/bank.gd":
-	func lend_to(_acct: int, _amt: int, _cause: int) -> int:
+	func credit_limit(_acct: int) -> int:
 		return 0
 
 func _new(seed: int = 7, pop: int = 2000) -> Array:
@@ -120,6 +120,31 @@ func test_gov_borrow_partial_then_refused_at_limit(t) -> void:
 	t.check(why.contains("limit"), "the refusal says why (%s)" % why)
 	var b: Dictionary = e.gov.budget()
 	t.check(int(b.room) == 0 and int((b.borrow_at as Array)[0][0]) == 0, "the box shows no room left and a preview of 0")
+
+func _check_borrow_why(t, e, amt: int, want: int) -> void:
+	var debt: int = e.ledger.loan(DE.ACC_GOV)
+	var h0: int = e.state_hash()
+	var note: String = e.gov.last_note
+	var why: String = e.gov.borrow_why(amt)
+	t.check(e.state_hash() == h0 and e.gov.last_note == note, "asking why leaves the sim and toast alone")
+	var actual: String = e.gov.borrow_cmd(amt, DE.Cause.PLAYER)
+	t.check(why == actual and (why != "") == (want == 0) and e.ledger.loan(DE.ACC_GOV) - debt == want,
+		"Borrow %d expecting %d: preview '%s', command '%s'" % [amt, want, why, actual])
+
+func test_gov_borrow_why_matches_command(t) -> void:
+	var p := _new()
+	var e = p[0]
+	var amt := int(CE.BORROW_STEPS[0]) * DE.MILLS
+	# At 150% of this GDP the same press lends in full, then in part, then nothing.
+	e.stats.ind[DE.Ind.GDP_Y] = amt
+	_check_borrow_why(t, e, 0, 0)
+	_check_borrow_why(t, e, amt, amt)
+	_check_borrow_why(t, e, amt, amt / 2)
+	_check_borrow_why(t, e, amt, 0)
+	# Below the debt limit, but the bank itself has nothing to lend.
+	e.stats.ind[DE.Ind.GDP_Y] = 2 * amt
+	_swap(e, "bank", RefuseBank.new())
+	_check_borrow_why(t, e, amt, 0)
 
 func test_gov_borrow_pay_back(t) -> void:
 	var p := _new()
