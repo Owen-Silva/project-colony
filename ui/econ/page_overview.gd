@@ -185,7 +185,7 @@ func update(s: Dictionary) -> void:
 		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
-	var dg := maxi(0, int(ind.get("debt_gdp_bp", 0)))     # never "-0% of GDP"
+	var dg := debt_gdp_now(ind)
 	_fill(s, "debt", money_short(debt), [], _chg_rel(hist, "gov_debt"),
 		("No borrowing: the treasury has %s. The state borrows when the treasury runs out, or when you press Borrow (Taxes & levers)." % money(tre))
 			if debt <= 0 else "Government debt %s (%s of GDP). Interest: about %s a year." % [money(debt), EUI.pct(dg),
@@ -193,14 +193,18 @@ func update(s: Dictionary) -> void:
 	# Debt: the debt/GDP ratio takes the change line when there is no debt history (the 2x value leaves no room).
 	var dp: Dictionary = plaques.debt
 	if debt <= 0:      # v021-govborrow G6: say why the debt is 0
-		(dp.chg as Label).text = _fit_line(["No borrowing: treasury %s" % money_short(tre), "No borrowing: %s" % money_short(tre), "No borrowing"])
+		(dp.chg as Label).text = _fit_line(["No borrowing: treasury %s" % money_short(tre), "No borrowing: %s" % money_short(tre), "No borrowing"],
+			"Public debt")
 		(dp.chg as Label).add_theme_color_override(&"font_color", EUI.MUTED)
 		(dp.sub as Label).text = ""
 		(dp.arrow as Arrow).set_dir(0, EUI.MUTED)
+		(dp.arrow as Control).visible = false     # no change to show: a flat-arrow dash would read as a minus sign
 	elif (dp.chg as Label).text == "":
 		(dp.chg as Label).text = "%s of GDP" % EUI.pct(dg)
 		(dp.chg as Label).add_theme_color_override(&"font_color", EUI.BAD if dg > 6000 else EUI.MUTED)
+		(dp.arrow as Control).visible = false     # a level, not a change: "- 8.6% of GDP" read as negative
 	else:
+		(dp.arrow as Control).visible = true
 		(dp.sub as Label).text = fit_sub((dp.val as Label).text, ["%s of GDP" % EUI.pct(dg), "%s GDP" % EUI.pct(dg)])
 	(plaques.treasury.sub as Label).add_theme_color_override(&"font_color", EUI.BAD if bal_y < 0 else (EUI.GOOD if bal_y > 0 else EUI.MUTED))
 	for k in plaques:
@@ -412,11 +416,24 @@ static func debt_interest_y(s: Dictionary) -> int:
 	return int((s.get("ind", {}) as Dictionary).get("gov_debt", 0)) * rate / 10000
 
 ## The first line that fits a plaque's change line.
-static func _fit_line(opts: Array) -> String:
+## title = the plaque's title on the same row (its width + the row gap come off the room).
+static func _fit_line(opts: Array, title := "") -> String:
+	var room := PLAQUE_W - PLAQUE_PAD - 12 - ((PixelFont.text_width(title) + 1 + 2) if title != "" else 0)     # 12: the arrow + its gap
 	for o in opts:
-		if PixelFont.text_width(String(o)) + 1 <= PLAQUE_W - PLAQUE_PAD - 12:     # 12: the arrow + its gap
+		if PixelFont.text_width(String(o)) + 1 <= room:
 			return String(o)
 	return String(opts[opts.size() - 1])
+
+## Debt as bp of GDP from the live debt. The DEBT_GDP_BP indicator closes once a day while gov_debt moves within the
+## hour (Borrow / Pay back, the day-end pass), so a stale ratio said "Debt is 127% of GDP" over a 0.00 debt tile.
+static func debt_gdp_now(ind: Dictionary) -> int:
+	var debt := int(ind.get("gov_debt", 0))
+	var gdp := int(ind.get("gdp_y", 0))
+	if debt <= 0:
+		return 0
+	if gdp <= 0:
+		return maxi(0, int(ind.get("debt_gdp_bp", 0)))
+	return maxi(0, int(round(float(debt) * 10000.0 / float(gdp))))
 
 static func hist_days(hist: Dictionary) -> int:
 	var n := 0
@@ -465,8 +482,8 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([2, "Unemployment %s is rising toward trouble: watch layoffs in the news." % EUI.pct(u)])
 	if g < 0:
 		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
-	var dg := int(ind.get("debt_gdp_bp", 0))
-	if dg > 6000:
+	var dg := debt_gdp_now(ind)
+	if int(ind.get("gov_debt", 0)) > 0 and dg > 6000:
 		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(debt_interest_y(s))]])
 	if out.is_empty() and int((s.get("stats", {}) as Dictionary).get("days", 1)) <= 0:
 		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])

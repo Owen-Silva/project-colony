@@ -155,6 +155,26 @@ func _scrolled_out(c: Node) -> bool:
 		p = p.get_parent()
 	return false
 
+## The part of c a player can see: its rect cut to every ScrollContainer above it (a lever row scrolled half under
+## the budget strip is clipped there, so it neither overlaps the strip nor sits outside the panel).
+func _clipped(c: Node) -> Rect2:
+	var r: Rect2 = srect(c)
+	var p = c.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			r = r.intersection(srect(p))
+		p = p.get_parent()
+	return r
+
+## The Overview headline plaque (PanelContainer "Plaque_*") holding c, or null.
+func _plaque_of(c: Node) -> Control:
+	var p = c.get_parent()
+	while p != null:
+		if p is Control and String(p.name).begins_with("Plaque_"):
+			return p
+		p = p.get_parent()
+	return null
+
 func _short(t) -> String:
 	var x := String(t).replace("\n", " ")
 	return x if x.length() <= 60 else x.left(57) + "..."
@@ -176,12 +196,16 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 			continue
 		if _scrolled_out(n):
 			continue
-		var r := srect(n)
+		var r := _clipped(n)
 		leaves.append([n, r])
 		if not vr.grow(1).encloses(r):
 			bad.append("off-screen %s '%s' %s" % [n.name, _short(n.text), r])
 		elif not pr.encloses(r):
 			bad.append("outside panel %s '%s' %s" % [n.name, _short(n.text), r])
+		else:
+			var card := _plaque_of(n)
+			if card != null and not srect(card).grow(1).encloses(r):
+				bad.append("outside its plaque %s '%s' %s (plaque %s)" % [n.name, _short(n.text), r, srect(card)])
 		var f: Font = n.get_theme_font(&"font")
 		var fs: int = n.get_theme_font_size(&"font_size")
 		var wrap: bool = (n is Label) and n.autowrap_mode != TextServer.AUTOWRAP_OFF
@@ -542,6 +566,19 @@ func check_overview(where: String) -> void:
 	for l in ov.find_children("*", "Label", true, false):
 		if l.is_visible_in_tree() and String(l.text).contains("cash for about"):
 			adv = String(l.text)
+	# The Advisor's debt line uses the live debt (the daily DEBT_GDP_BP lagged a Pay back: "Debt is 127% of GDP" at 0.00).
+	var dline := ""
+	for l in ov.find_children("*", "Label", true, false):
+		var lt := String(l.text)
+		if l.is_visible_in_tree() and lt.contains("Debt is "):
+			dline = lt.substr(lt.find("Debt is ")).get_slice("\n", 0)
+	var gdp: int = int(econ().indicator(DE.Ind.GDP_Y))
+	if debt <= 0:
+		check(dline == "", where, "Advisor debt line", "no 'Debt is ... of GDP' line at debt 0", "'%s'" % dline)
+	elif dline != "" and gdp > 0:
+		var want_d := "Debt is %s of GDP" % EUI.pct(int(round(float(debt) * 10000.0 / float(gdp))))
+		check(dline.begins_with(want_d), where, "Advisor debt line", "'%s' (sim debt %s / GDP %s)" % [want_d, fmt(debt), fmt(gdp)],
+			"'%s'" % dline)
 	if pend:
 		row("SKIP", where, "runway", "runway from a year's rate", "no closed day yet")
 	elif bal < 0:
@@ -697,8 +734,10 @@ func t_pay_back() -> void:
 	check_box(where)
 	check_strip(where)
 	await shot("paid_back")
+	layout("levers paid back", lev(), es().panel)
 	await check_overview(where)
 	await shot("overview_paid_back")
+	layout("overview paid back", ovw(), es().panel)
 	await check_news(where, seq0, "The state paid off its debt." if loan() == 0 else "The state is repaying its debt: %s repaid" % fmt(paid_want))
 	await econ_page("levers")
 
@@ -746,12 +785,16 @@ func t_deficit_day() -> void:
 	check(loan() > d0, where, "auto-borrow", "the state borrowed to pay its bills (debt up)", "debt %s -> %s" % [fmt(d0), fmt(loan())])
 	var got_pay := "paid %s (WAGE_PUBLIC yesterday), payroll due %s, owed %s, arrears %s" % [fmt(paid), fmt(pay_due), fmt(owed),
 		str(e.gov.in_arrears())]
-	if owed > 0 or paid <= 0 or pay_due <= 0:
-		row("FAIL", where, "crew paid on a short day", "public wages paid (crew included), nothing owed", got_pay)
-	elif paid < pay_due:
-		row("UNCLEAR", where, "crew paid on a short day", "paid >= the day's payroll %s" % fmt(pay_due), got_pay)
+	# public_payroll_day() prices every posted public place (filled or not); the crew is paid for its filled heads, so
+	# the bar is the crew bill (heads x class wage) at the seed, with nothing owed.
+	var bill := int(wd.bill)
+	got_pay += ", crew bill %s (%d heads)" % [fmt(bill), int(wd.heads)]
+	if owed > 0 or paid <= 0 or bill <= 0:
+		row("FAIL", where, "crew paid on a short day", "the crew bill paid in full, nothing owed", got_pay)
+	elif paid < bill:
+		row("FAIL", where, "crew paid on a short day", "paid >= the crew bill %s, nothing owed" % fmt(bill), got_pay)
 	else:
-		row("PASS", where, "crew paid on a short day", "paid >= the day's payroll %s, nothing owed" % fmt(pay_due), got_pay)
+		row("PASS", where, "crew paid on a short day", "paid >= the crew bill %s, nothing owed" % fmt(bill), got_pay)
 	if d0 == 0:
 		await check_news(where, seq0, "The state borrowed ")
 	else:
