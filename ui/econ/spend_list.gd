@@ -75,7 +75,8 @@ func build(pg) -> void:
 	total = _row(self, "total", "Spending")
 	(total.name as Label).theme_type_variation = &"PanelTitle"
 	(total.row as Control).tooltip_text = "All the lines above, a year: the budget strip's Spending."
-	interest_row = _row(self, "interest", "Interest on debt")
+	# "Interest on debt" did not fit NAME_W (trimmed to "Interest on de..." at both resolutions); the hover says it in full.
+	interest_row = _row(self, "interest", "Debt interest")
 	note = EUI.note(self, "")
 	note.name = "SpendNote"
 	note.visible = false

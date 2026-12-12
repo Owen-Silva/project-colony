@@ -177,16 +177,46 @@ func _plaque_of(c: Node) -> Control:
 		p = p.get_parent()
 	return null
 
+## "" when control n shows its whole text, else why not. One line at a time against the label's own text box (its width
+## less the stylebox's side margins; a Button also less its icon). Any clip_text / overrun trim / ellipsis that bites
+## counts; a wrapping Label can only trim when it is out of lines (max_lines_visible) and is checked by its line count.
+func _trimmed_by(n) -> String:
+	var f: Font = n.get_theme_font(&"font")
+	var fs: int = n.get_theme_font_size(&"font_size")
+	if f == null:
+		return ""
+	if n is Label and (n as Label).autowrap_mode != TextServer.AUTOWRAP_OFF:
+		var lb := n as Label
+		if lb.max_lines_visible >= 0 and lb.get_line_count() > lb.max_lines_visible:
+			return "trimmed %s '%s' %d lines, shows %d" % [n.name, _short(lb.text), lb.get_line_count(), lb.max_lines_visible]
+		return ""
+	var sb: StyleBox = n.get_theme_stylebox(&"normal")
+	var room: float = n.size.x
+	if sb != null:
+		room -= sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
+	if n is Button and (n as Button).icon != null:
+		room -= (n as Button).icon.get_width() + float(n.get_theme_constant(&"h_separation"))
+	var w := 0.0
+	for ln in String(n.text).split("\n"):
+		w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var trims: bool = n.clip_text or n.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING
+	if w > room + 0.05:
+		return "%s %s '%s' needs %.1f px has %.1f" % ["trimmed" if trims else "spills", n.name, _short(n.text), w, room]
+	return ""
+
 func _short(t) -> String:
 	var x := String(t).replace("\n", " ")
 	return x if x.length() <= 60 else x.left(57) + "..."
 
 ## Visible texts under scope: inside the viewport and the panel, not trimmed without a hover, no overlaps.
-func layout(where: String, scope: Control, panel: Control) -> void:
+## strict: every text under it (scrolled out or not) must show in full: no hover excuse for a trim or an ellipsis, and the
+## room is the label's width less its stylebox margins (the engine's own text box) with no slack.
+func layout(where: String, scope: Control, panel: Control, strict: Control = null) -> void:
 	var vr: Rect2 = root.get_visible_rect()
 	var pr: Rect2 = srect(panel).grow(2)
 	var leaves: Array = []
 	var bad: Array = []
+	var n_strict := 0
 	var stack: Array = [scope]
 	while not stack.is_empty():
 		var n = stack.pop_back()
@@ -196,6 +226,11 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 			continue
 		if not ((n is Label) or (n is Button)) or String(n.text).strip_edges() == "":
 			continue
+		if strict != null and (n == strict or strict.is_ancestor_of(n)):
+			n_strict += 1
+			var tb := _trimmed_by(n)
+			if tb != "":
+				bad.append(tb)
 		if _scrolled_out(n):
 			continue
 		var r := _clipped(n)
@@ -211,7 +246,8 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 		var f: Font = n.get_theme_font(&"font")
 		var fs: int = n.get_theme_font_size(&"font_size")
 		var wrap: bool = (n is Label) and n.autowrap_mode != TextServer.AUTOWRAP_OFF
-		if f != null and not wrap:
+		var is_strict: bool = strict != null and (n == strict or strict.is_ancestor_of(n))
+		if f != null and not wrap and not is_strict:
 			var w := 0.0
 			for ln in String(n.text).split("\n"):
 				w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
@@ -240,7 +276,8 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 				if ov <= 6:
 					bad.append("overlap %s '%s' x %s '%s'" % [a.name, _short(a.text), b.name, _short(b.text)])
 	if bad.is_empty():
-		row("PASS", where, "layout", "texts inside screen + panel, none trimmed or overlapping", "%d texts ok" % leaves.size())
+		row("PASS", where, "layout", "texts inside screen + panel, none trimmed or overlapping", "%d texts ok%s" % [leaves.size(),
+			(", %d in %s shown in full (no trim, no ellipsis)" % [n_strict, strict.name]) if strict != null else ""])
 	else:
 		row("FAIL", where, "layout", "texts inside screen + panel, none trimmed or overlapping", "%d issue(s): %s" % [
 			bad.size(), "; ".join(bad.slice(0, 8))])
@@ -1086,7 +1123,7 @@ func check_spendlist(where: String, nm := "") -> Dictionary:
 		"sum of rows = %s = strip '%s'" % [fmt(st), strip], "rows %s, total row '%s' (%s)" % [fmt(int(sl.sum_rows)), String(tot[1]), fmt(int(tot[4]))])
 	var it: Array = sl.row_text("interest")
 	check(String(it[1]) == String(pg.money_short(int(b.interest))) and String(pg.budget_cells.interest.text) == "Interest " + String(it[1]),
-		where, "Interest on debt row", "'%s' (sim interest a year; strip Interest, not in Spending)" % pg.money_short(int(b.interest)),
+		where, "Debt interest row", "'%s' (sim interest a year; strip Interest, not in Spending)" % pg.money_short(int(b.interest)),
 		"'%s' strip '%s'" % [String(it[1]), String(pg.budget_cells.interest.text)])
 	var outs: Array = []
 	for c in [sl.head, sl.total.row, sl.interest_row.row]:
@@ -1096,7 +1133,7 @@ func check_spendlist(where: String, nm := "") -> Dictionary:
 		"out: %s" % str(outs) if not outs.is_empty() else "all in view")
 	if nm != "":
 		await shot(nm)
-		layout(where, pg, es().panel)
+		layout(where, pg, es().panel, pg.spend_list)
 	return vals
 
 ## Clicking the strip's Spending cell scrolls the list into view (the lever area starts scrolled to the top).
@@ -1150,7 +1187,8 @@ func t_spend_hover(where: String) -> void:
 	main.mouse_override = Vector2(4, 4)
 	await settle()
 
-## Raise Public Labour (+ +, Apply), step past a day end: the Public wages row moves the way the sim's rate does.
+## Raise Public Labour (+ x RAISE_CLICKS, Apply), step past a day end: the Public wages row moves the way the sim's rate does.
+const RAISE_CLICKS := 10
 func t_spend_raise(where: String) -> void:
 	var pg = lev()
 	var st = fnd(pg, "Step_pub0")
@@ -1158,37 +1196,44 @@ func t_spend_raise(where: String) -> void:
 	var before: Dictionary = await check_spendlist(where + " before")
 	var r0 := int(pg.spend_list.row_text("wage_public")[4])
 	var s0 := int(before.get("wage_public", -1))
-	var why := press(fnd(st, "Plus") if st != null else null)
-	var why2 := press(fnd(st, "Plus") if st != null else null)
+	# The public payroll (day end, government.day_payroll_tax) first lets up to max(1, 10 %) of each class's public
+	# headcount go to private vacancies (_pub_posts / _cit_yield), then pays heads x the public wage. Run 1 raised by
+	# 1.00 (12.00 -> 13.00) on 13 Labour heads and one was yielded that day: 12 x 13.00 = 13 x 12.00, so the bill
+	# stayed 285.60 to the mill. +5.00 (10 clicks, ~42 %) outweighs any one day's yield in every class.
+	var heads0: Array = econ().gov.crew_wage_day().cls
+	var why := ""
+	for _k in RAISE_CLICKS:
+		why += press(fnd(st, "Plus") if st != null else null)
 	await settle()
 	var why3 := press(fnd(pg, "Apply_pub0"))
 	await ff(4)
 	await settle()
 	var w1 := int(econ().gov.pub_wage[0])
-	check(why + why2 + why3 == "" and w1 > w0, where, "Public Labour + + Apply", "the sim's Labour public wage rises",
-		"%s/%s/%s wage %s -> %s a day" % [why, why2, why3, fmt(w0), fmt(w1)])
+	check(why + why3 == "" and w1 == w0 + RAISE_CLICKS * 500, where, "Public Labour + x%d + Apply" % RAISE_CLICKS,
+		"the sim's Labour public wage rises by %d x 0.50" % RAISE_CLICKS, "%s/%s wage %s -> %s a day" % [why, why3, fmt(w0), fmt(w1)])
 	await key(KEY_ESCAPE)
 	await settle()
-	# The public payroll runs early in the econ day (hour 1) and the rate counts closed days only: the raise (made after
-	# today's payroll) is paid at tomorrow's payroll and shows once tomorrow closes, so step past two day ends.
-	for _d in 2:
-		await ff(Defs.DAY_TICKS / 4)
-		await to_hour_of_day(2)
+	# The payroll runs at the econ day end (slot 5 of hour 23) and is booked to the day it closes; the rate counts closed
+	# days, so one day end after the raise is enough (econ.gd _run_slot; government.budget rate_days).
+	await ff(Defs.DAY_TICKS / 4)
+	await to_hour_of_day(2)
 	sim_line(where + " a day later")
+	var heads1: Array = econ().gov.crew_wage_day().cls
 	await econ_page("levers")
 	var after: Dictionary = await check_spendlist(where + " a day later", "spendlist_raised")
 	var r1 := int(pg.spend_list.row_text("wage_public")[4])
 	var s1 := int(after.get("wage_public", -1))
 	check(r0 == s0 and r1 == s1 and s1 > s0 and signi(r1 - r0) == signi(s1 - s0), where, "Public wages row after a day",
-		"moves with the sim's rate (up: the wage rose)", "row %s -> %s, sim %s -> %s" % [fmt(r0), fmt(r1), fmt(s0), fmt(s1)])
+		"moves with the sim's rate (up: the wage rose)", "row %s -> %s, sim %s -> %s; [heads, wage] by class %s -> %s" % [
+			fmt(r0), fmt(r1), fmt(s0), fmt(s1), str(heads0), str(heads1)])
 	# Put the lever back so the borrowing cases after this run on the usual wages.
-	press(fnd(st, "Minus"))
-	press(fnd(st, "Minus"))
+	for _k in RAISE_CLICKS:
+		press(fnd(st, "Minus"))
 	await settle()
 	var why4 := press(fnd(pg, "Apply_pub0"))
 	await ff(4)
 	await settle()
-	check(why4 == "" and int(econ().gov.pub_wage[0]) == w0, where, "Public Labour - - Apply", "the wage is back to %s" % fmt(w0),
+	check(why4 == "" and int(econ().gov.pub_wage[0]) == w0, where, "Public Labour - x%d - Apply" % RAISE_CLICKS, "the wage is back to %s" % fmt(w0),
 		"%s wage %s" % [why4, fmt(int(econ().gov.pub_wage[0]))])
 
 func t_spendlist() -> void:
