@@ -474,7 +474,9 @@ func _start_work(key: int) -> Work:
 		return w
 	w.name = sp[0]
 	w.flip = sp[2]
-	w.variant = w.name.get_slice("/", 1).to_int()
+	# notch / crack stages exist only for today's tree/<n> and boulder/<n>: a biome sprite (bio/<key>/...) keeps its
+	# own look (variant -1) instead of turning into the default sprite's stage art
+	w.variant = w.name.get_slice("/", 1).to_int() if w.name.begins_with("tree/") or w.name.begins_with("boulder/") else -1
 	var foot: Vector2 = sp[1]
 	w.wx = p.x * TPX + foot.x
 	w.wy = p.y * TPX + foot.y
@@ -569,14 +571,14 @@ func _show_stage(w: Work) -> void:
 	var p := w.piece
 	match w.kind:
 		W_TREE:
-			if p != null and w.stage > 0:
+			if p != null and w.stage > 0 and w.variant >= 0:
 				var nm := "break/notch/%d/%d" % [w.variant, w.stage]
 				if art.regions.has(nm):
 					# the notch faces the chopper
 					_overlay(p, nm, w.side < 0.0)
 		W_BOULDER:
 			if p != null:
-				var nm2 := "break/boulder/%d/%d" % [w.variant, w.stage] if w.stage > 0 else w.name
+				var nm2 := "break/boulder/%d/%d" % [w.variant, w.stage] if w.stage > 0 and w.variant >= 0 else w.name
 				if art.regions.has(nm2):
 					_sprite(p, nm2, w.flip)
 		W_ROCK:
@@ -601,8 +603,8 @@ func _hit(w: Work) -> void:
 	match w.kind:
 		W_TREE:
 			_burst(P_CHIP, S_CHIP_WOOD, 3, x + sd * 3.0, y + 1.0, 4.0, 2 + _rng.randi() % 2, 26.0, 70.0, sd * 22.0, 0.9)
-			var ls := S_NEEDLE if w.variant % 3 == 1 else S_LEAF
-			for k in 2 + _rng.randi() % 3:
+			var ls := _leaves(w.name)
+			for k in (2 + _rng.randi() % 3) if ls >= 0 else 0:
 				_emit(P_LEAF, ls, 4, x + _rng.randf_range(-0.32, 0.32) * w.w, y + _rng.randf_range(-3.0, 5.0),
 					w.h * _rng.randf_range(0.45, 0.85), _rng.randf_range(-8.0, 8.0), _rng.randf_range(0.0, 5.0), 0.0,
 					_rng.randf_range(2.0, 2.8))
@@ -643,7 +645,7 @@ func _break(w: Work, late: bool) -> void:
 			w.piece = null
 			p.skew = 0.0
 			objects.set_hidden(w.tile.x, w.tile.y, false)
-			_start_fall(p, w.tile, w.wx, w.wy, away, w.variant, false)
+			_start_fall(p, w.tile, w.wx, w.wy, away, _leaves(w.name), false)
 		W_BOULDER, W_ROCK:
 			_end_work(w)
 			_shatter(w.wx, w.wy, w.kind == W_BOULDER)
@@ -675,7 +677,7 @@ func _sound(id: String, x: float, y: float, w: Work) -> void:
 
 # --- Trees ----------------------------------------------------------------------------------------
 
-func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, variant: int, hid: bool) -> int:
+func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, leaves: int, hid: bool) -> int:
 	var f := Fx.new()
 	f.kind = FX_FALL
 	f.tile = tile
@@ -684,7 +686,7 @@ func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, 
 	f.main = p
 	f.hid = hid
 	f.length = p.src.size.y
-	f.leafset = S_NEEDLE if variant % 3 == 1 else S_LEAF
+	f.leafset = leaves
 	f.kept = keep_felled
 	if absf(away.x) >= absf(away.y) * 0.6 or away.length() < 1.0:
 		f.mode = 0
@@ -696,6 +698,27 @@ func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, 
 	_handles[f.handle] = f
 	_fx.append(f)
 	return f.handle
+
+## What a tree sheds (chop hits, landing): S_NEEDLE / S_LEAF, or -1 = nothing (cactus, charred). tree/<n>: n % 3 == 1
+## is the pine; a biome tree (bio/<key>/<species><n>...) by its species word. Cached per sprite name.
+const NEEDLE_WORDS := ["pine", "spruce", "fir", "larch", "juniper", "cypress"]
+const BARE_WORDS := ["cactus", "charred"]
+var _leaf_of := {}
+func _leaves(name: String) -> int:
+	var v = _leaf_of.get(name)
+	if v != null:
+		return v
+	var ls := S_LEAF
+	if name.begins_with("tree/"):
+		ls = S_NEEDLE if name.get_slice("/", 1).to_int() % 3 == 1 else S_LEAF
+	elif name.begins_with("bio/"):
+		var seg := name.get_slice("/", 2)
+		while seg.length() > 0 and seg.unicode_at(seg.length() - 1) >= 48 and seg.unicode_at(seg.length() - 1) <= 57:
+			seg = seg.left(seg.length() - 1)
+		seg = seg.get_slice("_", 0)
+		ls = S_NEEDLE if seg in NEEDLE_WORDS else (-1 if seg in BARE_WORDS else S_LEAF)
+	_leaf_of[name] = ls
+	return ls
 
 ## 0 = standing, 1 = flat on the ground: creak, accelerate, hit, one bounce, settle.
 static func fall_curve(t: float) -> float:
@@ -787,7 +810,7 @@ func _impact(f: Fx) -> void:
 		_emit(P_DUST, S_DUST, 6, at.x + _rng.randf_range(-2.0, 2.0), at.y + _rng.randf_range(1.0, 4.0), 0.0,
 			d.x * 10.0 + _rng.randf_range(-6.0, 6.0), _rng.randf_range(-2.0, 3.0), _rng.randf_range(4.0, 9.0),
 			_rng.randf_range(0.55, 0.8))
-	for k in 12:
+	for k in 12 if f.leafset >= 0 else 0:
 		var q2 := _rng.randf_range(0.55, 1.0)
 		var at2 := Vector2(x, y) + d * f.length * q2
 		_emit(P_LEAF, f.leafset, 4, at2.x + _rng.randf_range(-6.0, 6.0), at2.y + _rng.randf_range(-6.0, 8.0),
@@ -1327,7 +1350,7 @@ func fell(tile: Vector2i, dir: Vector2) -> int:
 		hid = true
 	p.position = _local(wx, wy)
 	p.visible = true
-	return _start_fall(p, Vector2i(posmod(tile.x, Defs.WORLD_W), tile.y), wx, wy, dir, String(sp[0]).get_slice("/", 1).to_int(), hid)
+	return _start_fall(p, Vector2i(posmod(tile.x, Defs.WORLD_W), tile.y), wx, wy, dir, _leaves(String(sp[0])), hid)
 
 func keep(handle: int) -> void:
 	var f: Fx = _handles.get(handle)
