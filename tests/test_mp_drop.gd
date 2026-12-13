@@ -6,6 +6,8 @@ extends RefCounted
 ## line (4001 close, close_why), never a bare "Lost connection".
 
 const Session = preload("res://net/session.gd")
+const World = preload("res://sim/world.gd")
+const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 
 static func _peer(state: String, seen: int, extra := {}) -> Dictionary:
 	var p := {"state": state, "t0": 1000, "seen": seen, "slot": 1, "pid": 1, "name": "Bob"}
@@ -67,3 +69,35 @@ func test_mp_drop_guest_gets_a_reason(t) -> void:
 	t.check(line.contains("20 seconds") and line.contains("Join again"), "worded: %s" % line)
 	var host_line: String = Session.T_TIMED_OUT_HOST % ["Bob", 20]
 	t.check(host_line.begins_with("Bob timed out") and host_line.contains("20 s"), "host line: %s" % host_line)
+
+## The guest side of the same drop: the round trip at a join or resync re-attaches the view to a new World, and
+## ChunkRenderer.setup used to wait there for its running chunk task. That task is low priority, so on a busy PC it
+## sat behind a just-joined game's warm-up work (biome bake, army/civ art) and the guest froze 17-45 s (mp_real
+## 7dac49fc: "chunks.setup 45193"). Now setup never waits: the task is marked stale and its bytes are dropped.
+func scene_test_mp_drop_world_swap_never_waits(t) -> void:
+	var r = ChunkRenderer.new()
+	t.root.add_child(r)
+	var a = World.new(31337)
+	r.world = a
+	r._agen = a.gen.clone()
+	r._task_key = Vector2i(3, 2)
+	var gate := [false]
+	r._task = WorkerThreadPool.add_task(_stuck_task.bind(gate), true, "test: running chunk task")
+	var b = World.new(31337)
+	var t0 := Time.get_ticks_msec()
+	r.setup(b)
+	var ms := Time.get_ticks_msec() - t0
+	t.check(ms < 2000, "setup(new World) waited %d ms for a running chunk task" % ms)
+	t.check(r._task >= 0 and r._task_stale, "running task kept and marked stale (task %d, stale %s)" % [r._task, r._task_stale])
+	t.check(r.world == b and r._agen == null, "view on the new World with no WorldGen of the old one")
+	gate[0] = true
+	r.drain_async()
+	t.check(r._task == -1 and not r._task_stale, "stale task reaped")
+	t.check(not a.has_chunk(3, 2) and not b.has_chunk(3, 2), "stale bytes never adopted")
+	r.queue_free()
+
+## A chunk task still running at the swap (as if stuck in the low-priority queue): ends when the gate opens, 5 s at most.
+func _stuck_task(gate: Array) -> void:
+	var t_end := Time.get_ticks_msec() + 5000
+	while not gate[0] and Time.get_ticks_msec() < t_end:
+		OS.delay_msec(2)

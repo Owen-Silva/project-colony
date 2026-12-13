@@ -663,3 +663,8 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   "Timed out: the host heard nothing from your game for N seconds. Join again to carry on." (`T_TIMED_OUT_GUEST`, a
   `refuse` message plus a 4001 close carrying it, so `close_why` shows it even if the close overtakes the message).
 - A closed socket (the game quit or crashed) is "left" at once, as before. The client side has no silence timer.
+- **The round trip itself must not stall the game.** Re-attaching the view to the round trip's new World never waits
+  on the main thread for background work: `ChunkRenderer.setup` marks a still-running chunk-gen task stale (dropped
+  when it finishes) instead of waiting for it. That low-priority task could sit behind a just-joined game's warm-up
+  tasks (biome bake, army/civ art) and froze a guest 17-45 s on a busy PC (tests/test_mp_drop.gd
+  `scene_test_mp_drop_world_swap_never_waits`). View only: the chunk bytes are a cache, the sim never sees the change.
