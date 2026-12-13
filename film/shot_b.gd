@@ -21,6 +21,8 @@ const Art = preload("res://game/art/art.gd")
 const Props = preload("res://film/props_b.gd")
 const Prewarm = preload("res://game/prewarm.gd")
 const MoonShader = preload("res://film/b_moon.gdshader")
+const Sky = preload("res://film/sky_b.gd")
+const SkyShader = preload("res://film/b_sky.gdshader")
 
 const SEED := 20261227
 const ZOOM_WIDE := 3.0
@@ -41,8 +43,12 @@ const T_KID_SIT := 5.7
 const T_CUT := 6.2
 const T_CHILD := [6.6, 10.4]
 const T_POINT := 10.5
-const T_OLD := [10.9, 14.9]
-const T_END := 15.4
+const T_OLD := [10.9, 14.0]
+const T_UP := [14.7, 18.6]           # he holds the point, then the camera drifts up his arm, past the treetops
+const T_SKY := [15.8, 17.6]          # the night sky dissolves in over the world, top rows first
+const T_END := 20.4                  # ~2.8 s on the sky and the brightest star
+const DRIFT := Vector2(24.0, -118.0) # world px the camera rises over T_UP (along his arm: up, a little right)
+const SLIDE := 16.0                  # sky px the sky settles by as the camera rises (slow parallax)
 
 # lamp posts along the street (foot, vs the wreck foot), and one at the stern by the engines
 const LAMPS := [Vector2(-10, -4), Vector2(-34, 10), Vector2(-112, 10), Vector2(-190, 10), Vector2(-268, 10), Vector2(-346, 10)]
@@ -150,6 +156,10 @@ var frames := {}           # cache of ImageTextures by key
 var wreck: Dictionary
 var fly_seed: Array = []
 var aset
+var sky_layer: CanvasLayer
+var sky_spr: Sprite2D
+var star_spr: Sprite2D
+var star_frames: Array = []
 
 func _ready() -> void:
 	process_priority = -100
@@ -197,6 +207,31 @@ func _ready() -> void:
 	speech.font = PF.get_font()
 	speech.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sl.add_child(speech)
+	# the last beat: the night sky and the brightest star, over everything but the black
+	sky_layer = CanvasLayer.new()
+	sky_layer.layer = 5
+	sky_layer.visible = false
+	add_child(sky_layer)
+	sky_spr = Sprite2D.new()
+	sky_spr.centered = false
+	sky_spr.texture = ImageTexture.create_from_image(Sky.sky())
+	sky_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sky_spr.scale = Vector2(Sky.S, Sky.S)
+	var skm := ShaderMaterial.new()
+	skm.shader = SkyShader
+	skm.set_shader_parameter("top", float(Sky.ORG.y))
+	skm.set_shader_parameter("rows", float(Sky.FH))
+	sky_spr.material = skm
+	sky_layer.add_child(sky_spr)
+	for arm in [3, 4, 2]:
+		star_frames.append(ImageTexture.create_from_image(Sky.star(arm)))
+	star_spr = Sprite2D.new()
+	star_spr.centered = false
+	star_spr.texture = star_frames[0]
+	star_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	star_spr.scale = Vector2(Sky.S, Sky.S)
+	star_spr.visible = false
+	sky_layer.add_child(star_spr)
 	# fireflies: spread over the grass round the wreck and the village edge (local px vs the wreck foot)
 	for i in 18:
 		var bx := lerpf(-70.0, 320.0, Px.rand01(i, 1, 913))
@@ -249,7 +284,7 @@ func _process(_d: float) -> void:
 				if not cut:
 					cut = true
 					m._set_zoom(ZOOM_CLOSE)
-				cam = Vector2(wx, wy) + CAM_CLOSE
+				cam = Vector2(wx, wy) + CAM_CLOSE + DRIFT * smoothstep(T_UP[0], T_UP[1], t)
 			_pin()
 			if t >= T_END:
 				print("SHOT_B: done")
@@ -670,8 +705,26 @@ func late() -> void:
 	_say(LINE_CHILD, t, T_CHILD, kid_head, 0.15)
 	_say(LINE_OLD, t, T_OLD, old_head, 0.08)
 	speech.queue_redraw()
+	_sky(t)
 	# fade from black
 	black.color.a = 1.0 if skip < 0 else clampf(1.0 - (t - 0.1) / (T_FADE - 0.1), 0.0, 1.0)
+
+## The last beat: the sky dissolves in (Bayer, top rows first) while the camera rises, settling by a few sky px
+## along his arm's line as it does; the brightest star sits on that line and twinkles.
+func _sky(t: float) -> void:
+	var k := 0.0 if skip < 0 else smoothstep(T_SKY[0], T_SKY[1], t)
+	sky_layer.visible = k > 0.0
+	if k <= 0.0:
+		return
+	var e := smoothstep(T_SKY[0] - 0.2, T_END - 1.0, t)
+	var off := (DRIFT.normalized() * SLIDE * Sky.S * (1.0 - e)).round()
+	sky_spr.position = -Vector2(Sky.ORG) * Sky.S + off
+	var skm := sky_spr.material as ShaderMaterial
+	skm.set_shader_parameter("k", k)
+	skm.set_shader_parameter("t", t)
+	star_spr.visible = k >= 0.42
+	star_spr.texture = star_frames[[0, 1, 0, 2][int(t / 0.35) % 4]]
+	star_spr.position = Vector2(Sky.STAR - Vector2i(Sky.STAR_C, Sky.STAR_C)) * Sky.S + off
 
 func _smoke(t: float) -> void:
 	smoke.items.clear()
