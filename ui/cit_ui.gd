@@ -17,6 +17,7 @@ const GovScreen = preload("res://ui/gov_screen.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
 const P = preload("res://game/art/palette.gd")
 
 ## THE crest list (lane cit-view2: the one source; game/art/citizens_art.gd builds its tunic ramps from it, no copy).

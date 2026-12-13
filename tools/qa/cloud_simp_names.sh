@@ -10,7 +10,7 @@ fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
-$G --headless --path . -s tools/gen_helper_guide.gd 2>&1 | tail -3
+$G --headless --path . -s tools/gen_helper_guide.gd 2>&1 | grep -E "ERROR|at:|wrote|GUIDE" | head -12
 cp server/helper/guide/GUIDE.md shots/GUIDE.md 2>/dev/null
 cp server/helper/src/guide.js shots/guide.js 2>/dev/null
 git diff --stat -- server/helper | tail -3
