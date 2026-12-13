@@ -4,9 +4,14 @@ extends RefCounted
 ## Every machine runs the same deterministic sim; only player commands travel. Real time is cut into TURNS
 ## (TURN_HZ per second). A turn applies that turn's commands at the sim's current tick, then steps the sim
 ## `sim.speed` ticks (0 while paused), so 1x = 30 ticks/s and pause/speed stay ordinary sim commands.
-## Star shape: the host assembles each turn. A player's commands go out as its INPUT for turn u + INPUT_DELAY
-## (one per turn, empty = the "no-op" marker); the host builds the BUNDLE for turn u only when it has the input of
-## every player in the roster for u, then broadcasts it; nobody (host included) runs turn u without its bundle.
+## Star shape: the host assembles each turn. A player's commands go out as its INPUT for a later turn (one per turn,
+## empty = the "no-op" marker); the host builds the BUNDLE for turn u only when it has the input of every player in
+## the roster for u, then broadcasts it; nobody (host included) runs turn u without its bundle.
+## Input delay (lane v021-mp-lag, PROTO 6, net/MP_CONTRACT.md "Input delay"): bundle u names a send-through turn
+## u + delay. Each machine keeps next_in (its first input turn not yet sent) and, for bundle u, sends inputs
+## next_in..u + delay (its commands in the first, the rest empty); a client does it when bundle u ARRIVES, the host
+## after running u. The host picks `delay` from measured round trips (adaptive, only with pace) and states a change in
+## the bundle that starts it ("dl"); every machine switches at that bundle. The sim and the hashes never see it.
 ## The host runs the exact JSON text it broadcast, so every machine applies byte-identical commands.
 ## Joins: the host lists the joiner in a bundle ("j"); after running that turn EVERY machine does the same
 ## save -> JSON -> load round trip (no "loaded == ran on" assumption), and the joiner gets the host's text.
@@ -40,7 +45,17 @@ const Commands = preload("res://sim/commands.gd")
 
 const TURN_HZ := 30
 const TURN_DT := 1.0 / TURN_HZ
-const INPUT_DELAY := 6            # turns (200 ms): covers a round trip through the tunnel
+const INPUT_DELAY := 6            # turns (200 ms): the start delay, and the fixed one without pace (tests, tools)
+const DELAY_MIN := 2              # adaptive floor (67 ms): one turn of send + one of slack even on a LAN
+const DELAY_MAX := 12             # adaptive ceiling (400 ms): a worse link stalls rather than lag further
+const DELAY_MARGIN_MS := 12       # jitter margin on top of the measured round trip
+const DELAY_DROP_HOLD := 90       # turns (3 s) the need must stay below the delay before it drops one turn
+const DELAY_JOIN := 6             # a join bundle never runs below this (the joiner loads the world meanwhile)
+const RT_KEEP := 90               # round-trip samples kept per player (3 s of turns)
+const RT_MIN_SAMPLES := 8         # fewer than this: the player is "unsure" (raises still count, drops wait)
+const RT_SKIP_JOIN := 60          # turns after a player's first input with no samples (it is loading in)
+const RT_SKIP_RS := 120           # turns after a player's reload ("rs") with no samples
+const RT_SKIP_TRIP := 60          # turns after any round trip (join / reload: every machine stalls) with no samples
 const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
@@ -85,6 +100,26 @@ var turns_per_advance := MAX_TURNS_PER_FRAME   # tools that act between turns se
 var ran_cmds := {}                # slot -> commands run (from bundles), for logs and tools
 var last_stall_ms := 0            # Time.get_ticks_msec() when the next turn started waiting (0 = not waiting)
 
+# Input delay (lane v021-mp-lag). See the header and net/MP_CONTRACT.md "Input delay".
+var delay := INPUT_DELAY          # turns: bundle u sends through u + delay (host picks it; clients take "dl")
+var adaptive := true              # host: pick the delay from round trips (only with pace; tests stay fixed)
+var next_in := INPUT_DELAY        # my first input turn not yet sent
+var late_carried := 0             # host: late inputs moved to the next open turn (should stay 0)
+var _send_u := 0                  # client: the next bundle whose send-through I have not done
+var _mine := {}                   # turn -> my non-empty commands sent for it (prediction reads them; view only)
+var _sent_at := {}                # host: input turn -> msec the bundle that first asked for it left (round trips)
+var _rt := {}                     # host: slot -> recent round-trip samples (ms)
+var _rt_need := {}                # host: slot -> turns its round trips need (cached when a sample lands)
+var _low := 0                     # host: turns in a row the need stayed below the delay
+var _dl_said := INPUT_DELAY       # host: the delay the clients last heard (a change goes out as "dl")
+var _dl_again := false            # host: say "dl" in the next bundle even if unchanged (a joiner starts there)
+var _want_delay := -1             # host: a delay set by host_set_delay (tests, tools) for the next bundle
+var _rt_quiet_until := 0          # host: no samples for input turns before this (a round trip stalled everyone)
+var _late := {}                   # host: slot -> late commands for the next bundle built
+var _emit_ms := 0                 # host: when the last bundle left
+var _adv_ms := 0                  # host: the last advance() (a long gap = my own hitch, not the link)
+static var _active: WeakRef = null   # the running engine (the view's own-hero prediction reads it)
+
 # --- Setup ---------------------------------------------------------------------------------------------------------
 
 func start_host(p_sim, name: String, pid := 0) -> void:
@@ -92,6 +127,9 @@ func start_host(p_sim, name: String, pid := 0) -> void:
 	me = 0
 	turn = 0
 	roster = {0: {"name": name, "from": INPUT_DELAY, "pid": pid}}
+	delay = INPUT_DELAY
+	_dl_said = INPUT_DELAY
+	next_in = INPUT_DELAY
 	_attach(p_sim)
 
 func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> void:
@@ -99,7 +137,12 @@ func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> vo
 	me = slot
 	turn = first_turn
 	_set_roster(p_roster)
+	delay = INPUT_DELAY                          # until the host's "dl" (the bundle after my join states it)
+	next_in = int(roster.get(me, {}).get("from", first_turn + INPUT_DELAY))
+	_send_u = first_turn
+	_mine.clear()
 	_attach(p_sim)
+	_pump_sends()                                # bundles that arrived while the world loaded
 
 func _set_roster(p_roster: Dictionary) -> void:
 	roster = {}
@@ -117,6 +160,11 @@ func pid_of_slot(slot: int) -> int:
 func _attach(p_sim) -> void:
 	sim = p_sim
 	sim.net_out = local_command
+	_active = weakref(self)
+
+## The engine running now (or null): the view's own-hero prediction reads my_pending() from it. View only.
+static func current():
+	return _active.get_ref() if _active != null else null
 
 ## Sim.net_out: every command the player makes (Sim.enqueue) lands here and leaves with my next input.
 func local_command(cmd: Dictionary) -> void:
@@ -125,21 +173,143 @@ func local_command(cmd: Dictionary) -> void:
 func stop() -> void:
 	if sim != null:
 		sim.net_out = null
+	if _active != null and _active.get_ref() == self:
+		_active = null
+
+# --- Input delay (lane v021-mp-lag) ----------------------------------------------------------------------------------
+
+## Sends my inputs next_in..h (my commands in the first, the rest empty); nothing while h < next_in.
+func _send_through(h: int) -> void:
+	if h < next_in:
+		return
+	var cmds := _outbox
+	_outbox = []
+	var timed := is_host and adaptive and pace
+	for t in range(next_in, h + 1):
+		var c: Array = cmds if t == next_in else []
+		if not c.is_empty():
+			_mine[t] = c
+		if is_host:
+			if timed:
+				_sent_at[t] = _emit_ms                   # the bundle just sent is the one that asks every player for t
+			host_input(me, t, c)
+		else:
+			to_host.emit({"t": "in", "u": t, "c": c})
+	next_in = h + 1
+
+## Client: the send-through of every bundle that has arrived, in order, as it arrives (pace only; tests send when a
+## turn runs). A "dl" switches my delay at its bundle, before that bundle's send.
+func _pump_sends() -> void:
+	if is_host or not pace or sim == null or stopped != "" or _await_snap:
+		return
+	while _bundles.has(_send_u):
+		var b: Dictionary = _bundles[_send_u]
+		if b.has("dl"):
+			delay = int(b.dl)
+		_send_through(_send_u + delay)
+		_send_u += 1
+
+## Host: the delay for bundle u, before its "j" (a joiner's first input turn uses it). Adaptive (pace only): the
+## slowest player's trimmed round trip + DELAY_MARGIN_MS in turns, clamped DELAY_MIN..DELAY_MAX; a raise is at once,
+## a drop is one turn after the need stayed lower for DELAY_DROP_HOLD turns (never while a player has too few samples).
+func _pick_delay() -> void:
+	var d := delay
+	if _want_delay >= 0:
+		d = _want_delay
+		_want_delay = -1
+		_low = 0
+	elif adaptive and pace:
+		var need := DELAY_MIN
+		var unsure := false
+		var remote := 0
+		for s in roster:
+			if s == me:
+				continue
+			remote += 1
+			if (_rt.get(s, []) as Array).size() < RT_MIN_SAMPLES:
+				unsure = true
+			need = maxi(need, int(_rt_need.get(s, DELAY_MIN)))
+		need = mini(need, DELAY_MAX)
+		if need > d:
+			d = need
+			_low = 0
+		elif need < d and (remote == 0 or not unsure):
+			_low += 1
+			if remote == 0 or _low >= DELAY_DROP_HOLD:
+				d -= 1
+				_low = 0
+		else:
+			_low = 0
+		if not _joins.is_empty():
+			d = maxi(d, DELAY_JOIN)
+	delay = clampi(d, 1, DELAY_MAX if adaptive and pace else 99)
+
+## Host: one round-trip sample for a remote player's input for turn u (now - when the bundle asking for it left).
+func _rt_sample(slot: int, u: int) -> void:
+	if not (adaptive and pace) or not _sent_at.has(u):
+		return
+	if u < int(roster[slot].get("from", 0)) + RT_SKIP_JOIN or u < int(_resync_at.get(slot, -RT_SKIP_RS)) + RT_SKIP_RS:
+		return                                   # loading in, or reloading: not the link
+	if u < _rt_quiet_until:
+		return                                   # a round trip or a host hitch held every message
+	var a: Array = _rt.get_or_add(slot, [])
+	a.append(Time.get_ticks_msec() - int(_sent_at[u]))
+	if a.size() > RT_KEEP:
+		a.pop_front()
+	var srt := a.duplicate()
+	srt.sort()
+	var top := srt.size() - 1 - (2 if srt.size() > 10 else 0)   # the two worst are dropped (one-off spikes)
+	_rt_need[slot] = ceili((float(srt[top]) + DELAY_MARGIN_MS) * TURN_HZ / 1000.0)
+
+func _rt_forget(slot: int) -> void:
+	_rt.erase(slot)
+	_rt_need.erase(slot)
+
+## Tests and tools: the delay for the next bundle (>= 1); with adaptive + pace the pick takes over again after it.
+func host_set_delay(d: int) -> void:
+	_want_delay = maxi(d, 1)
+
+## My commands sent but not run yet, oldest first: [[turn, commands], ...]; the unsent outbox last, at next_in.
+## View only (the own-hero prediction); the sim never reads it.
+func my_pending() -> Array:
+	var out: Array = []
+	var ks := _mine.keys()
+	ks.sort()
+	for t in ks:
+		if int(t) >= turn:
+			out.append([int(t), _mine[t]])
+	if not _outbox.is_empty():
+		out.append([maxi(next_in, turn), _outbox])
+	return out
+
+## Turns between the next turn to run and my first unsent input (how far ahead my commands land).
+func horizon() -> int:
+	return maxi(next_in - turn, 0)
 
 # --- Host ----------------------------------------------------------------------------------------------------------
 
 ## A client's input for turn u (host side; inputs arrive in order per client).
 func host_input(slot: int, u: int, cmds: Array) -> void:
-	if not roster.has(slot) or u < turn:
-		return                                   # late or from a player who already left: never re-orders history
+	if not roster.has(slot):
+		return                                   # from a player who already left
+	if slot != me:
+		_rt_sample(slot, u)
+	if u < turn:
+		# Late (the host ran u without it; the turn rule should make this impossible): history is never re-ordered and
+		# nothing is dropped: its commands go in the next bundle built, so every machine runs them at the same turn.
+		if not cmds.is_empty():
+			(_late.get_or_add(slot, []) as Array).append_array(cmds)
+			late_carried += 1
+		return
 	if not _inputs.has(u):
 		_inputs[u] = {}
-	_inputs[u][slot] = cmds
+	var had = _inputs[u].get(slot)
+	_inputs[u][slot] = cmds if had == null else (had as Array) + cmds   # never replaces what already came
 
 ## A joiner (validated by the session) playing colony `pid`. It is listed in the next bundle ("j") with its SYS
 ## command: player_join for a new colony (pid -1 = the next free one; tests pass no civ name), player_online for a
-## colony coming back. Its input is required from that turn + 1 + INPUT_DELAY (it starts at the turn after the bundle
-## and sends its first input then). Returns the pid.
+## colony coming back. Its input is required from that turn + 1 + delay (it starts at the turn after the bundle, which
+## states the delay again, and sends its first input then). Returns the pid.
 func host_add_player(slot: int, name: String, pid := -1, civ := "") -> int:
 	var is_new := pid < 0 or pid >= host_next_pid()
 	if pid < 0:
@@ -164,6 +334,8 @@ func host_remove_player(slot: int) -> void:
 	_resyncs.erase(slot)                     # a slot may come back as someone else: no reloads carried over
 	_resync_at.erase(slot)
 	_resync_log.erase(slot)
+	_rt_forget(slot)
+	_late.erase(slot)
 	if roster.has(slot):
 		_sys.append(Commands.player_offline(0, pid_of_slot(slot)))
 		roster.erase(slot)
@@ -188,9 +360,18 @@ func _host_ready() -> bool:
 func _build_bundle() -> String:
 	var u := turn
 	var b := {"u": u}
+	_pick_delay()
+	if delay != _dl_said or _dl_again:
+		b["dl"] = delay                          # every machine sends through u + delay from this bundle on
+		_dl_said = delay
+		_dl_again = false
+	_sent_at.erase(u - 120)
 	var got: Dictionary = _inputs.get(u, {})
 	var c: Array = []
 	var slots := got.keys()
+	for s in _late:
+		if not got.has(s):
+			slots.append(s)
 	slots.sort()
 	var sys: Array = _sys
 	_sys = []
@@ -198,7 +379,10 @@ func _build_bundle() -> String:
 		if not roster.has(s):
 			continue
 		var keep: Array = []
-		for cmd in got[s]:
+		var cmds_in: Array = got.get(s, [])
+		if _late.has(s):
+			cmds_in = (_late[s] as Array) + cmds_in      # carried late commands first (they were meant earlier)
+		for cmd in cmds_in:
 			if typeof(cmd) != TYPE_DICTIONARY:
 				continue
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
@@ -225,9 +409,10 @@ func _build_bundle() -> String:
 	if not _joins.is_empty():
 		var j: Array = []
 		for e in _joins:
-			j.append({"slot": e.slot, "name": e.name, "from": u + 1 + INPUT_DELAY, "pid": e.pid})
+			j.append({"slot": e.slot, "name": e.name, "from": u + 1 + delay, "pid": e.pid})
 		b["j"] = j
 		_joins.clear()
+		_dl_again = true                         # the joiner starts at the next bundle: it states the delay again
 	if not _leaves.is_empty():
 		b["l"] = _leaves.duplicate()
 		_leaves.clear()
@@ -237,6 +422,7 @@ func _build_bundle() -> String:
 			if roster.has(s) and s != me:
 				rs.append(s)
 				_resync_at[s] = u
+				_rt_forget(s)
 				(_resync_log.get_or_add(s, []) as Array).append(u)
 		_resyncs.clear()
 		if not rs.is_empty():
@@ -244,7 +430,10 @@ func _build_bundle() -> String:
 	if not _host_hash.is_empty():
 		b["hh"] = _host_hash
 		_host_hash = []
+	if b.has("j") or b.has("rs"):
+		_rt_quiet_until = maxi(_rt_quiet_until, u + delay + RT_SKIP_TRIP)   # every machine stalls for the reload
 	_inputs.erase(u)
+	_late.clear()
 	return JSON.stringify(b)
 
 # --- Letters gate (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") ------------------------------------
@@ -410,6 +599,7 @@ func client_bundle(b: Dictionary) -> void:
 	var u := int(b.get("u", -1))
 	if u >= turn:
 		_bundles[u] = b
+		_pump_sends()                            # my inputs leave as the bundle asking for them arrives
 
 func buffered() -> int:
 	var n := 0
@@ -423,6 +613,11 @@ func buffered() -> int:
 func advance(delta: float) -> float:
 	if stopped != "" or sim == null:
 		return 1.0
+	if is_host and adaptive and pace:
+		var now := Time.get_ticks_msec()
+		if _adv_ms > 0 and now - _adv_ms > 100:
+			_rt_quiet_until = maxi(_rt_quiet_until, next_in + 15)   # my frame hitched: inputs waited on me, not the link
+		_adv_ms = now
 	_acc = minf(_acc + delta, TURN_DT * 4)       # never bank more than a few turns: a stall must not end in a burst
 	var ran := 0
 	while ran < turns_per_advance and stopped == "":
@@ -452,6 +647,7 @@ func run_next() -> void:
 	var b: Dictionary
 	if is_host:
 		var text := _build_bundle()
+		_emit_ms = Time.get_ticks_msec()
 		bundle_out.emit(text)
 		b = JSON.parse_string(text)              # the host runs what it sent, exactly as the clients parse it
 	else:
@@ -483,13 +679,15 @@ func run_next() -> void:
 		if is_host and not rs.is_empty() and stopped == "":
 			resyncs += rs.size()
 			resynced.emit({"turn": turn, "slots": rs})
-	# My input for u + INPUT_DELAY (the host keeps its own; a client sends it).
-	var cmds := _outbox
-	_outbox = []
+	# My inputs through u + delay (the host keeps its own; a client with pace sent them when bundle u arrived).
+	_mine.erase(u)
 	if is_host:
-		host_input(me, u + INPUT_DELAY, cmds)
-	else:
-		to_host.emit({"t": "in", "u": u + INPUT_DELAY, "c": cmds})
+		_send_through(u + delay)
+	elif _send_u <= u:
+		if b.has("dl"):
+			delay = int(b.dl)
+		_send_through(u + delay)
+		_send_u = u + 1
 	if reload_mine:
 		if _snap_ready != null:
 			_apply_snap()
@@ -566,6 +764,7 @@ func _apply_snap() -> void:
 	resyncs += 1
 	reloaded.emit(p_sim)
 	resynced.emit({"turn": turn, "count": resyncs})
+	_pump_sends()                                # bundles that arrived while I waited for the host's world
 
 ## After a join or a resync: every machine re-loads its own state from JSON at the same turn; the host sends its
 ## text on to these slots.
