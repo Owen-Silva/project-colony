@@ -68,6 +68,7 @@ class StubJob extends RefCounted:
 	var result := PackedInt32Array()
 	var finish_after := 1
 	var steps := 0
+	var reason := CourierRoute.R_NONE   # the real Job's failure reason (read only when result is empty)
 	func step(_budget_usec: int) -> bool:
 		steps += 1
 		if steps >= finish_after:
@@ -626,6 +627,63 @@ func scene_test_route_job(t) -> void:
 	ui.queue_free()
 	host.queue_free()
 	_done()
+
+## v0.21 courier: a failed road search hides the arrival line and the red why names the reason (water / far / none).
+func scene_test_route_reasons(t) -> void:
+	_done()
+	var s := _sim()
+	var sent: Array = []
+	var why := [CourierRoute.R_WATER]
+	var wd = WriteDialog.new()
+	t.root.add_child(wd)
+	wd.job_fn = func(_w, _a: Vector2i, _b: Vector2i):
+		var j := StubJob.new()
+		j.reason = int(why[0])
+		return j
+	var roster := LettersView.roster_map(_session().list)
+	var want := {
+		CourierRoute.R_WATER: "Too much open water between you and Leo. It needs a bridge or a boat.",
+		CourierRoute.R_FAR: "Leo is too far for a courier.",
+		CourierRoute.R_NONE: "No land route to Leo's colony.",
+	}
+	for r in [CourierRoute.R_WATER, CourierRoute.R_FAR, CourierRoute.R_NONE]:
+		why[0] = r
+		wd.open(s, 0, 2, roster, func(c): sent.append(c))
+		wd.body.text = "Hello?"
+		wd._on_text()
+		t.check(wd.travel_label.visible and wd.travel_label.text.begins_with("The courier reaches Leo"),
+			"before the search the arrival line shows: %s" % wd.travel_label.text)
+		wd.send()
+		wd._process(0.0)
+		t.check(not wd.is_routing() and sent.is_empty(), "reason %d: nothing sent" % r)
+		t.check(wd.reason_label.text == String(want[r]), "reason %d text: %s" % [r, wd.reason_label.text])
+		t.check(not wd.travel_label.visible, "reason %d: no arrival time promised" % r)
+		t.check(wd.send_btn.disabled, "reason %d: Send off" % r)
+		wd.pick_to(1)
+		t.check(wd.travel_label.visible and wd.reason_label.text == "", "another recipient: the arrival line is back")
+		wd.close()
+	# a stand-in Job with no reason field at all keeps the old wording
+	wd.job_fn = func(_w, _a: Vector2i, _b: Vector2i):
+		var j := BareJob.new()
+		return j
+	wd.open(s, 0, 2, roster, func(c): sent.append(c))
+	wd.body.text = "Hello?"
+	wd._on_text()
+	wd.send()
+	wd._process(0.0)
+	t.check(wd.reason_label.text == "No land route to Leo's colony.", "no reason field: %s" % wd.reason_label.text)
+	wd.close()
+	t.check(LettersView.no_route_text("Mia") == "No land route to Mia's colony.", "default wording unchanged")
+	wd.queue_free()
+	_done()
+
+## A Job-like object without `reason` (older stand-ins): fails at once with no keys.
+class BareJob extends RefCounted:
+	var done := false
+	var keys := PackedInt32Array()
+	func step(_budget_usec: int) -> bool:
+		done = true
+		return true
 
 func scene_test_gift_only_display(t) -> void:
 	_done()

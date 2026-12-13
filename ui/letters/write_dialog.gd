@@ -252,6 +252,7 @@ func _process(_dt: float) -> void:
 	if not fin:
 		return
 	var keys: PackedInt32Array = job.keys
+	var why: int = int(job.get("reason")) if job.get("reason") != null else CourierRoute.R_NONE
 	var tgt := job_to
 	_drop_job()
 	if not _open or tgt != to:
@@ -259,7 +260,7 @@ func _process(_dt: float) -> void:
 		return
 	var route: String = CourierRoute.encode(keys) if keys.size() >= 2 else ""
 	if route == "":
-		route_error = LettersView.no_route_text(LettersView.name_of(sim, tgt, roster))
+		route_error = LettersView.no_route_text(LettersView.name_of(sim, tgt, roster), why if why != CourierRoute.R_OK else CourierRoute.R_NONE)
 		_refresh()
 		return
 	_send_now(route)
@@ -335,6 +336,7 @@ func _refresh() -> void:
 	amount_row.modulate.a = 1.0 if gifting else 0.45
 	amount_label.text = str(amount) if gifting else "-"
 	amount_max_label.text = "of %d" % mx if gifting else ""
+	travel_label.visible = route_error == ""    # no road: the red why says it all; never promise an arrival time
 	if to >= 0:
 		var d := LettersView.home_dist(sim, me, to)
 		travel_label.text = "The courier reaches %s in %s." % [LettersView.name_of(sim, to, roster), LettersView.travel_text(LettersView.travel_secs(d))]
