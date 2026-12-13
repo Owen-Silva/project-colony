@@ -209,12 +209,15 @@ func _step_town() -> void:
 		check("5f Government close hint", h != null and String(h.text) == GovScreen.HINT_CLOSE,
 			"'%s'" % (String(h.text) if h != null else "none"))
 		await shot("gov_close_hint")
-		await qa.tap(KEY_ESCAPE)
-		await qa.frames(6)
-	await qa.tap(KEY_Y)
-	await qa.frames(10)
+		# The Economy window through the Government's Economy tab and its real "Economy (Y)" button (as govqa).
+		await qa.click(g.tab_buttons["economy"])
+		await qa.frames(10)
+		if g.econ_open_button != null and g.econ_open_button.is_visible_in_tree():
+			await qa.click(g.econ_open_button)
+			await qa.frames(10)
 	var es = main.econ_screen
-	if not check("Y opens the Economy window", es.is_open()):
+	if not check("the Government's Economy button opens the Economy window", es.is_open(),
+			"gov_open=%s playing=%s modal=%s" % [str(g != null and g.is_open()), str(main.playing), str(main._modal())]):
 		return
 	var h2 = es.find_child("CloseHint", true, false)
 	var want := EconScreen.HINT_CLOSE_CIT if UiApi.on(s) else EconScreen.HINT_CLOSE
@@ -251,8 +254,17 @@ func _step_town() -> void:
 			charts += seen
 			await shot("econ_%s" % id)
 	check("5b at least one chart checked", charts > 0, "charts %d" % charts)
+	# 5f: the keys the hint names close it: Y (citizens world), then Esc.
+	await qa.tap(KEY_Y)
+	await qa.frames(6)
+	check("5f Y closes the Economy window", not es.is_open())
+	await qa.tap(KEY_Y)
+	await qa.frames(6)
+	check("5f Y opens the Economy window again", es.is_open(), "gov_open=%s modal=%s menu=%s" % [
+		str(g != null and g.is_open()), str(main._modal()), str(main.hud.menu_open())])
 	await qa.tap(KEY_ESCAPE)
 	await qa.frames(6)
+	check("5f Esc closes the Economy window", not es.is_open())
 
 func _card_up() -> bool:
 	var nb = main.hud.notice_box
