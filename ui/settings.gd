@@ -15,6 +15,16 @@ const GROUP_DEFAULT := {"ui": 70, "actions": 80, "ambience": 60, "creatures": 70
 const SFX_BUS := "UI"                 # lane qol-alerts' done-alert chimes now play on the UI group's bus
 const SFX_DEFAULT := 70               # = GROUP_DEFAULT.ui
 const ALERT_KINDS := ["research", "building", "milestone", "trade"]   # game/alerts.gd; Options switches
+## v021-simp-title: Options > Display. "borderless" = DisplayServer.WINDOW_MODE_FULLSCREEN (no video mode change),
+## "fullscreen" = WINDOW_MODE_EXCLUSIVE_FULLSCREEN. New players (no saved choice) start in borderless fullscreen.
+const WINDOW_MODES := ["windowed", "borderless", "fullscreen"]
+const WINDOW_MODE_NAMES := ["Windowed", "Borderless fullscreen", "Fullscreen"]
+const WINDOW_MODE_DEFAULT := "borderless"
+const WINDOWED_SIZE := Vector2i(1280, 720)   # Windowed with no earlier window size: 1280x720, centred
+const WINDOWED_MIN := Vector2i(800, 450)     # never come back to a tiny window
+## Real launches only: harnesses (-s scripts), tests, headless and any run with user args (`-- ...`) keep their window,
+## unless they pass this user arg to opt in (tools/qa/simp_title_qa.gd).
+const WINDOW_OPT_IN := "--window-mode-test"
 
 var fps_cap := 0
 var vsync := false
@@ -32,6 +42,9 @@ var sfx_volume: int:
 		volumes["ui"] = clampi(v, 0, 100)
 var alerts := {"research": true, "building": true, "milestone": true, "trade": true}   # done alerts per kind
 var death_waypoint := true            # a "Last knocked out" waypoint where the hero went down (main.gd reads it)
+var window_mode := WINDOW_MODE_DEFAULT   # one of WINDOW_MODES (Options > Display; F11 flips it)
+var last_full := WINDOW_MODE_DEFAULT     # the fullscreen kind F11 returns to ("borderless" / "fullscreen")
+var _win_size := Vector2i.ZERO           # the window's size before it went fullscreen (this run only)
 var path := PATH                      # tests point this at a temp file
 
 func load_cfg() -> void:
@@ -42,6 +55,12 @@ func load_cfg() -> void:
 	if not FPS_CAPS.has(fps_cap):
 		fps_cap = 0
 	vsync = bool(cf.get_value("display", "vsync", false))
+	window_mode = String(cf.get_value("display", "window_mode", WINDOW_MODE_DEFAULT))
+	if not WINDOW_MODES.has(window_mode):
+		window_mode = WINDOW_MODE_DEFAULT
+	last_full = String(cf.get_value("display", "last_fullscreen", window_mode if window_mode != "windowed" else WINDOW_MODE_DEFAULT))
+	if last_full != "borderless" and last_full != "fullscreen":
+		last_full = WINDOW_MODE_DEFAULT
 	music_volume = clampi(int(cf.get_value("audio", "music_volume", MUSIC_DEFAULT)), 0, 100)
 	music_mute = bool(cf.get_value("audio", "music_mute", false))
 	master_volume = clampi(int(cf.get_value("audio", "master_volume", MASTER_DEFAULT)), 0, 100)
@@ -61,6 +80,8 @@ func save_cfg() -> void:
 	cf.set_value("meta", "version", VERSION)
 	cf.set_value("display", "fps_cap", fps_cap)
 	cf.set_value("display", "vsync", vsync)
+	cf.set_value("display", "window_mode", window_mode)
+	cf.set_value("display", "last_fullscreen", last_full)
 	cf.set_value("audio", "master_volume", master_volume)
 	cf.set_value("audio", "master_mute", master_mute)
 	cf.set_value("audio", "music_volume", music_volume)
@@ -77,6 +98,88 @@ func apply() -> void:
 	Engine.max_fps = fps_cap
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
 	apply_audio()
+
+# ---- Display (v021-simp-title): Windowed / Borderless fullscreen / Fullscreen. apply() never touches the window
+# mode; main.gd calls apply_window_mode() at boot only when boot_window_mode() says this is a real launch, and the
+# Options picker / F11 (a player's own action) call set_window_mode() / toggle_fullscreen().
+
+## Is this a real game launch whose window the saved Display choice may change? Not headless, no -s/--script
+## (harnesses, tests, tools), no user args after `--` (bench, shots, --no-title, servers); a harness opts in with
+## WINDOW_OPT_IN.
+static func boot_window_mode() -> bool:
+	return boot_window_mode_for(DisplayServer.get_name(), Array(OS.get_cmdline_args()), Array(OS.get_cmdline_user_args()))
+
+static func boot_window_mode_for(display: String, args: Array, user_args: Array) -> bool:
+	if display == "headless":
+		return false
+	if user_args.has(WINDOW_OPT_IN):
+		return true
+	if not user_args.is_empty():
+		return false
+	for a in args:
+		var s := String(a)
+		if s == "-s" or s == "--script" or s.begins_with("--script=") or s == "--headless" or s == "--no-title" \
+				or s == "--resolution" or s.begins_with("--resolution="):
+			return false
+	return true
+
+static func mode_constant(m: String) -> int:
+	match m:
+		"windowed":
+			return DisplayServer.WINDOW_MODE_WINDOWED
+		"fullscreen":
+			return DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	return DisplayServer.WINDOW_MODE_FULLSCREEN
+
+## The saved mode's name for a live DisplayServer mode (maximized / minimized count as windowed).
+static func mode_name(c: int) -> String:
+	if c == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+		return "fullscreen"
+	if c == DisplayServer.WINDOW_MODE_FULLSCREEN:
+		return "borderless"
+	return "windowed"
+
+## Pick a Display mode (Options): remember it, apply it to the window and save.
+func set_window_mode(m: String) -> void:
+	if not WINDOW_MODES.has(m):
+		return
+	window_mode = m
+	if m != "windowed":
+		last_full = m
+	apply_window_mode()
+	save_cfg()
+
+## F11 / Alt+Enter: Windowed <-> the last fullscreen kind; saved.
+func toggle_fullscreen() -> void:
+	set_window_mode(last_full if window_mode == "windowed" else "windowed")
+
+## Put the main window in window_mode. Windowed comes back decorated at the size it had before fullscreen (or
+## WINDOWED_SIZE), centred on its screen and never smaller than WINDOWED_MIN. No-op headless.
+func apply_window_mode() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var want := mode_constant(window_mode)
+	var cur := DisplayServer.window_get_mode()
+	if want == DisplayServer.WINDOW_MODE_WINDOWED:
+		if cur == DisplayServer.WINDOW_MODE_WINDOWED or cur == DisplayServer.WINDOW_MODE_MAXIMIZED:
+			return
+		if cur != DisplayServer.WINDOW_MODE_MINIMIZED:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+		var scr := DisplayServer.window_get_current_screen()
+		var area := DisplayServer.screen_get_usable_rect(scr)
+		var sz := _win_size if _win_size.x >= WINDOWED_MIN.x and _win_size.y >= WINDOWED_MIN.y else WINDOWED_SIZE
+		if area.size.x > 0 and area.size.y > 0:          # fits the screen; WINDOWED_MIN unless the screen is smaller
+			sz = sz.clamp(WINDOWED_MIN.min(area.size), area.size)
+		DisplayServer.window_set_size(sz)
+		if area.size.x > 0 and area.size.y > 0:
+			DisplayServer.window_set_position(area.position + (area.size - sz) / 2)
+		return
+	if cur == want:
+		return
+	if cur == DisplayServer.WINDOW_MODE_WINDOWED:
+		_win_size = DisplayServer.window_get_size()
+	DisplayServer.window_set_mode(want)
 
 ## Master, Music and every sound group onto their buses (live; the Options sliders call this alone). A bus is
 ## muted when its switch is off, its volume is 0 or the master is silent, so players can skip work on a muted bus.
