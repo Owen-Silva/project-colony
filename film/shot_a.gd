@@ -2,11 +2,12 @@ extends Node
 ## Film only ("The Last Ship", scenes 3-4). Shot A v2: forty ships crossing the dark. Three big capital ships
 ## mid-distance (the flagship leading, two arks), each with a few escorts; ours closest to camera with rows of lit
 ## windows and a young man's silhouette at the observation window; far ships as specks; dust drifting past the
-## lens. A flash far ahead lights the hulls. The enemy is never shown.
-## Real 3D (procedural meshes from film/fleet.gd) rendered at 960x540 into a SubViewport, cel-banded in the game
-## palette with plating, outlined in INK, then shown at 1920x1080 with nearest sampling (2x2 screen px per px).
+## lens. The fleet is running: a flash bursts far BEHIND it (screen right, where the engines point) and lights the
+## hulls from that side; the engines burn harder after it. The enemy is never shown.
+## Clean look (film-a6): real 3D (procedural meshes from film/fleet.gd) rendered supersampled (ss x 1080p) into a
+## SubViewport, smooth cel bands in the game palette with thin panel lines, filtered down to native 1920x1080 and
+## outlined in INK by film/shaders/comp.gdshader. Sky, stars, dust and the flash are drawn at 1080p, continuous.
 ## Render: godot --path . --write-movie out/f.png --fixed-fps 30 --resolution 1920x1080 res://film/shot_a.tscn
-## (film/shot_a640.tscn renders the old 640x360 internal resolution around t=5.5 for comparison).
 
 const P = preload("res://game/art/palette.gd")
 const PF = preload("res://ui/theme/pixel_font.gd")
@@ -21,7 +22,9 @@ const TRAIL = preload("res://film/shaders/trail.gdshader")
 const FPS := 30
 const FOV := 40.0
 const BAND_N := Vector3(0.45, 1.0, 0.2)
-const FLASH_POS := Vector3(290, 125, -880)
+# the flash: laid out on screen (960x540 px, distance) from the camera at FLASH_T, behind the fleet's engines
+const FLASH_SCREEN := Vector3(820, 150, 1400)
+const FLASH_T := 8.0
 const KEY := Vector3(-0.67, 0.67, -0.32)   # one key light from the upper left, a little ahead of the fleet
 const REF_W := 960.0          # screen-space layout below is in 960x540 px
 const REF_H := 540.0
@@ -47,18 +50,23 @@ const ARKB_S := 1.5
 const OURS_POS := Vector3(16, -3.5, -2)
 const OURS_FLASH_FLOOR := 0.6  # pass 4: ours sits far from the flash on screen but must still catch its light
 
-var px := 2
-var lw := 960
-var lh := 540
+var lw := 1920               # output frame
+var lh := 1080
+var ss := 2                   # the 3D layer renders at ss x the output size and is filtered down (anti-aliasing)
 var dur := 9.0
-var t0 := 0.0                 # start time (the 640 comparison starts mid-shot)
+var t0 := 0.0                 # start time
+var flash_w := Vector3.ZERO   # the flash in world space (from FLASH_SCREEN)
 
 var t := 0.0
 var frame := 0
 var total := 0
 var tan_half := tan(deg_to_rad(FOV * 0.5))
-var vp: SubViewport
+var vp: SubViewport              # hulls (layer 1): colour + coverage for the inked comp
 var cam: Camera3D
+var fxvp: SubViewport            # light (layer 2: glows, trails, running lights) over black hull holdouts (layer 4)
+var fxcam: Camera3D
+var fx: TextureRect
+var holdout_mat: StandardMaterial3D
 var world: Node3D
 var sky: ColorRect
 var stars                     # film/starfield.gd (Node2D)
@@ -80,13 +88,17 @@ var wall0 := 0
 
 func _ready() -> void:
 	wall0 = Time.get_ticks_msec()
+	# Black clears, so the transparent 3D views hold exactly hull colour / added light (the sky covers the window).
+	RenderingServer.set_default_clear_color(Color(0, 0, 0, 1))
 	total = int(dur * FPS)
 	t = t0
 	var up = get_node_or_null("/root/Updater")
 	if up != null and up.get("ui") != null:
 		up.get("ui").visible = false
-	get_window().size = Vector2i(lw * px, lh * px)
+	get_window().size = Vector2i(lw, lh)
 	_build_layers()
+	_place_camera(FLASH_T)
+	flash_w = _at_screen(FLASH_SCREEN.x, FLASH_SCREEN.y, FLASH_SCREEN.z)
 	_build_materials()
 	_build_fleet()
 	_build_captions()
@@ -97,22 +109,21 @@ func _ready() -> void:
 
 func _full_rect(c: Control) -> void:
 	c.position = Vector2.ZERO
-	c.size = Vector2(lw * px, lh * px)
+	c.size = Vector2(lw, lh)
 
 func _build_layers() -> void:
-	var lowres := Vector2(lw, lh)
+	var res := Vector2(lw, lh)
 	sky = ColorRect.new()
 	_full_rect(sky)
 	var sm := ShaderMaterial.new()
 	sm.shader = preload("res://film/shaders/sky.gdshader")
 	sm.set_shader_parameter("band_n", BAND_N)
 	sm.set_shader_parameter("tan_half", tan_half)
-	sm.set_shader_parameter("lowres", lowres)
+	sm.set_shader_parameter("res", res)
 	sky.material = sm
 	add_child(sky)
 
 	stars = Starfield.new()
-	stars.scale = Vector2(px, px)
 	stars.lw = float(lw)
 	stars.lh = float(lh)
 	stars.tan_half = tan_half
@@ -123,15 +134,20 @@ func _build_layers() -> void:
 	_full_rect(flash)
 	var fm := ShaderMaterial.new()
 	fm.shader = preload("res://film/shaders/flash.gdshader")
-	fm.set_shader_parameter("lowres", lowres)
-	fm.set_shader_parameter("wash_r", 420.0 * float(lw) / 640.0)
+	fm.set_shader_parameter("res", res)
+	fm.set_shader_parameter("wash_r", 630.0)   # 960-wide layout units
 	flash.material = fm
 	add_child(flash)
 
+	# Two supersampled views of one 3D world. vp sees the hulls only (layer 1), so its alpha is pure hull coverage
+	# for the comp's ink. fxvp sees the light (layer 2) drawn additively over black copies of the hulls (layer 4),
+	# so engines and trails are hidden behind nearer hulls; it is added over the inked hulls and never outlined.
+	var w3 := World3D.new()
 	vp = SubViewport.new()
-	vp.size = Vector2i(lw, lh)
+	vp.size = Vector2i(lw * ss, lh * ss)
 	vp.transparent_bg = true
-	vp.own_world_3d = true
+	vp.own_world_3d = false
+	vp.world_3d = w3
 	vp.msaa_3d = Viewport.MSAA_DISABLED
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -142,23 +158,67 @@ func _build_layers() -> void:
 	cam.fov = FOV
 	cam.near = 1.0
 	cam.far = 3000.0
+	cam.cull_mask = 1
 	vp.add_child(cam)
 	cam.current = true
+
+	fxvp = SubViewport.new()
+	fxvp.size = vp.size
+	fxvp.transparent_bg = true
+	fxvp.own_world_3d = false
+	fxvp.world_3d = w3
+	fxvp.msaa_3d = Viewport.MSAA_DISABLED
+	fxvp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	fxvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(fxvp)
+	fxcam = Camera3D.new()
+	fxcam.fov = FOV
+	fxcam.near = 1.0
+	fxcam.far = 3000.0
+	fxcam.cull_mask = 2 | 4
+	fxvp.add_child(fxcam)
+	fxcam.current = true
+
+	holdout_mat = StandardMaterial3D.new()
+	holdout_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	holdout_mat.albedo_color = Color.BLACK
+	holdout_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# A black backdrop just inside the far plane: the light view's colour is then exactly the added light, whatever
+	# the viewport clears to (the project clear colour is not black).
+	var bd := MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(16000, 9000)
+	bd.mesh = bq
+	bd.material_override = holdout_mat
+	bd.position = Vector3(0, 0, -2980)
+	bd.layers = 4
+	fxcam.add_child(bd)
 
 	ships = TextureRect.new()
 	_full_rect(ships)
 	ships.texture = vp.get_texture()
 	ships.stretch_mode = TextureRect.STRETCH_SCALE
 	ships.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ships.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ships.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR   # at each output px centre: the 2x2 supersample average
 	var cm := ShaderMaterial.new()
-	cm.shader = preload("res://film/shaders/pixel_comp.gdshader")
-	cm.set_shader_parameter("lowres", lowres)
+	cm.shader = preload("res://film/shaders/comp.gdshader")
+	cm.set_shader_parameter("out_px", Vector2(1.0 / float(lw), 1.0 / float(lh)))
 	ships.material = cm
 	add_child(ships)
 
+	fx = TextureRect.new()
+	_full_rect(fx)
+	fx.texture = fxvp.get_texture()
+	fx.stretch_mode = TextureRect.STRETCH_SCALE
+	fx.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fx.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var xm := ShaderMaterial.new()
+	xm.shader = preload("res://film/shaders/fx_add.gdshader")
+	xm.set_shader_parameter("out_px", Vector2(1.0 / float(lw), 1.0 / float(lh)))
+	fx.material = xm
+	add_child(fx)
+
 	dust = Dust.new()
-	dust.scale = Vector2(px, px)
 	dust.lw = float(lw)
 	dust.lh = float(lh)
 	dust.tan_half = tan_half
@@ -170,7 +230,6 @@ func _build_layers() -> void:
 	var dm := ShaderMaterial.new()
 	dm.shader = preload("res://film/shaders/dissolve.gdshader")
 	dm.set_shader_parameter("progress", 0.0)
-	dm.set_shader_parameter("lowres", lowres)
 	fade.material = dm
 	add_child(fade)
 
@@ -182,7 +241,7 @@ func _toon(ramp: Array, plate := 0.0, plate_var := 0.0, fire: Array = []) -> Sha
 	m.set_shader_parameter("key_dir", KEY)
 	m.set_shader_parameter("plate", plate)
 	m.set_shader_parameter("plate_var", plate_var)
-	m.set_shader_parameter("flash_pos", FLASH_POS)
+	m.set_shader_parameter("flash_pos", flash_w)
 	var fr: Array = fire if fire.size() == 5 else P.FIRE
 	for i in 5:
 		m.set_shader_parameter("f%d" % i, fr[i])
@@ -335,6 +394,11 @@ func _add_ship(kind: String, pos: Vector3, s: float, yaw: float, roll: float, de
 	var mi := MeshInstance3D.new()
 	mi.mesh = built[0]
 	node.add_child(mi)
+	var ho := MeshInstance3D.new()   # black stand-in in the light view, so nearer hulls hide engines behind them
+	ho.mesh = built[0]
+	ho.material_override = holdout_mat
+	ho.layers = 4
+	mi.add_child(ho)
 	for g in built[1]:
 		node.add_child(_quad(g[0], _glow_mat(float(g[1]) * s, flick)))
 	if detail:
@@ -356,6 +420,7 @@ func _quad(p: Vector3, m: ShaderMaterial) -> MeshInstance3D:
 	q.material_override = m
 	q.position = p
 	q.extra_cull_margin = 4.0
+	q.layers = 2
 	return q
 
 ## World point at distance dist along the ray through screen pixel (sx, sy) (960x540) from the camera at t=4.5.
@@ -461,7 +526,7 @@ func _caption(text: String, t_in: float, t_out: float) -> void:
 	l.add_theme_color_override("font_color", P.WHITE)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.position = Vector2(0, 921)
-	l.size = Vector2(lw * px, 72)
+	l.size = Vector2(lw, 72)
 	l.modulate.a = 0.0
 	add_child(l)
 	caps.append([l, t_in, t_out])
@@ -476,9 +541,11 @@ func _place_camera(tt: float) -> void:
 	var pitch := deg_to_rad(lerpf(PITCH0, PITCH1, s))
 	var f := Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	cam.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), pos)
+	if fxcam != null:
+		fxcam.global_transform = cam.global_transform
 
 func _flash_state(tt: float) -> Vector4:
-	# x = amt (sky flare), y = radius (low-res px at 640 wide), z = wash, w = hull light
+	# x = amt (sky flare), y = radius (px at 640 wide), z = wash, w = hull light
 	if tt < 7.0:
 		return Vector4.ZERO
 	if tt < 7.13:
@@ -504,26 +571,29 @@ func _update_layers() -> void:
 	stars.cam_u = b.y
 	stars.t = t
 	var fs := _flash_state(t)
-	var rs := float(lw) / 640.0
-	var fp := cam.unproject_position(FLASH_POS)
+	# fs.y is in 640-wide px; the flash shader works in 960-wide units, stars in output (1920) px
+	var fp := cam.unproject_position(flash_w) / float(ss)   # the 3D camera renders at ss x: back to output px
 	var fm: ShaderMaterial = flash.material
 	fm.set_shader_parameter("fpos", fp)
 	fm.set_shader_parameter("amt", fs.x)
-	fm.set_shader_parameter("rad", fs.y * rs)
+	fm.set_shader_parameter("rad", fs.y * 1.5)
 	fm.set_shader_parameter("wash", fs.z)
 	stars.hide_px = fp
-	stars.hide_r = fs.y * rs * 2.2 if fs.x > 0.0 else 0.0
+	stars.hide_r = fs.y * 3.0 * 2.2 if fs.x > 0.0 else 0.0
 	for k in lit_keys:
 		mats[k].set_shader_parameter("flash_amt", fs.w)
 	var cmat: ShaderMaterial = ships.material
 	cmat.set_shader_parameter("fpos", fp)
 	cmat.set_shader_parameter("famt", fs.w)
+	var burn := clampf((t - 7.4) / 0.8, 0.0, 1.0)   # after the flash the fleet opens its throttles
 	for m in glow_mats.values():
 		m.set_shader_parameter("t", t)
+		m.set_shader_parameter("burn", burn)
 	for m in beacon_mats.values():
 		m.set_shader_parameter("t", t)
 	for m in trail_mats.values():
 		m.set_shader_parameter("t", t)
+		m.set_shader_parameter("burn", burn)
 	for sp in spinners:
 		sp[0].rotation.z = t * float(sp[1]) + float(sp[2])
 	dust.cam_pos = cam.global_transform.origin
@@ -539,7 +609,7 @@ func _update_layers() -> void:
 func _process(_delta: float) -> void:
 	if frame == 3 and calib != null:
 		var img := vp.get_texture().get_image()
-		var got := img.get_pixel(lw >> 1, lh >> 1)
+		var got := img.get_pixel((lw * ss) >> 1, (lh * ss) >> 1)
 		print("SHOT_A: calib expected %s got %s" % [P.METAL[2].to_html(false), got.to_html(false)])
 		calib.queue_free()
 		calib = null
