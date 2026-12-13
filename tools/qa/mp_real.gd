@@ -1014,14 +1014,27 @@ func _guest_world_name() -> void:
 		"main '%s' world_title '%s' survival HUD '%s'" % [main.planet_name, wt, sp],
 		planet != "" and main.planet_name == planet and wt == planet and sp == planet)
 	var tl = main.hud.tab_list
+	# as mptab_qa: no help card, no open layer, no focused control (a focused button eats Tab as focus-next)
+	if main.hud_survival != null and main.hud_survival.help.is_visible_in_tree():
+		await qa.tap(KEY_ESCAPE)
+	await clear_ui()
+	var fo := main.get_viewport().gui_get_focus_owner()
+	if fo != null:
+		note("Tab: releasing focus from %s" % fo.name)
+		fo.release_focus()
+	await qa.frames(2)
 	qa.key(KEY_TAB, true)
+	Input.flush_buffered_events()
+	await until(func(): return tl != null and tl.shown, 3.0)
 	await qa.frames(4)
 	var head: String = String(tl.title_label.text) if tl != null and tl.title_label != null else "?"
 	check("guest: Tab list header shows the host's world name", planet, "shown %s header '%s'" % [tl.shown if tl else "?", head],
 		tl != null and tl.shown and head == planet)
 	await shot("guest_tab_world_name")
 	qa.key(KEY_TAB, false)
+	Input.flush_buffered_events()
 	await qa.frames(3)
+	check("guest: Tab release hides the list", "hidden", "shown %s" % (tl.shown if tl else "?"), tl != null and not tl.shown)
 	var opened := await open_pause_menu()
 	var pl: String = String(main.hud.planet_label.text) if main.hud.planet_label != null else "?"
 	check("guest: pause menu shows the host's world name", "Planet " + planet, "open %s '%s'" % [opened, pl],
