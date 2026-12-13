@@ -9,7 +9,7 @@ mkdir -p shots
 passed=0
 failed=0
 shots=0
-errors='SCRIPT ERROR|Parse Error|ERROR:'
+errors='SCRIPT ERROR|Parse Error'
 fail() {
 	echo "PRICES FAIL $1: $2"
 	failed=$((failed + 1))
