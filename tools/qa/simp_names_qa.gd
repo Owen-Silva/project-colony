@@ -26,6 +26,7 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
 const HelperPanel = preload("res://ui/helper/helper_panel.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 const SETTLE_S := 0.6
 
@@ -300,10 +301,13 @@ func survival_pass() -> void:
 	var last := ""
 	if mv.visible and mv._key_labels.size() >= 2:
 		last = "%s | %s" % [mv._key_labels[-2].text, mv._key_labels[-1].text]
-	check(mv.visible and last == "G F E B H X | squad orders: map only", W + ": map key card ends with the squad-letters note", last)
+	check(mv.visible and last == "G F E B H X | squads: map only", W + ": map key card ends with the squad-letters note", last)
 	if kp != null:
 		var kb := layout_bad(kp, kp)
 		check(kb == "" and root.get_visible_rect().encloses(srect(kp)), W + ": map key card fits", kb + " " + str(srect(kp)))
+		var vs: Vector2 = root.get_visible_rect().size
+		var pack_right: float = vs.x * 0.5 + 131.0 * float(GameTheme.scale_for(vs))   # colony_hud's Pack box right edge
+		check(srect(kp).position.x >= pack_right, W + ": map key card clear of the Pack box (right edge %.0f)" % pack_right, str(srect(kp)))
 	await shot("survival_map_legend")
 	await close_all()
 	# More > Ask the helper

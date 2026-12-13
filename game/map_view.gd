@@ -1733,7 +1733,7 @@ const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "open bui
 	["P", "power overlay"], ["M, Esc", "close the map"], SQUAD_NOTE]
 ## v021-simp-names: the squad order letters (G move, F attack, E scout, B block, H hold, X home) only work here, with
 ## the map open (in the world view the same keys are E build, G economy, F off-hand...). Last row of both cards.
-const SQUAD_NOTE := ["G F E B H X", "squad orders: map only"]
+const SQUAD_NOTE := ["G F E B H X", "squads: map only"]
 ## v0.2.1 fix: the same card while squads are picked (map_overlays.map_key: B / H / ... are then the army's tools, not
 ## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
 const ARMY_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Right-click", "order the squads"],
