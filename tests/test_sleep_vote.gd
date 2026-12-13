@@ -275,3 +275,52 @@ func test_sleepvote_single_player_untouched(t) -> void:
 		if typeof(e) == TYPE_ARRAY and e.size() > 0 and typeof(e[0]) == TYPE_STRING and e[0] == "sleep":
 			t.check(false, "single player hash has the vote")
 	t.check(s.turn_steps() == s.speed, "single player turn_steps != speed")
+
+# --- the view's Sleep / Z in a session (game/sleep.gd) ------------------------------------------------------------
+
+const SleepNode = preload("res://game/sleep.gd")
+
+class FakeHud extends RefCounted:
+	var toasts: Array = []
+	func toast(msg: String) -> void:
+		toasts.append(msg)
+
+class FakeMain extends RefCounted:
+	var sim = null
+	var net = null
+	var me := 0
+	var hud = null
+	var sent: Array = []
+	func _enq(cmd: Dictionary) -> void:
+		sent.append(cmd)
+
+func test_sleepvote_view_request_sends_vote(t) -> void:
+	var s = _world(t)
+	if s == null:
+		return
+	var m := FakeMain.new()
+	m.sim = s
+	m.net = {"role": "client"}
+	m.me = 1
+	m.hud = FakeHud.new()
+	var sl = SleepNode.new()
+	sl.main = m
+	t.check(sl.request() and m.sent.size() == 1, "Z by the shelter did not send: %s" % [m.sent])
+	if m.sent.size() == 1:
+		t.check(m.sent[0].type == "sleep_ready" and bool(m.sent[0].on), "sent %s" % [m.sent[0]])
+	# Once the mark landed, Z again takes it back.
+	s.sleep_ready[1] = 10
+	m.sent.clear()
+	t.check(not sl.request() and m.sent.size() == 1 and not bool(m.sent[0].on), "Z again did not send Wake: %s" % [m.sent])
+	# Away from a shelter at night: a hint, nothing sent.
+	s.sleep_ready.clear()
+	m.sent.clear()
+	var h = s.players[1].hero
+	h.x += 40 * Defs.SUB
+	t.check(not sl.request() and m.sent.is_empty(), "a press away from a shelter was sent")
+	t.check(m.hud.toasts.has(SleepNode.MP_HINT), "no hint toast: %s" % [m.hud.toasts])
+	# No session (a local --mp-players world): the old refusal stays.
+	m.net = null
+	m.hud.toasts.clear()
+	t.check(not sl.request() and m.hud.toasts.has(SleepNode.MP_BLOCKED), "no session: not the old refusal")
+	sl.free()
