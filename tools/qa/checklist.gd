@@ -21,6 +21,7 @@ extends SceneTree
 ## Never hangs: every wait has a timeout, each section has one (a hung section is a FAIL), the run has a hard cap.
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const Defs = preload("res://sim/defs.gd")
 const MenuReg = preload("res://ui/menu_registry.gd")
 const SandboxSim = preload("res://sim/sandbox.gd")
@@ -279,7 +280,9 @@ func _title() -> void:
 	ok = await _until(func(): return main.title.current_page() == "create", 5.0)
 	check("click", "Create New World -> create page", "page create", main.title.current_page(), ok)
 	var wn := qa.node("WorldName") as LineEdit
-	var sd := qa.node("Seed") as LineEdit
+	ok = await TitleMore.open(qa)
+	check("click", "More options unfolds the create form", "MoreOptionsBox visible", str(qa.node("MoreOptionsBox") != null), ok)
+	var sd := (await TitleMore.find(qa, "Seed")) as LineEdit
 	if wn == null or sd == null:
 		check("type", "create page fields", "LineEdits WorldName + Seed", "WorldName %s Seed %s" % [wn != null, sd != null], false)
 		await _title_fallback()
@@ -288,7 +291,7 @@ func _title() -> void:
 	await qa.fill(sd, seed_text)
 	check("type", "world name typed", WORLD_NAME, wn.text, wn.text == WORLD_NAME)
 	check("type", "seed typed", seed_text, sd.text, sd.text == seed_text)
-	var chill := qa.node("Diff_Chill") as Button
+	var chill := (await TitleMore.find(qa, "Diff_Chill")) as Button
 	if chill != null:
 		await qa.click(chill)
 		check("click", "difficulty Chill", "Diff_Chill pressed", str(chill.button_pressed), chill.button_pressed, await _shot("title_create"))
@@ -1188,11 +1191,18 @@ func _trade_opens(key: String) -> void:
 
 ## Clicks a title Control found by name, scrolling it into view first. False (+ FAIL) when missing / off-screen.
 func _title_click(nm: String, what: String) -> bool:
+	if main.title.current_page() == "create" and nm != "Create":
+		await TitleMore.open(qa)           # v021-fixup: rows behind "More options"
 	var c := qa.node(nm) as Control
 	if c == null:
 		check("click", what, "visible node %s" % nm, "none", false)
 		return false
-	if not await qa.scroll_into_view(c):
+	var seen := false
+	if TitleMore.inside(qa, c):
+		seen = await TitleMore.reveal(qa, c)
+	else:
+		seen = await qa.scroll_into_view(c)
+	if not seen:
 		var f := _fit(c)
 		check("click", what, "node %s on screen" % nm, f[1], false, await _shot("offscreen_" + nm))
 		return false
@@ -1238,7 +1248,7 @@ func _sandbox_title() -> void:
 		return
 	await _until(func(): return main.title.current_page() == "create", 5.0)
 	var wn := qa.node("WorldName") as LineEdit
-	var sd := qa.node("Seed") as LineEdit
+	var sd := (await TitleMore.find(qa, "Seed")) as LineEdit
 	if wn == null or sd == null:
 		check("type", "create page fields", "WorldName + Seed", "missing", false)
 		return

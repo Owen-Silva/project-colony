@@ -25,6 +25,7 @@ extends SceneTree
 ## (taken AFTER its window, so the screenshot hitch is never measured). Quits on its own (--cap real seconds).
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const S3P = preload("res://tests/test_stage3_pacing.gd")
 const TB = preload("res://tests/test_balance.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -334,7 +335,7 @@ func _create(wname: String, seed_text: String, sandbox: bool) -> void:
 		await qa.click(cnw)
 		await qa.until(func(): return main.title.current_page() == "create", 5.0)
 	var wn := qa.node("WorldName") as LineEdit
-	var sd := qa.node("Seed") as LineEdit
+	var sd := (await TitleMore.find(qa, "Seed")) as LineEdit
 	var create := qa.node("Create") as Control
 	if wn == null or sd == null or create == null:
 		qa.say("NOTE", "title by real input failed (page %s): create_from_form (direct)" % main.title.current_page())
@@ -344,16 +345,16 @@ func _create(wname: String, seed_text: String, sandbox: bool) -> void:
 	await qa.fill(wn, wname)
 	await qa.fill(sd, seed_text)
 	if sandbox:
-		var ty := qa.node("Type_Sandbox") as Control
+		var ty := await TitleMore.find(qa, "Type_Sandbox")
 		if ty != null:
 			await qa.click(ty)
 			await qa.frames(3)
-		var st := qa.node("Start_Developedtown") as Control
+		var st := await TitleMore.find(qa, "Start_Developedtown")
 		if st != null:
 			await qa.click(st)
 			await qa.frames(3)
 		qa.say("NOTE", "sandbox rows: type button %s start button %s" % [ty != null, st != null])
-	var chill := qa.node("Diff_Chill") as Button
+	var chill := (await TitleMore.find(qa, "Diff_Chill")) as Button
 	if chill != null:
 		await qa.click(chill)
 	await qa.click(create)

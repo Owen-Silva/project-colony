@@ -19,6 +19,7 @@ extends SceneTree
 ##        [--mp-url=ws://127.0.0.1:41730]   (tools/qa/cloud_mp_real.sh)
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const Session = preload("res://net/session.gd")
 const Contract = preload("res://ui/contract.gd")
 
@@ -164,8 +165,19 @@ func click_text(text: String, partial := false) -> bool:
 	await qa.frames(2)
 	return true
 
+## v021-fixup: on the create page, rows behind "More options" (Seed, Diff_*, Citizens, ...) unfold it first
+## (a real click on MoreOptions) and wheel the row into the list's view.
+func _create_row(n: String) -> Control:
+	if title_page() == "create" and n != "Create" and n != "WorldName" and n != "MoreOptions":
+		if DisplayServer.get_name() == "headless":
+			if qa.node("MoreOptionsBox") == null and qa.node("MoreOptions") != null:
+				await press(qa.node("MoreOptions") as Control)
+			return qa.node(n) as Control
+		return await TitleMore.find(qa, n)
+	return qa.node(n) as Control
+
 func click_node(n: String) -> bool:
-	var c := qa.node(n) as Control
+	var c := await _create_row(n)
 	if c == null:
 		note("no visible node '%s'" % n)
 		return false
@@ -174,7 +186,7 @@ func click_node(n: String) -> bool:
 	return true
 
 func fill_node(n: String, text: String) -> bool:
-	var e := qa.node(n) as LineEdit
+	var e := (await _create_row(n)) as LineEdit
 	if e == null:
 		note("no visible LineEdit '%s'" % n)
 		return false
@@ -220,7 +232,7 @@ func ui_join(code: String, sec := 40.0) -> String:
 	if not main.title.join_world.is_connected(_on_join_probe):
 		main.title.join_world.connect(_on_join_probe)
 	var j0 := join_n
-	await click_text("Join a Friend")
+	await click_node("JoinaFriend")           # text "Join" (v0.2.1)
 	var t0 := Time.get_ticks_msec()
 	# qa-mp3: a refusal with the SAME text as the stale line (banned twice) still counts. mp-quit-gates story #1: the
 	# session can open and be refused before the first poll, so the Join press itself (main.join_world makes the
@@ -352,7 +364,9 @@ func _leave_attempt(n: int) -> bool:
 	var r0 := resume_n
 	var menu := await open_pause_menu()
 	await shot("pause_menu" if n == 1 else "pause_menu_retry")
-	var b: Button = qa.button("Save & Quit to Title") if menu else null
+	# v0.2.1: the button is QuitButton; its text follows the role (Save & Quit to Title / Leave /
+	# Leave (server keeps running)), so find it by name, never by the single-player text.
+	var b: Button = (qa.node("QuitButton", main.hud) as Button) if menu else null
 	note("leave attempt %d before the click: menu visible %s, button %s at %s, layers %s, pause menu buttons %s" % [n,
 		str(main.hud.panel.visible), "found" if b != null else "none", str(QaLib.rect_of(b)) if b != null else "-",
 		str(open_layers()), str(texts_with("quit"))])
@@ -486,12 +500,12 @@ func _host_start() -> String:
 	check("PvP row shown on the host page (v0.2.0)", "PvpRow visible with 'PvP' text and the 2-day note",
 		"row visible %s, texts %s, note %s" % [pvp.is_visible_in_tree() if pvp != null else "no row", str(pvp_txt),
 		str(prot_txt)], pvp != null and pvp.is_visible_in_tree() and not pvp_txt.is_empty() and not prot_txt.is_empty())
-	await click_text("New World to Host")
+	await click_node("NewWorldtoHost")        # text "+ New world" (v0.2.1)
 	ok = await until(func(): return title_page() == "create", 5.0)
 	check("New World to Host -> create page", "create", title_page(), ok)
 	await fill_node("WorldName", "QA MP Night")
 	await fill_node("Seed", "11")
-	var chill := qa.node("Diff_Chill") as Button
+	var chill := (await _create_row("Diff_Chill")) as Button
 	if chill != null:
 		await press(chill)
 	await click_node("Create")
@@ -545,7 +559,7 @@ func _host_workaround() -> bool:
 	await until(func(): return title_page() == "create", 5.0)
 	await fill_node("WorldName", "QA MP Solo")
 	await fill_node("Seed", "11")
-	var chill := qa.node("Diff_Chill") as Button
+	var chill := (await _create_row("Diff_Chill")) as Button
 	if chill != null:
 		await press(chill)
 	await click_node("Create")
@@ -555,7 +569,7 @@ func _host_workaround() -> bool:
 	ok = await leave_game("workaround: Save & Quit to Title")
 	await go_multiplayer()
 	note("workaround host row: %s" % str(await select_host_row("QA MP Solo")))
-	await click_text("Host Selected World")
+	await click_node("HostSelectedWorld")     # text "Host" / "Join" (v0.2.1)
 	await until(func(): return title_page() == "names" or main.playing, 20.0)
 	var r := "playing"
 	if title_page() == "names":
@@ -691,7 +705,7 @@ func _host() -> void:
 	var rows := texts_with("QA MP Night")
 	note("host list rows: %s" % str(rows))
 	note("re-host row: %s" % str(await select_host_row("QA MP Night")))
-	await click_text("Host Selected World")
+	await click_node("HostSelectedWorld")     # text "Host" / "Join" (v0.2.1)
 	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
 	var code3 := String(net().code) if net() else ""
 	check("host again from Host Selected World (no names page)", "hosting", "playing %s code '%s' page '%s'" % [main.playing, code3, title_page()], ok)
