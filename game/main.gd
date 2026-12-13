@@ -190,7 +190,7 @@ var server_argv: Array = []    # lane server-mode: tests: the --server args inst
 var server_quit: Callable      # lane server-mode: tests: called with the exit code instead of get_tree().quit
 var server_spawn: Callable     # lane server-mode: tests: (exe, args) -> pid instead of OS.create_process (never spawns)
 var server = null              # lane server-mode: game/server_main.gd when this process is a server (no title, no view)
-var _srv_pid := 0              # Run as server: the server process we started and are joining (0 = none)
+var _srv_pid := 0              # Host as a server: the server process we started and are joining (0 = none)
 var _srv_until := 0            # ... give up joining it at this Time.get_ticks_msec()
 var _srv_retry_at := 0         # ... next connection try while it starts
 var _srv_port := 0             # lane sm2-lock: ... its port (0 = host_port; a running server found by its lock has its own)
@@ -400,7 +400,7 @@ func _ready() -> void:
 	title.new_world.connect(_on_new_world)
 	title.play_world.connect(play_world)
 	title.host_world.connect(host_world)       # lane lockstep
-	title.server_world.connect(run_server)     # lane server-mode: Run as server
+	title.server_world.connect(run_server)     # lane server-mode: Host as a server
 	title.join_world.connect(join_world)
 	_wire_mp_menu()   # v021-mp-menu (Quit asks first while a server this game started runs)
 	_reset_view()
@@ -1208,7 +1208,8 @@ func _more_action(a: String) -> void:
 		"console":
 			open_console("")
 		"overview":
-			# QA 12-10: the colony overview itself. With citizens on, slot 4 / Tab is the People screen, so going
+			# QA 12-10: the colony overview itself. With citizens on, slot 4 (and Tab in single player only; in
+			# multiplayer Tab is the hold-to-show players list) is the People screen, so going
 			# through press_menu("people") opened People under this row's name.
 			if not overview.is_open():
 				_release_hands()
@@ -1499,7 +1500,7 @@ func _busy_card(text: String) -> CanvasLayer:
 	add_child(layer)
 	return layer
 
-## Lane server-mode step 0: land a world that has only its meta (Create New World, and New World to Host, whose
+## Lane server-mode step 0: land a world that has only its meta (Create New World, and + New world, whose
 ## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not
 ## (nothing landed when the meta is gone). The Landing laws card is the single-player caller's (never in MP).
 func _land_new_world(id: String) -> String:
@@ -1711,6 +1712,10 @@ func _attach(s, mp := false, keep := false) -> void:
 	playing = true
 	_autosave_t = 0.0
 	if cit_ui != null: cit_ui.sync()   # lane cit-ui
+	# v021-fixup: fill the top bar on the first frame in the world (view only): the 4 Hz HUD timer and the ticker's
+	# poll otherwise left the resource row blank for up to ~0.75 s after a multiplayer join.
+	_hud_timer = 0.0
+	hud_colony.poll_now()
 
 ## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
@@ -2458,7 +2463,8 @@ func _wp_map_new(sp: Vector2) -> void:
 
 # --- Multiplayer (lane lockstep) ----------------------------------------------------------------------------------
 
-## Title > Host Selected World: play it, then open it to friends (the invite code shows on top, copied too).
+## Title > Multiplayer > Host (the world picked under "Host a world"): play it, then open it to friends (the invite
+## code shows on top, copied too).
 ## MP-UI hand-off 5: the session is made here, synchronously, and stays in `net` (the title binds it right after the
 ## emit); a failed start leaves `net` null.
 func host_world(id: String) -> void:
@@ -2471,7 +2477,7 @@ func host_world(id: String) -> void:
 	if busy != "":
 		_host_failed(_stopping_line(busy))
 		return
-	if not world_store.has_save(id):   # New World to Host: Create wrote only the meta; land it and save it first
+	if not world_store.has_save(id):   # + New world: Create wrote only the meta; land it and save it first
 		if world_store.world_meta(id).is_empty():
 			_host_failed("That world is gone. Pick another one.")
 			return
@@ -2526,10 +2532,10 @@ func _host_back_to_title() -> void:
 	title.open()
 	title.show_page("multiplayer")
 
-## Lane server-mode: Title > Multiplayer > Run as server: start this world in its own headless process (no window, no
+## Lane server-mode: Title > Multiplayer > Host as a server: start this world in its own headless process (no window, no
 ## colony of its own: game/server_main.gd) and join it on 127.0.0.1 with this install's key, which plays colony 0 there
 ## as the server's admin. Lane sm2-lock: closing this game while it plays there as admin stops that server (saved);
-## a server outlives a killed game, and the next Run as server of that world finds its lock and joins it instead of
+## a server outlives a killed game, and the next Host as a server of that world finds its lock and joins it instead of
 ## starting a second one. While it starts, the join is retried every SERVER_RETRY_MS for SERVER_JOIN_MS; every failure
 ## is said on the Host column.
 const SERVER_JOIN_MS := 20000
@@ -2984,7 +2990,7 @@ func _server_gave_up(why: String) -> void:
 	_net_close()
 	_host_failed(why)
 
-## Every frame while a Run as server join is pending: the next try once due; give up if the player left the page.
+## Every frame while a Host as a server join is pending: the next try once due; give up if the player left the page.
 func _server_watch() -> void:
 	if _srv_pid == 0 or playing:
 		_server_unwatch()
@@ -3002,7 +3008,7 @@ func _server_unwatch() -> void:
 	if tree != null and tree.process_frame.is_connected(_server_watch):
 		tree.process_frame.disconnect(_server_watch)
 
-## Title > Join a Friend: connect with the invite code; the world arrives from the host.
+## Title > Multiplayer > "Join a friend" > Join: connect with the invite code; the world arrives from the host.
 func join_world(code: String, name: String) -> void:
 	if not Session.mp_enabled():
 		return

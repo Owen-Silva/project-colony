@@ -70,7 +70,7 @@ const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the 
 const ROSTER_POLL_MS := 1000     # backstop for a session that does not emit roster_changed (clients): signature only
 var players_chip                 # ui/players_chip.gd
 var letters_button = null        # lane letters-ui: ui/letters/letters_button.gd, adopted in multiplayer only (left of the chip)
-var tab_list                     # ui/tab_list.gd (hold Tab or ` for the players list with ping; lanes ping-list, mp-ux)
+var tab_list                     # ui/tab_list.gd (hold Tab, or backtick too, for the players list with ping; lanes ping-list, mp-ux)
 var players_panel                # ui/players_panel.gd (shared with the People screen, group "players_panel")
 var _sess = null                 # the session the chip follows (null = single player)
 var _sess_id := 0
@@ -97,6 +97,7 @@ func _ready() -> void:
 	_build_toast()
 	players_chip = PlayersChip.new()
 	root.add_child(players_chip)
+	root.move_child(players_chip, panel.get_index())   # v021-fixup: under the pause menu, never drawn over it
 	players_chip.pressed.connect(open_players)
 	tab_list = TabList.new()
 	tab_list.hud = self
@@ -321,8 +322,13 @@ func _watch_res_bar() -> void:
 			return
 		if (_res_watch as Control).resized.is_connected(_on_res_bar_resized):
 			(_res_watch as Control).resized.disconnect(_on_res_bar_resized)
+		if (_res_watch as Control).visibility_changed.is_connected(_on_res_bar_resized):
+			(_res_watch as Control).visibility_changed.disconnect(_on_res_bar_resized)
 	_res_watch = rb
 	(rb as Control).resized.connect(_on_res_bar_resized)
+	# v021-fixup: the session is followed on the title, while the bar is hidden (no rect: the line went to the top
+	# of the screen and stayed over the bar once the world showed). Showing the bar re-places the line too.
+	(rb as Control).visibility_changed.connect(_on_res_bar_resized)
 
 ## The bar resizes when its numbers widen too: only a new bottom edge moves the line (one compare otherwise).
 func _on_res_bar_resized() -> void:
@@ -746,15 +752,16 @@ func _build_notice() -> void:
 	col.add_child(_notice_line)
 
 ## Per frame while a notice is live (from set_status): hidden (and its time held) while F1 / a screen hides the badge,
-## a full-screen window is open or the held players list (Tab / backtick) is up, else placed. Off once its time is up.
+## a full-screen window is open or the held players list (hold Tab; backtick too) is up, else placed. Off once its time is up.
 func _tick_notice() -> void:
 	var now := Time.get_ticks_msec()
 	if now >= _notice_until:
 		_notice_until = 0
 		notice_box.visible = false
 		return
+	# v021-fixup: the pause menu (and its Options) too: the "You are ..." card drew over it; it waits under it now.
 	var hold: bool = not _status_off.is_empty() or not open_screen_rects().is_empty() \
-		or (tab_list != null and tab_list.shown)
+		or (tab_list != null and tab_list.shown) or menu_open()
 	if hold:
 		_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
 	if notice_box.visible == hold:
@@ -915,6 +922,8 @@ func set_letters_button(b) -> void:
 			b.get_parent().remove_child(b)
 		if b.get_parent() == null:
 			root.add_child(b)
+		if panel != null and b.get_index() > panel.get_index():
+			root.move_child(b, panel.get_index())        # v021-fixup: under the pause menu, like the players chip
 		b.visible = false
 		if not b.minimum_size_changed.is_connected(_place_chip):
 			b.minimum_size_changed.connect(_place_chip)   # the badge coming or going re-places it (event, not per frame)

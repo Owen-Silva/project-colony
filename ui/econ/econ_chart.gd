@@ -46,17 +46,37 @@ func _init() -> void:
 	_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_rect)
 	_hi = _corner_label()
-	_hi.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_hi.name = "AxisHi"
 	_lo = _corner_label()
-	_lo.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_lo.name = "AxisLo"
 	_lo.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_place_labels()
 	GameTheme.set_min(self, Vector2(art_size))
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_place_labels()
+
+## v021-fixup: the y-axis labels sit inside the 1 art px frame (2 art px in), on a parchment chip, so they never
+## draw over the border and a line under them stays readable. On create / resize only (the UI scale resizes us).
+func _place_labels() -> void:
+	if _hi == null or _lo == null:
+		return
+	var m := 2 * GameTheme.ui_scale
+	_hi.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, m)
+	_lo.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, m)
+	_lo.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 func _corner_label() -> Label:
 	var l := Label.new()
 	GameTheme.set_font(l, 1)
 	l.add_theme_color_override(&"font_color", Color("#6e5a4a"))
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var chip := StyleBoxFlat.new()
+	chip.bg_color = Color(BG, 0.85)
+	chip.content_margin_left = 1
+	chip.content_margin_right = 1
+	l.add_theme_stylebox_override(&"normal", chip)
 	add_child(l)
 	return l
 

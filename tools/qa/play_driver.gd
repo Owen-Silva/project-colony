@@ -46,6 +46,7 @@ extends SceneTree
 ## anomaly). Road and Trade wait ("TOUR WAIT") until the game allows them, then run once; never = SKIP at the end.
 
 const QALib = preload("res://tools/qa/qa_lib.gd")
+const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const S3P = preload("res://tests/test_stage3_pacing.gd")
@@ -241,11 +242,13 @@ func _title_new_world() -> bool:
 		_anomaly("title", "Create New World did not open the form", "HIGH")
 		return false
 	await qa.fill(qa.node("WorldName", t), String(cfg.name))
-	await qa.fill(qa.node("Seed", t), str(cfg.seed))
-	await qa.click(qa.node("Diff_" + Defs.DIFFICULTY_NAMES[_diff_index()], t))
+	if not await TitleMore.open(qa, t):        # v021-fixup: Seed, Difficulty, Citizens, World type sit behind it
+		_anomaly("title", "More options did not unfold the create form", "HIGH")
+	await qa.fill(await TitleMore.find(qa, "Seed", t), str(cfg.seed))
+	await qa.click(await TitleMore.find(qa, "Diff_" + Defs.DIFFICULTY_NAMES[_diff_index()], t))
 	if String(cfg.world) != "sandbox" and String(cfg.citizens) != "default":
 		var want_cit: bool = String(cfg.citizens) == "on"
-		var cb := qa.node("Citizens", t) as Button
+		var cb := (await TitleMore.find(qa, "Citizens", t)) as Button
 		if cb == null:
 			_anomaly("title", "--citizens=%s: no Citizens toggle on the create form" % cfg.citizens, "HIGH")
 		else:
@@ -256,7 +259,7 @@ func _title_new_world() -> bool:
 				_anomaly("title", "Citizens toggle click: citizens_on %s, wanted %s" % [t.citizens_on(), want_cit], "HIGH")
 	qa.say("STATE", "create form citizens_on %s (asked %s)" % [t.citizens_on() if t.has_method("citizens_on") else "?", cfg.citizens])
 	if String(cfg.world) == "sandbox":
-		var tb := qa.node("Type_Sandbox", t) as Control
+		var tb := await TitleMore.find(qa, "Type_Sandbox", t)
 		if tb == null:
 			_anomaly("title", "--world=sandbox: no Type_Sandbox button on the create form", "HIGH")
 			return false
@@ -265,7 +268,7 @@ func _title_new_world() -> bool:
 			_anomaly("title", "Type_Sandbox click: world_type '%s', sandbox options shown %s" % [t.get("world_type"), qa.node("SandboxOptions", t) != null], "HIGH")
 			return false
 		if String(cfg.sbstart) == "empty":
-			var eb := qa.node("Start_Emptyland", t) as Control
+			var eb := await TitleMore.find(qa, "Start_Emptyland", t)
 			if eb == null:
 				_anomaly("title", "--sbstart=empty: no Start_Emptyland button", "HIGH")
 			else:
@@ -274,10 +277,10 @@ func _title_new_world() -> bool:
 				qa.say("STATE", "sandbox start %s" % t.get("sandbox_start"))
 	await qa.shot("create_form")
 	var name_ok: bool = (qa.node("WorldName", t) as LineEdit).text == String(cfg.name)
-	var seed_ok: bool = (qa.node("Seed", t) as LineEdit).text == str(cfg.seed)
+	var seed_ok: bool = (qa.node("Seed", t, false) as LineEdit).text == str(cfg.seed)
 	if not name_ok or not seed_ok:
 		_anomaly("title", "typing into the form failed: name '%s' seed '%s'" % [
-			(qa.node("WorldName", t) as LineEdit).text, (qa.node("Seed", t) as LineEdit).text], "HIGH")
+			(qa.node("WorldName", t) as LineEdit).text, (qa.node("Seed", t, false) as LineEdit).text], "HIGH")
 	await qa.click(qa.node("Create", t))
 	if not await qa.until(func(): return main.playing and not t.visible and main.get("sim") != null, 20.0):
 		_anomaly("title", "Create did not start a game", "HIGH")
@@ -2453,6 +2456,17 @@ func _s4_cit_tour() -> void:
 		var pid := String(pg[0])
 		var b: Button = es.tab_buttons[pid]
 		var off: bool = b.disabled
+		# v0.2.1: Prices, Businesses, Exchange and Officials show only once they apply (econ_ui.gd tab_has_content).
+		# A hidden tab passes only when the snapshot says it does not apply yet; it is never clicked.
+		if pid in EconScreen.EUI.CONTENT_TABS:
+			var applies: bool = bool(es._snap.get("chartered", false)) and es.source.layer_running(pid) \
+				and EconScreen.EUI.tab_has_content(es._snap, pid)
+			var shown: bool = b.is_visible_in_tree()
+			await _tres("s4_econ_tab_" + pid, _pf(shown == applies), "the %s tab shows only when it applies" % pg[1],
+				"shown %s, applies %s" % [shown, applies])
+			if not shown:
+				qa.say("STATUS", "s4 econ tab %s: hidden (applies %s)" % [pid, applies])
+				continue
 		await qa.click(b)
 		await qa.wait(0.6)
 		var ok2: bool = es.current == pid or off

@@ -21,6 +21,8 @@ extends SceneTree
 ## Never hangs: every wait has a timeout, each section has one (a hung section is a FAIL), the run has a hard cap.
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const TitleMore = preload("res://tools/qa/title_more.gd")
+const EconUI = preload("res://ui/econ/econ_ui.gd")         # v021-fixup: which economy tabs apply yet   # v021-fixup: press "More options" first
 const Defs = preload("res://sim/defs.gd")
 const MenuReg = preload("res://ui/menu_registry.gd")
 const SandboxSim = preload("res://sim/sandbox.gd")
@@ -111,6 +113,16 @@ func _record(result: String, key: String, item: String, expected: String, got: S
 	_count(result)
 	items.append({"res": res, "key": key, "item": item, "expected": expected, "got": got, "result": result, "shot": shot})
 
+## Slot 4 (Tab in single player): the overview, or in a citizens world the citizens People screen (cit_ui swaps
+## the slot), so ask the menu registry rather than the overview alone.
+func _people_open() -> bool:
+	return main.menus.is_open(main.menus.slot_of("people"))
+
+func _people_panel() -> Control:
+	if main.cit_ui != null and main.cit_ui.people != null and main.cit_ui.people.is_open():
+		return main.cit_ui.people.panel
+	return main.overview.panel
+
 ## State worth seeing on a FAIL: focus owner, open screens.
 func _ctx() -> String:
 	var f: Control = root.get_viewport().gui_get_focus_owner()
@@ -119,7 +131,7 @@ func _ctx() -> String:
 		if main.console.is_open(): open.append("console")
 		if main.inventory.is_open(): open.append("build")
 		if main.tech_screen.is_open(): open.append("tech")
-		if main.overview.is_open(): open.append("people")
+		if _people_open(): open.append("people")
 		if main.storage_screen.is_open(): open.append("storage")
 		if main.hud.menu_open(): open.append("pause/options")
 		if main.map_view.visible: open.append("map")
@@ -279,7 +291,9 @@ func _title() -> void:
 	ok = await _until(func(): return main.title.current_page() == "create", 5.0)
 	check("click", "Create New World -> create page", "page create", main.title.current_page(), ok)
 	var wn := qa.node("WorldName") as LineEdit
-	var sd := qa.node("Seed") as LineEdit
+	ok = await TitleMore.open(qa)
+	check("click", "More options unfolds the create form", "MoreOptionsBox visible", str(qa.node("MoreOptionsBox") != null), ok)
+	var sd := (await TitleMore.find(qa, "Seed")) as LineEdit
 	if wn == null or sd == null:
 		check("type", "create page fields", "LineEdits WorldName + Seed", "WorldName %s Seed %s" % [wn != null, sd != null], false)
 		await _title_fallback()
@@ -288,7 +302,7 @@ func _title() -> void:
 	await qa.fill(sd, seed_text)
 	check("type", "world name typed", WORLD_NAME, wn.text, wn.text == WORLD_NAME)
 	check("type", "seed typed", seed_text, sd.text, sd.text == seed_text)
-	var chill := qa.node("Diff_Chill") as Button
+	var chill := (await TitleMore.find(qa, "Diff_Chill")) as Button
 	if chill != null:
 		await qa.click(chill)
 		check("click", "difficulty Chill", "Diff_Chill pressed", str(chill.button_pressed), chill.button_pressed, await _shot("title_create"))
@@ -492,7 +506,7 @@ func _letter_keys() -> void:
 	await _toggle(KEY_E, "Build picker", func(): return main.inventory.is_open())
 	await _toggle(KEY_R, "Tech", func(): return main.tech_screen.is_open())
 	await _toggle(KEY_M, "Map", func(): return main.map_view.visible)
-	await _toggle(KEY_TAB, "People/overview", func(): return main.overview.is_open())
+	await _toggle(KEY_TAB, "People/overview", _people_open)   # single player: Tab = slot 4 (citizens People or overview)
 	# M = menu slot 3 shows as open on the bar.
 	await qa.tap(KEY_M)
 	await qa.frames(3)
@@ -708,7 +722,7 @@ func _screen(id: String, key: Key, is_open: Callable, panel_of: Callable) -> voi
 func _screens() -> void:
 	await _screen("build", KEY_E, func(): return main.inventory.is_open(), func(): return main.inventory.panel)
 	await _screen("map", KEY_M, func(): return main.map_view.visible, func(): return main.map_view)
-	await _screen("people", KEY_TAB, func(): return main.overview.is_open(), func(): return main.overview.panel)
+	await _screen("people", KEY_TAB, _people_open, _people_panel)
 	await _screen("tech", KEY_R, func(): return main.tech_screen.is_open(), func(): return main.tech_screen.panel)
 	await _screen("more", KEY_9, func(): return main.menu_bar.more_open(), func(): return main.menu_bar.more)
 	await _screen("console", KEY_T, func(): return main.console.is_open(), func(): return main.console.box)
@@ -1188,11 +1202,18 @@ func _trade_opens(key: String) -> void:
 
 ## Clicks a title Control found by name, scrolling it into view first. False (+ FAIL) when missing / off-screen.
 func _title_click(nm: String, what: String) -> bool:
+	if main.title.current_page() == "create" and nm != "Create":
+		await TitleMore.open(qa)           # v021-fixup: rows behind "More options"
 	var c := qa.node(nm) as Control
 	if c == null:
 		check("click", what, "visible node %s" % nm, "none", false)
 		return false
-	if not await qa.scroll_into_view(c):
+	var seen := false
+	if TitleMore.inside(qa, c):
+		seen = await TitleMore.reveal(qa, c)
+	else:
+		seen = await qa.scroll_into_view(c)
+	if not seen:
 		var f := _fit(c)
 		check("click", what, "node %s on screen" % nm, f[1], false, await _shot("offscreen_" + nm))
 		return false
@@ -1238,7 +1259,7 @@ func _sandbox_title() -> void:
 		return
 	await _until(func(): return main.title.current_page() == "create", 5.0)
 	var wn := qa.node("WorldName") as LineEdit
-	var sd := qa.node("Seed") as LineEdit
+	var sd := (await TitleMore.find(qa, "Seed")) as LineEdit
 	if wn == null or sd == null:
 		check("type", "create page fields", "WorldName + Seed", "missing", false)
 		return
@@ -2522,6 +2543,18 @@ func _econ_tabs() -> void:
 	for pg in es.PAGES:
 		var pid: String = pg[0]
 		var tb: Button = es.tab_buttons.get(pid)
+		# v0.2.1: Prices, Businesses, Exchange and Officials show only once they apply (econ_ui.gd tab_has_content:
+		# Businesses once a firm exists after the charter, Officials once a candidate or official exists). A hidden
+		# tab is right only when the snapshot says it does not apply yet; it is never clicked (nothing to click).
+		var applies: bool = bool(es._snap.get("chartered", false)) and es.source.layer_running(pid) \
+			and EconUI.tab_has_content(es._snap, pid)
+		if pid in EconUI.CONTENT_TABS:
+			var shown: bool = tb != null and tb.is_visible_in_tree()
+			check("-", "economy tab %s shown only when it applies" % pg[1], "shown %s (applies %s)" % [applies, applies],
+				"shown %s" % shown, shown == applies)
+			if not applies:
+				states.append("%s=hidden (not yet)" % pg[1])
+				continue
 		if tb == null or not tb.is_visible_in_tree():
 			check("click", "economy tab %s" % pg[1], "visible tab button", "none", false)
 			continue

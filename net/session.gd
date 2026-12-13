@@ -189,17 +189,31 @@ func place_line(y: float, font_px: int, outline_px: int) -> float:
 	if _label == null:
 		return 0.0
 	_label.custom_minimum_size = Vector2.ZERO
-	_label.anchor_left = 0.0
-	_label.anchor_right = 1.0
+	# v021-fixup: as wide as its text, centred, on a dark chip: a full-width bare line ran its words through the
+	# world's plan bubbles under it. The chip's box is part of the returned height, so the HUD's strip clears it.
+	_label.anchor_left = 0.5
+	_label.anchor_right = 0.5
 	_label.anchor_top = 0.0
 	_label.anchor_bottom = 0.0
+	_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_label.offset_left = 0.0
 	_label.offset_right = 0.0
 	_label.offset_top = y
 	_label.offset_bottom = y
 	_label.add_theme_font_size_override("font_size", font_px)
 	_label.add_theme_constant_override("outline_size", outline_px)
-	return float(_label.get_line_height())
+	var pad := maxf(2.0, font_px * 0.25)
+	var chip := StyleBoxFlat.new()
+	chip.bg_color = Color(0.08, 0.06, 0.1, 0.62)
+	chip.set_corner_radius_all(int(pad))
+	chip.content_margin_left = pad * 2.0
+	chip.content_margin_right = pad * 2.0
+	chip.content_margin_top = pad * 0.5
+	chip.content_margin_bottom = pad * 0.5
+	_label.add_theme_stylebox_override("normal", chip)
+	_label.visible = _label.text != ""
+	_label.reset_size()
+	return float(_label.get_line_height()) + pad
 
 func _process(delta: float) -> void:
 	if drive:
@@ -1597,8 +1611,9 @@ func _update_line() -> void:
 		t = "Hosting: invite code %s  |  %d player%s" % [code, ls.roster.size(), "" if ls.roster.size() == 1 else "s"]
 	elif ls.sim == null:
 		t = line
-	if _label != null:
+	if _label != null and _label.text != t:
 		_label.text = t
+		_label.visible = t != ""   # v021-fixup: the placed line has a chip behind it; no text = no empty chip
 
 static func _int_list(raw) -> Array:
 	var out: Array = []
