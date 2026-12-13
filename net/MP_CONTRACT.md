@@ -656,3 +656,31 @@ player sees. UI/meta only: it is not in the sim, the save, `Lockstep.state_hash`
 - **Shown:** the guest's HUD planet and pause menu (main `_net_attached` enters the world with `world_title()`), the
   Tab list header (`world_title()`) and the joined world's Recent row (title `_net_world`). Tests:
   `tests/test_world_name.gd`.
+
+### Silence and time-outs (lane v021-drop, 2026-12-12, PROTO stays 6, v0.2.1)
+
+The host drops a connected player it hears nothing from, so a dead line never freezes the world. One rule,
+`Session.peer_late(p, now)` (tests/test_mp_drop.gd):
+
+- Silence counts from the last packet the host has READ. `_poll_host` reads every waiting packet before it judges, so
+  what a player sent while the host itself was busy (its own join round trip, a long frame) is a word, not silence.
+- `hello`: `HELLO_TIMEOUT_MS` (10 s) from connecting. `naming`: `NAMING_TIMEOUT_MS` (5 min; a person typing).
+- **Loading a world: `LOAD_MS` (120 s)** from the later of its last word and the load's start, never the 20 s rule:
+  - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
+    says nothing until then);
+  - every player at a join's or a resync's round trip (every machine re-loads its own world at that turn, and the one
+    resynced waits for the host's), from the host's `snap` until the host has that player's checkpoint `hash` of the
+    load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+- Otherwise (in the world, load done): `KICK_AFTER_MS` (20 s).
+- A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
+- **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows
+  "<name> timed out (nothing heard from their game for N s). They can join again." (`T_TIMED_OUT_HOST`), the others
+  get the usual "<name> lost connection" line, and the guest is refused with
+  "Timed out: the host heard nothing from your game for N seconds. Join again to carry on." (`T_TIMED_OUT_GUEST`, a
+  `refuse` message plus a 4001 close carrying it, so `close_why` shows it even if the close overtakes the message).
+- A closed socket (the game quit or crashed) is "left" at once, as before. The client side has no silence timer.
+- **The round trip itself must not stall the game.** Re-attaching the view to the round trip's new World never waits
+  on the main thread for background work: `ChunkRenderer.setup` marks a still-running chunk-gen task stale (dropped
+  when it finishes) instead of waiting for it. That low-priority task could sit behind a just-joined game's warm-up
+  tasks (biome bake, army/civ art) and froze a guest 17-45 s on a busy PC (tests/test_mp_drop.gd
+  `scene_test_mp_drop_world_swap_never_waits`). View only: the chunk bytes are a cache, the sim never sees the change.

@@ -1658,12 +1658,15 @@ func my_placement_error(kind: String, x: int, y: int) -> String:
 ## at the same turn, so the camera (unwrapped x, laps, floating origin), the map, build mode, the open screens, the Esc
 ## menu, held keys and the selection all stay; only the views that hold the old Sim object are re-pointed.
 func _attach(s, mp := false, keep := false) -> void:
+	_att_steps.clear()   # v021-drop (diagnostics)
+	_att_us = Time.get_ticks_usec()
 	sim = s
 	var k := _pick_me()   # MP-VIEW: before the view resets, so the camera lands on MY hero
 	if k != me:
 		me = k            # (the setter pushes it)
 	else:
 		_push_me()
+	_att_mark("me")
 	if sleep != null and not keep:
 		sleep.wake_up("")               # lane qol: a load / new game never starts asleep
 	if not mp:
@@ -1672,12 +1675,17 @@ func _attach(s, mp := false, keep := false) -> void:
 	clock.reset()
 	trade_screen.sim = s   # lane trade
 	_army_ui_attach(s, keep)   # army-ui
+	_att_mark("clock+army")
 	chunks.setup(sim.world)
+	_att_mark("chunks.setup")
 	if keep:
 		_repoint_view()
 		map_view.reset(s)
+		_att_mark("map")
 		_setup_minimap()
+		_att_mark("minimap")
 		if cit_ui != null: cit_ui.sync()
+		_att_mark("cit_ui")
 		return
 	_pend.clear()
 	_reset_view()
@@ -1717,15 +1725,27 @@ func _attach(s, mp := false, keep := false) -> void:
 	_hud_timer = 0.0
 	hud_colony.poll_now()
 
+## v021-drop (diagnostics): _net_attached logs where a slow (>= 200 ms) re-attach spent its time (MP log lines only).
+var _att_steps: Array[String] = []
+var _att_us := 0
+
+func _att_mark(step: String) -> void:
+	var now := Time.get_ticks_usec()
+	_att_steps.append("%s %d" % [step, (now - _att_us) / 1000])
+	_att_us = now
+
 ## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
 func _repoint_view() -> void:
 	chunks.clear()
+	_att_mark("chunks.clear")
 	colony_view.reset()
+	_att_mark("colony_view")
 	civ_layer.reset()
 	caravan_layer.reset()
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
+	_att_mark("layers")
 	if selected_id != 0:
 		if my_colony().building(selected_id) != null:
 			select_building(selected_id)        # (the building panel re-reads the re-loaded sim)
@@ -3033,11 +3053,16 @@ func join_world(code: String, name: String) -> void:
 ## A world from the session: the first one (we joined) or a re-load after someone else joined (same view).
 func _net_attached(s, first: bool) -> void:
 	Contract.bind_net(net)        # MP-UI hand-off 6: MY pid for the UI even if the title is gone (idempotent)
+	var t0 := Time.get_ticks_usec()   # v021-drop (diagnostics): where a slow re-attach spends its time (_att_mark)
 	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
 	if letters_ui == null:        # lane letters-ui: letters exist in multiplayer only
 		letters_ui = LettersUI.new()
 		add_child(letters_ui)
 	letters_ui.attach(self, net)
+	_att_mark("letters")
+	if not first and net != null and Time.get_ticks_usec() - t0 >= 200000:
+		net._log("view re-attach steps (ms): %s; frames drawn %d, prewarm %s" % [", ".join(PackedStringArray(_att_steps)),
+			Engine.get_frames_drawn(), str(get_children().any(func(c): return c is Prewarm))])
 	if first:
 		_enter_world("", {"planet_name": net.world_title() if net != null and net.has_method("world_title") else ""})   # lane v021-names: the host's name
 		hud.toast("Joined %s" % planet_name)

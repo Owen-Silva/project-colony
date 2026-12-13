@@ -90,6 +90,7 @@ const MAX_BUFFERED := 262144        # bytes queued in a socket before we hold fu
 const WS_BUFFER := 1 << 20
 const HELLO_TIMEOUT_MS := 10000
 const KICK_AFTER_MS := 20000        # a connected player silent this long is dropped (the world must not freeze forever)
+const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
 const STALL_NOTICE_MS := 1000
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
@@ -135,6 +136,10 @@ var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
 									#   "seen", "name", "civ", "kh", "pid", "rtt" (smoothed ms, -1 = none yet)}
 var _next_peer := 1
+var _polled_ms := 0                 # host: when _poll_host last ran
+var _ticked_ms := 0                # (diagnostics) when tick() last ran: a slow frame is logged (SLOW_FRAME_MS)
+var _slow_logged := 0
+const SLOW_FRAME_MS := 1500
 var _next_slot := 1
 var _host_kh := ""
 var _new_seats := {}                # host: pid -> [name, civ] of colonies made this session (until they land)
@@ -156,7 +161,7 @@ var _lost_said := {}                # letter id -> true: its sender already got 
 const NOTE_MS := 5000
 
 func _init() -> void:
-	ls.reloaded.connect(func(s): attached.emit(s, false))
+	ls.reloaded.connect(_reloaded)
 	ls.bundle_out.connect(_broadcast_bundle)
 	ls.to_host.connect(_send_client)
 	ls.snapshot_out.connect(_send_snapshot)
@@ -223,8 +228,22 @@ func _process(delta: float) -> void:
 	if drive:
 		tick(delta)
 
+## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
+func _reloaded(s) -> void:
+	var t0 := Time.get_ticks_msec()
+	attached.emit(s, false)
+	var ms := Time.get_ticks_msec() - t0
+	if ms >= 200:
+		_log("re-attached the world at turn %d in %d ms" % [ls.turn, ms])
+
 ## One frame: network in, turns, network out, status line.
 func tick(delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	if _ticked_ms > 0 and now - _ticked_ms > SLOW_FRAME_MS and _slow_logged < 40:
+		_slow_logged += 1
+		_log("slow frame: %d ms since my last network poll (turn %d, waiting for the host's world %s)" % [
+			now - _ticked_ms, ls.turn, ls.awaiting_world()])
+	_ticked_ms = now
 	if role == "host":
 		_poll_host()
 	elif role == "client":
@@ -343,6 +362,8 @@ func _poll_host() -> void:
 			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
 		_next_peer += 1
 	var now := Time.get_ticks_msec()
+	var gap: int = (now - _polled_ms) if _polled_ms > 0 else 0   # (diagnostics) this host's own frame gap
+	_polled_ms = now
 	for id in _peers.keys():
 		if not _peers.has(id):   # dropped while handling another peer (same key reconnected)
 			continue
@@ -350,25 +371,39 @@ func _poll_host() -> void:
 		var ws: WebSocketPeer = p.ws
 		ws.poll()
 		var st := ws.get_ready_state()
-		var late := false
-		match String(p.state):
-			"hello": late = now - int(p.t0) > HELLO_TIMEOUT_MS
-			"naming": late = now - int(p.t0) > NAMING_TIMEOUT_MS   # a person is typing: no silence rule
-			_: late = now - int(p.seen) > KICK_AFTER_MS
-		if st == WebSocketPeer.STATE_CLOSED or late:
-			_drop(id, "left" if st == WebSocketPeer.STATE_CLOSED else "timed out")
-			continue
+		# v021-drop: read everything waiting BEFORE judging silence. What a peer sent while this host was busy (its own
+		# join round trip, a long frame) is its word, not silence.
 		while st == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
 			var pkt := ws.get_packet()
+			if int(p.get("snap_ms", 0)) > 0 and not bool(p.get("heard", false)):
+				p["heard"] = true
+				_log("first word from %s %d ms after its world was sent (silent %d ms in all)" % [String(p.name),
+					now - int(p.snap_ms), now - int(p.seen)])
 			p.seen = now
 			if not ws.was_string_packet():
 				continue
 			var m = JSON.parse_string(pkt.get_string_from_utf8())
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
+			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
+				p["load_ms"] = 0
+				_log("%s has loaded the world (checkpoint %d)" % [String(p.name), int(m.get("u", -1))])
 			_host_msg(id, m)
 			if not _peers.has(id):   # dropped (kicked, refused names twice...): peer ids are never reused
 				break
+		if not _peers.has(id):
+			continue
+		st = ws.get_ready_state()
+		if st == WebSocketPeer.STATE_CLOSED or peer_late(p, now):
+			_log("drop %s (pid %d, %s): %s; heard %d ms ago, world sent %s, loading %s, my frame gap %d ms, close %d '%s'" % [
+				String(p.name), int(p.pid), String(p.state), "closed" if st == WebSocketPeer.STATE_CLOSED else "silence timer",
+				now - int(p.seen), ("%d ms ago" % (now - int(p.get("snap_ms", 0)))) if int(p.get("snap_ms", 0)) > 0 else "never",
+				("since %d ms" % (now - int(p.get("load_ms", 0)))) if int(p.get("load_ms", 0)) > 0 else "no",
+				gap, ws.get_close_code(), ws.get_close_reason()])
+			if st == WebSocketPeer.STATE_CLOSED or String(p.state) == "closing":
+				_drop(id, "left")
+			else:
+				_time_out(id, now - int(p.seen))
 
 func _host_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
@@ -563,6 +598,7 @@ func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> voi
 	p.civ = civ
 	p.pid = pid
 	p.state = "joining"
+	_loading(p, 0)   # v021-drop: silent until its world is loaded (peer_late)
 	_host_add(int(p.slot), name, pid, civ)
 	var w := {"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}
 	if invite != "":   # a claim or link: the joiner never typed the invite code (the title's Rejoin list keeps it)
@@ -598,6 +634,58 @@ func _count(state: String) -> int:
 		if p.state == state:
 			n += 1
 	return n
+
+## v021-drop: the host's silence rule, one place (tests/test_mp_drop.gd). `p` is a _peers row; `now` in ms. Silence
+## counts from the last packet the host has READ (_poll_host reads every waiting packet first). A peer sending its
+## hello gets HELLO_TIMEOUT_MS from connecting, a person picking names NAMING_TIMEOUT_MS; a refused peer ("closing")
+## gets KICK_AFTER_MS from its refusal to take the close. A player loading a world may be silent for LOAD_MS from the
+## later of its last word and the load's start: a joiner from its welcome on (it says nothing until its world is
+## loaded and its view built), and every player at a join's or resync's round trip (every machine re-loads its world
+## then) until the host has a checkpoint hash of a turn at or after it (load_done). Otherwise KICK_AFTER_MS.
+static func peer_late(p: Dictionary, now: int) -> bool:
+	var seen := int(p.get("seen", 0))
+	match String(p.get("state", "")):
+		"hello":
+			return now - int(p.get("t0", seen)) > HELLO_TIMEOUT_MS
+		"naming":
+			return now - int(p.get("t0", seen)) > NAMING_TIMEOUT_MS   # a person is typing: no silence rule
+		"closing":
+			return now - int(p.get("closing_ms", seen)) > KICK_AFTER_MS
+	var load_ms := int(p.get("load_ms", 0))
+	if String(p.get("state", "")) == "joining" or load_ms > 0:
+		return now - maxi(seen, load_ms) > LOAD_MS
+	return now - seen > KICK_AFTER_MS
+
+## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only a checkpoint
+## hash of turn load_u or later does: inputs are sent `delay` turns ahead, so they can predate the load.
+static func load_done(load_u: int, m: Dictionary) -> bool:
+	return String(m.get("t", "")) == "hash" and (m.get("u") is float or m.get("u") is int) and int(m.u) >= load_u
+
+## Host: this player loads a world now (a joiner's from its welcome, everyone's at a round trip): peer_late gives it
+## LOAD_MS until load_done. `u` = the load's turn (a joiner: its join turn comes with the world, _send_snapshot).
+func _loading(p: Dictionary, u: int) -> void:
+	p["load_ms"] = Time.get_ticks_msec()
+	p["load_u"] = u
+
+## v021-drop: words for a player the host stopped hearing from (peer_late). The guest's line rides on a 4001 close
+## (close_why shows it), so a game that was only slow says why it is out, never a bare "Lost connection".
+const T_TIMED_OUT_GUEST := "Timed out: the host heard nothing from your game for %d seconds. Join again to carry on."
+const T_TIMED_OUT_HOST := "%s timed out (nothing heard from their game for %d s). They can join again."
+
+## Host: a peer silent past peer_late: out of the world (as _drop, its colony stays offline) and told why.
+func _time_out(id: int, silent_ms: int) -> void:
+	var p: Dictionary = _peers[id]
+	var secs := maxi(1, silent_ms / 1000)
+	if int(p.slot) >= 0:
+		_host_remove(int(p.slot))
+		p.slot = -1
+		_log(T_TIMED_OUT_HOST % [String(p.name), secs])
+		_say(T_TIMED_OUT_HOST % [String(p.name), secs])
+		if p.state == "active" and int(p.pid) >= 0:
+			_sys_out(int(p.pid), "leave", "timed out")
+		roster_changed.emit()
+	_refuse(id, T_TIMED_OUT_GUEST % secs)
+	p["closing_ms"] = Time.get_ticks_msec()
 
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
@@ -1106,8 +1194,15 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 		p.state = "active"
 		if not again and int(p.pid) >= 0:
 			_sys_out(int(p.pid), "join", "joined")
-		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d" % [p.name, " again (desync)" if again else "",
-			raw.size() / 1024, z.size() / 1024, turn])
+		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d, heard %d ms ago" % [p.name, " again (desync)" if again else "",
+			raw.size() / 1024, z.size() / 1024, turn, Time.get_ticks_msec() - int(p.seen)])
+		p["snap_ms"] = Time.get_ticks_msec()
+		p["heard"] = false
+	# v021-drop: every machine re-loads its world at this turn (Lockstep._round_trip), so every player in the world
+	# may go quiet now while it does (a joiner: until its world arrives, loads and its view is built).
+	for id in _peers:
+		if _peers[id].state == "active":
+			_loading(_peers[id], turn)
 
 func _queue(id: int, pkt) -> void:
 	_peers[id].q.append(pkt)
@@ -1331,6 +1426,7 @@ func _poll_client() -> void:
 		_end(TIMED_OUT)
 		return
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
+		_log("connection closed: code %d '%s'" % [_ws.get_close_code(), _ws.get_close_reason()])
 		_end(close_why(_ws.get_close_code(), _ws.get_close_reason(), ls.sim != null, _srv))
 
 ## v021-mp-menu: why the connection closed, in words (never a bare close code). 4001 = _refuse (its reason is the
@@ -1353,10 +1449,12 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	_snap_buf.append_array(pkt)
 	if _snap_buf.size() < int(_snap.z):
 		return
+	var t0 := Time.get_ticks_msec()
 	var text: String = _snap_buf.decompress(int(_snap.raw), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()
 	_snap_buf = PackedByteArray()
 	var s = Sim.new()
 	var err := SaveSystem.from_json(text, s)
+	_log("loaded the host's world in %d ms (%d KB)" % [Time.get_ticks_msec() - t0, text.length() / 1024])
 	if err != "":
 		_end("The world did not load: " + err)
 		return
@@ -1369,7 +1467,9 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
 	_say("")
+	var t1 := Time.get_ticks_msec()
 	attached.emit(s, true)
+	_log("the world view was built in %d ms" % (Time.get_ticks_msec() - t1))
 
 func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
@@ -1639,7 +1739,7 @@ func _say(t: String) -> void:
 
 func _log(t: String) -> void:
 	if log_lines:
-		print("MP %s: %s" % [role, t])
+		print("MP %s %.1fs: %s" % [role, Time.get_ticks_msec() / 1000.0, t])
 
 # --- Helpers -------------------------------------------------------------------------------------------------------
 

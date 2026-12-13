@@ -111,6 +111,7 @@ var _task := -1
 var _task_key := Vector2i.ZERO
 var _task_out := PackedByteArray()
 var _task_bio := PackedByteArray()   # its biome bytes (generate_chunk2; empty on gen 1)
+var _task_stale := false       # the running task was cut for a World setup() has since replaced: dropped when done
 var adopted_total := 0
 
 # Ground overlay (lane s3b-chunks): ore deposits and roads, drawn in world px into two retained canvas
@@ -185,7 +186,14 @@ var road_draw_usec := 0        # the road part of it
 
 func setup(p_world) -> void:
 	if world != p_world:
-		drain_async()
+		# Lane v021-drop: never wait here for a running chunk task. It is low priority, so on a busy PC it can sit
+		# in the WorkerThreadPool queue behind a just-joined game's warm-up work (biome bake, army/civ art, road
+		# paving); waiting for it froze an MP guest's re-attach (the round trip at a join or resync) for 17-45 s and
+		# the host heard nothing. The task keeps its own WorldGen; its bytes belong to the old World and are dropped.
+		if _task >= 0 and not WorkerThreadPool.is_task_completed(_task):
+			_task_stale = true
+		else:
+			drain_async()
 		_agen = null                              # new world (new game / load): new seed
 		_slot_cache.clear()
 	world = p_world
@@ -315,7 +323,9 @@ func _pump_async(cx: float, cy: float, half: Vector2) -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs: bytes cut with stale settlement sites are dropped
+		if _task_stale:
+			_task_stale = false                   # cut for a World setup() replaced (see setup): dropped
+		elif is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs: bytes cut with stale settlement sites are dropped
 			_adopt(_task_key.x, _task_key.y, _task_out, _task_bio)
 	if _agen == null:
 		_agen = world.gen.clone()                 # never get_script().new(seed): that makes gen 1 bytes on a gen 2 world (contract 12)
@@ -360,7 +370,9 @@ func drain_async() -> void:
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs (see _pump_async)
+		if _task_stale:
+			_task_stale = false                   # cut for a World setup() replaced: dropped
+		elif is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs (see _pump_async)
 			_adopt(_task_key.x, _task_key.y, _task_out, _task_bio)
 
 func _exit_tree() -> void:
@@ -370,6 +382,7 @@ func _exit_tree() -> void:
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
+		_task_stale = false
 	if _bake != null:
 		Bake.wait_tasks()                          # never leave bake workers unwaited; the swap still runs on re-entry
 
