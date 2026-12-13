@@ -57,6 +57,10 @@ const SKY_BAND := 0.12               # the sky's dissolve front: dithered band h
 # lamp posts along the street (foot, vs the wreck foot), and one at the stern by the engines
 const LAMPS := [Vector2(-2, 30), Vector2(-34, 10), Vector2(-112, 10), Vector2(-190, 10), Vector2(-268, 10), Vector2(-346, 10)]
 const VILLAGER := [Vector2(-300, 24), Vector2(-122, 24)]   # walk from, to (feet, vs the wreck foot) over 0 .. T_CUT
+# B_1's upper-right third: a small stand of the game's trees and a couple of rocks above the two-shot's frame (feet vs
+# the wreck foot; all above y -154, so none shows in the two-shot, only in the wide and as the camera rises)
+const SCENERY := [["boulder/1", Vector2(160, -166)], ["tree/1", Vector2(184, -188)], ["tree/0", Vector2(214, -204)],
+	["tree/4", Vector2(242, -180)], ["stump/0", Vector2(268, -164)], ["boulder/2", Vector2(322, -160)]]
 
 # chimney tops in each building image (art px), for the smoke
 const CHIMNEYS := {
@@ -165,6 +169,7 @@ var moon: ColorRect
 var flies: Flies
 var smoke: Smoke
 var lamps: Array = []      # [Sprite2D, local foot]
+var scenery: Array = []    # [Sprite2D, local foot]: SCENERY's sprites and their ground shadows
 var villager: Node2D
 var vil_body: Sprite2D
 var vil_lamp: Sprite2D
@@ -612,6 +617,18 @@ func _build_props() -> void:
 		var s := _sprite(lamp_tex, Vector2.ZERO, -Props.LAMP_FOOT, m.ysort)
 		s.visible = _tile_free(lp)
 		lamps.append([s, lp])
+	# B_1's top-right: trees and rocks in the world's y-sort (each shadow sorts just before its own sprite)
+	scenery.clear()
+	for sc: Array in SCENERY:
+		var nm: String = sc[0]
+		var lp: Vector2 = sc[1]
+		if not aset.has(nm) or not _tile_free(lp):
+			continue
+		if aset.has(nm + ".shadow"):
+			var sh := _sprite(aset.tex(nm + ".shadow"), Vector2.ZERO, -Vector2(aset.origin(nm + ".shadow")), m.ysort)
+			scenery.append([sh, lp - Vector2(0, 0.5)])
+		scenery.append([_sprite(aset.tex(nm), Vector2.ZERO, -Vector2(aset.origin(nm)), m.ysort), lp])
+	print("SHOT_B scenery: %d sprites" % scenery.size())
 	# the villager with a hand lantern
 	villager = Node2D.new()
 	m.ysort.add_child(villager)
@@ -712,7 +729,7 @@ func late() -> void:
 			if dc is CanvasItem and dc.material != decor_mat:
 				dc.use_parent_material = false
 				dc.material = decor_mat
-	for l in lamps:
+	for l in lamps + scenery:
 		var s: Sprite2D = l[0]
 		if s.get_parent() != m.ysort:
 			s.get_parent().remove_child(s)
