@@ -1339,7 +1339,6 @@ func _page_multiplayer() -> Control:
 	_claim_toggle.name = "ClaimToggle"
 	_claim_toggle.custom_minimum_size = Vector2(0, 32)
 	_claim_toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_claim_toggle.add_theme_font_size_override("font_size", 15)
 	_claim_box = VBoxContainer.new()
 	_claim_box.name = "ClaimBox"
 	_claim_box.add_theme_constant_override("separation", 6)
