@@ -689,7 +689,10 @@ static func row_name(m: Dictionary) -> String:
 static func is_sandbox(m: Dictionary) -> bool:
 	return String(m.get("world_type", "")) == "sandbox"
 
-## The "Sandbox" tag on a world-list row: a small amber chip.
+## The "Sandbox" tag on a world-list row: a small amber chip. Lane v021-names: its text is the pixel font's 2x step
+## (PixelFont.size_for(1, 2) = 18), as the row's own text draws: the old 13 rounded down to the 1x step (INTEGER_ONLY
+## scaling), so the tag (and the Running tag built from it) read as tiny caps at every window size.
+const TAG_FONT := 18
 func _sandbox_tag(parent: Node) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -706,7 +709,7 @@ func _sandbox_tag(parent: Node) -> PanelContainer:
 	sb.anti_aliasing = false
 	p.add_theme_stylebox_override("panel", sb)
 	parent.add_child(p)
-	var l := _label(p, "Sandbox", 13)
+	var l := _label(p, "Sandbox", TAG_FONT)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
 
