@@ -24,6 +24,8 @@ const OwnershipView = preload("res://game/ownership_view.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const IndArt = preload("res://game/art/recipes/industry.gd")
 const CivicJobsArt = preload("res://game/art/recipes/civic_jobs.gd")   # lane v021-J4: school / university / clinic poles
+const HeroPredict = preload("res://game/hero_predict.gd")   # lane v021-mp-lag: MY hero drawn ahead of the input delay
+const Lockstep = preload("res://net/lockstep.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -56,6 +58,8 @@ var owners_on := false:          # the Owners view (O): off by default, never sa
 var owner_rev := 0               # bumped on a selection / Owners view change (citizen_view re-syncs its marks then)
 var hero_pos := Vector2.ZERO     # hero position (local px), set by main every frame
 var hero_face := Vector2.RIGHT   # last direction the hero moved/aimed (swing arc, facing)
+var _pred = HeroPredict.new()     # lane v021-mp-lag: view-only prediction of MY hero (multiplayer only)
+var _pred_px := Vector2.ZERO     # its draw offset this frame (px); always zero in single player
 var objects                      # game/object_layer.gd (falling-leaf sources) or null
 var industry                     # game/industry_view.gd: stage 3 FX, power wires, sim.fx (made in attach)
 
@@ -294,7 +298,7 @@ func update_sprites(delta: float) -> void:
 			_free_entry(_crs, id)
 	if industry != null:
 		industry.update(delta)
-	_update_hero()
+	_update_hero(delta)
 	if mp:
 		_update_others()
 		_update_flags()
@@ -647,19 +651,23 @@ func _update_creature(cr: Dictionary) -> void:
 
 ## MY hero (hero_node = main.hero_sprite). main places it (hero_pos follows my hero). At N=1 / me == 0 every value
 ## is the compat field it always was; a guest (me > 0) reads its own Hero (sim.players[me].hero).
-func _update_hero() -> void:
+func _update_hero(delta: float = 0.0) -> void:
 	var n := hero_node
-	n.position = hero_pos.round()
+	# lane v021-mp-lag: in multiplayer MY hero is drawn where my sent-but-not-yet-run inputs will take it (view only;
+	# game/hero_predict.gd). Single player has no running Lockstep, so the offset is zero and nothing changes.
+	_pred_px = _pred.offset(sim, Lockstep.current(), me, alpha, delta, float(SUB_PER_PX))
+	n.position = (hero_pos + _pred_px).round()
 	_hero_shadow.position = n.position
 	var h = _my_hero()
 	if h == null:
 		var down: bool = sim.hero_down > 0
-		var moving: bool = sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y
+		var moving: bool = _pred.moving if _pred.active else (sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y)
 		_pose_hero(n, _hero_shadow, down, moving, sim.hero_swing > 0 or sim.hero_work > 0 and sim.hero_gather >= 0, sim.hero_cold > 0)
-		_hero_wet = not down and _in_water(sim.hero_x, sim.hero_y)
+		_hero_wet = not down and (_in_water(_pred.pos_sub.x, _pred.pos_sub.y) if _pred.active else _in_water(sim.hero_x, sim.hero_y))
 	else:
-		_pose_hero(n, _hero_shadow, h.down > 0, h.x != h.prev_x or h.y != h.prev_y, h.swing > 0 or h.work > 0 and h.gather >= 0, h.cold > 0)
-		_hero_wet = h.down <= 0 and _in_water(h.x, h.y)
+		var moving: bool = _pred.moving if _pred.active else (h.x != h.prev_x or h.y != h.prev_y)
+		_pose_hero(n, _hero_shadow, h.down > 0, moving, h.swing > 0 or h.work > 0 and h.gather >= 0, h.cold > 0)
+		_hero_wet = h.down <= 0 and (_in_water(_pred.pos_sub.x, _pred.pos_sub.y) if _pred.active else _in_water(h.x, h.y))
 	if absf(hero_face.x) > 0.01:
 		_hero_left = hero_face.x < 0
 	_face(n, _hero_left)
@@ -1060,9 +1068,9 @@ func _bar(at: Vector2, f: float, col: Color) -> void:
 func _draw_hero_extras() -> void:
 	var h = _my_hero()
 	if h == null:
-		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp, _hero_wet)
+		_hero_extras((hero_pos + _pred_px).round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp, _hero_wet)
 	else:
-		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp, _hero_wet)
+		_hero_extras((hero_pos + _pred_px).round(), hero_face, h.down, h.swing, h.hp, _hero_wet)
 	for r in _others:   # empty at N=1
 		if r.on:
 			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp, r.wet)
