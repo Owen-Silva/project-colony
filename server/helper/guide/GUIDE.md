@@ -44,8 +44,7 @@ The controls card (More > Controls) shows (the card itself names slot 6 for the 
     MENUS
     1 Build  2 Command mode (V)
     3 Map (M)  4 People
-    Single player  Tab for People
-    Multiplayer  hold Tab for players
+    Tab People (MP: hold for players)
     5 Tech (R)  6 Economy (G)
     (citizens: 6 / G Government,
     Y the Economy window)
@@ -237,7 +236,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - Births: two adults sharing a finished home can have a child when nobody is hungry, the colony (with births on the way) has fewer people than beds, and storage holds at least 10 meals per person. The daily chance is 4.2% per eligible adult, scaled by wellbeing (half at 10 meals per head, full at 20; halved for a parent below half health or cold). A pregnancy lasts 1 game day (10 min at 1x).
 - Migrants come from other civilizations within 2600 tiles: refugees from civilizations in trouble (famine, crash, crowding, unrest, collapse), and groups of 3-8 young adults from healthy ones while your pull is above 50. They walk in from 28 tiles out.
 - Pull (0-100, recomputed daily; the Families card shows it as "People want to move here: <word>": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to 30 points, stored food up to 30 (0 while anyone is hungry), open jobs up to 25, safety up to 15 (5 less for each death other than old age in the last 2 game days (20 min at 1x)). Anyone hungry divides the pull by 4.
-- Immigration policy (Families card in the colony overview. Press 4 in either mode or Tab in single player only. With citizens on, select "Colony overview" in People or use the Laws tab in Government): open (free beds plus 3 sleeping rough), limited (free beds only, at most 4 people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders.
+- Immigration policy (Families card in Colony overview, 4 in either mode or Tab in single player only, with citizens on choose "Colony overview" in People or use Government's Laws tab): open (free beds plus 3 sleeping rough), limited (free beds only, at most 4 people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders.
 
 ## Citizens worlds: families, the government, crews and laws
 

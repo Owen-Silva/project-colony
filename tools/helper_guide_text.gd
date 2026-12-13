@@ -474,7 +474,7 @@ static func _population() -> String:
 		CivDefs.PLAYER_MIGRATION_RANGE, CivDefs.MIN_GROUP, CivDefs.FRONTIER_GROUP_MAX, CivDefs.FRONTIER_MIN_PULL, Families.MIGRANT_EDGE_TILES])
 	out.append("- Pull (0-100, recomputed daily; the Families card shows it as \"People want to move here: <word>\": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (5 less for each death other than old age in the last %s). Anyone hungry divides the pull by %d." % [
 		Families.PULL_BEDS, Families.PULL_FOOD, Families.PULL_JOBS, Families.PULL_SAFETY, day_len(Families.RECENT_TICKS / Defs.DAY_TICKS), Families.PULL_HUNGRY_DIV])
-	out.append("- Immigration policy (Families card in the colony overview. Press 4 in either mode or Tab in single player only. With citizens on, select \"Colony overview\" in People or use the Laws tab in Government): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
+	out.append("- Immigration policy (Families card in Colony overview, 4 in either mode or Tab in single player only, with citizens on choose \"Colony overview\" in People or use Government's Laws tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
 	return lines(out)
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
