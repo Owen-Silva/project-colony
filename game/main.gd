@@ -1222,6 +1222,9 @@ func _more_action(a: String) -> void:
 ## building): the building held before goes to the one off-hand slot (`recent`); the wheel / F / a click on the slot
 ## swap hand and off-hand instead (swap_hand). Holding a building leaves command mode (lane orders: right-click places).
 func set_hand(kind: String, remember := true) -> void:
+	if Contract.is_defence(kind):        # lane v021-simp-build: a Defence pick (Build dock / E picker) is never held; it
+		_army_ui_place(kind)             # starts the Army -> Defences placement tool (same commands, lockstep-safe)
+		return
 	var prev := build_kind
 	build_kind = kind if Contract.is_buildable(kind) else ""
 	if build_kind != "":
@@ -2948,6 +2951,9 @@ func _army_ui_escape() -> bool:
 
 ## The Army screen's Place: the overlay's placement tool takes over (the building in hand goes away).
 func _army_ui_place(kind: String) -> void:
+	if Defs.is_modern_kind(kind):        # lane v021-simp-build: Army's "Place arms workshop": an ordinary building, held
+		set_hand(kind)
+		return
 	if build_kind != "":
 		set_hand("")
 	army_overlay.start_place(kind)

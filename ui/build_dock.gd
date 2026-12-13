@@ -59,6 +59,7 @@ var _cit_on := false                 # citizens on in the refreshed sim (the not
 var _cit_note: VBoxContainer         # under the title: the Public / Family key (filled on first citizens on; hidden off)
 var _jobs := {}                      # lane v021-J4: id -> true for the wage-jobs kinds' rows (made on first jobs-on world)
 var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
+var _modern := {}                    # lane v021-simp-build: id -> true for the v0.2.1 workshop rows (shown from their era)
 
 func _init() -> void:
 	name = "BuildDock"
@@ -101,13 +102,15 @@ func _build_rows() -> void:
 	var cats: Array = []
 	var by_cat := {}
 	var w := TEXT_W_MIN
-	for e in Contract.catalog_all():
+	for e in Contract.picker_catalog():
 		var c := String(e.get("category", "Buildings"))
 		if not by_cat.has(c):
 			by_cat[c] = []
 			cats.append(c)
 		by_cat[c].append(e)
 		w = maxi(w, PixelFont.text_width(String(e.get("name", e.id))) + 2)
+		if Defs.is_modern_kind(String(e.id)):
+			_modern[String(e.id)] = true
 	_text_w = mini(w, TEXT_W_MAX)
 	for c in cats:
 		var h := Label.new()
@@ -118,7 +121,9 @@ func _build_rows() -> void:
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		list.add_child(h)
 		for e in by_cat[c]:
-			list.add_child(_make_row(e))
+			var r := _make_row(e)
+			r.visible = not _modern.has(String(e.id))   # lane v021-simp-build: workshops wait for their era (refresh)
+			list.add_child(r)
 
 ## Lane v021-J4: the wage-jobs kinds (Defs.catalog_jobs: School, University, Clinic) join the list under their
 ## category ("Civic") the first time a jobs-on world is refreshed, and hide again in a world with jobs off. Listed
@@ -275,6 +280,18 @@ func refresh(sim) -> void:
 				_locked[id] = txt
 			else:
 				_locked.erase(id)
+		for id in _modern:                 # lane v021-simp-build: a workshop row shows from its era on
+			var on_era := Contract.modern_shown(sim, id)
+			if (rows[id] as Control).visible != on_era:
+				(rows[id] as Control).visible = on_era
+	if rows.has(Contract.LANDMINE):        # the landmine waits for mines in the armoury (any refresh: no tech change)
+		var mb := Contract.defence_block(sim, Contract.LANDMINE) if sim != null else ""
+		if mb != String(_locked.get(Contract.LANDMINE, "")):
+			if mb != "":
+				_locked[Contract.LANDMINE] = mb
+			else:
+				_locked.erase(Contract.LANDMINE)
+			_restate(Contract.LANDMINE)
 	for id in rows:
 		var short: bool = not _locked.has(id) and not can_afford(sim, _cost_raw[id])
 		if short == _short.has(id) and not all:

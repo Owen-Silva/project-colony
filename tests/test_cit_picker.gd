@@ -195,7 +195,8 @@ func scene_test_cit_picker_on_fits(t) -> void:
 		_sort(cb)
 		var bottom := 0.0
 		for block: Control in cb.get_children():
-			bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)
+			if block.find_child("Heading_Defence", false, false) == null:   # lane v021-simp-build: the Defence group
+				bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)   # (last) may scroll
 		t.check(bottom <= sc.size.y + 1, "%s: catalog %.0f px tall, visible %.0f (scrolls with the note on)" % [vp, bottom, sc.size.y])
 	GameTheme.ui_scale = old_scale
 	t.root.remove_child(inv)
