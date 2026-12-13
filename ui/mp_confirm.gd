@@ -2,7 +2,7 @@ extends CanvasLayer
 ## v021-mp-menu: a small yes / no question over everything (the title and the world): "<World> is still running as
 ## a server" [Stop it] [Keep it running] when the game quits while a server it started runs, and "N players are in
 ## this world..." [Save & Quit] [Cancel] before the host closes a world others play in. main owns one (MpConfirm);
-## ask() shows it, a button (or Esc = the second answer) hides it and calls that answer's Callable.
+## ask() shows it; a button hides it and calls that answer's Callable (Esc only closes it: never an answer).
 
 const GameTheme = preload("res://ui/game_theme.gd")
 
@@ -14,10 +14,11 @@ var no_btn: Button
 var _dim: ColorRect
 var _on_yes: Callable
 var _on_no: Callable
+var _on_esc: Callable
 
 func _init() -> void:
 	name = "MpConfirm"
-	layer = 120                                # over the title, the HUD and its pause menu
+	layer = 125                                # over the title, the HUD, its pause menu and the updater
 	visible = false
 
 func _ready() -> void:
@@ -72,8 +73,10 @@ func _btn(parent: Node, n: String, cb: Callable) -> Button:
 	parent.add_child(b)
 	return b
 
-## Show the question. on_yes / on_no run after it hides (either may be an empty Callable).
-func ask(title: String, body: String, yes_text: String, no_text: String, on_yes: Callable, on_no: Callable) -> void:
+## Show the question. on_yes / on_no run after it hides (either may be an empty Callable). Esc closes it and runs
+## on_esc (empty = only close: Esc never picks an answer that quits or stops something).
+func ask(title: String, body: String, yes_text: String, no_text: String, on_yes: Callable, on_no: Callable,
+		on_esc := Callable()) -> void:
 	title_label.text = title
 	body_label.text = body
 	body_label.visible = body != ""
@@ -81,6 +84,7 @@ func ask(title: String, body: String, yes_text: String, no_text: String, on_yes:
 	no_btn.text = no_text
 	_on_yes = on_yes
 	_on_no = on_no
+	_on_esc = on_esc
 	visible = true
 	yes_btn.grab_focus()
 
@@ -88,17 +92,23 @@ func is_open() -> bool:
 	return visible
 
 func _answer(yes: bool) -> void:
+	_close(_on_yes if yes else _on_no)
+
+func _close(cb: Callable) -> void:
 	if not visible:
 		return
 	visible = false
-	var cb: Callable = _on_yes if yes else _on_no
 	_on_yes = Callable()
 	_on_no = Callable()
+	_on_esc = Callable()
 	if cb.is_valid():
 		cb.call()
 
-## Esc = the second (safe) answer.
+## Esc = neither answer: close (and on_esc).
+func cancel() -> void:
+	_close(_on_esc)
+
 func _input(e: InputEvent) -> void:
 	if visible and e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
-		_answer(false)
+		cancel()
