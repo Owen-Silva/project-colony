@@ -42,7 +42,9 @@ const TRUNK_FLIP := [false, false, false, true, true, true, false, false]
 ## Cut end of a felled tree from its tile's foot point (it lies right beside the stump, toward the fall).
 const TRUNK_OFF := [Vector2(8, 0), Vector2(6, 3), Vector2(0, 5), Vector2(-6, 3), Vector2(-8, 0), Vector2(-6, -4),
 	Vector2(0, -6), Vector2(6, -4)]
-const CART_SORT := 0.75              # carriers sort just in front of their colonist (0) and its goods icon (0.5)
+## Fall dir -> the trunk shadow along the drawn pose (_pose lies every tree E, S, W or N: diagonals go E / W).
+const LIE_SHADOW := [0, 0, 2, 4, 4, 4, 6, 0]
+const CART_SORT := 0.75             # carriers sort just in front of their colonist (0) and its goods icon (0.5)
 
 class Draws extends Node2D:
 	## One recorded batch of atlas draws: [src Rect2, dst Rect2] pairs. Mirrored things use a node with
@@ -383,18 +385,24 @@ func _pile_draws(tk: int, p: Array, wx0: int, wy0: int, rows: Dictionary, flat: 
 	var n: int = p[Hauling.N]
 	var h := Px.hash3(t.x, t.y, 99)                    # object_layer's tree hash: the trunk matches its tree
 	var foot := Vector2(lx * TPX + 16, ly * TPX + ROW_FOOT)
+	# a fall animation still owns this tile (main.gd HOOK breakfx): nothing of the felled tree shows until it lands,
+	# neither the trunk nor the logs a fast game may already have cut it into
+	if (kind == Hauling.TRUNK or kind == R.LOGS) and hide_trunk.is_valid() and hide_trunk.call(t):
+		return
 	if kind == Hauling.TRUNK:
-		if hide_trunk.is_valid() and hide_trunk.call(t):   # a fall animation still owns this tile (main.gd HOOK breakfx)
-			return
 		var d: int = clampi(p[Hauling.DIR], 0, 7)
-		_put(flat, _r("haul/trunk_shadow/%d" % d), foot + TRUNK_OFF[d])
-		# a biome tree (bio/<key>/...) lies as ITSELF: haul/trunk/<style> only has today's three temperate trees
+		# every tree lies as ITSELF (its standing sprite in break_fx's last fall pose), so the fall hands over without a
+		# pop in shape, size or colour; its shadow runs from the stump along the trunk (break_fx draws the same one
+		# fading in while it falls)
 		var ol = main.get("objects") if main != null else null
 		var sp: Array = ol.object_sprite(t.x, t.y, Defs.Terrain.FOREST) if ol != null else []
-		if not sp.is_empty() and not String(sp[0]).begins_with("tree/"):
-			var tf: Vector2 = sp[1]
-			_posed(rows, _r(sp[0]), Vector2(lx * TPX, ly * TPX) + tf, _pose(d, sp[2]))
+		if not sp.is_empty():
+			var tf: Vector2 = Vector2(lx * TPX, ly * TPX) + sp[1]
+			_put(flat, _r("haul/trunk_shadow/%d" % LIE_SHADOW[d]), tf)
+			_posed(rows, _r(sp[0]), tf, _pose(d, sp[2]))
 			return
+		# no object layer (tests): the crafted trunk beside the stump
+		_put(flat, _r("haul/trunk_shadow/%d" % d), foot + TRUNK_OFF[d])
 		foot += TRUNK_OFF[d]
 		_sliced(rows, _r("haul/trunk/%d/%d" % [(h % 6) % 3, TRUNK_SRC[d]]), foot, TRUNK_FLIP[d])
 		return

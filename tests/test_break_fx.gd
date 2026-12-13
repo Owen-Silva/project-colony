@@ -5,9 +5,11 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
+const Hauling = preload("res://sim/hauling.gd")
 const Art = preload("res://game/art/art.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const BreakFX = preload("res://game/break_fx.gd")
+const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const T = Defs.Terrain
 const DT := 1.0 / 30.0
 
@@ -190,6 +192,89 @@ func test_hero_chop_fells_tree_view_only(t) -> void:
 	t.check(fx.process_usec == 0, "nothing runs when nothing is live")
 	t.check(s.state_hash() == twin.state_hash(), "the sim is untouched by the view (state hash equal)")
 	_free(r)
+
+## The trunk pile the sim drops on the felling tick stays hidden (owns_tree, ground_items' hide_trunk hook) from that
+## tick on, even before break_fx has run that frame (ground_items builds first), through the whole fall; it shows once
+## the fall has landed and main released it. The fall lies the way the pile's DIR says (its landing pose = the pile's).
+func test_trunk_pile_hidden_until_landing(t) -> void:
+	var r := _rig_with(T.FOREST)
+	if r.is_empty():
+		t.check(false, "no forest near the hero in any seed")
+		return
+	var s = r.sim
+	var fx = r.fx
+	var p: Vector2i = r.tile
+	var landed: Array = []
+	fx.felled.connect(func(tt: Vector2i, hh: int) -> void: landed.append([tt, hh]))
+	s.enqueue(Commands.gather(s.tick, p.x, p.y))
+	var felled := false
+	var owned_first := false
+	for i in 400:
+		s.step()
+		if s.world.tile(p.x, p.y) != T.FOREST:
+			felled = true
+			owned_first = fx.handle_at(p) == 0 and fx.owns_tree(p)
+			break
+		fx.advance(s, DT)
+	t.check(felled, "the hero felled the tree")
+	t.check(owned_first, "felling tick, before break_fx runs: no fall yet but the tree's work owns the tile")
+	var pl = s.colony.ground.pile_at(p.x, p.y)
+	t.check(pl != null and int(pl[Hauling.K]) == Hauling.TRUNK, "the sim dropped the trunk on the stump (%s)" % [pl])
+	fx.advance(s, DT)
+	var h: int = fx.handle_at(p)
+	t.check(h != 0 and fx.owns_tree(p), "the fall owns the tile")
+	var f = fx._handles.get(h)
+	if pl != null and f != null:
+		var d := int(pl[Hauling.DIR])
+		var want := 2 if d == 2 else (1 if d == 6 else 0)
+		var sgn_ok: bool = want != 0 or f.sgn == (-1.0 if d >= 3 and d <= 5 else 1.0)
+		t.check(f.mode == want and f.dir == d and sgn_ok, "falls the way the pile lies (dir %d: mode %d, sgn %.0f)" % [d, f.mode, f.sgn])
+	# the ground shadow: object_layer's (the standing tree's, under it while chopped) carries on, full, where it was
+	fx._view = Rect2(-1.0e7, -1.0e7, 2.0e7, 2.0e7)    # advance() outside _process never sets the view: see it all
+	var sp: Array = r.ol.object_sprite(p.x, p.y, T.FOREST)
+	var sd: Array = fx.shade_draws()
+	if f != null and not sp.is_empty():
+		var sname: String = sp[0] + ".shadow" if fx.art.regions.has(sp[0] + ".shadow") else "shadow/xl"
+		var foot := Vector2(p.x * Defs.TILE_PX + sp[1].x, p.y * Defs.TILE_PX + sp[1].y)
+		var o := Vector2(fx.art.origins.get(sname, Vector2i.ZERO))
+		var at_foot: bool = not sd.is_empty() and sd[0][1].position.is_equal_approx(Vector2(fx._near_x(foot.x), foot.y) - o)
+		t.check(f.shadow == sname and sd.size() == 1 and sd[0][0] == sname and sd[0][3] == 1.0 and at_foot,
+				"the fall starts on the standing tree's own ground shadow, full, at its foot, no lying one yet (%s: %s)" % [sname, sd])
+	var frames := 0
+	var lost := 0
+	while landed.is_empty() and frames < 90:
+		if not fx.owns_tree(p):
+			lost += 1
+		fx.advance(s, DT)
+		frames += 1
+	t.check(not landed.is_empty() and landed[0][1] == h, "the fall landed after %d frames (felled signal)" % frames)
+	t.check(frames >= 20 and lost == 0, "owned through the whole fall (%d frames, %d not owned)" % [frames, lost])
+	if f != null:
+		var rot: float = f.main.rotation if f.main != null else 0.0
+		var sy: float = f.main.scale.y if f.main != null else 0.0
+		var flat := absf(rot - f.sgn * PI * 0.5) < 0.001 if f.mode == 0 else (absf(rot) < 0.001 and is_equal_approx(sy, 0.5 if f.mode == 1 else -0.5))
+		t.check(flat, "landed in its exact lying pose (mode %d, rot %.4f, scale y %.2f)" % [f.mode, rot, sy])
+	t.check(fx.owns_tree(p), "still owned at the landing until main releases it")
+	if f != null:
+		var sl: Array = fx.shade_draws()
+		var lie := "haul/trunk_shadow/%d" % BreakFX.LIE_SHADOW[f.dir]
+		t.check(sl.size() == 1 and sl[0][0] == lie and sl[0][3] == 1.0, "landed: only the lying trunk's shadow, full (%s)" % [sl])
+	fx.release(h)
+	t.check(not fx.owns_tree(p), "released: the pile shows")
+	_run(fx, s, 1.0)
+	t.check(fx.fx_live() == 0 and fx.pieces_used() == 0, "all handed back (fx %d, pieces %d)" % [fx.fx_live(), fx.pieces_used()])
+	_free(r)
+
+## A stump stands on its tree's forest floor: the terrain shader's id map draws STUMP as FOREST, so the ground does not
+## flip to grass under a tree that has only begun to fall (it changes when the stump is dug out).
+func test_stump_keeps_forest_floor(t) -> void:
+	var ids := PackedByteArray([T.GRASS, T.STUMP, T.FOREST, T.WATER, T.STUMP, T.STUMP, T.BUSH])
+	ChunkRenderer._stump_floor(ids)
+	t.check(ids == PackedByteArray([T.GRASS, T.FOREST, T.FOREST, T.WATER, T.FOREST, T.FOREST, T.BUSH]),
+			"every stump drawn on the forest floor, nothing else touched (%s)" % [ids])
+	var none := PackedByteArray([T.GRASS, T.SAND])
+	ChunkRenderer._stump_floor(none)
+	t.check(none == PackedByteArray([T.GRASS, T.SAND]), "a map with no stump is unchanged")
 
 func test_pool_caps(t) -> void:
 	var r := _rig(11)

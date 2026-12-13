@@ -347,7 +347,9 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 		if t == T.GRASS and not lod_decor:
 			continue
 		var wx := wx0 + lx
-		if _hide_n > 0 and _hidden.has(Defs.tkey(wx, wy)):
+		# lifted out (game/break_fx.gd draws it while it is worked): its ground shadow stays here, the sprite goes
+		var hid := _hide_n > 0 and _hidden.has(Defs.tkey(wx, wy))
+		if hid and t != T.FOREST and t != T.BUSH and t != T.BUSH_PICKED and t != T.BOULDER and t != T.STUMP:
 			continue
 		var h := Px.hash3(wx, wy, 99)
 		var fx := float(lx * TPX + 16)
@@ -360,24 +362,28 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 				var name: String = trees[h % trees.size()]
 				var foot := Vector2(fx + (h % 7) - 3, fy + ((h >> 4) % 5) - 2)
 				_put(decor, _shadow_of.get(name, "shadow/xl"), foot, false, STILL)
-				_put(row, name, foot - Vector2(0, row_y), (h >> 8) % 2 == 0, _sway(wx, wy, 1.6, 80.0, foot.y - row_y))
+				if not hid:
+					_put(row, name, foot - Vector2(0, row_y), (h >> 8) % 2 == 0, _sway(wx, wy, 1.6, 80.0, foot.y - row_y))
 			T.BUSH, T.BUSH_PICKED:
 				var name2: String = ("bush/berries" if t == T.BUSH else "bush/picked") if not g2 \
 						else sp.bush[0 if t == T.BUSH else 1]
 				var foot2 := Vector2(fx, fy + 2)
 				_put(decor, _shadow_of.get(name2, "shadow/l"), foot2, false, STILL)
-				_put(row, name2, Vector2(fx, 2), h % 2 == 0, _sway(wx, wy, 1.0, 24.0, 2.0))
+				if not hid:
+					_put(row, name2, Vector2(fx, 2), h % 2 == 0, _sway(wx, wy, 1.0, 24.0, 2.0))
 			T.BOULDER:
 				var boulders: Array = sp.boulder if g2 else _boulders
 				var name3: String = boulders[h % boulders.size()]
 				var foot3 := Vector2(fx, fy + 2)
 				_put(decor, _shadow_of.get(name3, "shadow/l"), foot3, false, STILL)
-				_put(row, name3, Vector2(fx, 2), h % 2 == 0, STILL)
+				if not hid:
+					_put(row, name3, Vector2(fx, 2), h % 2 == 0, STILL)
 			T.STUMP:
 				var stumps: Array = sp.stump if g2 else _stumps
 				var name4: String = stumps[h % stumps.size()]
 				_put(decor, _shadow_of.get(name4, "shadow/m"), Vector2(fx, fy), false, STILL)
-				_put(row, name4, Vector2(fx, 0), false, STILL)
+				if not hid:
+					_put(row, name4, Vector2(fx, 0), false, STILL)
 			T.CROP, T.RIPE:
 				_put(row, "crop/young" if t == T.CROP else "crop/ripe", Vector2(fx, 5), false, _sway(wx, wy, 1.0, 30.0, 5.0))
 			T.GRASS:

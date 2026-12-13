@@ -39,6 +39,7 @@ const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const MeView = preload("res://game/me_view.gd")
+const Hauling = preload("res://sim/hauling.gd")
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -66,6 +67,7 @@ class Piece extends Node2D:
 	var src2 := Rect2()
 	var dst2 := Rect2()
 	var two := false
+	var a2 := 1.0              # the overlay's alpha (a felled tree's notch fades while it falls)
 	var off := Vector2.ZERO
 	var rot := 0.0
 	var crop := 0.0            # rows cut off the bottom (sinking into the ground)
@@ -96,8 +98,15 @@ class Piece extends Node2D:
 		else:
 			var d2 := Rect2(dst.position - c, dst.size) if moved else dst
 			draw_texture_rect_region(tex, d2, src)
-			if two:
-				draw_texture_rect_region(tex, Rect2(dst2.position - c, dst2.size) if moved else dst2, src2)
+			if two and a2 > 0.0:
+				draw_texture_rect_region(tex, Rect2(dst2.position - c, dst2.size) if moved else dst2, src2, Color(1.0, 1.0, 1.0, a2))
+
+## A falling tree's ground shadow, drawn under the y-sort like object_layer's and ground_items' shadows (break_fx
+## itself draws over everything: particles). See _draw_shade.
+class Shade extends Node2D:
+	var fx
+	func _draw() -> void:
+		fx._draw_shade(self)
 
 class Work:
 	var key := 0
@@ -138,6 +147,8 @@ class Fx:
 	var wy := 0.0
 	var mode := 0                # fall: 0 sideways, 1 north (away from the viewer), 2 south
 	var sgn := 1.0
+	var dir := 0                 # fall: the Hauling dir it lies toward (the sim's trunk DIR when there is one)
+	var shadow := ""             # fall: the standing tree's ground shadow (fades out as the lying one fades in)
 	var length := 0.0
 	var stage := 0
 	var leafset := 0
@@ -161,6 +172,8 @@ var peak_pieces := 0
 var process_usec := 0          # last frame's CPU time in this node (bench)
 
 var _rng := RandomNumberGenerator.new()
+var _shade: Shade
+var _shaded := false           # the shade drew something last frame
 var _origin := Vector2.ZERO
 var _cam_ux := 0.0
 var _view := Rect2()           # visible canvas rect (local), grown
@@ -241,6 +254,14 @@ func setup(p_colony_view, p_objects, p_ysort: Node2D) -> void:
 		ysort.add_child(p)
 		_pieces.append(p)
 		_free.append(p)
+	_shade = Shade.new()
+	_shade.fx = self
+	var host := ysort.get_parent()
+	if host != null:
+		host.add_child(_shade)
+		host.move_child(_shade, ysort.get_index())     # just under the y-sort, over the ground
+	else:
+		add_child(_shade)
 
 func _sprite_set(prefix: String, n: int) -> int:
 	var first := _psrc.size()
@@ -280,6 +301,9 @@ func advance(s, dt: float) -> void:
 		if _drawn:
 			_drawn = false
 			queue_redraw()
+		if _shaded:
+			_shaded = false
+			_shade.queue_redraw()
 		process_usec = 0
 		return
 	_update_works(dt)
@@ -288,17 +312,33 @@ func advance(s, dt: float) -> void:
 	position = -_origin
 	_drawn = true
 	queue_redraw()
+	if _shade != null:
+		var sh := false
+		for f in _fx:
+			if _shades(f):
+				sh = true
+				break
+		if sh or _shaded:
+			_shaded = sh
+			_shade.position = Vector2.ZERO if _shade.get_parent() == self else -_origin
+			_shade.queue_redraw()
 	process_usec = Time.get_ticks_usec() - t0
 
 ## Forget everything (new game, load): lifted objects go back, pieces and particles are freed.
 func reset(s) -> void:
+	var trees: Array[Vector2i] = []
 	for key in _works:
-		_end_work(_works[key])
+		var w: Work = _works[key]
+		if w.kind == W_TREE and w.piece != null:
+			trees.append(w.tile)       # owns_tree() may have hidden a trunk pile there (felling frame)
+		_end_work(w)
 	_works.clear()
 	for f in _fx:
 		_free_fx(f)
 	_fx.clear()
 	_handles.clear()
+	for t in trees:
+		felled.emit(t, 0)
 	_n = 0
 	sim = s
 	_last_tick = int(s.tick) if s != null else -1
@@ -645,7 +685,11 @@ func _break(w: Work, late: bool) -> void:
 			w.piece = null
 			p.skew = 0.0
 			objects.set_hidden(w.tile.x, w.tile.y, false)
-			_start_fall(p, w.tile, w.wx, w.wy, away, _leaves(w.name), false)
+			# fall the way the sim's trunk lies (its DIR, from the chopper's TILE) so the landing pose IS the pile's
+			# pose (ground_items._pose); the worker's px offset only decides when there is no trunk to match
+			var f: Fx = _handles.get(_start_fall(p, w.tile, w.wx, w.wy, away, _leaves(w.name), false, _trunk_dir(w.tile)))
+			if f != null:
+				f.shadow = _shadow_name(w.name)
 		W_BOULDER, W_ROCK:
 			_end_work(w)
 			_shatter(w.wx, w.wy, w.kind == W_BOULDER)
@@ -677,7 +721,10 @@ func _sound(id: String, x: float, y: float, w: Work) -> void:
 
 # --- Trees ----------------------------------------------------------------------------------------
 
-func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, leaves: int, hid: bool) -> int:
+## `dir` >= 0: the Hauling dir the sim's trunk lies toward (0 E .. 7 NE): the fall takes the pose
+## ground_items._pose draws that trunk in (S, N, W for SW / W / NW, else E), so the landing hands over without a pop.
+## Else `away` (worker -> tree, px) picks the side.
+func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, leaves: int, hid: bool, dir := -1) -> int:
 	var f := Fx.new()
 	f.kind = FX_FALL
 	f.tile = tile
@@ -688,16 +735,69 @@ func _start_fall(p: Piece, tile: Vector2i, wx: float, wy: float, away: Vector2, 
 	f.length = p.src.size.y
 	f.leafset = leaves
 	f.kept = keep_felled
-	if absf(away.x) >= absf(away.y) * 0.6 or away.length() < 1.0:
-		f.mode = 0
-		f.sgn = 1.0 if away.x >= 0.0 else -1.0
+	if dir >= 0:
+		f.dir = dir
+		match dir:
+			2: f.mode = 2
+			6: f.mode = 1
+			3, 4, 5:
+				f.mode = 0
+				f.sgn = -1.0
+			_:
+				f.mode = 0
+				f.sgn = 1.0
 	else:
-		f.mode = 1 if away.y < 0.0 else 2
+		if absf(away.x) >= absf(away.y) * 0.6 or away.length() < 1.0:
+			f.mode = 0
+			f.sgn = 1.0 if away.x >= 0.0 else -1.0
+		else:
+			f.mode = 1 if away.y < 0.0 else 2
+		f.dir = (0 if f.sgn > 0.0 else 4) if f.mode == 0 else (6 if f.mode == 1 else 2)
 	f.handle = _next_handle
 	_next_handle += 1
 	_handles[f.handle] = f
 	_fx.append(f)
 	return f.handle
+
+## The Hauling dir of the felled trunk lying on `tile` (any colony's ground: MP falls show on every peer), or -1.
+## STUMP is a DIG tile, so the sim drops the trunk on the tree's own tile (sim/colony.gd _harvest_tile).
+func _trunk_dir(tile: Vector2i) -> int:
+	if sim == null:
+		return -1
+	var d := _trunk_dir_in(sim.colony, tile)
+	if d < 0 and MeView.is_mp(sim):
+		for pid in range(1, sim.players.size()):
+			d = _trunk_dir_in(sim.players[pid].colony, tile)
+			if d >= 0:
+				break
+	return d
+
+static func _trunk_dir_in(c, tile: Vector2i) -> int:
+	var g = c.get("ground") if c != null else null
+	if g == null:
+		return -1
+	var p = g.pile_at(tile.x, tile.y)
+	if p == null or int(p[Hauling.K]) != Hauling.TRUNK:
+		return -1
+	return clampi(int(p[Hauling.DIR]), 0, 7)
+
+## The ground shadow object_layer draws under a standing tree sprite (its _fill_row FOREST branch).
+func _shadow_name(name: String) -> String:
+	var sh := name + ".shadow"
+	return sh if art.regions.has(sh) else "shadow/xl"
+
+## ground_items' hand-over test (main.gd): true while a falling tree still owns `tile`, so the trunk pile the sim
+## dropped there (and the logs it may turn into mid-fall at high speed) waits for the landing. Also true in the
+## felling frame itself: ground_items rebuilds before this node polls, so a chopped tree whose tile just changed
+## counts before its fall has started (the same test _poll / _break use: a W_TREE work with a piece, not stale).
+func owns_tree(tile: Vector2i) -> bool:
+	if handle_at(tile) != 0:
+		return true
+	if sim == null:
+		return false
+	var w: Work = _works.get(Defs.tkey(posmod(tile.x, Defs.WORLD_W), tile.y))
+	return w != null and w.kind == W_TREE and w.piece != null and int(sim.world.tile(w.tile.x, w.tile.y)) != w.terrain \
+			and int(sim.tick) - w.seen <= STALE_TICKS
 
 ## What a tree sheds (chop hits, landing): S_NEEDLE / S_LEAF, or -1 = nothing (cactus, charred). tree/<n>: n % 3 == 1
 ## is the pine; a biome tree (bio/<key>/<species><n>...) by its species word. Cached per sprite name.
@@ -756,17 +856,32 @@ func _update_fall(f: Fx, dt: float) -> bool:
 	if resting and f.still == _origin:
 		return true                                  # lying still, nothing moved: costs one compare
 	f.still = _origin if resting else Vector2.INF
-	var u := fall_curve(f.t)
+	# the landing frame lies exactly flat (fall_curve is just under 1 there): it is the pose the pile takes over in
+	var lands := f.stage == 0 and f.t >= 0.9
+	var u := 1.0 if lands else fall_curve(f.t)
 	var pos := _local(f.wx, f.wy)
 	if p != null:
 		# node writes reach the renderer: only when something changed (a lying trunk costs ~nothing)
 		if p.position != pos:
 			p.position = pos
+		if f.stage == 0 and p.two:
+			# the chop notch fades out while the tree goes over (in 3 steps); the lying trunk has none
+			var na := 0.0 if lands else 1.0 - f.t / 0.6
+			na = 0.0 if na <= 0.0 else (0.34 if na < 0.34 else (0.67 if na < 0.67 else 1.0))
+			if p.a2 != na:
+				p.a2 = na
+				p.queue_redraw()
+			if na <= 0.0:
+				p.two = false
 		match f.mode:
 			0:
-				var ro := f.sgn * u * PI * 0.5
-				if p.rotation != ro:
-					p.rotation = ro
+				if lands:
+					# exact axes (no cos(PI / 2) fuzz), as ground_items._pose: pixel art stays crisp
+					p.transform = Transform2D(Vector2(0.0, f.sgn), Vector2(-f.sgn, 0.0), pos)
+				else:
+					var ro := f.sgn * u * PI * 0.5
+					if p.rotation != ro:
+						p.rotation = ro
 			1:
 				var sc := Vector2(1.0, 1.0 - u * 0.5)
 				if p.scale != sc:
@@ -837,6 +952,47 @@ func _to_pile(f: Fx) -> void:
 	var x := _near_x(p.wx)
 	_burst(P_CHIP, S_CHIP_WOOD, 3, x, p.wy, 3.0, 4, 26.0, 55.0, 0.0, 0.8)
 	_emit(P_DUST, S_DUST, 6, x, p.wy + 1.0, 0.0, 0.0, 0.0, 6.0, 0.6)
+
+## A falling (or lying, not yet handed over) tree still casts its own shadow: until it lands, or on the landing
+## frame itself (released there: ground_items draws the pile's shadow from the next frame on).
+static func _shades(f: Fx) -> bool:
+	return f.kind == FX_FALL and f.stage < 2 and f.main != null and not (f.gone and f.gone_t > 0.0)
+
+const LIE_SHADOW := [0, 0, 2, 4, 4, 4, 6, 0]   # Hauling dir -> the haul/trunk_shadow the pose lies along (ground_items)
+
+## The standing tree's shadow (object_layer's, kept under it while it was chopped) fades out as it goes over, and
+## the lying trunk's (ground_items draws the same one under the pile) fades in, in 3 steps like every fade here.
+func _draw_shade(c: CanvasItem) -> void:
+	for d in shade_draws():
+		c.draw_texture_rect_region(atlas, d[1], d[2], Color(1.0, 1.0, 1.0, d[3]))
+
+## This frame's ground shadows of falling trees: [sprite name, dst Rect2 (world px, x near the camera), src Rect2,
+## alpha step] each (the Shade node draws them; tests and tools/qa/treefall_shots.gd read them).
+func shade_draws() -> Array:
+	var out := []
+	for f in _fx:
+		if not _shades(f):
+			continue
+		var u := 1.0 if f.stage > 0 else fall_curve(f.t)
+		var foot := Vector2(_near_x(f.wx), f.wy)
+		if not _view.grow(f.length).has_point(foot - _origin):
+			continue
+		if f.shadow != "":
+			_shadow_rec(out, f.shadow, foot, 1.0 - u)
+		_shadow_rec(out, "haul/trunk_shadow/%d" % LIE_SHADOW[f.dir], foot, u)
+	return out
+
+func _shadow_rec(out: Array, name: String, foot: Vector2, a: float) -> void:
+	# the nearest third, not the next one up: the lying trunk's shadow is not on the ground from the first frame while
+	# the tree still stands upright, and the standing one stays full until the tree has visibly tipped
+	var st := 0.0 if a < 0.17 else (0.34 if a < 0.5 else (0.67 if a < 0.84 else 1.0))
+	if st <= 0.0:
+		return
+	var r := Rect2(art.regions.get(name, Rect2i()))
+	if not r.has_area():
+		return
+	var o := Vector2(art.origins.get(name, Vector2i.ZERO))
+	out.append([name, Rect2(foot - o, r.size), r, st])
 
 # --- Rocks, bushes, crops -------------------------------------------------------------------------
 
@@ -1327,6 +1483,9 @@ func _free_fx(f: Fx) -> void:
 		f.hid = false
 	if f.handle != 0:
 		_handles.erase(f.handle)
+	if f.kind == FX_FALL and f.stage == 0:
+		f.stage = 1
+		felled.emit(f.tile, 0)     # it never landed (reset, released early): its tile's trunk pile may show now
 
 # --- Hauling-lane API -----------------------------------------------------------------------------
 
@@ -1413,6 +1572,7 @@ func _give(p: Piece) -> void:
 	p.skew = 0.0
 	p.modulate.a = 1.0
 	p.two = false
+	p.a2 = 1.0
 	p.off = Vector2.ZERO
 	p.rot = 0.0
 	p.crop = 0.0
@@ -1439,6 +1599,7 @@ func _overlay(p: Piece, name: String, flip: bool) -> void:
 	p.src2 = r
 	p.dst2 = ObjectLayer.dst_rect(Vector2.ZERO, o, r.size, flip)
 	p.two = true
+	p.a2 = 1.0
 	p.queue_redraw()
 
 # --- Particles ------------------------------------------------------------------------------------
