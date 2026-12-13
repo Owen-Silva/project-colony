@@ -35,6 +35,12 @@ const DIFF_TEXT := [
 	"The cold, storms and night creatures kill. Lose every colonist and the colony is lost.",
 ]
 const DEFAULT_PLANET := "Veyra"
+# v021-simp-title: the More options sentences (one plain sentence a row).
+const NOTE_CITIZENS := "Families live, work and trade by themselves. Off: the older colony where you direct everyone."
+const NOTE_JOBS := "Adults take paid jobs at buildings that hire, learn skills and go to school. Needs self-running citizens."
+const NOTE_SEED := "The same seed always makes the same land. Leave it empty for a random one."
+const NOTE_INSTANT := "Buildings finish the moment you place them."
+const NOTE_PLANET := "Your planet's name, shown on the title screen. Reroll picks another."
 const AGE_NOTE := "Not meant for children under 13."   # v0.2.1: the home page's quiet footer line (exact text)
 const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds",
 	"multiplayer": "home", "names": "multiplayer"}
@@ -68,7 +74,11 @@ var _busy_id := ""
 # Create New World
 var _name_edit: LineEdit
 var _seed_edit: LineEdit
-var _seed_note: Label
+var _seed_note: Label            # the "Couldn't create" line (hidden otherwise; it no longer echoes the seed)
+var _summary_label: Label        # v021-simp-title: "Survival, Chill" under the name
+var _more_btn: Button            # "More options" (toggle; folded on open)
+var _more_scroll: ScrollContainer
+var _more_list: VBoxContainer
 var _planet_edit: LineEdit
 var _diff_buttons: Array = []
 var _diff_label: Label
@@ -775,22 +785,44 @@ func join_busy() -> void:
 
 # --- Create New World -------------------------------------------------------------
 
+## v021-simp-title: a one-button start. Up front: World name, a one-line summary ("Survival, Chill") and Create.
+## "More options" (collapsed on every open) folds World type, Start, sandbox options, Citizens, Jobs, Seed,
+## Difficulty and Planet name, each with one plain sentence. The defaults are the same world the old form made.
 func _page_create() -> Control:
 	var v := _panel("Create New World", 620)
 	_name_edit = _field(v, "World name", "New World")
 	_name_edit.name = "WorldName"
-	var trow := _field_row(v, "World type")          # lane sandbox
+	_summary_label = _label(v, "", 17)
+	_summary_label.name = "CreateSummary"
+	_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_more_btn = Button.new()
+	_more_btn.name = "MoreOptions"
+	_more_btn.theme_type_variation = &"GameButton"
+	_more_btn.toggle_mode = true
+	_more_btn.custom_minimum_size = Vector2(0, 40)
+	_more_btn.toggled.connect(func(on: bool): set_more_options(on))
+	v.add_child(_more_btn)
+	_more_scroll = ScrollContainer.new()
+	_more_scroll.name = "MoreOptionsBox"
+	_more_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(_more_scroll)
+	var mo := VBoxContainer.new()
+	mo.name = "MoreOptionsList"
+	mo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mo.add_theme_constant_override("separation", 6)
+	_more_scroll.add_child(mo)
+	_more_list = mo
+	var trow := _field_row(mo, "World type")          # lane sandbox
 	_type_buttons = _choice_buttons(trow, "Type_", WORLD_TYPE_NAMES, func(i: int): set_world_type(WORLD_TYPES[i]))
-	_type_label = _label(v, "", 15)
-	_type_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_sv_start_box = _field_row(v, "Start")          # lane exchange-start (dev builds only)
+	_type_label = _note(mo, "", null)
+	_sv_start_box = _field_row(mo, "Start")          # lane exchange-start (dev builds only)
 	_sv_start_box.name = "SurvivalStartRow"
 	_sv_start_buttons = _choice_buttons(_sv_start_box, "SvStart_", SURVIVAL_START_NAMES,
 		func(i: int): set_survival_start(SURVIVAL_STARTS[i]))
 	_sandbox_box = VBoxContainer.new()
 	_sandbox_box.name = "SandboxOptions"
-	_sandbox_box.add_theme_constant_override("separation", 10)
-	v.add_child(_sandbox_box)
+	_sandbox_box.add_theme_constant_override("separation", 6)
+	mo.add_child(_sandbox_box)
 	var strow := _field_row(_sandbox_box, "Start")
 	_start_buttons = _choice_buttons(strow, "Start_", SANDBOX_START_NAMES, func(i: int): set_sandbox_start(SANDBOX_STARTS[i]))
 	var irow := _field_row(_sandbox_box, "Building")
@@ -803,7 +835,8 @@ func _page_create() -> Control:
 	_mark_selected_style(_instant_btn)
 	_instant_btn.toggled.connect(func(on: bool): set_instant_build(on))
 	irow.add_child(_instant_btn)
-	_citizens_box = _field_row(v, "Citizens")      # lane cit-bal: the saved setting /citizens on|off also sets
+	_note(_sandbox_box, NOTE_INSTANT, null)
+	_citizens_box = _field_row(mo, "Citizens")      # lane cit-bal: the saved setting /citizens on|off also sets
 	_citizens_box.name = "CitizensRow"
 	_citizens_btn = Button.new()
 	_citizens_btn.name = "Citizens"
@@ -814,7 +847,8 @@ func _page_create() -> Control:
 	_mark_selected_style(_citizens_btn)
 	_citizens_btn.toggled.connect(func(on: bool): set_citizens(on))
 	_citizens_box.add_child(_citizens_btn)
-	_jobs_box = _field_row(v, "Jobs")             # lane v021-J4: the saved setting /jobs on|off also sets
+	_note(mo, NOTE_CITIZENS, _citizens_box).name = "CitizensNote"
+	_jobs_box = _field_row(mo, "Jobs")             # lane v021-J4: the saved setting /jobs on|off also sets
 	_jobs_box.name = "JobsRow"
 	_jobs_btn = Button.new()
 	_jobs_btn.name = "Jobs"
@@ -826,17 +860,16 @@ func _page_create() -> Control:
 	_mark_selected_style(_jobs_btn)
 	_jobs_btn.toggled.connect(func(on: bool): set_jobs(on))
 	_jobs_box.add_child(_jobs_btn)
-	set_world_type("survival")
-	var srow := _field_row(v, "Seed")
+	_note(mo, NOTE_JOBS, _jobs_box).name = "JobsNote"
+	var srow := _field_row(mo, "Seed")
 	_seed_edit = LineEdit.new()
 	_seed_edit.name = "Seed"
 	_seed_edit.placeholder_text = "random"
 	_seed_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_seed_edit.text_changed.connect(func(_t: String): _seed_changed())
 	srow.add_child(_seed_edit)
-	_seed_note = _label(v, "", 14)
-	_seed_note.modulate = Color(1, 1, 1, 0.7)
-	var drow := _field_row(v, "Difficulty")
+	_note(mo, NOTE_SEED, null)
+	var drow := _field_row(mo, "Difficulty")
 	var group := ButtonGroup.new()
 	for i in Defs.DIFFICULTY_NAMES.size():
 		var b := Button.new()
@@ -852,11 +885,9 @@ func _page_create() -> Control:
 		b.pressed.connect(func(): set_difficulty(idx))
 		drow.add_child(b)
 		_diff_buttons.append(b)
-	_diff_label = _label(v, "", 15)
-	_diff_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_diff_label.custom_minimum_size = Vector2(0, 44)
-	set_difficulty(Defs.Difficulty.CHILL)
-	var prow := _field_row(v, "Planet name")
+	_diff_label = _note(mo, "", null)
+	_diff_label.custom_minimum_size = Vector2(0, 40)
+	var prow := _field_row(mo, "Planet name")
 	_planet_edit = LineEdit.new()
 	_planet_edit.name = "PlanetName"
 	_planet_edit.max_length = 24
@@ -870,10 +901,63 @@ func _page_create() -> Control:
 	rr.custom_minimum_size = Vector2(110, 40)
 	rr.pressed.connect(reroll_planet)
 	prow.add_child(rr)
+	_note(mo, NOTE_PLANET, null)
+	_seed_note = _label(v, "", 14)              # only for "Couldn't create the world folder." (no seed echo)
+	_seed_note.name = "CreateNote"
+	_seed_note.modulate = Color(1, 0.85, 0.7, 1)
+	_seed_note.visible = false
+	set_world_type("survival")
+	set_difficulty(Defs.Difficulty.CHILL)
 	var brow := _hrow(v)
 	_button(brow, "Create New World", create_from_page).name = "Create"
 	_button(brow, "Cancel", back)
+	set_more_options(false)
+	get_viewport().size_changed.connect(func(): _fit_more_options.call_deferred())
 	return _page_root(v)
+
+## One plain sentence under a create-form row (dim, wrapping). With a row, it shows and hides with that row.
+func _note(parent: Node, text: String, row: Control) -> Label:
+	var l := _label(parent, text, 14)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.modulate = Color(1, 1, 1, 0.78)
+	if row != null:
+		l.visible = row.visible
+		row.visibility_changed.connect(func(): l.visible = row.visible)
+	return l
+
+## Show or fold the "More options" section (folded every time the page opens).
+func set_more_options(on: bool) -> void:
+	_more_btn.set_pressed_no_signal(on)
+	_more_btn.text = "Hide options" if on else "More options"
+	_more_scroll.visible = on
+	if on:
+		_fit_more_options()
+
+func more_options_shown() -> bool:
+	return _more_scroll != null and _more_scroll.visible
+
+## The More options list scrolls inside the panel when the window is too short for all of it.
+func _fit_more_options() -> void:
+	if _more_scroll == null or _more_list == null:
+		return
+	var room := get_viewport().get_visible_rect().size.y - 340.0
+	_more_scroll.custom_minimum_size = Vector2(0, clampf(_more_list.get_combined_minimum_size().y, 0.0, maxf(160.0, room)))
+
+## The one-line summary of what Create makes now ("Survival, Chill"), plus anything turned off.
+func create_summary() -> String:
+	var t: String = WORLD_TYPE_NAMES[WORLD_TYPES.find(world_type)]
+	if world_type == "survival" and survival_start == "city":
+		t += " (Developed city)"
+	elif world_type == "sandbox":
+		t += " (%s)" % SANDBOX_START_NAMES[SANDBOX_STARTS.find(sandbox_start)]
+	var out := "%s, %s" % [t, Defs.DIFFICULTY_NAMES[_difficulty]]
+	if world_type == "survival" and survival_start != "city" and not citizens_on():
+		out += ", no self-running citizens"
+	return out
+
+func _update_summary() -> void:
+	if _summary_label != null:
+		_summary_label.text = create_summary()
 
 ## Lane sandbox: a row of toggle buttons in one group (the difficulty buttons' look); cb(index) on press.
 func _choice_buttons(row: HBoxContainer, prefix: String, names: Array, cb: Callable) -> Array:
@@ -907,6 +991,7 @@ func set_world_type(t: String) -> void:
 	set_sandbox_start(sandbox_start)
 	set_instant_build(instant_build)
 	_show_citizens()
+	_update_summary()
 
 ## Lane exchange-start: the survival Start row (dev builds only; hidden, and "fresh", otherwise). The Developed city is
 ## always a citizens world, so the Citizens toggle hides while it is picked.
@@ -920,11 +1005,13 @@ func set_survival_start(st: String) -> void:
 	_type_label.text = CITY_TEXT if city else TYPE_TEXT[world_type]
 	_citizens_box.visible = world_type != "sandbox" and not city
 	_jobs_box.visible = world_type != "sandbox"   # lane v021-J4: the Developed city is a citizens world, jobs still apply
+	_update_summary()
 
 func set_sandbox_start(st: String) -> void:
 	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
 	for j in _start_buttons.size():
 		_start_buttons[j].set_pressed_no_signal(SANDBOX_STARTS[j] == sandbox_start)
+	_update_summary()
 
 ## Lane cit-bal: new survival worlds land with self-running citizens (on) or the old colony (off). Saved at once in
 ## the ui prefs (game/citizens_new_worlds, default on), the same setting /citizens on|off writes.
@@ -963,6 +1050,7 @@ func _show_citizens() -> void:
 	_citizens_btn.set_pressed_no_signal(on)
 	_citizens_btn.text = "Self-running citizens: On" if on else "Self-running citizens: Off"
 	_show_jobs()
+	_update_summary()
 
 func set_instant_build(on: bool) -> void:
 	instant_build = on
@@ -1008,6 +1096,8 @@ func _open_create() -> void:
 	instant_build = true
 	survival_start = "fresh"
 	set_world_type("survival")
+	_seed_note.visible = false
+	set_more_options(false)
 	_update_preview()
 	_name_edit.grab_focus()
 	_name_edit.select_all()
@@ -1023,7 +1113,6 @@ func _seed_changed() -> void:
 
 func _update_preview() -> void:
 	var s := form_seed()
-	_seed_note.text = ("Seed %d (random)" if _seed_edit.text.strip_edges() == "" else "Seed %d") % s
 	if not _planet_custom:
 		_planet_edit.text = Names.planet_name(s, _variant)
 
@@ -1037,6 +1126,7 @@ func set_difficulty(i: int) -> void:
 	for j in _diff_buttons.size():
 		_diff_buttons[j].set_pressed_no_signal(j == i)
 	_diff_label.text = DIFF_TEXT[i]
+	_update_summary()
 
 func create_from_page() -> String:
 	if store == null:
@@ -1048,6 +1138,7 @@ func create_from_page() -> String:
 	var meta: Dictionary = store.create_world(_name_edit.text, s, _difficulty, planet)
 	if meta.is_empty():
 		_seed_note.text = "Couldn't create the world folder."
+		_seed_note.visible = true
 		return ""
 	if world_type == "sandbox":                  # lane sandbox: optional meta keys
 		meta["world_type"] = "sandbox"
