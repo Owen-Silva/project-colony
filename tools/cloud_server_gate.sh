@@ -95,7 +95,7 @@ fi
 echo "exits: server $SE, a $AE, b $BE, c $CE; wall $(( $(date +%s) - T0 )) s"
 timeout 120 "$G" --headless --path . -s tools/server_join_check.gd -- --saved="$ID" >"$OUT/saved.log" 2>&1
 grep -a "^CHECK " "$OUT/saved.log" | tr -d '\r'
-grep -ah -E "^GATE (start|joining|me|link|mine|admin_result|stop|ended|finish|end|proof|desync|resynced)|^COLONY SERVER|^Project Colony server|^MP " \
+grep -ah -E "^GATE (start|joining|me|world|link|mine|admin_result|stop|ended|finish|end|proof|desync|resynced)|^COLONY SERVER|^Project Colony server|^MP " \
 	"$OUT/server.log" "$OUT/a.log" "$OUT/b.log" "$OUT/c.log" | tr -d '\r' | head -80
 echo "--- server log (net lines) ---"
 grep -a -iE "joining|joined|left|refused|link|admin|DESYNC|RESYNC|stopp" "$OUT/server.log" | tr -d '\r' | head -30
