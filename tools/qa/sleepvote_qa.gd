@@ -337,7 +337,8 @@ func _normal() -> void:
 			await qa.hold_key(k, 1.5)
 			await qa.wait(0.5)
 	ok = await qa.until(func(): return main.sim.sleep_ready.is_empty(), 20.0)
-	_check("left_shelter_cancels", ok and String(main.sim.sleep_note).contains("left the shelter"), _state())
+	# The note only says why a sleeping world woke; a pending press that walks off just drops (count gone, below).
+	_check("left_shelter_cancels", ok and not SleepVote.near_shelter(main.sim, 0) and not main.sim.sleeping, _state())
 	await qa.wait(1.0)
 	_check("count_gone", not main.sleep.mp_text.begins_with("Sleeping"), _state())
 	if role == "client":
