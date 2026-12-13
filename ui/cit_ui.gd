@@ -2,6 +2,9 @@ extends Node
 ## Citizens UI glue (lane cit-ui, plan phase 2 CIT-UI): owns the Government screen (ui/gov_screen.gd) and the People
 ## screen (ui/people_screen.gd) and swaps them onto the menu bar ONLY in a world with citizens on:
 ##   slot 6 "Economy" -> "Government" (G too). Its Economy tab opens the unchanged Economy window after the charter.
+##   v021-simp-names: the Economy window keeps a one-press way in there: the Y key (ECON_KEY, free in the world and
+##   on the map) and the Government title row's "Economy (Y)" button. Survival worlds: Y does nothing (slot 6 / G
+##   already open the Economy window).
 ##   slot 4 "People"  -> the families list (its "Colony overview" button opens the old overview).
 ## Citizens off: the two slots get back the exact entries main registered (captured at attach), so the bar, the keys
 ## and every screen are today's. Wiring (game/main.gd, 4 lines): `cit_ui = CitUi.attach(self)` after _setup_menus,
@@ -14,6 +17,7 @@ const GovScreen = preload("res://ui/gov_screen.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
 const P = preload("res://game/art/palette.gd")
 
 ## THE crest list (lane cit-view2: the one source; game/art/citizens_art.gd builds its tunic ramps from it, no copy).
@@ -34,6 +38,9 @@ var _orig := {}            # slot id -> the entry main registered (restored when
 var _sim = null
 var _on := false
 var _synced := false
+
+## v021-simp-names: opens the Economy window directly in a citizens world (no other screen or map key uses Y).
+const ECON_KEY := KEY_Y
 
 ## Builds both screens under `m` (game/main.gd) and syncs the bar to its world. Returns the glue node.
 static func attach(m) -> Node:
@@ -88,8 +95,10 @@ func sync() -> void:
 	_on = on
 	if not flip:
 		return
+	if main.hud_survival != null:
+		main.hud_survival.set_citizens(on)   # v021-simp-names: the controls card names slot 6 / G for this world
 	if on:
-		main.menus.register("economy", {"name": "Government", "icon": "government", "open": _open_gov,
+		main.menus.register("economy", {"name": MenuRegistry.NAME_ECONOMY_CIT, "icon": "government", "open": _open_gov,
 			"close": _close_gov, "is_open": func(): return gov.is_open() or main.econ_screen.is_open()})
 		main.menus.register("people", {"name": "People", "icon": "people", "open": func(): people.open(),
 			"close": _close_people, "is_open": func(): return people.is_open() or main.overview.is_open()})
@@ -125,11 +134,44 @@ func _close_people() -> void:
 	people.close()
 	main.overview.close()
 
-## The Government screen's Economy tab (after the charter): the Economy window takes over slot 6.
+## The Government screen's Economy tab / "Economy (Y)" button, or Y: the Economy window takes over slot 6. Before
+## the charter (and outside the sandbox) it stays shut: the Government screen shows its Economy tab's lock note, or,
+## with the screen closed, a toast says what unlocks it.
 func _open_econ() -> void:
+	if not econ_unlocked():
+		if gov.is_open():
+			gov.show_tab("economy")
+		else:
+			main.hud.toast("Economy: " + MenuRegistry.HINT_ECONOMY)
+		main.ui_sound("ui_deny")
+		return
+	main._release_hands()
+	if main.hud_survival != null:
+		main.hud_survival.close_help()
+	main.menus.close_all()
 	gov.close()
 	main.open_econ()
 	main.menu_bar.sync_open()
+
+## The Economy window's lock in a citizens world: the same rule as survival's slot 6 (chartered, or a sandbox world).
+func econ_unlocked() -> bool:
+	return bool(main.econ_chartered()) or bool(main.menus.sandbox_on())
+
+## Y (citizens worlds only): opens the Economy window, or closes it when it is up. Free in the world and on the map;
+## ignored on the title, in the pause menu, the console and any other screen that takes the keyboard.
+func _unhandled_input(e: InputEvent) -> void:
+	if not _on or not (e is InputEventKey) or not e.pressed or e.echo or e.physical_keycode != ECON_KEY:
+		return
+	if not bool(main.playing) or (main.title != null and main.title.visible):
+		return
+	if main.econ_screen.is_open():
+		main.econ_screen.close()
+		main.menu_bar.sync_open()
+	elif main._modal():
+		return
+	else:
+		_open_econ()
+	get_viewport().set_input_as_handled()
 
 ## The Government roster's Go (lane crew-work): close the screen, centre Command mode on the crew member's
 ## workplace (or on them) and select them, so their orders are one click away.

@@ -136,6 +136,7 @@ var short_label: Label
 var approval_label: Label
 var approval_bar: ProgressBar
 var econ_open_button: Button
+var econ_header_button: Button   # v021-simp-names: "Economy (Y)" in the title row (opens the Economy window)
 var econ_note: Label
 var _sig := {}
 var _open := false
@@ -174,6 +175,11 @@ func _init() -> void:
 	info = EUI.note(top, "")
 	info.name = "Info"
 	EUI.spacer(top)
+	# v021-simp-names: slot 6 / G open this screen in a citizens world, so the Economy window has its own one-press
+	# way in: this button and the Y key (ui/cit_ui.gd). Before the charter cit_ui shows the Economy tab's lock note.
+	econ_header_button = EUI.button(top, "Economy (Y)", 16)
+	econ_header_button.name = "EconHeader"
+	econ_header_button.pressed.connect(func(): open_econ.emit())
 	EUI.note(top, "G or Esc to close")
 	tabs = EUI.hbox(col, 2)
 	tabs.name = "Tabs"
@@ -1489,7 +1495,7 @@ func _build_economy(pg: VBoxContainer) -> void:
 	var c := CenterContainer.new()
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pg.add_child(c)
-	econ_open_button = EUI.button(c, "Open the Economy window", 20)
+	econ_open_button = EUI.button(c, "Open the Economy window (Y)", 20)
 	econ_open_button.name = "OpenEcon"
 	econ_open_button.pressed.connect(func(): open_econ.emit())
 

@@ -41,7 +41,8 @@ var _help_t := 0.0
 var help_close: Button            # the card's x (tooltip "Close (Esc)")
 var help_more: Button             # qa-1210: "More keys" / "Fewer keys" (starter card <-> the full list)
 var help_label: Label
-var help_full := false            # the card shows HELP_TEXT (true) or STARTER_TEXT
+var help_full := false            # the card shows help_text(citizens) (true) or STARTER_TEXT
+var citizens := false             # v021-simp-names: a citizens world (ui/cit_ui.gd sets it): slot 6 / G = Government
 var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click "Place storage"
 var _help_bar := Rect2()          # polish-1210: the resource bar rect the Controls card was last placed against
 var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
@@ -51,31 +52,43 @@ var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
 
 ## The full controls list (More > Controls, the card's "More keys", the pause menu, the helper's guide). One control
-## group a line, at most ~32 characters (the card stays narrower than the gap left of the health bar at 640 art px),
+## group a line, at most ~33 characters (the card stays narrower than the gap left of the health bar at 640 art px),
 ## and the screens named as the menu bar names them (ui/menu_registry.gd NAMES). qa-1210: V, G, N, the arrows,
-## Ctrl+wheel, Del and the map's C / H were missing.
-const HELP_TEXT := "WASD/arrows move  Shift sneak
-" 	+ "Ctrl / double-tap W sprint
-" 	+ "Left click (hold): gather, attack
-" 	+ "(on your building: take it down)
-" 	+ "Right click: place / open
-" 	+ "1-9 menus (map: squads):
-" 	+ "1 Build  2 Command mode  3 Map
-" 	+ "4 People  5 Tech  6 Economy
-" 	+ "7 Trade  8 Army  9 More
-" 	+ "E Build  V Command mode  M Map
-" 	+ "R Tech  G Economy  N minimap
-" 	+ "Tab People, hold: player list
-" 	+ "Q empty hand  Del cancel site
-" 	+ "F / wheel: off-hand building
-" 	+ "Ctrl+wheel/F5 zoom  B waypoint
-" 	+ "Map: C home  H you  P power
-" 	+ "Squads: click, right click order
-" 	+ "Shift queue, right-drag a line
-" 	+ "T or / console  Esc menu
-" 	+ "Z sleep  P pause  - / = speed
-" 	+ "F1 hide HUD  F2 shot  O owners
-" 	+ "F3 debug  F4 ask the helper"
+## Ctrl+wheel, Del and the map's C / H were missing. v021-simp-names (simplicity review fix 9): shorter, grouped under
+## Move / Build / Menus / Map, and slot 6 / G named for both world types (with citizens on they open Government and
+## Y opens the Economy window). This neutral text is the pause menu's and the guide's; the card itself shows
+## help_text(citizens), which names slot 6 for the world you are in.
+const HELP_HEADS := ["MOVE", "BUILD", "MENUS", "MAP"]
+const _HELP_TOP := "MOVE\n" \
+	+ "WASD/arrows walk  Shift sneak\n" \
+	+ "Ctrl / double-tap W sprint\n" \
+	+ "Left click (hold): gather, attack\n" \
+	+ "Z sleep  P pause  - / = speed\n" \
+	+ "BUILD\n" \
+	+ "E pick a building  Q empty hand\n" \
+	+ "Right click: place / open\n" \
+	+ "F / wheel: off-hand  Del: cancel\n" \
+	+ "MENUS\n" \
+	+ "1 Build  2 Command mode (V)\n" \
+	+ "3 Map (M)  4 People (Tab)\n"
+const _HELP_BOTTOM := "7 Trade  8 Army  9 More\n" \
+	+ "T or / console  Esc menu\n" \
+	+ "F4 ask the helper  F1 hide HUD\n" \
+	+ "MAP\n" \
+	+ "N minimap  B waypoint  O owners\n" \
+	+ "C home  H you  P power\n" \
+	+ "1-9 squads, right click orders\n" \
+	+ "Ctrl+wheel or F5 zoom  F2 shot"
+## Slot 6 per world type: survival (citizens off) = the Economy window; citizens on = Government, Y = Economy window.
+const HELP_SLOT6 := "5 Tech (R)  6 Economy (G)\n"
+const HELP_SLOT6_CIT := "5 Tech (R)  6 Government (G)\nY the Economy window\n"
+const HELP_SLOT6_ANY := "5 Tech (R)  6 Economy (G)\n(citizens: 6 / G Government,\nY the Economy window)\n"
+const HELP_TEXT := _HELP_TOP + HELP_SLOT6_ANY + _HELP_BOTTOM
+
+## The full list for one world type (the card's text): slot 6 named as the bar names it there.
+static func help_text(citizens: bool) -> String:
+	return _HELP_TOP + (HELP_SLOT6_CIT if citizens else HELP_SLOT6) + _HELP_BOTTOM
+
 ## qa-1210: a new world's card is a short starter (the 26-line list was a wall on the first screen); its "More keys"
 ## button opens the full HELP_TEXT in place.
 const STARTER_TEXT := "WASD move  Ctrl sprint
@@ -442,7 +455,7 @@ func show_help(seconds := HELP_SECONDS) -> void:
 ## world-start card stops its timer: it stays until closed, like More > Controls.
 func set_help_full(full: bool) -> void:
 	help_full = full
-	help_label.text = HELP_TEXT if full else STARTER_TEXT
+	help_label.text = help_text(citizens) if full else STARTER_TEXT
 	help_more.text = "Fewer keys" if full else "More keys"
 	help_more.tooltip_text = "Back to the short list" if full else "Show every control"
 	if full:
@@ -455,6 +468,15 @@ func set_help_full(full: bool) -> void:
 func toggle_help() -> void:
 	if not close_help():
 		show_help(0.0)
+
+## v021-simp-names: cit_ui says when the world's citizens flip, so the full list names slot 6 / G right.
+func set_citizens(on: bool) -> void:
+	if citizens == on:
+		return
+	citizens = on
+	if help_full:
+		help_label.text = help_text(citizens)
+		_place_help()
 
 ## Hides the card. True if it was up on screen (so Esc stops there).
 func close_help() -> bool:

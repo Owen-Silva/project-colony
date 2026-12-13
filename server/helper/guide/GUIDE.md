@@ -31,29 +31,30 @@ Families, trade, civilizations and the economy are the same on every difficulty.
 
 ## Controls and menus
 
-The controls card (More > Controls) shows:
-    WASD/arrows move  Shift sneak
+The controls card (More > Controls) shows (the card itself names slot 6 for the world: Economy, or with citizens on Government plus Y for the Economy window):
+    MOVE
+    WASD/arrows walk  Shift sneak
     Ctrl / double-tap W sprint
     Left click (hold): gather, attack
-    (on your building: take it down)
-    Right click: place / open
-    1-9 menus (map: squads):
-    1 Build  2 Command mode  3 Map
-    4 People  5 Tech  6 Economy
-    7 Trade  8 Army  9 More
-    E Build  V Command mode  M Map
-    R Tech  G Economy  N minimap
-    Tab People, hold: player list
-    Q empty hand  Del cancel site
-    F / wheel: off-hand building
-    Ctrl+wheel/F5 zoom  B waypoint
-    Map: C home  H you  P power
-    Squads: click, right click order
-    Shift queue, right-drag a line
-    T or / console  Esc menu
     Z sleep  P pause  - / = speed
-    F1 hide HUD  F2 shot  O owners
-    F3 debug  F4 ask the helper
+    BUILD
+    E pick a building  Q empty hand
+    Right click: place / open
+    F / wheel: off-hand  Del: cancel
+    MENUS
+    1 Build  2 Command mode (V)
+    3 Map (M)  4 People (Tab)
+    5 Tech (R)  6 Economy (G)
+    (citizens: 6 / G Government,
+    Y the Economy window)
+    7 Trade  8 Army  9 More
+    T or / console  Esc menu
+    F4 ask the helper  F1 hide HUD
+    MAP
+    N minimap  B waypoint  O owners
+    C home  H you  P power
+    1-9 squads, right click orders
+    Ctrl+wheel or F5 zoom  F2 shot
 In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.
 
 The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:
@@ -62,10 +63,10 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 3 Map: also M
 - 4 People: also Tab
 - 5 Tech: also R
-- 6 Economy: locked (hint "Research Civics, build the Town Hall, then sign the town charter there") until the town is chartered; key G is the same as 6
+- 6 Economy: locked (hint "Research Civics, build the Town Hall, then sign the town charter there") until the town is chartered; key G is the same as 6. With citizens on, slot 6 and G open the Government screen instead, and Y (or the Government screen's "Economy (Y)" button) opens the Economy window
 - 7 Trade: locked (hint "Meet another civilization to trade") until you meet another civilization
 - 8 Army: the Army screen: Recruit, Squads, Supply, Raids, Relations and Defences tabs (see Army)
-- 9 More: Options, Save, Controls, Console (T), Overview
+- 9 More: Options, Save, Controls, Ask the helper (F4), Console (T), Overview
 More > Overview opens the colony overview. Key 4 or Tab opens the People screen: with citizens off that is the colony overview itself; with citizens on it is the families list, and its "Colony overview" button opens the colony overview too. The overview's footer says "Tab or Esc to close" (with citizens on: "Tab or Esc to close. Tab again opens People.").
 In a sandbox world every slot opens (a slot whose screen does not exist yet says "Arrives in a later update").
 
@@ -239,7 +240,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 ## Citizens worlds: families, the government, crews and laws
 
 - New survival worlds have a setting "Self-running citizens: On/Off" on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.
-- With citizens on, menu slot 6 is Government (key G); its tabs are: Laws, Works crew, Priorities, Petitions, Bounties, Stockpile, Economy. Its Economy tab opens the Economy window after the town charter. With citizens off, slot 6 is Economy as described under Controls.
+- With citizens on, menu slot 6 is Government (key G); its tabs are: Laws, Works crew, Priorities, Petitions, Bounties, Stockpile, Economy. Its Economy tab, its title row's "Economy (Y)" button and the Y key open the Economy window after the town charter (before it, Y says what unlocks it). With citizens off, slot 6 is Economy as described under Controls.
 - Landing laws: a new citizens world shows a "Landing laws" card once, with three choices: Common camp (rations: everyone eats public food first; levy 40%; shelter grant on); Balanced (rations: public food if a family runs out; levy 15%; shelter grant on); Free families (rations: no public food; levy 5%; shelter grant off). Esc or closing keeps Balanced, which is the default. The same three are the Quick set row of the Laws tab.
 
 Public and private:
@@ -402,7 +403,7 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 
 ## Economy (stage 4)
 
-- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Research Civics, build the Town Hall, then sign the town charter there". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press "Sign the town charter", then "Sign it" (or "Not yet"). Signing can't be undone. With fewer than 60 people it warns that businesses start slowly (60 or more is better), but you can still sign. Without a finished Town Hall the charter is refused ("Build the Town Hall first: the charter is signed there." or "Finish the Town Hall first: the charter is signed there."). After signing, the panel names the new money and points to the Economy menu (G).
+- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says "Research Civics, build the Town Hall, then sign the town charter there". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press "Sign the town charter", then "Sign it" (or "Not yet"). Signing can't be undone. With fewer than 60 people it warns that businesses start slowly (60 or more is better), but you can still sign. Without a finished Town Hall the charter is refused ("Build the Town Hall first: the charter is signed there." or "Finish the Town Hall first: the charter is signed there."). After signing, the panel names the new money and points to the Economy menu (G); with citizens on, to the Economy window (Y, or Government > Economy).
 - With citizens on (self-running families), signing hands the town to the economy: "Signing the charter turns each family's workplace into its own business and pays the families for their stored goods in money; the economy then takes over rations, the levy and bounties." Each family workplace keeps its workers as the family's business (the town shows one worker per 5 in the economy, up to the building's places); homes stay with their families; public buildings stay public. The Government screen's rations, levy, shelter grant and bounties are refused after that: use the Economy menu's benefits, taxes and subsidies. In a sandbox world with citizens off the charter needs no Town Hall, and a "Developed town" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once.
 - The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as 5 citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin.
 - Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.

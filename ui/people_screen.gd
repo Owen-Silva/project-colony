@@ -27,7 +27,9 @@ const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const LOG_SHOWN := 2
 const WORK_LINES := 5               # lane v021-J4: the Work row's member lines (the tooltip has them all)
-const PLAN_LINES := 2               # polish-1210b: the Plan row wraps to this many lines (the tooltip has it all)
+## v021-simp-names (simplicity review fix 7): plain row names; the node names (Row_plan, D_goods, ...) stay.
+const ROW_HEADS := {"plan": "Doing next", "goods": "Stock", "owns": "Buildings"}
+const PLAN_LINES := 2               # polish-1210b: the "Doing next" row wraps to this many lines (the tooltip has it all)
 ## What a job id means in a sentence (DC.Job: none, work, gather, build, crew). Job.NONE = "resting" (lane fix-screens:
 ## the family's review "rests: needs met"; the HUD's "(N resting)" counts the same people, ColonyHud.idle_parts).
 const JOB_WORDS := ["resting", "working at their buildings", "gathering by hand", "building", "in the works crew"]
@@ -138,7 +140,8 @@ func _build_detail() -> void:
 	for k in ["members", "home", "doing", "work", "plan", "petition", "goods", "owns"]:
 		var r := EUI.hbox(detail, 4)
 		r.name = "Row_" + k
-		var head := EUI.cell(r, k.capitalize(), 50)
+		var head := EUI.cell(r, String(ROW_HEADS.get(k, k.capitalize())), 56)   # 56: "Doing next" whole
+		head.name = "H_" + k
 		var v := EUI.label(r, "")
 		v.name = "D_" + k
 		v.clip_text = true
@@ -166,10 +169,9 @@ func _build_detail() -> void:
 			v.max_lines_visible = PLAN_LINES
 			v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 			head.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-			# polish-1210c: and one line tall at the top of the row, so "Plan" reads on the first line like the other
+			# polish-1210c: and one line tall at the top of the row, so "Doing next" reads on the first line like the other
 			# headings (filling the 2-line row, it was drawn centred between the lines).
 			head.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-			head.name = "H_plan"
 		d[k] = v
 	var g := EUI.grid(detail, 6, 2)
 	g.name = "Needs"
@@ -382,10 +384,11 @@ func _fill_detail(c: Dictionary) -> void:
 			if String(pair[1]) == "":
 				EUI.note(why_box, String(pair[0])).add_theme_color_override(&"font_color", DIM_TEXT)   # the "Day N" row
 				continue
-			# the hover is "Day N HH:MM <whole line><scores>" (a trimmed "..." row's full text), on the HUD clock
+			# the hover is "Day N HH:MM <whole line><scores>", on the HUD clock. v021-simp-names: the line wraps (it was
+			# cut with "..." and the reason was lost); no clip / overrun, or an autowrapped label reports one line.
 			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
-			l.clip_text = true
-			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 ## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
 static func family_work(sim, hid: int) -> String:
