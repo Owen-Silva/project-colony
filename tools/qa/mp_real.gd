@@ -1018,7 +1018,7 @@ func _guest_world_name() -> void:
 	if main.hud_survival != null and main.hud_survival.help.is_visible_in_tree():
 		await qa.tap(KEY_ESCAPE)
 	await clear_ui()
-	var fo := main.get_viewport().gui_get_focus_owner()
+	var fo: Control = main.get_viewport().gui_get_focus_owner()
 	if fo != null:
 		note("Tab: releasing focus from %s" % fo.name)
 		fo.release_focus()
