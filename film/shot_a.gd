@@ -133,6 +133,7 @@ func _toon(ramp: Array, seam := 0.0) -> ShaderMaterial:
 	m.set_shader_parameter("key_dir", KEY)
 	m.set_shader_parameter("seam_step", seam)
 	m.set_shader_parameter("flash_pos", FLASH_POS)
+	m.set_shader_parameter("f0", P.FIRE[0])
 	m.set_shader_parameter("f1", P.FIRE[1])
 	m.set_shader_parameter("f2", P.FIRE[2])
 	m.set_shader_parameter("f3", P.FIRE[3])
@@ -214,7 +215,7 @@ func _build_fleet() -> void:
 	_add_ship("ours", Vector3(6, -1, 0), 1.0, 0.0, 0.0, true)
 	_add_ship("shuttle", Vector3(-6, 3, -12), 0.9, 0.05, 0.1, true)
 	_add_ship("hauler", Vector3(18, 7, -26), 1.1, -0.02, -0.04, true, 2)
-	_add_ship("ark", Vector3(-22, -12, -90), 1.0, 0.02, 0.02, true)
+	_add_ship("ark", Vector3(-22, -12, -90), 1.0, 0.42, 0.05, true)
 	var placed: Array = [Vector3(-5, -2.5, 56), Vector3(5, 5, 44), Vector3(6, -1, 0), Vector3(-6, 3, -12),
 		Vector3(18, 7, -26), Vector3(-22, -12, -90)]
 	var rng := RandomNumberGenerator.new()
@@ -224,11 +225,13 @@ func _build_fleet() -> void:
 	while n < 40 and tries < 4000:
 		tries += 1
 		var z := rng.randf_range(-820.0, -45.0)
-		var spread := 16.0 + absf(z) * 0.055
-		var p := Vector3(rng.randf_range(-spread, spread) + 4.0, rng.randf_range(-spread, spread) * 0.42, z)
+		# a loose convoy: the spread widens with distance and leans right so the far ships fill the frame
+		# instead of piling up at the vanishing point
+		var sx := 18.0 + absf(z) * 0.2
+		var p := Vector3(rng.randf_range(-sx, sx) + 4.0 + absf(z) * 0.1, rng.randf_range(-1.0, 1.0) * (6.0 + absf(z) * 0.075), z)
 		var ok := true
 		for q in placed:
-			if p.distance_to(q) < 15.0 + absf(z) * 0.01:
+			if p.distance_to(q) < 15.0 + absf(z) * 0.04:
 				ok = false
 				break
 		if not ok:
@@ -236,11 +239,11 @@ func _build_fleet() -> void:
 		placed.append(p)
 		var roll := rng.randf()
 		var kind := "hauler"
-		if roll < 0.2:
+		if roll < 0.1:
 			kind = "ark"
 		elif roll < 0.55:
 			kind = "shuttle"
-		_add_ship(kind, p, rng.randf_range(0.85, 1.25), rng.randf_range(-0.06, 0.06), rng.randf_range(-0.12, 0.12),
+		_add_ship(kind, p, rng.randf_range(0.85, 1.25), rng.randf_range(-0.06, 0.06) + (0.35 if kind == "ark" else 0.0), rng.randf_range(-0.12, 0.12),
 			z > -160.0, rng.randi_range(0, 2))
 		n += 1
 	print("SHOT_A: ships=%d" % n)
@@ -292,7 +295,7 @@ func _flash_state(tt: float) -> Vector4:
 	var k := clampf((tt - 7.27) / 0.9, 0.0, 1.0)
 	var e := 1.0 - pow(1.0 - k, 3.0)
 	var rad := lerpf(1.2, 15.0, e) + maxf(0.0, tt - 8.17) * 9.0
-	var wash := clampf((tt - 7.6) / 1.3, 0.0, 1.0) * 0.75
+	var wash := clampf((tt - 7.6) / 1.3, 0.0, 1.0)
 	var hull := clampf((tt - 7.27) / 0.55, 0.0, 1.0)
 	return Vector4(1.0, rad, wash, hull)
 

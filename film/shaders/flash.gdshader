@@ -16,12 +16,13 @@ void fragment() {
 	vec2 dv = lp + 0.5 - fpos;
 	float r = length(dv);
 	float th = bayer4(lp) - 0.5;
-	float g = amt * rad / (r + 0.6);
+	float g = amt * pow(rad / (r + 0.6), 1.35);
 	// four-point flare: long thin horizontal streak, shorter vertical one
 	float hx = amt * max(0.0, 1.0 - abs(dv.y) / (0.6 + rad * 0.06)) * rad * 3.2 / (abs(dv.x) + 2.0);
 	float vy = amt * max(0.0, 1.0 - abs(dv.x) / (0.6 + rad * 0.04)) * rad * 1.6 / (abs(dv.y) + 2.0);
 	float v = max(g, max(hx, vy));
-	v += wash * clamp(1.0 - r / 520.0, 0.0, 1.0) * 0.5;
+	float wr = clamp(1.0 - r / 420.0, 0.0, 1.0);
+	v += wash * wr * wr * 0.3;
 	v *= 1.0 + th * 0.55;
 	vec3 col;
 	float a = 1.0;

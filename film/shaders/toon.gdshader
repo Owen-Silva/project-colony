@@ -15,6 +15,7 @@ uniform vec3 key_dir = vec3(-0.66, 0.75, 0.06);
 uniform float seam_step = 0.0;
 uniform vec3 flash_pos = vec3(0.0, 45.0, -900.0);
 uniform float flash_amt = 0.0;
+uniform vec4 f0 : source_color = vec4(0.478, 0.122, 0.165, 1.0);
 uniform vec4 f1 : source_color = vec4(0.83, 0.26, 0.17, 1.0);
 uniform vec4 f2 : source_color = vec4(0.95, 0.53, 0.18, 1.0);
 uniform vec4 f3 : source_color = vec4(1.0, 0.79, 0.29, 1.0);
@@ -46,12 +47,21 @@ void fragment() {
 			float s = fract(lpos.z / seam_step);
 			if (s < 0.06) l -= 0.5;
 		}
-		col = l > 0.6 ? c3.rgb : (l > 0.18 ? c2.rgb : (l > -0.3 ? c1.rgb : c0.rgb));
-		float fl = clamp(dot(n, normalize(flash_pos - wpos)) * 0.55 + 0.45, 0.0, 1.0) * flash_amt + d * 0.14;
-		if (fl > 0.8) col = f4.rgb;
-		else if (fl > 0.6) col = f3.rgb;
-		else if (fl > 0.43) col = f2.rgb;
-		else if (fl > 0.3) col = f1.rgb;
+		int b = l > 0.6 ? 3 : (l > 0.18 ? 2 : (l > -0.3 ? 1 : 0));
+		col = b == 3 ? c3.rgb : (b == 2 ? c2.rgb : (b == 1 ? c1.rgb : c0.rgb));
+		if (flash_amt > 0.0) {
+			// the flash keeps the cel bands but moves them onto the FIRE ramp: faces toward it one step
+			// brighter, side faces on the same step, faces away one METAL step darker (silhouette)
+			float fl = (dot(n, normalize(flash_pos - wpos)) * 0.5 + 0.5) * flash_amt + d * 0.14;
+			int fb = -1;
+			if (fl > 0.74) fb = b + 1;
+			else if (fl > 0.42) fb = b;
+			if (fb >= 0) {
+				col = fb >= 4 ? f4.rgb : (fb == 3 ? f3.rgb : (fb == 2 ? f2.rgb : (fb == 1 ? f1.rgb : f0.rgb)));
+			} else if (flash_amt > 0.5 && b > 0) {
+				col = b == 3 ? c2.rgb : (b == 2 ? c1.rgb : c0.rgb);
+			}
+		}
 	}
 	ALBEDO = col;
 }
