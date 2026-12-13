@@ -19,6 +19,7 @@ const NetPorts = preload("res://tests/net_ports.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
+const Prewarm = preload("res://game/prewarm.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
@@ -130,6 +131,13 @@ func _step_join() -> void:
 	check("5e the row is up the frame the title is gone", ok and not hc.tick_shown.is_empty()
 		and hc._tick_view != null and hc._tick_view.is_visible_in_tree(),
 		"title_gone=%s goods %d" % [str(ok), hc.tick_shown.size()])
+	# The shipped prewarm cover (game/prewarm.gd: a still of the last frame, "Loading world...") sits over the world
+	# for its first frames; the shots wait for it to go so they show what the player then sees.
+	var cf := 0
+	while _cover_up() and cf < 1200:
+		await process_frame
+		cf += 1
+	print("FIXUP note %s prewarm cover up %d frames after the title hid" % [tag, cf])
 	await shot("join_row")
 	# 5d: the "You are" card, then the pause menu over it.
 	ok = await qa.until(_card_up, 8.0)
@@ -310,6 +318,12 @@ func _step_town() -> void:
 	await qa.tap(KEY_ESCAPE)
 	await qa.frames(6)
 	check("5f Esc closes the Economy window", not es.is_open())
+
+func _cover_up() -> bool:
+	for ch in main.get_children():
+		if ch.get_script() == Prewarm and ch.cover != null and is_instance_valid(ch.cover):
+			return true
+	return false
 
 func _card_up() -> bool:
 	var nb = main.hud.notice_box
