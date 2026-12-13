@@ -86,10 +86,16 @@ func scene_test_storage_rent_button(t) -> void:
 	t.check(UiApi.jobs_summary(s).contains(UiApi.storage_line(s)), "People summary carries the storage line")
 	m.overview.open(s)
 	var ov = m.overview.find_child("StorageRent", true, false)
+	var fp = ov.get_parent() if ov != null else null   # the Families card refreshes itself on a frame: none run here
+	while fp != null and not fp.has_method("shown_policy"):
+		fp = fp.get_parent()
+	if fp != null:
+		fp.refresh(s)
 	t.check(ov != null and ov.is_visible_in_tree() and String(ov.text) == UiApi.storage_line(s),
 		"Overview storage line = sim ('%s')" % (String(ov.text) if ov != null else "<none>"))
 	m.overview.close()
 	var cv = m.selection.cit_view
+	m.colony_view.update_sprites(0.0)   # no frames run here: draw the new store as a frame would (cit_view hangs marks on it)
 	cv.sync_now()
 	var rec = cv._builds.get(sb)
 	t.check(ViewApi.stores_for_rent(s).has(sb), "the store has room for rent")

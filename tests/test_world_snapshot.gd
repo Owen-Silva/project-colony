@@ -282,7 +282,7 @@ func test_world_snapshot_example(t) -> void:
 # --- Wage jobs (lane v021-J5) -----------------------------------------------------------------------------------------------
 
 const JOBS_PREFIXES := ["Jobs: people ", "Job mix: ", "Going wage (meals/day): ", "Schooled ", "Open posts ",
-	"Can't be staffed"]
+	"Can't be staffed", "Storage for rent "]
 
 ## A citizens world landed with the wage-jobs setting on or off, run a few hundred ticks.
 func _jobs_world(jobs: bool):
