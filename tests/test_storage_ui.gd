@@ -95,6 +95,7 @@ func scene_test_storage_rent_button(t) -> void:
 		"Overview storage line = sim ('%s')" % (String(ov.text) if ov != null else "<none>"))
 	m.overview.close()
 	var cv = m.selection.cit_view
+	m.colony_view.sim = s               # main._process hands colony_view the sim each frame; none ran here
 	m.colony_view.update_sprites(0.0)   # no frames run here: draw the new store as a frame would (cit_view hangs marks on it)
 	cv.sync_now()
 	var rec = cv._builds.get(sb)
