@@ -17,7 +17,7 @@ const ORG := Vector2i(16, 8)       # the frame's top-left inside the image (a ma
 const W := FW + 32
 const H := FH + 48
 const STAR := Vector2i(317, 77)    # the brightest star (frame px): straight up the line of the old man's finger
-const STAR_C := 9                  # its centre in the twinkle frames (19 x 19)
+const STAR_C := 13                 # its centre in the twinkle frames (27 x 27)
 const SEED := 6113
 const MOON := Vector2(-14.0, -22.0)   # the off-frame moon (old frame px), for the halo
 
@@ -192,27 +192,46 @@ static func _star_ok(tree: PackedByteArray, used: Dictionary, x: int, y: int) ->
 				return false
 	return true
 
-## One twinkle frame of the brightest star (19 x 19, centre STAR_C): a white-hot round core, a warm soft halo round
-## it, and four 1-px arms of `arm` px that fade out pixel by pixel.
+## One twinkle frame of the brightest star (27 x 27, centre STAR_C): a white-hot round core (5 px across), a soft warm
+## glow round it that fades out smoothly over 8 px, and four 1-px arms of `arm` px that fade out pixel by pixel.
+## Every layer is composited per pixel (no dither): the glow, then the arms, then the core on top.
 static func star(arm: int) -> Image:
 	var n := STAR_C * 2 + 1
 	var im := Image.create(n, n, false, Image.FORMAT_RGBA8)
 	var c := STAR_C
 	var warm := Color(1.0, 0.88, 0.62)
-	# the soft halo first (the core and arms paint over it)
-	for dy in range(-3, 4):
-		for dx in range(-3, 4):
+	for dy in range(-c, c + 1):
+		for dx in range(-c, c + 1):
 			var rr := Vector2(dx, dy).length()
-			if rr < 1.5 or rr > 3.3:
-				continue
-			im.set_pixel(c + dx, c + dy, Color(1.0, 0.80, 0.52, 0.34 * (1.0 - (rr - 1.5) / 2.0)))
-	for d in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
-		im.set_pixel(c + d.x, c + d.y, Color(1.0, 0.86, 0.60, 0.80))
-	im.set_pixel(c, c, Color(1.0, 0.99, 0.94))
-	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		im.set_pixel(c + d.x, c + d.y, Color(1.0, 0.96, 0.84))
-		im.set_pixel(c + d.x * 2, c + d.y * 2, warm)
-		for s in range(3, mini(arm, c) + 1):
-			var col := Color(warm.r, warm.g * 0.96, warm.b * 0.88, clampf(1.18 - 0.135 * s, 0.06, 1.0))
-			im.set_pixel(c + d.x * s, c + d.y * s, col)
+			var px := Color(0, 0, 0, 0)
+			# the wide soft glow (faint, warm) and the tighter warm halo
+			if rr <= 8.0:
+				var g := 1.0 - rr / 8.0
+				px = _over(px, Color(1.0, 0.76, 0.48, 0.26 * g * g))
+			if rr <= 4.6:
+				var h := 1.0 - smoothstep(1.5, 4.6, rr)
+				px = _over(px, Color(1.0, 0.82, 0.55, 0.42 * h))
+			# the four arms
+			var s := maxi(absi(dx), absi(dy))
+			if (dx == 0 or dy == 0) and s >= 3 and s <= mini(arm, c):
+				px = _over(px, Color(warm.r, warm.g * 0.96, warm.b * 0.88, clampf(1.18 - 0.09 * s, 0.06, 1.0)))
+			# the core: white-hot centre, a warm-white disc, a warm rim
+			if rr < 0.5:
+				px = Color(1.0, 0.99, 0.94)
+			elif rr < 1.5:
+				px = _over(px, Color(1.0, 0.97, 0.87) if rr < 1.1 else Color(1.0, 0.93, 0.76))
+			elif rr < 2.1:
+				px = _over(px, warm)
+			elif rr < 2.3:
+				px = _over(px, Color(warm.r, warm.g, warm.b, 0.55))
+			if px.a > 0.0:
+				im.set_pixel(c + dx, c + dy, px)
 	return im
+
+## `src` over `dst` (straight alpha).
+static func _over(dst: Color, src: Color) -> Color:
+	var a := src.a + dst.a * (1.0 - src.a)
+	if a <= 0.0:
+		return Color(0, 0, 0, 0)
+	var k := dst.a * (1.0 - src.a)
+	return Color((src.r * src.a + dst.r * k) / a, (src.g * src.a + dst.g * k) / a, (src.b * src.a + dst.b * k) / a, a)

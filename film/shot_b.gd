@@ -248,7 +248,7 @@ func _ready() -> void:
 	skm.set_shader_parameter("band", SKY_BAND)
 	sky_spr.material = skm
 	sky_layer.add_child(sky_spr)
-	for arm in [6, 8, 4]:
+	for arm in [9, 12, 6]:
 		star_frames.append(ImageTexture.create_from_image(SkyB.star(arm)))
 	star_spr = Sprite2D.new()
 	star_spr.centered = false
