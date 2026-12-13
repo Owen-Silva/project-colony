@@ -420,12 +420,11 @@ func flag_aft() -> void:
 	flat_row(Vector3(-3.5, 6.2, 24.0), Z, Y, -X, 11, 1.1, 0.55, 0.4, 0.04, 37)
 	flat_row(Vector3(-3.0, 6.2, 37.04), X, Y, Z, 5, 1.1, 0.55, 0.4, 0.04, 39)
 	box("dark", T(Vector3(0.5, 8.4, 34.0)), Vector3(0.25, 3.0, 0.25))
-	# radiator panels out from the engine block, aft of the window belt so they never hide it
-	box("dark", T(Vector3(0, -1.0, 59.0)), Vector3(52.0, 0.7, 1.0))
-	for sx in [-1.0, 1.0]:
-		box("solar", T(Vector3(sx * 19.5, -1.0, 59.0)), Vector3(11.0, 0.35, 13.0))
-		for k in 3:
-			box("dark", T(Vector3(sx * 19.5, -1.0, 54.5 + 4.5 * float(k))), Vector3(11.2, 0.6, 0.3))
+	# radiator panel on the starboard side only (seen from below, a port panel read as a dark slab over the hull)
+	box("dark", T(Vector3(13.0, -1.0, 59.0)), Vector3(26.0, 0.7, 1.0))
+	box("solar", T(Vector3(19.5, -1.0, 59.0)), Vector3(11.0, 0.35, 13.0))
+	for k in 3:
+		box("dark", T(Vector3(19.5, -1.0, 54.5 + 4.5 * float(k))), Vector3(11.2, 0.6, 0.3))
 	# fuel tanks slung under the flanks
 	for e in [Vector3(-10.0, -4.0, 0), Vector3(10.0, -4.0, 0)]:
 		loft("paint", Transform3D(Basis(), e), [[12.0, 0.0, 0.0], [13.5, 2.4, 2.4], [42.0, 2.4, 2.4], [43.5, 0.0, 0.0]], 8, PI / 8.0)
@@ -433,7 +432,7 @@ func flag_aft() -> void:
 	dish(Vector3(3.0, 6.0, 14.0), Vector3(-0.2, 1.0, 0.6), 1.8)
 	for e in [Vector3(0, 0, 0), Vector3(-6.5, 1.8, 0), Vector3(6.5, 1.8, 0), Vector3(-6.5, -1.8, 0), Vector3(6.5, -1.8, 0)]:
 		engine(e, 72.0, 78.0, 2.2, 3.4, 2.0, 1.6, 22.0)
-	lights.append([Vector3(-25.2, -1.0, 59.0), 0, 0.45])
+	lights.append([Vector3(-13.8, -1.0, 61.0), 0, 0.45])
 	lights.append([Vector3(25.2, -1.0, 59.0), 1, 0.45])
 	lights.append([Vector3(0.5, 10.1, 34.0), 2, 0.3])
 	lights.append([Vector3(0, 6.6, 60.0), 2, 0.4])

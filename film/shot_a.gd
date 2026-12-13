@@ -398,8 +398,9 @@ func _build_fleet() -> void:
 	# far specks along a few lanes, deep in the haze
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40
-	var lanes := [[Vector2(420, 190), Vector2(680, 175), 6], [Vector2(720, 120), Vector2(950, 150), 5],
-		[Vector2(800, 275), Vector2(950, 290), 3], [Vector2(470, 290), Vector2(640, 310), 5],
+	var lanes := [[Vector2(420, 190), Vector2(680, 175), 5], [Vector2(720, 120), Vector2(950, 150), 5],
+		[Vector2(800, 275), Vector2(950, 290), 3], [Vector2(470, 290), Vector2(640, 310), 4],
+		[Vector2(30, 400), Vector2(190, 440), 3],
 		[Vector2(300, 20), Vector2(600, 28), 3]]
 	for ln in lanes:
 		var a: Vector2 = ln[0]
