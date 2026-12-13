@@ -176,7 +176,7 @@ func _ready_to_act() -> bool:
 func _guest_present() -> bool:
 	var s = _sim()
 	for slot in ses.ls.roster:
-		var p := ses.ls.pid_of_slot(slot)
+		var p: int = ses.ls.pid_of_slot(slot)
 		if p > 0 and p < s.players.size() and bool(s.players[p].present):
 			return true
 	return false
@@ -299,7 +299,7 @@ func _ping() -> int:
 	if role == "client":
 		return int(ses.my_ping)
 	for slot in ses.ls.roster:
-		var p := ses.ls.pid_of_slot(slot)
+		var p: int = ses.ls.pid_of_slot(slot)
 		if p > 0:
 			return int(ses.ping_of(p))
 	return -1
