@@ -187,6 +187,27 @@ func engine(e: Vector3, z0: float, z1: float, r0: float, r1: float, glow_r: floa
 	glows.append([e + Vector3(0, 0, z1 + glow_r * 0.15), glow_r])
 	trails.append([e + Vector3(0, 0, z1 + 0.05), trail_w, trail_len])
 
+## Flagship engine (film-a7): a nozzle that reads at the flagship's size. A dark bell with an ink band round its
+## mouth, a flat aft lip, and an ink-walled recess down to a pale hot core ("eng2"). The glow (white centre) sits
+## inside the core and the trail leaves from it, so the bell's dark rim stays visible round the light.
+func nozzle(e: Vector3, z0: float, z1: float, r0: float, r1: float, trail_len: float) -> void:
+	var n := 12
+	var xf := Transform3D(Basis(), e)
+	var rc := r1 * 0.72
+	loft("dark", xf, [[z0, r0, r0], [z1 - 0.4, r1 * 0.97, r1 * 0.97, "ink"], [z1, r1, r1]], n, 0.0)
+	var mouth := e + Vector3(0, 0, z1)
+	var fwd := e + Vector3(0, 0, z1 - 1.0)
+	for j in n:
+		var a0 := TAU * float(j) / float(n)
+		var a1 := TAU * float(j + 1) / float(n)
+		var u0 := Vector3(cos(a0), sin(a0), 0.0)
+		var u1 := Vector3(cos(a1), sin(a1), 0.0)
+		quad("dark", mouth + u0 * r1, mouth + u1 * r1, mouth + u1 * rc, mouth + u0 * rc, fwd)
+	loft("ink", xf, [[z1, rc, rc], [z1 - 0.6, rc, rc]], n, 0.0, "", "eng2")
+	var gr := rc * 0.7
+	glows.append([e + Vector3(0, 0, z1 + gr * 0.15), gr])
+	trails.append([e + Vector3(0, 0, z1 + 0.05), rc * 0.8, trail_len])
+
 static func T(pos: Vector3, rot_z := 0.0, rot_x := 0.0) -> Transform3D:
 	var b := Basis(Vector3(0, 0, 1), rot_z) * Basis(Vector3(1, 0, 0), rot_x)
 	return Transform3D(b, pos)
@@ -440,8 +461,10 @@ func flag_aft() -> void:
 		loft("paint", Transform3D(Basis(), e), [[12.0, 0.0, 0.0], [13.5, 2.4, 2.4], [42.0, 2.4, 2.4], [43.5, 0.0, 0.0]], 8, PI / 8.0)
 		loft("dark", Transform3D(Basis(), e), [[26.0, 2.5, 2.5], [27.5, 2.5, 2.5]], 8, PI / 8.0)
 	dish(Vector3(3.0, 6.0, 14.0), Vector3(-0.2, 1.0, 0.6), 1.8)
-	for e in [Vector3(0, 0, 0), Vector3(-6.5, 1.8, 0), Vector3(6.5, 1.8, 0), Vector3(-6.5, -1.8, 0), Vector3(6.5, -1.8, 0)]:
-		engine(e, 72.0, 78.0, 2.2, 3.4, 2.0, 1.6, 22.0)
+	# five nozzles (film-a7) spaced so their bells no longer overlap; the centre one is the largest
+	nozzle(Vector3(0, 0, 0), 72.0, 77.0, 2.0, 2.7, 22.0)
+	for e in [Vector3(-6.2, 2.4, 0), Vector3(6.2, 2.4, 0), Vector3(-6.2, -2.4, 0), Vector3(6.2, -2.4, 0)]:
+		nozzle(e, 72.0, 77.0, 1.6, 2.2, 22.0)
 	lights.append([Vector3(-13.8, -1.0, 61.0), 0, 0.2])
 	lights.append([Vector3(25.2, -1.0, 59.0), 1, 0.45])
 	lights.append([Vector3(0.5, 10.1, 34.0), 2, 0.3])

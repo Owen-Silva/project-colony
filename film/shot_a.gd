@@ -49,6 +49,7 @@ const ARKB_YAW := -4.0
 const ARKB_S := 1.5
 const OURS_POS := Vector3(16, -3.5, -2)
 const OURS_FLASH_FLOOR := 0.6  # pass 4: ours sits far from the flash on screen but must still catch its light
+const ARKB_FLASH_FACE := 0.68  # film-a7: ark B's "_B" looks (toon.gdshader flash_face is 0.53)
 
 var lw := 1920               # output frame
 var lh := 1080
@@ -291,6 +292,12 @@ func _build_materials() -> void:
 		var mo: ShaderMaterial = mats[k].duplicate()
 		mo.set_shader_parameter("flash_floor", OURS_FLASH_FLOOR)
 		mats[k + "_O"] = mo
+	# "_B" = ark B (film-a7): its capital-ship looks with a little more flash light on the faces turned to the camera,
+	# so its flash-facing side warms a touch, as ours does. Only the near ark B uses them (built as variant 1).
+	for k in ["hull", "dark", "paint", "cargo", "solar", "red", "mark"]:
+		var mb: ShaderMaterial = (mats[k + "_L"] if mats.has(k + "_L") else mats[k]).duplicate()
+		mb.set_shader_parameter("flash_face", ARKB_FLASH_FACE)
+		mats[k + "_B"] = mb
 	lit_keys = mats.keys()
 	mats["win"] = _emis(P.FIRE[3])
 	mats["win2"] = _emis(P.FIRE[2])
@@ -298,6 +305,7 @@ func _build_materials() -> void:
 	mats["winoff"] = _emis(P.INK_SOFT)
 	mats["ink"] = _emis(P.INK)
 	mats["eng"] = _emis(P.ICE[3])
+	mats["eng2"] = _emis(P.ICE[2])   # the flagship nozzles' hot core round the glow (fleet.gd nozzle())
 
 func _glow_mat(r: float, flick: float) -> ShaderMaterial:
 	var k := "%.2f/%.2f" % [snappedf(r, 0.05), flick]
@@ -369,10 +377,13 @@ func _ship_mesh(kind: String, detail: bool, variant: int) -> Array:
 	var big := kind in CAPITAL
 	var fine := kind.begins_with("flag")
 	var own := kind == "ours"
+	var warm := kind == "ark_b" and variant == 1
 	for i in f.keys.size():
 		var key: String = f.keys[i]
 		if own and mats.has(key + "_O"):
 			key += "_O"
+		elif warm and mats.has(key + "_B"):
+			key += "_B"
 		elif fine and mats.has(key + "_F"):
 			key += "_F"
 		elif big and mats.has(key + "_L"):
@@ -463,9 +474,10 @@ func _build_fleet() -> void:
 	# Ark B, the Stack
 	var by := deg_to_rad(ARKB_YAW)
 	var bpos := _at_screen(ARKB_SCREEN.x, ARKB_SCREEN.y, ARKB_SCREEN.z)
-	_add_ship("ark_b", bpos, ARKB_S, by, 0.0, true, 0, null, 0.08)
+	_add_ship("ark_b", bpos, ARKB_S, by, 0.0, true, 1, null, 0.08)   # variant 1 = the "_B" looks
+	# the corvette above it flies ahead of the flash (film-a7: it used to cross the flash core in A_3)
 	_escorts(bpos, by, [["shuttle", Vector3(-30, 14, -50), 0.04, 0.08, 0], ["shuttle", Vector3(-24, -22, -14), -0.03, -0.06, 0],
-		["corvette", Vector3(-30, -24, 34), 0.02, 0.05, 1, 1.0], ["corvette", Vector3(-10, 22, 40), -0.02, -0.08, 2, 1.0]])
+		["corvette", Vector3(-30, -24, 34), 0.02, 0.05, 1, 1.0], ["corvette", Vector3(-10, 24, -20), -0.02, -0.08, 2, 1.0]])
 	# ours, closest to camera
 	_add_ship("ours", OURS_POS, 1.0, 0.0, 0.0, true, 0, null, 0.15)
 	# a third capital far off, fading into the nebula
@@ -476,10 +488,11 @@ func _build_fleet() -> void:
 		var yaw := deg_to_rad(float(m[3]))
 		_add_ship("hauler", p, 1.0, yaw, 0.04 * sin(float(m[1])), true, 1, null, 0.12)
 		_escorts(p, yaw, [["shuttle", m[4], 0.03, -0.06, 0]])
-	# far specks along a few lanes, deep in the haze
+	# far specks along a few lanes, deep in the haze (film-a7: the second lane now runs left of the flash, under
+	# the flagship's trails, so no speck sits on the flash core)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40
-	var lanes := [[Vector2(420, 190), Vector2(680, 175), 5], [Vector2(720, 120), Vector2(950, 150), 5],
+	var lanes := [[Vector2(420, 190), Vector2(680, 175), 5], [Vector2(580, 120), Vector2(740, 110), 5],
 		[Vector2(800, 275), Vector2(950, 290), 3], [Vector2(470, 290), Vector2(640, 310), 4],
 		[Vector2(30, 400), Vector2(190, 440), 3],
 		[Vector2(300, 20), Vector2(600, 28), 3]]
