@@ -11,14 +11,19 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
 bad=0
+# Two towns: wage jobs on (cases a + b; the charter founds companies from the town's jobs) and off (case a with no
+# company at all, so the hidden Businesses tab is seen in the real window).
 for R in ${SIMPECON_RES:-1280x720}; do
-	echo "== $R simp_econ"
-	timeout ${SIMPECON_TIMEOUT_S:-1200} $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/simp_econ_qa.gd \
-		--no-title -- --out=shots --tag=$R > simpecon_$R.log 2>&1
-	echo "exit $?"
-	grep -E "SIMPECON|SCRIPT ERROR|Parse Error|ERROR:" simpecon_$R.log | grep -v "^SIMPECON SHOT" | head -200
-	grep -A3 -E "SCRIPT ERROR|Parse Error" simpecon_$R.log | head -40
-	if ! grep -q "SIMPECON SUMMARY res=$R .*fail=0 .*errors=0" simpecon_$R.log; then bad=1; fi
+	for J in 1 0; do
+		T=$R; [ $J = 0 ] && T=${R}_nojobs
+		echo "== $T simp_econ"
+		timeout ${SIMPECON_TIMEOUT_S:-1200} $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/simp_econ_qa.gd \
+			--no-title -- --out=shots --tag=$T --jobs=$J > simpecon_$T.log 2>&1
+		echo "exit $?"
+		grep -E "SIMPECON|SCRIPT ERROR|Parse Error|ERROR:" simpecon_$T.log | grep -v "^SIMPECON SHOT" | head -200
+		grep -A3 -E "SCRIPT ERROR|Parse Error" simpecon_$T.log | head -40
+		if ! grep -q "SIMPECON SUMMARY res=$T .*fail=0 .*errors=0" simpecon_$T.log; then bad=1; fi
+	done
 done
 ls shots | head -100
 [ $bad = 0 ] && echo "SIMPECON GATE OK" || echo "SIMPECON GATE BAD"

@@ -46,6 +46,7 @@ var errs := Errs.new()
 var counts := {"PASS": 0, "FAIL": 0, "SKIP": 0}
 var nshot := 0
 var last_shot := ""
+var jobs := true                         # --jobs=0: a wage-jobs-off town (no companies at the charter): case a only
 
 func _initialize() -> void:
 	OS.add_logger(errs)
@@ -54,6 +55,8 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a.begins_with("--tag="):
 			tag = a.substr(6)
+		elif a == "--jobs=0":
+			jobs = false
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -145,7 +148,7 @@ func srect(c: Control) -> Rect2:
 
 func _run() -> void:
 	await _frames(30)
-	HostColony.jobs_new_worlds = true
+	HostColony.jobs_new_worlds = jobs
 	s = T._town(T.SEED)
 	HostColony.jobs_new_worlds = false
 	var c = s.colony
@@ -167,10 +170,11 @@ func _run() -> void:
 		str(Charter.chartered(c))])
 	await ff(Defs.DAY_TICKS / 4)
 	await sign_charter()
-	case_id = "a"
+	case_id = "a" if jobs else "a-nojobs"
 	await case_a()
-	case_id = "b"
-	await case_b()
+	if jobs:
+		case_id = "b"
+		await case_b()
 	print("SIMPECON SUMMARY res=%s pass=%d fail=%d skip=%d errors=%d shots=%d" % [tag, counts.PASS, counts.FAIL,
 		counts.SKIP, errs.count, nshot])
 	quit(0 if counts.FAIL == 0 and errs.count == 0 else 1)
@@ -316,8 +320,15 @@ func case_a() -> void:
 		((snap.get("officials", {}) as Dictionary).get("candidates", []) as Array).size(), str(_any_filled(snap))])
 	check(not e.tab_shown("exchange"), "Exchange tab", "hidden before any listing",
 		"shown=%s content=%s" % [str(e.tab_shown("exchange")), str(EUI.tab_has_content(snap, "exchange"))], sh)
-	check(not e.tab_shown("business"), "Businesses tab", "hidden before any company",
-		"shown=%s content=%s" % [str(e.tab_shown("business")), str(EUI.tab_has_content(snap, "business"))], sh)
+	var nf := _companies(snap)
+	if jobs and nf > 0:
+		# A wage-jobs town: the charter itself turns the town's jobs into companies (sim/econ/econ.gd charter seeding),
+		# so there IS a business from day 1 and the tab must show. The hidden state is the --jobs=0 run's row.
+		check(e.tab_shown("business"), "Businesses tab", "shown: the charter founded %d companies from the town's jobs" % nf,
+			"shown=%s" % str(e.tab_shown("business")), sh)
+	else:
+		check(nf == 0 and not e.tab_shown("business"), "Businesses tab", "hidden before any company",
+			"companies=%d shown=%s" % [nf, str(e.tab_shown("business"))], sh)
 	var cands := ((snap.get("officials", {}) as Dictionary).get("candidates", []) as Array).size()
 	if _any_filled(snap):
 		row("FAIL", "Officials tab", "a fresh town has no official", "an office is already filled", sh)
@@ -344,6 +355,13 @@ func case_a() -> void:
 	check(es().current == "overview", "reopen", "every open lands on Overview (was on the last tab)", "current=%s" % es().current,
 		await shot("reopen_overview"))
 	await close_econ()
+
+func _companies(snap: Dictionary) -> int:
+	var n := 0
+	for v in (snap.get("firms", {}) as Dictionary).get("status", []):
+		if int(v) != DE.FS_FREE:
+			n += 1
+	return n
 
 func _any_filled(snap: Dictionary) -> bool:
 	for r in (snap.get("officials", {}) as Dictionary).get("roles", []):
