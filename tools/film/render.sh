@@ -7,6 +7,10 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 SHOTS=${*:-A B}
+export COLONY_PREWARM=0
+# Movie Maker records at the project's viewport size (1280x720) whatever --resolution says, so the runner gets a
+# throwaway override.cfg (never committed) that makes the base viewport 1920x1080: frames come out native 1080p.
+printf '[display]\n\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\n' > override.cfg
 mkdir -p film_out/stills
 [ -f film_out/import.log ] || timeout 600 $G --headless --path . --import >film_out/import.log 2>&1
 echo "FILM: import rc=$? ($(grep -c "ERROR" film_out/import.log) error lines)"
@@ -16,7 +20,7 @@ for S in $SHOTS; do
 	s=$(echo "$S" | tr 'A-Z' 'a-z')
 	case $S in
 		A) STILLS="60 165 262" ;;
-		B) STILLS="70 165 250" ;;
+		B) STILLS="150 270 405 585 501" ;;   # B_4: on the sky (19.5 s); B_5: mid-dissolve (16.7 s)
 		*) STILLS="30 120 210" ;;
 	esac
 	FR=/tmp/film_$s
@@ -27,10 +31,13 @@ for S in $SHOTS; do
 		--resolution 1920x1080 --fixed-fps 30 --write-movie "$FR/f.png" "res://film/shot_$s.tscn" >"$LOG" 2>&1
 	RC=$?
 	T1=$(date +%s.%N)
+	# a shot that boots the real game first prints SHOT_SKIP=<frames>: those frames (boot, warm-up) are dropped
+	SKIP=$(grep -m1 -oE "^SHOT_SKIP=[0-9]+" "$LOG" | cut -d= -f2)
+	if [ -n "$SKIP" ] && [ "$SKIP" -gt 0 ]; then ls "$FR"/*.png 2>/dev/null | sort | head -n "$SKIP" | xargs -r rm -f; fi
 	N=$(ls "$FR"/*.png 2>/dev/null | wc -l)
 	SECS=$(awk -v a="$T0" -v b="$T1" 'BEGIN{printf "%.1f", b - a}')
 	PER=$(awk -v s="$SECS" -v n="$N" 'BEGIN{printf "%.1f", s / (n / 30.0 + 0.0001)}')
-	echo "FILM: shot $S rc=$RC frames=$N render_s=$SECS render_s_per_film_s=$PER"
+	echo "FILM: shot $S rc=$RC frames=$N skipped=${SKIP:-0} render_s=$SECS render_s_per_film_s=$PER"
 	grep -E "^SHOT_" "$LOG"
 	ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
 	echo "FILM: shot $S script_errors=$ERRS"
