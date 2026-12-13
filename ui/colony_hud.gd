@@ -1323,7 +1323,7 @@ static func jobs_lines(sim, b: Dictionary) -> String:
 ## cit_store command, host-authoritative like the + / - (the rent goes to the public stockpile). Only with wage jobs
 ## on and before the charter (after it every good is the town's). The words follow the sim's listing.
 func _show_rent(sim, b: Dictionary, jobs: bool) -> void:
-	var show := jobs and b.done and int(b.get("own", 0)) == 0 and PrivStore._is_store_kind(String(b.kind)) \
+	var show: bool = jobs and bool(b.done) and int(b.get("own", 0)) == 0 and PrivStore._is_store_kind(String(b.kind)) \
 		and not bool(UiApi.cit(sim).chartered)
 	if rent_store.visible != show:
 		rent_store.visible = show
