@@ -779,6 +779,7 @@ func _round_trip(slots: Array) -> void:
 	if err != "":
 		_stop("Could not reload the world for a new player: " + err)
 		return
+	s2.sleep_note = sim.sleep_note   # lane v021-sleepvote: view-only (unsaved, unhashed); keeps the "Someone joined." toast
 	sim.net_out = null
 	_attach(s2)
 	reloaded.emit(s2)
