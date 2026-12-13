@@ -340,7 +340,7 @@ func _poll_host() -> void:
 			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
 		_next_peer += 1
 	var now := Time.get_ticks_msec()
-	var gap := now - _polled_ms if _polled_ms > 0 else 0   # (diagnostics) this host's own frame gap
+	var gap: int = (now - _polled_ms) if _polled_ms > 0 else 0   # (diagnostics) this host's own frame gap
 	_polled_ms = now
 	for id in _peers.keys():
 		if not _peers.has(id):   # dropped while handling another peer (same key reconnected)
@@ -364,7 +364,7 @@ func _poll_host() -> void:
 		while st == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
 			var pkt := ws.get_packet()
 			if int(p.get("snap_ms", 0)) > 0 and not bool(p.get("heard", false)):
-				p.heard = true
+				p["heard"] = true
 				_log("first word from %s %d ms after its world was sent (silent %d ms in all)" % [String(p.name),
 					now - int(p.snap_ms), now - int(p.seen)])
 			p.seen = now
@@ -1112,8 +1112,8 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 			_sys_out(int(p.pid), "join", "joined")
 		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d, heard %d ms ago" % [p.name, " again (desync)" if again else "",
 			raw.size() / 1024, z.size() / 1024, turn, Time.get_ticks_msec() - int(p.seen)])
-		p.snap_ms = Time.get_ticks_msec()
-		p.heard = false
+		p["snap_ms"] = Time.get_ticks_msec()
+		p["heard"] = false
 
 func _queue(id: int, pkt) -> void:
 	_peers[id].q.append(pkt)
