@@ -317,7 +317,7 @@ func _ready() -> void:
 	break_fx.setup(colony_view, objects, ysort)
 	ground_items = preload("res://game/ground_items_layer.gd").new()   # lane hauling: piles + carriers (view only)
 	ground_items.setup(self)
-	ground_items.hide_trunk = func(t: Vector2i) -> bool: return break_fx.handle_at(t) != 0   # hauling <-> breakfx: a falling tree owns its tile until it lands
+	ground_items.hide_trunk = func(t: Vector2i) -> bool: return break_fx.owns_tree(t)   # hauling <-> breakfx: a falling tree owns its tile until it lands
 	break_fx.felled.connect(func(t: Vector2i, h: int) -> void: break_fx.release(h); ground_items.refresh_tile(t))
 	camera = Camera2D.new()
 	world_root.add_child(camera)
