@@ -40,6 +40,11 @@ static func _put(im: Image, ok: Callable, x: int, y: int, c: Color) -> void:
 	else:
 		im.set_pixel(ix, iy, im.get_pixel(ix, iy).blend(c))
 
+## Clean-look thresholds (no ordered dither): small value-noise blobs, so two tones meet in soft clumps, never a
+## checkerboard.
+static func _n(x: int, y: int, k: int) -> float:
+	return Px.noise(x, y, SEED + 40 + k, 3.0)
+
 static func _shade(a: float) -> Color:
 	return Color(P.SHADOW.r, P.SHADOW.g, P.SHADOW.b, a)
 
@@ -66,22 +71,22 @@ static func _furrow(im: Image, ok: Callable) -> void:
 			var col := Color(0, 0, 0, 0)
 			match j:
 				0:
-					col = g[2] if grown else (sa[2] if Px.bayer(x, y) < 0.75 else sa[1])
+					col = g[2] if grown else (sa[2] if _n(x, y, 0) < 0.72 else sa[1])
 					if not grown and Px.rand01(x, y, SEED + 22) > 0.95:
 						col = sa[3]                  # a pebble on the crest catches the moon
 				1:
-					col = g[2] if grown else (sa[1] if Px.bayer(x, y) < 0.5 else d[3])
+					col = g[2] if grown else (sa[1] if _n(x, y, 1) < 0.55 else d[3])
 				2:
 					if not grown:
-						col = d[3] if Px.bayer(x, y) < 0.6 else d[2]
+						col = d[3] if _n(x, y, 2) < 0.6 else d[2]
 				_:
-					if not grown and Px.bayer(x, y) < 0.3:
+					if not grown and _n(x, y, 3) < 0.32:
 						col = d[2]
 			_put(im, ok, x, y, col)
 		# the far bank: an earth wall facing us, in its own shade (roots and grass hang over its top)
 		for y in range(top, f0):
 			var v := float(y - top) / float(wall)
-			var col: Color = d[1] if Px.bayer(x, y) > v * 1.3 else d[0]
+			var col: Color = d[1] if v + 0.4 * (_n(x, y, 4) - 0.5) < 0.45 else d[0]
 			if y - top < 2 and Px.noise(x, y, SEED + 5, 2.0) > 0.66:
 				col = g[1]
 			var r := Px.rand01(x, y, SEED + 6)
@@ -96,15 +101,13 @@ static func _furrow(im: Image, ok: Callable) -> void:
 		for y in range(f0, f1):
 			var v := float(y - f0) / float(span)
 			if Px.noise(x, y, SEED + 7, 6.0) > 0.72:
-				_put(im, ok, x, y, d[0] if Px.bayer(x, y) < 0.7 else d[1])
+				_put(im, ok, x, y, d[0] if _n(x, y, 5) < 0.7 else d[1])
 				_put(im, ok, x, y, _shade(0.35))
 				continue
 			if Px.rand01(x, y, SEED + 21) > 0.965:
 				_put(im, ok, x, y, _shade(0.30))  # a tuft of new grass, a little less in the dark
 				continue
-			var a := 0.58
-			if v > 0.72:
-				a = 0.58 if Px.bayer(x, y) < (1.0 - v) / 0.28 else 0.40     # easing up towards the near side
+			var a := lerpf(0.58, 0.40, smoothstep(0.72, 1.0, v))     # easing up towards the near side
 			_put(im, ok, x, y, _shade(a))
 		# the near side: a spoil ridge of turned earth, its crest lit, its face to us in shade, grown over in patches
 		for y in range(f1, bot + 4):
@@ -113,17 +116,17 @@ static func _furrow(im: Image, ok: Callable) -> void:
 			var col := Color(0, 0, 0, 0)
 			match j:
 				0:
-					col = g[2] if grown else (sa[2] if Px.bayer(x, y) < 0.7 else sa[1])
+					col = g[2] if grown else (sa[2] if _n(x, y, 6) < 0.7 else sa[1])
 					if not grown and Px.rand01(x, y, SEED + 23) > 0.95:
 						col = sa[3]
 				1:
-					col = g[2] if grown else (sa[1] if Px.bayer(x, y) < 0.5 else d[3])
+					col = g[2] if grown else (sa[1] if _n(x, y, 7) < 0.55 else d[3])
 				2:
-					col = g[1] if grown else (d[3] if Px.bayer(x, y) < 0.6 else d[2])
+					col = g[1] if grown else (d[3] if _n(x, y, 8) < 0.6 else d[2])
 				3:
-					col = g[1] if grown else (d[2] if Px.bayer(x, y) < 0.5 else d[1])
+					col = g[1] if grown else (d[2] if _n(x, y, 9) < 0.5 else d[1])
 				_:
-					col = _shade(0.28) if Px.bayer(x, y) < 0.5 else Color(0, 0, 0, 0)
+					col = _shade(0.14)
 			_put(im, ok, x, y, col)
 		# clods turned up along both lips
 		if Px.rand01(x, 1, SEED + 10) > 0.88:
@@ -147,24 +150,24 @@ static func _path(im: Image, ok: Callable) -> void:
 			var e := absf(float(y) - pc) / hw + 0.5 * (Px.noise(x, y, SEED + 14, 3.0) - 0.5)
 			if e > 1.15:
 				continue
-			if e > 0.82 and Px.bayer(x, y) < (e - 0.82) / 0.33:
-				continue                         # the grass creeps in at the edges
-			var col: Color = sa[2] if e < 0.6 or Px.bayer(x, y) < (0.82 - e) / 0.22 else sa[1]
+			if e > 0.98:
+				continue                         # the grass creeps in at the edges (ragged by e's noise)
+			var col: Color = sa[2] if e < 0.72 else sa[1]
 			if Px.noise(x, y, SEED + 15, 5.0) > 0.68:
-				col = sa[1] if Px.bayer(x, y) < 0.5 else d[3]     # worn, damp patches
-			elif e < 0.35 and Px.bayer(x, y) < 0.2:
+				col = sa[1] if Px.noise(x, y, SEED + 15, 5.0) < 0.80 else d[3]     # worn, damp patches
+			elif e < 0.35 and _n(x, y, 10) > 0.62:
 				col = sa[3]                      # the worn crown, packed pale
 			var r := Px.rand01(x, y, SEED + 16)
 			if r > 0.97:
 				col = sa[3]                      # pebbles catch the light
 			elif r < 0.03:
 				col = d[2]
-			elif e > 0.7 and float(y) > pc and Px.bayer(x, y) < 0.5:
+			elif e > 0.78 and float(y) > pc:
 				col = d[3]                       # the lower edge sits a little in shade
 			_put(im, ok, x, y, col)
 
-## The wreck's moon shadow on the ground, down and to the right of it: a soft core with a wide two-step dithered
-## penumbra all round, a ragged far side.
+## The wreck's moon shadow on the ground, down and to the right of it: a clean core with a short smooth edge (a
+## 3 art px alpha ramp, no dither) all round, a ragged far side.
 static func _shadow(im: Image, ok: Callable) -> void:
 	for x in range(18, 300):
 		var depth := 25.0 + 5.0 * (Px.noise(x, 21.0, SEED + 17, 24.0) - 0.5)
@@ -175,11 +178,5 @@ static func _shadow(im: Image, ok: Callable) -> void:
 			if fy > depth or float(x) < left or float(x) > right:
 				continue
 			var edge := minf(minf(float(x) - left, right - float(x)), depth - fy)
-			var a := 0.62
-			if edge < 3.0:
-				if Px.bayer(x, y) > edge / 3.0:
-					continue
-				a = 0.30
-			elif edge < 9.0:
-				a = 0.62 if Px.bayer(x, y) < (edge - 3.0) / 6.0 else 0.30
+			var a := 0.62 * clampf((edge + 1.0) / 4.0, 0.0, 1.0)
 			_put(im, ok, x, y, _shade(a))

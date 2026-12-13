@@ -28,8 +28,8 @@ const DecorShader = preload("res://film/b_decor.gdshader")
 const ObjShaderB = preload("res://film/b_objects.gdshader")
 
 const SEED := 20261227
-const ZOOM_WIDE := 3.0
-const ZOOM_CLOSE := 6.0
+const ZOOM_WIDE := 2.0               # the game's own default zoom: finer pixels than the old 3 / 6 cut
+const ZOOM_CLOSE := 3.0
 const SUB := 8                       # sim sub-units per world px
 const PAN := 220.0                   # world px the wide shot pans right, village -> wreck
 const CAM_WIDE := Vector2(43.0, -50.0)     # camera centre vs the wreck foot at the end of the pan (wreck right of centre)
@@ -48,11 +48,11 @@ const T_CHILD := [6.6, 10.4]
 const T_POINT := 10.5
 const T_OLD := [10.9, 14.0]
 const T_UP := [14.7, 18.6]           # he holds the point, then the camera drifts up his arm, past the treetops
-const T_SKY := [15.8, 17.6]          # the night sky sweeps in over the world, a narrow dithered front top-down
+const T_SKY := [15.8, 17.6]          # the night sky sweeps in over the world, a soft clean sweep top-down
 const T_END := 20.4                  # ~2.8 s on the sky and the brightest star
-const DRIFT := Vector2(24.0, -118.0) # world px the camera rises over T_UP (along his arm: up, a little right)
-const SLIDE := 16.0                  # sky px the sky settles by as the camera rises (slow parallax)
-const SKY_BAND := 0.12               # the sky's dissolve front: dithered band height, as a fraction of the frame
+const DRIFT := Vector2(36.0, -177.0) # world px the camera rises over T_UP (along his arm: up, a little right)
+const SLIDE := 32.0                  # sky px the sky settles by as the camera rises (slow parallax; 96 screen px)
+const SKY_BAND := 0.36               # the sky's sweep front: a smooth alpha ramp this tall, as a fraction of the frame
 
 # lamp posts along the street (foot, vs the wreck foot), and one at the stern by the engines
 const LAMPS := [Vector2(-2, 30), Vector2(-34, 10), Vector2(-112, 10), Vector2(-190, 10), Vector2(-268, 10), Vector2(-346, 10)]
@@ -122,7 +122,7 @@ class Speech extends Node2D:
 			draw_string(font, Vector2(box.position.x + 4.0 * k, roundf(base_y)), shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.UI_TEXT)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-## Chimney smoke, in the world (graded by the night like everything else): dithered puffs rising and drifting.
+## Chimney smoke, in the world (graded by the night like everything else): clean round puffs rising and drifting.
 class Smoke extends Node2D:
 	var puffs: Array = []           # ImageTexture by radius (index 0 unused)
 	var items: Array = []           # [pos, r, alpha]
@@ -248,7 +248,7 @@ func _ready() -> void:
 	skm.set_shader_parameter("band", SKY_BAND)
 	sky_spr.material = skm
 	sky_layer.add_child(sky_spr)
-	for arm in [3, 4, 2]:
+	for arm in [6, 8, 4]:
 		star_frames.append(ImageTexture.create_from_image(SkyB.star(arm)))
 	star_spr = Sprite2D.new()
 	star_spr.centered = false
@@ -670,7 +670,7 @@ func _kid_path(t: float) -> Array:
 	if t >= T_KID_SIT:
 		return [Props.SEAT_KID, Props.top_y(Props.SEAT_KID) + 1.5, "sit"]
 	if t < 3.0:        # running in over the grass to the foot of the earth heap
-		var x := lerpf(326.0, 272.0, clampf((t - 1.4) / 1.6, 0.0, 1.0))
+		var x := lerpf(384.0, 272.0, clampf((t - 0.7) / 2.3, 0.0, 1.0))     # from off the wide's right edge
 		return [x, float(Props.GROUND), "walk"]
 	if t < 3.9:        # up the heap
 		var x := lerpf(272.0, 237.0, (t - 3.0) / 0.9)
@@ -843,7 +843,7 @@ func late() -> void:
 	# fade from black
 	black.color.a = 1.0 if skip < 0 else clampf(1.0 - (t - 0.1) / (T_FADE - 0.1), 0.0, 1.0)
 
-## The last beat: the sky sweeps in from the top behind a narrow Bayer-dithered front while the camera rises, settling by a few sky px
+## The last beat: the sky sweeps in from the top behind a soft, clean alpha front while the camera rises, settling by a few sky px
 ## along his arm's line as it does; the brightest star sits on that line and twinkles.
 func _sky(t: float) -> void:
 	var k := 0.0 if skip < 0 else smoothstep(T_SKY[0], T_SKY[1], t)
@@ -861,9 +861,11 @@ func _sky(t: float) -> void:
 	skm.set_shader_parameter("t", t)
 	star_spr.texture = star_frames[[0, 1, 0, 2][int(t / 0.35) % 4]]
 	star_spr.position = Vector2(SkyB.STAR - Vector2i(SkyB.STAR_C, SkyB.STAR_C)) * SkyB.S + off
-	# the star lights once the band has fully passed it (it sits on solid sky, never inside the dither)
-	var star_low := (star_spr.position.y + (SkyB.STAR_C * 2 + 1) * SkyB.S) / float(SkyB.FH * SkyB.S)
-	star_spr.visible = front - SKY_BAND * 0.5 >= star_low
+	# the star fades in with the sky at its own row (the same ramp as the shader), a touch behind it
+	var star_mid := (star_spr.position.y + (SkyB.STAR_C + 0.5) * SkyB.S) / float(SkyB.FH * SkyB.S)
+	var sa := 1.0 - smoothstep(0.0, 1.0, (star_mid - front) / SKY_BAND + 0.5)
+	star_spr.visible = sa > 0.0
+	star_spr.modulate = Color(1, 1, 1, sa * sa)
 
 func _smoke(t: float) -> void:
 	smoke.items.clear()
@@ -882,7 +884,7 @@ func _smoke(t: float) -> void:
 		if not (s is Sprite2D) or not s.visible:
 			continue
 		var spr: Sprite2D = s
-		if spr.global_position.distance_to(camg) > 520.0:
+		if spr.global_position.distance_to(camg) > 700.0:
 			continue
 		var o: Vector2 = Vector2(aset.origin(key))
 		var w: float = spr.texture.get_width() if spr.texture != null else 0.0
@@ -925,7 +927,7 @@ func _animate(t: float) -> void:
 	# the child: runs in, climbs, walks along the hull, sits; looks up at grandpa when asking, then at the sky
 	var kp := _kid_path(t)
 	var mode: String = kp[2]
-	kid_spr.visible = t >= 1.4 or skip < 0
+	kid_spr.visible = t >= 0.7 or skip < 0
 	kid_spr.position = Vector2(kp[0], float(kp[1]) - g).round()
 	if mode == "sit":
 		var sw := 0

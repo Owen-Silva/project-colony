@@ -32,6 +32,11 @@ const VINE_WIN := [124, 194]
 const HATCH_X := 204
 const SEED := 4071
 
+## Clean-look threshold (replaces the 4x4 Bayer): value noise at a 2 px cell, so two tones meet in small irregular
+## clumps, never a checkerboard or a screen door.
+static func _th(x: int, y: int) -> float:
+	return Px.noise(x, y, SEED + 97, 2.0)
+
 # where the people sit and the lantern stands (image columns on the hull top)
 const SEAT_OLD := 146.0
 const SEAT_KID := 186.0
@@ -73,7 +78,7 @@ static func wreck() -> Dictionary:
 	idx.resize(W * H)
 	idx.fill(-1)
 	_engines(im)
-	# hull body: a lying cylinder lit by the moon from the top left; three plating tones; ordered dither
+	# hull body: a lying cylinder lit by the moon from the top left; three plating tones; clean bands, no dither
 	for x in range(XS, XN + 8):
 		var t := top_y(x)
 		var u := _u(x)
@@ -85,18 +90,17 @@ static func wreck() -> Dictionary:
 			var b := 0.78 * cos(th) + 0.42 * sin(th) - 0.10 * u
 			b += _plate(x, v)
 			b += (Px.noise(x, y, SEED, 5.0) - 0.5) * 0.08
-			b += (Px.bayer(x, y) - 0.5) * 0.08
 			var i := 0 if b < 0.40 else (1 if b < 0.63 else (2 if b < 0.86 else 3))
 			idx[y * W + x] = i
 			im.set_pixel(x, y, P.METAL[i])
-		# the moon's cool rim along the top (the moon is up to the left): a solid lit row, a second one dithered,
+		# the moon's cool rim along the top (the moon is up to the left): a solid lit row, a second one broken in clumps,
 		# stronger towards the stern
 		var ty := ceili(t)
 		if idx[ty * W + x] >= 0:
 			im.set_pixel(x, ty, P.METAL[4])
 		if idx[(ty + 1) * W + x] >= 0:
-			im.set_pixel(x, ty + 1, P.METAL[4] if Px.bayer(x, ty + 1) < 0.62 - 0.35 * u else P.METAL[3])
-		if idx[(ty + 2) * W + x] >= 1 and Px.bayer(x, ty + 2) < 0.30 - 0.22 * u:
+			im.set_pixel(x, ty + 1, P.METAL[4] if _th(x, ty + 1) < 0.62 - 0.35 * u else P.METAL[3])
+		if idx[(ty + 2) * W + x] >= 1 and _th(x, ty + 2) < 0.30 - 0.22 * u:
 			im.set_pixel(x, ty + 2, P.METAL[3])
 	_flange(im, idx)
 	# panel lines: two long seams and a vertical seam every 18 px, rivets lit beside them
@@ -131,7 +135,7 @@ static func wreck() -> Dictionary:
 			if rn > rt:
 				var deep := rn > rt + 0.05
 				im.set_pixel(x, y, (P.LEATHER[1] if deep else P.LEATHER[2]) if i >= 2 else (P.LEATHER[0] if deep else P.LEATHER[1]))
-			elif v > 0.74 and Px.bayer(x, y) < (v - 0.74) * 4.0:
+			elif v > 0.74 and _th(x, y) < (v - 0.74) * 4.0:
 				im.set_pixel(x, y, P.METAL[0] if Px.noise(x, y, SEED + 5, 3.0) > 0.5 else P.DIRT[0])
 	for wx in WINDOWS:
 		_window(im, wx, roundi(top_y(wx) + D * 0.33), VINE_WIN.has(wx))
@@ -204,7 +208,7 @@ static func in_band(x: int, y: int) -> bool:
 	return (y >= r.x and y < r.y) or (x >= BAND0 and x < BAND1)
 
 ## The orange band round the hull at the window line (the family ship's colour from Shot A): one continuous stripe,
-## faded by the years (the paint dithered towards a dull tan) and chipped to the metal in small flakes; the old
+## faded by the years (the paint mottled towards a dull tan) and chipped to the metal in small flakes; the old
 ## vertical band round the stern done the same way.
 static func _orange(im: Image, idx: PackedInt32Array) -> void:
 	for x in range(XS + 3, XN - 3):
@@ -230,10 +234,10 @@ static func _paint(im: Image, x: int, y: int, i: int, lit_edge: bool, dark_edge:
 		return
 	var k := mini(i + 1, 4)
 	var c: Color = P.ROOF[k]
-	if Px.bayer(x, y) < 0.30 + 0.25 * Px.noise(x, y, SEED + 8, 9.0):
+	if _th(x, y) < 0.30 + 0.25 * Px.noise(x, y, SEED + 8, 9.0):
 		c = P.LEATHER[clampi(k - 1, 1, 3)]          # faded
 	if lit_edge:
-		c = P.ROOF[mini(k + 1, 4)] if Px.bayer(x, y) < 0.6 else c
+		c = P.ROOF[mini(k + 1, 4)] if _th(x, y) < 0.6 else c
 	elif dark_edge or n > 0.74:
 		c = P.ROOF[maxi(k - 1, 0)]
 	im.set_pixel(x, y, c)
@@ -244,7 +248,7 @@ static func _flange(im: Image, idx: PackedInt32Array) -> void:
 	for x in range(XS - 3, XS + 3):
 		for y in range(ceili(t) + 1, GROUND + 2):
 			var v := (y + 0.5 - t) / D
-			var b := 0.70 * cos(v * PI * 0.92) + 0.35 * sin(v * PI * 0.92) - 0.12 + (Px.bayer(x, y) - 0.5) * 0.1
+			var b := 0.70 * cos(v * PI * 0.92) + 0.35 * sin(v * PI * 0.92) - 0.12
 			var i := 0 if b < 0.35 else (1 if b < 0.6 else 2)
 			if x == XS + 2:
 				i = 0
@@ -260,12 +264,12 @@ static func _bell(im: Image, tx: float, mx: float, cy: float, th: float, mh: flo
 		var hh := th + (mh - th) * (0.35 * k + 0.65 * k * k)
 		for y in range(floori(cy - hh), ceili(cy + hh)):
 			var v := (y + 0.5 - (cy - hh)) / (2.0 * hh)
-			var b := 0.95 - 1.15 * v - dark + (Px.bayer(x, y) - 0.5) * 0.14
+			var b := 0.95 - 1.15 * v - dark
 			if (floori(tx) - x) % 7 == 3:
 				b += 0.18                                  # cooling rings
 			var i := 3 if b > 0.66 else (2 if b > 0.38 else (1 if b > 0.08 else 0))
 			var c: Color = P.METAL[i]
-			if k > 0.62 and v > 0.45 and Px.bayer(x, y) < (k - 0.62) * 2.2:
+			if k > 0.62 and v > 0.45 and _th(x, y) < (k - 0.62) * 2.2:
 				c = P.LEATHER[0]                             # old scorch round the mouth
 			Px.put(im, x, y, c)
 	Px.ellipse(im, mx + 0.5, cy, 2.6, mh, P.METAL[1])
@@ -298,7 +302,7 @@ static func _fallen_bell(im: Image) -> void:
 	Px.poly(im, pts, P.METAL[1])
 	for x in range(int(cx) - 9, int(cx) + 10):
 		for y in range(int(gy) - 11, int(gy) - 1):
-			if im.get_pixel(x, y).a > 0.5 and x < cx - 2 and Px.bayer(x, y) < 0.6:
+			if im.get_pixel(x, y).a > 0.5 and x < cx - 2 and _th(x, y) < 0.6:
 				im.set_pixel(x, y, P.METAL[2])
 	Px.rect(im, int(cx) - 6, int(gy) - 5, 12, 1, P.METAL[2])
 	Px.ellipse(im, cx, gy - 12.0, 10.0, 2.6, P.METAL[2])
@@ -367,7 +371,7 @@ static func _fin(im: Image) -> void:
 	Px.poly(im, pts, P.METAL[2])
 	for x in range(50, 92):
 		for y in range(int(t) - 24, int(t) + 1):
-			if im.get_pixel(x, y) == P.METAL[2] and Px.bayer(x, y) < 0.35 and x < 64:
+			if im.get_pixel(x, y) == P.METAL[2] and _th(x, y) < 0.35 and x < 64:
 				im.set_pixel(x, y, P.METAL[1])
 	C._seg(im, Vector2(70, t - 17), Vector2(90, t), P.METAL[4])
 	C._seg(im, Vector2(68, t - 15), Vector2(86, t - 1), P.ROOF[3])
@@ -407,7 +411,7 @@ static func _breach(im: Image, idx: PackedInt32Array) -> void:
 				im.set_pixel(x, y, c)
 				idx[y * W + x] = -2
 			elif r < 1.2 and dy > -0.1:
-				im.set_pixel(x, y, P.METAL[4] if dy > 0.6 and Px.bayer(x, y) < 0.5 else P.METAL[3])
+				im.set_pixel(x, y, P.METAL[4] if dy > 0.6 and _th(x, y) < 0.5 else P.METAL[3])
 	var petals := [
 		[Vector2(BX - 13, by - 3), Vector2(BX - 7, by - 4), Vector2(BX - 15, by - 11)],
 		[Vector2(BX + 4, by - 4), Vector2(BX + 10, by - 3), Vector2(BX + 13, by - 10)],
@@ -443,7 +447,7 @@ static func _torn_end(im: Image, idx: PackedInt32Array) -> void:
 		Px.put(im, x, deck, P.METAL[1])
 	for rx in [cx - 3.0, cx + 2.0]:
 		for y in range(int(cy - ry * 0.8), deck):
-			if Px.bayer(int(rx), y) < 0.8:
+			if _th(int(rx), y) < 0.8:
 				Px.put(im, int(rx), y, P.METAL[1])
 	C._seg(im, Vector2(cx + 1, cy - ry * 0.7), Vector2(cx + 3, cy - ry * 0.2), P.INK_SOFT)
 	C._seg(im, Vector2(cx + 3, cy - ry * 0.2), Vector2(cx + 2, cy + 2), P.METAL[0])
@@ -500,7 +504,7 @@ static func mound_top(x: float) -> float:
 
 ## The earth the hull ploughed up and sank into, banked along its whole length, bulging out in front of it, grass
 ## grown back over its top, clods and stones in its face, moss climbing the plating above. Drawn after the outline
-## so its foot melts into the ground (dithered) instead of being inked like a cut-out.
+## so its foot melts into the ground (ragged) instead of being inked like a cut-out.
 static func _mound(im: Image) -> void:
 	for x in range(XS - 30, XN - 2):
 		var top := mound_top(x)
@@ -513,7 +517,7 @@ static func _mound(im: Image) -> void:
 			var n := Px.noise(x, y, SEED + 43, 3.0)
 			var c: Color
 			if d == 0:
-				c = P.GRASS[2] if Px.bayer(x, y) < 0.7 else P.GRASS[3]
+				c = P.GRASS[2] if _th(x, y) < 0.7 else P.GRASS[3]
 			elif d == 1:
 				c = P.GRASS[2] if n > 0.45 else P.GRASS[1]
 			elif y < GROUND - 2:
@@ -524,7 +528,7 @@ static func _mound(im: Image) -> void:
 				# the face towards us, away from the moon: darker, earth showing through the grass
 				c = P.GRASS[0] if n > 0.46 else (P.DIRT[0] if n > 0.25 else P.DIRT[1])
 			var fade := float(y - (bot - 2)) / 3.0
-			if fade > 0.0 and Px.bayer(x, y) < fade:
+			if fade > 0.0 and _th(x, y) < fade:
 				continue
 			im.set_pixel(x, y, c)
 		# clods and stones in the bank's face
@@ -541,7 +545,7 @@ static func _mound(im: Image) -> void:
 		var mh := int(Px.noise(x, 1, SEED + 45, 5.0) * 8.0) - 2
 		for k in mh:
 			var y := ty - 1 - k
-			if Px.inside(im, x, y) and im.get_pixel(x, y).a > 0.5 and Px.bayer(x, y) < 0.7 - k * 0.12:
+			if Px.inside(im, x, y) and im.get_pixel(x, y).a > 0.5 and _th(x, y) < 0.7 - k * 0.12:
 				im.set_pixel(x, y, P.GRASS[1] if k < 2 else P.LEAF[1])
 
 # --- The old hero, seated, white-haired: the game's hero parts (cape, red tabard, shoulder plate) -------------
@@ -729,20 +733,23 @@ static func lamp_post() -> Image:
 	Px.outline(im, P.INK)
 	return im
 
-## A puff of chimney smoke (grey, dithered edge, lit on its top left); alpha is set when it is drawn.
+## A puff of chimney smoke (grey, a soft clean edge, lit on its top left); alpha is set when it is drawn.
 static func puff(r: int) -> Image:
 	var s := r * 2 + 1
 	var im := Px.img(s, s)
 	for y in s:
 		for x in s:
 			var d := Vector2(x - r, y - r).length() / (r + 0.5)
-			if d > 1.0 or (d > 0.7 and Px.bayer(x, y) > (1.0 - d) / 0.3):
+			if d > 1.0:
 				continue
 			var lit := (x - r) + (y - r) < -r * 0.4
-			im.set_pixel(x, y, P.STONE[4] if lit else P.STONE[3])
+			var col: Color = P.STONE[4] if lit else P.STONE[3]
+			col.a = clampf((1.0 - d) / 0.3, 0.0, 1.0)      # a soft clean edge, no dither
+			im.set_pixel(x, y, col)
 	return im
 
-## A soft pixel glow (three dithered rings of the game's GLOW colour), drawn additively above the night.
+## A soft pixel glow (the game's GLOW colour, a smooth radial falloff per art pixel, no dither), drawn additively
+## above the night.
 static func glow(r: int) -> Image:
 	var s := r * 2 + 1
 	var im := Px.img(s, s)
@@ -751,15 +758,7 @@ static func glow(r: int) -> Image:
 			var d := Vector2(x - r, y - r).length() / float(r)
 			if d > 1.0:
 				continue
-			var a := 0.0
-			if d < 0.18:
-				a = 0.55
-			elif d < 0.42:
-				a = 0.30 if d < 0.36 or Px.bayer(x, y) < 0.5 else 0.14
-			elif d < 0.75:
-				a = 0.14 if d < 0.68 or Px.bayer(x, y) < 0.5 else 0.06
-			else:
-				a = 0.06 if Px.bayer(x, y) < 0.5 * (1.0 - d) / 0.25 + 0.2 else 0.0
+			var a := 0.56 * pow(1.0 - d, 1.8)
 			if a > 0.0:
 				im.set_pixel(x, y, Color(P.GLOW.r, P.GLOW.g, P.GLOW.b, a))
 	return im
