@@ -17,6 +17,7 @@ const Session = preload("res://net/session.gd")
 const Sim = preload("res://sim/sim.gd")
 const NetPorts = preload("res://tests/net_ports.gd")
 const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
 const Prewarm = preload("res://game/prewarm.gd")
@@ -249,10 +250,29 @@ func _step_town() -> void:
 		check("5c hosting line is centred", absf(r.get_center().x - vw * 0.5) <= 2.0,
 			"centre %.1f of %.1f" % [r.get_center().x, vw])
 		await shot("hosting_line_strip")
+		# Lane v021-names: STORAGE FULL while hosting starts below the "Hosting: invite code" chip, not over it.
+		var stock0: Array = _fill_storage(c)
+		var hs = main.hud_survival
+		ok = await qa.until(func(): return hs.banner_rect().has_area(), 3.0)
+		var br: Rect2 = hs.banner_rect()
+		r = Rect2(l.get_global_transform_with_canvas().origin, l.size)
+		check("5g STORAGE FULL banner shows (hosting)", ok, "free %d" % int(c.storage_free()))
+		check("5g banner's top is below the hosting chip's bottom", ok and br.position.y >= r.end.y - 0.5
+			and not br.intersects(r), "banner %s chip %s" % [str(br), str(r)])
+		await shot("storage_full_hosting")
 		main.hud.bind_session(null)
 		_host.close()
 		_host.queue_free()
 		_host = null
+		await qa.frames(6)
+		# Single player (no session line): the banner sits where it always did, under the bar.
+		var k := float(GameTheme.ui_scale)
+		var want := maxf(60.0 * k, hc.top_rect().end.y + 3.0 * k)
+		br = hs.banner_rect()
+		check("5g single player: banner top unchanged (under the bar)", br.has_area() and absf(br.position.y - want) <= 0.5
+			and main.hud._line_h == 0.0, "banner %s want top %.1f line_h %.1f" % [str(br), want, float(main.hud._line_h)])
+		await shot("storage_full_single")
+		_restore_storage(c, stock0)
 		await qa.frames(4)
 	# 5a: a town's worth of goods scrolling, edges faded.
 	check("5a ticker has goods", hc.tick_shown.size() > 0, "goods %d" % hc.tick_shown.size())
@@ -325,6 +345,18 @@ func _step_town() -> void:
 	await qa.tap(KEY_ESCAPE)
 	await qa.frames(6)
 	check("5f Esc closes the Economy window", not es.is_open())
+
+## Lane v021-names: storage at capacity (a shot-only stock edit, as tools/qa/goal_shots.gd _fill); returns the old stock.
+func _fill_storage(c) -> Array:
+	var old: Array = c.stock.duplicate()
+	var free: int = c.storage_free()
+	if free > 0:
+		c.stock[0] += free
+	return old
+
+func _restore_storage(c, old: Array) -> void:
+	for i in old.size():
+		c.stock[i] = old[i]
 
 func _cover_up() -> bool:
 	for ch in main.get_children():

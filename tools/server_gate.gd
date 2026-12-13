@@ -114,6 +114,11 @@ func _on_attached(sim, first: bool) -> void:
 		fails.append("role b wanted a new non-admin colony, got pid %d admin=%s" % [my_pid, str(ses.is_admin())])
 	if not ses.server_mode():
 		fails.append("the welcome did not say server")
+	# lane v021-names: the server sends its world's saved planet name in the welcome (one world, one name)
+	var wn := String(ses.get("world_name")) if ses.get("world_name") != null else ""
+	print("GATE world role=%s name='%s' title='%s'" % [role, wn, String(ses.world_title())])
+	if wn == "" or wn != String(ses.world_title()):
+		fails.append("the welcome's world name '%s' (title '%s')" % [wn, String(ses.world_title())])
 
 func _process(_delta: float) -> bool:
 	if done:
