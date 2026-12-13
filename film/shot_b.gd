@@ -328,6 +328,12 @@ func late() -> void:
 		m.hero_sprite.visible = false
 	if m.world_fog != null and "visible" in m.world_fog:
 		m.world_fog.visible = false
+	# the hidden hero still casts its shadow (and wet ripple) at the camera centre: hide those too
+	if m.colony_view != null:
+		for nm in ["_hero_shadow", "_hero_wet"]:
+			var nd = m.colony_view.get(nm)
+			if nd is CanvasItem:
+				nd.visible = false
 	for c in m.get_children():
 		if c is CanvasLayer and c.layer >= 2:
 			c.visible = false

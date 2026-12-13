@@ -160,6 +160,9 @@ func hauler(detail: bool, seed_i: int) -> void:
 		# a bulkhead frame between the stacks: the containers read as cargo on a ship, not a heap of boxes
 		box("dark", T(Vector3(0, 0, z - 1.45)), Vector3(3.9, 3.7, 0.22))
 	box("dark", T(Vector3(0, 0, 5.55)), Vector3(3.9, 3.7, 0.22))
+	# a bridge block up on the nose and a mast: gives the hauler a front, a top and a scale
+	box("hull", T(Vector3(0, 1.45, -7.1)), Vector3(1.4, 0.8, 1.5))
+	box("dark", T(Vector3(0, 2.25, -6.9)), Vector3(0.12, 0.9, 0.12))
 	box("hull", T(Vector3(0, 0, 8.4)), Vector3(2.2, 1.8, 2.0))
 	for e in [Vector3(-0.55, 0, 0), Vector3(0.55, 0, 0)]:
 		loft("dark", Transform3D(Basis(), e), [[9.4, 0.4, 0.4], [10.4, 0.6, 0.6]], 6, 0.0, "", "eng")

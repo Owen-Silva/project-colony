@@ -60,7 +60,7 @@ static func wreck() -> Dictionary:
 			var b := 0.8 * cos(th) + 0.45 * sin(th) - 0.10 * _u(x)
 			b += (Px.noise(x, y, SEED, 5.0) - 0.5) * 0.10
 			b += (Px.bayer(x, y) - 0.5) * 0.07
-			var i := 0 if b < 0.42 else (1 if b < 0.62 else (2 if b < 0.86 else 3))
+			var i := 0 if b < 0.48 else (1 if b < 0.70 else (2 if b < 0.90 else 3))
 			idx[y * W + x] = i
 			im.set_pixel(x, y, P.METAL[i])
 	# plate seams: two long rows and a vertical seam every 24 px, rivets lit on the seams
@@ -107,8 +107,12 @@ static func wreck() -> Dictionary:
 			if i < 0:
 				continue
 			var v := (y + 0.5 - t) / hgt
-			if Px.noise(x, y, SEED + 3, 4.0) > 0.84 - 0.12 * v:
-				im.set_pixel(x, y, P.LEATHER[1] if i >= 2 else P.LEATHER[0])
+			# rust sits one value step off the metal it eats (low contrast), with a darker core only where it is thick
+			var rn := Px.noise(x, y, SEED + 3, 3.0)
+			var rt := 0.88 - 0.10 * v
+			if rn > rt:
+				var deep := rn > rt + 0.06
+				im.set_pixel(x, y, (P.LEATHER[1] if deep else P.LEATHER[2]) if i >= 2 else (P.LEATHER[0] if deep else P.LEATHER[1]))
 			elif v > 0.82 and Px.bayer(x, y) < (v - 0.82) * 5.0:
 				im.set_pixel(x, y, P.METAL[0] if Px.noise(x, y, SEED + 5, 3.0) > 0.5 else P.LEATHER[0])
 	for x in range(XS + 3, XN - 10, 3):
@@ -121,7 +125,7 @@ static func wreck() -> Dictionary:
 		for k in n:
 			var y := y0 + k
 			if y < H and idx[y * W + x] >= 0 and (k < n - 2 or Px.bayer(x, y) < 0.5):
-				im.set_pixel(x, y, P.LEATHER[1] if idx[y * W + x] >= 2 else P.LEATHER[0])
+				im.set_pixel(x, y, P.LEATHER[2] if idx[y * W + x] >= 2 else P.LEATHER[1])
 	_breach(im, idx)
 	# moss along the top, a few grass blades above it, vines hanging down the side
 	for x in range(XS - 2, XN - 4):
