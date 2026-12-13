@@ -199,11 +199,12 @@ func _make_page(id: String, ttl: String, path: String):
 
 # --- Open / close / data --------------------------------------------------------------------------------------
 
-## Open on the current tab (Overview the first time). sim = the game's Sim (null with a fake).
+## Open on the Overview tab (v021-simp-econ: every time). sim = the game's Sim (null with a fake).
 func open(sim = null) -> void:
 	if sim != null:
 		source.sim = sim
 	_open = true
+	current = "overview"     # v021-simp-econ: every open starts on the Overview (advisor line first)
 	root.visible = true
 	_since = 0.0
 	_snap = {}
@@ -263,15 +264,30 @@ func _apply_snapshot() -> void:
 	tabs.visible = on
 	var cn := EUI.cur_name(_snap)
 	var has_day: bool = source.sim != null and "day" in source.sim
-	var world_day := ("Day %d   " % int(source.sim.day)) if has_day else ""
+	# v021-simp-econ: one day counter. Chartered: the charter calendar (its tooltip gives the world day); before
+	# the charter: the world day.
 	date_label.tooltip_text = EUI.calendar_note(int(source.sim.day)) if has_day and on else ""
-	date_label.text = (world_day + EUI.date_text(_snap) + ("   Currency: %s (%s)" % [cn, EUI.sym(_snap)] if cn != "" else "")) if on else ""
+	if on:
+		date_label.text = EUI.date_text(_snap) + ("   Currency: %s (%s)" % [cn, EUI.sym(_snap)] if cn != "" else "")
+	else:
+		date_label.text = ("Day %d" % int(source.sim.day)) if has_day else ""
 	_status_hint = EUI.citizens_note() if on else ""
 	_show_status()
-	var ex: Dictionary = _snap.get("exch", {})
-	(tab_buttons["exchange"] as Button).disabled = false
-	(tab_buttons["exchange"] as Button).tooltip_text = "" if bool(ex.get("open", false)) else "No stock exchange yet"
-	show_page(current if on else "")
+	_update_tabs(on)
+	var go := current
+	if on and not (tab_buttons[go] as Button).visible:
+		go = "overview"       # a tab that just emptied (last official fired) never leaves the window on a blank page
+	show_page(go if on else "")
+
+## v021-simp-econ: Exchange, Businesses and Officials show only once there is something in them
+## (EUI.tab_has_content); the rest always show. Run on open and on each new snapshot only.
+func _update_tabs(on: bool) -> void:
+	for id in EUI.CONTENT_TABS:
+		(tab_buttons[id] as Button).visible = on and source.layer_running(id) and EUI.tab_has_content(_snap, id)
+
+## True when page id's tab button is showing (tests / QA).
+func tab_shown(id: String) -> bool:
+	return tab_buttons.has(id) and (tab_buttons[id] as Button).visible
 
 ## Switch tab; a stale page rewrites itself from the current snapshot first.
 func show_page(id: String) -> void:

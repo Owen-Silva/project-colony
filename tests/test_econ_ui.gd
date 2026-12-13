@@ -122,7 +122,7 @@ func scene_test_econ_ui_pages_build_from_live_econ(t) -> void:
 	_free(s)
 
 ## Lane late-clarity (QA F6): the real econ now feeds the Overview's day history (charts, change arrows, trend
-## advice); it survives a save; the header shows the world day beside the charter calendar; the bottom line says
+## advice); it survives a save; the header shows one day counter (the charter calendar; its tooltip names the world day); the bottom line says
 ## what "citizens" are.
 func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	var host = Host.new(7, 2000)
@@ -164,7 +164,8 @@ func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	var s = EconScreen.new()
 	t.root.add_child(s)
 	s.open(live)
-	t.check(s.date_label.text.begins_with("Day 14   Charter year 1, day 4"), "header: world day, then charter calendar (%s)" % s.date_label.text)
+	t.check(s.date_label.text.begins_with("Charter year 1, day 4") and not s.date_label.text.contains("Day 14"),
+		"header: one day counter, the charter calendar (v021-simp-econ) (%s)" % s.date_label.text)
 	t.check(s.date_label.tooltip_text.contains("Day 14") and s.date_label.tooltip_text.contains("charter"), "calendar tooltip")
 	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("not your colonists"), "citizens line")
 	s.set_status("Rate set.")
