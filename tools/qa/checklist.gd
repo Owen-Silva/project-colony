@@ -1522,18 +1522,26 @@ func _pause_sim() -> void:
 		await _until(func(): return main.sim.paused, 2.0)
 	await qa.frames(2)
 
-## Setup: /tp the hero to a free tile 0..maxr rings from t (nearest first) and wait till it is there. False = none free.
-func _tp_near(t: Vector2i, maxr: int) -> bool:
+## Setup: /tp the hero to a free tile rmin..maxr rings from t (nearest first) and wait till it is there. True = the
+## hero ended rmin..maxr from t (the sim may pick a neighbour when a family's new site took the tile meanwhile:
+## /tp lands on the nearest free tile). False = none free / landed out of that range.
+## rmin 1 for a gather target: the hero standing ON the bush is not "a gatherable tile 1..r away" (r3 1920).
+func _tp_near(t: Vector2i, maxr: int, rmin := 0) -> bool:
 	var s = main.sim
-	for r in range(0, maxr + 1):
+	for r in range(rmin, maxr + 1):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				if maxi(absi(dx), absi(dy)) != r:
 					continue
 				var q := Vector2i(posmod(t.x + dx, Defs.WORLD_W), t.y + dy)
 				if s.hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
+					var h0 := _hero_tile()
 					await _setup_cmd("/tp %d %d" % [q.x, q.y])
-					return await _until(func(): return _hero_tile() == q, 2.0)
+					if not await _until(func(): return _hero_tile() == q, 2.0):
+						await _until(func(): return _hero_tile() != h0, 1.0)
+					var h := _hero_tile()
+					var d: int = maxi(absi(Defs.wrap_dx(h.x, t.x)), absi(h.y - t.y))
+					return d >= rmin and d <= maxr
 	return false
 
 func _unpause() -> void:
@@ -1710,7 +1718,7 @@ func _mouse_actions() -> void:
 		# Setup: a citizens town's families clear the trees round the hearth, so walk to the nearest gatherable tile.
 		# /tp beside it (setup; r2: the greedy WASD walk stuck on the lake shore at 1280 and 1366).
 		var far = _gather_tile_world(40)
-		if far != null and await _tp_near(far, maxi(1, reach - 2)):
+		if far != null and await _tp_near(far, maxi(1, reach - 2), 1):
 			await _until(func(): return _gather_tile(maxi(1, reach - 1)) != null, 2.0)
 			t = _gather_tile(maxi(1, reach - 1))
 	if t == null:
@@ -1842,13 +1850,19 @@ func _storage_deposit(tag: String) -> void:
 	if best == null:
 		check("right click", "a storage to open%s" % tag, "a finished storage / crate", "none", false)
 		return
-	await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3)
+	# Setup: /tp beside the store (r3: the WASD walk stopped at 5 / 8 tiles, the crate under the HUD at zoom 3x
+	# and the walk stuck at 1366). Walking is checked in its own section; this one is about the storage screen.
+	if _bdist(best) > 2:
+		var bsz: Vector2i = Defs.bdef(best.kind).size
+		if not await _tp_near(Vector2i(int(best.x), int(best.y)), maxi(bsz.x, bsz.y) + 1, 1):
+			await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3)
 	if s.pack_total() == 0 or s.colony.room_for(Defs.Res.STONE) < s.pack_total():
 		# setup: 3 food in the pack so Deposit all has something to move. Food, not stone: this section's own
 		# /give logs+stone setup can leave the store with only the food room free (colony.room_for), where the
 		# game rightly refuses stone ("the last N spaces are kept for food").
 		s.pack_add(Defs.Res.FOOD, 3)
 		await qa.frames(2)
+	await _until(func(): return _bpoint(int(best.id)) != null, 1.5)   # the camera catching up after the /tp
 	var sp = _bpoint(int(best.id))
 	if sp == null:
 		check("right click", "storage %s on screen%s" % [best.kind, tag], "a clickable tile", "none (dist %d)" % _bdist(best), false, await _shot("storage_offscreen" + tag))
@@ -2142,13 +2156,17 @@ func _orders() -> void:
 		var k4 := _order_k(id1)
 		check("right click", "right click a finished %s = job change or walk next to it" % fb.kind, "job -> %d or k walk/hold" % int(fb.id),
 			"job %s -> %s, k '%s'" % [job0, an2.get("b", 0), k4], changed or k4 in ["walk", "hold"], await _shot("orders_building"))
-	# Right drag = work area for the selection.
-	var gp = _ground_sp(_hero_tile(), 2, 6)
-	if gp != null:
+	# Right drag = work area for the selection. Over things to gather: a work area over bare ground is refused by
+	# design ("Nothing to gather in that area", orders._area; r3 dragged over open ground at all 3 sizes).
+	var at = gt if gt != null and qa.world_point(gt, 48.0) != null else _gather_tile(12)
+	if at == null:
+		check("right drag", "a gatherable tile on screen to drag a work area over", "a tile", "none", false, await _shot("orders_area_none"))
+	else:
 		var na: int = s.orders.areas.size()
 		var px: float = Defs.TILE_PX * float(main.zoom)
-		var b2: Vector2 = gp[1] + Vector2(4, 3) * px
-		await qa.drag(gp[1], b2, MOUSE_BUTTON_RIGHT, 10)
+		var a2: Vector2 = qa.world_point(at, 48.0) if qa.world_point(at, 48.0) != null else qa.world_point(at)
+		var b2: Vector2 = a2 + Vector2(3, 2) * px
+		await qa.drag(a2, b2, MOUSE_BUTTON_RIGHT, 10)
 		var ok5: bool = await _until(func(): return _order_k(id1) == "area" or s.orders.areas.size() > na, 2.0)
 		check("right drag", "right drag with a selection = a work area", "k area / a new area",
 			"k '%s' areas %d -> %d" % [_order_k(id1), na, s.orders.areas.size()], ok5, await _shot("orders_area"))
@@ -2305,25 +2323,52 @@ func _console_cmds() -> void:
 	check("T, typed", "/weather clear", "storm_t 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t == 0)
 	# Iron, not stone: in a citizens world the families and the works crew haul stone into the stores all the time,
 	# so a stone count moved by more than the gift (r1: +9, +12). Nobody touches iron on day 1, so the gift is exact.
+	# Setup: room in the stores first. The grown town runs its stores full (r3: 488/530, room_for 0 when read, room
+	# again by the tick the gift ran, so "min(7, room)" expected 0 and got 7). Take logs out till 40+ is free, then
+	# the gift must be exactly +7.
 	var ri: int = Defs.Res.IRON
+	for i in 4:
+		if int(s.colony.room_for(ri)) >= 40:
+			break
+		# The console only takes 1-9999; the sim's give takes a negative n as a withdraw (setup, not under test).
+		s.enqueue(Contract.cheat(s.tick, "give", ["logs" if i % 2 == 0 else "stone", -40]))
+		await _until(func(): return int(s.colony.room_for(ri)) >= 40, 1.0)
+	var room_i: int = int(s.colony.room_for(ri))
 	var ir0: int = int(s.colony.stock[ri])
-	var want_i: int = mini(7, int(s.colony.room_for(ri)))
 	typed = await _con("/give iron 7")
-	check("T, typed", "/give iron 7", "iron %d -> %d" % [ir0, ir0 + want_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
-		want_i > 0 and int(s.colony.stock[ri]) - ir0 == want_i)
+	check("T, typed", "/give iron 7", "iron %d -> %d (room %d)" % [ir0, ir0 + 7, room_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
+		room_i >= 7 and int(s.colony.stock[ri]) - ir0 == 7)
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.
+	# r3: a target right on the lake shore landed 1-2 tiles off (sim event "Teleported to 18679" for 18681): pick
+	# open ground with a margin (every tile 2 rings round it hero-free, no building within 3), so the exact landing
+	# is the game's rule under test, not the shoreline's.
 	var tx: int = h0.x + 12
-	for off in range(12, 41):
+	for off in range(12, 61):
 		var fx: int = posmod(h0.x + off, Defs.WORLD_W)
-		if s.hero_free(fx * Defs.SUB + Defs.SUB / 2, h0.y * Defs.SUB + Defs.SUB / 2):
+		var open := true
+		for oy in range(-3, 4):
+			for ox in range(-3, 4):
+				var qx: int = posmod(fx + ox, Defs.WORLD_W)
+				if main.building_at(Vector2i(qx, h0.y + oy)) != 0 or (maxi(absi(ox), absi(oy)) <= 2 and \
+						not s.hero_free(qx * Defs.SUB + Defs.SUB / 2, (h0.y + oy) * Defs.SUB + Defs.SUB / 2)):
+					open = false
+					break
+			if not open:
+				break
+		if open:
 			tx = h0.x + off
 			break
+	var txw: int = posmod(tx, Defs.WORLD_W)
 	typed = await _con("/tp %d %d" % [tx, h0.y])
 	var h1 := _hero_tile()
-	check("T, typed", "/tp x y", "hero on (%d, %d)" % [posmod(tx, Defs.WORLD_W), h0.y], "typed '%s' hero %s" % [typed, h1],
-		Defs.wrap_dx(h1.x, posmod(tx, Defs.WORLD_W)) == 0 and h1.y == h0.y, await _shot("con_tp"))
+	# The game's rule: the typed tile when it is free, else the nearest free one. Exact unless the tile was taken
+	# by the time the command ran (still taken now = the nearest-free rule, then within 1 tile).
+	var free_now: bool = s.hero_free(txw * Defs.SUB + Defs.SUB / 2, h0.y * Defs.SUB + Defs.SUB / 2)
+	var dtp: int = maxi(absi(Defs.wrap_dx(h1.x, txw)), absi(h1.y - h0.y))
+	check("T, typed", "/tp x y", "hero on (%d, %d)" % [txw, h0.y], "typed '%s' hero %s, target free now %s" % [typed, h1, free_now],
+		dtp == 0 or (not free_now and dtp <= 1), await _shot("con_tp"))
 	await _con("/tp %d %d" % [h0.x, h0.y])
 	var gz0: int = s.creatures.count(Defs.Creature.GRAZER)
 	typed = await _con("/spawn grazer 2")
