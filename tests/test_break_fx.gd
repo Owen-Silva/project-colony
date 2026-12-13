@@ -228,6 +228,17 @@ func test_trunk_pile_hidden_until_landing(t) -> void:
 		var want := 2 if d == 2 else (1 if d == 6 else 0)
 		var sgn_ok: bool = want != 0 or f.sgn == (-1.0 if d >= 3 and d <= 5 else 1.0)
 		t.check(f.mode == want and f.dir == d and sgn_ok, "falls the way the pile lies (dir %d: mode %d, sgn %.0f)" % [d, f.mode, f.sgn])
+	# the ground shadow: object_layer's (the standing tree's, under it while chopped) carries on, full, where it was
+	fx._view = Rect2(-1.0e7, -1.0e7, 2.0e7, 2.0e7)    # advance() outside _process never sets the view: see it all
+	var sp: Array = r.ol.object_sprite(p.x, p.y, T.FOREST)
+	var sd: Array = fx.shade_draws()
+	if f != null and not sp.is_empty():
+		var sname: String = sp[0] + ".shadow" if fx.art.regions.has(sp[0] + ".shadow") else "shadow/xl"
+		var foot := Vector2(p.x * Defs.TILE_PX + sp[1].x, p.y * Defs.TILE_PX + sp[1].y)
+		var o := Vector2(fx.art.origins.get(sname, Vector2i.ZERO))
+		var at_foot: bool = not sd.is_empty() and sd[0][1].position.is_equal_approx(Vector2(fx._near_x(foot.x), foot.y) - o)
+		t.check(f.shadow == sname and not sd.is_empty() and sd[0][0] == sname and sd[0][3] == 1.0 and at_foot,
+				"the fall starts on the standing tree's own ground shadow, full, at its foot (%s: %s)" % [sname, sd])
 	var frames := 0
 	var lost := 0
 	while landed.is_empty() and frames < 90:
@@ -243,6 +254,10 @@ func test_trunk_pile_hidden_until_landing(t) -> void:
 		var flat := absf(rot - f.sgn * PI * 0.5) < 0.001 if f.mode == 0 else (absf(rot) < 0.001 and is_equal_approx(sy, 0.5 if f.mode == 1 else -0.5))
 		t.check(flat, "landed in its exact lying pose (mode %d, rot %.4f, scale y %.2f)" % [f.mode, rot, sy])
 	t.check(fx.owns_tree(p), "still owned at the landing until main releases it")
+	if f != null:
+		var sl: Array = fx.shade_draws()
+		var lie := "haul/trunk_shadow/%d" % BreakFX.LIE_SHADOW[f.dir]
+		t.check(sl.size() == 1 and sl[0][0] == lie and sl[0][3] == 1.0, "landed: only the lying trunk's shadow, full (%s)" % [sl])
 	fx.release(h)
 	t.check(not fx.owns_tree(p), "released: the pile shows")
 	_run(fx, s, 1.0)

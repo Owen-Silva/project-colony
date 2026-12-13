@@ -235,6 +235,7 @@ func _look(sim, tag: String, look: Array, keep: bool) -> bool:
 			if pl == null or int(pl[Hauling.K]) != Hauling.TRUNK:
 				_fails.append("%s: no TRUNK pile on the stump after the felling" % tag)
 			_grab(tag, "fall_000", p)
+			_shade_note(tag, "fall_000")
 			last = now
 			continue
 		if land_f < 0:
@@ -244,6 +245,8 @@ func _look(sim, tag: String, look: Array, keep: bool) -> bool:
 				_grab(tag, "land_%03d" % (now - fell_ms), p)
 				continue
 			fall_frames += 1
+			if now - fell_ms <= 450:
+				_shade_note(tag, "fall_%03d" % (now - fell_ms))
 			if h == 0:
 				_fails.append("%s: the tree vanished mid-fall (%d ms)" % [tag, now - fell_ms])
 			if now - last >= 70:
@@ -268,6 +271,38 @@ func _look(sim, tag: String, look: Array, keep: bool) -> bool:
 	_save(tag)
 	await _wait(0.5)
 	return fell_ms >= 0
+
+## The falling tree's ground shadows (break_fx.shade_draws) this frame: the standing tree's must still be there,
+## near full, while the tree has barely tipped (it fades as the lying one fades in). Also where the Shade node sits.
+func _shade_note(tag: String, label: String) -> void:
+	var fx = main.break_fx
+	var recs: Array = fx.shade_draws()
+	var stand := -1.0
+	var parts := PackedStringArray()
+	for d in recs:
+		parts.append("%s a%.2f at %s" % [d[0], d[3], d[1]])
+		if not String(d[0]).begins_with("haul/"):
+			stand = maxf(stand, float(d[3]))
+	var sh: Node = fx._shade
+	var at := "none"
+	if sh != null and sh.get_parent() != null:
+		var par: Node = sh.get_parent()
+		at = "%s #%d of %d (ysort #%d), visible %s, pos %s, origin %s" % [par.name, sh.get_index(), par.get_child_count(), \
+				main.ysort.get_index(), sh.is_visible_in_tree(), sh.position, fx._origin]
+	print("TREEFALL SHADE %s %s: %s | node %s" % [tag, label, ", ".join(parts) if not parts.is_empty() else "NONE", at])
+	if label == "fall_000" and sh != null and sh.get_parent() != null:
+		var order := PackedStringArray()
+		for c in sh.get_parent().get_children():
+			var scr = c.get_script()
+			var nm: String = scr.resource_path.get_file() if scr != null and scr.resource_path != "" else c.get_class()
+			if c == sh:
+				nm = "SHADE"
+			elif c == main.ysort:
+				nm = "YSORT"
+			order.append("%s%s" % [nm, "" if c.visible else "(hidden)"] if c is CanvasItem else nm)
+		print("TREEFALL SHADE %s world_root order: %s" % [tag, " < ".join(order)])
+	if label == "fall_000" and stand < 0.67:
+		_fails.append("%s: the standing tree's ground shadow is not drawn as the fall starts (%s)" % [tag, recs])
 
 func _drawn_after() -> bool:
 	for e in _hide_log:

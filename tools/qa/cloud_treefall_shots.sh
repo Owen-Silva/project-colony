@@ -14,12 +14,16 @@ if command -v xvfb-run >/dev/null 2>&1; then
 fi
 S=${SEED:-7}
 OK=1
+# the unit test first (break_fx: the pile hidden until the landing, the fall's ground shadows)
+COLONY_TEST_ONLY=test_break_fx timeout 600 $G --headless --path . -s tests/run_tests.gd > unit_break_fx.log 2>&1
+grep -E "FAIL|passed, |script errors" unit_break_fx.log | head -20
+grep -q "^[0-9]* passed, 0 failed" unit_break_fx.log && grep -q "script errors: 0" unit_break_fx.log || OK=0
 for M in base bio; do
 	EXTRA=""
 	[ "$M" = bio ] && EXTRA="--worldgen=2"
 	timeout 900 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/treefall_shots.gd -- --no-title $EXTRA --seed=$S --mode=$M --out=shots/$M > shots_godot_$M.log 2>&1
 	echo "pass $M exit $?"
-	grep -E "TREEFALL (mode|LOOK|NOTE|ASSERT|PASS|SHOTS|[a-z]+_[a-c] felled)|SCRIPT ERROR|Parse Error|ERROR:|at: " shots_godot_$M.log | head -60
+	grep -E "TREEFALL (mode|LOOK|NOTE|ASSERT|SHADE|PASS|SHOTS|[a-z]+_[a-c] felled)|SCRIPT ERROR|Parse Error|ERROR:|at: " shots_godot_$M.log | head -90
 	grep -q "TREEFALL PASS OK $M" shots_godot_$M.log || OK=0
 	grep -q "SCRIPT ERROR\|Parse Error" shots_godot_$M.log && OK=0
 	for f in shots/$M/*.png; do [ -e "$f" ] && mv "$f" "shots/$(basename "$f")"; done

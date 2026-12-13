@@ -963,6 +963,13 @@ const LIE_SHADOW := [0, 0, 2, 4, 4, 4, 6, 0]   # Hauling dir -> the haul/trunk_s
 ## The standing tree's shadow (object_layer's, kept under it while it was chopped) fades out as it goes over, and
 ## the lying trunk's (ground_items draws the same one under the pile) fades in, in 3 steps like every fade here.
 func _draw_shade(c: CanvasItem) -> void:
+	for d in shade_draws():
+		c.draw_texture_rect_region(atlas, d[1], d[2], Color(1.0, 1.0, 1.0, d[3]))
+
+## This frame's ground shadows of falling trees: [sprite name, dst Rect2 (world px, x near the camera), src Rect2,
+## alpha step] each (the Shade node draws them; tests and tools/qa/treefall_shots.gd read them).
+func shade_draws() -> Array:
+	var out := []
 	for f in _fx:
 		if not _shades(f):
 			continue
@@ -971,10 +978,11 @@ func _draw_shade(c: CanvasItem) -> void:
 		if not _view.grow(f.length).has_point(foot - _origin):
 			continue
 		if f.shadow != "":
-			_shadow_at(c, f.shadow, foot, 1.0 - u)
-		_shadow_at(c, "haul/trunk_shadow/%d" % LIE_SHADOW[f.dir], foot, u)
+			_shadow_rec(out, f.shadow, foot, 1.0 - u)
+		_shadow_rec(out, "haul/trunk_shadow/%d" % LIE_SHADOW[f.dir], foot, u)
+	return out
 
-func _shadow_at(c: CanvasItem, name: String, foot: Vector2, a: float) -> void:
+func _shadow_rec(out: Array, name: String, foot: Vector2, a: float) -> void:
 	var st := 0.0 if a <= 0.0 else (0.34 if a < 0.34 else (0.67 if a < 0.67 else 1.0))
 	if st <= 0.0:
 		return
@@ -982,7 +990,7 @@ func _shadow_at(c: CanvasItem, name: String, foot: Vector2, a: float) -> void:
 	if not r.has_area():
 		return
 	var o := Vector2(art.origins.get(name, Vector2i.ZERO))
-	c.draw_texture_rect_region(atlas, Rect2(foot - o, r.size), r, Color(1.0, 1.0, 1.0, st))
+	out.append([name, Rect2(foot - o, r.size), r, st])
 
 # --- Rocks, bushes, crops -------------------------------------------------------------------------
 
