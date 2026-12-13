@@ -15,10 +15,18 @@ extends CanvasLayer
 ## world and the HUD under it (world_hidden()), so the frame's time goes to ticks, not to pixels nobody sees. Wake
 ## reasons are checked after every tick (the hero-by-a-shelter walk every SHELTER_EVERY ticks and on any hero move).
 ## Sunrise: waking shows the world again on that same frame (a full view update) while the dark fades out.
+##
+## Lane v021-sleepvote (Owen 12-12: "your recs for all"): in a multiplayer session (main.net) the night skip is a vote
+## in the sim (sim/sleep_vote.gd, net/MP_CONTRACT.md "Sleep vote"): only YOUR hero, at night, by one of YOUR shelters.
+## Sleep / Z sends `sleep_ready {on}`; once anyone pressed, every player sees "Sleeping r/n" here; when all online
+## players pressed, the sim sets `sleeping` and lockstep runs more ticks a turn for everyone (this layer only dims).
+## Wake / any key while the world sleeps sends `sleep_ready {on: false}`. The single-player path below is unchanged.
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
+const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote
+const Commands = preload("res://sim/commands.gd")
 
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
 const SLEEP_MAX_STEPS := 3000    # sim ticks a frame at most while asleep (a cheap early tick: ~40 ms of them)
@@ -35,6 +43,7 @@ const FADE_S := 0.5
 ## sleep is refused with this toast and never offered.
 const MP_BLOCKED := "Sleep is single player for now: the shared world keeps everyone's time."
 const MP_WOKE := "Woke up: the world is shared now."
+const MP_HINT := "Sleep: stand by one of your shelters at night."   # lane v021-sleepvote
 
 var main
 var sleeping := false
@@ -52,6 +61,14 @@ var _cover := 0                  # lane v021-ownerflags: frames the dark stays o
 var _owed := 0.0                 # ticks the SLEEP_FLOOR_SPEED floor has earned but sleep hasn't stepped yet
 var _pct := -1                   # the asleep card's "% of the night" shown (relabel only on change)
 var budget_usec := SLEEP_BUDGET_USEC   # bench / tests only (tools/qa/sleep_bench.gd); the game never changes it
+# lane v021-sleepvote: the multiplayer vote (main.net != null). View state only; the vote itself lives in the sim.
+var mp_dark := false             # the shared world sleeps (sim.sleeping) as of this frame
+var mp_text := ""                # the vote card's text ("" = no card), tests / QA
+var _offer_label: Label
+var _mp_key := "-"               # the card state last shown (relayout only on change)
+var _mp_can := false             # SleepVote.can_sleep(sim, me), refreshed every CHECK_S
+var _mp_mine := false            # my sleep_ready mark is set
+var _mp_ready := ""              # the ready set last seen (the Tab list's moons rebuild on change)
 
 func _init() -> void:
 	layer = 20                   # over the world, the HUD (10) and full screens (8): the night is dark
@@ -82,12 +99,13 @@ func setup(m) -> void:
 	l.text = "Everyone is sheltered."
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(l)
+	_offer_label = l
 	_sleep_btn = Button.new()
 	_sleep_btn.theme_type_variation = &"GameButton"
 	GameTheme.set_font(_sleep_btn, 1)
 	_sleep_btn.text = "Sleep (Z)"
 	_sleep_btn.focus_mode = Control.FOCUS_NONE
-	_sleep_btn.pressed.connect(func(): request())
+	_sleep_btn.pressed.connect(func(): _offer_pressed())
 	row.add_child(_sleep_btn)
 
 	_asleep_card = _card(root)
@@ -105,7 +123,8 @@ func setup(m) -> void:
 	GameTheme.set_font(wake, 1)
 	wake.text = "Wake"
 	wake.focus_mode = Control.FOCUS_NONE
-	wake.pressed.connect(func(): wake_up("You got up."))
+	wake.name = "WakeButton"
+	wake.pressed.connect(func(): _wake_pressed())
 	row2.add_child(wake)
 
 func _card(root: Control) -> PanelContainer:
@@ -156,8 +175,10 @@ static func wake_reason(sim, hp0: int) -> String:
 			return "Woke up: someone went outside."
 	return ""
 
-## The Sleep button / Z. True if sleep started.
+## The Sleep button / Z. True if sleep started (multiplayer: the vote was sent).
 func request() -> bool:
+	if _net_mp():
+		return _mp_request()     # lane v021-sleepvote
 	if not sleeping and main != null and main.sim != null and (MeView.is_mp(main.sim) or main.get("net") != null):
 		if main.hud != null and main.sim.is_night():
 			main.hud.toast(MP_BLOCKED)   # MP-VIEW: Z at night in a shared world says why instead of doing nothing
@@ -206,7 +227,7 @@ func cover_wake_frame() -> void:
 
 ## True while fully asleep: the dark is opaque, so main skips the world and the HUD under it (drawing and updating).
 func world_hidden() -> bool:
-	return sleeping and _fade >= 1.0
+	return (sleeping or mp_dark) and _fade >= 1.0
 
 ## main._process: the clock step for this frame. Awake = clock.advance(delta) as always. Asleep = whole ticks one at a
 ## time via the same SimClock (stop_at_tick = the next tick), so a frame steps the same sim.step() calls plain play
@@ -262,7 +283,7 @@ func _quick_reason(sim) -> String:
 func _process(delta: float) -> void:
 	if main == null or main.title == null or main.hud == null:
 		return
-	var target := 1.0 if sleeping else 0.0
+	var target := 1.0 if sleeping or mp_dark else 0.0
 	if _cover > 0:
 		_cover -= 1              # the wake frame: still opaque while main redraws the world and HUD under it
 	elif _fade != target:
@@ -276,6 +297,11 @@ func _process(delta: float) -> void:
 		else:
 			_show_progress()
 		return
+	if _net_mp():
+		_mp_process(delta)       # lane v021-sleepvote
+		return
+	if mp_dark or _mp_key != "-":
+		_mp_leave()              # the session ended (back to single player)
 	_check_t -= delta
 	if _check_t > 0.0:
 		return
@@ -310,6 +336,9 @@ func _sync() -> void:
 
 ## While asleep a key wakes you (and does nothing else); F1-F3 and the speed keys still work as usual.
 func _input(e: InputEvent) -> void:
+	if mp_dark and not sleeping and e is InputEventKey and e.pressed and not e.echo:
+		_mp_key_wake(e)          # lane v021-sleepvote: the shared world sleeps: a key sends Wake
+		return
 	if not sleeping or not (e is InputEventKey) or not e.pressed or e.echo:
 		return
 	var k: Key = e.physical_keycode
@@ -317,3 +346,118 @@ func _input(e: InputEvent) -> void:
 		return
 	wake_up("You got up.")
 	get_viewport().set_input_as_handled()
+
+# ---- lane v021-sleepvote: the multiplayer vote (view side; rules in sim/sleep_vote.gd) ----
+
+## A multiplayer session runs (lockstep): the vote replaces local sleep. A local --mp-players world without a session
+## keeps the old refusal (MP_BLOCKED), since nothing would run its turns faster.
+func _net_mp() -> bool:
+	return main != null and main.sim != null and main.get("net") != null
+
+func _me() -> int:
+	return int(main.get("me")) if main.get("me") != null else 0
+
+func _send(on: bool) -> void:
+	main._enq(Commands.sleep_ready(main.sim.tick, on))
+
+## Sleep / Z in a session: press (or, already pressed, take it back). True if "on" was sent.
+func _mp_request() -> bool:
+	var sim = main.sim
+	var me := _me()
+	if sim.sleep_ready.has(me):
+		_send(false)
+		return false
+	if not SleepVote.can_sleep(sim, me):
+		if main.hud != null and sim.is_night():
+			main.hud.toast(MP_HINT)
+		return false
+	_send(true)
+	_mp_mine = true          # shown at once; the sim's mark lands with the turn
+	if main.has_method("_release_hands"):
+		main._release_hands()
+	return true
+
+func _offer_pressed() -> void:
+	if _net_mp() and _mp_mine:
+		_send(false)
+	else:
+		request()
+
+func _wake_pressed() -> void:
+	if _net_mp():
+		_send(false)
+	else:
+		wake_up("You got up.")
+
+func _mp_key_wake(e: InputEventKey) -> void:
+	var k: Key = e.physical_keycode
+	if k in [KEY_F1, KEY_F2, KEY_F3, KEY_P, KEY_MINUS, KEY_EQUAL, KEY_KP_ADD, KEY_KP_SUBTRACT, KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_TAB, KEY_QUOTELEFT]:
+		return
+	_send(false)
+	get_viewport().set_input_as_handled()
+
+func _mp_process(delta: float) -> void:
+	var sim = main.sim
+	var me := _me()
+	var c: Array = SleepVote.counts(sim)
+	_mp_mine = sim.sleep_ready.has(me)
+	if bool(sim.sleeping) != mp_dark:
+		mp_dark = bool(sim.sleeping)
+		if mp_dark:
+			if main.has_method("_release_hands"):
+				main._release_hands()
+		elif main.hud != null and String(sim.sleep_note) != "":
+			main.hud.toast(String(sim.sleep_note))
+	var keys: Array = sim.sleep_ready.keys()
+	keys.sort()
+	var sig := str(keys)
+	if sig != _mp_ready:
+		_mp_ready = sig
+		var tl = main.hud.get("tab_list") if main.hud != null else null
+		if tl != null and is_instance_valid(tl) and tl.has_method("rebuild"):
+			tl.rebuild()     # the moons by who pressed
+	_check_t -= delta
+	if _check_t <= 0.0:
+		_check_t = CHECK_S
+		_mp_can = SleepVote.can_sleep(sim, me)
+	var open: bool = main.playing and not main.title.visible and not main.hud_hidden and not main.map_view.visible \
+		and not main.hud.menu_open()
+	var key := ""
+	if mp_dark:
+		var p: int = clampi((sim.day_time - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99) if sim.is_night() else 99
+		key = "a|Sleeping %d/%d... %d%%" % [c[0], c[1], p]
+	elif int(c[0]) > 0 and open:
+		key = "c|Sleeping %d/%d|%s" % [c[0], c[1], "Wake (Z)" if _mp_mine else ("Sleep (Z)" if _mp_can else "")]
+	elif _mp_can and open:
+		key = "c|By your shelter.|Sleep (Z)"
+	if key == _mp_key:
+		return
+	_mp_key = key
+	var parts := key.split("|")
+	mp_text = parts[1] if parts.size() > 1 else ""
+	_offer.visible = parts[0] == "c"
+	_asleep_card.visible = parts[0] == "a"
+	_dim.mouse_filter = Control.MOUSE_FILTER_STOP if mp_dark else Control.MOUSE_FILTER_IGNORE
+	if _offer.visible:
+		_offer_label.text = parts[1]
+		_sleep_btn.text = parts[2]
+		_sleep_btn.visible = parts[2] != ""
+		_offer.reset_size()
+		_place(_offer)
+	if _asleep_card.visible:
+		_asleep_label.text = parts[1]
+		_asleep_card.reset_size()
+		_place(_asleep_card)
+
+## Left the session: back to the single-player cards.
+func _mp_leave() -> void:
+	mp_dark = false
+	mp_text = ""
+	_mp_key = "-"
+	_mp_mine = false
+	_mp_ready = ""
+	_offer_label.text = "Everyone is sheltered."
+	_sleep_btn.text = "Sleep (Z)"
+	_sleep_btn.visible = true
+	offer_visible = false
+	_sync()
