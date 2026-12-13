@@ -139,8 +139,8 @@ const CONTENT_TABS := ["business", "exchange", "officials"]
 ## True when the page `id` has something to show in `snap` (pages not in CONTENT_TABS always do). Cheap: run on
 ## the window's open and on its snapshot refresh only.
 ##   exchange: at least one listed stock (before that the exchange is still forming; nothing to trade);
-##   business: at least one company (private or state, any status but a free slot), or a public building with a
-##     trade that can be sold as a company (the page's Privatise is the way the first company can start);
+##   business: at least one company (private or state, any status but a free slot). The first ones are founded by
+##     the sim itself (sim/econ/entry.gd, from the end of charter quarter 1), so the tab never locks a door shut;
 ##   officials: an official in office, or a shortlisted candidate to hire (the page's Hire is the only door to one).
 static func tab_has_content(snap: Dictionary, id: String) -> bool:
 	match id:
@@ -150,9 +150,6 @@ static func tab_has_content(snap: Dictionary, id: String) -> bool:
 		"business":
 			for v in (snap.get("firms", {}) as Dictionary).get("status", []):
 				if int(v) != DE.FS_FREE:
-					return true
-			for r in (snap.get("gov", {}) as Dictionary).get("pub_jobs", []):
-				if r is Array and (r as Array).size() > 1 and int(r[1]) >= 0 and int(r[0]) >= 0:
 					return true
 			return false
 		"officials":

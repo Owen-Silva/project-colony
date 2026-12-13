@@ -69,6 +69,31 @@ func test_econ_ui_cause_text(t) -> void:
 	t.check(EUI.CAUSE_TEXT.size() == DE.CAUSE_COUNT and EUI.cause_text(DE.Cause.SENTIMENT) == "market mood"
 		and EUI.cause_text(DE.Cause.DEFICIT) == "a budget deficit", "news and tooltips name every cause")
 
+## v021-simp-econ: Exchange / Businesses / Officials only once they hold something; every other page always.
+func test_econ_ui_tabs_only_with_content(t) -> void:
+	var empty := {"exch": {"open": true, "stocks": [], "listed": 0}, "firms": {"status": [DE.FS_FREE, DE.FS_FREE]},
+		"officials": {"roles": [{"filled": false}], "candidates": []}}
+	for id in EUI.CONTENT_TABS:
+		t.check(not EUI.tab_has_content(empty, id), "%s hidden with nothing in it" % id)
+	for id in ["overview", "levers", "contracts", "news"]:
+		t.check(EUI.tab_has_content(empty, id), "%s always shown" % id)
+	t.check(not EUI.tab_has_content({"exch": {"open": false, "listed": 3}}, "exchange"), "a shut exchange hides the tab")
+	t.check(EUI.tab_has_content({"exch": {"open": true, "listed": 1}}, "exchange"), "one listing shows Exchange")
+	t.check(EUI.tab_has_content({"firms": {"status": [DE.FS_FREE, DE.FS_ACTIVE]}}, "business"), "one company shows Businesses")
+	t.check(EUI.tab_has_content({"officials": {"roles": [{"filled": true}], "candidates": []}}, "officials"),
+		"an official in office shows Officials")
+	t.check(EUI.tab_has_content({"officials": {"roles": [], "candidates": [{"name": "A"}]}}, "officials"),
+		"a candidate to hire shows Officials (its Hire button is the only way to the first official)")
+	t.check(not EUI.tab_has_content({}, "business"), "no snapshot: hidden")
+	var s = _screen(t, "boom")
+	s.open(null)
+	for id in EUI.CONTENT_TABS:
+		t.check(s.tab_shown(id) == EUI.tab_has_content(s._snap, id), "%s tab follows its content (boom)" % id)
+	t.check(s.current == "overview", "opens on Overview (%s)" % s.current)
+	var first = s.pages.overview.get_child(0) if s.pages.overview.get_child_count() > 0 else null
+	t.check(first != null and String(first.name) == "Advisor", "the Advisor line leads Overview (%s)" % (first.name if first != null else "none"))
+	_free(s)
+
 func test_econ_ui_lever_owner_from_snapshot(t) -> void:
 	var s: Dictionary = Fake.make("crash")       # governor, finance, works, labour filled
 	var own := EUI.lever_owner_snap(s, CE.set_rate(0, 500))
@@ -167,6 +192,7 @@ func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	t.check(s.date_label.text.begins_with("Charter year 1, day 4") and not s.date_label.text.contains("Day 14"),
 		"header: one day counter, the charter calendar (v021-simp-econ) (%s)" % s.date_label.text)
 	t.check(s.date_label.tooltip_text.contains("Day 14") and s.date_label.tooltip_text.contains("charter"), "calendar tooltip")
+	t.check(not s.tab_shown("exchange") and s.current == "overview", "a new economy: no Exchange tab yet, opens on Overview")
 	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("not your colonists"), "citizens line")
 	s.set_status("Rate set.")
 	t.check(s.status_label.text == "Rate set.", "status message replaces the citizens line")
