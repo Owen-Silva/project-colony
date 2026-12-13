@@ -23,6 +23,12 @@ const PENDING_TICKS := 45            # "Signing..." at most this long (commands 
 const EXPLAIN := "The town charter turns the camp into a town. It brings in the town's own money, a treasury, taxes " + \
 	"and an interest rate. People start earning wages, buying goods and opening businesses; you steer them from the " + \
 	"Economy menu (G)."
+## v021-simp-names: in a citizens world slot 6 / G open Government, so the Economy window is named by its own key.
+const ECON_WHERE := "Economy menu (G)"
+const ECON_WHERE_CIT := "Economy window (Y, or Government > Economy)"
+const EXPLAIN_CIT := "The town charter turns the camp into a town. It brings in the town's own money, a treasury, " + \
+	"taxes and an interest rate. People start earning wages, buying goods and opening businesses; you steer them " + \
+	"from the " + ECON_WHERE_CIT + "."
 
 var building_id := -1
 var head: Label
@@ -126,8 +132,9 @@ func refresh(sim) -> void:
 	var signing := false
 	var asking := false
 	if Charter.chartered(c):
-		txt = "Signed. The town's money is the %s (%s).\nTaxes, the interest rate and businesses: Economy menu (G)." % [
-			Charter.currency_name(c), Charter.currency_symbol(c)]
+		txt = "Signed. The town's money is the %s (%s).\nTaxes, the interest rate and businesses: %s." % [
+			Charter.currency_name(c), Charter.currency_symbol(c),
+			ECON_WHERE_CIT if Charter.citizens_world(c) else ECON_WHERE]
 		_sent_until = -1
 		armed = false
 	elif _sent_until >= 0 and int(sim.tick) <= _sent_until:
@@ -139,7 +146,7 @@ func refresh(sim) -> void:
 		asking = true
 	else:
 		_sent_until = -1
-		txt = EXPLAIN + ("\n" + Charter.CITIZENS_NOTE if Charter.citizens_world(c) else "")   # lane charter-handover
+		txt = (EXPLAIN_CIT + "\n" + Charter.CITIZENS_NOTE) if Charter.citizens_world(c) else EXPLAIN   # lane charter-handover
 	if info.text != txt:
 		info.text = txt
 	var sign_vis: bool = not Charter.chartered(c) and not signing and not asking
