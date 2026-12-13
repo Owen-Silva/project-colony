@@ -19,7 +19,7 @@ const H := FH + 48
 const STAR := Vector2i(317, 77)    # the brightest star (frame px): straight up the line of the old man's finger
 const STAR_C := 9                  # its centre in the twinkle frames (19 x 19)
 const SEED := 6113
-const MOON := Vector2(-34.0, -46.0)   # the off-frame moon (old frame px), for the halo
+const MOON := Vector2(-14.0, -22.0)   # the off-frame moon (old frame px), for the halo
 
 # dark -> light, top of the sky -> the horizon
 const BANDS := [Color("#04050c"), Color("#060812"), Color("#080b18"), Color("#0b0f20"), Color("#0e1428"),
@@ -67,7 +67,7 @@ static func sky() -> Image:
 			var mw := _milky(fx, fy)
 			mk[y * W + x] = mw
 			var md := Vector2(fx, fy).distance_to(MOON)
-			var halo := 1.5 * exp(-md / 46.0)
+			var halo := 7.0 * exp(-md / 34.0)
 			var lift := 1.8 * mw + 0.35 * (Px.noise(fx, fy, SEED + 5, 46.0) - 0.5) + halo
 			im.set_pixel(x, y, _band(fy / 180.0, lift))
 	# the treeline: round crowns and a few pines, a near-black silhouette with a clean cool rim on top
