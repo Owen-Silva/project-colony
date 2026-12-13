@@ -199,7 +199,8 @@ func scene_test_uifix_picker_every_group_visible_with_big_stock(t) -> void:
 		var bottom := 0.0
 		var names: Array = []
 		for block: Control in cb.get_children():
-			bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)
+			if block.find_child("Heading_Defence", false, false) == null:   # lane v021-simp-build: the Defence group
+				bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)   # (last) may scroll
 			names.append((block.get_child(0) as Label).text)
 		t.check(names.has("Power"), "picker: no Power group (%s)" % [names])
 		var row_w := ""                       # diagnostics: which stock row sets the side column's width
