@@ -10,6 +10,8 @@ extends CanvasLayer
 ##   compact strip (titles + steps, descriptions folded; same placement rules) stands in; if even that has no room,
 ##   the "Choose a goal" panel (the same cards side by side, centred under the banner on layer 9, under the toasts)
 ##   opens: it closes on a pick, the x, Esc or a click outside (shown "panel").
+## - Build, Command and the building panel fold the strip locally. Pressing Goals keeps it open until
+##   one of them opens again. The pinned checklist and dismissed goals keep their usual behaviour.
 ## - An active goal: a small pinned checklist, the next missing step highlighted; its x drops the goal.
 ## - Ignoring goals is fine: nothing here ever blocks play.
 ## Placement: the left column under the clock card, under the Controls card while that is up, under the STORAGE
@@ -51,6 +53,8 @@ var _sig := ""
 var _t := 0.0
 var _hold := 0.0
 var _hold_sig := ""
+var _open_views := 0
+var _collapsed := false
 
 static func attach(m: Node) -> CanvasLayer:
 	var g: CanvasLayer = load("res://ui/goal_cards.gd").new()
@@ -96,7 +100,7 @@ func _process(delta: float) -> void:
 	if _hold > 0.0:
 		_hold -= delta
 	_t += delta
-	if _t < REFRESH_S:
+	if _t < REFRESH_S and _view_mask() == _open_views:
 		return
 	_t = 0.0
 	refresh()
@@ -121,8 +125,28 @@ func _hidden_now() -> bool:
 		return true
 	return bool(_player().defeated)
 
+## Separate bits catch a switch between tools or a building panel opening over Build.
+func _view_mask() -> int:
+	if main == null:
+		return 0
+	var bm = main.get("build_mode")
+	var cmd = main.get("command")
+	var hc = main.get("hud_colony")
+	var mask := 0
+	if bm != null and bm.active:
+		mask |= 1
+	if cmd != null and cmd.active:
+		mask |= 2
+	if hc != null and hc.panel != null and hc.panel.is_visible_in_tree():
+		mask |= 4
+	return mask
+
 ## Re-read the goal state; rebuild the column only when what it shows changed, then place it.
 func refresh() -> void:
+	var views := _view_mask()
+	if views == 0 or (views & ~_open_views) != 0:
+		_collapsed = views != 0
+	_open_views = views
 	if _hidden_now():
 		_show("")
 		return
@@ -153,7 +177,7 @@ func refresh() -> void:
 	if sig != _sig:
 		_sig = sig
 		_build(mode, g, c)
-	_show(mode)
+	_show("wait" if _collapsed and mode in ["strip", "panel"] else mode)
 	if mode != "":
 		_place()
 
@@ -173,6 +197,7 @@ func _show(mode: String) -> void:
 ## The held-back strip's "Goals" button: an explicit ask, so the choice shows in this same refresh, whatever else is
 ## on screen. Put the Controls card away; still no room: the compact strip; still none: the centred panel.
 func _on_wait() -> void:
+	_collapsed = false
 	var hs = main.hud_survival if "hud_survival" in main else null
 	if hs != null and hs.has_method("close_help"):
 		hs.close_help()
@@ -383,8 +408,9 @@ func _send(cmd: Dictionary) -> void:
 func _place() -> void:
 	var k := GameTheme.ui_scale
 	var view := root.size if root.size.x > 0.0 else Vector2(get_viewport().get_visible_rect().size)
-	var sz := col.get_combined_minimum_size()
-	col.size = sz
+	var column: Control = wait_btn if shown == "wait" else col
+	var sz := column.get_combined_minimum_size()
+	column.size = sz
 	if shown == "panel":
 		_place_panel(view, sz)
 		return
@@ -420,8 +446,8 @@ func _place() -> void:
 		else:
 			_show("")
 		return
-	col.position = Vector2(x, top)
-	placed = Rect2(col.position, sz)
+	column.position = Vector2(x, top)
+	placed = Rect2(column.position, sz)
 
 ## Vector2(top, bottom) of the free room for a column over `span`'s x range: under the clock card, the Controls card,
 ## the banner and the res bar where they meet it, above the bottom cluster and the menu bar (and, for the panel,
