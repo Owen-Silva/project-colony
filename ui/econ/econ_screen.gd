@@ -265,6 +265,14 @@ func _poll() -> void:
 	source.drain_refusals()   # only officials' own commands are refused now; nothing to offer
 	_drain_overrules()
 
+## Y opens this window in a citizens world (the close hint names it then). Guarded read: a colony without the
+## citizens layer (or a test double without a `cit` field) is simply "no".
+func _citizens_world() -> bool:
+	if source == null or source.sim == null:
+		return false
+	var c = UiApi.my_colony(source.sim)
+	return c != null and "cit" in c and c.cit != null
+
 func _apply_snapshot() -> void:
 	var on := bool(_snap.get("chartered", false))
 	charter_box.visible = not on
@@ -279,7 +287,7 @@ func _apply_snapshot() -> void:
 	else:
 		date_label.text = ("Day %d" % int(source.sim.day)) if has_day else ""
 	_status_hint = EUI.citizens_note() if on else ""
-	var close_hint := HINT_CLOSE_CIT if source.sim != null and UiApi.on(source.sim) else HINT_CLOSE
+	var close_hint := HINT_CLOSE_CIT if _citizens_world() else HINT_CLOSE
 	if _hint.text != close_hint:
 		_hint.text = close_hint
 	_show_status()
