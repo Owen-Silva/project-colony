@@ -30,11 +30,10 @@ func _new_main(t):
 	t.root.add_child(m)
 	return m
 
-## The pause menu's "Save & Quit to Title" button (ui/hud.gd), or null.
+## The pause menu's quit button (ui/hud.gd QuitButton: "Save & Quit to Title", a guest's "Leave"), or null.
 static func _quit_button(m) -> Button:
-	for b in m.hud.find_children("*", "Button", true, false):
-		if String((b as Button).text) == "Save & Quit to Title":
-			return b as Button
+	for b in m.hud.find_children("QuitButton", "Button", true, false):
+		return b as Button
 	return null
 
 static func _toast(m) -> String:
@@ -58,7 +57,8 @@ func scene_test_mp_quit_guest_saves_nothing_and_leaves(t) -> void:
 	m.open_menu()
 	t.check(m.hud.menu_open(), "Esc menu did not open for the guest")
 	var b := _quit_button(m)
-	t.check(b != null, "no 'Save & Quit to Title' button in the pause menu")
+	t.check(b != null and b.text == "Leave", "the guest's pause menu says Leave ('%s')" % (b.text if b != null else "none"))
+	t.check(not m.hud.stop_leave_btn.visible, "a guest has no Stop server & Leave")
 	if b != null:
 		b.pressed.emit()
 	t.check(not m.playing, "guest still playing after Save & Quit")
@@ -90,9 +90,11 @@ func scene_test_mp_quit_host_saves_and_closes_session(t) -> void:
 	m.open_menu()
 	t.check(m.hud.menu_open(), "Esc menu did not open for the host")
 	var b := _quit_button(m)
-	t.check(b != null, "no 'Save & Quit to Title' button in the pause menu")
+	t.check(b != null and b.text == "Save & Quit to Title", "the host keeps Save & Quit to Title ('%s')" % (b.text if b != null else "none"))
+	t.check(m.quit_players() == 0, "nobody else is in: no question first (%d)" % m.quit_players())
 	if b != null:
 		b.pressed.emit()
+	t.check(not m.mp_confirm.is_open(), "no 'players are in this world' question with nobody else in")
 	t.check(not m.playing and m.title.visible, "host Save & Quit did not return to the title (playing %s)" % m.playing)
 	t.check(_tick_of(wjson) == q_tick, "host Save & Quit wrote tick %d, quit at %d" % [_tick_of(wjson), q_tick])
 	t.check(m.net == null, "host session still set after Save & Quit")
