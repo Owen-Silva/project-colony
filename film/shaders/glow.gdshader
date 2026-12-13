@@ -1,0 +1,40 @@
+// Film only. Engine glow: camera-facing quad that never shrinks below min_px low-res pixels,
+// so distant ships stay visible as steady points instead of flickering away. Stepped colour rings.
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_opaque, skip_vertex_transform, shadows_disabled, fog_disabled;
+
+uniform vec4 core : source_color = vec4(1.0, 0.97, 0.92, 1.0);
+uniform vec4 mid : source_color = vec4(0.93, 0.98, 0.98, 1.0);
+uniform vec4 rim : source_color = vec4(0.55, 0.71, 0.85, 1.0);
+uniform float radius = 0.6;
+uniform float min_px = 1.0;
+uniform float vp_h = 360.0;
+uniform float tan_half = 0.364;
+
+varying float minned;
+
+float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
+float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+
+void vertex() {
+	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
+	float depth = max(-c.z, 0.01);
+	float px_world = depth * 2.0 * tan_half / vp_h;
+	float r = max(radius, px_world * min_px);
+	minned = radius < px_world * min_px * 1.5 ? 1.0 : 0.0;
+	VERTEX = c.xyz + vec3(VERTEX.xy * 2.0 * r, r * 0.6);
+	NORMAL = vec3(0.0, 0.0, 1.0);
+}
+
+void fragment() {
+	vec2 uv = UV * 2.0 - 1.0;
+	float r = length(uv);
+	if (r > 1.0) discard;
+	if (minned > 0.5) {
+		ALBEDO = core.rgb;
+	} else {
+		float d = bayer4(FRAGCOORD.xy) - 0.5;
+		float q = r + d * 0.25;
+		ALBEDO = q < 0.4 ? core.rgb : (q < 0.72 ? mid.rgb : rim.rgb);
+	}
+}
