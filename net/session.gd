@@ -135,6 +135,8 @@ var _host_kh := ""
 var _new_seats := {}                # host: pid -> [name, civ] of colonies made this session (until they land)
 var _ws: WebSocketPeer              # client
 var _hello_sent := false
+var _join_at := 0                   # v021-mp-menu: client: when the connection was asked for (0 = not joining)
+const CONNECT_MS := 10000           # ... no answer by then: "Timed out reaching the host."
 var _snap := {}                     # client: the snapshot header being received
 var _snap_buf := PackedByteArray()   # client: its chunks so far
 var _host_wait: Array = []          # client: names the host says it waits for
@@ -1177,6 +1179,7 @@ func start_join(url: String, p_code: String, name: String, civ := "", p_claim :=
 	_ws.outbound_buffer_size = WS_BUFFER
 	_ws.max_queued_packets = 8192
 	var err := _ws.connect_to_url(url)
+	_join_at = Time.get_ticks_msec()
 	if err != OK:
 		return "Could not connect (%s)." % error_string(err)
 	role = "client"
@@ -1300,12 +1303,26 @@ func _poll_client() -> void:
 				ls.stopped = String(m.get("why", "Desync"))   # (as Lockstep._stop: the run stops here)
 				push_warning("Lockstep stopped: " + ls.stopped)
 				_say(ls.stopped)
+	if st == WebSocketPeer.STATE_CONNECTING and not _ended and _join_at > 0 and Time.get_ticks_msec() - _join_at > CONNECT_MS:
+		_ws.close()   # v021-mp-menu: never wait on a silent address forever
+		_end(TIMED_OUT)
+		return
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
-		var r := _ws.get_close_reason()
-		if _ws.get_close_code() == 4001 and r != "":   # _refuse: the close frame can overtake the "refuse" message
-			_end(r)
-		else:
-			_end(("The server closed." if _srv else "The host closed the world.") if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
+		_end(close_why(_ws.get_close_code(), _ws.get_close_reason(), ls.sim != null, _srv))
+
+## v021-mp-menu: why the connection closed, in words (never a bare close code). 4001 = _refuse (its reason is the
+## line); 1000/1001 = a clean close (the host or server closed the world); else the line dropped (in a world) or
+## nobody answered (joining).
+const TIMED_OUT := "Timed out reaching the host. Check your internet connection, then try again."
+const UNREACHABLE := "Could not reach the host. Check that their game or server is open, then try again."
+static func close_why(code: int, reason: String, in_world: bool, server: bool) -> String:
+	if code == 4001 and reason != "":   # _refuse: the close frame can overtake the "refuse" message
+		return reason
+	if not in_world:
+		return UNREACHABLE
+	if code == 1000 or code == 1001:
+		return "The server closed." if server else "The host closed the world."
+	return "Lost connection to the %s. It may have closed, or the network dropped." % ("server" if server else "host")
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
 	if _snap.is_empty():

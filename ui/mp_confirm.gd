@@ -1,0 +1,104 @@
+extends CanvasLayer
+## v021-mp-menu: a small yes / no question over everything (the title and the world): "<World> is still running as
+## a server" [Stop it] [Keep it running] when the game quits while a server it started runs, and "N players are in
+## this world..." [Save & Quit] [Cancel] before the host closes a world others play in. main owns one (MpConfirm);
+## ask() shows it, a button (or Esc = the second answer) hides it and calls that answer's Callable.
+
+const GameTheme = preload("res://ui/game_theme.gd")
+
+var panel: PanelContainer
+var title_label: Label
+var body_label: Label
+var yes_btn: Button
+var no_btn: Button
+var _dim: ColorRect
+var _on_yes: Callable
+var _on_no: Callable
+
+func _init() -> void:
+	name = "MpConfirm"
+	layer = 120                                # over the title, the HUD and its pause menu
+	visible = false
+
+func _ready() -> void:
+	_dim = ColorRect.new()
+	_dim.color = Color(0, 0, 0, 0.45)
+	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dim.mouse_filter = Control.MOUSE_FILTER_STOP   # nothing under the question takes a click
+	add_child(_dim)
+	var cc := CenterContainer.new()
+	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(cc)
+	panel = PanelContainer.new()
+	panel.name = "MpConfirmPanel"
+	panel.theme_type_variation = &"GamePanel"
+	cc.add_child(panel)
+	var m := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 18)
+	panel.add_child(m)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	m.add_child(v)
+	title_label = Label.new()
+	title_label.name = "MpConfirmTitle"
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_font(title_label, 2)
+	v.add_child(title_label)
+	body_label = Label.new()
+	body_label.name = "MpConfirmBody"
+	body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_font(body_label, 1)
+	v.add_child(body_label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	v.add_child(row)
+	yes_btn = _btn(row, "MpConfirmYes", func(): _answer(true))
+	no_btn = _btn(row, "MpConfirmNo", func(): _answer(false))
+	GameTheme.set_min(panel, Vector2(260, 0))
+	GameTheme.apply(panel)                     # theme + rescale on window resize
+
+func _btn(parent: Node, n: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.name = n
+	b.theme_type_variation = &"GameButton"
+	GameTheme.set_min(b, Vector2(110, 22))
+	GameTheme.set_font(b, 1)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
+
+## Show the question. on_yes / on_no run after it hides (either may be an empty Callable).
+func ask(title: String, body: String, yes_text: String, no_text: String, on_yes: Callable, on_no: Callable) -> void:
+	title_label.text = title
+	body_label.text = body
+	body_label.visible = body != ""
+	yes_btn.text = yes_text
+	no_btn.text = no_text
+	_on_yes = on_yes
+	_on_no = on_no
+	visible = true
+	yes_btn.grab_focus()
+
+func is_open() -> bool:
+	return visible
+
+func _answer(yes: bool) -> void:
+	if not visible:
+		return
+	visible = false
+	var cb: Callable = _on_yes if yes else _on_no
+	_on_yes = Callable()
+	_on_no = Callable()
+	if cb.is_valid():
+		cb.call()
+
+## Esc = the second (safe) answer.
+func _input(e: InputEvent) -> void:
+	if visible and e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		_answer(false)
