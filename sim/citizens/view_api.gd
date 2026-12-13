@@ -178,3 +178,25 @@ static func market_key(sim) -> int:
 static func has_bounties(sim) -> bool:
 	var c = cit(sim)
 	return c != null and c.has_method("bounties")
+
+## Lane v022-storage: stores with room for rent now, {bid: owner's crest (0 = the town's)} ({} with jobs off or
+## none listed). The view hangs a "For rent" sign on each.
+static func stores_for_rent(sim) -> Dictionary:
+	var c = cit(sim)
+	if c == null or not c.jobs_on or c.hh.stores == null:
+		return {}
+	var st = c.hh.stores
+	var out := {}
+	for b in st.stores():
+		if st.for_rent(c, b):
+			var o: int = st.owner_of(b)
+			out[int(b)] = int(c.hh.crest[o]) if o > 0 and c.hh.is_alive(o) else 0
+	return out
+
+## A store's tooltip line while it has room for rent ("" otherwise): "For rent: 2 a day per 100 units, 120 free".
+static func store_rent_line(sim, bid: int) -> String:
+	var c = cit(sim)
+	if c == null or not c.jobs_on or c.hh.stores == null or not c.hh.stores.for_rent(c, bid):
+		return ""
+	var st = c.hh.stores
+	return "For rent: %d in goods a day per 100 units, %d free" % [st.rate_of(bid) / 10, st.free_of(c, bid)]

@@ -573,6 +573,8 @@ static func jobs_lines(sim) -> Array:
 	out.append("Going wage (meals/day): %s." % (", ".join(wl) if not wl.is_empty() else "none set yet"))
 	var hl: Vector2i = UiApi.houses_listed(sim)
 	out.append("Schooled %d, degreed %d. Houses for sale %d, for rent %d." % [schooled, degreed, hl.x, hl.y])
+	var sl: Vector3i = UiApi.stores_listed(sim)   # lane v022-storage
+	out.append("Storage for rent %d, units rented %d, rent %d a day." % [sl.x, sl.y, sl.z])
 	# Open posts (families' businesses), with who could take each
 	var kinds := {}   # bid -> kind, done buildings only
 	for b in col.buildings:

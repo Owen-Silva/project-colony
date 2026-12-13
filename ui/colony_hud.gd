@@ -35,6 +35,7 @@ const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: 
 const Orders = preload("res://sim/orders.gd")                 # lane fix-screens: idle_parts (read-only can_work)
 const DC = preload("res://sim/citizens/defs_cit.gd")          # lane fix-screens: DC.Job.NONE = resting
 const ArmsMarketPanel = preload("res://ui/arms_market_panel.gd")   # v0.2.1 L20: a private arms shop's lines
+const PrivStore = preload("res://sim/citizens/storage.gd")    # lane v022-storage: which kinds are stores
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -132,6 +133,10 @@ var _cancel: Button
 var _hint: Label
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
 var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
+var rent_store: Button               # lane v022-storage: "Rent out spare space" on a public store (jobs on, before the charter)
+var _rent_id := 0                    # the store rent_store acts on
+var _rent_on := false                # it is listed for rent now (the sim's state, re-read every refresh)
+var _rent_tick := 0
 var _hotbar_col: VBoxContainer       # = menu_bar (name kept: the cache and the panel/tip placement read it)
 var cache_on := false                # the static parts render through _cache_vp (see the header)
 var cache_renders := 0               # cache re-renders so far (tests / bench)
@@ -1071,6 +1076,11 @@ func _build_panel() -> void:
 	charter = CharterPanel.new()
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	rent_store = _button(v, "Rent out spare space")
+	rent_store.name = "RentStore"
+	rent_store.visible = false
+	rent_store.pressed.connect(func(): command.emit({"type": "cit_store", "tick": _rent_tick, "id": _rent_id,
+		"on": not _rent_on}))
 	_cancel = _button(v, "Cancel construction (refund)")
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
@@ -1226,6 +1236,7 @@ func show_building(sim, id: int) -> void:
 	else:
 		_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
 	_show_badge(sim, b, jobs)
+	_show_rent(sim, b, jobs)
 	var al := alert_line(sim, b)
 	if _alert.text != al:
 		_alert.text = al
@@ -1297,16 +1308,36 @@ static func badge_text(k: int, kind: String) -> String:
 	return "Public: government-run"
 
 ## Lane v021-J4: a school / university / clinic's staff and pupils, a market house's owner, tenant, price and rent
-## (UiApi.school_text / house_text; "" for other buildings).
+## (UiApi.school_text / house_text; "" for other buildings). Lane v022-storage: a store's owner, space and rent.
 static func jobs_lines(sim, b: Dictionary) -> String:
 	if not b.done:
 		return ""
 	var bid := int(b.id)
-	var t := UiApi.school_text(sim, bid, String(b.kind))
-	var h := UiApi.house_text(sim, bid)
-	if t != "" and h != "":
-		return t + "\n" + h
-	return t + h
+	var out: Array = []
+	for t in [UiApi.school_text(sim, bid, String(b.kind)), UiApi.house_text(sim, bid), UiApi.store_text(sim, bid)]:
+		if t != "":
+			out.append(t)
+	return "\n".join(out)
+
+## Lane v022-storage (default 5): Owen marks a finished public store "For rent" (or stops) with this button: the
+## cit_store command, host-authoritative like the + / - (the rent goes to the public stockpile). Only with wage jobs
+## on and before the charter (after it every good is the town's). The words follow the sim's listing.
+func _show_rent(sim, b: Dictionary, jobs: bool) -> void:
+	var show := jobs and b.done and int(b.get("own", 0)) == 0 and PrivStore._is_store_kind(String(b.kind)) \
+		and not bool(UiApi.cit(sim).chartered)
+	if rent_store.visible != show:
+		rent_store.visible = show
+	if not show:
+		return
+	_rent_id = int(b.id)
+	_rent_tick = int(sim.tick)
+	var st = UiApi.cit(sim).hh.stores
+	_rent_on = st != null and st.listed(_rent_id)
+	var t := "Stop renting out spare space" if _rent_on else "Rent out spare space"
+	if rent_store.text != t:
+		rent_store.text = t
+		rent_store.tooltip_text = "Families whose goods don't fit at home rent the free room here by the day; " \
+			+ "the rent goes to the public stockpile" if not _rent_on else "Stop taking new renters (renters keep their space)"
 
 ## Lane bldg-crew: the crew section in place of the - / + row (citizens on only; never made with citizens off).
 func _show_crew(sim, b: Dictionary, on: bool) -> void:
