@@ -35,6 +35,21 @@ const _EMPTY := {"chartered": false}
 func chartered() -> bool:
 	return bool(snapshot().get("chartered", false))
 
+## The market snapshot has price and sales_ema, but omits the ring and today's running sales.
+## Copy the ring only when Prices needs a new day. Keep the shared sim snapshot untouched.
+func price_history() -> Dictionary:
+	var e = econ()
+	if e == null:
+		return fake.get("market", {})
+	var m = e.market
+	return {"ph": m.ph.duplicate(), "ph_head": m.ph_head, "ph_n": m.ph_n}
+
+func sold_today() -> PackedInt64Array:
+	var e = econ()
+	if e == null:
+		return PackedInt64Array(fake.get("market", {}).get("sold_d", []))
+	return e.market.sold_d.duplicate()
+
 ## Top causes of an indicator (DE.Ind): [{cause, pct_bp, evidence}]. Fakes carry them in stats.why[ind_id].
 func why(ind: int) -> Array:
 	var e = econ()
