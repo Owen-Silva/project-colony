@@ -17,7 +17,20 @@ extends RefCounted
 ##
 ## Endpoints: the `from` and `to` tiles are treated as open even when blocked (a colony home tile is a building)
 ## or impassable. keys[0] == from and the last key == to; every tile in between is passable land, not in a
-## building. Caps: MAX_REACH (Chebyshev from->to), MAX_COARSE nodes, MAX_BLOCKS labelled blocks, MAX_STEPS.
+## building, or a SWIM tile. Caps: MAX_REACH (Chebyshev from->to), MAX_COARSE nodes, MAX_BLOCKS labelled blocks,
+## MAX_STEPS.
+##
+## Swimming (v0.21): couriers cross short water. No continuous run of water tiles on a route is longer than
+## SWIM_RUN (= Defs.SWIM_RUN_MAX, the army's rule, under the ~10-tile breath). A water tile is usable at all only
+## when its 4-way water distance to open land (or an endpoint) is <= NEAR_R (= SWIM_RUN / 2): "near water". The
+## coarse level treats near water as open, so its 4-way components are a true relaxation of every route the fine
+## level may take (coarse "no route" = no route in the window), and any coarse route has a fine route in its
+## corridor (hop via the nearest land: <= NEAR_R + NEAR_R water tiles in a row). The fine level searches
+## (tile, water run) states: a step onto water costs STEP_W / STEP_WD (SWIM_SPEED_PCT) and adds 1 to the run, a
+## step onto land resets it; a state is skipped when the same tile was already closed with a run no longer.
+## When the coarse heap empties the window widens (MARGIN_B, x2, x4, clamped to the frame) and the coarse search
+## restarts (labels kept, caps cumulative). A failed Job sets `reason`: R_FAR (beyond MAX_REACH, or a cap hit with
+## no long water on the straight line), R_WATER (the straight from->to line has a water run > SWIM_RUN), R_NONE.
 ##
 ## Route string (encode/decode/check/land_ok): one char per step, keys[0] implicit, direction table
 ##   '0' E (+1, 0)   '1' SE (+1,+1)   '2' S (0,+1)   '3' SW (-1,+1)
@@ -44,6 +57,16 @@ const MAX_STEPS := 4096
 const WAYPT_K := 4               # fine guidance: one waypoint every WAYPT_K route blocks
 const CHECK_EVERY := 8           # Job.step reads the clock every CHECK_EVERY work units (a fine unit is ~10-40 us)
 const CR_MAX := 1048575          # line-distance tie-break, clamped to 20 bits
+const SWIM_RUN := Defs.SWIM_RUN_MAX            # longest run of water tiles a courier swims (8; breath ~10 tiles)
+const NEAR_R := SWIM_RUN / 2                   # a usable water tile is within this many 4-way water steps of land
+const STEP_W := STEP_T * 100 / Defs.SWIM_SPEED_PCT     # 40 ticks per straight swim step (= Letters)
+const STEP_WD := STEP_TD * 100 / Defs.SWIM_SPEED_PCT   # 57 ticks per diagonal swim step (= Letters)
+const WATER := Defs.Terrain.WATER
+const WIDEN := [MARGIN_B, MARGIN_B * 2, MARGIN_B * 4]   # coarse window margins (blocks), tried in order
+const R_OK := 0                  # Job.reason
+const R_FAR := 1
+const R_WATER := 2
+const R_NONE := 3
 
 const SIDE_X := [1, -1, 0, 0]    # east, west, south, north
 const SIDE_Y := [0, 0, 1, -1]
@@ -59,6 +82,8 @@ const D_OF := [5, 6, 7, 4, -1, 0, 3, 2, 1]   # index (dy+1)*3 + (dx+1) -> direct
 ## route blocks, chunks touched] of the last plan() call.
 static var last_stats := PackedInt32Array([0, 0, 0, 0, 0])
 static var last_phase_us := PackedInt32Array()   # debug/tests: plan()'s time per Job phase (PH_* index)
+static var last_reason := 0                       # R_* of the last plan() call (R_OK when it found a route)
+static var last_swims := 0                        # debug/tests: water tiles on the last plan()'s route
 
 
 static func plan(world, from: Vector2i, to: Vector2i) -> PackedInt32Array:
@@ -67,6 +92,8 @@ static func plan(world, from: Vector2i, to: Vector2i) -> PackedInt32Array:
 		pass
 	last_stats = PackedInt32Array([j.cpops, j.nlab, j.fexp, j.rblocks, j.chunks.size()])
 	last_phase_us = j.phase_us
+	last_reason = j.reason
+	last_swims = j.swims
 	return j.keys
 
 static func encode(keys: PackedInt32Array) -> String:
@@ -114,19 +141,50 @@ static func decode(start: Vector2i, route: String) -> PackedInt32Array:
 		out[k + 1] = y * Defs.WORLD_W + x
 	return out
 
-## GEOMETRY ONLY: 1..MAX_STEPS valid chars, every tile on the map, last tile within GOAL_R of `to`.
-static func check(start: Vector2i, route: String, to: Vector2i) -> bool:
+## Geometry: 1..MAX_STEPS valid chars, every tile on the map, last tile within GOAL_R of `to`. With a world, also
+## the swim rule: no run of water tiles (wet_of) longer than SWIM_RUN.
+static func check(start: Vector2i, route: String, to: Vector2i, world = null) -> bool:
 	var keys := decode(start, route)
 	if keys.is_empty():
 		return false
 	var last := keys[keys.size() - 1]
 	var dx := Defs.wrap_dx(to.x, last % Defs.WORLD_W)
-	return maxi(absi(dx), absi(to.y - last / Defs.WORLD_W)) <= GOAL_R
+	if maxi(absi(dx), absi(to.y - last / Defs.WORLD_W)) > GOAL_R:
+		return false
+	return world == null or max_run(wet_of(world, keys)) <= SWIM_RUN
 
-## Host gate, read-only: "" when every step tile except the first and last (the two homes) is passable
-## land and not inside a building, else the reason. Buildings are checked on every tile; terrain only in
-## chunks the host already has loaded (world.has_chunk): it never generates a chunk, so it cannot change
-## sim state or diff counts. Terrain in chunks the host has not loaded is trusted (same generator, same seed).
+## Swim flags of a route (one byte per key, 1 = a water tile the courier swims). The two endpoints (the homes) are
+## never swum. Reads world.terrain_peek: never generates a chunk, same answer on every peer whatever its cache holds.
+static func wet_of(world, keys: PackedInt32Array) -> PackedByteArray:
+	var n := keys.size()
+	var out := PackedByteArray()
+	out.resize(n)
+	out.fill(0)
+	var ww: int = Defs.WORLD_W
+	for i: int in range(1, n - 1):
+		var k := keys[i]
+		if world.terrain_peek(k % ww, k / ww) == WATER:
+			out[i] = 1
+	return out
+
+## Longest run of consecutive swim flags.
+static func max_run(wet: PackedByteArray) -> int:
+	var best := 0
+	var run := 0
+	for v: int in wet:
+		if v != 0:
+			run += 1
+			best = maxi(best, run)
+		else:
+			run = 0
+	return best
+
+## Host gate, read-only: "" when every step tile except the first and last (the two homes) is passable land or
+## water and not inside a building, and no run of water tiles is longer than SWIM_RUN; else the reason
+## ("building", "terrain" = impassable land, "water" = a swim longer than SWIM_RUN). Buildings are checked on
+## every tile; terrain only in chunks the host already has loaded (world.has_chunk): it never generates a chunk,
+## so it cannot change sim state or diff counts. Terrain in chunks the host has not loaded is trusted (same
+## generator, same seed; the sim's own swim check at apply time is the authority).
 static func land_ok(world, start: Vector2i, route: String) -> String:
 	var b := route.to_ascii_buffer()
 	var n := b.size()
@@ -147,6 +205,7 @@ static func land_ok(world, start: Vector2i, route: String) -> String:
 	var ccy := -1
 	var bytes := PackedByteArray()
 	var have := false
+	var run := 0
 	for k: int in n:
 		var d := b[k] - 48
 		if d < 0 or d > 7:
@@ -171,8 +230,17 @@ static func land_ok(world, start: Vector2i, route: String) -> String:
 			have = world.has_chunk(cx, cy)
 			if have:
 				bytes = world.get_chunk(cx, cy)
-		if have and not pa[bytes[((y & cm) << CSH) | (x & cm)]]:
-			return "water"
+		run += 1
+		if have:
+			var tt: int = bytes[((y & cm) << CSH) | (x & cm)]
+			if tt != WATER:
+				run = 0
+				if not pa[tt]:
+					return "terrain"
+			elif run > SWIM_RUN:
+				return "water"
+		else:
+			run = 0
 	return ""
 
 
@@ -192,14 +260,18 @@ class Job:
 	const PH_CORB := 6     # corridor: one route block (and its 8 neighbours) per unit
 	const PH_SIZE := 7     # size the dense fine arrays, waypoints
 	const PH_TRACE := 8    # walk fpar back, TRACE_BATCH tiles per unit
+	const PH_LINE := 9     # failed: scan the straight from->to line for a long water run (the reason), LINE_BATCH tiles
+	const LINE_BATCH := 64
 	const BLK_BATCH := 256
 	const TRACE_BATCH := 64
 	const GEN_EST_US := 1500   # assumed cost of one chunk generation until one has been timed
 
 	var done := false
-	var keys := PackedInt32Array()     # empty = no land route
+	var keys := PackedInt32Array()     # empty = no route
+	var reason := R_OK                 # set when done: R_OK with a route, else R_FAR / R_WATER / R_NONE
+	var swims := 0                     # water tiles on the route (debug/tests)
 	var stats := {}                    # debug only
-	var phase_us := PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 0])   # debug/tests: time per phase (PH_* index)
+	var phase_us := PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])   # debug/tests: time per phase (PH_* index)
 	var _phs := 0
 	var _lph := 0
 	var world
@@ -208,6 +280,9 @@ class Job:
 	var tov := Vector2i.ZERO
 	var ox := 0                        # world x of local x 0 (a multiple of CS: blocks never straddle chunks)
 	var labs := {}                     # block key -> PackedByteArray(65): [0..63] labels (0 closed), [64] 1 = all open
+	var wets := {}                     # block key -> PackedByteArray(64): 1 = an open (near) water tile; absent = none
+	var _lbfs := false                 # the last label() call ran the near-water search (an expensive unit)
+	var _wi := 0                       # WIDEN index of the current coarse window
 	var chunks := {}                   # chunk key -> terrain bytes
 	var copen := {}                    # chunk key -> true when the whole chunk is open
 	var bchunks := {}                  # chunk keys holding building tiles
@@ -268,6 +343,14 @@ class Job:
 	var vrem := PackedInt32Array()
 	var snid := -1
 	var tnid := -1
+	var wg := {}                       # water state (tid << 4 | run) -> best g pushed
+	var wpar := {}                     # water state -> parent state
+	# failure: straight-line water scan
+	var _lkind := 0                    # 0 = a cap was hit, 1 = no route in the widest window
+	var _li := 0
+	var _ln := 0
+	var _lrun := 0
+	var _lwet := false
 	var _nb := PackedInt32Array([-1, -1, -1, -1, -1, -1, -1, -1])
 	# unit bookkeeping (slicing only: none of it changes the result)
 	var sbx0 := 0
@@ -320,6 +403,8 @@ class Job:
 				_start_unit()
 			elif phase == PH_SIZE:
 				_size_unit()
+			elif phase == PH_LINE:
+				_line_unit()
 			else:
 				_init_unit()
 			if phase != _lph:
@@ -361,6 +446,23 @@ class Job:
 		_wk = CHECK_EVERY
 		return false
 
+	## The chunks under local tiles (x0, y0)..(x1, y1) (a box at most CS tiles a side: its 4 corners cover them).
+	func _ensure_box(x0: int, y0: int, x1: int, y1: int) -> bool:
+		return _ensure(x0 >> 3, y0 >> 3) and _ensure(x1 >> 3, y0 >> 3) and _ensure(x0 >> 3, y1 >> 3) \
+			and _ensure(x1 >> 3, y1 >> 3)
+
+	## Terrain byte at local tile (lx, ly) (y on the map); loads its chunk only as a fallback (callers ensure first).
+	func _terr(lx: int, ly: int) -> int:
+		var wx := posmod(lx + ox, Defs.WORLD_W)
+		var cx := wx / CS
+		var cy := ly / CS
+		var ck := cy * Defs.WORLD_WIDTH_CHUNKS + cx
+		var bytes = chunks.get(ck)
+		if bytes == null:
+			bytes = _load_chunk(cx, cy, ck)
+			_wk = CHECK_EVERY
+		return bytes[(ly % CS) * CS + (wx % CS)]
+
 	func _load_chunk(cx: int, cy: int, ck: int) -> PackedByteArray:
 		var bytes: PackedByteArray = world.get_chunk(cx, cy)
 		chunks[ck] = bytes
@@ -377,7 +479,8 @@ class Job:
 		keys = out
 		done = true
 		stats = {"coarse": cpops, "blocks": nlab, "fine": fexp, "route_blocks": rblocks,
-			"chunks": chunks.size(), "slots": sbxa.size(), "steps": nsteps}
+			"chunks": chunks.size(), "slots": sbxa.size(), "steps": nsteps, "swims": swims, "reason": reason,
+			"widen": _wi}
 		hp = PackedInt64Array()
 		hn = PackedInt64Array()
 
@@ -385,8 +488,12 @@ class Job:
 		var fx := Defs.wrap_x(fromv.x)
 		var fy := fromv.y
 		var dxt := Defs.wrap_dx(tov.x, fx)
-		if fy < 0 or fy >= Defs.WORLD_H or tov.y < 0 or tov.y >= Defs.WORLD_H \
-				or maxi(absi(dxt), absi(tov.y - fy)) > MAX_REACH:
+		if fy < 0 or fy >= Defs.WORLD_H or tov.y < 0 or tov.y >= Defs.WORLD_H:
+			reason = R_NONE
+			_finish(PackedInt32Array())
+			return
+		if maxi(absi(dxt), absi(tov.y - fy)) > MAX_REACH:
+			reason = R_FAR
 			_finish(PackedInt32Array())
 			return
 		if dxt == 0 and tov.y == fy:
@@ -419,13 +526,23 @@ class Job:
 		tbk = tby * FRAME_BW + tbx
 		si = ((sy & 7) << 3) | (sx & 7)
 		ti = ((ty & 7) << 3) | (tx & 7)
-		wbx0 = maxi(0, mini(sbx, tbx) - MARGIN_B)
-		wbx1 = mini(FRAME_BW - 1, maxi(sbx, tbx) + MARGIN_B)
-		wby0 = maxi(0, mini(sby, tby) - MARGIN_B)
-		wby1 = mini(HB - 1, maxi(sby, tby) + MARGIN_B)
 		sbx0 = sbx
 		sby0 = sby
+		_window(WIDEN[0])
 		phase = PH_BLK
+
+	## Coarse window = the from/to block box + margin m blocks, clamped to the frame. True when it grew.
+	func _window(m: int) -> bool:
+		var a := maxi(0, mini(sbx0, tbx) - m)
+		var b := mini(FRAME_BW - 1, maxi(sbx0, tbx) + m)
+		var c := maxi(0, mini(sby0, tby) - m)
+		var d := mini(HB - 1, maxi(sby0, tby) + m)
+		var grew := a < wbx0 or b > wbx1 or c < wby0 or d > wby1 or wbx1 < wbx0
+		wbx0 = a
+		wbx1 = b
+		wby0 = c
+		wby1 = d
+		return grew
 
 	func _blk_unit() -> void:
 		var n := mini(_bpos + BLK_BATCH, _bkeys.size())
@@ -439,7 +556,9 @@ class Job:
 			phase = PH_START
 
 	func _start_unit() -> void:
-		if not _ensure(sbx0, sby0) or not _ensure(tbx, tby):
+		var r := NEAR_R
+		if not _ensure_box(sbx0 * BLOCK - r, sby0 * BLOCK - r, sbx0 * BLOCK + BLOCK - 1 + r, sby0 * BLOCK + BLOCK - 1 + r) \
+				or not _ensure_box(tbx * BLOCK - r, tby * BLOCK - r, tbx * BLOCK + BLOCK - 1 + r, tby * BLOCK + BLOCK - 1 + r):
 			return
 		var ls := label(sbx0, sby0)
 		var lt := label(tbx, tby)
@@ -449,13 +568,15 @@ class Job:
 		_push(_cprio(sbx0, sby0, 0), snode)
 		phase = PH_COARSE
 
-	## Labels of local block (bx, by): 4-way components of its open tiles, numbered in row-major order of
-	## their first tile; a fully open block is the shared `full` array. The from/to tiles count as open.
+	## Labels of local block (bx, by): 4-way components of its open tiles (open land and near water), numbered in
+	## row-major order of their first tile; a fully open block is the shared `full` array. The from/to tiles count
+	## as open land. Near-water tiles also go in wets[bk]. Callers ensure the chunks within NEAR_R of the block.
 	func label(bx: int, by: int) -> PackedByteArray:
 		var bk := by * FRAME_BW + bx
 		var have = labs.get(bk)
 		if have != null:
 			return have
+		_lbfs = false
 		nlab += 1
 		_wk += 2
 		if by < 0 or by >= HB:
@@ -496,14 +617,19 @@ class Job:
 			var r := i >> 3
 			var c := i & 7
 			var o := 0
-			if pa[bytes[base + r * CS + c]]:
+			var tt: int = bytes[base + r * CS + c]
+			if pa[tt]:
 				if not hasb or not blk.has((y0 + r) * Defs.WORLD_W + wx0 + c):
 					o = 1
+			elif tt == WATER:
+				o = 2
 			om[i] = o
 		if bk == sbk:
 			om[si] = 1
 		if bk == tbk:
 			om[ti] = 1
+		if om.count(2) > 0:
+			_near(bx, by, om, bk)
 		if om.count(1) == 64:
 			labs[bk] = full
 			return full
@@ -536,6 +662,87 @@ class Job:
 					st.append(j - 8)
 		labs[bk] = lab
 		return lab
+
+	## Water tiles of a block (om 2) become open (1, and flagged in wets[bk]) when their 4-way water distance to open
+	## land or an endpoint is <= NEAR_R, else closed (0). Breadth-first over the block plus a NEAR_R apron: every
+	## such path stays inside it.
+	func _near(bx: int, by: int, om: PackedByteArray, bk: int) -> void:
+		_lbfs = true
+		_wk = CHECK_EVERY
+		var r := NEAR_R
+		var a := BLOCK + 2 * r
+		var x0 := bx * BLOCK - r
+		var y0 := by * BLOCK - r
+		var pa: Array = Defs.PASSABLE
+		var blk: Dictionary = world.blocked
+		var ww: int = Defs.WORLD_W
+		var cls := PackedByteArray()
+		cls.resize(a * a)
+		cls.fill(0)
+		var dist := PackedByteArray()
+		dist.resize(a * a)
+		dist.fill(255)
+		var q := PackedInt32Array()
+		for ry: int in a:
+			var ly := y0 + ry
+			if ly < 0 or ly >= Defs.WORLD_H:
+				continue
+			var inb := ry >= r and ry < r + BLOCK
+			for rx: int in a:
+				var lx := x0 + rx
+				var c := 0
+				if inb and rx >= r and rx < r + BLOCK:
+					c = om[((ry - r) << 3) | (rx - r)]
+				elif (lx == sx and ly == sy) or (lx == tx and ly == ty):
+					c = 1
+				else:
+					var tt := _terr(lx, ly)
+					if pa[tt]:
+						if not blk.has(ly * ww + posmod(lx + ox, ww)):
+							c = 1
+					elif tt == WATER:
+						c = 2
+				var i := ry * a + rx
+				cls[i] = c
+				if c == 1:
+					dist[i] = 0
+					q.append(i)
+		var h := 0
+		while h < q.size():
+			var i := q[h]
+			h += 1
+			var nd := dist[i] + 1
+			if nd > r:
+				continue
+			var cx := i % a
+			if cx + 1 < a and cls[i + 1] == 2 and dist[i + 1] == 255:
+				dist[i + 1] = nd
+				q.append(i + 1)
+			if cx > 0 and cls[i - 1] == 2 and dist[i - 1] == 255:
+				dist[i - 1] = nd
+				q.append(i - 1)
+			if i + a < a * a and cls[i + a] == 2 and dist[i + a] == 255:
+				dist[i + a] = nd
+				q.append(i + a)
+			if i >= a and cls[i - a] == 2 and dist[i - a] == 255:
+				dist[i - a] = nd
+				q.append(i - a)
+		var wm := PackedByteArray()
+		var any := false
+		for i: int in 64:
+			if om[i] != 2:
+				continue
+			if dist[((i >> 3) + r) * a + (i & 7) + r] <= r:
+				om[i] = 1
+				if not any:
+					any = true
+					wm.resize(64)
+					wm.fill(0)
+				wm[i] = 1
+			else:
+				om[i] = 0
+		if any:
+			wets[bk] = wm
 
 	func _push(p: int, n: int) -> void:
 		var i := hp.size()
@@ -585,7 +792,16 @@ class Job:
 
 	func _coarse_unit() -> void:
 		if hp.is_empty():
-			_finish(PackedInt32Array())
+			# no route in this window: widen it (labels kept, caps cumulative) and search again
+			while _wi + 1 < WIDEN.size():
+				_wi += 1
+				if _window(WIDEN[_wi]):
+					cg = {}
+					cpar = {}
+					cclosed = {}
+					phase = PH_START
+					return
+			_fail(1)
 			return
 		var node := hn[0]
 		if cclosed.has(node):
@@ -595,21 +811,32 @@ class Job:
 		var bk := node >> 6
 		var bx := bk % FRAME_BW
 		var by := bk / FRAME_BW
-		# chunks first (each one a unit of its own), so the expansion below never generates terrain
-		if not _ensure(bx, by):
+		# chunks first (each one a unit of its own): the block, its 4 neighbours and their NEAR_R aprons, so the
+		# expansion below never generates terrain
+		var b0 := bx * BLOCK - BLOCK - NEAR_R
+		var b1 := by * BLOCK - BLOCK - NEAR_R
+		var e := 3 * BLOCK + 2 * NEAR_R - 1
+		if not _ensure_box(b0, b1, b0 + e, b1 + e):
 			return
+		# labels next: one that runs the near-water search is a unit of its own
+		if not labs.has(bk):
+			label(bx, by)
+			if _lbfs:
+				return
 		for s: int in 4:
 			var ex: int = bx + SIDE_X[s]
 			var ey: int = by + SIDE_Y[s]
 			if ex < wbx0 or ex > wbx1 or ey < wby0 or ey > wby1:
 				continue
-			if not _ensure(ex, ey):
-				return
+			if not labs.has(ey * FRAME_BW + ex):
+				label(ex, ey)
+				if _lbfs:
+					return
 		_pop()
 		cclosed[node] = true
 		cpops += 1
 		if cpops > MAX_COARSE or nlab > MAX_BLOCKS:
-			_finish(PackedInt32Array())
+			_fail(0)
 			return
 		if node == cgoal:
 			_route(node)
@@ -741,17 +968,16 @@ class Job:
 		var k := ckeys[cpos]
 		var bx := k % FRAME_BW
 		var by := k / FRAME_BW
-		if not _ensure(bx, by):
+		if not _ensure_box(bx * BLOCK - NEAR_R, by * BLOCK - NEAR_R, bx * BLOCK + BLOCK - 1 + NEAR_R,
+				by * BLOCK + BLOCK - 1 + NEAR_R):
 			return
 		var lab := label(bx, by)
 		var base := cpos << 6
-		if lab[64] == 1:
-			for i: int in 64:
-				fopen[base + i] = 1
-		else:
-			for i: int in 64:
-				if lab[i] != 0:
-					fopen[base + i] = 1
+		var wm = wets.get(k)
+		var alo := lab[64] == 1
+		for i: int in 64:
+			if alo or lab[i] != 0:
+				fopen[base + i] = 2 if wm != null and wm[i] == 1 else 1
 		var ci: int = cidx[k]
 		snv[cpos] = mini(ci / WAYPT_K, vxa.size() - 1)
 		cpos += 1
@@ -760,10 +986,10 @@ class Job:
 		snid = _tid(sx, sy)
 		tnid = _tid(tx, ty)
 		if snid < 0 or tnid < 0:
-			_finish(PackedInt32Array())
+			_fail(1)
 			return
 		fg[snid] = 0
-		_push(0, snid)
+		_push(0, snid << 4)
 		phase = PH_FINE
 
 	func _tid(nx: int, ny: int) -> int:
@@ -779,40 +1005,61 @@ class Job:
 			return -1
 		return id
 
+	## Fine states are (tile, water run): state = node << 4 | run. Land tiles (run 0) keep g / parent / closed in
+	## the dense fg / fpar / fcl; water states keep g / parent in wg / wpar. fcl[node] = 1 + the shortest run the
+	## tile was closed with (0 = never): a state with a run no shorter is dominated and skipped.
 	func _fine_unit() -> void:
 		if hp.is_empty():
-			_finish(PackedInt32Array())
+			_fail(1)
 			return
-		var nid := _pop()
-		if fcl[nid] == 1:
+		var st := _pop()
+		var nid := st >> 4
+		var r := st & 15
+		var fc := fcl[nid]
+		if fc != 0 and r >= fc - 1:
 			return
-		fcl[nid] = 1
+		fcl[nid] = r + 1
 		fexp += 1
 		if nid == tnid:
-			_tn = tnid
+			_tn = st
 			_tout = PackedInt32Array()
 			phase = PH_TRACE
 			return
 		var s := nid >> 6
 		var x := sbxa[s] * BLOCK + (nid & 7)
 		var y := sbya[s] * BLOCK + ((nid >> 3) & 7)
-		var g := fg[nid]
+		var g: int = fg[nid] if r == 0 else wg[st]
 		for d: int in 8:
 			_nb[d] = _tid(x + DIR_X[d], y + DIR_Y[d])
 		for d: int in 8:
 			var m := _nb[d]
-			if m < 0 or fcl[m] == 1:
+			if m < 0:
 				continue
-			var cost := STEP_T
-			if (d & 1) == 1:
-				if _nb[d - 1] < 0 or _nb[(d + 1) & 7] < 0:
+			var diag := (d & 1) == 1
+			if diag and (_nb[d - 1] < 0 or _nb[(d + 1) & 7] < 0):
+				continue
+			var ng := g
+			var ms := m << 4
+			var fm := fcl[m]
+			if fopen[m] == 2:
+				var nr := r + 1
+				if nr > SWIM_RUN or (fm != 0 and nr >= fm - 1):
 					continue
-				cost = STEP_TD
-			var ng := g + cost
-			if ng >= fg[m]:
-				continue
-			fg[m] = ng
-			fpar[m] = nid
+				ng += STEP_WD if diag else STEP_W
+				ms |= nr
+				var ow = wg.get(ms)
+				if ow != null and ng >= ow:
+					continue
+				wg[ms] = ng
+				wpar[ms] = st
+			else:
+				if fm != 0:
+					continue
+				ng += STEP_TD if diag else STEP_T
+				if ng >= fg[m]:
+					continue
+				fg[m] = ng
+				fpar[m] = st
 			var mx: int = x + DIR_X[d]
 			var my: int = y + DIR_Y[d]
 			var v := snv[m >> 6]
@@ -820,20 +1067,72 @@ class Job:
 			var ay := absi(my - vya[v])
 			var h := STEP_T * maxi(ax, ay) + (STEP_TD - STEP_T) * mini(ax, ay) + vrem[v]
 			var cr := mini(absi((mx - sx) * ldy - (my - sy) * ldx) / lnorm, CR_MAX)
-			_push(((ng + h) << 40) | (cr << 20) | mini(h, CR_MAX), m)
+			_push(((ng + h) << 40) | (cr << 20) | mini(h, CR_MAX), ms)
 
-	## Walk fpar back from `to`, TRACE_BATCH tiles per unit.
+	## Walk the parents back from `to`'s state, TRACE_BATCH tiles per unit.
 	func _trace_unit() -> void:
 		var c := 0
 		while _tn >= 0 and c < TRACE_BATCH:
-			var s := _tn >> 6
-			_tout.append(Defs.tkey(sbxa[s] * BLOCK + (_tn & 7) + ox, sbya[s] * BLOCK + ((_tn >> 3) & 7)))
-			_tn = fpar[_tn]
+			var nid := _tn >> 4
+			var s := nid >> 6
+			_tout.append(Defs.tkey(sbxa[s] * BLOCK + (nid & 7) + ox, sbya[s] * BLOCK + ((nid >> 3) & 7)))
+			if (_tn & 15) != 0:
+				swims += 1
+				_tn = wpar[_tn]
+			else:
+				_tn = fpar[nid]
 			c += 1
 		_wk += 2
 		if _tn >= 0:
 			return
 		_tout.reverse()
 		if _tout.size() - 1 > MAX_STEPS:
-			_tout = PackedInt32Array()
+			swims = 0
+			_fail(0)
+			return
 		_finish(_tout)
+
+	## No route: clear the search and scan the straight from->to line for the reason (kind 0 = a cap was hit,
+	## 1 = no route in the widest window).
+	func _fail(kind: int) -> void:
+		hp = PackedInt64Array()
+		hn = PackedInt64Array()
+		_lkind = kind
+		_ln = maxi(absi(ldx), absi(ldy))
+		_li = 1
+		_lrun = 0
+		_lwet = false
+		phase = PH_LINE
+
+	## LINE_BATCH tiles of the straight line (endpoints excluded, chunks generated as units of their own): a water
+	## run longer than SWIM_RUN means R_WATER; otherwise R_FAR after a cap, R_NONE after an exhausted window.
+	func _line_unit() -> void:
+		var n := mini(_li + LINE_BATCH, _ln)
+		while _li < n and not _lwet:
+			var lx := sx + _rdiv(ldx * _li, _ln)
+			var ly := sy + _rdiv(ldy * _li, _ln)
+			if not _ensure(lx >> 3, ly >> 3):
+				return
+			if _terr(lx, ly) == WATER:
+				_lrun += 1
+				if _lrun > SWIM_RUN:
+					_lwet = true
+			else:
+				_lrun = 0
+			_li += 1
+		_wk += 2
+		if not _lwet and _li < _ln:
+			return
+		if _lwet:
+			reason = R_WATER
+		elif _lkind == 0:
+			reason = R_FAR
+		else:
+			reason = R_NONE
+		_finish(PackedInt32Array())
+
+	## a / b rounded half away from zero (b > 0), integers only.
+	static func _rdiv(a: int, b: int) -> int:
+		if a >= 0:
+			return (2 * a + b) / (2 * b)
+		return -((-2 * a + b) / (2 * b))

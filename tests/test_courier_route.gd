@@ -6,6 +6,9 @@ extends RefCounted
 ## (twice, cold vs warm caches, other chunk order, save/load copy, sliced step(1) / step(2000) == plan()), a long
 ## twisty maze route (~850 tiles), encode / decode / check, the host gate land_ok (reasons and GATE_US timing), and two
 ## real Sim colonies with blocked homes ~280 tiles apart.
+## v0.21 swim: painted walls are MOUNTAIN (water up to SWIM_RUN tiles is now crossed); valid() allows water runs
+## <= SWIM_RUN; test_courier_route_swim covers the river, the too-wide gap, the lake detour, the widened window,
+## slicing invariance on a water route, check() / land_ok agreement and terrain_peek.
 
 const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
@@ -49,20 +52,34 @@ static func spot(w, x: int, y: int) -> Vector2i:
 static func cheb(a: Vector2i, b: Vector2i) -> int:
 	return maxi(absi(Defs.wrap_dx(a.x, b.x)), absi(a.y - b.y))
 
-static func ticks_of(keys: PackedInt32Array) -> int:
+## Travel ticks of a path; with a world, steps onto water (not the endpoints) cost STEP_W / STEP_WD (as Letters).
+static func ticks_of(keys: PackedInt32Array, w = null) -> int:
 	var s := 0
-	for i: int in range(1, keys.size()):
+	var n := keys.size()
+	for i: int in range(1, n):
 		var a := Defs.key_tile(keys[i - 1])
 		var b := Defs.key_tile(keys[i])
-		s += CR.STEP_TD if (a.x != b.x and a.y != b.y) else CR.STEP_T
+		var dg := a.x != b.x and a.y != b.y
+		if w != null and i < n - 1 and w.terrain_peek(b.x, b.y) == Defs.Terrain.WATER:
+			s += CR.STEP_WD if dg else CR.STEP_W
+		else:
+			s += CR.STEP_TD if dg else CR.STEP_T
 	return s
+
+## Water tiles strictly inside the path, and the longest run of them.
+static func wet_stats(w, keys: PackedInt32Array) -> Vector2i:
+	var wet := CR.wet_of(w, keys)
+	var n := 0
+	for v: int in wet:
+		n += v
+	return Vector2i(n, CR.max_run(wet))
 
 ## Passable, or one of the two endpoints (they count as open even when blocked: a home tile holds a building).
 static func open_at(w, x: int, y: int, from: Vector2i, to: Vector2i) -> bool:
 	var wx := Defs.wrap_x(x)
 	if (wx == from.x and y == from.y) or (wx == to.x and y == to.y):
 		return true
-	return w.passable(wx, y)
+	return w.passable(wx, y) or (w.terrain_peek(wx, y) == Defs.Terrain.WATER and not w.blocked.has(Defs.tkey(wx, y)))
 
 ## Every path rule of the plan() contract; reports through t.check and returns whether all held.
 static func valid(t, w, keys: PackedInt32Array, from: Vector2i, to: Vector2i, tag: String) -> bool:
@@ -76,11 +93,20 @@ static func valid(t, w, keys: PackedInt32Array, from: Vector2i, to: Vector2i, ta
 	if keys[keys.size() - 1] != Defs.tkey(to.x, to.y):
 		t.check(false, "%s: last key is not `to`" % tag)
 		ok = false
+	var run := 0
 	for i: int in keys.size():
 		var p := Defs.key_tile(keys[i])
-		if i > 0 and i < keys.size() - 1 and not w.passable(p.x, p.y):
-			t.check(false, "%s: tile %d (%d,%d) not passable" % [tag, i, p.x, p.y])
-			return false
+		if i > 0 and i < keys.size() - 1:
+			if w.terrain_peek(p.x, p.y) == Defs.Terrain.WATER and not w.blocked.has(keys[i]):
+				run += 1
+				if run > CR.SWIM_RUN:
+					t.check(false, "%s: a swim of %d tiles at tile %d (> SWIM_RUN %d)" % [tag, run, i, CR.SWIM_RUN])
+					return false
+			elif not w.passable(p.x, p.y):
+				t.check(false, "%s: tile %d (%d,%d) not passable" % [tag, i, p.x, p.y])
+				return false
+			else:
+				run = 0
 		if i == 0:
 			continue
 		var q := Defs.key_tile(keys[i - 1])
@@ -293,17 +319,20 @@ func test_courier_route_real_worlds(t) -> void:
 					print("ROUTE atomic seed=%d step1_slices=%d step2000_slices=%d equal=%s" % [sd, int(s1["slices"]),
 						int(sc["slices"]), str(s1["keys"] == p_cold and sc["keys"] == p_cold)])
 				var ok := valid(t, wc, p_cold, from, to, "seed %d" % sd)
-				var tk := ticks_of(p_cold)
-				var rt := ref_ticks(w, from, to)
+				var tk := ticks_of(p_cold, wc)
+				var rt := ref_ticks(w, from, to)    # the optimal WALK (no swimming): a swim route may only beat it
 				var ratio: int = (tk * 100 / rt) if rt > 0 else -1
-				t.check(rt > 0 and tk * 100 <= rt * 115, "seed %d: route within 1.15x of the optimal walk (x100 %d)" % [sd,
-					ratio])
+				var ws := wet_stats(wc, p_cold)
+				t.check((rt > 0 and tk * 100 <= rt * 115) or (rt < 0 and ws.x > 0),
+					"seed %d: route within 1.15x of the optimal walk, or a swim where no walk exists (x100 %d wet %d)" % [
+					sd, ratio, ws.x])
 				worst_ratio = maxi(worst_ratio, ratio)
 				var route := CR.encode(p_cold)
 				var gt := gate_time(wc, from, route, 5)
 				t.check(String(gt[1]) == "", "seed %d: land_ok passes the planned route (%s)" % [sd, String(gt[1])])
-				t.check(CR.check(from, route, to), "seed %d: check() passes the planned route" % sd)
+				t.check(CR.check(from, route, to, wc), "seed %d: check() passes the planned route" % sd)
 				worst_gate_us = maxi(worst_gate_us, int(gt[0]))
+				print("ROUTE swim seed=%d wet_tiles=%d longest_swim=%d" % [sd, ws.x, ws.y])
 				print(("ROUTE after seed=%d dist=%d len=%d ticks=%d optimal=%d ratio_x100=%d ms=%.2f warm_ms=%.2f "
 					+ "slices=%d worst_step_ms=%.2f warm_slices=%d warm_worst_ms=%.2f sliced_total_ms=%.2f gen_us=%d "
 					+ "gate_us=%d %s phase_us(init,coarse,cor,fine,blk,start,corb,size,trace) cold=%s warm=%s") % [sd, dist, p_cold.size(), tk, rt, ratio, cold_ms, warm_ms, int(sc["slices"]),
@@ -393,7 +422,7 @@ func test_courier_route_building(t) -> void:
 func test_courier_route_determinism(t) -> void:
 	var w = World.new(31337)
 	paint(w, AX, AY, AX + 300, AY + 40, Defs.Terrain.GRASS)
-	paint(w, AX + 120, AY + 5, AX + 122, AY + 35, Defs.Terrain.WATER)   # a wall with gaps top and bottom
+	paint(w, AX + 120, AY + 5, AX + 122, AY + 35, Defs.Terrain.MOUNTAIN)   # a wall with gaps top and bottom
 	for y: int in range(AY + 18, AY + 23):
 		for x: int in range(AX + 200, AX + 204):
 			w.blocked[Defs.tkey(x, y)] = 5
@@ -422,7 +451,7 @@ func test_courier_route_determinism(t) -> void:
 	print("ROUTE determinism len=%d ticks=%d same_twice=%s other_order=%s cold_copy_step1=%s slices=%d %s" % [
 		p1.size(), ticks_of(p1), str(p1 == p2), str(p1 == p3), str(p1 == p4), int(s4["slices"]), stat_str()])
 
-## No land route: a closed water ring round the target, a ring of buildings round the start, a goal box of
+## No land route: a closed mountain ring round the target, a ring of buildings round the start, a goal box of
 ## buildings (the goal tile itself open: still cut off), then one path into it; a water start (now fine: the
 ## endpoints count as open); out of reach; from == to; a target one tile away.
 func test_courier_route_no_route(t) -> void:
@@ -431,18 +460,18 @@ func test_courier_route_no_route(t) -> void:
 	var from := Vector2i(AX + 10, AY + 30)
 	var to := Vector2i(AX + 100, AY + 30)
 	t.check(not CR.plan(w, from, to).is_empty(), "open arena: a route")
-	# water ring (Chebyshev 6) round the target
-	paint(w, to.x - 6, to.y - 6, to.x + 6, to.y - 6, Defs.Terrain.WATER)
-	paint(w, to.x - 6, to.y + 6, to.x + 6, to.y + 6, Defs.Terrain.WATER)
-	paint(w, to.x - 6, to.y - 6, to.x - 6, to.y + 6, Defs.Terrain.WATER)
-	paint(w, to.x + 6, to.y - 6, to.x + 6, to.y + 6, Defs.Terrain.WATER)
+	# mountain ring (Chebyshev 6) round the target (a water ring this thin is now swum)
+	paint(w, to.x - 6, to.y - 6, to.x + 6, to.y - 6, Defs.Terrain.MOUNTAIN)
+	paint(w, to.x - 6, to.y + 6, to.x + 6, to.y + 6, Defs.Terrain.MOUNTAIN)
+	paint(w, to.x - 6, to.y - 6, to.x - 6, to.y + 6, Defs.Terrain.MOUNTAIN)
+	paint(w, to.x + 6, to.y - 6, to.x + 6, to.y + 6, Defs.Terrain.MOUNTAIN)
 	var t0 := Time.get_ticks_usec()
 	var p := CR.plan(w, from, to)
 	var ring_ms := ms_since(t0)
-	t.check(p.is_empty(), "target ringed by water: no route")
+	t.check(p.is_empty(), "target ringed by mountains: no route")
 	print("ROUTE CAP ring_target ms=%.2f %s" % [ring_ms, stat_str()])
 	var sr := run_sliced(w, from, to, SLICE_US)
-	t.check((sr["keys"] as PackedInt32Array).is_empty(), "target ringed by water, sliced: no route")
+	t.check((sr["keys"] as PackedInt32Array).is_empty(), "target ringed by mountains, sliced: no route")
 	print("ROUTE CAP ring_target sliced slices=%d worst_step_ms=%.2f" % [int(sr["slices"]),
 		float(int(sr["worst_us"])) / 1000.0])
 	t.check(not CR.plan(w, to, to + Vector2i(3, 0)).is_empty(), "inside the ring: a short route")
@@ -479,23 +508,23 @@ func test_courier_route_no_route(t) -> void:
 	var p1 := CR.plan(w, from, from + Vector2i(1, 0))
 	t.check(p1.size() == 2 and p1[1] == Defs.tkey(from.x + 1, from.y), "target one tile east: one step onto it")
 
-## A long twisty route: a walled grass maze (2-tile water walls every 20 tiles, gaps alternating bottom / top),
+## A long twisty route: a walled grass maze (2-tile mountain walls every 20 tiles, gaps alternating bottom / top),
 ## ~850 tiles. ratio_x100 against the full A*, step(2000) slices, step(1) == plan(), land_ok timing.
 func test_courier_route_long_maze(t) -> void:
 	var w = World.new(4321)
 	var W := 240
 	var H := 90
-	paint(w, MX - 2, MY - 2, MX + W + 2, MY - 1, Defs.Terrain.WATER)
-	paint(w, MX - 2, MY + H + 1, MX + W + 2, MY + H + 2, Defs.Terrain.WATER)
-	paint(w, MX - 2, MY, MX - 1, MY + H, Defs.Terrain.WATER)
-	paint(w, MX + W + 1, MY, MX + W + 2, MY + H, Defs.Terrain.WATER)
+	paint(w, MX - 2, MY - 2, MX + W + 2, MY - 1, Defs.Terrain.MOUNTAIN)
+	paint(w, MX - 2, MY + H + 1, MX + W + 2, MY + H + 2, Defs.Terrain.MOUNTAIN)
+	paint(w, MX - 2, MY, MX - 1, MY + H, Defs.Terrain.MOUNTAIN)
+	paint(w, MX + W + 1, MY, MX + W + 2, MY + H, Defs.Terrain.MOUNTAIN)
 	paint(w, MX, MY, MX + W, MY + H, Defs.Terrain.GRASS)
 	for k: int in range(1, 12):
 		var x := MX + 20 * k
 		if k % 2 == 1:
-			paint(w, x, MY, x + 1, MY + H - 8, Defs.Terrain.WATER)      # gap at the bottom
+			paint(w, x, MY, x + 1, MY + H - 8, Defs.Terrain.MOUNTAIN)      # gap at the bottom
 		else:
-			paint(w, x, MY + 8, x + 1, MY + H, Defs.Terrain.WATER)      # gap at the top
+			paint(w, x, MY + 8, x + 1, MY + H, Defs.Terrain.MOUNTAIN)      # gap at the top
 	var from := Vector2i(MX + 5, MY + H / 2)
 	var to := Vector2i(MX + W - 5, MY + H / 2)
 	var t0 := Time.get_ticks_usec()
@@ -514,7 +543,7 @@ func test_courier_route_long_maze(t) -> void:
 	t.check(sc["keys"] == p and s1["keys"] == p, "maze: step(2000) == step(1) == plan()")
 	t.check(float(int(sc["worst_us"])) / 1000.0 <= SLICE_GUARD_MS, "maze: worst step(2000) slice %.2f ms" %
 		(float(int(sc["worst_us"])) / 1000.0))
-	var tk := ticks_of(p)
+	var tk := ticks_of(p, w)
 	var rt := ref_ticks(w, from, to)
 	var ratio: int = (tk * 100 / rt) if rt > 0 else -1
 	t.check(rt > 0 and tk * 100 <= rt * 115, "maze: within 1.15x of the optimal walk (x100 %d)" % ratio)
@@ -564,10 +593,19 @@ func test_courier_route_encode_check_gate(t) -> void:
 	load_row(w, rx - 2, rx + 60, ry)
 	var a := Vector2i(rx, ry)
 	t.check(CR.land_ok(w, a, "0".repeat(50)) == "", "land_ok: a grass road passes")
-	w.set_tile(rx + 20, ry, Defs.Terrain.WATER)
-	t.check(CR.land_ok(w, a, "0".repeat(50)) == "water", "land_ok: water on a loaded chunk")
-	t.check(CR.land_ok(w, a, "0".repeat(20)) == "", "land_ok: water on the last tile is exempt")
+	w.set_tile(rx + 20, ry, Defs.Terrain.MOUNTAIN)
+	t.check(CR.land_ok(w, a, "0".repeat(50)) == "terrain", "land_ok: a mountain on a loaded chunk")
+	t.check(CR.land_ok(w, a, "0".repeat(20)) == "", "land_ok: a mountain on the last tile is exempt")
 	w.set_tile(rx + 20, ry, Defs.Terrain.GRASS)
+	paint(w, rx + 20, ry, rx + 19 + CR.SWIM_RUN, ry, Defs.Terrain.WATER)
+	t.check(CR.land_ok(w, a, "0".repeat(50)) == "", "land_ok: a swim of SWIM_RUN tiles passes")
+	t.check(CR.check(a, "0".repeat(50), a + Vector2i(50, 0), w), "check(world): a swim of SWIM_RUN tiles passes")
+	w.set_tile(rx + 20 + CR.SWIM_RUN, ry, Defs.Terrain.WATER)
+	t.check(CR.land_ok(w, a, "0".repeat(50)) == "water", "land_ok: a swim of SWIM_RUN + 1 tiles -> water")
+	t.check(not CR.check(a, "0".repeat(50), a + Vector2i(50, 0), w), "check(world) false: a swim of SWIM_RUN + 1")
+	t.check(CR.check(a, "0".repeat(50), a + Vector2i(50, 0)), "check() without a world: shape only (as before)")
+	t.check(CR.land_ok(w, a, "0".repeat(20 + CR.SWIM_RUN)) == "", "land_ok: the last tile never counts as a swim")
+	paint(w, rx + 20, ry, rx + 20 + CR.SWIM_RUN, ry, Defs.Terrain.GRASS)
 	w.blocked[Defs.tkey(rx + 30, ry)] = 9
 	t.check(CR.land_ok(w, a, "0".repeat(50)) == "building", "land_ok: a building on the way")
 	w.blocked[Defs.tkey(rx, ry)] = 9
@@ -629,3 +667,173 @@ func test_courier_route_real_colonies(t) -> void:
 		t.check(String(gt[1]) == "", "colonies dir %d: land_ok passes (%s)" % [dir, String(gt[1])])
 		print("ROUTE colonies dir=%d dist=%d len=%d ticks=%d ms=%.2f gate_us=%d %s" % [dir, d, keys.size(),
 			ticks_of(keys), ms, int(gt[0]), stat_str()])
+
+# --- v0.21 swim ---------------------------------------------------------------------------------------------
+
+## Grass arena with a 3-wide river (x AX+60..62) across its whole height: from west bank to east bank.
+static func river_world() -> World:
+	var w = World.new(5150)
+	paint(w, AX, AY, AX + 120, AY + 60, Defs.Terrain.GRASS)
+	paint(w, AX + 60, AY, AX + 62, AY + 60, Defs.Terrain.WATER)
+	return w
+
+## A 5x5 grass island at (AX+30, AY+30) inside a water ring `ring` tiles wide, in a grass arena.
+static func island_world(ring: int) -> World:
+	var w = World.new(6060)
+	var c := Vector2i(AX + 30, AY + 30)
+	paint(w, AX, AY, AX + 120, AY + 60, Defs.Terrain.GRASS)
+	paint(w, c.x - 2 - ring, c.y - 2 - ring, c.x + 2 + ring, c.y + 2 + ring, Defs.Terrain.WATER)
+	paint(w, c.x - 2, c.y - 2, c.x + 2, c.y + 2, Defs.Terrain.GRASS)
+	return w
+
+## A 41x41 lake between two spots on a grass arena: too wide to swim, easy to walk round.
+static func lake_world() -> World:
+	var w = World.new(7070)
+	paint(w, AX, AY, AX + 200, AY + 80, Defs.Terrain.GRASS)
+	paint(w, AX + 80, AY + 20, AX + 120, AY + 60, Defs.Terrain.WATER)
+	return w
+
+## A sealed mountain block with a 3-wide U road: up 322 tiles, across 62, down 322. The ends are 62 tiles apart,
+## so the first coarse window (MARGIN_B = 32 blocks round the two ends) never reaches the top of the U.
+const UX := 1200
+const UY := 4900
+static func u_world() -> World:
+	var w = World.new(8080)
+	paint(w, UX - 20, UY - 340, UX + 70, UY + 10, Defs.Terrain.MOUNTAIN)
+	paint(w, UX - 12, UY - 322, UX - 10, UY, Defs.Terrain.GRASS)
+	paint(w, UX - 12, UY - 322, UX + 52, UY - 320, Defs.Terrain.GRASS)
+	paint(w, UX + 50, UY - 322, UX + 52, UY, Defs.Terrain.GRASS)
+	return w
+
+## Run a Job to the end in one go; returns it (keys, reason, swims, _wi).
+static func run_job(w, from: Vector2i, to: Vector2i):
+	var j = CR.Job.new(w, from, to)
+	while not j.step(1000000):
+		pass
+	return j
+
+## Planner, gate and check() agree on one planned route.
+static func agree(t, w, keys: PackedInt32Array, from: Vector2i, to: Vector2i, tag: String) -> void:
+	var route := CR.encode(keys)
+	t.check(CR.land_ok(w, from, route) == "", "%s: land_ok passes the planned route (%s)" % [tag, CR.land_ok(w, from, route)])
+	t.check(CR.check(from, route, to, w), "%s: check(world) passes the planned route" % tag)
+	var dec := CR.decode(from, route)
+	t.check(dec == keys, "%s: decode(encode) == keys" % tag)
+
+## One straight east route string of n steps.
+static func east(n: int) -> String:
+	return "0".repeat(n)
+
+func test_courier_route_swim(t) -> void:
+	t.check(CR.SWIM_RUN == 8 and CR.NEAR_R == 4, "SWIM_RUN 8 (the army's swim rule), NEAR_R 4")
+	t.check(CR.STEP_W > CR.STEP_T and CR.STEP_WD > CR.STEP_TD, "swim steps are slower: %d / %d" % [CR.STEP_W, CR.STEP_WD])
+	# 1. a 3-tile river is crossed
+	var rf := Vector2i(AX + 10, AY + 30)
+	var rt := Vector2i(AX + 110, AY + 30)
+	var w = river_world()
+	var j = run_job(w, rf, rt)
+	var pr: PackedInt32Array = j.keys
+	if valid(t, w, pr, rf, rt, "river"):
+		var ws := wet_stats(w, pr)
+		t.check(ws.x == 3 and ws.y == 3, "river: three water tiles swum in one run (%d, run %d)" % [ws.x, ws.y])
+		t.check(int(j.swims) == 3 and int(j.reason) == CR.R_OK, "river: Job swims %d reason %d" % [int(j.swims), int(j.reason)])
+		t.check(ticks_of(pr, w) == 97 * CR.STEP_T + 3 * CR.STEP_W, "river: 97 walk + 3 swim steps (%d)" % ticks_of(pr, w))
+		agree(t, w, pr, rf, rt, "river")
+		print("ROUTE swim river len=%d ticks=%d wet=%d %s" % [pr.size(), ticks_of(pr, w), ws.x, stat_str()])
+	# slicing invariance on the water route: plan() / step(1) / step(2000), cold and warm, three worlds
+	var p_plan := CR.plan(river_world(), rf, rt)
+	var wb = river_world()
+	var s1 := run_sliced(wb, rf, rt, 1)
+	var wc = river_world()
+	var s2 := run_sliced(wc, rf, rt, SLICE_US)
+	var s2w := run_sliced(wc, rf, rt, SLICE_US)
+	var s1w := run_sliced(wb, rf, rt, 1)
+	t.check(p_plan == pr and s1["keys"] == pr and s2["keys"] == pr and s2w["keys"] == pr and s1w["keys"] == pr,
+		"river: plan() == step(1) == step(2000), cold and warm")
+	var wsl: int = maxi(int(s2["worst_us"]), int(s2w["worst_us"]))
+	t.check(float(wsl) / 1000.0 <= SLICE_GUARD_MS, "river: worst step(2000) slice %.2f ms" % (float(wsl) / 1000.0))
+	print("ROUTE swim sliced river step1_slices=%d step2000_slices=%d worst_step_ms=%.2f" % [int(s1["slices"]),
+		int(s2["slices"]), float(wsl) / 1000.0])
+	# 2. ring of exactly SWIM_RUN: crossed in one run of 8; one tile wider: refused, reason R_WATER
+	var isl := Vector2i(AX + 30, AY + 30)
+	var out := Vector2i(AX + 90, AY + 30)
+	var w8 = island_world(CR.SWIM_RUN)
+	var j8 = run_job(w8, isl, out)
+	var p8: PackedInt32Array = j8.keys
+	if valid(t, w8, p8, isl, out, "ring 8"):
+		var ws8 := wet_stats(w8, p8)
+		t.check(ws8.y == CR.SWIM_RUN, "ring of 8: one swim of 8 (run %d)" % ws8.y)
+		agree(t, w8, p8, isl, out, "ring 8")
+	var w9 = island_world(CR.SWIM_RUN + 1)
+	var j9 = run_job(w9, isl, out)
+	t.check((j9.keys as PackedInt32Array).is_empty(), "ring of 9: no route")
+	t.check(int(j9.reason) == CR.R_WATER, "ring of 9: reason R_WATER (%d)" % int(j9.reason))
+	t.check(CR.plan(w9, isl, out).is_empty() and CR.last_reason == CR.R_WATER, "plan(): empty, last_reason R_WATER")
+	t.check(CR.plan(w9, out, isl).is_empty(), "ring of 9 the other way: no route")
+	load_row(w9, isl.x, out.x, isl.y)
+	t.check(CR.land_ok(w9, isl, east(60)) == "water", "ring of 9: the gate refuses the straight swim")
+	t.check(not CR.check(isl, east(60), out, w9), "ring of 9: check(world) refuses the straight swim")
+	var s9 := run_sliced(island_world(CR.SWIM_RUN + 1), isl, out, 1)
+	t.check((s9["keys"] as PackedInt32Array).is_empty(), "ring of 9, step(1): no route either")
+	# 3. a lake with a way round: the courier walks round, no swim, and the straight line is refused
+	var lf := Vector2i(AX + 20, AY + 40)
+	var lt := Vector2i(AX + 180, AY + 40)
+	var wl = lake_world()
+	var jl = run_job(wl, lf, lt)
+	var pl: PackedInt32Array = jl.keys
+	if valid(t, wl, pl, lf, lt, "lake"):
+		var wsl2 := wet_stats(wl, pl)
+		var off := 0
+		for k: int in pl:
+			off = maxi(off, absi(Defs.key_tile(k).y - lf.y))
+		t.check(wsl2.x == 0, "lake: walked round, no swim (%d wet)" % wsl2.x)
+		t.check(off >= 21, "lake: the road bends round the lake (max off the line %d)" % off)
+		agree(t, wl, pl, lf, lt, "lake")
+		print("ROUTE swim lake len=%d ticks=%d off=%d %s" % [pl.size(), ticks_of(pl, wl), off, stat_str()])
+	load_row(wl, lf.x, lt.x, lf.y)
+	t.check(CR.land_ok(wl, lf, east(160)) == "water", "lake: the straight line through it is refused")
+	# 4. only the widened window finds the road (the U)
+	var uf := Vector2i(UX - 11, UY)
+	var ut := Vector2i(UX + 51, UY)
+	var wu = u_world()
+	var t0 := Time.get_ticks_usec()
+	var ju = run_job(wu, uf, ut)
+	var u_ms := ms_since(t0)
+	var pu: PackedInt32Array = ju.keys
+	if valid(t, wu, pu, uf, ut, "widened U"):
+		var top := UY
+		for k: int in pu:
+			top = mini(top, Defs.key_tile(k).y)
+		t.check(top <= UY - 320, "widened U: over the top of the U (min y %d)" % top)
+		t.check(int(ju._wi) >= 1, "widened U: found after widening (window %d)" % int(ju._wi))
+		agree(t, wu, pu, uf, ut, "widened U")
+		var su := run_sliced(u_world(), uf, ut, 1)
+		var su2 := run_sliced(u_world(), uf, ut, SLICE_US)
+		t.check(su["keys"] == pu and su2["keys"] == pu and CR.plan(u_world(), uf, ut) == pu,
+			"widened U: step(1) == step(2000) == plan()")
+		t.check(float(int(su2["worst_us"])) / 1000.0 <= SLICE_GUARD_MS, "widened U: worst slice %.2f ms" %
+			(float(int(su2["worst_us"])) / 1000.0))
+		print("ROUTE swim widened len=%d window=%d ms=%.2f slices=%d worst_step_ms=%.2f %s" % [pu.size(), int(ju._wi),
+			u_ms, int(su2["slices"]), float(int(su2["worst_us"])) / 1000.0, stat_str()])
+	# 5. beyond MAX_REACH: R_FAR
+	var jf = run_job(river_world(), rf, rf + Vector2i(CR.MAX_REACH + 1, 0))
+	t.check((jf.keys as PackedInt32Array).is_empty() and int(jf.reason) == CR.R_FAR, "beyond MAX_REACH: reason R_FAR (%d)" %
+		int(jf.reason))
+
+## terrain_peek: the same value as tile() without generating chunks (base, a diff, a loaded chunk).
+func test_courier_route_terrain_peek(t) -> void:
+	var w = World.new(9191)
+	var bad := 0
+	var n0: int = w.cached_count()
+	var peeks: Array = []
+	for i: int in 300:
+		var x: int = (i * 7919) % Defs.WORLD_W
+		var y: int = 200 + (i * 104729) % (Defs.WORLD_H - 400)
+		if i % 3 == 0:
+			w.set_tile(x, y, Defs.Terrain.MOUNTAIN if i % 2 == 0 else Defs.Terrain.WATER)
+		peeks.append([x, y, w.terrain_peek(x, y)])
+	t.check(w.cached_count() == n0, "terrain_peek never generates a chunk (%d -> %d)" % [n0, w.cached_count()])
+	for p: Array in peeks:
+		if int(p[2]) != w.tile(int(p[0]), int(p[1])) or w.terrain_peek(int(p[0]), int(p[1])) != int(p[2]):
+			bad += 1
+	t.check(bad == 0, "terrain_peek == tile() before and after the chunk loads (%d bad of 300)" % bad)

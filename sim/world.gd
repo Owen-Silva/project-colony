@@ -134,6 +134,23 @@ func passable(x: int, y: int) -> bool:
 func base_tile(x: int, y: int) -> int:
 	return gen.terrain_at(x, y)
 
+## Terrain at a tile WITHOUT generating a chunk: the cached byte when the chunk is loaded, else the diff or the
+## generated terrain (one noise sample). Same value as tile() on every peer whatever its cache holds, so the sim
+## may read it (courier swim flags) without making chunk generation part of the lockstep tick.
+func terrain_peek(x: int, y: int) -> int:
+	if y < 0 or y >= Defs.WORLD_H:
+		return Defs.Terrain.ICE
+	var wx := posmod(x, Defs.WORLD_W)
+	var n := Defs.CHUNK_SIZE
+	var c = _cache.get(chunk_key(wx / n, y / n))
+	if c != null:
+		return c[(y % n) * n + (wx % n)]
+	var tk := y * Defs.WORLD_W + wx
+	var d = _diff.get(tk)
+	if d != null:
+		return int(d)
+	return gen.terrain_at(wx, y)
+
 static func _local_index(tk: int) -> int:
 	var n := Defs.CHUNK_SIZE
 	return ((tk / Defs.WORLD_W) % n) * n + (tk % Defs.WORLD_W) % n

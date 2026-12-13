@@ -260,13 +260,18 @@ func test_letters_net_route_gate(t) -> void:
 	var gift_only: Dictionary = ls.letter_gate(1, _letter("", "logs", 5, 0, "0"), u)
 	t.check(gift_only.get("text") == "" and gift_only.get("n") == 5 and dropped.is_empty(), "gift-only letter: accepted: %s"
 		% [gift_only])
-	w.set_tile(rx + 20, ry, Defs.Terrain.WATER)
-	t.check(CR.land_ok(w, Vector2i(rx, ry), road) == "water", "the road now crosses water")
+	# v0.21: couriers swim up to SWIM_RUN water tiles in a row; one tile more is refused.
+	for i: int in CR.SWIM_RUN:
+		w.set_tile(rx + 20 + i, ry, Defs.Terrain.WATER)
+	t.check(CR.land_ok(w, Vector2i(rx, ry), road) == "", "a swim of SWIM_RUN water tiles is allowed")
+	w.set_tile(rx + 20 + CR.SWIM_RUN, ry, Defs.Terrain.WATER)
+	t.check(CR.land_ok(w, Vector2i(rx, ry), road) == "water", "the road now crosses too much water")
 	t.check(ls.letter_gate(0, _letter("wet", "", 0, 1, road), u).is_empty() and dropped == [[0, "route"]],
 		"water on the road: dropped, letter_dropped route: %s" % [dropped])
 	var c0: Array = ls._letter_credit.get(0, [])
 	t.check(c0.size() == 2 and int(c0[0]) == full - 2 * Lockstep.LETTER_EVERY, "...and the credit was still spent: %s" % [c0])
-	w.set_tile(rx + 20, ry, Defs.Terrain.GRASS)
+	for i: int in CR.SWIM_RUN + 1:
+		w.set_tile(rx + 20 + i, ry, Defs.Terrain.GRASS)
 	w.blocked[Defs.tkey(rx + 30, ry)] = 9
 	t.check(CR.land_ok(w, Vector2i(rx, ry), road) == "building", "the road now crosses a building")
 	t.check(ls.letter_gate(0, _letter("bump", "", 0, 1, road), u).is_empty() and dropped == [[0, "route"], [0, "route"]],

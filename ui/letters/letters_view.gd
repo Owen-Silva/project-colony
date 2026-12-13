@@ -151,7 +151,13 @@ static func card_text(l: Dictionary, sent_view: bool, who: String) -> String:
 static func finding_text(who: String) -> String:
 	return "Finding a road to %s's colony..." % who
 
-static func no_route_text(who: String) -> String:
+## The red why when the road search fails; `why` is the Job's CourierRoute.R_* reason (R_NONE = the old wording).
+static func no_route_text(who: String, why: int = 3) -> String:
+	match why:
+		1:   # CourierRoute.R_FAR
+			return "%s is too far for a courier." % who
+		2:   # CourierRoute.R_WATER
+			return "Too much open water between you and %s. It needs a bridge or a boat." % who
 	return "No land route to %s's colony." % who
 
 ## Straight-line (Chebyshev, x wraps) tiles between two colonies' homes.
