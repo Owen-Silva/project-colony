@@ -39,6 +39,7 @@ var _host                # the in-process host Session (wrong code, kick, host c
 var _guest               # the in-process guest Session (the host's N-players question)
 var _world := ""         # the world run as a server
 const PLANET := "Kestrel Deep"   # lane v021-names: Harbor's saved (rerolled/typed) planet name, never the seed's
+const HOST_PLANET := "Amber Hollow"   # lane v021-names: the in-process host's saved planet name (its seed 31337's is not)
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -89,6 +90,7 @@ func _step_host_banners() -> void:
 	_host.log_lines = false
 	_host.key_override = "qa-mpmenu-host-0123456789abcdef"
 	_host.players_path = "user://qa_mpmenu_players.json"
+	_host.world_name = HOST_PLANET     # as main.host_world: the host's meta name goes out in every welcome
 	root.add_child(_host)
 	var err: String = NetPorts.start_host(_host, s, "Hosty")
 	if not check("in-process host listens", err == "", err):
@@ -119,6 +121,8 @@ func _step_host_banners() -> void:
 	ok = await qa.until(func(): return main.title.visible and not main.playing, 10.0)
 	check("Leave goes to the title", ok)
 	check("Leave on purpose shows no banner", main.title.banner_text() == "", "'%s'" % main.title.banner_text())
+	await _mp_page()
+	await _recent_name("guest left", HOST_PLANET, 31337)
 	# Rejoin, then the host kicks me
 	if await _rejoin():
 		var pid := _guest_pid(_host)
@@ -188,7 +192,6 @@ func _step_server() -> void:
 	check("admin Leave shows no banner", main.title.banner_text() == "", "'%s'" % main.title.banner_text())
 	check("the server keeps running", _held(), str(WorldLock.holder(main.world_store.world_dir(_world))))
 	await _mp_page()
-	await _recent_name("left the server")
 	await _running_page("left the server")
 	await _three("mp_running")
 	await qa.set_window(SIZES[1])                # lane v021-names: the Running tag at 1920x1080 too
@@ -531,18 +534,19 @@ func _tag_size(tag: String, tag_n, row) -> void:
 	check("%s: Running tag text height %.0f >= name height %.0f" % [tag, th, nh], th >= nh - 0.5, "tag %.1f name %.1f" % [th, nh])
 
 ## Lane v021-names: the Recent row of a joined world shows the host's saved planet name, not the seed's.
-func _recent_name(tag: String) -> void:
+func _recent_name(tag: String, planet: String, seed: int) -> void:
+	check("%s: the host's planet name is not its seed's" % tag, planet != Names.planet_name(seed), Names.planet_name(seed))
 	var found := false
 	var txt := ""
 	for b in main.title.find_children("Rejoin_*", "Button", true, false):
 		var e = (b as Button).get_meta(&"rejoin", {})
 		txt = (b as Button).text
-		if String((e as Dictionary).get("world", "")) == PLANET:
+		if String((e as Dictionary).get("world", "")) == planet:
 			found = true
-			check("%s: Recent row text shows '%s'" % [tag, PLANET], txt.contains(PLANET), "'%s'" % txt)
+			check("%s: Recent row text shows '%s'" % [tag, planet], txt.contains(planet), "'%s'" % txt)
 	check("%s: Recent has the saved planet name" % tag, found, "last row '%s'" % txt)
 	for b in main.title.find_children("Rejoin_*", "Button", true, false):
-		check("%s: no Recent row shows the seed's name" % tag, not String((b as Button).text).contains(Names.planet_name(4242)),
+		check("%s: no Recent row shows the seed's name" % tag, not String((b as Button).text).contains(Names.planet_name(seed)),
 			"'%s'" % (b as Button).text)
 	await qa.shot("mp_recent_real_name")
 
