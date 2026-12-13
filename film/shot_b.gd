@@ -16,8 +16,10 @@ const Props = preload("res://film/props_b.gd")
 const Prewarm = preload("res://game/prewarm.gd")
 
 const SEED := 20261227
-const ZOOM := 3.0
+const ZOOM := 4.0
 const SUB := 8                       # sim sub-units per world px
+const CAM_OFF := Vector2(Props.W * 0.5 + 80.0, -50.0)   # camera vs the wreck foot: wreck left of centre, village right
+const DRIFT := 22.0                  # world px the camera drifts right over the shot
 const LINE_CHILD := "Grandpa... where did we come from?"
 const LINE_OLD := "Up there. Past the brightest one."
 const CPS := 32.0                    # typewriter speed, chars per second
@@ -77,6 +79,7 @@ var spot := Vector2i.ZERO
 var wx := 0.0
 var wy := 0.0
 var cam := Vector2.ZERO
+var cam0 := Vector2.ZERO
 var props: Node2D
 var old_spr: Sprite2D
 var kid_spr: Sprite2D
@@ -142,8 +145,9 @@ func _process(_d: float) -> void:
 				print("SHOT_SKIP=%d" % f)
 				stage = 3
 		3:
-			_pin()
 			var t := (f - skip) / 30.0
+			cam = cam0 + Vector2(DRIFT * smoothstep(0.0, T_END, t), 0.0)
+			_pin()
 			if t >= T_END:
 				print("SHOT_B: done")
 				get_tree().quit()
@@ -163,7 +167,8 @@ func _land() -> void:
 	_find_spot()
 	wx = spot.x * Defs.TILE_PX
 	wy = spot.y * Defs.TILE_PX + 24
-	cam = Vector2(wx + Props.W * 0.5, wy - 44.0)
+	cam0 = Vector2(wx, wy) + CAM_OFF - Vector2(DRIFT * 0.5, 0)
+	cam = cam0
 	_pin()
 	m._reset_view()
 	_build_props()
@@ -240,6 +245,14 @@ func _pin() -> void:
 	s.prev_y = s.hero_y
 	s.hero_hp = Defs.HERO_HP
 	s.storm_t = 0
+	# no night stalkers in this shot (they hunt the hidden hero at the camera centre); the sheep stay
+	if s.creatures != null:
+		var keep: Array = []
+		for c in s.creatures.list:
+			if int(c.k) == Defs.Creature.GRAZER:
+				keep.append(c)
+		if keep.size() != s.creatures.list.size():
+			s.creatures.list = keep
 	m.hud_hidden = true
 	m.mouse_override = Vector2(-4000, -4000)
 
@@ -328,7 +341,7 @@ func late() -> void:
 	if night != null and night.mat != null and night.light_count > 0 and m.sim.hero_down == 0:
 		var arr = night.mat.get_shader_parameter("lights")
 		if arr is PackedVector4Array and arr.size() >= night.light_count:
-			arr[night.light_count - 1] = Vector4(sp.x, sp.y, 3.4 * Defs.TILE_PX * m.zoom * fl, clampf(0.85 * night.darkness * fl, 0.0, 1.0))
+			arr[night.light_count - 1] = Vector4(sp.x, sp.y, 3.0 * Defs.TILE_PX * m.zoom * fl, clampf(0.85 * night.darkness * fl, 0.0, 1.0))
 			night.mat.set_shader_parameter("lights", arr)
 	glow.visible = true
 	glow.position = sp

@@ -8,6 +8,9 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 SHOTS=${*:-A B}
 export COLONY_PREWARM=0
+# Movie Maker records at the project's viewport size (1280x720) whatever --resolution says, so the runner gets a
+# throwaway override.cfg (never committed) that makes the base viewport 1920x1080: frames come out native 1080p.
+printf '[display]\n\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\n' > override.cfg
 mkdir -p film_out/stills
 [ -f film_out/import.log ] || timeout 600 $G --headless --path . --import >film_out/import.log 2>&1
 echo "FILM: import rc=$? ($(grep -c "ERROR" film_out/import.log) error lines)"

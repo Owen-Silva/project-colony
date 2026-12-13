@@ -153,12 +153,13 @@ func hauler(detail: bool, seed_i: int) -> void:
 		for si in slots.size():
 			if (seed_i + zi * 3 + si) % 5 == 0:
 				continue
-			var key := "hull"
-			if (seed_i + zi + si * 2) % 4 == 0:
-				key = "dark"
-			elif (seed_i * 3 + zi + si) % 7 == 0:
-				key = "cargo"
+			var key := "cargo"
+			if (seed_i + zi + si * 2) % 3 == 0:
+				key = "hull"
 			box(key, T(Vector3(0, 0, z) + slots[si]), Vector3(1.55, 1.4, 2.6))
+		# a bulkhead frame between the stacks: the containers read as cargo on a ship, not a heap of boxes
+		box("dark", T(Vector3(0, 0, z - 1.45)), Vector3(3.9, 3.7, 0.22))
+	box("dark", T(Vector3(0, 0, 5.55)), Vector3(3.9, 3.7, 0.22))
 	box("hull", T(Vector3(0, 0, 8.4)), Vector3(2.2, 1.8, 2.0))
 	for e in [Vector3(-0.55, 0, 0), Vector3(0.55, 0, 0)]:
 		loft("dark", Transform3D(Basis(), e), [[9.4, 0.4, 0.4], [10.4, 0.6, 0.6]], 6, 0.0, "", "eng")

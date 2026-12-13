@@ -60,7 +60,7 @@ static func wreck() -> Dictionary:
 			var b := 0.8 * cos(th) + 0.45 * sin(th) - 0.10 * _u(x)
 			b += (Px.noise(x, y, SEED, 5.0) - 0.5) * 0.10
 			b += (Px.bayer(x, y) - 0.5) * 0.07
-			var i := 0 if b < 0.36 else (1 if b < 0.56 else (2 if b < 0.8 else 3))
+			var i := 0 if b < 0.42 else (1 if b < 0.62 else (2 if b < 0.86 else 3))
 			idx[y * W + x] = i
 			im.set_pixel(x, y, P.METAL[i])
 	# plate seams: two long rows and a vertical seam every 24 px, rivets lit on the seams
@@ -89,23 +89,30 @@ static func wreck() -> Dictionary:
 		Px.ellipse(im, px + 0.5, py + 0.5, 2.7, 2.7, P.INK)
 		Px.ellipse(im, px + 0.5, py + 0.5, 1.6, 1.6, P.METAL[0])
 		Px.put(im, px - 1, py - 1, P.METAL[2])
-	# a faded red hull band (the colony's colour on the ark), worn through to the metal in places
-	for x in range(132, 141):
+	# a faded red hull band (the ark's red ring from the fleet shot), worn through to the metal in places
+	for x in range(176, 183):
 		for y in range(ceili(top_y(x)) + 1, ceili(ground_y(x)) - 1):
 			if idx[y * W + x] < 0 or Px.noise(x, y, SEED + 7, 3.0) > 0.64:
 				continue
 			var i := idx[y * W + x]
 			im.set_pixel(x, y, P.CLOTH_RED[2] if i >= 3 else (P.CLOTH_RED[1] if i >= 1 else P.CLOTH_RED[0]))
-	# rust: patches, then streaks running down from the seams
-	for y in H:
-		for x in W:
+	# rust: small patches, more of them low down where the wet sits, then grime splashed up from the ground
+	for x in range(XS, XN + 1):
+		var t := top_y(x)
+		var hgt := ground_y(x) - t
+		if hgt < 1.0:
+			continue
+		for y in range(floori(t), ceili(ground_y(x))):
 			var i := idx[y * W + x]
 			if i < 0:
 				continue
-			if Px.noise(x, y, SEED + 3, 7.0) > 0.70:
+			var v := (y + 0.5 - t) / hgt
+			if Px.noise(x, y, SEED + 3, 4.0) > 0.84 - 0.12 * v:
 				im.set_pixel(x, y, P.LEATHER[1] if i >= 2 else P.LEATHER[0])
+			elif v > 0.82 and Px.bayer(x, y) < (v - 0.82) * 5.0:
+				im.set_pixel(x, y, P.METAL[0] if Px.noise(x, y, SEED + 5, 3.0) > 0.5 else P.LEATHER[0])
 	for x in range(XS + 3, XN - 10, 3):
-		if Px.rand01(x, 1, SEED) > 0.42:
+		if Px.rand01(x, 1, SEED) > 0.28:
 			continue
 		var t := top_y(x)
 		var hgt := ground_y(x) - t
