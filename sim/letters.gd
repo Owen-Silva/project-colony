@@ -27,6 +27,8 @@ const KEEP := 50            # letters kept per player (sent + received); older o
 const GIFT_CAP := 20        # units of one GIFTABLE resource per courier
 const STEP_T := 16          # ticks per straight path step (16 SUB/tick at SUB 256 = 1.875 tiles/s at 30 tps)
 const STEP_TD := 23         # ticks per diagonal path step (16 * sqrt 2, rounded)
+const STEP_W := STEP_T * 100 / Defs.SWIM_SPEED_PCT     # 40: a straight step onto a water tile (swimming)
+const STEP_WD := STEP_TD * 100 / Defs.SWIM_SPEED_PCT   # 57: a diagonal step onto a water tile
 const NEWS_CAP := 32
 
 var letters: Array = []
@@ -164,6 +166,7 @@ func cum_of(c: Dictionary) -> PackedInt32Array:
 	if hit != null and (hit as PackedInt32Array).size() == (c.path as PackedInt32Array).size():
 		return hit
 	var keys: PackedInt32Array = c.path
+	var wet: PackedByteArray = c.get("wet", PackedByteArray())
 	var cum := PackedInt32Array()
 	cum.resize(keys.size())
 	var t := 0
@@ -172,7 +175,10 @@ func cum_of(c: Dictionary) -> PackedInt32Array:
 			var a := Defs.key_tile(keys[i - 1])
 			var b := Defs.key_tile(keys[i])
 			var diag := Defs.wrap_dx(b.x, a.x) != 0 and b.y != a.y
-			t += STEP_TD if diag else STEP_T
+			if wet.size() > i and wet[i] == 1:
+				t += STEP_WD if diag else STEP_W
+			else:
+				t += STEP_TD if diag else STEP_T
 		cum[i] = t
 	_cum[id] = cum
 	return cum
@@ -304,6 +310,15 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	if route.size() < 2:
 		sim.event("No land route to %s's colony." % _name(rp), p)
 		return
+	# Swim tiles (v0.21): read from the world's terrain without generating chunks (World.terrain_peek), so every
+	# peer gets the same flags. A water run longer than SWIM_RUN refuses the letter (the map changed since it was
+	# planned). Empty when the route is all land (old hashes and saves unchanged).
+	var wet := CourierRoute.wet_of(sim.world, route)
+	if CourierRoute.max_run(wet) > CourierRoute.SWIM_RUN:
+		sim.event("Too much open water between you and %s." % _name(rp), p)
+		return
+	if wet.count(1) == 0:
+		wet = PackedByteArray()
 	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
 	if int(a.b) != 0 or not (a.get("task", {}) as Dictionary).is_empty():
 		col._release(a)
@@ -327,7 +342,7 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	letters.append({"id": id, "from": p, "to": to, "text": text, "res": r, "n": got, "got": -1, "sent": now,
 		"state": "road", "at": -1, "read": false})
 	couriers.append({"id": id, "pid": p, "to": to, "letter": id, "leg": 0, "path": route, "t0": now, "res": r,
-		"n": got, "lost": false, "agent": a})
+		"n": got, "lost": false, "agent": a, "wet": wet})
 	_news("sent", p, to, id, r, got, -1)
 	_trim(p)
 	_trim(to)
@@ -407,6 +422,9 @@ func canonical() -> Array:
 			keys[0] if keys.size() > 0 else -1, keys[keys.size() - 1] if keys.size() > 0 else -1, _phash(keys),
 			int(c.t0), int(c.res), int(c.n), 1 if bool(c.lost) else 0,
 			int(ag.get("id", -1)), _shash(JSON.stringify(ag, "", true))])
+		var wet: PackedByteArray = c.get("wet", PackedByteArray())
+		if not wet.is_empty():
+			a.append(_whash(wet))
 	for m in marks_list:
 		a.append_array([int(m.to), int(m.from), int(m.x), int(m.y)])
 	return a
@@ -417,8 +435,15 @@ func to_dict() -> Dictionary:
 		var pa: Array = []
 		for k in (c.path as PackedInt32Array):
 			pa.append(k)
-		cl.append({"id": c.id, "pid": c.pid, "to": c.to, "letter": c.letter, "leg": c.leg, "path": pa, "t0": c.t0,
-			"res": c.res, "n": c.n, "lost": c.lost, "agent": (c.agent as Dictionary).duplicate(true)})
+		var cd := {"id": c.id, "pid": c.pid, "to": c.to, "letter": c.letter, "leg": c.leg, "path": pa, "t0": c.t0,
+			"res": c.res, "n": c.n, "lost": c.lost, "agent": (c.agent as Dictionary).duplicate(true)}
+		var wet: PackedByteArray = c.get("wet", PackedByteArray())
+		if not wet.is_empty():
+			var wa: Array = []
+			for w in wet:
+				wa.append(w)
+			cd["wet"] = wa
+		cl.append(cd)
 	var ll: Array = []
 	for l in letters:
 		ll.append((l as Dictionary).duplicate())
@@ -442,9 +467,12 @@ func from_dict(sim, d: Dictionary) -> void:
 		var keys := PackedInt32Array()
 		for k in e.get("path", []):
 			keys.append(int(k))
+		var wet := PackedByteArray()
+		for w in e.get("wet", []):
+			wet.append(int(w))
 		couriers.append({"id": int(e.id), "pid": int(e.pid), "to": int(e.to), "letter": int(e.letter),
 			"leg": int(e.leg), "path": keys, "t0": int(e.t0), "res": int(e.res), "n": int(e.n), "lost": bool(e.lost),
-			"agent": CA._ints(e.get("agent", {}))})
+			"agent": CA._ints(e.get("agent", {})), "wet": wet})
 	for e in d.get("marks", []):
 		marks_list.append({"to": int(e.to), "from": int(e.from), "x": int(e.x), "y": int(e.y)})
 	next_id = int(d.get("next_id", 1))
@@ -499,6 +527,11 @@ func _arrive(sim, c: Dictionary, now: int) -> void:
 	for k in keys.size():
 		back[k] = keys[keys.size() - 1 - k]
 	c.path = back
+	var wet: PackedByteArray = c.get("wet", PackedByteArray())
+	if not wet.is_empty():
+		wet = wet.duplicate()
+		wet.reverse()
+		c.wet = wet
 	c.leg = 1
 	c.t0 = now
 	forget(c)
@@ -615,6 +648,11 @@ func _stop(sim, c: Dictionary, now: int, by: int, kill: bool) -> bool:
 	for k in idx + 1:
 		back[k] = keys[idx - k]
 	c.path = back
+	var wet: PackedByteArray = c.get("wet", PackedByteArray())
+	if not wet.is_empty():
+		var wb := wet.slice(0, idx + 1)
+		wb.reverse()
+		c.wet = wb if wb.count(1) > 0 else PackedByteArray()
 	c.leg = 1
 	c.t0 = now
 	c.lost = true
@@ -685,6 +723,12 @@ static func _shash(s: String) -> int:
 	var h := s.length()
 	for i in s.length():
 		h = (h * 31 + s.unicode_at(i)) % HASH_P
+	return h
+
+static func _whash(wet: PackedByteArray) -> int:
+	var h := 7
+	for w in wet:
+		h = (h * 31 + w) % HASH_P
 	return h
 
 static func _phash(keys: PackedInt32Array) -> int:
