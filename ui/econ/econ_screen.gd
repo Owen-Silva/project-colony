@@ -36,6 +36,11 @@ const PAGES := [
 	["news", "News", "res://ui/econ/page_news.gd"],
 ]
 const PANEL_ART := Vector2(632, 340)
+## v021-fixup: the close hint names exactly the keys that close this window (game/main.gd + ui/cit_ui.gd): Esc and G
+## (this script's _unhandled_key_input), 6 (menu slot 6 toggles it), and Y in a citizens world (ui/cit_ui.gd).
+const HINT_CLOSE := "6, G or Esc to close"
+const HINT_CLOSE_CIT := "Y, 6, G or Esc to close"
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 const TOP_ART := 10.0               # the panel sits 10 art px lower so the HUD speed badge (hud.gd, layer 10) clears its frame
 const POLL_S := 0.25
 ## "Not running yet" text per page (EconSource.LAYERS: the layer is not in this build yet).
@@ -121,7 +126,8 @@ func _init() -> void:
 	date_label.name = "Date"
 	date_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	EUI.spacer(top)
-	_hint = EUI.note(top, "G or Esc to close")
+	_hint = EUI.note(top, HINT_CLOSE)
+	_hint.name = "CloseHint"
 
 	tabs = EUI.hbox(col, 2)
 	tabs.name = "Tabs"
@@ -273,6 +279,9 @@ func _apply_snapshot() -> void:
 	else:
 		date_label.text = ("Day %d" % int(source.sim.day)) if has_day else ""
 	_status_hint = EUI.citizens_note() if on else ""
+	var close_hint := HINT_CLOSE_CIT if source.sim != null and UiApi.on(source.sim) else HINT_CLOSE
+	if _hint.text != close_hint:
+		_hint.text = close_hint
 	_show_status()
 	_update_tabs(on)
 	var go := current

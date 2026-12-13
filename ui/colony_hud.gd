@@ -50,6 +50,7 @@ const PEOPLE_LINE := 48               # chars: a longer compact people line brea
 const BAR_X := 146                   # art px: the bar's left edge, right of the survival clock card (at least 4 art past its end)
 const TICK_SPEED := 9.0              # art px a second, right to left
 const TICK_GAP := 9                  # art px between ticker items (and between the loop's end and its start)
+const TICK_FADE := 6                 # art px: v021-fixup, a scrolling strip fades in / out over this at each end
 const TICK_POLL_MS := 500            # the ticker's counts and prices are re-read at most this often
 const TICK_ICON := 12                # art px: the ticker's icons (the grid keeps 16)
 const PIN_MAX := 3                   # shortages pinned at the row's left end; more = "+N"
@@ -161,9 +162,20 @@ class TickerView extends Control:
 	var tex_h := 0.0
 	var off := 0.0                       # px scrolled, 0..loop_w
 	var drawn := -1.0
+	var fade_px := 0.0                   # v021-fixup: soft edges while scrolling (set by _place_ticker)
+	var _fade_set := Vector2(-1, -1)     # (width, fade) last sent to the shader
 	func scrolls() -> bool:
 		return content_w > size.x
+	## v021-fixup (Owen QA: "the strip clips the first good's count at its left edge"): a scrolling strip fades out
+	## over fade_px at both ends instead of cutting a number in half. Static strips get no fade.
+	func _sync_fade() -> void:
+		var want := Vector2(size.x, fade_px if scrolls() else 0.0)
+		if want != _fade_set and material is ShaderMaterial:
+			_fade_set = want
+			(material as ShaderMaterial).set_shader_parameter(&"width", want.x)
+			(material as ShaderMaterial).set_shader_parameter(&"fade", want.y)
 	func _draw() -> void:
+		_sync_fade()
 		if tex == null or content_w <= 0.0:
 			return
 		var h := minf(tex_h, size.y)
@@ -423,8 +435,8 @@ func _build_ticker() -> void:
 	_tick_view.name = "TickerView"
 	_tick_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tick_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var m := CanvasItemMaterial.new()
-	m.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	var m := ShaderMaterial.new()        # premultiplied blend (the strip texture is), + the soft scroll edges
+	m.shader = _tick_fade_shader()
 	_tick_view.material = m
 	_tick_view.tex = _tick_vp.get_texture()
 	root.add_child(_tick_view)
@@ -770,6 +782,7 @@ func _place_ticker() -> void:
 	var r := _tick_slot.get_global_rect()
 	_tick_view.position = r.position
 	_tick_view.size = r.size
+	_tick_view.fade_px = float(TICK_FADE * GameTheme.ui_scale)
 	_tick_view.visible = _res_bar.is_visible_in_tree() and r.size.x > 0.0
 	_tick_view.queue_redraw()
 
@@ -802,6 +815,26 @@ func _process_ticker(delta: float) -> void:
 	if o != _tick_view.drawn:
 		_tick_view.drawn = o
 		_tick_view.queue_redraw()
+
+## v021-fixup: the ticker window's material: premultiplied alpha like before, times a 0..1 ramp over `fade` px at
+## both ends of the `width` px window (local x from the vertex stage). fade 0 = no ramp.
+static func _tick_fade_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """shader_type canvas_item;
+render_mode blend_premul_alpha;
+uniform float width = 1.0;
+uniform float fade = 0.0;
+varying float lx;
+void vertex() {
+	lx = VERTEX.x;
+}
+void fragment() {
+	if (fade > 0.0) {
+		COLOR *= clamp(lx / fade, 0.0, 1.0) * clamp((width - lx) / fade, 0.0, 1.0);
+	}
+}
+"""
+	return sh
 
 ## Hover, an open grid or a hidden bar hold the scroll still.
 func tick_paused() -> bool:

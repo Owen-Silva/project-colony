@@ -113,6 +113,16 @@ func _record(result: String, key: String, item: String, expected: String, got: S
 	_count(result)
 	items.append({"res": res, "key": key, "item": item, "expected": expected, "got": got, "result": result, "shot": shot})
 
+## Slot 4 (Tab in single player): the overview, or in a citizens world the citizens People screen (cit_ui swaps
+## the slot), so ask the menu registry rather than the overview alone.
+func _people_open() -> bool:
+	return main.menus.is_open(main.menus.slot_of("people"))
+
+func _people_panel() -> Control:
+	if main.cit_ui != null and main.cit_ui.people != null and main.cit_ui.people.is_open():
+		return main.cit_ui.people.panel
+	return main.overview.panel
+
 ## State worth seeing on a FAIL: focus owner, open screens.
 func _ctx() -> String:
 	var f: Control = root.get_viewport().gui_get_focus_owner()
@@ -121,7 +131,7 @@ func _ctx() -> String:
 		if main.console.is_open(): open.append("console")
 		if main.inventory.is_open(): open.append("build")
 		if main.tech_screen.is_open(): open.append("tech")
-		if main.overview.is_open(): open.append("people")
+		if _people_open(): open.append("people")
 		if main.storage_screen.is_open(): open.append("storage")
 		if main.hud.menu_open(): open.append("pause/options")
 		if main.map_view.visible: open.append("map")
@@ -496,7 +506,7 @@ func _letter_keys() -> void:
 	await _toggle(KEY_E, "Build picker", func(): return main.inventory.is_open())
 	await _toggle(KEY_R, "Tech", func(): return main.tech_screen.is_open())
 	await _toggle(KEY_M, "Map", func(): return main.map_view.visible)
-	await _toggle(KEY_TAB, "People/overview", func(): return main.overview.is_open())
+	await _toggle(KEY_TAB, "People/overview", _people_open)   # single player: Tab = slot 4 (citizens People or overview)
 	# M = menu slot 3 shows as open on the bar.
 	await qa.tap(KEY_M)
 	await qa.frames(3)
@@ -712,7 +722,7 @@ func _screen(id: String, key: Key, is_open: Callable, panel_of: Callable) -> voi
 func _screens() -> void:
 	await _screen("build", KEY_E, func(): return main.inventory.is_open(), func(): return main.inventory.panel)
 	await _screen("map", KEY_M, func(): return main.map_view.visible, func(): return main.map_view)
-	await _screen("people", KEY_TAB, func(): return main.overview.is_open(), func(): return main.overview.panel)
+	await _screen("people", KEY_TAB, _people_open, _people_panel)
 	await _screen("tech", KEY_R, func(): return main.tech_screen.is_open(), func(): return main.tech_screen.panel)
 	await _screen("more", KEY_9, func(): return main.menu_bar.more_open(), func(): return main.menu_bar.more)
 	await _screen("console", KEY_T, func(): return main.console.is_open(), func(): return main.console.box)

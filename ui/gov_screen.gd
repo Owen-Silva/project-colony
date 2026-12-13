@@ -21,6 +21,8 @@ signal closed
 signal go_to(aid: int, px: Vector2)   # roster Go: cit_ui closes us, enters Command mode on px, selects aid
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
+## v021-fixup: the keys that close this screen (game/main.gd): 6 and G toggle menu slot 6, Esc closes (ui/cit_ui.gd).
+const HINT_CLOSE := "6, G or Esc to close"
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-crewwage: ECON_SCALE (jobs a crew member)
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
@@ -180,7 +182,7 @@ func _init() -> void:
 	econ_header_button = EUI.button(top, "Economy (Y)", 16)
 	econ_header_button.name = "EconHeader"
 	econ_header_button.pressed.connect(func(): open_econ.emit())
-	EUI.note(top, "G or Esc to close")
+	EUI.note(top, HINT_CLOSE).name = "CloseHint"
 	tabs = EUI.hbox(col, 2)
 	tabs.name = "Tabs"
 	for t in TABS:
