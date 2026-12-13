@@ -62,6 +62,17 @@ var blocked := 0
 var drawn := Vector2.ZERO
 var vis := Vector2.ZERO
 var last_us := 0
+# smoothness (probe): drawn speed along the press while holding (px/s), backward frames, the drawn stop overshoot (px)
+var last_dt := 0.0
+var last_vis := Vector2.ZERO
+var last_drawn := Vector2.ZERO
+var vis_v: Array = []
+var drawn_v: Array = []
+var vis_back := 0
+var drawn_back := 0
+var stop_prog_max := 0.0
+var over_ok := false              # this stop followed a normal hold (not a blocked press)
+var overs: Array = []
 # soak
 var sent_play := 0                  # PLAYER-scope commands I made (they must all run: ran_cmds[my slot])
 var cps := 0
@@ -234,6 +245,9 @@ func _after_tick(now: int, dt: float) -> void:
 		dl_min = mini(dl_min, dl)
 		dl_max = maxi(dl_max, dl)
 		print("MPLAG dl u=%d d=%d t=%d" % [ses.ls.turn, dl, now - t0])
+	last_dt = dt
+	last_drawn = drawn
+	last_vis = vis
 	drawn = _drawn_pos(s, ses.alpha)
 	vis = drawn
 	if pred != null:
@@ -274,18 +288,35 @@ func _probe_after(now: int) -> void:
 				hold_until = now + 250
 			elif el > 3000.0:
 				blocked += 1
+				over_ok = false
 				print("MPLAG blocked role=%s dir=%s sim_ms=%.0f vis_ms=%.0f" % [role, str(DIRS[di]), sim_ms, vis_ms])
 				_release(s, now)
 				di = (di + 2) % 4          # try the other axis
 		"holding":
+			var dirv := Vector2(DIRS[di])
+			if last_dt > 0.0005:
+				var vv := (vis - last_vis).dot(dirv)
+				var dv := (drawn - last_drawn).dot(dirv)
+				vis_v.append(vv / last_dt)
+				drawn_v.append(dv / last_dt)
+				if vv < -0.5:
+					vis_back += 1
+				if dv < -0.5:
+					drawn_back += 1
 			if now >= hold_until:
+				stop_prog_max = (vis - start_vis).dot(dirv)
+				over_ok = true
 				_release(s, now)
 				di = di ^ 1                # back the other way next time (stays near home)
 		"stopping":
+			if over_ok:
+				stop_prog_max = maxf(stop_prog_max, (vis - start_vis).dot(Vector2(DIRS[di ^ 1])))
 			var moving: bool = MeView.hero_x(s, pid) != MeView.prev_x(s, pid) or MeView.hero_y(s, pid) != MeView.prev_y(s, pid)
 			if moving:
 				still_ms = now
 			if (now - still_ms > 300 and now - stop_at > 300) or now - stop_at > 3000:
+				if over_ok:
+					overs.append(stop_prog_max - (vis - start_vis).dot(Vector2(DIRS[di ^ 1])))
 				phase = "idle"
 				next_at = now + 300 + rng.randi_range(0, 500)
 
@@ -345,6 +376,9 @@ func _finish(why: String) -> void:
 		print("MPLAG result tag=%s role=%s n=%d sim_med=%.0f sim_mean=%.0f sim_p90=%.0f vis_med=%.0f vis_mean=%.0f vis_p90=%.0f blocked=%d d_end=%d d_min=%d d_max=%d ping=%d stall_max=%d frame_max=%.0f why=%s" % [
 			tag, role, sims.size(), _pct(sims, 0.5), _mean(sims), _pct(sims, 0.9), _pct(viss, 0.5), _mean(viss),
 			_pct(viss, 0.9), blocked, last_dl, dl_min, dl_max, _ping(), stall_max, max_frame_ms, why])
+		print("MPLAG smooth tag=%s role=%s frames=%d vis_v_p10=%.0f vis_v_med=%.0f vis_v_p90=%.0f vis_back=%d drawn_v_p10=%.0f drawn_v_med=%.0f drawn_v_p90=%.0f drawn_back=%d stop_over_med=%.1f stop_over_max=%.1f" % [
+			tag, role, vis_v.size(), _pct(vis_v, 0.1), _pct(vis_v, 0.5), _pct(vis_v, 0.9), vis_back, _pct(drawn_v, 0.1),
+			_pct(drawn_v, 0.5), _pct(drawn_v, 0.9), drawn_back, _pct(overs, 0.5), _pct(overs, 1.0)])
 	else:
 		var ran: Array = []
 		for slot in ls.ran_cmds:
