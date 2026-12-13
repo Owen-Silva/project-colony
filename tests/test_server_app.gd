@@ -197,8 +197,8 @@ func scene_test_server_app_title_spawn(t) -> void:
 		return 4242
 	m.title.show_page("multiplayer")
 	m.title.select_host(id)
-	t.check(m.title._server_btn != null and not m.title._server_btn.disabled and m.title._server_btn.text == "Run as server",
-		"Run as server is on the Host column, enabled with a world selected")
+	t.check(m.title._server_btn != null and not m.title._server_btn.disabled and m.title._server_btn.text == "Host as a server",
+		"Host as a server is on the Host column, enabled with a world selected")
 	t.check(m.title.server_selected() and m.title.current_page() == "names", "a never-hosted world asks for names first (page %s)" % m.title.current_page())
 	m.title._join_name.text = "Hosty"
 	m.title._name_changed("Hosty")

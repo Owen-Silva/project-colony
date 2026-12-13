@@ -4,6 +4,7 @@ extends CanvasLayer
 ## Pausing the sim while the menu is open is main.gd's job (it owns the commands).
 
 signal quit_to_title
+signal stop_and_leave               # v021-mp-menu: the admin of a server: stop it for everyone, then leave
 signal resume_pressed
 
 const SettingsRes = preload("res://ui/settings.gd")
@@ -29,6 +30,16 @@ const MENU_TITLE_SP := "Paused"
 const MENU_TITLE_MP := "Menu"
 const MENU_NOTE_MP := "The world keeps running in multiplayer."
 var menu_title: Label
+## v021-mp-menu: who I am in this world: main sets menu_role (-> "sp", "host", "admin" of a server, "guest") and
+## quit_guard (true = it asked first, e.g. the host's "N players are in this world": the menu stays open under it).
+const QUIT_SP := "Save & Quit to Title"
+const QUIT_GUEST := "Leave"
+const QUIT_ADMIN := "Leave (server keeps running)"
+const STOP_LEAVE := "Stop server & Leave"
+var menu_role: Callable
+var quit_guard: Callable
+var quit_btn: Button
+var stop_leave_btn: Button
 var _menu_note: Label
 var _toast := ""
 var _clock_hud                     # ui/survival_hud.gd (found by card_rect()), for the toast
@@ -197,9 +208,13 @@ func _build_menu() -> void:
 	v.add_child(planet_label)
 	_resume = _button(v, "Resume", func(): resume_pressed.emit())
 	_button(v, "Options", open_options)
-	_button(v, "Save & Quit to Title", func():
+	quit_btn = _button(v, QUIT_SP, _quit_pressed)
+	quit_btn.name = "QuitButton"
+	stop_leave_btn = _button(v, STOP_LEAVE, func():
 		panel.visible = false
-		quit_to_title.emit())
+		stop_and_leave.emit())
+	stop_leave_btn.name = "StopLeaveButton"
+	stop_leave_btn.visible = false
 	# The controls list in two columns (QA run 1 V-18: one 26-line column made the panel ~275 art px tall, so at
 	# 720p it covered the resource bar's third row; two columns halve that and it fits between the bars).
 	var lines := ("Controls\n" + SurvivalHud.HELP_TEXT.replace("   ", "\n")).split("\n")
@@ -326,9 +341,27 @@ func open_menu(planet: String = "") -> void:
 	var mp: bool = _live_session() != null      # single player: no session; multiplayer never pauses the world
 	menu_title.text = MENU_TITLE_MP if mp else MENU_TITLE_SP
 	_menu_note.visible = mp
+	var role := role_now()
+	quit_btn.text = QUIT_GUEST if role == "guest" else (QUIT_ADMIN if role == "admin" else QUIT_SP)
+	stop_leave_btn.visible = role == "admin"
 	panel.visible = true
 	_place_menu()
 	_resume.grab_focus()
+
+## "sp", "host", "admin" (of a server: it keeps running when I leave) or "guest" (main's menu_role; else from the session).
+func role_now() -> String:
+	if menu_role.is_valid():
+		return String(menu_role.call())
+	var s = _live_session()
+	if s == null:
+		return "sp"
+	return "host" if String(s.get("role")) == "host" else "guest"
+
+func _quit_pressed() -> void:
+	if quit_guard.is_valid() and bool(quit_guard.call()):
+		return
+	panel.visible = false
+	quit_to_title.emit()
 
 func close_menu() -> void:
 	panel.visible = false

@@ -29,6 +29,7 @@ const SleepNode = preload("res://game/sleep.gd")   # lane qol: sleep through the
 const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const MpConfirm = preload("res://ui/mp_confirm.gd")   # v021-mp-menu
 const DevBadge = preload("res://ui/dev_badge.gd")   # lane dev-channel
 const WorldStore = preload("res://game/world_store.gd")
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
@@ -204,6 +205,9 @@ var _stop_asked := false       # ... the stop went out
 var _stop_ended := false       # ... the server closed the session (it stopped)
 var _quit_when_stopped := false   # ... the window was closed: quit once the stopper is done
 var game_quit: Callable        # lane prewarm: tests: called instead of get_tree().quit() when the window closes
+var mp_confirm                 # v021-mp-menu: ui/mp_confirm.gd, the yes / no questions (server still running, players in)
+var _stop_own_target := true   # v021-mp-menu: the stopper asks the server this game started (else one found by its lock)
+var _stop_world := ""          # ... the title's Stop server asked for this world (its line says how it went)
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -398,7 +402,7 @@ func _ready() -> void:
 	title.host_world.connect(host_world)       # lane lockstep
 	title.server_world.connect(run_server)     # lane server-mode: Run as server
 	title.join_world.connect(join_world)
-	title.quit_pressed.connect(func(): get_tree().quit())
+	_wire_mp_menu()   # v021-mp-menu (Quit asks first while a server this game started runs)
 	_reset_view()
 	_sync_hand()
 	if show_title:
@@ -2621,6 +2625,12 @@ func _srv_running() -> bool:
 ## Lane sm2-lock: the window closes. Let the world go; as the admin of the server this game started, stop that server
 ## (it saves, refuses everyone with "The server was stopped." and exits 0) and quit once the stop went out.
 func _leave_on_close() -> void:
+	if is_inside_tree() and mp_confirm != null and mp_confirm.is_open():
+		_hold_quit()   # (asking already: the answer quits)
+		return
+	if is_inside_tree() and _ask_server_quit():   # v021-mp-menu: Stop it / Keep it running (the answer quits)
+		_hold_quit()
+		return
 	_unlock_world()
 	if not is_inside_tree():
 		return
@@ -2683,6 +2693,17 @@ func _stop_own_server_later() -> bool:
 	if not server_spawn.is_valid() and not OS.is_process_running(_srv_own):
 		_srv_own = 0   # (it is gone already)
 		return false
+	return _start_stopper(_srv_own_port, true, "")
+
+## v021-mp-menu: the stopper for the server on <port> (own = the one this game started; world = the title's Stop
+## server asked: its line and Running tag follow it). Only its admin (this install's key = colony 0) can stop it.
+func _start_stopper(port: int, own: bool, world: String) -> bool:
+	if _stopper != null and is_instance_valid(_stopper):
+		return true
+	if port <= 0:
+		return false
+	_stop_own_target = own
+	_stop_world = world
 	var s = Session.new()
 	if mp_key != "":
 		s.key_override = mp_key
@@ -2691,14 +2712,14 @@ func _stop_own_server_later() -> bool:
 	_stop_ended = false
 	_stop_asked = false
 	s.ended.connect(func(_why: String) -> void: _stop_ended = true)
-	var err: String = s.start_join("ws://127.0.0.1:%d" % _srv_own_port, "", Session.saved_name("Host"), "")
+	var err: String = s.start_join("ws://127.0.0.1:%d" % port, "", Session.saved_name("Host"), "")
 	if err != "":
-		print("Project Colony: could not reach the server this game started (process %d): %s" % [_srv_own, err])
+		print("Project Colony: could not reach the server on port %d: %s" % [port, err])
 		s.queue_free()
 		return false
 	_stopper = s
 	_stop_until = Time.get_ticks_msec() + STOP_JOIN_MS
-	print("Project Colony: stopping the server this game started (process %d, port %d)" % [_srv_own, _srv_own_port])
+	print("Project Colony: stopping the server on port %d%s" % [port, " (started by this game, process %d)" % _srv_own if own else ""])
 	var tree := get_tree()
 	if tree != null and not tree.process_frame.is_connected(_stop_watch):
 		tree.process_frame.connect(_stop_watch)
@@ -2713,15 +2734,16 @@ func _stop_watch() -> void:
 		var ws = s.get("_ws")
 		if ws != null:
 			ws.poll()   # send the ask now
-		print("Project Colony: asked the server this game started (process %d) to stop" % _srv_own)
-		_srv_own = 0
-		_srv_own_port = 0
-		_srv_own_world = ""
+		print("Project Colony: asked the server to stop")
+		if _stop_own_target:
+			_srv_own = 0
+			_srv_own_port = 0
+			_srv_own_world = ""
 		_stop_until = mini(_stop_until, Time.get_ticks_msec() + STOP_QUIT_MS)   # then until it closes us
 	if live:
 		return
 	if not _stop_asked:
-		print("Project Colony: the server this game started (process %d) did not take the stop" % _srv_own)
+		print("Project Colony: the server did not take the stop")
 	var tree := get_tree()
 	if tree != null and tree.process_frame.is_connected(_stop_watch):
 		tree.process_frame.disconnect(_stop_watch)
@@ -2732,6 +2754,16 @@ func _stop_watch() -> void:
 	if _quit_when_stopped:
 		_quit_when_stopped = false
 		_game_quit()
+	elif _stop_world != "":
+		var w := _stop_world
+		_stop_world = ""
+		if title != null and not _stop_asked:
+			title.host_status(NOT_STOPPED)
+			title.refresh_hosts()
+		elif title != null:
+			_server_gone_then(w, func(gone: bool) -> void:
+				title.refresh_hosts()
+				title.host_status("Server stopped." if gone else "The server is still saving. Check again in a moment."))
 
 ## Another world starts (played, landed, hosted, run as a server, joined): the server this game started for an
 ## earlier world is stopped (the same world is joined again instead: run_server finds it by its lock).
@@ -2741,6 +2773,156 @@ func _stop_other_server(id: String, url := "") -> void:
 	if url != "" and (url.ends_with("127.0.0.1:%d" % _srv_own_port) or url.ends_with("localhost:%d" % _srv_own_port)):
 		return   # (joining it)
 	_stop_own_server_later()
+
+# --- v021-mp-menu: Stop server (title), Stop server & Leave (pause menu), the quit questions ---------------------------
+
+const NOT_STOPPED := "That server did not stop. Only the PC that started it can stop it."
+const SERVER_GONE_MS := 8000
+
+func _wire_mp_menu() -> void:
+	title.quit_pressed.connect(_title_quit)
+	if title.has_signal("stop_server"):
+		title.stop_server.connect(stop_server_world)
+	mp_confirm = MpConfirm.new()
+	add_child(mp_confirm)
+	hud.menu_role = menu_role
+	hud.quit_guard = _quit_guard
+	hud.stop_and_leave.connect(stop_and_leave)
+
+## Who I am in the world now (the pause menu's labels): "sp" (no session), "host" (hosting: Save & Quit closes it for
+## everyone), "admin" (colony 0 on a server: it runs on when I leave) or "guest".
+func menu_role() -> String:
+	if net == null:
+		return "sp"
+	if String(net.role) == "host":
+		return "host"
+	if net.has_method("server_mode") and bool(net.server_mode()) and bool(net.is_admin()):
+		return "admin"
+	return "guest"
+
+## Hosting: the other players online now (the host's Save & Quit asks first when there are any).
+func quit_players() -> int:
+	if net == null or String(net.role) != "host" or not net.has_method("players_info"):
+		return 0
+	var n := 0
+	for p in net.players_info():
+		if bool(p.get("online", false)) and not bool(p.get("me", false)):
+			n += 1
+	return n
+
+## The pause menu's Save & Quit, hosting with others in: ask first. True = asked (the menu stays open under it).
+func _quit_guard() -> bool:
+	var n := quit_players()
+	if n <= 0 or mp_confirm == null:
+		return false
+	var leave := func() -> void:
+		hud.close_menu()
+		hud.quit_to_title.emit()
+	mp_confirm.ask(("1 player is in this world." if n == 1 else "%d players are in this world." % n),
+		"Quitting saves and closes it for everyone.", "Save & Quit", "Cancel", leave, Callable())
+	return true
+
+## Pause menu (the admin of a server): Stop server & Leave. The server saves, tells everyone "The server was
+## stopped." and exits; I leave without a "why" line (I chose it).
+func stop_and_leave() -> void:
+	if net == null or menu_role() != "admin":
+		quit_to_title()
+		return
+	var s = net
+	if s.ended.is_connected(_net_ended):
+		s.ended.disconnect(_net_ended)
+	var err := String(s.stop_server())
+	if err != "":
+		s.ended.connect(_net_ended)
+		hud.toast(err)
+		return
+	var ws = s.get("_ws")
+	if ws != null:
+		ws.poll()   # send the ask now
+	var own: bool = _srv_in != 0 and s.get_instance_id() == _srv_in
+	var w := _srv_own_world if own else ""
+	print("Project Colony: Stop server & Leave: asked the server to stop")
+	if own:
+		_srv_own = 0
+		_srv_own_port = 0
+		_srv_own_world = ""
+	var until := Time.get_ticks_msec() + STOP_QUIT_MS
+	var frames := 0
+	while is_inside_tree() and (frames < 2 or (is_instance_valid(s) and not bool(s.get("_ended")) and Time.get_ticks_msec() < until)):
+		await get_tree().process_frame
+		frames += 1
+	if net == s:
+		quit_to_title()
+	if w != "":
+		_server_gone_then(w, func(_gone: bool) -> void: title.refresh_hosts())
+
+## Title > Multiplayer > a Running world > Stop server: a short session asks that server to stop (as its admin).
+func stop_server_world(id: String) -> void:
+	var held: Dictionary = WorldLock.holder(world_store.world_dir(id))
+	if String(held.get("kind", "")) != "server":
+		title.refresh_hosts()
+		title.host_status("That server is not running any more.")
+		return
+	if _stopper != null and is_instance_valid(_stopper):
+		title.host_status("Stopping a server already. Try again in a moment.")
+		return
+	var own: bool = _srv_own != 0 and int(held.get("pid", 0)) == _srv_own
+	if not _start_stopper(int(held.get("port", 0)), own, id):
+		title.host_status("Could not reach that server to stop it.")
+		return
+	title.host_status("Stopping the server...")
+
+## Then-callback once world <id> is no longer held by a server (it saved and let go), or after SERVER_GONE_MS.
+func _server_gone_then(id: String, then: Callable) -> void:
+	var until := Time.get_ticks_msec() + SERVER_GONE_MS
+	var gone := false
+	while is_inside_tree():
+		gone = String(WorldLock.holder(world_store.world_dir(id)).get("kind", "")) != "server"
+		if gone or Time.get_ticks_msec() >= until:
+			break
+		await get_tree().create_timer(0.25).timeout
+	if is_inside_tree() and then.is_valid():
+		then.call(gone)
+
+## The server this game started runs now (not being stopped already).
+func _own_server_running() -> bool:
+	if _srv_own == 0 or (_stopper != null and is_instance_valid(_stopper)):
+		return false
+	return server_spawn.is_valid() or OS.is_process_running(_srv_own)
+
+## Title > Quit.
+func _title_quit() -> void:
+	if not _ask_server_quit():
+		_game_quit()
+
+## Quitting (the title's Quit, the window's close) while the server this game started runs: never leave it running
+## hidden without asking. True = asked; the answer quits ([Stop it] / [Keep it running]); Esc stays.
+func _ask_server_quit() -> bool:
+	if mp_confirm == null or not _own_server_running():
+		return false
+	var nm := String(world_store.world_meta(_srv_own_world).get("name", "")) if world_store != null else ""
+	mp_confirm.ask("%s is still running as a server" % (nm if nm != "" else "Your world"),
+		"Friends can keep playing in it after you quit. Stop it (it saves first), or keep it running?",
+		"Stop it", "Keep it running", _quit_stopping, _quit_keeping, _quit_cancel)
+	return true
+
+func _quit_stopping() -> void:
+	_unlock_world()
+	if _stop_own_server():
+		_quit_after_stop()
+	elif _stop_own_server_later():
+		_quit_when_stopped = true
+	else:
+		_game_quit()
+
+func _quit_keeping() -> void:
+	_unlock_world()
+	print("Project Colony: quit, the server this game started (process %d) keeps running" % _srv_own)
+	_game_quit()
+
+func _quit_cancel() -> void:
+	if not game_quit.is_valid() and is_inside_tree():
+		get_tree().set_auto_accept_quit(true)   # (a window close held the quit for the question)
 
 ## Hosting while our old server still lets its port go: say so instead of only "port busy".
 func _stopping_line(busy: String) -> String:

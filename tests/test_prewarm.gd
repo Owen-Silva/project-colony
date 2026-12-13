@@ -299,7 +299,12 @@ func _server_left(t, tag: String, leave: Callable) -> void:
 	App._end(m, was)
 
 func scene_test_prewarm_title_close_stops_own_server(t) -> void:
-	_server_left(t, "close", func(m) -> void: m._leave_on_close())
+	_server_left(t, "close", func(m) -> void:
+		m._leave_on_close()   # v021-mp-menu: it asks first ("... is still running as a server")
+		t.check(m.mp_confirm.is_open() and m.mp_confirm.yes_btn.text == "Stop it",
+			"close: asks Stop it / Keep it running first ('%s')" % m.mp_confirm.title_label.text)
+		t.check(m._stopper == null, "close: nothing stopped before the answer")
+		m.mp_confirm.yes_btn.pressed.emit())
 
 func scene_test_prewarm_other_world_stops_own_server(t) -> void:
 	_server_left(t, "other", func(m) -> void:

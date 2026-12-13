@@ -433,7 +433,7 @@ func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	m.title._join_name.text = "Sam"
 	m.title._join_code.text = "abc"
 	m.title._join_pressed()
-	t.check(m.net == null and m.title._join_label.text.contains("8 letters"), "bad code: '%s'" % m.title._join_label.text)
+	t.check(m.net == null and m.title.banner_text().contains("8 letters"), "bad code: '%s'" % m.title.banner_text())
 	Session.mp_ui = was
 	m.queue_free()
 
@@ -448,7 +448,8 @@ func scene_test_lockstep_hidden_with_no_mp_flag(t) -> void:
 	var texts1 := []
 	for b in m1.title.find_children("*", "Button", true, false):
 		texts1.append(String(b.text))
-	t.check(texts1.has("Host Selected World") and texts1.has("Join a Friend"), "multiplayer buttons missing by default: %s" % str(texts1))
+	t.check(texts1.has("Host") and texts1.has("Join") and m1.title.find_child("HostSelectedWorld", true, false) != null
+		and m1.title.find_child("JoinaFriend", true, false) != null, "multiplayer buttons missing by default: %s" % str(texts1))
 	t.check(m1.title._pages.has("join"), "Join page not built by default")
 	m1.free()
 	Session.mp_ui = 0
@@ -456,7 +457,8 @@ func scene_test_lockstep_hidden_with_no_mp_flag(t) -> void:
 	var texts := []
 	for b in m.title.find_children("*", "Button", true, false):
 		texts.append(String(b.text))
-	t.check(not texts.has("Host Selected World") and not texts.has("Join a Friend"), "multiplayer buttons shown: %s" % str(texts))
+	t.check(m.title.find_child("HostSelectedWorld", true, false) == null and m.title.find_child("JoinaFriend", true, false) == null,
+		"multiplayer buttons shown: %s" % str(texts))
 	t.check(not m.title._pages.has("join"), "Join page built with --no-mp")
 	m.title.show_page("join")
 	t.check(m.title._page != "join", "Join page opened with --no-mp")
