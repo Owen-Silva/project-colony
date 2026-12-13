@@ -5,6 +5,8 @@ extends RefCounted
 
 var sts := {}            # key -> SurfaceTool
 var glows: Array = []    # [Vector3 local pos, float radius]
+var lights: Array = []   # [Vector3 local pos, int kind (0 red port, 1 green starboard, 2 white strobe), float radius]
+var trails: Array = []   # [Vector3 local pos (engine exit), float half-width, float length along +Z]
 var keys: Array = []     # surface order of the committed mesh
 
 func _st(key: String) -> SurfaceTool:
@@ -105,44 +107,96 @@ func commit() -> ArrayMesh:
 		keys.append(k)
 	return mesh
 
+## Cross-section radii of a loft at z (linear between stations).
+static func loft_rad(stations: Array, z: float) -> Vector2:
+	for i in stations.size() - 1:
+		var a: Array = stations[i]
+		var b: Array = stations[i + 1]
+		if z >= float(a[0]) and z <= float(b[0]):
+			var k := (z - float(a[0])) / maxf(float(b[0]) - float(a[0]), 1e-4)
+			return Vector2(lerpf(float(a[1]), float(b[1]), k), lerpf(float(a[2]), float(b[2]), k))
+	var l: Array = stations[-1]
+	return Vector2(float(l[1]), float(l[2]))
+
+## Point at fraction s across face j of a loft ring (between ring vertices j and j+1), the face's across
+## direction and its outward normal (all in the loft's XY plane).
+static func ring_face(rx: float, ry: float, sides: int, rot: float, j: int, s: float) -> Array:
+	var th0 := rot + TAU * float(j) / float(sides)
+	var th1 := rot + TAU * float(j + 1) / float(sides)
+	var a := Vector3(cos(th0) * rx, sin(th0) * ry, 0)
+	var b := Vector3(cos(th1) * rx, sin(th1) * ry, 0)
+	var p := a.lerp(b, s)
+	var v := (b - a).normalized()
+	var n := Vector3(v.y, -v.x, 0)
+	if n.dot(p) < 0.0:
+		n = -n
+	return [p, v, n]
+
+## A row along a lofted hull: one panel every `step` from z0 to z1 on face j at fraction s, following the taper.
+## key "" = lit windows (a few dark, a few orange) on a darker backing strip; any other key = solid plates
+## (width w, or a continuous stripe when w is 0).
+func hull_row(stations: Array, sides: int, rot: float, j: int, s: float, z0: float, z1: float, step: float,
+		w: float, h: float, lift: float, seed_i: int, key := "") -> void:
+	var z := z0
+	var i := 0
+	while z <= z1 + 0.001:
+		var r := loft_rad(stations, z)
+		var f := ring_face(r.x, r.y, sides, rot, j, s)
+		var n: Vector3 = f[2]
+		var p: Vector3 = f[0] + Vector3(0, 0, z)
+		if key != "":
+			panel(key, p + n * lift, Vector3(0, 0, 1), f[1], w if w > 0.0 else step * 1.04, h, n)
+		else:
+			panel("dark", p + n * lift * 0.5, Vector3(0, 0, 1), f[1], step * 1.04, h * 1.9, n)
+			var hsh := (i * 7 + seed_i * 13) % 11
+			var k := "win"
+			if hsh == 0 or hsh == 6:
+				k = "winoff"
+			elif hsh == 3:
+				k = "win2"
+			panel(k, p + n * lift, Vector3(0, 0, 1), f[1], w, h, n)
+		z += step
+		i += 1
+
+## Lit windows on a flat face: n windows from p0 along u every step (with a darker backing strip).
+func flat_row(p0: Vector3, u: Vector3, v: Vector3, out: Vector3, n: int, step: float, w: float, h: float,
+		lift: float, seed_i: int) -> void:
+	var span := step * float(n - 1)
+	panel("dark", p0 + u * span * 0.5 + out * lift * 0.5, u, v, span + w * 1.7, h * 1.9, out)
+	for i in n:
+		var hsh := (i * 7 + seed_i * 13) % 11
+		var k := "win"
+		if hsh == 0 or hsh == 6:
+			k = "winoff"
+		elif hsh == 3:
+			k = "win2"
+		panel(k, p0 + u * step * float(i) + out * lift, u, v, w, h, out)
+
+## Dish antenna at pos facing dir (shallow open cone plus a feed stalk).
+func dish(pos: Vector3, dir: Vector3, r: float) -> void:
+	var d := dir.normalized()
+	var up := Vector3.UP if absf(d.y) < 0.95 else Vector3(0, 0, 1)
+	var xf := Transform3D(Basis.looking_at(-d, up), pos)
+	loft("hull", xf, [[0.0, r * 0.15, r * 0.15], [r * 0.18, r * 0.62, r * 0.62], [r * 0.32, r, r]], 8, 0.0, "dark", "")
+	box("dark", Transform3D(Basis.looking_at(-d, up), pos + d * r * 0.5), Vector3(r * 0.08, r * 0.08, r * 0.7))
+	box("dark", Transform3D(Basis.looking_at(-d, up), pos - d * r * 0.4), Vector3(r * 0.25, r * 0.25, r * 0.8))
+
+## Engine bell at e (local XY offset), from z0 back to z1, with its glow and exhaust trail.
+func engine(e: Vector3, z0: float, z1: float, r0: float, r1: float, glow_r: float, trail_w: float, trail_len: float) -> void:
+	loft("dark", Transform3D(Basis(), e), [[z0, r0, r0], [z1, r1, r1]], 8, 0.0, "", "eng")
+	glows.append([e + Vector3(0, 0, z1 + glow_r * 0.15), glow_r])
+	trails.append([e + Vector3(0, 0, z1 + 0.05), trail_w, trail_len])
+
 static func T(pos: Vector3, rot_z := 0.0, rot_x := 0.0) -> Transform3D:
 	var b := Basis(Vector3(0, 0, 1), rot_z) * Basis(Vector3(1, 0, 0), rot_x)
 	return Transform3D(b, pos)
 
+
 # --- Ship designs ----------------------------------------------------------------------------------------------------
+# Ships point along -Z (nose) with +Y up; +X is starboard (green light), -X is port (red light). The camera sees
+# most ships from their port quarter, a little from behind, so window rows and markings sit on the -X faces.
 
-## Big colony ark: hex spine, habitat ring, cargo pods, three engines.
-func ark(detail: bool) -> void:
-	var I := Transform3D.IDENTITY
-	loft("hull", I, [[-15, 0.0, 0.0], [-13.5, 1.0, 0.9], [-11, 2.0, 1.7], [-6, 2.0, 1.7, "dark"], [-5, 2.0, 1.7],
-		[6, 2.0, 1.7, "dark"], [7, 2.6, 2.2], [12, 2.6, 2.2], [13, 2.0, 1.7]], 6, 0.0, "", "dark")
-	# habitat ring
-	var n := 18
-	for i in n:
-		var th := TAU * float(i) / float(n)
-		var p := Vector3(cos(th) * 5.2, sin(th) * 5.2, -3.0)
-		var xf := Transform3D(Basis(Vector3(0, 0, 1), th + PI * 0.5), p)
-		box("hull" if i % 3 else "dark", xf, Vector3(1.9, 0.75, 1.5))
-	for i in 3:
-		var th := TAU * float(i) / 3.0 + 0.5
-		var xf := Transform3D(Basis(Vector3(0, 0, 1), th), Vector3(cos(th) * 3.5, sin(th) * 3.5, -3.0))
-		box("dark", xf, Vector3(3.2, 0.35, 0.5))
-	# cargo pods
-	for i in 4:
-		var th := PI * 0.25 + PI * 0.5 * float(i)
-		var xf := Transform3D(Basis(Vector3(0, 0, 1), th), Vector3(cos(th) * 2.5, sin(th) * 2.5, 2.5))
-		box("dark" if i % 2 else "hull", xf, Vector3(1.4, 1.4, 5.0))
-	# engines
-	for e in [Vector3(-1.3, -0.6, 0), Vector3(1.3, -0.6, 0), Vector3(0, 1.2, 0)]:
-		loft("dark", Transform3D(Basis(), e), [[13, 0.55, 0.55], [14.6, 0.85, 0.85]], 6, 0.0, "", "eng")
-		glows.append([e + Vector3(0, 0, 14.8), 0.9])
-	if detail:
-		for i in 9:
-			var z := -9.5 + float(i) * 1.6
-			panel("win" if (i * 7) % 5 != 0 else "winoff", Vector3(-1.75, 0.45, z), Vector3(0, 0, 1), Vector3(0, 1, 0), 0.5, 0.32, Vector3(-1, 0, 0))
-			panel("win" if (i * 3) % 4 != 0 else "winoff", Vector3(1.75, 0.45, z), Vector3(0, 0, 1), Vector3(0, 1, 0), 0.5, 0.32, Vector3(1, 0, 0))
-
-## Cargo hauler: thin spine, container stacks, cockpit and engine block.
+## Escort / freight hauler: a spine carrying cargo containers.
 func hauler(detail: bool, seed_i: int) -> void:
 	var I := Transform3D.IDENTITY
 	box("dark", T(Vector3(0, 0, 0)), Vector3(0.7, 0.7, 15.0))
@@ -161,11 +215,14 @@ func hauler(detail: bool, seed_i: int) -> void:
 			box(key, T(Vector3(0, 0, z) + slots[si]), Vector3(1.55, 1.4, 2.6))
 	box("hull", T(Vector3(0, 0, 8.4)), Vector3(2.2, 1.8, 2.0))
 	for e in [Vector3(-0.55, 0, 0), Vector3(0.55, 0, 0)]:
-		loft("dark", Transform3D(Basis(), e), [[9.4, 0.4, 0.4], [10.4, 0.6, 0.6]], 6, 0.0, "", "eng")
-		glows.append([e + Vector3(0, 0, 10.6), 0.6])
+		engine(e, 9.4, 10.4, 0.4, 0.6, 0.6, 0.45, 9.0)
 	if detail:
 		for i in 3:
 			panel("win", Vector3(-1.0, 0.25, -8.2 + float(i) * 0.5), Vector3(0, 0, 1), Vector3(0, 1, 0), 0.3, 0.22, Vector3(-1, 0, 0))
+		box("dark", T(Vector3(0, 1.3, -7.0)), Vector3(0.1, 1.2, 0.1))
+		lights.append([Vector3(-1.15, 0.0, 8.4), 0, 0.12])
+		lights.append([Vector3(1.15, 0.0, 8.4), 1, 0.12])
+		lights.append([Vector3(0, 1.95, -7.0), 2, 0.1])
 
 ## Small shuttle / tender.
 func shuttle(detail: bool) -> void:
@@ -176,38 +233,276 @@ func shuttle(detail: bool) -> void:
 	box("hull", T(Vector3(-1.2, -0.2, 1.4)), Vector3(1.0, 0.18, 1.4))
 	box("hull", T(Vector3(1.2, -0.2, 1.4)), Vector3(1.0, 0.18, 1.4))
 	glows.append([Vector3(0, 0, 3.6), 0.45])
+	trails.append([Vector3(0, 0, 3.45), 0.32, 5.0])
 	if detail:
 		panel("win", Vector3(0, 0.33, -2.3), Vector3(1, 0, 0), Vector3(0, 0.6, -0.8).normalized(), 0.55, 0.25, Vector3(0, 0.8, -0.6))
+		lights.append([Vector3(-1.75, -0.2, 1.4), 0, 0.1])
+		lights.append([Vector3(1.75, -0.2, 1.4), 1, 0.1])
 
-## Ours: a mid-size family ship with the hero's red band and one lit observation window
-## (a small figure stands in it). Seen from its -X side.
+## Ours: a mid-size family ship (200 aboard). Red band, red nose and a red stripe; rows of lit windows; one big
+## observation window with a young man's silhouette standing in it. Seen from its port (-X) side.
+const OURS_ST := [[-9.0, 0.0, 0.0, "red"], [-8.0, 1.0, 0.85], [-6.0, 1.9, 1.6], [-2.4, 1.9, 1.6, "red"], [-1.2, 1.9, 1.6],
+	[3.4, 1.9, 1.6, "dark"], [4.4, 1.5, 1.3], [5.0, 1.75, 1.5], [8.0, 1.75, 1.5]]
+
 func ours() -> void:
 	var I := Transform3D.IDENTITY
-	var r8 := PI / 8.0
-	loft("hull", I, [[-6.2, 0.0, 0.0], [-5.5, 0.7, 0.6], [-4.3, 1.35, 1.2], [-1.0, 1.35, 1.2, "red"], [-0.2, 1.35, 1.2],
-		[2.6, 1.35, 1.2, "dark"], [3.6, 1.0, 0.9], [4.2, 1.2, 1.05], [6.2, 1.2, 1.05]], 8, r8, "", "dark")
-	# radiator fins + dorsal mast
-	box("dark", T(Vector3(0, 1.45, 3.0)), Vector3(0.18, 0.7, 2.2))
-	box("hull", T(Vector3(0, -1.5, 1.2)), Vector3(2.6, 0.12, 1.6))
-	box("dark", T(Vector3(1.9, 0, 4.9)), Vector3(1.0, 0.16, 1.6))
-	box("dark", T(Vector3(-1.9, 0, 4.9)), Vector3(1.0, 0.16, 1.6))
-	for e in [Vector3(-0.5, -0.2, 0), Vector3(0.5, -0.2, 0), Vector3(0, 0.55, 0)]:
-		loft("dark", Transform3D(Basis(), e), [[6.2, 0.32, 0.32], [7.0, 0.45, 0.45]], 6, 0.0, "", "eng")
-		glows.append([e + Vector3(0, 0, 7.15), 0.5])
-	# -X side face sits at x = -1.35*cos(22.5deg) = -1.247, spanning y -0.46..0.46
-	var sx := -1.262
-	var U := Vector3(0, 0, 1)
-	var V := Vector3(0, 1, 0)
-	var OUT := Vector3(-1, 0, 0)
-	var row := [-3.6, -2.8, 0.6, 1.4, 2.1]
-	for i in row.size():
-		panel("win" if i != 3 else "winoff", Vector3(sx, 0.12, row[i]), U, V, 0.42, 0.3, OUT)
-	# the observation window: bright, with a figure in it
-	panel("winhot", Vector3(sx, 0.05, -1.95), U, V, 0.95, 0.62, OUT)
-	var fx := sx - 0.012
-	panel("ink", Vector3(fx, 0.17, -1.86), U, V, 0.15, 0.17, OUT)    # head
-	panel("ink", Vector3(fx, 0.05, -1.86), U, V, 0.07, 0.06, OUT)    # neck
-	panel("ink", Vector3(fx, -0.12, -1.86), U, V, 0.36, 0.3, OUT)    # shoulders / chest
-	# hull plates on the visible side (darker panels)
-	panel("dark", Vector3(sx + 0.004, -0.3, -3.2), U, V, 1.1, 0.12, OUT)
-	panel("dark", Vector3(sx + 0.004, -0.3, 1.0), U, V, 1.6, 0.12, OUT)
+	var R := PI / 8.0
+	var X := Vector3(1, 0, 0)
+	var Y := Vector3(0, 1, 0)
+	var Z := Vector3(0, 0, 1)
+	loft("hull", I, OURS_ST, 8, R, "", "dark")
+	# window rows: two on the flat port face (j=3), one smaller row on the upper port face (j=2)
+	for s in [0.27, 0.68]:
+		hull_row(OURS_ST, 8, R, 3, s, -5.6, -5.05, 0.55, 0.32, 0.24, 0.016, 1)
+		hull_row(OURS_ST, 8, R, 3, s, -3.0, -3.0, 0.55, 0.32, 0.24, 0.016, 2)
+		hull_row(OURS_ST, 8, R, 3, s, -0.9, 3.0, 0.55, 0.32, 0.24, 0.016, 3 + int(s * 10.0))
+	hull_row(OURS_ST, 8, R, 2, 0.5, -5.6, -2.8, 0.7, 0.26, 0.18, 0.016, 5)
+	hull_row(OURS_ST, 8, R, 2, 0.5, -0.8, 2.7, 0.7, 0.26, 0.18, 0.016, 6)
+	# red stripe under the windows, brass band behind the red nose, lighter raised plates along the top
+	hull_row(OURS_ST, 8, R, 3, 0.93, -5.9, 3.2, 0.55, 0.0, 0.1, 0.012, 0, "red")
+	for j in [2, 3, 4]:
+		hull_row(OURS_ST, 8, R, j, 0.5, -7.3, -7.3, 0.45, 0.45, 0.62, 0.012, 0, "mark")
+	hull_row(OURS_ST, 8, R, 1, 0.5, -3.4, 3.0, 1.6, 1.2, 0.95, 0.012, 0, "paint")
+	# observation window and the young man standing in it
+	var fx := -1.9 * cos(R)
+	panel("dark", Vector3(fx - 0.008, 0.05, -4.1), Z, Y, 1.42, 1.06, -X)
+	panel("winhot", Vector3(fx - 0.016, 0.05, -4.1), Z, Y, 1.2, 0.88, -X)
+	var sx := fx - 0.028
+	var inside := Vector3(0, 0, -4.1)
+	quad("ink", Vector3(sx, -0.39, -4.42), Vector3(sx, -0.39, -3.78), Vector3(sx, -0.17, -3.91), Vector3(sx, -0.17, -4.29), inside)
+	panel("ink", Vector3(sx, -0.13, -4.1), Z, Y, 0.1, 0.1, -X)
+	var hc := Vector3(sx, 0.0, -4.1)
+	for k in 8:
+		var a0 := TAU * float(k) / 8.0
+		var a1 := TAU * float(k + 1) / 8.0
+		tri("ink", hc, hc + Vector3(0, sin(a0) * 0.125, cos(a0) * 0.105), hc + Vector3(0, sin(a1) * 0.125, cos(a1) * 0.105), inside)
+	# bridge hump with its window strip, a whip antenna
+	box("hull", T(Vector3(0, 1.62, -5.0)), Vector3(1.1, 0.55, 1.8))
+	box("dark", T(Vector3(0, 1.94, -5.2)), Vector3(0.75, 0.12, 1.1))
+	panel("win", Vector3(-0.56, 1.7, -5.0), Z, Y, 1.4, 0.13, -X)
+	box("dark", T(Vector3(0.2, 2.6, -5.5)), Vector3(0.05, 1.3, 0.05))
+	lights.append([Vector3(0.2, 3.28, -5.5), 2, 0.07])
+	# dorsal mast with a crossbar (port red / starboard green at its ends), a dish
+	box("dark", T(Vector3(0, 2.3, 0.6)), Vector3(0.14, 1.7, 0.14))
+	box("dark", T(Vector3(0, 2.95, 0.6)), Vector3(1.3, 0.08, 0.08))
+	lights.append([Vector3(-0.66, 2.95, 0.6), 0, 0.08])
+	lights.append([Vector3(0.66, 2.95, 0.6), 1, 0.08])
+	dish(Vector3(0.55, 1.75, 2.2), Vector3(-0.6, 0.75, 0.35), 0.6)
+	# cargo pods strapped round the neck
+	for a in [PI * 0.62, PI * 0.95, PI * 1.28]:
+		var c := Vector3(cos(a) * 1.55, sin(a) * 1.3, 3.9)
+		loft("cargo", Transform3D(Basis(), c), [[-0.9, 0.3, 0.3], [-0.75, 0.42, 0.42], [0.75, 0.42, 0.42], [0.9, 0.3, 0.3]],
+			6, 0.0, "cargo", "cargo")
+		loft("dark", Transform3D(Basis(), c), [[-0.12, 0.44, 0.44], [0.12, 0.44, 0.44]], 6, 0.0, "", "")
+	# docking arm with a collar, forward on the lower port side
+	box("dark", T(Vector3(-2.15, -0.75, -6.4)), Vector3(1.1, 0.22, 0.22))
+	loft("hull", Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-2.62, -0.75, -6.4)),
+		[[0.0, 0.36, 0.36], [0.28, 0.36, 0.36]], 8, 0.0, "", "dark")
+	# radiator fins port and starboard over the engine section
+	box("dark", T(Vector3(0, 0, 6.5)), Vector3(8.6, 0.16, 0.16))
+	box("solar", T(Vector3(-3.0, 0, 6.5)), Vector3(2.5, 0.07, 2.2))
+	box("solar", T(Vector3(3.0, 0, 6.5)), Vector3(2.5, 0.07, 2.2))
+	lights.append([Vector3(-4.32, 0, 6.5), 0, 0.09])
+	lights.append([Vector3(4.32, 0, 6.5), 1, 0.09])
+	lights.append([Vector3(0, 1.62, 7.6), 2, 0.07])
+	# three engines
+	engine(Vector3(0, 0.6, 0), 8.0, 9.2, 0.45, 0.7, 0.55, 0.42, 7.0)
+	engine(Vector3(-0.65, -0.42, 0), 8.0, 9.2, 0.45, 0.7, 0.55, 0.42, 7.0)
+	engine(Vector3(0.65, -0.42, 0), 8.0, 9.2, 0.45, 0.7, 0.55, 0.42, 7.0)
+
+## Flagship, front half (z -75..-3). Built as two meshes sharing one origin so a later shot can break it in two.
+const FF_ST := [[-75.0, 0.0, 0.0], [-66.0, 3.5, 1.4], [-48.0, 8.0, 3.0], [-24.0, 11.0, 4.5], [-6.0, 11.5, 5.0], [-3.0, 11.5, 5.0]]
+
+func flag_fore() -> void:
+	var I := Transform3D.IDENTITY
+	var X := Vector3(1, 0, 0)
+	var Y := Vector3(0, 1, 0)
+	var Z := Vector3(0, 0, 1)
+	loft("hull", I, FF_ST, 6, 0.0, "", "dark")
+	for s in [0.3, 0.62]:
+		hull_row(FF_ST, 6, 0.0, 2, s, -54.0, -8.0, 2.6, 1.3, 0.8, 0.08, int(s * 10.0))
+	for s in [0.35, 0.7]:
+		hull_row(FF_ST, 6, 0.0, 3, s, -50.0, -8.0, 2.6, 1.3, 0.8, 0.08, 4 + int(s * 10.0))
+	# brass trim along the upper edge and a brass band behind the bow
+	hull_row(FF_ST, 6, 0.0, 2, 0.06, -46.0, -6.0, 2.0, 0.0, 0.35, 0.06, 0, "mark")
+	for j in [1, 2, 3]:
+		hull_row(FF_ST, 6, 0.0, j, 0.5, -60.0, -58.0, 2.0, 0.0, 1.2, 0.06, 0, "mark")
+	# stepped superstructure and the bridge tower
+	box("hull", T(Vector3(0, 4.3, -22.0)), Vector3(12.0, 2.6, 24.0))
+	box("paint", T(Vector3(0, 6.6, -18.0)), Vector3(8.0, 2.0, 14.0))
+	box("hull", T(Vector3(0, 9.0, -13.0)), Vector3(4.5, 2.8, 5.0))
+	box("dark", T(Vector3(0, 10.55, -13.0)), Vector3(3.6, 0.3, 4.2))
+	flat_row(Vector3(-6.0, 3.8, -32.5), Z, Y, -X, 10, 2.2, 1.1, 0.7, 0.06, 3)
+	flat_row(Vector3(-6.0, 5.0, -32.5), Z, Y, -X, 10, 2.2, 1.1, 0.7, 0.06, 7)
+	flat_row(Vector3(-4.0, 6.6, -23.5), Z, Y, -X, 6, 2.2, 1.1, 0.7, 0.06, 2)
+	flat_row(Vector3(-3.0, 6.6, -11.0), X, Y, Z, 3, 2.2, 1.1, 0.7, 0.06, 1)
+	panel("win", Vector3(-2.3, 9.4, -13.0), Z, Y, 4.4, 0.5, -X)
+	panel("win", Vector3(0, 9.4, -10.45), X, Y, 4.0, 0.5, Z)
+	box("dark", T(Vector3(0.8, 13.4, -13.0)), Vector3(0.4, 6.0, 0.4))
+	box("dark", T(Vector3(0.8, 14.8, -13.0)), Vector3(3.0, 0.25, 0.25))
+	lights.append([Vector3(0.8, 16.5, -13.0), 2, 0.35])
+	dish(Vector3(4.0, 5.8, -30.0), Vector3(-0.3, 1.0, 0.4), 2.0)
+	dish(Vector3(-3.0, 7.7, -22.0), Vector3(-0.7, 1.0, 0.3), 1.5)
+	# keel, bow spike
+	box("dark", T(Vector3(0, -4.0, -28.0)), Vector3(3.0, 1.6, 44.0))
+	box("dark", T(Vector3(0, 0, -80.0)), Vector3(0.4, 0.4, 12.0))
+	lights.append([Vector3(0, 0, -86.2), 2, 0.35])
+	lights.append([Vector3(-11.7, 0, -8.0), 0, 0.4])
+	lights.append([Vector3(11.7, 0, -8.0), 1, 0.4])
+
+## Flagship, back half (neck truss, engine section, radiators, five engines).
+const FA_ST := [[3.0, 10.0, 5.2], [8.0, 12.0, 6.0], [20.0, 12.2, 6.2, "mark"], [22.5, 12.25, 6.25], [50.0, 12.5, 6.5, "dark"],
+	[56.0, 13.5, 7.0], [66.0, 13.5, 7.0], [72.0, 11.0, 6.0]]
+
+func flag_aft() -> void:
+	var I := Transform3D.IDENTITY
+	box("dark", T(Vector3(0, 0, 0)), Vector3(5.0, 3.5, 9.0))
+	for e in [Vector3(-3.0, 2.2, 0), Vector3(3.0, 2.2, 0), Vector3(-3.0, -2.2, 0), Vector3(3.0, -2.2, 0)]:
+		box("hull", T(e), Vector3(0.6, 0.6, 9.0))
+	loft("hull", I, FA_ST, 6, 0.0, "dark", "dark")
+	hull_row(FA_ST, 6, 0.0, 2, 0.45, 10.0, 18.0, 2.6, 1.3, 0.8, 0.08, 5)
+	hull_row(FA_ST, 6, 0.0, 2, 0.45, 25.0, 47.0, 2.6, 1.3, 0.8, 0.08, 6)
+	hull_row(FA_ST, 6, 0.0, 3, 0.5, 10.0, 47.0, 2.6, 1.3, 0.8, 0.08, 8)
+	hull_row(FA_ST, 6, 0.0, 1, 0.5, 26.0, 46.0, 5.0, 3.6, 2.6, 0.06, 0, "paint")
+	# radiator wings
+	box("dark", T(Vector3(0, 0, 38.0)), Vector3(48.0, 0.8, 1.0))
+	box("solar", T(Vector3(-23.0, 0, 38.0)), Vector3(18.0, 0.4, 20.0))
+	box("solar", T(Vector3(23.0, 0, 38.0)), Vector3(18.0, 0.4, 20.0))
+	# fuel tanks slung under the flanks
+	for e in [Vector3(-10.0, -4.0, 0), Vector3(10.0, -4.0, 0)]:
+		loft("paint", Transform3D(Basis(), e), [[12.0, 0.0, 0.0], [13.5, 2.4, 2.4], [42.0, 2.4, 2.4], [43.5, 0.0, 0.0]], 8, PI / 8.0)
+		loft("dark", Transform3D(Basis(), e), [[26.0, 2.5, 2.5], [27.5, 2.5, 2.5]], 8, PI / 8.0)
+	dish(Vector3(3.0, 6.0, 14.0), Vector3(-0.2, 1.0, 0.6), 1.8)
+	for e in [Vector3(0, 0, 0), Vector3(-6.5, 1.8, 0), Vector3(6.5, 1.8, 0), Vector3(-6.5, -1.8, 0), Vector3(6.5, -1.8, 0)]:
+		engine(e, 72.0, 78.0, 2.2, 3.4, 3.0, 2.4, 40.0)
+	lights.append([Vector3(-32.2, 0, 38.0), 0, 0.45])
+	lights.append([Vector3(32.2, 0, 38.0), 1, 0.45])
+	lights.append([Vector3(0, 6.6, 60.0), 2, 0.4])
+
+## Ark A, "the Wheel": a long spine with a command module, two spinning habitat rings (built separately by
+## ark_ring so they can turn), a cargo cluster and three engines.
+const AA_ST := [[-36.0, 0.0, 0.0], [-35.0, 2.2, 2.2], [-33.0, 4.2, 4.2], [-27.0, 4.2, 4.2], [-25.0, 3.2, 3.2],
+	[-24.0, 3.2, 3.2, "mark"], [-22.5, 3.2, 3.2], [28.0, 3.2, 3.2], [29.0, 4.6, 4.6], [35.0, 4.6, 4.6]]
+
+func ark_a() -> void:
+	var I := Transform3D.IDENTITY
+	var R := PI / 8.0
+	loft("hull", I, AA_ST, 8, R, "", "dark")
+	for s in [0.3, 0.7]:
+		hull_row(AA_ST, 8, R, 3, s, -32.5, -27.5, 0.9, 0.5, 0.36, 0.04, int(s * 10.0))
+	hull_row(AA_ST, 8, R, 2, 0.5, -32.5, -27.5, 0.9, 0.5, 0.36, 0.04, 2)
+	for zr in [[-22.0, -17.0], [-10.0, -4.0], [6.0, 12.0]]:
+		hull_row(AA_ST, 8, R, 3, 0.5, zr[0], zr[1], 1.0, 0.45, 0.3, 0.04, int(zr[0]))
+	# ring hubs
+	for zc in [-14.0, 2.0]:
+		loft("dark", I, [[zc - 2.5, 4.4, 4.4], [zc + 2.5, 4.4, 4.4]], 8, R, "dark", "dark")
+	# cargo cluster
+	for k in 6:
+		var a := TAU * float(k) / 6.0 + 0.3
+		for zi in 2:
+			var key := "cargo"
+			if (k + zi) % 3 == 0:
+				key = "paint"
+			elif (k * 2 + zi) % 5 == 0:
+				key = "hull"
+			box(key, Transform3D(Basis(Vector3(0, 0, 1), a), Vector3(cos(a) * 4.6, sin(a) * 4.6, 15.0 + float(zi) * 5.5)),
+				Vector3(2.6, 2.6, 4.6))
+	# mast, dish, radiators
+	box("dark", T(Vector3(0, 6.5, -30.0)), Vector3(0.25, 5.0, 0.25))
+	lights.append([Vector3(0, 9.1, -30.0), 2, 0.25])
+	lights.append([Vector3(0, 0, -36.3), 2, 0.2])
+	dish(Vector3(-2.5, 4.0, -20.0), Vector3(-0.5, 1.0, 0.2), 2.0)
+	box("dark", T(Vector3(0, 0, 31.0)), Vector3(32.0, 0.4, 0.6))
+	box("solar", T(Vector3(-10.5, 0, 31.0)), Vector3(11.0, 0.25, 5.0))
+	box("solar", T(Vector3(10.5, 0, 31.0)), Vector3(11.0, 0.25, 5.0))
+	lights.append([Vector3(-16.2, 0, 31.0), 0, 0.3])
+	lights.append([Vector3(16.2, 0, 31.0), 1, 0.3])
+	for e in [Vector3(0, 2.0, 0), Vector3(-1.8, -1.1, 0), Vector3(1.8, -1.1, 0)]:
+		engine(e, 35.0, 38.5, 1.2, 1.9, 2.0, 1.6, 26.0)
+
+## One spinning habitat ring (axis Z, centred on the origin): flat-faced segments with windows on the outer rim
+## and the aft (+Z) face, four spokes, red hazard lights that turn with it.
+func ark_ring(r_in: float, r_out: float, d: float, segs: int, seed_i: int) -> void:
+	var zf := Vector3(0, 0, -d * 0.5)
+	var zb := Vector3(0, 0, d * 0.5)
+	var rm := (r_in + r_out) * 0.5
+	for i in segs:
+		var a0 := TAU * float(i) / float(segs)
+		var a1 := TAU * float(i + 1) / float(segs)
+		var am := (a0 + a1) * 0.5
+		var d0 := Vector3(cos(a0), sin(a0), 0)
+		var d1 := Vector3(cos(a1), sin(a1), 0)
+		var dm := Vector3(cos(am), sin(am), 0)
+		var tg := Vector3(-sin(am), cos(am), 0)
+		var inside := dm * rm
+		var o0 := d0 * r_out
+		var o1 := d1 * r_out
+		var n0 := d0 * r_in
+		var n1 := d1 * r_in
+		var key := "hull" if i % 4 != 2 else "paint"
+		quad(key, o0 + zf, o1 + zf, o1 + zb, o0 + zb, inside)
+		quad("dark", n0 + zf, n1 + zf, n1 + zb, n0 + zb, inside)
+		quad(key, o0 + zf, o1 + zf, n1 + zf, n0 + zf, inside)
+		quad(key, o0 + zb, o1 + zb, n1 + zb, n0 + zb, inside)
+		var chord := 2.0 * r_out * sin(PI / float(segs))
+		for k in 2:
+			var off := (float(k) - 0.5) * chord * 0.45
+			var hsh := (i * 5 + k * 3 + seed_i) % 9
+			var wk := "win"
+			if hsh == 0:
+				wk = "winoff"
+			elif hsh == 4:
+				wk = "win2"
+			panel(wk, dm * (r_out + 0.05) + tg * off, tg, Vector3(0, 0, 1), chord * 0.3, d * 0.32, dm)
+			panel("dark", dm * rm * cos(PI / float(segs)) + tg * off + zb + Vector3(0, 0, 0.03), tg, dm, chord * 0.34, (r_out - r_in) * 0.5, Vector3(0, 0, 1))
+			panel(wk, dm * rm * cos(PI / float(segs)) + tg * off + zb + Vector3(0, 0, 0.06), tg, dm, chord * 0.26, (r_out - r_in) * 0.26, Vector3(0, 0, 1))
+		if i % 4 == 0:
+			box("dark", Transform3D(Basis(Vector3(0, 0, 1), am), dm * (r_out + 0.35)), Vector3(0.7, chord * 0.35, d * 0.6))
+			lights.append([dm * (r_out + 0.8), 0, 0.3])
+	for k in 4:
+		var a := TAU * float(k) / 4.0 + PI * 0.25
+		var dd := Vector3(cos(a), sin(a), 0)
+		box("dark", Transform3D(Basis(Vector3(0, 0, 1), a), dd * (4.4 + r_in) * 0.5), Vector3(r_in - 4.4 + 0.4, 0.8, 0.8))
+
+## Ark B, "the Stack": terraced habitat blocks on a long spine, a domed bow, wide solar wings, four engines.
+func ark_b() -> void:
+	var I := Transform3D.IDENTITY
+	var X := Vector3(1, 0, 0)
+	var Y := Vector3(0, 1, 0)
+	var Z := Vector3(0, 0, 1)
+	box("dark", T(Vector3(0, 0, 0)), Vector3(5.0, 5.0, 72.0))
+	var DOME := [[-46.0, 0.0, 0.0], [-45.0, 2.6, 2.6], [-42.0, 5.5, 5.5], [-38.0, 7.0, 7.0], [-35.0, 7.0, 7.0]]
+	loft("hull", I, DOME, 8, PI / 8.0, "", "dark")
+	hull_row(DOME, 8, PI / 8.0, 3, 0.5, -41.0, -36.0, 1.2, 0.7, 0.5, 0.05, 3)
+	hull_row(DOME, 8, PI / 8.0, 2, 0.5, -41.0, -36.0, 1.2, 0.7, 0.5, 0.05, 4)
+	var blocks := [[-27.0, 16.0, 13.0, 11.0], [-14.0, 13.0, 10.0, 12.0], [0.0, 18.0, 15.0, 13.0], [14.0, 12.0, 9.0, 11.0]]
+	var bi := 0
+	for b in blocks:
+		var z: float = b[0]
+		var w: float = b[1]
+		var h: float = b[2]
+		var l: float = b[3]
+		box("hull" if bi % 2 == 0 else "paint", T(Vector3(0, 0, z)), Vector3(w, h, l))
+		box("dark", T(Vector3(0, 0, z)), Vector3(w + 0.6, h * 0.2, l + 0.6))
+		box("dark", T(Vector3(0, h * 0.5 + 0.3, z)), Vector3(w * 0.6, 0.6, l * 0.7))
+		for y in [-h * 0.36, -h * 0.22, h * 0.22, h * 0.36]:
+			var n_side := int((l - 2.0) / 1.3) + 1
+			flat_row(Vector3(-w * 0.5, y, z - l * 0.5 + 1.0), Z, Y, -X, n_side, 1.3, 0.8, 0.55, 0.05, bi * 4 + int(y))
+			var n_back := int((w - 2.0) / 1.3) + 1
+			flat_row(Vector3(-w * 0.5 + 1.0, y, z + l * 0.5), X, Y, Z, n_back, 1.3, 0.8, 0.55, 0.05, bi * 3 + int(y) + 1)
+		bi += 1
+	box("dark", T(Vector3(-2.0, 7.5 + 3.0, 0.0)), Vector3(0.35, 6.0, 0.35))
+	lights.append([Vector3(-2.0, 13.7, 0.0), 2, 0.3])
+	dish(Vector3(4.0, 8.0, -2.0), Vector3(-0.6, 1.0, 0.3), 2.5)
+	# tanks under the spine
+	for e in [Vector3(-2.3, -4.0, 0), Vector3(2.3, -4.0, 0)]:
+		loft("cargo", Transform3D(Basis(), e), [[-34.0, 0.0, 0.0], [-32.5, 1.6, 1.6], [29.0, 1.6, 1.6], [30.5, 0.0, 0.0]], 6, 0.0)
+	# solar wings
+	box("dark", T(Vector3(0, 0, 26.0)), Vector3(68.0, 0.5, 0.5))
+	box("solar", T(Vector3(-22.0, 0, 26.0)), Vector3(24.0, 0.25, 9.0))
+	box("solar", T(Vector3(22.0, 0, 26.0)), Vector3(24.0, 0.25, 9.0))
+	lights.append([Vector3(-34.3, 0, 26.0), 0, 0.35])
+	lights.append([Vector3(34.3, 0, 26.0), 1, 0.35])
+	box("dark", T(Vector3(0, 0, 33.0)), Vector3(8.0, 8.0, 6.0))
+	for e in [Vector3(-2.0, 2.0, 0), Vector3(2.0, 2.0, 0), Vector3(-2.0, -2.0, 0), Vector3(2.0, -2.0, 0)]:
+		engine(e, 36.0, 40.0, 1.1, 1.8, 2.0, 1.7, 30.0)

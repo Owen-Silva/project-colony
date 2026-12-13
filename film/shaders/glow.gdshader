@@ -10,6 +10,8 @@ uniform float radius = 0.6;
 uniform float min_px = 1.0;
 uniform float vp_h = 360.0;
 uniform float tan_half = 0.364;
+uniform float flick = 0.0;   // thruster flicker amount (v2); 0 = steady
+uniform float t = 0.0;
 
 varying float minned;
 
@@ -20,8 +22,10 @@ void vertex() {
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
 	float depth = max(-c.z, 0.01);
 	float px_world = depth * 2.0 * tan_half / vp_h;
-	float r = max(radius, px_world * min_px);
-	minned = radius < px_world * min_px * 1.5 ? 1.0 : 0.0;
+	float ph = fract(sin(dot(MODEL_MATRIX[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 6.2832;
+	float rr = radius * (1.0 + flick * (0.55 * sin(t * 29.0 + ph) + 0.45 * sin(t * 13.0 + ph * 2.3)));
+	float r = max(rr, px_world * min_px);
+	minned = rr < px_world * min_px * 1.5 ? 1.0 : 0.0;
 	VERTEX = c.xyz + vec3(VERTEX.xy * 2.0 * r, r * 0.6);
 	NORMAL = vec3(0.0, 0.0, 1.0);
 }

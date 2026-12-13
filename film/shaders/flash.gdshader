@@ -7,6 +7,7 @@ uniform vec2 fpos = vec2(130.0, 136.0);
 uniform float amt = 0.0;
 uniform float rad = 1.0;
 uniform float wash = 0.0;
+uniform float wash_r = 420.0;
 
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
@@ -21,7 +22,7 @@ void fragment() {
 	float hx = amt * max(0.0, 1.0 - abs(dv.y) / (0.6 + rad * 0.06)) * rad * 3.2 / (abs(dv.x) + 2.0);
 	float vy = amt * max(0.0, 1.0 - abs(dv.x) / (0.6 + rad * 0.04)) * rad * 1.6 / (abs(dv.y) + 2.0);
 	float v = max(g, max(hx, vy));
-	float wr = clamp(1.0 - r / 420.0, 0.0, 1.0);
+	float wr = clamp(1.0 - r / wash_r, 0.0, 1.0);
 	v += wash * wr * wr * 0.3;
 	v *= 1.0 + th * 0.55;
 	vec3 col;
