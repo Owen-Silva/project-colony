@@ -11,6 +11,7 @@ signal new_world(id: String)
 signal quit_pressed
 signal host_world(id: String)                  # lane lockstep: multiplayer
 signal server_world(id: String)                # lane server-mode: Run as server (main starts the server and joins it)
+signal stop_server(id: String)          # v021-mp-menu: Stop server on a world running as a server (main saves + stops it)
 signal join_world(code: String, name: String)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
@@ -1253,6 +1254,8 @@ const ERR_INK := Color("#a8282f")      # the panels' error ink on cream (= ui/ec
 # net/session.gd pvp() / set_pvp(), and the sim's 2-day new-colony protection). v0.1.10 hid them (false).
 const SHOW_PVP := true
 const PVP_NOTE := "New colonies are protected for their first 2 days."
+const SERVER_TIP := "Runs in the background so friends can keep playing after you leave"
+const RUNNING_TAG := "Running"         # v021-mp-menu: a Host-list world a live server process holds (WorldLock "server")
 const LOCK_NOTE := "These can't be changed in this world."
 const JOIN_NAMES_NOTE := "Your friend's world needs a name for you and your colony."
 const HOST_NAMES_NOTE := "Pick your names before you host this world."
@@ -1276,9 +1279,14 @@ var _host_btn: Button
 var _server_btn: Button                # lane server-mode: Run as server (enabled with Host Selected World)
 var _as_server := false                # lane server-mode: the host flow in progress is Run as server
 var _host_label: Label                 # lane server-mode: why hosting failed (hidden while empty: no layout change)
-var _pvp_buttons: Array = []
+var _pvp_toggle: Button                # v021-mp-menu: ONE PvP toggle ("PvP: On" / "PvP: Off"; pressed = On)
+var _stop_btn: Button                  # v021-mp-menu: Stop server (shown when the selected world runs as a server)
+var _running := {}                     # v021-mp-menu: id -> its live server lock ({pid, port, kind, ...})
+var _banner: Label                     # v021-mp-menu: the reason banner at the top of the page ("" = hidden)
+var _claim_toggle: Button              # v021-mp-menu: "Moving to a new PC?" shows / hides the claim code
+var _claim_box: VBoxContainer
 var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
-var _join_label: Label                 # the join line: the hint, Connecting..., or why the host said no
+var _join_label: Label                 # the hint line: the hint or Connecting... (why it failed: _banner)
 var _join_claim: LineEdit              # optional claim code (the host's "Move to new PC"): main.join_world reads claim_text()
 var _recent_box: VBoxContainer
 var _recent_empty: Label
@@ -1301,59 +1309,88 @@ var _joined := {}                      # {code, world, host} of the world this j
 func _page_multiplayer() -> Control:
 	var v := _panel("Multiplayer", 940)
 	_mp_panel = v.get_parent().get_parent() as Control
+	# v021-mp-menu: the reason banner: why a join failed or a session ended, until the next action on the page. Named
+	# JoinStatus: the name tools look up for "why the join line says no" (the hint line below the code is JoinHint).
+	_banner = _label(v, "", 19)
+	_banner.name = "JoinStatus"
+	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_banner.add_theme_color_override("font_color", ERR_INK)
+	_banner.visible = false
 	var cols := _hrow(v, 24)
-	# Join (left)
+	# Join (left): the code and ONE Join button, one hint line, the claim code tucked away, then Rejoin rows.
 	var jl := _column(cols)
-	_label(jl, "Join a Friend's World", 21)
-	_join_code = _field(jl, "Invite code", "")
+	_label(jl, "Join a friend", 21)
+	var jr := _hrow(jl, 10)
+	_join_code = LineEdit.new()
 	_join_code.name = "InviteCode"
-	_join_code.placeholder_text = "ABCD-1234"
+	_join_code.placeholder_text = "Invite code"
 	_join_code.max_length = 12
+	_join_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_join_code.text_submitted.connect(func(_t: String): _join_pressed())
-	var mv := _label(jl, "Moving to a new PC? Add the claim code from the host:", 15)
+	jr.add_child(_join_code)
+	var jb := _button(jr, "Join", _join_pressed, 110)
+	jb.name = "JoinaFriend"                    # the old "Join a Friend" button's name
+	jb.size_flags_horizontal = Control.SIZE_FILL
+	_join_label = _label(jl, JOIN_HINT, 16)
+	_join_label.name = "JoinHint"
+	_join_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_join_label.modulate = Color(1, 0.88, 0.7)
+	_claim_toggle = _button(jl, "Moving to a new PC?", toggle_claim)
+	_claim_toggle.name = "ClaimToggle"
+	_claim_toggle.custom_minimum_size = Vector2(0, 32)
+	_claim_toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_claim_toggle.add_theme_font_size_override("font_size", 15)
+	_claim_box = VBoxContainer.new()
+	_claim_box.name = "ClaimBox"
+	_claim_box.add_theme_constant_override("separation", 6)
+	_claim_box.visible = false
+	jl.add_child(_claim_box)
+	var mv := _label(_claim_box, "Add the claim code the host gave you.", 15)
 	mv.name = "ClaimHint"
 	mv.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	mv.modulate = Color(1, 1, 1, 0.75)
-	_join_claim = _field(jl, "Claim code", "")
+	_join_claim = LineEdit.new()
 	_join_claim.name = "ClaimCode"
-	_join_claim.placeholder_text = "optional"
+	_join_claim.placeholder_text = "Claim code"
 	_join_claim.max_length = 12
+	_join_claim.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_join_claim.text_submitted.connect(func(_t: String): _join_pressed())
-	_button(jl, "Join a Friend", _join_pressed)
-	_join_label = _label(jl, JOIN_HINT, 16)
-	_join_label.name = "JoinStatus"
-	_join_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_join_label.custom_minimum_size = Vector2(0, 42)
-	_join_label.modulate = Color(1, 0.88, 0.7)
-	_label(jl, "Rejoin a recent world", 18)
+	_claim_box.add_child(_join_claim)
+	_label(jl, "Recent worlds", 18)
 	_recent_box = _scroll_list(jl, 40, "Recent")
 	_recent_empty = _label(_recent_box, "No recent worlds yet.", 15)
 	_recent_empty.modulate = Color(1, 1, 1, 0.75)
-	# Host (right)
+	# Host (right): the world list, ONE primary button (Host, or Join + Stop server for a world running as a server),
+	# Host as a server + New world, and one PvP toggle.
 	var hr := _column(cols)
-	_label(hr, "Host a World", 21)
+	_label(hr, "Host a world", 21)
 	_host_list = _scroll_list(hr, 58, "HostList")
 	_host_empty = _label(_host_list, "No worlds yet. Make a new one to host.", 15)
 	_host_empty.modulate = Color(1, 1, 1, 0.75)
-	_host_btn = _button(hr, "Host Selected World", host_selected)
-	_server_btn = _button(hr, "Run as server", server_selected)
+	var hb := _hrow(hr, 10)
+	_host_btn = _button(hb, "Host", host_selected)
+	_host_btn.name = "HostSelectedWorld"       # the old "Host Selected World" button's name
+	_stop_btn = _button(hb, "Stop server", stop_selected)
+	_stop_btn.name = "StopServer"
+	_stop_btn.visible = false
+	var sb := _hrow(hr, 10)
+	_server_btn = _button(sb, "Host as a server", server_selected)
 	_server_btn.name = "RunAsServer"
-	_server_btn.tooltip_text = "Runs this world in the background with no window, then joins it. Friends can play while you are away from it."
-	_button(hr, "New World to Host", new_world_to_host)
+	_server_btn.tooltip_text = SERVER_TIP
+	_button(sb, "+ New world", new_world_to_host).name = "NewWorldtoHost"   # the old "New World to Host" name
 	_host_label = _label(hr, "", 16)
 	_host_label.name = "HostStatus"
 	_host_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_host_label.add_theme_color_override("font_color", ERR_INK)
 	_host_label.visible = false
-	var pvp_row := _field_row(hr, "PvP")
+	var pvp_row := _hrow(hr, 10)
 	pvp_row.name = "PvpRow"
 	pvp_row.visible = SHOW_PVP             # hidden rows take no space or separation in the column (no gap)
-	_pvp_buttons = _choice_buttons(pvp_row, "Pvp", ["On", "Off"], func(i: int): pick_host_pvp(i == 0))
-	var note := _label(hr, PVP_NOTE, 15)
-	note.name = "PvpNote"
-	note.visible = SHOW_PVP
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.modulate = Color(1, 1, 1, 0.75)
+	_pvp_toggle = _button(pvp_row, "PvP: On", func(): pick_host_pvp(_pvp_toggle.button_pressed))
+	_pvp_toggle.name = "PvpToggle"
+	_pvp_toggle.toggle_mode = true
+	_pvp_toggle.tooltip_text = PVP_NOTE
 	set_host_pvp(host_pvp)
 	_button(v, "Back", back)
 	return _page_root(v)
@@ -1446,6 +1483,9 @@ func _open_multiplayer(fresh: bool) -> void:
 		_join_label.text = JOIN_HINT
 		_ink_join(JOIN_HINT)
 		host_status("")
+		mp_banner("")                        # leaving the page and coming back clears the last reason
+		if _claim_box != null and _join_claim.text.strip_edges() == "":
+			_claim_box.visible = false
 	_refresh_host_list()
 	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
 	_fit_multiplayer.call_deferred()
@@ -1508,6 +1548,12 @@ func _fit_rejoin(b: Button) -> void:
 	var full := rejoin_text(e)
 	b.tooltip_text = full if b.text != full else ""
 
+## "Moving to a new PC?": show / hide the claim code box (a code typed in it stays until it is used).
+func toggle_claim() -> void:
+	_claim_box.visible = not _claim_box.visible
+	if _claim_box.visible:
+		_join_claim.grab_focus()
+
 func rejoin(code: String) -> void:
 	_join_code.text = MpRecent.display_code(code)
 	if _join_claim != null:
@@ -1523,6 +1569,7 @@ func _join_pressed() -> void:
 	var n = _live_net()
 	if n != null and String(n.get("role")) == "client":   # already joining: the line shows how it goes
 		return
+	mp_banner("")
 	_names_mode = "join"
 	_names_wait = false
 	_join_try = Session.normalize_code(_join_code.text)
@@ -1531,25 +1578,44 @@ func _join_pressed() -> void:
 	join_world.emit(_join_code.text, saved if saved != "" else PLACEHOLDER_NAME)
 	_bind_after_emit()
 
-## The join line on the Multiplayer page (main: session status lines and refusals); also the names page's note.
+## Main's session lines (status and refusals) on the Multiplayer page; also the names page's note. Progress
+## ("Connecting...", "Joining...", "Pick your names") goes on the hint line under the code; anything else is why a
+## join failed or a session ended (wrong code, kicked, banned, lost the host): the reason banner at the top.
 func join_status(text: String) -> void:
 	if text == "" or _join_label == null:
 		return
 	text = plain_why(text)
-	if text == BANNED_LINE:
-		_forget_banned()
-	_join_label.text = text
-	_ink_join(text)
+	if is_progress(text):
+		_join_label.text = text
+	else:
+		_join_label.text = JOIN_HINT
+		mp_banner(text)
+	_ink_join(_join_label.text)
 	if _page == "names" and _names_mode != "host" and _names_note != null:
 		_names_note.text = text
 
-## The join line's ink: progress ("Connecting...", "Joining..."), "Pick your names" and the hint keep the page's ink;
-## anything else is why a join failed or a session ended (wrong code, kicked, banned, lost the host), in ERR_INK.
-func _ink_join(text: String) -> void:
-	if text.ends_with("...") or text == "Pick your names" or text == JOIN_HINT:
-		_join_label.remove_theme_color_override("font_color")
-	else:
-		_join_label.add_theme_color_override("font_color", ERR_INK)
+## A line that says how a join or host is going (not why it stopped).
+static func is_progress(text: String) -> bool:
+	return text.ends_with("...") or text == "Pick your names" or text == JOIN_HINT
+
+## v021-mp-menu: the reason banner at the top of the Multiplayer page, in ERR_INK ("" hides it). It stays until the
+## next action on the page (Join, Rejoin, Host, Host as a server, New world, Stop server) or the page is left. A
+## ban also drops that world from the Rejoin list. Leaving on purpose never calls this.
+func mp_banner(text: String) -> void:
+	if _banner == null:
+		return
+	text = plain_why(text)
+	if text == BANNED_LINE:
+		_forget_banned()
+	_banner.text = text
+	_banner.visible = text != ""
+
+func banner_text() -> String:
+	return _banner.text if _banner != null and _banner.visible else ""
+
+## The hint line's ink: always the page's own (failures go to the banner, in ERR_INK).
+func _ink_join(_text: String) -> void:
+	_join_label.remove_theme_color_override("font_color")
 
 ## The host's kick / ban refusal said plainly; any other line as it came.
 static func plain_why(why: String) -> String:
@@ -1572,7 +1638,12 @@ func _refresh_host_list() -> void:
 			_host_list.remove_child(c)
 			c.queue_free()
 	_host_rows.clear()
+	_running.clear()
 	var worlds: Array = store.list_worlds() if store != null else []
+	for m in worlds:   # a world a live server holds (ours or another process's): Running, offered as Join
+		var l: Dictionary = WorldLock.holder(store.world_dir(String(m.id)))
+		if String(l.get("kind", "")) == "server":
+			_running[String(m.id)] = l
 	_host_empty.visible = worlds.is_empty()
 	var group := ButtonGroup.new()
 	for m in worlds:
@@ -1613,6 +1684,9 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 	if is_sandbox(m):
 		nl.size_flags_horizontal = Control.SIZE_FILL
 		_sandbox_tag(nrow).name = "SandboxTag"
+	if _running.has(id):
+		nl.size_flags_horizontal = Control.SIZE_FILL
+		_running_tag(nrow).name = "RunningTag"
 	_row_label(left, row_detail(m), 14, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
 	b.pressed.connect(func(): select_host(id))
 	b.gui_input.connect(func(e: InputEvent):
@@ -1621,6 +1695,15 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 			host_selected())
 	return b
 
+## "Running": a small tag on a Host-list row whose world a live server holds (the Sandbox tag's look, plum).
+func _running_tag(parent: Node) -> PanelContainer:
+	var p := _sandbox_tag(parent)
+	var sb := (p.get_theme_stylebox("panel") as StyleBoxFlat).duplicate() as StyleBoxFlat
+	sb.bg_color = GameTheme.PLUM
+	p.add_theme_stylebox_override("panel", sb)
+	(p.get_child(0) as Label).text = RUNNING_TAG
+	return p
+
 func select_host(id: String) -> void:
 	var prev := _host_sel
 	_host_sel = id if _host_rows.has(id) else ""
@@ -1628,20 +1711,61 @@ func select_host(id: String) -> void:
 		seed_host_pvp(_host_sel)
 	for k in _host_rows:
 		_host_rows[k].set_pressed_no_signal(k == _host_sel)
+	var run := is_running(_host_sel)
 	_host_btn.disabled = _host_sel == ""
+	_host_btn.text = "Join" if run else "Host"   # never Host on a world a server holds
+	if _stop_btn != null:
+		_stop_btn.visible = run
 	if _server_btn != null:
-		_server_btn.disabled = _host_btn.disabled
+		_server_btn.disabled = _host_btn.disabled or run
+	if _pvp_toggle != null:
+		_pvp_toggle.disabled = run               # a running server keeps its own setting
 
+## World id runs as a server right now (marked when the list was last refreshed: the page opening, Stop server).
+func is_running(id: String) -> bool:
+	return id != "" and _running.has(id)
+
+## The Host list again (main: after Stop server finished, or a server started / stopped while the page is open).
+func refresh_hosts() -> void:
+	if _host_list != null:
+		_refresh_host_list()
+
+## The primary button: Host the selected world, or Join it when it runs as a server.
 func host_selected() -> bool:
+	mp_banner("")
+	if is_running(_host_sel):
+		return join_running(_host_sel)
 	_as_server = false
 	return begin_host(_host_sel)
 
-## Lane server-mode: Run as server: the same names-first flow as Host Selected World, then server_world.
+## Lane server-mode: Host as a server: the same names-first flow as Host, then server_world.
 func server_selected() -> bool:
+	mp_banner("")
+	if is_running(_host_sel):
+		return join_running(_host_sel)
 	_as_server = true
 	return begin_host(_host_sel)
 
+## v021-mp-menu: Join a world running as a server: main's run_server finds its lock and joins it (as Join the Server).
+func join_running(id: String) -> bool:
+	if id == "" or store == null or store.world_meta(id).is_empty():
+		return false
+	_as_server = true
+	_host_id = id
+	host_status("")
+	server_world.emit(id)
+	return true
+
+## v021-mp-menu: Stop server: main saves and stops the server holding the selected world, then refresh_hosts().
+func stop_selected() -> bool:
+	mp_banner("")
+	if not is_running(_host_sel):
+		return false
+	stop_server.emit(_host_sel)
+	return true
+
 func new_world_to_host() -> void:
+	mp_banner("")
 	_as_server = false
 	if not _pvp_touched:   # a new world starts with PvP on unless the player picked Off on the row
 		set_host_pvp(true)
@@ -1681,9 +1805,9 @@ func save_pvp_for_server(id: String) -> void:
 
 func set_host_pvp(on: bool) -> void:
 	host_pvp = on
-	if _pvp_buttons.size() == 2:
-		_pvp_buttons[0].set_pressed_no_signal(on)
-		_pvp_buttons[1].set_pressed_no_signal(not on)
+	if _pvp_toggle != null:
+		_pvp_toggle.set_pressed_no_signal(on)
+		_pvp_toggle.text = "PvP: On" if on else "PvP: Off"
 
 ## Host world id: the names page first if it was never hosted (its host colony has no names yet), else host now.
 func begin_host(id: String) -> bool:
