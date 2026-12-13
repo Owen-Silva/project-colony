@@ -477,7 +477,29 @@ handoffs/letters.md). Only system lines stay in the session.
   '0'-'7' (a direction: 0 E, 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE), 1..4096 chars (`CourierRoute.MAX_STEPS` ==
   `Lockstep.LETTER_ROUTE`). The sim checks only its shape (`CourierRoute.check`) and refuses "No land route to X's
   colony." otherwise; it never plans a route itself.
-  - Route trust: the sender's client plans the route and the sim checks only its shape (CourierRoute.check: 1..4096 chars '0'-'7', every tile on the map, last tile within 2 tiles of the target home); the host's net gate rejects the letter (letter_dropped "route") unless CourierRoute.land_ok passes on the host's map: no step tile except the two homes is inside a building, and every one is passable land wherever the host has that chunk loaded (terrain in chunks the host has not loaded is trusted: same generator, same seed). What is left to trust: a route through terrain the host has not loaded could cross water; there is no speed gain over the straight 8-neighbour line; at most a letter reaches a water-separated colony.
+  - **Swimming couriers (v0.21, lane v021-courier, Owen 12-12: "if the distance through the water is too far they
+    need to find another route").** A route may cross water, but no run of consecutive water tiles longer than
+    `CourierRoute.SWIM_RUN` = `Defs.SWIM_RUN_MAX` 8 (the army's swim rule; a colonist's breath lasts ~10 tiles, so 8
+    leaves a margin). The planner (UI-side Job) only uses water within `NEAR_R` 4 four-way water steps of land, tracks
+    the run in its fine state, and widens the coarse window (`WIDEN` 32 -> 64 -> 128 blocks, inside MAX_REACH,
+    MAX_COARSE, MAX_BLOCKS and MAX_STEPS) before giving up; integer costs and fixed tie-breaks, so step(1),
+    step(2000) and plan() give the same keys. A failed Job carries `reason`: `R_FAR` 1 ("X is too far for a
+    courier."), `R_WATER` 2 ("Too much open water between you and X. It needs a bridge or a boat."), `R_NONE` 3
+    ("No land route to X's colony."); the letter window hides the ETA line and disables Send while it shows one.
+  - **Sim swim rule:** `Letters.apply_letter` reads the route's terrain with `World.terrain_peek` (never generates a
+    chunk, so every peer reads the same generator + diffs) into `CourierRoute.wet_of` flags (1 = water, the last
+    tile exempt). A run > 8 refuses the letter with "Too much open water between you and X." and nothing leaves.
+    A step onto a water tile costs `Letters.STEP_W` 40 / `STEP_WD` 57 ticks (Defs.SWIM_SPEED_PCT 40 %) instead of
+    16 / 23; the way home walks the same flags reversed. Gifts ride unchanged.
+  - **Save / hash of the flags:** a courier's `wet` (PackedByteArray, one per path tile) is saved as an int array and
+    hashed (`Letters.canonical` appends it) ONLY when it contains a 1, so all-land couriers, old saves and every
+    existing fixture hash are unchanged.
+  - **Courier reveal (v0.21):** while a player's courier is on the road (either leg) it is a vision source on THAT
+    player's map only (`Explore.src_k`, radius `COURIER_VISION` 6 tiles at `Letters.tile_at`, re-checked every
+    `COURIER_STRIDE` 4 ticks and in `reveal_now`); another player's map is never touched. When the courier is home
+    (or lost / stopped) its source goes and the strip stays explored. Explore state is per player and outside the
+    lockstep hash, as before.
+  - Route trust: the sender's client plans the route and the sim checks only its shape (CourierRoute.check: 1..4096 chars '0'-'7', every tile on the map, last tile within 2 tiles of the target home); the host's net gate rejects the letter (letter_dropped "route") unless CourierRoute.land_ok passes on the host's map: no step tile except the two homes is inside a building, and every one is passable land, or water in runs of at most SWIM_RUN 8, wherever the host has that chunk loaded (terrain in chunks the host has not loaded is trusted: same generator, same seed). v0.21: the SIM itself also refuses any water run > 8 on every peer (terrain_peek reads unloaded chunks from the generator + diffs without generating them), so a long swim cannot slip through unloaded terrain any more. What is left to trust: a route through an unloaded MOUNTAIN (impassable land) is accepted; there is no speed gain over the straight 8-neighbour line (swim steps are slower).
   - Host time: `land_ok` runs AFTER the letter's rate-limit credit is consumed, so a bad route still costs credit and
     the rate limit caps how often it runs. Worst case ~1.5 ms of host time for a hand-built 4096-step route (1483 us
     on a GitHub Linux runner); real planned routes take 0.1-0.35 ms. Accepted (coordinator 12-10, call A); MAX_STEPS
@@ -498,7 +520,8 @@ handoffs/letters.md). Only system lines stay in the session.
     `letter_dropped(pid, "slow")` fires. The sim still refuses a 4th courier on the road (`Letters.MAX_OUT` 3), a
     colony with <= 1 colonist, an unknown recipient or the sender itself, and goods the sender lacks (sim lane).
   - land: after the credit is consumed, `CourierRoute.land_ok(sim.world, sim.players[pid].colony.home, route)` on
-    the host's map; any non-empty reason ("length", "start", "char", "edge", "building", "water") drops the letter
+    the host's map; any non-empty reason ("length", "start", "char", "edge", "building", "terrain" = an impassable
+    land tile such as a mountain, "water" = a water run longer than SWIM_RUN 8; v0.21) drops the letter
     and `letter_dropped(pid, "route")` fires. Host only (letter_gate runs only inside the host's `_build_bundle`);
     land_ok never generates chunks, so sim state and hashes are unchanged.
   - `pid < 0` (the host's own system slot) never sends letters: dropped silently.
@@ -528,7 +551,9 @@ handoffs/letters.md). Only system lines stay in the session.
   "leave", pid, name, color, why}` (join/leave lines; names cut to 40 chars and cleaned on receipt); host -> the
   sender's peer `{"t": "letter_no", why: "slow"}` -> "Slow down: one letter every 10 seconds." (at most one per pid
   per second, so a flood cannot flood the notes); `{"t": "letter_no", why: "route"}` -> "That road crosses water or
-  a building." (each one already spent a letter credit, so the rate limit bounds them).
+  a building." (each one already spent a letter credit, so the rate limit bounds them). v0.21: the wording is unchanged (net/session.gd
+  `T_ROUTE` was out of this lane's scope); since couriers swim short water it now means a wall, a building, a
+  mountain or more than 8 tiles of water in a row.
 - **PROTO stays 5** for `route`: the key is optional on the wire and the old build never sends letters; a current
   host's gate drops any letter without a valid route.
 - **Save and hash:** the `letters` save key and `Sim.state_array` entry are optional and appear only after the first
