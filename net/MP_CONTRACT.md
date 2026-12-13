@@ -540,3 +540,44 @@ handoffs/letters.md). Only system lines stay in the session.
   reads "never what letters say".
 - Tests: `tests/test_letters_net.gd` (gate, rate limit, wording per role, sys lines over a real websocket, helper
   filter); the sim side in `tests/test_letters.gd`.
+
+### Input delay (lane v021-mp-lag, 2026-12-12, PROTO 6, v0.2.1)
+
+The delay between pressing a key and the command running is no longer a fixed 6 turns (200 ms): the host picks it from
+measured round trips. Lockstep layer only: the sim, `Lockstep.state_hash`, the checkpoints and saves never see the
+delay (a command runs at one stated turn on every machine, as before). `PROTO` 5 -> 6 (a PROTO 5 peer is refused with
+the usual version message).
+
+- **Send-through rule.** Bundle u means "send your inputs through turn u + delay". Every machine keeps `next_in` (its
+  first input turn not sent yet) and, for bundle u, sends inputs `next_in .. u + delay` (its commands in the first,
+  the rest empty), then `next_in = u + delay + 1`. A client does it when bundle u ARRIVES (`_pump_sends`, pace on), the
+  host after running u. A raise sends the extra empty turns at once; a drop sends nothing until `u + delay` passes
+  `next_in` again, so no turn is ever skipped or sent twice.
+- **`"dl"` in a bundle** states a new delay; every machine switches at that bundle, before its send-through. The host
+  restates it in the bundle after a join (`_dl_again`): the joiner starts there. A joiner's input is required from
+  `u + 1 + delay` (u = the bundle that lists it in `"j"`).
+- **The host's pick** (`_pick_delay`, before each bundle; adaptive only with pace, i.e. real games):
+  - one sample per remote input = now - when the bundle asking for that turn left (`_sent_at`); the last 90 kept
+    (`RT_KEEP`), the two worst dropped when there are more than 10 (one-off spikes);
+  - need = ceil((that round trip + `DELAY_MARGIN_MS` 12 ms) * 30 / 1000) turns, the slowest player decides;
+  - floor `DELAY_MIN` 2 turns (67 ms), ceiling `DELAY_MAX` 12 turns (400 ms: a worse link stalls rather than lag
+    further); start and join `DELAY_JOIN` / `INPUT_DELAY` 6;
+  - a raise is at once; a drop is ONE turn after the need stayed below the delay for `DELAY_DROP_HOLD` 90 turns (3 s);
+    no drop while a player has fewer than 8 samples (`RT_MIN_SAMPLES`); a bundle with a join waiting is at least 6;
+  - samples are skipped for 60 turns after a join (`RT_SKIP_JOIN`), 120 after a reload (`RT_SKIP_RS`) and while a
+    world round trip stalled every machine (`RT_SKIP_TRIP`): those are not the link.
+- **Fixed delay without pace** (tests, the recorded replay tools, headless tools): `delay` stays `INPUT_DELAY` 6
+  unless a tool calls `host_set_delay(d)`. The committed xplat fixtures replay unchanged.
+- **Late input** (the rule makes this impossible; kept as a guard): an input for a turn the host already ran is never
+  dropped and history is never re-ordered: its commands go first in the next bundle the host builds, so every machine
+  runs them at that same turn (`late_carried` counts them; it should stay 0). Two inputs for one turn are appended,
+  never replaced.
+- **Own-hero prediction (view only, `game/hero_predict.gd`).** The view draws MY hero ahead of the sim by stepping a
+  copy with `Lockstep.my_pending()` (my commands sent but not run, plus the unsent outbox) over the input window,
+  with the sim's own integer move math (gait, road, storm, cold, pack, swim, collision) and the sim's map read-only.
+  The lead over the sim's drawn hero is rate-limited per frame and any jump fades out (`CORR_TAU` 0.08 s; over 4
+  tiles snaps). It never writes to the sim, the commands or the hash; other players' heroes, the camera and single
+  player are unchanged. Accessors: `Lockstep.current()`, `my_pending()`, `horizon()`.
+- Tests: `tests/test_mplag.gd` (changes up and down with equal hashes and every command run, join during changes, late
+  carry, append, pending/horizon, the forecast lands where the sim does, the pick). Real-time proof:
+  `tools/qa/cloud_mplag.sh` (latency probe over a ping proxy; `MODE=soak` for the varying-ping desync soak).
