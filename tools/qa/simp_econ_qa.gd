@@ -5,7 +5,8 @@ extends SceneTree
 ## through Input.parse_input_event. Never sends a sim command for the checks themselves.
 ##
 ## Case a: a fresh chartered citizens town (tests/test_citizens_charter.gd _town, charter signed with the Town Hall's
-##   Sign / Confirm), before any company or listing: the Exchange and Businesses tabs are hidden, Officials shows only
+##   Sign / Confirm), before any listing: the Exchange tab is hidden, Businesses shows because the charter founds
+##   companies from the family workplaces (hidden only with none), Officials shows only
 ##   because a candidate is shortlisted (its Hire button is the only way to a first official), the header has one day
 ##   counter ("Charter year 1, day N"), the window opens on Overview with the Advisor line on top.
 ## Case b: days later (the sim founds companies itself at the end of charter quarter 1), a stock listed (harness hook:
@@ -46,7 +47,7 @@ var errs := Errs.new()
 var counts := {"PASS": 0, "FAIL": 0, "SKIP": 0}
 var nshot := 0
 var last_shot := ""
-var jobs := true                         # --jobs=0: a wage-jobs-off town (no companies at the charter): case a only
+var jobs := true                         # --jobs=0: a wage-jobs-off town (case a only; the charter still founds companies)
 
 func _initialize() -> void:
 	OS.add_logger(errs)
@@ -321,14 +322,11 @@ func case_a() -> void:
 	check(not e.tab_shown("exchange"), "Exchange tab", "hidden before any listing",
 		"shown=%s content=%s" % [str(e.tab_shown("exchange")), str(EUI.tab_has_content(snap, "exchange"))], sh)
 	var nf := _companies(snap)
-	if jobs and nf > 0:
-		# A wage-jobs town: the charter itself turns the town's jobs into companies (sim/econ/econ.gd charter seeding),
-		# so there IS a business from day 1 and the tab must show. The hidden state is the --jobs=0 run's row.
-		check(e.tab_shown("business"), "Businesses tab", "shown: the charter founded %d companies from the town's jobs" % nf,
-			"shown=%s" % str(e.tab_shown("business")), sh)
-	else:
-		check(nf == 0 and not e.tab_shown("business"), "Businesses tab", "hidden before any company",
-			"companies=%d shown=%s" % [nf, str(e.tab_shown("business"))], sh)
+	# The charter itself turns the town's family workplaces into companies (sim/econ/econ.gd charter step 2), so a
+	# chartered town has businesses from day 1 and the tab must show; it is hidden only while there are none (that
+	# state is covered on a fake snapshot by tests/test_econ_ui.gd test_econ_ui_tabs_only_with_content).
+	check(e.tab_shown("business") == (nf > 0), "Businesses tab", "shown exactly when a company exists",
+		"companies=%d shown=%s" % [nf, str(e.tab_shown("business"))], sh)
 	var cands := ((snap.get("officials", {}) as Dictionary).get("candidates", []) as Array).size()
 	if _any_filled(snap):
 		row("FAIL", "Officials tab", "a fresh town has no official", "an office is already filled", sh)

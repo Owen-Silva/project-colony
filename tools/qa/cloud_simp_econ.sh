@@ -11,10 +11,10 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
 bad=0
-# Two towns: wage jobs on (cases a + b; the charter founds companies from the town's jobs) and off (case a with no
-# company at all, so the hidden Businesses tab is seen in the real window).
+# One wage-jobs town (cases a + b). A jobs-off town was tried and dropped: the charter founds companies from the family
+# workplaces either way, so it showed nothing new (the hidden Businesses tab is covered by tests/test_econ_ui.gd).
 for R in ${SIMPECON_RES:-1280x720}; do
-	for J in 1 0; do
+	for J in ${SIMPECON_JOBS:-1}; do
 		T=$R; [ $J = 0 ] && T=${R}_nojobs
 		echo "== $T simp_econ"
 		timeout ${SIMPECON_TIMEOUT_S:-1200} $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/simp_econ_qa.gd \
