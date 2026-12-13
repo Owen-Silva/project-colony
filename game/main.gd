@@ -1208,7 +1208,8 @@ func _more_action(a: String) -> void:
 		"console":
 			open_console("")
 		"overview":
-			# QA 12-10: the colony overview itself. With citizens on, slot 4 / Tab is the People screen, so going
+			# QA 12-10: the colony overview itself. With citizens on, slot 4 (and Tab in single player only; in
+			# multiplayer Tab is the hold-to-show players list) is the People screen, so going
 			# through press_menu("people") opened People under this row's name.
 			if not overview.is_open():
 				_release_hands()
