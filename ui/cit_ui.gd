@@ -97,7 +97,7 @@ func sync() -> void:
 	if main.hud_survival != null:
 		main.hud_survival.set_citizens(on)   # v021-simp-names: the controls card names slot 6 / G for this world
 	if on:
-		main.menus.register("economy", {"name": "Government", "icon": "government", "open": _open_gov,
+		main.menus.register("economy", {"name": MenuRegistry.NAME_ECONOMY_CIT, "icon": "government", "open": _open_gov,
 			"close": _close_gov, "is_open": func(): return gov.is_open() or main.econ_screen.is_open()})
 		main.menus.register("people", {"name": "People", "icon": "people", "open": func(): people.open(),
 			"close": _close_people, "is_open": func(): return people.is_open() or main.overview.is_open()})

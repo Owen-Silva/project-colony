@@ -31,6 +31,8 @@ const SLOTS := 9
 const ORDER := ["build", "command", "map", "people", "tech", "economy", "trade", "army", "more"]
 const NAMES := {"build": "Build", "command": "Command mode", "map": "Map", "people": "People", "tech": "Tech",
 	"economy": "Economy", "trade": "Trade", "army": "Army", "more": "More"}
+## v021-simp-names: slot 6's name in a citizens world (ui/cit_ui.gd registers it there; Y opens the Economy window).
+const NAME_ECONOMY_CIT := "Government"
 ## Hints for the slots that start locked (Owen-facing text).
 const HINT_COMING := "Coming soon"
 const HINT_TRADE := "Meet another civilization to trade"

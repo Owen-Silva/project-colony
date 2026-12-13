@@ -229,14 +229,14 @@ static func _goals() -> String:
 
 static func _controls() -> String:
 	var out: Array = ["## Controls and menus", ""]
-	out.append("The controls card (More > Controls) shows:")
+	out.append("The controls card (More > Controls) shows (the card itself names slot 6 for the world: Economy, or with citizens on Government plus Y for the Economy window):")
 	for l in SurvivalHud.HELP_TEXT.split("\n"):
 		out.append("    " + l.strip_edges())
 	out.append("In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.")
 	out.append("")
 	out.append("The menu bar has %d fixed slots (keys 1-%d or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:" % [MenuRegistry.SLOTS, MenuRegistry.SLOTS])
 	var hints := {
-		"economy": "locked (hint \"%s\") until the town is chartered; key G is the same as 6" % MenuRegistry.HINT_ECONOMY,
+		"economy": "locked (hint \"%s\") until the town is chartered; key G is the same as 6. With citizens on, slot 6 and G open the Government screen instead, and Y (or the Government screen's \"Economy (Y)\" button) opens the Economy window" % MenuRegistry.HINT_ECONOMY,
 		"trade": "locked (hint \"%s\") until you meet another civilization" % MenuRegistry.HINT_TRADE,
 		"army": "the Army screen: Recruit, Squads, Supply, Raids, Relations and Defences tabs (see Army)",
 		"build": "Build mode (also E for the full picker)", "command": "also V", "map": "also M", "people": "also Tab", "tech": "also R"}
@@ -487,7 +487,7 @@ const Music = preload("res://game/audio/music.gd")
 static func _citizens() -> String:
 	var out: Array = ["## Citizens worlds: families, the government, crews and laws", ""]
 	out.append("- New survival worlds have a setting \"Self-running citizens: On/Off\" on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.")
-	out.append("- With citizens on, menu slot 6 is Government (key G); its tabs are: %s. Its Economy tab opens the Economy window after the town charter. With citizens off, slot 6 is Economy as described under Controls." % ", ".join(GovScreen.TABS.map(func(e): return String(e[1]))))
+	out.append("- With citizens on, menu slot 6 is Government (key G); its tabs are: %s. Its Economy tab, its title row's \"Economy (Y)\" button and the Y key open the Economy window after the town charter (before it, Y says what unlocks it). With citizens off, slot 6 is Economy as described under Controls." % ", ".join(GovScreen.TABS.map(func(e): return String(e[1]))))
 	var presets: Array = []
 	for p in GovScreen.PRESETS:
 		var l: Dictionary = p[2]
@@ -645,7 +645,7 @@ const Charter = preload("res://sim/charter.gd")
 
 static func _economy() -> String:
 	var out: Array = ["## Economy (stage 4)", ""]
-	out.append("- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says \"%s\". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press \"Sign the town charter\", then \"Sign it\" (or \"Not yet\"). Signing can't be undone. With fewer than %d people it warns that businesses start slowly (%d or more is better), but you can still sign. Without a finished Town Hall the charter is refused (\"Build the Town Hall first: the charter is signed there.\" or \"Finish the Town Hall first: the charter is signed there.\"). After signing, the panel names the new money and points to the Economy menu (G)." % [MenuRegistry.HINT_ECONOMY, Charter.WARN_POP, Charter.WARN_POP])
+	out.append("- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says \"%s\". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press \"Sign the town charter\", then \"Sign it\" (or \"Not yet\"). Signing can't be undone. With fewer than %d people it warns that businesses start slowly (%d or more is better), but you can still sign. Without a finished Town Hall the charter is refused (\"Build the Town Hall first: the charter is signed there.\" or \"Finish the Town Hall first: the charter is signed there.\"). After signing, the panel names the new money and points to the Economy menu (G); with citizens on, to the Economy window (Y, or Government > Economy)." % [MenuRegistry.HINT_ECONOMY, Charter.WARN_POP, Charter.WARN_POP])
 	out.append("- With citizens on (self-running families), signing hands the town to the economy: \"%s\" Each family workplace keeps its workers as the family's business (the town shows one worker per %d in the economy, up to the building's places); homes stay with their families; public buildings stay public. The Government screen's rations, levy, shelter grant and bounties are refused after that: use the Economy menu's benefits, taxes and subsidies. In a sandbox world with citizens off the charter needs no Town Hall, and a \"Developed town\" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once." % [Charter.CITIZENS_NOTE, Colony.ECON_SCALE])
 	out.append("- The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as %d citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin." % Colony.ECON_SCALE)
 	out.append("- Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.")
