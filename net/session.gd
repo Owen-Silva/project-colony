@@ -132,6 +132,9 @@ var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/n
 									#   "seen", "name", "civ", "kh", "pid", "rtt" (smoothed ms, -1 = none yet)}
 var _next_peer := 1
 var _polled_ms := 0                 # host: when _poll_host last ran
+var _ticked_ms := 0                # (diagnostics) when tick() last ran: a slow frame is logged (SLOW_FRAME_MS)
+var _slow_logged := 0
+const SLOW_FRAME_MS := 1500
 var _next_slot := 1
 var _host_kh := ""
 var _new_seats := {}                # host: pid -> [name, civ] of colonies made this session (until they land)
@@ -153,7 +156,7 @@ var _lost_said := {}                # letter id -> true: its sender already got 
 const NOTE_MS := 5000
 
 func _init() -> void:
-	ls.reloaded.connect(func(s): attached.emit(s, false))
+	ls.reloaded.connect(_reloaded)
 	ls.bundle_out.connect(_broadcast_bundle)
 	ls.to_host.connect(_send_client)
 	ls.snapshot_out.connect(_send_snapshot)
@@ -220,8 +223,22 @@ func _process(delta: float) -> void:
 	if drive:
 		tick(delta)
 
+## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
+func _reloaded(s) -> void:
+	var t0 := Time.get_ticks_msec()
+	attached.emit(s, false)
+	var ms := Time.get_ticks_msec() - t0
+	if ms >= 200:
+		_log("re-attached the world at turn %d in %d ms" % [ls.turn, ms])
+
 ## One frame: network in, turns, network out, status line.
 func tick(delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	if _ticked_ms > 0 and now - _ticked_ms > SLOW_FRAME_MS and _slow_logged < 40:
+		_slow_logged += 1
+		_log("slow frame: %d ms since my last network poll (turn %d, waiting for the host's world %s)" % [
+			now - _ticked_ms, ls.turn, ls.awaiting_world()])
+	_ticked_ms = now
 	if role == "host":
 		_poll_host()
 	elif role == "client":
