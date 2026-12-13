@@ -640,3 +640,19 @@ purpose: it retires when a real moving sun lands. Single player is unchanged (ga
   "Sleeping r/n... NN%" and Wake; any key (not F1-F3, P, speed, Tab, `) sends Wake. A wake toasts `sleep_note`. The
   Tab list shows a drawn moon (`Moon`) by every ready player. A local `--mp-players` world without a session keeps the
   old refusal (`MP_BLOCKED`).
+
+### World name in the welcome (lane v021-names, 2026-12-12, PROTO stays 6, v0.2.1)
+
+One world, one name: the host's saved meta `planet_name` (the title's Reroll pick or a typed name) is the name every
+player sees. UI/meta only: it is not in the sim, the save, `Lockstep.state_hash`, any checkpoint or the xplat fixtures.
+
+- **Host:** set `Session.world_name` before `start_host` (game/main.gd host_world: the world's meta name;
+  game/server_main.gd: the served world's meta name). `welcome` gains `"world": <name>` whenever it is non-empty.
+  An optional field: an older client ignores it, so PROTO stays 6.
+- **Client on `welcome`:** `world_name` = the field run through `WorldStore.clean_text`, cut to 40 characters
+  (`WORLD_NAME_MAX`); missing or not a string = "". `close()` clears a client's `world_name` (a host keeps its own).
+- **Rule (`WorldStore.shown_planet(meta_name, seed)`):** the cleaned meta name wins; `Names.planet_name(seed)` only when
+  it is empty (an old save, an older host). `world_title()` = `shown_planet(world_name, sim.seed)` ("" before a world).
+- **Shown:** the guest's HUD planet and pause menu (main `_net_attached` enters the world with `world_title()`), the
+  Tab list header (`world_title()`) and the joined world's Recent row (title `_net_world`). Tests:
+  `tests/test_world_name.gd`.

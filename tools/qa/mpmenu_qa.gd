@@ -14,6 +14,7 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const WorldLock = preload("res://game/world_lock.gd")
 const NetPorts = preload("res://tests/net_ports.gd")
+const Names = preload("res://sim/names.gd")
 
 class Errs extends Logger:
 	var count := 0
@@ -37,6 +38,8 @@ var _quits := 0          # main.game_quit calls (the title's Quit / the quit que
 var _host                # the in-process host Session (wrong code, kick, host closed)
 var _guest               # the in-process guest Session (the host's N-players question)
 var _world := ""         # the world run as a server
+const PLANET := "Kestrel Deep"   # lane v021-names: Harbor's saved (rerolled/typed) planet name, never the seed's
+const HOST_PLANET := "Amber Hollow"   # lane v021-names: the in-process host's saved planet name (its seed 31337's is not)
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -87,6 +90,7 @@ func _step_host_banners() -> void:
 	_host.log_lines = false
 	_host.key_override = "qa-mpmenu-host-0123456789abcdef"
 	_host.players_path = "user://qa_mpmenu_players.json"
+	_host.world_name = HOST_PLANET     # as main.host_world: the host's meta name goes out in every welcome
 	root.add_child(_host)
 	var err: String = NetPorts.start_host(_host, s, "Hosty")
 	if not check("in-process host listens", err == "", err):
@@ -117,6 +121,8 @@ func _step_host_banners() -> void:
 	ok = await qa.until(func(): return main.title.visible and not main.playing, 10.0)
 	check("Leave goes to the title", ok)
 	check("Leave on purpose shows no banner", main.title.banner_text() == "", "'%s'" % main.title.banner_text())
+	await _mp_page()
+	await _recent_name("guest left", HOST_PLANET, 31337)
 	# Rejoin, then the host kicks me
 	if await _rejoin():
 		var pid := _guest_pid(_host)
@@ -150,7 +156,8 @@ func _step_unreachable() -> void:
 ## Host as a server (a REAL second process), names first, in as its admin, the admin's pause menu, Leave, and the
 ## world shows Running with Join + Stop server (never Host) at 3 sizes.
 func _step_server() -> void:
-	_world = String(main.world_store.create_world("Harbor", 4242, Defs.Difficulty.CHILL, "").get("id", ""))
+	check("the typed planet name is not the seed's", PLANET != Names.planet_name(4242), Names.planet_name(4242))
+	_world = String(main.world_store.create_world("Harbor", 4242, Defs.Difficulty.CHILL, PLANET).get("id", ""))
 	await _mp_page()
 	main.title.refresh_hosts()
 	await qa.frames(4)
@@ -168,6 +175,10 @@ func _step_server() -> void:
 	if not ok:
 		return
 	check("the server is a real process", main._srv_own > 0 and OS.is_process_running(main._srv_own), "pid %d" % main._srv_own)
+	# lane v021-names: one world, one name: the server sends its saved planet name; the joined HUD shows it
+	check("in the world: the HUD's planet is the saved name", String(main.planet_name) == PLANET, "'%s'" % main.planet_name)
+	var wt: String = String(main.net.world_title()) if main.net != null and main.net.has_method("world_title") else ""
+	check("in the world: world_title() is the saved name", wt == PLANET, "'%s'" % wt)
 	var q: Button = await _pause()
 	var sl = qa.node("StopLeaveButton")
 	check("admin pause: 'Leave (server keeps running)'", q != null and q.text == "Leave (server keeps running)",
@@ -183,6 +194,12 @@ func _step_server() -> void:
 	await _mp_page()
 	await _running_page("left the server")
 	await _three("mp_running")
+	await qa.set_window(SIZES[1])                # lane v021-names: the Running tag at 1920x1080 too
+	await qa.frames(6)
+	var row1920 = qa.node("Host_" + _world)
+	_tag_size("1920x1080", row1920.find_child("RunningTag", true, false) if row1920 != null else null, row1920)
+	await qa.shot("mp_running_tag_1920x1080")
+	await qa.set_window(SIZES[0])
 
 ## A different game version: the server refuses and the banner says why.
 func _step_version() -> void:
@@ -489,6 +506,7 @@ func _running_page(tag: String) -> void:
 			if (l as Label).text == "Harbor":
 				nw = (l as Label).size.x
 	check("%s: the row still shows the world's name" % tag, nw >= 40.0, "name width %.0f" % nw)
+	_tag_size(tag, tag_n, row)
 	var hb = qa.node("HostSelectedWorld")
 	check("%s: primary button is Join" % tag, hb != null and (hb as Button).text == "Join",
 		"'%s'" % ((hb as Button).text if hb != null else "none"))
@@ -497,6 +515,40 @@ func _running_page(tag: String) -> void:
 	check("%s: Stop server shows" % tag, st != null)
 	var sv = qa.node("RunAsServer", null, false)
 	check("%s: Host as a server is not offered" % tag, sv == null or not (sv as Control).is_visible_in_tree() or (sv as Button).disabled)
+
+## Lane v021-names: the Running tag's text is as big as the row's name (the pixel font's 2x step, not the tiny 1x).
+func _tag_size(tag: String, tag_n, row) -> void:
+	var tl: Label = (tag_n as Node).get_child(0) as Label if tag_n != null and (tag_n as Node).get_child_count() > 0 else null
+	var nl: Label = null
+	if row != null:
+		for l in row.find_children("*", "Label", true, false):
+			if (l as Label).text == "Harbor":
+				nl = l as Label
+	if not check("%s: the Running tag and name labels" % tag, tl != null and nl != null):
+		return
+	var tf := tl.get_theme_font_size("font_size")
+	var nf := nl.get_theme_font_size("font_size")
+	check("%s: Running tag font %d >= row name font %d" % [tag, tf, nf], tf >= nf and tf >= 18, "tag %d name %d" % [tf, nf])
+	var th := tl.get_theme_font("font").get_height(tf)
+	var nh := nl.get_theme_font("font").get_height(nf)
+	check("%s: Running tag text height %.0f >= name height %.0f" % [tag, th, nh], th >= nh - 0.5, "tag %.1f name %.1f" % [th, nh])
+
+## Lane v021-names: the Recent row of a joined world shows the host's saved planet name, not the seed's.
+func _recent_name(tag: String, planet: String, seed: int) -> void:
+	check("%s: the host's planet name is not its seed's" % tag, planet != Names.planet_name(seed), Names.planet_name(seed))
+	var found := false
+	var txt := ""
+	for b in main.title.find_children("Rejoin_*", "Button", true, false):
+		var e = (b as Button).get_meta(&"rejoin", {})
+		txt = (b as Button).text
+		if String((e as Dictionary).get("world", "")) == planet:
+			found = true
+			check("%s: Recent row text shows '%s'" % [tag, planet], txt.contains(planet), "'%s'" % txt)
+	check("%s: Recent has the saved planet name" % tag, found, "last row '%s'" % txt)
+	for b in main.title.find_children("Rejoin_*", "Button", true, false):
+		check("%s: no Recent row shows the seed's name" % tag, not String((b as Button).text).contains(Names.planet_name(seed)),
+			"'%s'" % (b as Button).text)
+	await qa.shot("mp_recent_real_name")
 
 ## The page for a world no server holds: no Running tag, Host again, no Stop server.
 func _stopped_page(tag: String) -> void:

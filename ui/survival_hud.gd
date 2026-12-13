@@ -602,6 +602,13 @@ func _banner_inputs() -> Array:
 			var b: Rect2 = hc.badge_rect()
 			if b.has_area():
 				offs.append(b)
+	# Lane v021-names: in multiplayer the session chip ("Hosting: invite code ...") sits in a strip under the bar; the HUD's
+	# _bars().x counts it (ui/hud.gd _place_session_line). Start below that strip. Single player (no line) is unchanged.
+	var mh = get_parent().get("hud") if get_parent() != null else null
+	if mh != null and is_instance_valid(mh) and mh.has_method("_bars"):
+		var lh = mh.get("_line_h")
+		if (lh is float or lh is int) and float(lh) > 0.0:
+			top = maxf(top, float(mh._bars().x) + 3.0 * k)
 	# Map cards (the army panel, the waypoint list) join the "banner_dodge" group; the banner keeps clear of them too.
 	for n in get_tree().get_nodes_in_group(&"banner_dodge") if is_inside_tree() else []:
 		if n is Control and n.is_visible_in_tree():

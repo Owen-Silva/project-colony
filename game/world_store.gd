@@ -86,6 +86,13 @@ func world_meta(id: String) -> Dictionary:
 		m["planet_name"] = Names.planet_name(int(m.seed))
 	return m
 
+## Lane v021-names: the one rule for a world's shown name. The saved meta planet_name (the host's Reroll pick or a typed
+## name; a guest gets it in the welcome's "world") wins; Names.planet_name(seed) is only the fallback for an old save
+## or a host that sent none. UI/meta only: it never enters the sim, its hash or a lockstep checkpoint.
+static func shown_planet(meta_name, seed: int) -> String:
+	var n := clean_text(String(meta_name)) if meta_name != null else ""
+	return n if n != "" else Names.planet_name(seed)
+
 ## Writes meta.json (all keys kept, unknown ones too). The world folder must exist.
 func save_meta(meta: Dictionary) -> bool:
 	var id := String(meta.get("id", ""))

@@ -417,7 +417,7 @@ func _ready() -> void:
 	else:
 		title.visible = false
 		playing = true
-		planet_name = Names.planet_name(sim.seed)
+		planet_name = WorldStore.shown_planet(_arg("planet"), sim.seed)   # lane v021-names: --planet=, else the seed's
 		hud_survival.set_planet(planet_name)
 	print("Project Colony: seed %d, hero tile %s" % [sim.seed, sim.hero_tile()])
 	if bench_on:
@@ -1563,7 +1563,7 @@ func play_world(id: String) -> bool:
 func _enter_world(id: String, meta: Dictionary) -> void:
 	world_id = id
 	_lock_world(id)   # lane sm2-lock
-	planet_name = String(meta.get("planet_name", Names.planet_name(sim.seed)))
+	planet_name = WorldStore.shown_planet(meta.get("planet_name"), sim.seed)   # lane v021-names: meta wins, seed = fallback
 	var h: String = String(meta.get("hand", "")) if meta.get("hand") is String else ""
 	recent = recent_from_meta(meta, h)             # lane qol: the off-hand (old saves: the next recent / hotbar building)
 	set_hand(h, false)                             # pre-menu-bar saves have no "hand": they load empty-handed
@@ -2503,6 +2503,7 @@ func host_world(id: String) -> void:
 	# Session.pvp() / set_pvp(), v0.2.0). The title's row starts at the selected world's saved setting, so hosting
 	# saves the row's choice with the world: set_pvp writes mp.json and grants the WORLD "pvp" command only on a change.
 	host_pvp = bool(title.host_pvp)
+	net.world_name = planet_name   # lane v021-names: the host's meta name (_enter_world set it), sent in every welcome
 	var err: String = net.start_host(sim, Session.saved_name("Host"), host_port)
 	if err != "":
 		_net_close()
@@ -3038,7 +3039,7 @@ func _net_attached(s, first: bool) -> void:
 		add_child(letters_ui)
 	letters_ui.attach(self, net)
 	if first:
-		_enter_world("", {})
+		_enter_world("", {"planet_name": net.world_title() if net != null and net.has_method("world_title") else ""})   # lane v021-names: the host's name
 		hud.toast("Joined %s" % planet_name)
 
 func _net_ended(why: String) -> void:

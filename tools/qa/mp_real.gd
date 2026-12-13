@@ -22,6 +22,7 @@ const QaLib = preload("res://tools/qa/qa_lib.gd")
 const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const Session = preload("res://net/session.gd")
 const Contract = preload("res://ui/contract.gd")
+const Names = preload("res://sim/names.gd")
 
 var main
 var qa
@@ -517,6 +518,12 @@ func _host_start() -> String:
 	check("+ New world -> create page", "create", title_page(), ok)
 	await fill_node("WorldName", "QA MP Night")
 	await fill_node("Seed", "11")
+	# lane v021-names: one world, one name: Reroll the planet name, so the guests must get it from the host
+	await click_node("Reroll")
+	var pe := (await _create_row("PlanetName")) as LineEdit
+	var planet := pe.text.strip_edges() if pe != null else ""
+	check("host: Reroll gives a planet name that is not the seed's", "not '%s'" % Names.planet_name(11), "'%s'" % planet,
+		planet != "" and planet != Names.planet_name(11))
 	var chill := (await _create_row("Diff_Chill")) as Button
 	if chill != null:
 		await press(chill)
@@ -545,7 +552,18 @@ func _host_start() -> String:
 	var clip := DisplayServer.clipboard_get()
 	check("invite code copied to the clipboard", code, clip, clip.strip_edges() == code)
 	await shot("hosting")
+	var wt := String(net().world_title()) if net() != null else ""
+	check("host: one world name (HUD planet == world_title == the rerolled meta name)", planet,
+		"HUD '%s' world_title '%s' meta '%s'" % [main.planet_name, wt, _meta_planet()],
+		planet != "" and main.planet_name == planet and wt == planet and _meta_planet() == planet)
+	flag("planet", planet)
 	return code
+
+## The hosted world's saved meta planet name (lane v021-names).
+func _meta_planet() -> String:
+	if main.world_id == "":
+		return ""
+	return String(main.world_store.world_meta(main.world_id).get("planet_name", ""))
 
 ## Host-list rows are text-less Buttons named Host_<world id> (title_menu.gd _host_row): find the id by world name.
 func select_host_row(world_name: String) -> bool:
@@ -907,6 +925,7 @@ func _alice() -> void:
 	note("alice pid %d, roster %s, status '%s'" % [pid0, roster_names(), status_line()])
 	note("join toast texts: %s" % str(texts_with("joined")))
 	await shot("ingame")
+	await _guest_world_name()
 	flag("alice_in", str(pid0))
 	# (chat: N/A in this build, no network chat; the host prints the N/A line. qa-mp3: typing here leaked hotkeys.)
 	# --- leave and rejoin with the OLD code (known player)
@@ -984,6 +1003,44 @@ func _alice() -> void:
 	await shot("back2")
 	flag("alice_back2")
 	await wait_flag("end", 600.0)
+
+## Lane v021-names: the guest shows the HOST's saved (rerolled) planet name everywhere: the HUD, world_title(), the
+## pause menu's Planet line, the Tab list's header; never the seed's name.
+func _guest_world_name() -> void:
+	var planet := read_flag("planet")
+	var wt := String(net().world_title()) if net() != null else ""
+	var sp: String = String(main.hud_survival.planet_label.text) if main.hud_survival != null else "?"
+	check("guest: HUD planet == world_title == host's meta name", planet,
+		"main '%s' world_title '%s' survival HUD '%s'" % [main.planet_name, wt, sp],
+		planet != "" and main.planet_name == planet and wt == planet and sp == planet)
+	var tl = main.hud.tab_list
+	# as mptab_qa: no help card, no open layer, no focused control (a focused button eats Tab as focus-next)
+	if main.hud_survival != null and main.hud_survival.help.is_visible_in_tree():
+		await qa.tap(KEY_ESCAPE)
+	await clear_ui()
+	var fo: Control = main.get_viewport().gui_get_focus_owner()
+	if fo != null:
+		note("Tab: releasing focus from %s" % fo.name)
+		fo.release_focus()
+	await qa.frames(2)
+	qa.key(KEY_TAB, true)
+	Input.flush_buffered_events()
+	await until(func(): return tl != null and tl.shown, 3.0)
+	await qa.frames(4)
+	var head: String = String(tl.title_label.text) if tl != null and tl.title_label != null else "?"
+	check("guest: Tab list header shows the host's world name", planet, "shown %s header '%s'" % [tl.shown if tl else "?", head],
+		tl != null and tl.shown and head == planet)
+	await shot("guest_tab_world_name")
+	qa.key(KEY_TAB, false)
+	Input.flush_buffered_events()
+	await qa.frames(3)
+	check("guest: Tab release hides the list", "hidden", "shown %s" % (tl.shown if tl else "?"), tl != null and not tl.shown)
+	var opened := await open_pause_menu()
+	var pl: String = String(main.hud.planet_label.text) if main.hud.planet_label != null else "?"
+	check("guest: pause menu shows the host's world name", "Planet " + planet, "open %s '%s'" % [opened, pl],
+		opened and pl == "Planet " + planet)
+	await shot("guest_pause_world_name")
+	await clear_ui()
 
 func TitleMenuHint() -> String:
 	return "Ask the host for the invite code on their screen."   # ui/title_menu.gd JOIN_HINT
