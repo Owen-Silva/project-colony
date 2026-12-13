@@ -28,6 +28,7 @@ const MenuReg = preload("res://ui/menu_registry.gd")
 const SandboxSim = preload("res://sim/sandbox.gd")
 const Contract = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
+const Charter = preload("res://sim/charter.gd")         # v021-check: the citizens Developed town signs at its Town Hall
 
 const SECTION_TIMEOUT_S := 150.0
 const WORLD_NAME := "QA check s7"        # every world this tool makes starts "QA check " (cleanup deletes only those)
@@ -568,14 +569,16 @@ func _hand() -> void:
 		"build_kind '%s' picker open %s" % [main.build_kind, main.inventory.is_open()], ok, await _shot("hand_" + a))
 	ok = await _pick_by_click(b)
 	check("click", "picker click holds %s" % b, "build_kind %s" % b, "'%s'" % main.build_kind, ok)
-	# Wheel while holding: down = next in the recent strip (wraps, no reorder).
+	# Wheel while holding: swaps the hand and the one off-hand slot (lane qol: main.swap_hand; the 9-slot recent strip
+	# this check was written for is gone). Picking b after a put a in the off-hand: wheel down = hold a, off-hand [b].
 	var recent0: Array = main.recent.duplicate()
 	var k0: String = main.build_kind
 	await qa.wheel(_center(), false, 1)
 	await qa.frames(2)
-	var expect := String(recent0[posmod(recent0.find(k0) + 1, recent0.size())])
-	check("wheel", "wheel down cycles the recent strip", "build_kind %s, recent unchanged" % expect,
-		"build_kind '%s' recent %s" % [main.build_kind, str(main.recent)], main.build_kind == expect and main.recent == recent0)
+	var expect := String(recent0[0]) if not recent0.is_empty() else ""
+	check("wheel", "wheel down swaps the hand and the off-hand", "build_kind %s, off-hand ['%s'] (was %s)" % [expect, k0, str(recent0)],
+		"build_kind '%s' off-hand %s" % [main.build_kind, str(main.recent)],
+		recent0 == [a] and k0 == b and main.build_kind == expect and main.recent == [k0])
 	await qa.wheel(_center(), true, 1)
 	await qa.frames(2)
 	check("wheel", "wheel up cycles back", "build_kind %s" % k0, "'%s'" % main.build_kind, main.build_kind == k0)
@@ -682,13 +685,19 @@ func _console() -> void:
 	await qa.tap(KEY_T)
 	var ok: bool = await _until(func(): return c.is_open(), 2.0)
 	check("T", "T opens the console", "console open, empty line", "open %s text '%s'" % [ok, c.edit.text], ok and c.edit.text == "")
+	# The log keeps the last MAX_LINES (8) lines, so a count is no proof once it is full (the 2nd/3rd size): the
+	# answer is proven by its own text, the help reply's last line, landing as the newest log line.
 	var n0: int = c.lines.size()
+	var want: String = String(c.help_text().split("\n")[-1])
+	if not c.lines.is_empty() and String(c.lines.back()[0]) == want:
+		c.print_line("(qa: help check)")   # setup: so an earlier /help answer can't pass this one
 	await qa.type_text("/help")
 	check("T", "typing into the console", "'/help'", "'%s'" % c.edit.text, c.edit.text == "/help", await _shot("console_typed"))
 	await qa.tap(KEY_ENTER)
 	ok = await _until(func(): return not c.is_open(), 2.0)
-	check("Enter", "/help + Enter answers and closes", "more log lines, console closed",
-		"lines %d -> %d, open %s" % [n0, c.lines.size(), c.is_open()], ok and c.lines.size() > n0)
+	var last: String = String(c.lines.back()[0]) if not c.lines.is_empty() else ""
+	check("Enter", "/help + Enter answers and closes", "newest log line '%s', console closed" % want,
+		"lines %d -> %d, newest '%s', open %s" % [n0, c.lines.size(), last, c.is_open()], ok and last == want)
 	await qa.tap(KEY_SLASH, false, false, 47)
 	ok = await _until(func(): return c.is_open(), 2.0)
 	check("/", "/ opens the console with '/'", "open, text '/'", "open %s text '%s'" % [ok, c.edit.text], ok and c.edit.text == "/")
@@ -1318,7 +1327,80 @@ func _sandbox_town() -> void:
 	check("-", "Developed town buildings", ">= %d finished (TOWN_PLAN)" % plan, "%d finished of %d" % [done, total], done >= plan)
 	check("-", "Developed town colonists", ">= %d" % SandboxSim.TOWN_COLONISTS, str(c.population()),
 		c.population() >= SandboxSim.TOWN_COLONISTS)
+	# A citizens Developed town (every title-made world since lane cit-bal) starts pre-charter by design (sim/sandbox.gd:
+	# NO_CHARTER: the families run it). Owen 12-13: "make sure when you sign the charter the transition to currency works
+	# properly": sign it here through the Town Hall panel's real buttons, then check the money it brings in.
+	if c.cit != null:
+		check("-", "Developed town (citizens) starts pre-charter", "colony.econ null, not chartered",
+			"econ %s chartered %s" % [c.econ != null, Charter.chartered(c)], c.econ == null and not Charter.chartered(c))
+		await _sign_charter_by_clicks()
 	check("-", "Developed town chartered", "colony.econ set", "econ %s" % (c.econ != null), c.econ != null)
+
+## Right click the Town Hall, click Sign the town charter, then Sign it; the sim charters the town (econ, currency,
+## handover of the families' goods) and the panel names the money. Every step by real clicks; text vs sim.
+func _sign_charter_by_clicks() -> void:
+	var c = main.sim.colony
+	var hall = null
+	for b in c.buildings:
+		if String(b.kind) == Charter.KIND and b.done:
+			hall = b
+	if hall == null:
+		check("-", "a finished Town Hall in the Developed town", "one", "none", false)
+		return
+	await qa.esc_clear()
+	await _unpause()
+	await _walk_near(Vector2i(int(hall.x), int(hall.y)), 2, 30)
+	var sp = _bpoint(int(hall.id))
+	if sp == null:
+		check("right click", "Town Hall on screen", "a clickable tile", "none (dist %d)" % _bdist(hall), false, await _shot("charter_hall_offscreen"))
+		return
+	var panel: Control = main.hud_colony.panel
+	var cp = main.hud_colony.charter
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	var ok: bool = await _until(func(): return panel.visible and main.selected_id == int(hall.id) and cp.visible, 2.0)
+	check("right click", "right click the Town Hall opens its panel with the charter", "panel + CharterPanel visible, selected %d" % int(hall.id),
+		"panel %s charter %s selected %d" % [panel.visible, cp.visible, main.selected_id], ok, await _shot("charter_panel"))
+	if not ok:
+		await qa.esc_clear()
+		return
+	var sign_btn: Button = cp.sign_btn
+	var info0: String = cp.info.text
+	var want0: String = cp.EXPLAIN_CIT + "\n" + Charter.CITIZENS_NOTE
+	check("-", "Town Hall panel explains the charter (citizens)", "Sign button shown, text = EXPLAIN_CIT + CITIZENS_NOTE",
+		"sign %s, text '%s'" % [sign_btn.is_visible_in_tree(), info0.left(60)], sign_btn.is_visible_in_tree() and info0 == want0)
+	await qa.scroll_into_view(sign_btn)
+	await qa.click(sign_btn)
+	ok = await _until(func(): return cp.confirm_row.is_visible_in_tree(), 2.0)
+	check("click", "Sign the town charter asks to confirm", "confirm row shown, 'Sign the town charter now?'",
+		"confirm %s, text '%s'" % [cp.confirm_row.is_visible_in_tree(), cp.info.text.left(60)],
+		ok and cp.info.text.begins_with("Sign the town charter now?"), await _shot("charter_confirm"))
+	if not ok:
+		await qa.esc_clear()
+		return
+	await qa.click(cp.yes_btn)
+	ok = await _until(func(): return Charter.chartered(c) and c.econ != null, 10.0)
+	await qa.frames(6)                       # the panel refreshes 4x a second
+	var cur: String = Charter.currency_name(c)
+	var sym: String = Charter.currency_symbol(c)
+	var want1: String = "Signed. The town's money is the %s (%s)." % [cur, sym]
+	check("click", "Sign it charters the town", "chartered, colony.econ set", "chartered %s econ %s" % [Charter.chartered(c), c.econ != null],
+		ok, await _shot("charter_signed"))
+	check("-", "charter: the panel names the town's money", "'%s'" % want1, "'%s'" % cp.info.text.left(want1.length() + 10),
+		ok and cur != "" and cp.info.text.begins_with(want1))
+	check("-", "charter: the families' goods went to the public stores", "cit.chartered true, no family claims",
+		"cit.chartered %s claims %d" % [bool(c.cit.chartered), _family_claims(c)], bool(c.cit.chartered) and _family_claims(c) == 0)
+	check("-", "charter: the Sign button is gone", "hidden", "visible %s" % sign_btn.is_visible_in_tree(), not sign_btn.is_visible_in_tree())
+	main.deselect()
+	await qa.frames(3)
+
+func _family_claims(c) -> int:
+	var hh = c.cit.hh
+	var n := 0
+	if hh == null:
+		return 0
+	for v in hh.claims:
+		n += int(v)
+	return n
 
 func _sandbox_slots() -> void:
 	var reg = _reg()
@@ -1832,18 +1914,43 @@ func _orders() -> void:
 	var z0: float = main.zoom
 	main._set_zoom(1.0)                  # setup: more colonists on screen
 	await qa.frames(4)
+	# Citizens on (every new game world since lane cit-bal): only the works crew take orders (selection_layer.selectable,
+	# lane cit-view); a click on a private citizen shows their card instead. So the orders use crew members only.
 	var vis: Array = []
+	var priv := 0
 	for a in s.colony.agents:
 		if _agent_sp(a) != null:
-			vis.append(int(a.id))
+			if sel.selectable(int(a.id)):
+				vis.append(int(a.id))
+			elif priv == 0:
+				priv = int(a.id)
 	if vis.size() < 1:
 		# setup: walk the hero home where the colonists are
 		await _walk_near(Vector2i(int(s.colony.home.x), int(s.colony.home.y)), 3, 30)
 		for a in s.colony.agents:
 			if _agent_sp(a) != null:
-				vis.append(int(a.id))
+				if sel.selectable(int(a.id)):
+					vis.append(int(a.id))
+				elif priv == 0:
+					priv = int(a.id)
+	var cit_on: bool = sel.cit_view != null and main.sim.colony.cit != null
+	if cit_on and priv != 0:
+		var pp = _agent_sp(_agent_by_id(priv))
+		if pp != null:
+			await qa.click(pp, MOUSE_BUTTON_LEFT, true)
+			await qa.frames(3)
+			var cv = sel.cit_view
+			check("Shift+click", "a private citizen is not selected; their card shows (citizens: crew only)",
+				"selected [], card agent:%d" % priv, "selected %s, card %s '%s'" % [str(sel.selected.keys()), cv.tip_layer.visible, cv.tip_what],
+				sel.selected.is_empty() and cv.tip_layer.visible and String(cv.tip_what) == "agent:%d" % priv, await _shot("orders_private"))
+			sel.clear()
 	if vis.is_empty():
-		check("-", "colonists on screen for orders", ">= 1", "0 of %d" % s.colony.agents.size(), false, await _shot("orders_none"))
+		var crew := 0
+		for a in s.colony.agents:
+			if sel.selectable(int(a.id)):
+				crew += 1
+		check("-", "selectable colonists (works crew) on screen for orders", ">= 1", "0 on screen, %d selectable of %d" % [crew,
+			s.colony.agents.size()], false, await _shot("orders_none"))
 		main._set_zoom(z0)
 		return
 	# Click a colonist (one a plain press would select: not standing on a tree / own building in reach).
@@ -2521,17 +2628,38 @@ func _econ_tabs() -> void:
 	await _unpause()
 	await qa.tap(KEY_EQUAL)          # 3x so a lever change shows up in the snapshot sooner
 	await qa.tap(KEY_EQUAL)
-	await qa.tap((KEY_1 + ei) as Key)
-	var ok: bool = await _until(func(): return es.is_open(), 2.0)
-	var sh := await _shot("econ_open_6")
-	check(str(ei + 1), "slot %d opens the economy window (sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
-		"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, sh)
-	await qa.tap((KEY_1 + ei) as Key)
-	ok = await _until(func(): return not es.is_open(), 2.0)
-	check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % es.is_open(), ok)
-	await qa.tap(KEY_G)
-	ok = await _until(func(): return es.is_open(), 2.0)
-	check("G", "G opens the economy window", "open", "open %s" % es.is_open(), ok)
+	var ok := false
+	var cu = main.cit_ui
+	if cu != null and cu.is_on():
+		# Citizens world (v021-simp-names, ui/cit_ui.gd): slot 6 / G open the Government screen; the Economy window is
+		# Y (cit_ui.ECON_KEY) or Government > Economy. The old non-citizens keys are checked in the else branch.
+		var gov = cu.gov
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return gov.is_open(), 2.0)
+		check(str(ei + 1), "slot %d opens the Government screen (citizens sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
+			"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, await _shot("gov_open_6"))
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return not gov.is_open(), 2.0)
+		check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % gov.is_open(), ok)
+		await qa.tap(KEY_G)
+		ok = await _until(func(): return gov.is_open(), 2.0)
+		check("G", "G opens the Government screen (citizens)", "open", "open %s" % gov.is_open(), ok)
+		await qa.esc_clear()
+		await qa.tap(cu.ECON_KEY)
+		ok = await _until(func(): return es.is_open(), 2.0)
+		check("Y", "Y opens the economy window (citizens, chartered)", "open", "open %s" % es.is_open(), ok, await _shot("econ_open_y"))
+	else:
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return es.is_open(), 2.0)
+		var sh := await _shot("econ_open_6")
+		check(str(ei + 1), "slot %d opens the economy window (sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
+			"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, sh)
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return not es.is_open(), 2.0)
+		check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % es.is_open(), ok)
+		await qa.tap(KEY_G)
+		ok = await _until(func(): return es.is_open(), 2.0)
+		check("G", "G opens the economy window", "open", "open %s" % es.is_open(), ok)
 	if not ok:
 		return
 	await qa.wait(0.8)
