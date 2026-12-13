@@ -210,7 +210,7 @@ func scene_test_mp_title_pages_render_without_session(t) -> void:
 		"the PvP toggle is built with the 2-day note as its tooltip")
 	t.check(row != null and row.is_visible_in_tree() and m._pvp_toggle.is_visible_in_tree(), "v0.2.0: the PvP toggle shows on the page")
 	t.check(page.find_child("PvpNote", true, false) == null, "v021: no separate PvP note line")
-	t.check(row != null and row.get_parent() == m._host_btn.get_parent(), "the PvP row is on the Host column")
+	t.check(row != null and row.get_parent() == m._host_btn.get_parent().get_parent(), "the PvP row is on the Host column")   # Host sits in a row with Stop server
 	t.check(texts.has("PvP: On"), "PvP toggle reads 'PvP: On'")
 	t.check(m.host_pvp and m._pvp_toggle.button_pressed, "no world selected: PvP On")
 	t.check(m._recent_empty.visible and m._host_empty.visible and m._host_btn.disabled,
