@@ -89,10 +89,15 @@ static func wreck() -> Dictionary:
 			var i := 0 if b < 0.40 else (1 if b < 0.63 else (2 if b < 0.86 else 3))
 			idx[y * W + x] = i
 			im.set_pixel(x, y, P.METAL[i])
-		# moonlit rim along the top
+		# the moon's cool rim along the top (the moon is up to the left): a solid lit row, a second one dithered,
+		# stronger towards the stern
 		var ty := ceili(t)
 		if idx[ty * W + x] >= 0:
-			im.set_pixel(x, ty, P.METAL[4] if Px.bayer(x, ty) < 0.55 else P.METAL[3])
+			im.set_pixel(x, ty, P.METAL[4])
+		if idx[(ty + 1) * W + x] >= 0:
+			im.set_pixel(x, ty + 1, P.METAL[4] if Px.bayer(x, ty + 1) < 0.62 - 0.35 * u else P.METAL[3])
+		if idx[(ty + 2) * W + x] >= 1 and Px.bayer(x, ty + 2) < 0.30 - 0.22 * u:
+			im.set_pixel(x, ty + 2, P.METAL[3])
 	_flange(im, idx)
 	# panel lines: two long seams and a vertical seam every 18 px, rivets lit beside them
 	for x in range(XS + 4, XN - 4):
@@ -118,7 +123,7 @@ static func wreck() -> Dictionary:
 		var t := top_y(x)
 		for y in range(ceili(t) + 1, GROUND + 2):
 			var i := idx[y * W + x]
-			if i < 0:
+			if i < 0 or in_band(x, y):
 				continue
 			var v := (y + 0.5 - t) / D
 			var rn := Px.noise(x, y, SEED + 3, 3.0)
@@ -134,7 +139,6 @@ static func wreck() -> Dictionary:
 	_fin(im)
 	_mast(im)
 	_breach(im, idx)
-	_side_tear(im)
 	_torn_end(im, idx)
 	# moss along the top, grass blades above it, vines hanging down the side
 	for x in range(XS, XN - 2):
@@ -158,12 +162,10 @@ static func wreck() -> Dictionary:
 				var vx := x + roundi(sin((k + x) * 0.7) * 0.8)
 				if y < GROUND - 2 and idx[y * W + vx] >= 0:
 					im.set_pixel(vx, y, P.LEAF[2] if k % 3 == 0 else P.LEAF[1])
-	_roots(im)
 	_heap(im)
-	_berm(im)
 	_fallen_bell(im)
 	Px.outline(im, P.INK)
-	_shadow(im)
+	_mound(im)
 	# the lip: everything below the breach's near edge, across the breach, drawn again over the trunk
 	var lip := Px.img(W, H)
 	var by := breach_y()
@@ -190,27 +192,51 @@ static func _shade(im: Image, idx: PackedInt32Array, x: int, y: int, d: int) -> 
 		return
 	im.set_pixel(x, y, P.METAL[clampi(i + d, 0, 4)])
 
-## The orange band round the hull (the family ship's colour from Shot A), chipped to the metal in places, and a
-## thin orange stripe along the window line.
+## The window line: rows [x, y) of the orange band at image column x (the windows sit inside it).
+static func band(x: float) -> Vector2i:
+	var y0 := roundi(top_y(x) + D * 0.33)
+	return Vector2i(y0 - 2, y0 + 8)
+
+static func in_band(x: int, y: int) -> bool:
+	if x < XS + 3 or x > XN - 4:
+		return x >= BAND0 and x < BAND1
+	var r := band(x)
+	return (y >= r.x and y < r.y) or (x >= BAND0 and x < BAND1)
+
+## The orange band round the hull at the window line (the family ship's colour from Shot A): one continuous stripe,
+## faded by the years (the paint dithered towards a dull tan) and chipped to the metal in small flakes; the old
+## vertical band round the stern done the same way.
 static func _orange(im: Image, idx: PackedInt32Array) -> void:
+	for x in range(XS + 3, XN - 3):
+		var r := band(x)
+		for y in range(r.x, r.y):
+			var i := idx[y * W + x]
+			if i < 0:
+				continue
+			_paint(im, x, y, i, y == r.x, y == r.y - 1)
 	for x in range(BAND0, BAND1):
 		for y in range(ceili(top_y(x)) + 1, GROUND + 2):
 			var i := idx[y * W + x]
-			if i < 0 or Px.noise(x, y, SEED + 7, 2.5) > 0.76:
+			if i < 0:
 				continue
-			var c: Color = P.ROOF[i + 1]
-			if x == BAND0 or x == BAND1 - 1:
-				c = P.ROOF[maxi(i, 0)]
-			im.set_pixel(x, y, c)
-	for x in range(XS + 6, XN - 4):
-		if x >= BAND0 - 1 and x <= BAND1:
-			continue
-		var y0 := roundi(top_y(x) + D * 0.45)
-		for y: int in [y0, y0 + 1]:
-			var i := idx[y * W + x]
-			if i < 0 or Px.noise(x, y, SEED + 9, 3.0) > 0.70:
-				continue
-			im.set_pixel(x, y, P.ROOF[3] if y == y0 else P.ROOF[2])
+			_paint(im, x, y, i, x == BAND0, x == BAND1 - 1)
+
+static func _paint(im: Image, x: int, y: int, i: int, lit_edge: bool, dark_edge: bool) -> void:
+	var n := Px.noise(x, y, SEED + 7, 2.0)
+	if n > 0.80:
+		# a flake gone to the bare metal, its lower lip catching the light
+		if Px.noise(x, y - 1, SEED + 7, 2.0) <= 0.80:
+			im.set_pixel(x, y, P.METAL[mini(i + 1, 4)])
+		return
+	var k := mini(i + 1, 4)
+	var c: Color = P.ROOF[k]
+	if Px.bayer(x, y) < 0.30 + 0.25 * Px.noise(x, y, SEED + 8, 9.0):
+		c = P.LEATHER[clampi(k - 1, 1, 3)]          # faded
+	if lit_edge:
+		c = P.ROOF[mini(k + 1, 4)] if Px.bayer(x, y) < 0.6 else c
+	elif dark_edge or n > 0.74:
+		c = P.ROOF[maxi(k - 1, 0)]
+	im.set_pixel(x, y, c)
 
 static func _flange(im: Image, idx: PackedInt32Array) -> void:
 	# the stern ring the engines hang from: a raised collar, darker, lit on its top
@@ -396,44 +422,6 @@ static func _breach(im: Image, idx: PackedInt32Array) -> void:
 		C._seg(im, a, tip, P.METAL[4] if tip.y < by else P.METAL[3])
 		C._seg(im, b, tip, P.METAL[1])
 
-## A tear low in the side under the breach: the tree's trunk shows through it, its roots spill out over the side.
-static func _side_tear(im: Image) -> void:
-	var cx := BX - 1.0
-	var cy := top_y(BX) + 33.0
-	for y in range(int(cy - 9.0), int(cy + 9.0)):
-		for x in range(int(cx - 8.0), int(cx + 9.0)):
-			var dx := (x + 0.5 - cx) / 6.5
-			var dy := (y + 0.5 - cy) / 8.0
-			var r := sqrt(dx * dx + dy * dy) + (Px.noise(x, y, SEED + 81, 2.5) - 0.5) * 0.5
-			if r < 1.0:
-				Px.put(im, x, y, P.INK if dy > -0.4 else P.INK_SOFT)
-			elif r < 1.22 and dx < 0.2:
-				Px.put(im, x, y, P.METAL[3])
-	# the trunk inside: the same tree that stands out of the top
-	for y in range(int(cy - 8.0), int(cy + 8.0)):
-		var r0 := absf((y + 0.5 - cy) / 8.0)
-		if r0 > 0.92:
-			continue
-		Px.rect(im, int(cx) - 2, y, 5, 1, P.WOOD[1])
-		Px.put(im, int(cx) - 2, y, P.WOOD[2])
-		Px.put(im, int(cx) - 1, y, P.WOOD[2] if y % 3 != 0 else P.WOOD[3])
-		Px.put(im, int(cx) + 2, y, P.WOOD[0])
-
-static func _roots(im: Image) -> void:
-	var cx := BX - 1.0
-	var y0 := top_y(BX) + 38.0
-	var ends := [-16.0, -8.0, 2.0, 9.0, 15.0]
-	for k in ends.size():
-		var ex: float = cx + ends[k]
-		var a := Vector2(cx + (k - 2) * 1.5, y0)
-		var mid := Vector2(lerpf(a.x, ex, 0.5) + (2.0 if k % 2 == 0 else -2.0), lerpf(y0, GROUND, 0.5))
-		var e := Vector2(ex, GROUND + 2.0 + (k % 3))
-		var w := 2 if k == 1 or k == 3 else 1
-		C._seg(im, a, mid, P.WOOD[1], w)
-		C._seg(im, mid, e, P.WOOD[1], w)
-		C._seg(im, a + Vector2(-1, 0), mid + Vector2(-1, 0), P.WOOD[2])
-		Px.put(im, roundi(e.x) + 1, roundi(e.y) + 1, P.WOOD[0])
-
 ## The torn bow: a jagged open end, the dark inside with a deck and ribs, plates peeled outward, a cable hanging.
 static func _torn_end(im: Image, idx: PackedInt32Array) -> void:
 	var t := top_y(XN)
@@ -496,49 +484,65 @@ static func _heap(im: Image) -> void:
 		Px.rect(im, x, y, 2, 1, P.DIRT[3])
 		Px.put(im, x, y + 1, P.DIRT[0])
 
-## Earth banked up round the base where the hull settled in, grass grown back over it, moss climbing the hull.
-static func _berm(im: Image) -> void:
-	for x in range(XS - 38, XN - 8):
-		var hh := 3.0 + 4.0 * Px.noise(x, 0, SEED + 41, 6.0)
-		var gy := float(GROUND) + 1.0
-		for y in range(floori(gy - hh), ceili(gy + 2.0)):
+## Top row of the earth bank along the hull's foot at image column x: the hull is buried to about a sixth of its
+## height; the bank is lower under the engines and dug down to a step at the hatch.
+static func mound_top(x: float) -> float:
+	var h := 9.0 + 5.0 * Px.noise(x, 0.0, SEED + 41, 13.0) + 1.6 * Px.noise(x, 0.0, SEED + 42, 4.0)
+	if x < XS:
+		h = lerpf(4.0, h, clampf((x - (XS - 30.0)) / 30.0, 0.0, 1.0))
+	var dh := absf(x - (HATCH_X + 5.5))
+	if dh < 11.0:
+		h = lerpf(3.0, h, smoothstep(6.0, 11.0, dh))
+	var top := GROUND - h
+	if x > XN - 14.0:
+		top = minf(top, heap_y(x))
+	return top
+
+## The earth the hull ploughed up and sank into, banked along its whole length, bulging out in front of it, grass
+## grown back over its top, clods and stones in its face, moss climbing the plating above. Drawn after the outline
+## so its foot melts into the ground (dithered) instead of being inked like a cut-out.
+static func _mound(im: Image) -> void:
+	for x in range(XS - 30, XN - 2):
+		var top := mound_top(x)
+		var ty := floori(top)
+		var bot := GROUND + 4 + roundi(3.0 * Px.noise(x, 0.0, SEED + 44, 7.0))
+		for y in range(ty, bot + 1):
 			if not Px.inside(im, x, y):
 				continue
-			if x < XS - 31 and im.get_pixel(x, y).a < 0.5 and y < gy - 1.0:
-				continue
+			var d := y - ty
 			var n := Px.noise(x, y, SEED + 43, 3.0)
-			var c: Color = P.GRASS[1] if n > 0.42 else (P.DIRT[1] if n > 0.24 else P.DIRT[0])
-			if y == floori(gy - hh):
-				c = P.GRASS[2] if n > 0.3 else P.GRASS[1]
+			var c: Color
+			if d == 0:
+				c = P.GRASS[2] if Px.bayer(x, y) < 0.7 else P.GRASS[3]
+			elif d == 1:
+				c = P.GRASS[2] if n > 0.45 else P.GRASS[1]
+			elif y < GROUND - 2:
+				c = P.GRASS[1] if n > 0.40 else (P.DIRT[1] if n > 0.22 else P.DIRT[0])
+				if n > 0.78:
+					c = P.GRASS[2]
+			else:
+				# the face towards us, away from the moon: darker, earth showing through the grass
+				c = P.GRASS[0] if n > 0.46 else (P.DIRT[0] if n > 0.25 else P.DIRT[1])
+			var fade := float(y - (bot - 2)) / 3.0
+			if fade > 0.0 and Px.bayer(x, y) < fade:
+				continue
 			im.set_pixel(x, y, c)
-		if Px.rand01(x, 9, SEED) > 0.66:
-			Px.put(im, x, floori(gy - hh) - 1, P.GRASS[2])
-			if Px.rand01(x, 10, SEED) > 0.6:
-				Px.put(im, x, floori(gy - hh) - 2, P.GRASS[3])
-		# moss creeping up the hull above the berm
-		var mh := int(Px.noise(x, 1, SEED + 45, 5.0) * 9.0) - 2
+		# clods and stones in the bank's face
+		if Px.rand01(x, 21, SEED) > 0.86:
+			var cy := ty + 3 + int(Px.rand01(x, 22, SEED) * maxf(GROUND - ty - 2.0, 1.0))
+			Px.put(im, x, cy, P.DIRT[3] if Px.rand01(x, 23, SEED) > 0.5 else P.METAL[2])
+			Px.put(im, x, cy + 1, P.DIRT[0])
+		# grass blades standing up above the bank
+		if Px.rand01(x, 9, SEED) > 0.58:
+			Px.put(im, x, ty - 1, P.GRASS[2])
+			if Px.rand01(x, 10, SEED) > 0.62:
+				Px.put(im, x, ty - 2, P.GRASS[3] if Px.rand01(x, 12, SEED) > 0.4 else P.GRASS[2])
+		# moss creeping up the plating above the bank
+		var mh := int(Px.noise(x, 1, SEED + 45, 5.0) * 8.0) - 2
 		for k in mh:
-			var y := floori(gy - hh) - 1 - k
-			if Px.inside(im, x, y) and im.get_pixel(x, y).a > 0.5 and Px.bayer(x, y) < 0.75 - k * 0.1:
+			var y := ty - 1 - k
+			if Px.inside(im, x, y) and im.get_pixel(x, y).a > 0.5 and Px.bayer(x, y) < 0.7 - k * 0.12:
 				im.set_pixel(x, y, P.GRASS[1] if k < 2 else P.LEAF[1])
-
-## The ground shadow: soft, dithered, thrown down and to the right (the moon is up to the left).
-static func _shadow(im: Image) -> void:
-	var cx := (XS + XN) * 0.5 + 16.0
-	var cy := GROUND + 6.0
-	for y in range(GROUND - 4, H):
-		for x in W:
-			if im.get_pixel(x, y).a > 0.01:
-				continue
-			var dx := (x + 0.5 - cx) / 150.0
-			var dy := (y + 0.5 - cy) / 14.0
-			var d := sqrt(dx * dx + dy * dy)
-			if d >= 1.0:
-				continue
-			var a := P.SHADOW.a * 1.9 * (1.0 - smoothstep(0.35, 1.0, d))
-			a = floorf(a / 0.12 + Px.bayer(x, y)) * 0.12
-			if a > 0.0:
-				im.set_pixel(x, y, Color(P.SHADOW.r, P.SHADOW.g, P.SHADOW.b, minf(a, 0.62)))
 
 # --- The old hero, seated, white-haired: the game's hero parts (cape, red tabard, shoulder plate) -------------
 
