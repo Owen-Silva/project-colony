@@ -45,6 +45,7 @@ const ARKB_SCREEN := Vector3(735, 214, 340)   # laid out on screen (960x540 px, 
 const ARKB_YAW := -4.0
 const ARKB_S := 1.5
 const OURS_POS := Vector3(16, -3.5, -2)
+const OURS_FLASH_FLOOR := 0.75   # pass 4: ours sits far from the flash on screen but must still catch its light
 
 var px := 2
 var lw := 960
@@ -173,7 +174,7 @@ func _build_layers() -> void:
 	fade.material = dm
 	add_child(fade)
 
-func _toon(ramp: Array, plate := 0.0, plate_var := 0.0) -> ShaderMaterial:
+func _toon(ramp: Array, plate := 0.0, plate_var := 0.0, fire: Array = []) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = TOON
 	for i in 4:
@@ -182,11 +183,9 @@ func _toon(ramp: Array, plate := 0.0, plate_var := 0.0) -> ShaderMaterial:
 	m.set_shader_parameter("plate", plate)
 	m.set_shader_parameter("plate_var", plate_var)
 	m.set_shader_parameter("flash_pos", FLASH_POS)
-	m.set_shader_parameter("f0", P.FIRE[0])
-	m.set_shader_parameter("f1", P.FIRE[1])
-	m.set_shader_parameter("f2", P.FIRE[2])
-	m.set_shader_parameter("f3", P.FIRE[3])
-	m.set_shader_parameter("f4", P.FIRE[4])
+	var fr: Array = fire if fire.size() == 5 else P.FIRE
+	for i in 5:
+		m.set_shader_parameter("f%d" % i, fr[i])
 	return m
 
 func _emis(c: Color) -> ShaderMaterial:
@@ -201,24 +200,38 @@ func _build_materials() -> void:
 	var paint := [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]]
 	var cargo := [P.ROOF[0], P.ROOF[1], P.ROOF[2], P.ROOF[3]]
 	var solar := [P.INK, P.INK_SOFT, P.METAL[0], P.ICE[0]]
+	# flash ramps (pass 4): what a face turns to where the flash lights it (warm = f[band], hot = f[band + 1]).
+	# Hue-shifted per material so plating, dark trim, the red stripe and brass stay readable under the light.
+	var hull_f := [P.MOUNTAIN[1], P.MOUNTAIN[3], P.MOUNTAIN[4], P.ROOF[4], P.FIRE[4]]
+	var dark_f := [P.INK_SOFT, P.ROOF[0], P.MOUNTAIN[2], P.ROOF[2], P.ROOF[3]]
+	var paint_f := [P.MOUNTAIN[3], P.MOUNTAIN[4], P.ROOF[4], P.FIRE[4], P.WHITE]
+	var cargo_f := [P.ROOF[1], P.ROOF[2], P.ROOF[3], P.ROOF[4], P.FIRE[4]]
+	var solar_f := [P.INK, P.INK_SOFT, P.ROOF[0], P.ROOF[2], P.ROOF[3]]
 	# "_L" = the same look with plating sized for the capital ships (used automatically for their meshes)
-	mats["hull"] = _toon(hull, 1.0, 0.25)
-	mats["hull_L"] = _toon(hull, 3.5, 0.25)
-	mats["dark"] = _toon(dark, 1.0)
-	mats["dark_L"] = _toon(dark, 3.5)
-	mats["paint"] = _toon(paint, 1.0, 0.2)
-	mats["paint_L"] = _toon(paint, 3.5, 0.2)
-	mats["cargo"] = _toon(cargo, 1.2, 0.2)
-	mats["cargo_L"] = _toon(cargo, 3.0, 0.2)
-	mats["solar"] = _toon(solar, 0.8)
-	mats["solar_L"] = _toon(solar, 3.0)
-	mats["red"] = _toon([P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3]], 1.0, 0.15)
-	mats["mark"] = _toon([P.BRASS[0], P.BRASS[1], P.BRASS[2], P.BRASS[3]])
+	mats["hull"] = _toon(hull, 1.0, 0.25, hull_f)
+	mats["hull_L"] = _toon(hull, 3.5, 0.25, hull_f)
+	mats["dark"] = _toon(dark, 1.0, 0.0, dark_f)
+	mats["dark_L"] = _toon(dark, 3.5, 0.0, dark_f)
+	mats["paint"] = _toon(paint, 1.0, 0.2, paint_f)
+	mats["paint_L"] = _toon(paint, 3.5, 0.2, paint_f)
+	mats["cargo"] = _toon(cargo, 1.2, 0.2, cargo_f)
+	mats["cargo_L"] = _toon(cargo, 3.0, 0.2, cargo_f)
+	mats["solar"] = _toon(solar, 0.8, 0.0, solar_f)
+	mats["solar_L"] = _toon(solar, 3.0, 0.0, solar_f)
+	mats["red"] = _toon([P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3]], 1.0, 0.15,
+		[P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3], P.ROOF[3]])
+	mats["mark"] = _toon([P.BRASS[0], P.BRASS[1], P.BRASS[2], P.BRASS[3]], 0.0, 0.0,
+		[P.BRASS[1], P.BRASS[2], P.BRASS[3], P.BRASS[4], P.FIRE[4]])
 	# "_F" = finer plating for the flagship (it is twice the size on screen, so its plates read as small panels)
-	mats["hull_F"] = _toon(hull, 2.2, 0.25)
-	mats["dark_F"] = _toon(dark, 2.2)
-	mats["paint_F"] = _toon(paint, 2.2, 0.2)
-	mats["solar_F"] = _toon(solar, 2.0)
+	mats["hull_F"] = _toon(hull, 2.2, 0.25, hull_f)
+	mats["dark_F"] = _toon(dark, 2.2, 0.0, dark_f)
+	mats["paint_F"] = _toon(paint, 2.2, 0.2, paint_f)
+	mats["solar_F"] = _toon(solar, 2.0, 0.0, solar_f)
+	# "_O" = ours: the same looks, kept lit by the flash although it sits far from it on screen (flash_floor)
+	for k in ["hull", "dark", "paint", "cargo", "solar", "red", "mark"]:
+		var mo: ShaderMaterial = mats[k].duplicate()
+		mo.set_shader_parameter("flash_floor", OURS_FLASH_FLOOR)
+		mats[k + "_O"] = mo
 	lit_keys = mats.keys()
 	mats["win"] = _emis(P.FIRE[3])
 	mats["win2"] = _emis(P.FIRE[2])
@@ -296,9 +309,12 @@ func _ship_mesh(kind: String, detail: bool, variant: int) -> Array:
 	var mesh := f.commit()
 	var big := kind in CAPITAL
 	var fine := kind.begins_with("flag")
+	var own := kind == "ours"
 	for i in f.keys.size():
 		var key: String = f.keys[i]
-		if fine and mats.has(key + "_F"):
+		if own and mats.has(key + "_O"):
+			key += "_O"
+		elif fine and mats.has(key + "_F"):
 			key += "_F"
 		elif big and mats.has(key + "_L"):
 			key += "_L"
@@ -499,6 +515,9 @@ func _update_layers() -> void:
 	stars.hide_r = fs.y * rs * 2.2 if fs.x > 0.0 else 0.0
 	for k in lit_keys:
 		mats[k].set_shader_parameter("flash_amt", fs.w)
+	var cmat: ShaderMaterial = ships.material
+	cmat.set_shader_parameter("fpos", fp)
+	cmat.set_shader_parameter("famt", fs.w)
 	for m in glow_mats.values():
 		m.set_shader_parameter("t", t)
 	for m in beacon_mats.values():

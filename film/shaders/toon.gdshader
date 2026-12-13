@@ -1,7 +1,8 @@
 // Film only. Unshaded cel ramp for the procedural ships: 4 palette tones banded by a top-left key light,
 // Bayer-dithered band edges (in low-res pixels), panel seams near the camera, and a distant flash that
-// re-colours forward-facing faces through the FIRE ramp. Colours are source_color uniforms so the
-// palette survives the renderer's linear->sRGB output exactly.
+// LIGHTS the hulls (pass 4): faces turned toward it move onto a warm ramp (f0..f4, per material), faces turned
+// away keep their key-lit values, and the light falls off with on-screen distance from the flash. Colours are
+// source_color uniforms so the palette survives the renderer's linear->sRGB output exactly.
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque, shadows_disabled, fog_disabled;
 
@@ -24,6 +25,11 @@ uniform vec4 f1 : source_color = vec4(0.83, 0.26, 0.17, 1.0);
 uniform vec4 f2 : source_color = vec4(0.95, 0.53, 0.18, 1.0);
 uniform vec4 f3 : source_color = vec4(1.0, 0.79, 0.29, 1.0);
 uniform vec4 f4 : source_color = vec4(1.0, 0.95, 0.72, 1.0);
+// flash light (pass 4): shading direction = direction to the flash + flash_bias (a lift and a push toward the
+// flash's on-screen side, so it reads as light from the upper left rather than a pure backlight).
+// Falloff by on-screen distance (low-res px) from the flash; flash_floor keeps a near ship (ours) lit.
+uniform vec3 flash_bias = vec3(-0.6, 0.45, -0.54);
+uniform float flash_floor = 0.0;
 // distance haze (pass 3): hulls blend toward the nebula colour with depth (lower contrast, dimmer far away)
 uniform vec4 haze_col : source_color = vec4(0.18, 0.161, 0.286, 1.0);
 uniform float haze_d = 1100.0;
@@ -37,6 +43,7 @@ varying vec3 lnrm;
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 float hash2(vec2 c) { return fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 fire(int i) { return i >= 4 ? f4.rgb : (i == 3 ? f3.rgb : (i == 2 ? f2.rgb : (i == 1 ? f1.rgb : f0.rgb))); }
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -48,6 +55,7 @@ void vertex() {
 void fragment() {
 	float d = bayer4(FRAGCOORD.xy) - 0.5;
 	vec3 col;
+	float fl_haze = 1.0;
 	if (emissive) {
 		col = em.rgb;
 	} else {
@@ -83,20 +91,23 @@ void fragment() {
 		}
 		col = b == 3 ? c3.rgb : (b == 2 ? c2.rgb : (b == 1 ? c1.rgb : c0.rgb));
 		if (flash_amt > 0.0) {
-			// the flash keeps the cel bands but moves them onto the FIRE ramp: faces toward it one step
-			// brighter, side faces on the same step, faces away one METAL step darker (silhouette)
-			float fl = (dot(n, normalize(flash_pos - wpos)) * 0.5 + 0.5) * flash_amt + d * 0.14;
-			int fb = -1;
-			if (fl > 0.74) fb = b + 1;
-			else if (fl > 0.42) fb = b;
-			if (fb >= 0) {
-				col = fb >= 4 ? f4.rgb : (fb == 3 ? f3.rgb : (fb == 2 ? f2.rgb : (fb == 1 ? f1.rgb : f0.rgb)));
-			} else if (flash_amt > 0.5 && b > 0) {
-				col = b == 3 ? c2.rgb : (b == 2 ? c1.rgb : c0.rgb);
-			}
+			// a light, not a tint: cel-lit by direction (smoothstep keeps the bands hard after the levels below),
+			// scaled by on-screen distance from the flash. Faces turned away are left exactly as the key lit them.
+			vec3 lf = normalize(normalize(flash_pos - wpos) + flash_bias);
+			float lit = smoothstep(-0.05, 0.5, dot(n, lf));
+			vec4 fc = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(flash_pos, 1.0));
+			vec4 pc = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
+			float r = length((fc.xy / fc.w - pc.xy / pc.w) * 0.5 * VIEWPORT_SIZE);
+			float att = mix(1.0, 0.05, smoothstep(140.0, 640.0, r));
+			att = max(att, flash_floor * mix(1.0, 0.55, smoothstep(380.0, 900.0, r)));
+			float e = lit * att * flash_amt + d * 0.14;
+			if (e > 0.62) col = fire(b + 1);
+			else if (e > 0.36) col = fire(b);
+			else if (e > 0.14) col = mix(col, fire(b), 0.45);
+			if (e > 0.14) fl_haze = 1.0 - 0.45 * min(e, 1.0);
 		}
 	}
-	float hz = clamp(1.0 - exp(-max(-VERTEX.z - haze_start, 0.0) / haze_d), 0.0, 0.8);
+	float hz = clamp(1.0 - exp(-max(-VERTEX.z - haze_start, 0.0) / haze_d), 0.0, 0.8) * fl_haze;
 	col = mix(col, haze_col.rgb, emissive ? hz * 0.55 : hz);
 	ALBEDO = col;
 }

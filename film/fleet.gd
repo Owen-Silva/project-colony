@@ -415,6 +415,16 @@ func flag_aft() -> void:
 	hull_row(FA_ST, 8, FR, 4, 0.06, 4.0, 49.0, 2.0, 0.0, 0.4, 0.05, 0, "red")
 	hull_row(FA_ST, 8, FR, 4, 0.7, 8.0, 48.0, 3.0, 1.6, 0.9, 0.05, 0, "dark")
 	hull_row(FA_ST, 8, FR, 1, 0.5, 26.0, 46.0, 5.0, 3.6, 2.6, 0.06, 0, "paint")
+	# engine block plating (pass 4): hatches, a conduit and vents so its big plates match the busy front half
+	hull_row(FA_ST, 8, FR, 3, 0.2, 57.2, 64.8, 1.9, 1.25, 0.7, 0.05, 0, "dark")
+	hull_row(FA_ST, 8, FR, 3, 0.47, 61.0, 61.0, 1.0, 9.4, 0.36, 0.03, 0, "dark")
+	hull_row(FA_ST, 8, FR, 3, 0.47, 61.0, 61.0, 1.0, 9.0, 0.16, 0.08, 0, "paint")
+	hull_row(FA_ST, 8, FR, 3, 0.88, 56.8, 59.2, 0.8, 0.45, 0.3, 0.04, 0, "dark")
+	hull_row(FA_ST, 8, FR, 3, 0.88, 62.8, 65.2, 0.8, 0.45, 0.3, 0.04, 0, "dark")
+	hull_row(FA_ST, 8, FR, 2, 0.5, 57.5, 64.5, 3.5, 1.8, 1.0, 0.05, 0, "dark")
+	hull_row(FA_ST, 8, FR, 4, 0.7, 57.5, 64.5, 3.5, 1.6, 0.9, 0.05, 0, "dark")
+	box("hull", T(Vector3(-12.72, -0.95, 58.6)), Vector3(0.55, 1.2, 2.2))
+	box("dark", T(Vector3(-12.68, -0.95, 63.6)), Vector3(0.45, 1.2, 1.5))
 	# aft deckhouse with its own window rows and a beacon mast
 	box("hull", T(Vector3(-0.5, 6.2, 30.0)), Vector3(6.0, 1.6, 14.0))
 	flat_row(Vector3(-3.5, 6.2, 24.0), Z, Y, -X, 11, 1.1, 0.55, 0.4, 0.04, 37)
@@ -432,7 +442,7 @@ func flag_aft() -> void:
 	dish(Vector3(3.0, 6.0, 14.0), Vector3(-0.2, 1.0, 0.6), 1.8)
 	for e in [Vector3(0, 0, 0), Vector3(-6.5, 1.8, 0), Vector3(6.5, 1.8, 0), Vector3(-6.5, -1.8, 0), Vector3(6.5, -1.8, 0)]:
 		engine(e, 72.0, 78.0, 2.2, 3.4, 2.0, 1.6, 22.0)
-	lights.append([Vector3(-13.8, -1.0, 61.0), 0, 0.45])
+	lights.append([Vector3(-13.8, -1.0, 61.0), 0, 0.2])
 	lights.append([Vector3(25.2, -1.0, 59.0), 1, 0.45])
 	lights.append([Vector3(0.5, 10.1, 34.0), 2, 0.3])
 	lights.append([Vector3(0, 6.6, 60.0), 2, 0.4])
