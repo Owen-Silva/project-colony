@@ -2,7 +2,7 @@ extends SceneTree
 ## Lane v022-storage: the storage rent UI, driven through its REAL controls (cloud: tools/qa/cloud_storage_qa.sh).
 ##   godot --path . --resolution 1280x720 -s tools/qa/storage_shots.gd --no-title -- --out=shots --tag=1280x720
 ## Citizens and wage jobs on, ~4 game minutes run. Set directly (organic storage needs days of surplus): family A
-## owns a finished storage (registered, listed For rent), family B holds 300 stone with no room and rents space in
+## owns a finished storage (registered, listed For rent), family B holds 150 stone with no room and rents space in
 ## A's store. Then, with the sim paused (main's clock still applies queued commands): A's store panel (owner, space,
 ## rent, renters) and its world sign; a public storage's panel; the REAL "Rent out spare space" button is pressed
 ## (main's queue -> the sim's cit_store), and the panel, the world sign, the Overview's storage line and the People
@@ -180,8 +180,8 @@ func _setup() -> void:
 		"cap %d free %d rate %d" % [st.cap_of(_fb), st.free_of(c, _fb), st.rate_of(_fb)])
 	if _fr > 0:
 		var stone := int(Defs.Res.STONE)
-		s.colony.stock[stone] += 300
-		c.redeposit(_fr, stone, 300)
+		s.colony.stock[stone] += 150
+		c.redeposit(_fr, stone, 150)
 		ch._c = c
 		ch._snapshot(_fr)
 		st._rent(c, ch, _fr, int(c.host.cit_day()), int(s.tick))

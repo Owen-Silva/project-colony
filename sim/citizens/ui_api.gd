@@ -549,7 +549,7 @@ static func store_text(sim, bid: int) -> String:
 		lines.append("Not for rent")
 	var rs: Array = []
 	for l in st.leases_of(bid):
-		rs.append("Family %d (%d)" % [crest_of(c, int(l[0])), int(l[1])])
+		rs.append("Family %d (%d units)" % [crest_of(c, int(l[0])), int(l[1])])
 	if not rs.is_empty():
 		lines.append("Renters: %s, paying %s a day" % [", ".join(rs), _goods(st.day_rent_of(bid))])
 	return "\n".join(lines)
