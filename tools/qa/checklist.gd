@@ -1585,6 +1585,20 @@ func _gather_tile(maxr: int):
 				return t
 	return null
 
+## Nearest tile the hero can gather 1..maxr from the hero (on screen or not), no building on it; or null.
+func _gather_tile_world(maxr: int):
+	var s = main.sim
+	var h := _hero_tile()
+	for r in range(1, maxr + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.hero_step(t) != "" and main.building_at(t) == 0:
+					return t
+	return null
+
 ## A free spot for `kind` rmin..rmax tiles from the hero, its ghost corners on screen; or null.
 func _free_spot_r(kind: String, rmin: int, rmax: int):
 	var h := _hero_tile()
@@ -1672,6 +1686,12 @@ func _mouse_actions() -> void:
 	# Left hold on a gatherable tile.
 	var reach: int = mini(int(main.BREAK_REACH), int(Defs.HERO_REACH))
 	var t = _gather_tile(maxi(1, reach - 1))
+	if t == null:
+		# Setup: a citizens town's families clear the trees round the hearth, so walk to the nearest gatherable tile.
+		var far = _gather_tile_world(40)
+		if far != null:
+			await _walk_near(far, maxi(1, reach - 2), 40)
+			t = _gather_tile(maxi(1, reach - 1))
 	if t == null:
 		check("left hold", "a gatherable tile in break reach on screen", "tile within %d" % reach, "none", false, await _shot("lhold_no_tile"))
 	else:
@@ -1801,8 +1821,11 @@ func _storage_deposit(tag: String) -> void:
 		check("right click", "a storage to open%s" % tag, "a finished storage / crate", "none", false)
 		return
 	await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3)
-	if s.pack_total() == 0:
-		s.pack_add(1, 3)       # setup: 3 stone in the pack so Deposit all has something to move
+	if s.pack_total() == 0 or s.colony.room_for(Defs.Res.STONE) < s.pack_total():
+		# setup: 3 food in the pack so Deposit all has something to move. Food, not stone: this section's own
+		# /give logs+stone setup can leave the store with only the food room free (colony.room_for), where the
+		# game rightly refuses stone ("the last N spaces are kept for food").
+		s.pack_add(Defs.Res.FOOD, 3)
 		await qa.frames(2)
 	var sp = _bpoint(int(best.id))
 	if sp == null:
@@ -2250,10 +2273,14 @@ func _console_cmds() -> void:
 	check("T, typed", "/weather storm", "storm_t > 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t > 0, await _shot("con_storm"))
 	typed = await _con("/weather clear")
 	check("T, typed", "/weather clear", "storm_t 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t == 0)
-	var st0: int = int(s.colony.stock[1])
-	typed = await _con("/give stone 7")
-	check("T, typed", "/give stone 7", "stone %d -> %d" % [st0, st0 + 7], "typed '%s' stone %d" % [typed, int(s.colony.stock[1])],
-		int(s.colony.stock[1]) - st0 >= 5 and int(s.colony.stock[1]) - st0 <= 7)
+	# Iron, not stone: in a citizens world the families and the works crew haul stone into the stores all the time,
+	# so a stone count moved by more than the gift (r1: +9, +12). Nobody touches iron on day 1, so the gift is exact.
+	var ri: int = Defs.Res.IRON
+	var ir0: int = int(s.colony.stock[ri])
+	var want_i: int = mini(7, int(s.colony.room_for(ri)))
+	typed = await _con("/give iron 7")
+	check("T, typed", "/give iron 7", "iron %d -> %d" % [ir0, ir0 + want_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
+		want_i > 0 and int(s.colony.stock[ri]) - ir0 == want_i)
 	var h0 := _hero_tile()
 	var tx: int = h0.x + 12
 	typed = await _con("/tp %d %d" % [tx, h0.y])
@@ -2577,7 +2604,14 @@ func _sandbox_panels() -> void:
 				var minus: Button = qa.button("-", panel)
 				var first: Button = minus if w0 >= cap else plus
 				var second: Button = plus if first == minus else minus
-				if first == null or second == null:
+				var hc = main.hud_colony
+				if c.cit != null:
+					# Citizens world (lane bldg-crew, colony_hud._show_building): no workers - / + (families and the works
+					# crew choose their jobs); the crew box (who works here, Add crew / Move) takes the row's place.
+					var crew_on: bool = hc.crew != null and (hc.crew as Control).is_visible_in_tree()
+					check("click", "panel: no workers - / +, the crew box instead (citizens)", "no - / +, crew box visible",
+						"plus %s minus %s crew box %s" % [plus != null, minus != null, crew_on], plus == null and minus == null and crew_on)
+				elif first == null or second == null:
 					check("click", "panel workers - / + buttons", "both", "plus %s minus %s" % [plus != null, minus != null], false)
 				else:
 					await qa.click(first)
