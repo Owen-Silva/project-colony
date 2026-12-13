@@ -73,7 +73,8 @@ const Ping = preload("res://net/ping.gd")
 const Names = preload("res://sim/names.gd")
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 5                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
+const PROTO := 6                    # 6: adaptive input delay: bundles may carry "dl" (lane v021-mp-lag, MP_CONTRACT "Input delay")
+									# 3: bundles may carry "rs" (a desynced player reloads the host's world)
 									# 4: ping / pong / pings messages and "wait".pids (lane ping-list; session layer only)
 									# 5: sys / letter_no messages and the letter / letter_read PLAYER commands (lanes chat-gift,
 									#    letters: courier-carried letters replace chat; MP_CONTRACT "Letters and couriers")
