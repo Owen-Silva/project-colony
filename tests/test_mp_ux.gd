@@ -1,6 +1,6 @@
 extends RefCounted
-## Lane mp-ux: (A) Tab in multiplayer = hold for the players list (ui/tab_list.gd), tap for People; single player
-## unchanged; never while a text field has focus. (F) Q stow = one soft ui_click (quieter than a menu click), none
+## Lane mp-ux: (A) Tab in multiplayer = players list from press to release, single player = People.
+## Never show the list while typing. (F) Q stow = one soft ui_click (quieter than a menu click), none
 ## with an empty hand.
 
 const TabList = preload("res://ui/tab_list.gd")
@@ -33,74 +33,38 @@ func _main(t, tag: String):
 	m.settings.path = t.tmp_dir + "mpux_%s.cfg" % tag
 	return m
 
-## The list alone: threshold, tap vs hold, single player, a focused text field, focus loss, backtick unchanged.
+## The list alone: press and release, single player, a focused text field, focus loss, backtick unchanged.
 func scene_test_tab_hold_vs_tap(t) -> void:
 	_done()
 	var hud = Hud.new()
 	t.root.add_child(hud)
 	hud.set_status("1x")
 	var tl = hud.tab_list
-	var taps := [0]
-	tl.people_tapped.connect(func(): taps[0] += 1)
-	t.check(tl.TAB_HOLD_S >= 0.15 and tl.TAB_HOLD_S <= 0.3, "threshold ~0.2 s (%.2f)" % tl.TAB_HOLD_S)
-	t.check(not tl.is_processing(), "idle: no per-frame work")
-	# single player: main keeps Tab
-	t.check(not tl.tab_down() and tl.tab_held < 0.0 and not tl.is_processing(), "single player: Tab not taken")
-	tl.tab_up()
-	t.check(taps[0] == 0 and not tl.shown, "single player: nothing")
+	t.check(not tl.tab_down() and not tl.shown, "single player: Tab not taken, no list")
 	hud.bind_session(PingTests._six())
 	t.check(not tl.is_processing() and not tl.is_processing_input(), "multiplayer, Tab up: no per-frame work, no _input")
-	# tap: released before the threshold
-	t.check(tl.tab_down(), "multiplayer: Tab taken")
-	t.check(tl.tab_held == 0.0 and tl.is_processing() and tl.is_processing_input(), "Tab down: timing, watching the release")
-	tl._process(tl.TAB_HOLD_S - 0.05)
-	t.check(not tl.shown and not tl.visible, "under the threshold: no list")
-	hud.get_viewport().push_input(_key(KEY_TAB, false))
-	t.check(taps[0] == 1 and not tl.shown, "a tap = People once (%d)" % taps[0])
-	t.check(tl.tab_held < 0.0 and not tl.is_processing() and not tl.is_processing_input(), "after a tap: all off")
-	# a repeat press while pending does not restart the clock
-	tl.tab_down()
-	tl._process(0.15)
-	tl.tab_down()
-	t.check(is_equal_approx(tl.tab_held, 0.15), "a second press while held keeps the clock (%.2f)" % tl.tab_held)
-	# hold: past the threshold
-	tl._process(0.1)
-	t.check(tl.shown and tl.visible, "held past the threshold: the list shows")
+	t.check(tl.tab_down() and tl.shown and tl.visible, "multiplayer: Tab press shows the list immediately")
 	t.check(not tl.is_processing() and tl.is_processing_input(), "shown: no per-frame work, release watched")
 	t.check(tl.title_label.text == "Maple Hollow" and tl.rows.size() == 6, "the same list as backtick (%d rows)" % tl.rows.size())
 	var b0: int = tl.builds
-	tl._process(0.5)
-	t.check(tl.builds == b0, "held longer: no rebuild")
-	hud.get_viewport().push_input(_key(KEY_TAB, false))
-	t.check(not tl.shown and not tl.visible and taps[0] == 1, "release hides, no People (taps %d)" % taps[0])
-	t.check(not tl.is_processing() and not tl.is_processing_input() and tl.tab_held < 0.0, "after a hold: all off")
-	# exactly at the threshold = a hold
 	tl.tab_down()
-	tl._process(tl.TAB_HOLD_S)
-	t.check(tl.shown, "at the threshold: shown")
-	tl.tab_up()
-	t.check(not tl.shown and taps[0] == 1, "at the threshold: release is not a tap")
-	# window focus lost while Tab is down: no list, no People on a later release
+	t.check(tl.shown and tl.builds == b0, "a second press while held keeps the list without rebuilding")
+	hud.get_viewport().push_input(_key(KEY_TAB, false))
+	t.check(not tl.shown and not tl.visible and not tl.is_processing_input(), "Tab release hides the list")
 	tl.tab_down()
 	tl.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
-	tl.tab_up()
-	t.check(taps[0] == 1 and not tl.shown and not tl.is_processing(), "focus lost: the press is forgotten")
+	t.check(not tl.shown and not tl.is_processing_input(), "focus lost: the press is forgotten")
 	# a focused text field: neither key fires
 	var field := LineEdit.new()
 	hud.root.add_child(field)
 	field.grab_focus()
-	t.check(tl.tab_down() and tl.tab_held < 0.0 and not tl.is_processing(), "typing: Tab swallowed, no timer")
-	tl._process(1.0)
-	tl.tab_up()
-	t.check(taps[0] == 1 and not tl.shown, "typing: no list, no People")
+	t.check(tl.tab_down() and not tl.shown and not tl.is_processing_input(), "typing: Tab swallowed, no list")
 	tl._unhandled_key_input(_key(TabList.HOLD_KEY))
 	t.check(not tl.shown, "typing: backtick shows nothing")
-	# the field takes focus while Tab is down: the threshold does not show over typing
 	field.release_focus()
 	tl.tab_down()
 	field.grab_focus()
-	tl._process(0.5)
-	t.check(not tl.shown and tl.tab_held < 0.0, "focus moved into a field mid-hold: no list")
+	t.check(not tl.shown, "focus moved into a field mid-hold: no list")
 	field.release_focus()
 	field.queue_free()
 	# backtick still works on its own
@@ -120,23 +84,21 @@ func scene_test_tab_hold_vs_tap(t) -> void:
 	t.check(not tl.shown and hud.notice_box.visible, "list released: notice back")
 	hud.notice("x", "", Color(0, 0, 0, 0), 0)
 	hud.set_status("1x")
-	# backtick shown, Tab pressed and released: no People
-	tl._unhandled_key_input(_key(TabList.HOLD_KEY))
+	# each key keeps the list up when the other is released
+	hud.get_viewport().push_input(_key(TabList.HOLD_KEY))
 	tl.tab_down()
-	tl.tab_up()
-	t.check(taps[0] == 1, "Tab while the backtick list is up: no People")
-	tl.hide_list()
-	# unbinding mid-hold forgets it
+	hud.get_viewport().push_input(_key(KEY_TAB, false))
+	t.check(tl.shown, "backtick still down: Tab release keeps the list")
 	tl.tab_down()
+	hud.get_viewport().push_input(_key(TabList.HOLD_KEY, false))
+	t.check(tl.shown, "Tab still down: backtick release keeps the list")
 	hud.bind_session(null)
 	hud.set_status("1x")
-	tl.tab_up()
-	t.check(taps[0] == 1 and tl.tab_held < 0.0 and not tl.is_processing() and not tl.is_processing_input(), "back to single player: off")
+	t.check(not tl.shown and not tl.is_processing_input(), "back to single player mid-hold: off")
 	hud.queue_free()
 	_done()
 
-## Through main: single player Tab opens People on the press (unchanged); multiplayer tap opens on the release,
-## a tap with People open closes it at once, a hold shows the list and never opens People.
+## Through main: only single player toggles People. In multiplayer Tab leaves it closed or open.
 func scene_test_main_tab_people(t) -> void:
 	_done()
 	var m = _main(t, "tab")
@@ -145,30 +107,24 @@ func scene_test_main_tab_people(t) -> void:
 	m.overview.close()
 	m._input(_key(KEY_TAB))
 	m._unhandled_input(_key(KEY_TAB))
-	t.check(m.menus.open_slot() == people and m.overview.is_open(), "single player: Tab opens People on the press")
+	t.check(m.menus.open_slot() == people and m.overview.is_open() and not tl.shown, "single player: Tab opens People on the press")
 	m._input(_key(KEY_TAB, false))
 	m._unhandled_input(_key(KEY_TAB))
-	t.check(m.menus.open_slot() == -1 and not m.overview.is_open(), "single player: Tab closes it")
+	t.check(m.menus.open_slot() == -1 and not m.overview.is_open() and not tl.shown, "single player: Tab closes it")
 	m._input(_key(KEY_TAB, false))
-	t.check(tl.tab_held < 0.0 and not tl.is_processing(), "single player: the list's timer never ran")
 	m.hud.bind_session(PingTests._six())
 	m._unhandled_input(_key(KEY_TAB))
-	t.check(m.menus.open_slot() == -1 and not m.overview.is_open(), "multiplayer: nothing on the press")
-	t.check(tl.tab_held == 0.0, "multiplayer: the hold clock started")
-	tl._process(0.05)
+	t.check(tl.visible and m.menus.open_slot() == -1, "multiplayer: press shows the list alone")
 	tl._input(_key(KEY_TAB, false))
-	t.check(m.menus.open_slot() == people and m.overview.is_open(), "multiplayer tap: People opens on the release")
-	m._unhandled_input(_key(KEY_TAB))
-	t.check(m.menus.open_slot() == -1 and not m.overview.is_open() and tl.tab_held < 0.0, "multiplayer tap with People open: closes at once")
-	tl._input(_key(KEY_TAB, false))
-	t.check(m.menus.open_slot() == -1, "its release reopens nothing")
-	m._unhandled_input(_key(KEY_TAB))
-	tl._process(0.3)
-	t.check(tl.shown and m.menus.open_slot() == -1, "multiplayer hold: the list, not People")
-	tl._input(_key(KEY_TAB, false))
-	t.check(not tl.shown and m.menus.open_slot() == -1 and not m.overview.is_open(), "hold released: list gone, People never opened")
+	t.check(not tl.visible and m.menus.open_slot() == -1 and not m.overview.is_open(), "multiplayer tap: list hidden, People stayed closed")
 	m._unhandled_input(_key(KEY_TAB, true, true))
-	t.check(tl.tab_held < 0.0, "key repeat starts nothing")
+	t.check(not tl.shown, "key repeat starts nothing")
+	m._unhandled_input(_key(KEY_4))
+	t.check(m.menus.open_slot() == people and m.overview.is_open(), "multiplayer: menu key opens People")
+	m._unhandled_input(_key(KEY_TAB))
+	t.check(tl.shown and m.overview.is_open(), "multiplayer: Tab shows the list with People still open")
+	tl._input(_key(KEY_TAB, false))
+	t.check(not tl.shown and m.overview.is_open(), "multiplayer: release leaves People open")
 	m.hud.bind_session(null)
 	m.hud.set_status("1x")
 	m.queue_free()

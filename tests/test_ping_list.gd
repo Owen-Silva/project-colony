@@ -1,6 +1,6 @@
 extends RefCounted
 ## Online list with ping (lane ping-list): net/ping.gd math (smoothing, bar thresholds, wire table), the session's
-## ping round (host table out, pong in, client own row), the hold-` players list (ui/tab_list.gd: shows / hides,
+## ping round (host table out, pong in, client own row), the Tab / ` players list (ui/tab_list.gd: header, shows / hides,
 ## single player = hidden + key off, order, late mark, offline = no ping, redraws only on signals) and the Players
 ## panel's ping cells (online rows only, updated in place).
 
@@ -150,6 +150,8 @@ func scene_test_tab_list_hold(t) -> void:
 	t.check(tl.is_processing_input(), "shown: watches for the release")
 	t.check(tl.title_label.text == "Maple Hollow" and tl.count_label.text == "5/6 online",
 		"header: %s | %s" % [tl.title_label.text, tl.count_label.text])
+	t.check(tl.ping_label.text == "your ping 48 ms" and tl.ping_label.get_theme_color(&"font_color") == EUI.GOOD,
+		"client header: %s" % tl.ping_label.text)
 	var order: Array = []
 	for r in tl.list_box.get_children():
 		order.append(String(r.name))
@@ -195,6 +197,38 @@ func scene_test_tab_list_hold(t) -> void:
 	t.check(not tl.shown and tl.session == null and not tl.is_processing_unhandled_key_input(), "back to single player: off")
 	hud.queue_free()
 	_done()
+
+## A playing host has no round trip. On a server the same colony is a client, even on the server's PC.
+func scene_test_tab_list_host_and_admin(t) -> void:
+	var tl := TabList.new()
+	t.root.add_child(tl)
+	var host := FakeSession.new()
+	host.list = [_p(0, "Owen", true, true, true)]
+	tl.follow(host)
+	tl.tab_down()
+	t.check(tl.ping_label.text == "you are the host" and tl.rows[0].get_node("Ping/Ms").text == "Host",
+		"host header: %s" % tl.ping_label.text)
+	var s = Session.new()
+	s.role = "client"
+	s._srv = true
+	s._admin = true
+	s.my_pid = 0
+	s.ls.sim = load("res://sim/sim.gd").new()
+	s.ls.roster = {1: {"pid": 0}}
+	tl.follow(s)
+	tl.tab_down()
+	t.check(tl.ping_label.text == "your ping ..." and tl.rows[0].get_node("Ping/Ms").text == "...",
+		"server admin before the first ping: %s" % tl.ping_label.text)
+	for ms in [0, 63, 100, 250]:
+		s.my_ping = ms
+		s.pings_changed.emit()
+		t.check(tl.ping_label.text == "your ping %d ms" % ms and tl.ping_label.get_theme_color(&"font_color") == PingBars.color_for(ms),
+			"server admin header: %s" % tl.ping_label.text)
+		t.check(tl.rows[0].get_node("Ping/Ms").text == "%d ms" % ms and tl.rows[0].get_node("Ping/Bars").visible,
+			"server admin row: %s" % tl.rows[0].get_node("Ping/Ms").text)
+	tl.hide_list()
+	s.free()
+	tl.queue_free()
 
 func scene_test_panel_ping_cells(t) -> void:
 	_done()

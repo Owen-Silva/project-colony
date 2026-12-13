@@ -348,8 +348,6 @@ func _ready() -> void:
 	hud.prefs = prefs
 	add_child(hud)
 	hud.quit_to_title.connect(quit_to_title)
-	if hud.tab_list != null:   # lane mp-ux: a Tab tap in multiplayer (a hold shows the players list instead)
-		hud.tab_list.people_tapped.connect(func(): press_menu(menus.slot_of("people")))
 	hud.resume_pressed.connect(close_menu)
 	hud_colony = ColonyHud.new()
 	add_child(hud_colony)
@@ -1001,10 +999,9 @@ func _screen_key(e: InputEventKey) -> bool:
 			if net == null or letters_ui == null or not letters_ui.is_on() or LettersView.typing(get_viewport()):
 				return false
 			letters_ui.toggle_mailbox()
-		KEY_TAB:   # lane mp-ux: multiplayer = hold for the players list, tap (on release) for People; open People closes at once
-			var people: int = menus.slot_of("people")
-			if menus.open_slot() == people or hud.tab_list == null or not hud.tab_list.tab_down():
-				press_menu(people)
+		KEY_TAB:   # multiplayer: show the list until release, leave People alone. Single player: toggle People now.
+			if hud.tab_list == null or not hud.tab_list.tab_down():
+				press_menu(menus.slot_of("people"))
 		KEY_V: press_menu(menus.slot_of("command"))   # lane command: command mode (= menu slot 2)
 		KEY_G: press_menu(menus.slot_of("economy"))   # lane econui: economy window (= menu slot 6; locked before the charter)
 		KEY_T: open_console("")
