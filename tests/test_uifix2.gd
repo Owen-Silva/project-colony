@@ -160,7 +160,8 @@ func scene_test_catalog_fills_panel_and_fits(t) -> void:
 		_sort(cb)
 		var bottom := 0.0
 		for block: Control in cb.get_children():
-			bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)
+			if block.find_child("Heading_Defence", false, false) == null:   # lane v021-simp-build: the Defence group
+				bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)   # (last) may scroll
 			t.check(block.position.x + block.get_combined_minimum_size().x <= cb.size.x + 1,
 				"%s: a category block overflows the catalog width" % vp)
 		var ind: Control = inv.catalog_box.find_child("Heading_Industry", true, false)

@@ -176,8 +176,16 @@ func layout(step: String, scope: Control, panel: Control) -> void:
 				w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 			var room: float = n.size.x - ((16.0 if n is Button else 0.0))
 			if w > room + 2.0 and (n.clip_text or n.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING):
+				# govqa's rule: an ellipsis whose full text is one hover away (the label's or its row's tooltip) is fine
+				var tip := String(n.tooltip_text)
+				var up: Node = n.get_parent()
+				for _k in 3:
+					if tip != "" or not (up is Control):
+						break
+					tip = String(up.tooltip_text)
+					up = up.get_parent()
 				if not (n.text_overrun_behavior in [TextServer.OVERRUN_TRIM_ELLIPSIS, TextServer.OVERRUN_TRIM_WORD_ELLIPSIS]
-						and String(n.tooltip_text) != ""):
+						and tip != ""):
 					bad.append("trimmed %s '%s' needs %d px has %d" % [n.name, _short(n.text), int(w), int(room)])
 	var ov := 0
 	for i in leaves.size():
@@ -405,6 +413,9 @@ func t_picker_tower() -> void:
 	var grp := _tile_group(t)
 	check(t != null and t.is_visible_in_tree() and grp == "Defence", st, "Watchtower tile in the Defence group",
 		"group=%s" % grp)
+	if t != null:
+		inv.scroll.ensure_control_visible(t)   # the player's scroll down to the Defence group
+		await settle()
 	await shot("picker_defence")
 	layout(st, inv.panel, inv.panel)
 	if t == null:
@@ -430,8 +441,9 @@ func t_picker_tower() -> void:
 func t_picker_workshop() -> void:
 	var st := "picker arsenal"
 	var inv = main.inventory
-	await key(KEY_E)
-	await settle()
+	if not inv.is_open():
+		await key(KEY_E)
+		await settle()
 	var t: Control = fnd(inv.root, "Tile_arsenal")
 	var grp := _tile_group(t)
 	check(t != null and t.is_visible_in_tree() and grp == "Defence", st, "Arsenal tile listed in Defence (researched)",
@@ -439,6 +451,9 @@ func t_picker_workshop() -> void:
 	var sm: Control = fnd(inv.root, "Tile_steel_mill")
 	check(sm != null and sm.is_visible_in_tree() and _tile_group(sm) == "Industry", st, "Steel mill listed in Industry",
 		"group=%s" % _tile_group(sm))
+	if t != null and t.is_visible_in_tree():
+		inv.scroll.ensure_control_visible(t)
+		await settle()
 	await shot("picker_modern")
 	layout(st, inv.panel, inv.panel)
 	if t == null or not t.is_visible_in_tree():
@@ -488,9 +503,12 @@ func t_army_tabs(tag: String) -> void:
 		await shot("army_%s_%s" % [tag, name.to_lower()])
 		check(r == "" and scr.tab == i, st, "tab %s opens" % name, "press=%s tab=%d" % [r, scr.tab])
 		layout("%s/%s" % [st, name], scr.panel, scr.panel)
-		if i == ArmyScreen.T_SQUADS:
+		if i == ArmyScreen.T_SQUADS:         # the stance lines sit over the squad list (no squads: the recruit hint)
 			var help = fnd(scr, "StanceHelp")
-			check(help != null and help.is_visible_in_tree(), st, "Squads: stance help card", "found=%s" % (help != null))
+			var want: bool = not scr._my_squads().is_empty()
+			check((help != null and help.is_visible_in_tree()) == want, st,
+				"Squads: stance help card %s" % ("shown (squads)" if want else "absent (no squads yet)"),
+				"found=%s squads=%d" % [help != null, scr._my_squads().size()])
 	await key(_slot_key("army"))
 	await settle()
 
