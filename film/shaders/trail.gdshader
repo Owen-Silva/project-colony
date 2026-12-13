@@ -1,10 +1,10 @@
 // Film only. Engine exhaust trail (clean look, film-a6): a quad stretched from the engine (node origin) back along
 // the node's +Z (toward the flash behind the fleet), turned to face the camera around that axis, tapering, never
 // thinner than min_px output px. A smooth ICE gradient, white-hot at the nozzle, soft at the edges and fading to
-// nothing at the tail; length and brightness flicker per engine. Drawn as additive light (premultiplied blend,
-// alpha 0) so the compositor never outlines it. burn (0..1): the fleet running flat out after the flash.
+// nothing at the tail; length and brightness flicker per engine. Drawn as additive light (blend_add) in the
+// light-only viewport (shot_a.gd fxvp), so it is never outlined. burn (0..1): the fleet running flat out.
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled, blend_premul_alpha;
+render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled, blend_add;
 
 uniform vec4 c_core : source_color = vec4(0.93, 0.98, 0.98, 1.0);
 uniform vec4 c_mid : source_color = vec4(0.75, 0.88, 0.94, 1.0);
@@ -56,5 +56,5 @@ void fragment() {
 	col = mix(col, c_core.rgb, smoothstep(0.6, 0.85, v));
 	float inten = smoothstep(0.0, 0.32, v) * (1.0 - smoothstep(0.55, 1.0, x)) * (0.82 + 0.18 * burn);
 	ALBEDO = mix(col, haze_col.rgb, hz) * inten * (1.0 - hz * 0.6);
-	ALPHA = 0.0;
+	ALPHA = 1.0;
 }

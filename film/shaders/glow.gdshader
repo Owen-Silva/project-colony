@@ -1,10 +1,10 @@
 // Film only. Engine glow (clean look, film-a6): a camera-facing quad with a smooth white core, an ICE body and a
 // soft halo (a mild bloom), never smaller than min_px output px so distant ships stay visible as steady points.
-// Drawn as additive light (premultiplied blend with alpha 0): it brightens what is behind it and leaves the
-// layer's alpha (hull coverage) untouched, so the compositor never outlines it. burn (0..1) is the fleet
+// Drawn as additive light (blend_add) in the light-only viewport (shot_a.gd fxvp), over black hull holdouts, so
+// nearer hulls hide it and the ink compositor never outlines it. burn (0..1) is the fleet
 // opening its throttles after the flash: bigger, brighter engines.
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled, blend_premul_alpha;
+render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled, blend_add;
 
 uniform vec4 core : source_color = vec4(1.0, 0.97, 0.92, 1.0);
 uniform vec4 mid : source_color = vec4(0.93, 0.98, 0.98, 1.0);
@@ -45,5 +45,5 @@ void fragment() {
 	float halo = 1.0 - d / HALO;
 	float inten = max(body, halo * halo * (0.42 + 0.2 * burn));
 	ALBEDO = mix(col, haze_col.rgb, hz) * inten * (1.0 - hz * 0.6);
-	ALPHA = 0.0;
+	ALPHA = 1.0;
 }

@@ -61,8 +61,12 @@ var t := 0.0
 var frame := 0
 var total := 0
 var tan_half := tan(deg_to_rad(FOV * 0.5))
-var vp: SubViewport
+var vp: SubViewport              # hulls (layer 1): colour + coverage for the inked comp
 var cam: Camera3D
+var fxvp: SubViewport            # light (layer 2: glows, trails, running lights) over black hull holdouts (layer 4)
+var fxcam: Camera3D
+var fx: TextureRect
+var holdout_mat: StandardMaterial3D
 var world: Node3D
 var sky: ColorRect
 var stars                     # film/starfield.gd (Node2D)
@@ -84,6 +88,8 @@ var wall0 := 0
 
 func _ready() -> void:
 	wall0 = Time.get_ticks_msec()
+	# Black clears, so the transparent 3D views hold exactly hull colour / added light (the sky covers the window).
+	RenderingServer.set_default_clear_color(Color(0, 0, 0, 1))
 	total = int(dur * FPS)
 	t = t0
 	var up = get_node_or_null("/root/Updater")
@@ -133,10 +139,15 @@ func _build_layers() -> void:
 	flash.material = fm
 	add_child(flash)
 
+	# Two supersampled views of one 3D world. vp sees the hulls only (layer 1), so its alpha is pure hull coverage
+	# for the comp's ink. fxvp sees the light (layer 2) drawn additively over black copies of the hulls (layer 4),
+	# so engines and trails are hidden behind nearer hulls; it is added over the inked hulls and never outlined.
+	var w3 := World3D.new()
 	vp = SubViewport.new()
 	vp.size = Vector2i(lw * ss, lh * ss)
 	vp.transparent_bg = true
-	vp.own_world_3d = true
+	vp.own_world_3d = false
+	vp.world_3d = w3
 	vp.msaa_3d = Viewport.MSAA_DISABLED
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -147,8 +158,41 @@ func _build_layers() -> void:
 	cam.fov = FOV
 	cam.near = 1.0
 	cam.far = 3000.0
+	cam.cull_mask = 1
 	vp.add_child(cam)
 	cam.current = true
+
+	fxvp = SubViewport.new()
+	fxvp.size = vp.size
+	fxvp.transparent_bg = true
+	fxvp.own_world_3d = false
+	fxvp.world_3d = w3
+	fxvp.msaa_3d = Viewport.MSAA_DISABLED
+	fxvp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	fxvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(fxvp)
+	fxcam = Camera3D.new()
+	fxcam.fov = FOV
+	fxcam.near = 1.0
+	fxcam.far = 3000.0
+	fxcam.cull_mask = 2 | 4
+	fxvp.add_child(fxcam)
+	fxcam.current = true
+
+	holdout_mat = StandardMaterial3D.new()
+	holdout_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	holdout_mat.albedo_color = Color.BLACK
+	holdout_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# A black backdrop just inside the far plane: the light view's colour is then exactly the added light, whatever
+	# the viewport clears to (the project clear colour is not black).
+	var bd := MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(16000, 9000)
+	bd.mesh = bq
+	bd.material_override = holdout_mat
+	bd.position = Vector3(0, 0, -2980)
+	bd.layers = 4
+	fxcam.add_child(bd)
 
 	ships = TextureRect.new()
 	_full_rect(ships)
@@ -161,6 +205,18 @@ func _build_layers() -> void:
 	cm.set_shader_parameter("out_px", Vector2(1.0 / float(lw), 1.0 / float(lh)))
 	ships.material = cm
 	add_child(ships)
+
+	fx = TextureRect.new()
+	_full_rect(fx)
+	fx.texture = fxvp.get_texture()
+	fx.stretch_mode = TextureRect.STRETCH_SCALE
+	fx.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fx.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var xm := ShaderMaterial.new()
+	xm.shader = preload("res://film/shaders/fx_add.gdshader")
+	xm.set_shader_parameter("out_px", Vector2(1.0 / float(lw), 1.0 / float(lh)))
+	fx.material = xm
+	add_child(fx)
 
 	dust = Dust.new()
 	dust.lw = float(lw)
@@ -338,6 +394,11 @@ func _add_ship(kind: String, pos: Vector3, s: float, yaw: float, roll: float, de
 	var mi := MeshInstance3D.new()
 	mi.mesh = built[0]
 	node.add_child(mi)
+	var ho := MeshInstance3D.new()   # black stand-in in the light view, so nearer hulls hide engines behind them
+	ho.mesh = built[0]
+	ho.material_override = holdout_mat
+	ho.layers = 4
+	mi.add_child(ho)
 	for g in built[1]:
 		node.add_child(_quad(g[0], _glow_mat(float(g[1]) * s, flick)))
 	if detail:
@@ -359,6 +420,7 @@ func _quad(p: Vector3, m: ShaderMaterial) -> MeshInstance3D:
 	q.material_override = m
 	q.position = p
 	q.extra_cull_margin = 4.0
+	q.layers = 2
 	return q
 
 ## World point at distance dist along the ray through screen pixel (sx, sy) (960x540) from the camera at t=4.5.
@@ -479,6 +541,8 @@ func _place_camera(tt: float) -> void:
 	var pitch := deg_to_rad(lerpf(PITCH0, PITCH1, s))
 	var f := Vector3(sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	cam.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), pos)
+	if fxcam != null:
+		fxcam.global_transform = cam.global_transform
 
 func _flash_state(tt: float) -> Vector4:
 	# x = amt (sky flare), y = radius (px at 640 wide), z = wash, w = hull light

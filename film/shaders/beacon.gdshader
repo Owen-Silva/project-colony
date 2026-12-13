@@ -1,8 +1,8 @@
 // Film only. Blinking running light (clean look, film-a6): a soft round camera-facing dot, at least min_px output px
 // across, on for `duty` of each 1/rate s cycle. The phase comes from the light's world position, so lights blink
-// out of step. Drawn as additive light (premultiplied blend, alpha 0), so it is never outlined.
+// out of step. Drawn as additive light (blend_add) in the light-only viewport (shot_a.gd fxvp), never outlined.
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled, blend_premul_alpha;
+render_mode unshaded, cull_disabled, depth_draw_never, skip_vertex_transform, shadows_disabled, fog_disabled, blend_add;
 
 uniform vec4 col : source_color = vec4(0.79, 0.25, 0.25, 1.0);
 uniform vec4 core : source_color = vec4(1.0, 0.97, 0.92, 1.0);
@@ -33,5 +33,5 @@ void fragment() {
 	vec3 c = mix(col.rgb, core.rgb, big * (1.0 - smoothstep(0.25, 0.55, d)));
 	float inten = max(1.0 - smoothstep(0.7, 1.0, d), 0.35 * pow(max(1.0 - d / 1.5, 0.0), 2.0));
 	ALBEDO = c * inten;
-	ALPHA = 0.0;
+	ALPHA = 1.0;
 }
