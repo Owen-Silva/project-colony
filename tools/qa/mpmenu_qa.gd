@@ -374,7 +374,7 @@ func _home() -> void:
 	for i in 4:
 		if qa.button("Quit") != null:
 			return
-		var bk := qa.button("Back", main.title)
+		var bk: Button = qa.button("Back", main.title)
 		if bk == null:
 			break
 		await qa.click(bk)
@@ -385,7 +385,7 @@ func _mp_page() -> bool:
 	for i in 5:
 		if main.title.visible and main.title.current_page() == "multiplayer":
 			return true
-		var b := qa.button("Multiplayer", main.title)
+		var b: Button = qa.button("Multiplayer", main.title)
 		if b == null:
 			b = qa.button("Back", main.title)
 		if b == null:
@@ -433,7 +433,7 @@ func _pause() -> Button:
 ## The Recent list's Rejoin button; true once in the world.
 func _rejoin() -> bool:
 	await _mp_page()
-	var rb := qa.button("Rejoin", main.title, true)
+	var rb: Button = qa.button("Rejoin", main.title, true)
 	if not check("a Rejoin button", rb != null):
 		return false
 	await qa.click(rb)
