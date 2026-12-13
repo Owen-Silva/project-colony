@@ -384,7 +384,7 @@ Session layer only: no ping data ever enters the sim, the lockstep turns, `Locks
   `"late"` (bool). `ping_of(pid)`: pid 0 -> -1 (the list shows "Host"); a client's own row -> `my_ping`; else the table.
   `late_pids()`, `world_title()` (the planet name, as the title's Rejoin list). `signal pings_changed`. `close()`
   resets it all.
-- **UI:** `ui/tab_list.gd` (hold backtick / tilde, the key above Tab, which is People; multiplayer only; redraws only
+- **UI:** In multiplayer, hold Tab for the player list with ping and press 4 for People. `ui/tab_list.gd` (redraws only
   on `pings_changed` / `roster_changed` while shown), `ui/players_panel.gd` online rows (bars + ms updated in place),
   `ui/ping_bars.gd` (3 bars: green < 100 ms, yellow < 250 ms, red >= 250 ms). Tests: `tests/test_ping_list.gd`.
 

@@ -161,7 +161,7 @@ func scene_test_uifix_overview_fits_and_buildings_scroll(t) -> void:
 		_check_fits(t, "overview", Vector2(vp), ov.panel)
 		var close: Label = null
 		for l in ov.panel.find_children("*", "Label", true, false):
-			if (l as Label).text == "Tab or Esc to close":
+			if (l as Label).text == Overview.FOOTER_OFF:
 				close = l
 		t.check(close != null, "overview: no close hint")
 		if close != null:

@@ -1,6 +1,6 @@
 extends CanvasLayer
-## The People screen (lane cit-ui, plan phase 2 CIT-UI): menu slot 4 (Tab) in a world with citizens on (ui/cit_ui.gd
-## swaps it in; citizens off = the colony overview as today, which stays one click away here: "Colony overview").
+## The People screen (lane cit-ui, plan phase 2 CIT-UI) takes slot 4 with citizens on. Tab = slot 4 in single player only.
+## With citizens off, ui/cit_ui.gd restores the colony overview to slot 4. Here, "Colony overview" opens it.
 ## Families as numbered crest colours, no names (Owen 12-05: businesses get names only at the charter).
 ## Left: every family (crest, number, size, what it is busy with). Right: the picked family's card: members, home and
 ## where it stands, what each member is doing, its open project and WHY (the plan's legibility point: Owen must see
