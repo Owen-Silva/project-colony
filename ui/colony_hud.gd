@@ -836,6 +836,11 @@ void fragment() {
 """
 	return sh
 
+## v021-fixup: a world was just attached (load, new game, multiplayer join): the next refresh() re-reads the ticker
+## at once instead of waiting out TICK_POLL_MS (the row sat blank for up to ~0.75 s after a join).
+func poll_now() -> void:
+	_tick_next = 0
+
 ## Hover, an open grid or a hidden bar hold the scroll still.
 func tick_paused() -> bool:
 	return _tick_hover or grid_open() or not _tick_view.visible

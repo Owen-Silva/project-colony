@@ -1712,6 +1712,10 @@ func _attach(s, mp := false, keep := false) -> void:
 	playing = true
 	_autosave_t = 0.0
 	if cit_ui != null: cit_ui.sync()   # lane cit-ui
+	# v021-fixup: fill the top bar on the first frame in the world (view only): the 4 Hz HUD timer and the ticker's
+	# poll otherwise left the resource row blank for up to ~0.75 s after a multiplayer join.
+	_hud_timer = 0.0
+	hud_colony.poll_now()
 
 ## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).

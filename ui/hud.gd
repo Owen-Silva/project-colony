@@ -321,8 +321,13 @@ func _watch_res_bar() -> void:
 			return
 		if (_res_watch as Control).resized.is_connected(_on_res_bar_resized):
 			(_res_watch as Control).resized.disconnect(_on_res_bar_resized)
+		if (_res_watch as Control).visibility_changed.is_connected(_on_res_bar_resized):
+			(_res_watch as Control).visibility_changed.disconnect(_on_res_bar_resized)
 	_res_watch = rb
 	(rb as Control).resized.connect(_on_res_bar_resized)
+	# v021-fixup: the session is followed on the title, while the bar is hidden (no rect: the line went to the top
+	# of the screen and stayed over the bar once the world showed). Showing the bar re-places the line too.
+	(rb as Control).visibility_changed.connect(_on_res_bar_resized)
 
 ## The bar resizes when its numbers widen too: only a new bottom edge moves the line (one compare otherwise).
 func _on_res_bar_resized() -> void:
@@ -753,8 +758,9 @@ func _tick_notice() -> void:
 		_notice_until = 0
 		notice_box.visible = false
 		return
+	# v021-fixup: the pause menu (and its Options) too: the "You are ..." card drew over it; it waits under it now.
 	var hold: bool = not _status_off.is_empty() or not open_screen_rects().is_empty() \
-		or (tab_list != null and tab_list.shown)
+		or (tab_list != null and tab_list.shown) or menu_open()
 	if hold:
 		_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
 	if notice_box.visible == hold:
