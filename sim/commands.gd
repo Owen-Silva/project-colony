@@ -167,6 +167,7 @@ const SCOPE := {
 	"arms_order": PLAYER, "arms_offer": PLAYER, "arms_request": PLAYER, "arms_deal": PLAYER, "retrain": PLAYER,
 	"wall_upgrade": PLAYER, "wall_upgrade_cancel": PLAYER, "mine": PLAYER,   # v0.2.1 L11 (CommandsArmy.TYPES_V021)
 	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
+	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -196,6 +197,10 @@ static func letter_read(tick: int, ids: Array) -> Dictionary:
 const GIFTABLE := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "coal", "iron_ore"]
 
 ## SYS: a new player lands (Sim.add_player). Ignored unless pid == sim.players.size().
+## PLAYER (lane v021-sleepvote, sim/sleep_vote.gd): ready to sleep through the night (on) or not.
+static func sleep_ready(tick: int, on: bool) -> Dictionary:
+	return {"type": "sleep_ready", "tick": tick, "on": on}
+
 static func player_join(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
 	return {"type": "player_join", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}
 
