@@ -10,6 +10,8 @@ fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
+$G --headless --path . -s tools/qa/load_probe.gd > probe.log 2>&1   # which script in the UI chain fails to load
+grep -E "PROBE|SCRIPT ERROR|Parse Error|ERROR:|at: " probe.log | head -80
 bad=0
 for R in ${STORAGEQA_RES:-1280x720 1920x1080}; do
 	echo "== $R storage"
