@@ -61,12 +61,20 @@ func _click(text: String) -> bool:
 	await qa.click(button)
 	return true
 
-## New World to Host and Join a Friend, with separate player keys (--profile).
+## v0.2.1: the multiplayer page's buttons keep their old node names while their texts changed ("Join", "+ New world").
+func _click_name(nm: String) -> bool:
+	var button := qa.node(nm) as Button
+	if button == null:
+		return false
+	await qa.click(button)
+	return true
+
+## + New world (NewWorldtoHost) and Join (JoinaFriend), with separate player keys (--profile).
 func _connect_world() -> bool:
 	if not await _click("Multiplayer"):
 		return false
 	if role == "host":
-		if not await _click("New World to Host"):
+		if not await _click_name("NewWorldtoHost"):
 			return false
 		var world := qa.node("WorldName") as LineEdit
 		if world == null:
@@ -82,7 +90,7 @@ func _connect_world() -> bool:
 		if invite == null:
 			return false
 		await qa.fill(invite, FileAccess.get_file_as_string(code))
-		if not await _click("Join a Friend"):
+		if not await _click_name("JoinaFriend"):
 			return false
 	if not await qa.until(func(): return main.title.current_page() == "names" or main.playing, 60.0):
 		return false

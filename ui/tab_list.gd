@@ -1,6 +1,6 @@
 extends PanelContainer
-## Multiplayer: show the players list on Tab or backtick / tilde press, hide it on release. Tab leaves People
-## alone. Single player: no list, main.gd toggles People on the Tab press. Never show over a focused text field.
+## Multiplayer: hold Tab to show the players list, it hides on release (holding backtick / tilde works too). Tab
+## leaves People alone there. Single player: no list, main.gd toggles People on the Tab press. Never show over a focused text field.
 ## Centred under the status line and resource bar. Header: world name, my ping (or host), "n/6 online".
 ## Rows: online players (host first, then me, then by name), colour swatch, name, civ, "waiting" for late players,
 ## signal bars + "123 ms" ("Host" for a playing host). Then offline colonies, dimmed, with no ping.
@@ -11,7 +11,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const PingBars = preload("res://ui/ping_bars.gd")
 
-const HOLD_KEY := KEY_QUOTELEFT       # physical key above Tab
+const HOLD_KEY := KEY_QUOTELEFT       # backtick, the physical key above Tab: a second hold key (Tab is the main one)
 const KEY_NAME := "`"
 const TAB_KEY := KEY_TAB
 const LIST_ART := Vector2(220, 0)
