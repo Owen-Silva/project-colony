@@ -5,6 +5,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
+const Hauling = preload("res://sim/hauling.gd")
 const Art = preload("res://game/art/art.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const BreakFX = preload("res://game/break_fx.gd")
@@ -189,6 +190,63 @@ func test_hero_chop_fells_tree_view_only(t) -> void:
 	fx.advance(s, DT)
 	t.check(fx.process_usec == 0, "nothing runs when nothing is live")
 	t.check(s.state_hash() == twin.state_hash(), "the sim is untouched by the view (state hash equal)")
+	_free(r)
+
+## The trunk pile the sim drops on the felling tick stays hidden (owns_tree, ground_items' hide_trunk hook) from that
+## tick on, even before break_fx has run that frame (ground_items builds first), through the whole fall; it shows once
+## the fall has landed and main released it. The fall lies the way the pile's DIR says (its landing pose = the pile's).
+func test_trunk_pile_hidden_until_landing(t) -> void:
+	var r := _rig_with(T.FOREST)
+	if r.is_empty():
+		t.check(false, "no forest near the hero in any seed")
+		return
+	var s = r.sim
+	var fx = r.fx
+	var p: Vector2i = r.tile
+	var landed: Array = []
+	fx.felled.connect(func(tt: Vector2i, hh: int) -> void: landed.append([tt, hh]))
+	s.enqueue(Commands.gather(s.tick, p.x, p.y))
+	var felled := false
+	var owned_first := false
+	for i in 400:
+		s.step()
+		if s.world.tile(p.x, p.y) != T.FOREST:
+			felled = true
+			owned_first = fx.handle_at(p) == 0 and fx.owns_tree(p)
+			break
+		fx.advance(s, DT)
+	t.check(felled, "the hero felled the tree")
+	t.check(owned_first, "felling tick, before break_fx runs: no fall yet but the tree's work owns the tile")
+	var pl = s.colony.ground.pile_at(p.x, p.y)
+	t.check(pl != null and int(pl[Hauling.K]) == Hauling.TRUNK, "the sim dropped the trunk on the stump (%s)" % [pl])
+	fx.advance(s, DT)
+	var h: int = fx.handle_at(p)
+	t.check(h != 0 and fx.owns_tree(p), "the fall owns the tile")
+	var f = fx._handles.get(h)
+	if pl != null and f != null:
+		var d := int(pl[Hauling.DIR])
+		var want := 2 if d == 2 else (1 if d == 6 else 0)
+		var sgn_ok: bool = want != 0 or f.sgn == (-1.0 if d >= 3 and d <= 5 else 1.0)
+		t.check(f.mode == want and f.dir == d and sgn_ok, "falls the way the pile lies (dir %d: mode %d, sgn %.0f)" % [d, f.mode, f.sgn])
+	var frames := 0
+	var lost := 0
+	while landed.is_empty() and frames < 90:
+		if not fx.owns_tree(p):
+			lost += 1
+		fx.advance(s, DT)
+		frames += 1
+	t.check(not landed.is_empty() and landed[0][1] == h, "the fall landed after %d frames (felled signal)" % frames)
+	t.check(frames >= 20 and lost == 0, "owned through the whole fall (%d frames, %d not owned)" % [frames, lost])
+	if f != null:
+		var rot: float = f.main.rotation if f.main != null else 0.0
+		var sy: float = f.main.scale.y if f.main != null else 0.0
+		var flat := absf(rot - f.sgn * PI * 0.5) < 0.001 if f.mode == 0 else (absf(rot) < 0.001 and is_equal_approx(sy, 0.5 if f.mode == 1 else -0.5))
+		t.check(flat, "landed in its exact lying pose (mode %d, rot %.4f, scale y %.2f)" % [f.mode, rot, sy])
+	t.check(fx.owns_tree(p), "still owned at the landing until main releases it")
+	fx.release(h)
+	t.check(not fx.owns_tree(p), "released: the pile shows")
+	_run(fx, s, 1.0)
+	t.check(fx.fx_live() == 0 and fx.pieces_used() == 0, "all handed back (fx %d, pieces %d)" % [fx.fx_live(), fx.pieces_used()])
 	_free(r)
 
 func test_pool_caps(t) -> void:
