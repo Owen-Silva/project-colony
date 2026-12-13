@@ -116,7 +116,8 @@ func show_list() -> void:
 	visible = true
 	if is_inside_tree():
 		set_process_input(true)
-		get_viewport().gui_focus_changed.connect(_focus_changed)
+		if not get_viewport().gui_focus_changed.is_connected(_focus_changed):   # v021-fixup: repeat opens never error
+			get_viewport().gui_focus_changed.connect(_focus_changed)
 
 func hide_list() -> void:
 	if not shown:
@@ -125,7 +126,8 @@ func hide_list() -> void:
 	visible = false
 	if is_inside_tree():
 		set_process_input(false)
-		get_viewport().gui_focus_changed.disconnect(_focus_changed)
+		if get_viewport().gui_focus_changed.is_connected(_focus_changed):      # shown before it entered the tree
+			get_viewport().gui_focus_changed.disconnect(_focus_changed)
 	_held.clear()
 	if _live():
 		if session.has_signal("pings_changed") and session.pings_changed.is_connected(rebuild):
