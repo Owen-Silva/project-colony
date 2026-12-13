@@ -33,6 +33,8 @@ const COLONIST_VISION := 14           # tiles
 const ARMY_VISION := COLONIST_VISION  # tiles: my own army units (foot, riders, vehicles) see like colonists (lane world-fog)
 const BUILDING_VISION := 12           # tiles from the building's edge (half its footprint is added)
 const KIND_VISION := {"campfire": 16}  # per-kind override of BUILDING_VISION (later: watchtowers)
+const COURIER_VISION := 6            # tiles: a courier on the road reveals a strip along its path (v0.21, sender only)
+const COURIER_STRIDE := 4             # couriers re-checked every 4 ticks (a courier crosses a 4-tile cell in >= 64)
 const AGENT_STRIDE := 8               # each colonist's cell is checked every 8 ticks (round robin; < 1 cell of walking)
 const SWEEP_TICKS := 15               # buildings / gone colonists reconciled this often (when ids changed)
 const OLD_SAVE_COLONY_REVEAL := 64    # tiles revealed round the colony when a save has no exploration data
@@ -68,6 +70,7 @@ var seen := {}        # chunk key -> {tile key: terrain id} last-seen diffs of r
 var hero_src := Vector3i(-1, -1, 0)   # registered (cell x, cell y, radius tiles); x -1 = none
 var src_a := {}       # colonist id -> Vector3i(cell x, cell y, radius)
 var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
+var src_k := {}       # courier id -> Vector3i(cell x, cell y, radius): this player's couriers on the road (v0.21)
 var src_c := {}       # army unit row -> Vector3i(cell x, cell y, radius): this player's own units in the field (lane world-fog)
 ## lane world-fog2: army sources are stamped once per occupied cell, not once per unit (a marching block puts a dozen
 ## units in each cell, so most cell steps only move a unit between two cells that stay lit). counts then holds, per
@@ -206,6 +209,8 @@ func step(sim) -> void:
 	var army = sim.get("army")
 	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), sim.tick % AGENT_STRIDE, AGENT_STRIDE)
+	if sim.tick % COURIER_STRIDE == 0:
+		_sync_couriers(sim)
 	if sim.tick % SWEEP_TICKS == 0:
 		_sweep(sim, false)
 	if not _before.is_empty():
@@ -219,6 +224,7 @@ func reveal_now(sim) -> void:
 	var army = sim.get("army")
 	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), 0, 1)
+	_sync_couriers(sim)
 	_sweep(sim, true)
 	_settle(sim.world)
 
@@ -247,6 +253,45 @@ func _sync_agent(a: Dictionary) -> void:
 	var c := Vector3i(cx, cy, COLONIST_VISION)
 	_move(old, c)
 	src_a[a.id] = c
+
+## v0.21: the acting player's couriers (letters, either leg) are vision sources at the tile they stand on
+## (Letters.tile_at, integer ticks), so the sender's map fills in along the road there and back; another player's
+## couriers never touch this map. A courier that is gone (home, killed, restart) drops its source.
+func _sync_couriers(sim) -> void:
+	var lt = sim.get("letters")
+	if lt == null:
+		if not src_k.is_empty():
+			for id in src_k.keys():
+				_move(src_k[id], Vector3i(-1, -1, 0))
+			src_k.clear()
+		return
+	var pid = sim.get("_acting")
+	var me := int(pid) if pid != null else 0
+	var tick: int = sim.tick
+	var n := 0
+	for c in lt.couriers:
+		if int(c.pid) != me:
+			continue
+		n += 1
+		var id := int(c.id)
+		var t: Vector2i = lt.tile_at(c, tick)
+		var cc := Vector3i(posmod(t.x, Defs.WORLD_W) / CELL, clampi(t.y, 0, Defs.WORLD_H - 1) / CELL, COURIER_VISION)
+		var old = src_k.get(id)
+		if old == null:
+			old = Vector3i(-1, -1, 0)
+		elif old == cc:
+			continue
+		_move(old, cc)
+		src_k[id] = cc
+	if src_k.size() > n:
+		var have := {}
+		for c in lt.couriers:
+			if int(c.pid) == me:
+				have[int(c.id)] = true
+		for id in src_k.keys():
+			if not have.has(id):
+				_move(src_k[id], Vector3i(-1, -1, 0))
+				src_k.erase(id)
 
 ## The army faction whose units are this explore's sources: the player acting now (Sim enters each player before
 ## its explore.step; one player = pid 0).
@@ -704,7 +749,8 @@ func canonical() -> Array:
 			ssum += hash([tk, seen[ck][tk]])
 	return [masks.size(), msum, live.size(), counts.size(), ssum, hero_src, src_a.size(), src_b.size(),
 		JSON.stringify(waypoints), wp_next] + ([] if ko_auto else ["ko_off"]) \
-		+ ([] if src_c.is_empty() else ["army", src_c.size()])   # lane qol-wp / world-fog: defaults = old hash shape
+		+ ([] if src_c.is_empty() else ["army", src_c.size()]) \
+		+ ([] if src_k.is_empty() else ["courier", src_k.size()])   # lane qol-wp / world-fog / v0.21: defaults = old hash shape
 
 static func _b64(a: PackedInt64Array) -> String:
 	if a.is_empty():
@@ -747,6 +793,8 @@ func to_dict() -> Dictionary:
 		src.append_array(PackedInt64Array([1, id, src_b[id].x, src_b[id].y, src_b[id].z]))
 	for u in src_c:                     # lane world-fog: army unit rows (type 2)
 		src.append_array(PackedInt64Array([2, u, src_c[u].x, src_c[u].y, src_c[u].z]))
+	for id in src_k:                    # v0.21: courier ids (type 3)
+		src.append_array(PackedInt64Array([3, id, src_k[id].x, src_k[id].y, src_k[id].z]))
 	var wps: Array = []
 	for w in waypoints:
 		wps.append(w.duplicate())
@@ -788,6 +836,8 @@ func load_dict(sim, d: Dictionary) -> void:
 				var c := Vector3i(src[i + 2], src[i + 3], src[i + 4])
 				if src[i] == 0:
 					src_a[src[i + 1]] = c
+				elif src[i] == 3:
+					src_k[src[i + 1]] = c
 				elif src[i] == 2:
 					src_c[src[i + 1]] = c
 					_amove(Vector3i(-1, -1, 0), c)
