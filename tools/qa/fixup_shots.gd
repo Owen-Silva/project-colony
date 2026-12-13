@@ -125,7 +125,12 @@ func _step_join() -> void:
 		n += 1
 	check("5e resource row filled right after the join", n <= 4 and not hc.tick_shown.is_empty(),
 		"frames %d goods %d" % [n, hc.tick_shown.size()])
-	await shot("join_first_frames")
+	# The title fades out over the first frames: the row must already be up (and drawn) the frame it is gone.
+	ok = await qa.until(func(): return not main.title.visible, 10.0)
+	check("5e the row is up the frame the title is gone", ok and not hc.tick_shown.is_empty()
+		and hc._tick_view != null and hc._tick_view.is_visible_in_tree(),
+		"title_gone=%s goods %d" % [str(ok), hc.tick_shown.size()])
+	await shot("join_row")
 	# 5d: the "You are" card, then the pause menu over it.
 	ok = await qa.until(_card_up, 8.0)
 	check("5d 'You are' card shows after the join", ok, "'%s'" % String(main.hud.notice_text))
