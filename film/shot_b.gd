@@ -48,10 +48,11 @@ const T_CHILD := [6.6, 10.4]
 const T_POINT := 10.5
 const T_OLD := [10.9, 14.0]
 const T_UP := [14.7, 18.6]           # he holds the point, then the camera drifts up his arm, past the treetops
-const T_SKY := [15.8, 17.6]          # the night sky dissolves in over the world, top rows first
+const T_SKY := [15.8, 17.6]          # the night sky sweeps in over the world, a narrow dithered front top-down
 const T_END := 20.4                  # ~2.8 s on the sky and the brightest star
 const DRIFT := Vector2(24.0, -118.0) # world px the camera rises over T_UP (along his arm: up, a little right)
 const SLIDE := 16.0                  # sky px the sky settles by as the camera rises (slow parallax)
+const SKY_BAND := 0.12               # the sky's dissolve front: dithered band height, as a fraction of the frame
 
 # lamp posts along the street (foot, vs the wreck foot), and one at the stern by the engines
 const LAMPS := [Vector2(-2, 30), Vector2(-34, 10), Vector2(-112, 10), Vector2(-190, 10), Vector2(-268, 10), Vector2(-346, 10)]
@@ -239,6 +240,7 @@ func _ready() -> void:
 	skm.shader = SkyShader
 	skm.set_shader_parameter("top", float(SkyB.ORG.y))
 	skm.set_shader_parameter("rows", float(SkyB.FH))
+	skm.set_shader_parameter("band", SKY_BAND)
 	sky_spr.material = skm
 	sky_layer.add_child(sky_spr)
 	for arm in [3, 4, 2]:
@@ -824,7 +826,7 @@ func late() -> void:
 	# fade from black
 	black.color.a = 1.0 if skip < 0 else clampf(1.0 - (t - 0.1) / (T_FADE - 0.1), 0.0, 1.0)
 
-## The last beat: the sky dissolves in (Bayer, top rows first) while the camera rises, settling by a few sky px
+## The last beat: the sky sweeps in from the top behind a narrow Bayer-dithered front while the camera rises, settling by a few sky px
 ## along his arm's line as it does; the brightest star sits on that line and twinkles.
 func _sky(t: float) -> void:
 	var k := 0.0 if skip < 0 else smoothstep(T_SKY[0], T_SKY[1], t)
@@ -834,12 +836,17 @@ func _sky(t: float) -> void:
 	var e := smoothstep(T_SKY[0] - 0.2, T_END - 1.0, t)
 	var off := (DRIFT.normalized() * SLIDE * SkyB.S * (1.0 - e)).round()
 	sky_spr.position = -Vector2(SkyB.ORG) * SkyB.S + off
+	# the front's centre runs from just above the frame to just below it, so it lands mid-frame at k = 0.5 (B_5)
+	var front := lerpf(-SKY_BAND * 0.5 - 0.01, 1.0 + SKY_BAND * 0.5 + 0.01, k)
 	var skm := sky_spr.material as ShaderMaterial
-	skm.set_shader_parameter("k", k)
+	skm.set_shader_parameter("front", front)
+	skm.set_shader_parameter("top", -sky_spr.position.y / SkyB.S)
 	skm.set_shader_parameter("t", t)
-	star_spr.visible = k >= 0.42
 	star_spr.texture = star_frames[[0, 1, 0, 2][int(t / 0.35) % 4]]
 	star_spr.position = Vector2(SkyB.STAR - Vector2i(SkyB.STAR_C, SkyB.STAR_C)) * SkyB.S + off
+	# the star lights once the band has fully passed it (it sits on solid sky, never inside the dither)
+	var star_low := (star_spr.position.y + (SkyB.STAR_C * 2 + 1) * SkyB.S) / float(SkyB.FH * SkyB.S)
+	star_spr.visible = front - SKY_BAND * 0.5 >= star_low
 
 func _smoke(t: float) -> void:
 	smoke.items.clear()
