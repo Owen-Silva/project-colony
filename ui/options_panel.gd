@@ -1,6 +1,6 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume, Sounds (opens the
+## Rows: Display (v021-simp-title: Windowed / Borderless fullscreen / Fullscreen; F11 flips it), FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume, Sounds (opens the
 ## Sound page: Master, Music and each sound group, a slider + on/off each; lane sfx), Done alerts (one switch per kind),
 ## Death waypoint, "Title screen" design picker, Credits (the music credits, folded) + Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
@@ -24,6 +24,7 @@ var show_design_picker := true:
 		if _design_row:
 			_design_row.visible = v
 
+var display_option: OptionButton  # v021-simp-title: Settings.WINDOW_MODES, in order
 var fps_option: OptionButton
 var vsync_check: CheckButton
 var music_slider: HSlider
@@ -78,6 +79,14 @@ func _ready() -> void:
 	GameTheme.set_font(title, 2)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
+
+	display_option = OptionButton.new()
+	display_option.name = "Display"
+	for n in Settings.WINDOW_MODE_NAMES:
+		display_option.add_item(n)
+	display_option.tooltip_text = "Windowed: a normal window. Borderless fullscreen: fills the screen, quick to Alt+Tab. Fullscreen: the screen is the game's alone. F11 switches."
+	display_option.item_selected.connect(_on_display)
+	v.add_child(_row("Display", display_option))
 
 	fps_option = OptionButton.new()
 	fps_option.name = "FpsCap"
@@ -189,6 +198,7 @@ func _ready() -> void:
 	v.add_child(dh)
 	_main_page = v
 	_build_sound_page(m)
+	_wire_keys(display_option)
 	_wire_keys(fps_option)
 	_wire_keys(design_option)
 	_refresh()
@@ -243,7 +253,7 @@ func _on_option_key(ev: InputEvent, o: OptionButton) -> void:
 func _input(ev: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
-	for o: OptionButton in [fps_option, design_option]:
+	for o: OptionButton in [display_option, fps_option, design_option]:
 		if o == null or not o.get_popup().visible:
 			continue
 		var pop := o.get_popup()
@@ -272,9 +282,11 @@ func open() -> void:
 	if sound_page != null and sound_page.visible:
 		show_sound_page(false)
 	show_credits(false)
+	if settings != null and settings.has_signal("window_mode_changed") and not settings.window_mode_changed.is_connected(_sync_display):
+		settings.window_mode_changed.connect(_sync_display)   # F11 while the panel is open
 	_refresh()
-	if fps_option:
-		fps_option.grab_focus()
+	if display_option:
+		display_option.grab_focus()
 
 func _refresh() -> void:
 	if fps_option == null:
@@ -284,6 +296,7 @@ func _refresh() -> void:
 	vsync_check.set_pressed_no_signal(bool(settings.vsync) if settings != null else false)
 	_vsync_text()
 	fps_option.disabled = settings == null
+	_sync_display()
 	vsync_check.disabled = settings == null
 	music_slider.set_value_no_signal(int(settings.music_volume) if settings != null else 70)
 	music_slider.editable = settings != null
@@ -310,6 +323,19 @@ func _current_design() -> String:
 	if id == "" or not _design_ids.has(id):
 		id = HomeLoader.default_design()
 	return id
+
+## The Display picker shows the saved mode (settings.window_mode).
+func _sync_display() -> void:
+	if display_option == null:
+		return
+	var has: bool = settings != null and "window_mode" in settings
+	display_option.select(maxi(0, Settings.WINDOW_MODES.find(String(settings.window_mode))) if has else 1)
+	display_option.disabled = not has
+
+func _on_display(i: int) -> void:
+	if settings == null or not settings.has_method("set_window_mode"):
+		return
+	settings.set_window_mode(String(Settings.WINDOW_MODES[clampi(i, 0, Settings.WINDOW_MODES.size() - 1)]))
 
 func _on_fps(i: int) -> void:
 	if settings == null:

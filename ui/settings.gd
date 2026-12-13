@@ -1,6 +1,8 @@
 extends RefCounted
 ## Player settings, persisted to user://settings.cfg. Not part of the sim.
 
+signal window_mode_changed   # Options > Display or F11 changed window_mode (the Options picker follows)
+
 const PATH := "user://settings.cfg"
 const VERSION := 2                    # 2 = lane sfx: master + per-group sound volume and mute (v1 sfx_volume -> ui)
 const FPS_CAPS := [0, 60, 120, 144]   # 0 = uncapped
@@ -148,6 +150,17 @@ func set_window_mode(m: String) -> void:
 		last_full = m
 	apply_window_mode()
 	save_cfg()
+	window_mode_changed.emit()
+
+## The fullscreen shortcut: F11 (no Ctrl/Alt/Meta), or Alt+Enter. Presses only, no key repeat.
+static func is_fullscreen_key(e: InputEvent) -> bool:
+	if not (e is InputEventKey) or not e.pressed or e.echo:
+		return false
+	var k := e as InputEventKey
+	var code := k.physical_keycode if k.physical_keycode != KEY_NONE else k.keycode
+	if code == KEY_F11:
+		return not (k.ctrl_pressed or k.alt_pressed or k.meta_pressed)
+	return (code == KEY_ENTER or code == KEY_KP_ENTER) and k.alt_pressed and not (k.ctrl_pressed or k.meta_pressed or k.shift_pressed)
 
 ## F11 / Alt+Enter: Windowed <-> the last fullscreen kind; saved.
 func toggle_fullscreen() -> void:

@@ -238,6 +238,8 @@ func _ready() -> void:
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
+	if Settings.boot_window_mode():   # v021-simp-title: the saved Display mode, real launches only (never harnesses/tests)
+		settings.apply_window_mode()
 	prefs = UiPrefs.new()
 	prefs.load_cfg()
 	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)
@@ -855,6 +857,10 @@ func _key(k: Key) -> bool:
 
 ## Every key and mouse button state is tracked from events (so focus changes and tests behave the same).
 func _input(e: InputEvent) -> void:
+	if Settings.is_fullscreen_key(e):   # v021-simp-title: F11 / Alt+Enter, on the title and in game
+		settings.toggle_fullscreen()
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey and not e.echo:
 		_held[e.physical_keycode] = e.pressed
 	elif e is InputEventMouseButton and not e.pressed:
