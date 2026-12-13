@@ -109,7 +109,11 @@ func apply() -> void:
 ## (harnesses, tests, tools), no user args after `--` (bench, shots, --no-title, servers); a harness opts in with
 ## WINDOW_OPT_IN.
 static func boot_window_mode() -> bool:
-	return boot_window_mode_for(DisplayServer.get_name(), Array(OS.get_cmdline_args()), Array(OS.get_cmdline_user_args()))
+	var user := Array(OS.get_cmdline_user_args())
+	var ml := Engine.get_main_loop()
+	if ml != null and ml.get_script() != null and not user.has(WINDOW_OPT_IN):
+		return false                     # a -s harness / test script owns the SceneTree: never a real launch
+	return boot_window_mode_for(DisplayServer.get_name(), Array(OS.get_cmdline_args()), user)
 
 static func boot_window_mode_for(display: String, args: Array, user_args: Array) -> bool:
 	if display == "headless":
