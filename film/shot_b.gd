@@ -25,6 +25,7 @@ const SkyB = preload("res://film/sky_b.gd")
 const SkyShader = preload("res://film/b_sky.gdshader")
 const Ground = preload("res://film/ground_b.gd")
 const DecorShader = preload("res://film/b_decor.gdshader")
+const ObjShaderB = preload("res://film/b_objects.gdshader")
 
 const SEED := 20261227
 const ZOOM_WIDE := 3.0
@@ -74,7 +75,7 @@ const EDGES := [
 	["well", [Vector2i(2, 2), Vector2i(1, 2)]],
 	["house", [Vector2i(10, 3), Vector2i(10, 4), Vector2i(11, 2)]],
 	["house", [Vector2i(0, 4), Vector2i(-1, 4), Vector2i(1, 4)]],
-	["house", [Vector2i(11, -5), Vector2i(11, -6), Vector2i(12, -4)]],
+	["house", [Vector2i(9, -7), Vector2i(10, -7), Vector2i(8, -7)]],   # B_1's top-right corner, above the two-shot
 ]
 
 class Late extends Node:
@@ -573,8 +574,7 @@ func _build_props() -> void:
 	ground_spr.name = "FilmGround"
 	ground_spr.centered = false
 	ground_spr.texture = ImageTexture.create_from_image(Ground.decal(_ground_ok))
-	m.world_root.add_child(ground_spr)
-	m.world_root.move_child(ground_spr, m.chunks.get_index() + 1)
+	_ground_slot()
 	print("SHOT_B ground decal %d ms" % (Time.get_ticks_msec() - t0))
 	decor_mat = ShaderMaterial.new()
 	decor_mat.shader = DecorShader
@@ -664,6 +664,24 @@ func _kid_path(t: float) -> Array:
 	var x := lerpf(229.0, Props.SEAT_KID + 2.0, (t - 4.7) / (T_KID_SIT - 4.7))
 	return [x, Props.top_y(x) + 1.0, "walk"]
 
+## The ground decal sits right over the terrain: after the chunks AND after the chunk renderer's TerrainView sprite
+## (the off-screen terrain viewport, inserted just after the chunks), under the objects, the decor and the y-sort.
+func _ground_slot() -> void:
+	var wr: Node = m.world_root
+	if ground_spr.get_parent() != wr:
+		if ground_spr.get_parent() != null:
+			ground_spr.get_parent().remove_child(ground_spr)
+		wr.add_child(ground_spr)
+	var after: Node = m.chunks
+	var tv = m.chunks.get("_tview")
+	if tv is Node and is_instance_valid(tv) and tv.get_parent() == wr and tv.get_index() > after.get_index():
+		after = tv
+	var gi := ground_spr.get_index()
+	var ai := after.get_index()
+	if gi == ai + 1:
+		return
+	wr.move_child(ground_spr, ai if gi < ai else ai + 1)
+
 ## After main has drawn its frame state: place the props, hide the HUD and the hero, lights, smoke, speech.
 func late() -> void:
 	if m == null or stage < 2:
@@ -678,13 +696,14 @@ func late() -> void:
 	props.position = origin
 	smoke.position = Vector2.ZERO
 	if ground_spr != null and is_instance_valid(ground_spr):
-		if ground_spr.get_parent() != m.world_root:
-			ground_spr.get_parent().remove_child(ground_spr)
-			m.world_root.add_child(ground_spr)
-		if ground_spr.get_index() != m.chunks.get_index() + 1:
-			m.world_root.move_child(ground_spr, m.chunks.get_index() + 1)
+		_ground_slot()
 		ground_spr.position = origin + Vector2(Ground.L0, Ground.T0)
-	# the game's grass decor (tufts, flowers): darker, so the pale tufts sit in the grass instead of floating on it
+	# the game's grass tufts (y-sorted object rows): the film copy of the objects shader darkens them, so the pale
+	# tufts sit in the grass instead of floating on it; the flat decor (flowers, ground shadows) gets decor_mat
+	if m.objects != null and "mat" in m.objects:
+		var om = m.objects.mat
+		if om is ShaderMaterial and om.shader != ObjShaderB:
+			om.shader = ObjShaderB
 	if decor_mat != null and m.objects != null and "_live" in m.objects:
 		for e in m.objects._live.values():
 			var dc = e.get("decor") if e is Dictionary else null
