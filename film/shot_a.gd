@@ -41,9 +41,9 @@ const FLAG_S := 2.6          # the flagship is the biggest thing in frame
 const ARKA_POS := Vector3(50, -7, -140)
 const ARKA_YAW := 10.0
 const ARKA_S := 1.25
-const ARKB_SCREEN := Vector3(800, 215, 340)   # laid out on screen (960x540 px, distance) from the camera at t=4.5
+const ARKB_SCREEN := Vector3(735, 214, 340)   # laid out on screen (960x540 px, distance) from the camera at t=4.5
 const ARKB_YAW := -4.0
-const ARKB_S := 1.35
+const ARKB_S := 1.5
 const OURS_POS := Vector3(16, -3.5, -2)
 
 var px := 2
@@ -365,9 +365,9 @@ func _build_fleet() -> void:
 	var fy := deg_to_rad(FLAG_YAW)
 	var flag := _add_ship("flag_fore", FLAG_POS, FLAG_S, fy, 0.0, true, 0, null, 0.08)
 	_add_ship("flag_aft", Vector3.ZERO, 1.0, 0.0, 0.0, true, 0, flag, 0.08)
-	_escorts(FLAG_POS, fy, [["corvette", Vector3(-14, 46, -150), 0.03, 0.05, 0, 1.2],
-		["corvette", Vector3(-26, -32, -60), -0.02, -0.06, 1, 1.2], ["corvette", Vector3(-48, 4, 70), 0.04, 0.08, 2, 1.2],
-		["corvette", Vector3(-30, -30, 140), -0.03, -0.04, 3, 1.2]])
+	_escorts(FLAG_POS, fy, [["corvette", Vector3(-30, 34, -150), 0.03, 0.05, 0, 1.6],
+		["corvette", Vector3(-36, -30, -80), -0.02, -0.06, 1, 1.6], ["corvette", Vector3(-40, -34, 40), 0.04, 0.08, 2, 1.6],
+		["corvette", Vector3(-30, -30, 170), -0.03, -0.04, 3, 1.6]])
 	# Ark A, the Wheel: two habitat rings turning slowly
 	var ay := deg_to_rad(ARKA_YAW)
 	var arka := _add_ship("ark_a", ARKA_POS, ARKA_S, ay, 0.0, true, 0, null, 0.08)
@@ -377,20 +377,20 @@ func _build_fleet() -> void:
 		arka.add_child(sp)
 		_add_ship("ark_ring", Vector3.ZERO, 1.0, 0.0, 0.0, true, int(r[2]), sp)
 		spinners.append([sp, float(r[1]), float(r[2])])
-	_escorts(ARKA_POS, ay, [["shuttle", Vector3(-20, 22, -10), 0.05, 0.1, 0], ["shuttle", Vector3(-22, -16, 4), -0.03, -0.08, 0],
-		["corvette", Vector3(-24, -18, 36), 0.02, 0.06, 1, 1.0], ["hauler", Vector3(6, 22, 20), -0.03, -0.05, 2, 0.8]])
+	_escorts(ARKA_POS, ay, [["corvette", Vector3(-18, 16, -30), 0.05, 0.1, 0, 1.0], ["shuttle", Vector3(-8, 12, 44), -0.03, -0.05, 1],
+		["shuttle", Vector3(-20, -15, -8), -0.03, -0.08, 0], ["corvette", Vector3(-12, -12, 40), 0.02, 0.06, 1, 1.0]])
 	# Ark B, the Stack
 	var by := deg_to_rad(ARKB_YAW)
 	var bpos := _at_screen(ARKB_SCREEN.x, ARKB_SCREEN.y, ARKB_SCREEN.z)
 	_add_ship("ark_b", bpos, ARKB_S, by, 0.0, true, 0, null, 0.08)
-	_escorts(bpos, by, [["shuttle", Vector3(-30, 14, -50), 0.04, 0.08, 0], ["shuttle", Vector3(-24, -16, -14), -0.03, -0.06, 0],
-		["hauler", Vector3(-40, -10, 30), 0.02, 0.05, 1, 0.8], ["corvette", Vector3(-10, 20, 40), -0.02, -0.08, 2, 1.0]])
+	_escorts(bpos, by, [["shuttle", Vector3(-30, 14, -50), 0.04, 0.08, 0], ["shuttle", Vector3(-24, -22, -14), -0.03, -0.06, 0],
+		["corvette", Vector3(-30, -24, 34), 0.02, 0.05, 1, 1.0], ["corvette", Vector3(-10, 22, 40), -0.02, -0.08, 2, 1.0]])
 	# ours, closest to camera
 	_add_ship("ours", OURS_POS, 1.0, 0.0, 0.0, true, 0, null, 0.15)
 	# a third capital far off, fading into the nebula
 	_add_ship("ark_b", _at_screen(870, 80, 950), 1.5, deg_to_rad(-2.0), 0.0, true, 0, null, 0.08)
-	# two mid-distance pairs (a hauler with a shuttle tucked in beside it)
-	for m in [[560, 232, 430, 6.0, Vector3(-6, 6, -10)], [140, 440, 230, 7.0, Vector3(-5, -5, 8)]]:
+	# one mid-distance pair (a hauler with a shuttle tucked in beside it)
+	for m in [[560, 232, 430, 6.0, Vector3(-6, 6, -10)]]:
 		var p := _at_screen(float(m[0]), float(m[1]), float(m[2]))
 		var yaw := deg_to_rad(float(m[3]))
 		_add_ship("hauler", p, 1.0, yaw, 0.04 * sin(float(m[1])), true, 1, null, 0.12)
@@ -399,7 +399,7 @@ func _build_fleet() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40
 	var lanes := [[Vector2(420, 190), Vector2(680, 175), 6], [Vector2(720, 120), Vector2(950, 150), 5],
-		[Vector2(800, 275), Vector2(950, 290), 3], [Vector2(230, 365), Vector2(390, 380), 4],
+		[Vector2(800, 275), Vector2(950, 290), 3], [Vector2(470, 290), Vector2(640, 310), 5],
 		[Vector2(300, 20), Vector2(600, 28), 3]]
 	for ln in lanes:
 		var a: Vector2 = ln[0]
