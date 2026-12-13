@@ -47,6 +47,15 @@ const ICON_ART := 14                 # art px: class icon height on a button
 const QUEUE_ROWS := 16               # == Arms.QUEUE_CAP
 const FAMILY_CLOTH := [Color("#b5452f"), Color("#3f6f9a"), Color("#5f8a3a"), Color("#8a4f9a"), Color("#c07a2a"), Color("#2f7f7a")]
 const STANCE_NAMES := ["Hold fire", "Defensive", "Aggressive"]
+## Lane v021-simp-build: one plain line per stance (sim/army/army.gd _think: target pick and leash by stance).
+const STANCE_HELP := [
+	"Hold fire: starts no fights and stays put. It only attacks a target you order it to.",
+	"Defensive: fights enemies that come into reach and chases only a short way. New squads start here.",
+	"Aggressive: goes after any enemy it can see and chases a long way.",
+]
+const ARMS_HOWTO := "How to: add an order below. Your arms workshops make it into the armoury, and new recruits take their kit from there."
+const ARMS_SHOP_KINDS := ["arms_factory", "arsenal", "smithy"]   # newest first: Place arms workshop offers the best unlocked one
+const EUI = preload("res://ui/econ/econ_ui.gd")                    # the gov / people screens' card and note look
 const SHIELD_NAMES := ["", "grace period", "offline shield", "just back"]
 const WOUND_NAMES := ["", "wounded", "badly wounded"]
 
@@ -244,6 +253,7 @@ func _refresh(force: bool) -> void:
 	if not _open or sim == null:
 		return
 	refreshes += 1
+	_sync_tabs()
 	var sig := _signature()
 	if not force and sig == _sig:
 		_sync_market(false)
@@ -251,6 +261,50 @@ func _refresh(force: bool) -> void:
 	_sig = sig
 	_rebuild()
 	_sync_market(force)
+
+## Lane v021-simp-build: Supply shows once I have a squad or a turret; Relations once another player is in the world.
+## A hidden tab that was open falls back to Recruit.
+func _sync_tabs() -> void:
+	var show := {T_SUPPLY: _supply_has_rows(), T_RELATIONS: _relations_has_rows()}
+	for i in show:
+		var b := tab_buttons[i] as Button
+		if b.visible != bool(show[i]):
+			b.visible = bool(show[i])
+		if not show[i] and tab == i:
+			tab = T_RECRUIT
+			for k in tab_buttons.size():
+				(tab_buttons[k] as Button).set_pressed_no_signal(k == tab)
+			_sig = -1
+
+func _supply_has_rows() -> bool:
+	if not _my_squads().is_empty():
+		return true
+	var a = _army()
+	var sup = a.get("supply") if a != null else null
+	if sup != null:
+		for key in sup._tu_keys:
+			if sup.row_pid(key) == me:
+				return true
+	return false
+
+func _relations_has_rows() -> bool:
+	return sim != null and sim.get("relations") != null and sim.players.size() > 1
+
+## A help block in the econ kit's card (the parchment well the gov / people screens group with), muted lines.
+func _help_card(lines: Array, node_name: String) -> VBoxContainer:
+	var v := EUI.card(body)
+	v.get_parent().name = node_name
+	for t in lines:
+		var l := _wrap(v, String(t), DIM)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return v
+
+## The arms workshop "Place arms workshop" offers: the newest unlocked of ARMS_SHOP_KINDS, else the Smithy.
+func _arms_shop_kind() -> String:
+	for k in ARMS_SHOP_KINDS:
+		if _locked(String(Defs.bdef(k).get("tech", ""))) == "":
+			return k
+	return "smithy"
 
 ## The arms market panel keeps its own signature (offers, requests, bids, deals, its form): cheap when unchanged.
 func _sync_market(force: bool) -> void:
@@ -338,6 +392,8 @@ func _signature() -> int:
 			h = _mix(h, ar.total(Arms.Arms.LANDMINE) if ar != null else -1)
 		T_ARMS:
 			h = _mix(h, _ord_item * 7919 + _ord_n * 31 + _ord_keep)
+			for k in ARMS_SHOP_KINDS:            # Place arms workshop: its lock / kind follow research
+				h = _mix(h, int(_locked(String(Defs.bdef(k).get("tech", ""))) != ""))
 			var ar = CA.arms_of(c)
 			if ar != null:
 				for v in ar.stock:
@@ -577,6 +633,7 @@ func _build_squads() -> void:
 	var all := _small_button(top, "Select all", Vector2.ZERO)
 	all.name = "SelectAll"
 	all.pressed.connect(_on_select.bind(sqs.duplicate()))
+	_help_card(STANCE_HELP, "StanceHelp")
 	_build_pick_row()
 	var c = _colony()
 	var sq = a.squads
@@ -611,6 +668,7 @@ func _build_squads() -> void:
 			b.toggle_mode = true
 			b.button_group = stg
 			b.set_pressed_no_signal(int(sq.stance[s]) == k)
+			b.tooltip_text = STANCE_HELP[k]
 			b.pressed.connect(_on_set.bind(s, "stance", k))
 		_gap(pr, 4)
 		var sb := _small_button(pr, "Select", Vector2.ZERO)
@@ -885,6 +943,7 @@ static func _item_title(item: int) -> String:
 func _build_arms() -> void:
 	var c = _colony()
 	var ar = CA.arms_of(c)
+	_help_card([ARMS_HOWTO], "ArmsHowTo")
 	# Armoury: stock by grade.
 	_head(body, "Armoury")
 	var any := false
@@ -1011,7 +1070,16 @@ func _build_arms() -> void:
 	var shops := _arms_shops()
 	_head(body, "Workshops (%d)" % shops.size())
 	if shops.is_empty():
-		_label(body, "No arms workshops yet.", DIM)
+		var row := _hbox(body)
+		row.name = "NoShops"
+		_label(row, "No arms workshops yet.", DIM)
+		var kind := _arms_shop_kind()
+		var lock := _locked(String(Defs.bdef(kind).get("tech", "")))
+		_label(row, lock if lock != "" else "%s  %s" % [String(Defs.bdef(kind).get("name", kind)), _cost_text(Defs.bdef(kind).get("cost", {}))], WARN if lock != "" else DIM)
+		var pb := _small_button(row, "Place arms workshop", Vector2.ZERO)
+		pb.name = "PlaceArmsShop"
+		pb.disabled = lock != ""
+		pb.pressed.connect(_on_place.bind(kind))
 	for bd in shops:
 		var r := _hbox(body)
 		r.name = "Shop_%d" % int(bd.id)
