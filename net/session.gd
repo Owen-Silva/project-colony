@@ -71,6 +71,8 @@ const Commands = preload("res://sim/commands.gd")
 const DevBuild = preload("res://game/dev_build.gd")   # lane dev-channel: dev builds only meet the same dev build
 const Ping = preload("res://net/ping.gd")
 const Names = preload("res://sim/names.gd")
+const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: shown_planet / clean_text (static only)
+const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
 const PROTO := 6                    # 6: adaptive input delay: bundles may carry "dl" (lane v021-mp-lag, MP_CONTRACT "Input delay")
@@ -108,6 +110,8 @@ var mp_path := ""                   # host, tests/tools: mp.json's path ("" = fr
 var players_path := ""              # host, before MP-NET: user://mp/players_<id>.json (gives the world id; moved in)
 var wm = WorldMp.new()              # host: the world's mp.json (code, key -> pid, bans)
 var my_civ := ""
+var world_name := ""                # host, set before start_host: the world's meta planet_name (sent in every welcome as
+									# "world"); client: the welcome's "world" ("" = an older host: world_title() falls back)
 var my_pid := -1                    # client: my colony (from the welcome)
 var claim := ""                     # client: a claim code to send in the hello (move my colony to this PC), or ""
 var clock_override := -1            # tests: the host's unix time for claims (-1 = the real clock)
@@ -563,6 +567,8 @@ func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> voi
 	var w := {"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}
 	if invite != "":   # a claim or link: the joiner never typed the invite code (the title's Rejoin list keeps it)
 		w["code"] = invite
+	if world_name != "":   # lane v021-names: the host's world name (meta planet_name), so every guest shows the same one
+		w["world"] = world_name
 	if server:   # (normal hosting: neither field)
 		w["server"] = true
 		if pid == 0:
@@ -992,8 +998,9 @@ func ping_of(pid: int) -> int:
 	return int(_pings.get(pid, -1))
 
 ## The world's name for lists (the planet name, as the title's Rejoin list shows it), "" before a world is attached.
+## Lane v021-names: the host's meta name (world_name; a guest's comes from the welcome), the seed's name only when none.
 func world_title() -> String:
-	return Names.planet_name(int(ls.sim.seed)) if ls.sim != null else ""
+	return WorldStore.shown_planet(world_name, int(ls.sim.seed)) if ls.sim != null else ""
 
 ## Pids the world is waiting for right now (the host's "Waiting for ..." line).
 func late_pids() -> Array:
@@ -1261,6 +1268,7 @@ func _poll_client() -> void:
 					code = String(m.code)
 				_srv = bool(m.get("server", false))
 				_admin = bool(m.get("admin", false))
+				world_name = WorldStore.clean_text(String(m.get("world", ""))).left(WORLD_NAME_MAX) if m.get("world") is String else ""
 				_say("Downloading the world...")
 			"admin_info":   # (server mode, the admin: what the host's player list shows)
 				_admin_info = m.duplicate(true)
@@ -1553,6 +1561,8 @@ func close() -> void:
 	_peers.clear()
 	if _ws != null:
 		_ws.close()
+	if role == "client":   # lane v021-names: a guest forgets the host's world name (a host keeps what it was given)
+		world_name = ""
 	role = ""
 	_pings.clear()
 	_late = []

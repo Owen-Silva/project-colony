@@ -2032,8 +2032,9 @@ func _on_attached(sim, first: bool) -> void:
 	if first and String(n.get("role")) == "client" and _join_claim != null:
 		_join_claim.text = ""                    # a claim code works once: never send it again
 	if first and String(n.get("role")) == "client":
-		_joined = {"code": String(n.get("code")), "world": _sim_world(sim), "host": _sim_host(sim)}
-		MpRecent.add(String(n.get("code")), _sim_world(sim), _sim_host(sim), Session.url_from_args(), -1, recent_path)
+		var wname := _net_world(n, sim)   # lane v021-names: the host's world name from the welcome, not the seed's
+		_joined = {"code": String(n.get("code")), "world": wname, "host": _sim_host(sim)}
+		MpRecent.add(String(n.get("code")), wname, _sim_host(sim), Session.url_from_args(), -1, recent_path)
 
 func _on_ended(why: String) -> void:
 	_net_wr = null
@@ -2048,6 +2049,15 @@ static func _sim_world(sim) -> String:
 	if sim == null or sim.get("seed") == null:
 		return ""
 	return Names.planet_name(int(sim.seed))
+
+## Lane v021-names: a joined world's name for Recent: the session's world_title() (the host's meta name from the
+## welcome; the seed's name only when the host sent none), else the seed's name (a session double without it).
+static func _net_world(n, sim) -> String:
+	if n != null and n.has_method("world_title"):
+		var w := String(n.world_title())
+		if w != "":
+			return w
+	return _sim_world(sim)
 
 static func _sim_host(sim) -> String:
 	if sim == null or not (sim.get("players") is Array) or (sim.players as Array).is_empty():

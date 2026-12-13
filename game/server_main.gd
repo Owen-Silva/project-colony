@@ -21,6 +21,7 @@ const Commands = preload("res://sim/commands.gd")
 const Settings = preload("res://ui/settings.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-J2: the jobs setting on a load
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
+const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: shown_planet (the meta name in every welcome)
 
 const READY_LINE := "COLONY SERVER READY port=%d world=%s code=%s"
 const EXIT_OK := 0
@@ -129,6 +130,7 @@ func start() -> int:
 	if "server" in net:
 		net.server = true
 	net.players_path = "user://mp/players_%s.json" % world_id
+	net.world_name = WorldStore.shown_planet(meta.get("planet_name"), int(sim.seed))   # lane v021-names: the meta name in every welcome
 	net.mp_path = store.world_dir(world_id) + "mp.json"   # next to the world's save (= main.host_world)
 	if String(main.mp_key) != "":
 		net.key_override = main.mp_key
