@@ -32,6 +32,21 @@ var advice: Array = []       # 2 Labels
 
 func build() -> void:
 	GameTheme.set_sep(self, 3)
+	# v021-simp-econ: the Advisor line comes first (it tells the player what to do), then the numbers.
+	var ac := EUI.card(self)
+	ac.get_parent().name = "Advisor"
+	var ah := EUI.hbox(ac, 4)
+	var av := EUI.vbox(ah, 1)
+	var at := EUI.label(av, "Advisor")
+	at.add_theme_color_override(&"font_color", P.BRASS[1])
+	var al := EUI.vbox(ah, 1)
+	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i in 2:
+		var l := EUI.cell(al, "", 60)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		advice.append(l)
+
 	for r in 2:
 		var row := EUI.hbox(self, 4)
 		for i in 4:
@@ -66,18 +81,6 @@ func build() -> void:
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		news_rows.append({"row": row, "when": w, "text": t})
 
-	var ac := EUI.card(self)
-	var ah := EUI.hbox(ac, 4)
-	var av := EUI.vbox(ah, 1)
-	var at := EUI.label(av, "Advisor")
-	at.add_theme_color_override(&"font_color", P.BRASS[1])
-	var al := EUI.vbox(ah, 1)
-	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for i in 2:
-		var l := EUI.cell(al, "", 60)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.mouse_filter = Control.MOUSE_FILTER_PASS
-		advice.append(l)
 
 ## One headline plaque: [title ... arrow change] over [VALUE (2x) ... sub note].
 func _plaque(parent: Control, def: Array) -> void:

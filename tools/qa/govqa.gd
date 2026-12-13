@@ -1157,6 +1157,16 @@ func econ_pass() -> void:
 	for p in es.PAGES:
 		var id := String(p[0])
 		var before := String(es._status_text)
+		# v021-simp-econ: Exchange / Businesses / Officials tabs show only once they hold something. Setup, not a
+		# bypass: list a stock first (hook 5, the same seed e_exchange used), then a tab still hidden must be empty.
+		if id == "exchange" and not es.tab_shown(id):
+			print("GOVQA exchange %s" % _seed_listing())
+			await ff(4)
+		if not es.tab_shown(id):
+			var has: bool = EUI.tab_has_content(_snap(), id) and es.source.layer_running(id)
+			check(not has, "econ " + id, "Tab " + id, "hidden only while the page has nothing in it",
+				"hidden, content=%s" % str(has), await shot("econ_hidden_" + id))
+			continue
 		await econ_page(id)
 		# G9: a page's message never stays on the next page
 		if before != "" and id != String(es.PAGES[0][0]):

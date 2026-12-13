@@ -133,6 +133,35 @@ static func trend_color(v: int, good_up: bool = true) -> Color:
 		return P.UI_TEXT
 	return GOOD if (v > 0) == good_up else BAD
 
+## v021-simp-econ: tabs that appear only once there is something in them (Owen 12-12, simplicity review fix 10).
+const CONTENT_TABS := ["business", "exchange", "officials"]
+
+## True when the page `id` has something to show in `snap` (pages not in CONTENT_TABS always do). Cheap: run on
+## the window's open and on its snapshot refresh only.
+##   exchange: at least one listed stock (before that the exchange is still forming; nothing to trade);
+##   business: at least one company (private or state, any status but a free slot). The first ones are founded by
+##     the sim itself (sim/econ/entry.gd, from the end of charter quarter 1), so the tab never locks a door shut;
+##   officials: an official in office, or a shortlisted candidate to hire (the page's Hire is the only door to one).
+static func tab_has_content(snap: Dictionary, id: String) -> bool:
+	match id:
+		"exchange":
+			var ex: Dictionary = snap.get("exch", {})
+			return bool(ex.get("open", false)) and ((ex.get("stocks", []) as Array).size() > 0 or int(ex.get("listed", 0)) > 0)
+		"business":
+			for v in (snap.get("firms", {}) as Dictionary).get("status", []):
+				if int(v) != DE.FS_FREE:
+					return true
+			return false
+		"officials":
+			var o: Dictionary = snap.get("officials", {})
+			if not (o.get("candidates", []) as Array).is_empty():
+				return true
+			for r in o.get("roles", []):
+				if bool((r as Dictionary).get("filled", false)):
+					return true
+			return false
+	return true
+
 ## "Charter year 3, day 5": the economy's own calendar, counted from the charter (a charter year is DE.YEAR_DAYS
 ## world days). No hour: the world clock in the top bar is the one clock.
 static func date_text(snap: Dictionary) -> String:
