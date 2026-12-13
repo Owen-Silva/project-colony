@@ -197,6 +197,7 @@ func _look(sim, tag: String, look: Array, keep: bool) -> bool:
 	await _wait(2.5)
 	await RenderingServer.frame_post_draw
 	_grab(tag, "standing", p)
+	var floor0 := _floor_id(p)
 	var key := Defs.tkey(p.x, p.y)
 	main._enq(Commands.gather(sim.tick, p.x, p.y))      # the player's chop order: the sim works it in main's step
 	var fell_ms := -1
@@ -236,6 +237,7 @@ func _look(sim, tag: String, look: Array, keep: bool) -> bool:
 				_fails.append("%s: no TRUNK pile on the stump after the felling" % tag)
 			_grab(tag, "fall_000", p)
 			_shade_note(tag, "fall_000")
+			_floor_note(tag, "fall_000", p, floor0)
 			last = now
 			continue
 		if land_f < 0:
@@ -267,6 +269,7 @@ func _look(sim, tag: String, look: Array, keep: bool) -> bool:
 		_fails.append("%s: the fall never landed" % tag)
 	else:
 		_check(tag, land_f, gap_after, fall_frames, keep)
+		_floor_note(tag, "after", p, floor0)
 	main._enq(Commands.gather(sim.tick, -1, 0))
 	_save(tag)
 	await _wait(0.5)
@@ -303,6 +306,20 @@ func _shade_note(tag: String, label: String) -> void:
 		print("TREEFALL SHADE %s world_root order: %s" % [tag, " < ".join(order)])
 	if label == "fall_000" and stand < 0.67:
 		_fails.append("%s: the standing tree's ground shadow is not drawn as the fall starts (%s)" % [tag, recs])
+
+## The terrain shader's ground material under tile p (main.chunks.id_map: what its chunk is built from).
+func _floor_id(p: Vector2i) -> int:
+	var n := Defs.CHUNK_SIZE
+	var ids: PackedByteArray = main.chunks.id_map(Vector2i(floori(float(p.x) / n), floori(float(p.y) / n)))
+	return int(ids[(posmod(p.y, n) + 1) * (n + 2) + posmod(p.x, n) + 1])
+
+## The stump keeps its tree's forest floor: the ground under the felled tile is the material it was standing.
+func _floor_note(tag: String, label: String, p: Vector2i, floor0: int) -> void:
+	var now_id := _floor_id(p)
+	print("TREEFALL FLOOR %s %s: tile %s terrain %d, ground material %d (standing %d)" % [tag, label, p, \
+			int(sim.world.tile(p.x, p.y)), now_id, floor0])
+	if now_id != floor0:
+		_fails.append("%s: the ground under the tree changed at %s (material %d -> %d)" % [tag, label, floor0, now_id])
 
 func _drawn_after() -> bool:
 	for e in _hide_log:

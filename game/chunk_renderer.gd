@@ -766,6 +766,7 @@ func id_map(k: Vector2i) -> PackedByteArray:
 			ids.append(w[row + n - 1])
 			ids.append_array(c.slice(row, row + n))
 			ids.append(e[row])
+	_stump_floor(ids)
 	var deep := _deep_mask(k, ids)
 	if not (planet == null or planet.gen1):
 		ids = _mat_ids(k, ids)
@@ -774,6 +775,15 @@ func id_map(k: Vector2i) -> PackedByteArray:
 			if deep[i] != 0:
 				ids[i] |= 128   # terrain.gdshader deep_at: bit 7 = deep ocean (material ids stay < 128)
 	return ids
+
+## A stump stands on its tree's forest floor (lane v021-treefall2): the ground stays until the stump is dug out (or
+## regrows into the tree), instead of flipping to grass in the felling frame, under the tree that has only begun to
+## tip. Native finds, so a map with no stump costs one scan.
+static func _stump_floor(ids: PackedByteArray) -> void:
+	var j := ids.find(Defs.Terrain.STUMP)
+	while j >= 0:
+		ids[j] = Defs.Terrain.FOREST
+		j = ids.find(Defs.Terrain.STUMP, j + 1)
 
 ## OCEANS (gen 2): 1 on each water tile of the 34x34 map that is deep ocean (world_gen.ocean_deep_rect), else 0;
 ## empty when there is none (gen 1, or no water in the map). Baked once per chunk fill, like the ids.

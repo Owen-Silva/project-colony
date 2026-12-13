@@ -9,6 +9,7 @@ const Hauling = preload("res://sim/hauling.gd")
 const Art = preload("res://game/art/art.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const BreakFX = preload("res://game/break_fx.gd")
+const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const T = Defs.Terrain
 const DT := 1.0 / 30.0
 
@@ -237,8 +238,8 @@ func test_trunk_pile_hidden_until_landing(t) -> void:
 		var foot := Vector2(p.x * Defs.TILE_PX + sp[1].x, p.y * Defs.TILE_PX + sp[1].y)
 		var o := Vector2(fx.art.origins.get(sname, Vector2i.ZERO))
 		var at_foot: bool = not sd.is_empty() and sd[0][1].position.is_equal_approx(Vector2(fx._near_x(foot.x), foot.y) - o)
-		t.check(f.shadow == sname and not sd.is_empty() and sd[0][0] == sname and sd[0][3] == 1.0 and at_foot,
-				"the fall starts on the standing tree's own ground shadow, full, at its foot (%s: %s)" % [sname, sd])
+		t.check(f.shadow == sname and sd.size() == 1 and sd[0][0] == sname and sd[0][3] == 1.0 and at_foot,
+				"the fall starts on the standing tree's own ground shadow, full, at its foot, no lying one yet (%s: %s)" % [sname, sd])
 	var frames := 0
 	var lost := 0
 	while landed.is_empty() and frames < 90:
@@ -263,6 +264,17 @@ func test_trunk_pile_hidden_until_landing(t) -> void:
 	_run(fx, s, 1.0)
 	t.check(fx.fx_live() == 0 and fx.pieces_used() == 0, "all handed back (fx %d, pieces %d)" % [fx.fx_live(), fx.pieces_used()])
 	_free(r)
+
+## A stump stands on its tree's forest floor: the terrain shader's id map draws STUMP as FOREST, so the ground does not
+## flip to grass under a tree that has only begun to fall (it changes when the stump is dug out).
+func test_stump_keeps_forest_floor(t) -> void:
+	var ids := PackedByteArray([T.GRASS, T.STUMP, T.FOREST, T.WATER, T.STUMP, T.STUMP, T.BUSH])
+	ChunkRenderer._stump_floor(ids)
+	t.check(ids == PackedByteArray([T.GRASS, T.FOREST, T.FOREST, T.WATER, T.FOREST, T.FOREST, T.BUSH]),
+			"every stump drawn on the forest floor, nothing else touched (%s)" % [ids])
+	var none := PackedByteArray([T.GRASS, T.SAND])
+	ChunkRenderer._stump_floor(none)
+	t.check(none == PackedByteArray([T.GRASS, T.SAND]), "a map with no stump is unchanged")
 
 func test_pool_caps(t) -> void:
 	var r := _rig(11)

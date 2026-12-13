@@ -23,7 +23,7 @@ for M in base bio; do
 	[ "$M" = bio ] && EXTRA="--worldgen=2"
 	timeout 900 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/treefall_shots.gd -- --no-title $EXTRA --seed=$S --mode=$M --out=shots/$M > shots_godot_$M.log 2>&1
 	echo "pass $M exit $?"
-	grep -E "TREEFALL (mode|LOOK|NOTE|ASSERT|SHADE|PASS|SHOTS|[a-z]+_[a-c] felled)|SCRIPT ERROR|Parse Error|ERROR:|at: " shots_godot_$M.log | head -90
+	grep -E "TREEFALL (mode|LOOK|NOTE|ASSERT|SHADE|FLOOR|PASS|SHOTS|[a-z]+_[a-c] felled)|SCRIPT ERROR|Parse Error|ERROR:|at: " shots_godot_$M.log | head -130
 	grep -q "TREEFALL PASS OK $M" shots_godot_$M.log || OK=0
 	grep -q "SCRIPT ERROR\|Parse Error" shots_godot_$M.log && OK=0
 	for f in shots/$M/*.png; do [ -e "$f" ] && mv "$f" "shots/$(basename "$f")"; done

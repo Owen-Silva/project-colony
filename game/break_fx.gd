@@ -983,7 +983,9 @@ func shade_draws() -> Array:
 	return out
 
 func _shadow_rec(out: Array, name: String, foot: Vector2, a: float) -> void:
-	var st := 0.0 if a <= 0.0 else (0.34 if a < 0.34 else (0.67 if a < 0.67 else 1.0))
+	# the nearest third, not the next one up: the lying trunk's shadow is not on the ground from the first frame while
+	# the tree still stands upright, and the standing one stays full until the tree has visibly tipped
+	var st := 0.0 if a < 0.17 else (0.34 if a < 0.5 else (0.67 if a < 0.84 else 1.0))
 	if st <= 0.0:
 		return
 	var r := Rect2(art.regions.get(name, Rect2i()))
