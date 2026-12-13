@@ -298,6 +298,8 @@ func handover() -> void:
 		bounty_closed(id)
 	_siting = PackedInt32Array()
 	_evq = PackedInt32Array()
+	if hh.stores != null:          # lane v022-storage: every good is the town's now, so storage leases end
+		hh.stores.on_charter(self)
 	chartered = true
 	log_line("The town signed its charter: the families' goods went to the public stores, paid for in money")
 
@@ -1359,6 +1361,8 @@ func apply_command(cmd: Dictionary) -> String:
 		return host.cit_set_staff(int(cmd.get("id", 0)), int(cmd.get("n", 0)))
 	if t == "cit_post":            # lane crew-work: Owen puts a crew member at a public building (0 = back to auto)
 		return host.cit_set_post(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))
+	if t == "cit_store":           # lane v022-storage (default 5): Owen lists a public store's spare room for rent
+		return hh.st().list_public(self, int(cmd.get("id", 0)), bool(cmd.get("on", false)))
 	if chartered:
 		var no := _charter_refusal(t, str(cmd.get("name", cmd.get("op", ""))))
 		if no != "":

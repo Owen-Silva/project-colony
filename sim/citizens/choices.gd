@@ -99,6 +99,8 @@ func review(c, h: int, tick: int) -> int:
 		_snapshot(h)
 		_needs(-1)
 		_values()
+	if c.jobs_on and not c.chartered:   # v0.2.2 storage (lane v022-storage): own stores, rent paid, room rented
+		c.hh.st().review(c, self, h, tick)
 	if pon:
 		pt = c._lap(16, pt)
 	var made := _work_pass(tick)
@@ -136,6 +138,8 @@ func review_phase(c, h: int, tick: int, ph: int) -> int:
 		1:
 			if c.hh.housing != null:
 				c.hh.housing.review(c, self, h, tick)
+			if not c.chartered:           # lane v022-storage (phased reviews run with jobs on only)
+				c.hh.st().review(c, self, h, tick)
 			nx = 2
 		2:
 			_work_pass(tick)
@@ -781,6 +785,13 @@ func _choose_project(tick: int) -> bool:
 	# a food or workshop project is waiting on.
 	if home_bid != 0 and _store_full_job(tick):
 		return _start(DC.FAMILY_DEPOT, "the town's storage is full", tick)
+	# v0.2.2 storage (lane v022-storage, default 1): a family with many goods and no room for them (over its pantry,
+	# its own stores and its rented space), holding the cost and finding no cheaper rent in reach, builds its own store
+	# near home; its goods go there first. Ahead of the limit like the town-full depot (it needs nothing from the market).
+	if _c.jobs_on and not _c.chartered and home_bid != 0:
+		var sk: String = _c.hh.st().build_kind(_c, self, hid, tick)
+		if sk != "":
+			return _start(sk, "its own storage for its goods", tick)
 	if limit_hit and home_bid != 0 and beds >= want and _c.own_kind_count("farm") + _c.own_kind_count("forager") > 0 \
 			and _c.short_days[FOOD] < DC.SHORT_DAYS_FOR_BUILD:
 		return false        # (the starvation guard and a food business for food short days running skip the limit)
