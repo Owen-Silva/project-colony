@@ -21,7 +21,7 @@ const Art = preload("res://game/art/art.gd")
 const Props = preload("res://film/props_b.gd")
 const Prewarm = preload("res://game/prewarm.gd")
 const MoonShader = preload("res://film/b_moon.gdshader")
-const Sky = preload("res://film/sky_b.gd")
+const SkyB = preload("res://film/sky_b.gd")
 const SkyShader = preload("res://film/b_sky.gdshader")
 const Ground = preload("res://film/ground_b.gd")
 const DecorShader = preload("res://film/b_decor.gdshader")
@@ -231,22 +231,22 @@ func _ready() -> void:
 	add_child(sky_layer)
 	sky_spr = Sprite2D.new()
 	sky_spr.centered = false
-	sky_spr.texture = ImageTexture.create_from_image(Sky.sky())
+	sky_spr.texture = ImageTexture.create_from_image(SkyB.sky())
 	sky_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sky_spr.scale = Vector2(Sky.S, Sky.S)
+	sky_spr.scale = Vector2(SkyB.S, SkyB.S)
 	var skm := ShaderMaterial.new()
 	skm.shader = SkyShader
-	skm.set_shader_parameter("top", float(Sky.ORG.y))
-	skm.set_shader_parameter("rows", float(Sky.FH))
+	skm.set_shader_parameter("top", float(SkyB.ORG.y))
+	skm.set_shader_parameter("rows", float(SkyB.FH))
 	sky_spr.material = skm
 	sky_layer.add_child(sky_spr)
 	for arm in [3, 4, 2]:
-		star_frames.append(ImageTexture.create_from_image(Sky.star(arm)))
+		star_frames.append(ImageTexture.create_from_image(SkyB.star(arm)))
 	star_spr = Sprite2D.new()
 	star_spr.centered = false
 	star_spr.texture = star_frames[0]
 	star_spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	star_spr.scale = Vector2(Sky.S, Sky.S)
+	star_spr.scale = Vector2(SkyB.S, SkyB.S)
 	star_spr.visible = false
 	sky_layer.add_child(star_spr)
 	# fireflies: spread over the grass round the wreck and the village edge (local px vs the wreck foot)
@@ -813,14 +813,14 @@ func _sky(t: float) -> void:
 	if k <= 0.0:
 		return
 	var e := smoothstep(T_SKY[0] - 0.2, T_END - 1.0, t)
-	var off := (DRIFT.normalized() * SLIDE * Sky.S * (1.0 - e)).round()
-	sky_spr.position = -Vector2(Sky.ORG) * Sky.S + off
+	var off := (DRIFT.normalized() * SLIDE * SkyB.S * (1.0 - e)).round()
+	sky_spr.position = -Vector2(SkyB.ORG) * SkyB.S + off
 	var skm := sky_spr.material as ShaderMaterial
 	skm.set_shader_parameter("k", k)
 	skm.set_shader_parameter("t", t)
 	star_spr.visible = k >= 0.42
 	star_spr.texture = star_frames[[0, 1, 0, 2][int(t / 0.35) % 4]]
-	star_spr.position = Vector2(Sky.STAR - Vector2i(Sky.STAR_C, Sky.STAR_C)) * Sky.S + off
+	star_spr.position = Vector2(SkyB.STAR - Vector2i(SkyB.STAR_C, SkyB.STAR_C)) * SkyB.S + off
 
 func _smoke(t: float) -> void:
 	smoke.items.clear()
