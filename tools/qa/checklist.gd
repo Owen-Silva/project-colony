@@ -1516,6 +1516,26 @@ func _setup_cmd(line: String) -> void:
 	main.console.submit(line)
 	await qa.frames(3)
 
+func _pause_sim() -> void:
+	if not main.sim.paused:
+		await qa.tap(KEY_P)
+		await _until(func(): return main.sim.paused, 2.0)
+	await qa.frames(2)
+
+## Setup: /tp the hero to a free tile 0..maxr rings from t (nearest first) and wait till it is there. False = none free.
+func _tp_near(t: Vector2i, maxr: int) -> bool:
+	var s = main.sim
+	for r in range(0, maxr + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var q := Vector2i(posmod(t.x + dx, Defs.WORLD_W), t.y + dy)
+				if s.hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
+					await _setup_cmd("/tp %d %d" % [q.x, q.y])
+					return await _until(func(): return _hero_tile() == q, 2.0)
+	return false
+
 func _unpause() -> void:
 	if main.sim.paused:
 		await qa.tap(KEY_P)
@@ -1688,9 +1708,10 @@ func _mouse_actions() -> void:
 	var t = _gather_tile(maxi(1, reach - 1))
 	if t == null:
 		# Setup: a citizens town's families clear the trees round the hearth, so walk to the nearest gatherable tile.
+		# /tp beside it (setup; r2: the greedy WASD walk stuck on the lake shore at 1280 and 1366).
 		var far = _gather_tile_world(40)
-		if far != null:
-			await _walk_near(far, maxi(1, reach - 2), 40)
+		if far != null and await _tp_near(far, maxi(1, reach - 2)):
+			await _until(func(): return _gather_tile(maxi(1, reach - 1)) != null, 2.0)
 			t = _gather_tile(maxi(1, reach - 1))
 	if t == null:
 		check("left hold", "a gatherable tile in break reach on screen", "tile within %d" % reach, "none", false, await _shot("lhold_no_tile"))
@@ -1721,7 +1742,8 @@ func _mouse_actions() -> void:
 	else:
 		var hp0: int = int(cr.hp)
 		var cid: int = int(cr.id)
-		await _walk_near(Vector2i(int(cr.x) / Defs.SUB, int(cr.y) / Defs.SUB), 1)
+		# Setup: /tp beside the grazer (r2 1366: a fleeing grazer outran the greedy WASD chase, hp never dropped).
+		await _tp_near(Vector2i(int(cr.x) / Defs.SUB, int(cr.y) / Defs.SUB), 1)
 		var hit := false
 		var t0: float = qa.real_s()
 		var pressed := false
@@ -1739,12 +1761,12 @@ func _mouse_actions() -> void:
 			await qa.wait(0.15)
 			var cn = s.creatures.by_id(cid)
 			if cn != null and maxi(absi(Defs.wrap_dx(int(cn.x) / Defs.SUB, _hero_tile().x)), absi(int(cn.y) / Defs.SUB - _hero_tile().y)) > 1:
-				await _walk_near(Vector2i(int(cn.x) / Defs.SUB, int(cn.y) / Defs.SUB), 1, 2)
+				await _tp_near(Vector2i(int(cn.x) / Defs.SUB, int(cn.y) / Defs.SUB), 1)
 		if pressed:
 			await qa.release()
 		var c3 = s.creatures.by_id(cid)
 		check("left click", "left hold on a grazer attacks it", "its hp drops below %d (or it dies) within 8 s" % hp0,
-			"hp %s, left_mode was attack, creature_at %d" % [str(c3.hp) if c3 != null else "dead/gone", main._attack_click_id], hit,
+			"grazer %d hp %s, left_mode was attack, creature_at %d" % [cid, str(c3.hp) if c3 != null else "dead/gone", main._attack_click_id], hit,
 			await _shot("attack"))
 	# Right click places the building in hand; right hold + move keeps placing; left hold on a site cancels it.
 	await _setup_cmd("/give logs 200")
@@ -1956,6 +1978,11 @@ func _orders() -> void:
 					vis.append(int(a.id))
 				elif priv == 0:
 					priv = int(a.id)
+	# Setup: pause (P, the real key) while clicking people. The works crew walk all the time, and on the CI's software
+	# renderer (a few frames a second at 1920) a colonist moved off the point between reading it and the press (r2:
+	# plain click, Shift+click and the box all missed a walker). Selection works the same paused; the orders below
+	# run unpaused.
+	await _pause_sim()
 	var cit_on: bool = sel.cit_view != null and main.sim.colony.cit != null
 	if cit_on and priv != 0:
 		var pp = _agent_sp(_agent_by_id(priv))
@@ -1974,6 +2001,7 @@ func _orders() -> void:
 				crew += 1
 		check("-", "selectable colonists (works crew) on screen for orders", ">= 1", "0 on screen, %d selectable of %d" % [crew,
 			s.colony.agents.size()], false, await _shot("orders_none"))
+		await _unpause()
 		main._set_zoom(z0)
 		return
 	# Click a colonist (one a plain press would select: not standing on a tree / own building in reach).
@@ -2042,8 +2070,10 @@ func _orders() -> void:
 			await qa.frames(3)
 	if not sel.selected.has(id1):
 		check("-", "a selected colonist for the orders", "selected", "none", false)
+		await _unpause()
 		main._set_zoom(z0)
 		return
+	await _unpause()
 	# Right click a gatherable tile -> gather order.
 	var gt = null
 	var an = _agent_by_id(id1)
@@ -2282,11 +2312,18 @@ func _console_cmds() -> void:
 	check("T, typed", "/give iron 7", "iron %d -> %d" % [ir0, ir0 + want_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
 		want_i > 0 and int(s.colony.stock[ri]) - ir0 == want_i)
 	var h0 := _hero_tile()
+	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
+	# landed 4 tiles off. On free ground the hero must land exactly on it.
 	var tx: int = h0.x + 12
+	for off in range(12, 41):
+		var fx: int = posmod(h0.x + off, Defs.WORLD_W)
+		if s.hero_free(fx * Defs.SUB + Defs.SUB / 2, h0.y * Defs.SUB + Defs.SUB / 2):
+			tx = h0.x + off
+			break
 	typed = await _con("/tp %d %d" % [tx, h0.y])
 	var h1 := _hero_tile()
-	check("T, typed", "/tp x y", "hero near (%d, %d)" % [tx, h0.y], "typed '%s' hero %s" % [typed, h1],
-		absi(Defs.wrap_dx(h1.x, posmod(tx, Defs.WORLD_W))) <= 3 and absi(h1.y - h0.y) <= 3, await _shot("con_tp"))
+	check("T, typed", "/tp x y", "hero on (%d, %d)" % [posmod(tx, Defs.WORLD_W), h0.y], "typed '%s' hero %s" % [typed, h1],
+		Defs.wrap_dx(h1.x, posmod(tx, Defs.WORLD_W)) == 0 and h1.y == h0.y, await _shot("con_tp"))
 	await _con("/tp %d %d" % [h0.x, h0.y])
 	var gz0: int = s.creatures.count(Defs.Creature.GRAZER)
 	typed = await _con("/spawn grazer 2")
