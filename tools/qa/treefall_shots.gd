@@ -317,7 +317,7 @@ func _floor_id(p: Vector2i) -> int:
 func _floor_note(tag: String, label: String, p: Vector2i, floor0: int) -> void:
 	var now_id := _floor_id(p)
 	print("TREEFALL FLOOR %s %s: tile %s terrain %d, ground material %d (standing %d)" % [tag, label, p, \
-			int(sim.world.tile(p.x, p.y)), now_id, floor0])
+			int(main.sim.world.tile(p.x, p.y)), now_id, floor0])
 	if now_id != floor0:
 		_fails.append("%s: the ground under the tree changed at %s (material %d -> %d)" % [tag, label, floor0, now_id])
 
