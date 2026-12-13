@@ -376,6 +376,15 @@ func _leave_attempt(n: int) -> bool:
 		note(_leave_got)
 		return false
 	await press(b)
+	# v0.2.1 (v021-mp-menu): a host with players in gets "N players are in this world." first; press its real
+	# Save & Quit (MpConfirmYes). A guest or a lone host goes straight to the title.
+	var ask := qa.node("MpConfirm", null, false) as Control
+	if await until(func(): return ask != null and ask.is_visible_in_tree(), 2.0):
+		var body := qa.node("MpConfirmTitle", ask, false) as Label
+		note("leave attempt %d: the confirm asks '%s'" % [n, body.text if body != null else "?"])
+		var yes := qa.node("MpConfirmYes", ask, false) as Button
+		if yes != null:
+			await press(yes)
 	var ok := await until(func(): return main.title.visible and not main.playing and main.net == null, 30.0)
 	_leave_got = "attempt %d: quit signal x%d, resume x%d, playing %s, title %s, menu %s, net %s" % [n, quit_n - q0,
 		resume_n - r0, str(main.playing), str(main.title.visible), str(main.hud.panel.visible),
@@ -497,7 +506,10 @@ func _host_start() -> String:
 	var pvp := qa.node("PvpRow", null, false) as Control
 	var pvp_txt := texts_with("pvp")
 	var prot_txt := texts_with("protected for their first 2 days")
-	check("PvP row shown on the host page (v0.2.0)", "PvpRow visible with 'PvP' text and the 2-day note",
+	var tog := qa.node("PvpToggle", null, false) as Control   # v0.2.1: the 2-day note is the toggle's tooltip
+	if prot_txt.is_empty() and tog != null and tog.tooltip_text.contains("protected for their first 2 days"):
+		prot_txt = ["(tooltip) " + tog.tooltip_text]
+	check("PvP row shown on the host page (v0.2.0)", "PvpRow visible with 'PvP' text and the 2-day note (text or toggle tooltip)",
 		"row visible %s, texts %s, note %s" % [pvp.is_visible_in_tree() if pvp != null else "no row", str(pvp_txt),
 		str(prot_txt)], pvp != null and pvp.is_visible_in_tree() and not pvp_txt.is_empty() and not prot_txt.is_empty())
 	await click_node("NewWorldtoHost")        # text "+ New world" (v0.2.1)
