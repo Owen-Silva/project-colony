@@ -1362,6 +1362,8 @@ func apply_command(cmd: Dictionary) -> String:
 	if t == "cit_post":            # lane crew-work: Owen puts a crew member at a public building (0 = back to auto)
 		return host.cit_set_post(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))
 	if t == "cit_store":           # lane v022-storage (default 5): Owen lists a public store's spare room for rent
+		if not jobs_on:
+			return "Storage is rented out once families work jobs."
 		return hh.st().list_public(self, int(cmd.get("id", 0)), bool(cmd.get("on", false)))
 	if chartered:
 		var no := _charter_refusal(t, str(cmd.get("name", cmd.get("op", ""))))
