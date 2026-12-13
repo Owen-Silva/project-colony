@@ -1,11 +1,13 @@
 extends Node2D
 ## Film only. Slow dust and a few tumbling debris chips drifting close to the camera, projected through the 3D
-## camera each frame and drawn as whole low-res pixels (this node is scaled by the film's pixel size). Seeded.
+## camera each frame (clean look, film-a6): soft round motes and small elongated chips with an INK underside,
+## drawn at sub-pixel positions in output px (1920x1080). While the flash burns, a share of them catch its light.
+## Seeded.
 
 const P = preload("res://game/art/palette.gd")
 
-var lw := 960.0
-var lh := 540.0
+var lw := 1920.0
+var lh := 1080.0
 var tan_half := 0.364
 var cam_pos := Vector3.ZERO
 var cam_b := Basis()
@@ -16,6 +18,39 @@ var pos := PackedVector3Array()
 var vel := PackedVector3Array()
 var kind := PackedInt32Array()       # 0 dust, 1 debris chip
 var spin := PackedFloat32Array()
+
+var dot_tex: ImageTexture
+var chip_tex: ImageTexture
+
+func _init() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	dot_tex = _make_dot(32)
+	chip_tex = _make_chip(32, 12)
+
+static func _make_dot(n: int) -> ImageTexture:
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	var h := float(n) * 0.5
+	for y in n:
+		for x in n:
+			var r := Vector2(float(x) + 0.5 - h, float(y) + 0.5 - h).length() / h
+			img.set_pixel(x, y, Color(1, 1, 1, 1.0 - smoothstep(0.45, 1.0, r)))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+## A rounded sliver (a capsule), soft over about a texel at its drawn size.
+static func _make_chip(l: int, w: int) -> ImageTexture:
+	var img := Image.create_empty(l, w, false, Image.FORMAT_RGBA8)
+	var hl := float(l) * 0.5
+	var hw := float(w) * 0.5
+	for y in w:
+		for x in l:
+			var px := absf(float(x) + 0.5 - hl)
+			var py := absf(float(y) + 0.5 - hw)
+			var dx := maxf(px - (hl - hw), 0.0)
+			var r := Vector2(dx, py).length() / hw
+			img.set_pixel(x, y, Color(1, 1, 1, 1.0 - smoothstep(0.7, 1.0, r)))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 func setup(seed_v: int, n: int, lo: Vector3, hi: Vector3) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -42,26 +77,27 @@ func _draw() -> void:
 			continue
 		var x := d.dot(r) / z / (tan_half * aspect)
 		var y := d.dot(u) / z / tan_half
-		if absf(x) > 1.0 or absf(y) > 1.0:
+		if absf(x) > 1.02 or absf(y) > 1.02:
 			continue
-		var sx := floorf((x * 0.5 + 0.5) * lw)
-		var sy := floorf((-y * 0.5 + 0.5) * lh)
+		var sp := Vector2((x * 0.5 + 0.5) * lw, (-y * 0.5 + 0.5) * lh)
 		var c: Color = P.METAL[3] if z < 5.0 else (P.METAL[2] if z < 10.0 else P.METAL[1])
 		if lit > 0.5 and i % 3 == 0:
 			c = P.FIRE[2] if z < 6.0 else P.FIRE[1]
 		if kind[i] == 0:
-			var s := 2.0 if z < 3.0 else 1.0
-			draw_rect(Rect2(sx, sy, s, s), c)
+			var s := 4.2 if z < 3.0 else (3.2 if z < 8.0 else 2.6)
+			draw_texture_rect(dot_tex, Rect2(sp - Vector2(s, s) * 0.5, Vector2(s, s)), false, c)
 		else:
-			# a chip: a 2-3 px sliver with an INK edge, turning slowly
+			# a chip: a small sliver, turning slowly, with an INK underside so it reads against bright hulls
 			var ph := spin[i] + t * 1.3
-			var l := 3.0 if z < 5.0 else 2.0
+			var l := 9.0 if z < 5.0 else 6.5
+			var w := 3.0 if z < 5.0 else 2.4
 			var cc: Color = P.METAL[3] if z < 6.0 else P.METAL[2]
 			if lit > 0.5:
 				cc = P.FIRE[3]
-			if sin(ph) > 0.0:
-				draw_rect(Rect2(sx, sy, l, 1), cc)
-				draw_rect(Rect2(sx, sy + 1, l, 1), P.INK)
-			else:
-				draw_rect(Rect2(sx, sy, 1, l), cc)
-				draw_rect(Rect2(sx + 1, sy, 1, l), P.INK)
+			var ang := ph * 0.5
+			var off := Vector2(-sin(ang), cos(ang)) * w * 0.45
+			draw_set_transform(sp + off, ang, Vector2.ONE)
+			draw_texture_rect(chip_tex, Rect2(-l * 0.5, -w * 0.5, l, w), false, P.INK)
+			draw_set_transform(sp, ang, Vector2.ONE)
+			draw_texture_rect(chip_tex, Rect2(-l * 0.5, -w * 0.5, l, w * 0.85), false, cc)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
