@@ -378,8 +378,8 @@ func _leave_attempt(n: int) -> bool:
 	await press(b)
 	# v0.2.1 (v021-mp-menu): a host with players in gets "N players are in this world." first; press its real
 	# Save & Quit (MpConfirmYes). A guest or a lone host goes straight to the title.
-	var ask := qa.node("MpConfirm", null, false) as Control
-	if await until(func(): return ask != null and ask.is_visible_in_tree(), 2.0):
+	var ask = main.get("mp_confirm")          # ui/mp_confirm.gd is a CanvasLayer (layer 125), not a Control
+	if await until(func(): return ask != null and is_instance_valid(ask) and bool(ask.visible), 2.0):
 		var body := qa.node("MpConfirmTitle", ask, false) as Label
 		note("leave attempt %d: the confirm asks '%s'" % [n, body.text if body != null else "?"])
 		var yes := qa.node("MpConfirmYes", ask, false) as Button
