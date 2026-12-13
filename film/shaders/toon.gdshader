@@ -25,10 +25,11 @@ uniform vec4 f1 : source_color = vec4(0.83, 0.26, 0.17, 1.0);
 uniform vec4 f2 : source_color = vec4(0.95, 0.53, 0.18, 1.0);
 uniform vec4 f3 : source_color = vec4(1.0, 0.79, 0.29, 1.0);
 uniform vec4 f4 : source_color = vec4(1.0, 0.95, 0.72, 1.0);
-// flash light (pass 4): shading direction = direction to the flash + flash_bias (a lift and a push toward the
-// flash's on-screen side, so it reads as light from the upper left rather than a pure backlight).
+// flash light (pass 4): the flash sits behind the fleet, so a true 3D direction would only backlight it. The
+// light is built in view space instead: from each pixel toward the flash's spot on screen (upper left), plus
+// flash_face toward the camera, so faces pointing up-left / at us catch it and bellies and aft faces stay dark.
 // Falloff by on-screen distance (low-res px) from the flash; flash_floor keeps a near ship (ours) lit.
-uniform vec3 flash_bias = vec3(-0.6, 0.45, -0.54);
+uniform float flash_face = 0.53;
 uniform float flash_floor = 0.0;
 // distance haze (pass 3): hulls blend toward the nebula colour with depth (lower contrast, dimmer far away)
 uniform vec4 haze_col : source_color = vec4(0.18, 0.161, 0.286, 1.0);
@@ -93,9 +94,13 @@ void fragment() {
 		if (flash_amt > 0.0) {
 			// a light, not a tint: cel-lit by direction (smoothstep keeps the bands hard after the levels below),
 			// scaled by on-screen distance from the flash. Faces turned away are left exactly as the key lit them.
-			vec3 lf = normalize(normalize(flash_pos - wpos) + flash_bias);
-			float lit = smoothstep(-0.05, 0.5, dot(n, lf));
-			vec4 fc = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(flash_pos, 1.0));
+			vec3 fv = (VIEW_MATRIX * vec4(flash_pos, 1.0)).xyz;
+			vec2 sd = fv.xy / -fv.z - VERTEX.xy / -VERTEX.z;   // on-screen offset to the flash, view axes (x right, y up)
+			// +0.45 up: the flash sits level with the flagship, so lift the light a little to keep top decks lit too
+			vec3 lv = normalize(vec3(normalize(sd / max(length(sd), 1e-4) + vec2(0.0, 0.45)), flash_face));
+			vec3 lf = normalize((INV_VIEW_MATRIX * vec4(lv, 0.0)).xyz);
+			float lit = smoothstep(0.0, 0.85, dot(n, lf));
+			vec4 fc = PROJECTION_MATRIX * vec4(fv, 1.0);
 			vec4 pc = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 			float r = length((fc.xy / fc.w - pc.xy / pc.w) * 0.5 * VIEWPORT_SIZE);
 			float att = mix(1.0, 0.05, smoothstep(140.0, 640.0, r));

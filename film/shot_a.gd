@@ -45,7 +45,7 @@ const ARKB_SCREEN := Vector3(735, 214, 340)   # laid out on screen (960x540 px, 
 const ARKB_YAW := -4.0
 const ARKB_S := 1.5
 const OURS_POS := Vector3(16, -3.5, -2)
-const OURS_FLASH_FLOOR := 0.75   # pass 4: ours sits far from the flash on screen but must still catch its light
+const OURS_FLASH_FLOOR := 0.6  # pass 4: ours sits far from the flash on screen but must still catch its light
 
 var px := 2
 var lw := 960
