@@ -158,6 +158,43 @@ func _step_join() -> void:
 
 # --- 5c / 5a / 5f / 5b: a chartered town -------------------------------------------------------------------------
 
+func _sign_charter(s) -> void:
+	var c = s.colony
+	var hid := 0
+	for b in c.buildings:
+		if String(b.kind) == Charter.KIND and b.done:
+			hid = int(b.id)
+	if not check("the town has a finished Town Hall", hid != 0):
+		return
+	main.select_building(hid)
+	await qa.frames(10)
+	var hc = main.hud_colony
+	var sign = hc.find_child("SignCharter", true, false)
+	var sign_up: bool = sign != null and sign.is_visible_in_tree() and not sign.disabled
+	if sign_up:
+		await qa.click(sign)
+		await qa.frames(10)
+	var conf = hc.find_child("ConfirmCharter", true, false)
+	var conf_up: bool = conf != null and conf.is_visible_in_tree() and not conf.disabled
+	if conf_up:
+		await qa.click(conf)
+		await qa.frames(4)
+	var was_paused: bool = s.paused
+	var until: int = int(s.tick) + Defs.DAY_TICKS
+	while int(s.tick) < until:
+		s.paused = false
+		var k := 0
+		while k < 200 and int(s.tick) < until:
+			s.step()
+			k += 1
+		s.paused = true
+		await qa.frames(1)
+	s.paused = was_paused
+	main.deselect()
+	await qa.frames(10)
+	check("Sign + Confirm on the Town Hall charter the town", Charter.chartered(c) and bool(main.econ_chartered()),
+		"sign_up=%s confirm_up=%s chartered=%s" % [str(sign_up), str(conf_up), str(Charter.chartered(c))])
+
 func _step_town() -> void:
 	# 5c: the HUD follows a hosting session while the bar is hidden (the title), the way main's own host session is
 	# followed through the title's names page; its "Hosting: ..." line must land under the bar once the bar shows.
@@ -205,6 +242,9 @@ func _step_town() -> void:
 	# 5a: a town's worth of goods scrolling, edges faded.
 	check("5a ticker has goods", hc.tick_shown.size() > 0, "goods %d" % hc.tick_shown.size())
 	await shot("ticker_town")
+	# The Economy window opens only after the charter (cit_ui.econ_unlocked), so sign it the way a player does (as
+	# govqa's sign_charter): select the finished Town Hall, click Sign, click Confirm, then let a day pass.
+	await _sign_charter(s)
 	# 5f: Government (G), then the Economy window (Y in a citizens world).
 	await qa.tap(KEY_G)
 	await qa.frames(10)
