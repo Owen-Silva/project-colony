@@ -483,6 +483,12 @@ func _running_page(tag: String) -> void:
 	var row = qa.node("Host_" + _world)
 	var tag_n = row.find_child("RunningTag", true, false) if row != null else null
 	check("%s: the world shows Running" % tag, tag_n != null and (tag_n as Control).is_visible_in_tree())
+	var nw := 0.0
+	if row != null:
+		for l in row.find_children("*", "Label", true, false):
+			if (l as Label).text == "Harbor":
+				nw = (l as Label).size.x
+	check("%s: the row still shows the world's name" % tag, nw >= 40.0, "name width %.0f" % nw)
 	var hb = qa.node("HostSelectedWorld")
 	check("%s: primary button is Join" % tag, hb != null and (hb as Button).text == "Join",
 		"'%s'" % ((hb as Button).text if hb != null else "none"))

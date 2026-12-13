@@ -668,9 +668,8 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	left.add_child(nrow)
 	var nl := _row_label(nrow, row_name(m), 20, HORIZONTAL_ALIGNMENT_LEFT)
 	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if is_sandbox(m):                            # lane sandbox: a small tag after the name
-		nl.size_flags_horizontal = Control.SIZE_FILL
-		var tag := _sandbox_tag(nrow)
+	if is_sandbox(m):                            # lane sandbox: a small tag at the row's end (the name keeps
+		var tag := _sandbox_tag(nrow)            # EXPAND_FILL: a clipping label's minimum width is 0, so FILL hid it)
 		tag.name = "SandboxTag"
 	_row_label(left, row_detail(m), 15, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
 	_row_label(right, "Last played " + fmt_date(int(m.get("last_played", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -1681,11 +1680,9 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 	left.add_child(nrow)
 	var nl := _row_label(nrow, row_name(m), 18, HORIZONTAL_ALIGNMENT_LEFT)
 	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if is_sandbox(m):
-		nl.size_flags_horizontal = Control.SIZE_FILL
-		_sandbox_tag(nrow).name = "SandboxTag"
+	if is_sandbox(m):                  # tags at the row's end; the name keeps EXPAND_FILL (a clipping label's
+		_sandbox_tag(nrow).name = "SandboxTag"   # minimum width is 0, so FILL squeezed the name away)
 	if _running.has(id):
-		nl.size_flags_horizontal = Control.SIZE_FILL
 		_running_tag(nrow).name = "RunningTag"
 	_row_label(left, row_detail(m), 14, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
 	b.pressed.connect(func(): select_host(id))
@@ -1702,6 +1699,7 @@ func _running_tag(parent: Node) -> PanelContainer:
 	sb.bg_color = GameTheme.PLUM
 	p.add_theme_stylebox_override("panel", sb)
 	(p.get_child(0) as Label).text = RUNNING_TAG
+	(p.get_child(0) as Label).add_theme_color_override("font_color", GameTheme.PAPER)   # light on the plum
 	return p
 
 func select_host(id: String) -> void:
