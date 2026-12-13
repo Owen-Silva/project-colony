@@ -20,7 +20,7 @@ for S in $SHOTS; do
 	s=$(echo "$S" | tr 'A-Z' 'a-z')
 	case $S in
 		A) STILLS="60 165 262" ;;
-		B) STILLS="75 200 272" ;;
+		B) STILLS="150 270 405" ;;
 		*) STILLS="30 120 210" ;;
 	esac
 	FR=/tmp/film_$s
