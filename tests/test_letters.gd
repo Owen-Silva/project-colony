@@ -16,6 +16,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
+const Explore = preload("res://sim/explore.gd")
 
 const TILES := 280   # the carved corridor: 280 straight steps east = 4480 ticks per leg
 const LEAD := 60     # synthetic routes start with LEAD straight steps east (the PvP soldier stands 40 tiles out)
@@ -742,3 +743,87 @@ func test_letters_real_two_players(t) -> void:
 		[rf.length(), travel, float(travel) / float(Defs.TICK_RATE), arrived, reply, gift_got, leftover])
 	t.check(travel >= rf.length() * Letters.STEP_T and travel <= rf.length() * Letters.STEP_TD,
 		"travel ticks between all-straight and all-diagonal (%d)" % travel)
+
+## v0.21 swim: three water tiles on the road are swum (wet flags, STEP_W ticks each, reversed for the way home,
+## kept through save / load); nine in a row are refused; the courier reveals the sender's map along the road and
+## never another player's; its source goes when it is home.
+func test_letters_swim_travel_and_reveal(t) -> void:
+	var s = _duo(t, 518)
+	if s == null:
+		return
+	var w = s.world
+	var h0: Vector2i = s.players[0].colony.home
+	var h1: Vector2i = s.players[1].colony.home
+	var keys := _walk(h0, h1)
+	# natural water on the synthetic road becomes grass (only the painted swims count), then three water tiles
+	for i in range(1, keys.size() - 1):
+		var p := Defs.key_tile(keys[i])
+		var wanted: int = Defs.Terrain.WATER if i >= 20 and i <= 22 else -1
+		if wanted < 0 and w.terrain_peek(p.x, p.y) == Defs.Terrain.WATER:
+			wanted = Defs.Terrain.GRASS
+		if wanted >= 0:
+			w.set_tile(p.x, p.y, wanted)
+	var land := 0
+	for i in range(1, keys.size()):
+		var a := Defs.key_tile(keys[i - 1])
+		var b := Defs.key_tile(keys[i])
+		land += Letters.STEP_TD if (Defs.wrap_dx(b.x, a.x) != 0 and b.y != a.y) else Letters.STEP_T
+	var p1 = s.players[1].explore
+	var p0 = s.players[0].explore
+	_send(s, 0, 1, "across the river", "", 0, CourierRoute.encode(keys))
+	t.check(s.letters.couriers.size() == 1, "a 3-tile swim is allowed: %s" % [_events_for(s, 0, 0)])
+	if s.letters.couriers.is_empty():
+		return
+	var c: Dictionary = s.letters.couriers[0]
+	var wet: PackedByteArray = c.get("wet", PackedByteArray())
+	var ones := []
+	for i in wet.size():
+		if wet[i] == 1:
+			ones.append(i)
+	t.check(ones == [20, 21, 22], "wet flags on the three water tiles: %s" % [ones])
+	var t0: int = int(c.t0)
+	var leg: int = s.letters.leg_end(c) - t0
+	t.check(leg == land + 3 * (Letters.STEP_W - Letters.STEP_T), "swim steps are slower: %d = %d + 3 x %d" % [leg, land,
+		Letters.STEP_W - Letters.STEP_T])
+	# mid-swim save / load keeps the flags and the hash
+	_advance(s, t0 + int(s.letters.cum_of(c)[21]))
+	var q = _copy(s)
+	t.check(q != null and q.letters != null and (q.letters.couriers[0].get("wet", PackedByteArray()) as PackedByteArray) == wet,
+		"save / load mid-swim keeps the wet flags")
+	if q != null:
+		t.check(q.state_hash() == s.state_hash(), "save / load mid-swim: same hash")
+	# reveal: a tile half way, far from both homes
+	var mid_i: int = keys.size() / 2
+	var mt := Defs.key_tile(keys[mid_i])
+	var st0_before: int = p0.tile_state(mt.x, mt.y)
+	var st1_before: int = p1.tile_state(mt.x, mt.y)
+	_advance(s, t0 + int(s.letters.cum_of(c)[mid_i]))
+	t.check(s.letters.tile_at(c, s.tick) == mt, "the courier stands half way (%s vs %s)" % [s.letters.tile_at(c, s.tick), mt])
+	s._enter_player(s.players[0])
+	p0.reveal_now(s)
+	s._enter_player(s.players[1])
+	p1.reveal_now(s)
+	t.check(p0.tile_state(mt.x, mt.y) == 2, "the sender sees the strip live (was %d, now %d)" % [st0_before,
+		p0.tile_state(mt.x, mt.y)])
+	t.check(p0.tile_state(mt.x, mt.y + Explore.CELL) == 2, "the strip has width (the next cell across)")
+	t.check(p1.tile_state(mt.x, mt.y) == st1_before, "another player's map is untouched (%d -> %d)" % [st1_before,
+		p1.tile_state(mt.x, mt.y)])
+	t.check(p0.src_k.size() == 1 and p1.src_k.is_empty(), "one courier source, on the sender's map only")
+	# home again: the source goes, the strip stays explored
+	_advance(s, t0 + 2 * leg + 2)
+	t.check(s.letters.couriers.is_empty(), "the courier is home")
+	s._enter_player(s.players[0])
+	p0.reveal_now(s)
+	t.check(p0.src_k.is_empty() and p0.tile_state(mt.x, mt.y) >= 1, "home: no source, the strip stays explored (%d)" %
+		p0.tile_state(mt.x, mt.y))
+	# nine water tiles in a row: refused, nothing leaves
+	for i in range(30, 39):
+		var p := Defs.key_tile(keys[i])
+		w.set_tile(p.x, p.y, Defs.Terrain.WATER)
+	var e0 := _ev0(s)
+	var nl: int = s.letters.letters.size()
+	_send(s, 0, 1, "across the strait", "", 0, CourierRoute.encode(keys))
+	var ev := _events_for(s, 0, e0)
+	t.check(s.letters.couriers.is_empty() and s.letters.letters.size() == nl, "a 9-tile swim: no courier, no letter")
+	t.check(ev.size() >= 1 and String(ev[ev.size() - 1]).begins_with("Too much open water between you and Sam"),
+		"the refusal says why: %s" % [ev])
