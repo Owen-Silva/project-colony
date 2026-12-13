@@ -2,11 +2,11 @@ extends SceneTree
 ## Lane cit-perf: per-tick cost of the real Sim (Chill landing, no input) using only what main also has (Sim.prof), so
 ## one runner can time main and this lane with the same file (tools/cloud_cit_step_ab.sh). Per seed: Sim.step and
 ## slot 5 (colony.step + citizens) mean / p99 / p999 / worst usec, the 5 worst slot-5 ticks, the end state hash.
-##   godot --headless --path . -s tools/cit_step_ab.gd -- [--seeds=1-3] [--minutes=30] [--cit=1] [--tag=x]
+##   godot --headless --path . -s tools/cit_step_ab.gd -- [--seeds=1-3] [--minutes=30] [--cit=1] [--jobs=0|1] [--tag=x]
 const Defs = preload("res://sim/defs.gd")
 const SimScript = preload("res://sim/sim.gd")
 
-var opt := {"seeds": "1-3", "minutes": 30, "cit": 1, "tag": "x"}
+var opt := {"seeds": "1-3", "minutes": 30, "cit": 1, "jobs": 0, "tag": "x"}   # jobs=1: wage jobs on (v022-storage)
 
 func _init() -> void:
 	for s in OS.get_cmdline_user_args():
@@ -17,9 +17,11 @@ func _init() -> void:
 	SimScript.prof_on = true
 	for sd in range(int(ab[0]), int(ab[ab.size() - 1]) + 1):
 		SimScript.citizens_new_worlds = int(opt.cit) == 1
+		load("res://sim/citizens/host_colony.gd").jobs_new_worlds = int(opt.jobs) == 1
 		var s = SimScript.new()
 		s.new_game(sd)
 		SimScript.citizens_new_worlds = false
+		load("res://sim/citizens/host_colony.gd").jobs_new_worlds = false
 		s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
 		var end: int = int(opt.minutes) * 60 * Defs.TICK_RATE
 		var step := PackedInt64Array()
