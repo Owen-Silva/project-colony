@@ -131,6 +131,7 @@ var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
 									#   "seen", "name", "civ", "kh", "pid", "rtt" (smoothed ms, -1 = none yet)}
 var _next_peer := 1
+var _polled_ms := 0                 # host: when _poll_host last ran
 var _next_slot := 1
 var _host_kh := ""
 var _new_seats := {}                # host: pid -> [name, civ] of colonies made this session (until they land)
@@ -339,6 +340,8 @@ func _poll_host() -> void:
 			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
 		_next_peer += 1
 	var now := Time.get_ticks_msec()
+	var gap := now - _polled_ms if _polled_ms > 0 else 0   # (diagnostics) this host's own frame gap
+	_polled_ms = now
 	for id in _peers.keys():
 		if not _peers.has(id):   # dropped while handling another peer (same key reconnected)
 			continue
@@ -352,10 +355,18 @@ func _poll_host() -> void:
 			"naming": late = now - int(p.t0) > NAMING_TIMEOUT_MS   # a person is typing: no silence rule
 			_: late = now - int(p.seen) > KICK_AFTER_MS
 		if st == WebSocketPeer.STATE_CLOSED or late:
+			_log("drop %s (pid %d, %s): %s; heard %d ms ago, world sent %s, %d packets unread, my frame gap %d ms, close %d '%s'" % [
+				String(p.name), int(p.pid), String(p.state), "closed" if st == WebSocketPeer.STATE_CLOSED else "silence timer",
+				now - int(p.seen), ("%d ms ago" % (now - int(p.get("snap_ms", 0)))) if int(p.get("snap_ms", 0)) > 0 else "never",
+				ws.get_available_packet_count(), gap, ws.get_close_code(), ws.get_close_reason()])
 			_drop(id, "left" if st == WebSocketPeer.STATE_CLOSED else "timed out")
 			continue
 		while st == WebSocketPeer.STATE_OPEN and ws.get_available_packet_count() > 0:
 			var pkt := ws.get_packet()
+			if int(p.get("snap_ms", 0)) > 0 and not bool(p.get("heard", false)):
+				p.heard = true
+				_log("first word from %s %d ms after its world was sent (silent %d ms in all)" % [String(p.name),
+					now - int(p.snap_ms), now - int(p.seen)])
 			p.seen = now
 			if not ws.was_string_packet():
 				continue
@@ -1099,8 +1110,10 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 		p.state = "active"
 		if not again and int(p.pid) >= 0:
 			_sys_out(int(p.pid), "join", "joined")
-		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d" % [p.name, " again (desync)" if again else "",
-			raw.size() / 1024, z.size() / 1024, turn])
+		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d, heard %d ms ago" % [p.name, " again (desync)" if again else "",
+			raw.size() / 1024, z.size() / 1024, turn, Time.get_ticks_msec() - int(p.seen)])
+		p.snap_ms = Time.get_ticks_msec()
+		p.heard = false
 
 func _queue(id: int, pkt) -> void:
 	_peers[id].q.append(pkt)
@@ -1323,6 +1336,7 @@ func _poll_client() -> void:
 		_end(TIMED_OUT)
 		return
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
+		_log("connection closed: code %d '%s'" % [_ws.get_close_code(), _ws.get_close_reason()])
 		_end(close_why(_ws.get_close_code(), _ws.get_close_reason(), ls.sim != null, _srv))
 
 ## v021-mp-menu: why the connection closed, in words (never a bare close code). 4001 = _refuse (its reason is the
@@ -1345,10 +1359,12 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	_snap_buf.append_array(pkt)
 	if _snap_buf.size() < int(_snap.z):
 		return
+	var t0 := Time.get_ticks_msec()
 	var text: String = _snap_buf.decompress(int(_snap.raw), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()
 	_snap_buf = PackedByteArray()
 	var s = Sim.new()
 	var err := SaveSystem.from_json(text, s)
+	_log("loaded the host's world in %d ms (%d KB)" % [Time.get_ticks_msec() - t0, text.length() / 1024])
 	if err != "":
 		_end("The world did not load: " + err)
 		return
@@ -1361,7 +1377,9 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
 	_say("")
+	var t1 := Time.get_ticks_msec()
 	attached.emit(s, true)
+	_log("the world view was built in %d ms" % (Time.get_ticks_msec() - t1))
 
 func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
@@ -1629,7 +1647,7 @@ func _say(t: String) -> void:
 
 func _log(t: String) -> void:
 	if log_lines:
-		print("MP %s: %s" % [role, t])
+		print("MP %s %.1fs: %s" % [role, Time.get_ticks_msec() / 1000.0, t])
 
 # --- Helpers -------------------------------------------------------------------------------------------------------
 
