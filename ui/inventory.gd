@@ -94,6 +94,9 @@ var _side: Control               # the stock/pack column (its width is taken off
 var _blocks: Array = []          # per category: {"flow": HFlowContainer, "w": Array of tile widths (art px)}
 var _packed_w := -1.0            # catalog width (art px) the block shapes were packed for
 var _packed_k := 0
+var _last_cw := -1.0             # the last catalog width asked of _pack_blocks (a repack after a tile shows or hides)
+var _modern := {}                # lane v021-simp-build: workshop id -> true for the era-gated v0.2.1 tiles (hidden till their era)
+var _mines_n := -1               # landmines in the armoury the landmine tile's lock was computed for
 var _fit_k := 0                  # the ui scale fit_to last sized the panel for (the scroll's px size follows it)
 var _cit_on := false             # citizens on in the shown sim (the note, tags and tooltip line follow it)
 var _cit_note: Label             # the header's citizens note (hidden with citizens off: the header keeps its size)
@@ -312,7 +315,7 @@ func refresh(sim) -> void:
 	_apply_cit(sim)
 	if sim == null:
 		return
-	if _tech_count(sim) != _tech_n:     # research finished while open (an int compare per refresh)
+	if _tech_count(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
 		_apply_locks(sim)
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
 	var cit = UiApi.cit(sim)              # lane fix-screens: one stock rule everywhere (the HUD bar's): with citizens on
@@ -432,8 +435,12 @@ static func _tech_count(sim) -> int:
 ## and when the researched count changes (refresh), never per frame.
 func _apply_locks(sim) -> void:
 	_tech_n = _tech_count(sim) if sim != null else -1
+	_mines_n = Contract.mines_in_armoury(sim)
+	_apply_modern(sim)
 	for id in tiles:
 		var txt := Contract.locked_text(sim, id)
+		if txt == "":
+			txt = Contract.defence_block(sim, id)
 		if (txt != "") == _locked.has(id) and String(_locked.get(id, "")) == txt:
 			continue
 		if txt != "":
@@ -505,15 +512,38 @@ func _focus_in_screen() -> Control:
 	return f if f != null and root.is_ancestor_of(f) else null
 
 func _first_tile() -> Control:
-	for e in Contract.catalog_all():
-		if tiles.has(String(e.id)):
+	for e in Contract.picker_catalog():
+		if tiles.has(String(e.id)) and (tiles[String(e.id)] as Control).visible:
 			return tiles[String(e.id)]
 	return null
+
+## Show the v0.2.1 workshop tiles whose era has come (Contract.modern_shown) and, if any changed, re-measure the
+## blocks and repack them. Runs from _apply_locks (open and research changes), never per frame.
+func _apply_modern(sim) -> void:
+	var changed := false
+	for id in _modern:
+		var on := Contract.modern_shown(sim, String(id))
+		var t := tiles[id] as Control
+		if t.visible != on:
+			t.visible = on
+			changed = true
+	if not changed:
+		return
+	for b in _blocks:
+		var ws: Array = []
+		for id in b.ids:
+			if (tiles[id] as Control).visible:
+				ws.append(tile_width(String(b.names[id]), String(id)))
+		b["w"] = ws
+		(b.block as Control).visible = not ws.is_empty()
+	_packed_w = -1.0
+	if _last_cw > 0.0:
+		_pack_blocks(_last_cw, _packed_k if _packed_k > 0 else maxi(1, GameTheme.ui_scale))
 
 func _build_catalog() -> void:
 	var cats: Array = []
 	var by_cat := {}
-	for e in Contract.catalog_all():
+	for e in Contract.picker_catalog():
 		var c := String(e.get("category", "Buildings"))
 		if not by_cat.has(c):
 			by_cat[c] = []
@@ -535,11 +565,22 @@ func _build_catalog() -> void:
 		GameTheme.set_min(flow, Vector2(w + (n - 1) * 4, 0))
 		block.add_child(flow)
 		var ws: Array = []
+		var ids: Array = []
+		var names := {}
 		for e in by_cat[c]:
-			ws.append(tile_width(String(e.get("name", e.id)), String(e.id)))
-		_blocks.append({"flow": flow, "w": ws})
+			var id := String(e.id)
+			ids.append(id)
+			names[id] = String(e.get("name", id))
+			if Defs.is_modern_kind(id):
+				_modern[id] = true           # hidden until its era (_apply_modern): not in the packing widths either
+			else:
+				ws.append(tile_width(names[id], id))
+		block.visible = not ws.is_empty()
+		_blocks.append({"flow": flow, "w": ws, "ids": ids, "names": names, "block": block})
 		for e in by_cat[c]:
-			flow.add_child(_make_tile(e))
+			var t := _make_tile(e)
+			t.visible = not _modern.has(String(e.id))
+			flow.add_child(t)
 
 func _on_scroll_resized() -> void:
 	var k := float(maxi(1, _fit_k if _fit_k > 0 else GameTheme.ui_scale))   # not ui_scale: main may update it later in a resize
@@ -551,6 +592,8 @@ func _on_scroll_resized() -> void:
 ## estimate in fit_to and the real size (scroll resized) agree. Cached by width and scale.
 func _pack_blocks(cw: float, k: int) -> void:
 	cw = floorf(cw)
+	if cw > 0.0:
+		_last_cw = cw
 	if cw <= 0.0 or (cw == _packed_w and k == _packed_k) or _blocks.is_empty():
 		return
 	_packed_w = cw
@@ -560,6 +603,9 @@ func _pack_blocks(cw: float, k: int) -> void:
 		var ws: Array = b.w
 		var n := ws.size()
 		var o: Array = []
+		if n == 0:                             # every tile hidden (not its era yet): the block is hidden, takes no room
+			opts.append([[0.0, 0]])
+			continue
 		var seen := {}
 		var narrow := INF
 		for cap in [n, mini(n, 5), maxi(2, ceili(n / 2.0))]:
@@ -584,6 +630,8 @@ func _pack_blocks(cw: float, k: int) -> void:
 		var line_r := 0
 		var rows := 0
 		for i in _blocks.size():
+			if (_blocks[i].w as Array).is_empty():
+				continue
 			var o: Array = opts[i][pick[i]]
 			rows += int(o[1])
 			if x >= 0.0 and x + BLOCK_GAP + float(o[0]) <= cw:
