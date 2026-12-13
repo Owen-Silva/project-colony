@@ -647,8 +647,7 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	var mc := MarginContainer.new()
 	mc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for side in ["left", "right"]:
-		mc.add_theme_constant_override("margin_" + side, 16)
+	_row_pad(b, mc, 16)
 	b.add_child(mc)
 	var h := HBoxContainer.new()
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1666,8 +1665,7 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 	var mc := MarginContainer.new()
 	mc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for side in ["left", "right"]:
-		mc.add_theme_constant_override("margin_" + side, 14)
+	_row_pad(b, mc, 14)
 	b.add_child(mc)
 	var left := VBoxContainer.new()
 	left.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1690,6 +1688,15 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 			select_host(id)
 			host_selected())
 	return b
+
+## A list row's side padding: `base` px, growing with the UI scale (7 px per step) so the row's
+## scaled left edge bar never runs into the name at 1080p and up. Re-applied when the theme rescales.
+static func _row_pad(b: Button, mc: MarginContainer, base: int) -> void:
+	var pad := func():
+		for side in ["left", "right"]:
+			mc.add_theme_constant_override("margin_" + side, maxi(base, 7 * GameTheme.ui_scale))
+	pad.call()
+	b.theme_changed.connect(pad)
 
 ## "Running": a small tag on a Host-list row whose world a live server holds (the Sandbox tag's look, plum).
 func _running_tag(parent: Node) -> PanelContainer:
