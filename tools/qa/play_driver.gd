@@ -2147,7 +2147,7 @@ func _tour_road() -> void:
 		await qa.esc_clear()
 
 ## The nearest done building with an output: right click -> its panel -> each automation row (Priority, Stop at,
-## Auto-assign). Locked = its controls hidden and a "Research ..." note; unlocked = one click changes the rule in
+## Auto-assign). Locked = row hidden and one shared "Locked: research ..." line; unlocked = one click changes the rule in
 ## the sim, a second puts it back.
 func _tour_automation() -> void:
 	var b = _rules_building(true)
@@ -2171,7 +2171,7 @@ func _tour_automation() -> void:
 		var r: Array = await _tour_rule(b, rule)
 		ok = ok and bool(r[0])
 		parts.append("%s: %s" % [rule, r[1]])
-	await _tres("automation", _pf(ok), "%s panel: locked rows = controls hidden + 'Research ...' note; unlocked = a click sets the rule, a second restores it" % b.kind,
+	await _tres("automation", _pf(ok), "%s panel: locked rows = row hidden + one 'Locked: research ...' line; unlocked = a click sets the rule, a second restores it" % b.kind,
 		"; ".join(parts))
 	await _close_with_esc(func(): return panel.visible, "the %s panel" % b.kind)
 
@@ -2189,8 +2189,12 @@ func _tour_rule(b: Dictionary, rule: String) -> Array:
 		ctl = auto.plus[rule]
 	if not c.tech.rule_unlocked(Automation.RULE_TECH[rule]):
 		var hidden: bool = not ctl.is_visible_in_tree()
-		var says: bool = note.is_visible_in_tree() and note.text.contains("Research")
-		return [hidden and says, "locked, control hidden %s, note '%s'" % [hidden, note.text]]
+		var row_hidden: bool = not row.is_visible_in_tree()
+		var summary: Label = auto.lock_summary
+		var tech_name: String = note.text.trim_prefix("Research ")
+		var says: bool = (summary.is_visible_in_tree() and summary.text.contains("Locked: research")
+			and (tech_name.is_empty() or summary.text.contains(tech_name)))
+		return [hidden and row_hidden and says, "locked, control hidden %s, row hidden %s, summary '%s'" % [hidden, row_hidden, summary.text]]
 	if not row.is_visible_in_tree():
 		return [false, "unlocked but the row is hidden"]
 	if rule == "prio":
