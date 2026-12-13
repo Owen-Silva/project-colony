@@ -2456,6 +2456,17 @@ func _s4_cit_tour() -> void:
 		var pid := String(pg[0])
 		var b: Button = es.tab_buttons[pid]
 		var off: bool = b.disabled
+		# v0.2.1: Prices, Businesses, Exchange and Officials show only once they apply (econ_ui.gd tab_has_content).
+		# A hidden tab passes only when the snapshot says it does not apply yet; it is never clicked.
+		if pid in EconScreen.EUI.CONTENT_TABS:
+			var applies: bool = bool(es._snap.get("chartered", false)) and es.source.layer_running(pid) \
+				and EconScreen.EUI.tab_has_content(es._snap, pid)
+			var shown: bool = b.is_visible_in_tree()
+			await _tres("s4_econ_tab_" + pid, _pf(shown == applies), "the %s tab shows only when it applies" % pg[1],
+				"shown %s, applies %s" % [shown, applies])
+			if not shown:
+				qa.say("STATUS", "s4 econ tab %s: hidden (applies %s)" % [pid, applies])
+				continue
 		await qa.click(b)
 		await qa.wait(0.6)
 		var ok2: bool = es.current == pid or off

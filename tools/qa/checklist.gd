@@ -21,7 +21,8 @@ extends SceneTree
 ## Never hangs: every wait has a timeout, each section has one (a hung section is a FAIL), the run has a hard cap.
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
-const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
+const TitleMore = preload("res://tools/qa/title_more.gd")
+const EconUI = preload("res://ui/econ/econ_ui.gd")         # v021-fixup: which economy tabs apply yet   # v021-fixup: press "More options" first
 const Defs = preload("res://sim/defs.gd")
 const MenuReg = preload("res://ui/menu_registry.gd")
 const SandboxSim = preload("res://sim/sandbox.gd")
@@ -2532,6 +2533,18 @@ func _econ_tabs() -> void:
 	for pg in es.PAGES:
 		var pid: String = pg[0]
 		var tb: Button = es.tab_buttons.get(pid)
+		# v0.2.1: Prices, Businesses, Exchange and Officials show only once they apply (econ_ui.gd tab_has_content:
+		# Businesses once a firm exists after the charter, Officials once a candidate or official exists). A hidden
+		# tab is right only when the snapshot says it does not apply yet; it is never clicked (nothing to click).
+		var applies: bool = bool(es._snap.get("chartered", false)) and es.source.layer_running(pid) \
+			and EconUI.tab_has_content(es._snap, pid)
+		if pid in EconUI.CONTENT_TABS:
+			var shown: bool = tb != null and tb.is_visible_in_tree()
+			check("-", "economy tab %s shown only when it applies" % pg[1], "shown %s (applies %s)" % [applies, applies],
+				"shown %s" % shown, shown == applies)
+			if not applies:
+				states.append("%s=hidden (not yet)" % pg[1])
+				continue
 		if tb == null or not tb.is_visible_in_tree():
 			check("click", "economy tab %s" % pg[1], "visible tab button", "none", false)
 			continue
