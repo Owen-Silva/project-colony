@@ -1,5 +1,5 @@
 extends CanvasLayer
-## The economy window (stage 4, lane econui): one key (G) opens it on the Overview tab; tabs for Taxes & levers,
+## The economy window (stage 4, lane econui): one key (G) opens it on the Overview tab; tabs for Prices, Taxes & levers,
 ## Contracts, Businesses, Exchange, Officials and News. Every page reads only the ECON_CONTRACT section 8
 ## snapshot through `source` (live sim or a fake) and acts only through Command dicts (`command` signal; main
 ## enqueues them like the storage screen's). Lever ownership (v021-edminister, Owen 12-11): submit(cmd) always sends;
@@ -27,6 +27,7 @@ const EconPage = preload("res://ui/econ/econ_page.gd")
 
 const PAGES := [
 	["overview", "Overview", "res://ui/econ/page_overview.gd"],
+	["prices", "Prices", "res://ui/econ/page_prices.gd"],
 	["levers", "Taxes & levers", "res://ui/econ/page_levers.gd"],
 	["contracts", "Contracts", "res://ui/econ/page_contracts.gd"],
 	["business", "Businesses", "res://ui/econ/page_business.gd"],
@@ -279,7 +280,7 @@ func _apply_snapshot() -> void:
 		go = "overview"       # a tab that just emptied (last official fired) never leaves the window on a blank page
 	show_page(go if on else "")
 
-## v021-simp-econ: Exchange, Businesses and Officials show only once there is something in them
+## Prices, Exchange, Businesses and Officials show only once there is something in them
 ## (EUI.tab_has_content); the rest always show. Run on open and on each new snapshot only.
 func _update_tabs(on: bool) -> void:
 	for id in EUI.CONTENT_TABS:
