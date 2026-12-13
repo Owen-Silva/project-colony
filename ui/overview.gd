@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Colony overview (Tab toggles; main calls open/close/refresh). Read-only: people, stock vs capacity,
+## Colony overview (4 or Esc to close). Main calls open/close/refresh. Read-only: people, stock vs capacity,
 ## food and productivity, buildings by kind (built, sites, workers/cap), day and time, difficulty and the
 ## creatures around. Never writes the sim.
 ## Citizens (lane pub-priv-stock, a world with sim.colony.cit): the depot holds public goods and families' goods, and
@@ -29,10 +29,10 @@ const FIT_MARGIN := 4             # art px kept clear above and below the panel 
 const MIN_BODY := 80              # art px of cards the body scroll keeps on a very short screen
 const MIN_BUILDINGS := 60         # art px the Buildings list keeps (it scrolls inside its card)
 const BAR_GAP := 3                # art px between the Buildings list's last column and its scrollbar
-## polish-1210b: the footer says what the keys do. Tab = menu slot 4 and Esc both close the overview in either mode, but
-## with citizens on slot 4 is the People screen (ui/cit_ui.gd), so Tab from the game opens People, not this overview.
-const FOOTER_OFF := "Tab or Esc to close"
-const FOOTER_CIT := "Tab or Esc to close. Tab again opens People."
+## Slot 4 includes the overview in both modes. With citizens on, pressing 4 again opens People (ui/cit_ui.gd).
+## Tab toggles slot 4 in single player only. In multiplayer it shows the player list while held.
+const FOOTER_OFF := "4 or Esc to close"
+const FOOTER_CIT := "4 or Esc to close. 4 again opens People."
 
 var root: Control
 var panel: PanelContainer
