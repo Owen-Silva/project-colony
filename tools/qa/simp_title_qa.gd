@@ -267,8 +267,11 @@ func _run() -> void:
 	await qa.shot("simp_09_game_f11_full")
 	await _key(KEY_F11)
 	await _assert_mode("game F11 #2:", "windowed")
-	await qa.tap(KEY_ESCAPE)
-	await qa.until(func(): return main.hud.panel.visible, 3.0)
+	for i in 4:                  # Esc closes what is open first (the Controls card on a new world), then pauses
+		await qa.tap(KEY_ESCAPE)
+		if await qa.until(func(): return main.hud.panel.visible, 1.5):
+			print("SIMPTITLE pause menu after %d Esc" % (i + 1))
+			break
 	var gob: Button = qa.button("Options", main.hud.panel)
 	if not check("pause menu Options button", gob != null, "pause %s" % main.hud.panel.visible):
 		_end()
