@@ -149,6 +149,13 @@ func _step_join() -> void:
 	await qa.frames(3)
 	var nb: Control = main.hud.notice_box
 	check("5d the card hides while the pause menu is open", nb == null or not nb.visible)
+	var hud = main.hud
+	var pi: int = hud.panel.get_index()
+	var lb = hud.letters_button
+	check("the players chip and Letters draw under the pause menu", hud.players_chip.get_index() < pi
+		and (lb == null or not is_instance_valid(lb) or lb.get_parent() != hud.root or lb.get_index() < pi),
+		"chip %d letters %d menu %d" % [hud.players_chip.get_index(), lb.get_index() if lb != null and
+		is_instance_valid(lb) else -1, pi])
 	await shot("pause_over_card")
 	await qa.click(main.hud._resume)
 	await qa.frames(4)

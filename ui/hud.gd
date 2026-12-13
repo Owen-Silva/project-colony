@@ -97,6 +97,7 @@ func _ready() -> void:
 	_build_toast()
 	players_chip = PlayersChip.new()
 	root.add_child(players_chip)
+	root.move_child(players_chip, panel.get_index())   # v021-fixup: under the pause menu, never drawn over it
 	players_chip.pressed.connect(open_players)
 	tab_list = TabList.new()
 	tab_list.hud = self
@@ -921,6 +922,8 @@ func set_letters_button(b) -> void:
 			b.get_parent().remove_child(b)
 		if b.get_parent() == null:
 			root.add_child(b)
+		if panel != null and b.get_index() > panel.get_index():
+			root.move_child(b, panel.get_index())        # v021-fixup: under the pause menu, like the players chip
 		b.visible = false
 		if not b.minimum_size_changed.is_connected(_place_chip):
 			b.minimum_size_changed.connect(_place_chip)   # the badge coming or going re-places it (event, not per frame)
