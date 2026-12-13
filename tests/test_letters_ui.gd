@@ -14,6 +14,7 @@ const WriteDialog = preload("res://ui/letters/write_dialog.gd")
 const Mailbox = preload("res://ui/letters/mailbox.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const SysLines = preload("res://ui/letters/sys_lines.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
 
 class FakeColony extends RefCounted:
 	var stock: Array = []

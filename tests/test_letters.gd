@@ -33,9 +33,30 @@ static func _duo(t, seed: int, early := true):
 	t.check(p != null and s.players.size() == 2, "two players")
 	if p == null:
 		return null
+	_dry(s)
 	if early:
 		s.letters = Letters.new()
 	return s
+
+## Grass over every water tile on both synthetic routes (0 -> 1 and 1 -> 0), so the v0.21 open-water gate in
+## apply_letter (CourierRoute.wet_of / SWIM_RUN) sees the all-land road these tests were written for. Swim tests
+## paint their own water afterwards.
+static func _dry(s) -> void:
+	var w = s.world
+	var ww: int = Defs.WORLD_W
+	if s.players.size() < 2 or s.players[0].colony == null or s.players[1].colony == null:
+		return
+	for pr in [[0, 1], [1, 0]]:
+		var ha: Vector2i = s.players[pr[0]].colony.home
+		var hb: Vector2i = s.players[pr[1]].colony.home
+		var keys := _walk(ha, hb)
+		var wet := CourierRoute.wet_of(w, keys)
+		for i in keys.size():
+			if wet[i] == 1:
+				var x: int = keys[i] % ww
+				var y: int = keys[i] / ww
+				w.tile(x, y)            # load the chunk first: set_tile only edits cached chunks
+				w.set_tile(x, y, Defs.Terrain.GRASS)
 
 ## Synthetic route keys in walking order (keys[0] = from): `lead` straight steps east, then diagonal while both
 ## axes differ, then straight, ending exactly on `to` (x wraps). Geometry only, like everything the sim checks.
