@@ -22,7 +22,7 @@ const FPS := 30
 const FOV := 40.0
 const BAND_N := Vector3(0.45, 1.0, 0.2)
 const FLASH_POS := Vector3(290, 125, -880)
-const KEY := Vector3(-0.66, 0.75, 0.06)
+const KEY := Vector3(-0.67, 0.67, -0.32)   # one key light from the upper left, a little ahead of the fleet
 const REF_W := 960.0          # screen-space layout below is in 960x540 px
 const REF_H := 540.0
 
@@ -35,13 +35,15 @@ const PITCH0 := -6.0
 const PITCH1 := -3.0
 
 # capital ships: position, yaw (degrees)
-const FLAG_POS := Vector3(170, 48, -390)
+const FLAG_POS := Vector3(170, 60, -400)
 const FLAG_YAW := 14.0
-const FLAG_S := 1.3          # the flagship is the biggest hull in the fleet
+const FLAG_S := 2.6          # the flagship is the biggest thing in frame
 const ARKA_POS := Vector3(50, -7, -140)
 const ARKA_YAW := 10.0
-const ARKB_POS := Vector3(240, 34, -190)
+const ARKA_S := 1.25
+const ARKB_SCREEN := Vector3(800, 215, 340)   # laid out on screen (960x540 px, distance) from the camera at t=4.5
 const ARKB_YAW := -4.0
+const ARKB_S := 1.35
 const OURS_POS := Vector3(16, -3.5, -2)
 
 var px := 2
@@ -212,6 +214,11 @@ func _build_materials() -> void:
 	mats["solar_L"] = _toon(solar, 3.0)
 	mats["red"] = _toon([P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3]], 1.0, 0.15)
 	mats["mark"] = _toon([P.BRASS[0], P.BRASS[1], P.BRASS[2], P.BRASS[3]])
+	# "_F" = finer plating for the flagship (it is twice the size on screen, so its plates read as small panels)
+	mats["hull_F"] = _toon(hull, 2.2, 0.25)
+	mats["dark_F"] = _toon(dark, 2.2)
+	mats["paint_F"] = _toon(paint, 2.2, 0.2)
+	mats["solar_F"] = _toon(solar, 2.0)
 	lit_keys = mats.keys()
 	mats["win"] = _emis(P.FIRE[3])
 	mats["win2"] = _emis(P.FIRE[2])
@@ -279,6 +286,7 @@ func _ship_mesh(kind: String, detail: bool, variant: int) -> Array:
 	match kind:
 		"hauler": f.hauler(detail, variant)
 		"shuttle": f.shuttle(detail)
+		"corvette": f.corvette(detail, variant)
 		"ours": f.ours()
 		"flag_fore": f.flag_fore()
 		"flag_aft": f.flag_aft()
@@ -287,9 +295,12 @@ func _ship_mesh(kind: String, detail: bool, variant: int) -> Array:
 		"ark_b": f.ark_b()
 	var mesh := f.commit()
 	var big := kind in CAPITAL
+	var fine := kind.begins_with("flag")
 	for i in f.keys.size():
 		var key: String = f.keys[i]
-		if big and mats.has(key + "_L"):
+		if fine and mats.has(key + "_F"):
+			key += "_F"
+		elif big and mats.has(key + "_L"):
 			key += "_L"
 		mesh.surface_set_material(i, mats[key])
 	var out := [mesh, f.glows, f.lights, f.trails]
@@ -339,48 +350,57 @@ func _at_screen(sx: float, sy: float, dist: float) -> Vector3:
 	var d := (-b.z + b.x * x * tan_half * REF_W / REF_H + b.y * y * tan_half).normalized()
 	return cam.global_transform.origin + d * dist
 
+## Escorts flying in tight formation around a capital: [kind, offset (world units, capital's yaw frame), yaw, roll,
+## variant, optional scale].
 func _escorts(cpos: Vector3, cyaw: float, list: Array) -> void:
 	var bas := Basis(Vector3.UP, cyaw)
 	for e in list:
-		_add_ship(e[0], cpos + bas * (e[1] as Vector3), 1.0, cyaw + float(e[2]), float(e[3]), true, int(e[4]), null, 0.1)
+		var s := float(e[5]) if e.size() > 5 else 1.0
+		_add_ship(e[0], cpos + bas * (e[1] as Vector3), s, cyaw + float(e[2]), float(e[3]), true, int(e[4]), null, 0.1)
 
 func _build_fleet() -> void:
-	# the flagship leads (two meshes on one node, so a later shot can break it in two)
+	_place_camera(4.5)   # screen-space placements below are as seen from the camera at t=4.5
+	# the flagship leads, high and far, the biggest thing in frame (two meshes on one node, so a later shot can
+	# break it in two); four corvettes hug it
 	var fy := deg_to_rad(FLAG_YAW)
 	var flag := _add_ship("flag_fore", FLAG_POS, FLAG_S, fy, 0.0, true, 0, null, 0.08)
 	_add_ship("flag_aft", Vector3.ZERO, 1.0, 0.0, 0.0, true, 0, flag, 0.08)
-	_escorts(FLAG_POS, fy, [["hauler", Vector3(4, 24, -20), 0.03, 0.04, 1], ["shuttle", Vector3(-16, 18, 60), -0.02, -0.08, 0],
-		["shuttle", Vector3(10, -22, 50), 0.04, 0.1, 0]])
+	_escorts(FLAG_POS, fy, [["corvette", Vector3(-14, 46, -150), 0.03, 0.05, 0, 1.2],
+		["corvette", Vector3(-26, -32, -60), -0.02, -0.06, 1, 1.2], ["corvette", Vector3(-48, 4, 70), 0.04, 0.08, 2, 1.2],
+		["corvette", Vector3(-30, -30, 140), -0.03, -0.04, 3, 1.2]])
 	# Ark A, the Wheel: two habitat rings turning slowly
 	var ay := deg_to_rad(ARKA_YAW)
-	var arka := _add_ship("ark_a", ARKA_POS, 1.0, ay, 0.0, true, 0, null, 0.08)
+	var arka := _add_ship("ark_a", ARKA_POS, ARKA_S, ay, 0.0, true, 0, null, 0.08)
 	for r in [[-14.0, 0.06, 1], [2.0, 0.06, 2]]:
 		var sp := Node3D.new()
 		sp.position = Vector3(0, 0, float(r[0]))
 		arka.add_child(sp)
 		_add_ship("ark_ring", Vector3.ZERO, 1.0, 0.0, 0.0, true, int(r[2]), sp)
 		spinners.append([sp, float(r[1]), float(r[2])])
-	_escorts(ARKA_POS, ay, [["shuttle", Vector3(-16, -13, -26), 0.05, 0.1, 0], ["hauler", Vector3(12, -12, 18), -0.03, -0.05, 2],
-		["shuttle", Vector3(18, 12, 24), 0.02, -0.06, 0]])
+	_escorts(ARKA_POS, ay, [["shuttle", Vector3(-20, 22, -10), 0.05, 0.1, 0], ["shuttle", Vector3(-22, -16, 4), -0.03, -0.08, 0],
+		["corvette", Vector3(-24, -18, 36), 0.02, 0.06, 1, 1.0], ["hauler", Vector3(6, 22, 20), -0.03, -0.05, 2, 0.8]])
 	# Ark B, the Stack
 	var by := deg_to_rad(ARKB_YAW)
-	_add_ship("ark_b", ARKB_POS, 1.0, by, 0.0, true, 0, null, 0.08)
-	_escorts(ARKB_POS, by, [["hauler", Vector3(-20, 16, -20), 0.04, 0.05, 0], ["shuttle", Vector3(-10, -16, 10), -0.03, 0.08, 0],
-		["shuttle", Vector3(18, 14, 30), 0.02, -0.1, 0]])
+	var bpos := _at_screen(ARKB_SCREEN.x, ARKB_SCREEN.y, ARKB_SCREEN.z)
+	_add_ship("ark_b", bpos, ARKB_S, by, 0.0, true, 0, null, 0.08)
+	_escorts(bpos, by, [["shuttle", Vector3(-30, 14, -50), 0.04, 0.08, 0], ["shuttle", Vector3(-24, -16, -14), -0.03, -0.06, 0],
+		["hauler", Vector3(-40, -10, 30), 0.02, 0.05, 1, 0.8], ["corvette", Vector3(-10, 20, 40), -0.02, -0.08, 2, 1.0]])
 	# ours, closest to camera
 	_add_ship("ours", OURS_POS, 1.0, 0.0, 0.0, true, 0, null, 0.15)
-	# mid-distance ships and far specks, laid out on screen as seen from the camera at t=4.5
-	_place_camera(4.5)
-	for m in [[760, 250, 140, "hauler", 1], [860, 130, 220, "hauler", 2], [700, 300, 260, "shuttle", 0],
-			[900, 330, 120, "shuttle", 0], [120, 420, 160, "hauler", 0], [520, 260, 200, "shuttle", 0],
-			[420, 80, 300, "hauler", 1], [470, 195, 280, "shuttle", 0]]:
+	# a third capital far off, fading into the nebula
+	_add_ship("ark_b", _at_screen(870, 80, 950), 1.5, deg_to_rad(-2.0), 0.0, true, 0, null, 0.08)
+	# two mid-distance pairs (a hauler with a shuttle tucked in beside it)
+	for m in [[560, 232, 430, 6.0, Vector3(-6, 6, -10)], [140, 440, 230, 7.0, Vector3(-5, -5, 8)]]:
 		var p := _at_screen(float(m[0]), float(m[1]), float(m[2]))
-		var yaw := 0.12 + 0.05 * sin(float(m[0]))
-		_add_ship(m[3], p, 1.0, yaw, 0.06 * sin(float(m[1])), true, int(m[4]), null, 0.12)
+		var yaw := deg_to_rad(float(m[3]))
+		_add_ship("hauler", p, 1.0, yaw, 0.04 * sin(float(m[1])), true, 1, null, 0.12)
+		_escorts(p, yaw, [["shuttle", m[4], 0.03, -0.06, 0]])
+	# far specks along a few lanes, deep in the haze
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40
-	var lanes := [[Vector2(330, 205), Vector2(460, 120), 6], [Vector2(640, 232), Vector2(900, 170), 6],
-		[Vector2(380, 282), Vector2(470, 302), 4], [Vector2(700, 62), Vector2(900, 40), 3]]
+	var lanes := [[Vector2(420, 190), Vector2(680, 175), 6], [Vector2(720, 120), Vector2(950, 150), 5],
+		[Vector2(800, 275), Vector2(950, 290), 3], [Vector2(230, 365), Vector2(390, 380), 4],
+		[Vector2(300, 20), Vector2(600, 28), 3]]
 	for ln in lanes:
 		var a: Vector2 = ln[0]
 		var b: Vector2 = ln[1]
@@ -394,6 +414,11 @@ func _build_fleet() -> void:
 			var kind := "hauler" if rng.randf() < 0.55 else "shuttle"
 			var s := 0.5 if kind == "hauler" else 0.9
 			_add_ship(kind, p, s, 0.1 + rng.randf_range(-0.05, 0.05), rng.randf_range(-0.1, 0.1), false, rng.randi_range(0, 2))
+	# a few bright stars with small glints in the empty corners
+	var glints := []
+	for g in [Vector2(930, 30), Vector2(640, 20), Vector2(935, 505), Vector2(25, 40)]:
+		glints.append(_at_screen(g.x, g.y, 1000.0) - cam.global_transform.origin)
+	stars.add_glints(glints)
 	print("SHOT_A: ships=%d" % n_ships)
 	if t0 == 0.0:
 		# colour calibration patch (frames 0-3 only, under the fade): an emissive METAL[2] square in view centre

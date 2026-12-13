@@ -18,9 +18,12 @@ void fragment() {
 	float r = length(dv);
 	float th = bayer4(lp) - 0.5;
 	float g = amt * pow(rad / (r + 0.6), 1.35);
-	// four-point flare: long thin horizontal streak, shorter vertical one
-	float hx = amt * max(0.0, 1.0 - abs(dv.y) / (0.6 + rad * 0.06)) * rad * 3.2 / (abs(dv.x) + 2.0);
-	float vy = amt * max(0.0, 1.0 - abs(dv.x) / (0.6 + rad * 0.04)) * rad * 1.6 / (abs(dv.y) + 2.0);
+	// four-point flare (pass 3): a thin horizontal streak and a shorter vertical one, both tapering to nothing
+	// a few radii out instead of running edge to edge
+	float tx = clamp(1.0 - abs(dv.x) / (rad * 7.0 + 24.0), 0.0, 1.0);
+	float ty = clamp(1.0 - abs(dv.y) / (rad * 4.5 + 12.0), 0.0, 1.0);
+	float hx = amt * max(0.0, 1.0 - abs(dv.y) / ((0.6 + rad * 0.05) * (0.35 + 0.65 * tx))) * rad * 3.2 / (abs(dv.x) + 2.0) * tx;
+	float vy = amt * max(0.0, 1.0 - abs(dv.x) / ((0.6 + rad * 0.035) * (0.35 + 0.65 * ty))) * rad * 2.0 / (abs(dv.y) + 2.0) * ty;
 	float v = max(g, max(hx, vy));
 	float wr = clamp(1.0 - r / wash_r, 0.0, 1.0);
 	v += wash * wr * wr * 0.3;

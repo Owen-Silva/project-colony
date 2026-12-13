@@ -16,9 +16,13 @@ uniform float vp_h = 540.0;
 uniform float tan_half = 0.364;
 uniform float flick = 0.12;
 uniform float t = 0.0;
+uniform vec4 haze_col : source_color = vec4(0.18, 0.161, 0.286, 1.0);
+uniform float haze_d = 1100.0;
+uniform float haze_start = 40.0;
 
 varying float vy;
 varying float fl;
+varying float hz;
 
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
@@ -37,6 +41,7 @@ void vertex() {
 	side = sl > 1e-6 ? side / sl : vec3(1.0, 0.0, 0.0);
 	float depth = max(-p.z, 0.01);
 	float px_world = depth * 2.0 * tan_half / vp_h;
+	hz = clamp(1.0 - exp(-max(depth - haze_start, 0.0) / haze_d), 0.0, 0.8) * 0.6;
 	float w = max(width * (1.0 - y * 0.65), px_world * min_px * 0.5);
 	VERTEX = p + side * VERTEX.x * 2.0 * w;
 	NORMAL = vec3(0.0, 0.0, 1.0);
@@ -48,6 +53,7 @@ void fragment() {
 	float d = bayer4(FRAGCOORD.xy) - 0.5;
 	float v = (1.0 - vy) * (1.0 - x * x * 0.7) * (0.85 + 0.15 * fl) + d * 0.22;
 	if (v < 0.1) discard;
-	ALBEDO = v > 0.72 ? c_core.rgb : (v > 0.48 ? c_mid.rgb : (v > 0.27 ? c_rim.rgb : c_tail.rgb));
+	vec3 col = v > 0.72 ? c_core.rgb : (v > 0.48 ? c_mid.rgb : (v > 0.27 ? c_rim.rgb : c_tail.rgb));
+	ALBEDO = mix(col, haze_col.rgb, hz);
 	ALPHA = 0.75;
 }

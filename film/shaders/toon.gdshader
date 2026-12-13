@@ -24,6 +24,10 @@ uniform vec4 f1 : source_color = vec4(0.83, 0.26, 0.17, 1.0);
 uniform vec4 f2 : source_color = vec4(0.95, 0.53, 0.18, 1.0);
 uniform vec4 f3 : source_color = vec4(1.0, 0.79, 0.29, 1.0);
 uniform vec4 f4 : source_color = vec4(1.0, 0.95, 0.72, 1.0);
+// distance haze (pass 3): hulls blend toward the nebula colour with depth (lower contrast, dimmer far away)
+uniform vec4 haze_col : source_color = vec4(0.18, 0.161, 0.286, 1.0);
+uniform float haze_d = 1100.0;
+uniform float haze_start = 40.0;
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -92,5 +96,7 @@ void fragment() {
 			}
 		}
 	}
+	float hz = clamp(1.0 - exp(-max(-VERTEX.z - haze_start, 0.0) / haze_d), 0.0, 0.8);
+	col = mix(col, haze_col.rgb, emissive ? hz * 0.55 : hz);
 	ALBEDO = col;
 }

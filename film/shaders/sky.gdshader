@@ -43,10 +43,22 @@ void fragment() {
 	float v = band + n * 0.16 - 0.06;
 	float dth = bayer4(lp) - 0.5;
 	float q = v * 4.2 + dth * 0.9;
+	int lv = q > 3.4 ? 4 : (q > 2.6 ? 3 : (q > 1.7 ? 2 : (q > 0.8 ? 1 : 0)));
+	// second, softer layer (pass 3): broad deep-teal clouds off the band, lifting the darkest levels one notch
+	// toward teal and a violet fringe where they meet the band; dithered edges, kept subtle
+	float n3 = fbm(dir * 2.4 + vec3(7.3, 4.1, 2.2));
+	float tv = smoothstep(0.44, 0.66, n3) * (0.75 + 0.5 * n2);
+	float tq = tv * 2.6 + dth * 0.9;
+	int tl = tq > 1.8 ? 2 : (tq > 0.9 ? 1 : 0);
 	vec3 col = vec3(0.059, 0.051, 0.106);                      // #0f0d1b
-	if (q > 0.8) col = vec3(0.090, 0.075, 0.153);                // #171327
-	if (q > 1.7) col = vec3(0.129, 0.106, 0.212);                // #211b36
-	if (q > 2.6) col = vec3(0.180, 0.161, 0.286);                // #2e2949
-	if (q > 3.4) col = vec3(0.243, 0.243, 0.400);                // #3e3e66
+	if (lv == 1) col = vec3(0.090, 0.075, 0.153);                // #171327
+	if (lv == 2) col = vec3(0.129, 0.106, 0.212);                // #211b36
+	if (lv == 3) col = vec3(0.180, 0.161, 0.286);                // #2e2949
+	if (lv == 4) col = vec3(0.243, 0.243, 0.400);                // #3e3e66
+	if (tl > 0 && lv <= 1) {
+		col = tl + lv >= 2 ? vec3(0.071, 0.153, 0.204) : vec3(0.055, 0.106, 0.149);   // #122734 / #0e1b26
+	} else if (tl > 1 && lv == 2) {
+		col = vec3(0.157, 0.110, 0.243);                         // #281c3e violet fringe
+	}
 	COLOR = vec4(col, 1.0);
 }

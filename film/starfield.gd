@@ -45,6 +45,13 @@ func setup(seed_v: int, band_n: Vector3) -> void:
 		kind.append(4 if i < 2 else 3)
 		phase.append(rng.randf() * TAU)
 
+## A few placed bright stars with small twinkling cross glints (pass 3), kind 5.
+func add_glints(list: Array) -> void:
+	for i in list.size():
+		dirs.append((list[i] as Vector3).normalized())
+		kind.append(5)
+		phase.append(1.3 + float(i) * 2.1)
+
 func _project(d: Vector3) -> Vector2:
 	var z := d.dot(cam_f)
 	if z < 0.3:
@@ -90,3 +97,15 @@ func _draw() -> void:
 					draw_rect(Rect2(p + o, Vector2.ONE), mid_c if tw > -0.4 else dim)
 				for o in [Vector2(3, 0), Vector2(-3, 0)]:
 					draw_rect(Rect2(p + o, Vector2.ONE), dim)
+			5:
+				# glint: white core, ICE cross whose arms breathe between 2 and 4 px, faint diagonal sparkle at peaks
+				var g := 0.5 + 0.5 * sin(t * 2.3 + phase[i])
+				var arm_n := 2 + int(round(g * 2.0))
+				draw_rect(Rect2(p, Vector2.ONE), white)
+				for s in range(1, arm_n + 1):
+					var c := white if s == 1 else (hi if s == 2 else (mid_c if s == 3 else dim))
+					for o in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+						draw_rect(Rect2(p + o * float(s), Vector2.ONE), c)
+				if g > 0.75:
+					for o in [Vector2(2, 2), Vector2(-2, 2), Vector2(2, -2), Vector2(-2, -2)]:
+						draw_rect(Rect2(p + o, Vector2.ONE), dim)
