@@ -28,6 +28,7 @@ const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, a
 const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 1 (lane cit1): off unless switched on
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
+const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote: the multiplayer night skip
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
@@ -128,6 +129,9 @@ var _walls_on := false                    # army wave 1: some colony has a wall 
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
 var _bail_wait := false                   # v0.2.1 L5: a crewed player vehicle died this tick (never saved: cleared the same tick)
 var letters = null                        # lane letters: sim/letters.gd; null = no letter ever = unsaved, unhashed, never ticked
+var sleep_ready := {}                     # lane v021-sleepvote (sim/sleep_vote.gd): pid -> hero hp; empty = unsaved, unhashed, never ticked
+var sleeping := false                     # ... every online player is ready: a lockstep turn steps turn_steps() ticks
+var sleep_note := ""                      # ... why the world last woke (view only: never saved or hashed)
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
@@ -385,6 +389,7 @@ func land_owner(x: int, y: int) -> int:
 ## gen (1 or 2; 0 = gen_new_worlds). The game's Create New World passes GEN_GAME.
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0) -> void:
 	_reset_players()
+	SleepVote.from_save(self, null)   # lane v021-sleepvote: a reused Sim starts awake
 	seed = world_seed
 	tick = 0
 	var g := gen if gen > 0 else gen_new_worlds
@@ -917,6 +922,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				gait = "walk"
 		"pause":
 			paused = bool(cmd.get("on", false))
+		"sleep_ready":   # lane v021-sleepvote (PLAYER; multiplayer only, sim/sleep_vote.gd)
+			SleepVote.press(self, _acting, bool(cmd.get("on", false)))
 		"speed":
 			speed = clampi(int(cmd.get("value", 1)), 1, 3)
 		"place":
@@ -1231,6 +1238,7 @@ func _step_multi() -> void:
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
+	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote: dawn, hurt, left, joined
 	tick += 1
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
@@ -1339,9 +1347,15 @@ func step() -> void:
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
 	# fields until then (net/MP_CONTRACT.md, changes 11).
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters
+	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote (never in single player)
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------
+
+## Lane v021-sleepvote: sim ticks one lockstep turn steps (net/lockstep.gd): speed, or SleepVote.TURN_STEPS while the
+## world sleeps (every online player pressed Sleep). Single player never sleeps this way (game/sleep.gd).
+func turn_steps() -> int:
+	return SleepVote.TURN_STEPS if sleeping else speed
 
 func is_night() -> bool:
 	return day_time >= Defs.NIGHT_START
@@ -2290,6 +2304,8 @@ func state_array() -> Array:
 			a.append(player_state(i))
 	if letters != null and letters.has_state():
 		a.append(letters.canonical())   # lane letters: only once a letter exists (older hashes unchanged)
+	if not sleep_ready.is_empty():
+		a.append(SleepVote.canonical(self))   # lane v021-sleepvote: only while someone is ready
 	return a
 
 ## The shared (world) part of the hashed state: clock, weather, RNG, queue, terrain diffs, creatures, army.
@@ -2403,6 +2419,8 @@ func to_dict() -> Dictionary:
 		d["biomes"] = world.biome_set().hex_encode()
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
+	if not sleep_ready.is_empty():
+		d["sleep"] = SleepVote.to_save(self)   # lane v021-sleepvote (optional key: absent = nobody ready)
 	return d
 
 ## A player's identity (the "players" save entries).
@@ -2539,6 +2557,7 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("letters")) == TYPE_DICTIONARY:   # lane letters: after every colony (couriers counted back in)
 		letters = Letters.new()
 		letters.from_dict(self, d["letters"])
+	SleepVote.from_save(self, d.get("sleep"))   # lane v021-sleepvote (absent = awake, nobody ready)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 

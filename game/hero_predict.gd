@@ -56,7 +56,7 @@ func offset(sim, ls, pid: int, alpha: float, dt: float, sub_per_px: float) -> Ve
 	raw.x = shown.x + _wrap_dx(raw.x - shown.x)
 	var lead := raw - shown
 	# How fast the lead can honestly change: both heroes' last-tick speeds at the sim's tick rate, plus half a tick.
-	var ticks: int = int(sim.speed) if not sim.paused else 0
+	var ticks: int = int(sim.turn_steps()) if not sim.paused else 0
 	var v := Vector2(_wrap_dx(st[0] - st[2]), st[1] - st[3]).length() + Vector2(_wrap_dx(cx - cpx), cy - cpy).length()
 	var lim := v * (maxf(dt, 0.0) * Defs.TICK_RATE * maxi(ticks, 1) * 1.25 + 0.5) + 2.0
 	var d := lead - _last_lead
@@ -123,7 +123,7 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 	if sim.paused or turns <= 0:
 		# Paused: no ticks run, so the hero stays (a "move" still changes intent, which shows once unpaused).
 		return [x, y, px, py]
-	var ticks: int = int(sim.speed)
+	var ticks: int = int(sim.turn_steps())   # lane v021-sleepvote: more while the world sleeps
 	# Per-forecast constants (they can change inside the window; a wrong guess is a correction, never a desync).
 	var col = MeView.colony(sim, pid)
 	var roads: Dictionary = col.roads if col != null else {}

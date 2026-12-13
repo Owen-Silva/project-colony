@@ -190,6 +190,12 @@ func _row(p: Dictionary, late_col: bool) -> void:
 	nm.name = "Name"
 	nm.clip_text = true
 	GameTheme.set_min(nm, Vector2(NAME_ART, 0))
+	if _ready_to_sleep(pid):
+		var moon := Moon.new()       # lane v021-sleepvote: pressed Sleep (the night-skip vote)
+		moon.name = "Moon"
+		moon.tooltip_text = "Ready to sleep"
+		GameTheme.set_min(moon, Vector2(8, 8))
+		h.add_child(moon)
 	var civ := EUI.note(h, String(p.get("civ", "")))
 	civ.name = "Civ"
 	civ.clip_text = true
@@ -208,3 +214,28 @@ func _row(p: Dictionary, late_col: bool) -> void:
 		PingBars.cell(h, p, true)
 	else:
 		h.modulate.a = 0.5
+
+## lane v021-sleepvote: this player pressed Sleep (sim.sleep_ready; game/sleep.gd rebuilds the list when it changes).
+func _ready_to_sleep(pid: int) -> bool:
+	var ls = session.get("ls") if session != null else null
+	var s = ls.sim if ls != null else null
+	return s != null and s.get("sleep_ready") != null and s.sleep_ready.has(pid)
+
+## A small drawn crescent (no font glyph needed).
+class Moon extends Control:
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_PASS
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * 0.5
+		var c := size * 0.5
+		# disc A minus disc B (B shifted right by d): A's left arc out, B's left arc back
+		var d := r * 0.9
+		var ta := atan2(sqrt(r * r - d * d * 0.25), d * 0.5)
+		var pts := PackedVector2Array()
+		for i in 13:
+			var t := lerpf(ta, TAU - ta, i / 12.0)
+			pts.append(c + Vector2(cos(t), sin(t)) * r)
+		for i in 13:
+			var t := lerpf(PI + ta, PI - ta, i / 12.0)
+			pts.append(c + Vector2(d, 0) + Vector2(cos(t), sin(t)) * r)
+		draw_colored_polygon(pts, Color(0.98, 0.86, 0.42))
