@@ -44,7 +44,7 @@ The controls card (More > Controls) shows (the card itself names slot 6 for the 
     MENUS
     1 Build  2 Command mode (V)
     3 Map (M)  4 People
-    Tab People (MP: hold for players)
+    Tab People, MP: hold = list
     5 Tech (R)  6 Economy (G)
     (citizens: 6 / G Government,
     Y the Economy window)
