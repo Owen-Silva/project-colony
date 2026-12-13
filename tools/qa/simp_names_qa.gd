@@ -140,9 +140,12 @@ func layout_bad(scope: Control, panel: Control) -> String:
 			continue
 		if not ((n is Label) or (n is Button)) or String(n.text).strip_edges() == "":
 			continue
-		if _clipped_out(n):
-			continue
 		var r := srect(n)
+		var sv := _scroll_view(n)
+		if sv.size != Vector2.ZERO:
+			if not sv.intersects(r):
+				continue                 # scrolled out of view: not on screen, not a fault
+			r = sv.intersection(r)       # what shows of a row scrolled half out
 		leaves.append([n, r])
 		if not vr.encloses(r):
 			bad.append("off-screen %s" % n.name)
@@ -150,7 +153,7 @@ func layout_bad(scope: Control, panel: Control) -> String:
 			bad.append("outside panel %s %s" % [n.name, r])
 		var f: Font = n.get_theme_font(&"font")
 		var fs: int = n.get_theme_font_size(&"font_size")
-		if f != null and not ((n is Label) and n.autowrap_mode != TextServer.AUTOWRAP_OFF):
+		if f != null and not ((n is Label) and (n.autowrap_mode != TextServer.AUTOWRAP_OFF or n.clip_text)):
 			var w := 0.0
 			for ln in String(n.text).split("\n"):
 				w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
@@ -168,14 +171,15 @@ func layout_bad(scope: Control, panel: Control) -> String:
 				bad.append("overlap %s / %s" % [leaves[i][0].name, leaves[j][0].name])
 	return "; ".join(bad.slice(0, 8))
 
-## Inside a ScrollContainer and scrolled out of its view: not on screen, not a layout fault.
-func _clipped_out(n: Control) -> bool:
+## The screen rect of the ScrollContainer `n` sits in (an empty Rect2 when none). A clip_text Label is a deliberate
+## one-line strip (its tooltip holds the whole text): not "trimmed".
+func _scroll_view(n: Control) -> Rect2:
 	var p = n.get_parent()
 	while p != null:
 		if p is ScrollContainer:
-			return not srect(p).grow(1).intersects(srect(n))
+			return srect(p)
 		p = p.get_parent()
-	return false
+	return Rect2()
 
 func slot6_name() -> String:
 	return String(main.menus.entry(main.menus.slot_of("economy")).get("name", ""))
