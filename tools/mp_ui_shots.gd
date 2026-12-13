@@ -15,9 +15,10 @@ extends SceneTree
 ##     overview_mp           the Colony overview's Players button (multiplayer only)
 ##     tab_list_2p / _6p     the hold-` players list with ping (lane ping-list): host + 1 friend; a client's view of
 ##                           6 colonies (mixed pings, one offline, one the world is waiting for)
-##     tab_hold_4p           (lane mp-ux) Tab HELD in multiplayer through main's real key path and the list's own 0.2 s
-##                           timer: 4 players online (host view, one the world waits for); the log line after it
-##                           says People stayed shut. tab_tap_people: a Tab tap = People opens on the release.
+##     tab_hold_4p           Tab HELD in multiplayer through main's real key path: 4 players online (host view, one
+##                           the world waits for); People stays shut. tab_tap_mp: a Tab tap in multiplayer (no
+##                           People, list gone after release). tab_tap_people_sp: single player, a Tab tap opens People.
+##                           Each step logs "MP UI TABCHECK PASS|FAIL <what>".
 ##                           --tabhold: the game phase shoots only these; --sizes=WxH,WxH overrides the sizes.
 ## The fake session is bound to the HUD only (hud.bind_session): Contract and the sim stay single player.
 ## Every saved shot logs "MP UI SHOT <name> <size>".
@@ -287,18 +288,37 @@ func _game_steps(tag: String) -> void:
 	_q.append([0.1, func(): _show_tab(null)])
 
 ## Lane mp-ux: Tab through main's own key handler (as a real press), the list's own timer shows it, then the release.
+## v021-fixup: main.gd KEY_TAB. Multiplayer (a session bound): hold Tab = the players list, gone on release; a tap
+## never opens People. Single player (no session): a Tab tap toggles People. Each step logs "MP UI TABCHECK".
 func _tab_hold_steps(tag: String) -> void:
 	_q.append([0.1, func(): _start_roster()])
 	_q.append([0.1, func(): _hud().bind_session(_tab4)])
 	_q.append([0.3, func(): _tab_key(true)])
-	_q.append([0.6, func(): _shot("tab_hold_4p_%s" % tag)])
+	_q.append([0.6, func(): _tab_check("mp hold: list shown, People shut", _tab_shown() and not _people_open())])
+	_q.append([0.0, func(): _shot("tab_hold_4p_%s" % tag)])
 	_q.append([0.05, func(): _tab_key(false)])
+	_q.append([0.3, func(): _tab_check("mp release: list gone, People shut", not _tab_shown() and not _people_open())])
 	_q.append([0.1, func(): _tab_key(true)])
 	_q.append([0.05, func(): _tab_key(false)])
-	_q.append([0.6, func(): _shot("tab_tap_people_%s" % tag)])
-	_q.append([0.1, func(): _tab_key(true)])     # People open: the press closes it at once
+	_q.append([0.6, func(): _tab_check("mp tap: People stays shut", not _tab_shown() and not _people_open())])
+	_q.append([0.0, func(): _shot("tab_tap_mp_%s" % tag)])
+	_q.append([0.1, func(): _show_tab(null)])          # single player: no session on the HUD
+	_q.append([0.3, func(): _tab_key(true)])
 	_q.append([0.05, func(): _tab_key(false)])
-	_q.append([0.1, func(): _show_tab(null)])
+	_q.append([0.6, func(): _tab_check("sp tap: People opens, no list", _people_open() and not _tab_shown())])
+	_q.append([0.0, func(): _shot("tab_tap_people_sp_%s" % tag)])
+	_q.append([0.1, func(): _tab_key(true)])           # People open: Tab again closes it
+	_q.append([0.05, func(): _tab_key(false)])
+	_q.append([0.4, func(): _tab_check("sp tap again: People closes", not _people_open())])
+
+func _tab_shown() -> bool:
+	return _hud() != null and _hud().tab_list != null and bool(_hud().tab_list.shown)
+
+func _people_open() -> bool:
+	return main.menus.open_slot() == main.menus.slot_of("people")
+
+func _tab_check(what: String, ok: bool) -> void:
+	print("MP UI TABCHECK %s %s (list shown=%s people_open=%s)" % ["PASS" if ok else "FAIL", what, _tab_shown(), _people_open()])
 
 func _tab_key(down: bool) -> void:
 	var e := InputEventKey.new()
@@ -306,9 +326,7 @@ func _tab_key(down: bool) -> void:
 	e.keycode = KEY_TAB
 	e.pressed = down
 	root.push_input(e)
-	var tl = _hud().tab_list
-	print("MP UI tab %s: list shown=%s held=%.2f people_open=%s" % ["down" if down else "up", tl.shown, tl.tab_held,
-		main.menus.open_slot() == main.menus.slot_of("people")])
+	print("MP UI tab %s: list shown=%s people_open=%s" % ["down" if down else "up", _tab_shown(), _people_open()])
 
 func _hud():
 	return main.hud if main != null and "hud" in main and main.hud != null else null
