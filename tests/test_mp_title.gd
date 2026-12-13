@@ -199,21 +199,20 @@ func scene_test_mp_title_pages_render_without_session(t) -> void:
 	t.check(m.current_page() == "multiplayer" and page.visible, "the multiplayer page shows with no session")
 	t.check(m._join_label.text == TitleMenu.JOIN_HINT, "the join line starts on the hint")
 	var texts := _button_texts(page)
-	for want in ["Join a Friend", "Host Selected World", "New World to Host", "Back"]:
+	for want in ["Join", "Host", "+ New world", "Back"]:
 		t.check(texts.has(want), "the multiplayer page has '%s'" % want)
-	t.check(not _button_texts(m._pages["worlds"]).has("Host Selected World"), "Host / Join left the worlds page")
-	# PvP (v0.2.0, the army update): the On / Off row and the 2-day note show on the Host column.
+	t.check(not _button_texts(m._pages["worlds"]).has("Host"), "Host / Join left the worlds page")
+	t.check(m.banner_text() == "" and not m._banner.visible, "v021: no reason banner on a fresh page")
+	# PvP (v0.2.0, the army update; v021-mp-menu: ONE toggle on the Host column, the 2-day note is its tooltip).
 	var row: Control = page.find_child("PvpRow", true, false)
-	var note: Label = page.find_child("PvpNote", true, false)
 	t.check(TitleMenu.SHOW_PVP, "v0.2.0: SHOW_PVP is on")
-	t.check(row != null and note != null and note.text == "New colonies are protected for their first 2 days.",
-		"the PvP row and note are built")
-	t.check(row != null and note != null and row.is_visible_in_tree() and note.is_visible_in_tree(),
-		"v0.2.0: the PvP row and note show on the page")
-	t.check(row != null and note != null and row.get_parent() == m._host_btn.get_parent()
-		and note.get_parent() == m._host_btn.get_parent(), "the PvP row and note are on the Host column")
-	t.check(texts.has("On") and texts.has("Off"), "PvP On / Off buttons")
-	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed, "no world selected: PvP On")
+	t.check(row != null and m._pvp_toggle != null and m._pvp_toggle.tooltip_text == "New colonies are protected for their first 2 days.",
+		"the PvP toggle is built with the 2-day note as its tooltip")
+	t.check(row != null and row.is_visible_in_tree() and m._pvp_toggle.is_visible_in_tree(), "v0.2.0: the PvP toggle shows on the page")
+	t.check(page.find_child("PvpNote", true, false) == null, "v021: no separate PvP note line")
+	t.check(row != null and row.get_parent() == m._host_btn.get_parent(), "the PvP row is on the Host column")
+	t.check(texts.has("PvP: On"), "PvP toggle reads 'PvP: On'")
+	t.check(m.host_pvp and m._pvp_toggle.button_pressed, "no world selected: PvP On")
 	t.check(m._recent_empty.visible and m._host_empty.visible and m._host_btn.disabled,
 		"no recent worlds / no worlds: empty lines, Host disabled")
 	m.preview_recent([{"code": "abcd2345", "world": "Veyra", "host": "Ann", "t": 5},
@@ -353,8 +352,8 @@ func scene_test_mp_title_fake_net_drives_pages(t) -> void:
 	m.show_page("names")
 	f.ended.emit("The host closed the world.")
 	t.check(Contract.me_pid() == 0 and Contract.session() == null, "ended resets MY pid to 0")
-	t.check(m.current_page() == "multiplayer" and m._join_label.text == "The host closed the world.",
-		"ended goes back to Multiplayer with the reason")
+	t.check(m.current_page() == "multiplayer" and m.banner_text() == "The host closed the world.",
+		"ended goes back to Multiplayer with the reason (%s)" % m.banner_text())
 	m.show_page("multiplayer")
 	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).size() == 1, "the Rejoin button is there")
 	var rb: Button = m._recent_box.find_children("Rejoin_*", "Button", false, false)[0]
@@ -365,19 +364,24 @@ func scene_test_mp_title_fake_net_drives_pages(t) -> void:
 	m.back()                                         # names Back: give up this join
 	t.check(f2.closed and m.current_page() == "multiplayer" and m._live_net() == null, "names Back closes the join")
 	m.join_status("Removed by the host")
-	t.check(m._join_label.text == TitleMenu.KICKED_LINE and TitleMenu.KICKED_LINE == "You were kicked.",
-		"a kick reads plainly (%s)" % m._join_label.text)
-	t.check(m._join_label.get_theme_color("font_color") == TitleMenu.ERR_INK, "a kick is in the error ink")
+	t.check(m.banner_text() == TitleMenu.KICKED_LINE and TitleMenu.KICKED_LINE == "You were kicked.",
+		"a kick reads plainly in the banner (%s)" % m.banner_text())
+	t.check(m._join_label.text == TitleMenu.JOIN_HINT, "v021: the hint line stays the hint after a failure")
+	t.check(m._banner.get_theme_color("font_color") == TitleMenu.ERR_INK, "a kick is in the error ink")
 	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).size() == 1, "a kicked player keeps Rejoin")
 	m.join_status("You can't join this world")
-	t.check(m._join_label.text == "You were banned from this world.", "a ban reads plainly (%s)" % m._join_label.text)
+	t.check(m.banner_text() == "You were banned from this world.", "a ban reads plainly (%s)" % m.banner_text())
 	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).is_empty() and MpRecent.load_list(m.recent_path).is_empty(),
 		"no Rejoin after a ban (that world leaves the recent list)")
 	t.check(TitleMenu.plain_why("Wrong invite code.") == "Wrong invite code.", "other refusals are shown as they came")
 	m.join_status("Connecting...")
 	t.check(m._join_label.get_theme_color("font_color") != TitleMenu.ERR_INK, "progress keeps the page's ink")
 	m.join_status("Wrong invite code.")
-	t.check(m._join_label.get_theme_color("font_color") == TitleMenu.ERR_INK, "a wrong code is in the error ink")
+	t.check(m.banner_text() == "Wrong invite code." and m._banner.get_theme_color("font_color") == TitleMenu.ERR_INK,
+		"a wrong code is in the error banner")
+	m.show_page("names")
+	m.show_page("multiplayer")
+	t.check(m.banner_text() == "", "v021: leaving the page clears the banner")
 	_done(c)
 
 func scene_test_mp_title_host_flow(t) -> void:
@@ -387,12 +391,12 @@ func scene_test_mp_title_host_flow(t) -> void:
 	var id := String(meta.id)
 	m.show_page("multiplayer")
 	t.check(m._host_rows.has(id) and m._host_sel == id and not m._host_btn.disabled, "my world is in the Host list")
-	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and not m._pvp_buttons[1].button_pressed, "PvP On by default")
-	m._pvp_buttons[1].pressed.emit()         # the row drives host_pvp (main reads it when it hosts)
-	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed and not m._pvp_buttons[0].button_pressed,
+	t.check(m.host_pvp and m._pvp_toggle.button_pressed, "PvP On by default")
+	_pvp_click(m, false)         # the row drives host_pvp (main reads it when it hosts)
+	t.check(not m.host_pvp and not m._pvp_toggle.button_pressed,
 		"PvP Off from the button")
-	m._pvp_buttons[0].pressed.emit()
-	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and not m._pvp_buttons[1].button_pressed,
+	_pvp_click(m, true)
+	t.check(m.host_pvp and m._pvp_toggle.button_pressed,
 		"PvP On from the button")
 	t.check(m.host_selected() and m.current_page() == "names" and c.rec.hosts.is_empty(),
 		"a world never hosted asks for names first")
@@ -449,13 +453,13 @@ func scene_test_mp_title_pvp_saved_with_world(t) -> void:
 	_write_mp(m, b, {"code": "", "players": {}, "settings": {"pvp": false}})
 	m.show_page("multiplayer")
 	m.select_host(n)
-	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and m.saved_pvp(n), "a world never hosted: PvP On")
+	t.check(m.host_pvp and m._pvp_toggle.button_pressed and m.saved_pvp(n), "a world never hosted: PvP On")
 	m.select_host(a)
-	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and m.saved_pvp(a), "hosted, no saved setting: PvP On")
+	t.check(m.host_pvp and m._pvp_toggle.button_pressed and m.saved_pvp(a), "hosted, no saved setting: PvP On")
 	m.select_host(b)
-	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed and not m._pvp_buttons[0].button_pressed,
+	t.check(not m.host_pvp and not m._pvp_toggle.button_pressed,
 		"the selected world's saved Off seeds the row")
-	m._pvp_buttons[0].pressed.emit()
+	_pvp_click(m, true)
 	m.show_page("multiplayer")               # a refresh of the page keeps a pick on the same world
 	t.check(m._host_sel == b and m.host_pvp, "a pick on the row survives a page refresh")
 	m.select_host(a)
@@ -465,13 +469,13 @@ func scene_test_mp_title_pvp_saved_with_world(t) -> void:
 	var servers: Array = []
 	m.server_world.connect(func(id: String): servers.append(id))
 	m.select_host(a)
-	m._pvp_buttons[1].pressed.emit()
+	_pvp_click(m, false)
 	t.check(m.server_selected() and servers == [a] and c.rec.hosts.is_empty(), "Run as server (hosted before)")
 	t.check(_file_pvp(m, a) == "off" and not m.saved_pvp(a), "Run as server saves PvP Off with the world")
 	m.select_host(b)
 	m.select_host(a)
-	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed, "next time the row starts at the saved Off")
-	m._pvp_buttons[0].pressed.emit()
+	t.check(not m.host_pvp and not m._pvp_toggle.button_pressed, "next time the row starts at the saved Off")
+	_pvp_click(m, true)
 	t.check(m.server_selected() and servers == [a, a] and _file_pvp(m, a) == "default" and m.saved_pvp(a),
 		"Run as server saves PvP On again")
 	t.check(m.server_selected() and _file_pvp(m, a) == "default", "the same choice writes nothing new")
@@ -480,7 +484,7 @@ func scene_test_mp_title_pvp_saved_with_world(t) -> void:
 		"Run as server with the saved Off keeps it")
 	# Host Selected World: main saves it (net.set_pvp after net.start_host); the title hands host_pvp over unchanged
 	m.select_host(a)
-	m._pvp_buttons[1].pressed.emit()
+	_pvp_click(m, false)
 	t.check(m.host_selected() and c.rec.hosts == [a] and not m.host_pvp and _file_pvp(m, a) == "default",
 		"Host Selected World hands PvP Off to main (main writes mp.json, not the title)")
 	# New World to Host: a new world is On unless the player picked Off
@@ -491,8 +495,13 @@ func scene_test_mp_title_pvp_saved_with_world(t) -> void:
 	m.new_world_to_host()
 	t.check(m.host_pvp and m.current_page() == "create", "New World to Host starts with PvP On")
 	m.back()
-	m._pvp_buttons[1].pressed.emit()
+	_pvp_click(m, false)
 	m.new_world_to_host()
 	t.check(not m.host_pvp, "New World to Host keeps a picked Off")
 	m.back()
 	_done(c)
+
+## v021-mp-menu: one PvP toggle; a click flips its state, then fires pressed (as a real click does).
+func _pvp_click(m, on: bool) -> void:
+	m._pvp_toggle.set_pressed_no_signal(on)
+	m._pvp_toggle.pressed.emit()
