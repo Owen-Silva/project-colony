@@ -35,9 +35,10 @@ const PITCH0 := -6.0
 const PITCH1 := -3.0
 
 # capital ships: position, yaw (degrees)
-const FLAG_POS := Vector3(170, 42, -390)
+const FLAG_POS := Vector3(170, 48, -390)
 const FLAG_YAW := 14.0
-const ARKA_POS := Vector3(62, -18, -120)
+const FLAG_S := 1.3          # the flagship is the biggest hull in the fleet
+const ARKA_POS := Vector3(50, -7, -140)
 const ARKA_YAW := 10.0
 const ARKB_POS := Vector3(240, 34, -190)
 const ARKB_YAW := -4.0
@@ -158,7 +159,7 @@ func _build_layers() -> void:
 	dust.lw = float(lw)
 	dust.lh = float(lh)
 	dust.tan_half = tan_half
-	dust.setup(2077, 900, Vector3(-12, -8, -2), Vector3(16, 14, 46))
+	dust.setup(2077, 2400, Vector3(-12, -8, -2), Vector3(16, 14, 46))
 	add_child(dust)
 
 	fade = ColorRect.new()
@@ -302,6 +303,8 @@ func _add_ship(kind: String, pos: Vector3, s: float, yaw: float, roll: float, de
 	var node := Node3D.new()
 	node.transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3(0, 0, 1), roll) * Basis().scaled(Vector3.ONE * s), pos)
 	(parent if parent != null else world).add_child(node)
+	if parent != null:
+		s *= parent.global_transform.basis.get_scale().x   # glow / light / trail sizes are in world units
 	var mi := MeshInstance3D.new()
 	mi.mesh = built[0]
 	node.add_child(mi)
@@ -344,10 +347,10 @@ func _escorts(cpos: Vector3, cyaw: float, list: Array) -> void:
 func _build_fleet() -> void:
 	# the flagship leads (two meshes on one node, so a later shot can break it in two)
 	var fy := deg_to_rad(FLAG_YAW)
-	var flag := _add_ship("flag_fore", FLAG_POS, 1.0, fy, 0.0, true, 0, null, 0.08)
+	var flag := _add_ship("flag_fore", FLAG_POS, FLAG_S, fy, 0.0, true, 0, null, 0.08)
 	_add_ship("flag_aft", Vector3.ZERO, 1.0, 0.0, 0.0, true, 0, flag, 0.08)
-	_escorts(FLAG_POS, fy, [["hauler", Vector3(-14, 22, -40), 0.03, 0.04, 1], ["shuttle", Vector3(10, -20, 8), -0.02, -0.08, 0],
-		["shuttle", Vector3(-22, 16, 50), 0.04, 0.1, 0]])
+	_escorts(FLAG_POS, fy, [["hauler", Vector3(4, 24, -20), 0.03, 0.04, 1], ["shuttle", Vector3(-16, 18, 60), -0.02, -0.08, 0],
+		["shuttle", Vector3(10, -22, 50), 0.04, 0.1, 0]])
 	# Ark A, the Wheel: two habitat rings turning slowly
 	var ay := deg_to_rad(ARKA_YAW)
 	var arka := _add_ship("ark_a", ARKA_POS, 1.0, ay, 0.0, true, 0, null, 0.08)
@@ -357,8 +360,8 @@ func _build_fleet() -> void:
 		arka.add_child(sp)
 		_add_ship("ark_ring", Vector3.ZERO, 1.0, 0.0, 0.0, true, int(r[2]), sp)
 		spinners.append([sp, float(r[1]), float(r[2])])
-	_escorts(ARKA_POS, ay, [["shuttle", Vector3(-18, 12, -30), 0.05, 0.1, 0], ["hauler", Vector3(8, -14, 20), -0.03, -0.05, 2],
-		["shuttle", Vector3(-4, 16, 34), 0.02, -0.06, 0]])
+	_escorts(ARKA_POS, ay, [["shuttle", Vector3(-16, -13, -26), 0.05, 0.1, 0], ["hauler", Vector3(12, -12, 18), -0.03, -0.05, 2],
+		["shuttle", Vector3(18, 12, 24), 0.02, -0.06, 0]])
 	# Ark B, the Stack
 	var by := deg_to_rad(ARKB_YAW)
 	_add_ship("ark_b", ARKB_POS, 1.0, by, 0.0, true, 0, null, 0.08)
@@ -370,14 +373,14 @@ func _build_fleet() -> void:
 	_place_camera(4.5)
 	for m in [[760, 250, 140, "hauler", 1], [860, 130, 220, "hauler", 2], [700, 300, 260, "shuttle", 0],
 			[900, 330, 120, "shuttle", 0], [120, 420, 160, "hauler", 0], [520, 260, 200, "shuttle", 0],
-			[420, 80, 300, "hauler", 1], [80, 230, 250, "shuttle", 0]]:
+			[420, 80, 300, "hauler", 1], [470, 195, 280, "shuttle", 0]]:
 		var p := _at_screen(float(m[0]), float(m[1]), float(m[2]))
 		var yaw := 0.12 + 0.05 * sin(float(m[0]))
 		_add_ship(m[3], p, 1.0, yaw, 0.06 * sin(float(m[1])), true, int(m[4]), null, 0.12)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40
 	var lanes := [[Vector2(330, 205), Vector2(460, 120), 6], [Vector2(640, 232), Vector2(900, 170), 6],
-		[Vector2(380, 282), Vector2(470, 302), 4], [Vector2(110, 200), Vector2(300, 228), 3]]
+		[Vector2(380, 282), Vector2(470, 302), 4], [Vector2(700, 62), Vector2(900, 40), 3]]
 	for ln in lanes:
 		var a: Vector2 = ln[0]
 		var b: Vector2 = ln[1]

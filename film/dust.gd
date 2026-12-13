@@ -23,7 +23,7 @@ func setup(seed_v: int, n: int, lo: Vector3, hi: Vector3) -> void:
 	for i in n:
 		pos.append(Vector3(rng.randf_range(lo.x, hi.x), rng.randf_range(lo.y, hi.y), rng.randf_range(lo.z, hi.z)))
 		vel.append(Vector3(rng.randf_range(-0.25, 0.25), rng.randf_range(-0.12, 0.12), rng.randf_range(-0.3, 0.2)))
-		kind.append(1 if rng.randf() < 0.12 else 0)
+		kind.append(1 if rng.randf() < 0.15 else 0)
 		spin.append(rng.randf_range(0.0, TAU))
 
 func _process(_dt: float) -> void:
@@ -46,7 +46,7 @@ func _draw() -> void:
 			continue
 		var sx := floorf((x * 0.5 + 0.5) * lw)
 		var sy := floorf((-y * 0.5 + 0.5) * lh)
-		var c: Color = P.METAL[2] if z < 4.0 else (P.METAL[1] if z < 9.0 else P.MOUNTAIN[1])
+		var c: Color = P.METAL[3] if z < 5.0 else (P.METAL[2] if z < 10.0 else P.METAL[1])
 		if lit > 0.5 and i % 3 == 0:
 			c = P.FIRE[2] if z < 6.0 else P.FIRE[1]
 		if kind[i] == 0:
