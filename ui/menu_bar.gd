@@ -1,7 +1,8 @@
 extends VBoxContainer
 ## The menu bar (lane menubar, 2026-12-05): the 9-slot bar at the bottom centre. It used to hold buildings; now
 ## keys 1-9 / clicks open the game's menus (Owen 12-05, fixed order in ui/menu_registry.gd): 1 Build, 2 Command
-## mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army, 9 More. Look = our own parchment/brass theme
+## mode, 3 Map, 4 People, 5 Tech, 6 Economy (Government in a citizens world: ui/cit_ui.gd swaps the slot; Y opens the
+## Economy window there), 7 Trade, 8 Army, 9 More. Look = our own parchment/brass theme
 ## (SlotBar tray, Slot / SlotSelected wells; icons drawn in code by game/art/menu_icons.gd), key digit in each
 ## slot's corner, name (+ what unlocks it) on hover. The open menu's slot wears the brass SlotSelected frame;
 ## a locked slot is dimmed with a small padlock and never opens (a press shows its hint above the slot).
@@ -36,8 +37,9 @@ const LOCKED_ALPHA := 0.4                # a locked menu / a recent building tha
 const NAME_SHOW_S := 2.0                 # the hand's name fades after this long
 const HINT_S := 2.5                      # a locked slot's hint bubble stays this long after a press
 const FLASH_S := 1.2                     # an opened menu's name flashes over its slot this long
-const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Controls"], ["console", "Console  (T)"],
-	["overview", "Overview"]]   # QA 12-10: the colony overview (Tab = slot 4, People with citizens on)
+const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Controls"], ["helper", "Ask the helper  (F4)"],
+	["console", "Console  (T)"], ["overview", "Overview"]]   # QA 12-10: the colony overview (Tab = slot 4, People with
+	# citizens on). v021-simp-names: "helper" opens the helper as F4 does (ui/helper/helper_panel.gd listens).
 ## Art px kept free at the bottom of the screen for the bar (bottom margin 4 + bar 26 + gap 4): full screens
 ## that should leave the bar usable fit above it (fit_above).
 const RESERVE_ART := 34

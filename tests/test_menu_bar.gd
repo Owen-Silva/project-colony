@@ -311,7 +311,7 @@ func scene_test_old_shortcuts_still_work(t) -> void:
 func scene_test_more_popup_actions(t) -> void:
 	var m = _new_main(t)
 	_tap(m, KEY_9)
-	t.check(m.menu_bar.more_open() and m.menu_bar.more_buttons.size() == 5, "More popup with 5 rows")
+	t.check(m.menu_bar.more_open() and m.menu_bar.more_buttons.size() == 6, "More popup with 6 rows")
 	m.menu_bar.more_buttons["console"].pressed.emit()
 	t.check(m.console.is_open() and not m.menu_bar.more_open(), "More > Console")
 	_tap(m, KEY_ESCAPE)

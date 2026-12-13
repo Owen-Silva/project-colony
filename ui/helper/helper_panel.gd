@@ -35,6 +35,8 @@ const PRIVACY_TEXT := "Your question goes to Owen's server, which passes it to C
 	+ "summary of what's happening in your game right now (only what you can see; never what letters say). " \
 	+ "Owen's server never stores the summary. It keeps your questions (never the answers) with that id so he can " \
 	+ "review requests for more questions, and deletes each one after 30 days. Answers come from an AI and can be wrong."
+const HOW_CLOSED := "How this works  +"   # v021-simp-names: the fold over PRIVACY_TEXT
+const HOW_OPEN := "How this works  -"
 const INTRO_TEXT := "Ask how something in Project Colony works, or why something happened. " \
 	+ "The helper explains facts and rules; it won't pick strategy for you."
 
@@ -61,6 +63,7 @@ var ask_button: Button
 var status_label: Label
 var request_button: Button
 var privacy_label: Label
+var how_button: Button                # v021-simp-names: folds privacy_label (shut by default)
 
 var remaining := -1               # -1 = not known yet
 var limit := 0
@@ -165,8 +168,13 @@ func _init() -> void:
 	request_button.tooltip_text = "Ask Owen for more questions. He sees your questions from the last 7 days."
 	request_button.visible = false
 
+	# v021-simp-names: the privacy paragraph (word for word) folds behind "How this works", shut until pressed.
+	how_button = _button(col, HOW_CLOSED, toggle_how)
+	how_button.name = "HelperHowItWorks"
+	how_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	privacy_label = _wrapped(col, PRIVACY_TEXT, DIM, PANEL_W)
 	privacy_label.name = "HelperPrivacy"
+	privacy_label.visible = false
 
 	root.visible = false
 	client.finished.connect(_on_result)
@@ -178,6 +186,26 @@ func _ready() -> void:
 		client.base_url = url
 	get_viewport().size_changed.connect(_fit)
 	_render_status()
+	_hook_more.call_deferred()   # main builds its menu bar after attaching us
+
+## v021-simp-names: More > "Ask the helper (F4)" opens the helper the same way F4 does.
+func _hook_more() -> void:
+	if main == null or not is_instance_valid(main):
+		return
+	var bar = main.get("menu_bar")
+	if bar != null and bar.has_signal("more_pressed") and not bar.more_pressed.is_connected(_on_more_action):
+		bar.more_pressed.connect(_on_more_action)
+
+func _on_more_action(action: String) -> void:
+	if action == "helper" and not _open and can_open():
+		open()
+
+## "How this works": shows / folds the privacy paragraph and refits the panel.
+func toggle_how() -> void:
+	privacy_label.visible = not privacy_label.visible
+	how_button.text = HOW_OPEN if privacy_label.visible else HOW_CLOSED
+	_fit_key = ""
+	_fit.call_deferred()
 
 # --- Public API -----------------------------------------------------------------------------------
 
