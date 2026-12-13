@@ -130,12 +130,16 @@ static func entry(id: String) -> Dictionary:
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
+		for e in catalog_defence() + catalog_modern():   # lane v021-simp-build: the picker's Defence group + workshops
+			var k := String(e.get("id", ""))
+			if not _entries.has(k):
+				_entries[k] = e
 	return _entries.get(id, {})
 
 ## True for every kind the hand can hold: stage 1-2, stage 3, the road and the wage-jobs kinds (Defs.BUILD_ORDER_JOBS).
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
-		or id == ROAD)
+		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD)
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -156,7 +160,7 @@ static func unlock_node(sim, id: String) -> String:
 	var tech = sim.colony.tech if sim != null and sim.colony != null else null
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
-	if not Defs.is_s3_kind(id):
+	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id):
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -174,6 +178,84 @@ static func locked_text(sim, id: String) -> String:
 		if d.id == n:
 			return "Research %s first" % d.name
 	return "Research %s first" % n
+
+# --- Lane v021-simp-build: defences and the v0.2.1 workshops in the Build picker ---------------------------
+## The Build dock and the E picker show a "Defence" group: the Army -> Defences list (Defs.catalog_army(): walls,
+## gates, towers, the spike trap, the barracks) and the armoury's landmine. Those are never held in the hand: a pick
+## goes to the army placement tool (main._army_ui_place -> ui/map_overlays.gd start_place), so they go out as the
+## very same commands Army -> Defences -> Place sends (wall / trap / place / mine). The v0.2.1 workshops
+## (Defs.catalog_modern()) are ordinary held buildings (Commands.place, like any stage 3 kind): the arms workshops
+## (category "Military") join the Defence group, the material works their own category (Industry). A workshop row
+## shows from its era on: once its tech node is researched or can be researched now (modern_shown).
+const DEFENCE := "Defence"
+const LANDMINE := "landmine"     # == ui/map_overlays.gd MINE: placed from the armoury, no build cost
+
+static func catalog_defence() -> Array:
+	var out: Array = []
+	for e in Defs.catalog_army():
+		var d: Dictionary = e.duplicate()
+		d["category"] = DEFENCE
+		d["defence"] = true
+		out.append(d)
+	out.append({"id": LANDMINE, "name": "Landmine", "category": DEFENCE, "cost": {}, "size": Vector2i(1, 1),
+		"tech": "", "defence": true, "desc": "Hidden from enemies until it goes off. One mine per tile, taken from the armoury."})
+	return out
+
+## Defs.catalog_modern() with the picker's group: arms workshops and the vehicle depot (Military) under Defence.
+static func catalog_modern() -> Array:
+	var out: Array = []
+	for e in Defs.catalog_modern():
+		var d: Dictionary = e.duplicate()
+		if String(d.get("category", "")) == "Military":
+			d["category"] = DEFENCE
+		out.append(d)
+	return out
+
+## The list the Build dock and E's picker show, in order: catalog_all(), the material works (Industry), then the
+## Defence group (walls, gates, towers, trap, barracks, the arms workshops and vehicle depot, the landmine).
+static func picker_catalog() -> Array:
+	var out := catalog_all()
+	var defence: Array = catalog_defence()
+	var at := defence.size() - 1                 # arms workshops after the barracks, before the landmine
+	for e in catalog_modern():
+		if String(e.category) == DEFENCE:
+			defence.insert(at, e)
+			at += 1
+		else:
+			out.append(e)
+	out.append_array(defence)
+	return out
+
+## True for a Defence-group kind placed with the army tool (not held): a Defs.BUILDINGS_ARMY kind or the landmine.
+static func is_defence(id: String) -> bool:
+	return id == LANDMINE or Defs.BUILDINGS_ARMY.has(id)
+
+## True if workshop `id` (a Defs.BUILDINGS_MODERN kind) belongs in the picker now: its tech node is researched or
+## researchable (every prerequisite done). Other kinds: always true.
+static func modern_shown(sim, id: String) -> bool:
+	if not Defs.is_modern_kind(id):
+		return true
+	var col = colony(sim) if sim != null else null
+	var tech = col.tech if col != null and ("tech" in col) else null
+	if tech == null:
+		return false
+	var n := String(Defs.BUILDINGS_MODERN[id].get("tech", ""))
+	return n == "" or tech.unlocked(n) or tech.available(n)
+
+## Landmines in MY armoury (0 without one).
+static func mines_in_armoury(sim) -> int:
+	var col = colony(sim) if sim != null else null
+	var ar = _CA.arms_of(col) if col != null else null
+	return int(ar.total(_Arms.Arms.LANDMINE)) if ar != null else 0
+
+## A Defence row's extra block ("" = none): the landmine needs mines in the armoury first.
+static func defence_block(sim, id: String) -> String:
+	if id == LANDMINE and mines_in_armoury(sim) <= 0:
+		return "Order landmines in the Arms tab first"
+	return ""
+
+const _CA = preload("res://sim/colony_army.gd")
+const _Arms = preload("res://sim/army/arms.gd")
 
 static func _rule_node(rule: String) -> String:
 	for d in Tech.NODES:
