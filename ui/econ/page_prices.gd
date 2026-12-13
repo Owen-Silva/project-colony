@@ -35,8 +35,16 @@ func build() -> void:
 		if i == 2:
 			avg_header = l
 
-	list = EUI.scroll(self)
-	list.get_parent().name = "PriceScroll"
+	var slot := EUI.spacer(self)
+	slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list = EUI.scroll(slot)
+	var scroll := list.get_parent() as ScrollContainer
+	scroll.name = "PriceScroll"
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	var fit := _fit_rows.bind(slot, scroll)
+	slot.resized.connect(fit)
+	list.minimum_size_changed.connect(fit)
+
 	chart_title = EUI.label(self, "")
 	chart_title.add_theme_color_override(&"font_color", EconChart.LINE_TEAL)
 	chart = EconChart.new()
@@ -47,6 +55,21 @@ func build() -> void:
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
 			_last_day = -1)
+
+## Leave unused height below the list so the chart caption stays put.
+## Like the VBox, count gaps only between rows so the last scroll position lines up too.
+func _fit_rows(slot: Control, scroll: ScrollContainer) -> void:
+	if rows.is_empty():
+		return
+	var row: Button = rows[0].button
+	var gap := list.get_theme_constant(&"separation")
+	var pitch := row.get_combined_minimum_size().y + gap
+	var count := floori((slot.size.y + gap) / pitch)
+	scroll.offset_bottom = maxf(0.0, count * pitch - gap)
+	var bar := scroll.get_v_scroll_bar()
+	bar.custom_step = pitch
+	bar.step = pitch
+	bar.value = snappedf(bar.value, pitch)
 
 ## Fixed columns keep the header aligned when the scrollbar appears. Leave room for the row marker.
 func _line(parent: Control) -> HBoxContainer:
