@@ -23,6 +23,8 @@ const Prewarm = preload("res://game/prewarm.gd")
 const MoonShader = preload("res://film/b_moon.gdshader")
 const Sky = preload("res://film/sky_b.gd")
 const SkyShader = preload("res://film/b_sky.gdshader")
+const Ground = preload("res://film/ground_b.gd")
+const DecorShader = preload("res://film/b_decor.gdshader")
 
 const SEED := 20261227
 const ZOOM_WIDE := 3.0
@@ -51,7 +53,7 @@ const DRIFT := Vector2(24.0, -118.0) # world px the camera rises over T_UP (alon
 const SLIDE := 16.0                  # sky px the sky settles by as the camera rises (slow parallax)
 
 # lamp posts along the street (foot, vs the wreck foot), and one at the stern by the engines
-const LAMPS := [Vector2(-10, -4), Vector2(-34, 10), Vector2(-112, 10), Vector2(-190, 10), Vector2(-268, 10), Vector2(-346, 10)]
+const LAMPS := [Vector2(-2, 30), Vector2(-34, 10), Vector2(-112, 10), Vector2(-190, 10), Vector2(-268, 10), Vector2(-346, 10)]
 const VILLAGER := [Vector2(-300, 24), Vector2(-122, 24)]   # walk from, to (feet, vs the wreck foot) over 0 .. T_CUT
 
 # chimney tops in each building image (art px), for the smoke
@@ -61,7 +63,19 @@ const CHIMNEYS := {
 	"building/shelter": [Vector2(50, 8)],
 	"building/bakery": [Vector2(54, 2)],
 }
-const SIZES := {"house": Vector2i(2, 2), "stone_house": Vector2i(3, 3), "shelter": Vector2i(2, 2)}
+const SIZES := {"house": Vector2i(2, 2), "stone_house": Vector2i(3, 3), "shelter": Vector2i(2, 2), "farm": Vector2i(2, 2),
+	"well": Vector2i(1, 1)}
+# B_1's open ground right of and below the wreck: [kind, tile offsets from the spot to try in order]. A farm plot and
+# a well in front of the hull, houses at the frame's bottom and right edges (lit roofs at the far edges). None stands
+# in the two-shot's frame, on the path or in the child's run in from the right.
+const EDGES := [
+	["farm", [Vector2i(4, 2), Vector2i(4, 3)]],
+	["farm", [Vector2i(7, 2), Vector2i(7, 3)]],
+	["well", [Vector2i(2, 2), Vector2i(1, 2)]],
+	["house", [Vector2i(10, 3), Vector2i(10, 4), Vector2i(11, 2)]],
+	["house", [Vector2i(0, 4), Vector2i(-1, 4), Vector2i(1, 4)]],
+	["house", [Vector2i(11, -5), Vector2i(11, -6), Vector2i(12, -4)]],
+]
 
 class Late extends Node:
 	var shot
@@ -160,6 +174,9 @@ var sky_layer: CanvasLayer
 var sky_spr: Sprite2D
 var star_spr: Sprite2D
 var star_frames: Array = []
+var ground_spr: Sprite2D       # the furrow, the path and the wreck's shadow (film/ground_b.gd)
+var ground_ok := {}            # tile -> open grass ground (the decal's mask)
+var decor_mat: ShaderMaterial  # the game's grass decor, darkened (film/b_decor.gdshader)
 
 func _ready() -> void:
 	process_priority = -100
@@ -306,6 +323,7 @@ func _land() -> void:
 	wx = spot.x * Defs.TILE_PX
 	wy = spot.y * Defs.TILE_PX + 24
 	_densify()
+	_edges()
 	cam0 = Vector2(wx, wy) + CAM_WIDE - Vector2(PAN, 0)
 	cam = cam0
 	_pin()
@@ -447,6 +465,56 @@ func _densify() -> void:
 			break
 	print("SHOT_B densify: placed %d houses" % placed)
 
+func _edges() -> void:
+	var col = m.sim.colony
+	var world = m.sim.world
+	var bt := {}
+	for b in col.buildings:
+		for k in col.footprint(b):
+			bt[k] = true
+	var got: Array = []
+	for e: Array in EDGES:
+		var kind: String = e[0]
+		var s: Vector2i = SIZES[kind]
+		var why := "no free grass"
+		for off: Vector2i in e[1]:
+			var c: Vector2i = spot + off
+			var free := true
+			for yy in range(c.y - 1, c.y + s.y + 1):
+				for xx in range(c.x - 1, c.x + s.x + 1):
+					if bt.has(Defs.tkey(xx, yy)):
+						free = false
+			for yy in range(c.y, c.y + s.y):
+				for xx in range(c.x, c.x + s.x):
+					if world.tile(xx, yy) != Defs.Terrain.GRASS:
+						free = false
+			if not free:
+				continue
+			var err: String = col.placement_error(kind, c.x, c.y)
+			var id: int = col.place(kind, c.x, c.y) if err == "" else 0
+			if id <= 0:
+				why = err
+				continue
+			var bd = col.building(id)
+			if bd != null and not bool(bd.get("done", false)):
+				col.debug_complete(id)
+			for yy in range(c.y, c.y + s.y):
+				for xx in range(c.x, c.x + s.x):
+					bt[Defs.tkey(xx, yy)] = true
+			why = "ok %s" % off
+			break
+		got.append("%s:%s" % [kind, why])
+	print("SHOT_B edges: %s" % ", ".join(got))
+
+## The ground decal's mask: open grass (bushes and boulders stand on grass too); never water, rock or forest floor.
+func _ground_ok(lx: int, ly: int) -> bool:
+	var k := Vector2i(floori((wx + lx) / Defs.TILE_PX), floori((wy + ly) / Defs.TILE_PX))
+	if not ground_ok.has(k):
+		var v: int = m.sim.world.tile(k.x, k.y)
+		ground_ok[k] = v == Defs.Terrain.GRASS or v == Defs.Terrain.BUSH or v == Defs.Terrain.BUSH_PICKED \
+			or v == Defs.Terrain.BOULDER
+	return ground_ok[k]
+
 func _pin() -> void:
 	var s = m.sim
 	s.hero_x = int(cam.x * SUB)
@@ -498,6 +566,18 @@ func _build_props() -> void:
 	m.ysort.add_child(props)
 	var g := float(Props.GROUND)
 	_sprite(ImageTexture.create_from_image(wreck.img), Vector2.ZERO, Vector2(0, -g))
+	# the ground decal (furrow, path, moon shadow): on the terrain, under the trees, the decor and the y-sort
+	var t0 := Time.get_ticks_msec()
+	ground_ok.clear()
+	ground_spr = Sprite2D.new()
+	ground_spr.name = "FilmGround"
+	ground_spr.centered = false
+	ground_spr.texture = ImageTexture.create_from_image(Ground.decal(_ground_ok))
+	m.world_root.add_child(ground_spr)
+	m.world_root.move_child(ground_spr, m.chunks.get_index() + 1)
+	print("SHOT_B ground decal %d ms" % (Time.get_ticks_msec() - t0))
+	decor_mat = ShaderMaterial.new()
+	decor_mat.shader = DecorShader
 	# real game trees grow up through the breach (the game's own tree art, called, not copied)
 	var by := Props.breach_y()
 	for tr in [["tree/3", Props.BX - 7.0, by + 2.0], ["tree/1", Props.BX + 9.0, by + 3.0]]:
@@ -511,7 +591,8 @@ func _build_props() -> void:
 		var nm: String = names[i % names.size()]
 		var o: Vector2i = aset.origin(nm)
 		var x: float = xs[i]
-		_sprite(aset.tex(nm), Vector2(x, 3.0 + (i % 3)), -Vector2(o))
+		var tf := _sprite(aset.tex(nm), Vector2(x, 3.0 + (i % 3)), -Vector2(o))
+		tf.modulate = Color(0.70, 0.70, 0.75)    # sit down in the night grass, not glow over it
 	# the lantern, the old man and the child on the hull
 	var lx := Props.LANTERN_X
 	var ly := Props.top_y(lx) + 1.0 - g
@@ -596,6 +677,20 @@ func late() -> void:
 	var origin := Vector2(wx - m.chunks.origin_x, wy - m.chunks.origin_y)
 	props.position = origin
 	smoke.position = Vector2.ZERO
+	if ground_spr != null and is_instance_valid(ground_spr):
+		if ground_spr.get_parent() != m.world_root:
+			ground_spr.get_parent().remove_child(ground_spr)
+			m.world_root.add_child(ground_spr)
+		if ground_spr.get_index() != m.chunks.get_index() + 1:
+			m.world_root.move_child(ground_spr, m.chunks.get_index() + 1)
+		ground_spr.position = origin + Vector2(Ground.L0, Ground.T0)
+	# the game's grass decor (tufts, flowers): darker, so the pale tufts sit in the grass instead of floating on it
+	if decor_mat != null and m.objects != null and "_live" in m.objects:
+		for e in m.objects._live.values():
+			var dc = e.get("decor") if e is Dictionary else null
+			if dc is CanvasItem and dc.material != decor_mat:
+				dc.use_parent_material = false
+				dc.material = decor_mat
 	for l in lamps:
 		var s: Sprite2D = l[0]
 		if s.get_parent() != m.ysort:
@@ -673,6 +768,7 @@ func late() -> void:
 	# --- moonlight over the grade
 	moon.visible = true
 	(moon.material as ShaderMaterial).set_shader_parameter("amount", clampf(dk * 1.1, 0.0, 1.0))
+	(moon.material as ShaderMaterial).set_shader_parameter("px", z)
 	# --- chimney smoke
 	_smoke(t)
 	# --- fireflies
