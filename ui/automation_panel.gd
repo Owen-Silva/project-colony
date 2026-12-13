@@ -5,8 +5,8 @@ extends VBoxContainer
 ##   Keep      [-] 8  [+]  of each input            auto-restock (0 = recipe default)  needs Logistics
 ##   Priority  [Low] [Normal] [High]                hauling + auto-assign order        needs Work orders
 ##   [Auto-assign free workers: Off]                colony-wide toggle                 needs Logistics
-## A row whose tech isn't researched is greyed with "Research <Name>" and its buttons disabled; a row
-## that doesn't apply (no output to count, no inputs) is hidden. Shift-click +/- steps 5x.
+## Locked rows share one research hint above the rules. Rows that don't apply (no output to count,
+## no inputs) stay hidden. Shift-click +/- steps 5x.
 ## Visual only: every change is a Command dict (sim/commands.gd) sent through `command`. Part B wiring:
 ##   auto = preload("res://ui/automation_panel.gd").new(); <building panel vbox>.add_child(auto)
 ##   auto.command.connect(_enqueue_ui_command); auto.show_building(sim, id); auto.refresh(sim) while open
@@ -20,7 +20,7 @@ const Automation = preload("res://sim/automation.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
-const P = preload("res://game/art/palette.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
 
 const TARGET_STEP := 10
 const RESTOCK_STEP := 2
@@ -36,7 +36,8 @@ const PRIO_NAMES := ["Low", "Normal", "High"]
 var building_id := 0
 var head: Label
 var rows := {}                       # rule -> HBoxContainer ("target", "restock", "prio", "auto_assign")
-var lock_notes := {}                 # rule -> Label ("Research Work orders")
+var lock_summary: Label
+var lock_notes := {}                 # hidden per-rule text read by QA
 var values := {}                     # "target"/"restock" -> Label
 var minus := {}                      # "target"/"restock" -> Button
 var plus := {}
@@ -54,6 +55,10 @@ func _init() -> void:
 	head.theme_type_variation = &"PanelTitle"
 	head.remove_theme_font_size_override(&"font_size")
 	GameTheme.set_font(head, 1)
+	lock_summary = _label(self, "")
+	lock_summary.name = "LockSummary"
+	lock_summary.add_theme_color_override(&"font_color", EconUi.MUTED)
+	lock_summary.visible = false
 	_value_row("target", "Stop at")
 	out_icon = TextureRect.new()
 	out_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -63,11 +68,9 @@ func _init() -> void:
 	GameTheme.set_min(out_icon, Vector2(16, 16))
 	rows.target.add_child(out_icon)
 	out_name = _label(rows.target, "")
-	rows.target.move_child(lock_notes.target, -1)
 	_value_row("restock", "Keep")
 	_label(rows.restock, "each")                 # short: keeps the building panel narrow (it sits right of the resource bar)
 	rows.restock.tooltip_text = "Haulers keep this many of each input here (auto = the building's default)"
-	rows.restock.move_child(lock_notes.restock, -1)
 
 	var pr := _row("prio", "Priority")
 	var group := ButtonGroup.new()
@@ -78,7 +81,6 @@ func _init() -> void:
 		b.button_group = group
 		b.pressed.connect(set_priority.bind(i))
 		prio_btns.append(b)
-	pr.move_child(lock_notes.prio, -1)
 
 	var ar := _row("auto_assign", "")
 	# polish-b: "free" = colonists with no job (sim/automation.gd tick: c.idle_count(); with citizens set_workers takes
@@ -87,7 +89,6 @@ func _init() -> void:
 	assign_btn.name = "AutoAssign"
 	assign_btn.tooltip_text = ASSIGN_TIP
 	assign_btn.pressed.connect(toggle_auto_assign)
-	ar.move_child(lock_notes.auto_assign, -1)
 
 # --- Pure helpers (tests use these) -----------------------------------------------------------------
 
@@ -142,23 +143,26 @@ func refresh(sim) -> void:
 	if not visible:
 		return
 	var c = Contract.colony(sim)
+	var missing := PackedStringArray()
 	for rule in rows:
-		var st := "" if rule == "auto_assign" and c.tech.rule_unlocked(Automation.RULE_TECH[rule]) else \
-			("locked" if rule == "auto_assign" else rule_state(sim, b, rule))
+		var st := rule_state(sim, b, rule)
 		var row: HBoxContainer = rows[rule]
-		row.visible = st != "n/a"
+		row.visible = st == ""
 		var locked := st == "locked"
-		# locked: the row keeps its name and says what to research in place of its controls (keeps
-		# the building panel narrow); the controls stay disabled too
-		var note: Label = lock_notes[rule]
-		note.text = (("Auto-assign: " if rule == "auto_assign" else "") + lock_text(sim, rule)) if locked else ""
-		note.visible = locked
+		lock_notes[rule].text = lock_text(sim, rule) if locked else ""
+		if locked:
+			var tech: String = c.tech.name_of(Automation.RULE_TECH[rule])
+			if not missing.has(tech):
+				missing.append(tech)
 		for ch in row.get_children():
 			if ch is Button:
 				(ch as Button).disabled = locked
-			if ch != note and ch != row.get_child(0) or (rule == "auto_assign" and ch != note):
-				(ch as Control).visible = not locked
+	lock_summary.visible = not missing.is_empty()
+	if lock_summary.visible:
+		var names := missing[0] if missing.size() == 1 else ", ".join(missing.slice(0, -1)) + " and " + missing[-1]
+		lock_summary.text = "Locked: research %s to set these" % names
 	# target
+	out_name.visible = rows.target.visible   # the HUD may hide a duplicate output name each refresh
 	var r := Automation.output_res(c, b)
 	if r >= 0:
 		out_icon.texture = Inventory.good_icon(r)
@@ -250,7 +254,6 @@ func _row(rule: String, text: String) -> HBoxContainer:
 		GameTheme.set_min(l, Vector2(40, 0))
 	var note := _label(row, "")
 	note.name = "Lock"
-	note.add_theme_color_override(&"font_color", P.ROOF[1])
 	note.visible = false
 	rows[rule] = row
 	lock_notes[rule] = note
