@@ -33,6 +33,21 @@ extends RefCounted
 ##
 ## Civ side: _civ_add / _civ_coin change a civ's macro stocks only through civs.player_trade(id, food_pm,
 ## goods_pm, coin_mills, tick) (sim/civs/civs.gd); trade reads civs.life (stocks, needs, groups) but never writes it.
+##
+## SEA AND AIR LEGS (v0.2.3 lane E, transport plan 2.2 / 2.4 / 2.8). Command {"type": "trade", "op": "route", "civ": id,
+## "mode": DT.M_SHIP | DT.M_PLANE | DT.M_FOOT (0 = land again), "port": your harbour / airport id, "pts": [[x, y], ...],
+## ["force": true]} (cmd_route): a client-planned water route (WaterRoute, like courier letters: the sim never plans,
+## it validates with Lines.check_route / the transport water seam). First point = a water tile on their shore within
+## COAST_R road tiles of their capital (coastal civs only), last point = your port's berth. A plane flies straight
+## from their capital to your airport (pts ignored). Refusals toast a reason (route_reason_text) and set last_reason.
+## The route is kept per civ (`routes`, saved only when one exists). At each daily check the mode is picked (mode_for):
+## forced = always the route, else plan 2.4's default "cheapest ETA": the route when its ETA (eta_of) is under
+## SEA_PICK_PCT % of the land ETA, or land is out of reach. The route is re-validated at every check; when blocked the
+## caravan walks (news once per change). A sea caravan: walks capital -> shore ("out"), sails the route ("sail", ship
+## tpt per tile), lands at the port's land tile and takes the usual approach path ("in", "trade", "back"), sails home
+## ("sailb") and walks to the capital ("home"). Capacity = the vessel's (ship 400 / plane 40 light goods only) instead
+## of packs and carts. Your port gone when the ship arrives or leaves = ship and goods lost (news + toast). Caravans
+## without a route carry no new fields: old saves, hashes and fixtures are unchanged.
 
 const Defs = preload("res://sim/defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
@@ -40,6 +55,9 @@ const LC = preload("res://sim/civs/life_constants.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const Explore = preload("res://sim/explore.gd")
 const Player = preload("res://sim/player.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
 
 # --- Tunables ------------------------------------------------------------------------------------
 const CONTACT_TICKS := 60            # contact checks on ticks that are multiples of this (2 s)
@@ -59,6 +77,11 @@ const CAP_CART := 60                 # units per cart
 const DEALS_KEEP := 30
 const NEWS_KEEP := 40
 const MEMBER_GAP_TICKS := 28         # walkers in a column: this many ticks apart on the road
+const COAST_R := 48                  # a sea route starts on a shore this close (road tiles) to their capital
+const SEA_PICK_PCT := 60             # default pick (plan 2.4): the route when its ETA is under 60 % of the land ETA
+const R_NOT_MET := 40                # route reasons of our own (Lines.R_* below 40)
+const R_CIV_GONE := 41
+const R_NOT_COASTAL := 42
 const FOOD := 0
 const GOODS := 1
 ## Per resource (Defs.Res order: logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut stone, coal,
@@ -95,6 +118,8 @@ var _ver := -1               # explore.version at the last exploration scan
 var _sites := {}             # civ id -> [[chunk key, cell bits], ...] over all its settlement sites
 var version := 0             # bumped on any change the view/UI shows
 var ap_log: Array = []       # debug/bench (lane tradeperf): one entry per approach search (timings, never logic)
+var routes := {}             # lane E: civ id -> {mode, port, pts (Array of Vector2i), force, bad (last check's reason)}
+var last_reason := 0         # lane E: reason of the last route command (0 = ok; never saved)
 const AP_LOG_KEEP := 200
 static var warm_looks := 0    # debug/bench: _warm looks at an approach area / looks that readied a chunk
 static var warm_work := 0
@@ -181,7 +206,7 @@ static func road_tiles(a: Vector2i, b: Vector2i) -> int:
 ## Can this civ ever send a caravan from where it is (met: CARAVAN_RANGE; unmet: FIND_RANGE)?
 func in_reach(cid: int) -> bool:
 	var d := int(_dist.get(cid, 1 << 30))
-	return d <= (CARAVAN_RANGE if met.has(cid) else FIND_RANGE)
+	return d <= (CARAVAN_RANGE if met.has(cid) else FIND_RANGE) or (met.has(cid) and routes.has(cid))
 
 func dist_of(cid: int) -> int:
 	return int(_dist.get(cid, -1))
@@ -226,7 +251,7 @@ func _update_due() -> void:
 	for cv in caravans:
 		var t1 := int(cv.t1)
 		due = mini(due, t1)
-		if warm_on and s != null and String(cv.leg) == "out":
+		if warm_on and s != null and String(cv.leg) == _pre_approach(cv):
 			var w := _ceil_to(maxi(t1 - WARM_LEAD, int(s.tick) + 1), WARM_GAP)
 			if w < t1:
 				due = mini(due, w)
@@ -237,9 +262,13 @@ func _update_due() -> void:
 ## ends such a search early answered "don't know" because the far side of the area had no terrain or labels yet. In
 ## the WARM_LEAD ticks before an approach, one chunk of its area is readied every WARM_GAP ticks (first caravan with
 ## work, id order). Time only: the search's answer is the same whatever the caches hold.
+## The leg that ends in the approach search: "out" by land, "sail" (lane E) by sea or air.
+static func _pre_approach(cv: Dictionary) -> String:
+	return "sail" if cv.has("mode") else "out"
+
 func _warm(sim, t: int) -> void:
 	for cv in caravans:
-		if String(cv.leg) != "out" or int(cv.t1) <= t or int(cv.t1) - t > WARM_LEAD:
+		if String(cv.leg) != _pre_approach(cv) or int(cv.t1) <= t or int(cv.t1) - t > WARM_LEAD:
 			continue
 		var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
 		var tg := _target(sim, entry, _col(sim))
@@ -372,8 +401,28 @@ static func cmd_policy(r: int, p_keep = null, p_sell = null, p_buy = null) -> Di
 static func cmd_reset() -> Dictionary:
 	return {"type": "trade", "op": "reset"}
 
-func apply_cmd(_sim_ref, cmd: Dictionary) -> void:
+## lane E: trade with civ `cid` by sea (DT.M_SHIP, `pts` = the client-planned water route, their shore first, your
+## harbour's berth last) or by air (DT.M_PLANE, pts unused); DT.M_FOOT = back to land. force = always this mode
+## (else the default pick: cheapest ETA). pts: Vector2i or [x, y] items.
+static func cmd_route(cid: int, mode: int, port_id := 0, pts: Array = [], force := false) -> Dictionary:
+	var c := {"type": "trade", "op": "route", "civ": cid, "mode": mode}
+	if mode != DT.M_FOOT:
+		var raw: Array = []
+		for p in pts:
+			if typeof(p) == TYPE_VECTOR2I:
+				raw.append([p.x, p.y])
+			else:
+				raw.append([int(p[0]), int(p[1])])
+		c["port"] = port_id
+		c["pts"] = raw
+		if force:
+			c["force"] = true
+	return c
+
+func apply_cmd(sim, cmd: Dictionary) -> void:
 	match String(cmd.get("op", "")):
+		"route":
+			_apply_route(sim, cmd)
 		"policy":
 			var r := int(cmd.get("res", -1))
 			if r < 0 or r >= Defs.RES_COUNT:
@@ -388,6 +437,174 @@ func apply_cmd(_sim_ref, cmd: Dictionary) -> void:
 		"reset":
 			_init()
 			version += 1
+
+# --- Sea and air routes (lane E) ----------------------------------------------------------------
+
+func _apply_route(sim, cmd: Dictionary) -> void:
+	var cid := int(cmd.get("civ", -1))
+	var mode := int(cmd.get("mode", DT.M_FOOT))
+	if mode == DT.M_FOOT:
+		last_reason = 0
+		if routes.erase(cid):
+			version += 1
+		return
+	var r := {"mode": mode, "port": int(cmd.get("port", 0)), "pts": Lines.pts_from_cmd(cmd.get("pts", [])),
+		"force": bool(cmd.get("force", false)), "bad": 0}
+	if mode == DT.M_PLANE:
+		r.pts = _air_pts(sim, cid, int(r.port))
+	var rc := route_check(sim, cid, r)
+	last_reason = rc
+	if rc != 0:
+		var who := civ_name(sim, cid) if met.has(cid) else "them"
+		_say(sim, "Trade route to %s refused: %s." % [who, route_reason_text(rc, mode)])
+		return
+	routes[cid] = r
+	if in_reach(cid) and not _check_at.has(cid):
+		_check_at[cid] = next_phase_tick(cid, int(sim.tick))
+	version += 1
+	_update_due()
+
+## A plane's route: straight from their capital to your airport's runway ([] if either is missing).
+func _air_pts(sim, cid: int, port_id: int) -> Array:
+	var tr = sim.get("transport")
+	if tr == null or sim.civs == null or not sim.civs.civs.has(cid):
+		return []
+	var p: Dictionary = tr.port(port_id)
+	if p.is_empty():
+		return []
+	return [_capital(sim, cid), p.berth]
+
+func _capital(sim, cid: int) -> Vector2i:
+	var cap: Dictionary = sim.civs.sets[int(sim.civs.civs[cid].capital)]
+	return Vector2i(int(cap.x), int(cap.y))
+
+## Is route r (a routes[] record) usable now for civ cid? 0 = yes, else a reason (route_reason_text). Pure.
+func route_check(sim, cid: int, r: Dictionary) -> int:
+	if not met.has(cid) or sim.civs == null or not sim.civs.civs.has(cid):
+		return R_NOT_MET
+	var c = _cs(sim, cid)
+	if c == null or not bool(c.alive):
+		return R_CIV_GONE
+	var mode := int(r.get("mode", 0))
+	if mode != DT.M_SHIP and mode != DT.M_PLANE:
+		return Lines.R_MODE
+	var tr = sim.get("transport")
+	if tr == null:
+		return Lines.R_NO_PORT
+	var p: Dictionary = tr.port(int(r.get("port", 0)))
+	if p.is_empty():
+		return Lines.R_NO_PORT
+	if int(p.pid) != pid:
+		return Lines.R_NOT_YOURS
+	if not DT.mode_ports(mode).has(int(p.kind)):
+		return Lines.R_KIND
+	var pts: Array = r.get("pts", [])
+	if pts.size() < 2 or pts[pts.size() - 1] != p.berth:
+		return Lines.R_TAMPERED
+	if road_tiles(_capital(sim, cid), pts[0]) > COAST_R:
+		return R_NOT_COASTAL
+	return Lines.check_route(sim.world, tr.water, int(DT.MODE_VESSEL[mode]), pts)
+
+## Player-facing text of a route reason (mode = DT.M_SHIP / M_PLANE).
+static func route_reason_text(code: int, mode: int) -> String:
+	var air := mode == DT.M_PLANE
+	match code:
+		R_NOT_MET:
+			return "you have not met them yet"
+		R_CIV_GONE:
+			return "they are gone"
+		R_NOT_COASTAL:
+			return "the route must start on a shore within %d tiles of their capital (they trade by sea only on the coast)" % COAST_R
+		Lines.R_MODE:
+			return "caravans travel by land, cargo ship or cargo plane"
+		Lines.R_NO_PORT:
+			return "trade by air needs an airport" if air else "trade by sea needs a harbour"
+		Lines.R_KIND:
+			return "trade by air needs an airport" if air else "trade by sea needs a harbour (a dock is too small for cargo ships)"
+		Lines.R_NOT_YOURS:
+			return "that port belongs to another player"
+	return Lines.reason_text(code, int(DT.MODE_VESSEL.get(mode, 0))).to_lower()
+
+## One-way ticks from their capital to your storage by `mode` (DT.M_FOOT = land; the approach estimated straight),
+## 1 << 30 when that mode cannot be used. For the deal dialog and the default pick.
+func eta_of(sim, cid: int, mode: int) -> int:
+	if sim.civs == null or not sim.civs.civs.has(cid):
+		return 1 << 30
+	var home: Vector2i = _col(sim).home
+	var cap_t := _capital(sim, cid)
+	if mode == DT.M_FOOT:
+		var d := road_tiles(cap_t, home)
+		var near := mini(APPROACH_R, d)
+		return (d - near) * far_ticks + near * NEAR_TICKS_PER_TILE
+	var r: Dictionary = routes.get(cid, {})
+	if r.is_empty() or int(r.mode) != mode or route_check(sim, cid, r) != 0:
+		return 1 << 30
+	var p: Dictionary = sim.transport.port(int(r.port))
+	return road_tiles(cap_t, r.pts[0]) * far_ticks + _voyage_ticks(r.pts, mode) + road_tiles(p.land, home) * NEAR_TICKS_PER_TILE
+
+static func _voyage_ticks(pts: Array, mode: int) -> int:
+	return maxi(1, Vessel.route_len(pts) * int(DT.vdef(int(DT.MODE_VESSEL.get(mode, 0))).get("tpt", 9)))
+
+## The mode a caravan of civ cid takes now: DT.M_FOOT, M_SHIP, M_PLANE, or -1 = none (land out of reach and the route
+## blocked). Pure (the daily check and the dialog call it).
+func mode_for(sim, cid: int) -> int:
+	var land_ok := int(_dist.get(cid, 1 << 30)) <= (CARAVAN_RANGE if met.has(cid) else FIND_RANGE)
+	if not routes.has(cid):
+		return DT.M_FOOT if land_ok else -1
+	var r: Dictionary = routes[cid]
+	if route_check(sim, cid, r) != 0:
+		return DT.M_FOOT if land_ok else -1
+	var m := int(r.mode)
+	if bool(r.force) or not land_ok:
+		return m
+	return m if eta_of(sim, cid, m) * 100 < eta_of(sim, cid, DT.M_FOOT) * SEA_PICK_PCT else DT.M_FOOT
+
+## Re-validate civ cid's route at its daily check; a news line when it turns blocked or clear (bad is saved).
+func _route_news(sim, cid: int, t: int) -> void:
+	var r: Dictionary = routes[cid]
+	var rc := route_check(sim, cid, r)
+	if rc == int(r.bad):
+		return
+	r.bad = rc
+	var how := "air" if int(r.mode) == DT.M_PLANE else "sea"
+	if rc != 0:
+		_news(t, cid, "The %s route to %s is blocked (%s): caravans walk" % [how, civ_name(sim, cid), route_reason_text(rc, int(r.mode))])
+	else:
+		_news(t, cid, "The %s route to %s is open again" % [how, civ_name(sim, cid)])
+
+## Units a caravan carries: its vessel's hold on a sea / air trip, else packs and carts.
+static func cap_of(cv: Dictionary) -> int:
+	if cv.has("mode"):
+		return int(DT.vdef(int(DT.MODE_VESSEL.get(int(cv.mode), 0))).get("cap", 0))
+	return capacity_of(cv.crew)
+
+## Can this caravan carry resource r (a plane: light goods only)?
+static func carries(cv: Dictionary, r: int) -> bool:
+	return not (cv.has("mode") and int(cv.mode) == DT.M_PLANE and not DT.is_light(r))
+
+## Is the caravan's port still there (yours, same berth)? A ship arriving at or leaving a gone port is lost.
+func _port_ok(sim, cv: Dictionary) -> bool:
+	var tr = sim.get("transport")
+	if tr == null:
+		return false
+	var p: Dictionary = tr.port(int(cv.sp))
+	var pts: Array = cv.sea
+	return not p.is_empty() and int(p.pid) == pid and p.berth == pts[pts.size() - 1]
+
+## The ship (or plane) and everything aboard are lost (plan 2.8: its port was destroyed).
+func _lost(sim, cv: Dictionary, t: int) -> void:
+	var cid := int(cv.civ)
+	var what := "plane" if int(cv.mode) == DT.M_PLANE else "ship"
+	var aboard: Dictionary = (cv.load as Dictionary).duplicate()
+	for r in cv.back:
+		aboard[r] = int(aboard.get(r, 0)) + int(cv.back[r])
+	var goods := _list_text(_int_keys(aboard))
+	var txt := "A trading %s from %s was lost: your %s is gone%s" % [what, civ_name(sim, cid),
+		"airport" if what == "plane" else "harbour", (" (with " + goods + ")") if goods != "" else ""]
+	_news(t, cid, txt)
+	if met.has(cid):
+		_say(sim, txt + ".")
+	cv["gone"] = true
 
 # --- Civ side -----------------------------------------------------------------------------------
 
@@ -520,6 +737,15 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 	var room: Array = (st[1] as Array).duplicate()
 	var pct := _civ_pct(sim, cid)
 	var cap := capacity_of(_crew(sim, cid))
+	var mode := DT.M_FOOT
+	if not routes.is_empty():                             # lane E: a sea / air route (no route: exactly as before)
+		mode = mode_for(sim, cid)
+		if mode < 0:
+			return out
+		if mode != DT.M_FOOT:
+			out["mode"] = mode
+			cap = cap_of({"mode": mode})
+	var probe := {"mode": mode} if mode != DT.M_FOOT else {}
 	var coin := uses_coin(sim, cid)
 	out.coin = coin
 	# what you could give (value), within its room and the caravan's capacity home
@@ -528,7 +754,7 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 	for r in take_kinds(tech):
 		if give_left <= 0:
 			break
-		if not bool(sell[r]):
+		if not bool(sell[r]) or not carries(probe, r):
 			continue
 		var n := mini(spare(colony, r), units_of(r, int(room[int(COM[r])])))
 		n = mini(n, give_left)
@@ -551,7 +777,7 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 		for r in offer_kinds(tech, com):
 			if left <= 0 or budget <= 0:
 				break
-			if not bool(buy[r]):
+			if not bool(buy[r]) or not carries(probe, r):
 				continue
 			var p := unit_price(colony, r, pct)
 			var n := mini(lack(colony, r), mini(units_of(r, int(sur[com])), left))
@@ -582,6 +808,8 @@ func _civ_check(sim, cid: int, t: int) -> void:
 	for cv in caravans:
 		if int(cv.civ) == cid:
 			return
+	if routes.has(cid):
+		_route_news(sim, cid, t)
 	var p := plan(sim, cid, t)
 	if not bool(p.ok):
 		return
@@ -592,15 +820,28 @@ func _civ_check(sim, cid: int, t: int) -> void:
 func _dispatch(sim, cid: int, p: Dictionary, t: int) -> void:
 	var cap: Dictionary = sim.civs.sets[int(sim.civs.civs[cid].capital)]
 	var from := Vector2i(int(cap.x), int(cap.y))
-	var entry := _entry_tile(sim, from)
+	var mode := int(p.get("mode", DT.M_FOOT))
+	var r_: Dictionary = routes.get(cid, {}) if mode != DT.M_FOOT else {}
+	var entry: Vector2i
+	var walk: int
+	if r_.is_empty():
+		entry = _entry_tile(sim, from)
+		walk = road_tiles(from, entry) * far_ticks
+	else:                                                 # lane E: land at your port, walk from there
+		entry = sim.transport.port(int(r_.port)).land
+		walk = maxi(1, road_tiles(from, r_.pts[0]) * far_ticks)
 	var load: Dictionary = p.load
 	for r in load:
 		_civ_add(sim, cid, int(COM[r]), -pm_of(int(r), int(load[r])))
 	var crew := _crew(sim, cid)
-	var cv := {"id": next_id, "civ": cid, "leg": "out", "t0": t, "t1": t + road_tiles(from, entry) * far_ticks,
+	var cv := {"id": next_id, "civ": cid, "leg": "out", "t0": t, "t1": t + walk,
 		"from": [from.x, from.y], "entry": [entry.x, entry.y], "store": -1, "door": [entry.x, entry.y],
 		"path": [], "load": _int_keys(load), "back": {}, "coin": int(bool(p.coin)), "scout": int(not met.has(cid)),
 		"crew": crew}
+	if not r_.is_empty():
+		cv["mode"] = mode
+		cv["sp"] = int(r_.port)
+		cv["sea"] = (r_.pts as Array).duplicate()
 	next_id += 1
 	caravans.append(cv)
 	version += 1
@@ -630,10 +871,23 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 	var end := int(cv.t1)
 	match String(cv.leg):
 		"out":
-			_approach(sim, cv)
-			cv.leg = "in"
-			cv.t0 = end
-			cv.t1 = end + maxi(1, _path_steps(cv)) * NEAR_TICKS_PER_TILE
+			if cv.has("mode"):                            # lane E: board at their shore
+				cv.leg = "sail"
+				cv.t0 = end
+				cv.t1 = end + _voyage_ticks(cv.sea, int(cv.mode))
+			else:
+				_approach(sim, cv)
+				cv.leg = "in"
+				cv.t0 = end
+				cv.t1 = end + maxi(1, _path_steps(cv)) * NEAR_TICKS_PER_TILE
+		"sail":
+			if not _port_ok(sim, cv):
+				_lost(sim, cv, end)
+			else:
+				_approach(sim, cv)
+				cv.leg = "in"
+				cv.t0 = end
+				cv.t1 = end + maxi(1, _path_steps(cv)) * NEAR_TICKS_PER_TILE
 		"in":
 			if not met.has(int(cv.civ)):
 				meet(sim, int(cv.civ), "caravan")
@@ -646,11 +900,24 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 			cv.t0 = end
 			cv.t1 = end + maxi(1, _path_steps(cv)) * NEAR_TICKS_PER_TILE
 		"back":
-			var a := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+			if cv.has("mode"):                            # lane E: sail home (lost if your port is gone)
+				if not _port_ok(sim, cv):
+					_lost(sim, cv, end)
+				else:
+					cv.leg = "sailb"
+					cv.t0 = end
+					cv.t1 = end + _voyage_ticks(cv.sea, int(cv.mode))
+			else:
+				var a := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+				var b := Vector2i(int(cv.from[0]), int(cv.from[1]))
+				cv.leg = "home"
+				cv.t0 = end
+				cv.t1 = end + road_tiles(a, b) * far_ticks
+		"sailb":
 			var b := Vector2i(int(cv.from[0]), int(cv.from[1]))
 			cv.leg = "home"
 			cv.t0 = end
-			cv.t1 = end + road_tiles(a, b) * far_ticks
+			cv.t1 = end + maxi(1, road_tiles(cv.sea[0], b) * far_ticks)
 		"home":
 			_home(sim, cv, end)
 			cv["gone"] = true
@@ -745,7 +1012,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 	var tech := int(c.tech)
 	var pct := _civ_pct(sim, cid)
 	var room: Array = _civ_stock(sim, c, t)[1]
-	var cap := capacity_of(cv.crew)
+	var cap := cap_of(cv)
 	var e = _econ(sim)
 	var coin: bool = e != null and _civ_money(sim, cid)
 	# 1. what you would take (in load order: ascending resource index)
@@ -761,7 +1028,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 	# 2. what you can give: kinds it takes, its room, capacity home; most wanted (its price %) first
 	var cand: Array = []
 	for r in take_kinds(tech):
-		if not bool(sell[r]):
+		if not bool(sell[r]) or not carries(cv, r):
 			continue
 		var n := mini(spare(colony, r), units_of(r, int(room[int(COM[r])])))
 		if n > 0:
@@ -948,15 +1215,59 @@ func pos_of(cv: Dictionary, tf: float) -> Array:
 	var f := clampf((tf - t0) / maxf(1.0, t1 - t0), 0.0, 1.0)
 	match String(cv.leg):
 		"out":
-			return _lerp_road(Vector2i(int(cv.from[0]), int(cv.from[1])), Vector2i(int(cv.entry[0]), int(cv.entry[1])), f)
+			return _lerp_road(Vector2i(int(cv.from[0]), int(cv.from[1])), _road_end(cv), f)
 		"home":
-			return _lerp_road(Vector2i(int(cv.entry[0]), int(cv.entry[1])), Vector2i(int(cv.from[0]), int(cv.from[1])), f)
+			return _lerp_road(_road_end(cv), Vector2i(int(cv.from[0]), int(cv.from[1])), f)
+		"sail":
+			return along_route(cv.sea, f, false)
+		"sailb":
+			return along_route(cv.sea, f, true)
 		"in":
 			return _along(cv, f, false)
 		"back":
 			return _along(cv, f, true)
 	var d := Vector2(float(cv.door[0]) + 0.5, float(cv.door[1]) + 0.5)
 	return [d, 1]
+
+## Where the long road ends: the approach entry by land, their shore (the route's first point) by sea / air.
+static func _road_end(cv: Dictionary) -> Vector2i:
+	if cv.has("mode"):
+		return cv.sea[0]
+	return Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+
+## Is the caravan on a vessel now? DT.M_SHIP / M_PLANE on a "sail" / "sailb" leg, else 0 (views draw a ship or plane).
+static func vessel_mode(cv: Dictionary) -> int:
+	var leg := String(cv.leg)
+	return int(cv.mode) if cv.has("mode") and (leg == "sail" or leg == "sailb") else 0
+
+## [pos (tiles, float, x wrapped), face] a fraction f along a waypoint route (Chebyshev leg lengths, as vessels move:
+## Vessel.leg_len), reversed when rev. Analytic: the same after a load.
+static func along_route(pts: Array, f: float, rev: bool) -> Array:
+	var n := pts.size()
+	if n == 0:
+		return [Vector2.ZERO, 1]
+	if n == 1:
+		return [Vector2(float(pts[0].x) + 0.5, float(pts[0].y) + 0.5), 1]
+	var total := Vessel.route_len(pts)
+	var d := clampf(f, 0.0, 1.0) * float(total)
+	if rev:
+		d = float(total) - d
+	var i := 1
+	var acc := 0.0
+	while i < n - 1 and acc + float(Vessel.leg_len(pts[i - 1], pts[i])) < d:
+		acc += float(Vessel.leg_len(pts[i - 1], pts[i]))
+		i += 1
+	var a: Vector2i = pts[i - 1]
+	var b: Vector2i = pts[i]
+	var ln := float(maxi(1, Vessel.leg_len(a, b)))
+	var fr := clampf((d - acc) / ln, 0.0, 1.0)
+	var dx := float(Defs.wrap_dx(b.x, a.x))
+	var p := Vector2(float(a.x) + dx * fr + 0.5, lerpf(float(a.y), float(b.y), fr) + 0.5)
+	p.x = fposmod(p.x, float(Defs.WORLD_W))
+	var face := 1 if dx >= 0.0 else -1
+	if rev:
+		face = -face
+	return [p, face]
 
 static func _lerp_road(a: Vector2i, b: Vector2i, f: float) -> Array:
 	var dx := float(Defs.wrap_dx(b.x, a.x))
@@ -1013,6 +1324,11 @@ func members(cv: Dictionary, tf: float) -> Array:
 		kinds.remove_at(int(crew[0]) - 1)
 		kinds.append(tail)
 	var out: Array = []
+	if vessel_mode(cv) != 0:                 # lane E: everyone is aboard
+		var pf0: Array = pos_of(cv, tf)
+		for i in kinds.size():
+			out.append([kinds[i][0], kinds[i][1], pf0[0], pf0[1]])
+		return out
 	if String(cv.leg) == "trade":
 		var d := Vector2(float(cv.door[0]) + 0.5, float(cv.door[1]) + 0.5)
 		for i in kinds.size():
@@ -1064,9 +1380,18 @@ func summary_of(sim, cid: int) -> Dictionary:
 		state = "no caravan on the road"
 	else:
 		var left := maxi(0, int(cv.t1) - int(sim.tick)) / 30
+		var by := "" if not cv.has("mode") else (" (by air)" if int(cv.mode) == DT.M_PLANE else " (by sea)")
 		match String(cv.leg):
 			"out":
-				state = "caravan on the road (here in ~%s)" % _dur(left + APPROACH_R * NEAR_TICKS_PER_TILE / 30)
+				if cv.has("mode"):
+					var rest := _voyage_ticks(cv.sea, int(cv.mode)) + Defs.tile_dist(Vector2i(int(cv.entry[0]), int(cv.entry[1])), _col(sim).home) * NEAR_TICKS_PER_TILE
+					state = "caravan on the way to the coast%s (here in ~%s)" % [by, _dur(left + rest / 30)]
+				else:
+					state = "caravan on the road (here in ~%s)" % _dur(left + APPROACH_R * NEAR_TICKS_PER_TILE / 30)
+			"sail":
+				state = "caravan %s (landing in %s)" % ["flying in" if int(cv.mode) == DT.M_PLANE else "at sea", _dur(left)]
+			"sailb":
+				state = "caravan %s home%s" % ["flying" if int(cv.mode) == DT.M_PLANE else "sailing", by]
 			"in":
 				state = "caravan arriving (%s)" % _dur(left)
 			"trade":
@@ -1099,7 +1424,7 @@ func met_ids() -> Array:
 # --- Save / hash --------------------------------------------------------------------------------
 
 func has_state() -> bool:
-	if not met.is_empty() or not caravans.is_empty() or not deals.is_empty() or not news.is_empty():
+	if not met.is_empty() or not caravans.is_empty() or not deals.is_empty() or not news.is_empty() or not routes.is_empty():
 		return true
 	for r in Defs.RES_COUNT:
 		if int(keep[r]) != -1 or bool(sell[r]) != default_sell(r) or not bool(buy[r]):
@@ -1119,12 +1444,39 @@ func to_save() -> Dictionary:
 	var ns: Array = []
 	for n in news:
 		ns.append([int(n.tick), int(n.civ), String(n.text)])
-	return {"met": m, "keep": keep.duplicate(), "sell": sell.duplicate(), "buy": buy.duplicate(), "caravans": cvs,
+	var out := {"met": m, "keep": keep.duplicate(), "sell": sell.duplicate(), "buy": buy.duplicate(), "caravans": cvs,
 		"deals": ds, "news": ns, "next_id": next_id, "trades": trades}
+	if not routes.is_empty():                # lane E: optional key (absent = no sea / air route: older saves unchanged)
+		var rs: Array = []
+		var ids := routes.keys()
+		ids.sort()
+		for cid in ids:
+			var r: Dictionary = routes[cid]
+			rs.append([int(cid), int(r.mode), int(r.port), int(bool(r.force)), int(r.bad), _flat(r.pts)])
+		out["routes"] = rs
+	return out
 
 func canonical() -> Array:
 	var s := to_save()
-	return [s.met, s.keep, s.sell, s.buy, s.caravans, s.deals, s.news, s.next_id, s.trades]
+	var a := [s.met, s.keep, s.sell, s.buy, s.caravans, s.deals, s.news, s.next_id, s.trades]
+	if s.has("routes"):
+		a.append(s.routes)
+	return a
+
+static func _flat(pts: Array) -> Array:
+	var out: Array = []
+	for p in pts:
+		out.append(int(p.x))
+		out.append(int(p.y))
+	return out
+
+static func _unflat(a) -> Array:
+	var out: Array = []
+	if typeof(a) != TYPE_ARRAY:
+		return out
+	for i in range(0, (a as Array).size() - 1, 2):
+		out.append(Vector2i(int(a[i]), int(a[i + 1])))
+	return out
 
 static func _pairs(m: Dictionary) -> Array:
 	var keys := m.keys()
@@ -1143,12 +1495,15 @@ static func _unpairs(a) -> Dictionary:
 	return out
 
 static func _cv_out(cv: Dictionary) -> Array:
-	return [int(cv.id), int(cv.civ), String(cv.leg), int(cv.t0), int(cv.t1), [int(cv.from[0]), int(cv.from[1])],
+	var a := [int(cv.id), int(cv.civ), String(cv.leg), int(cv.t0), int(cv.t1), [int(cv.from[0]), int(cv.from[1])],
 		[int(cv.entry[0]), int(cv.entry[1])], int(cv.store), [int(cv.door[0]), int(cv.door[1])],
 		(cv.path as Array).duplicate(), _pairs(cv.load), _pairs(cv.back), int(cv.coin), int(cv.scout),
 		[int(cv.crew[0]), int(cv.crew[1]), int(cv.crew[2])]]
+	if cv.has("mode"):                       # lane E: only a sea / air caravan has these (older ones hash as before)
+		a.append_array([int(cv.mode), int(cv.sp), _flat(cv.sea)])
+	return a
 
-static func _cv_in(a: Array) -> Dictionary:
+static func _cv_in_base(a: Array) -> Dictionary:
 	var path: Array = []
 	for k in a[9]:
 		path.append(int(k))
@@ -1156,6 +1511,14 @@ static func _cv_in(a: Array) -> Dictionary:
 		"from": [int(a[5][0]), int(a[5][1])], "entry": [int(a[6][0]), int(a[6][1])], "store": int(a[7]),
 		"door": [int(a[8][0]), int(a[8][1])], "path": path, "load": _unpairs(a[10]), "back": _unpairs(a[11]),
 		"coin": int(a[12]), "scout": int(a[13]), "crew": [int(a[14][0]), int(a[14][1]), int(a[14][2])]}
+
+static func _cv_in(a: Array) -> Dictionary:
+	var cv := _cv_in_base(a)
+	if a.size() > 17:                        # lane E: a sea / air caravan
+		cv["mode"] = int(a[15])
+		cv["sp"] = int(a[16])
+		cv["sea"] = _unflat(a[17])
+	return cv
 
 func _load(d: Dictionary) -> void:
 	met = {}
@@ -1184,3 +1547,7 @@ func _load(d: Dictionary) -> void:
 		news.append({"tick": int(a[0]), "civ": int(a[1]), "text": String(a[2])})
 	next_id = int(d.get("next_id", 1))
 	trades = int(d.get("trades", 0))
+	routes = {}
+	for a in d.get("routes", []):            # lane E (absent in older saves)
+		routes[int(a[0])] = {"mode": int(a[1]), "port": int(a[2]), "force": int(a[3]) != 0, "bad": int(a[4]),
+			"pts": _unflat(a[5])}
