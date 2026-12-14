@@ -266,6 +266,21 @@ func _fit(c: Control) -> Array:
 func _until(cond: Callable, sec := 2.0) -> bool:
 	return await qa.until(cond, sec)
 
+## Waits until c's on-screen rect has held still for `still` real seconds (at most `sec`); returns how far its
+## centre moved from where it was when called (0 = it never moved).
+func _settle(c: Control, still: float, sec: float) -> float:
+	var start: Vector2 = QaLib.center_of(c)
+	var r: Rect2 = QaLib.rect_of(c)
+	var since := Time.get_ticks_msec()
+	var end := since + int(sec * 1000)
+	while Time.get_ticks_msec() < end and Time.get_ticks_msec() - since < int(still * 1000):
+		await qa.frames(1)
+		var r2: Rect2 = QaLib.rect_of(c)
+		if not r2.is_equal_approx(r):
+			r = r2
+			since = Time.get_ticks_msec()
+	return start.distance_to(QaLib.center_of(c))
+
 func _reg():
 	return main.menus
 
@@ -1378,14 +1393,19 @@ func _sign_charter_by_clicks() -> void:
 	if not ok:
 		await qa.esc_clear()
 		return
+	# r6 sandbox (shots charter_confirm vs charter_signed): with the confirm row and the small-town warning the panel
+	# first lays out tall and narrow (it overlaps the bottom cluster, so _place_panel narrows it), then on the next 4x/s
+	# refresh settles short and wide; "Sign it" moved ~85 px left, the press/release landed on its old spot and nothing
+	# happened. Click it where it rests: wait until its rect holds still for 0.6 s (longer than one panel refresh).
+	var moved: float = await _settle(cp.yes_btn, 0.6, 4.0)
 	await qa.click(cp.yes_btn)
 	ok = await _until(func(): return Charter.chartered(c) and c.econ != null, 10.0)
 	await qa.frames(6)                       # the panel refreshes 4x a second
 	var cur: String = Charter.currency_name(c)
 	var sym: String = Charter.currency_symbol(c)
 	var want1: String = "Signed. The town's money is the %s (%s)." % [cur, sym]
-	check("click", "Sign it charters the town", "chartered, colony.econ set", "chartered %s econ %s" % [Charter.chartered(c), c.econ != null],
-		ok, await _shot("charter_signed"))
+	check("click", "Sign it charters the town", "chartered, colony.econ set", "chartered %s econ %s (Sign it moved %.0f px before it settled)" % [
+		Charter.chartered(c), c.econ != null, moved], ok, await _shot("charter_signed"))
 	check("-", "charter: the panel names the town's money", "'%s'" % want1, "'%s'" % cp.info.text.left(want1.length() + 10),
 		ok and cur != "" and cp.info.text.begins_with(want1))
 	check("-", "charter: the families' goods went to the public stores", "cit.chartered true, no family claims",
