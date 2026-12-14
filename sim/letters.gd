@@ -18,6 +18,14 @@ extends RefCounted
 ##   res, n (goods carried now), lost (bool: letter and goods lost, walking home empty-handed)}
 ## marks_list: Array of {to, from, x, y}: the first delivered letter from a colony to a player places a map
 ##   marker at the sender's home tile (x, y) for that recipient.
+##
+## v0.2.3 letters by vessel (lane F, plan 2.6): the "letter" command may carry an optional "mode" (DT.M_FOOT 0,
+## M_BARGE 1, M_SHIP 2, M_PLANE 3; absent = foot) and, for barge / ship, "pts" (the client-planned water polyline,
+## [[x, y], ...], sender's berth first, recipient's berth last). A vessel letter's letter record and courier record
+## get "mode" (and the courier "fp" / "tp", the two port ids); a foot letter has none of these keys, so it saves and
+## hashes exactly as before. A vessel courier's path is the polyline's waypoints as tile keys (CourierRoute.pts_keys)
+## and its step times come from DT.LETTER_TPT (CourierRoute.vessel_cum); soldiers cannot stop it. The recipient needs
+## a port of the same kind, else the letter goes on foot by the command's "route" (the sender is told why).
 
 const Defs = preload("res://sim/defs.gd")   # (not an autoload: every sim file preloads it)
 
@@ -166,6 +174,11 @@ func cum_of(c: Dictionary) -> PackedInt32Array:
 	if hit != null and (hit as PackedInt32Array).size() == (c.path as PackedInt32Array).size():
 		return hit
 	var keys: PackedInt32Array = c.path
+	var md := int(c.get("mode", 0))
+	if md != 0:   # v0.2.3 vessel courier: waypoint keys, leg length x the mode's ticks per tile
+		var vc := CourierRoute.vessel_cum(keys, int(DT.LETTER_TPT.get(md, 10)))
+		_cum[id] = vc
+		return vc
 	var wet: PackedByteArray = c.get("wet", PackedByteArray())
 	var cum := PackedInt32Array()
 	cum.resize(keys.size())
@@ -243,6 +256,9 @@ const AD = preload("res://sim/army/army_defs.gd")
 const CA = preload("res://sim/colony_army.gd")
 const Families = preload("res://sim/families.gd")
 const Commands = preload("res://sim/commands.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const AirRoute = preload("res://sim/transport/air_route.gd")
 
 const PVP_EVERY := 15                     # ticks between PvP checks while a courier is on its way out
 const PVP_REACH := Defs.SUB * 3 / 2       # 1.5 tiles (SUB, Euclidean)
@@ -264,21 +280,55 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	if bool(rp.defeated):
 		sim.event("%s's colony has fallen; no courier can reach it." % _name(rp), p)
 		return
+	# v0.2.3 mode (absent = foot: nothing below changes for a foot letter, texts included). A vessel letter is checked
+	# by the transport (stateless: ports of the mode at both ends, gift cap, the route); a recipient with no port of
+	# that kind sends it on foot instead, and every later refusal says so first (`pre`).
+	var mode := _cmd_mode(cmd)
+	if mode < 0:
+		sim.event("That isn't a way to send a letter.", p)
+		return
+	var pre := ""
+	var tr = null
+	var vr := {}
+	if mode != DT.M_FOOT:
+		tr = sim.get("transport")
+		if tr == null:
+			sim.event("You have no %s to send a %s from." % [_port_word(mode), _mode_word(mode)], p)
+			return
+		vr = tr.apply_ship_letter(sim, p, {"to": to, "mode": mode, "n": int(cmd.get("n", 0)), "pts": cmd.get("pts", [])})
+		var rc := int(vr.get("reason", Lines.R_MODE))
+		if rc == Lines.R_THEIR_PORT:
+			pre = "%s has no %s, so the letter goes on foot." % [_name(rp), _port_word(mode)]
+			mode = DT.M_FOOT
+		elif rc == Lines.R_NO_PORT or rc == Lines.R_MODE:
+			sim.event("You have no %s to send a %s from." % [_port_word(mode), _mode_word(mode)], p)
+			return
+		elif rc != Lines.R_OK and rc != Lines.R_GIFT:   # R_GIFT: the cap check below says it in letter words
+			sim.event(Lines.reason_text(rc, int(DT.MODE_VESSEL.get(mode, 0))) + ".", p)
+			return
+	var sp_ := pre + " " if pre != "" else ""
 	var text := clean(String(cmd.get("text", "")))
 	var rs := String(cmd.get("res", ""))
 	var n := int(cmd.get("n", 0))
 	var r := -1
 	if rs != "" or n != 0:
 		if not Commands.GIFTABLE.has(rs):
-			sim.event("That can't be sent as a gift.", p)
+			sim.event(sp_ + "That can't be sent as a gift.", p)
 			return
-		if n < 0 or n > GIFT_CAP:
-			sim.event("A courier carries at most %d of a gift." % GIFT_CAP, p)
+		var cap := gift_cap(mode)
+		if n < 0 or n > cap:
+			if mode == DT.M_FOOT:
+				sim.event(sp_ + "A courier carries at most %d of a gift." % GIFT_CAP, p)
+			else:
+				sim.event("A %s carries at most %d of a gift." % [_mode_word(mode), cap], p)
 			return
 		if n > 0:
 			r = Defs.res_index(rs)
 	if text == "" and r < 0:   # a gift (GIFTABLE res, n > 0) may travel without words; nothing at all may not
-		sim.event("The letter is empty.", p)
+		sim.event(sp_ + "The letter is empty.", p)
+		return
+	if mode == DT.M_PLANE and r >= 0 and not DT.is_light(r):
+		sim.event(Lines.reason_text(Lines.R_LIGHT, DT.V_CARGO_PLANE) + ".", p)
 		return
 	var sp = sim.players[p]
 	var col = sp.colony
@@ -287,38 +337,46 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 		if col.cit != null:
 			free = mini(free, int(col.cit.public_stock(r)))
 		if free < n:
-			sim.event("Not enough %s to send %d (%d free)." % [rs.replace("_", " "), n, free], p)
+			sim.event(sp_ + "Not enough %s to send %d (%d free)." % [rs.replace("_", " "), n, free], p)
 			return
 	else:
 		n = 0
 	if out_count(p) >= MAX_OUT:
-		sim.event("All %d of your couriers are already on the road." % MAX_OUT, p)
+		sim.event(sp_ + "All %d of your couriers are already on the road." % MAX_OUT, p)
 		return
 	if col.agents.size() <= 1:
-		sim.event("Your colony needs more than one colonist to spare a courier.", p)
+		sim.event(sp_ + "Your colony needs more than one colonist to spare a courier.", p)
 		return
 	var a = _pick(col)
 	if a == null:
-		sim.event("No colonist is free to carry the letter.", p)
+		sim.event(sp_ + "No colonist is free to carry the letter.", p)
 		return
-	# The route comes planned in the command (CourierRoute.encode, home to home); the sim only checks its geometry
-	# and never reads the world for it. decode gives the walking-order keys, keys[0] = col.home.
-	var rt := String(cmd.get("route", ""))
 	var route := PackedInt32Array()
-	if rt != "" and CourierRoute.check(col.home, rt, rp.colony.home):
-		route = CourierRoute.decode(col.home, rt)
-	if route.size() < 2:
-		sim.event("No land route to %s's colony." % _name(rp), p)
-		return
-	# Swim tiles (v0.21): read from the world's terrain without generating chunks (World.terrain_peek), so every
-	# peer gets the same flags. A water run longer than SWIM_RUN refuses the letter (the map changed since it was
-	# planned). Empty when the route is all land (old hashes and saves unchanged).
-	var wet := CourierRoute.wet_of(sim.world, route)
-	if CourierRoute.max_run(wet) > CourierRoute.SWIM_RUN:
-		sim.event("Too much open water between you and %s." % _name(rp), p)
-		return
-	if wet.count(1) == 0:
-		wet = PackedByteArray()
+	var wet := PackedByteArray()
+	if mode == DT.M_FOOT:
+		# The route comes planned in the command (CourierRoute.encode, home to home); the sim only checks its geometry
+		# and never reads the world for it. decode gives the walking-order keys, keys[0] = col.home.
+		var rt := String(cmd.get("route", ""))
+		if rt != "" and CourierRoute.check(col.home, rt, rp.colony.home):
+			route = CourierRoute.decode(col.home, rt)
+		if route.size() < 2:
+			sim.event(sp_ + "No land route to %s's colony." % _name(rp), p)
+			return
+		# Swim tiles (v0.21): read from the world's terrain without generating chunks (World.terrain_peek), so every
+		# peer gets the same flags. A water run longer than SWIM_RUN refuses the letter (the map changed since it was
+		# planned). Empty when the route is all land (old hashes and saves unchanged).
+		wet = CourierRoute.wet_of(sim.world, route)
+		if CourierRoute.max_run(wet) > CourierRoute.SWIM_RUN:
+			sim.event(sp_ + "Too much open water between you and %s." % _name(rp), p)
+			return
+		if wet.count(1) == 0:
+			wet = PackedByteArray()
+	else:
+		# The polyline the transport just validated (planes: berth to berth, straight), as waypoint keys.
+		route = CourierRoute.pts_keys(_vessel_pts(tr, mode, vr, cmd.get("pts", [])))
+		if route.size() < 2:
+			sim.event(Lines.reason_text(Lines.R_TAMPERED) + ".", p)
+			return
 	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
 	if int(a.b) != 0 or not (a.get("task", {}) as Dictionary).is_empty():
 		col._release(a)
@@ -339,11 +397,22 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	var now: int = sim.tick
 	var id := next_id
 	next_id += 1
-	letters.append({"id": id, "from": p, "to": to, "text": text, "res": r, "n": got, "got": -1, "sent": now,
-		"state": "road", "at": -1, "read": false})
-	couriers.append({"id": id, "pid": p, "to": to, "letter": id, "leg": 0, "path": route, "t0": now, "res": r,
-		"n": got, "lost": false, "agent": a, "wet": wet})
-	_news("sent", p, to, id, r, got, -1)
+	var lr := {"id": id, "from": p, "to": to, "text": text, "res": r, "n": got, "got": -1, "sent": now,
+		"state": "road", "at": -1, "read": false}
+	var cr := {"id": id, "pid": p, "to": to, "letter": id, "leg": 0, "path": route, "t0": now, "res": r,
+		"n": got, "lost": false, "agent": a, "wet": wet}
+	if mode != DT.M_FOOT:   # optional keys: a foot letter keeps the old shape (saves and hashes as before)
+		lr["mode"] = mode
+		cr["mode"] = mode
+		cr["fp"] = int(vr.get("from_port", 0))
+		cr["tp"] = int(vr.get("to_port", 0))
+	letters.append(lr)
+	couriers.append(cr)
+	if pre != "":
+		sim.event(pre, p)
+	var ne := _news("sent", p, to, id, r, got, -1)
+	if mode != DT.M_FOOT:
+		ne["mode"] = mode
 	_trim(p)
 	_trim(to)
 	_reschedule(now)
@@ -415,6 +484,8 @@ func canonical() -> Array:
 	for l in letters:
 		a.append_array([int(l.id), int(l.from), int(l.to), _shash(String(l.text)), int(l.res), int(l.n), int(l.got),
 			int(l.sent), _state_code(String(l.state)), int(l.at), 1 if bool(l.read) else 0])
+		if int(l.get("mode", 0)) != 0:   # v0.2.3 vessel letter (foot letters hash as before)
+			a.append_array([-1, int(l.mode)])
 	for c in couriers:
 		var keys: PackedInt32Array = c.path
 		var ag: Dictionary = c.agent
@@ -425,6 +496,8 @@ func canonical() -> Array:
 		var wet: PackedByteArray = c.get("wet", PackedByteArray())
 		if not wet.is_empty():
 			a.append(_whash(wet))
+		if int(c.get("mode", 0)) != 0:   # v0.2.3 vessel courier (foot couriers hash as before)
+			a.append_array([-1, int(c.mode), int(c.get("fp", 0)), int(c.get("tp", 0))])
 	for m in marks_list:
 		a.append_array([int(m.to), int(m.from), int(m.x), int(m.y)])
 	return a
@@ -443,6 +516,10 @@ func to_dict() -> Dictionary:
 			for w in wet:
 				wa.append(w)
 			cd["wet"] = wa
+		if int(c.get("mode", 0)) != 0:   # v0.2.3 vessel courier: optional keys (foot couriers save as before)
+			cd["mode"] = int(c.mode)
+			cd["fp"] = int(c.get("fp", 0))
+			cd["tp"] = int(c.get("tp", 0))
 		cl.append(cd)
 	var ll: Array = []
 	for l in letters:
@@ -460,9 +537,12 @@ func from_dict(sim, d: Dictionary) -> void:
 	_cum.clear()
 	news.clear()
 	for e in d.get("letters", []):
-		letters.append({"id": int(e.id), "from": int(e.from), "to": int(e.to), "text": String(e.text),
+		var le := {"id": int(e.id), "from": int(e.from), "to": int(e.to), "text": String(e.text),
 			"res": int(e.res), "n": int(e.n), "got": int(e.got), "sent": int(e.sent), "state": String(e.state),
-			"at": int(e.at), "read": bool(e.read)})
+			"at": int(e.at), "read": bool(e.read)}
+		if int(e.get("mode", 0)) != 0:
+			le["mode"] = int(e.mode)
+		letters.append(le)
 	for e in d.get("couriers", []):
 		var keys := PackedInt32Array()
 		for k in e.get("path", []):
@@ -470,9 +550,14 @@ func from_dict(sim, d: Dictionary) -> void:
 		var wet := PackedByteArray()
 		for w in e.get("wet", []):
 			wet.append(int(w))
-		couriers.append({"id": int(e.id), "pid": int(e.pid), "to": int(e.to), "letter": int(e.letter),
+		var ce := {"id": int(e.id), "pid": int(e.pid), "to": int(e.to), "letter": int(e.letter),
 			"leg": int(e.leg), "path": keys, "t0": int(e.t0), "res": int(e.res), "n": int(e.n), "lost": bool(e.lost),
-			"agent": CA._ints(e.get("agent", {})), "wet": wet})
+			"agent": CA._ints(e.get("agent", {})), "wet": wet}
+		if int(e.get("mode", 0)) != 0:
+			ce["mode"] = int(e.mode)
+			ce["fp"] = int(e.get("fp", 0))
+			ce["tp"] = int(e.get("tp", 0))
+		couriers.append(ce)
 	for e in d.get("marks", []):
 		marks_list.append({"to": int(e.to), "from": int(e.from), "x": int(e.x), "y": int(e.y)})
 	next_id = int(d.get("next_id", 1))
@@ -520,7 +605,8 @@ func _arrive(sim, c: Dictionary, now: int) -> void:
 	var sp = sim.player(from)
 	if sp != null and sp.colony != null and _mark_at(to, from) < 0:
 		marks_list.append({"to": to, "from": from, "x": int(sp.colony.home.x), "y": int(sp.colony.home.y)})
-	_news("arrived", from, to, int(c.letter), int(c.res), int(l.get("n", 0)) if not l.is_empty() else 0, got)
+	var ne := _news("arrived", from, to, int(c.letter), int(c.res), int(l.get("n", 0)) if not l.is_empty() else 0, got)
+	_mode_news(sim, ne, c, int(c.get("tp", 0)))
 	var keys: PackedInt32Array = c.path
 	var back := PackedInt32Array()
 	back.resize(keys.size())
@@ -548,6 +634,8 @@ func _home(sim, c: Dictionary) -> void:
 	var a: Dictionary = c.agent
 	var keys: PackedInt32Array = c.path
 	var t: Vector2i = Defs.key_tile(keys[keys.size() - 1]) if keys.size() > 0 else col.home
+	if int(c.get("mode", 0)) != 0:   # v0.2.3: a vessel courier steps off at its port and is home (path ends on a berth)
+		t = col.home
 	var x: int = t.x * Defs.SUB + Defs.SUB / 2
 	var y: int = t.y * Defs.SUB + Defs.SUB / 2
 	a.x = x; a.y = y; a.px = x; a.py = y
@@ -560,7 +648,8 @@ func _home(sim, c: Dictionary) -> void:
 	if not bool(c.lost) and int(c.res) >= 0 and int(c.n) > 0:
 		back = col.deposit_goods(int(c.res), int(c.n))
 	c.n = 0
-	_news("home", from, int(c.to), int(c.letter), int(c.res), back, -1)
+	var ne := _news("home", from, int(c.to), int(c.letter), int(c.res), back, -1)
+	_mode_news(sim, ne, c, int(c.get("fp", 0)))
 
 ## Every PVP_EVERY ticks with PvP on: the first live soldier (row order) of a player that can damage the sender,
 ## within PVP_REACH of the tile an outgoing courier stands on, stops it. Hard (may_kill): the colonist dies.
@@ -573,7 +662,7 @@ func _pvp_pass(sim, now: int) -> void:
 	var i := 0
 	while i < couriers.size():
 		var c: Dictionary = couriers[i]
-		if int(c.leg) != 0 or bool(c.lost):
+		if int(c.leg) != 0 or bool(c.lost) or int(c.get("mode", 0)) != 0:   # v0.2.3: aboard a vessel, out of reach
 			i += 1
 			continue
 		var sender := int(c.pid)
@@ -683,7 +772,7 @@ func _reschedule(now: int) -> void:
 	var out := false
 	for c in couriers:
 		nd = mini(nd, leg_end(c))
-		if int(c.leg) == 0 and not bool(c.lost):
+		if int(c.leg) == 0 and not bool(c.lost) and int(c.get("mode", 0)) == 0:
 			out = true
 	if out:
 		nd = mini(nd, (now / PVP_EVERY + 1) * PVP_EVERY)
@@ -707,6 +796,85 @@ func _news(kind: String, from: int, to: int, id: int, res: int, n: int, kept: in
 
 static func _name(p) -> String:
 	return String(p.name) if String(p.name) != "" else "another player"
+
+# --- v0.2.3 letters by vessel (lane F) ----------------------------------------------------------------------------
+
+## Gift cap of a mode: GIFT_CAP (20) on foot, DT.GIFT_CAP by barge (40), ship (80) or plane (40).
+static func gift_cap(mode: int) -> int:
+	return GIFT_CAP if mode == DT.M_FOOT else int(DT.GIFT_CAP.get(mode, GIFT_CAP))
+
+## The command's mode: absent = DT.M_FOOT; -1 = not a whole number in M_FOOT..M_PLANE (refused).
+static func _cmd_mode(cmd: Dictionary) -> int:
+	if not cmd.has("mode"):
+		return DT.M_FOOT
+	var m = cmd["mode"]
+	if typeof(m) != TYPE_INT and typeof(m) != TYPE_FLOAT:
+		return -1
+	var mi := int(m)
+	if float(mi) != float(m) or mi < DT.M_FOOT or mi > DT.M_PLANE:
+		return -1
+	return mi
+
+static func _mode_word(mode: int) -> String:
+	match mode:
+		DT.M_BARGE:
+			return "barge"
+		DT.M_SHIP:
+			return "ship"
+		DT.M_PLANE:
+			return "plane"
+	return "courier"
+
+## The port a mode needs at both ends, in words (a barge may use a dock or a harbour).
+static func _port_word(mode: int) -> String:
+	match mode:
+		DT.M_BARGE:
+			return "dock or harbour"
+		DT.M_SHIP:
+			return "harbour"
+		DT.M_PLANE:
+			return "airport"
+	return "port"
+
+## The polyline transport.apply_ship_letter just validated: planes fly berth to berth (AirRoute.route), water
+## modes take the command's pts (Vector2i waypoints, or [[x, y], ...] off the wire, as Transport._letter reads them).
+static func _vessel_pts(tr, mode: int, vr: Dictionary, raw) -> Array:
+	if mode == DT.M_PLANE:
+		var a: Dictionary = tr.port(int(vr.get("from_port", 0)))
+		var b: Dictionary = tr.port(int(vr.get("to_port", 0)))
+		if a.is_empty() or b.is_empty():
+			return []
+		return AirRoute.route(a.berth, b.berth)
+	if typeof(raw) == TYPE_ARRAY and not raw.is_empty() and typeof(raw[0]) == TYPE_VECTOR2I:
+		return raw
+	return Lines.pts_from_cmd(raw)
+
+## A vessel courier's news entry also gets "mode" and "port" (DT.P_* of the port it reached: the recipient's on
+## "arrived", the sender's on "home"; the mode's usual kind when that port is gone) and, on "arrived", "line": the
+## recipient's text ("A ship from Owen arrived at the harbour"). Foot news entries are unchanged.
+func _mode_news(sim, ne: Dictionary, c: Dictionary, port_id: int) -> void:
+	var mode := int(c.get("mode", 0))
+	if mode == DT.M_FOOT:
+		return
+	var kind := int(DT.mode_ports(mode)[0])   # barge: dock, ship: harbour, plane: airport
+	var tr = sim.get("transport")
+	if tr != null and port_id != 0:
+		var pr: Dictionary = tr.port(port_id)
+		if not pr.is_empty():
+			kind = int(pr.kind)
+	ne["mode"] = mode
+	ne["port"] = kind
+	if String(ne.kind) == "arrived":
+		var sp = sim.player(int(c.pid))
+		ne["line"] = arrival_text(mode, _name(sp) if sp != null else "another player", kind)
+
+## "A ship from Owen arrived at the harbour" / "A barge from Owen arrived at the dock" / "A plane from Owen landed
+## at the airport". `port_kind` = DT.P_* of the port it reached.
+static func arrival_text(mode: int, from_name: String, port_kind: int) -> String:
+	var where := String(DT.PORT_NAMES.get(port_kind, "port")).to_lower()
+	if mode == DT.M_PLANE:
+		return "A plane from %s landed at the %s" % [from_name, where]
+	return "A %s from %s arrived at the %s" % [_mode_word(mode), from_name, where]
 
 static func _state_code(st: String) -> int:
 	match st:
