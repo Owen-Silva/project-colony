@@ -365,6 +365,8 @@ func _update_canopy_fade() -> void:
 	objects.set_fade_points(pts)
 
 func _update_building(b: Dictionary) -> void:
+	if b.has("ax"):
+		return   # v0.2.2: bridges are drawn by game/bridge_layer.gd (no sprite here)
 	_seen[b.id] = true
 	var e: Dictionary = _bld.get(b.id, {})
 	if e.is_empty() or e.done != b.done:

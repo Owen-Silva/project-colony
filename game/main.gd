@@ -17,6 +17,8 @@ const Bench = preload("res://game/bench.gd")
 const Prewarm = preload("res://game/prewarm.gd")   # lane prewarm
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
+const BridgeLayer = preload("res://game/bridge_layer.gd")
+const Bridges = preload("res://sim/bridges.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
@@ -115,6 +117,7 @@ var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and s
 
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
+var bridge_layer               # v0.2.2: bridges drawn under the shadows / y-sorted world (game/bridge_layer.gd)
 var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
 var build_kind := ""          # the building in hand ("" = empty hand); picked in Build (1 / E)
@@ -289,6 +292,7 @@ func _ready() -> void:
 	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	caravan_layer = CaravanLayer.new(); caravan_layer.main = self; world_root.add_child(caravan_layer)   # lane trade (shadows here, walkers in ysort)
 	courier_layer = CourierLayer.new(); courier_layer.main = self; world_root.add_child(courier_layer)   # lane letters (shadows + x-ray here, couriers in ysort, labels/hover on CanvasLayer 2)
+	bridge_layer = BridgeLayer.new(); bridge_layer.main = self; world_root.add_child(bridge_layer)   # v0.2.2 bridges (under shadows + walkers)
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -555,6 +559,7 @@ func _reset_view() -> void:
 	laps = 0
 	chunks.clear()
 	colony_view.reset()
+	bridge_layer.reset()   # v0.2.2
 	civ_layer.reset()   # lane civs
 	caravan_layer.reset()   # lane trade
 	army_view.reset()   # lane army-view
@@ -2029,6 +2034,8 @@ func _dist(t: Vector2i) -> int:
 ## The finished-or-site building under a tile, or 0.
 func building_at(t: Vector2i) -> int:
 	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
+	if bid == null and sim.world.decks.has(Defs.tkey(t.x, t.y)):   # v0.2.2: a finished deck is open ground, not blocked
+		return Bridges.at(my_colony(), t.x, t.y)
 	return int(bid) if bid != null else 0
 
 func _left_press(sp: Vector2) -> void:

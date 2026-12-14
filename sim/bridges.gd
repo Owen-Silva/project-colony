@@ -310,6 +310,15 @@ static func cancel_upgrade(c, b: Dictionary) -> bool:
 static func hp_of(b: Dictionary) -> int:
 	return int(Defs.BUILDINGS_BRIDGE[String(b.kind)].hp) * span_len(b)
 
+## The id of colony c's bridge (or bridge site) covering tile (tx, ty), else 0. A scan of c's buildings: for clicks.
+static func at(c, tx: int, ty: int) -> int:
+	if c == null:
+		return 0
+	for b in c.buildings:
+		if b.has("ax") and ty >= int(b.y) and ty < int(b.y) + int(b.h) and posmod(tx - int(b.x), Defs.WORLD_W) < int(b.w):
+			return int(b.id)
+	return 0
+
 ## The level of the deck at tile key tk (0 = not a deck). O(1).
 static func level_at(world, tk: int) -> int:
 	return int(world.decks.get(tk, 0))

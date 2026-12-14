@@ -780,6 +780,8 @@ func id_map(k: Vector2i) -> PackedByteArray:
 			ids.append_array(c.slice(row, row + n))
 			ids.append(e[row])
 	_stump_floor(ids)
+	if not world.decks.is_empty():
+		_deck_water(k, ids)
 	var deep := _deep_mask(k, ids)
 	if not (planet == null or planet.gen1):
 		ids = _mat_ids(k, ids)
@@ -792,6 +794,20 @@ func id_map(k: Vector2i) -> PackedByteArray:
 ## A stump stands on its tree's forest floor (lane v021-treefall2): the ground stays until the stump is dug out (or
 ## regrows into the tree), instead of flipping to grass in the felling frame, under the tree that has only begun to
 ## tip. Native finds, so a map with no stump costs one scan.
+## v0.2.2: a bridge deck is GRAVEL in the sim (open ground); the ground under it is drawn as the water it spans
+## (game/bridge_layer.gd draws the bridge). Only the decks inside this map's 34x34 window are touched.
+func _deck_water(k: Vector2i, ids: PackedByteArray) -> void:
+	var n := Defs.CHUNK_SIZE
+	var side := n + 2
+	var x0 := k.x * n - 1
+	var y0 := k.y * n - 1
+	for tk in world.decks:
+		var p := Defs.key_tile(int(tk))
+		var dx := posmod(p.x - x0, Defs.WORLD_W)
+		var dy := p.y - y0
+		if dx < side and dy >= 0 and dy < side:
+			ids[dy * side + dx] = Defs.Terrain.WATER
+
 static func _stump_floor(ids: PackedByteArray) -> void:
 	var j := ids.find(Defs.Terrain.STUMP)
 	while j >= 0:
