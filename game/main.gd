@@ -870,6 +870,13 @@ func _input(e: InputEvent) -> void:
 			_left_released()
 		elif e.button_index == MOUSE_BUTTON_RIGHT:
 			_right_held = false
+	# v021-check: Esc with a tooltip showing over the storage screen. Godot's GUI pass hides the tooltip and eats the
+	# key, so _unhandled_input never saw it and "Esc to close" took two presses. Drop the tooltip and run the normal
+	# Esc here, before the GUI pass (same order as _screen_key: escape() decides what closes).
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE and not title.visible \
+			and storage_screen != null and storage_screen.is_open() and storage_screen.drop_tooltip():
+		escape()
+		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
 	if server != null:   # lane server-mode: game/server_main.gd saves on a close request itself
