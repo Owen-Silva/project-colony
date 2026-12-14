@@ -54,7 +54,7 @@ static func _rate_to(e, seq0: int, bp: int) -> Array:
 			out.append(n)
 	return out
 
-## TAX_CHANGE records (subject = tax index, cause, a = new bp, b = class) for which/cls/bp.
+## TAX_CHANGE records (subject = tax index, cause, a = new bp, b = class, -1 = not a class rate) for which/cls/bp.
 static func _tax_to(e, seq0: int, which: String, cls: int, bp: int) -> Array:
 	var out: Array = []
 	for n in _kinds(e, seq0, DE.NewsKind.TAX_CHANGE):
@@ -146,7 +146,7 @@ func test_simfix_econ_by_two_peers(t) -> void:
 		var od := _decisions(e, seq, "econ_set_tax")
 		t.check(od.size() == 1 and int(od[0].subject) == FINANCE and int(od[0].cause) == DE.Cause.OFFICIAL,
 			"OFFICIAL_DECISION by the finance minister (%s)" % str(od))
-		var tx := _tax_to(e, seq, "sales", 0, 1234)
+		var tx := _tax_to(e, seq, "sales", -1, 1234)   # only income has per-class rates: others log class -1
 		t.check(tx.size() == 1 and int(tx[0].cause) == DE.Cause.OFFICIAL, "its tax change says OFFICIAL (%s)" % str(tx))
 		t.check((e.officials.ovr[FINANCE] as Array).size() == 1, "no new overrule from the minister's own decision")
 	a.step()
