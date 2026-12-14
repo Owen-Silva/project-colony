@@ -42,8 +42,7 @@ const K_LAKE := 2
 const CELL := 64
 const PLANS_PER_PAIR := 20
 const LAND_ANGLES2 := 48
-const LAND_SITE_TESTS := 32
-const LANDFIX_PLANS := 40
+const LF_PLANS_PER_CAND := 8   # ship plans per landing candidate (spot pairs nearest-R first)
 const LAKE_FLOOD_CAP := 20000
 const DEEP_MAX := 2400
 const FAIL_CAP := 60      # full checks that may fail per (body, R bucket) before that bucket is given up (logged)
@@ -513,7 +512,7 @@ func _deep_dist(home: Vector2i) -> int:
 
 ## The smallest R in RS at which some spot of A and some spot of B (both need_r <= R) are joined by a route the sim
 ## accepts. {"r", "why", "plans", "body", "na", "nb"}.
-func _pair(ra: Array, rb: Array, ship: bool) -> Dictionary:
+func _pair(ra: Array, rb: Array, ship: bool, cap: int = PLANS_PER_PAIR) -> Dictionary:
 	var vk := DT.V_SHIP if ship else DT.V_BARGE
 	var rng := int(DT.vdef(vk).get("range", 3000))
 	var out := {"r": 9999, "why": "no spots", "plans": 0, "body": "-", "na": 9999, "nb": 9999}
@@ -555,7 +554,7 @@ func _pair(ra: Array, rb: Array, ship: bool) -> Dictionary:
 	var failed := {}    # key pair -> fails
 	var last := "-"
 	for cv in cand:
-		if int(out.plans) >= PLANS_PER_PAIR:
+		if int(out.plans) >= cap:
 			last += " (plan cap)"
 			break
 		var a: Array = ra[int(cv[2])]
@@ -617,7 +616,7 @@ func _landfix(sd: int, tag: String, p0recs: Array) -> Array:
 			if Player._land_short(x, y, ai) > 0:
 				continue
 			cands.append(Vector2i(x, y))
-	# bounded sample: every k-th survivor, at most LAND_SITE_TESTS site tests
+	# bounded sample: every k-th survivor, at most lf_tests site tests
 	var stride := maxi(1, int(ceil(float(cands.size()) / lf_tests)))
 	var best := 9999
 	var ok_n := 0
@@ -644,7 +643,7 @@ func _landfix(sd: int, tag: String, p0recs: Array) -> Array:
 		harb_n += 1
 		if plans >= lf_plans:
 			continue
-		var pr := _pair(near0, hs.recs, true)
+		var pr := _pair(near0, hs.recs, true, LF_PLANS_PER_CAND)
 		plans += int(pr.plans)
 		if int(pr.r) <= lf_r:
 			conn_n += 1
