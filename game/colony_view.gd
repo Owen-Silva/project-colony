@@ -147,6 +147,7 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 	industry = IndustryView.new()
 	industry.setup(self)
 	add_child(industry)
+	add_child(preload("res://game/vessel_layer.gd").new())   # lane v022-tr-views: boats + planes (reads sim.transport)
 
 ## Drop every pooled sprite (new game / load: sim ids start over).
 func reset() -> void:
