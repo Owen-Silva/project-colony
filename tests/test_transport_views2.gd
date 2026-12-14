@@ -213,6 +213,13 @@ func _courier_at(s, layer, c: Dictionary, f: float) -> Vector2:
 	_go(layer, p)
 	return p
 
+## The centre of a ride's drawn body in layer px: its sprite rect (offset + texture size) through the node's
+## transform (position, mirror, rotation). Not where the hit box says: where the pixels are.
+static func _drawn_centre(ride) -> Vector2:
+	var sp: Sprite2D = ride.body
+	var rc := sp.get_rect()
+	return (ride.node as Node2D).transform * (sp.transform * rc.get_center())
+
 # ---------------------------------------------------------------------------------------------------- caravans
 
 func test_views2_caravan_ship_at_sea(t) -> void:
@@ -344,6 +351,20 @@ func _courier_case(t, mode: int, kind: int, word: String) -> void:
 		t.check(r.position.distance_to(_px(layer, p).round()) <= 1.0, "%s on the sim position" % word)
 	var lines := CourierLayer.hover_lines(s, c, 0)
 	t.check(lines.size() > 0 and lines[0].begins_with(word + " from "), "hover says %s (%s)" % [word, lines])
+	# the name plate names the vessel (the hover card's word), not "Courier"
+	t.check(layer.label_count() == 1 and layer.label_at(0) == word + " · Sam's colony",
+		"%s plate names the vessel (%s)" % [word, layer.label_at(0) if layer.label_count() > 0 else "none"])
+	# hit test where it is DRAWN: the centre of the body sprite's own rect (node transform: mirror / rotation),
+	# through the layer's real hover path (mouse in layer px); a point well off the vessel finds nothing
+	var drawn := _drawn_centre(ride)
+	t.check(CaravanLayer.Rides.hits(ride, drawn), "%s: hits() finds it at its drawn centre %s (node %s)" % [word, drawn, r.position])
+	layer.mouse_local = drawn
+	_go(layer, p)
+	t.check(layer.hover_text().begins_with(word + " from "), "%s: hover at the drawn spot names it (%s)" % [word, layer.hover_text()])
+	layer.mouse_local = drawn + Vector2(0.0, 120.0)
+	_go(layer, p)
+	t.check(not layer.hover_shown(), "%s: no hover 120 px below it (%s)" % [word, layer.hover_text()])
+	layer.mouse_local = Vector2.INF
 	var back := c.duplicate()
 	back["leg"] = 1
 	var home := "flying home" if mode == DT.M_PLANE else "sailing home"
@@ -383,5 +404,9 @@ func test_views2_courier_foot_unchanged(t) -> void:
 	var foot := c.duplicate()
 	foot.erase("mode")
 	t.check(CourierLayer.hover_lines(s, foot, 0)[0].begins_with("Courier from "), "foot hover unchanged")
+	t.check(CourierLayer.label_text(s, 0) == "Courier · Sam's colony" and CourierLayer.label_text(s, 0, 0) == "Courier · Sam's colony",
+		"foot plate keeps 'Courier' (%s)" % CourierLayer.label_text(s, 0))
+	t.check(CourierLayer.label_text(s, 0, DT.M_SHIP) == "Ship · Sam's colony" and CourierLayer.label_text(s, 0, DT.M_BARGE) == "Barge · Sam's colony"
+		and CourierLayer.label_text(s, 0, DT.M_PLANE) == "Plane · Sam's colony", "vessel plates: Ship / Barge / Plane")
 	foot["leg"] = 1
 	t.check(" ".join(CourierLayer.hover_lines(s, foot, 0)).contains("Courier walking home"), "foot home line unchanged")

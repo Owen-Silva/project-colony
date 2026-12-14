@@ -9,7 +9,7 @@ extends Node2D
 ##     the SENDER's colour, a white letter with a red seal held out in front (on the way there), a satchel, a
 ##     gift parcel on the back while it carries goods, the sender's banner (colour field, white envelope) on a
 ##     pole over its back; walk frames advance with the distance walked; facing from courier_pos.
-##   - a world label "Courier · Sam's colony" in the sender's colour (the hero name plates' rules: outlined
+##   - a world label "Courier · Sam's colony" ("Ship · ..." / "Barge · ..." / "Plane · ..." for a vessel letter) in the sender's colour (the hero name plates' rules: outlined
 ##     pixel font at a fixed screen size, CanvasLayer 2 following the viewport). Lane letters-art (labels): it never
 ##     prints over a world label already on screen (the Home / waypoint names and distances: waypoint_markers'
 ##     de-clutter boxes) or an earlier courier's label: it is lifted just clear of them (at most MAX_NUDGE_LINES
@@ -81,8 +81,11 @@ static func letters_of(s):
 static func colony_name(s, pid: int) -> String:
 	return MeView.label(s, pid) + "'s colony"
 
-## The world label over a courier: "Courier · Sam's colony".
-static func label_text(s, pid: int) -> String:
+## The world label over a courier: "Courier · Sam's colony"; a vessel letter (`mode` != 0) names its vessel:
+## "Ship · Sam's colony", "Barge · ...", "Plane · ..." (the hover card's word).
+static func label_text(s, pid: int, mode: int = 0) -> String:
+	if mode != 0 and VESSEL_WORD.has(mode):
+		return String(VESSEL_WORD[mode]) + " · " + colony_name(s, pid)
 	return PREFIX + colony_name(s, pid)
 
 ## The hover card's lines for courier `c` as seen by player `me`. Where it goes ("to Jake's colony") only for
@@ -178,7 +181,7 @@ var _lab_rect: Array = []          # each drawn label's screen box (viewport px)
 var _avoid: Array = []             # screen boxes taken this frame (reused)
 var _lab_n := 0
 var _lab_was := 0
-var _names := {}                   # pid -> [source name, label text, width]
+var _names := {}                   # pid * 4 + mode -> [source name, label text, width]
 var _hover_layer: CanvasLayer
 var _hover_box: PanelContainer
 var _hover_label: Label
@@ -350,7 +353,7 @@ func _show_ride(lt, c: Dictionary, pr: Array, ground: Vector2, tf: float) -> voi
 	var r: Ride = _rides.place(int(c.id), kind, MeView.color(sim, pid), ground, head, alt, true, c)
 	couriers_shown += 1
 	var top := r.node.position + Vector2(0.0, Rides.top_of(r) - 4.0 + LABEL_LIFT)
-	_plate(pid, top, r.tint)
+	_plate(pid, top, r.tint, mode)
 
 func _show(c: Dictionary, pos: Vector2, face: int) -> void:
 	var id := int(c.id)
@@ -426,16 +429,18 @@ func _banner_pair(tint: Color) -> Array:
 
 # --- Labels -------------------------------------------------------------------------------------------
 
-## Queue "Courier · Sam's colony" over a courier's feet. Text and width are rebuilt only when the name changes.
-func _plate(pid: int, foot: Vector2, col: Color) -> void:
+## Queue "Courier · Sam's colony" (a vessel letter: "Ship · Sam's colony") over a courier's feet. Text and width
+## are rebuilt only when the name changes (cached per sender and mode).
+func _plate(pid: int, foot: Vector2, col: Color, mode: int = 0) -> void:
 	var nm := ""
 	if pid >= 0 and pid < sim.players.size():
 		nm = String(sim.players[pid].name)
-	var rec: Array = _names.get(pid, [])
+	var nk := pid * 4 + mode
+	var rec: Array = _names.get(nk, [])
 	if rec.is_empty() or String(rec[0]) != nm:
-		var txt := label_text(sim, pid)
+		var txt := label_text(sim, pid, mode)
 		rec = [nm, txt, float(PixelFont.text_width(txt))]
-		_names[pid] = rec
+		_names[nk] = rec
 	if _lab_n >= _lab_txt.size():
 		var n := _lab_n + 4
 		_lab_txt.resize(n)
