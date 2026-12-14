@@ -5,7 +5,7 @@ extends SceneTree
 ## (v0.2.3 int): the Transport sits on main.sim.transport (sim/transport/API.md 1) with no override, and each shot
 ## fails ("VESSEL FAIL") unless the layer is reading main.sim.transport. Saves to --out=DIR:
 ##   river_1x.png (+ _crop)     a river barge sailing a river near home, a second barge docked at the river's end
-##   xray_sea_1x.png (+ _crop)  the same before the sea is explored: my ship as an x-ray ghost, the migrant ship hidden
+##   xray_sea_1x.png (+ _crop)  the same before the sea is explored: my ship and my migrant ship as x-ray ghosts
 ##   sea_1x.png (+ _crop)       a cargo ship sailing open water and a migrant ship sailing in to a harbour
 ##   planes_1x.png (+ _crop_air, _crop_ground)  a cargo plane in the air (shadow below) and one on the ground
 ##   zoom_out_0.5x.png          the sea scene with a plane flying over it at 0.5x
@@ -146,8 +146,8 @@ func _process(d: float) -> bool:
 				_next()
 		8:
 			if _t > 0.4:
-				# the sea is still unexplored (the sim is paused): my ship shows as an x-ray ghost, the migrant
-				# ship (arrivals have no ghost) is hidden
+				# the sea is still unexplored (the sim is paused): my ship and my migrant ship (an arrival of mine
+				# gets a ghost too) show as x-ray ghosts
 				_shot("xray_sea_1x")
 				_crop("xray_sea_1x_crop", _screen_of(_v.ship), Vector2i(200, 120), 3)
 				s.paused = false         # let the hero explore round the sea
