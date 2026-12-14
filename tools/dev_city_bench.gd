@@ -3,6 +3,8 @@ extends SceneTree
 ## Developed town (sim/sandbox.gd, 36 colonists). Cloud: tools/cloud_dev_city_bench.sh.
 ##   headless:  godot --headless --path . -s tools/dev_city_bench.gd -- --case=town|city|big [--families=N] [--seed=7]
 ##   windowed:  godot --path . --resolution 1280x720 -s tools/dev_city_bench.gd -- --case=.. --fps [--secs=20]
+##              [--night] [--modern]   (v023-art-civ: hold the hour at night instead of mid-morning; unlock the modern
+##              tree after the build so the town draws its modern looks and the modern industry lights)
 ## Headless prints the build times ("DCB BUILD"), the exchange's open progress every econ quarter ("DCB Q"), then the
 ## cost of Sim.step over TICK_N ticks after TICK_WARM ("DCB TICK ... avg_us p99_us max_us"). Windowed: the world on
 ## main (the real game loop steps it), camera on the city at 2x, a slow pan for secs/2, command mode for secs/2;
@@ -35,6 +37,8 @@ var _phase := 0
 var _last := 0
 var _frames: PackedFloat64Array = []
 var _x0 := 0.0
+var night := false
+var modern := false
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -52,6 +56,10 @@ func _initialize() -> void:
 			build_only = true
 		elif a == "--fps":
 			fps = true
+		elif a == "--night":
+			night = true
+		elif a == "--modern":
+			modern = true
 	if families < 0:
 		families = BIG_FAMILIES if kase == "big" else DevCity.FAMILIES
 	if not fps:
@@ -157,6 +165,8 @@ func _process(d: float) -> bool:
 			return false
 		_boot = false
 		_build()
+		if modern:
+			s.colony.tech.unlock_all(true)
 		main._attach(s)
 		main.set_hand("")
 		main.mouse_override = Vector2(-4000, -4000)
@@ -165,7 +175,7 @@ func _process(d: float) -> bool:
 		return false
 	s.storm_t = 0
 	s.storm_next = s.tick + 30 * 3600
-	s.day_time = Defs.DAY_TICKS * 3 / 10
+	s.day_time = Defs.NIGHT_START + 30 * 45 if night else Defs.DAY_TICKS * 3 / 10
 	var now := Time.get_ticks_usec()
 	if _phase > 0 and _last > 0:
 		_frames.append((now - _last) / 1000.0)
@@ -191,7 +201,8 @@ func _process(d: float) -> bool:
 		for v in f:
 			sum += v
 		var n := f.size()
-		print("DCB FPS case=%s agents=%d frames=%d avg_ms=%.2f p99_ms=%.2f tick=%d" % [kase, s.colony.agents.size(), n,
-			sum / maxf(1.0, n), f[mini(n - 1, int(n * 0.99))] if n > 0 else 0.0, s.tick])
+		print("DCB FPS case=%s agents=%d frames=%d avg_ms=%.2f p99_ms=%.2f tick=%d night=%d modern=%d" % [kase,
+			s.colony.agents.size(), n, sum / maxf(1.0, n), f[mini(n - 1, int(n * 0.99))] if n > 0 else 0.0, s.tick,
+			int(night), int(modern)])
 		return true
 	return false
