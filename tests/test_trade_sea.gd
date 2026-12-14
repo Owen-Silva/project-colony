@@ -141,7 +141,7 @@ func test_trade_sea_eta_vs_land_and_pick(t) -> void:
 	var land_eta: int = tr.eta_of(s, cid, DT.M_FOOT)
 	var sea_eta: int = tr.eta_of(s, cid, DT.M_SHIP)
 	var voyage := maxi(1, Vessel.route_len(r.pts) * int(DT.vdef(DT.V_SHIP).tpt))
-	var want_sea := Trade.road_tiles(cap, r.pts[0]) * tr.far_ticks + voyage + Trade.road_tiles(p.land, home) * Trade.NEAR_TICKS_PER_TILE
+	var want_sea: int = Trade.road_tiles(cap, r.pts[0]) * tr.far_ticks + voyage + Trade.road_tiles(p.land, home) * Trade.NEAR_TICKS_PER_TILE
 	t.check(land_eta == (d - near) * tr.far_ticks + near * Trade.NEAR_TICKS_PER_TILE, "land ETA = the long road + the approach (%d, %d tiles)" % [land_eta, d])
 	t.check(sea_eta == want_sea, "sea ETA = walk to the shore + the voyage (ship ticks per tile) + the walk from your port (%d / %d)" % [sea_eta, want_sea])
 	t.check(sea_eta * 100 < land_eta * Trade.SEA_PICK_PCT and tr.mode_for(s, cid) == DT.M_SHIP,
