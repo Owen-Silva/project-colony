@@ -221,7 +221,7 @@ func test_bridge_save_load(t) -> void:
 	var c = a[1]
 	var h: Vector2i = a[2]
 	var y := h.y
-	var plain := s.state_hash()
+	var plain: int = s.state_hash()
 	var id := Bridges.place(c, "bridge_wood", h.x + 19, y, h.x + 28, y)
 	c.debug_complete(id)
 	c.tech.done["roads"] = true
