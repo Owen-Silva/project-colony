@@ -46,6 +46,9 @@ const LIT := {
 const FIRE_LIGHT := [2.0, 0.95, 0.16]
 const FLASH_ALPHA := 0.45           # lightning: white over the whole screen at the strike, fading fast
 const MAX_WINDOWS := 24
+## Past MAX_WINDOWS (a dense district) a box further out joins the kept box it grows least, if that adds at most
+## WINDOW_JOIN times its own area (row and column neighbours; a far or diagonal one stays dark). See _join.
+const WINDOW_JOIN := 4.0
 ## v0.2.3 transport (lane v023-art-tr): port lamps (dock / harbour lanterns, the airport floodlight) are light pools
 ## after the fires, at most PORT_LIGHTS of them, nearest the centre first, never into the hero's slot; their lit
 ## panes, runway lights and the tower beacon are glow sprites (colony_view.port_views). The beacon blinks:
@@ -172,7 +175,8 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
 
 ## Window-glass boxes of lit buildings in viewport px (x0, y0, x1, y1), on screen, nearest the centre
-## first, at most MAX_WINDOWS. Glass is lit only while it's dark (the shader also scales by darkness).
+## first, at most MAX_WINDOWS (more on screen: _join). Glass is lit only while it's dark (the shader also
+## scales by darkness).
 func _windows(main, size: Vector2) -> Array:
 	var cv = main.colony_view
 	if cv == null or not cv.has_method("lit_windows"):
@@ -189,7 +193,31 @@ func _windows(main, size: Vector2) -> Array:
 		if screen.intersects(sr):
 			found.append(Vector4(sr.position.x, sr.position.y, sr.end.x, sr.end.y))
 	found.sort_custom(func(p: Vector4, q: Vector4): return _mid(p).distance_squared_to(centre) < _mid(q).distance_squared_to(centre))
-	return found.slice(0, MAX_WINDOWS)
+	return found if found.size() <= MAX_WINDOWS else _join(found)
+
+## More lit buildings on screen than MAX_WINDOWS: the nearest MAX_WINDOWS keep a box each and every one further
+## out (nearest first) widens the kept box that grows least, so a dense district's outer houses glow too instead
+## of going dark. The shader lights only glass-coloured pixels inside a box, so the gap a joined box spans stays
+## dark bar anything fire-coloured in it (the cost: gap pixels run the halo taps too). A join that would add more
+## than WINDOW_JOIN times the box's own area is skipped (that house stays dark). Only runs past the cap:
+## (n - MAX_WINDOWS) x MAX_WINDOWS area checks.
+static func _join(found: Array) -> Array:
+	var keep: Array = found.slice(0, MAX_WINDOWS)
+	for j in range(MAX_WINDOWS, found.size()):
+		var w: Vector4 = found[j]
+		var aw := (w.z - w.x) * (w.w - w.y)
+		var best := -1
+		var grow := aw * WINDOW_JOIN
+		for i in MAX_WINDOWS:
+			var k: Vector4 = keep[i]
+			var g := (maxf(k.z, w.z) - minf(k.x, w.x)) * (maxf(k.w, w.w) - minf(k.y, w.y)) - (k.z - k.x) * (k.w - k.y) - aw
+			if g <= grow:
+				grow = g
+				best = i
+		if best >= 0:
+			var kb: Vector4 = keep[best]
+			keep[best] = Vector4(minf(kb.x, w.x), minf(kb.y, w.y), maxf(kb.z, w.z), maxf(kb.w, w.w))
+	return keep
 
 static func _mid(r: Vector4) -> Vector2:
 	return Vector2(r.x + r.z, r.y + r.w) * 0.5

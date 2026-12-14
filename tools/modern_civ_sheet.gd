@@ -22,7 +22,8 @@ extends SceneTree
 ##   to it, then a dense district of DENSE more homes west of the town (the MAX_WINDOWS check); saves
 ##   town_<day|night>_<1x|2x>.png, defence_<day|night>_<1x|2x>.png and dense_<night|day>_1x.png. Prints
 ##   "MODCIV town: ...", "MODCIV defence: ...", "MODCIV dense: ...", "MODCIV shot: <file> ... age A windows W/24
-##   on screen S glowing G" (S = lit buildings on screen, G = boxes the night overlay really lights, <= MAX_WINDOWS)
+##   on screen S glowing G in B boxes (U us)" (S = lit buildings on screen, G = those inside a box the night overlay
+##   sends, B = boxes sent, <= MAX_WINDOWS; U = night_overlay._windows time)
 ##   and "MODCIV town shots: N errors: E".
 ## Tools only: not part of the game or the suite (cloud: tools/cloud_modern_civ.sh).
 
@@ -360,10 +361,13 @@ func _process(d: float) -> bool:
 		var cv = main.colony_view
 		var nw: int = cv.lit_windows().size() if cv != null else -1
 		var vs: Vector2 = main.get_viewport().get_visible_rect().size
-		var glow: int = main.night._windows(main, vs).size() if main.night.has_method("_windows") else -1
-		print("MODCIV shot: %s %s darkness %.2f zoom %.1f age %d windows %d/%d on screen %d glowing %d" % [p, img.get_size(),
-			main.night.darkness, float(main.zoom), int(cv._age) if cv != null else -1, nw,
-			int(load(NIGHT).get_script_constant_map().get("MAX_WINDOWS", -1)), _onscreen(cv, vs), glow])
+		var us := Time.get_ticks_usec()
+		var sent: Array = main.night._windows(main, vs)
+		us = Time.get_ticks_usec() - us
+		var on: Vector2i = _onscreen(cv, vs, sent)
+		print("MODCIV shot: %s %s darkness %.2f zoom %.1f age %d windows %d/%d on screen %d glowing %d in %d boxes (%d us)" % [
+			p, img.get_size(), main.night.darkness, float(main.zoom), int(cv._age) if cv != null else -1, nw,
+			int(load(NIGHT).get_script_constant_map().get("MAX_WINDOWS", -1)), on.x, on.y, sent.size(), us])
 		if _step + 1 >= DSHOTS.size():
 			print("MODCIV town shots: %d errors: %d" % [_shots, _errs.count])
 			return true
@@ -483,20 +487,26 @@ func _dense(sim, c, DC, near: Vector2i) -> void:
 	print("MODCIV dense: placed %d missed %d at (%d, %d) block centre (%d, %d) shot centre (%d, %d) cleared %d buildings %d" % [
 		placed, missed, at.x, at.y, dc.x, dc.y, _dense_c.x, _dense_c.y, cleared, c.buildings.size()])
 
-## Lit buildings whose window box is on screen (what the overlay would light with no cap).
-func _onscreen(cv, vs: Vector2) -> int:
+## (lit buildings whose window box is on screen, how many of those sit inside a box the overlay sends).
+func _onscreen(cv, vs: Vector2, sent: Array) -> Vector2i:
 	if cv == null:
-		return -1
+		return Vector2i(-1, -1)
 	var xf: Transform2D = main.get_viewport().get_canvas_transform()
 	var screen := Rect2(Vector2.ZERO, vs)
 	var n := 0
+	var lit := 0
 	for w in cv.lit_windows():
 		var r: Rect2 = w[1]
 		var a: Vector2 = xf * r.position
 		var b: Vector2 = xf * r.end
-		if screen.intersects(Rect2(a, b - a).abs()):
+		var sr := Rect2(a, b - a).abs()
+		if screen.intersects(sr):
 			n += 1
-	return n
+			for k: Vector4 in sent:
+				if sr.position.x >= k.x - 0.5 and sr.position.y >= k.y - 0.5 and sr.end.x <= k.z + 0.5 and sr.end.y <= k.w + 0.5:
+					lit += 1
+					break
+	return Vector2i(n, lit)
 
 ## The town's anchor: of the spots on a 6-tile grid within 24 tiles of home, the one whose 30 x 22 tile box holds
 ## the least water, sand, mountain and ice (tools/modern_ind_sheet.gd _dry_spot).

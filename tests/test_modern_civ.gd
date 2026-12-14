@@ -137,6 +137,32 @@ func test_modern_civ_night_lights(t) -> void:
 	t.check(Night.MAX_LIGHTS == 32, "MAX_LIGHTS stays 32")
 	t.check(Night.MAX_WINDOWS == 24, "MAX_WINDOWS stays 24")
 
+## A dense district past MAX_WINDOWS: row neighbours further out join a kept box (their glass still glows), a far
+## diagonal one stays dark, and the overlay never sends more than MAX_WINDOWS boxes.
+func test_modern_civ_dense_windows_join(t) -> void:
+	var found: Array = []
+	for r in 6:   # 6 rows x 6 houses, 40 x 30 boxes 96 px apart, 128 px between rows
+		for c in 6:
+			found.append(Vector4(c * 96, r * 128, c * 96 + 40, r * 128 + 30))
+	found.append(Vector4(2000, 2000, 2040, 2030))   # far off on its own
+	var keep: Array = Night._join(found)
+	t.check(keep.size() == Night.MAX_WINDOWS, "dense: %d boxes sent (cap %d)" % [keep.size(), Night.MAX_WINDOWS])
+	var lit := 0
+	for w: Vector4 in found:
+		for k: Vector4 in keep:
+			if w.x >= k.x and w.y >= k.y and w.z <= k.z and w.w <= k.w:
+				lit += 1
+				break
+	t.check(lit == 36, "dense: every house of the 6 x 6 block inside a sent box (%d of 36 + far 1)" % lit)
+	var far := false
+	for k: Vector4 in keep:
+		far = far or (k.z >= 2040.0 and k.w >= 2030.0)
+	t.check(not far, "dense: the far house joins nothing (no screen-wide box)")
+	var area := 0.0
+	for k: Vector4 in keep:
+		area += (k.z - k.x) * (k.w - k.y)
+	t.check(area < 36 * 40 * 30 * 3.0, "dense: joined boxes stay tight (%.0f px2, houses alone %d)" % [area, 36 * 40 * 30])
+
 ## colony_view picks the modern look only for a finished aged kind in a modern colony, from tech alone.
 func test_modern_civ_view_picks_by_era(t) -> void:
 	var s = _art()
