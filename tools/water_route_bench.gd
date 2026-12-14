@@ -47,11 +47,11 @@ func _initialize() -> void:
 	var pts: Array = []
 	for i: int in 16:
 		pts.append(Vector2i(X0 + mini(200 * i, L), Y0 + (1 if i % 2 == 0 else 4)))
-	var tiles := WaterRoute.tiles_of(pts).size()
-	var length := WaterRoute.length_of(w, pts)
+	var tiles: int = WaterRoute.tiles_of(pts).size()
+	var length: int = WaterRoute.length_of(w, pts)
 	for deep: bool in [false, true]:
-		var r := WaterRoute.validate(w, pts, deep, 4000)
-		var peeks := WaterRoute.last_peeks
+		var r: int = WaterRoute.validate(w, pts, deep, 4000)
+		var peeks: int = WaterRoute.last_peeks
 		var t1 := Time.get_ticks_usec()
 		for k: int in reps:
 			r = WaterRoute.validate(w, pts, deep, 4000)
