@@ -60,8 +60,8 @@ static func two_docks(seed_v: int = 515151) -> Array:
 		c.debug_complete(ida)
 	if idb > 0:
 		c.debug_complete(idb)
-	c.stock[R.PLANKS] += 400
-	c.stock[R.PARTS] += 40
+	c.stock[R.PLANKS] += 200
+	c.stock[R.PARTS] += 20
 	var pa := 0
 	var pb := 0
 	if s.transport != null:
@@ -170,8 +170,8 @@ func test_transport_port_built_and_removed(t) -> void:
 	if sid > 0:
 		c.debug_complete(sid)
 		t.check(int(s.transport.port(pb).side) == 1, "a store near B makes it stock-side")
-		c.deconstruct(sid)
-		t.check(int(s.transport.port(pb).side) == 0, "the store gone: B is an outpost again")
+		var ds: String = c.deconstruct(sid)
+		t.check(ds == "" and int(s.transport.port(pb).side) == 0, "the store gone: B is an outpost again ('%s')" % ds)
 	else:
 		t.check(false, "storage near B placed: '%s'" % c.placement_error("storage", h.x + 6, h.y + 27))
 	var er: String = c.deconstruct(int(d[6]))
