@@ -202,6 +202,8 @@ func _make_row(e: Dictionary) -> Control:
 	var cost := Label.new()
 	_cost_raw[id] = e.get("cost", {})
 	_cost_text[id] = Contract.cost_text(_cost_raw[id])
+	if bool(e.get("per_tile", false)):   # v0.2.2: a bridge's price is per deck tile
+		_cost_text[id] += " a tile"
 	cost.text = wrap_art(_cost_text[id], _wrap_w())
 	GameTheme.set_font(cost, 1)
 	GameTheme.set_min(cost, Vector2(_text_w, 0))

@@ -28,6 +28,8 @@ const WallInspector = preload("res://ui/wall_inspector.gd")
 const CA = preload("res://sim/colony_army.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const ArmyMapPanel = preload("res://ui/army_map_panel.gd")   # v0.2.1 map-command: the army panel on the M map
+const Bridges = preload("res://sim/bridges.gd")             # v0.2.2: the bridge tool (drag bank to bank)
+const Contract = preload("res://ui/contract.gd")           # cost_text for the bridge price
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
 const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
@@ -552,7 +554,7 @@ func box_ids(r: Rect2) -> PackedInt32Array:
 ## Start placing `kind` (a Defs.BUILDINGS_ARMY id). Left-click places (walls / traps: drag a run), right-click or
 ## Esc stops. The barracks closes the tool once placed.
 func start_place(kind: String) -> void:
-	if not Defs.BUILDINGS_ARMY.has(kind) and kind != MINE:
+	if not Defs.BUILDINGS_ARMY.has(kind) and kind != MINE and not Defs.is_bridge(kind):
 		return
 	inspector.close()
 	cancel_tool()
@@ -595,7 +597,7 @@ func _place_input(e: InputEvent) -> bool:
 		_p0 = Vector2i(-1, -1)
 		return true   # too far out to see a tile: the label says zoom in
 	if b.pressed:
-		if _place_kind in RUN_KINDS:
+		if _place_kind in RUN_KINDS or Defs.is_bridge(_place_kind):
 			_p0 = _hover
 			_refresh_run()
 		else:
@@ -633,6 +635,9 @@ func _refresh_run() -> void:
 		_run_ok.append(1 if e == "" else 0)
 		_why = e
 		return
+	if Defs.is_bridge(_place_kind):
+		_refresh_bridge(a)
+		return
 	_run = Industry.road_run(a.x, a.y, _hover.x, _hover.y) if _place_kind in RUN_KINDS else [_hover]
 	var col = MeView.colony(sim, me)
 	if _place_kind == MINE and _why == "" and mines_left() <= 0:
@@ -645,11 +650,72 @@ func _refresh_run() -> void:
 		if e != "" and _why == "":
 			_why = e
 
+## v0.2.2 bridge tool: before the press only the hovered tile; while dragging the water span the drag makes (plus
+## both banks) green with its length and price, or the whole drag line red with Bridges.error's reason.
+var _bridge_n := 0                        # deck tiles of the current valid drag, 0 = none / refused
+
+func _refresh_bridge(a: Vector2i) -> void:
+	_bridge_n = 0
+	var col = MeView.colony(sim, me) if sim != null else null
+	if _p0.x < 0:
+		_run = [_hover]
+		var lock := ""
+		if col != null and not col.tech.kind_unlocked(_place_kind):
+			lock = Bridges.error(col, _place_kind, _hover.x, _hover.y, _hover.x, _hover.y)
+		_run_ok.append(0 if lock != "" else 1)
+		_why = lock
+		return
+	var e: String = Bridges.error(col, _place_kind, a.x, a.y, _hover.x, _hover.y) if col != null else "no colony"
+	if e != "":
+		_run = Bridges.line(a.x, a.y, _hover.x, _hover.y)
+		if _run.is_empty():
+			_run = [a, _hover]
+		for _p in _run:
+			_run_ok.append(0)
+		_why = e
+		return
+	var sp := Bridges.span(col.world, a.x, a.y, _hover.x, _hover.y)
+	_bridge_n = int(sp.n)
+	_run = [sp.a]
+	for i in _bridge_n:
+		_run.append(Vector2i(posmod(int(sp.x) + (i if int(sp.ax) == 0 else 0), Defs.WORLD_W), int(sp.y) + (i if int(sp.ax) == 1 else 0)))
+	_run.append(sp.b)
+	for _p in _run:
+		_run_ok.append(1)
+
+## "6 tiles: 18 logs, 12 planks" for the valid drag being previewed ("" when there is none).
+func bridge_price_text() -> String:
+	if _bridge_n <= 0 or not Defs.is_bridge(_place_kind):
+		return ""
+	var per: Array = Defs.BUILDINGS_BRIDGE[_place_kind].cost
+	var tot: Array = []
+	for r in per.size():
+		tot.append(int(per[r]) * _bridge_n)
+	return "%d tiles: %s" % [_bridge_n, Contract.cost_text(tot)]
+
+## The placement label as drawn ("<name> - <reason>"), for tests and the click-through harness.
+func place_label() -> String:
+	var nm := place_title(_place_kind)
+	var label := nm
+	if _place_kind in RUN_KINDS and _run.size() > 1:
+		label = "%s x%d" % [nm, _run.size()]
+	var price := bridge_price_text()
+	if price != "":
+		label = "%s, %s" % [nm, price]
+	if _why != "":
+		label += " - " + _why
+	return label
+
 func _send_place() -> void:
 	if _run.is_empty():
 		return
 	var t := int(sim.tick)
 	var a: Vector2i = _run[0]
+	if Defs.is_bridge(_place_kind):     # v0.2.2: only a drag the sim would take goes out (the label says why not)
+		if _p0.x >= 0 and _bridge_n > 0 and _why == "":
+			command.emit(Commands.bridge(t, _p0.x, _p0.y, _hover.x, _hover.y, _place_kind))
+		_run_key = Vector4i(-9, -9, -9, -9)
+		return
 	match _place_kind:
 		"barracks":
 			command.emit(Commands.place(t, "barracks", a.x, a.y))
@@ -961,17 +1027,15 @@ func _draw_place() -> void:
 		root.draw_rect(r, OK_FILL if ok else BAD_FILL)
 		root.draw_rect(r, OK_LINE if ok else BAD_LINE, false, 2.0)
 	var nm := place_title(_place_kind)
-	var label := nm
-	if _place_kind in RUN_KINDS and _run.size() > 1:
-		label = "%s x%d" % [nm, _run.size()]
-	if _why != "":
-		label += " - " + _why
+	var label := place_label()
 	if _in_map() and not main.map_view.can_place():
 		label = "Zoom the map in to place " + nm
 	var k := float(GameTheme.ui_scale)
 	var fs := PixelFont.size_for(GameTheme.ui_scale)
 	var hint := "Drag to lay a line. Right-click or Esc to stop." if _place_kind in RUN_KINDS \
 		else "Click to place. Right-click or Esc to stop."
+	if Defs.is_bridge(_place_kind):
+		hint = "Drag from one bank to the other. Right-click or Esc to stop."
 	var w := maxf(_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
 		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	var at := _mouse + Vector2(10.0, 18.0) * k
@@ -984,6 +1048,8 @@ func _draw_place() -> void:
 static func place_title(kind: String) -> String:
 	if kind == MINE:
 		return "Landmine"
+	if Defs.is_bridge(kind):
+		return String(Defs.BUILDINGS_BRIDGE[kind].name)
 	return String(Defs.BUILDINGS_ARMY.get(kind, {}).get("name", kind))
 
 ## Landmines in my armoury (the mine tool spends one per tile), 0 none.

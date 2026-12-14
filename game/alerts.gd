@@ -298,7 +298,7 @@ func _buildings(c, items: Array) -> void:
 		items.append(["building", "%d buildings finished" % kinds.size()])
 
 static func _bname(kind: String) -> String:
-	var d: Dictionary = Defs.bdef(kind) if (Defs.BUILDINGS.has(kind) or Defs.BUILDINGS_S3.has(kind)) else {}
+	var d: Dictionary = Defs.bdef(kind) if Defs.has_kind(kind) else {}   # v0.2.2: every table ("Wooden footbridge finished")
 	return String(d.get("name", kind.capitalize()))
 
 ## MP-VIEW: MY colony / trade / defeat in a shared world; single player reads the sim's own fields as before.

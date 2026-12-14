@@ -111,6 +111,15 @@ static func auto_assign(tick: int, on: bool) -> Dictionary:
 static func road(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
 	return {"type": "road", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
 
+## PLAYER (v0.2.2, sim/bridges.gd): a public works bridge of `kind` (bridge_wood / bridge_stone / bridge_steel) over
+## the water a straight drag (x, y) -> (x2, y2) crosses bank to bank.
+static func bridge(tick: int, x: int, y: int, x2: int, y2: int, kind: String) -> Dictionary:
+	return {"type": "bridge", "tick": tick, "x": x, "y": y, "x2": x2, "y2": y2, "kind": kind}
+
+## PLAYER (v0.2.2): upgrade the sender's bridge `id` in place to kind `to` ("" = the next one up).
+static func bridge_upgrade(tick: int, id: int, to: String = "") -> Dictionary:
+	return {"type": "bridge_upgrade", "tick": tick, "id": id, "to": to}
+
 static func road_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
 	return {"type": "road_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
 
@@ -168,6 +177,7 @@ const SCOPE := {
 	"wall_upgrade": PLAYER, "wall_upgrade_cancel": PLAYER, "mine": PLAYER,   # v0.2.1 L11 (CommandsArmy.TYPES_V021)
 	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
 	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
+	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }

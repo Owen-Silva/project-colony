@@ -684,3 +684,25 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   when it finishes) instead of waiting for it. That low-priority task could sit behind a just-joined game's warm-up
   tasks (biome bake, army/civ art) and froze a guest 17-45 s on a busy PC (tests/test_mp_drop.gd
   `scene_test_mp_drop_world_swap_never_waits`). View only: the chunk bytes are a cache, the sim never sees the change.
+
+### Bridges (lane v022-bridges, 2026-12-13, PROTO stays 6, v0.2.2)
+
+Owen's v0.2.2 transport rules: three bridge kinds (wooden footbridge, stone, steel road bridge), public works ordered
+by the government, upgraded in place, with health, so they are choke points. Host-authoritative like every building:
+the host's sim decides; views only draw what the sim holds.
+
+- **Commands (PLAYER scope, `by` = sender):**
+  - `Commands.bridge(tick, x, y, x2, y2, kind)` -> `{"type": "bridge", "tick", "x", "y", "x2", "y2", "kind"}`: a
+    drag from (x, y) to (x2, y2); the sim takes the water stretch between the two banks (`Bridges.span`) and starts a
+    site of `kind` (`bridge_wood` / `bridge_stone` / `bridge_steel`) in the sender's colony, or refuses with an event
+    "Can't build a bridge: <reason>" (`Bridges.error`, the same words the bridge tool's label shows).
+  - `Commands.bridge_upgrade(tick, id, to := "")` -> `{"type": "bridge_upgrade", "tick", "id", "to"}`: the sender's
+    finished bridge `id` becomes a site of `to` ("" = the next kind up); the old deck stays open until it is done.
+    Refusal: "Can't upgrade that bridge: <reason>" (`Bridges.upgrade_error`). Cancel = the usual `cancel` command.
+- **Ids are structural:** `id` resolves inside the sender's own colony only (an id of another colony is "no such
+  bridge").
+- **State:** a bridge is an ordinary building (saved, hashed) with `ax` (0 east-west, 1 north-south), `cost`, `bt`
+  and, while upgrading, `was`. A finished deck is GRAVEL terrain (the existing terrain diff carries it) plus the
+  derived `world.decks` (tile key -> level 1-3, rebuilt on load, never saved, never on the wire). `World.is_deck(x, y)`
+  is the public predicate. A destroyed deck goes back to WATER at once in every peer's sim (same step, lockstep).
+- **No new message types**, no welcome or snapshot fields: worlds without bridges hash and save exactly as before.

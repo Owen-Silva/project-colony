@@ -27,6 +27,7 @@ const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie
 const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON_CONTRACT section 3)
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (lane cit1)
 const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
+const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -752,6 +753,8 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "blocked by terrain"
 			if world.blocked.has(Defs.tkey(tx, ty)):
 				return "overlaps a building"
+			if not world.decks.is_empty() and world.decks.has(Defs.tkey(tx, ty)):   # v0.2.2: keep bridges clear
+				return "on a bridge"
 			if civs != null and civs.owner_at(tx, ty) >= 0:   # lane civs
 				return "belongs to %s" % civs.civ_name(civs.owner_at(tx, ty))
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
@@ -1397,6 +1400,10 @@ func cancel(id: int) -> bool:
 	for r in Defs.RES_COUNT:
 		var put := deposit(r, b.delivered[r])      # QA-1: never over capacity; the rest is lost
 		lost += b.delivered[r] - put
+	if b.has("was") and Bridges.cancel_upgrade(self, b):   # v0.2.2: a cancelled upgrade leaves the old bridge
+		if lost > 0:
+			_event("Upgrade cancelled: %d goods lost (storage full)." % lost)
+		return true
 	_remove_building(b)
 	if lost > 0:
 		_event("Construction cancelled: %d goods lost (storage full)." % lost)
@@ -1451,7 +1458,7 @@ func deconstruct(id: int) -> String:
 		return "the goods inside wouldn't fit anywhere else"
 	_release_all_for(id)
 	var back := Defs.zeros()
-	var cost: Array = def(b.kind).cost
+	var cost: Array = Defs.cost_of(b)
 	for r in Defs.RES_COUNT:
 		back[r] = int(cost[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100 + b.out[r] + b.inp[r]
 	if b.kind == "ranch":
@@ -1506,7 +1513,9 @@ func set_workers(id: int, n: int) -> void:
 func complete(b: Dictionary) -> void:
 	b.done = true
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
-	b.progress = int(def(b.kind).build) * 100
+	b.progress = Defs.build_of(b) * 100
+	if b.has("ax"):
+		Bridges.on_complete(self, b)   # v0.2.2: the deck opens
 	if b.kind == "farm":
 		b.field = _pick_field(b)
 	if cit != null:
@@ -1520,11 +1529,13 @@ func debug_complete(id: int) -> void:
 	for a in agents:
 		if int(a.task.get("b", 0)) == id or int(a.task.get("to", 0)) == id:
 			_release(a)
-	b.delivered = def(b.kind).cost.duplicate()
+	b.delivered = Defs.cost_of(b).duplicate()
 	complete(b)
 
 func _remove_building(b: Dictionary) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
+	if b.has("ax"):
+		Bridges.on_remove(self, b)     # v0.2.2: the deck goes back to water; anyone on it steps off
 	for t in footprint(b):
 		world.blocked.erase(t)
 	for a in agents:
@@ -1747,8 +1758,9 @@ func _move(a: Dictionary) -> void:
 	var dx := Defs.wrap_delta_sub(tx, a.x)
 	var dy: int = ty - a.y
 	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
-	if not roads.is_empty() and roads.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB)):
-		sp = sp * Defs.ROAD_SPEED_PCT / 100
+	if (not roads.is_empty() and roads.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))) \
+			or (not world.decks.is_empty() and world.decks.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))):
+		sp = sp * Defs.ROAD_SPEED_PCT / 100   # v0.2.2: a bridge deck is road
 	var pct := move_pct
 	if a.cold > 0:
 		pct = pct * Defs.COLD_SLOW_PCT / 100
@@ -1820,7 +1832,7 @@ func _think_carrying(a: Dictionary) -> void:
 			continue                       # citizens: goods in hand go only to their owner's buildings
 		var want := 0
 		if not b.done:
-			want = int(def(b.kind).cost[r]) - b.delivered[r] - b.incoming[r]
+			want = int(Defs.cost_of(b)[r]) - b.delivered[r] - b.incoming[r]
 		elif b.workers > 0 and def(b.kind).has("recipe") and int(def(b.kind).recipe["in"]) == r:
 			want = Automation.in_cap(b) - b.inp[r] - b.inp_inc[r]
 		elif b.workers > 0 and def(b.kind).has("craft") and _takes_input(b, r):
@@ -1894,7 +1906,7 @@ func _think_idle(a: Dictionary) -> void:
 	for b in buildings:
 		if b.done or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):   # citizens: own sites only
 			continue
-		var cost: Array = def(b.kind).cost
+		var cost: Array = Defs.cost_of(b)
 		for r in Defs.RES_COUNT:
 			var rem: int = cost[r] - b.delivered[r] - b.incoming[r]
 			var avail: int = stock[r] - stock_reserved[r]
@@ -2308,7 +2320,7 @@ func _free_sheep(b: Dictionary, n: int) -> void:
 		c.t = 30 + i * 7
 
 func _supplied(b: Dictionary) -> bool:
-	var cost: Array = def(b.kind).cost
+	var cost: Array = Defs.cost_of(b)
 	for r in Defs.RES_COUNT:
 		if b.delivered[r] < cost[r]:
 			return false
@@ -2676,7 +2688,8 @@ func _farm_job(b: Dictionary) -> Array:
 		if t == T.FARMLAND:
 			if plant.is_empty() and not (shared and reserved_by_other(tk)):
 				plant = [tk, "plant"]
-		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)):
+		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)) \
+				and (world.decks.is_empty() or not world.decks.has(tk)):   # v0.2.2: never till a bridge deck
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
@@ -2696,7 +2709,8 @@ func _pick_field(b: Dictionary) -> Array:
 		if rx >= -1 and rx <= b.w and y >= b.y - 1 and y <= b.y + b.h:
 			continue
 		var t: int = world.tile(x, y)
-		if TILLABLE.has(t) or t == T.FARMLAND or t == T.CROP or t == T.RIPE:
+		if (TILLABLE.has(t) or t == T.FARMLAND or t == T.CROP or t == T.RIPE) \
+				and (world.decks.is_empty() or not world.decks.has(tk)):   # v0.2.2: a bridge deck is no field
 			out.append(tk)
 	return out
 
@@ -3053,7 +3067,7 @@ func _work(a: Dictionary) -> void:
 			_end(a)
 			return
 		b.progress += prod
-		if b.progress >= int(def(b.kind).build) * 100:
+		if b.progress >= Defs.build_of(b) * 100:
 			complete(b)
 			_end(a)
 			return
@@ -3103,7 +3117,7 @@ func _work(a: Dictionary) -> void:
 			reserved.erase(t.t)
 			match t.op:
 				"till":
-					if TILLABLE.has(cur):
+					if TILLABLE.has(cur) and not world.decks.has(t.t):
 						world.set_tile(p.x, p.y, T.FARMLAND)
 					_end(a)
 				"plant":
@@ -3599,8 +3613,12 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	_by_id.clear()
 	if not keep_blocked:
 		world.blocked.clear()
+		world.decks.clear()
 	for b in buildings:
 		_by_id[b.id] = b
+		if b.has("ax") and not Bridges.occupies(b):   # v0.2.2: a bridge's deck is open ground
+			Bridges.mark(world, b, footprint(b))
+			continue
 		for t in footprint(b):
 			world.blocked[t] = b.id
 	if not walls.is_empty():                     # defences H10: locked gates stay shut (the Sim re-adds the other pieces)

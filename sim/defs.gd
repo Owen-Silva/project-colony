@@ -492,6 +492,8 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_MODERN[kind]
 	elif BUILDINGS_JOBS.has(kind):
 		d = BUILDINGS_JOBS[kind]
+	elif BUILDINGS_BRIDGE.has(kind):
+		d = BUILDINGS_BRIDGE[kind]
 	else:
 		d = BUILDINGS_ARMY[kind]
 	_bdef_c[kind] = d
@@ -499,7 +501,7 @@ static func bdef(kind: String) -> Dictionary:
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
-		or BUILDINGS_JOBS.has(kind)
+		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind)
 
 ## Army wave 1: a BUILDINGS_ARMY row placed through the walls / defences commands (it has a "piece" key: walls.gd
 ## kind, or "" = spike trap), never as a colony building. The barracks has no "piece": it is a colony building.
@@ -782,6 +784,43 @@ static func catalog_modern() -> Array:
 ## Kept apart from every other table: listed only while the jobs system is on (citizens.jobs_on; the UI filters with
 ## catalog_jobs() + colony.tech.kind_unlocked). A new table changes no existing row, so jobs-off hashes and fixtures
 ## stay byte-identical. Public only in v1 (plan section 7). Art: game/art/recipes/civic_jobs.gd.
+# --- v0.2.2 bridges (lane v022-bridges; sim/bridges.gd) -----------------------------------------------------
+## Three kinds, upgraded in place wood -> stone -> steel. One building spans the water tiles strictly between two
+## banks in a straight row or column ("w" x "h" = the span). The row's "cost" and "build" are PER DECK TILE (a
+## bridge's own cost / build time = per tile x span, stored on the building: Colony.cost_of / build_of), "hp" per
+## tile too (Relations.building_hp_of). "level": 1 footbridge (people, the hero, foot soldiers, hand carts), 2 stone
+## (+ wagons, guns and anything else on wheels), 3 steel (+ motor vehicles). "span" = most deck tiles. "tech" =
+## the tech node that allows it ("" = always; Tech.kind_unlocked). Placed with the bridge tool (Commands
+## .bridge), never with "place" (buildable false). BALANCE 12-13: first numbers, untuned.
+const BUILDINGS_BRIDGE := {
+	"bridge_wood":  {"name": "Wooden footbridge", "size": Vector2i(1, 1), "level": 1, "span": 10, "hp": 40,
+		"cost": [3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 90,
+		"tech": "", "buildable": false, "wood": false, "cat": "Transport",
+		"desc": "Planks on posts. People, your hero, foot soldiers and hand carts cross; wagons and vehicles can't."},
+	"bridge_stone": {"name": "Stone bridge", "size": Vector2i(1, 1), "level": 2, "span": 18, "hp": 150,
+		"cost": [0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 180,
+		"tech": "roads", "buildable": false, "wood": false, "cat": "Transport",
+		"desc": "Arched stone. Carries carts, wagons and guns as well as people."},
+	"bridge_steel": {"name": "Steel road bridge", "size": Vector2i(1, 1), "level": 3, "span": 30, "hp": 300,
+		"cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0], "cap": 0, "build": 240,
+		"tech": "steelmaking", "buildable": false, "wood": false, "cat": "Transport",
+		"desc": "A steel truss road deck. Everything crosses, trucks and armour too."},
+}
+const BRIDGE_KINDS := ["bridge_wood", "bridge_stone", "bridge_steel"]
+
+static func is_bridge(kind: String) -> bool:
+	return BUILDINGS_BRIDGE.has(kind)
+
+## A building's construction cost / build time: a bridge carries its own (per tile x span, sim/bridges.gd), every
+## other building reads its def row.
+static func cost_of(b: Dictionary) -> Array:
+	var c = b.get("cost")
+	return c if c != null else bdef(String(b.kind)).cost
+
+static func build_of(b: Dictionary) -> int:
+	var t = b.get("bt")
+	return int(t) if t != null else int(bdef(String(b.kind)).build)
+
 const BUILDINGS_JOBS := {
 	"school":     {"name": "School", "size": Vector2i(2, 2), "cost": [20, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
 		"tech": "writing", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,

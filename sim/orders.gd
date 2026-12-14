@@ -731,7 +731,7 @@ func _build(c, a: Dictionary, o: Dictionary, b: Dictionary) -> bool:
 		return false
 	if c._supplied(b):
 		return _launch(c, a, o, {"k": "build", "s": "go", "b": int(b.id)})
-	var cost: Array = c.def(b.kind).cost
+	var cost: Array = Defs.cost_of(b)
 	for r in Defs.RES_COUNT:
 		var rem: int = cost[r] - b.delivered[r] - b.incoming[r]
 		var avail: int = c.stock[r] - c.stock_reserved[r]

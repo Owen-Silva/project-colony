@@ -196,6 +196,9 @@ func kind_unlocked(kind: String) -> bool:
 ## a node's "kinds" wins, then a BUILDINGS_ARMY row's "tech"; anything else (stage 1-2 kinds) stays open. The plan's
 ## new kinds (smithy, arsenal, ...) are listed by string name on their node, so they are gated even before defs has them.
 func _kind_unlocked_v021(kind: String) -> bool:
+	if Defs.BUILDINGS_BRIDGE.has(kind):   # v0.2.2 bridges: wood always, stone with Roads, steel with Steelmaking
+		var bt: String = String(Defs.BUILDINGS_BRIDGE[kind].get("tech", ""))
+		return bt == "" or done.has(bt)
 	if Defs.BUILDINGS_JOBS.has(kind):   # J3a: school / university / clinic, only with the jobs system on
 		return jobs_on and done.has(String(Defs.BUILDINGS_JOBS[kind].tech))
 	for n in NODES:

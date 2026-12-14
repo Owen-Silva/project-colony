@@ -17,6 +17,8 @@ var last_gen_usec := 0    # time of the most recent generation (debug/bench)
 var _diff := {}           # tile key -> terrain id (only where it differs from generation)
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
 var blocked := {}         # tile key -> building id of any colony (footprints are impassable)
+var decks := {}           # v0.2.2 (derived, never saved: the GRAVEL terrain diff is): bridge deck tile key -> level 1-3
+var fell: Array = []      # v0.2.2 (derived): decks that fell this step, [{tile key: true}, bank, bank] (Bridges.rescue)
 var next_id := 1          # MP-CORE: building and colonist ids, one counter for every colony (Colony.next_id is it)
 ## MP-CORE (perf5's change log, moved here from Colony so each colony's `_reach_memo` sees every colony's buildings
 ## come and go; derived, never saved): the building changes, oldest first, each [x, y, w, h, added, local, crate,
@@ -117,6 +119,11 @@ func biome_set() -> PackedByteArray:
 	if gen_ver < 2:
 		return PackedByteArray([0])
 	return gen.climate.biomes
+
+## v0.2.2 public API (stable for the transport lanes): true if tile (x, y) is a finished bridge deck (GRAVEL terrain
+## + world.decks); false otherwise. A destroyed deck goes back to WATER and leaves decks.
+func is_deck(x: int, y: int) -> bool:
+	return not decks.is_empty() and decks.has(Defs.tkey(posmod(x, Defs.WORLD_W), y))
 
 ## Terrain at a tile. x wraps east-west; y outside the map is ice (impassable).
 func tile(x: int, y: int) -> int:

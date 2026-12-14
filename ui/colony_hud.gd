@@ -36,6 +36,8 @@ const Orders = preload("res://sim/orders.gd")                 # lane fix-screens
 const DC = preload("res://sim/citizens/defs_cit.gd")          # lane fix-screens: DC.Job.NONE = resting
 const ArmsMarketPanel = preload("res://ui/arms_market_panel.gd")   # v0.2.1 L20: a private arms shop's lines
 const PrivStore = preload("res://sim/citizens/storage.gd")    # lane v022-storage: which kinds are stores
+const Bridges = preload("res://sim/bridges.gd")               # v0.2.2: a bridge's lines and its Upgrade button
+const Commands = preload("res://sim/commands.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -131,6 +133,9 @@ var _workers_row: HBoxContainer
 var _workers_label: Label
 var _cancel: Button
 var _hint: Label
+var _upgrade: Button                 # v0.2.2: a finished bridge's "Upgrade to ..." (Commands.bridge_upgrade)
+var _upgrade_id := 0
+var _upgrade_sim = null
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
 var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
 var rent_store: Button               # lane v022-storage: "Rent out spare space" on a public store (jobs on, before the charter)
@@ -1081,6 +1086,10 @@ func _build_panel() -> void:
 	rent_store.visible = false
 	rent_store.pressed.connect(func(): command.emit({"type": "cit_store", "tick": _rent_tick, "id": _rent_id,
 		"on": not _rent_on}))
+	_upgrade = _button(v, "Upgrade")
+	_upgrade.name = "BridgeUpgrade"
+	_upgrade.visible = false
+	_upgrade.pressed.connect(func(): command.emit(Commands.bridge_upgrade(int(_upgrade_sim.tick), _upgrade_id)))
 	_cancel = _button(v, "Cancel construction (refund)")
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
@@ -1257,11 +1266,38 @@ func show_building(sim, id: int) -> void:
 	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
 	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
 	_cancel.visible = not b.done and not kept
-	_hint.visible = bool(d.get("buildable", true)) and not kept
+	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept
+	_upgrade_sim = sim
+	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
+
+## v0.2.2: a finished bridge with a kind above it shows "Upgrade to <kind> (<price>)", greyed with the reason
+## (Bridges.upgrade_error) when the sim would refuse; hidden on sites and at the top kind.
+func _show_upgrade(c, b: Dictionary) -> void:
+	var txt := upgrade_text(c, b)
+	_upgrade.visible = txt != ""
+	if txt == "":
+		return
+	_upgrade_id = int(b.id)
+	var why := Bridges.upgrade_error(c, int(b.id), Bridges.next_kind(String(b.kind)))
+	_upgrade.text = txt if why == "" else "%s - %s" % [txt, why]
+	_upgrade.disabled = why != ""
+
+## "Upgrade to Stone bridge (24 stone, 12 cut stone)" for a finished bridge with a kind above it, else "".
+static func upgrade_text(c, b: Dictionary) -> String:
+	if not Defs.is_bridge(String(b.kind)) or not b.done:
+		return ""
+	var to := Bridges.next_kind(String(b.kind))
+	if to == "":
+		return ""
+	var per: Array = Defs.BUILDINGS_BRIDGE[to].cost
+	var tot: Array = []
+	for r in per.size():
+		tot.append(int(per[r]) * Bridges.span_len(b))
+	return "Upgrade to %s (%s)" % [String(Defs.BUILDINGS_BRIDGE[to].name), Contract.cost_text(tot)]
 
 ## Lane v021-J4 (Owen: "an obvious thing so you can tell public stuff from private stuff the government can't
 ## use"): wage jobs on = a badge under the panel title, the ownership chip and a word in its owner's colour, as the
@@ -1387,6 +1423,22 @@ static func alert_line(sim, b: Dictionary) -> String:
 		return "Builders can't reach this site"
 	return "Workers can't reach anything to gather" if Defs.bdef(b.kind).has("gather") else "Workers can't reach this building"
 
+## v0.2.2: a finished bridge's lines: its span, what crosses it, its health.
+static func bridge_lines(sim, b: Dictionary) -> Array:
+	var c = Contract.colony(sim)
+	var lv := Bridges.level_of(String(b.kind))
+	var who := "People, your hero, foot soldiers and hand carts cross."
+	if lv == 2:
+		who = "People, carts, wagons and guns cross; motor vehicles can't."
+	elif lv >= 3:
+		who = "Everything crosses, trucks and armour too."
+	var hp := Bridges.hp_of(b)
+	var dmg := 0
+	if sim != null and "relations" in sim and sim.relations != null and c != null:
+		dmg = int(sim.relations.bld_damage(int(c.pid), int(b.id)))
+	return ["Spans %d tiles of water. Walkers move at road speed on it." % Bridges.span_len(b), who,
+		"Health: %d / %d%s" % [maxi(0, hp - dmg), hp, "  (rebuild it if it falls)" if dmg > 0 else ""]]
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1394,11 +1446,16 @@ static func building_lines(sim, b: Dictionary) -> Array:
 	if not b.done:
 		var parts: Array = []
 		for r in Defs.RES_COUNT:
-			if d.cost[r] > 0:
-				parts.append("%d/%d %s" % [b.delivered[r], d.cost[r], _rname(r)])
+			if Defs.cost_of(b)[r] > 0:
+				parts.append("%d/%d %s" % [b.delivered[r], Defs.cost_of(b)[r], _rname(r)])
 		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
-		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, int(d.build) * 100)))
+		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, Defs.build_of(b) * 100)))
 		lines.append("Idle colonists haul and build.")
+		if b.has("was"):
+			lines.append("Upgrading the %s: it stays open until this is done." % String(Defs.bdef(String(b.was)).name).to_lower())
+		return lines
+	if Defs.is_bridge(String(b.kind)):
+		lines.append_array(bridge_lines(sim, b))
 		return lines
 	if d.has("store"):
 		lines.append("Holds %d goods. Colony storage: %d/%d%s" % [int(d.store), c.stock_total(), c.capacity(),

@@ -1300,7 +1300,7 @@ func _site_need(own: int, r: int) -> int:
 		for s in col.buildings:
 			if s.done or col._skip_unreachable(s):
 				continue
-			var cost: Array = Defs.bdef(s.kind).cost
+			var cost: Array = Defs.cost_of(s)
 			var so := int(s.get("own", 0)) * Defs.RES_COUNT
 			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
 				var rem: int = int(cost[q]) - int(s.delivered[q])
@@ -1537,7 +1537,7 @@ func _crew_gather() -> int:
 		if b.done or int(b.get("own", 0)) != 0 or col._skip_unreachable(b):
 			continue
 		any_site = true
-		var cost: Array = Defs.bdef(b.kind).cost
+		var cost: Array = Defs.cost_of(b)
 		var need := false
 		for r in Defs.RES_COUNT:
 			var rem: int = int(cost[r]) - int(b.delivered[r]) - int(b.incoming[r])

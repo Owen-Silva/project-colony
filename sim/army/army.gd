@@ -1888,6 +1888,8 @@ func _venter(u: int, nx: int, ny: int) -> bool:
 	var oty := y[u] >> 8
 	if ntx == otx and nty == oty:
 		return _enter(u, nx, ny)
+	if Vehicles.deck_low(los.world, ntx, nty):
+		return false   # v0.2.2: a footbridge or stone bridge won't carry a vehicle
 	if mv == AD.Mover.WHEELED:
 		if not Vehicles.may_enter(mv, los.tile(ntx, nty)):
 			return false
@@ -1913,6 +1915,9 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		y[u] = ny
 		return true
 	var f := faction[u]
+	if (flags[u] & AD.F_WHEELS) != 0 and not los.world.decks.is_empty() \
+			and int(los.world.decks.get(nty * Defs.WORLD_W + ntx, 0)) == 1:
+		return false   # v0.2.2: a wooden footbridge carries no wheels (guns, wagons)
 	if _avoid and f == AD.Faction.BANDIT and defences.avoids(ntx, nty, f):
 		return false   # defences.gd H7b: bandits step around an armed trap (the slide in _step tries the other axes)
 	if _blk:

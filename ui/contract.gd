@@ -130,7 +130,7 @@ static func entry(id: String) -> Dictionary:
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
-		for e in catalog_defence() + catalog_modern():   # lane v021-simp-build: the picker's Defence group + workshops
+		for e in catalog_defence() + catalog_modern() + catalog_bridges():   # lane v021-simp-build: the picker's Defence group + workshops
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
@@ -160,7 +160,8 @@ static func unlock_node(sim, id: String) -> String:
 	var tech = sim.colony.tech if sim != null and sim.colony != null else null
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
-	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id):
+	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
+			and not Defs.is_bridge(id):
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -223,12 +224,31 @@ static func picker_catalog() -> Array:
 			at += 1
 		else:
 			out.append(e)
+	out.append_array(catalog_bridges())
 	out.append_array(defence)
+	return out
+
+## v0.2.2: the three bridges, a "Transport" group in the Build dock and the E picker. Like the Defence group they are
+## never held: a pick starts the bridge tool (ui/map_overlays.gd start_place: drag bank to bank, Commands.bridge).
+## "cost" is per deck tile; the tool's label shows the whole price of a drag.
+const TRANSPORT := "Transport"
+
+static func catalog_bridges() -> Array:
+	var out: Array = []
+	for kind in Defs.BRIDGE_KINDS:
+		var d: Dictionary = Defs.BUILDINGS_BRIDGE[kind]
+		var cost := {}
+		for r in mini(Defs.RES_COUNT, d.cost.size()):
+			if int(d.cost[r]) > 0:
+				cost[Defs.RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": TRANSPORT, "cost": cost, "size": Vector2i(1, 1),
+			"tech": String(d.tech), "bridge": true, "per_tile": true,
+			"desc": "%s Spans up to %d tiles of water; the price is per tile. Drag from one bank to the other." % [d.desc, int(d.span)]})
 	return out
 
 ## True for a Defence-group kind placed with the army tool (not held): a Defs.BUILDINGS_ARMY kind or the landmine.
 static func is_defence(id: String) -> bool:
-	return id == LANDMINE or Defs.BUILDINGS_ARMY.has(id)
+	return id == LANDMINE or Defs.BUILDINGS_ARMY.has(id) or Defs.is_bridge(id)   # v0.2.2: bridges use the same tool
 
 ## True if workshop `id` (a Defs.BUILDINGS_MODERN kind) belongs in the picker now: its tech node is researched or
 ## researchable (every prerequisite done). Other kinds: always true.
