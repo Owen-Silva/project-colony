@@ -12,6 +12,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/nig
 const GameTheme = preload("res://ui/game_theme.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")   # v0.2.3 j1: "Waiting at dock" / "Aboard <vessel>"
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
+const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the board refusal text a boarding makes stale
 const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
 
 var clock_bar: Control
@@ -20,6 +21,7 @@ var weather_label: Label
 var hp_bar: Control
 var breath_bar: ProgressBar        # swim lane: shown beside the Health bar only while the hero swims or gets its breath back
 var breath_label: Label
+var _ride_was := ""                 # v0.2.3 polish: last hero_status (boarding = "" -> a status)
 var _breath_fill: StyleBox = null
 var _breath_red: StyleBox = null
 var _breath_dim: StyleBox = null
@@ -327,6 +329,16 @@ func _layout() -> void:
 	breath_bar.offset_left = -222 * k
 	breath_bar.offset_bottom = hp_bar.offset_bottom
 	breath_bar.offset_top = hp_bar.offset_top
+	# v0.2.3 polish: a narrow window (320 art px) has no room left of the health bar (222 art px from the centre):
+	# Breath sits just above the health bar's right end instead. Desktop sizes keep it beside Health.
+	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 0.0)
+	if vw < 320.0:
+		vw = 1.0e9                     # no size yet / below the smallest supported window (test windows): desktop rule
+	if vw * 0.5 < (222 + 2) * k:
+		breath_bar.offset_right = hp_bar.offset_right
+		breath_bar.offset_left = hp_bar.offset_right - 85 * k
+		breath_bar.offset_bottom = hp_bar.offset_top - 2 * k
+		breath_bar.offset_top = breath_bar.offset_bottom - 18 * k
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)
@@ -527,6 +539,11 @@ func refresh(sim) -> void:
 	var ride: String = BoardPanel.hero_status(sim)
 	if ride != "":
 		hp_label.text += "\n" + ride
+	if ride != "" and _ride_was == "":   # v0.2.3 polish: just boarded, so a lingering "Walk to the dock first." is stale
+		var th = get_parent().get("hud") if get_parent() != null else null
+		if th != null and th.has_method("drop_toast"):
+			th.drop_toast("%s." % TLines.reason_text(TLines.R_HERO_FAR, 0))
+	_ride_was = ride
 	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		var strip := _map != null and _map.visible

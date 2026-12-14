@@ -27,6 +27,7 @@ const WaterRoute = preload("res://sim/transport/water_route.gd")
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const WorldStore = preload("res://game/world_store.gd")   # v0.2.3 polish: the planet name for SEED
 const R = Defs.Res
 
 const SEED := 515151
@@ -160,6 +161,40 @@ func view() -> Rect2:
 func fits(name: String, cn: Control) -> void:
 	var r := cn.get_global_rect()
 	ok(name + "_on_screen", cn.is_visible_in_tree() and view().grow(0.5).encloses(r), "rect %s view %s" % [r, view()])
+
+## v0.2.3 polish: the HUD at this size (393 / 320 clipped the health text, hotbar, resource bar, PAUSED badge): every
+## piece on screen, the health text's own width too (centred on its bar), and the bar clear of the clock card.
+func hud_fits(when: String) -> void:
+	var hc = main.hud_colony
+	var hs = main.hud_survival
+	fits("hud_res_bar_" + when, hc._res_bar)
+	fits("hud_hotbar_" + when, hc._hotbar_col)
+	fits("hud_health_bar_" + when, hs.hp_bar)
+	fits("hud_clock_card_" + when, hs._card)
+	if main.hud.status_label.is_visible_in_tree():
+		var sl: Label = main.hud.status_label
+		var sw := sl.get_combined_minimum_size().x
+		var sr := sl.get_global_rect()
+		ok("hud_badge_on_screen_" + when, sr.end.x <= view().size.x + 0.5 and sr.end.x - sw >= -0.5,
+			"badge '%s' ends %.0f width %.0f view %s" % [sl.text, sr.end.x, sw, view()])
+		ok("hud_badge_clear_of_card_" + when, not Rect2(sr.end.x - sw, sr.position.y, sw, sr.size.y).intersects(hs.card_rect()),
+			"badge x %.0f..%.0f card %s" % [sr.end.x - sw, sr.end.x, hs.card_rect()])
+	var hl: Label = hs.hp_label
+	var hr := hl.get_global_rect()
+	var tw := hl.get_combined_minimum_size().x
+	var cx := hr.get_center().x
+	ok("hud_health_text_on_screen_" + when, cx - tw * 0.5 >= -0.5 and cx + tw * 0.5 <= view().size.x + 0.5,
+		"'%s' x %.0f..%.0f view %s" % [hl.text.replace("\n", " | "), cx - tw * 0.5, cx + tw * 0.5, view()])
+	ok("hud_bar_clear_of_card_" + when, not hc.top_rect().intersects(hs.card_rect()),
+		"bar %s card %s" % [hc.top_rect(), hs.card_rect()])
+	var mm = main.minimap
+	if mm is Control and mm.visible:
+		ok("hud_minimap_clear_of_bar_" + when, not mm.get_global_rect().intersects(hc.top_rect()),
+			"minimap %s bar %s" % [mm.get_global_rect(), hc.top_rect()])
+		ok("hud_minimap_on_screen_" + when, mm.get_global_rect().end.y <= view().size.y + 0.5,
+			"minimap %s view %s" % [mm.get_global_rect(), view()])
+	info("hud %s k=%d bar %s card %s hotbar %s health %s" % [when, GameTheme.ui_scale, hc.top_rect(), hs.card_rect(),
+		hc._hotbar_col.get_global_rect(), hs.hp_bar.get_global_rect()])
 
 ## Clicks a Port row button. When the row is off screen (393x852 in run 4: the building panel is wider than the
 ## screen, not this lane's code), port_row_on_screen has already failed with the rect; this names the cause and
@@ -495,6 +530,10 @@ func case_board() -> void:
 		var want := ("Aboard River barge" if int(v.st) == Vessel.ST_SAILING else "Waiting at dock (River barge)")
 		ok("status_text", st == want and bw.status.text == st, "status '%s' window '%s' want '%s'" % [st, bw.status.text, want])
 		ok("hud_status", String(main.hud_survival.hp_label.text).ends_with("\n" + st), "'%s'" % main.hud_survival.hp_label.text)
+		var far_txt := "%s." % Lines.reason_text(Lines.R_HERO_FAR, 0)   # v0.2.3 polish: boarding drops the stale refusal
+		ok("no_stale_far_toast", not (main.hud.toast_box.visible and String(main.hud._toast) == far_txt),
+			"toast '%s' still up after boarding" % main.hud._toast)
+		ok("hero_hidden_aboard", not main.colony_view.hero_node.visible, "hero drawn at the dock while aboard")
 		await shot("board_waiting")
 		await click(bw.close_btn)
 		await settle()
@@ -507,6 +546,8 @@ func case_board() -> void:
 		await settle()
 		if sailed:
 			ok("status_aboard_sailing", BoardPanel.hero_status(s, 0) == "Aboard River barge" and String(main.hud_survival.hp_label.text).ends_with("\nAboard River barge"), "'%s'" % main.hud_survival.hp_label.text)
+			ok("hero_hidden_sailing", not main.colony_view.hero_node.visible, "hero drawn at the dock while sailing")
+			hud_fits("sailing")
 			await shot("board_sailing")
 		else:
 			info("the barge did not sail within 4000 ticks (st %d)" % int(s.transport.vessel(vid).get("st", -1)))
@@ -549,6 +590,12 @@ func _run() -> void:
 	await _frames(30)
 	build_world()
 	main._attach(s)
+	# v0.2.3 polish: main booted its own world on a random seed (no --seed) and named the planet from it; _attach
+	# swaps the sim but not the name, so the shots showed a different name each run for SEED. Name it from SEED, as
+	# a world entered with no meta name would be (main._enter_world / WorldStore.shown_planet).
+	main.planet_name = WorldStore.shown_planet("", int(s.seed))
+	main.hud_survival.set_planet(main.planet_name)
+	info("planet=%s" % main.planet_name)
 	if main.title != null and main.title.visible:
 		main.title.visible = false
 	if main.landing_laws != null and main.landing_laws.is_open():
@@ -559,6 +606,8 @@ func _run() -> void:
 	await settle()
 	run_ticks(20)
 	await settle()
+	hud_fits("start")
+	await shot("hud_start")
 	await case_build()
 	if pa > 0 and pb > 0:
 		await case_lines()

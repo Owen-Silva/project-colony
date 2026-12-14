@@ -572,7 +572,27 @@ func _fit_bar() -> void:
 	var k := GameTheme.ui_scale
 	_res_bar.reset_size()
 	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 3 * k)
-	_res_bar.position = Vector2(_bar_x(), 3 * k)
+	var at := Vector2(_bar_x(), 3 * k)
+	# v0.2.3 polish: a narrow window (320 art px wide at 320x568 and 393x852) has no room for the bar beside the clock
+	# card (146 + ~258 art px): it goes under the card at the left edge instead. Desktop sizes never take this branch.
+	var vw := 1.0e9                      # (no size yet, outside the tree in a test: the desktop rule)
+	if root != null and root.size.x > 0.0:
+		vw = root.size.x
+	elif is_inside_tree() and get_viewport().get_visible_rect().size.x > 0.0:
+		vw = get_viewport().get_visible_rect().size.x     # (a headless 0x0 window keeps the desktop rule)
+	if vw < 320.0:
+		vw = 1.0e9                       # below the smallest supported window (320): a test window, the desktop rule
+	if at.x + _res_bar.size.x > vw - 2 * k:
+		var cr := _card_rect()
+		at = Vector2(minf(4.0 * k, maxf(0.0, vw - _res_bar.size.x)), (cr.end.y + 2 * k) if cr.size.y > 0 else 3.0 * k)
+	_res_bar.position = at
+
+func _card_rect() -> Rect2:
+	var p := get_parent()
+	var sv = p.get("hud_survival") if p != null else null
+	if sv != null and is_instance_valid(sv) and sv.has_method("card_rect"):
+		return sv.card_rect()
+	return Rect2()
 
 ## The bar's left edge in screen px: BAR_X art, or 4 art past the survival HUD's clock card if that is wider (storm
 ## warnings widen it). Duck-typed: worlds without the survival HUD use BAR_X.
