@@ -471,7 +471,13 @@ const LETTER_CHARS := 280                # == Letters.MAX_TEXT
 const LETTER_BYTES := 1120               # 280 characters of 4-byte UTF-8 (the text only)
 const CourierRoute = preload("res://sim/courier_route.gd")
 const LETTER_ROUTE := 4096               # route chars (== bytes: '0'-'7' only) == CourierRoute.MAX_STEPS (tests check)
-const LETTER_KEYS := ["type", "tick", "to", "text", "res", "n", "route"]
+const LETTER_KEYS := ["type", "tick", "to", "text", "res", "n", "route", "mode", "pts"]
+## v0.2.3 letters by vessel (lane v023-wire, sim/letters.gd header): optional "mode" (DT.M_FOOT 0 / M_BARGE 1 / M_SHIP 2 /
+## M_PLANE 3) and "pts" (the client-planned water polyline, [[x, y], ...], sender's berth first). pts is capped at
+## LETTER_PTS points = WaterRoute.MAX_PTS (the transport refuses a longer route anyway), which keeps a max bundle under
+## WS_BUFFER: one 1024-point polyline is ~13 KB of JSON, so 18 max vessel letters are ~0.35 MB.
+const LETTER_MODE_MAX := 3               # DT.M_PLANE
+const LETTER_PTS := 1024                 # == WaterRoute.MAX_PTS (tests check)
 
 var _letter_credit := {}                  # host: pid -> [credit in turns (cap LETTER_BURST * LETTER_EVERY), turn]
 
@@ -501,7 +507,8 @@ func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 		return {}
 	_letter_credit[pid] = [credit - LETTER_EVERY, u]
 	# Land check after the credit is spent, so a bad route still costs credit and the rate limit caps host time.
-	if sim != null and pid < sim.players.size() and sim.players[pid].colony != null:
+	# v0.2.3: a vessel letter may come without a route (no foot fallback then); a route that is there is checked.
+	if ok.has("route") and sim != null and pid < sim.players.size() and sim.players[pid].colony != null:
 		var home: Vector2i = sim.players[pid].colony.home
 		if CourierRoute.land_ok(sim.world, home, String(ok.get("route", ""))) != "":
 			letter_dropped.emit(pid, "route")
@@ -520,21 +527,60 @@ static func letter_ok(cmd: Dictionary) -> Dictionary:
 	var res = cmd.get("res", "")
 	var n = cmd.get("n", 0)
 	var route = cmd.get("route")
-	if not _route_shape(route):
+	# v0.2.3 mode: absent or 0 = foot (the route is required and the cleaned dict is the old one, byte for byte);
+	# 1..3 = barge / ship / plane: the route is optional (the sim's foot fallback), pts optional (planes ignore it).
+	var mode = cmd.get("mode", 0)
+	if not _whole(mode) or int(mode) < 0 or int(mode) > LETTER_MODE_MAX:
+		return {}
+	var md := int(mode)
+	var pts: Array = []
+	if cmd.has("pts"):
+		if md == 0:
+			return {}
+		pts = _pts_clean(cmd.get("pts"))
+		if pts.is_empty():
+			return {}
+	if (md == 0 or route != null) and not _route_shape(route):
 		return {}
 	if not _whole(to) or int(to) < 0 or int(to) > 4095 or not (text is String) or not (res is String) or not _whole(n):
 		return {}
 	if (text as String).length() > LETTER_CHARS or (text as String).to_utf8_buffer().size() > LETTER_BYTES:
 		return {}
-	if int(n) < 0 or int(n) > Letters.GIFT_CAP or (res == "" and int(n) != 0) \
+	if int(n) < 0 or int(n) > Letters.gift_cap(md) or (res == "" and int(n) != 0) \
 			or (res != "" and not (res in Commands.GIFTABLE)):
 		return {}
 	var t := Letters.clean(text)
 	var has_gift: bool = res != "" and int(n) > 0
 	if t == "" and not has_gift:
 		return {}   # nothing to carry
-	return {"type": "letter", "tick": int(cmd.get("tick", 0)) if _whole(cmd.get("tick")) else 0, "to": int(to),
-		"text": t, "res": res, "n": int(n), "route": String(route)}
+	var out := {"type": "letter", "tick": int(cmd.get("tick", 0)) if _whole(cmd.get("tick")) else 0, "to": int(to),
+		"text": t, "res": res, "n": int(n)}
+	if route != null:
+		out["route"] = String(route)
+	if md != 0:   # optional keys only on a vessel letter (a foot letter's bundle bytes are unchanged)
+		out["mode"] = md
+		if not pts.is_empty():
+			out["pts"] = pts
+	return out
+
+## A vessel letter's pts as a clean [[x, y], ...] (whole numbers; Vector2i points from a local command accepted), or
+## [] when the shape is wrong: not an Array, fewer than 2 or more than LETTER_PTS points, a point that is not a pair.
+## The sim checks the geometry (berths at both ends, the water route) with the transport.
+static func _pts_clean(raw) -> Array:
+	if not (raw is Array):
+		return []
+	var a: Array = raw
+	if a.size() < 2 or a.size() > LETTER_PTS:
+		return []
+	var out: Array = []
+	for p in a:
+		if p is Vector2i:
+			out.append([int(p.x), int(p.y)])
+			continue
+		if not (p is Array) or (p as Array).size() != 2 or not _whole(p[0]) or not _whole(p[1]):
+			return []
+		out.append([int(p[0]), int(p[1])])
+	return out
 
 ## A route's shape only: a String of 1..LETTER_ROUTE chars, each '0'-'7' (CourierRoute.encode's alphabet).
 static func _route_shape(r) -> bool:
