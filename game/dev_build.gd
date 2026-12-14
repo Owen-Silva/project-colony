@@ -82,11 +82,15 @@ static func channel_mismatch_text(theirs: String, ours: String) -> String:
 		return "Dev build mismatch: you have %s, the host has %s. Both players need the same dev build." % [theirs, ours]
 	return release_mismatch_text(theirs, ours)
 
-## v0.2.2: a release <-> release mismatch says who needs to update. An older joiner keeps the old line ("Update the
-## game first."); a newer joiner is told the host needs this version. Unreadable versions keep the old line.
+## v0.2.2: a release <-> release mismatch says who needs to update: a newer joiner is told the host needs this version;
+## v0.2.3: an older joiner is told it needs the host's version. Same or unreadable versions keep the old line ("Update
+## the game first."). Words only: the join rule stays an exact version + protocol match.
 static func release_mismatch_text(theirs: String, ours: String) -> String:
-	if release_cmp(theirs, ours) > 0:
+	var c := release_cmp(theirs, ours)
+	if c > 0:
 		return "Version mismatch: you have %s, the host has %s. The host needs to update the game to %s." % [theirs, ours, theirs]
+	if c < 0:
+		return "Version mismatch: you have %s, the host has %s. You need to update the game to %s." % [theirs, ours, ours]
 	return "Version mismatch: you have %s, the host has %s. Update the game first." % [theirs, ours]
 
 ## Joiner side: an older host (before v0.2.2) refuses a newer joiner with "... Update the game first." too. The line

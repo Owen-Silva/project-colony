@@ -52,7 +52,7 @@ func test_dev_build_mp_words(t) -> void:
 	var c := DevBuild.channel_mismatch_text("0.1.10-dev.abc1234", "0.1.10-dev.def5678")
 	t.check(c.begins_with("Dev build mismatch") and c.contains("abc1234") and c.contains("def5678"), "two dev shas: %s" % c)
 	var d := DevBuild.channel_mismatch_text("0.1.9", "0.1.10")
-	t.check(d == "Version mismatch: you have 0.1.9, the host has 0.1.10. Update the game first.", "release words unchanged: %s" % d)
+	t.check(d == "Version mismatch: you have 0.1.9, the host has 0.1.10. You need to update the game to 0.1.10.", "older joiner (numeric 0.1.9 < 0.1.10): %s" % d)
 
 ## v0.2.2: a newer joiner is not told to update; the host is. An older host's old line is re-worded on the joiner.
 func test_dev_build_mp_newer_joiner(t) -> void:
@@ -67,9 +67,24 @@ func test_dev_build_mp_newer_joiner(t) -> void:
 	var old_line := "Version mismatch: you have 0.2.1, the host has 0.2.0. Update the game first."
 	t.check(DevBuild.joiner_refusal_text(old_line) == e, "joiner re-words an older host's line: %s" % DevBuild.joiner_refusal_text(old_line))
 	var older := "Version mismatch: you have 0.2.0, the host has 0.2.1. Update the game first."
-	t.check(DevBuild.joiner_refusal_text(older) == older, "an older joiner keeps 'Update the game first.'")
+	var older_new := "Version mismatch: you have 0.2.0, the host has 0.2.1. You need to update the game to 0.2.1."
+	t.check(DevBuild.joiner_refusal_text(older) == older_new, "an older host's line to an older joiner names who updates: %s" % DevBuild.joiner_refusal_text(older))
+	t.check(DevBuild.joiner_refusal_text(older_new) == older_new, "the new line passes through unchanged")
 	t.check(DevBuild.joiner_refusal_text("Wrong invite code.") == "Wrong invite code.", "other refusals unchanged")
 	t.check(Session.close_why(4001, old_line, false, false) == e, "close frame reason re-worded too")
+
+## v0.2.3: the host's refusal says who must update, both ways; the rule itself (exact version + protocol) is unchanged.
+func test_dev_build_mp_who_updates(t) -> void:
+	var older := DevBuild.channel_mismatch_text("0.2.2", "0.2.3")
+	t.check(older == "Version mismatch: you have 0.2.2, the host has 0.2.3. You need to update the game to 0.2.3.", "older joiner: you update: %s" % older)
+	var newer := DevBuild.channel_mismatch_text("0.2.3", "0.2.2")
+	t.check(newer == "Version mismatch: you have 0.2.3, the host has 0.2.2. The host needs to update the game to 0.2.3.", "newer joiner: the host updates: %s" % newer)
+	t.check(DevBuild.channel_mismatch_text("0.9.9", "0.10.0").ends_with("You need to update the game to 0.10.0."), "numeric, not text, compare")
+	t.check(DevBuild.channel_mismatch_text("v0.2.2", "0.2.3").contains("You need to update"), "a leading v still parses")
+	t.check(DevBuild.channel_mismatch_text("0.2.3", "0.2.3").ends_with("Update the game first."), "same version (protocol differs): neutral words")
+	t.check(DevBuild.channel_mismatch_text("0.2.x", "0.2.3").ends_with("Update the game first."), "unreadable: neutral words")
+	t.check(Session.PROTO == 6, "protocol number unchanged")
+	t.check(Session.close_why(4001, older, false, false) == older, "close frame: the new line is shown as is")
 
 func test_dev_build_updater_parse(t) -> void:
 	var r: Dictionary = Updater.parse_dev_release(_dev_json())
