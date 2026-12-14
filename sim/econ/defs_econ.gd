@@ -178,16 +178,29 @@ const SAT_EMA_BP := 3333                # satisfaction EMA over ~3 days
 # --- Goods (model 3.1): stage resources first (Defs.RES_IDS ids), then econ-only goods ------------------------
 ## chain: 0 raw, 1 intermediate, 2 final, 3 service. base: fallback price in mills when no sector derives one (unsure).
 const GOOD_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone",
-	"coal", "iron_ore", "iron", "parts", "household", "luxury", "shelter", "constr", "retail", "leisure"]
+	"coal", "iron_ore", "iron", "parts", "household", "luxury", "shelter", "constr", "retail", "leisure", "freight"]
 const GOOD_NAMES := ["Logs", "Stone", "Food", "Planks", "Wheat", "Flour", "Bread", "Wool", "Cloth", "Meat", "Cut stone",
 	"Coal", "Iron ore", "Iron", "Parts", "Household goods", "Luxury goods", "Housing", "Construction", "Retail",
-	"Leisure"]
-const GOOD_CHAIN := [0, 0, 0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 3, 3]
+	"Leisure", "Freight"]
+const GOOD_CHAIN := [0, 0, 0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3]
 const GOOD_SERVICE := [false, false, false, false, false, false, false, false, false, false, false,
-	false, false, false, false, false, false, true, true, true, true]
+	false, false, false, false, false, false, true, true, true, true, true]
 const GOOD_BASE := [300, 300, 300, 250, 250, 300, 600, 300, 900, 600, 900,
-	400, 400, 1200, 3000, 6000, 15000, 2000, 1500, 500, 1200]
-const G := 21
+	400, 400, 1200, 3000, 6000, 15000, 2000, 1500, 500, 1200, 1500]
+const G := 22
+const G_V1 := 21                        # goods in a chartered save from before freight (forward-only upgrade on load)
+
+# --- Freight (v0.2.3 freight round 1; research/freight-market-design.md) ----------------------------------------
+## Good 21 is space on a boat or plane: a service sold in slots of FREIGHT_SLOT crates (= the transport load unit).
+## Its price is mills per slot, one national price per player economy. It never goes through order/bid/supply_add
+## (see market.freight_*); it never enters the CPI basket, reserves, supply contracts or a build's materials.
+const FREIGHT := 21
+const FREIGHT_SLOT := 20                # crates per slot (= DT.LOAD_UNIT)
+const FREIGHT_SHOWN := false            # round 3 flips this: until then no screen lists freight
+## Cost floor per slot (unsure, first guess): crew time x the labour wage, plus fuel and boat wear in mills.
+## Round 2 replaces it with the capacity-weighted cost of the real fleet (market.freight_cost_set).
+const FREIGHT_CREW_BP_SLOT := 500       # 1/20 of a crew-day per slot
+const FREIGHT_FUEL_WEAR_SLOT := 600     # mills per slot
 const MARKUP_BP := 2000                 # base price = (labour + materials) * 1.2 (model 11.1)
 
 ## Market order categories (demand_cat[g][5]).

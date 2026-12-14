@@ -39,6 +39,7 @@ var selq: Array = []                  # per good: PackedInt64Array of units on o
 var sup_tot := PackedInt64Array()     # per good: units on offer (sum of selq[g])
 var bq := PackedInt64Array()          # queued B2B bids, flat [g, buyer, qty, cat] (cleared in slot 2)
 var fl := PackedInt64Array()          # filled bids waiting for take_filled, dense buyer * G + g (units)
+var freight_cost := 0                 # mills per slot set by the freight lane (round 2: real fleet cost); 0 = DE formula
 
 # --- Derived (rebuilt on load; never saved) ----------------------------------------------------------------------
 var idle_bp := PackedInt64Array()     # services: share of today's capacity that went unsold (then expired)
@@ -86,6 +87,7 @@ func reset() -> void:
 	sup_tot = F.zeros(DE.G)
 	bq = PackedInt64Array()
 	fl = PackedInt64Array()
+	freight_cost = 0
 	_derive()
 
 func _derive() -> void:
@@ -165,6 +167,11 @@ func offered(seller_acct: int, g: int) -> int:
 
 ## Consign qty units of g for sale from seller_acct. They stay on offer (carried hour to hour) until sold or withdrawn.
 func supply_add(seller_acct: int, g: int, qty: int) -> void:
+	if g == DE.FREIGHT:
+		return  # freight is sold as line slots (freight_offer), never consigned as stock
+	_consign(seller_acct, g, qty)
+
+func _consign(seller_acct: int, g: int, qty: int) -> void:
 	if g < 0 or g >= DE.G or qty <= 0:
 		return
 	var a: PackedInt64Array = sel[g]
@@ -197,7 +204,7 @@ func withdraw(seller_acct: int, g: int, qty: int) -> int:
 ## ledger and never goes below zero (the treasury and the foreign account may). Household buys also pay the retail
 ## margin and sales tax at checkout. Returns units bought.
 func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
-	if g < 0 or g >= DE.G or qty <= 0:
+	if g < 0 or g >= DE.G or qty <= 0 or g == DE.FREIGHT:
 		return 0
 	var unit := consumer_price(g) if cat == DE.CAT_HOUSEHOLD else prices[g]
 	var b := PackedInt64Array([buyer_acct])
@@ -209,7 +216,7 @@ func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
 
 ## Queue a B2B bid (firm inputs, construction, government, export) for the next clear_b2b_hour (slot 2).
 func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
-	if g >= 0 and g < DE.G and qty > 0:
+	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
 		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat]))
 
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
@@ -397,9 +404,21 @@ func update_prices_day(_d: int) -> void:
 			for j in range(_in_off[g], _in_off[g + 1]):
 				mat += prices[_in_g[j]] * _in_q[j] / 1000
 			ref_cost[g] = maxi(1, F.ema(ref_cost[g], lab + mat, DE.REF_COST_EMA_BP))
+		elif g == DE.FREIGHT:
+			lab = freight_crew_slot(w_now[0])
+			mat = DE.FREIGHT_FUEL_WEAR_SLOT
+			if freight_cost > 0:
+				lab = mini(lab, freight_cost)
+				mat = freight_cost - lab
+			ref_cost[g] = maxi(DE.PRICE_MIN, F.ema(ref_cost[g], lab + mat, DE.REF_COST_EMA_BP))
 		anchor_lab[g] = lab
 		anchor_mat[g] = mat
-		_move_price(e, g)
+		if g == DE.FREIGHT and _freight_idle():
+			# No line has offered or wanted a slot yet: no trades, no quote moves. It only keeps up with its cost floor.
+			prices[g] = maxi(prices[g], ref_cost[g])
+			move_bp[g] = 0
+		else:
+			_move_price(e, g)
 		sold_pd[g] = sold_d[g]
 		hh_pd[g] = hh_d[g]
 		sold_d[g] = 0
@@ -470,7 +489,8 @@ func _move_price(e, g: int) -> void:
 	var step: int = DE.MAX_STEP_BP[DE.GOOD_CHAIN[g]]
 	var mv: int = clampi(t_short + t_glut + t_cost + t_comp, -step, step)
 	var np: int = F.mulbp(p, DE.BP + mv)
-	np = clampi(np, maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], DE.GUARD_LO_BP)), maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], DE.GUARD_HI_BP)))
+	var lo: int = ref_cost[g] if g == DE.FREIGHT else F.mulbp(ref_cost[g], DE.GUARD_LO_BP)  # freight: a hard cost floor
+	np = clampi(np, maxi(DE.PRICE_MIN, lo), maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], DE.GUARD_HI_BP)))
 	mv = F.ratio_bp(np - p, p)
 	move_bp[g] = mv
 	if np == p:
@@ -563,6 +583,59 @@ func why_price(g: int) -> Array:
 			"ref_cost": ref_cost[g], "price": prices[g]}})
 	return out
 
+# --- Freight (good DE.FREIGHT: line slots; round 1 = the market side only, no money moves here) ---------------------
+
+## National freight price: mills per slot of DE.FREIGHT_SLOT crates.
+func freight_price() -> int:
+	return prices[DE.FREIGHT]
+
+## Slots needed to move qty crates (41 crates = 3 slots).
+static func freight_slots(qty: int) -> int:
+	return (maxi(0, qty) + DE.FREIGHT_SLOT - 1) / DE.FREIGHT_SLOT
+
+## Crew part of the cost floor per slot at labour wage w_lab (mills/day).
+static func freight_crew_slot(w_lab: int) -> int:
+	return w_lab * DE.FREIGHT_CREW_BP_SLOT / DE.BP
+
+## The freight lane sets the fleet's full cost per slot (crew + fuel + wear, mills); 0 = the DE first guess.
+func freight_cost_set(mills: int) -> void:
+	freight_cost = clampi(mills, 0, DE.MONEY_LIMIT / 1000000)
+
+## A line's price per slot: its own cost plus margin, never above the national price (lines may sell cheaper).
+## Town lines pass margin 0. The cap (round 2) clamps the national price before this.
+func freight_line_quote(unit_cost: int, margin_bp: int) -> int:
+	var own: int = maxi(DE.PRICE_MIN, F.mulbp(maxi(0, unit_cost), DE.BP + maxi(0, margin_bp)))
+	return mini(prices[DE.FREIGHT], own)
+
+## A line offers today's free slots for sale (they expire at the day close like any service).
+func freight_offer(seller_acct: int, slots: int) -> void:
+	_consign(seller_acct, DE.FREIGHT, slots)
+
+## A real order wanted slots (booked or not): this is the demand side; what goes unbooked is unmet demand.
+func freight_want(slots: int, cat: int) -> void:
+	if slots <= 0 or cat < 0 or cat >= DE.CAT_COUNT:
+		return
+	ordered_d[DE.FREIGHT] += slots
+	dcat_d[DE.FREIGHT * DE.CAT_COUNT + cat] += slots
+
+## Book up to slots from seller_acct's offer today. Returns slots booked (the caller moves the money).
+func freight_book(seller_acct: int, slots: int, cat: int) -> int:
+	var x := withdraw(seller_acct, DE.FREIGHT, slots)
+	sold_d[DE.FREIGHT] += x
+	if cat == DE.CAT_HOUSEHOLD:
+		hh_d[DE.FREIGHT] += x
+	return x
+
+## True while freight has never been offered or wanted (and nothing today): its quote holds.
+func _freight_idle() -> bool:
+	var g := DE.FREIGHT
+	if added_d[g] > 0 or ordered_d[g] > 0 or sales_ema[g] > 0 or supply_ema[g] > 0 or short_bp[g] > 0:
+		return false
+	for k in DE.CAT_COUNT:
+		if dem_cat[g * DE.CAT_COUNT + k] > 0:
+			return false
+	return true
+
 # --- Save / snapshot ---------------------------------------------------------------------------------------------
 
 func to_dict() -> Dictionary:
@@ -584,10 +657,14 @@ func to_dict() -> Dictionary:
 		"val_pd": F.unpack(val_pd), "val_d": F.unpack(val_d), "drift": F.unpack(drift_bp), "cause": F.unpack(cause),
 		"move": F.unpack(move_bp), "retail_bp": retail_bp, "ph": F.unpack(ph), "ph_head": ph_head, "ph_n": ph_n,
 		"off": off, "bq": F.unpack(bq), "fl": fills, "terms": F.unpack(terms), "a_lab": F.unpack(anchor_lab),
-		"a_mat": F.unpack(anchor_mat), "idle": F.unpack(idle_bp)}
+		"a_mat": F.unpack(anchor_mat), "idle": F.unpack(idle_bp), "fc": freight_cost}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
+	# A chartered save from before freight has DE.G_V1 goods. Goods are appended, so ids 0..20 keep their slots; only
+	# the price-history ring (rows of width G) and the new good's own entries need work. Old trips are never billed.
+	var pa = d.get("price", [])
+	var v1: bool = pa is Array and (pa as Array).size() == DE.G_V1
 	prices = F.pack(d.get("price", F.unpack(prices)), DE.G)
 	ref_cost = F.pack(d.get("ref_cost", F.unpack(ref_cost)), DE.G)
 	short_bp = F.pack(d.get("short_bp", []), DE.G)
@@ -607,12 +684,12 @@ func from_dict(d: Dictionary) -> void:
 	cause = F.pack(d.get("cause", []), DE.G)
 	move_bp = F.pack(d.get("move", []), DE.G)
 	retail_bp = int(d.get("retail_bp", DE.RETAIL_MARGIN_BP))
-	ph = F.pack(d.get("ph", []), DE.PH_DAYS * DE.G)
+	ph = _ph_rewidth(d.get("ph", []), DE.G_V1) if v1 else F.pack(d.get("ph", []), DE.PH_DAYS * DE.G)
 	ph_head = int(d.get("ph_head", 0))
 	ph_n = int(d.get("ph_n", 0))
 	var off: Array = d.get("off", [])
 	for i in range(0, off.size() - 2, 3):
-		supply_add(int(off[i + 1]), int(off[i]), int(off[i + 2]))
+		_consign(int(off[i + 1]), int(off[i]), int(off[i + 2]))
 	added_d = F.pack(d.get("added_d", []), DE.G)
 	bq = F.pack(d.get("bq", []))
 	var fills: Array = d.get("fl", [])
@@ -622,6 +699,28 @@ func from_dict(d: Dictionary) -> void:
 	anchor_lab = F.pack(d.get("a_lab", []), DE.G)
 	anchor_mat = F.pack(d.get("a_mat", []), DE.G)
 	idle_bp = F.pack(d.get("idle", []), DE.G)
+	freight_cost = int(d.get("fc", 0))
+	if v1:
+		_upgrade_v1()
+
+## Forward-only upgrade of a pre-freight chartered market: freight opens at its opening quote with a cost anchor and
+## empty counters; every past daily close gets that quote so 7-day averages and CPI attribution stay sane.
+func _upgrade_v1() -> void:
+	var g := DE.FREIGHT
+	var open: int = DE.base_prices()[g]
+	prices[g] = open
+	ref_cost[g] = maxi(DE.PRICE_MIN, open * DE.BP / (DE.BP + DE.MARKUP_BP))
+	for slot in ph_n:
+		ph[((ph_head - 1 - slot + DE.PH_DAYS * 2) % DE.PH_DAYS) * DE.G + g] = open
+
+## The price ring saved with rows of width ow, rebuilt with rows of width DE.G (same head, same slots).
+static func _ph_rewidth(a, ow: int) -> PackedInt64Array:
+	var src := F.pack(a, DE.PH_DAYS * ow)
+	var out := F.zeros(DE.PH_DAYS * DE.G)
+	for slot in DE.PH_DAYS:
+		for g in mini(ow, DE.G):
+			out[slot * DE.G + g] = src[slot * ow + g]
+	return out
 
 func snapshot_part() -> Dictionary:
 	var cover := PackedInt64Array()
