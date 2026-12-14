@@ -40,6 +40,8 @@ class FakeWorld:
 		if water.has(Vector2i(wx, y)):
 			return Defs.Terrain.WATER
 		return Defs.Terrain.GRASS
+	func is_deck(x: int, y: int) -> bool:   # mirrors World.is_deck (the one deck predicate)
+		return not decks.is_empty() and decks.has(Defs.tkey(posmod(x, Defs.WORLD_W), y))
 	func river(y: int, x0: int, x1: int) -> void:
 		for x in range(x0, x1 + 1):
 			water[Vector2i(posmod(x, Defs.WORLD_W), y)] = true
@@ -645,8 +647,11 @@ func test_touches_deck(t) -> void:
 	w.decks[Defs.tkey(0, 50)] = true
 	t.check(Transport.touches_deck(w, Vector2i(Defs.WORLD_W - 2, 50), Vector2i(2, 1)), "across the x-wrap")
 	w.decks.clear()
-	w.decks[Vector2i(5, 5)] = true
-	t.check(Transport.touches_deck(w, Vector2i(6, 5), Vector2i(1, 1)), "Vector2i keys too")
+	w.decks[Vector2i(5, 5)] = true   # World.is_deck keys by Defs.tkey only (bridges.gd marks footprint tile keys)
+	t.check(not Transport.touches_deck(w, Vector2i(6, 5), Vector2i(1, 1)), "a Vector2i key is not a deck: World.is_deck is the one predicate")
+	w.decks.clear()
+	w.decks[Defs.tkey(5, 5)] = true
+	t.check(Transport.touches_deck(w, Vector2i(6, 5), Vector2i(1, 1)), "the same tile by its tile key is")
 
 func test_line_refusals(t) -> void:
 	var w: Array = _river()
