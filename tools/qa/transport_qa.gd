@@ -193,20 +193,49 @@ func scr_place(kind: String, dx: int, dy: int) -> Vector2:
 	var t := tile_at(dx, dy)
 	return ov.to_screen(float(t.x) + sz.x * 0.5, float(t.y) + sz.y * 0.5)
 
+## A screen point over the bare map: the pointer there hovers no Control (no window, bar or dock).
+func free_spot() -> Vector2:
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	for fy in [0.5, 0.4, 0.6, 0.3, 0.7]:
+		for fx in [0.5, 0.6, 0.4, 0.7, 0.8, 0.85, 0.9, 0.3, 0.2]:
+			var p := Vector2(vs.x * fx, vs.y * fy)
+			await _mouse_move(p, false)
+			await _frames(2)
+			if main.get_viewport().gui_get_hovered_control() == null:
+				return p
+	info("free_spot: none found, using the centre")
+	return vs * 0.5
+
+## Pans the build camera so a `kind` footprint on tile (dx, dy) sits on a free screen point; returns that point.
+func clear_place(kind: String, dx: int, dy: int) -> Vector2:
+	var want := await free_spot()
+	cam_to(dx, dy)
+	await settle()
+	var t := tile_at(dx, dy)
+	var ppt: float = (ov.to_screen(float(t.x) + 1.0, float(t.y)) - ov.to_screen(float(t.x), float(t.y))).x
+	var q := scr_place(kind, dx, dy)
+	if ppt > 0.0:
+		main.build_mode._cx += (q.x - want.x) / ppt * Defs.TILE_PX
+		main.build_mode._cy += (q.y - want.y) / ppt * Defs.TILE_PX
+		await settle()
+	q = scr_place(kind, dx, dy)
+	info("clear_place %s (%d, %d) at %s (free spot %s)" % [kind, dx, dy, q, want])
+	return q
+
 func last_event() -> String:
 	return String(s.events[s.events.size() - 1]) if s.events.size() > 0 else ""
 
 ## Sends `cmd` the way a window's `command` signal does (main._enqueue_ui_command) and returns the sim's new event.
 func sim_says(cmd: Dictionary) -> String:
-	var n: int = s.events.size()
-	var before := last_event()
+	s.events.clear(); s.event_to.clear()              # the log holds 20 and a repeat of the last line would look like no event
 	main._enqueue_ui_command(cmd)
 	await _frames(2)
-	run_ticks(3)
+	for i in 30:
+		run_ticks(1)
+		if s.events.size() > 0:
+			break
 	await _frames(2)
-	if s.events.size() == n and last_event() == before:
-		return "(no event)"
-	return last_event()
+	return last_event() if s.events.size() > 0 else "(no event)"
 
 func docks_at(dx: int, dy: int) -> int:
 	var t := tile_at(dx, dy)
@@ -288,8 +317,9 @@ func case_build() -> void:
 	ok("inland_refused", err != "", "placement_error empty at %s" % g)
 	ok("toast_is_placement_error", main.hud._toast == "Can't build here: " + err, "toast '%s' err '%s'" % [main.hud._toast, err])
 	await shot("dock_refused")
-	# Placed: the arena's dock B spot on the strip's west bank.
-	await click_at(scr_place("dock", 10, 29))
+	# Placed: the arena's dock B spot on the strip's west bank. The camera brings it to a screen point with no window
+	# or bar under the pointer first (at 1280x720 it sat under the hotbar, at 393x852 under the Build dock).
+	await click_at(await clear_place("dock", 10, 29))
 	await settle()
 	run_ticks(3)
 	await settle()
