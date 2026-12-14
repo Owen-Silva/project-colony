@@ -260,8 +260,8 @@ func test_plane_flight(t) -> void:
 		var ground := Vessel.pos_of(v, float(s.tick)) * float(Defs.TILE_PX) - Vector2(layer.origin_x, layer.origin_y)
 		t.check(absf(ground.y - n.position.y - VesselLayer.ALT_MAX) <= 1.0,
 			"at cruise it flies ALT_MAX above its ground point (%.1f)" % (ground.y - n.position.y))
-		var c = layer._live.get(int(v.id))
-		t.check(c != null and c.fi == 0 and n.rotation == 0.0, "flying east it is drawn facing east (facing %d)" % (c.fi if c != null else -9))
+		var cr = layer._live.get(int(v.id))
+		t.check(cr != null and cr.fi == 0 and n.rotation == 0.0, "flying east it is drawn facing east (facing %d)" % (cr.fi if cr != null else -9))
 		t.check(sh.visible and sh.position.y > n.position.y + 20.0, "its shadow is on the ground below it")
 	# just after take-off: low; on the ground: z 0
 	v.t0 = int(s.tick) - 3
