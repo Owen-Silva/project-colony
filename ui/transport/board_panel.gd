@@ -69,6 +69,10 @@ func _init() -> void:
 	title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(title, 2)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# The title never sets the window's width (393 px phone: "Board at Dock 1" + x made it 414 wide): it wraps onto
+	# a second line instead, so the width is _w (from the screen) and the close button stays on screen.
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(title, Vector2(48, 0))
 	top.add_child(title)
 	close_btn = Button.new()
 	close_btn.name = "CloseBoard"

@@ -519,9 +519,11 @@ func case_delete() -> void:
 	if pr == null or not pr.is_visible_in_tree():
 		ok("delete_row", false, "no PortRow")
 		return
-	await click(pr.lines_btn)
+	await press_row(pr, pr.lines_btn)                 # 393 run 5: a plain click missed the off-screen row; the window stayed shut
 	await settle()
 	var lp = lines_win()
+	if not ok("delete_lines_open", lp != null and lp.visible, "Lines did not open the window"):
+		return
 	var ls: Array = s.transport.lines_of(0)
 	if ls.is_empty():
 		ok("delete_has_line", false, "no line to delete")
