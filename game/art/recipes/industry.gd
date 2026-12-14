@@ -2069,7 +2069,7 @@ static func _arms_factory(seed: int) -> Image:
 	return im
 
 # --- Vehicle factory (4x4) -------------------------------------------------------------------------------
-# Modern vehicle plant: a white barrel-vault assembly hall (arch ribs, glazed ridge, orange arch trim and a
+# Modern vehicle plant: a white barrel-vault assembly hall (arch ribs, two skylight strips, orange arch trim and a
 # lunette window), a big door half slid open onto the lit line where an orange robot arm welds a teal truck
 # body; a glass office block on the right and a finished orange-and-white truck parked in front of it.
 
@@ -2080,35 +2080,30 @@ static func _vehicle_factory(seed: int) -> Image:
 	var org := _org()
 	var teal: Array = P.CLOTH_TEAL
 	_pole_steel(im, o, "vehicle_factory", 52)   # pole top (14, 30); its foot hides behind the vault
-	# barrel vault: front arch base y 104, 18 px rise, 50 px deep; column-shaded, arch ribs every 6 px
+	# barrel vault: front arch base y 104, 18 px rise, 50 px deep; column-shaded. v0.2.3 review: the first cut
+	# (faint ribs, a column of lit ridge panes up the middle) read as a round tank at 1x, so the ribs are now
+	# strong arches every 7 px (the hangar cue: they bow up like the front arch, a tank's rings would sag) and
+	# the glazing is two unlit skylight strips running back along the vault, not a stack of window panes.
 	var vl := B._lay(im)
 	var cx := 53.0
 	for x in range(6, 101):
 		var u := (x + 0.5 - cx) / 47.5
 		var hg := 18.0 * sqrt(maxf(0.0, 1.0 - u * u))
 		var sc: Color = P.WOOL[3] if u < -0.35 else (P.WOOL[2] if u < 0.3 else (P.GRAVEL[3] if u < 0.7 else P.GRAVEL[2]))
-		var rc: Color = P.WOOL[2] if u < -0.35 else (P.WOOL[1] if u < 0.3 else (P.GRAVEL[2] if u < 0.7 else P.GRAVEL[1]))
+		var rk: Color = P.WOOL[1] if u < -0.35 else (P.GRAVEL[3] if u < 0.3 else (P.GRAVEL[2] if u < 0.7 else P.GRAVEL[1]))
 		var yt := int(round(54.0 - hg))
 		var yf := int(round(104.0 - hg))
 		Px.rect(vl, x, yt, 1, yf - yt, sc)
-		Px.put(vl, x, yt, rc)
-		for j in range(6, 50, 6):
-			Px.put(vl, x, yf - j, rc)
+		Px.put(vl, x, yt, rk)
+		var sky := (x >= 27 and x <= 32) or (x >= 74 and x <= 79)
+		if sky:
+			var edge := x == 27 or x == 32 or x == 74 or x == 79
+			Px.rect(vl, x, yt + 3, 1, yf - yt - 6, P.METAL[2] if edge else (P.ICE[2] if x == 28 or x == 75 else P.ICE[1]))
+		for j in range(7, 50, 7):
+			Px.put(vl, x, yf - j, P.METAL[2] if sky else rk)
 		if yf < 104:
 			Px.rect(vl, x, yf, 1, 104 - yf, P.WOOL[2])   # tympanum under the front arch
 			Px.rect(vl, x, yf, 1, mini(2, 104 - yf), org[2])
-	# glazed ridge strip
-	Px.rect(vl, 46, 39, 15, 37, P.METAL[2])
-	var i := 0
-	for py in range(40, 76, 6):
-		for px in [47, 54]:
-			if Px.rand01(i, seed, 47) < 0.4:
-				Px.rect(vl, px, py, 6, 5, P.FIRE[3])
-				Px.rect(vl, px, py + 3, 6, 2, P.FIRE[2])
-			else:
-				Px.rect(vl, px, py, 6, 5, P.ICE[1])
-				Px.rect(vl, px, py, 6, 1, P.ICE[2])
-			i += 1
 	# lunette window in the tympanum: mullions every 6 px
 	for x in range(16, 91):
 		var v := (x + 0.5 - cx) / 37.5

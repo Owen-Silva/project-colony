@@ -17,7 +17,8 @@ extends SceneTree
 ##       --district --out=shots/modern_ind
 ##   runs main.tscn (the --no-title boot world), unlocks the modern tree, places a dense block of finished modern
 ##   industry east of the crate (Colony.place_checked + complete, spots from DevCity._spot), puts the hero in its
-##   middle and saves district_<day|night>_<1x|2x>.png. Prints "MODIND district: placed P missed [..]",
+##   middle (trees, bushes and rock round the block felled, HUD hidden: shot-only edits) and saves
+##   district_<day|night>_<1x|2x>.png. Prints "MODIND district: placed P missed [..] ... cleared C tiles",
 ##   "MODIND shot: <file> ..." and "MODIND district shots: N errors: E".
 ## Tools only: not part of the game or the suite (cloud: tools/cloud_modern_ind.sh).
 
@@ -25,6 +26,7 @@ const Art = preload("res://game/art/art.gd")
 const Px = preload("res://game/art/px.gd")
 const P = preload("res://game/art/palette.gd")
 const Defs = preload("res://sim/defs.gd")
+const TER = Defs.Terrain
 const IND := "res://game/art/recipes/industry.gd"
 const IV := "res://game/industry_view.gd"
 const DEVCITY := "res://sim/dev_city.gd"
@@ -32,9 +34,8 @@ const KINDS := ["machine_shop", "coal_generator", "wind_turbine", "power_pole", 
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
 const REFS := ["house"]
 const PAD := 24
-const TOP := 16
+const TOP := 36                          # room for the coal generator's steam puff above its stack
 const GAP := 16
-const W := 1820
 const BG := Color("#6fae4c")
 const SHEET_BG := Color("#2a2536")
 const ROW_MARK := [Color("#6fae4c"), Color("#a3a04a"), Color("#2c3550"), Color("#5a3a66")]
@@ -103,16 +104,27 @@ func _sheets() -> void:
 	for k in KINDS:
 		if not s.has("building/" + k):
 			missing.append(k)
-	# 1x: four rows
-	sheet = Image.create_empty(W, 1200, false, Image.FORMAT_RGBA8)
-	sheet.fill(SHEET_BG)
+	# 1x: four rows, one state per row; the sheet is sized to fit them (every kind on one line, no wrap)
 	var states := [[false, true], [false, false], [true, true], [true, false]]   # [night, working]
+	var sw := GAP
+	var sh := GAP
+	for r in states.size():
+		var rw := GAP
+		var rh := 0
+		for k in REFS + KINDS:
+			var c: Image = _cell(k, states[r][0], states[r][1])
+			rw += c.get_width() + GAP
+			rh = maxi(rh, c.get_height())
+		sw = maxi(sw, rw)
+		sh += rh + GAP
+	sheet = Image.create_empty(sw, sh, false, Image.FORMAT_RGBA8)
+	sheet.fill(SHEET_BG)
 	for r in states.size():
 		sheet.fill_rect(Rect2i(0, y, 8, 8), ROW_MARK[r])
 		for k in REFS + KINDS:
 			_put(_cell(k, states[r][0], states[r][1]))
 		_newline()
-	_save(sheet.get_region(Rect2i(0, 0, W, mini(y + GAP, sheet.get_height()))), "modern_ind_1x.png")
+	_save(sheet, "modern_ind_1x.png")
 	# 3x: one file per kind, 2 x 2
 	for k in KINDS:
 		if missing.has(k):
@@ -251,8 +263,6 @@ static func _glass(c: Color) -> float:
 	return (1.0 - smoothstep(WIN_TOL * 0.6, WIN_TOL, d)) * smoothstep(0.30, 0.55, c.r)
 
 func _put(im: Image) -> void:
-	if x + im.get_width() > W - GAP:
-		_newline()
 	sheet.blend_rect(im, Rect2i(Vector2i.ZERO, im.get_size()), Vector2i(x, y))
 	x += im.get_width() + GAP
 	row_h = maxi(row_h, im.get_height())
@@ -299,6 +309,9 @@ func _place() -> void:
 	var lo := Vector2i(1 << 20, 1 << 20)
 	var hi := Vector2i(-(1 << 20), -(1 << 20))
 	var r0 := 1
+	# Shot-only edit: fell the wood, bushes and boulders round the block first, so the buildings pack tight and no
+	# tree stands in front of them (the first run put them in a forest that hid half the art).
+	var cleared := _clear(sim, Rect2i(near.x - 14, near.y - 14, 30, 30))
 	for kind: String in DISTRICT:
 		var p: Vector3i = DC._spot(sim, kind, near, r0, false)
 		if p.x < 0:
@@ -320,8 +333,30 @@ func _place() -> void:
 				break
 		placed += 1
 	_centre = Vector2i((lo.x + hi.x) / 2, (lo.y + hi.y) / 2) if placed > 0 else near
-	print("MODIND district: placed %d missed %s home (%d, %d) block (%d, %d)..(%d, %d)" % [placed, str(missed),
-		c.home.x, c.home.y, lo.x, lo.y, hi.x, hi.y])
+	if placed > 0:
+		cleared += _clear(sim, Rect2i(lo.x - 4, lo.y - 4, hi.x - lo.x + 8, hi.y - lo.y + 8))
+	# Shot-only: the clean F1 screen (HUD, goal cards and toasts hidden) so the art is not under the panels.
+	var g = sim.players[int(main.me)].goals if "players" in sim and "me" in main else null
+	if g != null and "dismissed" in g:
+		g.dismissed = true
+	main.hud_hidden = true
+	print("MODIND district: placed %d missed %s home (%d, %d) block (%d, %d)..(%d, %d) cleared %d tiles" % [placed,
+		str(missed), c.home.x, c.home.y, lo.x, lo.y, hi.x, hi.y, cleared])
+
+## Fell trees, bushes, stumps, boulders and rock in a tile rect (to grass); never water, sand or a footprint.
+func _clear(sim, r: Rect2i) -> int:
+	var w = sim.world
+	var n := 0
+	for ty in range(r.position.y, r.end.y):
+		for tx in range(r.position.x, r.end.x):
+			var x := posmod(tx, Defs.WORLD_W)
+			if w.blocked.has(Defs.tkey(x, ty)):
+				continue
+			var t: int = w.tile(x, ty)
+			if t in [TER.FOREST, TER.BUSH, TER.BUSH_PICKED, TER.STUMP, TER.BOULDER, TER.ROCK]:
+				w.set_tile(x, ty, TER.GRASS)
+				n += 1
+	return n
 
 func _go(i: int) -> void:
 	_step = i
@@ -343,6 +378,9 @@ func _hold() -> void:
 	var sim = main.sim
 	sim.day_time = Defs.NIGHT_START + 30 * 45 if _night else Defs.DAY_TICKS * 35 / 100
 	sim.storm_t = 0
+	main.hud_hidden = true
+	if "hud" in main and main.hud != null and "toast_box" in main.hud and main.hud.toast_box != null:
+		main.hud.toast_box.visible = false
 	sim.storm_next = sim.tick + 30 * 3600
 	for b in _gens:
 		b["fuel"] = maxi(int(b.get("fuel", 0)), 20)
