@@ -1645,6 +1645,45 @@ func _free_spot_r(kind: String, rmin: int, rmax: int):
 				return t
 	return null
 
+## A right-hold walk for `kind` over fresh ground: [start, dir, step_tiles, free_spots] or null. The walk is 8 pointer
+## steps of step_tiles from start's ghost point along dir; picks the start 2-6 tiles from the hero and the direction
+## whose walk crosses the most free spots (>= 3 needed) that are in place reach, on screen and clear of the HUD.
+func _hold_path(kind: String):
+	var h := _hero_tile()
+	var sz: Vector2i = Defs.bdef(kind).size
+	var best = null
+	for r in range(2, 7):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t0 := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if main.sim.placement_error(kind, t0.x, t0.y) != "":
+					continue
+				for dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var sd: int = sz.x if dir.x != 0 else sz.y
+					var step: float = (sd + 1) * 0.5
+					var n := 0
+					var last := -1000
+					for i in range(0, 9):
+						var k: int = roundi(i * step)
+						if k - last < sd:
+							continue   # overlaps the spot counted before it
+						var t := Vector2i(posmod(t0.x + dir.x * k, Defs.WORLD_W), t0.y + dir.y * k)
+						var far := t + sz - Vector2i.ONE
+						if main.sim.placement_error(kind, t.x, t.y) != "" or main._dist(t) > main.PLACE_REACH \
+								or main._dist(far) > main.PLACE_REACH:
+							continue
+						if qa.world_point(t) == null or qa.world_point(far) == null:
+							continue
+						n += 1
+						last = k
+					if n >= 3 and (best == null or n > int(best[3])):
+						best = [t0, dir, step, n]
+				if best != null and int(best[3]) >= 6:
+					return best
+	return best
+
 ## Points the ghost of the held building at `target` (top-left) and returns that screen point.
 func _aim_ghost(kind: String, target: Vector2i) -> Vector2:
 	var sz: Vector2i = Defs.bdef(kind).size
@@ -1806,20 +1845,28 @@ func _mouse_actions() -> void:
 		("placed, done %s" % site.done) if site != null else "nothing (ghost %s ok %s err '%s')" % [main.ghost_tile, main.ghost_ok,
 		s.placement_error(kind, spot.x, spot.y)], site != null, await _shot("place_click"))
 	# Right hold + move across fresh ground.
-	var sz: Vector2i = Defs.bdef(kind).size
+	# Setup (r5 1920: the hero stood on a thin shore, the fixed walk to the right ran into water after one site):
+	# start where the walk crosses >= 3 free, in-reach, on-screen spots, in whichever of the 4 directions has them.
 	var px: float = Defs.TILE_PX * float(main.zoom)
-	var start = _free_spot_r(kind, 2, 6)
-	if start != null:
+	var path = _hold_path(kind)
+	if path == null:
+		check("right hold", "fresh ground for a right-hold walk", ">= 3 free %s spots in a row in reach" % kind, "none",
+			false, await _shot("place_hold_no_path"))
+	else:
+		var start: Vector2i = path[0]
+		var dir: Vector2i = path[1]
+		var step: float = path[2]
 		var a: Vector2 = await _aim_ghost(kind, start)
 		var n1: int = s.colony.buildings.size()
 		await qa.press(a, MOUSE_BUTTON_RIGHT)
 		for i in range(1, 9):
-			await qa.point(a + Vector2(i * (sz.x + 1) * px * 0.5, 0))
+			await qa.point(a + Vector2(dir) * (i * step * px))
 			await qa.frames(3)
 		await qa.release(MOUSE_BUTTON_RIGHT)
 		await qa.frames(3)
 		check("right hold", "holding right while moving keeps placing on fresh ground", ">= 2 new %s sites" % kind,
-			"%d new" % (s.colony.buildings.size() - n1), s.colony.buildings.size() - n1 >= 2, await _shot("place_hold"))
+			"%d new (walk from %s dir %s, %d free spots on it)" % [s.colony.buildings.size() - n1, start, dir, path[3]],
+			s.colony.buildings.size() - n1 >= 2, await _shot("place_hold"))
 	await qa.tap(KEY_Q)
 	await qa.frames(2)
 	check("Q", "Q empties the hand after placing", "build_kind ''", "'%s'" % main.build_kind, main.build_kind == "")
