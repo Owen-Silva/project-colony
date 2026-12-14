@@ -494,14 +494,28 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_JOBS[kind]
 	elif BUILDINGS_BRIDGE.has(kind):
 		d = BUILDINGS_BRIDGE[kind]
-	else:
+	elif BUILDINGS_ARMY.has(kind):
 		d = BUILDINGS_ARMY[kind]
+	else:
+		d = transport_rows()[kind]   # v0.2.3 transport: dock / harbour / airport (sim/transport/defs_transport.gd)
 	_bdef_c[kind] = d
 	return d
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
-		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind)
+		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind)
+
+## v0.2.3 transport (sim/transport/API.md 8): DT.BUILDINGS_TRANSPORT, loaded on first use (defs_transport.gd preloads
+## this file, so a const preload here would be a cycle). The rows never change, like the other tables.
+static var _tr_rows = null
+
+static func transport_rows() -> Dictionary:
+	if _tr_rows == null:
+		_tr_rows = load("res://sim/transport/defs_transport.gd").BUILDINGS_TRANSPORT
+	return _tr_rows
+
+static func is_transport_kind(kind: String) -> bool:
+	return transport_rows().has(kind)
 
 ## Army wave 1: a BUILDINGS_ARMY row placed through the walls / defences commands (it has a "piece" key: walls.gd
 ## kind, or "" = spike trap), never as a colony building. The barracks has no "piece": it is a colony building.
