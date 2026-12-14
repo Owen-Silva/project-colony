@@ -127,11 +127,16 @@ func leased_by(h: int) -> int:
 
 ## Goods h holds (all its claims).
 static func load_of(c, h: int) -> int:
-	if h <= 0 or not c.hh.is_alive(h):
+	var hh = c.hh
+	if h <= 0 or not hh.is_alive(h):
 		return 0
+	var cl: PackedInt64Array = hh.claims     # read straight off the ledger (one lookup, not RES dynamic calls)
+	var o: int = h * RES
 	var n := 0
 	for r in RES:
-		n += maxi(0, c.hh.claim(h, r))
+		var v: int = cl[o + r]
+		if v > 0:
+			n += v
 	return n
 
 ## Room h's home pantry gives (owned or rented home).
@@ -183,6 +188,8 @@ func for_rent(c, b: int) -> bool:
 ## h's goods with no room: over its pantry, own stores and leased space (they sit in the public stockpile).
 func outside_of(c, h: int) -> int:
 	var ex := excess_of(c, h)
+	if bid.is_empty() and l_bid.is_empty():
+		return ex           # no own store, no lease: all of it sits outside (same as below, without the walk)
 	var own := 0
 	for u in owner_use(c, h, ex).values():
 		own += int(u)
@@ -295,10 +302,10 @@ func review(c, ch, h: int, tick: int) -> int:
 func build_kind(c, ch, h: int, tick: int) -> String:
 	if ch == null or ch.hid != h or c.hh.home[h] == 0:
 		return ""
+	if ch._failed(KIND, tick) or c.hh.get_sat(h, DC.Tier.FOOD) < DC.FOOD_FIRST_BP:
+		return ""           # (cheap checks first; all of these are pure, so the order changes no answer)
 	var out := outside_of(c, h)
-	if out < BUILD_MIN:
-		return ""
-	if ch._failed(KIND, tick) or c.hh.get_sat(h, DC.Tier.FOOD) < DC.FOOD_FIRST_BP or not ch._holds_cost(KIND):
+	if out < BUILD_MIN or not ch._holds_cost(KIND):
 		return ""
 	var best := _cheapest(c, h, ch.home_pos)
 	if best >= 0 and rate[best] <= build_rate(c) and free_of(c, bid[best]) >= out:
