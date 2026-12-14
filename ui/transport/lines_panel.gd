@@ -67,6 +67,8 @@ var _plan_key := ""
 var _sent_until := -1
 var _sent_lines := 0
 var _list_key := ""
+var _list_cap := 150                 # art px: the list scrolls past this
+var _list_h := -1
 var _w := WIDE
 
 func _init() -> void:
@@ -240,7 +242,8 @@ func _fit() -> void:
 		GameTheme.set_min(l, Vector2(_w, 0))
 	GameTheme.set_min(grid, Vector2(_w, 0))
 	var h := int(root.size.y / k)
-	GameTheme.set_min(list_scroll, Vector2(_w, clampi(h - 230, 40, 150)))
+	_list_cap = clampi(h - 230, 40, 150)
+	_list_h = -1
 	_list_key = ""
 
 func _load_ports(from_port: int) -> void:
@@ -460,6 +463,17 @@ func _process(_dt: float) -> void:
 		_sent_until = -1
 		_restate()                        # berths, line count and stock moved
 	_refresh_list()
+	_size_list()
+
+## The list is as tall as its rows up to _list_cap, so one line does not leave a tall empty window.
+func _size_list() -> void:
+	if not list_scroll.visible:
+		return
+	var k := maxf(0.01, GameTheme.ui_scale)       # set_min multiplies by ui_scale as is
+	var hh := mini(_list_cap, ceili(list_box.get_combined_minimum_size().y / k) + 2)
+	if hh != _list_h:
+		_list_h = hh
+		GameTheme.set_min(list_scroll, Vector2(_w, hh))
 
 func line_text(l: Dictionary) -> String:
 	var a := port_label(sim, int(l.a))
