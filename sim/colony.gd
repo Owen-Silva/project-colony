@@ -135,6 +135,7 @@ static func _gate_of(o) -> Array:
 	var g = o.get("gate")
 	return g if g is Array else _GATE_ON
 var roads := {}
+var _dk: Dictionary = {}   # v0.2.2: world.decks, cached typed (the sim hot paths read it every tick; world is untyped)
 var mined := {}
 var auto_assign := false
 var fx: Array = []
@@ -209,6 +210,8 @@ const _N4Y := [0, 0, 1, -1]
 
 func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	world = p_world
+	if p_world != null:
+		_dk = p_world.decks
 	rng = p_rng
 	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
@@ -1562,6 +1565,7 @@ func _remove_building(b: Dictionary) -> void:
 
 func step(now: int) -> void:
 	tick = now
+	_dk = world.decks
 	_paths_left = PATHS_PER_TICK
 	_cap_hold = -1
 	var t0 := 0
@@ -1759,7 +1763,7 @@ func _move(a: Dictionary) -> void:
 	var dy: int = ty - a.y
 	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
 	if (not roads.is_empty() and roads.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))) \
-			or (not world.decks.is_empty() and world.decks.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))):
+			or (not _dk.is_empty() and _dk.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))):
 		sp = sp * Defs.ROAD_SPEED_PCT / 100   # v0.2.2: a bridge deck is road
 	var pct := move_pct
 	if a.cold > 0:
@@ -2689,7 +2693,7 @@ func _farm_job(b: Dictionary) -> Array:
 			if plant.is_empty() and not (shared and reserved_by_other(tk)):
 				plant = [tk, "plant"]
 		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)) \
-				and (world.decks.is_empty() or not world.decks.has(tk)):   # v0.2.2: never till a bridge deck
+				and (_dk.is_empty() or not _dk.has(tk)):   # v0.2.2: never till a bridge deck
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
@@ -2710,7 +2714,7 @@ func _pick_field(b: Dictionary) -> Array:
 			continue
 		var t: int = world.tile(x, y)
 		if (TILLABLE.has(t) or t == T.FARMLAND or t == T.CROP or t == T.RIPE) \
-				and (world.decks.is_empty() or not world.decks.has(tk)):   # v0.2.2: a bridge deck is no field
+				and (_dk.is_empty() or not _dk.has(tk)):   # v0.2.2: a bridge deck is no field
 			out.append(tk)
 	return out
 
@@ -3117,7 +3121,7 @@ func _work(a: Dictionary) -> void:
 			reserved.erase(t.t)
 			match t.op:
 				"till":
-					if TILLABLE.has(cur) and not world.decks.has(t.t):
+					if TILLABLE.has(cur) and not _dk.has(t.t):
 						world.set_tile(p.x, p.y, T.FARMLAND)
 					_end(a)
 				"plant":
