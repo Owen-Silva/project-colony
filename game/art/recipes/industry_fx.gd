@@ -45,7 +45,7 @@ static func build(s, seed: int) -> void:
 	s.add_anim("fx/fire", _fire_frames(seed), 10.0, true, Vector2i(9, 25))
 	s.add_anim("fx/fire_smoke", _smoke_frames(14, 28, _smoke_dark(), P.INK, 2.4, 5.0, 0.92, seed + 3),
 		8.0, true, Vector2i(7, 27))
-	s.add_anim("fx/gen_smoke", _smoke_frames(10, 24, _smoke_light(), P.INK_SOFT, 1.6, 3.6, 0.95, seed + 5),
+	s.add_anim("fx/gen_smoke", _smoke_frames(10, 24, _smoke_light(), P.WOOL[0], 1.6, 3.6, 0.95, seed + 5),
 		8.0, true, Vector2i(5, 23))
 	s.add_anim("fx/smelter_sparks", _spark_frames(seed), 12.0, true, Vector2i(7, 6))
 	s.add("fx/wear", _wear_badge(), Vector2i(6, 6))
@@ -64,7 +64,7 @@ static func _smoke_dark() -> Array:
 	return [P.STALKER[1], P.MOUNTAIN[1], P.MOUNTAIN[2], P.MOUNTAIN[3]]
 
 static func _smoke_light() -> Array:
-	return [P.CANVAS[0], P.CANVAS[1], P.CANVAS[2], P.CANVAS[3]]
+	return [P.WOOL[1], P.WOOL[2], P.WOOL[3], P.WHITE]   # v0.2.3: clean white steam (modern stacks)
 
 # --- Helpers -----------------------------------------------------------------------------------------
 
