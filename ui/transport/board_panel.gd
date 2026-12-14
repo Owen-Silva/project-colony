@@ -210,7 +210,6 @@ func refresh() -> void:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		b.theme_type_variation = &"GameButton"
-	b.theme_type_variation = &"GameButton"
 		b.clip_text = true
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		GameTheme.set_font(b, 1)

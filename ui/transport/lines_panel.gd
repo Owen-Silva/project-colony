@@ -591,7 +591,6 @@ class Row extends VBoxContainer:
 		b.text = text
 		b.focus_mode = Control.FOCUS_NONE
 		b.theme_type_variation = &"GameButton"
-	b.theme_type_variation = &"GameButton"
 		GT.set_font(b, 1)
 		parent.add_child(b)
 		return b
