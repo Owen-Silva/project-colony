@@ -611,6 +611,8 @@ func scene_test_gov_economy_tab_after_citizens_charter(t) -> void:
 ## after it the money line is the economy's public wage (the line's total = the WAGE_PUBLIC the treasury pays), the
 ## Running public buildings list fires and restarts a building (also the panel's Fire staff), and Fire all + the
 ## next sunrise leaves nobody on the crew.
+const CREW_WAGE_SEED := 77   # a world where the farm and the Town Hall both find a spot near the hero
+
 func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	const Charter = preload("res://sim/charter.gd")
 	const Sandbox = preload("res://sim/sandbox.gd")
@@ -619,10 +621,15 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	var was_j: bool = HostColony.jobs_new_worlds
 	HostColony.jobs_new_worlds = true
 	var m = _new_main(t, true)
+	# v0.2.3 int: a fixed world. main boots on a random seed (no --seed in tests), and on some worlds no Town Hall
+	# spot was found near the hero ("placed a Town Hall at (-1, -1)"). Same flags as the boot world: gen 1,
+	# citizens on, wage jobs on.
+	m.start_new_game(CREW_WAGE_SEED, m.sim.difficulty, 1, 1, 1)
 	HostColony.jobs_new_worlds = was_j
 	_steps(m, 3)
 	var s = m.sim
 	var c = s.colony
+	t.check(int(s.seed) == CREW_WAGE_SEED, "the fixed world (seed %d)" % int(s.seed))
 	if not c.cit.jobs_on:
 		HostColony.jobs_after_load(s, true)
 	m.cit_ui.sync()
