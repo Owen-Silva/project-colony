@@ -15,13 +15,23 @@ func _init() -> void:
 			opt[kv[0]] = kv[1] if kv[0] in ["seeds", "tag"] else int(kv[1])
 	var ab := String(opt.seeds).split("-")
 	SimScript.prof_on = true
+	# A tree without wage jobs (e.g. main before v0.2.2) has no jobs_new_worlds: setting it would error in _init, quit()
+	# never runs and Godot idles until the job timeout. Check the source and run jobs off there (printed, not silent).
+	var hc_path := "res://sim/citizens/host_colony.gd"
+	var has_jobs := FileAccess.get_file_as_string(hc_path).contains("static var jobs_new_worlds")
+	if int(opt.jobs) == 1 and not has_jobs:
+		print("CSAB tag=%s NOTE: this tree has no jobs_new_worlds, running jobs OFF" % opt.tag)
 	for sd in range(int(ab[0]), int(ab[ab.size() - 1]) + 1):
 		SimScript.citizens_new_worlds = int(opt.cit) == 1
-		load("res://sim/citizens/host_colony.gd").jobs_new_worlds = int(opt.jobs) == 1
+		var jobs_on := false
+		if has_jobs:
+			load(hc_path).set("jobs_new_worlds", int(opt.jobs) == 1)
+			jobs_on = load(hc_path).get("jobs_new_worlds") == true   # read back: the CSAB line shows what really ran
 		var s = SimScript.new()
 		s.new_game(sd)
 		SimScript.citizens_new_worlds = false
-		load("res://sim/citizens/host_colony.gd").jobs_new_worlds = false
+		if has_jobs:
+			load(hc_path).set("jobs_new_worlds", false)
 		s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
 		var end: int = int(opt.minutes) * 60 * Defs.TICK_RATE
 		var step := PackedInt64Array()
@@ -41,8 +51,8 @@ func _init() -> void:
 		for q in 5:
 			top.append("%d@%d" % [worst[q][0], worst[q][1]])
 		var pop: int = s.colony.agents.size()
-		print("CSAB tag=%s seed=%d cit=%d step %s col %s top_col %s hash=%s pop=%d" % [opt.tag, sd, int(opt.cit),
-			_stats(step), _stats(col), " ".join(top), str(s.state_hash()), pop])
+		print("CSAB tag=%s seed=%d cit=%d jobs=%d step %s col %s top_col %s hash=%s pop=%d" % [opt.tag, sd,
+			int(opt.cit), int(jobs_on), _stats(step), _stats(col), " ".join(top), str(s.state_hash()), pop])
 	quit(0)
 
 func _stats(v: PackedInt64Array) -> String:
