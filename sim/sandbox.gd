@@ -281,6 +281,14 @@ static func econ_command(sim, cmd: Dictionary) -> String:
 		return why
 	if c.econ == null:
 		return "The town has no charter yet."
+	# v023-simfix: online, the lockstep stamps every player command with "by" = the sender's pid (net/lockstep.gd
+	# _run_bundle), but to econ "by" means "the official with this ROLE made it" (econ.apply_official sets it). A
+	# player's command is always the player's: hand econ a copy without "by" (Sim._apply already ran the player as
+	# the acting one). Single player never stamps "by", so the same dict goes through untouched. Officials call
+	# econ.apply_official directly and keep their role "by".
+	if cmd.has("by"):
+		cmd = cmd.duplicate()
+		cmd.erase("by")
 	return c.econ.apply_command(cmd, sim)
 
 ## Console cheats (Sim._cheat): sandbox [on|off], instant [on|off], unlockall (every tech + the charter), charter.

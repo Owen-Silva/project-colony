@@ -327,7 +327,7 @@ func accept_migrants(group: Dictionary) -> int:
 	# v0.2.3 transport (sim/transport/API.md 5): a colony with a harbour gets the group by ship (Transport.migrant_ship
 	# queues an arrival; ARRIVE_TICKS later Colony.ship_migrants lands them at the harbour). No harbour, or no ports at
 	# all (sim.transport null), and they walk in as before (same state, same hashes).
-	if n > 0 and _by_ship(c, n):
+	if n > 0 and _by_ship(c, n, nc, ne):
 		migrants_year += n
 		migrants_total += n
 		c._event(_ship_msg(group, n, from, c))
@@ -343,15 +343,7 @@ func accept_migrants(group: Dictionary) -> int:
 		if not c.world.passable(p.x, p.y):
 			continue
 		var a: Dictionary = c._new_agent(p)
-		var h := _roll_raw(SALT_AGE, int(a.id), t)
-		if placed < na:
-			pass                                  # arrival_fields already made an adult
-		elif placed < na + nc:
-			a.born = t - (h % ADULT_AGE_DAYS) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
-			a.ls = CHILD
-		else:
-			a.born = t - (ELDER_AGE_DAYS + h % (MIGRANT_ELDER_SPAN_DAYS + 1)) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
-			a.ls = ELDER
+		migrant_age(a, 0 if placed < na else (CHILD if placed < na + nc else ELDER), t)
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(goal.x, goal.y)}
 		c.agents.append(a)
 		if c.cit_host != null:   # citizens (lane cit1): the group is one new household (its first member founds it)
@@ -374,7 +366,8 @@ func accept_migrants(group: Dictionary) -> int:
 # --- Internals ---------------------------------------------------------------------------------
 
 ## v0.2.3 transport: true when the colony's sim has ports and a harbour took the group (Transport.migrant_ship).
-func _by_ship(c, n: int) -> bool:
+## v023-simfix: the group's children and elders ride along (nc, ne) and land as children and elders (Colony.ship_migrants).
+func _by_ship(c, n: int, nc: int, ne: int) -> bool:
 	var ph = c.get("port_host")
 	if ph == null:
 		return false
@@ -382,7 +375,21 @@ func _by_ship(c, n: int) -> bool:
 	var pid := _pid()
 	if tr == null or pid < 0:
 		return false
-	return bool(tr.migrant_ship(ph, pid, n))
+	return bool(tr.migrant_ship(ph, pid, n, nc, ne))
+
+## A newcomer's age (agent `a` just made by Colony._new_agent at tick t, an adult): stage 0 = stays an adult,
+## CHILD = a child under ADULT_AGE_DAYS, ELDER = ELDER_AGE_DAYS .. + MIGRANT_ELDER_SPAN_DAYS. Rolled from the agent id
+## and t, so the walking group (accept_migrants) and the ship group (Colony.ship_migrants) age people the same way.
+func migrant_age(a: Dictionary, stage: int, t: int) -> void:
+	if stage != CHILD and stage != ELDER:
+		return                                # arrival_fields already made an adult
+	var h := _roll_raw(SALT_AGE, int(a.id), t)
+	if stage == CHILD:
+		a.born = t - (h % ADULT_AGE_DAYS) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
+		a.ls = CHILD
+	else:
+		a.born = t - (ELDER_AGE_DAYS + h % (MIGRANT_ELDER_SPAN_DAYS + 1)) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
+		a.ls = ELDER
 
 ## "3 people from Eldoria are coming by ship, fleeing war." (the landing itself says "3 people arrived by ship.").
 func _ship_msg(group: Dictionary, n: int, from: int, c) -> String:
