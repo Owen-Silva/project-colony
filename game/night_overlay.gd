@@ -32,6 +32,15 @@ const LIT := {
 	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
 	"smelter":        Industry.LIGHTS["smelter"],          # stage 3: only while working (colony_view.industry.lit)
 	"coal_generator": Industry.LIGHTS["coal_generator"],   # stage 3: only while fuelled
+	# v0.2.3 modern industry (lane v023-art-ind values, registered by v023-art-civ): shine whenever the building is
+	# done (not gated by industry_view.lit(); kept OUT of Industry.LIGHTS on purpose).
+	"steel_mill": Industry.LIGHTS_MODERN["steel_mill"],
+	"refinery": Industry.LIGHTS_MODERN["refinery"],
+	"machine_shop": Industry.LIGHTS_MODERN["machine_shop"],
+	"engine_works": Industry.LIGHTS_MODERN["engine_works"],
+	"arms_factory": Industry.LIGHTS_MODERN["arms_factory"],
+	"vehicle_factory": Industry.LIGHTS_MODERN["vehicle_factory"],
+	"vehicle_depot": Industry.LIGHTS_MODERN["vehicle_depot"],
 }
 ## A burning building: [radius tiles added to half its size, strength, flicker]; light point = footprint centre.
 const FIRE_LIGHT := [2.0, 0.95, 0.16]
@@ -198,21 +207,30 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	var np: int = sim.players.size() if MeView.is_mp(sim) else 1   # MP: every colony's lights; N=1: sim.colony only
 	var ex = MeView.explore(sim, me) if np > 1 else null   # PvP fog: a rival's lights only on tiles I explored
 	var fme: int = me if me >= 0 and me < np else 0
+	# v023-art-civ: one pass over the buildings, bucketed by LIT kind (was one full pass per LIT kind; the 7 modern
+	# industry kinds would have made that 14 passes a frame). Same lights, same order (LIT order, then distance).
+	var by_kind := {}
+	for kind in LIT:
+		by_kind[kind] = []
+	for pid in np:
+		var mine: bool = np == 1 or pid == me
+		var fog: bool = np > 1 and pid != fme
+		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
+			if not b.done:
+				continue
+			var kind = b.kind
+			var bucket = by_kind.get(kind)
+			if bucket == null:
+				continue
+			if Industry.LIGHTS.has(kind) and (iv != null and not iv.lit(b.id) if mine else true):
+				continue     # works lights: only my colony's industry view knows (ids are per colony)
+			var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
+			var p: Vector2 = tl + (LIT[kind][3] as Vector2) * tpx
+			if view.has_point(p) and not (fog and not MeView.sees_built(ex, b.x + b.w / 2, b.y + b.h / 2)):
+				bucket.append(p)
 	for kind in LIT:
 		var spec: Array = LIT[kind]
-		var found: Array = []
-		for pid in np:
-			var mine: bool = np == 1 or pid == me
-			var fog: bool = np > 1 and pid != fme
-			for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
-				if not b.done or b.kind != kind:
-					continue
-				if Industry.LIGHTS.has(kind) and (iv != null and not iv.lit(b.id) if mine else true):
-					continue     # works lights: only my colony's industry view knows (ids are per colony)
-				var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
-				var p: Vector2 = tl + (spec[3] as Vector2) * tpx
-				if view.has_point(p) and not (fog and not MeView.sees_built(ex, b.x + b.w / 2, b.y + b.h / 2)):
-					found.append(p)
+		var found: Array = by_kind[kind]
 		found.sort_custom(func(a, b): return a.distance_squared_to(centre) < b.distance_squared_to(centre))
 		for p: Vector2 in found:
 			if out.size() >= MAX_LIGHTS - 1:
