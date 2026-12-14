@@ -14,6 +14,8 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const Transport = preload("res://sim/transport/transport.gd")
 const VesselLayer = preload("res://game/vessel_layer.gd")
 const VesselArt = preload("res://game/art/vessel_art.gd")
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 
 const VP := Vector2(960, 540)            # view in world px (1920x1080 at 2x)
 const BIG := Vector2(6000, 3000)
@@ -354,3 +356,54 @@ func test_placeholder_art_contract(t) -> void:
 		t.check(im.get_width() > 16 and im.get_size() == fl.get_size(), "kind %d: body and flag layers match" % kind)
 		t.check(Rect2i(Vector2i.ZERO, im.get_size()).has_point(org), "kind %d: anchor inside the drawing" % kind)
 		t.check(not im.is_invisible(), "kind %d: something drawn" % kind)
+
+## v0.2.3 int (2a): the in-game path. A real Sim (new_game) owns the Transport on sim.transport (API.md 1); the layer
+## reads it with no transport_override, sim.step() moves it, and an empty one leaves the hash and the save alone.
+func test_real_sim_path(t) -> void:
+	VesselLayer.transport_override = null
+	var s = Sim.new()
+	s.new_game(4242)
+	var h0: int = s.state_hash()
+	t.check(s.transport == null and VesselLayer.transport_of(s) == null, "new game: no sim.transport, the layer sees none")
+	s.transport = Transport.new()
+	t.check(s.state_hash() == h0 and not s.to_dict().has("transport"), "an empty sim.transport: same hash, no save key")
+	var tr = s.transport
+	var home: Vector2i = s.players[0].colony.home
+	var a: int = tr.add_port(s, 0, DT.P_DOCK, 1, home + Vector2i(4, 0), home + Vector2i(3, 0))
+	var b: int = tr.add_port(s, 0, DT.P_DOCK, 2, home + Vector2i(16, 0), home + Vector2i(15, 0))
+	var hb: int = tr.add_port(s, 0, DT.P_HARBOUR, 3, home + Vector2i(4, 6), home + Vector2i(3, 6))
+	t.check(s.state_hash() != h0 and s.to_dict().has("transport"), "a port: hashed and saved")
+	var v := Vessel.make(tr._new_id(), 0, DT.V_BARGE, 0, a, tr.ports[a].berth, int(s.tick))
+	v.pts = [tr.ports[a].berth, tr.ports[b].berth]
+	v.st = Vessel.ST_SAILING
+	v.to = b
+	v.t0 = int(s.tick)
+	v.t1 = int(v.t0) + Vessel.leg_ticks(v)
+	tr.vessels[int(v.id)] = v
+	var aid: int = tr._new_id()
+	tr.arrivals.append({"id": aid, "pid": 0, "n": 3, "port": hb, "tile": tr.ports[hb].land, "t1": int(s.tick) + 30})
+	tr._refresh_due()
+	var m := _make(t, s, 0)
+	var layer = m[0]
+	_go(layer, Vector2(home) + Vector2(10, 3), BIG)
+	t.check(VesselLayer.transport_of(s) == tr, "the layer reads sim.transport (no override)")
+	t.check(layer.shown(int(v.id)), "a sailing barge on the real sim is drawn")
+	t.check(layer.shown(-aid), "a migrant ship coming in on the real sim is drawn")
+	var n0: Node2D = layer.node_of(int(v.id))
+	var x0: float = n0.position.x if n0 != null else 0.0
+	for i in 31:
+		s.step()
+	_go(layer, Vector2(home) + Vector2(10, 3), BIG)
+	var n1: Node2D = layer.node_of(int(v.id))
+	t.check(n1 != null and n1.position.x > x0 + float(Defs.TILE_PX), "sim.step sails the barge east (x %.0f -> %.0f)" % [
+		x0, n1.position.x if n1 != null else -1.0])
+	t.check(not layer.shown(-aid) and tr.arrivals.is_empty(), "sim.step lands the migrant ship (t1 reached)")
+	var mig := false
+	for e in tr.take_sim_events():
+		mig = mig or (str(e.get("k", "")) == "migrants" and int(e.get("n", 0)) == 3)
+	t.check(mig, "the landing raised the migrants sim event")
+	var q = Sim.new()
+	var err: String = SaveSystem.from_json(SaveSystem.to_json(s, 1), q)
+	t.check(err == "" and q.transport != null and q.transport.vessels.size() == 1 and q.state_hash() == s.state_hash(),
+		"save + load keeps sim.transport (err '%s', same hash)" % err)
+	_done(m)

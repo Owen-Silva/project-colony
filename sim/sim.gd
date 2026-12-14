@@ -32,6 +32,7 @@ const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.m
 const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote: the multiplayer night skip
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
+const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
 ## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): world gens. 1 = the original worlds (frozen forever), 2 = biome worlds.
 ## A world keeps the gen it was made with for life (saved as "gen"; a save with no "gen" is gen 1). GEN_GAME is the gen
@@ -130,6 +131,9 @@ var _walls_on := false                    # army wave 1: some colony has a wall 
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
 var _bail_wait := false                   # v0.2.1 L5: a crewed player vehicle died this tick (never saved: cleared the same tick)
 var letters = null                        # lane letters: sim/letters.gd; null = no letter ever = unsaved, unhashed, never ticked
+## v0.2.3 transport (sim/transport/API.md 1, read by game/vessel_layer.gd): null = no port ever = unsaved, unhashed,
+## never ticked, so games without one keep their hashes. Ports, lines and sim events (API.md 3, 5) are lane D.
+var transport = null
 var sleep_ready := {}                     # lane v021-sleepvote (sim/sleep_vote.gd): pid -> hero hp; empty = unsaved, unhashed, never ticked
 var sleeping := false                     # ... every online player is ready: a lockstep turn steps turn_steps() ticks
 var sleep_note := ""                      # ... why the world last woke (view only: never saved or hashed)
@@ -450,6 +454,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 
 func _reset_survival() -> void:
 	letters = null   # lane letters
+	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
 	storm_t = 0
@@ -1264,6 +1269,7 @@ func _step_multi() -> void:
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
+	if transport != null and tick >= transport.next_due: transport.step(self)   # v0.2.3 transport (API.md 1)
 	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote: dawn, hurt, left, joined
 	tick += 1
 
@@ -1375,6 +1381,7 @@ func step() -> void:
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
 	# fields until then (net/MP_CONTRACT.md, changes 11).
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters
+	if transport != null and tick >= transport.next_due: transport.step(self)   # v0.2.3 transport (API.md 1)
 	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote (never in single player)
 	tick += 1
 
@@ -2332,6 +2339,8 @@ func state_array() -> Array:
 			a.append(player_state(i))
 	if letters != null and letters.has_state():
 		a.append(letters.canonical())   # lane letters: only once a letter exists (older hashes unchanged)
+	if transport != null and transport.has_state():
+		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if not sleep_ready.is_empty():
 		a.append(SleepVote.canonical(self))   # lane v021-sleepvote: only while someone is ready
 	return a
@@ -2447,6 +2456,8 @@ func to_dict() -> Dictionary:
 		d["biomes"] = world.biome_set().hex_encode()
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
+	if transport != null and transport.has_state():
+		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if not sleep_ready.is_empty():
 		d["sleep"] = SleepVote.to_save(self)   # lane v021-sleepvote (optional key: absent = nobody ready)
 	return d
@@ -2585,6 +2596,9 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("letters")) == TYPE_DICTIONARY:   # lane letters: after every colony (couriers counted back in)
 		letters = Letters.new()
 		letters.from_dict(self, d["letters"])
+	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
+		transport = Transport.new()
+		transport.from_dict(self, d["transport"])
 	SleepVote.from_save(self, d.get("sleep"))   # lane v021-sleepvote (absent = awake, nobody ready)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
