@@ -58,6 +58,8 @@ var glow_count := 0               # stage 3 glow sprites drawn last frame (debug
 var _t := 0.0
 var _glow_root: Node2D            # world-space glow sprites over the grade (canvas transform copied per frame)
 var _glows: Array = []            # pooled Sprite2D
+var _port_found: Array[Vector4] = []   # pooled: the port lamps in view this frame (v0.2.3 transport)
+var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
 
 func setup(_world_root: Node2D, _mode: String = "") -> void:
@@ -249,23 +251,29 @@ func _port_lights(main, out: Array, view: Rect2, centre: Vector2, tpx: float) ->
 	if pv == null or pv.is_empty() or dk <= 0.001 or out.size() >= MAX_LIGHTS - 1:
 		return
 	var xf: Transform2D = main.get_viewport().get_canvas_transform()
-	var found: Array = []
+	# pooled list; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
+	_port_found.clear()
 	for id in pv:
 		for l: Array in pv[id].lamps:
 			var host = l[0]
-			if not is_instance_valid(host) or not host.is_visible_in_tree():
+			if not is_instance_valid(host):
 				continue
 			var p: Vector2 = xf * (host.global_position + (l[1] as Vector2))
-			if view.has_point(p):
-				found.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
-	found.sort_custom(func(a: Vector4, b: Vector4): return Vector2(a.x, a.y).distance_squared_to(centre) < Vector2(b.x, b.y).distance_squared_to(centre))
+			if view.has_point(p) and host.is_visible_in_tree():
+				_port_found.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
+	if _port_found.size() > mini(PORT_LIGHTS, MAX_LIGHTS - 1 - out.size()):
+		_port_centre = centre
+		_port_found.sort_custom(_nearer_centre)
 	var k := 0
-	for l: Vector4 in found:
+	for l: Vector4 in _port_found:
 		if k >= PORT_LIGHTS or out.size() >= MAX_LIGHTS - 1:
 			break
 		var fl := 0.04 * sin(_t * 7.0 + k * 2.3)
 		out.append(Vector4(l.x, l.y, l.z * (1.0 + fl), clampf(l.w * (1.0 + fl), 0.0, 1.0)))
 		k += 1
+
+func _nearer_centre(a: Vector4, b: Vector4) -> bool:
+	return Vector2(a.x, a.y).distance_squared_to(_port_centre) < Vector2(b.x, b.y).distance_squared_to(_port_centre)
 
 ## colony_view's finished ports (port_views: id -> {"glows", "lamps"}) or null (no colony view: art sample, tools).
 static func _ports(main):
@@ -308,10 +316,10 @@ func _update_glows(main, iv, visible_now: bool) -> void:
 					var host = g[0]
 					if bool(g[2]) and not blink_on:
 						continue
-					if not is_instance_valid(host) or not host.is_visible_in_tree():
+					if not is_instance_valid(host):
 						continue
 					var gp: Vector2 = host.global_position
-					if view.has_point(xf * gp):
+					if view.has_point(xf * gp) and host.is_visible_in_tree():
 						n = _glow_at(n, art, gp, g[1], a)
 	for j in range(n, _glows.size()):
 		_glows[j].visible = false

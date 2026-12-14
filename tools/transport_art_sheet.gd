@@ -242,6 +242,11 @@ func _ports() -> void:
 		dock.append(_port_cell("dock", sd, f, PIDS[sd % 2]))
 		harb.append(_port_cell("harbour", sd, FAMS[(sd + 1) % 2], PIDS[(sd + 1) % 2]))
 	var air := _port_cell("airport", 1, FAMS[0], PIDS[0])
+	# grass for the slot right of the docks (dock cells are narrower than harbour cells), so the sheet has no hole
+	var d0: Image = dock[0]["day"]
+	var h0: Image = harb[0]["day"]
+	var gap_day := _ground(4 * (h0.get_width() - d0.get_width()) / TS, d0.get_height() / TS, func(_c: int, _r: int) -> bool: return false)
+	var gap := {"day": gap_day, "night": _night(gap_day, [], Image.create(gap_day.get_width(), gap_day.get_height(), false, Image.FORMAT_RGBA8))}
 	for mode: String in ["day", "night"]:
 		var dw: int = (dock[0][mode] as Image).get_width()
 		var hw: int = (harb[0][mode] as Image).get_width()
@@ -253,6 +258,7 @@ func _ports() -> void:
 		for i in 4:
 			_blit(ov, dock[i][mode], Vector2i(i * dw, 0))
 			_blit(ov, harb[i][mode], Vector2i(i * hw, dh))
+		_blit(ov, gap[mode], Vector2i(4 * dw, 0))
 		_blit(ov, aim, Vector2i(4 * hw, 0))
 		_save(ov, "ports_1x_" + mode)
 		_save(Px.scaled(_sheet(dock, 2, dw, dh, mode), 3), "dock_3x_" + mode)

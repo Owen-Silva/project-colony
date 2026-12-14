@@ -284,9 +284,9 @@ static func _airport_ground(lay: Dictionary) -> Image:
 	Px.rect(l, ap.position.x, ap.position.y, ap.size.x, 1, PAX[3])
 	Px.rect(l, ap.position.x, ap.position.y, 1, ap.size.y, PAX[3])
 	# taxi strip from the runway end down to the stand, yellow lead-in line, stop bar
-	Px.rect(l, o.x - 22, ap.position.y, 44, 58, P.GRAVEL[1])
-	Px.rect(l, o.x - 20, ap.position.y, 1, 58, PAX[2])
-	Px.rect(l, o.x + 19, ap.position.y, 1, 58, PAX[2])
+	Px.rect(l, o.x - 12, ap.position.y, 24, 58, P.GRAVEL[1])
+	Px.rect(l, o.x - 10, ap.position.y, 1, 58, PAX[2])
+	Px.rect(l, o.x + 9, ap.position.y, 1, 58, PAX[2])
 	Px.rect(l, o.x - 1, ap.position.y, 2, 82, P.BRASS[3])
 	Px.rect(l, o.x - 11, ap.position.y + 84, 22, 2, P.BRASS[3])
 	Px.rect(l, o.x - 11, ap.position.y + 86, 22, 1, P.BRASS[1])
