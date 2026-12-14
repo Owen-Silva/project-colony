@@ -47,6 +47,16 @@ const LIGHTS := {
 	"smelter": [2.6, 0.75, 0.10, Vector2(1.0, 1.6)],
 	"coal_generator": [1.8, 0.5, 0.06, Vector2(1.4, 1.8)],
 }
+## v0.2.3 modern industry lights, same LIT format. Kept apart from LIGHTS on purpose: night_overlay gates
+## LIGHTS kinds by industry_view.lit() (powered generators only), while these shine whenever the building
+## is done. night_overlay.LIT registers each as `"<kind>": Industry.LIGHTS_MODERN["<kind>"]`.
+const LIGHTS_MODERN := {
+	"steel_mill": [2.4, 0.7, 0.10, Vector2(0.9, 2.3)],
+	"refinery": [2.6, 0.6, 0.14, Vector2(2.65, -0.6)],
+}
+## Redrawn (modern) kinds whose lit glass registers a night window band (s.windows).
+const MODERN_WINDOWS := ["coal_generator", "machine_shop", "steel_mill", "refinery", "engine_works",
+		"arms_factory", "vehicle_factory", "vehicle_depot"]
 
 static func build(s, seed: int) -> void:
 	B._add(s, "building/research_hut", _research_hut(seed), 2, 2, B.R2, 32)
@@ -61,7 +71,9 @@ static func build(s, seed: int) -> void:
 	B._add(s, "building/wind_turbine", _wind_turbine(seed), 1, 1, R_TURB, 10)
 	B._add(s, "building/power_pole", _power_pole(seed), 1, 1, R_POLE, 6)
 	B._add(s, "building/well", _well(seed), 1, 1, R_WELL, 14)
-	s.add_anim("fx/turbine_rotor", _rotor_frames(), 8.0, true, Vector2i(16, 16))
+	s.add_anim("fx/turbine_rotor", _rotor_frames(), 8.0, true, Vector2i(24, 24))
+	for k in ["machine_shop", "coal_generator"]:
+		_windows(s, k)
 	s.add("fx/ore_pile/iron", _ore_pile(_iron_ramp(), P.ROOF[3], seed + 1), Vector2i(11, 12))
 	s.add("fx/ore_pile/coal", _ore_pile(_coal_ramp(), P.METAL[3], seed + 2, P.INK), Vector2i(11, 12))
 
@@ -720,14 +732,97 @@ static func _hvac(im: Image, x: int, y: int, w: int, h: int) -> void:
 	Px.rect(l, x, y + h - 2, w, 2, P.METAL[2])
 	B._stamp(im, l)
 
-## Steel flag pole: pale steel tube with a ball finial (the flag hangs off FLAG_POLE + FLAG_HOIST).
-## (x, top) = finial top-left (3 px wide), the tube runs down to foot_y.
-static func _steel_pole(im: Image, x: int, top: int, foot_y: int) -> void:
+## Steel flag pole for the modern workshops: same geometry as _pole (two 1 px columns from FLAG_POLE[kind]
+## down to foot_y, a 2 x 2 knob above), in pale steel with a bright finial.
+static func _pole_steel(im: Image, o: Vector2i, kind: String, foot_y: int) -> void:
+	var t: Vector2i = o + FLAG_POLE[kind]
 	var l := B._lay(im)
-	Px.rect(l, x + 1, top + 2, 2, foot_y - top - 2, P.METAL[3])
-	Px.rect(l, x + 1, top + 2, 1, foot_y - top - 2, P.METAL[4])
-	Px.rect(l, x, top, 3, 2, P.METAL[4])
-	Px.put(l, x + 2, top + 1, P.METAL[2])
+	Px.rect(l, t.x - 1, t.y, 1, foot_y - t.y, P.METAL[4])
+	Px.rect(l, t.x, t.y, 1, foot_y - t.y, P.METAL[2])
+	Px.rect(l, t.x - 1, t.y - 2, 2, 2, P.METAL[4])
+	Px.put(l, t.x, t.y - 1, P.METAL[3])
+	B._stamp(im, l)
+
+## Tapered upright shell (furnace, tower): rows from y0 to y1, radius r0 -> r1, column-shaded with `ramp`;
+## rows inside any [ya, yb) of `bands` use `bramp` instead (painted rings follow the taper).
+static func _taper(im: Image, cx: float, y0: int, y1: int, r0: float, r1: float, ramp: Array, bands: Array = [], bramp: Array = []) -> void:
+	for y in range(y0, y1):
+		var r := lerpf(r0, r1, float(y - y0) / maxf(1.0, float(y1 - y0 - 1)))
+		var rp: Array = ramp
+		for b: Array in bands:
+			if y >= b[0] and y < b[1]:
+				rp = bramp
+		var n := rp.size()
+		for x in range(int(round(cx - r)), int(round(cx + r))):
+			var t := (x + 0.5 - (cx - r)) / (2.0 * r)
+			var k := n - 1 if t < 0.26 else (n - 2 if t < 0.66 else (n - 3 if t < 0.9 else n - 4))
+			Px.put(im, x, y, rp[k])
+
+## Red-and-white banded concrete stack: (x, top) = shaft top-left, w x h; steel cap with a dark mouth.
+static func _band_stack(im: Image, x: int, top: int, w: int, h: int) -> void:
+	var l := B._lay(im)
+	_cyl(l, x, top, w, h, _conc())
+	for by in [top + 2, top + 12]:
+		_cyl(l, x, by, w, 5, P.ROOF)
+	for ly in range(top + 22, top + h, 9):
+		Px.rect(l, x, ly, w, 1, P.GRAVEL[3])
+	B._stamp(im, l)
+	var c := B._lay(im)
+	B._box(c, x - 1, top - 4, w + 2, 5, P.METAL[4], P.METAL[3], P.METAL[2])
+	Px.rect(c, x, top - 4, w, 1, P.INK_SOFT)
+	B._stamp(im, c)
+
+## Horizontal pipe 3 px thick in a ramp (>= 4 steps): lit top, body, shaded underside.
+static func _pipe_h(im: Image, x: int, y: int, w: int, ramp: Array = P.METAL) -> void:
+	var n := ramp.size()
+	Px.rect(im, x, y, w, 1, ramp[n - 1])
+	Px.rect(im, x, y + 1, w, 1, ramp[n - 2])
+	Px.rect(im, x, y + 2, w, 1, ramp[n - 3])
+
+## Upright storage tank in 3/4 view: (cx, ty) = centre of the roof ellipse, rx = radius, h = wall height.
+## Wall column-shaded in `ramp`; an accent band (4-step ramp) `bh` px tall at band_y follows the front curve.
+static func _tank(im: Image, cx: float, ty: float, rx: float, h: float, ramp: Array, band: Array, band_y: float, bh: int) -> void:
+	var l := B._lay(im)
+	var ry := maxf(2.0, rx * 0.42)
+	var n := ramp.size()
+	var nb := band.size()
+	for xi in range(int(floor(cx - rx)), int(ceil(cx + rx))):
+		var u := (xi + 0.5 - cx) / rx
+		if absf(u) >= 1.0:
+			continue
+		var arc := ry * sqrt(1.0 - u * u)
+		var t := (u + 1.0) * 0.5
+		var k := 3 if t < 0.26 else (2 if t < 0.66 else (1 if t < 0.9 else 0))
+		var y0 := int(round(ty))
+		var y1 := int(round(ty + h + arc))
+		Px.rect(l, xi, y0, 1, y1 - y0 + 1, ramp[n - 4 + k])
+		Px.put(l, xi, y1, ramp[n - 4])
+		if nb >= 4 and bh > 0:
+			Px.rect(l, xi, int(round(band_y + arc)), 1, bh, band[nb - 4 + k])
+	Px.ellipse(l, cx, ty, rx - 0.3, ry, P.GRAVEL[3])
+	Px.ellipse(l, cx - rx * 0.12, ty - ry * 0.12, rx * 0.84, ry * 0.78, ramp[n - 2])
+	Px.ellipse(l, cx - rx * 0.3, ty - ry * 0.3, rx * 0.45, ry * 0.4, ramp[n - 1])
+	B._stamp(im, l)
+
+## Distillation column: white cylinder centred on cx (w wide) from a domed cap at `top` down to y1, one accent
+## band under the cap, walkway rings with railings every 20 px and a ladder up the lit side.
+static func _column(im: Image, cx: int, top: int, w: int, y1: int, band: Array) -> void:
+	var l := B._lay(im)
+	var x := cx - w / 2
+	Px.ellipse(l, x + w * 0.5, top + 3.0, w * 0.5, 3.0, P.WOOL[2])
+	Px.ellipse(l, x + w * 0.5 - 1.0, top + 2.5, w * 0.5 - 2.0, 1.8, P.WOOL[3])
+	_cyl(l, x, top + 3, w, y1 - top - 3, _conc())
+	_cyl(l, x, top + 8, w, 3, band)
+	Px.rect(l, x + 1, top + 14, 1, y1 - top - 14, P.METAL[2])
+	Px.rect(l, x + 3, top + 14, 1, y1 - top - 14, P.METAL[2])
+	for ly in range(top + 15, y1, 3):
+		Px.put(l, x + 2, ly, P.METAL[2])
+	for ry in range(top + 22, y1 - 8, 20):
+		Px.rect(l, x - 2, ry - 3, w + 4, 1, P.METAL[2])
+		for px in range(x - 2, x + w + 2, 3):
+			Px.rect(l, px, ry - 3, 1, 3, P.METAL[2])
+		Px.rect(l, x - 2, ry, w + 4, 1, P.METAL[4])
+		Px.rect(l, x - 2, ry + 1, w + 4, 1, P.METAL[2])
 	B._stamp(im, l)
 
 # --- Coal generator (2x2) ------------------------------------------------------------------------------
@@ -1056,6 +1151,17 @@ static func build_workshops(s, seed: int) -> void:
 		B._add(s, "building/" + kind, im, w, h, rise, 14 + 12 * h)
 		if res.size() > 1:
 			s.add("building/" + kind + ".glow", _glow(im, res[1]), B._origin(w, h, rise))
+		_windows(s, kind)
+	B._add(s, "building/oil_pump", _oil_pump(seed), 2, 2, B.R2, 30)
+
+## Night window band (bbox of the lit FIRE glass) for a redrawn kind, if it has lit glass.
+static func _windows(s, kind: String) -> void:
+	var name := "building/" + kind
+	if not MODERN_WINDOWS.has(kind) or not s.images.has(name):
+		return
+	var r: Rect2i = B._window_band(s.images[name], s.origins[name])
+	if r.size.x > 0 and r.size.y > 0:
+		s.windows[name] = r
 
 ## [image] or [image, emissive layer] for one workshop kind (not yet outlined; B._add does that).
 static func _workshop(kind: String, seed: int) -> Array:
@@ -1554,202 +1660,298 @@ static func _arsenal(seed: int) -> Image:
 
 # --- Steel mill (3x3) ------------------------------------------------------------------------------------
 
-## Steel mill: a tall tapering brick blast furnace (iron bands, charging platform, gooseneck to the stack)
-## with a glowing tap hole and a molten runnel, two tall brick chimneys, a brick casting shed under iron with
-## a glowing door, a tilting converter spitting sparks and a stack of iron ingots. Returns [image, emissive].
+## Steel mill (modern): a pale ribbed melt shop under a flat red-trimmed roof with a glazed clerestory, its big
+## bay open on a glowing pour under a yellow crane girder; beside it a white blast furnace banded in red, with
+## a crown of uptake pipes, a downcomer to the dust catcher and a cast house whose tap hole runs into a ladle;
+## two tall red-and-white stacks behind and steel coils on the apron. Returns [image, emissive].
 static func _steel_mill(seed: int) -> Array:
-	var r := Px.rng(seed, 280)
 	var rise: int = WORKSHOP_SPEC["steel_mill"][2]
-	var im := B._canvas(3, 3, rise)          # 104 x 153, footprint rows 56..151, origin (52, 151)
+	var im := B._canvas(3, 3, rise)          # 104 x 153, origin (52, 151)
 	var o := B._origin(3, 3, rise)
 	var em := B._lay(im)
 	var full := Rect2i(Vector2i.ZERO, im.get_size())
-	_pole(im, o, "steel_mill", 96)           # pole top (12, 24)
-	_stack(im, 36, 16, 9, 84, seed + 281)    # left chimney, cap y 12
-	_stack(im, 90, 8, 9, 80, seed + 282)     # right chimney, cap y 4
-	# blast furnace: tapering brick tower, darker right flank, iron bands
-	var bf := B._lay(im)
-	_brick_poly(bf, B._pv([57, 42, 79, 42, 88, 146, 49, 146]), Px.rng(seed, 283), P.ROOF)
-	_brick_poly(bf, B._pv([73, 42, 79, 42, 88, 146, 80, 146]), Px.rng(seed, 284), _brick_dark())
-	Px.line(bf, 57, 42, 49, 145, P.ROOF[3])
-	for by: int in [62, 84, 106, 126]:
-		var f := (by - 42) / 104.0
-		var xl := roundi(57 - 8 * f)
-		var xr := roundi(79 + 9 * f)
-		Px.rect(bf, xl, by, xr - xl, 3, P.METAL[1])
-		Px.rect(bf, xl, by, xr - xl, 1, P.METAL[3])
-	B._stamp(im, bf)
-	# charging platform + gooseneck flue to the right chimney
-	var gp := B._lay(im)
-	Px.rect(gp, 76, 24, 3, 16, P.METAL[2])
-	Px.rect(gp, 76, 24, 1, 16, P.METAL[3])
-	Px.rect(gp, 76, 24, 15, 3, P.METAL[2])
-	Px.rect(gp, 76, 24, 15, 1, P.METAL[3])
-	B._stamp(im, gp)
-	var pf := B._lay(im)
-	B._box(pf, 53, 38, 30, 4, P.METAL[3], P.METAL[2], P.METAL[1])
-	for px in [54, 60, 66, 72, 78, 81]:
-		Px.rect(pf, px, 33, 1, 5, P.METAL[1])
-	Px.rect(pf, 54, 33, 28, 1, P.METAL[2])
-	B._stamp(im, pf)
-	# tap hole (glowing arch) at the furnace foot
-	var th := B._lay(im)
-	Px.ellipse(th, 67.5, 132.0, 7.0, 7.0, P.STONE[3])
-	Px.rect(th, 60, 132, 16, 14, P.STONE[2])
-	B._stamp(im, th)
-	var gl := B._lay(im)
-	Px.ellipse(gl, 67.5, 133.0, 5.0, 5.0, P.FIRE[2])
-	Px.rect(gl, 62, 133, 12, 13, P.FIRE[2])
-	Px.rect(gl, 64, 134, 8, 12, P.FIRE[3])
-	Px.rect(gl, 66, 137, 4, 9, P.FIRE[4])
-	# molten runnel across the yard
-	Px.poly(gl, B._pv([62, 146, 74, 146, 72, 150, 52, 150, 54, 148]), P.FIRE[2])
-	Px.line(gl, 56, 148, 71, 147, P.FIRE[4])
-	im.blend_rect(gl, full, Vector2i.ZERO)
-	em.blend_rect(gl, full, Vector2i.ZERO)
-	# casting shed: iron roof, brick walls, glowing doorway
-	_iron_roof(im, 10, 42, 92, 3, 50, 111)
-	var sh := B._lay(im)
-	B._masonry(sh, 5, 111, 44, 34, r, 4, P.ROOF)
-	Px.rect(sh, 5, 111, 44, 1, P.ROOF[3])
-	B._stone_course(sh, 4, 145, 46, 6, r)
-	Px.rect(sh, 15, 120, 22, 25, P.INK_SOFT)
-	B._stamp(im, sh)
-	var dg := B._lay(im)
-	Px.rect(dg, 16, 125, 20, 20, P.FIRE[1])
-	Px.rect(dg, 18, 133, 16, 12, P.FIRE[2])
-	Px.rect(dg, 22, 139, 8, 6, P.FIRE[3])
-	im.blend_rect(dg, full, Vector2i.ZERO)
-	em.blend_rect(dg, full, Vector2i.ZERO)
-	var lt := B._lay(im)
-	B._box(lt, 13, 117, 26, 3, P.STONE[4], P.STONE[3], P.STONE[1])
-	B._stamp(im, lt)
-	# converter: pear-shaped iron vessel on trunnions, mouth tipped toward the viewer-left, glowing
-	var cs := B._lay(im)
-	Px.rect(cs, 84, 128, 2, 23, P.METAL[1])
-	Px.rect(cs, 99, 128, 2, 23, P.METAL[1])
-	Px.rect(cs, 83, 128, 19, 3, P.METAL[2])
-	Px.rect(cs, 83, 128, 19, 1, P.METAL[3])
-	B._stamp(im, cs)
-	var cv := B._lay(im)
-	Px.shaded_ellipse(cv, 92.5, 134.0, 7.5, 10.0, P.METAL, 1, 3)
-	Px.poly(cv, B._pv([86, 127, 90, 119, 96, 121, 97, 126]), P.METAL[2])
-	Px.rect(cv, 85, 138, 15, 2, P.METAL[0])
-	B._stamp(im, cv)
-	var cm := B._lay(im)
-	Px.ellipse(cm, 92.5, 120.0, 3.5, 2.0, P.FIRE[3])
-	Px.put(cm, 92, 120, P.FIRE[4])
-	for sp in [Vector2i(90, 116), Vector2i(88, 113), Vector2i(94, 115), Vector2i(86, 110), Vector2i(92, 111)]:
-		Px.put(cm, sp.x, sp.y, P.FIRE[4] if sp.y > 112 else P.FIRE[3])
-	im.blend_rect(cm, full, Vector2i.ZERO)
-	em.blend_rect(cm, full, Vector2i.ZERO)
-	# ingot stack (front left-middle): 3-2-1, each bar outlined
-	for ig in [[30, 147], [38, 147], [46, 147], [34, 144], [42, 144], [38, 141]]:
-		var bar := B._lay(im)
-		Px.rect(bar, ig[0], ig[1], 7, 3, P.METAL[2])
-		Px.rect(bar, ig[0], ig[1], 7, 1, P.METAL[3])
-		Px.rect(bar, ig[0] + 5, ig[1], 2, 3, P.METAL[1])
-		B._stamp(im, bar)
+	# twin stacks behind the melt shop, flag pole at the back left
+	_band_stack(im, 28, 10, 8, 56)
+	_band_stack(im, 40, 18, 8, 48)
+	_pole_steel(im, o, "steel_mill", 64)     # pole top (12, 24)
+	# blast furnace crown: two uptakes, header, bleeder; downcomer to the dust catcher on the right
+	var cr := B._lay(im)
+	_cyl(cr, 73, 18, 3, 18, P.METAL)
+	_cyl(cr, 85, 18, 3, 18, P.METAL)
+	B._box(cr, 71, 15, 19, 5, P.METAL[4], P.METAL[3], P.METAL[2])
+	_cyl(cr, 79, 8, 3, 7, P.METAL)
+	B._box(cr, 78, 6, 5, 3, P.METAL[4], P.METAL[3], P.METAL[2])
+	Px.line(cr, 89, 17, 95, 25, P.METAL[3], 3)
+	_cyl(cr, 94, 25, 4, 66, P.METAL)
+	B._stamp(im, cr)
+	# furnace shell: steel throat, tapered white shell with red bands, two walkway rings
+	var fs := B._lay(im)
+	_taper(fs, 80.0, 32, 42, 6.0, 7.0, P.METAL)
+	_taper(fs, 80.0, 42, 112, 9.0, 12.5, _conc(), [[50, 54], [74, 78]], P.ROOF)
+	for ring: Array in [[60, 14], [94, 15]]:
+		var ry: int = ring[0]
+		var hw: int = ring[1]
+		Px.rect(fs, 80 - hw, ry - 3, hw * 2, 1, P.METAL[2])
+		for px in range(80 - hw, 80 + hw, 3):
+			Px.rect(fs, px, ry - 3, 1, 3, P.METAL[2])
+		Px.rect(fs, 80 - hw, ry, hw * 2, 1, P.METAL[4])
+		Px.rect(fs, 80 - hw, ry + 1, hw * 2, 1, P.METAL[2])
+	B._stamp(im, fs)
+	# dust catcher: white drum with a domed top and a cone hopper
+	var dc := B._lay(im)
+	_cyl(dc, 89, 88, 11, 16, _conc())
+	Px.ellipse(dc, 94.5, 88.0, 5.5, 2.2, P.WOOL[3])
+	Px.poly(dc, B._pv([89, 104, 100, 104, 96, 111, 93, 111]), P.GRAVEL[3])
+	Px.rect(dc, 89, 92, 11, 2, P.ROOF[2])
+	B._stamp(im, dc)
+	# melt shop: flat roof (red fascia), clerestory monitor, rooftop plant
+	var rf := B._lay(im)
+	_roof_flat(rf, 5, 62, 58, 26, P.ROOF)
+	B._stamp(im, rf)
+	var mo := B._lay(im)
+	B._box(mo, 11, 63, 46, 6, P.WOOL[3], P.WOOL[2], P.GRAVEL[3])
+	_glass(mo, 12, 70, 44, 4, 6, 0.35, seed + 7)
+	B._stamp(im, mo)
+	_hvac(im, 14, 77, 11, 6)
+	_hvac(im, 42, 77, 11, 6)
+	# melt shop wall: pale cladding, glass band, open bay with the pour
+	var wl := B._lay(im)
+	_clad(wl, 6, 88, 56, 54)
+	_glass(wl, 9, 92, 50, 5, 5, 0.45, seed + 3)
+	Px.rect(wl, 21, 104, 24, 4, P.METAL[2])
+	Px.rect(wl, 21, 104, 24, 1, P.METAL[4])
+	Px.rect(wl, 21, 105, 24, 1, P.METAL[3])
+	Px.rect(wl, 22, 108, 22, 34, P.METAL[1])
+	Px.rect(wl, 24, 110, 18, 32, P.INK)
+	Px.rect(wl, 24, 111, 18, 2, P.BRASS[3])            # crane girder
+	Px.rect(wl, 24, 113, 18, 1, P.INK_SOFT)
+	Px.rect(wl, 30, 113, 1, 3, P.METAL[2])             # hook cables
+	Px.rect(wl, 36, 113, 1, 3, P.METAL[2])
+	Px.poly(wl, B._pv([27, 116, 38, 116, 37, 123, 29, 124]), P.METAL[1])   # tilted ladle
+	Px.rect(wl, 27, 116, 11, 1, P.METAL[2])
+	var pour := B._lay(im)
+	Px.ellipse(pour, 33.0, 137.0, 8.5, 4.5, P.FIRE[1])
+	Px.ellipse(pour, 33.0, 137.5, 6.0, 3.0, P.FIRE[2])
+	Px.rect(pour, 34, 117, 4, 1, P.FIRE[3])            # molten lip
+	Px.rect(pour, 33, 118, 2, 18, P.FIRE[3])           # stream
+	Px.rect(pour, 33, 118, 1, 18, P.FIRE[4])
+	Px.ellipse(pour, 33.5, 137.5, 3.5, 1.6, P.FIRE[3])
+	Px.rect(pour, 32, 137, 3, 1, P.FIRE[4])
+	for sp: Array in [[28, 131], [39, 130], [26, 135], [41, 134], [30, 128], [37, 127]]:
+		Px.put(pour, sp[0], sp[1], P.FIRE[4])
+	wl.blend_rect(pour, full, Vector2i.ZERO)
+	em.blend_rect(pour, full, Vector2i.ZERO)
+	_hazard(wl, 19, 134, 2, 7)
+	_hazard(wl, 45, 134, 2, 7)
+	B._stamp(im, wl)
+	# cast house at the furnace foot: red-trimmed roof, pale wall, glowing tap hole
+	var chr := B._lay(im)
+	_roof_flat(chr, 62, 108, 38, 10, P.ROOF)
+	B._stamp(im, chr)
+	var ch := B._lay(im)
+	_clad(ch, 63, 118, 36, 24)
+	_glass(ch, 88, 122, 8, 4, 4, 0.5, seed + 9)
+	Px.rect(ch, 69, 124, 17, 18, P.METAL[1])
+	Px.rect(ch, 71, 126, 13, 16, P.INK)
+	var tap := B._lay(im)
+	Px.rect(tap, 72, 132, 11, 10, P.FIRE[1])
+	Px.rect(tap, 73, 134, 9, 8, P.FIRE[2])
+	Px.rect(tap, 75, 136, 5, 6, P.FIRE[3])
+	Px.rect(tap, 76, 138, 3, 4, P.FIRE[4])
+	Px.put(tap, 74, 130, P.FIRE[3])
+	Px.put(tap, 80, 129, P.FIRE[4])
+	ch.blend_rect(tap, full, Vector2i.ZERO)
+	em.blend_rect(tap, full, Vector2i.ZERO)
+	B._stamp(im, ch)
+	# runner and ladle car on the apron in front of the tap
+	var lc := B._lay(im)
+	Px.rect(lc, 70, 146, 16, 3, P.METAL[1])
+	Px.rect(lc, 70, 146, 16, 1, P.METAL[2])
+	Px.ellipse(lc, 73.0, 149.0, 1.6, 1.6, P.INK_SOFT)
+	Px.ellipse(lc, 83.0, 149.0, 1.6, 1.6, P.INK_SOFT)
+	Px.poly(lc, B._pv([71, 140, 85, 140, 83, 147, 73, 147]), P.METAL[2])
+	Px.rect(lc, 71, 140, 14, 1, P.METAL[3])
+	var mol := B._lay(im)
+	Px.rect(mol, 73, 141, 10, 2, P.FIRE[3])
+	Px.rect(mol, 75, 141, 5, 1, P.FIRE[4])
+	lc.blend_rect(mol, full, Vector2i.ZERO)
+	em.blend_rect(mol, full, Vector2i.ZERO)
+	B._stamp(im, lc)
+	# steel coils on the apron (front left)
+	for c: Array in [[10.0, 146.0], [18.0, 146.0], [14.0, 140.0]]:
+		var cl := B._lay(im)
+		Px.ellipse(cl, c[0], c[1], 3.6, 3.6, P.METAL[2])
+		Px.ellipse(cl, c[0] - 0.5, c[1] - 0.5, 3.0, 3.0, P.METAL[3])
+		Px.ellipse(cl, c[0] - 1.0, c[1] - 1.0, 1.6, 1.6, P.METAL[4])
+		Px.ellipse(cl, c[0], c[1], 1.1, 1.1, P.METAL[1])
+		B._stamp(im, cl)
 	return [im, em]
 
 # --- Refinery (3x3) --------------------------------------------------------------------------------------
 
-## Refinery: a tall riveted distillation column (rings, two railed platforms, a ladder), a thin flare stack
-## burning at the top, two round tanks (iron + cream-painted), pipe runs and a brick pump house under iron.
-## Returns [image, emissive layer] (the flare flame).
+## Refinery (modern): two white distillation columns with teal bands, walkway rings and ladders; a pale steel
+## fired heater with a red-and-white stack and glowing peep holes; a slim flare stack burning at the back right;
+## a white control room with lit glass where the flag flies; a pipe rack with teal and red product lines; up
+## front two big white storage tanks (teal band, red band) and a sphere on legs. Returns [image, emissive].
 static func _refinery(seed: int) -> Array:
-	var r := Px.rng(seed, 290)
 	var rise: int = WORKSHOP_SPEC["refinery"][2]
-	var im := B._canvas(3, 3, rise)          # 104 x 153, footprint rows 56..151, origin (52, 151)
+	var im := B._canvas(3, 3, rise)          # 104 x 153, origin (52, 151)
 	var o := B._origin(3, 3, rise)
 	var em := B._lay(im)
 	var full := Rect2i(Vector2i.ZERO, im.get_size())
-	_pole(im, o, "refinery", 100)            # pole top (12, 26)
-	# flare stack (right back) with a guy line
-	var fs := B._lay(im)
-	Px.rect(fs, 89, 18, 4, 104, P.METAL[2])
-	Px.rect(fs, 89, 18, 1, 104, P.METAL[3])
-	Px.rect(fs, 92, 18, 1, 104, P.METAL[1])
-	for by in [40, 70, 100]:
-		Px.rect(fs, 88, by, 6, 2, P.METAL[1])
-	Px.rect(fs, 87, 17, 8, 2, P.METAL[1])
-	B._stamp(im, fs)
+	# flare stack (back right): slim steel mast with a platform, flame at the tip
 	var fl := B._lay(im)
-	Px.poly(fl, B._pv([91, 2, 95, 9, 95, 15, 87, 15, 87, 10]), P.FIRE[2])
-	Px.poly(fl, B._pv([91, 6, 93, 11, 93, 15, 89, 15, 89, 11]), P.FIRE[3])
-	Px.rect(fl, 90, 12, 2, 3, P.FIRE[4])
+	_cyl(fl, 88, 16, 3, 86, P.METAL)
+	B._box(fl, 86, 13, 7, 3, P.METAL[4], P.METAL[3], P.METAL[2])
+	Px.rect(fl, 85, 24, 9, 1, P.METAL[4])
+	Px.rect(fl, 85, 25, 9, 1, P.METAL[2])
+	_hazard(fl, 88, 40, 3, 4)
 	B._stamp(im, fl)
-	em.blend_rect(fl, full, Vector2i.ZERO)
-	# back tank (iron)
-	var tb := B._lay(im)
-	Px.rect(tb, 60, 86, 26, 36, P.METAL[2])
-	Px.rect(tb, 60, 86, 4, 36, P.METAL[3])
-	Px.rect(tb, 81, 86, 5, 36, P.METAL[1])
-	for ry in [96, 108]:
-		Px.rect(tb, 60, ry, 26, 1, P.METAL[1])
-	Px.ellipse(tb, 72.5, 86.0, 13.0, 4.0, P.METAL[3])
-	Px.ellipse(tb, 72.5, 86.0, 10.0, 2.5, P.METAL[2])
-	B._stamp(im, tb)
-	# distillation column
-	var cl := B._lay(im)
-	Px.rect(cl, 46, 24, 13, 122, P.METAL[2])
-	Px.rect(cl, 46, 24, 3, 122, P.METAL[3])
-	Px.rect(cl, 56, 24, 3, 122, P.METAL[1])
-	for ry in range(34, 146, 14):
-		Px.rect(cl, 46, ry, 13, 1, P.METAL[0])
-		Px.rect(cl, 46, ry + 1, 13, 1, P.METAL[3])
-	Px.ellipse(cl, 52.0, 24.0, 6.5, 4.0, P.METAL[2])
-	Px.ellipse(cl, 51.0, 23.0, 4.0, 2.0, P.METAL[3])
-	Px.rect(cl, 51, 15, 2, 6, P.METAL[1])
-	B._stamp(im, cl)
-	var ld := B._lay(im)
-	Px.rect(ld, 42, 50, 1, 96, P.METAL[1])
-	Px.rect(ld, 45, 50, 1, 96, P.METAL[1])
-	for ry in range(52, 146, 4):
-		Px.rect(ld, 42, ry, 4, 1, P.METAL[3])
-	B._stamp(im, ld)
-	for py in [58, 96]:
-		var pl := B._lay(im)
-		B._box(pl, 40, py, 24, 3, P.METAL[3], P.METAL[2], P.METAL[1])
-		for rx in [40, 47, 56, 63]:
-			Px.rect(pl, rx, py - 5, 1, 5, P.METAL[1])
-		Px.rect(pl, 40, py - 5, 24, 1, P.METAL[2])
-		B._stamp(im, pl)
-	# pipe runs: column -> back tank, pump house -> column, column -> front tank
-	var pp := B._lay(im)
-	for pr in [[59, 100, 3], [36, 121, 12], [59, 130, 7]]:
-		Px.rect(pp, pr[0], pr[1], pr[2], 3, P.METAL[2])
-		Px.rect(pp, pr[0], pr[1], pr[2], 1, P.METAL[3])
-		Px.rect(pp, pr[0] + pr[2] / 2, pr[1] - 1, 2, 5, P.METAL[1])
-	B._stamp(im, pp)
-	# front tank (cream paint, iron bands, a ladder)
-	var tf := B._lay(im)
-	Px.rect(tf, 64, 110, 37, 36, P.CANVAS[2])
-	Px.rect(tf, 64, 110, 6, 36, P.CANVAS[3])
-	Px.rect(tf, 94, 110, 7, 36, P.CANVAS[1])
-	Px.ellipse(tf, 82.0, 146.0, 18.5, 3.0, P.CANVAS[1])
-	for ry in [120, 132]:
-		Px.rect(tf, 64, ry, 37, 2, P.METAL[1])
-		Px.rect(tf, 64, ry, 37, 1, P.METAL[2])
-	Px.ellipse(tf, 82.0, 110.0, 18.5, 5.0, P.CANVAS[3])
-	Px.ellipse(tf, 82.0, 110.0, 15.0, 3.0, P.CANVAS[2])
-	Px.rect(tf, 74, 116, 1, 28, P.METAL[1])
-	Px.rect(tf, 77, 116, 1, 28, P.METAL[1])
-	for ry in range(118, 144, 3):
-		Px.rect(tf, 74, ry, 4, 1, P.METAL[2])
-	B._stamp(im, tf)
-	# pump house: iron roof, brick walls, door, window
-	_iron_roof(im, 9, 36, 96, 3, 42, 112)
+	var fx := B._lay(im)
+	Px.poly(fx, B._pv([89.5, 1, 93, 7, 92.5, 12, 86.5, 12, 86, 7]), P.FIRE[2])
+	Px.poly(fx, B._pv([89.5, 4, 91.5, 8, 91, 12, 88, 12, 87.5, 8]), P.FIRE[3])
+	Px.rect(fx, 89, 9, 2, 3, P.FIRE[4])
+	B._stamp(im, fx)
+	em.blend_rect(fx, full, Vector2i.ZERO)
+	# distillation columns (back centre)
+	_column(im, 36, 6, 11, 100, P.CLOTH_TEAL)
+	_column(im, 52, 20, 8, 100, P.CLOTH_TEAL)
+	# fired heater: stack, flat roof, pale cladding, peep holes
+	_band_stack(im, 70, 28, 6, 32)
+	var hr := B._lay(im)
+	_roof_flat(hr, 59, 58, 26, 8, P.CLOTH_TEAL)
+	B._stamp(im, hr)
+	var ht := B._lay(im)
+	_clad(ht, 60, 66, 24, 30)
+	_bolt_sign(ht, 63, 70)
 	var ph := B._lay(im)
-	B._masonry(ph, 5, 112, 35, 33, r, 4, P.ROOF)
-	Px.rect(ph, 5, 112, 35, 1, P.ROOF[3])
-	B._stone_course(ph, 4, 145, 37, 6, r)
-	Px.rect(ph, 22, 123, 12, 22, P.WOOD[0])
-	B._vboards(ph, 23, 124, 10, 21, P.PLANK, 1, 4, r)
-	Px.rect(ph, 23, 130, 10, 2, P.METAL[1])
-	B._window(ph, 9, 121, 7, 7)
-	B._stamp(im, ph)
+	for i in 4:
+		Px.rect(ht, 63 + i * 5, 83, 4, 4, P.METAL[1])
+		Px.rect(ph, 64 + i * 5, 84, 2, 2, P.FIRE[3])
+		Px.put(ph, 64 + i * 5, 84, P.FIRE[4])
+	ht.blend_rect(ph, full, Vector2i.ZERO)
+	em.blend_rect(ph, full, Vector2i.ZERO)
+	B._stamp(im, ht)
+	# control room (back left) under the flag
+	_pole_steel(im, o, "refinery", 66)       # pole top (12, 26)
+	var cr := B._lay(im)
+	_roof_flat(cr, 4, 64, 26, 9, P.CLOTH_TEAL)
+	B._stamp(im, cr)
+	_hvac(im, 17, 65, 9, 5)
+	var cw := B._lay(im)
+	_wall(cw, 5, 73, 24, 22, 8)
+	_glass(cw, 8, 77, 18, 6, 5, 0.6, seed + 5)
+	B._stamp(im, cw)
+	# pipe rack across the middle: steel, teal and red lines on steel bents
+	var pr := B._lay(im)
+	for bx in [30, 50, 74, 94]:
+		Px.rect(pr, bx, 92, 2, 14, P.METAL[2])
+		Px.rect(pr, bx, 92, 1, 14, P.METAL[3])
+	_pipe_h(pr, 26, 90, 72)
+	_pipe_h(pr, 26, 94, 72, P.CLOTH_TEAL)
+	_pipe_h(pr, 26, 98, 72, P.CLOTH_RED)
+	B._stamp(im, pr)
+	# storage tanks up front + a sphere on legs
+	_tank(im, 26.0, 112.0, 20.0, 22.0, _conc(), P.CLOTH_TEAL, 117.0, 4)
+	var ld := B._lay(im)
+	Px.line(ld, 12, 116, 20, 138, P.METAL[2])
+	Px.line(ld, 14, 116, 22, 138, P.METAL[2])
+	for k in range(0, 22, 3):
+		Px.put(ld, 13 + int(k * 8.0 / 22.0), 116 + k, P.METAL[2])
+	B._stamp(im, ld)
+	_tank(im, 66.0, 118.0, 15.0, 18.0, _conc(), P.CLOTH_RED, 123.0, 4)
+	var sl := B._lay(im)
+	for lx in [86, 90, 94, 98]:
+		Px.rect(sl, lx, 126, 2, 16, P.METAL[2])
+		Px.rect(sl, lx, 126, 1, 16, P.METAL[3])
+	Px.rect(sl, 85, 132, 15, 1, P.METAL[2])
+	B._stamp(im, sl)
+	var sp := B._lay(im)
+	Px.ellipse(sp, 92.5, 123.0, 8.5, 8.5, P.GRAVEL[3])
+	Px.ellipse(sp, 91.5, 122.0, 7.5, 7.5, P.WOOL[2])
+	Px.ellipse(sp, 89.5, 120.0, 3.5, 3.0, P.WOOL[3])
+	Px.rect(sp, 84, 124, 17, 1, P.CLOTH_TEAL[2])
+	B._stamp(im, sp)
 	return [im, em]
+
+# --- Oil pump (2x2) ---------------------------------------------------------------------------------------
+
+## Oil pump (modern pumpjack): an orange walking beam rocking on a pale steel A-frame over a concrete pad, the
+## horse head hanging the bridle into a steel wellhead (red handwheel); pitman arms down to a dark counterweight
+## on a teal gearbox with its motor and yellow belt guard; a flow line runs back to a white teal-banded tank.
+## Not a workshop (no flag): build_workshops registers it as building/oil_pump (2x2, rise R2).
+static func _oil_pump(_seed: int) -> Image:
+	var im := B._canvas(2, 2, B.R2)          # 72 x 98, origin (36, 96)
+	var pd := B._lay(im)
+	B._rrect(pd, 3, 74, 62, 16, 2.0, P.GRAVEL[3])
+	Px.rect(pd, 5, 74, 58, 1, P.WOOL[2])
+	Px.rect(pd, 3, 86, 62, 3, P.GRAVEL[2])
+	Px.rect(pd, 5, 89, 58, 1, P.GRAVEL[1])
+	B._stamp(im, pd)
+	_tank(im, 57.0, 28.0, 7.5, 22.0, _conc(), P.CLOTH_TEAL, 33.0, 3)
+	var pp := B._lay(im)
+	_cyl(pp, 58, 52, 3, 28, P.METAL)
+	_pipe_h(pp, 11, 79, 50)
+	B._stamp(im, pp)
+	# A-frame (samson post) + bearing
+	var af := B._lay(im)
+	Px.line(af, 23, 85, 30, 45, P.METAL[3], 2)
+	Px.line(af, 39, 85, 32, 45, P.METAL[2], 2)
+	Px.rect(af, 26, 68, 10, 1, P.METAL[2])
+	Px.rect(af, 21, 84, 5, 2, P.METAL[2])
+	Px.rect(af, 37, 84, 5, 2, P.METAL[2])
+	B._box(af, 28, 42, 7, 5, P.METAL[4], P.METAL[3], P.METAL[2])
+	B._stamp(im, af)
+	# pitman arms, gearbox, counterweight, motor + belt guard
+	var pa := B._lay(im)
+	Px.line(pa, 50, 39, 47, 58, P.METAL[2], 2)
+	Px.rect(pa, 47, 37, 6, 2, P.METAL[3])
+	B._stamp(im, pa)
+	var gb := B._lay(im)
+	B._box(gb, 39, 64, 15, 12, P.CLOTH_TEAL[3], P.CLOTH_TEAL[2], P.CLOTH_TEAL[1])
+	Px.rect(gb, 39, 64, 15, 1, P.CLOTH_TEAL[3])
+	Px.rect(gb, 37, 76, 19, 3, P.GRAVEL[2])
+	Px.rect(gb, 37, 76, 19, 1, P.GRAVEL[3])
+	B._stamp(im, gb)
+	var cw := B._lay(im)
+	Px.ellipse(cw, 47.0, 63.0, 7.0, 6.0, P.METAL[1])
+	Px.ellipse(cw, 46.0, 62.0, 5.0, 4.0, P.METAL[2])
+	Px.rect(cw, 41, 66, 13, 1, P.CLOTH_RED[2])
+	Px.ellipse(cw, 47.0, 58.5, 1.4, 1.4, P.METAL[4])
+	B._stamp(im, cw)
+	var mt := B._lay(im)
+	B._box(mt, 55, 71, 9, 8, P.METAL[4], P.METAL[3], P.METAL[2])
+	for rx in range(57, 63, 2):
+		Px.rect(mt, rx, 72, 1, 5, P.METAL[2])
+	B._box(mt, 52, 66, 4, 11, P.BRASS[3], P.BRASS[3], P.CLOTH_CREAM[1])
+	B._stamp(im, mt)
+	# walking beam + horse head (orange)
+	var bm := B._lay(im)
+	Px.poly(bm, B._pv([10, 44, 52, 36, 52, 40, 10, 48]), P.ROOF[3])
+	Px.line(bm, 10, 44, 52, 36, P.ROOF[4])
+	Px.line(bm, 10, 48, 52, 40, P.ROOF[2])
+	Px.poly(bm, B._pv([8, 41, 14, 41, 14, 57, 10, 59, 6, 56, 5, 48]), P.ROOF[3])
+	Px.line(bm, 5, 48, 8, 41, P.ROOF[4])
+	Px.line(bm, 5, 48, 6, 56, P.ROOF[4])
+	Px.rect(bm, 13, 43, 1, 14, P.ROOF[2])
+	Px.put(bm, 31, 42, P.INK_SOFT)
+	B._stamp(im, bm)
+	# bridle + polished rod into the wellhead (red handwheel)
+	var br := B._lay(im)
+	Px.rect(br, 6, 59, 1, 14, P.METAL[1])
+	Px.rect(br, 9, 59, 1, 14, P.METAL[1])
+	Px.rect(br, 5, 72, 6, 2, P.METAL[2])
+	Px.rect(br, 7, 74, 2, 4, P.METAL[4])
+	B._stamp(im, br)
+	var wh := B._lay(im)
+	B._box(wh, 5, 78, 6, 3, P.METAL[4], P.METAL[3], P.METAL[2])
+	B._box(wh, 4, 81, 8, 4, P.METAL[4], P.METAL[3], P.METAL[2])
+	B._box(wh, 5, 85, 6, 3, P.METAL[3], P.METAL[2], P.METAL[1])
+	Px.ellipse(wh, 13.5, 82.0, 2.2, 2.2, P.CLOTH_RED[2])
+	Px.put(wh, 13, 81, P.CLOTH_RED[3])
+	Px.put(wh, 13, 82, P.CLOTH_RED[1])
+	B._stamp(im, wh)
+	return im
 
 # --- Engine works (3x3) ----------------------------------------------------------------------------------
 
