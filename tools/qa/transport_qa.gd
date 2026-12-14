@@ -26,6 +26,7 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const R = Defs.Res
 
 const SEED := 515151
@@ -160,6 +161,22 @@ func fits(name: String, cn: Control) -> void:
 	var r := cn.get_global_rect()
 	ok(name + "_on_screen", cn.is_visible_in_tree() and view().grow(0.5).encloses(r), "rect %s view %s" % [r, view()])
 
+## Clicks a Port row button. When the row is off screen (393x852 in run 4: the building panel is wider than the
+## screen, not this lane's code), port_row_on_screen has already failed with the rect; this names the cause and
+## presses the button by its signal so the windows behind it are still tested.
+func press_row(pr: Control, b: Button) -> void:
+	if view().grow(0.5).encloses(b.get_global_rect()):
+		await click(b)
+		return
+	var bp := pr.get_parent() as Control
+	while bp != null and not (bp is PanelContainer):
+		bp = bp.get_parent() as Control
+	var pw := bp.get_combined_minimum_size().x if bp != null else -1.0
+	print("TRANSPORTQA INFO row off screen: building panel min width %d > view %d (ui_scale %d); pressed %s by signal" % [
+		int(pw), int(view().size.x), int(GameTheme.ui_scale), b.name])
+	b.pressed.emit()
+	await _frames(2)
+
 func tile_at(dx: int, dy: int) -> Vector2i:
 	return Vector2i(Defs.wrap_x(h0.x + dx), h0.y + dy)
 
@@ -229,7 +246,8 @@ func last_event() -> String:
 func sim_says(cmd: Dictionary) -> String:
 	s.events.clear(); s.event_to.clear()              # the log holds 20 and a repeat of the last line would look like no event
 	main._enqueue_ui_command(cmd)
-	await _frames(2)
+	# No frame may pass before stepping: while paused main's clock applies the queue and main._process toasts and
+	# clears sim.events (run 4: '(no event)'). step() applies due commands first, so the event lands right here.
 	for i in 30:
 		run_ticks(1)
 		if s.events.size() > 0:
@@ -363,7 +381,7 @@ func case_lines() -> void:
 	ok("port_row_text", pr.info.text == "Dock 1: 0 lines", "'%s'" % pr.info.text)
 	fits("port_row", pr)
 	await shot("port_row")
-	await click(pr.lines_btn)
+	await press_row(pr, pr.lines_btn)
 	await settle()
 	var lp = lines_win()
 	if not ok("lines_window_open", lp != null and lp.visible, "Lines did not open the window"):
@@ -426,7 +444,7 @@ func case_board() -> void:
 		ok("board_row", false, "no PortRow")
 		return
 	look_tile(tile_at(0, 0))
-	await click(pr.board_btn)
+	await press_row(pr, pr.board_btn)
 	await settle()
 	var bw = board_win()
 	if not ok("board_window_open", bw != null and bw.visible, "Board did not open the window"):
