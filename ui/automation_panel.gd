@@ -27,6 +27,7 @@ const RESTOCK_STEP := 2
 ## polish-b: what the colony-wide toggle does (sim/automation.gd tick), in the HUD's words.
 const ASSIGN_TIP := "Every %d s, puts workers with no job into open jobs (High priority first), keeping 1 free per %d colonists for hauling. Buildings at their target let their workers go." % [Defs.AUTO_ASSIGN_TICKS / Defs.TICK_RATE, Defs.AUTO_IDLE_PER]
 const BIG := 5                       # shift-click multiplier
+const LOCK_MARGIN := 24              # art px kept free beside the locked-rules line on a narrow screen (panel pad + edge)
 const PENDING_TICKS := Defs.TICK_RATE  # show a clicked value this long while the command is in flight
 const PRIO_NAMES := ["Low", "Normal", "High"]
 # polish-1210: a family's own building (own != 0) runs on the family's say: the whole panel stays hidden there
@@ -47,6 +48,7 @@ var prio_btns: Array = []            # Low, Normal, High (toggle buttons in one 
 var assign_btn: Button
 var _sim = null
 var _pending := {}                   # rule -> [value, until tick]
+var _lock_key := ""                  # _fit_lock: text | room | scale last fitted
 
 func _init() -> void:
 	name = "AutomationPanel"
@@ -161,6 +163,7 @@ func refresh(sim) -> void:
 	if lock_summary.visible:
 		var names := missing[0] if missing.size() == 1 else ", ".join(missing.slice(0, -1)) + " and " + missing[-1]
 		lock_summary.text = "Locked: research %s to set these" % names
+		_fit_lock()
 	# target
 	out_name.visible = rows.target.visible   # the HUD may hide a duplicate output name each refresh
 	var r := Automation.output_res(c, b)
@@ -181,6 +184,24 @@ func refresh(sim) -> void:
 	var on := bool(_shown("auto_assign", 1 if c.auto_assign else 0))
 	assign_btn.text = "Auto-assign free workers: %s" % ("On" if on else "Off")
 	assign_btn.set_pressed_no_signal(on)
+
+## v0.2.3 (OFF-BRIEF, lane v023-j1b): the locked-rules line is as wide as its text (so the desktop building panel
+## keeps its width) but never wider than the screen less LOCK_MARGIN art px; past that it wraps. At 393x852 (ui_scale
+## 2) the one-line text made the building panel 576 px wide, 215 px off the left edge.
+func _fit_lock() -> void:
+	if not is_inside_tree():
+		return
+	var k := maxf(1.0, GameTheme.ui_scale)
+	var room := get_viewport_rect().size.x - LOCK_MARGIN * k
+	var key := "%s|%d|%s" % [lock_summary.text, int(room), str(k)]
+	if key == _lock_key:
+		return
+	_lock_key = key
+	lock_summary.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lock_summary.custom_minimum_size.x = 0.0
+	var natural := lock_summary.get_minimum_size().x      # its one-line width: the desktop panel's width, unchanged
+	lock_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lock_summary.custom_minimum_size.x = minf(natural, maxf(room, 60.0 * k))
 
 ## +/- on the target or restock row (big = shift: 5 steps).
 func step(rule: String, dir: int, big: bool = false) -> void:
