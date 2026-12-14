@@ -784,6 +784,14 @@ func _process(delta: float) -> void:
 		if _minimap_t <= 0.0:
 			_minimap_t = 1.0 / MINIMAP_HZ
 			minimap._process(delta)
+		# v023-polish narrow window: at 320/393 (1x HUD) the top-right minimap sat on the resource bar; drop it
+		# just under the bar when they meet. Desktop sizes never meet (the bar ends well left of it): unchanged.
+		if minimap is Control and minimap.visible:
+			var bar_r: Rect2 = hud_colony.top_rect()
+			var mm_r: Rect2 = minimap.get_global_rect()
+			if bar_r.size.x > 0.0 and mm_r.intersects(bar_r):
+				minimap.offset_top = bar_r.end.y + 3.0
+				minimap.offset_bottom = minimap.offset_top + mm_r.size.y
 	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
 	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
 	var badge_spot: Vector2 = hud_colony.status_spot()

@@ -187,6 +187,12 @@ func hud_fits(when: String) -> void:
 		"'%s' x %.0f..%.0f view %s" % [hl.text.replace("\n", " | "), cx - tw * 0.5, cx + tw * 0.5, view()])
 	ok("hud_bar_clear_of_card_" + when, not hc.top_rect().intersects(hs.card_rect()),
 		"bar %s card %s" % [hc.top_rect(), hs.card_rect()])
+	var mm = main.minimap
+	if mm is Control and mm.visible:
+		ok("hud_minimap_clear_of_bar_" + when, not mm.get_global_rect().intersects(hc.top_rect()),
+			"minimap %s bar %s" % [mm.get_global_rect(), hc.top_rect()])
+		ok("hud_minimap_on_screen_" + when, mm.get_global_rect().end.y <= view().size.y + 0.5,
+			"minimap %s view %s" % [mm.get_global_rect(), view()])
 	info("hud %s k=%d bar %s card %s hotbar %s health %s" % [when, GameTheme.ui_scale, hc.top_rect(), hs.card_rect(),
 		hc._hotbar_col.get_global_rect(), hs.hp_bar.get_global_rect()])
 
