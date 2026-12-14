@@ -176,21 +176,13 @@ func _pick(text: String, nm: String) -> OptionButton:
 
 # --- names --------------------------------------------------------------------------------------------------------
 
-## "Dock 2": the port kind and its number among the owner's ports of that kind (by port id).
-## (Transport.port_name from lane v023-wire replaces this once it lands.)
+## "Dock 2": the sim's own port name (Transport.port_name, lane v023-wire), so the UI and the sim's events name a port
+## the same way. "(gone)" for a removed port, "?" before the first port exists.
 static func port_label(s, port_id: int) -> String:
 	if s == null or s.transport == null:
 		return "?"
-	var p: Dictionary = s.transport.port(port_id)
-	if p.is_empty():
-		return "(gone)"
-	var n := 0
-	for q in s.transport.ports_of(int(p.pid)):
-		if int(q.kind) == int(p.kind):
-			n += 1
-			if int(q.id) == port_id:
-				break
-	return "%s %d" % [String(DT.PORT_NAMES.get(int(p.kind), "Port")), n]
+	var nm: String = s.transport.port_name(port_id)
+	return nm if nm != "" else "(gone)"
 
 static func vessel_name(vk: int) -> String:
 	return String(DT.vdef(vk).get("name", "Boat"))
