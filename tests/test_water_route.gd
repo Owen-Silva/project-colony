@@ -5,7 +5,9 @@ extends RefCounted
 ## 1-wide river and a 1-wide neck (ship R_NODRAFT, barge ok), deep ocean on a gen 2 world (barge R_NODRAFT, ship ok),
 ## the x-wrap seam, tampered waypoints, a bridge deck (R_BLOCKED + bridge text, then removed), the component cache
 ## after set_tile water -> land -> water (and a load), identical results for every slicing (units 1 / 7 / 64,
-## unlimited, step(2000 us), cold or warm cache), and the reason texts. "WATER ..." lines print route sizes and work.
+## unlimited, step(2000 us), cold or warm cache), the reason texts, and parity with the round 1 module
+## (tests/ref/water_route_v1.gd: plan / validate / component_of / texts on random arenas, gen 1 and gen 2, across
+## the x seam, with decks and too-long limits). "WATER ..." lines print route sizes and work.
 
 const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
@@ -451,3 +453,161 @@ func test_water_route_texts(t) -> void:
 		if absi(Defs.wrap_dx(q.x, p.x)) + absi(q.y - p.y) != 1:
 			ok = false
 	t.check(ok, "raster 4-connected")
+
+# --- parity with the round 1 module (tests/ref/water_route_v1.gd) -----------------------------------------------
+
+const WaterRouteRef = preload("res://tests/ref/water_route_v1.gd")
+const PAR_VESSELS := [[false, BARGE], [true, SHIP], [false, 60], [true, 90]]
+
+## A random arena: a grass box w x h at x0, y0 (x wrapped), water rivers (1..3 wide, bent once) and lakes, and a
+## bridge deck (GRAVEL + deck table) across the first river. Returns the water tiles (Vector2i) inside.
+static func par_arena(w, rng: RandomNumberGenerator, x0: int, y0: int, bw: int, bh: int) -> Array:
+	paint(w, x0, y0, x0 + bw - 1, y0 + bh - 1, GRASS)
+	var deck_done := false
+	for i: int in 6:
+		var wd := rng.randi_range(1, 3)
+		var ax := x0 + rng.randi_range(3, bw - 20)
+		var ay := y0 + rng.randi_range(3, bh - 20)
+		var bx := mini(ax + rng.randi_range(10, bw - 10), x0 + bw - 4)
+		var by := mini(ay + rng.randi_range(8, bh - 10), y0 + bh - 4)
+		paint(w, ax, ay, bx, ay + wd - 1, WATER)
+		paint(w, bx - wd + 1, ay, bx, by, WATER)
+		if not deck_done and bx - ax > 12:
+			deck_done = true
+			var cx := ax + (bx - ax) / 2
+			var d := decks_of(w)
+			for y: int in range(ay, ay + wd):
+				w.set_tile(Defs.wrap_x(cx), y, GRAVEL)
+				d[Defs.tkey(Defs.wrap_x(cx), y)] = 1
+	for i: int in 4:
+		var lx := x0 + rng.randi_range(3, bw - 25)
+		var ly := y0 + rng.randi_range(3, bh - 25)
+		paint(w, lx, ly, lx + rng.randi_range(3, 20), ly + rng.randi_range(3, 20), WATER)
+	var out: Array = []
+	for y: int in range(y0, y0 + bh):
+		for x: int in range(x0, x0 + bw):
+			var wx := Defs.wrap_x(x)
+			if w.terrain_peek(wx, y) == WATER:
+				out.append(Vector2i(wx, y))
+	return out
+
+## Plans one pair with both modules (and, when sliced, the new one with step_units(7), step(150) cold and step(2000))
+## and checks reason / result / deck match. Returns the round 1 planner.
+static func par_plan(t, w, a: Vector2i, b: Vector2i, deep: bool, mx: int, sliced: bool, tag: String):
+	var r = WaterRouteRef.plan(w, a, b, deep, mx)
+	var ps: Array = [WaterRoute.plan(w, a, b, deep, mx)]
+	if sliced:
+		ps.append(run(w, a, b, deep, mx, 7))
+		WaterRoute.clear_cache(w)
+		var q = WaterRoute.new(w, a, b, deep, mx)
+		var guard := 0
+		while not q.step(150) and guard < 1000000:
+			guard += 1
+		ps.append(q)
+		var q2 = WaterRoute.new(w, a, b, deep, mx)
+		while not q2.step(2000):
+			pass
+		ps.append(q2)
+	for i: int in ps.size():
+		var p = ps[i]
+		if not (p.done and p.reason == r.reason and p.result == r.result and p.deck == r.deck):
+			t.check(false, "%s %s->%s deep %s max %d (run %d): reason %d/%d deck %s/%s pts %d/%d" % [tag, a, b, deep,
+				mx, i, p.reason, r.reason, p.deck, r.deck, p.result.size(), r.result.size()])
+			return r
+	return r
+
+## validate with both modules: code, last_bad, last_deck.
+static func par_validate(t, w, pts: Array, deep: bool, mx: int, tag: String) -> void:
+	var a := WaterRouteRef.validate(w, pts, deep, mx)
+	var b := WaterRoute.validate(w, pts, deep, mx)
+	if a != b or WaterRouteRef.last_bad != WaterRoute.last_bad or WaterRouteRef.last_deck != WaterRoute.last_deck:
+		t.check(false, "%s validate %s deep %s max %d: %d/%d bad %s/%s deck %s/%s" % [tag, pts, deep, mx, a, b,
+			WaterRouteRef.last_bad, WaterRoute.last_bad, WaterRouteRef.last_deck, WaterRoute.last_deck])
+
+func test_water_route_parity(t) -> void:
+	var worlds: Array = []          # [world, water tiles, tag, x0, y0, w, h]
+	for sd: int in [41, 43, 47]:
+		var w = World.new(sd)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = sd
+		var x0 := Defs.WORLD_W - 80 if sd == 43 else 1000 + sd * 37
+		var y0 := 3000 + sd * 11
+		worlds.append([w, par_arena(w, rng, x0, y0, 160, 100), "seed %d" % sd, x0, y0, 160, 100])
+	# a gen 2 world: shapes painted over a deep ocean cell (deep water: barge R_NODRAFT, ship ok)
+	var g2 = World.new(20261213, 2)
+	var deep := Vector2i(-1, -1)
+	for j: int in range(48, 112):
+		for i: int in range(0, WorldGen.OC_NX, 3):
+			var hi: int = maxi(maxi(g2.gen._onode_m(i, j), g2.gen._onode_m(i + 1, j)),
+				maxi(g2.gen._onode_m(i, j + 1), g2.gen._onode_m(i + 1, j + 1)))
+			if hi < WorldGen.OC_DEEP - 2000:
+				deep = Vector2i(i * 64, j * 64)
+				break
+		if deep.x >= 0:
+			break
+	t.check(deep.x >= 0, "parity: gen 2 deep cell")
+	if deep.x >= 0:
+		var rng2 := RandomNumberGenerator.new()
+		rng2.seed = 53
+		worlds.append([g2, par_arena(g2, rng2, deep.x + 2, deep.y + 2, 60, 60), "gen2", deep.x + 2, deep.y + 2, 60, 60])
+	var plans := 0
+	var found := 0
+	var codes := {}
+	for wd: Array in worlds:
+		var w = wd[0]
+		var water: Array = wd[1]
+		var tag: String = wd[2]
+		t.check(water.size() > 50, "parity %s: %d water tiles" % [tag, water.size()])
+		if water.size() < 2:
+			continue
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(tag)
+		for pi: int in 7:
+			var a: Vector2i = water[rng.randi_range(0, water.size() - 1)]
+			var b: Vector2i = water[rng.randi_range(0, water.size() - 1)]
+			if pi == 0:
+				b = a                                     # same tile: R_TAMPERED
+			for vi: int in PAR_VESSELS.size():
+				var deep_ok: bool = PAR_VESSELS[vi][0]
+				var mx: int = PAR_VESSELS[vi][1]
+				var rp = par_plan(t, w, a, b, deep_ok, mx, pi % 3 == 1, tag)
+				var res: Array = rp.result
+				plans += 1
+				var code: int = rp.reason
+				codes[code] = int(codes.get(code, 0)) + 1
+				if res.size() < 2:
+					continue
+				found += 1
+				for vj: Array in PAR_VESSELS:
+					par_validate(t, w, res, vj[0], vj[1], tag)
+				# tampered: a waypoint moved (stays on the map), a waypoint repeated
+				var bad: Array = res.duplicate()
+				var mi := rng.randi_range(0, bad.size() - 1)
+				bad[mi] = Vector2i(Defs.wrap_x(bad[mi].x + rng.randi_range(-6, 6)),
+					clampi(bad[mi].y + rng.randi_range(-6, 6), 0, Defs.WORLD_H - 1))
+				for vj: Array in PAR_VESSELS:
+					par_validate(t, w, bad, vj[0], vj[1], tag + " moved")
+				var dup: Array = res.duplicate()
+				dup.insert(1, dup[1])
+				par_validate(t, w, dup, deep_ok, mx, tag + " repeated")
+		# random point lists (2..4 points anywhere in the arena)
+		for k: int in 24:
+			var pts: Array = []
+			for j: int in rng.randi_range(2, 4):
+				pts.append(Vector2i(Defs.wrap_x(wd[3] + rng.randi_range(0, wd[5] - 1)), wd[4] + rng.randi_range(0, wd[6] - 1)))
+			for vj: Array in PAR_VESSELS:
+				par_validate(t, w, pts, vj[0], vj[1], tag + " random")
+	# component ids and reason texts
+	for wd: Array in worlds:
+		var water: Array = wd[1]
+		for i: int in range(0, water.size(), maxi(1, water.size() / 12)):
+			t.check(WaterRouteRef.component_of(wd[0], water[i]) == WaterRoute.component_of(wd[0], water[i]),
+				"parity %s: component_of %s" % [wd[2], water[i]])
+	for code: int in [0, 1, 2, 3, 4, 5, 99]:
+		for d: bool in [false, true]:
+			for dk: bool in [false, true]:
+				for mx: int in [60, BARGE, SHIP]:
+					t.check(WaterRouteRef.reason_text(code, d, mx, dk) == WaterRoute.reason_text(code, d, mx, dk),
+						"parity text %d %s %d %s" % [code, d, mx, dk])
+	print("WATER parity: %d plans, %d found, codes %s" % [plans, found, codes])
+	t.check(found > 10 and codes.size() >= 4, "parity: mixed outcomes (%d found, codes %s)" % [found, codes])

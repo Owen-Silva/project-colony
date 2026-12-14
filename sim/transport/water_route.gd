@@ -16,7 +16,8 @@ extends RefCounted
 ##   ship (deep_ok true): any WATER tile (deep included) that lies inside some all-water 2x2 square (a channel at
 ##     least 2 tiles wide, whichever side of the tile it opens to). A 1-wide river never takes a ship.
 ##
-## validate (the sim; pure, integers, terrain_peek only so no chunk is generated): R_TAMPERED (not 2..MAX_PTS
+## validate (the sim; pure, integers, the loaded chunk bytes else terrain_peek, so no chunk is generated; each tile
+## read once, the ship test from a small memo of the tiles round the leg): R_TAMPERED (not 2..MAX_PTS
 ## Vector2i, x or y off the map, two equal points in a row), then R_FAR (length_of > max_len, no peek spent), then
 ## R_BLOCKED (a leg tile is not water; every tile checked before any draught test), then R_NODRAFT. It does not
 ## know the docks: the caller checks pts[0] / pts[-1] against its berths.
@@ -48,6 +49,9 @@ extends RefCounted
 ##   SMOOTH string-pull: from each waypoint the farthest path tile whose leg (same raster as validate) stays on
 ##          vessel-usable water, found by doubling then bisection, legs at most MAX_LEG tiles (Chebyshev)
 ##   then length_of > max_len -> R_FAR, else R_NONE.
+## Under step() a heavy unit (cold block reads, a ship label window, a flood's records, building or dropping a search,
+## a path walk) works in pieces and stops between them once the budget is spent; the pieces are kept, so the next
+## call carries on and the result is the same. FINE keeps g / parent / closed in packed arrays over the corridor.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -104,7 +108,6 @@ const PH_SMOOTH := 5
 static var last_peeks := 0
 static var last_bad := Vector2i(-1, -1)
 static var last_deck := false
-static var _sq_last := 0
 
 static var _caches := {}             # world instance id -> [WeakRef, Cache]
 
@@ -142,6 +145,7 @@ var _sa := 0                         # smoothing: anchor index, known good, know
 var _slo := 0
 var _shi := -1
 var _sst := 2
+var _dl := 0                         # step()'s deadline (usec), 0 = none
 
 
 func _init(world, from: Vector2i, to: Vector2i, deep_ok: bool, max_len: int) -> void:
@@ -158,16 +162,25 @@ static func plan(world, from: Vector2i, to: Vector2i, deep_ok: bool, max_len: in
 		pass
 	return p
 
-## Runs work units until budget_usec has passed (at least one). True when finished.
+## Runs work units until budget_usec has passed (at least one). True when finished. Heavy units (a cold block read,
+## a ship label window, a path walk, a corridor build, dropping a big search) stop between their pieces once the
+## budget is spent and carry on next call: every piece is cached or kept, so the result never depends on where a
+## slice ends; a slice overruns the budget by at most one piece.
 func step(budget: int) -> bool:
 	if done:
 		return true
 	var t0 := Time.get_ticks_usec()
+	_dl = t0 + budget
 	while not done:
 		_unit()
 		if Time.get_ticks_usec() - t0 >= budget:
 			break
+	_dl = 0
 	return done
+
+## The running step()'s budget is spent (never inside step_units / plan: no deadline there).
+func _over() -> bool:
+	return _dl != 0 and Time.get_ticks_usec() >= _dl
 
 ## Runs at most n work units (at least one). True when finished.
 func step_units(n: int) -> bool:
@@ -185,7 +198,6 @@ static func validate(world, pts: Array, deep_ok: bool, max_len: int) -> int:
 	last_peeks = 0
 	last_bad = Vector2i(-1, -1)
 	last_deck = false
-	_sq_last = 0
 	var n := pts.size()
 	if n < 2 or n > MAX_PTS:
 		return R_TAMPERED
@@ -199,40 +211,133 @@ static func validate(world, pts: Array, deep_ok: bool, max_len: int) -> int:
 			return R_TAMPERED
 	if length_of(world, pts) > max_len:
 		return R_FAR
-	# pass 1: every leg tile is water (blocked before any draught test)
-	var all := PackedInt32Array()
-	var seen := {}
+	# Terrain reads are terrain_peek's own: the loaded chunk's bytes when world._cache holds the chunk (the last
+	# chunk is kept, legs walk through one chunk for many tiles), else world.terrain_peek (edits, then generation).
+	var cc = world.get("_cache")
+	if not (cc is Dictionary):
+		cc = {}
+	var W := Defs.WORLD_W
+	var ck := -1
+	var cb = null
+	# pass 1: every leg tile is water, in route order (blocked before any draught test). The leg raster is walked in
+	# place (the same steps as _raster). A tile met twice reads the same, so the first bad tile is the same.
+	var total := 1
 	for i: int in range(1, n):
 		var a: Vector2i = pts[i - 1]
 		var b: Vector2i = pts[i]
-		var ks := _raster(a.x, a.y, b.x, b.y)
-		for j: int in range(0 if i == 1 else 1, ks.size()):
-			var k := ks[j]
-			if seen.has(k):
-				continue
-			seen[k] = true
-			last_peeks += 1
-			var x := k % Defs.WORLD_W
-			var y := k / Defs.WORLD_W
-			if world.terrain_peek(x, y) != WATER:
-				last_bad = Vector2i(x, y)
-				last_deck = is_deck(world, x, y)
-				return R_BLOCKED
-			all.append(k)
+		total += absi(Defs.wrap_dx(b.x, a.x)) + absi(b.y - a.y)
+	var all := PackedInt32Array()
+	all.resize(total)
+	var m := 0
+	for i: int in range(1, n):
+		var a: Vector2i = pts[i - 1]
+		var b: Vector2i = pts[i]
+		var dx := Defs.wrap_dx(b.x, a.x)
+		var dy := b.y - a.y
+		var sx := 1 if dx >= 0 else -1
+		var sy := 1 if dy >= 0 else -1
+		var nx := absi(dx)
+		var ny := absi(dy)
+		var x := a.x
+		var y := a.y
+		var ix := 0
+		var iy := 0
+		var emit := i == 1
+		while true:
+			if emit:
+				var wx := posmod(x, W)
+				var k2 := (y / CS) * Defs.WORLD_WIDTH_CHUNKS + wx / CS
+				if k2 != ck:
+					ck = k2
+					cb = cc.get(k2)
+				var t: int
+				if cb != null:
+					t = cb[(y % CS) * CS + (wx % CS)]
+				else:
+					t = world.terrain_peek(wx, y)
+				last_peeks += 1
+				if t != WATER:
+					last_bad = Vector2i(wx, y)
+					last_deck = is_deck(world, wx, y)
+					return R_BLOCKED
+				all[m] = y * W + wx
+				m += 1
+			emit = true
+			if ix >= nx and iy >= ny:
+				break
+			if ix < nx and (iy >= ny or (2 * ix + 1) * ny <= (2 * iy + 1) * nx):
+				ix += 1
+				x += sx
+			else:
+				iy += 1
+				y += sy
 	# pass 2: draught
 	if not deep_ok:
 		if world.gen_ver >= 2:
 			for k: int in all:
-				var x := k % Defs.WORLD_W
-				var y := k / Defs.WORLD_W
+				var x := k % W
+				var y := k / W
 				if world.gen.cont_c(x, y) < WorldGen.OC_DEEP:
 					last_bad = Vector2i(x, y)
 					return R_NODRAFT
 		return R_NONE
-	for k: int in all:
-		var x := k % Defs.WORLD_W
-		var y := k / Defs.WORLD_W
-		if not _clear_peek(world, x, y, seen):
+	# ship: some all-water 2x2 square holds each tile. A 32x32 direct-mapped memo (slot = low 5 bits of y and x, the
+	# full tile key kept to check) remembers the window round the walk; the route's own tiles (water, pass 1) go in
+	# as they come; the square that held the last tile is tried first. A memo miss only costs a peek: same answers.
+	var mk := PackedInt32Array()
+	mk.resize(1024)
+	mk.fill(-1)
+	var mv := PackedByteArray()
+	mv.resize(1024)
+	var sql := 0
+	for idx: int in m:
+		var k: int = all[idx]
+		for j: int in range(maxi(idx - 1, 0), mini(idx + 2, m)):
+			var kj: int = all[j]
+			var sj := (((kj / W) & 31) << 5) | ((kj % W) & 31)
+			mk[sj] = kj
+			mv[sj] = 1
+		var x := k % W
+		var y := k / W
+		var clear := false
+		for q: int in 4:
+			var sq := (q + sql) & 3
+			var ox := x - 1 + (sq & 1)
+			var oy := y - 1 + (sq >> 1)
+			var ok := true
+			for t4: int in 4:
+				var ty := oy + (t4 >> 1)
+				if ty < 0 or ty >= Defs.WORLD_H:
+					ok = false
+					break
+				var wx := posmod(ox + (t4 & 1), W)
+				var tk := ty * W + wx
+				var sl := ((ty & 31) << 5) | (wx & 31)
+				var v: int
+				if mk[sl] == tk:
+					v = mv[sl]
+				else:
+					var k2 := (ty / CS) * Defs.WORLD_WIDTH_CHUNKS + wx / CS
+					if k2 != ck:
+						ck = k2
+						cb = cc.get(k2)
+					var t: int
+					if cb != null:
+						t = cb[(ty % CS) * CS + (wx % CS)]
+					else:
+						t = world.terrain_peek(wx, ty)
+					last_peeks += 1
+					v = 1 if t == WATER else 0
+					mk[sl] = tk
+					mv[sl] = v
+				if v == 0:
+					ok = false
+					break
+			if ok:
+				sql = sq
+				clear = true
+				break
+		if not clear:
 			last_bad = Vector2i(x, y)
 			return R_NODRAFT
 	return R_NONE
@@ -366,34 +471,6 @@ static func _decks(world) -> Dictionary:
 static func is_deep(world, x: int, y: int) -> bool:
 	return world.gen_ver >= 2 and world.gen.cont_c(Defs.wrap_x(x), y) < WorldGen.OC_DEEP
 
-## Ship clearance with terrain_peek (validate): some all-water 2x2 square holds (x, y). `memo` tile key -> true
-## (water) / false; every new peek counts in last_peeks.
-static func _clear_peek(world, x: int, y: int, memo: Dictionary) -> bool:
-	for q: int in 4:
-		var sq := (q + _sq_last) & 3                # the square that held the last tile first: fewer new peeks
-		var ox := -1 + (sq & 1)
-		var oy := -1 + (sq >> 1)
-		var ok := true
-		for t: int in 4:
-			var tx := x + ox + (t & 1)
-			var ty := y + oy + (t >> 1)
-			if ty < 0 or ty >= Defs.WORLD_H:
-				ok = false
-				break
-			var k := Defs.tkey(tx, ty)
-			var v = memo.get(k)
-			if v == null:
-				last_peeks += 1
-				v = world.terrain_peek(posmod(tx, Defs.WORLD_W), ty) == WATER
-				memo[k] = v
-			if not v:
-				ok = false
-				break
-		if ok:
-			_sq_last = sq
-			return true
-	return false
-
 ## Drop a world's water cache (tests: cold runs).
 static func clear_cache(world) -> void:
 	_caches.erase(world.get_instance_id())
@@ -441,7 +518,7 @@ class Cache:
 	extends RefCounted
 	var load_ver := -1
 	var water_ver := 0          # += 1 whenever a re-read block's water tiles really changed
-	var blk := {}               # block key -> [classes, water labels, n, barge labels, n, chunk edit_ver]
+	var blk := {}               # block key -> [classes, water labels, n, barge labels, n, chunk edit_ver, water tiles]
 	var node_flood := {}        # water node key (block * 64 + label) -> flood id
 	var floods := {}            # flood id -> [component id, {chunk key: edit_ver}]
 	var next_flood := 1
@@ -480,6 +557,11 @@ class Cache:
 		e = _make(_classify(world, bk), v)
 		blk[bk] = e
 		return e
+
+	## The block is cached and its chunk not edited since (block() would not re-read it).
+	func fresh(world, bk: int) -> bool:
+		var e = blk.get(bk)
+		return e != null and e[5] == int(world.edit_ver.get(_ck(bk), 0))
 
 	static func _ck(bk: int) -> int:
 		var x0 := (bk % BW) * B
@@ -525,6 +607,11 @@ class Cache:
 
 	## 4-way labels (1..n, scan order) of the cells where ok[i] != 0. Returns [labels, n].
 	static func _label(ok: PackedByteArray) -> Array:
+		var no := ok.count(0)
+		if no == 64:
+			return _flat(0)
+		if no == 0:
+			return _flat(1)
 		var lab := PackedByteArray()
 		lab.resize(64)
 		var n := 0
@@ -555,10 +642,33 @@ class Cache:
 		return [lab, n]
 
 
+	## Entry = [classes, water labels, n, barge labels, n, chunk edit_ver, water tiles]. All-land / all-water blocks
+	## (most of them) skip the labelling: one label everywhere or none, the same as _label would give.
 	static func _make(cls: PackedByteArray, v: int) -> Array:
-		var lw: Array = _lab_of(cls, 0)
-		var lb: Array = _lab_of(cls, 1)
-		return [cls, lw[0], lw[1], lb[0], lb[1], v]
+		var nl := cls.count(C_LAND)
+		var nd := cls.count(C_DEEP)
+		var lw: Array
+		var lb: Array
+		if nl == 64:
+			lw = _flat(0)
+			lb = lw
+		else:
+			lw = _flat(1) if nl == 0 else _lab_of(cls, 0)
+			if nl + nd == 64:
+				lb = _flat(0)
+			elif nl == 0 and nd == 0:
+				lb = lw
+			else:
+				lb = _lab_of(cls, 1)
+		return [cls, lw[0], lw[1], lb[0], lb[1], v, 64 - nl]
+
+	## [labels, n] of a block with no usable tile (v 0) or every tile usable (v 1: one component, label 1).
+	static func _flat(v: int) -> Array:
+		var lab := PackedByteArray()
+		lab.resize(64)
+		if v != 0:
+			lab.fill(1)
+		return [lab, v]
 
 	## mode 0: all water; mode 1: barge water (not deep).
 	static func _lab_of(cls: PackedByteArray, mode: int) -> Array:
@@ -600,21 +710,26 @@ class Cache:
 # --- a resumable component flood -------------------------------------------------------------------------------
 class Flood:
 	extends RefCounted
+	const REC := 256            # node records written per unit once the flood is done
 	var c
 	var w
 	var id := -1
 	var fin := false
-	var q := PackedInt32Array()
+	var q := PackedInt32Array()  # every node seen, in the order seen
 	var qi := 0
 	var seen := {}
 	var stamps := {}
 	var wv := 0
+	var mn := 0                 # smallest node key seen
+	var ri := -1                # recording: next q index to record (-1 = still flooding)
+	var fid := 0
 
 	func _init(cache, world, nk: int) -> void:
 		c = cache
 		w = world
 		q.append(nk)
 		seen[nk] = true
+		mn = nk
 		wv = cache.water_ver
 		_stamp(nk / 64)
 
@@ -623,13 +738,16 @@ class Flood:
 		if not stamps.has(ck):
 			stamps[ck] = int(w.edit_ver.get(ck, 0))
 
-	## One node. True when finished (id set, record stored).
+	## One node (or one batch of records once done). True when finished (id set, record stored).
 	func unit() -> bool:
 		if fin:
 			return true
+		if ri >= 0:
+			_record()
+			return fin
 		if qi >= q.size() or seen.size() > COMP_CAP:
 			_finish()
-			return true
+			return fin
 		var nk: int = q[qi]
 		qi += 1
 		var bk := nk / 64
@@ -655,7 +773,22 @@ class Flood:
 				if not seen.has(k2):
 					seen[k2] = true
 					q.append(k2)
+					if k2 < mn:
+						mn = k2
 		return false
+
+	## Blocks the next unit reads (empty when it reads none): a caller may read them first, one at a time.
+	func next_blocks() -> PackedInt32Array:
+		var out := PackedInt32Array()
+		if fin or ri >= 0 or qi >= q.size() or seen.size() > COMP_CAP:
+			return out
+		var bk: int = q[qi] / 64
+		out.append(bk)
+		for s: int in 4:
+			var nb := _nb_key(bk, s)
+			if nb >= 0:
+				out.append(nb)
+		return out
 
 	static func _nb_key(bk: int, s: int) -> int:
 		var by: int = bk / BW + SIDE_Y[s]
@@ -664,20 +797,29 @@ class Flood:
 		return by * BW + posmod(bk % BW + SIDE_X[s], BW)
 
 	func _finish() -> void:
-		fin = true
-		if seen.size() > COMP_CAP:
-			id = BIG_BODY
-		else:
-			id = 1 << 62
-			for k: int in seen:
-				id = mini(id, k)
+		id = BIG_BODY if seen.size() > COMP_CAP else mn
 		if c.water_ver != wv:
+			fin = true
 			return              # the water changed under the flood: answer stands, nothing recorded
-		var fid: int = c.next_flood
+		fid = c.next_flood
 		c.next_flood += 1
 		c.floods[fid] = [id, stamps]
-		for k: int in seen:
-			c.node_flood[k] = fid
+		ri = 0
+		_record()
+
+	## Records the next REC nodes (q holds exactly the nodes seen). When the water changes part way, the change
+	## dropped every record (node_flood and floods are new), so the rest is not written.
+	func _record() -> void:
+		if c.water_ver != wv:
+			fin = true
+			return
+		var e := mini(ri + REC, q.size())
+		var nf: Dictionary = c.node_flood
+		for i: int in range(ri, e):
+			nf[q[i]] = fid
+		ri = e
+		if ri >= q.size():
+			fin = true
 
 
 # --- planner work units ------------------------------------------------------------------------------------------
@@ -728,15 +870,77 @@ func _vlab(bk: int, mode: int) -> PackedByteArray:
 		_sl[bk] = s
 	return s[0]
 
-## Ship labels of a block: water tiles inside an all-water 2x2 square (a 10x10 window with a 1-tile apron).
+## One piece of the work _vlab(bk, mode) needs (a block read, or the ship label window once its blocks are read).
+## False when nothing is left (the labels are ready).
+func _need_vlab(bk: int, mode: int) -> bool:
+	if mode == 1 or not _deep_ok:
+		if _E.has(bk):
+			return false
+		_ent(bk)
+		return true
+	if _sl.has(bk):
+		return false
+	if not _E.has(bk):
+		_ent(bk)
+		return true
+	if _E[bk][6] != 0:                     # an all-land block needs no window (_ship_lab)
+		var bx := bk % BW
+		var by := bk / BW
+		for oy: int in range(-1, 2):
+			var y := by + oy
+			if y < 0 or y >= BH:
+				continue
+			for ox: int in range(-1, 2):
+				var nb := y * BW + posmod(bx + ox, BW)
+				if not _E.has(nb):
+					_ent(nb)
+					return true
+	_sl[bk] = _ship_lab(bk)
+	return true
+
+## Under step(): makes _vlab(bk, mode) ready piece by piece. True when the budget ran out first (the caller returns
+## and its unit runs again next call; the pieces done are kept).
+func _warm(bk: int, mode: int) -> bool:
+	if _dl == 0:
+		return false
+	while _need_vlab(bk, mode):
+		if _over():
+			return true
+	return false
+
+## Ship labels of a block: water tiles inside an all-water 2x2 square (a 10x10 window with a 1-tile apron, read from
+## the 3x3 blocks round it; off the map = land).
 func _ship_lab(bk: int) -> Array:
-	var x0 := (bk % BW) * B
-	var y0 := (bk / BW) * B
+	if _ent(bk)[6] == 0:
+		return Cache._flat(0)
+	var bx := bk % BW
+	var by := bk / BW
+	var cl := []
+	var full := true
+	for oy: int in range(-1, 2):
+		var y := by + oy
+		for ox: int in range(-1, 2):
+			if y < 0 or y >= BH:
+				cl.append(null)
+				full = false
+				continue
+			var e := _ent(y * BW + posmod(bx + ox, BW))
+			if e[6] != 64:
+				full = false
+			cl.append(e[0])
+	if full:
+		return Cache._flat(1)
 	var wv := PackedByteArray()
 	wv.resize(100)
-	for yy: int in range(-1, 9):
-		for xx: int in range(-1, 9):
-			wv[(yy + 1) * 10 + xx + 1] = 1 if _cls(x0 + xx, y0 + yy) != C_LAND else 0
+	for yy: int in 10:
+		var r := 0 if yy == 0 else (2 if yy == 9 else 1)
+		var ly := ((yy + 7) & 7) * B
+		for xx: int in 10:
+			var a = cl[r * 3 + (0 if xx == 0 else (2 if xx == 9 else 1))]
+			if a == null:
+				continue
+			if a[ly + ((xx + 7) & 7)] != C_LAND:
+				wv[yy * 10 + xx] = 1
 	var ok := PackedByteArray()
 	ok.resize(64)
 	for i: int in 64:
@@ -760,15 +964,21 @@ func _vok(x: int, y: int) -> bool:
 	var wx := posmod(x, Defs.WORLD_W)
 	return _vlab((y >> 3) * BW + (wx >> 3), 0)[(y & 7) * B + (wx & 7)] != 0
 
+static func _bk_of(t: Vector2i) -> int:
+	return (t.y >> 3) * BW + (t.x >> 3)
+
 func _node(t: Vector2i, mode: int) -> int:
-	var bk := (t.y >> 3) * BW + (t.x >> 3)
+	var bk := _bk_of(t)
 	var l: int = _vlab(bk, mode)[(t.y & 7) * B + (t.x & 7)]
 	return bk * 64 + l if l != 0 else -1
 
 func _init_unit() -> void:
-	_c = _cache_of(_w)
+	if _c == null:
+		_c = _cache_of(_w)
 	if _from.y < 0 or _from.y >= Defs.WORLD_H or _to.y < 0 or _to.y >= Defs.WORLD_H or _from == _to:
 		_fail(R_TAMPERED)
+		return
+	if _warm(_bk_of(_from), 1) or _warm(_bk_of(_to), 1):
 		return
 	if _cls(_from.x, _from.y) == C_LAND or _cls(_to.x, _to.y) == C_LAND:
 		_fail(R_NO_WATER)
@@ -791,6 +1001,12 @@ func _comp_unit() -> void:
 	if _ida == -1 or _idb == -1:
 		if _fl == null:
 			_fl = Flood.new(_c, _w, _node(_from if _ida == -1 else _to, 1))
+		if _dl != 0:
+			for nb: int in _fl.next_blocks():
+				if not _c.fresh(_w, nb):
+					_c.block(_w, nb)
+					if _over():
+						return
 		if _fl.unit():
 			if _ida == -1:
 				_ida = _fl.id
@@ -808,6 +1024,8 @@ func _comp_unit() -> void:
 			_fail(R_NO_WATER)
 		return
 	# endpoint draught (after the body test: other water first)
+	if _warm(_bk_of(_from), 0) or _warm(_bk_of(_to), 0):
+		return
 	if not _vok(_from.x, _from.y) or not _vok(_to.x, _to.y):
 		_fail(R_NODRAFT)
 		return
@@ -831,13 +1049,33 @@ func _deck_between() -> bool:
 			return true
 	return false
 
+## Drops the search containers one per piece (a big dictionary is slow to free). True when the budget ran out first.
+func _drop_search() -> bool:
+	if not _g.is_empty():
+		_g = {}
+		if _over():
+			return true
+	if not _par.is_empty():
+		_par = {}
+		if _over():
+			return true
+	if not _closed.is_empty():
+		_closed = {}
+		if _over():
+			return true
+	_h = PackedInt64Array()
+	return false
+
 # coarse A* (mode 0 vessel, 1 any water) ------------------------------------------------------------------------
 
+const KEY_MASK := (1 << 28) - 1
 var _mode := 0
+var _cfail := false                  # the coarse search has failed (its containers are being dropped)
 
 func _coarse_start(mode: int) -> void:
 	_mode = mode
 	_phase = PH_COARSE if mode == 0 else PH_RELAX
+	_cfail = false
 	_h = PackedInt64Array()
 	_g = {}
 	_par = {}
@@ -857,11 +1095,33 @@ func _ch(nk: int) -> int:
 func _cf(g: int, nk: int) -> int:
 	return mini(g + _ch(nk) * 5 / 4, F_MAX)
 
+## Under step(): reads the labels the next pop will read (its block and the unpruned blocks beside it) first.
+func _coarse_warm() -> bool:
+	var pk: int = _h[0] & KEY_MASK
+	if pk == _goal or _closed.has(pk):
+		return false
+	var pb := pk / 64
+	if _warm(pb, _mode):
+		return true
+	for s: int in 4:
+		var nb := _nb(pb, s)
+		if nb < 0 or _cheb_blk(_from, nb) + _cheb_blk(_to, nb) > _max:
+			continue
+		if _warm(nb, _mode):
+			return true
+	return false
+
 func _coarse_unit() -> void:
+	if _cfail:
+		_coarse_fail()
+		return
 	if _h.is_empty() or _closed.size() >= MAX_COARSE:
 		if not _h.is_empty():
 			_pruned = true
+		_cfail = true
 		_coarse_fail()
+		return
+	if _dl != 0 and _coarse_warm():
 		return
 	var nk := _hpop()
 	if _closed.has(nk):
@@ -872,15 +1132,11 @@ func _coarse_unit() -> void:
 		if _mode == 1:
 			_fail(R_NODRAFT)
 			return
+		_phase = PH_FINE
+		_fs = 0
+		_pk = nk
 		_cpath = PackedInt32Array()
-		var k := nk
-		while true:
-			_cpath.append(k)
-			if k == _start:
-				break
-			k = _par[k]
-		_cpath.reverse()
-		_fine_start()
+		_fine_setup()
 		return
 	var bk := nk / 64
 	var l := nk % 64
@@ -913,36 +1169,89 @@ func _coarse_unit() -> void:
 
 func _coarse_fail() -> void:
 	if _mode == 0:
+		if _drop_search():
+			return
 		_coarse_start(1)
 		return
 	_fail(R_FAR if _pruned else R_NO_WATER)
 
 # fine A* ------------------------------------------------------------------------------------------------------------
+# Over the corridor (the coarse path's blocks and their 8 neighbours), indexed by local index li = corridor block
+# index * 64 + tile in block: g + 1 (0 = none), parent li, closed flag. The heap keeps world tile keys (the tie-break).
 
-var _cor := {}
+var _cor := {}                       # corridor block key -> corridor index
+var _cbk := PackedInt32Array()       # corridor index -> block key
+var _fg := PackedInt32Array()
+var _fpar := PackedInt32Array()
+var _fcl := PackedByteArray()
+var _fs := -1                        # fine stage: 0..5 setting up, -1 searching, 10 path walk, 11 freeing
+var _pk := 0                         # stage cursor (coarse node / tile li / cpath index)
 
-func _fine_start() -> void:
-	_phase = PH_FINE
-	_cor = {}
-	for nk: int in _cpath:
-		var bk := nk / 64
-		var bx := bk % BW
-		var by := bk / BW
-		for oy: int in range(-1, 2):
-			var y := by + oy
-			if y < 0 or y >= BH:
-				continue
-			for ox: int in range(-1, 2):
-				_cor[y * BW + posmod(bx + ox, BW)] = true
-	_h = PackedInt64Array()
-	_g = {}
-	_par = {}
-	_closed = {}
-	_start = _to_key(_from)
-	_goal = _to_key(_to)
-	_g[_start] = 0
-	var h0 := _fh(_start)
-	_hpush(mini(h0 * 5 / 4, F_MAX), h0, _start)
+const PK_BATCH := 128                # path nodes walked per piece
+const COR_BATCH := 24                # coarse path nodes put in the corridor per piece
+
+## Builds the fine search in pieces (one run when unsliced): coarse path, drop the coarse search, corridor, arrays.
+func _fine_setup() -> void:
+	while _fs >= 0 and _fs < 10:
+		match _fs:
+			0:
+				var n := 0
+				var fin := false
+				while n < PK_BATCH:
+					_cpath.append(_pk)
+					n += 1
+					if _pk == _start:
+						fin = true
+						break
+					_pk = _par[_pk]
+				if fin:
+					_cpath.reverse()
+					_fs = 1
+			1:
+				if _drop_search():
+					return
+				_cor = {}
+				_cbk = PackedInt32Array()
+				_pk = 0
+				_fs = 2
+			2:
+				var e := mini(_pk + COR_BATCH, _cpath.size())
+				for i: int in range(_pk, e):
+					var bk := _cpath[i] / 64
+					var bx := bk % BW
+					var by := bk / BW
+					for oy: int in range(-1, 2):
+						var y := by + oy
+						if y < 0 or y >= BH:
+							continue
+						for ox: int in range(-1, 2):
+							var cb := y * BW + posmod(bx + ox, BW)
+							if not _cor.has(cb):
+								_cor[cb] = _cbk.size()
+								_cbk.append(cb)
+				_pk = e
+				if _pk >= _cpath.size():
+					_fs = 3
+			3:
+				_fg = PackedInt32Array()
+				_fg.resize(_cbk.size() * 64)
+				_fs = 4
+			4:
+				_fpar = PackedInt32Array()
+				_fpar.resize(_cbk.size() * 64)
+				_fs = 5
+			5:
+				_fcl = PackedByteArray()
+				_fcl.resize(_cbk.size() * 64)
+				_start = _to_key(_from)
+				_goal = _to_key(_to)
+				_fg[_fli(_from.x, _from.y)] = 1
+				var h0 := _fh(_start)
+				_hpush(mini(h0 * 5 / 4, F_MAX), h0, _start)
+				_fs = -1
+				return
+		if _over():
+			return
 
 static func _to_key(t: Vector2i) -> int:
 	return t.y * Defs.WORLD_W + t.x
@@ -952,62 +1261,138 @@ func _fh(k: int) -> int:
 	var dy := absi(k / Defs.WORLD_W - _to.y)
 	return mini(STEP_D * mini(dx, dy) + STEP_S * absi(dx - dy), H_MAX)
 
-## Usable by the vessel and inside the corridor.
-func _fok(x: int, y: int) -> bool:
+## Local index of a corridor tile (x wrapped, y on the map), -1 outside the corridor.
+func _fli(x: int, y: int) -> int:
+	var ci = _cor.get((y >> 3) * BW + (x >> 3))
+	if ci == null:
+		return -1
+	return int(ci) * 64 + (y & 7) * B + (x & 7)
+
+## World tile key of a local index.
+func _fkey(li: int) -> int:
+	var bk := _cbk[li >> 6]
+	return ((bk / BW) * B + ((li >> 3) & 7)) * Defs.WORLD_W + (bk % BW) * B + (li & 7)
+
+## Local index when usable by the vessel and inside the corridor, else -1.
+func _fok(x: int, y: int) -> int:
 	if y < 0 or y >= Defs.WORLD_H:
-		return false
+		return -1
 	var wx := posmod(x, Defs.WORLD_W)
-	if not _cor.has((y >> 3) * BW + (wx >> 3)):
+	var li := _fli(wx, y)
+	if li < 0:
+		return -1
+	if _vlab(_cbk[li >> 6], 0)[li & 63] == 0:
+		return -1
+	return li
+
+## Under step(): reads the labels of the corridor blocks beside the next tile to pop (edge tiles only) first.
+func _fine_warm() -> bool:
+	var k: int = _h[0] & KEY_MASK
+	if k == _goal:
 		return false
-	return _vok(wx, y)
+	var x := k % Defs.WORLD_W
+	var y := k / Defs.WORLD_W
+	var tx := x & 7
+	var ty := y & 7
+	if tx != 0 and tx != 7 and ty != 0 and ty != 7:
+		return false
+	var bk := (y >> 3) * BW + (x >> 3)
+	for d: int in 8:
+		var ny: int = y + DIR_Y[d]
+		if ny < 0 or ny >= Defs.WORLD_H:
+			continue
+		var nx: int = posmod(x + DIR_X[d], Defs.WORLD_W)
+		var nb := (ny >> 3) * BW + (nx >> 3)
+		if nb != bk and _cor.has(nb) and _warm(nb, 0):
+			return true
+	return false
 
 func _fine_unit() -> void:
+	if _fs >= 10:
+		_fine_goal()
+		return
+	if _fs >= 0:
+		_fine_setup()
+		return
 	if _h.is_empty():
 		_fail(R_NO_WATER)       # not expected: the corridor always holds a path
 		return
+	if _dl != 0 and _fine_warm():
+		return
 	var k := _hpop()
-	if _closed.has(k):
-		return
-	_closed[k] = true
-	fpops += 1
-	if k == _goal:
-		_path = PackedInt32Array()
-		var t := k
-		while true:
-			_path.append(t)
-			if t == _start:
-				break
-			t = _par[t]
-		_path.reverse()
-		_smooth_start()
-		return
 	var x := k % Defs.WORLD_W
 	var y := k / Defs.WORLD_W
-	var g: int = _g[k]
+	var li := _fli(x, y)
+	if _fcl[li] != 0:
+		return
+	_fcl[li] = 1
+	fpops += 1
+	if k == _goal:
+		_fs = 10
+		_pk = li
+		_path = PackedInt32Array()
+		_fine_goal()
+		return
+	var g: int = _fg[li] - 1
 	var ok4 := [false, false, false, false]
 	for d: int in 8:
 		var nx: int = x + DIR_X[d]
 		var ny: int = y + DIR_Y[d]
-		var good: bool
+		var l2 := -1
 		if d < 4:
-			good = _fok(nx, ny)
-			ok4[d] = good
+			l2 = _fok(nx, ny)
+			ok4[d] = l2 >= 0
 		else:
 			# no corner cutting: both orthogonal neighbours usable (dir d = E/S/W/N combos)
 			var ax := 0 if DIR_X[d] == 1 else 2
 			var ay := 1 if DIR_Y[d] == 1 else 3
-			good = ok4[ax] and ok4[ay] and _fok(nx, ny)
-		if not good:
+			if ok4[ax] and ok4[ay]:
+				l2 = _fok(nx, ny)
+		if l2 < 0:
 			continue
-		var k2 := ny * Defs.WORLD_W + posmod(nx, Defs.WORLD_W)
-		if _closed.has(k2):
+		if _fcl[l2] != 0:
 			continue
 		var g2 := g + (STEP_S if d < 4 else STEP_D)
-		if g2 < int(_g.get(k2, 1 << 40)):
-			_g[k2] = g2
-			_par[k2] = k
+		var gv: int = _fg[l2]
+		if gv == 0 or g2 < gv - 1:
+			_fg[l2] = g2 + 1
+			_fpar[l2] = li
+			var k2 := ny * Defs.WORLD_W + posmod(nx, Defs.WORLD_W)
 			var h := _fh(k2)
 			_hpush(mini(g2 + h * 5 / 4, F_MAX), h, k2)
+
+## The goal was reached: walks the tile path back in pieces, frees the search, then smooths.
+func _fine_goal() -> void:
+	if _fs == 10:
+		while true:
+			var n := 0
+			var t := 0
+			while n < PK_BATCH:
+				t = _fkey(_pk)
+				_path.append(t)
+				n += 1
+				if t == _start:
+					break
+				_pk = _fpar[_pk]
+			if t == _start:
+				_path.reverse()
+				_fs = 11
+				break
+			if _over():
+				return
+		if _over():
+			return
+	_fg = PackedInt32Array()
+	_fpar = PackedInt32Array()
+	_fcl = PackedByteArray()
+	_h = PackedInt64Array()
+	_cbk = PackedInt32Array()
+	_cpath = PackedInt32Array()
+	if _over():
+		return
+	_cor = {}
+	_fs = -1
+	_smooth_start()
 
 # smoothing ----------------------------------------------------------------------------------------------------------
 
@@ -1028,16 +1413,46 @@ func _s_reset() -> void:
 	_shi = -1
 	_sst = 2
 
-func _leg_ok(ia: int, ib: int) -> bool:
+## 1 when the leg from path tile ia to ib is short enough and every tile of its raster (see _raster) is usable by the
+## vessel, 0 when not, -1 when step()'s budget ran out reading labels (ask again next call).
+func _leg_ok(ia: int, ib: int) -> int:
 	var a := Defs.key_tile(_path[ia])
 	var b := Defs.key_tile(_path[ib])
-	if maxi(absi(Defs.wrap_dx(b.x, a.x)), absi(b.y - a.y)) > MAX_LEG:
-		return false
-	var ks := _raster(a.x, a.y, b.x, b.y)
-	for k: int in ks:
-		if not _vok(k % Defs.WORLD_W, k / Defs.WORLD_W):
-			return false
-	return true
+	var dx := Defs.wrap_dx(b.x, a.x)
+	var dy := b.y - a.y
+	if maxi(absi(dx), absi(dy)) > MAX_LEG:
+		return 0
+	var sx := 1 if dx >= 0 else -1
+	var sy := 1 if dy >= 0 else -1
+	var nx := absi(dx)
+	var ny := absi(dy)
+	var x := a.x
+	var y := a.y
+	var ix := 0
+	var iy := 0
+	var cb := -1
+	var la := PackedByteArray()
+	while true:
+		if y < 0 or y >= Defs.WORLD_H:
+			return 0
+		var wx := posmod(x, Defs.WORLD_W)
+		var bk := (y >> 3) * BW + (wx >> 3)
+		if bk != cb:
+			if _dl != 0 and _warm(bk, 0):
+				return -1
+			la = _vlab(bk, 0)
+			cb = bk
+		if la[(y & 7) * B + (wx & 7)] == 0:
+			return 0
+		if ix >= nx and iy >= ny:
+			break
+		if ix < nx and (iy >= ny or (2 * ix + 1) * ny <= (2 * iy + 1) * nx):
+			ix += 1
+			x += sx
+		else:
+			iy += 1
+			y += sy
+	return 1
 
 func _smooth_unit() -> void:
 	var n := _path.size()
@@ -1046,18 +1461,25 @@ func _smooth_unit() -> void:
 		var cand := mini(_sa + _sst, n - 1)
 		if cand <= _slo:
 			settle = true
-		elif _leg_ok(_sa, cand):
-			_slo = cand
-			_sst *= 2
-			settle = cand == n - 1
 		else:
-			_shi = cand
+			var r := _leg_ok(_sa, cand)
+			if r < 0:
+				return
+			if r == 1:
+				_slo = cand
+				_sst *= 2
+				settle = cand == n - 1
+			else:
+				_shi = cand
 	else:
 		if _shi - _slo <= 1:
 			settle = true
 		else:
 			var mid := (_slo + _shi) / 2
-			if _leg_ok(_sa, mid):
+			var r := _leg_ok(_sa, mid)
+			if r < 0:
+				return
+			if r == 1:
 				_slo = mid
 			else:
 				_shi = mid
