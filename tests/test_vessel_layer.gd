@@ -224,15 +224,21 @@ func test_boat_facing(t) -> void:
 	var m := _make(t, s, 0)
 	var layer = m[0]
 	_go(layer, Vector2(140, 100), BIG)
+	# v0.2.3 art: 8 baked facings (VesselArt.facing_of), the node never mirrored or rotated
 	var n: Node2D = layer.node_of(int(v.id))
-	t.check(n != null and n.scale.x == -1.0, "a barge sailing west faces west")
+	var c = layer._live.get(int(v.id))
+	t.check(n != null and c != null and c.fi == 4 and n.scale == Vector2.ONE, "a barge sailing west faces west (facing %d)" % (c.fi if c != null else -9))
+	if c == null:
+		_done(m)
+		return
+	t.check(c.body.texture == VesselArt.textures(DT.V_BARGE)[4].body, "drawn with the west-facing art")
 	v.pts = [Vector2i(110, 100), Vector2i(150, 100)]
 	Vessel.forget(v)
 	_go(layer, Vector2(140, 100), BIG)
-	t.check(n.scale.x == 1.0, "and east when it turns east")
+	t.check(c.fi == 0 and c.body.texture == VesselArt.textures(DT.V_BARGE)[0].body, "and east when it turns east (facing %d)" % c.fi)
 	v.st = Vessel.ST_UNLOADING
 	_go(layer, Vector2(140, 100), BIG)
-	t.check(n.scale.x == 1.0, "docked keeps the last facing")
+	t.check(c.fi == 0, "docked keeps the last facing")
 	var sh: Sprite2D = layer.shadow_of(int(v.id))
 	t.check(sh != null and sh.visible and sh.get_parent() == m[3], "a boat's water shadow is on the shadow layer")
 	_done(m)
@@ -254,7 +260,8 @@ func test_plane_flight(t) -> void:
 		var ground := Vessel.pos_of(v, float(s.tick)) * float(Defs.TILE_PX) - Vector2(layer.origin_x, layer.origin_y)
 		t.check(absf(ground.y - n.position.y - VesselLayer.ALT_MAX) <= 1.0,
 			"at cruise it flies ALT_MAX above its ground point (%.1f)" % (ground.y - n.position.y))
-		t.check(absf(n.rotation - PI * 0.5) < 0.01, "flying east it points east (rot %.2f)" % n.rotation)
+		var c = layer._live.get(int(v.id))
+		t.check(c != null and c.fi == 0 and n.rotation == 0.0, "flying east it is drawn facing east (facing %d)" % (c.fi if c != null else -9))
 		t.check(sh.visible and sh.position.y > n.position.y + 20.0, "its shadow is on the ground below it")
 	# just after take-off: low; on the ground: z 0
 	v.t0 = int(s.tick) - 3
@@ -356,6 +363,23 @@ func test_placeholder_art_contract(t) -> void:
 		t.check(im.get_width() > 16 and im.get_size() == fl.get_size(), "kind %d: body and flag layers match" % kind)
 		t.check(Rect2i(Vector2i.ZERO, im.get_size()).has_point(org), "kind %d: anchor inside the drawing" % kind)
 		t.check(not im.is_invisible(), "kind %d: something drawn" % kind)
+		# v0.2.3 art: 8 facings, each with its own body / flag / shadow, a hover box round the anchor
+		var fs: Array = VesselArt.facings(kind)
+		t.check(fs.size() == VesselArt.FACINGS, "kind %d: 8 facings (%d)" % [kind, fs.size()])
+		for i in fs.size():
+			var f: Dictionary = fs[i]
+			var fim: Image = f.img
+			t.check(fim.get_size() == (f.flag as Image).get_size() and not fim.is_invisible() and not (f.flag as Image).is_invisible(),
+				"kind %d facing %d: body and family flag drawn, same size" % [kind, i])
+			t.check(not (f.shadow as Image).is_invisible() and (f.hit as Rect2).size.x > 8.0 and (f.hit as Rect2).size.y > 4.0,
+				"kind %d facing %d: a shadow and a hover box" % [kind, i])
+		t.check((fs[0].img as Image).get_data() != (fs[4].img as Image).get_data(), "kind %d: east and west drawn apart" % kind)
+		t.check((VesselArt.stack_of(kind, 0) != Vector2.ZERO) == (kind == DT.V_SHIP), "kind %d: a smokestack only on the ship" % kind)
+	t.check(VesselArt.facing_of(Vector2(1, 0)) == 0 and VesselArt.facing_of(Vector2(0, 1)) == 2 and VesselArt.facing_of(Vector2(-1, -1)) == 5,
+		"facing_of: east 0, south 2, north-west 5")
+	t.check(VesselArt.facing_of(Vector2(1, 0.6), 0) == 0 and VesselArt.facing_of(Vector2(0, 1), 0) == 2,
+		"facing_of keeps the shown facing near its sector edge, turns past it")
+	t.check(VesselArt.facing_of(Vector2.ZERO, 3) == 3, "facing_of: no heading keeps the facing")
 
 ## v0.2.3 int (2a): the in-game path. A real Sim (new_game) owns the Transport on sim.transport (API.md 1); the layer
 ## reads it with no transport_override, sim.step() moves it, and an empty one leaves the hash and the save alone.

@@ -112,6 +112,33 @@ static func smoke_frames() -> SpriteFrames:
 		_smoke = sf
 	return _smoke
 
+## A funnel-smoke sprite for a pooled ship node (hidden until pose_smoke turns it on). One per ship craft, pooled
+## with it: nothing is made or freed while ships come and go.
+static func smoke_sprite(parent: Node2D) -> AnimatedSprite2D:
+	var sm := AnimatedSprite2D.new()
+	sm.name = "Smoke"
+	sm.sprite_frames = smoke_frames()
+	sm.centered = false
+	sm.visible = false
+	parent.add_child(sm)
+	return sm
+
+## Smoke from the stack of `kind` at facing `fi` while `on` (a ship under way); else hidden and stopped (a
+## stopped AnimatedSprite2D costs nothing). `phase` staggers the puffs of neighbouring ships.
+static func pose_smoke(sm: AnimatedSprite2D, kind: int, fi: int, on: bool, phase: int) -> void:
+	if not on or kind != DT.V_SHIP:
+		if sm.visible:
+			sm.visible = false
+			sm.stop()
+		return
+	var off := stack_of(kind, fi) - Vector2(SMOKE_ORG)
+	if sm.offset != off:
+		sm.offset = off
+	if not sm.visible:
+		sm.visible = true
+		sm.play(&"a")
+		sm.frame = posmod(phase, 8)
+
 # --- Models -------------------------------------------------------------------------------------------------
 
 static func _model(kind: int) -> Dictionary:

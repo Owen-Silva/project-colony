@@ -107,8 +107,8 @@ class Track extends RefCounted:
 
 ## A ship or plane carrying a caravan (sail legs) or a letter (game/courier_layer.gd: vessel couriers), drawn with
 ## the vessel layer's art and pose (game/vessel_layer.gd _show): boats in the y-sort parent at their ground point
-## (mirrored to face their heading, the wake under them), planes in the host layer's air node, rotated to their
-## heading, PLANE_Z over the world while airborne, shadow offset by the sun.
+## (the 8-facing art nearest their heading, the wake under them, funnel smoke on ships), planes in the host layer's
+## air node, PLANE_Z over the world while airborne, shadow offset by the sun.
 class Ride extends RefCounted:
 	var node: Node2D
 	var body: Sprite2D
@@ -120,8 +120,8 @@ class Ride extends RefCounted:
 	var air := false               # pool class: plane (host child) or boat (ysort child)
 	var kind := -1
 	var tint := Color(0, 0, 0, 0)
-	var face := 1.0                # boats: 1 = right, -1 = left
-	var rot := 0.0                 # planes: rotation
+	var fi := -1                   # facing 0..7 (VesselArt.facing_of; kept while the heading is zero)
+	var smoke: AnimatedSprite2D    # ships: funnel smoke
 	var alt := 0.0
 	var stamp := 0
 	var hkey := -1                 # courier hover text key
@@ -161,17 +161,13 @@ class Rides extends RefCounted:
 		var w := float(Defs.WORLD_W)
 		return Vector2(fposmod(b.x - a.x + w * 0.5, w) - w * 0.5, b.y - a.y)
 
-	## Hover hit (layer-local px): planes a circle round the drawn plane, boats their hit box (mirrored).
+	## Hover hit (layer-local px): the drawn facing's box.
 	static func hits(r: Ride, p: Vector2) -> bool:
-		var d := p - r.node.position
-		if r.air:
-			return d.length() <= VesselArt.HIT_PLANE.size.x * 0.5
-		d.x *= r.face
-		return VesselArt.hit_of(r.kind).has_point(d)
+		return VesselArt.hit_of(r.kind, maxi(r.fi, 0)).has_point(p - r.node.position)
 
 	## Top of the drawn vessel above its node (px, negative): where a label goes.
 	static func top_of(r: Ride) -> float:
-		return VesselArt.HIT_PLANE.position.y if r.air else VesselArt.hit_of(r.kind).position.y
+		return VesselArt.hit_of(r.kind, maxi(r.fi, 0)).position.y
 
 	## Place ride `key` (vessel kind, flag tint) at `ground` (host px), heading `head` (zero = keep the last),
 	## `alt` px up (planes). `ghost`: show the x-ray copy (not for an airborne plane: it is over the fog already).
@@ -188,8 +184,10 @@ class Rides extends RefCounted:
 		r.stamp = frame
 		r.data = data
 		shown += 1
-		if kind != r.kind:
+		var fi := VesselArt.facing_of(head, r.fi)
+		if kind != r.kind or fi != r.fi:
 			r.kind = kind
+			r.fi = fi
 			_skin(r)
 		if tint != r.tint:
 			r.tint = tint
@@ -198,35 +196,28 @@ class Rides extends RefCounted:
 				r.gflag.modulate = tint
 		ground = ground.round()
 		if air:
-			if head != Vector2.ZERO:
-				r.rot = head.angle() + PI * 0.5
 			r.alt = alt
 			var at := (ground - Vector2(0.0, alt)).round()
 			var z := PLANE_Z if alt > 0.0 else 0
 			if r.node.z_index != z:
 				r.node.z_index = z
-			if r.node.position != at or r.node.rotation != r.rot:
+			if r.node.position != at:
 				r.node.position = at
-				r.node.rotation = r.rot
 				if r.ghost != null:
 					r.ghost.position = at
-					r.ghost.rotation = r.rot
 			var sp := (ground + SUN * alt + Vector2(2.0, 2.0)).round()
-			if r.sh.position != sp or r.sh.rotation != r.rot:
+			if r.sh.position != sp:
 				r.sh.position = sp
-				r.sh.rotation = r.rot
 		else:
-			if head.x > 0.05:
-				r.face = 1.0
-			elif head.x < -0.05:
-				r.face = -1.0
-			if r.node.position != ground or r.node.scale.x != r.face:
+			if r.node.position != ground:
 				r.node.position = ground
-				r.node.scale.x = r.face
 				r.sh.position = ground
 				if r.ghost != null:
 					r.ghost.position = ground
-					r.ghost.scale.x = r.face
+			if r.smoke == null and kind == DT.V_SHIP:
+				r.smoke = VesselArt.smoke_sprite(r.node)
+			if r.smoke != null:
+				VesselArt.pose_smoke(r.smoke, kind, r.fi, head != Vector2.ZERO, key)
 		if not r.node.visible or not r.sh.visible:
 			r.node.visible = true
 			r.sh.visible = true
@@ -259,21 +250,13 @@ class Rides extends RefCounted:
 				r.node.queue_free()
 
 	static func _build_looks() -> void:
-		var built := VesselArt.build()
-		for kind in built:
-			var lk: Dictionary = built[kind]
-			var body: Image = lk.img
-			var org := Vector2(lk.org)
-			var air := VesselArt.is_air(int(kind))
-			var sh: Image = VesselArt.shadow_of(lk) if air else VesselArt.wake(body.get_width() - 6)
-			var sh_org := org if air else Vector2(sh.get_width() * 0.5, 5.0)
-			_looks[int(kind)] = {"body": ImageTexture.create_from_image(body), "flag": ImageTexture.create_from_image(lk.flag),
-				"org": org, "shadow": ImageTexture.create_from_image(sh), "sh_org": sh_org}
+		for kind: int in VesselArt.kinds():
+			_looks[kind] = VesselArt.textures(kind)
 
 	func _skin(r: Ride) -> void:
 		if _looks.is_empty():
 			_build_looks()
-		var lk: Dictionary = _looks.get(r.kind, _looks.get(DT.V_SHIP))
+		var lk: Dictionary = (_looks.get(r.kind, _looks.get(DT.V_SHIP)) as Array)[maxi(r.fi, 0)]
 		var off: Vector2 = -lk.org
 		for sp in [r.body, r.gbody]:
 			if sp != null:
@@ -331,9 +314,10 @@ class Rides extends RefCounted:
 			r.ghost.visible = false
 		r.data = {}
 		r.hkey = -1
-		r.face = 1.0
-		r.rot = 0.0
+		r.fi = -1
 		r.alt = 0.0
+		if r.smoke != null:
+			VesselArt.pose_smoke(r.smoke, r.kind, 0, false, 0)
 		(free_air if r.air else free_boat).append(r)
 
 var main                           # game/main.gd (optional: tests set the fields below directly)
@@ -711,7 +695,10 @@ func _place_ride(tr: Track, tr_obj, tf: float, docked: bool) -> bool:
 	if not docked:
 		var pf: Array = tr_obj.pos_of(cv, tf)
 		p = pf[0]
-		head = Rides.head_of(p, tr_obj.pos_of(cv, tf + 1.0)[0])
+		var hw := 1.5 * maxf(1.0, float(DT.vdef(kind).get("tpt", 3)))   # 1.5 tiles each way: a stair of steps reads as one diagonal
+		head = Rides.head_of(tr_obj.pos_of(cv, tf - hw)[0], tr_obj.pos_of(cv, tf + hw)[0])
+		if head.length_squared() < 1e-8:
+			head = Rides.head_of(p, tr_obj.pos_of(cv, tf + 1.0)[0])
 		if head.length_squared() < 1e-8:
 			head = Rides.head_of(tr_obj.pos_of(cv, tf - 1.0)[0], p)
 		if head.length_squared() < 1e-8:

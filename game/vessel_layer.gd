@@ -13,7 +13,8 @@ extends Node2D
 ## nearest the camera. Hover: a card (CanvasLayer 2, GameTooltip) naming kind, owner, what it carries (hero / N new
 ## arrivals / cargo), where it goes and when it gets there. Others' cards say only kind, owner and moving/docked
 ## (the courier rule: what a rival ships is private).
-## Art: game/art/vessel_art.gd, ONE drawing function per kind (placeholder until the art lane replaces them).
+## Art: game/art/vessel_art.gd, era toys baked at 8 facings (the layer swaps the facing's textures; no rotation or
+## mirroring), a wake / soft ground shadow per facing, and pooled funnel smoke on ships under way.
 ## Tests set the fields and call update_view directly (tests/test_vessel_layer.gd).
 
 const Defs = preload("res://sim/defs.gd")
@@ -60,8 +61,8 @@ class Craft extends RefCounted:
 	var stamp := 0
 	var rec: Dictionary = {}        # the vessel (or arrival) record drawn this frame
 	var arrival := false
-	var face := 1.0                 # boats: 1 = right, -1 = left (kept while docked)
-	var rot := 0.0                  # planes: rotation (kept while on the ground)
+	var fi := -1                    # facing 0..7 (VesselArt.facing_of; kept while docked / parked)
+	var smoke: AnimatedSprite2D     # ships: funnel smoke (made with the craft, pooled with it)
 	var alt := 0.0
 	var hkey := -1
 
@@ -82,7 +83,7 @@ var work_frames := 0
 var last_usec := 0
 var worst_usec := 0
 
-var _looks := {}                    # kind -> {body, flag: ImageTexture, org: Vector2, shadow: ImageTexture, wake}
+var _looks := {}                    # kind -> 8 facings of {body, flag, org, shadow, sh_org} (VesselArt.textures)
 var _live := {}                     # key (vessel id, or -arrival id) -> Craft
 var _free_boat: Array = []
 var _free_air: Array = []
@@ -172,7 +173,7 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 			var live := MeView.sees_live(ex, floori(p.x), floori(p.y))
 			if not mine and not live:
 				continue
-			_show(int(id), v, false, Vector2(nx - origin_x, p.y * TPX - origin_y), Vessel.heading_of(v, tf),
+			_show(int(id), v, false, Vector2(nx - origin_x, p.y * TPX - origin_y), _head_of(v, tf),
 				_alt_of(v, tf), mine and not live)
 		for a: Dictionary in tr.arrivals:
 			_show_arrival(tr, a, tf, ex)
@@ -212,6 +213,18 @@ func shadow_of(id: int) -> Sprite2D:
 func _near_x(wx: float) -> float:
 	return _cam_ux + fposmod(wx - _cam_ux + WPX * 0.5, WPX) - WPX * 0.5
 
+## The heading a vessel is drawn facing: its travel over a window of 1.5 tiles each way (so a staircase of
+## diagonal steps reads as one diagonal), ZERO when not sailing (keep the facing).
+static func _head_of(v: Dictionary, tf: float) -> Vector2:
+	var h := Vessel.heading_of(v, tf)
+	if h == Vector2.ZERO:
+		return h
+	var win := 1.5 * maxf(1.0, float(v.tpt))
+	var d := Vessel.pos_of(v, tf + win) - Vessel.pos_of(v, tf - win)
+	var ww := float(Defs.WORLD_W)
+	d.x = fposmod(d.x + ww * 0.5, ww) - ww * 0.5
+	return d.normalized() if d.length_squared() > 1e-6 else h
+
 ## A plane's height over its shadow: climbs over the first CLIMB_TILES of the leg, lands over the last.
 static func _alt_of(v: Dictionary, tf: float) -> float:
 	if not VesselArt.is_air(int(v.kind)) or int(v.st) != Vessel.ST_SAILING:
@@ -242,8 +255,10 @@ func _show(key: int, rec: Dictionary, arrival: bool, ground: Vector2, head: Vect
 	c.rec = rec
 	c.arrival = arrival
 	shown_count += 1
-	if kind != c.kind:
+	var fi := VesselArt.facing_of(head, c.fi)
+	if kind != c.kind or fi != c.fi:
 		c.kind = kind
+		c.fi = fi
 		_skin(c)
 	var pid := int(rec.pid)
 	if pid != c.pid:
@@ -253,33 +268,26 @@ func _show(key: int, rec: Dictionary, arrival: bool, ground: Vector2, head: Vect
 		c.gflag.modulate = tint
 	ground = ground.round()
 	if air:
-		if head != Vector2.ZERO:
-			c.rot = head.angle() + PI * 0.5
 		c.alt = alt
 		var at := (ground - Vector2(0.0, alt)).round()
 		var z := PLANE_Z if alt > 0.0 else 0
 		if c.node.z_index != z:
 			c.node.z_index = z
-		if c.node.position != at or c.node.rotation != c.rot:
+		if c.node.position != at:
 			c.node.position = at
-			c.node.rotation = c.rot
 			c.ghost.position = at
-			c.ghost.rotation = c.rot
 		var sp := (ground + SUN * alt + Vector2(2.0, 2.0)).round()
-		if c.sh.position != sp or c.sh.rotation != c.rot:
+		if c.sh.position != sp:
 			c.sh.position = sp
-			c.sh.rotation = c.rot
 	else:
-		if head.x > 0.05:
-			c.face = 1.0
-		elif head.x < -0.05:
-			c.face = -1.0
-		if c.node.position != ground or c.node.scale.x != c.face:
+		if c.node.position != ground:
 			c.node.position = ground
-			c.node.scale.x = c.face
 			c.ghost.position = ground
-			c.ghost.scale.x = c.face
 			c.sh.position = ground
+		if c.smoke == null and kind == DT.V_SHIP:
+			c.smoke = VesselArt.smoke_sprite(c.node)
+		if c.smoke != null:
+			VesselArt.pose_smoke(c.smoke, kind, c.fi, head != Vector2.ZERO, key)
 	if not c.node.visible or not c.sh.visible:   # a new craft's node starts visible, its shadow hidden
 		c.node.visible = true
 		c.sh.visible = true
@@ -459,13 +467,7 @@ func _update_hover() -> void:
 			var flying := c.air and c.alt > 0.0
 			if fogged and not flying and not c.ghost.visible:
 				continue
-			var d := mp - c.node.position
-			var ok := false
-			if c.air:
-				ok = d.length() <= VesselArt.HIT_PLANE.size.x * 0.5
-			else:
-				d.x *= c.face
-				ok = VesselArt.hit_of(c.kind).has_point(d)
+			var ok := VesselArt.hit_of(c.kind, c.fi).has_point(mp - c.node.position)
 			var rank := c.node.position.y + (100000.0 if flying else 0.0)
 			if ok and rank > hit_rank:
 				hit_rank = rank
@@ -512,18 +514,11 @@ func hover_shown() -> bool:
 # --- Pool ---------------------------------------------------------------------------------------------
 
 func _build_looks() -> void:
-	var all := VesselArt.build()
-	for kind in all:
-		var lk: Dictionary = all[kind]
-		var body: Image = lk.img
-		var org := Vector2(lk.org)
-		var sh: Image = VesselArt.shadow_of(lk) if VesselArt.is_air(int(kind)) else VesselArt.wake(body.get_width() - 6)
-		var sh_org := org if VesselArt.is_air(int(kind)) else Vector2(sh.get_width() * 0.5, 5.0)
-		_looks[int(kind)] = {"body": ImageTexture.create_from_image(body), "flag": ImageTexture.create_from_image(lk.flag),
-			"org": org, "shadow": ImageTexture.create_from_image(sh), "sh_org": sh_org}
+	for kind: int in VesselArt.kinds():
+		_looks[kind] = VesselArt.textures(kind)
 
 func _skin(c: Craft) -> void:
-	var lk: Dictionary = _looks.get(c.kind, _looks.get(DT.V_SHIP))
+	var lk: Dictionary = (_looks.get(c.kind, _looks.get(DT.V_SHIP)) as Array)[maxi(c.fi, 0)]
 	var off: Vector2 = -lk.org
 	for sp: Sprite2D in [c.body, c.gbody]:
 		sp.texture = lk.body
@@ -593,7 +588,8 @@ func _release(c: Craft) -> void:
 	c.sh.visible = false
 	c.rec = {}
 	c.hkey = -1
-	c.face = 1.0
-	c.rot = 0.0
+	c.fi = -1
 	c.alt = 0.0
+	if c.smoke != null:
+		VesselArt.pose_smoke(c.smoke, c.kind, 0, false, 0)
 	(_free_air if c.air else _free_boat).append(c)
