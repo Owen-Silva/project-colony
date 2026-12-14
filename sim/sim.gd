@@ -7,6 +7,7 @@ const World = preload("res://sim/world.gd")
 const Colony = preload("res://sim/colony.gd")
 const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
+const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
@@ -996,6 +997,29 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var e: String = Industry.road(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 			if e != "":
 				event("Can't lay road: %s." % e, _acting)
+		"bridge":   # v0.2.2 (sim/bridges.gd): a public works site over the water a drag crosses bank to bank
+			var bkind := String(cmd.get("kind", "bridge_wood"))
+			var bx := int(cmd.get("x", 0))
+			var by := int(cmd.get("y", 0))
+			var bx2 := int(cmd.get("x2", bx))
+			var by2 := int(cmd.get("y2", by))
+			var be: String = Bridges.error(colony, bkind, bx, by, bx2, by2)
+			if be != "":
+				event("Can't build a bridge: %s." % be, _acting)
+			else:
+				var bid: int = Bridges.place(colony, bkind, bx, by, bx2, by2)
+				if colony.sandbox and colony.instant_build and bid != 0:
+					colony.debug_complete(bid)
+		"bridge_upgrade":   # v0.2.2: in place, wood -> stone -> steel
+			var ub = colony.building(int(cmd.get("id", 0)))
+			var uto := String(cmd.get("to", ""))
+			if uto == "" and ub != null:
+				uto = Bridges.next_kind(String(ub.kind))
+			var ue: String = Bridges.upgrade(colony, int(cmd.get("id", 0)), uto)
+			if ue != "":
+				event("Can't upgrade that bridge: %s." % ue, _acting)
+			elif colony.sandbox and colony.instant_build:
+				colony.debug_complete(int(cmd.get("id", 0)))
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		"army_order", "army_focus", "squad_set", "army_spawn":   # stage 5: army commands (validated in Army)
@@ -1103,6 +1127,8 @@ func _step_multi() -> void:
 	if prof_on:
 		prof_cmd = ""
 	apply_due()
+	if not world.fell.is_empty():
+		Bridges.rescue(self)   # v0.2.2: colonists of every colony step off a deck that fell
 	# MP-CORE (net/MP_CONTRACT.md 2, changes 11): two or more players. Per-player phases run `for p in players` in pid
 	# order with p acting (the compat names are p's); neighbouring per-player phases share one loop so Sim switches
 	# players as few times as it can. Shared phases (creatures, army, civs) run with player 0 acting and every Hero
@@ -1253,6 +1279,8 @@ func step() -> void:
 	if prof_on:
 		prof_cmd = ""
 	apply_due()
+	if not world.fell.is_empty():
+		Bridges.rescue(self)   # v0.2.2: colonists of every colony step off a deck that fell
 	orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
 	if prof_on:
 		prof[0] = Time.get_ticks_usec() - pt
@@ -3276,12 +3304,16 @@ func _rel_siege() -> void:
 			if b == null or _rel_guarded(AD.player_faction(pv.pid), at, reach):
 				continue
 			var dmg: int = relations.building_damage(att, pv.pid, false, c.buildings.size(), alive * Relations.BLD_DMG_PER_MAN, tick)
-			if dmg > 0 and relations.add_bld_damage(pv.pid, int(b.id), dmg) >= Relations.building_hp(String(b.kind)):
+			if dmg > 0 and relations.add_bld_damage(pv.pid, int(b.id), dmg) >= _bld_hp(b):
 				_rel_siege_fall(att, pv, b)
 			break   # one target per squad per pass
 
 ## The nearest building of colony c (the crate, buildings[0], excepted) within `reach` tiles of `at` (footprint,
 ## Chebyshev; the first in building order on a tie), or null.
+## A building's hit points: a bridge's grow with its span (Bridges.hp_of), the rest by kind.
+static func _bld_hp(b: Dictionary) -> int:
+	return Bridges.hp_of(b) if b.has("ax") else Relations.building_hp(String(b.kind))
+
 static func _rel_siege_target(c, at: Vector2i, reach: int):
 	var best = null
 	var bd := reach + 1

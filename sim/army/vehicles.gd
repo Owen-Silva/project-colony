@@ -86,6 +86,13 @@ static func may_enter(mv: int, t: int) -> bool:
 		return t != T.FOREST and t != T.BOULDER
 	return true
 
+## v0.2.2 bridges: true if (tx, ty) is a deck too weak for a vehicle (a footbridge or a stone bridge: level 1-2).
+static func deck_low(world, tx: int, ty: int) -> bool:
+	if world == null or world.decks.is_empty():
+		return false
+	var lv: int = int(world.decks.get(Defs.tkey(tx, ty), 0))
+	return lv > 0 and lv < 3
+
 ## A* step cost onto terrain `t` (10 straight / 14 diagonal, scaled by the profile).
 static func step_cost(mv: int, t: int, road: bool, diag: bool) -> int:
 	var c := 14 if diag else 10
@@ -386,6 +393,8 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 			var nt: int = los.tile(wx + ddx, wy + ddy)
 			if not may_enter(mv, nt) or not los.walkable(wx + ddx, wy + ddy, fac):
 				continue
+			if nt == T.GRAVEL and deck_low(los.world, wx + ddx, wy + ddy):
+				continue   # v0.2.2: only a steel road bridge carries vehicles (the search goes round)
 			var diag := ddx != 0 and ddy != 0
 			if diag:
 				if not los.walkable(wx + ddx, wy, fac) or not los.walkable(wx, wy + ddy, fac):

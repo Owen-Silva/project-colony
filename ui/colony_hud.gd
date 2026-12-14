@@ -1358,10 +1358,10 @@ static func building_lines(sim, b: Dictionary) -> Array:
 	if not b.done:
 		var parts: Array = []
 		for r in Defs.RES_COUNT:
-			if d.cost[r] > 0:
-				parts.append("%d/%d %s" % [b.delivered[r], d.cost[r], _rname(r)])
+			if Defs.cost_of(b)[r] > 0:
+				parts.append("%d/%d %s" % [b.delivered[r], Defs.cost_of(b)[r], _rname(r)])
 		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
-		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, int(d.build) * 100)))
+		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, Defs.build_of(b) * 100)))
 		lines.append("Idle colonists haul and build.")
 		return lines
 	if d.has("store"):
