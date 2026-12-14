@@ -969,6 +969,8 @@ static func _fuzz(rseed: int, swap_at: int) -> Dictionary:
 	tr.add_port(s, 0, DT.P_AIRPORT, bid, Vector2i(1060, 500), Vector2i(1060, 501), 0, false)
 	var bad: Array = []
 	var ops := 0
+	var lines_ok := 0
+	var max_v := 0
 	var swapped_ok := true
 	while s.tick < 1000:
 		var keys: Array = tr.ports.keys()
@@ -987,14 +989,29 @@ static func _fuzz(rseed: int, swap_at: int) -> Dictionary:
 			for k in rng.randi_range(0, 2):
 				res.append([Defs.Res.LOGS, Defs.Res.CLOTH, Defs.Res.STONE, Defs.Res.WOOL][rng.randi_range(0, 3)])
 			var A: Dictionary = tr.ports[pa]
+			var lp := rng.randi_range(0, 1)
+			var vk := rng.randi_range(1, 4)
+			if rng.randi_range(0, 3) > 0:
+				# Mostly well-formed: player 0, a vessel that fits A, B another port of the same kind.
+				var same: Array = []
+				for k2 in keys:
+					if k2 != pa and int(tr.ports[k2].kind) == int(A.kind) and int(tr.ports[k2].pid) == int(A.pid):
+						same.append(k2)
+				if not same.is_empty():
+					pb = same[rng.randi_range(0, same.size() - 1)]
+				lp = int(A.pid)
+				vk = DT.V_BARGE if int(A.kind) != DT.P_AIRPORT else DT.V_CARGO_PLANE + rng.randi_range(0, 1)
+				if vk != DT.V_BARGE:
+					res = [Defs.Res.CLOTH, Defs.Res.WOOL].slice(0, rng.randi_range(0, 2))
 			var B: Dictionary = tr.ports[pb]
-			tr.apply_line(s, rng.randi_range(0, 1), {"a": pa, "b": pb, "v": rng.randi_range(1, 4), "res": res,
+			if tr.apply_line(s, lp, {"a": pa, "b": pb, "v": vk, "res": res,
 				"dir": rng.randi_range(0, 2), "n": rng.randi_range(1, 2),
-				"pts": [[A.berth.x, A.berth.y], [B.berth.x, B.berth.y]]})
+				"pts": [[A.berth.x, A.berth.y], [B.berth.x, B.berth.y]]}) == Lines.R_OK:
+				lines_ok += 1
 			ops += 1
 		elif roll < 20 and not lkeys.is_empty():
 			tr.apply_vessel(s, 0, {"line": lkeys[rng.randi_range(0, lkeys.size() - 1)]})
-		elif roll < 22 and not lkeys.is_empty():
+		elif roll < 21 and not lkeys.is_empty():
 			tr.apply_line_del(s, rng.randi_range(0, 1), {"line": lkeys[rng.randi_range(0, lkeys.size() - 1)]})
 			check_same = true
 		elif roll < 25 and pa != 0:
@@ -1002,8 +1019,8 @@ static func _fuzz(rseed: int, swap_at: int) -> Dictionary:
 		elif roll < 28 and pa != 0:
 			tr.apply_board(s, rng.randi_range(0, 1), {"port": pa, "to": pb}, tr.ports[pa].land)
 			check_same = true
-		elif roll < 31:
-			var dk := Defs.tkey(rng.randi_range(15, 155), 100)
+		elif roll < 29:
+			var dk := Defs.tkey([25, 85, 145][rng.randi_range(0, 2)], 100)   # at most 3 decks: some routes stay open
 			if s.world.decks.has(dk):
 				s.world.decks.erase(dk)
 			else:
@@ -1036,12 +1053,13 @@ static func _fuzz(rseed: int, swap_at: int) -> Dictionary:
 		var e := _inv(tr)
 		if e != "" and bad.size() < 5:
 			bad.append("tick %d: %s" % [s.tick, e])
+		max_v = maxi(max_v, tr.vessels.size())
 		if s.tick == swap_at:
 			var js := _js(tr)
 			tr = _reload(tr)
 			swapped_ok = _js(tr) == js
 	return {"canon": str(tr.canonical()), "ev": str(s.ev), "stock": _stocks(s), "bad": bad, "ops": ops,
-		"swap": swapped_ok, "vessels": tr.vessels.size(), "freight": int(tr.fseq)}
+		"swap": swapped_ok, "vessels": tr.vessels.size(), "freight": int(tr.fseq), "lines_ok": lines_ok, "max_v": max_v}
 
 func test_fuzz_1000(t) -> void:
 	var r1 := _fuzz(20261213, 500)
@@ -1051,8 +1069,12 @@ func test_fuzz_1000(t) -> void:
 	t.check(bool(r1.swap), "mid-run save/load exact")
 	t.check(r1.canon == r2.canon and r1.ev == r2.ev and r1.stock == r2.stock, "fuzz deterministic over two runs")
 	t.check(r1.canon == r3.canon and r1.ev == r3.ev and r1.stock == r3.stock, "save/load at 500 == never saved")
-	t.check(int(r1.ops) > 20, "fuzz tried lines (%d)" % int(r1.ops))
-	print("TRANSPORT fuzz ops=%d vessels=%d freight=%d" % [int(r1.ops), int(r1.vessels), int(r1.freight)])
+	t.check(int(r1.ops) > 20 and int(r1.lines_ok) >= 3, "fuzz tried lines (%d, %d accepted)" % [int(r1.ops),
+		int(r1.lines_ok)])
+	t.check(int(r1.freight) > 0 and int(r1.max_v) >= 3, "fuzz delivered (freight %d, max vessels %d)" % [
+		int(r1.freight), int(r1.max_v)])
+	print("TRANSPORT fuzz ops=%d lines_ok=%d max_vessels=%d vessels=%d freight=%d" % [int(r1.ops), int(r1.lines_ok),
+		int(r1.max_v), int(r1.vessels), int(r1.freight)])
 
 # ---------------------------------------------------------------------------------------------------- dormancy
 
@@ -1106,10 +1128,11 @@ func test_stress_40_vessels(t) -> void:
 		var y := 200 + 10 * i
 		s.world.river(y, 100, 400)
 		var a: int = tr.add_port(s, 0, DT.P_HARBOUR, bid + 1, Vector2i(100, y), Vector2i(100, y - 1), 0, true)
-		var b: int = tr.add_port(s, 0, DT.P_HARBOUR, bid + 2, Vector2i(400, y), Vector2i(400, y - 1), 0, true)
+		var bx := 300 + 11 * i   # rows differ in length so the 40 ships do not move in lockstep
+		var b: int = tr.add_port(s, 0, DT.P_HARBOUR, bid + 2, Vector2i(bx, y), Vector2i(bx, y - 1), 0, true)
 		bid += 2
 		var rc: int = tr.apply_line(s, 0, {"a": a, "b": b, "v": DT.V_SHIP, "res": [Defs.Res.LOGS], "dir": 2, "n": 4,
-			"pts": [[100, y], [250, y], [400, y]]})
+			"pts": [[100, y], [(100 + bx) / 2, y], [bx, y]]})
 		t.check(rc == Lines.R_OK, "stress line %d (%d)" % [i, rc])
 	t.check(tr.vessels.size() == 40 and tr.ports.size() == 20, "40 ships, 20 harbours")
 	var base := _total(s, tr)
