@@ -331,7 +331,9 @@ func _layout() -> void:
 	breath_bar.offset_top = hp_bar.offset_top
 	# v0.2.3 polish: a narrow window (320 art px) has no room left of the health bar (222 art px from the centre):
 	# Breath sits just above the health bar's right end instead. Desktop sizes keep it beside Health.
-	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 1.0e9)
+	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 0.0)
+	if vw <= 0.0:
+		vw = 1.0e9                     # no size yet (headless tests: a 0x0 window): the desktop rule
 	if vw * 0.5 < (222 + 2) * k:
 		breath_bar.offset_right = hp_bar.offset_right
 		breath_bar.offset_left = hp_bar.offset_right - 85 * k

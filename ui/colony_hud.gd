@@ -578,8 +578,8 @@ func _fit_bar() -> void:
 	var vw := 1.0e9                      # (no size yet, outside the tree in a test: the desktop rule)
 	if root != null and root.size.x > 0.0:
 		vw = root.size.x
-	elif is_inside_tree():
-		vw = get_viewport().get_visible_rect().size.x
+	elif is_inside_tree() and get_viewport().get_visible_rect().size.x > 0.0:
+		vw = get_viewport().get_visible_rect().size.x     # (a headless 0x0 window keeps the desktop rule)
 	if at.x + _res_bar.size.x > vw - 2 * k:
 		var cr := _card_rect()
 		at = Vector2(minf(4.0 * k, maxf(0.0, vw - _res_bar.size.x)), (cr.end.y + 2 * k) if cr.size.y > 0 else 3.0 * k)
