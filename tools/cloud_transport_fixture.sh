@@ -8,7 +8,7 @@
 # tools/cloud_lockstep_xplat.sh FIXTURE=res://tools/fixtures/lockstep_xplat_transport.json replays it (Linux, Windows).
 set -u
 STARTS=${STARTS:-town cit_town}
-SEEDS=${SEEDS:-11,3,14,5,7,21,2,9,13,17,4,8}
+SEEDS=${SEEDS:-11,3,14,5,7,21,2,9,13,17,4,8,1,6,10,12,15,16,18,19,20,22,23,24,25,26,27,28,29,30}
 TICKS=${TICKS:-72000}
 FULL=${FULL:-3}
 GUIDE=${GUIDE:-0}

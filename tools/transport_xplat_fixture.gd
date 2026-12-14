@@ -32,6 +32,10 @@ const R = preload("res://tools/lockstep_replay.gd")
 
 const T_JOIN := 300
 const T_END := 400
+const MAX_ROUTES := 48     # ship routes planned per search
+const PER_SPOT := 6        # of them from one first-harbour spot
+const PAIR_MIN := 24       # tiles between player 0's two harbour berths
+const PAIR_SPOTS := 400    # harbour spots (sea first, nearest first) paired for player 0
 const P1_NAME := "Sam"
 const SHIP_GIFT := ["logs", 30]
 const PLANE_GIFT := ["wool", 20]
@@ -53,7 +57,7 @@ func _initialize() -> void:
 	var full := int(args.get("full", "3"))
 	var out := String(args.get("out", "res://tools/fixtures/lockstep_xplat_transport.json"))
 	var seeds: Array = []
-	for t in String(args.get("seeds", "11,3,14,5,7,21,2,9,13,17,4,8")).split(","):
+	for t in String(args.get("seeds", "11,3,14,5,7,21,2,9,13,17,4,8,1,6,10,12,15,16,18,19,20,22,23,24,25,26,27,28,29,30")).split(","):
 		seeds.append(int(t))
 	var best := {}
 	var runs := 0
@@ -129,33 +133,29 @@ func _act(t: int) -> void:
 				["fuel", 100], ["logs", 80], ["wool", 40]]:
 			_send(Commands.cheat(0, "give", [g[0], g[1]]), -1)
 	elif t == 2:
-		var spots := _harbour_spots(0, s.players[0].colony.home, 160, 1, Vector2i(-1, -1))
-		if spots.is_empty():
-			fail = "no harbour spot near player 0"
+		if not _pick_pair():
 			return
-		lay["h1"] = spots[0][0]
-		_send(Commands.place(0, "harbour", spots[0][0].x, spots[0][0].y), 0)
+		_send(Commands.place(0, "harbour", lay.h1.x, lay.h1.y), 0)
 	elif t == 3:
 		var h1 := _port(0, DT.P_HARBOUR)
 		if h1.is_empty():
 			fail = "harbour 1 did not become a port"
 			return
-		var spots := _harbour_spots(0, h1.berth, 200, 24, h1.berth, 30)
-		for sp in spots:
-			if Vessel.leg_len(h1.berth, sp[1]) < 30:
-				continue
-			var pts := _plan(h1.berth, sp[1], true)
+		if h1.berth != lay.h1b:
+			var pts := _plan(h1.berth, lay.h2b, true)
 			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
-				continue
-			lay["h2"] = sp[0]
+				fail = "harbour 1 berth moved to %s and no route from it" % str(h1.berth)
+				return
 			lay["ship"] = pts
-			_send(Commands.place(0, "harbour", sp[0].x, sp[0].y), 0)
+		var e: String = s.placement_error_for("harbour", lay.h2.x, lay.h2.y, 0)
+		if e != "":
+			fail = "second harbour no longer fits: " + e
 			return
-		fail = "no second harbour on the same water within range"
+		_send(Commands.place(0, "harbour", lay.h2.x, lay.h2.y), 0)
 	elif t == 4 or t == 5:
 		var home: Vector2i = s.players[0].colony.home
 		var from: Vector2i = home if t == 4 else lay["a1"]
-		var spot := _runway(0, from, 12 if t == 4 else 60)
+		var spot := _runway(0, from, 12 if t == 4 else 30)
 		if spot.x < 0:
 			fail = "no airport spot for player 0"
 			return
@@ -180,9 +180,15 @@ func _act(t: int) -> void:
 		for id in ["boatbuilding", "seafaring", "aviation"]:
 			_send(Commands.cheat(0, "unlock_tech", [id], 1), -1)
 	elif t == T_JOIN + 3:
-		var h1 := _port(0, DT.P_HARBOUR)
-		var spots := _harbour_spots(1, s.players[1].colony.home, 200, 16, Vector2i(-1, -1))
+		var h1 := _port(0, DT.P_HARBOUR)       # a ship letter leaves from the sender's first harbour (transport._letter)
+		var spots := _spots(1)
+		var seen := {}
+		var tries := 0
 		for sp in spots:
+			if seen.has(sp[1]) or tries >= MAX_ROUTES:
+				continue
+			seen[sp[1]] = true
+			tries += 1
 			var pts := _plan(h1.berth, sp[1], true)
 			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
 				continue
@@ -190,7 +196,8 @@ func _act(t: int) -> void:
 			lay["letter"] = pts
 			_send(Commands.place(0, "harbour", sp[0].x, sp[0].y), 1)
 			return
-		fail = "no player 1 harbour reachable by ship from player 0's first harbour"
+		fail = "no player 1 harbour reachable by ship from player 0's first harbour (%d spots, %d routes tried)" % [
+			spots.size(), tries]
 	elif t == T_JOIN + 4:
 		var spot := _runway(1, s.players[1].colony.home, 12)
 		if spot.x < 0:
@@ -256,6 +263,54 @@ func _port(pid: int, k: int, nth := 0) -> Dictionary:
 				return p
 			i += 1
 	return {}
+
+## Player 0's two harbours: a pair of harbour spots on one water body, at least PAIR_MIN tiles apart, joined by a
+## ship route that passes the sim's check. Sets lay.h1/h1b/h2/h2b/ship; false (and fail) when none is found.
+func _pick_pair() -> bool:
+	var spots := _spots(0).slice(0, PAIR_SPOTS)
+	var tries := 0
+	var seen := {}
+	for a in spots:
+		var per := 0
+		for b in spots:
+			if tries >= MAX_ROUTES or per >= PER_SPOT:
+				break
+			if int(b[2]) != int(a[2]) or Vessel.leg_len(a[1], b[1]) < PAIR_MIN:
+				continue
+			if absi(Defs.wrap_dx(b[0].x, a[0].x)) < 6 and absi(b[0].y - a[0].y) < 6:
+				continue
+			var key := "%s|%s" % [str(a[1]), str(b[1])]
+			if seen.has(key):
+				continue
+			seen[key] = true
+			tries += 1
+			per += 1
+			var pts := _plan(a[1], b[1], true)
+			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
+				continue
+			lay["h1"] = a[0]
+			lay["h1b"] = a[1]
+			lay["h2"] = b[0]
+			lay["h2b"] = b[1]
+			lay["ship"] = pts
+			return true
+	fail = "no two harbours on one water joined by a ship route (%d spots, %d routes tried)" % [spots.size(), tries]
+	return false
+
+## Every harbour spot of player pid within building reach of its home: [[top-left, berth, water body], ...], spots
+## on a big body (the sea) first, nearest first within each group.
+func _spots(pid: int) -> Array:
+	var all := _harbour_spots(pid, s.players[pid].colony.home, Defs.COLONY_RADIUS + 4, 1 << 20, Vector2i(-1, -1))
+	var big: Array = []
+	var small: Array = []
+	for sp in all:
+		var b: int = WaterRoute.component_of(s.world, sp[1])
+		sp.append(b)
+		if b == WaterRoute.BIG_BODY:
+			big.append(sp)
+		else:
+			small.append(sp)
+	return big + small
 
 func _plan(a: Vector2i, b: Vector2i, deep: bool) -> Array:
 	var vd := DT.vdef(DT.V_SHIP if deep else DT.V_BARGE)
