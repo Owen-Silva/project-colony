@@ -28,6 +28,7 @@ const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (lane cit1)
 const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
+const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -89,6 +90,10 @@ var others: Array = []           # MP-CORE: the OTHER colonies of this world, pi
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
 var civs = null                  # lane civs: sim/civs/civs.gd (settlement land: no building, no gathering); set by Sim
+## v0.2.3 transport (sim/transport/API.md 2): the Sim (runtime ref, not saved), set by Sim beside `civs`. Null = no
+## port hooks at all (bare colonies in tests and benches). Every hook below also does nothing while Sim.transport is
+## null (no port ever built), so a world without a dock runs and hashes exactly as before.
+var port_host = null
 var families = null              # lane families: sim/families.gd (life stages, births, migrants); set by Families.setup
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
@@ -744,6 +749,8 @@ func placement_error(kind: String, x: int, y: int) -> String:
 		var at: String = String(def(kind).get("tech", ""))
 		if at != "" and not tech.unlocked(at):
 			return "locked: research %s first" % tech.name_of(at)
+	if Defs.is_transport_kind(kind) and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport
+		return "locked: research %s first" % tech.name_of(String(def(kind).get("tech", "")))
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
 		return e3
@@ -762,6 +769,10 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "on a bridge"
 			if civs != null and civs.owner_at(tx, ty) >= 0:   # lane civs
 				return "belongs to %s" % civs.civ_name(civs.owner_at(tx, ty))
+	if Defs.is_transport_kind(kind):   # v0.2.3 transport: shoreline / open water / runway, clear of bridges
+		var ts := transport_site(kind, x, y)
+		if ts.e != "":
+			return ts.e
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
 	var d := def(kind)
 	if d.has("gather"):
@@ -781,6 +792,139 @@ func placement_error(kind: String, x: int, y: int) -> String:
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
 	return ""
+
+# --- v0.2.3 transport (sim/transport/API.md 2, 6) ----------------------------------------------------------------
+
+const PORT_OPEN_WATER := 40      # a harbour needs this many water tiles within PORT_OPEN_R of its berth
+const PORT_OPEN_R := 6
+const PORT_STORE_R := 16         # a port this close (tiles, land tile to a finished store) is stock-side, else an outpost
+const _RUNWAY := [Defs.Terrain.GRASS, Defs.Terrain.SAND, Defs.Terrain.DIRT, Defs.Terrain.GRAVEL]
+
+## Where a dock / harbour / airport with its top-left at (x, y) berths and lands, and why it can't go there:
+## {"e": "" or the refusal text, "berth": Vector2i, "land": Vector2i}. Dock ("shore"): one whole side of the footprint
+## touches water. Harbour ("open_water"): the same, plus PORT_OPEN_WATER water tiles near the berth. Airport
+## ("runway"): every footprint tile flat open ground (grass, sand, dirt, gravel); the berth is the runway's far end.
+## Sides are tried north, south, west, east (fixed order: deterministic). The berth is the middle tile of the water
+## side; the land tile is a free walkable tile on the far side (then any side). Berth and land are filled best-effort
+## even with a refusal (a port whose shore changed after placing still gets a record).
+func transport_site(kind: String, x: int, y: int) -> Dictionary:
+	var d := def(kind)
+	var s: Vector2i = d.size
+	var how := String(d.get("place", ""))
+	var wx := posmod(x, Defs.WORLD_W)
+	var out := {"e": "", "berth": Vector2i(posmod(wx + s.x / 2, Defs.WORLD_W), y + s.y / 2), "land": Vector2i(-1, -1)}
+	if TransportCore.touches_deck(world, Vector2i(wx, y), s):
+		out.e = "too close to a bridge"
+	if how == "runway":
+		for oy in s.y:
+			for ox in s.x:
+				if not _RUNWAY.has(world.tile(wx + ox, y + oy)) and out.e == "":
+					out.e = "needs a flat runway"
+		out.berth = Vector2i(posmod(wx + s.x / 2, Defs.WORLD_W), y + s.y - 1)
+		out.land = _port_land(wx, y, s, 0)
+		if out.land.x < 0 and out.e == "":
+			out.e = "colonists can't reach it"
+		return out
+	var side := -1
+	for sd in 4:
+		var all_w := true
+		for t in _side_tiles(wx, y, s, sd):
+			if world.tile(t.x, t.y) != Defs.Terrain.WATER:
+				all_w = false
+				break
+		if all_w:
+			side = sd
+			break
+	if side < 0:
+		if out.e == "":
+			out.e = "needs open water nearby" if how == "open_water" else "needs shoreline"
+		out.land = _port_land(wx, y, s, 1)
+		return out
+	var st: Array = _side_tiles(wx, y, s, side)
+	out.berth = st[st.size() / 2]
+	if how == "open_water" and out.e == "":
+		var n := 0
+		for dy in range(-PORT_OPEN_R, PORT_OPEN_R + 1):
+			for dx in range(-PORT_OPEN_R, PORT_OPEN_R + 1):
+				if world.tile(out.berth.x + dx, out.berth.y + dy) == Defs.Terrain.WATER:
+					n += 1
+		if n < PORT_OPEN_WATER:
+			out.e = "needs open water nearby"
+	out.land = _port_land(wx, y, s, side ^ 1)
+	if out.land.x < 0 and out.e == "":
+		out.e = "colonists can't reach it"
+	return out
+
+## The tiles just outside one side of a footprint (0 north, 1 south, 2 west, 3 east), x wrapped.
+func _side_tiles(x: int, y: int, s: Vector2i, side: int) -> Array:
+	var out: Array = []
+	match side:
+		0, 1:
+			var ty := y - 1 if side == 0 else y + s.y
+			for i in s.x:
+				out.append(Vector2i(posmod(x + i, Defs.WORLD_W), ty))
+		_:
+			var tx := posmod(x - 1 if side == 2 else x + s.x, Defs.WORLD_W)
+			for j in s.y:
+				out.append(Vector2i(tx, y + j))
+	return out
+
+## A free walkable tile beside the footprint: side `first` middle-out, then the other sides in order; (-1, -1) none.
+func _port_land(x: int, y: int, s: Vector2i, first: int) -> Vector2i:
+	for k in 4:
+		var sd := first if k == 0 else (k - 1 if k - 1 < first else k)
+		var st: Array = _side_tiles(x, y, s, sd)
+		var mid := st.size() / 2
+		for i in st.size():
+			var j := mid + ((i + 1) / 2 if i % 2 == 1 else -(i / 2))
+			if j < 0 or j >= st.size():
+				continue
+			var t: Vector2i = st[j]
+			if t.y >= 0 and t.y < Defs.WORLD_H and world.passable(t.x, t.y):
+				return t
+	return Vector2i(-1, -1)
+
+## True when a finished store (crate, storage, warehouse...) is within PORT_STORE_R tiles of a port's land tile: the
+## port is stock-side (vessels load from and unload into colony stock); else it is an outpost with its own buffer.
+func port_near_store(land: Vector2i) -> bool:
+	for b in buildings:
+		if b.done and def(b.kind).has("store") and Defs.tile_dist(land, center(b)) <= PORT_STORE_R:
+			return true
+	return false
+
+## Tiles from `tile` to the nearest finished store colonists can reach (not flagged unreachable); -1 = none. The
+## storage_dist argument of Transport.haul_target (API.md 6). Only called while a port exists.
+func store_dist(tile: Vector2i) -> int:
+	var best := -1
+	for b in buildings:
+		if b.done and def(b.kind).has("store") and not _skip_unreachable(b):
+			var dd := Defs.tile_dist(tile, center(b))
+			if best < 0 or dd < best:
+				best = dd
+	return best
+
+## The `migrants` sim event (API.md 5): n newcomers step off a ship at `tile` (the harbour's land tile), adults, one
+## new household, and walk home. Returns how many found a free tile within 6.
+func ship_migrants(n: int, tile: Vector2i) -> int:
+	var placed := 0
+	var first := 0
+	for off: Vector2i in _rings(6):
+		if placed >= n or population() >= Defs.POP_MAX:
+			break
+		var p := Vector2i(posmod(tile.x + off.x, Defs.WORLD_W), tile.y + off.y)
+		if not world.passable(p.x, p.y):
+			continue
+		var a := _new_agent(p)
+		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(home.x, home.y)}
+		agents.append(a)
+		if cit_host != null:
+			cit_host.added(a, first, true)
+		if placed == 0:
+			first = int(a.id)
+		placed += 1
+	if placed > 0:
+		_event("%s arrived by ship." % ("1 person" if placed == 1 else "%d people" % placed))
+	return placed
 
 ## simfix3: true if no open ground joins the crate to the ground around a footprint at (x, y) (across a river or
 ## a mountain wall: both sides too big for `_enclosed`'s pocket flood). Before, such a site was placed, flagged
@@ -1524,6 +1668,11 @@ func complete(b: Dictionary) -> void:
 		Bridges.on_complete(self, b)   # v0.2.2: the deck opens
 	if b.kind == "farm":
 		b.field = _pick_field(b)
+	if port_host != null:   # v0.2.3 transport (API.md 2): a finished dock / harbour / airport is a port
+		if Defs.is_transport_kind(b.kind):
+			port_host.port_built(self, b)
+		elif port_host.transport != null and def(b.kind).has("store"):
+			port_host.ports_restock(self)   # a store nearby turns an outpost port stock-side
 	if cit != null:
 		cit.on_building_done(b.id)
 
@@ -1552,6 +1701,11 @@ func _remove_building(b: Dictionary) -> void:
 			a.inside = false
 	buildings.erase(b)
 	_by_id.erase(b.id)
+	if port_host != null and port_host.transport != null:   # v0.2.3 transport (API.md 2): the port goes with it
+		if Defs.is_transport_kind(b.kind):
+			port_host.transport.remove_port(port_host, int(b.id))
+		elif b.done and def(b.kind).has("store"):
+			port_host.ports_restock(self)
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_beds_tick = -1
@@ -3303,7 +3457,10 @@ func _deliver(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var r: int = t.r
 	var put := mini(a.amt, int(t.n))   # a partial load (QA-1) drops t.n and keeps the rest
-	if t.to == 0:
+	if t.has("port"):   # v0.2.3 transport (API.md 6): an outpost dock's buffer, not stock (what does not fit stays in hand)
+		var tr = port_host.transport if port_host != null else null
+		put = tr.buffer_add(port_host, int(t.port), r, put) if tr != null else 0
+	elif t.to == 0:
 		stock[r] += put
 		storage_incoming -= t.n
 		if cit != null:
@@ -3326,6 +3483,8 @@ func _deliver(a: Dictionary) -> void:
 	_end(a)
 
 func _unreserve_dest(t: Dictionary, n: int) -> void:
+	if t.has("port"):          # v0.2.3 transport: an outpost dock's buffer holds no reservation
+		return
 	if t.to == 0:
 		storage_incoming -= n
 		return
