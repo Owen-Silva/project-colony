@@ -21,7 +21,30 @@ static func _world():
 	var c = s.colony
 	if c.cit != null:
 		c.cit.idle_mode &= ~256
+	for i in 4:   # beds for the group (open borders take housing + MIGRANT_OVERFLOW - population)
+		if int(c.housing_capacity()) - int(c.population()) >= GROUP_N + 2 or _build(s, "house") == 0:
+			break
 	return s
+
+const GROUP_N := 3
+
+## A finished building of `kind` near the landing (as tests/test_cit_idle4.gd); its id, 0 = none.
+static func _build(s, kind: String) -> int:
+	var h: Vector2i = s.colony.home
+	for r in range(4, 30):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r]:
+				var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.colony.placement_error(kind, p.x, p.y) == "":
+					var id: int = s.colony.place(kind, p.x, p.y)
+					if id > 0:
+						s.colony.debug_complete(id)
+						return id
+	return 0
+
+static func _room(s) -> String:
+	var c = s.colony
+	return "pop %d, housing %d, policy %s" % [c.population(), c.housing_capacity(), s.families.policy]
 
 static func _cid(s) -> int:
 	return s.civs.civ_ids()[0] if s.civs != null and not s.civs.civ_ids().is_empty() else -1
@@ -40,6 +63,7 @@ static func _has_event(s, part: String) -> bool:
 func test_wire_transport_migrants_walk_without_harbour(t) -> void:
 	var hs: Array = []
 	var ns: Array = []
+	var rooms: Array = []
 	var walked := true
 	for way in 3:   # 0: no transport, 1: an empty transport, 2: a dock but no harbour
 		var s = _world()
@@ -49,13 +73,14 @@ func test_wire_transport_migrants_walk_without_harbour(t) -> void:
 			var h: Vector2i = s.colony.home
 			s.transport.add_port(s, 0, DT.P_DOCK, 0, h + Vector2i(4, 0), h + Vector2i(3, 0))
 		var pop0: int = s.colony.population()
+		rooms.append(_room(s))
 		var n: int = s.families.accept_migrants(_group(s))
 		ns.append(n)
 		walked = walked and n > 0 and s.colony.population() == pop0 + n and not _has_event(s, "by ship") \
 			and (s.transport == null or s.transport.arrivals.is_empty())
 		if way < 2:
 			hs.append(s.state_hash())
-	t.check(walked, "no harbour: the group walks in at once, no arrival queued (accepted %s)" % [ns])
+	t.check(walked, "no harbour: the group walks in at once, no arrival queued (accepted %s; %s)" % [ns, rooms])
 	t.check(ns[0] == 3 and ns[1] == ns[0] and ns[2] == ns[0], "all 3 accepted every way (%s)" % [ns])
 	t.check(hs.size() == 2 and hs[0] == hs[1], "no transport vs an empty one: the same hash after the walk-in (%s)" % [hs])
 
@@ -73,7 +98,7 @@ func test_wire_transport_migrants_by_ship(t) -> void:
 	s.colony.events.clear()
 	s.colony.event_to.clear()
 	var n: int = f.accept_migrants(_group(s))
-	t.check(n == 3, "the group of 3 is accepted (%d)" % n)
+	t.check(n == 3, "the group of 3 is accepted (%d; %s)" % [n, _room(s)])
 	t.check(tr.arrivals.size() == 1 and int(tr.arrivals[0].n) == n and int(tr.arrivals[0].port) == hb
 		and int(tr.arrivals[0].pid) == 0, "a ship arrival for %d is queued at the harbour (%s)" % [n, tr.arrivals])
 	t.check(s.colony.population() == pop0, "nobody is in town yet (%d)" % s.colony.population())
