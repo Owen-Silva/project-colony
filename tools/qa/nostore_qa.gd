@@ -20,8 +20,14 @@ const T = Defs.Terrain
 const CHUNK := 600
 const SETTLE_S := 0.6
 const BUILD_MAX := 20000
-const GROVE := [Vector2i(7, -2), Vector2i(8, -2), Vector2i(9, -2), Vector2i(7, -1), Vector2i(8, -1), Vector2i(9, -1),
-	Vector2i(7, 1), Vector2i(8, 1), Vector2i(9, 1), Vector2i(7, 2), Vector2i(8, 2), Vector2i(9, 2)]
+## 30 trees (rows -3..-1 and 1..3, x 6..10): a 12-tree grove ran dry before the 40-log site was built once (1920x1080
+## run 49205721407) and the woodcutter waited a full day (STUMP_REGROW_TICKS) for regrowth.
+const GROVE := [Vector2i(6, -3), Vector2i(7, -3), Vector2i(8, -3), Vector2i(9, -3), Vector2i(10, -3),
+	Vector2i(6, -2), Vector2i(7, -2), Vector2i(8, -2), Vector2i(9, -2), Vector2i(10, -2),
+	Vector2i(6, -1), Vector2i(7, -1), Vector2i(8, -1), Vector2i(9, -1), Vector2i(10, -1),
+	Vector2i(6, 1), Vector2i(7, 1), Vector2i(8, 1), Vector2i(9, 1), Vector2i(10, 1),
+	Vector2i(6, 2), Vector2i(7, 2), Vector2i(8, 2), Vector2i(9, 2), Vector2i(10, 2),
+	Vector2i(6, 3), Vector2i(7, 3), Vector2i(8, 3), Vector2i(9, 3), Vector2i(10, 3)]
 const WC_SPOTS := [Vector2i(11, -1), Vector2i(11, 0), Vector2i(12, -1), Vector2i(11, 3), Vector2i(5, 3)]
 const OLD_SPOTS := [Vector2i(-4, -5), Vector2i(-4, 3), Vector2i(2, 4)]
 const SHORT_TIP := "Not enough in stock yet: the site waits for its materials"
@@ -311,25 +317,24 @@ func _run() -> void:
 			await key(KEY_ESCAPE)
 			await settle()
 	check(main.build_kind == "" and not bm.active, st, "Esc drops the hand and leaves Build mode", "hand='%s' active=%s" % [main.build_kind, bm.active])
-	var site_sp: Vector2 = main.tile_to_screen(Vector2i(int(site.x), int(site.y))) + Vector2(4, 4)
-	await _panel_check(st, site, site_sp)
+	await _panel_check(st, site)
 	await shot("placed")
 
 	# Run: logs cut by the woodcutter go straight to the site (stock stays 0), then it is built.
 	st = "hauling"
 	var cost: int = int(Defs.bdef("storage").cost[R.LOGS])
-	var ran := await ff(BUILD_MAX, func(): return int(site.delivered[R.LOGS]) >= cost / 2 or bool(site.done))
+	var ran := await ff(BUILD_MAX, func(): return _trace(site) or int(site.delivered[R.LOGS]) >= cost / 2 or bool(site.done))
 	check(int(site.delivered[R.LOGS]) > 0 and c.stock[R.LOGS] == 0, st, "logs reach the site, not stock",
 		"delivered %d/%d after %d ticks, stock logs %d, ground logs %d" % [int(site.delivered[R.LOGS]), cost, ran, c.stock[R.LOGS], _ground_logs()])
-	await _panel_check(st, site, site_sp)
+	await _panel_check(st, site)
 	await shot("hauling")
 
 	st = "built"
 	var sid := int(site.id)
-	ran = await ff(BUILD_MAX, func(): return bool(site.done))
+	ran = await ff(BUILD_MAX, func(): return _trace(site) or bool(site.done))
 	check(bool(site.done) and _storages(true) == 1, st, "the Storage is built",
 		"done=%s delivered %d/%d progress %d after %d more ticks" % [site.done, int(site.delivered[R.LOGS]), cost, int(site.progress), ran])
-	await _panel_check(st, c.building(sid), site_sp)
+	await _panel_check(st, c.building(sid))
 	await shot("built")
 
 	st = "after"
@@ -341,11 +346,12 @@ func _run() -> void:
 ## Right-clicks the building on the map (within reach of the hero, as a player does), then reads what opens
 ## against the sim: a site's panel "Materials: n/40 logs"; a built Storage opens the storage screen, whose
 ## header "Storage  a/b" must match the colony's stock and capacity.
-func _panel_check(st: String, b, at: Vector2) -> void:
+func _panel_check(st: String, b) -> void:
 	if b == null:
 		check(false, st, "panel", "no building")
 		return
 	main.deselect()
+	var at: Vector2 = main.tile_to_screen(Vector2i(int(b.x), int(b.y))) + Vector2(4, 4)
 	var over := await click(at, MOUSE_BUTTON_RIGHT)
 	await settle()
 	if not b.done:
@@ -364,6 +370,22 @@ func _panel_check(st: String, b, at: Vector2) -> void:
 		await shot("storage_screen")
 		ss.close()
 		await settle()
+
+## Every 1500 ticks: what the site is waiting on (never stops the run).
+func _trace(site) -> bool:
+	if int(s.tick) % 1500 != 0:
+		return false
+	var trees := 0
+	var stumps := 0
+	for off in GROVE:
+		var p := _at(off.x, off.y)
+		var t := int(s.world.tile(p.x, p.y))
+		trees += 1 if t == T.FOREST else 0
+		stumps += 1 if t == T.STUMP else 0
+	print("NOSTORE TRACE tick %d night=%s site %d/%d incoming %d ground logs %d stock logs %d room %d trees %d stumps %d" % [
+		int(s.tick), s.is_night(), int(site.delivered[R.LOGS]), int(Defs.bdef("storage").cost[R.LOGS]),
+		int(site.incoming[R.LOGS]), _ground_logs(), c.stock[R.LOGS], c.room_for(R.LOGS), trees, stumps])
+	return false
 
 func _finish() -> void:
 	print("NOSTORE SUMMARY pass=%d fail=%d errors=%d shots=%d" % [npass, nfail, errs.count, nshot])
