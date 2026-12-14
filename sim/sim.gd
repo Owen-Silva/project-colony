@@ -1672,7 +1672,7 @@ func _transport_events() -> void:
 				prev_y = hero_y
 				hero_guard = 0
 			"migrants":
-				colony.ship_migrants(int(e.get("n", 0)), e.tile)
+				colony.ship_migrants(int(e.get("n", 0)), e.tile, int(e.get("nc", 0)), int(e.get("ne", 0)))
 		if pid != was:
 			_enter_player(players[was])
 
