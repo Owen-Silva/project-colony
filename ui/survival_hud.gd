@@ -10,6 +10,7 @@ signal place_storage_pressed      # the STORAGE FULL banner's button (storage in
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
+const BoardPanel = preload("res://ui/transport/board_panel.gd")   # v0.2.3 j1: "Waiting at dock" / "Aboard <vessel>"
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
 
@@ -523,6 +524,9 @@ func refresh(sim) -> void:
 		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))
 	else:
 		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
+	var ride: String = BoardPanel.hero_status(sim)
+	if ride != "":
+		hp_label.text += "\n" + ride
 	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		var strip := _map != null and _map.visible

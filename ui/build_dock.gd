@@ -60,6 +60,7 @@ var _cit_note: VBoxContainer         # under the title: the Public / Family key 
 var _jobs := {}                      # lane v021-J4: id -> true for the wage-jobs kinds' rows (made on first jobs-on world)
 var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 var _modern := {}                    # lane v021-simp-build: id -> true for the v0.2.1 workshop rows (shown from their era)
+var _ports := {}                     # v0.2.3 lane v023-j1: id -> true for the dock / harbour / airport rows (shown from their stage)
 
 func _init() -> void:
 	name = "BuildDock"
@@ -102,7 +103,7 @@ func _build_rows() -> void:
 	var cats: Array = []
 	var by_cat := {}
 	var w := TEXT_W_MIN
-	for e in Contract.picker_catalog():
+	for e in Contract.picker_catalog() + Contract.catalog_transport():   # v0.2.3: ports join Transport after the bridges
 		var c := String(e.get("category", "Buildings"))
 		if not by_cat.has(c):
 			by_cat[c] = []
@@ -111,6 +112,8 @@ func _build_rows() -> void:
 		w = maxi(w, PixelFont.text_width(String(e.get("name", e.id))) + 2)
 		if Defs.is_modern_kind(String(e.id)):
 			_modern[String(e.id)] = true
+		if bool(e.get("transport", false)):
+			_ports[String(e.id)] = true
 	_text_w = mini(w, TEXT_W_MAX)
 	for c in cats:
 		var h := Label.new()
@@ -122,7 +125,7 @@ func _build_rows() -> void:
 		list.add_child(h)
 		for e in by_cat[c]:
 			var r := _make_row(e)
-			r.visible = not _modern.has(String(e.id))   # lane v021-simp-build: workshops wait for their era (refresh)
+			r.visible = not _modern.has(String(e.id)) and not _ports.has(String(e.id))   # lane v021-simp-build: workshops wait for their era (refresh); v0.2.3 ports for their stage
 			list.add_child(r)
 
 ## Lane v021-J4: the wage-jobs kinds (Defs.catalog_jobs: School, University, Clinic) join the list under their
@@ -286,6 +289,10 @@ func refresh(sim) -> void:
 			var on_era := Contract.modern_shown(sim, id)
 			if (rows[id] as Control).visible != on_era:
 				(rows[id] as Control).visible = on_era
+		for id in _ports:                  # v0.2.3: a port row shows once its node is researched or researchable
+			var on_stage := Contract.transport_shown(sim, id)
+			if (rows[id] as Control).visible != on_stage:
+				(rows[id] as Control).visible = on_stage
 	if rows.has(Contract.LANDMINE):        # the landmine waits for mines in the armoury (any refresh: no tech change)
 		var mb := Contract.defence_block(sim, Contract.LANDMINE) if sim != null else ""
 		if mb != String(_locked.get(Contract.LANDMINE, "")):
