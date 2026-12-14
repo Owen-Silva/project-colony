@@ -120,6 +120,24 @@ static func bridge(tick: int, x: int, y: int, x2: int, y2: int, kind: String) ->
 static func bridge_upgrade(tick: int, id: int, to: String = "") -> Dictionary:
 	return {"type": "bridge_upgrade", "tick": tick, "id": id, "to": to}
 
+## PLAYER (v0.2.3 transport, sim/transport/API.md 3): a line between two of the sender's ports. v = DT.V_BARGE / V_SHIP /
+## V_CARGO_PLANE / V_PASSENGER_PLANE; res = resource ids ([] = all bulk / all light goods); dir 0 a->b, 1 b->a, 2 both;
+## pts = the client-planned water route [[x, y], ...] (planes: []); n = vessels to build; op = operator (0 public).
+static func line(tick: int, a: int, b: int, v: int, res: Array = [], dir: int = 2, pts: Array = [], n: int = 1, op: int = 0) -> Dictionary:
+	return {"type": "line", "tick": tick, "a": a, "b": b, "v": v, "res": res, "dir": dir, "pts": pts, "n": n, "op": op}
+
+## PLAYER (v0.2.3): delete line `id` (docked vessels unload and go, underway ones finish the leg first).
+static func line_del(tick: int, id: int) -> Dictionary:
+	return {"type": "line_del", "tick": tick, "line": id}
+
+## PLAYER (v0.2.3): build one more vessel on line `id`.
+static func vessel(tick: int, id: int) -> Dictionary:
+	return {"type": "vessel", "tick": tick, "line": id}
+
+## PLAYER (v0.2.3): the sender's hero boards a vessel at port `at` bound for port `to` (hero within 4 tiles).
+static func board(tick: int, at: int, to: int) -> Dictionary:
+	return {"type": "board", "tick": tick, "port": at, "to": to}
+
 static func road_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
 	return {"type": "road_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
 
@@ -178,6 +196,7 @@ const SCOPE := {
 	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
 	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
+	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }

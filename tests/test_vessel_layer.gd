@@ -391,6 +391,7 @@ func test_real_sim_path(t) -> void:
 	t.check(layer.shown(-aid), "a migrant ship coming in on the real sim is drawn")
 	var n0: Node2D = layer.node_of(int(v.id))
 	var x0: float = n0.position.x if n0 != null else 0.0
+	var pop0: int = s.players[0].colony.population()
 	for i in 31:
 		s.step()
 	_go(layer, Vector2(home) + Vector2(10, 3), BIG)
@@ -398,10 +399,17 @@ func test_real_sim_path(t) -> void:
 	t.check(n1 != null and n1.position.x > x0 + float(Defs.TILE_PX), "sim.step sails the barge east (x %.0f -> %.0f)" % [
 		x0, n1.position.x if n1 != null else -1.0])
 	t.check(not layer.shown(-aid) and tr.arrivals.is_empty(), "sim.step lands the migrant ship (t1 reached)")
+	# v0.2.3 lane D: sim.step drains the transport's sim events itself (API.md 5), so the landing shows up as the
+	# colony's arrival event, and nothing is left in the queue.
 	var mig := false
+	for e in s.events:
+		mig = mig or String(e).contains("3 people arrived by ship")
+	var left := false
 	for e in tr.take_sim_events():
-		mig = mig or (str(e.get("k", "")) == "migrants" and int(e.get("n", 0)) == 3)
-	t.check(mig, "the landing raised the migrants sim event")
+		left = left or str(e.get("k", "")) == "migrants"
+	t.check(mig and not left, "the landing raised the migrants sim event (sim drained it: arrival %s, still queued %s)" % [mig, left])
+	var pop1: int = s.players[0].colony.population()
+	t.check(pop1 == pop0 + 3, "the 3 migrants joined the colony via colony.ship_migrants (population %d -> %d)" % [pop0, pop1])
 	var q = Sim.new()
 	var err: String = SaveSystem.from_json(SaveSystem.to_json(s, 1), q)
 	t.check(err == "" and q.transport != null and q.transport.vessels.size() == 1 and q.state_hash() == s.state_hash(),

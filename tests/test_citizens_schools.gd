@@ -265,7 +265,8 @@ func _saves(fam, fc, n: int, cause: String) -> int:
 
 func test_citizens_schools_tech_gate(t) -> void:
 	var tc = Tech.new()
-	t.check(Tech.NODES.size() == 34 and tc.nodes().size() == 34, "jobs off: the tree is the 34 v0.2.1 nodes")
+	t.check(Tech.NODES.size() == 34 and tc.nodes().size() == 34 + Tech.TRANSPORT_NODES.size(),
+		"jobs off: the tree is the 34 v0.2.1 nodes plus the v0.2.3 transport rows (%d)" % tc.nodes().size())
 	t.check(not tc.available("writing") and not tc.has("writing"), "jobs off: Writing is not offered")
 	tc.unlock("writing")
 	tc.unlock_all(true)
@@ -274,7 +275,7 @@ func test_citizens_schools_tech_gate(t) -> void:
 	t.check(not JSON.stringify(tc.to_dict()).contains("writing"), "jobs off: the tech save never names them")
 	var on = Tech.new()
 	on.jobs_switch_on()
-	t.check(on.nodes().size() == 37, "jobs on: Writing, Medicine, Higher learning listed (%d)" % on.nodes().size())
+	t.check(on.nodes().size() == 37 + Tech.TRANSPORT_NODES.size(), "jobs on: Writing, Medicine, Higher learning listed (%d)" % on.nodes().size())
 	t.check(on.available("writing") and not on.available("medicine"), "Writing needs nothing; Medicine needs Writing")
 	t.check(not on.kind_unlocked("school"), "the school needs Writing")
 	on.unlock("writing")

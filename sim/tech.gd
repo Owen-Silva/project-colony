@@ -96,6 +96,19 @@ const JOBS_NODES := [
 		"desc": "Universities: lecturers teach Medicine, Science and Engineering degrees.", "col": 2, "row": 6},
 ]
 
+## v0.2.3 transport (sim/transport/API.md 8, DT.TECH_TRANSPORT; tests/test_transport_hooks.gd checks they match): docks,
+## harbours, airports. A SEPARATE appended block like JOBS_NODES: NODES stays exactly as it was, and these ids are saved
+## only once researched, so every older save and hash is unchanged. Always known (no switch). Not in unlock_all (the
+## sandbox and the xplat TOWN fixture keep their v0.2.2 tree); `unlock(id)` and research reach them. Grid: row 5.
+const TRANSPORT_NODES := [
+	{"id": "boatbuilding", "name": "Boatbuilding", "cost": 60, "req": ["carts", "logistics"], "kinds": ["dock"], "rule": "", "effect": "",
+		"desc": "Docks on any shore and river barges: carry goods and people dock to dock, and use the far bank.", "col": 2, "row": 5},
+	{"id": "seafaring", "name": "Seafaring", "cost": 140, "req": ["boatbuilding", "smelting"], "kinds": ["harbour"], "rule": "", "effect": "",
+		"desc": "Harbours and cargo ships: big loads over the open sea, trade by sea, colonists arriving by ship.", "col": 3, "row": 5},
+	{"id": "aviation", "name": "Aviation", "cost": 300, "req": ["combustion", "machining"], "kinds": ["airport"], "rule": "", "effect": "",
+		"desc": "Airports and cargo planes: light goods fly fast between your airports. Planes burn fuel.", "col": 9, "row": 5},
+]
+
 ## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
 ## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
 const BASE_NODE_COUNT := 18
@@ -116,7 +129,7 @@ var current: String = ""        # "" = no project
 var points: Dictionary = {}     # id -> int banked, kept when you switch away
 var queue: Array = []           # ids, researched in order once their prereqs are met
 
-var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j
+var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j, then TRANSPORT_NODES
 var jobs_on := false            # v0.2.1 J3a: JOBS_NODES live (derived from citizens.jobs_on; never saved here)
 
 func _init() -> void:
@@ -124,26 +137,36 @@ func _init() -> void:
 		_idx[NODES[i].id] = i
 	for j in JOBS_NODES.size():
 		_idx[JOBS_NODES[j].id] = NODES.size() + j
+	for k in TRANSPORT_NODES.size():
+		_idx[TRANSPORT_NODES[k].id] = NODES.size() + JOBS_NODES.size() + k
 
 func node(id: String) -> Dictionary:
 	if not _idx.has(id):
 		return {}
 	var i: int = _idx[id]
-	return NODES[i] if i < NODES.size() else JOBS_NODES[i - NODES.size()]
+	if i < NODES.size():
+		return NODES[i]
+	if i < NODES.size() + JOBS_NODES.size():
+		return JOBS_NODES[i - NODES.size()]
+	return TRANSPORT_NODES[i - NODES.size() - JOBS_NODES.size()]
 
 ## v0.2.1 J3a: the jobs system is on for good (citizens.jobs_switch_on and its load call this). Idempotent.
 func jobs_switch_on() -> void:
 	jobs_on = true
 
-## Every node the tree screen should list: NODES, plus JOBS_NODES while the jobs system is on. Allocates (UI only).
+## Every node the tree screen should list: NODES, plus JOBS_NODES while the jobs system is on, plus the v0.2.3
+## TRANSPORT_NODES. Allocates (UI only).
 func nodes() -> Array:
 	if not jobs_on:
-		return NODES
-	return NODES + JOBS_NODES
+		return NODES + TRANSPORT_NODES
+	return NODES + JOBS_NODES + TRANSPORT_NODES
 
-## Known to the rules: a NODES id, or a JOBS_NODES id while the jobs system is on.
+## Known to the rules: a NODES or TRANSPORT_NODES id, or a JOBS_NODES id while the jobs system is on.
 func _known(id: String) -> bool:
-	return _idx.has(id) and (jobs_on or int(_idx[id]) < NODES.size())
+	if not _idx.has(id):
+		return false
+	var i: int = _idx[id]
+	return i < NODES.size() or i >= NODES.size() + JOBS_NODES.size() or jobs_on
 
 func cost(id: String) -> int:
 	return int(node(id).get("cost", 0))
@@ -201,6 +224,11 @@ func _kind_unlocked_v021(kind: String) -> bool:
 		return bt == "" or done.has(bt)
 	if Defs.BUILDINGS_JOBS.has(kind):   # J3a: school / university / clinic, only with the jobs system on
 		return jobs_on and done.has(String(Defs.BUILDINGS_JOBS[kind].tech))
+	if Defs.is_transport_kind(kind):    # v0.2.3 transport: dock / harbour / airport
+		for n in TRANSPORT_NODES:
+			if n.kinds.has(kind):
+				return done.has(n.id)
+		return false
 	for n in NODES:
 		if n.kinds.has(kind):
 			return done.has(n.id)
@@ -309,6 +337,11 @@ func to_dict() -> Dictionary:
 		if progress(n.id) > 0:
 			d_points.append([n.id, progress(n.id)])
 	for n in JOBS_NODES:   # J3a: never present with jobs off (nothing can research them), so off saves are unchanged
+		if done.has(n.id):
+			d_done.append(n.id)
+		if progress(n.id) > 0:
+			d_points.append([n.id, progress(n.id)])
+	for n in TRANSPORT_NODES:   # v0.2.3: present only once researched / started, so older saves are unchanged
 		if done.has(n.id):
 			d_done.append(n.id)
 		if progress(n.id) > 0:

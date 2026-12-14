@@ -35,6 +35,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const R = Defs.Res
 const T = Defs.Terrain
+const Cargo = preload("res://sim/transport/cargo.gd")   # v0.2.3 transport: buf_room (outpost dock hauls)
 
 const TRUNK := 100                       # pile kind of a felled tree not yet cut into logs (not a resource)
 const GROUND_RES := [R.LOGS, R.STONE, R.COAL, R.IRON_ORE]   # what lands on the ground instead of the pack
@@ -428,7 +429,21 @@ func start_haul(c, a: Dictionary, tk: int) -> bool:
 	var free := int(p[N]) - int(p[RS])
 	var room: int = c.room_for(r)
 	var site = null
-	if room <= 0:
+	var port := 0
+	var ph = c.port_host
+	if ph != null and ph.transport != null and not ph.transport.ports.is_empty():
+		# v0.2.3 transport (API.md 6, outpost model): a pile far from storage (or with none reachable) goes to an
+		# outpost dock's buffer when a live line carries it away; it is in stock only once a vessel delivers it.
+		var pt := Defs.key_tile(tk)
+		port = ph.transport.haul_target(ph, int(c.pid), pt, r, c.store_dist(pt))
+		if port != 0:
+			var pr: Dictionary = ph.transport.port(port)
+			var bb = c.building(int(pr.get("bid", 0)))
+			room = Cargo.buf_room(pr) if bb != null and bb.done else 0
+			if room <= 0:
+				port = 0
+				room = c.room_for(r)
+	if port == 0 and room <= 0:
 		site = c.store_site_for(a, r)
 		if site == null:
 			return false
@@ -438,6 +453,9 @@ func start_haul(c, a: Dictionary, tk: int) -> bool:
 		return false
 	var rs := n
 	var t := {"k": "haul", "s": "src", "from": -2, "g": tk, "to": 0 if site == null else int(site.id), "r": r, "n": n, "rs": n}
+	if port != 0:
+		t.to = int(ph.transport.port(port).bid)
+		t.port = port
 	if int(p[K]) == TRUNK:
 		if int(p[RS]) > 0:
 			return false                   # someone is already cutting it
@@ -447,7 +465,9 @@ func start_haul(c, a: Dictionary, tk: int) -> bool:
 	if has_carts(c):
 		t.cart = true
 	reserve(tk, rs)
-	if site == null:
+	if port != 0:
+		pass                               # v0.2.3: an outpost buffer holds no reservation (buffer_add caps it)
+	elif site == null:
 		c.storage_incoming += n
 	else:
 		site.incoming[r] += n

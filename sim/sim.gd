@@ -33,6 +33,11 @@ const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote: th
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
+const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
+## v0.2.3 transport: hero_guard while the hero rides a vessel (set by the hero_board sim event, cleared by hero_land).
+## The hero block (move, gather, attack, the guard countdown) is skipped at or above it, and hurt_hero / creatures
+## already ignore a guarded hero, so riding costs no per-tick lookup. A respawn guard never reaches it.
+const ABOARD_GUARD := 1 << 20
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
 ## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): world gens. 1 = the original worlds (frozen forever), 2 = biome worlds.
 ## A world keeps the gen it was made with for life (saved as "gen"; a save with no "gen" is gen 1). GEN_GAME is the gen
@@ -310,6 +315,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	colony.orders = orders
 	colony.civs = civs
+	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	var cit_h = CitHost.new().pre(self) if c0 != null and c0.cit_host != null else null
 	colony.land(hero_tile())
 	if cit_h != null: cit_h.attach()
@@ -444,6 +450,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
 	colony.civs = civs
+	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self)   # lane families
 	trade = Trade.new().setup(self)   # lane trade
 	pack = {}
@@ -1025,6 +1032,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				event("Can't upgrade that bridge: %s." % ue, _acting)
 			elif colony.sandbox and colony.instant_build:
 				colony.debug_complete(int(cmd.get("id", 0)))
+		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
+			_transport_cmd(ty, cmd)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		"army_order", "army_focus", "squad_set", "army_spawn":   # stage 5: army commands (validated in Army)
@@ -1151,7 +1160,7 @@ func _step_multi() -> void:
 		if p.present:               # present heroes only (an offline hero is out of the world)
 			prev_x = hero_x
 			prev_y = hero_y
-			if hero_down == 0:
+			if hero_down == 0 and hero_guard < ABOARD_GUARD:   # v0.2.3: not while riding a vessel
 				if hero_guard > 0:
 					hero_guard -= 1
 				_move_hero()
@@ -1269,7 +1278,9 @@ func _step_multi() -> void:
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
-	if transport != null and tick >= transport.next_due: transport.step(self)   # v0.2.3 transport (API.md 1)
+	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
+		if tick >= transport.next_due: transport.step(self)
+		if not transport._sim_ev.is_empty(): _transport_events()
 	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote: dawn, hurt, left, joined
 	tick += 1
 
@@ -1299,7 +1310,7 @@ func step() -> void:
 	if here:
 		prev_x = hero_x
 		prev_y = hero_y
-		if hero_down == 0:
+		if hero_down == 0 and hero_guard < ABOARD_GUARD:   # v0.2.3: not while riding a vessel
 			if hero_guard > 0:
 				hero_guard -= 1
 			_move_hero()
@@ -1381,7 +1392,9 @@ func step() -> void:
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
 	# fields until then (net/MP_CONTRACT.md, changes 11).
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters
-	if transport != null and tick >= transport.next_due: transport.step(self)   # v0.2.3 transport (API.md 1)
+	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
+		if tick >= transport.next_due: transport.step(self)
+		if not transport._sim_ev.is_empty(): _transport_events()
 	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote (never in single player)
 	tick += 1
 
@@ -1587,6 +1600,86 @@ func hero_breath_pct() -> int:
 
 ## `pid` (MP-CORE): whose hero; -1 = the acting player's. Another player's: that player acts for the call (the same
 ## rules on its values: event to that pid, its explore's knock-out waypoint), then the previous one again.
+# --- v0.2.3 transport hooks (sim/transport/API.md 2, 3, 5) -------------------------------------------------------
+
+## Colony.complete -> a finished dock / harbour / airport becomes a port (the transport object is made on the first).
+## Stock-side when a finished store is within Colony.PORT_STORE_R of its land tile, else an outpost (its own buffer).
+func port_built(c, b: Dictionary) -> void:
+	var row: Dictionary = Defs.transport_rows().get(String(b.kind), {})
+	if row.is_empty():
+		return
+	if transport == null:
+		transport = Transport.new()
+	if transport.port_of_building(int(b.id)) != 0:
+		return
+	var ts: Dictionary = c.transport_site(String(b.kind), int(b.x), int(b.y))
+	var land: Vector2i = ts.land if ts.land.x >= 0 else c.center(b)
+	transport.add_port(self, int(c.pid), int(row.port), int(b.id), ts.berth, land, 0, c.port_near_store(land))
+
+## A store finished or went: every port of colony c re-checks whether it is stock-side (only the ones that change).
+func ports_restock(c) -> void:
+	if transport == null:
+		return
+	for p in transport.ports_of(int(c.pid)):
+		var on: bool = c.port_near_store(p.land)
+		if on != (int(p.side) == 1):
+			transport.set_port_stock_side(int(p.id), on)
+
+## The four transport commands, run as the acting player. Refusals change nothing and say why (Lines.reason_text).
+func _transport_cmd(ty: String, cmd: Dictionary) -> void:
+	var code := TransportLines.R_NO_PORT
+	var vk := 0
+	if ty == "line":
+		vk = int(cmd.get("v", 0))
+	elif ty == "vessel" and transport != null:
+		vk = int(transport.line(int(cmd.get("line", 0))).get("v", 0))
+	if transport != null:
+		match ty:
+			"line":
+				code = transport.apply_line(self, _acting, cmd)
+			"line_del":
+				code = transport.apply_line_del(self, _acting, cmd)
+			"vessel":
+				code = transport.apply_vessel(self, _acting, cmd)
+			"board":
+				code = transport.apply_board(self, _acting, cmd, hero_tile()) if hero_down == 0 else TransportLines.R_HERO_FAR
+	elif ty == "line_del" or ty == "vessel":
+		code = TransportLines.R_NO_LINE
+	if code != TransportLines.R_OK:
+		event("%s." % TransportLines.reason_text(code, vk), _acting)
+
+## Apply transport's sim events (API.md 5) in order, each as its player: the hero boards (guarded, still) or lands on
+## a land tile, migrants step off a ship.
+func _transport_events() -> void:
+	for e in transport.take_sim_events():
+		var pid := int(e.get("pid", -1))
+		if pid < 0 or pid >= players.size() or players[pid] == null:
+			continue
+		var was := _acting
+		if pid != was:
+			_enter_player(players[pid])
+		match String(e.get("k", "")):
+			"hero_board":
+				hero_guard = ABOARD_GUARD
+				move_dx = 0
+				move_dy = 0
+				hero_gather = -1
+				hero_work = 0
+			"hero_land":
+				var t: Vector2i = e.tile
+				_set_hero(t.x * Defs.SUB + Defs.SUB / 2, t.y * Defs.SUB + Defs.SUB / 2)
+				prev_x = hero_x
+				prev_y = hero_y
+				hero_guard = 0
+			"migrants":
+				colony.ship_migrants(int(e.get("n", 0)), e.tile)
+		if pid != was:
+			_enter_player(players[was])
+
+## True while player pid's hero rides a vessel (views hide the hero; hero_aboard gives the vessel).
+func hero_riding(pid := -1) -> bool:
+	return transport != null and transport.hero_aboard(_acting if pid < 0 else pid) != 0
+
 func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 	if pid >= 0 and pid != _acting:
 		var was := _acting
@@ -2580,6 +2673,7 @@ func from_dict(d: Dictionary) -> void:
 	if not civs.from_save(d.get("civs"), seed, world, self):
 		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	colony.civs = civs
+	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
 	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
@@ -3888,6 +3982,7 @@ func _load_player(e: Dictionary) -> void:
 	explore.sync_home(self, true)
 	pack = _load_pack(e.get("pack", {}))
 	colony.civs = civs
+	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self, e.get("families"))
 	trade = Trade.new().setup(self, e.get("trade"))
 	CitHost.on_load(self, e.get("citizens"))   # as player 0 (lane cit-bal): saved, the off marker, or none = adopted
