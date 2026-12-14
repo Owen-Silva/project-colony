@@ -17,7 +17,7 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
 const CaravanLayer = preload("res://game/caravan_layer.gd")
 const CourierLayer = preload("res://game/courier_layer.gd")
-const VesselArt = preload("res://game/vessel_art.gd")
+const VesselArt = preload("res://game/art/vessel_art.gd")
 const R = Defs.Res
 
 const VP := Vector2(960, 540)
@@ -93,6 +93,16 @@ static func _prime(s, cid: int) -> void:
 	s.colony.stock[R.STONE] = 10
 	s.colony.stock[R.BREAD] = 60
 
+## A plane carries light goods only (bread, wool, cloth, parts): the civ brings wool you lack, you give bread.
+static func _prime_air(s, cid: int) -> void:
+	var c = s.civs.life.civ[cid]
+	c.food = 0
+	c.goods = maxi(int(c.gneed), 10) * 20
+	c.wealth = 1000000
+	s.colony.stock[R.LOGS] = 20
+	s.colony.stock[R.WOOL] = 0
+	s.colony.stock[R.BREAD] = 120
+
 ## A sea (or air) caravan from the nearest civ to a port by your crate, dispatched now. Returns [cid, cv] or [].
 func _caravan(t, s, mode: int) -> Array:
 	var tr = s.trade
@@ -101,7 +111,10 @@ func _caravan(t, s, mode: int) -> Array:
 	if cid < 0:
 		return []
 	tr.meet(s, cid, "explored")
-	_prime(s, cid)
+	if mode == DT.M_PLANE:
+		_prime_air(s, cid)
+	else:
+		_prime(s, cid)
 	if s.transport == null:
 		s.transport = Transport.new()
 	s.transport.water = OpenWater.new()

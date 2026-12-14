@@ -130,7 +130,7 @@ func _wrapv(v: Vector2i) -> Vector2i:
 	return Vector2i(posmod(v.x, Defs.WORLD_W), v.y)
 
 ## Open water (12 tiles every way) round `c` within `rad`, spiral on a 2-tile grid, else (-1, -1).
-func _open_sea(s, c: Vector2i, rad: int) -> Vector2i:
+func _open_sea(s, c: Vector2i, rad: int, o := 12) -> Vector2i:
 	for r in range(0, rad, 2):
 		for oy in range(-r, r + 1, 2):
 			for ox in range(-r, r + 1, 2):
@@ -142,7 +142,7 @@ func _open_sea(s, c: Vector2i, rad: int) -> Vector2i:
 				var open := true
 				for k: Vector2i in [Vector2i(12, 0), Vector2i(-12, 0), Vector2i(0, 12), Vector2i(0, -12), Vector2i(8, 8),
 						Vector2i(-8, 8), Vector2i(8, -8), Vector2i(-8, -8), Vector2i(6, 0), Vector2i(-6, 0)]:
-					if not _water(s, p.x + k.x, p.y + k.y):
+					if not _water(s, p.x + k.x * o / 12, p.y + k.y * o / 12):
 						open = false
 						break
 				if open:
@@ -281,12 +281,18 @@ func _caravans(s) -> void:
 	ids.sort_custom(func(a, b): return int(tr.dist_of(a)) < int(tr.dist_of(b)))
 	var ship_cid := -1
 	if _berth.x >= 0:
-		for cid in ids.slice(0, 8):
+		for cid in ids.slice(0, 16):
 			var cap: Vector2i = tr._capital(s, cid)
-			var shore := _open_sea(s, cap, COAST_SEARCH)
-			if shore.x < 0:
-				continue
-			var pts := _plan(s, shore, _berth, true, int(DT.vdef(DT.V_SHIP).range))
+			var pts: Array = []
+			var shore := Vector2i(-1, -1)
+			for o in [4, 2, 0]:
+				shore = _open_sea(s, cap, COAST_SEARCH, o)
+				if shore.x < 0:
+					continue
+				pts = _plan(s, shore, _berth, true, int(DT.vdef(DT.V_SHIP).range))
+				if pts.size() >= 2:
+					break
+			print("V2 SITE civ %d dist %d capital %s shore %s sea route %d pts" % [cid, int(tr.dist_of(cid)), cap, shore, pts.size()])
 			if pts.size() < 2:
 				continue
 			tr.meet(s, cid, "explored")
@@ -317,17 +323,30 @@ func _caravans(s) -> void:
 
 func _dispatch(s, tr, cid: int, mode: int) -> Dictionary:
 	var c = s.civs.life.civ[cid]     # stock both sides so a deal plans (as tests/test_trade_sea.gd _prime)
-	c.food = maxi(int(c.need), 1000) * 20
-	c.goods = 0
+	var keep = s.colony.stock.duplicate()
 	c.wealth = 1000000
-	s.colony.stock[R.LOGS] = maxi(int(s.colony.stock[R.LOGS]), 150)
-	s.colony.stock[R.BREAD] = maxi(int(s.colony.stock[R.BREAD]), 60)
+	if mode == DT.M_PLANE:           # planes carry light goods only: the civ brings wool you lack, you give bread
+		c.food = 0
+		c.goods = maxi(int(c.gneed), 10) * 20
+		s.colony.stock[R.LOGS] = 20
+		s.colony.stock[R.WOOL] = 0
+		s.colony.stock[R.BREAD] = 120
+	else:
+		c.food = maxi(int(c.need), 1000) * 20
+		c.goods = 0
+		s.colony.stock[R.LOGS] = 150
+		s.colony.stock[R.FOOD] = 20
+		s.colony.stock[R.STONE] = 10
 	var p: Dictionary = tr.plan(s, cid, s.tick)
 	if not bool(p.get("ok", false)) or int(p.get("mode", -1)) != mode:
 		_fail("civ %d: no %d deal planned (%s)" % [cid, mode, p])
+		for i in keep.size():
+			s.colony.stock[i] = keep[i]
 		return {}
 	tr._dispatch(s, cid, p, s.tick)
 	tr._update_due()
+	for i in keep.size():            # the starting stock back (the shots should not wear a storage-full banner)
+		s.colony.stock[i] = mini(int(keep[i]), int(s.colony.stock[i])) if i == R.LOGS or i == R.BREAD else keep[i]
 	var cv: Dictionary = tr.caravans[tr.caravans.size() - 1]
 	print("V2 SITE caravan %d by %d from civ %d, leg %s, sea %d pts" % [int(cv.id), mode, cid, cv.leg, (cv.get("sea", []) as Array).size()])
 	return cv
@@ -354,6 +373,9 @@ func _letter(s, mode: int) -> Dictionary:
 	c["pts"] = _wire.get(mode, [])
 	c["by"] = 0
 	var n0: int = s.letters.couriers.size()
+	if s.transport != null:          # the transport's own check (stateless): why a letter would be refused
+		var vr: Dictionary = s.transport.apply_ship_letter(s, 0, {"to": 1, "mode": mode, "n": 0, "pts": c.pts})
+		print("V2 SITE letter by mode %d: transport reason %d, %d pts" % [mode, int(vr.get("reason", -1)), (c.pts as Array).size()])
 	s.enqueue_net(c)
 	s.apply_due()
 	for cc in s.letters.couriers:
@@ -443,7 +465,7 @@ func _scene_step(s) -> bool:
 				_fail("%s: scene not made" % nm)
 				_sc += 1
 				return false
-			_hero_to(s, _dry(s, Vector2i(_pos.round()) + Vector2i(0, 5)))
+			_hero_to(s, _dry(s, Vector2i(_pos.round()) + Vector2i(0, -2)))
 			main._set_zoom(2.0)
 			_sub = 1
 			_t = 0.0
