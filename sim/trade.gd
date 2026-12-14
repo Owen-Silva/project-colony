@@ -508,21 +508,20 @@ func route_check(sim, cid: int, r: Dictionary) -> int:
 ## Player-facing text of a route reason (mode = DT.M_SHIP / M_PLANE).
 static func route_reason_text(code: int, mode: int) -> String:
 	var air := mode == DT.M_PLANE
-	match code:
-		R_NOT_MET:
-			return "you have not met them yet"
-		R_CIV_GONE:
-			return "they are gone"
-		R_NOT_COASTAL:
-			return "the route must start on a shore within %d tiles of their capital (they trade by sea only on the coast)" % COAST_R
-		Lines.R_MODE:
-			return "caravans travel by land, cargo ship or cargo plane"
-		Lines.R_NO_PORT:
-			return "trade by air needs an airport" if air else "trade by sea needs a harbour"
-		Lines.R_KIND:
-			return "trade by air needs an airport" if air else "trade by sea needs a harbour (a dock is too small for cargo ships)"
-		Lines.R_NOT_YOURS:
-			return "that port belongs to another player"
+	if code == R_NOT_MET:
+		return "you have not met them yet"
+	if code == R_CIV_GONE:
+		return "they are gone"
+	if code == R_NOT_COASTAL:
+		return "the route must start on a shore within %d tiles of their capital (they trade by sea only on the coast)" % COAST_R
+	if code == Lines.R_MODE:
+		return "caravans travel by land, cargo ship or cargo plane"
+	if code == Lines.R_NO_PORT:
+		return "trade by air needs an airport" if air else "trade by sea needs a harbour"
+	if code == Lines.R_KIND:
+		return "trade by air needs an airport" if air else "trade by sea needs a harbour (a dock is too small for cargo ships)"
+	if code == Lines.R_NOT_YOURS:
+		return "that port belongs to another player"
 	return Lines.reason_text(code, int(DT.MODE_VESSEL.get(mode, 0))).to_lower()
 
 ## One-way ticks from their capital to your storage by `mode` (DT.M_FOOT = land; the approach estimated straight),
