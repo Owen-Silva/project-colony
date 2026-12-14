@@ -32,7 +32,7 @@ func _process(_dt: float) -> void:
 		return
 	var s = main.sim
 	_frame += 1
-	var dirty := _frame % RESCAN_FRAMES == 0 or _counts.size() != s.players.size()
+	var dirty: bool = _frame % RESCAN_FRAMES == 0 or _counts.size() != s.players.size()
 	if not dirty:
 		for i in s.players.size():
 			var pc = s.players[i].colony
