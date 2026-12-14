@@ -1,4 +1,4 @@
-PROJECT COLONY v0.2.1 - early playtest build (Windows, 13 December 2026)
+PROJECT COLONY v0.2.2 - early playtest build (Windows, 13 December 2026)
 ========================================================================
 
 This is an early test version. Expect bugs, rough edges and missing

@@ -1,3 +1,8 @@
+**New in v0.2.2: a fix for losing your storage**
+- **Storage can always be rebuilt:** if your Storage burned down while the crate was full and you had no logs left, nothing could be built again, because a new Storage needs 40 logs and logs had nowhere to go. Now, when storage has no room, your colonists carry the logs they cut straight to a Storage or Warehouse you are building, so it gets built and you have room again.
+- **Everyone needs to update:** v0.2.1 and v0.2.2 can't join each other's worlds. Press the **Update** button in the game to get v0.2.2. Your saves carry over.
+- Bridges, boats and transport are coming in v0.2.3.
+
 **New in v0.2.1: the modern army update**
 
 **Army**
@@ -33,7 +38,7 @@
 - The minimap and the map (**M**) show biomes, and zoomed-out views draw faster.
 - A building's owner flag shows when you select it; press **O** for the Owners view of every building.
 - Dig out a stump by pressing on it, and felled trees fall as their own kind.
-- **Multiplayer is in early testing.** Everyone in a world needs v0.2.1 to play together.
+- **Multiplayer is in early testing.** Everyone in a world needs the same version (now v0.2.2) to play together.
 
 **Earlier**
 - v0.2.0: the army (Barracks, squads, defences, bandit raids, PvP on multiplayer worlds), goal cards, letters, worlds of 8 to 14 biomes with oceans, swimming and fog.
@@ -45,7 +50,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.1, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.2.2, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -57,11 +62,11 @@
 2. Move **Project Colony.app** to your **Applications** folder (in-game updates only work from there), then double-click it.
 3. The first time, macOS says it can't verify the app (the game isn't checked by Apple). Click **Done**, then open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** (and enter your Mac password). After that it opens normally.
 
-**Updates:** when you're online the game checks this page for a newer version and shows an **Update** button. It installs the new version and keeps your saves. Players on v0.1.0 to v0.2.0 get this version through that button.
+**Updates:** when you're online the game checks this page for a newer version and shows an **Update** button. It installs the new version and keeps your saves. Players on v0.1.0 to v0.2.1 get this version through that button.
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.1-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.1-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.2-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.2-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 
