@@ -577,7 +577,7 @@ func _scene_step(s) -> bool:
 					_sub = 2
 				else:
 					main.hud_hidden = false
-				main._set_zoom(0.5)
+					main._set_zoom(0.5)
 					_sub = 3
 				_t = 0.0
 		2:
