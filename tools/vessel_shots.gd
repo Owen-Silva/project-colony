@@ -1,8 +1,9 @@
 extends SceneTree
 ## Vessel screenshots + perf (lane v022-tr-views): runs the real game (--no-title --mp-players=2, I am player 0) with
-## a real Transport (sim/transport/transport.gd) handed to the view through VesselLayer.transport_override (the
-## base sim has no `transport` yet: the core lane is dormant) and vessels placed directly in it on a real generated
-## world. Saves to --out=DIR:
+## a real Transport (sim/transport/transport.gd) and vessels placed directly in it on a real generated world. The
+## perf windows hand theirs to the view through VesselLayer.transport_override; every shot scene is the in-game path
+## (v0.2.3 int): the Transport sits on main.sim.transport (sim/transport/API.md 1) with no override, and each shot
+## fails ("VESSEL FAIL") unless the layer is reading main.sim.transport. Saves to --out=DIR:
 ##   river_1x.png (+ _crop)     a river barge sailing a river near home, a second barge docked at the river's end
 ##   xray_sea_1x.png (+ _crop)  the same before the sea is explored: my ship as an x-ray ghost, the migrant ship hidden
 ##   sea_1x.png (+ _crop)       a cargo ship sailing open water and a migrant ship sailing in to a harbour
@@ -273,7 +274,9 @@ func _build_scene(s) -> void:
 	_v.plane.hold[Defs.Res.PARTS] = 12
 	_v.parked = _mk(0, DT.V_CARGO_PLANE)
 	_v.sea_plane = _mk(0, DT.V_CARGO_PLANE)
-	VesselLayer.transport_override = _tr
+	VesselLayer.transport_override = null   # v0.2.3 int: the in-game path, the layer reads sim.transport
+	s.transport = _tr
+	print("VESSEL REALSIM sim.transport ports=%d vessels=%d override=null" % [_tr.ports.size(), _tr.vessels.size()])
 
 ## The nearest dry, passable tile to `t` (spiral, radius 10), else `t`.
 func _dry(s, t: Vector2i) -> Vector2i:
@@ -445,6 +448,8 @@ func _hover_shot(nm: String, v: Dictionary) -> void:
 	_crop(nm + "_crop", main.mouse_override, Vector2i(320, 160), 2)
 
 func _shot(nm: String) -> void:
+	if _tr != null and (VesselLayer.transport_override != null or VesselLayer.transport_of(main.sim) != _tr):
+		_fail("%s: the layer is not reading main.sim.transport (override %s)" % [nm, VesselLayer.transport_override])
 	var img: Image = root.get_texture().get_image()
 	var p := out.path_join(nm + ".png")
 	img.save_png(p)
