@@ -303,8 +303,9 @@ func _place() -> void:
 	var c = sim.colony
 	c.tech.unlock_all(true)
 	var DC = load(DEVCITY)
-	var near := Vector2i(c.home.x + 9, c.home.y + 1)
+	var near := _dry_spot(sim, c.home)
 	var placed := 0
+	var mass := Vector3.ZERO   # area-weighted sum of footprint centres (x, y, area)
 	var missed: Array = []
 	var lo := Vector2i(1 << 20, 1 << 20)
 	var hi := Vector2i(-(1 << 20), -(1 << 20))
@@ -330,9 +331,13 @@ func _place() -> void:
 				var dx := Defs.wrap_dx(int(b.x), near.x)
 				lo = Vector2i(mini(lo.x, near.x + dx), mini(lo.y, int(b.y)))
 				hi = Vector2i(maxi(hi.x, near.x + dx + sz.x), maxi(hi.y, int(b.y) + sz.y))
+				var a := float(sz.x * sz.y)
+				mass += Vector3((near.x + dx + sz.x * 0.5) * a, (int(b.y) + sz.y * 0.5) * a, a)
 				break
 		placed += 1
-	_centre = Vector2i((lo.x + hi.x) / 2, (lo.y + hi.y) / 2) if placed > 0 else near
+	# Camera on the area-weighted centre of the footprints, not the bbox middle: one far-flung pole or turbine
+	# dragged the run-2 bbox centre into the river and left half the 1x frame empty.
+	_centre = Vector2i(int(round(mass.x / mass.z)), int(round(mass.y / mass.z))) if mass.z > 0.0 else near
 	if placed > 0:
 		cleared += _clear(sim, Rect2i(lo.x - 4, lo.y - 4, hi.x - lo.x + 8, hi.y - lo.y + 8))
 	# Shot-only: the clean F1 screen (HUD, goal cards and toasts hidden) so the art is not under the panels.
@@ -340,8 +345,33 @@ func _place() -> void:
 	if g != null and "dismissed" in g:
 		g.dismissed = true
 	main.hud_hidden = true
-	print("MODIND district: placed %d missed %s home (%d, %d) block (%d, %d)..(%d, %d) cleared %d tiles" % [placed,
-		str(missed), c.home.x, c.home.y, lo.x, lo.y, hi.x, hi.y, cleared])
+	print("MODIND district: placed %d missed %s home (%d, %d) anchor (%d, %d) block (%d, %d)..(%d, %d) centre (%d, %d) cleared %d tiles" % [
+		placed, str(missed), c.home.x, c.home.y, near.x, near.y, lo.x, lo.y, hi.x, hi.y, _centre.x, _centre.y, cleared])
+
+## The block's anchor: of the spots on a 6-tile grid within 24 tiles of home, the one whose 30 x 22 tile box holds
+## the least water, sand, mountain and ice (sampled every 2 tiles), so the district packs onto dry land instead of
+## straddling a river (run 2's did). Ties keep the spot nearest home.
+func _dry_spot(sim, home: Vector2i) -> Vector2i:
+	var w = sim.world
+	var best := Vector2i(home.x + 9, home.y + 1)
+	var best_n := 1 << 30
+	var best_d := 1 << 30
+	for oy in range(-24, 25, 6):
+		for ox in range(-24, 25, 6):
+			var cx: int = home.x + ox
+			var cy: int = home.y + oy
+			var n := 0
+			for ty in range(cy - 11, cy + 11, 2):
+				for tx in range(cx - 15, cx + 15, 2):
+					var t: int = w.tile(posmod(tx, Defs.WORLD_W), ty)
+					if t == TER.WATER or t == TER.SAND or t == TER.MOUNTAIN or t == TER.ICE:
+						n += 1
+			var d := ox * ox + oy * oy
+			if n < best_n or (n == best_n and d < best_d):
+				best_n = n
+				best_d = d
+				best = Vector2i(cx, cy)
+	return best
 
 ## Fell trees, bushes, stumps, boulders and rock in a tile rect (to grass); never water, sand or a footprint.
 func _clear(sim, r: Rect2i) -> int:

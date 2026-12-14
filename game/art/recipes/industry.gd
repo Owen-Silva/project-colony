@@ -2079,11 +2079,12 @@ static func _vehicle_factory(seed: int) -> Image:
 	var o := B._origin(4, 4, rise)
 	var org := _org()
 	var teal: Array = P.CLOTH_TEAL
-	_pole_steel(im, o, "vehicle_factory", 52)   # pole top (14, 30); its foot hides behind the vault
-	# barrel vault: front arch base y 104, 18 px rise, 50 px deep; column-shaded. v0.2.3 review: the first cut
-	# (faint ribs, a column of lit ridge panes up the middle) read as a round tank at 1x, so the ribs are now
-	# strong arches every 7 px (the hangar cue: they bow up like the front arch, a tank's rings would sag) and
-	# the glazing is two unlit skylight strips running back along the vault, not a stack of window panes.
+	_pole_steel(im, o, "vehicle_factory", 62)   # pole top (14, 30); its foot hides behind the vault (top y 60 here)
+	# barrel vault: front arch base y 104, 18 px rise, 34 px deep; column-shaded. v0.2.3 review: the first cut
+	# (faint ribs, a column of lit ridge panes up the middle, 50 px deep) read as a round tank at 1x, so the vault
+	# is now low and wide (a roof, not a drum), the ribs are strong arches every 6 px (the hangar cue: they bow up
+	# like the front arch, a tank's rings would sag) and the glazing is two unlit skylight strips running back
+	# along the vault, not a stack of window panes.
 	var vl := B._lay(im)
 	var cx := 53.0
 	for x in range(6, 101):
@@ -2091,7 +2092,7 @@ static func _vehicle_factory(seed: int) -> Image:
 		var hg := 18.0 * sqrt(maxf(0.0, 1.0 - u * u))
 		var sc: Color = P.WOOL[3] if u < -0.35 else (P.WOOL[2] if u < 0.3 else (P.GRAVEL[3] if u < 0.7 else P.GRAVEL[2]))
 		var rk: Color = P.WOOL[1] if u < -0.35 else (P.GRAVEL[3] if u < 0.3 else (P.GRAVEL[2] if u < 0.7 else P.GRAVEL[1]))
-		var yt := int(round(54.0 - hg))
+		var yt := int(round(70.0 - hg))
 		var yf := int(round(104.0 - hg))
 		Px.rect(vl, x, yt, 1, yf - yt, sc)
 		Px.put(vl, x, yt, rk)
@@ -2099,7 +2100,7 @@ static func _vehicle_factory(seed: int) -> Image:
 		if sky:
 			var edge := x == 27 or x == 32 or x == 74 or x == 79
 			Px.rect(vl, x, yt + 3, 1, yf - yt - 6, P.METAL[2] if edge else (P.ICE[2] if x == 28 or x == 75 else P.ICE[1]))
-		for j in range(7, 50, 7):
+		for j in range(6, 34, 6):
 			Px.put(vl, x, yf - j, P.METAL[2] if sky else rk)
 		if yf < 104:
 			Px.rect(vl, x, yf, 1, 104 - yf, P.WOOL[2])   # tympanum under the front arch

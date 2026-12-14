@@ -24,13 +24,15 @@ timeout 600 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tool
 echo "== district (exit $?)"
 grep -E "MODIND|SCRIPT ERROR|Parse Error|^ +at: " $OUT/district_log.txt | head -40
 if [ "${MODIND_BENCH:-0}" = "1" ]; then
-	BASE=${MODIND_BASE:-3cca22b7}
+	# full sha: GitHub serves a fetch by full sha only (run 2's short-sha fetch failed and the base side was empty)
+	BASE=${MODIND_BASE:-3cca22b76e2d0f1e0aa3cf5f1f9cbb6f656c13c6}
 	CASE=${MODIND_BENCH_CASE:-city}
 	N=${MODIND_BENCH_N:-3}
 	BL=$OUT/bench_log.txt
 	: >"$BL"
-	git fetch -q --depth=1 origin "$BASE" 2>/dev/null || git fetch -q origin "$BASE"
-	git worktree add -f ../base_wt FETCH_HEAD >/dev/null 2>&1 || git worktree add -f ../base_wt "$BASE" >/dev/null 2>&1
+	git fetch -q --depth=1 origin "$BASE" >>"$BL" 2>&1 || git fetch -q --unshallow origin >>"$BL" 2>&1 || git fetch -q origin >>"$BL" 2>&1
+	git worktree add -f ../base_wt FETCH_HEAD >>"$BL" 2>&1 || git worktree add -f ../base_wt "$BASE" >>"$BL" 2>&1
+	[ -d ../base_wt ] || { echo "BENCH base checkout failed: $(tail -2 "$BL")"; }
 	echo "== bench base $(git -C ../base_wt rev-parse --short HEAD) vs lane $(git rev-parse --short HEAD), case $CASE x $N"
 	(cd ../base_wt && $G --headless --path . --import >/dev/null 2>&1)
 	for i in $(seq 1 "$N"); do
