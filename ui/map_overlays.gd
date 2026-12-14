@@ -989,7 +989,8 @@ func _cursor_label(label: String, hint: String, col: Color) -> void:
 func _label_block(label: String, hint: String, col: Color) -> void:
 	var k := float(GameTheme.ui_scale)
 	var fs := PixelFont.size_for(GameTheme.ui_scale)
-	var maxw := maxf(40.0 * k, root.size.x - 8.0 * k)
+	var edge := 12.0 * k                     # the screen's gold frame is ~5k wide: keep text off it on the right
+	var maxw := maxf(40.0 * k, root.size.x - 4.0 * k - edge)
 	var top := wrap_text(_font, label, fs, maxw)
 	var lines := top.duplicate()
 	if hint != "":
@@ -1001,7 +1002,7 @@ func _label_block(label: String, hint: String, col: Color) -> void:
 	var h := lh * lines.size()
 	var asc := _font.get_ascent(fs)
 	var at := _mouse + Vector2(10.0, 18.0) * k
-	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))   # near the right edge it stays on screen
+	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - edge))   # near the right edge it stays on screen
 	if at.y - asc + h > root.size.y - 4.0 * k:                                  # near the bottom it goes above the cursor
 		at.y = maxf(4.0 * k + asc, _mouse.y - 6.0 * k - h + asc)
 	at = _off_wp_labels(at, w, fs, k, h)
