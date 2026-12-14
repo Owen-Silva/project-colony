@@ -389,6 +389,7 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 			if have < fuel or not Cargo.pay(sim, p, [[Defs.Res.FUEL, fuel]], 1):
 				sim.event("Not enough fuel for the plane: needs %d, have %d." % [fuel, have], p)
 				return
+			tr.burned += fuel   # v023-simfix: one fuel book for every plane (stock + buffers + holds + lost + burned)
 	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
 	if int(a.b) != 0 or not (a.get("task", {}) as Dictionary).is_empty():
 		col._release(a)
