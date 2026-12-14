@@ -162,6 +162,34 @@ func fits(name: String, cn: Control) -> void:
 	var r := cn.get_global_rect()
 	ok(name + "_on_screen", cn.is_visible_in_tree() and view().grow(0.5).encloses(r), "rect %s view %s" % [r, view()])
 
+## v0.2.3 polish: the HUD at this size (393 / 320 clipped the health text, hotbar, resource bar, PAUSED badge): every
+## piece on screen, the health text's own width too (centred on its bar), and the bar clear of the clock card.
+func hud_fits(when: String) -> void:
+	var hc = main.hud_colony
+	var hs = main.hud_survival
+	fits("hud_res_bar_" + when, hc._res_bar)
+	fits("hud_hotbar_" + when, hc._hotbar_col)
+	fits("hud_health_bar_" + when, hs.hp_bar)
+	fits("hud_clock_card_" + when, hs._card)
+	if main.hud.status_label.is_visible_in_tree():
+		var sl: Label = main.hud.status_label
+		var sw := sl.get_combined_minimum_size().x
+		var sr := sl.get_global_rect()
+		ok("hud_badge_on_screen_" + when, sr.end.x <= view().size.x + 0.5 and sr.end.x - sw >= -0.5,
+			"badge '%s' ends %.0f width %.0f view %s" % [sl.text, sr.end.x, sw, view()])
+		ok("hud_badge_clear_of_card_" + when, not Rect2(sr.end.x - sw, sr.position.y, sw, sr.size.y).intersects(hs.card_rect()),
+			"badge x %.0f..%.0f card %s" % [sr.end.x - sw, sr.end.x, hs.card_rect()])
+	var hl: Label = hs.hp_label
+	var hr := hl.get_global_rect()
+	var tw := hl.get_combined_minimum_size().x
+	var cx := hr.get_center().x
+	ok("hud_health_text_on_screen_" + when, cx - tw * 0.5 >= -0.5 and cx + tw * 0.5 <= view().size.x + 0.5,
+		"'%s' x %.0f..%.0f view %s" % [hl.text.replace("\n", " | "), cx - tw * 0.5, cx + tw * 0.5, view()])
+	ok("hud_bar_clear_of_card_" + when, not hc.top_rect().intersects(hs.card_rect()),
+		"bar %s card %s" % [hc.top_rect(), hs.card_rect()])
+	info("hud %s k=%d bar %s card %s hotbar %s health %s" % [when, GameTheme.ui_scale, hc.top_rect(), hs.card_rect(),
+		hc._hotbar_col.get_global_rect(), hs.hp_bar.get_global_rect()])
+
 ## Clicks a Port row button. When the row is off screen (393x852 in run 4: the building panel is wider than the
 ## screen, not this lane's code), port_row_on_screen has already failed with the rect; this names the cause and
 ## presses the button by its signal so the windows behind it are still tested.
@@ -513,6 +541,7 @@ func case_board() -> void:
 		if sailed:
 			ok("status_aboard_sailing", BoardPanel.hero_status(s, 0) == "Aboard River barge" and String(main.hud_survival.hp_label.text).ends_with("\nAboard River barge"), "'%s'" % main.hud_survival.hp_label.text)
 			ok("hero_hidden_sailing", not main.colony_view.hero_node.visible, "hero drawn at the dock while sailing")
+			hud_fits("sailing")
 			await shot("board_sailing")
 		else:
 			info("the barge did not sail within 4000 ticks (st %d)" % int(s.transport.vessel(vid).get("st", -1)))
@@ -571,6 +600,8 @@ func _run() -> void:
 	await settle()
 	run_ticks(20)
 	await settle()
+	hud_fits("start")
+	await shot("hud_start")
 	await case_build()
 	if pa > 0 and pb > 0:
 		await case_lines()
