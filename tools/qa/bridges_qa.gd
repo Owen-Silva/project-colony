@@ -320,10 +320,14 @@ func case_kinds(bid: int) -> void:
 	for to in ["bridge_stone", "bridge_steel"]:
 		b = c.building(bid)
 		var up = main.hud_colony.find_child("BridgeUpgrade", true, false)
-		var want := ColonyHud.upgrade_text(c, b)
+		# Built here from the defs (not the HUD's own upgrade_text): the button names THIS step's kind and its real
+		# price (per-tile cost x the 4-tile span), so a panel still showing the old step can't pass.
+		var want := "Upgrade to %s (%s)" % [String(Defs.BUILDINGS_BRIDGE[to].name), per_tile_price(to, 4)]
+		ok("upgrade_text_%s" % to, ColonyHud.upgrade_text(c, b) == want,
+			"HUD upgrade_text '%s' want '%s' (kind now %s)" % [ColonyHud.upgrade_text(c, b), want, b.kind if b != null else "?"])
 		if not ok("upgrade_button_%s" % to, up != null and up.is_visible_in_tree() and up.text == want and not up.disabled,
-				"button=%s text='%s' want '%s'" % [up != null, up.text if up != null else "", want]):
-			continue
+				"button=%s visible=%s disabled=%s text='%s' want '%s'" % [up != null, up != null and up.is_visible_in_tree(), up != null and up.disabled, up.text if up != null else "", want]):
+			break               # the next step starts from this one: no upgrade here = nothing to test above it
 		await click(up)
 		await _frames(2)
 		run_ticks(3)

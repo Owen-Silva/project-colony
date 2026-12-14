@@ -300,13 +300,21 @@ static func draw_site(ci: CanvasItem, L: float, to_lv: int, frac: float, over_de
 
 ## Siege damage: planks / stones gone (water shows), scorch, a bent rail. Deterministic by id.
 static func draw_damage(ci: CanvasItem, L: float, lv: int, id: int, dmg: float) -> void:
-	var holes := clampi(int(L / TPX * (dmg - 0.3) * 1.5) + 1, 1, 12)
+	# run 4 LOOK: 6x4 holes read as specks at 1x; now whole planks / blocks gone (deck depth), splintered edges, soot
+	var holes := clampi(int(L / TPX * (dmg - 0.2) * 1.5) + 1, 1, 12)
+	var step := L / float(holes)
+	var edge: Color = P.WOOD[0] if lv == 1 else P.STONE[0]
 	for h in holes:
-		var u := float((id * 37 + h * 53) % maxi(1, int(L) - 10)) + 3.0
-		var v := 10.0 + float((id * 11 + h * 7) % 9)
-		_r(ci, u, v, 6, 4, P.WATER[1])
-		_r(ci, u, v, 6, 1, P.WATER[0])
-		_r(ci, u - 2, v - 2, 10, 8, Color(0.12, 0.08, 0.1, 0.25))
+		var u := floorf(step * (float(h) + 0.5)) - 4.0 + float((id * 37 + h * 53) % 7) - 3.0
+		u = clampf(u, 2.0, maxf(2.0, L - 10.0))
+		_r(ci, u - 5, 7, 18, 19, Color(0.10, 0.06, 0.08, 0.30))      # soot round the gap
+		_r(ci, u, 9, 8, 14, P.WATER[1])                               # the water through it
+		_r(ci, u, 9, 8, 2, P.WATER[0])
+		_r(ci, u + 2, 15, 3, 1, P.WATER[3])
+		_r(ci, u - 1, 9, 1, 14, edge)                                 # broken ends
+		_r(ci, u + 8, 9, 1, 14, edge)
+		_r(ci, u + 8, 11 + (id + h) % 3, 2, 1, edge)                  # a splinter each side
+		_r(ci, u - 2, 17 + (id + h) % 4, 2, 1, edge)
 	var bu := float((id * 19) % maxi(1, int(L) - 12)) + 4.0
 	if lv == 1:
 		ci.draw_line(Vector2(bu, 6), Vector2(bu + 10, 9), P.ROPE[0], 1.0)
