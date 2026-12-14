@@ -167,6 +167,7 @@ var _cap_live := false
 var _cap_memo := -1
 var _cap_memo_crate := 0
 var _cap_memo_tech := 0
+var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0 = an unfinished store site exists (as _cap_memo)
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
@@ -323,6 +324,7 @@ func _add_building(b: Dictionary) -> void:
 	buildings.append(b)
 	_by_id[b.id] = b
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
+	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	for t in footprint(b):
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
@@ -1506,6 +1508,7 @@ func set_workers(id: int, n: int) -> void:
 func complete(b: Dictionary) -> void:
 	b.done = true
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
+	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	b.progress = int(def(b.kind).build) * 100
 	if b.kind == "farm":
 		b.field = _pick_field(b)
@@ -1536,6 +1539,7 @@ func _remove_building(b: Dictionary) -> void:
 	buildings.erase(b)
 	_by_id.erase(b.id)
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
+	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_beds_tick = -1
 	var now_open := true
 	for t in footprint(b):
@@ -1572,11 +1576,13 @@ func step(now: int) -> void:
 	var t1 := Time.get_ticks_usec() if prof_on else 0
 	_idle_left = IDLE_THINKS_PER_TICK
 	_cap_memo = -1
+	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_live = true
 	for a in agents:
 		_tick_agent(a)
 	_cap_live = false
 	_cap_memo = -1
+	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_idle_left = -1
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - t1
@@ -3387,6 +3393,54 @@ func _drop_task_on_tile(tk: int) -> void:
 			_release(a)
 			return
 	reserved.erase(tk)
+
+## Lane v021-nostore (v0.2.1 hotfix): storage has no room for a ground good (the Storage burned down and the crate is
+## full, or no store at all) while a Storage / Warehouse site still needs it: the store site colonist `a` may carry
+## resource r straight to (first in building order: deterministic), else null. Store sites only, so the colony builds
+## its way back to storage room first; every other site waits for stock as before. Called only when room_for(r) is 0.
+func store_site_for(a: Dictionary, r: int):
+	if not _any_store_site():
+		return null
+	var cit_on := cit_host != null
+	for b in buildings:
+		if b.done or _store_of(b.kind) <= 0 or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
+			continue
+		if site_short(b, r) > 0:
+			return b
+	return null
+
+## Lane v021-nostore: bit r set = a store site `a` may supply still needs ground good r (0 = none: nothing to carry).
+func store_site_need(a: Dictionary) -> int:
+	if not _any_store_site():
+		return 0
+	var cit_on := cit_host != null
+	var m := 0
+	for b in buildings:
+		if b.done or _store_of(b.kind) <= 0 or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
+			continue
+		for r in Hauling.GROUND_RES:
+			if site_short(b, r) > 0:
+				m |= 1 << int(r)
+	return m
+
+## Lane v021-nostore: units of r site `b` still waits for (cost - delivered - on its way).
+func site_short(b: Dictionary, r: int) -> int:
+	return maxi(0, int(def(b.kind).cost[r]) - int(b.delivered[r]) - int(b.incoming[r]))
+
+## Lane v021-nostore: true while any Storage / Warehouse (any "store" kind) is still a site. Memoised inside step()'s
+## agent loop like capacity() (_ss_memo, cleared wherever _cap_memo is): one walk per tick at most, and only on the
+## no-room path.
+func _any_store_site() -> bool:
+	if _cap_live and _ss_memo >= 0:
+		return _ss_memo == 1
+	var v := 0
+	for b in buildings:
+		if not b.done and _store_of(b.kind) > 0:
+			v = 1
+			break
+	if _cap_live:
+		_ss_memo = v
+	return v == 1
 
 func _nearest_storage(a: Dictionary):
 	var best = null
