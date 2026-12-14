@@ -875,7 +875,7 @@ func _port_land(x: int, y: int, s: Vector2i, first: int) -> Vector2i:
 		var sd := first if k == 0 else (k - 1 if k - 1 < first else k)
 		var st: Array = _side_tiles(x, y, s, sd)
 		var mid := st.size() / 2
-		for i in st.size():
+		for i in 2 * st.size():
 			var j := mid + ((i + 1) / 2 if i % 2 == 1 else -(i / 2))
 			if j < 0 or j >= st.size():
 				continue
