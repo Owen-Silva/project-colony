@@ -109,13 +109,17 @@ Every apply_* validates fully and changes nothing on refusal. Each returns a rea
   `{"k": "hero_board", "pid", "v"}` hide the hero;
   `{"k": "hero_land", "pid", "tile": Vector2i}` put the hero on `tile` (a land tile: the port's land tile, or the
   nearest walkable tile within 12 of a lost vessel, else its home port's land tile);
-  `{"k": "migrants", "pid", "n", "tile": Vector2i}` n new colonists arrive at the harbour (see `migrant_ship`).
+  `{"k": "migrants", "pid", "n", "tile": Vector2i, "nc", "ne"}` n new colonists arrive at the harbour, nc of them
+  children and ne elders (see `migrant_ship`; Colony.ship_migrants ages them as a walking group).
 - View events (`take_view_events() -> Array`, not saved, not hashed, capped at 256, drained by lane H):
   `{"k": "enter"|"leave", "v": vessel id, "port": port id, "tick"}` (leave = departs a port, enter = docks at one),
   `{"k": "lost", "v", "tick"}`, `{"k": "arrival", "id", "port", "tick"}` (migrant ship coming in).
-- Migrants (lane D, colony migration): `func migrant_ship(sim, pid: int, n: int) -> bool` true when pid has a harbour:
+- Migrants (lane D, colony migration): `func migrant_ship(sim, pid: int, n: int, nc := 0, ne := 0) -> bool` true when
+  pid has a harbour (nc / ne: how many of the n are children / elders; an arrival keeps them only when not both 0):
   an arrival is queued (ARRIVE_TICKS 600 later the `migrants` sim event fires at the harbour's land tile; the view draws
   a ship coming in). False: spawn the normal way. `arrivals` are saved and hashed.
+- Fuel: `burned` counts every unit of fuel a plane burned: cargo planes at takeoff and plane letters at send
+  (Letters.apply_letter, v023-simfix). Conservation: colony stock + port buffers + holds + lost + burned.
 
 ## 6. Hauling hook (lane D: Colony._nearest_storage / sim/hauling.gd)
 

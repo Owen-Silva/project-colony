@@ -101,6 +101,12 @@ static func _ports(s, k0: Array, k1: Array) -> void:
 		s.transport.add_port(s, 0, int(k), 0, _berth(s, 0), _berth(s, 0))
 	for k in k1:
 		s.transport.add_port(s, 1, int(k), 0, _berth(s, 1), _berth(s, 1))
+	# v0.2.3 (Owen 12-13): plane letters burn fuel (Letters.plane_fuel, paid at send): a player with an airport gets
+	# 20 fuel to fly on (tests/test_letters_wire.gd covers the fuel rule itself).
+	if k0.has(DT.P_AIRPORT):
+		_give(s, 0, Defs.Res.FUEL, 20)
+	if k1.has(DT.P_AIRPORT):
+		_give(s, 1, Defs.Res.FUEL, 20)
 
 const ALL := [DT.P_DOCK, DT.P_HARBOUR, DT.P_AIRPORT]
 

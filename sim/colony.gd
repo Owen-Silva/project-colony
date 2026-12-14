@@ -903,9 +903,13 @@ func store_dist(tile: Vector2i) -> int:
 				best = dd
 	return best
 
-## The `migrants` sim event (API.md 5): n newcomers step off a ship at `tile` (the harbour's land tile), adults, one
-## new household, and walk home. Returns how many found a free tile within 6.
-func ship_migrants(n: int, tile: Vector2i) -> int:
+## The `migrants` sim event (API.md 5): n newcomers step off a ship at `tile` (the harbour's land tile), one new
+## household, and walk home. Returns how many found a free tile within 6. v023-simfix: the last nc + ne of them are
+## children and elders, aged by Families.migrant_age like a walking group (adults first, then children, then elders).
+func ship_migrants(n: int, tile: Vector2i, nc: int = 0, ne: int = 0) -> int:
+	nc = clampi(nc, 0, n)
+	ne = clampi(ne, 0, n - nc)
+	var na := n - nc - ne
 	var placed := 0
 	var first := 0
 	for off: Vector2i in _rings(6):
@@ -915,6 +919,8 @@ func ship_migrants(n: int, tile: Vector2i) -> int:
 		if not world.passable(p.x, p.y):
 			continue
 		var a := _new_agent(p)
+		if families != null and placed >= na:
+			families.migrant_age(a, Families.CHILD if placed < na + nc else Families.ELDER, tick)
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(home.x, home.y)}
 		agents.append(a)
 		if cit_host != null:

@@ -24,12 +24,23 @@ extends Node2D
 ## Cost: per frame, one int compare (trade.version) + per caravan a culling test of the column's span (two
 ## lerps on the far road, a cached box near your colony); walkers are computed only for caravans whose column
 ## touches the view. No caravan on screen = no node work at all.
+##
+## By sea / air (v0.2.3 views, lane v023-views2): a sea caravan (cv.mode, cv.sea: sim/trade.gd) walks from its
+## capital to its shore (cv.sea[0], "out"), sails / flies the route ("sail", "sailb": Trade.vessel_mode), lands at
+## the port's land tile and walks the usual approach ("in", "trade", "back"). On "sail" / "sailb" every walker is
+## aboard (hidden) and a Ride (below: game/vessel_layer.gd's art and pose) is drawn at Trade.pos_of instead: a
+## ship faces its heading (mirrored), a plane is rotated to the straight line it flies and climbs / lands like
+## the vessel layer's planes (shadow under it, over the world while airborne). While the column walks the
+## approach the vessel waits docked at the berth (cv.sea's last point), and walkers not yet ashore stay hidden.
+## Rides follow the same rules as walkers (live vision only, x wrap, culled to the view, pooled).
 
 const Defs = preload("res://sim/defs.gd")
 const Trade = preload("res://sim/trade.gd")
 const Art = preload("res://game/art/art.gd")
 const P = preload("res://game/art/palette.gd")
 const MeView = preload("res://game/me_view.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const VesselArt = preload("res://game/art/vessel_art.gd")
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -44,7 +55,8 @@ const STRIDE := {"trader": 6.0, "pack": 5.0, "cart": 5.0}
 const OX_DX := 9.0
 const CART_DX := -10.0
 const TELEPORT_PX := 96.0          # a jump this big (load, seam copy change) restarts the walk cycle
-const LEGS := ["out", "in", "trade", "back", "home"]
+const LEGS := ["out", "in", "trade", "back", "home", "sail", "sailb"]
+const L_SAIL := 5                  # LEGS index of "sail" ("sailb" = 6): the column is aboard a Ride
 ## The head trader's pennant (drawn here in code, civ colour): a pole over the trader's back with a pennant
 ## streaming behind. Caravans always read as trade (pennant, pack animals, carts, civ cloaks), never as the
 ## migrant groups that also come from other civs (those walk as plain people). Pole foot = FLAG_FOOT from the
@@ -89,6 +101,240 @@ class Track extends RefCounted:
 	var tint := Color.WHITE        # cloak colour
 	var src = null                 # MP only: the player's trade object this track reads (null = sim.trade)
 	var flag_key := ""             # pennant texture key (tint)
+	var ride := 0                  # sea caravan: DT.M_SHIP / M_PLANE (cv.mode), 0 = by land
+	var berth := Vector2.ZERO      # sea caravan: the berth (cv.sea's last point, tile centre)
+	var dock_head := Vector2.RIGHT # sea caravan: heading while docked (the route's last leg)
+
+## A ship or plane carrying a caravan (sail legs) or a letter (game/courier_layer.gd: vessel couriers), drawn with
+## the vessel layer's art and pose (game/vessel_layer.gd _show): boats in the y-sort parent at their ground point
+## (mirrored to face their heading, the wake under them), planes in the host layer's air node, rotated to their
+## heading, PLANE_Z over the world while airborne, shadow offset by the sun.
+class Ride extends RefCounted:
+	var node: Node2D
+	var body: Sprite2D
+	var flag: Sprite2D
+	var ghost: Node2D              # x-ray copy (only with an x-ray parent: couriers)
+	var gbody: Sprite2D
+	var gflag: Sprite2D
+	var sh: Sprite2D
+	var air := false               # pool class: plane (host child) or boat (ysort child)
+	var kind := -1
+	var tint := Color(0, 0, 0, 0)
+	var face := 1.0                # boats: 1 = right, -1 = left
+	var rot := 0.0                 # planes: rotation
+	var alt := 0.0
+	var stamp := 0
+	var hkey := -1                 # courier hover text key
+	var data: Dictionary = {}      # the caravan / courier drawn this frame (sim's dict; read only)
+
+## A pool of Rides for one layer. place() each frame (stamp = frame), then sweep().
+class Rides extends RefCounted:
+	const PLANE_Z := 3             # = game/vessel_layer.gd: a flying plane over the world, the fog and the selection
+	const ALT_MAX := 40.0
+	const CLIMB_TILES := 6.0
+	const SUN := Vector2(0.45, 0.35)
+	static var _looks := {}        # kind -> {body, flag, org, shadow, sh_org} (built once, shared by every layer)
+	var host: Node2D
+	var ysort: Node2D
+	var xray: Node2D               # x-ray parent (null = no ghosts)
+	var air_root: Node2D
+	var live := {}                 # key -> Ride
+	var free_boat: Array = []
+	var free_air: Array = []
+	var all: Array = []
+	var frame := 0
+	var shown := 0                 # rides placed this frame
+
+	func _init(p_host: Node2D, p_ysort: Node2D, p_xray: Node2D = null) -> void:
+		host = p_host
+		ysort = p_ysort
+		xray = p_xray
+
+	## A plane's height over its shadow `since` ticks into a flight of `total` ticks at `tpt` ticks per tile:
+	## climbs over the first CLIMB_TILES, lands over the last (vessel_layer._alt_of).
+	static func alt_at(since: float, total: float, tpt: float) -> float:
+		var dt := clampf(since, 0.0, total)
+		return ALT_MAX * smoothstep(0.0, CLIMB_TILES, minf(dt, total - dt) / maxf(1.0, tpt))
+
+	## Heading between two positions in tiles (x wrapped).
+	static func head_of(a: Vector2, b: Vector2) -> Vector2:
+		var w := float(Defs.WORLD_W)
+		return Vector2(fposmod(b.x - a.x + w * 0.5, w) - w * 0.5, b.y - a.y)
+
+	## Hover hit (layer-local px): planes a circle round the drawn plane, boats their hit box (mirrored).
+	static func hits(r: Ride, p: Vector2) -> bool:
+		var d := p - r.node.position
+		if r.air:
+			return d.length() <= VesselArt.HIT_PLANE.size.x * 0.5
+		d.x *= r.face
+		return VesselArt.hit_of(r.kind).has_point(d)
+
+	## Top of the drawn vessel above its node (px, negative): where a label goes.
+	static func top_of(r: Ride) -> float:
+		return VesselArt.HIT_PLANE.position.y if r.air else VesselArt.hit_of(r.kind).position.y
+
+	## Place ride `key` (vessel kind, flag tint) at `ground` (host px), heading `head` (zero = keep the last),
+	## `alt` px up (planes). `ghost`: show the x-ray copy (not for an airborne plane: it is over the fog already).
+	func place(key: int, kind: int, tint: Color, ground: Vector2, head: Vector2, alt: float, ghost: bool, data: Dictionary) -> Ride:
+		var air := VesselArt.is_air(kind)
+		var r: Ride = live.get(key)
+		if r != null and r.air != air:
+			_release(r)
+			live.erase(key)
+			r = null
+		if r == null:
+			r = _take(air)
+			live[key] = r
+		r.stamp = frame
+		r.data = data
+		shown += 1
+		if kind != r.kind:
+			r.kind = kind
+			_skin(r)
+		if tint != r.tint:
+			r.tint = tint
+			r.flag.modulate = tint
+			if r.gflag != null:
+				r.gflag.modulate = tint
+		ground = ground.round()
+		if air:
+			if head != Vector2.ZERO:
+				r.rot = head.angle() + PI * 0.5
+			r.alt = alt
+			var at := (ground - Vector2(0.0, alt)).round()
+			var z := PLANE_Z if alt > 0.0 else 0
+			if r.node.z_index != z:
+				r.node.z_index = z
+			if r.node.position != at or r.node.rotation != r.rot:
+				r.node.position = at
+				r.node.rotation = r.rot
+				if r.ghost != null:
+					r.ghost.position = at
+					r.ghost.rotation = r.rot
+			var sp := (ground + SUN * alt + Vector2(2.0, 2.0)).round()
+			if r.sh.position != sp or r.sh.rotation != r.rot:
+				r.sh.position = sp
+				r.sh.rotation = r.rot
+		else:
+			if head.x > 0.05:
+				r.face = 1.0
+			elif head.x < -0.05:
+				r.face = -1.0
+			if r.node.position != ground or r.node.scale.x != r.face:
+				r.node.position = ground
+				r.node.scale.x = r.face
+				r.sh.position = ground
+				if r.ghost != null:
+					r.ghost.position = ground
+					r.ghost.scale.x = r.face
+		if not r.node.visible or not r.sh.visible:
+			r.node.visible = true
+			r.sh.visible = true
+		if r.ghost != null:
+			var g := ghost and not (air and alt > 0.0)
+			if r.ghost.visible != g:
+				r.ghost.visible = g
+		return r
+
+	## Hide and pool the rides not placed this frame.
+	func sweep() -> void:
+		var gone: Array = []
+		for k in live:
+			if (live[k] as Ride).stamp != frame:
+				gone.append(k)
+		for k in gone:
+			_release(live[k])
+			live.erase(k)
+
+	func clear() -> void:
+		for k in live:
+			_release(live[k])
+		live.clear()
+
+	## The host is leaving the tree: free the boats it put in the y-sort parent (planes, shadows and ghosts are
+	## under the host and go with it).
+	func free_nodes() -> void:
+		for r: Ride in all:
+			if not r.air and is_instance_valid(r.node):
+				r.node.queue_free()
+
+	static func _build_looks() -> void:
+		var built := VesselArt.build()
+		for kind in built:
+			var lk: Dictionary = built[kind]
+			var body: Image = lk.img
+			var org := Vector2(lk.org)
+			var air := VesselArt.is_air(int(kind))
+			var sh: Image = VesselArt.shadow_of(lk) if air else VesselArt.wake(body.get_width() - 6)
+			var sh_org := org if air else Vector2(sh.get_width() * 0.5, 5.0)
+			_looks[int(kind)] = {"body": ImageTexture.create_from_image(body), "flag": ImageTexture.create_from_image(lk.flag),
+				"org": org, "shadow": ImageTexture.create_from_image(sh), "sh_org": sh_org}
+
+	func _skin(r: Ride) -> void:
+		if _looks.is_empty():
+			_build_looks()
+		var lk: Dictionary = _looks.get(r.kind, _looks.get(DT.V_SHIP))
+		var off: Vector2 = -lk.org
+		for sp in [r.body, r.gbody]:
+			if sp != null:
+				sp.texture = lk.body
+				sp.offset = off
+		for sp in [r.flag, r.gflag]:
+			if sp != null:
+				sp.texture = lk.flag
+				sp.offset = off
+		r.sh.texture = lk.shadow
+		r.sh.offset = -(lk.sh_org as Vector2)
+
+	func _take(air: bool) -> Ride:
+		if air_root == null:
+			air_root = Node2D.new()
+			air_root.name = "RideAir"
+			host.add_child(air_root)
+		var pool: Array = free_air if air else free_boat
+		if not pool.is_empty():
+			return pool.pop_back()
+		var r := Ride.new()
+		r.air = air
+		r.node = Node2D.new()
+		r.node.name = ("RidePlane_%d" if air else "RideBoat_%d") % all.size()
+		if air:
+			air_root.add_child(r.node)
+		else:
+			ysort.add_child(r.node)
+		r.body = _sprite(r.node)
+		r.flag = _sprite(r.node)
+		if xray != null:
+			r.ghost = Node2D.new()
+			r.ghost.visible = false
+			xray.add_child(r.ghost)
+			r.gbody = _sprite(r.ghost)
+			r.gflag = _sprite(r.ghost)
+		r.sh = Sprite2D.new()
+		r.sh.centered = false
+		r.sh.visible = false
+		host.add_child(r.sh)
+		host.move_child(r.sh, 0)          # under the x-ray copies and the air node
+		all.append(r)
+		return r
+
+	static func _sprite(parent: Node2D) -> Sprite2D:
+		var sp := Sprite2D.new()
+		sp.centered = false
+		parent.add_child(sp)
+		return sp
+
+	func _release(r: Ride) -> void:
+		r.node.visible = false
+		r.sh.visible = false
+		if r.ghost != null:
+			r.ghost.visible = false
+		r.data = {}
+		r.hkey = -1
+		r.face = 1.0
+		r.rot = 0.0
+		r.alt = 0.0
+		(free_air if r.air else free_boat).append(r)
 
 var main                           # game/main.gd (optional: tests set the fields below directly)
 var sim
@@ -101,6 +347,7 @@ var me := 0                        # MP-VIEW: my pid (pushed by main): whose fog
 # counters (bench / tests)
 var caravans_drawn := 0
 var walkers_shown := 0
+var rides_shown := 0               # ships / planes carrying a caravan drawn this frame
 var last_usec := 0
 var worst_usec := 0
 
@@ -118,11 +365,14 @@ var _cam_ux := 0.0
 var _mp := false                   # this frame: two or more players (MeView.is_mp)
 var _mp_ref: Array = []            # MP: per pid, the trade object the tracks were built from (empty = not built)
 var _mp_ver := PackedInt64Array()  # MP: per pid, its trade.version at the last build
+var _rides: Rides = null           # ships / planes of sea caravans (made on the first one)
 
 func _exit_tree() -> void:
 	for w: Walker in _all:
 		if is_instance_valid(w.node):
 			w.node.queue_free()
+	if _rides != null:
+		_rides.free_nodes()
 
 ## Pull what main knows (sim, y-sort parent, floating origin).
 func _pull() -> void:
@@ -143,6 +393,7 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	_frame += 1
 	caravans_drawn = 0
 	walkers_shown = 0
+	rides_shown = 0
 	var tr_obj = sim.trade if sim != null else null
 	var was_mp := _mp
 	_mp = sim != null and MeView.is_mp(sim)
@@ -151,7 +402,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_ver = -1
 		_trade_ref = null
 		_mp_ref.clear()
-	if tr_obj == null or ysort == null or ((_mp_empty() if _mp else tr_obj.caravans.is_empty()) and _live.is_empty()):
+	if tr_obj == null or ysort == null or ((_mp_empty() if _mp else tr_obj.caravans.is_empty()) and _live.is_empty()
+			and (_rides == null or _rides.live.is_empty())):
 		if not _tracks.is_empty():
 			_tracks.clear()
 			_ver = -1
@@ -168,9 +420,14 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	_view = Rect2((cam_ux - vp.x * 0.5 - VIEW_PAD) / TPX, (cam_y - vp.y * 0.5 - VIEW_PAD) / TPX,
 		(vp.x + VIEW_PAD * 2.0) / TPX, (vp.y + VIEW_PAD * 2.0) / TPX)
 	var tf := float(sim.tick) - 1.0 + alpha
+	if _rides != null:
+		_rides.frame = _frame
+		_rides.shown = 0
 	for id in _tracks:
 		_place_caravan(_tracks[id], tf)
 	_sweep()
+	if _rides != null:
+		_rides.sweep()
 	last_usec = Time.get_ticks_usec() - t0
 	worst_usec = maxi(worst_usec, last_usec)
 
@@ -179,6 +436,8 @@ func reset() -> void:
 	for key in _live.keys():
 		_release(_live[key])
 	_live.clear()
+	if _rides != null:
+		_rides.clear()
 	_tracks.clear()
 	_ver = -1
 	_trade_ref = null
@@ -187,6 +446,24 @@ func reset() -> void:
 ## Pool size (tests: stays bounded).
 func pool_size() -> int:
 	return _all.size()
+
+## Ride pool size (tests: stays bounded).
+func ride_pool_size() -> int:
+	return _rides.all.size() if _rides != null else 0
+
+## The ride node carrying caravan `cid` (tests / shot tools; single player keys), or null.
+func ride_of(cid: int) -> Node2D:
+	if _rides == null or not _rides.live.has(cid):
+		return null
+	return (_rides.live[cid] as Ride).node
+
+## Is any walker of caravan `cid` drawn this frame (tests)?
+func walkers_of(cid: int) -> int:
+	var n := 0
+	for key in _live:
+		if int(key) / 64 == cid:
+			n += 1
+	return n
 
 # --- Tracks -------------------------------------------------------------------------------------------
 
@@ -280,14 +557,25 @@ func _legs(tr_obj, cv: Dictionary, tr: Track) -> void:
 	tr.t0 = float(cv.t0)
 	var from := Vector2i(int(cv.from[0]), int(cv.from[1]))
 	var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+	var road_end := entry                  # where the far road ends: the approach entry, or their shore by sea / air
+	tr.ride = int(cv.get("mode", 0)) if cv.has("sea") and not (cv.sea as Array).is_empty() else 0
+	if tr.ride != 0:
+		var sea: Array = cv.sea
+		road_end = _tile_of(sea[0])
+		var b := _tile_of(sea[sea.size() - 1])
+		tr.berth = Vector2(b) + Vector2(0.5, 0.5)
+		if sea.size() >= 2:
+			var a := _tile_of(sea[sea.size() - 2])
+			var h := Vector2(float(Defs.wrap_dx(b.x, a.x)), float(b.y - a.y))
+			tr.dock_head = h if h != Vector2.ZERO else Vector2.RIGHT
 	tr.far_box = Rect2(Vector2(from) + Vector2(0.5, 0.5), Vector2.ZERO).expand(
-		Vector2(float(from.x + Defs.wrap_dx(entry.x, from.x)) + 0.5, float(entry.y) + 0.5)).grow(1.0)
+		Vector2(float(from.x + Defs.wrap_dx(road_end.x, from.x)) + 0.5, float(road_end.y) + 0.5)).grow(1.0)
 	if leg == "out" or leg == "home":
 		tr.far_dur = maxf(1.0, float(int(cv.t1) - int(cv.t0)))
 	else:
-		tr.far_dur = maxf(1.0, float(Trade.road_tiles(from, entry) * int(tr_obj.far_ticks)))
-	tr.far = {"leg": "out", "t0": 0, "t1": tr.far_dur, "from": cv.from, "entry": cv.entry}
-	if leg == "out":
+		tr.far_dur = maxf(1.0, float(Trade.road_tiles(from, road_end) * int(tr_obj.far_ticks)))
+	tr.far = {"leg": "out", "t0": 0, "t1": tr.far_dur, "from": cv.from, "entry": [road_end.x, road_end.y]}
+	if leg == "out" or tr.leg >= L_SAIL:
 		tr.near = null
 		return
 	if leg == "in" or leg == "back":
@@ -306,6 +594,14 @@ func _legs(tr_obj, cv: Dictionary, tr: Track) -> void:
 	for p in tr.pts:
 		box = box.expand(Vector2(float(entry.x + Defs.wrap_dx(int(p.x), entry.x)) + 0.5, p.y + 0.5))
 	tr.near_box = box.grow(1.0)
+
+## A route point (Vector2i, or [x, y] from a save) as a tile.
+static func _tile_of(p) -> Vector2i:
+	if p is Vector2i:
+		return p
+	if p is Vector2:
+		return Vector2i(p)
+	return Vector2i(int(p[0]), int(p[1]))
 
 ## Outbound clock of the head (out / in) or of the door end of the column (trade / back / home), and the sign
 ## the walkers' time runs with: +1 walking in (walker i at T - gap_i), -1 walking home (the column turned round).
@@ -348,10 +644,23 @@ func _near_at(tr: Track, u: float) -> Array:
 
 func _place_caravan(tr: Track, tf: float) -> void:
 	var tr_obj = sim.trade if tr.src == null else tr.src
+	var aboard := false                    # sea caravan on the approach: walkers T <= far_dur are still aboard
+	if tr.ride != 0:
+		if tr.leg >= L_SAIL:
+			if _place_ride(tr, tr_obj, tf, false):
+				caravans_drawn += 1
+			return                             # the whole column is aboard
+		if tr.leg >= 1 and tr.leg <= 3:
+			aboard = true
+			if _place_ride(tr, tr_obj, tf, true):
+				caravans_drawn += 1
 	var c := _clock(tr, tf)
 	var head_t := c.x
 	var tail_t := head_t - float(tr.gaps[tr.gaps.size() - 1])
-	if head_t <= 0.0 or not _span_visible(tr_obj, tr, maxf(0.0, tail_t), head_t):
+	var lo := maxf(0.0, tail_t)
+	if aboard:
+		lo = maxf(lo, tr.far_dur)
+	if head_t <= 0.0 or not _span_visible(tr_obj, tr, lo, head_t):
 		return
 	var any := false
 	var ex = MeView.explore(sim, me) if _mp else sim.explore
@@ -359,6 +668,8 @@ func _place_caravan(tr: Track, tf: float) -> void:
 		var t := head_t - float(tr.gaps[i])
 		if t <= 0.0:
 			continue                           # still inside (or back inside) its capital
+		if aboard and t <= tr.far_dur:
+			continue                           # not ashore yet (or back aboard)
 		var pf: Array = _at(tr_obj, tr, t)
 		var p: Vector2 = pf[0]
 		var face := int(pf[1])
@@ -385,8 +696,42 @@ func _place_caravan(tr: Track, tf: float) -> void:
 		_show(w, tr, i, pos, face, c.y == 0.0)
 		any = true
 		walkers_shown += 1
-	if any:
+	if any and not aboard:
 		caravans_drawn += 1
+
+## The ship / plane of a sea caravan: sailing (Trade.pos_of on "sail" / "sailb", heading from the motion) or docked
+## at the berth (the route's last leg's heading, a plane on the ground). Same rules as walkers: culled to the view,
+## live vision only. Key: the track id (one ride per caravan). True when drawn.
+func _place_ride(tr: Track, tr_obj, tf: float, docked: bool) -> bool:
+	var cv := tr.cv
+	var p := tr.berth
+	var head := tr.dock_head
+	var alt := 0.0
+	var kind := int(DT.MODE_VESSEL.get(tr.ride, DT.V_SHIP))
+	if not docked:
+		var pf: Array = tr_obj.pos_of(cv, tf)
+		p = pf[0]
+		head = Rides.head_of(p, tr_obj.pos_of(cv, tf + 1.0)[0])
+		if head.length_squared() < 1e-8:
+			head = Rides.head_of(tr_obj.pos_of(cv, tf - 1.0)[0], p)
+		if head.length_squared() < 1e-8:
+			head = Vector2(float(pf[1]), 0.0)
+		if VesselArt.is_air(kind):
+			var tpt := float(DT.vdef(kind).get("tpt", 3))
+			alt = Rides.alt_at(tf - float(cv.t0), float(int(cv.t1) - int(cv.t0)), tpt)
+	var wx := p.x * TPX
+	var nx := _cam_ux + fposmod(wx - _cam_ux + WPX * 0.5, WPX) - WPX * 0.5
+	if not _view.has_point(Vector2(nx / TPX, p.y)):
+		return false
+	var ex = MeView.explore(sim, me) if _mp else sim.explore
+	if ex != null and not ex.is_live(floori(p.x), floori(p.y)):
+		return false
+	if _rides == null:
+		_rides = Rides.new(self, ysort)
+		_rides.frame = _frame
+	_rides.place(tr.id, kind, tr.tint, Vector2(nx - origin_x, p.y * TPX - origin_y), head, alt, false, cv)
+	rides_shown += 1
+	return true
 
 ## Does the column's span of the track [t_lo, t_hi] touch the view?
 func _span_visible(tr_obj, tr: Track, t_lo: float, t_hi: float) -> bool:
