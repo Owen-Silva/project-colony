@@ -53,8 +53,7 @@ k=0
 for slot in $RUNS; do
 	k=$((k + 1))
 	(
-		IFS=+
-		for rs in $slot; do
+		for rs in $(echo "$slot" | tr '+' ' '); do   # (IFS=+ here split $EXTRA wrongly in run 3: it reached Godot as one arg)
 			gen=$(echo "$rs" | cut -d: -f1)
 			st=$(echo "$rs" | cut -d: -f2)
 			sd=$(echo "$rs" | cut -d: -f3)
