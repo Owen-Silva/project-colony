@@ -28,11 +28,13 @@ const DT = preload("res://sim/transport/defs_transport.gd")
 const TLines = preload("res://sim/transport/lines.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const Player = preload("res://sim/player.gd")
 const R = preload("res://tools/lockstep_replay.gd")
 
 const T_JOIN := 300
 const T_END := 400
 const MAX_ROUTES := 48     # ship routes planned per search
+const P1_ROUTES := 120     # ship routes planned from the first harbour to player 1's harbour spots
 const PER_SPOT := 6        # of them from one first-harbour spot
 const PAIR_MIN := 24       # tiles between player 0's two harbour berths
 const PAIR_SPOTS := 400    # harbour spots (sea first, nearest first) paired for player 0
@@ -44,6 +46,7 @@ var s
 var rec: Array = []
 var start := "town"
 var fail := ""
+var plan_reason := 0   # WaterRoute R_* of the last failed _plan
 var lay := {}          # pass-1 layout: h1, h2, a1, a2 (Vector2i top-left), ship pts, letter pts
 
 func _initialize() -> void:
@@ -182,22 +185,34 @@ func _act(t: int) -> void:
 	elif t == T_JOIN + 3:
 		var h1 := _port(0, DT.P_HARBOUR)       # a ship letter leaves from the sender's first harbour (transport._letter)
 		var spots := _spots(1)
+		var hb: Vector2i = h1.berth
+		spots.sort_custom(func(u, v): return Vessel.leg_len(u[1], hb) < Vessel.leg_len(v[1], hb))
 		var seen := {}
 		var tries := 0
+		var why := {}
 		for sp in spots:
-			if seen.has(sp[1]) or tries >= MAX_ROUTES:
+			if seen.has(sp[1]) or tries >= P1_ROUTES:
 				continue
 			seen[sp[1]] = true
 			tries += 1
 			var pts := _plan(h1.berth, sp[1], true)
-			if pts.is_empty() or TLines.check_route(s.world, _water(), DT.V_SHIP, pts) != TLines.R_OK:
+			if pts.is_empty():
+				why["plan%d" % plan_reason] = int(why.get("plan%d" % plan_reason, 0)) + 1
+				continue
+			var rc := TLines.check_route(s.world, _water(), DT.V_SHIP, pts)
+			if rc != TLines.R_OK:
+				why["check%d" % rc] = int(why.get("check%d" % rc, 0)) + 1
 				continue
 			lay["p1h"] = sp[0]
 			lay["letter"] = pts
 			_send(Commands.place(0, "harbour", sp[0].x, sp[0].y), 1)
 			return
-		fail = "no player 1 harbour reachable by ship from player 0's first harbour (%d spots, %d routes tried)" % [
-			spots.size(), tries]
+		var h0: Vector2i = s.players[0].colony.home
+		var hm: Vector2i = s.players[1].colony.home
+		fail = ("no player 1 harbour reachable by ship from player 0's first harbour (%d spots, %d routes tried, " \
+			+ "why %s; homes %s %s apart %d, aim %s, first berth %s body %d)") % [spots.size(), tries, JSON.stringify(why),
+			str(h0), str(hm), Vessel.leg_len(h0, hm), str(lay.get("aim", Vector2i(-1, -1))), str(hb),
+			WaterRoute.component_of(s.world, hb)]
 	elif t == T_JOIN + 4:
 		var spot := _runway(1, s.players[1].colony.home, 12)
 		if spot.x < 0:
@@ -268,9 +283,21 @@ func _port(pid: int, k: int, nth := 0) -> Dictionary:
 ## ship route that passes the sim's check. Sets lay.h1/h1b/h2/h2b/ship; false (and fail) when none is found.
 func _pick_pair() -> bool:
 	var spots := _spots(0).slice(0, PAIR_SPOTS)
+	# player 1 lands where Player.pick_landing says (it reads players, world, civs and seed only); the ship letter
+	# leaves from player 0's first harbour, so try first-harbour spots on the sea facing that landing first
+	var aim: Vector2i = Player.pick_landing(s, 1)
+	lay["aim"] = aim
+	var firsts := spots.duplicate()
+	if aim.x >= 0:
+		firsts.sort_custom(func(u, v):
+			var bu := 0 if int(u[2]) == WaterRoute.BIG_BODY else 1
+			var bv := 0 if int(v[2]) == WaterRoute.BIG_BODY else 1
+			if bu != bv:
+				return bu < bv
+			return Vessel.leg_len(u[1], aim) < Vessel.leg_len(v[1], aim))
 	var tries := 0
 	var seen := {}
-	for a in spots:
+	for a in firsts:
 		var per := 0
 		for b in spots:
 			if tries >= MAX_ROUTES or per >= PER_SPOT:
@@ -321,6 +348,7 @@ func _plan(a: Vector2i, b: Vector2i, deep: bool) -> Array:
 	var vd := DT.vdef(DT.V_SHIP if deep else DT.V_BARGE)
 	var p = WaterRoute.plan(s.world, a, b, deep, int(vd.get("range", 3000)))
 	if not p.done or p.result.size() < 2:
+		plan_reason = int(p.reason)
 		return []
 	return p.result
 

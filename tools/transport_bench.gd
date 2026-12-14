@@ -139,9 +139,9 @@ func _build() -> String:
 	# lines
 	var hs := _ports(DT.P_HARBOUR)
 	var as_ := _ports(DT.P_AIRPORT)
-	_line(hs[0], hs[1], DT.V_SHIP, ["logs", "stone"], lay.ship, 3)
+	_line(hs[0], hs[1], DT.V_SHIP, ["logs", "stone"], lay.ship, 2)   # 2 ships + 2 barges fill a harbour's 4 berths
 	if hs.size() > 2:
-		_line(hs[1], hs[2], DT.V_SHIP, ["planks", "food"], lay.ship2, 3)
+		_line(hs[1], hs[2], DT.V_SHIP, ["planks", "food"], lay.ship2, 2)
 	_barge_line(hs)
 	_line(as_[0], as_[1], DT.V_CARGO_PLANE, ["bread", "wool"], [], 3)
 	_line(as_[1], as_[2], DT.V_CARGO_PLANE, ["bread", "wool"], [], 3)
