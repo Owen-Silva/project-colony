@@ -89,6 +89,8 @@ func _initialize() -> void:
 			worst / 1000.0, units / n])
 	if diag:
 		_diag(w, mini(plans, 4))
+		if WaterRoute == WaterRouteNew:
+			_diag_slices(w, plans)
 	quit(0)
 
 ## The costliest single units (step_units(1)) by phase change, over a few plans, warm then cold.
@@ -116,6 +118,50 @@ func _diag(w, plans: int) -> void:
 		keys.sort()
 		for k: String in keys:
 			print("WATER DIAG %s unit: phase %s us %d (units %d)" % ["cold" if cold else "warm", k, top[k], cnt[k]])
+
+## step(2000) done by hand (the same loop) to see what ran past the budget: every slice over 2.2 ms with its last
+## unit's time past the deadline and what that unit did (phase/_fs before -> after, ship windows, planner block
+## snapshots and cache blocks it added), warm then cold; the 8 worst are printed.
+func _diag_slices(w, plans: int) -> void:
+	for cold: bool in [false, true]:
+		var over: Array = []
+		var slices := 0
+		for i: int in plans:
+			if cold:
+				WaterRoute.clear_cache(w)
+			var a := Vector2i(X0 + 10 + 37 * i, Y0 + 2)
+			var b := Vector2i(X0 + L - 10 - 13 * i, Y0 + 3)
+			var p = WaterRoute.new(w, a, b, true, 3000)
+			while not p.done:
+				var t0 := Time.get_ticks_usec()
+				p._dl = t0 + 2000
+				var last := ""
+				var lu := 0
+				while not p.done:
+					var ph: int = p._phase
+					var fs: int = p._fs
+					var sl: int = p._sl.size()
+					var ne: int = p._E.size()
+					var nb: int = p._c.blk.size() if p._c != null else 0
+					var u0 := Time.get_ticks_usec()
+					p._unit()
+					var u1 := Time.get_ticks_usec()
+					var nb2: int = p._c.blk.size() if p._c != null else 0
+					last = "%d/%d->%d/%d sl+%d E+%d blk+%d" % [ph, fs, p._phase, p._fs, p._sl.size() - sl,
+						p._E.size() - ne, nb2 - nb]
+					lu = u1 - maxi(u0, t0 + 2000)
+					if u1 - t0 >= 2000:
+						break
+				p._dl = 0
+				slices += 1
+				var tot := Time.get_ticks_usec() - t0
+				if tot > 2200:
+					over.append([tot, lu, last])
+		over.sort_custom(func(x, y): return x[0] > y[0])
+		print("WATER DIAG %s slices: %d, over 2.2 ms: %d" % ["cold" if cold else "warm", slices, over.size()])
+		for k: int in mini(8, over.size()):
+			print("WATER DIAG %s slow slice: us %d, last unit past deadline us %d, %s" % ["cold" if cold else "warm",
+				over[k][0], over[k][1], over[k][2]])
 
 static func _paint(w, x0: int, y0: int, x1: int, y1: int, terr: int) -> void:
 	for y: int in range(y0, y1 + 1):

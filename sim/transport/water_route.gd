@@ -590,60 +590,23 @@ class Cache:
 			n01 = world.gen._onode_m(i, j + 1)
 			n11 = world.gen._onode_m(i + 1, j + 1)
 			gen2 = mini(mini(n00, n10), mini(n01, n11)) < WorldGen.OC_DEEP
+		var cb := (y0 % CS) * CS + x0 % CS      # a block never straddles a chunk (B divides CS)
 		for i: int in 64:
-			var x := x0 + (i & 7)
-			var y := y0 + (i >> 3)
 			var t: int
 			if c != null:
-				t = c[(y % CS) * CS + (x % CS)]
+				t = c[cb + (i >> 3) * CS + (i & 7)]
 			else:
-				t = world.terrain_peek(x, y)
+				t = world.terrain_peek(x0 + (i & 7), y0 + (i >> 3))
 			if t == WATER:
-				if gen2 and WorldGen._oc(n00, n10, n01, n11, x & 63, y & 63) < WorldGen.OC_DEEP:
+				if gen2 and WorldGen._oc(n00, n10, n01, n11, (x0 + (i & 7)) & 63, (y0 + (i >> 3)) & 63) \
+						< WorldGen.OC_DEEP:
 					out[i] = C_DEEP
 				else:
 					out[i] = C_WATER
 		return out
 
-	## 4-way labels (1..n, scan order) of the cells where ok[i] != 0. Returns [labels, n].
-	static func _label(ok: PackedByteArray) -> Array:
-		var no := ok.count(0)
-		if no == 64:
-			return _flat(0)
-		if no == 0:
-			return _flat(1)
-		var lab := PackedByteArray()
-		lab.resize(64)
-		var n := 0
-		var st := PackedInt32Array()
-		for i: int in 64:
-			if ok[i] == 0 or lab[i] != 0:
-				continue
-			n += 1
-			lab[i] = n
-			st.append(i)
-			while not st.is_empty():
-				var p: int = st[st.size() - 1]
-				st.resize(st.size() - 1)
-				var px := p & 7
-				var py := p >> 3
-				if px < 7 and ok[p + 1] != 0 and lab[p + 1] == 0:
-					lab[p + 1] = n
-					st.append(p + 1)
-				if px > 0 and ok[p - 1] != 0 and lab[p - 1] == 0:
-					lab[p - 1] = n
-					st.append(p - 1)
-				if py < 7 and ok[p + 8] != 0 and lab[p + 8] == 0:
-					lab[p + 8] = n
-					st.append(p + 8)
-				if py > 0 and ok[p - 8] != 0 and lab[p - 8] == 0:
-					lab[p - 8] = n
-					st.append(p - 8)
-		return [lab, n]
-
-
 	## Entry = [classes, water labels, n, barge labels, n, chunk edit_ver, water tiles]. All-land / all-water blocks
-	## (most of them) skip the labelling: one label everywhere or none, the same as _label would give.
+	## (most of them) skip the labelling: one label everywhere or none, the same as _label_rows would give.
 	static func _make(cls: PackedByteArray, v: int) -> Array:
 		var nl := cls.count(C_LAND)
 		var nd := cls.count(C_DEEP)
@@ -672,12 +635,88 @@ class Cache:
 
 	## mode 0: all water; mode 1: barge water (not deep).
 	static func _lab_of(cls: PackedByteArray, mode: int) -> Array:
-		var ok := PackedByteArray()
-		ok.resize(64)
-		for i: int in 64:
-			var c := cls[i]
-			ok[i] = 1 if (c == C_WATER or (mode == 0 and c == C_DEEP)) else 0
-		return _label(ok)
+		var okr := PackedInt32Array()
+		okr.resize(8)
+		for y: int in 8:
+			var m := 0
+			var i := y * 8
+			for x: int in 8:
+				var c := cls[i + x]
+				if c == C_WATER or (mode == 0 and c == C_DEEP):
+					m |= 1 << x
+			okr[y] = m
+		return _label_rows(okr)
+
+	## 4-way labels [labels, n] of the usable cells (okr[y] bit x = cell (x, y) usable), numbered 1..n in scan order
+	## of each component's first cell (as round 1's cell-by-cell flood). A component is filled a whole row at a time:
+	## down and up sweeps until nothing grows.
+	static func _label_rows(okr: PackedInt32Array) -> Array:
+		var any := 0
+		var all := 255
+		for y: int in 8:
+			any |= okr[y]
+			all &= okr[y]
+		if any == 0:
+			return _flat(0)
+		if all == 255:
+			return _flat(1)
+		var lab := PackedByteArray()
+		lab.resize(64)
+		var rem := okr.duplicate()      # usable cells not labelled yet
+		var c := PackedInt32Array()
+		c.resize(8)
+		var n := 0
+		for y0: int in 8:
+			while rem[y0] != 0:
+				n += 1
+				c.fill(0)
+				var s := rem[y0]
+				c[y0] = s & -s              # the first unlabelled cell in scan order (no rem cell above row y0)
+				var grow := true
+				while grow:
+					grow = false
+					for y: int in range(y0, 8):
+						var v := c[y]
+						var m := rem[y]
+						var g := v
+						if y > y0:
+							g |= c[y - 1]
+						if y < 7:
+							g |= c[y + 1]
+						g &= m
+						while true:
+							var g2 := (g | (g << 1) | (g >> 1)) & m
+							if g2 == g:
+								break
+							g = g2
+						if g != v:
+							c[y] = g
+							grow = true
+					for y: int in range(6, y0 - 1, -1):
+						var v := c[y]
+						var m := rem[y]
+						var g := v | c[y + 1]
+						if y > y0:
+							g |= c[y - 1]
+						g &= m
+						while true:
+							var g2 := (g | (g << 1) | (g >> 1)) & m
+							if g2 == g:
+								break
+							g = g2
+						if g != v:
+							c[y] = g
+							grow = true
+				for y: int in range(y0, 8):
+					var m := c[y]
+					if m == 0:
+						continue
+					rem[y] &= ~m
+					var i := y * 8
+					for x: int in 8:
+						if (m >> x) & 1:
+							lab[i + x] = n
+		return [lab, n]
 
 	## The component id recorded for a water node, -1 when none or stale. Re-reads every block of a chunk whose
 	## stamp moved; a real water change drops all records.
@@ -723,6 +762,7 @@ class Flood:
 	var mn := 0                 # smallest node key seen
 	var ri := -1                # recording: next q index to record (-1 = still flooding)
 	var fid := 0
+	var dl := 0                 # the planner's step() deadline (0 = none): recording stops early once passed
 
 	func _init(cache, world, nk: int) -> void:
 		c = cache
@@ -815,9 +855,15 @@ class Flood:
 			return
 		var e := mini(ri + REC, q.size())
 		var nf: Dictionary = c.node_flood
-		for i: int in range(ri, e):
-			nf[q[i]] = fid
-		ri = e
+		var i := ri
+		while i < e:
+			var e2 := mini(i + 32, e)
+			for j: int in range(i, e2):
+				nf[q[j]] = fid
+			i = e2
+			if dl != 0 and i < e and Time.get_ticks_usec() >= dl:
+				break                   # step()'s budget is spent: the rest of this batch next unit
+		ri = i
 		if ri >= q.size():
 			fin = true
 
@@ -916,6 +962,7 @@ func _ship_lab(bk: int) -> Array:
 	var bx := bk % BW
 	var by := bk / BW
 	var cl := []
+	var cw := PackedInt32Array([0, 0, 0])      # water tiles of the middle column's blocks
 	var full := true
 	for oy: int in range(-1, 2):
 		var y := by + oy
@@ -927,35 +974,45 @@ func _ship_lab(bk: int) -> Array:
 			var e := _ent(y * BW + posmod(bx + ox, BW))
 			if e[6] != 64:
 				full = false
+			if ox == 0:
+				cw[oy + 1] = e[6]
 			cl.append(e[0])
 	if full:
 		return Cache._flat(1)
-	var wv := PackedByteArray()
-	wv.resize(100)
+	# window rows as 10-bit masks (bit xx = window column xx is water), then sq[oy] bit ox = the 2x2 square with its
+	# top-left at (ox, oy) is all water, and a cell is usable when one of the four squares holding it is
+	var sq := PackedInt32Array()
+	sq.resize(9)
+	var prev := 0
 	for yy: int in 10:
 		var r := 0 if yy == 0 else (2 if yy == 9 else 1)
 		var ly := ((yy + 7) & 7) * B
-		for xx: int in 10:
-			var a = cl[r * 3 + (0 if xx == 0 else (2 if xx == 9 else 1))]
-			if a == null:
-				continue
-			if a[ly + ((xx + 7) & 7)] != C_LAND:
-				wv[yy * 10 + xx] = 1
-	var ok := PackedByteArray()
-	ok.resize(64)
-	for i: int in 64:
-		var cx := (i & 7) + 1
-		var cy := (i >> 3) + 1
-		if wv[cy * 10 + cx] == 0:
-			continue
-		for sq: int in 4:
-			var ox := cx - 1 + (sq & 1)
-			var oy := cy - 1 + (sq >> 1)
-			if wv[oy * 10 + ox] != 0 and wv[oy * 10 + ox + 1] != 0 and wv[(oy + 1) * 10 + ox] != 0 \
-					and wv[(oy + 1) * 10 + ox + 1] != 0:
-				ok[i] = 1
-				break
-	return Cache._label(ok)
+		var m := 0
+		var a = cl[r * 3]
+		if a != null and a[ly + 7] != C_LAND:
+			m = 1
+		a = cl[r * 3 + 1]
+		if a != null:
+			var wn: int = cw[r]
+			if wn == 64:
+				m |= 0x1FE
+			elif wn != 0:
+				for x: int in 8:
+					if a[ly + x] != C_LAND:
+						m |= 2 << x
+		a = cl[r * 3 + 2]
+		if a != null and a[ly] != C_LAND:
+			m |= 512
+		var hp := m & (m >> 1)
+		if yy > 0:
+			sq[yy - 1] = prev & hp
+		prev = hp
+	var okr := PackedInt32Array()
+	okr.resize(8)
+	for y: int in 8:
+		var tt := sq[y] | sq[y + 1]
+		okr[y] = ((tt | (tt << 1)) >> 1) & 255
+	return Cache._label_rows(okr)
 
 ## The vessel may use this tile (no corridor test).
 func _vok(x: int, y: int) -> bool:
@@ -1007,7 +1064,10 @@ func _comp_unit() -> void:
 					_c.block(_w, nb)
 					if _over():
 						return
-		if _fl.unit():
+		_fl.dl = _dl
+		var fd: bool = _fl.unit()
+		_fl.dl = 0
+		if fd:
 			if _ida == -1:
 				_ida = _fl.id
 			else:

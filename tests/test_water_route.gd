@@ -611,3 +611,64 @@ func test_water_route_parity(t) -> void:
 						"parity text %d %s %d %s" % [code, d, mx, dk])
 	print("WATER parity: %d plans, %d found, codes %s" % [plans, found, codes])
 	t.check(found > 10 and codes.size() >= 4, "parity: mixed outcomes (%d found, codes %s)" % [found, codes])
+
+## The row-mask labeller (Cache._label_rows / _lab_of) and the bit-row ship window (_ship_lab) give the round 1
+## labels exactly: random masks of every density, random class mixes (both modes), and every block of two painted
+## arenas (one across the x seam).
+func test_water_route_labels(t) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261214
+	var bad := 0
+	for k: int in 4000:
+		var ok := PackedByteArray()
+		ok.resize(64)
+		var okr := PackedInt32Array()
+		okr.resize(8)
+		var dens := rng.randi_range(0, 100)
+		for i: int in 64:
+			if rng.randi_range(0, 99) < dens:
+				ok[i] = 1
+				okr[i >> 3] |= 1 << (i & 7)
+		var a: Array = WaterRouteRef.Cache._label(ok)
+		var b: Array = WaterRoute.Cache._label_rows(okr)
+		if a[1] != b[1] or a[0] != b[0]:
+			bad += 1
+			if bad <= 3:
+				t.check(false, "label rows: mask %s: n %d vs %d" % [okr, b[1], a[1]])
+	for k: int in 1500:
+		var cls := PackedByteArray()
+		cls.resize(64)
+		var mix := rng.randi_range(0, 3)
+		for i: int in 64:
+			cls[i] = rng.randi_range(0, 2) if mix == 0 else (rng.randi_range(0, 1) * mix if mix < 3 else 2 * rng.randi_range(0, 1))
+		for m: int in 2:
+			var a: Array = WaterRouteRef.Cache._lab_of(cls, m)
+			var b: Array = WaterRoute.Cache._lab_of(cls, m)
+			if a[1] != b[1] or a[0] != b[0]:
+				bad += 1
+				if bad <= 3:
+					t.check(false, "lab_of mode %d: %s: n %d vs %d" % [m, cls, b[1], a[1]])
+	var blocks := 0
+	for sd: int in [53, 59]:
+		var w = World.new(sd)
+		var r2 := RandomNumberGenerator.new()
+		r2.seed = sd
+		var x0 := Defs.WORLD_W - 80 if sd == 59 else 2000
+		var y0 := 3600
+		par_arena(w, r2, x0, y0, 160, 100)
+		var p = WaterRoute.new(w, Vector2i(x0, y0), Vector2i(x0 + 1, y0), true, SHIP)
+		var q = WaterRouteRef.new(w, Vector2i(x0, y0), Vector2i(x0 + 1, y0), true, SHIP)
+		p._c = WaterRoute._cache_of(w)
+		q._c = WaterRouteRef._cache_of(w)
+		for by: int in range(y0 / 8 - 1, (y0 + 100) / 8 + 2):
+			for bxo: int in range(-1, 160 / 8 + 2):
+				var bk: int = by * WaterRoute.BW + posmod(x0 / 8 + bxo, WaterRoute.BW)
+				var a: Array = q._ship_lab(bk)
+				var b: Array = p._ship_lab(bk)
+				blocks += 1
+				if a[1] != b[1] or a[0] != b[0]:
+					bad += 1
+					if bad <= 3:
+						t.check(false, "ship lab seed %d block %d: n %d vs %d" % [sd, bk, b[1], a[1]])
+	print("WATER labels: 4000 masks, 3000 class mixes, %d ship windows, %d differ" % [blocks, bad])
+	t.check(bad == 0, "labels: %d differ" % bad)
