@@ -494,8 +494,9 @@ func _pair(ra: Array, rb: Array, ship: bool) -> Dictionary:
 		out.why = "no spot a" if ra.is_empty() else "no spot b"
 		return out
 	var cand: Array = []
-	var lakepair_shown := false
 	var diff_only := true
+	var overlap := 0
+	var too_far := 0
 	for i in ra.size():
 		for j in rb.size():
 			var a: Array = ra[i]
@@ -505,7 +506,16 @@ func _pair(ra: Array, rb: Array, ship: bool) -> Dictionary:
 			if ca != cb:
 				continue
 			diff_only = false
+			if Vessel.leg_len(a[3], b[3]) < 4:
+				overlap += 1      # footprints overlap (both players' best spot is the same shore): not buildable together
+				continue
+			if Vessel.leg_len(a[1], b[1]) > rng:
+				too_far += 1      # a route is never shorter than the straight line: R_FAR without planning
+				continue
 			cand.append([maxi(int(a[0]), int(b[0])), Vessel.leg_len(a[1], b[1]), i, j])
+	if cand.is_empty() and not diff_only:
+		out.why = "shared body but straight line > range (%d) or overlap (%d)" % [too_far, overlap]
+		return out
 	if cand.is_empty():
 		# no shared water id: the planner's COMP phase says R_NO_WATER; plan the nearest pair once to show it
 		var a0: Array = ra[0]
@@ -544,7 +554,7 @@ func _pair(ra: Array, rb: Array, ship: bool) -> Dictionary:
 			if int(p.reason) == WaterRoute.R_NO_WATER or int(p.reason) == WaterRoute.R_FAR:
 				failed[kp] = 2
 		failed[kp] = maxi(int(failed.get(kp, 0)), int(failed.get(kp, 0)) + 1)
-	out.why = "failed (last %s)" % last
+	out.why = "failed (last %s; skipped far=%d overlap=%d)" % [last, too_far, overlap]
 	return out
 
 # --- landing alternative ----------------------------------------------------------------------------------------------

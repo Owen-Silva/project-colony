@@ -46,16 +46,24 @@ gd_run() {   # as tools/cloud_transport_fixture.sh: kill Godot at the first pars
 	return 0
 }
 "$G" --headless --path . --import >"$OUT/import.log" 2>&1
-LOGS=""
-for rs in $RUNS; do
-	gen=${rs%%:*}
-	st=${rs#*:}
-	log="$OUT/water_g${gen}_${st}.log"
-	LOGS="$LOGS $log"
-	gd_run "$log" --headless --path . -s tools/water_reach_probe.gd -- --gen="$gen" --start="$st" --seeds="$SEEDS" \
-		--players="$PLAYERS" --budget_s="$BUDGET_S" &
+# RUNS entries: gen:start[:seeds[+gen:start:seeds...]] -- "+" chains runs one after another in the same process slot
+k=0
+for slot in $RUNS; do
+	k=$((k + 1))
+	(
+		IFS=+
+		for rs in $slot; do
+			gen=$(echo "$rs" | cut -d: -f1)
+			st=$(echo "$rs" | cut -d: -f2)
+			sd=$(echo "$rs" | cut -d: -f3)
+			[ -n "$sd" ] || sd=$SEEDS
+			gd_run "$OUT/water_g${gen}_${st}_${sd}.log" --headless --path . -s tools/water_reach_probe.gd -- --gen="$gen" \
+				--start="$st" --seeds="$sd" --players="$PLAYERS" --budget_s="$BUDGET_S"
+		done
+	) &
 done
 wait
+LOGS=$(ls $OUT/water_g*.log)
 for log in $LOGS; do
 	echo "=== $log"
 	grep -h "^SEED \|^HOME \|^PAIR \|^LANDFIX \|^SELFCHECK \|^BUDGET \|^DONE " "$log"
