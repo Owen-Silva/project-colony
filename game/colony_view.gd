@@ -27,6 +27,7 @@ const CivicJobsArt = preload("res://game/art/recipes/civic_jobs.gd")   # lane v0
 const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 transport: port art per water side, flags, lights
 const HeroPredict = preload("res://game/hero_predict.gd")   # lane v021-mp-lag: MY hero drawn ahead of the input delay
 const Lockstep = preload("res://net/lockstep.gd")
+const Tech = preload("res://sim/tech.gd")   # v023-art-civ: the town's homes + public buildings age with the era
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -71,6 +72,12 @@ var shadows: Node2D
 var ambient
 var _hero_shadow: Sprite2D
 var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array, "pn": int, "pen": Sprite2D}
+## v023-art-civ: the town ages with the colony. _age = 1 while the colony whose buildings are being updated is modern
+## (Tech.era_of >= 2: Art.AGED kinds draw their ".m" look); _age_gen bumps when any colony's age flips, so each
+## building re-checks its sprite key once per flip (one int compare a frame otherwise). View only: no sim or save state.
+var _age := 0
+var _age_gen := 0
+var _ages := {}                  # colony key (player id; -1 single-player) -> last age seen
 ## v0.2.3 transport: finished ports' night parts, read by game/night_overlay.gd. id -> {"glows": [[host Node2D, art
 ## name, blink], ...], "lamps": [[host, offset px from the host, radius tiles, strength], ...]} (_add_port).
 var port_views := {}
@@ -156,6 +163,8 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 ## Drop every pooled sprite (new game / load: sim ids start over).
 func reset() -> void:
 	owners_on = false             # v021-ownerflags: a new game / load starts with the Owners view off
+	_ages.clear()                 # v023-art-civ: ages are re-read from the loaded colonies
+	_age_gen += 1
 	_fog_b.clear()
 	_fog_me = -1
 	for id in _bld.keys():
@@ -234,7 +243,7 @@ func lit_windows() -> Array:
 		if e.s == null or not art.windows.has(e.key):
 			continue
 		var r: Rect2i = art.windows[e.key]
-		out.append([String(e.key).trim_prefix("building/"), Rect2(e.s.global_position + Vector2(r.position), Vector2(r.size))])
+		out.append([String(e.key).trim_prefix("building/").trim_suffix(Art.MODERN_SUFFIX), Rect2(e.s.global_position + Vector2(r.position), Vector2(r.size))])
 	return out
 
 ## Foot point (local px) of a building: bottom centre of its footprint.
@@ -259,6 +268,7 @@ func update_sprites(delta: float) -> void:
 				continue
 			if pen_due:
 				_check_pennants(pc)
+			_set_age(pid, pc)
 			if pid == _fog_mine:
 				for b in pc.buildings:
 					_update_building(b)
@@ -269,6 +279,7 @@ func update_sprites(delta: float) -> void:
 	else:
 		if pen_due:
 			_check_pennants(c)
+		_set_age(-1, c)
 		for b in c.buildings:
 			_update_building(b)
 	for id in _bld.keys():
@@ -369,16 +380,38 @@ func _update_canopy_fade() -> void:
 			pts.append(e[1])
 	objects.set_fade_points(pts)
 
+## v023-art-civ: sets _age for the colony whose buildings update next (ck = player id, -1 single-player).
+func _set_age(ck: int, colony) -> void:
+	var a := 1 if Tech.era_of(colony) >= 2 else 0
+	_age = a
+	if int(_ages.get(ck, 0)) != a:
+		_ages[ck] = a
+		_age_gen += 1
+
+## The sprite a building draws now: a port's water-side look, a finished aged kind's modern look in a modern colony
+## (_age; Art.AGED), else building_sprite_name.
+func _sprite_key(b: Dictionary) -> String:
+	if b.done and TBA.SIZE.has(b.kind):
+		return port_key(b)
+	var key := building_sprite_name(b.kind, b.done)
+	if _age == 1 and b.done and Art.AGED.has(b.kind) and art.has(key + Art.MODERN_SUFFIX):
+		return key + Art.MODERN_SUFFIX
+	return key
+
 func _update_building(b: Dictionary) -> void:
 	if b.has("ax"):
 		return   # v0.2.2: bridges are drawn by game/bridge_layer.gd (no sprite here)
 	_seen[b.id] = true
 	var e: Dictionary = _bld.get(b.id, {})
-	if e.is_empty() or e.done != b.done:
+	var stale: bool = e.is_empty() or e.done != b.done
+	if not stale and e.ag != _age_gen:   # v023-art-civ: some colony changed era; an aged kind may need its other look
+		e.ag = _age_gen
+		stale = b.done and Art.AGED.has(b.kind) and _sprite_key(b) != e.key
+	if stale:
 		if not e.is_empty():
 			_free_building(b.id)
-		var key := port_key(b) if b.done and TBA.SIZE.has(b.kind) else building_sprite_name(b.kind, b.done)
-		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null, "pole": null,
+		var key := _sprite_key(b)
+		e = {"key": key, "done": b.done, "ag": _age_gen, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null, "pole": null,
 			"side": maxi(int(b.w), int(b.h))}
 		if art.has(key):
 			e.s = art.make_sprite(key)

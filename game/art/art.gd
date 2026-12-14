@@ -28,7 +28,14 @@ const RECIPES := [
 	"res://game/art/recipes/modern_icons.gd",   # v0.2.1 L3: modern resource icons + saltpeter/oil deposit decals
 	"res://game/art/recipes/civic_jobs.gd",   # v0.2.1 J3b: school, university, clinic (+ .shadow) + icons
 	"res://game/art/recipes/transport.gd",   # v0.2.3 transport: dock, harbour, airport (+ .shadow, .glow) + runway
+	"res://game/art/recipes/modern_civ.gd",   # v0.2.3 art-civ: modern ".m" looks of homes + school/university/clinic
 ]
+
+## v0.2.3 (lane v023-art-civ): kinds whose finished sprite ages with the town. Once the owner colony is modern
+## (Tech.era_of >= 2) colony_view draws building/<kind> + MODERN_SUFFIX instead (modern_civ.gd; same canvas and
+## origin as the base sprite). Picked at sprite-build time only, from tech the save already holds.
+const AGED := {"shelter": true, "house": true, "stone_house": true, "school": true, "university": true, "clinic": true}
+const MODERN_SUFFIX := ".m"
 
 ## Recipe file that draws the v0.2.1 arms workshops (build_workshops, not part of its build()).
 const WORKSHOPS_PATH := "res://game/art/recipes/industry.gd"
