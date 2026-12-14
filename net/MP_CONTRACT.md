@@ -566,7 +566,7 @@ handoffs/letters.md). Only system lines stay in the session.
     transport refuses a longer route anyway), each point a pair of whole numbers; rebuilt as int pairs
     (`Commands.letter` turns Vector2i points into pairs so they survive JSON). A wrong shape (not an Array, 1 point,
     over 1024, a non-pair) drops the letter silently. Planes ignore it (they fly berth to berth, `AirRoute.route`).
-  - `route` stays REQUIRED for mode 0 and is OPTIONAL for modes 1..3; when present it must pass the same shape check and
+  - `route` stays REQUIRED for mode 0 and is OPTIONAL for modes 1..3 (an empty `""`, Commands.letter's default, counts as absent and is not forwarded); when present it must pass the same shape check and
     the host's `CourierRoute.land_ok` (a bad one drops the letter with `letter_dropped(pid, "route")`). The UI always
     sends the foot route with a vessel letter: when the recipient has no port of the kind the sim sends it on foot
     ("X has no harbour, so the letter goes on foot."); with no route it is then refused ("No land route ...").
