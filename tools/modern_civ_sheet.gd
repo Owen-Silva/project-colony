@@ -19,8 +19,11 @@ extends SceneTree
 ##       --town --out=shots/modern_civ
 ##   runs main.tscn (the --no-title boot world), switches the jobs system on, unlocks the modern tree, places a town of
 ##   finished homes, a school, a university and a clinic (DevCity._spot), then a defence line (Walls.place + mines) next
-##   to it; saves town_<day|night>_<1x|2x>.png and defence_<day|night>_<1x|2x>.png. Prints "MODCIV town: ...",
-##   "MODCIV defence: ...", "MODCIV shot: <file> ... age A windows W/24" and "MODCIV town shots: N errors: E".
+##   to it, then a dense district of DENSE more homes west of the town (the MAX_WINDOWS check); saves
+##   town_<day|night>_<1x|2x>.png, defence_<day|night>_<1x|2x>.png and dense_<night|day>_1x.png. Prints
+##   "MODCIV town: ...", "MODCIV defence: ...", "MODCIV dense: ...", "MODCIV shot: <file> ... age A windows W/24
+##   on screen S glowing G" (S = lit buildings on screen, G = boxes the night overlay really lights, <= MAX_WINDOWS)
+##   and "MODCIV town shots: N errors: E".
 ## Tools only: not part of the game or the suite (cloud: tools/cloud_modern_civ.sh).
 
 const Art = preload("res://game/art/art.gd")
@@ -66,11 +69,14 @@ var _t := 0.0
 var _step := -1
 var _town_c := Vector2i.ZERO
 var _def_c := Vector2i.ZERO
+var _dense_c := Vector2i.ZERO
 var _night := false
 var _shots := 0
 const DSHOTS := [["town_day_1x", false, 1.0, 0], ["town_night_1x", true, 1.0, 0], ["town_day_2x", false, 2.0, 0],
 	["town_night_2x", true, 2.0, 0], ["defence_day_2x", false, 2.0, 1], ["defence_night_2x", true, 2.0, 1],
-	["defence_day_1x", false, 1.0, 1]]
+	["defence_day_1x", false, 1.0, 1], ["dense_night_1x", true, 1.0, 2], ["dense_day_1x", false, 1.0, 2]]
+## Extra homes for the dense district (house / stone house, both lit), placed round a dry spot west of the town.
+const DENSE := 30
 
 func _initialize() -> void:
 	var town := false
@@ -353,8 +359,11 @@ func _process(d: float) -> bool:
 		_shots += 1
 		var cv = main.colony_view
 		var nw: int = cv.lit_windows().size() if cv != null else -1
-		print("MODCIV shot: %s %s darkness %.2f zoom %.1f age %d windows %d/%d" % [p, img.get_size(), main.night.darkness,
-			float(main.zoom), int(cv._age) if cv != null else -1, nw, int(load(NIGHT).get_script_constant_map().get("MAX_WINDOWS", -1))])
+		var vs: Vector2 = main.get_viewport().get_visible_rect().size
+		var glow: int = main.night._windows(main, vs).size() if main.night.has_method("_windows") else -1
+		print("MODCIV shot: %s %s darkness %.2f zoom %.1f age %d windows %d/%d on screen %d glowing %d" % [p, img.get_size(),
+			main.night.darkness, float(main.zoom), int(cv._age) if cv != null else -1, nw,
+			int(load(NIGHT).get_script_constant_map().get("MAX_WINDOWS", -1)), _onscreen(cv, vs), glow])
 		if _step + 1 >= DSHOTS.size():
 			print("MODCIV town shots: %d errors: %d" % [_shots, _errs.count])
 			return true
@@ -394,6 +403,7 @@ func _place() -> void:
 	print("MODCIV town: placed %d missed %s home (%d, %d) anchor (%d, %d) centre (%d, %d) cleared %d tiles era %d" % [
 		placed, str(missed), c.home.x, c.home.y, near.x, near.y, _town_c.x, _town_c.y, cleared, int(c.tech.era())])
 	_defence_line(sim, c)
+	_dense(sim, c, DC, near)
 	var g = sim.players[int(main.me)].goals if "players" in sim and "me" in main else null
 	if g != null and "dismissed" in g:
 		g.dismissed = true
@@ -444,6 +454,50 @@ func _defence_line(sim, c) -> void:
 	_def_c = Vector2i(at.x + 5, at.y - 2)
 	print("MODCIV defence: run at (%d, %d) results %s mines %d" % [at.x, at.y, str(got), mines])
 
+## DENSE more homes packed round a dry spot west of the town; the dense shots centre between it and the town so
+## more lit buildings sit on screen than MAX_WINDOWS (the overlay lights the ones nearest the centre).
+func _dense(sim, c, DC, near: Vector2i) -> void:
+	var at := _dry_spot(sim, Vector2i(near.x - 24, near.y))
+	var cleared := _clear(sim, Rect2i(at.x - 14, at.y - 12, 30, 26))
+	var placed := 0
+	var missed := 0
+	var mass := Vector3.ZERO
+	for i in DENSE:
+		var kind: String = ["house", "stone_house"][i % 2]
+		var p: Vector3i = DC._spot(sim, kind, at, 1, false)
+		var id: int = c.place_checked(kind, p.x, p.y) if p.x >= 0 else 0
+		if id == 0:
+			missed += 1
+			continue
+		for b in c.buildings:
+			if int(b.id) == id:
+				c.complete(b)
+				var sz: Vector2i = Defs.bdef(kind).size
+				var dx := Defs.wrap_dx(int(b.x), at.x)
+				mass += Vector3(at.x + dx + sz.x * 0.5, int(b.y) + sz.y * 0.5, 1.0)
+				break
+		placed += 1
+	var dc := Vector2i(int(round(mass.x / mass.z)), int(round(mass.y / mass.z))) if mass.z > 0.0 else at
+	# halfway between the block and the town (x offsets taken from the town anchor, so the wrap seam can't split them)
+	_dense_c = Vector2i(near.x + (Defs.wrap_dx(dc.x, near.x) + Defs.wrap_dx(_town_c.x, near.x)) / 2, (dc.y + _town_c.y) / 2)
+	print("MODCIV dense: placed %d missed %d at (%d, %d) block centre (%d, %d) shot centre (%d, %d) cleared %d buildings %d" % [
+		placed, missed, at.x, at.y, dc.x, dc.y, _dense_c.x, _dense_c.y, cleared, c.buildings.size()])
+
+## Lit buildings whose window box is on screen (what the overlay would light with no cap).
+func _onscreen(cv, vs: Vector2) -> int:
+	if cv == null:
+		return -1
+	var xf: Transform2D = main.get_viewport().get_canvas_transform()
+	var screen := Rect2(Vector2.ZERO, vs)
+	var n := 0
+	for w in cv.lit_windows():
+		var r: Rect2 = w[1]
+		var a: Vector2 = xf * r.position
+		var b: Vector2 = xf * r.end
+		if screen.intersects(Rect2(a, b - a).abs()):
+			n += 1
+	return n
+
 ## The town's anchor: of the spots on a 6-tile grid within 24 tiles of home, the one whose 30 x 22 tile box holds
 ## the least water, sand, mountain and ice (tools/modern_ind_sheet.gd _dry_spot).
 func _dry_spot(sim, home: Vector2i) -> Vector2i:
@@ -488,7 +542,7 @@ func _go(i: int) -> void:
 	_t = 0.0
 	var sh: Array = DSHOTS[i]
 	_night = bool(sh[1])
-	var at: Vector2i = _town_c if int(sh[3]) == 0 else _def_c
+	var at: Vector2i = [_town_c, _def_c, _dense_c][int(sh[3])]
 	var sim = main.sim
 	sim.hero_x = posmod(at.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
 	sim.hero_y = at.y * Defs.SUB + Defs.SUB / 2

@@ -26,7 +26,7 @@ if [ "${MODCIV_SHEETS:-1}" = "1" ]; then
 	grep -E "MODCIV|SCRIPT ERROR|^ERROR|Parse Error|^ +at: " $OUT/sheet_log.txt | head -60
 	timeout 600 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/modern_civ_sheet.gd --no-title -- --town --out=$OUT > $OUT/town_log.txt 2>&1
 	echo "== town (exit $?)"
-	grep -E "MODCIV|SCRIPT ERROR|Parse Error|^ +at: " $OUT/town_log.txt | head -40
+	grep -E "MODCIV|SCRIPT ERROR|Parse Error|^ +at: " $OUT/town_log.txt | head -60
 	mkdir -p shots/walls_v021
 	cp tools/_walls_base.gd.txt tools/_walls_base.gd
 	timeout 600 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/army_walls_v021_shots.gd -- --out=shots/walls_v021 > shots/walls_v021_log.txt 2>&1
