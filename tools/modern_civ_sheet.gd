@@ -6,7 +6,7 @@ extends SceneTree
 ##   <godot> --headless --path . -s tools/modern_civ_sheet.gd -- --out=shots/modern_civ
 ##   civ_1x.png            the six kinds at 1x, four rows: day base, day modern, night base, night modern
 ##                         (left marker: green, teal, blue, plum)
-##   civ_3x_<kind>.png     one kind at 3x, 2 x 2: day base | night base / day modern | night modern
+##   civ_3x_<kind>.png     one kind at 3x, 2 x 2: day base | day modern / night base | night modern
 ##   defences_<day|night>_<1x|3x>.png   bunker, mg_nest, at_gun, landmine, concrete_wall E-W / N-S / post / cross;
 ##                         rows stage 0 blue, stage 1 blue, stage 0 red, stage 1 red (KEY ramp tinted on the CPU)
 ##   field_<day|night>_<1x|3x>.png      a 10 x 6 defence line: concrete run with a breach, bunkers, MG nests, AT guns,
@@ -400,14 +400,14 @@ func _place() -> void:
 	main.hud_hidden = true
 
 ## A 10-tile concrete line with a one-tile breach, a bunker / MG nest / AT gun / MG nest row behind it and five mines
-## two rows in front, on the first clear run found ring by ring round a spot south-east of the town.
+## two rows in front, on the first clear run found ring by ring round a spot south of the town.
 func _defence_line(sim, c) -> void:
 	var Colony = load("res://sim/colony.gd")
 	var AD = load("res://sim/army/army_defs.gd")
 	var Defences = load("res://sim/army/defences.gd")
 	var pid := int(main.me)
 	var fac: int = AD.player_faction(pid)
-	var seed_at := Vector2i(_town_c.x, _town_c.y + 9)
+	var seed_at := Vector2i(_town_c.x, _town_c.y + 12)
 	_clear(sim, Rect2i(seed_at.x - 16, seed_at.y - 10, 34, 22))
 	var at := Vector2i(-1, -1)
 	for off: Vector2i in Colony._rings(12):

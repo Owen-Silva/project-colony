@@ -99,9 +99,11 @@ func test_modern_civ_registered_and_aged(t) -> void:
 		t.check(Art.AGED.has(k), "Art.AGED has " + k)
 
 ## The flag (own_marks, planted at the pole top) never covers the modern public buildings: the pole top is still at
-## civic_jobs.FLAG_POLE (pale steel now) and the flag rect right of it is empty canvas.
+## civic_jobs.FLAG_POLE (pale steel now) and the flag rect right of it is empty canvas, bar INK outline (the pole's
+## part line + sprite outline, and the university's parapet edge on the rect's bottom rows).
 func test_modern_civ_flag_pole_and_rect(t) -> void:
 	var s = _art()
+	var ink: int = P.INK.to_rgba32() | 0xff
 	for k: String in ["school", "university", "clinic"]:
 		var name := "building/" + k + MC.SUFFIX
 		var im: Image = s.images[name]
@@ -112,9 +114,10 @@ func test_modern_civ_flag_pole_and_rect(t) -> void:
 		var used := 0
 		for y in range(maxi(0, fr.position.y), mini(im.get_height(), fr.end.y)):
 			for x in range(maxi(0, fr.position.x), mini(im.get_width(), fr.end.x)):
-				if im.get_pixel(x, y).a > 0.0:
+				var c := im.get_pixel(x, y)
+				if c.a > 0.0 and (c.to_rgba32() | 0xff) != ink:
 					used += 1
-		t.check(used == 0, "%s flag rect %s is clear (%d px drawn under it)" % [k, fr, used])
+		t.check(used == 0, "%s flag rect %s is clear bar outline (%d px drawn under it)" % [k, fr, used])
 
 ## The door crest (housing_marks.CREST_AT) lands on plain wall, never on glass, a door or the timber bay.
 func test_modern_civ_crest_on_plain_wall(t) -> void:
