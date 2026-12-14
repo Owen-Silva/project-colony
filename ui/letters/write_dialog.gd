@@ -42,6 +42,7 @@ const BODY_ART := Vector2(286, 74)
 
 var root: Control
 var panel: PanelContainer
+var title_label: Label
 var to_pick: OptionButton
 var to_swatch: Panel
 var mode_pick: OptionButton
@@ -110,8 +111,10 @@ func _init() -> void:
 	var col := EUI.vbox(panel, 5)
 
 	var top := EUI.hbox(col, 4)
-	EUI.label(top, "Write a letter", 2)
-	EUI.spacer(top)
+	title_label = EUI.label(top, "Write a letter", 2)
+	title_label.name = "Title"
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART    # phones: wraps, never pushes the panel wider
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	EUI.label(top, "Esc cancel", 1).modulate = Color(1, 1, 1, 0.6)
 
 	var to_row := EUI.hbox(col, 4)
@@ -122,6 +125,8 @@ func _init() -> void:
 	to_pick.name = "To"
 	to_pick.focus_mode = Control.FOCUS_NONE
 	to_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	to_pick.clip_text = true            # its width follows the panel, not the longest item
+	to_pick.fit_to_longest_item = false
 	GameTheme.set_font(to_pick, 1)
 	GameTheme.set_min(to_pick, Vector2(0, 15))
 	to_pick.item_selected.connect(func(i): pick_to(int(_pids[i]) if i >= 0 and i < _pids.size() else -1))
@@ -133,6 +138,8 @@ func _init() -> void:
 	mode_pick.name = "SendBy"
 	mode_pick.focus_mode = Control.FOCUS_NONE
 	mode_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mode_pick.clip_text = true            # its width follows the panel, not the longest item
+	mode_pick.fit_to_longest_item = false
 	GameTheme.set_font(mode_pick, 1)
 	GameTheme.set_min(mode_pick, Vector2(0, 15))
 	for i in MODES.size():
@@ -152,7 +159,9 @@ func _init() -> void:
 	col.add_child(body)
 	var crow := EUI.hbox(col, 4)
 	how_label = EUI.note(crow, "Plain text. A courier walks it over.")
-	EUI.spacer(crow)
+	how_label.name = "How"
+	how_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	how_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	counter = EUI.label(crow, "0/%d" % Letters.MAX_TEXT)
 	counter.name = "Counter"
 
@@ -162,6 +171,8 @@ func _init() -> void:
 	gift_pick.name = "Gift"
 	gift_pick.focus_mode = Control.FOCUS_NONE
 	gift_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gift_pick.clip_text = true            # its width follows the panel, not the longest item
+	gift_pick.fit_to_longest_item = false
 	GameTheme.set_font(gift_pick, 1)
 	GameTheme.set_min(gift_pick, Vector2(0, 15))
 	gift_pick.item_selected.connect(func(i): pick_gift(String(_gifts[i - 1][0]) if i >= 1 and i <= _gifts.size() else ""))
@@ -203,6 +214,7 @@ func _init() -> void:
 	GameTheme.set_min(send_btn, Vector2(50, 17))
 	send_btn.pressed.connect(send)
 	root.visible = false
+	root.resized.connect(_fit_width)
 	set_process(false)
 
 ## Godot turns processing on at READY for any script with _process: off again until a Job runs (zero idle cost).
@@ -225,6 +237,7 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 	res = ""
 	amount = 0
 	mode = DT.M_FOOT
+	_fit_width()
 	_fill_to(p_to)
 	_fill_gifts()
 	_refresh()
@@ -484,6 +497,20 @@ func _home_of(pid: int) -> Vector2i:
 		return Vector2i.ZERO
 	var h: Vector2i = sim.players[pid].colony.home
 	return h
+
+## The body / travel / reason width in art px: BODY_ART.x, or less when the viewport is narrower than that at the
+## current scale (a 393x852 phone is scale 2: 196 art px across). Desktop and 320x568 keep BODY_ART.x.
+func _fit_width() -> void:
+	if not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var sc := GameTheme.scale_for(vp)
+	var sb := panel.get_theme_stylebox(&"panel")
+	var edge := (sb.get_minimum_size().x if sb != null else 0.0) + 8.0 * sc
+	var w := clampf(floorf((vp.x - edge) / sc), 120.0, BODY_ART.x)
+	GameTheme.set_min(body, Vector2(w, BODY_ART.y))
+	GameTheme.set_min(travel_label, Vector2(w, 0))
+	GameTheme.set_min(reason_label, Vector2(w, 0))
 
 ## Keys main forwards while the dialog is up and the body box is not focused: everything is swallowed.
 func key(_k: Key) -> bool:

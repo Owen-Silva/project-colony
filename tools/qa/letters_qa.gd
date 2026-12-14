@@ -242,14 +242,14 @@ func fits(cn: String, wd) -> void:
 	var vp := view().grow(0.5)
 	var pr: Rect2 = wd.panel.get_global_rect()
 	ok("fit_%s_panel" % cn, vp.encloses(pr), "panel %s view %s" % [pr, view()])
-	for l: Label in [wd.how_label, wd.travel_label, wd.fuel_label, wd.reason_label]:
+	for l: Label in [wd.title_label, wd.how_label, wd.travel_label, wd.fuel_label, wd.reason_label]:
 		if not l.is_visible_in_tree() or l.text == "":
 			continue
 		var r := l.get_global_rect()
 		ok("fit_%s_%s" % [cn, l.name if l.name != "" else "label"], pr.grow(0.5).encloses(r) and vp.encloses(r)
 			and l.get_visible_line_count() >= l.get_line_count(),
 			"'%s' rect %s panel %s lines %d visible %d" % [l.text, r, pr, l.get_line_count(), l.get_visible_line_count()])
-	for c: Control in [wd.mode_pick, wd.to_pick, wd.send_btn, wd.cancel_btn]:
+	for c: Control in [wd.mode_pick, wd.to_pick, wd.gift_pick, wd.plus_btn, wd.send_btn, wd.cancel_btn]:
 		var r := c.get_global_rect()
 		var ms := c.get_combined_minimum_size()
 		ok("fit_%s_%s" % [cn, c.name if c.name != "" else "ctl"], c.is_visible_in_tree() and pr.grow(0.5).encloses(r)

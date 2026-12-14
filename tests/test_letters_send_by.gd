@@ -300,6 +300,8 @@ func scene_test_send_by_their_port_fallback(t) -> void:
 	t.check(wd.amount == Letters.GIFT_CAP, "it walks: the courier's cap (%d)" % wd.amount)
 	wd.set_amount(10)
 	wd.send()
+	t.check(wd.is_routing() and sent.is_empty(), "their side has no harbour: the road is found first")
+	_step(wd, 2)
 	t.check(sent.size() == 1, "sent after the road was found")
 	if sent.size() == 1:
 		var c: Dictionary = sent[0]
