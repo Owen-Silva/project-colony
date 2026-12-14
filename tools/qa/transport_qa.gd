@@ -27,6 +27,7 @@ const WaterRoute = preload("res://sim/transport/water_route.gd")
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const WorldStore = preload("res://game/world_store.gd")   # v0.2.3 polish: the planet name for SEED
 const R = Defs.Res
 
 const SEED := 515151
@@ -495,6 +496,10 @@ func case_board() -> void:
 		var want := ("Aboard River barge" if int(v.st) == Vessel.ST_SAILING else "Waiting at dock (River barge)")
 		ok("status_text", st == want and bw.status.text == st, "status '%s' window '%s' want '%s'" % [st, bw.status.text, want])
 		ok("hud_status", String(main.hud_survival.hp_label.text).ends_with("\n" + st), "'%s'" % main.hud_survival.hp_label.text)
+		var far_txt := "%s." % Lines.reason_text(Lines.R_HERO_FAR, 0)   # v0.2.3 polish: boarding drops the stale refusal
+		ok("no_stale_far_toast", not (main.hud.toast_box.visible and String(main.hud._toast) == far_txt),
+			"toast '%s' still up after boarding" % main.hud._toast)
+		ok("hero_hidden_aboard", not main.colony_view.hero_node.visible, "hero drawn at the dock while aboard")
 		await shot("board_waiting")
 		await click(bw.close_btn)
 		await settle()
@@ -507,6 +512,7 @@ func case_board() -> void:
 		await settle()
 		if sailed:
 			ok("status_aboard_sailing", BoardPanel.hero_status(s, 0) == "Aboard River barge" and String(main.hud_survival.hp_label.text).ends_with("\nAboard River barge"), "'%s'" % main.hud_survival.hp_label.text)
+			ok("hero_hidden_sailing", not main.colony_view.hero_node.visible, "hero drawn at the dock while sailing")
 			await shot("board_sailing")
 		else:
 			info("the barge did not sail within 4000 ticks (st %d)" % int(s.transport.vessel(vid).get("st", -1)))
@@ -549,6 +555,12 @@ func _run() -> void:
 	await _frames(30)
 	build_world()
 	main._attach(s)
+	# v0.2.3 polish: main booted its own world on a random seed (no --seed) and named the planet from it; _attach
+	# swaps the sim but not the name, so the shots showed a different name each run for SEED. Name it from SEED, as
+	# a world entered with no meta name would be (main._enter_world / WorldStore.shown_planet).
+	main.planet_name = WorldStore.shown_planet("", int(s.seed))
+	main.hud_survival.set_planet(main.planet_name)
+	info("planet=%s" % main.planet_name)
 	if main.title != null and main.title.visible:
 		main.title.visible = false
 	if main.landing_laws != null and main.landing_laws.is_open():

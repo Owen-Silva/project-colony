@@ -691,6 +691,12 @@ func toast(msg: String, parts: Array = []) -> void:
 	toast_box.visible = not _status_off.has("f1")
 	_place_toast()
 
+## v0.2.3 polish: hide the toast now if it still says msg (a refusal the world has since moved past).
+func drop_toast(msg: String) -> void:
+	if _toast == msg and Time.get_ticks_msec() < _toast_until:
+		_toast_until = 0
+		toast_box.visible = false
+
 func set_status(speed_text: String) -> void:
 	_watch_session()
 	status_label.text = speed_text
