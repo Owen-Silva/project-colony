@@ -82,6 +82,8 @@ func _init() -> void:
 	close_btn.tooltip_text = "Close (Esc)"
 	GameTheme.set_font(close_btn, 1)
 	close_btn.pressed.connect(close)
+	# Keep the x its own height beside a two-line title (393 px: it stretched into a tall pill).
+	close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	top.add_child(close_btn)
 	status = _label(col, "")
 	status.name = "BoardStatus"
