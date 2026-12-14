@@ -24,7 +24,7 @@ if [ "${AB:-0}" != "1" ]; then
 	echo "== shots"
 	timeout 900 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/transport_views2_shots.gd -- \
 		--no-title --mp-players=2 --seed=${SEED:-11} --out=v2_out 2>&1 | tee v2_out/shots.txt \
-		| grep -E "V2 (SITE|SCENE|SHOT|HOVER|FAIL|done)|SCRIPT ERROR|Parse Error|ERROR|at: " | head -160
+		| grep -E "V2 (SITE|SCENE|AIM|PLATES|SHOT|HOVER|FAIL|done)|SCRIPT ERROR|Parse Error|ERROR|at: " | head -240
 	ls v2_out | head -60
 	exit 0
 fi

@@ -8,7 +8,8 @@ extends SceneTree
 ## Shots (--out=DIR), each scene at zoom 2x (full + crop round the vessel) and 0.5x (full):
 ##   cv_ship_in/out     a sea caravan's ship sailing out of my harbour (leg sailb)
 ##   cv_plane_in/out    a cargo-plane caravan in the air on its way to my airport (leg sail)
-##   c_ship_in/out      a letter by ship, out of my harbour     (+ hover_c_ship: the card says "Ship from ...")
+##   c_ship_in/out      a letter by ship, out of my harbour     (+ hover_c_ship: the card says "Ship from ..."; the
+##                      plate "Ship · <colony>"; likewise hover_c_barge / hover_c_plane)
 ##   c_barge_in/out     a letter by barge on a river
 ##   c_plane_in/out     a letter by plane, climbing out of my airport (+ hover_c_plane)
 ##   contact_sheet.png  every scene: zoom-in crop | zoom-out full, one row per scene
@@ -385,32 +386,92 @@ func _caravans(s) -> void:
 		_fail("no civ in flying range for a plane caravan")
 
 ## A harbour of mine out on a coastal civ's sea (ports may stand anywhere; route_check wants a shore within COAST_R of
-## their capital and a real water route to my berth). Returns the civ id, or -1.
+## their capital and a real water route to my berth). The berth is picked from a flood fill over the water from the
+## civ's shore, so it is in the same water body by construction (run 5: every _open_seas pick round civ 0's shore was
+## another body, reason 1): coastal water (land within 3 tiles, so the hero has a dry spot by the ship), 30..90 flood
+## steps out. Returns the civ id, or -1.
 func _far_harbour(s, tr, ids: Array) -> int:
 	var rng := int(DT.vdef(DT.V_SHIP).range)
 	for cid in ids.slice(0, 16):
 		var cap: Vector2i = tr._capital(s, cid)
-		var shore := _open_sea(s, cap, COAST_SEARCH, 4)
-		if shore.x < 0:
-			shore = _open_sea(s, cap, COAST_SEARCH, 0)
-		if shore.x < 0:
-			continue
-		for far: Vector2i in _open_seas(s, shore, 140, 8, 24):
-			if absi(Defs.wrap_dx(far.x, shore.x)) + absi(far.y - shore.y) < 30:
+		for o in [4, 2, 0]:
+			var shore := _open_sea(s, cap, COAST_SEARCH, o)
+			if shore.x < 0:
 				continue
-			var pts := _plan(s, shore, far, true, rng)
-			print("V2 SITE far harbour civ %d shore %s -> %s: reason %d, %d pts" % [cid, shore, far, last_plan_reason, pts.size()])
-			if pts.size() < 2:
-				continue
-			_ports.far_harbour = s.transport.add_port(s, 0, DT.P_HARBOUR, 0, far, _dry(s, far))
-			tr.meet(s, cid, "explored")
-			s.enqueue(Trade.cmd_route(cid, DT.M_SHIP, int(_ports.far_harbour), pts, true))
-			s.apply_due()
-			print("V2 SITE ship route civ %d to my far harbour %s: reason %d" % [cid, far, int(tr.last_reason)])
-			if int(tr.last_reason) == 0:
-				return cid
-			break
+			var cands := _flood_berths(s, shore, 30, 90, 12)
+			print("V2 SITE far harbour civ %d shore %s (open %d): %d coastal berths in its water" % [cid, shore, o, cands.size()])
+			var tries := 0
+			for far: Vector2i in cands:
+				var pts := _plan(s, shore, far, true, rng)
+				print("V2 SITE far harbour civ %d shore %s -> %s: reason %d, %d pts" % [cid, shore, far, last_plan_reason, pts.size()])
+				tries += 1
+				if pts.size() < 2:
+					if tries >= 6:
+						break
+					continue
+				_ports.far_harbour = s.transport.add_port(s, 0, DT.P_HARBOUR, 0, far, _dry(s, far))
+				tr.meet(s, cid, "explored")
+				s.enqueue(Trade.cmd_route(cid, DT.M_SHIP, int(_ports.far_harbour), pts, true))
+				s.apply_due()
+				print("V2 SITE ship route civ %d to my far harbour %s: reason %d" % [cid, far, int(tr.last_reason)])
+				if int(tr.last_reason) == 0:
+					_far_berth = far
+					return cid
+				break
+			if tries > 0:
+				break
 	return -1
+
+var _far_berth := Vector2i(-1, -1)
+
+## Coastal water tiles reached by a 4-way flood over water from `from`, lo..hi steps out, at least 10 tiles apart,
+## the farthest first (up to n). Coastal = a dry tile within 3 tiles; open = water 2 tiles every way (a ship's draught).
+func _flood_berths(s, from: Vector2i, lo: int, hi: int, n: int) -> Array:
+	var seen := {from: 0}
+	var q: Array = [from]
+	var head := 0
+	var ring: Array = []
+	while head < q.size() and seen.size() < 60000:
+		var c: Vector2i = q[head]
+		head += 1
+		var d: int = seen[c]
+		if d >= lo:
+			ring.append(c)
+		if d >= hi:
+			continue
+		for k: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nb := _wrapv(c + k)
+			if seen.has(nb) or not _water(s, nb.x, nb.y):
+				continue
+			seen[nb] = d + 1
+			q.append(nb)
+	ring.reverse()                     # BFS order reversed: the farthest first
+	var out_: Array = []
+	for c: Vector2i in ring:
+		var coast := false
+		for k: Vector2i in [Vector2i(3, 0), Vector2i(-3, 0), Vector2i(0, 3), Vector2i(0, -3)]:
+			if not _water(s, c.x + k.x, c.y + k.y):
+				coast = true
+				break
+		if not coast:
+			continue
+		var open := true
+		for k: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, -1)]:
+			if not _water(s, c.x + k.x, c.y + k.y):
+				open = false
+				break
+		if not open:
+			continue
+		var far := true
+		for q2: Vector2i in out_:
+			if absi(Defs.wrap_dx(q2.x, c.x)) + absi(q2.y - c.y) < 10:
+				far = false
+				break
+		if far:
+			out_.append(c)
+			if out_.size() >= n:
+				break
+	return out_
 
 func _dispatch(s, tr, cid: int, mode: int) -> Dictionary:
 	var c = s.civs.life.civ[cid]     # stock both sides so a deal plans (as tests/test_trade_sea.gd _prime)
@@ -479,6 +540,8 @@ func _letter(s, mode: int) -> Dictionary:
 
 ## Set the scene's sim moment; returns false when it cannot be made.
 func _prep(s, nm: String) -> bool:
+	var ticks: Array = []
+	var air := false
 	match nm:
 		"cv_ship", "cv_plane":
 			var cv: Dictionary = _cv.get(nm.substr(3), {})
@@ -490,9 +553,15 @@ func _prep(s, nm: String) -> bool:
 				return false
 			var t0 := int(cv.t0)
 			var t1 := int(cv.t1)
-			var want := mini(t0 + 10 * 9, (t0 + t1) / 2) if nm == "cv_ship" else maxi(t0 + 1, t1 - 15 * 3)
-			s.tick = clampi(maxi(s.tick, want), t0, t1 - 1)
-			_pos = s.trade.pos_of(cv, float(s.tick))[0]
+			air = nm == "cv_plane"
+			if air:
+				ticks = [maxi(t0 + 1, t1 - 15 * 3), maxi(t0 + 1, t1 - 10 * 3), maxi(t0 + 1, t1 - 20 * 3)]
+			else:                    # a few tiles out from either end (my berth / their shore), the nearest land in reach
+				for k in [10, 8, 6, 5, 4, 3, 2]:
+					ticks.append(mini(t0 + k * 9, (t0 + t1) / 2))
+					ticks.append(maxi(t1 - k * 9, (t0 + t1) / 2))
+			for i in ticks.size():
+				ticks[i] = clampi(maxi(s.tick, int(ticks[i])), t0, t1 - 1)
 		_:
 			var mode: int = {"c_ship": DT.M_SHIP, "c_barge": DT.M_BARGE, "c_plane": DT.M_PLANE}[nm]
 			if mode != DT.M_PLANE and not _wire.has(mode):
@@ -501,12 +570,60 @@ func _prep(s, nm: String) -> bool:
 			if c.is_empty():
 				return false
 			_c[nm] = c
+			air = mode == DT.M_PLANE
 			var tiles: int = {DT.M_SHIP: 8, DT.M_BARGE: 6, DT.M_PLANE: 15}[mode]
 			var cum: PackedInt32Array = s.letters.cum_of(c)
 			var total := int(cum[cum.size() - 1]) if not cum.is_empty() else 0
-			s.tick = int(c.t0) + mini(tiles * int(DT.LETTER_TPT.get(mode, 6)), maxi(1, total / 2))
-			_pos = s.letters.courier_pos(c, float(s.tick))[0]
+			var tpt := int(DT.LETTER_TPT.get(mode, 6))
+			for k in range(tiles, 1, -1):
+				ticks.append(int(c.t0) + mini(k * tpt, maxi(1, total / 2)))
+	# the first tick whose vessel has a dry spot for the hero in view but off the close-up crop (the camera follows
+	# the hero; run 5's hero 5 tiles up = 320 screen px at zoom 2 put the barge on the screen's bottom edge and the
+	# ship off screen)
+	_spot = Vector2i(-1, -1)
+	for tk in ticks:
+		s.tick = int(tk)
+		_pos = _pos_now(s, nm)
+		_spot = _hero_spot(s, _aim_tile(air))
+		if _spot.x >= 0:
+			break
+	if _spot.x < 0:
+		_fail("%s: no dry spot for the hero near the vessel at ticks %s (pos %s)" % [nm, ticks, _pos])
+		_spot = _dry(s, Vector2i(_pos.round()) + Vector2i(0, -3))
+	print("V2 AIM %s tick %d vessel tile %s hero tile %s" % [nm, int(s.tick), _pos, _spot])
 	return true
+
+var _spot := Vector2i(-1, -1)      # the scene's hero tile
+
+func _pos_now(s, nm: String) -> Vector2:
+	if nm.begins_with("cv_"):
+		return s.trade.pos_of(_cv[nm.substr(3)], float(s.tick))[0]
+	return s.letters.courier_pos(_c[nm], float(s.tick))[0]
+
+## The vessel's drawn middle in tiles: a boat's hull rises ~0.5 tile over its waterline anchor, a flying plane
+## sits Rides.ALT_MAX px over its ground point.
+func _aim_tile(air: bool) -> Vector2:
+	return _pos + Vector2(0.0, -40.0 / Defs.TILE_PX if air else -0.5)
+
+## A dry, passable tile for the hero (= the camera centre) near `aim`: in view at zoom 2 (64 screen px a tile) with
+## the aim inside a centred 320x200 crop (|dx| <= 7, |dy| <= 3), but the hero and its name off that crop
+## (4+ tiles to the side, or 3 tiles above / below). Nearest first; (-1, -1) when none.
+func _hero_spot(s, aim: Vector2) -> Vector2i:
+	var a := Vector2i(aim.round())
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for dy in range(-3, 4):
+		for dx in range(-7, 8):
+			if absi(dx) < 4 and absi(dy) < 3:
+				continue
+			var p := a + Vector2i(dx, dy)
+			if p.y <= 0 or p.y >= Defs.WORLD_H - 1 or _water(s, p.x, p.y) or not s.world.passable(posmod(p.x, Defs.WORLD_W), p.y):
+				continue
+			var d := dx * dx + dy * dy * 2
+			if d < bd:
+				bd = d
+				best = _wrapv(p)
+	return best
 
 func _hero_to(s, t: Vector2i) -> void:
 	s.hero_x = t.x * Defs.SUB + Defs.SUB / 2
@@ -545,6 +662,14 @@ func _report(nm: String) -> void:
 		_fail("%s: no vessel drawn" % nm)
 	if walkers != 0:
 		_fail("%s: walker / cart still drawn (%d)" % [nm, walkers])
+	if not nm.begins_with("cv_"):     # the name plate names the vessel, as the hover card does
+		var word: String = {"c_ship": "Ship", "c_plane": "Plane", "c_barge": "Barge"}[nm]
+		var plates: Array = []
+		for i in main.courier_layer.label_count():
+			plates.append(main.courier_layer.label_at(i))
+		print("V2 PLATES %s %s" % [nm, plates])
+		if not plates.has(word + " · " + CourierLayer.colony_name(main.sim, 0)):
+			_fail("%s: no '%s · ...' plate (%s)" % [nm, word, plates])
 
 func _scene_step(s) -> bool:
 	if _sc >= SCENES.size():
@@ -560,7 +685,7 @@ func _scene_step(s) -> bool:
 				return false
 			# hero 5 tiles above (off the crop), the HUD off for the close-ups (F1, as a player would) so no panel
 			# covers the vessel; it comes back for the zoomed-out shot
-			_hero_to(s, _dry(s, Vector2i(_pos.round()) + Vector2i(0, -5)))
+			_hero_to(s, _spot)
 			main.hud_hidden = true
 			main._set_zoom(2.0)
 			_sub = 1
@@ -570,10 +695,12 @@ func _scene_step(s) -> bool:
 				_report(nm)
 				_shot(nm + "_in")
 				var r := _ride(nm)
-				_crop(nm + "_in_crop", r.get_global_transform_with_canvas().origin if r != null else root.get_visible_rect().size * 0.5, Vector2i(320, 200), 2)
-				if nm == "c_ship" or nm == "c_plane":
+				var at := _drawn_screen(nm)
+				_aim_report(nm, at)
+				_crop(nm + "_in_crop", at if r != null else root.get_visible_rect().size * 0.5, Vector2i(320, 200), 2)
+				if nm == "c_ship" or nm == "c_plane" or nm == "c_barge":
 					if r != null:
-						main.mouse_override = r.get_global_transform_with_canvas().origin + Vector2(0, -8) * float(main.zoom)
+						main.mouse_override = at
 					_sub = 2
 				else:
 					main.hud_hidden = false
@@ -584,7 +711,7 @@ func _scene_step(s) -> bool:
 			if _t > 0.6:
 				var txt: String = main.courier_layer.hover_text()
 				print("V2 HOVER %s %s" % [nm, txt.replace("\n", " | ")])
-				var word := "Ship" if nm == "c_ship" else "Plane"
+				var word: String = {"c_ship": "Ship", "c_plane": "Plane", "c_barge": "Barge"}[nm]
 				if not txt.begins_with(word + " from "):
 					_fail("%s: hover card does not say %s (%s)" % [nm, word, txt])
 				_shot("hover_" + nm)
@@ -602,6 +729,50 @@ func _scene_step(s) -> bool:
 				_sub = 0
 				_t = 0.0
 	return false
+
+## Screen point of the vessel's drawn middle: the body sprite's rect centre through its canvas transform (where
+## the pixels are, mirror / rotation / altitude included).
+func _drawn_screen(nm: String) -> Vector2:
+	var rd = _ride_data(nm)
+	if rd == null:
+		return root.get_visible_rect().size * 0.5
+	var sp: Sprite2D = rd.body
+	return sp.get_global_transform_with_canvas() * sp.get_rect().get_center()
+
+func _ride_data(nm: String):
+	if nm.begins_with("cv_"):
+		var cv: Dictionary = _cv.get(nm.substr(3), {})
+		return main.caravan_layer._rides.live.get(int(cv.id)) if not cv.is_empty() and main.caravan_layer._rides != null else null
+	var c: Dictionary = _c.get(nm, {})
+	return main.courier_layer._rides.live.get(int(c.id)) if not c.is_empty() and main.courier_layer._rides != null else null
+
+## Evidence for "where is the boat drawn": the sim position projected by main (sub_to_screen, the same projection the
+## hero and every walker use) against the vessel node's canvas origin and its drawn middle; the hero's screen point;
+## and whether the drawn middle is inside the close-up crop (fails the scene when not).
+func _aim_report(nm: String, at: Vector2) -> void:
+	var rd = _ride_data(nm)
+	var sim_scr: Vector2 = main.sub_to_screen(int(round(_pos.x * Defs.SUB)), int(round(_pos.y * Defs.SUB)))
+	var node_scr := Vector2.INF
+	var alt := 0.0
+	if rd != null:
+		node_scr = (rd.node as Node2D).get_global_transform_with_canvas().origin
+		alt = float(rd.alt)
+	var hero_scr: Vector2 = main.sub_to_screen(int(main.sim.hero_x), int(main.sim.hero_y))
+	var vs: Vector2 = root.get_visible_rect().size
+	var crop := _crop_rect(at, Vector2i(320, 200), Vector2i(vs))
+	var off := node_scr - (sim_scr - Vector2(0.0, alt * float(main.zoom)))
+	print("V2 AIM %s sim->screen %s node %s (off %s, alt %.1f) drawn %s hero %s view %s crop %s inside %s hero_in_crop %s" % [nm, sim_scr.round(),
+		node_scr.round(), off.round(), alt, at.round(), hero_scr.round(), vs, crop, crop.has_point(at), crop.has_point(hero_scr)])
+	if rd != null and off.length() > 2.0 * float(main.zoom) + 1.0:
+		_fail("%s: vessel drawn %s screen px off its sim position" % [nm, off.round()])
+	if not crop.grow(-8.0).has_point(at):
+		_fail("%s: vessel not inside the close-up crop (drawn %s, crop %s)" % [nm, at.round(), crop])
+
+func _crop_rect(centre: Vector2, size: Vector2i, isz: Vector2i) -> Rect2:
+	var o := Vector2i(centre) - Vector2i(size.x / 2, size.y * 3 / 5)
+	o.x = clampi(o.x, 0, maxi(0, isz.x - size.x))
+	o.y = clampi(o.y, 0, maxi(0, isz.y - size.y))
+	return Rect2(Vector2(o), Vector2(mini(size.x, isz.x), mini(size.y, isz.y)))
 
 func _shot(nm: String) -> void:
 	var img: Image = root.get_texture().get_image()
