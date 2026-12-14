@@ -28,7 +28,7 @@ const S7_DAYS := 5
 const S7_OUT := [24.4, 25.0]
 const S7_CAPS := [["We buried our dead. We built. We had children.", 1.0, 7.0], ["And every night, I watched the sky.", 18.5, 23.8]]
 const S7_FIRE := Vector2(118, 30)
-const S7_RING := [Vector2(-17, -5), Vector2(-3, -11), Vector2(13, -7), Vector2(-14, 8), Vector2(2, 12), Vector2(17, 6)]
+const S7_RING := [Vector2(-31, -4), Vector2(-12, -15), Vector2(12, -15), Vector2(31, -4), Vector2(-24, 12), Vector2(24, 12)]
 const CENTRE := Vector2(150, -20)   # the wreck's middle (props local): the village grows out from here
 const FIRE_X := [38.0, 96.0, 150.0, 204.0, 248.0]
 
