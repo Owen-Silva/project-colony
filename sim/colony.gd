@@ -1507,8 +1507,8 @@ func set_workers(id: int, n: int) -> void:
 
 func complete(b: Dictionary) -> void:
 	b.done = true
-	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
+	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	b.progress = int(def(b.kind).build) * 100
 	if b.kind == "farm":
 		b.field = _pick_field(b)
