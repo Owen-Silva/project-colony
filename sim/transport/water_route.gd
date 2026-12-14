@@ -116,6 +116,7 @@ var done := false
 var units := 0                       # work units run (debug)
 var cpops := 0                       # coarse nodes popped, both searches (debug)
 var fpops := 0                       # fine tiles expanded (debug)
+var _ucost := 0                      # usec, slowest recent work unit (step's overrun guard)
 
 var _w
 var _c                               # Cache
@@ -158,14 +159,19 @@ static func plan(world, from: Vector2i, to: Vector2i, deep_ok: bool, max_len: in
 		pass
 	return p
 
-## Runs work units until budget_usec has passed (at least one). True when finished.
+## Runs work units until budget_usec would be passed (at least one). True when finished. Stops early when the
+## next unit is likely to overrun: _ucost tracks the slowest recent unit (decays 1/8 per unit).
 func step(budget: int) -> bool:
 	if done:
 		return true
 	var t0 := Time.get_ticks_usec()
+	var tp := t0
 	while not done:
 		_unit()
-		if Time.get_ticks_usec() - t0 >= budget:
+		var t := Time.get_ticks_usec()
+		_ucost = maxi(t - tp, (_ucost * 7) >> 3)
+		tp = t
+		if t - t0 + _ucost >= budget:
 			break
 	return done
 
