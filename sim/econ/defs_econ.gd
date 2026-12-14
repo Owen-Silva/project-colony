@@ -197,6 +197,10 @@ const G_V1 := 21                        # goods in a chartered save from before 
 const FREIGHT := 21
 const FREIGHT_SLOT := 20                # crates per slot (= DT.LOAD_UNIT)
 const FREIGHT_SHOWN := false            # round 3 flips this: until then no screen lists freight
+
+## Whether screens list good g (freight stays off every page until its own screens ship).
+static func good_shown(g: int) -> bool:
+	return g >= 0 and g < G and (g != FREIGHT or FREIGHT_SHOWN)
 ## Cost floor per slot (unsure, first guess): crew time x the labour wage, plus fuel and boat wear in mills.
 ## Round 2 replaces it with the capacity-weighted cost of the real fleet (market.freight_cost_set).
 const FREIGHT_CREW_BP_SLOT := 500       # 1/20 of a crew-day per slot

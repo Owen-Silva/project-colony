@@ -169,7 +169,14 @@ func _exercise() -> void:
 		return
 	await qa.wheel(QA.center_of(scroll), false, 16)
 	await settle()
-	await _check_chart(page, econ.market, days, DE.G - 1)
+	await _check_chart(page, econ.market, days, _last_shown())
+
+## The bottom row of the list (freight has no row until its screens ship).
+func _last_shown() -> int:
+	var g := DE.G - 1
+	while g > 0 and not DE.good_shown(g):
+		g -= 1
+	return g
 
 func _check_chart(page, market, days: int, g: int) -> void:
 	var id := String(DE.GOOD_IDS[g])
@@ -201,6 +208,9 @@ func _check_rows(page, market, days: int, snap: Dictionary) -> void:
 		var id := String(DE.GOOD_IDS[g])
 		var row := qa.node("Price_" + id, page) as Button
 		if not check(row != null, id + " row", "missing"):
+			continue
+		if not DE.good_shown(g):
+			check(not row.visible, id + " row hidden", "a good with no screens yet is listed")
 			continue
 		var now := qa.node("Now", row) as Label
 		var avg := qa.node("Average", row) as Label
