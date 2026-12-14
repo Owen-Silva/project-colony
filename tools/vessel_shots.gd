@@ -28,6 +28,8 @@ const T = Defs.Terrain
 const FAR_CURSOR := Vector2(-4000, -4000)
 const PERF_WARM := 60
 const PERF_N := 240
+const PERF_WINDOWS := 6                # A B A B A B
+const RIVER_RUN := 15                 # tiles of river used (barges sail r0 -> r0 + dir * this)
 const SEARCH := 260                    # tiles round home searched for a river and open sea
 
 var main
@@ -51,6 +53,7 @@ var _prev_us := 0
 var _wall := PackedInt32Array()
 var _lay := PackedInt32Array()
 var _meds := {0: [], 50: []}
+var _lmeds: Array = []                 # layer median per 50-window
 var _bench: Array = []
 
 func _initialize() -> void:
@@ -98,6 +101,7 @@ func _process(d: float) -> bool:
 				_next()
 		1:
 			if _perf(s, frame_us):
+				s.paused = true          # vessels hold still between placing and capture (hover hit boxes)
 				_build_scene(s)
 				_next()
 		2:
@@ -106,7 +110,7 @@ func _process(d: float) -> bool:
 				_step = 5
 				_t = 0.0
 			else:
-				_hero_to(s, _river + Vector2i(0, 4) if _rdir.x != 0 else _river + Vector2i(4, 0))
+				_hero_to(s, _river + _rdir * (RIVER_RUN / 2) + Vector2i(_rdir.y, _rdir.x) * 3)
 				_next()
 		3:
 			if _t > 2.5:
@@ -233,12 +237,13 @@ func _find_sites(s) -> void:
 func _build_scene(s) -> void:
 	_tr = Transport.new()
 	var r0 := _river if _river.x >= 0 else _home + Vector2i(0, 6)
-	var r1 := r0 + _rdir * maxi(_rlen - 1, 1)
+	var r1 := r0 + _rdir * clampi(_rlen - 1, 1, RIVER_RUN)
 	var sea := _sea if _sea.x >= 0 else _home + Vector2i(0, 8)
 	_ports.dock = _tr.add_port(s, 0, DT.P_DOCK, 0, r1, r1 - Vector2i(_rdir.y, _rdir.x))
 	_ports.dock0 = _tr.add_port(s, 0, DT.P_DOCK, 0, r0, r0)
 	_ports.harbour = _tr.add_port(s, 0, DT.P_HARBOUR, 0, sea + Vector2i(-3, 0), sea + Vector2i(-4, 0))
-	_ports.air = _tr.add_port(s, 0, DT.P_AIRPORT, 0, _home + Vector2i(6, 2), _home + Vector2i(5, 2))
+	var ap := _dry(s, _home + Vector2i(5, 3))
+	_ports.air = _tr.add_port(s, 0, DT.P_AIRPORT, 0, ap, ap)
 	_ports.air2 = _tr.add_port(s, 0, DT.P_AIRPORT, 0, _home + Vector2i(120, -40), _home + Vector2i(119, -40))
 	_v.barge = _mk(0, DT.V_BARGE)
 	_v.barge.hold[Defs.Res.LOGS] = 60
@@ -256,6 +261,18 @@ func _build_scene(s) -> void:
 	_v.sea_plane = _mk(0, DT.V_CARGO_PLANE)
 	VesselLayer.transport_override = _tr
 
+## The nearest dry, passable tile to `t` (spiral, radius 10), else `t`.
+func _dry(s, t: Vector2i) -> Vector2i:
+	for r in range(0, 11):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var p := t + Vector2i(ox, oy)
+				if not _water(s, p.x, p.y) and s.world.passable(posmod(p.x, Defs.WORLD_W), p.y):
+					return p
+	return t
+
 func _mk(pid: int, kind: int) -> Dictionary:
 	var v := Vessel.make(_tr._new_id(), pid, kind, 0, 0, Vector2i.ZERO, 0)
 	_tr.vessels[int(v.id)] = v
@@ -265,7 +282,7 @@ func _mk(pid: int, kind: int) -> Dictionary:
 func _place_all(s) -> void:
 	var now := int(s.tick)
 	var r0 := _river if _river.x >= 0 else _home + Vector2i(0, 6)
-	var r1 := r0 + _rdir * maxi(_rlen - 1, 1)
+	var r1 := r0 + _rdir * clampi(_rlen - 1, 1, RIVER_RUN)
 	var sea := _sea if _sea.x >= 0 else _home + Vector2i(0, 8)
 	_sailing(_v.barge, r0, r1, _ports.dock, now, 0.45)
 	_docked(_v.docked, _ports.dock, Vessel.ST_LOADING)
@@ -324,11 +341,11 @@ func _perf(s, frame_us: int) -> bool:
 		_pf_k = 0
 		_wall.clear()
 		_lay.clear()
-		if _pf >= 4:
+		if _pf >= PERF_WINDOWS:
 			var m0 := _mean(_meds[0])
 			var m50 := _mean(_meds[50])
-			print("VESSEL PERF loss_pct=%.2f (med 0: %.0f us, med 50: %.0f us; shown %d)" % [(m50 / maxf(1.0, m0) - 1.0) * 100.0,
-				m0, m50, int(_layer().shown_count)])
+			print("VESSEL PERF loss_pct=%.2f (med 0: %.0f us, med 50: %.0f us; shown %d; layer share of the 50-frame %.2f%%)" % [
+				(m50 / maxf(1.0, m0) - 1.0) * 100.0, m0, m50, int(_layer().shown_count), _mean(_lmeds) / maxf(1.0, m50) * 100.0])
 			return true
 	return false
 
@@ -364,6 +381,8 @@ func _win_print(n: int) -> void:
 	var med := int(w[w.size() / 2]) if not w.is_empty() else -1
 	var p95 := int(w[int(w.size() * 0.95)]) if not w.is_empty() else -1
 	_meds[n].append(float(med))
+	if n == 50 and not l.is_empty():
+		_lmeds.append(float(l[l.size() / 2]))
 	print("VESSEL PERF n=%d frames=%d med_us=%d p95_us=%d layer_med_us=%d layer_max_us=%d" % [n, w.size(), med, p95,
 		int(l[l.size() / 2]) if not l.is_empty() else -1, int(l[l.size() - 1]) if not l.is_empty() else -1])
 

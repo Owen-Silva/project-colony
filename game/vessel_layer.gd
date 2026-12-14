@@ -280,7 +280,7 @@ func _show(key: int, rec: Dictionary, arrival: bool, ground: Vector2, head: Vect
 			c.ghost.position = ground
 			c.ghost.scale.x = c.face
 			c.sh.position = ground
-	if not c.node.visible:
+	if not c.node.visible or not c.sh.visible:   # a new craft's node starts visible, its shadow hidden
 		c.node.visible = true
 		c.sh.visible = true
 	# a flying plane of mine is already over the fog; the ghost is for what the fog would hide
@@ -437,16 +437,23 @@ func _update_hover() -> void:
 	var vp := get_viewport()
 	var scr := Vector2.ZERO
 	var mp := mouse_local
-	if mouse_local != Vector2.INF:
+	var view := vp.get_visible_rect().size if vp != null else Vector2(1e9, 1e9)   # tests: no viewport
+	var can := mouse_local != Vector2.INF
+	if can:
 		scr = get_global_transform_with_canvas() * mouse_local
-	else:
-		scr = main.mouse_override if main != null and main.mouse_override != null else vp.get_mouse_position()
+	elif main != null and main.mouse_override != null:
+		scr = main.mouse_override
+		can = Rect2(Vector2.ZERO, view).has_point(scr)
+	elif vp != null:
+		scr = vp.get_mouse_position()
+		can = Rect2(Vector2.ZERO, view).has_point(scr)
+	if can and mouse_local == Vector2.INF:
 		mp = get_global_transform_with_canvas().affine_inverse() * scr
 	var hit_key := 0
 	var hit: Craft = null
 	var hit_rank := -INF
-	var fogged: bool = main != null and main.fog_hides_at(scr)
-	if mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr):
+	var fogged: bool = can and main != null and main.fog_hides_at(scr)
+	if can:
 		for key in _live:
 			var c: Craft = _live[key]
 			var flying := c.air and c.alt > 0.0
@@ -485,7 +492,7 @@ func _update_hover() -> void:
 		_hover_layer.visible = on
 	if on and scr != _hover_at:
 		_hover_at = scr
-		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size)
+		_hover_box.position = _hover_pos(scr, _hover_box.size, view)
 
 static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
 	var m := GameTheme.px(2)
