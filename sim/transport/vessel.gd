@@ -175,3 +175,46 @@ static func hold_units(v: Dictionary) -> int:
 
 static func cap_of(v: Dictionary) -> int:
 	return int(DT.vdef(int(v.kind)).get("cap", 0))
+
+# --- Freight manifest (v0.2.3 lane v023-freight1, round 1: the record only; nothing books yet) -----------------------
+## A trip's booked slots, flat [payer, res, crates] triples under "mf" (payer = the econ ledger account that booked).
+## ABSENT when empty, so a vessel that never carried freight saves and hashes exactly as before. Cleared when the trip
+## ends (transport._after_unload); a turned-back trip keeps it. Round 2 bills, refunds and books through this.
+const MF_W := 3
+
+static func manifest(v: Dictionary) -> Array:
+	return v.get("mf", [])
+
+## Slots a crate count takes: whole LOAD_UNIT slots, rounded up.
+static func slots_for(crates: int) -> int:
+	return (maxi(0, crates) + DT.LOAD_UNIT - 1) / DT.LOAD_UNIT
+
+## Slots booked on this trip (each entry rounds up on its own: two 10-crate bookings take 2 slots).
+static func manifest_slots(v: Dictionary) -> int:
+	var mf := manifest(v)
+	var n := 0
+	for i in range(0, mf.size() - MF_W + 1, MF_W):
+		n += slots_for(int(mf[i + 2]))
+	return n
+
+## Free slots left on this trip.
+static func slots_free(v: Dictionary) -> int:
+	return maxi(0, DT.slot_cap(int(v.kind)) - manifest_slots(v))
+
+## Book `crates` of res for payer on this trip. False (nothing changes) when sailing, the good is not one this vessel
+## carries (planes: light goods only), or the slots do not fit.
+static func book(v: Dictionary, payer: int, res: int, crates: int) -> bool:
+	if crates <= 0 or res < 0 or res >= Defs.RES_COUNT or int(v.st) == ST_SAILING:
+		return false
+	if bool(DT.vdef(int(v.kind)).get("light_only", false)) and not DT.is_light(res):
+		return false
+	if slots_for(crates) > slots_free(v):
+		return false
+	var mf: Array = manifest(v).duplicate()
+	mf.append_array([payer, res, crates])
+	v["mf"] = mf
+	return true
+
+## End of a trip: the manifest is spent.
+static func manifest_clear(v: Dictionary) -> void:
+	v.erase("mf")

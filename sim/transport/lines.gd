@@ -101,7 +101,7 @@ static func reason_text(code: int, vkind: int = 0) -> String:
 		R_THEIR_PORT:
 			return "They have no port for that: it goes on foot"
 		R_LIGHT:
-			return "Planes carry light goods only (rations, wool, cloth, parts)"
+			return "Planes carry light goods only (bread, wool, cloth, parts)"
 		R_ABOARD:
 			return "Already aboard"
 		R_MODE:

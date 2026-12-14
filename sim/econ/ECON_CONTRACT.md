@@ -228,6 +228,19 @@ market.price(g) -> int                                  # mills/unit
 market.order(buyer_acct, g, qty, cat) -> int            # units bought now (cat DE.CAT_*); buyer pays seller(s) via ledger
 market.supply_add(seller_acct, g, qty) -> void          # consign units: they stay on offer (seller's property) until sold or withdrawn
 market.supply(g) -> int ; market.offered(seller_acct, g) -> int   # units on offer: all sellers / one seller
+# Freight (lane v023-freight1, round 1: market side only, no money moves). DE.FREIGHT = 21, the 22nd good (service,
+# chain 3): line slots of DE.FREIGHT_SLOT = 20 crates, never stock. order/bid/supply_add refuse it. One national daily
+# price per player; ref_cost[FREIGHT] = crew slot + fuel/wear (or freight_cost) is a HARD floor (no GUARD_LO); the
+# quote holds (no move, no news) while nobody has ever offered or wanted a slot. DE.good_shown(g): false for freight
+# while DE.FREIGHT_SHOWN is false (every screen hides it this round).
+market.freight_price() -> int                           # mills per slot (national)
+Market.freight_slots(crates) -> int                     # static: whole slots, rounded up
+Market.freight_crew_slot(w_lab) -> int                  # static: crew share of a slot at today's labour wage
+market.freight_cost_set(mills)                          # the fleet's real cost per slot (round 2); 0 = the DE guess
+market.freight_line_quote(unit_cost, margin_bp) -> int  # a line's own price: cost x (1 + margin), never above national
+market.freight_offer(seller_acct, slots)                # today's free slots on offer (expire at the day close)
+market.freight_want(slots, cat)                         # a real order wanted slots (demand; unbooked = unmet)
+market.freight_book(seller_acct, slots, cat) -> int     # takes up to slots from that line's offer; caller moves money
 market.withdraw(seller_acct, g, qty) -> int             # take back up to qty unsold units; returns units taken back
 market.bid(buyer_acct, g, qty, cat) -> void             # queue a B2B bid (inputs, construction, gov, export) for slot 2
 market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry)
@@ -354,6 +367,11 @@ has one code path whoever pulls it. The three officials commands themselves are 
   "exch": {...}, "cur": {...}, "fx": {...}, "officials": {...} }
 ```
 
+Market key `"fc"` (lane v023-freight1): `market.freight_cost`, 0 when absent. Forward-only upgrade: a chartered save
+whose market `price` has DE.G_V1 = 21 entries (from before freight) loads with every good-indexed array padded (old
+ids keep their slots: goods are appended), the price ring `ph` re-laid from rows of 21 to rows of 22, and freight
+opened at its base quote (1500 mills/slot, floor 1250) with that quote written into every recorded close. No old
+trip is billed. Unchartered saves have no "econ" key and load unchanged.
 Optional key `"cit"`: `econ.cit_hand` (3.1a), written only after a citizens charter; absent = `{}`.
 Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. Rings are saved as arrays plus a head index.
 No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.

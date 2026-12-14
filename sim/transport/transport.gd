@@ -736,6 +736,7 @@ func _unload(sim, v: Dictionary, now: int) -> void:
 	_after_unload(sim, v, now)
 
 func _after_unload(sim, v: Dictionary, now: int) -> void:
+	Vessel.manifest_clear(v)                   # v023-freight1: the trip is over (no-op without a manifest)
 	if not lines.has(int(v.line)):
 		vessels.erase(int(v.id))
 		version += 1
@@ -921,6 +922,10 @@ func canonical() -> Array:
 			int(v.st), int(v.t0), int(v.t1), int(v.tpt), int(v.hero), int(v.wait), int(v.w0)])
 		a.append_array(v.hold)
 		_pts_in(a, v.pts)
+		if v.has("mf") and not (v.mf as Array).is_empty():
+			a.append(-2)                              # v023-freight1: a booked manifest (never in old worlds)
+			a.append((v.mf as Array).size())
+			a.append_array(v.mf)
 	for r in arrivals:
 		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
 		if r.has("nc"):
@@ -988,6 +993,8 @@ func to_dict() -> Dictionary:
 		vs.append({"id": v.id, "pid": v.pid, "kind": v.kind, "line": v.line, "home": v.home, "at": v.at,
 			"to": v.to, "st": v.st, "t0": v.t0, "t1": v.t1, "pts": _pts_out(v.pts), "tpt": v.tpt,
 			"hold": (v.hold as Array).duplicate(), "hero": v.hero, "wait": v.wait, "w0": v.w0})
+		if v.has("mf") and not (v.mf as Array).is_empty():
+			vs[vs.size() - 1]["mf"] = (v.mf as Array).duplicate()   # v023-freight1: absent when empty (old shape)
 	var ar: Array = []
 	for r in arrivals:
 		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
@@ -1028,6 +1035,9 @@ func from_dict(_sim, d: Dictionary) -> void:
 			"at": int(v.at), "to": int(v.to), "st": int(v.st), "t0": int(v.t0), "t1": int(v.t1),
 			"pts": _pts_back(v.pts), "tpt": int(v.tpt), "hold": _ints(v.hold, Defs.RES_COUNT), "hero": int(v.hero),
 			"wait": int(v.wait), "w0": int(v.w0)}
+		var mf := _ints(v.get("mf", []))
+		if not mf.is_empty() and mf.size() % Vessel.MF_W == 0:
+			vessels[id]["mf"] = mf
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)

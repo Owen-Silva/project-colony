@@ -141,7 +141,17 @@ port.owner (0 public, else family id), line.op (0 public/player, else firm id), 
 
 `BUILDINGS_TRANSPORT` (rows dock / harbour / airport, same shape as Defs.BUILDINGS_S3; lane D adds the bdef fallback),
 `TECH_TRANSPORT` (boatbuilding / seafaring / aviation node rows for sim/tech.gd), `VESSELS` (kind -> name, tpt, cap,
-people, range, deep, air, light_only, cost, port kinds), `LIGHT` (light resource ids), `PORT_OF_BUILDING`.
+people, range, deep, air, light_only, cost, port kinds, crew, fuel_tiles), `LIGHT` (light resource ids),
+`PORT_OF_BUILDING`. Freight helpers (lane v023-freight1, data only this round): `DT.slot_cap(kind)` (cap / LOAD_UNIT:
+barge 6, ship 20, cargo plane 2), `DT.crew_of(kind)` (barge 1, ship 3, plane 2), `DT.trip_fuel(kind, tiles)` (1 per
+fuel_tiles rounded up: barge 60, ship 30, plane 40 = today's FUEL_TILES; only planes burn fuel today).
+
+Trip manifest (lane v023-freight1): `v.mf` = flat [payer_acct, res, crates] triples of booked slots, ABSENT when
+empty (a vessel that never carried freight saves and hashes as before; canonical appends -2, size, triples only when
+present). `Vessel.manifest(v)`, `Vessel.slots_for(crates)`, `Vessel.manifest_slots(v)`, `Vessel.slots_free(v)`,
+`Vessel.book(v, payer, res, crates) -> bool` (refused at sea, light-only planes, or no room),
+`Vessel.manifest_clear(v)` (called at the trip end in `_after_unload`; a turned-back trip keeps it). Nothing books
+yet; round 2 wires payment, refunds and booking. A lost vessel takes its manifest with it (round 2 refunds).
 
 ## 9. Reason codes (sim/transport/lines.gd, `Lines.R_*`; texts by `Lines.reason_text(code, vessel_kind)`)
 
