@@ -160,8 +160,8 @@ func _build_fleet() -> void:
 	ours_fire = _quad(Vector3(0, 0.6, 1.5), _fire_mat(1.2))
 	ours.add_child(ours_fire)
 	ours_bolt = _bolt()
-	_planet(NEW_POS, NEW_R, [P.WATER[0], P.WATER[1], P.WATER[2], P.WATER[3]],
-		[P.LEAF[1], P.LEAF[2], P.GRASS[2], P.GRASS[3]],
+	_planet(NEW_POS, NEW_R, [P.LEAF[1], P.GRASS[1], P.GRASS[2], P.GRASS[3]],
+		[P.WATER[0], P.WATER[1], P.WATER[2], P.WATER[3]],
 		[[Vector3(0.3, 0.5, 0.6), 0.45], [Vector3(-0.4, 0.2, 0.8), 0.35], [Vector3(0.6, -0.2, 0.7), 0.3],
 		[Vector3(-0.1, 0.8, 0.5), 0.3], [Vector3(0.0, -0.5, 0.85), 0.4]])
 	# the victims: every other top-level ship, shuffled; most go dark in s4a, the rest after ours is hit
