@@ -1,0 +1,641 @@
+extends CanvasLayer
+## v0.2.3 lane v023-j1: the Boat lines window. Opened from a finished port's building panel ("Lines" in the Port row,
+## see Row below and ui/colony_hud.gd). Visual only: it reads the sim and sends Commands.line / Commands.line_del
+## through `command` (main._enqueue_ui_command); the sim decides.
+##   From / To      two of my ports (names: kind + number among my ports of that kind, sorted by port id)
+##   Vessel         the vessel kinds the From port can base (DT.VESSELS "ports")
+##   Goods          all goods (or all light goods for planes) or one resource
+##   Way            both ways, there only, back only (dir 2 / 0 / 1)
+##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the same
+##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles. ETA T ticks a leg" (the
+##                  sim's line len and Vessel.leg_ticks = len x tpt), or the sim's own refusal text
+##                  ("%s." % Lines.reason_text(code, v), the very event the sim posts), checked in the sim's order
+##   Open line      Commands.line(tick, a, b, v, res, dir, pts) with the planned waypoints
+##   Your lines     each line: ports, vessels (sailing / docked), the last shipment (freight log) or why it stopped,
+##                  and [Delete] (Commands.line_del)
+## Fits a 320 px wide screen (scale 1) and 393 x 852 (scale 2, 196 art px): the width is min(WIDE, room).
+
+signal command(cmd: Dictionary)
+signal closed
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Contract = preload("res://ui/contract.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
+const AirRoute = preload("res://sim/transport/air_route.gd")
+const Cargo = preload("res://sim/transport/cargo.gd")
+const WATER_ROUTE := "res://sim/transport/water_route.gd"
+
+const WIDE := 230                    # art px on a wide screen
+const MARGIN := 10                   # art px kept free left and right on a narrow one
+const PLAN_USEC := 3000              # planner budget a frame
+const PENDING_TICKS := 60
+const RED := Color(0.62, 0.12, 0.1)
+const DIRS := [2, 0, 1]              # Way picker index -> dir
+
+var root: Control
+var panel: PanelContainer
+var title: Label
+var close_btn: Button
+var grid: GridContainer
+var from_pick: OptionButton
+var to_pick: OptionButton
+var v_pick: OptionButton
+var res_pick: OptionButton
+var dir_pick: OptionButton
+var preview: Label
+var cost_label: Label
+var send_btn: Button
+var list_head: Label
+var list_scroll: ScrollContainer
+var list_box: VBoxContainer
+
+var sim = null
+var pid := 0
+var ports: Array = []                # my port records (sorted by id)
+var vkinds: Array = []               # v_pick index -> vessel kind
+var goods: Array = []                # res_pick index -> res id (-1 = all)
+var code := -1                       # preview: -1 planning / no pick, else a Lines.R_* code
+var route_pts: Array = []            # planned waypoints (Vector2i)
+var route_len := 0
+var eta := 0
+var _plan = null
+var _plan_key := ""
+var _sent_until := -1
+var _sent_lines := 0
+var _list_key := ""
+var _w := WIDE
+
+func _init() -> void:
+	layer = 12
+	root = Control.new()
+	root.name = "LinesPanel"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.35)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "LinesBox"
+	panel.theme_type_variation = &"GamePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 3)
+	panel.add_child(col)
+	var top := HBoxContainer.new()
+	GameTheme.set_sep(top, 3)
+	col.add_child(top)
+	title = _label(top, "Boat lines", 2)
+	title.theme_type_variation = &"PanelTitle"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close_btn = _button(top, "x")
+	close_btn.name = "CloseLines"
+	close_btn.tooltip_text = "Close (Esc)"
+	close_btn.pressed.connect(close)
+	grid = GridContainer.new()
+	grid.columns = 2
+	GameTheme.set_sep(grid, 2)
+	col.add_child(grid)
+	from_pick = _pick("From", "FromPick")
+	to_pick = _pick("To", "ToPick")
+	v_pick = _pick("Vessel", "VesselPick")
+	res_pick = _pick("Goods", "GoodsPick")
+	dir_pick = _pick("Way", "WayPick")
+	from_pick.item_selected.connect(func(_i): _ports_changed(true))
+	to_pick.item_selected.connect(func(_i): _ports_changed(false))
+	v_pick.item_selected.connect(func(_i): _vessel_changed())
+	res_pick.item_selected.connect(func(_i): _restate())
+	dir_pick.item_selected.connect(func(_i): _restate())
+	preview = _label(col, "", 1)
+	preview.name = "RoutePreview"
+	preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cost_label = _label(col, "", 1)
+	cost_label.name = "LineCost"
+	cost_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cost_label.modulate = Color(1, 1, 1, 0.8)
+	send_btn = _button(col, "Open line")
+	send_btn.name = "SendLine"
+	send_btn.pressed.connect(send)
+	col.add_child(HSeparator.new())
+	list_head = _label(col, "Your lines", 1)
+	list_head.name = "LinesHead"
+	list_scroll = ScrollContainer.new()
+	list_scroll.name = "LinesScroll"
+	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(list_scroll)
+	list_box = VBoxContainer.new()
+	list_box.name = "LinesList"
+	GameTheme.set_sep(list_box, 3)
+	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_scroll.add_child(list_box)
+	root.resized.connect(_fit)
+	visible = false
+
+func _label(parent: Node, text: String, k: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, k)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+func _button(parent: Node, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = &"GameButton"
+	GameTheme.set_font(b, 1)
+	parent.add_child(b)
+	return b
+
+func _pick(text: String, nm: String) -> OptionButton:
+	_label(grid, text, 1)
+	var o := OptionButton.new()
+	o.name = nm
+	o.focus_mode = Control.FOCUS_NONE
+	o.clip_text = true               # a long name never widens the window past a phone screen
+	o.fit_to_longest_item = false
+	o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_font(o, 1)
+	grid.add_child(o)
+	return o
+
+# --- names --------------------------------------------------------------------------------------------------------
+
+## "Dock 2": the port kind and its number among the owner's ports of that kind (by port id).
+## (Transport.port_name from lane v023-wire replaces this once it lands.)
+static func port_label(s, port_id: int) -> String:
+	if s == null or s.transport == null:
+		return "?"
+	var p: Dictionary = s.transport.port(port_id)
+	if p.is_empty():
+		return "(gone)"
+	var n := 0
+	for q in s.transport.ports_of(int(p.pid)):
+		if int(q.kind) == int(p.kind):
+			n += 1
+			if int(q.id) == port_id:
+				break
+	return "%s %d" % [String(DT.PORT_NAMES.get(int(p.kind), "Port")), n]
+
+static func vessel_name(vk: int) -> String:
+	return String(DT.vdef(vk).get("name", "Boat"))
+
+static func res_name(r: int) -> String:
+	var s := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "?"
+	return s.capitalize() if s.length() > 0 else s
+
+static func eta_text(ticks: int) -> String:
+	var s := ceili(ticks / float(Defs.TICK_RATE))
+	if s < 60:
+		return "%d s" % s
+	return "%d min %d s" % [s / 60, s % 60]
+
+## The sim's refusal line for `rc` (sim._transport_cmd posts exactly this as the event).
+static func refusal(rc: int, vk: int) -> String:
+	return "%s." % Lines.reason_text(rc, vk)
+
+# --- open / close -------------------------------------------------------------------------------------------------
+
+## Open on port `from_port` (0 = my first port).
+func open(s, from_port: int = 0) -> void:
+	sim = s
+	pid = Contract.me(s)
+	visible = true
+	_fit()
+	_load_ports(from_port)
+	_list_key = ""
+	_refresh_list()
+
+func close() -> void:
+	if not visible:
+		return
+	visible = false
+	_plan = null
+	_plan_key = ""
+	closed.emit()
+
+func _input(ev: InputEvent) -> void:
+	if visible and ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == KEY_ESCAPE:
+		close()
+		get_viewport().set_input_as_handled()
+
+func _fit() -> void:
+	var k := maxf(1.0, GameTheme.ui_scale)
+	var room := int(root.size.x / k) - 2 * MARGIN - 8
+	_w = clampi(room, 120, WIDE)
+	for l in [preview, cost_label, list_head]:
+		GameTheme.set_min(l, Vector2(_w, 0))
+	GameTheme.set_min(grid, Vector2(_w, 0))
+	var h := int(root.size.y / k)
+	GameTheme.set_min(list_scroll, Vector2(_w, clampi(h - 230, 40, 150)))
+	_list_key = ""
+
+func _load_ports(from_port: int) -> void:
+	ports = []
+	if sim != null and sim.transport != null:
+		ports = (sim.transport.ports_of(pid) as Array).duplicate()
+	from_pick.clear()
+	to_pick.clear()
+	var at := 0
+	for i in ports.size():
+		var nm := port_label(sim, int(ports[i].id))
+		from_pick.add_item(nm, i)
+		to_pick.add_item(nm, i)
+		if int(ports[i].id) == from_port:
+			at = i
+	if ports.size() > 0:
+		from_pick.select(at)
+		to_pick.select(1 if at == 0 and ports.size() > 1 else 0)
+	_ports_changed(true)
+
+func _port_at(o: OptionButton) -> Dictionary:
+	var i := o.selected
+	return ports[i] if i >= 0 and i < ports.size() else {}
+
+func _ports_changed(from_changed: bool) -> void:
+	var pa := _port_at(from_pick)
+	var pb := _port_at(to_pick)
+	if from_changed or vkinds.is_empty():
+		var keep := int(vkinds[v_pick.selected]) if v_pick.selected >= 0 and v_pick.selected < vkinds.size() else 0
+		vkinds = []
+		v_pick.clear()
+		if not pa.is_empty():
+			for vk in DT.VESSELS:
+				if (DT.VESSELS[vk].ports as Array).has(int(pa.kind)):
+					vkinds.append(int(vk))
+					v_pick.add_item(vessel_name(int(vk)), vkinds.size() - 1)
+		var at := vkinds.find(keep)
+		if vkinds.size() > 0:
+			v_pick.select(maxi(at, 0))
+		_vessel_changed()
+	var a_n := port_label(sim, int(pa.get("id", 0))) if not pa.is_empty() else "A"
+	var b_n := port_label(sim, int(pb.get("id", 0))) if not pb.is_empty() else "B"
+	var sel := maxi(dir_pick.selected, 0)
+	dir_pick.clear()
+	dir_pick.add_item("Both ways", 0)
+	dir_pick.add_item("%s to %s" % [a_n, b_n], 1)
+	dir_pick.add_item("%s to %s" % [b_n, a_n], 2)
+	dir_pick.select(sel)
+	_restate()
+
+func _vessel_changed() -> void:
+	var vk := vkind()
+	var vd := DT.vdef(vk)
+	var keep := int(goods[res_pick.selected]) if res_pick.selected >= 0 and res_pick.selected < goods.size() else -1
+	goods = []
+	res_pick.clear()
+	if int(vd.get("cap", 0)) <= 0:
+		goods.append(-1)
+		res_pick.add_item("People only", 0)
+	else:
+		var light := bool(vd.get("light_only", false))
+		goods.append(-1)
+		res_pick.add_item("All light goods" if light else "All goods", 0)
+		for r in Defs.RES_COUNT:
+			if light and not DT.is_light(r):
+				continue
+			goods.append(r)
+			res_pick.add_item(res_name(r), goods.size() - 1)
+	res_pick.select(maxi(goods.find(keep), 0))
+	_restate()
+
+func vkind() -> int:
+	return int(vkinds[v_pick.selected]) if v_pick.selected >= 0 and v_pick.selected < vkinds.size() else 0
+
+func res_filter() -> Array:
+	var r := int(goods[res_pick.selected]) if res_pick.selected >= 0 and res_pick.selected < goods.size() else -1
+	return [] if r < 0 else [r]
+
+func dir() -> int:
+	return int(DIRS[dir_pick.selected]) if dir_pick.selected >= 0 and dir_pick.selected < DIRS.size() else 2
+
+# --- the preview: the sim's own checks, in its order (transport._apply_line) ----------------------------------------
+
+func _restate() -> void:
+	code = -1
+	route_pts = []
+	route_len = 0
+	eta = 0
+	var pa := _port_at(from_pick)
+	var pb := _port_at(to_pick)
+	var vk := vkind()
+	var vd := DT.vdef(vk)
+	cost_label.text = ""
+	if sim == null or sim.transport == null or ports.size() < 2:
+		_plan = null
+		_plan_key = ""
+		preview.text = "Build a second port to open a line."
+		preview.remove_theme_color_override("font_color")
+		_send_state()
+		return
+	if not vd.is_empty():
+		var parts: Array = []
+		for e in vd.get("cost", []):
+			parts.append("%d %s" % [int(e[1]), String(Defs.RES_NAMES[int(e[0])])])
+		cost_label.text = "Builds a %s: %s" % [vessel_name(vk).to_lower(), ", ".join(parts)]
+	var rc := _precheck(pa, pb, vk, vd)
+	if rc == Lines.R_OK:
+		if bool(vd.get("air", false)):
+			_plan = null
+			_plan_key = ""
+			route_pts = AirRoute.route(pa.berth, pb.berth)
+			rc = Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
+		else:
+			var key := "%d:%d:%d" % [int(pa.id), int(pb.id), vk]
+			if key != _plan_key or _plan == null:
+				_plan_key = key
+				_plan = load(WATER_ROUTE).new(sim.world, pa.berth, pb.berth, bool(vd.get("deep", false)), int(vd.get("range", 0)))
+			if not _plan.done:
+				preview.text = "Planning the water route..."
+				preview.remove_theme_color_override("font_color")
+				_send_state()
+				return
+			if int(_plan.reason) != 0:
+				rc = int(_plan.reason)           # water_route R_* 1..5 are the same numbers as Lines.R_*
+			else:
+				route_pts = (_plan.result as Array).duplicate()
+				rc = Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
+		if rc == Lines.R_OK and not _affords(vd):
+			rc = Lines.R_COST
+	else:
+		_plan = null
+		_plan_key = ""
+	code = rc
+	if rc == Lines.R_OK:
+		route_len = Vessel.route_len(route_pts)
+		eta = route_len * int(vd.get("tpt", 10))
+		preview.text = "Route %d tiles. ETA %d ticks a leg (%s)." % [route_len, eta, eta_text(eta)]
+		preview.remove_theme_color_override("font_color")
+	else:
+		preview.text = refusal(rc, vk)
+		preview.add_theme_color_override("font_color", RED)
+	_send_state()
+
+func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
+	if pa.is_empty() or pb.is_empty():
+		return Lines.R_NO_PORT
+	if int(pa.pid) != pid or int(pb.pid) != pid:
+		return Lines.R_NOT_YOURS
+	if int(pa.id) == int(pb.id):
+		return Lines.R_SAME
+	if vd.is_empty():
+		return Lines.R_KIND
+	var pk: Array = vd.get("ports", [])
+	if not pk.has(int(pa.kind)) or not pk.has(int(pb.kind)):
+		return Lines.R_KIND
+	if sim.transport.lines_of(pid).size() >= DT.MAX_LINES:
+		return Lines.R_LINES
+	var home: Dictionary = pb if dir() == 1 else pa
+	var based := 0
+	for v in sim.transport.vessels_of(pid):
+		if int(v.home) == int(home.id):
+			based += 1
+	if based + 1 > int(home.berths):
+		return Lines.R_BERTHS
+	return Lines.R_OK
+
+func _affords(vd: Dictionary) -> bool:
+	var c = Cargo.col(sim, pid)
+	for e in vd.get("cost", []):
+		if Cargo.stock_free(c, int(e[0])) < int(e[1]):
+			return false
+	return true
+
+func _send_state() -> void:
+	var pending: bool = sim != null and _sent_until >= 0 and int(sim.tick) < _sent_until
+	send_btn.disabled = code != Lines.R_OK or pending
+	send_btn.text = "Opening..." if pending else "Open line"
+
+## The command Open line sends now ({} when the preview refuses).
+func build_cmd() -> Dictionary:
+	var pa := _port_at(from_pick)
+	var pb := _port_at(to_pick)
+	if pa.is_empty() or pb.is_empty() or sim == null:
+		return {}
+	var pts: Array = []
+	if not bool(DT.vdef(vkind()).get("air", false)):
+		for t in route_pts:
+			pts.append([int(t.x), int(t.y)])
+	return Commands.line(int(sim.tick), int(pa.id), int(pb.id), vkind(), res_filter(), dir(), pts)
+
+func send() -> void:
+	if code != Lines.R_OK or send_btn.disabled:
+		return
+	var cmd := build_cmd()
+	if cmd.is_empty():
+		return
+	_sent_lines = sim.transport.lines_of(pid).size()
+	_sent_until = int(sim.tick) + PENDING_TICKS
+	command.emit(cmd)
+	_send_state()
+
+func delete_line(id: int) -> void:
+	if sim == null:
+		return
+	command.emit(Commands.line_del(int(sim.tick), id))
+
+# --- the list -----------------------------------------------------------------------------------------------------
+
+func _process(_dt: float) -> void:
+	if not visible or sim == null:
+		return
+	if _plan != null and not _plan.done:
+		_plan.step(PLAN_USEC)
+		if _plan.done:
+			_restate()
+	if _sent_until >= 0 and (int(sim.tick) >= _sent_until or sim.transport.lines_of(pid).size() != _sent_lines):
+		_sent_until = -1
+		_restate()                        # berths, line count and stock moved
+	_refresh_list()
+
+func line_text(l: Dictionary) -> String:
+	var a := port_label(sim, int(l.a))
+	var b := port_label(sim, int(l.b))
+	var arrow := " <> " if int(l.dir) == 2 else (" > " if int(l.dir) == 0 else " < ")
+	var vk := int(l.v)
+	var sail := 0
+	var dock := 0
+	for v in sim.transport.vessels_of(pid):
+		if int(v.line) != int(l.id):
+			continue
+		if int(v.st) == Vessel.ST_SAILING:
+			sail += 1
+		else:
+			dock += 1
+	var n := sail + dock
+	var what := "all goods"
+	if (l.res as Array).size() > 0:
+		var names: Array = []
+		for r in l.res:
+			names.append(String(Defs.RES_NAMES[int(r)]))
+		what = ", ".join(names)
+	elif int(DT.vdef(vk).get("cap", 0)) <= 0:
+		what = "people"
+	var t := "%s%s%s\n%d %s%s (%d sailing, %d docked), %s. %d tiles." % [a, arrow, b, n, vessel_name(vk).to_lower(),
+		"" if n == 1 else "s", sail, dock, what, int(l.len)]
+	if int(l.state) != Lines.ST_OK:
+		t += "\nStopped: " + refusal(int(l.reason), vk)
+	else:
+		var last := {}
+		for f in sim.transport.freight:
+			if int(f.line) == int(l.id):
+				last = f
+		if last.is_empty():
+			t += "\nNo shipment yet."
+		else:
+			t += "\nLast shipment: %d goods, %s ago." % [int(last.units), eta_text(maxi(0, int(sim.tick) - int(last.tick)))]
+	return t
+
+func _refresh_list() -> void:
+	if sim == null or sim.transport == null:
+		return
+	var key := "%d:%d:%d:%d" % [int(sim.transport.version), sim.transport.freight.size(), _w, int(sim.tick) / Defs.TICK_RATE]
+	if key == _list_key:
+		return
+	_list_key = key
+	var lines: Array = sim.transport.lines_of(pid)
+	list_head.text = "Your lines (%d)" % lines.size() if lines.size() > 0 else "Your lines: none yet"
+	var want := lines.size()
+	while list_box.get_child_count() > want:
+		var ch := list_box.get_child(list_box.get_child_count() - 1)
+		list_box.remove_child(ch)
+		ch.queue_free()
+	while list_box.get_child_count() < want:
+		var row := VBoxContainer.new()
+		GameTheme.set_sep(row, 1)
+		var l := _label(row, "", 1)
+		l.name = "Text"
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var del := _button(row, "Delete line")
+		del.name = "Delete"
+		del.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var r := row
+		del.pressed.connect(func(): delete_line(int(r.get_meta(&"line", 0))))
+		list_box.add_child(row)
+	for i in want:
+		var row: VBoxContainer = list_box.get_child(i)
+		var l: Dictionary = lines[i]
+		row.name = "Line_%d" % int(l.id)
+		row.set_meta(&"line", int(l.id))
+		var lab: Label = row.get_node("Text")
+		lab.text = line_text(l)
+		GameTheme.set_min(lab, Vector2(_w - 8, 0))
+		if int(l.state) != Lines.ST_OK:
+			lab.add_theme_color_override("font_color", RED)
+		else:
+			lab.remove_theme_color_override("font_color")
+	list_scroll.visible = want > 0
+
+# --- the hook in the building panel ---------------------------------------------------------------------------------
+
+## ui/colony_hud.gd: `ports_row = LinesPanel.hook(self, v)` in _build_panel, `ports_row.show_building(sim, id)` in
+## show_building. A finished port of mine shows "Dock 1: 2 lines" and [Lines] [Board]; other buildings hide it.
+static func hook(hud: Node, parent: Node) -> Row:
+	var r := Row.new()
+	r.hud = hud
+	parent.add_child(r)
+	r.command.connect(func(cmd: Dictionary): hud.command.emit(cmd))
+	return r
+
+class Row extends VBoxContainer:
+	signal command(cmd: Dictionary)
+	const GT = preload("res://ui/game_theme.gd")
+	const C = preload("res://ui/contract.gd")
+	const LINES_PATH := "res://ui/transport/lines_panel.gd"      # loaded at run time: no preload cycle
+	const BOARD_PATH := "res://ui/transport/board_panel.gd"
+	var hud: Node
+	var info: Label
+	var lines_btn: Button
+	var board_btn: Button
+	var lines_win = null
+	var board_win = null
+	var building_id := -1
+	var port_id := 0
+	var _sim = null
+
+	func _init() -> void:
+		name = "PortRow"
+		GT.set_sep(self, 2)
+		info = Label.new()
+		info.name = "PortInfo"
+		GT.set_font(info, 1)
+		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(info)
+		var h := HBoxContainer.new()
+		GT.set_sep(h, 3)
+		add_child(h)
+		lines_btn = _btn(h, "Lines", "OpenLines")
+		lines_btn.tooltip_text = "Open, see and delete boat lines from this port"
+		lines_btn.pressed.connect(open_lines)
+		board_btn = _btn(h, "Board", "OpenBoard")
+		board_btn.tooltip_text = "Your hero takes a boat from here"
+		board_btn.pressed.connect(open_board)
+		visible = false
+
+	func _btn(parent: Node, text: String, nm: String) -> Button:
+		var b := Button.new()
+		b.name = nm
+		b.text = text
+		b.focus_mode = Control.FOCUS_NONE
+		b.theme_type_variation = &"GameButton"
+	b.theme_type_variation = &"GameButton"
+		GT.set_font(b, 1)
+		parent.add_child(b)
+		return b
+
+	func show_building(s, id: int) -> void:
+		_sim = s
+		building_id = id
+		port_id = 0
+		if s != null and s.transport != null:
+			port_id = int(s.transport.port_of_building(id))
+		var me: int = C.me(s) if s != null else 0
+		var p: Dictionary = s.transport.port(port_id) if port_id > 0 else {}
+		if p.is_empty() or int(p.pid) != me:
+			visible = false
+			port_id = 0
+			return
+		visible = true
+		var n := 0
+		for l in s.transport.lines_of(me):
+			if int(l.a) == port_id or int(l.b) == port_id:
+				n += 1
+		var t := "%s: %d line%s" % [load(LINES_PATH).port_label(s, port_id), n, "" if n == 1 else "s"]
+		if info.text != t:
+			info.text = t
+
+	func _win_parent() -> Node:
+		return hud if hud != null else self
+
+	func open_lines() -> void:
+		if port_id <= 0:
+			return
+		if lines_win == null:
+			lines_win = load(LINES_PATH).new()
+			lines_win.name = "LinesWindow"
+			_win_parent().add_child(lines_win)
+			lines_win.command.connect(func(cmd: Dictionary): command.emit(cmd))
+		lines_win.open(_sim, port_id)
+
+	func open_board() -> void:
+		if port_id <= 0:
+			return
+		if board_win == null:
+			board_win = load(BOARD_PATH).new()
+			board_win.name = "BoardWindow"
+			_win_parent().add_child(board_win)
+			board_win.command.connect(func(cmd: Dictionary): command.emit(cmd))
+		board_win.open(_sim, port_id)

@@ -29,6 +29,7 @@ const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ pl
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
+const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: who works here (citizens worlds)
@@ -137,6 +138,7 @@ var _upgrade: Button                 # v0.2.2: a finished bridge's "Upgrade to .
 var _upgrade_id := 0
 var _upgrade_sim = null
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
+var ports_row                        # v0.2.3 j1: LinesPanel.Row (finished ports of mine only)
 var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
 var rent_store: Button               # lane v022-storage: "Rent out spare space" on a public store (jobs on, before the charter)
 var _rent_id := 0                    # the store rent_store acts on
@@ -1081,6 +1083,7 @@ func _build_panel() -> void:
 	charter = CharterPanel.new()
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	ports_row = LinesPanel.hook(self, v)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
 	rent_store.visible = false
@@ -1225,6 +1228,7 @@ func show_building(sim, id: int) -> void:
 	else:
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
 		charter.refresh(sim)
+	ports_row.show_building(sim, id)
 	if not b.done:
 		auto.visible = false
 	panel.visible = true
