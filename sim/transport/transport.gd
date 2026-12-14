@@ -1,0 +1,1003 @@
+extends RefCounted
+## v0.2.2 transport core (lane v022-tr-core): ports (dock / harbour / airport), lines, vessels (barge / cargo ship /
+## cargo plane / passenger plane), outpost buffers, migrant ships, ship letters and the firms seam. Frozen call list:
+## sim/transport/API.md. Letters pattern: the object is null until the first port, an empty one is neither saved nor
+## hashed, and step() runs only when tick >= next_due (it touches only the vessels that are due).
+## Integers only; vessels move analytically (Vessel.sub_of / pos_of from t0 + their own leg polyline), so a save holds
+## everything needed to put them back exactly.
+
+const Defs = preload("res://sim/defs.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const Cargo = preload("res://sim/transport/cargo.gd")
+const AirRoute = preload("res://sim/transport/air_route.gd")
+
+const FAR := Vessel.FAR
+const VIEW_CAP := 256
+const LAND_R := 12               # a lost vessel's hero lands on the nearest land tile within this many tiles
+const WATER_ROUTE_PATH := "res://sim/transport/water_route.gd"
+
+var next_id := 1
+var next_due: int = FAR
+var version := 0
+var last_reason := 0
+var ports := {}                  # id -> port record (API.md 2)
+var lines := {}                  # id -> line record (API.md 4)
+var vessels := {}                # id -> vessel record (API.md 4)
+var arrivals: Array = []         # migrant ships coming in: {id, pid, n, port, tile, t1}
+var freight: Array = []          # delivered-freight log (firms seam)
+var fseq := 0                    # last freight seq handed out
+var chk_at: int = FAR            # next line re-validation tick (RECHECK)
+var lost: Array = Defs.zeros()   # goods that had nowhere to go (a port destroyed with storage full)
+var burned := 0                  # fuel planes burned (conservation: stock + buffers + holds + lost + burned)
+var water = null                 # the water validator seam (validate + length_of); tests replace it
+var _sim_ev: Array = []
+var _view_ev: Array = []
+
+func _init() -> void:
+	if ResourceLoader.exists(WATER_ROUTE_PATH):
+		water = load(WATER_ROUTE_PATH)
+	else:
+		water = Lines.LegWater.new()
+
+func has_state() -> bool:
+	return not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() or not arrivals.is_empty() \
+		or not freight.is_empty()
+
+# ---------------------------------------------------------------------------------------------------- helpers
+
+func _new_id() -> int:
+	var i := next_id
+	next_id += 1
+	return i
+
+func _now(sim) -> int:
+	return int(sim.tick)
+
+func _view(e: Dictionary) -> void:
+	_view_ev.append(e)
+	if _view_ev.size() > VIEW_CAP:
+		_view_ev.remove_at(0)
+
+func take_sim_events() -> Array:
+	var a := _sim_ev
+	_sim_ev = []
+	return a
+
+func take_view_events() -> Array:
+	var a := _view_ev
+	_view_ev = []
+	return a
+
+func _sorted(d: Dictionary) -> Array:
+	var k := d.keys()
+	k.sort()
+	return k
+
+## The other end of a line from port `at`.
+static func _other(l: Dictionary, at: int) -> int:
+	return int(l.b) if at == int(l.a) else int(l.a)
+
+## Does port `at` load goods on this line? (a one-way line loads only at its home end)
+static func _loads_at(l: Dictionary, at: int) -> bool:
+	var d := int(l.dir)
+	if d == 2:
+		return true
+	return at == (int(l.b) if d == 1 else int(l.a))
+
+static func _home_of(l: Dictionary) -> int:
+	return int(l.b) if int(l.dir) == 1 else int(l.a)
+
+func _based_at(port_id: int) -> int:
+	var n := 0
+	for id in vessels:
+		if int(vessels[id].home) == port_id:
+			n += 1
+	return n
+
+func _refresh_due() -> void:
+	var due: int = FAR
+	var sailing := false
+	for id in vessels:
+		var v: Dictionary = vessels[id]
+		due = mini(due, int(v.t1))
+		if int(v.st) == Vessel.ST_SAILING:
+			sailing = true
+	for a in arrivals:
+		due = mini(due, int(a.t1))
+	var blocked := false
+	for id in lines:
+		if int(lines[id].state) != Lines.ST_OK:
+			blocked = true
+			break
+	if not (sailing or blocked):
+		chk_at = FAR
+	next_due = mini(due, chk_at)
+
+## Lines need watching (a vessel left, a line blocked): the next RECHECK multiple after `now`.
+func _arm_check(now: int) -> void:
+	if chk_at >= FAR:
+		chk_at = (now / DT.RECHECK + 1) * DT.RECHECK
+
+# ---------------------------------------------------------------------------------------------------- ports
+
+func add_port(sim, pid: int, kind: int, bid: int, berth: Vector2i, land: Vector2i, owner := 0, stock_side := true) -> int:
+	var id := _new_id()
+	ports[id] = {"id": id, "pid": pid, "kind": kind, "bid": bid, "berth": berth, "land": land, "owner": owner,
+		"side": 1 if stock_side else 0, "buf": Defs.zeros(), "cap": int(DT.PORT_BUF.get(kind, 0)),
+		"berths": int(DT.PORT_BERTHS.get(kind, 0))}
+	version += 1
+	_refresh_due()
+	return id
+
+func port(port_id: int) -> Dictionary:
+	return ports.get(port_id, {})
+
+func port_of_building(bid: int) -> int:
+	for id in ports:
+		if int(ports[id].bid) == bid:
+			return int(id)
+	return 0
+
+func ports_of(pid: int) -> Array:
+	var out: Array = []
+	for id in _sorted(ports):
+		if int(ports[id].pid) == pid:
+			out.append(ports[id])
+	return out
+
+func set_port_owner(port_id: int, owner: int) -> void:
+	if ports.has(port_id):
+		ports[port_id].owner = owner
+		version += 1
+
+func set_port_stock_side(port_id: int, on: bool) -> void:
+	if ports.has(port_id):
+		ports[port_id].side = 1 if on else 0
+		version += 1
+
+## Placement helper: any tile in or edge-adjacent to the footprint is a bridge deck (world.decks, read guardedly).
+static func touches_deck(world, pos: Vector2i, size: Vector2i) -> bool:
+	if world == null:
+		return false
+	var decks = world.get("decks")
+	if typeof(decks) != TYPE_DICTIONARY or decks.is_empty():
+		return false
+	for y in range(pos.y - 1, pos.y + size.y + 1):
+		for x in range(pos.x - 1, pos.x + size.x + 1):
+			var cx := x < pos.x or x >= pos.x + size.x
+			var cy := y < pos.y or y >= pos.y + size.y
+			if cx and cy:
+				continue           # corners are not edge-adjacent
+			var wx := posmod(x, Defs.WORLD_W)
+			if decks.has(Defs.tkey(wx, y)) or decks.has(Vector2i(wx, y)):
+				return true
+	return false
+
+func remove_port(sim, bid: int) -> void:
+	var pid_ := port_of_building(bid)
+	if pid_ == 0:
+		return
+	var p: Dictionary = ports[pid_]
+	var now := _now(sim)
+	Cargo.to_stock(sim, int(p.pid), p.buf, lost)
+	var dead_lines := {}
+	for lid in lines:
+		var l: Dictionary = lines[lid]
+		if int(l.a) == pid_ or int(l.b) == pid_:
+			dead_lines[int(lid)] = true
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		var on_dead := dead_lines.has(int(v.line))
+		var mine := on_dead or int(v.at) == pid_ or int(v.to) == pid_ or int(v.home) == pid_
+		if not mine:
+			continue
+		var at := int(v.at)
+		if at != 0 and at != pid_ and ports.has(at):
+			_unload_and_remove(sim, v, ports[at])          # idle at the far end: unload there, removed
+		else:
+			_lose(sim, v, now)                              # docked here or underway: lost
+	for lid in dead_lines:
+		lines.erase(lid)
+	ports.erase(pid_)
+	version += 1
+	_refresh_due()
+
+## A vessel lost (its port destroyed): hold back to stock, a hero aboard lands nearby.
+func _lose(sim, v: Dictionary, now: int) -> void:
+	Cargo.to_stock(sim, int(v.pid), v.hold, lost)
+	if int(v.hero) != 0:
+		var at := Vessel.tile_of(v, now)
+		var land := _land_near(sim, at)
+		if land.x < 0:
+			var h: Dictionary = ports.get(int(v.home), {})
+			land = h.land if not h.is_empty() else at
+		_sim_ev.append({"k": "hero_land", "pid": int(v.hero) - 1, "tile": land})
+		v.hero = 0
+	_view({"k": "lost", "v": int(v.id), "tick": now})
+	vessels.erase(int(v.id))
+
+## Unload a docked vessel at port p (leftovers to stock or lost), its hero lands on the port, the vessel is removed.
+func _unload_and_remove(sim, v: Dictionary, p: Dictionary) -> void:
+	var n := Cargo.put(sim, p, v.hold)
+	if n > 0:
+		_log_freight(sim, v, n)
+	Cargo.to_stock(sim, int(p.pid), v.hold, lost)
+	if int(v.hero) != 0:
+		_sim_ev.append({"k": "hero_land", "pid": int(v.hero) - 1, "tile": p.land})
+		v.hero = 0
+	_view({"k": "lost", "v": int(v.id), "tick": int(sim.tick)})
+	vessels.erase(int(v.id))
+
+## Nearest non-water tile within LAND_R (ring by ring, fixed scan order), else (-1, -1). terrain_peek only.
+func _land_near(sim, at: Vector2i) -> Vector2i:
+	var w = sim.world
+	if w == null:
+		return Vector2i(-1, -1)
+	for r in LAND_R + 1:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var y := at.y + dy
+				if y < 0 or y >= Defs.WORLD_H:
+					continue
+				var x := posmod(at.x + dx, Defs.WORLD_W)
+				if int(w.terrain_peek(x, y)) != Defs.Terrain.WATER:
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+# ---------------------------------------------------------------------------------------------------- lines
+
+func line(line_id: int) -> Dictionary:
+	return lines.get(line_id, {})
+
+func lines_of(pid: int) -> Array:
+	var out: Array = []
+	for id in _sorted(lines):
+		if int(lines[id].pid) == pid:
+			out.append(lines[id])
+	return out
+
+func vessel(id: int) -> Dictionary:
+	return vessels.get(id, {})
+
+func vessels_of(pid: int) -> Array:
+	var out: Array = []
+	for id in _sorted(vessels):
+		if int(vessels[id].pid) == pid:
+			out.append(vessels[id])
+	return out
+
+func buffer_of(port_id: int) -> Array:
+	return ports[port_id].buf if ports.has(port_id) else Defs.zeros()
+
+func hold_units(v: Dictionary) -> int:
+	return Vessel.hold_units(v)
+
+func hero_aboard(pid: int) -> int:
+	for id in vessels:
+		if int(vessels[id].hero) == pid + 1:
+			return int(id)
+	return 0
+
+## Re-validate a line now: ports present, port kinds, route (water seam / air range). 0 = ok.
+func line_check(sim, line_id: int) -> int:
+	if not lines.has(line_id):
+		return Lines.R_NO_LINE
+	var l: Dictionary = lines[line_id]
+	if not ports.has(int(l.a)) or not ports.has(int(l.b)):
+		return Lines.R_NO_PORT
+	var pk: Array = DT.vdef(int(l.v)).get("ports", [])
+	if not pk.has(int(ports[int(l.a)].kind)) or not pk.has(int(ports[int(l.b)].kind)):
+		return Lines.R_KIND
+	return Lines.check_route(sim.world, water, int(l.v), l.pts)
+
+func apply_line(sim, p: int, cmd: Dictionary) -> int:
+	last_reason = _apply_line(sim, p, cmd)
+	return last_reason
+
+func _apply_line(sim, p: int, cmd: Dictionary) -> int:
+	var a := int(cmd.get("a", 0))
+	var b := int(cmd.get("b", 0))
+	if not ports.has(a) or not ports.has(b):
+		return Lines.R_NO_PORT
+	var pa: Dictionary = ports[a]
+	var pb: Dictionary = ports[b]
+	if int(pa.pid) != p or int(pb.pid) != p:
+		return Lines.R_NOT_YOURS
+	if a == b:
+		return Lines.R_SAME
+	var vk := int(cmd.get("v", 0))
+	var vd := DT.vdef(vk)
+	if vd.is_empty():
+		return Lines.R_KIND
+	var pk: Array = vd.get("ports", [])
+	if not pk.has(int(pa.kind)) or not pk.has(int(pb.kind)):
+		return Lines.R_KIND
+	if lines_of(p).size() >= DT.MAX_LINES:
+		return Lines.R_LINES
+	var dir := int(cmd.get("dir", 0))
+	if dir < 0 or dir > 2:
+		return Lines.R_TAMPERED
+	var res: Array = []
+	var raw_res = cmd.get("res", [])
+	if typeof(raw_res) != TYPE_ARRAY or raw_res.size() > Defs.RES_COUNT:
+		return Lines.R_TAMPERED
+	for r in raw_res:
+		if typeof(r) != TYPE_INT and typeof(r) != TYPE_FLOAT:
+			return Lines.R_TAMPERED
+		var ri := int(r)
+		if ri < 0 or ri >= Defs.RES_COUNT:
+			return Lines.R_TAMPERED
+		if bool(vd.get("light_only", false)) and not DT.is_light(ri):
+			return Lines.R_LIGHT
+		if not res.has(ri):
+			res.append(ri)
+	res.sort()
+	var n := int(cmd.get("n", 1))
+	var home := b if dir == 1 else a
+	if n < 1 or _based_at(home) + n > int(ports[home].berths):
+		return Lines.R_BERTHS
+	var pts: Array
+	if bool(vd.get("air", false)):
+		pts = AirRoute.route(pa.berth, pb.berth)
+	else:
+		pts = Lines.pts_from_cmd(cmd.get("pts", []))
+		if pts.size() < 2 or pts[0] != pa.berth or pts[pts.size() - 1] != pb.berth:
+			return Lines.R_TAMPERED
+	var rc := Lines.check_route(sim.world, water, vk, pts)
+	if rc != Lines.R_OK:
+		return rc
+	if not Cargo.pay(sim, p, vd.get("cost", []), n):
+		return Lines.R_COST
+	var id := _new_id()
+	var l := Lines.make(id, p, a, b, vk, res, dir, pts, int(cmd.get("op", 0)))
+	l.erase("chk")
+	lines[id] = l
+	for i in n:
+		_spawn(sim, l, home)
+	version += 1
+	_refresh_due()
+	return Lines.R_OK
+
+func _spawn(sim, l: Dictionary, home: int) -> Dictionary:
+	var now := _now(sim)
+	var v := Vessel.make(_new_id(), int(l.pid), int(l.v), int(l.id), home, ports[home].berth, now)
+	v.t1 = now + 1           # looks for cargo on the next tick
+	vessels[int(v.id)] = v
+	return v
+
+func apply_vessel(sim, p: int, cmd: Dictionary) -> int:
+	last_reason = _apply_vessel(sim, p, cmd)
+	return last_reason
+
+func _apply_vessel(sim, p: int, cmd: Dictionary) -> int:
+	var lid := int(cmd.get("line", 0))
+	if not lines.has(lid):
+		return Lines.R_NO_LINE
+	var l: Dictionary = lines[lid]
+	if int(l.pid) != p:
+		return Lines.R_NOT_YOURS
+	var home := _home_of(l)
+	if not ports.has(home):
+		return Lines.R_NO_PORT
+	if _based_at(home) + 1 > int(ports[home].berths):
+		return Lines.R_BERTHS
+	if not Cargo.pay(sim, p, DT.vdef(int(l.v)).get("cost", []), 1):
+		return Lines.R_COST
+	_spawn(sim, l, home)
+	version += 1
+	_refresh_due()
+	return Lines.R_OK
+
+func apply_line_del(sim, p: int, cmd: Dictionary) -> int:
+	var lid := int(cmd.get("line", 0))
+	if not lines.has(lid):
+		last_reason = Lines.R_NO_LINE
+		return last_reason
+	if int(lines[lid].pid) != p:
+		last_reason = Lines.R_NOT_YOURS
+		return last_reason
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if int(v.line) != lid:
+			continue
+		if int(v.st) == Vessel.ST_SAILING:
+			v.line = 0                                 # finishes the leg, unloads, then goes
+		elif ports.has(int(v.at)):
+			_unload_and_remove(sim, v, ports[int(v.at)])
+	lines.erase(lid)
+	version += 1
+	_refresh_due()
+	last_reason = Lines.R_OK
+	return last_reason
+
+func set_line_operator(line_id: int, op: int) -> void:
+	if lines.has(line_id):
+		lines[line_id].op = op
+		version += 1
+
+func set_line_rate(line_id: int, rate: int) -> void:
+	if lines.has(line_id):
+		lines[line_id].rate = maxi(0, rate)
+		version += 1
+
+func freight_quote(line_id: int, units: int) -> int:
+	if not lines.has(line_id) or units <= 0:
+		return 0
+	var l: Dictionary = lines[line_id]
+	var u := (units + DT.LOAD_UNIT - 1) / DT.LOAD_UNIT
+	var fee := int(l.rate) * u
+	for e in [int(l.a), int(l.b)]:
+		if ports.has(e) and int(ports[e].owner) != 0:
+			fee += DT.PORT_FEE * u
+	return fee
+
+func freight_trim(upto_seq: int) -> void:
+	var keep: Array = []
+	for f in freight:
+		if int(f.seq) > upto_seq:
+			keep.append(f)
+	freight = keep
+
+func _log_freight(sim, v: Dictionary, units: int) -> void:
+	var lid := int(v.line)
+	var op := int(lines[lid].op) if lines.has(lid) else 0
+	fseq += 1
+	freight.append({"seq": fseq, "line": lid, "op": op, "pid": int(v.pid), "units": units,
+		"fee": freight_quote(lid, units), "tick": int(sim.tick)})
+
+# ---------------------------------------------------------------------------------------------------- hero
+
+func apply_board(sim, p: int, cmd: Dictionary, hero_tile: Vector2i) -> int:
+	last_reason = _apply_board(sim, p, cmd, hero_tile)
+	return last_reason
+
+func _apply_board(sim, p: int, cmd: Dictionary, hero_tile: Vector2i) -> int:
+	var at := int(cmd.get("port", 0))
+	var to := int(cmd.get("to", 0))
+	if not ports.has(at) or not ports.has(to):
+		return Lines.R_NO_PORT
+	var pp: Dictionary = ports[at]
+	if int(pp.pid) != p:
+		return Lines.R_NOT_YOURS
+	if hero_aboard(p) != 0:
+		return Lines.R_ABOARD
+	if Vessel.leg_len(hero_tile, pp.land) > DT.BOARD_R and Vessel.leg_len(hero_tile, pp.berth) > DT.BOARD_R:
+		return Lines.R_HERO_FAR
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if int(v.pid) != p or int(v.at) != at or int(v.hero) != 0 or int(v.st) == Vessel.ST_SAILING:
+			continue
+		if not lines.has(int(v.line)) or int(lines[int(v.line)].state) != Lines.ST_OK:
+			continue
+		var l: Dictionary = lines[int(v.line)]
+		if _other(l, at) != to or int(DT.vdef(int(v.kind)).get("people", 0)) <= 0:
+			continue
+		v.hero = p + 1
+		_sim_ev.append({"k": "hero_board", "pid": p, "v": int(v.id)})
+		if int(v.st) == Vessel.ST_SLEEPING:
+			v.t1 = _now(sim) + 1
+		version += 1
+		_refresh_due()
+		return Lines.R_OK
+	return Lines.R_NO_VESSEL
+
+# ---------------------------------------------------------------------------------------------------- letters
+
+static func letter_ticks(mode: int, pts: Array) -> int:
+	return Vessel.route_len(pts) * int(DT.LETTER_TPT.get(mode, 10))
+
+func _first_port(pid: int, kinds: Array) -> int:
+	for id in _sorted(ports):
+		var p: Dictionary = ports[id]
+		if int(p.pid) == pid and kinds.has(int(p.kind)):
+			return int(id)
+	return 0
+
+func _letter(sim, from: int, to: int, mode: int, n: int, raw_pts) -> Dictionary:
+	var out := {"ok": false, "reason": 0, "from_port": 0, "to_port": 0, "ticks": 0, "cap": int(DT.GIFT_CAP.get(mode, 0))}
+	if not DT.MODE_VESSEL.has(mode):
+		out.reason = Lines.R_MODE
+		return out
+	var kinds := DT.mode_ports(mode)
+	var fp := _first_port(from, kinds)
+	if fp == 0:
+		out.reason = Lines.R_NO_PORT
+		return out
+	var tp := _first_port(to, kinds)
+	if tp == 0:
+		out.reason = Lines.R_THEIR_PORT
+		return out
+	out.from_port = fp
+	out.to_port = tp
+	if n < 0 or n > int(out.cap):
+		out.reason = Lines.R_GIFT
+		return out
+	var vk := int(DT.MODE_VESSEL[mode])
+	var pts: Array
+	if mode == DT.M_PLANE:
+		pts = AirRoute.route(ports[fp].berth, ports[tp].berth)
+	elif typeof(raw_pts) == TYPE_ARRAY and not raw_pts.is_empty() and typeof(raw_pts[0]) == TYPE_VECTOR2I:
+		pts = raw_pts
+	else:
+		pts = Lines.pts_from_cmd(raw_pts)
+	if pts.size() < 2 or pts[0] != ports[fp].berth or pts[pts.size() - 1] != ports[tp].berth:
+		out.reason = Lines.R_TAMPERED
+		return out
+	var rc := Lines.check_route(sim.world, water, vk, pts)
+	if rc != Lines.R_OK:
+		out.reason = rc
+		return out
+	out.ok = true
+	out.ticks = letter_ticks(mode, pts)
+	return out
+
+func apply_ship_letter(sim, p: int, cmd: Dictionary) -> Dictionary:
+	var r := _letter(sim, p, int(cmd.get("to", -1)), int(cmd.get("mode", 0)), int(cmd.get("n", 0)), cmd.get("pts", []))
+	last_reason = int(r.reason)
+	return r
+
+func ship_letter_ok(sim, from: int, to: int, mode: int, n: int, pts: Array) -> int:
+	return int(_letter(sim, from, to, mode, n, pts).reason)
+
+# ---------------------------------------------------------------------------------------------------- migrants
+
+func migrant_ship(sim, pid: int, n: int) -> bool:
+	var hp := _first_port(pid, [DT.P_HARBOUR])
+	if hp == 0 or n <= 0:
+		return false
+	var id := _new_id()
+	var now := _now(sim)
+	arrivals.append({"id": id, "pid": pid, "n": n, "port": hp, "tile": ports[hp].land, "t1": now + DT.ARRIVE_TICKS})
+	_view({"k": "arrival", "id": id, "port": hp, "tick": now})
+	version += 1
+	_refresh_due()
+	return true
+
+# ---------------------------------------------------------------------------------------------------- hauling
+
+func haul_target(_sim, pid: int, tile: Vector2i, res: int, storage_dist: int) -> int:
+	var best := 0
+	var bd := 1 << 30
+	for id in _sorted(ports):
+		var p: Dictionary = ports[id]
+		if int(p.pid) != pid or int(p.side) != 0 or Cargo.buf_room(p) <= 0:
+			continue
+		var d := Vessel.leg_len(tile, p.land)
+		if d > DT.HAUL_R or d >= bd:
+			continue
+		var live := false
+		for lid in lines:
+			var l: Dictionary = lines[lid]
+			if int(l.state) == Lines.ST_OK and (int(l.a) == int(id) or int(l.b) == int(id)) \
+					and _loads_at(l, int(id)) and Lines.carries(l, res):
+				live = true
+				break
+		if live:
+			best = int(id)
+			bd = d
+	if best == 0:
+		return 0
+	if storage_dist < 0 or storage_dist > 3 * bd:
+		return best
+	return 0
+
+func buffer_add(sim, port_id: int, res: int, n: int) -> int:
+	if not ports.has(port_id) or n <= 0 or res < 0 or res >= Defs.RES_COUNT:
+		last_reason = Lines.R_NO_PORT if not ports.has(port_id) else Lines.R_OK
+		return 0
+	var p: Dictionary = ports[port_id]
+	var k := mini(n, Cargo.buf_room(p))
+	if k <= 0:
+		last_reason = Lines.R_PORT_FULL
+		return 0
+	p.buf[res] = int(p.buf[res]) + k
+	_wake_port(sim, port_id)
+	version += 1
+	last_reason = Lines.R_OK
+	return k
+
+func port_take(port_id: int, res: int, n: int) -> int:
+	if not ports.has(port_id) or n <= 0 or res < 0 or res >= Defs.RES_COUNT:
+		return 0
+	var buf: Array = ports[port_id].buf
+	var k := mini(n, int(buf[res]))
+	buf[res] = int(buf[res]) - k
+	if k > 0:
+		version += 1
+	return k
+
+## Sleeping vessels docked on a line that touches this port look again next tick.
+func _wake_port(sim, port_id: int) -> void:
+	var t := _now(sim) + 1
+	for vid in vessels:
+		var v: Dictionary = vessels[vid]
+		if int(v.st) != Vessel.ST_SLEEPING or int(v.at) == 0 or int(v.wait) != 0:
+			continue
+		var l: Dictionary = lines.get(int(v.line), {})
+		if l.is_empty() or (int(l.a) != port_id and int(l.b) != port_id):
+			continue
+		if int(v.t1) > t:
+			v.t1 = t
+	_refresh_due()
+
+# ---------------------------------------------------------------------------------------------------- step
+
+func step(sim) -> void:
+	var now := _now(sim)
+	if not arrivals.is_empty():
+		var keep: Array = []
+		for a in arrivals:
+			if int(a.t1) <= now:
+				_sim_ev.append({"k": "migrants", "pid": int(a.pid), "n": int(a.n), "tile": a.tile})
+				version += 1
+			else:
+				keep.append(a)
+		arrivals = keep
+	for vid in vessels.keys():
+		if not vessels.has(vid):
+			continue
+		var v: Dictionary = vessels[vid]
+		var guard := 0
+		while int(v.t1) <= now and guard < 8 and vessels.has(vid):
+			_act(sim, v, now)
+			guard += 1
+	if chk_at <= now:
+		_recheck(sim, now)
+		chk_at = (now / DT.RECHECK + 1) * DT.RECHECK
+	_refresh_due()
+
+func _act(sim, v: Dictionary, now: int) -> void:
+	match int(v.st):
+		Vessel.ST_SAILING:
+			_arrive(sim, v, now)
+		Vessel.ST_UNLOADING:
+			_unload(sim, v, now)
+		Vessel.ST_LOADING:
+			_consider(sim, v, now)
+		_:
+			_begin(sim, v, now)
+
+func _arrive(sim, v: Dictionary, now: int) -> void:
+	var to := int(v.to)
+	var pts: Array = v.pts
+	v.pts = [pts[pts.size() - 1]]
+	Vessel.forget(v)
+	v.at = to
+	v.to = 0
+	v.t0 = now
+	if not ports.has(to):                      # cannot happen (remove_port loses vessels bound there); be safe
+		_lose(sim, v, now)
+		return
+	_view({"k": "enter", "v": int(v.id), "port": to, "tick": now})
+	version += 1
+	if int(v.hero) != 0:
+		_sim_ev.append({"k": "hero_land", "pid": int(v.hero) - 1, "tile": ports[to].land})
+		v.hero = 0
+	if int(v.wait) != 0:                       # turned back by a block: keep the cargo
+		var bl: Dictionary = lines.get(int(v.line), {})
+		if not bl.is_empty() and int(bl.state) != Lines.ST_OK:
+			v.st = Vessel.ST_SLEEPING           # wait for the line (the recheck wakes it)
+			v.t1 = FAR
+			return
+		v.wait = 0                              # cleared while coming back (or the line went): carry on
+		v.st = Vessel.ST_SLEEPING
+		_begin(sim, v, now)
+		return
+	var u := Vessel.hold_units(v)
+	if u > 0:
+		v.st = Vessel.ST_UNLOADING
+		v.t1 = now + Vessel.load_ticks(u)
+	else:
+		_after_unload(sim, v, now)
+
+func _unload(sim, v: Dictionary, now: int) -> void:
+	var p: Dictionary = ports[int(v.at)]
+	var n := Cargo.put(sim, p, v.hold)
+	if n > 0:
+		_log_freight(sim, v, n)
+		version += 1
+	if Vessel.hold_units(v) > 0:
+		if not lines.has(int(v.line)):          # an orphan (line deleted) never waits: the rest goes to stock
+			Cargo.to_stock(sim, int(p.pid), v.hold, lost)
+			_after_unload(sim, v, now)
+			return
+		var why := Lines.R_STORE_FULL if int(p.side) == 1 else Lines.R_DEST_FULL
+		if int(v.wait) != why:
+			v.wait = why
+			v.w0 = now
+		v.t1 = now + DT.RETRY
+		return
+	v.wait = 0
+	_after_unload(sim, v, now)
+
+func _after_unload(sim, v: Dictionary, now: int) -> void:
+	if not lines.has(int(v.line)):
+		vessels.erase(int(v.id))
+		version += 1
+		return
+	_begin(sim, v, now)
+
+## Docked at a port with an empty-or-partial hold: start loading what is here, or decide.
+func _begin(sim, v: Dictionary, now: int) -> void:
+	if not lines.has(int(v.line)):
+		_after_unload(sim, v, now)
+		return
+	var l: Dictionary = lines[int(v.line)]
+	var at := int(v.at)
+	if int(l.state) != Lines.ST_OK:
+		v.st = Vessel.ST_SLEEPING
+		v.wait = int(l.reason)
+		v.t1 = FAR
+		return
+	if _loads_at(l, at):
+		var u0 := Vessel.hold_units(v)
+		var got := Cargo.take(sim, ports[at], l, Vessel.cap_of(v) - u0, v.hold)
+		if got > 0:
+			if u0 == 0:
+				v.w0 = now                      # the departure wait counts from the first goods aboard
+			v.st = Vessel.ST_LOADING
+			v.t1 = now + Vessel.load_ticks(got)
+			version += 1
+			return
+	_consider(sim, v, now)
+
+## Loading finished (or nothing to load): top up, then depart or wait.
+func _consider(sim, v: Dictionary, now: int) -> void:
+	var l: Dictionary = lines[int(v.line)] if lines.has(int(v.line)) else {}
+	if l.is_empty():
+		_after_unload(sim, v, now)
+		return
+	var at := int(v.at)
+	var loads := _loads_at(l, at)
+	if loads and int(v.st) == Vessel.ST_LOADING:
+		var more := Cargo.take(sim, ports[at], l, Vessel.cap_of(v) - Vessel.hold_units(v), v.hold)
+		if more > 0:
+			v.t1 = now + Vessel.load_ticks(more)
+			version += 1
+			return
+	var u := Vessel.hold_units(v)
+	var cap := Vessel.cap_of(v)
+	var go := false
+	if int(v.hero) != 0:
+		go = true
+	elif not loads:
+		go = true                                   # the far end of a one-way line: home, empty or not
+	elif cap > 0 and u * 100 >= cap * DT.DEPART_PCT:
+		go = true
+	elif u > 0 and now - int(v.w0) >= DT.DEPART_WAIT:
+		go = true
+	elif u == 0 and cap > 0 and int(l.dir) == 2 and Cargo.avail(sim, ports[_other(l, at)], l):
+		go = true                                   # a two-way line: fetch what waits at the other end
+	if go:
+		_depart(sim, v, l, now)
+		return
+	v.st = Vessel.ST_SLEEPING
+	v.wait = 0
+	var t: int = FAR
+	if u > 0:
+		t = int(v.w0) + DT.DEPART_WAIT
+	var poll := int(ports[at].side) == 1 or (int(l.dir) == 2 and ports.has(_other(l, at)) and int(ports[_other(l, at)].side) == 1)
+	if poll:
+		t = mini(t, now + DT.SLEEP_POLL)
+	v.t1 = maxi(t, now + 1)
+
+func _depart(sim, v: Dictionary, l: Dictionary, now: int) -> void:
+	var at := int(v.at)
+	var dest := _other(l, at)
+	var rc := line_check(sim, int(l.id))
+	if rc != Lines.R_OK:
+		_block(sim, l, rc, now)
+		v.st = Vessel.ST_SLEEPING
+		v.wait = rc
+		v.t1 = FAR
+		return
+	if bool(DT.vdef(int(v.kind)).get("air", false)):
+		var f := AirRoute.fuel_for(int(l.len))
+		if not Cargo.pay(sim, int(v.pid), [[Defs.Res.FUEL, f]], 1):
+			v.st = Vessel.ST_SLEEPING
+			v.wait = Lines.R_NO_FUEL
+			v.t1 = now + DT.RETRY
+			return
+		burned += f
+	var pts: Array = (l.pts as Array).duplicate()
+	if at != int(l.a):
+		pts.reverse()
+	v.pts = pts
+	v.tpt = int(DT.vdef(int(v.kind)).get("tpt", 10))
+	Vessel.forget(v)
+	v.st = Vessel.ST_SAILING
+	v.t0 = now
+	v.t1 = now + maxi(1, Vessel.leg_ticks(v))
+	v.at = 0
+	v.to = dest
+	v.wait = 0
+	v.w0 = now
+	_view({"k": "leave", "v": int(v.id), "port": at, "tick": now})
+	version += 1
+	_arm_check(now)
+
+func _block(_sim, l: Dictionary, rc: int, now: int) -> void:
+	if int(l.state) != Lines.ST_BLOCKED or int(l.reason) != rc:
+		l.state = Lines.ST_BLOCKED
+		l.reason = rc
+		version += 1
+	_arm_check(now)
+
+## Every RECHECK: lines with a vessel at sea or a block are validated again. A new block turns sailing vessels back
+## (finish to the next waypoint, then retrace to the port they left; cargo kept); a cleared block wakes the line.
+func _recheck(sim, now: int) -> void:
+	var busy := {}
+	for vid in vessels:
+		var v: Dictionary = vessels[vid]
+		if int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
+			busy[int(v.line)] = true
+	for lid in _sorted(lines):
+		var l: Dictionary = lines[lid]
+		if int(l.state) == Lines.ST_OK and not busy.has(int(lid)):
+			continue
+		var rc := line_check(sim, int(lid))
+		if int(l.state) != Lines.ST_OK:
+			if rc == Lines.R_OK:
+				l.state = Lines.ST_OK
+				l.reason = Lines.R_OK
+				version += 1
+				for vid in vessels:
+					var v: Dictionary = vessels[vid]
+					if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SLEEPING:
+						v.wait = 0
+						v.t1 = now + 1
+			else:
+				l.reason = rc
+			continue
+		if rc == Lines.R_OK:
+			continue
+		_block(sim, l, rc, now)
+		for vid in _sorted(vessels):
+			var v: Dictionary = vessels[vid]
+			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
+				_turn_back(v, l, rc, now)
+
+func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
+	var k := Vessel.next_wp(v, now)
+	var pts: Array = v.pts
+	if k < 1:
+		k = 1
+	var np: Array = pts.slice(0, k + 1)
+	var back: Array = pts.slice(0, k)
+	back.reverse()
+	np.append_array(back)
+	v.pts = np
+	Vessel.forget(v)
+	v.t1 = int(v.t0) + Vessel.leg_ticks(v)
+	v.to = _other(l, int(v.to))
+	v.wait = rc
+	version += 1
+
+# ---------------------------------------------------------------------------------------------------- hashing / saving
+
+func canonical() -> Array:
+	var a: Array = [next_id, next_due, chk_at, fseq, burned, ports.size(), lines.size(), vessels.size(),
+		arrivals.size(), freight.size()]
+	a.append_array(lost)
+	for id in _sorted(ports):
+		var p: Dictionary = ports[id]
+		a.append_array([int(p.id), int(p.pid), int(p.kind), int(p.bid), p.berth.x, p.berth.y, p.land.x, p.land.y,
+			int(p.owner), int(p.side), int(p.cap), int(p.berths)])
+		a.append_array(p.buf)
+	for id in _sorted(lines):
+		var l: Dictionary = lines[id]
+		a.append_array([int(l.id), int(l.pid), int(l.a), int(l.b), int(l.v), int(l.dir), int(l.len), int(l.state),
+			int(l.reason), int(l.op), int(l.rate), (l.res as Array).size()])
+		a.append_array(l.res)
+		_pts_in(a, l.pts)
+	for id in _sorted(vessels):
+		var v: Dictionary = vessels[id]
+		a.append_array([int(v.id), int(v.pid), int(v.kind), int(v.line), int(v.home), int(v.at), int(v.to),
+			int(v.st), int(v.t0), int(v.t1), int(v.tpt), int(v.hero), int(v.wait), int(v.w0)])
+		a.append_array(v.hold)
+		_pts_in(a, v.pts)
+	for r in arrivals:
+		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
+	for f in freight:
+		a.append_array([int(f.seq), int(f.line), int(f.op), int(f.pid), int(f.units), int(f.fee), int(f.tick)])
+	return a
+
+static func _pts_in(a: Array, pts: Array) -> void:
+	a.append(pts.size())
+	for q in pts:
+		a.append(q.x)
+		a.append(q.y)
+
+static func _pts_out(pts: Array) -> Array:
+	var o: Array = []
+	for q in pts:
+		o.append([q.x, q.y])
+	return o
+
+static func _pts_back(raw) -> Array:
+	var o: Array = []
+	if typeof(raw) == TYPE_ARRAY:
+		for q in raw:
+			o.append(Vector2i(int(q[0]), int(q[1])))
+	return o
+
+static func _ints(raw, size := -1) -> Array:
+	var o: Array = []
+	if typeof(raw) == TYPE_ARRAY:
+		for x in raw:
+			o.append(int(x))
+	if size >= 0:
+		o.resize(size)
+		for i in size:
+			if o[i] == null:
+				o[i] = 0
+	return o
+
+func to_dict() -> Dictionary:
+	var ps: Array = []
+	for id in _sorted(ports):
+		var p: Dictionary = ports[id]
+		ps.append({"id": p.id, "pid": p.pid, "kind": p.kind, "bid": p.bid, "berth": [p.berth.x, p.berth.y],
+			"land": [p.land.x, p.land.y], "owner": p.owner, "side": p.side, "buf": (p.buf as Array).duplicate(),
+			"cap": p.cap, "berths": p.berths})
+	var ls: Array = []
+	for id in _sorted(lines):
+		var l: Dictionary = lines[id]
+		ls.append({"id": l.id, "pid": l.pid, "a": l.a, "b": l.b, "v": l.v, "res": (l.res as Array).duplicate(),
+			"dir": l.dir, "pts": _pts_out(l.pts), "len": l.len, "state": l.state, "reason": l.reason, "op": l.op,
+			"rate": l.rate})
+	var vs: Array = []
+	for id in _sorted(vessels):
+		var v: Dictionary = vessels[id]
+		vs.append({"id": v.id, "pid": v.pid, "kind": v.kind, "line": v.line, "home": v.home, "at": v.at,
+			"to": v.to, "st": v.st, "t0": v.t0, "t1": v.t1, "pts": _pts_out(v.pts), "tpt": v.tpt,
+			"hold": (v.hold as Array).duplicate(), "hero": v.hero, "wait": v.wait, "w0": v.w0})
+	var ar: Array = []
+	for r in arrivals:
+		ar.append({"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1})
+	return {"next_id": next_id, "next_due": next_due, "chk_at": chk_at, "fseq": fseq, "burned": burned,
+		"lost": lost.duplicate(), "ports": ps, "lines": ls, "vessels": vs, "arrivals": ar,
+		"freight": freight.duplicate(true), "version": version}
+
+func from_dict(_sim, d: Dictionary) -> void:
+	next_id = int(d.get("next_id", 1))
+	next_due = int(d.get("next_due", FAR))
+	chk_at = int(d.get("chk_at", FAR))
+	fseq = int(d.get("fseq", 0))
+	burned = int(d.get("burned", 0))
+	version = int(d.get("version", 0))
+	lost = _ints(d.get("lost", []), Defs.RES_COUNT)
+	ports = {}
+	for p in d.get("ports", []):
+		var b := _ints(p.berth)
+		var la := _ints(p.land)
+		var id := int(p.id)
+		ports[id] = {"id": id, "pid": int(p.pid), "kind": int(p.kind), "bid": int(p.bid),
+			"berth": Vector2i(b[0], b[1]), "land": Vector2i(la[0], la[1]), "owner": int(p.owner),
+			"side": int(p.side), "buf": _ints(p.buf, Defs.RES_COUNT), "cap": int(p.cap), "berths": int(p.berths)}
+	lines = {}
+	for l in d.get("lines", []):
+		var id := int(l.id)
+		lines[id] = {"id": id, "pid": int(l.pid), "a": int(l.a), "b": int(l.b), "v": int(l.v), "res": _ints(l.res),
+			"dir": int(l.dir), "pts": _pts_back(l.pts), "len": int(l.len), "state": int(l.state),
+			"reason": int(l.reason), "op": int(l.op), "rate": int(l.rate)}
+	vessels = {}
+	for v in d.get("vessels", []):
+		var id := int(v.id)
+		vessels[id] = {"id": id, "pid": int(v.pid), "kind": int(v.kind), "line": int(v.line), "home": int(v.home),
+			"at": int(v.at), "to": int(v.to), "st": int(v.st), "t0": int(v.t0), "t1": int(v.t1),
+			"pts": _pts_back(v.pts), "tpt": int(v.tpt), "hold": _ints(v.hold, Defs.RES_COUNT), "hero": int(v.hero),
+			"wait": int(v.wait), "w0": int(v.w0)}
+	arrivals = []
+	for r in d.get("arrivals", []):
+		var t := _ints(r.tile)
+		arrivals.append({"id": int(r.id), "pid": int(r.pid), "n": int(r.n), "port": int(r.port),
+			"tile": Vector2i(t[0], t[1]), "t1": int(r.t1)})
+	freight = []
+	for f in d.get("freight", []):
+		freight.append({"seq": int(f.seq), "line": int(f.line), "op": int(f.op), "pid": int(f.pid),
+			"units": int(f.units), "fee": int(f.fee), "tick": int(f.tick)})
