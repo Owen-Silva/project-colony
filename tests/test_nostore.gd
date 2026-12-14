@@ -79,7 +79,7 @@ static func _ground_logs(s) -> int:
 	return n
 
 ## The friend's game: open grass round the crate, a grove and a staffed woodcutter, a finished Storage that then
-## burns down with the crate full (stone) and 0 logs in stock. Returns the sim with no Storage and no site.
+## burns down; the crate then fills (stone) and 0 logs are left in stock. Returns the sim with no Storage and no site.
 func _nostore_sim():
 	var s = Sim.new()
 	s.new_game(SEED)
@@ -94,11 +94,12 @@ func _nostore_sim():
 	var old: int = c.place("storage", op.x, op.y)
 	c.debug_complete(old)
 	s.step()
-	c.stock[R.LOGS] = 0
-	c.stock[R.STONE] += maxi(0, c.room_for(R.LOGS))
 	var b = _bld(s, old)
 	c._release_all_for(old)
-	c._remove_building(b)                  # burned / fell in a siege: the goods stay, the room goes
+	c._remove_building(b)                  # burned / fell in a siege: its room goes
+	s.step()
+	c.stock[R.LOGS] = 0                    # since then the crate filled up (stone) and every log went on building
+	c.stock[R.STONE] += maxi(0, c.room_for(R.LOGS))
 	return s
 
 # --- 1. the fix: a new Storage gets built from fresh-cut logs ----------------------------------------
