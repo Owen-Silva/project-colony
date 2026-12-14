@@ -31,6 +31,14 @@ extends Node2D
 ## two banner frames on that colour's first courier; the hover card's
 ## Controls on the first hover (not on the first courier). Per frame per courier nothing is allocated but the
 ## sim's courier_pos result; texture names are precomputed and each walker keeps its sender's banner pair.
+##
+## Letters by vessel (v0.2.3 views, lane v023-views2): a courier with c.mode != 0 (DT.M_BARGE / M_SHIP / M_PLANE,
+## sim/letters.gd) is drawn as that vessel instead of the walker: a river barge, a cargo ship or a cargo plane
+## (DT.MODE_VESSEL) along its waypoint path at courier_pos, with game/vessel_layer.gd's art and pose (the shared
+## CaravanLayer.Rides pool: boats mirrored to face their heading, planes rotated to their straight line, climbing /
+## landing over CLIMB_TILES with their shadow under them). The sender's colour flies on the vessel's flag; the label
+## sits over the vessel; the boat's x-ray copy shows under canopies like a walker's (an airborne plane is drawn over
+## everything already); the hover card names the vessel ("Ship from Sam's colony", "Plane flying home").
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
@@ -38,6 +46,11 @@ const CourierArt = preload("res://game/art/courier_art.gd")
 const MeView = preload("res://game/me_view.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const CaravanLayer = preload("res://game/caravan_layer.gd")
+const Rides = CaravanLayer.Rides
+const Ride = CaravanLayer.Ride
+const VESSEL_WORD := {DT.M_BARGE: "Barge", DT.M_SHIP: "Ship", DT.M_PLANE: "Plane"}
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -80,9 +93,12 @@ static func hover_lines(s, c: Dictionary, viewer: int) -> PackedStringArray:
 	var to := int(c.get("to", 0))
 	var private := viewer == from or viewer == to
 	var gift := int(c.get("n", 0)) > 0
-	out.append("Courier from " + colony_name(s, from))
+	var mode := int(c.get("mode", 0))
+	var who := String(VESSEL_WORD.get(mode, "Courier"))
+	var home := (who + (" flying home" if mode == DT.M_PLANE else " sailing home")) if mode != 0 else "Courier walking home"
+	out.append(who + " from " + colony_name(s, from))
 	if bool(c.get("lost", false)):
-		out.append("Courier walking home")
+		out.append(home)
 		out.append("letter lost")
 		if private:
 			out.append("to " + colony_name(s, to))
@@ -91,7 +107,7 @@ static func hover_lines(s, c: Dictionary, viewer: int) -> PackedStringArray:
 		if private:
 			out.append("to " + colony_name(s, to))
 	else:
-		out.append("Courier walking home + a gift" if gift else "Courier walking home")
+		out.append(home + " + a gift" if gift else home)
 		if private:
 			out.append("delivered to " + colony_name(s, to))
 	return out
@@ -171,6 +187,7 @@ var _hover_at := Vector2.INF
 var _k_body := PackedStringArray()   # texture names by e * FRAMES + f (no string formatting per walk frame)
 var _k_tabard := PackedStringArray()
 var _k_bundle := PackedStringArray()
+var _rides: Rides = null           # vessel couriers' barges / ships / planes (made on the first one)
 
 ## The courier sprite set: the art recipe's s.add() sink (textures + origins).
 class Sink extends RefCounted:
@@ -194,6 +211,8 @@ func _exit_tree() -> void:
 	for w: Walker in _all:
 		if is_instance_valid(w.node):
 			w.node.queue_free()
+	if _rides != null:
+		_rides.free_nodes()
 
 ## Pull what main knows (sim, y-sort parent, floating origin, zoom).
 func _pull() -> void:
@@ -213,7 +232,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	var lt = letters_of(sim)
 	if _art == null and (lt != null or (main != null and main.get(&"net") != null)):
 		_build_art()    # an MP world's first frame, not the first courier's (the 8 ms first-courier frame)
-	if (lt == null or lt.couriers.is_empty()) and _live.is_empty() and _lab_was == 0:
+	if (lt == null or lt.couriers.is_empty()) and _live.is_empty() and _lab_was == 0 \
+			and (_rides == null or _rides.live.is_empty()):
 		return
 	var t0 := Time.get_ticks_usec()
 	alpha = p_alpha
@@ -221,6 +241,9 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	_frame += 1
 	couriers_shown = 0
 	_lab_n = 0
+	if _rides != null:
+		_rides.frame = _frame
+		_rides.shown = 0
 	if lt != null and not lt.couriers.is_empty() and ysort != null:
 		_cam_ux = cam_ux
 		_view = Rect2((cam_ux - vp.x * 0.5 - VIEW_PAD) / TPX, (cam_y - vp.y * 0.5 - VIEW_PAD) / TPX,
@@ -236,8 +259,13 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 				continue
 			if int(c.pid) != me and not MeView.sees_live(ex, floori(p.x), floori(p.y)):
 				continue
+			if int(c.get("mode", 0)) != 0:
+				_show_ride(lt, c, pr, Vector2(nx - origin_x, p.y * TPX - origin_y), tf)
+				continue
 			_show(c, Vector2(nx - origin_x, p.y * TPX - origin_y).round(), int(pr[1]))
 	_sweep()
+	if _rides != null:
+		_rides.sweep()
 	_labels_update()
 	_update_hover()
 	last_usec = Time.get_ticks_usec() - t0
@@ -248,6 +276,8 @@ func reset() -> void:
 	for id in _live.keys():
 		_release(_live[id])
 	_live.clear()
+	if _rides != null:
+		_rides.clear()
 	_names.clear()
 	_lab_n = 0
 	_labels_update()
@@ -278,13 +308,49 @@ func label_rect(i: int) -> Rect2:
 
 ## Is courier `id` drawn this frame (tests)?
 func shown(id: int) -> bool:
-	return _live.has(id)
+	return _live.has(id) or (_rides != null and _rides.live.has(id))
 
 ## The walker node of courier `id` (tests / shot tools), or null.
 func node_of(id: int) -> Node2D:
 	return (_live[id] as Walker).node if _live.has(id) else null
 
+## The vessel node carrying courier `id` (tests / shot tools), or null.
+func ride_of(id: int) -> Node2D:
+	if _rides == null or not _rides.live.has(id):
+		return null
+	return (_rides.live[id] as Ride).node
+
+## Ride pool size (tests: stays bounded).
+func ride_pool_size() -> int:
+	return _rides.all.size() if _rides != null else 0
+
 # --- Couriers -----------------------------------------------------------------------------------------
+
+## A vessel courier (c.mode != 0): its barge / ship / plane at `ground` (layer px), heading from the motion along
+## its path, a plane's height from its flight time (climb / land over CLIMB_TILES at the letter's ticks per tile).
+func _show_ride(lt, c: Dictionary, pr: Array, ground: Vector2, tf: float) -> void:
+	var mode := int(c.mode)
+	var kind := int(DT.MODE_VESSEL.get(mode, DT.V_SHIP))
+	var p: Vector2 = pr[0]
+	var head := Rides.head_of(p, lt.courier_pos(c, tf + 0.5)[0])
+	if head.length_squared() < 1e-8:
+		head = Rides.head_of(lt.courier_pos(c, tf - 0.5)[0], p)
+	if head.length_squared() < 1e-8:
+		head = Vector2(float(pr[1]), 0.0)
+	var alt := 0.0
+	if mode == DT.M_PLANE:
+		var cum: PackedInt32Array = lt.cum_of(c)
+		if not cum.is_empty():
+			alt = Rides.alt_at(tf - float(c.t0), float(cum[cum.size() - 1]), float(DT.LETTER_TPT.get(mode, 2)))
+	if _rides == null:
+		_ghost_root()
+		_rides = Rides.new(self, ysort, _ghosts)
+		_rides.frame = _frame
+	var pid := int(c.pid)
+	var r: Ride = _rides.place(int(c.id), kind, MeView.color(sim, pid), ground, head, alt, true, c)
+	couriers_shown += 1
+	var top := r.node.position + Vector2(0.0, Rides.top_of(r) - 4.0 + LABEL_LIFT)
+	_plate(pid, top, r.tint)
 
 func _show(c: Dictionary, pos: Vector2, face: int) -> void:
 	var id := int(c.id)
@@ -524,7 +590,7 @@ func _make_hover() -> void:
 
 ## Per frame while couriers are drawn: the courier under the mouse (front-most = lowest feet) gets the card.
 func _update_hover() -> void:
-	if _live.is_empty():
+	if _live.is_empty() and (_rides == null or _rides.live.is_empty()):
 		if _hover_layer != null and _hover_layer.visible:
 			_hover_layer.visible = false
 		_hover_id = -1
@@ -537,23 +603,37 @@ func _update_hover() -> void:
 	else:
 		scr = main.mouse_override if main != null and main.mouse_override != null else vp.get_mouse_position()
 		mp = get_global_transform_with_canvas().affine_inverse() * scr
-	var hit: Walker = null
+	var hit = null                   # Walker or Ride (both carry hkey); the front-most wins, an airborne plane first
+	var hit_c: Dictionary = {}
+	var best := -INF
 	var fogged: bool = main != null and main.has_method(&"fog_hides_at") and main.fog_hides_at(scr)   # lane world-fog
 	if not fogged and (mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr)):
 		for k in _live:
 			var w: Walker = _live[k]
 			var d := mp - w.node.position
 			d.x *= w.node.scale.x
-			if HIT.has_point(d) and (hit == null or w.node.position.y > hit.node.position.y):
+			if HIT.has_point(d) and (hit == null or w.node.position.y > best):
 				hit = w
-	var id := -1 if hit == null else int(hit.c.id)
+				hit_c = w.c
+				best = w.node.position.y
+		if _rides != null:
+			for k in _rides.live:
+				var r: Ride = _rides.live[k]
+				if not Rides.hits(r, mp):
+					continue
+				var score := r.node.position.y + r.alt + (1.0e9 if r.air and r.alt > 0.0 else 0.0)
+				if hit == null or score > best:
+					hit = r
+					hit_c = r.data
+					best = score
+	var id := -1 if hit == null else int(hit_c.id)
 	if _hover_layer == null:
 		if hit == null:              # the card's Controls are built on the first hover, not on the first courier
 			_hover_id = -1
 			return
 		_make_hover()
 	if hit != null:
-		var c := hit.c
+		var c := hit_c
 		var key := int(c.leg) * 4 + (2 if bool(c.get("lost", false)) else 0) + (1 if int(c.get("n", 0)) > 0 else 0) + me * 8
 		if id != _hover_id or key != hit.hkey:
 			hit.hkey = key
@@ -603,12 +683,7 @@ func _build_art() -> void:
 func _take() -> Walker:
 	if _art == null:
 		_build_art()
-	if _ghosts == null:
-		_ghosts = Node2D.new()
-		_ghosts.name = "CourierXray"
-		_ghosts.z_index = GHOST_Z
-		_ghosts.modulate = Color(1.0, 1.0, 1.0, GHOST_ALPHA)
-		add_child(_ghosts)
+	_ghost_root()
 	if not _free.is_empty():
 		return _free.pop_back()
 	var w := Walker.new()
@@ -626,6 +701,15 @@ func _take() -> Walker:
 	w.sh = _shadow()
 	_all.append(w)
 	return w
+
+## The x-ray parent (walkers' and boats' ghosts), made once.
+func _ghost_root() -> void:
+	if _ghosts == null:
+		_ghosts = Node2D.new()
+		_ghosts.name = "CourierXray"
+		_ghosts.z_index = GHOST_Z
+		_ghosts.modulate = Color(1.0, 1.0, 1.0, GHOST_ALPHA)
+		add_child(_ghosts)
 
 func _sprite(parent: Node2D) -> Sprite2D:
 	var sp := Sprite2D.new()
