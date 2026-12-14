@@ -15,7 +15,7 @@ echo "== import: $(grep -c "SCRIPT ERROR" import.log) script errors"
 grep -A2 -E "SCRIPT ERROR|Parse Error" import.log | head -40
 # Parse each new or touched script alone so a nested parse error shows its own file:line (a dependent only says
 # "Could not preload").
-for F in ui/contract.gd ui/build_dock.gd ui/transport/lines_panel.gd ui/transport/board_panel.gd ui/colony_hud.gd ui/survival_hud.gd tools/qa/transport_qa.gd; do
+for F in ui/contract.gd ui/build_dock.gd ui/automation_panel.gd ui/transport/lines_panel.gd ui/transport/board_panel.gd ui/colony_hud.gd ui/survival_hud.gd tools/qa/transport_qa.gd; do
 	echo "== check $F"
 	timeout 120 $G --headless --path . --check-only -s $F 2>&1 | grep -A2 -E "SCRIPT ERROR|Parse Error|ERROR" | head -24
 done
