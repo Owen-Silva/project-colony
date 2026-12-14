@@ -134,6 +134,23 @@ func add_port(sim, pid: int, kind: int, bid: int, berth: Vector2i, land: Vector2
 func port(port_id: int) -> Dictionary:
 	return ports.get(port_id, {})
 
+## v0.2.3 (lane v023-wire, read helper for the view / UI lanes): a port's display name, "Harbour 2": the kind's name
+## (DT.PORT_NAMES) and its number among its owner's ports of that kind, in id order (1 = the first one built; the
+## numbers close up when one goes). A pid's only port of a kind is still "Dock 1", so names never change when a second
+## is built. "" for an unknown id. Pure read.
+func port_name(port_id: int) -> String:
+	var p: Dictionary = ports.get(port_id, {})
+	if p.is_empty():
+		return ""
+	var k := 0
+	for id in _sorted(ports):
+		var q: Dictionary = ports[id]
+		if int(q.pid) == int(p.pid) and int(q.kind) == int(p.kind):
+			k += 1
+			if int(id) == port_id:
+				break
+	return "%s %d" % [String(DT.PORT_NAMES.get(int(p.kind), "Port")), k]
+
 func port_of_building(bid: int) -> int:
 	for id in ports:
 		if int(ports[id].bid) == bid:
