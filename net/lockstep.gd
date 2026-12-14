@@ -540,6 +540,8 @@ static func letter_ok(cmd: Dictionary) -> Dictionary:
 		pts = _pts_clean(cmd.get("pts"))
 		if pts.is_empty():
 			return {}
+	if md != 0 and route is String and (route as String) == "":
+		route = null   # Commands.letter's default "" on a vessel letter = no foot fallback route (not a bad shape)
 	if (md == 0 or route != null) and not _route_shape(route):
 		return {}
 	if not _whole(to) or int(to) < 0 or int(to) > 4095 or not (text is String) or not (res is String) or not _whole(n):
