@@ -2249,7 +2249,9 @@ func _orders() -> void:
 	# Right click a gatherable tile -> gather order.
 	var gt = null
 	var an = _agent_by_id(id1)
-	for r in range(1, 9):
+	# r5 1920: the box now starts clear of creatures, so it can take a colonist in the middle of town, more than
+	# 8 tiles from any tree/rock (skip). Look out to 16 tiles; the tile must still be on screen and the order the same.
+	for r in range(1, 17):
 		var found := false
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
