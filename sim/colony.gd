@@ -3403,7 +3403,8 @@ func _nearest_storage(a: Dictionary):
 	# v0.2.2 storage (lane v022-storage, default 1): a load's owner family keeps its goods in its own / rented stores
 	# first, when one is reachable and not far past the nearest (storage.gd NEAR_EXTRA). Jobs off: no registry.
 	var co: int = int(a.get("co", 0))
-	if co > 0 and best != null and best_d < (1 << 20) and cit != null and cit.hh.stores != null and not cit.chartered:
+	if co > 0 and best != null and best_d < (1 << 20) and cit != null and cit.hh.stores != null and not cit.chartered \
+			and not cit.hh.stores.bid.is_empty():
 		var mine: PackedInt32Array = cit.hh.stores.pref_of(co)
 		var lim: int = best_d + 16
 		var pick = null

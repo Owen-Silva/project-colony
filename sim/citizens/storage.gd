@@ -283,6 +283,8 @@ func review(c, ch, h: int, tick: int) -> int:
 	if ch == null or ch.hid != h:
 		return 0
 	_register(c, ch, h)
+	if bid.is_empty() and l_bid.is_empty():
+		return 0            # no store, no lease: settle / listing / rent would do nothing (saves the per-review cost)
 	_settle(c, ch, h, d)
 	_owner_listing(c, h)
 	_rent(c, ch, h, d, tick)
