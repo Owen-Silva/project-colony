@@ -179,6 +179,39 @@ static func max_run(wet: PackedByteArray) -> int:
 			run = 0
 	return best
 
+# --- letters by vessel (v0.2.3 lane F) ----------------------------------------------------------------------------
+# A letter sent by barge, ship or plane (Letters mode M_BARGE / M_SHIP / M_PLANE) does not walk: its courier rides
+# the vessel's polyline (the client-planned WaterRoute.result, or AirRoute.route for a plane), port berth to port
+# berth. The courier record keeps the polyline as tile keys in travel order, exactly like a walking path (one key per
+# waypoint instead of per tile), so Letters.courier_pos / tile_at / leg_end and the leg-1 reversal work unchanged; the
+# only difference is the time per step, which is the leg length (Vessel.leg_len: Chebyshev, x wraps) times the mode's
+# ticks per tile (DT.LETTER_TPT) instead of STEP_T / STEP_W. Integers only, so every peer agrees.
+
+const MODE_FOOT := 0             # = DT.M_FOOT (sim/transport/defs_transport.gd; tests check the mirror)
+
+## Waypoints (Array of Vector2i) as tile keys in travel order; x wrapped into [0, WORLD_W). Empty on a bad point.
+static func pts_keys(pts: Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for p in pts:
+		if typeof(p) != TYPE_VECTOR2I or p.y < 0 or p.y >= Defs.WORLD_H:
+			return PackedInt32Array()
+		out.append(Defs.tkey(posmod(p.x, Defs.WORLD_W), p.y))
+	return out
+
+## Cumulative ticks per waypoint index (cum[0] = 0) for a vessel courier: each leg costs its Chebyshev length (x
+## wraps) times tpt. The total equals Transport.letter_ticks(mode, pts) for the same polyline.
+static func vessel_cum(keys: PackedInt32Array, tpt: int) -> PackedInt32Array:
+	var cum := PackedInt32Array()
+	cum.resize(keys.size())
+	var t := 0
+	for i in keys.size():
+		if i > 0:
+			var a := Defs.key_tile(keys[i - 1])
+			var b := Defs.key_tile(keys[i])
+			t += maxi(absi(Defs.wrap_dx(b.x, a.x)), absi(b.y - a.y)) * tpt
+		cum[i] = t
+	return cum
+
 ## Host gate, read-only: "" when every step tile except the first and last (the two homes) is passable land or
 ## water and not inside a building, and no run of water tiles is longer than SWIM_RUN; else the reason
 ## ("building", "terrain" = impassable land, "water" = a swim longer than SWIM_RUN). Buildings are checked on
