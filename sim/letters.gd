@@ -294,18 +294,18 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	if mode != DT.M_FOOT:
 		tr = sim.get("transport")
 		if tr == null:
-			sim.event("You have no %s to send a %s from." % [_port_word(mode), _mode_word(mode)], p)
+			sim.event(no_port_text(mode), p)
 			return
 		vr = tr.apply_ship_letter(sim, p, {"to": to, "mode": mode, "n": int(cmd.get("n", 0)), "pts": cmd.get("pts", [])})
 		var rc := int(vr.get("reason", Lines.R_MODE))
 		if rc == Lines.R_THEIR_PORT:
-			pre = "%s has no %s, so the letter goes on foot." % [_name(rp), _port_word(mode)]
+			pre = their_port_text(_name(rp), mode)
 			mode = DT.M_FOOT
 		elif rc == Lines.R_NO_PORT or rc == Lines.R_MODE:
-			sim.event("You have no %s to send a %s from." % [_port_word(mode), _mode_word(mode)], p)
+			sim.event(no_port_text(mode), p)
 			return
 		elif rc != Lines.R_OK and rc != Lines.R_GIFT:   # R_GIFT: the cap check below says it in letter words
-			sim.event(Lines.reason_text(rc, int(DT.MODE_VESSEL.get(mode, 0))) + ".", p)
+			sim.event(route_text(rc, mode), p)
 			return
 	var sp_ := pre + " " if pre != "" else ""
 	var text := clean(String(cmd.get("text", "")))
@@ -314,43 +314,41 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	var r := -1
 	if rs != "" or n != 0:
 		if not Commands.GIFTABLE.has(rs):
-			sim.event(sp_ + "That can't be sent as a gift.", p)
+			sim.event(sp_ + not_gift_text(), p)
 			return
 		var cap := gift_cap(mode)
 		if n < 0 or n > cap:
 			if mode == DT.M_FOOT:
-				sim.event(sp_ + "A courier carries at most %d of a gift." % GIFT_CAP, p)
+				sim.event(sp_ + cap_text(mode), p)
 			else:
-				sim.event("A %s carries at most %d of a gift." % [_mode_word(mode), cap], p)
+				sim.event(cap_text(mode), p)
 			return
 		if n > 0:
 			r = Defs.res_index(rs)
 	if text == "" and r < 0:   # a gift (GIFTABLE res, n > 0) may travel without words; nothing at all may not
-		sim.event(sp_ + "The letter is empty.", p)
+		sim.event(sp_ + empty_text(), p)
 		return
 	if mode == DT.M_PLANE and r >= 0 and not DT.is_light(r):
-		sim.event(Lines.reason_text(Lines.R_LIGHT, DT.V_CARGO_PLANE) + ".", p)
+		sim.event(light_text(), p)
 		return
 	var sp = sim.players[p]
 	var col = sp.colony
 	if r >= 0:
-		var free := maxi(0, int(col.stock[r]) - int(col.stock_reserved[r]))
-		if col.cit != null:
-			free = mini(free, int(col.cit.public_stock(r)))
+		var free := gift_free(col, r)
 		if free < n:
-			sim.event(sp_ + "Not enough %s to send %d (%d free)." % [rs.replace("_", " "), n, free], p)
+			sim.event(sp_ + stock_text(rs, n, free), p)
 			return
 	else:
 		n = 0
 	if out_count(p) >= MAX_OUT:
-		sim.event(sp_ + "All %d of your couriers are already on the road." % MAX_OUT, p)
+		sim.event(sp_ + couriers_text(), p)
 		return
 	if col.agents.size() <= 1:
-		sim.event(sp_ + "Your colony needs more than one colonist to spare a courier.", p)
+		sim.event(sp_ + colonists_text(), p)
 		return
 	var a = _pick(col)
 	if a == null:
-		sim.event(sp_ + "No colonist is free to carry the letter.", p)
+		sim.event(sp_ + no_free_text(), p)
 		return
 	var route := PackedInt32Array()
 	var wet := PackedByteArray()
@@ -361,7 +359,7 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 		if rt != "" and CourierRoute.check(col.home, rt, rp.colony.home):
 			route = CourierRoute.decode(col.home, rt)
 		if route.size() < 2:
-			sim.event(sp_ + "No land route to %s's colony." % _name(rp), p)
+			sim.event(sp_ + no_land_text(_name(rp)), p)
 			return
 		# Swim tiles (v0.21): read from the world's terrain without generating chunks (World.terrain_peek), so every
 		# peer gets the same flags. A water run longer than SWIM_RUN refuses the letter (the map changed since it was
@@ -383,11 +381,9 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 		# sender's free stock (Cargo.pay, as a cargo plane pays at takeoff). The last refusal: nothing has left yet.
 		if mode == DT.M_PLANE:
 			var fuel := plane_fuel(vpts)
-			var have := Cargo.stock_free(col, Defs.Res.FUEL)
-			if col.cit != null:
-				have = mini(have, int(col.cit.public_stock(Defs.Res.FUEL)))
+			var have := fuel_have(col)
 			if have < fuel or not Cargo.pay(sim, p, [[Defs.Res.FUEL, fuel]], 1):
-				sim.event("Not enough fuel for the plane: needs %d, have %d." % [fuel, have], p)
+				sim.event(fuel_text(fuel, have), p)
 				return
 			tr.burned += fuel   # v023-simfix: one fuel book for every plane (stock + buffers + holds + lost + burned)
 	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
@@ -820,6 +816,85 @@ static func plane_fuel(pts: Array) -> int:
 	for i in range(1, pts.size()):
 		tiles += AirRoute.length(pts[i - 1], pts[i])
 	return AirRoute.fuel_for(tiles)
+
+## v0.2.3 lane j2: fuel a letter by `mode` burns for its polyline `pts`: plane_fuel for a plane, 0 otherwise (boats
+## burn fuel from the freight round on: one change here).
+static func fuel_for(mode: int, pts: Array) -> int:
+	return plane_fuel(pts) if mode == DT.M_PLANE else 0
+
+## Fuel the colony can spend on a plane letter now (free stock, and with citizens only the public share).
+static func fuel_have(col) -> int:
+	if col == null:
+		return 0
+	var have := Cargo.stock_free(col, Defs.Res.FUEL)
+	if col.cit != null:
+		have = mini(have, int(col.cit.public_stock(Defs.Res.FUEL)))
+	return have
+
+## Units of resource index r the colony may give away now (unreserved stock, with citizens only the public share).
+static func gift_free(col, r: int) -> int:
+	var free := maxi(0, int(col.stock[r]) - int(col.stock_reserved[r]))
+	if col.cit != null:
+		free = mini(free, int(col.cit.public_stock(r)))
+	return free
+
+## Is a colonist free to carry a letter (the one apply_letter would pick)?
+static func can_pick(col) -> bool:
+	return col != null and _pick(col) != null
+
+## The name apply_letter uses for a player ("another player" when blank).
+static func who(p) -> String:
+	return _name(p) if p != null else "another player"
+
+# The refusal texts apply_letter posts, as pure helpers so the write dialog shows the very same words before Send
+# (lane v023-j2; one source, the strings unchanged).
+static func no_port_text(mode: int) -> String:
+	return "You have no %s to send a %s from." % [_port_word(mode), _mode_word(mode)]
+
+static func their_port_text(name: String, mode: int) -> String:
+	return "%s has no %s, so the letter goes on foot." % [name, _port_word(mode)]
+
+static func route_text(rc: int, mode: int) -> String:
+	return Lines.reason_text(rc, int(DT.MODE_VESSEL.get(mode, 0))) + "."
+
+static func not_gift_text() -> String:
+	return "That can't be sent as a gift."
+
+static func cap_text(mode: int) -> String:
+	if mode == DT.M_FOOT:
+		return "A courier carries at most %d of a gift." % GIFT_CAP
+	return "A %s carries at most %d of a gift." % [_mode_word(mode), gift_cap(mode)]
+
+static func empty_text() -> String:
+	return "The letter is empty."
+
+static func light_text() -> String:
+	return Lines.reason_text(Lines.R_LIGHT, DT.V_CARGO_PLANE) + "."
+
+static func stock_text(rs: String, n: int, free: int) -> String:
+	return "Not enough %s to send %d (%d free)." % [rs.replace("_", " "), n, free]
+
+static func couriers_text() -> String:
+	return "All %d of your couriers are already on the road." % MAX_OUT
+
+static func colonists_text() -> String:
+	return "Your colony needs more than one colonist to spare a courier."
+
+static func no_free_text() -> String:
+	return "No colonist is free to carry the letter."
+
+static func no_land_text(name: String) -> String:
+	return "No land route to %s's colony." % name
+
+static func fuel_text(need: int, have: int) -> String:
+	return "Not enough fuel for the plane: needs %d, have %d." % [need, have]
+
+## A mode in words ("barge", "ship", "plane"; "courier" on foot) and the port it needs ("dock or harbour", ...).
+static func mode_word(mode: int) -> String:
+	return _mode_word(mode)
+
+static func port_word(mode: int) -> String:
+	return _port_word(mode)
 
 ## Gift cap of a mode: GIFT_CAP (20) on foot, DT.GIFT_CAP by barge (40), ship (80) or plane (40).
 static func gift_cap(mode: int) -> int:
