@@ -52,6 +52,7 @@ var body: TextEdit
 var counter: Label
 var gift_pick: OptionButton
 var amount_row: HBoxContainer
+var gift_line: HBoxContainer      # second gift row: holds amount_row when the panel is too narrow for one row
 var minus_btn: Button
 var plus_btn: Button
 var amount_label: Label
@@ -190,6 +191,10 @@ func _init() -> void:
 	GameTheme.set_min(plus_btn, Vector2(15, 15))
 	plus_btn.pressed.connect(func(): set_amount(amount + 1))
 	amount_max_label = EUI.note(amount_row, "")
+	gift_line = EUI.hbox(col, 4)
+	gift_line.name = "GiftLine"
+	EUI.cell(gift_line, "", 34)
+	gift_line.visible = false
 
 	travel_label = EUI.note(col, "")
 	travel_label.name = "Travel"
@@ -511,6 +516,13 @@ func _fit_width() -> void:
 	GameTheme.set_min(body, Vector2(w, BODY_ART.y))
 	GameTheme.set_min(travel_label, Vector2(w, 0))
 	GameTheme.set_min(reason_label, Vector2(w, 0))
+	# Narrower than BODY_ART (a 393x852 phone): the amount buttons go on their own line so the gift name stays readable.
+	var narrow := w < BODY_ART.x
+	if narrow and amount_row.get_parent() != gift_line:
+		amount_row.reparent(gift_line, false)
+	elif not narrow and amount_row.get_parent() == gift_line:
+		amount_row.reparent(gift_pick.get_parent(), false)
+	gift_line.visible = narrow
 
 ## Keys main forwards while the dialog is up and the body box is not focused: everything is swallowed.
 func key(_k: Key) -> bool:
