@@ -242,18 +242,37 @@ func clear_place(kind: String, dx: int, dy: int) -> Vector2:
 func last_event() -> String:
 	return String(s.events[s.events.size() - 1]) if s.events.size() > 0 else ""
 
-## Sends `cmd` the way a window's `command` signal does (main._enqueue_ui_command) and returns the sim's new event.
+## Sends `cmd` the way a window's `command` signal does (main._enqueue_ui_command) and returns the sim's new event,
+## read in the same frame it was made. Root cause of '(no event)' in runs 3-5: main._update_hud runs at 4 Hz
+## (_hud_timer 0.25 s) and toasts then clears sim.events; the old read came after `await _frames(2)`, so whenever the
+## HUD beat fell inside those two frames the event was already gone (timing, hence it moved between resolutions).
+## After the frames, said_toast is the HUD's toast: what the player actually saw.
+var said_toast := ""
+
 func sim_says(cmd: Dictionary) -> String:
 	s.events.clear(); s.event_to.clear()              # the log holds 20 and a repeat of the last line would look like no event
+	var t0 := int(s.tick)
+	var q0: int = s.pending_count()
 	main._enqueue_ui_command(cmd)
-	# No frame may pass before stepping: while paused main's clock applies the queue and main._process toasts and
-	# clears sim.events (run 4: '(no event)'). step() applies due commands first, so the event lands right here.
+	var q1: int = s.pending_count()
+	# No frame may pass between the enqueue and the step (main's clock would apply it and the HUD consume the event).
+	var said := "(no event)"
+	var to := -2
+	var steps := 0
 	for i in 30:
 		run_ticks(1)
+		steps += 1
 		if s.events.size() > 0:
+			said = last_event()
+			to = int(s.event_to[s.event_to.size() - 1]) if s.event_to.size() == s.events.size() else -3
 			break
-	await _frames(2)
-	return last_event() if s.events.size() > 0 else "(no event)"
+	info("sim_says %s tick %d->%d queue %d->%d->%d steps %d main.sim==s %s by=%s me=%d players %d event_to %d '%s'" % [
+		String(cmd.get("type", "")), t0, int(s.tick), q0, q1, int(s.pending_count()), steps, str(main.sim == s),
+		str(cmd.get("by", "-")), int(main.me), s.players.size(), to, said])
+	main.hud._toast = ""
+	await settle()                                    # >= one 4 Hz HUD beat: main toasts the newest event
+	said_toast = String(main.hud._toast)
+	return said
 
 func docks_at(dx: int, dy: int) -> int:
 	var t := tile_at(dx, dy)
@@ -398,6 +417,7 @@ func case_lines() -> void:
 	await shot("lines_refused")
 	var said := await sim_says(lp.build_cmd())
 	ok("same_text_is_sim_event", said == shown, "sim '%s' screen '%s'" % [said, shown])
+	ok("same_toast_is_sim_event", said_toast == said, "toast '%s' sim '%s'" % [said_toast, said])
 	ok("same_no_line", s.transport.lines_of(0).size() == 0, "a refused line exists")
 	# Preview: To = dock B, goods = planks, way = both.
 	await pick(lp.to_pick, 1)
@@ -458,6 +478,7 @@ func case_board() -> void:
 	await shot("board_far")
 	var said := await sim_says(Commands.board(int(s.tick), pa, pb))
 	ok("far_text_is_sim_event", said == shown and shown == "%s." % Lines.reason_text(Lines.R_HERO_FAR, 0), "sim '%s' screen '%s'" % [said, shown])
+	ok("far_toast_is_sim_event", said_toast == said, "toast '%s' sim '%s'" % [said_toast, said])
 	var pt: Dictionary = s.transport.port(pa)
 	look_tile(pt.land)
 	await settle()
