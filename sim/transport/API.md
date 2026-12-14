@@ -26,7 +26,7 @@ if transport != null and transport.has_state(): d["transport"] = transport.to_di
 if typeof(d.get("transport")) == TYPE_DICTIONARY: transport = Transport.new(); transport.from_dict(self, d["transport"])
 ```
 
-Transport reads from `sim`: `sim.tick`, `sim.world` (terrain_peek only; `world.get("decks")` guarded) and
+Transport reads from `sim`: `sim.tick`, `sim.world` (terrain_peek and `World.is_deck(x, y)`, the bridges lane's one deck predicate) and
 `sim.players[pid].colony` (stock, stock_reserved, room_for, deposit_goods, withdraw). It never generates chunks,
 never pathfinds, never touches the hero, the RNG or any other module.
 
@@ -46,7 +46,7 @@ never pathfinds, never touches the hero, the RNG or any other module.
 - `func set_port_stock_side(port_id: int, on: bool) -> void` (lane D when storage reach changes).
 - `func port(port_id: int) -> Dictionary` ({} if none), `func port_of_building(bid: int) -> int`, `func ports_of(pid: int) -> Array`.
 - `static func touches_deck(world, pos: Vector2i, size: Vector2i) -> bool` placement helper: true when any tile in or
-  edge-adjacent to the footprint is a bridge deck (`world.decks`, read guardedly; false when the field is absent).
+  edge-adjacent to the footprint is a bridge deck (`World.is_deck`).
 
 Port record (Dictionary, read-only for other lanes): `id, pid, kind, bid, berth (Vector2i), land (Vector2i), owner,
 side (1 stock-side / 0 outpost), buf (Array RES_COUNT ints, outpost buffer), cap (buffer cap), berths`.

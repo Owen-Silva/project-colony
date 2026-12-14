@@ -157,12 +157,9 @@ func set_port_stock_side(port_id: int, on: bool) -> void:
 		ports[port_id].side = 1 if on else 0
 		version += 1
 
-## Placement helper: any tile in or edge-adjacent to the footprint is a bridge deck (world.decks, read guardedly).
+## Placement helper: any tile in or edge-adjacent to the footprint is a bridge deck (World.is_deck, the one predicate).
 static func touches_deck(world, pos: Vector2i, size: Vector2i) -> bool:
-	if world == null:
-		return false
-	var decks = world.get("decks")
-	if typeof(decks) != TYPE_DICTIONARY or decks.is_empty():
+	if world == null or world.decks.is_empty():
 		return false
 	for y in range(pos.y - 1, pos.y + size.y + 1):
 		for x in range(pos.x - 1, pos.x + size.x + 1):
@@ -170,8 +167,7 @@ static func touches_deck(world, pos: Vector2i, size: Vector2i) -> bool:
 			var cy := y < pos.y or y >= pos.y + size.y
 			if cx and cy:
 				continue           # corners are not edge-adjacent
-			var wx := posmod(x, Defs.WORLD_W)
-			if decks.has(Defs.tkey(wx, y)) or decks.has(Vector2i(wx, y)):
+			if world.is_deck(x, y):
 				return true
 	return false
 

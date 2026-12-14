@@ -347,21 +347,9 @@ static func tiles_of(pts: Array) -> PackedInt32Array:
 		out.append_array(ks)
 	return out
 
-## Bridge deck at a tile: world.decks (lane v022-bridges: tile key -> level), read guardedly; before that field
-## exists a world meta "decks" stands in (tests).
+## Bridge deck at a tile: World.is_deck (v0.2.2 bridges: the one deck predicate; world.decks = tile key -> level).
 static func is_deck(world, x: int, y: int) -> bool:
-	var d := _decks(world)
-	return not d.is_empty() and d.has(Defs.tkey(x, y))
-
-static func _decks(world) -> Dictionary:
-	var d = world.get("decks")
-	if d is Dictionary:
-		return d
-	if world.has_meta("decks"):
-		d = world.get_meta("decks")
-		if d is Dictionary:
-			return d
-	return {}
+	return world.is_deck(x, y)
 
 static func is_deep(world, x: int, y: int) -> bool:
 	return world.gen_ver >= 2 and world.gen.cont_c(Defs.wrap_x(x), y) < WorldGen.OC_DEEP
@@ -815,7 +803,7 @@ func _comp_unit() -> void:
 
 ## A bridge deck tile with water of both endpoint bodies on its sides.
 func _deck_between() -> bool:
-	var d := _decks(_w)
+	var d: Dictionary = _w.decks
 	for k: int in d:
 		var t := Defs.key_tile(k)
 		var a := false

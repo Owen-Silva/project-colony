@@ -37,14 +37,9 @@ static func run(w, a: Vector2i, b: Vector2i, deep: bool, mx: int, n: int = 0):
 			break
 	return p
 
-## The deck table the planner reads: world.decks when the bridges lane is in, else a world meta stand-in.
+## The deck table the planner reads (through World.is_deck): world.decks, tile key -> level.
 static func decks_of(w) -> Dictionary:
-	var d = w.get("decks")
-	if d is Dictionary:
-		return d
-	if not w.has_meta("decks"):
-		w.set_meta("decks", {})
-	return w.get_meta("decks")
+	return w.decks
 
 ## A found route keeps the seam: done, R_NONE, ends = from / to, validate passes, every leg tile water, length.
 static func route_ok(t, w, p, a: Vector2i, b: Vector2i, deep: bool, mx: int, tag: String) -> bool:
