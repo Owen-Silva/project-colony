@@ -38,8 +38,11 @@ static var _fallback := false
 static var ui_scale := 2
 
 ## floor(viewport height / 360), clamped 1..8: the HUD is laid out on a 640x360 art-px canvas.
+## v0.2.3 polish: and at most floor(width / 320), so a narrow window (393x852, a phone-shaped one) keeps at least the
+## 320 art px the HUD is laid out for at 320x568 instead of a desktop-sized HUD clipped at both sides. Every window
+## at least 320 * the height scale wide (1280x720, 1366x768, 1920x1080, 2560x1440 ...) keeps its scale.
 static func scale_for(viewport_size: Vector2) -> int:
-	return clampi(int(viewport_size.y / 360.0), 1, 8)
+	return clampi(mini(int(viewport_size.y / 360.0), int(viewport_size.x / 320.0)), 1, 8)
 
 ## The UI theme for `scale` (art theme built in code when present, else the fallback; cached).
 static func get_theme(scale: int = -1) -> Theme:
