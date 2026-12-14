@@ -24,6 +24,7 @@ const OwnershipView = preload("res://game/ownership_view.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const IndArt = preload("res://game/art/recipes/industry.gd")
 const CivicJobsArt = preload("res://game/art/recipes/civic_jobs.gd")   # lane v021-J4: school / university / clinic poles
+const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 transport: port art per water side, flags, lights
 const HeroPredict = preload("res://game/hero_predict.gd")   # lane v021-mp-lag: MY hero drawn ahead of the input delay
 const Lockstep = preload("res://net/lockstep.gd")
 const TPX := Defs.TILE_PX
@@ -70,6 +71,9 @@ var shadows: Node2D
 var ambient
 var _hero_shadow: Sprite2D
 var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array, "pn": int, "pen": Sprite2D}
+## v0.2.3 transport: finished ports' night parts, read by game/night_overlay.gd. id -> {"glows": [[host Node2D, art
+## name, blink], ...], "lamps": [[host, offset px from the host, radius tiles, strength], ...]} (_add_port).
+var port_views := {}
 var _pen_t := 0.0                # v0.2.1 arms2: seconds to the next pennant check (2x/s, not every frame)
 var pennants := 0                # family pennants made (tests)
 var _ags := {}                   # agent id -> {"n": AnimatedSprite2D, "sh": Sprite2D, "ico": Sprite2D, "last": Vector2}
@@ -373,7 +377,7 @@ func _update_building(b: Dictionary) -> void:
 	if e.is_empty() or e.done != b.done:
 		if not e.is_empty():
 			_free_building(b.id)
-		var key := building_sprite_name(b.kind, b.done)
+		var key := port_key(b) if b.done and TBA.SIZE.has(b.kind) else building_sprite_name(b.kind, b.done)
 		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null, "pole": null,
 			"side": maxi(int(b.w), int(b.h))}
 		if art.has(key):
@@ -402,6 +406,8 @@ func _update_building(b: Dictionary) -> void:
 			e.fx.append(m)
 		if e.s != null:
 			_add_pennant(b, e)
+			if b.done and TBA.SIZE.has(b.kind):
+				_add_port(b, e)
 		_bld[b.id] = e
 	var foot := _building_foot(b)
 	if e.s != null and e.s.position != foot:   # perf-city: write only on a change (a building moves only with the origin)
@@ -410,6 +416,35 @@ func _update_building(b: Dictionary) -> void:
 		e.sh.position = foot
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
+
+## v0.2.3 transport (lane v023-art-tr): the art of a finished dock / harbour faces its water, picked like the sim picked
+## the site (TBA.water_side); the airport has one look.
+func port_key(b: Dictionary) -> String:
+	var w = sim.world if sim != null else null
+	return TBA.key_for(String(b.kind), TBA.water_side(w, int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))))
+
+## A finished port's extra parts, made once with its sprites: the airport's runway pieces (children of its .shadow
+## sprite, so they lie under everything like the apron) and port_views[id], the night glows (lit panes, lanterns,
+## runway lights, the tower beacon) and lamp light pools game/night_overlay.gd shows after dark.
+func _add_port(b: Dictionary, e: Dictionary) -> void:
+	var key: String = e.key
+	var pv := {"glows": [], "lamps": []}
+	if art.has(key + ".glow"):
+		pv.glows.append([e.s, key + ".glow", false])
+	if art.has(key + ".beacon"):
+		pv.glows.append([e.s, key + ".beacon", true])
+	for l: Array in TBA.lamps(key):
+		pv.lamps.append([e.s, l[0], l[1], l[2]])
+	if b.kind == "airport" and e.sh != null:
+		for rp: Array in TBA.runway_parts():
+			if not art.has(rp[0]):
+				continue
+			var s: Sprite2D = art.make_sprite(rp[0])
+			s.position = TBA.runway_pos(int(rp[1]))
+			e.sh.add_child(s)
+			if art.has(rp[0] + ".glow"):
+				pv.glows.append([s, rp[0] + ".glow", false])
+	port_views[b.id] = pv
 
 ## v0.2.1 arms2 + pennant (Owen: "an obvious thing so you can tell public stuff from private stuff"): with citizens
 ## off a family's building (v021-ownerflags: while selected or in the Owners view, owner_shown) flies its flag (OwnMarks.family_flag: the big swallowtail in its crest colour with its
@@ -444,6 +479,10 @@ func flag_spot(b: Dictionary) -> Array:
 		return [Vector2(IndArt.FLAG_POLE[kind]), 0]
 	if done and CivicJobsArt.FLAG_POLE.has(kind) and art.has(building_sprite_name(kind, true)):
 		return [Vector2(CivicJobsArt.FLAG_POLE[kind]), 0]
+	if done and TBA.SIZE.has(kind):   # v0.2.3 transport: each port's art has its own bare pole (TBA.flag_pole)
+		var pk := port_key(b)
+		if art.has(pk):
+			return [Vector2(TBA.flag_pole(pk)), 0]
 	var key := building_sprite_name(kind, done)
 	var h := maxi(24, (art.origin(key).y - 3) if art.has(key) else 0)
 	return [Vector2(-int(b.w) * TPX * 0.5 + 5.0, float(1 - h)), h]
@@ -525,6 +564,7 @@ func _free_building(id: int) -> void:
 		e.sh.queue_free()
 	for n in e.get("sheep", []):
 		n.queue_free()
+	port_views.erase(id)
 	_bld.erase(id)
 
 func _free_entry(d: Dictionary, id: int) -> void:
