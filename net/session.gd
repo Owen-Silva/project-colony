@@ -1497,6 +1497,7 @@ const NAME_CHARS := 40              # a relayed name is cut to this
 const SLOW_NOTE_MS := 1000          # host: at most one "slow" note per colony per second
 # The wording, in one place (the UI lane may change the mailbox key in T_ARRIVED).
 const T_ARRIVED := "A letter from %s arrived (L to read)"
+const T_READ_HINT := " (L to read)"   # v0.2.3: after a vessel letter's ready-made "line" (news "arrived")
 const T_GIFT_ARRIVED := "A gift from %s arrived (L to read)"   # a gift-only letter (no text; the mailbox: "A gift from X")
 const T_SENT := "Your courier left for %s's colony"
 const T_WITH := " with %s"
@@ -1586,6 +1587,8 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 
 ## What the sim's letters did since the last frame (sim.letters.news: view-only, not saved or hashed; every machine
 ## drains its own copy), worded for MY player only; third parties get nothing. Then the queue is cleared.
+## v0.2.3: a vessel letter's "arrived" entry carries a ready-made "line" (Letters.arrival_text, "A ship from Owen arrived
+## at the harbour"), shown instead of the letter / gift-arrived text; the gift line below is unchanged.
 ## News {kind, from, to, letter, res, n, kept[, by]}: "sent" / "home" / "lost" -> the sender; "arrived" -> the
 ## recipient (a letter line, or "A gift from X arrived" for a gift-only letter, plus a gift line when it carried
 ## goods: n sent, kept = what fit; only the text's emptiness is read, never the text); "stopped" -> the
@@ -1610,7 +1613,11 @@ func _letter_news(lt) -> void:
 					var who := _name_of(from)
 					var al: Dictionary = lt.letter(id)
 					var gift_only: bool = goods != "" and not al.is_empty() and String(al.get("text", "")) == ""
-					_sys_add("letter", (T_GIFT_ARRIVED if gift_only else T_ARRIVED) % who, from)
+					var line := String(nw.get("line", "")) if nw.get("line") is String else ""
+					if line != "":   # v0.2.3 vessel letter: "A ship from Owen arrived at the harbour" (Letters.arrival_text)
+						_sys_add("letter", line + T_READ_HINT, from)
+					else:
+						_sys_add("letter", (T_GIFT_ARRIVED if gift_only else T_ARRIVED) % who, from)
 					if goods != "":
 						var kept := clampi(int(nw.get("kept", n)), 0, n)
 						var text := T_GIFT % [who, goods]

@@ -214,8 +214,20 @@ static func scope_of(type: String) -> String:
 ## back. text is plain (Letters.clean, max 280 chars); optional gift: n (1..Letters.GIFT_CAP) of GIFTABLE resource res.
 ## A letter with a gift may have empty text. route = CourierRoute.encode(keys) of the sender's planned land route
 ## from its colony.home to the recipient's colony.home (the sim checks its geometry, never plans).
-static func letter(tick: int, to: int, text: String, res := "", n := 0, route := "") -> Dictionary:
-	return {"type": "letter", "tick": tick, "to": to, "text": text, "res": res, "n": n, "route": route}
+## v0.2.3 (lane v023-wire): mode 1 barge / 2 ship / 3 plane (DT.M_*; the gift cap is Letters.gift_cap(mode)) and pts, the
+## water polyline sender's berth -> recipient's berth (Vector2i or [x, y] points; sent as [[x, y], ...] so it survives
+## JSON; planes ignore it, and empty pts adds no key). Send the foot route too: the sim walks the letter when the recipient has no port of the
+## kind. Both keys are added only when mode != 0, so a foot letter is the old dict.
+static func letter(tick: int, to: int, text: String, res := "", n := 0, route := "", mode := 0, pts := []) -> Dictionary:
+	var d := {"type": "letter", "tick": tick, "to": to, "text": text, "res": res, "n": n, "route": route}
+	if mode != 0:
+		d["mode"] = mode
+		if not pts.is_empty():   # planes: no pts key (the sim flies berth to berth)
+			var wp: Array = []
+			for p in pts:
+				wp.append([int(p.x), int(p.y)] if p is Vector2i else p)
+			d["pts"] = wp
+	return d
 
 ## PLAYER (lane letters): mark letters `ids` (Array of letter ids sent to the acting player) as read.
 static func letter_read(tick: int, ids: Array) -> Dictionary:

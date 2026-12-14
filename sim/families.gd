@@ -324,6 +324,14 @@ func accept_migrants(group: Dictionary) -> int:
 	if policy == "limited":
 		_mig_today += n
 	var from := int(group.get("from", -1))
+	# v0.2.3 transport (sim/transport/API.md 5): a colony with a harbour gets the group by ship (Transport.migrant_ship
+	# queues an arrival; ARRIVE_TICKS later Colony.ship_migrants lands them at the harbour). No harbour, or no ports at
+	# all (sim.transport null), and they walk in as before (same state, same hashes).
+	if n > 0 and _by_ship(c, n):
+		migrants_year += n
+		migrants_total += n
+		c._event(_ship_msg(group, n, from, c))
+		return n
 	var spot := _edge_spot(c, from)
 	var goal := _home_spot(c)
 	var t: int = c.tick
@@ -364,6 +372,29 @@ func accept_migrants(group: Dictionary) -> int:
 	return placed
 
 # --- Internals ---------------------------------------------------------------------------------
+
+## v0.2.3 transport: true when the colony's sim has ports and a harbour took the group (Transport.migrant_ship).
+func _by_ship(c, n: int) -> bool:
+	var ph = c.get("port_host")
+	if ph == null:
+		return false
+	var tr = ph.get("transport")
+	var pid := _pid()
+	if tr == null or pid < 0:
+		return false
+	return bool(tr.migrant_ship(ph, pid, n))
+
+## "3 people from Eldoria are coming by ship, fleeing war." (the landing itself says "3 people arrived by ship.").
+func _ship_msg(group: Dictionary, n: int, from: int, c) -> String:
+	var who := "1 person" if n == 1 else "%d people" % n
+	var civ_name := ""
+	if c.civs != null and from >= 0:
+		civ_name = String(c.civs.civ_name(from))
+	var msg := "%s from %s %s coming by ship" % [who, civ_name if civ_name != "" else "the wilds", "is" if n == 1 else "are"]
+	var reason := String(group.get("reason", "")).strip_edges()
+	if reason != "":
+		msg += ", " + String(REASON_WORDS.get(reason, reason if reason.begins_with("fleeing") else "fleeing " + reason))
+	return msg + "."
 
 ## The daily check for one person: life stage, old age, conception. True if they died (removed).
 func _daily(c, a: Dictionary) -> bool:

@@ -259,6 +259,7 @@ const Commands = preload("res://sim/commands.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
+const Cargo = preload("res://sim/transport/cargo.gd")
 
 const PVP_EVERY := 15                     # ticks between PvP checks while a courier is on its way out
 const PVP_REACH := Defs.SUB * 3 / 2       # 1.5 tiles (SUB, Euclidean)
@@ -373,10 +374,21 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 			wet = PackedByteArray()
 	else:
 		# The polyline the transport just validated (planes: berth to berth, straight), as waypoint keys.
-		route = CourierRoute.pts_keys(_vessel_pts(tr, mode, vr, cmd.get("pts", [])))
+		var vpts := _vessel_pts(tr, mode, vr, cmd.get("pts", []))
+		route = CourierRoute.pts_keys(vpts)
 		if route.size() < 2:
 			sim.event(Lines.reason_text(Lines.R_TAMPERED) + ".", p)
 			return
+		# v0.2.3 (Owen 12-13): a plane letter burns fuel, the cargo-plane rule (plane_fuel), paid ONCE here from the
+		# sender's free stock (Cargo.pay, as a cargo plane pays at takeoff). The last refusal: nothing has left yet.
+		if mode == DT.M_PLANE:
+			var fuel := plane_fuel(vpts)
+			var have := Cargo.stock_free(col, Defs.Res.FUEL)
+			if col.cit != null:
+				have = mini(have, int(col.cit.public_stock(Defs.Res.FUEL)))
+			if have < fuel or not Cargo.pay(sim, p, [[Defs.Res.FUEL, fuel]], 1):
+				sim.event("Not enough fuel for the plane: needs %d, have %d." % [fuel, have], p)
+				return
 	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
 	if int(a.b) != 0 or not (a.get("task", {}) as Dictionary).is_empty():
 		col._release(a)
@@ -798,6 +810,15 @@ static func _name(p) -> String:
 	return String(p.name) if String(p.name) != "" else "another player"
 
 # --- v0.2.3 letters by vessel (lane F) ----------------------------------------------------------------------------
+
+## v0.2.3 (Owen 12-13): fuel a plane letter burns for its flight `pts` (the berth-to-berth polyline, AirRoute.route):
+## the cargo-plane rule, 1 per DT.FUEL_TILES (40) tiles of wrapped Chebyshev length, rounded up, at least 1. Pure; the
+## letter dialog shows it. Taken once, at send, from the sender's stock (the flight home is free).
+static func plane_fuel(pts: Array) -> int:
+	var tiles := 0
+	for i in range(1, pts.size()):
+		tiles += AirRoute.length(pts[i - 1], pts[i])
+	return AirRoute.fuel_for(tiles)
 
 ## Gift cap of a mode: GIFT_CAP (20) on foot, DT.GIFT_CAP by barge (40), ship (80) or plane (40).
 static func gift_cap(mode: int) -> int:

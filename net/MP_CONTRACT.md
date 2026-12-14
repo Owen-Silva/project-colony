@@ -556,6 +556,34 @@ handoffs/letters.md). Only system lines stay in the session.
   mountain or more than 8 tiles of water in a row.
 - **PROTO stays 5** for `route`: the key is optional on the wire and the old build never sends letters; a current
   host's gate drops any letter without a valid route.
+- **Letters by vessel (v0.2.3, lanes v023-f + v023-wire, PROTO stays 5).** Two optional keys on `letter`:
+  - `mode`: a whole number 0..3 (`DT.M_FOOT` 0, `M_BARGE` 1, `M_SHIP` 2, `M_PLANE` 3; absent = 0). Anything else drops
+    the letter. With mode 0 (or no mode) the gate's rules and the cleaned dict are EXACTLY the foot rules above: no
+    `mode` / `pts` key comes out, so a foot letter's bundle bytes, the sim stream and the letters XPLAT fixture are
+    unchanged; a foot letter that carries `pts` is dropped.
+  - `pts` (mode 1..3 only, optional): the client-planned water polyline `[[x, y], ...]` (sender's berth first,
+    recipient's berth last; `WaterRoute.result`), 2..`Lockstep.LETTER_PTS` 1024 points (`== WaterRoute.MAX_PTS`: the
+    transport refuses a longer route anyway), each point a pair of whole numbers; rebuilt as int pairs
+    (`Commands.letter` turns Vector2i points into pairs so they survive JSON). A wrong shape (not an Array, 1 point,
+    over 1024, a non-pair) drops the letter silently. Planes ignore it (they fly berth to berth, `AirRoute.route`).
+  - `route` stays REQUIRED for mode 0 and is OPTIONAL for modes 1..3 (an empty `""`, Commands.letter's default, counts as absent and is not forwarded); when present it must pass the same shape check and
+    the host's `CourierRoute.land_ok` (a bad one drops the letter with `letter_dropped(pid, "route")`). The UI always
+    sends the foot route with a vessel letter: when the recipient has no port of the kind the sim sends it on foot
+    ("X has no harbour, so the letter goes on foot."); with no route it is then refused ("No land route ...").
+  - Gift cap by mode: `n` must be 0..`Letters.gift_cap(mode)` = 20 foot / 40 barge / 80 ship / 40 plane (planes carry
+    light goods only; the sim checks that).
+  - Everything else (ports at both ends, berths, the water route, light goods, fuel) is checked by the SIM on every
+    peer (`Letters.apply_letter` + `Transport.apply_ship_letter`); a refusal is a sim event to the sender, never a
+    drop, so all peers stay identical.
+  - **Plane letters burn fuel (Owen, 12-13):** `Letters.plane_fuel(pts)` = 1 per `DT.FUEL_TILES` 40 tiles of the
+    flight (rounded up, at least 1), taken ONCE from the sender's stock when the letter leaves (the return flight is
+    free). Short of fuel: the letter is not sent and nothing is taken; the sender reads "Not enough fuel for the plane:
+    needs N, have M.". The fuel is not counted in `transport.burned` (letters keep their own state).
+  - Packet size: one 1024-point polyline is ~13 KB of JSON, so 6 colonies x 3 max vessel letters are ~0.35 MB per
+    bundle: under `WS_BUFFER` (1 MiB).
+  - News: a vessel letter's `arrived` news carries a ready-made `line` (`Letters.arrival_text`, "A ship from Owen
+    arrived at the harbour"); the recipient's session shows that line + " (L to read)" instead of "A letter from X
+    arrived"; the gift line is unchanged.
 - **Save and hash:** the `letters` save key and `Sim.state_array` entry are optional and appear only after the first
   letter, so a world with no letters saves and hashes exactly as before (fixtures unchanged). Letters on the road
   keep walking while the recipient is offline and are delivered into their inbox (offline delivery).

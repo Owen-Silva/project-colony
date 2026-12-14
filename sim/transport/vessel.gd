@@ -31,11 +31,24 @@ static func route_len(pts: Array) -> int:
 		n += leg_len(pts[i - 1], pts[i])
 	return n
 
-## Cumulative ticks at each waypoint (cum[0] = 0). Derived, cached on the record under "_cum" (never saved).
+## Cumulative ticks at each waypoint (cum[0] = 0). PURE read (v0.2.3 lane v023-wire, for views): uses the "_cum" cache
+## when the sim already made it, else computes, and never writes into the record. Same numbers as _cum_cached.
 static func cum_of(v: Dictionary) -> PackedInt32Array:
 	var c = v.get("_cum")
 	if c != null:
 		return c
+	return _cum_make(v)
+
+## Sim side: cum_of, cached on the record under "_cum" (derived; never saved or hashed; `forget` drops it).
+static func _cum_cached(v: Dictionary) -> PackedInt32Array:
+	var c = v.get("_cum")
+	if c != null:
+		return c
+	var out := _cum_make(v)
+	v["_cum"] = out
+	return out
+
+static func _cum_make(v: Dictionary) -> PackedInt32Array:
 	var pts: Array = v.pts
 	var tpt := int(v.tpt)
 	var out := PackedInt32Array()
@@ -45,8 +58,12 @@ static func cum_of(v: Dictionary) -> PackedInt32Array:
 		if i > 0:
 			acc += leg_len(pts[i - 1], pts[i]) * tpt
 		out[i] = acc
-	v["_cum"] = out
 	return out
+
+## v0.2.3 (lane v023-wire, read helper for the view / UI lanes): people aboard. A hero aboard counts 1 (`hero` = pid + 1);
+## an optional "people" count (passenger planes, not flown yet) adds to it. 0 for a cargo-only vessel.
+static func riders(v: Dictionary) -> int:
+	return (1 if int(v.get("hero", 0)) != 0 else 0) + maxi(0, int(v.get("people", 0)))
 
 ## Drop the derived cache (call after changing pts or tpt).
 static func forget(v: Dictionary) -> void:
@@ -54,7 +71,7 @@ static func forget(v: Dictionary) -> void:
 
 ## Ticks for the whole leg.
 static func leg_ticks(v: Dictionary) -> int:
-	var c := cum_of(v)
+	var c := _cum_cached(v)
 	return c[c.size() - 1] if c.size() > 0 else 0
 
 ## Load or unload time for `units`: LOAD_TICKS per LOAD_UNIT, rounded up.
@@ -86,7 +103,7 @@ static func sub_of(v: Dictionary, tick: int) -> Vector2i:
 	if pts.size() == 1 or int(v.st) != ST_SAILING:
 		var e: Vector2i = pts[pts.size() - 1]
 		return Vector2i(posmod(e.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2, e.y * Defs.SUB + Defs.SUB / 2)
-	var c := cum_of(v)
+	var c := _cum_cached(v)
 	var dt := clampi(tick - int(v.t0), 0, c[c.size() - 1])
 	var i := _seg(c, dt)
 	a = pts[i]
@@ -109,7 +126,7 @@ static func tile_of(v: Dictionary, tick: int) -> Vector2i:
 ## Index of the first waypoint the vessel has not yet reached at `tick` (1 .. size-1), for "finish to the next
 ## waypoint, then turn back".
 static func next_wp(v: Dictionary, tick: int) -> int:
-	var c := cum_of(v)
+	var c := _cum_cached(v)
 	if c.size() < 2:
 		return 0
 	var dt := clampi(tick - int(v.t0), 0, c[c.size() - 1])
