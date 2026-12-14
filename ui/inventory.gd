@@ -544,6 +544,8 @@ func _build_catalog() -> void:
 	var cats: Array = []
 	var by_cat := {}
 	for e in Contract.picker_catalog():
+		if bool(e.get("bridge", false)):
+			continue    # v0.2.2: the bridges live in the Build dock (the hammer) only; an 8th block here breaks the unscrolled fit
 		var c := String(e.get("category", "Buildings"))
 		if not by_cat.has(c):
 			by_cat[c] = []
