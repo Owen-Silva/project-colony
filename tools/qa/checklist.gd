@@ -266,6 +266,21 @@ func _fit(c: Control) -> Array:
 func _until(cond: Callable, sec := 2.0) -> bool:
 	return await qa.until(cond, sec)
 
+## Waits until c's on-screen rect has held still for `still` real seconds (at most `sec`); returns how far its
+## centre moved from where it was when called (0 = it never moved).
+func _settle(c: Control, still: float, sec: float) -> float:
+	var start: Vector2 = QaLib.center_of(c)
+	var r: Rect2 = QaLib.rect_of(c)
+	var since := Time.get_ticks_msec()
+	var end := since + int(sec * 1000)
+	while Time.get_ticks_msec() < end and Time.get_ticks_msec() - since < int(still * 1000):
+		await qa.frames(1)
+		var r2: Rect2 = QaLib.rect_of(c)
+		if not r2.is_equal_approx(r):
+			r = r2
+			since = Time.get_ticks_msec()
+	return start.distance_to(QaLib.center_of(c))
+
 func _reg():
 	return main.menus
 
@@ -1372,27 +1387,55 @@ func _sign_charter_by_clicks() -> void:
 	await qa.scroll_into_view(sign_btn)
 	await qa.click(sign_btn)
 	ok = await _until(func(): return cp.confirm_row.is_visible_in_tree(), 2.0)
+	var shown_panel: Rect2 = QaLib.rect_of(panel)       # lane v021-charter: the rects the moment the confirm shows
+	var shown_yes: Rect2 = QaLib.rect_of(cp.yes_btn)
 	check("click", "Sign the town charter asks to confirm", "confirm row shown, 'Sign the town charter now?'",
 		"confirm %s, text '%s'" % [cp.confirm_row.is_visible_in_tree(), cp.info.text.left(60)],
 		ok and cp.info.text.begins_with("Sign the town charter now?"), await _shot("charter_confirm"))
 	if not ok:
 		await qa.esc_clear()
 		return
+	# lane v021-charter: the panel must not re-lay out while the confirm shows (it used to stay tall and narrow for up
+	# to one 4x/s refresh, then jump wide; colony_hud.gd re-places it on min-size change now). Rects at show time vs
+	# ~2 s later (8 panel refreshes; read before the confirm shot), and "Sign it" read again just before the press.
+	await qa.wait(2.0)
+	var later_panel: Rect2 = QaLib.rect_of(panel)
+	var later_yes: Rect2 = QaLib.rect_of(cp.yes_btn)
+	check("-", "Town Hall panel keeps its size while the charter confirm is open", "panel rect at show = rect 2 s later",
+		"shown %s, 2 s later %s; Sign it %s -> %s" % [shown_panel, later_panel, shown_yes, later_yes],
+		_same_rect(shown_panel, later_panel) and _same_rect(shown_yes, later_yes), await _shot("charter_confirm_later"))
+	# r6 sandbox (shots charter_confirm vs charter_signed): with the confirm row and the small-town warning the panel
+	# first lays out tall and narrow (it overlaps the bottom cluster, so _place_panel narrows it), then on the next 4x/s
+	# refresh settles short and wide; "Sign it" moved ~85 px left, the press/release landed on its old spot and nothing
+	# happened. Click it where it rests: wait until its rect holds still for 0.6 s (longer than one panel refresh).
+	var moved: float = await _settle(cp.yes_btn, 0.6, 4.0)
+	var press_yes: Rect2 = QaLib.rect_of(cp.yes_btn)    # read just before the press: where the click will land
+	check("-", "Sign it is where it was shown, right before the press", "rect %s" % shown_yes,
+		"rect %s (moved %.0f px while settling)" % [press_yes, moved] + ("" if _same_rect(shown_yes, press_yes) else
+		": the Town Hall panel moved after the confirm showed, a player's click would miss"), _same_rect(shown_yes, press_yes))
 	await qa.click(cp.yes_btn)
 	ok = await _until(func(): return Charter.chartered(c) and c.econ != null, 10.0)
 	await qa.frames(6)                       # the panel refreshes 4x a second
 	var cur: String = Charter.currency_name(c)
 	var sym: String = Charter.currency_symbol(c)
-	var want1: String = "Signed. The town's money is the %s (%s)." % [cur, sym]
-	check("click", "Sign it charters the town", "chartered, colony.econ set", "chartered %s econ %s" % [Charter.chartered(c), c.econ != null],
-		ok, await _shot("charter_signed"))
+	# currency_name/symbol are "" until the town is chartered (sim/charter.gd), so a failed sign used to print an
+	# expectation of "the  ()"; say so instead of a blank-looking expectation.
+	var want1: String = "Signed. The town's money is the %s (%s)." % [cur, sym] if Charter.chartered(c) else \
+		"Signed. The town's money is the <name> (<sym>). (not chartered: no currency yet)"
+	check("click", "Sign it charters the town", "chartered, colony.econ set", "chartered %s econ %s (Sign it moved %.0f px before it settled)" % [
+		Charter.chartered(c), c.econ != null, moved], ok, await _shot("charter_signed"))
 	check("-", "charter: the panel names the town's money", "'%s'" % want1, "'%s'" % cp.info.text.left(want1.length() + 10),
-		ok and cur != "" and cp.info.text.begins_with(want1))
+		ok and cur != "" and sym != "" and cp.info.text.begins_with(want1))
 	check("-", "charter: the families' goods went to the public stores", "cit.chartered true, no family claims",
 		"cit.chartered %s claims %d" % [bool(c.cit.chartered), _family_claims(c)], bool(c.cit.chartered) and _family_claims(c) == 0)
 	check("-", "charter: the Sign button is gone", "hidden", "visible %s" % sign_btn.is_visible_in_tree(), not sign_btn.is_visible_in_tree())
 	main.deselect()
 	await qa.frames(3)
+
+## Two screen rects the same to within 1 px (a re-laid-out panel moves tens of px).
+static func _same_rect(a: Rect2, b: Rect2) -> bool:
+	return absf(a.position.x - b.position.x) <= 1.0 and absf(a.position.y - b.position.y) <= 1.0 and \
+		absf(a.size.x - b.size.x) <= 1.0 and absf(a.size.y - b.size.y) <= 1.0
 
 func _family_claims(c) -> int:
 	var hh = c.cit.hh
