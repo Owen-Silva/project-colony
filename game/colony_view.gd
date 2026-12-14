@@ -675,12 +675,19 @@ func _update_hero(delta: float = 0.0) -> void:
 		_hero_left = hero_face.x < 0
 	_face(n, _hero_left)
 	_wet(n, _hero_shadow, _hero_wet, 0)
+	# v0.2.3 polish: a hero aboard a vessel is drawn by the vessel layer's boat, not standing at the dock it left
+	# (sim.hero_riding: "views hide the hero"). Hidden after _pose_hero, which shows the shadow again.
+	_hero_riding = me >= 0 and sim.has_method("hero_riding") and sim.hero_riding(me)
+	n.visible = not _hero_riding
+	if _hero_riding:
+		_hero_shadow.visible = false
 
 # --- Swimming (swim lane): a hero in water shows waist-deep (the sprite clipped at the water line and sunk to it),
 # bobbing gently, with a ripple ring round the waist (_hero_extras). Derived from the hero's tile, so every player
 # sees every hero swim with no extra state on the wire.
 const HERO_WAIST := 12.0         # art px above the feet where the water line cuts the hero
 var _hero_wet := false
+var _hero_riding := false        # v0.2.3 polish: my hero is aboard a vessel (hidden, no extras)
 static var _wet_mat: ShaderMaterial = null
 
 static func wet_material() -> ShaderMaterial:
@@ -810,6 +817,8 @@ func _update_others() -> void:
 		_read_hero(pid)
 		if not MeView.sees_live(ex, _hv[HV_X] / Defs.SUB, _hv[HV_Y] / Defs.SUB):
 			continue                     # its rig stays free (parked below with the unused ones)
+		if sim.has_method("hero_riding") and sim.hero_riding(pid):
+			continue                     # v0.2.3 polish: aboard a vessel (the boat is drawn, not the hero at the dock)
 		var r: Dictionary = _others[k]
 		k += 1
 		var dx: int = Defs.wrap_delta_sub(_hv[HV_X], _hv[HV_PX])
@@ -1070,7 +1079,9 @@ func _bar(at: Vector2, f: float, col: Color) -> void:
 ## The heroes' swing arcs and health bars: mine (compat fields at N=1 / pid 0), then the other present heroes (MP).
 func _draw_hero_extras() -> void:
 	var h = _my_hero()
-	if h == null:
+	if _hero_riding:
+		pass
+	elif h == null:
 		_hero_extras((hero_pos + _pred_px).round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp, _hero_wet)
 	else:
 		_hero_extras((hero_pos + _pred_px).round(), hero_face, h.down, h.swing, h.hp, _hero_wet)
