@@ -4,6 +4,7 @@ extends SceneTree
 ## base sim has no `transport` yet: the core lane is dormant) and vessels placed directly in it on a real generated
 ## world. Saves to --out=DIR:
 ##   river_1x.png (+ _crop)     a river barge sailing a river near home, a second barge docked at the river's end
+##   xray_sea_1x.png (+ _crop)  the same before the sea is explored: my ship as an x-ray ghost, the migrant ship hidden
 ##   sea_1x.png (+ _crop)       a cargo ship sailing open water and a migrant ship sailing in to a harbour
 ##   planes_1x.png (+ _crop_air, _crop_ground)  a cargo plane in the air (shadow below) and one on the ground
 ##   zoom_out_0.5x.png          the sea scene with a plane flying over it at 0.5x
@@ -144,43 +145,56 @@ func _process(d: float) -> bool:
 				_next()
 		8:
 			if _t > 0.4:
+				# the sea is still unexplored (the sim is paused): my ship shows as an x-ray ghost, the migrant
+				# ship (arrivals have no ghost) is hidden
+				_shot("xray_sea_1x")
+				_crop("xray_sea_1x_crop", _screen_of(_v.ship), Vector2i(200, 120), 3)
+				s.paused = false         # let the hero explore round the sea
+				_next()
+		9:
+			if _t > 3.0:
+				s.paused = true
+				_place_all(s)
+				_next()
+		10:
+			if _t > 0.4:
 				_shot("sea_1x")
 				_crop("sea_1x_crop", _screen_of(_v.ship), Vector2i(200, 120), 3)
 				_hover_at(_v.ship, Vector2(0, -14))
 				_next()
-		9:
+		11:
 			if _t > 0.5:
 				_hover_shot("hover_ship", _v.ship)
 				main.mouse_override = FAR_CURSOR
 				main._set_zoom(0.5)
 				_next()
-		10:
+		12:
 			if _t > 1.5:
 				_place_all(s)
 				_next()
-		11:
+		13:
 			if _t > 0.4:
 				_shot("zoom_out_0.5x")
 				main._set_zoom(1.0)
 				_hero_to(s, _home)
 				_next()
-		12:
+		14:
 			if _t > 2.5:
 				_place_all(s)
 				_next()
-		13:
+		15:
 			if _t > 0.4:
 				_shot("planes_1x")
 				_crop("planes_1x_crop_air", _screen_of(_v.plane), Vector2i(160, 120), 4)
 				_crop("planes_1x_crop_ground", _screen_of(_v.parked), Vector2i(160, 120), 4)
 				_hover_at(_v.plane, Vector2.ZERO)
 				_next()
-		14:
+		16:
 			if _t > 0.5:
 				_hover_shot("hover_plane", _v.plane)
 				_hover_at(_v.rival, Vector2(0, -6))
 				_next()
-		15:
+		17:
 			if _t > 0.5:
 				_hover_shot("hover_rival", _v.rival)
 				main.mouse_override = FAR_CURSOR
