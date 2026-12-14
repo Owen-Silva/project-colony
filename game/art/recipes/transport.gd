@@ -1,0 +1,613 @@
+extends RefCounted
+## v0.2.3 transport art (lane v023-art-tr): the port buildings. Where things sit comes from
+## game/art/transport_building_art.gd (TBA.layout), so the game hangs flags, glows and lamp lights on the same
+## pixels this file draws. Same house style as buildings.gd: chunky parts each outlined in INK (B._stamp), a
+## final 1 px INK silhouette, light from the top-left, 3-4 tones per material.
+##   dock      wooden plank quay along the water + a finger pier on pilings (away from the berth), a plank shed
+##             with a lit window, crates, barrels, iron bollards, a wooden lantern post, a bare flag pole
+##   harbour   stone quay with coping over a masonry wall, flagstone yard, crane rails and an iron lattice
+##             crane (red cab, stone counterweight, a crate on the hook), a stone + plank warehouse under red
+##             tiles, bollards, two iron lamps, a flag pole
+##   airport   (clean and bright) light concrete apron with a yellow lead-in line + stop bar where the plane
+##             parks, a white terminal with a blue glass band, a white control tower with a glass cab and a red
+##             cap + beacon, a red/white windsock, a floodlight, a flag pole; runway pieces (52 x 32) with edge
+##             lights, centre dashes, piano keys at the north end and a hold bar at the south end
+## Each port: building/<name> (props, y-sorted), .shadow (the ground: deck / paving / apron + prop shadows,
+## drawn under everything), .glow (night only: lit panes, lanterns, taxi lights; over the grade, see
+## game/night_overlay.gd). All cropped to their used rect.
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const B = preload("res://game/art/recipes/buildings.gd")
+const TBA = preload("res://game/art/transport_building_art.gd")
+
+## Clean bright modern ramp (as vessel_art.gd PAX) and window glass.
+const PAX := [Color("#6f7893"), Color("#a3acc2"), Color("#d6dde8"), Color("#f4f6f6"), Color("#fff8ea")]
+const GLASS := Color("#2b4a6e")
+const GLASS_HI := Color("#5c86b0")
+const TAXI_BLUE := Color("#7fd0ff")
+const BEACON_RED := Color("#ff5a4a")
+const GREEN_LIGHT := Color("#8dffa6")
+
+## Window glass inside a prop image (prop px): turned into warm lit panes in the .glow image.
+const PANES := {
+	"shed": [Rect2i(26, 21, 5, 5)],
+	"warehouse": [Rect2i(9, 28, 6, 5), Rect2i(51, 28, 5, 5)],
+	"terminal": [Rect2i(5, 15, 26, 7), Rect2i(14, 23, 8, 6)],
+	"tower": [Rect2i(5, 11, 16, 9)],
+}
+## Ground shadow depth (px above the foot) per prop; thin props get a small foot blot instead.
+const SHADOW_DEPTH := {"shed": 9, "warehouse": 14, "crane": 8, "crates": 6, "barrels": 5, "terminal": 9, "tower": 7}
+
+static func build(s, seed: int) -> void:
+	var props := _props(seed)
+	for kind in ["dock", "harbour"]:
+		for sd in 4:
+			_port(s, seed, props, kind, sd)
+	_port(s, seed, props, "airport", 1)
+	var names := ["building/airport.rw_n", "building/airport.rw", "building/airport.rw_s"]
+	for i in 3:
+		var pr := _runway(i, seed)
+		s.add(names[i], pr[0], Vector2i(26, 0))
+		s.add(names[i] + ".glow", pr[1], Vector2i(26, 0))
+
+# --- One port variant -------------------------------------------------------------------------------
+
+static func _port(s, seed: int, props: Dictionary, kind: String, sd: int) -> void:
+	var lay := TBA.layout(kind, sd)
+	var key := TBA.key_for(kind, sd)
+	var c: Vector2i = lay.canvas
+	var o: Vector2i = lay.origin
+	var ground: Image
+	match kind:
+		"dock":
+			ground = _dock_ground(lay, seed, sd)
+		"harbour":
+			ground = _harbour_ground(lay, seed, sd)
+		_:
+			ground = _airport_ground(lay)
+	var top := Px.img(c.x, c.y)
+	var glow := Px.img(c.x, c.y)
+	var shl := Px.img(c.x, c.y)
+	var order: Array = (lay.props as Array).duplicate()
+	order.sort_custom(func(a, b): return (a[1] as Vector2i).y < (b[1] as Vector2i).y)
+	var shc := Color(P.SHADOW.r, P.SHADOW.g, P.SHADOW.b, P.SHADOW.a * 0.8)
+	for pr: Array in order:
+		var name: String = pr[0]
+		var pi: Array = props[_prop_key(pr)]
+		var im: Image = pi[0]
+		var an: Vector2i = pi[1]
+		var foot: Vector2i = pr[1]
+		var at := foot - an
+		Px.paste(top, im, at.x, at.y)
+		if SHADOW_DEPTH.has(name):
+			var u := im.get_used_rect()
+			var dp: int = SHADOW_DEPTH[name]
+			B._rrect(shl, at.x + u.position.x + 3, foot.y - dp, u.size.x - 2, dp + 4, 4.0, shc)
+		else:
+			B._rrect(shl, foot.x - 1, foot.y - 1, 7, 4, 2.0, shc)
+		if PANES.has(name):
+			for pane: Rect2i in PANES[name]:
+				_pane_glow(glow, im, pane, at)
+		if TBA.LAMP_HEAD.has(name):
+			_lamp_glow(glow, foot + (TBA.LAMP_HEAD[name] as Vector2i), name == "flood")
+	B._outline(top, P.INK)
+	ground.blend_rect(shl, Rect2i(Vector2i.ZERO, c), Vector2i.ZERO)
+	if kind == "airport":
+		_apron_lights(glow, lay)
+		var bc := Px.img(c.x, c.y)
+		var tf := TBA.prop_foot(lay, "tower")
+		var bp := tf + TBA.BEACON
+		Px.ellipse(bc, bp.x, bp.y, 6.0, 5.0, Color(BEACON_RED, 0.22))
+		Px.ellipse(bc, bp.x, bp.y, 3.5, 3.0, Color(BEACON_RED, 0.45))
+		Px.rect(bc, bp.x - 1, bp.y - 1, 2, 2, BEACON_RED)
+		Px.put(bc, bp.x - 1, bp.y - 1, P.WHITE)
+		_crop_add(s, key + ".beacon", bc, o)
+	_crop_add(s, key, top, o)
+	_crop_add(s, key + ".shadow", ground, o)
+	_crop_add(s, key + ".glow", glow, o)
+
+static func _prop_key(pr: Array) -> String:
+	match String(pr[0]):
+		"crane":
+			return "crane%d" % int(pr[2])
+		"flag":
+			return "flag%d" % int(pr[2])
+	return pr[0]
+
+## Crop to the used rect; the origin moves with it (its x kept >= 0: ArtSet reads x < 0 as "bottom centre").
+static func _crop_add(s, name: String, im: Image, o: Vector2i) -> void:
+	var u := im.get_used_rect()
+	if u.size.x <= 0 or u.size.y <= 0:
+		u = Rect2i(o.x, o.y, 1, 1)
+	if o.x < u.position.x:
+		u = u.merge(Rect2i(o.x, u.position.y, 1, 1))
+	s.add(name, im.get_region(u), o - u.position)
+
+# --- Night glows ------------------------------------------------------------------------------------
+
+## Lit panes: the glass pixels of `pane` (prop px) as warm light, a soft halo around them.
+static func _pane_glow(g: Image, im: Image, pane: Rect2i, at: Vector2i) -> void:
+	var cx := at.x + pane.position.x + pane.size.x / 2.0
+	var cy := at.y + pane.position.y + pane.size.y / 2.0
+	Px.ellipse(g, cx, cy, pane.size.x / 2.0 + 3.0, pane.size.y / 2.0 + 2.5, Color(P.GLOW, 0.20))
+	for y in range(pane.position.y, pane.end.y):
+		for x in range(pane.position.x, pane.end.x):
+			var c := im.get_pixel(x, y)
+			if c.a < 0.5:
+				continue
+			var out := Color(0, 0, 0, 0)
+			if c.is_equal_approx(P.FIRE[2]) or c.is_equal_approx(GLASS):
+				out = P.FIRE[3]
+			elif c.is_equal_approx(P.FIRE[3]) or c.is_equal_approx(GLASS_HI):
+				out = P.FIRE[4]
+			elif c.is_equal_approx(P.FIRE[4]):
+				out = P.WHITE
+			if out.a > 0.0:
+				g.set_pixel(at.x + x, at.y + y, out)
+
+## A lantern (or a floodlight lens) at `c`: bright core and a warm halo.
+static func _lamp_glow(g: Image, c: Vector2i, flood: bool) -> void:
+	if flood:
+		Px.ellipse(g, c.x + 0.5, c.y + 6.0, 9.0, 6.0, Color(1.0, 0.96, 0.82, 0.18))
+		Px.ellipse(g, c.x + 0.5, c.y + 3.0, 6.0, 3.0, Color(1.0, 0.96, 0.82, 0.35))
+		Px.rect(g, c.x - 4, c.y + 1, 9, 2, P.WHITE)
+		return
+	Px.ellipse(g, c.x + 0.5, c.y + 0.5, 7.0, 6.0, Color(P.GLOW, 0.20))
+	Px.ellipse(g, c.x + 0.5, c.y + 0.5, 4.0, 3.5, Color(P.GLOW, 0.40))
+	Px.rect(g, c.x - 2, c.y - 2, 5, 5, P.FIRE[3])
+	Px.rect(g, c.x - 1, c.y - 1, 3, 3, P.FIRE[4])
+	Px.put(g, c.x, c.y, P.WHITE)
+
+## Blue taxi lights along both sides of the apron.
+static func _apron_lights(g: Image, lay: Dictionary) -> void:
+	var ap := _apron_rect(lay.frame)
+	for y in range(ap.position.y + 8, ap.end.y - 4, 20):
+		for x in [ap.position.x + 2, ap.end.x - 3]:
+			Px.ellipse(g, x + 0.5, y + 0.5, 2.5, 2.0, Color(TAXI_BLUE, 0.35))
+			Px.put(g, x, y, TAXI_BLUE)
+			Px.put(g, x, y - 1, Color(1, 1, 1, 0.8))
+
+# --- Grounds (the .shadow images) -------------------------------------------------------------------
+
+static func _dock_ground(lay: Dictionary, seed: int, sd: int) -> Image:
+	var c: Vector2i = lay.canvas
+	var f: Rect2i = lay.frame
+	var L: int = lay.L
+	var D: int = lay.D
+	var ns := sd < 2
+	var r := Px.rng(seed, 410 + sd)
+	var g := Px.img(c.x, c.y)
+	var quay := TBA.lrect(sd, f, 0, -5, L, 19)
+	var pier := TBA.lrect(sd, f, 7, -24, 14, 20)
+	for d: Rect2i in [quay, pier]:
+		B._rrect(g, d.position.x + 3, d.position.y + 3, d.size.x, d.size.y, 2.0, P.SHADOW)
+	var yard := TBA.lrect(sd, f, 3, 15, L - 6, D - 19)
+	B._dirt_pad(g, yard.position.x, yard.position.y, yard.size.x, yard.size.y, seed + 31 * sd)
+	var under := B._lay(g)
+	var faces: Array = []
+	if sd == 1:
+		faces.append(quay)
+	if sd != 0:
+		faces.append(pier)
+	for d: Rect2i in faces:
+		_deck_face(under, d)
+	B._stamp(g, under)
+	var deck := B._lay(g)
+	_planks(deck, pier, not ns, r)
+	_planks(deck, quay, ns, r)
+	_lit_bar(deck, TBA.lrect(sd, f, 0, -5, L, 3), P.WOOD[3], P.WOOD[1], P.WOOD[0])
+	B._stamp(g, deck)
+	for d: Rect2i in faces:
+		for x in range(d.position.x + 2, d.end.x - 2, 9):
+			Px.rect(g, x - 1, d.end.y + 7, 5, 1, Color(P.FOAM, 0.9))
+	return g
+
+## A bar (beam, coping) lit like everything else whatever way it runs: top row + left column `hi`, bottom row +
+## right column `lo`, the rest `mid`.
+static func _lit_bar(l: Image, d: Rect2i, hi: Color, mid: Color, lo: Color) -> void:
+	Px.rect(l, d.position.x, d.position.y, d.size.x, d.size.y, mid)
+	Px.rect(l, d.position.x, d.end.y - 1, d.size.x, 1, lo)
+	Px.rect(l, d.end.x - 1, d.position.y, 1, d.size.y, lo)
+	Px.rect(l, d.position.x, d.position.y, d.size.x, 1, hi)
+	Px.rect(l, d.position.x, d.position.y, 1, d.size.y, hi)
+
+## Deck boards in canvas rect d (vertical seams when `vert`), lit top/left, dark bottom/right edge.
+static func _planks(l: Image, d: Rect2i, vert: bool, r: RandomNumberGenerator) -> void:
+	if vert:
+		B._vboards(l, d.position.x, d.position.y, d.size.x, d.size.y, P.PLANK, 2, 5, r)
+	else:
+		B._hboards(l, d.position.x, d.position.y, d.size.x, d.size.y, P.PLANK, 2, 5, r)
+	Px.rect(l, d.position.x, d.position.y, d.size.x, 1, P.PLANK[3])
+	Px.rect(l, d.position.x, d.position.y, 1, d.size.y, P.PLANK[3])
+	Px.rect(l, d.position.x, d.end.y - 1, d.size.x, 1, P.PLANK[0])
+	Px.rect(l, d.end.x - 1, d.position.y, 1, d.size.y, P.PLANK[0])
+
+## Front face of a deck seen over the water: a 3 px beam under its bottom edge and pilings into the water.
+static func _deck_face(l: Image, d: Rect2i) -> void:
+	Px.rect(l, d.position.x, d.end.y, d.size.x, 3, P.WOOD[1])
+	Px.rect(l, d.position.x, d.end.y, d.size.x, 1, P.WOOD[2])
+	for x in range(d.position.x + 2, d.end.x - 2, 9):
+		Px.rect(l, x, d.end.y + 3, 3, 4, P.WOOD[1])
+		Px.rect(l, x, d.end.y + 3, 1, 4, P.WOOD[2])
+
+static func _harbour_ground(lay: Dictionary, seed: int, sd: int) -> Image:
+	var c: Vector2i = lay.canvas
+	var f: Rect2i = lay.frame
+	var L: int = lay.L
+	var D: int = lay.D
+	var r := Px.rng(seed, 420 + sd)
+	var g := Px.img(c.x, c.y)
+	var quay := TBA.lrect(sd, f, 0, -4, L, 20)
+	B._rrect(g, quay.position.x + 3, quay.position.y + 3, quay.size.x, quay.size.y, 2.0, P.SHADOW)
+	# quay wall face where the water is in front (south); west / east show their edge by the drop shadow
+	if sd == 1:
+		var face := B._lay(g)
+		var dark := [P.INK_SOFT, P.STONE[0], P.STONE[1], P.STONE[2], P.STONE[3]]
+		B._masonry(face, quay.position.x, quay.end.y, quay.size.x, 7, r, 4, dark)
+		B._stamp(g, face)
+	var yard := B._lay(g)
+	var pv := TBA.lrect(sd, f, 0, 16, L, D - 16)
+	B._masonry(yard, pv.position.x, pv.position.y, pv.size.x, pv.size.y, r, 6, P.GRAVEL)
+	B._stamp(g, yard)
+	var q := B._lay(g)
+	B._masonry(q, quay.position.x, quay.position.y, quay.size.x, quay.size.y, r, 5)
+	_lit_bar(q, TBA.lrect(sd, f, 0, -4, L, 4), P.STONE[4], P.STONE[3], P.STONE[1])
+	# crane rails along the quay
+	for v in [5, 13]:
+		var rl := TBA.lrect(sd, f, 52, v, L - 56, 2)
+		Px.rect(q, rl.position.x, rl.position.y, rl.size.x, rl.size.y, P.METAL[1])
+		var rh := TBA.lrect(sd, f, 52, v, L - 56, 1)
+		Px.rect(q, rh.position.x, rh.position.y, rh.size.x, rh.size.y, P.METAL[3])
+	B._stamp(g, q)
+	if sd == 1:
+		Px.rect(g, quay.position.x, quay.end.y + 8, quay.size.x, 1, Color(P.FOAM, 0.75))
+		for i in quay.size.x / 7:
+			Px.put(g, quay.position.x + 3 + i * 7 + Px.hash3(i, seed, 61) % 4, quay.end.y + 9, Color(P.FOAM, 0.6))
+	return g
+
+static func _apron_rect(f: Rect2i) -> Rect2i:
+	return Rect2i(f.position.x + 1, f.position.y + TBA.RUNWAY_ROWS * 32, f.size.x - 2, 3 * 32 - 1)
+
+static func _airport_ground(lay: Dictionary) -> Image:
+	var c: Vector2i = lay.canvas
+	var f: Rect2i = lay.frame
+	var o: Vector2i = lay.origin
+	var g := Px.img(c.x, c.y)
+	var ap := _apron_rect(f)
+	var l := B._lay(g)
+	Px.rect(l, ap.position.x, ap.position.y, ap.size.x, ap.size.y, P.GRAVEL[3])
+	for x in range(ap.position.x + 15, ap.end.x - 1, 16):
+		Px.rect(l, x, ap.position.y, 1, ap.size.y, P.GRAVEL[2])
+	for y in range(ap.position.y + 15, ap.end.y - 1, 16):
+		Px.rect(l, ap.position.x, y, ap.size.x, 1, P.GRAVEL[2])
+	Px.rect(l, ap.position.x, ap.position.y, ap.size.x, 1, PAX[3])
+	Px.rect(l, ap.position.x, ap.position.y, 1, ap.size.y, PAX[3])
+	# taxi strip from the runway end down to the stand, yellow lead-in line, stop bar
+	Px.rect(l, o.x - 22, ap.position.y, 44, 58, P.GRAVEL[1])
+	Px.rect(l, o.x - 20, ap.position.y, 1, 58, PAX[2])
+	Px.rect(l, o.x + 19, ap.position.y, 1, 58, PAX[2])
+	Px.rect(l, o.x - 1, ap.position.y, 2, 82, P.BRASS[3])
+	Px.rect(l, o.x - 11, ap.position.y + 84, 22, 2, P.BRASS[3])
+	Px.rect(l, o.x - 11, ap.position.y + 86, 22, 1, P.BRASS[1])
+	B._stamp(g, l)
+	Px.rect(g, ap.position.x, ap.end.y + 1, ap.size.x, 2, P.GRAVEL[0])
+	return g
+
+## Runway piece (0 north end, 1 middle, 2 south end): [image 52 x 32, its night glow], origin (26, 0).
+static func _runway(kind: int, seed: int) -> Array:
+	var im := Px.img(52, 32)
+	var g := Px.img(52, 32)
+	Px.rect(im, 4, 0, 44, 32, P.GRAVEL[1])
+	for i in 26:
+		var x := 6 + Px.hash3(i, kind, seed) % 40
+		var y := Px.hash3(i, kind, seed + 1) % 32
+		Px.put(im, x, y, P.GRAVEL[0] if i % 2 else P.GRAVEL[2])
+	Px.rect(im, 6, 0, 1, 32, PAX[3])
+	Px.rect(im, 45, 0, 1, 32, PAX[3])
+	Px.rect(im, 3, 0, 1, 32, P.INK)
+	Px.rect(im, 48, 0, 1, 32, P.INK)
+	for y in [7, 23]:
+		for x in [1, 49]:
+			Px.rect(im, x, y, 2, 2, P.METAL[1])
+			Px.put(im, x, y, P.METAL[3])
+			Px.ellipse(g, x + 1.0, y + 1.0, 3.5, 3.0, Color(P.BRASS[4], 0.30))
+			Px.rect(g, x, y, 2, 2, P.BRASS[4])
+	match kind:
+		0:
+			Px.rect(im, 3, 0, 46, 1, P.INK)
+			for k in 8:
+				Px.rect(im, 8 + k * 4 + (5 if k >= 4 else 0), 4, 3, 13, PAX[4])
+			Px.rect(im, 7, 20, 38, 2, PAX[4])
+			for x in range(7, 46, 5):
+				Px.rect(im, x, 1, 2, 2, P.METAL[1])
+				Px.ellipse(g, x + 1.0, 2.0, 2.5, 2.0, Color(GREEN_LIGHT, 0.35))
+				Px.rect(g, x, 1, 2, 2, GREEN_LIGHT)
+			Px.rect(im, 25, 25, 2, 7, PAX[4])
+		1:
+			Px.rect(im, 25, 6, 2, 13, PAX[4])
+		_:
+			Px.rect(im, 25, 2, 2, 10, PAX[4])
+			for y in [22, 26]:
+				for x in range(8, 44, 4):
+					Px.rect(im, x, y, 3 if y == 22 else 2, 2, P.BRASS[3])
+	return [im, g]
+
+# --- Props: built once, [image, foot anchor] ----------------------------------------------------------
+
+static func _props(seed: int) -> Dictionary:
+	var out := {
+		"shed": _shed(seed), "warehouse": _warehouse(seed), "crates": _crates(seed), "barrels": _barrels(),
+		"bollard": _bollard(), "lamp_wood": _lamp(false), "lamp_iron": _lamp(true), "flood": _flood(),
+		"terminal": _terminal(), "tower": _tower(), "windsock": _windsock(),
+	}
+	var cr := _crane(seed)
+	out["crane1"] = cr
+	out["crane-1"] = [Px.flipped(cr[0]), Vector2i((cr[0] as Image).get_width() - 1 - (cr[1] as Vector2i).x, (cr[1] as Vector2i).y)]
+	for k in TBA.FLAG_H:
+		var h: int = TBA.FLAG_H[k]
+		out["flag%d" % h] = _flag_pole(h)
+	return out
+
+## Plank shed: shingle roof, board walls on a stone footing, a dark doorway with a crate, one lit window.
+static func _shed(seed: int) -> Array:
+	var r := Px.rng(seed, 401)
+	var im := Px.img(38, 34)
+	var roof := B._lay(im)
+	B._shingles(roof, B._pv([6, 3, 31, 3, 36, 15, 1, 15]), P.PLANK, 2, 4, 6, seed + 41)
+	Px.rect(roof, 1, 15, 36, 2, P.WOOD[1])
+	Px.rect(roof, 1, 15, 36, 1, P.WOOD[3])
+	B._stamp(im, roof)
+	var ridge := B._lay(im)
+	B._box(ridge, 6, 1, 26, 3, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	B._stamp(im, ridge)
+	var wall := B._lay(im)
+	B._hboards(wall, 3, 17, 32, 13, P.WOOD, 2, 4, r)
+	B._post(wall, 3, 17, 3, 13, P.WOOD)
+	B._post(wall, 32, 17, 3, 13, P.WOOD)
+	B._stone_course(wall, 3, 30, 32, 3, r)
+	Px.rect(wall, 12, 20, 11, 10, P.INK_SOFT)
+	Px.rect(wall, 12, 20, 11, 2, P.INK)
+	B._crate_box(wall, 14, 24, 7, 6, 2, r)
+	B._window(wall, 26, 21, 5, 5)
+	B._stamp(im, wall)
+	return [im, Vector2i(19, 33)]
+
+## Harbour warehouse: red tile roof, plank upper storey over a stone ground floor, a big door with a leaf
+## slid aside on an iron rail, goods inside, two lit windows, a hoist beam.
+static func _warehouse(seed: int) -> Array:
+	var r := Px.rng(seed, 402)
+	var im := Px.img(66, 56)
+	var roof := B._lay(im)
+	B._shingles(roof, B._pv([8, 4, 58, 4, 64, 22, 2, 22]), P.ROOF, 2, 4, 6, seed + 42)
+	Px.line(roof, 7, 5, 2, 21, P.ROOF[4])
+	Px.line(roof, 59, 5, 64, 21, P.ROOF[0])
+	Px.rect(roof, 2, 22, 63, 3, P.WOOD[1])
+	Px.rect(roof, 2, 22, 63, 1, P.WOOD[3])
+	B._stamp(im, roof)
+	var ridge := B._lay(im)
+	B._box(ridge, 7, 1, 52, 4, P.ROOF[3], P.ROOF[1], P.ROOF[0])
+	B._stamp(im, ridge)
+	var wall := B._lay(im)
+	B._hboards(wall, 4, 25, 58, 12, P.PLANK, 1, 4, r)
+	B._masonry(wall, 4, 37, 58, 18, r)
+	Px.rect(wall, 4, 37, 58, 1, P.STONE[3])
+	B._post(wall, 4, 25, 4, 30, P.WOOD)
+	B._post(wall, 58, 25, 4, 30, P.WOOD)
+	Px.rect(wall, 22, 34, 18, 21, P.INK_SOFT)
+	Px.rect(wall, 22, 34, 18, 3, P.INK)
+	B._crate_box(wall, 24, 44, 9, 9, 3, r)
+	B._barrel(wall, 33, 44, 6, 10)
+	B._box(wall, 18, 32, 34, 2, P.METAL[2], P.METAL[1], P.METAL[0])
+	B._vboards(wall, 40, 34, 10, 21, P.WOOD, 2, 5, r)
+	B._window(wall, 9, 28, 6, 5)
+	B._window(wall, 51, 28, 5, 5)
+	B._stamp(im, wall)
+	var hb := B._lay(im)
+	B._box(hb, 29, 26, 5, 4, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	B._stamp(im, hb)
+	Px.rect(im, 31, 30, 1, 2, P.ROPE[1])
+	return [im, Vector2i(33, 55)]
+
+## Iron lattice quay crane, jib to the right (flipped for the left): stone plinth, red cab, A-frame with tie
+## ropes, stone counterweight, a crate hanging on the hook.
+static func _crane(seed: int) -> Array:
+	var r := Px.rng(seed, 403)
+	var im := Px.img(62, 62)
+	var pl := B._lay(im)
+	B._masonry(pl, 23, 50, 17, 12, r, 4)
+	Px.rect(pl, 23, 50, 17, 1, P.STONE[4])
+	B._stamp(im, pl)
+	var mast := B._lay(im)
+	Px.rect(mast, 27, 20, 2, 30, P.METAL[3])
+	Px.rect(mast, 34, 20, 2, 30, P.METAL[1])
+	for k in 5:
+		var y := 21 + k * 6
+		Px.rect(mast, 29, y, 5, 1, P.METAL[2])
+		Px.line(mast, 29, y + 1, 33, y + 5, P.METAL[2])
+	B._stamp(im, mast)
+	var jib := B._lay(im)
+	B._beam(jib, 36, 14, 59, 18, P.METAL)
+	Px.rect(jib, 14, 13, 12, 3, P.METAL[2])
+	Px.rect(jib, 14, 13, 12, 1, P.METAL[3])
+	B._stamp(im, jib)
+	var cw := B._lay(im)
+	B._box(cw, 13, 15, 8, 7, P.STONE[3], P.STONE[2], P.STONE[1])
+	B._stamp(im, cw)
+	var cab := B._lay(im)
+	B._box(cab, 24, 10, 15, 11, P.ROOF[3], P.ROOF[2], P.ROOF[1])
+	Px.rect(cab, 23, 8, 17, 3, P.ROOF[0])
+	Px.rect(cab, 23, 8, 17, 1, P.ROOF[2])
+	Px.rect(cab, 31, 12, 6, 5, GLASS)
+	Px.put(cab, 32, 13, GLASS_HI)
+	B._stamp(im, cab)
+	var af := B._lay(im)
+	Px.line(af, 28, 8, 31, 2, P.METAL[2], 2)
+	Px.line(af, 35, 8, 32, 2, P.METAL[1], 2)
+	B._stamp(im, af)
+	Px.line(im, 32, 3, 58, 16, P.ROPE[0])
+	Px.line(im, 31, 3, 15, 12, P.ROPE[0])
+	Px.rect(im, 55, 20, 1, 15, P.INK_SOFT)
+	var hk := B._lay(im)
+	Px.rect(hk, 54, 35, 3, 2, P.METAL[2])
+	B._crate_box(hk, 50, 38, 11, 9, 3, r)
+	B._stamp(im, hk)
+	return [im, Vector2i(31, 61)]
+
+static func _crates(seed: int) -> Array:
+	var r := Px.rng(seed, 404)
+	var im := Px.img(28, 26)
+	for c in [[1, 11, 13, 13, 4], [13, 13, 13, 12, 4], [6, 2, 11, 10, 3]]:
+		var l := B._lay(im)
+		B._crate_box(l, c[0], c[1], c[2], c[3], c[4], r)
+		B._stamp(im, l)
+	return [im, Vector2i(14, 25)]
+
+static func _barrels() -> Array:
+	var im := Px.img(22, 21)
+	for b in [[1, 3, 9, 13], [10, 6, 9, 13]]:
+		var l := B._lay(im)
+		B._barrel(l, b[0], b[1], b[2], b[3])
+		B._stamp(im, l)
+	return [im, Vector2i(10, 19)]
+
+static func _bollard() -> Array:
+	var im := Px.img(9, 10)
+	var l := B._lay(im)
+	Px.rect(l, 2, 4, 5, 5, P.METAL[1])
+	Px.rect(l, 2, 4, 2, 5, P.METAL[2])
+	Px.ellipse(l, 4.5, 3.5, 3.0, 1.8, P.METAL[2])
+	Px.put(l, 3, 3, P.METAL[3])
+	B._stamp(im, l)
+	return [im, Vector2i(4, 8)]
+
+## Lantern post: wood (dock) or iron (harbour). Lantern centre = foot + TBA.LAMP_HEAD.
+static func _lamp(iron: bool) -> Array:
+	var h := 30 if iron else 26
+	var im := Px.img(11, h)
+	var l := B._lay(im)
+	if iron:
+		Px.rect(l, 4, 10, 3, h - 13, P.METAL[1])
+		Px.rect(l, 4, 10, 1, h - 13, P.METAL[2])
+		Px.rect(l, 2, h - 4, 7, 3, P.METAL[1])
+		Px.rect(l, 2, h - 4, 7, 1, P.METAL[2])
+	else:
+		B._post(l, 4, 10, 3, h - 12, P.WOOD)
+		Px.rect(l, 3, h - 3, 5, 2, P.WOOD[1])
+	B._box(l, 2, 3, 7, 7, P.METAL[2], P.METAL[1], P.METAL[0])
+	Px.rect(l, 3, 4, 5, 5, P.FIRE[3])
+	Px.rect(l, 6, 4, 2, 5, P.FIRE[2])
+	Px.put(l, 4, 5, P.FIRE[4])
+	Px.rect(l, 1, 1, 9, 2, P.METAL[1])
+	Px.put(l, 5, 0, P.METAL[2])
+	B._stamp(im, l)
+	return [im, Vector2i(5, h - 1)]
+
+## Apron floodlight: tall pole, a lamp box with a white lens underneath.
+static func _flood() -> Array:
+	var im := Px.img(13, 38)
+	var l := B._lay(im)
+	Px.rect(l, 5, 9, 2, 27, P.METAL[2])
+	Px.rect(l, 6, 9, 1, 27, P.METAL[1])
+	Px.rect(l, 3, 35, 7, 2, PAX[1])
+	B._box(l, 1, 2, 11, 6, P.METAL[3], P.METAL[2], P.METAL[1])
+	Px.rect(l, 2, 6, 9, 2, PAX[4])
+	Px.rect(l, 5, 8, 2, 1, P.METAL[1])
+	B._stamp(im, l)
+	return [im, Vector2i(6, 37)]
+
+## Bare wooden flag pole (civic_jobs.gd convention): pole top = foot + (0, -h), brass cap above it.
+static func _flag_pole(h: int) -> Array:
+	var im := Px.img(5, h + 5)
+	var l := B._lay(im)
+	var t := Vector2i(2, 3)
+	Px.rect(l, t.x - 1, t.y, 1, h + 1, P.WOOD[3])
+	Px.rect(l, t.x, t.y, 1, h + 1, P.WOOD[1])
+	Px.rect(l, t.x - 1, t.y - 2, 2, 2, P.BRASS[3])
+	Px.put(l, t.x, t.y - 1, P.BRASS[1])
+	B._stamp(im, l)
+	return [im, Vector2i(t.x, t.y + h)]
+
+## Clean bright terminal: white walls, a blue glass band with white mullions, glass doors under a canopy,
+## a flat roof with a blue fascia stripe and a sign.
+static func _terminal() -> Array:
+	var im := Px.img(36, 34)
+	var base := B._lay(im)
+	B._box(base, 1, 29, 34, 4, P.GRAVEL[3], P.GRAVEL[2], P.GRAVEL[1])
+	B._stamp(im, base)
+	var wall := B._lay(im)
+	B._box(wall, 3, 12, 30, 17, PAX[4], PAX[3], PAX[1])
+	Px.rect(wall, 5, 15, 26, 7, GLASS)
+	for x in range(8, 31, 4):
+		Px.rect(wall, x, 15, 1, 7, PAX[2])
+	Px.line(wall, 5, 20, 9, 16, GLASS_HI)
+	Px.line(wall, 17, 20, 21, 16, GLASS_HI)
+	Px.rect(wall, 5, 22, 26, 1, PAX[1])
+	Px.rect(wall, 14, 23, 8, 6, GLASS)
+	Px.rect(wall, 17, 23, 2, 6, PAX[2])
+	Px.put(wall, 15, 24, GLASS_HI)
+	B._stamp(im, wall)
+	var roof := B._lay(im)
+	B._box(roof, 1, 8, 34, 5, PAX[4], PAX[2], PAX[1])
+	Px.rect(roof, 1, 11, 34, 1, P.WATER[2])
+	B._stamp(im, roof)
+	var sign := B._lay(im)
+	B._box(sign, 11, 2, 14, 6, P.WATER[3], P.WATER[2], P.WATER[1])
+	Px.rect(sign, 13, 4, 10, 2, PAX[4])
+	B._stamp(im, sign)
+	var can := B._lay(im)
+	B._box(can, 12, 21, 12, 2, PAX[4], PAX[3], PAX[1])
+	B._stamp(im, can)
+	return [im, Vector2i(18, 33)]
+
+## Control tower: white shaft with slit windows, a balcony, a glass cab, a red cap with a white band and a
+## red beacon on the mast (TBA.BEACON from the foot).
+static func _tower() -> Array:
+	var im := Px.img(26, 72)
+	var base := B._lay(im)
+	B._box(base, 6, 63, 14, 8, PAX[4], PAX[3], PAX[1])
+	Px.rect(base, 11, 66, 4, 5, GLASS)
+	B._stamp(im, base)
+	var shaft := B._lay(im)
+	Px.rect(shaft, 9, 22, 8, 41, PAX[3])
+	Px.rect(shaft, 9, 22, 2, 41, PAX[4])
+	Px.rect(shaft, 15, 22, 2, 41, PAX[1])
+	for y in range(28, 60, 9):
+		Px.rect(shaft, 12, y, 2, 3, GLASS)
+	B._stamp(im, shaft)
+	var bal := B._lay(im)
+	B._box(bal, 4, 20, 18, 3, PAX[4], PAX[2], PAX[0])
+	B._stamp(im, bal)
+	var cab := B._lay(im)
+	Px.rect(cab, 5, 11, 16, 9, GLASS)
+	for x in [9, 13, 17]:
+		Px.rect(cab, x, 11, 1, 9, PAX[2])
+	Px.line(cab, 6, 18, 8, 12, GLASS_HI)
+	B._stamp(im, cab)
+	var roof := B._lay(im)
+	B._box(roof, 4, 7, 18, 4, P.CLOTH_RED[3], P.CLOTH_RED[2], P.CLOTH_RED[1])
+	Px.rect(roof, 4, 9, 18, 1, PAX[4])
+	B._stamp(im, roof)
+	var ant := B._lay(im)
+	Px.rect(ant, 12, 3, 2, 4, P.METAL[2])
+	Px.rect(ant, 12, 1, 2, 2, P.CLOTH_RED[2])
+	B._stamp(im, ant)
+	return [im, Vector2i(13, 71)]
+
+## Windsock: a thin mast and a red / white striped sock blowing right.
+static func _windsock() -> Array:
+	var im := Px.img(19, 25)
+	var l := B._lay(im)
+	Px.rect(l, 1, 2, 2, 22, P.METAL[2])
+	Px.rect(l, 2, 2, 1, 22, P.METAL[1])
+	B._stamp(im, l)
+	var sock := B._lay(im)
+	for x in range(3, 17):
+		var t := (x - 3) / 13.0
+		var y0 := roundi(3.0 + 2.5 * t)
+		var y1 := roundi(11.0 - 2.0 * t)
+		var col: Color = P.CLOTH_RED[2] if ((x - 3) / 3) % 2 == 0 else PAX[4]
+		Px.rect(sock, x, y0, 1, y1 - y0, col)
+		Px.put(sock, x, y1 - 1, P.CLOTH_RED[1] if ((x - 3) / 3) % 2 == 0 else PAX[2])
+	B._stamp(im, sock)
+	return [im, Vector2i(2, 23)]
