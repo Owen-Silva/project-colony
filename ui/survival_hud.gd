@@ -329,6 +329,14 @@ func _layout() -> void:
 	breath_bar.offset_left = -222 * k
 	breath_bar.offset_bottom = hp_bar.offset_bottom
 	breath_bar.offset_top = hp_bar.offset_top
+	# v0.2.3 polish: a narrow window (320 art px) has no room left of the health bar (222 art px from the centre):
+	# Breath sits just above the health bar's right end instead. Desktop sizes keep it beside Health.
+	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 1.0e9)
+	if vw * 0.5 < (222 + 2) * k:
+		breath_bar.offset_right = hp_bar.offset_right
+		breath_bar.offset_left = hp_bar.offset_right - 85 * k
+		breath_bar.offset_bottom = hp_bar.offset_top - 2 * k
+		breath_bar.offset_top = breath_bar.offset_bottom - 18 * k
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)
