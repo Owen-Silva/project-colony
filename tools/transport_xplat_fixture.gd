@@ -1,0 +1,442 @@
+extends SceneTree
+## Lane v023-k: generates the transport lockstep fixture (recorder schema of tools/lockstep_record.gd, so
+## tools/lockstep_replay.gd and tools/cloud_lockstep_xplat.sh replay it). A scripted bot reads the world and sends
+## commands the way lockstep peers do: each command is stamped with the tick it lands on, recorded as [tick, cmd] and
+## enqueued with enqueue_net before step().
+##
+## Pass 1 (probe, per seed): town start; the host unlocks boatbuilding / seafaring / aviation and gives the line costs
+## + plane fuel; player 0 places two harbours joined by a ship route (WaterRoute.plan) and two airports; player 1 joins
+## (SYS player_join), gets sandbox + instant + the transport tech (host cheats with pid 1) and places a harbour reachable
+## by ship from player 0's first harbour, and an airport; player 0 opens a ship line (2 ships) and a cargo-plane line,
+## then sends player 1 a ship letter with a logs gift and a plane letter with a wool gift. A step that cannot be done on
+## the seed drops the seed. The probing (placement checks, route planning) only reads the world.
+## Pass 2 (clean): a fresh Sim replays the recorded stream exactly as tools/lockstep_replay.gd does (JSON round-tripped
+## commands, events cleared every 64 ticks), records hashes + per-part hashes every `every` ticks and the facts (ports,
+## lines, vessels under way, freight, fuel burned, letters by mode and state, migrant ships, "arrived by ship" events).
+## Migrant groups come by ship on their own (families -> Transport.migrant_ship): no command forces one, so the seed
+## search prefers a seed where one landed and says so in "facts".
+##   godot --headless --path . -s tools/transport_xplat_fixture.gd -- [--seeds=11,3,14 --start=town|cit_town
+##       --ticks=72000 --every=1800 --full=3 --out=path(.json|.json.gz)]
+##   -> tools/fixtures/lockstep_xplat_transport.json (cloud: write to xplat_out/, copy into tools/fixtures/ to commit)
+
+const Sim = preload("res://sim/sim.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const TLines = preload("res://sim/transport/lines.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
+const R = preload("res://tools/lockstep_replay.gd")
+
+const T_JOIN := 300
+const T_END := 400
+const P1_NAME := "Sam"
+const SHIP_GIFT := ["logs", 30]
+const PLANE_GIFT := ["wool", 20]
+
+var s
+var rec: Array = []
+var start := "town"
+var fail := ""
+var lay := {}          # pass-1 layout: h1, h2, a1, a2 (Vector2i top-left), ship pts, letter pts
+
+func _initialize() -> void:
+	var args := {}
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	start = String(args.get("start", "town"))
+	var ticks := int(args.get("ticks", "72000"))
+	var every := int(args.get("every", "1800"))
+	var full := int(args.get("full", "3"))
+	var out := String(args.get("out", "res://tools/fixtures/lockstep_xplat_transport.json"))
+	var seeds: Array = []
+	for t in String(args.get("seeds", "11,3,14,5,7,21,2,9,13,17,4,8")).split(","):
+		seeds.append(int(t))
+	var best := {}
+	var runs := 0
+	for sd in seeds:
+		if runs >= full:
+			break
+		rec = []
+		lay = {}
+		fail = ""
+		var t0 := Time.get_ticks_msec()
+		if not _probe(int(sd)):
+			print("GEN seed=%d start=%s dropped at tick %d: %s (%d ms)" % [sd, start, s.tick, fail, Time.get_ticks_msec() - t0])
+			continue
+		print("GEN seed=%d probe ok cmds=%d layout=%s (%d ms)" % [sd, rec.size(), _lay_line(), Time.get_ticks_msec() - t0])
+		runs += 1
+		var run := _clean(int(sd), ticks, every)
+		var f: Dictionary = run["facts"]
+		var core := _core_ok(f)
+		print("GEN seed=%d facts %s core=%s migrants=%s (%d ms)" % [sd, JSON.stringify(f), str(core),
+			str(int(f.ship_landings) > 0), Time.get_ticks_msec() - t0])
+		if not core:
+			continue
+		var doc := _doc(int(sd), ticks, every, run)
+		if best.is_empty() or (int(f.ship_landings) > 0 and int(best["facts"].ship_landings) == 0):
+			best = doc
+		if int(f.ship_landings) > 0:
+			break
+	if best.is_empty():
+		print("GEN FAILED: no seed covered ports + lines + ship and plane letters")
+		quit(1)
+		return
+	print("GEN chosen seed=%d migrants_by_ship=%s end=%s" % [int(best["seed"]), str(int(best["facts"].ship_landings) > 0),
+		JSON.stringify(best["end"])])
+	quit(0 if _write(out, best) else 1)
+
+# --- pass 1: probe ----------------------------------------------------------------------------------------------------
+
+func _new_sim(sd: int):
+	var q
+	if start == "cit_town":
+		q = R.cit_town_start(sd)
+	else:
+		q = Sim.new()
+		q.new_game(sd)
+	if start == "town":
+		Sandbox.setup_new(q, "town", true)
+	return q
+
+func _send(cmd: Dictionary, by: int) -> void:
+	cmd["tick"] = s.tick
+	cmd["by"] = by
+	rec.append([s.tick, cmd.duplicate(true)])
+	s.enqueue_net(cmd)
+
+func _probe(sd: int) -> bool:
+	s = _new_sim(sd)
+	while s.tick < T_END:
+		_act(s.tick)
+		if fail != "":
+			return false
+		s.step()
+		if s.tick % 64 == 0:
+			s.events.clear()
+			s.event_to.clear()
+			Pathfind.fail_log.clear()
+	return _check_end()
+
+func _act(t: int) -> void:
+	if t == 0:
+		for id in ["boatbuilding", "seafaring", "aviation"]:
+			_send(Commands.cheat(0, "unlock_tech", [id]), -1)
+		for g in [["planks", 300], ["iron", 100], ["cloth", 60], ["steel", 60], ["parts", 40], ["engine", 4],
+				["fuel", 100], ["logs", 80], ["wool", 40]]:
+			_send(Commands.cheat(0, "give", [g[0], g[1]]), -1)
+	elif t == 2:
+		var spots := _harbour_spots(0, s.players[0].colony.home, 160, 1, Vector2i(-1, -1))
+		if spots.is_empty():
+			fail = "no harbour spot near player 0"
+			return
+		lay["h1"] = spots[0][0]
+		_send(Commands.place(0, "harbour", spots[0][0].x, spots[0][0].y), 0)
+	elif t == 3:
+		var h1 := _port(0, DT.P_HARBOUR)
+		if h1.is_empty():
+			fail = "harbour 1 did not become a port"
+			return
+		var spots := _harbour_spots(0, h1.berth, 200, 24, h1.berth, 30)
+		for sp in spots:
+			if Vessel.leg_len(h1.berth, sp[1]) < 30:
+				continue
+			var pts := _plan(h1.berth, sp[1], true)
+			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
+				continue
+			lay["h2"] = sp[0]
+			lay["ship"] = pts
+			_send(Commands.place(0, "harbour", sp[0].x, sp[0].y), 0)
+			return
+		fail = "no second harbour on the same water within range"
+	elif t == 4 or t == 5:
+		var home: Vector2i = s.players[0].colony.home
+		var from: Vector2i = home if t == 4 else lay["a1"]
+		var spot := _runway(0, from, 12 if t == 4 else 60)
+		if spot.x < 0:
+			fail = "no airport spot for player 0"
+			return
+		lay["a1" if t == 4 else "a2"] = spot
+		_send(Commands.place(0, "airport", spot.x, spot.y), 0)
+	elif t == 6:
+		var n_h := 0
+		var n_a := 0
+		for p in s.transport.ports_of(0):
+			n_h += 1 if int(p.kind) == DT.P_HARBOUR else 0
+			n_a += 1 if int(p.kind) == DT.P_AIRPORT else 0
+		if n_h != 2 or n_a != 2:
+			fail = "player 0 ports harbours=%d airports=%d" % [n_h, n_a]
+	elif t == T_JOIN:
+		_send(Commands.player_join(0, 1, P1_NAME, "Free Folk", 1), -1)
+	elif t == T_JOIN + 1:
+		if s.players.size() != 2:
+			fail = "player 1 did not join"
+			return
+		_send(Commands.cheat(0, "sandbox", ["on"], 1), -1)
+		_send(Commands.cheat(0, "instant", ["on"], 1), -1)
+		for id in ["boatbuilding", "seafaring", "aviation"]:
+			_send(Commands.cheat(0, "unlock_tech", [id], 1), -1)
+	elif t == T_JOIN + 3:
+		var h1 := _port(0, DT.P_HARBOUR)
+		var spots := _harbour_spots(1, s.players[1].colony.home, 200, 16, Vector2i(-1, -1))
+		for sp in spots:
+			var pts := _plan(h1.berth, sp[1], true)
+			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
+				continue
+			lay["p1h"] = sp[0]
+			lay["letter"] = pts
+			_send(Commands.place(0, "harbour", sp[0].x, sp[0].y), 1)
+			return
+		fail = "no player 1 harbour reachable by ship from player 0's first harbour"
+	elif t == T_JOIN + 4:
+		var spot := _runway(1, s.players[1].colony.home, 12)
+		if spot.x < 0:
+			fail = "no airport spot for player 1"
+			return
+		lay["p1a"] = spot
+		_send(Commands.place(0, "airport", spot.x, spot.y), 1)
+	elif t == T_JOIN + 10:
+		var h1 := _port(0, DT.P_HARBOUR)
+		var h2 := _port(0, DT.P_HARBOUR, 1)
+		var pts: Array = lay["ship"]
+		_send(Commands.line(0, int(h1.id), int(h2.id), DT.V_SHIP, [Defs.res_index("logs"), Defs.res_index("stone"),
+			Defs.res_index("food")], 2, pts, 2), 0)
+	elif t == T_JOIN + 11:
+		var a1 := _port(0, DT.P_AIRPORT)
+		var a2 := _port(0, DT.P_AIRPORT, 1)
+		_send(Commands.line(0, int(a1.id), int(a2.id), DT.V_CARGO_PLANE, [Defs.res_index("wool"),
+			Defs.res_index("bread")], 2, [], 1), 0)
+	elif t == T_JOIN + 12:
+		if s.transport.lines_of(0).size() != 2:
+			fail = "lines open=%d (reason %d)" % [s.transport.lines_of(0).size(), int(s.transport.last_reason)]
+	elif t == T_JOIN + 20:
+		var pts: Array = lay["letter"]
+		var rc: int = s.transport.ship_letter_ok(s, 0, 1, DT.M_SHIP, int(SHIP_GIFT[1]), pts)
+		if rc != TLines.R_OK:
+			fail = "ship letter refused (reason %d)" % rc
+			return
+		_send(Commands.letter(0, 1, "Logs by sea, for your new harbour.", SHIP_GIFT[0], SHIP_GIFT[1], "", DT.M_SHIP,
+			pts), 0)
+	elif t == T_JOIN + 30:
+		var rc: int = s.transport.ship_letter_ok(s, 0, 1, DT.M_PLANE, int(PLANE_GIFT[1]), [])
+		if rc != TLines.R_OK:
+			fail = "plane letter refused (reason %d)" % rc
+			return
+		_send(Commands.letter(0, 1, "Wool by air.", PLANE_GIFT[0], PLANE_GIFT[1], "", DT.M_PLANE), 0)
+
+func _wire(pts: Array) -> Array:
+	var o: Array = []
+	for q in pts:
+		o.append([int(q.x), int(q.y)])
+	return o
+
+func _check_end() -> bool:
+	if s.letters == null:
+		fail = "no letters"
+		return false
+	var modes := {}
+	for l in s.letters.letters:
+		modes[int(l.get("mode", 0))] = true
+	if not modes.has(DT.M_SHIP) or not modes.has(DT.M_PLANE):
+		fail = "letters sent by mode %s" % str(modes.keys())
+		return false
+	return true
+
+## The n-th (by id) port of player pid of kind k, {} when none.
+func _port(pid: int, k: int, nth := 0) -> Dictionary:
+	var i := 0
+	if s.transport == null:
+		return {}
+	for p in s.transport.ports_of(pid):
+		if int(p.kind) == k:
+			if i == nth:
+				return p
+			i += 1
+	return {}
+
+func _plan(a: Vector2i, b: Vector2i, deep: bool) -> Array:
+	var vd := DT.vdef(DT.V_SHIP if deep else DT.V_BARGE)
+	var p = WaterRoute.plan(s.world, a, b, deep, int(vd.get("range", 3000)))
+	if not p.done or p.result.size() < 2:
+		return []
+	return p.result
+
+## Up to `want` harbour spots of player pid, nearest `center` first: [[top-left, berth], ...]. `away` (x >= 0): skip
+## spots whose berth is the same tile.
+func _harbour_spots(pid: int, center: Vector2i, rmax: int, want: int, away: Vector2i, rmin := 3) -> Array:
+	var out: Array = []
+	var c = s.players[pid].colony
+	var sz: Vector2i = Defs.bdef("harbour").size
+	for r in range(rmin, rmax + 1):
+		for p in _ring(center, r):
+			if not _near_water(p, sz):
+				continue
+			if s.placement_error_for("harbour", p.x, p.y, pid) != "":
+				continue
+			var ts: Dictionary = c.transport_site("harbour", p.x, p.y)
+			if String(ts.e) != "" or ts.berth == away:
+				continue
+			out.append([p, ts.berth])
+			if out.size() >= want:
+				return out
+	return out
+
+func _runway(pid: int, center: Vector2i, rmin: int) -> Vector2i:
+	for r in range(rmin, rmin + 120):
+		for p in _ring(center, r):
+			if s.placement_error_for("airport", p.x, p.y, pid) == "":
+				return p
+	return Vector2i(-1, -1)
+
+func _ring(c: Vector2i, r: int) -> Array:
+	var out: Array = []
+	for dx in range(-r, r + 1):
+		out.append(Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y - r))
+		out.append(Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + r))
+	for dy in range(-r + 1, r):
+		out.append(Vector2i(posmod(c.x - r, Defs.WORLD_W), c.y + dy))
+		out.append(Vector2i(posmod(c.x + r, Defs.WORLD_W), c.y + dy))
+	var keep: Array = []
+	for p in out:
+		if p.y >= 2 and p.y < Defs.WORLD_H - 16:
+			keep.append(p)
+	return keep
+
+func _near_water(p: Vector2i, sz: Vector2i) -> bool:
+	var w = s.world
+	var W := Defs.Terrain.WATER
+	return w.tile(p.x + sz.x / 2, p.y - 1) == W or w.tile(p.x + sz.x / 2, p.y + sz.y) == W \
+		or w.tile(p.x - 1, p.y + sz.y / 2) == W or w.tile(p.x + sz.x, p.y + sz.y / 2) == W
+
+func _lay_line() -> String:
+	var o: PackedStringArray = []
+	for k in ["h1", "h2", "a1", "a2", "p1h", "p1a"]:
+		if lay.has(k):
+			o.append("%s=%s" % [k, str(lay[k])])
+	o.append("ship_pts=%d" % (lay["ship"] as Array).size())
+	o.append("letter_pts=%d" % (lay["letter"] as Array).size())
+	return " ".join(o)
+
+# --- pass 2: clean replay ---------------------------------------------------------------------------------------------
+
+func _clean(sd: int, ticks: int, every: int) -> Dictionary:
+	var cmds: Array = JSON.parse_string(JSON.stringify(rec))
+	s = _new_sim(sd)
+	var hashes: Array = []
+	var part_rows: Array = []
+	var f := {"sailing_max": 0, "flying_max": 0, "ship_landings": 0, "ship_landing_tick": -1, "arrivals_seen": 0,
+		"coming_by_ship": 0}
+	var seen_arr := {}
+	var ci := 0
+	for i in ticks:
+		while ci < cmds.size() and int(cmds[ci][0]) == s.tick:
+			s.enqueue_net(cmds[ci][1])
+			ci += 1
+		s.step()
+		if s.transport != null:
+			var sail := 0
+			var fly := 0
+			for id in s.transport.vessels:
+				var v: Dictionary = s.transport.vessels[id]
+				if int(v.st) == Vessel.ST_SAILING:
+					if int(v.kind) == DT.V_SHIP:
+						sail += 1
+					elif int(v.kind) == DT.V_CARGO_PLANE:
+						fly += 1
+			f.sailing_max = maxi(int(f.sailing_max), sail)
+			f.flying_max = maxi(int(f.flying_max), fly)
+			for a in s.transport.arrivals:
+				if not seen_arr.has(int(a.id)):
+					seen_arr[int(a.id)] = true
+					f.arrivals_seen = int(f.arrivals_seen) + 1
+		if s.tick % 64 == 0 or i == ticks - 1:
+			for e in s.events:
+				var m := String(e)
+				if m.ends_with("arrived by ship."):
+					f.ship_landings = int(f.ship_landings) + 1
+					if int(f.ship_landing_tick) < 0:
+						f.ship_landing_tick = s.tick
+				elif m.contains("coming by ship"):
+					f.coming_by_ship = int(f.coming_by_ship) + 1
+		if s.tick % 64 == 0:
+			s.events.clear()
+			s.event_to.clear()
+			Pathfind.fail_log.clear()
+		if s.tick % every == 0:
+			var h: int = s.state_hash()
+			hashes.append([s.tick, h])
+			var pd := {}
+			for pr in R.parts(s):
+				pd[pr[0]] = pr[1]
+			part_rows.append([s.tick, pd])
+			if s.tick % (every * 10) == 0:
+				print("GEN tick=%d hash=%d landings=%d" % [s.tick, h, int(f.ship_landings)])
+	_end_facts(f)
+	return {"hashes": hashes, "parts": part_rows, "facts": f, "end": {"tick": s.tick, "hash": s.state_hash()}}
+
+func _end_facts(f: Dictionary) -> void:
+	var tr = s.transport
+	var ports := {}
+	if tr != null:
+		for id in tr.ports:
+			var p: Dictionary = tr.ports[id]
+			var key := "p%d_%s" % [int(p.pid), ["", "dock", "harbour", "airport"][int(p.kind)]]
+			ports[key] = int(ports.get(key, 0)) + 1
+	f["ports"] = ports
+	f["lines"] = tr.lines.size() if tr != null else 0
+	f["vessels"] = tr.vessels.size() if tr != null else 0
+	f["fseq"] = int(tr.fseq) if tr != null else 0
+	f["burned"] = int(tr.burned) if tr != null else 0
+	var lt: Array = []
+	if s.letters != null:
+		for l in s.letters.letters:
+			lt.append([int(l.get("mode", 0)), String(l.state), int(l.res), int(l.n)])
+	f["letters"] = lt
+	var mig: Array = []
+	for p in s.players:
+		mig.append(int(p.families.migrants_total) if p.families != null else -1)
+	f["migrants_total"] = mig
+	f["players"] = s.players.size()
+
+func _core_ok(f: Dictionary) -> bool:
+	var pr: Dictionary = f.ports
+	if int(pr.get("p0_harbour", 0)) != 2 or int(pr.get("p0_airport", 0)) != 2 or int(pr.get("p1_harbour", 0)) != 1 \
+			or int(pr.get("p1_airport", 0)) != 1:
+		return false
+	if int(f.lines) != 2 or int(f.sailing_max) < 1 or int(f.flying_max) < 1:
+		return false
+	var ship_ok := false
+	var plane_ok := false
+	for l in f.letters:
+		if String(l[1]) == "delivered":
+			ship_ok = ship_ok or int(l[0]) == DT.M_SHIP
+			plane_ok = plane_ok or int(l[0]) == DT.M_PLANE
+	return ship_ok and plane_ok
+
+func _doc(sd: int, ticks: int, every: int, run: Dictionary) -> Dictionary:
+	var types := {}
+	for r in rec:
+		var ty := String(r[1].get("type", "?"))
+		types[ty] = int(types.get(ty, 0)) + 1
+	print("GEN types %s" % JSON.stringify(types, "", true))
+	return {"seed": sd, "start": start, "ticks": ticks, "every": every, "cmds": rec, "hashes": run["hashes"],
+		"parts": run["parts"], "end": run["end"], "facts": run["facts"], "layout": _lay_line(),
+		"made_by": "tools/transport_xplat_fixture.gd", "engine": Engine.get_version_info().string, "os": OS.get_name(),
+		"arch": Engine.get_architecture_name()}
+
+func _write(out: String, doc: Dictionary) -> bool:
+	var text := JSON.stringify(doc)
+	var f := FileAccess.open(out, FileAccess.WRITE)
+	if f == null:
+		print("GEN error: cannot write ", out)
+		return false
+	if out.ends_with(".gz"):
+		f.store_buffer(text.to_utf8_buffer().compress(FileAccess.COMPRESSION_GZIP))
+	else:
+		f.store_string(text)
+	f.close()
+	print("GEN wrote %s bytes=%d" % [out, text.length()])
+	return true
