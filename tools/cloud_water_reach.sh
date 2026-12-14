@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Lane v023-water (measure only): run tools/water_reach_probe.gd for each gen x start in parallel on a cloud runner.
 #   RUNS="2:survival 2:town 1:survival 1:town"  SEEDS=1-40  PLAYERS=4  BUDGET_S=1300
+#   EXTRA="--landfix_only=1 --landfix_r=200 --landfix_tests=16 --landfix_plans=120": landing alternative, ports out to R
+#   EXTRA="--landfix_only=1 --landfix_r=200 --landfix_tests=16 --landfix_plans=120": the landing alternative with ports out to R
 # Summary lines: "WATER SUMMARY ...", "WATER HOMES ...", "WATER DIST ...", "WATER COST ...", "SELFCHECK ...",
 # "script errors: N". Full logs in water_out/.
 set -u
@@ -58,7 +60,7 @@ for slot in $RUNS; do
 			sd=$(echo "$rs" | cut -d: -f3)
 			[ -n "$sd" ] || sd=$SEEDS
 			gd_run "$OUT/water_g${gen}_${st}_${sd}.log" --headless --path . -s tools/water_reach_probe.gd -- --gen="$gen" \
-				--start="$st" --seeds="$sd" --players="$PLAYERS" --budget_s="$BUDGET_S"
+				--start="$st" --seeds="$sd" --players="$PLAYERS" --budget_s="$BUDGET_S" ${EXTRA:-}
 		done
 	) &
 done

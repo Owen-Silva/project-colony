@@ -63,6 +63,10 @@ var mask := PackedByteArray()
 var self_agree := 0
 var self_bad := 0
 var self_lines := 0
+var lf_r := 64           # --landfix_r: port radius for the landing alternative ("both" when > 64)
+var lf_only := false     # --landfix_only=1: skip joins / homes / pairs, measure the landing alternative only
+var lf_tests := 32       # --landfix_tests: _land_site tests per seed (bounded sample)
+var lf_plans := 40       # --landfix_plans: ship plans per seed
 
 func _initialize() -> void:
 	var args := {}
@@ -73,6 +77,10 @@ func _initialize() -> void:
 	start = String(args.get("start", "survival"))
 	var nplayers := int(args.get("players", "4"))
 	var budget_ms := int(args.get("budget_s", "1200")) * 1000
+	lf_r = int(args.get("landfix_r", "64"))
+	lf_only = String(args.get("landfix_only", "0")) == "1"
+	lf_tests = int(args.get("landfix_tests", "32"))
+	lf_plans = int(args.get("landfix_plans", "40"))
 	var seeds: Array = []
 	var sarg := String(args.get("seeds", "1-40"))
 	if sarg.contains("-"):
@@ -82,7 +90,8 @@ func _initialize() -> void:
 	else:
 		for t in sarg.split(","):
 			seeds.append(int(t))
-	var tag := "gen=%d start=%s" % [gen, start]
+	var tag := "gen=%d start=%s" % [gen, start] + (" lf_r=%d" % lf_r if lf_only else "")
+	var lf_best: Array = []    # per seed: smallest R with a connected candidate (9999 none, -1 no p0 harbour)
 	var t_all := Time.get_ticks_msec()
 	var pairs: Array = []      # [ship_r, barge_r, dist]  (r = 9999 none)
 	var homes_h: Array = []    # harbour min need_r per home
@@ -103,6 +112,7 @@ func _initialize() -> void:
 		pairs.append_array(r.pairs)
 		homes_h.append_array(r.hmin)
 		homes_d.append_array(r.dmin)
+		lf_best.append(int(r.lf[3]) if int(r.lf[0]) > 0 else -1)
 		if int(r.lf[0]) > 0:
 			landfix[0] += 1
 			if int(r.lf[2]) > 0:
@@ -110,7 +120,18 @@ func _initialize() -> void:
 		landfix_c[0] += int(r.lf[1])
 		landfix_c[1] += int(r.lf[2])
 		ms_seed.append(Time.get_ticks_msec() - t0)
-	_summary(tag, nseeds, pairs, homes_h, homes_d, landfix, landfix_c, ms_seed)
+	if not lf_only:
+		_summary(tag, nseeds, pairs, homes_h, homes_d, landfix, landfix_c, ms_seed)
+	var ll := "WATER LANDFIX %s seeds=%d p0_harbour_within_r=%d" % [tag, nseeds, landfix[0]]
+	for R in RS:
+		if R > lf_r:
+			break
+		var k := 0
+		for v in lf_best:
+			k += 1 if v >= 0 and v <= R else 0
+		ll += " landing_fix_possible_%d=%s" % [R, _pct(k, nseeds)]
+	ll += " cands_rules_ok=%d connected=%d" % [landfix_c[0], landfix_c[1]]
+	print(ll)
 	print("SELFCHECK %s agree=%d disagree=%d" % [tag, self_agree, self_bad])
 	print("DONE %s %d ms" % [tag, Time.get_ticks_msec() - t_all])
 	quit(0)
@@ -174,6 +195,8 @@ func _seed(sd: int, nplayers: int, tag: String) -> Dictionary:
 	if start == "town":
 		Sandbox.setup_new(s, "town", true)
 	var modes: Array = ["-"]
+	if lf_only:
+		nplayers = 1
 	for p in range(1, nplayers):
 		var pl = s.add_player("P%d" % p, "Free Folk", p)
 		if pl == null:
@@ -199,8 +222,8 @@ func _seed(sd: int, nplayers: int, tag: String) -> Dictionary:
 		var c = s.players[pid].colony
 		_mask(home, RMAX + PAD)
 		var hs := _scan("harbour", home, RMAX, c, pid)
-		var ds := _scan("dock", home, RMAX, c, pid)
-		var wf := _water_facts(home)
+		var ds := _scan("dock", home, RMAX, c, pid) if not lf_only else {"recs": [], "minr": 9999, "keys": 0, "capped": 0, "cands": 0}
+		var wf := "" if lf_only else _water_facts(home)
 		spots.append({"h": hs.recs, "d": ds.recs + hs.recs})
 		hmin.append(int(hs.minr))
 		dmin.append(mini(int(ds.minr), int(hs.minr)))
@@ -208,6 +231,10 @@ func _seed(sd: int, nplayers: int, tag: String) -> Dictionary:
 			pid, str(home), modes[pid] if pid < modes.size() else "?", _rs(int(hs.minr)), _rs(int(ds.minr)), int(hs.keys),
 			int(ds.keys), int(hs.cands), int(ds.cands), int(hs.capped), int(ds.capped), wf])
 	var t_scan := Time.get_ticks_msec() - t1
+	if lf_only:
+		var lfo := _landfix(sd, tag, spots[0].h)
+		print("SEED %s seed=%d ms scan=%d total=%d" % [tag, sd, t_scan, Time.get_ticks_msec() - t0])
+		return {"pairs": [], "hmin": hmin, "dmin": dmin, "lf": lfo}
 	var t2 := Time.get_ticks_msec()
 	var out_pairs: Array = []
 	for a in n:
@@ -563,11 +590,11 @@ func _pair(ra: Array, rb: Array, ship: bool) -> Dictionary:
 func _landfix(sd: int, tag: String, p0recs: Array) -> Array:
 	var near0: Array = []
 	for r in p0recs:
-		if int(r[0]) <= Defs.COLONY_RADIUS:
+		if int(r[0]) <= lf_r:
 			near0.append(r)
 	if near0.is_empty():
 		print("LANDFIX %s seed=%d p0_harbour64=no" % [tag, sd])
-		return [0, 0, 0]
+		return [0, 0, 0, 9999]
 	var home0: Vector2i = s.players[0].colony.home
 	var homes := [home0]
 	var roads := [s.players[0].colony.roads]
@@ -591,7 +618,8 @@ func _landfix(sd: int, tag: String, p0recs: Array) -> Array:
 				continue
 			cands.append(Vector2i(x, y))
 	# bounded sample: every k-th survivor, at most LAND_SITE_TESTS site tests
-	var stride := maxi(1, int(ceil(float(cands.size()) / LAND_SITE_TESTS)))
+	var stride := maxi(1, int(ceil(float(cands.size()) / lf_tests)))
+	var best := 9999
 	var ok_n := 0
 	var harb_n := 0
 	var conn_n := 0
@@ -609,18 +637,18 @@ func _landfix(sd: int, tag: String, p0recs: Array) -> Array:
 				or not Player._land_same(s, spot.x, spot.y):
 			continue
 		ok_n += 1
-		_mask(spot, Defs.COLONY_RADIUS + PAD)
-		var hs := _scan("harbour", spot, Defs.COLONY_RADIUS, c0, -1)
+		_mask(spot, lf_r + PAD)
+		var hs := _scan("harbour", spot, lf_r, c0, -1)
 		if hs.recs.is_empty():
 			continue
 		harb_n += 1
-		if plans >= LANDFIX_PLANS:
+		if plans >= lf_plans:
 			continue
-		var before := plans
 		var pr := _pair(near0, hs.recs, true)
 		plans += int(pr.plans)
-		if int(pr.r) <= Defs.COLONY_RADIUS:
+		if int(pr.r) <= lf_r:
 			conn_n += 1
-	print("LANDFIX %s seed=%d p0_harbour64=yes ring_cands=%d site_tests=%d rules_ok=%d with_harbour64=%d connected=%d plans=%d" % [
-		tag, sd, cands.size(), tested, ok_n, harb_n, conn_n, plans])
-	return [1, ok_n, conn_n]
+			best = mini(best, int(pr.r))
+	print("LANDFIX %s seed=%d p0_harbour64=yes ring_cands=%d site_tests=%d rules_ok=%d with_harbour64=%d connected=%d plans=%d best_r=%s" % [
+		tag, sd, cands.size(), tested, ok_n, harb_n, conn_n, plans, _rs(best)])
+	return [1, ok_n, conn_n, best]
