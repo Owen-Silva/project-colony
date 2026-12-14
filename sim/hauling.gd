@@ -361,14 +361,19 @@ static func hero_pct(pack: Dictionary) -> int:
 ## unreachable. owner > 0: only that building's piles (its workers); else any pile within HAUL_RADIUS of the
 ## crate. Reads only chunks that hold open piles (the haul queue), never the whole ground. -1 = none.
 func find_haul(c, a: Dictionary, owner: int = 0) -> int:
-	if open.is_empty() or c.room_for(R.LOGS) <= 0:   # every ground res is non-food: one room check
+	if open.is_empty():
 		return -1
+	var need := 0                          # lane v021-nostore: 0 = any pile (to storage)
+	if c.room_for(R.LOGS) <= 0:            # every ground res is non-food: one room check
+		need = c.store_site_need(a)        # no room: only piles a Storage / Warehouse site still needs
+		if need == 0:
+			return -1
 	var at := Vector2i(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
 	var best := -1
 	var best_d := 1 << 30
 	if owner > 0:
 		for tk in by_owner.get(owner, {}):
-			var d := _haul_d(c, tk, at, false)
+			var d := _haul_d(c, tk, at, false, need)
 			if d < best_d or (d == best_d and d < (1 << 30) and tk < best):
 				best_d = d
 				best = tk
@@ -384,16 +389,18 @@ func find_haul(c, a: Dictionary, owner: int = 0) -> int:
 		if dcx > rch or absi(cy - hcy) > rch:
 			continue                       # a whole chunk out of range (piles the hero left far away)
 		for tk in open[ck]:
-			var d := _haul_d(c, tk, at, true)
+			var d := _haul_d(c, tk, at, true, need)
 			if d < best_d or (d == best_d and d < (1 << 30) and tk < best):
 				best_d = d
 				best = tk
 	return best
 
-func _haul_d(c, tk: int, at: Vector2i, ranged: bool) -> int:
+func _haul_d(c, tk: int, at: Vector2i, ranged: bool, need: int = 0) -> int:
 	var p = get_pile(tk)
 	if p == null or int(p[N]) - int(p[RS]) <= 0 or int(p[SKIP]) > c.tick:
 		return 1 << 30
+	if need != 0 and ((need >> res_of(int(p[K]))) & 1) == 0:
+		return 1 << 30                     # lane v021-nostore: no store site wants this good
 	var pos := Defs.key_tile(tk)
 	if ranged and Defs.tile_dist(pos, c.home) > HAUL_RADIUS:
 		return 1 << 30
@@ -411,17 +418,26 @@ func count_res(r: int) -> int:
 
 ## Give colonist `a` the job of hauling pile `tk` to storage: a trunk is cut into logs there first. Promises
 ## the units on the pile and the storage room (storage_incoming), like every other haul. False if nothing fits.
+## Lane v021-nostore: with no storage room, to a Storage / Warehouse site that still needs the good instead
+## (Colony.store_site_for; promised on the site's `incoming`, delivered by _deliver like any site haul).
 func start_haul(c, a: Dictionary, tk: int) -> bool:
 	var p = get_pile(tk)
 	if p == null:
 		return false
 	var r := res_of(int(p[K]))
 	var free := int(p[N]) - int(p[RS])
-	var n := mini(carry_cap(c, a), mini(free, c.room_for(r)))
+	var room: int = c.room_for(r)
+	var site = null
+	if room <= 0:
+		site = c.store_site_for(a, r)
+		if site == null:
+			return false
+		room = c.site_short(site, r)
+	var n := mini(carry_cap(c, a), mini(free, room))
 	if n <= 0:
 		return false
 	var rs := n
-	var t := {"k": "haul", "s": "src", "from": -2, "g": tk, "to": 0, "r": r, "n": n, "rs": n}
+	var t := {"k": "haul", "s": "src", "from": -2, "g": tk, "to": 0 if site == null else int(site.id), "r": r, "n": n, "rs": n}
 	if int(p[K]) == TRUNK:
 		if int(p[RS]) > 0:
 			return false                   # someone is already cutting it
@@ -431,7 +447,10 @@ func start_haul(c, a: Dictionary, tk: int) -> bool:
 	if has_carts(c):
 		t.cart = true
 	reserve(tk, rs)
-	c.storage_incoming += n
+	if site == null:
+		c.storage_incoming += n
+	else:
+		site.incoming[r] += n
 	a.task = t
 	return true
 
@@ -452,13 +471,13 @@ func pickup(c, a: Dictionary) -> void:
 			a.cl = 0                       # (lane cit1b) a pile is new goods: levy due in storage
 		got = take(tk, mini(room, int(p[N])))
 	if got < room:
-		c.storage_incoming -= room - got
+		c._unreserve_dest(t, room - got)   # storage_incoming, or (lane v021-nostore) the store site's incoming
 	if got > 0:
 		a.carry = t.r
 		a.amt = int(a.amt) + got
 	t.n = int(a.amt)
 	var cap := carry_cap(c, a)
-	if int(a.amt) < cap and int(t.get("grab", 0)) < GRAB_MAX - 1 and int(a.amt) > 0:
+	if int(a.amt) < cap and int(t.get("grab", 0)) < GRAB_MAX - 1 and int(a.amt) > 0 and int(t.to) == 0:   # v021-nostore: a site trip takes what it promised
 		var nk := _near_same(c, tk, int(t.r), int(a.get("co", 0)) if c.cit != null else -1)
 		if nk >= 0:
 			var extra := mini(cap - int(a.amt), mini(free_units(nk), c.room_for(int(t.r))))
