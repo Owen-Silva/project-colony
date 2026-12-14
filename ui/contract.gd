@@ -130,7 +130,7 @@ static func entry(id: String) -> Dictionary:
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
-		for e in catalog_defence() + catalog_modern() + catalog_bridges():   # lane v021-simp-build: the picker's Defence group + workshops
+		for e in catalog_defence() + catalog_modern() + catalog_bridges() + catalog_transport():   # lane v021-simp-build: the picker's Defence group + workshops
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
@@ -139,7 +139,7 @@ static func entry(id: String) -> Dictionary:
 ## True for every kind the hand can hold: stage 1-2, stage 3, the road and the wage-jobs kinds (Defs.BUILD_ORDER_JOBS).
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
-		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD)
+		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id))   # v0.2.3: dock, harbour, airport
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -172,6 +172,8 @@ static func is_unlocked(sim, id: String) -> bool:
 
 ## "Research Smelting first" for a locked item, else "".
 static func locked_text(sim, id: String) -> String:
+	if Defs.is_transport_kind(id):
+		return transport_locked_text(sim, id)
 	var n := unlock_node(sim, id)
 	if n == "":
 		return ""
@@ -245,6 +247,51 @@ static func catalog_bridges() -> Array:
 			"tech": String(d.tech), "bridge": true, "per_tile": true,
 			"desc": "%s Spans up to %d tiles of water; the price is per tile. Drag from one bank to the other." % [d.desc, int(d.span)]})
 	return out
+
+## v0.2.3 (lane v023-j1): the ports (dock, harbour, airport) in the Build dock's Transport group, after the bridges.
+## Held in the hand like any building (Commands.place); placement refusals come from Colony.placement_error
+## (transport_site) through the usual ghost tip and toast. Not in picker_catalog: the E picker keeps its fit.
+static func catalog_transport() -> Array:
+	var out: Array = []
+	var rows: Dictionary = Defs.transport_rows()
+	for kind in ["dock", "harbour", "airport"]:
+		if not rows.has(kind):
+			continue
+		var d: Dictionary = rows[kind]
+		var cost := {}
+		for r in mini(Defs.RES_COUNT, (d.cost as Array).size()):
+			if int(d.cost[r]) > 0:
+				cost[Defs.RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": TRANSPORT, "cost": cost, "size": d.size,
+			"tech": String(d.tech), "transport": true, "desc": d.desc})
+	return out
+
+static func _transport_node(id: String) -> Dictionary:
+	var n := String(Defs.transport_rows().get(id, {}).get("tech", ""))
+	for d in Tech.TRANSPORT_NODES:
+		if d.id == n:
+			return d
+	return {}
+
+static func _tech_of(sim):
+	var col = colony(sim) if sim != null else null
+	return col.tech if col != null and ("tech" in col) else null
+
+## "Research Boatbuilding first" for a port whose node is not researched yet, else "".
+static func transport_locked_text(sim, id: String) -> String:
+	var tech = _tech_of(sim)
+	if tech != null and tech.kind_unlocked(id):
+		return ""
+	var d := _transport_node(id)
+	return "Research %s first" % String(d.get("name", d.get("id", "?")))
+
+## A port row shows from its stage on: its node is researched or can be researched now (every prerequisite done).
+static func transport_shown(sim, id: String) -> bool:
+	var tech = _tech_of(sim)
+	if tech == null:
+		return false
+	var n := String(Defs.transport_rows().get(id, {}).get("tech", ""))
+	return n == "" or tech.kind_unlocked(id) or tech.available(n)
 
 ## True for a Defence-group kind placed with the army tool (not held): a Defs.BUILDINGS_ARMY kind or the landmine.
 static func is_defence(id: String) -> bool:
