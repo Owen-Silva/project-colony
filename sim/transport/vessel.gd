@@ -1,0 +1,160 @@
+extends RefCounted
+## v0.2.2 transport (lane v022-tr-core, plan lane B): the vessel record and its analytic movement.
+## A vessel is a plain Dictionary (saved as is by transport.gd). While it sails, its position is a pure function of
+## (pts, t0, tpt, tick): leg i of the polyline takes len_i * tpt ticks, len_i = wrapped Chebyshev tiles. No pathing,
+## no per-tick state, so a save / load mid-route puts it back exactly. Docked vessels hold pts = [berth].
+## Integer helpers (cum_of, sub_of, tile_of) are for the sim; pos_of / heading_of (floats) are for views only.
+
+const Defs = preload("res://sim/defs.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+
+const ST_SLEEPING := 0
+const ST_LOADING := 1
+const ST_SAILING := 2
+const ST_UNLOADING := 3
+const ST_NAMES := ["sleeping", "loading", "sailing", "unloading"]
+const FAR := 1 << 50            # "never" (exact as a JSON double)
+
+## A new vessel docked at port `at` (berth tile `berth`).
+static func make(id: int, pid: int, kind: int, line_id: int, at: int, berth: Vector2i, now: int) -> Dictionary:
+	return {"id": id, "pid": pid, "kind": kind, "line": line_id, "home": at, "at": at, "to": 0,
+		"st": ST_SLEEPING, "t0": now, "t1": FAR, "pts": [berth], "tpt": int(DT.vdef(kind).get("tpt", 10)),
+		"hold": Defs.zeros(), "hero": 0, "wait": 0, "w0": now}
+
+## Tiles of one leg: wrapped Chebyshev distance.
+static func leg_len(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(Defs.wrap_dx(b.x, a.x)), absi(b.y - a.y))
+
+static func route_len(pts: Array) -> int:
+	var n := 0
+	for i in range(1, pts.size()):
+		n += leg_len(pts[i - 1], pts[i])
+	return n
+
+## Cumulative ticks at each waypoint (cum[0] = 0). Derived, cached on the record under "_cum" (never saved).
+static func cum_of(v: Dictionary) -> PackedInt32Array:
+	var c = v.get("_cum")
+	if c != null:
+		return c
+	var pts: Array = v.pts
+	var tpt := int(v.tpt)
+	var out := PackedInt32Array()
+	out.resize(pts.size())
+	var acc := 0
+	for i in pts.size():
+		if i > 0:
+			acc += leg_len(pts[i - 1], pts[i]) * tpt
+		out[i] = acc
+	v["_cum"] = out
+	return out
+
+## Drop the derived cache (call after changing pts or tpt).
+static func forget(v: Dictionary) -> void:
+	v.erase("_cum")
+
+## Ticks for the whole leg.
+static func leg_ticks(v: Dictionary) -> int:
+	var c := cum_of(v)
+	return c[c.size() - 1] if c.size() > 0 else 0
+
+## Load or unload time for `units`: LOAD_TICKS per LOAD_UNIT, rounded up.
+static func load_ticks(units: int) -> int:
+	if units <= 0:
+		return 0
+	return (units + DT.LOAD_UNIT - 1) / DT.LOAD_UNIT * DT.LOAD_TICKS
+
+## Index of the segment the vessel is on at elapsed time dt (0 .. size-2); clamped.
+static func _seg(c: PackedInt32Array, dt: int) -> int:
+	var lo := 0
+	var hi := c.size() - 2
+	if hi < 0:
+		return 0
+	while lo < hi:
+		var mid := (lo + hi + 1) >> 1
+		if c[mid] <= dt:
+			lo = mid
+		else:
+			hi = mid - 1
+	return lo
+
+## Integer position in SUB units at an integer tick (x wrapped to [0, WORLD_W_SUB)); tile centres are at +SUB/2.
+static func sub_of(v: Dictionary, tick: int) -> Vector2i:
+	var pts: Array = v.pts
+	if pts.is_empty():
+		return Vector2i.ZERO
+	var a: Vector2i = pts[0]
+	if pts.size() == 1 or int(v.st) != ST_SAILING:
+		var e: Vector2i = pts[pts.size() - 1]
+		return Vector2i(posmod(e.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2, e.y * Defs.SUB + Defs.SUB / 2)
+	var c := cum_of(v)
+	var dt := clampi(tick - int(v.t0), 0, c[c.size() - 1])
+	var i := _seg(c, dt)
+	a = pts[i]
+	var b: Vector2i = pts[i + 1]
+	var den := c[i + 1] - c[i]
+	var num := dt - c[i]
+	var dx := Defs.wrap_dx(b.x, a.x) * Defs.SUB
+	var dy := (b.y - a.y) * Defs.SUB
+	var x := a.x * Defs.SUB + Defs.SUB / 2
+	var y := a.y * Defs.SUB + Defs.SUB / 2
+	if den > 0:
+		x += dx * num / den
+		y += dy * num / den
+	return Vector2i(posmod(x, Defs.WORLD_W_SUB), y)
+
+static func tile_of(v: Dictionary, tick: int) -> Vector2i:
+	var s := sub_of(v, tick)
+	return Vector2i(s.x / Defs.SUB, s.y / Defs.SUB)
+
+## Index of the first waypoint the vessel has not yet reached at `tick` (1 .. size-1), for "finish to the next
+## waypoint, then turn back".
+static func next_wp(v: Dictionary, tick: int) -> int:
+	var c := cum_of(v)
+	if c.size() < 2:
+		return 0
+	var dt := clampi(tick - int(v.t0), 0, c[c.size() - 1])
+	var i := _seg(c, dt)
+	if c[i] == dt and i > 0:
+		return i
+	return i + 1
+
+## View position in tiles (float; x wrapped to [0, WORLD_W)). Same path as sub_of, fractional ticks allowed.
+static func pos_of(v: Dictionary, tick: float) -> Vector2:
+	var pts: Array = v.pts
+	if pts.is_empty():
+		return Vector2.ZERO
+	if pts.size() == 1 or int(v.st) != ST_SAILING:
+		var e: Vector2i = pts[pts.size() - 1]
+		return Vector2(float(posmod(e.x, Defs.WORLD_W)) + 0.5, float(e.y) + 0.5)
+	var c := cum_of(v)
+	var dt := clampf(tick - float(v.t0), 0.0, float(c[c.size() - 1]))
+	var i := _seg(c, int(floor(dt)))
+	var a: Vector2i = pts[i]
+	var b: Vector2i = pts[i + 1]
+	var den := float(c[i + 1] - c[i])
+	var f := clampf((dt - float(c[i])) / den, 0.0, 1.0) if den > 0.0 else 1.0
+	var dx := float(Defs.wrap_dx(b.x, a.x))
+	var p := Vector2(float(a.x) + dx * f + 0.5, lerpf(float(a.y), float(b.y), f) + 0.5)
+	p.x = fposmod(p.x, float(Defs.WORLD_W))
+	return p
+
+## Unit direction of travel at `tick` (ZERO when docked).
+static func heading_of(v: Dictionary, tick: float) -> Vector2:
+	var pts: Array = v.pts
+	if pts.size() < 2 or int(v.st) != ST_SAILING:
+		return Vector2.ZERO
+	var c := cum_of(v)
+	var dt := clampi(int(floor(tick - float(v.t0))), 0, c[c.size() - 1])
+	var i := _seg(c, dt)
+	var a: Vector2i = pts[i]
+	var b: Vector2i = pts[i + 1]
+	return Vector2(float(Defs.wrap_dx(b.x, a.x)), float(b.y - a.y)).normalized()
+
+static func hold_units(v: Dictionary) -> int:
+	var n := 0
+	for x in v.hold:
+		n += int(x)
+	return n
+
+static func cap_of(v: Dictionary) -> int:
+	return int(DT.vdef(int(v.kind)).get("cap", 0))
