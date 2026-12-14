@@ -143,7 +143,7 @@ func _act(t: int) -> void:
 			return
 		if h1.berth != lay.h1b:
 			var pts := _plan(h1.berth, lay.h2b, true)
-			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
+			if pts.is_empty() or TLines.check_route(s.world, _water(), DT.V_SHIP, pts) != TLines.R_OK:
 				fail = "harbour 1 berth moved to %s and no route from it" % str(h1.berth)
 				return
 			lay["ship"] = pts
@@ -190,7 +190,7 @@ func _act(t: int) -> void:
 			seen[sp[1]] = true
 			tries += 1
 			var pts := _plan(h1.berth, sp[1], true)
-			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
+			if pts.is_empty() or TLines.check_route(s.world, _water(), DT.V_SHIP, pts) != TLines.R_OK:
 				continue
 			lay["p1h"] = sp[0]
 			lay["letter"] = pts
@@ -210,7 +210,7 @@ func _act(t: int) -> void:
 		var h2 := _port(0, DT.P_HARBOUR, 1)
 		var pts: Array = lay["ship"]
 		_send(Commands.line(0, int(h1.id), int(h2.id), DT.V_SHIP, [Defs.res_index("logs"), Defs.res_index("stone"),
-			Defs.res_index("food")], 2, pts, 2), 0)
+			Defs.res_index("food")], 2, _wire(pts), 2), 0)
 	elif t == T_JOIN + 11:
 		var a1 := _port(0, DT.P_AIRPORT)
 		var a2 := _port(0, DT.P_AIRPORT, 1)
@@ -226,7 +226,7 @@ func _act(t: int) -> void:
 			fail = "ship letter refused (reason %d)" % rc
 			return
 		_send(Commands.letter(0, 1, "Logs by sea, for your new harbour.", SHIP_GIFT[0], SHIP_GIFT[1], "", DT.M_SHIP,
-			pts), 0)
+			_wire(pts)), 0)
 	elif t == T_JOIN + 30:
 		var rc: int = s.transport.ship_letter_ok(s, 0, 1, DT.M_PLANE, int(PLANE_GIFT[1]), [])
 		if rc != TLines.R_OK:
@@ -286,7 +286,7 @@ func _pick_pair() -> bool:
 			tries += 1
 			per += 1
 			var pts := _plan(a[1], b[1], true)
-			if pts.is_empty() or TLines.check_route(s.world, s.transport.water, DT.V_SHIP, pts) != TLines.R_OK:
+			if pts.is_empty() or TLines.check_route(s.world, _water(), DT.V_SHIP, pts) != TLines.R_OK:
 				continue
 			lay["h1"] = a[0]
 			lay["h1b"] = a[1]
@@ -311,6 +311,11 @@ func _spots(pid: int) -> Array:
 		else:
 			small.append(sp)
 	return big + small
+
+## The water validator the sim checks routes with; before the first port exists there is no Transport yet, so the
+## same script it would load.
+func _water():
+	return s.transport.water if s.transport != null else WaterRoute
 
 func _plan(a: Vector2i, b: Vector2i, deep: bool) -> Array:
 	var vd := DT.vdef(DT.V_SHIP if deep else DT.V_BARGE)
