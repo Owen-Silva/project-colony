@@ -19,6 +19,9 @@ const Barracks = preload("res://sim/army/barracks.gd")   # army-ui: the Army scr
 const TitleMenu = preload("res://ui/title_menu.gd")   # army-ui: the Host column's PvP note
 const Overview = preload("res://ui/overview.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")   # v0.2.3 transport: ports, vessels, lines
+const TLines = preload("res://sim/transport/lines.gd")      # v0.2.3 transport: the refusal / wait texts
+const Commands = preload("res://sim/commands.gd")           # v0.2.3 transport: which gifts may fly
 
 const MD_PATH := "res://server/helper/guide/GUIDE.md"
 const JS_PATH := "res://server/helper/src/guide.js"
@@ -78,7 +81,7 @@ static func res_name(r: int) -> String:
 	return String(Defs.RES_NAMES[r])
 
 static func tech_name(id: String) -> String:
-	for n in Tech.NODES:
+	for n in Tech.NODES + Tech.TRANSPORT_NODES:
 		if n.id == id:
 			return String(n.name)
 	return id
@@ -100,6 +103,7 @@ static func build() -> String:
 		_modes(),
 		_resources(),
 		_buildings(),
+		_transport(),
 		_chains(),
 		_food(),
 		_gathering_storage(),
@@ -179,7 +183,7 @@ static func _building_line(e: Dictionary) -> String:
 
 static func _buildings() -> String:
 	var out: Array = ["## Buildings", ""]
-	out.append("Every entry of the build menu (slot 1 / E), in menu order. Build work is the time one builder needs at full speed; more builders on one site add their work together. Placing a building marks a construction site: colonists carry its materials from storage (up to %d per trip) and start building only once every material has arrived. Stage 3 entries are listed in the menu from the start but stay locked until their tech is researched (the menu says \"Research <tech> first\")." % Defs.CARRY_MAX)
+	out.append("Every entry of the build menu (slot 1 / E), in menu order. Build work is the time one builder needs at full speed; more builders on one site add their work together. Placing a building marks a construction site: colonists carry its materials from storage (up to %d per trip) and start building only once every material has arrived (while storage has no room, a Storage or Warehouse site also takes %s straight from piles on the ground: see Gathering, carrying and storage). Stage 3 entries are listed in the menu from the start but stay locked until their tech is researched (the menu says \"Research <tech> first\"). Docks, harbours and airports are under Transport by water and air." % [Defs.CARRY_MAX, _ground_res()])
 	out.append("")
 	var cats: Array = []
 	for e in Contract.catalog_all():
@@ -203,10 +207,118 @@ static func _bridges() -> String:
 	out.append("Pick a bridge in the Build panel (the hammer, Transport group; the stock screen's building list leaves bridges out), then drag from dry land on one bank to dry land on the other in a straight row or column; the label says the length and price, or why not (too long, land in the middle, too far from the colony). It is public works: the government orders it, colonists haul the materials and build it from both banks. Walkers cross at road speed. Bridges are a choke point: with PvP on, enemy soldiers can break one; anyone on it steps off to the nearer bank and paths change at once. A broken bridge is rebuilt by placing it again. Click a finished bridge to upgrade it in place to the next kind (the old deck stays open while the new one is built). Walls, traps and mines can't go on a deck.")
 	for kind in Defs.BRIDGE_KINDS:
 		var d: Dictionary = Defs.BUILDINGS_BRIDGE[kind]
-		var lock := "" if String(d.tech) == "" else "; needs tech %s" % tech_name(String(d.tech))
+		var lock := "; no research needed" if String(d.tech) == "" else "; needs tech %s (stage 3 research)" % tech_name(String(d.tech))
 		out.append("- **%s**: spans up to %d tiles of water; cost %s per tile, build work %s per tile for one builder, health %d per tile%s. %s" % [
 			d.name, int(d.span), Contract.cost_text(d.cost), t(int(d.build)), int(d.hp), lock, d.desc])
 	return "\n".join(out)
+
+## v0.2.3 transport (sim/transport/*): ports, vessels, lines, boarding, migrants by ship, letters by vessel. Every number
+## and every quoted message comes from the transport tables (DT), the refusal texts (TLines.reason_text), Colony's
+## placement constants and Letters.
+static func _transport() -> String:
+	var out: Array = ["## Transport by water and air", ""]
+	var techs: Array = []
+	for n in Tech.TRANSPORT_NODES:
+		var un: Array = []
+		for k in n.kinds:
+			un.append(building_name(k))
+		techs.append("%s (%s)" % [", ".join(un), tech_name(String(n.id))])
+	out.append("Ports are stage 3 buildings unlocked by research: %s (see Tech tree). A line is a standing route between two of your own ports; its vessels carry goods back and forth on their own. Bridges are under Buildings." % _and(techs))
+	out.append("")
+	out.append("### Ports")
+	var place := {
+		"shore": "one whole side of it must touch water (else \"needs shoreline\")",
+		"open_water": "one whole side must touch water and at least %d water tiles must lie within %d tiles of the berth (else \"needs open water nearby\")" % [Colony.PORT_OPEN_WATER, Colony.PORT_OPEN_R],
+		"runway": "every tile must be flat open ground: %s (else \"needs a flat runway\")" % _and(_terrain_names(Colony._RUNWAY)),
+	}
+	for kind in DT.BUILDINGS_TRANSPORT:
+		var d: Dictionary = DT.BUILDINGS_TRANSPORT[kind]
+		var pk := int(d.port)
+		out.append("- **%s** (%dx%d tiles; cost %s; build work %s; needs tech %s): %s Bases up to %d vessels; as an outpost it holds %d goods. Placing: %s." % [
+			d.name, d.size.x, d.size.y, Contract.cost_text(d.cost), t(int(d.build)), tech_name(String(d.tech)), d.desc,
+			int(DT.PORT_BERTHS[pk]), int(DT.PORT_BUF[pk]), place.get(String(d.place), "")])
+	out.append("- Every port also follows the usual building rules, must keep clear of bridges (\"too close to a bridge\") and needs a walkable land tile beside it (\"colonists can't reach it\").")
+	out.append("- A port with a finished crate, Storage or Warehouse within %d tiles of its land side is joined to storage: its vessels load from stock and unload into stock. Any other port is an outpost with its own store (the sizes above); goods in it are not colony stock until a vessel takes them to a port joined to storage. Colonists carry a ground pile to an outpost instead of storage when the outpost is within %d tiles, has room, a line loads that good there, and no storage is reachable or the nearest is more than 3 times as far." % [Colony.PORT_STORE_R, DT.HAUL_R])
+	out.append("- When a port is removed, the goods in its store go to stock as far as they fit, its lines end, vessels at the far end unload there and are removed, and vessels docked at it or under way are lost.")
+	out.append("")
+	out.append("### Vessels")
+	var tpm := 60 * Defs.TICK_RATE
+	for vk in DT.VESSELS:
+		var v: Dictionary = DT.VESSELS[vk]
+		var cost: Array = []
+		for c in v.cost:
+			cost.append("%d %s" % [int(c[1]), res_name(int(c[0]))])
+		var ends: Array = []
+		for pk in v.ports:
+			ends.append(String(DT.PORT_NAMES[int(pk)]).to_lower())
+		var hold: String = "carries %d goods, %d seats" % [int(v.cap), int(v.people)] if int(v.cap) > 0 else "carries no goods, %d seats" % int(v.people)
+		var way: String = "flies straight, up to %d tiles" % int(v["range"]) if bool(v.air) else \
+			("water routes up to %d tiles, deep sea included" % int(v["range"]) if bool(v.deep) else "water routes up to %d tiles, rivers, lakes and coasts only (not the open sea)" % int(v["range"]))
+		out.append("- **%s**: %s; about %d tiles a minute; %s; needs %s at both ends; costs %s each." % [
+			v.name, hold, tpm / int(v.tpt), way, _a(" or ".join(ends)), ", ".join(cost)])
+	var light: Array = []
+	for r in DT.LIGHT:
+		light.append(res_name(int(r)))
+	out.append("- Planes carry light goods only (%s). A plane burns 1 fuel per %d tiles of its flight (rounded up, at least 1), paid from stock at every takeoff in both directions; with no fuel it waits (\"%s\") and tries again every %s." % [
+		_and(light), DT.FUEL_TILES, TLines.reason_text(TLines.R_NO_FUEL), t(DT.RETRY)])
+	out.append("- Loading or unloading takes %s per %d goods (rounded up to whole %ds)." % [t(DT.LOAD_TICKS), DT.LOAD_UNIT, DT.LOAD_UNIT])
+	out.append("")
+	out.append("### Lines")
+	out.append("- A line joins two of your ports with one vessel kind, a direction (one way either way, or both ways) and the goods it carries (a list, or all goods). Its vessels are paid from stock when it is made, and more can be added later; they are based at the home port (where a one-way line starts; the first port of a two-way line), which bases no more than its berths. At most %d lines per player." % DT.MAX_LINES)
+	out.append("- Loading takes from the port's own store first; at a port joined to storage it then takes from stock only the goods the line names, so an all-goods line never empties storage. Unloading at a port joined to storage puts goods into stock; when they don't fit the vessel waits (\"%s\"). At an outpost they go into its store (\"%s\" when it is full). The vessel tries again every %s." % [
+		TLines.reason_text(TLines.R_STORE_FULL), TLines.reason_text(TLines.R_DEST_FULL), t(DT.RETRY)])
+	out.append("- A docked vessel leaves when the hero is aboard, when it is at the far end of a one-way line (it goes home, loaded or not), when its hold is at least %d%% full, when goods have been aboard for %s, or, on a two-way line, when it is empty and goods wait at the other end. Otherwise it waits; at a port joined to storage it looks at the stock again every %s." % [
+		DT.DEPART_PCT, t(DT.DEPART_WAIT), t(DT.SLEEP_POLL)])
+	out.append("- Routes are checked when the line is made, at every departure and every %s while a vessel is under way. A new block (such as a bridge built across the route) turns sailing vessels back to the port they left with their cargo; the line runs again once the block is gone." % t(DT.RECHECK))
+	out.append("- Removing a line: vessels in port unload there and are removed; vessels under way finish the trip, unload, then are removed. Vessel costs are not refunded.")
+	var why: Array = []
+	why.append(TLines.reason_text(TLines.R_KIND, DT.V_BARGE))
+	why.append(TLines.reason_text(TLines.R_KIND, DT.V_SHIP))
+	why.append(TLines.reason_text(TLines.R_KIND, DT.V_CARGO_PLANE))
+	for rc in [TLines.R_SAME, TLines.R_NOT_YOURS, TLines.R_LINES, TLines.R_BERTHS, TLines.R_LIGHT, TLines.R_NO_WATER]:
+		why.append(TLines.reason_text(rc))
+	why.append(TLines.reason_text(TLines.R_FAR, DT.V_BARGE))
+	why.append(TLines.reason_text(TLines.R_FAR, DT.V_SHIP))
+	why.append(TLines.reason_text(TLines.R_NODRAFT, DT.V_BARGE))
+	why.append(TLines.reason_text(TLines.R_NODRAFT, DT.V_SHIP))
+	why.append(TLines.reason_text(TLines.R_BLOCKED))
+	why.append(TLines.reason_text(TLines.R_AIR_FAR, DT.V_CARGO_PLANE))
+	why.append(TLines.reason_text(TLines.R_COST, DT.V_SHIP))
+	out.append("- Why a line is refused or stops (the messages): \"%s\"." % "\"; \"".join(why))
+	out.append("")
+	out.append("### Boarding and migrants")
+	out.append("- The hero boards at a port within %d tiles of it, picking the port to go to: any docked vessel of your lines from this port to that one takes him, and it leaves as soon as it has loaded. He steps off at the other end. Refusals: \"%s\", \"%s\", \"%s\"." % [
+		DT.BOARD_R, TLines.reason_text(TLines.R_HERO_FAR), TLines.reason_text(TLines.R_NO_VESSEL), TLines.reason_text(TLines.R_ABOARD)])
+	out.append("- With a harbour, migrant groups that join the colony come by ship: they land at your first harbour %s after they are announced (\"n people arrived by ship.\") instead of walking in." % t(DT.ARRIVE_TICKS))
+	out.append("")
+	out.append("### Letters and gifts by barge, ship or plane (multiplayer)")
+	var modes: Array = []
+	for m in [DT.M_BARGE, DT.M_SHIP, DT.M_PLANE]:
+		modes.append("by %s %d (needs %s at both ends; about %d tiles a minute)" % [Letters._mode_word(m), Letters.gift_cap(m), _a(Letters._port_word(m)), tpm / int(DT.LETTER_TPT[m])])
+	out.append("- A letter can go on foot or by vessel. Gift limit per letter and what each needs: on foot %d (a courier walks about %d tiles a minute); %s." % [
+		Letters.gift_cap(DT.M_FOOT), tpm / Letters.STEP_T, "; ".join(modes)])
+	out.append("- If the recipient lacks the port, the letter goes on foot and you are told (\"<name> has no harbour, so the letter goes on foot.\"); with no port of your own: \"You have no harbour to send a ship from.\" A plane gift must be a light good, so only %s can fly." % _and(_plane_gifts()))
+	out.append("- A plane letter burns fuel once, at sending: 1 per %d tiles of its route (rounded up, at least 1), from your free stock; the trip home is free. Short of fuel: \"Not enough fuel for the plane: needs n, have m.\"" % DT.FUEL_TILES)
+	return lines(out)
+
+static func _terrain_names(ts: Array) -> Array:
+	var out: Array = []
+	for tt in ts:
+		out.append(String(Defs.TERRAIN_NAMES[int(tt)]).to_lower())
+	return out
+
+## "a dock", "an airport".
+static func _a(word: String) -> String:
+	return ("an " if "aeiou".contains(word.left(1)) else "a ") + word
+
+## Gift goods (Commands.GIFTABLE) a plane may carry (light goods only).
+static func _plane_gifts() -> Array:
+	var out: Array = []
+	for id in Commands.GIFTABLE:
+		var r := Defs.res_index(String(id))
+		if r >= 0 and DT.is_light(r):
+			out.append(res_name(r))
+	return out
 
 static func _tech() -> String:
 	var out: Array = ["## Tech tree (stage 3 research)", ""]
@@ -215,7 +327,7 @@ static func _tech() -> String:
 	out.append("Research points come from the %s: each cycle takes %s and uses %d planks; with %d cloth added it yields %d points, without cloth %d points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too. Once every card is researched the Tech screen says \"Research complete: every card is done.\" and its Stop and Clear queue buttons are gone." % [
 		hut.name, t(int(cr.ticks)), int(cr.ins[0][1]), int(cr.opt[0][1]), int(cr.out_n), int(cr.out_n_plain)])
 	out.append("")
-	for n in Tech.NODES:
+	for n in Tech.NODES + Tech.TRANSPORT_NODES:   # v0.2.3: the transport nodes (docks, harbours, airports) close the list
 		var reqs: Array = []
 		for r in n.req:
 			reqs.append(tech_name(r))
@@ -400,6 +512,40 @@ static func _food() -> String:
 	out.append("- Bread comes from the Bakery (flour from the Mill, wheat from farms).")
 	return lines(out)
 
+## Ground goods (Hauling.GROUND_RES) in words: "logs, stone, coal and iron ore".
+static func _ground_res() -> String:
+	var names: Array = []
+	for r in Hauling.GROUND_RES:
+		names.append(res_name(int(r)))
+	return _and(names)
+
+static func _and(names: Array) -> String:
+	if names.size() < 2:
+		return "".join(names)
+	return ", ".join(names.slice(0, names.size() - 1)) + " and " + String(names[names.size() - 1])
+
+## The STORAGE FULL banner's real text (SurvivalHud.storage_full_text) with placeholders for the numbers: n/cap, and k
+## (the space kept for food) when `kept` > 0. A stand-in colony answers the four reads the banner makes.
+class _BannerColony extends RefCounted:
+	var kept := 0
+	func stock_total() -> int:
+		return 101
+	func capacity() -> int:
+		return 202
+	func storage_free() -> int:
+		return kept
+	func food_room() -> int:
+		return kept
+	func food_stored() -> int:
+		return 0
+
+static func _banner(kept: int) -> String:
+	var c := _BannerColony.new()
+	c.kept = kept
+	var txt := String(SurvivalHud.storage_full_text(c)).replace("\n", " ")
+	txt = txt.replace("(101/202, the last %d kept" % kept, "(n/cap, the last k kept").replace("(101/202)", "(n/cap)")
+	return txt
+
 static func _gathering_storage() -> String:
 	var out: Array = ["## Gathering, carrying and storage", ""]
 	var g: Array = []
@@ -418,10 +564,11 @@ static func _gathering_storage() -> String:
 	out.append("- Colonists carry up to %d units per trip. Woodcutter, Quarry and Mine workers leave their output on the ground and carry it in themselves once %d units lie there; idle colonists also pick up piles within %d tiles of the crate. One tile holds %d units; extra spills onto the next free tile. Loads slow carriers by 1%% per weight unit, at most %d%% (weights: %s; other goods weigh nothing). The Hand carts tech lets a hauler take %d%% of the normal load off the ground and feel only %d%% of its weight." % [
 		Defs.CARRY_MAX, Defs.OUTPUT_CAP, Hauling.HAUL_RADIUS, Hauling.PILE_MAX, Hauling.COL_SLOW_MAX, ", ".join(heavy), Hauling.CART_PCT, Hauling.CART_WEIGHT_PCT])
 	out.append("- Idle colonists pick work in this order: supply construction sites, build supplied sites, deliver repair parts and serve high-priority buildings, high-priority work areas, empty building outputs (food first) and pick up ground piles, feed staffed production buildings, the remaining automation inputs and work areas; otherwise they wander near the crate.")
-	out.append("- Storage is one colony-wide pool: the crate (%d), each Storage (%d) and each Warehouse (%d; +%d%% with Big storage). There are no per-building contents or priorities; goods go to the nearest storage building." % [
+	out.append("- Storage is one colony-wide pool: the crate (%d), each Storage (%d) and each Warehouse (%d; +%d%% with Big storage). There are no per-building contents or priorities; goods go to the nearest storage building (before the town charter, a family's goods may go to its own or rented store instead: see Family storage and storage rent)." % [
 		int(Defs.bdef("crate").store), int(Defs.bdef("storage").store), int(Defs.bdef("warehouse").store), Defs.BIG_STORAGE_PCT - 100])
 	out.append("- Food room: storage keeps space for food that other goods may not fill: the larger of %d slots and %d per colonist, at most half the capacity. It applies to hauling, hero deposits and trade." % [Defs.FOOD_ROOM_MIN, Defs.FOOD_ROOM_PER_COLONIST])
-	out.append("- When storage is full a red banner says gathering and production have stopped; buildings stop once %d goods wait in them, and piles wait on the ground. Because the last spaces are kept for food, other goods can stop before the store is full: the banner then reads \"STORAGE FULL (n/cap, the last k kept for food)\" and food still comes in. Deposit all says the same. The fix is more storage." % Defs.OUTPUT_CAP)
+	out.append("- When storage is full a red banner says \"%s\" (n/cap = goods stored / capacity), with a Place storage button that puts a Storage in hand to place. Buildings stop once %d goods wait in them. Because the last spaces are kept for food, other goods can stop before the store is full: the banner then reads \"%s\" and food still comes in. Deposit all is refused the same way." % [_banner(0), Defs.OUTPUT_CAP, _banner(7)])
+	out.append("- With no room in storage, piles of %s still move when a Storage or Warehouse construction site needs them: colonists carry them straight to that site, so storage can be built even when nothing fits in stock. Other piles wait on the ground until there is room. Goods a colonist already holds go into storage as far as room allows; the rest go to a construction site or a staffed workshop that needs them; else %s are set down on the ground and other goods stay in hand until there is room. A cargo vessel unloading at a port joined to storage waits too (\"%s\")." % [_ground_res(), _ground_res(), TLines.reason_text(TLines.R_STORE_FULL)])
 	out.append("- Building rules: every tile of a building must be within %d tiles of the crate, on passable ground, not on another civilization's land, and reachable on foot. The hero can place and open buildings within %d tiles and break tiles or take buildings down within %d. Holding left click on your own building for %.1f s takes it down and refunds %d%% of its cost plus its stored goods (what fits in storage); a construction site is cancelled with a full refund of what was delivered. The crate cannot be removed. A building colonists cannot walk to is skipped and retried every %s." % [
 		Defs.COLONY_RADIUS, Main.PLACE_REACH, Main.BREAK_REACH, Main.DECON_HOLD_S, Defs.DECONSTRUCT_REFUND_PCT, t(Defs.UNREACH_RETRY_TICKS)])
 	out.append("- Up to %d colonists build one site together. Housing with colonists sheltering in it cannot be taken down until they leave." % Colony.MAX_BUILDERS)

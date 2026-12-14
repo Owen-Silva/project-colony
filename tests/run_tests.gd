@@ -492,7 +492,7 @@ func test_collision_directed() -> void:
 			s.step()
 		var wall := posmod(p.x + 1, Defs.WORLD_W) * Defs.SUB
 		var right_edge: int = s.hero_x + Defs.HERO_HALF
-		if terrain == Defs.Terrain.WATER:   # swim lane: the hero swims in (bridges come in v0.2.3)
+		if terrain == Defs.Terrain.WATER:   # swim lane: the hero swims into plain water (bridge decks, v0.2.3, are not water here)
 			check(right_edge > wall, "hero did not wade into water: right edge %d vs bank %d" % [right_edge, wall])
 			continue
 		check(right_edge <= wall, "hero entered %s: right edge %d > wall %d" % [Defs.TERRAIN_NAMES[terrain], right_edge, wall])
