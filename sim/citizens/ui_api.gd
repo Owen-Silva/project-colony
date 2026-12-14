@@ -530,6 +530,56 @@ static func houses_listed(sim) -> Vector2i:
 		out.y += int(hs.for_rent(b) and hs.tenant_of(b) <= 0)
 	return out
 
+## Lane v022-storage: a store's rent lines ("" when it is not on the storage registry, or jobs off): owner, space
+## used / rented out / free, the daily rent per 100 units while it is for rent, and who rents room in it.
+static func store_text(sim, bid: int) -> String:
+	var st = _stores(sim)
+	if st == null or not st.has_store(bid):
+		return ""
+	var c = cit(sim)
+	var o: int = st.owner_of(bid)
+	var lines: Array = []
+	lines.append("Owner: Family %d" % crest_of(c, o) if o > 0 else "Owner: the town (rent goes to the public stockpile)")
+	var lt: int = st.let_of(bid)
+	lines.append("Space: %d of %d used · %d rented out · %d free" % [st.used_of(c, bid), st.cap_of(bid), lt,
+		st.free_of(c, bid)])
+	if st.listed(bid):
+		lines.append("For rent: %s a day per 100 units" % _goods(st.rate_of(bid) / 10))
+	else:
+		lines.append("Not for rent")
+	var rs: Array = []
+	for l in st.leases_of(bid):
+		rs.append("Family %d (%d units)" % [crest_of(c, int(l[0])), int(l[1])])
+	if not rs.is_empty():
+		lines.append("Renters: %s, paying %s a day" % [", ".join(rs), _goods(st.day_rent_of(bid))])
+	return "\n".join(lines)
+
+## [stores for rent with room, units rented out, rent paid a day (value points)] across the town (zeros with jobs off
+## or no registry yet).
+static func stores_listed(sim) -> Vector3i:
+	var st = _stores(sim)
+	if st == null:
+		return Vector3i.ZERO
+	var c = cit(sim)
+	var out := Vector3i.ZERO
+	for b in st.stores():
+		out.x += int(st.for_rent(c, b))
+		out.y += st.let_of(b)
+	out.z = st.day_rent_total()
+	return out
+
+## "Storage: 2 for rent · 60 units rented · 3 in goods a day" (the line beside "Houses"; "" with jobs off).
+static func storage_line(sim) -> String:
+	if not jobs_on(sim):
+		return ""
+	var sl := stores_listed(sim)
+	return "Storage: %d for rent · %d units rented · %s a day" % [sl.x, sl.y, _goods(sl.z)]
+
+static func _stores(sim):
+	if not jobs_on(sim):
+		return null
+	return cit(sim).hh.stores
+
 static func _housing(sim):
 	if not jobs_on(sim):
 		return null
@@ -606,6 +656,7 @@ static func jobs_summary(sim) -> String:
 		"" if j.op_bid.size() == 1 else "s", schooled, degreed]
 	var hl := houses_listed(sim)
 	t += "   Houses: %d for sale · %d for rent" % [hl.x, hl.y]
+	t += "   " + storage_line(sim)   # lane v022-storage: storage rent beside house rent
 	if not wages.is_empty():
 		t += "\nGoing wage (meals/day): " + ", ".join(wages)
 	return t

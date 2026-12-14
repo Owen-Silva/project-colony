@@ -10,6 +10,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const RES := DC.RES
 const TIERS := DC.TIERS
 const Housing = preload("res://sim/citizens/housing.gd")
+const PrivStore = preload("res://sim/citizens/storage.gd")   # lane v022-storage
 
 var cap := 1                              # slots allocated (hid < cap)
 var alive := PackedByteArray([0])
@@ -38,6 +39,9 @@ var next_crest := 1
 ## v0.2.1 housing (lane v021-H1): spare houses for sale / to let (housing.gd). Null while jobs are off and until the
 ## first record; saved under "housing" and hashed as a trailing row only when non-empty (jobs off: byte-identical).
 var housing = null
+## v0.2.2 personal storage (lane v022-storage): family stores, public stores listed for rent, and the leases on them
+## (storage.gd). Same rule as housing: null while jobs are off; saved / hashed only when non-empty.
+var stores = null
 var _ids := PackedInt32Array()
 var _ids_dirty := true
 
@@ -202,6 +206,8 @@ func to_save() -> Dictionary:
 		d["pet_quiet"] = Array(pet_quiet)
 	if housing != null and not housing.is_empty():   # lane v021-H1: optional key (jobs on only)
 		d["housing"] = housing.to_save()
+	if stores != null and not stores.is_empty():     # lane v022-storage: optional key (jobs on only)
+		d["stores"] = stores.to_save()
 	return d
 
 func from_save(d: Dictionary) -> void:
@@ -232,6 +238,10 @@ func from_save(d: Dictionary) -> void:
 	if d.has("housing"):
 		housing = Housing.new()
 		housing.from_save(d["housing"])
+	stores = null
+	if d.has("stores"):
+		stores = PrivStore.new()
+		stores.from_save(d["stores"])
 	var mem: Array = d.get("members", [])
 	var why: Array = d.get("reasons", [])
 	for h in cap:
@@ -300,6 +310,8 @@ func canonical() -> Array:
 		out.append(s)
 	if housing != null and not housing.is_empty():   # lane v021-H1: trailing row, jobs on only
 		out.append(housing.canonical())
+	if stores != null and not stores.is_empty():     # lane v022-storage: trailing row, jobs on only
+		out.append(stores.canonical())
 	return out
 
 ## Lane v021-H1: the housing registry, made on first use (callers check jobs_on).
@@ -307,3 +319,9 @@ func hs():
 	if housing == null:
 		housing = Housing.new()
 	return housing
+
+## Lane v022-storage: the storage registry, made on first use (callers check jobs_on).
+func st():
+	if stores == null:
+		stores = PrivStore.new()
+	return stores

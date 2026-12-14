@@ -28,14 +28,21 @@ if [ -n "${MID:-}" ]; then
 	cp tools/cit_step_ab.gd ../mid_src/tools/cit_step_ab.gd
 	SIDES="base mid lane"
 fi
+RSIDES=$(echo "$SIDES" | tr ' ' '\n' | tac | tr '\n' ' ')
 for r in $(seq 1 "$ROUNDS"); do
-	for side in $SIDES; do
+	order=$SIDES
+	[ $((r % 2)) = 0 ] && order=$RSIDES   # even rounds run the sides in reverse: no side is always last on the runner
+	for side in $order; do
 		dir=.
 		[ "$side" = "base" ] && dir=../main_src
 		[ "$side" = "mid" ] && dir=../mid_src
-		(cd "$dir" && $G --headless --path . -s tools/cit_step_ab.gd -- --seeds="$SEEDS" --minutes="$MIN" --cit="$CIT" \
-			--tag="$side$r") >"$OUT/$side$r.log" 2>&1
+		t0=$(date +%s)
+		(cd "$dir" && timeout "${SIDE_MIN:-15}m" $G --headless --path . -s tools/cit_step_ab.gd -- --seeds="$SEEDS" --minutes="$MIN" \
+			--cit="$CIT" --jobs="${JOBS:-0}" --tag="$side$r") >"$OUT/$side$r.log" 2>&1
+		rc=$?
 		grep -h -E "SCRIPT ERROR|^CSAB" "$OUT/$side$r.log" | cut -c1-400
+		echo "CSAB-SIDE $side$r rc=$rc wall=$(( $(date +%s) - t0 ))s"
+		[ "$rc" = 124 ] && { echo "CSAB-SIDE $side$r TIMED OUT after ${SIDE_MIN:-15} min; last log lines:"; tail -5 "$OUT/$side$r.log" | cut -c1-300; }
 	done
 done
 echo "CSAB done"

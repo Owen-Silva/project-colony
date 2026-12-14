@@ -43,6 +43,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
+const HousingMarks = preload("res://game/art/recipes/housing_marks.gd")   # lane v022-storage: the "For rent" sign
 const Explore = preload("res://sim/explore.gd")
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -76,7 +77,8 @@ var _sim_id := 0
 var _on := false
 var _acc := 0.0
 var _people := {}       # agent id -> {"n": AnimatedSprite2D, "crest": int, "sash": AnimatedSprite2D|null, "kind": String, "scroll": Sprite2D|null}
-var _builds := {}       # building id -> {"s": Sprite2D, "crest": int (-1 public), "side": int, "flag": Sprite2D, "pin", "ghost": Sprite2D|null, "scroll": Sprite2D|null}
+var _builds := {}       # building id -> {"s": Sprite2D, "crest": int (-1 public), "side": int, "flag": Sprite2D, "pin", "ghost": Sprite2D|null, "scroll": Sprite2D|null, "rsign": Sprite2D|null}
+var _rent_tex := {}     # lane v022-storage: crest (0 = the town's slate) -> the "For rent" sign texture
 var plans: Array = []   # ViewApi.plans() at the last sync (tests read it)
 var _plan_by_site := {} # site building id -> plan dict
 var _pet_by_hid := {}   # hid -> petition text
@@ -379,6 +381,7 @@ func _sync_buildings(sim) -> void:
 	var cv = main.colony_view
 	var bl: Dictionary = cv._bld
 	var c = sim.colony
+	var rents := ViewApi.stores_for_rent(sim)   # lane v022-storage: {} with jobs off (no sign ever made)
 	for b in c.buildings:
 		var own := int(b.get("own", 0))
 		var rec = _builds.get(b.id)
@@ -393,7 +396,7 @@ func _sync_buildings(sim) -> void:
 			if rec != null:
 				_drop_build(rec)
 			rec = {"s": e.s, "crest": cr, "side": maxi(int(b.w), int(b.h)), "flag": null, "pin": null,
-				"pole": null, "ghost": null, "scroll": null}
+				"pole": null, "ghost": null, "scroll": null, "rsign": null}
 			_builds[b.id] = rec
 		var shown: bool = cv.owner_shown(int(b.id))   # v021-ownerflags: selected, or the Owners view on
 		if not shown and rec.flag != null:
@@ -445,6 +448,7 @@ func _sync_buildings(sim) -> void:
 		var home_scroll: bool = b.done and _pet_by_hid.has(own) and ViewApi.home_of(sim, own) == int(b.id)
 		# top-right of the roof: the sprite's top relative to its foot is offset.y
 		_scroll_on(rec, e.s, home_scroll, Vector2(int(b.w) * TPX * 0.5 - 14.0, e.s.offset.y + 2.0))
+		_rent_sign_on(rec, e.s, b, rents)
 	for id in _builds.keys():
 		var r = _builds[id]
 		if not is_instance_valid(r.s) or c.building(id) == null:
@@ -477,8 +481,30 @@ func _drop_flag(rec: Dictionary) -> void:
 			n.queue_free()
 		rec[k] = null
 
+## Lane v022-storage (default 6): a store with room for rent gets HousingMarks' "For rent" sign out on the lawn past
+## its front-right corner (as a house's): the owner's crest board with the family number, the town's slate and hall
+## for a public store. Made / dropped on change only; one texture per crest.
+func _rent_sign_on(rec: Dictionary, parent: Node2D, b, rents: Dictionary) -> void:
+	var want: bool = b.done and rents.has(int(b.id))
+	if want and rec.rsign == null:
+		var n := int(rents[int(b.id)])
+		if not _rent_tex.has(n):
+			_rent_tex[n] = ImageTexture.create_from_image(HousingMarks.rent_sign(
+				CitArt.ramp(n) if n > 0 else HousingMarks.PUBLIC_RAMP, n))
+		var s := Sprite2D.new()
+		s.name = "RentSign"
+		s.texture = _rent_tex[n]
+		s.centered = false
+		s.position = Vector2(int(b.w) * TPX * 0.5 - 2.0, 3.0) - Vector2(HousingMarks.RENT_ORIGIN)
+		parent.add_child(s)
+		rec.rsign = s
+	elif not want and rec.rsign != null:
+		if is_instance_valid(rec.rsign):
+			rec.rsign.queue_free()
+		rec.rsign = null
+
 func _drop_build(rec: Dictionary) -> void:
-	for k in ["flag", "pin", "pole", "ghost", "scroll"]:
+	for k in ["flag", "pin", "pole", "ghost", "scroll", "rsign"]:
 		var n = rec.get(k)
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -900,8 +926,9 @@ func plan_text(p: Dictionary) -> String:
 
 func building_text(b: Dictionary, own: int) -> String:
 	var sim = main.sim
+	var rl := ViewApi.store_rent_line(sim, int(b.id)) if b.done else ""   # lane v022-storage
 	if own == 0:   # lane pub-priv: public things too (their name, as the colony HUD)
-		return String(Defs.bdef(b.kind).name) + ("" if b.done else " (construction site)")
+		return String(Defs.bdef(b.kind).name) + ("" if b.done else " (construction site)") + ("\n" + rl if rl != "" else "")
 	var cr := ViewApi.crest(sim, own)
 	var who := "Family %d's" % cr if cr > 0 else "A gone family's"
 	var lines: Array = ["%s %s%s" % [who, b.kind, "" if b.done else " (site)"]]
@@ -910,6 +937,8 @@ func building_text(b: Dictionary, own: int) -> String:
 	var pet := ViewApi.petition_of(sim, own)
 	if pet != "":
 		lines.append("Asks the government for " + pet)
+	if rl != "":
+		lines.append(rl)
 	return "\n".join(lines)
 
 ## head (lane pub-priv): -2 = plain; else OwnershipView.code of a building: its first line goes on a head row with

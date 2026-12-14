@@ -3400,6 +3400,24 @@ func _nearest_storage(a: Dictionary):
 			if d < best_d:
 				best = b
 				best_d = d
+	# v0.2.2 storage (lane v022-storage, default 1): a load's owner family keeps its goods in its own / rented stores
+	# first, when one is reachable and not far past the nearest (storage.gd NEAR_EXTRA). Jobs off: no registry.
+	var co: int = int(a.get("co", 0))
+	if co > 0 and best != null and best_d < (1 << 20) and cit != null and cit.hh.stores != null and not cit.chartered \
+			and not cit.hh.stores.bid.is_empty():
+		var mine: PackedInt32Array = cit.hh.stores.pref_of(co)
+		var lim: int = best_d + 16
+		var pick = null
+		for id in mine:
+			var sb = building(id)
+			if sb == null or not sb.done or _skip_unreachable(sb):
+				continue
+			var d2 := Defs.tile_dist(at, center(sb))
+			if d2 <= lim:
+				pick = sb
+				lim = d2
+		if pick != null:
+			return pick
 	return best
 
 ## Passable tiles touching a building's footprint (where colonists stand to use it).

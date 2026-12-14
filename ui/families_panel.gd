@@ -24,6 +24,7 @@ var _sim = null
 var _body: VBoxContainer
 var _none: Label
 var _houses: Label                        # lane v021-J4: "Houses: 2 for sale · 1 for rent" (hidden with jobs off)
+var _stores: Label                        # lane v022-storage: "Storage: 1 for rent · 60 units rented · 3 in goods a day"
 var _bands := {}                 # "children"/"adults"/"elders" -> value Label
 var _births: Label
 var _deaths: Label
@@ -81,6 +82,11 @@ func _init() -> void:
 	_houses.tooltip_text = "Houses families have put on the market: bought outright, or let for a daily rent"
 	_houses.mouse_filter = Control.MOUSE_FILTER_PASS
 	_houses.visible = false
+	_stores = _label(_body, "", 17)
+	_stores.name = "StorageRent"
+	_stores.tooltip_text = "Storage room for rent: families' spare room and any public store the town rents out, paid daily"
+	_stores.mouse_filter = Control.MOUSE_FILTER_PASS
+	_stores.visible = false
 	_body.visible = false
 
 # --- Public API --------------------------------------------------------------------------------
@@ -110,9 +116,12 @@ func refresh(sim) -> void:
 	var jobs := UiApi.jobs_on(sim)
 	if _houses.visible != jobs:
 		_houses.visible = jobs
+	if _stores.visible != jobs:
+		_stores.visible = jobs
 	if jobs:
 		var hl := UiApi.houses_listed(sim)
 		_put_text(_houses, "Houses: %d for sale · %d for rent" % [hl.x, hl.y])
+		_put_text(_stores, UiApi.storage_line(sim))
 
 ## The policy the buttons currently show (for tests / the lead).
 func shown_policy() -> String:
