@@ -113,7 +113,7 @@ func _ground(cols: int, rows: int, wet: Callable) -> Image:
 func _blit(dst: Image, src: Image, at: Vector2i) -> void:
 	var s := src
 	if s.get_format() != dst.get_format() or s.has_mipmaps():   # blend_rect needs one format (a texture's image may differ)
-		s = src.duplicate()
+		s = src.duplicate() as Image
 		s.clear_mipmaps()
 		s.convert(dst.get_format())
 	dst.blend_rect(s, Rect2i(Vector2i.ZERO, s.get_size()), at)
@@ -126,7 +126,7 @@ func _sprite(dst: Image, name: String, at: Vector2i) -> void:
 	_blit(dst, _set.images[name], at - _set.origins[name])
 
 func _tinted(im: Image, t: Color) -> Image:
-	var o := im.duplicate()
+	var o: Image = im.duplicate()
 	for y in o.get_height():
 		for x in o.get_width():
 			var c := o.get_pixel(x, y)

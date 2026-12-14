@@ -5,7 +5,7 @@
 #     two family colours                                                                  -> *.png, sheet.txt
 #  3. tools/transport_port_shots.gd: in-game 1280x720 harbour + ship and runway + plane, day + night -> ingame_*.png
 #  4. A/B bench vs the base (BASE, default 3cca22b7): game/ swapped to the base tree and back (tools/ kept), the same
-#     tool with --bench (ports + 40 vessels on screen, sim running), base head x REPS. Prints "AB <tree> r<n> PORT
+#     tool with --port-bench (ports + 40 vessels on screen, sim running), base head x REPS. Prints "AB <tree> r<n> PORT
 #     BENCH .." per run and "AB RESULT mode=<day|night> base_med_us=.. head_med_us=.. delta_pct=.." (mean of the
 #     per-run medians). llvmpipe frame times: relative only.
 #  5. SUITE=1: then the full suite, COLONY_SUITE_WATCHDOG_MIN=30 bash tools/cloud_suite.sh (suite_out/).
@@ -48,7 +48,7 @@ for rep in $(seq 1 $REPS); do
 	for tree in base head; do
 		use_tree $tree
 		timeout 600 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/transport_port_shots.gd -- \
-			--no-title --mp-players=2 --seed=${SEED:-11} --out=/tmp/ab_shots --bench > $O/bench_${tree}_$rep.txt 2>&1
+			--no-title --mp-players=2 --seed=${SEED:-11} --out=/tmp/ab_shots --port-bench > $O/bench_${tree}_$rep.txt 2>&1
 		grep -E "^PORT (BENCH|FAIL|SITE|SCENE|DONE)" $O/bench_${tree}_$rep.txt | sed -E "s/^/AB $tree r$rep /" | tee -a $O/ab.txt
 		echo "AB $tree r$rep script errors: $(grep -c 'SCRIPT ERROR' $O/bench_${tree}_$rep.txt)"
 	done

@@ -7,12 +7,12 @@ extends SceneTree
 ##   ingame_day.png / ingame_night.png          the full 1280x720 1x screen (day held at DAY_T, night at NIGHT_T)
 ##   ingame_<day|night>_harbour.png / _runway.png  2x crops of each port
 ## Prints "PORT SITE ..", "PORT SHOT <path> <size>", "PORT VIEW .." and "PORT FAIL .." lines, then "PORT DONE fails N".
-## Bench (--bench): the same scene, the sim running, plus BENCH_N vessels sailing round the ports on the transport
+## Bench (--port-bench): the same scene, the sim running, plus BENCH_N vessels sailing round the ports on the transport
 ## override (VesselLayer.transport_override); PERF_WARM frames then PERF_N measured, day then night. Prints
 ## "PORT BENCH mode=<day|night> frames=.. med_us=.. p95_us=.. shown=..". Uses only APIs that exist at the base
 ## 3cca22b7 too: tools/cloud_transport_art.sh runs it on both trees for the A/B.
 ## Usage: <godot> --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/transport_port_shots.gd --
-##   --no-title --mp-players=2 --seed=11 --out=DIR [--bench]
+##   --no-title --mp-players=2 --seed=11 --out=DIR [--port-bench]
 
 const Defs = preload("res://sim/defs.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
@@ -58,7 +58,7 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
-		elif a == "--bench":
+		elif a == "--port-bench":
 			bench = true
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()

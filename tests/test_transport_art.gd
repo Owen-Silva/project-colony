@@ -65,7 +65,7 @@ func test_transport_art_sides_differ(t) -> void:
 		var seen := {}
 		for sd in 4:
 			var n := TBA.key_for(k, sd) + ".shadow"
-			seen[(s.images[n] as Image).get_data().hash()] = true
+			seen[hash((s.images[n] as Image).get_data())] = true
 		t.check(seen.size() == 4, "transport art: %s has 4 different grounds, one per water side (%d)" % [k, seen.size()])
 
 ## The flag hangs from the art's own pole: the pole-top pixel is drawn, the pixel 4 px to its left is not pole.
