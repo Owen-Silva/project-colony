@@ -72,8 +72,11 @@ test("rules: unlock questions are facts, mixed questions keep the fact, multipla
 
 test("guide covers multiplayer and the real charter flow (regenerated from tools/helper_guide_text.gd)", () => {
   assert.match(GUIDE, /^## Multiplayer$/m);
-  for (const s of ["Join a Friend", "Host Selected World", "Invite code", "PvP (fighting other players): the Host a World column has a \"PvP\" row",
-    "There is no player-to-player chat", "your colony stays and keeps running"]) assert.ok(GUIDE.includes(s), s);
+  for (const s of ["\"Join a friend\"", "\"Host a world\"", "\"Invite code\"", "\"Host as a server\"",
+    "PvP (fighting other players): the \"Host a world\" column has a toggle for \"PvP: On\" (the default) or \"PvP: Off\"",
+    "There is no chat box: players talk by letters", "your colony stays and keeps running"]) assert.ok(GUIDE.includes(s), s);
+  for (const s of ["Join a Friend", "Host Selected World", "There is no player-to-player chat"])
+    assert.ok(!GUIDE.includes(s), "stale menu text gone: " + s);
   assert.ok(GUIDE.includes("The Army screen (slot 8, key 8) has six tabs"), "army screen in the guide");
   assert.ok(!GUIDE.includes("there is no army screen yet"), "stale army claim gone");
   assert.ok(GUIDE.includes("Sign the town charter"), "charter is signed at the Town Hall");

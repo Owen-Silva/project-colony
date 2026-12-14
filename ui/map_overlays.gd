@@ -980,23 +980,78 @@ func _draw_tool() -> void:
 func _cursor_label(label: String, hint: String, col: Color) -> void:
 	if _font == null:
 		_font = PixelFont.get_font_outlined()
+	_label_block(label, hint, col)
+
+## v0.2.2: the cursor label block (title in `col`, hint under it) drawn whole on screen at 1280 and 1920: a line
+## wider than the screen wraps at spaces, the block stays inside the canvas (it flips above the cursor at the bottom
+## edge), and it never covers the top-right badge ("PAUSED   Zoom 1x", the players chip under it) nor a waypoint name:
+## it slides down past them. The bridge drag's "too long" reason reached the screen edge and sat on the badge.
+func _label_block(label: String, hint: String, col: Color) -> void:
 	var k := float(GameTheme.ui_scale)
 	var fs := PixelFont.size_for(GameTheme.ui_scale)
-	var w := maxf(_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
-		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var maxw := maxf(40.0 * k, root.size.x - 8.0 * k)
+	var top := wrap_text(_font, label, fs, maxw)
+	var lines := top.duplicate()
+	if hint != "":
+		lines.append_array(wrap_text(_font, hint, fs, maxw))
+	var w := 0.0
+	for ln in lines:
+		w = maxf(w, _font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var lh := float(fs) + 2.0 * k
+	var h := lh * lines.size()
+	var asc := _font.get_ascent(fs)
 	var at := _mouse + Vector2(10.0, 18.0) * k
-	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))
-	at = _off_wp_labels(at, w, fs, k)
-	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
-	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
+	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))   # near the right edge it stays on screen
+	if at.y - asc + h > root.size.y - 4.0 * k:                                  # near the bottom it goes above the cursor
+		at.y = maxf(4.0 * k + asc, _mouse.y - 6.0 * k - h + asc)
+	at = _off_wp_labels(at, w, fs, k, h)
+	at = label_clear_of(at, w, asc, h, _hud_boxes(), Vector2.ZERO, 2.0 * k)
+	for i in lines.size():
+		root.draw_string(_font, at + Vector2(0.0, lh * i), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+			col if i < top.size() else HINT_TEXT)
+
+## The top-right badge and the players chip under it, in this canvas's coordinates (none when hidden or absent).
+func _hud_boxes() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if not (main is Object) or root == null:
+		return out
+	var hud = main.get("hud")
+	if not (hud is Object):
+		return out
+	for nm in ["status_label", "players_chip"]:
+		var c = hud.get(nm)
+		if c is Control and (c as Control).is_visible_in_tree():
+			var r: Rect2 = (c as Control).get_global_rect()
+			if r.size.x > 0.0 and r.size.y > 0.0:
+				out.append(Rect2(r.position - root.global_position, r.size))
+	return out
+
+## `text` split at spaces into lines no wider than `maxw` at size `fs` (one line when it fits; a single word wider
+## than `maxw` keeps its own line). Pure (tests).
+static func wrap_text(font: Font, text: String, fs: int, maxw: float) -> PackedStringArray:
+	var out := PackedStringArray()
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= maxw:
+		out.append(text)
+		return out
+	var line := ""
+	for word in text.split(" "):
+		var t: String = word if line == "" else line + " " + word
+		if line != "" and font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > maxw:
+			out.append(line)
+			line = word
+		else:
+			line = t
+	if line != "":
+		out.append(line)
+	return out
 
 ## v0.2.1 polish: on the map the two-line cursor label (title + hint, baseline `at`, `w` wide) never sits on a
 ## waypoint's name (the patrol hint covered "Home"): it slides down past the name boxes map_view drew last frame.
-func _off_wp_labels(at: Vector2, w: float, fs: int, k: float) -> Vector2:
+func _off_wp_labels(at: Vector2, w: float, fs: int, k: float, h := -1.0) -> Vector2:
 	if not _in_map() or not main.map_view.has_method("wp_label_boxes"):
 		return at
 	var off: Vector2 = main.map_view.overlay_origin() - root.global_position
-	return label_clear_of(at, w, _font.get_ascent(fs), 2.0 * fs + 2.0 * k, main.map_view.wp_label_boxes(), off, 2.0 * k)
+	return label_clear_of(at, w, _font.get_ascent(fs), h if h > 0.0 else 2.0 * fs + 2.0 * k, main.map_view.wp_label_boxes(), off, 2.0 * k)
 
 ## Baseline `at` of a label block (`asc` above the baseline, `h` tall, `w` wide) moved down until the block clears
 ## every box (boxes + `off` = this canvas's coordinates) by `gap`. Pure (tests); a few rect tests, no allocation.
@@ -1030,19 +1085,11 @@ func _draw_place() -> void:
 	var label := place_label()
 	if _in_map() and not main.map_view.can_place():
 		label = "Zoom the map in to place " + nm
-	var k := float(GameTheme.ui_scale)
-	var fs := PixelFont.size_for(GameTheme.ui_scale)
 	var hint := "Drag to lay a line. Right-click or Esc to stop." if _place_kind in RUN_KINDS \
 		else "Click to place. Right-click or Esc to stop."
 	if Defs.is_bridge(_place_kind):
 		hint = "Drag from one bank to the other. Right-click or Esc to stop."
-	var w := maxf(_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
-		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
-	var at := _mouse + Vector2(10.0, 18.0) * k
-	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))   # near the right edge it stays on screen
-	at = _off_wp_labels(at, w, fs, k)
-	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_TEXT if _why != "" else TEXT)
-	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)
+	_label_block(label, hint, BAD_TEXT if _why != "" else TEXT)
 
 ## The placement label's name of `kind` (the landmine tool has its own title).
 static func place_title(kind: String) -> String:

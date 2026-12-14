@@ -13,6 +13,7 @@ const AS = preload("res://tests/test_army_screen.gd")
 const MO = preload("res://tests/test_map_overlays.gd")
 const AMPanel = preload("res://ui/army_map_panel.gd")
 const Overlay = preload("res://ui/map_overlays.gd")
+const PixelFontW = preload("res://ui/theme/pixel_font.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
 
 const LMASK := MOUSE_BUTTON_MASK_LEFT
@@ -349,3 +350,22 @@ func test_mapcmd_cursor_label_clears_wp_names(t) -> void:
 	t.check(Overlay.label_clear_of(free, w, asc, h, boxes, Vector2.ZERO, 2.0) == free, "a clear spot is left alone")
 	var none: Array[Rect2] = []
 	t.check(Overlay.label_clear_of(at, w, asc, h, none, Vector2.ZERO, 2.0) == at, "no names: unchanged")
+
+## v0.2.2: a cursor label wider than the screen (the bridge drag's "too long" reason at 1280) wraps at spaces into
+## lines that each fit, keeping every word; a label that fits stays one line.
+func test_mapcmd_cursor_label_wraps(t) -> void:
+	var f: Font = PixelFontW.get_font_outlined()
+	var fs := PixelFontW.size_for(2)
+	var text := "Wooden footbridge - too long: a wooden footbridge spans at most 8 tiles of water and this one is 16"
+	var full := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var one := Overlay.wrap_text(f, text, fs, full + 1.0)
+	t.check(one.size() == 1 and one[0] == text, "fits: one line unchanged (%d lines)" % one.size())
+	var maxw := full * 0.4
+	var lines := Overlay.wrap_text(f, text, fs, maxw)
+	t.check(lines.size() >= 3, "wraps into %d lines" % lines.size())
+	var fit := true
+	for ln in lines:
+		if f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > maxw:
+			fit = false
+	t.check(fit, "every line fits %.0f px: %s" % [maxw, lines])
+	t.check(" ".join(lines) == text, "no word lost: '%s'" % " ".join(lines))
