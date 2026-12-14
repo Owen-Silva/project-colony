@@ -41,7 +41,7 @@ const PERF_WARM := 60
 const PERF_N := 240
 const PERF_WINDOWS := 6
 const SCRUB := 90
-const SCENES := ["cv_ship", "cv_plane", "c_ship", "c_barge", "c_plane"]
+const SCENES := ["cv_plane", "cv_ship", "c_ship", "c_barge", "c_plane"]   # the plane first: the ship's sailb comes later (run 1: the plane was home by then)
 
 var main
 var out := "shots"
@@ -595,10 +595,12 @@ func _prep(s, nm: String) -> bool:
 
 var _spot := Vector2i(-1, -1)      # the scene's hero tile
 
-func _pos_now(s, nm: String) -> Vector2:
+func _pos_now(s, nm: String, tf := -1.0) -> Vector2:
+	if tf < 0.0:
+		tf = float(s.tick)
 	if nm.begins_with("cv_"):
-		return s.trade.pos_of(_cv[nm.substr(3)], float(s.tick))[0]
-	return s.letters.courier_pos(_c[nm], float(s.tick))[0]
+		return s.trade.pos_of(_cv[nm.substr(3)], tf)[0]
+	return s.letters.courier_pos(_c[nm], tf)[0]
 
 ## The vessel's drawn middle in tiles: a boat's hull rises ~0.5 tile over its waterline anchor, a flying plane
 ## sits Rides.ALT_MAX px over its ground point.
@@ -757,14 +759,21 @@ func _aim_report(nm: String, at: Vector2) -> void:
 	if rd != null:
 		node_scr = (rd.node as Node2D).get_global_transform_with_canvas().origin
 		alt = float(rd.alt)
+	# the layers draw at tf = tick - 1 + alpha (interpolated, as walkers): the node must lie on the projected
+	# tick-1 .. tick segment (run 1: the plane 8 px behind its tick position, ships 2 px, all along their heading)
+	var p0 := _pos_now(main.sim, nm, float(main.sim.tick) - 1.0)
+	var lift := Vector2(0.0, alt * float(main.zoom))
+	var a0: Vector2 = main.sub_to_screen(int(round(p0.x * Defs.SUB)), int(round(p0.y * Defs.SUB))) - lift
+	var a1: Vector2 = sim_scr - lift
+	var seg_off: float = INF if rd == null else node_scr.distance_to(Geometry2D.get_closest_point_to_segment(node_scr, a0, a1))
 	var hero_scr: Vector2 = main.sub_to_screen(int(main.sim.hero_x), int(main.sim.hero_y))
 	var vs: Vector2 = root.get_visible_rect().size
 	var crop := _crop_rect(at, Vector2i(320, 200), Vector2i(vs))
 	var off := node_scr - (sim_scr - Vector2(0.0, alt * float(main.zoom)))
-	print("V2 AIM %s sim->screen %s node %s (off %s, alt %.1f) drawn %s hero %s view %s crop %s inside %s hero_in_crop %s" % [nm, sim_scr.round(),
-		node_scr.round(), off.round(), alt, at.round(), hero_scr.round(), vs, crop, crop.has_point(at), crop.has_point(hero_scr)])
-	if rd != null and off.length() > 2.0 * float(main.zoom) + 1.0:
-		_fail("%s: vessel drawn %s screen px off its sim position" % [nm, off.round()])
+	print("V2 AIM %s sim->screen %s node %s (off %s, alt %.1f; tick-1..tick segment %s..%s, off it %.1f) drawn %s hero %s view %s crop %s inside %s hero_in_crop %s" % [nm, sim_scr.round(),
+		node_scr.round(), off.round(), alt, a0.round(), a1.round(), seg_off, at.round(), hero_scr.round(), vs, crop, crop.has_point(at), crop.has_point(hero_scr)])
+	if rd != null and seg_off > 2.0 * float(main.zoom) + 1.0:
+		_fail("%s: vessel drawn %.1f screen px off its sim track (tick-1..tick)" % [nm, seg_off])
 	if not crop.grow(-8.0).has_point(at):
 		_fail("%s: vessel not inside the close-up crop (drawn %s, crop %s)" % [nm, at.round(), crop])
 

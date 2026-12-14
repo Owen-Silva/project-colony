@@ -659,7 +659,8 @@ func _update_hover() -> void:
 		_hover_layer.visible = on
 	if on and scr != _hover_at:
 		_hover_at = scr
-		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size)
+		var view: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1e6, 1e6)   # no viewport (headless tests)
+		_hover_box.position = _hover_pos(scr, _hover_box.size, view)
 
 ## Above-right of the cursor, below it near the top, kept on screen (civ_layer's hover note placement).
 static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:

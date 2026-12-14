@@ -352,7 +352,7 @@ func _courier_case(t, mode: int, kind: int, word: String) -> void:
 	var lines := CourierLayer.hover_lines(s, c, 0)
 	t.check(lines.size() > 0 and lines[0].begins_with(word + " from "), "hover says %s (%s)" % [word, lines])
 	# the name plate names the vessel (the hover card's word), not "Courier"
-	t.check(layer.label_count() == 1 and layer.label_at(0) == word + " · Sam's colony",
+	t.check(layer.label_count() == 1 and layer.label_at(0) == word + " · " + CourierLayer.colony_name(s, 0),
 		"%s plate names the vessel (%s)" % [word, layer.label_at(0) if layer.label_count() > 0 else "none"])
 	# hit test where it is DRAWN: the centre of the body sprite's own rect (node transform: mirror / rotation),
 	# through the layer's real hover path (mouse in layer px); a point well off the vessel finds nothing
@@ -404,9 +404,10 @@ func test_views2_courier_foot_unchanged(t) -> void:
 	var foot := c.duplicate()
 	foot.erase("mode")
 	t.check(CourierLayer.hover_lines(s, foot, 0)[0].begins_with("Courier from "), "foot hover unchanged")
-	t.check(CourierLayer.label_text(s, 0) == "Courier · Sam's colony" and CourierLayer.label_text(s, 0, 0) == "Courier · Sam's colony",
+	var cn := CourierLayer.colony_name(s, 0)
+	t.check(CourierLayer.label_text(s, 0) == "Courier · " + cn and CourierLayer.label_text(s, 0, 0) == "Courier · " + cn,
 		"foot plate keeps 'Courier' (%s)" % CourierLayer.label_text(s, 0))
-	t.check(CourierLayer.label_text(s, 0, DT.M_SHIP) == "Ship · Sam's colony" and CourierLayer.label_text(s, 0, DT.M_BARGE) == "Barge · Sam's colony"
-		and CourierLayer.label_text(s, 0, DT.M_PLANE) == "Plane · Sam's colony", "vessel plates: Ship / Barge / Plane")
+	t.check(CourierLayer.label_text(s, 0, DT.M_SHIP) == "Ship · " + cn and CourierLayer.label_text(s, 0, DT.M_BARGE) == "Barge · " + cn
+		and CourierLayer.label_text(s, 0, DT.M_PLANE) == "Plane · " + cn, "vessel plates: Ship / Barge / Plane")
 	foot["leg"] = 1
 	t.check(" ".join(CourierLayer.hover_lines(s, foot, 0)).contains("Courier walking home"), "foot home line unchanged")
