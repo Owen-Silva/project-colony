@@ -575,7 +575,11 @@ func _fit_bar() -> void:
 	var at := Vector2(_bar_x(), 3 * k)
 	# v0.2.3 polish: a narrow window (320 art px wide at 320x568 and 393x852) has no room for the bar beside the clock
 	# card (146 + ~258 art px): it goes under the card at the left edge instead. Desktop sizes never take this branch.
-	var vw := root.size.x if root != null and root.size.x > 0.0 else get_viewport().get_visible_rect().size.x
+	var vw := 1.0e9                      # (no size yet, outside the tree in a test: the desktop rule)
+	if root != null and root.size.x > 0.0:
+		vw = root.size.x
+	elif is_inside_tree():
+		vw = get_viewport().get_visible_rect().size.x
 	if at.x + _res_bar.size.x > vw - 2 * k:
 		var cr := _card_rect()
 		at = Vector2(minf(4.0 * k, maxf(0.0, vw - _res_bar.size.x)), (cr.end.y + 2 * k) if cr.size.y > 0 else 3.0 * k)
