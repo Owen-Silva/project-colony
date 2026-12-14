@@ -272,3 +272,5 @@ func test_bridge_build_menu_entries(t) -> void:
 		t.check(Contract.is_defence(k) and not Contract.is_buildable(k), "%s goes to the placement tool, never held" % k)
 	t.check(String(Contract.entry("bridge_wood").get("name", "")) == "Wooden footbridge", "entry lookup")
 	t.check(Contract.cost_text(Contract.entry("bridge_wood").cost) == "3 logs, 2 planks", "wood price per tile: '%s'" % Contract.cost_text(Contract.entry("bridge_wood").cost))
+	var Alerts = load("res://game/alerts.gd")
+	t.check(Alerts._bname("bridge_wood") == "Wooden footbridge", "the done toast names the bridge: '%s'" % Alerts._bname("bridge_wood"))

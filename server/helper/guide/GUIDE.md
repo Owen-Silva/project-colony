@@ -154,6 +154,12 @@ Every entry of the build menu (slot 1 / E), in menu order. Build work is the tim
 - **Wind turbine** (Power, 1x1 tiles): cost 12 planks, 6 iron; build work 10 s for one builder; makes 4 power; wears with use; needs tech Wind power; fireproof. Free power that rises and falls with the wind; doubled in storms.
 - **Power pole** (Power, 1x1 tiles): cost 2 logs, 1 iron; build work 2 s for one builder; needs tech Power; wooden (can burn). Carries power between poles in range and to nearby generators and machines.
 
+### Transport: bridges
+Pick a bridge in the build menu (Transport), then drag from dry land on one bank to dry land on the other in a straight row or column; the label says the length and price, or why not (too long, land in the middle, too far from the colony). It is public works: the government orders it, colonists haul the materials and build it from both banks. Walkers cross at road speed. Bridges are a choke point: with PvP on, enemy soldiers can break one; anyone on it steps off to the nearer bank and paths change at once. A broken bridge is rebuilt by placing it again. Click a finished bridge to upgrade it in place to the next kind (the old deck stays open while the new one is built). Walls, traps and mines can't go on a deck.
+- **Wooden footbridge**: spans up to 10 tiles of water; cost 3 logs, 2 planks per tile, build work 3 s per tile for one builder, health 40 per tile. Planks on posts. People, your hero, foot soldiers and hand carts cross; wagons and vehicles can't.
+- **Stone bridge**: spans up to 18 tiles of water; cost 4 stone, 2 cut stone per tile, build work 6 s per tile for one builder, health 150 per tile; needs tech Roads. Arched stone. Carries carts, wagons and guns as well as people.
+- **Steel road bridge**: spans up to 30 tiles of water; cost 2 cut stone, 2 steel per tile, build work 8 s per tile for one builder, health 300 per tile; needs tech Steelmaking. A steel truss road deck. Everything crosses, trucks and armour too.
+
 The Supply crate is not buildable: Your landing supplies. Holds 250 goods; can't be moved or removed.
 
 ## Production chains

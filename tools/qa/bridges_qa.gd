@@ -128,6 +128,24 @@ func _mouse_button(at: Vector2, down: bool) -> void:
 	root.push_input(e, true)
 	await process_frame
 
+## A real mouse-wheel notch down at `at` (the dock list scrolls like a player's wheel does).
+func _wheel_down(at: Vector2) -> void:
+	main.mouse_override = at
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		e.pressed = down
+		e.factor = 1.0
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
+	await process_frame
+
+## True when the whole of `cn` sits inside the dock's scroll window (a click there lands on it, not the clip).
+func _in_scroll_view(dock, cn: Control) -> bool:
+	var view: Rect2 = dock.scroll.get_global_rect()
+	return view.encloses(cn.get_global_rect())
+
 ## A real left click at the control's centre.
 func click(cn: Control) -> void:
 	var at: Vector2 = cn.get_global_transform_with_canvas() * (cn.size * 0.5)
@@ -232,6 +250,15 @@ func case_place() -> int:
 		info("dock rows: %s" % str(rows))
 		return 0
 	ok("dock_row_unlocked", not dock.is_locked("bridge_wood"), "the wooden footbridge row is locked")
+	# The bridge rows sit below the fold of the Build list: wheel it down over the list, as a player would.
+	var notches := 0
+	var over: Vector2 = dock.scroll.get_global_rect().get_center()
+	while not _in_scroll_view(dock, row) and notches < 60:
+		await _wheel_down(over)
+		notches += 1
+	await settle()
+	ok("wheel_brings_row_into_view", _in_scroll_view(dock, row), "row %s outside the list %s after %d notches" % [row.get_global_rect(), dock.scroll.get_global_rect(), notches])
+	info("wheel notches to the bridge row: %d" % notches)
 	await click(row)
 	await settle()
 	if not ok("row_click_holds_bridge", ov.placing() == "bridge_wood", "placing='%s' after a real click" % ov.placing()):
@@ -244,8 +271,8 @@ func case_place() -> int:
 	var ta := tile_at(a.x, a.y)
 	var tb := tile_at(b.x, b.y)
 	var n0: int = bridges_of().size()
+	var err: String = Bridges.error(c, "bridge_wood", ta.x, ta.y, tb.x, tb.y)   # before the release places the site
 	var lab := await drag(a, b, "preview_valid")
-	var err: String = Bridges.error(c, "bridge_wood", ta.x, ta.y, tb.x, tb.y)
 	var want := "Wooden footbridge, 4 tiles: %s" % per_tile_price("bridge_wood", 4)
 	info("valid label='%s' sim error='%s'" % [lab, err])
 	ok("valid_label_matches_sim", err == "" and lab == want, "label '%s' want '%s' (sim error '%s')" % [lab, want, err])
@@ -263,8 +290,8 @@ func case_place() -> int:
 	var tia := tile_at(ia.x, ia.y)
 	var tib := tile_at(ib.x, ib.y)
 	var n1: int = bridges_of().size()
-	var lab2 := await drag(ia, ib, "preview_invalid")
 	var err2: String = Bridges.error(c, "bridge_wood", tia.x, tia.y, tib.x, tib.y)
+	var lab2 := await drag(ia, ib, "preview_invalid")
 	info("invalid label='%s' sim error='%s'" % [lab2, err2])
 	ok("invalid_label_says_why", err2 != "" and lab2.ends_with(" - " + err2) and err2.begins_with("too long"),
 		"label '%s' sim '%s'" % [lab2, err2])
@@ -276,8 +303,9 @@ func case_place() -> int:
 	await settle()
 	return bid
 
+## Selects as a click on the building does (main.select_building opens the panel; selected_id alone doesn't).
 func select(bid: int) -> void:
-	main.selected_id = bid
+	main.select_building(bid)
 	await settle()
 
 func case_kinds(bid: int) -> void:
@@ -305,7 +333,7 @@ func case_kinds(bid: int) -> void:
 		await shot("upgrading_%s" % to.substr(7))
 		c.debug_complete(bid)
 		run_ticks(2)
-		await settle()
+		await select(bid)              # click it again: the panel now shows the finished kind
 		b = c.building(bid)
 		var lv := Bridges.level_of(to)
 		ok("deck_level_%s" % to, b != null and b.done and int(c.world.decks.get(Defs.tkey(tile_at(23, -4).x, tile_at(23, -4).y), 0)) == lv,
@@ -318,7 +346,7 @@ func case_kinds(bid: int) -> void:
 	info("panel lines: %s" % str(lines))
 
 func case_cross(bid: int) -> void:
-	main.selected_id = 0
+	main.deselect()
 	var n := 0
 	for ag in c.agents:
 		if n >= 3:
@@ -355,14 +383,14 @@ func case_damaged(bid: int) -> void:
 	s.relations.clear_bld(0, bid)
 
 func case_broken() -> void:
-	main.selected_id = 0
+	main.deselect()
 	var a := tile_at(14, 9)
 	var b := tile_at(33, 9)
 	var e: String = Bridges.error(c, "bridge_stone", a.x, a.y, b.x, b.y)
 	ok("stone_spans_lake", e == "", "stone over 16: '%s'" % e)
 	var id: int = Bridges.place(c, "bridge_stone", a.x, a.y, b.x, b.y)
 	c.debug_complete(id)
-	look(22, 6)
+	look(14, 6)
 	main._set_zoom(1.0)
 	run_ticks(1)
 	await settle()
