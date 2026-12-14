@@ -347,7 +347,12 @@ func test_trade_sea_save_load_mid_voyage(t) -> void:
 	var tf := float(s.tick)
 	if not c2.is_empty():
 		t.check(str(s2.trade.pos_of(c2, tf)) == str(tr.pos_of(c1, tf)), "same spot on the water (%s)" % [tr.pos_of(c1, tf)])
-	t.check(s2.trade.next_due == tr.next_due, "same next_due")
+	# next_due is a wake-up hint (its warm lead is time only) and s's was worked out before the test moved s.tick by
+	# hand: step both at the same tick, then the hint must match.
+	tr.step(s)
+	s2.tick = s.tick
+	s2.trade.step(s2)
+	t.check(s2.trade.next_due == tr.next_due, "same next_due after one step (%d vs %d)" % [s2.trade.next_due, tr.next_due])
 	var until: int = s.tick + 3 * LC.DAY_TICKS
 	_run_trade(s, until)
 	_run_trade(s2, until)
