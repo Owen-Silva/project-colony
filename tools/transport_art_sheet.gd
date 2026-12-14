@@ -111,7 +111,12 @@ func _ground(cols: int, rows: int, wet: Callable) -> Image:
 	return im
 
 func _blit(dst: Image, src: Image, at: Vector2i) -> void:
-	dst.blend_rect(src, Rect2i(Vector2i.ZERO, src.get_size()), at)
+	var s := src
+	if s.get_format() != dst.get_format() or s.has_mipmaps():   # blend_rect needs one format (a texture's image may differ)
+		s = src.duplicate()
+		s.clear_mipmaps()
+		s.convert(dst.get_format())
+	dst.blend_rect(s, Rect2i(Vector2i.ZERO, s.get_size()), at)
 
 ## The ArtSet sprite `name` with its origin at `at` (no-op when missing).
 func _sprite(dst: Image, name: String, at: Vector2i) -> void:
