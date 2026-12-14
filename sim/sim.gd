@@ -3441,6 +3441,8 @@ func _wall_tile_why(c, tx: int, ty: int) -> String:
 			return "someone is standing there"
 	if not world.passable(tx, ty):
 		return "the ground there is blocked"
+	if world.is_deck(tx, ty):   # v0.2.2: a deck carries no walls, traps or mines (it would block or vanish with the bridge)
+		return "that's a bridge: build on the banks"
 	if defences.has_trap(tx, ty):
 		return "there is a trap here"
 	return ""
@@ -3643,6 +3645,8 @@ func _trap_run(cmd: Dictionary) -> void:
 			e = "too far from your colony"
 		elif not world.passable(tx, ty):
 			e = "the ground there is blocked"
+		elif world.is_deck(tx, ty):
+			e = "that's a bridge: build on the banks"
 		else:
 			e = defences.can_add_trap(tx, ty)
 		if e != "":

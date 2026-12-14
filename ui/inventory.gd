@@ -842,7 +842,7 @@ func _hover(id: String, t: Control) -> void:
 	_tip_cost.text = "Cost: " + cost_text(e.get("cost", []))
 	var sz = e.get("size", null)
 	var size_txt := ""
-	if bool(e.get("road", false)):
+	if bool(e.get("road", false)) or bool(e.get("per_tile", false)):   # v0.2.2: a bridge's price is per deck tile
 		size_txt = " a tile"
 	elif sz is Vector2i:
 		size_txt = SEP + "%dx%d tiles" % [sz.x, sz.y]

@@ -191,9 +191,22 @@ static func _buildings() -> String:
 			if e.category == c:
 				out.append(_building_line(e))
 		out.append("")
+	out.append(_bridges())
+	out.append("")
 	var crate: Dictionary = Defs.bdef("crate")
 	out.append("The %s is not buildable: %s" % [crate.name, crate.desc])
 	return lines(out)
+
+## v0.2.2 bridges (sim/bridges.gd): the Transport group of the build menu.
+static func _bridges() -> String:
+	var out: Array = ["### Transport: bridges"]
+	out.append("Pick a bridge in the build menu (Transport), then drag from dry land on one bank to dry land on the other in a straight row or column; the label says the length and price, or why not (too long, land in the middle, too far from the colony). It is public works: the government orders it, colonists haul the materials and build it from both banks. Walkers cross at road speed. Bridges are a choke point: with PvP on, enemy soldiers can break one; anyone on it steps off to the nearer bank and paths change at once. A broken bridge is rebuilt by placing it again. Click a finished bridge to upgrade it in place to the next kind (the old deck stays open while the new one is built). Walls, traps and mines can't go on a deck.")
+	for kind in Defs.BRIDGE_KINDS:
+		var d: Dictionary = Defs.BUILDINGS_BRIDGE[kind]
+		var lock := "" if String(d.tech) == "" else "; needs tech %s" % tech_name(String(d.tech))
+		out.append("- **%s**: spans up to %d tiles of water; cost %s per tile, build work %s per tile for one builder, health %d per tile%s. %s" % [
+			d.name, int(d.span), Contract.cost_text(d.cost), t(int(d.build)), int(d.hp), lock, d.desc])
+	return "\n".join(out)
 
 static func _tech() -> String:
 	var out: Array = ["## Tech tree (stage 3 research)", ""]

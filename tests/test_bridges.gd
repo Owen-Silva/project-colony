@@ -125,9 +125,11 @@ func test_bridge_build_and_cross(t) -> void:
 		var tk := Defs.tkey(h.x + 22 + i, y)
 		all_deck = all_deck and c.world.tile(h.x + 22 + i, y) == Bridges.DECK and int(c.world.decks.get(tk, 0)) == 1 and not c.world.blocked.has(tk)
 	t.check(all_deck, "the deck is open ground at level 1")
+	t.check(c.world.is_deck(h.x + 23, y) and not c.world.is_deck(h.x + 21, y) and not c.world.is_deck(h.x + 23, y + 1), "World.is_deck: the deck tiles only")
 	var p1 = path(c, w_side, e_side)
 	t.check(p1 != null and p1.size() <= 15 and crosses_deck(c, p1), "with the bridge: straight across (%s steps)" % (str(p1.size()) if p1 != null else "none"))
 	t.check(c.placement_error("house", h.x + 23, y) != "", "nothing is built on a deck")
+	t.check(a[0]._wall_tile_why(c, h.x + 23, y) == "that's a bridge: build on the banks", "no walls, traps or mines on a deck")
 	t.check(Bridges.hp_of(b) == 160 and Sim._bld_hp(b) == 160, "hp = 40 per tile x 4")
 
 func test_bridge_command_events(t) -> void:
@@ -173,6 +175,7 @@ func test_bridge_destroy_mid_crossing(t) -> void:
 	t.check(c.deconstruct(id) == "", "removed")
 	t.check(c.building(id) == null, "gone from the list")
 	t.check(c.world.tile(h.x + 23, y) == T.WATER and c.world.decks.is_empty(), "the deck is water again")
+	t.check(not c.world.is_deck(h.x + 23, y), "World.is_deck: false once it falls")
 	t.check(int(on.x) / Defs.SUB == h.x + 21 and int(on.y) / Defs.SUB == y and on.path.is_empty(), "the colonist on it steps off to the nearer bank (%d,%d)" % [int(on.x) / Defs.SUB, int(on.y) / Defs.SUB])
 	t.check(int(near.x) == nx and near.path.is_empty(), "one about to cross keeps its place and plans again")
 	var p = path(c, Vector2i(h.x + 17, y), Vector2i(h.x + 30, y))
@@ -255,3 +258,17 @@ func test_bridge_no_bridges_no_keys(t) -> void:
 	for b in s.players[0].colony.buildings:
 		any = any or b.has("ax") or b.has("was") or b.has("bt")
 	t.check(not any, "no bridge fields on buildings without bridges")
+
+## The build menu lists the three bridges in a Transport group, priced per tile, routed to the bridge tool (never held).
+func test_bridge_build_menu_entries(t) -> void:
+	var Contract = load("res://ui/contract.gd")
+	var ids: Array = []
+	for e in Contract.picker_catalog():
+		if bool(e.get("bridge", false)):
+			ids.append(String(e.id))
+			t.check(String(e.category) == "Transport" and bool(e.get("per_tile", false)), "%s: Transport, per tile" % e.id)
+	t.check(ids == Defs.BRIDGE_KINDS, "picker lists %s" % str(ids))
+	for k in Defs.BRIDGE_KINDS:
+		t.check(Contract.is_defence(k) and not Contract.is_buildable(k), "%s goes to the placement tool, never held" % k)
+	t.check(String(Contract.entry("bridge_wood").get("name", "")) == "Wooden footbridge", "entry lookup")
+	t.check(Contract.cost_text(Contract.entry("bridge_wood").cost) == "3 logs, 2 planks", "wood price per tile: '%s'" % Contract.cost_text(Contract.entry("bridge_wood").cost))

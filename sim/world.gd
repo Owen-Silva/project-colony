@@ -120,6 +120,11 @@ func biome_set() -> PackedByteArray:
 		return PackedByteArray([0])
 	return gen.climate.biomes
 
+## v0.2.2 public API (stable for the transport lanes): true if tile (x, y) is a finished bridge deck (GRAVEL terrain
+## + world.decks); false otherwise. A destroyed deck goes back to WATER and leaves decks.
+func is_deck(x: int, y: int) -> bool:
+	return not decks.is_empty() and decks.has(Defs.tkey(posmod(x, Defs.WORLD_W), y))
+
 ## Terrain at a tile. x wraps east-west; y outside the map is ice (impassable).
 func tile(x: int, y: int) -> int:
 	if y < 0 or y >= Defs.WORLD_H:
