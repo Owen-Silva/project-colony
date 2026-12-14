@@ -202,9 +202,66 @@ func _dry(s, t: Vector2i) -> Vector2i:
 					return _wrapv(p)
 	return _wrapv(t)
 
+var last_plan_reason := 0
+
 func _plan(s, a: Vector2i, b: Vector2i, deep: bool, max_len: int) -> Array:
 	var p = WaterRoute.plan(s.world, a, b, deep, max_len)
-	return p.result if int(p.reason) == WaterRoute.R_NONE or not (p.result as Array).is_empty() else []
+	last_plan_reason = int(p.reason)
+	return p.result if int(p.reason) == WaterRoute.R_NONE and not (p.result as Array).is_empty() else []
+
+## Up to n open-sea tiles round c within rad, at least gap tiles apart (spiral order: nearest first).
+func _open_seas(s, c: Vector2i, rad: int, n: int, gap: int) -> Array:
+	var out_: Array = []
+	for r in range(0, rad, 4):
+		for oy in range(-r, r + 1, 4):
+			for ox in range(-r, r + 1, 4):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var p := c + Vector2i(ox, oy)
+				if not _water(s, p.x, p.y):
+					continue
+				var far := true
+				for q: Vector2i in out_:
+					if absi(Defs.wrap_dx(q.x, p.x)) + absi(q.y - p.y) < gap:
+						far = false
+						break
+				if not far or _open_sea(s, p, 2) != _wrapv(p):
+					continue
+				out_.append(_wrapv(p))
+				if out_.size() >= n:
+					return out_
+	return out_
+
+## The sea by home that a civ's ship can reach: for the nearest seas, the nearest coastal civs, a real water route.
+## Sets _sea (else the nearest open sea) and _ship_civ.
+var _ship_civ := -1
+
+func _pick_sea(s) -> void:
+	var tr = s.trade
+	var seas := _open_seas(s, _home, SEARCH * 2, 5, 60)
+	print("V2 SITE seas near home %s" % [seas])
+	_sea = seas[0] if not seas.is_empty() else Vector2i(-1, -1)
+	var ids: Array = []
+	for cid in s.civs.civ_ids():
+		if int(tr.dist_of(cid)) >= 0 and bool(s.civs.civ(cid).get("alive", false)):
+			ids.append(cid)
+	ids.sort_custom(func(a, b): return int(tr.dist_of(a)) < int(tr.dist_of(b)))
+	var shores: Array = []
+	for cid in ids.slice(0, 12):
+		var cap: Vector2i = tr._capital(s, cid)
+		for o in [4, 0]:
+			var sh := _open_sea(s, cap, COAST_SEARCH, o)
+			if sh.x >= 0:
+				shores.append([cid, sh])
+				break
+	for sea: Vector2i in seas:
+		for cs: Array in shores:
+			var pts := _plan(s, cs[1], sea, true, int(DT.vdef(DT.V_SHIP).range))
+			print("V2 SITE sea %s <- civ %d shore %s: reason %d, %d pts" % [sea, cs[0], cs[1], last_plan_reason, pts.size()])
+			if pts.size() >= 2:
+				_sea = sea
+				_ship_civ = int(cs[0])
+				return
 
 static func _to_wire(pts: Array) -> Array:
 	var out_: Array = []
@@ -220,10 +277,21 @@ func _setup(s) -> void:
 	var tp = s.transport
 	if s.letters == null:
 		s.letters = Letters.new()
-	_sea = _open_sea(s, _home, SEARCH)
+	_pick_sea(s)
 	_find_river(s)
 	print("V2 SITE home %s sea %s river %s dir %s run %d" % [_home, _sea, _river, _rdir, _rlen])
 	var sam: Vector2i = s.players[1].colony.home if s.players.size() > 1 else _home + Vector2i(200, 0)
+	# river docks first: a barge letter leaves from the first dock-or-harbour of each side, so the docks get the lower ids.
+	# Mine at one end, Sam's at the other (the sim checks Sam has a dock; the river is by my home)
+	if _river.x >= 0:
+		var r1 := _wrapv(_river + _rdir * clampi(_rlen - 1, 1, 20))
+		_ports.dock = tp.add_port(s, 0, DT.P_DOCK, 0, _river, _dry(s, _river))
+		_ports.sam_dock = tp.add_port(s, 1, DT.P_DOCK, 0, r1, _dry(s, r1))
+		var pts := _plan(s, _river, r1, false, int(DT.vdef(DT.V_BARGE).range))
+		_wire[DT.M_BARGE] = _to_wire(pts if pts.size() >= 2 else [_river, r1])
+		print("V2 SITE river docks %s -> %s (%d pts, plan reason %d)" % [_river, r1, (_wire[DT.M_BARGE] as Array).size(), last_plan_reason])
+	else:
+		_fail("no river within %d tiles of home" % SEARCH)
 	# my harbour on the real shore between the open sea and home; my airport on dry land by home
 	if _sea.x >= 0:
 		var sh := _shore(s, _sea, _home)
@@ -254,16 +322,6 @@ func _setup(s) -> void:
 				break
 		if _sam_berth.x < 0:
 			_fail("no water route from my harbour to a harbour for Sam")
-	# river docks: mine at one end, Sam's at the other (the sim checks Sam has a dock; the river is by my home)
-	if _river.x >= 0:
-		var r1 := _wrapv(_river + _rdir * clampi(_rlen - 1, 1, 20))
-		_ports.dock = tp.add_port(s, 0, DT.P_DOCK, 0, _river, _dry(s, _river))
-		_ports.sam_dock = tp.add_port(s, 1, DT.P_DOCK, 0, r1, _dry(s, r1))
-		var pts := _plan(s, _river, r1, false, int(DT.vdef(DT.V_BARGE).range))
-		_wire[DT.M_BARGE] = _to_wire(pts if pts.size() >= 2 else [_river, r1])
-		print("V2 SITE river docks %s -> %s (%d pts)" % [_river, r1, (_wire[DT.M_BARGE] as Array).size()])
-	else:
-		_fail("no river within %d tiles of home" % SEARCH)
 	var sap := _dry(s, sam)
 	_ports.sam_air = tp.add_port(s, 1, DT.P_AIRPORT, 0, sap, sap)
 	_caravans(s)
@@ -279,6 +337,9 @@ func _caravans(s) -> void:
 		if int(tr.dist_of(cid)) >= 0 and bool(s.civs.civ(cid).get("alive", false)):
 			ids.append(cid)
 	ids.sort_custom(func(a, b): return int(tr.dist_of(a)) < int(tr.dist_of(b)))
+	if _ship_civ >= 0:                # the civ _pick_sea found a route for goes first
+		ids.erase(_ship_civ)
+		ids.push_front(_ship_civ)
 	var ship_cid := -1
 	if _berth.x >= 0:
 		for cid in ids.slice(0, 16):
@@ -292,7 +353,7 @@ func _caravans(s) -> void:
 				pts = _plan(s, shore, _berth, true, int(DT.vdef(DT.V_SHIP).range))
 				if pts.size() >= 2:
 					break
-			print("V2 SITE civ %d dist %d capital %s shore %s sea route %d pts" % [cid, int(tr.dist_of(cid)), cap, shore, pts.size()])
+			print("V2 SITE civ %d dist %d capital %s shore %s sea route %d pts (reason %d)" % [cid, int(tr.dist_of(cid)), cap, shore, pts.size(), last_plan_reason])
 			if pts.size() < 2:
 				continue
 			tr.meet(s, cid, "explored")
@@ -325,12 +386,14 @@ func _dispatch(s, tr, cid: int, mode: int) -> Dictionary:
 	var c = s.civs.life.civ[cid]     # stock both sides so a deal plans (as tests/test_trade_sea.gd _prime)
 	var keep = s.colony.stock.duplicate()
 	c.wealth = 1000000
-	if mode == DT.M_PLANE:           # planes carry light goods only: the civ brings wool you lack, you give bread
+	if mode == DT.M_PLANE:           # planes carry light goods only: the civ brings wool you lack, you give cloth
 		c.food = 0
-		c.goods = maxi(int(c.gneed), 10) * 20
+		c.goods = maxi(int(c.gneed), 1) * 15
 		s.colony.stock[R.LOGS] = 20
 		s.colony.stock[R.WOOL] = 0
-		s.colony.stock[R.BREAD] = 120
+		s.colony.stock[R.CLOTH] = 100
+		if s.colony.cit != null:
+			s.colony.cit.pub[R.CLOTH] = 100
 	else:
 		c.food = maxi(int(c.need), 1000) * 20
 		c.goods = 0

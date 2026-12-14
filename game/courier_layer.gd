@@ -601,13 +601,21 @@ func _update_hover() -> void:
 	if mouse_local != Vector2.INF:
 		scr = get_global_transform_with_canvas() * mouse_local
 	else:
-		scr = main.mouse_override if main != null and main.mouse_override != null else vp.get_mouse_position()
+		if main != null and main.mouse_override != null:
+			scr = main.mouse_override
+		elif vp != null:
+			scr = vp.get_mouse_position()
+		else:                        # not in a viewport (headless tests): nothing under the mouse
+			if _hover_layer != null:
+				_hover_layer.visible = false
+			_hover_id = -1
+			return
 		mp = get_global_transform_with_canvas().affine_inverse() * scr
 	var hit = null                   # Walker or Ride (both carry hkey); the front-most wins, an airborne plane first
 	var hit_c: Dictionary = {}
 	var best := -INF
 	var fogged: bool = main != null and main.has_method(&"fog_hides_at") and main.fog_hides_at(scr)   # lane world-fog
-	if not fogged and (mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr)):
+	if not fogged and (mouse_local != Vector2.INF or (vp != null and vp.get_visible_rect().has_point(scr))):
 		for k in _live:
 			var w: Walker = _live[k]
 			var d := mp - w.node.position

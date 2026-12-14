@@ -26,10 +26,12 @@ const BID := 9001
 const GAP := 40
 
 class AllVision extends RefCounted:
+	var version := 0             # trade's contact scan reads it (kept equal to the real explore's: no rescan)
 	func is_live(_tx: int, _ty: int) -> bool:
 		return true
 
 class NoVision extends RefCounted:
+	var version := 0
 	func is_live(_tx: int, _ty: int) -> bool:
 		return false
 
@@ -93,15 +95,23 @@ static func _prime(s, cid: int) -> void:
 	s.colony.stock[R.STONE] = 10
 	s.colony.stock[R.BREAD] = 60
 
-## A plane carries light goods only (bread, wool, cloth, parts): the civ brings wool you lack, you give bread.
+## A plane carries light goods only (bread, wool, cloth, parts): the civ brings wool you lack, you give cloth.
 static func _prime_air(s, cid: int) -> void:
 	var c = s.civs.life.civ[cid]
 	c.food = 0
-	c.goods = maxi(int(c.gneed), 10) * 20
+	c.goods = maxi(int(c.gneed), 1) * 15     # goods surplus (above 5 days) and room (below 30 days) both
 	c.wealth = 1000000
 	s.colony.stock[R.LOGS] = 20
-	s.colony.stock[R.WOOL] = 0
-	s.colony.stock[R.BREAD] = 120
+	s.colony.stock[R.WOOL] = 0                # you lack wool (tier 0: any civ offers it)
+	s.colony.stock[R.CLOTH] = 100             # you give cloth (tier 1: any civ takes it)
+	if s.colony.cit != null:
+		s.colony.cit.pub[R.CLOTH] = 100
+
+## A vision stub carrying the replaced explore's version (trade's contact scan then sees no change).
+static func _vis(old, v):
+	if old != null and old.get("version") != null:
+		v.version = int(old.version)
+	return v
 
 ## A sea (or air) caravan from the nearest civ to a port by your crate, dispatched now. Returns [cid, cv] or [].
 func _caravan(t, s, mode: int) -> Array:
@@ -206,7 +216,7 @@ func _courier_at(s, layer, c: Dictionary, f: float) -> Vector2:
 func test_views2_caravan_ship_at_sea(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)
-	s.explore = AllVision.new()
+	s.explore = _vis(s.explore, AllVision.new())
 	var got := _caravan(t, s, DT.M_SHIP)
 	if got.is_empty():
 		return
@@ -245,10 +255,10 @@ func test_views2_caravan_ship_at_sea(t) -> void:
 	_go(layer, p + Vector2(0, 200) if p.y < Defs.WORLD_H / 2 else p - Vector2(0, 200))
 	t.check(layer.ride_of(id) == null and layer.rides_shown == 0, "culled off screen")
 	# fog: no live vision = no ship
-	s.explore = NoVision.new()
+	s.explore = _vis(s.explore, NoVision.new())
 	_go(layer, p)
 	t.check(layer.ride_of(id) == null, "hidden in the fog")
-	s.explore = AllVision.new()
+	s.explore = _vis(s.explore, AllVision.new())
 	# pool: many frames along the voyage, one ride node
 	for i in 40:
 		_at_leg(s, layer, cv, 0.1 + 0.02 * i)
@@ -271,7 +281,7 @@ func test_views2_caravan_ship_at_sea(t) -> void:
 func test_views2_caravan_plane_in_the_air(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)
-	s.explore = AllVision.new()
+	s.explore = _vis(s.explore, AllVision.new())
 	var got := _caravan(t, s, DT.M_PLANE)
 	if got.is_empty():
 		return
@@ -340,10 +350,10 @@ func _courier_case(t, mode: int, kind: int, word: String) -> void:
 	_go(layer, p + Vector2(Defs.WORLD_W, 0))
 	t.check(layer.ride_of(id) != null, "%s drawn across the x-wrap" % word)
 	layer.me = 1
-	s.players[1].explore = NoVision.new()
+	s.players[1].explore = _vis(s.players[1].explore, NoVision.new())
 	_go(layer, p)
 	t.check(layer.ride_of(id) == null and not layer.shown(id), "%s hidden in someone else's fog" % word)
-	s.players[1].explore = AllVision.new()
+	s.players[1].explore = _vis(s.players[1].explore, AllVision.new())
 	_go(layer, p)
 	t.check(layer.ride_of(id) != null, "%s shown where they see" % word)
 	layer.me = 0
