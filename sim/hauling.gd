@@ -19,7 +19,11 @@ extends RefCounted
 ## are the only places a vehicle changes; give the agent a vehicle field and branch there.
 ##
 ## Storage is colony-wide (Colony.stock + capacity): "nearest storage with room" = Colony._nearest_storage while
-## room_for(res) > 0; with no room nobody picks anything up and the piles wait on the ground.
+## room_for(res) > 0 (v0.2.2 storage: in a jobs-on citizens town before the charter, a family's load goes to its own
+## or rented store first when one is near). With no room, piles a Storage / Warehouse site still needs are carried
+## straight to that site (v021-nostore: Colony.store_site_for / store_site_need); every other pile waits on the
+## ground. With ports (v0.2.3), a pile far from storage may go to an outpost dock's buffer instead (start_haul,
+## Transport.haul_target).
 ##
 ## State: piles per chunk (`chunks`: chunk key -> {tile key -> pile}), never one world-wide per-tile dict. A pile
 ## is an Array [kind, n, res, owner, dir, skip]: kind = a Defs.Res index (LOGS, STONE, COAL, IRON_ORE) or TRUNK;

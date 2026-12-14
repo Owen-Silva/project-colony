@@ -25,12 +25,12 @@ var last_reason := 0
 var ports := {}                  # id -> port record (API.md 2)
 var lines := {}                  # id -> line record (API.md 4)
 var vessels := {}                # id -> vessel record (API.md 4)
-var arrivals: Array = []         # migrant ships coming in: {id, pid, n, port, tile, t1}
+var arrivals: Array = []         # migrant ships coming in: {id, pid, n, port, tile, t1[, nc, ne]} (nc/ne: of n, children/elders)
 var freight: Array = []          # delivered-freight log (firms seam)
 var fseq := 0                    # last freight seq handed out
 var chk_at: int = FAR            # next line re-validation tick (RECHECK)
 var lost: Array = Defs.zeros()   # goods that had nowhere to go (a port destroyed with storage full)
-var burned := 0                  # fuel planes burned (conservation: stock + buffers + holds + lost + burned)
+var burned := 0                  # fuel planes burned, cargo planes and plane letters (conservation: stock + buffers + holds + lost + burned)
 var water = null                 # the water validator seam (validate + length_of); tests replace it
 var _sim_ev: Array = []
 var _view_ev: Array = []
@@ -561,13 +561,17 @@ func ship_letter_ok(sim, from: int, to: int, mode: int, n: int, pts: Array) -> i
 
 # ---------------------------------------------------------------------------------------------------- migrants
 
-func migrant_ship(sim, pid: int, n: int) -> bool:
+## nc, ne (v023-simfix): how many of the n are children and elders (they land as such); kept only when not both 0, so an
+## all-adult group saves and hashes exactly as before.
+func migrant_ship(sim, pid: int, n: int, nc: int = 0, ne: int = 0) -> bool:
 	var hp := _first_port(pid, [DT.P_HARBOUR])
 	if hp == 0 or n <= 0:
 		return false
 	var id := _new_id()
 	var now := _now(sim)
-	arrivals.append({"id": id, "pid": pid, "n": n, "port": hp, "tile": ports[hp].land, "t1": now + DT.ARRIVE_TICKS})
+	var r := {"id": id, "pid": pid, "n": n, "port": hp, "tile": ports[hp].land, "t1": now + DT.ARRIVE_TICKS}
+	_ages_in(r, nc, ne)
+	arrivals.append(r)
 	_view({"k": "arrival", "id": id, "port": hp, "tick": now})
 	version += 1
 	_refresh_due()
@@ -648,7 +652,8 @@ func step(sim) -> void:
 		var keep: Array = []
 		for a in arrivals:
 			if int(a.t1) <= now:
-				_sim_ev.append({"k": "migrants", "pid": int(a.pid), "n": int(a.n), "tile": a.tile})
+				_sim_ev.append({"k": "migrants", "pid": int(a.pid), "n": int(a.n), "tile": a.tile,
+					"nc": int(a.get("nc", 0)), "ne": int(a.get("ne", 0))})
 				version += 1
 			else:
 				keep.append(a)
@@ -918,9 +923,20 @@ func canonical() -> Array:
 		_pts_in(a, v.pts)
 	for r in arrivals:
 		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
+		if r.has("nc"):
+			a.append_array([-1, int(r.nc), int(r.ne)])   # v023-simfix: children/elders aboard (never in old worlds)
 	for f in freight:
 		a.append_array([int(f.seq), int(f.line), int(f.op), int(f.pid), int(f.units), int(f.fee), int(f.tick)])
 	return a
+
+## v023-simfix: children / elders of an arrival's n (clamped to n); no keys at all when both are 0 (old shape).
+static func _ages_in(r: Dictionary, nc: int, ne: int) -> void:
+	var n := int(r.n)
+	nc = clampi(nc, 0, n)
+	ne = clampi(ne, 0, n - nc)
+	if nc > 0 or ne > 0:
+		r["nc"] = nc
+		r["ne"] = ne
 
 static func _pts_in(a: Array, pts: Array) -> void:
 	a.append(pts.size())
@@ -974,7 +990,11 @@ func to_dict() -> Dictionary:
 			"hold": (v.hold as Array).duplicate(), "hero": v.hero, "wait": v.wait, "w0": v.w0})
 	var ar: Array = []
 	for r in arrivals:
-		ar.append({"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1})
+		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
+		if r.has("nc"):
+			rd["nc"] = r.nc
+			rd["ne"] = r.ne
+		ar.append(rd)
 	return {"next_id": next_id, "next_due": next_due, "chk_at": chk_at, "fseq": fseq, "burned": burned,
 		"lost": lost.duplicate(), "ports": ps, "lines": ls, "vessels": vs, "arrivals": ar,
 		"freight": freight.duplicate(true), "version": version}
@@ -1011,8 +1031,10 @@ func from_dict(_sim, d: Dictionary) -> void:
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)
-		arrivals.append({"id": int(r.id), "pid": int(r.pid), "n": int(r.n), "port": int(r.port),
-			"tile": Vector2i(t[0], t[1]), "t1": int(r.t1)})
+		var rb := {"id": int(r.id), "pid": int(r.pid), "n": int(r.n), "port": int(r.port),
+			"tile": Vector2i(t[0], t[1]), "t1": int(r.t1)}
+		_ages_in(rb, int(r.get("nc", 0)), int(r.get("ne", 0)))
+		arrivals.append(rb)
 	freight = []
 	for f in d.get("freight", []):
 		freight.append({"seq": int(f.seq), "line": int(f.line), "op": int(f.op), "pid": int(f.pid),

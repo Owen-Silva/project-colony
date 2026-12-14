@@ -197,9 +197,17 @@ func _letter(t, mode: int):
 	c["mode"] = mode
 	c["pts"] = [[b0.x, b0.y], [b1.x, b1.y]]
 	c["by"] = 0
+	# v0.2.3 wire: a plane letter burns Letters.plane_fuel at send (refused without it): Owen's store gets that much.
+	var col0 = s.players[0].colony
+	var fuel := Letters.plane_fuel([b0, b1]) if mode == DT.M_PLANE else 0
+	if fuel > 0:
+		t.check(col0.deposit_goods(R.FUEL, fuel) == fuel, "%d fuel for the plane in store" % fuel)
+	var f0: int = int(col0.stock[R.FUEL])
 	s.enqueue_net(c)
 	s.apply_due()
 	t.check(s.letters.couriers.size() == 1, "one courier out (mode %d)" % mode)
+	t.check(int(col0.stock[R.FUEL]) == f0 - fuel, "the flight's fuel was spent (%d -> %d, plane %d)" % [f0,
+		int(col0.stock[R.FUEL]), fuel])
 	if s.letters.couriers.is_empty():
 		return null
 	t.check(int(s.letters.couriers[0].get("mode", 0)) == mode, "it goes by mode %d (%s)" % [mode, s.letters.couriers[0].get("mode", 0)])
