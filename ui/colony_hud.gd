@@ -1080,6 +1080,11 @@ func _build_panel() -> void:
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.grow_vertical = Control.GROW_DIRECTION_END
 	panel.resized.connect(_place_panel)
+	# lane v021-charter: re-place on a content change too, not only on the 4x/s refresh. The panel's offsets keep its
+	# last size, so content that got SHORTER (the charter's long explanation swapped for "Sign it now?") left it tall and
+	# narrow (narrowed beside the bottom cluster) until the next refresh re-placed it short and wide: "Sign it" jumped
+	# ~85 px under the cursor. Fires on change only (deferred to the end of the frame, before it draws).
+	panel.minimum_size_changed.connect(_place_panel)
 
 ## A long panel line wraps at the panel's width (set by its widest control, at least PANEL_WRAP art px)
 ## instead of widening the panel: the hint alone made it ~240 art px wide, into the resource bar's column.
