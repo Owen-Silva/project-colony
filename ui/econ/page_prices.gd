@@ -90,6 +90,7 @@ func _make_row(g: int) -> Dictionary:
 	b.theme_type_variation = &"WorldListItem"
 	b.toggle_mode = true
 	b.focus_mode = Control.FOCUS_NONE
+	b.visible = DE.good_shown(g)  # freight has no row until its screens ship (round 3)
 	GameTheme.set_min(b, Vector2(0, 17))
 	list.add_child(b)
 	b.pressed.connect(_select.bind(g))

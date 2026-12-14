@@ -41,15 +41,23 @@ const V_PASSENGER_PLANE := 4
 ## tpt = ticks per tile; cap = goods; people = passenger seats; range = longest route in tiles; deep = may use deep
 ## water; air = flies straight; light_only = carries LIGHT goods only; ports = port kinds it may use at BOTH ends;
 ## cost = [[res, n], ...] paid from stock when built.
+## Freight data (v0.2.3 lane v023-freight1; DATA ONLY this round, round 2 bills it): crew = crew jobs per vessel;
+## fuel_tiles = 1 fuel per this many tiles of a trip (rounded up, trip_fuel). Today only planes burn fuel (at takeoff,
+## FUEL_TILES); Owen 12-14 "Both burn fuel": ships and barges will too, from round 2. Per slot a ship is the cheapest
+## to fuel, then the barge, then the plane (1/600, 1/360, 1/80 fuel per slot-tile at full load).
 const VESSELS := {
 	V_BARGE:           {"name": "River barge", "tpt": 14, "cap": 120, "people": 12, "range": 400, "deep": false,
-		"air": false, "light_only": false, "ports": [P_DOCK, P_HARBOUR], "cost": [[R.PLANKS, 40], [R.PARTS, 5]]},
+		"air": false, "light_only": false, "ports": [P_DOCK, P_HARBOUR], "cost": [[R.PLANKS, 40], [R.PARTS, 5]],
+		"crew": 1, "fuel_tiles": 60},
 	V_SHIP:            {"name": "Cargo ship", "tpt": 9, "cap": 400, "people": 40, "range": 3000, "deep": true,
-		"air": false, "light_only": false, "ports": [P_HARBOUR], "cost": [[R.PLANKS, 120], [R.IRON, 40], [R.CLOTH, 20]]},
+		"air": false, "light_only": false, "ports": [P_HARBOUR], "cost": [[R.PLANKS, 120], [R.IRON, 40], [R.CLOTH, 20]],
+		"crew": 3, "fuel_tiles": 30},
 	V_CARGO_PLANE:     {"name": "Cargo plane", "tpt": 3, "cap": 40, "people": 2, "range": 1500, "deep": false,
-		"air": true, "light_only": true, "ports": [P_AIRPORT], "cost": [[R.STEEL, 40], [R.PARTS, 15], [R.ENGINE, 2]]},
+		"air": true, "light_only": true, "ports": [P_AIRPORT], "cost": [[R.STEEL, 40], [R.PARTS, 15], [R.ENGINE, 2]],
+		"crew": 2, "fuel_tiles": 40},
 	V_PASSENGER_PLANE: {"name": "Passenger plane", "tpt": 3, "cap": 0, "people": 12, "range": 1500, "deep": false,
-		"air": true, "light_only": true, "ports": [P_AIRPORT], "cost": [[R.STEEL, 40], [R.PARTS, 15], [R.ENGINE, 2], [R.CLOTH, 10]]},
+		"air": true, "light_only": true, "ports": [P_AIRPORT], "cost": [[R.STEEL, 40], [R.PARTS, 15], [R.ENGINE, 2], [R.CLOTH, 10]],
+		"crew": 2, "fuel_tiles": 40},
 }
 
 const FUEL_TILES := 40          # a plane burns 1 fuel per 40 tiles (rounded up), taken from stock at takeoff
@@ -66,7 +74,7 @@ const MAX_LINES := 32           # per player
 const BOARD_R := 4              # the hero boards within this many tiles of the port
 const PORT_FEE := 2             # coin per 20 units at each private end (charter, firm lane bills it)
 
-## Light goods (plane cargo): rations, wool, cloth, parts (tools). Not logs, stone, ore, coal, metal or engines.
+## Light goods (plane cargo): bread, wool, cloth, parts (tools). Not logs, stone, ore, coal, metal or engines.
 const LIGHT := [R.BREAD, R.WOOL, R.CLOTH, R.PARTS]
 
 # --- Letters by vessel (lane F reads these) ----------------------------------------------------------------------
@@ -90,6 +98,21 @@ const TECH_TRANSPORT := [
 
 static func vdef(kind: int) -> Dictionary:
 	return VESSELS.get(kind, {})
+
+## Freight slots a vessel kind holds: whole LOAD_UNIT (20-crate) slots of its cargo cap (barge 6, ship 20, plane 2).
+static func slot_cap(kind: int) -> int:
+	return int(vdef(kind).get("cap", 0)) / LOAD_UNIT
+
+## Crew jobs one vessel of this kind needs (data for round 2's costs).
+static func crew_of(kind: int) -> int:
+	return int(vdef(kind).get("crew", 0))
+
+## Fuel one trip of `tiles` burns for this kind: 1 per fuel_tiles, rounded up (0 for a 0-tile trip).
+static func trip_fuel(kind: int, tiles: int) -> int:
+	var per := int(vdef(kind).get("fuel_tiles", 0))
+	if per <= 0 or tiles <= 0:
+		return 0
+	return (tiles + per - 1) / per
 
 static func is_light(r: int) -> bool:
 	return LIGHT.has(r)

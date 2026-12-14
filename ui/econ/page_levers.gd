@@ -277,6 +277,7 @@ func _build_goods(body: VBoxContainer) -> void:
 	for i in DE.G:
 		var b := EUI.button(g, String(PICK_NAMES.get(DE.GOOD_IDS[i], DE.GOOD_NAMES[i])), 15)
 		b.name = "Pick_" + String(DE.GOOD_IDS[i])
+		b.visible = DE.good_shown(i)  # freight: no subsidy or reserve picker until its screens ship
 		b.toggle_mode = true
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var gi: int = i
