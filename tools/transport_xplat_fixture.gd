@@ -10,6 +10,10 @@ extends SceneTree
 ## by ship from player 0's first harbour, and an airport; player 0 opens a ship line (2 ships) and a cargo-plane line,
 ## then sends player 1 a ship letter with a logs gift and a plane letter with a wool gift. A step that cannot be done on
 ## the seed drops the seed. The probing (placement checks, route planning) only reads the world.
+## No natural seed tried so far (1-30, town and cit_town) joins the two colonies by water: landings are 300-600 tiles
+## apart and harbours must sit within COLONY_RADIUS of home. Then player 1 still gets a harbour and the ship letter is
+## still sent on the straight line between the two berths; the sim refuses it (the refusal is recorded and replayed) and
+## the doc says "ship_letter": "refused: ...". A seed where the letter is delivered scores higher and wins.
 ## Pass 2 (clean): a fresh Sim replays the recorded stream exactly as tools/lockstep_replay.gd does (JSON round-tripped
 ## commands, events cleared every 64 ticks), records hashes + per-part hashes every `every` ticks and the facts (ports,
 ## lines, vessels under way, freight, fuel burned, letters by mode and state, migrant ships, "arrived by ship" events).
@@ -63,6 +67,7 @@ func _initialize() -> void:
 	for t in String(args.get("seeds", "11,3,14,5,7,21,2,9,13,17,4,8,1,6,10,12,15,16,18,19,20,22,23,24,25,26,27,28,29,30")).split(","):
 		seeds.append(int(t))
 	var best := {}
+	var best_sc := -1
 	var runs := 0
 	for sd in seeds:
 		if runs >= full:
@@ -84,16 +89,18 @@ func _initialize() -> void:
 		if not core:
 			continue
 		var doc := _doc(int(sd), ticks, every, run)
-		if best.is_empty() or (int(f.ship_landings) > 0 and int(best["facts"].ship_landings) == 0):
+		var sc := _score(f)
+		if best.is_empty() or sc > best_sc:
 			best = doc
-		if int(f.ship_landings) > 0:
+			best_sc = sc
+		if sc == 3:
 			break
 	if best.is_empty():
-		print("GEN FAILED: no seed covered ports + lines + ship and plane letters")
+		print("GEN FAILED: no seed covered ports + lines + plane letter + ship letter (delivered, or refused with no shared water)")
 		quit(1)
 		return
-	print("GEN chosen seed=%d migrants_by_ship=%s end=%s" % [int(best["seed"]), str(int(best["facts"].ship_landings) > 0),
-		JSON.stringify(best["end"])])
+	print("GEN chosen seed=%d score=%d ship_letter=%s migrants_by_ship=%s end=%s" % [int(best["seed"]), best_sc,
+		String(best["ship_letter"]), str(int(best["facts"].ship_landings) > 0), JSON.stringify(best["end"])])
 	quit(0 if _write(out, best) else 1)
 
 # --- pass 1: probe ----------------------------------------------------------------------------------------------------
@@ -207,12 +214,22 @@ func _act(t: int) -> void:
 			lay["letter"] = pts
 			_send(Commands.place(0, "harbour", sp[0].x, sp[0].y), 1)
 			return
+		# No water joins the two colonies on this seed (landings are 300-600 tiles apart, harbours sit within
+		# COLONY_RADIUS of home): player 1 still gets a harbour (the spot nearest player 0's berth) and player 0 still
+		# sends the ship letter at T_JOIN + 20, which the sim refuses (a recorded refusal, the same on every OS).
 		var h0: Vector2i = s.players[0].colony.home
 		var hm: Vector2i = s.players[1].colony.home
-		fail = ("no player 1 harbour reachable by ship from player 0's first harbour (%d spots, %d routes tried, " \
-			+ "why %s; homes %s %s apart %d, aim %s, first berth %s body %d)") % [spots.size(), tries, JSON.stringify(why),
-			str(h0), str(hm), Vessel.leg_len(h0, hm), str(lay.get("aim", Vector2i(-1, -1))), str(hb),
+		lay["no_sea"] = ("no player 1 harbour reachable by ship from player 0's first harbour (%d spots, %d routes " \
+			+ "tried, why %s; homes %s %s apart %d, aim %s, first berth %s body %d)") % [spots.size(), tries,
+			JSON.stringify(why), str(h0), str(hm), Vessel.leg_len(h0, hm), str(lay.get("aim", Vector2i(-1, -1))), str(hb),
 			WaterRoute.component_of(s.world, hb)]
+		print("GEN note: " + String(lay.no_sea))
+		if spots.is_empty():
+			fail = "no harbour spot for player 1"
+			return
+		lay["p1h"] = spots[0][0]
+		lay["letter"] = [hb, spots[0][1]]
+		_send(Commands.place(0, "harbour", spots[0][0].x, spots[0][0].y), 1)
 	elif t == T_JOIN + 4:
 		var spot := _runway(1, s.players[1].colony.home, 12)
 		if spot.x < 0:
@@ -236,8 +253,19 @@ func _act(t: int) -> void:
 			fail = "lines open=%d (reason %d)" % [s.transport.lines_of(0).size(), int(s.transport.last_reason)]
 	elif t == T_JOIN + 20:
 		var pts: Array = lay["letter"]
+		if lay.has("no_sea"):   # the two first harbours' real berths, on waters that do not join
+			if _port(1, DT.P_HARBOUR).is_empty():
+				fail = "player 1 harbour did not become a port"
+				return
+			pts = [_port(0, DT.P_HARBOUR).berth, _port(1, DT.P_HARBOUR).berth]
+			lay["letter"] = pts
 		var rc: int = s.transport.ship_letter_ok(s, 0, 1, DT.M_SHIP, int(SHIP_GIFT[1]), pts)
-		if rc != TLines.R_OK:
+		if lay.has("no_sea"):
+			lay["ship_refused"] = rc
+			if rc == TLines.R_OK:
+				fail = "ship letter between unjoined waters was not refused"
+				return
+		elif rc != TLines.R_OK:
 			fail = "ship letter refused (reason %d)" % rc
 			return
 		_send(Commands.letter(0, 1, "Logs by sea, for your new harbour.", SHIP_GIFT[0], SHIP_GIFT[1], "", DT.M_SHIP,
@@ -262,7 +290,7 @@ func _check_end() -> bool:
 	var modes := {}
 	for l in s.letters.letters:
 		modes[int(l.get("mode", 0))] = true
-	if not modes.has(DT.M_SHIP) or not modes.has(DT.M_PLANE):
+	if (not modes.has(DT.M_SHIP) and not lay.has("no_sea")) or not modes.has(DT.M_PLANE):
 		fail = "letters sent by mode %s" % str(modes.keys())
 		return false
 	return true
@@ -406,6 +434,8 @@ func _lay_line() -> String:
 			o.append("%s=%s" % [k, str(lay[k])])
 	o.append("ship_pts=%d" % (lay["ship"] as Array).size())
 	o.append("letter_pts=%d" % (lay["letter"] as Array).size())
+	if lay.has("no_sea"):
+		o.append("ship_letter_refused=%d" % int(lay.get("ship_refused", -1)))
 	return " ".join(o)
 
 # --- pass 2: clean replay ---------------------------------------------------------------------------------------------
@@ -502,7 +532,11 @@ func _core_ok(f: Dictionary) -> bool:
 		if String(l[1]) == "delivered":
 			ship_ok = ship_ok or int(l[0]) == DT.M_SHIP
 			plane_ok = plane_ok or int(l[0]) == DT.M_PLANE
-	return ship_ok and plane_ok
+	return (ship_ok or lay.has("no_sea")) and plane_ok
+
+## Seed preference: a delivered cross-player ship letter (2) beats a migrant ship landing (1).
+func _score(f: Dictionary) -> int:
+	return (0 if lay.has("no_sea") else 2) + (1 if int(f.ship_landings) > 0 else 0)
 
 func _doc(sd: int, ticks: int, every: int, run: Dictionary) -> Dictionary:
 	var types := {}
@@ -512,6 +546,7 @@ func _doc(sd: int, ticks: int, every: int, run: Dictionary) -> Dictionary:
 	print("GEN types %s" % JSON.stringify(types, "", true))
 	return {"seed": sd, "start": start, "ticks": ticks, "every": every, "cmds": rec, "hashes": run["hashes"],
 		"parts": run["parts"], "end": run["end"], "facts": run["facts"], "layout": _lay_line(),
+		"ship_letter": ("refused: " + String(lay.no_sea)) if lay.has("no_sea") else "delivered",
 		"made_by": "tools/transport_xplat_fixture.gd", "engine": Engine.get_version_info().string, "os": OS.get_name(),
 		"arch": Engine.get_architecture_name()}
 
