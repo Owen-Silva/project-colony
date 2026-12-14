@@ -80,4 +80,44 @@ static func channel_mismatch_text(theirs: String, ours: String) -> String:
 		return "The host runs a dev build (%s). Release builds cannot join it; you have v%s." % [ours, theirs]
 	if td and od:
 		return "Dev build mismatch: you have %s, the host has %s. Both players need the same dev build." % [theirs, ours]
+	return release_mismatch_text(theirs, ours)
+
+## v0.2.2: a release <-> release mismatch says who needs to update. An older joiner keeps the old line ("Update the
+## game first."); a newer joiner is told the host needs this version. Unreadable versions keep the old line.
+static func release_mismatch_text(theirs: String, ours: String) -> String:
+	if release_cmp(theirs, ours) > 0:
+		return "Version mismatch: you have %s, the host has %s. The host needs to update the game to %s." % [theirs, ours, theirs]
 	return "Version mismatch: you have %s, the host has %s. Update the game first." % [theirs, ours]
+
+## Joiner side: an older host (before v0.2.2) refuses a newer joiner with "... Update the game first." too. The line
+## names both versions, so the joiner re-words it when it is the newer one; any other refusal comes back unchanged.
+static func joiner_refusal_text(why: String) -> String:
+	var r := RegEx.create_from_string("^Version mismatch: you have (\\S+), the host has (\\S+)\\. Update the game first\\.$")
+	var m := r.search(why)
+	if m == null:
+		return why
+	return release_mismatch_text(m.get_string(1), m.get_string(2))
+
+## -1 / 0 / 1 like a <=> b for plain release versions ("0.10.0" > "0.9.9"); 0 when either side is not "N[.N[.N]]".
+static func release_cmp(a: String, b: String) -> int:
+	var va := _release_parts(a)
+	var vb := _release_parts(b)
+	if va.is_empty() or vb.is_empty():
+		return 0
+	for i in 3:
+		if va[i] != vb[i]:
+			return -1 if va[i] < vb[i] else 1
+	return 0
+
+static func _release_parts(v: String) -> Array:
+	var parts := v.strip_edges().trim_prefix("v").split(".")
+	if parts.size() < 1 or parts.size() > 3:
+		return []
+	var out: Array = []
+	for p in parts:
+		if p == "" or not p.is_valid_int() or p.to_int() < 0:
+			return []
+		out.append(p.to_int())
+	while out.size() < 3:
+		out.append(0)
+	return out

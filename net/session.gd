@@ -1336,8 +1336,8 @@ func _poll_client() -> void:
 			ls.client_bundle(m)
 			continue
 		match String(m.t):
-			"refuse":
-				_end(String(m.get("why", "The host refused.")))
+			"refuse":   # (v0.2.2: an older host's version line is re-worded when this joiner is the newer one)
+				_end(DevBuild.joiner_refusal_text(String(m.get("why", "The host refused."))))
 				return
 			"who":
 				if bool(m.get("known", false)):
@@ -1436,7 +1436,7 @@ const TIMED_OUT := "Timed out reaching the host. Check your internet connection,
 const UNREACHABLE := "Could not reach the host. Check that their game or server is open, then try again."
 static func close_why(code: int, reason: String, in_world: bool, server: bool) -> String:
 	if code == 4001 and reason != "":   # _refuse: the close frame can overtake the "refuse" message
-		return reason
+		return DevBuild.joiner_refusal_text(reason)
 	if not in_world:
 		return UNREACHABLE
 	if code == 1000 or code == 1001:
