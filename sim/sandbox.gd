@@ -34,6 +34,11 @@ const DC = preload("res://sim/citizens/defs_cit.gd")   # lane cit-sbx: the citiz
 const Families = preload("res://sim/families.gd")
 
 const STOCK := 9999                  # every resource is held at least this high in a sandbox world
+## v0.2.1 (lane v021-check): the armoury's landmines are held at least this high too. A landmine is laid from the
+## armoury (1 LANDMINE item, no resource cost), so a sandbox world with an empty armoury showed the Landmine tile
+## blocked ("Order landmines in the Arms tab first") although every tech is researched and nothing runs out.
+const MINES := 99
+const ArmsScr = preload("res://sim/army/arms.gd")
 const START_EMPTY := "empty"
 const START_TOWN := "town"
 const TOWN_COLONISTS := 36
@@ -80,6 +85,11 @@ static func top_up(sim) -> void:
 			if cit != null:
 				cit.deposit(0, r, STOCK - int(st[r]))
 			st[r] = STOCK
+	var ar = sim.colony.get("arms")
+	if ar != null:
+		var have: int = int(ar.total(ArmsScr.Arms.LANDMINE))
+		if have < MINES:
+			ar.add(ArmsScr.Arms.LANDMINE, 0, MINES - have)
 
 ## A new sandbox world, right after Sim.new_game (world creation, before tick 0). start: START_EMPTY / START_TOWN.
 static func setup_new(sim, start: String, instant: bool = true) -> void:

@@ -28,6 +28,8 @@ const MenuReg = preload("res://ui/menu_registry.gd")
 const SandboxSim = preload("res://sim/sandbox.gd")
 const Contract = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
+const Charter = preload("res://sim/charter.gd")         # v021-check: the citizens Developed town signs at its Town Hall
+const OrdersRules = preload("res://sim/orders.gd")      # v021-check: what a right click on a tile orders (gather / dig vs walk)
 
 const SECTION_TIMEOUT_S := 150.0
 const WORLD_NAME := "QA check s7"        # every world this tool makes starts "QA check " (cleanup deletes only those)
@@ -568,14 +570,16 @@ func _hand() -> void:
 		"build_kind '%s' picker open %s" % [main.build_kind, main.inventory.is_open()], ok, await _shot("hand_" + a))
 	ok = await _pick_by_click(b)
 	check("click", "picker click holds %s" % b, "build_kind %s" % b, "'%s'" % main.build_kind, ok)
-	# Wheel while holding: down = next in the recent strip (wraps, no reorder).
+	# Wheel while holding: swaps the hand and the one off-hand slot (lane qol: main.swap_hand; the 9-slot recent strip
+	# this check was written for is gone). Picking b after a put a in the off-hand: wheel down = hold a, off-hand [b].
 	var recent0: Array = main.recent.duplicate()
 	var k0: String = main.build_kind
 	await qa.wheel(_center(), false, 1)
 	await qa.frames(2)
-	var expect := String(recent0[posmod(recent0.find(k0) + 1, recent0.size())])
-	check("wheel", "wheel down cycles the recent strip", "build_kind %s, recent unchanged" % expect,
-		"build_kind '%s' recent %s" % [main.build_kind, str(main.recent)], main.build_kind == expect and main.recent == recent0)
+	var expect := String(recent0[0]) if not recent0.is_empty() else ""
+	check("wheel", "wheel down swaps the hand and the off-hand", "build_kind %s, off-hand ['%s'] (was %s)" % [expect, k0, str(recent0)],
+		"build_kind '%s' off-hand %s" % [main.build_kind, str(main.recent)],
+		recent0 == [a] and k0 == b and main.build_kind == expect and main.recent == [k0])
 	await qa.wheel(_center(), true, 1)
 	await qa.frames(2)
 	check("wheel", "wheel up cycles back", "build_kind %s" % k0, "'%s'" % main.build_kind, main.build_kind == k0)
@@ -682,13 +686,19 @@ func _console() -> void:
 	await qa.tap(KEY_T)
 	var ok: bool = await _until(func(): return c.is_open(), 2.0)
 	check("T", "T opens the console", "console open, empty line", "open %s text '%s'" % [ok, c.edit.text], ok and c.edit.text == "")
+	# The log keeps the last MAX_LINES (8) lines, so a count is no proof once it is full (the 2nd/3rd size): the
+	# answer is proven by its own text, the help reply's last line, landing as the newest log line.
 	var n0: int = c.lines.size()
+	var want: String = String(c.help_text().split("\n")[-1])
+	if not c.lines.is_empty() and String(c.lines.back()[0]) == want:
+		c.print_line("(qa: help check)")   # setup: so an earlier /help answer can't pass this one
 	await qa.type_text("/help")
 	check("T", "typing into the console", "'/help'", "'%s'" % c.edit.text, c.edit.text == "/help", await _shot("console_typed"))
 	await qa.tap(KEY_ENTER)
 	ok = await _until(func(): return not c.is_open(), 2.0)
-	check("Enter", "/help + Enter answers and closes", "more log lines, console closed",
-		"lines %d -> %d, open %s" % [n0, c.lines.size(), c.is_open()], ok and c.lines.size() > n0)
+	var last: String = String(c.lines.back()[0]) if not c.lines.is_empty() else ""
+	check("Enter", "/help + Enter answers and closes", "newest log line '%s', console closed" % want,
+		"lines %d -> %d, newest '%s', open %s" % [n0, c.lines.size(), last, c.is_open()], ok and last == want)
 	await qa.tap(KEY_SLASH, false, false, 47)
 	ok = await _until(func(): return c.is_open(), 2.0)
 	check("/", "/ opens the console with '/'", "open, text '/'", "open %s text '%s'" % [ok, c.edit.text], ok and c.edit.text == "/")
@@ -1318,7 +1328,80 @@ func _sandbox_town() -> void:
 	check("-", "Developed town buildings", ">= %d finished (TOWN_PLAN)" % plan, "%d finished of %d" % [done, total], done >= plan)
 	check("-", "Developed town colonists", ">= %d" % SandboxSim.TOWN_COLONISTS, str(c.population()),
 		c.population() >= SandboxSim.TOWN_COLONISTS)
+	# A citizens Developed town (every title-made world since lane cit-bal) starts pre-charter by design (sim/sandbox.gd:
+	# NO_CHARTER: the families run it). Owen 12-13: "make sure when you sign the charter the transition to currency works
+	# properly": sign it here through the Town Hall panel's real buttons, then check the money it brings in.
+	if c.cit != null:
+		check("-", "Developed town (citizens) starts pre-charter", "colony.econ null, not chartered",
+			"econ %s chartered %s" % [c.econ != null, Charter.chartered(c)], c.econ == null and not Charter.chartered(c))
+		await _sign_charter_by_clicks()
 	check("-", "Developed town chartered", "colony.econ set", "econ %s" % (c.econ != null), c.econ != null)
+
+## Right click the Town Hall, click Sign the town charter, then Sign it; the sim charters the town (econ, currency,
+## handover of the families' goods) and the panel names the money. Every step by real clicks; text vs sim.
+func _sign_charter_by_clicks() -> void:
+	var c = main.sim.colony
+	var hall = null
+	for b in c.buildings:
+		if String(b.kind) == Charter.KIND and b.done:
+			hall = b
+	if hall == null:
+		check("-", "a finished Town Hall in the Developed town", "one", "none", false)
+		return
+	await qa.esc_clear()
+	await _unpause()
+	await _walk_near(Vector2i(int(hall.x), int(hall.y)), 2, 30)
+	var sp = _bpoint(int(hall.id))
+	if sp == null:
+		check("right click", "Town Hall on screen", "a clickable tile", "none (dist %d)" % _bdist(hall), false, await _shot("charter_hall_offscreen"))
+		return
+	var panel: Control = main.hud_colony.panel
+	var cp = main.hud_colony.charter
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	var ok: bool = await _until(func(): return panel.visible and main.selected_id == int(hall.id) and cp.visible, 2.0)
+	check("right click", "right click the Town Hall opens its panel with the charter", "panel + CharterPanel visible, selected %d" % int(hall.id),
+		"panel %s charter %s selected %d" % [panel.visible, cp.visible, main.selected_id], ok, await _shot("charter_panel"))
+	if not ok:
+		await qa.esc_clear()
+		return
+	var sign_btn: Button = cp.sign_btn
+	var info0: String = cp.info.text
+	var want0: String = cp.EXPLAIN_CIT + "\n" + Charter.CITIZENS_NOTE
+	check("-", "Town Hall panel explains the charter (citizens)", "Sign button shown, text = EXPLAIN_CIT + CITIZENS_NOTE",
+		"sign %s, text '%s'" % [sign_btn.is_visible_in_tree(), info0.left(60)], sign_btn.is_visible_in_tree() and info0 == want0)
+	await qa.scroll_into_view(sign_btn)
+	await qa.click(sign_btn)
+	ok = await _until(func(): return cp.confirm_row.is_visible_in_tree(), 2.0)
+	check("click", "Sign the town charter asks to confirm", "confirm row shown, 'Sign the town charter now?'",
+		"confirm %s, text '%s'" % [cp.confirm_row.is_visible_in_tree(), cp.info.text.left(60)],
+		ok and cp.info.text.begins_with("Sign the town charter now?"), await _shot("charter_confirm"))
+	if not ok:
+		await qa.esc_clear()
+		return
+	await qa.click(cp.yes_btn)
+	ok = await _until(func(): return Charter.chartered(c) and c.econ != null, 10.0)
+	await qa.frames(6)                       # the panel refreshes 4x a second
+	var cur: String = Charter.currency_name(c)
+	var sym: String = Charter.currency_symbol(c)
+	var want1: String = "Signed. The town's money is the %s (%s)." % [cur, sym]
+	check("click", "Sign it charters the town", "chartered, colony.econ set", "chartered %s econ %s" % [Charter.chartered(c), c.econ != null],
+		ok, await _shot("charter_signed"))
+	check("-", "charter: the panel names the town's money", "'%s'" % want1, "'%s'" % cp.info.text.left(want1.length() + 10),
+		ok and cur != "" and cp.info.text.begins_with(want1))
+	check("-", "charter: the families' goods went to the public stores", "cit.chartered true, no family claims",
+		"cit.chartered %s claims %d" % [bool(c.cit.chartered), _family_claims(c)], bool(c.cit.chartered) and _family_claims(c) == 0)
+	check("-", "charter: the Sign button is gone", "hidden", "visible %s" % sign_btn.is_visible_in_tree(), not sign_btn.is_visible_in_tree())
+	main.deselect()
+	await qa.frames(3)
+
+func _family_claims(c) -> int:
+	var hh = c.cit.hh
+	var n := 0
+	if hh == null:
+		return 0
+	for v in hh.claims:
+		n += int(v)
+	return n
 
 func _sandbox_slots() -> void:
 	var reg = _reg()
@@ -1434,6 +1517,34 @@ func _setup_cmd(line: String) -> void:
 	main.console.submit(line)
 	await qa.frames(3)
 
+func _pause_sim() -> void:
+	if not main.sim.paused:
+		await qa.tap(KEY_P)
+		await _until(func(): return main.sim.paused, 2.0)
+	await qa.frames(2)
+
+## Setup: /tp the hero to a free tile rmin..maxr rings from t (nearest first) and wait till it is there. True = the
+## hero ended rmin..maxr from t (the sim may pick a neighbour when a family's new site took the tile meanwhile:
+## /tp lands on the nearest free tile). False = none free / landed out of that range.
+## rmin 1 for a gather target: the hero standing ON the bush is not "a gatherable tile 1..r away" (r3 1920).
+func _tp_near(t: Vector2i, maxr: int, rmin := 0) -> bool:
+	var s = main.sim
+	for r in range(rmin, maxr + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var q := Vector2i(posmod(t.x + dx, Defs.WORLD_W), t.y + dy)
+				if s.hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
+					var h0 := _hero_tile()
+					await _setup_cmd("/tp %d %d" % [q.x, q.y])
+					if not await _until(func(): return _hero_tile() == q, 2.0):
+						await _until(func(): return _hero_tile() != h0, 1.0)
+					var h := _hero_tile()
+					var d: int = maxi(absi(Defs.wrap_dx(h.x, t.x)), absi(h.y - t.y))
+					return d >= rmin and d <= maxr
+	return false
+
 func _unpause() -> void:
 	if main.sim.paused:
 		await qa.tap(KEY_P)
@@ -1503,6 +1614,20 @@ func _gather_tile(maxr: int):
 				return t
 	return null
 
+## Nearest tile the hero can gather 1..maxr from the hero (on screen or not), no building on it; or null.
+func _gather_tile_world(maxr: int):
+	var s = main.sim
+	var h := _hero_tile()
+	for r in range(1, maxr + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.hero_step(t) != "" and main.building_at(t) == 0:
+					return t
+	return null
+
 ## A free spot for `kind` rmin..rmax tiles from the hero, its ghost corners on screen; or null.
 func _free_spot_r(kind: String, rmin: int, rmax: int):
 	var h := _hero_tile()
@@ -1519,6 +1644,45 @@ func _free_spot_r(kind: String, rmin: int, rmax: int):
 					continue
 				return t
 	return null
+
+## A right-hold walk for `kind` over fresh ground: [start, dir, step_tiles, free_spots] or null. The walk is 8 pointer
+## steps of step_tiles from start's ghost point along dir; picks the start 2-6 tiles from the hero and the direction
+## whose walk crosses the most free spots (>= 3 needed) that are in place reach, on screen and clear of the HUD.
+func _hold_path(kind: String):
+	var h := _hero_tile()
+	var sz: Vector2i = Defs.bdef(kind).size
+	var best = null
+	for r in range(2, 7):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t0 := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if main.sim.placement_error(kind, t0.x, t0.y) != "":
+					continue
+				for dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var sd: int = sz.x if dir.x != 0 else sz.y
+					var step: float = (sd + 1) * 0.5
+					var n := 0
+					var last := -1000
+					for i in range(0, 9):
+						var k: int = roundi(i * step)
+						if k - last < sd:
+							continue   # overlaps the spot counted before it
+						var t := Vector2i(posmod(t0.x + dir.x * k, Defs.WORLD_W), t0.y + dir.y * k)
+						var far := t + sz - Vector2i.ONE
+						if main.sim.placement_error(kind, t.x, t.y) != "" or main._dist(t) > main.PLACE_REACH \
+								or main._dist(far) > main.PLACE_REACH:
+							continue
+						if qa.world_point(t) == null or qa.world_point(far) == null:
+							continue
+						n += 1
+						last = k
+					if n >= 3 and (best == null or n > int(best[3])):
+						best = [t0, dir, step, n]
+				if best != null and int(best[3]) >= 6:
+					return best
+	return best
 
 ## Points the ghost of the held building at `target` (top-left) and returns that screen point.
 func _aim_ghost(kind: String, target: Vector2i) -> Vector2:
@@ -1591,6 +1755,13 @@ func _mouse_actions() -> void:
 	var reach: int = mini(int(main.BREAK_REACH), int(Defs.HERO_REACH))
 	var t = _gather_tile(maxi(1, reach - 1))
 	if t == null:
+		# Setup: a citizens town's families clear the trees round the hearth, so walk to the nearest gatherable tile.
+		# /tp beside it (setup; r2: the greedy WASD walk stuck on the lake shore at 1280 and 1366).
+		var far = _gather_tile_world(40)
+		if far != null and await _tp_near(far, maxi(1, reach - 2), 1):
+			await _until(func(): return _gather_tile(maxi(1, reach - 1)) != null, 2.0)
+			t = _gather_tile(maxi(1, reach - 1))
+	if t == null:
 		check("left hold", "a gatherable tile in break reach on screen", "tile within %d" % reach, "none", false, await _shot("lhold_no_tile"))
 	else:
 		var tile0: int = s.world.tile(t.x, t.y)
@@ -1619,7 +1790,8 @@ func _mouse_actions() -> void:
 	else:
 		var hp0: int = int(cr.hp)
 		var cid: int = int(cr.id)
-		await _walk_near(Vector2i(int(cr.x) / Defs.SUB, int(cr.y) / Defs.SUB), 1)
+		# Setup: /tp beside the grazer (r2 1366: a fleeing grazer outran the greedy WASD chase, hp never dropped).
+		await _tp_near(Vector2i(int(cr.x) / Defs.SUB, int(cr.y) / Defs.SUB), 1)
 		var hit := false
 		var t0: float = qa.real_s()
 		var pressed := false
@@ -1637,12 +1809,12 @@ func _mouse_actions() -> void:
 			await qa.wait(0.15)
 			var cn = s.creatures.by_id(cid)
 			if cn != null and maxi(absi(Defs.wrap_dx(int(cn.x) / Defs.SUB, _hero_tile().x)), absi(int(cn.y) / Defs.SUB - _hero_tile().y)) > 1:
-				await _walk_near(Vector2i(int(cn.x) / Defs.SUB, int(cn.y) / Defs.SUB), 1, 2)
+				await _tp_near(Vector2i(int(cn.x) / Defs.SUB, int(cn.y) / Defs.SUB), 1)
 		if pressed:
 			await qa.release()
 		var c3 = s.creatures.by_id(cid)
 		check("left click", "left hold on a grazer attacks it", "its hp drops below %d (or it dies) within 8 s" % hp0,
-			"hp %s, left_mode was attack, creature_at %d" % [str(c3.hp) if c3 != null else "dead/gone", main._attack_click_id], hit,
+			"grazer %d hp %s, left_mode was attack, creature_at %d" % [cid, str(c3.hp) if c3 != null else "dead/gone", main._attack_click_id], hit,
 			await _shot("attack"))
 	# Right click places the building in hand; right hold + move keeps placing; left hold on a site cancels it.
 	await _setup_cmd("/give logs 200")
@@ -1673,20 +1845,28 @@ func _mouse_actions() -> void:
 		("placed, done %s" % site.done) if site != null else "nothing (ghost %s ok %s err '%s')" % [main.ghost_tile, main.ghost_ok,
 		s.placement_error(kind, spot.x, spot.y)], site != null, await _shot("place_click"))
 	# Right hold + move across fresh ground.
-	var sz: Vector2i = Defs.bdef(kind).size
+	# Setup (r5 1920: the hero stood on a thin shore, the fixed walk to the right ran into water after one site):
+	# start where the walk crosses >= 3 free, in-reach, on-screen spots, in whichever of the 4 directions has them.
 	var px: float = Defs.TILE_PX * float(main.zoom)
-	var start = _free_spot_r(kind, 2, 6)
-	if start != null:
+	var path = _hold_path(kind)
+	if path == null:
+		check("right hold", "fresh ground for a right-hold walk", ">= 3 free %s spots in a row in reach" % kind, "none",
+			false, await _shot("place_hold_no_path"))
+	else:
+		var start: Vector2i = path[0]
+		var dir: Vector2i = path[1]
+		var step: float = path[2]
 		var a: Vector2 = await _aim_ghost(kind, start)
 		var n1: int = s.colony.buildings.size()
 		await qa.press(a, MOUSE_BUTTON_RIGHT)
 		for i in range(1, 9):
-			await qa.point(a + Vector2(i * (sz.x + 1) * px * 0.5, 0))
+			await qa.point(a + Vector2(dir) * (i * step * px))
 			await qa.frames(3)
 		await qa.release(MOUSE_BUTTON_RIGHT)
 		await qa.frames(3)
 		check("right hold", "holding right while moving keeps placing on fresh ground", ">= 2 new %s sites" % kind,
-			"%d new" % (s.colony.buildings.size() - n1), s.colony.buildings.size() - n1 >= 2, await _shot("place_hold"))
+			"%d new (walk from %s dir %s, %d free spots on it)" % [s.colony.buildings.size() - n1, start, dir, path[3]],
+			s.colony.buildings.size() - n1 >= 2, await _shot("place_hold"))
 	await qa.tap(KEY_Q)
 	await qa.frames(2)
 	check("Q", "Q empties the hand after placing", "build_kind ''", "'%s'" % main.build_kind, main.build_kind == "")
@@ -1718,10 +1898,32 @@ func _storage_deposit(tag: String) -> void:
 	if best == null:
 		check("right click", "a storage to open%s" % tag, "a finished storage / crate", "none", false)
 		return
-	await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3)
-	if s.pack_total() == 0:
-		s.pack_add(1, 3)       # setup: 3 stone in the pack so Deposit all has something to move
+	# Setup: /tp beside the store (r3: the WASD walk stopped at 5 / 8 tiles, the crate under the HUD at zoom 3x
+	# and the walk stuck at 1366). Walking is checked in its own section; this one is about the storage screen.
+	if _bdist(best) > 2:
+		var bsz: Vector2i = Defs.bdef(best.kind).size
+		if not await _tp_near(Vector2i(int(best.x), int(best.y)), maxi(bsz.x, bsz.y) + 1, 1):
+			await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3)
+	# Setup: room in the stores, then food in the pack. The citizens town hauls its stores full all the time (r4 1920:
+	# Storage 528/530 with the last 2 spaces promised to haulers on the way, room_for(food) 0; the screen rightly said
+	# "Storage is full: nothing in your pack fits" and moved nothing; r1 1366 and the storage lane the same). Take
+	# logs / stone out till 20+ food fits (the sim's give with a negative n, as /give iron's setup), then 3 food.
+	for i in 6:
+		if int(s.colony.room_for(Defs.Res.FOOD)) >= 20:
+			break
+		s.enqueue(Contract.cheat(s.tick, "give", ["logs" if i % 2 == 0 else "stone", -40]))
+		await _until(func(): return int(s.colony.room_for(Defs.Res.FOOD)) >= 20, 1.0)
+	var room_f: int = int(s.colony.room_for(Defs.Res.FOOD))
+	if s.pack_count(Defs.Res.FOOD) == 0:
+		if s.pack_limit() - s.pack_total() < 3:   # a full pack: make room for the food (setup)
+			var most := 0
+			for r in Defs.RES_COUNT:
+				if s.pack_count(r) > s.pack_count(most):
+					most = r
+			s.pack_take(most, 3)
+		s.pack_add(Defs.Res.FOOD, 3)
 		await qa.frames(2)
+	await _until(func(): return _bpoint(int(best.id)) != null, 1.5)   # the camera catching up after the /tp
 	var sp = _bpoint(int(best.id))
 	if sp == null:
 		check("right click", "storage %s on screen%s" % [best.kind, tag], "a clickable tile", "none (dist %d)" % _bdist(best), false, await _shot("storage_offscreen" + tag))
@@ -1756,10 +1958,61 @@ func _storage_deposit(tag: String) -> void:
 	else:
 		await qa.click(btn)
 		ok = await _until(func(): return s.pack_total() < p0, 2.0)
-		check("click", "Deposit all empties the pack%s" % tag, "pack < %d" % p0, "pack %d" % s.pack_total(), ok)
+		check("click", "Deposit all empties the pack%s" % tag, "pack < %d" % p0, "pack %d (room for food %d at setup, now %d; note '%s')" % [
+			s.pack_total(), room_f, int(s.colony.room_for(Defs.Res.FOOD)), ss.dep_note.text], ok)
 	await qa.tap(KEY_ESCAPE)
 	ok = await _until(func(): return not ss.is_open(), 2.0)
 	check("Esc", "Esc closes the storage screen%s" % tag, "closed", "open %s" % ss.is_open(), ok)
+	# Esc with a tooltip showing (a player resting the mouse on a control, e.g. Deposit all's "Storage is full..."):
+	# ONE press closes the screen. r4 1920: Godot's GUI took that Esc to hide the tooltip, so the screen stayed open.
+	if ok:
+		await _storage_esc_tooltip(best, tag)
+
+## The storage screen closes on ONE Esc while a tooltip shows over it (game fix v021-check: main._input).
+func _storage_esc_tooltip(best, tag: String) -> void:
+	var ss = main.storage_screen
+	var sp = _bpoint(int(best.id))
+	if sp == null:
+		check("right click", "storage on screen again for the tooltip Esc%s" % tag, "a clickable tile", "none", false)
+		return
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	if not await _until(func(): return ss.is_open(), 2.0):
+		check("right click", "storage screen opens again%s" % tag, "open", "closed", false)
+		return
+	var tip: Control = null
+	var todo: Array[Node] = [ss.panel]
+	while not todo.is_empty() and tip == null:
+		var n: Node = todo.pop_front()
+		var c := n as Control
+		if c != null and c.is_visible_in_tree() and c.tooltip_text != "" and c.mouse_filter != Control.MOUSE_FILTER_IGNORE \
+				and _vp().grow(-8).has_point(QaLib.rect_of(c).get_center()):
+			tip = c
+		todo.append_array(n.get_children())
+	if tip == null:
+		check("-", "a control with a tooltip on the storage screen%s" % tag, "one (Family cells / Deposit all)", "none", false)
+		await qa.esc_clear()
+		return
+	await qa.point(QaLib.rect_of(tip).get_center())
+	var shown: bool = await _until(func(): return _tooltip_popup(ss.root) != null, 3.0)
+	var sh := await _shot("storage_tooltip" + tag)
+	check("hover", "resting the mouse on '%s' shows its tooltip%s" % [tip.name, tag], "a tooltip", "shown %s" % shown, shown, sh)
+	await qa.tap(KEY_ESCAPE)
+	var ok: bool = await _until(func(): return not ss.is_open(), 1.0)
+	check("Esc", "ONE Esc closes the storage screen with a tooltip showing%s" % tag, "closed",
+		"open %s, tooltip %s" % [ss.is_open(), _tooltip_popup(ss.root) != null], ok, await _shot("storage_tooltip_esc" + tag))
+	if ss.is_open():
+		await qa.esc_clear()
+
+## The visible tooltip popup under `n` (Godot parents it to the control it belongs to), or null.
+func _tooltip_popup(n: Node) -> PopupPanel:
+	var todo: Array[Node] = [n]
+	while not todo.is_empty():
+		var x: Node = todo.pop_back()
+		var pp := x as PopupPanel
+		if pp != null and pp.visible and pp.theme_type_variation == &"TooltipPanel":
+			return pp
+		todo.append_array(x.get_children(true))
+	return null
 
 # --- Orders: select colonists (click, Shift+click, box), right click orders, right drag area, Stop, Esc ----------
 
@@ -1804,6 +2057,11 @@ func _ground_sp(near: Vector2i, rmin := 2, rmax := 8) -> Variant:
 				var t := Vector2i(posmod(near.x + dx, Defs.WORLD_W), near.y + dy)
 				if not s.world.passable(t.x, t.y) or s.hero_step(t) != "" or main.building_at(t) != 0:
 					continue
+				# Open ground = what a right click orders a walk to (Orders._target): never a ripe crop or a bare stump
+				# (hero_step says "" for both, but a target order gathers / digs them: r4 1280 got k 'gather').
+				var tk := Defs.tkey(t.x, t.y)
+				if OrdersRules.gatherable(s.colony, tk) or OrdersRules.diggable(s.colony, tk):
+					continue
 				var crowd := false
 				for a in s.colony.agents:
 					if maxi(absi(Defs.wrap_dx(int(a.x) / Defs.SUB, t.x)), absi(int(a.y) / Defs.SUB - t.y)) <= 2:
@@ -1815,6 +2073,41 @@ func _ground_sp(near: Vector2i, rmin := 2, rmax := 8) -> Variant:
 				if sp != null and main.selection.colonist_at(sp) == 0:
 					return [t, sp]
 	return null
+
+## Creatures whose centre is within `reach` SUB of my hero's centre on both axes (selection_layer._box_allowed's test).
+func _creatures_near_hero(reach: int) -> int:
+	var s = main.sim
+	var hx: int = int(s.hero_x)                # single player: the compat fields (MeView pid 0), as _box_allowed reads
+	var hy: int = int(s.hero_y)
+	var n := 0
+	for c in s.creatures.list:
+		if absi(Defs.wrap_delta_sub(c.x, hx)) <= reach and absi(c.y - hy) <= reach:
+			n += 1
+	return n
+
+## Setup: /tp the hero to the nearest free tile (3..14 tiles off) with no creature within `clear` tiles.
+func _tp_clear_of_creatures(clear: int) -> bool:
+	var s = main.sim
+	var h := _hero_tile()
+	for r in range(3, 15):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var q := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if not s.hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
+					continue
+				var crowded := false
+				for c in s.creatures.list:
+					if maxi(absi(Defs.wrap_dx(int(c.x) / Defs.SUB, q.x)), absi(int(c.y) / Defs.SUB - q.y)) <= clear:
+						crowded = true
+						break
+				if crowded:
+					continue
+				await _setup_cmd("/tp %d %d" % [q.x, q.y])
+				await _until(func(): return _hero_tile() == q, 2.0)
+				return _hero_tile() == q
+	return false
 
 func _order_k(id: int) -> String:
 	var o: Dictionary = main.sim.orders.get_order(id)
@@ -1830,20 +2123,56 @@ func _orders() -> void:
 	await qa.tap(KEY_Q)
 	var s = main.sim
 	var z0: float = main.zoom
+	# Setup: no creature in the hero's reach. The game rule (selection_layer._box_allowed): with a creature in reach a
+	# held left keeps swinging and never boxes. The mouse section before this one /tps the hero beside a grazer, so
+	# r4's box at 1366 and 1920 started next to it (box allowed false). /tp a few tiles clear of every creature.
+	if _creatures_near_hero(Defs.HERO_ATTACK_REACH + 3 * Defs.SUB) > 0:
+		await _tp_clear_of_creatures(5)
 	main._set_zoom(1.0)                  # setup: more colonists on screen
 	await qa.frames(4)
+	# Citizens on (every new game world since lane cit-bal): only the works crew take orders (selection_layer.selectable,
+	# lane cit-view); a click on a private citizen shows their card instead. So the orders use crew members only.
 	var vis: Array = []
+	var priv := 0
 	for a in s.colony.agents:
 		if _agent_sp(a) != null:
-			vis.append(int(a.id))
+			if sel.selectable(int(a.id)):
+				vis.append(int(a.id))
+			elif priv == 0:
+				priv = int(a.id)
 	if vis.size() < 1:
 		# setup: walk the hero home where the colonists are
 		await _walk_near(Vector2i(int(s.colony.home.x), int(s.colony.home.y)), 3, 30)
 		for a in s.colony.agents:
 			if _agent_sp(a) != null:
-				vis.append(int(a.id))
+				if sel.selectable(int(a.id)):
+					vis.append(int(a.id))
+				elif priv == 0:
+					priv = int(a.id)
+	# Setup: pause (P, the real key) while clicking people. The works crew walk all the time, and on the CI's software
+	# renderer (a few frames a second at 1920) a colonist moved off the point between reading it and the press (r2:
+	# plain click, Shift+click and the box all missed a walker). Selection works the same paused; the orders below
+	# run unpaused.
+	await _pause_sim()
+	var cit_on: bool = sel.cit_view != null and main.sim.colony.cit != null
+	if cit_on and priv != 0:
+		var pp = _agent_sp(_agent_by_id(priv))
+		if pp != null:
+			await qa.click(pp, MOUSE_BUTTON_LEFT, true)
+			await qa.frames(3)
+			var cv = sel.cit_view
+			check("Shift+click", "a private citizen is not selected; their card shows (citizens: crew only)",
+				"selected [], card agent:%d" % priv, "selected %s, card %s '%s'" % [str(sel.selected.keys()), cv.tip_layer.visible, cv.tip_what],
+				sel.selected.is_empty() and cv.tip_layer.visible and String(cv.tip_what) == "agent:%d" % priv, await _shot("orders_private"))
+			sel.clear()
 	if vis.is_empty():
-		check("-", "colonists on screen for orders", ">= 1", "0 of %d" % s.colony.agents.size(), false, await _shot("orders_none"))
+		var crew := 0
+		for a in s.colony.agents:
+			if sel.selectable(int(a.id)):
+				crew += 1
+		check("-", "selectable colonists (works crew) on screen for orders", ">= 1", "0 on screen, %d selectable of %d" % [crew,
+			s.colony.agents.size()], false, await _shot("orders_none"))
+		await _unpause()
 		main._set_zoom(z0)
 		return
 	# Click a colonist (one a plain press would select: not standing on a tree / own building in reach).
@@ -1897,12 +2226,13 @@ func _orders() -> void:
 				box_a = cand
 				break
 		var box_b: Vector2 = c1 + (c1 - box_a)
-		var start_ok: bool = qa.ui_at(box_a) == null and sel.colonist_at(box_a) == 0 and sel._box_allowed()
+		var start_ok: bool = qa.ui_at(box_a) == null and sel.colonist_at(box_a) == 0
+		var near_c: int = _creatures_near_hero(Defs.HERO_ATTACK_REACH + Defs.SUB)   # the game's box rule reach
 		await qa.drag(box_a, box_b, MOUSE_BUTTON_LEFT, 10)
 		await qa.frames(3)
 		check("left drag", "box select from open ground takes the colonist", "%d selected" % id1,
-			"%s (start free + box allowed %s, tile %s, creatures in reach block boxes)" % [str(sel.selected.keys()), start_ok, main.screen_to_tile(box_a)], sel.selected.has(id1),
-			await _shot("orders_box"))
+			"%s (start free %s, tile %s, creatures in the hero's reach %d)" % [str(sel.selected.keys()), start_ok, main.screen_to_tile(box_a), near_c],
+			sel.selected.has(id1), await _shot("orders_box"))
 	# Make sure exactly id1 is selected for the orders.
 	if not sel.selected.has(id1) or sel.selected.size() != 1:
 		sel.clear()
@@ -1912,8 +2242,10 @@ func _orders() -> void:
 			await qa.frames(3)
 	if not sel.selected.has(id1):
 		check("-", "a selected colonist for the orders", "selected", "none", false)
+		await _unpause()
 		main._set_zoom(z0)
 		return
+	await _unpause()
 	# Right click a gatherable tile -> gather order.
 	var gt = null
 	var an = _agent_by_id(id1)
@@ -1942,7 +2274,8 @@ func _orders() -> void:
 	if g != null:
 		await qa.click(g[1], MOUSE_BUTTON_RIGHT)
 		var ok2: bool = await _until(func(): return _order_k(id1) in ["walk", "hold"], 2.0)
-		check("right click", "right click open ground = walk order", "k walk/hold", "k '%s'" % _order_k(id1), ok2)
+		check("right click", "right click open ground = walk order", "k walk/hold", "k '%s' (tile %s, terrain %d)" % [_order_k(id1), g[0],
+			s.world.tile(g[0].x, g[0].y)], ok2)
 	# Right click a construction site -> build.
 	var site = null
 	for b in s.colony.buildings:
@@ -1982,13 +2315,17 @@ func _orders() -> void:
 		var k4 := _order_k(id1)
 		check("right click", "right click a finished %s = job change or walk next to it" % fb.kind, "job -> %d or k walk/hold" % int(fb.id),
 			"job %s -> %s, k '%s'" % [job0, an2.get("b", 0), k4], changed or k4 in ["walk", "hold"], await _shot("orders_building"))
-	# Right drag = work area for the selection.
-	var gp = _ground_sp(_hero_tile(), 2, 6)
-	if gp != null:
+	# Right drag = work area for the selection. Over things to gather: a work area over bare ground is refused by
+	# design ("Nothing to gather in that area", orders._area; r3 dragged over open ground at all 3 sizes).
+	var at = gt if gt != null and qa.world_point(gt, 48.0) != null else _gather_tile(12)
+	if at == null:
+		check("right drag", "a gatherable tile on screen to drag a work area over", "a tile", "none", false, await _shot("orders_area_none"))
+	else:
 		var na: int = s.orders.areas.size()
 		var px: float = Defs.TILE_PX * float(main.zoom)
-		var b2: Vector2 = gp[1] + Vector2(4, 3) * px
-		await qa.drag(gp[1], b2, MOUSE_BUTTON_RIGHT, 10)
+		var a2: Vector2 = qa.world_point(at, 48.0) if qa.world_point(at, 48.0) != null else qa.world_point(at)
+		var b2: Vector2 = a2 + Vector2(3, 2) * px
+		await qa.drag(a2, b2, MOUSE_BUTTON_RIGHT, 10)
 		var ok5: bool = await _until(func(): return _order_k(id1) == "area" or s.orders.areas.size() > na, 2.0)
 		check("right drag", "right drag with a selection = a work area", "k area / a new area",
 			"k '%s' areas %d -> %d" % [_order_k(id1), na, s.orders.areas.size()], ok5, await _shot("orders_area"))
@@ -1999,7 +2336,7 @@ func _orders() -> void:
 	var stop: Button = sel.panel.stop_button if sel.panel != null else null
 	if stop != null and stop.is_visible_in_tree():
 		var sh := await _shot("orders_panel")
-		var f := _fit(sel.panel)
+		var f := _fit(sel.panel.card)   # sel.panel is the CanvasLayer (selection_panel.gd); its card is the Control
 		check("-", "selection panel fits", "inside the viewport", f[1], f[0], sh)
 		var k0 := _order_k(id1)
 		await qa.click(stop)
@@ -2143,16 +2480,54 @@ func _console_cmds() -> void:
 	check("T, typed", "/weather storm", "storm_t > 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t > 0, await _shot("con_storm"))
 	typed = await _con("/weather clear")
 	check("T, typed", "/weather clear", "storm_t 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t == 0)
-	var st0: int = int(s.colony.stock[1])
-	typed = await _con("/give stone 7")
-	check("T, typed", "/give stone 7", "stone %d -> %d" % [st0, st0 + 7], "typed '%s' stone %d" % [typed, int(s.colony.stock[1])],
-		int(s.colony.stock[1]) - st0 >= 5 and int(s.colony.stock[1]) - st0 <= 7)
+	# Iron, not stone: in a citizens world the families and the works crew haul stone into the stores all the time,
+	# so a stone count moved by more than the gift (r1: +9, +12). Nobody touches iron on day 1, so the gift is exact.
+	# Setup: room in the stores first. The grown town runs its stores full (r3: 488/530, room_for 0 when read, room
+	# again by the tick the gift ran, so "min(7, room)" expected 0 and got 7). Take logs out till 40+ is free, then
+	# the gift must be exactly +7.
+	var ri: int = Defs.Res.IRON
+	for i in 4:
+		if int(s.colony.room_for(ri)) >= 40:
+			break
+		# The console only takes 1-9999; the sim's give takes a negative n as a withdraw (setup, not under test).
+		s.enqueue(Contract.cheat(s.tick, "give", ["logs" if i % 2 == 0 else "stone", -40]))
+		await _until(func(): return int(s.colony.room_for(ri)) >= 40, 1.0)
+	var room_i: int = int(s.colony.room_for(ri))
+	var ir0: int = int(s.colony.stock[ri])
+	typed = await _con("/give iron 7")
+	check("T, typed", "/give iron 7", "iron %d -> %d (room %d)" % [ir0, ir0 + 7, room_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
+		room_i >= 7 and int(s.colony.stock[ri]) - ir0 == 7)
 	var h0 := _hero_tile()
+	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
+	# landed 4 tiles off. On free ground the hero must land exactly on it.
+	# r3: a target right on the lake shore landed 1-2 tiles off (sim event "Teleported to 18679" for 18681): pick
+	# open ground with a margin (every tile 2 rings round it hero-free, no building within 3), so the exact landing
+	# is the game's rule under test, not the shoreline's.
 	var tx: int = h0.x + 12
+	for off in range(12, 61):
+		var fx: int = posmod(h0.x + off, Defs.WORLD_W)
+		var open := true
+		for oy in range(-3, 4):
+			for ox in range(-3, 4):
+				var qx: int = posmod(fx + ox, Defs.WORLD_W)
+				if main.building_at(Vector2i(qx, h0.y + oy)) != 0 or (maxi(absi(ox), absi(oy)) <= 2 and \
+						not s.hero_free(qx * Defs.SUB + Defs.SUB / 2, (h0.y + oy) * Defs.SUB + Defs.SUB / 2)):
+					open = false
+					break
+			if not open:
+				break
+		if open:
+			tx = h0.x + off
+			break
+	var txw: int = posmod(tx, Defs.WORLD_W)
 	typed = await _con("/tp %d %d" % [tx, h0.y])
 	var h1 := _hero_tile()
-	check("T, typed", "/tp x y", "hero near (%d, %d)" % [tx, h0.y], "typed '%s' hero %s" % [typed, h1],
-		absi(Defs.wrap_dx(h1.x, posmod(tx, Defs.WORLD_W))) <= 3 and absi(h1.y - h0.y) <= 3, await _shot("con_tp"))
+	# The game's rule: the typed tile when it is free, else the nearest free one. Exact unless the tile was taken
+	# by the time the command ran (still taken now = the nearest-free rule, then within 1 tile).
+	var free_now: bool = s.hero_free(txw * Defs.SUB + Defs.SUB / 2, h0.y * Defs.SUB + Defs.SUB / 2)
+	var dtp: int = maxi(absi(Defs.wrap_dx(h1.x, txw)), absi(h1.y - h0.y))
+	check("T, typed", "/tp x y", "hero on (%d, %d)" % [txw, h0.y], "typed '%s' hero %s, target free now %s" % [typed, h1, free_now],
+		dtp == 0 or (not free_now and dtp <= 1), await _shot("con_tp"))
 	await _con("/tp %d %d" % [h0.x, h0.y])
 	var gz0: int = s.creatures.count(Defs.Creature.GRAZER)
 	typed = await _con("/spawn grazer 2")
@@ -2470,7 +2845,14 @@ func _sandbox_panels() -> void:
 				var minus: Button = qa.button("-", panel)
 				var first: Button = minus if w0 >= cap else plus
 				var second: Button = plus if first == minus else minus
-				if first == null or second == null:
+				var hc = main.hud_colony
+				if c.cit != null:
+					# Citizens world (lane bldg-crew, colony_hud._show_building): no workers - / + (families and the works
+					# crew choose their jobs); the crew box (who works here, Add crew / Move) takes the row's place.
+					var crew_on: bool = hc.crew != null and (hc.crew as Control).is_visible_in_tree()
+					check("click", "panel: no workers - / +, the crew box instead (citizens)", "no - / +, crew box visible",
+						"plus %s minus %s crew box %s" % [plus != null, minus != null, crew_on], plus == null and minus == null and crew_on)
+				elif first == null or second == null:
 					check("click", "panel workers - / + buttons", "both", "plus %s minus %s" % [plus != null, minus != null], false)
 				else:
 					await qa.click(first)
@@ -2521,17 +2903,38 @@ func _econ_tabs() -> void:
 	await _unpause()
 	await qa.tap(KEY_EQUAL)          # 3x so a lever change shows up in the snapshot sooner
 	await qa.tap(KEY_EQUAL)
-	await qa.tap((KEY_1 + ei) as Key)
-	var ok: bool = await _until(func(): return es.is_open(), 2.0)
-	var sh := await _shot("econ_open_6")
-	check(str(ei + 1), "slot %d opens the economy window (sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
-		"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, sh)
-	await qa.tap((KEY_1 + ei) as Key)
-	ok = await _until(func(): return not es.is_open(), 2.0)
-	check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % es.is_open(), ok)
-	await qa.tap(KEY_G)
-	ok = await _until(func(): return es.is_open(), 2.0)
-	check("G", "G opens the economy window", "open", "open %s" % es.is_open(), ok)
+	var ok := false
+	var cu = main.cit_ui
+	if cu != null and cu.is_on():
+		# Citizens world (v021-simp-names, ui/cit_ui.gd): slot 6 / G open the Government screen; the Economy window is
+		# Y (cit_ui.ECON_KEY) or Government > Economy. The old non-citizens keys are checked in the else branch.
+		var gov = cu.gov
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return gov.is_open(), 2.0)
+		check(str(ei + 1), "slot %d opens the Government screen (citizens sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
+			"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, await _shot("gov_open_6"))
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return not gov.is_open(), 2.0)
+		check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % gov.is_open(), ok)
+		await qa.tap(KEY_G)
+		ok = await _until(func(): return gov.is_open(), 2.0)
+		check("G", "G opens the Government screen (citizens)", "open", "open %s" % gov.is_open(), ok)
+		await qa.esc_clear()
+		await qa.tap(cu.ECON_KEY)
+		ok = await _until(func(): return es.is_open(), 2.0)
+		check("Y", "Y opens the economy window (citizens, chartered)", "open", "open %s" % es.is_open(), ok, await _shot("econ_open_y"))
+	else:
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return es.is_open(), 2.0)
+		var sh := await _shot("econ_open_6")
+		check(str(ei + 1), "slot %d opens the economy window (sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
+			"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, sh)
+		await qa.tap((KEY_1 + ei) as Key)
+		ok = await _until(func(): return not es.is_open(), 2.0)
+		check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % es.is_open(), ok)
+		await qa.tap(KEY_G)
+		ok = await _until(func(): return es.is_open(), 2.0)
+		check("G", "G opens the economy window", "open", "open %s" % es.is_open(), ok)
 	if not ok:
 		return
 	await qa.wait(0.8)

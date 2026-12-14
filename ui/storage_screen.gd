@@ -163,6 +163,32 @@ func close() -> void:
 func is_open() -> bool:
 	return _open
 
+## v021-check: the tooltip showing over this screen (e.g. Deposit all's "Storage is full..." or a Family cell's), or
+## null. Godot's viewport takes Esc for itself while a tooltip shows (it hides the tooltip and marks the key handled),
+## so "Esc to close" needed a second press after resting the mouse on Deposit all (checklist r1/r4, storage lane).
+## The popup is a child of the control it belongs to (Viewport._gui_show_tooltip), so only this screen is searched.
+func shown_tooltip() -> PopupPanel:
+	if not _open or not root.is_inside_tree():
+		return null
+	var todo: Array[Node] = [root]
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		var pp := n as PopupPanel
+		if pp != null and pp.visible and pp.theme_type_variation == &"TooltipPanel":
+			return pp
+		todo.append_array(n.get_children(true))
+	return null
+
+## v021-check: free the tooltip showing over this screen (true if there was one). Freed, not hidden: the viewport
+## clears its tooltip pointer when the popup is deleted, so no later Esc is taken for a hidden tooltip either.
+func drop_tooltip() -> bool:
+	var pp := shown_tooltip()
+	if pp == null:
+		return false
+	pp.hide()
+	pp.queue_free()
+	return true
+
 func refresh(sim) -> void:
 	_sim = sim
 	if sim == null:
