@@ -524,7 +524,7 @@ func refresh(sim) -> void:
 		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))
 	else:
 		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
-	var ride := BoardPanel.hero_status(sim)
+	var ride: String = BoardPanel.hero_status(sim)
 	if ride != "":
 		hp_label.text += "\n" + ride
 	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity

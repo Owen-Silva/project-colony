@@ -422,7 +422,7 @@ func case_board() -> void:
 	ok("hero_aboard", vid != 0 and s.hero_riding(0), "hero_aboard=%d event '%s'" % [vid, last_event()])
 	if vid != 0:
 		var v: Dictionary = s.transport.vessel(vid)
-		var st := BoardPanel.hero_status(s, 0)
+		var st: String = BoardPanel.hero_status(s, 0)
 		var want := ("Aboard River barge" if int(v.st) == Vessel.ST_SAILING else "Waiting at dock (River barge)")
 		ok("status_text", st == want and bw.status.text == st, "status '%s' window '%s' want '%s'" % [st, bw.status.text, want])
 		ok("hud_status", String(main.hud_survival.hp_label.text).ends_with("\n" + st), "'%s'" % main.hud_survival.hp_label.text)
