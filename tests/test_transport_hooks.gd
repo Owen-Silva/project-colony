@@ -62,6 +62,24 @@ static func two_docks(seed_v: int = 515151) -> Array:
 		c.debug_complete(idb)
 	c.stock[R.PLANKS] += 200
 	c.stock[R.PARTS] += 20
+	# Storage room: the start crate is full once the planks land, and a full store takes no hauls, no unloads and
+	# lets no store be removed. A finished storage by home (far from B) plus a trim of non-food goods frees it.
+	var room_id: int = c.place("storage", h.x + 6, h.y - 12)
+	if room_id > 0:
+		c.debug_complete(room_id)
+	for guard in 64:
+		var short: int = 200 - int(c.room_for(R.IRON_ORE))
+		if short <= 0:
+			break
+		var best := -1
+		for r in Defs.RES_COUNT:
+			if r == R.PLANKS or r == R.PARTS or c.is_food(r):
+				continue
+			if best < 0 or int(c.stock[r]) > int(c.stock[best]):
+				best = r
+		if best < 0 or int(c.stock[best]) <= 0:
+			break
+		c.stock[best] -= mini(short, int(c.stock[best]))
 	var pa := 0
 	var pb := 0
 	if s.transport != null:
