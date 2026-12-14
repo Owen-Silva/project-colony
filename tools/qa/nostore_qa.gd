@@ -338,24 +338,32 @@ func _run() -> void:
 	await shot("after")
 	_finish()
 
-## Clicks the building on the map, then reads its panel against the sim: "Materials: n/40 logs" for a site,
-## "Holds 300 goods. Colony storage: a/b" when built.
+## Right-clicks the building on the map (within reach of the hero, as a player does), then reads what opens
+## against the sim: a site's panel "Materials: n/40 logs"; a built Storage opens the storage screen, whose
+## header "Storage  a/b" must match the colony's stock and capacity.
 func _panel_check(st: String, b, at: Vector2) -> void:
 	if b == null:
 		check(false, st, "panel", "no building")
 		return
 	main.deselect()
-	var over := await click(at)
+	var over := await click(at, MOUSE_BUTTON_RIGHT)
 	await settle()
-	var panel = main.hud_colony.panel if main.hud_colony != null else null
-	var txt := texts(panel) if panel != null else ""
-	var want := ""
 	if not b.done:
-		want = "Materials: %d/%d logs" % [int(b.delivered[R.LOGS]), int(Defs.bdef("storage").cost[R.LOGS])]
-	else:
-		want = "Holds %d goods. Colony storage: %d/%d" % [int(Defs.bdef("storage").store), c.stock_total(), c.capacity()]
-	check(main.selected_id == int(b.id) and txt.contains(want), st, "a click on it opens its panel: '%s'" % want,
-		"selected %d (pointer over '%s') panel: %s" % [main.selected_id, over, txt.substr(0, 300)])
+		var panel = main.hud_colony.panel if main.hud_colony != null else null
+		var txt := texts(panel) if panel != null else ""
+		var want := "Materials: %d/%d logs" % [int(b.delivered[R.LOGS]), int(Defs.bdef("storage").cost[R.LOGS])]
+		check(main.selected_id == int(b.id) and txt.contains(want), st, "a right click on the site opens its panel: '%s'" % want,
+			"selected %d (pointer over '%s') panel: %s" % [main.selected_id, over, txt.substr(0, 300)])
+		return
+	var ss = main.storage_screen
+	var head := String(ss.store_head.text) if ss != null and ss.store_head != null else ""
+	var want2 := "Storage  %d/%d" % [int(c.stock_total()), int(c.capacity())]
+	check(ss != null and ss.is_open() and head == want2, st, "a right click on the built Storage opens storage: '%s'" % want2,
+		"open=%s (pointer over '%s') header '%s'" % [ss != null and ss.is_open(), over, head])
+	if ss != null and ss.is_open():
+		await shot("storage_screen")
+		ss.close()
+		await settle()
 
 func _finish() -> void:
 	print("NOSTORE SUMMARY pass=%d fail=%d errors=%d shots=%d" % [npass, nfail, errs.count, nshot])
