@@ -2,7 +2,7 @@
 # Lane v023-views2, one cloud run (cloudtest, Linux + xvfb + llvmpipe): the view tests for caravans / couriers by water
 # and air (tests/test_transport_views2.gd + the older caravan / courier / vessel view tests), then
 # tools/qa/transport_views2_shots.gd in the real game (shots + contact sheet in v2_out/). AB=1: instead the bench,
-# BASE_SHA (default origin/main; needs --fetch-depth 0) vs this tree, BENCH_REPS each, interleaved; prints every
+# BASE_SHA (default 41eb5b58, the lane base; needs --fetch-depth 0) vs this tree, BENCH_REPS each, interleaved; prints every
 # "V2 PERF" line and the medians per side (frame times on llvmpipe: compare base vs head on the same runner only).
 # cloudtest --committed --display --timeout 40 --artifacts "v2_out/**" --setup "<godot setup>" -- "bash tools/qa/cloud_transport_views2.sh"
 # cloudtest --committed --display --fetch-depth 0 --timeout 50 --artifacts "v2_out/**" --setup "<godot setup>" -- "AB=1 bash tools/qa/cloud_transport_views2.sh"
@@ -28,7 +28,7 @@ if [ "${AB:-0}" != "1" ]; then
 	ls v2_out | head -60
 	exit 0
 fi
-BASE=${BASE_SHA:-origin/main}
+BASE=${BASE_SHA:-41eb5b58}   # the lane base: transport sim in, these views not (origin/main may predate the sim)
 rm -rf ../base_tree
 git worktree add -q ../base_tree "$BASE" 2>v2_out/wt.err || { echo "V2AB base checkout failed: $(head -2 v2_out/wt.err)"; exit 1; }
 mkdir -p ../base_tree/tools/qa
@@ -38,7 +38,7 @@ $G --headless --path ../base_tree --import >v2_out/import_base.log 2>&1
 one() {   # side rep dir
 	local side=$1 rep=$2 dir=$3
 	timeout 600 "${RUN[@]}" $G --path "$dir" --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/transport_views2_shots.gd -- \
-		--no-title --mp-players=2 --seed=${SEED:-11} --out=/tmp/v2b --bench >v2_out/bench_${side}_$rep.log 2>&1
+		--no-title --mp-players=2 --seed=${SEED:-11} --out=/tmp/v2b --v2bench >v2_out/bench_${side}_$rep.log 2>&1
 	echo "V2AB $side r$rep $(grep -m1 'V2 PERF loss_pct' v2_out/bench_${side}_$rep.log || echo 'loss <missing>')"
 	grep -E "V2 (PERF n=|BENCH|FAIL|done)|SCRIPT ERROR" v2_out/bench_${side}_$rep.log | head -12
 }

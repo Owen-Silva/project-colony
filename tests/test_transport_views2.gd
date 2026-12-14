@@ -26,12 +26,14 @@ const BID := 9001
 const GAP := 40
 
 class AllVision extends RefCounted:
-	var version := 0             # trade's contact scan reads it (kept equal to the real explore's: no rescan)
+	var version := 0             # trade's contact scan reads version + masks (contact comes from tr.meet here)
+	var masks := {}
 	func is_live(_tx: int, _ty: int) -> bool:
 		return true
 
 class NoVision extends RefCounted:
 	var version := 0
+	var masks := {}
 	func is_live(_tx: int, _ty: int) -> bool:
 		return false
 

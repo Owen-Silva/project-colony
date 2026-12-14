@@ -14,11 +14,11 @@ extends SceneTree
 ##   contact_sheet.png  every scene: zoom-in crop | zoom-out full, one row per scene
 ## Prints "V2 SITE ..", "V2 SCENE <name> ride=<0|1> walkers=<n> kind=<k> alt=<a> face=<f> rot=<r>", "V2 SHOT <path>",
 ## "V2 HOVER <name> <text>", "V2 FAIL ..." and "V2 done: fails N".
-## --bench: no shots; the ship caravan (sailb) and three letters (ship, barge, plane) round my harbour, frames with
+## --v2bench: no shots; the ship caravan (sailb) and three letters (ship, barge, plane) round my harbour, frames with
 ## them drawn vs none (caravans swapped out of trade, letters_override empty), A B A B A B, the tick scrubbed over a
 ## SCRUB-tick window every frame. Prints "V2 PERF n=<0|1> .." per window and "V2 PERF loss_pct=..". Runs on an old
 ## tree too (no new layer API used in bench mode): tools/qa/cloud_transport_views2.sh runs it on base and head.
-## Usage: <godot> --path . --resolution 1280x720 -s tools/qa/transport_views2_shots.gd -- --no-title --mp-players=2 --seed=11 --out=DIR [--bench]
+## Usage: <godot> --path . --resolution 1280x720 -s tools/qa/transport_views2_shots.gd -- --no-title --mp-players=2 --seed=11 --out=DIR [--v2bench]
 
 const Defs = preload("res://sim/defs.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
@@ -79,7 +79,7 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
-		elif a == "--bench":
+		elif a == "--v2bench":   # not --bench: game/bench.gd owns that flag (it runs its own bench and quits)
 			bench = true
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
@@ -363,8 +363,10 @@ func _caravans(s) -> void:
 			if int(tr.last_reason) == 0:
 				ship_cid = cid
 				break
+	if ship_cid < 0:                  # no civ shares my home sea: a second harbour of mine on a coastal civ's own sea
+		ship_cid = _far_harbour(s, tr, ids)
 	if ship_cid < 0:
-		_fail("no coastal civ with a sea route to my harbour")
+		_fail("no coastal civ with a sea route to a harbour of mine")
 	else:
 		_cv.ship = _dispatch(s, tr, ship_cid, DT.M_SHIP)
 	for cid in ids:
@@ -381,6 +383,34 @@ func _caravans(s) -> void:
 			break
 	if not _cv.has("plane") or _cv.plane.is_empty():
 		_fail("no civ in flying range for a plane caravan")
+
+## A harbour of mine out on a coastal civ's sea (ports may stand anywhere; route_check wants a shore within COAST_R of
+## their capital and a real water route to my berth). Returns the civ id, or -1.
+func _far_harbour(s, tr, ids: Array) -> int:
+	var rng := int(DT.vdef(DT.V_SHIP).range)
+	for cid in ids.slice(0, 16):
+		var cap: Vector2i = tr._capital(s, cid)
+		var shore := _open_sea(s, cap, COAST_SEARCH, 4)
+		if shore.x < 0:
+			shore = _open_sea(s, cap, COAST_SEARCH, 0)
+		if shore.x < 0:
+			continue
+		for far: Vector2i in _open_seas(s, shore, 140, 8, 24):
+			if absi(Defs.wrap_dx(far.x, shore.x)) + absi(far.y - shore.y) < 30:
+				continue
+			var pts := _plan(s, shore, far, true, rng)
+			print("V2 SITE far harbour civ %d shore %s -> %s: reason %d, %d pts" % [cid, shore, far, last_plan_reason, pts.size()])
+			if pts.size() < 2:
+				continue
+			_ports.far_harbour = s.transport.add_port(s, 0, DT.P_HARBOUR, 0, far, _dry(s, far))
+			tr.meet(s, cid, "explored")
+			s.enqueue(Trade.cmd_route(cid, DT.M_SHIP, int(_ports.far_harbour), pts, true))
+			s.apply_due()
+			print("V2 SITE ship route civ %d to my far harbour %s: reason %d" % [cid, far, int(tr.last_reason)])
+			if int(tr.last_reason) == 0:
+				return cid
+			break
+	return -1
 
 func _dispatch(s, tr, cid: int, mode: int) -> Dictionary:
 	var c = s.civs.life.civ[cid]     # stock both sides so a deal plans (as tests/test_trade_sea.gd _prime)
@@ -528,7 +558,10 @@ func _scene_step(s) -> bool:
 				_fail("%s: scene not made" % nm)
 				_sc += 1
 				return false
-			_hero_to(s, _dry(s, Vector2i(_pos.round()) + Vector2i(0, -2)))
+			# hero 5 tiles above (off the crop), the HUD off for the close-ups (F1, as a player would) so no panel
+			# covers the vessel; it comes back for the zoomed-out shot
+			_hero_to(s, _dry(s, Vector2i(_pos.round()) + Vector2i(0, -5)))
+			main.hud_hidden = true
 			main._set_zoom(2.0)
 			_sub = 1
 			_t = 0.0
@@ -543,7 +576,8 @@ func _scene_step(s) -> bool:
 						main.mouse_override = r.get_global_transform_with_canvas().origin + Vector2(0, -8) * float(main.zoom)
 					_sub = 2
 				else:
-					main._set_zoom(0.5)
+					main.hud_hidden = false
+				main._set_zoom(0.5)
 					_sub = 3
 				_t = 0.0
 		2:
@@ -556,6 +590,7 @@ func _scene_step(s) -> bool:
 				_shot("hover_" + nm)
 				_crop("hover_" + nm + "_crop", main.mouse_override, Vector2i(360, 180), 2)
 				main.mouse_override = FAR_CURSOR
+				main.hud_hidden = false
 				main._set_zoom(0.5)
 				_sub = 3
 				_t = 0.0
