@@ -84,7 +84,7 @@ const QUAL_HP_VEH := [0, 500, 1000]
 const SPLASH_MAX := 8
 const SPLASH_R_MAX := 2 * SUB
 const F_WHEELS := 32768      # (v0.2.0 swim, was 512 there; no v0.2.0 row set it) wagons, guns, anything on wheels
-                             # or tracks: never swims (bridges come in v0.2.2)
+                             # or tracks: never swims (bridges come in v0.2.3)
 
 ## Swimming: foot soldiers, riders and bandits swim; beasts, swarms, emplacements and wheels don't. v0.2.1: nor
 ## vehicles (F_VEHICLE) or crewed weapons (F_CREW: cannon, mortar, artillery and every vehicle).

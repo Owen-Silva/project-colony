@@ -917,7 +917,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			event(why, _acting)
 		return
 	if ty in SWIM_NO_BUILD and hero_swimming():
-		event("You can't build while swimming.", _acting)   # swim lane: back on land first (bridges come in v0.2.2)
+		event("You can't build while swimming.", _acting)   # swim lane: back on land first (bridges come in v0.2.3)
 		return
 	match ty:
 		"move":
@@ -1943,7 +1943,7 @@ func _move_hero() -> void:
 	if not pack.is_empty():
 		v = v * Hauling.hero_pct(pack) / 100         # lane hauling: a heavy pack slows the hero
 	if hero_swimming():
-		v = v * Defs.SWIM_SPEED_PCT / 100            # swimming (rivers and lakes until bridges in v0.2.2)
+		v = v * Defs.SWIM_SPEED_PCT / 100            # swimming (rivers and lakes until bridges in v0.2.3)
 	if move_dx != 0:
 		_move_axis(move_dx * v, 0)
 	if move_dy != 0:

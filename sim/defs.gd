@@ -29,7 +29,7 @@ const HERO_GAIT_PCT := {"walk": 100, "sprint": 150, "sneak": 40}   # move comman
 const HERO_SPEED_DIAG := 45                           # round(64 / sqrt(2))
 const HERO_HALF := 80                                 # half the hero hitbox in SUB units (10 px box)
 
-# --- Swimming (v0.2.0: rivers and lakes until bridges and boats land in v0.2.2) --------------
+# --- Swimming (v0.2.0: rivers and lakes until bridges and boats land in v0.2.3) --------------
 ## Who swims: the hero and army foot/riders/bandits. Citizens, beasts and anything on wheels never do.
 const SWIM_SPEED_PCT := 40              # swimmers move at this percent of their land speed
 const SWIM_COST_PCT := 300              # water costs ~3x land for a swimmer's route (straight-line steering: see SWIM_RUN_MAX)

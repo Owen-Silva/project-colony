@@ -1,5 +1,5 @@
 extends RefCounted
-## Swimming (lane swim, v0.2.0; bridges and boats come in v0.2.2): who swims, 40 % speed, breath and drowning
+## Swimming (lane swim, v0.2.0; bridges and boats come in v0.2.3): who swims, 40 % speed, breath and drowning
 ## (army rows and the hero), the SWIM_RUN_MAX water limit on orders and at the bank, no fighting or building in
 ## water, moves never ending in water, citizens unchanged, and determinism (two arenas, save/load mid-swim).
 ## Arenas are hand-painted (grass block + water strips) before the Army attaches, so no terrain cache is stale.
