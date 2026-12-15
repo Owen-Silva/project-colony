@@ -319,13 +319,13 @@ func host_add_player(slot: int, name: String, pid := -1, civ := "") -> int:
 		pid = host_next_pid()
 	if is_new:
 		_next_pid = pid + 1
-	_sys.append(Commands.player_join(0, pid, name, civ, pid % 6) if is_new else Commands.player_online(0, pid))
+	_sys.append(Commands.player_join(0, pid, name, civ, pid % 6, true) if is_new else Commands.player_online(0, pid))
 	_joins.append({"slot": slot, "name": name, "pid": pid, "new": is_new})
 	return pid
 
 ## The pid the next new colony gets (pids are never reused; a promised colony counts before it lands).
 func host_next_pid() -> int:
-	return maxi(sim.players.size() if sim != null else 1, _next_pid)
+	return maxi(sim.next_pid() if sim != null else 1, _next_pid)   # JOINSPREAD: colonies on their way count too
 
 ## A connection is gone. Its colony stays, offline: a join still waiting for its turn lands offline (the colony was
 ## promised when the welcome went out), a rostered player goes offline in the next bundle.

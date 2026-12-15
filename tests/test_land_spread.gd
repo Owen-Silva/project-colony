@@ -6,6 +6,8 @@ extends RefCounted
 
 const Sim = preload("res://sim/sim.gd")
 const Player = preload("res://sim/player.gd")
+const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 
 const CAP := 200000   # steps: a search that never answers fails instead of hanging the suite
 
@@ -135,3 +137,56 @@ func test_land_spread_statics_clear(t) -> void:
 	var p := Player.pick_landing(s, 1)
 	var q := Player.pick_landing(_game(2), 1)
 	t.check(ok and p == q and p.x >= 0, "spread statics clear after a step; pick_landing unchanged (%s, %s)" % [p, q])
+
+## Sim: a spread player_join (the host's mid-game join) keeps the world running while the search runs a step a tick,
+## lands the colony where the one-shot pick would on the tick it answers, writes "joining" only while someone is on
+## the way, and a save made mid-search loads into a fresh world that stays in step (same hash every tick) and lands
+## the same colony on the same tick. A plain player_join (fixtures, replays) still lands in its own command.
+func test_land_spread_sim_join(t) -> void:
+	var was_b: int = Player.spread_budget
+	var was_w: bool = Player.land_water_on
+	Player.land_water_on = true
+	Player.spread_budget = 300
+	var c = _game(3)
+	for i in 20:
+		c.step()
+	var plain: bool = not c.to_dict().has("joining")
+	var h0: int = c.state_hash()
+	c.enqueue_net(Commands.player_join(c.tick, 1, "Guest", "Free Folk", 1))   # plain: lands in its command
+	c.step()
+	var plain_lands: bool = c.players.size() == 2 and c.joining.is_empty()
+	var a = _game(3)
+	for i in 20:
+		a.step()
+	var same0: bool = a.state_hash() == h0
+	a.enqueue_net(Commands.player_join(a.tick, 1, "Guest", "Free Folk", 1, true))
+	var b = null
+	var n := 0
+	var in_step := true
+	var had_key := false
+	var said := false
+	while a.players.size() < 2 and n < 20000:
+		a.step()
+		n += 1
+		if n == 1:
+			for e in a.events:
+				said = said or String(e.get("msg", e) if e is Dictionary else e).contains("on the way")
+		if n == 5:
+			had_key = a.to_dict().has("joining") and a.arriving(1) and a.next_pid() == 2
+			b = Sim.new()
+			SaveSystem.from_json(SaveSystem.to_json(a, 1), b)
+			in_step = b.state_hash() == a.state_hash()
+		elif b != null:
+			b.step()
+			in_step = in_step and b.state_hash() == a.state_hash()
+	var home_ok: bool = a.players.size() == 2 and c.players.size() == 2 \
+			and a.player(1).colony.home == c.player(1).colony.home
+	var b_ok: bool = b != null and b.players.size() == 2 and b.player(1).colony.home == a.player(1).colony.home
+	var gone: bool = not a.to_dict().has("joining")
+	Player.spread_budget = was_b
+	Player.land_water_on = was_w
+	print("  land_spread sim: landed after %d ticks (budget 300) plain=%s key=%s said=%s step=%s home=%s b=%s gone=%s" % [
+			n, plain, had_key, said, in_step, home_ok, b_ok, gone])
+	t.check(plain and same0 and plain_lands, "no join: no \"joining\" key, hashes as before; a plain join lands at once")
+	t.check(n > 5 and had_key and said and home_ok and gone, "spread join: on the way (saved, said), lands on the one-shot site")
+	t.check(b_ok and in_step, "a save made mid-search loads and stays in step to the same landing")

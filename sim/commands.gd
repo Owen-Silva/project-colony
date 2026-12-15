@@ -242,8 +242,13 @@ const GIFTABLE := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "c
 static func sleep_ready(tick: int, on: bool) -> Dictionary:
 	return {"type": "sleep_ready", "tick": tick, "on": on}
 
-static func player_join(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
-	return {"type": "player_join", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}
+## v0.2.3 JOINSPREAD: `spread` (the host's mid-game joins) = the landing search runs over ticks (Sim.joining) and the
+## colony lands on the tick it answers; without it (fixtures, older replays) it lands in this command, as before.
+static func player_join(tick: int, pid: int, name: String, civ: String, color: int, spread := false) -> Dictionary:
+	var c := {"type": "player_join", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}
+	if spread:
+		c["spread"] = true
+	return c
 
 ## SYS: the player's hero comes back into the world, at home.
 static func player_online(tick: int, pid: int) -> Dictionary:

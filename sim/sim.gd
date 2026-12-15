@@ -275,7 +275,13 @@ func _join_step() -> void:
 	if at.x < 0 or int(j["pid"]) != players.size():
 		push_warning("Sim: no landing site for player %d" % int(j["pid"]))   # (as add_player's: the colony never lands)
 		return
+	var pid := int(j["pid"])
 	add_player(String(j["name"]), String(j["civ"]), int(j["color"]), at)
+	if bool(j.get("off", false)) and player(pid) != null:   # its player left while it was on the way
+		set_present(pid, false)
+		if relations != null:
+			relations.set_presence(pid, false, tick)
+			raids.set_presence(pid, false, tick)
 
 ## True while colony `pid` is on its way in (its landing search still running).
 func arriving(pid: int) -> bool:
@@ -1146,6 +1152,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
 			var pid_on := int(cmd.get("pid", -1))
+			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
+				if int(j["pid"]) == pid_on:
+					j["off"] = ty == "player_offline"
 			set_present(pid_on, ty == "player_online")
 			if relations != null and player(pid_on) != null:
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
@@ -2586,8 +2595,11 @@ func to_dict() -> Dictionary:
 	if not joining.is_empty():   # JOINSPREAD (optional key: absent = nobody on the way)
 		var jl: Array = []
 		for j: Dictionary in joining:
-			jl.append({"pid": j["pid"], "name": j["name"], "civ": j["civ"], "color": j["color"],
-					"ls": Player.spread_to_save(j["ls"])})
+			var je := {"pid": j["pid"], "name": j["name"], "civ": j["civ"], "color": j["color"],
+					"ls": Player.spread_to_save(j["ls"])}
+			if bool(j.get("off", false)):
+				je["off"] = true
+			jl.append(je)
 		d["joining"] = jl
 	if pd.has("hero_dig"):
 		d["hero_dig"] = pd["hero_dig"]   # lane v021-qol2: optional (a dig asked of player 0's hero)
@@ -2725,6 +2737,8 @@ func from_dict(d: Dictionary) -> void:
 				joining.append({"pid": int(e.get("pid", 0)), "name": String(e.get("name", "")),
 						"civ": String(e.get("civ", "")), "color": int(e.get("color", 0)),
 						"ls": Player.spread_from_save(e.get("ls", {}))})
+				if bool(e.get("off", false)):
+					joining[-1]["off"] = true
 	if typeof(d.get("relations")) == TYPE_DICTIONARY:   # relations.gd H13 (ensure_colony waits for colony_founded, wire-b)
 		relations.from_dict(d["relations"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
