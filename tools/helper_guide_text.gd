@@ -287,6 +287,12 @@ static func _transport() -> String:
 	why.append(TLines.reason_text(TLines.R_COST, DT.V_SHIP))
 	out.append("- Why a line is refused or stops (the messages): \"%s\"." % "\"; \"".join(why))
 	out.append("")
+	out.append("### Freight crews and freight companies (chartered towns with citizens on)")
+	out.append("- Once the town is chartered, each barge, cargo ship and cargo plane on a line needs crew: a barge %d, a cargo ship %d, a cargo plane %d. They are grown-ups with no other job, hired at the vessel's home port each time it tries to leave, and paid a daily wage by the line's owner (the treasury for your lines, the company for a company's). Short of crew a vessel waits at its berth (\"%s\") and tries again every %s; the goods in its hold count as unmet freight at that port. The Businesses page's Freight crew view lists these jobs (\"1 of 3 hired\"). With citizens off, crews are only a running cost, with no people." % [
+		DT.CREW_BARGE, DT.CREW_SHIP, DT.CREW_PLANE, TLines.crew_text(1, DT.CREW_SHIP), t(DT.RETRY)])
+	out.append("- Families found freight companies: when goods have waited for crew at a port at %d day closes in a row and the national freight price is at least %d%% of the route's cost, the richest family that can pay for a vessel plus %d days of its crew's wages and has no company at that port yet (else a new family from the town's owners) founds a shipping company or an airline there. It buys a vessel at national prices (goods the town store has are sold to it, the rest come from abroad), needs a free berth at the port, puts the vessel on the port's busiest waiting route, and the News says so (\"The <name> family founded <company> at the dock.\"). At most one founding per port every %d days and %d per town. The Freight page shows each company's family." % [
+		DE.FREIGHT_FOUND_RUN, DE.FREIGHT_FOUND_MARGIN_PCT, DE.FREIGHT_FOUND_WAGE_DAYS, DE.FREIGHT_FOUND_GAP_DAYS, DE.FREIGHT_FOUND_MAX])
+	out.append("")
 	out.append("### Boarding and migrants")
 	out.append("- The hero boards at a port within %d tiles of it, picking the port to go to: any docked vessel of your lines from this port to that one takes him, and it leaves as soon as it has loaded. He steps off at the other end. Refusals: \"%s\", \"%s\", \"%s\"." % [
 		DT.BOARD_R, TLines.reason_text(TLines.R_HERO_FAR), TLines.reason_text(TLines.R_NO_VESSEL), TLines.reason_text(TLines.R_ABOARD)])
