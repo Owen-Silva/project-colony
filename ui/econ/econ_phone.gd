@@ -51,6 +51,10 @@ static func fit(c: Control, w: float) -> int:
 			_keep(l, "sfh", l.size_flags_horizontal)
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			# Claim the whole width: a wrapped label has almost no minimum, so in a flowed row a neighbour would squeeze
+			# it into a sliver that breaks words ("professiona / l"). Full width puts it on a line of its own.
+			_keep(l, "min", l.custom_minimum_size)
+			l.custom_minimum_size.x = w
 			n += 1
 		elif l.autowrap_mode == TextServer.AUTOWRAP_OFF and (l.clip_text or l.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING):
 			# A clipped or "..."-trimmed cell (table cells, news lines, the status line): wrap it in its own width
