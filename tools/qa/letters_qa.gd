@@ -256,11 +256,16 @@ func fits(cn: String, wd) -> void:
 			and r.size.x >= ms.x - 0.5 and r.size.y >= ms.y - 0.5, "rect %s min %s panel %s" % [r, ms, pr])
 	# The picked gift's name must show whole (clip_text would hide it silently on a narrow phone).
 	var gp: OptionButton = wd.gift_pick
-	var tw := gp.get_theme_font(&"font").get_string_size(gp.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
-		gp.get_theme_font_size(&"font_size")).x
-	var arrow := gp.get_theme_icon(&"arrow")
-	var sbn := gp.get_theme_stylebox(&"normal")
-	var need := tw + (arrow.get_width() if arrow != null else 0) + (sbn.get_minimum_size().x if sbn != null else 0)
+	var gfont: Font = gp.get_theme_font(&"font")
+	var gsize: int = gp.get_theme_font_size(&"font_size")
+	var tw: float = gfont.get_string_size(gp.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, gsize).x
+	var arrow: Texture2D = gp.get_theme_icon(&"arrow")
+	var sbn: StyleBox = gp.get_theme_stylebox(&"normal")
+	var need: float = tw
+	if arrow != null:
+		need += float(arrow.get_width())
+	if sbn != null:
+		need += sbn.get_minimum_size().x
 	ok("fit_%s_gift_text" % cn, gp.size.x >= need - 0.5, "'%s' needs %.0f has %.0f" % [gp.text, need, gp.size.x])
 
 # --- The world ----------------------------------------------------------------------------------------------------
