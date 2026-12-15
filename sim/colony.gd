@@ -1743,6 +1743,7 @@ func _remove_building(b: Dictionary) -> void:
 	_by_id.erase(b.id)
 	if b.kind == Outp.KIND:
 		Outp.on_removed(self, b)   # v0.2.3 outposts: the claim goes (its store's goods are lost)
+		CrewSail.on_outpost_gone(self, b)   # rc-review-sail 2: crews bound for / on its island get home
 		_op_reset()                # v0.2.3 outposts (lane out-colony)
 	if port_host != null and port_host.transport != null:   # v0.2.3 transport (API.md 2): the port goes with it
 		if Defs.is_transport_kind(b.kind):

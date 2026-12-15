@@ -222,3 +222,161 @@ func test_crewsail_same_seed_same_hash(t) -> void:
 		hs.append(d[0].state_hash())
 		t.check(d[1].crew_trips > 0, "run %d crossed (trips %d)" % [k, d[1].crew_trips])
 	t.check(hs[0] == hs[1], "two runs, same hash")
+
+# --- rc-review-sail findings 1 and 2 (lane v023-sailfix) ----------------------------------------------------------
+
+static func _tile_of(a) -> Vector2i:
+	return Vector2i(posmod(int(a.x) / Defs.SUB, Defs.WORLD_W), int(a.y) / Defs.SUB)
+
+static func _agent(c, id: int):
+	for a in c.agents:
+		if int(a.id) == id:
+			return a
+	return null
+
+## Home side: off the boat, no island mark, on ground with a walk to the crate.
+static func _home_side(c, a) -> bool:
+	if a == null or a.has("sv") or a.has("isle"):
+		return false
+	var p := _tile_of(a)
+	return c.world.passable(p.x, p.y) and not c._cut_off(p.x, p.y, Vector2i(1, 1))
+
+## Removes the outpost the way a player would: cancel the site, or deconstruct it once finished.
+static func _remove_outpost(c, ob: int) -> bool:
+	var b = c.building(ob)
+	if b == null:
+		return false
+	if not bool(b.done):
+		return c.cancel(ob)
+	return c.deconstruct(ob) == "" and c.building(ob) == null
+
+## Runs until the colonist is off the boat (and off the island); then checks it is home side and keeps working.
+func _check_gets_home(t, s, c, id: int, what: String) -> void:
+	var a = _agent(c, id)
+	var home := false
+	for i in 4000:
+		s.step()
+		if a != null and not a.has("sv") and not a.has("isle"):
+			home = true
+			break
+	t.check(home, "%s: off the boat and off the island within 4000 ticks" % what)
+	t.check(_home_side(c, a), "%s: stands home side with a walk to the crate (at %s)" % [what, str(_tile_of(a)) if a != null else "-"])
+	var at := _tile_of(a) if a != null else Vector2i(-1, -1)
+	var moved := false
+	var tasked := false
+	for i in 1500:
+		s.step()
+		if a != null and _tile_of(a) != at:
+			moved = true
+		if a != null and not a.task.is_empty():
+			tasked = true
+	t.check(moved and tasked, "%s: back at work (moved %s, had a task %s)" % [what, str(moved), str(tasked)])
+	var left := 0
+	for o in c.agents:
+		left += int(o.has("isle")) + int(o.has("sv"))
+	t.check(left == 0, "%s: nobody left on the island or aboard (%d)" % [what, left])
+	t.check(_dry(c), "%s: nobody on water off a boat" % what)
+
+## 6 (rc-review-sail 1): a site on the mainland shore inside an island outpost's claim is walked to and built. Before
+## the fix crews sailed to the island for it, couldn't walk to it, sailed back and picked it again: a ferry loop.
+func test_crewsail_mainland_site_in_island_claim_walked(t) -> void:
+	var d := island(656565)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var h: Vector2i = d[2]
+	var ob: int = d[3]
+	c.debug_complete(ob)                 # the outpost is not under test here: the shore site is
+	# Mainland shore south of the water box, joined to home by land across the home river's south end.
+	TH.paint(s.world, h.x + 5, h.y + 31, h.x + 92, h.y + 44, T.GRASS)
+	TH.paint(s.world, h.x + 70, h.y + 38, h.x + 84, h.y + 40, T.FOREST)   # trees for the woodcutter (rule 4: a gatherer)
+	c._reach_memo.clear()
+	s.player(0).explore.reveal_disc(s.world, Defs.wrap_x(h.x + 77), h.y + 36, 14)
+	for r in [Defs.Res.LOGS, Defs.Res.STONE]:
+		c.stock[r] = maxi(int(c.stock[r]), 120)
+	var sx := h.x + 76
+	var sy := h.y + 32
+	var err: String = c.placement_error("woodcutter", sx, sy)
+	var hb: int = c.place("woodcutter", sx, sy)
+	t.check(hb > 0, "woodcutter placed on the mainland shore inside the island claim: '%s'" % err)
+	if hb <= 0:
+		return
+	var hbb = c.building(hb)
+	t.check(int(c.claim_op(hbb)) == ob, "the site is in the island outpost's claim (claim_op %d, outpost %d)" % [int(c.claim_op(hbb)), ob])
+	t.check(not c._cut_off(posmod(int(hbb.x), Defs.WORLD_W), int(hbb.y), Vector2i(int(hbb.w), int(hbb.h))), "the site has a walk from the crate")
+	t.check(CrewSail.isle_of_b(c, hbb) == 0, "the site is not an island site: crews walk (isle_of_b %d)" % CrewSail.isle_of_b(c, hbb))
+	var ferried := 0
+	var built := false
+	for i in 30000:
+		s.step()
+		if i % 10 == 0:
+			for a in c.agents:
+				if (a.has("sv") or a.has("isle")) and (int(a.task.get("b", 0)) == hb or int(a.task.get("to", 0)) == hb):
+					ferried += 1
+		var b = c.building(hb)
+		if b != null and bool(b.done):
+			built = true
+			break
+	t.check(built, "the shore woodcutter is built by walking crews within 30000 ticks (trips %d)" % c.crew_trips)
+	t.check(ferried == 0, "nobody sailed to the island for the shore site (%d samples)" % ferried)
+	t.check(_dry(c), "nobody on water off a boat")
+
+## 7 (rc-review-sail 2a): the outpost is removed while a crew sails out to it: the boat turns back, the colonist lands
+## home side and goes back to work. Save / load straight after the turn keeps the hash.
+func test_crewsail_outpost_removed_mid_sail_turns_back(t) -> void:
+	var d := island(676767)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var ob: int = d[3]
+	var id := -1
+	for i in 8000:
+		s.step()
+		for a in c.agents:
+			if a.has("sv") and int(a.sv.ph) == 1 and int(a.sv.bk) == 0:
+				id = int(a.id)
+				break
+		if id >= 0:
+			break
+	t.check(id >= 0, "a crew sets off for the island within 8000 ticks (trips %d)" % c.crew_trips)
+	if id < 0:
+		return
+	TH.run(s, 20)
+	var a = _agent(c, id)
+	t.check(a != null and a.has("sv") and int(a.sv.ph) == 1, "still aboard 20 ticks on")
+	t.check(_remove_outpost(c, ob), "the outpost is removed mid-crossing")
+	t.check(a != null and a.has("sv") and int(a.sv.ph) == 1 and int(a.sv.bk) == 1, "the boat turns back (sv %s)" % str(a.get("sv") if a != null else null))
+	var l = Sim.new()
+	l.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(l.state_hash() == s.state_hash(), "same hash after load (turned back)")
+	for i in 300:
+		s.step()
+		l.step()
+	t.check(l.state_hash() == s.state_hash(), "loaded copy: same hash 300 ticks on")
+	_check_gets_home(t, s, c, id, "turned-back crew")
+
+## 8 (rc-review-sail 2b): the outpost is removed while a colonist stands on its island: the colonist gets home
+## (sails back on the outpost's crossing) and goes back to work.
+func test_crewsail_outpost_removed_with_crew_on_island(t) -> void:
+	var d := island(686868)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var ob: int = d[3]
+	var id := -1
+	for i in 15000:
+		s.step()
+		for a in c.agents:
+			if a.has("isle") and not a.has("sv"):
+				id = int(a.id)
+				break
+		if id >= 0:
+			break
+	t.check(id >= 0, "a colonist stands on the island within 15000 ticks (trips %d)" % c.crew_trips)
+	if id < 0:
+		return
+	t.check(_remove_outpost(c, ob), "the outpost is removed with a colonist on its island")
+	_check_gets_home(t, s, c, id, "islander")
