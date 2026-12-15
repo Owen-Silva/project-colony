@@ -157,3 +157,86 @@ func test_landing_perf_picks_pinned(t) -> void:
 			s.add_player("P%d" % int(pin[1]), "Free Folk", int(pin[1]) % 8, spot)
 	Player.land_water_on = was
 	t.check(bad == 0, "pinned picks unchanged (%d of %d differ)" % [bad, PINNED.size()])
+
+## v0.2.3 JOINBIOME: WorldGen.biome_chunk2 (biome bytes only, no terrain / features) == generate_chunk2's biome
+## bytes, byte for byte: 3 seeds x (home planet + the three 7-biome sets + a wide new-world set) x (mid-latitude,
+## seam, poles, hotspot discs, coast chunks where the land / ocean line crosses the chunk). Gen 1: all zero.
+func test_landing_perf_biome_only_exact(t) -> void:
+	var BG = load("res://tests/test_biomes_gen.gd")
+	var WorldGen = load("res://sim/world_gen.gd")
+	var Climate = load("res://sim/biomes/climate.gd")
+	var n_ch := 0
+	var bad := 0
+	var cov := {"coast": 0, "mixed": 0, "disc": 0, "polar": 0, "shore": 0}
+	for sd: int in [1, 77, 424242]:
+		var gens: Array = BG.gen2_worlds(sd)
+		gens.append(WorldGen.new(sd, 2, Climate.roll_start_set_wide(sd)))
+		for gi in gens.size():
+			var g = gens[gi]
+			var hot: Array = BG.hot_chunks(g.climate, 6)
+			var chs: Array = BG.digest_chunks(g, sd + gi)
+			var coast := 0
+			for cx in range((sd * 3 + gi * 5) % 23, Defs.WORLD_WIDTH_CHUNKS, 23):
+				if coast >= 10:
+					break
+				for cy in range(20, Defs.WORLD_HEIGHT_CHUNKS - 20, 13):
+					var lo := 0
+					for c: Vector2i in [Vector2i(0, 0), Vector2i(31, 0), Vector2i(0, 31), Vector2i(31, 31)]:
+						if g.cont_c(cx * 32 + c.x, cy * 32 + c.y) < WorldGen.OC_SEA:
+							lo += 1
+					if lo > 0 and lo < 4:
+						chs.append(Vector2i(cx, cy))
+						coast += 1
+						if coast >= 10:
+							break
+			cov["coast"] += coast
+			var luts: PackedByteArray = g.climate.luts
+			for ch: Vector2i in chs:
+				var want: PackedByteArray = g.generate_chunk2(ch.x, ch.y)[1]
+				var got: PackedByteArray = g.biome_chunk2(ch.x, ch.y)
+				n_ch += 1
+				var cells: PackedByteArray = g.climate.cell_chunk(posmod(ch.x, Defs.WORLD_WIDTH_CHUNKS) * 32, ch.y * 32)
+				if cells.size() > 1:
+					cov["mixed"] += 1
+				for c in cells:
+					if luts[48 + c] != luts[c]:
+						cov["shore"] += 1
+						break
+				if ch in hot:
+					cov["disc"] += 1
+				if ch.y < 4 or ch.y >= Defs.WORLD_HEIGHT_CHUNKS - 4:
+					cov["polar"] += 1
+				if got != want:
+					bad += 1
+					var k := 0
+					for i in want.size():
+						if got[i] != want[i]:
+							k += 1
+					print("  landing_perf: seed %d world %d chunk %s: %d biome bytes differ" % [sd, gi, ch, k])
+	print("  landing_perf: biome-only %d chunks, coverage %s" % [n_ch, cov])
+	t.check(bad == 0, "biome_chunk2 == generate_chunk2 biome bytes on %d chunks (%d differ)" % [n_ch, bad])
+	t.check(cov["coast"] >= 30 and cov["mixed"] >= 30 and cov["disc"] >= 6 and cov["polar"] >= 10 and cov["shore"] >= 10,
+			"the exactness chunks cover coast / mixed / hotspot / polar / shore-override chunks %s" % [cov])
+	var g1 = WorldGen.new(1, 1)
+	var z := PackedByteArray(); z.resize(32 * 32)
+	t.check(g1.biome_chunk2(5, 100) == z, "gen 1: biome_chunk2 is all zero")
+
+## World.biome_chunk_only == World.biome_chunk and leaves the terrain cache / gen_count alone.
+func test_landing_perf_biome_only_world(t) -> void:
+	var s = _sim(2, 3)
+	var w = s.world
+	var h: Vector2i = s.players[0].colony.home
+	var bad := 0
+	var g0: int = w.gen_count
+	var pts: Array = []
+	for i in 12:
+		pts.append(Vector2i((h.x / 32 + 9 + i * 37) % Defs.WORLD_WIDTH_CHUNKS, 30 + i * 21))
+	var only: Array = []
+	for p: Vector2i in pts:
+		only.append(w.biome_chunk_only(p.x, p.y))
+	var g1: int = w.gen_count
+	for i in pts.size():
+		if only[i] != w.gen.generate_chunk2(pts[i].x, pts[i].y)[1] or only[i] != w.biome_chunk(pts[i].x, pts[i].y):
+			bad += 1
+	t.check(g1 == g0, "biome_chunk_only generates no terrain (gen_count %d -> %d)" % [g0, g1])
+	t.check(bad == 0, "biome_chunk_only == biome_chunk on %d chunks (%d differ)" % [pts.size(), bad])

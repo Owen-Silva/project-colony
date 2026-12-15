@@ -914,6 +914,14 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 ## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1), the best below-share tile or (-1, -1),
 ## its temperate count (-1 if none)].
 static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
+	# JOINBIOME: chunks this near the centre likely need their terrain too (_clear3, forest counts): there a mixed
+	# chunk's mild table comes from the full generation; farther out (mild counts only) from the biome-only path.
+	_mild_near = Vector3i(cx, cy, site_r + Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK + 1)
+	var got := _land_site_in(sim, cx, cy, site_r)
+	_mild_near = Vector3i(0, 0, -1)
+	return got
+
+static func _land_site_in(sim, cx: int, cy: int, site_r: int) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
 	var mild := Biomes.land_mild_table()
 	var g2: bool = sim.world.gen_ver >= 2
@@ -992,6 +1000,9 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 ## generation-only (edits never change it), so this is a pure function of the WorldGen: every peer agrees.
 static var _mild_gen: WeakRef = null
 static var _mild_chunks := {}
+## JOINBIOME (speed only, never a result): tile (x, y) and radius r of the square whose chunks _mild_chunk makes with
+## the full generation (World.biome_chunk); every other mixed chunk from World.biome_chunk_only. r < 0: all full.
+static var _mild_near := Vector3i(0, 0, -1)
 const MILD_CACHE_MAX := 16384
 const LAND_MILD_TABLE_AT := 48   # _land_site: per-tile counts (~25 chunk lookups each) before one whole table
 
@@ -1006,7 +1017,7 @@ static func _mild_chunk(world, cx: int, cy: int):
 	if m == 0 or m == 1:
 		v = m
 	else:
-		var b: PackedByteArray = world.biome_chunk(cx, cy)
+		var b: PackedByteArray = world.biome_chunk(cx, cy) if _mild_full(cx, cy) else world.biome_chunk_only(cx, cy)
 		var w := n + 1
 		var sat := PackedInt32Array()
 		sat.resize(w * w)
@@ -1021,6 +1032,17 @@ static func _mild_chunk(world, cx: int, cy: int):
 		_mild_chunks.clear()
 	_mild_chunks[k] = v
 	return v
+
+## JOINBIOME: chunk (cx wrapped, cy) meets _mild_near's square (or there is none): make it with its terrain.
+static func _mild_full(cx: int, cy: int) -> bool:
+	var r := _mild_near.z
+	if r < 0:
+		return true
+	var n := Defs.CHUNK_SIZE
+	if cy * n > _mild_near.y + r or cy * n + n - 1 < _mild_near.y - r:
+		return false
+	var d := posmod(cx * n - (_mild_near.x - r), Defs.WORLD_W)   # chunk's west edge east of the square's west edge
+	return d <= 2 * r or d > Defs.WORLD_W - n
 
 ## Mild tiles (Biomes.land_mild_table) in the square of radius `rad` round (x, y), x wrapping and y clamped
 ## into the map exactly like World.biome: equals Sim._sat_count(Sim._temperate_sat(x, y, rad), rad, 0, 0, rad).
@@ -1107,13 +1129,18 @@ static func _mild_sat(world, x0: int, y0: int, w: int, h: int) -> PackedInt32Arr
 	return sat
 
 ## JOINPERF: World.biome(x, y) is mild (y clamped like it): a uniform chunk answers without generating it.
-static func _mild_at(world, x: int, y: int, mild: PackedByteArray) -> bool:
+static func _mild_at(world, x: int, y: int, _mild: PackedByteArray) -> bool:
 	var wx := posmod(x, Defs.WORLD_W)
 	var yy := clampi(y, 0, Defs.WORLD_H - 1)
-	var v = _mild_chunk(world, wx / Defs.CHUNK_SIZE, yy / Defs.CHUNK_SIZE)
+	var n := Defs.CHUNK_SIZE
+	var v = _mild_chunk(world, wx / n, yy / n)
 	if v is int:
 		return int(v) == 1
-	return mild[world.biome(wx, yy)] == 1
+	var s: PackedInt32Array = v   # JOINBIOME: the tile's own cell of the chunk's table (== mild[world.biome(wx, yy)])
+	var w := n + 1
+	var lx := wx % n
+	var ly := yy % n
+	return s[(ly + 1) * w + lx + 1] - s[ly * w + lx + 1] - s[(ly + 1) * w + lx] + s[ly * w + lx] == 1
 
 ## JOINPERF: Terrain FOREST tiles in the square of radius `rad` round (x, y) (x wraps; rows off the map have none, as
 ## World.tile's ICE): the count Sim._sat_count(_forest_sat) gives there, from per-chunk tables of World.get_chunk

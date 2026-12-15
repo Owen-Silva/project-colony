@@ -13,6 +13,7 @@ const CACHE_MAX := 4096   # chunks (~4 MB); cleared wholesale when exceeded
 var gen
 var _cache := {}          # key (int) -> PackedByteArray of terrain ids
 var gen_count := 0        # chunks generated (debug)
+var bio_count := 0        # v0.2.3 JOINBIOME: biome-only chunks generated (debug)
 var last_gen_usec := 0    # time of the most recent generation (debug/bench)
 var _diff := {}           # tile key -> terrain id (only where it differs from generation)
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
@@ -104,6 +105,23 @@ func biome_chunk(cx: int, cy: int) -> PackedByteArray:
 	last_gen_usec = Time.get_ticks_usec() - t0
 	adopt_chunk(cx, cy, tb[0], tb[1])
 	return tb[1]
+
+## v0.2.3 JOINBIOME: biome_chunk's bytes without generating the terrain when neither cache has them
+## (WorldGen.biome_chunk2: bit-identical, cheaper). For readers that need only the biome layer (the landing pick's
+## mild counts); the terrain cache is left as it was. cx wraps; cy must be in range.
+func biome_chunk_only(cx: int, cy: int) -> PackedByteArray:
+	if gen_ver < 2:
+		return _b0
+	var k := chunk_key(cx, cy)
+	var b = _bcache.get(k)
+	if b != null:
+		return b
+	var nb: PackedByteArray = gen.biome_chunk2(cx, cy)
+	bio_count += 1
+	if _bcache.size() >= CACHE_MAX:
+		_bcache.clear()
+	_bcache[k] = nb
+	return nb
 
 ## Biome id at a tile (Biomes.B). x wraps east-west; y is clamped into the map. Gen 1: always 0 (TEMPERATE).
 func biome(x: int, y: int) -> int:
