@@ -9,6 +9,7 @@ extends SceneTree
 ##                         repeats its base look)
 ##   outpost_3x.png        the outpost alone at 3x, 2 x 2: day base | day modern / night base | night modern
 ##   traps_<day|night>_<1x|3x>.png   spike trap s0, spike trap s1 (sprung), landmine s0, landmine s1; rows blue, red
+##   turret_<day|night>_<1x|3x>.png the gun turret's 10 frames: base tree (when tools/_beasts_base.gd exists), this tree
 ##   Night = the CPU copy of game/art/grade.gdshader from tools/modern_civ_sheet.gd (LIT pool + window glass).
 ##   Prints "OUTART sprite: ..." (size, window rect, glowing glass px in it), "OUTART sheet: <file> WxH" per file and
 ##   "OUTART sheets: N files, missing [..]".
@@ -153,6 +154,7 @@ func _sheets() -> void:
 		im3.blit_rect(sc, Rect2i(Vector2i.ZERO, sc.get_size()), Vector2i(GAP + (i % 2) * (cw + GAP), GAP + (i / 2) * (ch + GAP)))
 	_save(im3, "outpost_3x.png")
 	_traps()
+	_turret()
 	print("OUTART sheets: %d files, missing %s, build ms %s" % [files, str(missing), str(s.ms)])
 
 func _save(im: Image, name: String) -> void:
@@ -302,6 +304,26 @@ func _traps() -> void:
 			var piece: Image = W.defence(cols[i][0], cols[i][1])
 			Px.paste(im, _tint(piece, TINTS[row]), 8 + i * cw + 4, 4 + row * rh + 4)
 	_save_dn(im, "traps_%s", 3)
+
+## The gun turret's 10 frames (idle 0-1, walk 0-3, attack 0-2, down), blue team: row 1 the base tree's recipe
+## (tools/_beasts_base.gd, written by tools/cloud_outart.sh from git; row skipped when absent), row 2 this tree's.
+func _turret() -> void:
+	var srcs: Array = []
+	if FileAccess.file_exists("res://tools/_beasts_base.gd"):
+		srcs.append(load("res://tools/_beasts_base.gd"))
+	srcs.append(load("res://game/art/recipes/army_beasts.gd"))
+	var im := Px.img(10 * 50 + 8, srcs.size() * 50 + 8)
+	im.fill(BG)
+	for r in srcs.size():
+		var fr: Dictionary = srcs[r].frames("gun_turret")
+		var seq: Array = []
+		for a: String in ["idle", "walk", "attack", "down"]:
+			seq.append_array(fr.get(a, []))
+		for i in seq.size():
+			Px.paste(im, _tint(seq[i], TINTS[0]), 4 + i * 50, 4 + r * 50)
+		print("OUTART turret: row %d %s frames %d idle0 digest %s" % [r, "base" if r < srcs.size() - 1 else "lane",
+			seq.size(), Px.digest(seq[0]) if seq.size() > 0 else "-"])
+	_save_dn(im, "turret_%s", 3)
 
 # --- Game -----------------------------------------------------------------------------------------------
 

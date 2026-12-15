@@ -1050,15 +1050,42 @@ static func _gun_base(broken: bool) -> Image:
 	var S := _layer()
 	if broken:
 		Px.poly(S, PackedVector2Array([Vector2(13, 42), Vector2(35, 42), Vector2(33.5, 35), Vector2(30, 33),
-			Vector2(28.5, 30), Vector2(15, 30)]), P.STONE[2])
+			Vector2(28.5, 30), Vector2(15, 30)]), P.STONE[3])
 	else:
 		Px.poly(S, PackedVector2Array([Vector2(13, 42), Vector2(35, 42), Vector2(33, 30), Vector2(15, 30)]),
-			P.STONE[2])
-	C._shade_blob(S, 22.0, 31.0, 13.0, 9.0, P.STONE, 1, 3)
-	_masonry(S, 30, 41)
+			P.STONE[3])
+	# v023-outart clean pass: flat dressed stone lit from the top-left (was a dome blob + dark joints): a lit
+	# left edge, a 4 px shade side, big staggered blocks, the coping slab's shadow on row 30, a darker footing row.
+	for y in range(30, 42):
+		var x0 := -1
+		var x1 := -1
+		for x in CELL:
+			if S.get_pixel(x, y).a > 0.5:
+				if x0 < 0:
+					x0 = x
+				x1 = x
+		if x0 < 0:
+			continue
+		for x in range(x0, x1 + 1):
+			var c: Color = P.STONE[3]
+			if y == 30 or y == 41:
+				c = P.STONE[2]
+			elif x == x0:
+				c = P.STONE[4]
+			elif x > x1 - 4:
+				c = P.STONE[2]
+			Px.put(S, x, y, c)
+	for y in range(31, 41):
+		var row := y - 31
+		for x in CELL:
+			if not S.get_pixel(x, y).is_equal_approx(P.STONE[3]):
+				continue
+			if row % 4 == 3 or (x - (3 if (row / 4) % 2 == 0 else 7)) % 8 == 0:
+				Px.put(S, x, y, P.STONE[2])
 	var bw := 13 if broken else 20
-	Px.rect(S, 14, 28, bw, 2, P.WOOD[2])
-	Px.rect(S, 14, 28, bw, 1, P.WOOD[3])
+	Px.rect(S, 14, 28, bw, 2, P.STONE[3])
+	Px.rect(S, 14, 28, bw, 1, P.STONE[4])
+	Px.rect(S, 14 + bw - 2, 28, 2, 2, P.STONE[2])
 	return S
 
 static func _banner(K: Image, torn: bool) -> void:
@@ -1082,29 +1109,32 @@ static func _gun(q: Dictionary) -> Image:
 	var atk: int = q.get("atk", -1)
 	var pole := _layer()
 	_pennant(pole, Vector2(15, 10), fl)
-	Px.rect(pole, 15, 10, 2, 20, P.WOOD[1])
-	Px.rect(pole, 15, 10, 1, 20, P.WOOD[2])
+	Px.rect(pole, 15, 10, 2, 20, P.WOOD[2])
+	Px.rect(pole, 15, 10, 1, 20, P.WOOD[3])
 	Px.rect(pole, 15, 9, 2, 1, P.BRASS[3])
 	var base := _gun_base(false)
 	var K := _layer()
 	_banner(K, false)
+	# v023-outart clean pass: a lighter gun (METAL 3 body, 4 top edge, one groove), flat shield without rivets.
 	var gun := _layer()
-	Px.rect(gun, 22, 25, 3, 5, P.METAL[1])
-	Px.rect(gun, 22, 25, 1, 5, P.METAL[2])
-	Px.rect(gun, 15 + gx, 20, 3, 5, P.LEATHER[1])
-	Px.rect(gun, 15 + gx, 20, 3, 1, P.LEATHER[2])
-	Px.rect(gun, 17 + gx, 19, 12, 7, P.METAL[2])
-	Px.rect(gun, 17 + gx, 19, 12, 1, P.METAL[3])
+	Px.rect(gun, 22, 25, 3, 5, P.METAL[2])
+	Px.rect(gun, 22, 25, 1, 5, P.METAL[3])
+	Px.rect(gun, 24, 25, 1, 5, P.METAL[1])
+	Px.rect(gun, 15 + gx, 20, 3, 5, P.LEATHER[2])
+	Px.rect(gun, 15 + gx, 20, 3, 1, P.LEATHER[3])
+	Px.rect(gun, 17 + gx, 19, 12, 7, P.METAL[3])
+	Px.rect(gun, 17 + gx, 19, 12, 1, P.METAL[4])
+	Px.rect(gun, 17 + gx, 24, 12, 1, P.METAL[2])
 	Px.rect(gun, 17 + gx, 25, 12, 1, P.METAL[1])
-	Px.rect(gun, 18 + gx, 22, 9, 1, P.METAL[1])
+	Px.rect(gun, 18 + gx, 22, 9, 1, P.METAL[2])
 	var drum := _layer()
 	Px.shaded_ellipse(drum, 21.5 + gx, 17.5, 3.2, 2.8, P.BRASS, 1, 4, false, 0.6)
 	var shield := _layer()
 	Px.rect(shield, 28 + gx, 15, 3, 13, P.METAL[3])
 	Px.rect(shield, 28 + gx, 15, 1, 13, P.METAL[4])
-	Px.rect(shield, 30 + gx, 15, 1, 13, P.METAL[1])
-	Px.put(shield, 29 + gx, 17, P.METAL[1])
-	Px.put(shield, 29 + gx, 25, P.METAL[1])
+	Px.rect(shield, 28 + gx, 15, 3, 1, P.METAL[4])
+	Px.rect(shield, 30 + gx, 16, 1, 12, P.METAL[2])
+	Px.rect(shield, 29 + gx, 27, 2, 1, P.METAL[1])
 	var bar := _layer()
 	Px.rect(bar, 31 + gx, 20, 10, 1, P.METAL[4])
 	Px.rect(bar, 31 + gx, 21, 10, 1, P.METAL[2])
@@ -1149,9 +1179,9 @@ static func _muzzle(F: Image, p: Vector2) -> void:
 ## a snapped pole with the pennant in the dirt, smoke.
 static func _gun_down() -> Image:
 	var pole := _layer()
-	Px.rect(pole, 15, 22, 2, 8, P.WOOD[1])
-	Px.put(pole, 16, 21, P.WOOD[1])
-	C._seg(pole, Vector2(3, 40), Vector2(12, 37), P.WOOD[1], 2)
+	Px.rect(pole, 15, 22, 2, 8, P.WOOD[2])
+	Px.put(pole, 16, 21, P.WOOD[2])
+	C._seg(pole, Vector2(3, 40), Vector2(12, 37), P.WOOD[2], 2)
 	Px.poly(pole, PackedVector2Array([Vector2(4, 38), Vector2(9, 37.5), Vector2(6, 41.5)]), KEY[2])
 	var base := _gun_base(true)
 	var K := _layer()
@@ -1161,8 +1191,8 @@ static func _gun_down() -> Image:
 	var u := Vector2.from_angle(deg_to_rad(22.0))
 	var n := Vector2(-u.y, u.x)
 	Px.poly(gun, PackedVector2Array([c - u * 6.0 - n * 3.5, c + u * 6.0 - n * 3.5, c + u * 6.0 + n * 3.5,
-		c - u * 6.0 + n * 3.5]), P.METAL[2])
-	C._seg(gun, c - u * 6.0 - n * 3.0, c + u * 6.0 - n * 3.0, P.METAL[3], 1)
+		c - u * 6.0 + n * 3.5]), P.METAL[3])
+	C._seg(gun, c - u * 6.0 - n * 3.0, c + u * 6.0 - n * 3.0, P.METAL[4], 1)
 	C._seg(gun, c + u * 6.0 - n * 1.0, c + u * 9.0 - n * 1.0, P.METAL[3], 2)
 	var drum := _layer()
 	Px.shaded_ellipse(drum, 19.0, 19.5, 3.0, 2.6, P.BRASS, 1, 3, false, 0.6)

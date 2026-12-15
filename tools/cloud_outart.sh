@@ -20,7 +20,10 @@ if [ "${OUTART_SHEETS:-1}" = "1" ]; then
 		echo "== tests $T (exit $?)"
 		grep -E "^FAIL|passed,|SCRIPT ERROR|Parse Error|^ +at: " $OUT/tests_$T.txt | head -20
 	done
+	# the gun turret before / after: the base tree's army_beasts.gd (full sha: GitHub serves a fetch by full sha only)
+	git fetch -q --depth=1 origin "${OUTART_BASE:-f5fcf3e4fe77bb8eca35494df093b3a8028e9d4f}" 2>/dev/null && git show FETCH_HEAD:game/art/recipes/army_beasts.gd > tools/_beasts_base.gd 2>/dev/null || rm -f tools/_beasts_base.gd
 	timeout 900 $G --headless --path . -s tools/outart_sheet.gd -- --out=$OUT > $OUT/sheet_log.txt 2>&1
+	rm -f tools/_beasts_base.gd
 	echo "== sheets (exit $?)"
 	grep -E "OUTART|SCRIPT ERROR|^ERROR|Parse Error|^ +at: " $OUT/sheet_log.txt | head -40
 	timeout 600 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/outart_sheet.gd --no-title -- --game --mp-players=2 --out=$OUT > $OUT/game_log.txt 2>&1
