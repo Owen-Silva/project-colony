@@ -63,7 +63,25 @@ func _initialize() -> void:
 	qa = QaLib.new(self, out.path_join("shots"))
 	qa.main = main
 	create_timer(cap_s, true, false, true).timeout.connect(func(): _finish("hard cap %d s" % int(cap_s)))
+	process_frame.connect(_hitch_frame)
 	_run.call_deferred()
+
+## v023-freight3fix: every frame longer than HITCH_MS is one NOTE (role, length, lockstep turn), so a stall on the
+## host ("Waiting for X...") can be matched to the peer whose sim was busy at that moment (e.g. applying a join).
+const HITCH_MS := 600
+var _hitch_last := 0
+var _hitch_n := 0
+
+func _hitch_frame() -> void:
+	var now := Time.get_ticks_msec()
+	if _hitch_last > 0 and now - _hitch_last > HITCH_MS and _hitch_n < 60:
+		_hitch_n += 1
+		var n = net()
+		var t := -1
+		if n != null and n.get("ls") != null:
+			t = int(n.ls.turn)
+		note("hitch %d ms (frame ending now) turn %d playing %s" % [now - _hitch_last, t, str(main.playing)])
+	_hitch_last = now
 
 # --- helpers -----------------------------------------------------------------------------------------------------
 
@@ -621,6 +639,12 @@ func _host() -> void:
 	note("roster after joins: " + roster_names())
 	check("4 players in the world", "4 online", roster_names(), got_all and pid_of("Alice") > 0 and online_of("Bob") and online_of("Cara"))
 	note("status line: " + status_line())
+	if net() != null and net().get("ls") != null:
+		var ls = net().ls
+		var miss: Array = []
+		for sl in ls.missing():
+			miss.append(String(ls.roster.get(sl, {}).get("name", str(sl))))
+		note("lockstep at the status check: turn %d, stall %d ms, missing %s" % [int(ls.turn), int(ls.stall_ms()), str(miss)])
 	check("host status line counts players", "Hosting: invite code ... | 4 players", status_line(), status_line().contains("4 players"))
 	await shot("four_joined")
 	var opened := await open_players()
