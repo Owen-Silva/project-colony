@@ -460,9 +460,9 @@ func case_inside(claim: Dictionary) -> void:
 			break
 	if rt.x >= 0:
 		var ui_err: String = main.road_error(rt)
-		var n_roads := c.roads.size()
+		var n_roads: int = c.roads.size()
 		Industry.road(c, rt.x, rt.y, rt.x, rt.y)
-		var sim_ok := c.roads.size() > n_roads
+		var sim_ok: bool = c.roads.size() > n_roads
 		if sim_ok:
 			Industry.road_remove(c, rt.x, rt.y, rt.x, rt.y)   # back as it was (the stone is refunded)
 		ok("inside", "road on a claim tile: UI and sim agree", (ui_err == "") == sim_ok,
