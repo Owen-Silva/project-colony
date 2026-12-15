@@ -9,6 +9,7 @@ extends "res://sim/econ/econ_module.gd"
 ## are mostly the state's restructured bonds (bank.gov_wo_total) gives cause POLICY (the state's decision), else
 ## BANKRUPTCY (firm write-offs) or CREDIT_TIGHT.
 
+const _DTN = preload("res://sim/transport/defs_transport.gd")   # v023-freight4: port names for the founding notice
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Defs = preload("res://sim/defs.gd")
 const Firms = preload("res://sim/econ/firms.gd")
@@ -392,6 +393,9 @@ func _freight_text(co: int, ev: int, amt: int, c: String) -> String:
 			return "A new head of the family took over %s (generation %d)." % [nm, amt + 1]
 		5:
 			return "The head of %s died without an heir; the town took the company over." % nm
+		6:      # v023-freight4: amt = the port's transport kind
+			var fam: String = e.freight.family_name(e.freight.co_fam[co]) if e != null and co >= 0 and co < e.freight.co_fam.size() else "A family"
+			return "%s founded %s at the %s." % [fam, nm, String(_DTN.PORT_NAMES.get(amt, "port")).to_lower()]
 	return "%s: %s." % [nm, c]
 
 # --- Text helpers ----------------------------------------------------------------------------------------------------

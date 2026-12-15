@@ -46,6 +46,7 @@ const EV_PRIVATIZED := 2
 const EV_BANKRUPT := 3
 const EV_HEIR := 4
 const EV_NO_HEIR := 5
+const EV_FOUNDED_AT := 6         # v023-freight4: a family founded a company at a port (amount = the port's DT kind)
 const SURNAMES := ["Abbot", "Brandt", "Carver", "Dunmore", "Ellery", "Farrow", "Garth", "Hale", "Ingram", "Jory",
 	"Keel", "Lowe", "Merrow", "Norland", "Orrin", "Pike", "Quill", "Rook", "Sable", "Tarrant", "Underhill", "Vance",
 	"Wexley", "Yorke"]
@@ -99,6 +100,11 @@ var ln_hand := {}
 # today) and each port's run of day closes in a row with some (port -> days). Saved as "pu" / "ps" only when non-empty.
 var pu_today := {}
 var pu_run := {}
+# v023-freight4 Job B: companies founded at a port by a family (company -> transport port id; saved "cpt"), the day of
+# each port's last founding (port -> day; "fol") and how many this town has founded so far ("fon"). Absent = none.
+var co_port := {}
+var fo_last := {}
+var fo_n := 0
 
 func reset() -> void:
 	cap = 0
@@ -109,6 +115,9 @@ func reset() -> void:
 	ln_hand = {}
 	pu_today = {}
 	pu_run = {}
+	co_port = {}
+	fo_last = {}
+	fo_n = 0
 	for f in _ARR:
 		set(f, PackedInt64Array())
 
@@ -119,7 +128,7 @@ const _ARR := ["bk", "fam_acct", "fam_ser", "fam_gen", "fam_end", "fam_div", "co
 ## Nothing has happened yet (the save omits the module, so worlds without freight keep their exact save and hash).
 func pristine() -> bool:
 	return cap == 0 and not cover and esc < 0 and ln_co.is_empty() and co_acct.is_empty() and fam_acct.is_empty() \
-		and ln_hand.is_empty() and pu_today.is_empty() and pu_run.is_empty()
+		and ln_hand.is_empty() and pu_today.is_empty() and pu_run.is_empty() and fo_n == 0
 
 # --- Names ----------------------------------------------------------------------------------------------------------
 
@@ -170,6 +179,15 @@ func found(kind: int, cause: int = DE.Cause.COMPETITION) -> int:
 	var f := _new_family(_day())
 	if f < 0:
 		return -1
+	var c := _new_company(e, f, kind)
+	if c < 0:
+		return -1
+	e.ledger.transfer(own, co_acct[c], need, DE.Tag.EQUITY_IN, cause)
+	_news(c, EV_FOUNDED, cause, need)
+	return c
+
+## A new active company of family f running kind vessels (no money moves here). Returns it or -1.
+func _new_company(e, f: int, kind: int) -> int:
 	var a: int = e.firms.reserve_acct()
 	if a < 0:
 		return -1
@@ -182,20 +200,114 @@ func found(kind: int, cause: int = DE.Cause.COMPETITION) -> int:
 		var p: PackedInt64Array = get(arr)
 		p.append(0)
 		set(arr, p)
-	e.ledger.transfer(own, a, need, DE.Tag.EQUITY_IN, cause)
-	_news(c, EV_FOUNDED, cause, need)
 	return c
+
+# --- v023-freight4 Job B: families found freight companies at a port with unmet freight ----------------------------
+# Transport asks once a day per crew-short vessel (when it counts the day's unmet freight). A port founds when its run
+# of day closes with unmet freight reaches FREIGHT_FOUND_RUN and the national price pays this route's cost floor
+# (unit_cost of the waiting vessel's line) by FREIGHT_FOUND_MARGIN_PCT; at most one founding per port per
+# FREIGHT_FOUND_GAP_DAYS and FREIGHT_FOUND_MAX per town. Integer maths, called inside the sim tick: lockstep-safe.
+
+## True when port `port` (its waiting line ln) may found a company today.
+func found_ok(port: int, ln: int) -> bool:
+	if ln < 0 or ln >= ln_on.size() or ln_on[ln] == 0:
+		return false
+	if unmet_run(port) < DE.FREIGHT_FOUND_RUN or fo_n >= DE.FREIGHT_FOUND_MAX:
+		return false
+	if fo_last.has(port) and _day() - int(fo_last[port]) < DE.FREIGHT_FOUND_GAP_DAYS:
+		return false
+	var floor_c := unit_cost(ln)
+	return floor_c > 0 and econ().market.freight_price() * 100 >= floor_c * DE.FREIGHT_FOUND_MARGIN_PCT
+
+## What a vessel of Defs resource cost `cost` ([[res, n], ...]) costs at the national price, mills (a good with no
+## market yet: DE.FREIGHT_GOOD_FALLBACK a unit).
+func goods_price(r: int) -> int:
+	var g := DE.good_of_res(r)
+	return econ().market.price(g) if g >= 0 else DE.FREIGHT_GOOD_FALLBACK
+
+func vessel_price(cost: Array) -> int:
+	var n := 0
+	for it in cost:
+		n += int(it[1]) * goods_price(int(it[0]))
+	return n
+
+## The founding money: the vessel at its normal price + FREIGHT_FOUND_WAGE_DAYS of its crew's wages.
+func found_need(kind: int, price: int) -> int:
+	return price + DE.FREIGHT_FOUND_WAGE_DAYS * int(DE.FV_CREW[kind]) * econ().labor.wage(0)
+
+## The founder for port `port`: the richest named family (wallet) that can pay `need` and has no active company at
+## this port, ties to the lowest id; else -2 = a new family from the owners' households (the top class account) if
+## they can pay it; else -1 (nobody can afford one).
+func founder(port: int, need: int) -> int:
+	var e = econ()
+	var best := -1
+	var bb := -1
+	for f in fam_acct.size():
+		var b: int = e.ledger.bal(fam_acct[f])
+		if b < need or b <= bb:
+			continue
+		var owns := false
+		for c in co_fam.size():
+			if co_fam[c] == f and co_st[c] == CO_ACTIVE and int(co_port.get(c, -1)) == port:
+				owns = true
+				break
+		if not owns:
+			best = f
+			bb = b
+	if best >= 0:
+		return best
+	return -2 if e.ledger.bal(DE.ACC_HH + DE.CLS_COUNT - 1) >= need else -1
+
+## Found a company of fv kind `kind` at transport port `port` (DT kind pkind) with `need` from the founder's wallet.
+## Returns the company or -1. The caller then buys the vessel (pay_vessel) and opens its line (add_line, paid).
+func found_at(port: int, pkind: int, kind: int, need: int, cause: int = DE.Cause.SHORTAGE) -> int:
+	var e = econ()
+	if kind < 0 or kind >= DE.FV_IDS.size():
+		return -1
+	var f := founder(port, need)
+	if f == -1:
+		return -1
+	var src: int = DE.ACC_HH + DE.CLS_COUNT - 1
+	if f == -2:
+		f = _new_family(_day())
+		if f < 0:
+			return -1
+	else:
+		src = fam_acct[f]
+	var c := _new_company(e, f, kind)
+	if c < 0:
+		return -1
+	e.ledger.transfer(src, co_acct[c], need, DE.Tag.EQUITY_IN, cause)
+	co_port[c] = port
+	fo_last[port] = _day()
+	fo_n += 1
+	_news(c, EV_FOUNDED_AT, cause, pkind)
+	return c
+
+## Company c pays for its vessel's goods: town_m for the goods the town store sold it, imp_m for the goods it had to
+## buy abroad (the outside world), both at the national price. Never more than its cash.
+func pay_vessel(c: int, town_m: int, imp_m: int) -> void:
+	var e = econ()
+	var a: int = co_acct[c]
+	e.ledger.pay_upto(a, DE.ACC_GOV, town_m, DE.Tag.STATE_SALE, DE.Cause.SHORTAGE)
+	e.ledger.pay_upto(a, DE.ACC_FOREIGN, imp_m, DE.Tag.IMPORT, DE.Cause.SHORTAGE)
+
+## The transport port company c was founded at (-1 = a town line sold or an older company).
+func port_of(c: int) -> int:
+	return int(co_port.get(c, -1))
 
 ## Put a vessel in service on a line. co >= 0: the company buys it from the town's yard (CAPEX, what it can pay;
 ## refused if it cannot pay in full). co = -1: a town line. Returns the line or -1.
-func add_line(co: int, kind: int, trips: int, tiles: int, pub: bool, ext: int = -1) -> int:
+func add_line(co: int, kind: int, trips: int, tiles: int, pub: bool, ext: int = -1, paid: int = -1) -> int:
 	var e = econ()
 	if kind < 0 or kind >= DE.FV_IDS.size() or trips <= 0 or tiles < 0:
 		return -1
 	if co >= 0 and (co >= co_st.size() or co_st[co] != CO_ACTIVE):
 		return -1
 	var val: int = int(DE.FV_VALUE[kind])
-	if co >= 0:
+	if paid >= 0:
+		val = paid                 # v023-freight4: a family company already bought its vessel's goods (pay_vessel)
+	elif co >= 0:
 		if e.ledger.bal(co_acct[co]) < val:
 			return -1
 		e.ledger.transfer(co_acct[co], DE.ACC_GOV, val, DE.Tag.CAPEX, DE.Cause.COMPETITION)   # an asset: wear writes it off
@@ -758,6 +870,12 @@ func to_dict() -> Dictionary:
 		d["pu"] = _flat(pu_today)
 	if not pu_run.is_empty():
 		d["ps"] = _flat(pu_run)
+	if not co_port.is_empty():
+		d["cpt"] = _flat(co_port)
+	if not fo_last.is_empty():
+		d["fol"] = _flat(fo_last)
+	if fo_n > 0:
+		d["fon"] = fo_n
 	return d
 
 ## v023-freight4: an int -> int Dictionary as [key, value, ...] in ascending key order (no Dictionary-order dependence).
@@ -819,6 +937,9 @@ func from_dict(d: Dictionary) -> void:
 	ln_hand = _unflat(d.get("hand", []))
 	pu_today = _unflat(d.get("pu", []))
 	pu_run = _unflat(d.get("ps", []))
+	co_port = _unflat(d.get("cpt", []))
+	fo_last = _unflat(d.get("fol", []))
+	fo_n = int(d.get("fon", 0))
 
 func snapshot_part() -> Dictionary:
 	if pristine():
@@ -826,6 +947,7 @@ func snapshot_part() -> Dictionary:
 	var comps: Array = []
 	for c in co_acct.size():
 		comps.append({"id": c, "name": company_name(c), "family": family_name(co_fam[c]), "gen": fam_gen[co_fam[c]],
+			"port": port_of(c),
 			"active": co_st[c] == CO_ACTIVE, "cash": econ().ledger.bal(co_acct[c]), "rev": co_rev[c],
 			"cost": co_cost[c], "wear": co_wear[c], "tax": co_tax[c], "div": co_divp[c], "pl_day": co_pl_d[c]})
 	var lns: Array = []
