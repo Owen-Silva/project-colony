@@ -2250,6 +2250,12 @@ func _orders() -> void:
 				"selected [], card agent:%d" % priv, "selected %s, card %s '%s'" % [str(sel.selected.keys()), cv.tip_layer.visible, cv.tip_what],
 				sel.selected.is_empty() and cv.tip_layer.visible and String(cv.tip_what) == "agent:%d" % priv, await _shot("orders_private"))
 			sel.clear()
+		else:
+			skip("Shift+click", "a private citizen is not selected; their card shows (citizens: crew only)", "selected [], card",
+				"private citizen %d has no screen point" % priv)
+	elif cit_on:
+		skip("Shift+click", "a private citizen is not selected; their card shows (citizens: crew only)", "selected [], card",
+			"no private citizen on screen")
 	if vis.is_empty():
 		var crew := 0
 		for a in s.colony.agents:
@@ -2280,25 +2286,39 @@ func _orders() -> void:
 		how = "Shift+click (plain click did not select)"
 	check("click", "left click a colonist selects it", "selected [%d]" % id1, "%s via %s" % [str(sel.selected.keys()), how],
 		sel.selected.has(id1) and sel.selected.size() == 1 and (how.begins_with("click") or hold_note != "free"), await _shot("orders_select"))
-	if vis.size() >= 2:
-		var id2: int = vis[1]
-		var a2 = _agent_by_id(id2)
-		var p2 = _agent_sp(a2)
+	# smallfix: the two Shift+click checks always report (PASS / FAIL / SKIP with why), so the total stays the same.
+	var sc_why := ""
+	var id2 := -1
+	var p2 = null
+	if vis.size() < 2:
+		sc_why = "only %d colonist on screen (needs 2)" % vis.size()
+	else:
+		id2 = vis[1]
+		p2 = _agent_sp(_agent_by_id(id2))
+		if p2 == null:
+			sc_why = "second colonist %d has no screen point" % id2
+	if sc_why != "":
+		skip("Shift+click", "Shift+click adds a second colonist", "2 selected", sc_why)
+		skip("Shift+click", "Shift+click again toggles it off", "only %d" % id1, sc_why)
+	else:
+		await qa.click(p2, MOUSE_BUTTON_LEFT, true)
+		await qa.frames(3)
+		check("Shift+click", "Shift+click adds a second colonist", "2 selected", str(sel.selected.keys()), sel.selected.size() == 2 and sel.selected.has(id2))
+		p2 = _agent_sp(_agent_by_id(id2))
 		if p2 != null:
 			await qa.click(p2, MOUSE_BUTTON_LEFT, true)
 			await qa.frames(3)
-			check("Shift+click", "Shift+click adds a second colonist", "2 selected", str(sel.selected.keys()), sel.selected.size() == 2 and sel.selected.has(id2))
-			p2 = _agent_sp(_agent_by_id(id2))
-			if p2 != null:
-				await qa.click(p2, MOUSE_BUTTON_LEFT, true)
-				await qa.frames(3)
-				check("Shift+click", "Shift+click again toggles it off", "only %d" % id1, str(sel.selected.keys()), sel.selected.size() == 1 and sel.selected.has(id1))
+			check("Shift+click", "Shift+click again toggles it off", "only %d" % id1, str(sel.selected.keys()), sel.selected.size() == 1 and sel.selected.has(id1))
+		else:
+			skip("Shift+click", "Shift+click again toggles it off", "only %d" % id1, "second colonist %d left the screen after the add" % id2)
 	# Click open ground clears.
 	var g = _ground_sp(_hero_tile())
 	if g != null:
 		await qa.click(g[1])
 		await qa.frames(3)
 		check("click", "click on open ground clears the selection", "none selected", str(sel.selected.keys()), sel.selected.is_empty())
+	else:
+		skip("click", "click on open ground clears the selection", "none selected", "no open ground near the hero on screen")
 	# Box select from open ground.
 	a1 = _agent_by_id(id1)
 	var c1 = _agent_sp(a1)
@@ -2327,6 +2347,8 @@ func _orders() -> void:
 			"%s (start free %s, tile %s gatherable %s, creatures in the hero's reach %d, colonist inside %s, in the box at release %s)" % [
 				str(sel.selected.keys()), start_ok, bt, start_gather, near_c, str(bool(a_end.get("inside", false))) if a_end != null else "gone", in_box],
 			sel.selected.has(id1), await _shot("orders_box"))
+	else:
+		skip("left drag", "box select from open ground takes the colonist", "%d selected" % id1, "colonist %d has no screen point" % id1)
 	# Make sure exactly id1 is selected for the orders.
 	if not sel.selected.has(id1) or sel.selected.size() != 1:
 		sel.clear()
@@ -2385,6 +2407,8 @@ func _orders() -> void:
 		var ok2: bool = await _until(func(): return _order_k(id1) in ["walk", "hold"], 2.0)
 		check("right click", "right click open ground = walk order", "k walk/hold", "k '%s' (tile %s, terrain %d)" % [_order_k(id1), g[0],
 			s.world.tile(g[0].x, g[0].y)], ok2)
+	else:
+		skip("right click", "right click open ground = walk order", "k walk/hold", "no open ground 3-9 tiles from the hero on screen")
 	# Right click a construction site -> build.
 	var site = null
 	for b in s.colony.buildings:
@@ -2424,6 +2448,9 @@ func _orders() -> void:
 		var k4 := _order_k(id1)
 		check("right click", "right click a finished %s = job change or walk next to it" % fb.kind, "job -> %d or k walk/hold" % int(fb.id),
 			"job %s -> %s, k '%s'" % [job0, an2.get("b", 0), k4], changed or k4 in ["walk", "hold"], await _shot("orders_building"))
+	else:
+		skip("right click", "right click a finished building = job change or walk next to it", "job change or k walk/hold",
+			"no finished building on screen")
 	# Right drag = work area for the selection. Over things to gather: a work area over bare ground is refused by
 	# design ("Nothing to gather in that area", orders._area; r3 dragged over open ground at all 3 sizes).
 	var at = gt if gt != null and qa.world_point(gt, 48.0) != null else _gather_tile(12)
