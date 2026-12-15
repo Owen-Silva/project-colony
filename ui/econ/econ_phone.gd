@@ -77,14 +77,14 @@ static func fit(c: Control, w: float) -> int:
 			_wrap(c as HBoxContainer)
 			wrapped = true
 			n += 1
-	if c is Container and c.get_parent() is BaseButton \
-			and not (c.get_meta(META, {}) as Dictionary).has("grow"):
-		_hold_parent(c as Container)    # a row anchored inside a list button: the button grows with it
+	if not (c.get_meta(META, {}) as Dictionary).has("grow") and ((c is Container and c.get_parent() is BaseButton) \
+			or (c is ScrollContainer and c.get_parent() is Control and not (c.get_parent() is Container))):
+		_hold_parent(c as Container)    # a row anchored inside a list button / an inner list in a plain slot: the parent grows with it
 	var inner := w
 	if c is PanelContainer:
 		var sb := c.get_theme_stylebox(&"panel")
 		if sb != null:
-			inner -= sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
+			inner -= sb.get_minimum_size().x  # what PanelContainer itself adds
 	elif c is MarginContainer:
 		inner -= float(c.get_theme_constant(&"margin_left") + c.get_theme_constant(&"margin_right"))
 	elif c is ScrollContainer:
@@ -108,7 +108,14 @@ static func fit(c: Control, w: float) -> int:
 	for ch in c.get_children():
 		if ch is Control and not (ch as Control).top_level:
 			# In a row that fits, every part already fits its share; buttons and scrolls inside still need the phone floor.
-			n += fit(ch, w if not horiz else maxf((ch as Control).get_combined_minimum_size().x, 1.0))
+			n += fit(ch, inner if not horiz else maxf((ch as Control).get_combined_minimum_size().x, 1.0))
+	# A frame still a little too wide (its margins came out bigger than counted): fit the inside again, narrower by the excess.
+	if (c is PanelContainer or c is MarginContainer) and inner < w:
+		var extra := c.get_combined_minimum_size().x - w
+		if extra > 0.5:
+			for ch in c.get_children():
+				if ch is Control and not (ch as Control).top_level:
+					n += fit(ch, maxf(inner - extra, 1.0))
 	return n
 
 ## Put back every value fit() changed under `c` (desktop layout again).
@@ -158,7 +165,9 @@ static func _hold_parent(c: Container) -> void:
 	var base := p.custom_minimum_size.y
 	var grow := func() -> void:
 		if is_instance_valid(p) and is_instance_valid(c):
-			var y := c.get_combined_minimum_size().y + c.offset_top - c.offset_bottom
+			# Stretched top to bottom: the parent must hold min + both offsets; anchored to the top: offset_top + min.
+			var y := c.get_combined_minimum_size().y + c.offset_top \
+				- (c.offset_bottom if c.anchor_bottom - c.anchor_top > 0.5 else 0.0)
 			if absf(p.custom_minimum_size.y - maxf(base, y)) > 0.5:
 				p.custom_minimum_size = Vector2(p.custom_minimum_size.x, maxf(base, y))
 	c.minimum_size_changed.connect(grow)

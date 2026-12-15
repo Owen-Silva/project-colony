@@ -190,6 +190,13 @@ func phone_checks(where: String) -> void:
 			continue
 		n += 1
 		var r := _rect(c)
+		# A clipped strip that moves its text by design (the exchange ticker): judge the strip, not each moving label.
+		var k := c.get_parent() as Control
+		while k != null and k != es.panel:
+			if not (k is Container) and k.clip_contents:
+				r = _rect(k)
+				break
+			k = k.get_parent() as Control
 		var inside_scroll: bool = ps.is_ancestor_of(c)
 		var ok_x: bool = r.position.x >= pr.position.x - 1.0 and r.end.x <= pr.end.x + 1.0
 		# In the page scroll: reachable when it lies inside the scrolled content (scrolling brings it into view).
