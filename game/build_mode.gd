@@ -34,6 +34,7 @@ const RING_BAD := Color(1.0, 0.3, 0.22)            # ... and where it doesn't (t
 const REFRESH_S := 0.5           # dock lock states / highlight redraw at least this often
 
 var dock                         # ui/build_dock.gd
+var _dock_bar := Rect2()          # lane v023-phonebanner: the resource bar's rect the dock was last laid out against
 var _place_press := false        # a left press with a building in hand: released without a drag = place
 var _row_on := false             # a road row being dragged
 var _row_from := Vector2i.ZERO
@@ -71,7 +72,7 @@ func enter() -> void:
 		return
 	if main.selection != null:
 		main.selection.clear()            # right-click drops the hand here, never orders people
-	dock.refresh(main.sim)
+	_layout()                         # lane v023-phonebanner: below the bar as it is now (phone widths)
 	sync_hand()
 	sync_hero_bars()
 	_drawn_key = ""
@@ -165,6 +166,8 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			_refresh_t = 0.0
 			_drawn_key = ""
 			dock.refresh(main.sim)
+			if _bar_rect() != _dock_bar:   # lane v023-phonebanner: the bar re-fit after a resize (it moves under the card)
+				_layout()
 		var key := _draw_key()
 		if key != _drawn_key:
 			_drawn_key = key
@@ -384,6 +387,13 @@ func _build_ui() -> void:
 	root.resized.connect(_layout)
 	_layout()
 
+## The colony HUD's resource bar on screen (empty: no colony HUD or the bar hidden).
+func _bar_rect() -> Rect2:
+	var hc = main.get("hud_colony")
+	if hc != null and is_instance_valid(hc) and hc.has_method("top_rect"):
+		return hc.top_rect()
+	return Rect2()
+
 ## The dock: left edge, below the planet card, down to just above the menu bar's reserve (never over the bar).
 func _layout() -> void:
 	if dock == null or not dock.is_inside_tree():
@@ -393,11 +403,19 @@ func _layout() -> void:
 	var top := 6.0 * k
 	var hs = main.get("hud_survival")
 	var pc = hs.get("_card") if hs != null else null     # the planet + clock card (top left)
+	var card_r := Rect2()
 	if pc is Control and pc.is_visible_in_tree():
-		top = maxf(top, pc.get_global_rect().end.y + 4.0 * k)
+		card_r = pc.get_global_rect()
+		top = maxf(top, card_r.end.y + 4.0 * k)
 	var bottom := vs.y - float(GameMenuBar.RESERVE_ART + 4) * k
 	dock.refresh(main.sim)
 	var wmin: float = dock.get_combined_minimum_size().x
+	# Lane v023-phonebanner: at phone widths (393 / 320) the resource bar sits under the clock card, across the
+	# dock's column: start below the bar. Desktop: the bar starts right of the card, so this never applies there.
+	_dock_bar = _bar_rect()
+	if _dock_bar.has_area() and card_r.has_area() and _dock_bar.position.x < card_r.end.x \
+			and _dock_bar.end.y > top and _dock_bar.position.y < bottom:
+		top = _dock_bar.end.y + 4.0 * k
 	dock.position = Vector2(6.0 * k, top)
 	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k))
 	frame.queue_redraw()
