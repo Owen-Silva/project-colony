@@ -70,6 +70,11 @@ const SLEEP_POLL := 900         # a vessel asleep at a stock-side port looks at 
 const RECHECK := 600            # lines with a vessel at sea (or blocked) are re-validated this often (bridges)
 const ARRIVE_TICKS := 600       # a migrant ship's last stretch into the harbour
 const HAUL_R := 64              # haul_target: outpost ports within this many tiles of a pile
+## v0.2.3 outposts (lane v023-outport): a port inside an own outpost claim (port record key "ob") has its buffer fed
+## straight from that outpost's store: every OUTPOST_FEED_T ticks (tick multiples), up to OUTPOST_FEED_N units of each
+## good a live line loads there, good id order, while the buffer has room. Never hauled to by colonists.
+const OUTPOST_FEED_T := 120
+const OUTPOST_FEED_N := 20
 const MAX_LINES := 32           # per player
 const BOARD_R := 4              # the hero boards within this many tiles of the port
 const PORT_FEE := 2             # coin per 20 units at each private end (charter, firm lane bills it)
