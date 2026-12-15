@@ -246,7 +246,7 @@ market.freight_book(seller_acct, slots, cat) -> int     # takes up to slots from
 # listed on the exchange, Question E); lines are company lines or town lines (co -1). Every account is a reserved firm
 # fid (firms.reserve_acct(): opened, never on the free list): the escrow, each company, each family wallet. A booking
 # pays line quote x slots into escrow (Tag.MISC, a holding move); delivery pays the carrier (company or GOV) under
-# the buyer category's sale tag (SALE_B / SALE_GOV / SALE_CONSUMER, so freight counts in GDP once). Day close (before the price
+# the buyer category's sale tag (SALE_B2B / SALE_GOV / SALE_CONSUMER; town lines: STATE_SALE). Day close (before the price
 # move): unlinked lines (ext -1) settle their bookings; every line in service pays crew (labour wage, Tag.WAGE to the
 # labourers), fuel (town fuel scarcity, to GOV) and port dues when public; wear is non-cash (book value falls); companies
 # book P&L, pay profit tax at the profit rate and dividends (dividend tax at the income rate) to their family; unpaid
