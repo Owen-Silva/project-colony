@@ -117,11 +117,17 @@ func shot2(name: String) -> void:
 	await shot(name)
 	if DisplayServer.get_name() == "headless":
 		return
-	var was := DisplayServer.window_get_size()
+	var was: Vector2i = root.size
+	var was_mode := root.mode
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(393, 852)
 	DisplayServer.window_set_size(Vector2i(393, 852))
-	await qa.frames(6)
+	await qa.frames(8)
+	note("shot2 %s: window %s, viewport %s" % [name, str(root.size), str(root.get_visible_rect().size)])
 	await shot(name + "_393")
+	root.size = was
 	DisplayServer.window_set_size(was)
+	root.mode = was_mode
 	await qa.frames(3)
 
 var _arr_shot := false
@@ -136,13 +142,25 @@ func _arrive_check() -> void:
 		await shot2("arriving")
 
 ## JOINSPREAD: the host's view while a friend's colony is on its way in (once).
+var _jn_seen := 0
+func _jn_frames(jn: int) -> int:
+	_jn_seen = _jn_seen + 1 if jn > 0 else 0
+	return _jn_seen
+
 func _watch_arrival(sec: float) -> void:
 	var t0 := Time.get_ticks_msec()
 	while (Time.get_ticks_msec() - t0) / 1000.0 < sec:
 		await qa.frames(1)
 		var hits := texts_with("on the way")
-		if not hits.is_empty():
-			note("host sees: %s" % str(hits[0]))
+		var tst := ""
+		if main != null and main.get("hud") != null:
+			tst = String(main.hud.get("_toast"))
+		var jn := 0
+		if net() != null and net().get("ls") != null and net().ls.sim != null:
+			jn = (net().ls.sim.joining as Array).size()
+		if not hits.is_empty() or tst.contains("on the way") or (jn > 0 and _jn_frames(jn) >= 3):
+			note("host sees: %s (toast '%s', toast shown %s, joining %d)" % [str(hits), tst,
+					str(main.hud.toast_box.is_visible_in_tree()) if main.get("hud") != null else "?", jn])
 			await shot2("friend_on_the_way")
 			return
 
