@@ -443,12 +443,12 @@ const BUILDINGS_S3 := {
 		"tech": "power", "wood": true, "pole": true,
 		"cat": "Power", "desc": "Carries power between poles in range and to nearby generators and machines."},
 	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
-		"tech": "fire_safety", "wood": false, "well": true, "svc": true, "radius": 12,
+		"tech": "fire_safety", "wood": false, "well": true, "svc": 12, "radius": 12,
 		"cat": "Survival", "desc": "Colonists fighting a fire nearby put it out much faster."},
 	# lane charter (stage 4 gate, DESIGN "Stage 4 scope: Economy" L1b): public works, one per colony (`unique`). Its panel
 	# signs the town charter (econ_charter); the sim refuses that command without a finished Town Hall (Sandbox.econ_command).
 	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 1800,
-		"tech": "civics", "wood": false, "unique": true, "svc": true,
+		"tech": "civics", "wood": false, "unique": true, "svc": 24,
 		"cat": "Housing", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
 }
 const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well",
@@ -789,7 +789,7 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 ## makes steel). NOT live yet: kept out of BUILDINGS / bdef / has_kind / every BUILD_ORDER and catalog, so nothing can
 ## place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
 ## into bdef and the build menu when RES_COUNT becomes RES_COUNT_LV. Rows use the stage 3 `craft` format. "nuisance" =
-## industry the land value marks down next door (citizens land.gd); "svc" (well, town hall) = a service in range.
+## industry the land value marks down next door (citizens land.gd); "svc" (well 12, town hall 24) = the radius a service covers.
 const BUILDINGS_LEVELS := {
 	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
 		"tech": "brickmaking", "wood": false, "nuisance": true, "fireproof": true,
@@ -827,7 +827,11 @@ static func is_nuisance(kind: String) -> bool:
 	return bool(row_lv(kind).get("nuisance", false))
 
 static func is_svc(kind: String) -> bool:
-	return bool(row_lv(kind).get("svc", false))
+	return svc_radius(kind) > 0
+
+## Tiles a service kind covers (0 = not a service).
+static func svc_radius(kind: String) -> int:
+	return int(row_lv(kind).get("svc", 0))
 
 static func is_modern_kind(kind: String) -> bool:
 	return BUILDINGS_MODERN.has(kind)
