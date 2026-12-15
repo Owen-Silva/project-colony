@@ -2292,16 +2292,25 @@ func _orders() -> void:
 		for off in [Vector2(-70, -70), Vector2(70, -70), Vector2(-70, 70), Vector2(70, 70), Vector2(-100, -40), Vector2(100, 40)]:
 			var cand: Vector2 = c1 + off
 			var ct: Vector2i = main.screen_to_tile(cand)
-			if _vp().grow(-40).has_point(cand) and qa.ui_at(cand) == null and sel.colonist_at(cand) == 0 and main.building_at(ct) == 0 and main.sim.hero_step(ct) == "":
+			# polish2 item 6: open ground as the game reads it (selection_layer._left_press): no building and no
+			# gatherable tile (a tree/rock in the hero's reach makes a held left chop it: no box), no creature under it.
+			if _vp().grow(-40).has_point(cand) and qa.ui_at(cand) == null and sel.colonist_at(cand) == 0 and main.building_at(ct) == 0 \
+					and main.sim.hero_step(ct) == "" and not Defs.GATHER.has(main.sim.world.tile(ct.x, ct.y)) and main.creature_at(cand) == 0:
 				box_a = cand
 				break
 		var box_b: Vector2 = c1 + (c1 - box_a)
+		var bt: Vector2i = main.screen_to_tile(box_a)
 		var start_ok: bool = qa.ui_at(box_a) == null and sel.colonist_at(box_a) == 0
+		var start_gather: bool = Defs.GATHER.has(main.sim.world.tile(bt.x, bt.y))
 		var near_c: int = _creatures_near_hero(Defs.HERO_ATTACK_REACH + Defs.SUB)   # the game's box rule reach
 		await qa.drag(box_a, box_b, MOUSE_BUTTON_LEFT, 10)
 		await qa.frames(3)
+		var a_end = _agent_by_id(id1)
+		var end_sp = _agent_sp(a_end) if a_end != null else null
+		var in_box: bool = end_sp != null and Rect2(box_a, Vector2.ZERO).expand(box_b).has_point(end_sp)
 		check("left drag", "box select from open ground takes the colonist", "%d selected" % id1,
-			"%s (start free %s, tile %s, creatures in the hero's reach %d)" % [str(sel.selected.keys()), start_ok, main.screen_to_tile(box_a), near_c],
+			"%s (start free %s, tile %s gatherable %s, creatures in the hero's reach %d, colonist inside %s, in the box at release %s)" % [
+				str(sel.selected.keys()), start_ok, bt, start_gather, near_c, str(bool(a_end.get("inside", false))) if a_end != null else "gone", in_box],
 			sel.selected.has(id1), await _shot("orders_box"))
 	# Make sure exactly id1 is selected for the orders.
 	if not sel.selected.has(id1) or sel.selected.size() != 1:
