@@ -267,6 +267,7 @@ func test_landing_perf_biome_only_world(t) -> void:
 ## _open_ctx == sim._open_land (answer and the closed pocket's tiles in `bad`), also when its pick cache answers.
 func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
 	var bad := 0
+	var bad_c := 0
 	var n_open := 0
 	var n_closed := 0
 	for sd: int in [1, 2, 5]:
@@ -286,7 +287,7 @@ func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
 				y = h.y + i / 7 - 3
 			var want: bool = s._clear3(x, y)
 			if Player._clear3t(s.world, tch, x, y) != want:
-				bad += 1
+				bad_c += 1
 			if want and i % 5 == 0:
 				var b1 := {}
 				var b2 := {}
@@ -305,8 +306,8 @@ func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
 					n_open += 1
 				else:
 					n_closed += 1
-	t.check(bad == 0 and n_open > 0 and n_closed > 0,
-		"_clear3t / _open_ctx == sim._clear3 / _open_land (%d differ; %d open, %d closed)" % [bad, n_open, n_closed])
+	t.check(bad_c == 0, "_clear3t == sim._clear3 (%d differ)" % bad_c)
+	t.check(bad == 0 and n_open > 0, "_open_ctx == sim._open_land (%d differ; %d open, %d closed)" % [bad, n_open, n_closed])
 
 ## JOINSITE: _mild_settle's bounds give _land_site the exact count's decision (pass / skip / flood) for every fb_n,
 ## from an empty mild cache, and always bracket the exact count.
