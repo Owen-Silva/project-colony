@@ -58,6 +58,7 @@ const LAND_RING_MAX := 600       # ... to this (40-80 s on foot: neighbours, not
 const LAND_RING_WIDEN := 200     # nothing passes: the ring's outer edge moves out this far ...
 const LAND_WIDEN_MAX := 4        # ... at most this many times
 const LAND_PLAYER_GAP := 250     # hard floor: tiles from every other player's home
+const LAND_HOME_HALF := Defs.COLONY_RADIUS + 6   # home square half-size round a site: COLONY_RADIUS + Sim.LAND_HOME_SLACK
 const LAND_RING_STEP := 100      # candidate rings at 300, 400, ... (a widening adds only its new rings)
 const LAND_ANGLES := 24          # candidates per ring round each home, in fixed clockwise order
 const LAND_CAP_BUCKET := 50      # capital-distance preference in buckets of this many tiles (then the ring's middle)
@@ -982,7 +983,7 @@ static func _land_short(x: int, y: int, ai: PackedInt32Array) -> int:
 	return short
 
 ## LAND_PLAYER_GAP from every other player's home, and its 3x3 on none of their roads (buildings are
-## impassable, so find_landing's clear 3x3 already keeps off them) and in no outpost claim (v0.2.3, Outposts).
+## impassable, so find_landing's clear 3x3 already keeps off them), and its home square meets no outpost claim (v0.2.3).
 static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bool:
 	if _land_near_v(t.x, t.y, homes) < LAND_PLAYER_GAP:
 		return false
@@ -993,10 +994,19 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 			for ox in range(-1, 2):
 				if rd.has(Defs.tkey(t.x + ox, t.y + oy)):
 					return false
-	for oy in range(-1, 2):    # v0.2.3 outposts: never inside any player's outpost claim
-		for ox in range(-1, 2):
-			if Outp.claim_owner(sim, Vector2i(posmod(t.x + ox, Defs.WORLD_W), t.y + oy)) >= 0:
+	# v0.2.3 outposts: the new home square (COLONY_RADIUS round a crate up to LAND_HOME_SLACK from t) meets no
+	# player's outpost claim (blueprints too): the reverse of Outposts' E_OVERLAP_OTHER, so a claim never ends up
+	# inside another colony's land. This also covers t's own 3x3.
+	var w := Vector2i(posmod(t.x, Defs.WORLD_W), t.y)
+	for p in sim.players:
+		if p.colony == null:
+			continue
+		var a := Outp._cache(p.colony)
+		var i := 0
+		while i < a.size():
+			if Outp._circle_square(Vector2i(a[i], a[i + 1]), a[i + 2], w, LAND_HOME_HALF):
 				return false
+			i += Outp.STRIDE
 	return true
 
 ## find_landing's tests round (cx, cy), bounded to LAND_SITE_R: square rings outward, the same per-tile tests in
