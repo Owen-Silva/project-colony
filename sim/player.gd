@@ -102,7 +102,18 @@ static var last_land_floods := 0   # diagnostics: sea floods in the last landing
 static var last_land_pops := 0     # diagnostics: flood tiles popped in the last landing call
 static var _coast_cache := {}      # _land_coast_nodes: key -> PackedInt32Array
 static var _ocean_cache := {}      # seed * 8 + gen_ver -> [labels PackedInt32Array, sizes PackedInt32Array, largest]
+static var prof_on := false        # tools/landing_sweep.gd: per-part timings (diagnostics only; never read by the sim)
+static var prof := {}              # part -> [usec, calls] (diagnostics only)
 static var last_land_mode := ""  # diagnostics for tools: "random", "rings" or "" (gen 1 / no other players)
+
+## Diagnostics (prof_on): add the time since t0 to part `part` of `prof`.
+static func _prof(part: String, t0: int) -> void:
+	var e = prof.get(part)
+	if e == null:
+		e = [0, 0]
+		prof[part] = e
+	e[0] += Time.get_ticks_usec() - t0
+	e[1] += 1
 
 ## BIO-WIDE: the local landing rng of player p (seed, p); never sim.rng, so a join never moves the sim's stream.
 static func land_rng(world_seed: int, p: int) -> RandomNumberGenerator:
@@ -128,9 +139,15 @@ static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 		return first
 	# gen: the new world's own gen 2 generator when the caller has one (same seed and wide set: same answer, no
 	# throwaway build); else a throwaway WorldGen
+	var t0 := Time.get_ticks_usec() if prof_on else 0
 	var g = gen if gen != null and int(gen.gen_ver) == 2 and int(gen.seed) == world_seed \
 			else WorldGen.new(world_seed, 2, Climate.roll_start_set_wide(world_seed))
+	if prof_on:
+		_prof("lp_gen", t0)
+		t0 = Time.get_ticks_usec()
 	var oc := _ocean_of(g)
+	if prof_on:
+		_prof("lp_ocean", t0)
 	var big: int = oc[2]
 	if big < 0:
 		return first
@@ -138,7 +155,11 @@ static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 	for k in LAND_WATER_FIRST_DRAWS:
 		if k > 0:
 			q = land_draw(rng)
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var st: Array = g.coast_starts(q.x, q.y, 6, 900, 1280, 3)
+		if prof_on:
+			_prof("lp_coast_starts", t0)
 		if st.is_empty():
 			continue
 		var s0: Vector2i = st[0]
@@ -290,7 +311,10 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 				break
 		if pt.x < 0:
 			continue
+		var t0 := Time.get_ticks_usec() if prof_on else 0
 		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
+		if prof_on:
+			_prof("rnd_site", t0)
 		var spot: Vector2i = got[0]
 		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(sim, spot, homes, roads) \
 				and _land_home(sim, spot.x, spot.y):
@@ -313,7 +337,10 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 ## then runs today's landing unchanged.
 static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
 	var g = sim.world.gen
+	var t0 := Time.get_ticks_usec() if prof_on else 0
 	var oc := _ocean_of(g)
+	if prof_on:
+		_prof("w_ocean", t0)
 	var big: int = oc[2]
 	if big < 0:
 		last_land_why = "no sea of %d+ nodes" % LAND_WATER_MIN
@@ -322,7 +349,11 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	var targets := {}
 	var near: Array = []           # homes that reach a sea
 	for h: Vector2i in homes:
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var b := _water_body(sim, memo, h, LAND_WATER_REACH)
+		if prof_on:
+			_prof("w_home_floods", t0)
 		if b >= 0:
 			targets[b] = true
 			near.append(h)
@@ -330,7 +361,11 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	if targets.is_empty():
 		targets[big] = true
 		why = "no home reaches a sea, aimed at the largest; "
+	if prof_on:
+		t0 = Time.get_ticks_usec()
 	var all := _land_coast_nodes(g, oc, targets)
+	if prof_on:
+		_prof("w_coast_nodes", t0)
 	var close := PackedInt32Array()
 	for k: int in all:
 		if _land_near_v((k % WorldGen.OC_NX) * WorldGen.OC_G, (k / WorldGen.OC_NX) * WorldGen.OC_G, near) \
@@ -367,16 +402,29 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 		if k < 0:
 			break
 		seen[k] = true
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var q := _land_coast_point(g, oc, targets, k)
+		if prof_on:
+			_prof("w_coast_point", t0)
 		if q.x < 0 or not _land_same(sim, q.x, q.y):
 			dry += 1
 			continue
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var got := _land_site(sim, q.x, q.y, LAND_RANDOM_R)
+		if prof_on:
+			_prof("w_site", t0)
 		var spot: Vector2i = got[0]
 		var f := _land_fail(sim, spot, homes, roads, ai)
 		if f < 0:
 			sites += 1
-			if targets.has(_water_body(sim, memo, spot, LAND_WATER_MAX_DIST)):
+			if prof_on:
+				t0 = Time.get_ticks_usec()
+			var wb := _water_body(sim, memo, spot, LAND_WATER_MAX_DIST)
+			if prof_on:
+				_prof("w_site_floods", t0)
+			if targets.has(wb):
 				return spot
 			continue
 		# _land_random's below-share fallback, kept only on a target sea (coasts count water against the share)
@@ -872,19 +920,29 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 					if first.x < 0:
 						first = Vector2i(x, y)
 					if sat == null:
+						var t0 := Time.get_ticks_usec() if prof_on else 0
 						sat = sim._forest_sat(cx, cy, box)
+						if prof_on:
+							_prof("site_forest_sat", t0)
 					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
 						var n := -1
 						if g2:
 							if tsat == null:
+								var t0 := Time.get_ticks_usec() if prof_on else 0
 								tsat = sim._temperate_sat(cx, cy, tbox)
+								if prof_on:
+									_prof("site_temperate_sat", t0)
 							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
 						var low: bool = g2 and not sim.land_share_ok(n)
 						if not low or n > fb_n:
 							if floods >= LAND_FLOODS_MAX:
 								return [Vector2i(-1, -1), first, fb, fb_n]
 							floods += 1
-							if sim._open_land(x, y, bad):
+							var t0 := Time.get_ticks_usec() if prof_on else 0
+							var open: bool = sim._open_land(x, y, bad)
+							if prof_on:
+								_prof("site_open_land", t0)
+							if open:
 								if not low:
 									return [Vector2i(x, y), first, fb, fb_n]
 								fb_n = n
