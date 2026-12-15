@@ -8,6 +8,8 @@ const Letters = preload("res://sim/letters.gd")
 const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
 const Player = preload("res://sim/player.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
 
 const TPS := 30.0            # sim ticks per second
 const WIND := 1.2            # a land route winds ~1.2x the straight (Chebyshev) distance
@@ -105,12 +107,9 @@ static func recipients(sim, me: int) -> Array:
 
 ## Why the letter cannot go now ("" = it can). The sim checks again when it applies (and says why in an event).
 static func check(sim, me: int, to: int, text: String, res: String, n: int) -> String:
-	if not player_ok(sim, me) or sim.players[me].colony == null:
-		return "No colony to send from."
-	if not player_ok(sim, to) or to == me:
-		return "Pick who the letter is for."
-	if bool(sim.players[to].defeated):
-		return "That colony is gone."
+	var b := _basic(sim, me, to)
+	if b != "":
+		return b
 	if Letters.clean(text) == "" and not has_gift(res, n):
 		return "Write something first."
 	var col = sim.players[me].colony
@@ -131,6 +130,67 @@ static func check(sim, me: int, to: int, text: String, res: String, n: int) -> S
 		if n > f:
 			return "Not enough %s: %d free in the public store." % [res_name(r), f]
 	return ""
+
+static func _basic(sim, me: int, to: int) -> String:
+	if not player_ok(sim, me) or sim.players[me].colony == null:
+		return "No colony to send from."
+	if not player_ok(sim, to) or to == me:
+		return "Pick who the letter is for."
+	if bool(sim.players[to].defeated):
+		return "That colony is gone."
+	return ""
+
+## v0.2.3 lane j2: why a letter by barge / ship / plane cannot go ("" = it can), in the sim's order and with the
+## sim's own words (Letters.*_text, the helpers apply_letter posts). `rc` = Transport.ship_letter_ok for the same
+## letter (R_THEIR_PORT: it goes on foot, and every foot refusal starts with Letters.their_port_text, as the sim's
+## does); `pts` = the polyline the letter would take (plane: AirRoute.route berth to berth) for the fuel.
+static func vessel_check(sim, me: int, to: int, mode: int, text: String, res: String, n: int, rc: int, pts: Array) -> String:
+	var b := _basic(sim, me, to)
+	if b != "":
+		return b
+	if rc == Lines.R_NO_PORT or rc == Lines.R_MODE:
+		return Letters.no_port_text(mode)
+	var m := mode
+	var sp := ""
+	if rc == Lines.R_THEIR_PORT:
+		sp = Letters.their_port_text(Letters.who(sim.players[to]), mode) + " "
+		m = DT.M_FOOT
+	elif rc != Lines.R_OK and rc != Lines.R_GIFT:
+		return Letters.route_text(rc, mode)
+	var col = sim.players[me].colony
+	var r := -1
+	if res != "" or n != 0:
+		if not Commands.GIFTABLE.has(res):
+			return sp + Letters.not_gift_text()
+		if n < 0 or n > Letters.gift_cap(m):
+			return (sp if m == DT.M_FOOT else "") + Letters.cap_text(m)
+		if n > 0:
+			r = Defs.res_index(res)
+	if Letters.clean(text) == "" and r < 0:
+		return sp + Letters.empty_text()
+	if m == DT.M_PLANE and r >= 0 and not DT.is_light(r):
+		return Letters.light_text()
+	if r >= 0:
+		var free := Letters.gift_free(col, r)
+		if free < n:
+			return sp + Letters.stock_text(res, n, free)
+	var lt = letters_of(sim)
+	if lt != null and lt.out_count(me) >= Letters.MAX_OUT:
+		return sp + Letters.couriers_text()
+	if colonists(col) <= 1:
+		return sp + Letters.colonists_text()
+	if not Letters.can_pick(col):
+		return sp + Letters.no_free_text()
+	if m == DT.M_PLANE:
+		var need := Letters.fuel_for(m, pts)
+		var have := Letters.fuel_have(col)
+		if have < need:
+			return Letters.fuel_text(need, have)
+	return ""
+
+## "The barge reaches Sam in about 3 min." from Transport.letter_ticks (ticks at TPS).
+static func vessel_travel_text(mode: int, who: String, ticks: int) -> String:
+	return "The %s reaches %s in %s." % [Letters.mode_word(mode), who, travel_text(float(ticks) / TPS)]
 
 ## C3: a letter has a gift when it names a GIFTABLE resource and n > 0. With a gift the text may be empty.
 static func has_gift(res: String, n: int) -> bool:

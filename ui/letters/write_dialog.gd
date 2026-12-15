@@ -9,6 +9,14 @@ extends CanvasLayer
 ## with route = CourierRoute.encode(keys), handed to `enq` (main._enq: the PLAYER command gets `by = me`). send()
 ## -> _send_now() is the ONLY Commands.letter call. Closing the dialog (and detach, via close) drops the Job.
 ## Built in the waypoint dialog's look (GamePanel, dim behind). Rebuilt only on open / an edit, never per frame.
+## v0.2.3 lane j2, "Send by": On foot / Barge / Ship / Plane (DT.M_*). A mode is on only when I own one of its ports
+## (DT.mode_ports; a greyed one's tooltip is the sim's Letters.no_port_text). Barge / ship plan the berth-to-berth
+## water route as soon as the mode is picked (a WaterRoute stepped STEP_US a frame from _process, "Finding a water
+## route to X...", Send off; dropped on close / detach / another pick), then Transport.ship_letter_ok pre-checks it and
+## the travel time comes from Transport.letter_ticks. A plane flies AirRoute.route(berth, berth) and shows
+## "Fuel: N (you have M)" (Letters.plane_fuel). A recipient with no port of the kind: the letter goes on foot (the
+## sim's their_port_text, then the courier road as on foot). Every refusal is LettersView.vessel_check: the sim's order
+## and the sim's own words (Letters.*_text). The gift amount is capped by Letters.gift_cap of the mode it really goes by.
 
 signal closed
 
@@ -20,6 +28,13 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const AirRoute = preload("res://sim/transport/air_route.gd")
+const Transport = preload("res://sim/transport/transport.gd")
+const WATER_ROUTE := "res://sim/transport/water_route.gd"
+const MODES := [DT.M_FOOT, DT.M_BARGE, DT.M_SHIP, DT.M_PLANE]
+const MODE_NAMES := ["On foot", "Barge", "Ship", "Plane"]
 
 const STEP_US := 2000         # one Job.step budget per frame (2 ms)
 
@@ -27,12 +42,17 @@ const BODY_ART := Vector2(286, 74)
 
 var root: Control
 var panel: PanelContainer
+var title_label: Label
 var to_pick: OptionButton
 var to_swatch: Panel
+var mode_pick: OptionButton
+var how_label: Label
+var fuel_label: Label
 var body: TextEdit
 var counter: Label
 var gift_pick: OptionButton
 var amount_row: HBoxContainer
+var gift_line: HBoxContainer      # second gift row: holds amount_row when the panel is too narrow for one row
 var minus_btn: Button
 var plus_btn: Button
 var amount_label: Label
@@ -58,6 +78,15 @@ var job_fn: Callable          # tests / shots: func(world, from: Vector2i, to: V
 var job_to := -1              # who the running Job routes to
 var route_error := ""         # "No land route to X's colony." until the recipient changes or the dialog reopens
 var jobs := 0                 # tests: road searches started
+var mode: int = DT.M_FOOT     # "Send by" (DT.M_*); foot on every open
+var plan = null               # the running water planner (WaterRoute, or a test stand-in: step(), done, reason, result)
+var plan_fn: Callable         # tests / QA: func(world, from, to, deep_ok, max_len) -> a planner-like object
+var plan_key := ""            # "mode:to:berth:berth" the plan (running or finished) is for
+var plan_pts: Array = []      # the finished water route (Vector2i, my berth .. their berth); [] = none
+var plan_rc := 0              # the finished plan's reason (WaterRoute R_* 1..5 = Lines.R_*), 0 = found
+var plans := 0                # tests: water plans started
+var _rc_key := ""             # vessel_state: the ship_letter_ok result cached for this key
+var _rc_val := 0
 
 func _init() -> void:
 	layer = 12
@@ -83,8 +112,10 @@ func _init() -> void:
 	var col := EUI.vbox(panel, 5)
 
 	var top := EUI.hbox(col, 4)
-	EUI.label(top, "Write a letter", 2)
-	EUI.spacer(top)
+	title_label = EUI.label(top, "Write a letter", 2)
+	title_label.name = "Title"
+	title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART    # phones: wraps, never pushes the panel wider
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	EUI.label(top, "Esc cancel", 1).modulate = Color(1, 1, 1, 0.6)
 
 	var to_row := EUI.hbox(col, 4)
@@ -95,10 +126,27 @@ func _init() -> void:
 	to_pick.name = "To"
 	to_pick.focus_mode = Control.FOCUS_NONE
 	to_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	to_pick.clip_text = true            # its width follows the panel, not the longest item
+	to_pick.fit_to_longest_item = false
 	GameTheme.set_font(to_pick, 1)
 	GameTheme.set_min(to_pick, Vector2(0, 15))
 	to_pick.item_selected.connect(func(i): pick_to(int(_pids[i]) if i >= 0 and i < _pids.size() else -1))
 	to_row.add_child(to_pick)
+
+	var by_row := EUI.hbox(col, 4)
+	EUI.cell(by_row, "By", 34)
+	mode_pick = OptionButton.new()
+	mode_pick.name = "SendBy"
+	mode_pick.focus_mode = Control.FOCUS_NONE
+	mode_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mode_pick.clip_text = true            # its width follows the panel, not the longest item
+	mode_pick.fit_to_longest_item = false
+	GameTheme.set_font(mode_pick, 1)
+	GameTheme.set_min(mode_pick, Vector2(0, 15))
+	for i in MODES.size():
+		mode_pick.add_item(MODE_NAMES[i], MODES[i])
+	mode_pick.item_selected.connect(func(i): pick_mode(int(MODES[i]) if i >= 0 and i < MODES.size() else DT.M_FOOT))
+	by_row.add_child(mode_pick)
 
 	body = TextEdit.new()
 	body.name = "Body"
@@ -111,8 +159,10 @@ func _init() -> void:
 	body.gui_input.connect(_on_body_input)
 	col.add_child(body)
 	var crow := EUI.hbox(col, 4)
-	EUI.note(crow, "Plain text. A courier walks it over.")
-	EUI.spacer(crow)
+	how_label = EUI.note(crow, "Plain text. A courier walks it over.")
+	how_label.name = "How"
+	how_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	how_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	counter = EUI.label(crow, "0/%d" % Letters.MAX_TEXT)
 	counter.name = "Counter"
 
@@ -122,6 +172,8 @@ func _init() -> void:
 	gift_pick.name = "Gift"
 	gift_pick.focus_mode = Control.FOCUS_NONE
 	gift_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gift_pick.clip_text = true            # its width follows the panel, not the longest item
+	gift_pick.fit_to_longest_item = false
 	GameTheme.set_font(gift_pick, 1)
 	GameTheme.set_min(gift_pick, Vector2(0, 15))
 	gift_pick.item_selected.connect(func(i): pick_gift(String(_gifts[i - 1][0]) if i >= 1 and i <= _gifts.size() else ""))
@@ -139,9 +191,17 @@ func _init() -> void:
 	GameTheme.set_min(plus_btn, Vector2(15, 15))
 	plus_btn.pressed.connect(func(): set_amount(amount + 1))
 	amount_max_label = EUI.note(amount_row, "")
+	gift_line = EUI.hbox(col, 4)
+	gift_line.name = "GiftLine"
+	EUI.cell(gift_line, "", 34)
+	gift_line.visible = false
 
 	travel_label = EUI.note(col, "")
 	travel_label.name = "Travel"
+	travel_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(travel_label, Vector2(BODY_ART.x, 0))
+	fuel_label = EUI.note(col, "")
+	fuel_label.name = "Fuel"
 	reason_label = EUI.label(col, "")
 	reason_label.name = "Reason"
 	reason_label.add_theme_color_override(&"font_color", EUI.BAD)
@@ -159,11 +219,12 @@ func _init() -> void:
 	GameTheme.set_min(send_btn, Vector2(50, 17))
 	send_btn.pressed.connect(send)
 	root.visible = false
+	root.resized.connect(_fit_width)
 	set_process(false)
 
 ## Godot turns processing on at READY for any script with _process: off again until a Job runs (zero idle cost).
 func _ready() -> void:
-	set_process(job != null)
+	set_process(job != null or plan != null)
 
 # --- Public API ------------------------------------------------------------------------
 
@@ -175,10 +236,13 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 	enq = p_enq
 	_open = true
 	_drop_job()
+	_drop_plan()
 	route_error = ""
 	body.text = ""
 	res = ""
 	amount = 0
+	mode = DT.M_FOOT
+	_fit_width()
 	_fill_to(p_to)
 	_fill_gifts()
 	_refresh()
@@ -188,6 +252,7 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 
 func close() -> void:
 	_drop_job()
+	_drop_plan()
 	if not _open:
 		return
 	_open = false
@@ -207,21 +272,77 @@ func pick_to(pid: int) -> void:
 	to = pid
 	_refresh()
 
+## "Send by" (DT.M_*). Picking a mode the sim would refuse still shows why (the item is greyed with the same why).
+## A gift over the new mode's cap is kept (the sim's cap text says so; "-" brings it down), never cut silently.
+func pick_mode(m: int) -> void:
+	if m != mode:
+		_drop_job()
+		route_error = ""
+	mode = m
+	_refresh()
+
 func pick_gift(id: String) -> void:
 	res = id
-	var mx := LettersView.gift_max(_colony(), res)
+	var mx := gift_max()
 	amount = mini(maxi(amount, 1), mx) if res != "" else 0
 	_refresh()
 
 func set_amount(n: int) -> void:
 	if res == "":
 		return
-	amount = clampi(n, 1, maxi(1, LettersView.gift_max(_colony(), res)))
+	amount = clampi(n, 1, maxi(1, gift_max()))
 	_refresh()
 
-## The inline reason the letter can't go ("" = it can).
+## The most of the picked gift this letter can carry: the cap of the mode it really goes by (on foot when they have
+## no port of the kind) and the free public stock.
+func gift_max() -> int:
+	if res == "":
+		return 0
+	return mini(Letters.gift_cap(_eff_mode()), LettersView.free_stock(_colony(), Defs.res_index(res)))
+
+## The inline reason the letter can't go ("" = it can). On foot: LettersView.check (unchanged); by vessel:
+## LettersView.vessel_check, the sim's order and words; while the water route is planned it is checked as if found.
 func reason() -> String:
-	return LettersView.check(sim, me, to, body.text, res, amount)
+	if mode == DT.M_FOOT:
+		return LettersView.check(sim, me, to, body.text, res, amount)
+	var vs := vessel_state()
+	return LettersView.vessel_check(sim, me, to, mode, body.text, res, _gift_n(), int(vs.rc), vs.pts)
+
+## The vessel letter as the sim would see it now: {rc: Transport.ship_letter_ok, pts: the polyline it would take
+## (plane: AirRoute.route; water: the planned route), pending: the water route is still being found}.
+func vessel_state(fresh := false) -> Dictionary:
+	var out := {"rc": Lines.R_OK, "pts": [], "pending": false}
+	if mode == DT.M_FOOT or sim == null:
+		return out
+	var tr = sim.get("transport")
+	if tr == null:
+		out.rc = Lines.R_NO_PORT
+		return out
+	var pp := _port_pair()
+	var pts: Array = []
+	if pp[0] != 0 and pp[1] != 0:
+		if mode == DT.M_PLANE:
+			pts = AirRoute.route(tr.port(pp[0]).berth, tr.port(pp[1]).berth)
+		elif plan == null and plan_key == _key_for(pp) and plan_rc == Lines.R_OK:
+			pts = plan_pts
+	# ship_letter_ok validates the whole water route: once per (letter, ports, route), not on every keystroke
+	var ck := "%d|%d|%d|%d|%d|%s|%d" % [me, to, mode, _gift_n(), int(tr.version), plan_key, pts.size()]
+	if ck != _rc_key or fresh:
+		_rc_key = ck
+		_rc_val = int(tr.ship_letter_ok(sim, me, to, mode, _gift_n(), pts))
+	var rc := _rc_val
+	if rc == Lines.R_TAMPERED and mode != DT.M_PLANE and pts.is_empty():
+		if plan != null or plan_key != _key_for(pp):
+			out.pending = true
+			rc = Lines.R_OK
+		elif plan_rc != Lines.R_OK:
+			rc = plan_rc
+	out.rc = rc
+	out.pts = pts
+	return out
+
+func is_planning() -> bool:
+	return plan != null
 
 func is_routing() -> bool:
 	return job != null
@@ -232,6 +353,14 @@ func send() -> void:
 	if not _open or job != null or route_error != "" or reason() != "":
 		_refresh()
 		return
+	if mode != DT.M_FOOT:
+		var vs := vessel_state(true)
+		if bool(vs.pending):
+			_refresh()
+			return
+		if int(vs.rc) != Lines.R_THEIR_PORT:    # by vessel: no road to find (their side has a port)
+			_send_now("")
+			return
 	var a := _home_of(me)
 	var b := _home_of(to)
 	job_to = to
@@ -243,10 +372,19 @@ func send() -> void:
 	set_process(job != null)
 	_refresh()
 
-## One Job step per frame while a road search runs (processing is off otherwise).
+## One Job step per frame while a road search or a water plan runs (processing is off otherwise).
 func _process(_dt: float) -> void:
+	if plan != null:
+		if bool(plan.step(STEP_US)):
+			plan_rc = int(plan.reason)
+			plan_pts = (plan.result as Array).duplicate() if plan_rc == Lines.R_OK else []
+			if plan_rc == Lines.R_OK and plan_pts.size() < 2:
+				plan_rc = Lines.R_NO_WATER
+			plan = null
+			set_process(job != null)
+			_refresh()
 	if job == null:
-		set_process(false)
+		set_process(plan != null)
 		return
 	var fin: bool = bool(job.step(STEP_US))
 	if not fin:
@@ -261,6 +399,8 @@ func _process(_dt: float) -> void:
 	var route: String = CourierRoute.encode(keys) if keys.size() >= 2 else ""
 	if route == "":
 		route_error = LettersView.no_route_text(LettersView.name_of(sim, tgt, roster), why if why != CourierRoute.R_OK else CourierRoute.R_NONE)
+		if mode != DT.M_FOOT:    # their side has no port: the sim says that first, then why the road failed
+			route_error = Letters.their_port_text(Letters.who(sim.players[tgt]), mode) + " " + Letters.no_land_text(Letters.who(sim.players[tgt]))
 		_refresh()
 		return
 	_send_now(route)
@@ -270,9 +410,16 @@ func _send_now(route: String) -> void:
 	if not _open or reason() != "":
 		_refresh()
 		return
-	var gift_n: int = amount if res != "" else 0
-	var cmd: Dictionary = Commands.letter(int(sim.tick), to, Letters.clean(body.text), res, gift_n)
-	cmd["route"] = route          # C1/C2: Commands.letter(..., route) puts the same key; set here so either signature works
+	var gift_n := _gift_n()
+	var pts: Array = []
+	if mode == DT.M_BARGE or mode == DT.M_SHIP:
+		var vs := vessel_state(true)
+		if bool(vs.pending):
+			_refresh()
+			return
+		pts = vs.pts            # [] when their side has no port (it walks: the route above)
+	# v0.2.3: mode and the water polyline (planes: none, the sim flies berth to berth); a foot letter is the old dict.
+	var cmd: Dictionary = Commands.letter(int(sim.tick), to, Letters.clean(body.text), res, gift_n, route, mode, pts)
 	sends += 1
 	if enq.is_valid():
 		enq.call(cmd)
@@ -281,13 +428,101 @@ func _send_now(route: String) -> void:
 func _drop_job() -> void:
 	job = null
 	job_to = -1
-	set_process(false)
+	set_process(plan != null)
+
+func _drop_plan() -> void:
+	plan = null
+	plan_key = ""
+	plan_pts = []
+	plan_rc = Lines.R_OK
+	set_process(job != null)
+
+func _gift_n() -> int:
+	return amount if res != "" else 0
+
+## The mode the letter really goes by: foot when their side has no port of the kind (the sim walks it).
+func _eff_mode() -> int:
+	if mode == DT.M_FOOT or sim == null or sim.get("transport") == null:
+		return mode
+	var pp := _port_pair()
+	return DT.M_FOOT if pp[0] != 0 and pp[1] == 0 else mode
+
+## [my port id, their port id] for the mode (Transport._first_port, the port the sim picks; 0 = none).
+func _port_pair() -> Array:
+	var tr = sim.get("transport") if sim != null else null
+	if tr == null or mode == DT.M_FOOT:
+		return [0, 0]
+	var kinds := DT.mode_ports(mode)
+	return [int(tr._first_port(me, kinds)), int(tr._first_port(to, kinds)) if to >= 0 else 0]
+
+func _key_for(pp: Array) -> String:
+	if pp[0] == 0 or pp[1] == 0:
+		return ""
+	var tr = sim.transport
+	return "%d:%d:%s:%s" % [mode, to, tr.port(pp[0]).berth, tr.port(pp[1]).berth]
+
+## Start (or keep) the water plan for the picked barge / ship letter; drop it for any other state.
+func _sync_plan() -> void:
+	if not _open or (mode != DT.M_BARGE and mode != DT.M_SHIP):
+		if plan_key != "":
+			_drop_plan()
+		return
+	var pp := _port_pair()
+	var key := _key_for(pp)
+	if key == plan_key:
+		return
+	_drop_plan()
+	if key == "":
+		return
+	plan_key = key
+	var a: Vector2i = sim.transport.port(pp[0]).berth
+	var b: Vector2i = sim.transport.port(pp[1]).berth
+	var vd := DT.vdef(int(DT.MODE_VESSEL[mode]))
+	plans += 1
+	if plan_fn.is_valid():
+		plan = plan_fn.call(sim.world, a, b, bool(vd.get("deep", false)), int(vd.get("range", 0)))
+	else:
+		plan = load(WATER_ROUTE).new(sim.world, a, b, bool(vd.get("deep", false)), int(vd.get("range", 0)))
+	set_process(true)
+
+## Greys out each mode whose port I don't own (tooltip: the sim's words) and keeps the picker on `mode`.
+func _fill_modes() -> void:
+	var tr = sim.get("transport") if sim != null else null
+	for i in MODES.size():
+		var m: int = MODES[i]
+		var has := m == DT.M_FOOT or (tr != null and int(tr._first_port(me, DT.mode_ports(m))) != 0)
+		mode_pick.set_item_disabled(i, not has)
+		mode_pick.set_item_tooltip(i, "" if has else Letters.no_port_text(m))
+	var mi := MODES.find(mode)
+	if mode_pick.selected != mi:
+		mode_pick.select(mi)
 
 func _home_of(pid: int) -> Vector2i:
 	if not LettersView.player_ok(sim, pid) or sim.players[pid].colony == null:
 		return Vector2i.ZERO
 	var h: Vector2i = sim.players[pid].colony.home
 	return h
+
+## The body / travel / reason width in art px: BODY_ART.x, or less when the viewport is narrower than that at the
+## current scale (a 393x852 phone is scale 2: 196 art px across). Desktop and 320x568 keep BODY_ART.x.
+func _fit_width() -> void:
+	if not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var sc := GameTheme.scale_for(vp)
+	var sb := panel.get_theme_stylebox(&"panel")
+	var edge := (sb.get_minimum_size().x if sb != null else 0.0) + 8.0 * sc
+	var w := clampf(floorf((vp.x - edge) / sc), 120.0, BODY_ART.x)
+	GameTheme.set_min(body, Vector2(w, BODY_ART.y))
+	GameTheme.set_min(travel_label, Vector2(w, 0))
+	GameTheme.set_min(reason_label, Vector2(w, 0))
+	# Narrower than BODY_ART (a 393x852 phone): the amount buttons go on their own line so the gift name stays readable.
+	var narrow := w < BODY_ART.x
+	if narrow and amount_row.get_parent() != gift_line:
+		amount_row.reparent(gift_line, false)
+	elif not narrow and amount_row.get_parent() == gift_line:
+		amount_row.reparent(gift_pick.get_parent(), false)
+	gift_line.visible = narrow
 
 ## Keys main forwards while the dialog is up and the body box is not focused: everything is swallowed.
 func key(_k: Key) -> bool:
@@ -316,6 +551,8 @@ func _fill_gifts() -> void:
 	gift_pick.select(0)
 
 func _refresh() -> void:
+	_sync_plan()
+	_fill_modes()
 	var n := body.text.length()
 	counter.text = "%d/%d" % [n, Letters.MAX_TEXT]
 	counter.add_theme_color_override(&"font_color", EUI.BAD if n >= Letters.MAX_TEXT else EUI.MUTED)
@@ -331,20 +568,42 @@ func _refresh() -> void:
 	if gift_pick.selected != gi and gi < gift_pick.item_count:
 		gift_pick.select(gi)
 	minus_btn.disabled = not gifting or amount <= 1
-	var mx := LettersView.gift_max(_colony(), res)
+	var mx := gift_max()
 	plus_btn.disabled = not gifting or amount >= mx
 	amount_row.modulate.a = 1.0 if gifting else 0.45
 	amount_label.text = str(amount) if gifting else "-"
 	amount_max_label.text = "of %d" % mx if gifting else ""
-	travel_label.visible = route_error == ""    # no road: the red why says it all; never promise an arrival time
-	if to >= 0:
-		var d := LettersView.home_dist(sim, me, to)
-		travel_label.text = "The courier reaches %s in %s." % [LettersView.name_of(sim, to, roster), LettersView.travel_text(LettersView.travel_secs(d))]
-	else:
+	var vs := vessel_state()
+	var rc := int(vs.rc)
+	var walks := mode == DT.M_FOOT or rc == Lines.R_THEIR_PORT
+	how_label.text = "Plain text. A courier walks it over." if walks else "Plain text. A courier takes it by %s." % Letters.mode_word(mode)
+	# no road / no port / no water route: the red why says it all; never promise an arrival time
+	travel_label.visible = route_error == "" and not bool(vs.pending) and (rc == Lines.R_OK or rc == Lines.R_GIFT or rc == Lines.R_THEIR_PORT)
+	var who := LettersView.name_of(sim, to, roster)
+	if to < 0:
 		travel_label.text = "No other colony to write to yet."
+	elif walks:
+		var d := LettersView.home_dist(sim, me, to)
+		travel_label.text = "The courier reaches %s in %s." % [who, LettersView.travel_text(LettersView.travel_secs(d))]
+		if rc == Lines.R_THEIR_PORT:   # the sim's words: it goes on foot (and it may still go)
+			travel_label.text = Letters.their_port_text(Letters.who(sim.players[to]), mode) + " " + travel_label.text
+	else:
+		var pts: Array = vs.pts
+		travel_label.text = LettersView.vessel_travel_text(mode, who, Transport.letter_ticks(mode, pts)) if pts.size() >= 2 else ""
+	var flying := mode == DT.M_PLANE and rc != Lines.R_THEIR_PORT and (vs.pts as Array).size() >= 2
+	fuel_label.visible = flying
+	if flying:
+		var need := Letters.fuel_for(mode, vs.pts)
+		var have := Letters.fuel_have(_colony())
+		fuel_label.text = "Fuel: %d (you have %d)" % [need, have]
+		fuel_label.add_theme_color_override(&"font_color", EUI.BAD if have < need else EUI.MUTED)
 	var why := reason()
-	var quiet := why == "Write something first."   # the normal starting state: say it quietly, not in red
-	if why == "" and job != null:
+	# the normal starting state: say it quietly, not in red
+	var quiet := why == "Write something first." or why.ends_with(Letters.empty_text())
+	if bool(vs.pending) and (why == "" or quiet):
+		why = water_finding_text(who)
+		quiet = true
+	elif why == "" and job != null:
 		why = LettersView.finding_text(LettersView.name_of(sim, job_to, roster))
 		quiet = true
 	elif why == "" and route_error != "":
@@ -353,6 +612,10 @@ func _refresh() -> void:
 	reason_label.add_theme_color_override(&"font_color", EUI.MUTED if quiet else EUI.BAD)
 	send_btn.disabled = why != ""
 	send_btn.tooltip_text = why
+
+## Shown while the barge / ship route is planned (Send off).
+static func water_finding_text(who: String) -> String:
+	return "Finding a water route to %s..." % who
 
 func _on_text() -> void:
 	if body.text.length() > Letters.MAX_TEXT:
