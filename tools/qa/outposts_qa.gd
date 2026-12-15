@@ -1,0 +1,505 @@
+extends SceneTree
+## Lane v023-outui: outposts UI driven through the REAL controls in the running game (main.tscn).
+## The player's path: borders round every home square / claim (game/border_layer.gd), the hover note over another
+## player's land, Build mode (the dock), a real click on the "Outpost" row, the mouse moved over a valid and an invalid
+## spot (the claim ring green / red, the sim's reason as the ghost text), a real click places it, the site finished
+## (colony.debug_complete), then a real click on a woodcutter-type row and a real click inside the new claim.
+## Nothing here sends a place command itself; colony.placement_error stays the only judge.
+##
+## One seeded world: me at home h0, a second player "Rival" landed ~2 home squares east (sim.add_player).
+##   own       my home square border drawn (rings / segments), shot.
+##   rival     before I explore its land: no hover note; after (explore.reveal_disc): ring drawn and the hover reads
+##             "<Rival>'s land", shot. Borders on vs off frame time (OUTPOSTS FPS line), idle frames never rebuild.
+##   ghost     (needs the core lane's "outpost" row) green ring + no reason on a valid spot, red ring + the sim's
+##             reason on an invalid one, shots; the UI verdict == my_placement_error every time.
+##   place     real click -> one outpost site; finished -> a claim; the panel shows "At outpost:" and porters, shot.
+##   inside    a woodcutter-type kind placed inside the claim, outside the home square, by a real click, shot.
+##
+##   godot --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/outposts_qa.gd --no-title -- --out=shots --tag=1280x720
+## Output: "OUTPOSTS ROW PASS|FAIL|SKIP|INFO | case | what | got", "OUTPOSTS SHOT", "OUTPOSTS FPS ...", then
+## "OUTPOSTS SUMMARY res=<tag> pass=N fail=M skip=K errors=E shots=S". Exit 0 when fail == 0 and errors == 0.
+## SKIP rows are the cases that need the core lane (sim/outposts.gd bodies, the defs row); they are listed, never hidden.
+
+const Defs = preload("res://sim/defs.gd")
+const SimS = preload("res://sim/sim.gd")
+const Outposts = preload("res://sim/outposts.gd")
+const MeView = preload("res://game/me_view.gd")
+
+const SEED := 4242
+const SETTLE_S := 0.7                    # > border_layer.CHECK_S (0.5 s): the signature has been re-checked
+const R := Defs.COLONY_RADIUS
+const FPS_FRAMES := 150
+const IN_CLAIM_KINDS := ["woodcutter", "quarry", "farm", "fisher", "hunter", "mine", "storage"]
+
+class Errs extends Logger:
+	var count := 0
+	func _log_error(_f: String, file: String, line: int, code: String, why: String, _e: bool, kind: int,
+			_bt: Array[ScriptBacktrace]) -> void:
+		if kind == ERROR_TYPE_ERROR or kind == ERROR_TYPE_SCRIPT:
+			count += 1
+			print("OUTPOSTS error: %s:%d: %s" % [file, line, why if why != "" else code])
+
+var main
+var s
+var c
+var bl
+var out := "shots"
+var tag := "x"
+var errs := Errs.new()
+var counts := {"PASS": 0, "FAIL": 0, "SKIP": 0}
+var nshot := 0
+var h0 := Vector2i.ZERO
+var rival_home := Vector2i(-1, -1)
+
+func _initialize() -> void:
+	OS.add_logger(errs)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.substr(6)
+		elif a.begins_with("--tag="):
+			tag = a.substr(6)
+	DirAccess.make_dir_recursive_absolute(out)
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	_run.call_deferred()
+
+# --- Plumbing -----------------------------------------------------------------------------------------------------
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+func settle() -> void:
+	await _frames(2)
+	await create_timer(SETTLE_S).timeout
+	await _frames(2)
+
+func run_ticks(n: int) -> void:
+	for i in n:
+		s.step()
+
+func row(v: String, where: String, what: String, got: String) -> void:
+	if counts.has(v):
+		counts[v] = int(counts[v]) + 1
+	print("OUTPOSTS ROW %s | %s | %s | %s" % [v, where, what, got.replace("\n", " / ")])
+
+func ok(where: String, what: String, cond: bool, got: String) -> bool:
+	row("PASS" if cond else "FAIL", where, what, got)
+	return cond
+
+func shot(name: String) -> void:
+	await _frames(3)
+	var img: Image = root.get_texture().get_image()
+	nshot += 1
+	var p := out.path_join("outposts_%02d_%s_%s.png" % [nshot, name, tag])
+	img.save_png(p)
+	print("OUTPOSTS SHOT %s %s" % [p, img.get_size()])
+
+func press(b) -> String:
+	if b == null:
+		return "missing"
+	if not b.is_visible_in_tree():
+		return "hidden"
+	if b.disabled:
+		return "disabled"
+	b.pressed.emit()
+	return ""
+
+func _mouse_move(at: Vector2) -> void:
+	main.mouse_override = at
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	root.push_input(mv, true)
+	await process_frame
+
+func _mouse_button(at: Vector2, down: bool, btn := MOUSE_BUTTON_LEFT) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = btn
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	e.button_mask = (MOUSE_BUTTON_MASK_LEFT if btn == MOUSE_BUTTON_LEFT else 0) if down else 0
+	root.push_input(e, true)
+	await process_frame
+
+func _wheel_down(at: Vector2) -> void:
+	main.mouse_override = at
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		e.pressed = down
+		e.factor = 1.0
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
+	await process_frame
+
+## A real left click at a screen point.
+func click_at(at: Vector2) -> void:
+	await _mouse_move(at)
+	await _mouse_button(at, true)
+	await _mouse_button(at, false)
+
+func click(cn: Control) -> void:
+	await click_at(cn.get_global_transform_with_canvas() * (cn.size * 0.5))
+
+func tile_at(dx: int, dy: int) -> Vector2i:
+	return Vector2i(Defs.wrap_x(h0.x + dx), h0.y + dy)
+
+func dist_home(t: Vector2i) -> int:
+	return Defs.tile_dist(Vector2i(posmod(t.x, Defs.WORLD_W), t.y), h0)
+
+## The hero (and so the normal camera) on tile t.
+func look_at_tile(t: Vector2i) -> void:
+	var hx := t.x * Defs.SUB + Defs.SUB / 2
+	var hy := t.y * Defs.SUB + Defs.SUB / 2
+	s.hero_x = hx; s.prev_x = hx; s.hero_y = hy; s.prev_y = hy
+
+## The build-mode free camera centred on tile t (unwrapped world px next to the hero).
+func cam_to(t: Vector2i) -> void:
+	var hx: float = float(s.hero_x) / float(Defs.SUB) * Defs.TILE_PX
+	var tx: float = (float(t.x) + 0.5) * Defs.TILE_PX
+	var wpx := float(Defs.WORLD_W * Defs.TILE_PX)
+	tx = hx + (fposmod(tx - hx + wpx * 0.5, wpx) - wpx * 0.5)
+	main.build_mode._cx = tx
+	main.build_mode._cy = (float(t.y) + 0.5) * Defs.TILE_PX
+
+## Screen point under which the ghost of `kind` covers top-left tile t (the footprint is centred on the cursor).
+func ghost_point(kind: String, t: Vector2i) -> Vector2:
+	var sz: Vector2i = Defs.bdef(kind).size
+	return main.tile_to_screen(t) + Vector2(sz - Vector2i.ONE) * Defs.TILE_PX * float(main.zoom) * 0.5
+
+func tip_text() -> String:
+	var h = main.hud_colony
+	if h == null or h.tip == null or not h._tip_box.visible:
+		return ""
+	return String(h.tip.text)
+
+func rings_of(who: String, id: int) -> Array:
+	var r: Array = []
+	for g in bl.rings:
+		if String(g.who) == who and int(g.id) == id:
+			r.append(g)
+	return r
+
+func has_kind(kind: String) -> bool:
+	return Defs.has_kind(kind)
+
+func unlock_kind(kind: String) -> void:
+	if c.tech.kind_unlocked(kind):
+		return
+	for n in c.tech.NODES:
+		if n.kinds.has(kind):
+			c.tech.done[n.id] = true
+	var bd: Dictionary = Defs.bdef(kind)
+	if String(bd.get("tech", "")) != "":
+		c.tech.done[String(bd.tech)] = true
+
+## Brings the dock row of `kind` into the list's view with real wheel notches and clicks it. "" = held.
+func pick_row(kind: String) -> String:
+	var dock = main.build_mode.dock
+	var rw = dock.find_child("Row_" + kind, true, false) if dock != null else null
+	if rw == null or not rw.is_visible_in_tree():
+		return "no visible Row_%s in the Build dock" % kind
+	if dock.is_locked(kind):
+		return "the %s row is locked" % kind
+	var over: Vector2 = dock.scroll.get_global_rect().get_center()
+	var notches := 0
+	while not dock.scroll.get_global_rect().encloses(rw.get_global_rect()) and notches < 80:
+		await _wheel_down(over)
+		notches += 1
+	await settle()
+	await click(rw)
+	await settle()
+	if String(main.build_kind) != kind:
+		return "build_kind='%s' after a real click on Row_%s (%d wheel notches)" % [main.build_kind, kind, notches]
+	return ""
+
+# --- World --------------------------------------------------------------------------------------------------------
+
+func build_world() -> void:
+	s = SimS.new()
+	s.new_game(SEED)
+	s.players[0].name = "Owen"
+	c = s.players[0].colony
+	h0 = c.home
+	for r in c.stock.size():
+		c.stock[r] += 600
+	c.tech.done["roads"] = true
+	# The rival lands just past two home squares east, on the first passable tile found.
+	for dx in range(2 * R + 12, 2 * R + 40):
+		for dy in [0, -4, 4, -8, 8, -12, 12]:
+			var t := tile_at(dx, dy)
+			if Defs.is_passable(s.world.tile(t.x, t.y)):
+				rival_home = t
+				break
+		if rival_home.x >= 0:
+			break
+	var p = s.add_player("Rival", "", 3, rival_home) if rival_home.x >= 0 else null
+	if p != null:
+		rival_home = p.colony.home
+	row("INFO", "world", "seed / homes", "seed=%d me=%s rival=%s players=%d" % [SEED, h0, rival_home, s.players.size()])
+
+# --- Cases --------------------------------------------------------------------------------------------------------
+
+func case_own() -> void:
+	look_at_tile(tile_at(R - 8, 0))
+	await settle()
+	var own := rings_of("p", 0)
+	ok("own", "my home square ring built", own.size() == 1 and bool(own[0].square) and int(own[0].r) == R,
+		"rings=%s segments=%d" % [str(own), bl.segments])
+	ok("own", "segments drawn near my east border", bl.segments > 0, "segments=%d rebuilds=%d" % [bl.segments, bl.rebuilds])
+	ok("own", "no hover note over my own land outside Build mode", not bl.hover_shown() and bl.hover_text() == "",
+		"shown=%s text='%s'" % [bl.hover_shown(), bl.hover_text()])
+	await shot("own_border")
+
+func case_rival() -> void:
+	if s.players.size() < 2:
+		row("FAIL", "rival", "second player landed", "add_player returned null at %s" % rival_home)
+		return
+	var mid := Vector2i(Defs.wrap_x(h0.x + (Defs.wrap_dx(rival_home.x, h0.x)) / 2), h0.y)
+	look_at_tile(mid)
+	await settle()
+	var probe := Vector2i(Defs.wrap_x(rival_home.x - R + 3), h0.y)        # just inside the rival's west border
+	var ex = s.players[0].explore
+	main.mouse_override = main.tile_to_screen(probe)
+	await settle()
+	var label := "%s's land" % MeView.label(s, 1)
+	if not ex.is_explored(probe.x, probe.y):
+		ok("rival", "unexplored land: no hover note", bl.hover_text() == "" and not bl.hover_shown(),
+			"text='%s'" % bl.hover_text())
+		await shot("rival_unexplored")
+	else:
+		row("INFO", "rival", "probe tile already explored at start", str(probe))
+	ex.reveal_disc(s.world, rival_home.x, rival_home.y, R + 24)
+	await settle()
+	await settle()
+	var rv := rings_of("p", 1)
+	ok("rival", "rival's home ring built", rv.size() == 1 and bool(rv[0].square), "rings=%s" % str(rv))
+	ok("rival", "hover over the rival's land", bl.hover_text() == label and bl.hover_shown(),
+		"text='%s' want '%s' shown=%s" % [bl.hover_text(), label, bl.hover_shown()])
+	ok("rival", "hover note on screen", root.get_visible_rect().encloses(bl.hover_rect()), "rect=%s" % bl.hover_rect())
+	await shot("rival_border_hover")
+	# Idle: no camera move, no claim change -> no rebuild.
+	var rb: int = bl.rebuilds
+	await _frames(90)
+	ok("rival", "90 idle frames: no rebuild", bl.rebuilds == rb, "rebuilds %d -> %d" % [rb, bl.rebuilds])
+	await fps_pass()
+
+## Borders on vs off, same view, alternating twice (frame wall time and the engine's process time).
+func fps_pass() -> void:
+	var vs := DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var mf := Engine.max_fps
+	Engine.max_fps = 0
+	var res := {true: [0.0, 0.0, 0], false: [0.0, 0.0, 0]}
+	for rep in 2:
+		for on in [true, false]:
+			bl.enabled = on
+			await _frames(20)
+			var t0 := Time.get_ticks_usec()
+			var proc := 0.0
+			for i in FPS_FRAMES:
+				await process_frame
+				proc += Performance.get_monitor(Performance.TIME_PROCESS)
+			var dt := float(Time.get_ticks_usec() - t0) / 1000.0
+			res[on][0] += dt
+			res[on][1] += proc * 1000.0
+			res[on][2] += FPS_FRAMES
+	bl.enabled = true
+	# One forced rebuild, timed (the cost of a claim change / a camera leaving the covered area).
+	bl.reset()
+	var t1 := Time.get_ticks_usec()
+	bl.update_view(main.camera.position.x + main.chunks.origin_x, main.camera.position.y + main.chunks.origin_y,
+		root.get_visible_rect().size, 0.0)
+	var rebuild_ms := float(Time.get_ticks_usec() - t1) / 1000.0
+	Engine.max_fps = mf
+	DisplayServer.window_set_vsync_mode(vs)
+	var on_ms: float = res[true][0] / res[true][2]
+	var off_ms: float = res[false][0] / res[false][2]
+	print("OUTPOSTS FPS res=%s borders_on=%.2fms (%.1f fps, process %.3fms) borders_off=%.2fms (%.1f fps, process %.3fms) rebuild=%.3fms segments=%d" % [
+		tag, on_ms, 1000.0 / maxf(on_ms, 0.001), res[true][1] / res[true][2], off_ms, 1000.0 / maxf(off_ms, 0.001),
+		res[false][1] / res[false][2], rebuild_ms, bl.segments])
+	row("INFO", "fps", "borders on vs off", "on %.2f ms, off %.2f ms, rebuild %.3f ms" % [on_ms, off_ms, rebuild_ms])
+
+func case_outpost() -> void:
+	if not has_kind(Outposts.KIND):
+		row("SKIP", "ghost", "outpost ghost / place / build inside a claim", "core not final: no '%s' row in Defs" % Outposts.KIND)
+		return
+	unlock_kind(Outposts.KIND)
+	main.mouse_override = root.get_visible_rect().size * 0.5
+	look_at_tile(tile_at(-(R - 10), 0))
+	main._set_zoom(0.75)
+	await settle()
+	main.build_mode.enter()
+	await settle()
+	main._set_zoom(0.75)
+	var why := await pick_row(Outposts.KIND)
+	if not ok("ghost", "a real click on the Outpost row holds it", why == "", why):
+		return
+	# A valid spot: walk west out of the home square until the sim says yes; an invalid one: inside the home square.
+	var good := Vector2i(-1, -1)
+	for d in range(R + 1, R + 120):
+		for dy in [0, -6, 6, -12, 12]:
+			var t := tile_at(-d, dy)
+			if main.my_placement_error(Outposts.KIND, t.x, t.y) == "":
+				good = t
+				break
+		if good.x >= 0:
+			break
+	if not ok("ghost", "a valid outpost spot west of home", good.x >= 0, "none in %d..%d tiles" % [R + 1, R + 120]):
+		return
+	var bad := tile_at(-(R - 6), 0)
+	var bad_err: String = main.my_placement_error(Outposts.KIND, bad.x, bad.y)
+	if bad_err == "":
+		bad = tile_at(-(R + 400), 0)
+		bad_err = main.my_placement_error(Outposts.KIND, bad.x, bad.y)
+	for cs in [[good, true, "ghost_ok"], [bad, false, "ghost_bad"]]:
+		var t: Vector2i = cs[0]
+		cam_to(t)
+		await settle()
+		await _mouse_move(ghost_point(Outposts.KIND, t))
+		await settle()
+		var sim_err: String = main.my_placement_error(Outposts.KIND, int(main.ghost_tile.x), int(main.ghost_tile.y))
+		var gr: Array = main.build_mode.ghost_ring()
+		var tip := tip_text()
+		ok(cs[2], "ghost on the intended tile", main.ghost_tile == t, "ghost_tile=%s want %s" % [main.ghost_tile, t])
+		ok(cs[2], "ring shown, colour = the sim's verdict", gr.size() == 3 and bool(gr[2]) == (sim_err == "") and bool(gr[2]) == cs[1],
+			"ring=%s sim_err='%s'" % [str(gr), sim_err])
+		if cs[1]:
+			ok(cs[2], "ghost text carries no reason", tip != "" and tip.split("\n").size() == 1, "tip='%s'" % tip)
+		else:
+			ok(cs[2], "ghost text = the sim's reason", sim_err != "" and tip.ends_with(sim_err), "tip='%s' sim='%s'" % [tip, sim_err])
+		await shot(cs[2])
+	# Place: a real click on the valid spot.
+	cam_to(good)
+	await settle()
+	var n0 := _count(Outposts.KIND)
+	await click_at(ghost_point(Outposts.KIND, good))
+	await settle()
+	run_ticks(3)
+	await settle()
+	var bid := _find(Outposts.KIND)
+	if not ok("place", "a real click places one outpost site", _count(Outposts.KIND) == n0 + 1 and bid != 0,
+			"outposts %d -> %d" % [n0, _count(Outposts.KIND)]):
+		return
+	c.debug_complete(bid)
+	run_ticks(3)
+	await settle()
+	var cl: Array = Outposts.claims_of(c)
+	ok("place", "the finished outpost holds a claim", cl.size() >= 1 and bool(cl[0].done), "claims=%s" % str(cl))
+	await shot("outpost_built")
+	# Its panel: store + porters.
+	main.select_building(bid)
+	await settle()
+	var panel := _panel_text()
+	ok("panel", "panel shows 'At outpost:' and the porters line", panel.contains("At outpost:") and panel.contains("Porters"),
+		"panel='%s'" % panel.left(300))
+	await shot("outpost_panel")
+	main.deselect()
+	if cl.is_empty():
+		return
+	await case_inside(cl[0])
+
+func case_inside(claim: Dictionary) -> void:
+	var kind := ""
+	for k in IN_CLAIM_KINDS:
+		if has_kind(k) and Outposts.allowed_in_claim(k):
+			kind = k
+			break
+	if not ok("inside", "a woodcutter-type kind is allowed in a claim", kind != "", "none of %s" % str(IN_CLAIM_KINDS)):
+		return
+	unlock_kind(kind)
+	var cc: Vector2i = claim.c
+	var spot := Vector2i(-1, -1)
+	for rr in range(3, int(claim.r) - 2):
+		for dir in [Vector2i(-1, 0), Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, -1), Vector2i(-1, 1), Vector2i(1, 0)]:
+			var t := Vector2i(Defs.wrap_x(cc.x + dir.x * rr), cc.y + dir.y * rr)
+			if dist_home(t) > R + 2 and main.my_placement_error(kind, t.x, t.y) == "":
+				spot = t
+				break
+		if spot.x >= 0:
+			break
+	if not ok("inside", "a free %s spot inside the claim, outside the home square" % kind, spot.x >= 0, "claim=%s" % str(claim)):
+		return
+	main.set_hand("")
+	await settle()
+	var why := await pick_row(kind)
+	if not ok("inside", "a real click on Row_%s holds it" % kind, why == "", why):
+		return
+	cam_to(spot)
+	await settle()
+	await _mouse_move(ghost_point(kind, spot))
+	await settle()
+	ok("inside", "ghost green inside the claim", bool(main.ghost_ok) and tip_text().split("\n").size() == 1,
+		"ghost_ok=%s tip='%s'" % [main.ghost_ok, tip_text()])
+	ok("inside", "hover note reads my outpost's land", bl.hover_text() == "Your outpost's land", "text='%s'" % bl.hover_text())
+	await shot("inside_ghost")
+	var n0 := _count(kind)
+	await click_at(ghost_point(kind, spot))
+	await settle()
+	run_ticks(3)
+	await settle()
+	ok("inside", "a real click places the %s inside the claim" % kind, _count(kind) == n0 + 1, "%s %d -> %d" % [kind, n0, _count(kind)])
+	await shot("inside_placed")
+	# Roads: the UI's verdict on a claim tile (main.road_error) is reported next to the home rule; the sim's road()
+	# is the core lane's (sim/industry.gd); listed so the stop file can say whether it agrees.
+	var rt := Vector2i(Defs.wrap_x(cc.x - 2), cc.y + 3)
+	row("INFO", "inside", "road_error on a claim tile", "'%s' at %s" % [main.road_error(rt), rt])
+	main.set_hand("")
+	main.build_mode.leave(true)
+	await settle()
+
+func _count(kind: String) -> int:
+	var n := 0
+	for b in c.buildings:
+		if String(b.kind) == kind:
+			n += 1
+	return n
+
+func _find(kind: String) -> int:
+	var id := 0
+	for b in c.buildings:
+		if String(b.kind) == kind:
+			id = int(b.id)
+	return id
+
+func _panel_text() -> String:
+	var parts: Array = []
+	var stack: Array = [main.hud_colony]
+	while not stack.is_empty():
+		var n = stack.pop_back()
+		for ch in n.get_children():
+			stack.append(ch)
+		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree() and String(n.text) != "":
+			parts.append(String(n.text))
+	return " | ".join(parts)
+
+# --- Run ----------------------------------------------------------------------------------------------------------
+
+func _run() -> void:
+	await _frames(30)
+	build_world()
+	main._attach(s)
+	if main.title != null and main.title.visible:
+		main.title.visible = false
+	if main.landing_laws != null and main.landing_laws.is_open():
+		main.landing_laws.close()
+	bl = main.border_layer
+	s.paused = true
+	main._set_zoom(0.75)
+	main.mouse_override = root.get_visible_rect().size * 0.5
+	await settle()
+	if not ok("setup", "border layer present", bl != null, "main.border_layer=%s" % bl):
+		_finish()
+		return
+	await case_own()
+	await case_rival()
+	await case_outpost()
+	_finish()
+
+func _finish() -> void:
+	print("OUTPOSTS SUMMARY res=%s pass=%d fail=%d skip=%d errors=%d shots=%d" % [tag, counts.PASS, counts.FAIL,
+		counts.SKIP, errs.count, nshot])
+	quit(0 if counts.FAIL == 0 and errs.count == 0 else 1)
