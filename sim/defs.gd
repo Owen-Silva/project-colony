@@ -94,6 +94,12 @@ const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min 
 const START_COLONISTS := 5
 const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
+## v0.2.3 outposts (sim/outposts.gd, research/outposts-design.md): the claim is the circle dx*dx+dy*dy <= R*R round
+## the outpost's centre (Owen 12-14: a third of the home square, ~5,525 tiles). OUTPOST_MAX at unlock (Boatbuilding),
+## +1 per later era (Tech.era()). OUTPOST_STORE: the store buffer, units of all goods together.
+const OUTPOST_R := 42
+const OUTPOST_MAX := 3
+const OUTPOST_STORE := 200
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
 const COLONIST_SPEED_DIAG := 17
@@ -496,6 +502,8 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_BRIDGE[kind]
 	elif BUILDINGS_ARMY.has(kind):
 		d = BUILDINGS_ARMY[kind]
+	elif BUILDINGS_OUTPOST.has(kind):
+		d = BUILDINGS_OUTPOST[kind]
 	else:
 		d = transport_rows()[kind]   # v0.2.3 transport: dock / harbour / airport (sim/transport/defs_transport.gd)
 	_bdef_c[kind] = d
@@ -503,7 +511,7 @@ static func bdef(kind: String) -> Dictionary:
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
-		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind)
+		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind)
 
 ## v0.2.3 transport (sim/transport/API.md 8): DT.BUILDINGS_TRANSPORT, loaded on first use (defs_transport.gd preloads
 ## this file, so a const preload here would be a cycle). The rows never change, like the other tables.
@@ -821,6 +829,15 @@ const BUILDINGS_BRIDGE := {
 		"desc": "A steel truss road deck. Everything crosses, trucks and armour too."},
 }
 const BRIDGE_KINDS := ["bridge_wood", "bridge_stone", "bridge_steel"]
+
+## v0.2.3 outposts: the outpost row (its own table: the lock is Boatbuilding, a TRANSPORT_NODES node, so it can't sit
+## in BUILDINGS_S3 where every tech must be a NODES node). Placement rules live in sim/outposts.gd; "cap" = porter
+## slots. Not wooden for fire (a far camp never burns: hazards would remove it past the removal guard).
+const BUILDINGS_OUTPOST := {
+	"outpost": {"name": "Outpost", "size": Vector2i(2, 2), "cost": [40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+		"cap": 4, "build": 600, "tech": "boatbuilding", "wood": false, "cat": "Transport",
+		"desc": "A camp that claims the land round it. Gatherers and ports there fill its store; porters carry it home."},
+}
 
 static func is_bridge(kind: String) -> bool:
 	return BUILDINGS_BRIDGE.has(kind)
