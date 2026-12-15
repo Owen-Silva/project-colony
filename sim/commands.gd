@@ -18,8 +18,23 @@ static func set_speed(tick: int, value: int) -> Dictionary:
 	return {"type": "speed", "tick": tick, "value": value}
 
 ## Place a building with its top-left tile at (x, y). Ignored if the spot is invalid on that tick.
-static func place(tick: int, kind: String, x: int, y: int) -> Dictionary:
-	return {"type": "place", "tick": tick, "kind": kind, "x": x, "y": y}
+## v0.2.4 LV-A (building-levels 3.2, 3.9): lv >= 0 places that level directly (costs Levels.cost(kind, lv)); the "lv"
+## key is added only then, so every older command, replay and hash is unchanged (absent = the kind's base level).
+static func place(tick: int, kind: String, x: int, y: int, lv: int = -1) -> Dictionary:
+	var c := {"type": "place", "tick": tick, "kind": kind, "x": x, "y": y}
+	if lv >= 0:
+		c["lv"] = lv
+	return c
+
+## v0.2.4 LV-A (building-levels 3.2): raise building `id` one level (`to` = its level + 1). `by` pays and must equal the
+## building's owner: 0 = the government (Owen's UI always sends 0), a household id = that household. Lane LV-B
+## dispatches it (sim.gd -> Levels.apply_upgrade); until then the sim ignores it like any unknown command.
+static func upgrade(tick: int, id: int, to: int, by: int = 0) -> Dictionary:
+	return {"type": "upgrade", "tick": tick, "id": id, "to": to, "by": by}
+
+## v0.2.4 LV-A (building-levels 3.6): stop an upgrade; delivered goods go back to the payer.
+static func upgrade_cancel(tick: int, id: int, by: int = 0) -> Dictionary:
+	return {"type": "upgrade_cancel", "tick": tick, "id": id, "by": by}
 
 ## Cancel a construction site (refunds everything delivered or on its way).
 static func cancel(tick: int, id: int) -> Dictionary:

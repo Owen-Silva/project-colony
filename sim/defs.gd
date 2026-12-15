@@ -54,7 +54,8 @@ const PASSABLE := [true, true, true, true, false, false, false, true, true,
 ## Every per-resource Array in the sim (stock, costs, building buffers) is RES_COUNT long, in
 ## this order. Stage 2 added WHEAT..CUT_STONE (saves v4 pad older 4-long arrays).
 enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS,
-	SALTPETER, STEEL, OIL, FUEL, GUNPOWDER, EXPLOSIVE, ENGINE }   # v0.2.1 (army-modern 3.3): 15-21 appended, ordinary materials
+	SALTPETER, STEEL, OIL, FUEL, GUNPOWDER, EXPLOSIVE, ENGINE,   # v0.2.1 (army-modern 3.3): 15-21 appended, ordinary materials
+	BRICKS, CONCRETE, GLASS, ELECTRONICS, ALLOY }   # v0.2.4 LV-A (building-levels 2.8): 22-26, NOT live yet (see RES_COUNT_LV)
 const RES_COUNT := 22
 const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone", "coal", "iron ore", "iron", "parts",
 	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine"]
@@ -93,6 +94,17 @@ const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
 const START_COLONISTS := 5
 const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
+## v0.2.4 LV-A (building-levels 2.8): the building-level materials. Steel (Res.STEEL, v0.2.1) is reused, so five are new:
+## bricks, concrete, glass, electronics and space alloy at Res 22-26. They are NOT live yet: RES_COUNT (every stock,
+## buffer and save array) stays 22 so every hash, save and fixture is unchanged, and nothing outside sim/levels*.gd
+## reads these tables. Lane LV-B makes them live by setting RES_COUNT to RES_COUNT_LV and appending these names / ids
+## / zero meal values to RES_NAMES, RES_IDS, MEAL_VALUE and START_STOCK (handoff v024-levels-a lists every 22-long
+## table outside defs.gd that must grow with it). Until then Levels.cost() returns RES_COUNT_LV-long arrays.
+const RES_COUNT_LV := 27
+const RES_NAMES_LV := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone", "coal", "iron ore", "iron", "parts",
+	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine", "bricks", "concrete", "glass", "electronics", "space alloy"]
+const RES_IDS_LV := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts",
+	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine", "bricks", "concrete", "glass", "electronics", "alloy"]
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 ## v0.2.3 outposts (sim/outposts.gd, research/outposts-design.md): the claim is the circle dx*dx+dy*dy <= R*R round
 ## the outpost's centre (Owen 12-14: a third of the home square, ~5,525 tiles). OUTPOST_MAX at unlock (Boatbuilding),
@@ -431,12 +443,12 @@ const BUILDINGS_S3 := {
 		"tech": "power", "wood": true, "pole": true,
 		"cat": "Power", "desc": "Carries power between poles in range and to nearby generators and machines."},
 	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
-		"tech": "fire_safety", "wood": false, "well": true, "radius": 12,
+		"tech": "fire_safety", "wood": false, "well": true, "svc": true, "radius": 12,
 		"cat": "Survival", "desc": "Colonists fighting a fire nearby put it out much faster."},
 	# lane charter (stage 4 gate, DESIGN "Stage 4 scope: Economy" L1b): public works, one per colony (`unique`). Its panel
 	# signs the town charter (econ_charter); the sim refuses that command without a finished Town Hall (Sandbox.econ_command).
 	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 1800,
-		"tech": "civics", "wood": false, "unique": true,
+		"tech": "civics", "wood": false, "unique": true, "svc": true,
 		"cat": "Housing", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
 }
 const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well",
@@ -712,7 +724,7 @@ const BUILDINGS_MODERN := {
 		],
 		"cat": "Military", "desc": "Makes muskets, pistols, rifles, grenades, cannon, mortars, shot and shells."},
 	"steel_mill":      {"name": "Steel mill", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 20, 8, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
-		"tech": "steelmaking", "wood": false, "power_use": 10, "owner": "dual", "flag": true, "arms_shop": false,
+		"tech": "steelmaking", "wood": false, "power_use": 10, "nuisance": true, "owner": "dual", "flag": true, "arms_shop": false,
 		"craft": {"ins": [[Res.IRON, 2], [Res.COAL, 1]], "out": Res.STEEL, "out_n": 1, "ticks": 300},
 		"crafts": [
 			{"out": Res.STEEL, "arms": false, "n": 1, "in": [[Res.IRON, 2], [Res.COAL, 1]], "ticks": 300, "tech": ""},
@@ -772,6 +784,50 @@ const BUILDINGS_MODERN := {
 }
 const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_mill", "arsenal", "steel_mill", "oil_pump",
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
+
+## v0.2.4 LV-A (building-levels 2.5): the five new recipe kinds that make the level materials (steel_mill, v0.2.1,
+## makes steel). NOT live yet: kept out of BUILDINGS / bdef / has_kind / every BUILD_ORDER and catalog, so nothing can
+## place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
+## into bdef and the build menu when RES_COUNT becomes RES_COUNT_LV. Rows use the stage 3 `craft` format. "nuisance" =
+## industry the land value marks down next door (citizens land.gd); "svc" (well, town hall) = a service in range.
+const BUILDINGS_LEVELS := {
+	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
+		"tech": "brickmaking", "wood": false, "nuisance": true,
+		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.BRICKS, "out_n": 2, "ticks": 120},
+		"cat": "Industry", "desc": "Fires stone with coal into bricks (2 stone + 1 coal = 2 bricks)."},
+	"cement_works":      {"name": "Cement works", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
+		"tech": "cement", "wood": false, "power_use": 6, "nuisance": true,
+		"craft": {"ins": [[Res.STONE, 3], [Res.COAL, 1]], "out": Res.CONCRETE, "out_n": 2, "ticks": 150},
+		"cat": "Industry", "desc": "Burns stone with coal into concrete (3 stone + 1 coal = 2 concrete). Needs power."},
+	"glassworks":        {"name": "Glassworks", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
+		"tech": "glassmaking", "wood": false, "power_use": 6,
+		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.GLASS, "out_n": 1, "ticks": 150},
+		"cat": "Industry", "desc": "Melts sand from stone into glass (2 stone + 1 coal = 1 glass). Needs power."},
+	"electronics_plant": {"name": "Electronics plant", "size": Vector2i(2, 2), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 5, 0, 0], "cap": 2, "build": 600,
+		"tech": "electronics", "wood": false, "power_use": 20, "wears": true,
+		"craft": {"ins": [[Res.PARTS, 1], [Res.GLASS, 1]], "out": Res.ELECTRONICS, "out_n": 1, "ticks": 300},
+		"cat": "Industry", "desc": "Builds electronics from parts and glass. Needs power."},
+	"alloy_foundry":     {"name": "Alloy foundry", "size": Vector2i(2, 2), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 0, 5, 0], "cap": 2, "build": 600,
+		"tech": "space_alloys", "wood": false, "power_use": 40, "wears": true, "nuisance": true,
+		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
+		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
+}
+
+static func is_level_kind(kind: String) -> bool:
+	return BUILDINGS_LEVELS.has(kind)
+
+## The row of any kind, live or a not-yet-live BUILDINGS_LEVELS kind ({} = unknown). For sim/levels*.gd.
+static func row_lv(kind: String) -> Dictionary:
+	if BUILDINGS_LEVELS.has(kind):
+		return BUILDINGS_LEVELS[kind]
+	return bdef(kind) if has_kind(kind) else {}
+
+## v0.2.4 LV-A flags read by the land value (building-levels 2.5, 4.1): industry next door / a service in range.
+static func is_nuisance(kind: String) -> bool:
+	return bool(row_lv(kind).get("nuisance", false))
+
+static func is_svc(kind: String) -> bool:
+	return bool(row_lv(kind).get("svc", false))
 
 static func is_modern_kind(kind: String) -> bool:
 	return BUILDINGS_MODERN.has(kind)
