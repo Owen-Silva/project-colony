@@ -286,3 +286,107 @@ func test_freight_money_save_round_trip_and_determinism(t) -> void:
 	var e4 = _scripted(11)
 	t.check(e3.state_hash() == e4.state_hash(), "same seed + commands -> same hash")
 	t.check(e3.freight.company_name(0) == e4.freight.company_name(0), "same family names")
+
+# --- v023-freightfix (rc-review-freight findings 1 and 2): no account overdrawn by a sale ------------------------------
+
+## Test-only: move money so acct holds exactly `want` (the other side is a test account only these tests touch).
+func _set_bal(e, acct: int, want: int, sink: int) -> void:
+	var d: int = e.ledger.bal(acct) - want
+	if d > 0:
+		e.ledger.transfer(acct, sink, d, DE.Tag.MISC, DE.Cause.NONE)
+	elif d < 0:
+		e.ledger.transfer(DE.ACC_FOREIGN, acct, -d, DE.Tag.MISC, DE.Cause.NONE)
+
+func _no_overdraft(e, fr) -> String:
+	if e.ledger.bal(DE.ACC_GOV) < 0:
+		return "treasury %d" % e.ledger.bal(DE.ACC_GOV)
+	for k in DE.CLS_COUNT:
+		if e.ledger.bal(DE.ACC_HH + k) < 0:
+			return "households %d: %d" % [k, e.ledger.bal(DE.ACC_HH + k)]
+	for c in fr.co_acct.size():
+		if e.ledger.bal(fr.co_acct[c]) < 0:
+			return "company %d: %d" % [c, e.ledger.bal(fr.co_acct[c])]
+	for f in fr.fam_acct.size():
+		if e.ledger.bal(fr.fam_acct[f]) < 0:
+			return "family %d: %d" % [f, e.ledger.bal(fr.fam_acct[f])]
+	return ""
+
+## A town line bought with goods (add_line paid, as transport's founding does) is worth more than a new vessel plus
+## the working capital. Privatising it: the buyers fund the real price, or the sale is refused; never an overdraft.
+func test_freight_money_privatize_dear_line_never_overdraws(t) -> void:
+	var r := _new_econ()
+	var e = r[0]
+	var host = r[1]
+	var fr = e.freight
+	var own: int = DE.ACC_HH + DE.CLS_COUNT - 1
+	var wc: int = DE.FREIGHT_START_DAYS * int(DE.FV_CREW[SHIP]) * e.labor.wage(0)
+	var dear: int = int(DE.FV_VALUE[SHIP]) + wc + 50000
+	var ln: int = fr.add_line(-1, SHIP, 2, 300, true, -1, dear)
+	t.check(ln >= 0 and int(fr.ln_value[ln]) == dear and int(fr.ln_co[ln]) == -1, "a town line worth %d (> new vessel + working capital)" % dear)
+	if ln < 0:
+		return
+	var sink: int = e.firms.reserve_acct()
+	# 1) The owners are one mill short of the real price + working capital: refused, nothing moves.
+	_set_bal(e, own, dear + wc - 1, sink)
+	var h0: int = e.state_hash()
+	var n0: int = fr.co_acct.size()
+	var why: String = e.apply_command(CE.freight_privatize(0, ln), host)
+	t.check(why != "", "owners who cannot pay the real price cannot buy the line")
+	t.check(int(fr.ln_co[ln]) == -1 and fr.co_acct.size() == n0, "refused: still a town line, no company founded")
+	t.check(e.state_hash() == h0, "refused: no state changed")
+	t.check(_no_overdraft(e, fr) == "", "refused: no account overdrawn (%s)" % _no_overdraft(e, fr))
+	# 2) The owners can pay exactly the real price + working capital: sold, every account stays at or above zero.
+	_set_bal(e, own, dear + wc, sink)
+	var m0: int = e.ledger.money_supply()
+	var gov0: int = e.ledger.bal(DE.ACC_GOV)
+	t.check(e.apply_command(CE.freight_privatize(0, ln), host) == "", "owners with the real price buy the line")
+	var c: int = fr.ln_co[ln]
+	t.check(c >= 0 and fr.co_st[c] == FR.CO_ACTIVE, "a new family company owns it")
+	if c < 0:
+		return
+	t.check(e.ledger.bal(DE.ACC_GOV) - gov0 == dear, "the town got the line's value %d" % dear)
+	t.check(e.ledger.bal(fr.co_acct[c]) == wc, "the company keeps exactly its working capital (%d, want %d)" % [e.ledger.bal(fr.co_acct[c]), wc])
+	t.check(e.ledger.bal(own) == 0, "the owners paid price + working capital")
+	t.check(_no_overdraft(e, fr) == "", "no account overdrawn (%s)" % _no_overdraft(e, fr))
+	t.check(e.ledger.money_supply() == m0, "money total unchanged (%d -> %d)" % [m0, e.ledger.money_supply()])
+	t.check(e.check_invariants().is_empty(), "invariants hold (%s)" % str(e.check_invariants()))
+
+## A company that owes its crew: the town pays wages first out of the company's cash, so only the rest reaches the
+## treasury; the buy-out is refused unless the treasury can pay the family from that, and never ends below zero.
+func test_freight_money_nationalize_owed_wages_treasury_never_negative(t) -> void:
+	var r := _new_econ()
+	var e = r[0]
+	var host = r[1]
+	var fr = e.freight
+	var c: int = fr.found(BARGE)
+	var ln: int = fr.add_line(c, BARGE, 4, 60, true) if c >= 0 else -1
+	t.check(c >= 0 and ln >= 0, "barge company with a line")
+	if ln < 0:
+		return
+	var cash: int = e.ledger.bal(fr.co_acct[c])
+	t.check(cash > 0, "the company holds its working capital %d" % cash)
+	var co_w: PackedInt64Array = fr.co_owe_w
+	co_w[c] = cash                                    # it owes its crew all its cash (test-only)
+	fr.co_owe_w = co_w
+	var price: int = fr.buyout_price(c)
+	t.check(price > 0, "buy-out price %d" % price)
+	var sink: int = e.firms.reserve_acct()
+	# 1) Treasury + company cash covers the price, but after the crew is paid it does not: refused, nothing moves.
+	_set_bal(e, DE.ACC_GOV, price - mini(cash, price) / 2, sink)
+	var h0: int = e.state_hash()
+	t.check(e.apply_command(CE.freight_nationalize(0, c), host) != "", "the treasury cannot pay once the crew is paid")
+	t.check(fr.co_st[c] == FR.CO_ACTIVE and e.state_hash() == h0, "refused: no state changed")
+	t.check(e.ledger.bal(DE.ACC_GOV) >= 0, "refused: treasury %d not negative" % e.ledger.bal(DE.ACC_GOV))
+	# 2) Treasury exactly the price: the crew is paid first, the family gets the price, the treasury ends at zero.
+	_set_bal(e, DE.ACC_GOV, price, sink)
+	var m0: int = e.ledger.money_supply()
+	var hh0: int = e.ledger.bal(DE.ACC_HH)
+	var w0: int = e.ledger.bal(fr.fam_acct[fr.co_fam[c]])
+	t.check(e.apply_command(CE.freight_nationalize(0, c), host) == "", "the town nationalises the company")
+	t.check(fr.co_st[c] == FR.CO_GONE, "the company is gone")
+	t.check(e.ledger.bal(DE.ACC_HH) - hh0 == cash, "the crew was paid its wages first (%d)" % (e.ledger.bal(DE.ACC_HH) - hh0))
+	t.check(e.ledger.bal(fr.fam_acct[fr.co_fam[c]]) - w0 == price, "the family got the buy-out price")
+	t.check(e.ledger.bal(DE.ACC_GOV) == 0, "treasury %d, never below zero" % e.ledger.bal(DE.ACC_GOV))
+	t.check(_no_overdraft(e, fr) == "", "no account overdrawn (%s)" % _no_overdraft(e, fr))
+	t.check(e.ledger.money_supply() == m0, "money total unchanged (%d -> %d)" % [m0, e.ledger.money_supply()])
+	t.check(e.check_invariants().is_empty(), "invariants hold (%s)" % str(e.check_invariants()))

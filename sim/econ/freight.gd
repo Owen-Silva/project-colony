@@ -170,11 +170,13 @@ func _new_family(d: int) -> int:
 
 ## Found a carrier company owned by a new named family, funded by the owners' households: the first vessel's price
 ## plus FREIGHT_START_DAYS of its crew's wages (EQUITY_IN). Returns the company or -1 (the owners cannot fund it).
-func found(kind: int, cause: int = DE.Cause.COMPETITION) -> int:
+## vessel >= 0 (v023-freightfix, privatize): the vessel's real price when it is above a new one's DE.FV_VALUE.
+func found(kind: int, cause: int = DE.Cause.COMPETITION, vessel: int = -1) -> int:
 	var e = econ()
 	if kind < 0 or kind >= DE.FV_IDS.size():
 		return -1
-	var need: int = int(DE.FV_VALUE[kind]) + DE.FREIGHT_START_DAYS * int(DE.FV_CREW[kind]) * e.labor.wage(0)
+	var hull: int = maxi(int(DE.FV_VALUE[kind]), vessel)
+	var need: int = hull + DE.FREIGHT_START_DAYS * int(DE.FV_CREW[kind]) * e.labor.wage(0)
 	var own := DE.ACC_HH + DE.CLS_COUNT - 1
 	if e.ledger.bal(own) < need:
 		return -1
@@ -817,7 +819,10 @@ func nationalize(c: int, cause: int) -> String:
 	if c < 0 or c >= co_st.size() or co_st[c] != CO_ACTIVE:
 		return "There is no such freight company."
 	var price: int = buyout_price(c)
-	var cash_in: int = maxi(0, e.ledger.bal(co_acct[c]))
+	# v023-freightfix: what the town really receives. _dissolve pays owed wages first (crew before owners) and the rest
+	# of the cash comes to the town (an owed government bill goes to the town too), so this check is exact.
+	var cash: int = maxi(0, e.ledger.bal(co_acct[c]))
+	var cash_in: int = cash - mini(maxi(0, co_owe_w[c]), cash)
 	if e.ledger.bal(DE.ACC_GOV) + cash_in < price:
 		return "The treasury cannot pay %s for %s." % [e.news._money(price), company_name(c)]
 	_dissolve(e, c, DE.ACC_GOV, DE.Tag.LIQUIDATION, cause)
@@ -834,7 +839,10 @@ func privatize(ln: int, cause: int) -> String:
 	var kind: int = ln_kind[ln]
 	var price: int = ln_value[ln]
 	var own := DE.ACC_HH + DE.CLS_COUNT - 1
-	var c := found(kind, cause)        # the owners fund a new vessel's price + working capital
+	# v023-freightfix: the buyers must afford the real price. A line bought with goods (pay_vessel) can be worth more than
+	# a new vessel, so the owners fund max(new vessel, this price) + working capital or the sale does not happen
+	# (found() checks before it creates anything, so a refusal moves no money and leaves no record).
+	var c := found(kind, cause, price)
 	if c < 0:
 		return "No family can afford %s." % e.news._money(price)
 	var a: int = co_acct[c]
