@@ -189,3 +189,37 @@ func test_lvb2_beds_follow_the_level(t) -> void:
 	_set_lv(b, 5)
 	t.check(c.housing_capacity() - cap0 == int(Levels.BEDS[5]) - int(Defs.bdef("stone_house").beds), "L5 beds: %d" % c.housing_capacity())
 
+# --- Power ---------------------------------------------------------------------------------------------------------
+
+func test_lvb2_power_rows(t) -> void:
+	var r: Array = TB.arena(5155)
+	var c = r[1]
+	var g := {"kind": "coal_generator", "id": -1, "fuel": 10, "workers": 1}
+	t.check(PowerScr.gen_output(c, g, 50) == int(Defs.bdef("coal_generator").power_gen), "L1 plant gen unchanged")
+	g["lv"] = 3
+	t.check(PowerScr.gen_output(c, g, 50) == int(Levels.GEN[3]), "L3 plant gen %d" % int(Levels.GEN[3]))
+	g["fuel"] = 0
+	t.check(PowerScr.gen_output(c, g, 50) == 0, "L3 plant without fuel: 0")
+	g["lv"] = 6
+	c.storm_now = false
+	c.cold_now = false
+	var day := PowerScr.gen_output(c, g, 50)
+	c.cold_now = true
+	var night := PowerScr.gen_output(c, g, 50)
+	c.storm_now = true
+	var storm := PowerScr.gen_output(c, g, 50)
+	t.check(day == 1000 and night == 300 and storm == 500, "solar tower day %d night %d storm %d (no fuel needed)" % [day, night, storm])
+	g["lv"] = 7
+	t.check(PowerScr.gen_output(c, g, 0) == 4000, "fusion flat 4000 in the storm, no fuel")
+	c.storm_now = false
+	c.cold_now = false
+	t.check(PowerScr.gen_output(c, {"kind": "wind_turbine", "id": -2}, 50) == int(Defs.bdef("wind_turbine").power_gen) * 50 / 100, "wind unchanged")
+	# Demand: a home at a power level draws power with nobody working there; a pre-level home never does.
+	var hm := {"kind": "stone_house", "workers": 0}
+	t.check(not PowerScr.is_consumer(hm), "a stone house draws nothing")
+	hm["lv"] = 4
+	t.check(PowerScr.is_consumer(hm) and PowerScr.wants_power(c, hm) and int(Levels.row(hm).power_use) == int(Levels.HOME_POWER[4]), "home L4 draws %d" % int(Levels.HOME_POWER[4]))
+	hm["fire"] = 3
+	t.check(not PowerScr.wants_power(c, hm), "a burning home draws nothing")
+	var sw := {"kind": "sawmill", "workers": 0, "lv": 3}
+	t.check(PowerScr.is_consumer(sw) and not PowerScr.wants_power(c, sw), "an unstaffed L3 sawmill does not draw")

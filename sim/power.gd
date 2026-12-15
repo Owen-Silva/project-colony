@@ -8,16 +8,17 @@ extends RefCounted
 ## (networks, links) is derived for the view and rebuilt after a load (refresh()).
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: power use and gen at a building's level
 
 var networks: Array = []   # {id, members: [ids], poles: [ids], supply, demand, ratio}
 var links: Array = []      # [id_a, id_b] wires: pole-pole and pole-building
 var _net := {}             # building id -> network id
 
 static func is_consumer(b: Dictionary) -> bool:
-	return int(Defs.bdef(b.kind).get("power_use", 0)) > 0
+	return int(Levels.row(b).get("power_use", 0)) > 0
 
 static func is_generator(b: Dictionary) -> bool:
-	return int(Defs.bdef(b.kind).get("power_gen", 0)) > 0
+	return int(Levels.row(b).get("power_gen", 0)) > 0
 
 static func is_pole(b: Dictionary) -> bool:
 	return bool(Defs.bdef(b.kind).get("pole", false))
@@ -156,7 +157,7 @@ func _sum(c) -> void:
 		if is_generator(b):
 			n.supply += gen_output(c, b, wind)
 		elif is_consumer(b) and wants_power(c, b):
-			n.demand += int(Defs.bdef(b.kind).power_use)
+			n.demand += int(Levels.row(b).power_use)
 	for n in networks:
 		if n.demand <= 0:
 			n.ratio = 100 if n.supply > 0 else 0
@@ -168,11 +169,14 @@ func _sum(c) -> void:
 static func gen_output(c, b: Dictionary, wind: int) -> int:
 	if int(b.get("fire", 0)) > 0:
 		return 0
-	var d := Defs.bdef(b.kind)
+	var d := Levels.row(b)
 	var out := int(d.power_gen)
 	if d.has("craft"):                       # coal generator: needs fuel
 		if int(b.get("fuel", 0)) <= 0:
 			return 0
+	elif Levels.family(String(b.kind)) == "power":   # LV-B2: L6 solar tower (day / night / storm), L7 fusion (flat)
+		if int(d.get("lv", 0)) == 6:
+			out = Levels.solar_now(c)
 	else:
 		out = out * wind / 100
 	return out * wear_pct(b) / 100
@@ -183,6 +187,10 @@ static func wear_pct(b: Dictionary) -> int:
 ## A consumer counts in demand while staffed, not burning and below its production target.
 static func wants_power(c, b: Dictionary) -> bool:
 	const Automation = preload("res://sim/automation.gd")
+	if b.has("lv") and int(b.get("fire", 0)) <= 0:   # LV-B2: a home or store at L4+ draws power with nobody working there
+		var fam := Levels.family(String(b.kind))
+		if fam == "homes" or fam == "storage":
+			return true
 	return b.workers > 0 and int(b.get("fire", 0)) <= 0 and not Automation.target_reached(c, b)
 
 ## Once a second: rebuild, write `pw` on every power building, burn fuel on networks where a
@@ -209,7 +217,7 @@ func tick_second(c, running: Dictionary) -> Dictionary:
 			b.pw = out
 			if out > 0 and ran_net.has(nid):
 				gens_ran[b.id] = true
-				if Defs.bdef(b.kind).has("craft"):
+				if Levels.row(b).has("craft"):
 					b.fuel = maxi(0, int(b.get("fuel", 0)) - 1)
 		elif is_consumer(b):
 			b.pw = int(by_id[nid].ratio) if nid != 0 else 0
