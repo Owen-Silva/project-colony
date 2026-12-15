@@ -1051,7 +1051,8 @@ func place_checked(kind: String, x: int, y: int) -> int:
 		for k in _ring_goals(buildings[0]):
 			start = Defs.key_tile(k)
 			break
-		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND, false,
+		var fw := _far_weight(start, center(b)) if op_count() > 0 else 1   # v0.2.3 outposts: a far site's bigger search
+		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false,
 				not (joined and start == start0)) == null:
 			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
 			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
