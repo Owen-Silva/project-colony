@@ -6,6 +6,7 @@ extends RefCounted
 ## Static helpers over the colony; the colony calls them from its thinking hooks.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: buffers and workers by level
 const R = Defs.Res
 
 const RULE_TECH := {"target": "work_orders", "prio": "work_orders", "restock": "logistics", "auto_assign": "logistics"}
@@ -120,7 +121,7 @@ static func _serve(c, a: Dictionary, p: int) -> bool:
 			continue
 		if p == 1 and not _kind_has_inputs(b.kind):
 			continue          # lane perf-city2: _wants_inputs is false for a kind with no inputs (and p 1 never empties)
-		if p != 1 and int(Defs.bdef(b.kind).cap) > 0 and c._haul_out(a, b, 1):
+		if p != 1 and int(Levels.row(b).cap) > 0 and c._haul_out(a, b, 1):
 			return true
 		if _wants_inputs(c, b, p) and _feed(c, a, b):
 			return true
@@ -173,7 +174,7 @@ static func tick(c) -> void:
 	var keep := maxi(1, c.agents.size() / Defs.AUTO_IDLE_PER)
 	var open: Array = []
 	for b in c.buildings:
-		if b.done and b.workers < int(Defs.bdef(b.kind).cap) and _can_work(c, b):
+		if b.done and b.workers < int(Levels.row(b).cap) and _can_work(c, b):
 			open.append(b)
 	var guard := 0
 	while not open.is_empty() and guard < 64:

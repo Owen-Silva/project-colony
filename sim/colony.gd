@@ -394,6 +394,10 @@ func building(id: int):
 static func def(kind: String) -> Dictionary:
 	return Defs.bdef(kind)
 
+## v0.2.4 LV-B2: a road tile under a growing lot comes up, refunded (Levels._grow; Levels can't preload Industry).
+func unroad(x: int, y: int) -> void:
+	Industry._unroad(self, x, y)
+
 func footprint(b: Dictionary) -> Array:
 	var out: Array = []
 	for oy in b.h:
@@ -421,6 +425,11 @@ func capacity() -> int:
 	var crate_x := maxi(0, int(cit_host.crate_store) - _store_of("crate")) if on else 0
 	for b in buildings:
 		if b.done:
+			if b.has("lv"):   # LV-B2: a storage level's own store + Big storage (homes keep their kind's pantry)
+				c += int(Levels.row(b).get("store", 0)) + Industry.store_bonus(self, b)
+				if on:
+					c += int(DefsCit.PANTRY.get(b.kind, 0))
+				continue
 			c += _store_of(b.kind)
 			if b.kind == "warehouse":   # the only kind Industry.store_bonus adds to (the same for each)
 				wh = b
@@ -1675,7 +1684,7 @@ func set_workers(id: int, n: int) -> void:
 	var b = building(id)
 	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0):
 		return                   # citizens: a family's building is staffed by the family
-	var want := clampi(n, 0, int(def(b.kind).cap))
+	var want := clampi(n, 0, int(Levels.row(b).cap))   # LV-B2: a level's workers
 	while b.workers < want:
 		var pick = null
 		for a in agents:
@@ -4147,7 +4156,7 @@ func econ_charter_input() -> Dictionary:
 			spare += 1
 	for b in buildings:
 		var w := int(b.workers) * ECON_SCALE
-		var cap := int(def(b.kind).get("cap", 0)) * ECON_SCALE
+		var cap := int(Levels.row(b).get("cap", 0)) * ECON_SCALE
 		if b.kind == "crate":
 			w += spare * ECON_SCALE
 			cap += spare * ECON_SCALE

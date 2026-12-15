@@ -9,7 +9,6 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const R = Defs.Res
-const Industry = preload("res://sim/industry.gd")   # LV-B: roads under a growing lot (Industry._unroad)
 const Outp = preload("res://sim/outposts.gd")       # LV-B: claim tiles and reach rules for a growing lot
 
 const MAX_LV := 7
@@ -396,6 +395,22 @@ static func out_mult(kind: String, level: int) -> int:
 		return 1
 	return int(OUT_MULT[level])
 
+## LV-B2 (doc 2.7): what a solar tower (power plant L6) makes right now: storm, else night, else day. `c.cold_now` is
+## the Sim's is_night() and `c.storm_now` its storm, both set before the colony steps (deterministic).
+static func solar_now(c) -> int:
+	if bool(c.storm_now):
+		return int(SOLAR.storm)
+	return int(SOLAR.night) if bool(c.cold_now) else int(SOLAR.day)
+
+## LV-B2 (doc 2.1 "Hauling at high levels"): one trip to or from a building carries CARRY_MAX x its LOAD (pallets at
+## L3-L4, trucks from L5). Carts stay a ground-pile bonus (Hauling.carry_cap), as today.
+static func trip(b: Dictionary) -> int:
+	return Defs.CARRY_MAX * maxi(1, int(LOAD[int(b.lv)])) if b.has("lv") else Defs.CARRY_MAX
+
+## LV-B2: goods a building holds before its workers stop (OUTPUT_CAP x LOAD, doc 2.1). Hot path: no "lv", no lookup.
+static func out_cap(b: Dictionary) -> int:
+	return Defs.OUTPUT_CAP * maxi(1, int(LOAD[int(b.lv)])) if b.has("lv") else Defs.OUTPUT_CAP
+
 static func load_mult(b: Dictionary) -> int:
 	var l := lv(b)
 	return int(LOAD[l]) if l >= 1 and l <= MAX_LV else 1
@@ -464,8 +479,9 @@ static func def_at(kind: String, level: int) -> Dictionary:
 		var c := workers(kind, level)
 		if fam != "wind":
 			d["cap"] = c
-		d["speed"] = int(SPEED[level])
-		d["batch"] = int(BATCH[level])
+		if fam != "power":   # LV-B2: a plant's stoking runs on STOKERS / FUEL_PS / GEN (doc 2.7), not speed x batch
+			d["speed"] = int(SPEED[level])
+			d["batch"] = int(BATCH[level])
 		d["out_mult"] = out_mult(kind, level)
 		d["load"] = int(LOAD[level])
 		if level >= 2:
@@ -478,15 +494,32 @@ static func def_at(kind: String, level: int) -> Dictionary:
 		d["power_gen"] = pg
 	if fam == "power":
 		d["stokers"] = int(STOKERS[level])
+		d["cap"] = int(STOKERS[level])   # LV-B2: the stokers (L6-L7 operators) are the plant's workers
 		d["fuel_ps"] = int(FUEL_PS[level])
 		if level >= 6:
 			d.erase("craft")
+		elif d.has("craft"):   # LV-B2: fuel stays seconds of burning (GEN_FUEL_MAX unchanged); one coal lasts FUEL_PS / GEN s
+			d.craft["out_n"] = int(FUEL_PS[level]) / int(GEN[level])
 	_def_c[key] = d
 	return d
 
 ## The row of a placed building at its current level.
 static func eff(b: Dictionary) -> Dictionary:
 	return def_at(String(b.get("kind", "")), lv(b))
+
+## v0.2.4 LV-B2: the row the sim runs a placed building on. Only an "lv" key moves it off the kind's own Defs row
+## (shelter, house, stone house, storage and warehouse change kind instead, D10), so every building without one,
+## and so every pre-levels save, reads exactly what it read before.
+static func row(b: Dictionary) -> Dictionary:
+	return def_at(String(b.kind), int(b.lv)) if b.has("lv") else Defs.bdef(b.kind)
+
+## Work speed of a placed building in % of its L1 speed (cycle ticks x 100 / speed) and its batch (inputs and outputs
+## per cycle, x), from its row (doc 2.1).
+static func speed_of(d: Dictionary) -> int:
+	return maxi(1, int(d.get("speed", 100)))
+
+static func batch_of(d: Dictionary) -> int:
+	return maxi(1, int(d.get("batch", 1)))
 
 ## What the next level up offers ({} at the top or for kinds without levels). "cost" is the step, not C(L).
 static func next_level(kind: String, level: int) -> Dictionary:
@@ -700,7 +733,7 @@ static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
 			if cit_on:
 				avail = mini(avail, c.cit_host.avail_for(b, r))
 			if avail > 0:
-				var n := mini(Defs.CARRY_MAX, mini(rem, avail))
+				var n := mini(Defs.CARRY_MAX * maxi(1, int(LOAD[clampi(int(b.up), 1, MAX_LV)])), mini(rem, avail))   # LV-B2: x LOAD[to]
 				c.stock_reserved[r] += n
 				inc[r] += n
 				a.task = {"k": "haul", "s": "src", "from": 0, "to": int(b.id), "r": r, "n": n, "up": true}
@@ -775,7 +808,7 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 		c.world.blocked[k] = bid
 	for k in fresh:
 		var p := Defs.key_tile(k)
-		Industry._unroad(c, p.x, p.y)
+		c.unroad(p.x, p.y)   # Industry._unroad through the colony (LV-B2: Industry preloads Levels)
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(b, true, false, crate0)

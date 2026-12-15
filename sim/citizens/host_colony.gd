@@ -12,6 +12,7 @@ const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
 const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
@@ -526,7 +527,7 @@ func staff(bid: int, n: int) -> String:
 		return "%s is not finished yet." % Defs.bdef(b.kind).name
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % Defs.bdef(b.kind).name
-	var cap := int(Defs.bdef(b.kind).cap)
+	var cap := int(Levels.row(b).cap)
 	var want := clampi(n, 0, cap)
 	if want >= cap:
 		held.erase(bid)
@@ -1805,7 +1806,7 @@ func cit_building(bid: int) -> Dictionary:
 	var b = c.building(bid)
 	if b == null:
 		return {}
-	var d: Dictionary = Defs.bdef(b.kind)
+	var d: Dictionary = Levels.row(b)   # LV-B2: beds / workers at its level (a levelled building is always done)
 	var cost: Array = d.cost
 	var need_res: Array = []
 	need_res.resize(Defs.RES_COUNT)

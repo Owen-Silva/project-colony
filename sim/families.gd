@@ -29,6 +29,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: open jobs at a building's level
 
 # ==== LIFE CLOCK: read from sim/civs/life_constants.gd, the one source shared with lane civs2's civ_life ====
 const LC = preload("res://sim/civs/life_constants.gd")
@@ -553,7 +554,7 @@ func _compute_pull(c) -> int:
 	var open := 0
 	for b in c.buildings:
 		if b.done:
-			open += maxi(0, int(c.def(b.kind).get("cap", 0)) - int(b.workers))
+			open += maxi(0, int(Levels.row(b).get("cap", 0)) - int(b.workers))
 	var jobs := mini(PULL_JOBS, maxi(0, open - int(c.idle_count())) * PULL_JOBS / 5)
 	if c.cit != null and (int(c.cit.idle_mode) & 32) != 0:
 		# Lane cit-idle2 (round 2, s11 Hard: open jobs drew 44 settlers vs 16, and homeless groups of 3 died outside):
