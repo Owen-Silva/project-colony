@@ -77,7 +77,7 @@ static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
 		return "burning"
 	if bool(b.get("abandoned", false)):
 		return "abandoned"
-	if not bool(b.get("done", false)) or b.has("up_to"):
+	if not bool(b.get("done", false)) or b.has("up"):
 		return "locked"
 	if Levels.level_unlocked(colony, kind, to) != "":
 		return "locked"
