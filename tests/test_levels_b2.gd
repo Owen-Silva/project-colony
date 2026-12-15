@@ -97,7 +97,8 @@ func test_lvb2_craft_speed_and_batch(t) -> void:
 	t.check(int(b.inp[R.LOGS]) == 1 and a.task.is_empty(), "L6 with 1 log: no cycle, the log stays")
 	b.inp[R.LOGS] = 1
 	b.inp_inc[R.LOGS] = 1
-	b["pw"] = 1
+	var bd: Dictionary = b   # typed: the analyzer reads _built's `return null` as b's type and refuses b["pw"]
+	bd["pw"] = 1
 	var w := {"task": {}, "work": 0, "path": [], "wait": 0}
 	Industry.think_craft(c, w, b)
 	t.check(w.task.is_empty() and int(w.wait) == 30, "L6 thinks: 1 of 2 logs, one on the way -> waits (wait %d)" % int(w.wait))
