@@ -2117,9 +2117,10 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
 	elif d.has("recipe"):
-		var rc: Dictionary = d.recipe
+		var rd := Levels.row(b)   # LV-B2: a recipe building (sawmill, mill, bakery, weaver) takes a level's batch too
+		var rc: Dictionary = rd.recipe
 		var r_in: int = rc["in"]
-		if b.inp[r_in] >= int(rc.in_n):
+		if b.inp[r_in] >= int(rc.in_n) * Levels.batch_of(rd):
 			a.task = {"k": "mill", "s": "go", "b": b.id}
 		elif b.inp_inc[r_in] > 0:
 			a.wait = 30
@@ -3241,13 +3242,17 @@ func _arrive(a: Dictionary) -> void:
 			a.work = BUILD_SHIFT * 100
 		"mill":
 			var b = building(t.b)
-			var rc: Dictionary = def(b.kind).get("recipe", {}) if b != null else {}
-			if rc.is_empty() or b.inp[rc["in"]] < int(rc.in_n):
+			var rd: Dictionary = Levels.row(b) if b != null else {}
+			var rc: Dictionary = rd.get("recipe", {})
+			var bt := Levels.batch_of(rd)   # LV-B2: inputs and outputs x BATCH, the work / SPEED (doc 2.1), as in crafts
+			if rc.is_empty() or b.inp[rc["in"]] < int(rc.in_n) * bt:
 				_end(a)
 				return
-			b.inp[rc["in"]] -= int(rc.in_n)
+			b.inp[rc["in"]] -= int(rc.in_n) * bt
 			t.w = true
-			a.work = int(rc.ticks) * 100
+			if bt > 1:
+				t.bt = bt   # the batch this cycle took, so a finish or release after an upgrade matches what went in
+			a.work = int(rc.ticks) * 10000 / Levels.speed_of(rd)   # = ticks x 100 at speed 100 (L1 and every pre-levels row)
 		"tend":
 			if building(t.b) == null:
 				_end(a)
@@ -3428,9 +3433,10 @@ func _work(a: Dictionary) -> void:
 		"mill":
 			var b = building(t.b)
 			if b != null:
-				var rc: Dictionary = def(b.kind).recipe
-				b.out[rc.out] += int(rc.out_n)
-				produced[rc.out] += int(rc.out_n)
+				var rc: Dictionary = def(b.kind).recipe   # (a level never changes a recipe, only its batch: t.bt)
+				var mn := int(rc.out_n) * int(t.get("bt", 1))
+				b.out[rc.out] += mn
+				produced[rc.out] += mn
 			_end(a)
 		"tend":
 			var b = building(t.b)
@@ -3663,7 +3669,7 @@ func _release(a: Dictionary) -> void:
 					var b = building(t.b)
 					if b != null:
 						var rc: Dictionary = def(b.kind).recipe
-						b.inp[rc["in"]] += int(rc.in_n)
+						b.inp[rc["in"]] += int(rc.in_n) * int(t.get("bt", 1))   # LV-B2: the batch it took
 			"tend":
 				var b = building(t.b)
 				if b != null:

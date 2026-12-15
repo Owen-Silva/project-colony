@@ -25,15 +25,48 @@ static func _built(c, h: Vector2i, kind: String):
 				return c.building(id)
 	return null
 
-## One craft cycle by hand: arrive (takes the inputs, sets the work), then finish. Returns [work, taken, made].
+## A worker on `k` at b: a copy of the first colonist (every field the sim reads), not in c.agents.
+static func _agent(c, k: String, b) -> Dictionary:
+	var a: Dictionary = c.agents[0].duplicate(true)
+	a.task = {"k": k, "s": "go", "b": int(b.id)}
+	a.work = 0
+	a.path = []
+	a.wait = 0
+	return a
+
+## True when b runs on a "recipe" (sawmill, mill, bakery, weaver: colony.gd's "mill" task), false for "craft".
+static func _recipe(b) -> bool:
+	return Defs.bdef(String(b.kind)).has("recipe")
+
+static func _arrive(c, a: Dictionary, b) -> void:
+	if _recipe(b):
+		c._arrive(a)
+	else:
+		Industry.arrive_craft(c, a)
+
+## Finish the cycle now (a "mill" cycle ends when its work runs out; a craft cycle by its finish call).
+static func _finish(c, a: Dictionary, b) -> void:
+	if _recipe(b):
+		a.work = 0
+		c._work(a)
+	else:
+		Industry.finish_craft(c, a)
+
+static func _release(c, a: Dictionary, b) -> void:
+	if _recipe(b):
+		c._release(a)
+	else:
+		Industry.release_craft(c, a)
+
+## One cycle by hand: arrive (takes the inputs, sets the work), then finish. Returns [work, taken, made].
 static func _cycle(c, b, r_in: int, r_out: int) -> Array:
-	var a := {"task": {"k": "craft", "s": "go", "b": b.id}, "work": 0, "path": []}
+	var a := _agent(c, "mill" if _recipe(b) else "craft", b)
 	var in0 := int(b.inp[r_in])
 	var out0 := int(b.out[r_out])
-	Industry.arrive_craft(c, a)
+	_arrive(c, a, b)
 	var work := int(a.work)
 	var taken := in0 - int(b.inp[r_in])
-	Industry.finish_craft(c, a)
+	_finish(c, a, b)
 	return [work, taken, int(b.out[r_out]) - out0]
 
 static func _set_lv(b, level: int) -> void:
@@ -92,20 +125,48 @@ func test_lvb2_craft_speed_and_batch(t) -> void:
 	# Not enough for a batch: the cycle does not start and nothing is taken.
 	_set_lv(b, 6)
 	b.inp[R.LOGS] = 1
-	var a := {"task": {"k": "craft", "s": "go", "b": b.id}, "work": 0, "path": []}
-	Industry.arrive_craft(c, a)
+	var a := _agent(c, "mill", b)
+	_arrive(c, a, b)
 	t.check(int(b.inp[R.LOGS]) == 1 and a.task.is_empty(), "L6 with 1 log: no cycle, the log stays")
+	b.out[R.PLANKS] = 0   # (an output at its cap sends the worker hauling instead)
 	b.inp[R.LOGS] = 1
 	b.inp_inc[R.LOGS] = 1
-	var bd: Dictionary = b   # typed: the analyzer reads _built's `return null` as b's type and refuses b["pw"]
-	bd["pw"] = 1
-	var w := {"task": {}, "work": 0, "path": [], "wait": 0}
-	Industry.think_craft(c, w, b)
-	t.check(w.task.is_empty() and int(w.wait) == 30, "L6 thinks: 1 of 2 logs, one on the way -> waits (wait %d)" % int(w.wait))
+	var w := _agent(c, "mill", b)
+	w.task = {}
+	c._think_worker(w, b)
+	t.check(w.task.is_empty() and int(w.wait) == 30, "L6 thinks: 1 of 2 logs, one on the way -> waits (wait %d, task %s)" % [int(w.wait), str(w.task)])
 	b.inp_inc[R.LOGS] = 0
 	b.inp[R.LOGS] = 2
-	Industry.think_craft(c, w, b)
-	t.check(String(w.task.get("k", "")) == "craft", "L6 thinks: 2 logs -> goes to work")
+	w.wait = 0
+	c._think_worker(w, b)
+	t.check(String(w.task.get("k", "")) == "mill", "L6 thinks: 2 logs -> goes to work (%s)" % str(w.task))
+
+## The craft path (Industry: smelter, machine shop...) scales the same way as the recipe path above.
+func test_lvb2_craft_path_smelter(t) -> void:
+	var r: Array = TB.arena(5152)
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var id: int = c.place_checked("smelter", h.x + 14, h.y + 30)   # (no tech gate: the row is what is tested)
+	t.check(id > 0, "smelter placed")
+	if id <= 0:
+		return
+	c.debug_complete(id)
+	var b = c.building(id)
+	b.inp[R.IRON_ORE] = 50
+	b.inp[R.COAL] = 50
+	var l1 := _cycle(c, b, R.IRON_ORE, R.IRON)
+	t.check(l1[1] == 1 and l1[2] == 1 and l1[0] == Defs.SMELT_TICKS * 100, "L1: 1 ore -> %d iron, work %d" % [l1[2], l1[0]])
+	_set_lv(b, 6)
+	var coal0 := int(b.inp[R.COAL])
+	var l6 := _cycle(c, b, R.IRON_ORE, R.IRON)
+	t.check(l6[1] == 2 and coal0 - int(b.inp[R.COAL]) == 2 and l6[2] == 2 and l6[0] * 4 == l1[0],
+		"L6: 2 ore + 2 coal -> %d iron in a quarter of the work (%d)" % [l6[2], l6[0]])
+	var a := _agent(c, "craft", b)
+	Industry.arrive_craft(c, a)
+	_set_lv(b, 7)
+	var ore0 := int(b.inp[R.IRON_ORE])
+	Industry.release_craft(c, a)
+	t.check(int(b.inp[R.IRON_ORE]) - ore0 == 2, "a craft dropped after an upgrade gives back the 2 ore it took")
 
 func test_lvb2_release_gives_back_the_batch_taken(t) -> void:
 	var r: Array = TB.arena(5151)
@@ -116,23 +177,23 @@ func test_lvb2_release_gives_back_the_batch_taken(t) -> void:
 		return
 	_set_lv(b, 6)
 	b.inp[R.LOGS] = 10
-	var a := {"task": {"k": "craft", "s": "go", "b": b.id}, "work": 0, "path": []}
-	Industry.arrive_craft(c, a)
+	var a := _agent(c, "mill", b)
+	_arrive(c, a, b)
 	t.check(int(b.inp[R.LOGS]) == 8 and int(a.task.get("bt", 1)) == 2, "L6 took 2 logs (bt %d)" % int(a.task.get("bt", 1)))
 	_set_lv(b, 7)   # the level changed mid-cycle
-	Industry.release_craft(c, a)
+	_release(c, a, b)
 	t.check(int(b.inp[R.LOGS]) == 10, "dropped mid-cycle after an upgrade: exactly the 2 logs back (%d)" % int(b.inp[R.LOGS]))
 	_set_lv(b, 6)
-	var f := {"task": {"k": "craft", "s": "go", "b": b.id}, "work": 0, "path": []}
-	Industry.arrive_craft(c, f)
+	var f := _agent(c, "mill", b)
+	_arrive(c, f, b)
 	_set_lv(b, 7)
 	var o0 := int(b.out[R.PLANKS])
-	Industry.finish_craft(c, f)
+	_finish(c, f, b)
 	t.check(int(b.out[R.PLANKS]) - o0 == 2 * Defs.SAWMILL_PLANKS_PER_LOG, "finished after an upgrade: the 2-log batch's planks, not 8")
 	# Pre-level cycle: no bt key, same as before levels.
 	b.erase("lv")
-	var p := {"task": {"k": "craft", "s": "go", "b": b.id}, "work": 0, "path": []}
-	Industry.arrive_craft(c, p)
+	var p := _agent(c, "mill", b)
+	_arrive(c, p, b)
 	t.check(not p.task.has("bt"), "a batch-1 cycle stores no bt (saves and hashes unchanged)")
 
 # --- Storage -------------------------------------------------------------------------------------------------------
