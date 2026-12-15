@@ -309,7 +309,7 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 			if sim.world.gen.land_label(q.x, q.y) >= 0 and _land_same(sim, q.x, q.y):
 				pt = q
 				break
-		if pt.x < 0:
+		if pt.x < 0 or _land_doomed(pt.x, pt.y, LAND_RANDOM_R, homes, ai) >= 0:   # JOINPERF: doomed: skip the search
 			continue
 		var t0 := Time.get_ticks_usec() if prof_on else 0
 		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
@@ -409,6 +409,10 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 			_prof("w_coast_point", t0)
 		if q.x < 0 or not _land_same(sim, q.x, q.y):
 			dry += 1
+			continue
+		var doom := _land_doomed(q.x, q.y, LAND_RANDOM_R, homes, ai)   # JOINPERF: no tile can pass: skip the search
+		if doom >= 0:
+			fails[doom] += 1
 			continue
 		if prof_on:
 			t0 = Time.get_ticks_usec()
@@ -861,6 +865,19 @@ static func _land_near_v(x: int, y: int, homes: Array) -> int:
 		best = mini(best, maxi(absi(Defs.wrap_dx(x, h.x)), absi(y - h.y)))
 	return best
 
+## JOINPERF: a site search round (x, y) to radius r can't return a tile that keeps the safety rules when one home
+## alone or one AI cell alone rules out its whole square (Chebyshev with x wrapped is a metric: every tile there is
+## within d + r of it). 2: a home's LAND_PLAYER_GAP covers it, 1: an AI clearance covers it, -1: not doomed.
+## _land_fail would fail every tile of it (AI or gap), so skipping the search changes no pick, only diagnostics.
+static func _land_doomed(x: int, y: int, r: int, homes: Array, ai: PackedInt32Array) -> int:
+	for h: Vector2i in homes:
+		if maxi(absi(Defs.wrap_dx(x, h.x)), absi(y - h.y)) + r < LAND_PLAYER_GAP:
+			return 2
+	for i in range(0, ai.size(), 3):
+		if maxi(absi(Defs.wrap_dx(x, ai[i])), absi(y - ai[i + 1])) + r < ai[i + 2]:
+			return 1
+	return -1
+
 ## Tiles the AI clearance is short by at (x, y) (<= 0: clear of every territory and settlement).
 static func _land_short(x: int, y: int, ai: PackedInt32Array) -> int:
 	var short := -(1 << 30)
@@ -919,7 +936,7 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 						first = Vector2i(x, y)
 					if sat == null:
 						var t0 := Time.get_ticks_usec() if prof_on else 0
-						sat = sim._forest_sat(cx, cy, box)
+						sat = sim._rect_sat(cx - box, cy - box, 2 * box + 1, 2 * box + 1, true)   # JOINPERF: _forest_sat's table, a chunk row at a time
 						if prof_on:
 							_prof("site_forest_sat", t0)
 					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:

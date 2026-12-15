@@ -61,3 +61,38 @@ func test_landing_perf_uniform_chunks_true(t) -> void:
 	print("  landing_perf: %d uniform chunks checked" % uni)
 	t.check(uni > 0, "some sampled chunks are uniform")
 	t.check(bad == 0, "every uniform chunk's generated biomes match (%d wrong)" % bad)
+
+## The forest table _land_site now builds (Sim._rect_sat, a chunk row at a time) equals Sim._forest_sat.
+func test_landing_perf_forest_table_same(t) -> void:
+	var s = _sim(2, 2)
+	var h: Vector2i = s.players[0].colony.home
+	var bad := 0
+	for p: Vector2i in [h, Vector2i(5, 30), Vector2i(Defs.WORLD_W - 9, Defs.WORLD_H - 20), h + Vector2i(-61, 44)]:
+		var b := Player.LAND_RANDOM_R + Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
+		if s._rect_sat(p.x - b, p.y - b, 2 * b + 1, 2 * b + 1, true) != s._forest_sat(p.x, p.y, b):
+			bad += 1
+	t.check(bad == 0, "the fast forest table == _forest_sat (%d differ)" % bad)
+
+## Picks pinned to the pre-speed-up code (tools/landing_sweep.gd on 7066659b, water pass on): joiners land through
+## pick_landing + add_player exactly as the sweep and the server do. Same seed, same sites, same mode.
+const PINNED := [[1, 1, Vector2i(18814, 7197), "random"], [1, 2, Vector2i(507, 8411), "random"],
+		[2, 1, Vector2i(8433, 624), "random"], [3, 1, Vector2i(429, 3477), "water"], [3, 2, Vector2i(672, 2005), "water"]]
+
+func test_landing_perf_picks_pinned(t) -> void:
+	var was: bool = Player.land_water_on
+	Player.land_water_on = true
+	var bad := 0
+	for sd: int in [1, 2, 3]:
+		var s = Sim.new()
+		s.new_game(sd, -1, -1, 2)
+		for pin: Array in PINNED:
+			if int(pin[0]) != sd:
+				continue
+			var spot := Player.pick_landing(s, int(pin[1]))
+			if spot != pin[2] or Player.last_land_mode != pin[3]:
+				bad += 1
+				print("  landing_perf: seed %d p%d at %s (%s), pinned %s (%s)" % [sd, pin[1], spot, Player.last_land_mode,
+						pin[2], pin[3]])
+			s.add_player("P%d" % int(pin[1]), "Free Folk", int(pin[1]) % 8, spot)
+	Player.land_water_on = was
+	t.check(bad == 0, "pinned picks unchanged (%d of %d differ)" % [bad, PINNED.size()])
