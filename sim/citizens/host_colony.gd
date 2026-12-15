@@ -511,7 +511,68 @@ func _firm_take(bid: int, owner: int, n: int) -> void:
 				n -= 1
 
 static func _firm_idle(a) -> bool:
-	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a)
+	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a) \
+		and not a.has("fcv")                # v023-freight4: a vessel's crew has a job
+
+# --- v023-freight4: freight vessel crews ---------------------------------------------------------------------------
+# A linked freight vessel of a chartered citizens town needs DT.freight_crew(kind) real people before it sails. They
+# are hired here, from the same idle grown-ups the firms and the works crew take (_firm_idle: in a household, no job,
+# not down, able to work), in agent order: the same people on every peer. A crew member carries "fcv" (vessel id) and
+# "fcp" (the home port's building id) and is counted at that port: they walk to it and wait on its ring (the STUDY
+# walk) while the vessel sails; they never board (a voyage stays a vessel record, no agent travels). Their wage is
+# paid by the line's owner at the economy's day close (freight.crew_set / day_close). Absent in every other world.
+
+## Keeps vessel vid's crew at `need` (0 = let them all go): releases the highest-id extras, hires idle grown-ups in
+## agent order for the gap. Returns the heads hired now.
+func fr_crew(vid: int, need: int, bid: int) -> int:
+	var have := 0
+	for a in c.agents:
+		if int(a.get("fcv", 0)) == vid:
+			have += 1
+	var i: int = c.agents.size() - 1
+	while have > need and i >= 0:
+		var a = c.agents[i]
+		i -= 1
+		if int(a.get("fcv", 0)) == vid:
+			a.erase("fcv")
+			a.erase("fcp")
+			have -= 1
+	if have < need:
+		for a in c.agents:
+			if have >= need:
+				break
+			if int(a.get("hh", 0)) > 0 and _firm_idle(a):
+				a["fcv"] = vid
+				a["fcp"] = bid
+				have += 1
+	return have
+
+## Vessel vid's hired crew (read only: the jobs board and the vessel line).
+func fr_crew_count(vid: int) -> int:
+	var n := 0
+	for a in c.agents:
+		if int(a.get("fcv", 0)) == vid:
+			n += 1
+	return n
+
+## A crew member waits at their port: walk to its ring, then sit (the STUDY walk, no work-day counted).
+func _fr_post(a: Dictionary) -> bool:
+	var b = c.building(int(a.get("fcp", 0)))
+	if b == null or not bool(b.done):
+		return false
+	if _by(a, b):
+		a.wait = STUDY_SIT
+		return true
+	var g: Dictionary = c._ring_goals(b)
+	if g.is_empty():
+		a.wait = STUDY_SIT
+		return true
+	var to := -1                        # the lowest goal key: no Dictionary-order dependence
+	for k in g:
+		if to < 0 or int(k) < to:
+			to = int(k)
+	a.task = {"k": "wander", "s": "go", "t": to}
+	return true
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 
@@ -1365,6 +1426,8 @@ func think(a: Dictionary) -> bool:
 	return ok
 
 func _think(a: Dictionary) -> bool:
+	if a.has("fcv") and _fr_post(a):   # v023-freight4: a vessel's crew waits at its port
+		return true
 	var job := int(a.get("job", 0))
 	if job == DC.Job.COMMONS:
 		if idle_capped(c):

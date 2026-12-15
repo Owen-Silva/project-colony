@@ -474,7 +474,9 @@ static func hover_lines(s, tr, rec: Dictionary, viewer: int, tick: int, arrival:
 			_:
 				out.append("Waiting at the %s" % here)
 				var why := int(rec.get("wait", 0))
-				if why != 0:
+				if why == Lines.R_NO_CREW and tr.has_method("wait_text"):
+					out.append(tr.wait_text(s, rec))   # v023-freight4: "Waiting for crew: 1 of 3" (the live count)
+				elif why != 0:
 					out.append(Lines.reason_text(why, kind))
 	return out
 

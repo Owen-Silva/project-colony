@@ -6,7 +6,8 @@ extends RefCounted
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
-const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
+const Contract = preload("res://ui/contract.gd")
+const DTr = preload("res://sim/transport/defs_transport.gd")   # v023-freight4: vessel names for the crew rows   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 var sim = null              # the game's Sim (real data) or null
 var fake: Dictionary = {}   # a fake snapshot (used when not empty)
@@ -76,6 +77,26 @@ func building_kind(bid: int) -> String:
 		return ""
 	var b = col.building(bid)
 	return String(b.get("kind", "")) if b is Dictionary else ""
+
+## v023-freight4: MY town's freight crew jobs (the Businesses page's Freight crew list), ascending vessel id:
+## [{v, kind, name, port, have, need, payer}] (name = the vessel kind, port = its home port's name, payer = who pays the
+## wages: the town or the owning company). [] with a fake snapshot, no transport, or a town without citizens.
+func crew_rows() -> Array:
+	if not fake.is_empty() or sim == null or not ("transport" in sim) or sim.transport == null:
+		return []
+	var col = Contract.colony(sim)
+	var e = econ()
+	var out: Array = []
+	for r in sim.transport.crew_rows(sim, Contract.me(sim)):
+		var v: Dictionary = sim.transport.vessels.get(int(r.v), {})
+		var payer := "the town"
+		var fl := int(v.get("fl", -1))
+		if e != null and fl >= 0 and fl < e.freight.ln_co.size() and int(e.freight.ln_co[fl]) >= 0:
+			payer = e.freight.company_name(int(e.freight.ln_co[fl]))
+		var pn: String = sim.transport.port_name(int(r.port))
+		out.append({"v": int(r.v), "kind": int(r.kind), "name": String(DTr.vdef(int(r.kind)).get("name", "Boat")),
+			"port": pn if pn != "" else "(gone)", "have": int(r.have), "need": int(r.need), "payer": payer})
+	return out
 
 ## Tick to stamp on a command.
 func tick() -> int:

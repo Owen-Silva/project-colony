@@ -495,6 +495,11 @@ func line_text(l: Dictionary) -> String:
 	if int(l.state) != Lines.ST_OK:
 		t += "\nStopped: " + refusal(int(l.reason), vk)
 	else:
+		for v in sim.transport.vessels_of(pid):   # v023-freight4: a vessel short of crew says so ("Waiting for crew: 1 of 3")
+			if int(v.line) == int(l.id) and sim.transport.has_method("wait_text"):
+				var wt: String = sim.transport.wait_text(sim, v)
+				if wt != "":
+					t += "\n%s at %s: %s." % [vessel_name(vk), port_label(sim, int(v.at)), wt]
 		var last := {}
 		for f in sim.transport.freight:
 			if int(f.line) == int(l.id):
