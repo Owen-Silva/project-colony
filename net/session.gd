@@ -194,7 +194,7 @@ func _ready() -> void:
 ## Lane mp-quit-polish-hud: the HUD puts the status line just under its resource bar (at y=6 it drew over the bar's
 ## first row) and sizes it to the UI scale: centred across the screen, top edge at `y` (screen px). Called on follow /
 ## resize / the bar changing height only, never per frame. Returns the line's height in px (0 = no line: headless).
-## v0.2.3 polish3: with `chip` (the HUD's opaque parchment GameTooltip box, like its Letters / "N/6 online" chips), `ink`
+## v0.2.3 polish3: with `chip_box` (the HUD's opaque parchment GameTooltip box, like its Letters / "N/6 online" chips), `ink`
 ## and `font` the line is drawn as one of the HUD's own chips (it read through the translucent strip over speech
 ## bubbles); `cx` >= 0 centres it there (the resource bar's middle) instead of the screen's. Returns the chip's height.
 func place_line(y: float, font_px: int, outline_px: int, chip_box: StyleBox = null, ink := Color(0, 0, 0, 0),
