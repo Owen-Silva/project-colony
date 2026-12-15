@@ -180,7 +180,17 @@ static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 ## world, civs and seed only; never sim.rng, never sim state (world chunks it reads get generated into the world's
 ## cache, as any read does). Calls Sim's own landing tests (_clear3, _forest_sat, _sat_count, _open_land).
 ## Fixed iteration order everywhere. Measured 8-46 ms cold on 7 seeds x 5 joins; worst case 15 site tests.
+## v0.2.3 JOINSITE: one _lctx (speed-only caches) for the whole pick: nothing it reads changes inside the call.
 static func pick_landing(sim, p: int) -> Vector2i:
+	var outer := _lctx.is_empty()
+	if outer:
+		_lctx = _land_ctx_new()
+	var got := _pick_landing_in(sim, p)
+	if outer:
+		_lctx = {}
+	return got
+
+static func _pick_landing_in(sim, p: int) -> Vector2i:
 	var homes: Array = []          # Vector2i, every other player with a colony, pid order
 	var roads: Array = []          # their colonies' road dictionaries (lookups only)
 	for q in sim.players.size():
@@ -917,21 +927,26 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 	# JOINBIOME: chunks this near the centre likely need their terrain too (_clear3, forest counts): there a mixed
 	# chunk's mild table comes from the full generation; farther out (mild counts only) from the biome-only path.
 	_mild_near = Vector3i(cx, cy, site_r + Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK + 1)
-	var got := _land_site_in(sim, cx, cy, site_r)
+	var own := _lctx.is_empty()   # JOINSITE: called outside pick_landing (tests, tools): caches for this call only
+	if own:
+		_lctx = _land_ctx_new()
+	var got := _land_site_in(sim, cx, cy, site_r, _lctx)
+	if own:
+		_lctx = {}
 	_mild_near = Vector3i(0, 0, -1)
 	return got
 
-static func _land_site_in(sim, cx: int, cy: int, site_r: int) -> Array:
+static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -> Array:
+	var world = sim.world
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
 	var mild := Biomes.land_mild_table()
-	var g2: bool = sim.world.gen_ver >= 2
+	var g2: bool = world.gen_ver >= 2
 	var floods := 0
 	if g2:
-		_mild_bind(sim.world)
-	var fch := {}   # JOINPERF: chunk key -> forest table of its terrain (this call only: terrain can change between calls)
-	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
-	var tsat := PackedInt32Array()   # JOINPERF: _temperate_sat's table, built (from the chunk cache) only after many counts
-	var counts := 0
+		_mild_bind(world)
+	var tch: Dictionary = ctx["t"]   # JOINSITE: chunk key -> terrain bytes (World.get_chunk), this pick only
+	var fch: Dictionary = ctx["f"]   # JOINPERF: chunk key -> forest table of its terrain (this pick only)
+	var ww := Defs.WORLD_W
 	var bad := {}
 	var first := Vector2i(-1, -1)
 	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
@@ -940,40 +955,33 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int) -> Array:
 		for oy in range(-r, r + 1):
 			var ox := -r
 			while ox <= r:
-				var x := posmod(cx + ox, Defs.WORLD_W)
+				var x := posmod(cx + ox, ww)
 				var y := cy + oy
-				if not bad.has(Defs.tkey(x, y)) and (not g2 or _mild_at(sim.world, x, y, mild)) \
-						and sim._clear3(x, y):
+				if not bad.has(y * ww + x) and (not g2 or _mild_at(world, x, y, mild)) \
+						and _clear3t(world, tch, x, y):
 					if first.x < 0:
 						first = Vector2i(x, y)
 					var t1 := Time.get_ticks_usec() if prof_on else 0
-					var fc := _forest_count(sim.world, fch, x, y, rad)   # JOINPERF: == _forest_sat's count; only chunks round this tile
+					var fc := _forest_count(world, fch, x, y, rad)   # JOINPERF: == _forest_sat's count; only chunks round this tile
 					if prof_on:
 						_prof("site_forest", t1)
 					if fc >= Defs.LANDING_FOREST_MIN:
 						var n := -1
 						var low := false
-						var skip := false   # JOINPERF: the share test settled below share with n <= fb_n: no flood, as the exact count gives
+						var skip := false   # the share test settled below share with n <= fb_n: no flood, as the exact count gives
+						var exact := true   # JOINSITE: n is the exact count (or not needed)
 						if g2:
 							var t0 := Time.get_ticks_usec() if prof_on else 0
-							var known := false
-							if tsat.is_empty():   # JOINPERF: bounds from the chunks known without generating; exact count only if they don't settle it
-								var nb := _mild_bounds(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
-								if sim.land_share_ok(nb.x):
-									n = nb.x   # share met whatever the rest holds (n is used only below share)
-									known = true
-								elif not sim.land_share_ok(nb.y) and nb.y <= fb_n:
-									skip = true
-									known = true
-							if not known:
-								if tsat.is_empty() and counts >= LAND_MILD_TABLE_AT:   # many counts here: one table (no generation) is cheaper
-									tsat = _mild_sat(sim.world, cx - tbox, cy - tbox, 2 * tbox + 1, 2 * tbox + 1)
-								counts += 1
-								if tsat.is_empty():
-									n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
-								else:
-									n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
-							low = not skip and not sim.land_share_ok(n)
+							# JOINSITE: bounds narrowed a chunk at a time until they settle what the exact count would
+							var nb := _mild_settle(sim, world, x, y, fb_n)
+							if sim.land_share_ok(nb.x):
+								n = nb.x   # share met whatever the rest holds (n is used only below share)
+							elif nb.y <= fb_n:
+								skip = true
+							else:
+								low = true
+								n = nb.x   # > fb_n here (or exact); the exact count only if this tile becomes the fallback
+								exact = nb.x == nb.y
 							if prof_on:
 								_prof("site_temperate", t0)
 						if not skip and (not low or n > fb_n):
@@ -981,16 +989,159 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int) -> Array:
 								return [Vector2i(-1, -1), first, fb, fb_n]
 							floods += 1
 							var t0 := Time.get_ticks_usec() if prof_on else 0
-							var open: bool = sim._open_land(x, y, bad)
+							var open := _open_ctx(world, ctx, x, y, bad)   # JOINSITE: == sim._open_land(x, y, bad)
 							if prof_on:
 								_prof("site_open_land", t0)
 							if open:
 								if not low:
 									return [Vector2i(x, y), first, fb, fb_n]
+								if not exact:
+									var t2 := Time.get_ticks_usec() if prof_on else 0
+									n = _mild_count(world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
+									if prof_on:
+										_prof("site_temperate", t2)
 								fb_n = n
 								fb = Vector2i(x, y)
 				ox += 1 if r == 0 or absi(oy) == r else 2 * r
 	return [Vector2i(-1, -1), first, fb, fb_n]
+
+# --- v0.2.3 JOINSITE: per-pick caches and exact fast forms of Sim's landing tests ------------------------------
+## The landing pick's speed-only caches: "t" chunk key -> World.get_chunk bytes, "f" chunk key -> forest table,
+## "g" / "b" flood components found open / closed (seen dictionaries). Valid for one pick_landing call (or one
+## _land_site call outside it): the pick reads terrain and World.blocked and never changes them.
+static var _lctx := {}
+static var _pass_lut := PackedByteArray()
+
+static func _land_ctx_new() -> Dictionary:
+	return {"t": {}, "f": {}, "g": [], "b": []}
+
+## Defs.PASSABLE as bytes (1 = passable).
+static func _pass_table() -> PackedByteArray:
+	if _pass_lut.is_empty():
+		_pass_lut.resize(256)
+		for t in Defs.PASSABLE.size():
+			_pass_lut[t] = 1 if Defs.PASSABLE[t] else 0
+	return _pass_lut
+
+## == sim._clear3(x, y) (every tile of the 3x3 World.passable; rows off the map are ice), reading terrain through `tch`.
+static func _clear3t(world, tch: Dictionary, x: int, y: int) -> bool:
+	if y < 1 or y > Defs.WORLD_H - 2:
+		return false
+	var n := Defs.CHUNK_SIZE
+	var ww := Defs.WORLD_W
+	var cwn := Defs.WORLD_WIDTH_CHUNKS
+	var pl := _pass_table()
+	var blk: Dictionary = world.blocked
+	var nb := not blk.is_empty()
+	for oy in range(-1, 2):
+		var yy := y + oy
+		var cy := yy / n
+		var row := (yy % n) * n
+		for ox in range(-1, 2):
+			var xx := posmod(x + ox, ww)
+			var k := cy * cwn + xx / n
+			var c = tch.get(k)
+			if c == null:
+				c = world.get_chunk(xx / n, cy)
+				tch[k] = c
+			if pl[c[row + xx % n]] == 0:
+				return false
+			if nb and blk.has(yy * ww + xx):
+				return false
+	return true
+
+## == sim._open_land(x, y, bad), bad included: its answer and a closed pocket's tiles depend only on the 4-way
+## component of (x, y) (open: it reaches LANDING_FLOOD_MAX tiles, or LANDING_MIN_AREA with a forest tile), so a
+## component met before in this pick answers again without a flood. Terrain read through ctx's chunk bytes.
+static func _open_ctx(world, ctx: Dictionary, x: int, y: int, bad: Dictionary) -> bool:
+	var ww := Defs.WORLD_W
+	var k0 := y * ww + posmod(x, ww)
+	for g: Dictionary in ctx["g"]:
+		if g.has(k0):
+			return true
+	for b: Dictionary in ctx["b"]:
+		if b.has(k0):
+			bad.merge(b)
+			return false
+	var tch: Dictionary = ctx["t"]
+	var n := Defs.CHUNK_SIZE
+	var hh := Defs.WORLD_H
+	var cwn := Defs.WORLD_WIDTH_CHUNKS
+	var pl := _pass_table()
+	var blk: Dictionary = world.blocked
+	var nb := not blk.is_empty()
+	var fo: int = Defs.Terrain.FOREST
+	var fmax := Defs.LANDING_FLOOD_MAX
+	var fmin := Defs.LANDING_MIN_AREA
+	var seen := {k0: true}
+	var q := PackedInt32Array([k0])
+	var forest: bool = world.tile(x, y) == fo
+	var cnt := 1
+	var i := 0
+	var open := false
+	while i < q.size() and cnt < fmax:
+		if forest and cnt >= fmin:
+			open = true
+			break
+		var k := q[i]
+		i += 1
+		var qy := k / ww
+		var qx := k - qy * ww
+		for d in 4:
+			var nx := qx
+			var ny := qy
+			if d == 0:
+				nx = qx + 1 if qx + 1 < ww else 0
+			elif d == 1:
+				nx = qx - 1 if qx > 0 else ww - 1
+			elif d == 2:
+				ny = qy + 1
+			else:
+				ny = qy - 1
+			if ny < 0 or ny >= hh:
+				continue   # ice
+			var nk := ny * ww + nx
+			if seen.has(nk):
+				continue
+			var ck := (ny / n) * cwn + nx / n
+			var c = tch.get(ck)
+			if c == null:
+				c = world.get_chunk(nx / n, ny / n)
+				tch[ck] = c
+			var t: int = c[(ny % n) * n + nx % n]
+			if pl[t] == 0 or (nb and blk.has(nk)):
+				continue
+			seen[nk] = true
+			cnt += 1
+			if t == fo:
+				forest = true
+			q.append(nk)
+	if not open:
+		open = cnt >= fmax or (forest and cnt >= fmin)
+	if open:
+		ctx["g"].append(seen)
+		return true
+	ctx["b"].append(seen)
+	bad.merge(seen)
+	return false
+
+## JOINSITE: _mild_bounds round (x, y) (LANDING_TEMPERATE_RADIUS), tabling one mixed chunk at a time (the one with
+## the most tiles in the box) until they settle what the exact count decides in _land_site: the share is met (lo),
+## or it is missed with hi <= fb_n (no flood) or lo > fb_n (flood; the exact count only if the land is open), or
+## lo == hi. The decision is the exact count's whichever chunks a peer had tabled before.
+static func _mild_settle(sim, world, x: int, y: int, fb_n: int) -> Vector2i:
+	var b := Vector2i.ZERO
+	while true:
+		_mild_pick = Vector3i(0, 0, -1)
+		b = _mild_bounds(world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
+		if b.x == b.y or sim.land_share_ok(b.x):
+			break
+		if not sim.land_share_ok(b.y) and (b.y <= fb_n or b.x > fb_n):
+			break
+		if _mild_pick.z < 0:
+			break   # cannot happen (lo < hi means an untabled mixed chunk); never loop
+		_mild_chunk(world, _mild_pick.x, _mild_pick.y)
+	return b
 
 # --- v0.2.3 JOINPERF: exact mild-tile counts without generating uniform chunks --------------------------------
 ## Mildness per chunk (cx wrapped, cy in the map) for `world`'s WorldGen: int 0/1 when every biome that chunk can
@@ -1004,7 +1155,10 @@ static var _mild_chunks := {}
 ## the full generation (World.biome_chunk); every other mixed chunk from World.biome_chunk_only. r < 0: all full.
 static var _mild_near := Vector3i(0, 0, -1)
 const MILD_CACHE_MAX := 16384
-const LAND_MILD_TABLE_AT := 48   # _land_site: per-tile counts (~25 chunk lookups each) before one whole table
+## JOINSITE: chunk keys _mild_kind found mixed (2), so _mild_rect_bounds asks it once per chunk (cleared with _mild_chunks).
+static var _mild_mixed := {}
+## JOINSITE: _mild_rect_bounds' pick of the untabled mixed chunk to table next: (cx, cy, score); z < 0 = none.
+static var _mild_pick := Vector3i(0, 0, -1)
 
 static func _mild_chunk(world, cx: int, cy: int):
 	var k: int = cy * Defs.WORLD_WIDTH_CHUNKS + cx
@@ -1013,7 +1167,7 @@ static func _mild_chunk(world, cx: int, cy: int):
 		return v
 	var n := Defs.CHUNK_SIZE
 	var mild := Biomes.land_mild_table()
-	var m := _mild_kind(world, cx, cy)
+	var m := 2 if _mild_mixed.has(k) else _mild_kind(world, cx, cy)
 	if m == 0 or m == 1:
 		v = m
 	else:
@@ -1041,6 +1195,7 @@ static func _mild_chunk(world, cx: int, cy: int):
 		v = sat
 	if _mild_chunks.size() >= MILD_CACHE_MAX:
 		_mild_chunks.clear()
+		_mild_mixed.clear()
 	_mild_chunks[k] = v
 	return v
 
@@ -1106,10 +1261,11 @@ static func _mild_rect(world, xa: int, xb: int, ya: int, yb: int) -> int:
 static func _mild_bind(world) -> void:
 	if _mild_gen == null or _mild_gen.get_ref() != world.gen:
 		_mild_chunks.clear()
+		_mild_mixed.clear()
 		_mild_gen = weakref(world.gen)
 
 ## Sim._rect_sat(x0, y0, w, h, false)'s table (mild tiles; x wraps, rows off the map read the edge row) from the
-## chunk cache: no chunk generated unless mixed. _land_site switches to it after LAND_MILD_TABLE_AT counts.
+## chunk cache: no chunk generated unless mixed. (Tests and tools; _land_site counts per tile.)
 static func _mild_sat(world, x0: int, y0: int, w: int, h: int) -> PackedInt32Array:
 	_mild_bind(world)
 	var n := Defs.CHUNK_SIZE
@@ -1267,11 +1423,21 @@ static func _mild_rect_bounds(world, xa: int, xb: int, ya: int, yb: int) -> Vect
 			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
 			var area := (lx1 - lx0 + 1) * (ly1 - ly0 + 1)
 			var wcx := posmod(ccx, Defs.WORLD_WIDTH_CHUNKS)
-			var v = _mild_chunks.get(ccy * Defs.WORLD_WIDTH_CHUNKS + wcx)
+			var ck := ccy * Defs.WORLD_WIDTH_CHUNKS + wcx
+			var v = _mild_chunks.get(ck)
 			if v == null:
-				var m := _mild_kind(world, wcx, ccy)
-				if m != 0 and m != 1:
+				var mixed := _mild_mixed.has(ck)
+				if not mixed:
+					var m := _mild_kind(world, wcx, ccy)
+					mixed = m != 0 and m != 1
+					if mixed:
+						_mild_mixed[ck] = true
+				if mixed:
 					hi += area
+					# JOINSITE (speed only): table first a chunk whose biome bytes are cached, then the biggest overlap
+					var sc := area + (1 << 20 if world._bcache.has(ck) else 0)
+					if sc > _mild_pick.z:
+						_mild_pick = Vector3i(wcx, ccy, sc)
 					continue
 				v = _mild_chunk(world, wcx, ccy)   # uniform: cached as its int, nothing generated
 			if v is int:
