@@ -233,7 +233,7 @@ market.supply(g) -> int ; market.offered(seller_acct, g) -> int   # units on off
 # chain 3): line slots of DE.FREIGHT_SLOT = 20 crates, never stock. order/bid/supply_add refuse it. One national daily
 # price per player; ref_cost[FREIGHT] = crew slot + fuel/wear (or freight_cost) is a HARD floor (no GUARD_LO); the
 # quote holds (no move, no news) while nobody has ever offered or wanted a slot. DE.good_shown(g): false for freight
-# while DE.FREIGHT_SHOWN is false (every screen hides it this round).
+# only while DE.FREIGHT_SHOWN is false; it is true since v023-freightui (the Freight page ships, every screen lists it).
 market.freight_price() -> int                           # mills per slot (national)
 Market.freight_slots(crates) -> int                     # static: whole slots, rounded up
 Market.freight_crew_slot(w_lab) -> int                  # static: crew share of a slot at today's labour wage
@@ -263,7 +263,20 @@ freight.cancel(id) -> bool ; freight.sailed(ln) ; freight.leg_fuel(ln) -> int   
 freight.quote(ln) / unit_cost(ln) / why(ln) (WHY_OK/CAP/COST/COVER/GONE) / ceiling() / cap_binding() / escrow_due() / fuel_price()
 freight.set_cap(n, cause) -> String ; freight.set_cover(on, cause) -> String ; freight.value_of(co) -> int ; freight.buyout_price(co) -> int (pure: what nationalize pays now)
 freight.nationalize(co, cause) -> String                # fair value + FREIGHT_NAT_PREMIUM_BP to the family; company cash to GOV
+#   after owed crew wages (paid first). Refused unless the treasury + that net cash covers the price (never below zero).
 freight.privatize(ln, cause) -> String                  # a new family company buys the town line at book value
+#   (ln_value; a line bought with goods can be worth more than a new vessel). The owners' households must fund
+#   max(DE.FV_VALUE, ln_value) + working capital, else "No family can afford ..." and nothing moves; no account < 0.
+# v023-freight4 (families found companies where freight waits; transport calls these inside the sim tick):
+freight.port_unmet(port, slots) ; freight.unmet_run(port) -> int   # slots that could not sail today; day closes in a row with some
+freight.crew_set(ln, heads) ; freight.crew_of(ln) -> int           # hired crew on a linked line (-1 = abstract DE.FV_CREW is paid)
+freight.found_ok(port, ln) -> bool                      # run >= FREIGHT_FOUND_RUN, under FREIGHT_FOUND_MAX / _GAP_DAYS, price pays the floor
+freight.goods_price(res) / vessel_price(cost) -> int    # a vessel's Defs cost at the national prices (mills)
+freight.found_need(kind, price) -> int                  # price + FREIGHT_FOUND_WAGE_DAYS of crew wages
+freight.found_at(port, pkind, kind, need, cause) -> int # richest family wallet (else owners' households) pays need; company or -1
+freight.pay_vessel(co, town_m, imp_m)                   # the company pays the goods (town store -> GOV, imports -> FOREIGN), up to its cash
+freight.add_line(co, kind, trips, tiles, pub, ext, paid) # paid >= 0: the vessel is already paid for; ln_value = paid
+freight.port_of(co) -> int                              # the port it was founded at (-1 = none)
 freight.check() -> Array                                # F1 escrow == open bookings, F2 no company/family cash < 0
 market.withdraw(seller_acct, g, qty) -> int             # take back up to qty unsold units; returns units taken back
 market.bid(buyer_acct, g, qty, cat) -> void             # queue a B2B bid (inputs, construction, gov, export) for slot 2
@@ -403,6 +416,10 @@ trip is billed. Unchartered saves have no "econ" key and load unchanged.
 Optional key `"cit"`: `econ.cit_hand` (3.1a), written only after a citizens charter; absent = `{}`.
 Optional key `"freight"` (lane v023-freight2): `freight.to_dict()`, written only once freight is used (a company, a line,
 a cap or cover); absent = pristine, so older saves and carrier-less worlds save, hash and load exactly as before.
+Inside it: `cap, cover, esc, next_bk, fleet_cost` and every per-company / family / line / booking array (`_ARR`), plus
+optional int->int maps saved as flat `[key, value, ...]` in ascending key order, each written only when non-empty:
+`hand` (hired crew per line), `pu` / `ps` (unmet slots today / run per port), `cpt` / `cpk` (a company's founding port
+and its kind), `fol` (each port's last founding day); `fon` (foundings so far) only when > 0.
 Forward-only (Question G): no old trip is ever billed.
 Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. Rings are saved as arrays plus a head index.
 No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.
@@ -426,7 +443,7 @@ Module parts are each lane's `snapshot_part()`. Minimum keys the L1 stubs alread
 `firms {fid[], kind[], status[], level[], cash[], debt[]}` (parallel arrays, SoA), `bank {rate_bp, auto}`,
 `gov {tax {income, profit, sales, land, income_cls[4]}, benefit, min_wage, pub_wage[4]}`, `news {items[] of the 8.1 dict}`,
 `contracts {items[]}`, `exch {open, stocks[]}`, `freight {shown}` (+ `cap, cover, binding, fleet_cost, fuel_price,
-companies[], lines[], open_bookings` once used; hidden while `DE.FREIGHT_SHOWN` is false),
+companies[], lines[], open_bookings` once used; shown, `DE.FREIGHT_SHOWN` is true since v023-freightui),
 `officials {roles[] of {role, id, name, filled, official {name, skill, style, salary, hired_day, record[], why[]}},
 candidates[] of {role, cand, name, skill, style, salary}}` (`official` is `{}` while vacant).
 

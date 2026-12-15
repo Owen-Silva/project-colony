@@ -3,8 +3,11 @@ extends "res://sim/econ/econ_module.gd"
 ## Carrier companies (each owned by a named family with its own wallet) and town lines sell slots on their vessels;
 ## a booking pays the price into the freight escrow, the carrier is paid when the goods arrive, and every vessel's
 ## crew wages, fuel and port dues are real ledger transfers. The Transport minister's freight price cap lives here.
-## Freight stays hidden (DE.FREIGHT_SHOWN false): no screen lists it; round 3 wires the world (transport's trips call
-## load/deliver/refund) and the Freight page.
+## Freight is shown (DE.FREIGHT_SHOWN true since v023-freightui): the Freight page and every goods list show it.
+## Transport drives linked lines (ext >= 0): its trips call book_line/load/deliver/cancel/sailed, crew_set reports hired
+## crews and port_unmet the slots that could not sail. v023-freight4: a port with unmet freight lets a family found a
+## company there (found_ok -> found_need -> found_at, then pay_vessel + add_line(..., paid)). Saved under the econ's
+## optional "freight" key (to_dict; {} while pristine, so freight-less saves are unchanged).
 ##
 ## Money (all through the ledger; reused tags, so the ledger's flow layout and old saves are unchanged):
 ##   booking        buyer -> escrow                   MISC (money held, not yet a sale)
@@ -19,7 +22,8 @@ extends "res://sim/econ/econ_module.gd"
 ##   dividend       company -> family wallet          DIVIDEND      (dividend tax: wallet -> GOV, TAX_INCOME)
 ##   family spend   wallet -> owners' households      MISC
 ##   nationalise    GOV -> wallet (value + premium)   SHARE_TRADE;  company cash -> GOV, LIQUIDATION
-##   privatise      owners' households -> GOV         SHARE_TRADE;  working capital households -> company, EQUITY_IN
+##   privatise      owners' households -> company     EQUITY_IN (max(new vessel, line value) + working capital, or
+##                  refused); company -> GOV the line's value, SHARE_TRADE; any excess of a new vessel's price -> back
 ##   bankruptcy     company -> creditors (wages, then the town), rest -> wallet, LIQUIDATION
 ## Wear is book depreciation (no money moves): it lowers profit, so the cash stays in the company as its
 ## replacement fund. Fuel and dues for town lines are the town paying itself: priced into the cost, no transfer.
