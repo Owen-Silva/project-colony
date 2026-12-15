@@ -20,6 +20,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Transport = preload("res://sim/transport/transport.gd")
 
 const SEED := 4343
 const HELD := -7                      # the placeholder vessel id a held grown-up carries
@@ -169,7 +170,9 @@ func _line() -> void:
 		if String(b.kind) == "town_hall":
 			hall = c.center(b)
 	var held := _hold()
-	print("FREIGHTQA hook held %d idle grown-ups" % held)
+	print("FREIGHTQA hook held %d idle grown-ups (the charter books the rest on the camp crew)" % held)
+	if s.transport == null:
+		s.transport = Transport.new()            # the sim makes it with the first port building (sim.port_built)
 	var a0: Vector2i = hall + Vector2i(6, 0)
 	var b0: Vector2i = hall + Vector2i(-40, 8)
 	pa = s.transport.add_port(s, 0, DT.P_AIRPORT, 0, a0, a0, 0, false)
@@ -203,15 +206,29 @@ func _check_wait() -> void:
 	check(_has_text(lines_win, "Waiting for crew: 0 of 2"), "Lines window says the plane waits for crew",
 		" / ".join(_texts(lines_win).filter(func(x): return String(x).contains("crew"))))
 
+## Free one grown-up: one held idle, else one taken off the camp crew (the Government screen's crew -, cit_set_gov);
+## QA hook. The plane's next try hires them.
 func _release_one() -> void:
+	var h = main.sim.colony.cit_host
+	var freed := -1
 	for a in main.sim.colony.agents:
 		if int(a.get("fcv", 0)) == HELD and int(a.get("hh", 0)) > 0:
 			a.erase("fcv")
 			a["qa_free"] = true
+			freed = int(a.id)
 			break
+	if freed < 0:
+		for a in main.sim.colony.agents:
+			if int(a.get("hh", 0)) <= 0 or a.has("fcv") or int(a.get("gov", 0)) != 1:
+				continue
+			h.cit_set_gov(int(a.id), false)
+			if HostColony._firm_idle(a):
+				a["qa_free"] = true
+				freed = int(a.id)
+				break
+	print("FREIGHTQA hook freed agent %d" % freed)
 	_step(DT.RETRY + 10)
-	var h = main.sim.colony.cit_host
-	check(int(h.fr_crew_count(vid)) == 1, "one hand hired", "have %d" % int(h.fr_crew_count(vid)))
+	check(freed >= 0 and int(h.fr_crew_count(vid)) == 1, "one hand hired", "have %d" % int(h.fr_crew_count(vid)))
 
 func _open_board() -> void:
 	main.open_econ()
