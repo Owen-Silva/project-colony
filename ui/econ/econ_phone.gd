@@ -104,9 +104,13 @@ static func fit(c: Control, w: float) -> int:
 			n += 1
 		var sep := float(g.get_theme_constant(&"h_separation"))
 		var share := (inner - sep * float(g.columns - 1)) / float(maxi(g.columns, 1))
+		# A grid that fits keeps its uneven columns: a cell wider than the even share already fits its own column, and
+		# squeezing it to the share would wrap a one-word button mid-word ("Househo / ld"). Only a grid still too
+		# wide at one column fits its cells to the share.
+		var fits := g.get_combined_minimum_size().x <= w + 0.5
 		for ch in g.get_children():
 			if ch is Control:
-				n += fit(ch, maxf(share, 1.0))
+				n += fit(ch, maxf(share, (ch as Control).get_combined_minimum_size().x if fits else 1.0))
 		return n
 	var horiz: bool = c is BoxContainer and not (c as BoxContainer).vertical and not wrapped
 	for ch in c.get_children():

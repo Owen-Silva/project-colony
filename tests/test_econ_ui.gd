@@ -639,6 +639,20 @@ func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 					if m.y < tap - 0.5 or m.x < tap - 0.5:
 						small.append("%s %s" % [b.name, m])
 				t.check(small.is_empty(), "%s %s/%s: every button at least %d px: %s" % [vp, sc, id, int(tap), ", ".join(small.slice(0, 4))])
+				# A wrapped button is never narrower than its longest word (no "Househo / ld").
+				var broken: Array = []
+				for b in _phone_buttons(s.panel, []):
+					if not (b is Button) or (b as Button).autowrap_mode == TextServer.AUTOWRAP_OFF:
+						continue
+					var bb := b as Button
+					var sb: StyleBox = bb.get_theme_stylebox(&"normal")
+					var room_w := bb.size.x - (sb.get_minimum_size().x if sb != null else 0.0)
+					var f: Font = bb.get_theme_font(&"font")
+					var fs: int = bb.get_theme_font_size(&"font_size")
+					for word in bb.text.split(" ", false):
+						if f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room_w + 0.5:
+							broken.append("%s '%s' %.0f > %.0f" % [bb.name, word, f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, room_w])
+				t.check(broken.is_empty(), "%s %s/%s: no button breaks a word: %s" % [vp, sc, id, ", ".join(broken.slice(0, 4))])
 			var tg: Vector2 = s.tabs_grid.get_combined_minimum_size()
 			t.check(tg.x <= s.phone_page_w() + 40.0, "%s %s: tab grid %.0f px across fits" % [vp, sc, tg.x])
 			t.check(shown >= 5, "%s %s: %d tabs shown" % [vp, sc, shown])
