@@ -316,8 +316,8 @@ func test_levels_commands_and_defs(t) -> void:
 	t.check(Commands.upgrade_cancel(5, 3, 1) == {"type": "upgrade_cancel", "tick": 5, "id": 3, "by": 1}, "upgrade_cancel shape")
 	t.check(not Commands.place(1, "house", 2, 3).has("lv") and int(Commands.place(1, "house", 2, 3, 2).lv) == 2, "place lv only when given")
 	t.check(Commands.scope_of("upgrade") == Commands.PLAYER and Commands.scope_of("upgrade_cancel") == Commands.PLAYER, "upgrade commands are PLAYER scope (dispatch lands with LV-B)")
-	t.check(Defs.RES_COUNT == 22 and Defs.RES_COUNT_LV == 27 and Defs.RES_NAMES.size() == 22, "level goods not live yet")
-	t.check(Defs.RES_IDS_LV.size() == 27 and Defs.RES_NAMES_LV.size() == 27 and Defs.RES_IDS_LV.slice(0, 22) == Defs.RES_IDS, "LV names extend the live ones")
+	t.check(Defs.RES_COUNT == 27 and Defs.RES_COUNT_LV == 27 and Defs.RES_NAMES.size() == 27, "level goods live since LV-B")
+	t.check(Defs.RES_IDS_LV.size() == 27 and Defs.RES_NAMES_LV.size() == 27 and Defs.RES_IDS_LV == Defs.RES_IDS, "LV names are the live ones")
 	t.check(Defs.RES_IDS_LV[R.BRICKS] == "bricks" and Defs.RES_IDS_LV[R.ALLOY] == "alloy" and R.ALLOY == 26, "level goods 22-26")
 	for kind in Defs.BUILDINGS_LEVELS:
 		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]

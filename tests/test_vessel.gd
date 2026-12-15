@@ -148,7 +148,8 @@ func test_lines_parsing_and_filters(t) -> void:
 func test_defs_rows(t) -> void:
 	for b in DT.BUILDINGS_TRANSPORT:
 		var row: Dictionary = DT.BUILDINGS_TRANSPORT[b]
-		t.check((row.cost as Array).size() == Defs.RES_COUNT, "%s cost has RES_COUNT entries" % b)
+		t.check((row.cost as Array).size() == Defs.RES_COUNT_V023, "%s cost row keeps the pre-levels 22 goods" % b)
+		t.check((Defs.bdef(b).cost as Array).size() == Defs.RES_COUNT, "%s bdef cost is padded to RES_COUNT" % b)
 		t.check(DT.PORT_OF_BUILDING.has(b), "%s is a port" % b)
 	var ids := []
 	for n in DT.TECH_TRANSPORT:

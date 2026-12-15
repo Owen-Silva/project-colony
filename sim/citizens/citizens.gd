@@ -1603,11 +1603,12 @@ func from_save(d: Dictionary) -> void:
 	_mk_i = int(d.get("mk_i", 0))
 	var mi: Array = d.get("mk_ids", [])
 	_mk_ids = PackedInt32Array(_ints(mi, mi.size()))
-	var n: int = _mk_ids.size() * RES
-	_mk_offer = _i64(d.get("mk_offer", []), n)
-	_mk_want = _i64(d.get("mk_want", []), n)
-	_mk_value = _i64(d.get("mk_value", []), n)
-	_mk_escrow = _i64(d.get("mk_escrow", []), n)
+	var rows: int = _mk_ids.size()
+	var n: int = rows * RES
+	_mk_offer = _i64(DC.restride(d.get("mk_offer", []), rows), n)     # v0.2.4 LV-B: v0.2.3 saves are rows * 22
+	_mk_want = _i64(DC.restride(d.get("mk_want", []), rows), n)
+	_mk_value = _i64(DC.restride(d.get("mk_value", []), rows), n)
+	_mk_escrow = _i64(DC.restride(d.get("mk_escrow", []), rows), n)
 	_dry = {}
 	var dr: Array = d.get("dry", [])
 	for i in range(0, dr.size() - 1, 2):
