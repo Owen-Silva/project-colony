@@ -309,6 +309,32 @@ func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
 					n_open += 1
 				else:
 					n_closed += 1
+				if o1 and i % 100 == 0:   # the same spot walled in (World.blocked ring): a closed pocket
+					var ring: Array = []
+					for d in range(-6, 7):
+						for e: Vector2i in [Vector2i(d, -6), Vector2i(d, 6), Vector2i(-6, d), Vector2i(6, d)]:
+							var rk := Defs.tkey(x + e.x, y + e.y)
+							if not s.world.blocked.has(rk):
+								s.world.blocked[rk] = 1
+								ring.append(rk)
+					var c2 := Player._land_ctx_new()
+					var w1 := {}
+					var w2 := {}
+					var w3 := {}
+					var p1: bool = s._open_land(x, y, w1)
+					var p2: bool = Player._open_ctx(s.world, c2, x, y, w2)
+					var p3: bool = Player._open_ctx(s.world, c2, x, y, w3)
+					if p1 != p2 or p1 != p3 or w1.size() != w2.size() or w1.size() != w3.size():
+						bad += 1
+					else:
+						for k in w1:
+							if not w2.has(k) or not w3.has(k):
+								bad += 1
+								break
+					if not p1:
+						n_closed += 1
+					for rk in ring:
+						s.world.blocked.erase(rk)
 	t.check(bad_c == 0, "_clear3t == sim._clear3 (%d differ)" % bad_c)
 	t.check(n_closed > 0, "closed pockets sampled (%d)" % n_closed)
 	t.check(bad == 0 and n_open > 0, "_open_ctx == sim._open_land (%d differ; %d open, %d closed)" % [bad, n_open, n_closed])
