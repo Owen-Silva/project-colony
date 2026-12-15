@@ -3,8 +3,11 @@ extends "res://sim/econ/econ_module.gd"
 ## Carrier companies (each owned by a named family with its own wallet) and town lines sell slots on their vessels;
 ## a booking pays the price into the freight escrow, the carrier is paid when the goods arrive, and every vessel's
 ## crew wages, fuel and port dues are real ledger transfers. The Transport minister's freight price cap lives here.
-## Freight stays hidden (DE.FREIGHT_SHOWN false): no screen lists it; round 3 wires the world (transport's trips call
-## load/deliver/refund) and the Freight page.
+## Freight is shown (DE.FREIGHT_SHOWN true since v023-freightui): the Freight page and every goods list show it.
+## Transport drives linked lines (ext >= 0): its trips call book_line/load/deliver/cancel/sailed, crew_set reports hired
+## crews and port_unmet the slots that could not sail. v023-freight4: a port with unmet freight lets a family found a
+## company there (found_ok -> found_need -> found_at, then pay_vessel + add_line(..., paid)). Saved under the econ's
+## optional "freight" key (to_dict; {} while pristine, so freight-less saves are unchanged).
 ##
 ## Money (all through the ledger; reused tags, so the ledger's flow layout and old saves are unchanged):
 ##   booking        buyer -> escrow                   MISC (money held, not yet a sale)
@@ -19,7 +22,8 @@ extends "res://sim/econ/econ_module.gd"
 ##   dividend       company -> family wallet          DIVIDEND      (dividend tax: wallet -> GOV, TAX_INCOME)
 ##   family spend   wallet -> owners' households      MISC
 ##   nationalise    GOV -> wallet (value + premium)   SHARE_TRADE;  company cash -> GOV, LIQUIDATION
-##   privatise      owners' households -> GOV         SHARE_TRADE;  working capital households -> company, EQUITY_IN
+##   privatise      owners' households -> company     EQUITY_IN (max(new vessel, line value) + working capital, or
+##                  refused); company -> GOV the line's value, SHARE_TRADE; any excess of a new vessel's price -> back
 ##   bankruptcy     company -> creditors (wages, then the town), rest -> wallet, LIQUIDATION
 ## Wear is book depreciation (no money moves): it lowers profit, so the cash stays in the company as its
 ## replacement fund. Fuel and dues for town lines are the town paying itself: priced into the cost, no transfer.
@@ -170,11 +174,13 @@ func _new_family(d: int) -> int:
 
 ## Found a carrier company owned by a new named family, funded by the owners' households: the first vessel's price
 ## plus FREIGHT_START_DAYS of its crew's wages (EQUITY_IN). Returns the company or -1 (the owners cannot fund it).
-func found(kind: int, cause: int = DE.Cause.COMPETITION) -> int:
+## vessel >= 0 (v023-freightfix, privatize): the vessel's real price when it is above a new one's DE.FV_VALUE.
+func found(kind: int, cause: int = DE.Cause.COMPETITION, vessel: int = -1) -> int:
 	var e = econ()
 	if kind < 0 or kind >= DE.FV_IDS.size():
 		return -1
-	var need: int = int(DE.FV_VALUE[kind]) + DE.FREIGHT_START_DAYS * int(DE.FV_CREW[kind]) * e.labor.wage(0)
+	var hull: int = maxi(int(DE.FV_VALUE[kind]), vessel)
+	var need: int = hull + DE.FREIGHT_START_DAYS * int(DE.FV_CREW[kind]) * e.labor.wage(0)
 	var own := DE.ACC_HH + DE.CLS_COUNT - 1
 	if e.ledger.bal(own) < need:
 		return -1
@@ -817,7 +823,10 @@ func nationalize(c: int, cause: int) -> String:
 	if c < 0 or c >= co_st.size() or co_st[c] != CO_ACTIVE:
 		return "There is no such freight company."
 	var price: int = buyout_price(c)
-	var cash_in: int = maxi(0, e.ledger.bal(co_acct[c]))
+	# v023-freightfix: what the town really receives. _dissolve pays owed wages first (crew before owners) and the rest
+	# of the cash comes to the town (an owed government bill goes to the town too), so this check is exact.
+	var cash: int = maxi(0, e.ledger.bal(co_acct[c]))
+	var cash_in: int = cash - mini(maxi(0, co_owe_w[c]), cash)
 	if e.ledger.bal(DE.ACC_GOV) + cash_in < price:
 		return "The treasury cannot pay %s for %s." % [e.news._money(price), company_name(c)]
 	_dissolve(e, c, DE.ACC_GOV, DE.Tag.LIQUIDATION, cause)
@@ -834,7 +843,10 @@ func privatize(ln: int, cause: int) -> String:
 	var kind: int = ln_kind[ln]
 	var price: int = ln_value[ln]
 	var own := DE.ACC_HH + DE.CLS_COUNT - 1
-	var c := found(kind, cause)        # the owners fund a new vessel's price + working capital
+	# v023-freightfix: the buyers must afford the real price. A line bought with goods (pay_vessel) can be worth more than
+	# a new vessel, so the owners fund max(new vessel, this price) + working capital or the sale does not happen
+	# (found() checks before it creates anything, so a refusal moves no money and leaves no record).
+	var c := found(kind, cause, price)
 	if c < 0:
 		return "No family can afford %s." % e.news._money(price)
 	var a: int = co_acct[c]
