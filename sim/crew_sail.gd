@@ -210,8 +210,8 @@ static func spots(col, ob) -> Array:
 			if not w.passable(lx, ly):
 				continue
 			for d in 4:
-				var wx := lx + [1, -1, 0, 0][d]
-				var wy := ly + [0, 0, 1, -1][d]
+				var wx: int = lx + int([1, -1, 0, 0][d])
+				var wy: int = ly + int([0, 0, 1, -1][d])
 				if w.tile(wx, wy) == Defs.Terrain.WATER:
 					out.append([Vector2i(posmod(wx, Defs.WORLD_W), wy), Vector2i(posmod(lx, Defs.WORLD_W), ly)])
 					break
