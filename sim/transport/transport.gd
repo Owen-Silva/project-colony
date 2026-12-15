@@ -934,6 +934,7 @@ func _depart(sim, v: Dictionary, l: Dictionary, now: int) -> void:
 		return
 	if bool(DT.vdef(int(v.kind)).get("air", false)):
 		var f := AirRoute.fuel_for(int(l.len))
+		# Fuel always comes from the owner's home colony stock, also for an airport in an outpost claim (fuel is shipped from home; outposts store no fuel).
 		if not Cargo.pay(sim, int(v.pid), [[Defs.Res.FUEL, f]], 1):
 			v.st = Vessel.ST_SLEEPING
 			v.wait = Lines.R_NO_FUEL
