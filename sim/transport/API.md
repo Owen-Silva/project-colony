@@ -50,6 +50,29 @@ never pathfinds, never touches the hero, the RNG or any other module.
 
 Port record (Dictionary, read-only for other lanes): `id, pid, kind, bid, berth (Vector2i), land (Vector2i), owner,
 side (1 stock-side / 0 outpost), buf (Array RES_COUNT ints, outpost buffer), cap (buffer cap), berths`.
+Optional key `ob` (v0.2.3): the outpost building id when this is a claim port (below); absent for every other port.
+
+### 2a. Outpost-side ports in a claim (v0.2.3, lane v023-outport; design research/outposts-design.md rule 6)
+
+- A dock, harbour or airport whose footprint lies in the builder's own outpost claim is a CLAIM PORT. `add_port`
+  decides it once from the finished building (`bid`): any footprint tile in the home square (tile_dist <=
+  Defs.COLONY_RADIUS) = an ordinary port, exactly as before; else the first footprint tile (row order) with
+  `Outposts.outpost_at(col, t) > 0` names the outpost, stored as `ob`. The `stock_side` argument is then ignored:
+  a claim port is always side 0, and `set_port_stock_side` leaves it so (no store is needed near it).
+- Feed: every `DT.OUTPOST_FEED_T` (120) ticks, on tick multiples, inside `step`, every claim port (port id order) takes
+  from its outpost store (`Outposts.store_take`) up to `DT.OUTPOST_FEED_N` (20) units of each good (good id order)
+  that a live line (state OK, loading at this port) carries, while its buffer has room (cap = PORT_BUF). Goods no
+  line loads stay in the store (porters may walk them home). Docked sleepers on its lines wake when goods came.
+  Barge, ship and plane lines then carry the buffer to the far port as today (stock-side end = colony stock).
+- `haul_target` never picks a claim port (colonists do not walk goods into it).
+- Goods a vessel unloads at a claim port go into its buffer (side 0, as for any outpost port).
+- Removal: the claim port's building goes -> its buffer back into the outpost store first (`store_add`), the rest
+  to stock as for any port (else `lost`). The outpost goes first (only possible without rule 8, e.g. old saves):
+  the buffer stays with the port and the feed finds an empty store.
+- `func outpost_of_port(port_id: int) -> int` the `ob` of a port, 0 = an ordinary port.
+- Saving / hashing: `ob` is saved and hashed only when present, so worlds without claim ports keep their save and
+  hash. The feed tick (`feed_at`) is derived (the first OUTPOST_FEED_T multiple after the last tick run) and never
+  saved or hashed; `next_due` counts it while claim ports exist.
 
 ## 3. Commands (lane D: sim/commands.gd SCOPE PLAYER, dispatch in sim.gd `_apply`)
 
@@ -124,7 +147,7 @@ Every apply_* validates fully and changes nothing on refusal. Each returns a rea
 ## 6. Hauling hook (lane D: Colony._nearest_storage / sim/hauling.gd)
 
 - `func haul_target(sim, pid: int, tile: Vector2i, res: int, storage_dist: int) -> int` port id or 0. Plan 2.4: a pile
-  goes to an outpost port (stock_side false) within HAUL_R (64) tiles with buffer room and a live line that carries
+  goes to an outpost port (stock_side false, not a claim port, 2a) within HAUL_R (64) tiles with buffer room and a live line that carries
   `res` away from it, when `storage_dist` < 0 (no storage reachable) or storage_dist > 3 x the port distance. 0 = use
   storage as today.
 - `func buffer_add(sim, port_id: int, res: int, n: int) -> int` a hauler drops goods at the port; returns what went in
