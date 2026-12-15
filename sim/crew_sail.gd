@@ -338,6 +338,10 @@ static func _board(col, a: Dictionary, sv: Dictionary) -> void:
 	a.x = s.x
 	a.y = s.y
 	col.crew_trips += 1
+	if int(sv.bk) == 0:
+		var tb = col._target_building(a)
+		if tb != null and int(tb.get("unreach", 0)) != 0:
+			tb.unreach = 0          # a way there after all (by boat): clear the flag, as _go does on a path
 
 static func _land(col, a: Dictionary, sv: Dictionary) -> void:
 	var l := Vector2i(int(sv.l[0]), int(sv.l[1]))

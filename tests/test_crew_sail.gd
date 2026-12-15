@@ -90,6 +90,8 @@ func test_crewsail_island_outpost_built_by_sailing_crews(t) -> void:
 	var s = d[0]
 	var c = d[1]
 	var ob: int = d[3]
+	t.check(not c.is_unreachable(c.building(ob)), "a site crews can sail to is not flagged unreachable at placement")
+	t.check(ColonyHud.alert_line(s, c.building(ob)) == "", "no red line on the site while crews can sail: '%s'" % ColonyHud.alert_line(s, c.building(ob)))
 	var r := _build(s, c, ob, BUILD_TICKS)
 	t.check(bool(r[0]), "the island outpost is built in %d ticks (progress %s, delivered %s, trips %d)" % [BUILD_TICKS,
 		str(c.building(ob).progress) if c.building(ob) != null else "gone", str(c.building(ob).delivered) if c.building(ob) != null else "-", c.crew_trips])

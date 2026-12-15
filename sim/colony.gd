@@ -1054,7 +1054,7 @@ func place_checked(kind: String, x: int, y: int) -> int:
 			break
 		var fw := _far_weight(start, center(b)) if op_count() > 0 else 1   # v0.2.3 outposts: a far site's bigger search
 		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false,
-				not (joined and start == start0)) == null:
+				not (joined and start == start0)) == null and not _sail_ok(b):
 			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
 			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
 	return b.id
@@ -3136,6 +3136,14 @@ func _target_building(a: Dictionary):
 ## QA-1: a building nobody can walk to (walled in, across water) is flagged (UI hook:
 ## is_unreachable / building_status) and skipped by planning for UNREACH_RETRY_TICKS, then
 ## tried again. The colonist keeps what it carries and takes it back (_think_carrying).
+## v0.2.3 crew boats: a site on an island outpost's claim with a known (or found) water crossing is not
+## unreachable: crews sail there.
+func _sail_ok(b: Dictionary) -> bool:
+	if op_count() <= 0:
+		return false
+	var op := CrewSail.isle_of_b(self, b)
+	return op != 0 and not CrewSail.crossing(self, op, false).is_empty()
+
 func _mark_unreachable(a: Dictionary) -> void:
 	var b = _target_building(a)
 	if b != null and b.kind != "crate":

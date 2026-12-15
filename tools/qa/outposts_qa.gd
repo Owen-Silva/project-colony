@@ -754,6 +754,8 @@ func case_island() -> void:
 	ok("isle", "panel line = the sim's crossing: 'Crews sail from the home dock, about N s'",
 		want.begins_with("Crews sail from the home dock, about ") and panel.contains(want) and not panel.contains("Crews can't get here"),
 		"want '%s' crossing=%s panel='%s'" % [want, str(CrewSail.known(c, bid)), panel.left(400)])
+	ok("isle", "no 'can't reach' red line on the site while crews sail to it",
+		not panel.contains("can't reach") and not panel.contains("can't find a way"), "panel='%s'" % panel.left(400))
 	await shot("crewsail_panel")
 	main.deselect()
 	# The crews land, carry and build it.
