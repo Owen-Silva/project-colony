@@ -1,6 +1,6 @@
 extends CanvasLayer
-## The economy window (stage 4, lane econui): one key (G) opens it on the Overview tab; tabs for Prices, Taxes & levers,
-## Contracts, Businesses, Exchange, Officials and News. Every page reads only the ECON_CONTRACT section 8
+## The economy window (stage 4, lane econui): one key (G) opens it on the Overview tab; tabs for Prices, Freight, Taxes &
+## levers, Contracts, Businesses, Exchange, Officials and News. Every page reads only the ECON_CONTRACT section 8
 ## snapshot through `source` (live sim or a fake) and acts only through Command dicts (`command` signal; main
 ## enqueues them like the storage screen's). Lever ownership (v021-edminister, Owen 12-11): submit(cmd) always sends;
 ## on a lever an official runs it toasts "You overruled <name> (<role>). He stays on." (the sim then holds that
@@ -28,6 +28,7 @@ const EconPage = preload("res://ui/econ/econ_page.gd")
 const PAGES := [
 	["overview", "Overview", "res://ui/econ/page_overview.gd"],
 	["prices", "Prices", "res://ui/econ/page_prices.gd"],
+	["freight", "Freight", "res://ui/econ/page_freight.gd"],   # v023-freightui
 	["levers", "Taxes & levers", "res://ui/econ/page_levers.gd"],
 	["contracts", "Contracts", "res://ui/econ/page_contracts.gd"],
 	["business", "Businesses", "res://ui/econ/page_business.gd"],

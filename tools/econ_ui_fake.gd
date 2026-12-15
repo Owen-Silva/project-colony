@@ -59,6 +59,7 @@ static func make(name: String) -> Dictionary:
 	s.contracts = _contracts(c, firms)
 	s.officials = _officials(c)
 	s.exch = _exch(c, firms)
+	s.freight = _freight(String(name), int(s.market.price[DE.FREIGHT]))
 	s.news = {"items": _news(c, s)}
 	s["scenario"] = name
 	return s
@@ -94,7 +95,7 @@ static func _cfg(name: String) -> Dictionary:
 			return {"seed": 53, "day": 400, "pop": 9200, "nfirms": 64, "u": 480, "infl": 230, "growth": 310, "rate": 450,
 				"rate_auto": true, "treasury": 2400000, "debt": 600000, "credit": 150, "gdp": 31000000, "trend": 1,
 				"exch": true, "nlisted": 40, "idx_from": 21000, "idx_to": 23800,
-				"officials": ["governor", "finance", "works", "labour", "planning", "industry", "food", "fund", "anticorruption", "statistics"],
+				"officials": ["governor", "finance", "works", "labour", "planning", "industry", "food", "transport", "fund", "anticorruption", "statistics"],
 				"ncontracts": 9, "wage": 21000, "distress": 1, "bankrupt": 1, "shape": "up"}
 
 ## Integer hash in 0..m-1.
@@ -485,6 +486,65 @@ static func _exch(c: Dictionary, firms: Dictionary) -> Dictionary:
 		if stocks.size() >= int(c.nlisted):
 			break
 	return {"open": true, "stocks": stocks, "index_hist": _series(int(c.seed), 9, int(c.idx_from), int(c.idx_to), String(c.shape), 150)}
+
+## v023-freightui: snap.freight as sim/econ/freight.gd snapshot_part gives it. early = pristine (no carriers, no lines:
+## the honest empty page). boom: cap 2.00 not binding, carrier 0 active, carrier 1 closed (its barge is a town line
+## now), town lines 2 and 3 (the plane costs more than the price: paused). crash: cap 1.00 binding, no cover.
+## big: no cap, cover on, four carriers (the Transport minister runs the cap). Quotes follow freight.quote().
+static func _freight(name: String, nat: int) -> Dictionary:
+	# per scenario: cap, cover, fleet cost, fuel, open bookings, companies [name, family, gen, active, cash, pl_day],
+	# lines [co, kind, on, unit, sold, slots]
+	var cfg := {}
+	match name:
+		"early":
+			return {"shown": DE.FREIGHT_SHOWN}
+		"boom":
+			cfg = {"cap": 2000, "cover": false, "fleet": 1180, "fuel": 640, "open": 7,
+				"co": [["Hale Shipping", "The Hale family", 0, true, 61 * M, 2150], ["Farrow Barges", "The Farrow family", 1, false, 0, 0]],
+				"ln": [[0, "ship", true, 880, 14, 20], [0, "barge", true, 1160, 6, 6], [-1, "barge", true, 1240, 3, 6], [-1, "plane", true, 2600, 0, 2]]}
+		"recession":
+			cfg = {"cap": 0, "cover": false, "fleet": 1320, "fuel": 700, "open": 2,
+				"co": [["Ingram Barges", "The Ingram family", 0, true, 9 * M, -340]],
+				"ln": [[0, "barge", true, 1380, 2, 6], [-1, "barge", true, 1290, 1, 6]]}
+		"crash":
+			cfg = {"cap": 1000, "cover": false, "fleet": 1450, "fuel": 1050, "open": 4,
+				"co": [["Carver Shipping", "The Carver family", 2, true, 22 * M, -910], ["Jory Barges", "The Jory family", 0, true, 4 * M, 120]],
+				"ln": [[0, "ship", true, 1210, 0, 20], [1, "barge", true, 760, 6, 6], [-1, "barge", true, 1340, 0, 6], [-1, "ship", false, 1100, 0, 20]]}
+		_:
+			cfg = {"cap": 0, "cover": true, "fleet": 990, "fuel": 600, "open": 31,
+				"co": [["Brandt Shipping", "The Brandt family", 1, true, 340 * M, 8800], ["Dunmore Air", "The Dunmore family", 0, true, 120 * M, 2100],
+					["Ellery Barges", "The Ellery family", 3, true, 48 * M, 640], ["Abbot Shipping", "The Abbot family", 0, false, 0, 0]],
+				"ln": [[0, "ship", true, 760, 20, 20], [0, "ship", true, 790, 18, 20], [0, "barge", true, 1010, 6, 6], [1, "plane", true, 1420, 2, 2],
+					[2, "barge", true, 980, 5, 6], [2, "barge", true, 1020, 6, 6], [-1, "ship", true, 840, 11, 20], [-1, "barge", true, 1100, 4, 6]]}
+	var cap: int = cfg.cap
+	var ceil_: int = mini(nat, cap) if cap > 0 else nat
+	var comps: Array = []
+	for i in cfg.co.size():
+		var r: Array = cfg.co[i]
+		comps.append({"id": i, "name": r[0], "family": r[1], "gen": r[2], "active": r[3], "cash": r[4],
+			"rev": 400 * M * (i + 1), "cost": 260 * M * (i + 1), "wear": 40 * M * (i + 1), "tax": 18 * M * (i + 1),
+			"div": 30 * M * (i + 1), "pl_day": r[5]})
+	var lines: Array = []
+	var binding := false
+	for i in cfg.ln.size():
+		var r: Array = cfg.ln[i]
+		var co: int = r[0]
+		var unit: int = r[3]
+		var own := maxi(DE.PRICE_MIN, unit * (DE.BP + (DE.FREIGHT_MARGIN_BP if co >= 0 else 0)) / DE.BP)
+		var why := 0
+		if not bool(r[2]):
+			why = 4
+		elif ceil_ < unit:
+			var capped := cap > 0 and cap < unit and nat >= cap
+			if co < 0:
+				why = 0 if bool(cfg.cover) else (3 if capped else 2)
+			else:
+				why = 1 if capped else 2
+		binding = binding or why == 1 or why == 3
+		lines.append({"id": i, "co": co, "kind": r[1], "on": r[2], "unit": unit, "quote": mini(ceil_, own), "why": why,
+			"sold": r[4], "slots": r[5]})
+	return {"shown": DE.FREIGHT_SHOWN, "cap": cap, "cover": cfg.cover, "binding": binding, "fleet_cost": cfg.fleet,
+		"fuel_price": cfg.fuel, "companies": comps, "lines": lines, "open_bookings": cfg.open}
 
 static func _news(c: Dictionary, s: Dictionary) -> Array:
 	var h := int(s.h)
