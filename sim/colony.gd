@@ -95,7 +95,14 @@ var civs = null                  # lane civs: sim/civs/civs.gd (settlement land:
 ## v0.2.3 transport (sim/transport/API.md 2): the Sim (runtime ref, not saved), set by Sim beside `civs`. Null = no
 ## port hooks at all (bare colonies in tests and benches). Every hook below also does nothing while Sim.transport is
 ## null (no port ever built), so a world without a dock runs and hashes exactly as before.
-var port_host = null
+## v023-leak: held WEAK (the Sim holds this colony: a strong ref back made a Sim <-> Colony cycle, so every Sim, its
+## World and their scripts outlived the game: "34 resources still in use at exit"). Reads and writes are unchanged.
+var port_host:
+	get:
+		return _port_w.get_ref() if _port_w != null else null
+	set(v):
+		_port_w = weakref(v) if v != null else null
+var _port_w: WeakRef = null
 var families = null              # lane families: sim/families.gd (life stages, births, migrants); set by Families.setup
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
