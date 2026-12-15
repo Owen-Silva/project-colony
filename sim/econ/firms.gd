@@ -308,6 +308,19 @@ func create(p_kind: String, p_cell: int, p_owner_pool: int) -> int:
 	# was the FREE fid it may reuse, so a rebuild would give the same lists (it used to run once per founding).
 	return fid
 
+## Freight round 2: an account for a module that is not a firm (a carrier company, a family wallet, the booking
+## escrow). Takes a fresh fid past the high-water mark and opens its ledger account; the fid stays FS_FREE and never
+## goes on the free list, so every firm loop skips it and create() never reuses it. Returns the account or -1.
+func reserve_acct() -> int:
+	var fid := n
+	n += 1
+	_grow(n)
+	_clear(fid)
+	var a: int = econ().ledger.open_firm(fid)
+	if a < 0:
+		n -= 1
+	return a
+
 func workers(fid: int, c: int) -> int:
 	return workers_c[fid * DE.CLS_COUNT + c] if fid >= 0 and fid < n else 0
 
