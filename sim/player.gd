@@ -1172,7 +1172,9 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 ## rest of it (_ls_heavy; one it stopped is owed to the next step, ls.hv).
 ## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
 ## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
-## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
+## Budget: SPREAD_BUDGET units a step (a tick). Measured on CI runners (tools/spread_sweep.gd, 48 joiners: seeds
+## 1-10, 106, 130, 195 x p1-3): the worst step 20.3 ms on the slowest runner (where 130 p1's one-shot pick took 989 ms),
+## a step overshoots the budget by at most one tile's work (<= ~3800 units); 130 p1 lands in 139 steps (~4.6 s).
 const SPREAD_BUDGET := 2000
 const SPREAD_W_TILE := 1
 const SPREAD_W_CLEAR := 4
