@@ -899,12 +899,10 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
 	var box := site_r + rad
-	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
 	var mild := Biomes.land_mild_table()
 	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
 	var sat = null
-	var tsat = null
 	var bad := {}
 	var first := Vector2i(-1, -1)
 	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
@@ -927,12 +925,10 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
 						var n := -1
 						if g2:
-							if tsat == null:
-								var t0 := Time.get_ticks_usec() if prof_on else 0
-								tsat = sim._temperate_sat(cx, cy, tbox)
-								if prof_on:
-									_prof("site_temperate_sat", t0)
-							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
+							var t0 := Time.get_ticks_usec() if prof_on else 0
+							n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
+							if prof_on:
+								_prof("site_temperate", t0)
 						var low: bool = g2 and not sim.land_share_ok(n)
 						if not low or n > fb_n:
 							if floods >= LAND_FLOODS_MAX:
@@ -949,3 +945,105 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 								fb = Vector2i(x, y)
 				ox += 1 if r == 0 or absi(oy) == r else 2 * r
 	return [Vector2i(-1, -1), first, fb, fb_n]
+
+# --- v0.2.3 JOINPERF: exact mild-tile counts without generating uniform chunks --------------------------------
+## Mildness per chunk (cx wrapped, cy in the map) for `world`'s WorldGen: int 0/1 when every biome that chunk can
+## hold has one mildness (from the climate cells and the hotspot disc alone, the only biome sources in
+## WorldGen.generate_chunk2: luts[c], luts[24 + c], luts[48 + c] per cell c, and the disc's biome when the disc
+## box meets the chunk), else a 33 x 33 summed-area table of its generated biome bytes. The biome layer is
+## generation-only (edits never change it), so this is a pure function of the WorldGen: every peer agrees.
+static var _mild_gen: WeakRef = null
+static var _mild_chunks := {}
+const MILD_CACHE_MAX := 16384
+
+static func _mild_chunk(world, cx: int, cy: int):
+	var k: int = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+	var v = _mild_chunks.get(k)
+	if v != null:
+		return v
+	var n := Defs.CHUNK_SIZE
+	var mild := Biomes.land_mild_table()
+	var cl = world.gen.climate
+	var x0 := cx * n
+	var y0 := cy * n
+	var luts: PackedByteArray = cl.luts
+	var cells: PackedByteArray = cl.cell_chunk(x0, y0)
+	var seen := PackedByteArray()
+	seen.resize(256)
+	var m := -1
+	for c: int in cells:
+		if seen[c] == 1:
+			continue
+		seen[c] = 1
+		for b: int in [luts[c], luts[24 + c], luts[48 + c]]:
+			if m < 0:
+				m = mild[b]
+			elif mild[b] != m:
+				m = 2
+	var sp: Array = cl.hotspot(x0, y0)
+	if not sp.is_empty() and m != 2:
+		var spx: int = sp[0]
+		var spy: int = sp[1]
+		var r: int = sp[2]
+		if not (spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1):
+			if mild[int(sp[3])] != m:
+				m = 2
+	if m == 0 or m == 1:
+		v = m
+	else:
+		var b: PackedByteArray = world.biome_chunk(cx, cy)
+		var w := n + 1
+		var sat := PackedInt32Array()
+		sat.resize(w * w)
+		for j in range(1, w):
+			var row := 0
+			var base := (j - 1) * n
+			for i in range(1, w):
+				row += mild[b[base + i - 1]]
+				sat[j * w + i] = sat[(j - 1) * w + i] + row
+		v = sat
+	if _mild_chunks.size() >= MILD_CACHE_MAX:
+		_mild_chunks.clear()
+	_mild_chunks[k] = v
+	return v
+
+## Mild tiles (Biomes.land_mild_table) in the square of radius `rad` round (x, y), x wrapping and y clamped
+## into the map exactly like World.biome: equals Sim._sat_count(Sim._temperate_sat(x, y, rad), rad, 0, 0, rad).
+static func _mild_count(world, x: int, y: int, rad: int) -> int:
+	if _mild_gen == null or _mild_gen.get_ref() != world.gen:
+		_mild_chunks.clear()
+		_mild_gen = weakref(world.gen)
+	var h := Defs.WORLD_H
+	var ya := y - rad
+	var yb := y + rad
+	var total := 0
+	var k0 := maxi(0, mini(yb, -1) - ya + 1)     # rows above the map read row 0
+	if k0 > 0:
+		total += k0 * _mild_rect(world, x - rad, x + rad, 0, 0)
+	var k1 := maxi(0, yb - maxi(ya, h) + 1)      # rows below it read row h - 1
+	if k1 > 0:
+		total += k1 * _mild_rect(world, x - rad, x + rad, h - 1, h - 1)
+	var ia := maxi(ya, 0)
+	var ib := mini(yb, h - 1)
+	if ia <= ib:
+		total += _mild_rect(world, x - rad, x + rad, ia, ib)
+	return total
+
+## Mild tiles in columns xa..xb (unwrapped; xb - xa < WORLD_W) and rows ya..yb (inside the map).
+static func _mild_rect(world, xa: int, xb: int, ya: int, yb: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	var w := n + 1
+	var total := 0
+	for ccy in range(ya >> 5, (yb >> 5) + 1):
+		var ly0 := maxi(ya, ccy * n) - ccy * n
+		var ly1 := mini(yb, ccy * n + n - 1) - ccy * n
+		for ccx in range(xa >> 5, (xb >> 5) + 1):
+			var lx0 := maxi(xa, ccx * n) - ccx * n
+			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
+			var v = _mild_chunk(world, posmod(ccx, Defs.WORLD_WIDTH_CHUNKS), ccy)
+			if v is int:
+				total += int(v) * (lx1 - lx0 + 1) * (ly1 - ly0 + 1)
+			else:
+				var s: PackedInt32Array = v
+				total += s[(ly1 + 1) * w + lx1 + 1] - s[ly0 * w + lx1 + 1] - s[(ly1 + 1) * w + lx0] + s[ly0 * w + lx0]
+	return total
