@@ -148,11 +148,17 @@ func test_panel_red_line_says_no_walking_route(t) -> void:
 				s.world.set_tile(x, y, Defs.Terrain.DIRT)
 	c._reach_memo.clear()
 	t.check(c._cut_off(int(st.x), int(st.y), Vector2i(int(st.w), int(st.h))), "moated storage is not cut off (sim)")
+	# A home-side building: placement refuses a site with no walk, so the head line alone (no why: it kept the 1280
+	# panel short enough to sit under the minimap).
 	var al := ColonyHud.alert_line(s, st)
-	t.check(al.begins_with("Workers can't reach this building\nNo walking route from your crate"), "moated: '%s'" % al)
+	t.check(al == "Workers can't reach this building", "moated home-side: '%s'" % al)
+	# The same moated spot as an outpost (a claim: outposts rule 2 accepts coastal ones with no land route): the why.
+	st.kind = "outpost"
+	al = ColonyHud.alert_line(s, st)
+	t.check(al.begins_with("Workers can't reach this building\nNo walking route from home to this outpost's land"), "moated outpost: '%s'" % al)
 	st.done = false
 	al = ColonyHud.alert_line(s, st)
-	t.check(al.begins_with("Builders can't reach this site\nNo walking route"), "moated site: '%s'" % al)
+	t.check(al.begins_with("Builders can't reach this site\nNo walking route"), "moated outpost site: '%s'" % al)
 	st["unreach"] = 0
 	t.check(ColonyHud.alert_line(s, st) == "", "no unreach flag, still a red line: '%s'" % ColonyHud.alert_line(s, st))
 

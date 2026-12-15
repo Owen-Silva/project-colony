@@ -629,8 +629,9 @@ func case_dock(claim: Dictionary) -> void:
 	main.deselect()
 
 ## polish2 item 5: the panel's red line matches the sim. Unreachable (Colony.building_status) shows the head line;
-## when the sim's own reach test (Colony._cut_off: no walk joins the crate to the building) says so, it also says why
-## and what to do in plain words; with a walking route it must not claim there is none. Reachable: no red line.
+## when the sim's own reach test (Colony._cut_off: no walk joins the crate to the building) says so for a claim
+## building, it also says why and what to do in plain words (home-side sites with no walk are refused at placement);
+## with a walking route it must not claim there is none. Reachable: no red line.
 func _check_red_line(tag: String, b: Dictionary, panel: String) -> void:
 	var unr: bool = String(c.building_status(b)) == "unreachable"
 	var cut: bool = c._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h)))
@@ -642,11 +643,11 @@ func _check_red_line(tag: String, b: Dictionary, panel: String) -> void:
 		return
 	ok(tag, "unreachable (sim): the red line says so", panel.contains("can't reach this") or panel.contains("can't reach anything"),
 		"panel='%s'" % panel.left(300))
-	if cut:
-		var want := "No walking route from home to this outpost's land" if claim else "No walking route from your crate"
+	if cut and claim:
+		var want := "No walking route from home to this outpost's land"
 		ok(tag, "no walk joins it to the crate (sim): the panel says why and what to do", panel.contains(want) \
 			and panel.contains("Bridge the water"), "want '%s' panel='%s'" % [want, panel.left(400)])
-	else:
+	elif not cut:
 		ok(tag, "a walking route exists (sim): the panel doesn't claim there is none", not panel.contains("No walking route"),
 			"panel='%s'" % panel.left(400))
 

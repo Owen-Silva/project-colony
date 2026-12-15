@@ -1455,15 +1455,16 @@ static func alert_line(sim, b: Dictionary) -> String:
 ## like Pathfind's search). Builders, workers and porters all live at home and walk out (outposts design rule 7):
 ## nobody sails or flies to work yet, so a claim across water stays out of reach until a bridge joins it.
 ## "" = there is a walking route (the red line then has some other cause: a wall, a pocket; the head line says it).
+## Claim buildings only: a home-side site with no walk is refused at placement (Colony.place: "colonists can't reach
+## it"), while outposts rule 2 accepts a coastal claim with no land route, so only there does the head line need the
+## why. (Suite run 49490403285: the line on a home-side building made the 1280 panel 80 px taller, over the minimap.)
 static func no_walk_route_line(c, b: Dictionary) -> String:
 	if c == null or not c.has_method("_cut_off") or not ("w" in b and "h" in b):
 		return ""
-	if not c._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h))):
-		return ""
 	var claim: bool = String(b.kind) == "outpost" or (c.has_method("claim_op") and int(c.claim_op(b)) != 0)
-	if claim:
-		return "No walking route from home to this outpost's land: crews walk from home, and none sail there yet. Bridge the water between, or claim land they can walk to."
-	return "No walking route from your crate: water or rock is in the way. Bridge the water, or build where they can walk."
+	if not claim or not c._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h))):
+		return ""
+	return "No walking route from home to this outpost's land: crews walk from home, and none sail there yet. Bridge the water between, or claim land they can walk to."
 
 ## v0.2.2: a finished bridge's lines: its span, what crosses it, its health.
 static func bridge_lines(sim, b: Dictionary) -> Array:
