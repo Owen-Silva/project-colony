@@ -1297,6 +1297,92 @@ func scene_test_orders_hold_left_on_site_under_colonist_still_cancels(t) -> void
 	m._input(_mouse(MOUSE_BUTTON_LEFT, false, sp))
 	m.queue_free()
 
+## v023-rclick: a right-click with SEVERAL colonists selected on a tree, then on a rock, through the real input
+## path: every selected colonist gets a gather order on that kind (the extras on the nearest others: orders2
+## spread), and the view flags it as a target. A pile lying on the ground (the stone a mined boulder leaves;
+## hero_step "take") is not gatherable: right-click there is a walk and the view says walk (no false promise).
+## The 1280 checklist fail (int 61951dc1, polish2 49493171401 / 49494338300) was the QA picking such a pile.
+func scene_test_orders_group_right_click_gathers(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	var sel = m.selection
+	if sel == null:
+		t.check(false, "main has no selection layer")
+		m.queue_free()
+		return
+	var h: Vector2i = s.hero_tile()
+	var who: Array = []
+	for a in s.colony.agents:
+		if who.size() < 3 and Orders.can_order(a, s.colony):
+			who.append(int(a.id))
+	who.sort()
+	t.check(who.size() == 3, "fewer than 3 orderable colonists (test setup): %s" % [who])
+	# Three tiles in a row (centre + its two side neighbours), all clear of buildings / colonists / creatures.
+	var rows := func(dy: int) -> Array:
+		for dx in [3, -5, 5, -7]:
+			var row: Array = []
+			for i in 3:
+				var q := Vector2i(posmod(h.x + dx + i, Defs.WORLD_W), h.y + dy)
+				var sp: Vector2 = m.tile_to_screen(q)
+				if s.world.blocked.has(Defs.tkey(q.x, q.y)) or m.building_at(q) != 0 or sel.colonist_at(sp) != 0 or m.creature_at(sp) != 0:
+					break
+				row.append(q)
+			if row.size() == 3:
+				return row
+		return []
+	var cases := [["tree", T.FOREST, [T.FOREST], rows.call(-3)], ["rock", T.ROCK, [T.ROCK, T.BOULDER], rows.call(3)]]
+	for cs in cases:
+		var row: Array = cs[3]
+		t.check(row.size() == 3, "no clear row of 3 tiles for the %s (test setup)" % cs[0])
+		if row.size() != 3 or who.size() != 3:
+			continue
+		for q in row:
+			s.world.set_tile(q.x, q.y, cs[1])
+		sel.selected.clear()
+		for id in who:
+			sel.selected[id] = true                  # setup: the selection (box select has its own test above)
+		var tgt: Vector2i = row[1]
+		var sp: Vector2 = m.tile_to_screen(tgt)
+		m.mouse_override = sp
+		m._process(0.0)
+		var n0: int = _queued(m, "order").size()
+		_click(m, MOUSE_BUTTON_RIGHT, sp)              # the action under test: a real right click
+		var orders := _queued(m, "order")
+		var got_ids: Array = orders[-1].ids.duplicate() if orders.size() > n0 else []
+		got_ids.sort()
+		t.check(orders.size() == n0 + 1 and orders[-1].op == "target" and int(orders[-1].x) == tgt.x and int(orders[-1].y) == tgt.y \
+				and got_ids == who, "%s: right click sent %s, want one target at %s for %s" % [cs[0], orders.slice(n0), tgt, who])
+		t.check(not sel._flags.is_empty() and sel._flags[-1][2] == "target", "%s: the view flag says %s, want target" % [cs[0], sel._flags[-1][2] if not sel._flags.is_empty() else "none"])
+		for i in 3:
+			s.step()
+		for id in who:
+			var o: Dictionary = s.orders.get_order(id)
+			var ok: bool = String(o.get("k", "")) == "gather" and o.has("t")
+			if ok:
+				var ot := Defs.key_tile(int(o.t))
+				ok = cs[2].has(s.world.tile(ot.x, ot.y))
+			t.check(ok, "%s: colonist %d of %s got %s, want a gather order on a %s" % [cs[0], id, who, o, cs[0]])
+	# A stone pile on grass: hero_step "take", not Orders.gatherable -> walk, and the view says walk.
+	var prow: Array = rows.call(0)
+	if prow.size() == 3 and who.size() == 3:
+		var pt: Vector2i = prow[1]
+		for q in prow:
+			s.world.set_tile(q.x, q.y, T.GRASS)
+		var pk: int = s.colony.ground.drop(s.colony, R.STONE, 2, pt)
+		pt = Defs.key_tile(pk) if pk >= 0 else pt
+		t.check(s.hero_step(pt) == "take" and not Orders.gatherable(s.colony, Defs.tkey(pt.x, pt.y)), "pile setup: hero_step '%s', gatherable %s" % [s.hero_step(pt), Orders.gatherable(s.colony, Defs.tkey(pt.x, pt.y))])
+		var psp: Vector2 = m.tile_to_screen(pt)
+		m.mouse_override = psp
+		m._process(0.0)
+		_click(m, MOUSE_BUTTON_RIGHT, psp)
+		t.check(not sel._flags.is_empty() and sel._flags[-1][2] == "walk", "pile: the view flag says %s, want walk" % [sel._flags[-1][2] if not sel._flags.is_empty() else "none"])
+		for i in 3:
+			s.step()
+		for id in who:
+			var k := String(s.orders.get_order(id).get("k", ""))
+			t.check(k in ["walk", "hold"], "pile: colonist %d got '%s', want walk" % [id, k])
+	m.queue_free()
+
 func _click_release(m, button: MouseButton, at: Vector2) -> void:
 	var rel := _mouse(button, false, at)
 	m.selection._input(rel)
