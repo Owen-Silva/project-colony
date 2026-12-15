@@ -450,3 +450,17 @@ func test_transport_no_dock_inert(t) -> void:
 		t.check(not s.to_dict().has("transport"), "no transport key in the save")
 		hs.append(s.state_hash())
 	t.check(hs[0] == hs[1], "the hooks change nothing without a dock")
+
+## v023-leak: the colony's port_host back-ref is weak, so a dropped Sim (and its colony, world and scripts) is freed.
+## A strong ref made a Sim <-> Colony cycle: every Sim outlived the game ("34 resources still in use at exit").
+func test_transport_sim_freed(t) -> void:
+	var s = Sim.new()
+	s.new_game(777)
+	var c = s.players[0].colony
+	t.check(c.port_host == s, "the colony still reads its sim while the sim lives")
+	var ws := weakref(s)
+	var wc := weakref(c)
+	c = null
+	s = null
+	t.check(ws.get_ref() == null, "a dropped Sim is freed (no Sim <-> Colony cycle)")
+	t.check(wc.get_ref() == null, "its colony goes with it")
