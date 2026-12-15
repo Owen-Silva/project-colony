@@ -11,6 +11,7 @@ extends "res://ui/econ/econ_page.gd"
 
 const Overview = preload("res://ui/econ/page_overview.gd")
 const Prices = preload("res://ui/econ/page_prices.gd")
+const _DTF = preload("res://sim/transport/defs_transport.gd")
 
 const WEEK := 7
 const CAP_STEP := 50                     # mills per click (0.05 a slot; Shift-click 10 steps)
@@ -72,7 +73,7 @@ func build() -> void:
 	co_head = _head_row(list, "Carriers", CO_COLS, "Family companies that own vessels and sell their slots.")
 	co_box = EUI.vbox(list, 1)
 	co_box.name = "Carriers"
-	co_empty = EUI.note(list, "No carrier companies yet. A family takes over a town line when you sell it.")
+	co_empty = EUI.note(list, "No carrier companies yet. A family takes over a town line when you sell it, or founds one at a port where goods wait for crew.")
 	co_empty.name = "NoCarriers"
 	EUI.label(list, "")
 	ln_head = _head_row(list, "Lines", LN_COLS, "Each line is one vessel on a scheduled route. Booked = slots sold today out of its slots a day.")
@@ -388,6 +389,10 @@ func _update_carriers(fr: Dictionary) -> void:
 			money(int(c.get("tax", 0))), money(int(c.get("div", 0)))]
 		cl[1].text = String(c.get("family", "")) + ("" if gen <= 0 else ", %s gen." % _ord(gen + 1))
 		cl[1].tooltip_text = "The family that owns it%s." % ("" if gen <= 0 else ("; run by its %s generation" % _ord(gen + 1)))
+		var pk := int(c.get("port_kind", -1))
+		if pk >= 0:                                  # v023-freight4: founded by the family at a port short of crew
+			cl[1].tooltip_text += " It founded the company at the %s when goods waited there for crew." % \
+				String(_DTF.PORT_NAMES.get(pk, "port")).to_lower()
 		cl[2].text = EUI.num(int(f[0])) if on else "-"
 		cl[3].text = EUI.num(int(f[1])) if on else "-"
 		cl[2].tooltip_text = "Vessels in service."

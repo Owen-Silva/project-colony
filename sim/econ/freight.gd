@@ -103,6 +103,7 @@ var pu_run := {}
 # v023-freight4 Job B: companies founded at a port by a family (company -> transport port id; saved "cpt"), the day of
 # each port's last founding (port -> day; "fol") and how many this town has founded so far ("fon"). Absent = none.
 var co_port := {}
+var co_pk := {}          # company -> the DT kind of the port it was founded at ("cpk"), for its card and the news
 var fo_last := {}
 var fo_n := 0
 
@@ -116,6 +117,7 @@ func reset() -> void:
 	pu_today = {}
 	pu_run = {}
 	co_port = {}
+	co_pk = {}
 	fo_last = {}
 	fo_n = 0
 	for f in _ARR:
@@ -279,6 +281,7 @@ func found_at(port: int, pkind: int, kind: int, need: int, cause: int = DE.Cause
 		return -1
 	e.ledger.transfer(src, co_acct[c], need, DE.Tag.EQUITY_IN, cause)
 	co_port[c] = port
+	co_pk[c] = pkind
 	fo_last[port] = _day()
 	fo_n += 1
 	_news(c, EV_FOUNDED_AT, cause, pkind)
@@ -872,6 +875,7 @@ func to_dict() -> Dictionary:
 		d["ps"] = _flat(pu_run)
 	if not co_port.is_empty():
 		d["cpt"] = _flat(co_port)
+		d["cpk"] = _flat(co_pk)
 	if not fo_last.is_empty():
 		d["fol"] = _flat(fo_last)
 	if fo_n > 0:
@@ -938,6 +942,7 @@ func from_dict(d: Dictionary) -> void:
 	pu_today = _unflat(d.get("pu", []))
 	pu_run = _unflat(d.get("ps", []))
 	co_port = _unflat(d.get("cpt", []))
+	co_pk = _unflat(d.get("cpk", []))
 	fo_last = _unflat(d.get("fol", []))
 	fo_n = int(d.get("fon", 0))
 
@@ -947,7 +952,7 @@ func snapshot_part() -> Dictionary:
 	var comps: Array = []
 	for c in co_acct.size():
 		comps.append({"id": c, "name": company_name(c), "family": family_name(co_fam[c]), "gen": fam_gen[co_fam[c]],
-			"port": port_of(c),
+			"port": port_of(c), "port_kind": int(co_pk.get(c, -1)),
 			"active": co_st[c] == CO_ACTIVE, "cash": econ().ledger.bal(co_acct[c]), "rev": co_rev[c],
 			"cost": co_cost[c], "wear": co_wear[c], "tax": co_tax[c], "div": co_divp[c], "pl_day": co_pl_d[c]})
 	var lns: Array = []
