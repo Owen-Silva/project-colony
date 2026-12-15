@@ -239,15 +239,15 @@ static func pick_landing(sim, p: int) -> Vector2i:
 			var got := _land_site(sim, int(c[3]), int(c[4]))
 			var spot: Vector2i = got[0]
 			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(sim, spot, homes, roads) \
-					and _land_same(sim, spot.x, spot.y):
+					and _land_home(sim, spot.x, spot.y):
 				return spot
 			var sb: Vector2i = got[2]
 			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sim, sb, homes, roads) \
-					and _land_same(sim, sb.x, sb.y):
+					and _land_home(sim, sb.x, sb.y):
 				share_n = int(got[3])
 				share_best = sb
 			var cl: Vector2i = got[1]
-			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(sim, cl, homes, roads) and _land_same(sim, cl.x, cl.y):
+			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(sim, cl, homes, roads) and _land_home(sim, cl.x, cl.y):
 				clear_best = cl
 	# Best partial site: the AI clearance relaxed (smallest shortfall first), still every player rule and the tests.
 	partial.sort_custom(_land_before)
@@ -255,14 +255,14 @@ static func pick_landing(sim, p: int) -> Vector2i:
 		var c: Array = partial[k]
 		var got := _land_site(sim, int(c[4]), int(c[5]))
 		var spot: Vector2i = got[0]
-		if spot.x >= 0 and _land_players_ok(sim, spot, homes, roads) and _land_same(sim, spot.x, spot.y):
+		if spot.x >= 0 and _land_players_ok(sim, spot, homes, roads) and _land_home(sim, spot.x, spot.y):
 			return spot
 		var sb: Vector2i = got[2]
-		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sim, sb, homes, roads) and _land_same(sim, sb.x, sb.y):
+		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sim, sb, homes, roads) and _land_home(sim, sb.x, sb.y):
 			share_n = int(got[3])
 			share_best = sb
 		var cl: Vector2i = got[1]
-		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(sim, cl, homes, roads) and _land_same(sim, cl.x, cl.y):
+		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(sim, cl, homes, roads) and _land_home(sim, cl.x, cl.y):
 			clear_best = cl
 	if share_best.x >= 0:
 		return share_best             # BIO-LAND: every test but the temperate share passed; highest share wins
@@ -293,11 +293,11 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
 		var spot: Vector2i = got[0]
 		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(sim, spot, homes, roads) \
-				and _land_same(sim, spot.x, spot.y):
+				and _land_home(sim, spot.x, spot.y):
 			return spot
 		var sb: Vector2i = got[2]
 		if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sim, sb, homes, roads) \
-				and _land_same(sim, sb.x, sb.y):
+				and _land_home(sim, sb.x, sb.y):
 			share_n = int(got[3])
 			share_best = sb
 	return share_best
@@ -407,7 +407,7 @@ static func _land_fail(sim, t: Vector2i, homes: Array, roads: Array, ai: PackedI
 		return 1
 	if not _land_players_ok(sim, t, homes, roads):
 		return 2
-	if not _land_same(sim, t.x, t.y):
+	if not _land_home(sim, t.x, t.y):
 		return 3
 	return -1
 
@@ -720,7 +720,7 @@ static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) ->
 		var got := _land_site(sim, int(c[3]), int(c[4]))
 		for j in [0, 2, 1]:
 			var v: Vector2i = got[j]
-			if v.x >= 0 and _land_players_ok(sim, v, homes, roads) and _land_same(sim, v.x, v.y):
+			if v.x >= 0 and _land_players_ok(sim, v, homes, roads) and _land_home(sim, v.x, v.y):
 				if j != 1:
 					return v
 				if clear.x < 0:
@@ -745,7 +745,7 @@ static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) ->
 					if bad.has(Defs.tkey(x, y)) or not sim._clear3(x, y):
 						continue
 					var v := Vector2i(x, y)
-					if _land_players_ok(sim, v, homes, roads) and _land_same(sim, x, y) and sim._open_land(x, y, bad):
+					if _land_players_ok(sim, v, homes, roads) and _land_home(sim, x, y) and sim._open_land(x, y, bad):
 						return v
 	return Vector2i(-1, -1)
 
@@ -754,6 +754,14 @@ static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) ->
 static func _land_same(sim, x: int, y: int) -> bool:
 	var g = sim.world.gen
 	return g.gen_ver < 2 or g.home_land < 0 or g.land_label(x, y) == g.home_land
+
+## v0.2.3: a joiner's landing site: _land_same at the tile and at the corners of the box Colony.land puts the crate
+## (the home) in, so a coast site never leaves the home on an unlabelled tile (Sim._land_ring_same, player 0's rule).
+static func _land_home(sim, x: int, y: int) -> bool:
+	if not _land_same(sim, x, y):
+		return false
+	var g = sim.world.gen
+	return g.gen_ver < 2 or g.home_land < 0 or sim._land_ring_same(g, Vector2i(x, y), g.home_land)
 
 ## Point t (0 .. 8r-1) along the square ring of Chebyshev radius r, clockwise from the east side's top
 ## (integer only: the same tile on every machine).
