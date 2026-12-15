@@ -155,10 +155,10 @@ func test_panel_red_line_says_no_walking_route(t) -> void:
 	# The same moated spot as an outpost (a claim: outposts rule 2 accepts coastal ones with no land route): the why.
 	st.kind = "outpost"
 	al = ColonyHud.alert_line(s, st)
-	t.check(al.begins_with("Workers can't reach this building\nNo walking route from home to this outpost's land"), "moated outpost: '%s'" % al)
+	t.check(al == "Workers can't reach this building\nCrews can't get here: build a dock at home with a water route to this coast.", "moated outpost: '%s'" % al)
 	st.done = false
 	al = ColonyHud.alert_line(s, st)
-	t.check(al.begins_with("Builders can't reach this site\nNo walking route"), "moated outpost site: '%s'" % al)
+	t.check(al.begins_with("Builders can't reach this site\nCrews can't get here"), "moated outpost site: '%s'" % al)
 	st["unreach"] = 0
 	t.check(ColonyHud.alert_line(s, st) == "", "no unreach flag, still a red line: '%s'" % ColonyHud.alert_line(s, st))
 
