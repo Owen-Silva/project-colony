@@ -175,6 +175,11 @@ func _head_row(parent: Control, title_text: String, cols: Array, tip: String) ->
 			l.tooltip_text = tip
 	return h
 
+## Column titles show only over real rows; an empty table keeps just its heading and the empty note.
+static func _head_cols(h: Control, on: bool) -> void:
+	for i in range(1, h.get_child_count()):
+		(h.get_child(i) as Control).visible = on
+
 func _bare(t: String) -> String:
 	var sy := EUI.sym(snap)
 	return t.trim_suffix(" " + sy) if sy != "" else t
@@ -199,8 +204,12 @@ func update(s: Dictionary) -> void:
 	cover_btn.tooltip_text = ("The treasury pays town lines' losses while the cap is under their cost, so they keep sailing. Press to stop."
 		if cov else "Town lines pause while the cap is under their cost. Press to have the treasury cover their losses instead.")
 	var fc := int(fr.get("fleet_cost", 0))
-	cost_label.text = "Fleet cost %s a slot   Fuel %s a unit" % [money(fc) if fc > 0 else "-",
-		money(int(fr.get("fuel_price", 0))) if fr.has("fuel_price") else "-"]
+	var cost := "Fleet cost %s a slot" % money(fc)
+	if fc <= 0:
+		cost = "Fleet cost: counted at day's end" if not (fr.get("lines", []) as Array).is_empty() else "Fleet cost: no vessels sailing yet"
+	if fr.has("fuel_price"):
+		cost += "   Fuel %s a unit" % money(int(fr.get("fuel_price", 0)))
+	cost_label.text = cost
 	_update_carriers(fr)
 	_update_lines(fr)
 	var open := int(fr.get("open_bookings", 0))
@@ -400,6 +409,7 @@ func _update_carriers(fr: Dictionary) -> void:
 		b.tooltip_text = ("Nationalise %s: the treasury pays the family its fair value (vessels + cash - debts) plus 20%%. "
 			+ "Its lines become town lines.") % String(d["name"])
 	co_head.visible = true
+	_head_cols(co_head, not comps.is_empty())
 	co_empty.visible = comps.is_empty()
 
 func _update_lines(fr: Dictionary) -> void:
@@ -441,6 +451,7 @@ func _update_lines(fr: Dictionary) -> void:
 		b.name = "Sell_%d" % int(d.id)
 		b.visible = co < 0 and on
 		b.tooltip_text = "Privatise: a family buys this line at its book value and runs it as a new carrier company."
+	_head_cols(ln_head, not lines.is_empty())
 	ln_empty.visible = lines.is_empty()
 
 func _nationalize(d: Dictionary) -> void:
