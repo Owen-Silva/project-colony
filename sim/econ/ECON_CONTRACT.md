@@ -52,6 +52,7 @@ A day/quarter/year **closes** in the last hour of it: `day_end = (h + 1) % 24 ==
 | `government.gd`, `contracts.gd`, `news.gd` | L4 | budget, taxes, payroll, state office, contracts, cause log + headlines |
 | `exchange.gd`, `currency.gd`, `fx.gd` | L5 | stock exchange, currency name, FX (stage 6 plug) |
 | `officials.gd` | L7 | optional named officials who run government levers; salaries, corruption, investigations (section 11) |
+| `freight.gd` | v023-freight2 | carrier companies + family owners, freight lines, bookings + escrow, the freight cap and loss cover (last module) |
 | `tools/econ_sim.gd`, `tests/test_econ_core.gd` | L1 | harness, core tests. Other lanes add `tests/test_econ_<lane>.gd`. |
 
 Each L2-L5 file starts as an L1 stub with the binding signatures and trivial bodies; the owning lane replaces the bodies
@@ -191,14 +192,14 @@ in any one tick, 200 firms / 50k pop; `tests/test_econ_market.gd` times every sl
 
 | Slot (tick in hour) | Calls |
 |---|---|
-| 0 | `econ._drain_shocks()` (-> `firms.apply_shock`, `news.log`) ; `firms.refresh_capacity(h)` |
+| 0 | `econ._drain_shocks()` (-> `firms.apply_shock`, `news.log`) ; `firms.refresh_capacity(h)` ; `freight.hour(h)` (offers slots at h % 24 == 0) |
 | 1 | `firms.produce_hour(h)` |
 | 2 | `market.clear_b2b_hour(h)` (firm inputs, construction, gov, export orders; raw -> final chain order) |
 | 3 | `households.consume_hour(h)` (needs waterfall; clears consumer goods for all classes at once) |
 | 4 | `construction.work_hour(h)` ; if D: `officials.day(d)` ; if Q: `officials.quarter(q)`, `bank.quarter_meeting(q)` |
 | 5 | if D: `firms.pay_day(d)`, `gov.day_payroll_tax(d)` ; always `firms.daily_slice(h % 24)` ; if Q: `entry.quarter(q)` |
 | 6, 7, 8 | if D: `labor.match_class(d, c)` for working class c = slot - 6 (classes in order; `labor.match_day(d)` = all three back to back) |
-| 9 | if D: `market.update_prices_day(d)` |
+| 9 | if D: `freight.day_close(d)`, `market.update_prices_day(d)`, `freight.after_prices(d)` (v023-freight2) |
 | 10 | if D: `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
 | 11 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` |
 | 12 | always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
@@ -241,6 +242,27 @@ market.freight_line_quote(unit_cost, margin_bp) -> int  # a line's own price: co
 market.freight_offer(seller_acct, slots)                # today's free slots on offer (expire at the day close)
 market.freight_want(slots, cat)                         # a real order wanted slots (demand; unbooked = unmet)
 market.freight_book(seller_acct, slots, cat) -> int     # takes up to slots from that line's offer; caller moves money
+# Freight round 2 (lane v023-freight2, `freight.gd`, money moves). Carrier companies are owned by named families (never
+# listed on the exchange, Question E); lines are company lines or town lines (co -1). Every account is a reserved firm
+# fid (firms.reserve_acct(): opened, never on the free list): the escrow, each company, each family wallet. A booking
+# pays line quote x slots into escrow (Tag.MISC, a holding move); delivery pays the carrier (company or GOV) under
+# the buyer category's sale tag (SALE_B / SALE_GOV / SALE_CONSUMER, so freight counts in GDP once). Day close (before the price
+# move): unlinked lines (ext -1) settle their bookings; every line in service pays crew (labour wage, Tag.WAGE to the
+# labourers), fuel (town fuel scarcity, to GOV) and port dues when public; wear is non-cash (book value falls); companies
+# book P&L, pay profit tax at the profit rate and dividends (dividend tax at the income rate) to their family; unpaid
+# bills owe (crew first); FREIGHT_LATE_DAYS late days in a row = bankrupt: creditors first, open bookings refunded,
+# loaded goods still delivered (paid to the town), lines become town lines at once (Question F), the rest to the family.
+# Family heads age out; heir or (FREIGHT_NO_HEIR_BP) no heir = estate to the town. The cap (Transport minister lever)
+# clamps the national price after each daily move; signed bookings keep their price. A town line under a binding cap
+# pauses unless loss cover is on (Question D). One national price, lines may sell cheaper (Question A).
+freight.found(kind, cause) -> int ; freight.add_line(co, kind, trips, tiles, pub, ext = -1) -> int ; freight.retire_line(ln)
+freight.book(buyer_acct, slots, cat, cause) -> int      # slots booked across lines in service (cheapest first); paid to escrow
+freight.load(id) -> bool ; freight.deliver(id) -> bool ; freight.refund(id) -> bool   # round 3: transport drives these for linked lines (ext >= 0)
+freight.quote(ln) / unit_cost(ln) / why(ln) (WHY_OK/CAP/COST/COVER/GONE) / ceiling() / cap_binding() / escrow_due() / fuel_price()
+freight.set_cap(n, cause) -> String ; freight.set_cover(on, cause) -> String ; freight.value_of(co) -> int
+freight.nationalize(co, cause) -> String                # fair value + FREIGHT_NAT_PREMIUM_BP to the family; company cash to GOV
+freight.privatize(ln, cause) -> String                  # a new family company buys the town line at book value
+freight.check() -> Array                                # F1 escrow == open bookings, F2 no company/family cash < 0
 market.withdraw(seller_acct, g, qty) -> int             # take back up to qty unsold units; returns units taken back
 market.bid(buyer_acct, g, qty, cat) -> void             # queue a B2B bid (inputs, construction, gov, export) for slot 2
 market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry)
@@ -339,6 +361,10 @@ ranges ("" = OK); `CE.normalize(cmd)` recasts int fields after JSON (so L1b need
 | `econ_hire_official` | `role` DE.ROLE_IDS id, `cand` candidate id | known role, cand >= 0 | `officials.hire` |
 | `econ_fire_official` | `role` | known role | `officials.fire` (control returns to the player at once) |
 | `econ_investigate` | `role` | known role | `officials.investigate` |
+| `econ_set_freight_cap` | `n` mills/slot (0 = no cap) | 0..DE.FREIGHT_CAP_MAX | `freight.set_cap` (Transport minister's lever) |
+| `econ_freight_cover` | `on` bool | bool | `freight.set_cover` (Transport role lever; the minister never pulls it) |
+| `econ_freight_nationalize` | `co` company id | 0..2^30 | `freight.nationalize` (player only) |
+| `econ_freight_privatize` | `line` town line id | 0..2^30 | `freight.privatize` (player only) |
 
 **Lever ownership.** Before dispatch, `apply_command` asks `officials.owner_role(cmd)`. If a filled role owns the
 command (DE.ROLES `cmds`, narrowed by `goods`) and the command does not carry `"by": <that role index>`, it is refused:
@@ -373,6 +399,9 @@ ids keep their slots: goods are appended), the price ring `ph` re-laid from rows
 opened at its base quote (1500 mills/slot, floor 1250) with that quote written into every recorded close. No old
 trip is billed. Unchartered saves have no "econ" key and load unchanged.
 Optional key `"cit"`: `econ.cit_hand` (3.1a), written only after a citizens charter; absent = `{}`.
+Optional key `"freight"` (lane v023-freight2): `freight.to_dict()`, written only once freight is used (a company, a line,
+a cap or cover); absent = pristine, so older saves and carrier-less worlds save, hash and load exactly as before.
+Forward-only (Question G): no old trip is ever billed.
 Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. Rings are saved as arrays plus a head index.
 No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.
 The state hash covers econ through `colony.canonical()` once L1b adds the key.
@@ -394,7 +423,8 @@ Module parts are each lane's `snapshot_part()`. Minimum keys the L1 stubs alread
 `market {ids[], price[], short_bp[]}`, `hh {pop[4], lf[4], emp[4]}`, `labor {wage[4]}`,
 `firms {fid[], kind[], status[], level[], cash[], debt[]}` (parallel arrays, SoA), `bank {rate_bp, auto}`,
 `gov {tax {income, profit, sales, land, income_cls[4]}, benefit, min_wage, pub_wage[4]}`, `news {items[] of the 8.1 dict}`,
-`contracts {items[]}`, `exch {open, stocks[]}`,
+`contracts {items[]}`, `exch {open, stocks[]}`, `freight {shown}` (+ `cap, cover, binding, fleet_cost, fuel_price,
+companies[], lines[], open_bookings` once used; hidden while `DE.FREIGHT_SHOWN` is false),
 `officials {roles[] of {role, id, name, filled, official {name, skill, style, salary, hired_day, record[], why[]}},
 candidates[] of {role, cand, name, skill, style, salary}}` (`official` is `{}` while vacant).
 

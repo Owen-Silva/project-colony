@@ -176,6 +176,14 @@ present). `Vessel.manifest(v)`, `Vessel.slots_for(crates)`, `Vessel.manifest_slo
 `Vessel.manifest_clear(v)` (called at the trip end in `_after_unload`; a turned-back trip keeps it). Nothing books
 yet; round 2 wires payment, refunds and booking. A lost vessel takes its manifest with it (round 2 refunds).
 
+Freight money (lane v023-freight2, sim/econ/freight.gd; transport code unchanged this round). The econ side owns the
+money: `econ.freight.add_line(co, kind, trips, tiles, pub, ext)` links an econ line to transport line `ext`;
+`econ.freight.book(buyer_acct, slots, cat) -> int` pays into escrow and returns slots booked (keep the booking id,
+`econ.freight.next_bk - 1` after each booked line); `load(id)` when the goods go on board, `deliver(id)` at the
+unload (pays the carrier), `refund(id)` when a trip never starts or the vessel is lost before loading. Round 3 (sim.gd
+wiring, not in this lane's fence) calls these from `Vessel.book` / `_after_unload` / vessel loss and maps transport
+line ids to `ext`. Until then every econ line is unlinked (ext -1) and settles at the econ day close.
+
 ## 9. Reason codes (sim/transport/lines.gd, `Lines.R_*`; texts by `Lines.reason_text(code, vessel_kind)`)
 
 0 R_OK; 1 R_NO_WATER "No water between these docks"; 2 R_FAR "Water route too long for a barge (limit 400): try a
