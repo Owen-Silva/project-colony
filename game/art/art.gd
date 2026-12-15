@@ -29,6 +29,7 @@ const RECIPES := [
 	"res://game/art/recipes/civic_jobs.gd",   # v0.2.1 J3b: school, university, clinic (+ .shadow) + icons
 	"res://game/art/recipes/transport.gd",   # v0.2.3 transport: dock, harbour, airport (+ .shadow, .glow) + runway
 	"res://game/art/recipes/modern_civ.gd",   # v0.2.3 art-civ: modern ".m" looks of homes + school/university/clinic
+	"res://game/art/recipes/levels_icons.gd",   # v0.2.4 LV-B: bricks, concrete, glass, electronics, space alloy icons
 ]
 
 ## v0.2.3 (lane v023-art-civ): kinds whose finished sprite ages with the town. Once the owner colony is modern

@@ -104,8 +104,9 @@ static func _pad_walk(o, n, path: String, out: Array) -> void:
 		if _numbers(o) and _numbers(n):
 			if n.size() == Defs.RES_COUNT and o.size() < n.size():
 				out[0] = int(out[0]) + 1
+				var pad := -1 if path.ends_with("/trade/keep") else 0   # trade keep: -1 = auto, a new good's default
 				for i in n.size():
-					var want: int = int(o[i]) if i < o.size() else 0
+					var want: int = int(o[i]) if i < o.size() else pad
 					if int(n[i]) != want:
 						out[1].append("%s[%d] %d != %d" % [path, i, int(n[i]), want])
 						break
@@ -174,6 +175,7 @@ func test_lvsim_refusals_and_commands(t) -> void:
 	var c = r[1]
 	var h: Vector2i = r[2]
 	var a = _built(c, h, "house", 12, 12)
+	TB.paint(s.world, h.x + 16, h.y + 7, h.x + 21, h.y + 9, T.FOREST)   # the bridges arena is bare grass: trees to cut
 	var w = _built(c, h, "woodcutter", 16, 4)
 	t.check(a != null and w != null, "a house and a woodcutter placed")
 	if a == null or w == null:
