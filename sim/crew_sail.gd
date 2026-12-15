@@ -40,12 +40,18 @@ static func isle_live(col, op: int) -> bool:
 		return false
 	return col._cut_off(posmod(int(ob.x), Defs.WORLD_W), int(ob.y), Vector2i(int(ob.w), int(ob.h)))
 
-## The island outpost whose claim holds building b (b itself when it is one), else 0.
+## The island outpost whose claim holds building b (b itself when it is one), else 0. rc-review-sail 1: a claim
+## (radius 42) can reach mainland shore, so a building in it counts as on the island only when its own footprint
+## has no walk from the crate; one on walkable ground is walked to (no ferry to an island it isn't on).
 static func isle_of_b(col, b) -> int:
 	if b == null:
 		return 0
-	var op := int(b.id) if String(b.kind) == Outp.KIND else int(col.claim_op(b))
-	return op if op > 0 and isle_live(col, op) else 0
+	if String(b.kind) == Outp.KIND:
+		return int(b.id) if isle_live(col, int(b.id)) else 0
+	var op := int(col.claim_op(b))
+	if op <= 0 or not isle_live(col, op):
+		return 0
+	return op if col._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h))) else 0
 
 ## The island the current leg of a.task ends on (0 = home side). `my` = the island the colonist stands on.
 static func target_isle(col, a: Dictionary, my: int) -> int:
@@ -53,8 +59,11 @@ static func target_isle(col, a: Dictionary, my: int) -> int:
 	match String(t.get("k", "")):
 		"haul":
 			if t.s == "src" and int(t.from) == -2:   # a pile on the ground: the side its tile is on
-				var op := int(col.claim_op_at(Defs.key_tile(int(t.g))))
-				return op if op > 0 and isle_live(col, op) else 0
+				var pt: Vector2i = Defs.key_tile(int(t.g))
+				var op := int(col.claim_op_at(pt))
+				if op <= 0 or not isle_live(col, op):
+					return 0
+				return op if col._cut_off(posmod(pt.x, Defs.WORLD_W), pt.y, Vector2i(1, 1)) else 0   # rc-review-sail 1
 			var bid := int(t.from) if t.s == "src" else int(t.to)
 			if bid == 0:
 				return isle_of_b(col, col._nearest_storage(a))   # the store _go will walk to
@@ -70,7 +79,12 @@ static func target_isle(col, a: Dictionary, my: int) -> int:
 static func divert(col, a: Dictionary) -> bool:
 	var my := int(a.get("isle", 0))
 	if my != 0 and not isle_live(col, my):
-		a.erase("isle")             # bridged since (or the outpost went): home side again
+		if _gone(col, my):
+			var at: Vector2i = col._agent_tile(a)
+			if col._cut_off(posmod(at.x, Defs.WORLD_W), at.y, Vector2i(1, 1)):
+				_relocate_home(col, a)  # rc-review-sail 2 (backstop; on_outpost_gone normally sails it home first)
+				return true
+		a.erase("isle")             # bridged since: home side again
 		my = 0
 	if my == 0 and not _any_isle(col):
 		return false
@@ -263,6 +277,8 @@ static func _find(col, ob) -> Dictionary:
 static func tick(col, a: Dictionary) -> bool:
 	var sv: Dictionary = a.sv
 	if int(sv.ph) == 1:
+		if int(sv.bk) == 0 and _gone(col, int(sv.op)):
+			_turn_back(col, a, sv)      # rc-review-sail 2 (backstop; on_outpost_gone turns it at once)
 		var flat: Array = sv.p
 		var tot := _total(flat, int(sv.tpt))
 		if int(col.tick) - int(sv.t0) >= tot:
@@ -315,12 +331,7 @@ static func _board(col, a: Dictionary, sv: Dictionary) -> void:
 	var flat: Array = x.p.duplicate()
 	var land: Array
 	if int(sv.bk) == 1:
-		var n := flat.size() / 2
-		var rev: Array = []
-		for i in n:
-			rev.append(flat[(n - 1 - i) * 2])
-			rev.append(flat[(n - 1 - i) * 2 + 1])
-		flat = rev
+		flat = _rev(flat)
 		land = _port_land(col, int(x.port))
 		if land.is_empty():
 			_give_up(col, a)
@@ -357,6 +368,124 @@ static func _land(col, a: Dictionary, sv: Dictionary) -> void:
 	a.path = []
 	if not a.task.is_empty():
 		a.task.mv = false           # plan the task's leg again from the new shore
+
+## Flat waypoints in the other direction.
+static func _rev(flat: Array) -> Array:
+	var n := flat.size() / 2
+	var out: Array = []
+	for i in n:
+		out.append(int(flat[(n - 1 - i) * 2]))
+		out.append(int(flat[(n - 1 - i) * 2 + 1]))
+	return out
+
+# --- The outpost goes (rc-review-sail 2) ---------------------------------------------------------------------------
+
+## True when outpost op is no longer there (removed, cancelled, burnt); a bridged one is still there.
+static func _gone(col, op: int) -> bool:
+	var ob = col.building(op)
+	return ob == null or String(ob.kind) != Outp.KIND
+
+## A home-side land tile [x, y] to put a crew ashore: the land tile of the own home port whose berth is `berth`
+## ([x, y], or [] for any), else of the first home port (port id order), else the crate's first ring tile. [] = none.
+static func _home_land(col, berth: Array) -> Array:
+	var first: Array = []
+	for pr in home_ports(col):
+		var l: Vector2i = pr.land
+		var land := [posmod(l.x, Defs.WORLD_W), l.y]
+		if first.is_empty():
+			first = land
+		if berth.size() >= 2:
+			var b: Vector2i = pr.berth
+			if posmod(b.x, Defs.WORLD_W) == int(berth[0]) and b.y == int(berth[1]):
+				return land
+	if not first.is_empty():
+		return first
+	if col.buildings.is_empty():
+		return []
+	for k in col._ring_goals(col.buildings[0]):
+		var p: Vector2i = Defs.key_tile(int(k))
+		return [posmod(p.x, Defs.WORLD_W), p.y]
+	return []
+
+## Colony._remove_building hook, right after outpost b left the building list. Nobody stays bound for or on its
+## island: a crew sailing out turns back where it is; one still walking to the home dock drops the trip; a colonist on
+## the island (or walking to its landing) boards at the landing and sails home on b's crossing, or with none known is
+## put ashore at a home port. A crew already sailing home carries on. Agents in list order (lockstep).
+static func on_outpost_gone(col, b: Dictionary) -> void:
+	var op := int(b.id)
+	for a in col.agents:
+		var sv = a.get("sv")
+		if sv is Dictionary and int(sv.get("op", 0)) == op:
+			if int(sv.bk) == 0:
+				if int(sv.ph) == 1:
+					_turn_back(col, a, sv)
+				else:
+					a.erase("sv")
+					a.path = []
+					if not a.task.is_empty():
+						a.task.mv = false
+				continue
+			if int(sv.ph) == 1:
+				continue
+		if int(a.get("isle", 0)) == op:
+			_evacuate(col, a, b)
+
+## A crew aboard on the way out sails back from where it is now along the same route and lands at its home port.
+static func _turn_back(col, a: Dictionary, sv: Dictionary) -> void:
+	var flat: Array = sv.p
+	if flat.size() < 4:
+		return
+	var land := _home_land(col, [int(flat[0]), int(flat[1])])
+	if land.is_empty():
+		return
+	var tpt := int(sv.tpt)
+	var tot := _total(flat, tpt)
+	var done := clampi(int(col.tick) - int(sv.t0), 0, tot)
+	sv.bk = 1
+	sv.p = _rev(flat)
+	sv.t0 = int(col.tick) - (tot - done)
+	sv.l = land
+	a.path = []
+	var s := sub_at(sv.p, int(sv.t0), tpt, int(col.tick))
+	a.x = s.x
+	a.y = s.y
+
+## A colonist on the removed outpost's island boards at its landing and sails home (its "isle" goes on landing).
+static func _evacuate(col, a: Dictionary, b: Dictionary) -> void:
+	a.erase("sv")
+	a.path = []
+	var xg = b.get("xg")
+	if xg is Dictionary and xg.has("p") and (xg.p as Array).size() >= 4:
+		var flat := _rev(xg.p)
+		var land := _port_land(col, int(xg.port))
+		if land.is_empty():
+			land = _home_land(col, [int(xg.p[0]), int(xg.p[1])])
+		if not land.is_empty():
+			a["sv"] = {"ph": 1, "op": int(b.id), "bk": 1, "e": [int(xg.l[0]), int(xg.l[1])], "p": flat,
+				"t0": int(col.tick), "tpt": int(xg.tpt), "k": int(xg.k), "l": land}
+			var s := sub_at(flat, int(col.tick), int(xg.tpt), int(col.tick))
+			a.x = s.x
+			a.y = s.y
+			a.px = a.x
+			a.py = a.y
+			col.crew_trips += 1
+			return
+	_relocate_home(col, a)
+
+## No crossing to sail: put the colonist ashore home side (a home port, else by the crate).
+static func _relocate_home(col, a: Dictionary) -> void:
+	a.erase("sv")
+	a.path = []
+	var land := _home_land(col, [])
+	if land.is_empty():
+		return
+	a.erase("isle")
+	a.x = int(land[0]) * Defs.SUB + Defs.SUB / 2
+	a.y = int(land[1]) * Defs.SUB + Defs.SUB / 2
+	a.px = a.x
+	a.py = a.y
+	if not a.task.is_empty():
+		a.task.mv = false
 
 # --- Position along the route (integers; the same path as Vessel.sub_of) --------------------------------------------
 
