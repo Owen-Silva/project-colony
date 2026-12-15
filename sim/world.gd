@@ -123,6 +123,20 @@ func biome_chunk_only(cx: int, cy: int) -> PackedByteArray:
 	_bcache[k] = nb
 	return nb
 
+## JOINBIOME: km[biome] per tile of chunk (cx, cy) (km: 256 bytes, e.g. the landing pick's mild table): from the biome
+## cache when it has the chunk, else WorldGen.mapped_chunk2 (exact; a tile whose candidate biomes map alike samples no
+## noise). Neither cache changes. Gen 1: km[0] everywhere. cx wraps; cy must be in range.
+func mapped_chunk_only(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
+	var b = _bcache.get(chunk_key(cx, cy)) if gen_ver >= 2 else _b0
+	if b != null:
+		var out := PackedByteArray()
+		out.resize(b.size())
+		for i in b.size():
+			out[i] = km[b[i]]
+		return out
+	bio_count += 1
+	return gen.mapped_chunk2(cx, cy, km)
+
 ## Biome id at a tile (Biomes.B). x wraps east-west; y is clamped into the map. Gen 1: always 0 (TEMPERATE).
 func biome(x: int, y: int) -> int:
 	if gen_ver < 2:

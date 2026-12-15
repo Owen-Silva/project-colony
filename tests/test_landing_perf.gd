@@ -168,6 +168,8 @@ func test_landing_perf_biome_only_exact(t) -> void:
 	var n_ch := 0
 	var bad := 0
 	var cov := {"coast": 0, "mixed": 0, "disc": 0, "polar": 0, "shore": 0}
+	var mild := Biomes.land_mild_table()
+	var mbad := 0
 	for sd: int in [1, 77, 424242]:
 		var gens: Array = BG.gen2_worlds(sd)
 		gens.append(WorldGen.new(sd, 2, Climate.roll_start_set_wide(sd)))
@@ -206,6 +208,12 @@ func test_landing_perf_biome_only_exact(t) -> void:
 					cov["disc"] += 1
 				if ch.y < 4 or ch.y >= Defs.WORLD_HEIGHT_CHUNKS - 4:
 					cov["polar"] += 1
+				var mw := PackedByteArray(); mw.resize(want.size())
+				for j in want.size():
+					mw[j] = mild[want[j]]
+				if g.mapped_chunk2(ch.x, ch.y, mild) != mw:
+					mbad += 1
+					print("  landing_perf: seed %d world %d chunk %s: mapped (mild) bytes differ" % [sd, gi, ch])
 				if got != want:
 					bad += 1
 					var k := 0
@@ -215,6 +223,7 @@ func test_landing_perf_biome_only_exact(t) -> void:
 					print("  landing_perf: seed %d world %d chunk %s: %d biome bytes differ" % [sd, gi, ch, k])
 	print("  landing_perf: biome-only %d chunks, coverage %s" % [n_ch, cov])
 	t.check(bad == 0, "biome_chunk2 == generate_chunk2 biome bytes on %d chunks (%d differ)" % [n_ch, bad])
+	t.check(mbad == 0, "mapped_chunk2(mild) == mild[generate_chunk2 biome bytes] on %d chunks (%d differ)" % [n_ch, mbad])
 	t.check(cov["coast"] >= 30 and cov["mixed"] >= 30 and cov["disc"] >= 6 and cov["polar"] >= 10 and cov["shore"] >= 10,
 			"the exactness chunks cover coast / mixed / hotspot / polar / shore-override chunks %s" % [cov])
 	var g1 = WorldGen.new(1, 1)
@@ -238,5 +247,18 @@ func test_landing_perf_biome_only_world(t) -> void:
 	for i in pts.size():
 		if only[i] != w.gen.generate_chunk2(pts[i].x, pts[i].y)[1] or only[i] != w.biome_chunk(pts[i].x, pts[i].y):
 			bad += 1
+	var mild := Biomes.land_mild_table()
+	var mbad := 0
+	for i in 6:   # mapped_chunk_only: fresh chunks (generated mapped) and cached ones (mapped from the biome cache)
+		var p := Vector2i((pts[i].x + 5) % Defs.WORLD_WIDTH_CHUNKS, pts[i].y + 3)
+		for q: Vector2i in [p, pts[i]]:
+			var want: PackedByteArray = w.gen.generate_chunk2(q.x, q.y)[1]
+			var got: PackedByteArray = w.mapped_chunk_only(q.x, q.y, mild)
+			for j in want.size():
+				if got[j] != mild[want[j]]:
+					mbad += 1
+					break
+	t.check(mbad == 0, "mapped_chunk_only == mild[biome] on 12 chunks (%d differ)" % mbad)
+	t.check(w.gen_count == g0, "mapped_chunk_only generates no terrain either")
 	t.check(g1 == g0, "biome_chunk_only generates no terrain (gen_count %d -> %d)" % [g0, g1])
 	t.check(bad == 0, "biome_chunk_only == biome_chunk on %d chunks (%d differ)" % [pts.size(), bad])

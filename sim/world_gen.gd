@@ -406,6 +406,23 @@ func generate_chunk2(cx: int, cy: int, eq_out: PackedInt32Array = PackedInt32Arr
 ## (biomes are taken before both). A tile whose candidates (luts[c], luts[24 + c], luts[48 + c], the disc's biome) are
 ## all one biome samples no noise. Gen 1: zeros. Pure: thread-safe. Pinned by tests/test_landing_perf.gd.
 func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
+	if _id256.is_empty():
+		_id256.resize(256)
+		for b in 256:
+			_id256[b] = b
+	return _bio2(cx, cy, _id256)
+
+## JOINBIOME: km[generate_chunk2(cx, cy)[1][i]] per tile (km: 256 bytes, e.g. Biomes.land_mild_table()), exact, and
+## cheaper than mapping biome_chunk2: a tile whose candidate biomes all map to one value samples no noise.
+func mapped_chunk2(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
+	return _bio2(cx, cy, km)
+
+static var _id256 := PackedByteArray()
+
+## biome_chunk2's body: every output is one of the tile's candidate biomes (lp / lh / ls / the disc's), written mapped
+## through km and compared mapped (so a tile settles as soon as its candidates' km values agree); the river widths
+## still use the real lookup biome.
+func _bio2(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
 	var n := Defs.CHUNK_SIZE
 	var bio := PackedByteArray()
 	bio.resize(n * n)
@@ -441,9 +458,12 @@ func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
 			spr2 = -1   # the disc misses this chunk
 	var lp: int = luts[cell]
 	var lh: int = luts[24 + cell]
-	var ls: int = luts[48 + cell]
-	if uni and spr2 < 0 and lh == lp and ls == lp:
-		bio.fill(lp)   # every tile reads lp whatever its terrain (ice, ocean, land)
+	var kp: int = km[lp]
+	var kh: int = km[lh]
+	var ks: int = km[luts[48 + cell]]
+	var kb: int = km[spb]
+	if uni and spr2 < 0 and kh == kp and ks == kp:
+		bio.fill(kp)   # every tile reads lp (mapped) whatever its terrain (ice, ocean, land)
 		return bio
 	var oi := x0 >> 6
 	var oj := y0 >> 6
@@ -472,15 +492,17 @@ func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
 				cell = cells[i]
 				lp = luts[cell]
 				lh = luts[24 + cell]
-				ls = luts[48 + cell]
+				kp = km[lp]
+				kh = km[lh]
+				ks = km[luts[48 + cell]]
 			var disc := spr2 >= 0 and (x0 + lx - spx) * (x0 + lx - spx) + dy2 <= spr2
 			var pl: int = polar[lx]
 			if y < pl or y >= wh - pl:
-				bio[i] = spb if disc else lp      # polar ice
+				bio[i] = kb if disc else kp       # polar ice
 				i += 1
 				continue
-			if om == 2 or (lh == lp and (ls == lp if not disc else spb == lp)):
-				bio[i] = lp                       # deep ocean, or every candidate is lp
+			if om == 2 or (kh == kp and (ks == kp if not disc else kb == kp)):
+				bio[i] = kp                       # deep ocean, or every candidate is lp
 				i += 1
 				continue
 			var px := pxs[lx]
@@ -491,13 +513,14 @@ func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
 			if om == 1:
 				var ce := ((ocl * (64 - ofx - lx) + ocr * (ofx + lx)) >> 12) + (clampi(e_q, -OC_EB, OC_EB) >> 2)
 				if ce < OC_SEA:
-					bio[i] = lp                   # ocean water: the plain biome
+					bio[i] = kp                   # ocean water: the plain biome
 					i += 1
 					continue
 				beach = ce < OC_SEA + OC_BEACH
-			var bg: int = lh if e_q > HIGH_E else lp   # WATER's biome (and every terrain's off the disc but SAND)
-			var bo: int = spb if disc else bg           # any terrain but WATER / SAND
-			var bs: int = spb if disc else (lh if e_q > HIGH_E else ls)   # SAND
+			var hi := e_q > HIGH_E
+			var bg: int = kh if hi else kp              # WATER's biome (and every terrain's off the disc but SAND)
+			var bo: int = kb if disc else bg            # any terrain but WATER / SAND
+			var bs: int = kb if disc else (kh if hi else ks)   # SAND
 			if bg == bo and bs == bo:
 				bio[i] = bo
 				i += 1
@@ -509,7 +532,7 @@ func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
 			elif e < -0.31:
 				b = bs
 			elif e < 0.30:
-				var lb: int = spb if disc else bg
+				var lb: int = spb if disc else (lh if hi else lp)
 				var r := absf(_river.get_noise_3d(px, pz, fy))
 				if r < _river_w[lb]:
 					b = bg

@@ -1017,7 +1017,18 @@ static func _mild_chunk(world, cx: int, cy: int):
 	if m == 0 or m == 1:
 		v = m
 	else:
-		var b: PackedByteArray = world.biome_chunk(cx, cy) if _mild_full(cx, cy) else world.biome_chunk_only(cx, cy)
+		var b: PackedByteArray   # JOINBIOME: far chunks: mildness per tile already, from the biome-only path
+		var km := mild
+		var t0 := Time.get_ticks_usec() if prof_on else 0
+		if _mild_full(cx, cy):
+			b = world.biome_chunk(cx, cy)
+			if prof_on:
+				_prof("m_full", t0)
+		else:
+			b = world.mapped_chunk_only(cx, cy, mild)
+			km = _id_table()
+			if prof_on:
+				_prof("m_bio", t0)
 		var w := n + 1
 		var sat := PackedInt32Array()
 		sat.resize(w * w)
@@ -1025,13 +1036,21 @@ static func _mild_chunk(world, cx: int, cy: int):
 			var row := 0
 			var base := (j - 1) * n
 			for i in range(1, w):
-				row += mild[b[base + i - 1]]
+				row += km[b[base + i - 1]]
 				sat[j * w + i] = sat[(j - 1) * w + i] + row
 		v = sat
 	if _mild_chunks.size() >= MILD_CACHE_MAX:
 		_mild_chunks.clear()
 	_mild_chunks[k] = v
 	return v
+
+static var _id256 := PackedByteArray()
+static func _id_table() -> PackedByteArray:
+	if _id256.is_empty():
+		_id256.resize(256)
+		for i in 256:
+			_id256[i] = i
+	return _id256
 
 ## JOINBIOME: chunk (cx wrapped, cy) meets _mild_near's square (or there is none): make it with its terrain.
 static func _mild_full(cx: int, cy: int) -> bool:
