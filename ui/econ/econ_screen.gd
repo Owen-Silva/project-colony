@@ -584,6 +584,7 @@ func _set_phone(on: bool) -> void:
 		(tabs_grid if on else tabs).add_child(b)
 	if not on:
 		EconPhone.restore(tabs_grid)
+		EconPhone.restore(status_label)
 		tabs_grid.columns = 4
 	var chartered := bool(_snap.get("chartered", false))
 	tabs.visible = chartered and not on
@@ -638,6 +639,7 @@ func fit_phone() -> void:
 		if EconPhone.fit(tabs_grid, inner) == 0:
 			break
 	EconPhone.fit(close_btn, inner)
+	EconPhone.fit(status_label, inner)     # the status line wraps instead of clipping on a phone
 	var w := phone_page_w()
 	for c: Control in [pages.get(current), charter_box, idle_box]:
 		if c == null or not c.visible:

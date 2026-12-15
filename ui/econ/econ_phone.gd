@@ -18,8 +18,8 @@ const META := &"econ_phone"
 
 ## Reflow `c` (and its subtree) to fit `w` screen px across. Returns how many nodes it changed this call.
 static func fit(c: Control, w: float) -> int:
-	if c == null or not c.visible:
-		return 0
+	if c == null:
+		return 0                         # hidden parts too: a detail box the page shows later must already fit
 	var n := 0
 	if c is ScrollContainer:
 		var sc := c as ScrollContainer
@@ -52,6 +52,16 @@ static func fit(c: Control, w: float) -> int:
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			n += 1
+		elif l.autowrap_mode == TextServer.AUTOWRAP_OFF and (l.clip_text or l.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING):
+			# A clipped or "..."-trimmed cell (table cells, news lines, the status line): wrap it in its own width
+			# instead, so no text is cut short on a phone (the row grows a line).
+			_keep(l, "aw", l.autowrap_mode)
+			_keep(l, "clip", l.clip_text)
+			_keep(l, "ovr", l.text_overrun_behavior)
+			l.clip_text = false
+			l.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			n += 1
 		return n
 	if not (c is Container) and c.clip_contents:
 		return n                         # a free-placed clipped strip (the Exchange ticker): it scrolls itself
@@ -63,10 +73,13 @@ static func fit(c: Control, w: float) -> int:
 			if d.is_empty():
 				c.remove_meta(META)
 		wrapped = d.has("wrap")
-		if not wrapped and c.get_parent() is Container and c.get_combined_minimum_size().x > w + 0.5:
+		if not wrapped and c.get_combined_minimum_size().x > w + 0.5:
 			_wrap(c as HBoxContainer)
 			wrapped = true
 			n += 1
+	if c is Container and c.get_parent() is BaseButton \
+			and not (c.get_meta(META, {}) as Dictionary).has("grow"):
+		_hold_parent(c as Container)    # a row anchored inside a list button: the button grows with it
 	var inner := w
 	if c is PanelContainer:
 		var sb := c.get_theme_stylebox(&"panel")
@@ -102,6 +115,8 @@ static func fit(c: Control, w: float) -> int:
 static func restore(c: Node) -> void:
 	if c is Control and c.has_meta(META):
 		var d: Dictionary = c.get_meta(META)
+		if d.has("grow") and (c as Control).minimum_size_changed.is_connected(d.grow):
+			(c as Control).minimum_size_changed.disconnect(d.grow)
 		if d.has("wrap"):
 			_unwrap(c as Control, d.wrap)
 		if d.has("cols"):
@@ -110,6 +125,10 @@ static func restore(c: Node) -> void:
 			(c as ScrollContainer).vertical_scroll_mode = int(d.vs)
 		if d.has("aw"):
 			(c as Label).autowrap_mode = int(d.aw)
+		if d.has("clip"):
+			(c as Label).clip_text = bool(d.clip)
+		if d.has("ovr"):
+			(c as Label).text_overrun_behavior = int(d.ovr)
 		if d.has("baw"):
 			(c as Button).autowrap_mode = int(d.baw)
 		if d.has("sfh"):
@@ -130,6 +149,21 @@ static func parts(row: Node) -> Node:
 			and (row.get_meta(META) as Dictionary).get("wrap") == row.get_child(0):
 		return row.get_child(0)
 	return row
+
+## A container placed by anchors inside a Button (a table row inside its list Button) does not size that
+## button: once fit() can make the row taller (it wraps, a cell wraps), the parent's minimum height follows the row's.
+static func _hold_parent(c: Container) -> void:
+	var p := c.get_parent() as Control
+	_keep(p, "min", p.custom_minimum_size)
+	var base := p.custom_minimum_size.y
+	var grow := func() -> void:
+		if is_instance_valid(p) and is_instance_valid(c):
+			var y := c.get_combined_minimum_size().y + c.offset_top - c.offset_bottom
+			if absf(p.custom_minimum_size.y - maxf(base, y)) > 0.5:
+				p.custom_minimum_size = Vector2(p.custom_minimum_size.x, maxf(base, y))
+	c.minimum_size_changed.connect(grow)
+	_keep(c, "grow", grow)
+	grow.call()
 
 ## Move an over-wide row's parts, in order, into an HFlowContainer that is its only child (same gaps).
 static func _wrap(h: HBoxContainer) -> void:

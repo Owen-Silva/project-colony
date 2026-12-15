@@ -39,6 +39,7 @@ var npass := 0
 var nfail := 0
 var nshot := 0
 var rects := {}          # shot name -> panel rect (desktop before/after compare)
+var masks := {}          # shot name -> [Rect2] skipped by the compare (Buy out buttons: their text changed on purpose)
 
 func _initialize() -> void:
 	OS.add_logger(errs)
@@ -93,6 +94,12 @@ func shot(name: String) -> String:
 	var p := out.path_join("econphone-%s-%s.png" % [name, tag])
 	img.save_png(p)
 	rects[name] = es.panel.get_global_rect()
+	# Job 2 (Buy out shows its price) changes those buttons' text on purpose: the compare skips their boxes.
+	var skip: Array = []
+	for b in es.panel.find_children("BuyOut_*", "Button", true, false):
+		if (b as Control).is_visible_in_tree():
+			skip.append(_rect(b))
+	masks[name] = skip
 	print("ECONPHONESHOT %s %s panel %s" % [p, img.get_size(), es.panel.get_global_rect()])
 	return p
 
@@ -138,6 +145,22 @@ func _cut(l: Label) -> bool:
 	var w: float = f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
 	return w > l.size.x + 1.0
 
+## Diagnostics: the deepest shown nodes whose minimum width is over `lim` (what keeps a page too wide).
+func _widest(c: Control, lim: float) -> String:
+	var out: Array = []
+	for n in c.find_children("*", "Control", true, false):
+		var cc := n as Control
+		if not cc.is_visible_in_tree() or cc.get_combined_minimum_size().x <= lim + 0.5:
+			continue
+		var deeper := false
+		for ch in cc.get_children():
+			if ch is Control and (ch as Control).visible and (ch as Control).get_combined_minimum_size().x > lim + 0.5:
+				deeper = true
+				break
+		if not deeper:
+			out.append("%s(%s) min %s custom %s" % [cc.name, cc.get_class(), cc.get_combined_minimum_size(), cc.custom_minimum_size])
+	return "" if out.is_empty() else " | too wide: " + "; ".join(out.slice(0, 4))
+
 ## The phone checks for the tab on screen now.
 func phone_checks(where: String) -> void:
 	var vr: Rect2 = root.get_visible_rect().grow(1)
@@ -148,8 +171,13 @@ func phone_checks(where: String) -> void:
 	var pg: Control = es.pages.get(es.current)
 	var pw: float = pg.get_combined_minimum_size().x if pg != null and pg.visible else 0.0
 	check(not hb.visible and pw <= ps.size.x - ps.get_v_scroll_bar().size.x * float(ps.get_v_scroll_bar().visible) + 0.5,
-		where + " no sideways scroll", "page needs %.0f, scroll %.0f, h bar %s" % [pw, ps.size.x, hb.visible])
-	var sr: Rect2 = _rect(ps).grow(1)
+		where + " no sideways scroll", "page needs %.0f, scroll %.0f, h bar %s%s" % [pw, ps.size.x, hb.visible,
+		"" if pg == null else _widest(pg, ps.size.x - ps.get_v_scroll_bar().size.x * float(ps.get_v_scroll_bar().visible))])
+	var cr: Rect2 = _rect(ps.get_child(0) as Control) if ps.get_child_count() > 0 else _rect(ps)
+	for ch in ps.get_children():
+		if ch is Control and not (ch is ScrollBar) and (ch as Control).visible:
+			cr = _rect(ch)
+			break
 	var tap := float(GameTheme.px(es.EconPhone.TAP_ART)) - 0.5
 	var off: Array = []
 	var small: Array = []
@@ -164,8 +192,9 @@ func phone_checks(where: String) -> void:
 		var r := _rect(c)
 		var inside_scroll: bool = ps.is_ancestor_of(c)
 		var ok_x: bool = r.position.x >= pr.position.x - 1.0 and r.end.x <= pr.end.x + 1.0
-		var ok_y: bool = (not inside_scroll and vr.encloses(r)) or (inside_scroll and (sr.encloses(r)
-			or r.position.y >= sr.end.y - 1.0 or r.end.y <= sr.position.y + 1.0))
+		# In the page scroll: reachable when it lies inside the scrolled content (scrolling brings it into view).
+		var ok_y: bool = (not inside_scroll and vr.encloses(r)) or (inside_scroll
+			and r.position.y >= cr.position.y - 1.0 and r.end.y <= cr.end.y + 1.0)
 		if not (ok_x and ok_y):
 			off.append("%s '%s' %s" % [c.name, String(c.get("text")).left(24), r])
 		if c is BaseButton and (r.size.y < tap or r.size.x < tap):
@@ -233,13 +262,21 @@ func compare_desktop() -> void:
 			for x in range(int(r.position.x), int(r.end.x)):
 				if ey and (x < int(r.position.x) + cs or x >= int(r.end.x) - cs):
 					continue
+				var masked := false
+				for m: Rect2 in masks.get(nm, []):
+					if m.has_point(Vector2(x + 0.5, y + 0.5)):
+						masked = true
+						break
+				if masked:
+					continue
 				tot += 1
 				var ca := a.get_pixel(x, y)
 				var cb := b.get_pixel(x, y)
 				if absf(ca.r - cb.r) > 0.03 or absf(ca.g - cb.g) > 0.03 or absf(ca.b - cb.b) > 0.03:
 					diff += 1
 		check(same_rect and diff == 0, "desktop %s identical to before (panel %s)" % [nm, r],
-			"panel before %s, %d of %d px differ (corner squares %d px skipped)" % [br, diff, tot, cs])
+			"panel before %s, %d of %d px differ (corner squares %d px, %d Buy out buttons skipped)" % [br, diff, tot, cs,
+			(masks.get(nm, []) as Array).size()])
 
 func _run() -> void:
 	await _frames(20)
