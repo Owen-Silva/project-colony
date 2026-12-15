@@ -318,6 +318,7 @@ func test_biomes_gen2_save(t) -> void:
 	var s5 = Sim.new()
 	err = SaveSystem.from_json(JSON.stringify(dold, "", true, true), s5)
 	var ref = WorldGen.new(s.seed, 2)
+	ref.civ_sites = s5.world.gen.civ_sites   # the save's AI settlement clearings: compare the generator, not the civs
 	var old_set := Climate.roll_start_set(s.seed)
 	t.check(err == "" and s5.world.gen_ver == 2 and s5.world.biome_set() == old_set and ref.climate.biomes == old_set,
 		"v6 gen 2 save without biomes loads the frozen 4-6 roll (%s, %s)" % [err, s5.world.biome_set().hex_encode() if s5.world else "-"])

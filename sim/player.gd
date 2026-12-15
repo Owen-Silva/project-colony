@@ -119,13 +119,16 @@ static func land_draw(rng: RandomNumberGenerator) -> Vector2i:
 ## v0.2.3 (LAND_WATER_REQUIRE, player 0): the first of up to LAND_WATER_FIRST_DRAWS draws whose coast start
 ## (WorldGen.coast_starts with Sim._ocean_landing's arguments) has a node of the largest sea within
 ## LAND_WATER_FIRST_RINGS node rings (Sim._ocean_landing then lands by that start); none: the first draw (today's
-## point). Reads a throwaway WorldGen of the seed (node grid only: the values the sim's world gets), never the sim.
-static func land_point(world_seed: int, p: int) -> Vector2i:
+## point). Reads the node grid of `gen` (Sim.new_game passes its new world's) or of a throwaway WorldGen of the seed.
+static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 	var rng := land_rng(world_seed, p)
 	var first := land_draw(rng)
 	if p != 0 or not land_water_on or not LAND_WATER_REQUIRE:
 		return first
-	var g = WorldGen.new(world_seed, 2, Climate.roll_start_set_wide(world_seed))
+	# gen: the new world's own gen 2 generator when the caller has one (same seed and wide set: same answer, no
+	# throwaway build); else a throwaway WorldGen
+	var g = gen if gen != null and int(gen.gen_ver) == 2 and int(gen.seed) == world_seed \
+			else WorldGen.new(world_seed, 2, Climate.roll_start_set_wide(world_seed))
 	var oc := _ocean_of(g)
 	var big: int = oc[2]
 	if big < 0:

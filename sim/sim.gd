@@ -413,7 +413,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	if g >= 2 and spawn_x < 0:
 		# BIO-WIDE (Owen 2026-12-10: "completely random"): the first landing searches from a random point anywhere
 		# outside the polar ice, drawn from a local rng seeded by (seed, player 0), never sim.rng.
-		var p0 := Player.land_point(seed, 0)
+		var p0 := Player.land_point(seed, 0, world.gen)   # v0.2.3: reuses the world just built
 		sx = p0.x
 		sy = p0.y
 	if sx < 0:
