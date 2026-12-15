@@ -29,6 +29,7 @@ const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (
 const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
+const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -176,6 +177,8 @@ var _cap_memo_crate := 0
 var _cap_memo_tech := 0
 var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0 = an unfinished store site exists (as _cap_memo)
 var _by_id := {}                 # derived: id -> building
+var ocl := PackedInt32Array()    # v0.2.3 outposts (derived, never saved or hashed): claim cache, owned by sim/outposts.gd
+var ocl_ok := false              # v0.2.3 outposts: false = sim/outposts.gd rebuilds ocl on the next query
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
@@ -332,6 +335,8 @@ func _add_building(b: Dictionary) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
 	buildings.append(b)
 	_by_id[b.id] = b
+	if b.kind == Outp.KIND:
+		Outp.on_change(self, b)   # v0.2.3 outposts: the claim exists from the blueprint
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	for t in footprint(b):
@@ -754,13 +759,22 @@ func placement_error(kind: String, x: int, y: int) -> String:
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
 		return e3
+	var is_op := kind == Outp.KIND   # v0.2.3 outposts (sim/outposts.gd): rules 1-3 for the outpost itself
+	if is_op:
+		var oe: String = Outp.outpost_error(port_host, self, x, y)
+		if oe != "":
+			return oe
+	var remote := is_op              # v0.2.3 outposts: the site is outside the home square (in an own claim)
 	var s: Vector2i = def(kind).size
 	for oy in s.y:
 		for ox in s.x:
 			var tx := x + ox
 			var ty := y + oy
-			if Defs.tile_dist(Vector2i(posmod(tx, Defs.WORLD_W), ty), home) > Defs.COLONY_RADIUS:
-				return "too far from the colony"
+			if not is_op and Defs.tile_dist(Vector2i(posmod(tx, Defs.WORLD_W), ty), home) > Defs.COLONY_RADIUS:
+				var ce: String = Outp.claim_tile_error(self, kind, tx, ty)   # "too far from the colony" outside claims
+				if ce != "":
+					return ce
+				remote = true
 			if not Defs.is_passable(world.tile(tx, ty)):
 				return "blocked by terrain"
 			if world.blocked.has(Defs.tkey(tx, ty)):
@@ -789,6 +803,8 @@ func placement_error(kind: String, x: int, y: int) -> String:
 			return "only %d %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
+	if remote:
+		return Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
 	return ""
@@ -1550,6 +1566,10 @@ func cancel(id: int) -> bool:
 	if family_keeps(b):
 		_event("Can't cancel that: %s." % FAMILY_KEEPS_REASON)
 		return false
+	var oe: String = Outp.removal_error(self, b)   # v0.2.3 outposts rule 8: not while buildings stand in its claim
+	if oe != "":
+		_event("Can't cancel that: %s." % oe)
+		return false
 	_release_all_for(id)
 	var lost := 0
 	for r in Defs.RES_COUNT:
@@ -1598,6 +1618,9 @@ func deconstruct(id: int) -> String:
 		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
 	if family_keeps(b):
 		return FAMILY_KEEPS_REASON     # lane v021-simfollow: a living family's building or site is theirs (jobs on)
+	var oe: String = Outp.removal_error(self, b)   # v0.2.3 outposts rule 8: not while buildings stand in its claim
+	if oe != "":
+		return oe
 	if not b.done:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
@@ -1674,6 +1697,8 @@ func complete(b: Dictionary) -> void:
 		Bridges.on_complete(self, b)   # v0.2.2: the deck opens
 	if b.kind == "farm":
 		b.field = _pick_field(b)
+	if b.kind == Outp.KIND:
+		Outp.on_change(self, b)   # v0.2.3 outposts: the claim is now a finished one
 	if port_host != null:   # v0.2.3 transport (API.md 2): a finished dock / harbour / airport is a port
 		if Defs.is_transport_kind(b.kind):
 			port_host.port_built(self, b)
@@ -1707,6 +1732,8 @@ func _remove_building(b: Dictionary) -> void:
 			a.inside = false
 	buildings.erase(b)
 	_by_id.erase(b.id)
+	if b.kind == Outp.KIND:
+		Outp.on_removed(self, b)   # v0.2.3 outposts: the claim goes (its store's goods are lost)
 	if port_host != null and port_host.transport != null:   # v0.2.3 transport (API.md 2): the port goes with it
 		if Defs.is_transport_kind(b.kind):
 			port_host.transport.remove_port(port_host, int(b.id))
@@ -3849,6 +3876,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 			if walls.is_locked(kk % Defs.WORLD_W, kk / Defs.WORLD_W):
 				world.blocked[kk] = WALL_BLOCK
 	power.refresh(self)
+	Outp.on_loaded(self)   # v0.2.3 outposts: claim cache rebuilt on the next query; store keys back to ints
 
 ## A per-resource Array padded with zeros to RES_COUNT (older saves had fewer resources).
 static func _pad(a: Array) -> Array:

@@ -33,6 +33,7 @@ const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote: th
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
+const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
 ## v0.2.3 transport: hero_guard while the hero rides a vessel (set by the hero_board sim event, cleared by hero_land).
 ## The hero block (move, gather, attack, the guard countdown) is skipped at or above it, and hurt_hero / creatures
@@ -388,13 +389,10 @@ func owner_at(x: int, y: int) -> int:
 	var id = world.blocked.get(Defs.tkey(x, y))
 	return -1 if id == null else building_owner(int(id))
 
-## pid whose Defs.COLONY_RADIUS square round the landing crate holds the tile (wrap-aware), -1 none; pid order.
+## pid whose Defs.COLONY_RADIUS square round the landing crate holds the tile (wrap-aware), else whose outpost claim
+## holds it (v0.2.3, sim/outposts.gd), -1 none; pid order.
 func land_owner(x: int, y: int) -> int:
-	var t := Vector2i(posmod(x, Defs.WORLD_W), y)
-	for p in players:
-		if p.colony != null and Defs.tile_dist(t, p.colony.home) <= Defs.COLONY_RADIUS:
-			return p.pid
-	return -1
+	return Outp.land_owner(self, Vector2i(x, y))
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests). gen: the world
 ## gen (1 or 2; 0 = gen_new_worlds). The game's Create New World passes GEN_GAME.
@@ -2006,7 +2004,8 @@ func _walls_in(ht: Vector2i, x: int, y: int, s: Vector2i, foot: Dictionary) -> b
 				foot[Defs.tkey(x + ox, y + oy)] = true
 	return not _pocket(ht, foot).is_empty()
 
-## MP-CORE: a footprint tile inside another player's land (its Defs.COLONY_RADIUS square), else "".
+## MP-CORE: a footprint tile inside another player's land (its Defs.COLONY_RADIUS square, or v0.2.3 one of its
+## outpost claims), else "".
 func _land_error(x: int, y: int, s: Vector2i) -> String:
 	for p in players:
 		if p == _act or p.colony == null:
@@ -2015,8 +2014,16 @@ func _land_error(x: int, y: int, s: Vector2i) -> String:
 		for oy in s.y:
 			for ox in s.x:
 				if Defs.tile_dist(Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy), home) <= Defs.COLONY_RADIUS:
-					return ("that land belongs to the %s" % p.civ) if p.civ != "" else "that land belongs to another colony"
+					return _land_msg(p)
+	for oy in s.y:
+		for ox in s.x:
+			var co := Outp.claim_owner(self, Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy))
+			if co >= 0 and players[co] != _act:
+				return _land_msg(players[co])
 	return ""
+
+static func _land_msg(p) -> String:
+	return ("that land belongs to the %s" % p.civ) if p.civ != "" else "that land belongs to another colony"
 
 ## A player's name for messages.
 static func _who(p) -> String:
@@ -3330,6 +3337,7 @@ func _rel_clear_army(pid: int, old) -> void:
 ## new assault only after ASSAULT_GAP_TICKS without theft), refuses a protected or offline-shielded victim (can_rob)
 ## and records the PvP event. The goods leave by the raiders' split and go into the attacker's storage. No command.
 func _rel_rob() -> void:
+	# v0.2.3 outposts: home-only on purpose (design rule 10: raids and sieges ignore outposts; claims hold no stock).
 	var reach := Raids.LOOT_REACH_TILES
 	var rad := Defs.COLONY_RADIUS + reach
 	for sq in army.squads.n:
@@ -3378,6 +3386,7 @@ func _rel_rob() -> void:
 ## The damage is kept in relations.bdmg (saved / hashed only while non-empty); at Relations.building_hp the building
 ## falls (_rel_siege_fall). Every 30 ticks only while relations.war and army.live != 0: no cost otherwise.
 func _rel_siege() -> void:
+	# v0.2.3 outposts: home-only on purpose (design rule 10: raids and sieges ignore outposts).
 	if not relations.bdmg.is_empty():
 		_rel_bld_prune()
 	var reach := Raids.LOOT_REACH_TILES
@@ -3540,7 +3549,7 @@ func _walls_breached() -> void:
 func _wall_tile_why(c, tx: int, ty: int) -> String:
 	if ty < 0 or ty >= Defs.WORLD_H:
 		return "off the map"
-	if Defs.tile_dist(Vector2i(tx, ty), c.home) > Defs.COLONY_RADIUS:
+	if Defs.tile_dist(Vector2i(tx, ty), c.home) > Defs.COLONY_RADIUS:   # v0.2.3 outposts: walls stay home-only (rule 4)
 		return "too far from your colony"
 	for p in players:
 		if p.colony != null and p.colony.walls.piece_at(tx, ty) >= 0:
@@ -3749,8 +3758,8 @@ func _trap_run(cmd: Dictionary) -> void:
 		var e := ""
 		if ty < 0 or ty >= Defs.WORLD_H:
 			e = "off the map"
-		elif Defs.tile_dist(Vector2i(tx, ty), c.home) > Defs.COLONY_RADIUS:
-			e = "too far from your colony"
+		elif Defs.tile_dist(Vector2i(tx, ty), c.home) > Defs.COLONY_RADIUS:   # v0.2.3 outposts: traps are defences,
+			e = "too far from your colony"                                   # home-only (design rule 4)
 		elif not world.passable(tx, ty):
 			e = "the ground there is blocked"
 		elif world.is_deck(tx, ty):
