@@ -125,10 +125,10 @@ func _layout() -> void:
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
 	status_label.offset_top = top
 	status_label.offset_bottom = top
+	_place_chip()                                   # (first: the session chip keeps clear of it)
 	_place_session_line()
 	_place_menu()
 	_place_toast()
-	_place_chip()
 
 ## The badge sits under a top-right box (main's minimap: its bottom edge in px), or at the top when y < 0.
 ## At 1080p the minimap is 36 px from the top and the 3x badge text is taller than that: they overlapped.
@@ -308,7 +308,90 @@ func _place_session_line() -> void:
 	_watch_res_bar()
 	var k := GameTheme.ui_scale
 	_line_y = bar_bottom
-	_line_h = float(s.place_line(bar_bottom + 2.0 * k, 8 * k, roundi(2.5 * k)))
+	# v0.2.3 polish3: the line is one of the HUD's own opaque chips (GameTooltip box, its ink and pixel font, like the
+	# Letters and "N/6 online" chips), centred under the resource bar: the translucent strip let colonists' speech
+	# bubbles (world labels, layer 2) read through it. Then kept clear of the HUD's other top controls (a narrow window).
+	var th := GameTheme.get_theme()
+	var box: StyleBox = th.get_stylebox(&"panel", &"GameTooltip") if th.has_stylebox(&"panel", &"GameTooltip") else null
+	var ink: Color = th.get_color(&"font_color", &"TooltipLabel") if th.has_color(&"font_color", &"TooltipLabel") \
+		else th.get_color(&"font_color", &"Label")
+	var fnt: Font = th.get_font(&"font", &"TooltipLabel") if th.has_font(&"font", &"TooltipLabel") else null
+	var fs: int = th.get_font_size(&"font_size", &"TooltipLabel") if th.has_font_size(&"font_size", &"TooltipLabel") \
+		else 8 * k
+	var bar := _res_rect()
+	var cx := bar.get_center().x if bar.has_area() else -1.0
+	var top := bar_bottom + 2.0 * k
+	_line_h = float(s.place_line(top, fs, 0, box, ink, fnt, cx))
+	var lab = s.get("_label")
+	if not (lab is Control):
+		return
+	# Its words change (a player joins, "Waiting for ..."): its width does too, so place it again (on change only).
+	if not (lab as Control).minimum_size_changed.is_connected(_on_line_size):
+		(lab as Control).minimum_size_changed.connect(_on_line_size)
+	_line_min = (lab as Control).get_combined_minimum_size()
+	if _line_h <= 0.0 or not (lab as Control).visible:
+		return
+	var r := Rect2((lab as Control).position, (lab as Control).size)
+	var avoid: Array = session_line_avoid().filter(func(o: Rect2) -> bool: return o.has_area())
+	var view_w := _view().x
+	var moved := false
+	for _pass in 6:
+		var hit := Rect2()
+		for o: Rect2 in avoid:
+			if o.grow(k).intersects(r):
+				hit = o
+				break
+		if not hit.has_area():
+			break
+		moved = true
+		# Slide along the line past it (away from its side of the screen), else drop under it.
+		var slid := r
+		slid.position.x = hit.end.x + 2.0 * k if hit.get_center().x < view_w * 0.5 else hit.position.x - 2.0 * k - r.size.x
+		var free := slid.position.x >= 4.0 * k and slid.end.x <= view_w - 4.0 * k
+		for o: Rect2 in avoid:
+			if free and o.grow(k).intersects(slid):
+				free = false
+		if free:
+			r = slid
+		else:
+			r.position.y = hit.end.y + 2.0 * k
+	if moved:
+		var h := float(s.place_line(r.position.y, fs, 0, box, ink, fnt, r.get_center().x))
+		_line_h = r.position.y + h - top
+
+var _line_min := Vector2.ZERO     # the session line's size when last placed (_on_line_size re-places on a new one)
+
+func _on_line_size() -> void:
+	var lab = _sess.get("_label") if is_instance_valid(_sess) else null
+	if lab is Control and (lab as Control).get_combined_minimum_size() != _line_min:
+		_line_min = (lab as Control).get_combined_minimum_size()
+		_layout.call_deferred()
+
+## The resource bar's screen rect (the sibling colony HUD's top_rect; empty when none).
+func _res_rect() -> Rect2:
+	if _colony_hud != null and is_instance_valid(_colony_hud):
+		return _colony_hud.top_rect()
+	return Rect2()
+
+## v0.2.3 polish3: the HUD's top controls the session chip never covers (screen rects, empty ones skipped by the
+## caller): the planet card and the Controls card (survival HUD), the open right-docked panels and the speed badge
+## (colony HUD), the players chip and the Letters button. QA (tools/qa/mp_real.gd) asserts against the same list.
+func session_line_avoid() -> Array:
+	var out: Array = []
+	var par := get_parent()
+	var hs = par.get("hud_survival") if par != null else null
+	if hs != null and is_instance_valid(hs):
+		if hs.has_method("card_rect"):
+			out.append(hs.card_rect())
+		if hs.has_method("help_rect"):
+			out.append(hs.help_rect())
+	if _colony_hud != null and is_instance_valid(_colony_hud):
+		if _colony_hud.has_method("side_rects"):
+			out.append_array(_colony_hud.side_rects())
+	for c in [players_chip, letters_button]:
+		if c is Control and is_instance_valid(c) and (c as Control).visible:
+			out.append((c as Control).get_global_rect())
+	return out
 
 ## Hook the resource bar's `resized` once (it grows a row as goods appear): the line follows it.
 func _watch_res_bar() -> void:
