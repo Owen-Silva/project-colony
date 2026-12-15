@@ -1300,6 +1300,8 @@ var _civ_edit: LineEdit                # names page: Civilization
 var _name_err: Label
 var _civ_err: Label
 var _names_note: Label
+var _names_panel: PanelContainer       # smallfix: the names page's GamePanel (narrow windows: _fit_names)
+var _names_fit: Array = []             # smallfix: [field label, field label, error pad, error pad] (130 px when wide)
 var _continue_btn: Button
 var _refused := {}                     # field -> the host's last refusal, shown until that field is edited
 var _names_wait := false               # Continue sent the names; waiting for attached / names_refused / ended
@@ -1887,10 +1889,40 @@ func _page_names() -> Control:
 	lock.name = "LockNote"
 	lock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lock.modulate = Color(1, 0.88, 0.7)
+	lock.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # (one line on a wide window; wraps on a phone)
 	var row := _hrow(v)
 	_continue_btn = _button(row, "Continue", names_continue)
 	_button(row, "Back", names_back)
+	_names_panel = v.get_parent().get_parent() as PanelContainer
+	_names_fit = [_join_name.get_parent().get_child(0), _civ_edit.get_parent().get_child(0),
+		_name_err.get_parent().get_child(0), _civ_err.get_parent().get_child(0)]
+	get_viewport().size_changed.connect(func(): _fit_names.call_deferred())
 	return _page_root(v)
+
+## smallfix: the names page on a window narrower than its 640 px panel (a phone: 393 or 320 wide) shrinks to the
+## window (8 px each side), with a smaller title, 10 px margins and the field labels at their own width, so nothing
+## clips on the right. A window 656 px or wider keeps the 640 px layout exactly.
+func _fit_names() -> void:
+	if _names_panel == null or not is_instance_valid(_names_panel) or not _names_panel.is_inside_tree():
+		return
+	var vw := _names_panel.get_viewport_rect().size.x
+	var narrow := vw < 656.0
+	_names_panel.custom_minimum_size.x = maxf(vw - 16.0, 0.0) if narrow else 640.0
+	var m := _names_panel.get_child(0) as MarginContainer
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 10 if narrow else 18)
+	var t := m.get_child(0).get_child(0) as Label
+	t.add_theme_font_size_override("font_size", 22 if narrow else 30)
+	var lw := 130.0
+	if narrow:
+		lw = 0.0
+		for i in 2:
+			var l := _names_fit[i] as Label
+			lw = maxf(lw, l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				l.get_theme_font_size("font_size")).x)
+		lw = ceilf(minf(lw, 130.0))
+	for c: Control in _names_fit:
+		c.custom_minimum_size.x = lw
 
 ## An error line (ERR_INK) under a names field (one line kept even when empty, so the page doesn't jump).
 func _err_label(parent: Node, n: String) -> Label:
@@ -1914,6 +1946,7 @@ func _open_names(fresh: bool) -> void:
 		_refused = {}
 		_names_wait = false
 	_names_note.text = HOST_NAMES_NOTE if _names_mode == "host" else JOIN_NAMES_NOTE
+	_fit_names()
 	names_check()
 	if _join_name.is_inside_tree():
 		_join_name.grab_focus()
