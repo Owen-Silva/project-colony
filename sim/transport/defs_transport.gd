@@ -42,8 +42,8 @@ const V_PASSENGER_PLANE := 4
 ## water; air = flies straight; light_only = carries LIGHT goods only; ports = port kinds it may use at BOTH ends;
 ## cost = [[res, n], ...] paid from stock when built.
 ## Freight data (v0.2.3 lane v023-freight1; DATA ONLY this round, round 2 bills it): crew = crew jobs per vessel;
-## fuel_tiles = 1 fuel per this many tiles of a trip (rounded up, trip_fuel). Today only planes burn fuel (at takeoff,
-## FUEL_TILES); Owen 12-14 "Both burn fuel": ships and barges will too, from round 2. Per slot a ship is the cheapest
+## fuel_tiles = 1 fuel per this many tiles of a trip (rounded up, trip_fuel). Planes burn fuel at every takeoff
+## (FUEL_TILES); Owen 12-14 "Both burn fuel": from round 3 barges and ships of a chartered town burn trip_fuel too. Per slot a ship is the cheapest
 ## to fuel, then the barge, then the plane (1/600, 1/360, 1/80 fuel per slot-tile at full load).
 const VESSELS := {
 	V_BARGE:           {"name": "River barge", "tpt": 14, "cap": 120, "people": 12, "range": 400, "deep": false,

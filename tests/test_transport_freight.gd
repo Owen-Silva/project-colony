@@ -33,7 +33,7 @@ func test_transport_freight_manifest_booking(t) -> void:
 	t.check(Vessel.book(b, 1002, Defs.Res.STONE, 60), "book 60 stone (3 slots)")
 	t.check(Vessel.manifest_slots(b) == 6 and Vessel.slots_free(b) == 0, "barge full at 6 slots")
 	t.check(not Vessel.book(b, 1003, Defs.Res.LOGS, 1), "a full barge refuses one more crate")
-	t.check(Vessel.manifest(b) == [1001, Defs.Res.LOGS, 41, 1002, Defs.Res.STONE, 60], "manifest = who, which good, how many")
+	t.check(Vessel.manifest(b) == [1001, Defs.Res.LOGS, 41, -1, 1002, Defs.Res.STONE, 60, -1], "manifest = who, which good, how many, booking (none)")
 	t.check(not Vessel.book(b, 1003, Defs.Res.LOGS, 0) and not Vessel.book(b, 1003, -1, 5)
 		and not Vessel.book(b, 1003, Defs.RES_COUNT, 5), "bad bookings refused")
 	var p: Dictionary = Vessel.make(2, 0, DT.V_CARGO_PLANE, 0, 1, Vector2i(0, 0), 0)
@@ -67,7 +67,7 @@ func test_transport_freight_manifest_trip_and_save(t) -> void:
 	t.check(TT._js(re) == js and str(re.canonical()) == str(w1[1].canonical()), "manifest JSON round trip and hash exact")
 	t.check(str(w1[1].canonical()) != str(w2[1].canonical()), "the manifest is in the state hash")
 	var rv: Dictionary = re.vessels_of(0)[0]
-	t.check(Vessel.manifest(rv) == [1001, Defs.Res.LOGS, 120] and typeof(Vessel.manifest(rv)[0]) == TYPE_INT, "loaded manifest is ints")
+	t.check(Vessel.manifest(rv) == [1001, Defs.Res.LOGS, 120, -1] and typeof(Vessel.manifest(rv)[0]) == TYPE_INT, "loaded manifest is ints")
 	for tick in [361, 1761, 2120]:
 		for w in runs:
 			TT._run_to(w[0], w[1], tick)

@@ -36,6 +36,11 @@ const R_LIGHT := 26
 const R_ABOARD := 27
 const R_MODE := 28
 const R_STORE_FULL := 29        # a stock-side port: the colony storage is full ("waiting to unload")
+# v023-freight3: a linked vessel's trip could not be booked with the freight economy (sim/econ/freight.gd book_line).
+const R_FREIGHT_CAP := 30       # the freight price cap is under this carrier's costs (WHY_CAP)
+const R_FREIGHT_COST := 31      # the freight price is under this carrier's costs (WHY_COST)
+const R_FREIGHT_COVER := 32     # a town line under the cap, and the town does not cover the loss (WHY_COVER)
+const R_FREIGHT_UNPAID := 33    # the town cannot pay the carrier for this load
 
 const ST_OK := 0
 const ST_BLOCKED := 1
@@ -73,7 +78,15 @@ static func reason_text(code: int, vkind: int = 0) -> String:
 				return "A plane needs an airport at both ends"
 			return "A barge needs a dock or harbour at both ends"
 		R_NO_FUEL:
-			return "No fuel"
+			return "No fuel in the town store: a refinery makes it"
+		R_FREIGHT_CAP:
+			return "The freight price cap is below this carrier's costs: raise the cap"
+		R_FREIGHT_COST:
+			return "Freight pays less than this trip costs: the carrier will not sail"
+		R_FREIGHT_COVER:
+			return "The freight cap is below this town line's costs and the town does not cover the loss"
+		R_FREIGHT_UNPAID:
+			return "The town cannot pay the carrier for this load"
 		R_PORT_FULL:
 			return "Dock full"
 		R_DEST_FULL:

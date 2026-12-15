@@ -138,11 +138,11 @@ func test_lines_parsing_and_filters(t) -> void:
 	var bg := Lines.make(2, 0, 1, 2, DT.V_BARGE, [Defs.Res.LOGS], 0, [Vector2i.ZERO, Vector2i(5, 0)], 0)
 	t.check(Lines.carries(bg, Defs.Res.LOGS) and not Lines.carries(bg, Defs.Res.STONE), "filter")
 	t.check(int(pl.len) == 5, "line length")
-	for code in [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]:
+	for code in [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]:
 		t.check(Lines.reason_text(code, DT.V_BARGE) != "", "reason text for %d" % code)
 	t.check(Lines.reason_text(Lines.R_FAR, DT.V_BARGE).contains("400"), "barge far text names 400")
 	t.check(Lines.reason_text(Lines.R_FAR, DT.V_SHIP).contains("3000"), "ship far text names 3000")
-	t.check(Lines.reason_text(Lines.R_NO_FUEL) == "No fuel", "no fuel text")
+	t.check(Lines.reason_text(Lines.R_NO_FUEL) == "No fuel in the town store: a refinery makes it", "no fuel text")
 	t.check(Lines.reason_text(Lines.R_PORT_FULL) == "Dock full", "dock full text")
 
 func test_defs_rows(t) -> void:

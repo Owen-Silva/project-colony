@@ -143,8 +143,10 @@ Every apply_* validates fully and changes nothing on refusal. Each returns a rea
   pid has a harbour (nc / ne: how many of the n are children / elders; an arrival keeps them only when not both 0):
   an arrival is queued (ARRIVE_TICKS 600 later the `migrants` sim event fires at the harbour's land tile; the view draws
   a ship coming in). False: spawn the normal way. `arrivals` are saved and hashed.
-- Fuel: `burned` counts every unit of fuel a plane burned: cargo planes at takeoff and plane letters at send
-  (Letters.apply_letter, v023-simfix). Conservation: colony stock + port buffers + holds + lost + burned.
+- Fuel: `burned` counts every unit of fuel burned: cargo planes at takeoff, plane letters at send
+  (Letters.apply_letter, v023-simfix) and, once the owner town is chartered (v023-freight3), barges and ships at each
+  departure (`DT.trip_fuel(kind, line len)`, from the owner town's stock; none = the vessel waits R_NO_FUEL and retries
+  every DT.RETRY). Conservation: colony stock + port buffers + holds + lost + burned.
 
 ## 6. Hauling hook (lane D: Colony._nearest_storage / sim/hauling.gd)
 
@@ -169,12 +171,13 @@ port.owner (0 public, else family id), line.op (0 public/player, else firm id), 
 people, range, deep, air, light_only, cost, port kinds, crew, fuel_tiles), `LIGHT` (light resource ids),
 `PORT_OF_BUILDING`. Freight helpers (lane v023-freight1, data only this round): `DT.slot_cap(kind)` (cap / LOAD_UNIT:
 barge 6, ship 20, cargo plane 2), `DT.crew_of(kind)` (barge 1, ship 3, plane 2), `DT.trip_fuel(kind, tiles)` (1 per
-fuel_tiles rounded up: barge 60, ship 30, plane 40 = today's FUEL_TILES; only planes burn fuel today).
+fuel_tiles rounded up: barge 60, ship 30, plane 40 = today's FUEL_TILES; boats burn only in chartered towns).
 
-Trip manifest (lane v023-freight1): `v.mf` = flat [payer_acct, res, crates] triples of booked slots, ABSENT when
+Trip manifest (lane v023-freight1; width 4 since v023-freight3): `v.mf` = flat [payer_acct, res, crates, booking]
+entries (`Vessel.MF_W`; booking = the econ booking id, -1 none; `Vessel.manifest_bookings(v)`) of booked slots, ABSENT when
 empty (a vessel that never carried freight saves and hashes as before; canonical appends -2, size, triples only when
 present). `Vessel.manifest(v)`, `Vessel.slots_for(crates)`, `Vessel.manifest_slots(v)`, `Vessel.slots_free(v)`,
-`Vessel.book(v, payer, res, crates) -> bool` (refused at sea, light-only planes, or no room),
+`Vessel.book(v, payer, res, crates, bk = -1) -> bool` (refused at sea, light-only planes, or no room),
 `Vessel.manifest_clear(v)` (called at the trip end in `_after_unload`; a turned-back trip keeps it). Nothing books
 yet; round 2 wires payment, refunds and booking. A lost vessel takes its manifest with it (round 2 refunds).
 
@@ -186,6 +189,15 @@ unload (pays the carrier), `refund(id)` when a trip never starts or the vessel i
 wiring, not in this lane's fence) calls these from `Vessel.book` / `_after_unload` / vessel loss and maps transport
 line ids to `ext`. Until then every econ line is unlinked (ext -1) and settles at the econ day close.
 
+Freight wiring (lane v023-freight3, transport.gd `_fr_*`). A vessel of a chartered town (`colony.econ` chartered) is
+linked at its first departure: `v.fl` = its econ freight line (a town line, pub, ext = transport line id; legs/day from
+the round trip), ABSENT when unlinked (canonical appends -4, fl only when present; unchartered worlds unchanged). Each
+departure with goods: the town (ACC_GOV, CAT_GOV) books the trip, `econ.freight.book_line(buyer, ln, slots, cat)` ->
+booking id, `-1 - WHY_*` (the vessel waits R_FREIGHT_CAP / COST / COVER) or `BOOK_NO_CASH` (R_FREIGHT_UNPAID; the
+town's own town line sails unbilled). Then fuel, `sailed(ln)` (the day close bills exactly the legs sailed), `load`,
+`Vessel.book(..., bk)`. Unload: `deliver`. Lost vessel: `cancel` (refund) + `retire_line`. Turned back home: `cancel`,
+the next departure books again (the fuel burned stays burned).
+
 ## 9. Reason codes (sim/transport/lines.gd, `Lines.R_*`; texts by `Lines.reason_text(code, vessel_kind)`)
 
 0 R_OK; 1 R_NO_WATER "No water between these docks"; 2 R_FAR "Water route too long for a barge (limit 400): try a
@@ -193,7 +205,9 @@ harbour or a land route" (ship: limit 3000); 3 R_BLOCKED "Route blocked (a bridg
 4 R_NODRAFT; 5 R_TAMPERED; 10 R_NO_PORT; 11 R_SAME; 12 R_KIND; 13 R_NO_FUEL "No fuel"; 14 R_PORT_FULL "Dock full";
 15 R_DEST_FULL "Destination dock full" (stock-side: "Waiting to unload: storage is full"); 16 R_NOT_YOURS;
 17 R_AIR_FAR; 18 R_LINES; 19 R_BERTHS; 20 R_COST; 21 R_NO_VESSEL; 22 R_HERO_FAR; 23 R_NO_LINE; 24 R_GIFT;
-25 R_THEIR_PORT; 26 R_LIGHT; 27 R_ABOARD; 28 R_MODE. Full texts live in lines.gd.
+25 R_THEIR_PORT; 26 R_LIGHT; 27 R_ABOARD; 28 R_MODE; 30 R_FREIGHT_CAP; 31 R_FREIGHT_COST; 32 R_FREIGHT_COVER;
+33 R_FREIGHT_UNPAID (v023-freight3). 13 R_NO_FUEL reads "No fuel in the town store: a refinery makes it". Full texts
+live in lines.gd.
 
 ## WaterRoute seam (verbatim from the brief; owned by lane/v022-tr-water)
 

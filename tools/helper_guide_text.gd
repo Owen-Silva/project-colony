@@ -259,8 +259,9 @@ static func _transport() -> String:
 	var light: Array = []
 	for r in DT.LIGHT:
 		light.append(res_name(int(r)))
-	out.append("- Planes carry light goods only (%s). A plane burns 1 fuel per %d tiles of its flight (rounded up, at least 1), paid from stock at every takeoff in both directions; with no fuel it waits (\"%s\") and tries again every %s." % [
-		_and(light), DT.FUEL_TILES, TLines.reason_text(TLines.R_NO_FUEL), t(DT.RETRY)])
+	out.append("- Planes carry light goods only (%s). A plane burns 1 fuel per %d tiles of its flight (rounded up, at least 1), paid from stock at every takeoff in both directions; with no fuel it waits (\"%s\") and tries again every %s. Once the town has its charter, barges (1 fuel per %d tiles) and cargo ships (1 per %d tiles) burn fuel the same way." % [
+		_and(light), DT.FUEL_TILES, TLines.reason_text(TLines.R_NO_FUEL), t(DT.RETRY),
+		int(DT.vdef(DT.V_BARGE).get("fuel_tiles", 0)), int(DT.vdef(DT.V_SHIP).get("fuel_tiles", 0))])
 	out.append("- Loading or unloading takes %s per %d goods (rounded up to whole %ds)." % [t(DT.LOAD_TICKS), DT.LOAD_UNIT, DT.LOAD_UNIT])
 	out.append("")
 	out.append("### Lines")
