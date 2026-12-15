@@ -2,7 +2,9 @@ extends RefCounted
 ## Lane v023-econphone: the economy window at phone widths (393x852, 320x568: ui_scale 1, so 393 / 320 art px across).
 ## The pages are laid out for the 608 art px desktop page box; on a narrow window econ_screen.gd calls fit(page, w)
 ## after every page rewrite, which reflows that page's tree in place to w art px (x ui_scale) without touching the
-## page scripts: an over-wide row (HBox) stacks its parts (vertical), an over-wide grid drops columns, an over-wide
+## page scripts: an over-wide row (HBox) wraps its parts onto more lines (they move into an HFlowContainer "PhoneWrap",
+## its only child: Godot cannot turn an HBoxContainer vertical; rows of a table wrap at the same cells, so the columns
+## still line up), an over-wide grid drops columns, an over-wide
 ## label wraps, an over-wide fixed minimum shrinks to the width, inner scroll lists grow to their content (the window's
 ## one page scroll moves them instead: no scroll inside a scroll on a touch screen), and every button is at least
 ## TAP_ART art px tall and wide. Every change keeps the node's original value in a meta, so restore(node) puts the
@@ -51,10 +53,20 @@ static func fit(c: Control, w: float) -> int:
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			n += 1
 		return n
-	if c is BoxContainer and not (c as BoxContainer).vertical and c.get_combined_minimum_size().x > w + 0.5:
-		_keep(c, "vert", false)
-		(c as BoxContainer).vertical = true
-		n += 1
+	if not (c is Container) and c.clip_contents:
+		return n                         # a free-placed clipped strip (the Exchange ticker): it scrolls itself
+	var wrapped := false
+	if c is HBoxContainer:
+		var d: Dictionary = c.get_meta(META, {})
+		if d.has("wrap") and not (is_instance_valid(d.wrap) and (d.wrap as Node).get_parent() == c):
+			d.erase("wrap")              # the page cleared the row (EconUI.clear): the wrapper went with its parts
+			if d.is_empty():
+				c.remove_meta(META)
+		wrapped = d.has("wrap")
+		if not wrapped and c.get_parent() is Container and c.get_combined_minimum_size().x > w + 0.5:
+			_wrap(c as HBoxContainer)
+			wrapped = true
+			n += 1
 	var inner := w
 	if c is PanelContainer:
 		var sb := c.get_theme_stylebox(&"panel")
@@ -79,7 +91,7 @@ static func fit(c: Control, w: float) -> int:
 			if ch is Control:
 				n += fit(ch, maxf(share, 1.0))
 		return n
-	var horiz: bool = c is BoxContainer and not (c as BoxContainer).vertical
+	var horiz: bool = c is BoxContainer and not (c as BoxContainer).vertical and not wrapped
 	for ch in c.get_children():
 		if ch is Control and not (ch as Control).top_level:
 			# In a row that fits, every part already fits its share; buttons and scrolls inside still need the phone floor.
@@ -90,8 +102,8 @@ static func fit(c: Control, w: float) -> int:
 static func restore(c: Node) -> void:
 	if c is Control and c.has_meta(META):
 		var d: Dictionary = c.get_meta(META)
-		if d.has("vert"):
-			(c as BoxContainer).vertical = bool(d.vert)
+		if d.has("wrap"):
+			_unwrap(c as Control, d.wrap)
 		if d.has("cols"):
 			(c as GridContainer).columns = int(d.cols)
 		if d.has("vs"):
@@ -110,6 +122,43 @@ static func restore(c: Node) -> void:
 		c.remove_meta(META)
 	for ch in c.get_children():
 		restore(ch)
+
+## The node that holds a row's parts: the row itself, or its PhoneWrap while wrapped (page code that walks a row's
+## children by index goes through this).
+static func parts(row: Node) -> Node:
+	if row.get_child_count() == 1 and row.get_child(0) is HFlowContainer and row.has_meta(META) \
+			and (row.get_meta(META) as Dictionary).get("wrap") == row.get_child(0):
+		return row.get_child(0)
+	return row
+
+## Move an over-wide row's parts, in order, into an HFlowContainer that is its only child (same gaps).
+static func _wrap(h: HBoxContainer) -> void:
+	var f := HFlowContainer.new()
+	f.name = &"PhoneWrap"
+	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sep := h.get_theme_constant(&"separation")
+	f.add_theme_constant_override(&"h_separation", sep)
+	f.add_theme_constant_override(&"v_separation", maxi(sep, GameTheme.px(1)))
+	var kids := h.get_children()
+	for ch in kids:
+		h.remove_child(ch)
+		f.add_child(ch)
+	h.add_child(f)
+	_keep(h, "wrap", f)
+
+## Put a wrapped row's parts back where the wrapper sits, in order (parts the page added meanwhile stay after them).
+static func _unwrap(h: Control, f) -> void:
+	if not (is_instance_valid(f) and (f as Node).get_parent() == h):
+		return
+	var at := (f as Node).get_index()
+	for ch in (f as Node).get_children():
+		(f as Node).remove_child(ch)
+		h.add_child(ch)
+		h.move_child(ch, at)
+		at += 1
+	h.remove_child(f)
+	(f as Node).queue_free()
 
 ## True when fit() changed `c` or anything under it (tests).
 static func touched(c: Node) -> bool:

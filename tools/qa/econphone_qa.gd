@@ -70,7 +70,23 @@ func check(ok: bool, what: String, got: String) -> void:
 		nfail += 1
 	print("ECONPHONE %s %s | %s" % ["PASS" if ok else "FAIL", what, got])
 
+## Desktop compare only: stop every time-driven ticker tape (Exchange) at its start, so the before and after
+## shots do not differ by how far the tape had scrolled. Returns how many were frozen.
+func _freeze_tapes(n: Node) -> int:
+	var k := 0
+	if "strip" in n and "off" in n and "moves" in n:
+		n.set_process(false)
+		n.off = 0.0
+		if n.strip != null:
+			(n.strip as Control).position.x = 0
+		k += 1
+	for c in n.get_children():
+		k += _freeze_tapes(c)
+	return k
+
 func shot(name: String) -> String:
+	if not phone():
+		_freeze_tapes(es.panel)
 	await _frames(3)
 	var img: Image = root.get_texture().get_image()
 	nshot += 1
@@ -210,15 +226,20 @@ func compare_desktop() -> void:
 			and absf(br[2] - r.size.x) < 0.5 and absf(br[3] - r.size.y) < 0.5
 		var diff := 0
 		var tot := 0
+		# The panel's rounded corners show the live (animated) world through them: skip a corner square each.
+		var cs := 3 * GameTheme.ui_scale
 		for y in range(int(r.position.y), int(r.end.y)):
+			var ey := y < int(r.position.y) + cs or y >= int(r.end.y) - cs
 			for x in range(int(r.position.x), int(r.end.x)):
+				if ey and (x < int(r.position.x) + cs or x >= int(r.end.x) - cs):
+					continue
 				tot += 1
 				var ca := a.get_pixel(x, y)
 				var cb := b.get_pixel(x, y)
 				if absf(ca.r - cb.r) > 0.03 or absf(ca.g - cb.g) > 0.03 or absf(ca.b - cb.b) > 0.03:
 					diff += 1
 		check(same_rect and diff == 0, "desktop %s identical to before (panel %s)" % [nm, r],
-			"panel before %s, %d of %d px differ" % [br, diff, tot])
+			"panel before %s, %d of %d px differ (corner squares %d px skipped)" % [br, diff, tot, cs])
 
 func _run() -> void:
 	await _frames(20)
