@@ -61,6 +61,15 @@ static func _has_event(s, c, part: String) -> bool:
 			return true
 	return false
 
+## Every event line (sim's, then the colony's) that contains `part` (failure messages name what really happened).
+static func _events_with(s, c, part: String) -> Array:
+	var out := []
+	for src in [s.events, c.events]:
+		for e in src:
+			if String(e).contains(part):
+				out.append(String(e))
+	return out
+
 ## Ids of the colonists whose `key` is bid (a.sh: residents, a.b: the crew).
 static func _who(c, key: String, bid: int) -> Array:
 	var out := []
@@ -232,7 +241,7 @@ func test_lvsim_refusals_and_commands(t) -> void:
 	s.enqueue(Commands.upgrade(s.tick, aid, 2, 7))
 	s.enqueue(Commands.upgrade(s.tick, wid, 2))
 	s.step()
-	t.check(a.has("up") and int(a.up_by) == 0, "upgrade command started (paid by the government): %s" % str(a.get("up_by")))
+	t.check(a.has("up") and int(a.up_by) == 0, "upgrade command started (paid by the government): %s (own %s, events %s)" % [str(a.get("up_by")), str(a.get("own")), str(_events_with(s, c, "pgrade"))])
 	t.check(w.has("up") and int(w.w) == 3, "the woodcutter steps up too")
 	t.check(_has_event(s, c, "Upgrading the wood house to a stone house."), "event names both levels")
 	t.check(_who(c, "sh", aid) == res and c.housing_capacity() == cap0, "residents stay and beds stay %d mid-step" % cap0)
