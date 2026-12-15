@@ -198,8 +198,9 @@ func add_line(co: int, kind: int, trips: int, tiles: int, pub: bool, ext: int = 
 	ln_sold.append(0)
 	ln_on.append(1)
 	ln_unit[ln] = _unit_cost(e, ln)
-	if _why(e, ln) == WHY_OK:
-		e.market.freight_offer(_payee(ln), _slots_day(ln))
+	var offered: bool = not (int(e.h) % DE.HOURS_PER_DAY == 0 and int(e.phase_next) == 0)   # today's offers are out
+	if offered and _why(e, ln) == WHY_OK:
+		e.market.freight_offer(_payee(ln), _slots_day(ln))      # a new vessel joins today's offers
 	return ln
 
 ## Take a vessel out of service: its unstarted bookings are refunded.
@@ -278,7 +279,7 @@ func _why(e, ln: int) -> int:
 	var ceil_: int = mini(nat, cap) if cap > 0 else nat
 	if ceil_ >= u:
 		return WHY_OK
-	var capped := cap > 0 and cap < u and nat >= u
+	var capped := cap > 0 and cap < u and nat >= cap   # the price is pinned at a cap under this line's cost
 	if ln_co[ln] < 0:
 		if cover:
 			return WHY_OK
