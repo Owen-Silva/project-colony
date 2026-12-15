@@ -915,11 +915,12 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 ## its temperate count (-1 if none)].
 static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
-	var box := site_r + rad
 	var mild := Biomes.land_mild_table()
 	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
-	var sat = null
+	if g2:
+		_mild_bind(sim.world)
+	var fch := {}   # JOINPERF: chunk key -> forest table of its terrain (this call only: terrain can change between calls)
 	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
 	var tsat := PackedInt32Array()   # JOINPERF: _temperate_sat's table, built (from the chunk cache) only after many counts
 	var counts := 0
@@ -933,16 +934,15 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 			while ox <= r:
 				var x := posmod(cx + ox, Defs.WORLD_W)
 				var y := cy + oy
-				if not bad.has(Defs.tkey(x, y)) and (not g2 or mild[sim.world.biome(x, y)] == 1) \
+				if not bad.has(Defs.tkey(x, y)) and (not g2 or _mild_at(sim.world, x, y, mild)) \
 						and sim._clear3(x, y):
 					if first.x < 0:
 						first = Vector2i(x, y)
-					if sat == null:
-						var t0 := Time.get_ticks_usec() if prof_on else 0
-						sat = sim._rect_sat(cx - box, cy - box, 2 * box + 1, 2 * box + 1, true)   # JOINPERF: _forest_sat's table, a chunk row at a time
-						if prof_on:
-							_prof("site_forest_sat", t0)
-					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
+					var t1 := Time.get_ticks_usec() if prof_on else 0
+					var fc := _forest_count(sim.world, fch, x, y, rad)   # JOINPERF: == _forest_sat's count; only chunks round this tile
+					if prof_on:
+						_prof("site_forest", t1)
+					if fc >= Defs.LANDING_FOREST_MIN:
 						var n := -1
 						if g2:
 							var t0 := Time.get_ticks_usec() if prof_on else 0
@@ -1117,3 +1117,51 @@ static func _mild_sat(world, x0: int, y0: int, w: int, h: int) -> PackedInt32Arr
 					i += 1
 					sat[at + i] = sat[up + i] + row
 	return sat
+
+## JOINPERF: World.biome(x, y) is mild (y clamped like it): a uniform chunk answers without generating it.
+static func _mild_at(world, x: int, y: int, mild: PackedByteArray) -> bool:
+	var wx := posmod(x, Defs.WORLD_W)
+	var yy := clampi(y, 0, Defs.WORLD_H - 1)
+	var v = _mild_chunk(world, wx / Defs.CHUNK_SIZE, yy / Defs.CHUNK_SIZE)
+	if v is int:
+		return int(v) == 1
+	return mild[world.biome(wx, yy)] == 1
+
+## JOINPERF: Terrain FOREST tiles in the square of radius `rad` round (x, y) (x wraps; rows off the map have none, as
+## World.tile's ICE): the count Sim._sat_count(_forest_sat) gives there, from per-chunk tables of World.get_chunk
+## bytes (edits included) kept in `fch` (one _land_site call), so only the chunks round the tested tiles are made.
+static func _forest_count(world, fch: Dictionary, x: int, y: int, rad: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	var cw := n + 1
+	var ya := maxi(y - rad, 0)
+	var yb := mini(y + rad, Defs.WORLD_H - 1)
+	if ya > yb:
+		return 0
+	var xa := x - rad
+	var xb := x + rad
+	var total := 0
+	for ccy in range(ya / n, yb / n + 1):
+		var ly0 := maxi(ya, ccy * n) - ccy * n
+		var ly1 := mini(yb, ccy * n + n - 1) - ccy * n
+		for ccx in range(xa >> 5, (xb >> 5) + 1):
+			var wcx := posmod(ccx, Defs.WORLD_WIDTH_CHUNKS)
+			var k := ccy * Defs.WORLD_WIDTH_CHUNKS + wcx
+			var s = fch.get(k)
+			if s == null:
+				var c: PackedByteArray = world.get_chunk(wcx, ccy)
+				var fs := PackedInt32Array()
+				fs.resize(cw * cw)
+				for j in range(1, cw):
+					var row := 0
+					var base := (j - 1) * n
+					for i in range(1, cw):
+						if c[base + i - 1] == Defs.Terrain.FOREST:
+							row += 1
+						fs[j * cw + i] = fs[(j - 1) * cw + i] + row
+				fch[k] = fs
+				s = fs
+			var lx0 := maxi(xa, ccx * n) - ccx * n
+			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
+			var t: PackedInt32Array = s
+			total += t[(ly1 + 1) * cw + lx1 + 1] - t[ly0 * cw + lx1 + 1] - t[(ly1 + 1) * cw + lx0] + t[ly0 * cw + lx0]
+	return total
