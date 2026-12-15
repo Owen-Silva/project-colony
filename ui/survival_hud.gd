@@ -581,28 +581,53 @@ func _place_banner(force: bool) -> void:
 	var view_w: float = inputs[0]
 	var top: float = inputs[1]
 	var offs: Array = inputs[2]
-	_banner_wrap(0.0)
+	var dock := build_dock_rect()
+	# v0.2.3 polish3: a narrow window with a side panel open (the build list at 320 wide) leaves less than
+	# BANNER_MIN_W: the banner wraps to what is left (down to BANNER_NARROW_W) rather than centring over the panel.
+	var min_w := BANNER_NARROW_W if dock.has_area() else BANNER_MIN_W
+	var x := _fit_banner(offs, top, view_w, min_w * k)
+	if x < 0.0 and dock.has_area():
+		# Still no room beside the build list (393 / 320 wide with a building panel open on the right): drop below the
+		# rects that share its line right of the list, then try again; last resort, hug the list's right edge. Never
+		# centre over the open list.
+		var below := top
+		for r: Rect2 in offs:
+			if r != dock and r.end.x > dock.end.x and r.position.y < top + banner.size.y + 2.0 * k and r.end.y > top:
+				below = maxf(below, r.end.y + 3.0 * k)
+		if below > top:
+			top = below
+			x = _fit_banner(offs, top, view_w, min_w * k)
+		if x < 0.0:
+			x = dock.end.x + 2.0 * k
+			_banner_wrap(maxf(view_w - 4.0 * k - x - (banner.get_combined_minimum_size().x - banner_label.get_combined_minimum_size().x), 1.0))
 	var sz := banner.get_combined_minimum_size()
-	var x := -1.0
-	if not offs.is_empty():
-		x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
-		if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
-			var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
-			var pad := sz.x - banner_label.get_combined_minimum_size().x
-			# v0.2.3 polish3: a narrow window with a side panel open (the build list at 320 wide) leaves less than
-			# BANNER_MIN_W: the banner wraps to what is left (down to BANNER_NARROW_W) rather than centring over the panel.
-			var min_w := BANNER_NARROW_W if build_dock_rect().has_area() else BANNER_MIN_W
-			if span.y - span.x >= min_w * k:
-				_banner_wrap(span.y - span.x - pad)
-				sz = banner.get_combined_minimum_size()
-				x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
-				if x < 0.0:
-					x = span.x
 	if x < 0.0:
 		x = floorf((view_w - sz.x) * 0.5)
 	banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	banner.position = Vector2(floorf(x), top)
 	banner.size = sz
+
+## Left x for the banner on the line at `top` clear of `offs` (text wrapped to the widest free stretch when none
+## fits on one line and that stretch is at least `min_px` wide); -1 when nothing fits. Leaves the label wrapped as placed.
+func _fit_banner(offs: Array, top: float, view_w: float, min_px: float) -> float:
+	var k := float(GameTheme.ui_scale)
+	_banner_wrap(0.0)
+	var sz := banner.get_combined_minimum_size()
+	if offs.is_empty():
+		return -1.0
+	var x := banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+	if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
+		var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
+		var pad := sz.x - banner_label.get_combined_minimum_size().x
+		if span.y - span.x >= min_px:
+			_banner_wrap(span.y - span.x - pad)
+			sz = banner.get_combined_minimum_size()
+			x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+			if x < 0.0:
+				x = span.x
+		else:
+			_banner_wrap(0.0)
+	return x
 
 ## [view width, top of the banner's line, the rects it keeps clear of], compared to skip re-placing when unchanged.
 func _banner_inputs() -> Array:
