@@ -2550,6 +2550,28 @@ func _con(line: String) -> String:
 	return typed
 
 ## Console lines that start with `prefix` (the sim's events land here; the view clears sim.events every frame).
+## The newest entry of the client's message history (main.helper.events: MY sim lines, fed where main toasts them),
+## as a mark for _ev_since. null = no history yet (or no helper).
+func _ev_mark():
+	if main.helper == null or not ("events" in main.helper) or main.helper.events == null:
+		return null
+	var it: Array = main.helper.events.items()
+	return it[-1] if not it.is_empty() else null
+
+## The newest sim line starting with `prefix` added to that history after `mark` (entries are new arrays: identity
+## tells old from new; a 40-slot ring, so far more than a few seconds of lines). "" = none.
+func _ev_since(mark, prefix: String) -> String:
+	if main.helper == null or not ("events" in main.helper) or main.helper.events == null:
+		return ""
+	var it: Array = main.helper.events.items()
+	for i in range(it.size() - 1, -1, -1):
+		if mark != null and is_same(it[i], mark):
+			break
+		var msg := String(it[i][2])
+		if msg.begins_with(prefix):
+			return msg
+	return ""
+
 func _con_count(prefix: String) -> int:
 	var n := 0
 	for l in main.console.lines:
@@ -2610,7 +2632,9 @@ func _console_cmds() -> void:
 	# r(v023-outglue2) 1920: the grown town moves iron too (14 -> 15 with room 0 after 4 tries; then 14 -> 14 after
 	# a "Gave 7 iron" line). That line was the console's own reply, typed before the sim ran: it claimed 7 whatever
 	# the sim gave. polish2: the console now replies "Asked to give 7 iron"; the only "Gave 7 iron." line is the sim's
-	# (it prints deposit_goods' return, what went into stock: "Gave 3 iron (storage full)." when less fit).
+	# (it prints deposit_goods' return, what went into stock: "Gave 3 iron (storage full)." when less fit). Sim lines
+	# never reach the console: main toasts the newest and clears sim.events each frame, so the check reads the
+	# client's message history (helper.events, the same feed) for entries new since the command.
 	# The stock must rise by exactly 7 whenever the 2.5 s control windows just before and just after show no iron
 	# movement, citizens world or not; only when a control moved is the stock reported, not judged (the line still
 	# must say 7). Room is freed again after the control window (other goods only, never iron), so it is there when
@@ -2626,22 +2650,22 @@ func _console_cmds() -> void:
 	var room_i: int = int(s.colony.room_for(ri))
 	var ir0: int = int(s.colony.stock[ri])
 	control += absi(ir0 - ir_end)      # (none expected: _free_room never touches iron)
-	var gave0: int = _con_count("Gave 7 iron.")
+	var ev_mark = _ev_mark()
 	var asked0: int = _con_count("Asked to give 7 iron")
 	var tg0 := Time.get_ticks_msec()
 	typed = await _con("/give iron 7")
-	var gave1: int = _con_count("Gave 7 iron.")
 	var asked1: int = _con_count("Asked to give 7 iron")
 	var delta: int = int(s.colony.stock[ri]) - ir0
 	var p0: int = int(s.colony.stock[ri])
 	await qa.wait(2.5)
 	control += absi(int(s.colony.stock[ri]) - p0)   # and a window after: the town moving iron on either side
+	var gave_line: String = _ev_since(ev_mark, "Gave ")
 	var judged: bool = control == 0
 	check("T, typed", "/give iron 7", "reply 'Asked to give 7 iron', a new sim line 'Gave 7 iron.', iron %d -> %d (%s; room %d)" % [
 			ir0, ir0 + 7, "exact: control windows still" if judged else "reported: the town moved iron in a control window", room_i],
-		"typed '%s' asked line %s gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed,
-			asked1 > asked0, gave1 > gave0, p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
-		asked1 > asked0 and gave1 > gave0 and (delta == 7 or not judged))
+		"typed '%s' asked line %s sim line '%s' iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed,
+			asked1 > asked0, gave_line, p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
+		asked1 > asked0 and gave_line.begins_with("Gave 7 iron.") and (delta == 7 or not judged))
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.
