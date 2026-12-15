@@ -40,6 +40,7 @@ static func defence(kind: String, stage: int) -> Image:
 		"bunker": b.bunker(stage)
 		"mg_nest": b.mg_nest(stage)
 		"at_gun": b.at_gun(stage)
+		"spike_trap": b.spike_trap(stage)   # v023-outart: not in DEFENCE_KINDS (pinned); army_view's mod atlas cells 40/41
 		_: b.landmine(stage)
 	return b.finish()
 
@@ -425,6 +426,8 @@ class _B extends RefCounted:
 			_pennant()
 		elif _kind in ["concrete", "bunker", "mg_nest", "at_gun", "landmine"]:
 			_decals_modern()
+		elif _kind == "spike_trap":
+			_decals_spike()
 		elif _kind == "stone" and stage == 1:
 			if _ew(_mask):
 				for k in 2:
@@ -626,6 +629,59 @@ class _B extends RefCounted:
 			for p in [[-3, 1], [-2, 2], [-1, 2], [2, 2], [3, 1], [-4, 0], [3, -2]]:
 				setp(p[0], p[1], 2, EARTH)
 			setp(1, -2, 3, MINE)
+
+	## Spike trap (v023-outart): a shallow pit of dark turned earth in a low plank frame, a staggered bed of sharpened
+	## stakes with pale cut tips, dug spoil outside the frame and a marker stake with a team KEY rag at the back-right
+	## corner. Stage 1 (sprung): the stakes snapped to stumps, two lying across the pit, the front board kicked loose.
+	func spike_trap(st: int) -> void:
+		stage = st; _kind = "spike_trap"
+		for v in range(-7, 7):
+			for u in range(-9, 9):
+				if u == -9 or u == 8 or v == -7 or v == 6:
+					if st == 1 and v == 6 and u >= -3 and u <= 2:
+						setp(u, v, 0, EARTH)
+					else:
+						setp(u, v, 1, PLANK)
+				else:
+					setp(u, v, 0, EARTH)
+		for p in [[-10, -4], [-10, -3], [-10, 2], [9, -2], [9, 3], [9, 4], [-6, 7], [-5, 7], [4, 7]]:
+			setp(p[0], p[1], 1, EARTH)
+		for row in [[-5, 0], [-2, 2], [1, 0], [4, 2]]:
+			var v: int = row[0]
+			for k in 4:
+				var u: int = -6 + int(row[1]) + k * 4
+				if u > 6:
+					continue
+				var h := 4 + Px.hash3(u, v, 51) % 2
+				if st == 1:
+					h = 3 if Px.hash3(u, v, 53) % 5 == 0 else 1 + Px.hash3(u, v, 52) % 2
+				setp(u, v, h, POLE)
+		if st == 1:
+			for k in 5:
+				setp(-6 + k, -1 + k / 2, 1, POLE)
+				setp(2 + k, 3 - k / 3, 1, POLE)
+		setp(7, -6, 10 if st == 0 else 6, POLE)
+
+	func _decals_spike() -> void:
+		for v in range(-6, 6):
+			for u in range(-8, 8):
+				if hat(u, v) == 0:
+					dec(u, v, 0, P.DIRT[0] if (v == -6 or u == -8) else (P.DIRT[0] if Px.hash3(u, v, 57) % 6 == 0 else P.DIRT[1]))
+		for v in range(-6, 6):
+			for u in range(-8, 8):
+				var H := hat(u, v)
+				if H >= 3 and mt[u + 32 + (v + 32) * G] == POLE:
+					dec(u, v, H, P.PLANK[3])
+					dec(u, v, H - 1, P.WOOD[3])
+		# the team rag on the marker stake (east of its top, 3 wide; sprung = a torn 2 px scrap)
+		var x := 7 + 16 + PAD + 1
+		var y := -6 + oy + PAD - (10 if stage == 0 else 6)
+		var w := 3 if stage == 0 else 2
+		for i in w:
+			_put(x + i, y + 1 + i / 2, -6, TK[3] if i == 0 else TK[2])
+			_put(x + i, y + 2 + i / 2, -6, TK[1] if i < 2 else TK[0])
+			if stage == 0:
+				_put(x + i, y + 3 + i / 2, -6, TK[0])
 
 	## The KEY band rows of a modern concrete face (-1 = none): wall 15-16, bunker 8-9, MG ring 3-4 (front arc only).
 	func _band(m: int, v: int, h: int, H: int) -> int:

@@ -19,6 +19,7 @@ extends Node2D
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Walls = preload("res://sim/army/walls.gd")
+const DefencesSim = preload("res://sim/army/defences.gd")   # v023-outart: TRAP_MINE (read only)
 const Raids = preload("res://sim/army/raids.gd")
 const ART = preload("res://game/art/army_art.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -181,6 +182,10 @@ var _wdirty := PackedByteArray()   # per row item: redraw due
 
 # Defences turrets: last shot ticks seen.
 var _tr := PackedInt32Array()
+var _trci: Array[RID] = []          # v023-outart: one canvas item per drawn trap (pool)
+var _trn := 0                       # trap items in use
+var _trsig := -1                    # traps signature at the last redraw
+var _trscan := -1e9                 # _ms of the last trap check
 var _trk := PackedInt32Array()
 
 # Camps (procedural; no atlas art): one item per camp.
@@ -294,6 +299,10 @@ func reset() -> void:
 		RenderingServer.canvas_item_set_visible(_mci[i], false)
 		_mvis[i] = 0
 	_tr.resize(0); _trk.resize(0)
+	for i in _trci.size():
+		RenderingServer.canvas_item_clear(_trci[i])
+	_trn = 0
+	_trsig = -1
 	_tint_me = -1
 	_rel_key = -1
 	_nbar = 0
@@ -386,7 +395,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	var ncamp: int = raids.camp_count() if raids != null else 0
 	var nraid: int = raids.raid_count() if raids != null else 0
 	var nturret: int = defs.t_key.size() if defs != null else 0
-	if int(army.n) == 0 and wsig == 0 and ncamp == 0 and nraid == 0 and nturret == 0 and not _busy:
+	var ntrap: int = defs.r_key.size() if defs != null else 0
+	if int(army.n) == 0 and wsig == 0 and ncamp == 0 and nraid == 0 and nturret == 0 and ntrap == 0 and not _busy:
 		last_usec = Time.get_ticks_usec() - t_us
 		return
 	_frame += 1
@@ -439,6 +449,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 			_walls_place()
 	if nturret > 0:
 		_turret_pass(defs, army)
+	if ntrap > 0 or _trn > 0:
+		_trap_pass(defs, ntrap, replace)
 	if ncamp > 0:
 		_camp_pass(raids, ncamp, ex, replace)
 	if nraid > 0 or _rn > 0:
@@ -447,7 +459,7 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	if drew or _drew:
 		queue_redraw()
 	_drew = drew
-	_busy = drew or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0
+	_busy = drew or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0 or ntrap > 0 or _trn > 0
 	last_usec = Time.get_ticks_usec() - t_us
 	worst_usec = maxi(worst_usec, last_usec)
 
@@ -918,6 +930,54 @@ func _turret_pass(defs, army) -> void:
 		_spawn(Shot.FLASH, tx, ty, tx, ty, true)
 		_spawn(Shot.BULLET, tx, ty, vx, vy, _cosmetic_turret(i, v, rdy[i]))
 
+## v023-outart traps (sim.defences r_*: spike pits and landmines, one per tile). Who sees what (lead's rule): the owner
+## sees their own mines and spikes; nobody else ever sees a mine (armed or sprung); everyone sees spike traps (no fog
+## check, like walls). Sprung (r_armed 0) = the stage 1 sprite. Traps lie flush with the ground, so each item sorts at
+## its tile's north edge: anything standing on or south of the tile draws over it. Rescanned every 250 ms or on a
+## camera band / origin change; redrawn only when the set changed.
+func _trap_pass(defs, n: int, replace: bool) -> void:
+	if not replace and _ms - _trscan < 250.0:
+		return
+	_trscan = _ms
+	var keys: PackedInt32Array = defs.r_key
+	var pids: PackedInt32Array = defs.r_pid
+	var armed: PackedInt32Array = defs.r_armed
+	var kinds: PackedInt32Array = defs.r_kind
+	var nk := kinds.size()
+	var sig := n * 7919 + me * 131
+	for i in n:
+		sig = (sig * 31 + keys[i] * 8 + armed[i] * 4 + (kinds[i] if i < nk else 0) * 2 + pids[i] * 977) & 0x3fffffff
+	if sig == _trsig and not replace:
+		return
+	_trsig = sig
+	_mod_ensure()
+	var used := 0
+	var org := Vector2(ART.WALL_ORIGIN)
+	var size := Vector2(ART.WALL_SIZE)
+	for i in n:
+		var mine := i < nk and kinds[i] == DefencesSim.TRAP_MINE
+		if mine and pids[i] != me:
+			continue
+		if used >= _trci.size():
+			var it := RenderingServer.canvas_item_create()
+			RenderingServer.canvas_item_set_parent(it, ysort.get_canvas_item())
+			RenderingServer.canvas_item_set_material(it, _mat_rid)
+			_trci.append(it)
+		var ci: RID = _trci[used]
+		used += 1
+		RenderingServer.canvas_item_clear(ci)
+		var tx := keys[i] % Defs.WORLD_W
+		var ty := keys[i] / Defs.WORLD_W
+		var wx := _near_x(float(tx * TPX + TPX / 2)) - _origin.x
+		var top := float(ty * TPX) - 1.0 - _origin.y
+		RenderingServer.canvas_item_set_transform(ci, Transform2D(0.0, Vector2(wx, top)))
+		var st := 0 if armed[i] == 1 else 1
+		var src := mod_rect(KD_MINE if mine else KD_SPIKE, 0, st)
+		RenderingServer.canvas_item_add_texture_rect_region(ci, Rect2(Vector2(0.0, float(TPX / 2) + 1.0) - org, size), _mod_rid, src, ART.team_tint(pids[i]))
+	for j in range(used, _trn):
+		RenderingServer.canvas_item_clear(_trci[j])
+	_trn = used
+
 func _cosmetic_turret(i: int, v: int, t: int) -> bool:
 	return AD.ihash(AD.NS_FX, t, 100000 + i, v) % 10000 < 6500
 
@@ -1075,19 +1135,24 @@ func _joins(w, tx: int, ty: int) -> bool:
 	return k >= 0 and not Walls.is_gun(k)
 
 ## v0.2.1 side atlas layout: MOD_COLS cells per row, each ART.WALL_SIZE padded to MOD_PX x MOD_PY. Cells 0-31 =
-## concrete wall (stage * 16 + mask); 32 + d * 2 + stage = defence d (0 bunker, 1 mg_nest, 2 at_gun, 3 landmine).
+## concrete wall (stage * 16 + mask); 32 + d * 2 + stage = defence d (0 bunker, 1 mg_nest, 2 at_gun, 3 landmine,
+## 4 spike trap: v023-outart, kd -2).
 const MOD_COLS := 20
 const MOD_PX := 34
 const MOD_PY := 58
-const MOD_CELLS := 40
-const MOD_DEFS := ["bunker", "mg_nest", "at_gun", "landmine"]
+const MOD_CELLS := 42
+const MOD_DEFS := ["bunker", "mg_nest", "at_gun", "landmine", "spike_trap"]
+const KD_MINE := -1                  # mod_cell kd for a trap (no Walls kind): landmine / spike trap
+const KD_SPIKE := -2
 
 static func mod_cell(kd: int, mask: int, stage: int) -> int:
 	var st := clampi(stage, 0, 1)
 	if kd == Walls.CONCRETE:
 		return st * 16 + (mask & 15)
-	var d := 3                       # landmine (callers pass -1 for a mine)
-	if kd == Walls.BUNKER:
+	var d := 3                       # landmine (callers pass KD_MINE = -1 for a mine)
+	if kd == KD_SPIKE:
+		d = 4
+	elif kd == Walls.BUNKER:
 		d = 0
 	elif kd == Walls.MG_NEST:
 		d = 1
