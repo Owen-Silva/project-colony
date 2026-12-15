@@ -1244,7 +1244,8 @@ func _education(e, d: int) -> void:
 		_decide(R_EDU, CE.set_school(0, "study_grant", sg_to), DE.Cause.POLICY, sg_to, sg_to - sg, wait, free)
 
 ## v023 freight round 2: the Transport minister's rule (a no-op while there are no freight lines). A fair freight
-## price is the fleet's cost per slot plus the style's margin (hands-off 50 %, balanced 30 %, strict 15 %). The cap
+## price is the fleet's cost per slot plus the style's margin (hands-off 50 %, balanced 30 %, strict 15 %), never under
+## the dearest line in service's cost (a cap that stops a needed line only gets raised again). The cap
 ## comes in when the national price runs more than TRANS_SLACK_BP over that, goes up when it stops a line that needs a
 ## fair price, and is lifted once the price sits well under it. Loss cover (Question D) stays the player's call.
 const TRANS_MARGIN_BP := [5000, 3000, 1500]
@@ -1256,6 +1257,9 @@ func _transport(e) -> void:
 		return
 	var fc: int = fr.fleet_cost
 	var fair: int = F.mulbp(fc, DE.BP + int(TRANS_MARGIN_BP[_style(R_TRANS)]))
+	for ln in fr.ln_on.size():               # never under a line in service's own cost (else it would stop, then be raised)
+		if int(fr.ln_on[ln]) == 1:
+			fair = maxi(fair, int(fr.ln_unit[ln]))
 	var nat: int = e.market.freight_price()
 	var cap: int = fr.cap
 	var to := cap
