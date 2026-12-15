@@ -124,11 +124,11 @@ func _mouse_button(at: Vector2, down: bool, btn := MOUSE_BUTTON_LEFT) -> void:
 	root.push_input(e, true)
 	await process_frame
 
-func _wheel_down(at: Vector2) -> void:
+func _wheel_down(at: Vector2, up := false) -> void:
 	main.mouse_override = at
 	for down in [true, false]:
 		var e := InputEventMouseButton.new()
-		e.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		e.button_index = MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
 		e.pressed = down
 		e.factor = 1.0
 		e.position = at
@@ -211,7 +211,8 @@ func pick_row(kind: String) -> String:
 	var over: Vector2 = dock.scroll.get_global_rect().get_center()
 	var notches := 0
 	while not dock.scroll.get_global_rect().encloses(rw.get_global_rect()) and notches < 80:
-		await _wheel_down(over)
+		# toward the row: up while it sits above the list's view (the list may be scrolled down from an earlier pick)
+		await _wheel_down(over, rw.get_global_rect().position.y < dock.scroll.get_global_rect().position.y)
 		notches += 1
 	await settle()
 	await click(rw)
