@@ -902,6 +902,37 @@ func _cmd_diag() -> String:
 func _cam_off_hero() -> int:
 	return Defs.tile_dist(main.screen_to_tile(_center()), _hero_tile())
 
+## polish2: the gatherable tile (a tree / rock the hero could work: hero_step != "", no building) nearest `c`
+## within `reach` tiles (ring by ring), or null.
+func _gatherable_near(c: Vector2i, reach: int):
+	var s = main.sim
+	for r in range(0, reach + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var tt := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
+				if s.hero_step(tt) != "" and main.building_at(tt) == 0:
+					return tt
+	return null
+
+## polish2 setup: the hero (and so the camera) onto free ground 2-4 tiles from `t` (the sim's tp cheat, enqueued
+## straight to the sim: setup, not the console under test). True when he got there.
+func _hero_beside(t: Vector2i) -> bool:
+	var s = main.sim
+	for r in range(2, 5):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var q := Vector2i(posmod(t.x + dx, Defs.WORLD_W), t.y + dy)
+				if not s.hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2) or main.building_at(q) != 0:
+					continue
+				s.enqueue(Contract.cheat(s.tick, "tp", [q.x, q.y]))
+				await _until(func(): return _hero_tile() == q, 2.0)
+				return _hero_tile() == q
+	return false
+
 ## The hero's tile (sim.hero_x / hero_y are sub-tile units; _hero() keeps those for the movement deltas).
 func _hero_tile() -> Vector2i:
 	return main.sim.hero_tile()
@@ -2303,6 +2334,16 @@ func _orders() -> void:
 				break
 		if found:
 			break
+	if gt == null:
+		# polish2: r(v023j) 1920 skipped here ("none on screen"): the colonist stood in town with every tree / rock in
+		# 16 tiles off screen or under the HUD. Setup (positional, not under test): take the gatherable tile nearest
+		# the colonist out to 40 tiles and bring the camera to it (the camera follows the hero: the sim's tp cheat
+		# puts him on free ground 2-4 tiles off it), so the right click below runs at every resolution.
+		var far = _gatherable_near(Vector2i(int(an.x) / Defs.SUB, int(an.y) / Defs.SUB), 40)
+		if far != null and await _hero_beside(far):
+			await qa.frames(4)
+			if qa.world_point(far, 48.0) != null and sel.colonist_at(qa.world_point(far, 48.0)) == 0:
+				gt = far
 	if gt != null:
 		await qa.click(qa.world_point(gt, 48.0), MOUSE_BUTTON_RIGHT)
 		var ok: bool = await _until(func(): return _order_k(id1) == "gather", 2.0)
