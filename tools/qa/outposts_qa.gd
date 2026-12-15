@@ -26,6 +26,8 @@ const SimS = preload("res://sim/sim.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")   # ROAD: the Road row's id
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const CrewSail = preload("res://sim/crew_sail.gd")
 
 const SEED := 4242
 const SETTLE_S := 0.7                    # > border_layer.CHECK_S (0.5 s): the signature has been re-checked
@@ -628,6 +630,178 @@ func case_dock(claim: Dictionary) -> void:
 	await shot("dock_panel")
 	main.deselect()
 
+## v0.2.3 crew boats: an island outpost built in real play by colonists who SAIL from a home dock (no debug_complete on
+## the outpost). A bay is dug at the home square's edge with an island in it (sim terrain); the home dock is built by
+## the sim (debug_complete: the dock is not under test); the outpost is placed with a real click on its row and on the
+## island; then the sim runs: a crew boards at the dock and sails (shot: boat + crew, the vessel layer shows it), the
+## panel line = the sim's crossing (shot), and the crews land, carry and build it (shot: built).
+func case_island() -> void:
+	if not has_kind(Outposts.KIND) or not has_kind("dock"):
+		row("SKIP", "isle", "island outpost built by crew boats", "no outpost / dock row in Defs")
+		return
+	unlock_kind(Outposts.KIND)
+	unlock_kind("dock")
+	var w = s.world
+	var sg := 1 if h0.y < Defs.WORLD_H / 2 else -1
+	var near := h0.y + sg * (R - 16)        # the bay's home-side edge (inside the home square)
+	var far := h0.y + sg * (R + 64)
+	var ia := h0.y + sg * (R + 26)          # the island's home-side row
+	var ib := h0.y + sg * (R + 46)
+	for y in range(mini(near, far), maxi(near, far) + 1):
+		for x in range(h0.x - 24, h0.x + 25):
+			var wx := Defs.wrap_x(x)
+			w.tile(wx, y)
+			if w.blocked.has(Defs.tkey(wx, y)) or c.is_road(wx, y):
+				continue
+			var isle := y >= mini(ia, ib) and y <= maxi(ia, ib) and absi(x - h0.x) <= 10
+			w.set_tile(wx, y, Defs.Terrain.GRASS if isle else Defs.Terrain.WATER)
+	c._reach_memo.clear()
+	var dry := Vector2i(-1, -1)             # anyone the bay put on water goes back to dry land by the crate
+	for r in range(1, 6):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if dry.x < 0 and w.passable(Defs.wrap_x(h0.x + dx), h0.y + dy):
+					dry = Vector2i(Defs.wrap_x(h0.x + dx), h0.y + dy)
+	for a in c.agents:
+		if not w.passable(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB) and dry.x >= 0:
+			c._abort(a)
+			a.x = dry.x * Defs.SUB + Defs.SUB / 2
+			a.y = dry.y * Defs.SUB + Defs.SUB / 2
+			a.px = a.x
+			a.py = a.y
+			a.path.clear()
+	s.player(0).explore.reveal_disc(w, Defs.wrap_x(h0.x), (ia + ib) / 2, 50)
+	for r in [Defs.Res.LOGS, Defs.Res.STONE]:
+		c.stock[r] = maxi(int(c.stock[r]), 120)
+	# The home dock on the bay's home shore (the sim's first yes).
+	var dk := 0
+	for y in range(near - 4, near + 5):
+		for x in range(h0.x - 20, h0.x + 20):
+			if dk == 0 and c.placement_error("dock", Defs.wrap_x(x), y) == "":
+				dk = c.place("dock", Defs.wrap_x(x), y)
+	if dk > 0:
+		c.debug_complete(dk)
+		run_ticks(3)
+	var port: int = int(s.transport.port_of_building(dk)) if s.transport != null and dk > 0 else 0
+	if not ok("isle", "a home dock on the bay (sim, not under test)", dk > 0 and port > 0, "dock=%d port=%d near row %d" % [dk, port, near]):
+		return
+	# The outpost spot: island tiles, home-side rows first, the sim's first yes.
+	var good := Vector2i(-1, -1)
+	for k in range(0, 21):
+		var y := ia + sg * k - (1 if sg < 0 else 0)
+		for x in range(h0.x - 10, h0.x + 10):
+			if good.x < 0 and main.my_placement_error(Outposts.KIND, Defs.wrap_x(x), y) == "":
+				good = Vector2i(Defs.wrap_x(x), y)
+		if good.x >= 0:
+			break
+	if not ok("isle", "a valid outpost spot on the island (rule 2: coastal, no walk)", good.x >= 0,
+			"island rows %d..%d: '%s'" % [ia, ib, main.my_placement_error(Outposts.KIND, h0.x, ia)]):
+		return
+	main.set_hand("")
+	main.build_mode.enter()
+	await settle()
+	main._set_zoom(0.75)
+	var why := await pick_row(Outposts.KIND)
+	if not ok("isle", "a real click on the Outpost row holds it", why == "", why):
+		return
+	cam_to(good)
+	await settle()
+	await _mouse_move(ghost_point(Outposts.KIND, good))
+	await settle()
+	var n0 := _count(Outposts.KIND)
+	await click_at(ghost_point(Outposts.KIND, good))
+	await settle()
+	run_ticks(3)
+	await settle()
+	main.set_hand("")
+	var bid := _find(Outposts.KIND)
+	if not ok("isle", "a real click places the island outpost site", _count(Outposts.KIND) == n0 + 1 and bid != 0,
+			"outposts %d -> %d at %s" % [n0, _count(Outposts.KIND), good]):
+		return
+	ok("isle", "the site is an island (sim: no walk from the crate)", CrewSail.isle_live(c, bid), "bid=%d" % bid)
+	# A crew boards at the dock.
+	var aid := -1
+	var n := 0
+	while aid < 0 and n < 12000:
+		s.step()
+		n += 1
+		for a in c.agents:
+			if a.has("sv") and int(a.sv.ph) == 1:
+				aid = int(a.id)
+				break
+	if not ok("isle", "a colonist boards a crew boat at the home dock (sim)", aid >= 0, "%d ticks, trips %d" % [n, c.crew_trips]):
+		return
+	var ag = _agent(aid)
+	run_ticks(maxi(1, CrewSail._total(ag.sv.p, int(ag.sv.tpt)) / 3))
+	ag = _agent(aid)
+	if ok("isle", "a third of the way over the colonist is still aboard", ag != null and ag.has("sv") and int(ag.sv.ph) == 1,
+			"agent %d" % aid):
+		var at := Vector2i(int(ag.x) / Defs.SUB, int(ag.y) / Defs.SUB)
+		main._set_zoom(1.0)
+		cam_to(at)
+		await settle()
+		var vl = _vessel_layer()
+		ok("isle", "the boat and its crew are on the map (vessel layer)", vl != null and vl.crew_shown(0, aid),
+			"at %s water=%s layer=%s" % [at, w.tile(at.x, at.y) == Defs.Terrain.WATER, vl])
+		await shot("crewsail_boat")
+	main._set_zoom(0.75)
+	cam_to(good)
+	main.select_building(bid)
+	await settle()
+	var b = c.building(bid)
+	var want: String = ColonyHud.crew_sail_line(c, b) if b != null else ""
+	var panel := _panel_text()
+	ok("isle", "panel line = the sim's crossing: 'Crews sail from the home dock, about N s'",
+		want.begins_with("Crews sail from the home dock, about ") and panel.contains(want) and not panel.contains("Crews can't get here"),
+		"want '%s' crossing=%s panel='%s'" % [want, str(CrewSail.known(c, bid)), panel.left(400)])
+	await shot("crewsail_panel")
+	main.deselect()
+	# The crews land, carry and build it.
+	var built := false
+	n = 0
+	while not built and n < 40000:
+		s.step()
+		n += 1
+		b = c.building(bid)
+		built = b != null and bool(b.done)
+		if n % 5000 == 0:
+			await _frames(1)
+	var wet := 0
+	for a in c.agents:
+		if not (a.has("sv") and int(a.sv.ph) == 1) and not w.passable(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB):
+			wet += 1
+	if not ok("isle", "the island outpost is built by sailing crews (no debug_complete)", built and c.crew_trips > 0,
+			"%d ticks, trips %d, progress %s" % [n, c.crew_trips, str(b.progress) if b != null else "gone"]):
+		return
+	ok("isle", "nobody stands on water off a boat", wet == 0, "wet=%d" % wet)
+	main._set_zoom(0.75)
+	cam_to(good)
+	await settle()
+	await shot("crewsail_built")
+	main.select_building(bid)
+	await settle()
+	panel = _panel_text()
+	ok("isle", "built panel keeps the crossing line", panel.contains("Crews sail from the home dock, about "), "panel='%s'" % panel.left(400))
+	_check_red_line("isle", c.building(bid), panel)
+	main.deselect()
+
+func _agent(id: int):
+	for a in c.agents:
+		if int(a.id) == id:
+			return a
+	return null
+
+func _vessel_layer():
+	var st: Array = [main]
+	while not st.is_empty():
+		var nd = st.pop_back()
+		var sc = nd.get_script()
+		if sc != null and String(sc.resource_path) == "res://game/vessel_layer.gd":
+			return nd
+		for ch in nd.get_children():
+			st.append(ch)
+	return null
+
 ## polish2 item 5: the panel's red line matches the sim. Unreachable (Colony.building_status) shows the head line;
 ## when the sim's own reach test (Colony._cut_off: no walk joins the crate to the building) says so for a claim
 ## building, it also says why and what to do in plain words (home-side sites with no walk are refused at placement);
@@ -644,12 +818,17 @@ func _check_red_line(tag: String, b: Dictionary, panel: String) -> void:
 	ok(tag, "unreachable (sim): the red line says so", panel.contains("can't reach this") or panel.contains("can't reach anything"),
 		"panel='%s'" % panel.left(300))
 	if cut and claim:
-		var want := "No walking route from home to this outpost's land"
-		ok(tag, "no walk joins it to the crate (sim): the panel says why and what to do", panel.contains(want) \
-			and panel.contains("Bridge the water"), "want '%s' panel='%s'" % [want, panel.left(400)])
+		# v0.2.3 crew boats: an island claim is reached by boat; the red line adds why when no crossing exists yet.
+		var want: String = ColonyHud.no_walk_route_line(c, b)
+		if want != "":
+			ok(tag, "no walk and no crossing (sim): the panel says why and what to do", want.begins_with("Crews can't get here") \
+				and panel.contains(want), "want '%s' panel='%s'" % [want, panel.left(400)])
+		else:
+			ok(tag, "no walk but crews sail (sim): the panel doesn't say they can't get here",
+				not panel.contains("Crews can't get here"), "panel='%s'" % panel.left(400))
 	elif not cut:
-		ok(tag, "a walking route exists (sim): the panel doesn't claim there is none", not panel.contains("No walking route"),
-			"panel='%s'" % panel.left(400))
+		ok(tag, "a walking route exists (sim): the panel doesn't claim crews can't get here",
+			not panel.contains("Crews can't get here"), "panel='%s'" % panel.left(400))
 
 ## The first top-left tile (rows from the claim centre outward) where the sim takes a dock: inside the claim, out of
 ## the home square. (-1, -1) = none.
@@ -710,6 +889,7 @@ func _run() -> void:
 	await case_own()
 	await case_rival()
 	await case_outpost()
+	await case_island()
 	_finish()
 
 func _finish() -> void:
