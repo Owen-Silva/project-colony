@@ -553,17 +553,28 @@ func _phone_screen(t, vp: Vector2, scenario: String) -> Array:
 	var sv := SubViewport.new()
 	sv.size = Vector2i(vp)
 	t.root.add_child(sv)
+	var s = EconScreen.new()     # its _init themes the root with GameTheme.apply, which guesses the scale from the test root
 	GameTheme.ui_scale = GameTheme.scale_for(vp)
-	var s = EconScreen.new()
 	sv.add_child(s)
 	s.root.theme = GameTheme.get_theme(GameTheme.ui_scale)
 	GameTheme.rescale_tree(s.root)
 	s.use_fake(Fake.make(scenario))
 	return [sv, s]
 
-## At 393x852 and 320x568 (ui_scale 1) the window takes the phone layout: the panel fits inside the window less the
-## margin, every shown tab's page fits the page scroll's width (no sideways scroll), the tab grid fits, and every
-## shown button (tabs, Close, the page's own) is at least the phone tap floor (EconPhone.TAP_ART) tall and wide.
+## A layout pass now, as a frame would do it: containers sort top-down and wrapped labels re-measure at their new
+## width (a sync test never gets the deferred sort, so an autowrap label would still be measured 1 px wide).
+static func _sort(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort(c)
+
+static func _settle(s) -> void:
+	for i in 6:
+		_sort(s.root)
+		for c in s.panel.find_children("*", "Control", true, false):
+			(c as Control).update_minimum_size()
+
 ## Failure detail: the chain of tallest shown children under `c` (name, class, minimum size).
 func _tallest(c: Control) -> String:
 	var out: Array = []
@@ -583,6 +594,9 @@ func _tallest(c: Control) -> String:
 		n = best
 	return " > ".join(out)
 
+## At 393x852 and 320x568 (ui_scale 1) the window takes the phone layout: the panel fits inside the window less the
+## margin, every shown tab's page fits the page scroll's width (no sideways scroll), the tab grid fits, and every
+## shown button (tabs, Close, the page's own) is at least the phone tap floor (EconPhone.TAP_ART) tall and wide.
 func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 	var EconPhone = load("res://ui/econ/econ_phone.gd")
 	var old := GameTheme.ui_scale
@@ -603,6 +617,7 @@ func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 					continue
 				shown += 1
 				s.show_page(id)
+				_settle(s)
 				var room := Vector2(vp.x - 2.0 * s.PHONE_MARGIN * k, vp.y - s.TOP_ART * k)
 				var pm: Vector2 = s.panel.get_combined_minimum_size()
 				t.check(pm.x <= room.x + 0.5 and pm.y <= room.y + 0.5, "%s %s/%s: panel %s fits %s%s" % [vp, sc, id, pm, room,
@@ -635,6 +650,7 @@ func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
 	var before := {}
 	for id in s.pages:
 		s.show_page(id)
+		_settle(s)
 		before[id] = s.pages[id].get_combined_minimum_size()
 	var desk := func(when: String) -> void:
 		t.check(not s.phone and k == 2, "%s: desktop layout at 1280x720 (phone %s, scale %d)" % [when, s.phone, k])
@@ -663,6 +679,7 @@ func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
 	desk.call("back from 393")
 	for id in s.pages:
 		s.show_page(id)
+		_settle(s)
 		var now: Vector2 = s.pages[id].get_combined_minimum_size()
 		t.check(now == before[id], "back from 393 %s: page min %s, was %s" % [id, now, before[id]])
 	sv.free()
