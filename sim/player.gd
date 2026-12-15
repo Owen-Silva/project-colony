@@ -86,7 +86,7 @@ const LAND_WATER_FLOOD_CAP := 4096 # tiles one flood pops at most (none proven b
 const LAND_WATER_OFFSHORE := 192   # a flood runs only with a labelled sea node within reach + this (node pre-check)
 const LAND_WATER_NODE_R := 4       # coast nodes: a target sea node within this many node rings (256 tiles)
 const LAND_WATER_NEAR := 1500      # first LAND_WATER_TRIES_NEAR tries: coast nodes this close (Chebyshev) to a home
-const LAND_WATER_TRIES := 16       # site searches in the water pass (then today's random pass, unchanged)
+const LAND_WATER_TRIES := 24       # site searches in the water pass (then today's random pass, unchanged)
 const LAND_WATER_TRIES_NEAR := 8   # ... the first this many also need LAND_WATER_NEAR (ships: SHIP_RANGE 3000)
 const LAND_WATER_FIRST_DRAWS := 64 # land_point(seed, 0): draws until one starts by the largest sea
 const LAND_WATER_FIRST_RINGS := 3  # ... its coast start has a node of that sea within this many node rings
@@ -335,37 +335,77 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	var rng := land_rng(sim.seed, p)
 	var sites := 0
 	var dry := 0
+	var fails := [0, 0, 0, 0]      # no clear site, AI clearance, players' gap or roads, off home_land
 	var share_best := Vector2i(-1, -1)
 	var share_n := -1
+	var pool_c := close.duplicate()
+	var pool_a := all.duplicate()
+	var used_c := 0
+	var used_a := 0
+	var seen := {}
 	for t in land_water_tries:
-		var list := close if t < LAND_WATER_TRIES_NEAR and not close.is_empty() else all
-		if list.is_empty():
+		var k := -1
+		if t < LAND_WATER_TRIES_NEAR and used_c < pool_c.size():
+			var j := rng.randi_range(used_c, pool_c.size() - 1)   # partial Fisher-Yates: distinct draws
+			k = pool_c[j]
+			pool_c[j] = pool_c[used_c]
+			pool_c[used_c] = k
+			used_c += 1
+		else:
+			while used_a < pool_a.size() and k < 0:
+				var j := rng.randi_range(used_a, pool_a.size() - 1)
+				k = pool_a[j]
+				pool_a[j] = pool_a[used_a]
+				pool_a[used_a] = k
+				used_a += 1
+				if seen.has(k):
+					k = -1
+		if k < 0:
 			break
-		var q := _land_coast_point(g, oc, targets, list[rng.randi_range(0, list.size() - 1)])
+		seen[k] = true
+		var q := _land_coast_point(g, oc, targets, k)
 		if q.x < 0 or not _land_same(sim, q.x, q.y):
 			dry += 1
 			continue
 		var got := _land_site(sim, q.x, q.y, LAND_RANDOM_R)
 		var spot: Vector2i = got[0]
-		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads) \
-				and _land_same(sim, spot.x, spot.y):
+		var f := _land_fail(sim, spot, homes, roads, ai)
+		if f < 0:
 			sites += 1
 			if targets.has(_water_body(sim, memo, spot, LAND_WATER_MAX_DIST)):
 				return spot
 			continue
 		# _land_random's below-share fallback, kept only on a target sea (coasts count water against the share)
 		var sb: Vector2i = got[2]
-		if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 \
-				and _land_players_ok(sb, homes, roads) and _land_same(sim, sb.x, sb.y):
+		var fb := _land_fail(sim, sb, homes, roads, ai)
+		if fb < 0:
 			sites += 1
-			if targets.has(_water_body(sim, memo, sb, LAND_WATER_MAX_DIST)):
+			if int(got[3]) > share_n and targets.has(_water_body(sim, memo, sb, LAND_WATER_MAX_DIST)):
 				share_n = int(got[3])
 				share_best = sb
+		elif spot.x < 0 and sb.x >= 0:
+			fails[fb] += 1
+		else:
+			fails[f] += 1
 	if share_best.x >= 0:
 		return share_best
-	last_land_why = why + "%d coast nodes (%d near), %d tries off land, %d sites off the players' seas (%d floods)" \
-			% [all.size(), close.size(), dry, sites, last_land_floods]
+	last_land_why = why + ("%d coast nodes (%d near), %d tries off land, %d sites off the players' seas (%d floods); "
+			+ "fails: %d no site, %d AI, %d gap, %d off land") % [all.size(), close.size(), dry, sites, last_land_floods,
+			fails[0], fails[1], fails[2], fails[3]]
 	return Vector2i(-1, -1)
+
+## v0.2.3: why tile t fails _land_random's per-site rules: -1 passes, 0 none (-1, -1), 1 AI clearance, 2 the
+## players' gap or roads, 3 off home_land.
+static func _land_fail(sim, t: Vector2i, homes: Array, roads: Array, ai: PackedInt32Array) -> int:
+	if t.x < 0:
+		return 0
+	if _land_short(t.x, t.y, ai) > 0:
+		return 1
+	if not _land_players_ok(t, homes, roads):
+		return 2
+	if not _land_same(sim, t.x, t.y):
+		return 3
+	return -1
 
 ## v0.2.3: home_land's coast nodes on the seas `targets`: every node of landmass home_land (any landmass when it is
 ## -1) with a node of a target sea within LAND_WATER_NODE_R node rings (x wraps), in node order. Sliding window
