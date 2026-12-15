@@ -1,8 +1,8 @@
 extends RefCounted
 ## v0.2.3 crew boats (lane v023-crewsail, sim/crew_sail.gd): an outpost on an island (rule 2: coastal, no land route
 ## from home) is built and worked by colonists who SAIL from a home dock, in real sim play (no debug_complete).
-## Arena (TH.arena plus): a water box x+16..x+100, y-30..y+30 joined to the home river (x+12..x+15); in it an island
-## x+76..x+90, y-8..y+8. The outpost (2x2) sits on the island's west shore at (x+76, y-1). Home dock A (2x3) at
+## Arena (TH.arena plus): a water box x+16..x+120, y-30..y+30 joined to the home river (x+12..x+15); in it an island
+## x+76..x+100, y-12..y+12 (625 tiles: more than REACH_FLOOD_TILES, or placement calls the site enclosed). The outpost (2x2) sits on the island's west shore at (x+76, y-1). Home dock A (2x3) at
 ## (x+10, y-1) berths on the home river.
 
 const Defs = preload("res://sim/defs.gd")
@@ -23,10 +23,10 @@ static func island(seed_v: int = 616161, dock: bool = true) -> Array:
 	var h: Vector2i = a[2]
 	var w = s.world
 	c.tech.unlock("boatbuilding")
-	TH.paint(w, h.x + 16, h.y - 30, h.x + 100, h.y + 30, T.WATER)
-	TH.paint(w, h.x + 76, h.y - 8, h.x + 90, h.y + 8, T.GRASS)
+	TH.paint(w, h.x + 16, h.y - 30, h.x + 120, h.y + 30, T.WATER)
+	TH.paint(w, h.x + 76, h.y - 12, h.x + 100, h.y + 12, T.GRASS)
 	c._reach_memo.clear()
-	s.player(0).explore.reveal_disc(w, Defs.wrap_x(h.x + 80), h.y, 30)
+	s.player(0).explore.reveal_disc(w, Defs.wrap_x(h.x + 88), h.y, 40)
 	var ida := 0
 	if dock:
 		ida = c.place("dock", h.x + 10, h.y - 1)

@@ -653,7 +653,7 @@ func case_island() -> void:
 			w.tile(wx, y)
 			if w.blocked.has(Defs.tkey(wx, y)) or c.is_road(wx, y):
 				continue
-			var isle := y >= mini(ia, ib) and y <= maxi(ia, ib) and absi(x - h0.x) <= 10
+			var isle := y >= mini(ia, ib) and y <= maxi(ia, ib) and absi(x - h0.x) <= 14   # 29 x 21 tiles: over REACH_FLOOD_TILES (not 'enclosed')
 			w.set_tile(wx, y, Defs.Terrain.GRASS if isle else Defs.Terrain.WATER)
 	c._reach_memo.clear()
 	var dry := Vector2i(-1, -1)             # anyone the bay put on water goes back to dry land by the crate
@@ -689,7 +689,7 @@ func case_island() -> void:
 	var good := Vector2i(-1, -1)
 	for k in range(0, 21):
 		var y := ia + sg * k - (1 if sg < 0 else 0)
-		for x in range(h0.x - 10, h0.x + 10):
+		for x in range(h0.x - 14, h0.x + 14):
 			if good.x < 0 and main.my_placement_error(Outposts.KIND, Defs.wrap_x(x), y) == "":
 				good = Vector2i(Defs.wrap_x(x), y)
 		if good.x >= 0:
