@@ -348,8 +348,8 @@ func _process(d: float) -> bool:
 		if String(sh[0]).begins_with("traps") and drawn != want:
 			_bad += 1
 		var cv = main.colony_view
-		print("OUTART shot: %s %s me %d darkness %.2f zoom %.1f age %d era %d lit windows %d traps drawn %d (expect %d)" % [
-			p, img.get_size(), int(main.me), main.night.darkness, float(main.zoom), int(cv._age) if cv != null else -1,
+		print("OUTART shot: %s %s me %d darkness %.2f zoom %.1f age(p0) %d era %d lit windows %d traps drawn %d (expect %d)" % [
+			p, img.get_size(), int(main.me), main.night.darkness, float(main.zoom), int(cv._ages.get(0, cv._age)) if cv != null else -1,
 			int(main.sim.colony.tech.era()), cv.lit_windows().size() if cv != null else -1, drawn, want])
 		if _step + 1 >= GSHOTS.size():
 			print("OUTART game shots: %d errors: %d trap view mismatches: %d" % [_shots, _errs.count, _bad])
