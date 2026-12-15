@@ -120,6 +120,41 @@ func test_panel_red_line_when_unreachable(t) -> void:
 	st.done = true
 	st["unreach"] = s.tick + 10
 	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building", "storage: '%s'" % ColonyHud.alert_line(s, st))
+	t.check(ColonyHud.no_walk_route_line(c, st) == "", "land-joined storage got a no-route line")
+
+## polish2 item 5: when the sim's own reach test (Colony._cut_off) says no walk joins the crate to the building,
+## the red line says why and what to do; the same building on joined ground keeps the short line.
+func test_panel_red_line_says_no_walking_route(t) -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	s.step()
+	var c = s.colony
+	var st: Dictionary = c._new_building("storage", c.home.x + 9, c.home.y + 6)
+	st.done = true
+	st["unreach"] = s.tick + 10
+	t.check(not c._cut_off(int(st.x), int(st.y), Vector2i(int(st.w), int(st.h))), "storage near home starts cut off")
+	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building", "joined: '%s'" % ColonyHud.alert_line(s, st))
+	# Ring the storage with water (sim terrain): now no walk joins it to the crate.
+	for y in range(int(st.y) - 2, int(st.y) + int(st.h) + 2):
+		for x in range(int(st.x) - 2, int(st.x) + int(st.w) + 2):
+			var inside: bool = x >= int(st.x) and x < int(st.x) + int(st.w) and y >= int(st.y) and y < int(st.y) + int(st.h)
+			if not inside:
+				s.world.set_tile(x, y, Defs.Terrain.WATER)
+	# The pocket of ground left inside the moat must be walkable for the ring test to read it: keep one ring of dirt.
+	for y in range(int(st.y) - 1, int(st.y) + int(st.h) + 1):
+		for x in range(int(st.x) - 1, int(st.x) + int(st.w) + 1):
+			var inside2: bool = x >= int(st.x) and x < int(st.x) + int(st.w) and y >= int(st.y) and y < int(st.y) + int(st.h)
+			if not inside2:
+				s.world.set_tile(x, y, Defs.Terrain.DIRT)
+	c._reach_memo.clear()
+	t.check(c._cut_off(int(st.x), int(st.y), Vector2i(int(st.w), int(st.h))), "moated storage is not cut off (sim)")
+	var al := ColonyHud.alert_line(s, st)
+	t.check(al.begins_with("Workers can't reach this building\nNo walking route from your crate"), "moated: '%s'" % al)
+	st.done = false
+	al = ColonyHud.alert_line(s, st)
+	t.check(al.begins_with("Builders can't reach this site\nNo walking route"), "moated site: '%s'" % al)
+	st["unreach"] = 0
+	t.check(ColonyHud.alert_line(s, st) == "", "no unreach flag, still a red line: '%s'" % ColonyHud.alert_line(s, st))
 
 func scene_test_panel_shows_the_red_line(t) -> void:
 	var m = t._new_main()

@@ -1444,9 +1444,26 @@ static func alert_line(sim, b: Dictionary) -> String:
 	var c = Contract.colony(sim)
 	if not c.has_method("building_status") or c.building_status(b) != "unreachable":
 		return ""
-	if not b.done:
-		return "Builders can't reach this site"
-	return "Workers can't reach anything to gather" if Defs.bdef(b.kind).has("gather") else "Workers can't reach this building"
+	var head := "Builders can't reach this site"
+	if b.done:
+		head = "Workers can't reach anything to gather" if Defs.bdef(b.kind).has("gather") else "Workers can't reach this building"
+	var why := no_walk_route_line(c, b)
+	return head if why == "" else head + "\n" + why
+
+## v0.2.3 polish2 (item 5): why and what to do, when the reason is that no walk joins the crate to the building
+## (the sim's own test: Colony._cut_off, the one outpost placement and the home rule use, chunk components bounded
+## like Pathfind's search). Builders, workers and porters all live at home and walk out (outposts design rule 7):
+## nobody sails or flies to work yet, so a claim across water stays out of reach until a bridge joins it.
+## "" = there is a walking route (the red line then has some other cause: a wall, a pocket; the head line says it).
+static func no_walk_route_line(c, b: Dictionary) -> String:
+	if c == null or not c.has_method("_cut_off") or not ("w" in b and "h" in b):
+		return ""
+	if not c._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h))):
+		return ""
+	var claim: bool = String(b.kind) == "outpost" or (c.has_method("claim_op") and int(c.claim_op(b)) != 0)
+	if claim:
+		return "No walking route from home to this outpost's land: crews walk from home, and none sail there yet. Bridge the water between, or claim land they can walk to."
+	return "No walking route from your crate: water or rock is in the way. Bridge the water, or build where they can walk."
 
 ## v0.2.2: a finished bridge's lines: its span, what crosses it, its health.
 static func bridge_lines(sim, b: Dictionary) -> Array:
