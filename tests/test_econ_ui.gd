@@ -575,6 +575,14 @@ static func _settle(s) -> void:
 		for c in s.panel.find_children("*", "Control", true, false):
 			(c as Control).update_minimum_size()
 
+## Failure detail: names of the nodes under `n` that still carry a phone change (first 6).
+static func _touched(n: Node, out: Array) -> String:
+	if n.has_meta(&"econ_phone") and out.size() < 6:
+		out.append("%s(%s)" % [n.name, n.get_class()])
+	for c in n.get_children():
+		_touched(c, out)
+	return ", ".join(out)
+
 ## Failure detail: the chain of tallest shown children under `c` (name, class, minimum size).
 func _tallest(c: Control) -> String:
 	var out: Array = []
@@ -660,7 +668,7 @@ func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
 		t.check(not s.close_btn.visible and not s._sub.visible and s.date_label.get_parent() == s._header and s._hint.get_parent() == s._header,
 			"%s: header as before" % when)
 		t.check(s._header.get_child(1) == s.date_label and s._header.get_child(3) == s._hint, "%s: header order title, date, gap, hint" % when)
-		t.check(not EconPhone.touched(s.panel), "%s: nothing under the panel carries a phone change" % when)
+		t.check(not EconPhone.touched(s.panel), "%s: nothing under the panel carries a phone change: %s" % [when, _touched(s.panel, [])])
 	desk.call("first open")
 	# To a phone-sized window and back.
 	GameTheme.ui_scale = 1

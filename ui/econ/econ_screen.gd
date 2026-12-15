@@ -581,10 +581,13 @@ func _set_phone(on: bool) -> void:
 	for p in PAGES:
 		var b: Button = tab_buttons[String(p[0])]
 		b.get_parent().remove_child(b)
+		if not on:
+			EconPhone.restore(b)     # fitted inside the tab grid; back in the one-row tabs as on desktop
 		(tabs_grid if on else tabs).add_child(b)
 	if not on:
 		EconPhone.restore(tabs_grid)
 		EconPhone.restore(status_label)
+		EconPhone.restore(close_btn)
 		tabs_grid.columns = 4
 	var chartered := bool(_snap.get("chartered", false))
 	tabs.visible = chartered and not on
