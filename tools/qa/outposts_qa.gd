@@ -431,7 +431,7 @@ func case_inside(claim: Dictionary) -> void:
 		if has_kind(k) and Outposts.allowed_in_claim(k):
 			kind = k
 			break
-	if not ok("inside", "a woodcutter-type kind is allowed in a claim", kind != "", "none of %s" % str(IN_CLAIM_KINDS)):
+	if not ok("inside", "a woodcutter-type kind is allowed in a claim", kind != "", ("kind=" + kind) if kind != "" else "none of %s" % str(IN_CLAIM_KINDS)):
 		return
 	unlock_kind(kind)
 	var cc: Vector2i = claim.c
