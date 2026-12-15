@@ -938,11 +938,13 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
 	# JOINBIOME: chunks this near the centre likely need their terrain too (_clear3, forest counts): there a mixed
 	# chunk's mild table comes from the full generation; farther out (mild counts only) from the biome-only path.
-	_mild_near = Vector3i(cx, cy, site_r + 1)   # JOINSITE: the clear 3x3 reach only (forest margin: biome-only)
+	_mild_near = Vector3i(cx, cy, site_r + Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK + 1)
 	var own := _lctx.is_empty()   # JOINSITE: called outside pick_landing (tests, tools): caches for this call only
 	if own:
 		_lctx = _land_ctx_new()
+	_mild_lazy = true
 	var got := _land_site_in(sim, cx, cy, site_r, _lctx)
+	_mild_lazy = false
 	if own:
 		_lctx = {}
 	_mild_near = Vector3i(0, 0, -1)
