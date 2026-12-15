@@ -1062,7 +1062,7 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 							var t0 := Time.get_ticks_usec() if prof_on else 0
 							# JOINSITE: bounds narrowed a chunk at a time until they settle what the exact count would
 							if spread:   # JOINSPREAD: the box's tables, counted per chunk the first time (cache-free)
-								_ls_box(x, y, Defs.LANDING_TEMPERATE_RADIUS)
+								_ls_box(world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
 							var nb := _mild_settle(sim, world, x, y, fb_n)
 							if sim.land_share_ok(nb.x):
 								n = nb.x   # share met whatever the rest holds (n is used only below share)
@@ -1118,14 +1118,15 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 ## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
 ## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
 ## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
-const SPREAD_BUDGET := 2400
+const SPREAD_BUDGET := 2000
 const SPREAD_W_TILE := 1
 const SPREAD_W_CLEAR := 4
 const SPREAD_W_FLOOD := 150
 const SPREAD_W_SEA := 400
 const SPREAD_W_TERRAIN := 900
-const SPREAD_W_MILD := 20       # a tile's chunk mildness (uniform: no table)
-const SPREAD_W_MILD_BOX := 60   # a chunk's mildness table for a share count
+const SPREAD_W_MILD := 10         # a uniform chunk's mildness (no table)
+const SPREAD_W_MILD_FULL := 600   # a mixed chunk's mildness table, read for one tile
+const SPREAD_W_MILD_BOX := 300    # a mixed chunk in a share count's box (the count tables some of them)
 const SPREAD_WAIT := Vector2i(-2, -2)   # spread_step: not answered yet
 const _LS_MILD := 1 << 24               # seen key offset for mildness tables (terrain chunk keys are below it)
 static var _ls = null                   # the search spread_step is running (Dictionary), else null
@@ -1163,14 +1164,23 @@ static func _ls_touch(k: int, w: int) -> void:
 
 ## Count the mildness tables of the chunks in the square of radius rad round (x, y) (rows clamped to the map) the
 ## first time: what _mild_settle / _mild_count may table there, whichever chunks this machine has tabled already.
-static func _ls_box(x: int, y: int, rad: int) -> void:
+## Uniform or mixed is the world's (_mild_kind), whatever this machine has cached.
+static func _ls_box(world, x: int, y: int, rad: int) -> void:
 	var n := Defs.CHUNK_SIZE
 	var wc := Defs.WORLD_WIDTH_CHUNKS
+	var seen: Dictionary = _ls["seen"]
 	var ya: int = clampi(y - rad, 0, Defs.WORLD_H - 1) / n
 	var yb: int = clampi(y + rad, 0, Defs.WORLD_H - 1) / n
 	for ccy in range(ya, yb + 1):
 		for ccx in range((x - rad) >> 5, ((x + rad) >> 5) + 1):
-			_ls_touch(ccy * wc + posmod(ccx, wc) + _LS_MILD, SPREAD_W_MILD_BOX)
+			var cx := posmod(ccx, wc)
+			var k := ccy * wc + cx
+			if seen.has(k + _LS_MILD):
+				continue
+			seen[k + _LS_MILD] = true
+			var v = _mild_chunks.get(k)
+			var mixed: bool = (not (v is int)) if v != null else (_mild_mixed.has(k) or _mild_kind(world, cx, ccy) == 2)
+			_ls_left -= SPREAD_W_MILD_BOX if mixed else SPREAD_W_MILD
 
 ## Search state as JSON-safe ints (the save's optional "joining" entries).
 static func spread_to_save(ls: Dictionary) -> Dictionary:
@@ -1544,9 +1554,10 @@ static func _mild_at(world, x: int, y: int, _mild: PackedByteArray) -> bool:
 	var wx := posmod(x, Defs.WORLD_W)
 	var yy := clampi(y, 0, Defs.WORLD_H - 1)
 	var n := Defs.CHUNK_SIZE
-	if _ls != null:   # JOINSPREAD: counted here, never in _mild_chunk (which chunks it tables depends on the cache)
-		_ls_touch((yy / n) * Defs.WORLD_WIDTH_CHUNKS + wx / n + _LS_MILD, SPREAD_W_MILD)
 	var v = _mild_chunk(world, wx / n, yy / n)
+	if _ls != null:   # JOINSPREAD: counted here, never in _mild_chunk (which chunks it tables depends on the cache);
+		# uniform or mixed is the world's, not the cache's
+		_ls_touch((yy / n) * Defs.WORLD_WIDTH_CHUNKS + wx / n + _LS_MILD, SPREAD_W_MILD if v is int else SPREAD_W_MILD_FULL)
 	if v is int:
 		return int(v) == 1
 	var s: PackedInt32Array = v   # JOINBIOME: the tile's own cell of the chunk's table (== mild[world.biome(wx, yy)])
