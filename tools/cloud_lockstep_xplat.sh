@@ -76,6 +76,9 @@
 #   seed 11 60 min = fixture_cit_town_11 (end hash 3840220020, pop 37); army = end hash 421148533 at tick 9000;
 #   transport town seed 14 (end hash 2313716391); seed-11 fixture unchanged (still matched); recorder_match diff=0
 #   on all, script errors 0)
+#   Re-recorded 12-15 on lane/v023-freight3 ad5b654f (transport only: chartered-town ships now link to freight lines
+#   and burn fuel; run 20261215-082923-a70c65): town seed 14, same 28 cmds, burned 227 -> 281, end hash 1361370841;
+#   recorder_match diff=0, replay ok, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
