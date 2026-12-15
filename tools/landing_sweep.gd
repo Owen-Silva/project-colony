@@ -59,6 +59,8 @@ func _initialize() -> void:
 			Player.land_water_on = m == "after"
 			Player._ocean_cache.clear()
 			Player._coast_cache.clear()
+			Player.prof_on = true
+			Player.prof.clear()
 			var t0 := Time.get_ticks_usec()
 			var p0 := Player.land_point(sd, 0)
 			var p0_ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -69,14 +71,18 @@ func _initialize() -> void:
 			worst_p0[m] = maxf(worst_p0[m], p0_ms)
 			print("SEEDT %s %d p0_ms=%.1f new_game_ms=%.1f start=%d,%d home=%d,%d" % [m, sd, p0_ms, ng_ms, p0.x, p0.y,
 					s.players[0].colony.home.x, s.players[0].colony.home.y])
+			print("NPROF %s %d %s" % [m, sd, _prof_txt()])
 			var homes: Array = [s.players[0].colony.home]
 			var oc0 := Player._ocean_of(s.world.gen)
 			var b0 := Player._water_body(s, {}, homes[0], Player.LAND_WATER_REACH)
 			print("P0SEA %s %d sea=%d big=%d on_big=%d" % [m, sd, b0, oc0[2], int(b0 >= 0 and b0 == oc0[2])])
 			for pid in range(1, players):
+				Player.prof.clear()
+				var gc0: int = s.world.gen_count
 				t0 = Time.get_ticks_usec()
 				var spot := Player.pick_landing(s, pid)
 				var ms := (Time.get_ticks_usec() - t0) / 1000.0
+				print("JPROF %s %d p%d chunks=%d %s" % [m, sd, pid, s.world.gen_count - gc0, _prof_txt()])
 				worst[m] = maxf(worst[m], ms)
 				var mode := Player.last_land_mode
 				if m == "after" and mode != "water":
@@ -125,6 +131,16 @@ func _initialize() -> void:
 		print("SWEEP %s worst pick_landing ms=%.1f worst land_point ms=%.1f fallbacks=%d" % [m, worst[m], worst_p0[m],
 				fallbacks[m]])
 	quit(0)
+
+## Player.prof as "part=ms/calls ..." (sorted by part), for the JPROF / NPROF lines.
+static func _prof_txt() -> String:
+	var keys: Array = Player.prof.keys()
+	keys.sort()
+	var parts: Array = []
+	for k: String in keys:
+		var e: Array = Player.prof[k]
+		parts.append("%s=%.1f/%d" % [k, e[0] / 1000.0, e[1]])
+	return " ".join(parts)
 
 static func _parse_seeds(txt: String) -> Array:
 	var out: Array = []
