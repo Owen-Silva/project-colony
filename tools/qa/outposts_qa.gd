@@ -224,8 +224,6 @@ func build_world() -> void:
 	s.players[0].name = "Owen"
 	c = s.players[0].colony
 	h0 = c.home
-	for r in c.stock.size():
-		c.stock[r] += 600
 	c.tech.done["roads"] = true
 	# The rival lands just past two home squares east, on the first passable tile found.
 	for dx in range(2 * R + 12, 2 * R + 40):
@@ -328,6 +326,8 @@ func case_outpost() -> void:
 		row("SKIP", "ghost", "outpost ghost / place / build inside a claim", "core not final: no '%s' row in Defs" % Outposts.KIND)
 		return
 	unlock_kind(Outposts.KIND)
+	for r in c.stock.size():   # goods to build with (seeded here only, so the border shots stay free of the STORAGE FULL banner)
+		c.stock[r] += 600
 	main.mouse_override = root.get_visible_rect().size * 0.5
 	look_at_tile(tile_at(-(R - 10), 0))
 	main._set_zoom(0.75)

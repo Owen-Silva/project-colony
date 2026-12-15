@@ -44,6 +44,7 @@ var _zoom := 0.0
 var _origin := Vector2.INF
 var _covered := Rect2()          # tile rect (x unwrapped near the camera) the last build covered
 var _sig := 0
+var _others_near := false        # a ring that is not mine touched the last build's area (drawn or still unexplored)
 var _check_t := 99.0
 var _pts := PackedVector2Array()
 var _cols := PackedColorArray()
@@ -57,6 +58,7 @@ var _hover_t := 99.0
 var _hover_at := Vector2.INF
 
 func _ready() -> void:
+	z_index = 2   # above the world fog (z 1): your border shows even over land you haven't walked; others' rings are explored-gated
 	_hover_layer = CanvasLayer.new()
 	_hover_layer.layer = HOVER_LAYER
 	_hover_layer.visible = false
@@ -85,6 +87,7 @@ func reset() -> void:
 	_cols.clear()
 	rings.clear()
 	segments = 0
+	_others_near = false
 	_hover_tile = Vector2i(1 << 30, 0)
 	if _hover_layer != null:
 		_hover_layer.visible = false
@@ -142,11 +145,7 @@ func _signature(sim, me: int, view: Rect2) -> int:
 		a.append(e.bid)
 		a.append(e.c)
 		a.append(e.r)
-	var others := false
-	for r in rings:
-		if not r.own:
-			others = true
-			break
+	var others := _others_near           # set before the explored gate: a hidden ring must still see the reveal
 	if not others and sim.civs != null:
 		var g := view.grow(PAD_TILES)
 		others = not sim.civs.settlements_in_rect(floori(g.position.x), floori(g.position.y), ceili(g.size.x),
@@ -168,6 +167,7 @@ func _rebuild(sim, me: int, cam_tx: float, area: Rect2) -> void:
 	_pts.clear()
 	_cols.clear()
 	rings.clear()
+	_others_near = false
 	var ex = _explore(sim, me)
 	var ctx := floori(cam_tx)
 	var R := Defs.COLONY_RADIUS
@@ -199,6 +199,8 @@ func _ring(ex, who: String, id: int, c: Vector2i, r: int, square: bool, own: boo
 	var box := Rect2(ux - r, c.y - r, 2 * r + 1, 2 * r + 1)
 	if not box.intersects(area):
 		return
+	if not own:
+		_others_near = true
 	if not own and ex == null:
 		return
 	rings.append({"who": who, "id": id, "c": c, "r": r, "square": square, "own": own})
