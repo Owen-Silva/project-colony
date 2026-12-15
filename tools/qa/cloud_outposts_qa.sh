@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lane v023-outui, cloud (cloudtest --display, Linux + xvfb + llvmpipe): tools/qa/outposts_qa.gd drives the outposts
-# UI (borders, the rival's hover note, the outpost ghost ring, placing inside a claim) through the real controls at
+# UI (borders, the rival's hover note, the Outpost row locked before Boatbuilding, the outpost ghost ring, placing
+# inside a claim, a road and a Dock on claim land) through the real controls at
 # 1280x720, 1920x1080 and 1024x600; shots into shots/. Prints the OUTPOSTS ROW / FPS / SUMMARY lines and
 # "OUTPOSTS GATE OK|BAD" at the end (BAD = a FAIL row, a script error, or a run that never summarised).
 # cloudtest --committed --display --timeout 60 --artifacts "shots/*.png" --setup "<SGL>" -- "bash tools/qa/cloud_outposts_qa.sh"

@@ -949,6 +949,7 @@ func _depart(sim, v: Dictionary, l: Dictionary, now: int) -> void:
 	var ln := _fr_line(e, v, l)
 	var f := 0
 	if bool(DT.vdef(int(v.kind)).get("air", false)):
+		# Fuel always comes from the owner's home colony stock, also for an airport in an outpost claim (outposts store no fuel).
 		f = AirRoute.fuel_for(int(l.len))
 	elif ln >= 0:
 		f = DT.trip_fuel(int(v.kind), int(l.len))

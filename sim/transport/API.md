@@ -66,6 +66,8 @@ Optional key `ob` (v0.2.3): the outpost building id when this is a claim port (b
   Barge, ship and plane lines then carry the buffer to the far port as today (stock-side end = colony stock).
 - `haul_target` never picks a claim port (colonists do not walk goods into it).
 - Goods a vessel unloads at a claim port go into its buffer (side 0, as for any outpost port).
+- Fuel: a plane taking off from a claim airport burns fuel from the owner's home colony stock, as everywhere (fuel is
+  shipped from home; the outpost store never holds or pays fuel).
 - Removal: the claim port's building goes -> its buffer back into the outpost store first (`store_add`), the rest
   to stock as for any port (else `lost`). The outpost goes first (only possible without rule 8, e.g. old saves):
   the buffer stays with the port and the feed finds an empty store.

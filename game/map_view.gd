@@ -85,6 +85,7 @@ const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
+var _bm_script: GDScript = null           # game/build_mode.gd, cached on first outpost ghost (claim_centre / outpost_r)
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
@@ -1703,8 +1704,9 @@ func _draw_overlay() -> void:
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
 		if String(ghost[0]) == Outposts.KIND:     # v0.2.3: the outpost's claim ring, green fits / red doesn't
-			var BM = load("res://game/build_mode.gd")
-			_border_ring(o, BM.claim_centre(ghost[1]), BM.outpost_r(), false,
+			if _bm_script == null:                # loaded once, not per frame (a preload would make a cycle risk via main)
+				_bm_script = load("res://game/build_mode.gd")
+			_border_ring(o, _bm_script.claim_centre(ghost[1]), _bm_script.outpost_r(), false,
 				Color(0.35, 1.0, 0.45) if ghost[2] else Color(1.0, 0.3, 0.22), null, true)
 	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
 	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).

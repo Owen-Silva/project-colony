@@ -2275,10 +2275,10 @@ func road_error(t: Vector2i) -> String:
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
 		return "already a road (left click removes it)"
-	# v0.2.3 outposts: sim/industry.gd road() still checks the home square only (Outposts.in_land is not wired there
-	# yet), so the mirror does too: the UI never says OK where the sim says no. Swap both together.
-	if Defs.tile_dist(t, c.home) > Defs.COLONY_RADIUS:
-		return "too far from the colony"
+	# v0.2.3 outposts: the same land rule as sim/industry.gd road(): home square or an own outpost claim, so the UI
+	# never says OK where the sim says no (or the reverse).
+	if not Outposts.in_land(c, t):
+		return Outposts.E_TOO_FAR
 	if not Defs.is_passable(sim.world.tile(t.x, t.y)) or sim.world.blocked.has(Defs.tkey(t.x, t.y)):
 		return "blocked"
 	if Industry.ROAD_COVER.has(sim.world.tile(t.x, t.y)):
