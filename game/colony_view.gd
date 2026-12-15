@@ -389,12 +389,12 @@ func _set_age(ck: int, colony) -> void:
 		_age_gen += 1
 
 ## The sprite a building draws now: a port's water-side look, a finished aged kind's modern look in a modern colony
-## (_age; Art.AGED), else building_sprite_name.
+## (_age; Art.AGED + AGED_MORE: Art.is_aged), else building_sprite_name.
 func _sprite_key(b: Dictionary) -> String:
 	if b.done and TBA.SIZE.has(b.kind):
 		return port_key(b)
 	var key := building_sprite_name(b.kind, b.done)
-	if _age == 1 and b.done and Art.AGED.has(b.kind) and art.has(key + Art.MODERN_SUFFIX):
+	if _age == 1 and b.done and Art.is_aged(b.kind) and art.has(key + Art.MODERN_SUFFIX):
 		return key + Art.MODERN_SUFFIX
 	return key
 
@@ -406,7 +406,7 @@ func _update_building(b: Dictionary) -> void:
 	var stale: bool = e.is_empty() or e.done != b.done
 	if not stale and e.ag != _age_gen:   # v023-art-civ: some colony changed era; an aged kind may need its other look
 		e.ag = _age_gen
-		stale = b.done and Art.AGED.has(b.kind) and _sprite_key(b) != e.key
+		stale = b.done and Art.is_aged(b.kind) and _sprite_key(b) != e.key
 	if stale:
 		if not e.is_empty():
 			_free_building(b.id)

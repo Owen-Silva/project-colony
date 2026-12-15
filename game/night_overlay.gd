@@ -30,6 +30,7 @@ const LIT := {
 	"house":       [2.7, 0.85, 0.03, Vector2(1.0, 2.05)],
 	"stone_house": [3.3, 0.90, 0.03, Vector2(1.5, 3.05)],
 	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
+	"outpost":     [2.4, 0.80, 0.05, Vector2(1.0, 2.05)],   # v023-outart: gate lanterns / the depot's street lamp
 	"smelter":        Industry.LIGHTS["smelter"],          # stage 3: only while working (colony_view.industry.lit)
 	"coal_generator": Industry.LIGHTS["coal_generator"],   # stage 3: only while fuelled
 	# v0.2.3 modern industry (lane v023-art-ind values, registered by v023-art-civ): shine whenever the building is
