@@ -168,13 +168,19 @@ func _run() -> void:
 	# The lead's case (smallfix-lines-after.png): every good at 10,000+ at desktop sizes, so the ticker scrolls.
 	var c = s.colony
 	var st0: Array = c.stock.duplicate()
+	var cit = UiApi.cit(s)               # citizens on: the bar shows the public share (cit.pub), so raise that too
+	var pub0: Array = [] if cit == null else Array(cit.pub).duplicate()
 	for r in c.stock.size():
 		c.stock[r] = 10000 + 7 * r
+		if cit != null and r < cit.pub.size():
+			cit.pub[r] = 10000 + 7 * r
 	main.hud_colony.poll_now()
 	for sz in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		await _at(sz, "bigstock")
 	for r in st0.size():
 		c.stock[r] = st0[r]
+	for r in pub0.size():
+		cit.pub[r] = pub0[r]
 	await qa.set_window(was)
 	_end()
 
