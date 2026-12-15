@@ -920,6 +920,9 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
 	var sat = null
+	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
+	var tsat := PackedInt32Array()   # JOINPERF: _temperate_sat's table, built (from the chunk cache) only after many counts
+	var counts := 0
 	var bad := {}
 	var first := Vector2i(-1, -1)
 	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
@@ -943,7 +946,13 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 						var n := -1
 						if g2:
 							var t0 := Time.get_ticks_usec() if prof_on else 0
-							n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
+							if tsat.is_empty() and counts >= LAND_MILD_TABLE_AT:   # many counts here: one table (no generation) is cheaper
+								tsat = _mild_sat(sim.world, cx - tbox, cy - tbox, 2 * tbox + 1, 2 * tbox + 1)
+							counts += 1
+							if tsat.is_empty():
+								n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
+							else:
+								n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
 							if prof_on:
 								_prof("site_temperate", t0)
 						var low: bool = g2 and not sim.land_share_ok(n)
@@ -972,6 +981,7 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 static var _mild_gen: WeakRef = null
 static var _mild_chunks := {}
 const MILD_CACHE_MAX := 16384
+const LAND_MILD_TABLE_AT := 48   # _land_site: per-tile counts (~25 chunk lookups each) before one whole table
 
 static func _mild_chunk(world, cx: int, cy: int):
 	var k: int = cy * Defs.WORLD_WIDTH_CHUNKS + cx
@@ -992,10 +1002,10 @@ static func _mild_chunk(world, cx: int, cy: int):
 		if seen[c] == 1:
 			continue
 		seen[c] = 1
-		for b: int in [luts[c], luts[24 + c], luts[48 + c]]:
+		for lb: int in [luts[c], luts[24 + c], luts[48 + c]]:
 			if m < 0:
-				m = mild[b]
-			elif mild[b] != m:
+				m = mild[lb]
+			elif mild[lb] != m:
 				m = 2
 	var sp: Array = cl.hotspot(x0, y0)
 	if not sp.is_empty() and m != 2:
@@ -1027,9 +1037,7 @@ static func _mild_chunk(world, cx: int, cy: int):
 ## Mild tiles (Biomes.land_mild_table) in the square of radius `rad` round (x, y), x wrapping and y clamped
 ## into the map exactly like World.biome: equals Sim._sat_count(Sim._temperate_sat(x, y, rad), rad, 0, 0, rad).
 static func _mild_count(world, x: int, y: int, rad: int) -> int:
-	if _mild_gen == null or _mild_gen.get_ref() != world.gen:
-		_mild_chunks.clear()
-		_mild_gen = weakref(world.gen)
+	_mild_bind(world)
 	var h := Defs.WORLD_H
 	var ya := y - rad
 	var yb := y + rad
@@ -1064,3 +1072,48 @@ static func _mild_rect(world, xa: int, xb: int, ya: int, yb: int) -> int:
 				var s: PackedInt32Array = v
 				total += s[(ly1 + 1) * w + lx1 + 1] - s[ly0 * w + lx1 + 1] - s[(ly1 + 1) * w + lx0] + s[ly0 * w + lx0]
 	return total
+
+## The chunk cache belongs to one WorldGen: a different one (a new game, another world) starts it afresh.
+static func _mild_bind(world) -> void:
+	if _mild_gen == null or _mild_gen.get_ref() != world.gen:
+		_mild_chunks.clear()
+		_mild_gen = weakref(world.gen)
+
+## Sim._rect_sat(x0, y0, w, h, false)'s table (mild tiles; x wraps, rows off the map read the edge row) from the
+## chunk cache: no chunk generated unless mixed. _land_site switches to it after LAND_MILD_TABLE_AT counts.
+static func _mild_sat(world, x0: int, y0: int, w: int, h: int) -> PackedInt32Array:
+	_mild_bind(world)
+	var n := Defs.CHUNK_SIZE
+	var cw := n + 1
+	var sw := w + 1
+	var sat := PackedInt32Array()
+	sat.resize(sw * (h + 1))
+	for j in h:
+		var yy := clampi(y0 + j, 0, Defs.WORLD_H - 1)
+		var cy := yy / n
+		var ly := yy % n
+		var up := j * sw
+		var at := up + sw
+		var row := 0
+		var i := 0
+		while i < w:
+			var wx := posmod(x0 + i, Defs.WORLD_W)
+			var lx := wx % n
+			var stop := i + mini(n - lx, w - i)
+			var v = _mild_chunk(world, wx / n, cy)
+			if v is int:
+				var m: int = v
+				while i < stop:
+					row += m
+					i += 1
+					sat[at + i] = sat[up + i] + row
+			else:
+				var cs: PackedInt32Array = v
+				var r0 := ly * cw
+				var r1 := r0 + cw
+				while i < stop:
+					row += cs[r1 + lx + 1] - cs[r0 + lx + 1] - cs[r1 + lx] + cs[r0 + lx]
+					lx += 1
+					i += 1
+					sat[at + i] = sat[up + i] + row
+	return sat

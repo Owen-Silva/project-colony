@@ -32,6 +32,12 @@ func test_landing_perf_mild_count_exact(t) -> void:
 		for p: Vector2i in pts:
 			var want: int = Sim._sat_count(s._temperate_sat(p.x, p.y, r), r, 0, 0, r)
 			var got := Player._mild_count(s.world, p.x, p.y, r)
+			if p == h or p.y < 0 or p.y > Defs.WORLD_H:   # the whole-table path too (rows off the map included)
+				var tb := r + 40
+				var ts: PackedInt32Array = Player._mild_sat(s.world, p.x - tb, p.y - tb, 2 * tb + 1, 2 * tb + 1)
+				if ts != s._temperate_sat(p.x, p.y, tb):
+					bad += 1
+					print("  landing_perf: seed %d at %s: the fast table differs" % [sd, p])
 			n += 1
 			if got != want:
 				bad += 1
