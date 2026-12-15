@@ -117,6 +117,8 @@ var my_pid := -1                    # client: my colony (from the welcome)
 var claim := ""                     # client: a claim code to send in the hello (move my colony to this PC), or ""
 var clock_override := -1            # tests: the host's unix time for claims (-1 = the real clock)
 var line := ""                      # the current status line
+var _arrive := false                # JOINSPREAD: client: the world runs but my colony is still on its way in
+const T_ARRIVING := "Finding a place to land..."   # (ends "...": the title shows it as progress, not an error)
 var log_lines := true               # print joins / leaves / desyncs
 var my_ping := -1                   # client: my smoothed round trip to the host in ms (-1 = not measured yet)
 var _pings := {}                    # pid -> smoothed round trip ms (host: its own measurements; client: the last table)
@@ -230,6 +232,8 @@ func _process(delta: float) -> void:
 
 ## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
 func _reloaded(s) -> void:
+	if _arrive:   # JOINSPREAD: no view yet (tick attaches it when my colony lands)
+		return
 	var t0 := Time.get_ticks_msec()
 	attached.emit(s, false)
 	var ms := Time.get_ticks_msec() - t0
@@ -250,6 +254,11 @@ func tick(delta: float) -> void:
 		_poll_client()
 	if ls.sim != null and ls.stopped == "" and not idle():
 		alpha = ls.advance(delta)
+	if _arrive and ls.sim != null and ls.sim.player(my_pid) != null:   # JOINSPREAD: my colony landed: show the world
+		_arrive = false
+		_say("")
+		_log("my colony landed at turn %d" % ls.turn)
+		attached.emit(ls.sim, true)
 	if ls.sim != null:
 		var lt = ls.sim.get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
 		if lt != null and not (lt.news as Array).is_empty():
@@ -1073,7 +1082,8 @@ func players_info() -> Array:
 			"online": on.has(pid), "host": pid == 0, "me": pid == my_pid,
 			"banned": _pid_banned(pid) if role == "host" else _admin_info.get("banned", []).has(pid),
 			"claim": String(claim_info(pid).get("code", "")),
-			"ping": ping_of(pid) if on.has(pid) else -1, "late": _late.has(pid)})
+			"ping": ping_of(pid) if on.has(pid) else -1, "late": _late.has(pid),
+			"landing": pid >= s.players.size()})   # JOINSPREAD: in, colony still finding a place to land (host's list)
 	return out
 
 ## A player's round trip in ms, or -1 (the host's own colony: the list shows "Host"; not measured yet; offline).
@@ -1466,6 +1476,11 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 		return
 	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
+	if my_pid >= 0 and s.player(my_pid) == null and s.has_method("arriving") and s.arriving(my_pid):
+		_arrive = true   # JOINSPREAD: my colony's landing search is still running: the world goes on, the view waits
+		_say(T_ARRIVING)
+		_log("my colony is on its way (finding a place to land)")
+		return
 	_say("")
 	var t1 := Time.get_ticks_msec()
 	attached.emit(s, true)
