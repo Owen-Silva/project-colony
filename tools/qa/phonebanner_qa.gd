@@ -7,7 +7,8 @@ extends SceneTree
 ##     wider than the label when unwrapped, the label inside the banner);
 ##   - the banner stays clear of the minimap, the resource bar (top_rect) and the clock card;
 ##   - "Place storage" lies inside the banner and the window, and a REAL click on it puts storage in hand;
-##   - phone sizes only: with Build mode on, the dock is clear of the resource bar and of the banner.
+##   - phone sizes: with Build mode on, the dock is clear of the resource bar and of the banner (1280 / 1920: the
+##     dock's RECT only, for the before/after compare).
 ## Prints "PHONEBANNER RECT" lines (banner, label, button, text) for the before/after desktop compare, PASS / FAIL
 ## lines, "PHONEBANNER summary: N pass, M fail" and "PHONEBANNER GATE OK" (0 fails).
 ## Shots: phonebanner-<w>.png, phonebanner-dock-<w>.png.
@@ -115,8 +116,10 @@ func _at(sz: Vector2i) -> void:
 
 ## Phone sizes: Build mode on, the dock's header against the bar (and the banner).
 func _dock_at(sz: Vector2i) -> void:
-	await qa.set_window(Vector2i(1024, 600))
-	await qa.wait(0.5)
+	var phone := sz.x < 480
+	if phone:
+		await qa.set_window(Vector2i(1024, 600))
+		await qa.wait(0.5)
 	await qa.set_window(sz)
 	await qa.frames(10)
 	main.build_mode.enter()
@@ -129,6 +132,11 @@ func _dock_at(sz: Vector2i) -> void:
 	var dr := dk.get_global_rect() if dk != null and dk.is_visible_in_tree() else Rect2()
 	print("PHONEBANNER RECT %s dock %s bar %s banner %s card %s" % [t, dr, R.bar, R.banner, R.card])
 	check(t + ": dock shows", dr.has_area(), str(dr))
+	if not phone:                        # desktop: RECT only (the before/after compare), placement unchanged by this lane
+		await qa.shot("phonebanner-dock-%d" % sz.x)
+		main.build_mode.leave(true)
+		await qa.frames(6)
+		return
 	check(t + ": dock clear of the resource bar", not dr.intersects(R.bar), "dock %s bar %s" % [dr, R.bar])
 	check(t + ": dock clear of the clock card", not dr.intersects(R.card), "dock %s card %s" % [dr, R.card])
 	check(t + ": banner clear of the dock", not R.banner.intersects(dr), "banner %s dock %s" % [R.banner, dr])
@@ -166,7 +174,7 @@ func _run() -> void:
 			await qa.set_window(Vector2i(1024, 600))
 			await qa.wait(0.5)
 		await _at(sz)
-	for sz in [Vector2i(393, 852), Vector2i(320, 568)]:
+	for sz in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852), Vector2i(320, 568)]:
 		await _dock_at(sz)
 	for r in st0.size():
 		c.stock[r] = st0[r]
