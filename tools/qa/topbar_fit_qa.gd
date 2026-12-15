@@ -12,6 +12,10 @@ extends SceneTree
 ##   xvfb-run ... godot --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/topbar_fit_qa.gd --no-title -- --out=shots
 
 const QA = preload("res://tools/qa/qa_lib.gd")
+const Sim = preload("res://sim/sim.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 var main
 var qa
