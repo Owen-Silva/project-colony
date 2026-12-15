@@ -69,7 +69,7 @@ func test_levels_tables_pinned(t) -> void:
 		# Doc 2.5 says 460 electronics; the integer rounding gives 455 (the test pins the code, the doc follows).
 		"sawmill:7": _c([[R.ALLOY, 230], [R.ELECTRONICS, 455], [R.GLASS, 1525], [R.CONCRETE, 1830]]),
 		"kiln:1": _c([[R.LOGS, 10], [R.STONE, 30], [R.CUT_STONE, 10]]),
-		"steel_mill:2": _c([[R.LOGS, 25], [R.PLANKS, 120], [R.CUT_STONE, 40], [R.PARTS, 20], [R.STEEL, 8]]),
+		"steel_mill:2": _c([[R.LOGS, 25], [R.PLANKS, 120], [R.CUT_STONE, 40], [R.IRON, 20], [R.PARTS, 8]]),
 		"wind_turbine:2": _c([[R.STEEL, 15], [R.CONCRETE, 20], [R.PARTS, 10]]),
 		"wind_turbine:3": _c([[R.STEEL, 30], [R.ELECTRONICS, 20], [R.GLASS, 40], [R.CONCRETE, 40]]),
 	}
@@ -140,7 +140,7 @@ func test_levels_footprint(t) -> void:
 			elif Levels.family(kind) == "homes":
 				want = Defs.bdef("shelter" if l == 0 else "house").size
 			else:
-				want = Defs.row_lv(kind).size
+				want = Defs.row_lv("storage" if Levels.family(kind) == "storage" else kind).size   # one storage table: L1 is the storage row
 			t.check(sz == want, "%s L%d footprint %s (want %s)" % [kind, l, str(sz), str(want)])
 
 # --- Gates and tech ------------------------------------------------------------------------------------------------
@@ -236,6 +236,7 @@ func test_levels_level_unlocked_reason(t) -> void:
 	t.check(Levels.level_unlocked(c, "house", 3) == "research Brickmaking first", "L3 reason: %s" % Levels.level_unlocked(c, "house", 3))
 	t.check(Levels.level_unlocked(c, "house", 6) == "needs stage 6", "L6 reason: %s" % Levels.level_unlocked(c, "house", 6))
 	t.check(Levels.level_unlocked(c, "crate", 1) == "no such level" and Levels.level_unlocked(c, "forager", 4) == "no such level", "off the ladder")
+	c.tech.levels_switch_on()   # LEVELS_NODES are unknown to unlock() until the levels research is live
 	c.tech.unlock("brickmaking")
 	t.check(Levels.level_unlocked(c, "house", 3) == "", "L3 open with brickmaking")
 	t.check(Levels.level_unlocked(c, "wind_turbine", 2) != "", "wind L2 needs steelmaking")
@@ -296,6 +297,7 @@ func test_levels_growth_signal(t) -> void:
 	t.check(LG.desirability(c, {"kind": "house", "lv": 7, "done": true}).block == "locked", "top level")
 	var s := {"kind": "house", "lv": 2, "x": 10, "y": 10, "w": 3, "h": 3, "done": true}
 	t.check(LG.desirability(c, s).block == "locked", "L3 locked without brickmaking")
+	c.tech.levels_switch_on()
 	c.tech.unlock("brickmaking")
 	t.check(LG.desirability(c, s).block == "no_road", "L3 needs a road on the ring")
 	c.roads["13,11"] = true
@@ -313,7 +315,7 @@ func test_levels_commands_and_defs(t) -> void:
 	t.check(Commands.upgrade(5, 3, 2) == {"type": "upgrade", "tick": 5, "id": 3, "to": 2, "by": 0}, "upgrade shape: %s" % str(Commands.upgrade(5, 3, 2)))
 	t.check(Commands.upgrade_cancel(5, 3, 1) == {"type": "upgrade_cancel", "tick": 5, "id": 3, "by": 1}, "upgrade_cancel shape")
 	t.check(not Commands.place(1, "house", 2, 3).has("lv") and int(Commands.place(1, "house", 2, 3, 2).lv) == 2, "place lv only when given")
-	t.check(not Commands.SCOPE.has("upgrade") and not Commands.SCOPE.has("upgrade_cancel"), "not dispatched until LV-B")
+	t.check(Commands.scope_of("upgrade") == Commands.PLAYER and Commands.scope_of("upgrade_cancel") == Commands.PLAYER, "upgrade commands are PLAYER scope (dispatch lands with LV-B)")
 	t.check(Defs.RES_COUNT == 22 and Defs.RES_COUNT_LV == 27 and Defs.RES_NAMES.size() == 22, "level goods not live yet")
 	t.check(Defs.RES_IDS_LV.size() == 27 and Defs.RES_NAMES_LV.size() == 27 and Defs.RES_IDS_LV.slice(0, 22) == Defs.RES_IDS, "LV names extend the live ones")
 	t.check(Defs.RES_IDS_LV[R.BRICKS] == "bricks" and Defs.RES_IDS_LV[R.ALLOY] == "alloy" and R.ALLOY == 26, "level goods 22-26")

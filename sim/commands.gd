@@ -212,6 +212,7 @@ const SCOPE := {
 	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
 	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
+	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 LV-A builders; Sim._apply dispatch lands with LV-B
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
