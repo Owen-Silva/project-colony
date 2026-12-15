@@ -101,6 +101,7 @@ static var last_land_why := ""     # diagnostics: why the water pass fell back (
 static var last_land_floods := 0   # diagnostics: sea floods in the last landing call
 static var last_land_pops := 0     # diagnostics: flood tiles popped in the last landing call
 static var _coast_cache := {}      # _land_coast_nodes: key -> PackedInt32Array
+static var _coast_part := {}       # JOINSPREAD: _land_coast_nodes passes built on earlier steps: key -> [tb, h]
 static var _ocean_cache := {}      # seed * 8 + gen_ver -> [labels PackedInt32Array, sizes PackedInt32Array, largest]
 static var prof_on := false        # tools/landing_sweep.gd: per-part timings (diagnostics only; never read by the sim)
 static var prof := {}              # part -> [usec, calls] (diagnostics only)
@@ -402,8 +403,13 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 		why = "no home reaches a sea, aimed at the largest; "
 	if prof_on:
 		t0 = Time.get_ticks_usec()
-	if _ls != null and not _ls_heavy(_LS_COAST):   # JOINSPREAD: the coast-node table is one step of its own
-		return Vector2i(-1, -1)
+	if _ls != null:   # JOINSPREAD: each of the coast-node table's three passes is one step of its own
+		for ph: int in [1, 2]:
+			if not _ls_heavy(_LS_COAST + ph):
+				return Vector2i(-1, -1)
+			_land_coast_nodes(g, oc, targets, ph)
+		if not _ls_heavy(_LS_COAST):
+			return Vector2i(-1, -1)
 	var all := _land_coast_nodes(g, oc, targets)
 	if prof_on:
 		_prof("w_coast_nodes", t0)
@@ -509,7 +515,9 @@ static func _land_fail(sim, t: Vector2i, homes: Array, roads: Array, ai: PackedI
 ## v0.2.3: home_land's coast nodes on the seas `targets`: every node of landmass home_land (any landmass when it is
 ## -1) with a node of a target sea within LAND_WATER_NODE_R node rings (x wraps), in node order. Sliding window
 ## counts (rows, then columns): O(nodes). Cached per seed, gen, home_land and target set (a pure function of them).
-static func _land_coast_nodes(g, oc: Array, targets: Dictionary) -> PackedInt32Array:
+## JOINSPREAD: upto 1 / 2 builds only the first / first two of its three passes (kept in _coast_part, a speed
+## cache) and returns nothing, so a spread search spends one step on each pass.
+static func _land_coast_nodes(g, oc: Array, targets: Dictionary, upto: int = 3) -> PackedInt32Array:
 	var keys: Array = targets.keys()
 	keys.sort()
 	var ck := "%d:%d:%d:%s" % [int(g.seed), int(g.gen_ver), int(g.home_land), str(keys)]
@@ -521,20 +529,34 @@ static func _land_coast_nodes(g, oc: Array, targets: Dictionary) -> PackedInt32A
 	var nx := WorldGen.OC_NX
 	var ny := WorldGen.OC_NY
 	var r := LAND_WATER_NODE_R
-	var tb := PackedByteArray()
-	tb.resize(nx * ny)
-	for k in tb.size():
-		tb[k] = 1 if lab[k] >= 0 and targets.has(lab[k]) else 0
-	var h := PackedInt32Array()    # per node: target sea nodes in its row within r columns
-	h.resize(nx * ny)
-	for j in ny:
-		var base := j * nx
-		var c := 0
-		for di in range(-r, r + 1):
-			c += tb[base + posmod(di, nx)]
-		for i in nx:
-			h[base + i] = c
-			c += tb[base + posmod(i + r + 1, nx)] - tb[base + posmod(i - r, nx)]
+	var part: Array = _coast_part.get(ck, [])
+	if part.is_empty():
+		var tb0 := PackedByteArray()
+		tb0.resize(nx * ny)
+		for k in tb0.size():
+			tb0[k] = 1 if lab[k] >= 0 and targets.has(lab[k]) else 0
+		part = [tb0]
+	if upto <= 1:
+		_coast_keep(ck, part)
+		return PackedInt32Array()
+	var tb: PackedByteArray = part[0]
+	if part.size() < 2:
+		var h0 := PackedInt32Array()    # per node: target sea nodes in its row within r columns
+		h0.resize(nx * ny)
+		for j in ny:
+			var base := j * nx
+			var c := 0
+			for di in range(-r, r + 1):
+				c += tb[base + posmod(di, nx)]
+			for i in nx:
+				h0[base + i] = c
+				c += tb[base + posmod(i + r + 1, nx)] - tb[base + posmod(i - r, nx)]
+		part = [tb, h0]
+	if upto <= 2:
+		_coast_keep(ck, part)
+		return PackedInt32Array()
+	_coast_part.erase(ck)
+	var h: PackedInt32Array = part[1]
 	var out := PackedInt32Array()
 	var hl: int = g.home_land
 	for i in nx:
@@ -554,6 +576,11 @@ static func _land_coast_nodes(g, oc: Array, targets: Dictionary) -> PackedInt32A
 		_coast_cache.clear()
 	_coast_cache[ck] = out
 	return out
+
+static func _coast_keep(ck: String, part: Array) -> void:
+	if not _coast_part.has(ck) and _coast_part.size() >= 4:
+		_coast_part.clear()
+	_coast_part[ck] = part
 
 ## v0.2.3: from coast node k (a home_land node) toward its nearest target sea node (ring order, then row, then
 ## column), in steps of 8 tiles: the last tile still on k's landmass before the first one off it. (-1, -1): none.
@@ -1143,9 +1170,9 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 ## a tile tested (SPREAD_W_TILE), a clear 3x3 (SPREAD_W_CLEAR), an open-land flood (SPREAD_W_FLOOD), and the first time the search touches a terrain chunk (SPREAD_W_TERRAIN, a generation at most) or
 ## a chunk's mildness table (SPREAD_W_MILD). "First time" is the search's own `seen` set (saved), never World's or
 ## Player's caches (those differ between machines), so every machine stops at the same tile on the same tick.
-## A sea flood stops between pops (SPREAD_W_POP each; resumes from ls.fw, saved). The coast-node table is
-## indivisible (up to ~26 ms on CI): it runs alone as the first new work of a step and spends the rest of it
-## (_ls_heavy; one it stopped is owed to the next step, ls.hv), so the worst step is about that table.
+## A sea flood stops between pops (SPREAD_W_POP each; resumes from ls.fw, saved). The coast-node table's three
+## passes (~26 ms together on CI) are indivisible: each runs alone as the first new work of a step and spends the
+## rest of it (_ls_heavy; one it stopped is owed to the next step, ls.hv).
 ## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
 ## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
 ## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
