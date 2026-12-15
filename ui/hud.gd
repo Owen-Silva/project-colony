@@ -414,11 +414,16 @@ func _watch_res_bar() -> void:
 			(_res_watch as Control).resized.disconnect(_on_res_bar_resized)
 		if (_res_watch as Control).visibility_changed.is_connected(_on_res_bar_resized):
 			(_res_watch as Control).visibility_changed.disconnect(_on_res_bar_resized)
+		if (_res_watch as Control).item_rect_changed.is_connected(_on_res_bar_resized):
+			(_res_watch as Control).item_rect_changed.disconnect(_on_res_bar_resized)
 	_res_watch = rb
 	(rb as Control).resized.connect(_on_res_bar_resized)
 	# v021-fixup: the session is followed on the title, while the bar is hidden (no rect: the line went to the top
 	# of the screen and stayed over the bar once the world showed). Showing the bar re-places the line too.
 	(rb as Control).visibility_changed.connect(_on_res_bar_resized)
+	# v0.2.3 polish3: at 320 wide the bar drops under the planet card at the same size (no `resized`): the chip was
+	# left on the bar's old line, over it. A move re-places the line too (still only when the bottom edge changed).
+	(rb as Control).item_rect_changed.connect(_on_res_bar_resized)
 
 ## The bar resizes when its numbers widen too: only a new bottom edge moves the line (one compare otherwise).
 func _on_res_bar_resized() -> void:
