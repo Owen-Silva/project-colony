@@ -813,7 +813,7 @@ func _big_window_shot() -> void:
 		await qa.wait(1.5)
 		var nm := "%dx%d" % [want.x, want.y]
 		check("hosting chip window %s" % nm, nm, str(win.size), win.size == want)
-		await _chip_checks(nm, read_flag("code"))
+		await _chip_checks(nm, String(net().code) if net() else "")   # (the code was renewed mid-run: New code)
 		await shot("hosting_chip_%s" % nm)
 	win.size = Vector2i(2560, 1440)
 	await qa.wait(1.5)

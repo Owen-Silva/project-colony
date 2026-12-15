@@ -335,6 +335,12 @@ func _place_session_line() -> void:
 	var avoid: Array = session_line_avoid().filter(func(o: Rect2) -> bool: return o.has_area())
 	var view_w := _view().x
 	var moved := false
+	# A narrow window (320 wide): the bar's centre is right of the screen's, so a centred chip ran off the right edge.
+	# Keep it on screen first (a no-op at desktop sizes), then dodge.
+	var on_x := clampf(r.position.x, 4.0 * k, maxf(view_w - 4.0 * k - r.size.x, 4.0 * k))
+	if on_x != r.position.x:
+		r.position.x = on_x
+		moved = true
 	for _pass in 6:
 		var hit := Rect2()
 		for o: Rect2 in avoid:
@@ -375,7 +381,7 @@ func _res_rect() -> Rect2:
 
 ## v0.2.3 polish3: the HUD's top controls the session chip never covers (screen rects, empty ones skipped by the
 ## caller): the planet card and the Controls card (survival HUD), the open right-docked panels and the speed badge
-## (colony HUD), the players chip and the Letters button. QA (tools/qa/mp_real.gd) asserts against the same list.
+## (colony HUD), the players chip, the Letters button and the speed badge. QA (tools/qa/mp_real.gd) asserts against the same list.
 func session_line_avoid() -> Array:
 	var out: Array = []
 	var par := get_parent()
@@ -388,8 +394,9 @@ func session_line_avoid() -> Array:
 	if _colony_hud != null and is_instance_valid(_colony_hud):
 		if _colony_hud.has_method("side_rects"):
 			out.append_array(_colony_hud.side_rects())
-	for c in [players_chip, letters_button]:
-		if c is Control and is_instance_valid(c) and (c as Control).visible:
+	# (and the Speed / Zoom badge: at 393 / 320 wide it hangs under the minimap, on the chip's dropped line)
+	for c in [players_chip, letters_button, status_label]:
+		if c is Control and is_instance_valid(c) and (c as Control).is_visible_in_tree():
 			out.append((c as Control).get_global_rect())
 	return out
 
