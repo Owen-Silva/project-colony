@@ -1076,20 +1076,14 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 	while r <= site_r:
 		while oy <= r:
 			while ox <= r:
-				if spread:
-					if _ls_left <= 0:
-						cur["r"] = r
-						cur["oy"] = oy
-						cur["ox"] = ox
-						cur["bad"] = bad
-						cur["first"] = first
-						cur["fb"] = fb
-						cur["fb_n"] = fb_n
-						cur["fl"] = floods
-						return []
-					_ls_left -= SPREAD_W_TILE
 				var x := posmod(cx + ox, ww)
 				var y := cy + oy
+				if spread:
+					# JOINSPREAD: the terrain round the tile is generated first, a chunk at a time (stops between chunks)
+					if _ls_left <= 0 or not _ls_chunks(world, x, y, 1):
+						_cur_keep(cur, r, oy, ox, bad, first, fb, fb_n, floods)
+						return []
+					_ls_left -= SPREAD_W_TILE
 				if not bad.has(y * ww + x) and (not g2 or _mild_at(world, x, y, mild)) \
 						and _clear3t(world, tch, x, y):
 					if first.x < 0:
@@ -1097,6 +1091,9 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 					var t1 := Time.get_ticks_usec() if prof_on else 0
 					if spread:
 						_ls_left -= SPREAD_W_CLEAR
+						if not _ls_chunks(world, x, y, rad):   # the forest box's terrain, as above (keeps `first`)
+							_cur_keep(cur, r, oy, ox, bad, first, fb, fb_n, floods)
+							return []
 					var fc := _forest_count(world, fch, x, y, rad)   # JOINPERF: == _forest_sat's count; only chunks round this tile
 					if prof_on:
 						_prof("site_forest", t1)
@@ -1180,7 +1177,7 @@ const SPREAD_BUDGET := 2000
 const SPREAD_W_TILE := 1
 const SPREAD_W_CLEAR := 4
 const SPREAD_W_FLOOD := 150
-const SPREAD_W_POP := 3           # one sea-flood pop (a whole flood is up to LAND_WATER_FLOOD_CAP of them)
+const SPREAD_W_POP := 8           # one sea-flood pop (a whole flood is up to LAND_WATER_FLOOD_CAP of them)
 const SPREAD_W_TERRAIN := 900
 const SPREAD_W_MILD := 10         # a uniform chunk's mildness (no table)
 const SPREAD_W_MILD_FULL := 600   # a mixed chunk's mildness table, read for one tile
@@ -1237,6 +1234,39 @@ static func _ls_heavy(seen_key: int) -> bool:
 	return true
 
 ## Count a chunk the first time this search touches it (key: terrain chunk key, or + _LS_MILD for mildness).
+## Generate the terrain chunks in the square of radius rad round (x, y) (rows clamped), one at a time, each counted
+## the first time this search touches it (_gchunk): result-neutral (World's own chunks), it only moves the
+## generation before the tile so a step stops between chunks. False = out of work (the caller redoes the tile).
+static func _ls_chunks(world, x: int, y: int, rad: int) -> bool:
+	var n := Defs.CHUNK_SIZE
+	var wc := Defs.WORLD_WIDTH_CHUNKS
+	var seen: Dictionary = _ls["seen"]
+	var ya := maxi(y - rad, 0)
+	var yb := mini(y + rad, Defs.WORLD_H - 1)
+	if ya > yb:
+		return true
+	for ccy in range(ya / n, yb / n + 1):
+		for ccx in range(floori((x - rad) / float(n)), floori((x + rad) / float(n)) + 1):
+			var wcx := posmod(ccx, wc)
+			if seen.has(ccy * wc + wcx):
+				continue
+			if _ls_left <= 0:
+				return false
+			_gchunk(world, wcx, ccy, "pre")
+	return true
+
+## A site search's tile cursor, kept for the next step (see _land_site_in).
+static func _cur_keep(cur: Dictionary, r: int, oy: int, ox: int, bad: Dictionary, first: Vector2i, fb: Vector2i,
+		fb_n: int, floods: int) -> void:
+	cur["r"] = r
+	cur["oy"] = oy
+	cur["ox"] = ox
+	cur["bad"] = bad
+	cur["first"] = first
+	cur["fb"] = fb
+	cur["fb_n"] = fb_n
+	cur["fl"] = floods
+
 static func _ls_touch(k: int, w: int) -> void:
 	var seen: Dictionary = _ls["seen"]
 	if not seen.has(k):
