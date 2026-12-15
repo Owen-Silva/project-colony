@@ -400,6 +400,150 @@ func generate_chunk2(cx: int, cy: int, eq_out: PackedInt32Array = PackedInt32Arr
 		CivClear.clear_chunk(out, x0, y0, cs, _salt_tile)
 	return [out, bio]
 
+## v0.2.3 JOINBIOME: generate_chunk2(cx, cy)[1] (the biome bytes) without the terrain: bit-identical, cheaper. The
+## biome byte needs only the elevation (ocean line, high ground) and, where the tile's candidate biomes differ, whether
+## the classifier would say WATER or SAND (the river noise); never the moisture, the features or settlement clearing
+## (biomes are taken before both). A tile whose candidates (luts[c], luts[24 + c], luts[48 + c], the disc's biome) are
+## all one biome samples no noise. Gen 1: zeros. Pure: thread-safe. Pinned by tests/test_landing_perf.gd.
+func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
+	if _id256.is_empty():
+		_id256.resize(256)
+		for b in 256:
+			_id256[b] = b
+	return _bio2(cx, cy, _id256)
+
+## JOINBIOME: km[generate_chunk2(cx, cy)[1][i]] per tile (km: 256 bytes, e.g. Biomes.land_mild_table()), exact, and
+## cheaper than mapping biome_chunk2: a tile whose candidate biomes all map to one value samples no noise.
+func mapped_chunk2(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
+	return _bio2(cx, cy, km)
+
+static var _id256 := PackedByteArray()
+
+## biome_chunk2's body: every output is one of the tile's candidate biomes (lp / lh / ls / the disc's), written mapped
+## through km and compared mapped (so a tile settles as soon as its candidates' km values agree); the river widths
+## still use the real lookup biome.
+func _bio2(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
+	var n := Defs.CHUNK_SIZE
+	var bio := PackedByteArray()
+	bio.resize(n * n)
+	if gen_ver < 2:
+		return bio
+	var x0 := posmod(cx, Defs.WORLD_WIDTH_CHUNKS) * n
+	var y0 := cy * n
+	var pxs := PackedFloat32Array(); pxs.resize(n)
+	var pzs := PackedFloat32Array(); pzs.resize(n)
+	var polar := PackedInt32Array(); polar.resize(n)
+	var near_pole := y0 < Defs.POLAR_BAND + 64 or y0 + n > Defs.WORLD_H - Defs.POLAR_BAND - 64
+	for lx in n:
+		var a := TAU * float(x0 + lx) / float(Defs.WORLD_W)
+		pxs[lx] = _radius * cos(a)
+		pzs[lx] = _radius * sin(a)
+		polar[lx] = _polar_depth(pxs[lx], pzs[lx]) if near_pole else Defs.POLAR_BAND
+	var cells: PackedByteArray = climate.cell_chunk(x0, y0)
+	var uni := cells.size() == 1
+	var cell: int = cells[0]
+	var luts: PackedByteArray = climate.luts
+	var sp: Array = climate.hotspot(x0, y0)
+	var spx := 0
+	var spy := 0
+	var spr2 := -1
+	var spb := 0
+	if not sp.is_empty():
+		spx = sp[0]
+		spy = sp[1]
+		spr2 = int(sp[2]) * int(sp[2])
+		spb = sp[3]
+		var r: int = sp[2]
+		if spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1:
+			spr2 = -1   # the disc misses this chunk
+	var lp: int = luts[cell]
+	var lh: int = luts[24 + cell]
+	var kp: int = km[lp]
+	var kh: int = km[lh]
+	var ks: int = km[luts[48 + cell]]
+	var kb: int = km[spb]
+	if uni and spr2 < 0 and kh == kp and ks == kp:
+		bio.fill(kp)   # every tile reads lp (mapped) whatever its terrain (ice, ocean, land)
+		return bio
+	var oi := x0 >> 6
+	var oj := y0 >> 6
+	var n00 := _onode(oi, oj)
+	var n10 := _onode(oi + 1, oj)
+	var n01 := _onode(oi, oj + 1)
+	var n11 := _onode(oi + 1, oj + 1)
+	var om := 0                               # as generate_chunk2: 0 = all land, 1 = coast (per tile), 2 = all ocean
+	if maxi(maxi(n00, n10), maxi(n01, n11)) + OC_EK < OC_SEA:
+		om = 2
+	elif mini(mini(n00, n10), mini(n01, n11)) - OC_EK < OC_SEA + OC_BEACH:
+		om = 1
+	var ofx := x0 & 63
+	var ofy := y0 & 63
+	var wh := Defs.WORLD_H
+	var i := 0
+	for ly in n:
+		var y := y0 + ly
+		var fy := float(y)
+		var dy2 := (y - spy) * (y - spy)
+		var oyc := ofy + ly
+		var ocl := n00 * (64 - oyc) + n01 * oyc      # the row's left / right edge values (x 4096), as _oc
+		var ocr := n10 * (64 - oyc) + n11 * oyc
+		for lx in n:
+			if not uni:
+				cell = cells[i]
+				lp = luts[cell]
+				lh = luts[24 + cell]
+				kp = km[lp]
+				kh = km[lh]
+				ks = km[luts[48 + cell]]
+			var disc := spr2 >= 0 and (x0 + lx - spx) * (x0 + lx - spx) + dy2 <= spr2
+			var pl: int = polar[lx]
+			if y < pl or y >= wh - pl:
+				bio[i] = kb if disc else kp       # polar ice
+				i += 1
+				continue
+			if om == 2 or (kh == kp and (ks == kp if not disc else kb == kp)):
+				bio[i] = kp                       # deep ocean, or every candidate is lp
+				i += 1
+				continue
+			var px := pxs[lx]
+			var pz := pzs[lx]
+			var e := _elev.get_noise_3d(px, pz, fy)
+			var e_q := int(e * 65536.0)
+			var beach := false
+			if om == 1:
+				var ce := ((ocl * (64 - ofx - lx) + ocr * (ofx + lx)) >> 12) + (clampi(e_q, -OC_EB, OC_EB) >> 2)
+				if ce < OC_SEA:
+					bio[i] = kp                   # ocean water: the plain biome
+					i += 1
+					continue
+				beach = ce < OC_SEA + OC_BEACH
+			var hi := e_q > HIGH_E
+			var bg: int = kh if hi else kp              # WATER's biome (and every terrain's off the disc but SAND)
+			var bo: int = kb if disc else bg            # any terrain but WATER / SAND
+			var bs: int = kb if disc else (kh if hi else ks)   # SAND
+			if bg == bo and bs == bo:
+				bio[i] = bo
+				i += 1
+				continue
+			# _classify2 (lookup biome = the disc's or bg) cut to WATER / SAND / other, then the beach (GRASS / FOREST -> SAND)
+			var b := bo
+			if e < -0.36:
+				b = bg
+			elif e < -0.31:
+				b = bs
+			elif e < 0.30:
+				var lb: int = spb if disc else (lh if hi else lp)
+				var r := absf(_river.get_noise_3d(px, pz, fy))
+				if r < _river_w[lb]:
+					b = bg
+				elif r < _river_s[lb]:
+					b = bs
+				elif beach and e <= 0.29:   # e > 0.29 is ROCK, else GRASS / FOREST: the beach makes it SAND
+					b = bs
+			bio[i] = b
+			i += 1
+	return bio
+
 ## Gen 2 classifier below the polar test: gen 1's thresholds, shifted by the lookup biome's FOREST_DT / RIVER_PM.
 func _classify2(px: float, pz: float, fy: float, e: float, lb: int) -> int:
 	if e > 0.40:
