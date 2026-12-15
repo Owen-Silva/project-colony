@@ -192,8 +192,11 @@ const POL_ARREARS := 11      # a = mills unpaid, b = DE.Tag of the bill (the sta
 const POL_BORROW := 12       # a = mills borrowed (the state went into debt, or a quarter's net bonds turned to
                              # deficits), < 0 = repaid (surpluses repay); b = debt after (0: the debt is paid off)
 const POL_RESTRUCTURE := 13  # a = mills written off (bonds + unpaid interest), b = debt after (government._restructure)
+const POL_FREIGHT_CAP := 14   # v023 freight: a = new cap (mills/slot, 0 = lifted), b = old cap
+const POL_FREIGHT_COVER := 15 # a = 1 the town covers its lines' losses under the cap / 0 they pause
+const POL_FREIGHT := 16       # a carrier company event: a = company, b = event * 10^12 + amount (freight.EV_*)
 const POL_IDS := ["benefit", "min_wage", "pub_wage", "jobs", "reserve", "subsidy", "zone", "auto_award", "rate_auto",
-	"project", "directive", "arrears", "borrow", "restructure"]
+	"project", "directive", "arrears", "borrow", "restructure", "freight_cap", "freight_cover", "freight"]
 
 ## Text of one record dict (8.1) from the kind's template, with names (firms.name_of, currency.format...).
 func text_of(rec: Dictionary) -> String:
@@ -359,7 +362,37 @@ func _policy_text(s: int, a: int, b: int, cause: int) -> String:
 			return "The state borrowed %s from the bank (debt now %s): %s." % [_money(a), _money(b), c]
 		POL_RESTRUCTURE:
 			return "The state restructured its debt: the bank wrote off %s (debt now %s): %s." % [_money(a), _money(b), c]
+		POL_FREIGHT_CAP:
+			if a == 0:
+				return "The freight price cap was lifted: %s." % c
+			if b == 0:
+				return "Freight capped at %s a slot: %s." % [_money(a), c]
+			return "The freight price cap moved from %s to %s a slot: %s." % [_money(b), _money(a), c]
+		POL_FREIGHT_COVER:
+			return ("The town now covers its freight lines' losses under the cap: %s." % c) if a == 1 \
+				else "Town freight lines that lose money under the cap now pause: %s." % c
+		POL_FREIGHT:
+			return _freight_text(a, b / 1000000000000, b % 1000000000000, c)
 	return "Policy changed: %s." % c
+
+## A carrier company event (freight.EV_*: founded, nationalised, privatised, bankrupt, heir, no heir).
+func _freight_text(co: int, ev: int, amt: int, c: String) -> String:
+	var e = econ()
+	var nm: String = e.freight.company_name(co) if e != null and co >= 0 and co < e.freight.co_acct.size() else "A carrier"
+	match ev:
+		0:
+			return "%s was founded with %s of the owners' money." % [nm, _money(amt)]
+		1:
+			return "The town nationalised %s for %s: %s." % [nm, _money(amt), c]
+		2:
+			return "%s bought a town freight line for %s: %s." % [nm, _money(amt), c]
+		3:
+			return "%s went bankrupt; the town runs its boats now." % nm
+		4:
+			return "A new head of the family took over %s (generation %d)." % [nm, amt + 1]
+		5:
+			return "The head of %s died without an heir; the town took the company over." % nm
+	return "%s: %s." % [nm, c]
 
 # --- Text helpers ----------------------------------------------------------------------------------------------------
 

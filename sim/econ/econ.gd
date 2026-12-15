@@ -24,12 +24,13 @@ const Exchange = preload("res://sim/econ/exchange.gd")
 const Currency = preload("res://sim/econ/currency.gd")
 const Fx = preload("res://sim/econ/fx.gd")
 const Officials = preload("res://sim/econ/officials.gd")
+const Freight = preload("res://sim/econ/freight.gd")
 
 const SAVE_V := 1
 const TRADE_KEEP_DAYS := 3       # trade_cash leaves the treasury this many days of public payroll
 ## Save/snapshot key of each module, in the fixed order used for reset, charter, save and load.
 const MOD_KEYS := ["cur", "market", "labor", "hh", "gov", "bank", "firms", "entry", "zoning", "construction",
-	"contracts", "news", "stats", "exch", "fx", "officials"]
+	"contracts", "news", "stats", "exch", "fx", "officials", "freight"]
 
 var ledger = Ledger.new()
 var currency = Currency.new()
@@ -48,6 +49,7 @@ var stats = Stats.new()
 var exchange = Exchange.new()
 var fx = Fx.new()
 var officials = Officials.new()
+var freight = Freight.new()         # v023 freight round 2: carriers, bookings, the freight cap (last module)
 var _mods: Array = []
 
 # Saved state.
@@ -73,7 +75,7 @@ var _snap_dirty := true
 
 func _init() -> void:
 	_mods = [currency, market, labor, households, gov, bank, firms, entry, zoning, construction, contracts, news,
-		stats, exchange, fx, officials]
+		stats, exchange, fx, officials, freight]
 	for m in _mods:
 		m.bind(self)
 	_reset_all()
@@ -355,6 +357,7 @@ func _run_slot(s: int) -> void:
 			_drain_shocks()
 			firms.refresh_capacity(h)
 			entry.hour(h)                        # the entry pipeline's stage (after the firms' rebuild)
+			freight.hour(h)                      # day start: the carriers offer today's slots
 		1:
 			firms.produce_hour(h)
 		2:
@@ -381,7 +384,9 @@ func _run_slot(s: int) -> void:
 				labor.match_class(d, s - 6)      # one working class per slot (0, 1, 2), in class order
 		9:
 			if day_end:
+				freight.day_close(d)             # settle the day's trips + carrier costs before the price moves
 				market.update_prices_day(d)
+				freight.after_prices(d)          # the Transport minister's cap clamps the new national price
 		10:
 			if day_end:
 				_host_sync()
@@ -583,6 +588,14 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			return col.cit.apply_command({"type": "cit_law", "name": String(c.name), "value": int(c.n)})
 		"econ_hand_back":
 			return officials.hand_back(DE.ROLE_IDS.find(String(c.role)), String(c.key))
+		"econ_set_freight_cap":
+			return freight.set_cap(int(c.n), _by(c))
+		"econ_freight_cover":
+			return freight.set_cover(bool(c.on), _by(c))
+		"econ_freight_nationalize":
+			return freight.nationalize(int(c.co), _by(c))
+		"econ_freight_privatize":
+			return freight.privatize(int(c.line), _by(c))
 		"econ_gov_borrow", "econ_gov_repay":   # v021-govborrow: the player borrows / pays back (toast with the real amount)
 			var why: String = gov.borrow_cmd(int(c.n), _by(c)) if ty == "econ_gov_borrow" else gov.repay_cmd(int(c.n), _by(c))
 			_snap_dirty = true
@@ -685,6 +698,7 @@ func check_invariants() -> Array:
 		var e: int = households.emp(c)
 		if e < 0 or e > l or l > p:
 			out.append("I3 class %s emp %d lf %d pop %d" % [DE.CLS_IDS[c], e, l, p])
+	out.append_array(freight.check())
 	return out
 
 func _check_hour() -> void:
@@ -703,7 +717,10 @@ func to_dict() -> Dictionary:
 		"difficulty": difficulty, "charter_tick": charter_tick, "shocks": shocks.duplicate(true),
 		"ledger": ledger.to_dict()}
 	for i in MOD_KEYS.size():
-		d[MOD_KEYS[i]] = _mods[i].to_dict()
+		var md: Dictionary = _mods[i].to_dict()
+		if MOD_KEYS[i] == "freight" and md.is_empty():
+			continue                             # optional key: absent = no carriers yet (older saves hash the same)
+		d[MOD_KEYS[i]] = md
 	if not cit_hand.is_empty():
 		d["cit"] = cit_hand.duplicate(true)      # lane charter-handover: optional (absent = not a citizens charter)
 	return d

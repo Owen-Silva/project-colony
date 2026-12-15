@@ -7,7 +7,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const Defs = preload("res://sim/defs.gd")
 
-const INT_FIELDS := ["tick", "cls", "bp", "n", "bldg", "x", "y", "x2", "y2", "z", "pid", "cid", "fid", "cand", "by"]
+const INT_FIELDS := ["tick", "cls", "bp", "n", "bldg", "x", "y", "x2", "y2", "z", "pid", "cid", "fid", "cand", "by", "co", "line"]
 const AUTO_MODES := ["cheapest", "best_value"]
 
 static func charter(t: int) -> Dictionary:
@@ -110,6 +110,20 @@ static func gov_borrow(t: int, n: int) -> Dictionary:
 static func gov_repay(t: int, n: int) -> Dictionary:
 	return {"type": "econ_gov_repay", "tick": t, "n": n}
 
+## v0.2.3 freight round 2: the Transport minister's freight price cap (mills per slot, 0 = no cap), whether the
+## town covers its own lines' losses under a binding cap (Question D), and buying / selling carrier companies.
+static func set_freight_cap(t: int, n: int) -> Dictionary:
+	return {"type": "econ_set_freight_cap", "tick": t, "n": n}
+
+static func freight_cover(t: int, on: bool) -> Dictionary:
+	return {"type": "econ_freight_cover", "tick": t, "on": on}
+
+static func freight_nationalize(t: int, co: int) -> Dictionary:
+	return {"type": "econ_freight_nationalize", "tick": t, "co": co}
+
+static func freight_privatize(t: int, line: int) -> Dictionary:
+	return {"type": "econ_freight_privatize", "tick": t, "line": line}
+
 ## The Borrowing box's amount picker (coins; x DE.MILLS); budget() previews each step's interest.
 const BORROW_STEPS := [10000, 25000, 50000, 100000, 250000, 500000]
 
@@ -124,7 +138,8 @@ const TYPES := ["econ_charter", "econ_set_tax", "econ_set_rate", "econ_set_rate_
 	"econ_set_subsidy", "econ_hire_official", "econ_fire_official", "econ_investigate",
 	"econ_set_school", "econ_hand_back",   # v021-edminister: appended (record / news keep the older indices)
 	"econ_gov_borrow", "econ_gov_repay",   # v021-govborrow: appended
-	"econ_set_state_firm"]   # v021-statefirm: appended
+	"econ_set_state_firm",   # v021-statefirm: appended
+	"econ_set_freight_cap", "econ_freight_cover", "econ_freight_nationalize", "econ_freight_privatize"]   # v023 freight
 const STATE_PAY_MIN := 9000     # = firms WAGE_MULT_MIN: the range a firm's own wage rule moves in
 const STATE_PAY_MAX := 20000    # = firms WAGE_MULT_MAX
 const STATE_PAY_STEP := 500     # 5 % of the market wage
@@ -272,6 +287,18 @@ static func validate(c: Dictionary) -> String:
 		"econ_gov_borrow", "econ_gov_repay":
 			if not _range(c, "n", 1, DE.MONEY_LIMIT - 1):
 				return "Amount out of range."
+		"econ_set_freight_cap":
+			if not _range(c, "n", 0, DE.FREIGHT_CAP_MAX):
+				return "Freight cap out of range."
+		"econ_freight_cover":
+			if not _bool(c, "on"):
+				return "Bad setting."
+		"econ_freight_nationalize":
+			if not _range(c, "co", 0, 1 << 30):
+				return "Unknown freight company."
+		"econ_freight_privatize":
+			if not _range(c, "line", 0, 1 << 30):
+				return "Unknown freight line."
 	if c.has("by") and not _range(c, "by", 0, DE.ROLE_COUNT - 1):
 		return "Bad official."
 	return ""

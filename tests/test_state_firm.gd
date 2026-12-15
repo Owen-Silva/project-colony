@@ -118,7 +118,7 @@ func test_statefirm_refuses_partial_and_private(t) -> void:
 	t.check(CE.validate(CE.set_state_firm(1, fid, "pay", 9100)) != "" and CE.validate(CE.set_state_firm(1, fid, "pay", 8500)) != ""
 		and CE.validate(CE.set_state_firm(1, fid, "pay", 20500)) != "", "pay off the 5% steps or range refused")
 	t.check(CE.validate(CE.set_state_firm(1, fid, "wages", 1)) != "", "unknown order refused")
-	t.check(CE.TYPES[CE.TYPES.size() - 1] == "econ_set_state_firm", "the type is appended last (older indices kept)")
+	t.check(CE.TYPES.find("econ_set_state_firm") == 28, "the type keeps its appended index 28 (older indices kept)")
 
 func test_statefirm_privatise_clears_orders(t) -> void:
 	var p := _state_firm(t)

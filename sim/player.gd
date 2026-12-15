@@ -102,7 +102,18 @@ static var last_land_floods := 0   # diagnostics: sea floods in the last landing
 static var last_land_pops := 0     # diagnostics: flood tiles popped in the last landing call
 static var _coast_cache := {}      # _land_coast_nodes: key -> PackedInt32Array
 static var _ocean_cache := {}      # seed * 8 + gen_ver -> [labels PackedInt32Array, sizes PackedInt32Array, largest]
+static var prof_on := false        # tools/landing_sweep.gd: per-part timings (diagnostics only; never read by the sim)
+static var prof := {}              # part -> [usec, calls] (diagnostics only)
 static var last_land_mode := ""  # diagnostics for tools: "random", "rings" or "" (gen 1 / no other players)
+
+## Diagnostics (prof_on): add the time since t0 to part `part` of `prof`.
+static func _prof(part: String, t0: int) -> void:
+	var e = prof.get(part)
+	if e == null:
+		e = [0, 0]
+		prof[part] = e
+	e[0] += Time.get_ticks_usec() - t0
+	e[1] += 1
 
 ## BIO-WIDE: the local landing rng of player p (seed, p); never sim.rng, so a join never moves the sim's stream.
 static func land_rng(world_seed: int, p: int) -> RandomNumberGenerator:
@@ -128,9 +139,15 @@ static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 		return first
 	# gen: the new world's own gen 2 generator when the caller has one (same seed and wide set: same answer, no
 	# throwaway build); else a throwaway WorldGen
+	var t0 := Time.get_ticks_usec() if prof_on else 0
 	var g = gen if gen != null and int(gen.gen_ver) == 2 and int(gen.seed) == world_seed \
 			else WorldGen.new(world_seed, 2, Climate.roll_start_set_wide(world_seed))
+	if prof_on:
+		_prof("lp_gen", t0)
+		t0 = Time.get_ticks_usec()
 	var oc := _ocean_of(g)
+	if prof_on:
+		_prof("lp_ocean", t0)
 	var big: int = oc[2]
 	if big < 0:
 		return first
@@ -138,7 +155,11 @@ static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 	for k in LAND_WATER_FIRST_DRAWS:
 		if k > 0:
 			q = land_draw(rng)
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var st: Array = g.coast_starts(q.x, q.y, 6, 900, 1280, 3)
+		if prof_on:
+			_prof("lp_coast_starts", t0)
 		if st.is_empty():
 			continue
 		var s0: Vector2i = st[0]
@@ -288,9 +309,12 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 			if sim.world.gen.land_label(q.x, q.y) >= 0 and _land_same(sim, q.x, q.y):
 				pt = q
 				break
-		if pt.x < 0:
+		if pt.x < 0 or _land_doomed(pt.x, pt.y, LAND_RANDOM_R, homes, ai) >= 0:   # JOINPERF: doomed: skip the search
 			continue
+		var t0 := Time.get_ticks_usec() if prof_on else 0
 		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
+		if prof_on:
+			_prof("rnd_site", t0)
 		var spot: Vector2i = got[0]
 		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(sim, spot, homes, roads) \
 				and _land_home(sim, spot.x, spot.y):
@@ -313,7 +337,10 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 ## then runs today's landing unchanged.
 static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
 	var g = sim.world.gen
+	var t0 := Time.get_ticks_usec() if prof_on else 0
 	var oc := _ocean_of(g)
+	if prof_on:
+		_prof("w_ocean", t0)
 	var big: int = oc[2]
 	if big < 0:
 		last_land_why = "no sea of %d+ nodes" % LAND_WATER_MIN
@@ -322,7 +349,11 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	var targets := {}
 	var near: Array = []           # homes that reach a sea
 	for h: Vector2i in homes:
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var b := _water_body(sim, memo, h, LAND_WATER_REACH)
+		if prof_on:
+			_prof("w_home_floods", t0)
 		if b >= 0:
 			targets[b] = true
 			near.append(h)
@@ -330,7 +361,11 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	if targets.is_empty():
 		targets[big] = true
 		why = "no home reaches a sea, aimed at the largest; "
+	if prof_on:
+		t0 = Time.get_ticks_usec()
 	var all := _land_coast_nodes(g, oc, targets)
+	if prof_on:
+		_prof("w_coast_nodes", t0)
 	var close := PackedInt32Array()
 	for k: int in all:
 		if _land_near_v((k % WorldGen.OC_NX) * WorldGen.OC_G, (k / WorldGen.OC_NX) * WorldGen.OC_G, near) \
@@ -367,16 +402,33 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 		if k < 0:
 			break
 		seen[k] = true
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var q := _land_coast_point(g, oc, targets, k)
+		if prof_on:
+			_prof("w_coast_point", t0)
 		if q.x < 0 or not _land_same(sim, q.x, q.y):
 			dry += 1
 			continue
+		var doom := _land_doomed(q.x, q.y, LAND_RANDOM_R, homes, ai)   # JOINPERF: no tile can pass: skip the search
+		if doom >= 0:
+			fails[doom] += 1
+			continue
+		if prof_on:
+			t0 = Time.get_ticks_usec()
 		var got := _land_site(sim, q.x, q.y, LAND_RANDOM_R)
+		if prof_on:
+			_prof("w_site", t0)
 		var spot: Vector2i = got[0]
 		var f := _land_fail(sim, spot, homes, roads, ai)
 		if f < 0:
 			sites += 1
-			if targets.has(_water_body(sim, memo, spot, LAND_WATER_MAX_DIST)):
+			if prof_on:
+				t0 = Time.get_ticks_usec()
+			var wb := _water_body(sim, memo, spot, LAND_WATER_MAX_DIST)
+			if prof_on:
+				_prof("w_site_floods", t0)
+			if targets.has(wb):
 				return spot
 			continue
 		# _land_random's below-share fallback, kept only on a target sea (coasts count water against the share)
@@ -813,6 +865,19 @@ static func _land_near_v(x: int, y: int, homes: Array) -> int:
 		best = mini(best, maxi(absi(Defs.wrap_dx(x, h.x)), absi(y - h.y)))
 	return best
 
+## JOINPERF: a site search round (x, y) to radius r can't return a tile that keeps the safety rules when one home
+## alone or one AI cell alone rules out its whole square (Chebyshev with x wrapped is a metric: every tile there is
+## within d + r of it). 2: a home's LAND_PLAYER_GAP covers it, 1: an AI clearance covers it, -1: not doomed.
+## _land_fail would fail every tile of it (AI or gap), so skipping the search changes no pick, only diagnostics.
+static func _land_doomed(x: int, y: int, r: int, homes: Array, ai: PackedInt32Array) -> int:
+	for h: Vector2i in homes:
+		if maxi(absi(Defs.wrap_dx(x, h.x)), absi(y - h.y)) + r < LAND_PLAYER_GAP:
+			return 2
+	for i in range(0, ai.size(), 3):
+		if maxi(absi(Defs.wrap_dx(x, ai[i])), absi(y - ai[i + 1])) + r < ai[i + 2]:
+			return 1
+	return -1
+
 ## Tiles the AI clearance is short by at (x, y) (<= 0: clear of every territory and settlement).
 static func _land_short(x: int, y: int, ai: PackedInt32Array) -> int:
 	var short := -(1 << 30)
@@ -849,14 +914,24 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 ## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1), the best below-share tile or (-1, -1),
 ## its temperate count (-1 if none)].
 static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
+	# JOINBIOME: chunks this near the centre likely need their terrain too (_clear3, forest counts): there a mixed
+	# chunk's mild table comes from the full generation; farther out (mild counts only) from the biome-only path.
+	_mild_near = Vector3i(cx, cy, site_r + Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK + 1)
+	var got := _land_site_in(sim, cx, cy, site_r)
+	_mild_near = Vector3i(0, 0, -1)
+	return got
+
+static func _land_site_in(sim, cx: int, cy: int, site_r: int) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
-	var box := site_r + rad
-	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
 	var mild := Biomes.land_mild_table()
 	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
-	var sat = null
-	var tsat = null
+	if g2:
+		_mild_bind(sim.world)
+	var fch := {}   # JOINPERF: chunk key -> forest table of its terrain (this call only: terrain can change between calls)
+	var tbox := site_r + Defs.LANDING_TEMPERATE_RADIUS
+	var tsat := PackedInt32Array()   # JOINPERF: _temperate_sat's table, built (from the chunk cache) only after many counts
+	var counts := 0
 	var bad := {}
 	var first := Vector2i(-1, -1)
 	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
@@ -867,27 +942,344 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 			while ox <= r:
 				var x := posmod(cx + ox, Defs.WORLD_W)
 				var y := cy + oy
-				if not bad.has(Defs.tkey(x, y)) and (not g2 or mild[sim.world.biome(x, y)] == 1) \
+				if not bad.has(Defs.tkey(x, y)) and (not g2 or _mild_at(sim.world, x, y, mild)) \
 						and sim._clear3(x, y):
 					if first.x < 0:
 						first = Vector2i(x, y)
-					if sat == null:
-						sat = sim._forest_sat(cx, cy, box)
-					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
+					var t1 := Time.get_ticks_usec() if prof_on else 0
+					var fc := _forest_count(sim.world, fch, x, y, rad)   # JOINPERF: == _forest_sat's count; only chunks round this tile
+					if prof_on:
+						_prof("site_forest", t1)
+					if fc >= Defs.LANDING_FOREST_MIN:
 						var n := -1
+						var low := false
+						var skip := false   # JOINPERF: the share test settled below share with n <= fb_n: no flood, as the exact count gives
 						if g2:
-							if tsat == null:
-								tsat = sim._temperate_sat(cx, cy, tbox)
-							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
-						var low: bool = g2 and not sim.land_share_ok(n)
-						if not low or n > fb_n:
+							var t0 := Time.get_ticks_usec() if prof_on else 0
+							var known := false
+							if tsat.is_empty():   # JOINPERF: bounds from the chunks known without generating; exact count only if they don't settle it
+								var nb := _mild_bounds(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
+								if sim.land_share_ok(nb.x):
+									n = nb.x   # share met whatever the rest holds (n is used only below share)
+									known = true
+								elif not sim.land_share_ok(nb.y) and nb.y <= fb_n:
+									skip = true
+									known = true
+							if not known:
+								if tsat.is_empty() and counts >= LAND_MILD_TABLE_AT:   # many counts here: one table (no generation) is cheaper
+									tsat = _mild_sat(sim.world, cx - tbox, cy - tbox, 2 * tbox + 1, 2 * tbox + 1)
+								counts += 1
+								if tsat.is_empty():
+									n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
+								else:
+									n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
+							low = not skip and not sim.land_share_ok(n)
+							if prof_on:
+								_prof("site_temperate", t0)
+						if not skip and (not low or n > fb_n):
 							if floods >= LAND_FLOODS_MAX:
 								return [Vector2i(-1, -1), first, fb, fb_n]
 							floods += 1
-							if sim._open_land(x, y, bad):
+							var t0 := Time.get_ticks_usec() if prof_on else 0
+							var open: bool = sim._open_land(x, y, bad)
+							if prof_on:
+								_prof("site_open_land", t0)
+							if open:
 								if not low:
 									return [Vector2i(x, y), first, fb, fb_n]
 								fb_n = n
 								fb = Vector2i(x, y)
 				ox += 1 if r == 0 or absi(oy) == r else 2 * r
 	return [Vector2i(-1, -1), first, fb, fb_n]
+
+# --- v0.2.3 JOINPERF: exact mild-tile counts without generating uniform chunks --------------------------------
+## Mildness per chunk (cx wrapped, cy in the map) for `world`'s WorldGen: int 0/1 when every biome that chunk can
+## hold has one mildness (from the climate cells and the hotspot disc alone, the only biome sources in
+## WorldGen.generate_chunk2: luts[c], luts[24 + c], luts[48 + c] per cell c, and the disc's biome when the disc
+## box meets the chunk), else a 33 x 33 summed-area table of its generated biome bytes. The biome layer is
+## generation-only (edits never change it), so this is a pure function of the WorldGen: every peer agrees.
+static var _mild_gen: WeakRef = null
+static var _mild_chunks := {}
+## JOINBIOME (speed only, never a result): tile (x, y) and radius r of the square whose chunks _mild_chunk makes with
+## the full generation (World.biome_chunk); every other mixed chunk from World.biome_chunk_only. r < 0: all full.
+static var _mild_near := Vector3i(0, 0, -1)
+const MILD_CACHE_MAX := 16384
+const LAND_MILD_TABLE_AT := 48   # _land_site: per-tile counts (~25 chunk lookups each) before one whole table
+
+static func _mild_chunk(world, cx: int, cy: int):
+	var k: int = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+	var v = _mild_chunks.get(k)
+	if v != null:
+		return v
+	var n := Defs.CHUNK_SIZE
+	var mild := Biomes.land_mild_table()
+	var m := _mild_kind(world, cx, cy)
+	if m == 0 or m == 1:
+		v = m
+	else:
+		var b: PackedByteArray   # JOINBIOME: far chunks: mildness per tile already, from the biome-only path
+		var km := mild
+		var t0 := Time.get_ticks_usec() if prof_on else 0
+		if _mild_full(cx, cy):
+			b = world.biome_chunk(cx, cy)
+			if prof_on:
+				_prof("m_full", t0)
+		else:
+			b = world.mapped_chunk_only(cx, cy, mild)
+			km = _id_table()
+			if prof_on:
+				_prof("m_bio", t0)
+		var w := n + 1
+		var sat := PackedInt32Array()
+		sat.resize(w * w)
+		for j in range(1, w):
+			var row := 0
+			var base := (j - 1) * n
+			for i in range(1, w):
+				row += km[b[base + i - 1]]
+				sat[j * w + i] = sat[(j - 1) * w + i] + row
+		v = sat
+	if _mild_chunks.size() >= MILD_CACHE_MAX:
+		_mild_chunks.clear()
+	_mild_chunks[k] = v
+	return v
+
+static var _id256 := PackedByteArray()
+static func _id_table() -> PackedByteArray:
+	if _id256.is_empty():
+		_id256.resize(256)
+		for i in 256:
+			_id256[i] = i
+	return _id256
+
+## JOINBIOME: chunk (cx wrapped, cy) meets _mild_near's square (or there is none): make it with its terrain.
+static func _mild_full(cx: int, cy: int) -> bool:
+	var r := _mild_near.z
+	if r < 0:
+		return true
+	var n := Defs.CHUNK_SIZE
+	if cy * n > _mild_near.y + r or cy * n + n - 1 < _mild_near.y - r:
+		return false
+	var d := posmod(cx * n - (_mild_near.x - r), Defs.WORLD_W)   # chunk's west edge east of the square's west edge
+	return d <= 2 * r or d > Defs.WORLD_W - n
+
+## Mild tiles (Biomes.land_mild_table) in the square of radius `rad` round (x, y), x wrapping and y clamped
+## into the map exactly like World.biome: equals Sim._sat_count(Sim._temperate_sat(x, y, rad), rad, 0, 0, rad).
+static func _mild_count(world, x: int, y: int, rad: int) -> int:
+	_mild_bind(world)
+	var h := Defs.WORLD_H
+	var ya := y - rad
+	var yb := y + rad
+	var total := 0
+	var k0 := maxi(0, mini(yb, -1) - ya + 1)     # rows above the map read row 0
+	if k0 > 0:
+		total += k0 * _mild_rect(world, x - rad, x + rad, 0, 0)
+	var k1 := maxi(0, yb - maxi(ya, h) + 1)      # rows below it read row h - 1
+	if k1 > 0:
+		total += k1 * _mild_rect(world, x - rad, x + rad, h - 1, h - 1)
+	var ia := maxi(ya, 0)
+	var ib := mini(yb, h - 1)
+	if ia <= ib:
+		total += _mild_rect(world, x - rad, x + rad, ia, ib)
+	return total
+
+## Mild tiles in columns xa..xb (unwrapped; xb - xa < WORLD_W) and rows ya..yb (inside the map).
+static func _mild_rect(world, xa: int, xb: int, ya: int, yb: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	var w := n + 1
+	var total := 0
+	for ccy in range(ya >> 5, (yb >> 5) + 1):
+		var ly0 := maxi(ya, ccy * n) - ccy * n
+		var ly1 := mini(yb, ccy * n + n - 1) - ccy * n
+		for ccx in range(xa >> 5, (xb >> 5) + 1):
+			var lx0 := maxi(xa, ccx * n) - ccx * n
+			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
+			var v = _mild_chunk(world, posmod(ccx, Defs.WORLD_WIDTH_CHUNKS), ccy)
+			if v is int:
+				total += int(v) * (lx1 - lx0 + 1) * (ly1 - ly0 + 1)
+			else:
+				var s: PackedInt32Array = v
+				total += s[(ly1 + 1) * w + lx1 + 1] - s[ly0 * w + lx1 + 1] - s[(ly1 + 1) * w + lx0] + s[ly0 * w + lx0]
+	return total
+
+## The chunk cache belongs to one WorldGen: a different one (a new game, another world) starts it afresh.
+static func _mild_bind(world) -> void:
+	if _mild_gen == null or _mild_gen.get_ref() != world.gen:
+		_mild_chunks.clear()
+		_mild_gen = weakref(world.gen)
+
+## Sim._rect_sat(x0, y0, w, h, false)'s table (mild tiles; x wraps, rows off the map read the edge row) from the
+## chunk cache: no chunk generated unless mixed. _land_site switches to it after LAND_MILD_TABLE_AT counts.
+static func _mild_sat(world, x0: int, y0: int, w: int, h: int) -> PackedInt32Array:
+	_mild_bind(world)
+	var n := Defs.CHUNK_SIZE
+	var cw := n + 1
+	var sw := w + 1
+	var sat := PackedInt32Array()
+	sat.resize(sw * (h + 1))
+	for j in h:
+		var yy := clampi(y0 + j, 0, Defs.WORLD_H - 1)
+		var cy := yy / n
+		var ly := yy % n
+		var up := j * sw
+		var at := up + sw
+		var row := 0
+		var i := 0
+		while i < w:
+			var wx := posmod(x0 + i, Defs.WORLD_W)
+			var lx := wx % n
+			var stop := i + mini(n - lx, w - i)
+			var v = _mild_chunk(world, wx / n, cy)
+			if v is int:
+				var m: int = v
+				while i < stop:
+					row += m
+					i += 1
+					sat[at + i] = sat[up + i] + row
+			else:
+				var cs: PackedInt32Array = v
+				var r0 := ly * cw
+				var r1 := r0 + cw
+				while i < stop:
+					row += cs[r1 + lx + 1] - cs[r0 + lx + 1] - cs[r1 + lx] + cs[r0 + lx]
+					lx += 1
+					i += 1
+					sat[at + i] = sat[up + i] + row
+	return sat
+
+## JOINPERF: World.biome(x, y) is mild (y clamped like it): a uniform chunk answers without generating it.
+static func _mild_at(world, x: int, y: int, _mild: PackedByteArray) -> bool:
+	var wx := posmod(x, Defs.WORLD_W)
+	var yy := clampi(y, 0, Defs.WORLD_H - 1)
+	var n := Defs.CHUNK_SIZE
+	var v = _mild_chunk(world, wx / n, yy / n)
+	if v is int:
+		return int(v) == 1
+	var s: PackedInt32Array = v   # JOINBIOME: the tile's own cell of the chunk's table (== mild[world.biome(wx, yy)])
+	var w := n + 1
+	var lx := wx % n
+	var ly := yy % n
+	return s[(ly + 1) * w + lx + 1] - s[ly * w + lx + 1] - s[(ly + 1) * w + lx] + s[ly * w + lx] == 1
+
+## JOINPERF: Terrain FOREST tiles in the square of radius `rad` round (x, y) (x wraps; rows off the map have none, as
+## World.tile's ICE): the count Sim._sat_count(_forest_sat) gives there, from per-chunk tables of World.get_chunk
+## bytes (edits included) kept in `fch` (one _land_site call), so only the chunks round the tested tiles are made.
+static func _forest_count(world, fch: Dictionary, x: int, y: int, rad: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	var cw := n + 1
+	var ya := maxi(y - rad, 0)
+	var yb := mini(y + rad, Defs.WORLD_H - 1)
+	if ya > yb:
+		return 0
+	var xa := x - rad
+	var xb := x + rad
+	var total := 0
+	for ccy in range(ya / n, yb / n + 1):
+		var ly0 := maxi(ya, ccy * n) - ccy * n
+		var ly1 := mini(yb, ccy * n + n - 1) - ccy * n
+		for ccx in range(xa >> 5, (xb >> 5) + 1):
+			var wcx := posmod(ccx, Defs.WORLD_WIDTH_CHUNKS)
+			var k := ccy * Defs.WORLD_WIDTH_CHUNKS + wcx
+			var s = fch.get(k)
+			if s == null:
+				var c: PackedByteArray = world.get_chunk(wcx, ccy)
+				var fs := PackedInt32Array()
+				fs.resize(cw * cw)
+				for j in range(1, cw):
+					var row := 0
+					var base := (j - 1) * n
+					for i in range(1, cw):
+						if c[base + i - 1] == Defs.Terrain.FOREST:
+							row += 1
+						fs[j * cw + i] = fs[(j - 1) * cw + i] + row
+				fch[k] = fs
+				s = fs
+			var lx0 := maxi(xa, ccx * n) - ccx * n
+			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
+			var t: PackedInt32Array = s
+			total += t[(ly1 + 1) * cw + lx1 + 1] - t[ly0 * cw + lx1 + 1] - t[(ly1 + 1) * cw + lx0] + t[ly0 * cw + lx0]
+	return total
+
+## JOINPERF: 0 / 1 when every tile of chunk (cx, cy) has that mildness (from the climate cells and the hotspot disc
+## alone, as _mild_chunk), 2 when it may hold both. Never generates the chunk.
+static func _mild_kind(world, cx: int, cy: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	var mild := Biomes.land_mild_table()
+	var cl = world.gen.climate
+	var x0 := cx * n
+	var y0 := cy * n
+	var luts: PackedByteArray = cl.luts
+	var cells: PackedByteArray = cl.cell_chunk(x0, y0)
+	var seen := PackedByteArray()
+	seen.resize(256)
+	var m := -1
+	for c: int in cells:
+		if seen[c] == 1:
+			continue
+		seen[c] = 1
+		for lb: int in [luts[c], luts[24 + c], luts[48 + c]]:
+			if m < 0:
+				m = mild[lb]
+			elif mild[lb] != m:
+				m = 2
+	var sp: Array = cl.hotspot(x0, y0)
+	if not sp.is_empty() and m != 2:
+		var spx: int = sp[0]
+		var spy: int = sp[1]
+		var r: int = sp[2]
+		if not (spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1):
+			if mild[int(sp[3])] != m:
+				m = 2
+	return m
+
+## JOINPERF: bounds (lo, hi) on _mild_count(world, x, y, rad) that never generate a chunk: uniform chunks and mixed
+## ones already tabled count exactly; a mixed chunk not yet tabled counts 0 to its whole overlap. _land_site uses
+## them only where they settle the share test, so the outcome is the exact count's whatever a peer has cached.
+static func _mild_bounds(world, x: int, y: int, rad: int) -> Vector2i:
+	_mild_bind(world)
+	var h := Defs.WORLD_H
+	var ya := y - rad
+	var yb := y + rad
+	var tot := Vector2i.ZERO
+	var k0 := maxi(0, mini(yb, -1) - ya + 1)     # rows above the map read row 0
+	if k0 > 0:
+		tot += k0 * _mild_rect_bounds(world, x - rad, x + rad, 0, 0)
+	var k1 := maxi(0, yb - maxi(ya, h) + 1)      # rows below it read row h - 1
+	if k1 > 0:
+		tot += k1 * _mild_rect_bounds(world, x - rad, x + rad, h - 1, h - 1)
+	var ia := maxi(ya, 0)
+	var ib := mini(yb, h - 1)
+	if ia <= ib:
+		tot += _mild_rect_bounds(world, x - rad, x + rad, ia, ib)
+	return tot
+
+## _mild_rect's bounds (same columns and rows), generating nothing.
+static func _mild_rect_bounds(world, xa: int, xb: int, ya: int, yb: int) -> Vector2i:
+	var n := Defs.CHUNK_SIZE
+	var w := n + 1
+	var lo := 0
+	var hi := 0
+	for ccy in range(ya >> 5, (yb >> 5) + 1):
+		var ly0 := maxi(ya, ccy * n) - ccy * n
+		var ly1 := mini(yb, ccy * n + n - 1) - ccy * n
+		for ccx in range(xa >> 5, (xb >> 5) + 1):
+			var lx0 := maxi(xa, ccx * n) - ccx * n
+			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
+			var area := (lx1 - lx0 + 1) * (ly1 - ly0 + 1)
+			var wcx := posmod(ccx, Defs.WORLD_WIDTH_CHUNKS)
+			var v = _mild_chunks.get(ccy * Defs.WORLD_WIDTH_CHUNKS + wcx)
+			if v == null:
+				var m := _mild_kind(world, wcx, ccy)
+				if m != 0 and m != 1:
+					hi += area
+					continue
+				v = _mild_chunk(world, wcx, ccy)   # uniform: cached as its int, nothing generated
+			if v is int:
+				lo += int(v) * area
+				hi += int(v) * area
+			else:
+				var sat: PackedInt32Array = v
+				var c := sat[(ly1 + 1) * w + lx1 + 1] - sat[ly0 * w + lx1 + 1] - sat[(ly1 + 1) * w + lx0] + sat[ly0 * w + lx0]
+				lo += c
+				hi += c
+	return Vector2i(lo, hi)
