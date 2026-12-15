@@ -1185,8 +1185,9 @@ func econ_pass() -> void:
 			"exchange": await e_exchange()
 			"officials": await e_officials()
 			"news": await e_news()
+			"freight": await e_freight()
 	# extra pages any other lane added
-	var known_ids := ["overview", "levers", "contracts", "business", "exchange", "officials", "news"]
+	var known_ids := ["overview", "levers", "contracts", "business", "exchange", "officials", "news", "freight"]
 	for p in es.PAGES:
 		if not known_ids.has(String(p[0])):
 			row("UNCLEAR", "econ " + String(p[0]), "page", "covered", "new page not in this harness: shot + layout only")
@@ -1823,6 +1824,129 @@ func _gov_shares(fid: int) -> int:
 		if int(r.get("fid", -1)) == fid:
 			return int(r.get("gov_shares", 0))
 	return -1
+
+## Lane v023-freightui: the Freight page. Empty state first (no carriers or lines in real play yet: round 3 wires the
+## routes), then the cap stepper + Apply, the loss-cover toggle, then hook 6 (one carrier with a barge line and one town
+## barge line, sim side) so Buy out and Sell can be pressed. Every check reads the sim (econ.freight) AND the page.
+func e_freight() -> void:
+	var pg = main.econ_screen.pages.freight
+	var e = main.econ_screen.source.econ()
+	var fr = e.freight
+	var snap := _snap()
+	var sf: Dictionary = snap.get("freight", {})
+	var nat := int((snap.get("market", {}) as Dictionary).get("price", [])[DE.FREIGHT])
+	# Price line = the sim's national freight price
+	var want_p := "Freight %s a slot" % EUI.money(snap, nat)
+	check(txt(pg, "FreightPrice") == want_p, "econ freight", "Price", "'%s'" % want_p, "'%s'" % txt(pg, "FreightPrice"))
+	# Empty state: honest notes while the sim has no companies / lines
+	var n_co: int = fr.co_st.size()
+	var n_ln: int = fr.ln_co.size()
+	var nc = fnd(pg, "NoCarriers")
+	var nl = fnd(pg, "NoLines")
+	check(nc != null and nl != null and nc.is_visible_in_tree() == (n_co == 0) and nl.is_visible_in_tree() == (n_ln == 0),
+		"econ freight", "Empty notes", "shown exactly when the sim has no carriers (%d) / lines (%d)" % [n_co, n_ln],
+		"NoCarriers %s, NoLines %s" % [str(nc.is_visible_in_tree()) if nc != null else "missing",
+		str(nl.is_visible_in_tree()) if nl != null else "missing"], await shot("freight_empty"))
+	# Cap: the first + from off starts at today's price (rounded down to a step); Apply sets the sim's cap
+	var r := lever_row(pg, "freight_cap")
+	if r.step == null:
+		row("FAIL", "econ freight", "Cap stepper", "Step_freight_cap", "missing")
+		return
+	var c0: int = fr.cap
+	var why := press(r.plus)
+	await _frames(2)
+	var shown_v := int(r.step.value)
+	var step: int = pg.CAP_STEP
+	var want_v: int = c0 + step if c0 > 0 else mini(maxi(step, nat / step * step), int(pg.CAP_HI))
+	check(why == "" and shown_v == want_v, "econ freight", "Cap +", "stepper %d -> %d (%s)" % [c0, want_v,
+		"first + starts at today's price" if c0 == 0 else "one step"], "%s stepper %d, state '%s'" % [why, shown_v,
+		txt(pg, "CapState")])
+	var why2 := press(r.apply)
+	await ff(4)
+	var c1: int = fr.cap
+	check(why2 == "" and c1 == shown_v and int((_snap().get("freight", {}) as Dictionary).get("cap", -1)) == c1, "econ freight",
+		"Cap Apply", "sim cap %d -> %d, snapshot follows" % [c0, shown_v], "%s sim cap %d, status '%s'" % [why2, c1,
+		_short(String(main.econ_screen.status_label.text))])
+	snap = _snap()
+	sf = snap.get("freight", {})
+	var nat1 := int((snap.get("market", {}) as Dictionary).get("price", [])[DE.FREIGHT])
+	var want_st := "No cap" if c1 <= 0 else ("Binding" if bool(sf.get("binding", false)) else
+		("Holds the price" if c1 <= nat1 else "Not binding"))
+	check(txt(pg, "CapState") == want_st and int(r.step.value) == c1, "econ freight", "Cap state",
+		"'%s' (cap %d, price %d, binding %s), stepper keeps the sim value" % [want_st, c1, nat1, str(sf.get("binding", false))],
+		"'%s', stepper %d" % [txt(pg, "CapState"), int(r.step.value)], await shot("freight_cap"))
+	# Minus + Apply: one step down
+	var why3 := press(r.minus)
+	await _frames(2)
+	var why4 := press(r.apply)
+	await ff(4)
+	check(why3 == "" and why4 == "" and int(fr.cap) == maxi(0, c1 - step), "econ freight", "Cap - / Apply",
+		"sim cap %d -> %d" % [c1, maxi(0, c1 - step)], "%s%s sim cap %d" % [why3, why4, int(fr.cap)])
+	# Loss cover: on, then off again
+	for want_on in [true, false]:
+		var cb = fnd(pg, "Cover_freight")
+		var w := press(cb)
+		await ff(4)
+		var on: bool = fr.cover
+		check(w == "" and on == want_on and String(cb.text) == ("Loss cover: on" if on else "Loss cover: off") and
+			bool(cb.button_pressed) == on, "econ freight", "Loss cover", "sim cover -> %s, button text follows" % str(want_on),
+			"%s cover=%s text '%s'" % [w, str(on), String(cb.text) if cb != null else "missing"])
+	# Hook 6: a carrier (barge, its founding cash from the richest households) with one line, and one town barge line
+	var co: int = fr.found(0)
+	var ln_c := -1
+	if co >= 0:
+		ln_c = fr.add_line(co, 0, 2, 12, true)
+	var ln_t: int = fr.add_line(-1, 0, 2, 12, true)
+	e._snap_dirty = true
+	print("GOVQA freight hook: company %d, its line %d, town line %d" % [co, ln_c, ln_t])
+	await ff(4)
+	if co < 0 or ln_c < 0 or ln_t < 0:
+		row("SKIP", "econ freight", "Buy out / Sell", "a carrier and a town line", "hook refused: company %d line %d town %d" % [
+			co, ln_c, ln_t], await shot("freight_hook"))
+		return
+	var crow = fnd(pg, "Carrier_%d" % co)
+	var lrow = fnd(pg, "Line_%d" % ln_c)
+	var cname: String = fr.company_name(co)
+	var ccell := String(crow.get_child(0).text) if crow != null else "missing"
+	var lowner := String(lrow.get_child(1).text) if lrow != null else "missing"
+	check(crow != null and crow.is_visible_in_tree() and ccell == cname and lowner == cname and
+		not fnd(pg, "NoCarriers").is_visible_in_tree(), "econ freight", "Carrier row",
+		"'%s' listed, its line run by it" % cname, "row '%s', line run by '%s'" % [ccell, lowner], await shot("freight_carrier"))
+	var trow = fnd(pg, "Line_%d" % ln_t)
+	check(trow != null and String(trow.get_child(1).text) == "The town", "econ freight", "Town line row", "run by 'The town'",
+		"'%s'" % (String(trow.get_child(1).text) if trow != null else "missing"))
+	# Buy out: the company closes, its line becomes a town line, the treasury pays fair value + 20 %
+	var gov0: int = e.ledger.bal(DE.ACC_GOV)
+	var why5 := press(fnd(pg, "BuyOut_%d" % co))
+	await ff(4)
+	var gone: bool = int(fr.co_st[co]) == fr.CO_GONE
+	var lco: int = fr.ln_co[ln_c]
+	crow = fnd(pg, "Carrier_%d" % co)
+	lrow = fnd(pg, "Line_%d" % ln_c)
+	var bo = fnd(pg, "BuyOut_%d" % co)
+	check(why5 == "" and gone and lco == -1 and crow != null and String(crow.get_child(5).text) == "closed" and bo != null and
+		not bo.is_visible_in_tree() and lrow != null and String(lrow.get_child(1).text) == "The town", "econ freight", "Buy out",
+		"company closed, its line a town line; row says closed, button gone", "%s gone=%s line co %d, treasury %+d, row '%s', line '%s', status '%s'" % [
+		why5, str(gone), lco, e.ledger.bal(DE.ACC_GOV) - gov0, String(crow.get_child(5).text) if crow != null else "missing",
+		String(lrow.get_child(1).text) if lrow != null else "missing", _short(String(main.econ_screen.status_label.text))],
+		await shot("freight_bought"))
+	# Sell the town line: a new family company takes it over
+	var n0: int = fr.co_st.size()
+	var why6 := press(fnd(pg, "Sell_%d" % ln_t))
+	await ff(4)
+	var nco: int = fr.ln_co[ln_t]
+	trow = fnd(pg, "Line_%d" % ln_t)
+	var new_name: String = fr.company_name(nco) if nco >= 0 else ""
+	var nrow = fnd(pg, "Carrier_%d" % nco) if nco >= 0 else null
+	if why6 == "" and nco < 0 and toast_now().contains("afford"):
+		row("NOEFFECT", "econ freight", "Sell", "a new carrier runs the line", "the sim refused: '%s'" % _short(toast_now()))
+		return
+	check(why6 == "" and nco >= n0 and int(fr.co_st[nco]) == fr.CO_ACTIVE and trow != null and
+		String(trow.get_child(1).text) == new_name and nrow != null and nrow.is_visible_in_tree(), "econ freight", "Sell",
+		"a new carrier runs the line; both rows say so", "%s line co %d '%s', line row '%s', status '%s'" % [why6, nco, new_name,
+		String(trow.get_child(1).text) if trow != null else "missing", _short(String(main.econ_screen.status_label.text))],
+		await shot("freight_sold"))
+	layout("econ freight seeded", pg, main.econ_screen.panel)
 
 func e_news() -> void:
 	var pg = main.econ_screen.pages.news

@@ -30,7 +30,7 @@ func test_freight_market_tables_and_refusals(t) -> void:
 	t.check(DE.GOOD_IDS[DE.G_V1 - 1] == "leisure" and DE.GOOD_IDS[DE.G_V1 - 2] == "retail", "appended after retail and leisure")
 	t.check(DE.GOOD_SERVICE[DE.FREIGHT] and int(DE.GOOD_CHAIN[DE.FREIGHT]) == 3, "freight is a service (cannot be stored)")
 	t.check(DE.FREIGHT_SLOT == 20, "a slot is 20 crates")
-	t.check(not DE.good_shown(DE.FREIGHT) and DE.good_shown(0) and DE.good_shown(DE.FREIGHT - 1), "freight hidden on screens this round")
+	t.check(DE.good_shown(DE.FREIGHT) == DE.FREIGHT_SHOWN and DE.good_shown(0) and DE.good_shown(DE.FREIGHT - 1), "freight shown on screens exactly when DE.FREIGHT_SHOWN")
 	var r := _new_econ()
 	var e = r[0]
 	t.check(r[2] == "", "charter ok (%s)" % r[2])
