@@ -16,6 +16,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 class Errs extends Logger:
 	var count := 0
@@ -42,6 +43,9 @@ var _sb := 0           # a public storage (Owen lists it)
 var _fb := 0           # family A's own storage
 var _fa := 0           # family A (owner)
 var _fr := 0           # family B (renter)
+var _stock0: Array = []   # polish3: the stock before the STORAGE FULL sweep (put back after)
+var _size_i := 0
+const P3_SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(1024, 600), Vector2i(393, 852), Vector2i(320, 568)]
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -191,6 +195,71 @@ func _setup() -> void:
 		st.leased_by(_fr) if _fr > 0 else 0, _fb, st.let_of(_fb)])
 	_row("ledger", c.check_ledger() == "", c.check_ledger())
 
+## v0.2.3 polish3: one window size with the Build list open (scrolled) and storage full: the STORAGE FULL banner
+## never covers the list (or any open left/right side panel), the list's rows are clipped below its BUILD header
+## (and its seam), and the goal cards / "Goals" button keep clear of the list. A shot per size.
+func _p3_checks(want: Vector2i) -> void:
+	var sz := "%dx%d" % [want.x, want.y]
+	var vs: Vector2 = root.get_visible_rect().size
+	_row("p3_window_%s" % sz, Vector2i(vs) == want, "view %s" % vs)
+	var bm = main.build_mode
+	var hs = main.hud_survival
+	var dr: Rect2 = bm.dock.get_global_rect() if bm != null and bm.active and bm.dock.is_visible_in_tree() else Rect2()
+	var br: Rect2 = hs.banner_rect()
+	_row("p3_list_open_%s" % sz, dr.has_area(), "dock %s" % dr)
+	var hit := br.intersects(dr)
+	var on_screen := br.position.x >= -0.5 and br.end.x <= vs.x + 0.5
+	for r: Rect2 in main.hud_colony.side_rects():
+		if r.has_area() and br.intersects(r):
+			hit = true
+	_row("p3_banner_clear_of_list_%s" % sz, br.has_area() and dr.has_area() and not hit and on_screen,
+		"banner %s dock %s view %s" % [br, dr, vs])
+	var title: Control = bm.dock.find_child("Title", true, false)
+	var seam: Control = bm.dock.find_child("HeaderSeam", true, false)
+	var sc: ScrollContainer = bm.dock.find_child("DockScroll", true, false)
+	var head_end := 0.0
+	for n in [title, seam]:
+		if n != null and n.is_visible_in_tree():
+			head_end = maxf(head_end, n.get_global_rect().end.y)
+	var sr: Rect2 = sc.get_global_rect() if sc != null else Rect2()
+	_row("p3_list_clipped_below_header_%s" % sz, sc != null and sc.clip_contents and seam != null
+		and seam.is_visible_in_tree() and sr.position.y >= head_end - 0.5, "scroll %s header end %.1f scrolled %d"
+		% [sr, head_end, sc.scroll_vertical if sc != null else -1])
+	var a = main.get_node_or_null("Alerts")
+	var gu = a.goal_ui if a != null else null
+	var gr: Rect2 = gu.placed if gu != null and gu.get("shown") != "" else Rect2()
+	_row("p3_goals_clear_of_list_%s" % sz, not (gr.has_area() and gr.intersects(dr)),
+		"goals %s (%s) dock %s" % [gr, gu.get("shown") if gu != null else "none", dr])
+	_shot("p3_build_full_%s" % sz)
+	if dr.has_area():
+		_crop("p3_build_header_%s" % sz, Rect2(dr.position, Vector2(dr.size.x, minf(dr.size.y, 90.0
+			* GameTheme.ui_scale))), 2)
+
+## A real key press (down + up) through Input, as a keyboard would send it.
+func _key(k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.keycode = k
+		e.pressed = down
+		Input.parse_input_event(e)
+
+## Real mouse-wheel notches (down) at a screen point.
+func _wheel(at: Vector2, n: int) -> void:
+	var m := InputEventMouseMotion.new()
+	m.position = at
+	m.global_position = at
+	Input.parse_input_event(m)
+	for i in n:
+		for down in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			e.position = at
+			e.global_position = at
+			e.pressed = down
+			e.factor = 1.0
+			Input.parse_input_event(e)
+
 func _process(d: float) -> bool:
 	_t += d
 	var s = main.sim
@@ -295,6 +364,46 @@ func _process(d: float) -> bool:
 		_row("public_sign_down", not _sign_on(_sb), "")
 		_row("family_still_listed", st != null and st.listed(_fb), "")
 		_crop("06_public_unlisted_again_panel", _panel_rect())
+		_step = 20 if tag == "1280x720" else 99   # v0.2.3 polish3: the build list + STORAGE FULL sweep (one run)
+		_t = 0.0
+	elif _step == 20 and _t > 1.2:
+		# v0.2.3 polish3: storage full (set up, like the rest of this file's world) and the Build list opened by its
+		# REAL key (1: main's menu bar), then scrolled by the REAL wheel over the list.
+		var c = main.my_colony()
+		_stock0 = c.stock.duplicate()
+		var free: int = c.storage_free()
+		if free > 0:
+			c.stock[0] += free
+		_key(KEY_1)
+		_step = 21
+		_t = 0.0
+	elif _step == 21 and _t > 1.2:
+		var bm = main.build_mode
+		_row("p3_build_list_open_by_key", bm != null and bm.active and bm.dock.is_visible_in_tree(),
+			"active %s" % (bm.active if bm != null else null))
+		_row("p3_storage_full_banner_shows", main.hud_survival.banner_rect().has_area(), "free %d"
+			% int(main.my_colony().storage_free()))
+		var sc: Control = bm.dock.find_child("DockScroll", true, false) if bm != null else null
+		if sc != null:
+			_wheel(sc.get_global_rect().get_center(), 6)
+		_size_i = 0
+		_step = 22
+		_t = 0.0
+	elif _step == 22:
+		var want: Vector2i = P3_SIZES[_size_i]
+		root.get_window().size = want
+		_step = 23
+		_t = 0.0
+	elif _step == 23 and _t > 1.5:
+		_p3_checks(P3_SIZES[_size_i])
+		_size_i += 1
+		_step = 22 if _size_i < P3_SIZES.size() else 24
+		_t = 0.0
+	elif _step == 24:
+		root.get_window().size = Vector2i(1280, 720)
+		var c = main.my_colony()
+		for i in _stock0.size():
+			c.stock[i] = _stock0[i]
 		_step = 99
 		_t = 0.0
 	elif _step == 99 and _t > 0.3:

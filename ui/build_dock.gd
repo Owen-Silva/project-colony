@@ -81,10 +81,18 @@ func _init() -> void:
 	_cit_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cit_note.visible = false
 	col.add_child(_cit_note)
+	# v0.2.3 polish3: a 1 art px seam closes the header; the list scrolls (and clips) below it. Without it a row scrolled
+	# half out read as drawn under the big "BUILD" title (polish2-build-list-1280: "Research Power first" cut under it).
+	var seam := HSeparator.new()
+	seam.name = "HeaderSeam"
+	GameTheme.set_sep(seam, 1)
+	seam.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(seam)
 	scroll = ScrollContainer.new()
 	scroll.name = "DockScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL

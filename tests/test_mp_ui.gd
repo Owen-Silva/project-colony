@@ -308,8 +308,9 @@ func scene_test_console_client_refused(t) -> void:
 ## Lane mp-quit-polish-hud: a session with a status line (net/session.gd place_line); records where the HUD put it.
 class FakeLineSession extends FakeSession:
 	var placed: Array = []
-	func place_line(y: float, font_px: int, outline_px: int) -> float:
-		placed.append([y, font_px, outline_px])
+	func place_line(y: float, font_px: int, outline_px: int, chip_box: StyleBox = null, ink := Color(0, 0, 0, 0),
+			font: Font = null, cx := -1.0) -> float:
+		placed.append([y, font_px, outline_px, chip_box, cx])
 		return 20.0
 
 ## The session's status line goes just under the resource bar (here: no colony HUD, so the top), scaled to the UI;
@@ -328,7 +329,12 @@ func scene_test_hud_session_line_under_bar(t) -> void:
 	hud.bind_session(s)
 	t.check(not s.placed.is_empty(), "following a session places its line")
 	var last: Array = s.placed[s.placed.size() - 1]
-	t.check(is_equal_approx(float(last[0]), 2.0 * k) and int(last[1]) == 8 * k, "line under the bar, scaled: %s" % [last])
+	# v0.2.3 polish3: the line is one of the HUD's chips now, in the theme's tooltip font size (8 * k without one)
+	var th: Theme = GameTheme.get_theme()
+	var want_fs: int = th.get_font_size(&"font_size", &"TooltipLabel") if th != null \
+		and th.has_font_size(&"font_size", &"TooltipLabel") else 8 * k
+	t.check(is_equal_approx(float(last[0]), 2.0 * k) and int(last[1]) == want_fs and int(last[2]) == 0,
+		"line under the bar, scaled, no outline: %s" % [last])
 	t.check(is_equal_approx(hud._bars().x, 2.0 * k + 20.0), "the strip counts as top HUD: %s" % hud._bars().x)
 	var n := s.placed.size()
 	for i in 30:

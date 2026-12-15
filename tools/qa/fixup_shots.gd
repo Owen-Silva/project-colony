@@ -247,8 +247,19 @@ func _step_town() -> void:
 		check("5c hosting line shows", ok, "'%s'" % l.text)
 		check("5c hosting line sits under the resource strip", top.has_area() and r.position.y >= top.end.y - 0.5
 			and not r.intersects(top), "line %s strip %s" % [str(r), str(top)])
-		check("5c hosting line is centred", absf(r.get_center().x - vw * 0.5) <= 2.0,
-			"centre %.1f of %.1f" % [r.get_center().x, vw])
+		# v0.2.3 polish3: the line is a chip centred under the resource bar (slid aside only to clear a HUD control)
+		var clear := true
+		for o in main.hud.session_line_avoid():
+			if (o as Rect2).has_area() and r.intersects(o):
+				clear = false
+		var centred := absf(r.get_center().x - top.get_center().x) <= 2.0
+		var dodged := r.position.y > top.end.y + r.size.y
+		var mid := Rect2(Vector2(top.get_center().x - r.size.x * 0.5, r.position.y), r.size)
+		for o in main.hud.session_line_avoid():
+			if (o as Rect2).has_area() and mid.intersects(o):
+				dodged = true
+		check("5c hosting line is centred under the resource bar", clear and (centred or dodged),
+			"line %s bar centre %.1f of %.1f" % [str(r), top.get_center().x, vw])
 		await shot("hosting_line_strip")
 		# Lane v021-names: STORAGE FULL while hosting starts below the "Hosting: invite code" chip, not over it.
 		var stock0: Array = _fill_storage(c)

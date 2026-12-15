@@ -196,7 +196,11 @@ func _ready() -> void:
 ## Lane mp-quit-polish-hud: the HUD puts the status line just under its resource bar (at y=6 it drew over the bar's
 ## first row) and sizes it to the UI scale: centred across the screen, top edge at `y` (screen px). Called on follow /
 ## resize / the bar changing height only, never per frame. Returns the line's height in px (0 = no line: headless).
-func place_line(y: float, font_px: int, outline_px: int) -> float:
+## v0.2.3 polish3: with `chip_box` (the HUD's opaque parchment GameTooltip box, like its Letters / "N/6 online" chips), `ink`
+## and `font` the line is drawn as one of the HUD's own chips (it read through the translucent strip over speech
+## bubbles); `cx` >= 0 centres it there (the resource bar's middle) instead of the screen's. Returns the chip's height.
+func place_line(y: float, font_px: int, outline_px: int, chip_box: StyleBox = null, ink := Color(0, 0, 0, 0),
+		font: Font = null, cx := -1.0) -> float:
 	if _label == null:
 		return 0.0
 	_label.custom_minimum_size = Vector2.ZERO
@@ -214,14 +218,32 @@ func place_line(y: float, font_px: int, outline_px: int) -> float:
 	_label.add_theme_font_size_override("font_size", font_px)
 	_label.add_theme_constant_override("outline_size", outline_px)
 	var pad := maxf(2.0, font_px * 0.25)
-	var chip := StyleBoxFlat.new()
-	chip.bg_color = Color(0.08, 0.06, 0.1, 0.62)
-	chip.set_corner_radius_all(int(pad))
-	chip.content_margin_left = pad * 2.0
-	chip.content_margin_right = pad * 2.0
-	chip.content_margin_top = pad * 0.5
-	chip.content_margin_bottom = pad * 0.5
+	var chip: StyleBox
+	if chip_box != null:
+		chip = chip_box.duplicate()
+		chip.content_margin_left = pad * 2.0
+		chip.content_margin_right = pad * 2.0
+		chip.content_margin_top = pad * 0.5
+		chip.content_margin_bottom = pad * 0.5
+		_label.add_theme_color_override("font_color", ink)
+		_label.add_theme_constant_override("outline_size", 0)
+		if font != null:
+			_label.add_theme_font_override("font", font)
+	else:
+		var flat := StyleBoxFlat.new()
+		flat.bg_color = Color(0.08, 0.06, 0.1, 0.62)
+		flat.set_corner_radius_all(int(pad))
+		flat.content_margin_left = pad * 2.0
+		flat.content_margin_right = pad * 2.0
+		flat.content_margin_top = pad * 0.5
+		flat.content_margin_bottom = pad * 0.5
+		chip = flat
 	_label.add_theme_stylebox_override("normal", chip)
+	if cx >= 0.0 and _label.is_inside_tree():   # still centred (grows both ways) as its words change: a fractional anchor
+		var view_w := _label.get_viewport_rect().size.x
+		if view_w > 0.0:
+			_label.anchor_left = clampf(floorf(cx) / view_w, 0.0, 1.0)
+			_label.anchor_right = _label.anchor_left
 	_label.visible = _label.text != ""
 	_label.reset_size()
 	return float(_label.get_line_height()) + pad

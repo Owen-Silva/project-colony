@@ -473,6 +473,12 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 		var t: Rect2 = main.hud.toast_box.get_global_rect()
 		if t.has_area() and _cols_meet(t, span):
 			top = maxf(top, t.end.y + GAP * k)
+	# v0.2.3 polish3: under the MP hosting chip where they meet (393 wide: the chip, dropped under the minimap, sat
+	# over "Daily bread"). Single player has no chip (empty rect): nothing changes there.
+	if "hud" in main and main.hud != null and main.hud.has_method("session_chip_rect"):
+		var sc: Rect2 = main.hud.session_chip_rect()
+		if sc.has_area() and _cols_meet(sc, span):
+			top = maxf(top, sc.end.y + GAP * k)
 	for r: Rect2 in sides + map_rects():
 		if r.has_area() and _cols_meet(r, span) and r.end.y > top and r.position.y < bottom:
 			if r.get_center().y > (top + bottom) * 0.5:

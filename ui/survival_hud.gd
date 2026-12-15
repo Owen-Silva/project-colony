@@ -50,6 +50,7 @@ var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click
 var _help_bar := Rect2()          # polish-1210: the resource bar rect the Controls card was last placed against
 var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
 const BANNER_MIN_W := 150         # art px: the narrowest the banner text wraps to before it gives up and centres
+const BANNER_NARROW_W := 70       # art px: the same with a panel open beside it (polish3: never centred over the panel)
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
@@ -580,25 +581,53 @@ func _place_banner(force: bool) -> void:
 	var view_w: float = inputs[0]
 	var top: float = inputs[1]
 	var offs: Array = inputs[2]
-	_banner_wrap(0.0)
+	var dock := build_dock_rect()
+	# v0.2.3 polish3: a narrow window with a side panel open (the build list at 320 wide) leaves less than
+	# BANNER_MIN_W: the banner wraps to what is left (down to BANNER_NARROW_W) rather than centring over the panel.
+	var min_w := BANNER_NARROW_W if dock.has_area() else BANNER_MIN_W
+	var x := _fit_banner(offs, top, view_w, min_w * k)
+	if x < 0.0 and dock.has_area():
+		# Still no room beside the build list (393 / 320 wide with a building panel open on the right): drop below the
+		# rects that share its line right of the list, then try again; last resort, hug the list's right edge. Never
+		# centre over the open list.
+		var below := top
+		for r: Rect2 in offs:
+			if r != dock and r.end.x > dock.end.x and r.position.y < top + banner.size.y + 2.0 * k and r.end.y > top:
+				below = maxf(below, r.end.y + 3.0 * k)
+		if below > top:
+			top = below
+			x = _fit_banner(offs, top, view_w, min_w * k)
+		if x < 0.0:
+			x = dock.end.x + 2.0 * k
+			_banner_wrap(maxf(view_w - 4.0 * k - x - (banner.get_combined_minimum_size().x - banner_label.get_combined_minimum_size().x), 1.0))
 	var sz := banner.get_combined_minimum_size()
-	var x := -1.0
-	if not offs.is_empty():
-		x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
-		if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
-			var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
-			var pad := sz.x - banner_label.get_combined_minimum_size().x
-			if span.y - span.x >= BANNER_MIN_W * k:
-				_banner_wrap(span.y - span.x - pad)
-				sz = banner.get_combined_minimum_size()
-				x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
-				if x < 0.0:
-					x = span.x
 	if x < 0.0:
 		x = floorf((view_w - sz.x) * 0.5)
 	banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	banner.position = Vector2(floorf(x), top)
 	banner.size = sz
+
+## Left x for the banner on the line at `top` clear of `offs` (text wrapped to the widest free stretch when none
+## fits on one line and that stretch is at least `min_px` wide); -1 when nothing fits. Leaves the label wrapped as placed.
+func _fit_banner(offs: Array, top: float, view_w: float, min_px: float) -> float:
+	var k := float(GameTheme.ui_scale)
+	_banner_wrap(0.0)
+	var sz := banner.get_combined_minimum_size()
+	if offs.is_empty():
+		return -1.0
+	var x := banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+	if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
+		var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
+		var pad := sz.x - banner_label.get_combined_minimum_size().x
+		if span.y - span.x >= min_px:
+			_banner_wrap(span.y - span.x - pad)
+			sz = banner.get_combined_minimum_size()
+			x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
+			if x < 0.0:
+				x = span.x
+		else:
+			_banner_wrap(0.0)
+	return x
 
 ## [view width, top of the banner's line, the rects it keeps clear of], compared to skip re-placing when unchanged.
 func _banner_inputs() -> Array:
@@ -609,6 +638,11 @@ func _banner_inputs() -> Array:
 	var h := help_rect()
 	if h.has_area():
 		offs.append(h)
+	# v0.2.3 polish3: Build mode's docked picker (the left column, while the mode is on): at 1280x720 the banner sat
+	# centred over the top of the open build list. It now keeps clear of the dock like of the right column.
+	var dr := build_dock_rect()
+	if dr.has_area():
+		offs.append(dr)
 	var hc = get_parent().get("hud_colony") if get_parent() != null else null
 	if hc != null and is_instance_valid(hc):
 		if hc.has_method("top_rect"):
@@ -637,6 +671,15 @@ func _banner_inputs() -> Array:
 			if gr.has_area():
 				offs.append(gr)
 	return [view_w, top, offs]
+
+## Build mode's docked picker on screen (empty while Build mode is off or the dock hidden).
+func build_dock_rect() -> Rect2:
+	var bm = get_parent().get("build_mode") if get_parent() != null else null
+	if bm != null and is_instance_valid(bm) and bm.get("active") == true:
+		var dk = bm.get("dock")
+		if dk is Control and is_instance_valid(dk) and (dk as Control).is_visible_in_tree():
+			return (dk as Control).get_global_rect()
+	return Rect2()
 
 ## The banner text on one line per sentence (w <= 0), or wrapped to w screen px.
 func _banner_wrap(w: float) -> void:
