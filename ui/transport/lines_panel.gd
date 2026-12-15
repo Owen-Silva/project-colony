@@ -1,5 +1,5 @@
 extends CanvasLayer
-## v0.2.3 lane v023-j1: the Boat lines window. Opened from a finished port's building panel ("Lines" in the Port row,
+## v0.2.3 lane v023-j1: the Boat lines window (smallfix: titled by what it shows, see title_for). Opened from a finished port's building panel ("Lines" in the Port row,
 ## see Row below and ui/colony_hud.gd). Visual only: it reads the sim and sends Commands.line / Commands.line_del
 ## through `command` (main._enqueue_ui_command); the sim decides.
 ##   From / To      two of my ports (names: kind + number among my ports of that kind, sorted by port id)
@@ -276,6 +276,7 @@ func _ports_changed(from_changed: bool) -> void:
 		if vkinds.size() > 0:
 			v_pick.select(maxi(at, 0))
 		_vessel_changed()
+		_retitle()
 	var a_n := port_label(sim, int(pa.get("id", 0))) if not pa.is_empty() else "A"
 	var b_n := port_label(sim, int(pb.get("id", 0))) if not pb.is_empty() else "B"
 	var sel := maxi(dir_pick.selected, 0)
@@ -285,6 +286,27 @@ func _ports_changed(from_changed: bool) -> void:
 	dir_pick.add_item("%s to %s" % [b_n, a_n], 2)
 	dir_pick.select(sel)
 	_restate()
+
+## smallfix: the window's title for the vessel kinds it shows (the listed lines' and the From port's): all planes
+## "Flight routes", all boats "Boat lines", both "Transport lines" (none yet: "Boat lines", the old title).
+static func title_for(kinds: Array) -> String:
+	var air := 0
+	var water := 0
+	for vk in kinds:
+		if bool(DT.vdef(int(vk)).get("air", false)):
+			air += 1
+		else:
+			water += 1
+	if air > 0 and water > 0:
+		return "Transport lines"
+	return "Flight routes" if air > 0 else "Boat lines"
+
+func _retitle() -> void:
+	var kinds: Array = vkinds.duplicate()
+	if sim != null and sim.transport != null:
+		for l in sim.transport.lines_of(pid):
+			kinds.append(int(l.v))
+	title.text = title_for(kinds)
 
 func _vessel_changed() -> void:
 	var vk := vkind()
@@ -549,6 +571,7 @@ func _refresh_list() -> void:
 		else:
 			lab.remove_theme_color_override("font_color")
 	list_scroll.visible = want > 0
+	_retitle()
 
 # --- the hook in the building panel ---------------------------------------------------------------------------------
 

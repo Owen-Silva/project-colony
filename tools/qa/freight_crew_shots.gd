@@ -205,6 +205,9 @@ func _close_lines() -> void:
 func _check_wait() -> void:
 	check(_has_text(lines_win, "Waiting for crew: 0 of 2"), "Lines window says the plane waits for crew",
 		" / ".join(_texts(lines_win).filter(func(x): return String(x).contains("crew"))))
+	# smallfix: two airports and a cargo plane line: the window is titled for planes, not boats.
+	check(lines_win != null and lines_win.title.text == "Flight routes", "Lines window over airports is titled Flight routes",
+		"'%s'" % (lines_win.title.text if lines_win != null else "<none>"))
 
 ## Free one grown-up: one held idle, else one taken off the camp crew (the Government screen's crew -, cit_set_gov);
 ## QA hook. The plane's next try hires them.
