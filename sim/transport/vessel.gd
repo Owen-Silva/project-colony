@@ -177,10 +177,11 @@ static func cap_of(v: Dictionary) -> int:
 	return int(DT.vdef(int(v.kind)).get("cap", 0))
 
 # --- Freight manifest (v0.2.3 lane v023-freight1, round 1: the record only; nothing books yet) -----------------------
-## A trip's booked slots, flat [payer, res, crates] triples under "mf" (payer = the econ ledger account that booked).
-## ABSENT when empty, so a vessel that never carried freight saves and hashes exactly as before. Cleared when the trip
-## ends (transport._after_unload); a turned-back trip keeps it. Round 2 bills, refunds and books through this.
-const MF_W := 3
+## A trip's booked slots, flat [payer, res, crates, booking] entries under "mf" (payer = the econ ledger account that
+## booked, booking = its econ freight booking id, -1 = none). ABSENT when empty, so a vessel that never carried freight
+## saves and hashes exactly as before. Round 3 (transport.gd): booked at departure, delivered when the trip ends
+## (_after_unload), refunded when the vessel is lost or turned back to the port it left; then cleared.
+const MF_W := 4
 
 static func manifest(v: Dictionary) -> Array:
 	return v.get("mf", [])
@@ -201,9 +202,9 @@ static func manifest_slots(v: Dictionary) -> int:
 static func slots_free(v: Dictionary) -> int:
 	return maxi(0, DT.slot_cap(int(v.kind)) - manifest_slots(v))
 
-## Book `crates` of res for payer on this trip. False (nothing changes) when sailing, the good is not one this vessel
+## Book `crates` of res for payer on this trip (bk = the econ booking id). False (nothing changes) when sailing, the good is not one this vessel
 ## carries (planes: light goods only), or the slots do not fit.
-static func book(v: Dictionary, payer: int, res: int, crates: int) -> bool:
+static func book(v: Dictionary, payer: int, res: int, crates: int, bk: int = -1) -> bool:
 	if crates <= 0 or res < 0 or res >= Defs.RES_COUNT or int(v.st) == ST_SAILING:
 		return false
 	if bool(DT.vdef(int(v.kind)).get("light_only", false)) and not DT.is_light(res):
@@ -211,9 +212,18 @@ static func book(v: Dictionary, payer: int, res: int, crates: int) -> bool:
 	if slots_for(crates) > slots_free(v):
 		return false
 	var mf: Array = manifest(v).duplicate()
-	mf.append_array([payer, res, crates])
+	mf.append_array([payer, res, crates, bk])
 	v["mf"] = mf
 	return true
+
+## Booking ids on this trip's manifest (entries without one are skipped).
+static func manifest_bookings(v: Dictionary) -> Array:
+	var mf := manifest(v)
+	var out: Array = []
+	for i in range(0, mf.size() - MF_W + 1, MF_W):
+		if int(mf[i + 3]) >= 0:
+			out.append(int(mf[i + 3]))
+	return out
 
 ## End of a trip: the manifest is spent.
 static func manifest_clear(v: Dictionary) -> void:

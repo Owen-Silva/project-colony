@@ -89,6 +89,7 @@ var ln_value := PackedInt64Array()   # vessel book value (mills)
 var ln_unit := PackedInt64Array()    # full cost per slot (mills), refreshed each day close
 var ln_sold := PackedInt64Array()    # slots sold today
 var ln_on := PackedInt64Array()      # 1 = in service
+var ln_legs := PackedInt64Array()    # round 3: legs a linked line (ext >= 0) really sailed today (transport counts them)
 var fleet_cost := 0                  # capacity-weighted cost per slot of the fleet (feeds the market's floor)
 
 func reset() -> void:
@@ -102,7 +103,7 @@ func reset() -> void:
 
 const _ARR := ["bk", "fam_acct", "fam_ser", "fam_gen", "fam_end", "fam_div", "co_acct", "co_fam", "co_kind", "co_st",
 	"co_owe_w", "co_owe_g", "co_late", "co_rev", "co_cost", "co_wear", "co_tax", "co_divp", "co_rev_d", "co_pl_d",
-	"ln_co", "ln_kind", "ln_trips", "ln_tiles", "ln_pub", "ln_ext", "ln_value", "ln_unit", "ln_sold", "ln_on"]
+	"ln_co", "ln_kind", "ln_trips", "ln_tiles", "ln_pub", "ln_ext", "ln_value", "ln_unit", "ln_sold", "ln_on", "ln_legs"]
 
 ## Nothing has happened yet (the save omits the module, so worlds without freight keep their exact save and hash).
 func pristine() -> bool:
@@ -197,6 +198,7 @@ func add_line(co: int, kind: int, trips: int, tiles: int, pub: bool, ext: int = 
 	ln_unit.append(0)
 	ln_sold.append(0)
 	ln_on.append(1)
+	ln_legs.append(0)
 	ln_unit[ln] = _unit_cost(e, ln)
 	var offered: bool = not (int(e.h) % DE.HOURS_PER_DAY == 0 and int(e.phase_next) == 0)   # today's offers are out
 	if offered and _why(e, ln) == WHY_OK:
@@ -395,6 +397,63 @@ func _refund_line(ln: int) -> void:
 		if bk[i + 3] == ln:
 			_refund_at(e, i)
 
+# --- Round 3: transport drives linked lines (sim/transport/transport.gd) ---------------------------------------------
+
+## A booking on one line (a vessel's trip): buyer pays slots x the line's price into escrow. Returns the booking id,
+## or -(1 + WHY_*) when the line takes no new bookings (-1 - WHY_GONE etc.), or BOOK_NO_CASH when the buyer cannot
+## pay. The town shipping its own goods on its own town line pays itself (MISC both ways), so the line's market price
+## does not stop it (no loss to cover). A trip is real capacity: what today's offer lacks is offered first.
+const BOOK_NO_CASH := -100
+
+func book_line(buyer: int, ln: int, slots: int, cat: int, cause: int = DE.Cause.TRADE) -> int:
+	var e = econ()
+	if ln < 0 or ln >= ln_on.size() or slots <= 0 or cat < 0 or cat >= DE.CAT_COUNT or not e.ledger.is_open(buyer):
+		return -1 - WHY_GONE
+	if ln_on[ln] == 0:
+		return -1 - WHY_GONE
+	var pay := _payee(ln)
+	var own := buyer == pay
+	if not own:
+		var w := _why(e, ln)
+		if w != WHY_OK:
+			return -1 - w
+	var q := quote(ln)
+	if e.ledger.bal(buyer) < slots * q:
+		return BOOK_NO_CASH
+	var ea := _esc()
+	if ea < 0:
+		return -1 - WHY_GONE
+	e.market.freight_want(slots, cat)
+	var got: int = e.market.freight_book(pay, slots, cat)
+	if got < slots:
+		e.market.freight_offer(pay, slots - got)
+		e.market.freight_book(pay, slots - got, cat)
+	e.ledger.transfer(buyer, ea, slots * q, DE.Tag.MISC, cause)
+	ln_sold[ln] += slots
+	var id := next_bk
+	bk.append_array(PackedInt64Array([id, buyer, cat, ln, slots, q, BK_SIGNED, _day()]))
+	next_bk += 1
+	return id
+
+## The goods of booking id never arrived (the vessel was lost, or turned back to the port it left): the buyer gets the
+## whole price back, loaded or not.
+func cancel(id: int) -> bool:
+	var i := _bk_find(id)
+	if i < 0 or (bk[i + 6] != BK_SIGNED and bk[i + 6] != BK_LOADED):
+		return false
+	econ().ledger.transfer(esc, int(bk[i + 1]), bk[i + 4] * bk[i + 5], DE.Tag.MISC, DE.Cause.TRADE)
+	bk[i + 6] = BK_REFUNDED
+	return true
+
+## A linked line's vessel sailed one leg (transport burned its fuel): the day close bills exactly these legs.
+func sailed(ln: int) -> void:
+	if ln >= 0 and ln < ln_legs.size():
+		ln_legs[ln] += 1
+
+## Fuel one leg of line ln burns (= DT.trip_fuel for the vessel kind and route length).
+func leg_fuel(ln: int) -> int:
+	return _leg_fuel(ln) if ln >= 0 and ln < ln_on.size() else 0
+
 ## Money the escrow must hold: every open booking's price.
 func escrow_due() -> int:
 	var s := 0
@@ -451,6 +510,9 @@ func day_close(d: int) -> void:
 		if ln_on[ln] == 0:
 			continue
 		var legs: int = ln_trips[ln] if ln_sold[ln] > 0 else 0      # an empty vessel stays in port (no fuel)
+		if ln_ext[ln] >= 0:
+			legs = ln_legs[ln]                  # a linked vessel: the legs transport sailed (and burned fuel for)
+			ln_legs[ln] = 0
 		var crew: int = int(DE.FV_CREW[ln_kind[ln]]) * w0
 		var gov_bill: int = legs * _leg_fuel(ln) * fp + (legs * DE.FREIGHT_PORT_DUE if ln_pub[ln] == 1 else 0)
 		var wr := _wear(ln)
@@ -687,6 +749,8 @@ func from_dict(d: Dictionary) -> void:
 	fleet_cost = int(d.get("fleet_cost", 0))
 	for f in _ARR:
 		set(f, F.pack(d.get(f, [])))
+	if ln_legs.size() < ln_co.size():
+		ln_legs.resize(ln_co.size())          # a round-2 save: no legs counted yet (resize zero-fills)
 
 func snapshot_part() -> Dictionary:
 	if pristine():
