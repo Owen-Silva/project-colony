@@ -1,13 +1,16 @@
 extends RefCounted
-## v0.2.4 LV-A: building levels (research/building-levels.md sections 1-3, 8). Static and pure: integers only, no RNG,
-## no clock (tests/test_levels.gd scans this file). NOT live yet: nothing in the sim calls Levels until lane LV-B, so the
-## game plays exactly as before. Costs are RES_COUNT_LV (27) long; the five level goods (22-26) join RES_COUNT in LV-B.
+## v0.2.4 LV-A: building levels (research/building-levels.md sections 1-3, 8). Integers only, no RNG, no clock
+## (tests/test_levels.gd scans this file). Costs are RES_COUNT_LV (27) long; RES_COUNT is 27 since LV-B.
+## LV-B (doc 3.3-3.6): the upgrade flow at the bottom (can_upgrade .. think_upgrade) is live; the colony, the sim.gd
+## dispatch and the save carry it. Until a level is researched nothing can be upgraded, so the game plays as before.
 ##
 ## A building's level is b.get("lv", base_level(kind)): saves written before levels have no "lv" and load at their
 ## kind's base level (shelter 0, house 1, stone house 2, ...), so an old save is unchanged.
 
 const Defs = preload("res://sim/defs.gd")
 const R = Defs.Res
+const Industry = preload("res://sim/industry.gd")   # LV-B: roads under a growing lot (Industry._unroad)
+const Outp = preload("res://sim/outposts.gd")       # LV-B: claim tiles and reach rules for a growing lot
 
 const MAX_LV := 7
 
@@ -494,6 +497,310 @@ static func next_level(kind: String, level: int) -> Dictionary:
 		"tech": gate_tech(kind, to), "size": size(kind, to), "beds": beds(kind, to), "store": store(kind, to),
 		"out_mult": out_mult(kind, to), "power": power_use(kind, to) - power_gen(kind, to)}
 
-## Upgrades go live in lane LV-B (sim/colony.gd sites, "up" tasks, the sim.gd dispatch).
-static func apply_upgrade(_colony, _b: Dictionary, _to: int) -> String:
-	return "not live yet"
+# --- Upgrades (LV-B, doc 3.3-3.6) -------------------------------------------------------------------------------
+# A building upgrading carries: up (the level it is going to), up_dl / up_inc (the step's goods delivered / on the way,
+# RES_COUNT long), up_prog (step work done, x100), up_by (who pays: 0 = the government, else the owning household) and,
+# when its lot grew, up_from ([x, y, w, h] before). It keeps working, housing and storing at its old level until the
+# step is done (doc 3.4); the kind / "lv" switch at the finish. Cancelling gives back exactly up_dl and the old lot.
+# The colony lists upgrading ids in `_upg` (sorted, derived from the saved "up" keys on load).
+
+## "" if `payer` (0 = the government, else a household) may start b's step up to level `to`, else the reason shown
+## (doc 3.3 order). Homes and storage change kind on the way (shelter -> house -> stone house, storage -> warehouse);
+## that kind must be unlocked too.
+static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
+	if c == null or b == null:
+		return "no such building"
+	var kind := String(b.get("kind", ""))
+	if not has_levels(kind):
+		return "this building has no levels"
+	if not bool(b.get("done", false)):
+		return "still being built"
+	if b.has("up"):
+		return "already upgrading"
+	if int(b.get("fire", 0)) > 0:
+		return "it is on fire"
+	var own := int(b.get("own", 0))
+	if payer != own:
+		return "a family owns it" if own > 0 else "only the government upgrades public buildings"
+	var at := lv(b)
+	if at >= max_level(kind):
+		return "already at the top level"
+	if to != at + 1:
+		return "one level at a time"
+	var ge := level_unlocked(c, kind, to)
+	if ge != "":
+		return ge
+	var fk := _family_kind(family(kind), to)
+	if fk != "" and fk != kind and c.get("tech") != null and not c.tech.kind_unlocked(fk):
+		return "%s is still locked" % String(Defs.bdef(fk).get("name", fk))
+	var s := size(kind, to)
+	if (s.x != int(b.w) or s.y != int(b.h)) and grow_anchor(c, b, to).x < 0:
+		return "no room to grow to %dx%d: %s" % [s.x, s.y, grow_error(c, b, int(b.x), int(b.y), s)]
+	return ""
+
+## "" if b's lot may grow to size s with its top-left at (ax, ay) (x may run past the seam), else why not. The
+## building's own tiles are free; every new tile passes placement_error's tile rules, then the reach rule.
+static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i) -> String:
+	var kind := String(b.kind)
+	var bid := int(b.id)
+	var remote := false
+	for oy in s.y:
+		for ox in s.x:
+			var tx := ax + ox
+			var ty := ay + oy
+			var far: bool = Defs.tile_dist(Vector2i(posmod(tx, Defs.WORLD_W), ty), c.home) > Defs.COLONY_RADIUS
+			var k := Defs.tkey(tx, ty)
+			if int(c.world.blocked.get(k, 0)) == bid:
+				remote = remote or far
+				continue
+			if far:
+				var ce: String = Outp.claim_tile_error(c, kind, tx, ty)
+				if ce != "":
+					return ce
+				remote = true
+			if not Defs.is_passable(c.world.tile(tx, ty)):
+				return "blocked by terrain"
+			if c.world.blocked.has(k):
+				return "overlaps a building"
+			if not c.world.decks.is_empty() and c.world.decks.has(k):
+				return "on a bridge"
+			if c.civs != null and c.civs.owner_at(tx, ty) >= 0:
+				return "belongs to %s" % c.civs.civ_name(c.civs.owner_at(tx, ty))
+	if remote:
+		return Outp.site_reach_error(c, kind, ax, ay, s)
+	var wx := posmod(ax, Defs.WORLD_W)
+	if c._enclosed(wx, ay, s) or c._cut_off(wx, ay, s):
+		return "colonists can't reach it"
+	return ""
+
+## Where b's lot goes at level `to` (doc 3.3): its own top-left when the size stays, else the first of SE, SW, NE, NW
+## (growing toward that corner) that grow_error passes; (-1, -1) when it is boxed in.
+static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
+	var s := size(String(b.kind), to)
+	var bx := int(b.x)
+	var by := int(b.y)
+	var dx := s.x - int(b.w)
+	var dy := s.y - int(b.h)
+	if dx == 0 and dy == 0:
+		return Vector2i(bx, by)
+	for o: Vector2i in [Vector2i(0, 0), Vector2i(-dx, 0), Vector2i(0, -dy), Vector2i(-dx, -dy)]:
+		if grow_error(c, b, bx + o.x, by + o.y, s) == "":
+			return Vector2i(posmod(bx + o.x, Defs.WORLD_W), by + o.y)
+	return Vector2i(-1, -1)
+
+## The upgrade command (Commands.upgrade: id, to, by): "" and the step starts (the lot grows now, goods and builders
+## follow), else the reason it was refused (nothing changed). Sandbox with instant build finishes it at once, free.
+static func apply_upgrade(c, cmd: Dictionary) -> String:
+	var b = c.building(int(cmd.get("id", 0))) if c != null else null
+	if b == null:
+		return "no such building"
+	var kind := String(b.kind)
+	var at := lv(b)
+	var to := int(cmd.get("to", at + 1))
+	var payer := int(cmd.get("by", 0))
+	var e := can_upgrade(c, b, to, payer)
+	if e != "":
+		return e
+	var s := size(kind, to)
+	if s.x != int(b.w) or s.y != int(b.h):
+		_grow(c, b, grow_anchor(c, b, to), s)
+	b.up = to
+	b.up_dl = Defs.zeros()
+	b.up_inc = Defs.zeros()
+	b.up_prog = 0
+	b.up_by = payer
+	var list: Array = c._upg
+	var i := 0
+	while i < list.size() and int(list[i]) < int(b.id):
+		i += 1
+	list.insert(i, int(b.id))
+	c._event("Upgrading the %s to a %s." % [level_name(kind, at).to_lower(), level_name(kind, to).to_lower()])
+	if c.sandbox and c.instant_build:
+		finish_upgrade(c, b)
+	return ""
+
+## Stop b's upgrade (the upgrade_cancel command, or a deconstruct mid-step): haulers and builders on it stop (what
+## they carry goes back to storage), exactly up_dl goes back to the payer (what doesn't fit is lost, said so), the lot
+## shrinks back and the up keys go.
+static func cancel_upgrade(c, b) -> void:
+	if c == null or b == null or not b.has("up"):
+		return
+	_release_up(c, int(b.id))
+	var dl: Array = b.up_dl
+	var payer := {"co": int(b.get("up_by", 0)), "cl": 1}   # out of the payer's own claim: no second levy
+	var back := 0
+	var lost := 0
+	for r in dl.size():
+		var n := int(dl[r])
+		if n > 0:
+			var put: int = c.deposit(r, n, payer)
+			back += put
+			lost += n - put
+	if b.has("up_from"):
+		_shrink(c, b)
+	_clear_up(c, b)
+	c._event("Upgrade cancelled: %d goods back in storage%s." % [back, "" if lost == 0 else " (%d lost: storage full)" % lost])
+
+## A builder's work on b's step (prod x100 units). False when the builder should stop: the step finished, the upgrade
+## is gone, or the building is burning.
+static func work_upgrade(c, b, prod: int) -> bool:
+	if b == null or not b.has("up") or int(b.get("fire", 0)) > 0:
+		return false
+	b.up_prog = int(b.up_prog) + prod
+	if int(b.up_prog) >= step_work(String(b.kind), int(b.up)) * 100:
+		finish_upgrade(c, b)
+		return false
+	return true
+
+## The step is done: the building is its new level (family kinds change kind), beds / store / name switch now.
+static func finish_upgrade(c, b) -> void:
+	if c == null or b == null or not b.has("up"):
+		return
+	_release_up(c, int(b.id))   # leftovers only (builders start once every good is in)
+	var kind := String(b.kind)
+	var at := lv(b)
+	var to := int(b.up)
+	var fk := _family_kind(family(kind), to)
+	if fk != "":
+		b.kind = fk
+		b.erase("lv")
+	else:
+		b.lv = to
+	_clear_up(c, b)
+	var nk := String(b.kind)
+	b.progress = Defs.build_of(b) * 100
+	c._beds_tick = -1
+	c._cap_memo = -1
+	c._ss_memo = -1
+	if nk == "farm":
+		b.field = c._pick_field(b)
+	if c.port_host != null and c.port_host.transport != null and Defs.bdef(nk).has("store"):
+		c.port_host.ports_restock(c)   # v0.2.3 transport: more room changes what ports may hold
+	if nk != kind and c.cit != null:
+		c.cit.on_building_rekind(int(b.id))
+	var bd := beds(nk, to)
+	c._event("The %s is now a %s%s." % [level_name(kind, at).to_lower(), level_name(nk, to).to_lower(),
+		"" if bd <= 0 else " (%d beds)" % bd])
+
+## Idle colonist `a` after the colony's own sites (doc 3.5): supply an upgrade step from storage, else build one whose
+## goods are all in (max_builders of its level). True if `a` took a task. `_upg` order (ids) keeps it deterministic.
+static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
+	for id in c._upg:
+		var b = c.building(int(id))
+		if not _upg_open(c, a, b, cit_on):
+			continue
+		var need := step_cost(String(b.kind), int(b.up))
+		var dl: Array = b.up_dl
+		var inc: Array = b.up_inc
+		for r in need.size():
+			var rem: int = int(need[r]) - int(dl[r]) - int(inc[r])
+			if rem <= 0:
+				continue
+			var avail: int = int(c.stock[r]) - int(c.stock_reserved[r])
+			if cit_on:
+				avail = mini(avail, c.cit_host.avail_for(b, r))
+			if avail > 0:
+				var n := mini(Defs.CARRY_MAX, mini(rem, avail))
+				c.stock_reserved[r] += n
+				inc[r] += n
+				a.task = {"k": "haul", "s": "src", "from": 0, "to": int(b.id), "r": r, "n": n, "up": true}
+				return true
+	for id in c._upg:
+		var b = c.building(int(id))
+		if not _upg_open(c, a, b, cit_on) or not up_supplied(b):
+			continue
+		if c._count_tasks("build", int(b.id)) < max_builders(int(b.up)):
+			a.task = {"k": "build", "s": "go", "b": int(b.id), "up": true}
+			return true
+	return false
+
+## True when every good of b's step is delivered.
+static func up_supplied(b: Dictionary) -> bool:
+	var need := step_cost(String(b.kind), int(b.up))
+	var dl: Array = b.up_dl
+	for r in need.size():
+		if int(dl[r]) < int(need[r]):
+			return false
+	return true
+
+static func _upg_open(c, a: Dictionary, b, cit_on: bool) -> bool:
+	return b != null and b.has("up") and int(b.get("fire", 0)) <= 0 and not c._skip_unreachable(b) \
+		and not (cit_on and not c.cit_host.may_site(a, b))
+
+## Stop every haul / build task on b's upgrade; a hauler carrying for it puts the load back in storage (as
+## Colony._release_all_for; what doesn't fit stays in hand and is hauled later).
+static func _release_up(c, id: int) -> void:
+	for a in c.agents:
+		var t: Dictionary = a.task
+		if t.is_empty() or not t.has("up"):
+			continue
+		if int(t.get("b", 0)) != id and int(t.get("to", 0)) != id:
+			continue
+		var carried: bool = t.k == "haul" and t.s == "dst"
+		c._release(a)
+		a.wait = 0
+		if carried and int(a.carry) >= 0:
+			var put: int = c.deposit(int(a.carry), int(a.amt), a)
+			a.amt -= put
+			if a.amt <= 0:
+				a.carry = -1
+				a.amt = 0
+
+static func _clear_up(c, b: Dictionary) -> void:
+	for k in ["up", "up_dl", "up_inc", "up_prog", "up_by", "up_from"]:
+		b.erase(k)
+	c._upg.erase(int(b.id))
+
+## The lot grows to size s at `at` (grow_anchor passed): new ground is cleared like a placement (dirt, a gatherer's
+## tile dropped, roads lifted and refunded, piles moved aside) and blocked.
+static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
+	var crate0 = c.buildings[0] if not c.buildings.is_empty() else null
+	var bid := int(b.id)
+	b.up_from = [int(b.x), int(b.y), int(b.w), int(b.h)]
+	var fresh: Array = []
+	for oy in s.y:
+		for ox in s.x:
+			var k := Defs.tkey(at.x + ox, at.y + oy)
+			if int(c.world.blocked.get(k, 0)) != bid:
+				fresh.append(k)
+	b.x = at.x
+	b.y = at.y
+	b.w = s.x
+	b.h = s.y
+	for k in fresh:
+		var p := Defs.key_tile(k)
+		c.world.set_tile(p.x, p.y, Defs.Terrain.DIRT)
+		if c.reserved.has(k):
+			c._drop_task_on_tile(k)
+		c.world.blocked[k] = bid
+	for k in fresh:
+		var p := Defs.key_tile(k)
+		Industry._unroad(c, p.x, p.y)
+	c._cap_memo = -1
+	c._ss_memo = -1
+	c._note_change(b, true, false, crate0)
+	c.ground.displace(c, fresh)
+	if String(b.kind) == "farm":
+		b.field = c._pick_field(b)
+
+## Cancel: the lot goes back to up_from; the freed ground stays cleared.
+static func _shrink(c, b: Dictionary) -> void:
+	var crate0 = c.buildings[0] if not c.buildings.is_empty() else null
+	var f: Array = b.up_from
+	var big := {"x": int(b.x), "y": int(b.y), "w": int(b.w), "h": int(b.h)}
+	var keep := {}
+	for oy in int(f[3]):
+		for ox in int(f[2]):
+			keep[Defs.tkey(int(f[0]) + ox, int(f[1]) + oy)] = true
+	for k in c.footprint(b):
+		if not keep.has(k):
+			c.world.blocked.erase(k)
+	b.x = int(f[0])
+	b.y = int(f[1])
+	b.w = int(f[2])
+	b.h = int(f[3])
+	c._cap_memo = -1
+	c._ss_memo = -1
+	c._note_change(big, false, false, crate0)
+	if String(b.kind) == "farm":
+		b.field = c._pick_field(b)

@@ -27,8 +27,8 @@ static func place(tick: int, kind: String, x: int, y: int, lv: int = -1) -> Dict
 	return c
 
 ## v0.2.4 LV-A (building-levels 3.2): raise building `id` one level (`to` = its level + 1). `by` pays and must equal the
-## building's owner: 0 = the government (Owen's UI always sends 0), a household id = that household. Lane LV-B
-## dispatches it (sim.gd -> Levels.apply_upgrade); until then the sim ignores it like any unknown command.
+## building's owner: 0 = the government (Owen's UI always sends 0), a household id = that household. Sim._apply
+## (LV-B) forces by = 0 (online "by" is the sender's pid): a command upgrade is always the government's.
 static func upgrade(tick: int, id: int, to: int, by: int = 0) -> Dictionary:
 	return {"type": "upgrade", "tick": tick, "id": id, "to": to, "by": by}
 
@@ -212,7 +212,7 @@ const SCOPE := {
 	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
 	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
-	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 LV-A builders; Sim._apply dispatch lands with LV-B
+	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }

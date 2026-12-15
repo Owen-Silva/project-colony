@@ -1332,6 +1332,13 @@ func on_building_done(bid: int) -> void:
 	log_line("Family %d finished their %s" % [hh.crest[own], kind])
 	_queue(own)
 
+## v0.2.4 LV-B (sim/levels.gd finish_upgrade): a building changed kind in place (house -> stone house, storage ->
+## warehouse). Same owner, same id; only the kind index moves, so it matches a fresh load's _rebuild_index. No
+## on_building_done: the family's home, plan and market listing stay as they were.
+func on_building_rekind(bid: int) -> void:
+	_unindex(bid)
+	_index(bid)
+
 func on_building_removed(bid: int) -> void:
 	var own: int = _bown[bid] - 1 if bid > 0 and bid < _bown.size() and _bown[bid] > 0 else 0
 	var kind: String = _bkind[bid] if bid > 0 and bid < _bkind.size() else ""

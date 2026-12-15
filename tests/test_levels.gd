@@ -266,7 +266,7 @@ func test_levels_def_at_base_is_the_row(t) -> void:
 	t.check(Levels.econ_mult_bp("house", 1) == 10000 and Levels.econ_mult_bp("house", 5) == 166666 and Levels.econ_mult_bp("mill", 4) == 80000, "econ weight")
 	t.check(Levels.burns({"kind": "house"}) and not Levels.burns({"kind": "house", "lv": 2}) and not Levels.burns({"kind": "kiln"}), "L1 wood burns, L2 never, kiln fireproof")
 	t.check(Levels.look({"kind": "house", "lv": 5}) == "homes_5" and Levels.look({"kind": "sawmill", "lv": 4}) == "works_4:sawmill" and Levels.look({"kind": "crate"}) == "crate", "look keys")
-	t.check(Levels.apply_upgrade(null, {}, 2) != "", "upgrades are not live in LV-A")
+	t.check(Levels.apply_upgrade(null, {"id": -1, "to": 2}) == "no such building", "no colony, no upgrade (the live flow: tests/test_levels_sim.gd)")
 
 func test_levels_next_level_shape(t) -> void:
 	var keys := ["lv", "name", "cost", "work", "tech", "size", "beds", "store", "out_mult", "power"]
@@ -340,7 +340,7 @@ func test_levels_old_save_loads(t) -> void:
 		t.check(not b.has("lv") and Levels.lv(b) == Levels.base_level(b.kind), "%s keeps its base level" % b.kind)
 		if Levels.has_levels(b.kind):
 			t.check(Levels.eff(b) == Defs.bdef(b.kind), "%s reads its own row" % b.kind)
-	t.check(not c.tech.levels_on and not str(c.tech.to_dict()).contains("brickmaking"), "levels off after load")
+	t.check(c.tech.levels_on and not str(c.tech.to_dict()).contains("brickmaking"), "levels on after load (LV-B), nothing researched")
 	for i in 30:
 		s.step()
 	var again: String = SaveSystem.to_json(s, 1)
