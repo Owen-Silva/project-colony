@@ -223,6 +223,7 @@ func test_outposts_work_far_crew_fed(t) -> void:
 	var out_since := -1
 	var back_home := 0
 	var worst := 0
+	var why := ""
 	while s.tick < Defs.NIGHT_START - 600:
 		s.step()
 		worst = maxi(worst, c.hunger)
@@ -230,12 +231,14 @@ func test_outposts_work_far_crew_fed(t) -> void:
 			if not _in_home(c, a):
 				out_since = s.tick
 		elif _in_home(c, a):
+			if back_home == 0:
+				why = "first at tick %d (out since %d): task %s carry %d amt %d b %d wait %d at %s" % [s.tick, out_since, str(a.task), int(a.carry), int(a.amt), int(a.b), int(a.wait), str(c._agent_tile(a))]
 			back_home += 1
 	var food1 := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		food1 += int(c.stock[r])
 	t.check(out_since > 0, "the worker never reached the claim")
-	t.check(back_home == 0, "the far worker walked back into the home square (%d ticks) in daytime" % back_home)
+	t.check(back_home == 0, "the far worker walked back into the home square (%d ticks) in daytime; %s" % [back_home, why])
 	t.check(worst == 0, "the colony went hungry (hunger %d) with food at home" % worst)
 	t.check(c.agents.size() == people, "people %d -> %d" % [people, c.agents.size()])
 	t.check(food1 < food0, "nobody ate from home stock (%d -> %d)" % [food0, food1])
