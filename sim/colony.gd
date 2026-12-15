@@ -1931,10 +1931,10 @@ func _tick_agent(a: Dictionary) -> void:
 	elif k == "shelter":
 		_release(a)            # morning / storm over: come out and get back to work
 		a.wait = 0
+	if a.has("sv") and CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
+		return
 	if a.wait > 0:
 		a.wait -= 1
-		return
-	if a.has("sv") and CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
 		return
 	if not a.path.is_empty():
 		_move(a)
