@@ -95,6 +95,8 @@ const LAND_OCEAN_ROW_MARGIN := 3   # sea nodes stay this many node rows (192 til
 
 ## Tools and tests only ("before" sweeps): false = today's landing exactly. The sim never writes it.
 static var land_water_on := true
+## Tests only (the fallback path): site searches the water pass may run. The sim never writes it.
+static var land_water_tries := LAND_WATER_TRIES
 static var last_land_why := ""     # diagnostics: why the water pass fell back ("" = it did not run or it passed)
 static var last_land_floods := 0   # diagnostics: sea floods in the last landing call
 static var last_land_pops := 0     # diagnostics: flood tiles popped in the last landing call
@@ -116,8 +118,8 @@ static func land_draw(rng: RandomNumberGenerator) -> Vector2i:
 ## BIO-WIDE: player p's first random landing point (Sim.new_game's gen 2 search start for player 0).
 ## v0.2.3 (LAND_WATER_REQUIRE, player 0): the first of up to LAND_WATER_FIRST_DRAWS draws whose coast start
 ## (WorldGen.coast_starts with Sim._ocean_landing's arguments) has a node of the largest sea within
-## LAND_WATER_FIRST_RINGS node rings (Sim._ocean_landing then lands by that start); none: the first draw (today's point). Reads a throwaway WorldGen of the seed
-## (node grid only: the same values the sim's world gets), never the sim.
+## LAND_WATER_FIRST_RINGS node rings (Sim._ocean_landing then lands by that start); none: the first draw (today's
+## point). Reads a throwaway WorldGen of the seed (node grid only: the values the sim's world gets), never the sim.
 static func land_point(world_seed: int, p: int) -> Vector2i:
 	var rng := land_rng(world_seed, p)
 	var first := land_draw(rng)
@@ -325,7 +327,7 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	var rng := land_rng(sim.seed, p)
 	var sites := 0
 	var dry := 0
-	for t in LAND_WATER_TRIES:
+	for t in land_water_tries:
 		var pt := Vector2i(-1, -1)
 		for k in LAND_WATER_DRAWS:
 			var q := land_draw(rng)
@@ -432,7 +434,8 @@ const _WB_MASK := (1 << 28) - 1    # tile key bits (WORLD_W * WORLD_H < 2^28)
 ## same on every peer, no chunk generated). It ends at the first sure-ocean tile that a straight row-then-column
 ## path of sure-ocean tiles links to a sea node, or after LAND_WATER_FLOOD_CAP pops (-1; lakes end there too).
 ## Skipped (-1) with no sea node within reach + LAND_WATER_OFFSHORE, and once LAND_WATER_FLOODS_MAX floods ran
-## this call. Memoised per landing call in `memo`. Integer only, fixed order: the same answer on every machine.
+## on this `memo` (memo[-1] counts them). Memoised per landing call in `memo` (keys Vector3i(x, y, reach)).
+## Integer only, fixed order: the same answer on every machine.
 static func _water_body(sim, memo: Dictionary, o: Vector2i, reach: int) -> int:
 	var W := Defs.WORLD_W
 	var ox := posmod(o.x, W)
@@ -449,8 +452,10 @@ static func _water_body(sim, memo: Dictionary, o: Vector2i, reach: int) -> int:
 	if not _sea_near(oc, ox, o.y, (reach + LAND_WATER_OFFSHORE + 63) >> 6, any):
 		memo[mk] = -1
 		return -1
-	if last_land_floods >= LAND_WATER_FLOODS_MAX:
+	var floods: int = memo.get(-1, 0)
+	if floods >= LAND_WATER_FLOODS_MAX:
 		return -1
+	memo[-1] = floods + 1
 	last_land_floods += 1
 	var node: PackedInt32Array = g._lm_node
 	var lim := WorldGen.OC_SEA - WorldGen.OC_EK
