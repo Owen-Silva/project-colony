@@ -525,7 +525,7 @@ func housing_capacity() -> int:
 	var n := 0
 	for b in buildings:
 		if b.done:
-			n += int(def(b.kind).get("beds", 0))
+			n += int(Levels.row(b).get("beds", 0))   # LV-B2: a home's beds at its level
 	return n
 
 static func is_housing_kind(kind: String) -> bool:
@@ -3317,7 +3317,7 @@ func _refuge(a: Dictionary):
 			if not b.done:
 				continue
 			if pass_i == 0:
-				var beds := int(def(b.kind).get("beds", 0))
+				var beds := int(Levels.row(b).get("beds", 0))
 				if beds == 0 or _slots_used(b.id) >= beds or (cit_host != null and not cit_host.may_sleep(a, b)):
 					continue
 			elif b.kind != "campfire":

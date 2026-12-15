@@ -173,3 +173,19 @@ func test_lvb2_trips_and_output_cap_scale(t) -> void:
 		var m := int(Levels.LOAD[lv])
 		t.check(Levels.trip(b) == Defs.CARRY_MAX * m and Levels.out_cap(b) == Defs.OUTPUT_CAP * m, "L%d: trip %d, out cap %d (LOAD %d)" % [lv, Levels.trip(b), Levels.out_cap(b), m])
 
+# --- Housing -------------------------------------------------------------------------------------------------------
+
+func test_lvb2_beds_follow_the_level(t) -> void:
+	var r: Array = TB.arena(5154)
+	var c = r[1]
+	var b = _built(c, r[2], "stone_house")
+	if b == null:
+		t.check(false, "stone house placed")
+		return
+	var cap0: int = c.housing_capacity()
+	_set_lv(b, 3)
+	var cap3: int = c.housing_capacity()
+	t.check(cap3 - cap0 == int(Levels.BEDS[3]) - int(Defs.bdef("stone_house").beds), "L3 beds: %d -> %d" % [cap0, cap3])
+	_set_lv(b, 5)
+	t.check(c.housing_capacity() - cap0 == int(Levels.BEDS[5]) - int(Defs.bdef("stone_house").beds), "L5 beds: %d" % c.housing_capacity())
+

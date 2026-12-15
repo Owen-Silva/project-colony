@@ -456,7 +456,7 @@ func _try_conceive(c, a: Dictionary) -> void:
 	var home = c.building(hid)
 	if home == null or not home.done:
 		return
-	if int(c.def(home.kind).get("beds", 0)) == 0:
+	if int(Levels.row(home).get("beds", 0)) == 0:
 		return
 	var pop: int = c.population()
 	if pop + pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
@@ -465,7 +465,7 @@ func _try_conceive(c, a: Dictionary) -> void:
 	for p in pregnant:
 		if int(p[1]) == hid:
 			pend += 1
-	if c.cit_host != null and c._slots_used(hid) + pend >= int(c.def(home.kind).get("beds", 0)):
+	if c.cit_host != null and c._slots_used(hid) + pend >= int(Levels.row(home).get("beds", 0)):
 		return                                    # citizens (lane cit1): a free bed in the family's own home
 	var meals: int = c.food_meals()
 	if meals < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
@@ -513,7 +513,7 @@ func _birth(c, p: Array) -> void:
 	var kid: Dictionary = c._new_agent(spot)
 	kid.born = int(c.tick)
 	kid.ls = CHILD
-	var room: bool = home != null and c._slots_used(home.id) < int(c.def(home.kind).get("beds", 0))
+	var room: bool = home != null and c._slots_used(home.id) < int(Levels.row(home).get("beds", 0))
 	kid.sh = int(home.id) if room else 0
 	c.agents.append(kid)
 	if c.cit_host != null:

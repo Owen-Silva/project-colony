@@ -240,7 +240,7 @@ func adopt() -> void:
 	var home_ids := PackedInt32Array()
 	# 1) the people sleeping in each home, up to its beds
 	for b in homes:
-		var beds: int = int(Defs.bdef(b.kind).get("beds", 0))
+		var beds: int = int(Levels.row(b).get("beds", 0))
 		var g: Array = []
 		for a in ags:
 			if g.size() >= beds:
@@ -262,7 +262,7 @@ func adopt() -> void:
 	#    home would never grow again.
 	for hi in homes.size():
 		var g: Array = groups[hi]
-		if g.size() < int(Defs.bdef(homes[hi].kind).get("beds", 0)):
+		if g.size() < int(Levels.row(homes[hi]).get("beds", 0)):
 			continue
 		var grown: Array = []
 		for aid in g:
@@ -272,7 +272,7 @@ func adopt() -> void:
 			continue
 		var k: int = grown.size() / 2
 		for hj in homes.size():
-			if groups[hj].is_empty() and int(Defs.bdef(homes[hj].kind).get("beds", 0)) > k:
+			if groups[hj].is_empty() and int(Levels.row(homes[hj]).get("beds", 0)) > k:
 				for aid in grown.slice(grown.size() - k):
 					g.erase(aid)
 					groups[hj].append(aid)
@@ -357,7 +357,7 @@ func _seat_for(homes: Array, groups: Array, spare: int, adult: bool) -> int:
 	var best_key := -1
 	for hi in homes.size():
 		var g: Array = groups[hi]
-		var beds: int = int(Defs.bdef(homes[hi].kind).get("beds", 0))
+		var beds: int = int(Levels.row(homes[hi]).get("beds", 0))
 		if g.size() >= beds - spare:
 			continue
 		var key: int = beds - g.size()            # free beds (a home has a few dozen at most)
@@ -943,7 +943,7 @@ func _bed_balance() -> int:
 	var free := 0
 	for b in c.buildings:
 		if b.done and int(b.get("own", 0)) == 0:
-			free += int(Defs.bdef(b.kind).get("beds", 0))
+			free += int(Levels.row(b).get("beds", 0))
 	var housed := 0
 	var hh = cit.hh
 	if hh != null:
@@ -954,7 +954,7 @@ func _bed_balance() -> int:
 			var hb = c.building(bid) if bid > 0 else null
 			var own_beds := 0
 			if hb != null and hb.done and int(hb.get("own", 0)) == int(hid):
-				own_beds = int(Defs.bdef(hb.kind).get("beds", 0))
+				own_beds = int(Levels.row(hb).get("beds", 0))
 			free -= maxi(0, n - own_beds)
 	free -= maxi(0, int(c.agents.size()) - housed)
 	return free
