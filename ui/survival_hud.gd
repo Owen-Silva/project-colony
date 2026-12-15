@@ -549,6 +549,8 @@ func refresh(sim) -> void:
 		banner.visible = true
 		var strip := _map != null and _map.visible
 		var bt := storage_strip_text(c) if strip else storage_full_text(c)
+		if not strip and not _banner_fits_window(bt):   # lane v023-phonebanner: phone widths (393 / 320) take the short text
+			bt = storage_short_text(c)
 		if _bcol.vertical == strip:      # v0.2.1 polish: on the map a one-line strip under the bar, not a block on the map
 			_bcol.vertical = not strip
 			GameTheme.set_sep(_bcol, 4 if strip else 1)
@@ -600,6 +602,18 @@ func _place_banner(force: bool) -> void:
 		if x < 0.0:
 			x = dock.end.x + 2.0 * k
 			_banner_wrap(maxf(view_w - 4.0 * k - x - (banner.get_combined_minimum_size().x - banner_label.get_combined_minimum_size().x), 1.0))
+	elif x < 0.0 and not offs.is_empty() and view_w < 480.0 * k:
+		# Lane v023-phonebanner: a phone-width window (393 / 320) leaves no stretch beside the minimap wide enough: drop
+		# below the rects that share its line (the minimap) and try again, rather than centring over the minimap and
+		# past both window edges. Phone widths only (under 480 art px): desktop placement is unchanged.
+		var h := banner.get_combined_minimum_size().y
+		var below := top
+		for r: Rect2 in offs:
+			if r.position.y < top + h + 2.0 * k and r.end.y > top:
+				below = maxf(below, r.end.y + 3.0 * k)
+		if below > top:
+			top = below
+			x = _fit_banner(offs, top, view_w, min_w * k)
 	var sz := banner.get_combined_minimum_size()
 	if x < 0.0:
 		x = floorf((view_w - sz.x) * 0.5)
@@ -613,8 +627,8 @@ func _fit_banner(offs: Array, top: float, view_w: float, min_px: float) -> float
 	var k := float(GameTheme.ui_scale)
 	_banner_wrap(0.0)
 	var sz := banner.get_combined_minimum_size()
-	if offs.is_empty():
-		return -1.0
+	if offs.is_empty() and sz.x <= view_w - 8.0 * k:
+		return -1.0                  # centred by the caller; wider than the window (a phone, minimap off): wrap below
 	var x := banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
 	if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
 		var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
@@ -757,6 +771,28 @@ static func storage_full_text(c) -> String:
 		return ("STORAGE FULL (%d/%d, the last %d kept for food): gathering and production of everything but food"
 			+ " have stopped.\nBuild more storage (1 or E: Build, right-click to place).") % [c.stock_total(), c.capacity(), kept]
 	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, right-click to place)." % [c.stock_total(), c.capacity()]
+
+## Lane v023-phonebanner: does `text` (the full banner text) fit the window on its own lines, unwrapped, inside the
+## window margins? No (393 / 320 wide at ui scale 1): the banner takes storage_short_text. Desktop sizes always fit.
+func _banner_fits_window(text: String) -> bool:
+	var k := float(GameTheme.ui_scale)
+	var view_w := root.size.x if root.size.x > 0.0 else float(get_viewport().get_visible_rect().size.x)
+	var f: Font = banner_label.get_theme_font("font")
+	var fs := banner_label.get_theme_font_size("font_size")
+	var sb: StyleBox = banner.get_theme_stylebox("panel")
+	var pad := sb.get_minimum_size().x if sb != null else 0.0
+	var w := 0.0
+	for line in text.split("\n"):
+		w = maxf(w, f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	return w + pad <= view_w - 8.0 * k
+
+## Lane v023-phonebanner: the banner at phone widths: the strip's count line plus one short line (the Place storage
+## button under it says what to do).
+static func storage_short_text(c) -> String:
+	var kept := food_kept(c)
+	if kept > 0 and c.storage_free() > 0:
+		return storage_strip_text(c) + "\nEverything but food has stopped."
+	return storage_strip_text(c) + "\nGathering and production have stopped."
 
 ## v0.2.1 polish: the banner as a strip while the map is up (the full text covered the map's centre; QA map-command
 ## shots). The Place storage button stays beside it.
