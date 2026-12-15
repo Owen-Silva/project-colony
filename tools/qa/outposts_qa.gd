@@ -30,6 +30,7 @@ const SEED := 4242
 const SETTLE_S := 0.7                    # > border_layer.CHECK_S (0.5 s): the signature has been re-checked
 const R := Defs.COLONY_RADIUS
 const FPS_FRAMES := 150
+const RING_ZOOM := 0.3                   # 42 tiles x 32 px x 0.3 = 403 px: the claim ring shows whole across the view
 const IN_CLAIM_KINDS := ["woodcutter", "quarry", "farm", "fisher", "hunter", "mine", "storage"]
 
 class Errs extends Logger:
@@ -333,8 +334,18 @@ func case_outpost() -> void:
 	unlock_kind(Outposts.KIND)
 	var ex = s.player(0).explore
 	ex.reveal_disc(s.world, Defs.wrap_x(h0.x - R - 60), h0.y, 70)   # the land west of home (an outpost needs explored land)
-	for r in c.stock.size():   # goods to build with (seeded here only, so the border shots stay free of the STORAGE FULL banner)
-		c.stock[r] += 600
+	# Just the goods to build with (an outpost, one in-claim building, a road tile): +600 of everything overflowed the
+	# storage and put the STORAGE FULL banner over every shot.
+	var kinds: Array = [Outposts.KIND]
+	for k in IN_CLAIM_KINDS:
+		if Defs.has_kind(k) and Outposts.allowed_in_claim(k):
+			kinds.append(k)              # the one case_inside will build
+			break
+	for k in kinds:
+		var cost: Array = Defs.bdef(k).cost
+		for r in mini(c.stock.size(), cost.size()):
+			c.stock[r] = maxi(int(c.stock[r]), int(cost[r]) * 2)
+	c.stock[Defs.Res.STONE] = maxi(int(c.stock[Defs.Res.STONE]), 40 + Defs.ROAD_COST * 2)
 	main.mouse_override = root.get_visible_rect().size * 0.5
 	look_at_tile(tile_at(-(R - 10), 0))
 	main._set_zoom(0.75)
@@ -364,6 +375,7 @@ func case_outpost() -> void:
 		bad_err = main.my_placement_error(Outposts.KIND, bad.x, bad.y)
 	for cs in [[good, true, "ghost_ok"], [bad, false, "ghost_bad"]]:
 		var t: Vector2i = cs[0]
+		main._set_zoom(RING_ZOOM)        # the claim ring (OUTPOST_R tiles) fits on screen only zoomed out
 		cam_to(t)
 		await settle()
 		await _mouse_move(ghost_point(Outposts.KIND, t))
@@ -393,10 +405,14 @@ func case_outpost() -> void:
 		return
 	c.debug_complete(bid)
 	run_ticks(3)
+	main.set_hand("")                  # drop the outpost from the hand: its ghost would cover the finished building
+	main._set_zoom(RING_ZOOM)
+	cam_to(good)
 	await settle()
 	var cl: Array = Outposts.claims_of(c)
 	ok("place", "the finished outpost holds a claim", cl.size() >= 1 and bool(cl[0].done), "claims=%s" % str(cl))
 	await shot("outpost_built")
+	main._set_zoom(0.75)
 	# Its panel: store + porters.
 	main.select_building(bid)
 	await settle()

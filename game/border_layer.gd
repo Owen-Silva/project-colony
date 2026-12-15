@@ -27,9 +27,9 @@ const PAD_TILES := 40            # culling margin round the view: the camera may
 const SEG_TILES := 2.0           # ring segment length in tiles (each one is gated on its own explored test)
 const HOVER_LAYER := 2           # same as the civ layer's note: above the night grade, under the map / HUD
 const HOVER_S := 0.25            # hover text re-asked at most this often while the tile stays the same
-const LINE_PX := 2.0             # ring width on screen (px), whatever the zoom
-const INK_PX := 4.0              # the dark under-stroke that keeps the ring readable on any ground
-const INK := Color(0.08, 0.06, 0.05, 0.45)
+const LINE_PX := 3.0             # ring width on screen (px), whatever the zoom
+const INK_PX := 6.0              # the dark under-stroke that keeps the ring readable on any ground
+const INK := Color(0.08, 0.06, 0.05, 0.6)
 
 var main
 var enabled := true              # tests / bench: borders off (nothing drawn, nothing rebuilt)
