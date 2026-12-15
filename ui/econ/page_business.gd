@@ -158,7 +158,7 @@ func build() -> void:
 		view_btns[v[0]] = b
 	view_btns.public.tooltip_text = "Government buildings: the jobs you fund from the treasury. Any of them can be sold."
 	view_btns.sectors.tooltip_text = "Where people work: companies and public jobs, by sector."
-	view_btns.crew.tooltip_text = "Crew jobs on your freight vessels, at each vessel's home port. A vessel sails only with its whole crew."
+	view_btns.crew.tooltip_text = "Crew jobs on your freight vessels, at each vessel's home port. A vessel leaves port only with its whole crew."
 	side_list = EUI.scroll(rc, Vector2(0, SIDE_H))
 	_mark_sort()
 	_show_view("public")
@@ -640,7 +640,7 @@ func _crew_list() -> void:
 		var jl := EUI.cell(h, "%d of %d hired" % [int(r.have), int(r.need)], 90)
 		jl.mouse_filter = Control.MOUSE_FILTER_PASS
 		jl.add_theme_color_override(&"font_color", P.UI_TEXT if full else EUI.BAD)
-		jl.tooltip_text = "Crew complete: it sails." if full else "Short of crew: it waits at its berth until the town has free hands."
+		jl.tooltip_text = "Crew complete: it can leave." if full else "Short of crew: it waits at its home port until the town has free hands."
 
 const CREW_NAME := "Camp crew"
 

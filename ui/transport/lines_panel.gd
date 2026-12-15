@@ -187,6 +187,17 @@ static func port_label(s, port_id: int) -> String:
 static func vessel_name(vk: int) -> String:
 	return String(DT.vdef(vk).get("name", "Boat"))
 
+## v023-wording: how a line's vessels are counted, by kind: planes are "flying" / "parked", boats "sailing" / "docked"
+## (as sim/trade.gd words a caravan "flying" or "sailing" by mode).
+static func motion_words(vk: int) -> Array:
+	return ["flying", "parked"] if bool(DT.vdef(vk).get("air", false)) else ["sailing", "docked"]
+
+## "1 cargo plane (0 flying, 1 parked)" / "2 river barges (1 sailing, 1 docked)".
+static func fleet_text(vk: int, moving: int, still: int) -> String:
+	var n := moving + still
+	var w := motion_words(vk)
+	return "%d %s%s (%d %s, %d %s)" % [n, vessel_name(vk).to_lower(), "" if n == 1 else "s", moving, w[0], still, w[1]]
+
 static func res_name(r: int) -> String:
 	var s := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "?"
 	return s.capitalize() if s.length() > 0 else s
@@ -503,7 +514,6 @@ func line_text(l: Dictionary) -> String:
 			sail += 1
 		else:
 			dock += 1
-	var n := sail + dock
 	var what := "all goods"
 	if (l.res as Array).size() > 0:
 		var names: Array = []
@@ -512,8 +522,7 @@ func line_text(l: Dictionary) -> String:
 		what = ", ".join(names)
 	elif int(DT.vdef(vk).get("cap", 0)) <= 0:
 		what = "people"
-	var t := "%s%s%s\n%d %s%s (%d sailing, %d docked), %s. %d tiles." % [a, arrow, b, n, vessel_name(vk).to_lower(),
-		"" if n == 1 else "s", sail, dock, what, int(l.len)]
+	var t := "%s%s%s\n%s, %s. %d tiles." % [a, arrow, b, fleet_text(vk, sail, dock), what, int(l.len)]
 	if int(l.state) != Lines.ST_OK:
 		t += "\nStopped: " + refusal(int(l.reason), vk)
 	else:
