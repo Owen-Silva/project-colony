@@ -1082,7 +1082,8 @@ func players_info() -> Array:
 			"online": on.has(pid), "host": pid == 0, "me": pid == my_pid,
 			"banned": _pid_banned(pid) if role == "host" else _admin_info.get("banned", []).has(pid),
 			"claim": String(claim_info(pid).get("code", "")),
-			"ping": ping_of(pid) if on.has(pid) else -1, "late": _late.has(pid)})
+			"ping": ping_of(pid) if on.has(pid) else -1, "late": _late.has(pid),
+			"landing": pid >= s.players.size()})   # JOINSPREAD: in, colony still finding a place to land (host's list)
 	return out
 
 ## A player's round trip in ms, or -1 (the host's own colony: the list shows "Host"; not measured yet; offline).

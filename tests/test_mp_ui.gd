@@ -93,6 +93,11 @@ func test_roster_news(t) -> void:
 	t.check(Hud.roster_news(seen, f, {}) == "Mia left", "a vanished row reads as left")
 	var g := [_p(0, "Owen", "", true, true, true), _p(1, "", "", true)]
 	t.check(Hud.roster_news({}, g, {}) == "Player 2 joined", "nameless player: %s" % Hud.roster_news({}, g, {}))
+	var h := [_p(0, "Owen", "", true, true, true), _p(1, "Mia", "", true), _p(2, "Leo", "", true)]
+	h[2]["landing"] = true   # JOINSPREAD: Leo is in, his colony still finding a place to land
+	t.check(Hud.roster_news(seen, h, {}) == "Leo is on the way: finding a place to land", "landing: %s" % Hud.roster_news(seen, h, {}))
+	var h2 := [_p(0, "Owen", "", true, true, true), _p(1, "Mia", "", true), _p(2, "Leo", "", true)]
+	t.check(Hud.roster_news(Hud.roster_snapshot(h), h2, {}) == "", "landing -> landed is no news")
 
 func test_console_host_only(t) -> void:
 	var r: Dictionary = Console.parse("/speed 2", 3, 0, false)
