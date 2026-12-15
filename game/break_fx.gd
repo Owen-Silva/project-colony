@@ -40,6 +40,7 @@ const Industry = preload("res://game/art/recipes/industry.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const MeView = preload("res://game/me_view.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 transport: port art per water side
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -1138,6 +1139,9 @@ func collapse(b: Dictionary) -> void:
 	var name := ""
 	if b.get("done", true):
 		name = Art.building_sprite(String(b.kind))
+		if TBA.SIZE.has(String(b.kind)):   # v0.2.3 transport: a dock / harbour's art faces its water
+			var w = sim.world if sim != null else null
+			name = TBA.key_for(String(b.kind), TBA.water_side(w, int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))))
 	else:
 		var sz: Vector2i = Defs.bdef(String(b.kind)).size
 		name = "site/%dx%d" % [sz.x, sz.y]

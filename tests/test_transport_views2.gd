@@ -222,7 +222,7 @@ func _courier_at(s, layer, c: Dictionary, f: float) -> Vector2:
 	return p
 
 ## The centre of a ride's drawn body in layer px: its sprite rect (offset + texture size) through the node's
-## transform (position, mirror, rotation). Not where the hit box says: where the pixels are.
+## transform (position; v0.2.3 art: never mirrored or rotated). Not where the hit box says: where the pixels are.
 static func _drawn_centre(ride) -> Vector2:
 	var sp: Sprite2D = ride.body
 	var rc := sp.get_rect()
@@ -262,8 +262,11 @@ func test_views2_caravan_ship_at_sea(t) -> void:
 	var a: Vector2 = s.trade.pos_of(cv, float(s.tick))[0]
 	var b: Vector2 = s.trade.pos_of(cv, float(s.tick) + 4.0)[0]
 	var dx := fposmod(b.x - a.x + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5
-	if absf(dx) > 0.05:
-		t.check(signf(r.scale.x) == signf(dx), "faces its heading (scale %.0f, dx %.2f)" % [r.scale.x, dx])
+	var dy := b.y - a.y
+	if absf(dx) + absf(dy) > 0.05:
+		# v0.2.3 art: one of 8 baked facings (VesselArt.facing_of), never a mirrored or rotated node
+		var off := absf(angle_difference(float(ride.fi) * PI / 4.0, Vector2(dx, dy).angle()))
+		t.check(ride.fi >= 0 and off < PI * 0.5 and r.scale == Vector2.ONE, "faces its heading (facing %d, %.2f rad off)" % [ride.fi, off])
 	t.check(r.get_parent() == m[1], "a boat sorts with the world (ysort child)")
 	# x-wrap: the camera on the next copy of the world still draws it
 	_go(layer, p + Vector2(Defs.WORLD_W, 0))
@@ -321,7 +324,8 @@ func test_views2_caravan_plane_in_the_air(t) -> void:
 	var a: Vector2 = cv.sea[0]
 	var b: Vector2 = cv.sea[cv.sea.size() - 1]
 	var head := Vector2(fposmod(b.x - a.x + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5, b.y - a.y)
-	t.check(absf(angle_difference(r.rotation, head.angle() + PI * 0.5)) < 0.05, "nose on the straight line (rot %.2f vs %.2f)" % [r.rotation, head.angle() + PI * 0.5])
+	var off := absf(angle_difference(float(ride.fi) * PI / 4.0, head.angle()))
+	t.check(off <= PI / 8.0 + 0.02 and r.rotation == 0.0, "nose on the straight line: the nearest of 8 facings (facing %d, %.2f rad off)" % [ride.fi, off])
 	t.check(r.position.distance_to((_px(layer, p) - Vector2(0, ride.alt)).round()) <= 1.0, "drawn alt px above its ground point")
 	# take-off: on the ground at the very start
 	s.tick = int(cv.t0)
@@ -353,16 +357,16 @@ func _courier_case(t, mode: int, kind: int, word: String) -> void:
 	t.check(ride.ghost != null, "%s letter: has an x-ray ghost" % word)
 	if VesselArt.is_air(kind):
 		t.check(ride.alt > 0.0 and r.z_index == 3 and not ride.ghost.visible, "plane airborne, no ghost (alt %.1f)" % ride.alt)
-		t.check(absf(angle_difference(r.rotation, PI * 0.5)) < 0.05, "plane faces east (rot %.2f)" % r.rotation)
+		t.check(ride.fi == 0 and r.rotation == 0.0, "plane faces east (facing %d)" % ride.fi)
 	else:
-		t.check(r.get_parent() == m[1] and r.scale.x > 0.0, "%s sails east, y-sorted" % word)
+		t.check(r.get_parent() == m[1] and cos(float(ride.fi) * PI / 4.0) > 0.1, "%s sails east, y-sorted (facing %d)" % [word, ride.fi])
 		t.check(r.position.distance_to(_px(layer, p).round()) <= 1.0, "%s on the sim position" % word)
 	var lines := CourierLayer.hover_lines(s, c, 0)
 	t.check(lines.size() > 0 and lines[0].begins_with(word + " from "), "hover says %s (%s)" % [word, lines])
 	# the name plate names the vessel (the hover card's word), not "Courier"
 	t.check(layer.label_count() == 1 and layer.label_at(0) == word + " · " + CourierLayer.colony_name(s, 0),
 		"%s plate names the vessel (%s)" % [word, layer.label_at(0) if layer.label_count() > 0 else "none"])
-	# hit test where it is DRAWN: the centre of the body sprite's own rect (node transform: mirror / rotation),
+	# hit test where it is DRAWN: the centre of the body sprite's own rect (through the node transform),
 	# through the layer's real hover path (mouse in layer px); a point well off the vessel finds nothing
 	var drawn := _drawn_centre(ride)
 	t.check(CaravanLayer.Rides.hits(ride, drawn), "%s: hits() finds it at its drawn centre %s (node %s)" % [word, drawn, r.position])

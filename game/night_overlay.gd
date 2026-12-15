@@ -32,11 +32,31 @@ const LIT := {
 	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
 	"smelter":        Industry.LIGHTS["smelter"],          # stage 3: only while working (colony_view.industry.lit)
 	"coal_generator": Industry.LIGHTS["coal_generator"],   # stage 3: only while fuelled
+	# v0.2.3 modern industry (lane v023-art-ind values, registered by v023-art-civ): shine whenever the building is
+	# done (not gated by industry_view.lit(); kept OUT of Industry.LIGHTS on purpose).
+	"steel_mill": Industry.LIGHTS_MODERN["steel_mill"],
+	"refinery": Industry.LIGHTS_MODERN["refinery"],
+	"machine_shop": Industry.LIGHTS_MODERN["machine_shop"],
+	"engine_works": Industry.LIGHTS_MODERN["engine_works"],
+	"arms_factory": Industry.LIGHTS_MODERN["arms_factory"],
+	"vehicle_factory": Industry.LIGHTS_MODERN["vehicle_factory"],
+	"vehicle_depot": Industry.LIGHTS_MODERN["vehicle_depot"],
 }
 ## A burning building: [radius tiles added to half its size, strength, flicker]; light point = footprint centre.
 const FIRE_LIGHT := [2.0, 0.95, 0.16]
 const FLASH_ALPHA := 0.45           # lightning: white over the whole screen at the strike, fading fast
 const MAX_WINDOWS := 24
+## Past MAX_WINDOWS (a dense district) a box further out joins the kept box it grows least, if that adds at most
+## WINDOW_JOIN times its own area (row and column neighbours; a far or diagonal one stays dark). See _join.
+const WINDOW_JOIN := 4.0
+## v0.2.3 transport (lane v023-art-tr): port lamps (dock / harbour lanterns, the airport floodlight) are light pools
+## after the fires, at most PORT_LIGHTS of them, nearest the centre first, never into the hero's slot; their lit
+## panes, runway lights and the tower beacon are glow sprites (colony_view.port_views). The beacon blinks:
+## on for BEACON_ON s every BEACON_PERIOD s.
+const PORT_LIGHTS := 6
+const PORT_GLOW_MARGIN := 160.0     # px (world, x zoom) a port glow's host may sit off screen and still show
+const BEACON_PERIOD := 1.4
+const BEACON_ON := 0.25
 
 var mode := "grade"
 var me := 0                       # MP: whose hero carries the lamp (main sets it; never derived here)
@@ -50,6 +70,8 @@ var glow_count := 0               # stage 3 glow sprites drawn last frame (debug
 var _t := 0.0
 var _glow_root: Node2D            # world-space glow sprites over the grade (canvas transform copied per frame)
 var _glows: Array = []            # pooled Sprite2D
+var _port_found: Array[Vector4] = []   # pooled: the port lamps in view this frame (v0.2.3 transport)
+var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
 
 func setup(_world_root: Node2D, _mode: String = "") -> void:
@@ -153,7 +175,8 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
 
 ## Window-glass boxes of lit buildings in viewport px (x0, y0, x1, y1), on screen, nearest the centre
-## first, at most MAX_WINDOWS. Glass is lit only while it's dark (the shader also scales by darkness).
+## first, at most MAX_WINDOWS (more on screen: _join). Glass is lit only while it's dark (the shader also
+## scales by darkness).
 func _windows(main, size: Vector2) -> Array:
 	var cv = main.colony_view
 	if cv == null or not cv.has_method("lit_windows"):
@@ -170,7 +193,31 @@ func _windows(main, size: Vector2) -> Array:
 		if screen.intersects(sr):
 			found.append(Vector4(sr.position.x, sr.position.y, sr.end.x, sr.end.y))
 	found.sort_custom(func(p: Vector4, q: Vector4): return _mid(p).distance_squared_to(centre) < _mid(q).distance_squared_to(centre))
-	return found.slice(0, MAX_WINDOWS)
+	return found if found.size() <= MAX_WINDOWS else _join(found)
+
+## More lit buildings on screen than MAX_WINDOWS: the nearest MAX_WINDOWS keep a box each and every one further
+## out (nearest first) widens the kept box that grows least, so a dense district's outer houses glow too instead
+## of going dark. The shader lights only glass-coloured pixels inside a box, so the gap a joined box spans stays
+## dark bar anything fire-coloured in it (the cost: gap pixels run the halo taps too). A join that would add more
+## than WINDOW_JOIN times the box's own area is skipped (that house stays dark). Only runs past the cap:
+## (n - MAX_WINDOWS) x MAX_WINDOWS area checks.
+static func _join(found: Array) -> Array:
+	var keep: Array = found.slice(0, MAX_WINDOWS)
+	for j in range(MAX_WINDOWS, found.size()):
+		var w: Vector4 = found[j]
+		var aw := (w.z - w.x) * (w.w - w.y)
+		var best := -1
+		var grow := aw * WINDOW_JOIN
+		for i in MAX_WINDOWS:
+			var k: Vector4 = keep[i]
+			var g := (maxf(k.z, w.z) - minf(k.x, w.x)) * (maxf(k.w, w.w) - minf(k.y, w.y)) - (k.z - k.x) * (k.w - k.y) - aw
+			if g <= grow:
+				grow = g
+				best = i
+		if best >= 0:
+			var kb: Vector4 = keep[best]
+			keep[best] = Vector4(minf(kb.x, w.x), minf(kb.y, w.y), maxf(kb.z, w.z), maxf(kb.w, w.w))
+	return keep
 
 static func _mid(r: Vector4) -> Vector2:
 	return Vector2(r.x + r.z, r.y + r.w) * 0.5
@@ -188,21 +235,30 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	var np: int = sim.players.size() if MeView.is_mp(sim) else 1   # MP: every colony's lights; N=1: sim.colony only
 	var ex = MeView.explore(sim, me) if np > 1 else null   # PvP fog: a rival's lights only on tiles I explored
 	var fme: int = me if me >= 0 and me < np else 0
+	# v023-art-civ: one pass over the buildings, bucketed by LIT kind (was one full pass per LIT kind; the 7 modern
+	# industry kinds would have made that 14 passes a frame). Same lights, same order (LIT order, then distance).
+	var by_kind := {}
+	for kind in LIT:
+		by_kind[kind] = []
+	for pid in np:
+		var mine: bool = np == 1 or pid == me
+		var fog: bool = np > 1 and pid != fme
+		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
+			if not b.done:
+				continue
+			var kind = b.kind
+			var bucket = by_kind.get(kind)
+			if bucket == null:
+				continue
+			if Industry.LIGHTS.has(kind) and (iv != null and not iv.lit(b.id) if mine else true):
+				continue     # works lights: only my colony's industry view knows (ids are per colony)
+			var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
+			var p: Vector2 = tl + (LIT[kind][3] as Vector2) * tpx
+			if view.has_point(p) and not (fog and not MeView.sees_built(ex, b.x + b.w / 2, b.y + b.h / 2)):
+				bucket.append(p)
 	for kind in LIT:
 		var spec: Array = LIT[kind]
-		var found: Array = []
-		for pid in np:
-			var mine: bool = np == 1 or pid == me
-			var fog: bool = np > 1 and pid != fme
-			for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
-				if not b.done or b.kind != kind:
-					continue
-				if Industry.LIGHTS.has(kind) and (iv != null and not iv.lit(b.id) if mine else true):
-					continue     # works lights: only my colony's industry view knows (ids are per colony)
-				var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
-				var p: Vector2 = tl + (spec[3] as Vector2) * tpx
-				if view.has_point(p) and not (fog and not MeView.sees_built(ex, b.x + b.w / 2, b.y + b.h / 2)):
-					found.append(p)
+		var found: Array = by_kind[kind]
 		found.sort_custom(func(a, b): return a.distance_squared_to(centre) < b.distance_squared_to(centre))
 		for p: Vector2 in found:
 			if out.size() >= MAX_LIGHTS - 1:
@@ -227,10 +283,48 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 			var ff: float = FIRE_LIGHT[2] * (sin(_t * 13.0 + b.id * 1.7) * 0.5 + sin(_t * 19.1 + b.id) * 0.5)
 			var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx
 			out.append(Vector4(c.x, c.y, rad * (1.0 + ff * 0.5), clampf(FIRE_LIGHT[1] * (1.0 + ff), 0.0, 1.0)))
+	_port_lights(main, out, view, centre, tpx)
 	if (sim.hero_down if np == 1 else MeView.hero_down(sim, me)) == 0:
 		var hp: Vector2 = main.screen_center() + Vector2(0, -14) * z
 		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * tpx, 0.55 * darkness))
 	return out
+
+## v0.2.3 transport: the ports' lamp pools into `out` (viewport px), nearest the centre first, at most PORT_LIGHTS,
+## never past MAX_LIGHTS - 1 (the hero's slot). Lamps light only while it's dark, like lit windows.
+func _port_lights(main, out: Array, view: Rect2, centre: Vector2, tpx: float) -> void:
+	var pv = _ports(main)
+	var dk := smoothstep(0.05, 0.5, darkness)
+	if pv == null or pv.is_empty() or dk <= 0.001 or out.size() >= MAX_LIGHTS - 1:
+		return
+	var xf: Transform2D = main.get_viewport().get_canvas_transform()
+	# pooled list; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
+	_port_found.clear()
+	for id in pv:
+		for l: Array in pv[id].lamps:
+			var host = l[0]
+			if not is_instance_valid(host):
+				continue
+			var p: Vector2 = xf * (host.global_position + (l[1] as Vector2))
+			if view.has_point(p) and host.is_visible_in_tree():
+				_port_found.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
+	if _port_found.size() > mini(PORT_LIGHTS, MAX_LIGHTS - 1 - out.size()):
+		_port_centre = centre
+		_port_found.sort_custom(_nearer_centre)
+	var k := 0
+	for l: Vector4 in _port_found:
+		if k >= PORT_LIGHTS or out.size() >= MAX_LIGHTS - 1:
+			break
+		var fl := 0.04 * sin(_t * 7.0 + k * 2.3)
+		out.append(Vector4(l.x, l.y, l.z * (1.0 + fl), clampf(l.w * (1.0 + fl), 0.0, 1.0)))
+		k += 1
+
+func _nearer_centre(a: Vector4, b: Vector4) -> bool:
+	return Vector2(a.x, a.y).distance_squared_to(_port_centre) < Vector2(b.x, b.y).distance_squared_to(_port_centre)
+
+## colony_view's finished ports (port_views: id -> {"glows", "lamps"}) or null (no colony view: art sample, tools).
+static func _ports(main):
+	var cv = main.get("colony_view")
+	return cv.get("port_views") if cv != null else null
 
 ## colony_view's stage 3 view (game/industry_view.gd) or null (no colony view: art sample, tools).
 static func _industry(main):
@@ -238,36 +332,59 @@ static func _industry(main):
 	return cv.get("industry") if cv != null else null
 
 ## Glow sprites (building/<kind>.glow: emissive pixels only) over the grade on working smelters and fuelled
-## generators, fading in with the dark like lit windows. Pooled; nothing allocates once warm.
+## generators, and (v0.2.3 transport) on the ports in view: lit panes, lanterns, runway and taxi lights, the blinking
+## tower beacon. They fade in with the dark like lit windows. Pooled; nothing allocates once warm.
 func _update_glows(main, iv, visible_now: bool) -> void:
 	var n := 0
 	var a := smoothstep(0.05, 0.5, darkness)
-	if visible_now and iv != null and a > 0.001 and iv.glow_n > 0:
+	var ind: bool = iv != null and iv.glow_n > 0
+	var pv = _ports(main)
+	var ports: bool = pv != null and not pv.is_empty()
+	if visible_now and a > 0.001 and (ind or ports):
 		var art = Art.get_set()
-		_glow_root.transform = main.get_viewport().get_canvas_transform()
+		var xf: Transform2D = main.get_viewport().get_canvas_transform()
+		_glow_root.transform = xf
 		var filt := CanvasItem.TEXTURE_FILTER_NEAREST if float(main.zoom) >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		if _glow_root.texture_filter != filt:
 			_glow_root.texture_filter = filt
-		for i in iv.glow_n:
-			var host = iv.glow_hosts[i]
-			if not is_instance_valid(host) or not host.is_inside_tree():
-				continue
-			if n == _glows.size():
-				var sp := Sprite2D.new()
-				sp.centered = false
-				_glow_root.add_child(sp)
-				_glows.append(sp)
-			var s: Sprite2D = _glows[n]
-			var name: String = iv.glow_names[i]
-			if s.get_meta("g", "") != name:
-				s.set_meta("g", name)
-				s.texture = art.tex(name)
-				s.offset = -Vector2(art.origin(name))
-			s.position = host.global_position
-			if s.modulate.a != a:
-				s.modulate = Color(1, 1, 1, a)
-			s.visible = true
-			n += 1
+		if ind:
+			for i in iv.glow_n:
+				var host = iv.glow_hosts[i]
+				if not is_instance_valid(host) or not host.is_inside_tree():
+					continue
+				n = _glow_at(n, art, host.global_position, iv.glow_names[i], a)
+		if ports:
+			var m := PORT_GLOW_MARGIN * float(main.zoom)
+			var view := Rect2(Vector2(-m, -m), main.get_viewport().get_visible_rect().size + Vector2(m, m) * 2.0)
+			var blink_on := fmod(_t, BEACON_PERIOD) < BEACON_ON
+			for id in pv:
+				for g: Array in pv[id].glows:
+					var host = g[0]
+					if bool(g[2]) and not blink_on:
+						continue
+					if not is_instance_valid(host):
+						continue
+					var gp: Vector2 = host.global_position
+					if view.has_point(xf * gp) and host.is_visible_in_tree():
+						n = _glow_at(n, art, gp, g[1], a)
 	for j in range(n, _glows.size()):
 		_glows[j].visible = false
 	glow_count = n
+
+## Pooled glow sprite n showing art `name` at world position p with alpha a; returns n + 1.
+func _glow_at(n: int, art, p: Vector2, name: String, a: float) -> int:
+	if n == _glows.size():
+		var sp := Sprite2D.new()
+		sp.centered = false
+		_glow_root.add_child(sp)
+		_glows.append(sp)
+	var s: Sprite2D = _glows[n]
+	if s.get_meta("g", "") != name:
+		s.set_meta("g", name)
+		s.texture = art.tex(name)
+		s.offset = -Vector2(art.origin(name))
+	s.position = p
+	if s.modulate.a != a:
+		s.modulate = Color(1, 1, 1, a)
+	s.visible = true
+	return n + 1
