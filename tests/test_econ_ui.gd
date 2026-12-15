@@ -564,6 +564,25 @@ func _phone_screen(t, vp: Vector2, scenario: String) -> Array:
 ## At 393x852 and 320x568 (ui_scale 1) the window takes the phone layout: the panel fits inside the window less the
 ## margin, every shown tab's page fits the page scroll's width (no sideways scroll), the tab grid fits, and every
 ## shown button (tabs, Close, the page's own) is at least the phone tap floor (EconPhone.TAP_ART) tall and wide.
+## Failure detail: the chain of tallest shown children under `c` (name, class, minimum size).
+func _tallest(c: Control) -> String:
+	var out: Array = []
+	var n := c
+	for i in 10:
+		var best: Control = null
+		var kids: Array = []
+		for ch in n.get_children():
+			if ch is Control and (ch as Control).visible:
+				var m := (ch as Control).get_combined_minimum_size()
+				kids.append("%s:%d" % [ch.name, int(m.y)])
+				if best == null or m.y > best.get_combined_minimum_size().y:
+					best = ch
+		out.append("%s(%s %s) [%s]" % [n.name, n.get_class(), n.get_combined_minimum_size(), ", ".join(kids.slice(0, 8))])
+		if best == null:
+			break
+		n = best
+	return " > ".join(out)
+
 func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 	var EconPhone = load("res://ui/econ/econ_phone.gd")
 	var old := GameTheme.ui_scale
@@ -586,7 +605,8 @@ func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 				s.show_page(id)
 				var room := Vector2(vp.x - 2.0 * s.PHONE_MARGIN * k, vp.y - s.TOP_ART * k)
 				var pm: Vector2 = s.panel.get_combined_minimum_size()
-				t.check(pm.x <= room.x + 0.5 and pm.y <= room.y + 0.5, "%s %s/%s: panel %s fits %s" % [vp, sc, id, pm, room])
+				t.check(pm.x <= room.x + 0.5 and pm.y <= room.y + 0.5, "%s %s/%s: panel %s fits %s%s" % [vp, sc, id, pm, room,
+					"" if pm.y <= room.y + 0.5 else " | tallest: " + _tallest(s.panel)])
 				var pw: float = s.phone_page_w()
 				var pg: Vector2 = s.pages[id].get_combined_minimum_size()
 				t.check(pg.x <= pw + 0.5, "%s %s/%s: page needs %.0f px across, has %.0f" % [vp, sc, id, pg.x, pw])
