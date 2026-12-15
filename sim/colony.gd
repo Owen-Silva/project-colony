@@ -30,7 +30,6 @@ const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered T
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
-const Cargo = preload("res://sim/transport/cargo.gd")   # v0.2.3 outposts (lane out-colony): porters feed a claim dock's buffer
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -3525,8 +3524,9 @@ func _pickup(a: Dictionary) -> void:
 		stock[r] -= take
 	elif t.has("osrc"):                    # v0.2.3 outposts (lane out-colony): a porter's load from the outpost store
 		take = Outp.store_take(self, int(t.from), r, n)
-		if cit != null:
-			a.co = 0                         # citizens: the store pools many owners' goods; it lands as the public's
+		if cit != null:                  # citizens: the store's goods are its outpost's owner's (0 = public), like a
+			var ob = building(int(t.from))   # building's output; new goods, so the levy is paid on delivery
+			a.co = int(ob.get("own", 0)) if ob != null else 0
 			a.cl = 0
 	else:
 		var b = building(t.from)
@@ -3789,8 +3789,6 @@ func _think_porter(a: Dictionary, b: Dictionary) -> void:
 		return
 	var st: Dictionary = Outp.store_of(self, b.id)
 	var cap := Hauling.carry_cap(self, a)
-	if _porter_to_port(a, b, st, cap):
-		return
 	var best_r := -1
 	var best_n := 0
 	for r in Defs.RES_COUNT:
@@ -3805,32 +3803,6 @@ func _think_porter(a: Dictionary, b: Dictionary) -> void:
 	var n := mini(cap, best_n)
 	storage_incoming += n
 	a.task = {"k": "haul", "s": "src", "from": b.id, "to": 0, "r": best_r, "n": n, "osrc": b.id}
-
-## Rule 6 (coastal): a dock / harbour in this claim whose live line carries a good away (Transport.haul_target) is
-## fed from the store first: a load to its buffer (task key "port", as a pile haul to it). False = none.
-func _porter_to_port(a: Dictionary, b: Dictionary, st: Dictionary, cap: int) -> bool:
-	var ph = port_host
-	if ph == null or ph.transport == null or ph.transport.ports.is_empty() or st.is_empty():
-		return false
-	var at := center(b)
-	var sd := store_dist(at)
-	for r in Defs.RES_COUNT:
-		var have := int(st.get(r, 0))
-		if have <= 0:
-			continue
-		var port: int = ph.transport.haul_target(ph, int(pid), at, r, sd)
-		if port == 0:
-			continue
-		var pr: Dictionary = ph.transport.port(port)
-		var pb = building(int(pr.get("bid", 0)))
-		if pb == null or not pb.done or claim_op(pb) != b.id:
-			continue
-		var n := mini(cap, mini(have, Cargo.buf_room(pr)))
-		if n <= 0:
-			continue
-		a.task = {"k": "haul", "s": "src", "from": b.id, "to": int(pb.id), "r": r, "n": n, "osrc": b.id, "port": port}
-		return true
-	return false
 
 ## Path search weight of a walk from `me` to `aim`: 1 (the normal search) unless the walk is longer than FAR_D and
 ## leaves the home square at either end (only ever true with outposts), then up to FAR_W_MAX.
