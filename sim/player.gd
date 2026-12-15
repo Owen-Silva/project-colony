@@ -692,25 +692,46 @@ static func _water_body(sim, memo: Dictionary, o: Vector2i, reach: int) -> int:
 	if not _sea_near(oc, ox, o.y, (reach + LAND_WATER_OFFSHORE + 63) >> 6, any):
 		memo[mk] = -1
 		return -1
-	var floods: int = memo.get(-1, 0)
-	if floods >= LAND_WATER_FLOODS_MAX:
-		return -1
-	if _ls != null and not _ls_heavy(-1):   # JOINSPREAD: a sea flood is one step of its own
-		return -1
-	memo[-1] = floods + 1
-	last_land_floods += 1
+	# JOINSPREAD: a spread search's flood stops between pops (SPREAD_W_POP each) and resumes from ls.fw: the
+	# same heap and seen set pop in the same order, so it answers as the one-shot flood does.
+	var fw = null
+	if _ls != null:
+		if _ls_abort or _ls_left <= 0:
+			_ls_abort = true
+			return -1
+		fw = _ls.get("fw")
+		if fw != null and fw["k"] != mk:
+			fw = null
+	var heap := PackedInt64Array()
+	var seen := {}
+	var pops := 0
+	if fw != null:   # this flood was counted against LAND_WATER_FLOODS_MAX when it started
+		heap = fw["heap"]
+		seen = fw["seen"]
+		pops = int(fw["pops"])
+		_ls.erase("fw")
+	else:
+		var floods: int = memo.get(-1, 0)
+		if floods >= LAND_WATER_FLOODS_MAX:
+			return -1
+		memo[-1] = floods + 1
+		last_land_floods += 1
+		var k0 := o.y * W + ox
+		seen[k0] = true
+		heap.append((int(g.cont_c(ox, o.y) + _WB_OFF) << 28) | k0)
 	var node: PackedInt32Array = g._lm_node
 	var lim := WorldGen.OC_SEA - WorldGen.OC_EK
 	var core := WorldGen.OC_CORE
 	var H := Defs.WORLD_H
-	var heap := PackedInt64Array()
-	var seen := {}
-	var k0 := o.y * W + ox
-	seen[k0] = true
-	heap.append((int(g.cont_c(ox, o.y) + _WB_OFF) << 28) | k0)
-	var pops := 0
+	var spread := _ls != null
 	var res := -1
 	while heap.size() > 0 and pops < LAND_WATER_FLOOD_CAP:
+		if spread:
+			if _ls_left <= 0:
+				_ls["fw"] = {"k": mk, "heap": heap, "seen": seen, "pops": pops}
+				_ls_abort = true
+				return -1
+			_ls_left -= SPREAD_W_POP
 		# pop the smallest key (binary min-heap)
 		var top: int = heap[0]
 		var last: int = heap[heap.size() - 1]
@@ -1122,9 +1143,9 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 ## a tile tested (SPREAD_W_TILE), a clear 3x3 (SPREAD_W_CLEAR), an open-land flood (SPREAD_W_FLOOD), and the first time the search touches a terrain chunk (SPREAD_W_TERRAIN, a generation at most) or
 ## a chunk's mildness table (SPREAD_W_MILD). "First time" is the search's own `seen` set (saved), never World's or
 ## Player's caches (those differ between machines), so every machine stops at the same tile on the same tick.
-## A sea flood and the coast-node table are indivisible and heavy (up to ~25 ms each on CI): each runs alone as the
-## first new work of a step and spends the rest of it (_ls_heavy; one it stopped is owed to the next step, ls.hv),
-## so the worst step is about the largest of them.
+## A sea flood stops between pops (SPREAD_W_POP each; resumes from ls.fw, saved). The coast-node table is
+## indivisible (up to ~26 ms on CI): it runs alone as the first new work of a step and spends the rest of it
+## (_ls_heavy; one it stopped is owed to the next step, ls.hv), so the worst step is about that table.
 ## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
 ## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
 ## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
@@ -1132,6 +1153,7 @@ const SPREAD_BUDGET := 2000
 const SPREAD_W_TILE := 1
 const SPREAD_W_CLEAR := 4
 const SPREAD_W_FLOOD := 150
+const SPREAD_W_POP := 3           # one sea-flood pop (a whole flood is up to LAND_WATER_FLOOD_CAP of them)
 const SPREAD_W_TERRAIN := 900
 const SPREAD_W_MILD := 10         # a uniform chunk's mildness (no table)
 const SPREAD_W_MILD_FULL := 600   # a mixed chunk's mildness table, read for one tile
@@ -1243,7 +1265,17 @@ static func spread_to_save(ls: Dictionary) -> Dictionary:
 			cur["bad"] = (cu["bad"] as Dictionary).keys()
 	return {"pid": int(ls["pid"]), "memo": memo, "wm": wm, "wf": int(ls["wm"].get(-1, 0)), "cur": cur,
 			"seen": (ls["seen"] as Dictionary).keys(), "steps": int(ls["steps"]), "units": int(ls["units"]),
-			"hv": bool(ls.get("hv", false))}
+			"hv": bool(ls.get("hv", false)), "fw": _fw_to_save(ls.get("fw"))}
+
+## A sea flood stopped mid-way (ls.fw) as JSON-safe arrays ({} = none).
+static func _fw_to_save(fw) -> Dictionary:
+	if fw == null:
+		return {}
+	var k: Vector3i = fw["k"]
+	var heap: Array = []
+	for v: int in (fw["heap"] as PackedInt64Array):
+		heap.append(v)
+	return {"k": [k.x, k.y, k.z], "heap": heap, "seen": (fw["seen"] as Dictionary).keys(), "pops": int(fw["pops"])}
 
 static func spread_from_save(d: Dictionary) -> Dictionary:
 	var ls := spread_new(int(d.get("pid", 0)))
@@ -1278,6 +1310,16 @@ static func spread_from_save(d: Dictionary) -> Dictionary:
 	ls["units"] = int(d.get("units", 0))
 	if bool(d.get("hv", false)):
 		ls["hv"] = true
+	var fw: Dictionary = d.get("fw", {})
+	if fw.has("k"):
+		var k: Array = fw["k"]
+		var heap := PackedInt64Array()
+		for v in fw.get("heap", []):
+			heap.append(int(v))
+		var fs := {}
+		for t in fw.get("seen", []):
+			fs[int(t)] = true
+		ls["fw"] = {"k": Vector3i(int(k[0]), int(k[1]), int(k[2])), "heap": heap, "seen": fs, "pops": int(fw.get("pops", 0))}
 	return ls
 
 # --- v0.2.3 JOINSITE: per-pick caches and exact fast forms of Sim's landing tests ------------------------------
