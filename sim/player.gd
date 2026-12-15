@@ -402,6 +402,8 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 		why = "no home reaches a sea, aimed at the largest; "
 	if prof_on:
 		t0 = Time.get_ticks_usec()
+	if _ls != null and not _ls_heavy(_LS_COAST):   # JOINSPREAD: the coast-node table is one step of its own
+		return Vector2i(-1, -1)
 	var all := _land_coast_nodes(g, oc, targets)
 	if prof_on:
 		_prof("w_coast_nodes", t0)
@@ -693,11 +695,8 @@ static func _water_body(sim, memo: Dictionary, o: Vector2i, reach: int) -> int:
 	var floods: int = memo.get(-1, 0)
 	if floods >= LAND_WATER_FLOODS_MAX:
 		return -1
-	if _ls != null:   # JOINSPREAD: a flood is one bounded piece of work; none left this step: stop before it
-		if _ls_abort or _ls_left <= 0:
-			_ls_abort = true
-			return -1
-		_ls_left -= SPREAD_W_SEA
+	if _ls != null and not _ls_heavy(-1):   # JOINSPREAD: a sea flood is one step of its own
+		return -1
 	memo[-1] = floods + 1
 	last_land_floods += 1
 	var node: PackedInt32Array = g._lm_node
@@ -1120,10 +1119,11 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 ## progress carries on from its cursor (the next tile). A step stops (SPREAD_WAIT) once its SPREAD_BUDGET work units
 ## are spent, only between tiles, before a site search or before a sea flood, so the last step runs exactly the
 ## one-shot pick's code on the same answers: the same site as pick_landing. Work units are counted, never timed:
-## a tile tested (SPREAD_W_TILE), a clear 3x3 (SPREAD_W_CLEAR), an open-land flood (SPREAD_W_FLOOD), a sea flood
-## (SPREAD_W_SEA), and the first time the search touches a terrain chunk (SPREAD_W_TERRAIN, a generation at most) or
+## a tile tested (SPREAD_W_TILE), a clear 3x3 (SPREAD_W_CLEAR), an open-land flood (SPREAD_W_FLOOD), and the first time the search touches a terrain chunk (SPREAD_W_TERRAIN, a generation at most) or
 ## a chunk's mildness table (SPREAD_W_MILD). "First time" is the search's own `seen` set (saved), never World's or
 ## Player's caches (those differ between machines), so every machine stops at the same tile on the same tick.
+## A sea flood and the coast-node table are indivisible and heavy (up to ~25 ms each on CI): each runs alone as the
+## first work of a step and spends the rest of it (_ls_heavy), so the worst step is about the largest of them.
 ## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
 ## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
 ## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
@@ -1131,7 +1131,6 @@ const SPREAD_BUDGET := 2000
 const SPREAD_W_TILE := 1
 const SPREAD_W_CLEAR := 4
 const SPREAD_W_FLOOD := 150
-const SPREAD_W_SEA := 400
 const SPREAD_W_TERRAIN := 900
 const SPREAD_W_MILD := 10         # a uniform chunk's mildness (no table)
 const SPREAD_W_MILD_FULL := 600   # a mixed chunk's mildness table, read for one tile
@@ -1142,6 +1141,8 @@ static var _ls = null                   # the search spread_step is running (Dic
 static var _ls_left := 0                # work units left in this step
 static var _ls_abort := false           # this step ran out: unwind (nothing it returns is kept)
 static var spread_budget := SPREAD_BUDGET   # tests and tools may shrink it (sim reads this)
+static var _ls_b0 := 0                  # this step's budget (a heavy piece starts only while _ls_left == _ls_b0)
+const _LS_COAST := 3 << 24              # seen key: this search's coast-node table is built
 
 ## A new search for player p's landing (Sim keeps it until spread_step answers).
 static func spread_new(p: int) -> Dictionary:
@@ -1154,6 +1155,7 @@ static func spread_step(sim, ls: Dictionary, budget: int = -1) -> Vector2i:
 	_ls = ls
 	_ls_left = spread_budget if budget < 0 else budget
 	var b0 := _ls_left
+	_ls_b0 = b0
 	_ls_abort = false
 	var got := _pick_landing_in(sim, int(ls["pid"]))
 	var ab := _ls_abort
@@ -1163,6 +1165,18 @@ static func spread_step(sim, ls: Dictionary, budget: int = -1) -> Vector2i:
 	_ls_abort = false
 	_lctx = was_ctx
 	return SPREAD_WAIT if ab else got
+
+## A heavy, indivisible piece (a sea flood, the coast-node table: up to ~25 ms each) runs only as the first work
+## of a step and ends that step's work: anything else counted before it, it stops the step (it starts the next
+## one). seen_key >= 0: done once per search (marked in `seen`). False = stop (the caller unwinds).
+static func _ls_heavy(seen_key: int) -> bool:
+	if _ls_abort or _ls_left < _ls_b0:
+		_ls_abort = true
+		return false
+	if seen_key >= 0:
+		_ls["seen"][seen_key] = true
+	_ls_left = 0
+	return true
 
 ## Count a chunk the first time this search touches it (key: terrain chunk key, or + _LS_MILD for mildness).
 static func _ls_touch(k: int, w: int) -> void:
