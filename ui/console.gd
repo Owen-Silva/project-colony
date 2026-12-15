@@ -217,6 +217,8 @@ func tab_complete() -> String:
 ## line -> {"cmd": Dictionary or null, "reply": String, "error": bool}. The leading "/" is optional and
 ## command words are case-insensitive; numbers become ints, words lowercase Strings.
 ## `host` false = a multiplayer client: cheats are refused (seed and help still answer). Single player passes true.
+## polish2: a cheat's reply is written before the sim runs it, so it never claims a result the sim may not reach
+## ("Asked to give 7 iron", "Teleporting to x, y"); the sim's own event line says what really happened.
 static func parse(line: String, tick: int, seed: int, host := true) -> Dictionary:
 	var s := line.strip_edges()
 	if s.begins_with("/"):
@@ -238,7 +240,7 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 			if v == "day" or v == "night":
 				return _ok(Contract.cheat(tick, "time_set", [v]), "Time set to %s" % v)
 			if v.is_valid_int() and v.to_int() >= 0:
-				return _ok(Contract.cheat(tick, "time_set", [v.to_int()]), "Time set to %d" % v.to_int())
+				return _ok(Contract.cheat(tick, "time_set", [v.to_int()]), "Setting the time to %d" % v.to_int())   # polish2: the sim wraps it to the day and says so
 			return _usage(name)
 		"weather":
 			if a.size() != 1 or not ["clear", "storm"].has(a[0].to_lower()):
@@ -260,13 +262,13 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 					return _usage(name)
 				n = a[1].to_int()
 			var res: String = Defs.RES_IDS[r]
-			return _ok(Contract.cheat(tick, "give", [res, n]), "Gave %d %s" % [n, Defs.RES_NAMES[r]])
+			return _ok(Contract.cheat(tick, "give", [res, n]), "Asked to give %d %s" % [n, Defs.RES_NAMES[r]])   # polish2: the sim says what fit ("Gave 7 iron.")
 		"tp":
 			if a.size() != 2 or not a[0].is_valid_int() or not a[1].is_valid_int():
 				return _usage(name)
 			var x: int = a[0].to_int()
 			var y: int = a[1].to_int()
-			return _ok(Contract.cheat(tick, "tp", [x, y]), "Teleported to %d, %d" % [x, y])
+			return _ok(Contract.cheat(tick, "tp", [x, y]), "Teleporting to %d, %d" % [x, y])   # polish2: the sim lands on the nearest free tile and says where
 		"spawn":
 			if a.size() < 1 or a.size() > 2:
 				return _usage(name)
@@ -278,7 +280,7 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 				if not _int_in(a[1], 1, 20):
 					return _usage(name)
 				n = a[1].to_int()
-			return _ok(Contract.cheat(tick, "spawn", [kind, n]), "Spawned %d %s" % [n, kind])
+			return _ok(Contract.cheat(tick, "spawn", [kind, n]), "Asked to spawn %d %s" % [n, kind])   # polish2: the sim says how many found room
 		"difficulty":
 			if a.size() != 1 or not difficulty_names().has(a[0].to_lower()):
 				return _usage(name)
@@ -293,7 +295,7 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 			if a.size() != 1 or not ["on", "off"].has(a[0].to_lower()):
 				return _usage(name)
 			var v: String = a[0].to_lower()
-			return _ok(Contract.cheat(tick, name, [v]), "%s %s" % ["Sandbox" if name == "sandbox" else "Instant build", v])
+			return _ok(Contract.cheat(tick, name, [v]), "Turning %s %s" % ["sandbox" if name == "sandbox" else "instant build", v])   # polish2: the sim may refuse (instant needs sandbox)
 		"unlockall", "charter":
 			if not a.is_empty():
 				return _usage(name)

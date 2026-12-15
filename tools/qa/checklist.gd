@@ -902,6 +902,37 @@ func _cmd_diag() -> String:
 func _cam_off_hero() -> int:
 	return Defs.tile_dist(main.screen_to_tile(_center()), _hero_tile())
 
+## polish2: the gatherable tile (a tree / rock the hero could work: hero_step != "", no building) nearest `c`
+## within `reach` tiles (ring by ring), or null.
+func _gatherable_near(c: Vector2i, reach: int):
+	var s = main.sim
+	for r in range(0, reach + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var tt := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
+				if s.hero_step(tt) != "" and main.building_at(tt) == 0:
+					return tt
+	return null
+
+## polish2 setup: the hero (and so the camera) onto free ground 2-4 tiles from `t` (the sim's tp cheat, enqueued
+## straight to the sim: setup, not the console under test). True when he got there.
+func _hero_beside(t: Vector2i) -> bool:
+	var s = main.sim
+	for r in range(2, 5):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var q := Vector2i(posmod(t.x + dx, Defs.WORLD_W), t.y + dy)
+				if not s.hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2) or main.building_at(q) != 0:
+					continue
+				s.enqueue(Contract.cheat(s.tick, "tp", [q.x, q.y]))
+				await _until(func(): return _hero_tile() == q, 2.0)
+				return _hero_tile() == q
+	return false
+
 ## The hero's tile (sim.hero_x / hero_y are sub-tile units; _hero() keeps those for the movement deltas).
 func _hero_tile() -> Vector2i:
 	return main.sim.hero_tile()
@@ -2261,16 +2292,25 @@ func _orders() -> void:
 		for off in [Vector2(-70, -70), Vector2(70, -70), Vector2(-70, 70), Vector2(70, 70), Vector2(-100, -40), Vector2(100, 40)]:
 			var cand: Vector2 = c1 + off
 			var ct: Vector2i = main.screen_to_tile(cand)
-			if _vp().grow(-40).has_point(cand) and qa.ui_at(cand) == null and sel.colonist_at(cand) == 0 and main.building_at(ct) == 0 and main.sim.hero_step(ct) == "":
+			# polish2 item 6: open ground as the game reads it (selection_layer._left_press): no building and no
+			# gatherable tile (a tree/rock in the hero's reach makes a held left chop it: no box), no creature under it.
+			if _vp().grow(-40).has_point(cand) and qa.ui_at(cand) == null and sel.colonist_at(cand) == 0 and main.building_at(ct) == 0 \
+					and main.sim.hero_step(ct) == "" and not Defs.GATHER.has(main.sim.world.tile(ct.x, ct.y)) and main.creature_at(cand) == 0:
 				box_a = cand
 				break
 		var box_b: Vector2 = c1 + (c1 - box_a)
+		var bt: Vector2i = main.screen_to_tile(box_a)
 		var start_ok: bool = qa.ui_at(box_a) == null and sel.colonist_at(box_a) == 0
+		var start_gather: bool = Defs.GATHER.has(main.sim.world.tile(bt.x, bt.y))
 		var near_c: int = _creatures_near_hero(Defs.HERO_ATTACK_REACH + Defs.SUB)   # the game's box rule reach
 		await qa.drag(box_a, box_b, MOUSE_BUTTON_LEFT, 10)
 		await qa.frames(3)
+		var a_end = _agent_by_id(id1)
+		var end_sp = _agent_sp(a_end) if a_end != null else null
+		var in_box: bool = end_sp != null and Rect2(box_a, Vector2.ZERO).expand(box_b).has_point(end_sp)
 		check("left drag", "box select from open ground takes the colonist", "%d selected" % id1,
-			"%s (start free %s, tile %s, creatures in the hero's reach %d)" % [str(sel.selected.keys()), start_ok, main.screen_to_tile(box_a), near_c],
+			"%s (start free %s, tile %s gatherable %s, creatures in the hero's reach %d, colonist inside %s, in the box at release %s)" % [
+				str(sel.selected.keys()), start_ok, bt, start_gather, near_c, str(bool(a_end.get("inside", false))) if a_end != null else "gone", in_box],
 			sel.selected.has(id1), await _shot("orders_box"))
 	# Make sure exactly id1 is selected for the orders.
 	if not sel.selected.has(id1) or sel.selected.size() != 1:
@@ -2303,6 +2343,16 @@ func _orders() -> void:
 				break
 		if found:
 			break
+	if gt == null:
+		# polish2: r(v023j) 1920 skipped here ("none on screen"): the colonist stood in town with every tree / rock in
+		# 16 tiles off screen or under the HUD. Setup (positional, not under test): take the gatherable tile nearest
+		# the colonist out to 40 tiles and bring the camera to it (the camera follows the hero: the sim's tp cheat
+		# puts him on free ground 2-4 tiles off it), so the right click below runs at every resolution.
+		var far = _gatherable_near(Vector2i(int(an.x) / Defs.SUB, int(an.y) / Defs.SUB), 40)
+		if far != null and await _hero_beside(far):
+			await qa.frames(4)
+			if qa.world_point(far, 48.0) != null and sel.colonist_at(qa.world_point(far, 48.0)) == 0:
+				gt = far
 	if gt != null:
 		await qa.click(qa.world_point(gt, 48.0), MOUSE_BUTTON_RIGHT)
 		var ok: bool = await _until(func(): return _order_k(id1) == "gather", 2.0)
@@ -2500,6 +2550,28 @@ func _con(line: String) -> String:
 	return typed
 
 ## Console lines that start with `prefix` (the sim's events land here; the view clears sim.events every frame).
+## The newest entry of the client's message history (main.helper.events: MY sim lines, fed where main toasts them),
+## as a mark for _ev_since. null = no history yet (or no helper).
+func _ev_mark():
+	if main.helper == null or not ("events" in main.helper) or main.helper.events == null:
+		return null
+	var it: Array = main.helper.events.items()
+	return it[-1] if not it.is_empty() else null
+
+## The newest sim line starting with `prefix` added to that history after `mark` (entries are new arrays: identity
+## tells old from new; a 40-slot ring, so far more than a few seconds of lines). "" = none.
+func _ev_since(mark, prefix: String) -> String:
+	if main.helper == null or not ("events" in main.helper) or main.helper.events == null:
+		return ""
+	var it: Array = main.helper.events.items()
+	for i in range(it.size() - 1, -1, -1):
+		if mark != null and is_same(it[i], mark):
+			break
+		var msg := String(it[i][2])
+		if msg.begins_with(prefix):
+			return msg
+	return ""
+
 func _con_count(prefix: String) -> int:
 	var n := 0
 	for l in main.console.lines:
@@ -2558,31 +2630,42 @@ func _console_cmds() -> void:
 	# again by the tick the gift ran, so "min(7, room)" expected 0 and got 7). Take logs out till 40+ is free, then
 	# the gift must be exactly +7.
 	# r(v023-outglue2) 1920: the grown town moves iron too (14 -> 15 with room 0 after 4 tries; then 14 -> 14 after
-	# the sim said "Gave 7 iron"). The gift is judged by the sim's own console line (a new "Gave 7 iron" line: exact,
-	# haulers can't fake it). The stock must rise by exactly 7 unless a control window of 2.5 s just before or
-	# just after showed the town moving iron on its own, or in a citizens world (r3 1920: "Gave 7 iron" with control 0
-	# and the stock still 14: households / site haulers take new goods as they land), where it is reported, not judged.
-	# The line is exact: Sim prints deposit_goods' return, which is what went into stock.
+	# a "Gave 7 iron" line). That line was the console's own reply, typed before the sim ran: it claimed 7 whatever
+	# the sim gave. polish2: the console now replies "Asked to give 7 iron"; the only "Gave 7 iron." line is the sim's
+	# (it prints deposit_goods' return, what went into stock: "Gave 3 iron (storage full)." when less fit). Sim lines
+	# never reach the console: main toasts the newest and clears sim.events each frame, so the check reads the
+	# client's message history (helper.events, the same feed) for entries new since the command.
+	# The stock must rise by exactly 7 whenever the 2.5 s control windows just before and just after show no iron
+	# movement, citizens world or not; only when a control moved is the stock reported, not judged (the line still
+	# must say 7). Room is freed again after the control window (other goods only, never iron), so it is there when
+	# the gift lands.
 	var ri: int = Defs.Res.IRON
 	await _free_room(s, ri, 40)
-	var room_i: int = int(s.colony.room_for(ri))
 	var c0: int = int(s.colony.stock[ri])
 	var tc0 := Time.get_ticks_msec()
 	await qa.wait(2.5)
+	var ir_end: int = int(s.colony.stock[ri])
+	var control: int = absi(ir_end - c0)
+	await _free_room(s, ri, 40)
+	var room_i: int = int(s.colony.room_for(ri))
 	var ir0: int = int(s.colony.stock[ri])
-	var control: int = absi(ir0 - c0)
-	var gave0: int = _con_count("Gave 7 iron")
+	control += absi(ir0 - ir_end)      # (none expected: _free_room never touches iron)
+	var ev_mark = _ev_mark()
+	var asked0: int = _con_count("Asked to give 7 iron")
 	var tg0 := Time.get_ticks_msec()
 	typed = await _con("/give iron 7")
-	var gave1: int = _con_count("Gave 7 iron")
+	var asked1: int = _con_count("Asked to give 7 iron")
 	var delta: int = int(s.colony.stock[ri]) - ir0
 	var p0: int = int(s.colony.stock[ri])
 	await qa.wait(2.5)
 	control += absi(int(s.colony.stock[ri]) - p0)   # and a window after: the town moving iron on either side
-	check("T, typed", "/give iron 7", "a new 'Gave 7 iron' line, iron %d -> %d (exact unless the control moved; room %d)" % [ir0, ir0 + 7, room_i],
-		"typed '%s' gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed, gave1 > gave0,
-			p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
-		gave1 > gave0 and (delta == 7 or control != 0 or s.colony.cit != null))
+	var gave_line: String = _ev_since(ev_mark, "Gave ")
+	var judged: bool = control == 0
+	check("T, typed", "/give iron 7", "reply 'Asked to give 7 iron', a new sim line 'Gave 7 iron.', iron %d -> %d (%s; room %d)" % [
+			ir0, ir0 + 7, "exact: control windows still" if judged else "reported: the town moved iron in a control window", room_i],
+		"typed '%s' asked line %s sim line '%s' iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed,
+			asked1 > asked0, gave_line, p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
+		asked1 > asked0 and gave_line.begins_with("Gave 7 iron.") and (delta == 7 or not judged))
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.
