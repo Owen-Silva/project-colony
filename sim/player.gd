@@ -942,7 +942,9 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 	var own := _lctx.is_empty()   # JOINSITE: called outside pick_landing (tests, tools): caches for this call only
 	if own:
 		_lctx = _land_ctx_new()
+	_mild_lazy = true
 	var got := _land_site_in(sim, cx, cy, site_r, _lctx)
+	_mild_lazy = false
 	if own:
 		_lctx = {}
 	_mild_near = Vector3i(0, 0, -1)
@@ -1170,6 +1172,9 @@ static var _mild_chunks := {}
 ## JOINBIOME (speed only, never a result): tile (x, y) and radius r of the square whose chunks _mild_chunk makes with
 ## the full generation (World.biome_chunk); every other mixed chunk from World.biome_chunk_only. r < 0: all full.
 static var _mild_near := Vector3i(0, 0, -1)
+## JOINSITE (speed only): inside _land_site no mixed chunk is generated whole for its mild table (biome-only path,
+## or the cached biome bytes); its terrain is made only where a test reads terrain (clear 3x3, forest, flood).
+static var _mild_lazy := false
 const MILD_CACHE_MAX := 16384
 ## JOINSITE: chunk keys _mild_kind found mixed (2), so _mild_rect_bounds asks it once per chunk (cleared with _mild_chunks).
 static var _mild_mixed := {}
@@ -1227,6 +1232,8 @@ static func _id_table() -> PackedByteArray:
 
 ## JOINBIOME: chunk (cx wrapped, cy) meets _mild_near's square (or there is none): make it with its terrain.
 static func _mild_full(cx: int, cy: int) -> bool:
+	if _mild_lazy:
+		return false
 	var r := _mild_near.z
 	if r < 0:
 		return true
