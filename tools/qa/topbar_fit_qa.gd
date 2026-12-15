@@ -159,6 +159,11 @@ func _run() -> void:
 	await qa.frames(10)
 	var was: Vector2i = root.size
 	for sz in [Vector2i(1280, 720), Vector2i(393, 852), Vector2i(320, 568), Vector2i(1920, 1080)]:
+		if sz.x == 393:
+			# Reach the phone sizes through 1024x600 (ui scale 1, like 393 and 320), so the phone sizes are a resize
+			# with no scale change: the path that left the bar beside the clock card, running off the right edge.
+			await qa.set_window(Vector2i(1024, 600))
+			await qa.wait(0.5)
 		await _at(sz, "")
 	# The lead's case (smallfix-lines-after.png): every good at 10,000+ at desktop sizes, so the ticker scrolls.
 	var c = s.colony
