@@ -458,8 +458,8 @@ func test_transport_sim_freed(t) -> void:
 	s.new_game(777)
 	var c = s.players[0].colony
 	t.check(c.port_host == s, "the colony still reads its sim while the sim lives")
-	var ws := weakref(s)
-	var wc := weakref(c)
+	var ws: WeakRef = weakref(s)
+	var wc: WeakRef = weakref(c)
 	c = null
 	s = null
 	t.check(ws.get_ref() == null, "a dropped Sim is freed (no Sim <-> Colony cycle)")
