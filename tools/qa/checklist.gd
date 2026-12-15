@@ -2530,8 +2530,10 @@ func _console_cmds() -> void:
 	# Setup: room in the stores first. The grown town runs its stores full (r3: 488/530, room_for 0 when read, room
 	# again by the tick the gift ran, so "min(7, room)" expected 0 and got 7). Take logs out till 40+ is free, then
 	# the gift must be exactly +7.
+	# r(v023-outglue2) 1920: the grown town moved iron too (14 -> 15 with room 0 after 4 tries): the gift is judged by
+	# the sim's own "Gave 7 iron." event (exact, haulers can't fake it), the stock by +7 within a drift of 3; 6 tries.
 	var ri: int = Defs.Res.IRON
-	for i in 4:
+	for i in 6:
 		if int(s.colony.room_for(ri)) >= 40:
 			break
 		# The console only takes 1-9999; the sim's give takes a negative n as a withdraw (setup, not under test).
@@ -2539,9 +2541,13 @@ func _console_cmds() -> void:
 		await _until(func(): return int(s.colony.room_for(ri)) >= 40, 1.0)
 	var room_i: int = int(s.colony.room_for(ri))
 	var ir0: int = int(s.colony.stock[ri])
+	var gave0: int = (s.events as Array).count("Gave 7 iron.")
 	typed = await _con("/give iron 7")
-	check("T, typed", "/give iron 7", "iron %d -> %d (room %d)" % [ir0, ir0 + 7, room_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
-		room_i >= 7 and int(s.colony.stock[ri]) - ir0 == 7)
+	var gave1: int = (s.events as Array).count("Gave 7 iron.")
+	var drift: int = int(s.colony.stock[ri]) - ir0 - 7
+	check("T, typed", "/give iron 7", "event 'Gave 7 iron.', iron %d -> %d (+-3 hauling; room %d)" % [ir0, ir0 + 7, room_i],
+		"typed '%s' event %s iron %d (drift %d) last '%s'" % [typed, gave1 > gave0, int(s.colony.stock[ri]), drift, _log_tail()],
+		gave1 > gave0 and absi(drift) <= 3)
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.
