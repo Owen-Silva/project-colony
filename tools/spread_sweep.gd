@@ -50,10 +50,17 @@ func _initialize() -> void:
 			var steps := 0
 			var wstep := 0.0
 			var wunits := 0
+			var wi := 0
+			var wd := ""
 			var sum := 0.0
 			var got := Player.SPREAD_WAIT
 			while got == Player.SPREAD_WAIT and steps < 200000:
 				var u0: int = ls["units"]
+				var m0: int = ls["memo"].size()
+				var w0: int = ls["wm"].size()
+				var s0: int = ls["seen"].size()
+				Player.prof_on = true
+				Player.prof = {}
 				var t0 := Time.get_ticks_usec()
 				got = Player.spread_step(sp, ls, budget)
 				var ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -62,6 +69,15 @@ func _initialize() -> void:
 				if ms > wstep:
 					wstep = ms
 					wunits = int(ls["units"]) - u0
+					wi = steps
+					var pp: Array = []
+					for k in Player.prof:
+						if int(Player.prof[k][0]) >= 2000:
+							pp.append("%s=%.1fms/%d" % [k, Player.prof[k][0] / 1000.0, Player.prof[k][1]])
+					wd = " ".join(pp) + " | "
+					wd += "memo+%d wm+%d seen+%d cur=%s" % [ls["memo"].size() - m0, ls["wm"].size() - w0,
+							ls["seen"].size() - s0, str(ls["cur"].keys())]
+			Player.prof_on = false
 			var t1 := Time.get_ticks_usec()
 			var want := Player.pick_landing(one, pid)
 			var one_ms := (Time.get_ticks_usec() - t1) / 1000.0
@@ -71,8 +87,8 @@ func _initialize() -> void:
 			worst_one = maxf(worst_one, one_ms)
 			worst_step = maxf(worst_step, wstep)
 			most = maxi(most, steps)
-			print("SPREAD %d p%d one_ms=%.1f steps=%d worst_step_ms=%.2f worst_step_units=%d sum_ms=%.1f units=%d same=%d at=%d,%d mode=%s" % [
-					sd, pid, one_ms, steps, wstep, wunits, sum, int(ls["units"]), int(same), want.x, want.y,
+			print("SPREAD %d p%d one_ms=%.1f steps=%d worst_step_ms=%.2f worst_step_units=%d worst_at=%d (%s) sum_ms=%.1f units=%d same=%d at=%d,%d mode=%s" % [
+					sd, pid, one_ms, steps, wstep, wunits, wi, wd, sum, int(ls["units"]), int(same), want.x, want.y,
 					Player.last_land_mode])
 			if want.x < 0:
 				break
