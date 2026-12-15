@@ -1169,10 +1169,18 @@ static func spread_step(sim, ls: Dictionary, budget: int = -1) -> Vector2i:
 ## A heavy, indivisible piece (a sea flood, the coast-node table: up to ~25 ms each) runs only as the first work
 ## of a step and ends that step's work: anything else counted before it, it stops the step (it starts the next
 ## one). seen_key >= 0: done once per search (marked in `seen`). False = stop (the caller unwinds).
+## A piece it stopped is owed (ls.hv, saved): the next step's first heavy piece runs whatever came before it
+## (that replay is saved progress plus at most the tile it stopped on), so every search moves on.
 static func _ls_heavy(seen_key: int) -> bool:
-	if _ls_abort or _ls_left < _ls_b0:
-		_ls_abort = true
+	if _ls_abort:
 		return false
+	if seen_key >= 0 and _ls["seen"].has(seen_key):
+		return true   # done on an earlier step (its cache answers; cold after a load: rebuilt uncounted, the same)
+	if _ls_left < _ls_b0 and not _ls.get("hv", false):
+		_ls_abort = true
+		_ls["hv"] = true
+		return false
+	_ls.erase("hv")
 	if seen_key >= 0:
 		_ls["seen"][seen_key] = true
 	_ls_left = 0
@@ -1233,7 +1241,8 @@ static func spread_to_save(ls: Dictionary) -> Dictionary:
 			cur["at"] = [int(cu["r"]), int(cu["oy"]), int(cu["ox"]), fi.x, fi.y, fb.x, fb.y, int(cu["fb_n"]), int(cu["fl"])]
 			cur["bad"] = (cu["bad"] as Dictionary).keys()
 	return {"pid": int(ls["pid"]), "memo": memo, "wm": wm, "wf": int(ls["wm"].get(-1, 0)), "cur": cur,
-			"seen": (ls["seen"] as Dictionary).keys(), "steps": int(ls["steps"]), "units": int(ls["units"])}
+			"seen": (ls["seen"] as Dictionary).keys(), "steps": int(ls["steps"]), "units": int(ls["units"]),
+			"hv": bool(ls.get("hv", false))}
 
 static func spread_from_save(d: Dictionary) -> Dictionary:
 	var ls := spread_new(int(d.get("pid", 0)))
@@ -1266,6 +1275,8 @@ static func spread_from_save(d: Dictionary) -> Dictionary:
 		ls["seen"][int(t)] = true
 	ls["steps"] = int(d.get("steps", 0))
 	ls["units"] = int(d.get("units", 0))
+	if bool(d.get("hv", false)):
+		ls["hv"] = true
 	return ls
 
 # --- v0.2.3 JOINSITE: per-pick caches and exact fast forms of Sim's landing tests ------------------------------
