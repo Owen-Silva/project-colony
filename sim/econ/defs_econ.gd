@@ -196,7 +196,7 @@ const G_V1 := 21                        # goods in a chartered save from before 
 ## (see market.freight_*); it never enters the CPI basket, reserves, supply contracts or a build's materials.
 const FREIGHT := 21
 const FREIGHT_SLOT := 20                # crates per slot (= DT.LOAD_UNIT)
-const FREIGHT_SHOWN := false            # round 3 flips this: until then no screen lists freight
+const FREIGHT_SHOWN := true             # v023-freightui: the Freight page ships; every screen lists freight (UI-only flag)
 
 ## Whether screens list good g (freight stays off every page until its own screens ship).
 static func good_shown(g: int) -> bool:
