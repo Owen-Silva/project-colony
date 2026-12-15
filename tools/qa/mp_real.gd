@@ -646,6 +646,7 @@ func _host() -> void:
 			miss.append(String(ls.roster.get(sl, {}).get("name", str(sl))))
 		note("lockstep at the status check: turn %d, stall %d ms, missing %s" % [int(ls.turn), int(ls.stall_ms()), str(miss)])
 	check("host status line counts players", "Hosting: invite code ... | 4 players", status_line(), status_line().contains("4 players"))
+	await _chip_checks("four_joined", code)
 	await shot("four_joined")
 	var opened := await open_players()
 	check("Players panel opens from the HUD chip", "open", str(opened), opened)
@@ -805,6 +806,15 @@ func _host() -> void:
 func _big_window_shot() -> void:
 	var win: Window = root
 	var was: Vector2i = win.size
+	# v0.2.3 polish3: the hosting chip at the five checked window sizes (nothing timed is left here either)
+	for want: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(1024, 600), Vector2i(393, 852),
+			Vector2i(320, 568)]:
+		win.size = want
+		await qa.wait(1.5)
+		var nm := "%dx%d" % [want.x, want.y]
+		check("hosting chip window %s" % nm, nm, str(win.size), win.size == want)
+		await _chip_checks(nm, read_flag("code"))
+		await shot("hosting_chip_%s" % nm)
 	win.size = Vector2i(2560, 1440)
 	await qa.wait(1.5)
 	var lab = net()._label if net() else null
@@ -816,6 +826,52 @@ func _big_window_shot() -> void:
 	await shot("hosting_2560")
 	win.size = was
 	await qa.wait(1.0)
+
+## v0.2.3 polish3: the host's status line is one of the HUD's opaque chips: its rect meets no other HUD control (the
+## resource bar, the planet card, side panels, the Players / Letters chips, the status line, the toast, the STORAGE
+## FULL banner, the menu bar), it is wholly on screen, and its text is the real session state (code + roster count).
+func _chip_checks(at: String, code: String) -> void:
+	var n = net()
+	if n == null or n.get("_label") == null:
+		skip("hosting chip (%s)" % at, "no session label")
+		return
+	await until(func(): return status_line().begins_with("Hosting:"), 10.0)   # not a passing "Waiting for ..." note
+	await qa.frames(2)
+	var lab: Label = n._label
+	var r: Rect2 = lab.get_global_rect()
+	var ls = n.get("ls")
+	var cnt: int = ls.roster.size() if ls != null else -1
+	var want := "Hosting: invite code %s  |  %d player%s" % [String(n.code), cnt, "" if cnt == 1 else "s"]
+	check("hosting chip text = session state (%s)" % at, want, lab.text, lab.visible and lab.text == want
+		and code != "" and String(n.code) == code)
+	var box: StyleBox = lab.get_theme_stylebox(&"normal")
+	var opaque := box != null and not (box is StyleBoxEmpty) and not (box is StyleBoxFlat
+		and (box as StyleBoxFlat).bg_color.a < 0.99)
+	check("hosting chip is opaque (%s)" % at, "an opaque HUD chip box", box.get_class() if box != null else "none", opaque)
+	var vs: Vector2 = root.get_visible_rect().size
+	check("hosting chip wholly on screen (%s)" % at, "inside %s" % vs, str(r), r.has_area()
+		and Rect2(Vector2.ZERO, vs).grow(0.5).encloses(r))
+	var others := {}
+	var avoid: Array = main.hud.session_line_avoid()
+	for i in avoid.size():
+		others["avoid%d" % i] = avoid[i]
+	var hc = main.hud_colony
+	others["resource bar"] = hc.top_rect()
+	others["bottom"] = hc.bottom_rect()
+	if main.menu_bar != null and main.menu_bar.has_method("bar_rect"):
+		others["menu bar"] = main.menu_bar.bar_rect()
+	others["banner"] = main.hud_survival.banner_rect()
+	for nm in ["status_label", "_toast_row"]:
+		var c = main.hud.get(nm)
+		if c is Control and (c as Control).is_visible_in_tree():
+			others[nm] = (c as Control).get_global_rect()
+	var hits: Array = []
+	for k in others:
+		var o: Rect2 = others[k]
+		if o.has_area() and o.intersects(r):
+			hits.append("%s %s" % [k, o])
+	check("hosting chip meets no other HUD control (%s)" % at, "no overlap", "chip %s; hits %s" % [r, hits],
+		hits.is_empty())
 
 ## A silent peer: cara2's game is frozen (SIGSTOP) with its socket still open, so only net/session.gd's timeout can
 ## drop it (KICK_AFTER_MS, _drop "timed out"). Always SIGCONT afterwards (cara2 then sees its session end; it makes
