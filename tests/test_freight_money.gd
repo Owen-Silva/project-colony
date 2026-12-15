@@ -164,7 +164,7 @@ func test_freight_money_minister_caps_overcharging(t) -> void:
 		return
 	var rt := DE.ROLE_IDS.find("transport")
 	var list: Array = e.officials.candidates(rt)
-	var why := "no candidates" if list.is_empty() else e.apply_command(CE.hire_official(0, "transport", int(list[0].cand)), host)
+	var why: String = "no candidates" if list.is_empty() else e.apply_command(CE.hire_official(0, "transport", int(list[0].cand)), host)
 	t.check(why == "", "a Transport minister is hired (%s)" % why)
 	if why != "":
 		return

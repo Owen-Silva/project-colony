@@ -691,9 +691,9 @@ func from_dict(d: Dictionary) -> void:
 func snapshot_part() -> Dictionary:
 	if pristine():
 		return {"shown": DE.FREIGHT_SHOWN}
-	var cos: Array = []
+	var comps: Array = []
 	for c in co_acct.size():
-		cos.append({"id": c, "name": company_name(c), "family": family_name(co_fam[c]), "gen": fam_gen[co_fam[c]],
+		comps.append({"id": c, "name": company_name(c), "family": family_name(co_fam[c]), "gen": fam_gen[co_fam[c]],
 			"active": co_st[c] == CO_ACTIVE, "cash": econ().ledger.bal(co_acct[c]), "rev": co_rev[c],
 			"cost": co_cost[c], "wear": co_wear[c], "tax": co_tax[c], "div": co_divp[c], "pl_day": co_pl_d[c]})
 	var lns: Array = []
@@ -701,4 +701,4 @@ func snapshot_part() -> Dictionary:
 		lns.append({"id": ln, "co": ln_co[ln], "kind": DE.FV_IDS[ln_kind[ln]], "on": ln_on[ln] == 1,
 			"unit": ln_unit[ln], "quote": quote(ln), "why": why(ln), "sold": ln_sold[ln], "slots": _slots_day(ln)})
 	return {"shown": DE.FREIGHT_SHOWN, "cap": cap, "cover": cover, "binding": cap_binding(), "fleet_cost": fleet_cost,
-		"fuel_price": fuel_price(), "companies": cos, "lines": lns, "open_bookings": bk.size() / BK}
+		"fuel_price": fuel_price(), "companies": comps, "lines": lns, "open_bookings": bk.size() / BK}
