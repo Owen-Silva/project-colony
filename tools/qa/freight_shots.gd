@@ -13,6 +13,7 @@ const Commands = preload("res://sim/commands.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")     # a phone-wrapped row keeps its cells in its PhoneWrap
 
 class Errs extends Logger:
 	var count := 0
@@ -159,9 +160,9 @@ func _run() -> void:
 		s.step()
 	await settle()
 	var crow = fnd(pg, "Carrier_%d" % co)
-	check(co >= 0 and crow != null and crow.is_visible_in_tree() and String(crow.get_child(0).text) == e.freight.company_name(co),
-		"carrier row", "co %d row '%s'" % [co, String(crow.get_child(0).text) if crow != null else "missing"])
-	check(fnd(pg, "Line_%d" % l2) != null and String(fnd(pg, "Line_%d" % l2).get_child(1).text) == "The town", "town line row",
+	check(co >= 0 and crow != null and crow.is_visible_in_tree() and String(EconPhone.parts(crow).get_child(0).text) == e.freight.company_name(co),
+		"carrier row", "co %d row '%s'" % [co, String(EconPhone.parts(crow).get_child(0).text) if crow != null else "missing"])
+	check(fnd(pg, "Line_%d" % l2) != null and String(EconPhone.parts(fnd(pg, "Line_%d" % l2)).get_child(1).text) == "The town", "town line row",
 		"line %d" % l2)
 	on_screen("carrier", es.panel)
 	await shot("carrier")
