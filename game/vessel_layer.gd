@@ -197,8 +197,8 @@ func _crew_cols() -> Array:
 	var ps = sim.get(&"players")
 	if ps is Array and not ps.is_empty():
 		for q in ps:
-			var c = q.colony
-			if c != null and c.op_count() > 0:
+			var c = q.get(&"colony") if q is Object else null    # test fakes carry no colony
+			if c != null and c.has_method(&"op_count") and c.op_count() > 0:
 				out.append(c)
 	else:
 		var c = sim.get(&"colony")
