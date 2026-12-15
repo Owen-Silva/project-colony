@@ -563,7 +563,7 @@ func case_dock(claim: Dictionary) -> void:
 	var spot := _dock_spot(cc, rr)
 	var painted := false
 	if spot.x < 0:                     # no natural shore in the claim: dig a pond (sim terrain, the views re-bake on edit_ver)
-		for cand in [Vector2i(-18, 10), Vector2i(-18, -14), Vector2i(-26, 0), Vector2i(-10, 18), Vector2i(-10, -20)]:
+		for cand: Vector2i in [Vector2i(-18, 10), Vector2i(-18, -14), Vector2i(-26, 0), Vector2i(-10, 18), Vector2i(-10, -20)]:
 			var x0 := cc.x + cand.x
 			var y0 := cc.y + cand.y
 			for y in range(y0 - 1, y0 + 4):
