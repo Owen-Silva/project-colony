@@ -3059,6 +3059,8 @@ func _go(a: Dictionary) -> void:
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	var fw := _far_weight(_agent_tile(a), aim) if op_count() > 0 else 1   # v0.2.3 outposts (lane out-colony)
+	if fw > _paths_left:
+		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
 	_paths_left -= fw
 	var path
 	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
