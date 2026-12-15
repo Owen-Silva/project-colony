@@ -282,13 +282,16 @@ func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
 				y = [0, 1, Defs.WORLD_H - 2, Defs.WORLD_H - 1, -1][(i / 50) % 5]
 			if i % 37 == 0:
 				x = [0, Defs.WORLD_W - 1, 31, 32][(i / 37) % 4]
+			if i >= 900:   # anywhere on the map: islands and valleys (closed pockets)
+				x = (i * 104723) % Defs.WORLD_W
+				y = 400 + (i * 7907) % (Defs.WORLD_H - 800)
 			if i < 40:   # round the home: building footprints (World.blocked)
 				x = posmod(h.x + i % 7 - 3, Defs.WORLD_W)
 				y = h.y + i / 7 - 3
 			var want: bool = s._clear3(x, y)
 			if Player._clear3t(s.world, tch, x, y) != want:
 				bad_c += 1
-			if want and i % 5 == 0:
+			if want and (i % 5 == 0 or i >= 900):
 				var b1 := {}
 				var b2 := {}
 				var b3 := {}
@@ -307,6 +310,7 @@ func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
 				else:
 					n_closed += 1
 	t.check(bad_c == 0, "_clear3t == sim._clear3 (%d differ)" % bad_c)
+	t.check(n_closed > 0, "closed pockets sampled (%d)" % n_closed)
 	t.check(bad == 0 and n_open > 0, "_open_ctx == sim._open_land (%d differ; %d open, %d closed)" % [bad, n_open, n_closed])
 
 ## JOINSITE: _mild_settle's bounds give _land_site the exact count's decision (pass / skip / flood) for every fb_n,
