@@ -3,6 +3,7 @@
 # the army view one file at a time, then tools/outart_sheet.gd (contact sheets headless, the in-game outpost + trap
 # row windowed with 2 players) into shots/outart/. Options (environment):
 #   OUTART_SHEETS=0  skip the tests, sheets and shots (bench only)
+#   OUTART_DENSE=1   also tools/modern_civ_sheet.gd --town (the dense district night shot: lit vs glowing houses)
 #   OUTART_BENCH=1   A/B frame time: tools/dev_city_bench.gd --case=${OUTART_BENCH_CASE:-city} --fps --modern, windowed,
 #                    by day and at night (--night), alternating this tree and BASE (default f5fcf3e4, a git worktree
 #                    given this tree's dev_city_bench.gd) OUTART_BENCH_N times (default 3) each; prints every DCB FPS
@@ -29,6 +30,13 @@ if [ "${OUTART_SHEETS:-1}" = "1" ]; then
 	timeout 600 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/outart_sheet.gd --no-title -- --game --mp-players=2 --out=$OUT > $OUT/game_log.txt 2>&1
 	echo "== game (exit $?)"
 	grep -E "OUTART|SCRIPT ERROR|Parse Error|^ +at: " $OUT/game_log.txt | head -60
+fi
+if [ "${OUTART_DENSE:-0}" = "1" ]; then
+	# the night gap: tools/modern_civ_sheet.gd town shots (dense_night_1x: lit on screen S, glowing G in B boxes)
+	mkdir -p $OUT/town
+	timeout 600 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/modern_civ_sheet.gd --no-title -- --town --out=$OUT/town > $OUT/town_log.txt 2>&1
+	echo "== town (exit $?)"
+	grep -E "MODCIV (shot|town)|SCRIPT ERROR|Parse Error|^ +at: " $OUT/town_log.txt | head -30
 fi
 if [ "${OUTART_BENCH:-0}" = "1" ]; then
 	# full sha: GitHub serves a fetch by full sha only
