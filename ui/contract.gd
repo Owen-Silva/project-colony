@@ -139,7 +139,8 @@ static func entry(id: String) -> Dictionary:
 ## True for every kind the hand can hold: stage 1-2, stage 3, the road and the wage-jobs kinds (Defs.BUILD_ORDER_JOBS).
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
-		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id))   # v0.2.3: dock, harbour, airport
+		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id)   # v0.2.3: dock, harbour, airport
+		or Defs.BUILDINGS_OUTPOST.has(id))   # v0.2.3 outposts UI
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -264,6 +265,14 @@ static func catalog_transport() -> Array:
 				cost[Defs.RES_IDS[r]] = int(d.cost[r])
 		out.append({"id": kind, "name": d.name, "category": TRANSPORT, "cost": cost, "size": d.size,
 			"tech": String(d.tech), "transport": true, "desc": d.desc})
+	if Defs.BUILDINGS_OUTPOST.has("outpost"):   # v0.2.3 outposts UI: held like any building; its claim ring follows the ghost
+		var o: Dictionary = Defs.BUILDINGS_OUTPOST["outpost"]
+		var oc := {}
+		for r in mini(Defs.RES_COUNT, (o.cost as Array).size()):
+			if int(o.cost[r]) > 0:
+				oc[Defs.RES_IDS[r]] = int(o.cost[r])
+		out.append({"id": "outpost", "name": o.name, "category": TRANSPORT, "cost": oc, "size": o.size,
+			"tech": String(o.tech), "desc": "%s Claims %d tiles round it." % [o.desc, Defs.OUTPOST_R]})
 	return out
 
 static func _transport_node(id: String) -> Dictionary:

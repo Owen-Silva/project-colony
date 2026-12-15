@@ -21,6 +21,8 @@ const BridgeLayer = preload("res://game/bridge_layer.gd")
 const Bridges = preload("res://sim/bridges.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
+const BorderLayer = preload("res://game/border_layer.gd")   # v0.2.3 outposts (lane out-ui): borders + hover
+const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (road_error, the outpost ghost)
 const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
 const ArmyView = preload("res://game/army_view.gd")   # lane army-view
 const CourierLayer = preload("res://game/courier_layer.gd")   # lane letters
@@ -161,6 +163,7 @@ var prof := {}                 # bench profiling: section -> total usec (main._p
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
 var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
+var border_layer              # v0.2.3 outposts (lane out-ui): game/border_layer.gd (land borders, hover)
 var caravan_layer             # lane trade: game/caravan_layer.gd (other civilizations' trade caravans)
 var army_view                 # lane army-view: game/army_view.gd (soldiers, bandits, beasts, walls, camps, shots, raid cue)
 var courier_layer             # lane letters: game/courier_layer.gd (letter couriers walking between colonies)
@@ -307,6 +310,7 @@ func _ready() -> void:
 	army_view = ArmyView.new(); army_view.main = self; army_view.ysort = ysort; world_root.add_child(army_view)
 	var ambient_layer := Node2D.new()
 	world_root.add_child(ambient_layer)
+	border_layer = BorderLayer.new(); border_layer.name = "BorderLayer"; border_layer.main = self; world_root.add_child(border_layer)   # v0.2.3 outposts: above the world, under the colony overlays
 	colony_view = ColonyView.new()
 	colony_view.sim = sim
 	colony_view.objects = objects
@@ -561,6 +565,8 @@ func _reset_view() -> void:
 	colony_view.reset()
 	bridge_layer.reset()   # v0.2.2
 	civ_layer.reset()   # lane civs
+	if border_layer != null:
+		border_layer.reset()   # v0.2.3 outposts
 	caravan_layer.reset()   # lane trade
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
@@ -728,6 +734,7 @@ func _process(delta: float) -> void:
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
+		border_layer.update_view(px, py, vp, delta)   # v0.2.3 outposts: borders (rebuilt only on change / camera)
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 		army_view.update_view(px, py, vp, alpha)   # lane army-view
 		courier_layer.update_view(px, py, vp, alpha)   # lane letters
@@ -1765,6 +1772,8 @@ func _repoint_view() -> void:
 	colony_view.reset()
 	_att_mark("colony_view")
 	civ_layer.reset()
+	if border_layer != null:
+		border_layer.reset()   # v0.2.3 outposts
 	caravan_layer.reset()
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
@@ -2266,6 +2275,8 @@ func road_error(t: Vector2i) -> String:
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
 		return "already a road (left click removes it)"
+	# v0.2.3 outposts: sim/industry.gd road() still checks the home square only (Outposts.in_land is not wired there
+	# yet), so the mirror does too: the UI never says OK where the sim says no. Swap both together.
 	if Defs.tile_dist(t, c.home) > Defs.COLONY_RADIUS:
 		return "too far from the colony"
 	if not Defs.is_passable(sim.world.tile(t.x, t.y)) or sim.world.blocked.has(Defs.tkey(t.x, t.y)):

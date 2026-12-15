@@ -23,6 +23,7 @@ signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
+const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): the outpost panel's store lines
 const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
 const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short numbers, share prices
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
@@ -1463,6 +1464,24 @@ static func bridge_lines(sim, b: Dictionary) -> Array:
 	return ["Spans %d tiles of water. Walkers move at road speed on it." % Bridges.span_len(b), who,
 		"Health: %d / %d%s" % [maxi(0, hp - dmg), hp, "  (rebuild it if it falls)" if dmg > 0 else ""]]
 
+## v0.2.3 outposts (lane out-ui; design rule 5-6): "At outpost: N" (the store total, then its goods) and the
+## porter slots. Read from the sim (Outposts.store_of, the row's workers / the kind's cap): never a second count.
+static func outpost_lines(c, b: Dictionary) -> Array:
+	var st: Dictionary = Outposts.store_of(c, int(b.id))
+	var keys: Array = st.keys()
+	keys.sort()
+	var total := 0
+	var parts: Array = []
+	for g in keys:
+		var n := int(st[g])
+		if n > 0:
+			total += n
+			parts.append("%d %s" % [n, _rname(int(g))])
+	var lines: Array = ["At outpost: %d" % total + (" (%s)" % ", ".join(parts) if not parts.is_empty() else "")]
+	lines.append("Room: %d more" % Outposts.store_room(c, int(b.id)))
+	lines.append("Porters: %d / %d carry it home" % [int(b.get("workers", 0)), int(Defs.bdef(String(b.kind)).get("cap", 0))])
+	return lines
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1478,6 +1497,8 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		if b.has("was"):
 			lines.append("Upgrading the %s: it stays open until this is done." % String(Defs.bdef(String(b.was)).name).to_lower())
 		return lines
+	if String(b.kind) == Outposts.KIND:   # v0.2.3 outposts: what waits here for the porters / ports to carry home
+		lines.append_array(outpost_lines(c, b))
 	if Defs.is_bridge(String(b.kind)):
 		lines.append_array(bridge_lines(sim, b))
 		return lines
