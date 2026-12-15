@@ -21,6 +21,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Transport = preload("res://sim/transport/transport.gd")
+const FreightS = preload("res://sim/econ/freight.gd")
 
 const SEED := 4343
 const HELD := -7                      # the placeholder vessel id a held grown-up carries
@@ -68,6 +69,13 @@ func _initialize() -> void:
 	_q.append([0.8, func(): _check_freight(); _shot("founded")])
 	_q.append([0.1, func(): _open_page("news")])
 	_q.append([0.8, func(): _check_news(); _shot("news")])
+	# v023-wording: press the real Buy out button; the status says the price is set when it goes through, then (once
+	# the sim's news records it) the price really paid.
+	_q.append([0.1, func(): _open_page("freight")])
+	_q.append([0.8, func(): _buyout_press()])
+	_q.append([0.0, func(): _shot("buyout_sent")])   # next frame: the status poll (0.25 s) has not seen the news yet
+	_q.append([0.1, func(): _buyout_land()])
+	_q.append([1.0, func(): _check_buyout_done(); _shot("buyout_done")])
 	_q.append([0.2, func(): _finish()])
 
 func _process(d: float) -> bool:
@@ -205,6 +213,10 @@ func _close_lines() -> void:
 func _check_wait() -> void:
 	check(_has_text(lines_win, "Waiting for crew: 0 of 2"), "Lines window says the plane waits for crew",
 		" / ".join(_texts(lines_win).filter(func(x): return String(x).contains("crew"))))
+	# v023-wording: a plane line counts its planes flying / parked, never sailing / docked.
+	check(_has_text(lines_win, "1 cargo plane (0 flying, 1 parked)") and not _has_text(lines_win, "sailing"),
+		"Lines window words the plane line flying / parked",
+		" / ".join(_texts(lines_win).filter(func(x): return String(x).contains("cargo plane ("))))
 	# smallfix: two airports and a cargo plane line: the window is titled for planes, not boats.
 	check(lines_win != null and lines_win.title.text == "Flight routes", "Lines window over airports is titled Flight routes",
 		"'%s'" % (lines_win.title.text if lines_win != null else "<none>"))
@@ -294,6 +306,46 @@ func _check_news() -> void:
 	var want := "%s founded %s at the airport." % [fr.family_name(fr.co_fam[co]), fr.company_name(co)] if co >= 0 else "?"
 	var pg = main.econ_screen.pages.get("news")
 	check(pg != null and _has_text(pg, want), "News carries the founding notice", want)
+
+# --- v023-wording: the Buy out status ---------------------------------------------------------------------------------
+
+var _bo_co := -1
+var _bo_name := ""
+
+func _buyout_press() -> void:
+	var e = main.sim.colony.econ
+	var fr = e.freight
+	_bo_co = fr.co_acct.size() - 1
+	_bo_name = fr.company_name(_bo_co) if _bo_co >= 0 else "?"
+	var price: int = fr.buyout_price(_bo_co) if _bo_co >= 0 else 0
+	var want: int = 2 * price + 1
+	if e.ledger.bal(DE.ACC_GOV) < want:                              # QA hook: the treasury can pay the family
+		e.ledger.transfer(DE.ACC_FOREIGN, DE.ACC_GOV, want - e.ledger.bal(DE.ACC_GOV), DE.Tag.MISC, DE.Cause.NONE)
+		e._snap_dirty = true
+	print("FREIGHTQA hook buyout: co %d price now %d treasury %d" % [_bo_co, price, e.ledger.bal(DE.ACC_GOV)])
+	var pg = main.econ_screen.pages.freight
+	var b = pg.find_child("BuyOut_%d" % _bo_co, true, false) if _bo_co >= 0 else null
+	check(b != null and b.is_visible_in_tree() and String(b.text).begins_with("Buy out"), "Buy out button on the carrier row",
+		String(b.text) if b != null else "missing")
+	if b != null:
+		b.pressed.emit()
+		_check_buyout_sent()   # at once: a paused sim still applies queued commands, so it can land within a frame
+
+func _check_buyout_sent() -> void:
+	var st: String = main.econ_screen.status_label.text
+	check(st.begins_with("Sent: buy out %s" % _bo_name) and st.contains("final price when it goes through")
+		and not st.contains(" for "), "Buy out status: the shown price is an estimate", st)
+
+func _buyout_land() -> void:
+	_step(90)
+	main.sim.colony.econ._snap_dirty = true
+
+func _check_buyout_done() -> void:
+	var fr = main.sim.colony.econ.freight
+	var st: String = main.econ_screen.status_label.text
+	var gone: bool = _bo_co >= 0 and int(fr.co_st[_bo_co]) != FreightS.CO_ACTIVE
+	check(gone and st.begins_with("Bought out %s for " % _bo_name) and st.contains("the price when it went through"),
+		"Buy out status: the price really paid, once it went through", "%s (company gone %s)" % [st, gone])
 
 func _finish() -> void:
 	if errs.count > 0:

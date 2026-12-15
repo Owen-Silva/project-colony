@@ -54,6 +54,13 @@ var foot: Label
 var co_rows: Array = []
 var ln_rows: Array = []
 var _last_day := -1
+var _buyout_wait: Dictionary = {}       # v023-wording: company id -> name, a Buy out sent and not yet seen in the news
+## v023-wording: the news record the sim logs when a buy-out goes through (sim/econ/freight.gd _news): kind
+## POLICY_CHANGE, subject news.POL_FREIGHT, a = company, b = freight.EV_NATIONALIZED * 10^12 + the price paid.
+## tests/test_v023_wording.gd checks these match the sim's constants.
+const NEWS_POL_FREIGHT := 16
+const EV_NATIONALIZED := 1
+const EV_SCALE := 1000000000000
 var _history: Dictionary = {}
 
 func build() -> void:
@@ -143,7 +150,7 @@ func _build_cap(col: VBoxContainer) -> void:
 	cost_label.add_theme_color_override(&"font_color", EUI.MUTED)
 	cost_label.name = "Costs"
 	cost_label.mouse_filter = Control.MOUSE_FILTER_PASS
-	cost_label.tooltip_text = ("Fleet cost: what a slot costs the whole fleet to sail (crew, fuel, dues, wear), weighted by space. "
+	cost_label.tooltip_text = ("Fleet cost: what a slot costs the whole fleet to run (crew, fuel, dues, wear), weighted by space. "
 		+ "The market price will not stay under it for long.\nFuel: its price rises as the town's fuel stock runs low.")
 
 ## Right column: the national price, how it moved, and its daily closes.
@@ -204,17 +211,18 @@ func update(s: Dictionary) -> void:
 	var cov := bool(fr.get("cover", false))
 	cover_btn.set_pressed_no_signal(cov)
 	cover_btn.text = "Loss cover: on" if cov else "Loss cover: off"
-	cover_btn.tooltip_text = ("The treasury pays town lines' losses while the cap is under their cost, so they keep sailing. Press to stop."
+	cover_btn.tooltip_text = ("The treasury pays town lines' losses while the cap is under their cost, so they keep running. Press to stop."
 		if cov else "Town lines pause while the cap is under their cost. Press to have the treasury cover their losses instead.")
 	var fc := int(fr.get("fleet_cost", 0))
 	var cost := "Fleet cost %s a slot" % money(fc)
 	if fc <= 0:
-		cost = "Fleet cost: counted at day's end" if not (fr.get("lines", []) as Array).is_empty() else "Fleet cost: no vessels sailing yet"
+		cost = "Fleet cost: counted at day's end" if not (fr.get("lines", []) as Array).is_empty() else "Fleet cost: no vessels running yet"
 	if fr.has("fuel_price"):
 		cost += "   Fuel %s a unit" % money(int(fr.get("fuel_price", 0)))
 	cost_label.text = cost
 	_update_carriers(fr)
 	_update_lines(fr)
+	_check_buyouts(s)
 	var open := int(fr.get("open_bookings", 0))
 	foot.text = ("No open bookings." if open == 0 else ("1 open booking" if open == 1 else "%d open bookings" % open)
 		+ ": booked at their price, paid on delivery.")
@@ -469,8 +477,40 @@ func _nationalize(d: Dictionary) -> void:
 		return
 	send(CE.freight_nationalize(tick(), int(d.id)))
 	var price := int(d.get("price", -1))
-	status("Sent: buy out %s for %s. It takes effect within the hour." % [String(d.get("name", "the carrier")),
-		"fair value + 20%" if price < 0 else money(price)])
+	var nm := String(d.get("name", "the carrier"))
+	_buyout_wait[int(d.id)] = nm
+	status(buyout_sent_text(nm, "" if price < 0 else money(price)))
+
+## v023-wording: the sim prices a buy-out when the command goes through (freight.nationalize: buyout_price at that
+## tick), so the price on the button is only an estimate. about = the button's price as money text ("" = not known).
+static func buyout_sent_text(nm: String, about: String) -> String:
+	if about == "":
+		return "Sent: buy out %s at fair value + 20%%, priced when it goes through (within the hour)." % nm
+	return "Sent: buy out %s (about %s; final price when it goes through, within the hour)." % [nm, about]
+
+## The price the town actually paid for company co, read from the sim's news record of the buy-out (-1 = not yet).
+static func buyout_paid(items: Array, co: int) -> int:
+	for it in items:
+		if int(it.get("kind", -1)) != DE.NewsKind.POLICY_CHANGE or int(it.get("subject", -1)) != NEWS_POL_FREIGHT:
+			continue
+		var b := int(it.get("b", 0))
+		if int(it.get("a", -1)) == co and b / EV_SCALE == EV_NATIONALIZED:
+			return b % EV_SCALE
+	return -1
+
+static func buyout_done_text(nm: String, paid: String) -> String:
+	return "Bought out %s for %s (the price when it went through)." % [nm, paid]
+
+## Once the sim's news shows a sent buy-out went through, the status line says the price it really paid.
+func _check_buyouts(s: Dictionary) -> void:
+	if _buyout_wait.is_empty():
+		return
+	var items: Array = (s.get("news", {}) as Dictionary).get("items", [])
+	for co in _buyout_wait.keys():
+		var paid := buyout_paid(items, int(co))
+		if paid >= 0:
+			status(buyout_done_text(String(_buyout_wait[co]), money(paid)))
+			_buyout_wait.erase(co)
 
 func _privatize(d: Dictionary) -> void:
 	if int(d.id) < 0:
