@@ -523,7 +523,8 @@ static func _freight(name: String, nat: int) -> Dictionary:
 		var r: Array = cfg.co[i]
 		comps.append({"id": i, "name": r[0], "family": r[1], "gen": r[2], "active": r[3], "cash": r[4],
 			"rev": 400 * M * (i + 1), "cost": 260 * M * (i + 1), "wear": 40 * M * (i + 1), "tax": 18 * M * (i + 1),
-			"div": 30 * M * (i + 1), "pl_day": r[5]})
+			"div": 30 * M * (i + 1), "pl_day": r[5],
+			"buyout": (r[4] + 900 * M * (i + 1)) * 12 / 10 if r[3] else 0})
 	var lines: Array = []
 	var binding := false
 	for i in cfg.ln.size():

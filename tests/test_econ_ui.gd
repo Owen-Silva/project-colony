@@ -647,3 +647,28 @@ func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
 		t.check(now == before[id], "back from 393 %s: page min %s, was %s" % [id, now, before[id]])
 	sv.free()
 	GameTheme.ui_scale = old
+
+## v023-econphone Job 2: each active carrier's Buy out button shows its price (snapshot companies[].buyout, the sim's
+## freight.buyout_price), short on the button and in full in the tooltip; a closed carrier has no button.
+func scene_test_econ_ui_freight_buyout_shows_price(t) -> void:
+	var old := GameTheme.ui_scale
+	var pair := _phone_screen(t, Vector2(1280, 720), "boom")
+	var sv: SubViewport = pair[0]
+	var s = pair[1]
+	s.open(null)
+	s.show_page("freight")
+	var pg = s.pages["freight"]
+	var comps: Array = s.source.fake.get("freight", {}).get("companies", [])
+	t.check(comps.size() > 0 and pg.co_rows.size() >= comps.size(), "boom: carriers listed (%d)" % comps.size())
+	for i in comps.size():
+		var c: Dictionary = comps[i]
+		var b: Button = pg.co_rows[i].btn
+		if not bool(c.get("active", false)):
+			t.check(not b.visible, "%s: closed, no Buy out button" % c.name)
+			continue
+		var price := int(c.get("buyout", 0))
+		var want: String = "Buy out " + pg._bare(pg.money_short(price))
+		t.check(price > 0 and b.text == want, "%s: button '%s', want '%s'" % [c.name, b.text, want])
+		t.check(b.tooltip_text.contains(pg.money(price)), "%s: tooltip names the full price %s" % [c.name, pg.money(price)])
+	sv.free()
+	GameTheme.ui_scale = old

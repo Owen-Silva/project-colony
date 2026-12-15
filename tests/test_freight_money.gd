@@ -228,9 +228,18 @@ func test_freight_money_nationalize_privatize(t) -> void:
 	var f: int = fr.co_fam[c]
 	var w0: int = e.ledger.bal(fr.fam_acct[f])
 	var val: int = fr.value_of(c)
+	# v023-econphone: buyout_price is a pure read (state hash unchanged), the snapshot carries it, and it is what is paid.
+	var h0: int = e.state_hash()
+	var bo: int = fr.buyout_price(c)
+	var quote2: int = fr.buyout_price(c)
+	t.check(e.state_hash() == h0 and bo == quote2, "buyout_price reads only (hash %d -> %d)" % [h0, e.state_hash()])
+	t.check(bo == F.mulbp(val, DE.BP + DE.FREIGHT_NAT_PREMIUM_BP) and bo > 0, "buyout_price = fair value + 20 %%: %d" % bo)
+	var snap_co: Array = fr.snapshot_part().get("companies", [])
+	t.check(c < snap_co.size() and int(snap_co[c].get("buyout", -1)) == bo, "the snapshot carries the buy-out price")
 	t.check(e.apply_command(CE.freight_nationalize(0, c), host) == "", "the town nationalises the company")
 	t.check(fr.co_st[c] == FR.CO_GONE and int(fr.ln_co[x.l_co]) == -1, "its line is a town line now")
 	t.check(e.ledger.bal(fr.fam_acct[f]) - w0 == F.mulbp(val, DE.BP + DE.FREIGHT_NAT_PREMIUM_BP), "the family got fair value + 20 %")
+	t.check(e.ledger.bal(fr.fam_acct[f]) - w0 == bo, "the family got exactly the price the button showed")
 	t.check(e.apply_command(CE.freight_nationalize(0, c), host) != "", "a gone company cannot be nationalised again")
 	var gov0: int = e.ledger.bal(DE.ACC_GOV)
 	var bv: int = fr.ln_value[x.l_co]
