@@ -861,6 +861,10 @@ func _chip_checks(at: String, code: String) -> void:
 	if main.menu_bar != null and main.menu_bar.has_method("bar_rect"):
 		others["menu bar"] = main.menu_bar.bar_rect()
 	others["banner"] = main.hud_survival.banner_rect()
+	var al = main.get_node_or_null("Alerts")
+	var gu = al.get("goal_ui") if al != null else null
+	if gu != null and String(gu.get("shown")) in ["strip", "check", "reopen", "wait"]:
+		others["goal cards"] = gu.get("placed")
 	for nm in ["status_label", "_toast_row"]:
 		var c = main.hud.get(nm)
 		if c is Control and (c as Control).is_visible_in_tree():

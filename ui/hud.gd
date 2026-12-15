@@ -371,6 +371,15 @@ func _place_session_line() -> void:
 
 var _line_min := Vector2.ZERO     # the session line's size when last placed (_on_line_size re-places on a new one)
 
+## v0.2.3 polish3: the session chip's screen rect (empty in single player or while hidden): the goal cards start under it.
+func session_chip_rect() -> Rect2:
+	if _line_h <= 0.0:
+		return Rect2()
+	var lab = _sess.get("_label") if is_instance_valid(_sess) else null
+	if lab is Control and (lab as Control).is_visible_in_tree():
+		return (lab as Control).get_global_rect()
+	return Rect2()
+
 func _on_status_rect() -> void:
 	if _line_h <= 0.0 or status_label == null or not status_label.is_visible_in_tree():
 		return
