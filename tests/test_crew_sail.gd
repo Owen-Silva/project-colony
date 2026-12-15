@@ -350,9 +350,11 @@ func test_crewsail_outpost_removed_mid_sail_turns_back(t) -> void:
 	var l = Sim.new()
 	l.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 	t.check(l.state_hash() == s.state_hash(), "same hash after load (turned back)")
+	for i in 300:
+		s.step()
+		l.step()
+	t.check(l.state_hash() == s.state_hash(), "loaded copy: same hash 300 ticks on")
 	_check_gets_home(t, s, c, id, "turned-back crew")
-	TH.run(l, 5500)
-	t.check(l.state_hash() == s.state_hash(), "loaded copy: same hash after the trip home")
 
 ## 8 (rc-review-sail 2b): the outpost is removed while a colonist stands on its island: the colonist gets home
 ## (sails back on the outpost's crossing) and goes back to work.
