@@ -86,8 +86,8 @@ const LAND_WATER_FLOOD_CAP := 4096 # tiles one flood pops at most (none proven b
 const LAND_WATER_OFFSHORE := 192   # a flood runs only with a labelled sea node within reach + this (node pre-check)
 const LAND_WATER_NODE_R := 4       # coast nodes: a target sea node within this many node rings (256 tiles)
 const LAND_WATER_NEAR := 1500      # first LAND_WATER_TRIES_NEAR tries: coast nodes this close (Chebyshev) to a home
-const LAND_WATER_TRIES := 8        # site searches in the water pass (then today's random pass, unchanged)
-const LAND_WATER_TRIES_NEAR := 5   # ... the first this many also need LAND_WATER_NEAR (ships: SHIP_RANGE 3000)
+const LAND_WATER_TRIES := 16       # site searches in the water pass (then today's random pass, unchanged)
+const LAND_WATER_TRIES_NEAR := 8   # ... the first this many also need LAND_WATER_NEAR (ships: SHIP_RANGE 3000)
 const LAND_WATER_FIRST_DRAWS := 64 # land_point(seed, 0): draws until one starts by the largest sea
 const LAND_WATER_FIRST_RINGS := 3  # ... its coast start has a node of that sea within this many node rings
 const LAND_OCEAN_ROW_MARGIN := 3   # sea nodes stay this many node rows (192 tiles) clear of the poles (ice)
@@ -304,8 +304,9 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 ## LAND_WATER_TRIES_NEAR tries only those within LAND_WATER_NEAR of a home that reaches a sea (ships: SHIP_RANGE).
 ## Each try picks one with land_rng(seed, p), walks from it toward its nearest target sea node to the last tile
 ## still on home_land (_land_coast_point), and runs _land_random's site test there with every rule of _land_random;
-## the site's own sea (within LAND_WATER_MAX_DIST) must be a target. (-1, -1) with last_land_why set when none
-## passes; pick_landing then runs today's landing unchanged.
+## the site's own sea (within LAND_WATER_MAX_DIST) must be a target. Like _land_random, the best below-share tile
+## (on a target sea) is taken when no tile passes. (-1, -1) with last_land_why set when none passes; pick_landing
+## then runs today's landing unchanged.
 static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
 	var g = sim.world.gen
 	var oc := _ocean_of(g)
@@ -334,6 +335,8 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	var rng := land_rng(sim.seed, p)
 	var sites := 0
 	var dry := 0
+	var share_best := Vector2i(-1, -1)
+	var share_n := -1
 	for t in land_water_tries:
 		var list := close if t < LAND_WATER_TRIES_NEAR and not close.is_empty() else all
 		if list.is_empty():
@@ -344,12 +347,22 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 			continue
 		var got := _land_site(sim, q.x, q.y, LAND_RANDOM_R)
 		var spot: Vector2i = got[0]
-		if spot.x < 0 or _land_short(spot.x, spot.y, ai) > 0 or not _land_players_ok(spot, homes, roads) \
-				or not _land_same(sim, spot.x, spot.y):
+		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads) \
+				and _land_same(sim, spot.x, spot.y):
+			sites += 1
+			if targets.has(_water_body(sim, memo, spot, LAND_WATER_MAX_DIST)):
+				return spot
 			continue
-		sites += 1
-		if targets.has(_water_body(sim, memo, spot, LAND_WATER_MAX_DIST)):
-			return spot
+		# _land_random's below-share fallback, kept only on a target sea (coasts count water against the share)
+		var sb: Vector2i = got[2]
+		if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 \
+				and _land_players_ok(sb, homes, roads) and _land_same(sim, sb.x, sb.y):
+			sites += 1
+			if targets.has(_water_body(sim, memo, sb, LAND_WATER_MAX_DIST)):
+				share_n = int(got[3])
+				share_best = sb
+	if share_best.x >= 0:
+		return share_best
 	last_land_why = why + "%d coast nodes (%d near), %d tries off land, %d sites off the players' seas (%d floods)" \
 			% [all.size(), close.size(), dry, sites, last_land_floods]
 	return Vector2i(-1, -1)
