@@ -21,6 +21,7 @@ extends SceneTree
 ## SKIP rows are the cases that need the core lane (sim/outposts.gd bodies, the defs row); they are listed, never hidden.
 
 const Defs = preload("res://sim/defs.gd")
+const Industry = preload("res://sim/industry.gd")
 const SimS = preload("res://sim/sim.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -187,6 +188,9 @@ func has_kind(kind: String) -> bool:
 	return Defs.has_kind(kind)
 
 func unlock_kind(kind: String) -> void:
+	var bt := String(Defs.bdef(kind).get("tech", ""))
+	if bt != "":
+		c.tech.done[bt] = true          # the outpost's lock is its row's tech (no node lists the kind)
 	if c.tech.kind_unlocked(kind):
 		return
 	for n in c.tech.NODES:
@@ -326,6 +330,8 @@ func case_outpost() -> void:
 		row("SKIP", "ghost", "outpost ghost / place / build inside a claim", "core not final: no '%s' row in Defs" % Outposts.KIND)
 		return
 	unlock_kind(Outposts.KIND)
+	var ex = s.player(0).explore
+	ex.reveal_disc(s.world, Defs.wrap_x(h0.x - R - 60), h0.y, 70)   # the land west of home (an outpost needs explored land)
 	for r in c.stock.size():   # goods to build with (seeded here only, so the border shots stay free of the STORAGE FULL banner)
 		c.stock[r] += 600
 	main.mouse_override = root.get_visible_rect().size * 0.5
@@ -443,10 +449,26 @@ func case_inside(claim: Dictionary) -> void:
 	await settle()
 	ok("inside", "a real click places the %s inside the claim" % kind, _count(kind) == n0 + 1, "%s %d -> %d" % [kind, n0, _count(kind)])
 	await shot("inside_placed")
-	# Roads: the UI's verdict on a claim tile (main.road_error) is reported next to the home rule; the sim's road()
-	# is the core lane's (sim/industry.gd); listed so the stop file can say whether it agrees.
-	var rt := Vector2i(Defs.wrap_x(cc.x - 2), cc.y + 3)
-	row("INFO", "inside", "road_error on a claim tile", "'%s' at %s" % [main.road_error(rt), rt])
+	# Roads on a claim tile: the UI's verdict (main.road_error) must agree with the sim's road() (one tile laid by
+	# the sim, then removed again), so the UI never says OK where the sim says no.
+	var rt := Vector2i(-1, -1)
+	for dx in range(2, 12):
+		var t := Vector2i(Defs.wrap_x(cc.x - dx), cc.y + 3)
+		if Defs.is_passable(s.world.tile(t.x, t.y)) and not s.world.blocked.has(Defs.tkey(t.x, t.y)) \
+				and not Industry.ROAD_COVER.has(s.world.tile(t.x, t.y)) and not c.is_road(t.x, t.y):
+			rt = t
+			break
+	if rt.x >= 0:
+		var ui_err: String = main.road_error(rt)
+		var n_roads := c.roads.size()
+		Industry.road(c, rt.x, rt.y, rt.x, rt.y)
+		var sim_ok := c.roads.size() > n_roads
+		if sim_ok:
+			Industry.road_remove(c, rt.x, rt.y, rt.x, rt.y)   # back as it was (the stone is refunded)
+		ok("inside", "road on a claim tile: UI and sim agree", (ui_err == "") == sim_ok,
+			"ui='%s' sim_laid=%s at %s" % [ui_err, sim_ok, rt])
+	else:
+		row("SKIP", "inside", "road on a claim tile: UI and sim agree", "no clear tile near %s" % cc)
 	main.set_hand("")
 	main.build_mode.leave(true)
 	await settle()
