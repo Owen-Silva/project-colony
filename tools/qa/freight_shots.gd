@@ -76,12 +76,11 @@ func fnd(scope: Node, nm: String) -> Node:
 ## Every visible text of the page inside the viewport (a phone must not push the page off the screen).
 func on_screen(where: String, scope: Control) -> void:
 	var vr: Rect2 = root.get_visible_rect().grow(1)
-	# The economy panel is a fixed 632x340 art-px panel (every tab, from before Freight): at the smallest UI scale it
-	# is wider than a phone view. Say so as KNOWN, and hold the Freight page's texts to the panel's own rect there.
+	# v023-econphone: the economy panel fits every window now (a phone gets the phone layout: panel inside the margin,
+	# the page in one vertical scroll), so the panel inside the view is a check (it was KNOWN before).
 	var pr: Rect2 = scope.get_global_rect()
+	check(vr.encloses(pr), where + " econ panel inside the view", "panel %s view %s" % [pr, root.get_visible_rect().size])
 	if not vr.encloses(pr):
-		print("FREIGHTQA KNOWN %s econ panel %s overflows the view %s (fixed-size panel, all tabs; not freight-specific)"
-			% [where, pr.size, root.get_visible_rect().size])
 		vr = pr.grow(1)
 	var bad: Array = []
 	var n := 0
