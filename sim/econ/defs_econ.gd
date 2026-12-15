@@ -131,7 +131,7 @@ const ROLES := [
 	{"id": "energy", "name": "Energy minister", "cmds": [], "stage": 4},
 	{"id": "industry", "name": "Industry and research minister", "cmds": ["econ_set_subsidy"], "stage": 4},
 	{"id": "food", "name": "Agriculture and food minister", "cmds": ["econ_set_reserve"], "goods": ["food", "wheat", "flour", "bread", "meat"], "stage": 4},
-	{"id": "transport", "name": "Transport minister", "cmds": [], "stage": 4},
+	{"id": "transport", "name": "Transport minister", "cmds": ["econ_set_freight_cap", "econ_freight_cover"], "stage": 4},
 	{"id": "fund", "name": "Sovereign fund manager", "cmds": ["econ_buy_shares", "econ_sell_shares"], "stage": 4},
 	{"id": "regulator", "name": "Markets regulator", "cmds": [], "stage": 4},
 	{"id": "anticorruption", "name": "Anti-corruption chief", "cmds": [], "stage": 4},

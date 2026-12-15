@@ -99,6 +99,7 @@ const R_LAB := 3
 const R_PLAN := 5
 const R_IND := 7
 const R_FOOD := 8
+const R_TRANS := 9      # v023 freight round 2: the freight price cap (own daily step, not in the REVIEWS rotation)
 const R_FUND := 10
 const R_AC := 12
 const R_STAT := 13
@@ -133,7 +134,8 @@ const STYLES := {"governor": ["hawk", "balanced", "dove"], "finance": ["austere"
 	"works": ["cautious", "balanced", "builder"], "labour": ["frugal", "balanced", "generous"],
 	"planning": ["strict", "balanced", "permissive"], "industry": ["free-market", "balanced", "interventionist"],
 	"food": ["lean", "balanced", "hoarder"], "fund": ["cautious", "balanced", "aggressive"],
-	"anticorruption": ["lenient", "balanced", "zealous"], "education": ["thrifty", "balanced", "builder"]}
+	"anticorruption": ["lenient", "balanced", "zealous"], "education": ["thrifty", "balanced", "builder"],
+	"transport": ["hands-off", "balanced", "strict"]}
 const STYLE_DEFAULT := ["cautious", "balanced", "bold"]
 const FIRST := ["Ada", "Bram", "Cora", "Dmitri", "Edda", "Felix", "Greta", "Hugo", "Ines", "Jonas", "Kira", "Leon",
 	"Mara", "Nils", "Olga", "Piet", "Rosa", "Sven", "Tilde", "Ulric", "Vera", "Wim", "Yara", "Zeno"]
@@ -516,6 +518,8 @@ func day(d: int) -> void:
 		_planning_day(e, d)
 	if filled(R_EDU):
 		_education(e, d)
+	if filled(R_TRANS):
+		_transport(e)
 	_queue_on = false
 	if filled(R_AC) and (d + 1) % DE.QUARTER_DAYS == 0:
 		_chief_scan(d)
@@ -1038,6 +1042,10 @@ static func setting_key(cmd: Dictionary) -> String:
 			return "reserve:%s" % String(cmd.get("good", ""))
 		"econ_set_school":
 			return "school:%s" % String(cmd.get("name", ""))
+		"econ_set_freight_cap":
+			return "freight_cap"
+		"econ_freight_cover":
+			return "freight_cover"
 	return ""
 
 ## Plain words for a held setting key ("Tax (income, class 2)", "Study grant").
@@ -1064,6 +1072,10 @@ static func setting_label(key: String) -> String:
 			return "Food reserve (%s)" % (p[1] if p.size() > 1 else "")
 		"school":
 			return "Study grant" if p.size() > 1 and p[1] == "study_grant" else "Skilled post bonus"
+		"freight_cap":
+			return "Freight price cap"
+		"freight_cover":
+			return "Freight loss cover"
 	return key
 
 func is_held(r: int, key: String) -> bool:
@@ -1230,6 +1242,40 @@ func _education(e, d: int) -> void:
 	var sg_to: int = int(EDU_GRANT[st]) if sch.enrolled_counts()[1] > 0 else 0
 	if sg_to != sg:
 		_decide(R_EDU, CE.set_school(0, "study_grant", sg_to), DE.Cause.POLICY, sg_to, sg_to - sg, wait, free)
+
+## v023 freight round 2: the Transport minister's rule (a no-op while there are no freight lines). A fair freight
+## price is the fleet's cost per slot plus the style's margin (hands-off 50 %, balanced 30 %, strict 15 %). The cap
+## comes in when the national price runs more than TRANS_SLACK_BP over that, goes up when it stops a line that needs a
+## fair price, and is lifted once the price sits well under it. Loss cover (Question D) stays the player's call.
+const TRANS_MARGIN_BP := [5000, 3000, 1500]
+const TRANS_SLACK_BP := 1000
+const TRANS_LIFT_BP := 7000            # price under 70 % of the cap: the cap is not needed
+func _transport(e) -> void:
+	var fr = e.freight
+	if _dec_left <= 0 or fr.ln_on.is_empty() or fr.fleet_cost <= 0:
+		return
+	var fc: int = fr.fleet_cost
+	var fair: int = F.mulbp(fc, DE.BP + int(TRANS_MARGIN_BP[_style(R_TRANS)]))
+	var nat: int = e.market.freight_price()
+	var cap: int = fr.cap
+	var to := cap
+	var cause := DE.Cause.POLICY
+	if cap > 0 and fr.cap_binding():
+		var need := fair                     # the cap stops lines that cost more than it: raise it to cover them
+		for ln in fr.ln_on.size():
+			var w: int = fr.why(ln)
+			if w == fr.WHY_CAP or w == fr.WHY_COVER:
+				need = maxi(need, int(fr.ln_unit[ln]))
+		to = maxi(cap + 1, need)
+		cause = DE.Cause.INPUT_COST
+	elif nat > F.mulbp(fair, DE.BP + TRANS_SLACK_BP) and (cap == 0 or cap > fair):
+		to = fair                            # carriers charge well over cost: cap at a fair price
+		cause = DE.Cause.SHORTAGE
+	elif cap > 0 and nat < F.mulbp(cap, TRANS_LIFT_BP):
+		to = 0                               # the price sits well under the cap: lift it
+		cause = DE.Cause.GLUT
+	if to != cap:
+		_decide(R_TRANS, CE.set_freight_cap(0, to), cause, to, to - cap, nat, fc)
 
 ## Order a public school / university near `at` if the treasury can pay and keep its reserve. The crew builds it like a
 ## school the player placed; the treasury pays the builders' price (a corrupt minister skims a kickback on top).

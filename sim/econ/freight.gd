@@ -583,7 +583,6 @@ func _clamp() -> void:
 	var m = econ().market
 	if m.prices[DE.FREIGHT] > cap:
 		var p: PackedInt64Array = m.prices
-		m.prices = PackedInt64Array()
 		p[DE.FREIGHT] = cap
 		m.prices = p
 
