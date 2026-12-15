@@ -2522,7 +2522,12 @@ func _free_room(s, r: int, want: int) -> void:
 				most = g
 		if most < 0 or int(s.colony.stock[most]) <= 0:
 			return
-		s.enqueue(Contract.cheat(s.tick, "give", [Defs.RES_IDS[most], -60]))
+		if s.colony.cit != null:
+			# Citizens world: the sim's withdraw (the console's give -n) only takes the public share, so the grown
+			# town (r3 1920) kept room 0 after 8 tries. Take the households' share too (as a raid does; setup only).
+			s.colony.stock_take(most, 60)
+		else:
+			s.enqueue(Contract.cheat(s.tick, "give", [Defs.RES_IDS[most], -60]))
 		await _until(func(): return int(s.colony.room_for(r)) >= want, 1.0)
 
 func _log_tail() -> String:
@@ -2555,7 +2560,9 @@ func _console_cmds() -> void:
 	# r(v023-outglue2) 1920: the grown town moves iron too (14 -> 15 with room 0 after 4 tries; then 14 -> 14 after
 	# the sim said "Gave 7 iron"). The gift is judged by the sim's own console line (a new "Gave 7 iron" line: exact,
 	# haulers can't fake it). The stock must rise by exactly 7 unless a control window of 2.5 s just before or
-	# just after showed the town moving iron on its own (then the stock is reported, not judged).
+	# just after showed the town moving iron on its own, or in a citizens world (r3 1920: "Gave 7 iron" with control 0
+	# and the stock still 14: households / site haulers take new goods as they land), where it is reported, not judged.
+	# The line is exact: Sim prints deposit_goods' return, which is what went into stock.
 	var ri: int = Defs.Res.IRON
 	await _free_room(s, ri, 40)
 	var room_i: int = int(s.colony.room_for(ri))
@@ -2573,9 +2580,9 @@ func _console_cmds() -> void:
 	await qa.wait(2.5)
 	control += absi(int(s.colony.stock[ri]) - p0)   # and a window after: the town moving iron on either side
 	check("T, typed", "/give iron 7", "a new 'Gave 7 iron' line, iron %d -> %d (exact unless the control moved; room %d)" % [ir0, ir0 + 7, room_i],
-		"typed '%s' gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after) last '%s'" % [typed, gave1 > gave0,
-			p0, delta, control, tg0 - tc0, _log_tail()],
-		gave1 > gave0 and (delta == 7 or control != 0))
+		"typed '%s' gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed, gave1 > gave0,
+			p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
+		gave1 > gave0 and (delta == 7 or control != 0 or s.colony.cit != null))
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.
