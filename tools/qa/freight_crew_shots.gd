@@ -73,7 +73,7 @@ func _initialize() -> void:
 	# the sim's news records it) the price really paid.
 	_q.append([0.1, func(): _open_page("freight")])
 	_q.append([0.8, func(): _buyout_press()])
-	_q.append([0.8, func(): _check_buyout_sent(); _shot("buyout_sent")])
+	_q.append([0.0, func(): _shot("buyout_sent")])   # next frame: the status poll (0.25 s) has not seen the news yet
 	_q.append([0.1, func(): _buyout_land()])
 	_q.append([1.0, func(): _check_buyout_done(); _shot("buyout_done")])
 	_q.append([0.2, func(): _finish()])
@@ -329,6 +329,7 @@ func _buyout_press() -> void:
 		String(b.text) if b != null else "missing")
 	if b != null:
 		b.pressed.emit()
+		_check_buyout_sent()   # at once: a paused sim still applies queued commands, so it can land within a frame
 
 func _check_buyout_sent() -> void:
 	var st: String = main.econ_screen.status_label.text
