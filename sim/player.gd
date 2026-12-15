@@ -106,6 +106,18 @@ static var prof_on := false        # tools/landing_sweep.gd: per-part timings (d
 static var prof := {}              # part -> [usec, calls] (diagnostics only)
 static var last_land_mode := ""  # diagnostics for tools: "random", "rings" or "" (gen 1 / no other players)
 
+## Diagnostics (prof_on): which landing step asked _mild_chunk / World.get_chunk (part name suffix only).
+static var _prof_who := "at"
+
+## Diagnostics only: World.get_chunk, timed as part t_gen_<who> when prof_on and the chunk was not cached yet.
+static func _gchunk(world, cx: int, cy: int, who: String) -> PackedByteArray:
+	if not prof_on or world.has_chunk(cx, cy):
+		return world.get_chunk(cx, cy)
+	var t0 := Time.get_ticks_usec()
+	var c: PackedByteArray = world.get_chunk(cx, cy)
+	_prof("t_gen_" + who, t0)
+	return c
+
 ## Diagnostics (prof_on): add the time since t0 to part `part` of `prof`.
 static func _prof(part: String, t0: int) -> void:
 	var e = prof.get(part)
@@ -997,7 +1009,9 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -
 									return [Vector2i(x, y), first, fb, fb_n]
 								if not exact:
 									var t2 := Time.get_ticks_usec() if prof_on else 0
+									_prof_who = "count"
 									n = _mild_count(world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
+									_prof_who = "at"
 									if prof_on:
 										_prof("site_temperate", t2)
 								fb_n = n
@@ -1042,7 +1056,7 @@ static func _clear3t(world, tch: Dictionary, x: int, y: int) -> bool:
 			var k := cy * cwn + xx / n
 			var c = tch.get(k)
 			if c == null:
-				c = world.get_chunk(xx / n, cy)
+				c = _gchunk(world, xx / n, cy, "clear3")
 				tch[k] = c
 			if pl[c[row + xx % n]] == 0:
 				return false
@@ -1106,7 +1120,7 @@ static func _open_ctx(world, ctx: Dictionary, x: int, y: int, bad: Dictionary) -
 			var ck := (ny / n) * cwn + nx / n
 			var c = tch.get(ck)
 			if c == null:
-				c = world.get_chunk(nx / n, ny / n)
+				c = _gchunk(world, nx / n, ny / n, "open")
 				tch[ck] = c
 			var t: int = c[(ny % n) * n + nx % n]
 			if pl[t] == 0 or (nb and blk.has(nk)):
@@ -1140,7 +1154,9 @@ static func _mild_settle(sim, world, x: int, y: int, fb_n: int) -> Vector2i:
 			break
 		if _mild_pick.z < 0:
 			break   # cannot happen (lo < hi means an untabled mixed chunk); never loop
+		_prof_who = "settle"
 		_mild_chunk(world, _mild_pick.x, _mild_pick.y)
+		_prof_who = "at"
 	return b
 
 # --- v0.2.3 JOINPERF: exact mild-tile counts without generating uniform chunks --------------------------------
@@ -1175,9 +1191,11 @@ static func _mild_chunk(world, cx: int, cy: int):
 		var km := mild
 		var t0 := Time.get_ticks_usec() if prof_on else 0
 		if _mild_full(cx, cy):
+			var hit: bool = prof_on and world._bcache.has(k)
 			b = world.biome_chunk(cx, cy)
 			if prof_on:
 				_prof("m_full", t0)
+				_prof("m_full_" + _prof_who + ("_hit" if hit else ""), t0)
 		else:
 			b = world.mapped_chunk_only(cx, cy, mild)
 			km = _id_table()
@@ -1338,7 +1356,7 @@ static func _forest_count(world, fch: Dictionary, x: int, y: int, rad: int) -> i
 			var k := ccy * Defs.WORLD_WIDTH_CHUNKS + wcx
 			var s = fch.get(k)
 			if s == null:
-				var c: PackedByteArray = world.get_chunk(wcx, ccy)
+				var c: PackedByteArray = _gchunk(world, wcx, ccy, "forest")
 				var fs := PackedInt32Array()
 				fs.resize(cw * cw)
 				for j in range(1, cw):
