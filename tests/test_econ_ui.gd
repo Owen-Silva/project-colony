@@ -535,3 +535,115 @@ func test_econ_ui_overview_sub_notes_fit(t) -> void:
 		for subs in [["deficit"], ["surplus", "saving"], ["balanced", "even"]]:
 			t.check(Over.fit_sub(v, subs) != "", "treasury %s keeps a budget word from %s" % [v, subs])
 	t.check(Over.fit_sub("123,456", ["99.9k at work", "99.9k work"]) == "99.9k work", "citizens 123,456: the short 'work' form")
+
+# --- Phone layout (v023-econphone) ------------------------------------------------------------------------------
+
+## Every visible button under n.
+func _phone_buttons(n: Node, acc: Array) -> Array:
+	for ch in n.get_children():
+		if ch is BaseButton and (ch as Control).visible:
+			acc.append(ch)
+		if ch is CanvasItem and not (ch as CanvasItem).visible:
+			continue
+		_phone_buttons(ch, acc)
+	return acc
+
+## The screen in its own window of size vp (the headless window is 64x64, below the 320 px phone floor).
+func _phone_screen(t, vp: Vector2, scenario: String) -> Array:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(vp)
+	t.root.add_child(sv)
+	GameTheme.ui_scale = GameTheme.scale_for(vp)
+	var s = EconScreen.new()
+	sv.add_child(s)
+	s.root.theme = GameTheme.get_theme(GameTheme.ui_scale)
+	GameTheme.rescale_tree(s.root)
+	s.use_fake(Fake.make(scenario))
+	return [sv, s]
+
+## At 393x852 and 320x568 (ui_scale 1) the window takes the phone layout: the panel fits inside the window less the
+## margin, every shown tab's page fits the page scroll's width (no sideways scroll), the tab grid fits, and every
+## shown button (tabs, Close, the page's own) is at least the phone tap floor (EconPhone.TAP_ART) tall and wide.
+func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
+	var EconPhone = load("res://ui/econ/econ_phone.gd")
+	var old := GameTheme.ui_scale
+	for vp: Vector2 in [Vector2(393, 852), Vector2(320, 568)]:
+		for sc in ["early", "boom", "crash", "big"]:
+			var pair := _phone_screen(t, vp, sc)
+			var sv: SubViewport = pair[0]
+			var s = pair[1]
+			s.open(null)
+			var k := GameTheme.ui_scale
+			var tap := float(EconPhone.TAP_ART * k)
+			t.check(k == 1 and s.phone, "%s %s: phone layout at scale %d (phone %s)" % [vp, sc, k, s.phone])
+			t.check(s.close_btn.is_visible_in_tree() and s.tabs_grid.visible and not s.tabs.visible and s.page_scroll.visible,
+				"%s %s: Close button, tab grid and page scroll shown" % [vp, sc])
+			var shown := 0
+			for id in s.pages:
+				if not s.tab_shown(id):
+					continue
+				shown += 1
+				s.show_page(id)
+				var room := Vector2(vp.x - 2.0 * s.PHONE_MARGIN * k, vp.y - s.TOP_ART * k)
+				var pm: Vector2 = s.panel.get_combined_minimum_size()
+				t.check(pm.x <= room.x + 0.5 and pm.y <= room.y + 0.5, "%s %s/%s: panel %s fits %s" % [vp, sc, id, pm, room])
+				var pw: float = s.phone_page_w()
+				var pg: Vector2 = s.pages[id].get_combined_minimum_size()
+				t.check(pg.x <= pw + 0.5, "%s %s/%s: page needs %.0f px across, has %.0f" % [vp, sc, id, pg.x, pw])
+				var small: Array = []
+				for b in _phone_buttons(s.panel, []):
+					var m: Vector2 = (b as Control).get_combined_minimum_size()
+					if m.y < tap - 0.5 or m.x < tap - 0.5:
+						small.append("%s %s" % [b.name, m])
+				t.check(small.is_empty(), "%s %s/%s: every button at least %d px: %s" % [vp, sc, id, int(tap), ", ".join(small.slice(0, 4))])
+			var tg: Vector2 = s.tabs_grid.get_combined_minimum_size()
+			t.check(tg.x <= s.phone_page_w() + 40.0, "%s %s: tab grid %.0f px across fits" % [vp, sc, tg.x])
+			t.check(shown >= 5, "%s %s: %d tabs shown" % [vp, sc, shown])
+			sv.free()
+	GameTheme.ui_scale = old
+
+## Desktop does not change: at 1280x720 the panel is the fixed PANEL_ART panel, the tabs are one row, the pages sit in
+## the fixed page box and nothing carries a phone change; a window that went phone-sized and back is the same again.
+func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
+	var EconPhone = load("res://ui/econ/econ_phone.gd")
+	var old := GameTheme.ui_scale
+	var pair := _phone_screen(t, Vector2(1280, 720), "big")
+	var sv: SubViewport = pair[0]
+	var s = pair[1]
+	s.open(null)
+	var k := GameTheme.ui_scale
+	var before := {}
+	for id in s.pages:
+		s.show_page(id)
+		before[id] = s.pages[id].get_combined_minimum_size()
+	var desk := func(when: String) -> void:
+		t.check(not s.phone and k == 2, "%s: desktop layout at 1280x720 (phone %s, scale %d)" % [when, s.phone, k])
+		t.check(s.panel.custom_minimum_size == s.PANEL_ART * k, "%s: panel min %s" % [when, s.panel.custom_minimum_size])
+		t.check(s.tabs.visible and not s.tabs_grid.visible and s.tabs.get_child_count() == s.PAGES.size(), "%s: tabs in one row" % when)
+		t.check(s.stack.visible and not s.page_scroll.visible and s.pages["overview"].get_parent() == s.stack, "%s: pages in the page box" % when)
+		t.check(not s.close_btn.visible and not s._sub.visible and s.date_label.get_parent() == s._header and s._hint.get_parent() == s._header,
+			"%s: header as before" % when)
+		t.check(s._header.get_child(1) == s.date_label and s._header.get_child(3) == s._hint, "%s: header order title, date, gap, hint" % when)
+		t.check(not EconPhone.touched(s.panel), "%s: nothing under the panel carries a phone change" % when)
+	desk.call("first open")
+	# To a phone-sized window and back.
+	GameTheme.ui_scale = 1
+	s.root.theme = GameTheme.get_theme(1)
+	GameTheme.rescale_tree(s.root)
+	sv.size = Vector2i(393, 852)
+	s._relayout()
+	for id in s.pages:
+		s.show_page(id)
+	t.check(s.phone and EconPhone.touched(s.panel), "393x852: phone layout, pages reflowed")
+	GameTheme.ui_scale = 2
+	s.root.theme = GameTheme.get_theme(2)
+	GameTheme.rescale_tree(s.root)
+	sv.size = Vector2i(1280, 720)
+	s._relayout()
+	desk.call("back from 393")
+	for id in s.pages:
+		s.show_page(id)
+		var now: Vector2 = s.pages[id].get_combined_minimum_size()
+		t.check(now == before[id], "back from 393 %s: page min %s, was %s" % [id, now, before[id]])
+	sv.free()
+	GameTheme.ui_scale = old

@@ -24,6 +24,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const EconSource = preload("res://ui/econ/econ_source.gd")
 const EconPage = preload("res://ui/econ/econ_page.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 
 const PAGES := [
 	["overview", "Overview", "res://ui/econ/page_overview.gd"],
@@ -44,6 +45,10 @@ const HINT_CLOSE_CIT := "Y, 6, G or Esc to close"
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const TOP_ART := 10.0               # the panel sits 10 art px lower so the HUD speed badge (hud.gd, layer 10) clears its frame
 const POLL_S := 0.25
+## v023-econphone: a window narrower than the desktop panel (+ this margin each side, art px) gets the phone layout
+## (393x852 and 320x568 run at ui_scale 1: 393 / 320 art px across). Every desktop size (1280x720, 1366x768,
+## 1920x1080, 1024x600 ...) is at least 640 art px across and keeps the fixed PANEL_ART panel exactly as before.
+const PHONE_MARGIN := 4.0
 ## "Not running yet" text per page (EconSource.LAYERS: the layer is not in this build yet).
 const IDLE_TEXT := {
 	"business": "Businesses are not part of this build's economy yet.
@@ -77,6 +82,16 @@ var status_label: Label
 var _status_text := ""      # last set_status message
 var _status_hint := ""      # shown when there is no message (citizens note)
 var toast: PanelContainer
+## v023-econphone (phone layout only; all hidden on desktop): the header's second row (date + close hint, wrapped),
+## a Close button (no keyboard on a phone), the tab grid (the tab buttons move here and wrap), and the one vertical
+## page scroll (the pages move here and reflow to the width: econ_phone.gd).
+var phone := false
+var phone_fits := 0                # econ_phone fit passes run (tests)
+var _sub: VBoxContainer
+var close_btn: Button
+var tabs_grid: GridContainer
+var page_scroll: ScrollContainer
+var page_col: VBoxContainer
 var toast_label: Label
 var current := "overview"
 var polls := 0                     # snapshot checks while open (tests: 0 while closed)
@@ -129,6 +144,14 @@ func _init() -> void:
 	EUI.spacer(top)
 	_hint = EUI.note(top, HINT_CLOSE)
 	_hint.name = "CloseHint"
+	close_btn = EUI.button(top, "Close", 15)
+	close_btn.name = "CloseButton"
+	close_btn.tooltip_text = "Close the economy window"
+	close_btn.pressed.connect(close)
+	close_btn.visible = false
+	_sub = EUI.vbox(col, 1)
+	_sub.name = "HeaderSub"
+	_sub.visible = false
 
 	tabs = EUI.hbox(col, 2)
 	tabs.name = "Tabs"
@@ -140,6 +163,9 @@ func _init() -> void:
 		var pid: String = p[0]
 		b.pressed.connect(func(): show_page(pid))
 		tab_buttons[pid] = b
+	tabs_grid = EUI.grid(col, 4, 2)
+	tabs_grid.name = "TabsGrid"
+	tabs_grid.visible = false
 
 	stack = Control.new()
 	stack.name = "Pages"
@@ -177,6 +203,16 @@ func _init() -> void:
 	idle_text.name = "IdleText"
 	idle_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	idle_box.visible = false
+	page_scroll = ScrollContainer.new()
+	page_scroll.name = "PageScroll"
+	page_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_scroll.visible = false
+	col.add_child(page_scroll)
+	page_col = EUI.vbox(page_scroll, 3)
+	page_col.name = "PageCol"
+	page_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	status_label = EUI.note(col, "")
 	status_label.name = "Status"
@@ -219,6 +255,7 @@ func open(sim = null) -> void:
 	for id in pages:
 		_stale[id] = true
 	set_process(true)
+	_relayout()
 	_poll()
 	_place_toast()
 
@@ -253,6 +290,8 @@ func _process(delta: float) -> void:
 	if _since >= POLL_S:
 		_since = 0.0
 		_poll()
+		if phone and _page_too_wide():
+			fit_phone()      # a page rebuilt part of itself (a pick, a detail box): reflow what grew
 
 ## One cheap check: same snapshot instance -> nothing to do.
 func _poll() -> void:
@@ -277,7 +316,8 @@ func _citizens_world() -> bool:
 func _apply_snapshot() -> void:
 	var on := bool(_snap.get("chartered", false))
 	charter_box.visible = not on
-	tabs.visible = on
+	tabs.visible = on and not phone
+	tabs_grid.visible = on and phone
 	var cn := EUI.cur_name(_snap)
 	var has_day: bool = source.sim != null and "day" in source.sim
 	# v021-simp-econ: one day counter. Chartered: the charter calendar (its tooltip gives the world day); before
@@ -326,11 +366,16 @@ func show_page(id: String) -> void:
 		if vis and _stale.get(pid, true) and _open:
 			_stale[pid] = false
 			pages[pid].refresh(_snap)
+	if phone:
+		fit_phone()
+		page_scroll.scroll_vertical = 0
 
 ## Force a rewrite of the open page (after a command, so the "sent" state shows at once).
 func refresh_current() -> void:
 	if _open and pages.has(current) and bool(_snap.get("chartered", false)) and source.layer_running(current):
 		pages[current].refresh(_snap)
+		if phone:
+			fit_phone()
 
 # --- Commands --------------------------------------------------------------------------------------------------
 
@@ -491,7 +536,116 @@ func scan_news(s: Dictionary) -> String:
 func _rescale() -> void:
 	if center != null:
 		center.offset_top = GameTheme.px(TOP_ART)
+	_relayout()
 	_place_toast()
+
+# --- Phone layout (v023-econphone) ----------------------------------------------------------------------------
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_relayout)
+
+## The window in art px (the HUD's 640x360 canvas units at today's ui_scale).
+func _view_art() -> Vector2:
+	if root == null or not root.is_inside_tree():
+		return Vector2.ZERO
+	var v := root.get_viewport().get_visible_rect().size
+	if v.x < 320.0:
+		return Vector2.ZERO     # below the smallest supported window (320, colony_hud.gd's rule): a test window, desktop
+	return v / float(maxi(GameTheme.ui_scale, 1))
+
+## Desktop or phone layout for the window's width now; the phone panel fills the window less PHONE_MARGIN.
+func _relayout() -> void:
+	var art := _view_art()
+	var want: bool = art != Vector2.ZERO and art.x < PANEL_ART.x + 2.0 * PHONE_MARGIN
+	if want != phone:
+		_set_phone(want)
+	if phone:
+		GameTheme.set_min(panel, Vector2(art.x - 2.0 * PHONE_MARGIN, maxf(art.y - TOP_ART - 2.0 * PHONE_MARGIN, 120.0)))
+		fit_phone()
+	_place_toast()
+
+func _set_phone(on: bool) -> void:
+	phone = on
+	close_btn.visible = on
+	_sub.visible = on
+	for l: Label in [date_label, _hint]:
+		l.get_parent().remove_child(l)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if on else TextServer.AUTOWRAP_OFF
+		if on:
+			_sub.add_child(l)
+	if not on:
+		_header.add_child(date_label)
+		_header.move_child(date_label, 1)
+		_header.add_child(_hint)
+		_header.move_child(_hint, close_btn.get_index())
+	for p in PAGES:
+		var b: Button = tab_buttons[String(p[0])]
+		b.get_parent().remove_child(b)
+		(tabs_grid if on else tabs).add_child(b)
+	if not on:
+		EconPhone.restore(tabs_grid)
+		tabs_grid.columns = 4
+	var chartered := bool(_snap.get("chartered", false))
+	tabs.visible = chartered and not on
+	tabs_grid.visible = chartered and on
+	var movers: Array = []
+	for p in PAGES:
+		movers.append(pages[String(p[0])])
+	movers.append(charter_box)
+	movers.append(idle_box)
+	for c: Control in movers:
+		c.get_parent().remove_child(c)
+		if on:
+			page_col.add_child(c)
+		else:
+			EconPhone.restore(c)
+			stack.add_child(c)
+			c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stack.visible = not on
+	page_scroll.visible = on
+	if not on:
+		GameTheme.set_min(panel, PANEL_ART)
+
+## Page width on a phone, screen px: the panel less its frame and the page scroll's bar.
+func phone_page_w() -> float:
+	var w := panel.custom_minimum_size.x
+	var sb := panel.get_theme_stylebox(&"panel")
+	if sb != null:
+		w -= sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
+	var vb := page_scroll.get_v_scroll_bar()
+	if vb != null:
+		w -= vb.get_combined_minimum_size().x
+	return maxf(w, 40.0)
+
+func _page_too_wide() -> bool:
+	var w := phone_page_w() + 0.5
+	for c: Control in [pages.get(current), charter_box, idle_box]:
+		if c != null and c.visible and c.get_combined_minimum_size().x > w:
+			return true
+	return false
+
+## Reflow the tab grid and the shown page to the phone width (repeats until nothing changes; at most 4 passes).
+func fit_phone() -> void:
+	if not phone:
+		return
+	var inner := panel.custom_minimum_size.x
+	var sb := panel.get_theme_stylebox(&"panel")
+	if sb != null:
+		inner -= sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
+	EconPhone.restore(tabs_grid)
+	tabs_grid.columns = 4
+	for i in 4:
+		if EconPhone.fit(tabs_grid, inner) == 0:
+			break
+	EconPhone.fit(close_btn, inner)
+	var w := phone_page_w()
+	for c: Control in [pages.get(current), charter_box, idle_box]:
+		if c == null or not c.visible:
+			continue
+		for i in 4:
+			phone_fits += 1
+			if EconPhone.fit(c, w) == 0:
+				break
 
 func _unhandled_key_input(e: InputEvent) -> void:
 	if not _open or not e.is_pressed() or (e as InputEventKey).echo:
