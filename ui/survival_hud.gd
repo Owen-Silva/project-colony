@@ -50,7 +50,6 @@ var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click
 var _help_bar := Rect2()          # polish-1210: the resource bar rect the Controls card was last placed against
 var _banner_dodge: Array = []     # what the banner was last placed clear of (_banner_inputs: card, right column, bar)
 const BANNER_MIN_W := 150         # art px: the narrowest the banner text wraps to before it gives up and centres
-const BANNER_NARROW_W := 70       # art px: the same with a panel open beside it (polish3: never centred over the panel)
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
@@ -589,10 +588,7 @@ func _place_banner(force: bool) -> void:
 		if x < 0.0:                  # no stretch fits it: wrap the text to the widest one (taller, narrower)
 			var span := banner_widest(offs, top, sz.y, view_w, 4.0 * k, 2.0 * k)
 			var pad := sz.x - banner_label.get_combined_minimum_size().x
-			# v0.2.3 polish3: a narrow window with a side panel open (the build list at 320 wide) leaves less than
-			# BANNER_MIN_W: the banner wraps to what is left (down to BANNER_NARROW_W) rather than centring over the panel.
-			var min_w := BANNER_NARROW_W if build_dock_rect().has_area() else BANNER_MIN_W
-			if span.y - span.x >= min_w * k:
+			if span.y - span.x >= BANNER_MIN_W * k:
 				_banner_wrap(span.y - span.x - pad)
 				sz = banner.get_combined_minimum_size()
 				x = banner_free_x(offs, top, sz, view_w, 4.0 * k, 2.0 * k)
@@ -613,11 +609,6 @@ func _banner_inputs() -> Array:
 	var h := help_rect()
 	if h.has_area():
 		offs.append(h)
-	# v0.2.3 polish3: Build mode's docked picker (the left column, while the mode is on): at 1280x720 the banner sat
-	# centred over the top of the open build list. It now keeps clear of the dock like of the right column.
-	var dr := build_dock_rect()
-	if dr.has_area():
-		offs.append(dr)
 	var hc = get_parent().get("hud_colony") if get_parent() != null else null
 	if hc != null and is_instance_valid(hc):
 		if hc.has_method("top_rect"):
@@ -646,15 +637,6 @@ func _banner_inputs() -> Array:
 			if gr.has_area():
 				offs.append(gr)
 	return [view_w, top, offs]
-
-## Build mode's docked picker on screen (empty while Build mode is off or the dock hidden).
-func build_dock_rect() -> Rect2:
-	var bm = get_parent().get("build_mode") if get_parent() != null else null
-	if bm != null and is_instance_valid(bm) and bm.get("active") == true:
-		var dk = bm.get("dock")
-		if dk is Control and is_instance_valid(dk) and (dk as Control).is_visible_in_tree():
-			return (dk as Control).get_global_rect()
-	return Rect2()
 
 ## The banner text on one line per sentence (w <= 0), or wrapped to w screen px.
 func _banner_wrap(w: float) -> void:
