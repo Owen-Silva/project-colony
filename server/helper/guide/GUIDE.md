@@ -179,7 +179,7 @@ Ports are stage 3 buildings unlocked by research: Dock (Boatbuilding), Harbour (
 - **Cargo ship**: carries 400 goods, 40 seats; about 200 tiles a minute; water routes up to 3000 tiles, deep sea included; needs a harbour at both ends; costs 120 planks, 40 iron, 20 cloth each.
 - **Cargo plane**: carries 40 goods, 2 seats; about 600 tiles a minute; flies straight, up to 1500 tiles; needs an airport at both ends; costs 40 steel, 15 parts, 2 engine each.
 - **Passenger plane**: carries no goods, 12 seats; about 600 tiles a minute; flies straight, up to 1500 tiles; needs an airport at both ends; costs 40 steel, 15 parts, 2 engine, 10 cloth each.
-- Planes carry light goods only (bread, wool, cloth and parts). A plane burns 1 fuel per 40 tiles of its flight (rounded up, at least 1), paid from stock at every takeoff in both directions; with no fuel it waits ("No fuel") and tries again every 10 s.
+- Planes carry light goods only (bread, wool, cloth and parts). A plane burns 1 fuel per 40 tiles of its flight (rounded up, at least 1), paid from stock at every takeoff in both directions; with no fuel it waits ("No fuel in the town store: a refinery makes it") and tries again every 10 s. Once the town has its charter, barges (1 fuel per 60 tiles) and cargo ships (1 per 30 tiles) burn fuel the same way.
 - Loading or unloading takes 2 s per 20 goods (rounded up to whole 20s).
 
 ### Lines
