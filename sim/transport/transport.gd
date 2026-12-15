@@ -12,6 +12,7 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const Cargo = preload("res://sim/transport/cargo.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
+const Outposts = preload("res://sim/outposts.gd")
 
 const FAR := Vessel.FAR
 const VIEW_CAP := 256
@@ -32,6 +33,7 @@ var chk_at: int = FAR            # next line re-validation tick (RECHECK)
 var lost: Array = Defs.zeros()   # goods that had nowhere to go (a port destroyed with storage full)
 var burned := 0                  # fuel planes burned, cargo planes and plane letters (conservation: stock + buffers + holds + lost + burned)
 var water = null                 # the water validator seam (validate + length_of); tests replace it
+var feed_at: int = FAR           # v0.2.3 outposts: next outpost-port feed tick (a DT.OUTPOST_FEED_T multiple); derived, never saved or hashed
 var _sim_ev: Array = []
 var _view_ev: Array = []
 
@@ -113,7 +115,7 @@ func _refresh_due() -> void:
 			break
 	if not (sailing or blocked):
 		chk_at = FAR
-	next_due = mini(due, chk_at)
+	next_due = mini(mini(due, chk_at), feed_at)
 
 ## Lines need watching (a vessel left, a line blocked): the next RECHECK multiple after `now`.
 func _arm_check(now: int) -> void:
@@ -127,9 +129,56 @@ func add_port(sim, pid: int, kind: int, bid: int, berth: Vector2i, land: Vector2
 	ports[id] = {"id": id, "pid": pid, "kind": kind, "bid": bid, "berth": berth, "land": land, "owner": owner,
 		"side": 1 if stock_side else 0, "buf": Defs.zeros(), "cap": int(DT.PORT_BUF.get(kind, 0)),
 		"berths": int(DT.PORT_BERTHS.get(kind, 0))}
+	var ob := _claim_of(sim, pid, bid)
+	if ob > 0:                                  # v0.2.3 outposts: in an own claim = an outpost-side port, fed by its store
+		ports[id]["ob"] = ob
+		ports[id].side = 0
+		_arm_feed(_now(sim) if sim != null else 0)
 	version += 1
 	_refresh_due()
 	return id
+
+## v0.2.3 outposts (lane v023-outport): the bid of the builder's own outpost whose claim holds building `bid`'s
+## footprint, else 0. A footprint with any tile in the home square is an ordinary port (home ports are unchanged);
+## otherwise the first footprint tile (row order) inside an own claim names the outpost. Called once, on add_port.
+func _claim_of(sim, pid: int, bid: int) -> int:
+	if sim == null or bid <= 0:
+		return 0
+	var c = Cargo.col(sim, pid)
+	if c == null or not c.has_method("building"):
+		return 0
+	var b = c.building(bid)
+	if b == null:
+		return 0
+	var ob := 0
+	for oy in int(b.h):
+		for ox in int(b.w):
+			var t := Vector2i(posmod(int(b.x) + ox, Defs.WORLD_W), int(b.y) + oy)
+			if Defs.tile_dist(t, c.home) <= Defs.COLONY_RADIUS:
+				return 0
+			if ob == 0:
+				var o: int = Outposts.outpost_at(c, t)
+				if o > 0:
+					ob = o
+	return ob
+
+## The outpost (building id) whose store feeds this port, 0 = an ordinary port.
+func outpost_of_port(port_id: int) -> int:
+	return int(ports.get(port_id, {}).get("ob", 0))
+
+## Outpost ports exist and no feed is armed: the next feed is the first DT.OUTPOST_FEED_T multiple AFTER tick `after`
+## (the last tick run or running). None left: never. Invariant (so a load can derive it): while outpost ports exist,
+## feed_at is the first multiple after the last tick run.
+func _arm_feed(after: int) -> void:
+	var any := false
+	for id in ports:
+		if int(ports[id].get("ob", 0)) != 0:
+			any = true
+			break
+	if not any:
+		feed_at = FAR
+	elif feed_at >= FAR:
+		feed_at = after - posmod(after, DT.OUTPOST_FEED_T) + DT.OUTPOST_FEED_T
 
 func port(port_id: int) -> Dictionary:
 	return ports.get(port_id, {})
@@ -170,6 +219,8 @@ func set_port_owner(port_id: int, owner: int) -> void:
 		version += 1
 
 func set_port_stock_side(port_id: int, on: bool) -> void:
+	if ports.has(port_id) and int(ports[port_id].get("ob", 0)) != 0:
+		return                                  # v0.2.3 outposts: a claim port stays outpost-side (no store needed)
 	if ports.has(port_id):
 		ports[port_id].side = 1 if on else 0
 		version += 1
@@ -197,6 +248,14 @@ func remove_port(sim, bid: int) -> void:
 		return
 	var p: Dictionary = ports[pid_]
 	var now := _now(sim)
+	var ob := int(p.get("ob", 0))
+	if ob != 0:                                 # v0.2.3 outposts: a claim port's buffer goes back to its outpost first
+		var c = Cargo.col(sim, int(p.pid))
+		if c != null:
+			for r in Defs.RES_COUNT:
+				var n := int(p.buf[r])
+				if n > 0:
+					p.buf[r] = n - int(Outposts.store_add(c, ob, r, n))
 	Cargo.to_stock(sim, int(p.pid), p.buf, lost)
 	var dead_lines := {}
 	for lid in lines:
@@ -217,6 +276,8 @@ func remove_port(sim, bid: int) -> void:
 	for lid in dead_lines:
 		lines.erase(lid)
 	ports.erase(pid_)
+	if ob != 0:
+		_arm_feed(now)
 	version += 1
 	_refresh_due()
 
@@ -584,8 +645,8 @@ func haul_target(_sim, pid: int, tile: Vector2i, res: int, storage_dist: int) ->
 	var bd := 1 << 30
 	for id in _sorted(ports):
 		var p: Dictionary = ports[id]
-		if int(p.pid) != pid or int(p.side) != 0 or Cargo.buf_room(p) <= 0:
-			continue
+		if int(p.pid) != pid or int(p.side) != 0 or Cargo.buf_room(p) <= 0 or p.has("ob"):
+			continue                            # v0.2.3: a claim port is fed by its outpost store, never hauled to
 		var d := Vessel.leg_len(tile, p.land)
 		if d > DT.HAUL_R or d >= bd:
 			continue
@@ -658,6 +719,9 @@ func step(sim) -> void:
 			else:
 				keep.append(a)
 		arrivals = keep
+	if feed_at <= now:
+		_feed(sim, now)
+		feed_at = (now / DT.OUTPOST_FEED_T + 1) * DT.OUTPOST_FEED_T
 	for vid in vessels.keys():
 		if not vessels.has(vid):
 			continue
@@ -670,6 +734,54 @@ func step(sim) -> void:
 		_recheck(sim, now)
 		chk_at = (now / DT.RECHECK + 1) * DT.RECHECK
 	_refresh_due()
+
+## v0.2.3 outposts (lane v023-outport): every claim port (id order) takes from its outpost's store up to
+## DT.OUTPOST_FEED_N units of each good (good id order) that a live line loads there, while its buffer has room.
+## Goods no line loads stay in the store (porters may walk them home). Docked sleepers wake when goods came.
+func _feed(sim, _now_t: int) -> void:
+	for id in _sorted(ports):
+		var p: Dictionary = ports[id]
+		var ob := int(p.get("ob", 0))
+		if ob == 0:
+			continue
+		var room := Cargo.buf_room(p)
+		if room <= 0:
+			continue
+		var live: Array = []
+		for lid in _sorted(lines):
+			var l: Dictionary = lines[lid]
+			if int(l.state) == Lines.ST_OK and (int(l.a) == int(id) or int(l.b) == int(id)) and _loads_at(l, int(id)):
+				live.append(l)
+		if live.is_empty():
+			continue
+		var c = Cargo.col(sim, int(p.pid))
+		if c == null:
+			continue
+		var st: Dictionary = Outposts.store_of(c, ob)
+		if st.is_empty():
+			continue
+		var moved := 0
+		for r in Defs.RES_COUNT:
+			if room <= 0:
+				break
+			var have := int(st.get(r, 0))
+			if have <= 0:
+				continue
+			var carried := false
+			for l in live:
+				if Lines.carries(l, r):
+					carried = true
+					break
+			if not carried:
+				continue
+			var k: int = Outposts.store_take(c, ob, r, mini(mini(DT.OUTPOST_FEED_N, have), room))
+			if k > 0:
+				p.buf[r] = int(p.buf[r]) + k
+				room -= k
+				moved += k
+		if moved > 0:
+			version += 1
+			_wake_port(sim, int(id))
 
 func _act(sim, v: Dictionary, now: int) -> void:
 	match int(v.st):
@@ -910,6 +1022,8 @@ func canonical() -> Array:
 		a.append_array([int(p.id), int(p.pid), int(p.kind), int(p.bid), p.berth.x, p.berth.y, p.land.x, p.land.y,
 			int(p.owner), int(p.side), int(p.cap), int(p.berths)])
 		a.append_array(p.buf)
+		if p.has("ob"):
+			a.append_array([-3, int(p.ob)])           # v0.2.3 outposts: a claim port (never in worlds without outposts)
 	for id in _sorted(lines):
 		var l: Dictionary = lines[id]
 		a.append_array([int(l.id), int(l.pid), int(l.a), int(l.b), int(l.v), int(l.dir), int(l.len), int(l.state),
@@ -981,6 +1095,8 @@ func to_dict() -> Dictionary:
 		ps.append({"id": p.id, "pid": p.pid, "kind": p.kind, "bid": p.bid, "berth": [p.berth.x, p.berth.y],
 			"land": [p.land.x, p.land.y], "owner": p.owner, "side": p.side, "buf": (p.buf as Array).duplicate(),
 			"cap": p.cap, "berths": p.berths})
+		if p.has("ob"):
+			ps[ps.size() - 1]["ob"] = p.ob           # v0.2.3 outposts: absent for ordinary ports (old shape)
 	var ls: Array = []
 	for id in _sorted(lines):
 		var l: Dictionary = lines[id]
@@ -1022,6 +1138,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 		ports[id] = {"id": id, "pid": int(p.pid), "kind": int(p.kind), "bid": int(p.bid),
 			"berth": Vector2i(b[0], b[1]), "land": Vector2i(la[0], la[1]), "owner": int(p.owner),
 			"side": int(p.side), "buf": _ints(p.buf, Defs.RES_COUNT), "cap": int(p.cap), "berths": int(p.berths)}
+		if int(p.get("ob", 0)) > 0:
+			ports[id]["ob"] = int(p.ob)
 	lines = {}
 	for l in d.get("lines", []):
 		var id := int(l.id)
@@ -1049,3 +1167,7 @@ func from_dict(_sim, d: Dictionary) -> void:
 	for f in d.get("freight", []):
 		freight.append({"seq": int(f.seq), "line": int(f.line), "op": int(f.op), "pid": int(f.pid),
 			"units": int(f.units), "fee": int(f.fee), "tick": int(f.tick)})
+	# v0.2.3 outposts: the feed tick is derived (the first OUTPOST_FEED_T multiple after the last tick run),
+	# exactly what the saving run held; next_due was saved and already counts it.
+	feed_at = FAR
+	_arm_feed((int(_sim.tick) if _sim != null else 0) - 1)
