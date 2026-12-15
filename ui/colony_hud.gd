@@ -55,7 +55,8 @@ const BASIC_RES := 4                 # logs, stone, food, planks always show; th
 const TICK_W := 250                  # art px: the ticker row's width (= the bar's: it no longer grows with the goods)
 const PEOPLE_LINE := 48               # chars: a longer compact people line breaks in two (~250 art px at size 14)
 const BAR_X := 146                   # art px: the bar's left edge, right of the survival clock card (at least 4 art past its end)
-const TICK_SPEED := 9.0              # art px a second, right to left
+const TICK_SPEED_MOVE := 20.0        # art px a second, right to left, between rests (v023-topbar; was a steady 9)
+const TICK_HOLD := 2.0               # s a scrolling ticker rests between moves, a good flush at its left edge
 const TICK_GAP := 9                  # art px between ticker items (and between the loop's end and its start)
 const TICK_FADE := 6                 # art px: v021-fixup, a scrolling strip fades in / out over this at each end
 const TICK_POLL_MS := 500            # the ticker's counts and prices are re-read at most this often
@@ -179,12 +180,43 @@ class TickerView extends Control:
 	var drawn := -1.0
 	var fade_px := 0.0                   # v021-fixup: soft edges while scrolling (set by _place_ticker)
 	var _fade_set := Vector2(-1, -1)     # (width, fade) last sent to the shader
+	# v023-topbar (lead QA at 1280 with every good at 10k: ".0k  9,999" — the first good cut at the left edge): a
+	# scrolling strip moves one good at a time and rests between moves with a good flush at the left edge, drawing
+	# only the goods that fit whole. Moving, it draws the whole window with the soft edges as before.
+	var stops := PackedFloat32Array()    # px: each good's left edge in the strip (ascending; loop_w closes the loop)
+	var gap := 0.0                       # px between goods (the strip's separation)
+	var stop_i := 0                      # the stop `off` last rested on (or is moving away from)
+	var hold := 0.0                      # s left at rest (> 0 = resting)
+	var shown_w := 0.0                   # px of the window drawn at rest (whole goods only)
 	func scrolls() -> bool:
 		return content_w > size.x
+	func at_rest() -> bool:
+		return not scrolls() or hold > 0.0
+	## The next stop past stop_i (loop_w when stop_i is the last: off wraps to 0 there).
+	func next_stop() -> float:
+		return stops[stop_i + 1] if stop_i + 1 < stops.size() else loop_w
+	## Rest at stop i: off on its left edge, only the whole goods from there that fit the window are drawn.
+	func rest_at(i: int, sec: float) -> void:
+		stop_i = clampi(i, 0, maxi(0, stops.size() - 1))
+		off = stops[stop_i] if not stops.is_empty() else 0.0
+		hold = sec
+		var n := stops.size()
+		var w := 0.0
+		for j in n:
+			var k := (stop_i + j) % n
+			var s := stops[k] - off
+			if s < 0.0:
+				s += loop_w
+			var e := s + (stops[k + 1] if k + 1 < n else loop_w) - stops[k] - gap
+			if e > size.x:
+				break
+			w = e
+		shown_w = w if w > 0.0 else size.x
+		queue_redraw()
 	## v021-fixup (Owen QA: "the strip clips the first good's count at its left edge"): a scrolling strip fades out
-	## over fade_px at both ends instead of cutting a number in half. Static strips get no fade.
+	## over fade_px at both ends instead of cutting a number in half. Static strips (and a strip at rest) get no fade.
 	func _sync_fade() -> void:
-		var want := Vector2(size.x, fade_px if scrolls() else 0.0)
+		var want := Vector2(size.x, fade_px if scrolls() and hold <= 0.0 else 0.0)
 		if want != _fade_set and material is ShaderMaterial:
 			_fade_set = want
 			(material as ShaderMaterial).set_shader_parameter(&"width", want.x)
@@ -200,10 +232,11 @@ class TickerView extends Control:
 			draw_texture_rect_region(tex, Rect2(x, y, content_w, h), Rect2(0, 0, content_w, h))
 			return
 		var o := floorf(off)
-		var first := minf(loop_w - o, size.x)
+		var win := minf(shown_w, size.x) if hold > 0.0 and shown_w > 0.0 else size.x
+		var first := minf(loop_w - o, win)
 		draw_texture_rect_region(tex, Rect2(0, y, first, h), Rect2(o, 0, first, h))
-		if first < size.x:
-			var rest := size.x - first
+		if first < win:
+			var rest := win - first
 			draw_texture_rect_region(tex, Rect2(first, y, rest, h), Rect2(0, 0, rest, h))
 
 ## A share price's mark since yesterday's close: a small up (green) or down (red) triangle, a dash when flat.
@@ -553,7 +586,8 @@ func refresh(sim, selected_id: int) -> void:
 	if Time.get_ticks_msec() >= _tick_next:
 		_tick_next = Time.get_ticks_msec() + TICK_POLL_MS
 		relayout = _refresh_ticker(sim, c) or relayout
-	if relayout or absf(_res_bar.position.x - _bar_x()) > 0.5:   # shrink/grow to the content; follow the clock card
+	if relayout or _bar_refit or absf(_res_bar.position.x - _bar_x()) > 0.5:   # shrink/grow to the content; follow the clock card
+		_bar_refit = false
 		_fit_bar()
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
 	_pack_on = Contract.has_pack(sim)
@@ -571,6 +605,7 @@ func refresh(sim, selected_id: int) -> void:
 ## Lane v021-topbar: the bar sits top-left, just right of the survival clock card (not centred: a centred bar ran
 ## under the building panel's column at 720p and pushed it down onto the hotbar). Ends ~410 art px, left of the
 ## panel column (441), the badge (524) and the minimap at every size.
+var _bar_refit := false                  # v023-topbar: the window changed size: the next refresh re-fits the bar
 func _fit_bar() -> void:
 	var k := GameTheme.ui_scale
 	_res_bar.reset_size()
@@ -840,16 +875,54 @@ func _process_ticker(delta: float) -> void:
 			_tick_slot.custom_minimum_size.y = sz.y
 		if _tick_view.off >= _tick_view.loop_w:
 			_tick_view.off = 0.0
+		_tick_stops(gap)
 		_tick_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		tick_renders += 1
 		_tick_view.queue_redraw()
 	if tick_paused() or not _tick_view.scrolls():
 		return
-	_tick_view.off = fmod(_tick_view.off + TICK_SPEED * GameTheme.ui_scale * delta, maxf(1.0, _tick_view.loop_w))
+	var v := _tick_view
+	if v.hold > 0.0:                     # v023-topbar: resting with whole goods only
+		v.hold -= delta
+		if v.hold > 0.0:
+			return
+		v.hold = 0.0
+		v.queue_redraw()                 # moving again: the whole window, soft edges back on
+	var nxt := v.off + TICK_SPEED_MOVE * GameTheme.ui_scale * delta
+	if not v.stops.is_empty() and nxt >= v.next_stop():
+		v.rest_at((v.stop_i + 1) % v.stops.size(), TICK_HOLD)
+		v.drawn = floorf(v.off)
+		return
+	v.off = fmod(nxt, maxf(1.0, v.loop_w))
 	var o := floorf(_tick_view.off)
 	if o != _tick_view.drawn:
 		_tick_view.drawn = o
 		_tick_view.queue_redraw()
+
+## v023-topbar: the strip's stops (each good's left edge, the strip's HBox layout: min widths + the gap) for the
+## stepped scroll. Counts that change while the ticker rests put it back flush on the good it rested on.
+func _tick_stops(gap: float) -> void:
+	var v := _tick_view
+	var st := PackedFloat32Array()
+	var x := 0.0
+	for c in _tick_strip.get_children():
+		if c is Control and (c as Control).visible:
+			st.append(x)
+			x += (c as Control).get_combined_minimum_size().x + gap
+	v.stops = st
+	v.gap = gap
+	if st.is_empty() or not v.scrolls():
+		v.hold = 0.0
+		v.stop_i = 0
+		return
+	var i := 0
+	for j in st.size():
+		if st[j] <= v.off + 0.5:
+			i = j
+	if v.hold > 0.0:
+		v.rest_at(i, v.hold)
+	else:
+		v.stop_i = i
 
 ## v021-fixup: the ticker window's material: premultiplied alpha like before, times a 0..1 ramp over `fade` px at
 ## both ends of the `width` px window (local x from the vertex stage). fade 0 = no ramp.
@@ -1810,6 +1883,12 @@ func _on_view_resized() -> void:
 	_tick_dirty = 2                      # lane v021-topbar: the strip re-measures at the new ui scale
 	mark_dirty()
 	_extra_dirty = true
+	# v023-topbar: a resize that keeps the ui scale (1024x600 -> 393x852 -> 320x568 are all 1x) never re-ran _layout,
+	# so the bar kept its wide-window spot beside the clock card and ran off a phone window's right edge, under the
+	# speed badge. Re-fit it now and on the next refresh (root has its new size by then).
+	_bar_refit = true
+	if _res_bar != null:
+		_fit_bar.call_deferred()
 
 ## A second, separately cached control under root (main's minimap: its own small SubViewport sized to its
 ## rect, re-rendered only when it redraws, so its updates never re-render the resource bar and hotbar).
