@@ -7,6 +7,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Outposts = preload("res://sim/outposts.gd")   # v0.2.3: roads may run on an own outpost claim
 const R = Defs.Res
 const ArmsScr = preload("res://sim/army/arms.gd")
 
@@ -555,8 +556,8 @@ static func road(c, x: int, y: int, x2: int, y2: int) -> String:
 		var k := Defs.tkey(p.x, p.y)
 		if c.roads.has(k):
 			continue
-		if Defs.tile_dist(p, c.home) > Defs.COLONY_RADIUS:
-			why = "too far from the colony"
+		if not Outposts.in_land(c, p):   # home square or an own outpost claim
+			why = Outposts.E_TOO_FAR
 			continue
 		if not Defs.is_passable(c.world.tile(p.x, p.y)) or c.world.blocked.has(k):
 			why = "blocked"

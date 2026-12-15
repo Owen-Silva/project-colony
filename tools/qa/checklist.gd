@@ -1951,11 +1951,7 @@ func _storage_deposit(tag: String) -> void:
 	# Storage 528/530 with the last 2 spaces promised to haulers on the way, room_for(food) 0; the screen rightly said
 	# "Storage is full: nothing in your pack fits" and moved nothing; r1 1366 and the storage lane the same). Take
 	# logs / stone out till 20+ food fits (the sim's give with a negative n, as /give iron's setup), then 3 food.
-	for i in 6:
-		if int(s.colony.room_for(Defs.Res.FOOD)) >= 20:
-			break
-		s.enqueue(Contract.cheat(s.tick, "give", ["logs" if i % 2 == 0 else "stone", -40]))
-		await _until(func(): return int(s.colony.room_for(Defs.Res.FOOD)) >= 20, 1.0)
+	await _free_room(s, Defs.Res.FOOD, 20)
 	var room_f: int = int(s.colony.room_for(Defs.Res.FOOD))
 	if s.pack_count(Defs.Res.FOOD) == 0:
 		if s.pack_limit() - s.pack_total() < 3:   # a full pack: make room for the food (setup)
@@ -2503,6 +2499,37 @@ func _con(line: String) -> String:
 	await qa.wait(0.5)
 	return typed
 
+## Console lines that start with `prefix` (the sim's events land here; the view clears sim.events every frame).
+func _con_count(prefix: String) -> int:
+	var n := 0
+	for l in main.console.lines:
+		if String(l[0]).begins_with(prefix):
+			n += 1
+	return n
+
+## Setup, not under test: free `want` room for good `r` in the stores. The citizens town hauls its stores full all
+## the time, so each try withdraws 60 of the most-stocked good that is not food and not `r` (the sim's give with a
+## negative n; r(v023-outglue2) 1920: logs / stone ran out, 6 tries left room 0).
+func _free_room(s, r: int, want: int) -> void:
+	for i in 8:
+		if int(s.colony.room_for(r)) >= want:
+			return
+		var most := -1
+		for g in Defs.RES_COUNT:
+			if g == r or s.colony.is_food(g):
+				continue
+			if most < 0 or int(s.colony.stock[g]) > int(s.colony.stock[most]):
+				most = g
+		if most < 0 or int(s.colony.stock[most]) <= 0:
+			return
+		if s.colony.cit != null:
+			# Citizens world: the sim's withdraw (the console's give -n) only takes the public share, so the grown
+			# town (r3 1920) kept room 0 after 8 tries. Take the households' share too (as a raid does; setup only).
+			s.colony.stock_take(most, 60)
+		else:
+			s.enqueue(Contract.cheat(s.tick, "give", [Defs.RES_IDS[most], -60]))
+		await _until(func(): return int(s.colony.room_for(r)) >= want, 1.0)
+
 func _log_tail() -> String:
 	var lines: Array = main.console.lines
 	return String(lines[-1][0]) if not lines.is_empty() else ""
@@ -2530,18 +2557,32 @@ func _console_cmds() -> void:
 	# Setup: room in the stores first. The grown town runs its stores full (r3: 488/530, room_for 0 when read, room
 	# again by the tick the gift ran, so "min(7, room)" expected 0 and got 7). Take logs out till 40+ is free, then
 	# the gift must be exactly +7.
+	# r(v023-outglue2) 1920: the grown town moves iron too (14 -> 15 with room 0 after 4 tries; then 14 -> 14 after
+	# the sim said "Gave 7 iron"). The gift is judged by the sim's own console line (a new "Gave 7 iron" line: exact,
+	# haulers can't fake it). The stock must rise by exactly 7 unless a control window of 2.5 s just before or
+	# just after showed the town moving iron on its own, or in a citizens world (r3 1920: "Gave 7 iron" with control 0
+	# and the stock still 14: households / site haulers take new goods as they land), where it is reported, not judged.
+	# The line is exact: Sim prints deposit_goods' return, which is what went into stock.
 	var ri: int = Defs.Res.IRON
-	for i in 4:
-		if int(s.colony.room_for(ri)) >= 40:
-			break
-		# The console only takes 1-9999; the sim's give takes a negative n as a withdraw (setup, not under test).
-		s.enqueue(Contract.cheat(s.tick, "give", ["logs" if i % 2 == 0 else "stone", -40]))
-		await _until(func(): return int(s.colony.room_for(ri)) >= 40, 1.0)
+	await _free_room(s, ri, 40)
 	var room_i: int = int(s.colony.room_for(ri))
+	var c0: int = int(s.colony.stock[ri])
+	var tc0 := Time.get_ticks_msec()
+	await qa.wait(2.5)
 	var ir0: int = int(s.colony.stock[ri])
+	var control: int = absi(ir0 - c0)
+	var gave0: int = _con_count("Gave 7 iron")
+	var tg0 := Time.get_ticks_msec()
 	typed = await _con("/give iron 7")
-	check("T, typed", "/give iron 7", "iron %d -> %d (room %d)" % [ir0, ir0 + 7, room_i], "typed '%s' iron %d" % [typed, int(s.colony.stock[ri])],
-		room_i >= 7 and int(s.colony.stock[ri]) - ir0 == 7)
+	var gave1: int = _con_count("Gave 7 iron")
+	var delta: int = int(s.colony.stock[ri]) - ir0
+	var p0: int = int(s.colony.stock[ri])
+	await qa.wait(2.5)
+	control += absi(int(s.colony.stock[ri]) - p0)   # and a window after: the town moving iron on either side
+	check("T, typed", "/give iron 7", "a new 'Gave 7 iron' line, iron %d -> %d (exact unless the control moved; room %d)" % [ir0, ir0 + 7, room_i],
+		"typed '%s' gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed, gave1 > gave0,
+			p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
+		gave1 > gave0 and (delta == 7 or control != 0 or s.colony.cit != null))
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.

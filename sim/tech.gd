@@ -224,6 +224,9 @@ func _kind_unlocked_v021(kind: String) -> bool:
 		return bt == "" or done.has(bt)
 	if Defs.BUILDINGS_JOBS.has(kind):   # J3a: school / university / clinic, only with the jobs system on
 		return jobs_on and done.has(String(Defs.BUILDINGS_JOBS[kind].tech))
+	if Defs.BUILDINGS_OUTPOST.has(kind):   # v0.2.3 outposts: its row's tech (Boatbuilding); was open before (no node lists it)
+		var ot: String = String(Defs.BUILDINGS_OUTPOST[kind].get("tech", ""))
+		return ot == "" or done.has(ot)
 	if Defs.is_transport_kind(kind):    # v0.2.3 transport: dock / harbour / airport
 		for n in TRANSPORT_NODES:
 			if n.kinds.has(kind):

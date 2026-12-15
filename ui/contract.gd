@@ -162,7 +162,7 @@ static func unlock_node(sim, id: String) -> String:
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
-			and not Defs.is_bridge(id):
+			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id):   # v0.2.3: the outpost locks too
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -178,6 +178,9 @@ static func locked_text(sim, id: String) -> String:
 	var n := unlock_node(sim, id)
 	if n == "":
 		return ""
+	for d in (Tech.TRANSPORT_NODES if Defs.BUILDINGS_OUTPOST.has(id) else Tech.NODES):   # v0.2.3: Boatbuilding
+		if d.id == n:
+			return "Research %s first" % d.name
 	for d in Tech.NODES:
 		if d.id == n:
 			return "Research %s first" % d.name
@@ -272,7 +275,7 @@ static func catalog_transport() -> Array:
 			if int(o.cost[r]) > 0:
 				oc[Defs.RES_IDS[r]] = int(o.cost[r])
 		out.append({"id": "outpost", "name": o.name, "category": TRANSPORT, "cost": oc, "size": o.size,
-			"tech": String(o.tech), "desc": "%s Claims %d tiles round it." % [o.desc, Defs.OUTPOST_R]})
+			"tech": String(o.tech), "desc": "%s Claims the land within %d tiles of it." % [o.desc, Defs.OUTPOST_R]})
 	return out
 
 static func _transport_node(id: String) -> Dictionary:

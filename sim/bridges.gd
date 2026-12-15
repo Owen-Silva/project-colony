@@ -21,6 +21,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Outposts = preload("res://sim/outposts.gd")   # v0.2.3: bridges may span water on an own outpost claim
 const T = Defs.Terrain
 
 const DECK := T.GRAVEL
@@ -117,8 +118,8 @@ static func _span_error(c, kind: String, sp: Dictionary) -> String:
 		var tk := Defs.tkey(p.x, p.y)
 		if w.blocked.has(tk):
 			return "blocked: another bridge is being built there"
-		if Defs.tile_dist(p, c.home) > Defs.COLONY_RADIUS:
-			return "too far from the colony"
+		if not Outposts.in_land(c, p):   # home square or an own outpost claim
+			return Outposts.E_TOO_FAR
 		if c.civs != null and c.civs.owner_at(p.x, p.y) >= 0:
 			return "belongs to %s" % c.civs.civ_name(c.civs.owner_at(p.x, p.y))
 	return ""
