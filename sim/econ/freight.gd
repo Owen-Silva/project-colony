@@ -118,7 +118,8 @@ const _ARR := ["bk", "fam_acct", "fam_ser", "fam_gen", "fam_end", "fam_div", "co
 
 ## Nothing has happened yet (the save omits the module, so worlds without freight keep their exact save and hash).
 func pristine() -> bool:
-	return cap == 0 and not cover and esc < 0 and ln_co.is_empty() and co_acct.is_empty() and fam_acct.is_empty()
+	return cap == 0 and not cover and esc < 0 and ln_co.is_empty() and co_acct.is_empty() and fam_acct.is_empty() \
+		and ln_hand.is_empty() and pu_today.is_empty() and pu_run.is_empty()
 
 # --- Names ----------------------------------------------------------------------------------------------------------
 
