@@ -205,6 +205,31 @@ static func good_shown(g: int) -> bool:
 ## Round 2 replaces it with the capacity-weighted cost of the real fleet (market.freight_cost_set).
 const FREIGHT_CREW_BP_SLOT := 500       # 1/20 of a crew-day per slot
 const FREIGHT_FUEL_WEAR_SLOT := 600     # mills per slot
+
+## Freight round 2 (sim/econ/freight.gd: money, carrier companies, the Transport minister's cap). Vessel kinds as
+## sim/transport/defs_transport.gd (0 barge, 1 cargo ship, 2 cargo plane); test_freight_money checks they agree.
+const FV_IDS := ["barge", "ship", "plane"]
+const FV_SLOTS := [6, 20, 2]            # = DT.slot_cap
+const FV_CREW := [1, 3, 2]              # = DT.crew_of (crew per vessel, paid every day the vessel is in service)
+const FV_FUEL_TILES := [60, 30, 40]     # = DT vdef fuel_tiles: boats and planes all burn fuel (Owen 12-14)
+const FV_TRIPS := [4, 2, 6]             # (unsure) legs a vessel sails a day on a typical route
+const FV_VALUE := [24000, 120000, 90000]   # (unsure) new vessel value, mills (what the company pays the yard)
+const FREIGHT_WEAR_BP_DAY := 50         # (unsure) book wear: a vessel loses 0.5 % of its value a day
+const FREIGHT_FUEL_BASE := 600          # (unsure) mills per fuel unit with the town's tanks comfortable
+const FREIGHT_FUEL_COMFORT := 100       # fuel in town stock below which fuel costs more (up to 2x when empty)
+const FREIGHT_PORT_DUE := 50            # mills a leg pays a public port (berth dues to the town)
+const FREIGHT_MARGIN_BP := 1500         # a private line's markup on its own cost (it never quotes above the national)
+const FREIGHT_DIV_BP := 5000            # share of after-tax profit paid to the owning family
+const FREIGHT_RESERVE_DAYS := 5         # days of cash costs a company keeps before it pays a dividend
+const FREIGHT_START_DAYS := 10          # working capital a new company starts with: days of crew wages
+const FREIGHT_FAM_SPEND_BP := 1000      # a family spends this share of its wallet a day (into the owners' households)
+const FREIGHT_LATE_DAYS := 3            # days in a row with unpaid bills before a company is bankrupt
+const FREIGHT_NAT_PREMIUM_BP := 2000    # nationalising pays fair value + 20 %
+const FREIGHT_HEAD_DAYS_MIN := 120      # a family head runs the company 10..30 years (YEAR_DAYS 12)
+const FREIGHT_HEAD_DAYS_MAX := 360
+const FREIGHT_NO_HEIR_BP := 1500        # chance a head dies with no heir (the town takes the lines over)
+const FREIGHT_CAP_MAX := 1 << 30        # cap bound for validation (mills per slot)
+const NS_FREIGHT := 107                 # hash namespace: family names, heads' lifespans, heirs
 const MARKUP_BP := 2000                 # base price = (labour + materials) * 1.2 (model 11.1)
 
 ## Market order categories (demand_cat[g][5]).
