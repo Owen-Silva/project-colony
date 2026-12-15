@@ -227,3 +227,13 @@ func test_outposts_glue_load_survives_removal(t) -> void:
 	var got: int = int(c.stock[R.STONE]) - stone0 - refund
 	t.check(got == carried, "home stone +%d (past the %d refund) after the removal, want the %d carried" % [got, refund, carried])
 	t.check(c.storage_incoming >= 0, "storage_incoming went negative: %d" % c.storage_incoming)
+
+## Item 7: the outpost ghost's claim ring no longer loads game/build_mode.gd every _draw frame: one guarded load
+## into a cached member, and the static helpers it calls still exist.
+func test_outposts_glue_ghost_no_load_per_draw(t) -> void:
+	var src := FileAccess.get_file_as_string("res://game/map_view.gd")
+	t.check(src != "", "could not read game/map_view.gd")
+	t.check(src.count('load("res://game/build_mode.gd")') == 1, "map_view.gd loads build_mode.gd %d times, want 1" % src.count('load("res://game/build_mode.gd")'))
+	t.check(src.contains("if _bm_script == null:"), "the build_mode.gd load in map_view.gd is not guarded by the cache")
+	var bm = load("res://game/build_mode.gd")
+	t.check(bm.outpost_r() == Defs.OUTPOST_R, "build_mode.outpost_r() = %d, want %d" % [bm.outpost_r(), Defs.OUTPOST_R])
