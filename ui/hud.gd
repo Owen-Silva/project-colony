@@ -93,6 +93,10 @@ func _ready() -> void:
 	status_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	status_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	# v0.2.3 polish3: the badge grows left as its words change ("Zoom 2x", "PAUSED"): at 320 wide it then ran into the
+	# session chip on the line below the minimap. Re-place the chip only when the two actually meet.
+	status_label.item_rect_changed.connect(_on_status_rect)
+	status_label.visibility_changed.connect(_on_status_rect)
 	_build_menu()
 	_build_toast()
 	players_chip = PlayersChip.new()
@@ -366,6 +370,14 @@ func _place_session_line() -> void:
 		_line_h = r.position.y + h - top
 
 var _line_min := Vector2.ZERO     # the session line's size when last placed (_on_line_size re-places on a new one)
+
+func _on_status_rect() -> void:
+	if _line_h <= 0.0 or status_label == null or not status_label.is_visible_in_tree():
+		return
+	var lab = _sess.get("_label") if is_instance_valid(_sess) else null
+	if lab is Control and (lab as Control).visible and status_label.get_global_rect().grow(GameTheme.ui_scale) \
+			.intersects((lab as Control).get_global_rect()):
+		_layout.call_deferred()
 
 func _on_line_size() -> void:
 	var lab = _sess.get("_label") if is_instance_valid(_sess) else null
