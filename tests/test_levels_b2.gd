@@ -158,3 +158,18 @@ func test_lvb2_store_bonus_by_level(t) -> void:
 	var cap3: int = c.capacity()
 	t.check(cap3 - cap2 == (s3 - int(Defs.bdef("warehouse").store)) + (s3 * pct / 100 - wb), "capacity rises by the L3 row and bonus (%d -> %d)" % [cap2, cap3])
 
+# --- Hauling -------------------------------------------------------------------------------------------------------
+
+func test_lvb2_trips_and_output_cap_scale(t) -> void:
+	var r: Array = TB.arena(5153)
+	var c = r[1]
+	var b = _built(c, r[2], "sawmill")
+	if b == null:
+		t.check(false, "sawmill placed")
+		return
+	t.check(Levels.out_cap(b) == Defs.OUTPUT_CAP, "L1 output cap %d" % Defs.OUTPUT_CAP)
+	for lv in [3, 5, 7]:
+		_set_lv(b, lv)
+		var m := int(Levels.LOAD[lv])
+		t.check(Levels.trip(b) == Defs.CARRY_MAX * m and Levels.out_cap(b) == Defs.OUTPUT_CAP * m, "L%d: trip %d, out cap %d (LOAD %d)" % [lv, Levels.trip(b), Levels.out_cap(b), m])
+

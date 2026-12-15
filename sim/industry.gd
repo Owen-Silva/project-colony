@@ -337,7 +337,7 @@ static func _haul_row(c, a: Dictionary, b: Dictionary, r: int, need: int) -> boo
 	var avail: int = c.stock[r] - c.stock_reserved[r]
 	if c.cit_host != null:
 		avail = mini(avail, c.cit_host.avail_for(b, r))
-	var n := mini(Defs.CARRY_MAX, mini(space, avail))
+	var n := mini(Levels.trip(b), mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
 		return false
 	c.stock_reserved[r] += n

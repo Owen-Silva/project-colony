@@ -2098,7 +2098,7 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
 		return
 	var on_ground: int = ground.owned_free(b.id) if ground.by_owner.has(b.id) else 0   # lane hauling
-	if _avail_out_total(b) + on_ground >= Defs.OUTPUT_CAP:
+	if _avail_out_total(b) + on_ground >= Levels.out_cap(b):
 		if not _haul_out(a, b, 1):
 			var gk: int = ground.find_haul(self, a, b.id) if on_ground > 0 else -1   # carry our own piles in
 			if gk < 0 or not ground.start_haul(self, a, gk):
@@ -2604,7 +2604,7 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 		if best_r < 0 or (is_food(r) and not is_food(best_r)) or (is_food(r) == is_food(best_r) and n > best_n):
 			best_r = r
 			best_n = n
-	var n := mini(Defs.CARRY_MAX, best_n)
+	var n := mini(Levels.trip(b), best_n)   # LV-B2: x the building's LOAD
 	if best_r < 0 or n < min_n:
 		return false
 	b.out_res[best_r] += n
@@ -2627,7 +2627,7 @@ func _haul_out_op(a: Dictionary, b: Dictionary, op: int, min_n: int) -> bool:
 		if best_r < 0 or (is_food(r) and not is_food(best_r)) or (is_food(r) == is_food(best_r) and n > best_n):
 			best_r = r
 			best_n = n
-	var n := mini(Defs.CARRY_MAX, best_n)
+	var n := mini(Levels.trip(b), best_n)
 	if best_r < 0 or n < min_n:
 		return false
 	b.out_res[best_r] += n
@@ -2640,7 +2640,7 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	var avail: int = stock[r] - stock_reserved[r]
 	if cit_host != null:
 		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
-	var n := mini(Defs.CARRY_MAX, mini(space, avail))
+	var n := mini(Levels.trip(b), mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
 		return false
 	stock_reserved[r] += n
@@ -3180,7 +3180,7 @@ func building_status(b: Dictionary) -> String:
 	if s3 != "":
 		return s3
 	var d := def(b.kind)
-	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
+	if _avail_out_total(b) >= Levels.out_cap(b):
 		var room := false
 		for r in Defs.RES_COUNT:
 			if b.out[r] - b.out_res[r] > 0 and room_for(r) > 0:
