@@ -792,7 +792,7 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 ## industry the land value marks down next door (citizens land.gd); "svc" (well, town hall) = a service in range.
 const BUILDINGS_LEVELS := {
 	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
-		"tech": "brickmaking", "wood": false, "nuisance": true,
+		"tech": "brickmaking", "wood": false, "nuisance": true, "fireproof": true,
 		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.BRICKS, "out_n": 2, "ticks": 120},
 		"cat": "Industry", "desc": "Fires stone with coal into bricks (2 stone + 1 coal = 2 bricks)."},
 	"cement_works":      {"name": "Cement works", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
