@@ -902,8 +902,9 @@ func _cmd_diag() -> String:
 func _cam_off_hero() -> int:
 	return Defs.tile_dist(main.screen_to_tile(_center()), _hero_tile())
 
-## polish2: the gatherable tile (a tree / rock the hero could work: hero_step != "", no building) nearest `c`
-## within `reach` tiles (ring by ring), or null.
+## polish2: the tile a right-click order gathers (OrdersRules.gatherable: a tree / rock / boulder / bush / ripe crop,
+## no building) nearest `c` within `reach` tiles (ring by ring), or null. v023-rclick: NOT hero_step != "": that
+## also matches a pile lying on the ground ("take", e.g. the stone a mined boulder leaves), which colonists walk to.
 func _gatherable_near(c: Vector2i, reach: int):
 	var s = main.sim
 	for r in range(0, reach + 1):
@@ -912,7 +913,7 @@ func _gatherable_near(c: Vector2i, reach: int):
 				if maxi(absi(dx), absi(dy)) != r:
 					continue
 				var tt := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
-				if s.hero_step(tt) != "" and main.building_at(tt) == 0:
+				if OrdersRules.gatherable(s.colony, Defs.tkey(tt.x, tt.y)) and main.building_at(tt) == 0:
 					return tt
 	return null
 
@@ -2335,7 +2336,10 @@ func _orders() -> void:
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				var tt := Vector2i(posmod(int(an.x) / Defs.SUB + dx, Defs.WORLD_W), int(an.y) / Defs.SUB + dy)
-				if s.hero_step(tt) != "" and main.building_at(tt) == 0 and qa.world_point(tt, 48.0) != null and sel.colonist_at(qa.world_point(tt, 48.0)) == 0:
+				# v023-rclick: what the order gathers (OrdersRules.gatherable), not what the hero could work
+				# (hero_step): r(int 61951dc1, polish2 49493171401, 49494338300) 1280 picked (13115, 1918), the boulder
+				# the left-hold check had just mined: grass + a stone pile, hero_step "take", so the order was walk.
+				if OrdersRules.gatherable(s.colony, Defs.tkey(tt.x, tt.y)) and main.building_at(tt) == 0 and qa.world_point(tt, 48.0) != null and sel.colonist_at(qa.world_point(tt, 48.0)) == 0:
 					gt = tt
 					found = true
 					break
