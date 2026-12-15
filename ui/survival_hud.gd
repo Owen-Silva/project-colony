@@ -592,10 +592,7 @@ func _place_banner(force: bool) -> void:
 		# Still no room beside the build list (393 / 320 wide with a building panel open on the right): drop below the
 		# rects that share its line right of the list, then try again; last resort, hug the list's right edge. Never
 		# centre over the open list.
-		var below := top
-		for r: Rect2 in offs:
-			if r != dock and r.end.x > dock.end.x and r.position.y < top + banner.size.y + 2.0 * k and r.end.y > top:
-				below = maxf(below, r.end.y + 3.0 * k)
+		var below := _drop_below(offs, top, banner.get_combined_minimum_size().y, dock)
 		if below > top:
 			top = below
 			x = _fit_banner(offs, top, view_w, min_w * k)
@@ -606,11 +603,7 @@ func _place_banner(force: bool) -> void:
 		# Lane v023-phonebanner: a phone-width window (393 / 320) leaves no stretch beside the minimap wide enough: drop
 		# below the rects that share its line (the minimap) and try again, rather than centring over the minimap and
 		# past both window edges. Phone widths only (under 480 art px): desktop placement is unchanged.
-		var h := banner.get_combined_minimum_size().y
-		var below := top
-		for r: Rect2 in offs:
-			if r.position.y < top + h + 2.0 * k and r.end.y > top:
-				below = maxf(below, r.end.y + 3.0 * k)
+		var below := _drop_below(offs, top, banner.get_combined_minimum_size().y, Rect2())
 		if below > top:
 			top = below
 			x = _fit_banner(offs, top, view_w, min_w * k)
@@ -620,6 +613,23 @@ func _place_banner(force: bool) -> void:
 	banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	banner.position = Vector2(floorf(x), top)
 	banner.size = sz
+
+## The first line at or below `top` (h tall) that none of `offs` shares, dropping below each rect on the line in turn
+## (v023-phonebanner: one pass left it on the Speed/Zoom badge just under the minimap at 320 wide). With `dock`, only
+## the rects right of the dock count (the banner hugs the dock's right edge).
+func _drop_below(offs: Array, top: float, h: float, dock: Rect2) -> float:
+	var k := float(GameTheme.ui_scale)
+	for i in 8:
+		var below := top
+		for r: Rect2 in offs:
+			if dock.has_area() and (r == dock or r.end.x <= dock.end.x):
+				continue
+			if r.position.y < top + h + 2.0 * k and r.end.y > top:
+				below = maxf(below, r.end.y + 3.0 * k)
+		if below <= top:
+			break
+		top = below
+	return top
 
 ## Left x for the banner on the line at `top` clear of `offs` (text wrapped to the widest free stretch when none
 ## fits on one line and that stretch is at least `min_px` wide); -1 when nothing fits. Leaves the label wrapped as placed.

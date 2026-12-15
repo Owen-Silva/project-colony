@@ -5,7 +5,7 @@ extends SceneTree
 ## 1024x600 (ui scale 1), the real bug path (tools/qa/topbar_fit_qa.gd). At each size:
 ##   - the banner shows, lies inside the window, and its text shows whole (no word wider than the label, no line
 ##     wider than the label when unwrapped, the label inside the banner);
-##   - the banner stays clear of the minimap, the resource bar (top_rect) and the clock card;
+##   - the banner stays clear of the minimap, the resource bar (top_rect), the clock card and the Speed/Zoom badge;
 ##   - "Place storage" lies inside the banner and the window, and a REAL click on it puts storage in hand;
 ##   - phone sizes: with Build mode on, the dock is clear of the resource bar and of the banner (1280 / 1920: the
 ##     dock's RECT only, for the before/after compare).
@@ -76,7 +76,14 @@ func _rects() -> Dictionary:
 		"mm": main.minimap.get_global_rect() if main.minimap is Control and main.minimap.is_visible_in_tree() else Rect2(),
 		"card": hs.card_rect(),
 		"banner": hs.banner_rect(),
+		"badge": main.hud_colony.badge_rect(),
+		"badge_label": _badge_label(),
 	}
+
+## The Speed/Zoom badge's real label on screen (empty while hidden or blank).
+func _badge_label() -> Rect2:
+	var sl: Label = main.hud.status_label
+	return sl.get_global_rect() if sl != null and sl.is_visible_in_tree() and sl.text != "" else Rect2()
 
 func _at(sz: Vector2i) -> void:
 	await qa.set_window(sz)
@@ -100,6 +107,8 @@ func _at(sz: Vector2i) -> void:
 	check(t + ": banner clear of the minimap", not br.intersects(R.mm), "banner %s minimap %s" % [br, R.mm])
 	check(t + ": banner clear of the resource bar", not br.intersects(R.bar), "banner %s bar %s" % [br, R.bar])
 	check(t + ": banner clear of the clock card", not br.intersects(R.card), "banner %s card %s" % [br, R.card])
+	check(t + ": banner clear of the Speed/Zoom badge", not br.intersects(R.badge) and not br.intersects(R.badge_label),
+		"banner %s badge %s label %s" % [br, R.badge, R.badge_label])
 	check(t + ": Place storage inside the banner and the window", bbr.has_area() and br.grow(0.5).encloses(bbr)
 		and view.grow(0.5).encloses(bbr), "button %s banner %s" % [bbr, br])
 	await qa.shot("phonebanner-%d" % sz.x)
@@ -140,6 +149,9 @@ func _dock_at(sz: Vector2i) -> void:
 	check(t + ": dock clear of the resource bar", not dr.intersects(R.bar), "dock %s bar %s" % [dr, R.bar])
 	check(t + ": dock clear of the clock card", not dr.intersects(R.card), "dock %s card %s" % [dr, R.card])
 	check(t + ": banner clear of the dock", not R.banner.intersects(dr), "banner %s dock %s" % [R.banner, dr])
+	check(t + ": banner clear of the Speed/Zoom badge", not R.banner.intersects(R.badge) and not R.banner.intersects(R.badge_label),
+		"banner %s badge %s label %s" % [R.banner, R.badge, R.badge_label])
+	check(t + ": banner clear of the minimap", not R.banner.intersects(R.mm), "banner %s minimap %s" % [R.banner, R.mm])
 	check(t + ": banner inside the window", view.grow(0.5).encloses(R.banner), "banner %s view %s" % [R.banner, view.size])
 	await qa.shot("phonebanner-dock-%d" % sz.x)
 	main.build_mode.leave(true)
