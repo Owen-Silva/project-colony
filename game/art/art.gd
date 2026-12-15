@@ -29,6 +29,7 @@ const RECIPES := [
 	"res://game/art/recipes/civic_jobs.gd",   # v0.2.1 J3b: school, university, clinic (+ .shadow) + icons
 	"res://game/art/recipes/transport.gd",   # v0.2.3 transport: dock, harbour, airport (+ .shadow, .glow) + runway
 	"res://game/art/recipes/modern_civ.gd",   # v0.2.3 art-civ: modern ".m" looks of homes + school/university/clinic
+	"res://game/art/recipes/outpost.gd",   # v0.2.3 outart: the outpost (trading post + its modern ".m" depot)
 ]
 
 ## v0.2.3 (lane v023-art-civ): kinds whose finished sprite ages with the town. Once the owner colony is modern
@@ -36,6 +37,13 @@ const RECIPES := [
 ## origin as the base sprite). Picked at sprite-build time only, from tech the save already holds.
 const AGED := {"shelter": true, "house": true, "stone_house": true, "school": true, "university": true, "clinic": true}
 const MODERN_SUFFIX := ".m"
+## v0.2.3 (lane v023-outart): aged kinds drawn outside modern_civ.gd (recipes/outpost.gd draws both looks). Kept
+## apart from AGED, which lists exactly modern_civ.KINDS (tests/test_modern_civ.gd).
+const AGED_MORE := {"outpost": true}
+
+## Does `kind` have a modern ".m" look (AGED or AGED_MORE)?
+static func is_aged(kind: String) -> bool:
+	return AGED.has(kind) or AGED_MORE.has(kind)
 
 ## Recipe file that draws the v0.2.1 arms workshops (build_workshops, not part of its build()).
 const WORKSHOPS_PATH := "res://game/art/recipes/industry.gd"

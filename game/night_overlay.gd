@@ -30,6 +30,7 @@ const LIT := {
 	"house":       [2.7, 0.85, 0.03, Vector2(1.0, 2.05)],
 	"stone_house": [3.3, 0.90, 0.03, Vector2(1.5, 3.05)],
 	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
+	"outpost":     [2.4, 0.80, 0.05, Vector2(1.0, 2.05)],   # v023-outart: gate lanterns / the depot's street lamp
 	"smelter":        Industry.LIGHTS["smelter"],          # stage 3: only while working (colony_view.industry.lit)
 	"coal_generator": Industry.LIGHTS["coal_generator"],   # stage 3: only while fuelled
 	# v0.2.3 modern industry (lane v023-art-ind values, registered by v023-art-civ): shine whenever the building is
@@ -49,6 +50,9 @@ const MAX_WINDOWS := 24
 ## Past MAX_WINDOWS (a dense district) a box further out joins the kept box it grows least, if that adds at most
 ## WINDOW_JOIN times its own area (row and column neighbours; a far or diagonal one stays dark). See _join.
 const WINDOW_JOIN := 4.0
+## v023-outart: a kept box may also grow by WINDOW_JOIN_BIG times its own first area per join, so a small house
+## beside a big block (whose box it can't join for its own small area) glows too (the v023-art-civ night gap).
+const WINDOW_JOIN_BIG := 0.5
 ## v0.2.3 transport (lane v023-art-tr): port lamps (dock / harbour lanterns, the airport floodlight) are light pools
 ## after the fires, at most PORT_LIGHTS of them, nearest the centre first, never into the hero's slot; their lit
 ## panes, runway lights and the tower beacon are glow sprites (colony_view.port_views). The beacon blinks:
@@ -199,19 +203,26 @@ func _windows(main, size: Vector2) -> Array:
 ## out (nearest first) widens the kept box that grows least, so a dense district's outer houses glow too instead
 ## of going dark. The shader lights only glass-coloured pixels inside a box, so the gap a joined box spans stays
 ## dark bar anything fire-coloured in it (the cost: gap pixels run the halo taps too). A join that would add more
-## than WINDOW_JOIN times the box's own area is skipped (that house stays dark). Only runs past the cap:
+## than WINDOW_JOIN times the box's own area plus WINDOW_JOIN_BIG times the kept box's first area is skipped (that
+## house stays dark). Only runs past the cap:
 ## (n - MAX_WINDOWS) x MAX_WINDOWS area checks.
 static func _join(found: Array) -> Array:
 	var keep: Array = found.slice(0, MAX_WINDOWS)
+	var big := PackedFloat32Array()
+	big.resize(MAX_WINDOWS)
+	for i in MAX_WINDOWS:
+		var k: Vector4 = keep[i]
+		big[i] = (k.z - k.x) * (k.w - k.y) * WINDOW_JOIN_BIG
 	for j in range(MAX_WINDOWS, found.size()):
 		var w: Vector4 = found[j]
 		var aw := (w.z - w.x) * (w.w - w.y)
 		var best := -1
-		var grow := aw * WINDOW_JOIN
+		var grow := INF
+		var own := aw * WINDOW_JOIN
 		for i in MAX_WINDOWS:
 			var k: Vector4 = keep[i]
 			var g := (maxf(k.z, w.z) - minf(k.x, w.x)) * (maxf(k.w, w.w) - minf(k.y, w.y)) - (k.z - k.x) * (k.w - k.y) - aw
-			if g <= grow:
+			if g <= own + big[i] and g <= grow:
 				grow = g
 				best = i
 		if best >= 0:
