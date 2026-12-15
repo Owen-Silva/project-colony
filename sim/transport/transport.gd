@@ -142,9 +142,12 @@ func add_port(sim, pid: int, kind: int, bid: int, berth: Vector2i, land: Vector2
 ## footprint, else 0. A footprint with any tile in the home square is an ordinary port (home ports are unchanged);
 ## otherwise the first footprint tile (row order) inside an own claim names the outpost. Called once, on add_port.
 func _claim_of(sim, pid: int, bid: int) -> int:
-	if sim == null or bid <= 0:
+	if sim == null or bid <= 0 or not ("players" in sim) or pid < 0 or pid >= sim.players.size():
 		return 0
-	var c = Cargo.col(sim, pid)
+	var pl = sim.players[pid]
+	if pl == null or not ("colony" in pl):   # test fakes: a player without a colony
+		return 0
+	var c = pl.colony
 	if c == null or not c.has_method("building"):
 		return 0
 	var b = c.building(bid)

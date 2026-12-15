@@ -53,9 +53,7 @@ static func claim_docks(seed_v: int = 727272) -> Array:
 	TH.paint(w, h.x + 41, h.y - 40, h.x + 100, h.y + 40, T.GRASS)
 	TH.paint(w, h.x + 70, h.y - 10, h.x + 73, h.y + 23, T.WATER)
 	TH.paint(w, h.x + 16, h.y + 20, h.x + 69, h.y + 23, T.WATER)
-	var ob := 0
-	if not Defs.bdef(Outposts.KIND).is_empty():
-		ob = _done(c, Outposts.KIND, h.x + 78, h.y - 1)
+	var ob := _done(c, Outposts.KIND, h.x + 78, h.y - 1)
 	var ida: int = c.place("dock", h.x + 10, h.y - 1)
 	if ida > 0:
 		c.debug_complete(ida)
