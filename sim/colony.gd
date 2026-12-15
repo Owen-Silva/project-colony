@@ -30,6 +30,7 @@ const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered T
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const Cargo = preload("res://sim/transport/cargo.gd")   # v0.2.3 outposts (lane out-colony): porters feed a claim dock's buffer
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -179,6 +180,8 @@ var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0
 var _by_id := {}                 # derived: id -> building
 var ocl := PackedInt32Array()    # v0.2.3 outposts (derived, never saved or hashed): claim cache, owned by sim/outposts.gd
 var ocl_ok := false              # v0.2.3 outposts: false = sim/outposts.gd rebuilds ocl on the next query
+var _op_n := -1                  # v0.2.3 outposts (lane out-colony; derived, never saved or hashed): outpost rows (-1 = recount)
+var _opc := {}                   # v0.2.3 outposts (lane out-colony; derived): building id -> bid of the claim's outpost (0 = home)
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
@@ -337,6 +340,7 @@ func _add_building(b: Dictionary) -> void:
 	_by_id[b.id] = b
 	if b.kind == Outp.KIND:
 		Outp.on_change(self, b)   # v0.2.3 outposts: the claim exists from the blueprint
+		_op_reset()               # v0.2.3 outposts (lane out-colony): claim lookups of buildings start over
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	for t in footprint(b):
@@ -903,6 +907,8 @@ func _port_land(x: int, y: int, s: Vector2i, first: int) -> Vector2i:
 ## True when a finished store (crate, storage, warehouse...) is within PORT_STORE_R tiles of a port's land tile: the
 ## port is stock-side (vessels load from and unload into colony stock); else it is an outpost with its own buffer.
 func port_near_store(land: Vector2i) -> bool:
+	if claim_op_at(land) > 0:
+		return false                       # v0.2.3 outposts rule 6: a port in an own claim is outpost-side, store or not
 	for b in buildings:
 		if b.done and def(b.kind).has("store") and Defs.tile_dist(land, center(b)) <= PORT_STORE_R:
 			return true
@@ -1045,7 +1051,8 @@ func place_checked(kind: String, x: int, y: int) -> int:
 		for k in _ring_goals(buildings[0]):
 			start = Defs.key_tile(k)
 			break
-		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND, false,
+		var fw := _far_weight(start, center(b)) if op_count() > 0 else 1   # v0.2.3 outposts: a far site's bigger search
+		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false,
 				not (joined and start == start0)) == null:
 			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
 			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
@@ -1699,6 +1706,7 @@ func complete(b: Dictionary) -> void:
 		b.field = _pick_field(b)
 	if b.kind == Outp.KIND:
 		Outp.on_change(self, b)   # v0.2.3 outposts: the claim is now a finished one
+		_op_reset()               # v0.2.3 outposts (lane out-colony)
 	if port_host != null:   # v0.2.3 transport (API.md 2): a finished dock / harbour / airport is a port
 		if Defs.is_transport_kind(b.kind):
 			port_host.port_built(self, b)
@@ -1734,6 +1742,7 @@ func _remove_building(b: Dictionary) -> void:
 	_by_id.erase(b.id)
 	if b.kind == Outp.KIND:
 		Outp.on_removed(self, b)   # v0.2.3 outposts: the claim goes (its store's goods are lost)
+		_op_reset()                # v0.2.3 outposts (lane out-colony)
 	if port_host != null and port_host.transport != null:   # v0.2.3 transport (API.md 2): the port goes with it
 		if Defs.is_transport_kind(b.kind):
 			port_host.transport.remove_port(port_host, int(b.id))
@@ -2019,6 +2028,16 @@ func _think(a: Dictionary) -> void:
 ## staffed workshop that needs them; else wait for room.
 func _think_carrying(a: Dictionary) -> void:
 	var r: int = a.carry
+	if int(a.b) != 0 and op_count() > 0:   # v0.2.3 outposts (lane out-colony): a claim's goods go to its store
+		var wb = building(a.b)
+		var op := claim_op(wb) if wb != null else 0
+		if op > 0:
+			var m := mini(a.amt, Outp.store_room(self, op))
+			if m > 0:
+				a.task = {"k": "haul", "s": "dst", "from": -1, "to": op, "r": r, "n": m, "ost": op}
+			else:
+				a.wait = 60                # the store is full: hold the load until porters make room
+			return
 	var n := mini(a.amt, room_for(r))
 	if n > 0:
 		storage_incoming += n
@@ -2050,6 +2069,9 @@ func _think_carrying(a: Dictionary) -> void:
 	a.wait = 60
 
 func _think_worker(a: Dictionary, b: Dictionary) -> void:
+	if b.kind == Outp.KIND:
+		_think_porter(a, b)          # v0.2.3 outposts (lane out-colony): the outpost's workers are porters
+		return
 	var d := def(b.kind)
 	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
 		return
@@ -2134,11 +2156,14 @@ func _think_idle(a: Dictionary) -> void:
 	var room_food := room_for(R.FOOD)
 	var room_other := room_for(R.LOGS)
 	var food_short := food_stored() < agents.size() * 2
+	var op_n_live := op_count() > 0      # v0.2.3 outposts (lane out-colony)
 	for b in buildings:
 		if not b.done or int(def(b.kind).cap) == 0 or _skip_unreachable(b):
 			continue                       # only staffed kinds ever hold output
 		if Automation.prio(b) != 1:
 			continue                       # high / low priority: Automation.idle_first / idle_last
+		if op_n_live and claim_op(b) > 0:
+			continue                       # v0.2.3 outposts (lane out-colony): its own workers carry it to the outpost
 		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
 		var ov = b.out
 		var orv = b.out_res
@@ -2542,6 +2567,9 @@ func _avail_out_total(b: Dictionary) -> int:
 func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 	var best_r := -1
 	var best_n := 0
+	var op := claim_op(b)   # v0.2.3 outposts (lane out-colony): a claim's output goes to its outpost's store,
+	if op > 0:              # carried by the building's own workers only
+		return _haul_out_op(a, b, op, min_n)
 	var room_food := room_for(R.FOOD)
 	var room_other := room_for(R.LOGS)
 	for r in Defs.RES_COUNT:
@@ -2557,6 +2585,28 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 	b.out_res[best_r] += n
 	storage_incoming += n
 	a.task = {"k": "haul", "s": "src", "from": b.id, "to": 0, "r": best_r, "n": n}
+	return true
+
+## v0.2.3 outposts (lane out-colony): _haul_out for a gatherer in a claim: its own worker carries the biggest pile
+## (food first) to outpost `op`'s store, as much as the store has room for. False for anyone else, or no room.
+func _haul_out_op(a: Dictionary, b: Dictionary, op: int, min_n: int) -> bool:
+	if int(a.b) != int(b.id):
+		return false
+	var room := Outp.store_room(self, op)
+	var best_r := -1
+	var best_n := 0
+	for r in Defs.RES_COUNT:
+		var n: int = mini(b.out[r] - b.out_res[r], room)
+		if n <= 0:
+			continue
+		if best_r < 0 or (is_food(r) and not is_food(best_r)) or (is_food(r) == is_food(best_r) and n > best_n):
+			best_r = r
+			best_n = n
+	var n := mini(Defs.CARRY_MAX, best_n)
+	if best_r < 0 or n < min_n:
+		return false
+	b.out_res[best_r] += n
+	a.task = {"k": "haul", "s": "src", "from": b.id, "to": op, "r": best_r, "n": n, "ost": op}
 	return true
 
 ## Haul a resource from storage into a building's input (a recipe building's raw goods).
@@ -3008,8 +3058,15 @@ func _go(a: Dictionary) -> void:
 				goals = _tile_goals(aim, true)
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
-	_paths_left -= 1
-	var path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
+	var fw := _far_weight(_agent_tile(a), aim) if op_count() > 0 else 1   # v0.2.3 outposts (lane out-colony)
+	if fw > _paths_left:
+		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
+	_paths_left -= fw
+	var path
+	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
+		path = Pathfind.find(world, _agent_tile(a), goals, aim, Pathfind.MAX_EXPAND * fw)
+	else:
+		path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
 	if path == null and t.k == "shelter":
 		a.sh = 0                 # can't get there: huddle where you are until the call ends
 		t.w = true
@@ -3466,6 +3523,11 @@ func _pickup(a: Dictionary) -> void:
 			a.cl = 1                         # (lane cit1b) out of the owner's claim: levy already paid
 			take = cit.take(a.co, r, take)
 		stock[r] -= take
+	elif t.has("osrc"):                    # v0.2.3 outposts (lane out-colony): a porter's load from the outpost store
+		take = Outp.store_take(self, int(t.from), r, n)
+		if cit != null:
+			a.co = 0                         # citizens: the store pools many owners' goods; it lands as the public's
+			a.cl = 0
 	else:
 		var b = building(t.from)
 		if b != null:
@@ -3493,6 +3555,8 @@ func _deliver(a: Dictionary) -> void:
 	if t.has("port"):   # v0.2.3 transport (API.md 6): an outpost dock's buffer, not stock (what does not fit stays in hand)
 		var tr = port_host.transport if port_host != null else null
 		put = tr.buffer_add(port_host, int(t.port), r, put) if tr != null else 0
+	elif t.has("ost"):   # v0.2.3 outposts (lane out-colony): into the outpost's store (what does not fit stays in hand)
+		put = Outp.store_add(self, int(t.ost), r, put)
 	elif t.to == 0:
 		stock[r] += put
 		storage_incoming -= t.n
@@ -3516,7 +3580,7 @@ func _deliver(a: Dictionary) -> void:
 	_end(a)
 
 func _unreserve_dest(t: Dictionary, n: int) -> void:
-	if t.has("port"):          # v0.2.3 transport: an outpost dock's buffer holds no reservation
+	if t.has("port") or t.has("ost"):   # v0.2.3 transport / outposts: an outpost buffer or store holds no reservation
 		return
 	if t.to == 0:
 		storage_incoming -= n
@@ -3540,6 +3604,8 @@ func _release(a: Dictionary) -> void:
 						stock_reserved[t.r] -= t.n
 					elif t.from == -2:
 						ground.unreserve(int(t.g), int(t.get("rs", 0)))   # lane hauling
+					elif t.has("osrc"):
+						pass                       # v0.2.3 outposts: the store holds no reservation
 					else:
 						var b = building(t.from)
 						if b != null:
@@ -3651,6 +3717,131 @@ func _any_store_site() -> bool:
 	if _cap_live:
 		_ss_memo = v
 	return v == 1
+
+# --- v0.2.3 outposts: work in a claim (lane out-colony; design rules 4-8) -----------------------------------------
+# Gatherers whose building stands in an own claim (outside the home square) deliver to that outpost's store
+# (Outposts.store_add), never to home stock; idle colonists never carry a claim's goods home. The outpost's worker
+# slots are porters: a load from the store (Outposts.store_take, the normal carry amount) walked to the nearest home
+# storage. Rations need nothing here: meals come out of colony stock (_tick_food), wherever the eater stands. Walks
+# to or from a claim longer than FAR_D tiles get a bigger path search that counts as several of the tick's
+# PATHS_PER_TICK. Every hook is one int test (op_count() == 0) in a world without outposts.
+
+const FAR_D := 40                # tiles: a longer walk with an end outside the home square gets a bigger search
+const FAR_W_MAX := 4             # ... at most this many Pathfind.MAX_EXPAND (and as many of the tick's searches)
+
+## Outpost rows of this colony (blueprints too); 0 in every world without one.
+func op_count() -> int:
+	if _op_n < 0:
+		var n := 0
+		for b in buildings:
+			if b.kind == Outp.KIND:
+				n += 1
+		_op_n = n
+	return _op_n
+
+func _op_reset() -> void:
+	_op_n = -1
+	_opc.clear()
+
+## bid of the outpost whose claim holds building b's centre when b stands outside the home square; else 0 (the
+## outpost itself is 0: it is the store, not a gatherer).
+func claim_op(b: Dictionary) -> int:
+	if op_count() == 0 or b.kind == Outp.KIND:
+		return 0
+	var v = _opc.get(b.id)
+	if v == null:
+		v = claim_op_at(center(b))
+		_opc[b.id] = v
+	return v
+
+## bid of the own outpost whose claim holds tile t when t is outside the home square; else 0.
+func claim_op_at(t: Vector2i) -> int:
+	if op_count() == 0:
+		return 0
+	var w := Vector2i(posmod(t.x, Defs.WORLD_W), t.y)
+	if Defs.tile_dist(w, home) <= Defs.COLONY_RADIUS:
+		return 0
+	return maxi(0, Outp.outpost_at(self, w))
+
+## Units waiting in outpost `bid`'s store (all goods). The UI's "At outpost: N".
+func op_stored(bid: int) -> int:
+	var n := 0
+	var st: Dictionary = Outp.store_of(self, bid)
+	for r in Defs.RES_COUNT:
+		n += int(st.get(r, 0))
+	return n
+
+## Goods in every outpost store of this colony (not yet stock: rule 5).
+func op_stored_total() -> int:
+	if op_count() == 0:
+		return 0
+	var n := 0
+	for b in buildings:
+		if b.kind == Outp.KIND:
+			n += op_stored(b.id)
+	return n
+
+## A porter (a worker of outpost b): the biggest pile in the store that home storage has room for (ties: lower good
+## id), a carry-load at most, to the nearest home storage. From afar it waits for half a load, so a walk is worth it.
+func _think_porter(a: Dictionary, b: Dictionary) -> void:
+	if not b.done:
+		a.wait = 60
+		return
+	var st: Dictionary = Outp.store_of(self, b.id)
+	var cap := Hauling.carry_cap(self, a)
+	if _porter_to_port(a, b, st, cap):
+		return
+	var best_r := -1
+	var best_n := 0
+	for r in Defs.RES_COUNT:
+		var n := mini(int(st.get(r, 0)), room_for(r))
+		if n > best_n:
+			best_r = r
+			best_n = n
+	var near := Defs.tile_dist(_agent_tile(a), center(b)) <= 8
+	if best_r < 0 or (not near and best_n < maxi(1, cap / 2)):
+		a.wait = 60
+		return
+	var n := mini(cap, best_n)
+	storage_incoming += n
+	a.task = {"k": "haul", "s": "src", "from": b.id, "to": 0, "r": best_r, "n": n, "osrc": b.id}
+
+## Rule 6 (coastal): a dock / harbour in this claim whose live line carries a good away (Transport.haul_target) is
+## fed from the store first: a load to its buffer (task key "port", as a pile haul to it). False = none.
+func _porter_to_port(a: Dictionary, b: Dictionary, st: Dictionary, cap: int) -> bool:
+	var ph = port_host
+	if ph == null or ph.transport == null or ph.transport.ports.is_empty() or st.is_empty():
+		return false
+	var at := center(b)
+	var sd := store_dist(at)
+	for r in Defs.RES_COUNT:
+		var have := int(st.get(r, 0))
+		if have <= 0:
+			continue
+		var port: int = ph.transport.haul_target(ph, int(pid), at, r, sd)
+		if port == 0:
+			continue
+		var pr: Dictionary = ph.transport.port(port)
+		var pb = building(int(pr.get("bid", 0)))
+		if pb == null or not pb.done or claim_op(pb) != b.id:
+			continue
+		var n := mini(cap, mini(have, Cargo.buf_room(pr)))
+		if n <= 0:
+			continue
+		a.task = {"k": "haul", "s": "src", "from": b.id, "to": int(pb.id), "r": r, "n": n, "osrc": b.id, "port": port}
+		return true
+	return false
+
+## Path search weight of a walk from `me` to `aim`: 1 (the normal search) unless the walk is longer than FAR_D and
+## leaves the home square at either end (only ever true with outposts), then up to FAR_W_MAX.
+func _far_weight(me: Vector2i, aim: Vector2i) -> int:
+	var d := Defs.tile_dist(me, aim)
+	if d <= FAR_D:
+		return 1
+	if Defs.tile_dist(Vector2i(posmod(me.x, Defs.WORLD_W), me.y), home) <= Defs.COLONY_RADIUS \
+			and Defs.tile_dist(Vector2i(posmod(aim.x, Defs.WORLD_W), aim.y), home) <= Defs.COLONY_RADIUS:
+		return 1
+	return mini(FAR_W_MAX, 1 + d / FAR_D)
 
 func _nearest_storage(a: Dictionary):
 	var best = null
@@ -3877,6 +4068,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 				world.blocked[kk] = WALL_BLOCK
 	power.refresh(self)
 	Outp.on_loaded(self)   # v0.2.3 outposts: claim cache rebuilt on the next query; store keys back to ints
+	_op_reset()            # v0.2.3 outposts (lane out-colony)
 
 ## A per-resource Array padded with zeros to RES_COUNT (older saves had fewer resources).
 static func _pad(a: Array) -> Array:

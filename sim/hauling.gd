@@ -40,6 +40,7 @@ const Defs = preload("res://sim/defs.gd")
 const R = Defs.Res
 const T = Defs.Terrain
 const Cargo = preload("res://sim/transport/cargo.gd")   # v0.2.3 transport: buf_room (outpost dock hauls)
+const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-colony): piles in a claim go to its store
 
 const TRUNK := 100                       # pile kind of a felled tree not yet cut into logs (not a resource)
 const GROUND_RES := [R.LOGS, R.STONE, R.COAL, R.IRON_ORE]   # what lands on the ground instead of the pack
@@ -434,6 +435,12 @@ func start_haul(c, a: Dictionary, tk: int) -> bool:
 	var room: int = c.room_for(r)
 	var site = null
 	var port := 0
+	# v0.2.3 outposts (lane out-colony, design rule 4): a pile inside an own claim goes to that outpost's store
+	# (porters carry it home); with the store full it stays on the ground. No outposts = old path untouched.
+	if c.op_count() > 0:
+		var op: int = c.claim_op_at(Defs.key_tile(tk))
+		if op > 0:
+			return _start_haul_op(c, a, tk, p, r, free, op)
 	var ph = c.port_host
 	if ph != null and ph.transport != null and not ph.transport.ports.is_empty():
 		# v0.2.3 transport (API.md 6, outpost model): a pile far from storage (or with none reachable) goes to an
@@ -475,6 +482,27 @@ func start_haul(c, a: Dictionary, tk: int) -> bool:
 		c.storage_incoming += n
 	else:
 		site.incoming[r] += n
+	a.task = t
+	return true
+
+## v0.2.3 outposts: start_haul for a pile inside claim `op`: to the outpost store (task key "ost"; no reservation
+## on the store, Outposts.store_add caps it on delivery). False if the store is full or nothing fits.
+func _start_haul_op(c, a: Dictionary, tk: int, p, r: int, free: int, op: int) -> bool:
+	var room: int = Outp.store_room(c, op)
+	var n := mini(carry_cap(c, a), mini(free, room))
+	if n <= 0:
+		return false
+	var rs := n
+	var t := {"k": "haul", "s": "src", "from": -2, "g": tk, "to": op, "r": r, "n": n, "rs": n, "ost": op}
+	if int(p[K]) == TRUNK:
+		if int(p[RS]) > 0:
+			return false
+		rs = int(p[N])
+		t.rs = rs
+		t.buck = true
+	if has_carts(c):
+		t.cart = true
+	reserve(tk, rs)
 	a.task = t
 	return true
 
