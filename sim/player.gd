@@ -1206,6 +1206,7 @@ static func _mild_chunk(world, cx: int, cy: int):
 			km = _id_table()
 			if prof_on:
 				_prof("m_bio", t0)
+				_prof("m_bio_" + _prof_who, t0)
 		var w := n + 1
 		var sat := PackedInt32Array()
 		sat.resize(w * w)
