@@ -73,7 +73,7 @@ func build() -> void:
 	co_head = _head_row(list, "Carriers", CO_COLS, "Family companies that own vessels and sell their slots.")
 	co_box = EUI.vbox(list, 1)
 	co_box.name = "Carriers"
-	co_empty = EUI.note(list, "No carrier companies yet. A family takes over a town line when you sell it, or founds one at a port where goods wait for crew.")
+	co_empty = EUI.note(list, "No carrier companies yet. A family buys a line you sell, or founds one at a busy port.")
 	co_empty.name = "NoCarriers"
 	EUI.label(list, "")
 	ln_head = _head_row(list, "Lines", LN_COLS, "Each line is one vessel on a scheduled route. Booked = slots sold today out of its slots a day.")
