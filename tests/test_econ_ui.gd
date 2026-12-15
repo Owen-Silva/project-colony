@@ -535,3 +535,199 @@ func test_econ_ui_overview_sub_notes_fit(t) -> void:
 		for subs in [["deficit"], ["surplus", "saving"], ["balanced", "even"]]:
 			t.check(Over.fit_sub(v, subs) != "", "treasury %s keeps a budget word from %s" % [v, subs])
 	t.check(Over.fit_sub("123,456", ["99.9k at work", "99.9k work"]) == "99.9k work", "citizens 123,456: the short 'work' form")
+
+# --- Phone layout (v023-econphone) ------------------------------------------------------------------------------
+
+## Every visible button under n.
+func _phone_buttons(n: Node, acc: Array) -> Array:
+	for ch in n.get_children():
+		if ch is BaseButton and (ch as Control).visible:
+			acc.append(ch)
+		if ch is CanvasItem and not (ch as CanvasItem).visible:
+			continue
+		_phone_buttons(ch, acc)
+	return acc
+
+## The screen in its own window of size vp (the headless window is 64x64, below the 320 px phone floor).
+func _phone_screen(t, vp: Vector2, scenario: String) -> Array:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(vp)
+	t.root.add_child(sv)
+	var s = EconScreen.new()     # its _init themes the root with GameTheme.apply, which guesses the scale from the test root
+	GameTheme.ui_scale = GameTheme.scale_for(vp)
+	sv.add_child(s)
+	s.root.theme = GameTheme.get_theme(GameTheme.ui_scale)
+	GameTheme.rescale_tree(s.root)
+	s.use_fake(Fake.make(scenario))
+	return [sv, s]
+
+## A layout pass now, as a frame would do it: containers sort top-down and wrapped labels re-measure at their new
+## width (a sync test never gets the deferred sort, so an autowrap label would still be measured 1 px wide).
+static func _sort(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort(c)
+
+static func _settle(s) -> void:
+	for i in 6:
+		_sort(s.root)
+		for c in s.panel.find_children("*", "Control", true, false):
+			(c as Control).update_minimum_size()
+
+## Failure detail: names of the nodes under `n` that still carry a phone change (first 6).
+static func _touched(n: Node, out: Array) -> String:
+	if n.has_meta(&"econ_phone") and out.size() < 6:
+		out.append("%s(%s)" % [n.name, n.get_class()])
+	for c in n.get_children():
+		_touched(c, out)
+	return ", ".join(out)
+
+## Failure detail: the chain of tallest shown children under `c` (name, class, minimum size).
+func _tallest(c: Control) -> String:
+	var out: Array = []
+	var n := c
+	for i in 10:
+		var best: Control = null
+		var kids: Array = []
+		for ch in n.get_children():
+			if ch is Control and (ch as Control).visible:
+				var m := (ch as Control).get_combined_minimum_size()
+				kids.append("%s:%d" % [ch.name, int(m.y)])
+				if best == null or m.y > best.get_combined_minimum_size().y:
+					best = ch
+		out.append("%s(%s %s) [%s]" % [n.name, n.get_class(), n.get_combined_minimum_size(), ", ".join(kids.slice(0, 8))])
+		if best == null:
+			break
+		n = best
+	return " > ".join(out)
+
+## At 393x852 and 320x568 (ui_scale 1) the window takes the phone layout: the panel fits inside the window less the
+## margin, every shown tab's page fits the page scroll's width (no sideways scroll), the tab grid fits, and every
+## shown button (tabs, Close, the page's own) is at least the phone tap floor (EconPhone.TAP_ART) tall and wide.
+func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
+	var EconPhone = load("res://ui/econ/econ_phone.gd")
+	var old := GameTheme.ui_scale
+	for vp: Vector2 in [Vector2(393, 852), Vector2(320, 568)]:
+		for sc in ["early", "boom", "crash", "big"]:
+			var pair := _phone_screen(t, vp, sc)
+			var sv: SubViewport = pair[0]
+			var s = pair[1]
+			s.open(null)
+			var k := GameTheme.ui_scale
+			var tap := float(EconPhone.TAP_ART * k)
+			t.check(k == 1 and s.phone, "%s %s: phone layout at scale %d (phone %s)" % [vp, sc, k, s.phone])
+			t.check(s.close_btn.is_visible_in_tree() and s.tabs_grid.visible and not s.tabs.visible and s.page_scroll.visible,
+				"%s %s: Close button, tab grid and page scroll shown" % [vp, sc])
+			var shown := 0
+			for id in s.pages:
+				if not s.tab_shown(id):
+					continue
+				shown += 1
+				s.show_page(id)
+				_settle(s)
+				var room := Vector2(vp.x - 2.0 * s.PHONE_MARGIN * k, vp.y - s.TOP_ART * k)
+				var pm: Vector2 = s.panel.get_combined_minimum_size()
+				t.check(pm.x <= room.x + 0.5 and pm.y <= room.y + 0.5, "%s %s/%s: panel %s fits %s%s" % [vp, sc, id, pm, room,
+					"" if pm.y <= room.y + 0.5 else " | tallest: " + _tallest(s.panel)])
+				var pw: float = s.phone_page_w()
+				var pg: Vector2 = s.pages[id].get_combined_minimum_size()
+				t.check(pg.x <= pw + 0.5, "%s %s/%s: page needs %.0f px across, has %.0f" % [vp, sc, id, pg.x, pw])
+				var small: Array = []
+				for b in _phone_buttons(s.panel, []):
+					var m: Vector2 = (b as Control).get_combined_minimum_size()
+					if m.y < tap - 0.5 or m.x < tap - 0.5:
+						small.append("%s %s" % [b.name, m])
+				t.check(small.is_empty(), "%s %s/%s: every button at least %d px: %s" % [vp, sc, id, int(tap), ", ".join(small.slice(0, 4))])
+				# A wrapped button is never narrower than its longest word (no "Househo / ld").
+				var broken: Array = []
+				for b in _phone_buttons(s.panel, []):
+					if not (b is Button) or (b as Button).autowrap_mode == TextServer.AUTOWRAP_OFF:
+						continue
+					var bb := b as Button
+					var sb: StyleBox = bb.get_theme_stylebox(&"normal")
+					var room_w := bb.size.x - (sb.get_minimum_size().x if sb != null else 0.0)
+					var f: Font = bb.get_theme_font(&"font")
+					var fs: int = bb.get_theme_font_size(&"font_size")
+					for word in bb.text.split(" ", false):
+						if f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room_w + 0.5:
+							broken.append("%s '%s' %.0f > %.0f" % [bb.name, word, f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, room_w])
+				t.check(broken.is_empty(), "%s %s/%s: no button breaks a word: %s" % [vp, sc, id, ", ".join(broken.slice(0, 4))])
+			var tg: Vector2 = s.tabs_grid.get_combined_minimum_size()
+			t.check(tg.x <= s.phone_page_w() + 40.0, "%s %s: tab grid %.0f px across fits" % [vp, sc, tg.x])
+			t.check(shown >= 5, "%s %s: %d tabs shown" % [vp, sc, shown])
+			sv.free()
+	GameTheme.ui_scale = old
+
+## Desktop does not change: at 1280x720 the panel is the fixed PANEL_ART panel, the tabs are one row, the pages sit in
+## the fixed page box and nothing carries a phone change; a window that went phone-sized and back is the same again.
+func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
+	var EconPhone = load("res://ui/econ/econ_phone.gd")
+	var old := GameTheme.ui_scale
+	var pair := _phone_screen(t, Vector2(1280, 720), "big")
+	var sv: SubViewport = pair[0]
+	var s = pair[1]
+	s.open(null)
+	var k := GameTheme.ui_scale
+	var before := {}
+	for id in s.pages:
+		s.show_page(id)
+		_settle(s)
+		before[id] = s.pages[id].get_combined_minimum_size()
+	var desk := func(when: String) -> void:
+		t.check(not s.phone and k == 2, "%s: desktop layout at 1280x720 (phone %s, scale %d)" % [when, s.phone, k])
+		t.check(s.panel.custom_minimum_size == s.PANEL_ART * k, "%s: panel min %s" % [when, s.panel.custom_minimum_size])
+		t.check(s.tabs.visible and not s.tabs_grid.visible and s.tabs.get_child_count() == s.PAGES.size(), "%s: tabs in one row" % when)
+		t.check(s.stack.visible and not s.page_scroll.visible and s.pages["overview"].get_parent() == s.stack, "%s: pages in the page box" % when)
+		t.check(not s.close_btn.visible and not s._sub.visible and s.date_label.get_parent() == s._header and s._hint.get_parent() == s._header,
+			"%s: header as before" % when)
+		t.check(s._header.get_child(1) == s.date_label and s._header.get_child(3) == s._hint, "%s: header order title, date, gap, hint" % when)
+		t.check(not EconPhone.touched(s.panel), "%s: nothing under the panel carries a phone change: %s" % [when, _touched(s.panel, [])])
+	desk.call("first open")
+	# To a phone-sized window and back.
+	GameTheme.ui_scale = 1
+	s.root.theme = GameTheme.get_theme(1)
+	GameTheme.rescale_tree(s.root)
+	sv.size = Vector2i(393, 852)
+	s._relayout()
+	for id in s.pages:
+		s.show_page(id)
+	t.check(s.phone and EconPhone.touched(s.panel), "393x852: phone layout, pages reflowed")
+	GameTheme.ui_scale = 2
+	s.root.theme = GameTheme.get_theme(2)
+	GameTheme.rescale_tree(s.root)
+	sv.size = Vector2i(1280, 720)
+	s._relayout()
+	desk.call("back from 393")
+	for id in s.pages:
+		s.show_page(id)
+		_settle(s)
+		var now: Vector2 = s.pages[id].get_combined_minimum_size()
+		t.check(now == before[id], "back from 393 %s: page min %s, was %s" % [id, now, before[id]])
+	sv.free()
+	GameTheme.ui_scale = old
+
+## v023-econphone Job 2: each active carrier's Buy out button shows its price (snapshot companies[].buyout, the sim's
+## freight.buyout_price), short on the button and in full in the tooltip; a closed carrier has no button.
+func scene_test_econ_ui_freight_buyout_shows_price(t) -> void:
+	var old := GameTheme.ui_scale
+	var pair := _phone_screen(t, Vector2(1280, 720), "boom")
+	var sv: SubViewport = pair[0]
+	var s = pair[1]
+	s.open(null)
+	s.show_page("freight")
+	var pg = s.pages["freight"]
+	var comps: Array = s.source.fake.get("freight", {}).get("companies", [])
+	t.check(comps.size() > 0 and pg.co_rows.size() >= comps.size(), "boom: carriers listed (%d)" % comps.size())
+	for i in comps.size():
+		var c: Dictionary = comps[i]
+		var b: Button = pg.co_rows[i].btn
+		if not bool(c.get("active", false)):
+			t.check(not b.visible, "%s: closed, no Buy out button" % c.name)
+			continue
+		var price := int(c.get("buyout", 0))
+		var want: String = "Buy out " + pg._bare(pg.money_short(price))
+		t.check(price > 0 and b.text == want, "%s: button '%s', want '%s'" % [c.name, b.text, want])
+		t.check(b.tooltip_text.contains(pg.money(price)), "%s: tooltip names the full price %s" % [c.name, pg.money(price)])
+	sv.free()
+	GameTheme.ui_scale = old

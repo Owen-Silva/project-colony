@@ -805,13 +805,18 @@ func value_of(c: int) -> int:
 			v += ln_value[ln]
 	return maxi(0, v)
 
+## v023-econphone: what nationalize(c) would pay the family now (fair value + FREIGHT_NAT_PREMIUM_BP). Pure read:
+## no state change; the UI shows it on the Buy out button (snapshot_part companies[].buyout).
+func buyout_price(c: int) -> int:
+	return F.mulbp(value_of(c), DE.BP + DE.FREIGHT_NAT_PREMIUM_BP)
+
 ## Nationalise: the town pays the family fair value + 20 %; the company's cash comes with it; its lines become
 ## town lines (bookings keep their price; the town is paid on delivery).
 func nationalize(c: int, cause: int) -> String:
 	var e = econ()
 	if c < 0 or c >= co_st.size() or co_st[c] != CO_ACTIVE:
 		return "There is no such freight company."
-	var price: int = F.mulbp(value_of(c), DE.BP + DE.FREIGHT_NAT_PREMIUM_BP)
+	var price: int = buyout_price(c)
 	var cash_in: int = maxi(0, e.ledger.bal(co_acct[c]))
 	if e.ledger.bal(DE.ACC_GOV) + cash_in < price:
 		return "The treasury cannot pay %s for %s." % [e.news._money(price), company_name(c)]
@@ -954,7 +959,8 @@ func snapshot_part() -> Dictionary:
 		comps.append({"id": c, "name": company_name(c), "family": family_name(co_fam[c]), "gen": fam_gen[co_fam[c]],
 			"port": port_of(c), "port_kind": int(co_pk.get(c, -1)),
 			"active": co_st[c] == CO_ACTIVE, "cash": econ().ledger.bal(co_acct[c]), "rev": co_rev[c],
-			"cost": co_cost[c], "wear": co_wear[c], "tax": co_tax[c], "div": co_divp[c], "pl_day": co_pl_d[c]})
+			"cost": co_cost[c], "wear": co_wear[c], "tax": co_tax[c], "div": co_divp[c], "pl_day": co_pl_d[c],
+			"buyout": buyout_price(c) if co_st[c] == CO_ACTIVE else 0})
 	var lns: Array = []
 	for ln in ln_co.size():
 		lns.append({"id": ln, "co": ln_co[ln], "kind": DE.FV_IDS[ln_kind[ln]], "on": ln_on[ln] == 1,

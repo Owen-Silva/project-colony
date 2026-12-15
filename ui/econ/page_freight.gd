@@ -5,12 +5,13 @@ extends "res://ui/econ/econ_page.gd"
 ## lever still moves: the host toasts the overrule), Buy out a carrier (econ_freight_nationalize) and Sell a town
 ## line to a family (econ_freight_privatize).
 ## Read-only sums the snapshot does not carry are computed here from lines[]: a carrier's vessels (one line = one
-## vessel), its slots a day and its lowest price. A carrier's buy-out price (freight.value_of + 20 %) is not in the
-## snapshot, so the button names the rule instead of a number.
+## vessel), its slots a day and its lowest price. A carrier's buy-out price (freight.buyout_price: fair value + 20 %)
+## is snapshot companies[].buyout (v023-econphone): the button shows it short, its tooltip in full.
 ## Rows are pooled: a carrier or line keeps its row; the hourly update only rewrites text.
 
 const Overview = preload("res://ui/econ/page_overview.gd")
 const Prices = preload("res://ui/econ/page_prices.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const _DTF = preload("res://sim/transport/defs_transport.gd")
 
 const WEEK := 7
@@ -178,8 +179,9 @@ func _head_row(parent: Control, title_text: String, cols: Array, tip: String) ->
 
 ## Column titles show only over real rows; an empty table keeps just its heading and the empty note.
 static func _head_cols(h: Control, on: bool) -> void:
-	for i in range(1, h.get_child_count()):
-		(h.get_child(i) as Control).visible = on
+	var p := EconPhone.parts(h)          # v023-econphone: a wrapped row keeps its cells in its PhoneWrap
+	for i in range(1, p.get_child_count()):
+		(p.get_child(i) as Control).visible = on
 
 func _bare(t: String) -> String:
 	var sy := EUI.sym(snap)
@@ -411,8 +413,11 @@ func _update_carriers(fr: Dictionary) -> void:
 		var b: Button = d.btn
 		b.name = "BuyOut_%d" % int(d.id)
 		b.visible = on
-		b.tooltip_text = ("Nationalise %s: the treasury pays the family its fair value (vessels + cash - debts) plus 20%%. "
-			+ "Its lines become town lines.") % String(d["name"])
+		var price := int(c.get("buyout", -1))
+		d["price"] = price
+		b.text = "Buy out" if price < 0 else "Buy out %s" % _bare(money_short(price))
+		b.tooltip_text = ("Nationalise %s: the treasury pays the family %s, its fair value (vessels + cash - debts) plus 20%%. "
+			+ "Its lines become town lines.") % [String(d["name"]), "its price" if price < 0 else money(price)]
 	co_head.visible = true
 	_head_cols(co_head, not comps.is_empty())
 	co_empty.visible = comps.is_empty()
@@ -463,7 +468,9 @@ func _nationalize(d: Dictionary) -> void:
 	if int(d.id) < 0:
 		return
 	send(CE.freight_nationalize(tick(), int(d.id)))
-	status("Sent: buy out %s (fair value + 20%%). It takes effect within the hour." % String(d.get("name", "the carrier")))
+	var price := int(d.get("price", -1))
+	status("Sent: buy out %s for %s. It takes effect within the hour." % [String(d.get("name", "the carrier")),
+		"fair value + 20%" if price < 0 else money(price)])
 
 func _privatize(d: Dictionary) -> void:
 	if int(d.id) < 0:

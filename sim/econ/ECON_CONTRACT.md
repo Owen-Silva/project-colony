@@ -261,7 +261,7 @@ freight.load(id) -> bool ; freight.deliver(id) -> bool ; freight.refund(id) -> b
 freight.book_line(buyer, ln, slots, cat, cause = TRADE) -> int   # round 3: one trip on one line: booking id, -1 - WHY_*, or BOOK_NO_CASH (-100); own town line skips the price check
 freight.cancel(id) -> bool ; freight.sailed(ln) ; freight.leg_fuel(ln) -> int   # cancel refunds SIGNED or LOADED (lost / turned back); sailed counts ln_legs (saved "ln_legs"), billed at the day close for linked lines
 freight.quote(ln) / unit_cost(ln) / why(ln) (WHY_OK/CAP/COST/COVER/GONE) / ceiling() / cap_binding() / escrow_due() / fuel_price()
-freight.set_cap(n, cause) -> String ; freight.set_cover(on, cause) -> String ; freight.value_of(co) -> int
+freight.set_cap(n, cause) -> String ; freight.set_cover(on, cause) -> String ; freight.value_of(co) -> int ; freight.buyout_price(co) -> int (pure: what nationalize pays now)
 freight.nationalize(co, cause) -> String                # fair value + FREIGHT_NAT_PREMIUM_BP to the family; company cash to GOV
 freight.privatize(ln, cause) -> String                  # a new family company buys the town line at book value
 freight.check() -> Array                                # F1 escrow == open bookings, F2 no company/family cash < 0

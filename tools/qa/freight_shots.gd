@@ -13,6 +13,7 @@ const Commands = preload("res://sim/commands.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")     # a phone-wrapped row keeps its cells in its PhoneWrap
 
 class Errs extends Logger:
 	var count := 0
@@ -76,12 +77,11 @@ func fnd(scope: Node, nm: String) -> Node:
 ## Every visible text of the page inside the viewport (a phone must not push the page off the screen).
 func on_screen(where: String, scope: Control) -> void:
 	var vr: Rect2 = root.get_visible_rect().grow(1)
-	# The economy panel is a fixed 632x340 art-px panel (every tab, from before Freight): at the smallest UI scale it
-	# is wider than a phone view. Say so as KNOWN, and hold the Freight page's texts to the panel's own rect there.
+	# v023-econphone: the economy panel fits every window now (a phone gets the phone layout: panel inside the margin,
+	# the page in one vertical scroll), so the panel inside the view is a check (it was KNOWN before).
 	var pr: Rect2 = scope.get_global_rect()
+	check(vr.encloses(pr), where + " econ panel inside the view", "panel %s view %s" % [pr, root.get_visible_rect().size])
 	if not vr.encloses(pr):
-		print("FREIGHTQA KNOWN %s econ panel %s overflows the view %s (fixed-size panel, all tabs; not freight-specific)"
-			% [where, pr.size, root.get_visible_rect().size])
 		vr = pr.grow(1)
 	var bad: Array = []
 	var n := 0
@@ -160,9 +160,9 @@ func _run() -> void:
 		s.step()
 	await settle()
 	var crow = fnd(pg, "Carrier_%d" % co)
-	check(co >= 0 and crow != null and crow.is_visible_in_tree() and String(crow.get_child(0).text) == e.freight.company_name(co),
-		"carrier row", "co %d row '%s'" % [co, String(crow.get_child(0).text) if crow != null else "missing"])
-	check(fnd(pg, "Line_%d" % l2) != null and String(fnd(pg, "Line_%d" % l2).get_child(1).text) == "The town", "town line row",
+	check(co >= 0 and crow != null and crow.is_visible_in_tree() and String(EconPhone.parts(crow).get_child(0).text) == e.freight.company_name(co),
+		"carrier row", "co %d row '%s'" % [co, String(EconPhone.parts(crow).get_child(0).text) if crow != null else "missing"])
+	check(fnd(pg, "Line_%d" % l2) != null and String(EconPhone.parts(fnd(pg, "Line_%d" % l2)).get_child(1).text) == "The town", "town line row",
 		"line %d" % l2)
 	on_screen("carrier", es.panel)
 	await shot("carrier")
