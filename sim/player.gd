@@ -944,19 +944,31 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 						_prof("site_forest", t1)
 					if fc >= Defs.LANDING_FOREST_MIN:
 						var n := -1
+						var low := false
+						var skip := false   # JOINPERF: the share test settled below share with n <= fb_n: no flood, as the exact count gives
 						if g2:
 							var t0 := Time.get_ticks_usec() if prof_on else 0
-							if tsat.is_empty() and counts >= LAND_MILD_TABLE_AT:   # many counts here: one table (no generation) is cheaper
-								tsat = _mild_sat(sim.world, cx - tbox, cy - tbox, 2 * tbox + 1, 2 * tbox + 1)
-							counts += 1
-							if tsat.is_empty():
-								n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
-							else:
-								n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
+							var known := false
+							if tsat.is_empty():   # JOINPERF: bounds from the chunks known without generating; exact count only if they don't settle it
+								var nb := _mild_bounds(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
+								if sim.land_share_ok(nb.x):
+									n = nb.x   # share met whatever the rest holds (n is used only below share)
+									known = true
+								elif not sim.land_share_ok(nb.y) and nb.y <= fb_n:
+									skip = true
+									known = true
+							if not known:
+								if tsat.is_empty() and counts >= LAND_MILD_TABLE_AT:   # many counts here: one table (no generation) is cheaper
+									tsat = _mild_sat(sim.world, cx - tbox, cy - tbox, 2 * tbox + 1, 2 * tbox + 1)
+								counts += 1
+								if tsat.is_empty():
+									n = _mild_count(sim.world, x, y, Defs.LANDING_TEMPERATE_RADIUS)   # JOINPERF: == the old 210 x 210 table's count
+								else:
+									n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
+							low = not skip and not sim.land_share_ok(n)
 							if prof_on:
 								_prof("site_temperate", t0)
-						var low: bool = g2 and not sim.land_share_ok(n)
-						if not low or n > fb_n:
+						if not skip and (not low or n > fb_n):
 							if floods >= LAND_FLOODS_MAX:
 								return [Vector2i(-1, -1), first, fb, fb_n]
 							floods += 1
@@ -990,31 +1002,7 @@ static func _mild_chunk(world, cx: int, cy: int):
 		return v
 	var n := Defs.CHUNK_SIZE
 	var mild := Biomes.land_mild_table()
-	var cl = world.gen.climate
-	var x0 := cx * n
-	var y0 := cy * n
-	var luts: PackedByteArray = cl.luts
-	var cells: PackedByteArray = cl.cell_chunk(x0, y0)
-	var seen := PackedByteArray()
-	seen.resize(256)
-	var m := -1
-	for c: int in cells:
-		if seen[c] == 1:
-			continue
-		seen[c] = 1
-		for lb: int in [luts[c], luts[24 + c], luts[48 + c]]:
-			if m < 0:
-				m = mild[lb]
-			elif mild[lb] != m:
-				m = 2
-	var sp: Array = cl.hotspot(x0, y0)
-	if not sp.is_empty() and m != 2:
-		var spx: int = sp[0]
-		var spy: int = sp[1]
-		var r: int = sp[2]
-		if not (spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1):
-			if mild[int(sp[3])] != m:
-				m = 2
+	var m := _mild_kind(world, cx, cy)
 	if m == 0 or m == 1:
 		v = m
 	else:
@@ -1165,3 +1153,87 @@ static func _forest_count(world, fch: Dictionary, x: int, y: int, rad: int) -> i
 			var t: PackedInt32Array = s
 			total += t[(ly1 + 1) * cw + lx1 + 1] - t[ly0 * cw + lx1 + 1] - t[(ly1 + 1) * cw + lx0] + t[ly0 * cw + lx0]
 	return total
+
+## JOINPERF: 0 / 1 when every tile of chunk (cx, cy) has that mildness (from the climate cells and the hotspot disc
+## alone, as _mild_chunk), 2 when it may hold both. Never generates the chunk.
+static func _mild_kind(world, cx: int, cy: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	var mild := Biomes.land_mild_table()
+	var cl = world.gen.climate
+	var x0 := cx * n
+	var y0 := cy * n
+	var luts: PackedByteArray = cl.luts
+	var cells: PackedByteArray = cl.cell_chunk(x0, y0)
+	var seen := PackedByteArray()
+	seen.resize(256)
+	var m := -1
+	for c: int in cells:
+		if seen[c] == 1:
+			continue
+		seen[c] = 1
+		for lb: int in [luts[c], luts[24 + c], luts[48 + c]]:
+			if m < 0:
+				m = mild[lb]
+			elif mild[lb] != m:
+				m = 2
+	var sp: Array = cl.hotspot(x0, y0)
+	if not sp.is_empty() and m != 2:
+		var spx: int = sp[0]
+		var spy: int = sp[1]
+		var r: int = sp[2]
+		if not (spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1):
+			if mild[int(sp[3])] != m:
+				m = 2
+	return m
+
+## JOINPERF: bounds (lo, hi) on _mild_count(world, x, y, rad) that never generate a chunk: uniform chunks and mixed
+## ones already tabled count exactly; a mixed chunk not yet tabled counts 0 to its whole overlap. _land_site uses
+## them only where they settle the share test, so the outcome is the exact count's whatever a peer has cached.
+static func _mild_bounds(world, x: int, y: int, rad: int) -> Vector2i:
+	_mild_bind(world)
+	var h := Defs.WORLD_H
+	var ya := y - rad
+	var yb := y + rad
+	var tot := Vector2i.ZERO
+	var k0 := maxi(0, mini(yb, -1) - ya + 1)     # rows above the map read row 0
+	if k0 > 0:
+		tot += k0 * _mild_rect_bounds(world, x - rad, x + rad, 0, 0)
+	var k1 := maxi(0, yb - maxi(ya, h) + 1)      # rows below it read row h - 1
+	if k1 > 0:
+		tot += k1 * _mild_rect_bounds(world, x - rad, x + rad, h - 1, h - 1)
+	var ia := maxi(ya, 0)
+	var ib := mini(yb, h - 1)
+	if ia <= ib:
+		tot += _mild_rect_bounds(world, x - rad, x + rad, ia, ib)
+	return tot
+
+## _mild_rect's bounds (same columns and rows), generating nothing.
+static func _mild_rect_bounds(world, xa: int, xb: int, ya: int, yb: int) -> Vector2i:
+	var n := Defs.CHUNK_SIZE
+	var w := n + 1
+	var lo := 0
+	var hi := 0
+	for ccy in range(ya >> 5, (yb >> 5) + 1):
+		var ly0 := maxi(ya, ccy * n) - ccy * n
+		var ly1 := mini(yb, ccy * n + n - 1) - ccy * n
+		for ccx in range(xa >> 5, (xb >> 5) + 1):
+			var lx0 := maxi(xa, ccx * n) - ccx * n
+			var lx1 := mini(xb, ccx * n + n - 1) - ccx * n
+			var area := (lx1 - lx0 + 1) * (ly1 - ly0 + 1)
+			var wcx := posmod(ccx, Defs.WORLD_WIDTH_CHUNKS)
+			var v = _mild_chunks.get(ccy * Defs.WORLD_WIDTH_CHUNKS + wcx)
+			if v == null:
+				var m := _mild_kind(world, wcx, ccy)
+				if m != 0 and m != 1:
+					hi += area
+					continue
+				v = _mild_chunk(world, wcx, ccy)   # uniform: cached as its int, nothing generated
+			if v is int:
+				lo += int(v) * area
+				hi += int(v) * area
+			else:
+				var sat: PackedInt32Array = v
+				var c := sat[(ly1 + 1) * w + lx1 + 1] - sat[ly0 * w + lx1 + 1] - sat[(ly1 + 1) * w + lx0] + sat[ly0 * w + lx0]
+				lo += c
+				hi += c
+	return Vector2i(lo, hi)

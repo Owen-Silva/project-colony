@@ -111,6 +111,29 @@ func test_landing_perf_mild_at_same(t) -> void:
 				bad += 1
 	t.check(bad == 0, "_mild_at == mild[world.biome] (%d differ)" % bad)
 
+## Player._mild_bounds brackets the exact count before any mixed chunk is tabled, and equals it once they are.
+func test_landing_perf_mild_bounds(t) -> void:
+	var bad := 0
+	var loose := 0
+	var r: int = Defs.LANDING_TEMPERATE_RADIUS
+	for sd: int in [1, 3]:
+		var s = _sim(2, sd)
+		var h: Vector2i = s.players[0].colony.home
+		var pts: Array = [h, h + Vector2i(900, -700), h + Vector2i(-2500, 1800), Vector2i(10, 20), Vector2i(Defs.WORLD_W - 30, Defs.WORLD_H - 10)]
+		for p: Vector2i in pts:
+			Player._mild_chunks.clear()
+			Player._mild_bind(s.world)
+			var b: Vector2i = Player._mild_bounds(s.world, p.x, p.y, r)
+			var n: int = Player._mild_count(s.world, p.x, p.y, r)
+			if b.x > n or b.y < n:
+				bad += 1
+			if b.x != b.y:
+				loose += 1
+			var b2: Vector2i = Player._mild_bounds(s.world, p.x, p.y, r)
+			if b2.x != n or b2.y != n:
+				bad += 1
+	t.check(bad == 0, "_mild_bounds brackets the exact count, then meets it (%d wrong; %d loose before tabling)" % [bad, loose])
+
 ## Picks pinned to the pre-speed-up code (tools/landing_sweep.gd on 7066659b, water pass on): joiners land through
 ## pick_landing + add_player exactly as the sweep and the server do. Same seed, same sites, same mode.
 const PINNED := [[1, 1, Vector2i(18814, 7197), "random"], [1, 2, Vector2i(507, 8411), "random"],
