@@ -8,6 +8,8 @@ const Defs = preload("res://sim/defs.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")   # BIO-LAND: gen 2 landing rules
 const CD = preload("res://sim/civs/civ_defs.gd")
 const Goals = preload("res://sim/goals.gd")   # lane goal-cards
+const WorldGen = preload("res://sim/world_gen.gd")   # v0.2.3 landing: the sea labels (node grid)
+const Climate = preload("res://sim/biomes/climate.gd")   # v0.2.3 landing: player 0's throwaway WorldGen
 
 const MAX := 6               # players per world
 ## Player colours (index = Player.color). The sim never reads them; views and the names page do.
@@ -69,6 +71,34 @@ const LAND_RANDOM_TRIES := 12    # random points per join (each: one bounded sit
 const LAND_RANDOM_DRAWS := 64    # draws per point until one sits on the shared landmass (OCEANS reachability rule)
 const LAND_RANDOM_R := 40        # a random point's site search: this square radius outward (find_landing's tests)
 const LAND_POLAR_MARGIN := 64    # random points stay this far outside the polar ice band (Defs.POLAR_BAND)
+
+# v0.2.3 landing fix (outposts-design rule 11; gen 2 only, gen 1 never reads these): friends land on one sea.
+# A "sea" is a 4-connected group of sure-ocean nodes of WorldGen's 64-tile node grid (node value + OC_EK < OC_SEA:
+# every tile on a node edge between two of them is ocean water, whatever the elevation), labelled once per seed.
+# A tile's sea: a capped priority flood (lowest continent value first, so it runs downhill to open water) over
+# every tile within `reach` of it plus ocean water beyond, until a sure-ocean tile links to a labelled node.
+const LAND_WATER_REQUIRE := true   # gen 2: player 0 starts by the largest sea; joiners land on a sea a player reaches
+const LAND_WATER_MIN := 16         # nodes (64 x 64 tiles each) a sea needs to count (smaller ones count as no sea)
+const LAND_WATER_MAX_DIST := 64    # a joiner's site: sea water within this many tiles (Chebyshev; a harbour in reach)
+const LAND_WATER_REACH := 160      # an existing home's sea: the one within this many tiles (outpost port reach)
+const LAND_WATER_FLOODS_MAX := 24  # sea floods per landing call (homes + candidate sites; each memoised)
+const LAND_WATER_FLOOD_CAP := 4096 # tiles one flood pops at most (none proven by then: no sea)
+const LAND_WATER_OFFSHORE := 448   # a flood runs only with a labelled sea node within reach + this (node pre-check)
+const LAND_WATER_NODE_R := 7       # joiner draws: a target sea node within this many node rings of the draw's node
+const LAND_WATER_NEAR := 1500      # joiner draws, first LAND_WATER_TRIES_NEAR tries: this close (Chebyshev) to a home
+const LAND_WATER_TRIES := 12       # site searches in the water pass (then today's random pass, unchanged)
+const LAND_WATER_TRIES_NEAR := 8   # ... the first this many also need LAND_WATER_NEAR (ships: SHIP_RANGE 3000)
+const LAND_WATER_DRAWS := 256      # draws per water try until one passes the cheap filters (node tables only)
+const LAND_WATER_FIRST_DRAWS := 64 # land_point(seed, 0): draws until one starts by the largest sea
+const LAND_WATER_FIRST_RINGS := 3  # ... its coast start has a node of that sea within this many node rings
+const LAND_OCEAN_ROW_MARGIN := 3   # sea nodes stay this many node rows (192 tiles) clear of the poles (ice)
+
+## Tools and tests only ("before" sweeps): false = today's landing exactly. The sim never writes it.
+static var land_water_on := true
+static var last_land_why := ""     # diagnostics: why the water pass fell back ("" = it did not run or it passed)
+static var last_land_floods := 0   # diagnostics: sea floods in the last landing call
+static var last_land_pops := 0     # diagnostics: flood tiles popped in the last landing call
+static var _ocean_cache := {}      # seed * 8 + gen_ver -> [labels PackedInt32Array, sizes PackedInt32Array, largest]
 static var last_land_mode := ""  # diagnostics for tools: "random", "rings" or "" (gen 1 / no other players)
 
 ## BIO-WIDE: the local landing rng of player p (seed, p); never sim.rng, so a join never moves the sim's stream.
@@ -84,8 +114,31 @@ static func land_draw(rng: RandomNumberGenerator) -> Vector2i:
 	return Vector2i(x, y)
 
 ## BIO-WIDE: player p's first random landing point (Sim.new_game's gen 2 search start for player 0).
+## v0.2.3 (LAND_WATER_REQUIRE, player 0): the first of up to LAND_WATER_FIRST_DRAWS draws whose coast start
+## (WorldGen.coast_starts with Sim._ocean_landing's arguments) has a node of the largest sea within
+## LAND_WATER_FIRST_RINGS node rings (Sim._ocean_landing then lands by that start); none: the first draw (today's point). Reads a throwaway WorldGen of the seed
+## (node grid only: the same values the sim's world gets), never the sim.
 static func land_point(world_seed: int, p: int) -> Vector2i:
-	return land_draw(land_rng(world_seed, p))
+	var rng := land_rng(world_seed, p)
+	var first := land_draw(rng)
+	if p != 0 or not land_water_on or not LAND_WATER_REQUIRE:
+		return first
+	var g = WorldGen.new(world_seed, 2, Climate.roll_start_set_wide(world_seed))
+	var oc := _ocean_of(g)
+	var big: int = oc[2]
+	if big < 0:
+		return first
+	var q := first
+	for k in LAND_WATER_FIRST_DRAWS:
+		if k > 0:
+			q = land_draw(rng)
+		var st: Array = g.coast_starts(q.x, q.y, 6, 900, 1280, 3)
+		if st.is_empty():
+			continue
+		var s0: Vector2i = st[0]
+		if _sea_near(oc, s0.x, s0.y, LAND_WATER_FIRST_RINGS, {big: true}):
+			return q
+	return first
 
 ## A fair landing tile for player `p` joining a running world (plan section 4, MP_CONTRACT `pick_landing`).
 ## Candidates sit on square rings (Chebyshev distance) round every other player's home, clockwise from a start
@@ -115,6 +168,15 @@ static func pick_landing(sim, p: int) -> Vector2i:
 	var caps := PackedInt32Array() # x, y pairs: every AI capital
 	_land_ai(sim.civs, ai, caps)
 	last_land_mode = ""
+	last_land_why = ""
+	last_land_floods = 0
+	last_land_pops = 0
+	if sim.world.gen_ver >= 2 and land_water_on and LAND_WATER_REQUIRE:
+		var wat := _land_water(sim, p, homes, roads, ai)
+		if wat.x >= 0:
+			last_land_mode = "water"
+			return wat
+		push_warning("landing: player %d: no site on a players' sea (%s); today's landing" % [p, last_land_why])
 	if sim.world.gen_ver >= 2:
 		var rnd := _land_random(sim, p, homes, roads, ai)
 		if rnd.x >= 0:
@@ -233,6 +295,255 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 			share_n = int(got[3])
 			share_best = sb
 	return share_best
+
+## v0.2.3 (LAND_WATER_REQUIRE, gen 2): a joiner's site on a sea some player already reaches. Targets: the seas of
+## the other homes (each within LAND_WATER_REACH), or the largest sea when no home reaches one. Draws come from
+## land_rng(seed, p), so a joiner whose first random site is already on a target sea lands exactly where it did
+## before; each draw first passes cheap node-table filters (LAND_WATER_NEAR a home that reaches a sea in the first
+## LAND_WATER_TRIES_NEAR tries, home_land, a target sea node within LAND_WATER_NODE_R rings), then the site keeps
+## every rule of _land_random and its own sea (within LAND_WATER_MAX_DIST) must be a target. (-1, -1) with
+## last_land_why set when none passes; pick_landing then runs today's landing unchanged.
+static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
+	var g = sim.world.gen
+	var oc := _ocean_of(g)
+	var big: int = oc[2]
+	if big < 0:
+		last_land_why = "no sea of %d+ nodes" % LAND_WATER_MIN
+		return Vector2i(-1, -1)
+	var memo := {}
+	var targets := {}
+	var near: Array = []           # homes that reach a sea
+	for h: Vector2i in homes:
+		var b := _water_body(sim, memo, h, LAND_WATER_REACH)
+		if b >= 0:
+			targets[b] = true
+			near.append(h)
+	var why := ""
+	if targets.is_empty():
+		targets[big] = true
+		why = "no home reaches a sea, aimed at the largest; "
+	var rng := land_rng(sim.seed, p)
+	var sites := 0
+	var dry := 0
+	for t in LAND_WATER_TRIES:
+		var pt := Vector2i(-1, -1)
+		for k in LAND_WATER_DRAWS:
+			var q := land_draw(rng)
+			if t < LAND_WATER_TRIES_NEAR and not near.is_empty() and _land_near_v(q.x, q.y, near) > LAND_WATER_NEAR:
+				continue
+			if g.land_label(q.x, q.y) < 0 or not _land_same(sim, q.x, q.y):
+				continue
+			if not _sea_near(oc, q.x, q.y, LAND_WATER_NODE_R, targets):
+				continue
+			pt = q
+			break
+		if pt.x < 0:
+			dry += 1
+			continue
+		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
+		var spot: Vector2i = got[0]
+		if spot.x < 0 or _land_short(spot.x, spot.y, ai) > 0 or not _land_players_ok(spot, homes, roads) \
+				or not _land_same(sim, spot.x, spot.y):
+			continue
+		sites += 1
+		if targets.has(_water_body(sim, memo, spot, LAND_WATER_MAX_DIST)):
+			return spot
+	last_land_why = why + "%d tries without a draw, %d sites off the players' seas (%d floods)" \
+			% [dry, sites, last_land_floods]
+	return Vector2i(-1, -1)
+
+## v0.2.3: the seas of WorldGen g: [node -> sea label (-1: none) PackedInt32Array, sizes PackedInt32Array, largest].
+## A sea: a 4-connected group (x wraps) of sure-ocean nodes (value + OC_EK < OC_SEA) at least LAND_OCEAN_ROW_MARGIN
+## rows from either pole, with at least LAND_WATER_MIN nodes (smaller groups: -1). Along a node edge between two
+## such nodes c is linear, so every tile on it is ocean water: one label = one connected sea. Labels in node order;
+## the largest ties to the lowest label. Node values only (a pure function of the seed); cached per seed and gen.
+static func _ocean_of(g) -> Array:
+	if g._lm_lab.is_empty():
+		g._lm_build()
+	var key: int = int(g.seed) * 8 + int(g.gen_ver)
+	var hit = _ocean_cache.get(key)
+	if hit != null:
+		return hit
+	var nx := WorldGen.OC_NX
+	var node: PackedInt32Array = g._lm_node
+	var lim := WorldGen.OC_SEA - WorldGen.OC_EK
+	var j0 := LAND_OCEAN_ROW_MARGIN
+	var j1 := WorldGen.OC_NY - 1 - LAND_OCEAN_ROW_MARGIN
+	var lab := PackedInt32Array()
+	lab.resize(nx * WorldGen.OC_NY)
+	lab.fill(-1)
+	var sizes := PackedInt32Array()
+	var stack := PackedInt32Array()
+	for k in range(j0 * nx, (j1 + 1) * nx):
+		if lab[k] >= 0 or node[k] >= lim:
+			continue
+		var l := sizes.size()
+		var cnt := 0
+		lab[k] = l
+		stack.append(k)
+		while not stack.is_empty():
+			var q: int = stack[stack.size() - 1]
+			stack.resize(stack.size() - 1)
+			cnt += 1
+			var qi := q % nx
+			var qj := q / nx
+			for d in 4:
+				var ni := qi + (1 if d == 0 else (-1 if d == 1 else 0))
+				var nj := qj + (1 if d == 2 else (-1 if d == 3 else 0))
+				if nj < j0 or nj > j1:
+					continue
+				var nk := nj * nx + posmod(ni, nx)
+				if lab[nk] < 0 and node[nk] < lim:
+					lab[nk] = l
+					stack.append(nk)
+		sizes.append(cnt)
+	var big := -1
+	for l in sizes.size():
+		if sizes[l] >= LAND_WATER_MIN and (big < 0 or sizes[l] > sizes[big]):
+			big = l
+	for k in lab.size():
+		if lab[k] >= 0 and sizes[lab[k]] < LAND_WATER_MIN:
+			lab[k] = -1
+	var out := [lab, sizes, big]
+	if _ocean_cache.size() >= 8:
+		_ocean_cache.clear()
+	_ocean_cache[key] = out
+	return out
+
+## True when a node of a sea in `seas` (label -> true) lies within `rings` node rings of (x, y)'s nearest node.
+static func _sea_near(oc: Array, x: int, y: int, rings: int, seas: Dictionary) -> bool:
+	var lab: PackedInt32Array = oc[0]
+	var nx := WorldGen.OC_NX
+	var ci := (posmod(x, Defs.WORLD_W) + 32) >> 6
+	var cj := (y + 32) >> 6
+	for nj in range(maxi(cj - rings, 0), mini(cj + rings, WorldGen.OC_NY - 1) + 1):
+		for di in range(-rings, rings + 1):
+			var l: int = lab[nj * nx + posmod(ci + di, nx)]
+			if l >= 0 and seas.has(l):
+				return true
+	return false
+
+const _WB_OFF := 1 << 20           # c offset in a flood heap key (|c| < 2^20)
+const _WB_MASK := (1 << 28) - 1    # tile key bits (WORLD_W * WORLD_H < 2^28)
+
+## v0.2.3: the sea (label of _ocean_of, -1: none proven) that tile o reaches: a priority flood, lowest continent
+## value c first (x wraps; ties by tile key), from o over every tile within `reach` of it (Chebyshev) and, beyond
+## that box, ocean water only (sure ocean on c alone; c >= OC_CORE never; else world.terrain_peek == WATER: the
+## same on every peer, no chunk generated). It ends at the first sure-ocean tile that a straight row-then-column
+## path of sure-ocean tiles links to a sea node, or after LAND_WATER_FLOOD_CAP pops (-1; lakes end there too).
+## Skipped (-1) with no sea node within reach + LAND_WATER_OFFSHORE, and once LAND_WATER_FLOODS_MAX floods ran
+## this call. Memoised per landing call in `memo`. Integer only, fixed order: the same answer on every machine.
+static func _water_body(sim, memo: Dictionary, o: Vector2i, reach: int) -> int:
+	var W := Defs.WORLD_W
+	var ox := posmod(o.x, W)
+	var mk := Vector3i(ox, o.y, reach)
+	var got = memo.get(mk)
+	if got != null:
+		return got
+	var g = sim.world.gen
+	var oc := _ocean_of(g)
+	var lab: PackedInt32Array = oc[0]
+	var any := {}
+	for l in (oc[1] as PackedInt32Array).size():
+		any[l] = true
+	if not _sea_near(oc, ox, o.y, (reach + LAND_WATER_OFFSHORE + 63) >> 6, any):
+		memo[mk] = -1
+		return -1
+	if last_land_floods >= LAND_WATER_FLOODS_MAX:
+		return -1
+	last_land_floods += 1
+	var node: PackedInt32Array = g._lm_node
+	var lim := WorldGen.OC_SEA - WorldGen.OC_EK
+	var core := WorldGen.OC_CORE
+	var H := Defs.WORLD_H
+	var heap := PackedInt64Array()
+	var seen := {}
+	var k0 := o.y * W + ox
+	seen[k0] = true
+	heap.append((int(g.cont_c(ox, o.y) + _WB_OFF) << 28) | k0)
+	var pops := 0
+	var res := -1
+	while heap.size() > 0 and pops < LAND_WATER_FLOOD_CAP:
+		# pop the smallest key (binary min-heap)
+		var top: int = heap[0]
+		var last: int = heap[heap.size() - 1]
+		heap.resize(heap.size() - 1)
+		var n := heap.size()
+		if n > 0:
+			var i := 0
+			while true:
+				var a := 2 * i + 1
+				if a >= n:
+					break
+				if a + 1 < n and heap[a + 1] < heap[a]:
+					a += 1
+				if heap[a] >= last:
+					break
+				heap[i] = heap[a]
+				i = a
+			heap[i] = last
+		pops += 1
+		var tk: int = top & _WB_MASK
+		var c: int = (top >> 28) - _WB_OFF
+		var x := tk % W
+		var y := tk / W
+		if c < lim:
+			res = _sea_link(lab, node, x, y, lim)
+			if res >= 0:
+				break
+		for d in 4:
+			var nxx := posmod(x + (1 if d == 0 else (-1 if d == 1 else 0)), W)
+			var nyy := y + (1 if d == 2 else (-1 if d == 3 else 0))
+			if nyy < 0 or nyy >= H:
+				continue
+			var nk := nyy * W + nxx
+			if seen.has(nk):
+				continue
+			seen[nk] = true
+			var nc: int = g.cont_c(nxx, nyy)
+			if absi(Defs.wrap_dx(nxx, ox)) > reach or absi(nyy - o.y) > reach:
+				if nc >= core:
+					continue
+				if nc >= lim and sim.world.terrain_peek(nxx, nyy) != Defs.Terrain.WATER:
+					continue
+			# push (sift up)
+			var key: int = (int(nc + _WB_OFF) << 28) | nk
+			var j := heap.size()
+			heap.append(key)
+			while j > 0:
+				var pj := (j - 1) >> 1
+				if heap[pj] <= key:
+					break
+				heap[j] = heap[pj]
+				j = pj
+			heap[j] = key
+	last_land_pops += pops
+	memo[mk] = res
+	return res
+
+## Sea label linked to sure-ocean tile (x, y) (c < lim) by a straight path: along its row to a corner column of its
+## cell, then along that column to the corner node (c is linear on both legs, so both ends below lim proves every
+## tile). Nearest corner first; -1 when no corner of a sea links.
+static func _sea_link(lab: PackedInt32Array, node: PackedInt32Array, x: int, y: int, lim: int) -> int:
+	var nx := WorldGen.OC_NX
+	var i := x >> 6
+	var j := y >> 6
+	var fx := x & 63
+	var fy := y & 63
+	if j + 1 >= WorldGen.OC_NY:
+		return -1
+	var near_i := 1 if fx >= 32 else 0
+	var near_j := 1 if fy >= 32 else 0
+	for q in 4:
+		var ci := (i + (near_i ^ (q & 1))) % nx
+		var cj := j + (near_j ^ (q >> 1))
+		var l: int = lab[cj * nx + ci]
+		if l < 0:
+			continue
+		var cp := (node[j * nx + ci] * (64 - fy) + node[(j + 1) * nx + ci] * fy) >> 6
+		if cp < lim:
+			return l
+	return -1
 
 ## OCEANS (gen 2), only when the rings found nothing: the shared landmass is small or crowded (its TEMPERATE land
 ## taken by AI clearances or out of the rings). Every node of the landmass at least LAND_RING_MIN from every home,
