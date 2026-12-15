@@ -52,6 +52,7 @@ func _initialize() -> void:
 		for m: String in modes:
 			Player.land_water_on = m == "after"
 			Player._ocean_cache.clear()
+			Player._coast_cache.clear()
 			var t0 := Time.get_ticks_usec()
 			var p0 := Player.land_point(sd, 0)
 			var p0_ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -63,6 +64,9 @@ func _initialize() -> void:
 			print("SEEDT %s %d p0_ms=%.1f new_game_ms=%.1f start=%d,%d home=%d,%d" % [m, sd, p0_ms, ng_ms, p0.x, p0.y,
 					s.players[0].colony.home.x, s.players[0].colony.home.y])
 			var homes: Array = [s.players[0].colony.home]
+			var oc0 := Player._ocean_of(s.world.gen)
+			var b0 := Player._water_body(s, {}, homes[0], Player.LAND_WATER_REACH)
+			print("P0SEA %s %d sea=%d big=%d on_big=%d" % [m, sd, b0, oc0[2], int(b0 >= 0 and b0 == oc0[2])])
 			for pid in range(1, players):
 				t0 = Time.get_ticks_usec()
 				var spot := Player.pick_landing(s, pid)

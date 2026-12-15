@@ -103,6 +103,7 @@ func test_landing_water_deterministic(t) -> void:
 	var got: Array = []
 	for r in 2:
 		Player._ocean_cache.clear()
+		Player._coast_cache.clear()
 		var s = _sim(2, sd)
 		var a := Player.pick_landing(s, 1)
 		var pl = s.add_player("P1", "Free Folk", 1, a)
