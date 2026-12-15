@@ -17,6 +17,8 @@ extends SceneTree
 const Sim = preload("res://sim/sim.gd")
 const Player = preload("res://sim/player.gd")
 const Defs = preload("res://sim/defs.gd")
+const WorldGen = preload("res://sim/world_gen.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 
 const RS := [64, 128, 160]
 const SHIP := 3000
@@ -32,6 +34,10 @@ func _initialize() -> void:
 			players = clampi(int(a.substr(10)), 2, 8)
 		elif a.begins_with("--modes="):
 			modes = Array(a.substr(8).split(","))
+		elif a.begins_with("--diag-save="):
+			_diag_save(int(a.substr(12)))
+			quit(0)
+			return
 	if seeds.is_empty():
 		seeds = _parse_seeds("1-10")
 	# totals[mode][k][R] = [connected, near]; worst ms per mode
@@ -130,3 +136,45 @@ static func _parse_seeds(txt: String) -> Array:
 		elif part != "":
 			out.append(int(part))
 	return out
+
+## --diag-save=SEED: tests/test_biomes_gen.gd test_biomes_gen2_save's old-save digest (generator terrain and biome
+## on a 1200-tile grid round home, v6 save loaded vs WorldGen.new(seed, 2)), before and after, as is and with the
+## loaded world's civ_sites (AI settlement clearings) copied onto the reference: is a digest gap the generator or
+## the clearings?
+func _diag_save(sd: int) -> void:
+	for m: String in ["before", "after"]:
+		Player.land_water_on = m == "after"
+		var s = Sim.new()
+		s.new_game(sd, -1, -1, 2)
+		var hx: int = s.hero_x / Defs.SUB
+		var hy: int = s.hero_y / Defs.SUB
+		var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
+		d["version"] = 6
+		d["sim"].erase("biomes")
+		var s5 = Sim.new()
+		var err := SaveSystem.from_json(JSON.stringify(d, "", true, true), s5)
+		var ref = WorldGen.new(s.seed, 2)
+		var near := 0
+		for k in s5.world.gen.civ_sites:
+			var cx: int = (int(k) % Defs.WORLD_WIDTH_CHUNKS) * Defs.CHUNK_SIZE
+			var cy: int = (int(k) / Defs.WORLD_WIDTH_CHUNKS) * Defs.CHUNK_SIZE
+			if absi(Defs.wrap_dx(hx, cx)) <= 600 + Defs.CHUNK_SIZE and absi(hy - cy) <= 600 + Defs.CHUNK_SIZE:
+				near += 1
+		var a0 := _digest(s5.world.gen, hx, hy)
+		var b0 := _digest(ref, hx, hy)
+		ref.civ_sites = s5.world.gen.civ_sites
+		var b1 := _digest(ref, hx, hy)
+		print("DIAGSAVE %s seed %d err=%s home %d,%d civ chunks %d (near home %d) loaded %s ref %s same=%d | ref+civ %s same=%d"
+				% [m, sd, err, hx, hy, s5.world.gen.civ_sites.size(), near, a0, b0, int(a0 == b0), b1, int(a0 == b1)])
+	Player.land_water_on = true
+
+func _digest(g, hx: int, hy: int) -> String:
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_MD5)
+	for y in range(hy - 600, hy + 601, 12):
+		var r := PackedByteArray()
+		for x in range(hx - 600, hx + 601, 12):
+			r.append(g.terrain_at(x, y))
+			r.append(g.biome_at(x, y))
+		h.update(r)
+	return h.finish().hex_encode()
