@@ -65,6 +65,11 @@ var rng := RandomNumberGenerator.new()   # the only randomness source in the sim
 # where something reads it (net/MP_CONTRACT.md, changes 11). The rare
 # ones (colony, explore, orders, trade, families, hero, game_over) still write through to the Player.
 var players: Array = []
+## v0.2.3 JOINSPREAD: friends on their way in (a player_join with "spread": the host's mid-game joins), first come
+## first served: {"pid", "name", "civ", "color", "ls": Player.spread_new}. The head's landing search runs one
+## Player.spread_step a tick (the first in the join's own command) and lands it (add_player) on the tick it answers.
+## Saved under the optional key "joining" (absent = nobody on the way).
+var joining: Array = []
 var _acting := 0
 var _act = null           # players[_acting]
 var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
@@ -259,6 +264,29 @@ func _reset_players() -> void:
 ## The player with this pid, or null.
 func player(pid: int):
 	return players[pid] if pid >= 0 and pid < players.size() else null
+
+## JOINSPREAD: one step of the first arriving friend's landing search; lands it on the tick the search answers.
+func _join_step() -> void:
+	var j: Dictionary = joining[0]
+	var at := Player.spread_step(self, j["ls"])
+	if at == Player.SPREAD_WAIT:
+		return
+	joining.pop_front()
+	if at.x < 0 or int(j["pid"]) != players.size():
+		push_warning("Sim: no landing site for player %d" % int(j["pid"]))   # (as add_player's: the colony never lands)
+		return
+	add_player(String(j["name"]), String(j["civ"]), int(j["color"]), at)
+
+## True while colony `pid` is on its way in (its landing search still running).
+func arriving(pid: int) -> bool:
+	for j: Dictionary in joining:
+		if int(j["pid"]) == pid:
+			return true
+	return false
+
+## The pid the next new colony gets: after every landed and arriving one.
+func next_pid() -> int:
+	return players.size() + joining.size()
 
 ## True once the world is multiplayer: a second player, or player 0 named (the save then carries "players").
 func mp_world() -> bool:
@@ -1104,7 +1132,17 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
 		# MP-CORE SYS commands (net/MP_CONTRACT.md 3): the roster, written by the host.
 		"player_join":
-			if int(cmd.get("pid", -1)) == players.size():
+			var jp := int(cmd.get("pid", -1))
+			if bool(cmd.get("spread", false)):   # JOINSPREAD: the landing search runs over ticks (pids stay in order)
+				if jp == players.size() + joining.size() and jp < Player.MAX:
+					var jn := String(cmd.get("name", ""))
+					joining.append({"pid": jp, "name": jn, "civ": String(cmd.get("civ", "")),
+							"color": int(cmd.get("color", 0)), "ls": Player.spread_new(jp)})
+					if joining.size() == 1:
+						_join_step()
+					if not joining.is_empty() and int(joining[-1]["pid"]) == jp:
+						event("%s is on the way: finding a place to land." % (jn if jn != "" else "A new colony"))
+			elif jp == players.size() and joining.is_empty():
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
 			var pid_on := int(cmd.get("pid", -1))
@@ -1287,6 +1325,8 @@ func _step_multi() -> void:
 ## before army.tick when it has units and before civs.step when it is due; between ticks it is brought current by
 ## whatever reads it (player_state, _player_dict, a switch to another player: add_player).
 func step() -> void:
+	if not joining.is_empty():
+		_join_step()   # JOINSPREAD: before this tick's commands (a join's first step ran in its own command)
 	if players.size() != 1:
 		_step_multi()
 		return
@@ -2543,6 +2583,12 @@ func to_dict() -> Dictionary:
 	var ld: Dictionary = relations.save_dict(tick) if relations != null else {}
 	if not ld.is_empty():
 		d["relations"] = ld   # relations.gd H13 (optional key: absent = rebuilt from the players' joined ticks)
+	if not joining.is_empty():   # JOINSPREAD (optional key: absent = nobody on the way)
+		var jl: Array = []
+		for j: Dictionary in joining:
+			jl.append({"pid": j["pid"], "name": j["name"], "civ": j["civ"], "color": j["color"],
+					"ls": Player.spread_to_save(j["ls"])})
+		d["joining"] = jl
 	if pd.has("hero_dig"):
 		d["hero_dig"] = pd["hero_dig"]   # lane v021-qol2: optional (a dig asked of player 0's hero)
 	if pd.has("goals"):
@@ -2672,6 +2718,13 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("defences")) == TYPE_DICTIONARY:   # defences.gd H11 (optional: absent = none placed)
 		defences.load_dict(d["defences"])
 	_supply_load(d.get("army_supply"))   # wire-c H7: after the army and defences rows it tracks
+	joining = []
+	if typeof(d.get("joining")) == TYPE_ARRAY:   # JOINSPREAD: friends on their way in, searches mid-way
+		for e in d["joining"]:
+			if typeof(e) == TYPE_DICTIONARY:
+				joining.append({"pid": int(e.get("pid", 0)), "name": String(e.get("name", "")),
+						"civ": String(e.get("civ", "")), "color": int(e.get("color", 0)),
+						"ls": Player.spread_from_save(e.get("ls", {}))})
 	if typeof(d.get("relations")) == TYPE_DICTIONARY:   # relations.gd H13 (ensure_colony waits for colony_founded, wire-b)
 		relations.from_dict(d["relations"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)

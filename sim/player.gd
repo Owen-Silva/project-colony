@@ -1061,8 +1061,17 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 						if g2:
 							var t0 := Time.get_ticks_usec() if prof_on else 0
 							# JOINSITE: bounds narrowed a chunk at a time until they settle what the exact count would
-							if spread:   # JOINSPREAD: the box's tables, counted per chunk the first time (cache-free)
-								_ls_box(world, x, y, Defs.LANDING_TEMPERATE_RADIUS)
+							if spread and not _ls_box(world, x, y, Defs.LANDING_TEMPERATE_RADIUS):
+								# JOINSPREAD: out of work tabling the box: this tile again next step (nothing kept but `first`)
+								cur["r"] = r
+								cur["oy"] = oy
+								cur["ox"] = ox
+								cur["bad"] = bad
+								cur["first"] = first
+								cur["fb"] = fb
+								cur["fb_n"] = fb_n
+								cur["fl"] = floods
+								return []
 							var nb := _mild_settle(sim, world, x, y, fb_n)
 							if sim.land_share_ok(nb.x):
 								n = nb.x   # share met whatever the rest holds (n is used only below share)
@@ -1162,10 +1171,12 @@ static func _ls_touch(k: int, w: int) -> void:
 		seen[k] = true
 		_ls_left -= w
 
-## Count the mildness tables of the chunks in the square of radius rad round (x, y) (rows clamped to the map) the
-## first time: what _mild_settle / _mild_count may table there, whichever chunks this machine has tabled already.
-## Uniform or mixed is the world's (_mild_kind), whatever this machine has cached.
-static func _ls_box(world, x: int, y: int, rad: int) -> void:
+## Table the mildness of the chunks in the square of radius rad round (x, y) (rows clamped to the map), one chunk
+## at a time, counting each the first time this search touches it: what _mild_settle / _mild_count may table there,
+## whichever chunks this machine has tabled already (uniform or mixed is the world's, not the cache's). Tabling them
+## here (result-neutral caches) splits a tile's heaviest work over steps. False = out of work before the box is
+## done: the caller stops before this tile and does it again next step (the chunks tabled so far stay seen).
+static func _ls_box(world, x: int, y: int, rad: int) -> bool:
 	var n := Defs.CHUNK_SIZE
 	var wc := Defs.WORLD_WIDTH_CHUNKS
 	var seen: Dictionary = _ls["seen"]
@@ -1177,10 +1188,12 @@ static func _ls_box(world, x: int, y: int, rad: int) -> void:
 			var k := ccy * wc + cx
 			if seen.has(k + _LS_MILD):
 				continue
+			if _ls_left <= 0:
+				return false
 			seen[k + _LS_MILD] = true
-			var v = _mild_chunks.get(k)
-			var mixed: bool = (not (v is int)) if v != null else (_mild_mixed.has(k) or _mild_kind(world, cx, ccy) == 2)
-			_ls_left -= SPREAD_W_MILD_BOX if mixed else SPREAD_W_MILD
+			var v = _mild_chunk(world, cx, ccy)
+			_ls_left -= SPREAD_W_MILD if v is int else SPREAD_W_MILD_BOX
+	return true
 
 ## Search state as JSON-safe ints (the save's optional "joining" entries).
 static func spread_to_save(ls: Dictionary) -> Dictionary:
