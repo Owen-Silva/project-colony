@@ -784,7 +784,8 @@ func _process(delta: float) -> void:
 	if minimap != null:
 		# An open building panel takes the top-right corner (the minimap's spot) unless N asked for the minimap.
 		_minimap_over_panel = _minimap_over_panel and hud_colony.panel.visible
-		minimap.visible = show_hud and not in_map and prefs.minimap and (_minimap_over_panel or not hud_colony.panel.visible)
+		minimap.visible = show_hud and not in_map and prefs.minimap and (_minimap_over_panel or not hud_colony.panel.visible) \
+			and not _minimap_squeezed_out
 		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
 		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
 		_minimap_t -= delta
@@ -802,6 +803,7 @@ func _process(delta: float) -> void:
 				if absf(minimap.offset_top - top) > 0.5:
 					minimap.offset_top = top
 					minimap.offset_bottom = top + mm_r.size.y
+		_minimap_clear_dock()
 	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
 	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
 	var badge_spot: Vector2 = hud_colony.status_spot()
@@ -1385,6 +1387,40 @@ func open_console(prefix: String) -> void:
 	_release_hands()
 	console.seed_value = sim.seed
 	console.open(prefix)
+
+## v023-polish2 narrow window: at 320 the Build mode picker column (left, ~150 px) ran under the top-right minimap
+## (208 px wide from x 104), covering the right edge of the build list. While the picker is open and the two meet,
+## the minimap's left edge moves right to clear the column (narrower map, same scale and top-right corner); under
+## MINIMAP_SQUEEZE_MIN px wide it hides until the picker closes. Only windows under 700 px wide: at 1280 / 1920 the
+## column ends far left of the minimap, and this never touches their layout. Leaving Build mode restores the width.
+const MINIMAP_SQUEEZE_MIN := 96.0
+const MINIMAP_SQUEEZE_MAX_W := 700.0
+var _minimap_squeezed_out := false   # the picker left too little room: the minimap is hidden while it stays open
+
+func _minimap_clear_dock() -> void:
+	if not (minimap is Control) or not minimap.has_method("tile_pos_to_screen"):   # the map lane's minimap.gd (SIZE, MARGIN, scale_f)
+		return
+	var vw: float = get_viewport().get_visible_rect().size.x
+	var sf: float = float(minimap.get("scale_f")) if minimap.get("scale_f") != null else 1.0
+	var full_left: float = -(minimap.SIZE.x + minimap.MARGIN) * sf      # the minimap's own _layout() left offset
+	var want_left := full_left
+	var out := false
+	var dock = build_mode.get("dock") if build_mode != null else null
+	if vw >= 320.0 and vw < MINIMAP_SQUEEZE_MAX_W and build_mode.is_active() and dock is Control and dock.is_visible_in_tree():
+		var d_r: Rect2 = dock.get_global_rect()
+		var right: float = vw + minimap.offset_right                     # the minimap's right edge (screen px)
+		var mm_full := Rect2(vw + full_left, minimap.get_global_rect().position.y, right - (vw + full_left),
+			minimap.get_global_rect().size.y)
+		if d_r.size.x > 0.0 and mm_full.intersects(d_r):
+			var gap: float = 6.0 * sf
+			var left_px: float = d_r.end.x + gap
+			if right - left_px < MINIMAP_SQUEEZE_MIN:
+				out = true
+			else:
+				want_left = left_px - vw
+	_minimap_squeezed_out = out
+	if absf(minimap.offset_left - want_left) > 0.5:
+		minimap.offset_left = want_left
 
 func toggle_minimap() -> void:
 	if minimap == null:

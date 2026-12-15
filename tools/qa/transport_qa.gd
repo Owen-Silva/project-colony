@@ -376,6 +376,14 @@ func case_build() -> void:
 		await _wheel_down(over)
 		notches += 1
 	await settle()
+	# v023-polish2: at 320 the top-right minimap covered the right edge of the build list; it now narrows to clear
+	# the picker column (or hides) while Build mode is open, at every size.
+	var mmb = main.minimap
+	if mmb is Control and mmb.visible:
+		ok("build_list_clear_of_minimap", not mmb.get_global_rect().intersects(dock.get_global_rect()),
+			"minimap %s build list %s" % [mmb.get_global_rect(), dock.get_global_rect()])
+	info("build list %s minimap %s visible %s" % [dock.get_global_rect(), mmb.get_global_rect() if mmb is Control else Rect2(),
+		mmb.visible if mmb is Control else false])
 	await shot("build_dock")
 	await click(row)
 	await settle()
