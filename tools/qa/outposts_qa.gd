@@ -25,6 +25,7 @@ const Industry = preload("res://sim/industry.gd")
 const SimS = preload("res://sim/sim.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")   # ROAD: the Road row's id
 
 const SEED := 4242
 const SETTLE_S := 0.7                    # > border_layer.CHECK_S (0.5 s): the signature has been re-checked
@@ -202,12 +203,12 @@ func unlock_kind(kind: String) -> void:
 		c.tech.done[String(bd.tech)] = true
 
 ## Brings the dock row of `kind` into the list's view with real wheel notches and clicks it. "" = held.
-func pick_row(kind: String) -> String:
+func pick_row(kind: String, locked_too := false) -> String:
 	var dock = main.build_mode.dock
 	var rw = dock.find_child("Row_" + kind, true, false) if dock != null else null
 	if rw == null or not rw.is_visible_in_tree():
 		return "no visible Row_%s in the Build dock" % kind
-	if dock.is_locked(kind):
+	if dock.is_locked(kind) and not locked_too:   # locked_too: click it anyway (the lock case: the click must not hold it)
 		return "the %s row is locked" % kind
 	var over: Vector2 = dock.scroll.get_global_rect().get_center()
 	var notches := 0
@@ -331,12 +332,13 @@ func case_outpost() -> void:
 	if not has_kind(Outposts.KIND):
 		row("SKIP", "ghost", "outpost ghost / place / build inside a claim", "core not final: no '%s' row in Defs" % Outposts.KIND)
 		return
+	await case_outpost_locked()
 	unlock_kind(Outposts.KIND)
 	var ex = s.player(0).explore
 	ex.reveal_disc(s.world, Defs.wrap_x(h0.x - R - 60), h0.y, 70)   # the land west of home (an outpost needs explored land)
 	# Just the goods to build with (an outpost, one in-claim building, a road tile): +600 of everything overflowed the
 	# storage and put the STORAGE FULL banner over every shot.
-	var kinds: Array = [Outposts.KIND]
+	var kinds: Array = [Outposts.KIND, "dock"]     # case_dock builds a dock on the claim's shore
 	for k in IN_CLAIM_KINDS:
 		if Defs.has_kind(k) and Outposts.allowed_in_claim(k):
 			kinds.append(k)              # the one case_inside will build
@@ -466,29 +468,175 @@ func case_inside(claim: Dictionary) -> void:
 	await settle()
 	ok("inside", "a real click places the %s inside the claim" % kind, _count(kind) == n0 + 1, "%s %d -> %d" % [kind, n0, _count(kind)])
 	await shot("inside_placed")
-	# Roads on a claim tile: the UI's verdict (main.road_error) must agree with the sim's road() (one tile laid by
-	# the sim, then removed again), so the UI never says OK where the sim says no.
-	var rt := Vector2i(-1, -1)
-	for dx in range(2, 12):
-		var t := Vector2i(Defs.wrap_x(cc.x - dx), cc.y + 3)
-		if Defs.is_passable(s.world.tile(t.x, t.y)) and not s.world.blocked.has(Defs.tkey(t.x, t.y)) \
-				and not Industry.ROAD_COVER.has(s.world.tile(t.x, t.y)) and not c.is_road(t.x, t.y):
-			rt = t
-			break
-	if rt.x >= 0:
-		var ui_err: String = main.road_error(rt)
-		var n_roads: int = c.roads.size()
-		Industry.road(c, rt.x, rt.y, rt.x, rt.y)
-		var sim_ok: bool = c.roads.size() > n_roads
-		if sim_ok:
-			Industry.road_remove(c, rt.x, rt.y, rt.x, rt.y)   # back as it was (the stone is refunded)
-		ok("inside", "road on a claim tile: UI and sim agree", (ui_err == "") == sim_ok,
-			"ui='%s' sim_laid=%s at %s" % [ui_err, sim_ok, rt])
-	else:
-		row("SKIP", "inside", "road on a claim tile: UI and sim agree", "no clear tile near %s" % cc)
+	await case_road(cc)
+	await case_dock(claim)
 	main.set_hand("")
 	main.build_mode.leave(true)
 	await settle()
+
+## v0.2.3 outglue: before Boatbuilding the Outpost row is locked, its cost line reads "Research Boatbuilding first"
+## (Contract.locked_text, the sim's own lock) and a real click on it holds nothing.
+func case_outpost_locked() -> void:
+	var sim_locked: bool = not c.tech.kind_unlocked(Outposts.KIND)
+	main.build_mode.enter()
+	await settle()
+	var dock = main.build_mode.dock
+	var cost_l = dock._costs.get(Outposts.KIND) if dock != null else null
+	var txt := String(cost_l.text).replace("\n", " ") if cost_l != null else ""
+	ok("lock", "Outpost row locked before Boatbuilding, as the sim says", dock != null and dock.is_locked(Outposts.KIND) and sim_locked,
+		"dock_locked=%s sim_locked=%s" % [dock.is_locked(Outposts.KIND) if dock != null else "no dock", sim_locked])
+	ok("lock", "its row reads 'Research Boatbuilding first'", txt.contains("Research Boatbuilding first"), "row text='%s'" % txt)
+	var why := await pick_row(Outposts.KIND, true)
+	ok("lock", "a real click on the locked row holds nothing", String(main.build_kind) != Outposts.KIND,
+		"build_kind='%s' (%s)" % [main.build_kind, why])
+	await shot("outpost_locked")
+	main.set_hand("")
+	main.build_mode.leave(true)
+	await settle()
+
+## v0.2.3 outglue: the Road row laid on claim land with the real road tool (row pick, press, drag, release). The UI's
+## verdict (main.road_error) and the sim's (the tiles actually laid) must both be yes.
+func case_road(cc: Vector2i) -> void:
+	var a := Vector2i(-1, -1)
+	for dy in [3, -3, 5, -5, 7]:
+		for dx in range(2, 16):
+			var ok3 := true
+			for k in 3:                 # a 3-tile run west of a, all clear
+				var t := Vector2i(Defs.wrap_x(cc.x - dx - k), cc.y + dy)
+				if not Defs.is_passable(s.world.tile(t.x, t.y)) or s.world.blocked.has(Defs.tkey(t.x, t.y)) \
+						or Industry.ROAD_COVER.has(s.world.tile(t.x, t.y)) or c.is_road(t.x, t.y):
+					ok3 = false
+					break
+			if ok3:
+				a = Vector2i(Defs.wrap_x(cc.x - dx), cc.y + dy)
+				break
+		if a.x >= 0:
+			break
+	if a.x < 0:
+		row("SKIP", "road", "road on claim land with the real road tool", "no clear 3-tile run near %s" % cc)
+		return
+	var b := Vector2i(Defs.wrap_x(a.x - 2), a.y)
+	var ui_err: String = main.road_error(a)
+	ok("road", "claim tile outside the home square, UI says ok", dist_home(a) > R and ui_err == "",
+		"tile=%s dist_home=%d ui='%s'" % [a, dist_home(a), ui_err])
+	main.set_hand("")
+	await settle()
+	var why := await pick_row(Contract.ROAD)
+	if not ok("road", "a real click on the Road row holds it", why == "", why):
+		return
+	main._set_zoom(0.75)
+	cam_to(a)
+	await settle()
+	var pa: Vector2 = main.tile_to_screen(a)
+	var pb: Vector2 = main.tile_to_screen(b)
+	ok("road", "the press lands on the intended tile", main.screen_to_tile(pa) == a and main.screen_to_tile(pb) == b,
+		"%s->%s, %s->%s" % [pa, main.screen_to_tile(pa), pb, main.screen_to_tile(pb)])
+	var n_roads: int = c.roads.size()
+	var stone0 := int(c.stock[Defs.Res.STONE])
+	await _mouse_move(pa)
+	await _mouse_button(pa, true)
+	await _mouse_move((pa + pb) * 0.5)
+	await _mouse_move(pb)
+	await _mouse_button(pb, false)
+	await settle()
+	run_ticks(3)
+	await settle()
+	var laid := 0
+	for t in [a, Vector2i(Defs.wrap_x(a.x - 1), a.y), b]:
+		laid += int(c.is_road(t.x, t.y))
+	ok("road", "the real road tool lays the run on claim land (sim)", laid == 3 and c.roads.size() >= n_roads + 3,
+		"%d / 3 tiles laid, roads %d -> %d, stone %d -> %d" % [laid, n_roads, c.roads.size(), stone0, int(c.stock[Defs.Res.STONE])])
+	ok("road", "UI and sim agree on claim land", (main.road_error(a) == "" or c.is_road(a.x, a.y)) and laid == 3,
+		"ui='%s' laid=%d" % [main.road_error(a), laid])
+	main.set_hand("")
+	await shot("road_on_claim")
+
+## v0.2.3 outglue: a Dock picked from the Build dock and placed on the shore inside the claim with a real click, then
+## built: the panel's title and port line match the sim (the building, its port record and its line count).
+func case_dock(claim: Dictionary) -> void:
+	if not has_kind("dock"):
+		row("SKIP", "dock", "dock on a claim's shore", "no 'dock' row in Defs")
+		return
+	unlock_kind("dock")
+	var cc: Vector2i = claim.c
+	var rr := int(claim.r) - 4
+	var spot := _dock_spot(cc, rr)
+	var painted := false
+	if spot.x < 0:                     # no natural shore in the claim: dig a pond (sim terrain, the views re-bake on edit_ver)
+		for cand in [Vector2i(-18, 10), Vector2i(-18, -14), Vector2i(-26, 0), Vector2i(-10, 18), Vector2i(-10, -20)]:
+			var x0 := cc.x + cand.x
+			var y0 := cc.y + cand.y
+			for y in range(y0 - 1, y0 + 4):
+				for x in range(x0 - 4, x0):
+					s.world.tile(Defs.wrap_x(x), y)
+					if not s.world.blocked.has(Defs.tkey(Defs.wrap_x(x), y)) and not c.is_road(Defs.wrap_x(x), y):
+						s.world.set_tile(Defs.wrap_x(x), y, Defs.Terrain.WATER)
+			var t := Vector2i(Defs.wrap_x(x0), y0)
+			if dist_home(t) > R + 2 and Outposts.outpost_at(c, t) >= 0 and main.my_placement_error("dock", t.x, t.y) == "":
+				spot = t
+				painted = true
+				break
+	if not ok("dock", "a shore spot for a dock inside the claim", spot.x >= 0, "claim=%s" % str(claim)):
+		return
+	row("INFO", "dock", "spot", "%s (%s), dist_home=%d" % [spot, "pond dug" if painted else "natural shore", dist_home(spot)])
+	main.set_hand("")
+	await settle()
+	var why := await pick_row("dock")
+	if not ok("dock", "a real click on Row_dock holds it", why == "", why):
+		return
+	main._set_zoom(0.75)
+	cam_to(spot)
+	await settle()
+	await _mouse_move(ghost_point("dock", spot))
+	await settle()
+	var sim_err: String = main.my_placement_error("dock", int(main.ghost_tile.x), int(main.ghost_tile.y))
+	ok("dock", "ghost on the shore tile, green = the sim's verdict", main.ghost_tile == spot and bool(main.ghost_ok) and sim_err == "",
+		"ghost_tile=%s want %s ghost_ok=%s sim='%s' tip='%s'" % [main.ghost_tile, spot, main.ghost_ok, sim_err, tip_text()])
+	await shot("dock_ghost")
+	var n0 := _count("dock")
+	await click_at(ghost_point("dock", spot))
+	await settle()
+	run_ticks(3)
+	await settle()
+	var bid := _find("dock")
+	if not ok("dock", "a real click places the dock inside the claim", _count("dock") == n0 + 1 and bid != 0,
+			"docks %d -> %d" % [n0, _count("dock")]):
+		return
+	c.debug_complete(bid)
+	run_ticks(3)
+	main.set_hand("")
+	await settle()
+	var b = c.building(bid)
+	var pid: int = int(s.transport.port_of_building(bid)) if s.transport != null else 0
+	ok("dock", "the dock is built and has a port (sim)", b != null and bool(b.done) and pid > 0,
+		"done=%s port=%d" % [b.done if b != null else "gone", pid])
+	main.select_building(bid)
+	await settle()
+	var panel := _panel_text()
+	var nl := 0
+	if s.transport != null:
+		for l in s.transport.lines_of(0):
+			if int(l.a) == pid or int(l.b) == pid:
+				nl += 1
+	var want := "%s: %d line%s" % [load("res://ui/transport/lines_panel.gd").port_label(s, pid), nl, "" if nl == 1 else "s"]
+	ok("dock", "panel title = the sim's building (built, not a site)", panel.contains(String(Defs.bdef("dock").name)) \
+		and not panel.contains("construction site"), "panel='%s'" % panel.left(300))
+	ok("dock", "panel port line = the sim's port and lines", pid > 0 and panel.contains(want), "want '%s' panel='%s'" % [want, panel.left(300)])
+	await shot("dock_panel")
+	main.deselect()
+
+## The first top-left tile (rows from the claim centre outward) where the sim takes a dock: inside the claim, out of
+## the home square. (-1, -1) = none.
+func _dock_spot(cc: Vector2i, rr: int) -> Vector2i:
+	for d in range(3, rr):
+		for dy in range(-d, d + 1):
+			for dx in ([-d, d] if absi(dy) != d else range(-d, d + 1)):
+				var t := Vector2i(Defs.wrap_x(cc.x + dx), cc.y + dy)
+				if dx * dx + dy * dy > rr * rr or dist_home(t) <= R + 2:
+					continue
+				if main.my_placement_error("dock", t.x, t.y) == "":
+					return t
+	return Vector2i(-1, -1)
 
 func _count(kind: String) -> int:
 	var n := 0
