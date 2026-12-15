@@ -230,7 +230,7 @@ func test_outposts_work_far_crew_fed(t) -> void:
 		if out_since < 0:
 			if not _in_home(c, a):
 				out_since = s.tick
-		elif _in_home(c, a):
+		elif _in_home(c, a) and String(a.task.get("k", "")) != "shelter":   # rule 7: crews live at home and shelter there at dusk
 			if back_home == 0:
 				why = "first at tick %d (out since %d): task %s carry %d amt %d b %d wait %d at %s" % [s.tick, out_since, str(a.task), int(a.carry), int(a.amt), int(a.b), int(a.wait), str(c._agent_tile(a))]
 			back_home += 1
@@ -238,7 +238,7 @@ func test_outposts_work_far_crew_fed(t) -> void:
 	for r in Defs.FOOD_EAT_ORDER:
 		food1 += int(c.stock[r])
 	t.check(out_since > 0, "the worker never reached the claim")
-	t.check(back_home == 0, "the far worker walked back into the home square (%d ticks) in daytime; %s" % [back_home, why])
+	t.check(back_home == 0, "the far worker walked back into the home square (%d ticks) for something other than shelter; %s" % [back_home, why])
 	t.check(worst == 0, "the colony went hungry (hunger %d) with food at home" % worst)
 	t.check(c.agents.size() == people, "people %d -> %d" % [people, c.agents.size()])
 	t.check(food1 < food0, "nobody ate from home stock (%d -> %d)" % [food0, food1])
