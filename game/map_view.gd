@@ -83,6 +83,7 @@ const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cach
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
+const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
@@ -1690,6 +1691,7 @@ func _draw_overlay() -> void:
 	var cr := colony_outline_rect()
 	if cr.has_area():
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
+	_draw_borders(o)   # v0.2.3 outposts: every player's land (mine always; others' where I explored it)
 	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false, wp_label_scale())
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
@@ -1700,9 +1702,65 @@ func _draw_overlay() -> void:
 		var gr := Rect2(gp, Vector2(d.size) * ppt)
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
+		if String(ghost[0]) == Outposts.KIND:     # v0.2.3: the outpost's claim ring, green fits / red doesn't
+			var BM = load("res://game/build_mode.gd")
+			_border_ring(o, BM.claim_centre(ghost[1]), BM.outpost_r(), false,
+				Color(0.35, 1.0, 0.45) if ghost[2] else Color(1.0, 0.3, 0.22), null, true)
 	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
 	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
 	draw_hero(o, self, sim)
+
+## v0.2.3 outposts (lane out-ui; design rule 9): each player's home square (Chebyshev COLONY_RADIUS) and outpost
+## claims (circles) as thin rings in the player's colour. Mine always; others' only the segments whose inside tile
+## I have explored. AI territory is the civ marks' job (game/civ_marks.gd). Rings whose box misses the map are skipped.
+func _draw_borders(o: Control) -> void:
+	if sim == null or not ("players" in sim):
+		return
+	var mine := me if is_mp(sim) else 0
+	var ex = sim_explore(sim, me)
+	for p in sim.players:
+		if p.colony != null:
+			var own: bool = int(p.pid) == mine
+			_border_ring(o, p.colony.home, Defs.COLONY_RADIUS, true, MeView.color(sim, int(p.pid)), null if own else ex, own)
+	for e in Outposts.claims(sim):
+		var own: bool = int(e.pid) == mine
+		_border_ring(o, e.c, int(e.r), false, MeView.color(sim, int(e.pid)), null if own else ex, own)
+
+## One ring on the map (square: tiles c-r .. c+r; circle: radius r + 0.5 round the centre tile's middle). ex = the
+## explore to gate segments on (null with own = no gate; null without own = not drawn).
+func _border_ring(o: Control, c: Vector2i, r: int, square: bool, col: Color, ex, own: bool) -> void:
+	if ex == null and not own:
+		return
+	var ctr := tile_pos_to_screen(c.x + 0.5, c.y + 0.5)
+	var half := (r + 0.5) * ppt
+	if not Rect2(ctr - Vector2(half, half), Vector2(half, half) * 2.0).intersects(Rect2(Vector2.ZERO, size).grow(2.0)):
+		return
+	var cl := Color(col.r, col.g, col.b, 0.85)
+	var n := 64 if square else maxi(24, mini(160, ceili(TAU * half / 6.0)))
+	var pts := PackedVector2Array()
+	for i in n + 1:
+		var f := float(i) / n
+		var q: Vector2                          # unit ring point (square: walked edge by edge)
+		if square:
+			var u := f * 4.0
+			var sd := mini(int(u), 3)
+			var v := u - sd
+			q = [Vector2(-1 + 2 * v, -1), Vector2(1, -1 + 2 * v), Vector2(1 - 2 * v, 1), Vector2(-1, 1 - 2 * v)][sd]
+		else:
+			q = Vector2(cos(f * TAU), sin(f * TAU))
+		pts.append(ctr + q * half)
+	for i in n:
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		if ex != null:
+			var m := (a + b) * 0.5
+			var inside := ctr + (m - ctr) * maxf(0.0, (half - ppt * 0.75) / half)
+			var tx := floori(c.x + 0.5 + (inside.x - ctr.x) / ppt)
+			var ty := floori(c.y + 0.5 + (inside.y - ctr.y) / ppt)
+			if not ex.is_explored(posmod(tx, Defs.WORLD_W), ty):
+				continue
+		o.draw_line(a, b, Color(0, 0, 0, 0.35), 3.0)
+		o.draw_line(a, b, cl, 1.5)
 
 const ROAD_MIN_PPT := 3.0                        # roads show once a tile is 3 px (zoom 3x and closer)
 const ROAD_COL := Color(0.80, 0.65, 0.42)        # packed dirt, the world's road tiles

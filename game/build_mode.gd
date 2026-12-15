@@ -11,6 +11,9 @@ extends "res://game/command_mode.gd"
 ##     right-click sends. A left drag pans. Roads (the row-type build) drag a run instead (one `road` command, L-shaped).
 ##   - Valid spots light up for buildings with a placement rule: mines (ore / coal deposits with ore left).
 ##     The build zone (COLONY_RADIUS round the crate) is outlined while the mode is on.
+##   - v0.2.3 outposts (lane out-ui): the zone outline adds my outpost claims (circles); allowed kinds light their
+##     spots inside claims too (Outposts.in_land). An outpost in hand shows its claim ring at the ghost: green where
+##     it fits, red where it doesn't, the reason in the ghost's tip (sim.placement_error -> Outposts.outpost_error).
 ##   - Right-click or Esc drops the building in hand; Esc again leaves (the camera glides back to the hero).
 ##   - With an empty hand a left click on a building or site opens its panel ("Cancel construction (refund)");
 ##     Del / Backspace cancels the construction site under the cursor (the `cancel` command, refunded).
@@ -24,6 +27,9 @@ const Commands = preload("res://sim/commands.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Industry = preload("res://sim/industry.gd")   # road_run: the tiles one road command lays
 const ColonyHud = preload("res://ui/colony_hud.gd")   # lane v021-uipolish: family_keeps (a family's own site stays)
+const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): claims, the claim-ring preview
+const RING_OK := Color(0.35, 1.0, 0.45)            # v0.2.3: the outpost ghost's claim ring where it fits
+const RING_BAD := Color(1.0, 0.3, 0.22)            # ... and where it doesn't (the ghost tip says why)
 
 const REFRESH_S := 0.5           # dock lock states / highlight redraw at least this often
 
@@ -272,7 +278,10 @@ func lay_row(a: Vector2i, b: Vector2i) -> bool:
 ## Redraw key: the visible tile rect, zoom, hand, row ends (the preview only redraws when one changes).
 func _draw_key() -> String:
 	var tl: Vector2i = main.screen_to_tile(Vector2.ZERO)
-	return "%d,%d,%s,%s,%s,%s,%s" % [tl.x, tl.y, main.zoom, main.build_kind, _row_on, _row_from, _row_to]
+	var k := "%d,%d,%s,%s,%s,%s,%s" % [tl.x, tl.y, main.zoom, main.build_kind, _row_on, _row_from, _row_to]
+	if main.build_kind == Outposts.KIND:          # v0.2.3: the claim ring follows the ghost
+		k += ",%s,%s,%s" % [main.ghost_tile, main.ghost_ok, main.colony_view.ghost_kind]
+	return k + ",%d" % Outposts.claims_of(my_colony()).size()
 
 func _draw_preview() -> void:
 	if not active or main.sim == null:
@@ -286,6 +295,11 @@ func _draw_preview() -> void:
 	var zr := Rect2(cv._tile_pos(c.home.x - R, c.home.y - R), Vector2(2 * R + 1, 2 * R + 1) * TPX)
 	preview.draw_rect(zr.grow(k), P.INK, false, k)
 	preview.draw_rect(zr, P.BRASS[2], false, 2.0 * k)
+	for e in Outposts.claims_of(c):               # v0.2.3: my claims are build zone too (allowed kinds)
+		_ring(cv, e.c, int(e.r), P.BRASS[2], k)
+	var gr := ghost_ring()
+	if not gr.is_empty():
+		_ring(cv, gr[0], gr[1], RING_OK if gr[2] else RING_BAD, k)
 	for e in _hl:
 		var r := Rect2(cv._tile_pos(e[0].x, e[0].y), Vector2(TPX, TPX))
 		preview.draw_rect(r, Color(0.35, 1.0, 0.45, 0.30 if e[1] else 0.10))
@@ -313,8 +327,35 @@ func _collect_spots() -> void:
 				continue
 			for p in d.tiles:
 				var t := Vector2i(posmod(int(p.x), Defs.WORLD_W), int(p.y))
-				_hl.append([t, Defs.tile_dist(t, c.home) <= Defs.COLONY_RADIUS])
+				_hl.append([t, Outposts.in_land(c, t)])   # v0.2.3: the home square or one of my claims
 	highlight_tiles = _hl.size()
+
+## v0.2.3 outposts: [centre tile, radius, fits] of the outpost ghost's claim ring, or [] (no outpost ghost up).
+func ghost_ring() -> Array:
+	if not active or main.build_kind != Outposts.KIND or main.colony_view.ghost_kind != Outposts.KIND:
+		return []
+	return [claim_centre(main.ghost_tile), outpost_r(), bool(main.ghost_ok)]
+
+## The claim's centre for an outpost placed with its top-left at t (the footprint's centre tile, as the sim).
+static func claim_centre(t: Vector2i) -> Vector2i:
+	var s: Vector2i = Defs.bdef(Outposts.KIND).size if Defs.has_kind(Outposts.KIND) else Vector2i(2, 2)
+	return Vector2i(posmod(t.x + s.x / 2, Defs.WORLD_W), t.y + s.y / 2)
+
+## OUTPOST_R (research/outposts-design.md rule 3), read from the sim (Outposts or Defs), 42 until it lands there.
+static func outpost_r() -> int:
+	for sc in [Outposts, Defs]:
+		var m: Dictionary = (sc as Script).get_script_constant_map()
+		if m.has("OUTPOST_R"):
+			return int(m.OUTPOST_R)
+	return 42
+
+## A claim ring (the tiles dx*dx+dy*dy <= r*r: radius r + 0.5 round the centre tile's middle), ink under colour.
+func _ring(cv, c: Vector2i, r: int, col: Color, k: float) -> void:
+	var o: Vector2 = cv._tile_pos(c.x, c.y) + Vector2(TPX, TPX) * 0.5
+	var rad := (r + 0.5) * TPX
+	var n := maxi(32, ceili(TAU * (r + 0.5) / 2.0))
+	preview.draw_arc(o, rad, 0.0, TAU, n, P.INK, 3.0 * k)
+	preview.draw_arc(o, rad, 0.0, TAU, n, col, 2.0 * k)
 
 # --- Dock + frame ---------------------------------------------------------------------------------------------
 
