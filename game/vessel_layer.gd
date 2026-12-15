@@ -24,6 +24,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const VesselArt = preload("res://game/art/vessel_art.gd")
 const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const CrewSail = preload("res://sim/crew_sail.gd")   # v0.2.3 crew boats: a sailing colonist draws as a barge
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -36,6 +37,7 @@ const CLIMB_TILES := 6.0           # tiles of climb after take-off and of descen
 const SUN := Vector2(0.45, 0.35)   # shadow offset per px of altitude (down-right, like the world's shadows)
 const ARRIVE_FROM := 18            # tiles out to sea a migrant ship starts from (longest water run, capped)
 const HOVER_LAYER := 2
+const CREW_KEY := 1 << 28           # crew boats: key = CREW_KEY + pid * 2^20 + colonist id (vessels / arrivals stay below)
 
 ## Tests / tools: a Transport stand-in (else sim.transport).
 static var transport_override = null
@@ -147,7 +149,8 @@ func _process(_delta: float) -> void:
 ## Per frame: camera centre in unwrapped world px, the view size in world px and the clock's alpha.
 func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0) -> void:
 	var tr = transport_of(sim)
-	if (tr == null or (tr.vessels.is_empty() and tr.arrivals.is_empty())) and _live.is_empty():
+	var crews := _crew_cols()
+	if (tr == null or (tr.vessels.is_empty() and tr.arrivals.is_empty())) and _live.is_empty() and crews.is_empty():
 		return
 	var t0 := Time.get_ticks_usec()
 	alpha = p_alpha
@@ -177,10 +180,62 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 				_alt_of(v, tf), mine and not live)
 		for a: Dictionary in tr.arrivals:
 			_show_arrival(tr, a, tf, ex)
+	if not crews.is_empty() and ysort != null:
+		if _looks.is_empty():
+			_build_looks()
+		_show_crews(crews, cam_ux, cam_y, vp)
 	_sweep()
 	_update_hover()
 	last_usec = Time.get_ticks_usec() - t0
 	worst_usec = maxi(worst_usec, last_usec)
+
+## Colonies that may have a colonist at sea (any outpost: crews only sail to island claims).
+func _crew_cols() -> Array:
+	var out: Array = []
+	if sim == null:
+		return out
+	var ps = sim.get(&"players")
+	if ps is Array and not ps.is_empty():
+		for q in ps:
+			var c = q.get(&"colony") if q is Object else null    # test fakes carry no colony
+			if c != null and c.has_method(&"op_count") and c.op_count() > 0:
+				out.append(c)
+	else:
+		var c = sim.get(&"colony")
+		if c != null and c.has_method(&"op_count") and c.op_count() > 0:
+			out.append(c)
+	return out
+
+## v0.2.3 crew boats (lane v023-crewsail): every colonist crossing to / from an island claim, as a small barge with
+## the colonist aboard (the colonist sprite rides at the same spot). Mine always; others' where I see live.
+func _show_crews(crews: Array, cam_ux: float, cam_y: float, vp: Vector2) -> void:
+	_cam_ux = cam_ux
+	_view = Rect2((cam_ux - vp.x * 0.5 - VIEW_PAD) / TPX, (cam_y - vp.y * 0.5 - VIEW_PAD) / TPX,
+		(vp.x + VIEW_PAD * 2.0) / TPX, (vp.y + VIEW_PAD * 2.0) / TPX)
+	var ex = MeView.explore(sim, me)
+	var tf := float(sim.tick) - 1.0 + alpha
+	for col in crews:
+		var pid := int(col.pid)
+		for a: Dictionary in col.agents:
+			if not a.has("sv"):
+				continue
+			var rec := CrewSail.view_rec(a, pid)
+			if rec.is_empty():
+				continue
+			var p := Vessel.pos_of(rec, tf)
+			var nx := _near_x(p.x * TPX)
+			if not _view.has_point(Vector2(nx / TPX, p.y)):
+				continue
+			var mine := pid == me
+			var live := MeView.sees_live(ex, floori(p.x), floori(p.y))
+			if not mine and not live:
+				continue
+			_show(CREW_KEY + (pid << 20) + int(a.id), rec, false, Vector2(nx - origin_x, p.y * TPX - origin_y),
+				Vessel.heading_of(rec, tf), 0.0, mine and not live)
+
+## Is colonist `id` of player `pid` drawn in a crew boat this frame (tests)?
+func crew_shown(pid: int, id: int) -> bool:
+	return _live.has(CREW_KEY + (pid << 20) + id)
 
 ## New game / load: drop every vessel (ids start over).
 func reset() -> void:
@@ -384,6 +439,14 @@ static func hover_lines(s, tr, rec: Dictionary, viewer: int, tick: int, arrival:
 	var pid := int(rec.pid)
 	var mine := pid == viewer
 	var out := PackedStringArray([nm, owner_text(s, pid, viewer)])
+	if rec.has("crew"):        # v0.2.3 crew boats: a colonist crossing to / from an island claim
+		out[0] = "Crew boat"
+		if mine:
+			out.append("A colonist crossing to work")
+			out.append("Lands in %s" % eta_text(int(rec.t1) - tick))
+		else:
+			out.append("Sailing")
+		return out
 	var air := bool(vd.get("air", false))
 	if arrival:
 		out.append("Carrying %s" % ", ".join(cargo_parts(s, rec, viewer, true)) if mine else "Bringing settlers")

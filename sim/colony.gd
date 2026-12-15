@@ -15,6 +15,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const CrewSail = preload("res://sim/crew_sail.gd")   # v0.2.3 crew boats (lane v023-crewsail)
 const T = Defs.Terrain
 const R = Defs.Res
 const Tech = preload("res://sim/tech.gd")
@@ -167,6 +168,7 @@ var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in
 var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
 var _paths_left := 0
+var crew_trips := 0             # v0.2.3 crew boats: crossings started (not saved; tests and QA read it)
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
 ## Lane perf-city2 (derived, never saved): capacity() remembered inside step()'s agent loop (_cap_live), with the
@@ -1052,7 +1054,7 @@ func place_checked(kind: String, x: int, y: int) -> int:
 			break
 		var fw := _far_weight(start, center(b)) if op_count() > 0 else 1   # v0.2.3 outposts: a far site's bigger search
 		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false,
-				not (joined and start == start0)) == null:
+				not (joined and start == start0)) == null and not _sail_ok(b):
 			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
 			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
 	return b.id
@@ -1929,6 +1931,8 @@ func _tick_agent(a: Dictionary) -> void:
 	elif k == "shelter":
 		_release(a)            # morning / storm over: come out and get back to work
 		a.wait = 0
+	if a.has("sv") and CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
+		return
 	if a.wait > 0:
 		a.wait -= 1
 		return
@@ -3057,6 +3061,8 @@ func _go(a: Dictionary) -> void:
 				goals = _tile_goals(aim, true)
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
+	if op_count() > 0 and CrewSail.divert(self, a):
+		return               # v0.2.3 crew boats: this leg crosses water (home <-> island claim); CrewSail.tick runs it
 	var fw := _far_weight(_agent_tile(a), aim) if op_count() > 0 else 1   # v0.2.3 outposts (lane out-colony)
 	if fw > _paths_left:
 		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
@@ -3130,6 +3136,14 @@ func _target_building(a: Dictionary):
 ## QA-1: a building nobody can walk to (walled in, across water) is flagged (UI hook:
 ## is_unreachable / building_status) and skipped by planning for UNREACH_RETRY_TICKS, then
 ## tried again. The colonist keeps what it carries and takes it back (_think_carrying).
+## v0.2.3 crew boats: a site on an island outpost's claim with a known (or found) water crossing is not
+## unreachable: crews sail there.
+func _sail_ok(b: Dictionary) -> bool:
+	if op_count() <= 0:
+		return false
+	var op := CrewSail.isle_of_b(self, b)
+	return op != 0 and not CrewSail.crossing(self, op, false).is_empty()
+
 func _mark_unreachable(a: Dictionary) -> void:
 	var b = _target_building(a)
 	if b != null and b.kind != "crate":
