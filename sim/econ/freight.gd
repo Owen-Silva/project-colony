@@ -91,6 +91,14 @@ var ln_sold := PackedInt64Array()    # slots sold today
 var ln_on := PackedInt64Array()      # 1 = in service
 var ln_legs := PackedInt64Array()    # round 3: legs a linked line (ext >= 0) really sailed today (transport counts them)
 var fleet_cost := 0                  # capacity-weighted cost per slot of the fleet (feeds the market's floor)
+# v023-freight4: a linked line's real crew in a chartered citizens town (line -> hired heads; transport sets it from
+# host_colony.fr_crew). A line listed here pays those heads' wages at the day close in place of the abstract
+# DE.FV_CREW; a world without citizens never lists one (saved as "hand" only when non-empty: old saves unchanged).
+var ln_hand := {}
+# v023-freight4: unmet freight at the town's ports (transport port id -> slots a vessel there could not sail with
+# today) and each port's run of day closes in a row with some (port -> days). Saved as "pu" / "ps" only when non-empty.
+var pu_today := {}
+var pu_run := {}
 
 func reset() -> void:
 	cap = 0
@@ -98,6 +106,9 @@ func reset() -> void:
 	esc = -1
 	next_bk = 0
 	fleet_cost = 0
+	ln_hand = {}
+	pu_today = {}
+	pu_run = {}
 	for f in _ARR:
 		set(f, PackedInt64Array())
 
@@ -211,6 +222,7 @@ func retire_line(ln: int) -> void:
 		return
 	_refund_line(ln)
 	ln_on[ln] = 0
+	ln_hand.erase(ln)
 
 # --- Costs and prices ------------------------------------------------------------------------------------------------
 
@@ -513,7 +525,7 @@ func day_close(d: int) -> void:
 		if ln_ext[ln] >= 0:
 			legs = ln_legs[ln]                  # a linked vessel: the legs transport sailed (and burned fuel for)
 			ln_legs[ln] = 0
-		var crew: int = int(DE.FV_CREW[ln_kind[ln]]) * w0
+		var crew: int = int(ln_hand.get(ln, DE.FV_CREW[ln_kind[ln]])) * w0   # v023-freight4: the real crew when hired
 		var gov_bill: int = legs * _leg_fuel(ln) * fp + (legs * DE.FREIGHT_PORT_DUE if ln_pub[ln] == 1 else 0)
 		var wr := _wear(ln)
 		ln_value[ln] -= wr
@@ -561,6 +573,7 @@ func day_close(d: int) -> void:
 			e.gov.collect(fam_acct[f], F.mulbp(dv, div_tax_bp), DE.Tag.TAX_INCOME, DE.Cause.TAX)
 	for f in fam_acct.size():
 		_family_day(e, f, d)
+	_unmet_close()
 	_compact()
 	_fleet_cost(e)
 
@@ -738,7 +751,58 @@ func to_dict() -> Dictionary:
 	var d := {"cap": cap, "cover": 1 if cover else 0, "esc": esc, "next_bk": next_bk, "fleet_cost": fleet_cost}
 	for f in _ARR:
 		d[f] = F.unpack(get(f))
+	if not ln_hand.is_empty():
+		d["hand"] = _flat(ln_hand)
+	if not pu_today.is_empty():
+		d["pu"] = _flat(pu_today)
+	if not pu_run.is_empty():
+		d["ps"] = _flat(pu_run)
 	return d
+
+## v023-freight4: an int -> int Dictionary as [key, value, ...] in ascending key order (no Dictionary-order dependence).
+static func _flat(m: Dictionary) -> Array:
+	var ks: Array = m.keys()
+	ks.sort()
+	var out: Array = []
+	for k in ks:
+		out.append(int(k))
+		out.append(int(m[k]))
+	return out
+
+static func _unflat(a: Array) -> Dictionary:
+	var m := {}
+	for i in range(0, a.size() - 1, 2):
+		m[int(a[i])] = int(a[i + 1])
+	return m
+
+## v023-freight4: slots at transport port `port` that wanted to sail today and could not (no crew).
+func port_unmet(port: int, slots: int) -> void:
+	if slots > 0:
+		pu_today[port] = int(pu_today.get(port, 0)) + slots
+
+## Day closes in a row with unmet freight at port (0 = none yesterday).
+func unmet_run(port: int) -> int:
+	return int(pu_run.get(port, 0))
+
+## The day close's unmet tally: a port with unmet slots today extends its run, every other port's run ends.
+func _unmet_close() -> void:
+	if pu_today.is_empty() and pu_run.is_empty():
+		return
+	var nr := {}
+	for p in pu_today:
+		nr[int(p)] = int(pu_run.get(p, 0)) + 1
+	pu_run = nr
+	pu_today = {}
+
+## v023-freight4: transport tells the economy how many of a linked line's crew are hired (0 included: nobody yet).
+func crew_set(ln: int, heads: int) -> void:
+	if ln < 0 or ln >= ln_on.size() or ln_on[ln] == 0:
+		return
+	ln_hand[ln] = maxi(0, heads)
+
+## Hired crew on line ln (-1 = not a citizens crew line: the abstract DE.FV_CREW is paid).
+func crew_of(ln: int) -> int:
+	return int(ln_hand.get(ln, -1))
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -751,6 +815,9 @@ func from_dict(d: Dictionary) -> void:
 		set(f, F.pack(d.get(f, [])))
 	if ln_legs.size() < ln_co.size():
 		ln_legs.resize(ln_co.size())          # a round-2 save: no legs counted yet (resize zero-fills)
+	ln_hand = _unflat(d.get("hand", []))
+	pu_today = _unflat(d.get("pu", []))
+	pu_run = _unflat(d.get("ps", []))
 
 func snapshot_part() -> Dictionary:
 	if pristine():

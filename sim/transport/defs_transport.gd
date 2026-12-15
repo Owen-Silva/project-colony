@@ -112,6 +112,23 @@ static func slot_cap(kind: int) -> int:
 static func crew_of(kind: int) -> int:
 	return int(vdef(kind).get("crew", 0))
 
+# v023-freight4: a freight vessel's crew are real jobs in a chartered citizens town (host_colony.fr_crew). The vessel
+# sails only with all of them hired. Same numbers as VESSELS "crew" and DE.FV_CREW (barge, ship, plane).
+const CREW_BARGE := 1
+const CREW_SHIP := 3
+const CREW_PLANE := 2
+
+## Crew a freight vessel of this kind needs before it sails (0 = not a freight vessel: no crew jobs).
+static func freight_crew(kind: int) -> int:
+	match kind:
+		V_BARGE:
+			return CREW_BARGE
+		V_SHIP:
+			return CREW_SHIP
+		V_CARGO_PLANE:
+			return CREW_PLANE
+	return 0
+
 ## Fuel one trip of `tiles` burns for this kind: 1 per fuel_tiles, rounded up (0 for a 0-tile trip).
 static func trip_fuel(kind: int, tiles: int) -> int:
 	var per := int(vdef(kind).get("fuel_tiles", 0))
