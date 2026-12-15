@@ -2558,31 +2558,40 @@ func _console_cmds() -> void:
 	# again by the tick the gift ran, so "min(7, room)" expected 0 and got 7). Take logs out till 40+ is free, then
 	# the gift must be exactly +7.
 	# r(v023-outglue2) 1920: the grown town moves iron too (14 -> 15 with room 0 after 4 tries; then 14 -> 14 after
-	# the sim said "Gave 7 iron"). The gift is judged by the sim's own console line (a new "Gave 7 iron" line: exact,
-	# haulers can't fake it). The stock must rise by exactly 7 unless a control window of 2.5 s just before or
-	# just after showed the town moving iron on its own, or in a citizens world (r3 1920: "Gave 7 iron" with control 0
-	# and the stock still 14: households / site haulers take new goods as they land), where it is reported, not judged.
-	# The line is exact: Sim prints deposit_goods' return, which is what went into stock.
+	# a "Gave 7 iron" line). That line was the console's own reply, typed before the sim ran: it claimed 7 whatever
+	# the sim gave. polish2: the console now replies "Asked to give 7 iron"; the only "Gave 7 iron." line is the sim's
+	# (it prints deposit_goods' return, what went into stock: "Gave 3 iron (storage full)." when less fit).
+	# The stock must rise by exactly 7 whenever the 2.5 s control windows just before and just after show no iron
+	# movement, citizens world or not; only when a control moved is the stock reported, not judged (the line still
+	# must say 7). Room is freed again after the control window (other goods only, never iron), so it is there when
+	# the gift lands.
 	var ri: int = Defs.Res.IRON
 	await _free_room(s, ri, 40)
-	var room_i: int = int(s.colony.room_for(ri))
 	var c0: int = int(s.colony.stock[ri])
 	var tc0 := Time.get_ticks_msec()
 	await qa.wait(2.5)
+	var ir_end: int = int(s.colony.stock[ri])
+	var control: int = absi(ir_end - c0)
+	await _free_room(s, ri, 40)
+	var room_i: int = int(s.colony.room_for(ri))
 	var ir0: int = int(s.colony.stock[ri])
-	var control: int = absi(ir0 - c0)
-	var gave0: int = _con_count("Gave 7 iron")
+	control += absi(ir0 - ir_end)      # (none expected: _free_room never touches iron)
+	var gave0: int = _con_count("Gave 7 iron.")
+	var asked0: int = _con_count("Asked to give 7 iron")
 	var tg0 := Time.get_ticks_msec()
 	typed = await _con("/give iron 7")
-	var gave1: int = _con_count("Gave 7 iron")
+	var gave1: int = _con_count("Gave 7 iron.")
+	var asked1: int = _con_count("Asked to give 7 iron")
 	var delta: int = int(s.colony.stock[ri]) - ir0
 	var p0: int = int(s.colony.stock[ri])
 	await qa.wait(2.5)
 	control += absi(int(s.colony.stock[ri]) - p0)   # and a window after: the town moving iron on either side
-	check("T, typed", "/give iron 7", "a new 'Gave 7 iron' line, iron %d -> %d (exact unless the control moved; room %d)" % [ir0, ir0 + 7, room_i],
-		"typed '%s' gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed, gave1 > gave0,
-			p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
-		gave1 > gave0 and (delta == 7 or control != 0 or s.colony.cit != null))
+	var judged: bool = control == 0
+	check("T, typed", "/give iron 7", "reply 'Asked to give 7 iron', a new sim line 'Gave 7 iron.', iron %d -> %d (%s; room %d)" % [
+			ir0, ir0 + 7, "exact: control windows still" if judged else "reported: the town moved iron in a control window", room_i],
+		"typed '%s' asked line %s gave line %s iron %d (delta %d, control %d in %d ms + 2.5 s after, citizens %s) last '%s'" % [typed,
+			asked1 > asked0, gave1 > gave0, p0, delta, control, tg0 - tc0, s.colony.cit != null, _log_tail()],
+		asked1 > asked0 and gave1 > gave0 and (delta == 7 or not judged))
 	var h0 := _hero_tile()
 	# A free target tile: /tp lands on the nearest free tile, so a target inside the grown town (r2 1920: buildings)
 	# landed 4 tiles off. On free ground the hero must land exactly on it.

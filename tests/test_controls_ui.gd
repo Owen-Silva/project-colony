@@ -94,6 +94,14 @@ func test_console_parse_every_command(t) -> void:
 		var r: Dictionary = Console.parse(c[0], 7, 99)
 		t.check(r.cmd is Dictionary and same(r.cmd, c[1]), "parse '%s' -> %s (got %s)" % [c[0], c[1], r.cmd])
 		t.check(not bool(r.error), "parse '%s' is not an error" % c[0])
+	# polish2: a cheat's reply comes before the sim runs it, so it never claims the result (the sim's event does):
+	# /give gives only what fits, /tp lands on the nearest free tile, /spawn places only where there is room.
+	for c2 in [["/give iron 7", "Asked to give 7 iron"], ["/tp 10 20", "Teleporting to 10, 20"], ["/spawn grazer 3", "Asked to spawn 3 grazer"],
+			["/instant on", "Turning instant build on"]]:
+		var r2: Dictionary = Console.parse(c2[0], 7, 99)
+		t.check(String(r2.reply) == c2[1], "'%s' replies '%s' (got '%s')" % [c2[0], c2[1], r2.reply])
+		t.check(not String(r2.reply).begins_with("Gave") and not String(r2.reply).begins_with("Spawned")
+			and not String(r2.reply).begins_with("Teleported"), "'%s' reply claims no result" % c2[0])
 	# the Contract builder makes the very same shape
 	t.check(same(Console.parse("/speed 2", 3, 0).cmd, Contract.cheat(3, "speed", [2])), "parse matches Contract.cheat")
 
