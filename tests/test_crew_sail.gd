@@ -290,15 +290,16 @@ func test_crewsail_mainland_site_in_island_claim_walked(t) -> void:
 	c.debug_complete(ob)                 # the outpost is not under test here: the shore site is
 	# Mainland shore south of the water box, joined to home by land across the home river's south end.
 	TH.paint(s.world, h.x + 5, h.y + 31, h.x + 92, h.y + 44, T.GRASS)
+	TH.paint(s.world, h.x + 70, h.y + 38, h.x + 84, h.y + 40, T.FOREST)   # trees for the woodcutter (rule 4: a gatherer)
 	c._reach_memo.clear()
 	s.player(0).explore.reveal_disc(s.world, Defs.wrap_x(h.x + 77), h.y + 36, 14)
 	for r in [Defs.Res.LOGS, Defs.Res.STONE]:
 		c.stock[r] = maxi(int(c.stock[r]), 120)
 	var sx := h.x + 76
 	var sy := h.y + 32
-	var err: String = c.placement_error("house", sx, sy)
-	var hb: int = c.place("house", sx, sy)
-	t.check(hb > 0, "house placed on the mainland shore inside the island claim: '%s'" % err)
+	var err: String = c.placement_error("woodcutter", sx, sy)
+	var hb: int = c.place("woodcutter", sx, sy)
+	t.check(hb > 0, "woodcutter placed on the mainland shore inside the island claim: '%s'" % err)
 	if hb <= 0:
 		return
 	var hbb = c.building(hb)
@@ -317,7 +318,7 @@ func test_crewsail_mainland_site_in_island_claim_walked(t) -> void:
 		if b != null and bool(b.done):
 			built = true
 			break
-	t.check(built, "the shore house is built by walking crews within 30000 ticks (trips %d)" % c.crew_trips)
+	t.check(built, "the shore woodcutter is built by walking crews within 30000 ticks (trips %d)" % c.crew_trips)
 	t.check(ferried == 0, "nobody sailed to the island for the shore site (%d samples)" % ferried)
 	t.check(_dry(c), "nobody on water off a boat")
 
