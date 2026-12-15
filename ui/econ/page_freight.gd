@@ -150,7 +150,7 @@ func _build_price(col: VBoxContainer) -> void:
 	price_label = EUI.cell(row, "", 138)
 	price_label.name = "FreightPrice"
 	price_label.mouse_filter = Control.MOUSE_FILTER_PASS
-	price_label.tooltip_text = "The national freight price for one slot (%d crates) on a boat or plane, before any cap." % DE.FREIGHT_SLOT
+	price_label.tooltip_text = "The national freight price for one slot (%d crates) on a boat or plane. A cap holds it down at the cap." % DE.FREIGHT_SLOT
 	trend_arrow = Overview.Arrow.new()
 	row.add_child(trend_arrow)
 	trend_label = EUI.cell(row, "", 40, true)
@@ -247,8 +247,8 @@ func _cap_text() -> Array:
 		return ["No cap", EUI.MUTED, "Lines charge up to the national price."]
 	if bool(fr.get("binding", false)):
 		return ["Binding", EUI.BAD, "The cap is under some lines' cost: those lines take no new bookings (see Status)."]
-	if cap_cur < _nat(snap):
-		return ["Holds the price", P.BRASS[1], "New bookings pay at most the cap, under the national price; every line still covers its cost."]
+	if cap_cur <= _nat(snap):   # the sim clamps the price down to the cap at each day close, so "at the cap" = held
+		return ["Holds the price", P.BRASS[1], "The national price is held down at the cap; every line still covers its cost."]
 	return ["Not binding", EUI.MUTED, "The national price is under the cap."]
 
 func _mark_cap() -> void:
@@ -381,6 +381,8 @@ func _update_carriers(fr: Dictionary) -> void:
 		cl[1].tooltip_text = "The family that owns it%s." % ("" if gen <= 0 else ("; run by its %s generation" % _ord(gen + 1)))
 		cl[2].text = EUI.num(int(f[0])) if on else "-"
 		cl[3].text = EUI.num(int(f[1])) if on else "-"
+		cl[2].tooltip_text = "Vessels in service."
+		cl[3].tooltip_text = "Slots its vessels carry a day."
 		cl[4].text = _bare(money(int(f[2]))) if on and int(f[2]) > 0 else "-"
 		cl[4].tooltip_text = "Its lowest price a slot for a new booking (a carrier adds its margin to its cost, never above the national price or the cap)."
 		var pl := int(c.get("pl_day", 0))
@@ -426,11 +428,14 @@ func _update_lines(fr: Dictionary) -> void:
 		cl[0].text = "%d. %s" % [int(d.id) + 1, VESSEL_NAMES.get(kind, kind.capitalize())]
 		cl[0].tooltip_text = "Its full cost: %s a slot (crew, fuel, dues, wear at its full schedule)." % money(int(ln.get("unit", 0)))
 		cl[1].text = "The town" if co < 0 else String(names.get(co, "Carrier %d" % co))
+		cl[1].tooltip_text = ("A town line: the treasury runs it and is paid on delivery." if co < 0
+			else "Run by %s, a family company." % String(cl[1].text))
 		cl[2].text = "%s/%s" % [EUI.num(int(ln.get("sold", 0))), EUI.num(slots)] if on else "-"
 		cl[2].tooltip_text = "Slots sold today out of the %s it carries a day." % EUI.num(slots)
 		cl[3].text = _bare(money(int(ln.get("quote", 0)))) if on else "-"
 		cl[3].tooltip_text = "Its price a slot for a new booking."
 		cl[4].text = String(WHY_TEXT[why_i])
+		cl[4].tooltip_text = String(WHY_TEXT[why_i]) + "."
 		cl[4].add_theme_color_override(&"font_color", EUI.GOOD if why_i == 0 else (EUI.MUTED if why_i == 4 else EUI.BAD))
 		var b: Button = d.btn
 		b.name = "Sell_%d" % int(d.id)
