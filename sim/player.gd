@@ -1123,7 +1123,8 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, c
 ## a chunk's mildness table (SPREAD_W_MILD). "First time" is the search's own `seen` set (saved), never World's or
 ## Player's caches (those differ between machines), so every machine stops at the same tile on the same tick.
 ## A sea flood and the coast-node table are indivisible and heavy (up to ~25 ms each on CI): each runs alone as the
-## first work of a step and spends the rest of it (_ls_heavy), so the worst step is about the largest of them.
+## first new work of a step and spends the rest of it (_ls_heavy; one it stopped is owed to the next step, ls.hv),
+## so the worst step is about the largest of them.
 ## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
 ## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
 ## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
