@@ -947,6 +947,19 @@ func _depart(sim, v: Dictionary, l: Dictionary, now: int) -> void:
 	# fuel). Then a linked vessel books its load with the freight economy; it sails only once both are settled.
 	var e = _fr_econ(sim, int(v.pid))
 	var ln := _fr_line(e, v, l)
+	# v023-freight4: in a chartered citizens town a linked vessel's crew are real people (host_colony.fr_crew): short
+	# of them it waits at its berth ("Waiting for crew: 1 of 3"), and the goods in its hold are unmet freight demand.
+	if ln >= 0:
+		var host = _fr_host(sim, int(v.pid))
+		var need := DT.freight_crew(int(v.kind))
+		if host != null and need > 0:
+			var hp: Dictionary = ports.get(int(v.home), {})
+			var have: int = host.fr_crew(int(v.id), need, int(hp.get("bid", 0)))
+			e.freight.crew_set(ln, have)
+			if have < need:
+				_fr_wait(v, Lines.R_NO_CREW, now)
+				_fr_unmet(sim, e, v, now)            # after the wait: v counts as a crew-short vessel at its port
+				return
 	var f := 0
 	if bool(DT.vdef(int(v.kind)).get("air", false)):
 		# Fuel always comes from the owner's home colony stock, also for an airport in an outpost claim (outposts store no fuel).
@@ -1019,23 +1032,127 @@ func _fr_line(e, v: Dictionary, l: Dictionary) -> int:
 		if fl >= 0 and fl < e.freight.ln_on.size() and e.freight.ln_on[fl] == 1:
 			return fl
 		v.erase("fl")                                # retired by the economy: a fresh line below
-	var fk := -1
-	match int(v.kind):
-		DT.V_BARGE:
-			fk = 0
-		DT.V_SHIP:
-			fk = 1
-		DT.V_CARGO_PLANE:
-			fk = 2
+	var fk := _fr_kind(int(v.kind))
 	if fk < 0:
 		return -1
-	var kind := int(v.kind)
-	var round_trip := 2 * (int(l.len) * int(DT.vdef(kind).get("tpt", 10)) + Vessel.load_ticks(Vessel.cap_of(v)))
-	var legs := clampi(2 * Defs.DAY_TICKS / maxi(1, round_trip), 1, 48)
-	var ln: int = e.freight.add_line(-1, fk, legs, int(l.len), true, int(l.id))
+	var ln: int = e.freight.add_line(-1, fk, _fr_legs(v, l), int(l.len), true, int(l.id))
 	if ln >= 0:
 		v["fl"] = ln
 	return ln
+
+## v023-freight4: player pid's citizens host when the town has citizens (c.cit set), else null (crew stay abstract).
+func _fr_host(sim, pid: int):
+	var c = Cargo.col(sim, pid)
+	if c == null or c.get("cit") == null or c.get("cit_host") == null or not c.cit_host.has_method("fr_crew"):
+		return null
+	return c.cit_host
+
+## v023-freight4: a vessel that cannot sail for want of crew: the slots its hold needs are unmet demand, once a day
+## per vessel (v.uw = the day last counted; saved). The freight economy also counts them at the home port.
+func _fr_unmet(sim, e, v: Dictionary, now: int) -> void:
+	var u := Vessel.hold_units(v)
+	if u <= 0:
+		return
+	var d := now / Defs.DAY_TICKS
+	if int(v.get("uw", -1)) == d:
+		return
+	v["uw"] = d
+	var sl := Vessel.slots_for(u)
+	e.market.freight_want(sl, DE.CAT_GOV)
+	e.freight.port_unmet(int(v.home), sl)
+	_fr_found(sim, e, v)
+
+## v023-freight4 Job B: a family founds a freight company at v's home port when the economy says the port may
+## (freight.found_ok: 3 day closes of unmet freight, the price pays the route, the caps). The company buys a real
+## vessel the way the player does (a berth free, the vessel's goods: what the town store has is sold to it, the rest
+## bought abroad, all at the national price) and puts it on the busiest unmet route at the port (the line with the
+## most goods waiting for crew; ties: lowest line id). Runs inside the tick, fixed order: lockstep-safe.
+func _fr_found(sim, e, v: Dictionary) -> void:
+	var port := int(v.home)
+	if not ports.has(port) or not e.freight.found_ok(port, int(v.get("fl", -1))):
+		return
+	var per := {}
+	for id in _sorted(vessels):
+		var w: Dictionary = vessels[id]
+		if int(w.pid) == int(v.pid) and int(w.home) == port and int(w.st) == Vessel.ST_SLEEPING \
+				and int(w.wait) == Lines.R_NO_CREW:
+			per[int(w.line)] = int(per.get(int(w.line), 0)) + Vessel.hold_units(w)
+	var best := -1
+	var bu := 0
+	for lid in _sorted(per):
+		if int(per[lid]) > bu and lines.has(lid):
+			bu = int(per[lid])
+			best = int(lid)
+	if best < 0 or _based_at(port) + 1 > int(ports[port].berths):
+		return
+	var l: Dictionary = lines[best]
+	var kind := int(l.v)
+	var fk := _fr_kind(kind)
+	if fk < 0:
+		return
+	var cost: Array = DT.vdef(kind).get("cost", [])
+	var price: int = e.freight.vessel_price(cost)
+	var c: int = e.freight.found_at(port, int(ports[port].kind), fk, e.freight.found_need(fk, price))
+	if c < 0:
+		return
+	var col = Cargo.col(sim, int(v.pid))
+	var town_m := 0
+	for it in cost:
+		var r := int(it[0])
+		var got := 0
+		if col != null:
+			got = int(col.withdraw(r, mini(int(it[1]), Cargo.stock_free(col, r))))
+		town_m += got * int(e.freight.goods_price(r))
+	e.freight.pay_vessel(c, town_m, price - town_m)
+	var nv := _spawn(sim, l, port)
+	var ln: int = e.freight.add_line(c, fk, _fr_legs(nv, l), int(l.len), true, int(l.id), price)
+	if ln >= 0:
+		nv["fl"] = ln
+	version += 1
+
+## The freight economy's vessel kind for transport kind (barge 0, ship 1, plane 2; -1 = not a freight vessel).
+static func _fr_kind(kind: int) -> int:
+	match kind:
+		DT.V_BARGE:
+			return 0
+		DT.V_SHIP:
+			return 1
+		DT.V_CARGO_PLANE:
+			return 2
+	return -1
+
+## Legs a day vessel v sails on line l (the freight line's schedule).
+static func _fr_legs(v: Dictionary, l: Dictionary) -> int:
+	var kind := int(v.kind)
+	var round_trip := 2 * (int(l.len) * int(DT.vdef(kind).get("tpt", 10)) + Vessel.load_ticks(Vessel.cap_of(v)))
+	return clampi(2 * Defs.DAY_TICKS / maxi(1, round_trip), 1, 48)
+
+## v023-freight4: the line a docked vessel's wait shows on the lines panel ("" = not waiting on its own): for now
+## only the crew wait, with the live count.
+func wait_text(sim, v: Dictionary) -> String:
+	if int(v.st) != Vessel.ST_SLEEPING or int(v.wait) != Lines.R_NO_CREW:
+		return ""
+	var host = _fr_host(sim, int(v.pid))
+	var have: int = host.fr_crew_count(int(v.id)) if host != null else 0
+	return Lines.crew_text(have, DT.freight_crew(int(v.kind)))
+
+## v023-freight4: the crew jobs of player pid's freight vessels, for the jobs board: [{v, kind, port, have, need}],
+## ascending vessel id. Only linked vessels of a citizens town have crew jobs.
+func crew_rows(sim, pid: int) -> Array:
+	var out: Array = []
+	var host = _fr_host(sim, pid)
+	if host == null:
+		return out
+	for id in _sorted(vessels):
+		var v: Dictionary = vessels[id]
+		if int(v.pid) != pid or not v.has("fl"):
+			continue
+		var need := DT.freight_crew(int(v.kind))
+		if need <= 0:
+			continue
+		out.append({"v": int(v.id), "kind": int(v.kind), "port": int(v.home), "have": host.fr_crew_count(int(v.id)),
+			"need": need})
+	return out
 
 func _fr_wait(v: Dictionary, why: int, now: int) -> void:
 	v.st = Vessel.ST_SLEEPING
@@ -1083,10 +1200,14 @@ func _fr_cancel(sim, v: Dictionary) -> void:
 	for id in ids:
 		e.freight.cancel(int(id))
 
-## The vessel leaves service (lost, or its line gone): its freight line retires with it.
+## The vessel leaves service (lost, or its line gone): its freight line retires with it (v023-freight4: and its
+## crew are free again).
 func _fr_retire(sim, v: Dictionary) -> void:
 	if not v.has("fl"):
 		return
+	var host = _fr_host(sim, int(v.pid))
+	if host != null:
+		host.fr_crew(int(v.id), 0, 0)
 	var e = _fr_econ(sim, int(v.pid))
 	if e != null:
 		e.freight.retire_line(int(v.fl))
@@ -1178,6 +1299,9 @@ func canonical() -> Array:
 			a.append(-2)                              # v023-freight1: a booked manifest (never in old worlds)
 			a.append((v.mf as Array).size())
 			a.append_array(v.mf)
+		if v.has("uw"):
+			a.append(-3)                              # v023-freight4: the day a crew wait last counted (never in old worlds)
+			a.append(int(v.uw))
 		if v.has("fl"):
 			a.append_array([-4, int(v.fl)])           # v023-freight3: its freight line (only in chartered towns)
 	for r in arrivals:
@@ -1253,6 +1377,8 @@ func to_dict() -> Dictionary:
 			vs[vs.size() - 1]["mf"] = (v.mf as Array).duplicate()   # v023-freight1: absent when empty (old shape)
 		if v.has("fl"):
 			vs[vs.size() - 1]["fl"] = v.fl          # v023-freight3: absent until linked (old shape)
+		if v.has("uw"):
+			vs[vs.size() - 1]["uw"] = v.uw          # v023-freight4: absent until a crew wait counted unmet demand
 	var ar: Array = []
 	for r in arrivals:
 		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
@@ -1300,6 +1426,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 			vessels[id]["mf"] = mf
 		if v.has("fl") and int(v.fl) >= 0:
 			vessels[id]["fl"] = int(v.fl)
+		if v.has("uw"):
+			vessels[id]["uw"] = int(v.uw)
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)

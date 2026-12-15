@@ -847,6 +847,8 @@ func _send_move_intent() -> void:
 			g = "sneak"
 		elif m != Vector2i.ZERO and (_key(KEY_CTRL) or _sprint_latched):
 			g = "sprint"
+		if m == Vector2i.ZERO:
+			m = _chase_step()
 	gait = g
 	if m != _sent_move or g != _sent_gait:
 		_sent_move = m
@@ -854,6 +856,32 @@ func _send_move_intent() -> void:
 		var c: Dictionary = Commands.move(sim.tick, m.x, m.y)
 		c["gait"] = g                           # sim reads it once lane/stage2 lands sprint/sneak (ignored before)
 		_enq(c)
+
+## v023-rclick: holding left on a creature chases it (the usual action-RPG / RTS hold-attack): with no movement
+## key down, the hero steps toward the creature he clicked until it is inside his swing reach, then stands and
+## swings. Sent as the same move command WASD sends (one per change, through the command queue), so it is
+## deterministic and lockstep-safe and needs no sim change. A key always wins; the chase ends on release, when the
+## creature dies or is gone, when the hero is down, or once it is more than CHASE_MAX_TILES away (it got away).
+## r(polish2 49494338300) 1920: a fleeing grazer left the 1.5-tile reach a few ticks after each QA /tp and the
+## hero stood still swinging at air (the swing's cooldown runs even on a miss), hp 20 -> 20 in 8 s.
+const CHASE_MAX_TILES := 12
+
+func _chase_step() -> Vector2i:
+	if not (_left_held and _left_mode == "attack") or _attack_click_id == 0 or MeView.hero_down(sim, me) > 0:
+		return Vector2i.ZERO
+	var c = sim.creatures.by_id(_attack_click_id)
+	if c == null:
+		return Vector2i.ZERO
+	var dx: int = Defs.wrap_delta_sub(int(c.x), MeView.hero_x(sim, me))
+	var dy: int = int(c.y) - MeView.hero_y(sim, me)
+	var d: int = maxi(absi(dx), absi(dy))     # Creatures.in_reach's metric (Chebyshev, SUB)
+	if d > CHASE_MAX_TILES * Defs.SUB:
+		return Vector2i.ZERO
+	var near: int = Defs.HERO_ATTACK_REACH - Defs.SUB / 2   # close in half a tile inside reach (it keeps moving)
+	if d <= near:
+		return Vector2i.ZERO
+	var dead: int = Defs.SUB / 4                  # no zig-zag on an axis that is already lined up
+	return Vector2i(signi(dx) if absi(dx) > dead else 0, signi(dy) if absi(dy) > dead else 0)
 
 ## Hold left: on a creature = attack it, on your building = take it down, else swing at the nearest.
 func _send_attack_intent() -> void:

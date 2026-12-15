@@ -262,3 +262,107 @@ func test_landing_perf_biome_only_world(t) -> void:
 	t.check(w.gen_count == g0, "mapped_chunk_only generates no terrain either")
 	t.check(g1 == g0, "biome_chunk_only generates no terrain (gen_count %d -> %d)" % [g0, g1])
 	t.check(bad == 0, "biome_chunk_only == biome_chunk on %d chunks (%d differ)" % [pts.size(), bad])
+
+## v0.2.3 JOINSITE: _land_site's fast forms equal Sim's tests: _clear3t == sim._clear3 (seam, poles, buildings),
+## _open_ctx == sim._open_land (answer and the closed pocket's tiles in `bad`), also when its pick cache answers.
+func test_landing_perf_joinsite_fast_tests_exact(t) -> void:
+	var bad := 0
+	var bad_c := 0
+	var n_open := 0
+	var n_closed := 0
+	for sd: int in [1, 2, 5]:
+		var s = _sim(2, sd)
+		var h: Vector2i = s.players[0].colony.home
+		var ctx := Player._land_ctx_new()
+		var tch: Dictionary = ctx["t"]
+		for i in 1500:
+			var x: int = posmod(h.x + (i * 7919) % 5000 - 2500, Defs.WORLD_W)
+			var y: int = h.y + (i * 104729) % 3000 - 1500
+			if i % 50 == 0:
+				y = [0, 1, Defs.WORLD_H - 2, Defs.WORLD_H - 1, -1][(i / 50) % 5]
+			if i % 37 == 0:
+				x = [0, Defs.WORLD_W - 1, 31, 32][(i / 37) % 4]
+			if i >= 900:   # anywhere on the map: islands and valleys (closed pockets)
+				x = (i * 104723) % Defs.WORLD_W
+				y = 400 + (i * 7907) % (Defs.WORLD_H - 800)
+			if i < 40:   # round the home: building footprints (World.blocked)
+				x = posmod(h.x + i % 7 - 3, Defs.WORLD_W)
+				y = h.y + i / 7 - 3
+			var want: bool = s._clear3(x, y)
+			if Player._clear3t(s.world, tch, x, y) != want:
+				bad_c += 1
+			if want and (i % 5 == 0 or i >= 900):
+				var b1 := {}
+				var b2 := {}
+				var b3 := {}
+				var o1: bool = s._open_land(x, y, b1)
+				var o2: bool = Player._open_ctx(s.world, ctx, x, y, b2)
+				var o3: bool = Player._open_ctx(s.world, ctx, x, y, b3)   # the second answer comes from the cache
+				if o1 != o2 or o1 != o3 or b1.size() != b2.size() or b1.size() != b3.size():
+					bad += 1
+				else:
+					for k in b1:
+						if not b2.has(k) or not b3.has(k):
+							bad += 1
+							break
+				if o1:
+					n_open += 1
+				else:
+					n_closed += 1
+				if o1 and i % 100 == 0:   # the same spot walled in (World.blocked ring): a closed pocket
+					var ring: Array = []
+					for d in range(-6, 7):
+						for e: Vector2i in [Vector2i(d, -6), Vector2i(d, 6), Vector2i(-6, d), Vector2i(6, d)]:
+							var rk := Defs.tkey(x + e.x, y + e.y)
+							if not s.world.blocked.has(rk):
+								s.world.blocked[rk] = 1
+								ring.append(rk)
+					var c2 := Player._land_ctx_new()
+					var w1 := {}
+					var w2 := {}
+					var w3 := {}
+					var p1: bool = s._open_land(x, y, w1)
+					var p2: bool = Player._open_ctx(s.world, c2, x, y, w2)
+					var p3: bool = Player._open_ctx(s.world, c2, x, y, w3)
+					if p1 != p2 or p1 != p3 or w1.size() != w2.size() or w1.size() != w3.size():
+						bad += 1
+					else:
+						for k in w1:
+							if not w2.has(k) or not w3.has(k):
+								bad += 1
+								break
+					if not p1:
+						n_closed += 1
+					for rk in ring:
+						s.world.blocked.erase(rk)
+	t.check(bad_c == 0, "_clear3t == sim._clear3 (%d differ)" % bad_c)
+	t.check(n_closed > 0, "closed pockets sampled (%d)" % n_closed)
+	t.check(bad == 0 and n_open > 0, "_open_ctx == sim._open_land (%d differ; %d open, %d closed)" % [bad, n_open, n_closed])
+
+## JOINSITE: _mild_settle's bounds give _land_site the exact count's decision (pass / skip / flood) for every fb_n,
+## from an empty mild cache, and always bracket the exact count.
+func test_landing_perf_joinsite_settle_exact(t) -> void:
+	var r: int = Defs.LANDING_TEMPERATE_RADIUS
+	var bad := 0
+	var loose := 0
+	for sd: int in [1, 3, 6]:
+		var s = _sim(2, sd)
+		var h: Vector2i = s.players[0].colony.home
+		for i in 24:
+			var x: int = h.x + (i * 7919) % 9000 - 4500
+			var y: int = clampi(h.y + (i * 104729) % 5000 - 2500, -20, Defs.WORLD_H + 20)
+			var n: int = Player._mild_count(s.world, x, y, r)
+			for fb_n: int in [-1, n - 1, n, n + 1, 9000]:
+				Player._mild_chunks.clear()
+				Player._mild_bind(s.world)
+				var b: Vector2i = Player._mild_settle(s, s.world, x, y, fb_n)
+				if b.x > n or b.y < n:
+					bad += 1
+					continue
+				if b.x != b.y:
+					loose += 1
+				var want := 0 if Sim.land_share_ok(n) else (1 if n <= fb_n else 2)
+				var got := 0 if Sim.land_share_ok(b.x) else (1 if b.y <= fb_n else 2)
+				if got != want or (got == 2 and b.x <= fb_n):
+					bad += 1
+	t.check(bad == 0, "_mild_settle decides as the exact count (%d wrong; %d settled loose)" % [bad, loose])

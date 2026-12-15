@@ -53,6 +53,8 @@ func _initialize() -> void:
 			cap_s = a.substr(6).to_float()
 	if not out.is_absolute_path():
 		out = ProjectSettings.globalize_path("res://").path_join(out)
+	if OS.get_environment("QA_SPREAD_BUDGET") != "":   # JOINSPREAD shots: every machine the same (lockstep), a slower landing
+		load("res://sim/player.gd").spread_budget = int(OS.get_environment("QA_SPREAD_BUDGET"))
 	bus = out.path_join("bus")
 	DirAccess.make_dir_recursive_absolute(bus)
 	DirAccess.make_dir_recursive_absolute(out.path_join("shots"))
@@ -109,6 +111,58 @@ func shot(name: String) -> void:
 	await qa.frames(3)
 	var f: String = await qa.shot("%s_%s" % [role, name])
 	print("MPQA SHOT %s %s" % [role, f])
+
+## JOINSPREAD: a shot at this size and one at 393x852 (the window resized for it, then put back).
+func shot2(name: String) -> void:
+	await shot(name)
+	if DisplayServer.get_name() == "headless":
+		return
+	var was: Vector2i = root.size
+	var was_mode := root.mode
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(393, 852)
+	DisplayServer.window_set_size(Vector2i(393, 852))
+	await qa.frames(8)
+	note("shot2 %s: window %s, viewport %s" % [name, str(root.size), str(root.get_visible_rect().size)])
+	await shot(name + "_393")
+	root.size = was
+	DisplayServer.window_set_size(was)
+	root.mode = was_mode
+	await qa.frames(3)
+
+var _arr_shot := false
+## JOINSPREAD: the joiner's title line while its colony is still on the way in (once).
+func _arrive_check() -> void:
+	if _arr_shot:
+		return
+	var l := qa.node("JoinHint", null, false) as Label
+	if l != null and l.text.contains("place to land"):
+		_arr_shot = true
+		note("arriving: join line '%s' on page %s" % [l.text, title_page()])
+		await shot2("arriving")
+
+## JOINSPREAD: the host's view while a friend's colony is on its way in (once).
+var _jn_seen := 0
+func _jn_frames(jn: int) -> int:
+	_jn_seen = _jn_seen + 1 if jn > 0 else 0
+	return _jn_seen
+
+func _watch_arrival(sec: float) -> void:
+	var t0 := Time.get_ticks_msec()
+	while (Time.get_ticks_msec() - t0) / 1000.0 < sec:
+		await qa.frames(1)
+		var hits := texts_with("on the way")
+		var tst := ""
+		if main != null and main.get("hud") != null:
+			tst = String(main.hud.get("_toast"))
+		var jn := 0
+		if net() != null and net().get("ls") != null and net().ls.sim != null:
+			jn = (net().ls.sim.joining as Array).size()
+		if not hits.is_empty() or tst.contains("on the way") or (jn > 0 and _jn_frames(jn) >= 3):
+			note("host sees: %s (toast '%s', toast shown %s, joining %d)" % [str(hits), tst,
+					str(main.hud.toast_box.is_visible_in_tree()) if main.get("hud") != null else "?", jn])
+			await shot2("friend_on_the_way")
+			return
 
 func flag(name: String, value := "1") -> void:
 	var f := FileAccess.open(bus.path_join(name), FileAccess.WRITE)
@@ -259,6 +313,7 @@ func ui_join(code: String, sec := 40.0) -> String:
 	var saw_session := false
 	while (Time.get_ticks_msec() - t0) / 1000.0 < sec:
 		await qa.frames(1)
+		await _arrive_check()
 		if main.playing:
 			return "playing"
 		if title_page() == "names":
@@ -282,6 +337,7 @@ func names_continue(name: String, civ := "") -> String:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 30000:
 		await qa.frames(1)
+		await _arrive_check()
 		if main.playing:
 			return "playing"
 		if ne != null and ne.text != "":
@@ -633,6 +689,7 @@ func _host() -> void:
 		return
 	var ok := false
 	flag("code", code)
+	_watch_arrival(240.0)   # JOINSPREAD (runs beside the join checks)
 	# --- joins
 	var got_all := await wait_flag("cara_in", 240.0) != "" and await wait_flag("bob_in", 30.0) != ""
 	await qa.wait(2.0)
@@ -904,7 +961,9 @@ func _join_new(code: String, name: String) -> bool:
 	var r := await ui_join(code)
 	if r == "names":
 		r = await names_continue(name)
-	var ok := await until(func(): return main.playing, 60.0)
+	var ok := await until(func():
+		_arrive_check()
+		return main.playing, 60.0)
 	check("%s joins with the code" % name, "playing", r, ok)
 	if ok:
 		await qa.wait(2.0)

@@ -40,6 +40,8 @@ const ArmsMarketPanel = preload("res://ui/arms_market_panel.gd")   # v0.2.1 L20:
 const PrivStore = preload("res://sim/citizens/storage.gd")    # lane v022-storage: which kinds are stores
 const Bridges = preload("res://sim/bridges.gd")               # v0.2.2: a bridge's lines and its Upgrade button
 const Commands = preload("res://sim/commands.gd")
+const CrewSail = preload("res://sim/crew_sail.gd")           # v0.2.3 crew boats: how crews reach an island claim
+const DTr = preload("res://sim/transport/defs_transport.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -1450,21 +1452,54 @@ static func alert_line(sim, b: Dictionary) -> String:
 	var why := no_walk_route_line(c, b)
 	return head if why == "" else head + "\n" + why
 
-## v0.2.3 polish2 (item 5): why and what to do, when the reason is that no walk joins the crate to the building
-## (the sim's own test: Colony._cut_off, the one outpost placement and the home rule use, chunk components bounded
-## like Pathfind's search). Builders, workers and porters all live at home and walk out (outposts design rule 7):
-## nobody sails or flies to work yet, so a claim across water stays out of reach until a bridge joins it.
-## "" = there is a walking route (the red line then has some other cause: a wall, a pocket; the head line says it).
-## Claim buildings only: a home-side site with no walk is refused at placement (Colony.place: "colonists can't reach
-## it"), while outposts rule 2 accepts a coastal claim with no land route, so only there does the head line need the
-## why. (Suite run 49490403285: the line on a home-side building made the 1280 panel 80 px taller, over the minimap.)
+## v0.2.3 polish2 (item 5) + crew boats (lane v023-crewsail): why and what to do, when no walk joins the crate to a
+## claim building (the sim's own test: Colony._cut_off, the one outpost placement and the home rule use). Outposts
+## rule 2 accepts a coastal claim with no land route; its crews sail there from a home dock or harbour
+## (sim/crew_sail.gd), so the why is the missing boat route. "" = a walk or a crossing exists (the red line then has
+## some other cause; the head line says it). Claim buildings only: a home-side site with no walk is refused at
+## placement. (Suite run 49490403285: a line on a home-side building made the 1280 panel 80 px taller, over the minimap.)
 static func no_walk_route_line(c, b: Dictionary) -> String:
+	var op := _isle_op(c, b)
+	if op == 0 or not CrewSail.known(c, op).is_empty():
+		return ""
+	return _no_crossing_text(c, op)
+
+## The island outpost a claim building (or the outpost itself) belongs to, when no walk joins it to home; else 0.
+static func _isle_op(c, b: Dictionary) -> int:
 	if c == null or not c.has_method("_cut_off") or not ("w" in b and "h" in b):
+		return 0
+	var op := int(b.id) if String(b.kind) == "outpost" else (int(c.claim_op(b)) if c.has_method("claim_op") else 0)
+	if op == 0 or not c._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h))):
+		return 0
+	return op
+
+static func _no_crossing_text(c, op: int) -> String:
+	if CrewSail.home_ports(c).is_empty():
+		return "Crews can't get here: build a dock at home with a water route to this coast."
+	var ob = c.building(op)
+	var xg = ob.get("xg") if ob != null else null
+	if xg is Dictionary and xg.has("f"):
+		return "Crews can't get here: no water route from your home dock to this coast."
+	return "Crews will sail here from your home dock."
+
+## v0.2.3 crew boats: the info line on an island claim's panel ("" elsewhere, and while the red line already says
+## why). Read only: the crossing the sim found (CrewSail.known), never a search from the UI.
+static func crew_sail_line(c, b: Dictionary) -> String:
+	var op := _isle_op(c, b)
+	if op == 0:
 		return ""
-	var claim: bool = String(b.kind) == "outpost" or (c.has_method("claim_op") and int(c.claim_op(b)) != 0)
-	if not claim or not c._cut_off(posmod(int(b.x), Defs.WORLD_W), int(b.y), Vector2i(int(b.w), int(b.h))):
-		return ""
-	return "No walking route from home to this outpost's land: crews walk from home, and none sail there yet. Bridge the water between, or claim land they can walk to."
+	var x := CrewSail.known(c, op)
+	if x.is_empty():
+		if c.has_method("building_status") and c.building_status(b) == "unreachable":
+			return ""            # alert_line says it in red
+		return _no_crossing_text(c, op)
+	var nm := "dock"
+	var tr = CrewSail._tr(c)
+	if tr != null:
+		var pr: Dictionary = tr.port(int(x.port))
+		if not pr.is_empty():
+			nm = String(DTr.PORT_NAMES.get(int(pr.kind), "Dock")).to_lower()
+	return "Crews sail from the home %s, about %d s" % [nm, maxi(1, (CrewSail.ticks_of(x) + 29) / 30)]
 
 ## v0.2.2: a finished bridge's lines: its span, what crosses it, its health.
 static func bridge_lines(sim, b: Dictionary) -> Array:
@@ -1514,9 +1549,15 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		lines.append("Idle colonists haul and build.")
 		if b.has("was"):
 			lines.append("Upgrading the %s: it stays open until this is done." % String(Defs.bdef(String(b.was)).name).to_lower())
+		var cs0 := crew_sail_line(c, b)   # v0.2.3 crew boats: an island site's builders sail
+		if cs0 != "":
+			lines.append(cs0)
 		return lines
 	if String(b.kind) == Outposts.KIND:   # v0.2.3 outposts: what waits here for the porters / ports to carry home
 		lines.append_array(outpost_lines(c, b))
+	var cs := crew_sail_line(c, b)        # v0.2.3 crew boats: an island claim's workers / porters sail
+	if cs != "":
+		lines.append(cs)
 	if Defs.is_bridge(String(b.kind)):
 		lines.append_array(bridge_lines(sim, b))
 		return lines

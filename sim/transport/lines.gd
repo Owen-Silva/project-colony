@@ -41,6 +41,11 @@ const R_FREIGHT_CAP := 30       # the freight price cap is under this carrier's 
 const R_FREIGHT_COST := 31      # the freight price is under this carrier's costs (WHY_COST)
 const R_FREIGHT_COVER := 32     # a town line under the cap, and the town does not cover the loss (WHY_COVER)
 const R_FREIGHT_UNPAID := 33    # the town cannot pay the carrier for this load
+const R_NO_CREW := 34           # v023-freight4: a citizens town has not hired this vessel's whole crew yet
+
+## v023-freight4: the honest wait line of a vessel short of crew ("Waiting for crew: 1 of 3").
+static func crew_text(have: int, need: int) -> String:
+	return "Waiting for crew: %d of %d" % [have, need]
 
 const ST_OK := 0
 const ST_BLOCKED := 1
@@ -87,6 +92,8 @@ static func reason_text(code: int, vkind: int = 0) -> String:
 			return "The freight cap is below this town line's costs and the town does not cover the loss"
 		R_FREIGHT_UNPAID:
 			return "The town cannot pay the carrier for this load"
+		R_NO_CREW:
+			return "Waiting for crew: the town has nobody free to hire"
 		R_PORT_FULL:
 			return "Dock full"
 		R_DEST_FULL:

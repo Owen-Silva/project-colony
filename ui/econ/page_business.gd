@@ -66,7 +66,7 @@ const SENT_UPDATES := 4    # a refused or lost order stops showing after this ma
 const TIP_MONEY := ("It pays from its own cash and bank loans; the treasury does not cover it. If it runs out of " +
 	"both and cannot pay its workers for 6 days, it goes bankrupt and closes.")
 
-var view := "public"       # right card: "public" | "sectors"
+var view := "public"       # right card: "public" | "sectors" | "crew" (v023-freight4: freight vessel crews)
 var view_btns := {}
 var side_list: VBoxContainer
 var priv_btns := {}        # public building id -> Privatise Button
@@ -148,7 +148,7 @@ func build() -> void:
 	var rc := EUI.card(bot, Vector2(0, BOTTOM_H))
 	(rc.get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vr := EUI.hbox(rc, 2)
-	for v in [["public", "Public jobs"], ["sectors", "Jobs by sector"]]:
+	for v in [["public", "Public jobs"], ["sectors", "Jobs by sector"], ["crew", "Freight crew"]]:
 		var b := EUI.button(vr, String(v[1]))
 		b.name = "View_" + String(v[0])
 		b.toggle_mode = true
@@ -158,6 +158,7 @@ func build() -> void:
 		view_btns[v[0]] = b
 	view_btns.public.tooltip_text = "Government buildings: the jobs you fund from the treasury. Any of them can be sold."
 	view_btns.sectors.tooltip_text = "Where people work: companies and public jobs, by sector."
+	view_btns.crew.tooltip_text = "Crew jobs on your freight vessels, at each vessel's home port. A vessel sails only with its whole crew."
 	side_list = EUI.scroll(rc, Vector2(0, SIDE_H))
 	_mark_sort()
 	_show_view("public")
@@ -613,8 +614,33 @@ func _side() -> void:
 	priv_btns.clear()
 	if view == "public":
 		_public_list()
+	elif view == "crew":
+		_crew_list()
 	else:
 		_sector_list()
+
+## v023-freight4: the freight crew jobs board: one row per freight vessel (its home port, crew hired of needed, who
+## pays). The town hires idle grown-ups onto a crew when the vessel next tries to sail.
+func _crew_list() -> void:
+	var rows: Array = screen.source.crew_rows() if screen != null and screen.source != null and \
+		screen.source.has_method("crew_rows") else []
+	if rows.is_empty():
+		var l := EUI.note(side_list, "No freight crew jobs yet: they open when a barge, cargo ship or cargo plane runs a line after the charter.")
+		l.clip_text = true
+		return
+	var w = (snap.get("labor", {}) as Dictionary).get("wage", [])
+	for r in rows:
+		var h := EUI.hbox(side_list, 2)
+		h.name = "Crew_%d" % int(r.v)
+		var nl := EUI.cell(h, "%s crew, %s" % [String(r.name), String(r.port)], 150)
+		nl.mouse_filter = Control.MOUSE_FILTER_PASS
+		nl.tooltip_text = ("%s #%d, based at %s. Needs %d crew; paid %s a day each by %s.") % [String(r.name), int(r.v),
+			String(r.port), int(r.need), money(_at(w, 0)), String(r.payer)]
+		var full: bool = int(r.have) >= int(r.need)
+		var jl := EUI.cell(h, "%d of %d hired" % [int(r.have), int(r.need)], 90)
+		jl.mouse_filter = Control.MOUSE_FILTER_PASS
+		jl.add_theme_color_override(&"font_color", P.UI_TEXT if full else EUI.BAD)
+		jl.tooltip_text = "Crew complete: it sails." if full else "Short of crew: it waits at its berth until the town has free hands."
 
 const CREW_NAME := "Camp crew"
 

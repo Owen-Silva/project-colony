@@ -222,6 +222,13 @@ const FREIGHT_MARGIN_BP := 1500         # a private line's markup on its own cos
 const FREIGHT_DIV_BP := 5000            # share of after-tax profit paid to the owning family
 const FREIGHT_RESERVE_DAYS := 5         # days of cash costs a company keeps before it pays a dividend
 const FREIGHT_START_DAYS := 10          # working capital a new company starts with: days of crew wages
+# v023-freight4 Job B: a family founds a freight company at a port with unmet freight (Owen 12-14, "Accept all recs").
+const FREIGHT_FOUND_RUN := 3            # day closes in a row with unmet freight at the port
+const FREIGHT_FOUND_MARGIN_PCT := 115   # the national freight price must be >= 115% of the route's cost floor
+const FREIGHT_FOUND_GAP_DAYS := 10      # at most one founding per port per 10 days
+const FREIGHT_FOUND_MAX := 6            # and 6 per town
+const FREIGHT_FOUND_WAGE_DAYS := 30     # the founder can pay the vessel + 30 days of its crew's wages
+const FREIGHT_GOOD_FALLBACK := 1000     # mills a unit for a vessel good with no market price
 const FREIGHT_FAM_SPEND_BP := 1000      # a family spends this share of its wallet a day (into the owners' households)
 const FREIGHT_LATE_DAYS := 3            # days in a row with unpaid bills before a company is bankrupt
 const FREIGHT_NAT_PREMIUM_BP := 2000    # nationalising pays fair value + 20 %

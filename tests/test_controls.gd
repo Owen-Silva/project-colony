@@ -292,6 +292,57 @@ func scene_test_hold_to_break_timing(t) -> void:
 	t.check(s.hero_gather < 0, "releasing left did not stop gathering")
 	m.queue_free()
 
+## v023-rclick: holding left on a creature chases it. A grazer 5 tiles off on open ground: the press on its body
+## makes it the attack target, the hero walks to it by himself (the cursor stays where it was pressed) and hits
+## it; letting go stops the chase. r(polish2 49494338300) 1920: the hero stood still swinging at air while the
+## grazer fled out of his 1.5-tile reach (hp 20 -> 20 in 8 s).
+func scene_test_hold_attack_chases_the_creature(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	m._process(0.016)
+	var h: Vector2i = s.hero_tile()
+	for dy in range(-12, 13):                       # open ground round the hero (building tiles left alone)
+		for dx in range(-12, 13):
+			var q := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if not s.world.blocked.has(Defs.tkey(q.x, q.y)):
+				s.world.set_tile(q.x, q.y, Defs.Terrain.GRASS)
+	var cr = null
+	for off in [Vector2i(5, 0), Vector2i(-5, 0), Vector2i(0, 5), Vector2i(0, -5)]:
+		var q := Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
+		if not s.world.blocked.has(Defs.tkey(q.x, q.y)):
+			cr = s.creatures.spawn(Defs.Creature.GRAZER, q)
+			break
+	t.check(cr != null, "no free tile for the grazer (test setup)")
+	if cr == null:
+		m.queue_free()
+		return
+	m._process(0.016)
+	var cid: int = int(cr.id)
+	var hp0: int = int(cr.hp)
+	var sp: Vector2 = m.sub_to_screen(int(cr.x), int(cr.y)) + Vector2(0, -10) * m.zoom
+	t.check(m.creature_at(sp) == cid, "the grazer is not under the press point (test setup)")
+	var hx0: int = s.hero_x
+	var hy0: int = s.hero_y
+	m.mouse_override = sp
+	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, sp))
+	t.check(m._left_mode == "attack" and m._attack_click_id == cid, "left on the grazer: mode '%s' target %d" % [m._left_mode, m._attack_click_id])
+	m._process(1.0 / 30.0)
+	t.check(m._sent_move != Vector2i.ZERO, "holding attack on a grazer 5 tiles off sent no move (no chase)")
+	var hit := false
+	for i in 240:                                   # 8 s
+		m._process(1.0 / 30.0)
+		var c = s.creatures.by_id(cid)
+		if c == null or int(c.hp) < hp0:
+			hit = true
+			break
+	var moved: int = maxi(absi(Defs.wrap_delta_sub(s.hero_x, hx0)), absi(s.hero_y - hy0))
+	t.check(hit, "the held attack never hit the grazer in 8 s (hero moved %d SUB)" % moved)
+	t.check(moved >= 2 * Defs.SUB, "the hero did not chase (moved %d SUB)" % moved)
+	m._input(_mouse(MOUSE_BUTTON_LEFT, false, sp))
+	m._process(1.0 / 30.0)
+	t.check(m._sent_move == Vector2i.ZERO and m._attack_click_id == 0, "letting go kept chasing (move %s, target %d)" % [m._sent_move, m._attack_click_id])
+	m.queue_free()
+
 func scene_test_hold_to_deconstruct(t) -> void:
 	var m = _new_main(t)
 	var s = m.sim

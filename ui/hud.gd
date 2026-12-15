@@ -962,7 +962,8 @@ static func roster_sig(list: Array) -> String:
 static func roster_news(seen: Dictionary, list: Array, removed: Dictionary) -> String:
 	return _news_text(roster_events(seen, list, removed))
 
-## The same news as events: [[name, Color, verb], ...] (verb = "joined", "left", "was removed by the host").
+## The same news as events: [[name, Color, verb], ...] (verb = "joined", "left", "was removed by the host";
+## "is on the way: finding a place to land" for a row with "landing": its colony is not in the world yet).
 static func roster_events(seen: Dictionary, list: Array, removed: Dictionary) -> Array:
 	var out: Array = []
 	var now := {}
@@ -977,7 +978,8 @@ static func roster_events(seen: Dictionary, list: Array, removed: Dictionary) ->
 		var was_on := not was.is_empty() and bool(was[1])
 		var banned_now := bool(p.get("banned", false)) and not (not was.is_empty() and bool(was[2]))
 		if on and not was_on:
-			out.append([nm, PlayersPanel.color_of(p), "joined"])
+			# JOINSPREAD: the host's row of a friend whose colony is still finding a place to land (the sim says the same)
+			out.append([nm, PlayersPanel.color_of(p), "is on the way: finding a place to land" if bool(p.get("landing", false)) else "joined"])
 		elif was_on and not on:
 			out.append([nm, PlayersPanel.color_of(p), "was removed by the host" if removed.has(pid) or banned_now else "left"])
 	for pid in seen:

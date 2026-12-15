@@ -902,8 +902,9 @@ func _cmd_diag() -> String:
 func _cam_off_hero() -> int:
 	return Defs.tile_dist(main.screen_to_tile(_center()), _hero_tile())
 
-## polish2: the gatherable tile (a tree / rock the hero could work: hero_step != "", no building) nearest `c`
-## within `reach` tiles (ring by ring), or null.
+## polish2: the tile a right-click order gathers (OrdersRules.gatherable: a tree / rock / boulder / bush / ripe crop,
+## no building) nearest `c` within `reach` tiles (ring by ring), or null. v023-rclick: NOT hero_step != "": that
+## also matches a pile lying on the ground ("take", e.g. the stone a mined boulder leaves), which colonists walk to.
 func _gatherable_near(c: Vector2i, reach: int):
 	var s = main.sim
 	for r in range(0, reach + 1):
@@ -912,7 +913,7 @@ func _gatherable_near(c: Vector2i, reach: int):
 				if maxi(absi(dx), absi(dy)) != r:
 					continue
 				var tt := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
-				if s.hero_step(tt) != "" and main.building_at(tt) == 0:
+				if OrdersRules.gatherable(s.colony, Defs.tkey(tt.x, tt.y)) and main.building_at(tt) == 0:
 					return tt
 	return null
 
@@ -1866,29 +1867,43 @@ func _mouse_actions() -> void:
 		var cid: int = int(cr.id)
 		# Setup: /tp beside the grazer (r2 1366: a fleeing grazer outran the greedy WASD chase, hp never dropped).
 		await _tp_near(Vector2i(int(cr.x) / Defs.SUB, int(cr.y) / Defs.SUB), 1)
+		# v023-rclick: press on the grazer's body (creature_at's own hit point: sprite centre, 10 art px above its
+		# feet; r(polish2 49494338300) 1920 at zoom 0.5 aimed at the feet of a grazer on the move and the hold ran
+		# with no target, creature_at 0), then HOLD: the game chases it (main._chase_step), so no /tp follows it
+		# any more: the hero has to get there himself. A press that lands just off a moving grazer (left mode
+		# not "attack") is let go and pressed again, as a player would.
 		var hit := false
 		var t0: float = qa.real_s()
 		var pressed := false
+		var mode0 := ""
+		var tries := 0
+		var h0: Vector2i = _hero_tile()
 		while qa.real_s() - t0 < 8.0:
 			var c2 = s.creatures.by_id(cid)
 			if c2 == null or int(c2.hp) < hp0:
 				hit = true
 				break
-			var sp: Vector2 = main.sub_to_screen(int(c2.x), int(c2.y))
+			var sp: Vector2 = main.sub_to_screen(int(c2.x), int(c2.y)) + Vector2(0, -10) * main.zoom
 			if not pressed:
 				await qa.press(sp)
 				pressed = true
+				tries += 1
+				mode0 = main._left_mode
+				if mode0 != "attack" and tries < 6:
+					await qa.release()
+					pressed = false
+					continue
 			else:
 				await qa.point(sp)
 			await qa.wait(0.15)
-			var cn = s.creatures.by_id(cid)
-			if cn != null and maxi(absi(Defs.wrap_dx(int(cn.x) / Defs.SUB, _hero_tile().x)), absi(int(cn.y) / Defs.SUB - _hero_tile().y)) > 1:
-				await _tp_near(Vector2i(int(cn.x) / Defs.SUB, int(cn.y) / Defs.SUB), 1)
+		var chased: int = maxi(absi(Defs.wrap_dx(_hero_tile().x, h0.x)), absi(_hero_tile().y - h0.y))
+		var cid_held: int = main._attack_click_id
 		if pressed:
 			await qa.release()
 		var c3 = s.creatures.by_id(cid)
-		check("left click", "left hold on a grazer attacks it", "its hp drops below %d (or it dies) within 8 s" % hp0,
-			"grazer %d hp %s, left_mode was attack, creature_at %d" % [cid, str(c3.hp) if c3 != null else "dead/gone", main._attack_click_id], hit,
+		check("left click", "left hold on a grazer attacks it (and chases it)", "its hp drops below %d (or it dies) within 8 s" % hp0,
+			"grazer %d hp %s, left_mode at the press '%s' (%d press(es)), held target %d, hero moved %d tile(s)" % [cid,
+				str(c3.hp) if c3 != null else "dead/gone", mode0, tries, cid_held, chased], hit,
 			await _shot("attack"))
 	# Right click places the building in hand; right hold + move keeps placing; left hold on a site cancels it.
 	await _setup_cmd("/give logs 200")
@@ -2335,7 +2350,10 @@ func _orders() -> void:
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
 				var tt := Vector2i(posmod(int(an.x) / Defs.SUB + dx, Defs.WORLD_W), int(an.y) / Defs.SUB + dy)
-				if s.hero_step(tt) != "" and main.building_at(tt) == 0 and qa.world_point(tt, 48.0) != null and sel.colonist_at(qa.world_point(tt, 48.0)) == 0:
+				# v023-rclick: what the order gathers (OrdersRules.gatherable), not what the hero could work
+				# (hero_step): r(int 61951dc1, polish2 49493171401, 49494338300) 1280 picked (13115, 1918), the boulder
+				# the left-hold check had just mined: grass + a stone pile, hero_step "take", so the order was walk.
+				if OrdersRules.gatherable(s.colony, Defs.tkey(tt.x, tt.y)) and main.building_at(tt) == 0 and qa.world_point(tt, 48.0) != null and sel.colonist_at(qa.world_point(tt, 48.0)) == 0:
 					gt = tt
 					found = true
 					break
