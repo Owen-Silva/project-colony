@@ -13,6 +13,8 @@ const Lines = preload("res://sim/transport/lines.gd")
 const Cargo = preload("res://sim/transport/cargo.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
 const Outposts = preload("res://sim/outposts.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Freight = preload("res://sim/econ/freight.gd")
 
 const FAR := Vessel.FAR
 const VIEW_CAP := 256
@@ -286,6 +288,8 @@ func remove_port(sim, bid: int) -> void:
 
 ## A vessel lost (its port destroyed): hold back to stock, a hero aboard lands nearby.
 func _lose(sim, v: Dictionary, now: int) -> void:
+	_fr_cancel(sim, v)                         # v023-freight3: the goods never arrived: the buyer is refunded
+	_fr_retire(sim, v)
 	Cargo.to_stock(sim, int(v.pid), v.hold, lost)
 	if int(v.hero) != 0:
 		var at := Vessel.tile_of(v, now)
@@ -304,6 +308,8 @@ func _unload_and_remove(sim, v: Dictionary, p: Dictionary) -> void:
 	if n > 0:
 		_log_freight(sim, v, n)
 	Cargo.to_stock(sim, int(p.pid), v.hold, lost)
+	_fr_deliver(sim, v)                        # v023-freight3: unloaded where it docked: the carrier is paid
+	_fr_retire(sim, v)
 	if int(v.hero) != 0:
 		_sim_ev.append({"k": "hero_land", "pid": int(v.hero) - 1, "tile": p.land})
 		v.hero = 0
@@ -814,6 +820,8 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 		_sim_ev.append({"k": "hero_land", "pid": int(v.hero) - 1, "tile": ports[to].land})
 		v.hero = 0
 	if int(v.wait) != 0:                       # turned back by a block: keep the cargo
+		_fr_cancel(sim, v)                      # v023-freight3: the trip did not arrive: refund, book again next time
+		Vessel.manifest_clear(v)
 		var bl: Dictionary = lines.get(int(v.line), {})
 		if not bl.is_empty() and int(bl.state) != Lines.ST_OK:
 			v.st = Vessel.ST_SLEEPING           # wait for the line (the recheck wakes it)
@@ -851,8 +859,10 @@ func _unload(sim, v: Dictionary, now: int) -> void:
 	_after_unload(sim, v, now)
 
 func _after_unload(sim, v: Dictionary, now: int) -> void:
+	_fr_deliver(sim, v)                        # v023-freight3: the goods arrived: escrow pays the carrier
 	Vessel.manifest_clear(v)                   # v023-freight1: the trip is over (no-op without a manifest)
 	if not lines.has(int(v.line)):
+		_fr_retire(sim, v)
 		vessels.erase(int(v.id))
 		version += 1
 		return
@@ -932,14 +942,43 @@ func _depart(sim, v: Dictionary, l: Dictionary, now: int) -> void:
 		v.wait = rc
 		v.t1 = FAR
 		return
+	# Fuel: planes always burn it; barges and ships burn it once their town is chartered (v023-freight3: a town
+	# without a charter runs boats as before). Paid from the owner town's stock (a claim airport's plane burns home
+	# fuel). Then a linked vessel books its load with the freight economy; it sails only once both are settled.
+	var e = _fr_econ(sim, int(v.pid))
+	var ln := _fr_line(e, v, l)
+	var f := 0
 	if bool(DT.vdef(int(v.kind)).get("air", false)):
-		var f := AirRoute.fuel_for(int(l.len))
-		if not Cargo.pay(sim, int(v.pid), [[Defs.Res.FUEL, f]], 1):
-			v.st = Vessel.ST_SLEEPING
-			v.wait = Lines.R_NO_FUEL
-			v.t1 = now + DT.RETRY
-			return
-		burned += f
+		f = AirRoute.fuel_for(int(l.len))
+	elif ln >= 0:
+		f = DT.trip_fuel(int(v.kind), int(l.len))
+	var c = Cargo.col(sim, int(v.pid))
+	if f > 0 and (c == null or Cargo.stock_free(c, Defs.Res.FUEL) < f):
+		_fr_wait(v, Lines.R_NO_FUEL, now)
+		return
+	var bk := -1
+	var u := Vessel.hold_units(v)
+	if ln >= 0 and u > 0:
+		bk = e.freight.book_line(DE.ACC_GOV, ln, Vessel.slots_for(u), DE.CAT_GOV)
+		if bk < 0:
+			var own: bool = e.freight._payee(ln) == DE.ACC_GOV
+			if bk == Freight.BOOK_NO_CASH and own:
+				bk = -1                             # the town ships its own goods on its own line: unbilled, it sails
+			else:
+				_fr_wait(v, _fr_reason(bk), now)
+				return
+	if f > 0 and not Cargo.pay(sim, int(v.pid), [[Defs.Res.FUEL, f]], 1):
+		if bk >= 0:
+			e.freight.cancel(bk)                    # only the citizens' share was there: no trip, no charge
+		_fr_wait(v, Lines.R_NO_FUEL, now)
+		return
+	burned += f
+	if ln >= 0:
+		e.freight.sailed(ln)                        # the day close bills this leg's fuel, dues and crew
+	if bk >= 0:
+		e.freight.load(bk)
+		if not Vessel.book(v, DE.ACC_GOV, _fr_main(v), u, bk):
+			e.freight.cancel(bk)                    # cannot happen (u fits the hold); never leave money in escrow
 	var pts: Array = (l.pts as Array).duplicate()
 	if at != int(l.a):
 		pts.reverse()
@@ -956,6 +995,101 @@ func _depart(sim, v: Dictionary, l: Dictionary, now: int) -> void:
 	_view({"k": "leave", "v": int(v.id), "port": at, "tick": now})
 	version += 1
 	_arm_check(now)
+
+# ------------------------------------------------------------------------------------- v023-freight3: freight money
+# A vessel of a chartered town is linked to one freight line of its town's economy (sim/econ/freight.gd, ext = this
+# vessel's transport line id) at its first departure after the charter: v.fl = that line. The town books each loaded
+# departure (buyer the town, category GOV), the booking rides in the manifest, and arrival pays the carrier; a lost
+# vessel or a trip turned back refunds it. Worlds without a charter never link (no "fl", nothing changes).
+
+## Player pid's chartered economy, else null.
+func _fr_econ(sim, pid: int):
+	var c = Cargo.col(sim, pid)
+	if c == null or not ("econ" in c) or c.econ == null or not c.econ.chartered():
+		return null
+	return c.econ
+
+## The vessel's freight line, linking it now if it has none (-1: no economy, or a vessel that carries no freight).
+func _fr_line(e, v: Dictionary, l: Dictionary) -> int:
+	if e == null:
+		return -1
+	if v.has("fl"):
+		var fl := int(v.fl)
+		if fl >= 0 and fl < e.freight.ln_on.size() and e.freight.ln_on[fl] == 1:
+			return fl
+		v.erase("fl")                                # retired by the economy: a fresh line below
+	var fk := -1
+	match int(v.kind):
+		DT.V_BARGE:
+			fk = 0
+		DT.V_SHIP:
+			fk = 1
+		DT.V_CARGO_PLANE:
+			fk = 2
+	if fk < 0:
+		return -1
+	var kind := int(v.kind)
+	var round_trip := 2 * (int(l.len) * int(DT.vdef(kind).get("tpt", 10)) + Vessel.load_ticks(Vessel.cap_of(v)))
+	var legs := clampi(2 * Defs.DAY_TICKS / maxi(1, round_trip), 1, 48)
+	var ln: int = e.freight.add_line(-1, fk, legs, int(l.len), true, int(l.id))
+	if ln >= 0:
+		v["fl"] = ln
+	return ln
+
+func _fr_wait(v: Dictionary, why: int, now: int) -> void:
+	v.st = Vessel.ST_SLEEPING
+	v.wait = why
+	v.t1 = now + DT.RETRY
+
+static func _fr_reason(bk: int) -> int:
+	match bk:
+		-1 - Freight.WHY_CAP:
+			return Lines.R_FREIGHT_CAP
+		-1 - Freight.WHY_COST:
+			return Lines.R_FREIGHT_COST
+		-1 - Freight.WHY_COVER:
+			return Lines.R_FREIGHT_COVER
+		Freight.BOOK_NO_CASH:
+			return Lines.R_FREIGHT_UNPAID
+	return Lines.R_NO_LINE
+
+## The good the booking names: the largest in the hold (the lowest id on a tie).
+static func _fr_main(v: Dictionary) -> int:
+	var best := 0
+	var hold: Array = v.hold
+	for r in hold.size():
+		if int(hold[r]) > int(hold[best]):
+			best = r
+	return best
+
+func _fr_deliver(sim, v: Dictionary) -> void:
+	var ids := Vessel.manifest_bookings(v)
+	if ids.is_empty():
+		return
+	var e = _fr_econ(sim, int(v.pid))
+	if e == null:
+		return
+	for id in ids:
+		e.freight.deliver(int(id))
+
+func _fr_cancel(sim, v: Dictionary) -> void:
+	var ids := Vessel.manifest_bookings(v)
+	if ids.is_empty():
+		return
+	var e = _fr_econ(sim, int(v.pid))
+	if e == null:
+		return
+	for id in ids:
+		e.freight.cancel(int(id))
+
+## The vessel leaves service (lost, or its line gone): its freight line retires with it.
+func _fr_retire(sim, v: Dictionary) -> void:
+	if not v.has("fl"):
+		return
+	var e = _fr_econ(sim, int(v.pid))
+	if e != null:
+		e.freight.retire_line(int(v.fl))
+	v.erase("fl")
 
 func _block(_sim, l: Dictionary, rc: int, now: int) -> void:
 	if int(l.state) != Lines.ST_BLOCKED or int(l.reason) != rc:
@@ -1043,6 +1177,8 @@ func canonical() -> Array:
 			a.append(-2)                              # v023-freight1: a booked manifest (never in old worlds)
 			a.append((v.mf as Array).size())
 			a.append_array(v.mf)
+		if v.has("fl"):
+			a.append_array([-4, int(v.fl)])           # v023-freight3: its freight line (only in chartered towns)
 	for r in arrivals:
 		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
 		if r.has("nc"):
@@ -1114,6 +1250,8 @@ func to_dict() -> Dictionary:
 			"hold": (v.hold as Array).duplicate(), "hero": v.hero, "wait": v.wait, "w0": v.w0})
 		if v.has("mf") and not (v.mf as Array).is_empty():
 			vs[vs.size() - 1]["mf"] = (v.mf as Array).duplicate()   # v023-freight1: absent when empty (old shape)
+		if v.has("fl"):
+			vs[vs.size() - 1]["fl"] = v.fl          # v023-freight3: absent until linked (old shape)
 	var ar: Array = []
 	for r in arrivals:
 		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
@@ -1159,6 +1297,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 		var mf := _ints(v.get("mf", []))
 		if not mf.is_empty() and mf.size() % Vessel.MF_W == 0:
 			vessels[id]["mf"] = mf
+		if v.has("fl") and int(v.fl) >= 0:
+			vessels[id]["fl"] = int(v.fl)
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)
