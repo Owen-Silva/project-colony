@@ -111,6 +111,8 @@ static var _prof_who := "at"
 
 ## Diagnostics only: World.get_chunk, timed as part t_gen_<who> when prof_on and the chunk was not cached yet.
 static func _gchunk(world, cx: int, cy: int, who: String) -> PackedByteArray:
+	if _ls != null:
+		_ls_touch(cy * Defs.WORLD_WIDTH_CHUNKS + cx, SPREAD_W_TERRAIN)
 	if not prof_on or world.has_chunk(cx, cy):
 		return world.get_chunk(cx, cy)
 	var t0 := Time.get_ticks_usec()
@@ -222,12 +224,19 @@ static func _pick_landing_in(sim, p: int) -> Vector2i:
 	last_land_pops = 0
 	if sim.world.gen_ver >= 2 and land_water_on and LAND_WATER_REQUIRE:
 		var wat := _land_water(sim, p, homes, roads, ai)
+		if _ls_abort:
+			return SPREAD_WAIT
 		if wat.x >= 0:
 			last_land_mode = "water"
 			return wat
-		push_warning("landing: player %d: no site on a players' sea (%s); today's landing" % [p, last_land_why])
+		if _ls == null or not _ls.has("w"):   # JOINSPREAD: once per search, not once per step
+			if _ls != null:
+				_ls["w"] = true
+			push_warning("landing: player %d: no site on a players' sea (%s); today's landing" % [p, last_land_why])
 	if sim.world.gen_ver >= 2:
 		var rnd := _land_random(sim, p, homes, roads, ai)
+		if _ls_abort:
+			return SPREAD_WAIT
 		if rnd.x >= 0:
 			last_land_mode = "random"
 			return rnd
@@ -280,6 +289,8 @@ static func _pick_landing_in(sim, p: int) -> Vector2i:
 				break
 			n += 1
 			var got := _land_site(sim, int(c[3]), int(c[4]))
+			if _ls_abort:
+				return SPREAD_WAIT
 			var spot: Vector2i = got[0]
 			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(sim, spot, homes, roads) \
 					and _land_home(sim, spot.x, spot.y):
@@ -297,6 +308,8 @@ static func _pick_landing_in(sim, p: int) -> Vector2i:
 	for k in mini(partial.size(), LAND_TESTS_PARTIAL):
 		var c: Array = partial[k]
 		var got := _land_site(sim, int(c[4]), int(c[5]))
+		if _ls_abort:
+			return SPREAD_WAIT
 		var spot: Vector2i = got[0]
 		if spot.x >= 0 and _land_players_ok(sim, spot, homes, roads) and _land_home(sim, spot.x, spot.y):
 			return spot
@@ -337,6 +350,8 @@ static func _land_random(sim, p: int, homes: Array, roads: Array, ai: PackedInt3
 		var got := _land_site(sim, pt.x, pt.y, LAND_RANDOM_R)
 		if prof_on:
 			_prof("rnd_site", t0)
+		if _ls_abort:
+			return Vector2i(-1, -1)
 		var spot: Vector2i = got[0]
 		if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(sim, spot, homes, roads) \
 				and _land_home(sim, spot.x, spot.y):
@@ -367,7 +382,7 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 	if big < 0:
 		last_land_why = "no sea of %d+ nodes" % LAND_WATER_MIN
 		return Vector2i(-1, -1)
-	var memo := {}
+	var memo: Dictionary = {} if _ls == null else _ls["wm"]   # JOINSPREAD: the search's floods last across its steps
 	var targets := {}
 	var near: Array = []           # homes that reach a sea
 	for h: Vector2i in homes:
@@ -379,6 +394,8 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 		if b >= 0:
 			targets[b] = true
 			near.append(h)
+	if _ls_abort:
+		return Vector2i(-1, -1)
 	var why := ""
 	if targets.is_empty():
 		targets[big] = true
@@ -441,6 +458,8 @@ static func _land_water(sim, p: int, homes: Array, roads: Array, ai: PackedInt32
 		var got := _land_site(sim, q.x, q.y, LAND_RANDOM_R)
 		if prof_on:
 			_prof("w_site", t0)
+		if _ls_abort:
+			return Vector2i(-1, -1)
 		var spot: Vector2i = got[0]
 		var f := _land_fail(sim, spot, homes, roads, ai)
 		if f < 0:
@@ -674,6 +693,11 @@ static func _water_body(sim, memo: Dictionary, o: Vector2i, reach: int) -> int:
 	var floods: int = memo.get(-1, 0)
 	if floods >= LAND_WATER_FLOODS_MAX:
 		return -1
+	if _ls != null:   # JOINSPREAD: a flood is one bounded piece of work; none left this step: stop before it
+		if _ls_abort or _ls_left <= 0:
+			_ls_abort = true
+			return -1
+		_ls_left -= SPREAD_W_SEA
 	memo[-1] = floods + 1
 	last_land_floods += 1
 	var node: PackedInt32Array = g._lm_node
@@ -792,6 +816,8 @@ static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) ->
 	for k in mini(cands.size(), LAND_TESTS_SCAN):
 		var c: Array = cands[k]
 		var got := _land_site(sim, int(c[3]), int(c[4]))
+		if _ls_abort:
+			return SPREAD_WAIT
 		for j in [0, 2, 1]:
 			var v: Vector2i = got[j]
 			if v.x >= 0 and _land_players_ok(sim, v, homes, roads) and _land_home(sim, v.x, v.y):
@@ -936,6 +962,19 @@ static func _land_players_ok(sim, t: Vector2i, homes: Array, roads: Array) -> bo
 ## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1), the best below-share tile or (-1, -1),
 ## its temperate count (-1 if none)].
 static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Array:
+	var ls = _ls
+	var mk := Vector3i(cx, cy, site_r)
+	var cur = null
+	if ls != null:   # JOINSPREAD: a site searched on an earlier step answers from the memo; out of work: stop here
+		var m = ls["memo"].get(mk)
+		if m != null:
+			return m
+		if _ls_abort or _ls_left <= 0:
+			_ls_abort = true
+			return [Vector2i(-1, -1), Vector2i(-1, -1), Vector2i(-1, -1), -1]
+		cur = ls["cur"]
+		if cur.is_empty() or cur.get("k") != mk:
+			cur = {"k": mk}
 	# JOINBIOME: chunks this near the centre likely need their terrain too (_clear3, forest counts): there a mixed
 	# chunk's mild table comes from the full generation; farther out (mild counts only) from the biome-only path.
 	_mild_near = Vector3i(cx, cy, site_r + Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK + 1)
@@ -943,14 +982,21 @@ static func _land_site(sim, cx: int, cy: int, site_r: int = LAND_SITE_R) -> Arra
 	if own:
 		_lctx = _land_ctx_new()
 	_mild_lazy = true
-	var got := _land_site_in(sim, cx, cy, site_r, _lctx)
+	var got := _land_site_in(sim, cx, cy, site_r, _lctx, cur)
 	_mild_lazy = false
 	if own:
 		_lctx = {}
 	_mild_near = Vector3i(0, 0, -1)
+	if ls != null:
+		if got.is_empty():   # stopped mid-search: the cursor carries on next step
+			ls["cur"] = cur
+			_ls_abort = true
+			return [Vector2i(-1, -1), Vector2i(-1, -1), Vector2i(-1, -1), -1]
+		ls["memo"][mk] = got
+		ls["cur"] = {}
 	return got
 
-static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -> Array:
+static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary, cur = null) -> Array:
 	var world = sim.world
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
 	var mild := Biomes.land_mild_table()
@@ -965,10 +1011,36 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -
 	var first := Vector2i(-1, -1)
 	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
 	var fb_n := -1
-	for r in site_r + 1:
-		for oy in range(-r, r + 1):
-			var ox := -r
+	# JOINSPREAD: the rings as explicit loops so a spread search (cur != null) stops between tiles once its step's
+	# work is spent and carries on from the same tile next step (same tiles, same order as one call).
+	var spread: bool = cur != null
+	var r := 0
+	var oy := 0
+	var ox := 0
+	if spread and cur.has("r"):
+		r = cur["r"]
+		oy = cur["oy"]
+		ox = cur["ox"]
+		bad = cur["bad"]
+		first = cur["first"]
+		fb = cur["fb"]
+		fb_n = cur["fb_n"]
+		floods = cur["fl"]
+	while r <= site_r:
+		while oy <= r:
 			while ox <= r:
+				if spread:
+					if _ls_left <= 0:
+						cur["r"] = r
+						cur["oy"] = oy
+						cur["ox"] = ox
+						cur["bad"] = bad
+						cur["first"] = first
+						cur["fb"] = fb
+						cur["fb_n"] = fb_n
+						cur["fl"] = floods
+						return []
+					_ls_left -= SPREAD_W_TILE
 				var x := posmod(cx + ox, ww)
 				var y := cy + oy
 				if not bad.has(y * ww + x) and (not g2 or _mild_at(world, x, y, mild)) \
@@ -976,6 +1048,8 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -
 					if first.x < 0:
 						first = Vector2i(x, y)
 					var t1 := Time.get_ticks_usec() if prof_on else 0
+					if spread:
+						_ls_left -= SPREAD_W_CLEAR
 					var fc := _forest_count(world, fch, x, y, rad)   # JOINPERF: == _forest_sat's count; only chunks round this tile
 					if prof_on:
 						_prof("site_forest", t1)
@@ -987,6 +1061,8 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -
 						if g2:
 							var t0 := Time.get_ticks_usec() if prof_on else 0
 							# JOINSITE: bounds narrowed a chunk at a time until they settle what the exact count would
+							if spread:   # JOINSPREAD: the box's tables, counted per chunk the first time (cache-free)
+								_ls_box(x, y, Defs.LANDING_TEMPERATE_RADIUS)
 							var nb := _mild_settle(sim, world, x, y, fb_n)
 							if sim.land_share_ok(nb.x):
 								n = nb.x   # share met whatever the rest holds (n is used only below share)
@@ -1002,6 +1078,8 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -
 							if floods >= LAND_FLOODS_MAX:
 								return [Vector2i(-1, -1), first, fb, fb_n]
 							floods += 1
+							if spread:
+								_ls_left -= SPREAD_W_FLOOD
 							var t0 := Time.get_ticks_usec() if prof_on else 0
 							var open := _open_ctx(world, ctx, x, y, bad)   # JOINSITE: == sim._open_land(x, y, bad)
 							if prof_on:
@@ -1019,7 +1097,139 @@ static func _land_site_in(sim, cx: int, cy: int, site_r: int, ctx: Dictionary) -
 								fb_n = n
 								fb = Vector2i(x, y)
 				ox += 1 if r == 0 or absi(oy) == r else 2 * r
+			oy += 1
+			ox = -r
+		r += 1
+		oy = -r
+		ox = -r
 	return [Vector2i(-1, -1), first, fb, fb_n]
+
+# --- v0.2.3 JOINSPREAD: a join's landing pick spread over ticks ---------------------------------------------------
+## A friend joining a running world: Sim keeps a search (spread_new) and calls spread_step once a tick until it
+## answers. Each step reruns _pick_landing_in from the top with the same fixed order, but every site search finished on
+## an earlier step answers from the search's memo, the water floods from its flood memo, and the site search in
+## progress carries on from its cursor (the next tile). A step stops (SPREAD_WAIT) once its SPREAD_BUDGET work units
+## are spent, only between tiles, before a site search or before a sea flood, so the last step runs exactly the
+## one-shot pick's code on the same answers: the same site as pick_landing. Work units are counted, never timed:
+## a tile tested (SPREAD_W_TILE), a clear 3x3 (SPREAD_W_CLEAR), an open-land flood (SPREAD_W_FLOOD), a sea flood
+## (SPREAD_W_SEA), and the first time the search touches a terrain chunk (SPREAD_W_TERRAIN, a generation at most) or
+## a chunk's mildness table (SPREAD_W_MILD). "First time" is the search's own `seen` set (saved), never World's or
+## Player's caches (those differ between machines), so every machine stops at the same tile on the same tick.
+## The speed caches (_lctx) are fresh each step: terrain and World.blocked are read live that tick on every machine,
+## and a save made mid-search (spread_to_save: memo, flood memo, cursor, seen) loads and finishes the same.
+## Budget: SPREAD_BUDGET units ~ 10 ms on a slow CI runner (see the joinspread handoff for the measured worst step).
+const SPREAD_BUDGET := 2400
+const SPREAD_W_TILE := 1
+const SPREAD_W_CLEAR := 4
+const SPREAD_W_FLOOD := 150
+const SPREAD_W_SEA := 400
+const SPREAD_W_TERRAIN := 900
+const SPREAD_W_MILD := 20       # a tile's chunk mildness (uniform: no table)
+const SPREAD_W_MILD_BOX := 60   # a chunk's mildness table for a share count
+const SPREAD_WAIT := Vector2i(-2, -2)   # spread_step: not answered yet
+const _LS_MILD := 1 << 24               # seen key offset for mildness tables (terrain chunk keys are below it)
+static var _ls = null                   # the search spread_step is running (Dictionary), else null
+static var _ls_left := 0                # work units left in this step
+static var _ls_abort := false           # this step ran out: unwind (nothing it returns is kept)
+static var spread_budget := SPREAD_BUDGET   # tests and tools may shrink it (sim reads this)
+
+## A new search for player p's landing (Sim keeps it until spread_step answers).
+static func spread_new(p: int) -> Dictionary:
+	return {"pid": p, "memo": {}, "wm": {}, "cur": {}, "seen": {}, "steps": 0, "units": 0}
+
+## One step of search `ls` with `budget` work units: the site (as pick_landing: (-1, -1) = none) or SPREAD_WAIT.
+static func spread_step(sim, ls: Dictionary, budget: int = -1) -> Vector2i:
+	var was_ctx := _lctx
+	_lctx = _land_ctx_new()
+	_ls = ls
+	_ls_left = spread_budget if budget < 0 else budget
+	var b0 := _ls_left
+	_ls_abort = false
+	var got := _pick_landing_in(sim, int(ls["pid"]))
+	var ab := _ls_abort
+	ls["steps"] = int(ls["steps"]) + 1
+	ls["units"] = int(ls["units"]) + b0 - _ls_left
+	_ls = null
+	_ls_abort = false
+	_lctx = was_ctx
+	return SPREAD_WAIT if ab else got
+
+## Count a chunk the first time this search touches it (key: terrain chunk key, or + _LS_MILD for mildness).
+static func _ls_touch(k: int, w: int) -> void:
+	var seen: Dictionary = _ls["seen"]
+	if not seen.has(k):
+		seen[k] = true
+		_ls_left -= w
+
+## Count the mildness tables of the chunks in the square of radius rad round (x, y) (rows clamped to the map) the
+## first time: what _mild_settle / _mild_count may table there, whichever chunks this machine has tabled already.
+static func _ls_box(x: int, y: int, rad: int) -> void:
+	var n := Defs.CHUNK_SIZE
+	var wc := Defs.WORLD_WIDTH_CHUNKS
+	var ya: int = clampi(y - rad, 0, Defs.WORLD_H - 1) / n
+	var yb: int = clampi(y + rad, 0, Defs.WORLD_H - 1) / n
+	for ccy in range(ya, yb + 1):
+		for ccx in range((x - rad) >> 5, ((x + rad) >> 5) + 1):
+			_ls_touch(ccy * wc + posmod(ccx, wc) + _LS_MILD, SPREAD_W_MILD_BOX)
+
+## Search state as JSON-safe ints (the save's optional "joining" entries).
+static func spread_to_save(ls: Dictionary) -> Dictionary:
+	var memo: Array = []
+	for mk: Vector3i in ls["memo"]:
+		var g: Array = ls["memo"][mk]
+		var a: Vector2i = g[0]
+		var c: Vector2i = g[1]
+		var f: Vector2i = g[2]
+		memo.append([mk.x, mk.y, mk.z, a.x, a.y, c.x, c.y, f.x, f.y, int(g[3])])
+	var wm: Array = []
+	for k in ls["wm"]:
+		if k is Vector3i:
+			wm.append([k.x, k.y, k.z, int(ls["wm"][k])])
+	var cur := {}
+	var cu: Dictionary = ls["cur"]
+	if not cu.is_empty():
+		var ck: Vector3i = cu["k"]
+		cur["k"] = [ck.x, ck.y, ck.z]
+		if cu.has("r"):
+			var fi: Vector2i = cu["first"]
+			var fb: Vector2i = cu["fb"]
+			cur["at"] = [int(cu["r"]), int(cu["oy"]), int(cu["ox"]), fi.x, fi.y, fb.x, fb.y, int(cu["fb_n"]), int(cu["fl"])]
+			cur["bad"] = (cu["bad"] as Dictionary).keys()
+	return {"pid": int(ls["pid"]), "memo": memo, "wm": wm, "wf": int(ls["wm"].get(-1, 0)), "cur": cur,
+			"seen": (ls["seen"] as Dictionary).keys(), "steps": int(ls["steps"]), "units": int(ls["units"])}
+
+static func spread_from_save(d: Dictionary) -> Dictionary:
+	var ls := spread_new(int(d.get("pid", 0)))
+	for e: Array in d.get("memo", []):
+		ls["memo"][Vector3i(int(e[0]), int(e[1]), int(e[2]))] = [Vector2i(int(e[3]), int(e[4])),
+				Vector2i(int(e[5]), int(e[6])), Vector2i(int(e[7]), int(e[8])), int(e[9])]
+	for e: Array in d.get("wm", []):
+		ls["wm"][Vector3i(int(e[0]), int(e[1]), int(e[2]))] = int(e[3])
+	if int(d.get("wf", 0)) > 0:
+		ls["wm"][-1] = int(d["wf"])
+	var cu: Dictionary = d.get("cur", {})
+	if cu.has("k"):
+		var k: Array = cu["k"]
+		var cur := {"k": Vector3i(int(k[0]), int(k[1]), int(k[2]))}
+		if cu.has("at"):
+			var a: Array = cu["at"]
+			cur["r"] = int(a[0])
+			cur["oy"] = int(a[1])
+			cur["ox"] = int(a[2])
+			cur["first"] = Vector2i(int(a[3]), int(a[4]))
+			cur["fb"] = Vector2i(int(a[5]), int(a[6]))
+			cur["fb_n"] = int(a[7])
+			cur["fl"] = int(a[8])
+			var bad := {}
+			for t in cu.get("bad", []):
+				bad[int(t)] = true
+			cur["bad"] = bad
+		ls["cur"] = cur
+	for t in d.get("seen", []):
+		ls["seen"][int(t)] = true
+	ls["steps"] = int(d.get("steps", 0))
+	ls["units"] = int(d.get("units", 0))
+	return ls
 
 # --- v0.2.3 JOINSITE: per-pick caches and exact fast forms of Sim's landing tests ------------------------------
 ## The landing pick's speed-only caches: "t" chunk key -> World.get_chunk bytes, "f" chunk key -> forest table,
@@ -1334,6 +1544,8 @@ static func _mild_at(world, x: int, y: int, _mild: PackedByteArray) -> bool:
 	var wx := posmod(x, Defs.WORLD_W)
 	var yy := clampi(y, 0, Defs.WORLD_H - 1)
 	var n := Defs.CHUNK_SIZE
+	if _ls != null:   # JOINSPREAD: counted here, never in _mild_chunk (which chunks it tables depends on the cache)
+		_ls_touch((yy / n) * Defs.WORLD_WIDTH_CHUNKS + wx / n + _LS_MILD, SPREAD_W_MILD)
 	var v = _mild_chunk(world, wx / n, yy / n)
 	if v is int:
 		return int(v) == 1
