@@ -45,6 +45,7 @@ extends SceneTree
 ## TOUR (once, --tour): every step prints "TOUR PASS|FAIL|SKIP <step>: expected .. got .." + a tour_<step> shot (FAIL =
 ## anomaly). Road and Trade wait ("TOUR WAIT") until the game allows them, then run once; never = SKIP at the end.
 
+const BldgCrewScript = preload("res://ui/bldg_crew.gd")
 const QALib = preload("res://tools/qa/qa_lib.gd")
 const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const Defs = preload("res://sim/defs.gd")
@@ -1170,8 +1171,18 @@ func _workers(id: int, n: int) -> bool:
 						"+" if want_plus else "-", b.kind, add != null], "LOW" if add != null else "HIGH")
 				break
 		var w0: int = int(b.workers)
+		var crew_why := ""
+		if btn.name == "CrewAdd":
+			crew_why = String(BldgCrewScript.add_pick(main.sim, id).get("why", ""))
 		await qa.click(btn)
 		if not await qa.until(func(): return int(b.workers) != w0, 1.0):
+			if crew_why != "":
+				# Add crew refused with a toast (e.g. no free works crew): log once per kind + reason, not every visit.
+				if not got.has("crewwhy_%s_%s" % [b.kind, crew_why]):
+					got["crewwhy_%s_%s" % [b.kind, crew_why]] = true
+					await _shot_anomaly("workers", "Add crew on %s refused: '%s' (workers %d, want %d, idle %d)" % [
+						b.kind, crew_why, w0, n, main.sim.colony.idle_count()], "LOW")
+				break
 			await _shot_anomaly("workers", "%s on %s: workers stayed %d (want %d; idle %d)" % [
 				"+" if want_plus else "-", b.kind, w0, n, main.sim.colony.idle_count()], "MED")
 			break
