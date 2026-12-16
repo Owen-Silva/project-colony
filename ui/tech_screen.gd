@@ -73,7 +73,12 @@ var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
 var _nodes: Array = Tech.NODES       # lane v021-J4: the shown sim's tech.nodes() (+ the 3 jobs nodes with jobs on)
-var _jobs := false                   # lane v021-J4: those nodes are in the grid
+var _all: Array = Tech.NODES         # v0.2.4 LV-D: every node of the shown sim (tech.nodes()); `_nodes` is one stage page
+var _nodes_key := -1                 # v0.2.4 LV-D: tech.nodes().size() the grid was built for (jobs / levels switch on)
+var page := 3                        # v0.2.4 LV-D: the stage page shown (3, 4, 6, 8: the nodes' "stage")
+var stage_row: HBoxContainer         # v0.2.4 LV-D: one tab per stage that has nodes (hidden with a single stage)
+var stage_tabs := {}                 # stage -> Button ("StageTab<N>")
+var stage_note: Label                # v0.2.4 LV-D: whether the shown stage is open, in plain words
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
 
 func _init() -> void:
@@ -118,6 +123,14 @@ func _init() -> void:
 	esc.modulate = Color(1, 1, 1, 0.7)
 	status = _label(col, "")
 	status.name = "Status"
+	stage_row = HBoxContainer.new()      # v0.2.4 LV-D: the stage pages
+	stage_row.name = "StageTabs"
+	GameTheme.set_sep(stage_row, 4)
+	col.add_child(stage_row)
+	stage_note = _label(col, "")
+	stage_note.name = "StageNote"
+	stage_note.visible = false
+	stage_row.visible = false
 
 	tree_scroll = ScrollContainer.new()     # QA V-1: the tree scrolls instead of pushing the panel over the menu bar
 	tree_scroll.name = "TreeScroll"
@@ -311,15 +324,105 @@ static func _index(id: String) -> int:
 			return i
 	return -1
 
-## Lane v021-J4: node `id` from Tech.NODES or Tech.JOBS_NODES ({} if neither).
+## Lane v021-J4: node `id` from Tech.NODES or Tech.JOBS_NODES; v0.2.4 LV-D: TRANSPORT_NODES and LEVELS_NODES too (the
+## stage pages build their cards from them) ({} if none).
 static func _node(id: String) -> Dictionary:
 	var i := _index(id)
 	if i >= 0:
 		return Tech.NODES[i]
-	for n in Tech.JOBS_NODES:
+	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.LEVELS_NODES:
 		if n.id == id:
 			return n
 	return {}
+
+# --- Stage pages (v0.2.4 LV-D, building-levels 2.9) -----------------------------------------------------------------
+
+## The stages that have nodes in `nodes`, sorted (3 when a node has no "stage").
+static func stages_of(nodes: Array) -> Array:
+	var out: Array = []
+	for n in nodes:
+		var st := int(n.get("stage", 3))
+		if not out.has(st):
+			out.append(st)
+	out.sort()
+	return out
+
+## The nodes of one stage page.
+static func page_nodes(nodes: Array, stage: int) -> Array:
+	var out: Array = []
+	for n in nodes:
+		if int(n.get("stage", 3)) == stage:
+			out.append(n)
+	return out
+
+## v0.2.4 LV-D: the status line once every card on the shown page is done. It looks at every page, so it never
+## says "complete" while a card can still be started on another stage page.
+static func done_line(tech, all: Array, shown: int) -> String:
+	var open_pages: Array = []
+	var later := false
+	for n in all:
+		var id := String(n.id)
+		if tech.unlocked(id):
+			continue
+		if tech.available(id):
+			var st := tech.node_stage(id)
+			if st != shown and not open_pages.has(st):
+				open_pages.append(st)
+		else:
+			later = true
+	if not open_pages.is_empty():
+		open_pages.sort()
+		return "Every card on this page is done. Open cards wait on Stage %s." % ", ".join(open_pages.map(func(x): return str(x)))
+	if not later:
+		return "Research complete: every card is done."
+	return "Research complete: every card you can research now is done. More open at later stages."
+
+## Whether stage `stage` is open, in plain words ("" for stage 3: always open).
+static func stage_line(tech, stage: int) -> String:
+	if stage <= 3:
+		return ""
+	if tech != null and bool(tech.get("sandbox")):
+		return "Sandbox: every stage is open."
+	if tech != null and tech.stage_open(stage):
+		return "Stage %d is open: the town charter is signed." % stage if stage == 4 else "Stage %d is open." % stage
+	if stage == 4:
+		return "Stage 4 opens when you sign the town charter (Town Hall). Read these cards now, research them then."
+	return "Stage %d isn't open yet. Read these cards now, research them later." % stage
+
+## Show stage page `stage` (a tab press). Rebuilds the card grid from that stage's nodes.
+func show_stage(stage: int) -> void:
+	if not stages_of(_all).has(stage):
+		return
+	page = stage
+	_rebuild(page_nodes(_all, page))
+	_style_tabs()
+	if _sim != null:
+		refresh(_sim)
+
+## The shown sim's node list changed (a world switch, jobs or levels switching on): tabs + the page again.
+func _set_all(all: Array) -> void:
+	_all = all
+	var sts := stages_of(_all)
+	if not sts.has(page):
+		page = 3 if sts.has(3) else (int(sts[0]) if not sts.is_empty() else 3)
+	for ch in stage_row.get_children():
+		stage_row.remove_child(ch)
+		ch.queue_free()
+	stage_tabs.clear()
+	for st in sts:
+		var b := _button(stage_row, "Stage %d" % int(st))
+		b.name = "StageTab%d" % int(st)
+		b.toggle_mode = true
+		var stv := int(st)
+		b.pressed.connect(func(): show_stage(stv))
+		stage_tabs[stv] = b
+	stage_row.visible = sts.size() > 1
+	_rebuild(page_nodes(_all, page))
+	_style_tabs()
+
+func _style_tabs() -> void:
+	for st in stage_tabs:
+		(stage_tabs[st] as Button).set_pressed_no_signal(int(st) == page)
 
 # --- Public API ---------------------------------------------------------------------------------------
 
@@ -351,10 +454,14 @@ func refresh(sim) -> void:
 	var restyled := false
 	var open_n := 0                      # cards the player can start now (the bright ones)
 	var done_n := 0
-	var jn := bool(tech.jobs_on)          # lane v021-J4: the jobs nodes come and go with the shown sim's jobs system
-	if jn != _jobs:
-		_jobs = jn
-		_rebuild(tech.nodes())
+	var all: Array = tech.nodes()        # lane v021-J4 / v0.2.4 LV-D: jobs and levels nodes come with their systems
+	if all.size() != _nodes_key:
+		_nodes_key = all.size()
+		_set_all(all)
+	var sl := stage_line(tech, page)
+	if stage_note.text != sl:
+		stage_note.text = sl
+	stage_note.visible = sl != ""
 	var on := Charter.citizens_world(col)
 	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
 		_cit_on = on
@@ -403,7 +510,7 @@ func refresh(sim) -> void:
 	elif open_n > 0:                     # QA sb2560 05: only point at cards that can actually be started
 		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
 	elif done_n == cards.size():
-		line = "Research complete: every card is done."
+		line = done_line(tech, _all, page)
 	else:
 		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
 	if not tech.queue.is_empty():
@@ -567,6 +674,8 @@ func _draw_wires() -> void:
 	for n in _nodes:
 		var to: Vector2i = layout[n.id]
 		for r in n.req:
+			if not layout.has(r):
+				continue                 # v0.2.4 LV-D: a prereq on another stage page (named in the hover text)
 			var fr: Vector2i = layout[r]
 			var a := _cell_pos(fr, k) + Vector2(CARD.x, CARD.y * 0.5) * k
 			var b := _cell_pos(to, k) + Vector2(0, CARD.y * 0.5) * k
