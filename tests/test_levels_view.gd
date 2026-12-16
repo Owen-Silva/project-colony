@@ -1,0 +1,178 @@
+extends RefCounted
+## v0.2.4 LV-D: the building panel's levels section (ui/levels_panel.gd) in a live sim, headless. Every state the
+## panel can be in (public, upgrading, blocked, private, top) shows the sim's own numbers and reasons: the stats and
+## goods come from sim/levels.gd, the refusal is Levels.can_upgrade word for word, the spot score is
+## levels_growth.desirability. Its buttons send the real commands (Upgrade starts a step, Cancel stops it).
+
+const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
+const Growth = preload("res://sim/levels_growth.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")
+const LV = preload("res://tests/test_levels_sim.gd")
+
+## A panel on building `id`, its emitted commands collected in `sent`.
+static func _panel(s, id: int, sent: Array):
+	var p = LevelsPanel.new()
+	p.command.connect(func(cmd: Dictionary): sent.append(cmd))
+	p.show_building(s, id)
+	return p
+
+static func _has_line(lines: Array, want: String) -> bool:
+	for l in lines:
+		if String(l) == want:
+			return true
+	return false
+
+func test_levels_view_public_upgrade_and_cancel(t) -> void:
+	var r: Array = LV._arena(7171)
+	var s = r[0]
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var a = LV._built(c, h, "house", 12, 12)
+	t.check(a != null, "a house placed")
+	if a == null:
+		return
+	var aid := int(a.id)
+	t.check(LevelsPanel.title(a) == "L1 " + Levels.level_name("house", 1), "title badge: '%s'" % LevelsPanel.title(a))
+	var st: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % Levels.max_level("house"),
+		"public house: %s / %s" % [st.mode, st.head])
+	t.check(_has_line(st.lines, "Next: L2 " + Levels.level_name("house", 2)), "names the next level: %s" % str(st.lines))
+	t.check(_has_line(st.lines, "Beds %d -> %d" % [Levels.beds("house", 1), Levels.beds("house", 2)]),
+		"beds now and next from the sim: %s" % str(st.lines))
+	var need: Array = Levels.step_cost("house", 2)
+	var gl: String = LevelsPanel.goods_line(c, need)
+	t.check(_has_line(st.lines, "Goods: " + gl) and gl != "free", "goods of the step: %s" % gl)
+	for rr in need.size():
+		if int(need[rr]) > 0:
+			t.check(gl.contains("%d %s (" % [int(need[rr]), Defs.RES_NAMES[rr]]), "goods line has %d %s" % [int(need[rr]), Defs.RES_NAMES[rr]])
+	t.check(_has_line(st.lines, "Work: %d" % Levels.step_work("house", 2)), "work of the step")
+	var sz := Levels.size("house", 2)
+	if sz.x != int(a.w) or sz.y != int(a.h):
+		t.check(_has_line(st.lines, "[yes] Room to grow to %dx%d" % [sz.x, sz.y]), "room checklist row: %s" % str(st.lines))
+	t.check(String(st.why) == "" and String(st.button) == "Upgrade to level 2", "can upgrade: why='%s' button='%s'" % [st.why, st.button])
+	var sent: Array = []
+	var p = _panel(s, aid, sent)
+	t.check(p.visible and p.up_btn.visible and not p.up_btn.disabled and not p.why.visible and not p.cancel_btn.visible,
+		"panel: Upgrade live, no red line, no Cancel")
+	t.check(p.info.text == "\n".join(st.lines), "panel text = state lines")
+	p.up_btn.pressed.emit()
+	t.check(sent.size() == 1 and String(sent[0].type) == "upgrade" and int(sent[0].id) == aid and int(sent[0].to) == 2,
+		"Upgrade sends upgrade id->2: %s" % str(sent))
+	t.check(p.up_btn.disabled and p.up_btn.text == "Starting...", "pressed: waits for the sim")
+	for cmd in sent:
+		s.enqueue(cmd)
+	s.step()
+	t.check(a.has("up") and int(a.up) == 2, "the step started")
+	p.refresh(s)
+	var su: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(su.mode) == "upgrading" and String(su.head) == "Upgrading to L2 " + Levels.level_name("house", 2),
+		"upgrading head: %s" % su.head)
+	t.check(_has_line(su.lines, "Goods: " + LevelsPanel.delivered_line(a)) and LevelsPanel.delivered_line(a).begins_with("0/"),
+		"delivered so far: %s" % LevelsPanel.delivered_line(a))
+	t.check(_has_line(su.lines, "Work done: 0%"), "no work yet: %s" % str(su.lines))
+	t.check(p.cancel_btn.visible and not p.cancel_btn.disabled and not p.up_btn.visible, "panel: Cancel live, no Upgrade")
+	# progress maths: half the work = 50%
+	a.up_prog = Levels.step_work("house", 2) * 50
+	t.check(LevelsPanel.work_pct(a) == 50, "half the work reads 50%%: %d" % LevelsPanel.work_pct(a))
+	a.up_prog = 0
+	sent.clear()
+	p.cancel_btn.pressed.emit()
+	t.check(sent.size() == 1 and String(sent[0].type) == "upgrade_cancel" and int(sent[0].id) == aid, "Cancel sends upgrade_cancel")
+	for cmd in sent:
+		s.enqueue(cmd)
+	s.step()
+	p.refresh(s)
+	t.check(not a.has("up") and String(LevelsPanel.state(c, a).mode) == "public" and p.up_btn.visible and not p.up_btn.disabled,
+		"cancelled: back to public with Upgrade live (%s)" % p.up_btn.text)
+	# a family pays: the step is theirs, no Cancel
+	a.up = 2
+	a.up_dl = Defs.zeros()
+	a.up_inc = Defs.zeros()
+	a.up_prog = 0
+	a.up_by = 4
+	var sf: Dictionary = LevelsPanel.state(c, a)
+	t.check(not bool(sf.cancel) and _has_line(sf.lines, "A family is paying for this upgrade."), "a family's step: no Cancel")
+	for k in ["up", "up_dl", "up_inc", "up_prog", "up_by"]:
+		a.erase(k)
+	p.free()
+
+func test_levels_view_blocked_private_top(t) -> void:
+	var r: Array = LV._arena(7272)
+	var s = r[0]
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var a = LV._built(c, h, "house", 12, 12)
+	t.check(a != null, "a house placed")
+	if a == null:
+		return
+	# blocked: on fire, the sim's reason word for word
+	a.fire = 40
+	var sb: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(sb.why) == "Can't upgrade: " + Levels.can_upgrade(c, a, 2) and Levels.can_upgrade(c, a, 2) == "it is on fire",
+		"burning: '%s'" % sb.why)
+	var sent: Array = []
+	var p = _panel(s, int(a.id), sent)
+	t.check(p.up_btn.visible and p.up_btn.disabled and p.why.visible and p.why.text == String(sb.why), "panel: greyed + red reason")
+	p.up_btn.pressed.emit()   # a stray press on the greyed button sends nothing
+	t.check(sent.is_empty(), "a greyed Upgrade sends nothing: %s" % str(sent))
+	a.erase("fire")
+	# blocked: L3 waits on research (or its stage)
+	a.lv = 2
+	a.kind = "stone_house"
+	var st3: Dictionary = LevelsPanel.state(c, a)
+	var why3: String = Levels.can_upgrade(c, a, 3)
+	t.check(why3 != "" and String(st3.why) == "Can't upgrade: " + why3, "L3 gate: '%s' vs '%s'" % [st3.why, why3])
+	var gate: String = Levels.gate_tech("stone_house", 3)
+	t.check(_has_line(st3.lines, "[no] %s researched" % c.tech.name_of(gate)), "checklist says the research is missing: %s" % str(st3.lines))
+	c.tech.unlock(gate)
+	var st3b: Dictionary = LevelsPanel.state(c, a)
+	t.check(_has_line(st3b.lines, "[yes] %s researched" % c.tech.name_of(gate)), "researched: the row flips: %s" % str(st3b.lines))
+	t.check(String(st3b.why) == ("" if Levels.can_upgrade(c, a, 3) == "" else "Can't upgrade: " + Levels.can_upgrade(c, a, 3)),
+		"why follows the sim after research: '%s'" % st3b.why)
+	# private: a family's house
+	a.own = 3
+	var sp: Dictionary = LevelsPanel.state(c, a)
+	var d: Dictionary = Growth.desirability(c, a)
+	t.check(String(sp.mode) == "private" and String(sp.button) == "" and _has_line(sp.lines, "Spot: %d of %d needed" % [int(d.score), int(d.need)]),
+		"private: no button, spot score from the sim: %s" % str(sp.lines))
+	if String(d.block) != "":
+		t.check(_has_line(sp.lines, "Held back: " + String(LevelsPanel.BLOCK_WORDS.get(String(d.block), d.block))), "says what holds it back")
+	p.refresh(s)
+	t.check(not p.up_btn.visible and not p.cancel_btn.visible and not p.why.visible, "panel: nothing to press on a family's house")
+	a.erase("own")
+	# top level
+	a.lv = Levels.max_level("stone_house")
+	var stp: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(stp.mode) == "top" and String(stp.button) == "", "top level: nothing to press")
+	# kinds without levels and sites: hidden
+	var plain = null
+	for pb in c.buildings:
+		if not Levels.has_levels(String(pb.kind)):
+			plain = pb
+			break
+	if plain != null:
+		p.show_building(s, int(plain.id))
+		t.check(not p.visible and LevelsPanel.title(plain) == "", "%s: no levels section" % plain.kind)
+	var sid: int = c.place("house", h.x + 12, h.y + 18)
+	p.show_building(s, sid)
+	t.check(sid > 0 and not p.visible, "a construction site: no levels section")
+	p.free()
+
+func test_levels_view_stats_match_sim(t) -> void:
+	for kind in ["house", "storage", "woodcutter", "sawmill", "coal_generator", "wind_turbine", "farm", "mine"]:
+		for at in range(Levels.min_level(kind), Levels.max_level(kind)):
+			var lines: Array = LevelsPanel.stat_lines(kind, at, at + 1)
+			var fam := Levels.family(kind)
+			if fam == "homes":
+				t.check(lines.has("Beds %d -> %d" % [Levels.beds(kind, at), Levels.beds(kind, at + 1)]), "%s L%d beds" % [kind, at])
+			elif fam == "storage":
+				t.check(lines.has("Storage %d -> %d" % [Levels.store(kind, at), Levels.store(kind, at + 1)]), "%s L%d store" % [kind, at])
+			elif fam != "power" and fam != "wind":
+				t.check(lines.has("Output x%d -> x%d" % [Levels.out_mult(kind, at), Levels.out_mult(kind, at + 1)]), "%s L%d output: %s" % [kind, at, str(lines)])
+			var g := Levels.power_gen(kind, at + 1)
+			if g > 0:
+				t.check(lines.has("Makes power %d -> %d" % [Levels.power_gen(kind, at), g]), "%s L%d power made: %s" % [kind, at, str(lines)])
+			var u := Levels.power_use(kind, at + 1)
+			if u > 0:
+				t.check(lines.has("Uses power %d -> %d" % [Levels.power_use(kind, at), u]), "%s L%d power use: %s" % [kind, at, str(lines)])
