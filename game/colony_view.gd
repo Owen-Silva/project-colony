@@ -79,7 +79,9 @@ var shadow_batch := false:
 		shadow_batch = v and _shadow_batch != null
 		if _shadow_batch != null:
 			_shadow_batch.visible = shadow_batch
-			shadows.visible = not shadow_batch
+			# Hidden on the rendering server only: the node stays visible, so is_visible_in_tree() still holds for
+			# its sprites (game/night_overlay.gd lights an airport's runway glows only while their host is).
+			RenderingServer.canvas_item_set_visible(shadows.get_canvas_item(), not shadow_batch)
 var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array, "pn": int, "pen": Sprite2D}
 ## v023-art-civ: the town ages with the colony. _age = 1 while the colony whose buildings are being updated is modern
 ## (Tech.era_of >= 2: Art.AGED kinds draw their ".m" look); _age_gen bumps when any colony's age flips, so each
@@ -1247,7 +1249,7 @@ func _draw_radius(top_left: Vector2i, size: Vector2i, radius: int, col: Color) -
 
 ## fs-draw: every actor/building shadow in ONE canvas item instead of one per sprite (~700 in a city). The holder
 ## (`shadows`) stays the data: game code adds, moves, shows, hides and retextures its Sprite2D children as before;
-## the holder is hidden and this sibling (same parent, same place in the draw order) draws them in child order with
+## the holder's canvas item is hidden (server side) and this sibling (same parent, same place in the draw order) draws them in child order with
 ## the rects Sprite2D::_get_rects makes and the transforms the canvas renderer makes (2D transform snapping on:
 ## origins floored at +0.5), so every pixel lands where it did. Off-screen sprites are skipped (the renderer culls
 ## them too).

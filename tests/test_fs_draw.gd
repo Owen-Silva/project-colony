@@ -1,6 +1,6 @@
 extends RefCounted
 ## fs-draw: colony_view draws every actor/building shadow from ONE canvas item (ShadowBatch), placed right after the
-## hidden holder so the draw order is unchanged; the holder keeps the sprites (game code is untouched) and the old
+## holder (hidden on the rendering server) so the draw order is unchanged; the holder keeps the sprites (game code is untouched) and the old
 ## path (one canvas item per shadow) is one flag away. Views built without a parent keep the old path.
 
 const Sim = preload("res://sim/sim.gd")
@@ -22,12 +22,13 @@ func test_fs_draw_shadow_batch_wiring(t) -> void:
 	var b: Node2D = cv._shadow_batch
 	t.check(b != null and b.get_parent() == root and b.get_index() == shadows.get_index() + 1,
 		"the batch sits right after the holder (same draw-order slot)")
-	t.check(cv.shadow_batch and not shadows.visible and b.visible, "batch on: holder hidden, batch shown")
+	t.check(cv.shadow_batch and b.visible and shadows.visible and cv._hero_shadow.visible,
+		"batch on: batch shown; the holder node stays visible (hidden on the server only), so its sprites stay visible in tree for game code")
 	t.check(cv._hero_shadow.get_parent() == shadows, "the sprites stay in the holder")
 	cv.shadow_batch = false
-	t.check(shadows.visible and not b.visible, "batch off: the old path (holder shown, batch hidden)")
+	t.check(not cv.shadow_batch and shadows.visible and not b.visible, "batch off: the old path (batch hidden)")
 	cv.shadow_batch = true
-	t.check(not shadows.visible and b.visible, "batch back on")
+	t.check(cv.shadow_batch and b.visible, "batch back on")
 	root.free()
 	cv.free()
 
