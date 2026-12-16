@@ -76,6 +76,7 @@ var _crew_px := 0                    # this quarter: crews' cost per builder-hou
 var _in_units := PackedInt64Array()  # per sector, this quarter: output a day an entrant's inputs allow (spare input)
 var _wtp := PackedInt64Array()       # per good, this quarter: what the downstream gap could pay a unit (derived demand)
 var _unstaffed := PackedInt64Array() # per sector, this quarter: 1 = its producers fill under STAFF_GATE_BP of their posts
+var _est := PackedInt64Array()       # lane fs-econ-4 #3: charter_round's unmet demand estimate for _scan (synchronous, never saved)
 var _at_charter := false              # lane fs-econ-4 #3: charter_round's scan (synchronous, never saved): no staffing gate
 # The quarter's work runs as a pipeline, one stage per hour in slot 0 (hour()), so no tick carries it all (one call at the
 # quarter end was ~1000 us): 1 = scan due (gaps, blocks, hurdle), 2 = founding rounds (one entrant a round), 3 = the
@@ -173,8 +174,10 @@ func charter_round(e) -> void:
 	while _st != 0:
 		_step(e)
 	_at_charter = true
-	_scan(e, charter_unmet(e))
+	_est = charter_unmet(e)
+	_scan(e)
 	_at_charter = false
+	_est = PackedInt64Array()
 
 ## Unmet household demand a day per good at the charter (units): needs (tiers 1-3) for the whole population less the
 ## supply a day = producing firms' capacity x their staffing + stock on offer / STOCK_SPREAD_D (as _inputs counts a
@@ -232,7 +235,7 @@ func _step(e) -> void:
 			_exp_run(e)
 
 ## Stage 1: pipeline, gaps, input blocks, the builders' book, spare input, hurdle, the owners' pool.
-func _scan(e, est: PackedInt64Array = PackedInt64Array()) -> void:
+func _scan(e) -> void:
 	var fm = e.firms
 	var m = e.market
 	var ns := DE.SECTORS.size()
@@ -275,7 +278,7 @@ func _scan(e, est: PackedInt64Array = PackedInt64Array()) -> void:
 		var dsum := 0
 		for k in DE.CAT_COUNT:
 			dsum += m.dem_cat[g * DE.CAT_COUNT + k]
-		unmet[g] = est[g] if est.size() == DE.G else dsum * m.short_bp[g] / DE.BP
+		unmet[g] = _est[g] if _est.size() == DE.G else dsum * m.short_bp[g] / DE.BP
 	# Work the in-house crews are doing is latent demand for a builder firm (spread over CREW_DAYS).
 	var cg := DE.good("constr")
 	var backlog: int = e.construction.crew_backlog_h()
