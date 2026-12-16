@@ -374,6 +374,8 @@ static func _yard(im: Image, fam: String, l: int, kind: String, by: int, fb: int
 				B._stamp(im, coal)
 		"works", "storage":
 			for k in 3:
+				if fam == "works" and k != 1 and GOODS.has(kind):
+					continue                               # _front draws the recipe's own goods here
 				var c := B._lay(im)
 				if l <= 3:
 					B._crate_box(c, 14 + k * 26, by - 10, 10, 8, 3, r)
@@ -410,8 +412,70 @@ static func _front(im: Image, fam: String, l: int, kind: String, x0: int, x1: in
 		B._box(s, cx - 14, fb - dh - 9, 28, 7, acc[3], acc[2], acc[1])
 		B._stamp(im, s)
 	Px.rect(im, x0, fb, x1 - x0, 1, P.INK_SOFT)
+	if fam == "works" and GOODS.has(kind):          # in the yard, in front of the wall (so drawn after it)
+		for k: int in [0, 2]:
+			var g := B._lay(im)
+			_goods(g, kind, 14 + k * 26, by - 2, acc)
+			B._stamp(im, g)
 
 # --- Props ---------------------------------------------------------------------------------------------------------
+
+const GOODS := ["sawmill", "mill", "bakery", "weaver", "mason", "smelter", "machine_shop"]
+
+## A works recipe's goods in the yard (x = left, foot = ground row), so each kind reads apart at every level, not only
+## by its sign colour. False for a kind with no goods of its own (the caller draws a crate).
+static func _goods(im: Image, kind: String, x: int, foot: int, acc: Array) -> bool:
+	match kind:
+		"sawmill":                                     # a plank stack on two bearers, a log on top
+			Px.rect(im, x + 1, foot - 1, 2, 1, P.BARK[1])
+			Px.rect(im, x + 10, foot - 1, 2, 1, P.BARK[1])
+			for j in 3:
+				Px.rect(im, x, foot - 3 - j * 2, 14, 2, P.PLANK[2] if j % 2 == 0 else P.PLANK[3])
+				Px.rect(im, x, foot - 2 - j * 2, 14, 1, P.PLANK[1])
+			Px.rect(im, x + 1, foot - 11, 12, 4, P.BARK[2])
+			Px.rect(im, x + 1, foot - 11, 12, 1, P.BARK[3])
+			Px.ellipse(im, float(x + 12), float(foot - 9), 2.0, 2.0, P.PLANK[3])
+			Px.put(im, x + 12, foot - 9, P.PLANK[1])
+		"mill", "bakery":                              # tied grain sacks (flour for the bakery)
+			var sack: Array = P.WHEAT if kind == "mill" else P.WOOL
+			for j in 3:
+				var sx := x + j * 5
+				var sy := foot - 7 - (2 if j == 1 else 0)
+				Px.rect(im, sx, sy + 1, 5, foot - sy - 1, sack[2])
+				Px.rect(im, sx + 1, sy, 3, 1, sack[2])
+				Px.rect(im, sx, sy + 1, 1, foot - sy - 1, sack[3])
+				Px.rect(im, sx + 4, sy + 1, 1, foot - sy - 1, sack[1])
+				Px.rect(im, sx + 1, sy + 2, 3, 1, P.ROPE[1])
+		"weaver":                                      # cloth bolts in the house colour, ends rolled
+			for j in 3:
+				var bx := x + (j % 2) * 3
+				var byy := foot - 4 - j * 3
+				Px.rect(im, bx, byy, 11, 3, acc[2])
+				Px.rect(im, bx, byy, 11, 1, acc[3])
+				Px.ellipse(im, float(bx + 11), float(byy + 1), 1.5, 1.5, acc[1])
+		"mason":                                       # dressed stone blocks, one on top
+			B._box(im, x, foot - 6, 6, 6, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._box(im, x + 7, foot - 6, 6, 6, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._box(im, x + 3, foot - 12, 6, 6, P.STONE[4], P.STONE[3], P.STONE[2])
+		"smelter":                                     # an ingot pyramid
+			for j in 3:
+				for i in 3 - j:
+					var ix := x + 1 + j * 2 + i * 4
+					var iy := foot - 3 - j * 3
+					Px.rect(im, ix, iy, 4, 3, P.METAL[2])
+					Px.rect(im, ix, iy, 4, 1, P.METAL[4])
+					Px.put(im, ix + 3, iy + 2, P.METAL[1])
+		"machine_shop":                                # a cog on a parts crate
+			B._box(im, x, foot - 6, 12, 6, P.METAL[3], P.METAL[2], P.METAL[1])
+			Px.ellipse(im, float(x + 6), float(foot - 10), 4.0, 4.0, P.METAL[3])
+			for a in 8:
+				var ang := float(a) * TAU / 8.0
+				Px.rect(im, x + 5 + int(round(cos(ang) * 5.0)), foot - 11 + int(round(sin(ang) * 5.0)), 2, 2, P.METAL[2])
+			Px.ellipse(im, float(x + 6), float(foot - 10), 1.5, 1.5, P.METAL[0])
+		_:
+			return false
+	return true
+
 
 static func _stack(im: Image, x: int, foot: int, h: int, ramp: Array, beacon: bool) -> void:
 	var s := B._lay(im)
