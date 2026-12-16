@@ -215,6 +215,8 @@ func _lot(value: int, centre: int, people: int, grants: bool) -> Array:
 	c.tech = Tech.new()
 	c.tech.levels_switch_on()
 	c.tech.unlock_all(true)
+	for n in Tech.LEVELS_NODES:          # every stage's level techs (unlock_all opens only the open stages)
+		c.tech.done[n.id] = true
 	c.roads["13,11"] = true
 	c.buildings = [{"kind": "well", "x": 12, "y": 14, "w": 1, "h": 1, "done": true}]
 	var cit := FakeCit.new()
