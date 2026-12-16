@@ -215,6 +215,7 @@ func _init() -> void:
 	more_note = _label(side, MORE_NOTE, 14)
 	more_note.name = "MoreInBuildMode"
 	more_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(more_note, Vector2(280, 0) / 2.0)   # a wrapping label needs a width, or it wraps per word (very tall)
 	more_note.add_theme_color_override("font_color", COST_TEXT)
 
 	var bar_row := CenterContainer.new()
