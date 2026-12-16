@@ -223,7 +223,7 @@ func _handover(x: Dictionary, t: int) -> void:
 		for c in W:
 			w += int(fr[2 + c])
 		var lvl := 1
-		while lvl < DE.LEVEL_MULT.size() and firms.jobs_at(si, lvl) < w:
+		while lvl < firms.lv_max(si) and firms.jobs_at(si, lvl) < w:
 			lvl += 1
 		var fid: int = firms.create(String(DE.SECTORS[si].kind), -1, DE.ACC_HH + DE.Cls.OWN)
 		if fid < 0:

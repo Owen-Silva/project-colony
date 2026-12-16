@@ -212,7 +212,7 @@ func test_econ_defs_tables(t) -> void:
 		and DE.GOOD_SERVICE.size() == DE.G and DE.GOOD_BASE.size() == DE.G, "goods tables are G long")
 	t.check(DE.TAG_IDS.size() == DE.TAG_COUNT and DE.CAUSE_IDS.size() == DE.CAUSE_COUNT
 		and DE.IND_IDS.size() == DE.IND_COUNT and DE.NEWS_IDS.size() == DE.NewsKind.size(), "id tables match enums")
-	t.check(DE.Cause.size() == DE.CAUSE_COUNT and DE.CAUSE_COUNT == 36 and DE.Cause.SENTIMENT == 34
+	t.check(DE.Cause.size() == DE.CAUSE_COUNT and DE.CAUSE_COUNT == 43 and DE.Cause.SENTIMENT == 34
 		and DE.Cause.DEFICIT == 35 and DE.CAUSE_IDS[DE.Cause.DEFICIT] == "deficit", "DEFICIT follows the 35 saved causes")
 	t.check(DE.ROLES.size() == DE.ROLE_COUNT and DE.ROLE_IDS.size() == DE.ROLE_COUNT, "roles tables")
 	for i in DE.ROLE_COUNT:

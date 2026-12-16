@@ -68,7 +68,7 @@ func _step(e, host) -> void:
 
 ## Payroll per day of a sector at level lvl at today's labour wage (the harness's equity yardstick).
 func _payroll_day(e, si: int, lvl: int) -> int:
-	return DE.sector_wage(si, e.labor.wage(0)) * int(DE.SECTORS[si].jobs) * int(DE.LEVEL_MULT[clampi(lvl, 1, 5) - 1])
+	return DE.sector_wage(si, e.labor.wage(0)) * e.firms.jobs_at(si, lvl)
 
 ## A built, running firm: create (BUILDING) -> owners' equity (days of payroll, HH+OWN -> firm) -> activate(lvl).
 func _active_firm(e, kind: String, lvl: int = 1, days: int = 20) -> int:

@@ -150,6 +150,8 @@ const _STRIDED := [["workers_c", 4], ["want_c", 4], ["wage_c", 4], ["inv_in", 3]
 var s_dep := PackedInt64Array()      # depreciation bp per quarter (dep_q_bp)
 var s_upd := PackedInt64Array()      # units per worker-day
 var s_jobs := PackedInt64Array()
+var s_mult := PackedInt64Array()     # LV-C: flat si * (LEVEL_TOP + 1) + lvl -> DE.level_mult_bp (bp of level 1)
+var s_lvmax := PackedInt64Array()    # LV-C: DE.level_max(si)
 var s_g := PackedInt64Array()        # output good
 var s_nin := PackedInt64Array()
 var s_in_g := PackedInt64Array()     # flat si * MAX_INPUTS + k
@@ -202,6 +204,8 @@ func _build_tables() -> void:
 		s_dep[si] = dep_q_bp(si)
 	s_upd = F.zeros(ns)
 	s_jobs = F.zeros(ns)
+	s_mult = F.zeros(ns * (DE.LEVEL_TOP + 1))
+	s_lvmax = F.zeros(ns)
 	s_g = F.zeros(ns)
 	s_nin = F.zeros(ns)
 	s_in_g = F.filled(ns * DE.MAX_INPUTS, -1)
@@ -212,6 +216,9 @@ func _build_tables() -> void:
 		var s: Dictionary = DE.SECTORS[si]
 		s_upd[si] = maxi(1, Market.upd(si))
 		s_jobs[si] = int(s.jobs)
+		s_lvmax[si] = DE.level_max(si)
+		for l in DE.LEVEL_TOP + 1:
+			s_mult[si * (DE.LEVEL_TOP + 1) + l] = DE.level_mult_bp(si, l)
 		s_g[si] = DE.good(String(s.out))
 		s_service[si] = 1 if DE.GOOD_SERVICE[s_g[si]] else 0
 		var ins: Array = DE.sector_inputs(si)
@@ -622,7 +629,7 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	sold_acc[fid] = 0
 	rev_acc[fid] = 0
 	var upw := _upw(fid, si)
-	var cap_mu: int = s_jobs[si] * int(DE.LEVEL_MULT[level[fid] - 1]) * upw
+	var cap_mu: int = jobs_at(si, level[fid]) * upw
 	util_ema[fid] = F.ema(util_ema[fid], mini(DE.BP, F.ratio_bp(prod_d[fid] * 1000, cap_mu)), EMA_BP)
 	prod_d[fid] = 0
 	# 3 payroll (borrow working capital when short)
@@ -1082,7 +1089,15 @@ func snapshot_part() -> Dictionary:
 
 ## Jobs of a sector-si firm at level lvl.
 func jobs_at(si: int, lvl: int) -> int:
-	return s_jobs[si] * int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+	return s_jobs[si] * s_mult[si * (DE.LEVEL_TOP + 1) + clampi(lvl, 1, s_lvmax[si])] / DE.BP
+
+## Jobs / output / capex weight of a sector-si firm at level lvl, bp of level 1 (LV-C: from the level tables).
+func mult_bp(si: int, lvl: int) -> int:
+	return s_mult[si * (DE.LEVEL_TOP + 1) + clampi(lvl, 1, s_lvmax[si])]
+
+## Highest level a sector-si firm's ladder reaches (the host's econ_level_max gates it further by research).
+func lv_max(si: int) -> int:
+	return s_lvmax[si]
 
 ## Units per day a level-lvl firm of sector si makes at full staffing with an average trait (entry's planning).
 func cap_units(si: int, lvl: int) -> int:
@@ -1123,7 +1138,7 @@ func start_project(fid: int, pid: int, lvl: int, cause: int, value: int) -> void
 	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
 		return
 	proj[fid] = pid
-	proj_lvl[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+	proj_lvl[fid] = clampi(lvl, 1, s_lvmax[kind[fid]])
 	proj_cause[fid] = cause
 	proj_val[fid] = maxi(0, value)
 
@@ -1271,7 +1286,7 @@ func activate(fid: int, lvl: int) -> void:
 	var g: int = s_g[si]
 	var acct := DE.ACC_FIRM + fid
 	status[fid] = DE.FS_ACTIVE
-	level[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+	level[fid] = clampi(lvl, 1, s_lvmax[si])
 	if cap_book[fid] == 0:
 		cap_book[fid] = e.construction.cost_estimate(String(DE.SECTORS[si].kind), level[fid])
 	cash_mark[fid] = e.ledger.bal(acct)

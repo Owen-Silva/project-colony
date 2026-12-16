@@ -599,11 +599,11 @@ func _exp_scan(e) -> void:
 	var s_g: PackedInt64Array = fm.s_g
 	var m_px: PackedInt64Array = m.prices
 	var m_sh: PackedInt64Array = m.short_bp
-	var lv_max: int = DE.LEVEL_MULT.size()
+	var lv_top: PackedInt64Array = fm.s_lvmax
 	var dir_exp: int = fm.DIR_EXPAND
 	var ctl_bp: int = fm.CONTROL_BP
 	for fid in fm.n:
-		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_max:
+		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_top[f_kind[fid]]:
 			continue
 		var forced: bool = f_dir[fid] == dir_exp and f_gov[fid] >= ctl_bp
 		if f_age[fid] < DE.QUARTER_DAYS or (not forced and (f_util[fid] < EXP_UTIL_BP or f_prof[fid] <= 0)):

@@ -670,10 +670,12 @@ func snapshot_part() -> Dictionary:
 ## Materials a build of `kind` at level lvl needs: [[good index, units], ...] (value = MAT_VALUE_BP of the labour
 ## value at base prices, split by the sector's zone).
 func materials_for(kind: String, lvl: int) -> Array:
-	return _mats_of(kind, _mult(lvl)).duplicate(true)
+	return _mats_of(kind, _mult(kind, lvl)).duplicate(true)
 
-func _mult(lvl: int) -> int:
-	return int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+## Whole multiple of level 1 for kind at lvl (LV-C: from the level tables via DE.level_mult_bp).
+func _mult(kind: String, lvl: int) -> int:
+	var si := _sec(kind)
+	return maxi(1, DE.level_mult_bp(si, lvl) / DE.BP) if si >= 0 else 1
 
 func _mats_of(kind: String, mult: int) -> Array:
 	var si := _sec(kind)
@@ -703,17 +705,17 @@ func _hours_of(kind: String, mult: int) -> int:
 
 ## Builder-hours a build of `kind` at level lvl needs.
 func work_hours_for(kind: String, lvl: int) -> int:
-	return _hours_of(kind, _mult(lvl))
+	return _hours_of(kind, _mult(kind, lvl))
 
 ## Expansion from level a to b: the difference in builder-hours / materials / cost.
 func expansion_hours(kind: String, a: int, b: int) -> int:
-	return _hours_of(kind, _mult(b) - _mult(a))
+	return _hours_of(kind, _mult(kind, b) - _mult(kind, a))
 
 func expansion_materials(kind: String, a: int, b: int) -> Array:
-	return _mats_of(kind, _mult(b) - _mult(a)).duplicate(true)
+	return _mats_of(kind, _mult(kind, b) - _mult(kind, a)).duplicate(true)
 
 func expansion_cost(kind: String, a: int, b: int) -> int:
-	return _cost_of(kind, _mult(b) - _mult(a))
+	return _cost_of(kind, _mult(kind, b) - _mult(kind, a))
 
 func _cost_of(kind: String, mult: int) -> int:
 	if mult <= 0:
@@ -738,7 +740,7 @@ func remaining_cost(pid: int) -> int:
 
 ## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
 func cost_estimate(kind: String, lvl: int) -> int:
-	return _cost_of(kind, _mult(lvl))
+	return _cost_of(kind, _mult(kind, lvl))
 
 ## A government contract hands project pid to builder firm fid (its crew works it from its constr output; it buys the
 ## materials; the owner pays the contractor per contract).
