@@ -87,13 +87,15 @@ restart_t = [t for t, e in ev if re.match(r"server \d+ exited", e)]
 frozen_t = [t for t, e in ev if "SIGSTOP" in e]     # p3's own frozen window is not a server stall
 def near(t, pts, before, after):
     return any(p - before <= t <= p + after for p in pts)
-gap_join = gap_steady = gap_restart = 0
+gap_join = gap_steady = gap_restart = gap_freeze = 0
 worst = None
 for r in rows:
     t, g = int(r[2]), int(r[9])
     if r[1] == "p3" and near(t, frozen_t, 0, 150):
         continue
-    if near(t, restart_t, 0, 120):
+    if near(t, frozen_t, 0, 75):     # the others wait for the frozen player until the host times it out (KICK_AFTER_MS 20 s)
+        gap_freeze = max(gap_freeze, g)
+    elif near(t, restart_t, 0, 120):
         gap_restart = max(gap_restart, g)
     elif near(t, joins_t, 0, 45):
         gap_join = max(gap_join, g)
@@ -101,8 +103,10 @@ for r in rows:
         if g > gap_steady:
             worst = (r[0], t)
         gap_steady = max(gap_steady, g)
-print("SOAK stalls (longest gap between turns, ms): around joins %d, around the restart %d, steady %d (worst at %s)" % (
-    gap_join, gap_restart, gap_steady, worst))
+print("SOAK stalls (longest gap between turns, ms): around joins %d, around the restart %d, while p3 was frozen %d, steady %d (worst at %s)" % (
+    gap_join, gap_restart, gap_freeze, gap_steady, worst))
+if gap_freeze > 25000:
+    fails.append("a frozen player stalled the others %d ms (the 20 s time-out did not fire)" % gap_freeze)
 if gap_steady > 20000 or gap_join > 20000:
     fails.append("a turn stall over 20 s (join %d, steady %d ms)" % (gap_join, gap_steady))
 elif gap_join > 5000 or gap_steady > 5000:
@@ -173,8 +177,8 @@ print("SOAK features: nights slept %d (votes %d), letters %d, outposts placed %d
     sleeps, votes, letters, outposts, "; ".join(sorted(set(out_why)))[:200] or "-", spawned or "-", army, timeouts))
 if sleeps == 0:
     warns.append("no night was slept through")
-line = "min=%d turns=%d days=%.1f servers=%d attaches=%d cps=%d hash_diff=%d desync=%d errors=%d gap_ms=join:%d/restart:%d/steady:%d srv_rss_mb=%s p0_rss_mb=%s save_kb=%d->%d tick_us=%s sleeps=%d letters=%d outposts=%d engage=%d" % (
-    E // 60, turns, days, nsrv, len(joins_t), len(multi), len(diff), desync, nerr, gap_join, gap_restart, gap_steady,
+line = "min=%d turns=%d days=%.1f servers=%d attaches=%d cps=%d hash_diff=%d desync=%d errors=%d gap_ms=join:%d/restart:%d/freeze:%d/steady:%d srv_rss_mb=%s p0_rss_mb=%s save_kb=%d->%d tick_us=%s sleeps=%d letters=%d outposts=%d engage=%d" % (
+    E // 60, turns, days, nsrv, len(joins_t), len(multi), len(diff), desync, nerr, gap_join, gap_restart, gap_freeze, gap_steady,
     ",".join("%d->%d" % (s[1], s[3]) for s in srv_rss) or "-", "%d->%d" % (p0rss[2], p0rss[3]) if p0rss else "-",
     save0, save1, fmt(tk), sleeps, letters, outposts, army)
 if warns:

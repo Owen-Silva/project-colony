@@ -218,7 +218,7 @@ func _frame() -> void:
 ## Once per frame while attached: night vote, letters, admin duties, army, outposts, the stop asks.
 func _script(now: float) -> void:
 	var s = ses.ls.sim
-	if my_pid < 0 or my_pid >= s.players.size() or not ses.ls.ready():
+	if my_pid < 0 or my_pid >= s.players.size() or ses.ls.stopped != "":
 		return
 	var pl = s.players[my_pid]
 	if s.sleeping != was_sleeping:

@@ -54,7 +54,7 @@ SRV=0; SRVN=0; CODE=""
 start_server() {
 	SRVN=$((SRVN + 1))
 	local L="$OUT/server-$SRVN.log"
-	timeout $((E + 900)) "$G" --headless --path . -- --server "$ID" --port=$P --name=Owner --civ=Owners >"$L" 2>&1 &
+	"$G" --headless --path . -- --server "$ID" --port=$P --name=Owner --civ=Owners >"$L" 2>&1 &
 	SRV=$!
 	local t=$(date +%s)
 	for _ in $(seq 1 240); do
