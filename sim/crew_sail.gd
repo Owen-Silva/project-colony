@@ -59,20 +59,30 @@ static func target_isle(col, a: Dictionary, my: int) -> int:
 	match String(t.get("k", "")):
 		"haul":
 			if t.s == "src" and int(t.from) == -2:   # a pile on the ground: the side its tile is on
-				var pt: Vector2i = Defs.key_tile(int(t.g))
-				var op := int(col.claim_op_at(pt))
-				if op <= 0 or not isle_live(col, op):
-					return 0
-				return op if col._cut_off(posmod(pt.x, Defs.WORLD_W), pt.y, Vector2i(1, 1)) else 0   # rc-review-sail 1
+				return _isle_at(col, Defs.key_tile(int(t.g)))
 			var bid := int(t.from) if t.s == "src" else int(t.to)
 			if bid == 0:
 				return isle_of_b(col, col._nearest_storage(a))   # the store _go will walk to
 			return 0 if bid < 0 else isle_of_b(col, col.building(bid))
-		"wupg", "arm", "wander", "shelter":
+		"wander":
+			# rc-review-sail 8: a freight crew member's walk to its vessel's home port (HostColony._fr_post: a wander
+			# to the port's ring tile t) ends on the island when that port is in an island claim; any other wander
+			# stays on its own side as before.
+			if a.has("fcv") and t.has("t"):
+				return _isle_at(col, Defs.key_tile(int(t.t)))
+			return 0
+		"wupg", "arm", "shelter":
 			return 0
 	if t.has("b"):
 		return isle_of_b(col, col.building(int(t.b)))
 	return 0
+
+## The island outpost whose claim holds tile pt and whose ground there has no walk from the crate, else 0.
+static func _isle_at(col, pt: Vector2i) -> int:
+	var op := int(col.claim_op_at(pt))
+	if op <= 0 or not isle_live(col, op):
+		return 0
+	return op if col._cut_off(posmod(pt.x, Defs.WORLD_W), pt.y, Vector2i(1, 1)) else 0   # rc-review-sail 1
 
 ## Colony._go hook (only called while the colony has an outpost): true = the leg is handled here (a crossing
 ## started, or a crew huddles on its island for the night); false = walk as usual.
@@ -231,6 +241,64 @@ static func spots(col, ob) -> Array:
 					break
 	return out
 
+## rc-review-sail 7: the searches that failed, per world (derived, never saved). A failed crossing is searched again
+## every RETRY ticks, up to MAX_PLANS synchronous WaterRoute.plan calls inside the tick, and a failed search is the
+## planner's dearest case (COARSE then RELAX). Its answer depends only on its arguments and on which tiles are WATER
+## (the planner's classes: generated deep-ness is fixed; bridge decks only pick the failure's reason): so a search
+## that failed fails again until some tile's WATER-ness changes, and _find skips it (counted as tried, so the spots
+## tried, their order and the result are exactly what the searches would give). Memo = {"wr", "lv", "ev", "ws",
+## "f", "bw"}: world weakref, its load_ver, chunk -> edit_ver seen, chunk -> water signature, failed search keys,
+## tile -> generated WATER-ness. Each chunk whose edit_ver moved has its signature re-read: the tiles of its change
+## layer whose WATER-ness differs
+## from the generated terrain, sorted. Any change there drops every failure (farmland, stumps, cleared ground:
+## land to land, so they keep the memo). A load (load_ver) starts afresh. Peers may hold different memos (one
+## joined late): a hit only ever skips a search whose answer is known, so the sim never depends on it.
+static var _memos := {}
+
+static func _fail_memo(w) -> Dictionary:
+	var id: int = w.get_instance_id()
+	var m = _memos.get(id)
+	if m == null or m.wr.get_ref() != w or int(m.lv) != int(w.load_ver):
+		for k in _memos.keys():
+			if _memos[k].wr.get_ref() == null:
+				_memos.erase(k)
+		m = {"wr": weakref(w), "lv": int(w.load_ver), "ev": {}, "ws": {}, "f": {}, "bw": {}}
+		_memos[id] = m
+	var ev: Dictionary = w.edit_ver
+	var seen: Dictionary = m.ev
+	for ck in ev:
+		var v := int(ev[ck])
+		if int(seen.get(ck, -1)) == v:
+			continue
+		seen[ck] = v
+		var sig := _water_sig(w, int(ck), m.bw)
+		if sig != m.ws.get(ck, PackedInt64Array()):
+			m.ws[ck] = sig
+			m.f.clear()
+	return m.f
+
+## A chunk's changed tiles whose WATER-ness differs from the generated terrain (tile keys, sorted).
+## bw: tile key -> generated terrain is WATER (fixed for the world, so kept: base_tile is a noise sample).
+static func _water_sig(w, ck: int, bw: Dictionary) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var d = w._diff_by_chunk.get(ck)
+	if d == null:
+		return out
+	for tk in d:
+		var p := Defs.key_tile(int(tk))
+		var was = bw.get(tk)
+		if was == null:
+			was = w.base_tile(p.x, p.y) == Defs.Terrain.WATER
+			bw[tk] = was
+		if (w.terrain_peek(p.x, p.y) == Defs.Terrain.WATER) != bool(was):
+			out.append(int(tk))
+	out.sort()
+	return out
+
+## Tests / benches: forget every remembered failure (cold searches).
+static func clear_fail_memo() -> void:
+	_memos.clear()
+
 static func _find(col, ob) -> Dictionary:
 	var ports := home_ports(col)
 	if ports.is_empty():
@@ -240,6 +308,7 @@ static func _find(col, ob) -> Dictionary:
 		return {}
 	var plans := 0
 	var np := 0
+	var fails: Dictionary = _fail_memo(col.world)
 	for pr in ports:
 		if np >= MAX_PORTS or plans >= MAX_PLANS:
 			break
@@ -263,8 +332,12 @@ static func _find(col, ob) -> Dictionary:
 				continue
 			tried += 1
 			plans += 1
+			var fk := [berth.x, berth.y, wt.x, wt.y, 1 if deep else 0, rng]
+			if fails.has(fk):
+				continue                         # this very search failed on this water already: it fails again
 			var p = WaterRoute.plan(col.world, berth, wt, deep, rng)
 			if int(p.reason) != WaterRoute.R_NONE or p.result.size() < 2:
+				fails[fk] = true
 				continue
 			var lt: Vector2i = s[1]
 			return {"port": int(pr.id), "p": _flat(p.result), "l": [lt.x, lt.y], "tpt": int(vd.get("tpt", 14)),
@@ -356,6 +429,16 @@ static func _board(col, a: Dictionary, sv: Dictionary) -> void:
 
 static func _land(col, a: Dictionary, sv: Dictionary) -> void:
 	var l := Vector2i(int(sv.l[0]), int(sv.l[1]))
+	if not col.world.passable(l.x, l.y):
+		# rc-review-sail 3: the landing tile was checked at boarding only; something built on it during the sail
+		# would put the colonist inside a wall. Step ashore on the nearest open tile on the same side instead.
+		var nl := _free_near(col, l, isle_live(col, int(sv.op)) if int(sv.bk) == 0 else false)
+		if nl.x >= 0:
+			l = nl
+		elif int(sv.bk) == 0:
+			_turn_back(col, a, sv)      # no open ground by the landing at all: sail home (the next board re-plans)
+			if int(sv.bk) == 1:
+				return
 	a.x = l.x * Defs.SUB + Defs.SUB / 2
 	a.y = l.y * Defs.SUB + Defs.SUB / 2
 	a.px = a.x
@@ -368,6 +451,26 @@ static func _land(col, a: Dictionary, sv: Dictionary) -> void:
 	a.path = []
 	if not a.task.is_empty():
 		a.task.mv = false           # plan the task's leg again from the new shore
+
+const FREE_R := 8               # rc-review-sail 3: how far round a blocked landing tile to look for open ground
+
+## The open tile nearest to blocked landing tile l (Chebyshev rings 1..FREE_R, each ring in y then x order: the same
+## tile on every peer) on the wanted side of the water: `side` = Colony._cut_off of the tile (true = the island, no
+## walk from the crate; false = home side). (-1, -1) = none.
+static func _free_near(col, l: Vector2i, side: bool) -> Vector2i:
+	var w = col.world
+	for r in range(1, FREE_R + 1):
+		for dy in range(-r, r + 1):
+			var y := l.y + dy
+			if y < 0 or y >= Defs.WORLD_H:
+				continue
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var x := posmod(l.x + dx, Defs.WORLD_W)
+				if w.passable(x, y) and col._cut_off(x, y, Vector2i(1, 1)) == side:
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
 
 ## Flat waypoints in the other direction.
 static func _rev(flat: Array) -> Array:

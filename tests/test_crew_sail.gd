@@ -380,3 +380,173 @@ func test_crewsail_outpost_removed_with_crew_on_island(t) -> void:
 		return
 	t.check(_remove_outpost(c, ob), "the outpost is removed with a colonist on its island")
 	_check_gets_home(t, s, c, id, "islander")
+
+## 9 (rc-review-sail 3): the landing tile is checked again on landing. Something built on it during the sail (here a
+## wall piece, world.blocked = Colony.WALL_BLOCK, the same mark a wall leaves) must not put the colonist inside it:
+## it steps ashore on the nearest open tile on the island and gets on with its job. Before the fix it stood in the wall.
+func test_crewsail_landing_tile_blocked_mid_sail(t) -> void:
+	var d := island(696969)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var ob: int = d[3]
+	var a = null
+	for i in 8000:
+		s.step()
+		for o in c.agents:
+			if o.has("sv") and int(o.sv.ph) == 1 and int(o.sv.bk) == 0:
+				a = o
+				break
+		if a != null:
+			break
+	t.check(a != null, "someone sails out to the island within 8000 ticks (trips %d)" % c.crew_trips)
+	if a == null:
+		return
+	var l := Vector2i(int(a.sv.l[0]), int(a.sv.l[1]))
+	t.check(c.world.passable(l.x, l.y), "the landing tile %s is open when the boat sets off" % str(l))
+	c.world.blocked[Defs.tkey(l.x, l.y)] = -1    # Colony.WALL_BLOCK: a wall piece lands on it mid-sail
+	c._reach_memo.clear()
+	var landed := false
+	for i in 4000:
+		s.step()
+		if not a.has("sv"):
+			landed = true
+			break
+	t.check(landed, "the boat lands within 4000 ticks")
+	if not landed:
+		return
+	var p := _tile_of(a)
+	t.check(c.world.passable(p.x, p.y), "landed on open ground, not in the wall (at %s, landing tile %s)" % [str(p), str(l)])
+	t.check(int(a.get("isle", 0)) == ob and c._cut_off(p.x, p.y, Vector2i(1, 1)), "landed on the island (isle %d, outpost %d)" % [int(a.get("isle", 0)), ob])
+	t.check(Defs.tile_dist(p, l) <= 8, "landed next to the blocked landing tile (%s vs %s)" % [str(p), str(l)])
+	var moved := false
+	for i in 1500:
+		s.step()
+		if _tile_of(a) != p:
+			moved = true
+			break
+	t.check(moved, "the colonist walks on from where it landed")
+	t.check(_dry(c), "nobody on water off a boat")
+
+## 10 (rc-review-sail 8): a freight crew member whose vessel's home port is a dock in an island outpost's claim sails
+## there. HostColony._fr_post sends crew to the port as a "wander" to its lowest ring tile; target_isle read every
+## wander as home side, so the walk failed (no path), aborted and was tried again for good. The task below is built
+## exactly as _fr_post builds it (a citizens host here would switch the whole colony to citizens play).
+func test_crewsail_freight_crew_sails_to_island_port(t) -> void:
+	var d := island(707070)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var h: Vector2i = d[2]
+	var ob: int = d[3]
+	c.debug_complete(ob)
+	for r in [Defs.Res.LOGS, Defs.Res.STONE]:
+		c.stock[r] = maxi(int(c.stock[r]), 200)
+	var err: String = c.placement_error("dock", h.x + 99, h.y - 1)
+	var pd: int = c.place("dock", h.x + 99, h.y - 1)
+	t.check(pd > 0, "dock placed on the island's east shore in the outpost claim: '%s'" % err)
+	if pd <= 0:
+		return
+	c.debug_complete(pd)
+	var db = c.building(pd)
+	t.check(CrewSail.isle_of_b(c, db) == ob, "the island dock is an island building (isle_of_b %d)" % CrewSail.isle_of_b(c, db))
+	var g: Dictionary = c._ring_goals(db)
+	var to := -1                        # _fr_post: the lowest goal key
+	for k in g:
+		if to < 0 or int(k) < to:
+			to = int(k)
+	t.check(to >= 0, "the island dock has a ring to wait on")
+	if to < 0:
+		return
+	var a = null
+	for o in c.agents:
+		if not o.has("sv") and not o.has("isle") and _home_side(c, o):
+			a = o
+			break
+	t.check(a != null, "a colonist home side")
+	if a == null:
+		return
+	a["fcv"] = 987654
+	a["fcp"] = pd
+	a.task = {"k": "wander", "s": "go", "t": to}
+	a.path = []
+	a.wait = 0
+	t.check(CrewSail.target_isle(c, a, 0) == ob, "the crew walk to the island port ends on the island (target_isle %d)" % CrewSail.target_isle(c, a, 0))
+	var plain := {"task": {"k": "wander", "s": "go", "t": to}}
+	t.check(CrewSail.target_isle(c, plain, 0) == 0, "a plain wander (no crew) is unchanged: home side")
+	var goal := Defs.key_tile(to)
+	var sailed := false
+	var there := false
+	for i in 8000:
+		s.step()
+		if a.has("sv"):
+			sailed = true
+		if int(a.get("isle", 0)) == ob and Defs.tile_dist(_tile_of(a), goal) <= 1:
+			there = true
+			break
+	t.check(sailed, "the crew member boards a crew boat (trips %d, failed walks pf=%d)" % [c.crew_trips, int(a.get("pf", 0))])
+	t.check(there, "the crew member reaches the island port's ring within 8000 ticks (at %s, goal %s, isle %d)" % [str(_tile_of(a)), str(goal), int(a.get("isle", 0))])
+	t.check(_dry(c), "nobody on water off a boat")
+
+## rc-review-sail 7: a crossing that fails (same water body, but every route is longer than a barge's range) is
+## searched again every RETRY ticks inside the tick. The retry must cost next to nothing while the water is the same,
+## give the same answer as a cold search, and search again (and find the route) as soon as a tile's WATER-ness changes.
+static func _serpent(w, h: Vector2i, open_row: bool) -> void:
+	for i in 9:
+		var x := h.x + 22 + 6 * i
+		if i % 2 == 0:
+			TH.paint(w, x, h.y - 30, x, h.y + 27, T.GRASS)
+		else:
+			TH.paint(w, x, h.y - 27, x, h.y + 30, T.GRASS)
+	if open_row:
+		TH.paint(w, h.x + 22, h.y - 1, h.x + 70, h.y - 1, T.WATER)
+
+static func _timed_find(c, ob: int) -> Array:
+	c.building(ob).erase("xg")               # the retry is due
+	var t0 := Time.get_ticks_usec()
+	var xg: Dictionary = CrewSail.crossing(c, ob, false)
+	return [xg, Time.get_ticks_usec() - t0]
+
+func test_crewsail_failed_crossing_retry_is_cheap(t) -> void:
+	var d := island(717171)
+	if not _ok(t, d, true):
+		return
+	var c = d[1]
+	var h: Vector2i = d[2]
+	var ob: int = d[3]
+	_serpent(c.world, h, false)
+	c._reach_memo.clear()
+	var sc = load("res://sim/crew_sail.gd")     # untyped: the method is new (the test also parses against base)
+	var has_clear := false
+	for m in sc.get_script_method_list():
+		if String(m.name) == "clear_fail_memo":
+			has_clear = true
+	if has_clear:
+		sc.call("clear_fail_memo")
+	var cold := _timed_find(c, ob)
+	t.check((cold[0] as Dictionary).is_empty(), "the serpent crossing (over a barge's range) is not found")
+	var xg = c.building(ob).get("xg")
+	t.check(xg is Dictionary and int(xg.get("f", 0)) == int(c.tick) + CrewSail.RETRY, "a failed search waits RETRY ticks")
+	var warm := _timed_find(c, ob)
+	t.check((warm[0] as Dictionary).is_empty(), "the retry gives the same answer: none")
+	var nomemo := -1
+	if has_clear:
+		sc.call("clear_fail_memo")
+		nomemo = int(_timed_find(c, ob)[1])
+	# a land-to-land edit (farmland) leaves the water as it was
+	c.world.tile(h.x + 95, h.y + 10)            # island grass
+	c.world.set_tile(h.x + 95, h.y + 10, T.FARMLAND)
+	var farm := _timed_find(c, ob)
+	t.check((farm[0] as Dictionary).is_empty(), "a farmland edit changes nothing: still none")
+	print("CREWSAIL HITCH cold_usec=%d retry_usec=%d retry_nomemo_usec=%d after_farm_usec=%d" % [int(cold[1]), int(warm[1]), nomemo, int(farm[1])])
+	t.check(int(warm[1]) * 10 < int(cold[1]), "the retry skips the searches that already failed on this water (retry %d us, cold %d us)" % [int(warm[1]), int(cold[1])])
+	t.check(int(farm[1]) * 10 < int(cold[1]), "a land-to-land edit keeps the remembered failures (%d us, cold %d us)" % [int(farm[1]), int(cold[1])])
+	# open a straight channel through the walls: water changed, so the crossing is searched again and found
+	_serpent(c.world, h, true)
+	c._reach_memo.clear()
+	var open := _timed_find(c, ob)
+	t.check(not (open[0] as Dictionary).is_empty(), "once a channel opens the retry searches again and finds the crossing")
+	if not (open[0] as Dictionary).is_empty():
+		t.check(int(open[0].port) == d[0].transport.port_of_building(int(d[4])), "from the home dock")
