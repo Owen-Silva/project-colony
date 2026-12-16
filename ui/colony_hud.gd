@@ -29,6 +29,7 @@ const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short n
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
@@ -143,6 +144,7 @@ var _upgrade_id := 0
 var _upgrade_sim = null
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
 var ports_row                        # v0.2.3 j1: LinesPanel.Row (finished ports of mine only)
+var levels                           # ui/levels_panel.gd inside the building panel (v0.2.4 LV-D: kinds with levels)
 var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
 var rent_store: Button               # lane v022-storage: "Rent out spare space" on a public store (jobs on, before the charter)
 var _rent_id := 0                    # the store rent_store acts on
@@ -1176,6 +1178,11 @@ func _build_panel() -> void:
 	auto = AutomationPanel.new()
 	v.add_child(auto)
 	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	levels = LevelsPanel.new()
+	v.add_child(levels)
+	_title.get_parent().add_child(levels.badge)   # v0.2.4 LV-D: the "L2" chip before the name folds the section
+	_title.get_parent().move_child(levels.badge, 0)
+	levels.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	charter = CharterPanel.new()
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
@@ -1321,15 +1328,18 @@ func show_building(sim, id: int) -> void:
 	if auto.building_id != id or not panel.visible:
 		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
 		charter.show_building(sim, id)
+		levels.show_building(sim, id)
 	else:
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
 		charter.refresh(sim)
+		levels.refresh(sim)
 	ports_row.show_building(sim, id)
 	if not b.done:
 		auto.visible = false
 	panel.visible = true
 	var d: Dictionary = Defs.bdef(b.kind)
-	_title.text = d.name + ("" if b.done else " (construction site)")
+	var lname := LevelsPanel.level_title(b)     # v0.2.4 LV-D: "Brick townhouse" at L3; the "L3" is levels.badge
+	_title.text = (lname if lname != "" else d.name) + ("" if b.done else " (construction site)")
 	# v0.2.1 L20: a family's arms workshop is private: no recipe, staffing or automation the government can't set,
 	# just who it sells to and its open deals with the armoury.
 	var arms_shop: bool = b.done and ArmsMarketPanel.is_private_shop(b)

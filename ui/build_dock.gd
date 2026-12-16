@@ -28,6 +28,7 @@ const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missi
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
+const Levels = preload("res://sim/levels.gd")    # v0.2.4 LV-D: the level picker's families
 
 const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
@@ -61,6 +62,11 @@ var _jobs := {}                      # lane v021-J4: id -> true for the wage-job
 var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 var _modern := {}                    # lane v021-simp-build: id -> true for the v0.2.1 workshop rows (shown from their era)
 var _ports := {}                     # v0.2.3 lane v023-j1: id -> true for the dock / harbour / airport rows (shown from their stage)
+var _fam_of := {}                    # v0.2.4 LV-D: kind -> its level family ("homes" / "storage") for the level picker
+var _fam_kinds := {}                 # family -> its placeable kinds by level, lowest first (rows that exist)
+var _fam_pick := {}                  # family -> the kind shown (its level chip pressed); one row per family is shown
+var _fam_chosen := {}                # family -> true once the player pressed a chip (no more highest-unlocked default)
+var _chips := {}                     # kind -> [[chip Button, the kind it picks], ...]: that row's level strip
 
 func _init() -> void:
 	name = "BuildDock"
@@ -135,6 +141,94 @@ func _build_rows() -> void:
 			var r := _make_row(e)
 			r.visible = not _modern.has(String(e.id)) and not _ports.has(String(e.id))   # lane v021-simp-build: workshops wait for their era (refresh); v0.2.3 ports for their stage
 			list.add_child(r)
+	_make_level_picker()
+
+# --- Level picker (v0.2.4 LV-D, building-levels 3.9) ---------------------------------------------------------------
+## One entry per levelled family that has more than one placeable kind (homes: Shelter L0 / House L1 / Stone house L2;
+## storage: Storage L1 / Warehouse L2): only the chosen level's row is shown, with a "Level" chip strip under its cost.
+## The strip defaults to the highest unlocked level until the player presses a chip. A chip press shows that level's
+## row and puts it in the hand. Locked levels' chips are greyed (their row's lock line says why).
+## Hook (finding F1): levels 3+ can't be placed directly yet: sim.gd's "place" ignores "lv" and game/main.gd try_place
+## never sends it. When they can, add their (kind, lv) pairs in place_levels() and send Commands.place(..., lv).
+
+## The placeable (kind, level) pairs of family `fam`, lowest first. Today: the family's own kinds at their base level.
+static func place_levels(fam: String) -> Array:
+	var out: Array = []
+	var ks: Array = Levels.FAMILY_KIND.get(fam, [])
+	for i in ks.size():
+		if String(ks[i]) != "":
+			out.append([String(ks[i]), i])
+	return out
+
+func _make_level_picker() -> void:
+	for fam in Levels.FAMILY_KIND:
+		var ks: Array = []
+		for pr in place_levels(String(fam)):
+			if rows.has(pr[0]):
+				ks.append(pr)
+		if ks.size() < 2:
+			continue
+		_fam_kinds[fam] = ks
+		for pr in ks:
+			var id := String(pr[0])
+			_fam_of[id] = fam
+			var chips: Array = []
+			var strip := HBoxContainer.new()
+			strip.name = "LevelPicker"
+			GameTheme.set_sep(strip, 2)
+			var lab := Label.new()
+			lab.text = "Level"
+			GameTheme.set_font(lab, 1)
+			lab.add_theme_color_override("font_color", COST_TEXT)
+			lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			strip.add_child(lab)
+			for pr2 in ks:
+				var b := Button.new()
+				b.name = "Lv%d" % int(pr2[1])
+				b.text = str(int(pr2[1]))
+				b.toggle_mode = true
+				b.focus_mode = Control.FOCUS_NONE
+				GameTheme.set_font(b, 1)
+				b.tooltip_text = "Level %d: %s" % [int(pr2[1]), String(Defs.bdef(String(pr2[0])).get("name", pr2[0]))]
+				b.pressed.connect(choose_level.bind(String(fam), String(pr2[0])))
+				strip.add_child(b)
+				chips.append([b, String(pr2[0])])
+			_chips[id] = chips
+			(_costs[id] as Control).get_parent().add_child(strip)
+		_fam_pick[fam] = String(ks[ks.size() - 1][0])
+		_show_family(String(fam))
+
+## A level chip pressed: show that level's row and hold it (a locked level only shows its row and why).
+func choose_level(fam: String, kind: String) -> void:
+	if not _fam_kinds.has(fam):
+		return
+	_fam_chosen[fam] = true
+	_fam_pick[fam] = kind
+	_show_family(fam)
+	pick(kind)
+
+## The family's chosen row shown, its other rows hidden; every strip's chips pressed on the chosen level, greyed when locked.
+func _show_family(fam: String) -> void:
+	var want := String(_fam_pick.get(fam, ""))
+	for pr in _fam_kinds.get(fam, []):
+		var id := String(pr[0])
+		(rows[id] as Control).visible = id == want
+		for ch in _chips.get(id, []):
+			var kid := String(ch[1])
+			(ch[0] as Button).set_pressed_no_signal(kid == want)
+			(ch[0] as Button).modulate = LOCKED_TINT if _locked.has(kid) else Color.WHITE
+
+## The kind of `fam` shown by default: its highest unlocked level (the lowest when none is unlocked).
+func _default_pick(fam: String) -> String:
+	var ks: Array = _fam_kinds[fam]
+	for i in range(ks.size() - 1, -1, -1):
+		if not _locked.has(String(ks[i][0])):
+			return String(ks[i][0])
+	return String(ks[0][0])
+
+## The family kind shown right now (tests / QA).
+func family_shown(fam: String) -> String:
+	return String(_fam_pick.get(fam, ""))
 
 ## Lane v021-J4: the wage-jobs kinds (Defs.catalog_jobs: School, University, Clinic) join the list under their
 ## category ("Civic") the first time a jobs-on world is refreshed, and hide again in a world with jobs off. Listed
@@ -253,6 +347,9 @@ func is_short(id: String) -> bool:
 func set_hand(kind: String) -> void:
 	if kind == hand:
 		return
+	if _fam_of.has(kind) and String(_fam_pick.get(_fam_of[kind], "")) != kind:   # LV-D: a level picked elsewhere (E)
+		_fam_pick[_fam_of[kind]] = kind
+		_show_family(String(_fam_of[kind]))
 	if rows.has(hand):
 		(rows[hand] as Control).theme_type_variation = &"Slot"
 		_restyle(rows[hand])          # the margin override holds a copy of the old box: re-make it
@@ -293,6 +390,10 @@ func refresh(sim) -> void:
 				_locked[id] = txt
 			else:
 				_locked.erase(id)
+		for fam in _fam_kinds:             # v0.2.4 LV-D: the level picker's default and greyed chips follow research
+			if not _fam_chosen.has(fam) and String(_fam_of.get(hand, "")) != String(fam):
+				_fam_pick[fam] = _default_pick(String(fam))
+			_show_family(String(fam))
 		for id in _modern:                 # lane v021-simp-build: a workshop row shows from its era on
 			var on_era := Contract.modern_shown(sim, id)
 			if (rows[id] as Control).visible != on_era:
