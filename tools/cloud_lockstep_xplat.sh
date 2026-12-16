@@ -95,6 +95,10 @@
 #   (end hash 136392471, pop 37; first diff after the charter), army = end hash 1171120784 at tick 9000, transport
 #   town seed 14 (28 cmds, end hash 1689500671); command streams byte-identical, only hashes moved; survival
 #   fixture_11 and pvp unchanged (still matched); recorder_match diff=0 on all, guide_test 4 passed, script errors 0)
+#   Re-recorded 12-16 on lane/v024-merge-cd 0566f03d (charter firms capped at their building's level, the 9-day
+#   grace and the post-grace taper / wind-down; run 20261216-112628-7f7736): only START=cit_town seed 11 60 min =
+#   fixture_cit_town_11 moved (end hash 1447310995 at tick 108000, pop 37; same cmds; first diff at tick 55800, 1800
+#   ticks after the charter at 54000); survival / town / army / transport / pvp unchanged; recorder_match diff=0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
