@@ -543,7 +543,7 @@ func _restore_brain() -> void:
 ## maker (seed 7 Chill sat at 8 of 10 cut stone for the machine shop with the mason parked, run 1 and run 2);
 ## 2) once its own research list is done, queue the rest of the tech tree (shift+click each card) and staff the hut.
 const MAKER := {R.STONE: "quarry", R.CUT_STONE: "mason", R.PLANKS: "sawmill", R.LOGS: "woodcutter"}
-const EXTRA_TECH := ["roads", "carts", "fire_safety", "better_tools", "big_storage", "long_wires", "wind_power",
+const EXTRA_TECH := ["roads", "carts", "boatbuilding", "fire_safety", "better_tools", "big_storage", "long_wires", "wind_power",
 	"blast_furnace", "deep_mining", "maintenance"]
 var extras := {}
 
@@ -591,7 +591,7 @@ func _brain_extras() -> void:
 	for id in EXTRA_TECH:
 		if not c.tech.unlocked(id):
 			left.append(id)
-	for n in TechDefs.NODES:
+	for n in c.tech.nodes():   # NODES + JOBS_NODES (jobs on) + TRANSPORT_NODES (boatbuilding: outposts/docks)
 		if not c.tech.unlocked(String(n.id)) and not left.has(String(n.id)):
 			left.append(String(n.id))
 	if left.is_empty():
