@@ -10,6 +10,7 @@ const HUD = preload("res://ui/hud.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8
+const EUI = preload("res://ui/econ/econ_ui.gd")   # simp-b 5a: people_count, the top bar's number
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-progress: START_CREW
 
 static func _key(k: Key, pressed := true) -> InputEventKey:
@@ -305,6 +306,9 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	m.sim.colony.cit.gov.crew_slots = 5
 	g.refresh()
 	t.check(g.status_label.text.contains("5 places") or g.status_label.text.contains("(5 set"), "crew status line live on the Laws tab: '%s'" % g.status_label.text)
+	g.refresh()                                # simp-b 5a: the info line says the top bar's People number
+	t.check(g.info.text == GovScreen.info_text(m.sim) and g.info.text.contains("People %d (" % EUI.people_count(m.sim)),
+		"gov info '%s' = People %d" % [g.info.text, EUI.people_count(m.sim)])
 	g.show_tab("crew")
 	_fire(g.root, "CrewFireAll")
 	_steps(m, 2)

@@ -219,8 +219,10 @@ func colony(ctx: Dictionary) -> Dictionary:
 			hurt += 1
 		if int(a.get("b", 0)) != 0:
 			working += 1
-	lines.append("Colonists %d (working %d, idle %d, down %d, cold %d, hurt %d). Beds %d. Hunger %d missed meals, work speed %d%%." % [
-		c.population(), working, c.idle_count(), down, cold, hurt, c.housing_capacity(), int(c.hunger), c.productivity()])
+	# simp-b 5a: "People N", the top bar's word and number (ui/econ/econ_ui.gd people_count: every citizen with jobs on)
+	var people_n: int = UiApi.people_parts(sim)[0] if cit_mine and UiApi.jobs_on(sim) else int(c.population())
+	lines.append("People %d (working %d, idle %d, down %d, cold %d, hurt %d). Beds %d. Hunger %d missed meals, work speed %d%%." % [
+		people_n, working, c.idle_count(), down, cold, hurt, c.housing_capacity(), int(c.hunger), c.productivity()])
 	# Stock
 	var st: Array = []
 	for r in mini(Defs.RES_IDS.size(), c.stock.size()):

@@ -291,8 +291,7 @@ func refresh() -> void:
 	if not UiApi.on(s):
 		_put(info, "Citizens are off in this world")
 		return
-	_put(info, "Day %d   %d people in %d families   Approval %d" % [int(s.day), UiApi.people(s),
-		UiApi.family_ids(s).size(), UiApi.approval(s)])
+	_put(info, info_text(s))
 	update_tabs(s)
 	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
 		var cr := UiApi.crew(s)
@@ -346,6 +345,12 @@ static func later_lines(s) -> Dictionary:
 	return out
 
 ## Show / hide the LATER_TABS buttons from the sim and write the LaterTabs notes (labels only on change).
+## The info line (also read by tests). simp-b 5a: "People N", the top bar's word and number (EUI.people_count), not the
+## families' head count (UiApi.people), so the bar, this line and the Overview say one number.
+static func info_text(s) -> String:
+	return "Day %d   People %d (%d families)   Approval %d" % [int(s.day), EUI.people_count(s), UiApi.family_ids(s).size(),
+		UiApi.approval(s)]
+
 func update_tabs(s) -> void:
 	for id in LATER_TABS:
 		var on := tab_has_content(s, id)
