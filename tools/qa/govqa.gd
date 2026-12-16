@@ -1741,12 +1741,15 @@ func e_tax_gap() -> void:
 	if gap == null or r.step == null:
 		row("FAIL", where, "TaxGap", "a warning line on the Tax rates card", "missing")
 		return
-	var bal := Ov.budget_balance_y(pg.snap)
+	# Lane fs-fix-econ #7: levers Applied above that the sim's yearly rate (closed days) does not hold yet count in
+	# (pg.sent_y, shown in the row), so the warning does not fall back to the old balance after an Apply.
+	var bal: int = Ov.budget_balance_y(pg.snap) + pg.sent_y()
 	var days := int(((pg.snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
 	var cash: int = pg.cash_of(pg.snap)      # the treasury (the warning says how long it covers the gap)
 	var want: String = pg.gap_text(EUI.money(pg.snap, -bal), bal, false, cash) if days > 0 else ""
-	check(String(gap.text) == want and gap.visible == (want != ""), where, "at rest", "sim balance %s a year -> '%s'" % [
-		EUI.money(pg.snap, bal), want], "'%s' visible=%s" % [gap.text, str(gap.visible)])
+	check(String(gap.text) == want and gap.visible == (want != ""), where, "at rest", "sim balance %s + sent %s a year -> '%s'" % [
+		EUI.money(pg.snap, Ov.budget_balance_y(pg.snap)), EUI.money(pg.snap, pg.sent_y()), want],
+		"'%s' visible=%s" % [gap.text, str(gap.visible)])
 	if days <= 0:
 		row("UNCLEAR", where, "lower / raise", "a closed day", "no yearly rate yet")
 		return
@@ -1785,10 +1788,83 @@ func e_tax_gap() -> void:
 		press(r.plus)
 		await _frames(1)
 	await _frames(2)
-	bal = Ov.budget_balance_y(pg.snap)
+	bal = Ov.budget_balance_y(pg.snap) + pg.sent_y()
 	want = pg.gap_text(EUI.money(pg.snap, -bal), bal, false, pg.cash_of(pg.snap))
 	check(String(gap.text) == want and pg.pending_taxes().is_empty(), where, "back to %s" % EUI.pct(start),
 		"nothing pending, the sim's words again", "'%s' pending=%s" % [gap.text, str(pg.pending_taxes())])
+	await e_tax_gap_live(pg, gap, r)
+
+## Lane fs-fix-econ #7: the warning is live. (1) A spending lever (the benefit's Plus, not sent) moves it at once with
+## its cost a year; Minus puts it back. (2) Apply: the income tax lowered by Minus, then the real TaxApply: the warning
+## keeps the lowered rate's gap (before: it fell back to the old yearly balance until days closed) and still does once
+## the sim has the new rate; then Plus back and Apply again.
+func e_tax_gap_live(pg, gap, r: Dictionary) -> void:
+	var where := "econ tax gap live"
+	var b := lever_row(pg, "benefit")
+	var u: int = pg._unemployed()
+	if b.step != null and b.plus != null and u > 0:
+		var g0: int = pg.tax_gap_y()
+		var b0 := int(b.step.value)
+		for i in 5:
+			press(b.plus)
+			await _frames(1)
+		var g1: int = pg.tax_gap_y()
+		var cost_y: int = u * (int(b.step.value) - b0) * DE.YEAR_DAYS
+		var want1: String = pg.gap_text(EUI.money(pg.snap, -g1), g1, true, pg.cash_of(pg.snap))
+		check(g1 == g0 - cost_y and String(gap.text) == want1, where, "Benefit Plus x5 (%s -> %s, not sent)" % [
+			EUI.money(pg.snap, b0), EUI.money(pg.snap, int(b.step.value))],
+			"warning moves by %d out of work x the rise x %d days = %s a year" % [u, DE.YEAR_DAYS, EUI.money(pg.snap, cost_y)],
+			"gap %s -> %s, text '%s'" % [EUI.money(pg.snap, g0), EUI.money(pg.snap, g1), gap.text])
+		await shot("levers_tax_gap_benefit")
+		while int(b.step.value) > b0:
+			press(b.minus)
+			await _frames(1)
+		await _frames(1)
+		check(pg.tax_gap_y() == g0 and not pg.pending_gap(), where, "Benefit Minus back", "the warning's gap is back",
+			"gap %s (was %s)" % [EUI.money(pg.snap, pg.tax_gap_y()), EUI.money(pg.snap, g0)])
+	else:
+		row("UNCLEAR", where, "Benefit Plus", "someone out of work and the benefit row", "unemployed %d row %s" % [u, str(b.step != null)])
+	var start := int(r.step.value)
+	var gs: int = pg.tax_gap_y()
+	for i in 4:
+		if int(r.step.value) <= 0:
+			break
+		press(r.minus)
+		await _frames(1)
+	var low := int(r.step.value)
+	var gp: int = pg.tax_gap_y()
+	if low == start or gp == gs:
+		row("UNCLEAR", where, "Minus x4 / TaxApply", "a lower income rate with a different gap", "rate %s -> %s gap %d -> %d" % [
+			EUI.pct(start), EUI.pct(low), gs, gp])
+		return
+	var d0 := int(pg.snap.get("day", 0))
+	var w := press(r.apply)
+	await _frames(2)
+	var ga: int = pg.tax_gap_y()
+	check(w == "" and ga == gp and not pg.pending_gap(), where, "Minus x4 then TaxApply (income %s -> %s)" % [EUI.pct(start), EUI.pct(low)],
+		"after Apply the warning keeps the sent rate's gap a year (%s), not the old balance (%s)" % [
+		EUI.money(pg.snap, gp), EUI.money(pg.snap, gs)], "'%s' gap %s pending=%s" % [gap.text, EUI.money(pg.snap, ga), str(pg.pending_gap())])
+	await shot("levers_tax_gap_applied")
+	await ff(4)
+	await _frames(3)
+	var gl: int = pg.tax_gap_y()
+	var sim_rate := _lever_sim("inc_all")
+	if int(pg.snap.get("day", 0)) == d0:
+		check(sim_rate == low and gl == gp and String(gap.text) == pg.gap_text(EUI.money(pg.snap, -gl), gl, false, pg.cash_of(pg.snap)),
+			where, "a few hours later (same day)", "the sim has %s; the warning still says the sent rate's gap" % EUI.pct(low),
+			"sim income %s gap %s text '%s'" % [EUI.pct(sim_rate), EUI.money(pg.snap, gl), gap.text])
+	else:
+		row("UNCLEAR", where, "a few hours later", "the same econ day", "a day closed (%d -> %d): the yearly rate moved" % [
+			d0, int(pg.snap.get("day", 0))])
+	while int(r.step.value) < start:
+		press(r.plus)
+		await _frames(1)
+	await _frames(1)
+	press(r.apply)
+	await ff(4)
+	await _frames(3)
+	check(_lever_sim("inc_all") == start and not pg.pending_gap(), where, "Plus back + TaxApply", "income back to %s" % EUI.pct(start),
+		"sim %s; gap %s" % [EUI.pct(_lever_sim("inc_all")), EUI.money(pg.snap, pg.tax_gap_y())])
 
 func _group(k: String) -> String:
 	if k == "rate":

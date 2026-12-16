@@ -453,6 +453,7 @@ func update(s: Dictionary) -> void:
 	else:
 		last_key = ""
 		_idle_effect()
+	_update_tax_gap()     # lane fs-fix-econ #7: after every lever's new value (the spending ones come after the taxes)
 
 ## New snapshot value for a lever: a pending (not yet applied) edit survives; everything else shows the snapshot.
 func _set_cur(key: String, v: int) -> void:
@@ -466,6 +467,8 @@ func _mark(d: Dictionary) -> void:
 	d.dirty = int(d.st.value) != int(d.cur)
 	if d.ap != null:
 		(d.ap as Button).disabled = not bool(d.dirty)
+		if String(d.key) in SPEND_KEYS:
+			_update_tax_gap()
 	else:
 		_update_tax_apply()
 	var pl: Label = d.st.plaque
@@ -500,9 +503,12 @@ func _apply(d: Dictionary) -> void:
 		_apply_taxes()
 		return
 	var cmd: Dictionary = (d.make as Callable).call(int(d.st.value))
+	if not cmd.is_empty():
+		_remember_sent(String(d.key), int(d.st.value))
 	send(cmd)
 	d.dirty = false
 	(d.ap as Button).disabled = true
+	_update_tax_gap()
 	if not cmd.is_empty():
 		status("Sent: %s. It takes effect within the hour." % fx_a.text.get_slice(":", 0))
 
@@ -524,12 +530,70 @@ func _update_tax_apply() -> void:
 	_update_tax_gap()
 
 ## The yearly balance at the rates on the card: the strip's balance plus each pending tax's estimate a year.
+## Lane fs-fix-econ #7: the warning also moves with the spending levers on this page (benefit, public wages: their
+## pending edits, as the taxes'), and it stays live after Apply. The sim's yearly balance is an average over closed
+## days (rate_days), so a rate sent today reached it only a share at a time (days at the new rate / rate_days): the
+## warning read the old balance for days after Apply (stale until a closed day or a reopen). Each sent change keeps
+## its yearly estimate here until the closed days at the new rate fill the window (sent_y).
 func tax_gap_y() -> int:
 	var d := _income_dd(_income_after())
 	for k in pending_taxes():
 		if not String(k).begins_with("inc"):
 			d += _tax_dd(String(k), int(lv[k].st.value))
-	return bud_bal + int(roundf(d * DE.YEAR_DAYS))
+	for k in SPEND_KEYS:
+		if lv.has(k) and bool(lv[k].dirty):
+			d -= _spend_dd(String(k), int(lv[k].st.value))
+	return bud_bal + int(roundf(d * DE.YEAR_DAYS)) + sent_y()
+
+## A tax or a spending lever the warning follows is moved and not sent yet ("At the rates you set ... would be").
+func pending_gap() -> bool:
+	if not pending_taxes().is_empty():
+		return true
+	for k in SPEND_KEYS:
+		if lv.has(k) and bool(lv[k].dirty):
+			return true
+	return false
+
+## Spending levers the warning follows: each one's change a day if moved to v (the same estimates the rows show).
+const SPEND_KEYS := ["benefit", "pub0", "pub1", "pub2"]
+func _spend_dd(key: String, v: int) -> float:
+	var old := int(lv[key].cur)
+	if key == "benefit":
+		return float(_unemployed()) * float(v - old)
+	if key.begins_with("pub"):
+		return float(_ai("labor", "public", int(key.substr(3)))) * float(v - old)
+	return 0.0
+
+## Sent changes not yet fully in the sim's yearly rate: [econ day sent, change a day (+ = more for the treasury)].
+var sent: Array = []
+
+## The part of the sent changes the sim's yearly balance does not show yet, a year: each one's estimate x the share
+## of the rate window (rate_days closed days) still at the old rate. An entry whose window is full is dropped.
+func sent_y() -> int:
+	var days := int(((snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
+	var today := int(snap.get("day", 0))
+	var y := 0.0
+	var keep: Array = []
+	for e in sent:
+		var n := today - int(e[0])
+		if days <= 0 or n >= days:
+			continue
+		keep.append(e)
+		y += float(e[1]) * DE.YEAR_DAYS * float(days - maxi(0, n)) / float(days)
+	sent = keep
+	return int(roundf(y))
+
+## Before a send: remember a lever's yearly change (a tax's revenue or a spending lever's cost) for sent_y.
+func _remember_sent(key: String, v: int) -> void:
+	var dd := 0.0
+	if key in SPEND_KEYS:
+		dd = -_spend_dd(key, v)
+	elif key == "inc_all" or key.begins_with("inc"):
+		return     # income rates go in together (_remember_income)
+	else:
+		dd = _tax_dd(key, v)
+	if absf(dd) >= 1.0:
+		sent.append([int(snap.get("day", 0)), dd])
 
 ## The treasury now, from an economy snapshot (the state's cash; the charter grant is in it).
 static func cash_of(s: Dictionary) -> int:
@@ -557,13 +621,16 @@ static func gap_text(money_s: String, bal_y: int, pending: bool, cash: int = -1)
 func _update_tax_gap() -> void:
 	if tax_gap == null:
 		return
-	var pend := not pending_taxes().is_empty()
+	var pend := pending_gap()
 	var g := tax_gap_y()
 	var t := gap_text(money(-g), g, pend, bud_cash) if bud_ok else ""
 	tax_gap.text = t
 	tax_gap.visible = t != ""
-	tax_gap.tooltip_text = ("Revenue - spending - interest a year (the Budget strip's Balance: %s)%s. Raise a tax or cut "
-		+ "spending to close it, or borrow.") % [money(bud_bal), (", with the rates not sent yet: %s" % money(g)) if pend else ""]
+	var sy := sent_y()
+	tax_gap.tooltip_text = ("Revenue - spending - interest a year (the Budget strip's Balance: %s)%s%s. Raise a tax or cut "
+		+ "spending to close it, or borrow.") % [money(bud_bal),
+		(", with the rates sent but not yet in the closed days: %s" % money(bud_bal + sy)) if sy != 0 else "",
+		(", with the rates not sent yet: %s" % money(g)) if pend else ""]
 
 ## Treasury change a day if tax key moved to v (the same estimates the rows show). The all-classes rate scales the
 ## whole schedule (government.set_tax: class rate x v / headline, capped), so it is modelled that way.
@@ -614,6 +681,12 @@ func _income_dd(nr: Array) -> float:
 func _apply_taxes() -> void:
 	var keys := pending_taxes()
 	var n := 0
+	var inc := _income_dd(_income_after())
+	if absf(inc) >= 1.0:
+		sent.append([int(snap.get("day", 0)), inc])
+	for k in keys:
+		if not String(k).begins_with("inc"):
+			_remember_sent(String(k), int(lv[k].st.value))
 	for k in keys:
 		var d: Dictionary = lv[k]
 		var cmd: Dictionary = (d.make as Callable).call(int(d.st.value))
