@@ -17,10 +17,11 @@ const R := Defs.OUTPOST_R
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
-## A fresh single-player world with Boatbuilding researched.
+## A fresh single-player world with Logistics (the outpost's lock, Owen 12-16) and Boatbuilding (docks) researched.
 static func _sim(seed := SEED):
 	var s = Sim.new()
 	s.new_game(seed)
+	s.colony.tech.done["logistics"] = true
 	s.colony.tech.done["boatbuilding"] = true
 	return s
 
@@ -47,6 +48,7 @@ static func _duo(t):
 	t.check(p != null and s.players.size() == 2, "a second player landed")
 	if p == null:
 		return null
+	p.colony.tech.done["logistics"] = true
 	p.colony.tech.done["boatbuilding"] = true
 	return s
 
@@ -91,7 +93,7 @@ func test_outpost_row(t) -> void:
 	t.check(int(cost[Defs.Res.LOGS]) == 40 and int(cost[Defs.Res.STONE]) == 20, "costs 40 wood + 20 stone: %s" % str(cost))
 	t.check(int(d.cap) == 4, "4 porter slots")
 	t.check(int(d.build) == int(Defs.bdef("woodcutter").build), "builds like a woodcutter")
-	t.check(String(d.tech) == "boatbuilding", "locked like the dock")
+	t.check(String(d.tech) == "logistics", "locked by Logistics (Owen 12-16), before Boatbuilding")
 	t.check(Defs.OUTPOST_R == 42 and Defs.OUTPOST_MAX == 3 and Defs.OUTPOST_STORE == 200, "constants 42 / 3 / 200")
 	t.check(Outp.KIND == "outpost", "KIND")
 
@@ -101,11 +103,11 @@ func test_placement_errors(t) -> void:
 	var c = s.colony
 	var y := _row(c)
 	var x: int = c.home.x
-	# Locked until Boatbuilding.
-	t.check(Outp.outpost_error(null, c, x, y) == "locked: research Boatbuilding first",
+	# Locked until Logistics (Owen 12-16).
+	t.check(Outp.outpost_error(null, c, x, y) == "locked: research Logistics first",
 		"locked: %s" % Outp.outpost_error(null, c, x, y))
 	t.check(c.placement_error("outpost", x, y).begins_with("locked"), "Colony.placement_error passes the lock on")
-	c.tech.done["boatbuilding"] = true
+	c.tech.done["logistics"] = true
 	t.check(Outp.outpost_error(null, c, x, y) == "", "a bare site beyond home is fine: %s" % Outp.outpost_error(null, c, x, y))
 	# Home square.
 	t.check(Outp.outpost_error(null, c, c.home.x + 10, c.home.y) == Outp.E_HOME, "inside home: %s" % Outp.outpost_error(null, c, c.home.x + 10, c.home.y))

@@ -478,7 +478,7 @@ func case_inside(claim: Dictionary) -> void:
 	main.build_mode.leave(true)
 	await settle()
 
-## v0.2.3 outglue: before Boatbuilding the Outpost row is locked, its cost line reads "Needs the Boatbuilding tech: ..."
+## v0.2.3 outglue: before Logistics (Owen 12-16) the Outpost row is locked, its cost line reads "Needs the Logistics tech: ..."
 ## (Contract.locked_text, the sim's own lock) and a real click on it holds nothing.
 func case_outpost_locked() -> void:
 	var sim_locked: bool = not c.tech.kind_unlocked(Outposts.KIND)
@@ -487,9 +487,9 @@ func case_outpost_locked() -> void:
 	var dock = main.build_mode.dock
 	var cost_l = dock._costs.get(Outposts.KIND) if dock != null else null
 	var txt := String(cost_l.text).replace("\n", " ") if cost_l != null else ""
-	ok("lock", "Outpost row locked before Boatbuilding, as the sim says", dock != null and dock.is_locked(Outposts.KIND) and sim_locked,
+	ok("lock", "Outpost row locked before Logistics, as the sim says", dock != null and dock.is_locked(Outposts.KIND) and sim_locked,
 		"dock_locked=%s sim_locked=%s" % [dock.is_locked(Outposts.KIND) if dock != null else "no dock", sim_locked])
-	ok("lock", "its row reads 'Needs the Boatbuilding tech'", txt.contains("Needs the Boatbuilding tech"), "row text='%s'" % txt)
+	ok("lock", "its row reads 'Needs the Logistics tech'", txt.contains("Needs the Logistics tech"), "row text='%s'" % txt)
 	var why := await pick_row(Outposts.KIND, true)
 	ok("lock", "a real click on the locked row holds nothing", String(main.build_kind) != Outposts.KIND,
 		"build_kind='%s' (%s)" % [main.build_kind, why])

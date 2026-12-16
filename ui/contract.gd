@@ -172,8 +172,10 @@ static func is_unlocked(sim, id: String) -> bool:
 	return unlock_node(sim, id) == ""
 
 ## Lane simp-a (simplicity review item 2): a tech whose name doesn't say why a building needs it gets a plain reason
-## (the Outpost is a land camp behind a boat tech). Other locks keep "Research X first".
-const TECH_WHY := {"boatbuilding": "it lets you travel to other coasts"}
+## (the Dock is behind a boat tech; Owen 12-16: the Outpost is behind Logistics, whose name doesn't say "far camps").
+## Other locks keep "Research X first". Logistics locks no other building (its node's kinds is empty).
+const TECH_WHY := {"boatbuilding": "it lets you travel to other coasts",
+	"logistics": "porters carry goods home from far camps"}
 
 ## The lock line for a kind behind tech node `node` (shown name `nm`): "Research Smelting first", or the plain reason.
 static func lock_line(node: String, nm: String) -> String:
@@ -188,7 +190,7 @@ static func locked_text(sim, id: String) -> String:
 	var n := unlock_node(sim, id)
 	if n == "":
 		return ""
-	for d in (Tech.TRANSPORT_NODES if Defs.BUILDINGS_OUTPOST.has(id) else Tech.NODES):   # v0.2.3: Boatbuilding
+	for d in Tech.TRANSPORT_NODES:   # v0.2.3: a row whose tech is a transport node
 		if d.id == n:
 			return lock_line(n, d.name)
 	for d in Tech.NODES:
