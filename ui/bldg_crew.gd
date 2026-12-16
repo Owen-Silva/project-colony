@@ -40,6 +40,7 @@ const PRIVATE_NOTE := "Family %d's own people."
 const NO_CREW := "No works crew yet. Hire them in Government (G)."
 const NONE_FREE := "No free crew: each one is kept at a job or on an order you gave. Move one, or hire more in Government (G)."
 const FULL := "%s is full (%d of %d)."
+const UNFIT := "%d free crew member%s, but none qualifies: %s"   # fs-sim: + the HostColony.qual_why line
 ## Lane v021-crewwage (Owen 12-11: "an easy way to fire the people that manage buildings"): the panel's Fire staff
 ## sets the building's staff count to 0 (cit_staff, the Works crew tab's own command): the building stops and its
 ## crew go back to the works crew (and, after the charter, the places and public jobs follow at sunrise). Stopped,
@@ -339,6 +340,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 	var best := 0
 	var best_d := -1
 	var ord = Contract.orders(sim)
+	var unfit := 0
 	for aid in ids:
 		var a = col.agent(int(aid))
 		if a == null or int(a.get("gov", 0)) != 1 or not Families.can_work(a) or bool(a.get("down", false)):
@@ -347,6 +349,11 @@ static func add_pick(sim, bid: int) -> Dictionary:
 			continue
 		if ord != null and not ord.get_order(int(aid)).is_empty():
 			continue
+		# fs-sim (qa-1216 #4/#15): with jobs on, cit_post refuses a crew member who lacks the job's skill or credential
+		# (the research hut needs a School credential): picking them sent a command the sim turned down every press.
+		if host != null and bool(col.cit_jobs) and not host.cit_post_ok(int(aid), String(b.kind)):
+			unfit += 1
+			continue
 		var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
 		var dy := int(a.y) * 2 - cy
 		var d := dx * dx + dy * dy
@@ -354,6 +361,8 @@ static func add_pick(sim, bid: int) -> Dictionary:
 			best = int(aid)
 			best_d = d
 	if best == 0:
+		if unfit > 0:
+			return {"aid": 0, "why": UNFIT % [unfit, "" if unfit == 1 else "s", host.qual_why(String(b.kind))]}
 		return {"aid": 0, "why": NONE_FREE}
 	return {"aid": best, "why": ""}
 
