@@ -192,6 +192,17 @@ var _op_n := -1                  # v0.2.3 outposts (lane out-colony; derived, ne
 var _opc := {}                   # v0.2.3 outposts (lane out-colony; derived): building id -> bid of the claim's outpost (0 = home)
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
+var _beds_gen := 0               # fs-perf-2 (derived): bumped on every _beds recount; between recounts counts only go up
+var _bld_epoch := 0              # fs-perf-2 (derived): bumped when a building is added, finished or removed
+var _rf_b: Array = []            # fs-perf-2 (derived, never saved or hashed): finished housing with beds, building order
+var _rf_beds := PackedInt32Array()   # ... its beds
+var _rf_cx := PackedInt32Array()     # ... its center tile
+var _rf_cy := PackedInt32Array()
+var _rf_full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
+var _rf_tick := -1
+var _rf_epoch := -1
+var _rf_n := -1
+var _rf_gen := -1
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
 ## perf5: the building changes the memo above has not checked yet live in the world's change log (MP-CORE: moved to
@@ -356,6 +367,7 @@ func _add_building(b: Dictionary) -> void:
 		_op_reset()               # v0.2.3 outposts (lane out-colony): claim lookups of buildings start over
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
+	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	for t in footprint(b):
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
@@ -608,6 +620,7 @@ func downed_count() -> int:
 func _slots_used(shelter_id: int) -> int:
 	if _beds_tick != tick:
 		_beds_tick = tick
+		_beds_gen += 1
 		_beds.clear()
 		for a in agents:
 			if a.sh != 0:
@@ -1710,6 +1723,7 @@ func set_workers(id: int, n: int) -> void:
 
 func complete(b: Dictionary) -> void:
 	b.done = true
+	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	b.progress = Defs.build_of(b) * 100
@@ -1765,6 +1779,7 @@ func _remove_building(b: Dictionary) -> void:
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_beds_tick = -1
+	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	var now_open := true
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
@@ -3422,25 +3437,76 @@ func _refuge(a: Dictionary):
 	if own_home != null:
 		return own_home
 	var at := _agent_tile(a)
-	var best = null
+	var best = _refuge_bed(a, at)
+	if best != null:
+		return best
 	var best_d := 1 << 30
-	for pass_i in 2:              # 0: housing with a free bed (shelter, house, stone house); 1: campfires
+	for b in buildings:
+		if not b.done or b.kind != "campfire":
+			continue
+		var d := Defs.tile_dist(at, center(b))
+		if d < best_d:
+			best = b
+			best_d = d
+	if best != null:
+		return best
+	return _nearest_storage(a)
+
+## fs-perf-2: the nearest finished housing with a free bed this colonist may sleep in (first in building
+## order on a tie), or null. Same answer as scanning every building, but over a list of housing kept per
+## tick, skipping houses already full for this bed count (at dusk every colonist asks at once; at 500
+## colonists the full scan was ~47 ms in one tick).
+func _refuge_bed(a: Dictionary, at: Vector2i):
+	if _rf_tick != tick or _rf_epoch != _bld_epoch or _rf_n != buildings.size():
+		_rf_tick = tick
+		_rf_epoch = _bld_epoch
+		_rf_n = buildings.size()
+		_rf_gen = -1
+		_rf_b.clear()
+		_rf_beds.resize(0)
+		_rf_cx.resize(0)
+		_rf_cy.resize(0)
 		for b in buildings:
 			if not b.done:
 				continue
-			if pass_i == 0:
-				var beds := int(def(b.kind).get("beds", 0))
-				if beds == 0 or _slots_used(b.id) >= beds or (cit_host != null and not cit_host.may_sleep(a, b)):
-					continue
-			elif b.kind != "campfire":
+			var nb := int(def(b.kind).get("beds", 0))
+			if nb == 0:
 				continue
-			var d := Defs.tile_dist(at, center(b))
-			if d < best_d:
-				best = b
-				best_d = d
-		if best != null:
-			return best
-	return _nearest_storage(a)
+			var cpos := center(b)
+			_rf_b.append(b)
+			_rf_beds.append(nb)
+			_rf_cx.append(cpos.x)
+			_rf_cy.append(cpos.y)
+	var n := _rf_b.size()
+	if n == 0:
+		return null
+	_slots_used(int(_rf_b[0].id))   # the same once-per-tick recount the full scan's first housing check made
+	if _rf_gen != _beds_gen:
+		_rf_gen = _beds_gen
+		_rf_full.resize(n)
+		_rf_full.fill(0)
+	var best = null
+	var best_d := 1 << 30
+	var half := Defs.WORLD_W / 2
+	for i in n:
+		if _rf_full[i] != 0:
+			continue
+		var b: Dictionary = _rf_b[i]
+		if not b.done:
+			continue
+		if int(_beds.get(int(b.id), 0)) >= _rf_beds[i]:   # int key, as _slots_used(shelter_id: int) read it
+			_rf_full[i] = 1
+			continue
+		if cit_host != null and not cit_host.may_sleep(a, b):
+			continue
+		var dx := posmod(at.x - _rf_cx[i], Defs.WORLD_W)
+		if dx > half:
+			dx -= Defs.WORLD_W
+		var d := maxi(absi(dx), absi(at.y - _rf_cy[i]))
+		if d < best_d:
+			best = b
+			best_d = d
+	return best
 
 func _work(a: Dictionary) -> void:
 	var t: Dictionary = a.task
@@ -4162,6 +4228,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 		if b.kind == "ranch":
 			b.merge(_ranch_fields(), false)
 	_beds_tick = -1
+	_rf_tick = -1              # fs-perf-2: _refuge's housing list rebuilds
 	_reach_memo.clear()
 	if keep_blocked:
 		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
