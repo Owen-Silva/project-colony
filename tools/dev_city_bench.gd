@@ -44,6 +44,8 @@ var _proc: PackedFloat64Array = []   # ... per frame: Performance TIME_PROCESS (
 var _rcpu: PackedFloat64Array = []
 var _rgpu: PackedFloat64Array = []
 var _tk: PackedInt64Array = []
+var ys_hide: PackedStringArray = []   # fs-draw (measuring only): --ys=obj,colonist,... hide y-sort items of those kinds
+var _census_done := 0
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -67,6 +69,8 @@ func _initialize() -> void:
 			modern = true
 		elif a.begins_with("--hide="):
 			hide = a.substr(7).split(",", false)
+		elif a.begins_with("--ys="):
+			ys_hide = a.substr(5).split(",", false)
 	if families < 0:
 		families = BIG_FAMILIES if kase == "big" else DevCity.FAMILIES
 	if not fps:
@@ -190,6 +194,8 @@ func _process(d: float) -> bool:
 				n.process_mode = Node.PROCESS_MODE_DISABLED
 			else:
 				print("DCB HIDE missing=%s" % h)
+		if not ys_hide.is_empty():
+			RenderingServer.frame_pre_draw.connect(_ys_apply)
 		_t = 0.0
 		return false
 	s.storm_t = 0
@@ -209,6 +215,9 @@ func _process(d: float) -> bool:
 			_phase = 1
 			_t = 0.0
 		return false
+	if _phase == 1 and _census_done == 0 and _t >= secs * 0.25:
+		_census_done = 1
+		_census("pan")
 	if _phase == 1:
 		s.hero_x = int(_x0 + _t * PAN_TPS * Defs.SUB)
 		s.prev_x = s.hero_x
@@ -218,6 +227,9 @@ func _process(d: float) -> bool:
 			main.command.enter()
 		return false
 	main.command._cx -= PAN_TPS * 4.0 * Defs.TILE_PX * d
+	if _census_done == 1 and _t >= secs * 0.25:
+		_census_done = 2
+		_census("cmd")
 	if _t >= secs * 0.5:
 		var f := _frames.duplicate()
 		f.sort()
@@ -230,10 +242,93 @@ func _process(d: float) -> bool:
 			int(night), int(modern)])
 		var ticks := float(_tk[_tk.size() - 1] - _tk[0]) / maxf(1.0, _tk.size() - 1) if _tk.size() > 1 else 0.0
 		print("DCB FRAME case=%s hide=%s frames=%d frame_ms=%.2f proc_ms=%.2f proc_p99_ms=%.2f rcpu_ms=%.2f rgpu_ms=%.2f ticks_per_frame=%.2f frame_med_ms=%.2f proc_med_ms=%.2f rcpu_med_ms=%.2f" % [
-			kase, ",".join(hide) if not hide.is_empty() else "none", n, sum / maxf(1.0, n), _avg(_proc),
+			kase, (",".join(hide) if not hide.is_empty() else "none") + ("" if ys_hide.is_empty() else ",ys:" + "+".join(ys_hide)), n, sum / maxf(1.0, n), _avg(_proc),
 			_p99(_proc), _avg(_rcpu), _avg(_rgpu), ticks, _pct(_frames, 0.5), _pct(_proc, 0.5), _pct(_rcpu, 0.5)])
 		return true
 	return false
+
+# ---- fs-draw (measuring only): what the shared y-sort holds -------------------------------------------------------
+## Holder Node2D (y-sorted, flattened by the renderer) -> layer tag.
+func _holders() -> Dictionary:
+	var h := {}
+	if main.objects != null:
+		for k in main.objects._live:
+			h[main.objects._live[k].rows] = "obj"
+	if main.civ_layer != null:
+		for sid in main.civ_layer._towns:
+			var tw = main.civ_layer._towns[sid]
+			if tw.rows != null:
+				h[tw.rows] = "civ"
+	if main.ground_items != null:
+		for k in main.ground_items._live:
+			h[main.ground_items._live[k].rows] = "pile"
+	return h
+
+func _leaf_key(n: Node, tag: String) -> String:
+	if tag != "":
+		return tag
+	if n.has_meta("kind"):
+		return String(n.get_meta("kind"))
+	var sc = n.get_script()
+	if sc != null and sc.resource_path != "":
+		return sc.resource_path.get_file().get_basename()
+	if n is Sprite2D:
+		var t = (n as Sprite2D).texture
+		return "spr" if t is AtlasTexture else "spr_tex"
+	return n.get_class()
+
+## Flattened y-sort leaves: [node, key] for every visible item the renderer sorts.
+func _ys_leaves(node: Node, tag: String, h: Dictionary, out: Array) -> void:
+	for c in node.get_children():
+		if not (c is CanvasItem) or not (c as CanvasItem).visible:
+			continue
+		var t: String = h.get(c, tag)
+		if c is Node2D and (c as Node2D).y_sort_enabled:
+			_ys_leaves(c, t, h, out)
+		else:
+			out.append([c, _leaf_key(c, t)])
+
+func _ys_apply() -> void:
+	var out := []
+	_ys_leaves(main.ysort, "", _holders(), out)
+	for e in out:
+		for k in ys_hide:
+			if String(e[1]).contains(k):
+				(e[0] as CanvasItem).visible = false
+
+func _census(tag: String) -> void:
+	var out := []
+	_ys_leaves(main.ysort, "", _holders(), out)
+	var vp := Rect2(Vector2.ZERO, get_root().get_visible_rect().size).grow(160)
+	var cnt := {}
+	var on := {}
+	var cmds := {}
+	var ys := []
+	for e in out:
+		var n: CanvasItem = e[0]
+		var k: String = e[1]
+		cnt[k] = int(cnt.get(k, 0)) + 1
+		var gp: Vector2 = n.get_global_transform_with_canvas().origin
+		if vp.has_point(gp):
+			on[k] = int(on.get(k, 0)) + 1
+			var m := "mat" if n.material != null else ("pmat" if n.use_parent_material else "none")
+			ys.append([gp.y, k + "|" + m])
+		if "items" in n and n.get("items") is Array:
+			cmds[k] = int(cmds.get(k, 0)) + (n.get("items") as Array).size()
+	ys.sort_custom(func(a, b): return a[0] < b[0])
+	var sw := 0
+	for i in range(1, ys.size()):
+		if String(ys[i][1]).get_slice("|", 1) != String(ys[i - 1][1]).get_slice("|", 1):
+			sw += 1
+	var parts := []
+	var ks := cnt.keys()
+	ks.sort()
+	for k in ks:
+		parts.append("%s=%d/%d/%d" % [k, cnt[k], int(on.get(k, 0)), int(cmds.get(k, 0))])
+	print("DCB YS case=%s at=%s leaves=%d onscreen=%d mat_switches=%d dc=%d objs=%d prims=%d | %s" % [kase, tag, out.size(),
+		ys.size(), sw, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " ".join(parts)])
 
 func _avg(a: PackedFloat64Array) -> float:
 	var t := 0.0
