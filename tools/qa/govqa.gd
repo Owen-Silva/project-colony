@@ -2121,9 +2121,10 @@ func e_contracts() -> void:
 		# Hook 4: no bid on the menu's tender (auto-award or no maker with spare room). Seed a small supply tender
 		# for a good an active company makes, with a budget it can meet, and award a bid on it with the real button.
 		seeded = _seed_tender()
-		# The seeded tender has its bids at once (contracts.post), but the page draws from the snapshot: let a few
-		# ticks pass so the board rebuilds with them (the diag showed 4 bids on the sim while the page had none).
-		await ff(4)
+		# The seeded tender has its bids at once (contracts.post), but the page draws from econ.snapshot(), which is
+		# rebuilt only on the econ hour or a command (a sim-side post marks nothing dirty): step one econ hour so the
+		# board shows them, as it would in play (4 ticks left 4 bids on the sim and none on the page).
+		await ff(Defs.DAY_TICKS / DE.HOURS_PER_DAY + 2)
 		var so = fnd(pg, "Sec_open")
 		if so != null:
 			press(so)
