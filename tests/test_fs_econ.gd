@@ -95,6 +95,12 @@ static func _crew(c) -> String:
 				gbid += int(bq[i + 2])
 		st = " stone_res=%d stone_pub=%d stone_sellers=%s tenders=%s gov_bid=%d stone_p=%d cut=%d" % [int(c.econ.gov.reserve[Defs.Res.STONE]),
 			int(c.cit.pub[Defs.Res.STONE]), str(who), str(tnd), gbid, int(m.price(gs)), int(c.stock[Defs.Res.CUT_STONE])]
+		var ms: Array = []
+		for b in c.buildings:
+			if String(b.kind) == "mason":
+				ms.append("%d:o%d:w%d:t%d:h%d:d%d:in%d:s%d" % [int(b.id), int(b.get("own", 0)), int(b.workers), int(b.get("target", 0)),
+					int(c.cit_host.held.has(int(b.id))), int(b.done), int(b.inp[Defs.Res.STONE]), int(c.cit_host.pub_stocked(b))])
+		st += " masons=%s idle_mode=%d" % [str(ms), int(c.cit.idle_mode)]
 	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d%s" % [crew.size(), int(c.cit.crew_places()),
 		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS]), st]
 
