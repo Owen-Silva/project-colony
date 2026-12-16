@@ -44,6 +44,7 @@ var _auto_on := false
 ## v0.2.4 merge-cd (govqa "texts trimmed"): the board's columns are sized from what they show. Column key ->
 ## [least art px, Label...] of the view being built; _fit_cols widens each column to its longest text.
 var _cols := {}
+const NOTE_INDENT := 8     # art px: a no-bids note starts under the company names of bid rows (ind 6 + gap 2)
 const REP_BAR_W := 30      # the reputation bar in a bid row (its number sits right of it, under "Reputation")
 var _auto_mode := "cheapest"
 
@@ -89,8 +90,7 @@ func build() -> void:
 	_build_form(right)
 	_build_auto(right)
 	summary = EUI.note(right, "")
-	summary.clip_text = true
-	summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS   # lane v021-govfix G7: never a hard clip
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # merge-cd: wraps to a second line, never trimmed
 	summary.mouse_filter = Control.MOUSE_FILTER_PASS
 	summary.tooltip_text = SUMMARY_TIP
 	_set_kind("build")
@@ -199,7 +199,7 @@ func update(s: Dictionary) -> void:
 		(sec_btns[id] as Button).text = "%s %d" % [String(id).capitalize(), int(n[id])]
 	var gov: Dictionary = s.get("gov", {})
 	var owed := int(c.get("owed", 0))
-	# lane v021-govfix G7: the currency once ("Committed 170 of 166k PTR"); the full line on hover if it still trims
+	# lane v021-govfix G7: the currency once ("Committed 170 of 166k PTR"); merge-cd: the label wraps, never trims
 	summary.text = "Committed %s of %s%s" % [EUI.money_short({}, int(c.get("committed", 0))), money_short(int(gov.get("cash", 0))),
 		(", owed " + money_short(owed)) if owed > 0 else ""]
 	summary.tooltip_text = "%s in the treasury.\n%s" % [summary.text, SUMMARY_TIP]
@@ -300,7 +300,7 @@ func _seam() -> void:
 
 func _bid_header() -> void:
 	var h := EUI.hbox(list, 2)
-	for c in [["", 6, "ind"], ["Company", 124, "name"], ["Price", 48, "price"], ["Days", 26, "days"], ["Reputation", 0, "rep"],
+	for c in [["", 6, "ind"], ["Company", 124, "name"], ["Price", 48, "price"], ["  Days", 26, "days"], ["Reputation", 0, "rep"],
 			["", 0, "tag"]]:
 		var l := _cell(h, String(c[0]), int(c[1]), String(c[2]), String(c[0]) == "Price")
 		l.add_theme_color_override(&"font_color", EUI.MUTED)
@@ -370,8 +370,15 @@ func _open_block(it: Dictionary) -> void:
 	if bids.is_empty():
 		var why := "No company can take this on yet: raise the budget, give more days, or wait for capacity." if bool(it.get("nb", false)) \
 			else "No bids yet: companies bid at the end of the day."
-		var l := EUI.note(list, "      " + why)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART    # merge-cd: wraps under the line, never cut mid-word
+		# merge-cd: indented like a bid row's company name; wraps (every line indented), never cut mid-word
+		var nh := EUI.hbox(list, 0)
+		var ind := Control.new()
+		ind.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nh.add_child(ind)
+		GameTheme.set_min(ind, Vector2(NOTE_INDENT, 0))
+		var l := EUI.note(nh, why)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		return
 	bids.sort_custom(func(x, y): return int(x.price) < int(y.price) or (int(x.price) == int(y.price) and int(x.days) < int(y.days)))
 	var best := _pick(bids, _auto_mode)
