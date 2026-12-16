@@ -34,6 +34,11 @@ for n in $SIZES; do
 		done
 	fi
 done
+echo "BT table (one line per run: size side day avg/p95/max us | night us/tick, turn avg/p95/max ms | skip wall s):"
+awk '/^AB size=/{split($2,a,"=");split($3,b,"=");sz=a[2];sd=b[2]}
+/^BT day /{d=$4" "$5" "$6}
+/^BT night /{nt=$4" "$7" "$8" "$9}
+/^BT skip /{print "  T size=" sz " side=" sd " day " d " | night " nt " | skip " $3 " " $5}' $LOG
 echo "BT hashes:"
 awk '/^AB size=/{split($2,a,"=");split($3,b,"=");sz=a[2];sd=b[2]} /^BT end/{print "  size=" sz " side=" sd " " $0}' $LOG | sort -u
 echo "script errors: $(grep -c 'SCRIPT ERROR' $LOG)"
