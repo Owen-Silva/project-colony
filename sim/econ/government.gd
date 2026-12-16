@@ -1118,6 +1118,12 @@ func _state_office(e, hst, r: int) -> void:
 			# Lane fs-fix-econ #1 (R7): a public build short of a material others have on offer is bought now, at market
 			# price from the treasury (market._afford caps it at the cash the state has), the whole gap up to what is
 			# on offer; it lands in the public store at the next hour (deliver_hour). A tender covers only the rest.
+			# Capped at the storage room (host econ_room), the tender and bid below too: goods bought into a full store
+			# went back on sale as the state's own offer and the office bought the same gap again every day.
+			if hst.has_method("econ_room"):
+				short = mini(short, int(hst.econ_room(r)))
+				if short <= 0:
+					return
 			var on: int = int(m.supply(g)) - int(m.offered(DE.ACC_GOV, g))
 			var now: int = mini(short, on)
 			if now > 0:

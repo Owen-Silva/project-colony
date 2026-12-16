@@ -33,6 +33,21 @@ func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
 		var gr: int = DE.good_of_res(r)
 		if int(cost[r]) > 0 and gr >= 0:
 			m.supply_add(DE.ACC_FOREIGN, gr, int(cost[r]) * 3)
+	# A full store first (this town's storage is full, as seed 7's was at 1213/1230): the office buys nothing it
+	# cannot store, so no stone goes back on sale as the state's own offer to be bought again.
+	print("FSFIX R7 storage free %d of %d" % [int(c.storage_free()), int(c.capacity())])
+	if int(c.storage_free()) <= 0:
+		var sup_full: int = int(m.supply(g))
+		for _h in DE.HOURS_PER_DAY + 1:
+			e.hour(s)
+		t.check(int(m.supply(g)) == sup_full and int(m.offered(DE.ACC_GOV, g)) == 0,
+			"a full store buys no stone (supply %d -> %d, state offer %d)" % [sup_full, int(m.supply(g)), int(m.offered(DE.ACC_GOV, g))])
+	# room for it: a finished storage building
+	var sp: Vector2i = Sandbox._spot(s, "storage", c.home)
+	var sid: int = c.place_checked("storage", sp.x, sp.y)
+	if sid != 0:
+		c.debug_complete(sid)
+	t.check(int(c.storage_free()) >= int(cost[stone]), "a new storage makes room (%d free)" % int(c.storage_free()))
 	var cash0: int = int(e.ledger.bal(DE.ACC_GOV))
 	var offer0: int = int(m.supply(g))
 	var ct = e.contracts

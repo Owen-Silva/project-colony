@@ -4282,6 +4282,11 @@ func econ_add(r: int, n: int) -> int:
 		return 0
 	return deposit(r, n)
 
+## Lane fs-fix-econ #1 (R7): units of resource r the state office's purchases can land in storage now (deposit's
+## room): the office buys no more than that, so goods it cannot store never go back on sale to be bought again.
+func econ_room(_r: int) -> int:
+	return maxi(0, storage_free())
+
 ## Lane fs-fix-econ #1 (R7): units of resource r the public works want on hand (HostColony.build_want: one building's
 ## worth plus the open public sites' need) in a chartered citizens town; 0 otherwise. The state office buys up to it.
 func econ_build_want(r: int) -> int:
