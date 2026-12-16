@@ -49,8 +49,9 @@ static func _goods(e) -> String:
 		for k in DE.CAT_COUNT:
 			dem += int(m.dem_cat[g * DE.CAT_COUNT + k])
 		if sup > 0 or sold > 0 or dem > 0:
-			out += "%s:sup%d/sold%d/dem%d/p%d " % [DE.GOOD_IDS[g], sup, sold, dem, int(m.prices[g])]
-	return out
+			out += "%s:sup%d/sold%d/dem%d/p%d/ref%d/mv%d/t%d,%d,%d,%d " % [DE.GOOD_IDS[g], sup, sold, dem, int(m.prices[g]),
+				int(m.ref_cost[g]), int(m.move_bp[g]), int(m.terms[g * 4]), int(m.terms[g * 4 + 1]), int(m.terms[g * 4 + 2]), int(m.terms[g * 4 + 3])]
+	return out + "retail_bp=%d" % int(m.retail_bp)
 
 static func _labour(e) -> String:
 	var out := ""
