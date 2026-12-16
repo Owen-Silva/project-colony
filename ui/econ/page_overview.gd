@@ -20,7 +20,7 @@ const PLAQUES := [
 	["infl", "Inflation", "infl_bp", -1, DE.Ind.INFL_BP],
 	["wage", "Average wage", "wage_index", 1, DE.Ind.WAGE_INDEX],
 	["rate", "Interest rate", "rate_bp", 0, DE.Ind.RATE_BP],
-	["pop", "Citizens", "pop", 1, DE.Ind.POP],
+	["pop", "People", "pop", 1, DE.Ind.POP],     # simp-a: the top bar's count (set_people); citizens in the hover
 	["debt", "Public debt", "gov_debt", -1, DE.Ind.GOV_DEBT],
 ]
 
@@ -29,6 +29,7 @@ var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
 var news_rows: Array = []    # [{row, when, text}]
 var advice: Array = []       # 2 Labels
+var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
 
 func build() -> void:
 	GameTheme.set_sep(self, 3)
@@ -132,6 +133,16 @@ func _chart_color(key: String) -> Color:
 
 # --- Update ----------------------------------------------------------------------------------------------------
 
+## Lane simp-a (review item 6): the People plaque's value, the top bar's count (only the label changes; on change).
+func set_people(n: int) -> void:
+	if n == people:
+		return
+	people = n
+	if plaques.has("pop"):
+		var v: Label = plaques.pop.val
+		if v.text != "" and v.text != EUI.num(n):
+			v.text = EUI.num(n)
+
 func update(s: Dictionary) -> void:
 	var ind: Dictionary = s.get("ind", {})
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
@@ -182,10 +193,13 @@ func update(s: Dictionary) -> void:
 		"Interest rate %s (%s). Real rate after inflation: %s.%s" % [EUI.pct(rate),
 			"auto: the bank follows inflation and jobs" if mode == "auto" else ("set by the central bank governor" if mode == "governor" else "set by you"),
 			EUI.pct(rate - inf), "" if inf <= rate else " Inflation is above the rate: money is cheap."])
-	# Population
+	# Population. Lane simp-a (review item 6): one number, "People" as the top bar counts them; the economy's citizens
+	# (its own count of the same people) are the hover, and the share at work the note under it.
 	var pop := int(ind.get("pop", _sum(s, "hh", "pop")))
-	_fill(s, "pop", EUI.num(pop), ["%s at work" % EUI.short(at_work), "%s work" % EUI.short(at_work)], _chg_abs(hist, "pop"),
-		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
+	var work_pct := (at_work * 100 / pop) if pop > 0 else 0
+	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["%d%% at work" % work_pct, "%d%% work" % work_pct], [],
+		"People: the top bar's count. The economy counts them as %s citizens: %s at work, %s looking. %s" % [
+			EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
 	var dg := debt_gdp_now(ind)

@@ -1040,16 +1040,18 @@ static func idle_parts(c) -> Vector2i:
 			rest += 1
 	return Vector2i(unas, rest)
 
-## The status line's colonist part: "Colonists 20 (14 idle)" (citizens off), "Colonists 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+## Lane simp-a (review item 6): "People", the one population word; the Economy's People plaque reads the same count
+## (ui/econ/econ_ui.gd people_count).
 static func colonists_text(c, ip: Vector2i) -> String:
 	if ip.y < 0:
-		return "Colonists %d (%d idle)" % [c.population(), ip.x]
+		return "People %d (%d idle)" % [c.population(), ip.x]
 	var parts: Array = []
 	if ip.x > 0:
 		parts.append("%d unassigned" % ip.x)
 	if ip.y > 0:
 		parts.append("%d resting" % ip.y)
-	return "Colonists %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+	return "People %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
 
 ## Lane ui-follow: the Colonists line's hover stays off while a full screen is up (a bar menu, the overview, the map,
 ## the pause menu): it hung over People / Government when the screen opened under a still mouse. Opening one hides

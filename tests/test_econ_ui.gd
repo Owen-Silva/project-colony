@@ -196,11 +196,15 @@ func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	var s = EconScreen.new()
 	t.root.add_child(s)
 	s.open(live)
-	t.check(s.date_label.text.begins_with("Charter year 1, day 4") and not s.date_label.text.contains("Day 14"),
-		"header: one day counter, the charter calendar (v021-simp-econ) (%s)" % s.date_label.text)
-	t.check(s.date_label.tooltip_text.contains("Day 14") and s.date_label.tooltip_text.contains("charter"), "calendar tooltip")
+	t.check(s.date_label.text.begins_with("Day 14") and not s.date_label.text.contains("Charter year"),
+		"header: one day counter, the world's Day N like the top bar (simp-a) (%s)" % s.date_label.text)
+	t.check(s.date_label.tooltip_text.begins_with("Charter year 1, day 4") and s.date_label.tooltip_text.contains("Day 14"),
+		"calendar tooltip: the charter year (%s)" % s.date_label.tooltip_text)
+	var ov = s.pages.overview
+	t.check(ov.people == EUI.people_count(live), "People plaque reads the top bar's count: %d vs %d" % [ov.people,
+		EUI.people_count(live)])
 	t.check(not s.tab_shown("exchange") and s.current == "overview", "a new economy: no Exchange tab yet, opens on Overview")
-	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("not your colonists"), "citizens line")
+	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("counts your people"), "citizens line")
 	s.set_status("Rate set.")
 	t.check(s.status_label.text == "Rate set.", "status message replaces the citizens line")
 	s.set_status("")

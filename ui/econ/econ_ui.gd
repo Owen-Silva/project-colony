@@ -10,6 +10,7 @@ const OF = preload("res://sim/econ/officials.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const Colony = preload("res://sim/colony.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")   # lane simp-a: people_count reads the top bar's source
 
 ## Readable words for DE.Cause (index = cause id). Short, plain, lower case: used inside sentences.
 const CAUSE_TEXT := ["no clear cause", "demand rose", "demand fell", "a shortage", "a glut", "input costs rose",
@@ -188,17 +189,30 @@ static func date_text(snap: Dictionary) -> String:
 	var d: int = int(snap.get("day", 0))
 	return "Charter year %d, day %d" % [int(snap.get("year", 0)) + 1, d % DE.YEAR_DAYS + 1]
 
-## Tooltip for the date: how the charter calendar lines up with the world's "Day N".
-static func calendar_note(day: int) -> String:
-	return "Day %d is the world day on the game clock. The economy keeps its own calendar from the charter: a charter year is %d days." % [day, DE.YEAR_DAYS]
+## Lane simp-a (review item 6): the header shows the world's "Day N" (the top bar's day); the charter year is this
+## tooltip: "Charter year 1, day 4: the economy's own calendar, ... Day 14 is the world day on the game clock."
+static func calendar_note(day: int, snap: Dictionary = {}) -> String:
+	var cy := (date_text(snap) + ": the economy's own calendar, counted from the charter") if snap.has("day") \
+		else "The economy keeps its own calendar from the charter"
+	return "%s (a charter year is %d days). Day %d is the world day on the game clock." % [cy, DE.YEAR_DAYS, day]
 
-## One short line on what "citizens" are (they are not the colonists you see walking around); citizens_tip says more.
+## Lane simp-a (review item 6): the one people number, read exactly as the top bar reads it (ui/colony_hud.gd: wage
+## jobs on = the people row's count, UiApi.people_parts; off = the "People N" line, colony.population()).
+static func people_count(sim) -> int:
+	var c = UiApi.my_colony(sim) if sim != null else null
+	if c == null:
+		return 0
+	if "cit" in c and UiApi.jobs_on(sim):
+		return UiApi.people_parts(sim)[0]
+	return int(c.population()) if c.has_method("population") else 0
+
+## One short line on what "citizens" are (how the economy counts your people); citizens_tip says more.
 static func citizens_note() -> String:
-	return "Citizens are the economy's people, not your colonists: %d per colonist at the charter." % Colony.ECON_SCALE
+	return "Citizens are how the economy counts your people: %d per person at the charter." % Colony.ECON_SCALE
 
 static func citizens_tip() -> String:
-	return ("The economy counts its own people: %d citizens for each colonist at the charter. Since then they move in and"
-		+ " out with jobs, satisfaction and free beds. Your colonists are counted apart, in the top bar.") % Colony.ECON_SCALE
+	return ("The economy counts your people as citizens: %d for each person at the charter. Since then they move in and"
+		+ " out with jobs, satisfaction and free beds. People (the top bar's count) is the number to watch.") % Colony.ECON_SCALE
 
 # --- Words --------------------------------------------------------------------------------------------------
 

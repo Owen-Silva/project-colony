@@ -283,8 +283,17 @@ func header_checks() -> void:
 	for l in hits:
 		t += "[" + String(l.text).left(60) + "] "
 	var one: bool = hits.size() == 1 and hits[0] == es().date_label
-	check(one and String(es().date_label.text).begins_with("Charter year "), "header day counter",
-		"one counter, charter form (Charter year N, day N)", "%d day labels: %s" % [hits.size(), t])
+	# lane simp-a (review item 6): the world's "Day N" like the top bar; the charter year moved to its tooltip
+	var dl: Label = es().date_label
+	check(one and String(dl.text).begins_with("Day %d" % int(s.day)) and String(dl.tooltip_text).begins_with("Charter year "),
+		"header day counter", "one counter, the top bar's Day N (charter year in the hover)",
+		"%d day labels: %s tip '%s'" % [hits.size(), t, String(dl.tooltip_text).left(40)])
+	# lane simp-a: one people number: the Overview's People plaque = the top bar's count
+	var ov = es().pages.get("overview")
+	if ov != null and ov.plaques.has("pop"):
+		var pv := String((ov.plaques.pop.val as Label).text)
+		check(pv == EUI.num(EUI.people_count(s)), "People plaque", "the top bar's people count",
+			"plaque '%s' vs top bar %d" % [pv, EUI.people_count(s)])
 
 ## Tab bar fits: visible tab buttons inside the window and not overlapping each other.
 func tab_bar_checks() -> void:
