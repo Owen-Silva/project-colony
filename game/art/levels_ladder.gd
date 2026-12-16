@@ -33,7 +33,7 @@ const FACADE := {
 	"storage": [0, 0, 0, 40, 0, 78, 124, 0],
 	"farm": [0, 0, 22, 30, 0, 54, 170, 0],
 	"works": [0, 0, 36, 50, 0, 80, 120, 0],
-	"ranch": [0, 0, 40, 46, 52, 60, 92, 196],
+	"ranch": [0, 0, 40, 48, 56, 64, 120, 196],
 	"mine": [0, 0, 26, 30, 38, 46, 58, 74],
 	"research": [0, 0, 30, 48, 70, 100, 140, 230],
 	"power": [0, 0, 34, 44, 54, 64, 30, 50],
@@ -123,6 +123,8 @@ static func _block(fam: String, l: int, kind: String, seed: int, acc: Array) -> 
 	var r := Px.rng(seed, 900 + l * 17 + hash(fam + kind) % 997)
 	var salt := 900 + l * 31 + (hash(fam) % 89)
 	var yard := 12 if l <= 3 else 10
+	if fam == "ranch" and l <= 5:
+		yard = 50                         # like the L1 ranch: the barn at the back, a paddock in front
 	var fb := by - yard                   # facade foot (the yard lies in front of it)
 	var x0 := 12
 	var x1 := 92
@@ -134,7 +136,7 @@ static func _block(fam: String, l: int, kind: String, seed: int, acc: Array) -> 
 			x0 = 54
 		"ranch":
 			if l <= 4:
-				x0 = 46
+				x0 = 16
 			x1 = 76 if l <= 5 else 62
 		"mine":
 			x1 = 62
@@ -230,15 +232,25 @@ static func _roof(im: Image, fam: String, l: int, kind: String, x0: int, x1: int
 	var rx1: int = top[1]
 	var ry: int = top[2]
 	var cx := (rx0 + rx1) / 2
-	if l <= 3:
+	if l <= 3 or (fam == "ranch" and l == 4):
 		var ramp: Array = P.ROOF if l == 2 else LA.SLATE
 		if fam == "ranch":
 			ramp = P.ROOF
 		var rh := 20 if l == 2 else 24
 		var pts := B._pv([rx0 - 3, ry, rx1 + 3, ry, rx1 - 8, ry - rh, rx0 + 8, ry - rh])
+		var q := 0
+		if fam == "ranch":                 # a barn's gambrel: steep lower slopes, a flatter top
+			q = (rx1 - rx0) / 4
+			pts = B._pv([rx0 - 3, ry, rx1 + 3, ry, rx1 - 1, ry - rh * 3 / 5, cx + q, ry - rh, cx - q, ry - rh, rx0 + 1, ry - rh * 3 / 5])
 		var rl := B._lay(im)
 		B._shingles(rl, pts, ramp, 2, 4, 6, seed + l)
-		Px.rect(rl, rx0 + 8, ry - rh, rx1 - rx0 - 16, 2, ramp[4])
+		if fam != "ranch":
+			Px.rect(rl, rx0 + 8, ry - rh, rx1 - rx0 - 16, 2, ramp[4])
+		else:                              # the ridge, then the hay-loft door under it
+			Px.rect(rl, cx - q, ry - rh, 2 * q, 2, ramp[4])
+			Px.rect(rl, cx - 4, ry - rh + 4, 8, 8, P.WOOD[1])
+			Px.rect(rl, cx - 3, ry - rh + 5, 6, 6, P.WHEAT[2])
+			Px.rect(rl, cx - 3, ry - rh + 5, 6, 1, P.WHEAT[3])
 		B._stamp(im, rl)
 		ry -= rh
 	else:
@@ -348,7 +360,10 @@ static func _yard(im: Image, fam: String, l: int, kind: String, by: int, fb: int
 					LA._veg_crate(im, 14 + k * 20, by - 9, 12, 8, r, [P.BERRY[2], P.LEAF[3], P.WHEAT[3]])
 		"ranch":
 			if l <= 4:
-				_pen(im, lx, fb - 30, rx - lx, 30, seed)
+				_pen(im, 8, fb + 3, 88, by - fb - 7, seed)
+			elif l == 5:                       # the feedlot: two pens
+				_pen(im, 8, fb + 3, 42, by - fb - 7, seed)
+				_pen(im, 54, fb + 3, 42, by - fb - 7, seed + 5)
 		"gather":
 			_gather_yard(im, kind, lx, fb - 38, rx - lx, 38, l, r, seed)
 		"mine":
