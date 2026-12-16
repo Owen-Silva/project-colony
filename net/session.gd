@@ -688,6 +688,11 @@ func _on_landing_failed(f: int, slot: int) -> void:
 			if int(k) != f:
 				seats[int(k) - 1 if int(k) > f else int(k)] = _new_seats[k]
 		_new_seats = seats
+		var pings := {}
+		for k in _pings:
+			if int(k) != f:
+				pings[int(k) - 1 if int(k) > f else int(k)] = _pings[k]
+		_pings = pings
 		var gone := -1
 		for id in _peers:
 			var p := int(_peers[id].get("pid", -1))
