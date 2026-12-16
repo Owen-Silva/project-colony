@@ -18,7 +18,7 @@ for R in $(seq 1 ${AB_RUNS:-2}); do
 			D=.; [ $side = base ] && D=/tmp/base
 			echo "== $side $C run $R"
 			timeout 1200 $G --path $D --resolution 1280x720 --rendering-driver opengl3 -s tools/dev_city_bench.gd -- --case=$C --fps ${DCB_ARGS:-} 2>&1 \
-				| grep -E "^DCB (FRAME|FPS|YS|YSB|SHAD) |SCRIPT ERROR|SHADER ERROR" | cut -c1-700 | head -16
+				| grep -E "^DCB (FRAME|FPS|SHAD|PROF) |SCRIPT ERROR|SHADER ERROR" | cut -c1-700 | head -16
 		done
 	done
 done

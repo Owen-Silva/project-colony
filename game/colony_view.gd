@@ -1257,6 +1257,7 @@ class ShadowBatch extends Node2D:
 	var _b := Transform2D()   # global-with-canvas basis (zoom), origin 0
 	var _bi := Transform2D()
 	var _view := Rect2()
+	var draw_usec := 0        # total time spent in _draw (tools/dev_city_bench.gd reads it)
 
 	func _init() -> void:
 		process_mode = Node.PROCESS_MODE_ALWAYS
@@ -1267,6 +1268,7 @@ class ShadowBatch extends Node2D:
 	func _draw() -> void:
 		if holder == null:
 			return
+		var t0 := Time.get_ticks_usec()
 		var g := get_global_transform_with_canvas()
 		_b = Transform2D(g.x, g.y, Vector2.ZERO)
 		_bi = _b.affine_inverse()
@@ -1284,6 +1286,7 @@ class ShadowBatch extends Node2D:
 			if s.get_child_count() == 0 and not _view.has_point(t.origin):
 				continue
 			_sprite(s, t, m * s.modulate)
+		draw_usec += Time.get_ticks_usec() - t0
 
 	## One sprite at draw transform `t` (batch-local), then its Sprite2D children. A child's renderer transform is
 	## round_origin(parent final) * round_origin(child): with B the batch's final transform (integer origin, basis b),

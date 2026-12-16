@@ -42,6 +42,7 @@ var modern := false
 var hide: PackedStringArray = []   # fs-perf-3 (measuring only): --hide=a,b main members to hide + stop (or "sim": paused)
 var _proc: PackedFloat64Array = []   # ... per frame: Performance TIME_PROCESS (ms), viewport render CPU / GPU (ms), ticks
 var _rcpu: PackedFloat64Array = []
+var _prof0 := {}
 var _rgpu: PackedFloat64Array = []
 var _tk: PackedInt64Array = []
 var ys_hide: PackedStringArray = []   # fs-draw (measuring only): --ys=obj,colonist,... hide y-sort items of those kinds
@@ -232,6 +233,7 @@ func _process(d: float) -> bool:
 		if _t > 2.0:
 			_phase = 1
 			_t = 0.0
+			_prof0 = _prof_now()
 		return false
 	if _phase == 1 and _census_done == 0 and _t >= secs * 0.25:
 		_census_done = 1
@@ -262,6 +264,11 @@ func _process(d: float) -> bool:
 		print("DCB FRAME case=%s hide=%s frames=%d frame_ms=%.2f proc_ms=%.2f proc_p99_ms=%.2f rcpu_ms=%.2f rgpu_ms=%.2f ticks_per_frame=%.2f frame_med_ms=%.2f proc_med_ms=%.2f rcpu_med_ms=%.2f" % [
 			kase, (",".join(hide) if not hide.is_empty() else "none") + ("" if ys_hide.is_empty() else ",ys:" + "+".join(ys_hide)), n, sum / maxf(1.0, n), _avg(_proc),
 			_p99(_proc), _avg(_rcpu), _avg(_rgpu), ticks, _pct(_frames, 0.5), _pct(_proc, 0.5), _pct(_rcpu, 0.5)])
+		var p1 := _prof_now()
+		var pt: Array = []
+		for k in p1:
+			pt.append("%s=%.2f" % [k, (p1[k] - _prof0.get(k, 0)) / 1000.0 / maxf(1.0, n)])
+		print("DCB PROF case=%s ms_per_frame %s" % [kase, " ".join(pt)])
 		return true
 	return false
 
@@ -323,6 +330,13 @@ func _shot_freeze() -> void:
 		var h = main.get(k)
 		if h is CanvasItem or h is CanvasLayer:
 			h.visible = false
+
+## main.prof (usec per section, summed) + the shadow batch's _draw time, for DCB PROF.
+func _prof_now() -> Dictionary:
+	var d: Dictionary = (main.prof as Dictionary).duplicate() if "prof" in main and main.prof is Dictionary else {}
+	if main.colony_view != null and main.colony_view.get("_shadow_batch") != null:
+		d["shadow_draw"] = main.colony_view._shadow_batch.draw_usec
+	return d
 
 func _stop_anims(n: Node) -> void:
 	for c in n.get_children():
