@@ -111,10 +111,17 @@ func _take_hires(m) -> Array:
 func _check_add_refused(t, m, toasts: Array, n0: int, why: String, label: String) -> void:
 	var h := BldgCrew.hire_pick(m.sim)
 	var hires := _take_hires(m)
-	t.check(toasts.size() == n0 + 1, "%s: one toast %s" % [label, str(toasts.slice(n0))])
 	if h.is_empty():
-		t.check(toasts[-1] == why and hires.is_empty(), "%s: toast '%s', no hire" % [label, toasts[-1]])
+		# lane simp-b (review item 3): nothing to send or hire = Add crew greyed with the reason under it, no press
+		var cr = m.hud_colony.crew
+		var want := BldgCrew.add_refusal(m.sim, int(cr.building_id))
+		var head := "No crew yet" if why == BldgCrew.NO_CREW else "No free crew"
+		t.check(cr.add_button.disabled and cr.add_why.is_visible_in_tree() and cr.add_why.text == want
+			and cr.add_button.tooltip_text == want and want.begins_with(head),
+			"%s: Add crew greyed, reason '%s' (want '%s...')" % [label, cr.add_why.text, head])
+		t.check(toasts.size() == n0 and hires.is_empty(), "%s: greyed, no toast %s, no hire" % [label, str(toasts.slice(n0))])
 	else:
+		t.check(toasts.size() == n0 + 1, "%s: one toast %s" % [label, str(toasts.slice(n0))])
 		var dawn: bool = m.sim.colony.cit.crew_money()
 		var want := (BldgCrew.HIRE_DAWN if dawn else BldgCrew.HIRE) % int(h.slots)
 		t.check(toasts[-1] == want, "%s, idle grown-ups: hire toast '%s' (want '%s')" % [label, toasts[-1], want])
@@ -207,7 +214,9 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	# Full: Add says so, sends nothing
 	var n0 := toasts.size()
 	_press(h.panel, "CrewAdd")
-	t.check(toasts.size() == n0 + 1 and toasts[-1].contains("is full"), "full: toast '%s'" % str(toasts.slice(n0)))
+	t.check(toasts.size() == n0 and h.crew.add_button.disabled and h.crew.add_why.text.contains("is full")
+		and h.crew.add_why.text == BldgCrew.add_refusal(s, farm),
+		"full: greyed '%s', no toast %s" % [h.crew.add_why.text, str(toasts.slice(n0))])
 	t.check(_queued_posts(m).is_empty(), "full: nothing sent")
 	# Everyone kept somewhere: Add at the other farm (room) says nobody is free and never moves a pinned person
 	m.select_building(wc)

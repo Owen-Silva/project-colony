@@ -602,7 +602,7 @@ func _step_levy(d: int) -> void:
 
 func _build_crew(pg: VBoxContainer) -> void:
 	EUI.heading(pg, "Works crew")
-	EUI.label(pg, "Government workers: they build and run public works and take your orders in Command mode.")
+	EUI.label(pg, "The crew builds and runs public works and takes your orders in Command mode.")
 	hire_button = EUI.button(pg, "Hire a works crew of %d" % HIRE_FIRST, 20)
 	hire_button.name = "HireCrew"
 	hire_button.pressed.connect(func(): _send_crew(HIRE_FIRST, -1))
@@ -1073,7 +1073,7 @@ func _refresh_picker(s) -> void:
 		close_picker()
 		return
 	var cr := _crest_of(s, a)
-	_put(picker_title, "Move a worker from Family %d" % cr)
+	_put(picker_title, "Move a crew member from Family %d" % cr)
 	_put(picker_now, "Now: " + UiApi.where_text(UiApi.where(s, a)))
 	var op := UiApi.post_options(s, picker_aid)
 	var sig := str(picker_aid) + "|"

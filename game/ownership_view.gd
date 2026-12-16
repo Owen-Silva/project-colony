@@ -57,7 +57,14 @@ static func own_line(sim, b) -> String:
 		return ""
 	var k := code(sim, b)
 	if k < 0:
-		return OwnMarks.PUBLIC_LINE if ViewApi.cit(sim) != null else ""
+		if ViewApi.cit(sim) == null:
+			return ""
+		# lane simp-b (review: the Storage panel said "Your works crew work here" with no crew controls): a finished
+		# building with no jobs (storage, warehouse, crate: cap 0, so no crew section) drops the crew sentence
+		var d: Dictionary = Defs.bdef(String(b.kind)) if b is Dictionary and Defs.has_kind(String(b.get("kind", ""))) else {}
+		if not d.is_empty() and int(d.get("cap", 0)) == 0 and bool(b.get("done", true)):
+			return OwnMarks.PUBLIC_LINE_NO_JOBS
+		return OwnMarks.PUBLIC_LINE
 	return OwnMarks.PRIVATE_GONE_LINE if k == 0 else OwnMarks.PRIVATE_LINE % k
 
 ## Why the works crew can't work a thing ("" when it is public or citizens are off).

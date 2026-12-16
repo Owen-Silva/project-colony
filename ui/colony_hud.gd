@@ -1084,13 +1084,17 @@ func screen_up() -> bool:
 	return h != null and h.has_method("menu_open") and h.menu_open()
 
 ## The status line's hover (citizens on; "" off). Built only when the line changes.
+## Lane simp-b (review item 3: "idle" must say who counts, and agree with Add crew): citizens off, the idle count's
+## hover says who it is (orders.idle_count) and how to put them to work; on, unassigned names the crew members Add
+## crew can send (ui/bldg_crew.gd add_pick: no order of yours) apart from the ones waiting on your order.
 static func idle_tip(ip: Vector2i) -> String:
 	if ip.y < 0:
-		return ""
-	return ("Unassigned: %d. Works crew with no job (or waiting where you sent them): put them to work with Add crew"
-		+ " on a public building.\nResting: %d. Family members whose family has no work for them right now; their"
-		+ " family's review sets them to work (People, 4).\nEveryone else is working: at a building, gathering or"
-		+ " building for their family, or in the works crew.") % [ip.x, ip.y]
+		return ("Idle: %d. Grown colonists with no job and no order from you. They haul and build on their own;"
+			+ " give them a job with + on a building.") % ip.x
+	return ("Unassigned: %d. Crew with no job, or waiting where you sent them. Add crew on a public building sends"
+		+ " the nearest crew member you haven't sent somewhere (or hires one more).\nResting: %d. Family members whose"
+		+ " family has no work for them right now; their family's review sets them to work (People, 4).\nEveryone"
+		+ " else is working: at a building, gathering or building for their family, or in the crew.") % [ip.x, ip.y]
 
 ## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
 ## (UiApi.people_parts; the four parts sum to the people). `compact` (lane v021-topbar: the top bar's people row):
@@ -1116,9 +1120,10 @@ static func people_text(p: PackedInt32Array, compact := false) -> String:
 static func people_tip(p: PackedInt32Array) -> String:
 	if p.size() < 5:
 		return ""
-	return ("Working: %d. Hired at a building for a wage, working for their own family, or in the works crew.\n"
+	return ("Working: %d. Hired at a building for a wage, working for their own family, or in the crew.\n"
 		+ "At school: %d. Children and adults with a seat at a school or university.\n"
-		+ "Looking for work: %d. Adults with no job right now; they take an opening that pays and that they qualify for.\n"
+		+ "Looking for work: %d. Adults with no job right now; they take an opening that pays and that they qualify for,"
+		+ " and Add crew on a public building can hire one onto the crew.\n"
 		+ "Home/kids: %d. Children not at school, elders with no job, and the hurt.") % [p[1], p[2], p[3], p[4]]
 
 ## The people row's text, recomputed every CIT_POLL_MS (one walk of the agents).
