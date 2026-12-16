@@ -217,7 +217,7 @@ const P1210C = preload("res://tests/test_polish_1210c.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const Contract = preload("res://ui/contract.gd")
 
-## The host's guest row: "Move to a new PC" (the joiner's "Moving to a new PC?" words; the old PC stops) and
+## The host's guest row: "Move to a new PC" (the joiner's "Moving to a new PC, or adding one?" words; the old PC stops) and
 ## "Add another PC" (was "Link another PC"; both PCs keep playing). Nothing is pressed for real.
 func scene_test_simp_c_players_pc_names(t) -> void:
 	var keep: int = GameTheme.ui_scale

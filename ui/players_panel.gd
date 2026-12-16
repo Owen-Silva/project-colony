@@ -369,7 +369,7 @@ func _claims(list: Array) -> void:
 		cx.pressed.connect(cancel_claim.bind(pid))
 		buttons["claim_cancel_%d" % pid] = cx
 	if any:
-		var n := EUI.note(claim_box, "Send it to them privately. On the new PC they type it in Join > \"Moving to a new PC?\". "
+		var n := EUI.note(claim_box, "Send it to them privately. On the new PC they type it in Join > \"Moving to a new PC, or adding one?\". "
 			+ "It works once, for 24 hours; their old PC can't play that colony after.")
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		n.custom_minimum_size.x = GameTheme.px(PANEL_ART.x - 20)
@@ -409,7 +409,7 @@ func _links(list: Array, server: bool) -> void:
 			cx.pressed.connect(cancel_link.bind(pid))
 			buttons["link_cancel_%d" % pid] = cx
 	if any:
-		var n := EUI.note(link_box, "Type it on the other PC in Join > \"Moving to a new PC?\". It works once, for 24 hours; "
+		var n := EUI.note(link_box, "Type it on the other PC in Join > \"Moving to a new PC, or adding one?\". It works once, for 24 hours; "
 			+ "after that both PCs can play the colony. Send it only to its player.")
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		n.custom_minimum_size.x = GameTheme.px(PANEL_ART.x - 20)
@@ -578,7 +578,7 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 		k.pressed.connect(kick_player.bind(pid))
 		buttons["kick_%d" % pid] = k
 	if session.has_method("new_claim"):
-		# lane simp-c item 7: the same words as the joiner's "Moving to a new PC?" on the Multiplayer page
+		# lane simp-c item 7: the same words as the joiner's "Moving to a new PC, or adding one?" on the Multiplayer page
 		var mv := EUI.button(acts, "Move to a new PC")   # hidden while this row asks "Ban for good?" (_ban_asking)
 		mv.name = "Move"
 		mv.tooltip_text = "%s is on a new PC or lost their save? Make a one-time claim code that moves their colony there. Their old PC can't play it after." % name_of(p)
@@ -839,7 +839,7 @@ func link_pc(pid: int) -> String:
 	return _say(_link_made(pid))
 
 func _link_made(pid: int) -> String:
-	return "Link code for %s: %s. Type it on the other PC in Join > \"Moving to a new PC?\"." % [
+	return "Link code for %s: %s. Type it on the other PC in Join > \"Moving to a new PC, or adding one?\"." % [
 		_name_of_pid(pid), link_of(pid)]
 
 func link_of(pid: int) -> String:

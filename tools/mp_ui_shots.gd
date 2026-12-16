@@ -201,7 +201,7 @@ func _set_claim_text(text: String) -> void:
 	var f = t.find_child("ClaimCode", true, false) if t != null else null
 	if f is LineEdit:
 		(f as LineEdit).text = text
-		var box = t.get("_claim_box")             # v021-mp-menu: the claim box opens from "Moving to a new PC?"
+		var box = t.get("_claim_box")             # v021-mp-menu: the claim box opens from "Moving to a new PC, or adding one?"
 		if box is Control and (box as Control).visible != (text != "") and t.has_method("toggle_claim"):
 			t.toggle_claim()
 	elif text != "":
