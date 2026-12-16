@@ -50,3 +50,6 @@ func test_cit_why_reasons_and_fallbacks(t) -> void:
 	t.check(String(a[1][0]).contains("needs a home"), "kind class: %s" % [a])
 	a = CitWhy.lines(["Day 3 09:00 home waits: food only 20% covered (food first)", "no stamp line"], {})
 	t.check(a.size() == 3 and String(a[0][0]) == "No stamp line" and String(a[1][0]) == "Day 3" and String(a[2][0]) == "Home waits: food comes first (only 20% covered)", "others: %s" % [a])
+	# v024-simp (item 14): the resting line in plain words (the sim's note from sim/citizens/choices.gd)
+	a = CitWhy.lines(["Day 3 10:00 adult #3 rests: needs met, and nothing they could make is short at market. Food 100% covered."], {})
+	t.check(a.size() == 2 and String(a[1][0]) == "Adult #3 is resting: has everything it needs", "resting: %s" % [a])
