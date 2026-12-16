@@ -43,6 +43,7 @@ The controls card (More > Controls) shows (the card itself names slot 6 for the 
     F / wheel: off-hand  Del: cancel
     MENUS
     1 Build  2 Command mode (V)
+    U cut-away view (in Command mode)
     3 Map (M)  4 People
     Tab People, MP: hold = list
     5 Tech (R)  6 Economy (G)
