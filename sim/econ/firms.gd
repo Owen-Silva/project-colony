@@ -742,9 +742,10 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 	e.exchange.note_dividend(fid, paid)     # the listed stock's dividend yield (a no-op for private firms)
 	loss_q[fid] = loss_q[fid] + 1 if pq < 0 else 0
 	low_util_q[fid] = low_util_q[fid] + 1 if util_ema[fid] < SHRINK_UTIL_BP else 0
-	# merge-cd: a charter firm still carrying the people it was handed (its grace, then the taper) loses money on
-	# them by design; those quarters do not count towards mothballing it (that would let them all go in one day).
-	if grace_h >= 0 and _charter(fid) and (in_grace(e.h, fid) or _staff(fid) > jobs_at(si, level[fid])):
+	# merge-cd: a charter firm still carrying more people than its posts (held in its grace, then the taper) loses
+	# money on them by design; those quarters do not count towards mothballing it (that would let them all go in one
+	# day). A charter firm within its posts counts its losses as any firm does, grace or not.
+	if grace_h >= 0 and _charter(fid) and _staff(fid) > jobs_at(si, level[fid]):
 		loss_q[fid] = 0
 	if pq > 0:
 		ref_sales[fid] = sales_ema[fid]
