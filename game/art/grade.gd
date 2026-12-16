@@ -10,6 +10,7 @@ var rect: ColorRect
 var mat: ShaderMaterial
 var day_time := 0.45
 var warmth := 1.0
+var keyed_on := false        # v0.2.4 LV-E: light the level art's KEYED colours at night (a caller with level sprites sets it)
 var _lights: Array = []      # [Node2D, radius world px, strength, flicker]
 var _t := 0.0
 
@@ -20,6 +21,10 @@ func _ready() -> void:
 	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mat = ShaderMaterial.new()
 	mat.shader = load("res://game/art/grade.gdshader")
+	var keys := PackedVector3Array()   # v0.2.4 LV-E: KEYED colours (level art) glow at night once keyed_on is set
+	for k: Color in P.KEYED:
+		keys.append(Vector3(k.r, k.g, k.b))
+	mat.set_shader_parameter("keys", keys)
 	rect.material = mat
 	add_child(rect)
 
@@ -55,6 +60,9 @@ func _process(delta: float) -> void:
 	var vs := get_viewport().get_visible_rect().size
 	mat.set_shader_parameter("tint", tint.lerp(Color.WHITE, 0.55 if dark < 0.3 else 0.0))
 	mat.set_shader_parameter("darkness", dark)
+	mat.set_shader_parameter("keyed_on", 1 if keyed_on and dark > 0.01 else 0)
+	mat.set_shader_parameter("key_exact", 1.0 if get_viewport().get_canvas_transform().get_scale().x >= 0.99 else 0.0)
+	mat.set_shader_parameter("win_px", get_viewport().get_canvas_transform().get_scale().x)
 	mat.set_shader_parameter("warmth", warmth)
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("light_col", P.GLOW)

@@ -29,6 +29,13 @@ uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
 uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
 uniform float win_tol = 0.07;       // chromaticity distance that still counts as glass (wider below 1x)
 uniform float win_px = 2.0;         // screen px per art px (the zoom): halo reach
+// v0.2.4 LV-E: the level art's KEYED colours (palette.gd KEYED: lit glass, neon, grow lights, beacons) are emissive
+// ANYWHERE on screen at night, no boxes: no other sprite uses them (tests/test_levels_art.gd checks), so the key is
+// exact at >= 1x (nearest sampling) and a chroma + luma window below 1x (mip-blended). Around a keyed pixel, 4 taps
+// at 2 art px give a halo in the key's own colour. keyed_on = 0 (day, or no level sprite drawn) skips it all.
+uniform int keyed_on = 0;
+uniform vec3 keys[6];
+uniform float key_exact = 1.0;      // 1: exact colour match (>= 1x zoom); 0: chroma + luma window (below 1x)
 varying vec2 v_px;
 
 void vertex() {
@@ -41,6 +48,29 @@ float glass(vec3 c) {
 	float d = min(min(distance(n, win_key0.rgb / win_key0.r), distance(n, win_key1.rgb / win_key1.r)),
 		distance(n, win_key2.rgb / win_key2.r));
 	return (1.0 - smoothstep(win_tol * 0.6, win_tol, d)) * smoothstep(0.30, 0.55, c.r);
+}
+
+// 0..1: how much c is one of the KEYED colours; kc = that key.
+float keyed(vec3 c, out vec3 kc) {
+	kc = vec3(0.0);
+	float lc = dot(c, vec3(0.299, 0.587, 0.114));
+	float best = 0.0;
+	for (int i = 0; i < 6; i++) {
+		vec3 k = keys[i];
+		float m;
+		if (key_exact > 0.5) {
+			m = distance(c, k) < 0.025 ? 1.0 : 0.0;
+		} else {
+			float lk = dot(k, vec3(0.299, 0.587, 0.114));
+			m = (1.0 - smoothstep(0.05, 0.09, distance(c / max(lc, 0.05), k / max(lk, 0.05))))
+				* (1.0 - smoothstep(0.10, 0.18, abs(lc - lk)));
+		}
+		if (m > best) {
+			best = m;
+			kc = k;
+		}
+	}
+	return best;
 }
 
 float hash(vec2 p) {
@@ -89,14 +119,34 @@ void fragment() {
 			}
 		}
 	}
+	float kem = 0.0;
+	vec3 khalo = vec3(0.0);
+	if (keyed_on > 0) {
+		vec3 kc;
+		kem = keyed(c, kc);
+		if (kem < 0.5) {
+			float r = 2.0 * win_px;
+			float n = 0.0;
+			for (int k = 0; k < 4; k++) {
+				vec2 o = vec2(k == 0 ? r : (k == 1 ? -r : 0.0), k == 2 ? r : (k == 3 ? -r : 0.0));
+				vec3 nk;
+				float m = keyed(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb, nk);
+				n += m;
+				khalo += nk * m;
+			}
+			khalo = n > 0.0 ? khalo / n * clamp(n / 2.0, 0.0, 1.0) : vec3(0.0);
+		}
+	}
 	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
-	float dk = darkness * (1.0 - 0.92 * lit) * (1.0 - emis) * (1.0 - 0.45 * halo);
+	float dk = darkness * (1.0 - 0.92 * lit) * (1.0 - max(emis, kem)) * (1.0 - 0.45 * max(halo, length(khalo) * 0.6));
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;
 	g = mix(g, night, dk);
 	g += light_col.rgb * lit * lit * (0.06 + 0.42 * darkness);
 	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * darkness, emis);
 	g += light_col.rgb * halo * darkness * 0.40;
+	g = mix(g, min(c * 1.12 + c * c * 0.10 * darkness, vec3(1.0)), kem);   // KEYED: its own colour, never warmed
+	g += khalo * darkness * 0.42;
 	if (rain > 0.001) {
 		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds)
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));
