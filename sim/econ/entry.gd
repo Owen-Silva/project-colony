@@ -314,10 +314,6 @@ func _round(e) -> void:
 			continue
 		if _bk != 0 and si != _bsi and _others >= BOOKED_ENTRIES:
 			continue
-		# Lane fs-econ: the citizens town's early round (first quarter) only fills real shortages, one entrant a
-		# sector; a full round on the charter's first prices over-built and left years 2-5 with more unemployed.
-		if last_q < ENTRY_FIRST_Q and (_drv[si] == 0 or _chosen[si] >= 1):
-			continue
 		var ev := _eval(e, si, _left[si], _prod_n[si], _pool, _tax, _drv[si] != 0, _wmx[si])
 		if ev.is_empty():
 			continue
