@@ -1180,6 +1180,8 @@ func _build_panel() -> void:
 	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	levels = LevelsPanel.new()
 	v.add_child(levels)
+	_title.get_parent().add_child(levels.badge)   # v0.2.4 LV-D: the "L2" chip before the name folds the section
+	_title.get_parent().move_child(levels.badge, 0)
 	levels.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	charter = CharterPanel.new()
 	v.add_child(charter)
@@ -1336,8 +1338,8 @@ func show_building(sim, id: int) -> void:
 		auto.visible = false
 	panel.visible = true
 	var d: Dictionary = Defs.bdef(b.kind)
-	var lt := LevelsPanel.title(b)        # v0.2.4 LV-D: "L3 Brick townhouse" for kinds with levels
-	_title.text = (lt if lt != "" else d.name) + ("" if b.done else " (construction site)")
+	var lname := LevelsPanel.level_title(b)     # v0.2.4 LV-D: "Brick townhouse" at L3; the "L3" is levels.badge
+	_title.text = (lname if lname != "" else d.name) + ("" if b.done else " (construction site)")
 	# v0.2.1 L20: a family's arms workshop is private: no recipe, staffing or automation the government can't set,
 	# just who it sells to and its open deals with the armoury.
 	var arms_shop: bool = b.done and ArmsMarketPanel.is_private_shop(b)

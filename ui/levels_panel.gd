@@ -8,6 +8,10 @@ extends VBoxContainer
 ##   top level:           "Top level" and nothing to press
 ## Every number comes from sim/levels.gd (the same functions the sim runs), so the panel says what the sim does.
 ## Commands go out through `command` (Commands.upgrade / upgrade_cancel), the same lockstep path as every panel button.
+## The level badge ("L2", a chip at the start of the panel's title row, `badge`) folds and unfolds the section. Homes
+## and storage start unfolded; works (machine shop, kiln...) start folded because their panels are already full at
+## 1280x720 (recipe, workers, automation). The choice holds per family while the game runs. Folded during an upgrade
+## the badge reads "L1 40%".
 ## Hidden for kinds without levels and for construction sites. Wiring: levels = LevelsPanel.new(); vbox.add_child;
 ## levels.command.connect(...); levels.show_building(sim, id) on open; levels.refresh(sim) while open.
 
@@ -35,6 +39,8 @@ const BLOCK_WORDS := {
 }
 
 var building_id := -1
+var badge: Button                    # the title row's "L2" chip: colony_hud puts it in its title row
+var unfold := {}                     # family -> bool, set by pressing the badge
 var head: Label
 var info: Label
 var why: Label
@@ -66,7 +72,43 @@ func _init() -> void:
 	cancel_btn = _button("Cancel upgrade")
 	cancel_btn.name = "LevelCancel"
 	cancel_btn.pressed.connect(press_cancel)
+	badge = Button.new()
+	badge.name = "LevelBadge"
+	badge.focus_mode = Control.FOCUS_NONE
+	badge.flat = true
+	badge.visible = false
+	badge.tooltip_text = "Show or hide the level details"
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_font(badge, 2)
+	var chip := StyleBoxFlat.new()       # no top/bottom margin: the chip is no taller than the title it sits by
+	chip.bg_color = Color(0.36, 0.25, 0.13)
+	chip.set_corner_radius_all(int(GameTheme.px(1)))
+	chip.content_margin_left = GameTheme.px(2)
+	chip.content_margin_right = GameTheme.px(2)
+	var hot: StyleBoxFlat = chip.duplicate()
+	hot.bg_color = Color(0.48, 0.34, 0.17)
+	for st in ["normal", "focus", "disabled"]:
+		badge.add_theme_stylebox_override(st, chip)
+	for st in ["hover", "pressed", "hover_pressed"]:
+		badge.add_theme_stylebox_override(st, hot)
+	for fc in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		badge.add_theme_color_override(fc, Color(0.97, 0.91, 0.76))
+	badge.pressed.connect(press_badge)
 	visible = false
+
+## Starts unfolded for homes and storage, folded for works.
+func is_open(kind: String) -> bool:
+	var fam := Levels.family(kind)
+	return bool(unfold.get(fam, fam != "works"))
+
+func press_badge() -> void:
+	if _sim == null:
+		return
+	var b = Contract.colony(_sim).building(building_id)
+	if b == null:
+		return
+	unfold[Levels.family(String(b.kind))] = not is_open(String(b.kind))
+	refresh(_sim)
 
 func _label(text: String) -> Label:
 	var l := Label.new()
@@ -114,9 +156,15 @@ func refresh(sim) -> void:
 	var c = Contract.colony(sim)
 	var b = c.building(building_id) if c != null else null
 	var on: bool = b != null and bool(b.get("done", false)) and Levels.has_levels(String(b.kind))
-	if visible != on:
-		visible = on
+	if badge.visible != on:
+		badge.visible = on
+	var open: bool = on and is_open(String(b.kind))
+	if visible != open:
+		visible = open
 	if not on:
+		return
+	_put_text(badge, badge_text(b, not open))
+	if not open:
 		return
 	var st := state(c, b)
 	var pending: bool = _sent_until >= 0 and int(sim.tick) <= _sent_until
@@ -146,13 +194,22 @@ func _put_text(n, t: String) -> void:
 
 # --- Text (static, tested headless by tests/test_levels_view.gd) ---------------------------------------------------
 
-## The title's level badge: "L2 Stone house" ("" for kinds without levels).
-static func title(b: Dictionary) -> String:
+## The panel title for a kind with levels: the level's own name ("Brick townhouse" at L3); "" otherwise.
+static func level_title(b: Dictionary) -> String:
 	var kind := String(b.get("kind", ""))
 	if not Levels.has_levels(kind):
 		return ""
-	var at := Levels.lv(b)
-	return "L%d %s" % [at, Levels.level_name(kind, at)]
+	return Levels.level_name(kind, Levels.lv(b))
+
+## The title row's level badge, before the name: "L2" ("" for kinds without levels); folded during an upgrade
+## "L2 40%" (the work done, as the unfolded section shows it).
+static func badge_text(b: Dictionary, folded: bool = false) -> String:
+	if not Levels.has_levels(String(b.get("kind", ""))):
+		return ""
+	var t := "L%d" % Levels.lv(b)
+	if folded and b.has("up"):
+		t += " %d%%" % work_pct(b)
+	return t
 
 ## What one level gives, as short "name value" pairs (only the stats this family has).
 static func stats(kind: String, level: int) -> Dictionary:

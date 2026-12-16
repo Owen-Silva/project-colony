@@ -167,6 +167,7 @@ func _run() -> void:
 	await panel_blocked_research(sh)
 	await panel_private(p)
 	await sandbox_instant(a)
+	await panel_works_fold()
 	await dock_picker()
 	await tech_pages()
 	_finish()
@@ -183,8 +184,9 @@ func panel_public(a) -> void:
 	await shot("panel_public")
 	var P = lp()
 	check(P.visible, w, "select a house", "levels section shown", str(P.visible))
-	check(String(main.hud_colony._title.text) == "L1 " + Levels.level_name("house", 1), w, "title", "L1 + level name",
-		String(main.hud_colony._title.text))
+	check(String(main.hud_colony._title.text) == Levels.level_name("house", 1) and String(P.badge.text) == "L1"
+		and P.badge.is_visible_in_tree(), w, "title", "L1 badge + level name",
+		"%s / %s" % [P.badge.text, main.hud_colony._title.text])
 	check(String(P.head.text) == "Level 1 of %d" % Levels.max_level("house"), w, "head", "Level 1 of max", String(P.head.text))
 	check(has_line("Owner: the town"), w, "owner", "Owner: the town", String(P.info.text))
 	check(has_line("Next: L2 " + Levels.level_name("house", 2)), w, "next", "next level named", String(P.info.text))
@@ -282,11 +284,40 @@ func sandbox_instant(a) -> void:
 	await ff(3)
 	check(pr == "" and Levels.lv(a) == 2 and not a.has("up"), w, "press Upgrade (instant build)", "L2 at once",
 		"press='%s' lv=%d up=%s" % [pr, Levels.lv(a), str(a.has("up"))])
-	check(String(P.head.text) == "Level 2 of %d" % Levels.max_level("house") and String(main.hud_colony._title.text).begins_with("L2 "),
-		w, "panel after", "Level 2, title L2", "%s / %s" % [P.head.text, main.hud_colony._title.text])
+	check(String(P.head.text) == "Level 2 of %d" % Levels.max_level("house") and String(P.badge.text) == "L2",
+		w, "panel after", "Level 2, badge L2", "%s / %s" % [P.head.text, P.badge.text])
 	await shot("panel_sandbox_l2")
 	c.sandbox = false
 	c.instant_build = false
+	main.deselect()
+
+## A works building (machine shop): its panel is full at 1280x720, so the details start folded behind the badge.
+func panel_works_fold() -> void:
+	var w := "panel/works"
+	var b: Dictionary = c._new_building("machine_shop", posmod(h.x + 20, Defs.WORLD_W), h.y + 20)
+	b.done = true
+	c._add_building(b)
+	await ff(1)
+	await select(int(b.id))
+	var P = lp()
+	var at := Levels.lv(b)
+	check(P.badge.is_visible_in_tree() and String(P.badge.text) == "L%d" % at and not P.visible, w, "select a machine shop",
+		"badge L%d, details folded" % at, "badge=%s '%s' details=%s" % [P.badge.is_visible_in_tree(), P.badge.text, P.visible])
+	check(String(main.hud_colony._title.text) == Levels.level_name("machine_shop", at), w, "title", "level name",
+		String(main.hud_colony._title.text))
+	var view: Rect2 = root.get_visible_rect().grow(1)
+	var pr0: Rect2 = main.hud_colony.panel.get_global_rect()
+	check(view.encloses(pr0), w, "folded panel", "on screen", "%s in %s" % [pr0, view])
+	var pr := press(P.badge)
+	await settle()
+	check(pr == "" and P.is_visible_in_tree() and String(P.head.text) == "Level %d of %d" % [at, Levels.max_level("machine_shop")],
+		w, "press the L badge", "details shown", "press='%s' shown=%s head='%s'" % [pr, P.is_visible_in_tree(), P.head.text])
+	await shot("panel_works_open")
+	pr = press(P.badge)
+	await settle()
+	check(pr == "" and not P.visible and P.badge.is_visible_in_tree(), w, "press it again", "details folded",
+		"press='%s' shown=%s" % [pr, P.visible])
+	await shot("panel_works_folded")
 	main.deselect()
 
 # --- Build dock level picker --------------------------------------------------------------------------------------

@@ -40,7 +40,8 @@ func test_levels_view_public_upgrade_and_cancel(t) -> void:
 	var aid := int(a.id)
 	t.check(LevelsPanel.parts_line([["land", 45]]) == "" and LevelsPanel.parts_line([["land", 45], ["far", -5]]) == "land +45, far out -5",
 		"parts line: %s" % LevelsPanel.parts_line([["land", 45], ["far", -5]]))
-	t.check(LevelsPanel.title(a) == "L1 " + Levels.level_name("house", 1), "title badge: '%s'" % LevelsPanel.title(a))
+	t.check(LevelsPanel.badge_text(a) == "L1" and LevelsPanel.level_title(a) == Levels.level_name("house", 1),
+		"title badge: '%s' '%s'" % [LevelsPanel.badge_text(a), LevelsPanel.level_title(a)])
 	var st: Dictionary = LevelsPanel.state(c, a)
 	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % Levels.max_level("house"),
 		"public house: %s / %s" % [st.mode, st.head])
@@ -153,6 +154,19 @@ func test_levels_view_blocked_private_top(t) -> void:
 	a.lv = Levels.max_level("stone_house")
 	var stp: Dictionary = LevelsPanel.state(c, a)
 	t.check(String(stp.mode) == "top" and String(stp.button) == "", "top level: nothing to press")
+	# the title row's badge folds the section: homes and storage start open, works folded (full panels at 1280x720)
+	a.lv = 1
+	p.show_building(s, aid)
+	t.check(p.visible and p.badge.visible and p.badge.text == "L1", "badge L1, section open: %s '%s'" % [p.visible, p.badge.text])
+	p.press_badge()
+	t.check(not p.visible and p.badge.visible, "badge press folds the section")
+	a.up = 2
+	p.refresh(s)
+	t.check(p.badge.text == "L1 %d%%" % LevelsPanel.work_pct(a), "folded while upgrading: '%s'" % p.badge.text)
+	a.erase("up")
+	p.press_badge()
+	t.check(p.visible and p.badge.text == "L1", "badge press unfolds it again")
+	t.check(not p.is_open("machine_shop") and p.is_open("storage") and p.is_open("house"), "works start folded")
 	# kinds without levels and sites: hidden
 	var plain = null
 	for pb in c.buildings:
@@ -161,10 +175,11 @@ func test_levels_view_blocked_private_top(t) -> void:
 			break
 	if plain != null:
 		p.show_building(s, int(plain.id))
-		t.check(not p.visible and LevelsPanel.title(plain) == "", "%s: no levels section" % plain.kind)
+		t.check(not p.visible and not p.badge.visible and LevelsPanel.badge_text(plain) == "", "%s: no levels section" % plain.kind)
 	var sid: int = c.place("house", h.x + 12, h.y + 18)
 	p.show_building(s, sid)
-	t.check(sid > 0 and not p.visible, "a construction site: no levels section")
+	t.check(sid > 0 and not p.visible and not p.badge.visible, "a construction site: no levels section")
+	p.badge.free()
 	p.free()
 
 func test_levels_view_stats_match_sim(t) -> void:
