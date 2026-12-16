@@ -96,8 +96,6 @@ void fragment() {
 
 static var _shader: Shader = null
 static var _mats := {}          # ramp index -> ShaderMaterial
-static var _shared: ShaderMaterial = null
-static var _mat_ramp := {}      # per-crest ShaderMaterial -> its ramp index (shared_tunic's crest_i)
 static var _banners := {}       # crest number -> ImageTexture
 static var _sash := {}          # "<art instance id>:<kind>" -> SpriteFrames
 static var _petition: ImageTexture = null
@@ -134,39 +132,7 @@ static func tunic_material(n: int) -> ShaderMaterial:
 	var t: Array = P.CLOTH_TEAL
 	m.set_shader_parameter("lums", Vector4(_lum(t[0]), _lum(t[1]), _lum(t[2]), _lum(t[3])))
 	_mats[i] = m
-	_mat_ramp[m] = i
 	return m
-
-## fs-draw: ONE material for every crest (the same TUNIC_SHADER math; the ramp picked per sprite by the instance
-## uniform crest_i). A colonist wearing tunic_material(n) draws through it instead (game/colony_view.gd:
-## use_parent_material under the y-sort, which carries this material), so crowds of mixed families batch into
-## a few draw calls instead of one per crest change along the y-sort order. Same picture.
-static func shared_tunic() -> ShaderMaterial:
-	if _shared != null:
-		return _shared
-	var code := TUNIC_SHADER.replace("uniform vec4 crest0 : source_color;\nuniform vec4 crest1 : source_color;\n"
-			+ "uniform vec4 crest2 : source_color;\nuniform vec4 crest3 : source_color;\n",
-			"uniform vec4 ramps[%d] : source_color;\ninstance uniform int crest_i = 0;\n" % (crests().size() * 4))
-	code = code.replace("void fragment() {\n", "void fragment() {\n\tvec4 crest0 = ramps[crest_i * 4];\n"
-			+ "\tvec4 crest1 = ramps[crest_i * 4 + 1];\n\tvec4 crest2 = ramps[crest_i * 4 + 2];\n"
-			+ "\tvec4 crest3 = ramps[crest_i * 4 + 3];\n")
-	var sh := Shader.new()
-	sh.code = code
-	var m := ShaderMaterial.new()
-	m.shader = sh
-	var all: Array = []
-	for r: Array in crests():
-		for k in 4:
-			all.append(r[k])
-	m.set_shader_parameter("ramps", all)
-	var tl: Array = P.CLOTH_TEAL
-	m.set_shader_parameter("lums", Vector4(_lum(tl[0]), _lum(tl[1]), _lum(tl[2]), _lum(tl[3])))
-	_shared = m
-	return m
-
-## The ramp index a per-crest tunic_material draws with (-1 = not a tunic material).
-static func ramp_of_material(m) -> int:
-	return int(_mat_ramp.get(m, -1)) if m != null else -1
 
 ## CPU twin of the shader (tests and shots check the mapping without a renderer).
 static func tunic_rgb(n: int, c: Color) -> Color:
