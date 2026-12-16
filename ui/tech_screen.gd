@@ -318,7 +318,7 @@ static func describe(tech, id: String, citizens := false) -> String:
 		s += "  Needs: " + ", ".join(names) + "."
 	var ks: Array = []
 	for k in n.kinds:
-		ks.append(String(Defs.bdef(k).get("name", k)))
+		ks.append(String(Defs.row_lv(k).get("name", k)))   # row_lv: the v0.2.4 levels kinds (kiln ..) are not in bdef
 	for k in Defs.BUILDINGS_OUTPOST:   # Owen 12-16: the Outpost row names its own tech (Logistics), no node lists it
 		if String(Defs.BUILDINGS_OUTPOST[k].get("tech", "")) == id:
 			ks.append(String(Defs.BUILDINGS_OUTPOST[k].name))

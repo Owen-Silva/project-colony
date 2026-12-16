@@ -212,6 +212,18 @@ func test_levels_view_stats_match_sim(t) -> void:
 			if u > 0:
 				t.check(lines.has("Uses power %d -> %d" % [Levels.power_use(kind, at), u]), "%s L%d power use: %s" % [kind, at, str(lines)])
 
+## v024-carry play gate 49885789185: with the levels research live, describe() of a levels card named its kinds through
+## Defs.bdef, which has no row for kiln .. alloy_foundry (SCRIPT ERROR 'kiln' x3 from tech_screen.refresh). Every listed card
+## must describe itself and name its buildings.
+func test_levels_view_tech_describe_levels_cards(t) -> void:
+	var tech = Tech.new()
+	tech.levels_switch_on()
+	for n in tech.nodes():
+		var txt = TechScreen.describe(tech, String(n.id))
+		t.check(txt is String and String(txt) != "", "card %s describes itself" % n.id)
+	var brick = TechScreen.describe(tech, "brickmaking")
+	t.check(brick is String and String(brick).contains("Kiln"), "Brickmaking names the Kiln: %s" % str(brick))
+
 # --- The tech screen's stage pages (building-levels 2.9) ------------------------------------------------------------
 
 ## The 10 levels cards live on stage pages 3/4/6/8; the tabs switch the grid; each page says if its stage is open,
