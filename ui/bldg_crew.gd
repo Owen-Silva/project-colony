@@ -28,6 +28,7 @@ const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CitUi = preload("res://ui/cit_ui.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const HEAD := "Who works here"
 const NOBODY := "Nobody works here yet"
@@ -340,12 +341,41 @@ static func add_pick(sim, bid: int) -> Dictionary:
 		return {"aid": 0, "why": NONE_FREE}
 	return {"aid": best, "why": ""}
 
+## Lane fs-econ (qa-1216 #4: "No free crew" while 10-28 grown-ups stood idle; run2 s23 crew 7/7 all kept at jobs,
+## public seats 7/27, + on the mine stayed 0 twenty times): with no free crew member but an idle grown-up in a family
+## and room under the cap, Add crew takes one more works crew place (the Government tab's own cit_crew, pay kept):
+## before the charter the families answer at once; after it the state hires at sunrise. {} = nothing to hire.
+static func hire_pick(sim) -> Dictionary:
+	var col = _cit_col(sim)
+	if col == null or col.cit == null or col.cit_host == null:
+		return {}
+	var gov = col.cit.gov
+	var pay := int(gov.crew_pay)
+	var money: bool = col.cit.crew_money()
+	if pay <= 0 and not money:
+		return {}
+	if col.cit_host.cit_idle_adults().is_empty():
+		return {}
+	var slots := maxi(int(gov.crew_slots), col.cit.crew_ids().size()) + 1
+	if slots > DC.CREW_SLOTS_MAX:
+		return {}
+	return {"type": "cit_crew", "tick": int(sim.tick), "slots": slots, "pay": pay}
+
+const HIRE := "No free crew, so the works crew takes one more: %d places (Government, G)."
+const HIRE_DAWN := "No free crew, so the state hires one more at sunrise: %d places (Government, G)."
+
 ## The Add crew button: the pick goes out as cit_post (the sim checks it again), or a toast says why not.
 func add_crew() -> void:
 	if not _pub or _cit_col(_sim) == null:
 		return
 	var p := add_pick(_sim, building_id)
 	if int(p.aid) == 0:
+		if String(p.why) == NONE_FREE or String(p.why) == NO_CREW:
+			var h := hire_pick(_sim)
+			if not h.is_empty():
+				command.emit(h)
+				toast.emit((HIRE_DAWN if _cit_col(_sim).cit.crew_money() else HIRE) % int(h.slots))
+				return
 		toast.emit(String(p.why))
 		return
 	command.emit({"type": "cit_post", "tick": int(_sim.tick), "aid": int(p.aid), "bid": building_id})
