@@ -576,9 +576,10 @@ func scene_test_route_job(t) -> void:
 	t.check(args.size() == 1 and args[0] == [Vector2i(10, 10), Vector2i(90, 10)], "from my home to theirs: %s" % str(args))
 	# lane simp-a (review item 7): the walk and its time, not "Finding a road..."; the time is the travel line's own
 	var eta := LettersView.travel_text(LettersView.travel_secs(LettersView.home_dist(s, 0, 2)))
-	t.check(wd.reason_label.text == "A colonist is walking your letter to Leo's colony: %s." % eta and not wd.travel_label.visible,
-		"status: %s" % wd.reason_label.text)
-	t.check(wd.send_btn.disabled, "Send off while the road is found")
+	# lane fs-fix-ui (play-1216b R5): Send closes the dialog at once and the toast says the colonist is on the way
+	# (it was a greyed Send for ~21 s); the road is found in the background
+	t.check(not wd.is_open() and wd.last_set_off == "A colonist is walking your letter to Leo's colony: %s." % eta,
+		"closed on Send, toast: '%s'" % wd.last_set_off)
 	wd.send()
 	t.check(wd.jobs == 1, "a second Send while routing starts nothing")
 	wd._process(0.0)
@@ -602,7 +603,8 @@ func scene_test_route_job(t) -> void:
 	wd.send()
 	for i in 3:
 		wd._process(0.0)
-	t.check(sent.size() == 1 and wd.is_open() and not wd.is_routing(), "no route: nothing sent, dialog stays")
+	t.check(sent.size() == 1 and wd.is_open() and not wd.is_routing(), "no route: nothing sent, the dialog comes back")
+	t.check(wd.body.text == "Hello?" and wd.to == 2, "with the letter as written: '%s' to %d" % [wd.body.text, wd.to])
 	t.check(wd.reason_label.text == "No land route to Leo's colony.", "error: %s" % wd.reason_label.text)
 	t.check(wd.send_btn.disabled and not wd.is_processing(), "Send off, processing off")
 	wd.send()
@@ -612,9 +614,11 @@ func scene_test_route_job(t) -> void:
 	# the Job is dropped on close
 	want_keys[0] = true
 	wd.send()
-	t.check(wd.is_routing(), "routing to Mia")
+	t.check(wd.is_routing() and not wd.is_open(), "routing to Mia, the dialog closed")
 	wd.close()
-	t.check(not wd.is_routing() and not wd.is_processing(), "close drops the Job")
+	t.check(wd.is_routing(), "Esc / close after Send leaves the letter on its way")
+	wd.cancel()
+	t.check(not wd.is_routing() and not wd.is_processing(), "cancel (the session ended) drops the Job")
 	for i in 4:
 		wd._process(0.0)
 	t.check(sent.size() == 1, "a dropped Job never sends")
