@@ -1474,7 +1474,11 @@ static func works_sig(im: Image, kind: String, cx: int, foot: int, h: int, l: in
 			for k in range(t + 10, foot - 2, 7):
 				var hw := roundi(lerpf(8.0, 23.0, float(k - t - 3) / float(h - 3))) / 2
 				Px.rect(s, cx - hw, k, hw * 2, 1, gm[1])
-			B._box(s, cx - 5, t, 10, 3, gm[4], gm[3], gm[1])
+			var gy := t + h * 3 / 5                   # a glass-green band and crown: apart from the kiln's brick bottle
+			var ghw := roundi(lerpf(8.0, 23.0, float(gy - t - 3) / float(h - 3))) / 2
+			Px.rect(s, cx - ghw, gy, ghw * 2, 2, GLASS[3])
+			Px.rect(s, cx - ghw, gy, maxi(1, ghw / 2), 2, GLASS[4])
+			B._box(s, cx - 5, t, 10, 3, GLASS[4], GLASS[3], GLASS[1])
 			Px.rect(s, cx - 3, t, 6, 1, LIT_HI)
 			Px.rect(s, cx - 2, t + h / 3, 4, 5, P.INK_SOFT)
 			Px.rect(s, cx - 1, t + h / 3 + 1, 2, 3, LIT)
