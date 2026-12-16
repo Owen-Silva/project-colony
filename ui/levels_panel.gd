@@ -9,8 +9,8 @@ extends VBoxContainer
 ## Every number comes from sim/levels.gd (the same functions the sim runs), so the panel says what the sim does.
 ## Commands go out through `command` (Commands.upgrade / upgrade_cancel), the same lockstep path as every panel button.
 ## The level badge ("L2", a chip at the start of the panel's title row, `badge`) folds and unfolds the section. Homes
-## and storage start unfolded; works (machine shop, kiln...) start folded because their panels are already full at
-## 1280x720 (recipe, workers, automation). The choice holds per family while the game runs. Folded during an upgrade
+## and storage start unfolded; every other family (works, farms, mines, power...) starts folded because those panels
+## are already full at 1280x720 (recipe, workers, automation). The choice holds per family while the game runs. Folded during an upgrade
 ## the badge reads "L1 40%".
 ## Hidden for kinds without levels and for construction sites. Wiring: levels = LevelsPanel.new(); vbox.add_child;
 ## levels.command.connect(...); levels.show_building(sim, id) on open; levels.refresh(sim) while open.
@@ -96,10 +96,10 @@ func _init() -> void:
 	badge.pressed.connect(press_badge)
 	visible = false
 
-## Starts unfolded for homes and storage, folded for works.
+## Starts unfolded for homes and storage, folded for the rest.
 func is_open(kind: String) -> bool:
 	var fam := Levels.family(kind)
-	return bool(unfold.get(fam, fam != "works"))
+	return bool(unfold.get(fam, fam == "homes" or fam == "storage"))
 
 func press_badge() -> void:
 	if _sim == null:

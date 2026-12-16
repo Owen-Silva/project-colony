@@ -154,7 +154,7 @@ func test_levels_view_blocked_private_top(t) -> void:
 	a.lv = Levels.max_level("stone_house")
 	var stp: Dictionary = LevelsPanel.state(c, a)
 	t.check(String(stp.mode) == "top" and String(stp.button) == "", "top level: nothing to press")
-	# the title row's badge folds the section: homes and storage start open, works folded (full panels at 1280x720)
+	# the title row's badge folds the section: homes and storage start open, the rest folded (full panels at 1280x720)
 	a.lv = 1
 	p.show_building(s, aid)
 	t.check(p.visible and p.badge.visible and p.badge.text == "L1", "badge L1, section open: %s '%s'" % [p.visible, p.badge.text])
@@ -166,7 +166,8 @@ func test_levels_view_blocked_private_top(t) -> void:
 	a.erase("up")
 	p.press_badge()
 	t.check(p.visible and p.badge.text == "L1", "badge press unfolds it again")
-	t.check(not p.is_open("machine_shop") and p.is_open("storage") and p.is_open("house"), "works start folded")
+	t.check(not p.is_open("machine_shop") and not p.is_open("woodcutter") and not p.is_open("coal_generator")
+		and p.is_open("storage") and p.is_open("house"), "only homes and storage start open")
 	# kinds without levels and sites: hidden
 	var plain = null
 	for pb in c.buildings:
