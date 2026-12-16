@@ -1927,10 +1927,12 @@ func _tick_regrow() -> void:
 ## Once a second: cold exposure, storm damage (Hard), healing, getting back up.
 func _tick_health() -> void:
 	var dead: Array = []
-	var fires := campfire_tiles()          # once, not per colonist (pop 60 x buildings spike)
+	# fs-perf-2: warmth only matters when it is cold (by day `warm or not cold_now` is true and the cold branch is
+	# off), so the campfire list and the per-colonist fire scan run at night only. Same writes as before.
+	var fires: Array = campfire_tiles() if cold_now else []   # once, not per colonist (pop 60 x buildings spike)
 	for a in agents:
 		var warm: bool = a.inside
-		if not warm:
+		if not warm and cold_now:
 			var at := _agent_tile(a)
 			for f: Vector2i in fires:
 				if Defs.tile_dist(at, f) <= Defs.WARM_RADIUS:
