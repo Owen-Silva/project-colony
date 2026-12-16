@@ -188,14 +188,14 @@ func panel_public(a) -> void:
 		and P.badge.is_visible_in_tree(), w, "title", "L1 badge + level name",
 		"%s / %s" % [P.badge.text, main.hud_colony._title.text])
 	check(String(P.head.text) == "Level 1 of %d" % Levels.max_level("house"), w, "head", "Level 1 of max", String(P.head.text))
-	check(has_line("Owner: the town"), w, "owner", "Owner: the town", String(P.info.text))
-	check(has_line("Next: L2 " + Levels.level_name("house", 2)), w, "next", "next level named", String(P.info.text))
+	check(has_line("Public. Next: L2 " + Levels.level_name("house", 2)), w, "owner + next", "Public. Next: L2 named", String(P.info.text))
+	check(not String(P.info.text).contains("[yes]") and not String(P.info.text).contains("Owner: the town"), w, "plain words",
+		"no [yes] / Owner: the town", String(P.info.text))
 	check(has_line("Beds %d -> %d" % [Levels.beds("house", 1), Levels.beds("house", 2)]), w, "beds", "sim beds now -> next",
 		String(P.info.text))
 	var gw := goods_want(Levels.step_cost("house", 2))
-	check(has_line("Goods: " + gw), w, "goods", "Goods: " + gw, String(P.info.text))
-	check(has_line("Work: %d" % Levels.step_work("house", 2)), w, "work", "Work: %d" % Levels.step_work("house", 2),
-		String(P.info.text))
+	var cw := "Costs: %s, %d work" % [gw, Levels.step_work("house", 2)]
+	check(has_line(cw), w, "goods + work", cw, String(P.info.text))
 	var why: String = Levels.can_upgrade(c, a, 2)
 	check(why == "" and not P.up_btn.disabled and String(P.up_btn.text) == "Upgrade to level 2" and not P.why.visible, w,
 		"Upgrade button", "live, no red line (sim: '%s')" % why, "%s disabled=%s" % [P.up_btn.text, str(P.up_btn.disabled)])
@@ -254,7 +254,8 @@ func panel_blocked_research(sh) -> void:
 	await shot("panel_blocked_research")
 	check(why != "" and String(P.why.text) == "Can't upgrade: " + why, w, "red line", "sim: " + why, String(P.why.text))
 	if gate != "" and not c.tech.unlocked(gate):
-		check(has_line("[no] %s researched" % c.tech.name_of(gate)), w, "checklist", "[no] %s researched" % c.tech.name_of(gate),
+		var cross: String = LevelsPanel.CROSS + " %s researched" % c.tech.name_of(gate)
+		check(String(P.info.text).contains("What it needs: ") and String(P.info.text).contains(cross), w, "needs line", cross,
 			String(P.info.text))
 	check(P.up_btn.disabled, w, "Upgrade", "greyed", str(P.up_btn.disabled))
 
@@ -266,7 +267,7 @@ func panel_private(p) -> void:
 	var P = lp()
 	var d: Dictionary = Growth.desirability(c, p)
 	await shot("panel_private")
-	check(has_line("Owner: a family") and has_line("The owners upgrade it when it pays."), w, "who decides", "owners line",
+	check(String(P.info.text).begins_with("Family-owned. Next: L") and has_line("The owners upgrade it when it pays."), w, "who decides", "owners line",
 		String(P.info.text))
 	check(has_line("Land value %d of %d" % [int(d.score), int(d.need)]), w, "land value",
 		"Land value %d of %d (desirability)" % [int(d.score), int(d.need)], String(P.info.text))

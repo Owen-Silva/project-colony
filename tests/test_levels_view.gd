@@ -28,6 +28,12 @@ static func _has_line(lines: Array, want: String) -> bool:
 			return true
 	return false
 
+static func _has_line_part(lines: Array, want: String) -> bool:
+	for l in lines:
+		if String(l).contains(want):
+			return true
+	return false
+
 func test_levels_view_public_upgrade_and_cancel(t) -> void:
 	var r: Array = LV._arena(7171)
 	var s = r[0]
@@ -45,19 +51,22 @@ func test_levels_view_public_upgrade_and_cancel(t) -> void:
 	var st: Dictionary = LevelsPanel.state(c, a)
 	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % Levels.max_level("house"),
 		"public house: %s / %s" % [st.mode, st.head])
-	t.check(_has_line(st.lines, "Next: L2 " + Levels.level_name("house", 2)), "names the next level: %s" % str(st.lines))
+	t.check(_has_line(st.lines, "Public. Next: L2 " + Levels.level_name("house", 2)), "names the next level: %s" % str(st.lines))
 	t.check(_has_line(st.lines, "Beds %d -> %d" % [Levels.beds("house", 1), Levels.beds("house", 2)]),
 		"beds now and next from the sim: %s" % str(st.lines))
 	var need: Array = Levels.step_cost("house", 2)
 	var gl: String = LevelsPanel.goods_line(c, need)
-	t.check(_has_line(st.lines, "Goods: " + gl) and gl != "free", "goods of the step: %s" % gl)
+	var cl: String = "Costs: %s, %d work" % [gl, Levels.step_work("house", 2)]
+	t.check(_has_line(st.lines, cl) and gl != "free", "goods and work of the step: %s / %s" % [cl, str(st.lines)])
+	t.check(not str(st.lines).contains("[yes]") and not str(st.lines).contains("Owner: the town"), "plain words: %s" % str(st.lines))
 	for rr in need.size():
 		if int(need[rr]) > 0:
 			t.check(gl.contains("%d %s (" % [int(need[rr]), Defs.RES_NAMES[rr]]), "goods line has %d %s" % [int(need[rr]), Defs.RES_NAMES[rr]])
-	t.check(_has_line(st.lines, "Work: %d" % Levels.step_work("house", 2)), "work of the step")
 	var sz := Levels.size("house", 2)
 	if sz.x != int(a.w) or sz.y != int(a.h):
-		t.check(_has_line(st.lines, "[yes] Room to grow to %dx%d" % [sz.x, sz.y]), "room checklist row: %s" % str(st.lines))
+		t.check(_has_line(st.lines, "What it needs: " + LevelsPanel.TICK + " all ready"), "every need met, one line: %s" % str(st.lines))
+	t.check(LevelsPanel.needs_line([["A", true], ["B", false]]) == "What it needs: %s A, %s B" % [LevelsPanel.TICK, LevelsPanel.CROSS]
+		and LevelsPanel.needs_line([]) == "", "needs line folds the checklist: %s" % LevelsPanel.needs_line([["A", true], ["B", false]]))
 	t.check(String(st.why) == "" and String(st.button) == "Upgrade to level 2", "can upgrade: why='%s' button='%s'" % [st.why, st.button])
 	var sent: Array = []
 	var p = _panel(s, aid, sent)
@@ -132,10 +141,11 @@ func test_levels_view_blocked_private_top(t) -> void:
 	var why3: String = Levels.can_upgrade(c, a, 3)
 	t.check(why3 != "" and String(st3.why) == "Can't upgrade: " + why3, "L3 gate: '%s' vs '%s'" % [st3.why, why3])
 	var gate: String = Levels.gate_tech("stone_house", 3)
-	t.check(_has_line(st3.lines, "[no] %s researched" % c.tech.name_of(gate)), "checklist says the research is missing: %s" % str(st3.lines))
+	t.check(_has_line_part(st3.lines, LevelsPanel.CROSS + " %s researched" % c.tech.name_of(gate)), "checklist says the research is missing: %s" % str(st3.lines))
 	c.tech.unlock(gate)
 	var st3b: Dictionary = LevelsPanel.state(c, a)
-	t.check(_has_line(st3b.lines, "[yes] %s researched" % c.tech.name_of(gate)), "researched: the row flips: %s" % str(st3b.lines))
+	t.check(_has_line_part(st3b.lines, LevelsPanel.TICK + " %s researched" % c.tech.name_of(gate)) or _has_line(st3b.lines, "What it needs: " + LevelsPanel.TICK + " all ready"),
+		"researched: the row flips: %s" % str(st3b.lines))
 	t.check(String(st3b.why) == ("" if Levels.can_upgrade(c, a, 3) == "" else "Can't upgrade: " + Levels.can_upgrade(c, a, 3)),
 		"why follows the sim after research: '%s'" % st3b.why)
 	# private: a family's house
@@ -143,7 +153,7 @@ func test_levels_view_blocked_private_top(t) -> void:
 	var sp: Dictionary = LevelsPanel.state(c, a)
 	var d: Dictionary = Growth.desirability(c, a)
 	t.check(String(sp.mode) == "private" and String(sp.button) == "" and _has_line(sp.lines, "Land value %d of %d" % [int(d.score), int(d.need)])
-		and _has_line(sp.lines, "The owners upgrade it when it pays.") and _has_line(sp.lines, "Owner: a family"),
+		and _has_line(sp.lines, "The owners upgrade it when it pays.") and _has_line(sp.lines, "Family-owned. Next: L%d %s" % [Levels.lv(a) + 1, Levels.level_name(String(a.kind), Levels.lv(a) + 1)]),
 		"private: no button, spot score from the sim: %s" % str(sp.lines))
 	if String(d.block) != "":
 		t.check(_has_line(sp.lines, "Held back: " + String(LevelsPanel.BLOCK_WORDS.get(String(d.block), d.block))), "says what holds it back")

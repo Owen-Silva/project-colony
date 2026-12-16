@@ -209,7 +209,7 @@ func _make_level_picker() -> void:
 			var strip := HFlowContainer.new()   # wire: up to 8 chips (homes L0-L7) wrap inside the text column
 			strip.name = "LevelPicker"
 			var lab := Label.new()
-			lab.text = "Level"
+			lab.text = "Build as level:"
 			GameTheme.set_font(lab, 1)
 			lab.add_theme_color_override("font_color", COST_TEXT)
 			lab.mouse_filter = Control.MOUSE_FILTER_IGNORE

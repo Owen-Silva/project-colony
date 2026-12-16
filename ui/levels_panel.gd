@@ -1,7 +1,7 @@
 extends VBoxContainer
 ## v0.2.4 LV-D: the building panel's levels section (research/building-levels.md 3.2-3.6, 3.11; Owen's 9 defaults:
 ## no downgrade button, a building keeps working while it upgrades). Lives inside ui/colony_hud.gd's panel.
-##   public, can go up:   "Level 2 of 7" + what the next level gives + its goods and work + a checklist, then
+##   public, can go up:   "Level 2 of 7" + what the next level gives + its goods and work + "What it needs" (one line), then
 ##                        [Upgrade to level 3]; greyed with the sim's own reason (Levels.can_upgrade) as a red line
 ##   private (a family):  who decides, how good the spot is for the next level and what holds it back
 ##   upgrading:           goods delivered / needed, work done in %, [Cancel upgrade] (public upgrades only)
@@ -294,6 +294,28 @@ static func checklist(c, b: Dictionary, to: int) -> Array:
 		out.append(["Room to grow to %dx%d" % [s.x, s.y], Levels.grow_anchor(c, b, to).x >= 0])
 	return out
 
+## Lane v024-simp: "40 stone (12 in storage), 600 work". No "about N days": the step's pace is the builders' work
+## rate (sim/levels.gd work_upgrade), which depends on who is free to build, so the sim has no fixed number of days.
+static func cost_line(c, kind: String, to: int) -> String:
+	var g := goods_line(c, Levels.step_cost(kind, to))
+	var wk := "%d work" % Levels.step_work(kind, to)
+	return wk if g == "free" else g + ", " + wk
+
+const TICK := "\u2713"     # drawn by ui/theme/pixel_font.gd EXTRA
+const CROSS := "\u2717"
+
+## The checklist folded into one line: "What it needs: ✓ all ready" when every row is met, else every row with a tick
+## or a cross ("What it needs: ✓ Stone house unlocked, ✗ Room to grow to 3x3"); "" with no rows.
+static func needs_line(rows: Array) -> String:
+	if rows.is_empty():
+		return ""
+	var met := true
+	var parts: Array = []
+	for row in rows:
+		met = met and bool(row[1])
+		parts.append((TICK if bool(row[1]) else CROSS) + " " + String(row[0]))
+	return "What it needs: " + (TICK + " all ready" if met else ", ".join(parts))
+
 ## How a stage opens, in plain words.
 static func stage_word(stage: int) -> String:
 	if stage == 4:
@@ -344,8 +366,7 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var own := int(b.get("own", 0))
 	if own > 0:
 		out.mode = "private"
-		lines.append("Owner: a family")
-		lines.append("Next: L%d %s" % [to, Levels.level_name(kind, to)])
+		lines.append("Family-owned. Next: L%d %s" % [to, Levels.level_name(kind, to)])
 		lines.append_array(stat_lines(kind, at, to))
 		lines.append("The owners upgrade it when it pays.")
 		var d := Growth.desirability(c, b)
@@ -356,16 +377,15 @@ static func state(c, b: Dictionary) -> Dictionary:
 		if String(d.block) != "":
 			lines.append("Held back: " + String(BLOCK_WORDS.get(String(d.block), String(d.block))))
 		return out
-	lines.append("Owner: the town")
-	lines.append("Next: L%d %s" % [to, Levels.level_name(kind, to)])
+	lines.append("Public. Next: L%d %s" % [to, Levels.level_name(kind, to)])
 	lines.append_array(stat_lines(kind, at, to))
 	var s := Levels.size(kind, to)
 	if s.x != int(b.w) or s.y != int(b.h):
 		lines.append("Size %dx%d -> %dx%d" % [int(b.w), int(b.h), s.x, s.y])
-	lines.append("Goods: " + goods_line(c, Levels.step_cost(kind, to)))
-	lines.append("Work: %d" % Levels.step_work(kind, to))
-	for row in checklist(c, b, to):
-		lines.append(("[yes] " if bool(row[1]) else "[no] ") + String(row[0]))
+	lines.append("Costs: " + cost_line(c, kind, to))
+	var needs := needs_line(checklist(c, b, to))
+	if needs != "":
+		lines.append(needs)
 	out.button = "Upgrade to level %d" % to
 	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":
