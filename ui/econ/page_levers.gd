@@ -55,6 +55,12 @@ var lever_scroll: ScrollContainer
 var tax_keys: Array = []
 var tax_apply: Button
 var tax_pending: Label
+## Lane fs-econ-4 (Owen 12-16, "Balanced start + warning"): the Tax rates card says in plain words when spending runs
+## past what the state takes in. bud_bal / bud_ok are the Budget strip's own yearly balance (gov.budget rates:
+## revenue - spending - interest) and whether a day has closed; pending tax edits move it by their estimates a year.
+var tax_gap: Label
+var bud_bal := 0
+var bud_ok := false
 
 func build() -> void:
 	_build_budget()
@@ -130,9 +136,15 @@ func _build_taxes(outer: VBoxContainer) -> void:
 	EUI.spacer(sub)
 	tax_pending = EUI.note(sub, "")
 	tax_pending.name = "TaxPending"
+	tax_gap = EUI.label(col, "")
+	tax_gap.name = "TaxGap"
+	tax_gap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tax_gap.mouse_filter = Control.MOUSE_FILTER_PASS
+	tax_gap.add_theme_color_override(&"font_color", EUI.BAD)
+	tax_gap.visible = false
 	_lever(col, "inc_all", "All classes", "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
 		func(v): return CE.set_tax(tick(), "income", -1, v), _fx_income_all,
-		"One rate for every class (replaces the per-class rates).", PCT_PLAQUE, NAME_W, true)
+		"The headline rate: moving it scales every class's rate (the schedule stays progressive).", PCT_PLAQUE, NAME_W, true)
 	for c in DE.CLS_COUNT:
 		var cc: int = c
 		_lever(col, "inc%d" % c, EUI.class_name_of(c), "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
@@ -508,6 +520,77 @@ func _update_tax_apply() -> void:
 	tax_apply.disabled = n == 0
 	tax_pending.text = "" if n == 0 else ("1 rate not sent yet" if n == 1 else "%d rates not sent yet" % n)
 	tax_pending.add_theme_color_override(&"font_color", P.BRASS[1] if n > 0 else EUI.MUTED)
+	_update_tax_gap()
+
+## The yearly balance at the rates on the card: the strip's balance plus each pending tax's estimate a year.
+func tax_gap_y() -> int:
+	var d := _income_dd(_income_after())
+	for k in pending_taxes():
+		if not String(k).begins_with("inc"):
+			d += _tax_dd(String(k), int(lv[k].st.value))
+	return bud_bal + int(roundf(d * DE.YEAR_DAYS))
+
+## The warning's words for a yearly balance (empty when taxes cover spending).
+static func gap_text(money_s: String, bal_y: int, pending: bool) -> String:
+	if bal_y >= 0:
+		return ""
+	return ("At the rates you set, spending would be %s a year more than taxes bring in." if pending
+		else "Spending is %s a year more than taxes bring in.") % money_s
+
+func _update_tax_gap() -> void:
+	if tax_gap == null:
+		return
+	var pend := not pending_taxes().is_empty()
+	var g := tax_gap_y()
+	var t := gap_text(money(-g), g, pend) if bud_ok else ""
+	tax_gap.text = t
+	tax_gap.visible = t != ""
+	tax_gap.tooltip_text = ("Revenue - spending - interest a year (the Budget strip's Balance: %s)%s. Raise a tax or cut "
+		+ "spending to close it, or borrow.") % [money(bud_bal), (", with the rates not sent yet: %s" % money(g)) if pend else ""]
+
+## Treasury change a day if tax key moved to v (the same estimates the rows show). The all-classes rate scales the
+## whole schedule (government.set_tax: class rate x v / headline, capped), so it is modelled that way.
+func _tax_dd(key: String, v: int) -> float:
+	var i := DE.TAX_WHICH.find(key)
+	if i <= 0:
+		return 0.0
+	var old := int(lv[key].cur)
+	var rev := _flow("tax_" + key)
+	if old > 0:
+		return rev * float(v - old) / float(old)
+	if key == "profit":
+		var pq := 0.0
+		for p in (snap.get("firms", {}) as Dictionary).get("profit_q", []):
+			pq += maxf(0.0, float(p))
+		return pq / DE.QUARTER_DAYS * float(v) / 10000.0
+	return 0.0
+
+## The class rates the pending income edits would leave, in the order the one Apply sends them: the all-classes rate
+## first (scales the schedule as government.set_tax does), then each changed class rate.
+func _income_after(all_v: int = -1) -> Array:
+	var cls: Array = _tax().get("income_cls", [])
+	var head := int(_tax().get("income", 0))
+	var cap := int(DE.TAX_CAP_BP[0])
+	var out: Array = []
+	var v := all_v if all_v >= 0 else (int(lv.inc_all.st.value) if bool(lv.inc_all.dirty) else -1)
+	for c in DE.CLS_COUNT:
+		var o := int(cls[c]) if c < cls.size() else 0
+		if v >= 0:
+			o = clampi(o * v / head if head > 0 else v, 0, cap)
+		if all_v < 0 and bool(lv["inc%d" % c].dirty):
+			o = int(lv["inc%d" % c].st.value)
+		out.append(o)
+	return out
+
+## Income tax a day at class rates nr against today's (the rows' estimate: class base x yesterday's scale).
+func _income_dd(nr: Array) -> float:
+	var cls: Array = _tax().get("income_cls", [])
+	var k := _income_k()
+	var dd := 0.0
+	for c in DE.CLS_COUNT:
+		var o := int(cls[c]) if c < cls.size() else 0
+		dd += _cls_base(c) * k * float(int(nr[c]) - o) / 10000.0
+	return dd
 
 ## The card's one Apply: every pending tax as its own econ_set_tax (all classes first, then each class, then profit,
 ## sales, land), the same commands the per-row Apply buttons used to send.
@@ -606,6 +689,8 @@ func _update_budget(s: Dictionary) -> void:
 	var bal := rt - st - interest
 	var debt := int(gov.get("debt", (s.get("ind", {}) as Dictionary).get("gov_debt", 0)))
 	var pending := days == 0     # no full day closed yet: no yearly rate to show
+	bud_bal = int(b.bal_rate) if b.has("bal_rate") else bal     # the sim's own yearly balance (the Overview's too)
+	bud_ok = not pending and not est
 	budget_cells.rev.text = "Revenue " + ("-" if pending else money_short(rt))
 	budget_cells.rev.tooltip_text = "Revenue a year:\n" + _lines(rev)
 	budget_cells.spend.text = "Spending " + ("-" if pending else money_short(st))
@@ -748,18 +833,20 @@ func _fx_income(c: int, v: int) -> Array:
 			money(int(per)), "less" if v > old else "more"]]
 
 func _fx_income_all(v: int) -> Array:
+	# lane fs-econ-4: the headline rate SCALES every class (government.set_tax), it does not set one flat rate
 	var cls: Array = _tax().get("income_cls", [])
-	var k := _income_k()
-	var dd := 0.0
+	var nr := _income_after(v)
+	var dd := _income_dd(nr)
 	var parts: Array = []
+	var after: Array = []
 	for c in DE.CLS_COUNT:
-		var o := int(cls[c]) if c < cls.size() else 0
-		dd += _cls_base(c) * k * float(v - o) / 10000.0
-		parts.append("%s %s" % [EUI.class_name_of(c), EUI.pct(o)])
+		parts.append("%s %s" % [EUI.class_name_of(c), EUI.pct(int(cls[c]) if c < cls.size() else 0)])
+		after.append(EUI.pct(int(nr[c])))
 	if v == int(lv.inc_all.cur):
-		return ["sets all 4", "Rates now: %s (headline %s)." % [", ".join(parts), EUI.pct(v)], "Apply one rate here to make income tax the same for every class."]
-	return ["%s/day" % _ms(dd), "Income tax %s for every class: %s a day for the treasury." % [EUI.pct(v), _ms(dd)],
-		"Replaces today's rates (%s); spending reacts within a day." % ", ".join(parts)]
+		return ["scales all 4", "Rates now: %s (headline %s)." % [", ".join(parts), EUI.pct(v)],
+			"The headline rate scales every class's rate, so the schedule stays progressive."]
+	return ["%s/day" % _ms(dd), "Headline income tax %s: classes %s, %s a day for the treasury." % [EUI.pct(v), " / ".join(after), _ms(dd)],
+		"Every class's rate scales with it (now %s); spending reacts within a day." % ", ".join(parts)]
 
 func _fx_tax(i: int, v: int) -> Array:
 	var which: String = DE.TAX_WHICH[i]

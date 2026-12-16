@@ -68,3 +68,10 @@ func test_fs4_gdp_card_waits_for_a_year(t) -> void:
 			t.check(String(c[0]) == EUI.money_short(s, gdp) and String(c[3]).contains(EUI.money(s, gdp)),
 				"day %d: GDP a year = the sim's gdp_y (%s)" % [days, c[0]])
 			t.check(String(c[3]).contains("on last year") == (days >= 2 * DE.YEAR_DAYS), "day %d: 'on last year' only after two years" % days)
+
+func test_fs4_tax_gap_words(t) -> void:
+	var Lv = load("res://ui/econ/page_levers.gd")
+	t.check(Lv.gap_text("1,240 LZG", -1240000, false) == "Spending is 1,240 LZG a year more than taxes bring in.",
+		"deficit words: '%s'" % Lv.gap_text("1,240 LZG", -1240000, false))
+	t.check(Lv.gap_text("5 LZG", -5000, true).begins_with("At the rates you set, spending would be 5 LZG"), "pending deficit words")
+	t.check(Lv.gap_text("0 LZG", 0, false) == "" and Lv.gap_text("9 LZG", 9000, true) == "", "no words when taxes cover spending")

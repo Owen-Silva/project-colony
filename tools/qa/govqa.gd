@@ -34,6 +34,7 @@ const BldgCrew = preload("res://ui/bldg_crew.gd")     # simp-b item 3: Add crew 
 const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b item 4: the "Your first steps" card
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const Ov = preload("res://ui/econ/page_overview.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
 const Gov = preload("res://sim/citizens/gov.gd")
@@ -1723,6 +1724,70 @@ func e_levers() -> void:
 			row("PASS" if w2 == "" else "UNCLEAR", "econ levers", k + " + / Apply", "sets it for the picked good",
 				"%s gov.%s=%s" % [w2, k, _short(str(gv.get(k, "?")))])
 	await shot("levers_after_day")
+	await e_tax_gap()
+
+## Lane fs-econ-4 (Owen 12-16, "Balanced start + warning"): the Tax rates card's deficit warning. With nothing
+## pending it shows exactly when the sim's yearly balance (gov.budget.bal_rate, the Overview's too) is negative and
+## names that gap; then the real Minus / Plus of the headline income tax: lower it until the warning shows, raise it
+## until it goes. Each time the words name the card's own sum (sim balance + the pending rows' estimates a year).
+## Nothing is applied: the edit is put back with the same buttons.
+func e_tax_gap() -> void:
+	var where := "econ tax gap"
+	var pg = main.econ_screen.pages.levers
+	await econ_page("levers")
+	await _frames(2)
+	var gap = fnd(pg, "TaxGap")
+	var r := lever_row(pg, "inc_all")
+	if gap == null or r.step == null:
+		row("FAIL", where, "TaxGap", "a warning line on the Tax rates card", "missing")
+		return
+	var bal := Ov.budget_balance_y(pg.snap)
+	var days := int(((pg.snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
+	var want: String = pg.gap_text(EUI.money(pg.snap, -bal), bal, false) if days > 0 else ""
+	check(String(gap.text) == want and gap.visible == (want != ""), where, "at rest", "sim balance %s a year -> '%s'" % [
+		EUI.money(pg.snap, bal), want], "'%s' visible=%s" % [gap.text, str(gap.visible)])
+	if days <= 0:
+		row("UNCLEAR", where, "lower / raise", "a closed day", "no yearly rate yet")
+		return
+	var start := int(r.step.value)
+	var steps := 0
+	# lower until it shows
+	while not gap.visible and int(r.step.value) > 0 and steps < 80:
+		press(r.minus)
+		steps += 1
+		await _frames(1)
+	var g: int = pg.tax_gap_y()
+	check(gap.visible and String(gap.text) == pg.gap_text(EUI.money(pg.snap, -g), g, true) and g < 0, where,
+		"Minus x%d (income %s -> %s)" % [steps, EUI.pct(start), EUI.pct(int(r.step.value))],
+		"warning shows the card's gap a year (sim %s + estimate)" % EUI.money(pg.snap, bal), "'%s' g=%d" % [gap.text, g])
+	await shot("levers_tax_gap")
+	# raise until it goes
+	steps = 0
+	var cap := int(DE.TAX_CAP_BP[0])
+	while gap.visible and int(r.step.value) < cap and steps < 120:
+		press(r.plus)
+		steps += 1
+		await _frames(1)
+	g = pg.tax_gap_y()
+	if gap.visible:
+		row("UNCLEAR", where, "Plus to the cap", "warning goes", "still short at %s: '%s' (the cap cannot cover it)" % [
+			EUI.pct(int(r.step.value)), gap.text])
+	else:
+		check(g >= 0 and String(gap.text) == "", where, "Plus x%d (income -> %s)" % [steps, EUI.pct(int(r.step.value))],
+			"warning goes once the card's balance >= 0", "g=%d text='%s'" % [g, gap.text])
+	await shot("levers_tax_gap_gone")
+	# put it back (no Apply): the card returns to the sim's own words
+	while int(r.step.value) > start:
+		press(r.minus)
+		await _frames(1)
+	while int(r.step.value) < start:
+		press(r.plus)
+		await _frames(1)
+	await _frames(2)
+	bal = Ov.budget_balance_y(pg.snap)
+	want = pg.gap_text(EUI.money(pg.snap, -bal), bal, false)
+	check(String(gap.text) == want and pg.pending_taxes().is_empty(), where, "back to %s" % EUI.pct(start),
+		"nothing pending, the sim's words again", "'%s' pending=%s" % [gap.text, str(pg.pending_taxes())])
 
 func _group(k: String) -> String:
 	if k == "rate":
