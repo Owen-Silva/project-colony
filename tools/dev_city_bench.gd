@@ -286,6 +286,11 @@ func _shot_step(d: float) -> bool:
 	if _vf < 0:
 		_vf = 0
 		_stop_anims(main.world_root)
+		# Light flicker (night_overlay _t: fires, lamps, the window glow wobble) runs on frame delta: stop the clock
+		# and put it at 0 on both trees, so a radial light's 8-bit bands land on the same pixels.
+		Engine.time_scale = 0.0
+		if main.night != null and "_t" in main.night:
+			main.night._t = 0.0
 	main.objects.mat.set_shader_parameter("sway_on", 0.0)
 	_vf += 1
 	if _vf < 4:
@@ -304,6 +309,7 @@ func _shot_step(d: float) -> bool:
 	_vi += 1
 	_vt = 0.0
 	_vf = -1
+	Engine.time_scale = 1.0
 	return false
 
 ## Right before each draw (after every node's _process): wind sway off (main re-applies the zoom's sway each frame)
@@ -445,6 +451,45 @@ func _census(tag: String) -> void:
 		ys.size(), sw, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " ".join(parts)])
+	_census_shadows(tag)
+
+## fs-draw (measuring only): colony_view's shadow layer in draw (child) order: how many draw, what breaks their batches.
+func _census_shadows(tag: String) -> void:
+	var lay = main.colony_view.shadows if main.colony_view != null else null
+	if lay == null:
+		return
+	var vp := Rect2(Vector2.ZERO, get_root().get_visible_rect().size).grow(160)
+	var n := 0
+	var vis := 0
+	var on := 0
+	var sw := 0
+	var prev := ""
+	var hist := {}
+	var cls := {}
+	var zs := {}
+	var kids := 0
+	for c in (lay as Node).get_children():
+		n += 1
+		cls[c.get_class()] = int(cls.get(c.get_class(), 0)) + 1
+		if not (c is CanvasItem) or not (c as CanvasItem).is_visible_in_tree():
+			continue
+		var ci := c as CanvasItem
+		vis += 1
+		kids += ci.get_child_count()
+		zs["z%d%s" % [ci.z_index, "r" if ci.z_as_relative else "a"]] = int(zs.get("z%d%s" % [ci.z_index, "r" if ci.z_as_relative else "a"], 0)) + 1
+		if not vp.has_point(ci.get_global_transform_with_canvas().origin):
+			continue
+		on += 1
+		var k := _batch_key(ci) + "/" + ci.get_class() + ("/flip" if ci is Sprite2D and ((ci as Sprite2D).flip_h or (ci as Sprite2D).flip_v) else "")
+		hist[k] = int(hist.get(k, 0)) + 1
+		if prev != "" and k != prev:
+			sw += 1
+		prev = k
+	var hl := []
+	for k in hist:
+		hl.append("%s=%d" % [k, hist[k]])
+	print("DCB SHAD case=%s at=%s children=%d visible=%d onscreen=%d key_switches=%d grandkids=%d light_mask=%d z=%s cls=%s | %s" % [
+		kase, tag, n, vis, on, sw, kids, (lay as CanvasItem).light_mask, str(zs), str(cls), " ".join(hl)])
 
 func _avg(a: PackedFloat64Array) -> float:
 	var t := 0.0
