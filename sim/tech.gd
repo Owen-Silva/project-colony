@@ -98,8 +98,9 @@ const JOBS_NODES := [
 
 ## v0.2.3 transport (sim/transport/API.md 8, DT.TECH_TRANSPORT; tests/test_transport_hooks.gd checks they match): docks,
 ## harbours, airports. A SEPARATE appended block like JOBS_NODES: NODES stays exactly as it was, and these ids are saved
-## only once researched, so every older save and hash is unchanged. Always known (no switch). Not in unlock_all (the
-## sandbox and the xplat TOWN fixture keep their v0.2.2 tree); `unlock(id)` and research reach them. Grid: row 5.
+## only once researched, so every older save and hash is unchanged. Always known (no switch). unlock_all(true) opens
+## them too since v0.2.4 LV-CIT (the sandbox, dev city, bench and /unlock_tech all get docks, harbours, airports);
+## unlock_all() (the v0.2.0 tree) still leaves them shut. Grid: row 5.
 const TRANSPORT_NODES := [
 	{"id": "boatbuilding", "name": "Boatbuilding", "cost": 60, "req": ["carts", "logistics"], "kinds": ["dock"], "rule": "", "effect": "",
 		"desc": "Docks on any shore and river barges: carry goods and people dock to dock, and use the far bank.", "col": 2, "row": 5},
@@ -398,6 +399,9 @@ func unlock_all(modern: bool = false) -> void:
 		done[n.id] = true
 	if modern and jobs_on:   # J3a: the jobs nodes join "all" only while the jobs system is on
 		for n in JOBS_NODES:
+			done[n.id] = true
+	if modern:   # v0.2.4 LV-CIT: the transport nodes join "all" (always known, no switch)
+		for n in TRANSPORT_NODES:
 			done[n.id] = true
 	if modern and levels_on:   # v0.2.4 LV-A: open stages only, every stage in a sandbox (/unlockall, section 9 G)
 		for n in LEVELS_NODES:
