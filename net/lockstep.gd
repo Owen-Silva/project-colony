@@ -38,6 +38,8 @@ signal want_parts(slot: int, u: int)   # host: a client's checkpoint u differs; 
 signal desync_part(text: String, info: Dictionary)   # host: the part that differs, named (after host_parts)
 signal resynced(info: Dictionary)   # a desync healed: client = the host's world replaced mine {"turn", "count"};
                                     # host = it sent its world to these players {"turn", "slots"}
+signal landing_failed(pid: int, slot: int)   # fix13 #3: colony pid found no place to land (every machine, same turn;
+											# slot = the roster slot that was to play it, -1 none); the roster has moved
 signal resync_refused(slot: int, why: String)   # host: this player desyncs again and again; the session drops them
 
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -323,7 +325,8 @@ func host_add_player(slot: int, name: String, pid := -1, civ := "") -> int:
 	_joins.append({"slot": slot, "name": name, "pid": pid, "new": is_new})
 	return pid
 
-## The pid the next new colony gets (pids are never reused; a promised colony counts before it lands).
+## The pid the next new colony gets (a landed colony's pid is never reused; a promised colony counts before it lands;
+## a colony that found no place to land gives its pid to the one behind it: _landing_failed).
 func host_next_pid() -> int:
 	return maxi(sim.next_pid() if sim != null else 1, _next_pid)   # JOINSPREAD: colonies on their way count too
 
@@ -332,7 +335,8 @@ func host_next_pid() -> int:
 func host_remove_player(slot: int) -> void:
 	for i in range(_joins.size() - 1, -1, -1):
 		if int(_joins[i].slot) == slot:
-			_sys.append(Commands.player_offline(0, int(_joins[i].pid)))
+			if int(_joins[i].pid) >= 0:
+				_sys.append(Commands.player_offline(0, int(_joins[i].pid)))
 			_joins.remove_at(i)              # left before its turn came: never listed
 	_resyncs.erase(slot)                     # a slot may come back as someone else: no reloads carried over
 	_resync_at.erase(slot)
@@ -340,7 +344,8 @@ func host_remove_player(slot: int) -> void:
 	_rt_forget(slot)
 	_late.erase(slot)
 	if roster.has(slot):
-		_sys.append(Commands.player_offline(0, pid_of_slot(slot)))
+		if pid_of_slot(slot) >= 0:               # (-1: a server's own slot, or a colony that found no place to land)
+			_sys.append(Commands.player_offline(0, pid_of_slot(slot)))
 		roster.erase(slot)
 		_leaves.append(slot)
 
@@ -707,6 +712,7 @@ func run_next() -> void:
 		_bundles.erase(turn)
 	var u := turn
 	_run_bundle(b)
+	var lf: Array = sim.take_join_failed() if sim.has_method("take_join_failed") else []
 	turn = u + 1
 	turns_run += 1
 	if b.has("j") or b.has("l"):
@@ -714,6 +720,8 @@ func run_next() -> void:
 			roster[int(e.slot)] = {"name": String(e.name), "from": int(e.from), "pid": int(e.get("pid", int(e.slot)))}
 		for s in b.get("l", []):
 			roster.erase(int(s))
+	for f in lf:                                 # fix13 #3: after this turn's joiners are listed (they may be behind it)
+		_landing_failed(int(f))
 	# Joiners, and players whose world fell out of step ("rs"), start from the host's world after this turn: every
 	# machine re-loads its own world here; a client listed in "rs" waits for the host's instead.
 	var rt: Array = []
@@ -759,6 +767,32 @@ func run_next() -> void:
 		var hu := int(b.hh[0])
 		if _hashes.has(hu) and int(_hashes[hu]) != int(b.hh[1]):
 			_desync(hu, int(b.hh[2]), int(_hashes[hu]), int(b.hh[1]), 0)
+
+## fix13 #3 (net/MP_CONTRACT.md "A landing that fails"): colony f found no place to land in the turn just run; the
+## sim moved every colony behind it up one pid. Every machine moves its roster the same way at the same turn: the slot
+## that was to play f gets pid -1 (its commands are dropped: _run_bundle), every pid above f goes down one (only
+## colonies still on their way are above f: f == players.size() when it failed). The host also moves what it has
+## promised but not yet sent (_next_pid, waiting joins, roster commands), so the next new colony gets the next free pid.
+func _landing_failed(f: int) -> void:
+	var who := -1
+	for s in roster:
+		var p := int(roster[s].pid)
+		if p == f:
+			roster[s]["pid"] = -1
+			who = int(s)
+		elif p > f:
+			roster[s]["pid"] = p - 1
+	if is_host:
+		if _next_pid > f:
+			_next_pid -= 1
+		for e in _joins:
+			if int(e.pid) > f:
+				e["pid"] = int(e.pid) - 1
+		for c in _sys:
+			var t := String(c.get("type", ""))
+			if (t == "player_join" or t == "player_online" or t == "player_offline") and int(c.get("pid", -1)) > f:
+				c["pid"] = int(c["pid"]) - 1
+	landing_failed.emit(f, who)
 
 func _run_bundle(b: Dictionary) -> void:
 	for cmd in b.get("sys", []):
