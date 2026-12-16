@@ -479,6 +479,7 @@ func _apply_cit(sim) -> void:
 	if on and _cit_key == null:
 		_make_cit_marks()
 	_cit_note.visible = on
+	more_note.visible = not on   # one second header line: the header keeps its height (test_cit_picker on_fits)
 	if _cit_key != null:
 		_cit_key.visible = on
 	for id in _cit_tags:

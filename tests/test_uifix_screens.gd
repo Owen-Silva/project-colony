@@ -214,13 +214,9 @@ func scene_test_uifix_picker_every_group_visible_with_big_stock(t) -> void:
 		t.check(mn != null and mn.is_visible_in_tree() and mn.text.contains("docks") and mn.text.contains("outposts")
 			and mn.text.contains("Build mode"), "picker at %s: no 'docks ... outposts: in Build mode' note" % vp)
 		if mn != null:
-			var pr := inv.panel.get_global_rect()
+			var pr: Rect2 = inv.panel.get_global_rect()
 			t.check(pr.grow(0.5).encloses(mn.get_global_rect()) and mn.get_global_rect().end.y <= sc.get_global_rect().position.y + 0.5,
 				"picker at %s: note %s not whole in the header of %s" % [vp, mn.get_global_rect(), pr])
-		inv._cit_note.visible = true         # worst case: the citizens note too (3 header lines) still fits above the bar
-		var got_cit: Vector2 = inv.panel.get_combined_minimum_size()
-		t.check(got_cit.y <= _bar_top(Vector2(vp)), "picker at %s with the citizens note: panel %s taller than the space above the bar" % [vp, got_cit])
-		inv._cit_note.visible = false
 		inv.close()
 		_done(sv, keep)
 
