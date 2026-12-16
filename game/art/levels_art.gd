@@ -1192,15 +1192,15 @@ static func _hub(seed: int, acc: Array) -> Image:
 	_drone(im, 30, by - 266, P.CLOTH_RED)
 	var fr := B._lay(im)
 	_face(fr, 12, by - 232, 80, 202, CERAMIC, 3)
-	Px.rect(fr, 16, by - 226, 72, 192, P.METAL[0])
+	Px.rect(fr, 16, by - 226, 72, 192, P.METAL[3])        # a bright rack hall (L7 solarpunk, never a dark tower)
 	B._stamp(im, fr)
 	var colors := [P.PLANK[2], P.CLOTH_RED[2], P.CLOTH_TEAL[2], P.WHEAT[2], P.CANVAS[2], P.BERRY[2]]
 	for row in range(0, 19):
 		var ry := by - 226 + row * 10
-		Px.rect(im, 16, ry + 9, 72, 1, P.METAL[1])
+		Px.rect(im, 16, ry + 9, 72, 1, P.METAL[2])
 		for col in 6:
 			var rx := 16 + col * 12
-			Px.rect(im, rx, ry, 1, 10, P.METAL[1])
+			Px.rect(im, rx, ry, 1, 10, P.METAL[2])
 			var hv := Px.hash3(row, col, seed + 61)
 			if hv % 5 == 0:
 				continue
