@@ -413,8 +413,9 @@ func test_econ_save_old_cause_tallies(t) -> void:
 		var want: Array = []
 		for i in range(0, before.size(), 35):
 			want.append_array(before.slice(i, i + 35))
-			want.append(0)
-		t.check(after == want, "%s: all 35 counts kept and a zero for DEFICIT in each row" % pair[1])
+			for _z in DE.CAUSE_COUNT - 35:
+				want.append(0)
+		t.check(after == want, "%s: all 35 counts kept and a zero for each newer cause in each row" % pair[1])
 	var e2 = Econ.new()
 	e2.from_dict(JSON.parse_string(JSON.stringify(saved)))
 	t.check(e2.state_hash() == e.state_hash(), "I13 padded cause tallies survive save and load")
