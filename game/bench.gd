@@ -332,12 +332,15 @@ func _s3_setup(sim) -> void:
 ## family kinds switch) with every tech unlocked. The hero is parked in the downtown's centre street; the level sprites
 ## are built at 0.3 s, inside the warm-up. Fewer than N when the land runs out (the BENCH downtown setup line says so).
 const DT_KINDS := ["stone_house", "warehouse", "sawmill", "research_hut", "coal_generator", "bakery", "stone_house",
-	"weaver", "mason", "kiln"]
+	"weaver", "mason", "smelter"]
 const DT_GAP := 14
 
 func _downtown_setup(sim, c) -> void:
 	sim.step()                                     # apply build_colony's commands first
+	c.tech.levels_switch_on()                      # the level techs live and every stage open: L5-L7 sit past stage 4
+	c.tech.sandbox = true
 	c.tech.unlock_all(true)
+	var kinds: Array = DT_KINDS.filter(func(k): return Defs.has_kind(k))   # placeable kinds only (a refused kind would stall the cycle)
 	var home: Vector2i = c.home
 	var reach := Defs.COLONY_RADIUS - 4
 	var best_n := -1
@@ -365,7 +368,7 @@ func _downtown_setup(sim, c) -> void:
 	for p: Vector2i in lots:
 		if _dt.size() >= downtown:
 			break
-		var kind: String = DT_KINDS[_dt.size() % DT_KINDS.size()]
+		var kind: String = kinds[_dt.size() % kinds.size()]
 		var target: int = Levels.base_level(kind) if dt_flat else 5 + _dt.size() % 3
 		var x := posmod(p.x, Defs.WORLD_W)
 		var pe: String = c.placement_error(kind, x, p.y)
