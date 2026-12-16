@@ -83,7 +83,17 @@ static func _crew(c) -> String:
 		var who: Array = []
 		for i in m.sel[gs].size():
 			who.append("%d:%d" % [int(m.sel[gs][i]), int(m.selq[gs][i])])
-		st = " stone_res=%d stone_pub=%d stone_sellers=%s" % [int(c.econ.gov.reserve[Defs.Res.STONE]), int(c.cit.pub[Defs.Res.STONE]), str(who)]
+		var tnd: Array = []
+		for it in c.econ.contracts.items:
+			if bool(it.by_state) and int(it.kind) == 0 and DE.good(String(it.spec.good)) == gs:
+				tnd.append("%s:%d/%d:b%d" % [String(it.state), int(it.spec.qty), int(it.delivered), (it.bids as Array).size()])
+		var gbid := 0
+		var bq: PackedInt64Array = m.bq
+		for i in range(0, bq.size(), 4):
+			if int(bq[i]) == gs and int(bq[i + 1]) == DE.ACC_GOV:
+				gbid += int(bq[i + 2])
+		st = " stone_res=%d stone_pub=%d stone_sellers=%s tenders=%s gov_bid=%d stone_p=%d cut=%d" % [int(c.econ.gov.reserve[Defs.Res.STONE]),
+			int(c.cit.pub[Defs.Res.STONE]), str(who), str(tnd), gbid, int(m.price(gs)), int(c.stock[Defs.Res.CUT_STONE])]
 	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d%s" % [crew.size(), int(c.cit.crew_places()),
 		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS]), st]
 
