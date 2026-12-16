@@ -99,6 +99,12 @@
 #   grace and the post-grace taper / wind-down; run 20261216-112628-7f7736): only START=cit_town seed 11 60 min =
 #   fixture_cit_town_11 moved (end hash 1447310995 at tick 108000, pop 37; same cmds; first diff at tick 55800, 1800
 #   ticks after the charter at 54000); survival / town / army / transport / pvp unchanged; recorder_match diff=0)
+#   Re-recorded 12-16 on lane/v024-wire b9432040 (lv-cit's unlock_all TRANSPORT_NODES, the citizen upgrade pass and
+#   3x3 plots, plus place-at-level / grow_anchor; the merge had kept fit's town / cit_town / army fixtures; runs
+#   20261216-131505-480a7b, -131520-b8d9e9, -131535-c84159): START=town seed 3 200 min = fixture_town_3 (50866 cmds,
+#   end hash 1130014147, pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 119259275, pop 37),
+#   army = end hash 249107524 at tick 9000; command streams byte-identical, only hashes moved; recorder_match diff=0
+#   on all, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
