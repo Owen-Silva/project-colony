@@ -189,6 +189,15 @@ static func date_text(snap: Dictionary) -> String:
 	var d: int = int(snap.get("day", 0))
 	return "Charter year %d, day %d" % [int(snap.get("year", 0)) + 1, d % DE.YEAR_DAYS + 1]
 
+## Lane fs-fix-econ #8: the one calendar format for an economy day counted from the charter (absolute econ day d,
+## 0 = the charter day): "Charter year 1, day 5". Every page (Overview, Prices, Freight, News) uses these two.
+static func day_text(d: int) -> String:
+	return "Charter year %d, day %d" % [maxi(0, d) / DE.YEAR_DAYS + 1, maxi(0, d) % DE.YEAR_DAYS + 1]
+
+## The same date in a narrow cell (the News list): "Year 1, day 5" (the hover gives day_text).
+static func day_short(d: int) -> String:
+	return "Year %d, day %d" % [maxi(0, d) / DE.YEAR_DAYS + 1, maxi(0, d) % DE.YEAR_DAYS + 1]
+
 ## Lane simp-a (review item 6): the header shows the world's "Day N" (the top bar's day); the charter year is this
 ## tooltip: "Charter year 1, day 4: the economy's own calendar, ... Day 14 is the world day on the game clock."
 static func calendar_note(day: int, snap: Dictionary = {}) -> String:

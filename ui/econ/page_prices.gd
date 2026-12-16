@@ -194,7 +194,7 @@ func _select(g: int) -> void:
 ## A flat series may reuse the same chart for many days. Read the date at hover time.
 func _chart_day(i: int) -> String:
 	var d := int(snap.day) - int(chart.series[0].size()) + i
-	return EUI.date_text({"year": d / DE.YEAR_DAYS, "day": d})
+	return EUI.day_text(d)
 
 func test_actions() -> Array:
 	return [{"name": "select a good sends nothing", "scenario": "boom",

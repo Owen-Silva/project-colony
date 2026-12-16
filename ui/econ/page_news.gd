@@ -46,7 +46,7 @@ func build() -> void:
 	count_label = EUI.note(top, "")
 
 	var head := EUI.hbox(self, 4)
-	_head_cell(head, "When", 70)
+	_head_cell(head, "When", 92)
 	_head_cell(head, "", 24)
 	var story := _head_cell(head, "Story", 60)
 	story.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -126,9 +126,9 @@ func _row(s: Dictionary, it: Dictionary) -> void:
 	var cause := int(it.get("cause", 0))
 	var big := EUI.is_big(it)
 	var when := time_text(int(it.get("h", 0)))
-	row.tooltip_text = "%s\n%s - cause: %s%s" % [text, when, EUI.cause_text(cause),
+	row.tooltip_text = "%s\n%s - cause: %s%s" % [text, EUI.day_text(int(it.get("h", 0)) / DE.HOURS_PER_DAY), EUI.cause_text(cause),
 		("\nBig story: it popped up as a notice." if big else "")]
-	var t := EUI.cell(row, when, 70)
+	var t := EUI.cell(row, when, 92)
 	t.add_theme_color_override(&"font_color", EUI.MUTED)
 	var tag := EUI.cell(row, "", 24)
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -164,10 +164,10 @@ static func magnitude(it: Dictionary) -> Array:
 		return ["+%d jobs" % a, EUI.GOOD]
 	return ["", P.UI_TEXT]
 
-## Absolute econ hour -> "Y2 D5": charter year and day, same numbering as the header (no hour: the game clock is the one clock).
+## Absolute econ hour -> "Year 2, day 5": the one economy calendar (EUI.day_text / day_short, lane fs-fix-econ #8;
+## was "Y2 D5"). No hour: the game clock is the one clock.
 static func time_text(h: int) -> String:
-	var d := h / DE.HOURS_PER_DAY
-	return "Y%d D%d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
+	return EUI.day_short(h / DE.HOURS_PER_DAY)
 
 ## No commands on this page.
 func test_actions() -> Array:

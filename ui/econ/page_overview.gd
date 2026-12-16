@@ -95,7 +95,7 @@ func build() -> void:
 	for i in 3:
 		var row := EUI.hbox(lines, 4)
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
-		var w := EUI.cell(row, "", 70)
+		var w := EUI.cell(row, "", 96)    # fs-fix-econ #8: "Year 1, day 12"
 		w.add_theme_color_override(&"font_color", EUI.MUTED)
 		var t := EUI.cell(row, "", 60)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -172,7 +172,7 @@ func update(s: Dictionary) -> void:
 	var bal_y := budget_balance_y(s)
 	var days := hist_days(hist)
 	var d0 := maxi(0, int(s.get("day", 0)) - days + 1)
-	var since := (" since charter year %d, day %d" % [d0 / DE.YEAR_DAYS + 1, d0 % DE.YEAR_DAYS + 1]) if days > 1 else ""
+	var since := (" since " + EUI.day_text(d0)) if days > 1 else ""
 
 	# Treasury
 	var tre := int(ind.get("treasury", 0))
@@ -190,8 +190,8 @@ func update(s: Dictionary) -> void:
 	# Unemployment
 	var u := int(ind.get("u_bp", 0))
 	_fill(s, "unemp", EUI.pct(u), ["%s looking" % EUI.short(out_of_work)], _chg_pts(hist, "u_bp"),
-		"Unemployment %s: %s of %s in the labour force are looking for work." % [EUI.pct(u), EUI.num(out_of_work),
-			EUI.num(_sum(s, "hh", "lf"))])
+		"Unemployment %s: %s of the %s citizens in the labour force (citizens who want a job) are looking for work." % [
+			EUI.pct(u), EUI.num(out_of_work), EUI.num(_sum(s, "hh", "lf"))])
 	# Inflation
 	var inf := int(ind.get("infl_bp", 0))
 	_fill(s, "infl", EUI.pct(inf), ["prices %s" % EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE)))], _chg_pts(hist, "infl_bp"),
@@ -213,10 +213,14 @@ func update(s: Dictionary) -> void:
 	# Population. Lane simp-a (review item 6): one number, "People" as the top bar counts them; the economy's citizens
 	# (its own count of the same people) are the hover, and the share at work the note under it.
 	var pop := int(ind.get("pop", _sum(s, "hh", "pop")))
-	var work_pct := (at_work * 100 / pop) if pop > 0 else 0
-	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["%d%% at work" % work_pct, "%d%% work" % work_pct], [],
-		"People: the top bar's count. The economy counts them as %s citizens: %s at work, %s looking. %s" % [
-			EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
+	# Lane fs-fix-econ #8: the note was "N% at work" = citizens at work / all citizens (children, elders and owners
+	# too), next to Unemployment's share of the labour force: 61% at work beside 14% unemployed read as a contradiction.
+	# The note now names the economy's own count; the hover splits it into the labour force and the rest.
+	var lf_n := _sum(s, "hh", "lf")
+	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["%s citizens" % EUI.short(pop)], [],
+		("People: the top bar's count. The economy counts them as %s citizens. Labour force (citizens who want a job): %s, "
+		+ "of them %s at work and %s looking. The other %s are children, elders and owners. %s") % [
+			EUI.num(pop), EUI.num(lf_n), EUI.num(at_work), EUI.num(out_of_work), EUI.num(maxi(0, pop - lf_n)), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
 	var dg := debt_gdp_now(ind)
@@ -320,7 +324,7 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	var day := int(s.get("day", 0))
 	var xl := func(i: int, n: int) -> String:
 		var d := day - (n - 1 - i)
-		return "Charter year %d, day %d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
+		return EUI.day_text(d)
 	var gdp: Array = hist.get("gdp_y", [])
 	var u: Array = hist.get("u_bp", [])
 	var inf: Array = hist.get("infl_bp", [])
@@ -385,7 +389,7 @@ func _update_news(s: Dictionary) -> void:
 		var it: Dictionary = items[i]
 		var h := int(it.get("h", 0))
 		var d := h / DE.HOURS_PER_DAY
-		(r.when as Label).text = "Y%d D%d" % [d / DE.YEAR_DAYS + 1, d % DE.YEAR_DAYS + 1]
+		(r.when as Label).text = EUI.day_short(d)
 		var t := EUI.news_text(s, it)
 		(r.text as Label).text = t
 		if EUI.is_big(it):
