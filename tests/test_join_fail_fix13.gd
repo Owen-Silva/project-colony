@@ -314,7 +314,8 @@ func test_joinfail_session_refuses_and_moves_pids(t) -> void:
 	if not has:
 		t.check(false, "Session handles landing_failed (no _on_landing_failed)")
 		return
-	var no_land: String = String(Session.get_script_constant_map().get("T_NO_LAND", ""))
+	var sc: Script = load("res://net/session.gd")
+	var no_land: String = String(sc.get_script_constant_map().get("T_NO_LAND", ""))
 	t.check(no_land.begins_with("No place to land"), "Session.T_NO_LAND says plainly there is no place to land: %s" % no_land)
 	var h = Session.new()
 	h.log_lines = false
