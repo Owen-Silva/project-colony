@@ -198,7 +198,7 @@ func _process(d: float) -> bool:
 			if h == "sim":
 				s.paused = true
 				continue
-			var n = main.get(h)
+			var n = main.colony_view.shadows if h == "shadows" else main.get(h)   # shadows: colony_view's layer
 			if n is CanvasItem or n is CanvasLayer:
 				n.visible = false
 			if n is Node:
