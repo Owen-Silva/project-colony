@@ -48,6 +48,7 @@ var bk_r := PackedInt64Array()       # bankruptcies per day
 var loans_r := PackedInt64Array()    # loans outstanding at each day close
 var basket := PackedInt64Array()     # CPI basket: household units per day by good
 var bp0 := PackedInt64Array()        # consumer prices when the basket was set
+var cpx := PackedInt64Array()        # lane fs-econ-3: each basket good's last price seen in a household sale (_cpi)
 const CPI_PROD_MAX := 1 << 62           # _cpi keeps cpi_base x now under this
 const CPI_MIN_THEN := 1 << 20           # _cpi scales its sums down no further than this
 var cpi_base := DE.INDEX_BASE        # CPI when the basket was set (chain link)
@@ -79,6 +80,7 @@ func reset() -> void:
 	loans_r = F.zeros(R)
 	basket = F.zeros(DE.G)
 	bp0 = F.zeros(DE.G)
+	cpx = F.zeros(DE.G)
 	cpi_base = DE.INDEX_BASE
 	basket_acc = F.zeros(DE.G)
 	wage0 = F.zeros(DE.WORK_CLS)
@@ -112,8 +114,19 @@ func charter_init(_inp: Dictionary) -> void:
 	news_seq = e.news.seq()
 
 func _rebase(m) -> void:
+	_observe(m)
 	for g in DE.G:
-		bp0[g] = m.consumer_price(g)
+		bp0[g] = cpx[g]
+
+## Lane fs-econ-3 (qa-1216 #6; fs_econ s23, day 10: inflation 19.1% with wool, meat, household, luxury, shelter,
+## retail and leisure never sold once, their posted quotes still rising ~1.5-2%/day on unmet demand alone): the CPI
+## prices a basket good at its last price seen in a household sale (yesterday's or today's), and carries that price
+## forward while nobody buys it, as a statistics office does for an item with no transactions. A good not yet seen
+## (a new basket, an older save) starts at its quote. The market's quotes themselves are unchanged.
+func _observe(m) -> void:
+	for g in DE.G:
+		if cpx[g] <= 0 or m.hh_d[g] > 0 or m.hh_pd[g] > 0:
+			cpx[g] = m.consumer_price(g)
 
 ## Current value of indicator id (DE.Ind).
 func indicator(id: int) -> int:
@@ -147,9 +160,10 @@ func hour_close(h: int) -> void:
 func _cpi(m) -> int:
 	var now := 0
 	var then := 0
+	_observe(m)
 	for g in DE.G:
 		if basket[g] > 0:
-			now += basket[g] * m.consumer_price(g)
+			now += basket[g] * cpx[g]
 			then += basket[g] * bp0[g]
 	if then <= 0:
 		return cpi_base
@@ -501,7 +515,7 @@ func to_dict() -> Dictionary:
 	return {"ind": F.unpack(ind), "hist": F.unpack(hist), "hist_head": hist_head,
 		"hist_n": hist_n, "dn": dn, "gdp_r": F.unpack(gdp_r), "real_r": F.unpack(real_r), "cpi_r": F.unpack(cpi_r),
 		"comp_r": F.unpack(comp_r), "bk_r": F.unpack(bk_r), "loans_r": F.unpack(loans_r), "basket": F.unpack(basket),
-		"bp0": F.unpack(bp0), "cpi_base": cpi_base, "basket_acc": F.unpack(basket_acc), "wage0": F.unpack(wage0),
+		"bp0": F.unpack(bp0), "cpx": F.unpack(cpx), "cpi_base": cpi_base, "basket_acc": F.unpack(basket_acc), "wage0": F.unpack(wage0),
 		"wgt0": F.unpack(wgt0), "news_seq": news_seq, "fev_w": F.unpack(fev_w), "flags": flags, "u_prev": u_prev,
 		"day_r": F.unpack(day_r), "day_n": day_n}
 
@@ -530,6 +544,7 @@ func from_dict(d: Dictionary) -> void:
 	loans_r = F.pack(d.get("loans_r", []), R)
 	basket = F.pack(d.get("basket", []), DE.G)
 	bp0 = F.pack(d.get("bp0", []), DE.G)
+	cpx = F.pack(d.get("cpx", []), DE.G)
 	cpi_base = int(d.get("cpi_base", DE.INDEX_BASE))
 	basket_acc = F.pack(d.get("basket_acc", []), DE.G)
 	wage0 = F.pack(d.get("wage0", []), DE.WORK_CLS)
