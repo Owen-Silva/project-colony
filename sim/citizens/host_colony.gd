@@ -1118,15 +1118,20 @@ func _food_first(free: int) -> int:
 ## moves them, they leave the crew (fired or quit), the building goes or Owen's own - empties it. bid 0 = back to
 ## auto: the pin and any order go; a job they hold stays theirs until the auto fill needs them elsewhere.
 ## "" = done, else why not (the sim's event line shows it).
-func cit_set_post(aid: int, bid: int) -> String:
+## Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): any_fit = the building panel's Add crew
+## (cit_post "any"): no skill / credential test, any free hand will do. dry = only say why not (nothing changes),
+## and a person not yet on the crew passes the crew test (citizens._post_any enrols them first when it says "").
+func cit_set_post(aid: int, bid: int, any_fit := false, dry := false) -> String:
 	var col = c
 	var a = col.agent(aid)
 	if a == null:
 		return "That person is gone."
 	_fields(a)
-	if int(a.get("gov", 0)) != 1:
+	if int(a.get("gov", 0)) != 1 and not dry:
 		return "Only the works crew take posts. Hire them in Government (G)."
 	if bid == 0:
+		if dry:
+			return ""
 		pins.erase(aid)
 		_stop_order(a)
 		return ""
@@ -1142,9 +1147,11 @@ func cit_set_post(aid: int, bid: int) -> String:
 		return "%s is not finished yet." % nm
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % nm
-	if c.cit_jobs and int(a.b) != bid and not _post_ok(aid, String(b.kind)):
+	if c.cit_jobs and not any_fit and int(a.b) != bid and not _post_ok(aid, String(b.kind)):
 		return qual_why(String(b.kind))   # v0.2.1 jobs
 	var cap := int(Defs.bdef(b.kind).cap)
+	if dry:
+		return "%s is full (%d of %d)." % [nm, int(b.workers), cap] if int(a.b) != bid and int(b.workers) >= cap else ""
 	if int(a.b) != bid:
 		if int(b.workers) >= cap:
 			return "%s is full (%d of %d)." % [nm, int(b.workers), cap]

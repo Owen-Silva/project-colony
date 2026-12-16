@@ -95,7 +95,7 @@ const START_COLONISTS := 5
 const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 ## v0.2.3 outposts (sim/outposts.gd, research/outposts-design.md): the claim is the circle dx*dx+dy*dy <= R*R round
-## the outpost's centre (Owen 12-14: a third of the home square, ~5,525 tiles). OUTPOST_MAX at unlock (Boatbuilding),
+## the outpost's centre (Owen 12-14: a third of the home square, ~5,525 tiles). OUTPOST_MAX at unlock (Logistics),
 ## +1 per later era (Tech.era()). OUTPOST_STORE: the store buffer, units of all goods together.
 const OUTPOST_R := 42
 const OUTPOST_MAX := 3
@@ -830,12 +830,13 @@ const BUILDINGS_BRIDGE := {
 }
 const BRIDGE_KINDS := ["bridge_wood", "bridge_stone", "bridge_steel"]
 
-## v0.2.3 outposts: the outpost row (its own table: the lock is Boatbuilding, a TRANSPORT_NODES node, so it can't sit
-## in BUILDINGS_S3 where every tech must be a NODES node). Placement rules live in sim/outposts.gd; "cap" = porter
+## v0.2.3 outposts: the outpost row (its own table, so Tech._kind_unlocked_v021 reads its "tech" before any node's kinds).
+## Owen 12-16 (lane owen-recs): the lock is Logistics (cost 50, a req of Boatbuilding), not Boatbuilding: outposts
+## come mid-game, before boats (docks stay on Boatbuilding); porters carrying goods home is Logistics' own idea. Placement rules live in sim/outposts.gd; "cap" = porter
 ## slots. Not wooden for fire (a far camp never burns: hazards would remove it past the removal guard).
 const BUILDINGS_OUTPOST := {
 	"outpost": {"name": "Outpost", "size": Vector2i(2, 2), "cost": [40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-		"cap": 4, "build": 600, "tech": "boatbuilding", "wood": false, "cat": "Transport",
+		"cap": 4, "build": 600, "tech": "logistics", "wood": false, "cat": "Transport",
 		"desc": "A camp that claims the land round it. Gatherers and ports there fill its store; porters carry it home."},
 }
 

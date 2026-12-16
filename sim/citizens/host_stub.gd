@@ -526,7 +526,7 @@ func cit_set_staff(_bid: int, _n: int) -> String:
 	return "The stub host does not staff public buildings"
 
 ## Lane crew-work: the stub has no public jobs to post crew to (the colony's cit_post); refused with why.
-func cit_set_post(_aid: int, _bid: int) -> String:
+func cit_set_post(_aid: int, _bid: int, _any_fit := false, _dry := false) -> String:
 	return "The stub host has no public jobs to post crew to"
 
 func cit_news(text: String) -> void:

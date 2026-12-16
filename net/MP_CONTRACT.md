@@ -694,13 +694,13 @@ The host drops a connected player it hears nothing from, so a dead line never fr
 - Silence counts from the last packet the host has READ. `_poll_host` reads every waiting packet before it judges, so
   what a player sent while the host itself was busy (its own join round trip, a long frame) is a word, not silence.
 - `hello`: `HELLO_TIMEOUT_MS` (10 s) from connecting. `naming`: `NAMING_TIMEOUT_MS` (5 min; a person typing).
-- **Loading a world: `LOAD_MS` (120 s)** from the later of its last word and the load's start, never the 20 s rule:
+- **Loading a world: `LOAD_MS` (120 s)** from the later of its last word and the load's start, never the 10 s rule:
   - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
     says nothing until then);
   - every player at a join's or a resync's round trip (every machine re-loads its own world at that turn, and the one
     resynced waits for the host's), from the host's `snap` until the host has that player's checkpoint `hash` of the
     load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
-- Otherwise (in the world, load done): `KICK_AFTER_MS` (20 s).
+- Otherwise (in the world, load done): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
 - A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
 - **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows
   "<name> timed out (nothing heard from their game for N s). They can join again." (`T_TIMED_OUT_HOST`), the others

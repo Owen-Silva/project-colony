@@ -122,20 +122,22 @@ func test_outposts_glue_bridge_on_claim(t) -> void:
 	var e2: String = Bridges.error(c, "bridge_wood", x0 - 3, h.y, x0 + 4, h.y)
 	t.check(e2 == Outp.E_TOO_FAR, "a footbridge past the claim: '%s', want '%s'" % [e2, Outp.E_TOO_FAR])
 
-# --- 2 + 8. the Outpost row: locked until Boatbuilding; its claim text ------------------------------
+# --- 2 + 8. the Outpost row: locked until Logistics (Owen 12-16; was Boatbuilding); its claim text ------------------------------
 
 func test_outposts_glue_row_locked(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)
 	var c = s.colony
+	c.tech.done.erase("logistics")
 	c.tech.done.erase("boatbuilding")
-	t.check(not c.tech.kind_unlocked(Outp.KIND), "kind_unlocked('outpost') before Boatbuilding")
-	t.check(not Contract.is_unlocked(s, Outp.KIND), "the outpost row is unlocked before Boatbuilding")
+	t.check(not c.tech.kind_unlocked(Outp.KIND), "kind_unlocked('outpost') before Logistics")
+	t.check(not Contract.is_unlocked(s, Outp.KIND), "the outpost row is unlocked before Logistics")
 	var lt: String = Contract.locked_text(s, Outp.KIND)
-	t.check(lt == "Needs the Boatbuilding tech: it lets you travel to other coasts", "locked text '%s'" % lt)
-	c.tech.done["boatbuilding"] = true
-	t.check(c.tech.kind_unlocked(Outp.KIND), "kind_unlocked('outpost') after Boatbuilding")
-	t.check(Contract.is_unlocked(s, Outp.KIND), "the outpost row is still locked after Boatbuilding")
+	t.check(lt == "Needs the Logistics tech: porters carry goods home from far camps", "locked text '%s'" % lt)
+	c.tech.done["logistics"] = true
+	t.check(c.tech.kind_unlocked(Outp.KIND), "kind_unlocked('outpost') after Logistics, Boatbuilding not needed")
+	t.check(not c.tech.kind_unlocked("dock"), "the dock still waits for Boatbuilding")
+	t.check(Contract.is_unlocked(s, Outp.KIND), "the outpost row is still locked after Logistics")
 	t.check(Contract.locked_text(s, Outp.KIND) == "", "locked text after: '%s'" % Contract.locked_text(s, Outp.KIND))
 	var desc := ""
 	for e in Contract.catalog_transport():

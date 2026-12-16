@@ -91,7 +91,8 @@ const CHUNK := 32768
 const MAX_BUFFERED := 262144        # bytes queued in a socket before we hold further sends
 const WS_BUFFER := 1 << 20
 const HELLO_TIMEOUT_MS := 10000
-const KICK_AFTER_MS := 20000        # a connected player silent this long is dropped (the world must not freeze forever)
+const KICK_AFTER_MS := 10000        # a connected player silent this long is dropped (the world must not freeze forever;
+                                    # Owen 12-16: 10 s, was 20: a frozen friend held everyone up too long)
 const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
 const STALL_NOTICE_MS := 1000
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"

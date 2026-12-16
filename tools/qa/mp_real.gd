@@ -990,7 +990,10 @@ func _silent_peer() -> void:
 	note("silent peer: status lines %s; 'Waiting for Cara' at %.1fs, offline at %.1fs (tick %d), tick %d -> %d" % [str(lines),
 		waiting_at, gone_at, tick_at_gone, tick0, tick1])
 	check(String(items[0]), "a 'Waiting for Cara' status line", str(lines.keys()), waiting_at >= 0.0)
-	check(String(items[1]), "offline in 18-30 s", "%.1f s (-1 = never)" % gone_at, gone_at >= 18.0 and gone_at <= 30.0)
+	# The window follows KICK_AFTER_MS (was 20 s -> 18-30 s; Owen 12-16 cut it to 10 s -> 8-20 s): 2 s early, 10 s late.
+	var k_s := Session.KICK_AFTER_MS / 1000.0
+	check(String(items[1]), "offline in %d-%d s" % [int(k_s - 2.0), int(k_s + 10.0)], "%.1f s (-1 = never)" % gone_at,
+		gone_at >= k_s - 2.0 and gone_at <= k_s + 10.0)
 	check(String(items[2]), "ticks advance after removal", "tick at removal %d, 8 s later %d" % [tick_at_gone, tick1],
 		gone_at >= 0.0 and tick1 > tick_at_gone + 30)
 	await shot("after_silent")

@@ -22,6 +22,7 @@ static func island(seed_v: int = 616161, dock: bool = true) -> Array:
 	var c = a[1]
 	var h: Vector2i = a[2]
 	var w = s.world
+	c.tech.unlock("logistics")     # the outpost's lock (Owen 12-16)
 	c.tech.unlock("boatbuilding")
 	TH.paint(w, h.x + 16, h.y - 30, h.x + 120, h.y + 30, T.WATER)
 	TH.paint(w, h.x + 76, h.y - 12, h.x + 100, h.y + 12, T.GRASS)

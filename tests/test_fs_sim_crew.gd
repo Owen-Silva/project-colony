@@ -110,7 +110,7 @@ func test_fs_sim_add_crew_picks_a_qualified_member(t) -> void:
 	var ok := String(c.cit.apply_command({"type": "cit_post", "tick": s.tick, "aid": int(p.aid), "bid": hut}))
 	t.check(ok == "" and int(c.building(hut).workers) == 1, "the pick is posted: hut 1 of 2 ('%s')" % ok)
 
-func test_fs_sim_add_crew_says_nobody_qualifies(t) -> void:
+func test_fs_sim_add_crew_sends_anyone_when_nobody_qualifies(t) -> void:
 	var s = _jobs_world()
 	var c = s.colony
 	if c.cit == null or c.cit.jobs == null:
@@ -124,7 +124,11 @@ func test_fs_sim_add_crew_says_nobody_qualifies(t) -> void:
 		return
 	for aid in crew:
 		_set_cred(s, int(aid), 0)
+	# Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): with nobody qualified, Add crew sends a
+	# free member anyway (cit_post "any": the sim skips the skill test), never a greyed button.
 	var p := BldgCrew.add_pick(s, hut)
-	var want: String = BldgCrew.UNFIT % [2, "s", HostColony.qual_why("research_hut")]
-	t.check(int(p.aid) == 0 and String(p.why) == want, "nobody qualifies: '%s' (got %s)" % [want, p])
-	t.check(BldgCrew.add_refusal(s, hut) == want, "Add crew greys with that reason (not a silent accept)")
+	t.check(int(p.aid) != 0 and crew.has(int(p.aid)) and bool(p.get("any", false)) and String(p.why) == "",
+		"nobody qualifies: Add crew still sends a free member (got %s)" % [p])
+	t.check(BldgCrew.add_refusal(s, hut) == "", "Add crew is not greyed")
+	var ok := String(c.cit.apply_command({"type": "cit_post", "tick": s.tick, "aid": int(p.aid), "bid": hut, "any": true}))
+	t.check(ok == "" and int(c.building(hut).workers) == 1, "the sim accepts it: hut 1 of 2 ('%s')" % ok)
