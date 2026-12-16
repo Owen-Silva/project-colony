@@ -1972,22 +1972,28 @@ func _tick_agent(a: Dictionary) -> void:
 		_go(a)
 
 func _move(a: Dictionary) -> void:
-	var nk: int = a.path[a.path.size() - 1]
+	var path = a.path
+	var ax = a.x               # lane fs-perf: the position read once (untyped: same values and types as a.x / a.y)
+	var ay = a.y
+	var nk: int = path[path.size() - 1]
 	var n := Defs.key_tile(nk)
 	# Stage 2 (pop 60 cost): check the next tile once per step, when leaving a tile centre,
 	# not on every tick of the ~11-tick walk between centres.
-	if posmod(a.x, Defs.SUB) == Defs.SUB / 2 and posmod(a.y, Defs.SUB) == Defs.SUB / 2 \
+	if posmod(ax, Defs.SUB) == Defs.SUB / 2 and posmod(ay, Defs.SUB) == Defs.SUB / 2 \
 			and not world.passable(n.x, n.y):
 		a.path.clear()           # something was built in the way: plan again next tick
 		a.task.mv = false
 		return
 	var tx := n.x * Defs.SUB + Defs.SUB / 2
 	var ty := n.y * Defs.SUB + Defs.SUB / 2
-	var dx := Defs.wrap_delta_sub(tx, a.x)
-	var dy: int = ty - a.y
+	var dx := Defs.wrap_delta_sub(tx, ax)
+	var dy: int = ty - ay
 	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
-	if (not roads.is_empty() and roads.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))) \
-			or (not _dk.is_empty() and _dk.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))):
+	var on_road := false
+	if not roads.is_empty() or not _dk.is_empty():
+		var here := Defs.tkey(ax / Defs.SUB, ay / Defs.SUB)
+		on_road = roads.has(here) or _dk.has(here)
+	if on_road:
 		sp = sp * Defs.ROAD_SPEED_PCT / 100   # v0.2.2: a bridge deck is road
 	var pct := move_pct
 	if a.cold > 0:
@@ -1999,9 +2005,11 @@ func _move(a: Dictionary) -> void:
 		pct = pct * Hauling.carry_pct(a) / 100   # lane hauling: heavy loads slow the carrier
 	if pct < 100:
 		sp = maxi(1, sp * pct / 100)
-	a.x = posmod(a.x + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
-	a.y += clampi(dy, -sp, sp)
-	if a.x == tx and a.y == ty:
+	ax = posmod(ax + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
+	ay += clampi(dy, -sp, sp)
+	a.x = ax
+	a.y = ay
+	if ax == tx and ay == ty:
 		a.path.pop_back()
 
 static func _agent_tile(a: Dictionary) -> Vector2i:
