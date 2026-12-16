@@ -199,6 +199,7 @@ var _rf_beds := PackedInt32Array()   # ... its beds
 var _rf_cx := PackedInt32Array()     # ... its center tile
 var _rf_cy := PackedInt32Array()
 var _rf_full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
+var _rf_cell := {}                   # ... cell key (RF_CELL tiles a side) -> list indices in it, ascending
 var _rf_tick := -1
 var _rf_epoch := -1
 var _rf_n := -1
@@ -3472,6 +3473,7 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 		_rf_beds.resize(0)
 		_rf_cx.resize(0)
 		_rf_cy.resize(0)
+		_rf_cell.clear()
 		for b in buildings:
 			if not b.done:
 				continue
@@ -3483,6 +3485,10 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 			_rf_beds.append(nb)
 			_rf_cx.append(cpos.x)
 			_rf_cy.append(cpos.y)
+			var ck := _rf_key(cpos.x / RF_CELL, _rf_floor(cpos.y))
+			if not _rf_cell.has(ck):
+				_rf_cell[ck] = []
+			_rf_cell[ck].append(_rf_b.size() - 1)
 	var n := _rf_b.size()
 	if n == 0:
 		return null
@@ -3491,9 +3497,47 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 		_rf_gen = _beds_gen
 		_rf_full.resize(n)
 		_rf_full.fill(0)
+	# Rings of cells around the colonist, nearest first: a cell r rings out is at least (r - 1) * RF_CELL + 1 tiles
+	# away, so once that passes the best distance found nothing further can win or tie. Ties go to the lowest list
+	# index (building order), as the full scan's strict < did. No answer within RF_RINGS rings: the full scan.
+	var acx := posmod(at.x, Defs.WORLD_W) / RF_CELL
+	var acy := _rf_floor(at.y)
+	var ncx := Defs.WORLD_W / RF_CELL
+	var bi := -1
+	var bd := 1 << 30
+	var done_rings := false
+	for r in RF_RINGS + 2:
+		if bi >= 0 and r >= 1 and (r - 1) * RF_CELL + 1 > bd:
+			done_rings = true
+			break
+		if r > RF_RINGS:
+			break
+		for oy in range(-r, r + 1):
+			var edge := oy == -r or oy == r
+			var ox := -r
+			while ox <= r:
+				var cl = _rf_cell.get(_rf_key(posmod(acx + ox, ncx), acy + oy))
+				if cl != null:
+					for i: int in cl:
+						if _rf_full[i] != 0:
+							continue
+						var b: Dictionary = _rf_b[i]
+						if not b.done:
+							continue
+						if int(_beds.get(int(b.id), 0)) >= _rf_beds[i]:
+							_rf_full[i] = 1
+							continue
+						if cit_host != null and not cit_host.may_sleep(a, b):
+							continue
+						var d := _rf_dist(at, i)
+						if d < bd or (d == bd and i < bi):
+							bi = i
+							bd = d
+				ox += 1 if edge or r == 0 else 2 * r
+	if done_rings:
+		return _rf_b[bi]
 	var best = null
 	var best_d := 1 << 30
-	var half := Defs.WORLD_W / 2
 	for i in n:
 		if _rf_full[i] != 0:
 			continue
@@ -3505,14 +3549,27 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 			continue
 		if cit_host != null and not cit_host.may_sleep(a, b):
 			continue
-		var dx := posmod(at.x - _rf_cx[i], Defs.WORLD_W)
-		if dx > half:
-			dx -= Defs.WORLD_W
-		var d := maxi(absi(dx), absi(at.y - _rf_cy[i]))
+		var d := _rf_dist(at, i)
 		if d < best_d:
 			best = b
 			best_d = d
 	return best
+
+const RF_CELL := 16              # fs-perf-2: _refuge_bed's cell side in tiles (divides Defs.WORLD_W)
+const RF_RINGS := 4              # ... rings searched before the full scan
+
+## Defs.tile_dist(at, centre of list entry i).
+func _rf_dist(at: Vector2i, i: int) -> int:
+	var dx := posmod(at.x - _rf_cx[i], Defs.WORLD_W)
+	if dx > Defs.WORLD_W / 2:
+		dx -= Defs.WORLD_W
+	return maxi(absi(dx), absi(at.y - _rf_cy[i]))
+
+static func _rf_floor(y: int) -> int:
+	return (y - posmod(y, RF_CELL)) / RF_CELL
+
+static func _rf_key(cx: int, cy: int) -> int:
+	return cy * 1048576 + cx
 
 func _work(a: Dictionary) -> void:
 	var t: Dictionary = a.task
