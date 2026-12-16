@@ -272,10 +272,30 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 				var pg: Vector2 = s.pages[id].get_combined_minimum_size()
 				var room: Vector2 = EconPage.PAGE_SIZE * k
 				t.check(pg.x <= room.x + 0.5 and pg.y <= room.y + 0.5, "%s %s/%s: page needs %s, has %s" % [vp, sc, id, pg, room])
+				if id == "contracts":
+					_check_contracts_summary(t, s.pages[id], "%s %s" % [vp, sc])
 	GameTheme.ui_scale = old
 	s.root.theme = GameTheme.get_theme(old)
 	GameTheme.rescale_tree(s.root)
 	_free(s)
+
+## v0.2.4 fit: the committed summary under the form is never trimmed ("...") and asks for at most two lines of height
+## before any layout pass (an autowrap label with no settled width asked for one line per character and pushed the
+## page off a 720p screen).
+func _check_contracts_summary(t, pg, tag: String) -> void:
+	var sm: Label = pg.summary
+	var f: Font = sm.get_theme_font(&"font")
+	var fs: int = sm.get_theme_font_size(&"font_size")
+	var line_h: float = f.get_height(fs) + sm.get_theme_constant(&"line_spacing")
+	var sb: StyleBox = sm.get_theme_stylebox(&"normal")
+	var pad: float = sb.get_minimum_size().y if sb != null else 0.0
+	var mh: float = sm.get_combined_minimum_size().y
+	print("ECONFIT %s summary '%s' min %s line_h %.1f list min %s" % [tag, sm.text, sm.get_combined_minimum_size(), line_h,
+		pg.list.get_combined_minimum_size()])
+	t.check(mh <= 2.0 * line_h + pad + 0.5, "%s contracts: summary asks %.1f px tall, two lines are %.1f" % [tag, mh, 2.0 * line_h + pad])
+	t.check(not sm.clip_text and sm.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING,
+		"%s contracts: the summary may trim" % tag)
+	t.check(sm.text.replace("\n", " ").begins_with("Committed "), "%s contracts: summary reads '%s'" % [tag, sm.text])
 
 func test_econ_ui_chart_redraws_only_on_new_data(t) -> void:
 	var ch = EconChart.new()
