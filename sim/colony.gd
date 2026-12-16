@@ -4287,6 +4287,11 @@ func econ_add(r: int, n: int) -> int:
 func econ_room(_r: int) -> int:
 	return maxi(0, storage_free())
 
+## Lane fs-fix-econ #3: citizens per colonist when the households' meal purchases land here (a chartered citizens
+## town: the town eats from the public store, so the food the families pay for goes into it); 0 = no physical bridge.
+func econ_meal_scale() -> int:
+	return ECON_SCALE if cit_host != null and cit != null and cit.chartered else 0
+
 ## Lane fs-fix-econ #1 (R7): units of resource r the public works want on hand (HostColony.build_want: one building's
 ## worth plus the open public sites' need) in a chartered citizens town; 0 otherwise. The state office buys up to it.
 func econ_build_want(r: int) -> int:

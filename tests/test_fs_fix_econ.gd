@@ -234,3 +234,61 @@ func test_fsfix_add_crew_after_charter(t) -> void:
 		t.check(n1 > n0 and n1 == mini(int(c.cit.crew_places()), n0 + c.cit_host.cit_idle_adults().size() + n1 - n0),
 			"one more works crew place after the charter is filled that step (crew %d -> %d of %d places, '%s')" % [
 			n0, n1, int(c.cit.crew_places()), hw])
+
+## 3. A household meal purchase that moves money moves food: in the signed town every meal good the households buy in
+## the market lands in the public store (the town eats from it), div market units per host unit, the rest carried.
+## The food firms' buildings rest (the firm is the one source of their goods).
+func test_fsfix_meal_purchase_lands(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered() or e.cit_hand.is_empty():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var hh = e.households
+	var div: int = hh._meal_div(e)
+	t.check(div == 3, "3 market meal units are one colonist's unit (div %d)" % div)
+	var bought := 0
+	var landed := 0
+	var paid := 0
+	var bad := []
+	for i in 48:
+		for _j in 30:
+			s.step()
+		var b0 := {}
+		var k0 := hh.meal_carry.duplicate()
+		var m0 := 0
+		for cl in DE.CLS_COUNT:
+			m0 += int(e.ledger.bal(DE.ACC_HH + cl))
+		for k in hh._meal_g.size():
+			var g: int = hh._meal_g[k]
+			var r: int = DE.res_of(g)
+			b0[k] = [int(e.market.hh_d[g]), int(c.stock[r]), int(c.cit.pub[r])]
+		hh.consume_hour(i % DE.HOURS_PER_DAY)
+		var m1 := 0
+		for cl in DE.CLS_COUNT:
+			m1 += int(e.ledger.bal(DE.ACC_HH + cl))
+		var hour_units := 0
+		for k in hh._meal_g.size():
+			var g: int = hh._meal_g[k]
+			var r: int = DE.res_of(g)
+			var u: int = int(e.market.hh_d[g]) - int(b0[k][0])
+			var ds: int = int(c.stock[r]) - int(b0[k][1])
+			var dp: int = int(c.cit.pub[r]) - int(b0[k][2])
+			bought += u
+			landed += ds
+			hour_units += u
+			if ds * div + int(hh.meal_carry[k]) - int(k0[k]) != u or dp != ds:
+				bad.append("h%d %s bought %d landed %d pub +%d carry %d->%d" % [i, Defs.RES_NAMES[r], u, ds, dp, k0[k], hh.meal_carry[k]])
+		if hour_units > 0:
+			paid += m0 - m1
+	print("FSFIX #3 meals bought %d market units, landed %d host units, households paid %d, carry %s" % [bought, landed, paid, hh.meal_carry])
+	t.check(bad.is_empty(), "every meal unit bought lands (div x landed + carry change = bought): %s" % [bad.slice(0, 4)])
+	t.check(bought > 0 and landed > 0 and paid > 0, "the households bought meals, paid for them and the food landed (%d units, %d landed, %d paid)" % [bought, landed, paid])
+	var food_firm := 0
+	for row in e.handover_firms():
+		var b = c.building(int(row[0]))
+		if b != null and b.done and String(b.kind) in ["farm", "forager", "ranch", "mill", "bakery"]:
+			food_firm += 1
+			t.check(c.cit_host.firm_rests(b), "a %s firm building rests (its firm is the one source)" % b.kind)
+	print("FSFIX #3 food firm buildings %d" % food_firm)
