@@ -11,7 +11,9 @@ const TB = preload("res://tests/test_balance.gd")
 const Defs = preload("res://sim/defs.gd")
 
 const SEED := 7
-const SITE := Vector2i(13172, 1893)     # run1's family mine (the most-reported unreachable worksite)
+# run1's family mine was (13172, 1893), 52-55 tiles out from where the hero stood; this bot world's seed 7 lands
+# elsewhere, so the test picks the same kind of site here: open ground joined to the hero, 56-64 tiles from home.
+const SITE_MIN := 56
 
 var _keep: Array = []
 
@@ -48,30 +50,32 @@ static func _reset(p) -> void:
 	p.fail_aim = -1
 	p.still = 0
 
-## The worksite run1 could not walk to is on open ground joined to the hero, and the widened flood reaches it.
+## A worksite past the old 46-tile flood but inside the build radius, on open ground joined to the hero: the bots'
+## flood says "no path" (run1's anomaly), the driver's widened flood reaches it and the brain walks there.
 func test_fs_sim_family_site_is_walkable(t) -> void:
 	var p = _player()
 	var s = p.s
 	var home: Vector2i = s.colony.home
-	var d := Defs.tile_dist(SITE, home)
-	t.check(d > TB.REACH_R and d <= Defs.COLONY_RADIUS,
-		"setup: run1's mine (%s) is %d tiles from home %s: past the old flood (%d), inside the build radius (%d)" % [
-			SITE, d, home, TB.REACH_R, Defs.COLONY_RADIUS])
 	var joined := _joined(s, Defs.COLONY_RADIUS + 10)
-	var near := 0
-	for oy in range(-4, 5):
-		for ox in range(-4, 5):
-			if joined.has(Defs.tkey(posmod(SITE.x + ox, Defs.WORLD_W), SITE.y + oy)):
-				near += 1
-	t.check(near > 0, "open ground joined to the hero lies within 4 of the mine site (%d tiles): it was never cut off" % near)
+	var site := Vector2i(-1, -1)
+	for k in joined:
+		var q := Defs.key_tile(k)
+		var d := Defs.tile_dist(q, home)
+		if d >= SITE_MIN and d <= Defs.COLONY_RADIUS:
+			site = q
+			break
+	t.check(site.x >= 0, "setup: open ground joined to the hero %d-%d tiles from home %s (found %s)" % [
+		SITE_MIN, Defs.COLONY_RADIUS, home, site])
+	if site.x < 0:
+		return
 	_reset(p)
-	t.check(not p._reachable_near(SITE, 4), "the bots' 46-tile flood does not reach it (the run1 'no path')")
+	t.check(not p._reachable_near(site, 4), "the bots' 46-tile flood does not reach %s (the run1 'no path')" % [site])
 	p.reach_r = Defs.COLONY_RADIUS + 10
 	_reset(p)
-	t.check(p._reachable_near(SITE, 4), "the driver's build-radius flood reaches it")
-	var ok: bool = p._walk_to_goals(p._near_goals(SITE, 4))
+	t.check(p._reachable_near(site, 4), "the driver's build-radius flood reaches it")
+	var ok: bool = p._walk_to_goals(p._near_goals(site, 4))
 	t.check(ok and p.path is Array and not (p.path as Array).is_empty(),
-		"the brain finds a walking path to the mine site (path %s)" % [(p.path as Array).size() if p.path is Array else -1])
+		"the brain finds a walking path to the site (path %s)" % [(p.path as Array).size() if p.path is Array else -1])
 
 ## Every open tile joined to the hero inside the build radius is inside the driver's flood: no site a family may
 ## place can be "no path" for the driver again while the ground to it is open.
