@@ -1250,8 +1250,12 @@ func e_overview() -> void:
 			# simp-a 6: the top bar's line shows the same number; the economy's citizens (sim pop) are in the hover
 			var bar := String(main.hud_colony.res_label.text)
 			var tip := String((p.pc as Control).tooltip_text)
-			check(bar.begins_with("People %s " % want.replace(",", "")) or bar.begins_with("People %s " % want), "econ overview",
-				"People = top bar", "top bar reads 'People %s'" % want, "'%s'" % _short(bar))
+			# the bar reads "People 20 (...)" before wage jobs and "408 people · ..." after: either way the same count
+			var re := RegEx.create_from_string("^(?:People ([0-9,]+) |([0-9,]+) people )")
+			var m := re.search(bar)
+			var bar_n := "" if m == null else (m.get_string(1) if m.get_string(1) != "" else m.get_string(2))
+			check(bar_n != "" and (bar_n == want or bar_n == want.replace(",", "")), "econ overview",
+				"People = top bar", "top bar's people count = %s" % want, "'%s'" % _short(bar))
 			check(tip.contains("%s citizens" % EUI.num(raw)), "econ overview", "People hover", "names the sim's %s citizens" %
 				EUI.num(raw), "'%s'" % _short(tip))
 	# Public debt 0.00 with cash in the treasury must say why
