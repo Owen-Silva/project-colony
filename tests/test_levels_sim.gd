@@ -500,6 +500,7 @@ func test_lvsim_econ_ignores_level_goods(t) -> void:
 	for i in ids.size():
 		var ri: int = int(res[i])
 		t.check(ri == Defs.RES_COUNT_V023 + i and String(Defs.RES_IDS[ri]) == ids[i], "%s is good %d" % [ids[i], ri])
-		t.check(DE.good_of_res(ri) == -1 and not DE.GOOD_IDS.has(ids[i]), "the econ has no %s good" % ids[i])
+		# v0.2.4 LV-C: the level goods are econ goods now (firms make them; level costs are bought at market).
+		t.check(DE.good_of_res(ri) >= 0 and String(DE.GOOD_IDS[DE.good_of_res(ri)]) == ids[i], "the econ trades %s" % ids[i])
 	t.check(DE.good_of_res(R.LOGS) == 0 and DE.good_of_res(R.CUT_STONE) == 10, "the old goods still map")
 	t.check(DE.good_of_res(Defs.RES_COUNT) == -1, "past the end: -1")

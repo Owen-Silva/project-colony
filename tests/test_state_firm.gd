@@ -160,7 +160,9 @@ func test_statefirm_save_round_trip(t) -> void:
 	var fid: int = p[2]
 	if fid < 0:
 		return
-	e.apply_command(CE.set_state_firm(int(e.h), fid, "jobs", _workers(e, fid) + 2), null)
+	# v0.2.4 LV-C: level-table multipliers leave less headroom, so the order stays within the firm's posts (jmax).
+	var jmax: int = e.firms.jobs_at(int(e.firms.kind[fid]), int(e.firms.level[fid]))
+	e.apply_command(CE.set_state_firm(int(e.h), fid, "jobs", mini(_workers(e, fid) + 2, jmax)), null)
 	e.apply_command(CE.set_state_firm(int(e.h), fid, "pay", 12500), null)
 	_days(e, host, 1)
 	var e2 = Econ.new()
