@@ -264,6 +264,9 @@ func test_charter_panel_action(t) -> void:
 	t.check(Charter.chartered(c), "chartered through the panel's command")
 	t.check(cp.info.text.contains("Signed") and cp.info.text.contains(Charter.currency_name(c)) and not cp.sign_btn.visible
 		and not cp.confirm_row.visible, "after: signed + currency ('%s')" % cp.info.text)
+	# simp-b: the goals column collapses while a building panel is open, so the pointer says to close this panel
+	t.check(not CharterPanel.first_open(c) or cp.info.text.contains(CharterPanel.FIRST_HINT), "first steps open: the hint is shown")
+	t.check(CharterPanel.FIRST_HINT.begins_with("Close this panel"), "the hint says to close the panel first")
 	cp.free()
 
 func test_charter_warning_threshold(t) -> void:

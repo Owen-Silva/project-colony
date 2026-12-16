@@ -120,7 +120,7 @@ static func warning(c) -> String:
 		"(%d or more is better)." % Charter.WARN_POP
 
 ## simp-b (review item 4): while a first step is still open, the signed text points at the card that lists them.
-const FIRST_HINT := "Your first steps are on the card at the left; each ticks off by itself."
+const FIRST_HINT := "Close this panel to see your first steps on the card at the left; each ticks off by itself."
 
 static func first_open(c) -> bool:
 	for r: Array in GoalCards.first_steps(c):
