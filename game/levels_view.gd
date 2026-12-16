@@ -1,0 +1,426 @@
+extends RefCounted
+## LV-E (v0.2.4 building levels, render side): what game/colony_view.gd draws for a building with levels.
+## VIEW ONLY: reads the sim (sim/levels.gd), never writes it.
+##
+## - Sprite choice: a finished building at a level with its own art ("lv/..." names, game/art/levels_ladder.gd)
+##   shows that sprite once game/art/levels_atlas.gd has built and adopted it (lazily, on a worker); until then it
+##   shows the nearest lower level that is ready (never waits). The entry remembers what it waits for and goes
+##   stale (one rebuild) the frame it is ready.
+## - Long cast shadows (research 6): every "lv/" building's lot swept to the lower right by
+##   L = clamp(0.3 x height, 10, 110), dy = L / 3, a six-point polygon in the SHADOW tone. All of them are ONE
+##   CanvasItem under the shadow layer, re-recorded only when one is placed, upgraded, removed or moved (floating
+##   origin / world wrap), never per frame. Overlaps are clipped away on the CPU at record time, so two shadows
+##   never double-darken.
+## - Upgrading on screen: a scaffold overlay (child of the building sprite, sized to the target level's height,
+##   planked up to the step's progress) with a tower crane from L4 up; a dust puff when the level changes.
+## - Tall buildings (art more than 48 px above the lot's back edge) are handed to game/tall_fade.gd: the fade of
+##   things behind them and the cut-away view.
+## - pick(p): a click on a tower's upper body finds the tower by an alpha test on the CPU copy of its image.
+##
+## Hooks (game/colony_view.gd): levels_view = LevelsView.new(self) in _init; attach(shadows) in attach; begin() /
+## end(delta) around the building pass of update_sprites; level_of(b) / key(b) / made() / track() / freed(id) in
+## the building entry code. The fade's extra points and the cut-away toggle are reachable for other lanes as
+## colony_view.levels_view.fade (see game/tall_fade.gd).
+
+const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
+const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
+const LL = preload("res://game/art/levels_ladder.gd")
+const P = preload("res://game/art/palette.gd")
+const TallFade = preload("res://game/tall_fade.gd")
+const TPX := Defs.TILE_PX
+
+var view                      # game/colony_view.gd
+var art                       # ArtSet
+var atlas                     # LevelsAtlas (shared through art.levels)
+var fade                      # game/tall_fade.gd (child of the view)
+var shade: ShadowLayer        # the one shadow CanvasItem (child of the view's shadow layer)
+var fx: FxLayer               # dust puffs (child of the view: above the y-sorted world)
+var _lv := {}                 # building id -> entry, every building drawn with an "lv/" sprite
+var scaffolds := 0            # scaffolds up now (tests, bench)
+var puffs_made := 0           # dust puffs started (tests)
+
+func _init(p_view = null) -> void:
+	view = p_view
+	art = p_view.art if p_view != null else null
+	if art != null:
+		if art.levels == null:
+			art.levels = LevelsAtlas.new(art)
+		atlas = art.levels
+	fade = TallFade.new()
+	fade.name = "TallFade"
+	fx = FxLayer.new()
+	fx.name = "LevelsFx"
+	shade = ShadowLayer.new()
+	shade.name = "LevelShadows"
+	if p_view != null:
+		p_view.add_child(fade)
+		p_view.add_child(fx)
+
+func attach(p_shadows: Node2D) -> void:
+	if shade.get_parent() != null:
+		shade.get_parent().remove_child(shade)
+	if p_shadows != null:
+		p_shadows.add_child(shade)
+
+## A new game / load: every record goes (the sprites are freed by the view).
+func reset() -> void:
+	_lv.clear()
+	shade.recs.clear()
+	shade.dirty = true
+	fx.puffs.clear()
+	fade.clear()
+	scaffolds = 0
+
+## Before the building pass: adopt finished level sprites, start the next build (never blocks).
+func begin() -> void:
+	if atlas != null:
+		atlas.pump()
+
+## After the building pass: the shadow record (only if something changed), the dust and the fade.
+func end(delta: float) -> void:
+	if shade.dirty:
+		shade.rebuild()
+	fx.tick(delta)
+	if view != null:
+		fade.update(delta, _lv, view)
+
+## Tests / tools: build every level sprite asked for so far, now.
+func flush() -> void:
+	if atlas != null:
+		atlas.flush()
+
+## The level a finished building with levels stands at (-1 = no levels / not finished: nothing to track).
+static func level_of(b: Dictionary) -> int:
+	if not bool(b.get("done", false)) or not Levels.has_levels(String(b.kind)):
+		return -1
+	return Levels.lv(b)
+
+## The sprite for a finished building with levels, or "" when its plain building/<kind> art is right (levels 0-1,
+## the homes and storage family kinds up to L2). A level not built yet shows the nearest lower level ready.
+func key(b: Dictionary) -> String:
+	var l := level_of(b)
+	if l < 0 or atlas == null:
+		return ""
+	var kind := String(b.kind)
+	var fam := Levels.family(kind)
+	if not LevelsAtlas.wanted(fam, l, kind).begins_with("lv/"):
+		return ""
+	return atlas.resolve(fam, l, kind)
+
+## The colony view made entry e for b (key chosen, sprite under ysort). old_lk / was_up: the replaced entry's level
+## and whether it carried a scaffold (an upgrade just finished: dust).
+func made(b: Dictionary, e: Dictionary, old_lk: int, was_up: bool, foot: Vector2) -> void:
+	e.lk = level_of(b)
+	e.wt = ""
+	e.sc = null
+	e.cut = null
+	var k := String(e.key)
+	if e.lk >= 0 and atlas != null:
+		var want := LevelsAtlas.wanted(Levels.family(String(b.kind)), int(e.lk), String(b.kind))
+		if want != k and want.begins_with("lv/") and not atlas.failed.has(want):
+			e.wt = want
+	if k.begins_with("lv/") and e.s != null:
+		_lv[int(b.id)] = e
+		var o: Vector2i = art.origin(k)
+		e.oy = o.y
+		e.dp = int(b.h) * TPX
+		e.tall = int(atlas.tall.get(k, 0))
+		shade.put(int(b.id), foot, int(b.w), int(b.h), o.y)
+	else:
+		_lv.erase(int(b.id))
+		shade.drop(int(b.id))
+	if was_up and e.lk != old_lk and e.lk >= 0:
+		fx.puff(foot, int(b.w) * TPX)
+		puffs_made += 1
+
+## Every frame for a finished building with levels (e.lk >= 0): stale when its level changed or the level sprite
+## it waited for is ready.
+func stale(b: Dictionary, e: Dictionary) -> bool:
+	if Levels.lv(b) != int(e.lk):
+		return true
+	return e.wt != "" and art.has(e.wt)
+
+## Every frame for a finished building with levels, after its sprite is placed at foot: shadow moves (only when the
+## foot moved), the scaffold while it upgrades.
+func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
+	if _lv.has(int(b.id)):
+		shade.move(int(b.id), foot)
+	var up := b.has("up")
+	if up and e.s != null:
+		if e.sc == null:
+			_scaffold_on(b, e)
+		_scaffold_step(b, e)
+	elif e.sc != null:
+		_scaffold_off(e)
+
+## The view freed building id's sprite (its scaffold went with it as a child).
+func freed(id: int) -> void:
+	var e = _lv.get(id)
+	if e != null and e.get("sc") != null:
+		scaffolds -= 1
+	_lv.erase(id)
+	shade.drop(id)
+	fade.forget(id)
+
+# --- Scaffold --------------------------------------------------------------------------------------------------------
+
+func _target_name(b: Dictionary) -> String:
+	var kind := String(b.kind)
+	return LevelsAtlas.wanted(Levels.family(kind), int(b.up), kind)
+
+func _scaffold_on(b: Dictionary, e: Dictionary) -> void:
+	var sc := Scaffold.new()
+	sc.name = "Scaffold"
+	sc.w = int(b.w) * TPX
+	sc.d = int(b.h) * TPX
+	sc.crane = int(b.up) >= 4
+	var want := _target_name(b)
+	if want.begins_with("lv/") and atlas != null:
+		atlas.request(want)      # prefetch: the new level's sprite is ready by the time the step finishes
+	sc.want = want
+	sc.th = _target_h(b, want)
+	e.s.add_child(sc)
+	e.sc = sc
+	scaffolds += 1
+
+func _scaffold_off(e: Dictionary) -> void:
+	if is_instance_valid(e.sc):
+		e.sc.queue_free()
+	e.sc = null
+	scaffolds -= 1
+
+## How tall the scaffold stands: the target sprite's height once it is built, else the current one's plus a storey.
+func _target_h(b: Dictionary, want: String) -> int:
+	if art.has(want):
+		return art.origin(want).y - 2
+	var cur := art.origin(String(view._bld[b.id].key)).y if view != null and view._bld.has(b.id) else 64
+	return maxi(cur + 18, 48)
+
+func _scaffold_step(b: Dictionary, e: Dictionary) -> void:
+	var sc: Scaffold = e.sc
+	if sc.want != "" and not sc.sized and art.has(sc.want):
+		sc.th = art.origin(sc.want).y - 2
+		sc.sized = true
+		sc.queue_redraw()
+	var need: int = maxi(1, Levels.step_work(String(b.kind), int(b.up))) * 100
+	var lifts := int(clampf(float(b.get("up_prog", 0)) / float(need), 0.0, 1.0) * float(sc.th) / Scaffold.LIFT)
+	if lifts != sc.lifts:
+		sc.lifts = lifts
+		sc.queue_redraw()
+
+# --- Picking ---------------------------------------------------------------------------------------------------------
+
+## The building drawn at p (colony view local px) by an alpha test on its level sprite's CPU image, front-most (largest
+## foot y) first; 0 = none. For a click on a tower's upper body (the ground tile pick stays first: game/main.gd).
+func pick(p: Vector2) -> int:
+	var best := 0
+	var best_y := -INF
+	for id in _lv:
+		var e: Dictionary = _lv[id]
+		if e.s == null or not is_instance_valid(e.s) or not e.s.visible:
+			continue
+		var k := String(e.key)
+		var im: Image = art.images.get(k)
+		if im == null:
+			continue
+		var foot: Vector2 = e.s.position
+		var local := p - foot + Vector2(art.origin(k))
+		var xi := int(floor(local.x))
+		var yi := int(floor(local.y))
+		if xi < 0 or yi < 0 or xi >= im.get_width() or yi >= im.get_height():
+			continue
+		if e.get("cut") != null and yi < int(e.cut):
+			continue           # cut away: the upper body is not drawn
+		if im.get_pixel(xi, yi).a > 0.5 and foot.y > best_y:
+			best_y = foot.y
+			best = int(id)
+	return best
+
+## Buildings with a level sprite (tests, bench).
+func count() -> int:
+	return _lv.size()
+
+# --- Inner nodes -----------------------------------------------------------------------------------------------------
+
+## All level shadows: one CanvasItem. recs[id] = [foot, w px, d px, L]; rebuild() clips each hexagon by the bigger
+## ones already kept (CPU, only when dirty) so overlaps stay one SHADOW deep.
+class ShadowLayer extends Node2D:
+	var recs := {}
+	var dirty := false
+	var polys: Array = []         # PackedVector2Array pieces drawn
+	var rebuilds := 0             # times re-recorded (tests: never per frame)
+
+	func put(id: int, foot: Vector2, w_t: int, h_t: int, height: int) -> void:
+		var lpx := clampf(0.3 * float(height), 10.0, 110.0)
+		recs[id] = [foot, w_t * TPX, h_t * TPX, roundf(lpx)]
+		dirty = true
+
+	func move(id: int, foot: Vector2) -> void:
+		var r = recs.get(id)
+		if r != null and r[0] != foot:
+			r[0] = foot
+			dirty = true
+
+	func drop(id: int) -> void:
+		if recs.erase(id):
+			dirty = true
+
+	static func hexagon(foot: Vector2, w: int, d: int, lpx: float) -> PackedVector2Array:
+		var l := foot.x - w * 0.5
+		var r := foot.x + w * 0.5
+		var t := foot.y - d + 1.0
+		var btm := foot.y + 1.0
+		var dy := roundf(lpx / 3.0)
+		return PackedVector2Array([Vector2(l, t), Vector2(r, t), Vector2(r + lpx, t + dy), Vector2(r + lpx, btm + dy),
+				Vector2(l + lpx, btm + dy), Vector2(l, btm)])
+
+	func rebuild() -> void:
+		dirty = false
+		rebuilds += 1
+		polys.clear()
+		var ids := recs.keys()
+		ids.sort_custom(func(a, b): return recs[a][3] > recs[b][3] or (recs[a][3] == recs[b][3] and a < b))
+		var kept: Array = []      # [hexagon, bounds]
+		for id in ids:
+			var r: Array = recs[id]
+			var hx := hexagon(r[0], r[1], r[2], r[3])
+			var bb := Rect2(hx[0], Vector2.ZERO)
+			for v in hx:
+				bb = bb.expand(v)
+			var pieces: Array = [hx]
+			for k in kept:
+				if not bb.intersects(k[1]):
+					continue
+				var inside := true
+				for v in k[0]:
+					if not Geometry2D.is_point_in_polygon(v, hx):
+						inside = false
+						break
+				if inside:
+					continue      # a smaller shadow wholly inside this one: clipping would leave a hole
+				var next: Array = []
+				for pc in pieces:
+					next.append_array(Geometry2D.clip_polygons(pc, k[0]))
+				pieces = next
+				if pieces.is_empty():
+					break
+			polys.append_array(pieces)
+			kept.append([hx, bb])
+		queue_redraw()
+
+	func _draw() -> void:
+		for pc in polys:
+			if pc.size() >= 3:
+				draw_colored_polygon(pc, P.SHADOW)
+
+## Scaffold over an upgrading building (child of its sprite, foot = 0, 0): poles across the lot front up to the
+## target height, planks up to the step's progress, netting above, a tower crane from L4 up. Redrawn only when a
+## lift is planked or the target sprite arrives.
+class Scaffold extends Node2D:
+	const LIFT := 12
+	const BAY := 16
+	var w := 96                   # lot width px
+	var d := 96                   # lot depth px
+	var th := 64                  # target height above the foot (art px)
+	var lifts := 0                # lifts planked so far
+	var crane := false
+	var want := ""
+	var sized := false
+
+	func _draw() -> void:
+		var x0 := -w / 2 - 2
+		var x1 := w / 2 + 2
+		var top := -th
+		var planked := -lifts * LIFT
+		# netting on the bays not planked yet (translucent: the old building shows through)
+		if planked > top:
+			draw_rect(Rect2(x0, top, x1 - x0, planked - top), Color(P.CLOTH_TEAL[2], 0.30))
+			for y in range(top + 3, planked, 6):
+				draw_rect(Rect2(x0, y, x1 - x0, 1), Color(P.CLOTH_TEAL[3], 0.35))
+		# planks, one per lift, from the ground up to the progress
+		for i in range(1, lifts + 1):
+			var y := -i * LIFT
+			draw_rect(Rect2(x0 - 1, y + 3, x1 - x0 + 2, 1), Color(P.INK, 0.35))
+			draw_rect(Rect2(x0 - 1, y, x1 - x0 + 2, 3), P.WOOD[3])
+			draw_rect(Rect2(x0 - 1, y, x1 - x0 + 2, 1), P.WOOD[4])
+		# ledgers (thin tubes) on every lift above the planks
+		for y in range(-(lifts + 1) * LIFT, top, -LIFT):
+			draw_rect(Rect2(x0, y, x1 - x0, 1), P.METAL[2])
+		# braces in every other bay, below the planked height
+		var bx := x0
+		var bay_i := 0
+		while bx + BAY <= x1:
+			if bay_i % 2 == 0 and lifts > 0:
+				draw_line(Vector2(bx + 1, 0), Vector2(bx + BAY, planked), P.METAL[1], 1.0)
+			bx += BAY
+			bay_i += 1
+		# poles
+		var x := x0
+		while x <= x1:
+			draw_rect(Rect2(x, top - 2, 2, th + 2), P.METAL[1])
+			draw_rect(Rect2(x, top - 2, 1, th + 2), P.METAL[3])
+			x += BAY
+		if crane:
+			_crane(x1 + 6, top)
+
+	func _crane(mx: int, top: int) -> void:
+		var mh := -top + 30                         # mast height above the foot
+		var my := -mh
+		draw_rect(Rect2(mx - 4, -5, 13, 6), P.CONCRETE[2])          # ballast block
+		draw_rect(Rect2(mx - 4, -5, 13, 1), P.CONCRETE[4])
+		draw_rect(Rect2(mx, my, 1, mh), P.BRASS[1])                 # mast rails
+		draw_rect(Rect2(mx + 5, my, 1, mh), P.BRASS[1])
+		for y in range(my, 0, 6):                                   # lattice
+			draw_line(Vector2(mx, y), Vector2(mx + 5, y + 6), P.BRASS[2], 1.0)
+			draw_rect(Rect2(mx, y, 6, 1), P.BRASS[2])
+		var jl := mx - w - 10                                       # jib: over the building
+		var jr := mx + 22                                           # counter-jib
+		draw_rect(Rect2(jl, my - 1, jr - jl, 3), P.BRASS[2])
+		draw_rect(Rect2(jl, my - 1, jr - jl, 1), P.BRASS[3])
+		for x in range(jl, jr, 6):
+			draw_line(Vector2(x, my + 1), Vector2(x + 3, my - 1), P.BRASS[1], 1.0)
+		draw_rect(Rect2(mx + 1, my - 9, 4, 8), P.BRASS[2])            # apex
+		draw_line(Vector2(mx + 3, my - 9), Vector2(jl, my - 1), P.METAL[2], 1.0)
+		draw_line(Vector2(mx + 3, my - 9), Vector2(jr, my - 1), P.METAL[2], 1.0)
+		draw_rect(Rect2(jr - 8, my + 2, 8, 6), P.CONCRETE[1])         # counterweight
+		draw_rect(Rect2(mx - 6, my + 2, 6, 5), P.BRASS[3])            # cab
+		draw_rect(Rect2(mx - 5, my + 3, 3, 2), P.METAL[4])
+		var tx := (jl + mx) / 2                                     # trolley, hook, a beam on the hook
+		draw_rect(Rect2(tx - 2, my + 2, 5, 2), P.METAL[1])
+		var hy := mini(top + 18, -12)
+		draw_rect(Rect2(tx, my + 4, 1, hy - my - 4), P.METAL[1])
+		draw_rect(Rect2(tx - 9, hy, 19, 3), P.WOOD[2])
+		draw_rect(Rect2(tx - 9, hy, 19, 1), P.WOOD[3])
+
+## Dust puffs (a level just finished): drawn above the world for about 0.7 s, then nothing (no redraw while idle).
+class FxLayer extends Node2D:
+	const LIFE := 0.7
+	var puffs: Array = []         # [foot, width px, age s]
+
+	func puff(foot: Vector2, w: int) -> void:
+		puffs.append([foot, w, 0.0])
+		queue_redraw()
+
+	func tick(delta: float) -> void:
+		if puffs.is_empty():
+			return
+		for p in puffs:
+			p[2] += delta
+		puffs = puffs.filter(func(p): return p[2] < LIFE)
+		queue_redraw()
+
+	func _draw() -> void:
+		for p in puffs:
+			var foot: Vector2 = p[0]
+			var w: int = p[1]
+			var t: float = p[2] / LIFE
+			var a := 0.85 * (1.0 - t)
+			var n := 6 + w / 16
+			for i in n:
+				var u := (float(i) + 0.5) / float(n)
+				var c := foot + Vector2((u - 0.5) * (w + 12) * (1.0 + 0.3 * t), -2.0 - 10.0 * t * (0.6 + 0.4 * sin(i * 2.3)))
+				var r := int(3.0 + 6.0 * t + float(i % 3))
+				var col := Color(P.GRAVEL[3] if i % 2 == 0 else P.DIRT[3], a)
+				draw_rect(Rect2(c.x - r, c.y - r + 1, r * 2, r * 2 - 2).abs(), col)
+				draw_rect(Rect2(c.x - r + 1, c.y - r, r * 2 - 2, r * 2).abs(), col)
