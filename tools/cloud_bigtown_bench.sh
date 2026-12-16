@@ -2,7 +2,8 @@
 # Lane fs-perf: big-town tick cost + night-skip wall time (tools/bigtown_bench.gd), base vs head on ONE runner (relative
 # numbers only). BASE_SHA (default 1460a848, lane/v022-int's friends-server candidate) is checked out in a side worktree
 # and gets this commit's bench script; sizes BT_SIZES (default "150 300 500" colonists, BT_PLAYERS colonies, default 4)
-# run alternately base / head BT_RUNS times (default 2). BT_PROF=1 adds one profiled head run per size (BT prof lines).
+# run alternately base / head BT_RUNS times (default 2). BT_PROF=1 adds one profiled run per size for each side in
+# BT_PROF_SIDES (default "base head"; BT prof lines).
 # Prints "AB size=N side=base|head run=i" then the BT lines; ends with "BT hashes" (base and head must match per size)
 # and "script errors: N".
 # cloudtest --committed --fetch-depth 0 --timeout 60 --setup "<godot setup>" -- "bash tools/cloud_bigtown_bench.sh"
@@ -26,10 +27,10 @@ for n in $SIZES; do
 		done
 	done
 	if [ "${BT_PROF:-0}" = 1 ]; then
-		for side in base head; do
+		for side in ${BT_PROF_SIDES:-base head}; do
 			P=.; [ "$side" = base ] && P=/tmp/base
 			echo "PROF size=$n side=$side" | tee -a $LOG
-			BT_POP=$n BT_PROF=1 $G --headless --path $P -s tools/bigtown_bench.gd 2>&1 | grep -E "^BT (prof|day|night|skip)|SCRIPT ERROR" | tee -a $LOG
+			BT_POP=$n BT_PROF=1 $G --headless --path $P -s tools/bigtown_bench.gd 2>&1 | grep -E "^BT (prof|xprof|day|night|skip)|SCRIPT ERROR" | tee -a $LOG
 		done
 	fi
 done
