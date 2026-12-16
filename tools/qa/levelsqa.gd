@@ -658,11 +658,21 @@ func lineup_cut() -> void:
 		rows.append(pw)
 		rows.append(po)
 	var placed: Array = []
-	placed += lay_row(rows[0], ht.x - 38, ht.y - 17)   # works L1
-	placed += lay_row(rows[2], ht.x - 38, ht.y - 12)   # works L2
+	placed += lay_row(rows[0], ht.x - 38, ht.y - 12)   # works L1 (on screen under the top bar at 1280x720)
+	placed += lay_row(rows[2], ht.x - 38, ht.y - 8)    # works L2
 	placed += lay_row(rows[1], ht.x - 38, ht.y + 6)    # the other kinds L1
 	placed += lay_row(rows[3], ht.x - 38, ht.y + 11)   # the other kinds L2
 	print("LEVELSQA lineup placed=%d of %d" % [placed.size(), works.size() * 2 + others.size() * 2])
+	# hook: the +999 goods (place/level's) are spent down to what storage holds, so the STORAGE FULL banner (it
+	# covered the works rows at 1920x1080) is not in the shot
+	var cap: int = c.capacity()
+	var kept_stock = c.stock.duplicate()
+	for _n in 12:
+		if c.stock_total() <= cap / 2:
+			break
+		for r in c.stock.size():
+			c.stock[r] = int(c.stock[r]) / 2
+	print("LEVELSQA lineup stock %d/%d" % [c.stock_total(), cap])
 	await ff(1)
 	for i in 900:
 		if not main.colony_view.levels_view.atlas.busy():
@@ -683,6 +693,7 @@ func lineup_cut() -> void:
 		"each drawn with its own level's sprite", "%d placed; %s" % [placed.size(), ", ".join(bad) if not bad.is_empty() else "all match"])
 	check(l1_lv.is_empty(), w, "L1 buildings", "never a higher level's picture", ", ".join(l1_lv) if not l1_lv.is_empty() else "none")
 	await shot("lineup_l1_l2")
+	c.stock = kept_stock                 # the goods back for the cut-away's towers
 	# The cut-away (U in command mode): the tallest level of four kinds
 	w = "view/cutaway"
 	var tall: Array = []
