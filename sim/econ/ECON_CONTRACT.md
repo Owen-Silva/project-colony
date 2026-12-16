@@ -183,6 +183,28 @@ econ_remove(r: int, n: int) -> int             # take up to n out of storage, re
 econ_add(r: int, n: int) -> int                # put up to n into storage (room permitting), returns added
 ```
 
+v0.2.4 LV-C level hooks (optional: the econ reaches each through `has_method`; `kind` is a Levels / Defs kind,
+`DE.level_kind(si)`, e.g. housing -> "house"; `cell` is a tile key, a 3x3 lot's NW tile once zones are painted):
+
+```
+econ_level_max(kind: String) -> int            # highest level research allows now (0 = even L1 locked; no ladder: 1)
+econ_desirability(cell: int, kind := "house", lv := 1) -> Dictionary   # LevelsGrowth {score, need, block, parts} of
+                                               # the building on cell, else lot_desirability(kind, lv) for an empty lot
+econ_place(kind: String, cell: int, owner_acct: int, lvl := 1) -> int  # founding done: a finished building at lvl
+                                               # (L1 at the lot's road-side corner; L2+ fills the lot); a vacant asset
+                                               # already there is re-let (ab erased, owner changes). Returns the id (0 = none)
+econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void   # expansion posted: scaffolding ("eup" = to)
+econ_upgrade_end(cell: int, done: bool) -> void                   # done: the building is level `to`; else unchanged
+econ_abandon(cell: int, cause: int) -> void    # firm closed / homes empty: dark, no workers, lot stays claimed ("ab")
+econ_demolish(cell: int, cause: int) -> void   # decayed vacant asset: removed, no refund (no money moves)
+econ_beds() -> int                             # beds of finished, not abandoned homes x ECON_SCALE (public + private)
+econ_lot_free(cell: int) -> bool               # zoning: the nine tiles of the lot at cell are open, unbuilt ground
+```
+
+Building keys these write (saved with the building, colony.gd): `eo` (econ owner account; `own` stays the citizens
+household), `eup` (expansion target level; never `up`, which colonists haul for), `ab` (econ day it was abandoned) and
+`abandoned` (true; LevelsGrowth blocks on it). `set_workers` never staffs an `eo` building with colonists.
+
 ## 4. Schedule [model 4.1]
 
 `tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..`DE.SLOTS` - 1 = 0..12); after slot 12, `h += 1`. Flags for the hour being run:
