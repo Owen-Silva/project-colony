@@ -983,7 +983,6 @@ func first_card(stage: String) -> void:
 	layout("first steps " + stage, pan, pan)
 
 func t_roster() -> void:
-func t_roster() -> void:
 	var g = gov()
 	var pg = g.pages.crew
 	var rows := UiApi.crew_rows(s)
