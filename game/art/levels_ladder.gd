@@ -658,9 +658,25 @@ static func _gather_yard(im: Image, kind: String, x: int, y: int, w: int, h: int
 			B._stamp(im, lg)
 		"quarry":
 			var pit := B._lay(im)
-			for k in l - 1:
-				Px.rect(pit, x + k * 3, y + 8 + k * 5, w - k * 6, h - 10 - k * 5, P.GRAVEL[2 - mini(k, 2)])
+			for k in l - 1:                    # stepped benches: a lit lip, a shadowed left wall, chips of rubble
+				var tx := x + k * 3
+				var ty := y + 8 + k * 5
+				var tw := w - k * 6
+				var th := h - 10 - k * 5
+				Px.rect(pit, tx, ty, tw, th, P.GRAVEL[2 - mini(k, 2)])
+				Px.rect(pit, tx, ty, tw, 1, P.STONE[4])
+				Px.rect(pit, tx, ty + 1, 1, th - 1, P.GRAVEL[0])
+				for i in 4:
+					Px.put(pit, tx + 2 + Px.hash3(i, k, seed) % maxi(1, tw - 4), ty + 2 + Px.hash3(i, k, seed + 3) % maxi(1, th - 3), P.STONE[3])
 			B._stamp(im, pit)
+			var dx := x + w - 9                # a timber derrick lifting a block out of the pit
+			Px.line(im, dx - 6, y + h - 6, dx, y - 4, P.WOOD[2])
+			Px.line(im, dx + 5, y + h - 6, dx, y - 4, P.WOOD[1])
+			Px.line(im, dx, y - 4, dx - 16, y + 3, P.WOOD[3])
+			Px.rect(im, dx - 16, y + 3, 1, 12, P.ROPE[1])
+			var lift := B._lay(im)
+			B._box(lift, dx - 20, y + 15, 9, 6, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._stamp(im, lift)
 			for k in 3:
 				var s := B._lay(im)
 				B._box(s, x + 4 + k * 12, y + h - 8, 9, 6, P.STONE[4], P.STONE[3], P.STONE[1])
