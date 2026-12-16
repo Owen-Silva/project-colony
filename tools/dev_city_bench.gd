@@ -295,15 +295,18 @@ func _shot_step(d: float) -> bool:
 	_vf += 1
 	if _vf < 4:
 		return false
-	if _vf != 4 and _vf < 44:
+	if _vf != 4 and _vf != 8 and _vf < 44:
 		return false
 	# Two captures 40 frames apart on the same tree: what differs between them is time-driven (water, fire flicker),
-	# the noise floor the head-vs-base diff is read against.
-	var dir := shots_dir if _vf == 4 else shots_dir + "/again"
+	# the noise floor the head-vs-base diff is read against. Frame 8 ("legacy"): the same frozen scene with the
+	# shadows drawn the old way (one canvas item each), when the tree has colony_view.shadow_batch.
+	var dir := shots_dir if _vf == 4 else (shots_dir + "/legacy" if _vf == 8 else shots_dir + "/again")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var f := "%s/%s_%s.png" % [dir, kase, v[0]]
 	get_root().get_texture().get_image().save_png(f)
 	print("DCB SHOT %s" % f)
+	if "shadow_batch" in main.colony_view and (_vf == 4 or _vf == 8):
+		main.colony_view.shadow_batch = _vf == 8
 	if _vf < 44:
 		return false
 	_vi += 1

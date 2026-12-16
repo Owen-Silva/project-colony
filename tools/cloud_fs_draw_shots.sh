@@ -18,5 +18,9 @@ for C in ${DCB_SHOT_CASES:-town city}; do
 done
 echo "== noise floor: head vs head 40 frames later (time-driven pixels)"
 $G --headless --path . -s tools/fs_draw_diff.gd -- shots/head shots/head/again shots/noise 2>&1 | grep -E "SHOTDIFF|SCRIPT ERROR"
+if [ -d shots/head/legacy ]; then
+	echo "== same frame: head vs head/legacy (shadows one canvas item each)"
+	$G --headless --path . -s tools/fs_draw_diff.gd -- shots/head shots/head/legacy shots/legacy 2>&1 | grep -E "SHOTDIFF|SCRIPT ERROR"
+fi
 echo "== head vs base"
 $G --headless --path . -s tools/fs_draw_diff.gd -- shots/head shots/base shots/diff 2>&1 | grep -E "SHOTDIFF|SCRIPT ERROR"
