@@ -495,11 +495,30 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 		return false
 	var sc := qa.node("DockScroll", dock, false) as ScrollContainer
 	var sv0: int = sc.scroll_vertical if sc != null else -1
+	# Lane fs-int (a): the category strip jumps to the row's group (real click on its chip), then the wheel (one row a
+	# notch) brings the row in. Before, 30 notches of 33 px left Outpost ~1,650 px below the window (smoke10).
+	var cat := String(dock._cat_of.get(kind, ""))
+	var chip: Control = (qa.node("Cat_" + cat, dock, false) as Control) if cat != "" else null
+	if chip != null and chip.is_visible_in_tree():
+		await qa.click(chip)
+		await qa.frames(2)
+		var hd := qa.node("Heading_" + cat, dock, false) as Control
+		var top_ok: bool = hd != null and sc != null and absf(qa.rect_of(hd).position.y - qa.rect_of(sc).position.y) <= float(dock.wheel_step()) + 1.0
+		var at_end: bool = sc != null and sc.scroll_vertical >= int(sc.get_v_scroll_bar().max_value - sc.get_v_scroll_bar().page) - 1
+		check("bm_cat_jump", top_ok or at_end, "chip Cat_%s puts its heading at the top of the list (or the list at its end)" % cat,
+			"heading %s list %s scroll %d -> %d" % [qa.rect_of(hd) if hd != null else "none", qa.rect_of(sc) if sc != null else "none", sv0, sc.scroll_vertical if sc != null else -1])
+	else:
+		note("%s: no visible category chip Cat_%s in Build mode's picker" % [kind, cat])
+	var notches := 0
 	for i in 30:
 		if sc == null or qa.rect_of(sc).encloses(qa.rect_of(row)):
 			break
 		await qa.wheel(qa.center_of(sc), qa.rect_of(row).position.y < qa.rect_of(sc).position.y, 1)
 		await qa.frames(1)
+		notches += 1
+	if sc != null and chip != null:
+		check("bm_row_in_view", qa.rect_of(sc).encloses(qa.rect_of(row)) and notches <= 8,
+			"Row_%s in the list's window after the chip and at most 8 wheel notches" % kind, "%d notches, row %s list %s" % [notches, qa.rect_of(row), qa.rect_of(sc)])
 	if sc == null:
 		note("%s: no DockScroll in Build mode's picker" % kind)
 	elif not qa.rect_of(sc).encloses(qa.rect_of(row)):

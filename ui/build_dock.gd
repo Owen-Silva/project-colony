@@ -61,6 +61,9 @@ var _jobs := {}                      # lane v021-J4: id -> true for the wage-job
 var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 var _modern := {}                    # lane v021-simp-build: id -> true for the v0.2.1 workshop rows (shown from their era)
 var _ports := {}                     # v0.2.3 lane v023-j1: id -> true for the dock / harbour / airport rows (shown from their stage)
+var cat_strip: HFlowContainer        # lane fs-int (a): one chip per category; a click scrolls its heading to the top
+var _cat_chips := {}                 # category -> its chip Label ("Cat_<category>"); hidden while no row of it shows
+var _cat_of := {}                    # id -> its category (the chip of a category hides when none of its rows show)
 
 func _init() -> void:
 	name = "BuildDock"
@@ -88,11 +91,20 @@ func _init() -> void:
 	GameTheme.set_sep(seam, 1)
 	seam.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(seam)
+	# Lane fs-int (a) (qa-1216 Confusing 13): the list is ~2,200 px tall at 1280x720 in a ~260 px window and Outpost /
+	# Dock sat ~60 wheel notches down. A strip of category chips jumps straight to a group (its heading to the top),
+	# and one wheel notch over the list moves about one row (_on_scroll_input), not the engine's page / 8.
+	cat_strip = HFlowContainer.new()
+	cat_strip.name = "CatStrip"
+	cat_strip.add_theme_constant_override(&"h_separation", 5 * GameTheme.ui_scale)   # (set_sep sets "separation": not a flow's)
+	cat_strip.add_theme_constant_override(&"v_separation", 0)
+	col.add_child(cat_strip)
 	scroll = ScrollContainer.new()
 	scroll.name = "DockScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
+	scroll.gui_input.connect(_on_scroll_input)
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -131,7 +143,9 @@ func _build_rows() -> void:
 		h.add_theme_color_override("font_color", HEADING)
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		list.add_child(h)
+		_make_chip(c)
 		for e in by_cat[c]:
+			_cat_of[String(e.id)] = c
 			var r := _make_row(e)
 			r.visible = not _modern.has(String(e.id)) and not _ports.has(String(e.id))   # lane v021-simp-build: workshops wait for their era (refresh); v0.2.3 ports for their stage
 			list.add_child(r)
@@ -158,11 +172,13 @@ func _make_jobs_rows() -> void:
 				h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				list.add_child(h)
 				_jobs_head = h
+				_make_chip(c)
 				at = list.get_child_count()
 			else:
 				at = h.get_index() + 1
 				while at < list.get_child_count() and not String(list.get_child(at).name).begins_with("Heading_"):
 					at += 1
+		_cat_of[String(e.id)] = c
 		var r := _make_row(e)
 		list.add_child(r)
 		list.move_child(r, at)
@@ -322,6 +338,8 @@ func refresh(sim) -> void:
 		_k = GameTheme.ui_scale
 		for id in rows:
 			_restyle(rows[id])
+		cat_strip.add_theme_constant_override(&"h_separation", 5 * _k)
+	_sync_chips()
 
 ## One row's look from its lock / short state: tint, cost line (text and colour), cursor and tooltip.
 func _restate(id: String) -> void:
@@ -429,3 +447,66 @@ func _restyle(r: Control) -> void:
 func show_row(id: String) -> void:
 	if rows.has(id) and scroll.is_inside_tree():
 		scroll.ensure_control_visible(rows[id])
+
+# --- Lane fs-int (a): category chips + one row per wheel notch ---------------------------------------------------
+
+## A category chip in the strip: its name in the heading colour; a left click jumps the list to that group.
+func _make_chip(c: String) -> void:
+	if _cat_chips.has(c):
+		return
+	var l := Label.new()
+	l.name = "Cat_" + c
+	l.text = c
+	GameTheme.set_font(l, 1)
+	l.add_theme_color_override("font_color", HEADING)
+	l.mouse_filter = Control.MOUSE_FILTER_STOP
+	l.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	l.tooltip_text = "Jump to %s" % c
+	l.gui_input.connect(_on_chip_input.bind(c))
+	cat_strip.add_child(l)
+	_cat_chips[c] = l
+
+func _on_chip_input(ev: InputEvent, c: String) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		jump_to(c)
+		accept_event()
+
+## A chip shows while at least one row of its category does (ports before their stage, jobs kinds when jobs are off).
+func _sync_chips() -> void:
+	var any := {}
+	for id in rows:
+		if (rows[id] as Control).visible:
+			any[String(_cat_of.get(id, ""))] = true
+	for c in _cat_chips:
+		var on := any.has(c)
+		if (_cat_chips[c] as Control).visible != on:
+			(_cat_chips[c] as Control).visible = on
+
+## Scroll the list so the heading of category `c` sits at the top of the window (clamped at the end of the list).
+## True when the category has a heading.
+func jump_to(c: String) -> bool:
+	var h := list.get_node_or_null("Heading_" + c) as Control
+	if h == null:
+		return false
+	scroll.scroll_vertical = int(h.position.y)
+	return true
+
+## One wheel notch = about one row (the first shown row's height plus the list's gap; 1 art px of slack).
+func wheel_step() -> int:
+	var k := GameTheme.ui_scale
+	var gap: int = list.get_theme_constant(&"separation")
+	for c in list.get_children():
+		if c is PanelContainer and (c as Control).visible and (c as Control).size.y > 0.0:
+			return int((c as Control).size.y) + gap
+	return 26 * k
+
+func _on_scroll_input(ev: InputEvent) -> void:
+	var mb := ev as InputEventMouseButton
+	if mb == null or not mb.pressed or mb.shift_pressed or mb.ctrl_pressed:
+		return
+	if mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return
+	var f: float = mb.factor if mb.factor > 0.0 else 1.0
+	var d := int(round(float(wheel_step()) * f))
+	scroll.scroll_vertical += -d if mb.button_index == MOUSE_BUTTON_WHEEL_UP else d
+	scroll.accept_event()

@@ -539,3 +539,62 @@ func scene_test_hero_bars_hidden_in_build_mode(t) -> void:
 	_frames(m, 20)
 	t.check(hp.visible and pk.visible, "hero bars not back after leaving (health %s, pack %s)" % [hp.visible, pk.visible])
 	m.queue_free()
+
+## Lane fs-int (a) (qa-1216 Confusing 13): the dock's category chips jump the list to a group (its heading at the top,
+## or the list at its end), one wheel notch moves about one row (not the engine's page / 8), and a chip shows only while
+## a row of its group does. A standalone dock laid out at 1280x720's ~260 px list window (the scene viewport is 64 px).
+func scene_test_dock_category_jump_and_wheel_row(t) -> void:
+	var BuildDock = load("res://ui/build_dock.gd")
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	dock.refresh(s)
+	dock.size = Vector2(dock.get_combined_minimum_size().x, 420)
+	for c in [dock, dock.get_child(0), dock.scroll, dock.list, dock.cat_strip]:
+		(c as Node).notification(Container.NOTIFICATION_SORT_CHILDREN)
+	dock.scroll.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	t.check(dock.cat_strip.get_node_or_null("Cat_Transport") != null, "no Transport chip in the category strip")
+	t.check(dock.scroll.size.y > 0 and dock.list.size.y > dock.scroll.size.y, "list not taller than its window (%s / %s)" % [dock.list.size, dock.scroll.size])
+	# a ports row hides before its stage: with every Transport row hidden the chip hides too
+	var tr_rows: Array = []
+	for id in dock.rows:
+		if String(dock._cat_of.get(id, "")) == "Transport":
+			tr_rows.append(id)
+	t.check(not tr_rows.is_empty(), "no rows recorded under Transport")
+	var vis0 := {}
+	for id in tr_rows:
+		vis0[id] = (dock.rows[id] as Control).visible
+		(dock.rows[id] as Control).visible = false
+	dock._sync_chips()
+	t.check(not (dock._cat_chips["Transport"] as Control).visible, "Transport chip shown with no Transport row shown")
+	for id in tr_rows:
+		(dock.rows[id] as Control).visible = vis0[id]
+	dock._sync_chips()
+	t.check((dock._cat_chips["Transport"] as Control).visible, "Transport chip hidden with its bridge rows shown")
+	for c in [dock.list, dock.scroll]:
+		(c as Node).notification(Container.NOTIFICATION_SORT_CHILDREN)
+	# the jump: a real click on the chip's gui_input
+	var ev := _mouse(MOUSE_BUTTON_LEFT, true, Vector2.ZERO)
+	dock._on_chip_input(ev, "Transport")
+	var h := dock.list.get_node("Heading_Transport") as Control
+	var vb: ScrollBar = dock.scroll.get_v_scroll_bar()
+	var end_v := int(vb.max_value - vb.page)
+	t.check(dock.scroll.scroll_vertical > 0, "chip did not scroll the list (scroll %d)" % dock.scroll.scroll_vertical)
+	t.check(absi(dock.scroll.scroll_vertical - int(h.position.y)) <= 1 or dock.scroll.scroll_vertical >= end_v - 1,
+		"Transport heading not at the top (scroll %d, heading y %.0f, end %d)" % [dock.scroll.scroll_vertical, h.position.y, end_v])
+	# the wheel: one notch = one row (+ the list's gap), both ways
+	var step: int = dock.wheel_step()
+	var row0: Control = null
+	for c in dock.list.get_children():
+		if c is PanelContainer and (c as Control).visible:
+			row0 = c
+			break
+	t.check(row0 != null and step >= int(row0.size.y), "wheel step %d is less than a row (%s)" % [step, row0.size if row0 else "none"])
+	dock.scroll.scroll_vertical = 0
+	var wd := _mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO)
+	dock._on_scroll_input(wd)
+	t.check(dock.scroll.scroll_vertical == step, "one wheel notch down moved %d px, want %d (one row)" % [dock.scroll.scroll_vertical, step])
+	dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true, Vector2.ZERO))
+	t.check(dock.scroll.scroll_vertical == 0, "a notch up did not come back (%d)" % dock.scroll.scroll_vertical)
+	dock.queue_free()
