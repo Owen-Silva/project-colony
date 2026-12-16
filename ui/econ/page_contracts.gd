@@ -45,6 +45,7 @@ var _auto_on := false
 ## [least art px, Label...] of the view being built; _fit_cols widens each column to its longest text.
 var _cols := {}
 const NOTE_INDENT := 8     # art px: a no-bids note starts under the company names of bid rows (ind 6 + gap 2)
+const DAYS_GAP := 6        # art px after the "Days" column, so "Days" and "Reputation" (and a row's days and its bar) never touch
 const REP_BAR_W := 30      # the reputation bar in a bid row (its number sits right of it, under "Reputation")
 var _auto_mode := "cheapest"
 
@@ -335,6 +336,8 @@ func _fit_cols() -> void:
 		for i in range(1, col.size()):
 			w = maxi(w, _text_w(col[i]))
 		ws[key] = w
+	if ws.has("days"):
+		ws["days"] = int(ws.days) + DAYS_GAP
 	if ws.has("rep"):
 		var n: int = maxi(int(ws.get("repn", 0)), int(ws.rep) - REP_BAR_W - 2)
 		ws["repn"] = n
