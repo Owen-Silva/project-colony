@@ -366,6 +366,7 @@ func _ready() -> void:
 	hud_colony.workers_delta.connect(_on_workers_delta)
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
+	hud_colony.place_pressed.connect(_on_panel_place)   # lane simp-a: the red line's "Place dock"
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
@@ -2474,6 +2475,11 @@ func select_building(id: int) -> void:
 	selected_id = id
 	colony_view.selected_id = id
 	hud_colony.show_building(sim, id)
+
+## Lane simp-a: a panel's next-step button ("Place dock") closes the panel and puts that kind in the hand.
+func _on_panel_place(kind: String) -> void:
+	deselect()
+	set_hand(kind)
 
 func deselect() -> void:
 	selected_id = 0

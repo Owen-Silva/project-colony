@@ -132,7 +132,7 @@ func test_outposts_glue_row_locked(t) -> void:
 	t.check(not c.tech.kind_unlocked(Outp.KIND), "kind_unlocked('outpost') before Boatbuilding")
 	t.check(not Contract.is_unlocked(s, Outp.KIND), "the outpost row is unlocked before Boatbuilding")
 	var lt: String = Contract.locked_text(s, Outp.KIND)
-	t.check(lt == "Research Boatbuilding first", "locked text '%s'" % lt)
+	t.check(lt == "Needs the Boatbuilding tech: it lets you travel to other coasts", "locked text '%s'" % lt)
 	c.tech.done["boatbuilding"] = true
 	t.check(c.tech.kind_unlocked(Outp.KIND), "kind_unlocked('outpost') after Boatbuilding")
 	t.check(Contract.is_unlocked(s, Outp.KIND), "the outpost row is still locked after Boatbuilding")

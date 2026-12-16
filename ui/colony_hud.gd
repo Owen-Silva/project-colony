@@ -19,6 +19,7 @@ signal close_pressed
 signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
 signal crew_move(aid: int)           # lane bldg-crew: a crew row's Move (cit_ui opens the Government roster's picker)
 signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody (main toasts it)
+signal place_pressed(kind: String)   # lane simp-a: the red line's next step ("Place dock"): main puts it in the hand
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -134,6 +135,7 @@ var _tip_box: PanelContainer
 var _title: Label
 var _info: Label
 var _alert: Label                  # red line above the info: colonists can't reach this building (simfix4 "unreachable")
+var _alert_fix: Button             # lane simp-a: the red line's next step, "Place dock" (shown with NO_CREW_ROUTE only)
 var _workers_row: HBoxContainer
 var _workers_label: Label
 var _cancel: Button
@@ -1165,6 +1167,12 @@ func _build_panel() -> void:
 	_alert.add_theme_color_override("font_color", ALERT_RED)
 	_alert.visible = false
 	_wrap(_alert)
+	_alert_fix = _button(v, "Place dock")
+	_alert_fix.name = "PlaceDockButton"
+	_alert_fix.tooltip_text = "Put a dock in your hand: place it at home on water that reaches this coast"
+	_alert_fix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_alert_fix.visible = false
+	_alert_fix.pressed.connect(func(): place_pressed.emit("dock"))
 	_info = _label(v, 13)
 	_wrap(_info)
 	_workers_row = HBoxContainer.new()
@@ -1355,6 +1363,9 @@ func show_building(sim, id: int) -> void:
 	if _alert.text != al:
 		_alert.text = al
 		_alert.visible = al != ""
+	var fix := al.contains(NO_CREW_ROUTE)
+	if _alert_fix.visible != fix:
+		_alert_fix.visible = fix
 	# The automation target row drops its output's name (kept in its tooltip) when a line above already names
 	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
 	if auto.out_name.visible and auto.out_name.text != "":
@@ -1546,13 +1557,17 @@ static func _isle_op(c, b: Dictionary) -> int:
 		return 0
 	return op
 
+## Lane simp-a (review item 2): both "can't get here" lines end with the next step, and the panel shows a
+## "Place dock" button under them (keyed on NO_CREW_ROUTE).
+const NO_CREW_ROUTE := "Crews can't get here"
+
 static func _no_crossing_text(c, op: int) -> String:
 	if CrewSail.home_ports(c).is_empty():
-		return "Crews can't get here: build a dock at home with a water route to this coast."
+		return NO_CREW_ROUTE + ": place a dock at home, on water that reaches this coast."
 	var ob = c.building(op)
 	var xg = ob.get("xg") if ob != null else null
 	if xg is Dictionary and xg.has("f"):
-		return "Crews can't get here: no water route from your home dock to this coast."
+		return NO_CREW_ROUTE + ": your home dock has no water route here. Place a dock on water that reaches this coast."
 	return "Crews will sail here from your home dock."
 
 ## v0.2.3 crew boats: the info line on an island claim's panel ("" elsewhere, and while the red line already says

@@ -171,7 +171,17 @@ static func unlock_node(sim, id: String) -> String:
 static func is_unlocked(sim, id: String) -> bool:
 	return unlock_node(sim, id) == ""
 
-## "Research Smelting first" for a locked item, else "".
+## Lane simp-a (simplicity review item 2): a tech whose name doesn't say why a building needs it gets a plain reason
+## (the Outpost is a land camp behind a boat tech). Other locks keep "Research X first".
+const TECH_WHY := {"boatbuilding": "it lets you travel to other coasts"}
+
+## The lock line for a kind behind tech node `node` (shown name `nm`): "Research Smelting first", or the plain reason.
+static func lock_line(node: String, nm: String) -> String:
+	if TECH_WHY.has(node):
+		return "Needs the %s tech: %s" % [nm, TECH_WHY[node]]
+	return "Research %s first" % nm
+
+## "Research Smelting first" (or lock_line's plain reason) for a locked item, else "".
 static func locked_text(sim, id: String) -> String:
 	if Defs.is_transport_kind(id):
 		return transport_locked_text(sim, id)
@@ -180,11 +190,11 @@ static func locked_text(sim, id: String) -> String:
 		return ""
 	for d in (Tech.TRANSPORT_NODES if Defs.BUILDINGS_OUTPOST.has(id) else Tech.NODES):   # v0.2.3: Boatbuilding
 		if d.id == n:
-			return "Research %s first" % d.name
+			return lock_line(n, d.name)
 	for d in Tech.NODES:
 		if d.id == n:
-			return "Research %s first" % d.name
-	return "Research %s first" % n
+			return lock_line(n, d.name)
+	return lock_line(n, n)
 
 # --- Lane v021-simp-build: defences and the v0.2.1 workshops in the Build picker ---------------------------
 ## The Build dock and the E picker show a "Defence" group: the Army -> Defences list (Defs.catalog_army(): walls,
@@ -289,13 +299,13 @@ static func _tech_of(sim):
 	var col = colony(sim) if sim != null else null
 	return col.tech if col != null and ("tech" in col) else null
 
-## "Research Boatbuilding first" for a port whose node is not researched yet, else "".
+## "Needs the Boatbuilding tech: ..." (lock_line) for a port whose node is not researched yet, else "".
 static func transport_locked_text(sim, id: String) -> String:
 	var tech = _tech_of(sim)
 	if tech != null and tech.kind_unlocked(id):
 		return ""
 	var d := _transport_node(id)
-	return "Research %s first" % String(d.get("name", d.get("id", "?")))
+	return lock_line(String(d.get("id", "")), String(d.get("name", d.get("id", "?"))))
 
 ## A port row shows from its stage on: its node is researched or can be researched now (every prerequisite done).
 static func transport_shown(sim, id: String) -> bool:
