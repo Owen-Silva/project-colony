@@ -334,6 +334,7 @@ func tech_pages() -> void:
 	var tabs: Dictionary = ts.stage_tabs
 	check(tabs.keys() == [3, 4, 6, 8] and ts.stage_row.is_visible_in_tree(), w, "open R", "Stage 3/4/6/8 tabs", str(tabs.keys()))
 	check(ts.page == 3 and ts.cards.has("brickmaking"), w, "first page", "stage 3 with Brickmaking", "page %d" % ts.page)
+	names_fit(ts, w)
 	await shot("tech_stage3")
 	var pr := press(tabs.get(4))
 	await settle()
