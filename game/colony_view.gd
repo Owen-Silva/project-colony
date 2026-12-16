@@ -149,6 +149,7 @@ func _init() -> void:
 ## ambient life into `p_ambient_parent` (above the y-sorted world, under this overlay).
 func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> void:
 	ysort = p_ysort
+	ysort.material = CitArt.shared_tunic()   # fs-draw: drawn only by colonists that wear a crest (use_parent_material)
 	shadows = p_shadows
 	ysort.add_child(hero_node)
 	shadows.add_child(_hero_shadow)
@@ -161,6 +162,28 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 	add_child(preload("res://game/vessel_layer.gd").new())   # lane v022-tr-views: boats + planes (reads sim.transport)
 
 ## Drop every pooled sprite (new game / load: sim ids start over).
+func _enter_tree() -> void:
+	RenderingServer.frame_pre_draw.connect(_tunic_sync)
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_tunic_sync):
+		RenderingServer.frame_pre_draw.disconnect(_tunic_sync)
+
+## fs-draw: a crest tunic (game/citizen_view.gd sets tunic_material(crest)) draws through the y-sort's ONE shared
+## tunic material (CitArt.shared_tunic, set on the y-sort in attach) with the ramp as an instance uniform: the same
+## pixels, and crowds of mixed families no longer split the draw batch at every crest change along the y-sort order.
+## Runs just before drawing, after every script has set this frame's materials, so it is never a frame stale.
+func _tunic_sync() -> void:
+	for e in _ags.values():
+		var n = e.n
+		var tm = n.material
+		if tm != e.tm:
+			e.tm = tm
+			var ri: int = CitArt.ramp_of_material(tm)
+			n.use_parent_material = ri >= 0
+			if ri >= 0:
+				n.set_instance_shader_parameter("crest_i", ri)
+
 func reset() -> void:
 	owners_on = false             # v021-ownerflags: a new game / load starts with the Owners view off
 	_ages.clear()                 # v023-art-civ: ages are re-read from the loaded colonies
@@ -622,7 +645,7 @@ func _update_agent(a: Dictionary) -> void:
 	var e: Dictionary = _ags.get(a.id, {})
 	if e.is_empty():
 		e = {"n": _anim("colonist", "idle"), "sh": _shadow("m"), "ico": null, "last": Vector2.INF, "left": a.id % 2 == 0, "still": 0.0,
-			"ls": -1, "an": "", "fa": &"", "fl": false}
+			"ls": -1, "an": "", "fa": &"", "fl": false, "tm": null}
 		ysort.add_child(e.n)
 		_ags[a.id] = e
 	var n: AnimatedSprite2D = e.n
