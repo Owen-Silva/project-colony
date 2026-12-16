@@ -518,12 +518,13 @@ func test_crewsail_failed_crossing_retry_is_cheap(t) -> void:
 	var ob: int = d[3]
 	_serpent(c.world, h, false)
 	c._reach_memo.clear()
+	var sc = load("res://sim/crew_sail.gd")     # untyped: the method is new (the test also parses against base)
 	var has_clear := false
-	for m in CrewSail.get_script_method_list():
+	for m in sc.get_script_method_list():
 		if String(m.name) == "clear_fail_memo":
 			has_clear = true
 	if has_clear:
-		CrewSail.call("clear_fail_memo")
+		sc.call("clear_fail_memo")
 	var cold := _timed_find(c, ob)
 	t.check((cold[0] as Dictionary).is_empty(), "the serpent crossing (over a barge's range) is not found")
 	var xg = c.building(ob).get("xg")
@@ -532,7 +533,7 @@ func test_crewsail_failed_crossing_retry_is_cheap(t) -> void:
 	t.check((warm[0] as Dictionary).is_empty(), "the retry gives the same answer: none")
 	var nomemo := -1
 	if has_clear:
-		CrewSail.call("clear_fail_memo")
+		sc.call("clear_fail_memo")
 		nomemo = int(_timed_find(c, ob)[1])
 	# a land-to-land edit (farmland) leaves the water as it was
 	c.world.tile(h.x + 95, h.y + 10)            # island grass
