@@ -2197,6 +2197,8 @@ func _think_idle(a: Dictionary) -> void:
 		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
 		var ov = b.out
 		var orv = b.out_res
+		if ov == orv:
+			continue                       # lane fs-perf: nothing unreserved, so every sum below is 0 and n 0 never beats best_n 2
 		var tot := 0
 		for r in Defs.RES_COUNT:
 			tot += int(ov[r] - orv[r])
