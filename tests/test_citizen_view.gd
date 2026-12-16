@@ -361,6 +361,9 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 				if String(h.get("what", "")) == "site:%d" % site:
 					hit = h
 	t.check(String(hit.get("text", "")).contains("Why: " + why), "hovering the site reads the reason:\n%s" % hit.get("text", ""))
+	# simp-b (item 13): the map carries only the crest chip at rest; the words are the hover tooltip's
+	t.check(preload("res://game/citizen_view.gd").TAG_WORDS_MAX == 0 and String(hit.get("text", "")).contains("Family %d" % int(p.crest)),
+		"plan words show on hover only (chip at rest): %s" % hit.get("text", ""))
 	# tags redraw only on change: a still frame does not redraw (deselected first: the building panel closing moves
 	# the tag keep-outs, one redraw at the next sync)
 	m.deselect()
