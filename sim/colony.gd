@@ -227,7 +227,7 @@ static var strand_stats := PackedInt64Array([0, 0])   # debug/tests (v0.2.1 Bug 
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
 static var prof := PackedInt64Array([0, 0, 0, 0])
 static var xp := PackedInt64Array()   # TEMP fs-perf profile: [count, usec] pairs, see XP_NAMES
-const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv", "t_carry", "t_worker", "t_capacity", "i_douse_army", "i_supply", "i_build", "i_first", "i_fp2", "i_outputs", "i_haulout", "i_ground", "i_feed", "i_last_fp", "i_wander", "t_pre", "s3_run", "s3_power", "s3_haz", "s3_auto", "col_step", "food_all", "agents_all", "go_ref", "go_rg", "go_nobud"]
+const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv", "t_carry", "t_worker", "t_capacity", "i_douse_army", "i_supply", "i_build", "i_first", "i_fp2", "i_outputs", "i_haulout", "i_ground", "i_feed", "i_last_fp", "i_wander", "t_pre", "s3_run", "s3_power", "s3_haz", "s3_auto", "col_step", "food_all", "agents_all"]
 static func _xa(i: int, t0: int) -> void:
 	xp[i * 2] += 1
 	xp[i * 2 + 1] += Time.get_ticks_usec() - t0   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
@@ -3168,9 +3168,7 @@ func _go(a: Dictionary) -> void:
 				goals[t.t] = true
 			aim = p
 		"shelter":
-			var qr := Time.get_ticks_usec()
 			var b = _refuge(a)
-			if prof_on: _xa(40, qr)
 			if b == null:
 				a.wait = 30
 				return
@@ -3179,9 +3177,7 @@ func _go(a: Dictionary) -> void:
 				a.sh = b.id
 				if _beds_tick == tick:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
-			var qg := Time.get_ticks_usec()
 			goals = _ring_goals(b)
-			if prof_on: _xa(41, qg)
 			aim = center(b)
 		"wupg":                                    # v0.2.1 L11: stand next to the wall piece
 			aim = Defs.key_tile(int(t.b))
@@ -3207,7 +3203,6 @@ func _go(a: Dictionary) -> void:
 					return
 				goals = _tile_goals(aim, true)
 	if _paths_left <= 0:
-		if prof_on and t.k == "shelter": _xa(42, Time.get_ticks_usec())
 		return               # out of path budget this tick: try again next tick
 	if op_count() > 0 and CrewSail.divert(self, a):
 		return               # v0.2.3 crew boats: this leg crosses water (home <-> island claim); CrewSail.tick runs it
