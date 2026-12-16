@@ -228,6 +228,7 @@ func _levels_line(e, host, seed: int) -> String:
 	hist.resize(DE.LEVEL_TOP + 1)
 	var top := 0
 	var on_lot := 0
+	var over_max := 0
 	var fm = e.firms
 	for f in int(fm.n):
 		if int(fm.status[f]) != DE.FS_ACTIVE and int(fm.status[f]) != DE.FS_MOTHBALL:
@@ -237,13 +238,15 @@ func _levels_line(e, host, seed: int) -> String:
 		top = maxi(top, lv)
 		if int(fm.cell[f]) >= 0:
 			on_lot += 1
+		if lv > e.entry._host_lv_max(e, int(fm.kind[f])):
+			over_max += 1
 	var c = host.colony
 	var lots_ab := 0
 	for k in c.lots:
 		if c.lots[k].has("ab"):
 			lots_ab += 1
-	return "seed=%d LEVELS firms_by_level=%s top=%d on_lot=%d placed=%d abandoned=%d demolished=%d empty_now=%d vacant=%d vacated=%d relet=%d razed=%d beds_x=%d money=%d treasury=%d" % [
-		seed, str(Array(hist).slice(1)), top, on_lot, int(c.placed), int(c.abandoned), int(c.demolished), lots_ab,
+	return "seed=%d LEVELS firms_by_level=%s top=%d over_max=%d on_lot=%d placed=%d abandoned=%d demolished=%d empty_now=%d vacant=%d vacated=%d relet=%d razed=%d beds_x=%d money=%d treasury=%d" % [
+		seed, str(Array(hist).slice(1)), top, over_max, on_lot, int(c.placed), int(c.abandoned), int(c.demolished), lots_ab,
 		fm.vacant.size(), int(fm.vacated), int(e.entry.bought), int(fm.razed), int(e.households.beds_x), e.indicator(DE.Ind.MONEY), e.indicator(DE.Ind.TREASURY)]
 
 func _report_profile(hours: PackedInt64Array, slot_max: PackedInt64Array) -> void:
