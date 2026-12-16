@@ -54,7 +54,7 @@ func test_army_arms_id_table_frozen(t) -> void:
 	t.check(a.stock.size() == 105 and a.tot.size() == 35, "stock is 105 ints")
 	t.check(ArmsScr.is_ammo(18) and ArmsScr.is_ammo(22) and not ArmsScr.is_ammo(17) and not ArmsScr.is_ammo(23), "ammo range")
 	t.check(ArmsScr.is_vehicle(23) and ArmsScr.is_vehicle(27) and not ArmsScr.is_vehicle(22), "vehicle range")
-	t.check(ArmsScr.item_name(A.MUSKET) == "MUSKET" and ArmsScr.item_name(28) == "" and ArmsScr.item_name(-1) == "", "names")
+	t.check(ArmsScr.item_name(A.MUSKET) == "MUSKET" and ArmsScr.item_name(ArmsScr.ARMS_COUNT) == "" and ArmsScr.item_name(-1) == "", "names")
 
 # --- stock ------------------------------------------------------------------------------------------------
 
@@ -85,13 +85,13 @@ func test_army_arms_ammo_grade_clamp(t) -> void:
 
 func test_army_arms_bad_ids_rejected(t) -> void:
 	var a = ArmsScr.new()
-	t.check(a.add(-1, 0, 5) == 0 and a.add(28, 0, 5) == 0 and a.add(999, 1, 1) == 0, "bad items")
+	t.check(a.add(-1, 0, 5) == 0 and a.add(ArmsScr.ARMS_COUNT, 0, 5) == 0 and a.add(999, 1, 1) == 0, "bad items")
 	t.check(a.add(A.SPEAR, 3, 5) == 0 and a.add(A.SPEAR, -1, 5) == 0, "bad grades")
 	t.check(a.add(A.SPEAR, 0, 0) == 0 and a.add(A.SPEAR, 0, -4) == 0, "n <= 0")
-	t.check(a.count(-1, 0) == 0 and a.count(28, 0) == 0 and a.count(A.SPEAR, 9) == 0 and a.total(40) == 0, "bad reads = 0")
-	t.check(a.take(28, 0, 1) == 0 and a.take(A.SPEAR, -2, 1) == 0 and a.take_best(-5, 1) == [], "bad takes")
+	t.check(a.count(-1, 0) == 0 and a.count(ArmsScr.ARMS_COUNT, 0) == 0 and a.count(A.SPEAR, 9) == 0 and a.total(40) == 0, "bad reads = 0")
+	t.check(a.take(ArmsScr.ARMS_COUNT, 0, 1) == 0 and a.take(A.SPEAR, -2, 1) == 0 and a.take_best(-5, 1) == [], "bad takes")
 	t.check(a.is_empty() and a.canonical().is_empty(), "still empty")
-	t.check(a.queue_add(-1, 5, 0) == -1 and a.queue_add(28, 5, 0) == -1 and a.queue_size() == 0, "bad queue item")
+	t.check(a.queue_add(-1, 5, 0) == -1 and a.queue_add(ArmsScr.ARMS_COUNT, 5, 0) == -1 and a.queue_size() == 0, "bad queue item")
 	t.check(not a.queue_remove(0) and not a.queue_move(0, 0) and not a.queue_set_keep(-1, 3) and not a.queue_set_count(5, 1), "bad rows")
 	t.check(a.queue_row(3).is_empty() and not a.job_done(-1) and not a.job_done(A.SPEAR), "bad row read / job_done")
 	t.check(a.add(A.SPEAR, 0, ArmsScr.STOCK_MAX + 5) == ArmsScr.STOCK_MAX and a.add(A.SPEAR, 0, 1) == 0, "cell cap")
