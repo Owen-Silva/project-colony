@@ -12,6 +12,19 @@ const Defs = preload("res://sim/defs.gd")
 var networks: Array = []   # {id, members: [ids], poles: [ids], supply, demand, ratio}
 var links: Array = []      # [id_a, id_b] wires: pole-pole and pole-building
 var _net := {}             # building id -> network id
+# fs-perf-3 (derived, never saved or hashed): the graph (networks, links, _net) depends only on which power buildings
+# are finished, where they stand and the wire ranges, so tick_second() rebuilds it only when one of those changed.
+var _cb = null                       # the c.buildings array _cand was listed from (null = list again)
+var _c_ep := -1                      # c._bld_epoch and c.buildings.size() when listed
+var _c_n := -1
+var _cand: Array = []                # every power building (finished or not), building order
+var _g_ok := false                   # the graph below matches _g_ids / _g_lr / _g_rr
+var _g_ids := PackedInt32Array()     # ids of the finished power buildings the graph was built from, building order
+var _g_lr := -1
+var _g_rr := -1
+var _g_nodes: Array = []             # ... those buildings (refresh's `nodes`)
+var _g_fl := PackedByteArray()       # ... 1 pole, 2 generator, 4 consumer
+var _g_by := {}                      # network id -> network
 
 static func is_consumer(b: Dictionary) -> bool:
 	return int(Defs.bdef(b.kind).get("power_use", 0)) > 0
@@ -80,16 +93,55 @@ static func dist_to_foot(p: Vector2i, b: Dictionary) -> int:
 
 ## Rebuilds the graph (networks, links, membership) from the finished buildings. No state change.
 func refresh(c) -> void:
+	_cb = null                 # fs-perf-3: a full rebuild (loads, tests that edit buildings directly)
+	_cands(c)
+	_graph(c, _done_ids())
+	_sum(c)
+
+## fs-perf-3: every power building, finished or not, in building order (listed again when a building is added,
+## finished or removed, or the buildings array is replaced).
+func _cands(c) -> void:
+	var bl: Array = c.buildings
+	if is_same(_cb, bl) and _c_ep == int(c._bld_epoch) and _c_n == bl.size():
+		return
+	_cb = bl
+	_c_ep = int(c._bld_epoch)
+	_c_n = bl.size()
+	_cand.clear()
+	for b in bl:
+		if is_node(b):
+			_cand.append(b)
+	_g_ok = false
+
+## fs-perf-3: ids of the finished power buildings, building order.
+func _done_ids() -> PackedInt32Array:
+	var ids := PackedInt32Array()
+	for b in _cand:
+		if b.done:
+			ids.append(int(b.id))
+	return ids
+
+## The graph from the finished power buildings (`ids`, in building order). Was refresh()'s body.
+func _graph(c, ids: PackedInt32Array) -> void:
 	var nodes: Array = []
-	for b in c.buildings:
-		if b.done and is_node(b):
+	for b in _cand:
+		if b.done:
 			nodes.append(b)
+	_g_ok = true
+	_g_ids = ids
+	_g_lr = link_range(c)
+	_g_rr = reach_range(c)
+	_g_nodes = nodes
+	_g_fl.resize(nodes.size())
+	for i in nodes.size():
+		var nb: Dictionary = nodes[i]
+		_g_fl[i] = (1 if is_pole(nb) else 0) | (2 if is_generator(nb) else 0) | (4 if is_consumer(nb) else 0)
 	var parent: Array = []
 	for i in nodes.size():
 		parent.append(i)
 	links.clear()
-	var lr := link_range(c)
-	var rr := reach_range(c)
+	var lr := _g_lr
+	var rr := _g_rr
 	for i in nodes.size():
 		var a: Dictionary = nodes[i]
 		if not is_pole(a):
@@ -133,7 +185,9 @@ func refresh(c) -> void:
 		for id in members:
 			_net[id] = nid
 		networks.append({"id": nid, "members": members, "poles": poles, "supply": 0, "demand": 0, "ratio": 0})
-	_sum(c)
+	_g_by.clear()
+	for n in networks:
+		_g_by[n.id] = n
 
 static func _find(parent: Array, i: int) -> int:
 	while parent[i] != i:
@@ -141,21 +195,23 @@ static func _find(parent: Array, i: int) -> int:
 	return i
 
 ## Supply/demand/ratio per network from the buildings' current state (view numbers).
+## fs-perf-3: over the graph's finished power buildings (building order) instead of every building: the others
+## are on no network or neither generate nor consume. Same sums.
 func _sum(c) -> void:
-	var by_id := {}
-	for n in networks:
-		by_id[n.id] = n
+	var by_id := _g_by
 	var wind := wind_pct(c)
-	for b in c.buildings:
-		if not b.done:
+	for i in _g_nodes.size():
+		var fl: int = _g_fl[i]
+		if (fl & 6) == 0:
 			continue
+		var b: Dictionary = _g_nodes[i]
 		var nid := net_of(b.id)
 		if nid == 0:
 			continue
 		var n: Dictionary = by_id[nid]
-		if is_generator(b):
+		if (fl & 2) != 0:
 			n.supply += gen_output(c, b, wind)
-		elif is_consumer(b) and wants_power(c, b):
+		elif (fl & 4) != 0 and wants_power(c, b):
 			n.demand += int(Defs.bdef(b.kind).power_use)
 	for n in networks:
 		if n.demand <= 0:
@@ -188,29 +244,40 @@ static func wants_power(c, b: Dictionary) -> bool:
 ## Once a second: rebuild, write `pw` on every power building, burn fuel on networks where a
 ## machine actually ran this second (`running`: building ids with a colonist working a craft
 ## there right now), and return the generator ids that ran (for wear).
+## fs-perf-3: the graph is rebuilt only when the finished power buildings or the wire ranges changed (else the same
+## networks are summed again from zero); the walk is over the finished power buildings in building order.
 func tick_second(c, running: Dictionary) -> Dictionary:
-	refresh(c)
+	_cands(c)
+	var ids := _done_ids()
+	if not _g_ok or ids != _g_ids or link_range(c) != _g_lr or reach_range(c) != _g_rr:
+		_graph(c, ids)
+	else:
+		for n in networks:
+			n.supply = 0
+			n.demand = 0
+			n.ratio = 0
+	_sum(c)
 	var ran_net := {}
 	for id in running:
 		var nid := net_of(id)
 		if nid != 0:
 			ran_net[nid] = true
-	var by_id := {}
-	for n in networks:
-		by_id[n.id] = n
+	var by_id := _g_by
 	var gens_ran := {}
 	var wind := wind_pct(c)
-	for b in c.buildings:
-		if not b.done or not is_node(b) or is_pole(b):
+	for i in _g_nodes.size():
+		var fl: int = _g_fl[i]
+		if (fl & 1) != 0:
 			continue
+		var b: Dictionary = _g_nodes[i]
 		var nid := net_of(b.id)
-		if is_generator(b):
+		if (fl & 2) != 0:
 			var out := gen_output(c, b, wind) if nid != 0 else 0
 			b.pw = out
 			if out > 0 and ran_net.has(nid):
 				gens_ran[b.id] = true
 				if Defs.bdef(b.kind).has("craft"):
 					b.fuel = maxi(0, int(b.get("fuel", 0)) - 1)
-		elif is_consumer(b):
+		elif (fl & 4) != 0:
 			b.pw = int(by_id[nid].ratio) if nid != 0 else 0
 	return gens_ran
