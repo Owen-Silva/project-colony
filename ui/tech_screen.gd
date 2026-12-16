@@ -365,7 +365,7 @@ static func done_line(tech, all: Array, shown: int) -> String:
 		if tech.unlocked(id):
 			continue
 		if tech.available(id):
-			var st := tech.node_stage(id)
+			var st: int = tech.node_stage(id)
 			if st != shown and not open_pages.has(st):
 				open_pages.append(st)
 		else:
