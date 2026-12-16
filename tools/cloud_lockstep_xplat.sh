@@ -117,6 +117,13 @@
 #   fixture_cit_town_11 (end hash 3188597171, pop 37; first diff at tick 55800, 1800 after the charter); army = end
 #   hash 1565576633 at tick 9000; transport town seed 14 (28 cmds, end hash 2046549557); seed-11 survival fixture
 #   unchanged; recorder_match diff=0 on all, script errors 0)
+#   Re-recorded 12-16 on lane/v024-carry 0f995e91 (merge of fs-final c7c4ea4b into v024-simp: the v0.2.4 levels sim
+#   plus fs-econ-3 / fs-perf; both sides had moved the chartered fixtures; runs 20261216-193058-d54430, -193114-b000dd,
+#   -193129-541242, -193144-7fc78a): START=town seed 3 200 min = fixture_town_3 (50866 cmds, end hash 3254363427,
+#   pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 555980020, pop 37), army = end hash
+#   2742235255 at tick 9000, transport town seed 14 (28 cmds, end hash 1396394504; guide.js / GUIDE.md regenerated
+#   byte-identical, guide_test 4 passed); command streams byte-identical, only hashes moved; survival fixture_11
+#   (end hash 2623385310) and pvp on/off re-recorded byte-identical; recorder_match diff=0 on all, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
