@@ -397,9 +397,10 @@ func t_dock_and_place() -> void:
 				await click(srect(ch[0]).get_center())
 				await settle()
 				break
-	sc.ensure_control_visible(hrow)
-	await settle()
-	await click(srect(hrow).get_center())
+	if main.build_kind != "house":   # (the chip already holds it; the row's centre sits on its level strip)
+		sc.ensure_control_visible(hrow)
+		await settle()
+		await click(srect(hrow).get_center())
 	await settle()
 	var sp := await spot("house", c.home + Vector2i(5, 4), "bld")
 	if not check(not sp.is_empty() and main.build_kind == "house", st, "a free house spot on screen with House in hand",
