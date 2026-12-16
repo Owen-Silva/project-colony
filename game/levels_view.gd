@@ -38,6 +38,7 @@ var shade: ShadowLayer        # the one shadow CanvasItem (child of the view's s
 var fx: FxLayer               # dust puffs (child of the view: above the y-sorted world)
 var _lv := {}                 # building id -> entry, every building drawn with an "lv/" sprite
 var scaffolds := 0            # scaffolds up now (tests, bench)
+var _up := {}                 # building id -> its Scaffold (any level, plain or level sprite)
 var puffs_made := 0           # dust puffs started (tests)
 
 func _init(p_view = null) -> void:
@@ -70,6 +71,7 @@ func reset() -> void:
 	shade.dirty = true
 	fx.puffs.clear()
 	fade.clear()
+	_up.clear()
 	scaffolds = 0
 
 ## Before the building pass: adopt finished level sprites, start the next build (never blocks).
@@ -152,13 +154,12 @@ func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 			_scaffold_on(b, e)
 		_scaffold_step(b, e)
 	elif e.sc != null:
-		_scaffold_off(e)
+		_scaffold_off(int(b.id), e)
 
 ## The view freed building id's sprite (its scaffold went with it as a child).
 func freed(id: int) -> void:
-	var e = _lv.get(id)
-	if e != null and e.get("sc") != null:
-		scaffolds -= 1
+	_up.erase(id)
+	scaffolds = _up.size()
 	_lv.erase(id)
 	shade.drop(id)
 	fade.forget(id)
@@ -182,13 +183,15 @@ func _scaffold_on(b: Dictionary, e: Dictionary) -> void:
 	sc.th = _target_h(b, want)
 	e.s.add_child(sc)
 	e.sc = sc
-	scaffolds += 1
+	_up[int(b.id)] = sc
+	scaffolds = _up.size()
 
-func _scaffold_off(e: Dictionary) -> void:
+func _scaffold_off(id: int, e: Dictionary) -> void:
 	if is_instance_valid(e.sc):
 		e.sc.queue_free()
 	e.sc = null
-	scaffolds -= 1
+	_up.erase(id)
+	scaffolds = _up.size()
 
 ## How tall the scaffold stands: the target sprite's height once it is built, else the current one's plus a storey.
 func _target_h(b: Dictionary, want: String) -> int:
