@@ -115,14 +115,36 @@ static func _entry(e) -> String:
 			out += "%s:gap%d/bl%d/roi%d " % [String(DE.SECTORS[si].kind), gp, bl, ro]
 	return out
 
+## Lane fs-econ-4 #4: physical work at the families' (firm) buildings after the charter. busy = workers there on a
+## gather / mill / craft / farm / tend task; prod = the colony's cumulative physical output of the building materials.
+static func _phys(c) -> String:
+	var fb := {}
+	var w := 0
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) != 0 and int(b.workers) > 0:
+			fb[int(b.id)] = String(b.kind)
+			w += int(b.workers)
+	var busy := {}
+	for a in c.agents:
+		var k := String(a.task.get("k", ""))
+		if fb.has(int(a.b)) and ["gather", "mill", "craft", "farm", "tend"].has(k):
+			var kn: String = fb[int(a.b)]
+			busy[kn] = int(busy.get(kn, 0)) + 1
+	var pr := PackedStringArray()
+	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.CLOTH, Defs.Res.FOOD]:
+		pr.append("%s=%d" % [String(Defs.RES_NAMES[r]), int(c.produced[r])])
+	return "firm_bld=%d firm_w=%d busy=%s prod %s pub %s" % [fb.size(), w, str(busy), " ".join(pr),
+		"logs=%d stone=%d planks=%d cut=%d" % [int(c.cit.pub[Defs.Res.LOGS]), int(c.cit.pub[Defs.Res.STONE]),
+		int(c.cit.pub[Defs.Res.PLANKS]), int(c.cit.pub[Defs.Res.CUT_STONE])]]
+
 static func _day_line(s, d: int) -> String:
 	var c = s.colony
 	var e = c.econ
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
-	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s" % [
+	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s\n  phys %s" % [
 		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), str(e.gov.tax), str(e.gov.tax_cls), _crew(c), _labour(e),
-		_goods(e), _firms(e), str(fl), _entry(e)]
+		_goods(e), _firms(e), str(fl), _entry(e), _phys(c)]
 
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
 static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
