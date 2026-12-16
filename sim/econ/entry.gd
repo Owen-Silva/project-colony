@@ -596,7 +596,7 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 	if lv + 1 > _host_lv_max(e, si):
 		return -1
 	var ho = e.host()
-	var cell: int = e.firms.cell[fid]
+	var cell: int = e.firms.site(fid)    # merge-cd: a charter firm grows its family's building
 	if ho == null or cell < 0 or not Levels.has_levels(DE.level_kind(si)) or not ho.has_method("econ_desirability"):
 		return 0
 	var d: Dictionary = ho.econ_desirability(cell, DE.level_kind(si), lv + 1)
@@ -649,8 +649,11 @@ func _exp_scan(e) -> void:
 	for fid in fm.n:
 		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_top[f_kind[fid]]:
 			continue
-		var forced: bool = f_dir[fid] == dir_exp and f_gov[fid] >= ctl_bp
-		if f_age[fid] < DE.QUARTER_DAYS or (not forced and (f_util[fid] < EXP_UTIL_BP or f_prof[fid] <= 0)):
+		# merge-cd: a charter firm in its grace with more workers than its level's posts grows its building whatever
+		# its age, use or profit so far (it still needs the cash, and the lot must allow the level).
+		var over: bool = fm.overstaffed(e.h, fid)
+		var forced: bool = over or (f_dir[fid] == dir_exp and f_gov[fid] >= ctl_bp)
+		if not over and (f_age[fid] < DE.QUARTER_DAYS or (not forced and (f_util[fid] < EXP_UTIL_BP or f_prof[fid] <= 0))):
 			continue
 		var si: int = f_kind[fid]
 		var g: int = s_g[si]
@@ -722,7 +725,7 @@ func _exp_run(e) -> void:
 		var cz: int = DE.Cause.SHORTAGE if m.short_bp[fm.s_g[si]] > EXP_SHORT_BP else DE.Cause.DEMAND_UP
 		if need > 0 and e.bank.lend_to(acct, need, cz) < need:
 			continue
-		var pid: int = e.construction.post(acct, kind_s, fm.cell[fid], e.construction.expansion_hours(kind_s, lv, lv + 1),
+		var pid: int = e.construction.post(acct, kind_s, fm.site(fid), e.construction.expansion_hours(kind_s, lv, lv + 1),
 			e.construction.expansion_materials(kind_s, lv, lv + 1), lv + 1, true)
 		fm.start_project(fid, pid, lv + 1, cz, capex)
 		_left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)

@@ -4164,6 +4164,11 @@ func econ_charter_input() -> Dictionary:
 		var row := {"id": int(b.id), "kind": String(b.kind), "workers": w, "cap": cap, "done": bool(b.done)}
 		if cit != null:
 			row["own"] = int(b.get("own", 0))   # lane charter-handover: the owning household (0 = public)
+			# v0.2.4 merge-cd: the level a family firm may start at (its building's, capped by research; 1 with no
+			# ladder) and the cell its building stands on (econ_building_at finds it there: its own NW tile).
+			var bk := String(b.kind)
+			row["lv"] = clampi(mini(Levels.lv(b), econ_level_max(bk)), 1, 99) if Levels.has_levels(bk) else 1
+			row["cell"] = Defs.tkey(int(b.x), int(b.y))
 		rows.append(row)
 	var reserve := Defs.zeros()
 	for r in Defs.FOOD_EAT_ORDER:
@@ -4342,8 +4347,8 @@ func econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void:
 	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
 		return
 	b.eup = to
-	if owner_acct > 0:
-		b.eo = owner_acct
+	if owner_acct > 0 and int(b.get("own", 0)) == 0:
+		b.eo = owner_acct      # (a citizens family's building, grown by its charter firm, stays the family's: no "eo")
 
 ## The expansion on `cell` ended: done -> the building is its new level (the lot grows if it must); else it stays.
 func econ_upgrade_end(cell: int, done: bool) -> void:

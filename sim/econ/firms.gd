@@ -23,6 +23,7 @@ const MAX_COVER_D := 8               # above 8 days of sales in stock: stop (GLU
 const SERVICE_SLACK_BP := 1000
 const SHORT_HIRE_BP := 300           # sold out and the market is this short: grow faster
 const NEW_FIRM_DAYS := 3
+const GRACE_HOLD_D := 3              # v0.2.4 merge-cd: grace held this much longer while a charter firm's expansion runs
 const NEW_FIRM_RUN_BP := 6000        # a new firm with no sales yet runs at >= 60 % of capacity
 const SHUTDOWN_TOL_BP := 1000        # price below unit cost by more than 10 % ...
 const SHUTDOWN_RUN_BP := 5000        # ... halves the output plan
@@ -140,6 +141,10 @@ var vacated := 0                     # LV-C run stats (not saved; reset on load)
 var razed := 0                       # ... and empty assets pulled down (decayed, or pushed off the vacant list)
 var occ := {}                        # v0.2.4 LV-C: housing fid -> [tenants, days empty] (levels_day; saved when set)
 var _si_house := -1
+# v0.2.4 merge-cd (lead decision b, charter firm level): the citizens charter's family firms. Not saved: econ derives
+# both from its saved cit_hand (grace_sync, at the handover and on load), so they cost no save key and no hash.
+var grace_h := -1                    # econ hour the charter grace ends (-1: none); see in_grace
+var grace := {}                      # charter fid -> [serial, building cell] (cell -1: off the map)
 # The player's orders for a fully state-owned firm (econ_set_state_firm): fid -> [jobs, pay]; jobs -1 = Auto else the
 # posts it keeps, pay 0 = Auto else bp of the class market wage. Sparse and saved only when set, so a game that never
 # uses them hashes and saves exactly as before (and an old save loads as Auto).
@@ -182,6 +187,8 @@ const SUFFIXES := [" & Sons", " Co.", " Works", " Ltd.", " Brothers", " Guild"]
 func reset() -> void:
 	n = 0
 	occ = {}
+	grace_h = -1
+	grace = {}
 	free = PackedInt32Array()
 	for f in _FIELDS:
 		set(f, PackedInt64Array())
@@ -864,8 +871,13 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	for c in DE.WORK_CLS:
 		wts.append(s_cls[si * DE.WORK_CLS + c])
 	var split := F.alloc_largest_remainder(tgt, wts)
+	# v0.2.4 merge-cd: a charter firm in its grace keeps every worker it was handed (no class's posts below its staff),
+	# even above its level's posts; the player's own jobs order still rules.
+	var hold: bool = oj < 0 and e.h < grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY and in_grace(e.h, fid)
 	for c in DE.WORK_CLS:
 		var i := fid * DE.CLS_COUNT + c
+		if hold:
+			split[c] = maxi(split[c], workers_c[i])
 		if split[c] != want_c[i] or absi(wages[c] - wage_c[i]) * 100 > wage_c[i]:
 			want_c[i] = split[c]
 			wage_c[i] = wages[c]
@@ -1364,6 +1376,35 @@ const DIR_FULL_OUTPUT := 2   # produce at full capacity regardless of price (sup
 const DIR_EXPAND := 3        # expand whenever financing allows (hurdle ignored)
 const DIR_PAYOUT := 4        # pay out arg bp of quarterly profit as dividends
 const DIR_IDS := ["none", "jobs", "full_output", "expand", "payout"]
+
+## v0.2.4 merge-cd: is fid a charter firm still in its grace? (No staff shed in _plan; an overstaffed one may grow its
+## building in entry's expansion scan.) The grace runs to grace_h, and on while the firm's own expansion it started is
+## under way, up to GRACE_HOLD_D more days (so an upgrade it began can finish before planning goes back to normal).
+func in_grace(h: int, fid: int) -> bool:
+	if h >= grace_h + (GRACE_HOLD_D * DE.HOURS_PER_DAY if proj[fid] >= 0 else 0):
+		return false
+	var r = grace.get(fid)
+	return r != null and int(r[0]) == serial_of(fid)
+
+## A charter firm in its grace with more workers than its level's posts (it keeps them; its building may grow).
+func overstaffed(h: int, fid: int) -> bool:
+	if h >= grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY or not in_grace(h, fid):
+		return false
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += workers_c[fid * DE.CLS_COUNT + c]
+	return w > jobs_at(kind[fid], level[fid])
+
+## The map cell a firm's building stands on: its own site, else (a charter firm, off the econ's lots) the family
+## building it was handed at the charter; -1 = none. Used to level the building up with the firm (never to abandon,
+## re-let or pull down a family's building: those still read cell[]).
+func site(fid: int) -> int:
+	if cell[fid] >= 0:
+		return cell[fid]
+	var r = grace.get(fid)
+	if r != null and int(r[0]) == serial_of(fid):
+		return int(r[1])
+	return -1
 
 ## Founding serial: unique forever (fids are reused, serials never). Other modules key per-firm memory by it.
 func serial_of(fid: int) -> int:
