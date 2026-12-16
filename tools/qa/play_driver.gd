@@ -74,7 +74,7 @@ var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
 	"continue": "", "prev": "", "save": 1,
 	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1,
-	"v2tour": -1.0, "charter_assist": -1.0}
+	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0}
 # Lane play-1216: --v2tour=<game min> runs tools/qa/play_v02x.gd's late tour (army, outpost, dock, letters) at that
 # minute when no charter came first (after a charter it runs on econ day 1 anyway); --charter_assist=<game min>: if no
 # Town Hall stands by then, ASSIST unlocks Civics and tops the store (and the public share) up to the hall's cost, so
@@ -1176,6 +1176,13 @@ func _workers(id: int, n: int) -> bool:
 			crew_why = String(BldgCrewScript.add_pick(main.sim, id).get("why", ""))
 		await qa.click(btn)
 		if not await qa.until(func(): return int(b.workers) != w0, 1.0):
+			if btn.name == "CrewAdd" and crew_why == "":
+				# Add crew accepted (a crew member was picked) but the count did not move in 1 s: once per kind.
+				if not got.has("crewslow_" + b.kind):
+					got["crewslow_" + b.kind] = true
+					await _shot_anomaly("workers", "Add crew on %s accepted but workers stayed %d after 1 s (want %d, idle %d)" % [
+						b.kind, w0, n, main.sim.colony.idle_count()], "LOW")
+				break
 			if crew_why != "":
 				# Add crew refused with a toast (e.g. no free works crew): log once per kind + reason, not every visit.
 				if not got.has("crewwhy_%s_%s" % [b.kind, crew_why]):

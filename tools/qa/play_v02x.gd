@@ -374,7 +374,15 @@ func _retry_locked() -> void:
 		return
 	retry_next = qa.game_min() + 5.0
 	for k in retry.keys():
-		if _why_locked(k) == "":
+		var why := _why_locked(k)
+		if why != "" and why != "locked (tech)" and float(d.cfg.get("build_assist", -1.0)) >= 0.0 \
+				and qa.game_min() >= float(d.cfg.build_assist):
+			_build_assist(k)
+			why = _why_locked(k)
+		if why != String(retry[k]):
+			retry[k] = why
+			note("%s still not buildable at game min %.1f: %s" % [k, qa.game_min(), why] if why != "" else "%s unlocked" % k)
+		if why == "":
 			retry.erase(k)
 			note("%s now buildable at game min %.1f: trying it" % [k, qa.game_min()])
 			await qa.esc_clear()
@@ -384,11 +392,28 @@ func _retry_locked() -> void:
 				await _dock()
 			return
 
+## --build_assist=<game min>: after Boatbuilding, top the store up to an outpost's / dock's cost (logged ASSIST), so
+## the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
+func _build_assist(kind: String) -> void:
+	var c = _main().sim.colony
+	var cz = c.get("cit")
+	var cost: Array = Defs.bdef(kind).cost
+	var gave := []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))
+		var need: int = int(cost[r]) + 5 - have
+		if int(cost[r]) > 0 and need > 0:
+			c.stock[r] = int(c.stock[r]) + need
+			if cz != null:
+				cz.pub[r] = int(cz.pub[r]) + need
+			gave.append("%s +%d" % [Defs.RES_NAMES[r], need])
+	qa.say("ASSIST", "build_assist at %.1f for %s: gave %s" % [qa.game_min(), kind, gave])
+
 func _outpost() -> void:
 	var why := _why_locked("outpost")
 	if why != "":
 		note("outpost not tried: %s" % why)
-		retry["outpost"] = true
+		retry["outpost"] = why
 		return
 	var sp := _spot("outpost", 12, 60)
 	if sp.x < 0:
@@ -402,7 +427,7 @@ func _dock() -> void:
 	var why := _why_locked("dock")
 	if why != "":
 		note("dock not tried: %s" % why)
-		retry["dock"] = true
+		retry["dock"] = why
 		return
 	var sp := _spot("dock", 3, 50)
 	if sp.x < 0:
