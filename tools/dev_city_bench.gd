@@ -306,14 +306,14 @@ func _shot_step(d: float) -> bool:
 		return false
 	# Two captures 40 frames apart on the same tree: what differs between them is time-driven (water, fire flicker),
 	# the noise floor the head-vs-base diff is read against. Frame 8 ("legacy"): the same frozen scene with the
-	# shadows drawn the old way (one canvas item each), when the tree has colony_view.shadow_batch.
+	# objects drawn the old way (one canvas item per row / per chunk's decor), when object_layer splits them.
 	var dir := shots_dir if _vf == 4 else (shots_dir + "/legacy" if _vf == 8 else shots_dir + "/again")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var f := "%s/%s_%s.png" % [dir, kase, v[0]]
 	get_root().get_texture().get_image().save_png(f)
 	print("DCB SHOT %s" % f)
-	if "shadow_batch" in main.colony_view and (_vf == 4 or _vf == 8):
-		main.colony_view.shadow_batch = _vf == 8
+	if _vf == 4 or _vf == 8:
+		_obj_whole(_vf == 4)
 	if _vf < 44:
 		return false
 	_vi += 1
@@ -330,6 +330,17 @@ func _shot_freeze() -> void:
 		var h = main.get(k)
 		if h is CanvasItem or h is CanvasLayer:
 			h.visible = false
+
+## fs-draw shots: every live object row and decor list drawn as one piece (whole = true, the old path) or split.
+func _obj_whole(whole: bool) -> void:
+	for k in main.objects._live:
+		var e: Dictionary = main.objects._live[k]
+		var all: Array = [e.decor]
+		all.append_array(e.rows.get_children())
+		for it in all:
+			if "span" in it:
+				it.span = INF if whole else 256.0
+				it.items = it.items
 
 ## main.prof (usec per section, summed) + the shadow batch's _draw time, for DCB PROF.
 func _prof_now() -> Dictionary:

@@ -31,6 +31,53 @@ const ROW_FOOT := 26            # px below a tile row's top where its objects st
 
 class Items extends Node2D:
 	## One recorded batch of atlas draws: [src Rect2, dst Rect2, data Color] triples.
+	## fs-draw: the list draws through child pieces, each a consecutive run of it that stays inside one span px
+	## strip (rows: across, by the draw's centre x; decor: down, by its centre y), so the renderer culls the
+	## pieces off screen instead of walking a whole chunk's draws. Pieces sit at this node's origin, use its
+	## material and draw the runs in list order, one after another: the same draws in the same order.
+	var span := 256.0             # px per piece (INF = one piece: the old single-item draw, for same-frame shots)
+	var tex: Texture2D
+	var axis := 0                   # 0 = split across (a y-sorted row), 1 = split down (a chunk's flat decor)
+	var _pieces: Array = []
+	var items: Array = []:
+		set(v):
+			items = v
+			_split()
+	func _split() -> void:
+		var used := 0
+		var run: Array = []
+		var key := 0
+		for it in items:
+			var d: Rect2 = it[1]
+			var c: float = d.position.y + d.size.y * 0.5 if axis == 1 else d.position.x + d.size.x * 0.5
+			var k := floori(c / span)
+			if not run.is_empty() and k != key:
+				_piece(used, run)
+				used += 1
+				run = []
+			key = k
+			run.append(it)
+		if not run.is_empty():
+			_piece(used, run)
+			used += 1
+		for i in range(used, _pieces.size()):
+			var p: Piece = _pieces[i]
+			if not p.items.is_empty():
+				p.items = []
+				p.queue_redraw()
+	func _piece(i: int, run: Array) -> void:
+		if i == _pieces.size():
+			var p := Piece.new()
+			p.tex = tex
+			p.use_parent_material = true
+			add_child(p)
+			_pieces.append(p)
+		var q: Piece = _pieces[i]
+		q.tex = tex
+		q.items = run
+		q.queue_redraw()
+
+class Piece extends Node2D:
 	var tex: Texture2D
 	var items: Array = []
 	func _draw() -> void:
@@ -216,6 +263,7 @@ func _take_decor() -> Items:
 	var decor: Items = _pool_decor.pop_back() if not _pool_decor.is_empty() else null
 	if decor == null:
 		decor = Items.new()
+		decor.axis = 1
 		decor.tex = atlas
 		decor.use_parent_material = true
 		add_child(decor)
