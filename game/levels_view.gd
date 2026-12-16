@@ -388,7 +388,9 @@ class Scaffold extends Node2D:
 		draw_line(Vector2(mx + 3, my - 9), Vector2(jr, my - 1), P.METAL[2], 1.0)
 		draw_rect(Rect2(jr - 8, my + 2, 8, 6), P.CONCRETE[1])         # counterweight
 		draw_rect(Rect2(mx - 6, my + 2, 6, 5), P.BRASS[3])            # cab
-		draw_rect(Rect2(mx - 5, my + 3, 3, 2), P.METAL[4])
+		draw_rect(Rect2(mx - 5, my + 3, 3, 2), P.LIT)                 # the operator's lit cab window
+		draw_rect(Rect2(mx + 2, my - 11, 2, 2), P.BEACON)             # aviation beacons (KEYED: they glow at night)
+		draw_rect(Rect2(jl, my - 3, 2, 2), P.BEACON)
 		var tx := (jl + mx) / 2                                     # trolley, hook, a beam on the hook
 		draw_rect(Rect2(tx - 2, my + 2, 5, 2), P.METAL[1])
 		var hy := mini(top + 18, -12)
