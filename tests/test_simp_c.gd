@@ -198,3 +198,38 @@ func scene_test_simp_c_port_row_waits_for_two_docks(t) -> void:
 	row.show_building(s, 13)
 	t.check(not row.visible, "a rival's dock: no row")
 	_free(row)
+
+# --- item 7: the Players panel's PC buttons say what they do -----------------------------------------------------
+
+const P1210C = preload("res://tests/test_polish_1210c.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
+const Contract = preload("res://ui/contract.gd")
+
+## The host's guest row: "Move to a new PC" (the joiner's "Moving to a new PC?" words; the old PC stops) and
+## "Add another PC" (was "Link another PC"; both PCs keep playing). Nothing is pressed for real.
+func scene_test_simp_c_players_pc_names(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var sv := P1210C._viewport(t, Vector2i(1280, 720))
+	var s = P1210C.FakeHost.new()
+	s.list = [P1210C._p(0, "Hosty", -1, true, true), P1210C._p(1, "Alice", 52)]
+	var p = PlayersPanel.new()
+	sv.add_child(p)
+	P1210C._scale(p)
+	p.open(s)
+	P1210C._layout(p.root)
+	var mv: Button = p.buttons.get("move_1")
+	var ln: Button = p.buttons.get("link_1")
+	t.check(mv != null and mv.text == "Move to a new PC", "move button says Move to a new PC: %s" % (mv.text if mv else "none"))
+	t.check(ln != null and ln.text == "Add another PC", "link button says Add another PC: %s" % (ln.text if ln else "none"))
+	if mv != null:
+		t.check("can't play it after" in mv.tooltip_text, "move tip says the old PC stops: %s" % mv.tooltip_text)
+	if ln != null:
+		t.check("Both PCs keep playing it" in ln.tooltip_text, "add tip says both PCs keep playing: %s" % ln.tooltip_text)
+	for b: Button in p.root.find_children("*", "Button", true, false):
+		t.check(not ("Link another PC" in b.text) and not ("Move to new PC" in b.text), "old wording gone: %s" % b.text)
+	t.check(s.calls.is_empty(), "nothing pressed: %s" % [s.calls])
+	p.close()
+	Contract.unbind_net()
+	Contract.me_override = -1
+	PlayersPanel.removed_pids.clear()
+	P1210C._done(sv, keep)
