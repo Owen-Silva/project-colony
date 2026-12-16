@@ -100,7 +100,8 @@ func test_army_atlas_vehicles(t) -> void:
 		t.check(AA.baked_from(k) == "vehicles:" + kind, "%s baked from %s" % [kind, AA.baked_from(k)])
 	for s in AA.SPRITES:
 		var u: Dictionary = Defs.UNITS[s]
-		if int(u.get("flags", 0)) & Defs.F_VEHICLE:
+		# navy/air N1 rows (38..44) are F_VEHICLE with placeholder cells until N4 draws them
+		if int(u.get("flags", 0)) & Defs.F_VEHICLE and s < Defs.KIND_COUNT_V021:
 			t.check(AA.is_vehicle(s), "F_VEHICLE row %s draws as a vehicle" % u.id)
 		if AA.is_vehicle(s):
 			t.check(AV.KINDS.has(u.id), "vehicle sprite %s has a recipe" % u.id)

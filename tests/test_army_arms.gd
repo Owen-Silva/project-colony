@@ -45,13 +45,13 @@ static func _no_floats(v) -> bool:
 # --- id table ---------------------------------------------------------------------------------------------
 
 func test_army_arms_id_table_frozen(t) -> void:
-	t.check(ArmsScr.ARMS_COUNT == 28 and ArmsScr.GRADES == 3 and A.size() == 28, "28 ids x 3 grades")
+	t.check(ArmsScr.ARMS_COUNT == 35 and ArmsScr.GRADES == 3 and A.size() == 35, "35 ids x 3 grades (navy/air N1 appended 28..34)")
 	t.check(A.SPEAR == 0 and A.CROSSBOW == 5 and A.MUSKET == 6 and A.MORTAR == 11, "era 0 / era 1 ids")
 	t.check(A.ASSAULT_RIFLE == 12 and A.LANDMINE == 17, "era 2 ids")
 	t.check(A.ARROWS == 18 and A.SHOT == 19 and A.SHELLS == 20 and A.CARTRIDGES == 21 and A.ROCKETS == 22, "ammo ids")
 	t.check(A.ARMORED_CAR == 23 and A.APC == 24 and A.LIGHT_TANK == 25 and A.HEAVY_TANK == 26 and A.SP_ARTILLERY == 27, "vehicle ids")
 	var a = ArmsScr.new()
-	t.check(a.stock.size() == 84 and a.tot.size() == 28, "stock is 84 ints")
+	t.check(a.stock.size() == 105 and a.tot.size() == 35, "stock is 105 ints")
 	t.check(ArmsScr.is_ammo(18) and ArmsScr.is_ammo(22) and not ArmsScr.is_ammo(17) and not ArmsScr.is_ammo(23), "ammo range")
 	t.check(ArmsScr.is_vehicle(23) and ArmsScr.is_vehicle(27) and not ArmsScr.is_vehicle(22), "vehicle range")
 	t.check(ArmsScr.item_name(A.MUSKET) == "MUSKET" and ArmsScr.item_name(28) == "" and ArmsScr.item_name(-1) == "", "names")

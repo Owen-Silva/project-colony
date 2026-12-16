@@ -104,7 +104,7 @@ func test_modern_rows_and_crafts(t) -> void:
 			t.check(typeof(row.out) == TYPE_INT and typeof(row.arms) == TYPE_BOOL and typeof(row.n) == TYPE_INT
 				and typeof(row.ticks) == TYPE_INT and typeof(row.tech) == TYPE_STRING, "%s recipe types" % kind)
 			if row.arms:
-				t.check(int(row.out) >= 0 and int(row.out) < ArmsS.ARMS_COUNT and ArmsS.ARMS_COUNT == 28, "%s arms out %d" % [kind, row.out])
+				t.check(int(row.out) >= 0 and int(row.out) < ArmsS.ARMS_COUNT and ArmsS.ARMS_COUNT == 35, "%s arms out %d" % [kind, row.out])
 			else:
 				t.check(int(row.out) >= 0 and int(row.out) < Defs.RES_COUNT, "%s res out %d" % [kind, row.out])
 			t.check(int(row.n) > 0 and int(row.ticks) > 0, "%s n/ticks" % kind)

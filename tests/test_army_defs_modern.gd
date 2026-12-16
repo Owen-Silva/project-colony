@@ -102,14 +102,14 @@ func test_army_defs_modern_old_rows_unchanged(t) -> void:
 
 func test_army_defs_modern_classes_and_flags(t) -> void:
 	t.check(AD.Cls.ARMOR == 9 and AD.Cls.ARTY == 10 and AD.Cls.AT == 11, "ARMOR/ARTY/AT = 9/10/11")
-	t.check(AD.CLS_COUNT == 12 and AD.Cls.size() == 12 and AD.CLS_NAMES.size() == 12, "12 classes")
+	t.check(AD.CLS_COUNT == 14 and AD.Cls.size() == 14 and AD.CLS_NAMES.size() == 14, "14 classes (navy/air N1 appended SHIP, PLANE)")
 	var nf := [AD.F_SPLASH, AD.F_INDIRECT, AD.F_VEHICLE, AD.F_CREW, AD.F_REPAIR, AD.F_AA]
 	t.check(nf == [512, 1024, 2048, 4096, 8192, 16384], "new flag bits %s" % [nf])
 	var seen := 0
 	for f: int in nf + [AD.F_RANGED, AD.F_NO_ROUT, AD.F_BIG, AD.F_FIXED, AD.F_FINISHER, AD.F_BREACHER, AD.F_LEADER, AD.F_CHARGE, AD.F_HEALER, AD.F_WHEELS]:
 		t.check(f > 0 and (f & (f - 1)) == 0 and (seen & f) == 0, "flag %d is a fresh single bit" % f)
 		seen |= f
-	t.check(AD.ARMS_COUNT == 28 and AD.Arm.size() == 28, "28 arms ids")
+	t.check(AD.ARMS_COUNT == 35 and AD.Arm.size() == 35, "35 arms ids (navy/air N1 appended 28..34)")
 	t.check(AD.Arm.SPEAR == 0 and AD.Arm.CROSSBOW == 5 and AD.Arm.MUSKET == 6 and AD.Arm.MORTAR == 11
 		and AD.Arm.ASSAULT_RIFLE == 12 and AD.Arm.LANDMINE == 17 and AD.Arm.ARROWS == 18 and AD.Arm.ROCKETS == 22
 		and AD.Arm.ARMORED_CAR == 23 and AD.Arm.SP_ARTILLERY == 27, "arms ids match army-modern 3.2")
@@ -118,7 +118,7 @@ func test_army_defs_modern_classes_and_flags(t) -> void:
 	t.check(AD.qual_bp(AD.QUAL_DMG, 2) == 1000 and AD.qual_bp(AD.QUAL_HIT, 9) == 600 and AD.qual_bp(AD.QUAL_HIT, -1) == 0, "qual_bp clamps")
 
 func test_army_defs_modern_rows(t) -> void:
-	t.check(AD.UNITS.size() == AD.KIND_COUNT and AD.KIND_COUNT == 38, "UNITS %d == KIND_COUNT %d == 38" % [AD.UNITS.size(), AD.KIND_COUNT])
+	t.check(AD.UNITS.size() == AD.KIND_COUNT and AD.KIND_COUNT == 45, "UNITS %d == KIND_COUNT %d == 45" % [AD.UNITS.size(), AD.KIND_COUNT])
 	var ids := {}
 	for k in AD.UNITS.size():
 		var r: Dictionary = AD.UNITS[k]
@@ -130,22 +130,22 @@ func test_army_defs_modern_rows(t) -> void:
 		var kit: Array = r.get("kit", [])
 		t.check(kit.size() <= AD.KIT_MAX, "%s kit size %d <= 3" % [id, kit.size()])
 		for a in kit:
-			t.check(typeof(a) == TYPE_INT and int(a) >= 0 and int(a) < AD.ARMS_COUNT, "%s kit id %s < 28" % [id, a])
+			t.check(typeof(a) == TYPE_INT and int(a) >= 0 and int(a) < AD.ARMS_COUNT, "%s kit id %s < ARMS_COUNT" % [id, a])
 		var era := AD.era_of(k)
 		t.check(era >= 0 and era < AD.ERA_COUNT, "%s era %d" % [id, era])
 		var fl := int(r.flags)
 		var mover := int(r.get("mover", 0))
-		t.check(mover >= AD.Mover.FOOT and mover <= AD.Mover.TRACKED, "%s mover %d" % [id, mover])
+		t.check(mover >= AD.Mover.FOOT and mover <= AD.Mover.FLY, "%s mover %d" % [id, mover])
 		# F_CREW means crew > 0; the bandit technical has 2 crew but no F_CREW (army-modern 4 table: no bail-out)
 		t.check(((fl & AD.F_CREW) != 0) == (int(r.get("crew", 0)) > 0) or id == "bandit_technical", "%s F_CREW iff crew" % id)
 		t.check(((fl & AD.F_SPLASH) != 0) == (int(r.get("splash", 0)) > 0), "%s F_SPLASH iff splash" % id)
 		t.check(int(r.get("splash", 0)) * AD.SUB / 10 <= AD.SPLASH_R_MAX, "%s splash radius <= 2 tiles" % id)
-		t.check(((fl & AD.F_VEHICLE) != 0) == (mover != AD.Mover.FOOT), "%s F_VEHICLE iff wheeled/tracked" % id)
-		if (fl & AD.F_VEHICLE) != 0:
+		t.check(((fl & AD.F_VEHICLE) != 0) == (mover != AD.Mover.FOOT), "%s F_VEHICLE iff not on foot" % id)
+		if (fl & AD.F_VEHICLE) != 0 and k < AD.KIND_COUNT_V021:   # navy/air rows are SHIP/PLANE (test_navy_defs)
 			t.check((fl & AD.F_BIG) != 0 and (int(r.cls) == AD.Cls.ARMOR or int(r.cls) == AD.Cls.ARTY), "%s vehicle is big armour/arty" % id)
 		if (fl & AD.F_INDIRECT) != 0:
 			t.check((fl & AD.F_RANGED) != 0 and int(r.cls) == AD.Cls.ARTY, "%s indirect is ranged artillery" % id)
-		if k >= AD.KIND_COUNT_V020:
+		if k >= AD.KIND_COUNT_V020 and k < AD.KIND_COUNT_V021:
 			t.check(KITS.has(id) or id.begins_with("bandit_"), "%s is a planned row" % id)
 	for id: String in KITS:
 		var k := AD.kind_index(id)
@@ -158,18 +158,19 @@ func test_army_defs_modern_rows(t) -> void:
 	t.check(int(AD.UNITS[AD.kind_index("engineer")].flags) == AD.F_REPAIR and int(AD.UNITS[AD.kind_index("rocket_soldier")].cls) == AD.Cls.AT, "engineer, rocket soldier")
 
 func test_army_defs_modern_counter_12(t) -> void:
-	t.check(AD.COUNTER.size() == 12, "12 counter rows")
+	# the 12 x 12 land block; navy/air N1 widened the table to CLS_COUNT (test_navy_defs checks the new cells)
+	t.check(AD.COUNTER.size() == AD.CLS_COUNT, "counter rows == CLS_COUNT")
 	var bad := 0
 	for a in 12:
-		t.check((AD.COUNTER[a] as Array).size() == 12, "counter row %d has 12 cells" % a)
+		t.check((AD.COUNTER[a] as Array).size() == AD.CLS_COUNT, "counter row %d has CLS_COUNT cells" % a)
 		for d in 12:
 			var raw := int(AD.COUNTER[a][d])
 			var want: int = NEW_COLS[a][d - 9] if a < 9 and d >= 9 else (NEW_ROWS[a - 9][d] if a >= 9 else OLD_COUNTER[a][d])
-			if raw < AD.COUNTER_MIN or raw > AD.COUNTER_MAX or raw != want or AD.counter(a, d) != raw or Combat.CTR[a * 12 + d] != raw:
+			if raw < AD.COUNTER_MIN or raw > AD.COUNTER_MAX or raw != want or AD.counter(a, d) != raw or Combat.CTR[a * AD.CLS_COUNT + d] != raw:
 				bad += 1
 				t.check(false, "counter %s vs %s = %d (want %d, 60..180)" % [AD.CLS_NAMES[a], AD.CLS_NAMES[d], raw, want])
 	t.check(bad == 0, "%d counter cells wrong" % bad)
-	t.check(Combat.CTR.size() == 144, "flat CTR is 12 x 12")
+	t.check(Combat.CTR.size() == AD.CLS_COUNT * AD.CLS_COUNT, "flat CTR is CLS_COUNT x CLS_COUNT")
 
 ## army-modern 4 "Do the numbers obey": the floor (35 %) and the cap (30 % of max hp) hold for every pair with a
 ## new row on either side, also at Superior quality; no one-shots.
@@ -179,6 +180,9 @@ func test_army_defs_modern_damage_floor_cap(t) -> void:
 	for ka in AD.UNITS.size():
 		for kd in AD.UNITS.size():
 			if ka < AD.KIND_COUNT_V020 and kd < AD.KIND_COUNT_V020:
+				continue
+			# navy/air N1 rows never fight before N3 balances them (two have no gun at all)
+			if ka >= AD.KIND_COUNT_V021 or kd >= AD.KIND_COUNT_V021:
 				continue
 			var ra: Dictionary = AD.UNITS[ka]
 			var rd: Dictionary = AD.UNITS[kd]
