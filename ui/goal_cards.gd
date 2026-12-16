@@ -368,8 +368,8 @@ func _build_check(g, c) -> void:
 # ---- simp-b: the first steps after the charter ----
 
 ## The steps after the charter as [text, done] rows from the colony's own state; [] before the charter and from
-## FIRST_DAYS economy days on. Tax: any tax rate changed since the charter (government tax_q, or a rate off its
-## start). Crew: someone on the works crew (citizens worlds only; other worlds have no crew). Market: goods sold
+## FIRST_DAYS economy days on. Tax: a tax rate set since the charter (government tax_q; the balanced start is not a
+## set). Crew: someone on the works crew (citizens worlds only; other worlds have no crew). Market: goods sold
 ## for the town's money (today, yesterday or the sales average): the currency at work.
 static func first_steps(c) -> Array:
 	if c == null or not Charter.chartered(c):
@@ -379,11 +379,9 @@ static func first_steps(c) -> Array:
 		return []
 	var cit: bool = Charter.citizens_world(c)
 	var gov = e.gov
+	# fs-fix-ui 12: done = a rate was set (government.set_tax stamps tax_q), not "a rate differs from TAX_START": the
+	# charter's balanced start (government.balanced_start) raises the income schedule without a set_tax.
 	var tax := int(gov.tax_q) >= 0
-	for i in mini(gov.tax.size(), DE.TAX_START_BP.size()):
-		tax = tax or int(gov.tax[i]) != int(DE.TAX_START_BP[i])
-	for i in mini(gov.tax_cls.size(), DE.TAX_INCOME_CLS_START_BP.size()):
-		tax = tax or int(gov.tax_cls[i]) != int(DE.TAX_INCOME_CLS_START_BP[i])
 	var sold := false
 	var m = e.market
 	for a in [m.sold_d, m.sold_pd, m.sales_ema]:
