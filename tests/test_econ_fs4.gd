@@ -79,6 +79,11 @@ func test_fs4_tax_gap_words(t) -> void:
 		"deficit words: '%s'" % Lv.gap_text("1,240 LZG", -1240000, false))
 	t.check(Lv.gap_text("5 LZG", -5000, true).begins_with("At the rates you set, spending would be 5 LZG"), "pending deficit words")
 	t.check(Lv.gap_text("0 LZG", 0, false) == "" and Lv.gap_text("9 LZG", 9000, true) == "", "no words when taxes cover spending")
+	# with the treasury: a 1,200 LZG/yr gap is 100 LZG a day (12-day year)
+	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 500000).ends_with(" Savings cover about 5 days."), "5 days of savings: '%s'" % Lv.gap_text("1,200 LZG", -1200000, false, 500000))
+	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 3600000).ends_with(" Savings cover about 3 years."), "36 days = 3 years")
+	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 50000).ends_with(" Savings cover less than a day."), "under a day")
+	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 0).ends_with(" The treasury is empty."), "empty treasury")
 
 ## 3. The first entry round runs on charter day: its scan is done at the charter on an estimate of unmet household
 ## demand (entry.charter_unmet), so founding starts in the first hours instead of at the end of day 3.

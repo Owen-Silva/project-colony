@@ -61,6 +61,7 @@ var tax_pending: Label
 var tax_gap: Label
 var bud_bal := 0
 var bud_ok := false
+var bud_cash := 0                  # lane fs-econ-4 #1: the treasury now (the warning says how long it covers the gap)
 
 func build() -> void:
 	_build_budget()
@@ -530,19 +531,35 @@ func tax_gap_y() -> int:
 			d += _tax_dd(String(k), int(lv[k].st.value))
 	return bud_bal + int(roundf(d * DE.YEAR_DAYS))
 
-## The warning's words for a yearly balance (empty when taxes cover spending).
-static func gap_text(money_s: String, bal_y: int, pending: bool) -> String:
+## The treasury now, from an economy snapshot (the state's cash; the charter grant is in it).
+static func cash_of(s: Dictionary) -> int:
+	return int((s.get("gov", {}) as Dictionary).get("cash", (s.get("ind", {}) as Dictionary).get("treasury", 0)))
+
+## The warning's words for a yearly balance (empty when taxes cover spending). With the treasury (cash >= 0) it also
+## says how long the savings cover the gap at that pace (lane fs-econ-4: a new town starts with the charter grant, so
+## a deficit is a runway, not a crisis): days under two years, else whole years.
+static func gap_text(money_s: String, bal_y: int, pending: bool, cash: int = -1) -> String:
 	if bal_y >= 0:
 		return ""
-	return ("At the rates you set, spending would be %s a year more than taxes bring in." if pending
+	var t := ("At the rates you set, spending would be %s a year more than taxes bring in." if pending
 		else "Spending is %s a year more than taxes bring in.") % money_s
+	if cash < 0:
+		return t
+	if cash == 0:
+		return t + " The treasury is empty."
+	var days: int = int(float(cash) * DE.YEAR_DAYS / float(-bal_y))
+	if days < 1:
+		return t + " Savings cover less than a day."
+	if days < 2 * DE.YEAR_DAYS:
+		return t + (" Savings cover about 1 day." if days == 1 else " Savings cover about %d days." % days)
+	return t + " Savings cover about %d years." % (days / DE.YEAR_DAYS)
 
 func _update_tax_gap() -> void:
 	if tax_gap == null:
 		return
 	var pend := not pending_taxes().is_empty()
 	var g := tax_gap_y()
-	var t := gap_text(money(-g), g, pend) if bud_ok else ""
+	var t := gap_text(money(-g), g, pend, bud_cash) if bud_ok else ""
 	tax_gap.text = t
 	tax_gap.visible = t != ""
 	tax_gap.tooltip_text = ("Revenue - spending - interest a year (the Budget strip's Balance: %s)%s. Raise a tax or cut "
@@ -691,6 +708,7 @@ func _update_budget(s: Dictionary) -> void:
 	var pending := days == 0     # no full day closed yet: no yearly rate to show
 	bud_bal = int(b.bal_rate) if b.has("bal_rate") else bal     # the sim's own yearly balance (the Overview's too)
 	bud_ok = not pending and not est
+	bud_cash = cash_of(s)
 	budget_cells.rev.text = "Revenue " + ("-" if pending else money_short(rt))
 	budget_cells.rev.tooltip_text = "Revenue a year:\n" + _lines(rev)
 	budget_cells.spend.text = "Spending " + ("-" if pending else money_short(st))
@@ -699,8 +717,7 @@ func _update_budget(s: Dictionary) -> void:
 	budget_cells.interest.tooltip_text = "Interest on the government's debt, a year (debt x the bank's rate for the state)."
 	budget_cells.balance.text = "Balance " + ("-" if pending else ("+" if bal > 0 else "") + money_short(bal))
 	budget_cells.balance.add_theme_color_override(&"font_color", EUI.MUTED if pending else EUI.trend_color(bal))
-	budget_cells.balance.tooltip_text = "Revenue - spending - interest, a year. Treasury now: %s." % money(int(gov.get("cash",
-		(s.get("ind", {}) as Dictionary).get("treasury", 0))))
+	budget_cells.balance.tooltip_text = "Revenue - spending - interest, a year. Treasury now: %s." % money(bud_cash)
 	budget_cells.debt.text = "Debt " + money_short(debt)
 	budget_cells.debt.tooltip_text = "Government debt: %s." % money(debt)
 	budget_head.tooltip_text = _rate_tip(est, days)

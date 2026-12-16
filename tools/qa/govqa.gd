@@ -1743,7 +1743,8 @@ func e_tax_gap() -> void:
 		return
 	var bal := Ov.budget_balance_y(pg.snap)
 	var days := int(((pg.snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
-	var want: String = pg.gap_text(EUI.money(pg.snap, -bal), bal, false) if days > 0 else ""
+	var cash: int = pg.cash_of(pg.snap)      # the treasury (the warning says how long it covers the gap)
+	var want: String = pg.gap_text(EUI.money(pg.snap, -bal), bal, false, cash) if days > 0 else ""
 	check(String(gap.text) == want and gap.visible == (want != ""), where, "at rest", "sim balance %s a year -> '%s'" % [
 		EUI.money(pg.snap, bal), want], "'%s' visible=%s" % [gap.text, str(gap.visible)])
 	if days <= 0:
@@ -1757,7 +1758,7 @@ func e_tax_gap() -> void:
 		steps += 1
 		await _frames(1)
 	var g: int = pg.tax_gap_y()
-	check(gap.visible and String(gap.text) == pg.gap_text(EUI.money(pg.snap, -g), g, true) and g < 0, where,
+	check(gap.visible and String(gap.text) == pg.gap_text(EUI.money(pg.snap, -g), g, true, pg.cash_of(pg.snap)) and g < 0, where,
 		"Minus x%d (income %s -> %s)" % [steps, EUI.pct(start), EUI.pct(int(r.step.value))],
 		"warning shows the card's gap a year (sim %s + estimate)" % EUI.money(pg.snap, bal), "'%s' g=%d" % [gap.text, g])
 	await shot("levers_tax_gap")
@@ -1785,7 +1786,7 @@ func e_tax_gap() -> void:
 		await _frames(1)
 	await _frames(2)
 	bal = Ov.budget_balance_y(pg.snap)
-	want = pg.gap_text(EUI.money(pg.snap, -bal), bal, false)
+	want = pg.gap_text(EUI.money(pg.snap, -bal), bal, false, pg.cash_of(pg.snap))
 	check(String(gap.text) == want and pg.pending_taxes().is_empty(), where, "back to %s" % EUI.pct(start),
 		"nothing pending, the sim's words again", "'%s' pending=%s" % [gap.text, str(pg.pending_taxes())])
 
