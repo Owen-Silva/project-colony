@@ -115,11 +115,11 @@ func test_panel_red_line_when_unreachable(t) -> void:
 	q["unreach"] = s.tick + 10
 	t.check(ColonyHud.alert_line(s, q) == "Workers can't reach anything to gather", "quarry: '%s'" % ColonyHud.alert_line(s, q))
 	q.done = false
-	t.check(ColonyHud.alert_line(s, q) == "Builders can't reach this site", "site: '%s'" % ColonyHud.alert_line(s, q))
+	t.check(ColonyHud.alert_line(s, q) == "Builders can't reach this site\n" + ColonyHud.UNREACH_STEP, "site: '%s'" % ColonyHud.alert_line(s, q))
 	var st: Dictionary = c._new_building("storage", c.home.x + 9, c.home.y + 6)
 	st.done = true
 	st["unreach"] = s.tick + 10
-	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building", "storage: '%s'" % ColonyHud.alert_line(s, st))
+	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building\n" + ColonyHud.UNREACH_STEP, "storage: '%s'" % ColonyHud.alert_line(s, st))
 	t.check(ColonyHud.no_walk_route_line(c, st) == "", "land-joined storage got a no-route line")
 
 ## polish2 item 5: when the sim's own reach test (Colony._cut_off) says no walk joins the crate to the building,
@@ -133,7 +133,7 @@ func test_panel_red_line_says_no_walking_route(t) -> void:
 	st.done = true
 	st["unreach"] = s.tick + 10
 	t.check(not c._cut_off(int(st.x), int(st.y), Vector2i(int(st.w), int(st.h))), "storage near home starts cut off")
-	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building", "joined: '%s'" % ColonyHud.alert_line(s, st))
+	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building\n" + ColonyHud.UNREACH_STEP, "joined: '%s'" % ColonyHud.alert_line(s, st))
 	# Ring the storage with water (sim terrain): now no walk joins it to the crate.
 	for y in range(int(st.y) - 2, int(st.y) + int(st.h) + 2):
 		for x in range(int(st.x) - 2, int(st.x) + int(st.w) + 2):
@@ -148,10 +148,10 @@ func test_panel_red_line_says_no_walking_route(t) -> void:
 				s.world.set_tile(x, y, Defs.Terrain.DIRT)
 	c._reach_memo.clear()
 	t.check(c._cut_off(int(st.x), int(st.y), Vector2i(int(st.w), int(st.h))), "moated storage is not cut off (sim)")
-	# A home-side building: placement refuses a site with no walk, so the head line alone (no why: it kept the 1280
-	# panel short enough to sit under the minimap).
+	# A home-side building: placement refuses a site with no walk, so no why (it kept the 1280 panel short enough to
+	# sit under the minimap); fs-final: one short next-step line instead.
 	var al := ColonyHud.alert_line(s, st)
-	t.check(al == "Workers can't reach this building", "moated home-side: '%s'" % al)
+	t.check(al == "Workers can't reach this building\nClear a path or build a bridge to it.", "moated home-side: '%s'" % al)
 	# The same moated spot as an outpost (a claim: outposts rule 2 accepts coastal ones with no land route): the why.
 	st.kind = "outpost"
 	al = ColonyHud.alert_line(s, st)

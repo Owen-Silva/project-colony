@@ -1538,10 +1538,18 @@ static func alert_line(sim, b: Dictionary) -> String:
 	if not c.has_method("building_status") or c.building_status(b) != "unreachable":
 		return ""
 	var head := "Builders can't reach this site"
+	var gather: bool = b.done and Defs.bdef(b.kind).has("gather")
 	if b.done:
-		head = "Workers can't reach anything to gather" if Defs.bdef(b.kind).has("gather") else "Workers can't reach this building"
+		head = "Workers can't reach anything to gather" if gather else "Workers can't reach this building"
 	var why := no_walk_route_line(c, b)
-	return head if why == "" else head + "\n" + why
+	if why != "":
+		return head + "\n" + why
+	return head if gather else head + "\n" + UNREACH_STEP
+
+## Lane fs-final (simp-c finding): the home-side red line's next step. True to the sim: Pathfind walks only passable
+## terrain past other buildings (World.passable), so moving what blocks the way or bridging water (bridges.gd clears
+## the flag) gives a way there; a road only speeds walking (Defs.ROAD_SPEED_PCT) and makes no new way.
+const UNREACH_STEP := "Clear a path or build a bridge to it."
 
 ## v0.2.3 polish2 (item 5) + crew boats (lane v023-crewsail): why and what to do, when no walk joins the crate to a
 ## claim building (the sim's own test: Colony._cut_off, the one outpost placement and the home rule use). Outposts
