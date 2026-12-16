@@ -125,6 +125,40 @@ func scene_test_army_screen_recruit_command(t) -> void:
 	t.check(s.colony.mil == null, "the screen did not touch the sim")
 	scr.queue_free()
 
+## simp-a 12: Recruit shows what the colony can field now plus the next era greyed (with what to research), never
+## the far eras; a kit already in the armoury opens its class; the cost line says how many colonists leave work.
+func test_army_recruit_cls_state(t) -> void:
+	var AScr = load("res://ui/army_screen.gd")
+	var B = load("res://sim/army/barracks.gd")
+	var mil: int = B.cls_index("militia")
+	var rif: int = B.cls_index("rifleman")
+	var mg: int = B.cls_index("machine_gunner")
+	t.check(AScr.cls_state(mil, 0, false) == AScr.CLS_OPEN, "era 0: militia open")
+	t.check(AScr.cls_state(rif, 0, false) == AScr.CLS_GREY, "era 0: rifleman (next era) greyed")
+	t.check(AScr.cls_state(mg, 0, false) == AScr.CLS_HIDDEN, "era 0: machine gunner (two eras on) hidden")
+	t.check(AScr.cls_state(rif, 0, true) == AScr.CLS_OPEN, "rifles in the armoury: rifleman open")
+	t.check(AScr.cls_state(mg, 1, false) == AScr.CLS_GREY and AScr.cls_state(rif, 1, false) == AScr.CLS_OPEN,
+		"era 1: rifleman open, machine gunner greyed")
+	t.check(AScr.era_lock(1) == "Research Firearms first", "era 1 lock: %s" % AScr.era_lock(1))
+	t.check(AScr.era_lock(2).begins_with("Research ") and " or " in AScr.era_lock(2), "era 2 lock: %s" % AScr.era_lock(2))
+
+func scene_test_army_screen_recruit_list_and_cost(t) -> void:
+	var r := _with_barracks(SEED)
+	var s = r[0]
+	var scr = _screen(t, s)
+	t.check(_find(scr, "Cls_militia") != null and not _find(scr, "Cls_militia").disabled, "militia listed and open")
+	var rif = _find(scr, "Cls_rifleman")
+	t.check(rif != null and rif.disabled and rif.tooltip_text == "Research Firearms first",
+		"rifleman greyed with what to research: %s" % (rif.tooltip_text if rif != null else "none"))
+	t.check(_find(scr, "Cls_machine_gunner") == null and _find(scr, "Cls_light_tank") == null,
+		"modern units and tanks are not listed on day one")
+	var tk = _find(scr, "TakesText")
+	t.check(tk != null and tk.text == "Recruiting takes 1 colonist off their jobs.", "cost line: %s" % (tk.text if tk != null else "none"))
+	_find(scr, "Plus").pressed.emit()
+	tk = _find(scr, "TakesText")
+	t.check(tk != null and tk.text == "Recruiting takes 2 colonists off their jobs.", "cost line follows the count: %s" % (tk.text if tk != null else "none"))
+	scr.queue_free()
+
 func scene_test_army_screen_roster_and_orders(t) -> void:
 	var r := _with_squad(SEED)
 	var s = r[0]

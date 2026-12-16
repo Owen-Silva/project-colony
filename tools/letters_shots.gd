@@ -1,7 +1,7 @@
 extends SceneTree
 ## Letters UI screenshots (lane letters-ui), each at 1280x720, 1366x768 and 2560x1440 ("<name>_<height>.png"):
 ##   write      the write dialog to Mia with a gift of logs (To, text + counter, gift + amount, travel estimate)
-##   finding    Send pressed: "Finding a road to Mia's colony..." while the road search runs, Send greyed out
+##   finding    Send pressed: "A colonist is walking your letter to Mia's colony: about N min." while the road search runs, Send greyed out
 ##              (a stand-in Job that never finishes, so the state holds for the shot; nothing is sent)
 ##   inbox      the mailbox Inbox: two new letters (one with a gift) above two read ones
 ##   sent       the mailbox Sent tab: on the way, delivered (gift kept in part), lost on the road

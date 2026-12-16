@@ -68,6 +68,9 @@ func attach(p_host, p_session) -> void:
 	sys_lines.keep_clear = hud_rects   # lane letters-int: the lines never cover the goal cards or other HUD panels
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):
 		host.hud.set_letters_button(button)
+	if host != null and host.get("hud") != null and host.hud.has_method(&"add_window"):
+		host.hud.add_window(write_dialog.panel)   # simp-a 7: the Hosting line keeps off the open letter windows
+		host.hud.add_window(mailbox.panel)
 	_seen_version = -1
 	_seen_sim_id = 0
 	set_process(true)

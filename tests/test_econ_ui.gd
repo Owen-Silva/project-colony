@@ -85,6 +85,13 @@ func test_econ_ui_tabs_only_with_content(t) -> void:
 	t.check(EUI.tab_has_content({"officials": {"roles": [], "candidates": [{"name": "A"}]}}, "officials"),
 		"a candidate to hire shows Officials (its Hire button is the only way to the first official)")
 	t.check(not EUI.tab_has_content({}, "business"), "no snapshot: hidden")
+	# lane simp-a: Freight waits for a carrier, a line or a booking; meanwhile the advisor says when it opens.
+	var fr0 := {"chartered": true, "freight": {"shown": true, "companies": [], "lines": [], "open_bookings": 0}}
+	t.check(not EUI.tab_has_content(fr0, "freight") and EUI.freight_later(fr0) == EUI.FREIGHT_LATER, "empty freight: hidden, advisor says when")
+	var fr1 := {"chartered": true, "freight": {"shown": true, "companies": [], "lines": [{"id": 0}], "open_bookings": 0}}
+	t.check(EUI.tab_has_content(fr1, "freight") and EUI.freight_later(fr1) == "", "one line shows Freight")
+	t.check(not EUI.tab_has_content({"chartered": true, "freight": {"shown": false, "lines": [{"id": 0}]}}, "freight"),
+		"freight off in this build: hidden")
 	var s = _screen(t, "boom")
 	s.open(null)
 	for id in EUI.CONTENT_TABS:
@@ -189,11 +196,15 @@ func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	var s = EconScreen.new()
 	t.root.add_child(s)
 	s.open(live)
-	t.check(s.date_label.text.begins_with("Charter year 1, day 4") and not s.date_label.text.contains("Day 14"),
-		"header: one day counter, the charter calendar (v021-simp-econ) (%s)" % s.date_label.text)
-	t.check(s.date_label.tooltip_text.contains("Day 14") and s.date_label.tooltip_text.contains("charter"), "calendar tooltip")
+	t.check(s.date_label.text.begins_with("Day 14") and not s.date_label.text.contains("Charter year"),
+		"header: one day counter, the world's Day N like the top bar (simp-a) (%s)" % s.date_label.text)
+	t.check(s.date_label.tooltip_text.begins_with("Charter year 1, day 4") and s.date_label.tooltip_text.contains("Day 14"),
+		"calendar tooltip: the charter year (%s)" % s.date_label.tooltip_text)
+	var ov = s.pages.overview
+	t.check(ov.people == EUI.people_count(live), "People plaque reads the top bar's count: %d vs %d" % [ov.people,
+		EUI.people_count(live)])
 	t.check(not s.tab_shown("exchange") and s.current == "overview", "a new economy: no Exchange tab yet, opens on Overview")
-	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("not your colonists"), "citizens line")
+	t.check(s.status_label.text == EUI.citizens_note() and s.status_label.text.contains("counts your people"), "citizens line")
 	s.set_status("Rate set.")
 	t.check(s.status_label.text == "Rate set.", "status message replaces the citizens line")
 	s.set_status("")
@@ -247,6 +258,12 @@ func test_econ_ui_advisor_trend_warnings(t) -> void:
 	page.snap = mk.call([200, 400, 400, 700], [1000000, 900000, 900000, 700000], false, [])
 	a = page.advisor_hints(page.snap)
 	t.check(a.size() == 2 and " ".join(a).contains("Treasury down") and " ".join(a).contains("Inflation up"), "both trends shown (%s)" % [a])
+	# lane simp-a: the hidden-Freight line is a third line under two warnings, never pushed out
+	page.snap.chartered = true
+	page.snap.freight = {"shown": true, "companies": [], "lines": [], "open_bookings": 0}
+	a = page.advisor_hints(page.snap)
+	t.check(a.size() == 3 and String(a[2]) == EUI.FREIGHT_LATER and " ".join(a).contains("Treasury down"),
+		"two warnings and the Freight line (%s)" % [a])
 	page.snap = mk.call([300], [500000], false, [])
 	page.snap.stats = {"days": 0, "hist": {}}
 	a = page.advisor_hints(page.snap)
@@ -275,6 +292,76 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 	GameTheme.ui_scale = old
 	s.root.theme = GameTheme.get_theme(old)
 	GameTheme.rescale_tree(s.root)
+	_free(s)
+
+## Lane simp-a: with Freight hidden the Advisor can show a third line; the charts give up that line so the Overview
+## still fits its page at 720p and 1080p (before, the footer line was pushed under the Latest card).
+func scene_test_econ_ui_overview_three_advisor_lines_fit(t) -> void:
+	var s = _screen(t, "crash")
+	s.open(null)
+	var old := GameTheme.ui_scale
+	var snap: Dictionary = Fake.make("crash")
+	snap["chartered"] = true
+	snap["freight"] = {"shown": true, "companies": [], "lines": [], "open_bookings": 0}
+	s.use_fake(snap)
+	var pg = s.pages["overview"]
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var k := GameTheme.scale_for(vp)
+		GameTheme.ui_scale = k
+		s.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(s.root)
+		s.show_page("overview")
+		pg.refresh(snap)
+		var hints: Array = pg.advisor_hints(snap)
+		t.check(hints.size() == 3 and String(hints[2]) == EUI.FREIGHT_LATER and (pg.advice[2] as Label).visible,
+			"%s: crash + hidden Freight shows three Advisor lines (%s)" % [vp, hints])
+		t.check((pg.charts["gdp"].art_size as Vector2i).y == pg.CHART_H_3, "%s: charts give up the third line" % vp)
+		var need: Vector2 = pg.get_combined_minimum_size()
+		var room: Vector2 = EconPage.PAGE_SIZE * k
+		t.check(need.y <= room.y + 0.5, "%s: overview with three Advisor lines needs %s, has %s" % [vp, need, room])
+	snap["freight"] = {"shown": true, "companies": [], "lines": [{"id": 0}], "open_bookings": 0}
+	pg.refresh(snap)
+	t.check((pg.charts["gdp"].art_size as Vector2i).y == pg.CHART_H and not (pg.advice[2] as Label).visible,
+		"Freight open: two lines, full-height charts")
+	GameTheme.ui_scale = old
+	s.root.theme = GameTheme.get_theme(old)
+	GameTheme.rescale_tree(s.root)
+	_free(s)
+
+## Lane simp-b (simplicity review item 4): with fewer than EARLY_DAYS days of history the Overview shows the plain
+## three-line summary (money, work, prices) instead of the nearly empty charts; from EARLY_DAYS days on, the charts.
+func scene_test_econ_ui_overview_early_summary(t) -> void:
+	var s = _screen(t, "crash")
+	s.open(null)
+	var snap: Dictionary = Fake.make("crash")
+	var full: Dictionary = (snap.stats as Dictionary).hist
+	var short := {}
+	for k in full:
+		short[k] = (full[k] as Array).slice(-2)
+	var early: Dictionary = snap.duplicate()
+	early["stats"] = (snap.stats as Dictionary).duplicate()
+	early.stats["hist"] = short
+	s.use_fake(early)
+	var pg = s.pages["overview"]
+	s.show_page("overview")
+	pg.refresh(early)
+	t.check(pg.early_box.visible and not pg.chart_row.visible, "2 days of history: the short summary, no charts")
+	var want: Array = pg.early_text(early, 2)
+	for i in 3:
+		t.check((pg.early_lines[i] as Label).text == String(want[i]), "summary line %d: %s" % [i, want[i]])
+	var tre := int((early.ind as Dictionary).get("treasury", 0))
+	t.check(String(want[0]).contains(pg.money(tre)), "the money line names the treasury (%s)" % pg.money(tre))
+	t.check(String(want[1]).contains("citizens at work") and not String(want[1]).contains("people"),
+		"the work line counts citizens, not a second People number (%s)" % want[1])
+	t.check(String(want[2]).contains("(2 so far)"), "the prices line says when the charts start (%s)" % want[2])
+	var need: Vector2 = pg.get_combined_minimum_size()
+	var room: Vector2 = EconPage.PAGE_SIZE * GameTheme.ui_scale
+	t.check(need.y <= room.y + 0.5 and need.x <= room.x + 0.5, "early overview fits its page (%s in %s)" % [need, room])
+	s.use_fake(snap)
+	pg.refresh(snap)
+	var days: int = pg.hist_days(full)
+	t.check(days >= pg.EARLY_DAYS and pg.chart_row.visible and not pg.early_box.visible,
+		"%d days of history: the charts are back" % days)
 	_free(s)
 
 func test_econ_ui_chart_redraws_only_on_new_data(t) -> void:

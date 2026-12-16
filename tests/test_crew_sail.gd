@@ -127,7 +127,7 @@ func test_crewsail_no_dock_honest_and_not_stuck(t) -> void:
 	t.check(_dry(c), "nobody on water")
 	var b = c.building(ob)
 	t.check(b != null and not bool(b.done), "the site waits (not built)")
-	var want := "Crews can't get here: build a dock at home with a water route to this coast."
+	var want := "Crews can't get here: place a dock at home, on water that reaches this coast."
 	var al := ColonyHud.alert_line(s, b)
 	var info := ColonyHud.crew_sail_line(c, b)
 	t.check(al.ends_with(want) or info == want, "panel says why: red '%s' info '%s'" % [al, info])

@@ -345,6 +345,7 @@ func _signature() -> int:
 					h = _mix(h, int(bd.id) * 2 + int(bool(bd.get("done", false))))
 			h = _mix(h, CA.labour(c))
 			h = _mix(h, CA.population(c))
+			h = _mix(h, _open_mask(c))
 			if c.mil != null:
 				for u in c.mil.sol:
 					h = _mix(h, u * 1009 + CA.train_permille(c, u, t) / 10)
@@ -490,29 +491,40 @@ func _build_recruit() -> void:
 			b.set_pressed_no_signal(int(bars[i]) == _bar)
 			b.pressed.connect(_on_bar.bind(int(bars[i])))
 	_cls = clampi(_cls, 0, B.CLASSES.size() - 1)
+	var era_now := Tech.era_of(c)
+	var ar = CA.arms_of(c)
+	if cls_state(_cls, era_now, _kit_in(ar, _cls)) != CLS_OPEN:
+		_cls = 0                                   # militia: no kit, always open
 	var cg := ButtonGroup.new()
 	for era in ERA_TITLES.size():
 		var cr: HFlowContainer = null
 		for i in B.CLASSES.size():
 			if B.era_of_cls(i) != era or B.is_depot_cls(i):
 				continue
+			var st := cls_state(i, era_now, _kit_in(ar, i))
+			if st == CLS_HIDDEN:
+				continue
 			if cr == null:
-				_head(body, "Class: %s" % ERA_TITLES[era])
+				_head(body, "Class: %s" % ERA_TITLES[era] if era <= era_now else "Next: %s (%s)" %
+					[ERA_TITLES[era], era_lock(era).to_lower()])
 				cr = HFlowContainer.new()
 				cr.name = "Era_%d" % era
 				GameTheme.set_sep(cr, 2)
 				body.add_child(cr)
-			_cls_button(cr, cg, i)
+			_cls_button(cr, cg, i, st)
 	var vr: HFlowContainer = null
 	for i in B.CLASSES.size():
 		if B.is_depot_cls(i):
+			var st := cls_state(i, era_now, _kit_in(ar, i))
+			if st == CLS_HIDDEN:
+				continue
 			if vr == null:
 				_head(body, "Vehicles (built at a Vehicle depot)")
 				vr = HFlowContainer.new()
 				vr.name = "Vehicles"
 				GameTheme.set_sep(vr, 2)
 				body.add_child(vr)
-			_cls_button(vr, cg, i)
+			_cls_button(vr, cg, i, st)
 	var kt := _kit_text(_cls)
 	if kt != "":
 		var kl := _wrap(body, kt, DIM)
@@ -537,6 +549,11 @@ func _build_recruit() -> void:
 	if B.is_depot_cls(_cls) and _depot() < 0:
 		go.tooltip_text = "Build a Vehicle depot first"
 	go.pressed.connect(_on_recruit)
+	var heads := _n * B.crew_of_cls(_cls)
+	var tk := _wrap(body, "Recruiting takes %d colonist%s off their jobs." % [heads, "" if heads == 1 else "s"])
+	tk.name = "TakesText"
+	if _n > room:
+		tk.add_theme_color_override(&"font_color", WARN)
 	_wrap(body, "Workers %d -> %d   Population %d (soldiers still count)   Keeps at least %d workers" %
 		[lab, lab - mini(_n, room) if _n <= room else lab, pop, floor_], DIM if _n <= room else WARN)
 	if _n > room:
@@ -566,17 +583,64 @@ static func cls_title(id: String) -> String:
 		out.append(w.to_upper() if w in ["apc", "sp", "at", "mg"] else w.capitalize())
 	return " ".join(out)
 
-func _cls_button(parent: Control, grp: ButtonGroup, i: int) -> void:
+func _cls_button(parent: Control, grp: ButtonGroup, i: int, st := CLS_OPEN) -> void:
 	var row: Dictionary = B.CLASSES[i]
 	var b := _icon_button(parent, cls_title(String(row.id)), String(row.unit))
 	b.name = "Cls_%s" % row.id
 	b.toggle_mode = true
 	b.button_group = grp
 	var lock := _locked(String(row.get("tech", "")))
+	if lock == "" and st == CLS_GREY:
+		lock = era_lock(B.era_of_cls(i))
 	b.disabled = lock != ""
 	b.tooltip_text = lock if lock != "" else _unit_tip(String(row.unit))
 	b.set_pressed_no_signal(i == _cls)
 	b.pressed.connect(_on_cls.bind(i))
+
+## simp-a 12: the Recruit list shows what the colony can field now and the next step, not every unit up to tanks.
+## A class is open when its era (from the techs, sim/tech.gd era()) is reached or its kit is already in the armoury
+## (bought on the market); the next era's classes show greyed with what to research; later eras stay hidden.
+const CLS_HIDDEN := 0
+const CLS_GREY := 1
+const CLS_OPEN := 2
+
+static func cls_state(ci: int, era_now: int, kit_in: bool) -> int:
+	var e := B.era_of_cls(ci)
+	if e <= era_now or kit_in:
+		return CLS_OPEN
+	return CLS_GREY if e == era_now + 1 else CLS_HIDDEN
+
+## "Research Firearms first" for era 1 (the tech names of Tech.ERA_<n>_NODES, "or" between them).
+static func era_lock(era: int) -> String:
+	var ids: Array = Tech.ERA_1_NODES if era == 1 else Tech.ERA_2_NODES
+	var names := PackedStringArray()
+	for id in ids:
+		var nm := String(id).capitalize()
+		for nd in Tech.NODES:
+			if String(nd.id) == String(id):
+				nm = String(nd.name)
+		names.append(nm)
+	return "Research %s first" % " or ".join(names)
+
+## One of each kit item for class ci is in the armoury `ar` (false for a class with no kit).
+static func _kit_in(ar, ci: int) -> bool:
+	var kit: Array = B.kit_of_cls(ci)
+	if kit.is_empty() or ar == null:
+		return false
+	for item in kit:
+		if int(ar.total(int(item))) < 1:
+			return false
+	return true
+
+## The open / greyed state of every class packed in one int (the signature: a new tech or kit rebuilds the list).
+func _open_mask(c) -> int:
+	var era_now := Tech.era_of(c)
+	var ar = CA.arms_of(c)
+	var h := era_now
+	for i in B.CLASSES.size():
+		h = h * 3 + cls_state(i, era_now, _kit_in(ar, i))
+		h &= 0x3fffffffffff
+	return h
 
 ## My first finished vehicle depot id, -1 none (vehicle classes recruit there).
 func _depot() -> int:

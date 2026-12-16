@@ -94,6 +94,40 @@ func _at(m, bid: int) -> Array:
 	out.sort()
 	return out
 
+## Lane fs-econ (#4): Add crew with nobody free takes one more works crew place (cit_crew) when a family has an idle
+## grown-up. Take those off the queue (so the scene goes on in the world it was written for) and return them.
+func _take_hires(m) -> Array:
+	var out: Array = []
+	var keep: Array = []
+	for q in m.sim._queue:
+		if String(q.get("type", "")) == "cit_crew":
+			out.append(q)
+		else:
+			keep.append(q)
+	m.sim._queue = keep
+	return out
+
+## What Add crew must do with nobody free: hire one more place (toast + cit_crew) or refuse with `why`.
+func _check_add_refused(t, m, toasts: Array, n0: int, why: String, label: String) -> void:
+	var h := BldgCrew.hire_pick(m.sim)
+	var hires := _take_hires(m)
+	if h.is_empty():
+		# lane simp-b (review item 3): nothing to send or hire = Add crew greyed with the reason under it, no press
+		var cr = m.hud_colony.crew
+		var want := BldgCrew.add_refusal(m.sim, int(cr.building_id))
+		var head := "No crew yet" if why == BldgCrew.NO_CREW else "No free crew"
+		t.check(cr.add_button.disabled and cr.add_why.is_visible_in_tree() and cr.add_why.text == want
+			and cr.add_button.tooltip_text == want and want.begins_with(head),
+			"%s: Add crew greyed, reason '%s' (want '%s...')" % [label, cr.add_why.text, head])
+		t.check(toasts.size() == n0 and hires.is_empty(), "%s: greyed, no toast %s, no hire" % [label, str(toasts.slice(n0))])
+	else:
+		t.check(toasts.size() == n0 + 1, "%s: one toast %s" % [label, str(toasts.slice(n0))])
+		var dawn: bool = m.sim.colony.cit.crew_money()
+		var want := (BldgCrew.HIRE_DAWN if dawn else BldgCrew.HIRE) % int(h.slots)
+		t.check(toasts[-1] == want, "%s, idle grown-ups: hire toast '%s' (want '%s')" % [label, toasts[-1], want])
+		t.check(hires.size() == 1 and int(hires[0].slots) == int(h.slots), "%s: one cit_crew sent %s" % [label, str(hires)])
+	t.check(_queued_posts(m).is_empty(), "%s: no cit_post sent" % label)
+
 func _queued_posts(m) -> Array:
 	var out: Array = []
 	for q in m.sim._queue:
@@ -145,8 +179,7 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	# No crew yet: Add says so
 	if UiApi.cit(s).crew_ids().is_empty():
 		_press(h.panel, "CrewAdd")
-		t.check(toasts.size() == 1 and toasts[-1] == BldgCrew.NO_CREW, "no crew: toast '%s'" % str(toasts))
-		t.check(_queued_posts(m).is_empty(), "no crew: nothing sent")
+		_check_add_refused(t, m, toasts, 0, BldgCrew.NO_CREW, "no crew")
 	var crew := _crew(m, 3)
 	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
 	if crew.size() < 3:
@@ -181,12 +214,15 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	# Full: Add says so, sends nothing
 	var n0 := toasts.size()
 	_press(h.panel, "CrewAdd")
-	t.check(toasts.size() == n0 + 1 and toasts[-1].contains("is full"), "full: toast '%s'" % str(toasts.slice(n0)))
+	t.check(toasts.size() == n0 and h.crew.add_button.disabled and h.crew.add_why.text.contains("is full")
+		and h.crew.add_why.text == BldgCrew.add_refusal(s, farm),
+		"full: greyed '%s', no toast %s" % [h.crew.add_why.text, str(toasts.slice(n0))])
 	t.check(_queued_posts(m).is_empty(), "full: nothing sent")
 	# Everyone kept somewhere: Add at the other farm (room) says nobody is free and never moves a pinned person
 	m.select_building(wc)
+	var n1 := toasts.size()
 	_press(h.panel, "CrewAdd")
-	t.check(toasts[-1] == BldgCrew.NONE_FREE and _queued_posts(m).is_empty(), "all pinned: toast '%s', nothing sent" % toasts[-1])
+	_check_add_refused(t, m, toasts, n1, BldgCrew.NONE_FREE, "all pinned")
 	t.check(h.crew.rows.keys() == [a_id], "the other farm's row is A (%s)" % str(h.crew.rows.keys()))
 	# Move: the Government roster's own picker, with the screen closed
 	m.select_building(farm)

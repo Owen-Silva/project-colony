@@ -10,6 +10,7 @@ const OF = preload("res://sim/econ/officials.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const Colony = preload("res://sim/colony.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")   # lane simp-a: people_count reads the top bar's source
 
 ## Readable words for DE.Cause (index = cause id). Short, plain, lower case: used inside sentences.
 const CAUSE_TEXT := ["no clear cause", "demand rose", "demand fell", "a shortage", "a glut", "input costs rose",
@@ -136,10 +137,21 @@ static func trend_color(v: int, good_up: bool = true) -> Color:
 ## v021-simp-econ: tabs that appear only once there is something in them (Owen 12-12, simplicity review fix 10).
 const CONTENT_TABS := ["prices", "freight", "business", "exchange", "officials"]
 
+## Lane simp-a: the Overview advisor's line while the Freight tab is hidden for want of content (chartered, shown).
+const FREIGHT_LATER := "Freight opens once a carrier company or a boat line runs: build docks, then open a line."
+
+## FREIGHT_LATER while the Freight tab waits for content, else "".
+static func freight_later(snap: Dictionary) -> String:
+	var fr: Dictionary = snap.get("freight", {})
+	if bool(snap.get("chartered", false)) and bool(fr.get("shown", false)) and not tab_has_content(snap, "freight"):
+		return FREIGHT_LATER
+	return ""
+
 ## True when the page `id` has something to show in `snap` (pages not in CONTENT_TABS always do). Cheap: run on
 ## the window's open and on its snapshot refresh only.
 ##   prices: the charter starts the market in the planet's currency.
-##   freight: the same, while DE.FREIGHT_SHOWN (no carriers or lines yet = an honest empty page, never a locked door);
+##   freight: the same, while DE.FREIGHT_SHOWN, once there is a carrier company, a freight line or a booking (lane
+##     simp-a, review item 5: before that the page was two empty lines; the Overview advisor says when it opens);
 ##   exchange: at least one listed stock (before that the exchange is still forming; nothing to trade);
 ##   business: at least one company (private or state, any status but a free slot). The first ones are founded by
 ##     the sim itself (sim/econ/entry.gd, from the end of charter quarter 1), so the tab never locks a door shut;
@@ -148,8 +160,11 @@ static func tab_has_content(snap: Dictionary, id: String) -> bool:
 	match id:
 		"prices":
 			return bool(snap.get("chartered", false))
-		"freight":   # v023-freightui: from the charter while DE.FREIGHT_SHOWN (an empty market says so honestly)
-			return bool(snap.get("chartered", false)) and bool((snap.get("freight", {}) as Dictionary).get("shown", false))
+		"freight":   # v023-freightui + simp-a: from the charter while DE.FREIGHT_SHOWN, once it has a carrier, line or booking
+			var fr: Dictionary = snap.get("freight", {})
+			return bool(snap.get("chartered", false)) and bool(fr.get("shown", false)) \
+				and (not (fr.get("companies", []) as Array).is_empty() or not (fr.get("lines", []) as Array).is_empty()
+					or int(fr.get("open_bookings", 0)) > 0)
 		"exchange":
 			var ex: Dictionary = snap.get("exch", {})
 			return bool(ex.get("open", false)) and ((ex.get("stocks", []) as Array).size() > 0 or int(ex.get("listed", 0)) > 0)
@@ -174,17 +189,30 @@ static func date_text(snap: Dictionary) -> String:
 	var d: int = int(snap.get("day", 0))
 	return "Charter year %d, day %d" % [int(snap.get("year", 0)) + 1, d % DE.YEAR_DAYS + 1]
 
-## Tooltip for the date: how the charter calendar lines up with the world's "Day N".
-static func calendar_note(day: int) -> String:
-	return "Day %d is the world day on the game clock. The economy keeps its own calendar from the charter: a charter year is %d days." % [day, DE.YEAR_DAYS]
+## Lane simp-a (review item 6): the header shows the world's "Day N" (the top bar's day); the charter year is this
+## tooltip: "Charter year 1, day 4: the economy's own calendar, ... Day 14 is the world day on the game clock."
+static func calendar_note(day: int, snap: Dictionary = {}) -> String:
+	var cy := (date_text(snap) + ": the economy's own calendar, counted from the charter") if snap.has("day") \
+		else "The economy keeps its own calendar from the charter"
+	return "%s (a charter year is %d days). Day %d is the world day on the game clock." % [cy, DE.YEAR_DAYS, day]
 
-## One short line on what "citizens" are (they are not the colonists you see walking around); citizens_tip says more.
+## Lane simp-a (review item 6): the one people number, read exactly as the top bar reads it (ui/colony_hud.gd: wage
+## jobs on = the people row's count, UiApi.people_parts; off = the "People N" line, colony.population()).
+static func people_count(sim) -> int:
+	var c = UiApi.my_colony(sim) if sim != null else null
+	if c == null:
+		return 0
+	if "cit" in c and UiApi.jobs_on(sim):
+		return UiApi.people_parts(sim)[0]
+	return int(c.population()) if c.has_method("population") else 0
+
+## One short line on what "citizens" are (how the economy counts your people); citizens_tip says more.
 static func citizens_note() -> String:
-	return "Citizens are the economy's people, not your colonists: %d per colonist at the charter." % Colony.ECON_SCALE
+	return "Citizens are how the economy counts your people: %d per person at the charter." % Colony.ECON_SCALE
 
 static func citizens_tip() -> String:
-	return ("The economy counts its own people: %d citizens for each colonist at the charter. Since then they move in and"
-		+ " out with jobs, satisfaction and free beds. Your colonists are counted apart, in the top bar.") % Colony.ECON_SCALE
+	return ("The economy counts your people as citizens: %d for each person at the charter. Since then they move in and"
+		+ " out with jobs, satisfaction and free beds. People (the top bar's count) is the number to watch.") % Colony.ECON_SCALE
 
 # --- Words --------------------------------------------------------------------------------------------------
 

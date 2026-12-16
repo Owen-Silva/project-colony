@@ -151,7 +151,7 @@ func _init() -> void:
 	var hint_col := VBoxContainer.new()        # the hint, and under it the citizens note (two 1x lines = the title's height)
 	GameTheme.set_sep(hint_col, 0)
 	top.add_child(hint_col)
-	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Right-click places it" + SEP + "1, E or Esc closes", 14)
+	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Click to place, right-click to drop" + SEP + "1, E or Esc closes", 14)
 	hint.modulate = Color(1, 1, 1, 0.75)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cit_note = _label(hint_col, CIT_NOTE, 14)

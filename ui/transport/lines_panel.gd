@@ -7,7 +7,7 @@ extends CanvasLayer
 ##   Goods          all goods (or all light goods for planes) or one resource
 ##   Way            both ways, there only, back only (dir 2 / 0 / 1)
 ##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the same
-##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles. ETA T ticks a leg" (the
+##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles, about 14 s each way" (the
 ##                  sim's line len and Vessel.leg_ticks = len x tpt), or the sim's own refusal text
 ##                  ("%s." % Lines.reason_text(code, v), the very event the sim posts), checked in the sim's order
 ##   Open line      Commands.line(tick, a, b, v, res, dir, pts) with the planned waypoints
@@ -405,7 +405,7 @@ func _restate() -> void:
 	if rc == Lines.R_OK:
 		route_len = Vessel.route_len(route_pts)
 		eta = route_len * int(vd.get("tpt", 10))
-		preview.text = "Route %d tiles. ETA %d ticks a leg (%s)." % [route_len, eta, eta_text(eta)]
+		preview.text = "Route %d tiles, about %s each way." % [route_len, eta_text(eta)]   # simp-a: seconds, no ticks
 		preview.remove_theme_color_override("font_color")
 	else:
 		preview.text = refusal(rc, vk)

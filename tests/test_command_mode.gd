@@ -231,7 +231,7 @@ func scene_test_command_area_tool_marks_open_area(t) -> void:
 	t.check(m.command.tool == "mine", "X swaps to Mine (%s)" % m.command.tool)
 	_press(m, MOUSE_BUTTON_RIGHT, Vector2(30, 30))
 	t.check(m.command.tool == "", "right-click puts the tool away")
-	t.check(not m._right_held, "the right press never reaches the hero's hands")
+	t.check(not m._place_held, "the right press never reaches the hero's hands")
 	_release(m, MOUSE_BUTTON_RIGHT, Vector2(30, 30))
 	m.queue_free()
 

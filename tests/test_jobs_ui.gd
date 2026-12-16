@@ -96,7 +96,7 @@ func scene_test_jobs_ui_chip_counts(t) -> void:
 	# lane v021-uipolish: the colony overview's People card counts the chip's groups (its Working = the chip's work)
 	m.overview.refresh(s)
 	var ov: Dictionary = m.overview.values
-	var got := [int((ov["Colonists"] as Label).text), int((ov["Working"] as Label).text), int((ov["At school"] as Label).text),
+	var got := [int((ov["People"] as Label).text), int((ov["Working"] as Label).text), int((ov["At school"] as Label).text),
 		int((ov["Looking for work"] as Label).text), int((ov["Home/kids"] as Label).text)]
 	t.check(got == Array(p), "overview People = the chip (%s vs %s)" % [str(got), str(p)])
 	t.check(not (ov["Idle"] as Label).get_parent().visible and not (ov["Resting"] as Label).get_parent().visible,

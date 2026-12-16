@@ -19,6 +19,7 @@ signal close_pressed
 signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
 signal crew_move(aid: int)           # lane bldg-crew: a crew row's Move (cit_ui opens the Government roster's picker)
 signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody (main toasts it)
+signal place_pressed(kind: String)   # lane simp-a: the red line's next step ("Place dock"): main puts it in the hand
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -134,6 +135,7 @@ var _tip_box: PanelContainer
 var _title: Label
 var _info: Label
 var _alert: Label                  # red line above the info: colonists can't reach this building (simfix4 "unreachable")
+var _alert_fix: Button             # lane simp-a: the red line's next step, "Place dock" (shown with NO_CREW_ROUTE only)
 var _workers_row: HBoxContainer
 var _workers_label: Label
 var _cancel: Button
@@ -1038,16 +1040,18 @@ static func idle_parts(c) -> Vector2i:
 			rest += 1
 	return Vector2i(unas, rest)
 
-## The status line's colonist part: "Colonists 20 (14 idle)" (citizens off), "Colonists 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+## Lane simp-a (review item 6): "People", the one population word; the Economy's People plaque reads the same count
+## (ui/econ/econ_ui.gd people_count).
 static func colonists_text(c, ip: Vector2i) -> String:
 	if ip.y < 0:
-		return "Colonists %d (%d idle)" % [c.population(), ip.x]
+		return "People %d (%d idle)" % [c.population(), ip.x]
 	var parts: Array = []
 	if ip.x > 0:
 		parts.append("%d unassigned" % ip.x)
 	if ip.y > 0:
 		parts.append("%d resting" % ip.y)
-	return "Colonists %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+	return "People %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
 
 ## Lane ui-follow: the Colonists line's hover stays off while a full screen is up (a bar menu, the overview, the map,
 ## the pause menu): it hung over People / Government when the screen opened under a still mouse. Opening one hides
@@ -1080,13 +1084,17 @@ func screen_up() -> bool:
 	return h != null and h.has_method("menu_open") and h.menu_open()
 
 ## The status line's hover (citizens on; "" off). Built only when the line changes.
+## Lane simp-b (review item 3: "idle" must say who counts, and agree with Add crew): citizens off, the idle count's
+## hover says who it is (orders.idle_count) and how to put them to work; on, unassigned names the crew members Add
+## crew can send (ui/bldg_crew.gd add_pick: no order of yours) apart from the ones waiting on your order.
 static func idle_tip(ip: Vector2i) -> String:
 	if ip.y < 0:
-		return ""
-	return ("Unassigned: %d. Works crew with no job (or waiting where you sent them): put them to work with Add crew"
-		+ " on a public building.\nResting: %d. Family members whose family has no work for them right now; their"
-		+ " family's review sets them to work (People, 4).\nEveryone else is working: at a building, gathering or"
-		+ " building for their family, or in the works crew.") % [ip.x, ip.y]
+		return ("Idle: %d. Grown colonists with no job and no order from you. They haul and build on their own;"
+			+ " give them a job with + on a building.") % ip.x
+	return ("Unassigned: %d. Crew with no job, or waiting where you sent them. Add crew on a public building sends"
+		+ " the nearest crew member you haven't sent somewhere (or hires one more).\nResting: %d. Family members whose"
+		+ " family has no work for them right now; their family's review sets them to work (People, 4).\nEveryone"
+		+ " else is working: at a building, gathering or building for their family, or in the crew.") % [ip.x, ip.y]
 
 ## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
 ## (UiApi.people_parts; the four parts sum to the people). `compact` (lane v021-topbar: the top bar's people row):
@@ -1112,9 +1120,10 @@ static func people_text(p: PackedInt32Array, compact := false) -> String:
 static func people_tip(p: PackedInt32Array) -> String:
 	if p.size() < 5:
 		return ""
-	return ("Working: %d. Hired at a building for a wage, working for their own family, or in the works crew.\n"
+	return ("Working: %d. Hired at a building for a wage, working for their own family, or in the crew.\n"
 		+ "At school: %d. Children and adults with a seat at a school or university.\n"
-		+ "Looking for work: %d. Adults with no job right now; they take an opening that pays and that they qualify for.\n"
+		+ "Looking for work: %d. Adults with no job right now; they take an opening that pays and that they qualify for,"
+		+ " and Add crew on a public building can hire one onto the crew.\n"
 		+ "Home/kids: %d. Children not at school, elders with no job, and the hurt.") % [p[1], p[2], p[3], p[4]]
 
 ## The people row's text, recomputed every CIT_POLL_MS (one walk of the agents).
@@ -1165,6 +1174,12 @@ func _build_panel() -> void:
 	_alert.add_theme_color_override("font_color", ALERT_RED)
 	_alert.visible = false
 	_wrap(_alert)
+	_alert_fix = _button(v, "Place dock")
+	_alert_fix.name = "PlaceDockButton"
+	_alert_fix.tooltip_text = "Put a dock in your hand: place it at home on water that reaches this coast"
+	_alert_fix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_alert_fix.visible = false
+	_alert_fix.pressed.connect(func(): place_pressed.emit("dock"))
 	_info = _label(v, 13)
 	_wrap(_info)
 	_workers_row = HBoxContainer.new()
@@ -1355,6 +1370,9 @@ func show_building(sim, id: int) -> void:
 	if _alert.text != al:
 		_alert.text = al
 		_alert.visible = al != ""
+	var fix := al.contains(NO_CREW_ROUTE)
+	if _alert_fix.visible != fix:
+		_alert_fix.visible = fix
 	# The automation target row drops its output's name (kept in its tooltip) when a line above already names
 	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
 	if auto.out_name.visible and auto.out_name.text != "":
@@ -1546,13 +1564,17 @@ static func _isle_op(c, b: Dictionary) -> int:
 		return 0
 	return op
 
+## Lane simp-a (review item 2): both "can't get here" lines end with the next step, and the panel shows a
+## "Place dock" button under them (keyed on NO_CREW_ROUTE).
+const NO_CREW_ROUTE := "Crews can't get here"
+
 static func _no_crossing_text(c, op: int) -> String:
 	if CrewSail.home_ports(c).is_empty():
-		return "Crews can't get here: build a dock at home with a water route to this coast."
+		return NO_CREW_ROUTE + ": place a dock at home, on water that reaches this coast."
 	var ob = c.building(op)
 	var xg = ob.get("xg") if ob != null else null
 	if xg is Dictionary and xg.has("f"):
-		return "Crews can't get here: no water route from your home dock to this coast."
+		return NO_CREW_ROUTE + ": your home dock has no water route here. Place a dock on water that reaches this coast."
 	return "Crews will sail here from your home dock."
 
 ## v0.2.3 crew boats: the info line on an island claim's panel ("" elsewhere, and while the red line already says

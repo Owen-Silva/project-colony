@@ -93,8 +93,8 @@ func scene_test_v015_clock_card_clear(t) -> void:
 		for i in 3:
 			m._process(0.3)
 		m.hud_survival.set_coords(QolWp.line(Vector2i(18732, 5954), Vector2i(18732, 5954)))   # after main's frames (qol_wp clears it before Surveying)
-		var w: String = m.hud_survival._weather_raw
-		t.check(w.contains("shelter places") and w.contains("STORM"), "%s: test setup: warning '%s'" % [vp, w])
+		var w: String = m.hud_survival._weather_raw + "\n" + m.hud_survival._shelter_raw   # simp-a 13: two labels
+		t.check(m.hud_survival._shelter_raw.contains("shelter places") and w.contains("STORM"), "%s: test setup: warning '%s'" % [vp, w])
 		m.hud.toast("Research complete: Surveying.   |   Shelter finished")
 		_settle(m)
 		var card: Rect2 = m.hud_survival.card_rect()
@@ -104,7 +104,7 @@ func scene_test_v015_clock_card_clear(t) -> void:
 		t.check(not card.intersects(res), "%s: clock card %s covers the resource bar %s" % [vp, card, res])
 		t.check(not toast.intersects(card), "%s: toast %s covers the clock card %s" % [vp, toast, card])
 		# every line of the card inside it (nothing cut at the right edge)
-		for l: Label in [m.hud_survival.clock_label, m.hud_survival.weather_label, m.hud_survival.coords_label]:
+		for l: Label in [m.hud_survival.clock_label, m.hud_survival.weather_label, m.hud_survival.shelter_label, m.hud_survival.coords_label]:
 			var lw: float = SurvivalHud._text_w(l)
 			t.check(l.global_position.x + lw <= card.end.x + 0.5, "%s: '%s' (%.0f px) past the card's right edge %.0f" % [vp, l.text.replace("\n", " / "), lw, card.end.x])
 		# a long day line goes away: the card shrinks back

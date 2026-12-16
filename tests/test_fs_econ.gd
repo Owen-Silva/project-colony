@@ -1,0 +1,251 @@
+extends RefCounted
+## Lane fs-econ (QA 1216 issue 6/4/7): after the charter a citizens town must found firms, hire its idle people and
+## sell its goods. The 20-family Chill town of test_citizens_charter signs at half a day and runs on; a line a day:
+## firms by status, founded, unemployment, inflation, budget, goods offered vs sold, crew vs idle people.
+## Diagnostic run (8 days on, cloud): COLONY_FS_ECON=1.
+
+const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const Charter = preload("res://sim/charter.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Families = preload("res://sim/families.gd")
+const TC = preload("res://tests/test_citizens_charter.gd")
+
+static func _status(e) -> String:
+	var n := PackedInt64Array()
+	n.resize(DE.FS_IDS.size())
+	n.fill(0)
+	for fid in e.firms.n:
+		n[int(e.firms.status[fid])] += 1
+	var out := ""
+	for i in range(1, DE.FS_IDS.size()):
+		if n[i] > 0:
+			out += "%s=%d " % [DE.FS_IDS[i], n[i]]
+	return out
+
+static func _firms(e) -> String:
+	var out := ""
+	for fid in e.firms.n:
+		var st := int(e.firms.status[fid])
+		if st == DE.FS_FREE:
+			continue
+		var w := 0
+		var wn := 0
+		for c in DE.WORK_CLS:
+			w += int(e.firms.workers_c[fid * DE.CLS_COUNT + c])
+			wn += int(e.firms.want_c[fid * DE.CLS_COUNT + c])
+		out += "[%d %s %s w%d/%d cash%d inv%d] " % [fid, String(DE.SECTORS[int(e.firms.kind[fid])].kind),
+			DE.FS_IDS[st], w, wn, int(e.ledger.bal(DE.ACC_FIRM + fid)) / 1000, int(e.firms.inv_out[fid])]
+	return out
+
+static func _goods(e) -> String:
+	var m = e.market
+	var out := ""
+	for g in DE.G:
+		var sup := int(m.sup_tot[g])
+		var sold := int(m.sold_pd[g])
+		var dem := 0
+		for k in DE.CAT_COUNT:
+			dem += int(m.dem_cat[g * DE.CAT_COUNT + k])
+		if sup > 0 or sold > 0 or dem > 0:
+			out += "%s:sup%d/sold%d/dem%d/p%d " % [DE.GOOD_IDS[g], sup, sold, dem, int(m.prices[g])]
+	return out
+
+static func _labour(e) -> String:
+	var out := ""
+	for c in DE.CLS_COUNT:
+		out += "%s:pop%d/lf%d/emp%d/vac%d " % [DE.CLS_IDS[c], int(e.households.pop(c)), int(e.households.lf(c)),
+			int(e.households.emp(c)), int(e.labor.vacancies(c)) if c < e.labor.vac_c.size() else 0]
+	return out
+
+static func _crew(c) -> String:
+	var crew: PackedInt32Array = c.cit.crew_ids()
+	var crew_free := 0
+	var idle := 0
+	var workers := 0
+	for a in c.agents:
+		if not Families.can_work(a):
+			continue
+		workers += 1
+		if int(a.b) == 0:
+			idle += 1
+			if int(a.get("gov", 0)) == 1:
+				crew_free += 1
+	var pub_gap := 0
+	for b in c.buildings:
+		if int(b.get("own", 0)) == 0 and int(Defs.bdef(b.kind).get("cap", 0)) > 0 and bool(b.get("done", true)):
+			pub_gap += maxi(0, int(Defs.bdef(b.kind).get("cap", 0)) - int(b.workers))
+	var st: String = ""
+	if c.econ != null:
+		var gs: int = DE.good_of_res(Defs.Res.STONE)
+		var m = c.econ.market
+		var who: Array = []
+		for i in m.sel[gs].size():
+			who.append("%d:%d" % [int(m.sel[gs][i]), int(m.selq[gs][i])])
+		st = " stone_res=%d stone_pub=%d stone_sellers=%s" % [int(c.econ.gov.reserve[Defs.Res.STONE]), int(c.cit.pub[Defs.Res.STONE]), str(who)]
+	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d%s" % [crew.size(), int(c.cit.crew_places()),
+		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS]), st]
+
+static func _entry(e) -> String:
+	var en = e.entry
+	var out := "hurdle=%d born=%d no_site=%d booked=%d | " % [int(en.hurdle), int(en.born), int(en.no_site), int(en.booked)]
+	for si in DE.SECTORS.size():
+		var gp := int(en.gap[si]) if si < en.gap.size() else 0
+		var bl := int(en.blocked[si]) if si < en.blocked.size() else 0
+		var ro := int(en.roi[si]) if si < en.roi.size() else 0
+		if gp != 0 or bl != 0 or ro != 0:
+			out += "%s:gap%d/bl%d/roi%d " % [String(DE.SECTORS[si].kind), gp, bl, ro]
+	return out
+
+static func _day_line(s, d: int) -> String:
+	var c = s.colony
+	var e = c.econ
+	var ind: Dictionary = e.snapshot().get("ind", {})
+	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
+	return "FSECON day=%d %s| u=%s infl=%s treas=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s" % [
+		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), _crew(c), _labour(e),
+		_goods(e), _firms(e), str(fl), _entry(e)]
+
+## Sign at half a day, run `days` days on; returns the last day's numbers.
+static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
+	var s = TC._town(seed)
+	var c = s.colony
+	if real:
+		_trim_real(c)
+	if not Charter.hall_done(c):
+		c.tech.unlock("civics")
+		var hp: Vector2i = Sandbox._spot(s, Charter.KIND, c.home)
+		var hid: int = c.place_checked(Charter.KIND, hp.x, hp.y)
+		if hid != 0:
+			c.debug_complete(hid)
+	while s.tick < Defs.DAY_TICKS / 2 or s.tick % 750 != 5:
+		s.step()
+	if verbose:
+		print("FSECON pre: %s" % _crew(c))
+	var bm := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]
+	var pre := []
+	for rr in bm:
+		pre.append(int(c.stock[rr]))
+	TC._send(s, CE.charter(s.tick))
+	var e = c.econ
+	var r := {"chartered": e != null and e.chartered()}
+	if not r.chartered:
+		return r
+	r.bm0 = pre
+	r.gov_offer_bm = 0
+	r.gov_buy_stone = 0
+	r.u_max = 0
+	r.born_d5 = -1
+	var gs: int = DE.good_of_res(Defs.Res.STONE)
+	var t0: int = s.tick
+	var d := 0
+	var sold := 0
+	var st_prev: int = int(c.stock[Defs.Res.STONE])
+	while d < days:
+		s.step()
+		if verbose and d >= 1 and d < 3:
+			var st_now: int = int(c.stock[Defs.Res.STONE])
+			if st_now != st_prev:
+				var sites := 0
+				for b in c.buildings:
+					if not bool(b.get("done", true)):
+						sites += 1
+				print("FSECON stone %d -> %d tick=%d slot=%d sites=%d" % [st_prev, st_now, s.tick, s.tick % 750, sites])
+			st_prev = st_now
+		if d < 2:
+			for rr in bm:
+				r.gov_offer_bm = maxi(int(r.gov_offer_bm), int(e.market.offered(DE.ACC_GOV, DE.good_of_res(rr))))
+		if d >= 1 and d < 3:
+			# after construction drew the public stone down (below), the state buys it back: a bid or a tender
+			var q := int(e.contracts.state_pending(gs))
+			var bq: PackedInt64Array = e.market.bq
+			for i in range(0, bq.size(), 4):
+				if int(bq[i]) == gs and int(bq[i + 1]) == DE.ACC_GOV:
+					q += int(bq[i + 2])
+			r.gov_buy_stone = maxi(int(r.gov_buy_stone), q)
+		if (s.tick - t0) % Defs.DAY_TICKS == 0:
+			d += 1
+			for g in DE.G:
+				sold += int(e.market.sold_pd[g])
+			r.stone_sold = int(r.get("stone_sold", 0)) + int(e.market.sold_pd[gs])
+			if d == 1:
+				var now := []
+				for rr in bm:
+					now.append(int(c.stock[rr]))
+				r.bm1 = now
+				r.stone_used = c.stock_take(Defs.Res.STONE, 15)   # a barracks-sized draw on the public store
+			if d == 5:
+				r.born_d5 = int(e.entry.born)
+			r.u_max = maxi(int(r.u_max), int(e.snapshot().get("ind", {}).get("u_bp", 0)))
+			if verbose:
+				print(_day_line(s, d))
+	var ind: Dictionary = e.snapshot().get("ind", {})
+	var active := 0
+	for fid in e.firms.n:
+		if int(e.firms.status[fid]) == DE.FS_ACTIVE or int(e.firms.status[fid]) == DE.FS_BUILDING:
+			active += 1
+	r.firms = active
+	r.stone_end = int(c.stock[Defs.Res.STONE])
+	r.born = int(e.entry.born)
+	r.u_bp = int(ind.get("u_bp", 0))
+	r.sold = sold
+	r.hash = s.state_hash()
+	return r
+
+## Play-like stores (run2, seed 23 Chill at its charter: logs 130, stone 3-25, planks 5-40): the sandbox town keeps
+## ~9999 of everything, so nothing is ever short and the state office's sales never bite. Food stays as TC._town left it.
+const REAL_STOCK := {Defs.Res.LOGS: 130, Defs.Res.STONE: 25, Defs.Res.PLANKS: 40}
+const REAL_OTHER := 20
+
+static func _trim_real(c) -> void:
+	for r in Defs.RES_COUNT:
+		if Defs.FOOD_EAT_ORDER.has(r):
+			continue
+		var want: int = int(REAL_STOCK.get(r, REAL_OTHER))
+		var extra: int = int(c.stock[r]) - want
+		if extra <= 0:
+			continue
+		# households' claims go first (the public share stays, as in play: the charter's store is public)
+		for h in c.cit.hh.ids():
+			var x: int = mini(extra, int(c.cit.hh.claim(h, r)))
+			if x > 0:
+				c.cit.hh.add_claim(h, r, -x)
+				c.stock[r] -= x
+				extra -= x
+		if extra > 0:
+			c.stock_take(r, extra)
+
+## Lane fs-econ: the charter keeps the public store's building materials (qa-1216 #7, run1 charter_store_kept: stone
+## 74 -> 69 at signing, then the state office sold it while the barracks waited). Every peer the same numbers.
+func test_fs_econ_store_kept(t) -> void:
+	var r := run(23, 1, false)
+	print("FSECON store_kept %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
+	t.check(int(r.get("gov_offer_bm", -1)) == 0, "the state office put no logs/stone/planks on sale (offered %d)" % int(r.get("gov_offer_bm", -1)))
+	for i in 3:
+		t.check(int(r.bm1[i]) >= int(r.bm0[i]), "building material %d kept across the charter day: %d -> %d" % [i, int(r.bm0[i]), int(r.bm1[i])])
+
+## Lane fs-econ: after the charter the state buys back the public building stone construction drew down (qa-1216 #7).
+func test_fs_econ_buyback(t) -> void:
+	var r := run(23, 3, false)
+	print("FSECON buyback %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
+	t.check(int(r.get("gov_buy_stone", 0)) > 0, "the state bid for or tendered stone after the draw (%d)" % int(r.get("gov_buy_stone", 0)))
+
+## Lane fs-econ: a citizens town's first entry round runs at the first quarter's end, so firms are founded by day 5
+## (qa-1216 #6: 0 firms founded for six days while 17-25 % were unemployed).
+func test_fs_econ_entry_early(t) -> void:
+	var r := run(23, 5, false)
+	print("FSECON entry_early %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
+	t.check(int(r.get("born_d5", 0)) > 0, "firms founded by day 5 (%d)" % int(r.get("born_d5", 0)))
+
+func test_fs_econ_diag(t) -> void:
+	if OS.get_environment("COLONY_FS_ECON") != "1":
+		print("SKIP test_fs_econ.gd:test_fs_econ_diag (COLONY_FS_ECON=1)")
+		return
+	var r := run(int(OS.get_environment("COLONY_FS_SEED")) if OS.get_environment("COLONY_FS_SEED") != "" else 31,
+		int(OS.get_environment("COLONY_FS_DAYS")) if OS.get_environment("COLONY_FS_DAYS") != "" else 8, true)
+	print("FSECON result %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")

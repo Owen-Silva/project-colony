@@ -4,13 +4,18 @@ extends "res://ui/econ/econ_page.gd"
 ## pixel trend arrow and change since the start of stats.hist, and a hover "why" (EUI.why_text of why(Ind)).
 ## Four pixel charts from stats.hist (GDP, unemployment, inflation + rate, treasury), the three latest headlines
 ## and one-line advisor hints worked out from the numbers. Read-only: no commands.
+## Lane simp-b (simplicity review item 4): until EARLY_DAYS days of history exist the four charts (nearly empty lines)
+## give way to a plain three-line summary: money, work, prices (and when the charts start).
 
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const CHART_H := 86          # art px of each chart
+const CHART_H_3 := 76        # simp-a: with a third Advisor line the charts give up its 10 art px, so the page still fits
 const PLAQUE_W := 149        # art px of each plaque (4 per row)
 const PLAQUE_PAD := 14       # art px of the ResourceBar frame's left + right content margins (7 + 7)
 const SUB_SEP := 4           # art px between the 2x value and the sub note
+const EARLY_DAYS := 5        # simp-b: days of stats.hist before the charts replace the short summary
+const EARLY_HEAD := "The first days, in short"
 
 ## Plaque keys in display order: [key, title, hist key, good_up (1 up good, -1 up bad, 0 neutral), Ind].
 const PLAQUES := [
@@ -20,7 +25,7 @@ const PLAQUES := [
 	["infl", "Inflation", "infl_bp", -1, DE.Ind.INFL_BP],
 	["wage", "Average wage", "wage_index", 1, DE.Ind.WAGE_INDEX],
 	["rate", "Interest rate", "rate_bp", 0, DE.Ind.RATE_BP],
-	["pop", "Citizens", "pop", 1, DE.Ind.POP],
+	["pop", "People", "pop", 1, DE.Ind.POP],     # simp-a: the top bar's count (set_people); citizens in the hover
 	["debt", "Public debt", "gov_debt", -1, DE.Ind.GOV_DEBT],
 ]
 
@@ -28,7 +33,11 @@ var plaques := {}            # key -> {pc, arrow, chg, val, sub}
 var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
 var news_rows: Array = []    # [{row, when, text}]
-var advice: Array = []       # 2 Labels
+var advice: Array = []       # 3 Labels: two warnings, the third only for the hidden-Freight line (simp-a)
+var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
+var chart_row: Control       # simp-b: the four charts (hidden while early)
+var early_box: Control       # simp-b: the short summary's card (shown while early)
+var early_lines: Array = []  # its 3 Labels: money, work, prices
 
 func build() -> void:
 	GameTheme.set_sep(self, 3)
@@ -41,7 +50,7 @@ func build() -> void:
 	at.add_theme_color_override(&"font_color", P.BRASS[1])
 	var al := EUI.vbox(ah, 1)
 	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for i in 2:
+	for i in 3:
 		var l := EUI.cell(al, "", 60)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -52,7 +61,18 @@ func build() -> void:
 		for i in 4:
 			_plaque(row, PLAQUES[r * 4 + i])
 
+	var ec := EUI.card(self)
+	early_box = ec.get_parent()
+	early_box.name = "EarlySummary"
+	var eh := EUI.label(ec, EARLY_HEAD)
+	eh.add_theme_color_override(&"font_color", P.BRASS[1])
+	for i in 3:
+		var l := EUI.label(ec, "")
+		l.name = "Early%d" % i
+		early_lines.append(l)
+	early_box.visible = false
 	var crow := EUI.hbox(self, 4)
+	chart_row = crow
 	_chart(crow, "gdp", "GDP a year", [])
 	_chart(crow, "unemp", "Unemployment", [])
 	_chart(crow, "infl", "Inflation", [["rate", EconChart.LINE_BRASS]])
@@ -132,6 +152,16 @@ func _chart_color(key: String) -> Color:
 
 # --- Update ----------------------------------------------------------------------------------------------------
 
+## Lane simp-a (review item 6): the People plaque's value, the top bar's count (only the label changes; on change).
+func set_people(n: int) -> void:
+	if n == people:
+		return
+	people = n
+	if plaques.has("pop"):
+		var v: Label = plaques.pop.val
+		if v.text != "" and v.text != EUI.num(n):
+			v.text = EUI.num(n)
+
 func update(s: Dictionary) -> void:
 	var ind: Dictionary = s.get("ind", {})
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
@@ -182,10 +212,13 @@ func update(s: Dictionary) -> void:
 		"Interest rate %s (%s). Real rate after inflation: %s.%s" % [EUI.pct(rate),
 			"auto: the bank follows inflation and jobs" if mode == "auto" else ("set by the central bank governor" if mode == "governor" else "set by you"),
 			EUI.pct(rate - inf), "" if inf <= rate else " Inflation is above the rate: money is cheap."])
-	# Population
+	# Population. Lane simp-a (review item 6): one number, "People" as the top bar counts them; the economy's citizens
+	# (its own count of the same people) are the hover, and the share at work the note under it.
 	var pop := int(ind.get("pop", _sum(s, "hh", "pop")))
-	_fill(s, "pop", EUI.num(pop), ["%s at work" % EUI.short(at_work), "%s work" % EUI.short(at_work)], _chg_abs(hist, "pop"),
-		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
+	var work_pct := (at_work * 100 / pop) if pop > 0 else 0
+	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["%d%% at work" % work_pct, "%d%% work" % work_pct], [],
+		"People: the top bar's count. The economy counts them as %s citizens: %s at work, %s looking. %s" % [
+			EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
 	var dg := debt_gdp_now(ind)
@@ -213,13 +246,19 @@ func update(s: Dictionary) -> void:
 	for k in plaques:
 		(plaques[k].pc as Control).tooltip_text += ("\nChange%s." % since) if since != "" else ""
 
-	_update_charts(s, hist)
-	_update_news(s)
 	var hints := advisor_hints(s)
+	var ch_h := CHART_H_3 if hints.size() > 2 else CHART_H
+	for k in charts:
+		if (charts[k].art_size as Vector2i).y != ch_h:
+			charts[k].art_size = Vector2i(PLAQUE_W, ch_h)
+	_update_charts(s, hist)
+	_update_early(s, days)
+	_update_news(s)
 	for i in advice.size():
 		var l: Label = advice[i]
 		l.text = String(hints[i]) if i < hints.size() else ""
 		l.tooltip_text = l.text
+		l.visible = i < 2 or i < hints.size()
 
 ## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
 ## Widths in art px from the pixel font, so the same choice at every UI scale (720p 2x, 1080p 3x): the value takes
@@ -306,6 +345,33 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	chart_vals.treasury.text = money_short(int(ind.get("treasury", 0)))
 	for k in charts:
 		(charts[k] as Control).tooltip_text = " " if hist_days(hist) > 1 else "History builds up day by day."
+
+## simp-b: the short summary while fewer than EARLY_DAYS days are recorded (the charts after that).
+func _update_early(s: Dictionary, days: int) -> void:
+	var early := days < EARLY_DAYS
+	if early_box.visible != early:
+		early_box.visible = early
+		chart_row.visible = not early
+	if not early:
+		return
+	var txt := early_text(s, days)
+	for i in early_lines.size():
+		if (early_lines[i] as Label).text != String(txt[i]):
+			(early_lines[i] as Label).text = String(txt[i])
+	early_box.tooltip_text = "The charts start once %d days of figures are recorded." % EARLY_DAYS
+
+## The three lines of the short summary (tests and shots read them too).
+func early_text(s: Dictionary, days: int) -> Array:
+	var ind: Dictionary = s.get("ind", {})
+	var tax: Dictionary = (s.get("gov", {}) as Dictionary).get("tax", {})
+	return [
+		"Money: the treasury holds %s. Taxes: %s on wages, %s on sales." % [money(int(ind.get("treasury", 0))),
+			EUI.pct(int(tax.get("income", 0))), EUI.pct(int(tax.get("sales", 0)))],
+		"Work: %s citizens at work, %s looking for work. Average wage %s a day." % [EUI.num(_sum(s, "hh", "emp")),
+			EUI.num(_unemployed(s)), money(avg_wage(s))],
+		"Prices: %s (100 at the charter). The charts start after %d days of figures (%d so far)." % [
+			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],
+	]
 
 func _update_news(s: Dictionary) -> void:
 	var items := _newest(s, news_rows.size())
@@ -444,7 +510,8 @@ static func hist_days(hist: Dictionary) -> int:
 		n = maxi(n, (hist[k] as Array).size())
 	return n
 
-## Up to two plain advisor lines, most urgent first, from the numbers on screen.
+## Up to two plain advisor lines, most urgent first, from the numbers on screen; then, while the Freight tab is hidden,
+## the line saying when it opens (lane simp-a: always shown, never pushed out by warnings).
 func advisor_hints(s: Dictionary) -> Array:
 	var ind: Dictionary = s.get("ind", {})
 	var bank: Dictionary = s.get("bank", {})
@@ -496,6 +563,9 @@ func advisor_hints(s: Dictionary) -> Array:
 	var lines: Array = []
 	for o in out.slice(0, 2):
 		lines.append(String(o[1]))
+	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens, always, under the warnings
+	if later != "":
+		lines.append(later)
 	return lines
 
 ## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least

@@ -26,6 +26,9 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
+const BldgCrew = preload("res://ui/bldg_crew.gd")     # simp-b item 3: Add crew greyed with the sim's reason
+const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b item 4: the "Your first steps" card
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
@@ -154,6 +157,14 @@ func press(b) -> String:
 		b.toggled.emit(b.button_pressed)
 	b.pressed.emit()
 	return ""
+
+## simp-b item 8: the confirming press of a Fire button. A slow shot can outlast the ask (FireConfirm.CONFIRM_S); then the
+## ask is shown again first, as Owen would click it twice again.
+func press_again(b) -> String:
+	if b is Button and not FireConfirm.armed(b):
+		print("GOVQA note: the Fire ask ran out during the shot; pressing twice")
+		press(b)
+	return press(b)
 
 func txt(scope: Node, nm: String) -> String:
 	var n = fnd(scope, nm)
@@ -298,8 +309,11 @@ func _run() -> void:
 	await gov_pass(false)
 	await sign_charter()
 	world = "B"
+	await first_card("charter signed")
 	await gov_pass(true)
+	await first_card("after the Government pass (crew hired)")
 	await econ_pass()
+	await first_card("after the Economy pass (tax levers pressed)")
 	_finish()
 
 func _finish() -> void:
@@ -347,7 +361,24 @@ func gov_pass(chartered: bool) -> void:
 	for t in GovScreen.TABS:
 		var id := String(t[0])
 		var before := txt(g.panel, "Status")
-		await tab(id)
+		var hidden_tab := false
+		if GovScreen.LATER_TABS.has(id) and not (g.tab_buttons[id] as Button).visible:
+			# lane simp-a: Priorities / Bounties / Stockpile hide until they have something; hidden only while the sim
+			# says so, and a shown tab before it says when it opens. The page's own checks still run, opened by code.
+			var has: bool = GovScreen.tab_has_content(s, id)
+			var said := false
+			for pid in g.later_notes:
+				var n: Label = g.later_notes[pid]
+				for ln in n.text.split("\n"):
+					said = said or (n.visible and ln.contains(String(t[1])) and ln.contains(" open"))
+			check(not has and (said or (id == "bounties" and not UiApi.bounties_on(s))), id, "Tab_" + id,
+				"hidden only while it has nothing, and the tab before it says when it opens",
+				"content=%s note=%s" % [str(has), str(said)], await shot("gov_hidden_" + id))
+			g.show_tab(id)
+			await settle()
+			hidden_tab = true
+		else:
+			await tab(id)
 		# F3: a tab switch clears the last tab's message (the live "Works crew: " line follows the sim on every tab)
 		if before != "" and not before.begins_with(GovScreen.CREW_LINE_HEAD) and not before.begins_with("<"):
 			var aft := txt(g.panel, "Status")
@@ -368,7 +399,11 @@ func gov_pass(chartered: bool) -> void:
 		if not g.is_open():
 			await open_gov()
 		if g.current != id:
-			await tab(id)
+			if hidden_tab:
+				g.show_tab(id)
+				await settle()
+			else:
+				await tab(id)
 	if chartered and g.is_open():
 		await toast_over_window(g)
 	await key(KEY_ESCAPE)
@@ -665,8 +700,19 @@ func t_crew(chartered: bool) -> void:
 	await t_pub_staff()
 	# Fire all (C3): places 0 now, the footer says so, and the crew at 0 by the next sunrise
 	var a0 := UiApi.crew(s)
+	var fa_n := GovScreen.crew_fire_all_n(a0)
 	var why := press(fnd(pg, "CrewFireAll"))
 	await ff(4)
+	if fa_n > 0:
+		var a1 := UiApi.crew(s)
+		var ft := txt(pg, "CrewFireAll")
+		check(why == "" and int(a1.slots) == int(a0.slots) and ft == FireConfirm.ask(fa_n, true), "crew",
+			"Fire all (once)", "nothing sent (places %d), button '%s' (hired %d in the sim)" % [int(a0.slots),
+			FireConfirm.ask(fa_n, true), fa_n], "%s places=%d button '%s'" % [why, int(a1.slots), ft], await shot("crew_fire_all_ask"))
+		why = press_again(fnd(pg, "CrewFireAll"))
+		await ff(4)
+		check(txt(pg, "CrewFireAll") == "Fire all", "crew", "Fire all (again)", "button back to 'Fire all'",
+			"'%s'" % txt(pg, "CrewFireAll"))
 	var a := UiApi.crew(s)
 	var foot := txt(g.panel, "Status")
 	# govfix2: the footer follows the sim on every refresh (gov_screen.gd:279), so read it from the sim after the press
@@ -684,6 +730,8 @@ func t_crew(chartered: bool) -> void:
 	check(not bad, "crew", "Fire all + 1 day", "hired <= places (incl. public building jobs) by the next sunrise",
 		"hired=%d places=%d (crew slots %d)" % [int(b.hired), bplaces, int(b.slots)])
 	await shot("crew_fired")
+	if not chartered:
+		await crew_add_refused(pg)
 	# leave a crew for the other tabs and world B; govfix2: Fire all set places to 0, so the Hire button shows now and
 	# is proven here when the world started with a crew (it skipped above)
 	var hc0 := UiApi.crew(s)
@@ -744,7 +792,21 @@ func t_pub_staff() -> void:
 		row("SKIP", "crew", "Pub staff rows", "a running public building", "no running public building in this world (PubHead %s)" %
 			("shown" if fnd(pg, "PubHead") != null and fnd(pg, "PubHead").is_visible_in_tree() else "hidden"))
 		return
+	# simp-b item 8: the Fire asks only show when someone works there; give the crew up to half a day to walk in
+	# (staff 0 in both worlds at this point otherwise, and the ask rows never ran). Pick a staffed building if any.
+	var waited := 0
+	while GovScreen.pub_fire_all_n(rows) == 0 and waited < Defs.DAY_TICKS / 2:
+		await ff(Defs.DAY_TICKS / 40)
+		waited += Defs.DAY_TICKS / 40
+		rows = UiApi.pub_staff(s)
 	var r0: Dictionary = rows[0]
+	for r in rows:
+		if int(r.staff) > 0 and int(r.want) > 0:
+			r0 = r
+			break
+	if GovScreen.pub_fire_all_n(rows) == 0:
+		row("UNCLEAR", "crew", "PubFire asks", "a staffed public building (the two-step Fire ask)",
+			"nobody arrived in %d ticks: the (once) rows are skipped" % waited)
 	var bid := int(r0.id)
 	var cap := int(r0.cap)
 	var nm := String(r0.name)
@@ -757,8 +819,16 @@ func t_pub_staff() -> void:
 		"all match" if shown.is_empty() else ", ".join(shown))
 	# Fire staff -> want 0, button says Restart, footer = pub_staff_line
 	for stp in [["PubFire_%d" % bid, 0, "Restart"], ["PubFire_%d" % bid, cap, "Fire staff"]]:
+		var n0 := _pub_staff_n(bid)
 		var why := press(fnd(pg, String(stp[0])))
 		await ff(4)
+		if int(stp[1]) == 0 and n0 > 0:          # simp-b item 8: firing asks first; nothing sent until the 2nd press
+			var bt0 := txt(pg, String(stp[0]))
+			check(why == "" and _pub_want(bid) > 0 and bt0 == FireConfirm.ask(n0, false), "crew", "%s (once)" % stp[0],
+				"nothing sent, button '%s' (staff %d in the sim)" % [FireConfirm.ask(n0, false), n0],
+				"%s want=%d button '%s'" % [why, _pub_want(bid), bt0], await shot("pub_fire_ask"))
+			why = press_again(fnd(pg, String(stp[0])))
+			await ff(4)
 		var w := _pub_want(bid)
 		var bt := txt(pg, String(stp[0]))
 		var foot := txt(g.panel, "Status")
@@ -783,8 +853,19 @@ func t_pub_staff() -> void:
 	for r in UiApi.pub_staff(s):
 		if int(r.want) > 0:
 			live += 1
+	var pa_n := GovScreen.pub_fire_all_n(UiApi.pub_staff(s))
 	var why := press(fnd(pg, "PubFireAll"))
 	await ff(4)
+	if pa_n > 0:                                 # simp-b item 8: once = the ask (staff of every running building)
+		var on1 := 0
+		for r in UiApi.pub_staff(s):
+			on1 += 1 if int(r.want) > 0 else 0
+		var pt := txt(pg, "PubFireAll")
+		check(why == "" and on1 == live and pt == FireConfirm.ask(pa_n, true), "crew", "PubFireAll (once)",
+			"nothing sent (%d running), button '%s'" % [live, FireConfirm.ask(pa_n, true)],
+			"%s running=%d button '%s'" % [why, on1, pt], await shot("pub_fire_all_ask"))
+		why = press_again(fnd(pg, "PubFireAll"))
+		await ff(4)
 	var left: Array = []
 	for r in UiApi.pub_staff(s):
 		if int(r.want) > 0:
@@ -800,11 +881,120 @@ func t_pub_staff() -> void:
 		press(fnd(pg, "PubFire_%d" % int(r.id)))
 	await ff(4)
 
+## The staff at public building bid now (the Fire staff ask's count), from the rows the page reads.
+func _pub_staff_n(bid: int) -> int:
+	for r in UiApi.pub_staff(s):
+		if int(r.id) == bid:
+			return int(r.staff)
+	return 0
+
 func _pub_want(bid: int) -> int:
 	for r in UiApi.pub_staff(s):
 		if int(r.id) == bid:
 			return int(r.want)
 	return -1
+
+## simp-b item 3 (govqa row, Owen 12-11 "press the REAL controls"): a refused Add crew on a building's works crew page
+## is greyed and says the sim's own reason (CrewAddWhy == BldgCrew.add_refusal). Pay goes to 0 with the real Pay -
+## (nobody joins at 0 meals a day, so no hire can happen), then back up with Pay +. World A only (after the charter
+## the economy sets the wage and Pay is hidden).
+func crew_add_refused(pg) -> void:
+	var bid := 0
+	for r in UiApi.pub_staff(s):
+		if int(r.want) > 0:
+			bid = int(r.id)
+			break
+	if bid == 0:
+		row("SKIP", "crew add", "CrewAdd", "a public building with jobs", "none")
+		return
+	var pay0 := int(UiApi.crew(s).pay)
+	var n := 0
+	while int(UiApi.crew(s).pay) > 0 and n < 20:
+		var w := press(fnd(pg, "PayDown"))
+		await ff(4)
+		n += 1
+		if w != "":
+			break
+	await key(KEY_ESCAPE)                        # the Government window shuts; the building panel opens next
+	main.select_building(bid)
+	await settle()
+	var cp = main.hud_colony.crew
+	var ab = fnd(main.hud_colony, "CrewAdd") if cp != null else null
+	var why: String = BldgCrew.add_refusal(s, bid)
+	if ab == null or not ab.is_visible_in_tree():
+		row("FAIL", "crew add", "CrewAdd", "the works crew page of public building %d shows Add crew" % bid, "missing / hidden")
+	else:
+		var got := txt(main.hud_colony, "CrewAddWhy")
+		var sh: String = await shot("crew_add_refused")
+		if why == "":
+			row("UNCLEAR", "crew add", "CrewAdd (refused)", "refused at pay 0 (no free crew)",
+				"the sim would still send someone (pay %d, a free crew member): enabled %s, reason '%s'" % [
+				int(UiApi.crew(s).pay), not ab.disabled, _short(got)], sh)
+		else:
+			check(ab.disabled and got == why and ab.tooltip_text == why, "crew add", "CrewAdd (refused)",
+				"greyed, CrewAddWhy = the sim's reason '%s'" % _short(why), "disabled %s, CrewAddWhy '%s', tip '%s'" % [
+				ab.disabled, _short(got), _short(ab.tooltip_text)], sh)
+			var h0: int = UiApi.crew(s).hired
+			var pw := press(ab)
+			await ff(4)
+			check(pw == "disabled" and int(UiApi.crew(s).hired) == h0, "crew add", "CrewAdd (refused, pressed)",
+				"nothing happens", "press -> '%s', hired %d -> %d" % [pw, h0, int(UiApi.crew(s).hired)])
+		layout("crew add", main.hud_colony.panel, main.hud_colony.panel)
+	main.deselect()
+	await settle()
+	await open_gov()
+	await tab("crew")
+	pg = gov().pages.crew
+	n = 0
+	while int(UiApi.crew(s).pay) < pay0 and n < 20:
+		press(fnd(pg, "PayUp"))
+		await ff(4)
+		n += 1
+	check(int(UiApi.crew(s).pay) == pay0, "crew add", "PayUp (back)", "pay back to %d" % pay0, "%d" % int(UiApi.crew(s).pay))
+
+## simp-b item 4 (govqa row): the "Your first steps" card after the charter, ticked from the colony's own state as you
+## play (GoalCards.first_steps; a ticked step stays ticked). Each row line = [x] when the sim (or the card's memo) says
+## done, "> " / [ ] when not, and the text is the step's own.
+func first_card(stage: String) -> void:
+	if main.econ_screen.is_open():
+		await key(KEY_ESCAPE)                    # (open_gov's way out of the Economy window)
+		await settle()
+	var g = gov()
+	if g != null and g.is_open():
+		await key(KEY_ESCAPE)
+	await settle()
+	var gu = main.find_child("GoalCards", false, false)
+	if gu == null:
+		row("FAIL", "first steps", stage, "the goal cards layer (game/alerts.gd attaches it)", "missing")
+		return
+	gu.refresh()
+	await settle()
+	var rows: Array = GoalCards.first_steps(s.colony)
+	var pan = gu.find_child("FirstSteps", true, false)
+	if rows.is_empty():
+		row("UNCLEAR", "first steps", stage, "the card (up to %d economy days after the charter)" % GoalCards.FIRST_DAYS,
+			"no steps: day %d" % (int(s.colony.econ.h) / DE.HOURS_PER_DAY), await shot("first_steps_none"))
+		return
+	if pan == null or not pan.is_visible_in_tree():
+		var done_all := true
+		for i in rows.size():
+			done_all = done_all and gu._first_done.has(i)
+		row("PASS" if done_all else "FAIL", "first steps", stage, "the card is up while a step is open",
+			"card %s, steps %s" % ["hidden" if pan != null else "missing", str(rows)], await shot("first_steps_gone"))
+		return
+	var bad: Array = []
+	var marks := ""
+	for i in rows.size():
+		var l = pan.find_child("First%d" % i, true, false)
+		var t: String = String(l.text).replace("\n", " ") if l != null else ""
+		var ticked: bool = bool(rows[i][1]) or gu._first_done.has(i)
+		var lead := t.begins_with("[x] ")
+		marks += "x" if lead else "-"
+		if lead != ticked or not t.contains(String(rows[i][0]).substr(0, 18)):
+			bad.append("%d '%s' (sim %s)" % [i, _short(t), str(rows[i][1])])
+	check(bad.is_empty(), "first steps", stage, "each step ticked as the sim says, its own text", "ticks %s %s" % [marks,
+		"; ".join(PackedStringArray(bad))], await shot("first_steps"))
+	layout("first steps " + stage, pan, pan)
 
 func t_roster() -> void:
 	var g = gov()
@@ -1166,6 +1356,16 @@ func econ_pass() -> void:
 			var has: bool = EUI.tab_has_content(_snap(), id) and es.source.layer_running(id)
 			check(not has, "econ " + id, "Tab " + id, "hidden only while the page has nothing in it",
 				"hidden, content=%s" % str(has), await shot("econ_hidden_" + id))
+			if id == "freight" and es.source.layer_running(id) and bool(_snap().get("chartered", false)):
+				# lane simp-a: an empty Freight market hides its tab; the Overview advisor says when it opens. Its
+				# controls (cap, cover) are still checked on the page itself, opened by code, so no check is lost.
+				var ov = es.pages.overview
+				var adv := "\n".join(ov.advisor_hints(ov.snap)) if ov.has_method("advisor_hints") else ""
+				check(adv.contains(EUI.FREIGHT_LATER), "econ freight", "Advisor", "says when the hidden Freight tab opens",
+					"advisor '%s'" % _short(adv))
+				es.show_page(id)
+				await settle()
+				await e_freight()
 			continue
 		await econ_page(id)
 		# G9: a page's message never stays on the next page
@@ -1211,10 +1411,22 @@ func e_overview() -> void:
 		match k:
 			"treasury", "gdp", "debt": want = EUI.money_short(snap, raw)
 			"unemp", "infl", "rate": want = EUI.pct(raw if k != "rate" else int((snap.get("bank", {}) as Dictionary).get("rate_bp", raw)))
-			"pop": want = EUI.num(raw)
+			"pop": want = EUI.num(EUI.people_count(main.econ_screen.source.sim))   # simp-a 6: the top bar's count
 			"wage": want = EUI.money(snap, pgo.avg_wage(snap))
-		check(shown == want, "econ overview", String(pl[1]), "tile = sim %s (%s)" % [pl[2], want], "'%s' sub '%s' chg '%s'" % [
-			shown, String(p.sub.text), String(p.chg.text)])
+		check(shown == want, "econ overview", String(pl[1]), "tile = %s (%s)" % ["the top bar's people" if k == "pop" else
+			"sim " + String(pl[2]), want], "'%s' sub '%s' chg '%s'" % [shown, String(p.sub.text), String(p.chg.text)])
+		if k == "pop":
+			# simp-a 6: the top bar's line shows the same number; the economy's citizens (sim pop) are in the hover
+			var bar := String(main.hud_colony.res_label.text)
+			var tip := String((p.pc as Control).tooltip_text)
+			# the bar reads "People 20 (...)" before wage jobs and "408 people · ..." after: either way the same count
+			var re := RegEx.create_from_string("^(?:People ([0-9,]+) |([0-9,]+) people )")
+			var m := re.search(bar)
+			var bar_n := "" if m == null else (m.get_string(1) if m.get_string(1) != "" else m.get_string(2))
+			check(bar_n != "" and (bar_n == want or bar_n == want.replace(",", "")), "econ overview",
+				"People = top bar", "top bar's people count = %s" % want, "'%s'" % _short(bar))
+			check(tip.contains("%s citizens" % EUI.num(raw)), "econ overview", "People hover", "names the sim's %s citizens" %
+				EUI.num(raw), "'%s'" % _short(tip))
 	# Public debt 0.00 with cash in the treasury must say why
 	var dp: Dictionary = pgo.plaques.get("debt", {})
 	if not dp.is_empty():
@@ -1828,6 +2040,13 @@ func _gov_shares(fid: int) -> int:
 ## Lane v023-freightui: the Freight page. Empty state first (no carriers or lines in real play yet: round 3 wires the
 ## routes), then the cap stepper + Apply, the loss-cover toggle, then hook 6 (one carrier with a barge line and one town
 ## barge line, sim side) so Buy out and Sell can be pressed. Every check reads the sim (econ.freight) AND the page.
+## Lane simp-a: while the Freight tab is hidden (no carriers yet) each new snapshot sends the window back to a shown
+## tab, so the empty-state controls are reopened by code after every step. Setup only: every check still reads the sim.
+func _freight_back() -> void:
+	if main.econ_screen.current != "freight":
+		main.econ_screen.show_page("freight")
+		await settle()
+
 func e_freight() -> void:
 	var pg = main.econ_screen.pages.freight
 	var e = main.econ_screen.source.econ()
@@ -1863,6 +2082,7 @@ func e_freight() -> void:
 		txt(pg, "CapState")])
 	var why2 := press(r.apply)
 	await ff(4)
+	await _freight_back()
 	var c1: int = fr.cap
 	check(why2 == "" and c1 == shown_v and int((_snap().get("freight", {}) as Dictionary).get("cap", -1)) == c1, "econ freight",
 		"Cap Apply", "sim cap %d -> %d, snapshot follows" % [c0, shown_v], "%s sim cap %d, status '%s'" % [why2, c1,
@@ -1876,17 +2096,21 @@ func e_freight() -> void:
 		"'%s' (cap %d, price %d, binding %s), stepper keeps the sim value" % [want_st, c1, nat1, str(sf.get("binding", false))],
 		"'%s', stepper %d" % [txt(pg, "CapState"), int(r.step.value)], await shot("freight_cap"))
 	# Minus + Apply: one step down
+	await _freight_back()
 	var why3 := press(r.minus)
 	await _frames(2)
 	var why4 := press(r.apply)
 	await ff(4)
+	await _freight_back()
 	check(why3 == "" and why4 == "" and int(fr.cap) == maxi(0, c1 - step), "econ freight", "Cap - / Apply",
 		"sim cap %d -> %d" % [c1, maxi(0, c1 - step)], "%s%s sim cap %d" % [why3, why4, int(fr.cap)])
 	# Loss cover: on, then off again
 	for want_on in [true, false]:
+		await _freight_back()
 		var cb = fnd(pg, "Cover_freight")
 		var w := press(cb)
 		await ff(4)
+		await _freight_back()
 		var on: bool = fr.cover
 		check(w == "" and on == want_on and String(cb.text) == ("Loss cover: on" if on else "Loss cover: off") and
 			bool(cb.button_pressed) == on, "econ freight", "Loss cover", "sim cover -> %s, button text follows" % str(want_on),
@@ -1900,6 +2124,7 @@ func e_freight() -> void:
 	e._snap_dirty = true
 	print("GOVQA freight hook: company %d, its line %d, town line %d" % [co, ln_c, ln_t])
 	await ff(4)
+	await _freight_back()
 	if co < 0 or ln_c < 0 or ln_t < 0:
 		row("SKIP", "econ freight", "Buy out / Sell", "a carrier and a town line", "hook refused: company %d line %d town %d" % [
 			co, ln_c, ln_t], await shot("freight_hook"))

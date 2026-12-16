@@ -248,6 +248,7 @@ func open(sim = null) -> void:
 	if sim != null:
 		source.sim = sim
 	_open = true
+	_poll_people(true)
 	current = "overview"     # v021-simp-econ: every open starts on the Overview (advisor line first)
 	root.visible = true
 	_since = 0.0
@@ -296,6 +297,7 @@ func _process(delta: float) -> void:
 ## One cheap check: same snapshot instance -> nothing to do.
 func _poll() -> void:
 	polls += 1
+	_poll_people()
 	var s := source.snapshot()
 	if not is_same(s, _snap):
 		_snap = s
@@ -304,6 +306,18 @@ func _poll() -> void:
 		_apply_snapshot()
 	source.drain_refusals()   # only officials' own commands are refused now; nothing to offer
 	_drain_overrules()
+
+## Lane simp-a (review item 6): the Overview's People plaque reads the top bar's count (EUI.people_count), checked
+## at most every PEOPLE_POLL_MS (the top bar's own pace) while the window is open; `force` = now (open).
+const PEOPLE_POLL_MS := 500
+var _people_next := 0
+func _poll_people(force := false) -> void:
+	var now := Time.get_ticks_msec()
+	if not force and (not _open or now < _people_next):
+		return
+	_people_next = now + PEOPLE_POLL_MS
+	if pages.has("overview") and source != null and source.sim != null:
+		pages.overview.set_people(EUI.people_count(source.sim))
 
 ## Y opens this window in a citizens world (the close hint names it then). Guarded read: a colony without the
 ## citizens layer (or a test double without a `cit` field) is simply "no".
@@ -320,13 +334,13 @@ func _apply_snapshot() -> void:
 	tabs_grid.visible = on and phone
 	var cn := EUI.cur_name(_snap)
 	var has_day: bool = source.sim != null and "day" in source.sim
-	# v021-simp-econ: one day counter. Chartered: the charter calendar (its tooltip gives the world day); before
-	# the charter: the world day.
-	date_label.tooltip_text = EUI.calendar_note(int(source.sim.day)) if has_day and on else ""
-	if on:
-		date_label.text = EUI.date_text(_snap) + ("   Currency: %s (%s)" % [cn, EUI.sym(_snap)] if cn != "" else "")
-	else:
-		date_label.text = ("Day %d" % int(source.sim.day)) if has_day else ""
+	# v021-simp-econ + simp-a (review item 6): one day counter, the world's "Day N" like the top bar; chartered, the
+	# charter year is its tooltip.
+	date_label.tooltip_text = EUI.calendar_note(int(source.sim.day), _snap) if has_day and on else ""
+	var day_t := ("Day %d" % int(source.sim.day)) if has_day else ""
+	if on and cn != "":
+		day_t += ("   " if day_t != "" else "") + "Currency: %s (%s)" % [cn, EUI.sym(_snap)]
+	date_label.text = day_t
 	_status_hint = EUI.citizens_note() if on else ""
 	var close_hint := HINT_CLOSE_CIT if _citizens_world() else HINT_CLOSE
 	if _hint.text != close_hint:
@@ -338,7 +352,7 @@ func _apply_snapshot() -> void:
 		go = "overview"       # a tab that just emptied (last official fired) never leaves the window on a blank page
 	show_page(go if on else "")
 
-## Prices, Exchange, Businesses and Officials show only once there is something in them
+## Prices, Freight, Exchange, Businesses and Officials show only once there is something in them
 ## (EUI.tab_has_content); the rest always show. Run on open and on each new snapshot only.
 func _update_tabs(on: bool) -> void:
 	for id in EUI.CONTENT_TABS:

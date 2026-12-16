@@ -474,7 +474,7 @@ func case_lines() -> void:
 	var wr = WaterRoute.plan(s.world, pta.berth, ptb.berth, bool(vd.get("deep", false)), int(vd.range))
 	var want_len := Vessel.route_len(wr.result) if int(wr.reason) == 0 else -1
 	var want_eta := want_len * int(vd.tpt)
-	var want := "Route %d tiles. ETA %d ticks a leg (%s)." % [want_len, want_eta, LinesPanel.eta_text(want_eta)]
+	var want := "Route %d tiles, about %s each way." % [want_len, LinesPanel.eta_text(want_eta)]
 	ok("preview_is_planner_len_x_tpt", lp.preview.text == want, "screen '%s' want '%s' (planner reason %d)" % [lp.preview.text, want, int(wr.reason)])
 	ok("send_enabled", not lp.send_btn.disabled, "Open line disabled, code %d" % int(lp.code))
 	await shot("lines_preview")

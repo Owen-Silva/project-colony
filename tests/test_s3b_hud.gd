@@ -294,24 +294,25 @@ func scene_test_s3b_road_tool_lays_and_removes(t) -> void:
 	m._process(0.016)
 	t.check(m.ghost_ok and m.ghost_tile == a, "road ghost not ok at %s (tile %s, err '%s')" % [a, m.ghost_tile, m.road_error(a)])
 	var stone: int = s.colony.stock[Defs.Res.STONE]
-	# right press paves the tile, dragging onto the next one while held paves that too
-	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
+	# left press paves the tile (simp-a: left places), dragging onto the next one while held paves that too
+	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.mouse_override))
 	var q := _queued(m, "road")
-	t.check(q.size() == 1 and Vector2i(int(q[0].x), int(q[0].y)) == a, "right press: expected 1 road command at %s, got %s" % [a, q])
+	t.check(q.size() == 1 and Vector2i(int(q[0].x), int(q[0].y)) == a, "left press: expected 1 road command at %s, got %s" % [a, q])
 	m.mouse_override = m.tile_to_screen(b)
 	m._process(0.016)                             # (may land the first command: it leaves the queue)
 	q = _queued(m, "road")
 	t.check(q.size() >= 1 and Vector2i(int(q[-1].x), int(q[-1].y)) == b, "drag onto %s: no road command there, got %s" % [b, q])
-	m._input(_mouse(MOUSE_BUTTON_RIGHT, false, m.mouse_override))
+	m._input(_mouse(MOUSE_BUTTON_LEFT, false, m.mouse_override))
 	_ticks(m)
 	t.check(s.colony.is_road(a.x, a.y) and s.colony.is_road(b.x, b.y), "roads not laid at %s %s" % [a, b])
 	t.check(int(s.colony.stock[Defs.Res.STONE]) == stone - 2 * Defs.ROAD_COST, "stone %d -> %d" % [stone, s.colony.stock[Defs.Res.STONE]])
 	m._process(0.016)
 	t.check(not m.ghost_ok and m.hud_colony.tip.text.contains("already a road"), "ghost over a road: '%s'" % m.hud_colony.tip.text)
-	# left press on a road with the road item selected takes it up (refund), no swing
-	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.mouse_override))
-	t.check(_queued(m, "road_remove").size() == 1 and m._left_mode == "", "left on a road: %s, mode '%s'" % [_queued(m, "road_remove"), m._left_mode])
-	m._input(_mouse(MOUSE_BUTTON_LEFT, false, m.mouse_override))
+	# right press on a road with the road item selected takes it up (refund), no swing, the hand stays
+	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
+	t.check(_queued(m, "road_remove").size() == 1 and m._left_mode == "" and m.build_kind == Contract.ROAD,
+		"right on a road: %s, mode '%s', hand '%s'" % [_queued(m, "road_remove"), m._left_mode, m.build_kind])
+	m._input(_mouse(MOUSE_BUTTON_RIGHT, false, m.mouse_override))
 	_ticks(m)
 	t.check(not s.colony.is_road(b.x, b.y) and s.colony.is_road(a.x, a.y), "road_remove did not take up only %s" % b)
 	t.check(int(s.colony.stock[Defs.Res.STONE]) == stone - Defs.ROAD_COST, "no refund: stone %d" % s.colony.stock[Defs.Res.STONE])

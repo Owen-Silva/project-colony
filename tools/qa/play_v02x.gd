@@ -1,0 +1,459 @@
+extends RefCounted
+## Lane play-1216: the v0.2.x systems inside the full playthrough (tools/qa/play_driver.gd owns this as `v2`).
+## Everything a player does here goes through REAL input via the driver's helpers (_place = Build picker + ghost +
+## right click, _use = right click the building, keys G / 8, real clicks on tabs and buttons). Reads of the sim are
+## checks only. Log lines: "V2 CHECK PASS|FAIL <item> | expected .. | got ..", "V2 NOTE ..", "V2 DAY ..".
+##
+##  charter_pre()  just before "Sign it": records the families' goods (econ_charter_input's households), the store,
+##                 people with a job.
+##  charter_post() right after: savings converted (cit_hand.claims_value = the families' goods at the new prices; goods
+##                 with no market good are named: nobody is paid for them), claims folded into the store, every price
+##                 > 0, every working class's wage > 0, one firm per family workplace row, the HUD money readout.
+##  tick()         each driver loop: one "V2 DAY" row per econ day for the first DAYS days (prices, wages paid,
+##                 unemployment, firms, goods on offer that never sell = stuck), the Prices / Businesses / Freight
+##                 pages opened by input and checked against the sim on day 1 and day DAYS, then the late tour once.
+##  tour()         army (key 8, barracks placed by input if missing, Recruit), outpost (Build picker, a valid spot),
+##                 dock (Build picker on the nearest shore), letters (solo: no Letters button). Shots for each.
+
+const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Charter = preload("res://sim/charter.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const R = Defs.Res
+const TPM := 1800
+const DAYS := 5
+
+var d                      # the driver (SceneTree)
+var qa
+var pre := {}              # charter_pre's record
+var signed_h := -1         # econ.h when the charter_post ran
+var last_day := -1
+var stuck := {}            # good -> days on offer with 0 sold
+var pages_done := {}       # day -> true
+var tour_state := ""       # "" not yet, "done"
+var results: Array = []    # {item, ok, want, got}
+var day_rows: Array = []
+
+func _init(driver) -> void:
+	d = driver
+	qa = driver.qa
+
+func _main():
+	return d.main
+
+func check(item: String, ok: bool, want: String, got: String, sev := "MED") -> bool:
+	results.append({"item": item, "ok": ok, "want": want, "got": got, "game_min": snappedf(qa.game_min(), 0.1)})
+	qa.say("V2 CHECK", "%s %s | expected %s | got %s" % ["PASS" if ok else "FAIL", item, want, got])
+	if not ok:
+		d._anomaly("v2_" + item, "%s: expected %s, got %s" % [item, want, got], sev)
+	return ok
+
+func note(t: String) -> void:
+	qa.say("V2 NOTE", t)
+
+# --- Charter --------------------------------------------------------------------------------------------------------
+
+func charter_pre() -> void:
+	var c = _main().sim.colony
+	var x: Dictionary = c.econ_charter_input()
+	var goods := []
+	goods.resize(Defs.RES_COUNT)
+	goods.fill(0)
+	for h in x.get("households", []):
+		var cl: Array = h.get("claims", [])
+		for r in mini(cl.size(), Defs.RES_COUNT):
+			goods[r] += maxi(0, int(cl[r]))
+	var working := 0
+	for a in c.agents:
+		if int(a.b) != 0:
+			working += 1
+	pre = {"goods": goods, "stock": Array(c.stock).duplicate(), "pop": c.population(), "working": working,
+		"households": (x.get("households", []) as Array).size(), "pub": Array(x.get("public_stock", [])),
+		"game_min": qa.game_min(), "tick": int(_main().sim.tick)}
+	var gl := []
+	for r in Defs.RES_COUNT:
+		if goods[r] > 0:
+			gl.append("%s %d" % [Defs.RES_NAMES[r], goods[r]])
+	note("charter_pre: %d families, pop %d, %d with a building job, families' goods: %s" % [pre.households, pre.pop,
+		working, ", ".join(gl)])
+
+func charter_post() -> void:
+	var m = _main()
+	var c = m.sim.colony
+	var e = c.econ
+	if e == null:
+		check("charter_econ", false, "colony.econ set after signing", "null", "HIGH")
+		return
+	signed_h = int(e.h)
+	var snap: Dictionary = e.snapshot()
+	# 1 savings converted: the families' goods at the new prices
+	var value := 0
+	var unpaid := []
+	var goods: Array = pre.get("goods", [])
+	for r in goods.size():
+		if int(goods[r]) <= 0:
+			continue
+		var g := DE.good_of_res(r)
+		if g < 0:
+			unpaid.append("%s %d" % [Defs.RES_NAMES[r], int(goods[r])])
+			continue
+		value += int(goods[r]) * int(e.market.prices[g])
+	var hand: Dictionary = e.cit_hand if e.get("cit_hand") != null else {}
+	if pre.is_empty():
+		note("charter_post without charter_pre (no families' record)")
+	elif Charter.citizens_world(c):
+		check("charter_savings", int(hand.get("claims_value", -1)) == value,
+			"cit_hand.claims_value = families' goods at market prices (%s)" % EUI.money(snap, value),
+			"%s (%d mills vs %d)" % [EUI.money(snap, int(hand.get("claims_value", -1))), int(hand.get("claims_value", -1)), value], "HIGH")
+		check("charter_unpaid_goods", unpaid.is_empty(), "every good the families held is paid for",
+			"no market good for: %s" % [", ".join(unpaid)] if not unpaid.is_empty() else "all paid")
+		var left := 0
+		var cz = c.cit
+		if cz != null:
+			for h in cz.hh.ids():
+				for r in Defs.RES_COUNT:
+					left += maxi(0, int(cz.hh.claim(h, r)))
+		check("charter_claims_folded", left == 0, "families' claims folded into the store (0 left)", "%d units still claimed" % left)
+	# 2 nothing lost from the store
+	var lost := []
+	var st0: Array = pre.get("stock", [])
+	for r in mini(st0.size(), Defs.RES_COUNT):
+		if int(c.stock[r]) < int(st0[r]) - 2:
+			lost.append("%s %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r])])
+	var gained := []
+	for r in mini(st0.size(), Defs.RES_COUNT):
+		if int(c.stock[r]) > int(st0[r]) + 2:
+			gained.append("%s %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r])])
+	# The town keeps working between the snapshot and the signing tick (masons, builders): say how many ticks passed
+	# and what rose meanwhile, so a drop can be told from ordinary work.
+	check("charter_store_kept", lost.is_empty(), "the store keeps its goods across signing", "lost: %s over %d ticks (rose meanwhile: %s)" % [
+		lost, int(m.sim.tick) - int(pre.get("tick", -1)), gained] if not lost.is_empty() else "kept")
+	# 3 prices and wages
+	var zero := []
+	for g in DE.G:
+		if DE.good_shown(g) and int(e.market.price(g)) <= 0:
+			zero.append(String(DE.GOOD_IDS[g]))
+	check("charter_prices", zero.is_empty(), "every shown good has a price > 0", "price 0: %s" % [zero] if not zero.is_empty() else "all > 0")
+	var wages := []
+	var wage_ok := true
+	for cl in DE.WORK_CLS:
+		var w: int = int(e.labor.wage(cl))
+		wages.append("%s %s" % [DE.CLS_NAMES[cl], EUI.money(snap, w)])
+		wage_ok = wage_ok and w > 0
+	check("charter_wages", wage_ok, "every working class has a wage > 0", ", ".join(wages))
+	# 4 firms from the family workplaces
+	if Charter.citizens_world(c):
+		var rows: Array = e.handover_firms()
+		var owned := 0
+		for b in c.buildings:
+			if b.done and int(b.get("own", 0)) > 0 and int(b.workers) > 0:
+				owned += 1
+		check("charter_firms", owned == 0 or rows.size() >= 1,
+			"one firm per staffed family workplace (%d staffed)" % owned, "%d handover firms, %d firms alive" % [rows.size(), e.firms.count()])
+	note("charter_post: h=%d currency '%s' (%s) firms %d" % [signed_h, Charter.currency_name(c), Charter.currency_symbol(c), e.firms.count()])
+	await qa.shot("v2_charter_after")
+
+# --- Days after the charter -------------------------------------------------------------------------------------------
+
+func tick() -> void:
+	var m = _main()
+	var c = m.sim.colony
+	await _retry_locked()
+	if c.econ == null or signed_h < 0:
+		if tour_state == "" and float(d.cfg.get("v2tour", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.v2tour):
+			tour_state = "done"
+			await tour()
+		return
+	var e = c.econ
+	var day: int = (int(e.h) - signed_h) / 24
+	if day == last_day:
+		return
+	last_day = day
+	if day <= DAYS:
+		_day_row(e, day)
+	if (day == 1 or day == DAYS) and not pages_done.has(day):
+		pages_done[day] = true
+		await pages(day)
+	if day >= 1 and tour_state == "":
+		tour_state = "done"
+		await tour()
+
+func _day_row(e, day: int) -> void:
+	var snap: Dictionary = e.snapshot()
+	var pr := []
+	var sold_none := []
+	for g in DE.G:
+		if not DE.good_shown(g):
+			continue
+		var id := String(DE.GOOD_IDS[g])
+		pr.append("%s=%s" % [id, EUI.money_short(snap, int(e.market.price(g)))])
+		var offer: int = int(e.market.sup_tot[g]) if g < e.market.sup_tot.size() else 0
+		var sold: int = int(e.market.sold_pd[g]) if g < e.market.sold_pd.size() else 0
+		if offer > 0 and sold == 0:
+			stuck[id] = int(stuck.get(id, 0)) + 1
+			sold_none.append("%s(%d)" % [id, offer])
+		else:
+			stuck.erase(id)
+	var un := []
+	var wp := []
+	for cl in DE.WORK_CLS:
+		un.append("%d/%d" % [int(e.households.unemp(cl)), int(e.households.lf(cl))])
+		wp.append(EUI.money_short(snap, int(e.firms.wages_paid_day(cl))))
+	var row := {"day": day, "h": int(e.h), "prices": " ".join(pr), "unemp": un, "wages_paid": wp, "firms": e.firms.count(),
+		"on_offer_unsold": sold_none, "gov": EUI.money_short(snap, int(e.ledger.bal(DE.ACC_GOV)))}
+	day_rows.append(row)
+	qa.say("V2 DAY", str(row))
+	for id in stuck:
+		if int(stuck[id]) == 3:
+			d._anomaly("v2_stuck_goods", "%s on offer with 0 sold for 3 econ days after the charter" % id, "MED")
+
+## Economy window by input (G -> Government -> Economy tab -> Open, or G straight to it): Prices rows vs the sim,
+## Businesses and Freight shots.
+func pages(day: int) -> void:
+	var m = _main()
+	var es = m.econ_screen
+	await qa.esc_clear()
+	await qa.tap(KEY_G)
+	await qa.wait(0.8)
+	if not es.is_open() and m.cit_ui != null:
+		var g = m.cit_ui.gov
+		if g.is_open() and g.tab_buttons.has("economy"):
+			await qa.click(g.tab_buttons["economy"])
+			await qa.wait(0.6)
+			if g.econ_open_button.is_visible_in_tree():
+				await qa.click(g.econ_open_button)
+				await qa.wait(0.8)
+	if not check("econ_window_d%d" % day, es.is_open(), "G (then Government > Economy > Open) opens the Economy window", "open %s" % es.is_open(), "HIGH"):
+		await qa.shot("v2_econ_missing_d%d" % day)
+		await qa.esc_clear()
+		return
+	await qa.shot("v2_econ_overview_d%d" % day)
+	for pid in ["prices", "business", "freight"]:
+		var b: Button = es.tab_buttons.get(pid)
+		if b == null or not b.is_visible_in_tree():
+			note("day %d: tab %s hidden" % [day, pid])
+			continue
+		await qa.click(b)
+		await qa.wait(0.7)
+		await qa.shot("v2_econ_%s_d%d" % [pid, day])
+		if pid == "prices":
+			_check_prices(es, day)
+		elif pid == "business":
+			var rows: int = es.find_children("Firm_*", "", true, false).size()
+			note("day %d: Businesses page lists %d Firm_ rows; sim firms alive %d" % [day, rows, m.sim.colony.econ.firms.count()])
+		elif pid == "freight":
+			var nc = qa.node("NoCarriers", es, false)
+			var nl = qa.node("NoLines", es, false)
+			note("day %d: Freight page: NoCarriers shown %s '%s', NoLines shown %s '%s'" % [day,
+				nc != null and nc.is_visible_in_tree(), nc.text if nc is Label else "", nl != null and nl.is_visible_in_tree(), nl.text if nl is Label else ""])
+	await qa.esc_clear()
+
+func _check_prices(es, day: int) -> void:
+	var e = _main().sim.colony.econ
+	var snap: Dictionary = e.snapshot()
+	var bad := []
+	var n := 0
+	for g in DE.G:
+		if not DE.good_shown(g):
+			continue
+		var row = qa.node("Price_" + String(DE.GOOD_IDS[g]), es, false)
+		if row == null:
+			bad.append("%s: no row" % DE.GOOD_IDS[g])
+			continue
+		var now = qa.node("Now", row, false)
+		var want := EUI.money(snap, e.market.price(g))
+		n += 1
+		if now == null or now.text != want:
+			bad.append("%s shows '%s' sim %s" % [DE.GOOD_IDS[g], now.text if now != null else "-", want])
+	check("prices_page_d%d" % day, bad.is_empty(), "each Prices row's Now = the sim's price (%d goods)" % n, "%s" % [bad] if not bad.is_empty() else "all match")
+
+# --- The late tour: army, outpost, dock, letters -------------------------------------------------------------------
+
+func tour() -> void:
+	note("tour at game min %.1f (chartered %s)" % [qa.game_min(), Charter.chartered(_main().sim.colony)])
+	await qa.esc_clear()
+	await _army()
+	await _outpost()
+	await _dock()
+	await _letters()
+
+func _spot(kind: String, rmin: int, rmax: int) -> Vector2i:
+	var m = _main()
+	var h: Vector2i = m.sim.colony.home
+	for r in range(rmin, rmax):
+		for k in 16:
+			var a := TAU * float(k) / 16.0
+			var t := Vector2i(Defs.wrap_x(h.x + int(round(cos(a) * r))), h.y + int(round(sin(a) * r)))
+			if m.my_placement_error(kind, t.x, t.y) == "":
+				return t
+	return Vector2i(-1, -1)
+
+func _first(kind: String):
+	for b in _main().sim.colony.buildings:
+		if b.kind == kind:
+			return b
+	return null
+
+func _why_locked(kind: String) -> String:
+	var c = _main().sim.colony
+	if not c.tech.kind_unlocked(kind):
+		return "locked (tech)"
+	var cost: Array = Defs.bdef(kind).cost
+	var short := []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		if int(c.stock[r]) < int(cost[r]):
+			short.append("%s %d/%d" % [Defs.RES_NAMES[r], int(c.stock[r]), int(cost[r])])
+	return "short: %s" % [", ".join(short)] if not short.is_empty() else ""
+
+func _army() -> void:
+	var m = _main()
+	var scr = m.army_screen
+	await qa.tap(KEY_8)
+	var opened: bool = await qa.until(func(): return scr != null and scr.is_open(), 2.0)
+	check("army_key8", opened, "key 8 opens the Army screen", "open %s" % opened)
+	if not opened:
+		await qa.shot("v2_army_missing")
+		await qa.esc_clear()
+		return
+	await qa.shot("v2_army_open")
+	var bar = _first("barracks")
+	await qa.esc_clear()
+	if bar == null:
+		var why := _why_locked("barracks")
+		if why != "":
+			note("barracks not placed: %s" % why)
+			return
+		var sp := _spot("barracks", 4, 24)
+		if sp.x < 0:
+			note("no barracks spot within 24 of home")
+			return
+		var ok: bool = await d._place("barracks", sp.x, sp.y)
+		check("army_place_barracks", ok, "the Build picker places a barracks at %s" % sp, "placed %s" % ok)
+		if not ok:
+			return
+		bar = _first("barracks")
+		note("barracks site %d placed at %s; waiting for it to finish before recruiting" % [bar.id, sp])
+		tour_state = "army_wait"
+		return
+	if not bool(bar.done):
+		note("barracks %d not finished yet" % bar.id)
+		return
+	await qa.tap(KEY_8)
+	await qa.until(func(): return scr.is_open(), 2.0)
+	var tab = qa.node("Tab_Recruit", scr.root)
+	if tab != null:
+		await qa.click(tab)
+		await qa.wait(0.5)
+	var c = m.sim.colony
+	var before: int = c.mil.count() if c.mil != null else 0
+	var plus = qa.node("Plus", scr.root)
+	for i in 4:
+		if plus == null:
+			break
+		await qa.click(plus)
+		await qa.wait(0.2)
+		plus = qa.node("Plus", scr.root)
+	var go = qa.node("Recruit", scr.root)
+	await qa.shot("v2_army_recruit")
+	var why2: String = go.tooltip_text if go is Button and go.disabled else ""
+	if go is Button and not go.disabled:
+		await qa.click(go)
+		await qa.wait(1.0)
+	var after: int = c.mil.count() if c.mil != null else 0
+	note("army: soldiers %d -> %d after Recruit (button %s, disabled reason '%s')" % [before, after, go != null, why2])
+	await qa.shot("v2_army_after")
+	await qa.esc_clear()
+
+## Outpost / dock that were locked (Boatbuilding) or short at tour time: try again once, when buildable.
+var retry := {}
+var retry_next := 0.0
+
+func _retry_locked() -> void:
+	if retry.is_empty() or qa.game_min() < retry_next:
+		return
+	retry_next = qa.game_min() + 5.0
+	for k in retry.keys():
+		var why := _why_locked(k)
+		if why != "" and why != "locked (tech)" and float(d.cfg.get("build_assist", -1.0)) >= 0.0 \
+				and qa.game_min() >= float(d.cfg.build_assist):
+			_build_assist(k)
+			why = _why_locked(k)
+		if why != String(retry[k]):
+			retry[k] = why
+			note("%s still not buildable at game min %.1f: %s" % [k, qa.game_min(), why] if why != "" else "%s unlocked" % k)
+		if why == "":
+			retry.erase(k)
+			note("%s now buildable at game min %.1f: trying it" % [k, qa.game_min()])
+			await qa.esc_clear()
+			if k == "outpost":
+				await _outpost()
+			else:
+				await _dock()
+			return
+
+## --build_assist=<game min>: after Boatbuilding, top the store up to an outpost's / dock's cost (logged ASSIST), so
+## the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
+func _build_assist(kind: String) -> void:
+	var c = _main().sim.colony
+	var cz = c.get("cit")
+	var cost: Array = Defs.bdef(kind).cost
+	var gave := []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))
+		var need: int = int(cost[r]) + 5 - have
+		if int(cost[r]) > 0 and need > 0:
+			c.stock[r] = int(c.stock[r]) + need
+			if cz != null:
+				cz.pub[r] = int(cz.pub[r]) + need
+			gave.append("%s +%d" % [Defs.RES_NAMES[r], need])
+	qa.say("ASSIST", "build_assist at %.1f for %s: gave %s" % [qa.game_min(), kind, gave])
+
+func _outpost() -> void:
+	var why := _why_locked("outpost")
+	if why != "":
+		note("outpost not tried: %s" % why)
+		retry["outpost"] = why
+		return
+	var sp := _spot("outpost", 12, 60)
+	if sp.x < 0:
+		note("outpost: no valid spot 12..60 tiles from home (explored land needed)")
+		return
+	var ok: bool = await d._place("outpost", sp.x, sp.y)
+	check("outpost_place", ok, "the Build picker places an outpost at %s" % sp, "placed %s" % ok)
+	await qa.shot("v2_outpost")
+
+func _dock() -> void:
+	var why := _why_locked("dock")
+	if why != "":
+		note("dock not tried: %s" % why)
+		retry["dock"] = why
+		return
+	var sp := _spot("dock", 3, 50)
+	if sp.x < 0:
+		note("dock: no valid shore spot within 50 tiles of home")
+		return
+	var ok: bool = await d._place("dock", sp.x, sp.y)
+	check("dock_place", ok, "the Build picker places a dock at %s" % sp, "placed %s" % ok)
+	await qa.shot("v2_dock")
+
+func _letters() -> void:
+	var m = _main()
+	var lu = m.letters_ui
+	note("letters: letters_ui %s (solo: never made; MP only)" % ("present" if lu != null else "absent"))
+
+## Called by the driver each loop while tour_state == "army_wait": recruit once the barracks is done.
+func army_wait() -> void:
+	if tour_state != "army_wait":
+		return
+	var bar = _first("barracks")
+	if bar != null and bool(bar.done):
+		tour_state = "done"
+		await _army()
+
+func summary() -> Dictionary:
+	var f := 0
+	for r in results:
+		if not bool(r.ok):
+			f += 1
+	return {"checks": results.size(), "fail": f, "days": day_rows, "results": results}

@@ -145,7 +145,36 @@ func charter_init(inp: Dictionary) -> void:
 	var rs: Array = inp.get("reserve", [])
 	for r in Defs.RES_COUNT:
 		reserve[r] = int(rs[r]) if r < rs.size() else 0
-	bal_y0 = public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
+	# Lane fs-econ (qa-1216 #7, run1 charter_store_kept: stone 74 -> 69 at signing; run2 s23: the office offered the
+	# store's 23 stone at hour 2, unsold 5 days, while the barracks waited on stone 0): the colony's reserve named only
+	# food, so every building material the public store held was "surplus" and went on sale, never bought back. In a
+	# citizens town the office now keeps the public store's building materials at signing (any good a building costs),
+	# and buys back what building draws down: the state's own demand for the firms' logs, stone and planks.
+	var ps: Array = inp.get("public_stock", [])
+	if not ps.is_empty():
+		for r in _build_res():
+			if r < ps.size():
+				reserve[r] = maxi(reserve[r], int(ps[r]))
+	bal_y0 =public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
+
+## Lane fs-econ: the resources any buildable building costs (ascending; Defs.BUILDINGS, read once at the charter),
+## less the goods households buy for a need (DE.NEEDS: meals, cloth): those stay on the office's surplus rule.
+static func _build_res() -> Array:
+	var need := {}
+	for row in DE.NEEDS:
+		for gid in row.goods:
+			need[String(gid)] = true
+	var out: Array = []
+	for k in Defs.BUILDINGS:
+		var d: Dictionary = Defs.BUILDINGS[k]
+		if not bool(d.get("buildable", true)):
+			continue
+		var cost: Array = d.get("cost", [])
+		for r in cost.size():
+			if int(cost[r]) > 0 and not out.has(r) and r < Defs.RES_IDS.size() and not need.has(String(Defs.RES_IDS[r])):
+				out.append(r)
+	out.sort()
+	return out
 
 ## Daily cost of every public job at the public wages (mills/day).
 func public_payroll_day() -> int:
@@ -748,12 +777,16 @@ func _pub_posts(lab, c: int) -> void:
 	var hh = econ().households
 	var cap: int = int(hh.pop(c)) * int(hh.part_bp[c]) / DE.BP * PUB_LF_MAX_BP / DE.BP
 	var y: int = _cit_yield(lab, c, have)
+	var tb: int = _cit_takeback(lab, c, posted, have, cap) if y == 0 and have <= cap else 0
 	if have > cap:
 		want = mini(posted, maxi(cap, have - maxi(1, have * PUB_SHED_BP / DE.BP)))
 		cause = DE.Cause.POLICY
 	elif y > 0:
 		want = mini(posted, have) - y
 		cause = DE.Cause.POLICY
+	elif tb > 0:
+		want = posted + tb
+		cause = DE.Cause.GOV_SPEND
 	elif _pub_pay(c) * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
 		want = mini(posted, have - have * PUB_ATTRITION_BP / DE.BP)     # freeze (never a cut below headcount at 0)
 	if want != posted:
@@ -799,6 +832,31 @@ func _cit_yield(lab, c: int, have: int) -> int:
 	if vac_n <= 0:
 		return 0
 	return mini(mini(vac_n, maxi(1, have * PUB_YIELD_BP / DE.BP)), have - keep)
+
+## Lane fs-econ: _cit_yield's way back. The posts the state yielded to the family firms were never posted again, so
+## once those firms shed staff (or never hired them) the class sat unemployed beside the empty public buildings: in
+## the --cit harness a day-3 entry round left ~80 public posts empty for years (u 28-34 % vs 22 %). When the class's
+## unemployed exceed the firms' open class-c posts, the state posts back up to that slack (at most PUB_YIELD_BP of
+## its headcount a day, at least 1), never above its buildings' rows (_pub_auth) or the labour-force cap; they fill
+## from the unemployed at the next match. Integer, account order; no new saved state. Elsewhere 0.
+func _cit_takeback(lab, c: int, posted: int, have: int, cap: int) -> int:
+	var e = econ()
+	if e.cit_hand.is_empty():
+		return 0
+	var room: int = mini(_pub_auth(c), cap) - posted
+	if room <= 0 or posted > have:
+		return 0
+	var hh = e.households
+	var slack: int = maxi(0, int(hh.lf_c[c]) - int(hh.emp_c[c]))
+	var n_acct: int = lab.em_want.size() / DE.WORK_CLS
+	for a in n_acct:
+		if a == DE.ACC_GOV:
+			continue
+		var i: int = a * DE.WORK_CLS + c
+		slack -= maxi(0, int(lab.em_want[i]) - int(lab.em_work[i]))
+	if slack <= 0:
+		return 0
+	return mini(mini(slack, maxi(1, have * PUB_YIELD_BP / DE.BP)), room)
 
 func _pub_auth(c: int) -> int:
 	var auth := 0

@@ -18,6 +18,8 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Goals = preload("res://sim/goals.gd")
 const Tech = preload("res://sim/tech.gd")
 const Res = Defs.Res
+const DE_TAX_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_START_BP
+const DE_CLS_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_INCOME_CLS_START_BP
 
 const SEED := 4243
 
@@ -621,4 +623,92 @@ func test_goals_cards_hide_with_f1(t) -> void:
 	m.hud_hidden = false
 	m.playing = false
 	t.check(g._hidden_now(), "not playing: still hidden (the old rule unchanged)")
+	g.free()
+
+## simp-a 7: the late joiner's "You are Lata, blue" card and the goal column covered the left side together: the
+## column waits till the card is gone.
+class _CardHud extends RefCounted:
+	var up := true
+	func colour_card_up() -> bool:
+		return up
+
+class _CardMain extends RefCounted:
+	var sim = {"colony": {}}
+	var playing := true
+	var title = null
+	var hud_hidden := false
+	var hud = _CardHud.new()
+
+func test_goals_cards_wait_for_colour_card(t) -> void:
+	var g = load("res://ui/goal_cards.gd").new()
+	var m := _CardMain.new()
+	g.main = m
+	t.check(g._hidden_now(), "the colour card is up: the goal column is hidden")
+	g.free()
+
+## Lane simp-b (simplicity review item 4): the "Your first steps" card after the charter reads the sim (never sends):
+## none before the charter; three rows in a citizens world; a tax change ticks the tax step; the market step is goods
+## sold for the town's money; a ticked step stays ticked; all ticked shows briefly, then the card goes for good.
+class _FirstMain extends RefCounted:
+	var sim
+
+func test_goals_first_steps_after_charter(t) -> void:
+	var GC = load("res://ui/goal_cards.gd")
+	var CE = load("res://sim/econ/commands_econ.gd")
+	var Charter = load("res://sim/charter.gd")
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	s.step()
+	var c = s.colony
+	t.check(GC.first_steps(c).is_empty(), "before the charter: no first steps")
+	s.enqueue(CE.charter(s.tick))
+	s.step()
+	s.step()
+	t.check(Charter.chartered(c), "the town is chartered")
+	var rows: Array = GC.first_steps(c)
+	t.check(rows.size() == 3, "citizens world: three steps (%s)" % [rows])
+	if rows.size() != 3:
+		return
+	t.check(String(rows[0][0]) == GC.FIRST_TAX % "Economy (Y)" and String(rows[1][0]) == GC.FIRST_CREW
+		and String(rows[2][0]) == GC.FIRST_MARKET % Charter.currency_name(c), "the step texts (%s)" % [rows])
+	t.check(not bool(rows[0][1]), "tax step open right after the charter")
+	t.check(bool(rows[1][1]) == (c.cit.crew_ids().size() > 0), "crew step = someone on the works crew")
+	var g = GC.new()
+	var m := _FirstMain.new()
+	m.sim = s
+	g.main = m
+	g.first_done_s = 0.0
+	var shown: Array = g._first_rows(c)
+	t.check(shown.size() == 3 and not bool(shown[0][1]), "the card shows with the tax step open")
+	s.enqueue(CE.set_tax(s.tick, "income", -1, 2000))
+	s.step()
+	s.step()
+	rows = GC.first_steps(c)
+	t.check(bool(rows[0][1]), "a tax change ticks the tax step")
+	var gov = c.econ.gov
+	var q0 := int(gov.tax_q)
+	var tax0: PackedInt64Array = gov.tax.duplicate()
+	var cls0: PackedInt64Array = gov.tax_cls.duplicate()
+	g._first_rows(c)
+	gov.tax_q = -1                               # (a throwaway sim: put the rates back to the start)
+	for i in DE_TAX_START.size():
+		gov.tax[i] = int(DE_TAX_START[i])
+	for i in DE_CLS_START.size():
+		gov.tax_cls[i] = int(DE_CLS_START[i])
+	t.check(not bool(GC.first_steps(c)[0][1]), "rates back at the start: the sim reads the tax step open again")
+	t.check(bool(g._first_rows(c)[0][1]), "the card keeps a ticked step ticked")
+	gov.tax_q = q0
+	gov.tax = tax0
+	gov.tax_cls = cls0
+	var mk = c.econ.market
+	mk.sold_d[0] = maxi(1, int(mk.sold_d[0]))
+	t.check(bool(GC.first_steps(c)[2][1]), "goods sold for money tick the market step")
+	if c.cit.crew_ids().is_empty():
+		g._first_done[1] = true                   # (the crew is its own test: test_bldg_crew / govqa hire for real)
+	shown = g._first_rows(c)
+	t.check(shown.size() == 3 and bool(shown[0][1]) and bool(shown[1][1]) and bool(shown[2][1]), "all three ticked: shown done")
+	t.check(g._first_rows(c).is_empty() and g._first_over, "after first_done_s the card is gone for good")
 	g.free()

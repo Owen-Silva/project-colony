@@ -21,6 +21,7 @@ const Charter = preload("res://sim/charter.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const News = preload("res://sim/econ/news.gd")
@@ -143,6 +144,8 @@ func press(b) -> String:
 		b.set_pressed_no_signal(not b.button_pressed)
 		b.toggled.emit(b.button_pressed)
 	b.pressed.emit()
+	if b is Button and FireConfirm.armed(b):   # a Fire button asked "Fire all N? Click again": click again
+		b.pressed.emit()
 	return ""
 
 func srect(c: Control) -> Rect2:

@@ -1096,7 +1096,8 @@ func scene_test_orders_selection_input(t) -> void:
 	if sel == null:
 		m.queue_free()
 		return
-	# Without a selection right click is unchanged: a storage opens, a building in hand is placed.
+	# Without a selection: right click opens a storage; a building in hand is placed with left (simp-a one place
+	# rule) and dropped to the off-hand with right.
 	var store := 0
 	var h: Vector2i = s.hero_tile()
 	for r in range(2, 5):
@@ -1121,8 +1122,13 @@ func scene_test_orders_selection_input(t) -> void:
 	if spots.size() >= 2:
 		m.mouse_override = m.tile_to_screen(spots[0])
 		m._process(0.0)
+		_click(m, MOUSE_BUTTON_LEFT, m.mouse_override)
+		t.check(_queued(m, "place").size() == 1, "no selection: left-click with a campfire in hand did not place")
+		m.mouse_override = m.tile_to_screen(spots[1])
+		m._process(0.0)
 		_click(m, MOUSE_BUTTON_RIGHT, m.mouse_override)
-		t.check(_queued(m, "place").size() == 1, "no selection: right-click with a campfire in hand did not place")
+		t.check(_queued(m, "place").size() == 1 and m.build_kind == "",
+				"no selection: right-click with a campfire in hand placed it or kept it (want dropped): %d places, hand '%s'" % [_queued(m, "place").size(), m.build_kind])
 		t.check(_queued(m, "order").is_empty(), "no selection: right-click sent an order")
 	if m.selected_id != 0:
 		_tap(m, KEY_ESCAPE)                      # a building panel from the clicks above

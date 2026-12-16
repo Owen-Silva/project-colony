@@ -420,7 +420,8 @@ func scene_test_right_click_place_and_use(t) -> void:
 		m._input(_mouse(MOUSE_BUTTON_RIGHT, false))
 		t.check(m.selected_id == shelter and m.hud_colony.panel.visible, "right-click on a shelter did not open its panel")
 		_tap(m, KEY_ESCAPE)
-	# Right click with a building in hand places it (within reach); holding keeps placing on fresh ground.
+	# simp-a one place rule: left click with a building in hand places it (within reach); holding keeps placing on
+	# fresh ground and never gathers; right click drops it to the off-hand.
 	m.set_hand("campfire")            # campfire (1x1)
 	t.check(m.build_kind == "campfire", "hand is %s" % m.build_kind)
 	var h: Vector2i = s.hero_tile()
@@ -428,20 +429,26 @@ func scene_test_right_click_place_and_use(t) -> void:
 	if spots.size() >= 2:
 		m.mouse_override = m.tile_to_screen(spots[0])
 		m._process(0.0)
-		m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
-		t.check(_queued(m, "place").size() == 1, "right-click did not place")
+		m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.mouse_override))
+		t.check(_queued(m, "place").size() == 1, "left-click did not place")
+		t.check(m._left_mode != "gather" and m._left_mode != "decon", "left with a building in hand started '%s'" % m._left_mode)
 		m.mouse_override = m.tile_to_screen(spots[-1])
 		m._process(0.0)
-		t.check(_queued(m, "place").size() + int(s.colony.buildings.size() > 3) >= 2, "holding right did not keep placing")
-		m._input(_mouse(MOUSE_BUTTON_RIGHT, false))
+		t.check(_queued(m, "place").size() + int(s.colony.buildings.size() > 3) >= 2, "holding left did not keep placing")
+		m._input(_mouse(MOUSE_BUTTON_LEFT, false))
 	else:
 		t.check(false, "no campfire spots near the hero for the place test")
 	# Too far: no placement.
 	var far := Vector2i(posmod(h.x + 12, Defs.WORLD_W), h.y)
 	var n: int = _queued(m, "place").size()
-	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.tile_to_screen(far)))
-	m._input(_mouse(MOUSE_BUTTON_RIGHT, false))
+	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.tile_to_screen(far)))
+	m._input(_mouse(MOUSE_BUTTON_LEFT, false))
 	t.check(_queued(m, "place").size() == n, "placed beyond reach")
+	# Right click drops the building in hand (to the off-hand) and places nothing.
+	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.tile_to_screen(h)))
+	m._input(_mouse(MOUSE_BUTTON_RIGHT, false))
+	t.check(m.build_kind == "" and m.recent == ["campfire"], "right-click did not drop the hand: '%s' %s" % [m.build_kind, m.recent])
+	t.check(_queued(m, "place").size() == n, "right-click placed")
 	m.queue_free()
 
 func scene_test_hand_recent_and_world_save(t) -> void:

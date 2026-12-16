@@ -17,6 +17,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Charter = preload("res://sim/charter.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const CE = preload("res://sim/econ/commands_econ.gd")
+const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b: the "Your first steps" card's steps (read only)
 
 const WRAP := 150                    # art px: same wrap width as the building panel's long lines
 const PENDING_TICKS := 45            # "Signing..." at most this long (commands land at the next tick boundary)
@@ -118,6 +119,15 @@ static func warning(c) -> String:
 	return "Only %d people live here. A town this small has few workers and buyers, so businesses start slowly " % n + \
 		"(%d or more is better)." % Charter.WARN_POP
 
+## simp-b (review item 4): while a first step is still open, the signed text points at the card that lists them.
+const FIRST_HINT := "Close this panel to see your first steps on the card at the left; each ticks off by itself."
+
+static func first_open(c) -> bool:
+	for r: Array in GoalCards.first_steps(c):
+		if not bool(r[1]):
+			return true
+	return false
+
 ## Cheap; the building panel calls it 4x a second while open.
 func refresh(sim) -> void:
 	_sim = sim
@@ -135,6 +145,8 @@ func refresh(sim) -> void:
 		txt = "Signed. The town's money is the %s (%s).\nTaxes, the interest rate and businesses: %s." % [
 			Charter.currency_name(c), Charter.currency_symbol(c),
 			ECON_WHERE_CIT if Charter.citizens_world(c) else ECON_WHERE]
+		if first_open(c):
+			txt += "\n" + FIRST_HINT
 		_sent_until = -1
 		armed = false
 	elif _sent_until >= 0 and int(sim.tick) <= _sent_until:
