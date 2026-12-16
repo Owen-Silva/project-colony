@@ -1955,6 +1955,19 @@ func _tick_health() -> void:
 		return
 	for a in agents:
 		var warm: bool = a.inside
+		if warm:
+			# fs-perf-3: indoors (every sleeper on a cold night): warm and out of the storm, so no damage; the same
+			# cool, heal (shelter rate) and get-up writes as below, without the fire scan and damage checks.
+			var cv = a.cold
+			if not (cv is int and cv == 0):
+				a.cold = maxi(0, cv - 3)
+			var hp = a.hp
+			if hp < Defs.COLONIST_HP:
+				hp = mini(Defs.COLONIST_HP, hp + Defs.HEAL_SHELTER)
+				a.hp = hp
+			if a.down and hp >= Defs.DOWN_UP_HP:
+				a.down = false
+			continue
 		if not warm and cold_now:
 			var at := _agent_tile(a)
 			for f: Vector2i in fires:
