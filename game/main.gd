@@ -145,6 +145,10 @@ var _decon_id := 0
 var decon_t := 0.0            # seconds held on the building being taken down
 var _place_held := false   # simp-a: left held with a building in hand (drag keeps placing)
 var _last_place := Vector2i(-1000000000, 0)
+## Lane fs-int (b): the footprint and kind just placed. While the ghost stays on it, the sim's "overlaps a building" for
+## that very building is not an error: the ghost hides and the tip says "Placed". Cleared once the ghost reaches a new tile.
+var _placed_tile := Vector2i(-1000000000, 0)
+var _placed_kind := ""
 var hud_hidden := false
 var screenshot_dir := "user://screenshots/"
 var shots_requested := 0
@@ -2284,6 +2288,8 @@ func try_place() -> bool:
 		return false
 	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
 	_last_place = ghost_tile
+	_placed_tile = ghost_tile
+	_placed_kind = build_kind
 	ui_sound("ui_place")
 	return true
 
@@ -2337,6 +2343,14 @@ func _update_ghost_at(mp: Vector2) -> void:
 	if map_view.visible and err == "" and not map_view.can_place():
 		err = "zoom the map in to place"
 	ghost_ok = err == ""
+	if _placed_kind != "" and (_placed_kind != build_kind or ghost_tile != _placed_tile):
+		_placed_kind = ""                # the mouse reached a new tile: errors count again
+	elif _placed_kind != "" and err != "":
+		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
+		map_view.ghost = []
+		colony_view.ghost_kind = ""
+		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true)
+		return
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
 	colony_view.ghost_kind = build_kind
