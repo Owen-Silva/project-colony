@@ -265,6 +265,10 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 	for i in 48:
 		for _j in 30:
 			s.step()
+		# The town's own hourly shopping (inside step) empties the young food firms' shelves, so this hour's test
+		# purchase gets a few meals on offer from a firm (sold at market price; the seller is paid like any sale).
+		if int(e.market.supply(int(hh._meal_g[0]))) < 20:
+			e.market.supply_add(DE.ACC_FIRM + 0, int(hh._meal_g[0]), 20)
 		var b0 := {}
 		var k0: PackedInt64Array = hh.meal_carry.duplicate()
 		var m0 := 0
