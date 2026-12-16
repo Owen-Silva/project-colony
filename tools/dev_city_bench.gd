@@ -207,6 +207,8 @@ func _process(d: float) -> bool:
 				print("DCB HIDE missing=%s" % h)
 		if not ys_hide.is_empty():
 			RenderingServer.frame_pre_draw.connect(_ys_apply)
+		if shots_dir != "":
+			RenderingServer.frame_pre_draw.connect(_shot_freeze)
 		_t = 0.0
 		return false
 	if shots_dir != "":
@@ -301,6 +303,15 @@ func _shot_step(d: float) -> bool:
 	_vf = -1
 	return false
 
+## Right before each draw (after every node's _process): wind sway off (main re-applies the zoom's sway each frame)
+## and the HUD hidden (its numbers count up in real time); the world picture is what the shots compare.
+func _shot_freeze() -> void:
+	main.objects.mat.set_shader_parameter("sway_on", 0.0)
+	for k in ["hud", "hud_colony", "hud_survival"]:
+		var h = main.get(k)
+		if h is CanvasItem or h is CanvasLayer:
+			h.visible = false
+
 func _stop_anims(n: Node) -> void:
 	for c in n.get_children():
 		if c is AnimatedSprite2D:
@@ -363,7 +374,10 @@ func _batch_key(n: CanvasItem) -> String:
 		tid = "A%d" % (tx as AtlasTexture).atlas.get_rid().get_id()
 	elif tx != null:
 		tid = "T%d" % (tx as Texture2D).get_rid().get_id()
-	var mid := "m%d" % n.material.get_instance_id() if n.material != null else "-"
+	var mt: Material = n.material
+	if n.use_parent_material and n.get_parent() is CanvasItem:
+		mt = (n.get_parent() as CanvasItem).material
+	var mid := "m%d" % mt.get_instance_id() if mt != null else "-"
 	return "%s/%s/f%d/r%d" % [mid, tid, n.texture_filter, n.texture_repeat]
 
 func _ys_apply() -> void:
