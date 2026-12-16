@@ -1,0 +1,151 @@
+extends RefCounted
+## Lane fs-econ (QA 1216 issue 6/4/7): after the charter a citizens town must found firms, hire its idle people and
+## sell its goods. The 20-family Chill town of test_citizens_charter signs at half a day and runs on; a line a day:
+## firms by status, founded, unemployment, inflation, budget, goods offered vs sold, crew vs idle people.
+## Diagnostic run (8 days on, cloud): COLONY_FS_ECON=1.
+
+const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const Charter = preload("res://sim/charter.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Families = preload("res://sim/families.gd")
+const TC = preload("res://tests/test_citizens_charter.gd")
+
+static func _status(e) -> String:
+	var n := PackedInt64Array()
+	n.resize(DE.FS_IDS.size())
+	n.fill(0)
+	for fid in e.firms.n:
+		n[int(e.firms.status[fid])] += 1
+	var out := ""
+	for i in range(1, DE.FS_IDS.size()):
+		if n[i] > 0:
+			out += "%s=%d " % [DE.FS_IDS[i], n[i]]
+	return out
+
+static func _firms(e) -> String:
+	var out := ""
+	for fid in e.firms.n:
+		var st := int(e.firms.status[fid])
+		if st == DE.FS_FREE:
+			continue
+		var w := 0
+		var wn := 0
+		for c in DE.WORK_CLS:
+			w += int(e.firms.workers_c[fid * DE.CLS_COUNT + c])
+			wn += int(e.firms.want_c[fid * DE.CLS_COUNT + c])
+		out += "[%d %s %s w%d/%d cash%d inv%d] " % [fid, String(DE.SECTORS[int(e.firms.kind[fid])].kind),
+			DE.FS_IDS[st], w, wn, int(e.ledger.bal(DE.ACC_FIRM + fid)) / 1000, int(e.firms.inv_out[fid])]
+	return out
+
+static func _goods(e) -> String:
+	var m = e.market
+	var out := ""
+	for g in DE.G:
+		var sup := int(m.sup_tot[g])
+		var sold := int(m.sold_pd[g])
+		var dem := 0
+		for k in DE.CAT_COUNT:
+			dem += int(m.dem_cat[g * DE.CAT_COUNT + k])
+		if sup > 0 or sold > 0 or dem > 0:
+			out += "%s:sup%d/sold%d/dem%d/p%d " % [DE.GOOD_IDS[g], sup, sold, dem, int(m.prices[g])]
+	return out
+
+static func _labour(e) -> String:
+	var out := ""
+	for c in DE.CLS_COUNT:
+		out += "%s:pop%d/lf%d/emp%d/vac%d " % [DE.CLS_IDS[c], int(e.households.pop(c)), int(e.households.lf(c)),
+			int(e.households.emp(c)), int(e.labor.vacancies(c)) if c < e.labor.vac_c.size() else 0]
+	return out
+
+static func _crew(c) -> String:
+	var crew: PackedInt32Array = c.cit.crew_ids()
+	var crew_free := 0
+	var idle := 0
+	var workers := 0
+	for a in c.agents:
+		if not Families.can_work(a):
+			continue
+		workers += 1
+		if int(a.b) == 0:
+			idle += 1
+			if int(a.get("gov", 0)) == 1:
+				crew_free += 1
+	var pub_gap := 0
+	for b in c.buildings:
+		if int(b.get("own", 0)) == 0 and int(Defs.bdef(b.kind).get("cap", 0)) > 0 and bool(b.get("done", true)):
+			pub_gap += maxi(0, int(Defs.bdef(b.kind).get("cap", 0)) - int(b.workers))
+	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d" % [crew.size(), int(c.cit.crew_places()),
+		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS])]
+
+static func _entry(e) -> String:
+	var en = e.entry
+	var out := "hurdle=%d born=%d no_site=%d booked=%d | " % [int(en.hurdle), int(en.born), int(en.no_site), int(en.booked)]
+	for si in DE.SECTORS.size():
+		var gp := int(en.gap[si]) if si < en.gap.size() else 0
+		var bl := int(en.blocked[si]) if si < en.blocked.size() else 0
+		var ro := int(en.roi[si]) if si < en.roi.size() else 0
+		if gp != 0 or bl != 0 or ro != 0:
+			out += "%s:gap%d/bl%d/roi%d " % [String(DE.SECTORS[si].kind), gp, bl, ro]
+	return out
+
+static func _day_line(s, d: int) -> String:
+	var c = s.colony
+	var e = c.econ
+	var ind: Dictionary = e.snapshot().get("ind", {})
+	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
+	return "FSECON day=%d %s| u=%s infl=%s treas=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s" % [
+		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), _crew(c), _labour(e),
+		_goods(e), _firms(e), str(fl), _entry(e)]
+
+## Sign at half a day, run `days` days on; returns the last day's numbers.
+static func run(seed: int, days: int, verbose: bool) -> Dictionary:
+	var s = TC._town(seed)
+	var c = s.colony
+	if not Charter.hall_done(c):
+		c.tech.unlock("civics")
+		var hp: Vector2i = Sandbox._spot(s, Charter.KIND, c.home)
+		var hid: int = c.place_checked(Charter.KIND, hp.x, hp.y)
+		if hid != 0:
+			c.debug_complete(hid)
+	while s.tick < Defs.DAY_TICKS / 2 or s.tick % 750 != 5:
+		s.step()
+	if verbose:
+		print("FSECON pre: %s" % _crew(c))
+	TC._send(s, CE.charter(s.tick))
+	var e = c.econ
+	var r := {"chartered": e != null and e.chartered()}
+	if not r.chartered:
+		return r
+	var t0: int = s.tick
+	var d := 0
+	var sold := 0
+	while d < days:
+		s.step()
+		if (s.tick - t0) % Defs.DAY_TICKS == 0:
+			d += 1
+			for g in DE.G:
+				sold += int(e.market.sold_pd[g])
+			if verbose:
+				print(_day_line(s, d))
+	var ind: Dictionary = e.snapshot().get("ind", {})
+	var active := 0
+	for fid in e.firms.n:
+		if int(e.firms.status[fid]) == DE.FS_ACTIVE or int(e.firms.status[fid]) == DE.FS_BUILDING:
+			active += 1
+	r.firms = active
+	r.born = int(e.entry.born)
+	r.u_bp = int(ind.get("u_bp", 0))
+	r.sold = sold
+	r.hash = s.state_hash()
+	return r
+
+func test_fs_econ_diag(t) -> void:
+	if OS.get_environment("COLONY_FS_ECON") != "1":
+		print("SKIP test_fs_econ.gd:test_fs_econ_diag (COLONY_FS_ECON=1)")
+		return
+	var r := run(int(OS.get_environment("COLONY_FS_SEED")) if OS.get_environment("COLONY_FS_SEED") != "" else 31,
+		int(OS.get_environment("COLONY_FS_DAYS")) if OS.get_environment("COLONY_FS_DAYS") != "" else 8, true)
+	print("FSECON result %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
