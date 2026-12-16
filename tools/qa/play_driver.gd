@@ -592,7 +592,7 @@ func _brain_extras() -> void:
 	for id in EXTRA_TECH:
 		if not c.tech.unlocked(id):
 			left.append(id)
-	for n in c.tech.nodes():   # NODES + JOBS_NODES (jobs on) + TRANSPORT_NODES (boatbuilding: outposts/docks)
+	for n in c.tech.nodes():   # NODES + JOBS_NODES (jobs on) + TRANSPORT_NODES (logistics: outposts, boatbuilding: docks)
 		if not c.tech.unlocked(String(n.id)) and not left.has(String(n.id)):
 			left.append(String(n.id))
 	if left.is_empty():

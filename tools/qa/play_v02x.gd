@@ -441,7 +441,8 @@ func _army() -> void:
 	await qa.shot("v2_army_after")
 	await qa.esc_clear()
 
-## Outpost / dock that were locked (Boatbuilding) or short at tour time: try again once, when buildable.
+## Outpost / dock that were locked (outpost: Logistics, dock: Boatbuilding; owen-recs) or short at tour time: try
+## again once, when buildable.
 var retry := {}
 var retry_next := 0.0
 
@@ -472,8 +473,8 @@ func _retry_locked() -> void:
 				await _dock()
 			return
 
-## --tech_assist=<game min>: research on a long seed can miss Boatbuilding inside a cloud run; mark it and its
-## prerequisites done (logged ASSIST) so the outpost / dock placement (real input) still gets exercised.
+## --tech_assist=<game min>: research on a long seed can miss Logistics (outposts) / Boatbuilding (docks) inside a
+## cloud run; mark them and their prerequisites done (logged ASSIST) so the outpost / dock placement (real input) still gets exercised.
 func _tech_assist() -> void:
 	var t = _main().sim.colony.tech
 	var gave: Array = []
@@ -483,8 +484,8 @@ func _tech_assist() -> void:
 			gave.append(id)
 	qa.say("ASSIST", "tech_assist at %.1f: unlocked %s" % [qa.game_min(), gave])
 
-## --build_assist=<game min>: after Boatbuilding, top the store up to an outpost's / dock's cost (logged ASSIST), so
-## the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
+## --build_assist=<game min>: once unlocked (outpost: Logistics, dock: Boatbuilding), top the store up to its cost
+## (logged ASSIST), so the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
 func _build_assist(kind: String) -> void:
 	var c = _main().sim.colony
 	var cz = c.get("cit")
