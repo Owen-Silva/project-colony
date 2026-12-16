@@ -249,7 +249,7 @@ func _fade(name: String) -> void:
 
 ## Scaffolds mid-upgrade as levels_view draws them (child of the old level's sprite, sized to the target's height).
 func _upgrade(night: bool, name: String) -> void:
-	var cases := [["house", "stone_house", 3, 0.4], ["lv/homes_3", "lv/homes_4", 4, 0.3],
+	var cases := [["building/house", "building/stone_house", 2, 0.4], ["lv/homes_3", "lv/homes_4", 4, 0.3],
 		["lv/homes_4", "lv/homes_5", 5, 0.7], ["lv/homes_6", "lv/homes_7", 7, 0.2], ["lv/homes_5", "", 5, 1.0]]
 	var zoom := 2.0
 	var pw := 170.0
@@ -258,7 +258,7 @@ func _upgrade(night: bool, name: String) -> void:
 		for n in [String(c[0]), String(c[1])]:
 			if n != "" and art.has(n):
 				up = maxi(up, art.origin(n).y)
-	var top := float(up) + 30.0
+	var top := float(up) + 72.0                     # the crane mast stands 30 px over the scaffold, its jib a few more
 	var board := Board.new()
 	board.size = Vector2(pw * cases.size(), top + 40.0)
 	var sv := _viewport(Vector2i(int(board.size.x * zoom), int(board.size.y * zoom)), zoom)
