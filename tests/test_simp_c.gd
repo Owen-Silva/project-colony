@@ -128,3 +128,20 @@ func test_simp_c_advisor_lines_short(t) -> void:
 	var c: String = page.cap_line(long)
 	t.check(c.length() <= page.ADVICE_MAX and c.split(". ", false).size() <= 2, "cap_line cuts to two sentences and the cap: '%s'" % c)
 	page.free()
+
+# --- item 4: boat times in the HUD clock's hours and days, never ticks or seconds ------------------------------
+
+func test_simp_c_boat_eta_in_game_hours(t) -> void:
+	var LP = load("res://ui/transport/lines_panel.gd")
+	var D = load("res://sim/defs.gd")
+	var hr := float(D.DAY_TICKS) / 24.0
+	var want := {0: "under half an hour", int(hr * 0.2): "under half an hour", 420: "about half an hour",
+		int(hr): "about an hour", int(hr * 3): "about 3 hours", int(hr * 23): "about 23 hours",
+		int(hr * 24): "about 1 day", int(hr * 28): "about 1 day 4 hours", int(hr * 50): "about 2 days 2 hours",
+		int(hr * 24 * 5): "about 5 days", -30: "under half an hour"}
+	for k in want:
+		var got: String = LP.eta_text(int(k))
+		t.check(got == want[k], "eta_text(%d) = '%s', want '%s'" % [k, got, want[k]])
+	for k in [1, 200, 420, 5000, 90000, 400000]:
+		var s: String = LP.eta_text(k)
+		t.check(not ("tick" in s) and not (" s" in s) and not ("min" in s), "no ticks/seconds/minutes: '%s'" % s)
