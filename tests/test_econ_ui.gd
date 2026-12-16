@@ -473,7 +473,7 @@ func scene_test_econ_ui_toast_open_sits_on_title_row(t) -> void:
 		var under := r.position.y >= hr.end.y + sep
 		t.check(on_row or under, "%s: toast %s on the title row (bottom <= %.0f) or under the tabs (top >= %.0f)" % [view, r, hr.end.y + sep, hr.end.y + sep])
 		if on_row:
-			var left := hr.position.x + s.title.get_combined_minimum_size().x + s.date_label.get_combined_minimum_size().x
+			var left: float = hr.position.x + s.title.get_combined_minimum_size().x + s.date_label.get_combined_minimum_size().x
 			t.check(r.position.x >= left, "%s: toast on the title row starts right of the date (%.0f >= %.0f)" % [view, r.position.x, left])
 		t.check(r.end.y < view.y * 0.25, "%s: toast %s is near the top, far from the footer" % [view, r])
 		t.check(r.position.x >= 0.0 and r.end.x <= view.x + 0.5 and r.position.y >= 0.0, "%s: toast %s on screen" % [view, r])
