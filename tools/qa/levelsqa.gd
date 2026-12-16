@@ -143,7 +143,7 @@ func _run() -> void:
 	c = r[1]
 	h = r[2]
 	var a = LV._built(c, h, "house", 12, 12)
-	var p = LV._built(c, h, "house", 4, 12)
+	var p = LV._built(c, h, "house", 17, -2)
 	var sh = LV._built(c, h, "house", 12, 4)
 	if sh != null:                       # hook: an L2 stone house (as tests/test_levels_view.gd), L3 waits on research
 		sh.lv = 2
