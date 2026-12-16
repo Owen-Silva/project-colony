@@ -78,7 +78,7 @@ func _init() -> void:
 	badge.visible = false
 	badge.tooltip_text = "Show or hide the level details"
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	GameTheme.set_font(badge, 2)
+	GameTheme.set_font(badge, 1)          # smaller than the title: the row keeps its height (s3b: 2 px mattered)
 	var chip := StyleBoxFlat.new()       # no top/bottom margin: the chip is no taller than the title it sits by
 	chip.bg_color = Color(0.36, 0.25, 0.13)
 	chip.set_corner_radius_all(int(GameTheme.px(1)))
