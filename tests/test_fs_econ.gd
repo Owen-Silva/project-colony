@@ -146,6 +146,20 @@ static func _day_line(s, d: int) -> String:
 		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), str(e.gov.tax), str(e.gov.tax_cls), _crew(c), _labour(e),
 		_goods(e), _firms(e), str(fl), _entry(e), _phys(c)]
 
+## One compact line a day (lane fs-econ-4 #1 measuring): unemployment, firms alive (not free, not liquidating), the
+## income-tax schedule, the treasury and yesterday's household spending (consumer sales), public wages and income tax.
+static func _sum_line(e, d: int) -> String:
+	var alive := 0
+	for fid in e.firms.n:
+		var st := int(e.firms.status[fid])
+		if st != DE.FS_FREE and DE.FS_IDS[st] != "liquidating":
+			alive += 1
+	var ind: Dictionary = e.snapshot().get("ind", {})
+	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
+	return "FSECON sum d=%d u=%s alive=%d tax=%s cls=%s treas=%s spend=%s wage_pub=%s wage=%s tax_inc=%s" % [d,
+		str(ind.get("u_bp")), alive, str(e.gov.tax), str(e.gov.tax_cls), str(ind.get("treasury")),
+		str(fl.get("sale_consumer", 0)), str(fl.get("wage_public", 0)), str(fl.get("wage", 0)), str(fl.get("tax_income", 0))]
+
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
 static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
 	var s = TC._town(seed)
@@ -222,6 +236,7 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 			r.u_max = maxi(int(r.u_max), int(e.snapshot().get("ind", {}).get("u_bp", 0)))
 			if verbose:
 				print(_day_line(s, d))
+				print(_sum_line(e, d))
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var active := 0
 	for fid in e.firms.n:
