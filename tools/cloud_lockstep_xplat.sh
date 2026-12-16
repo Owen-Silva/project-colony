@@ -79,6 +79,10 @@
 #   Re-recorded 12-15 on lane/v023-freight3 ad5b654f (transport only: chartered-town ships now link to freight lines
 #   and burn fuel; run 20261215-082923-a70c65): town seed 14, same 28 cmds, burned 227 -> 281, end hash 1361370841;
 #   recorder_match diff=0, replay ok, script errors 0)
+#   Re-recorded 12-16 on lane/fs-econ-2 b3286675 (lane fs-econ: the charter keeps the store's building materials,
+#   the first entry round at day 3 and the state posting back yielded public jobs; run 20261216-121013-91f236):
+#   only START=cit_town seed 11 60 min = fixture_cit_town_11 moved (end hash 3093844342 at tick 108000, pop 37; same
+#   cmds; first diff at tick 55800, 1800 ticks after the charter at 54000); recorder_match diff=0, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
