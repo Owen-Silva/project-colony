@@ -12,10 +12,12 @@ uniform int n = 0;
 uniform vec3 ink = vec3(0.1137, 0.0902, 0.1569);  // palette.gd INK (#1d1728)
 varying vec2 v_world;
 varying float v_foot;
+varying vec4 v_mod;
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
 	v_foot = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).y;   // the sprite node sits on its foot (offset = -origin)
+	v_mod = COLOR;   // the modulate alone: fragment COLOR may already carry the texture, so never multiply it twice
 }
 
 void fragment() {
@@ -33,6 +35,6 @@ void fragment() {
 		}
 	}
 	float keep = distance(c.rgb, ink) < 0.03 ? 0.55 : 0.30;
-	COLOR *= c;
+	COLOR = c * v_mod;
 	COLOR.a *= mix(1.0, keep, inside * amount);
 }
