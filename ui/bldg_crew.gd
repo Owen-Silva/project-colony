@@ -29,6 +29,7 @@ const OwnershipView = preload("res://game/ownership_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CitUi = preload("res://ui/cit_ui.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire staff asks once, fires on the 2nd press
 
 const HEAD := "Who works here"
 const NOBODY := "Nobody works here yet"
@@ -59,6 +60,7 @@ var _note: Label
 var _box: VBoxContainer
 var _sig := ""
 var _pub := true
+var _staff_n := 0                # simp-b item 8: the people at this building at the last refresh (the Fire ask count)
 var _sim = null
 var _jobs := false
 var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
@@ -118,6 +120,8 @@ static func _button(parent: Node, text: String) -> Button:
 ## value; the rows only on a new signature.
 func show_building(sim, b: Dictionary) -> void:
 	_sim = sim
+	if building_id != int(b.id):
+		FireConfirm.disarm(fire_button)   # another building: its Fire never inherits an ask
 	building_id = int(b.id)
 	var cap := int(Defs.bdef(b.kind).get("cap", 0))
 	var k := OwnershipView.code(sim, b)
@@ -137,7 +141,8 @@ func show_building(sim, b: Dictionary) -> void:
 	_show_refusal(sim)
 	var stopped := _pub and staff_want(sim, building_id, cap) == 0
 	var ft := RESTART if stopped else FIRE
-	if fire_button.text != ft:
+	_staff_n = people.size()
+	if fire_button.text != ft and not FireConfirm.armed(fire_button):   # an armed button keeps its ask
 		fire_button.text = ft
 		fire_button.tooltip_text = RESTART_TIP if stopped else FIRE_TIP
 	if fire_button.visible != _pub:
@@ -240,6 +245,10 @@ func fire_staff() -> void:
 		return
 	var cap := int(Defs.bdef(b.kind).get("cap", 0))
 	var n := cap if staff_want(_sim, building_id, cap) == 0 else 0
+	# simp-b item 8: firing anyone asks first ("Fire 2? Click again"); Restart and an empty building go at once
+	if n == 0 and _staff_n > 0 and not FireConfirm.press(fire_button, FireConfirm.ask(_staff_n, false)):
+		return
+	FireConfirm.disarm(fire_button)
 	command.emit({"type": "cit_staff", "tick": int(_sim.tick), "id": building_id, "n": n})
 
 ## Forget the shown rows (a fresh open rebuilds them).

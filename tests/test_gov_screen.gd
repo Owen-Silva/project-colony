@@ -9,6 +9,7 @@ const GovScreen = preload("res://ui/gov_screen.gd")
 const HUD = preload("res://ui/hud.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-progress: START_CREW
 
 static func _key(k: Key, pressed := true) -> InputEventKey:
@@ -44,6 +45,13 @@ func _press(root: Node, name: String) -> Button:
 		b.pressed.emit()
 	return b
 
+## simp-b item 8: a Fire button asks first ("Fire all 12? Click again"); press it, and again when it shows its ask.
+func _fire(root: Node, name: String) -> Button:
+	var b := _press(root, name)
+	if b != null and FireConfirm.armed(b):
+		b.pressed.emit()
+	return b
+
 ## A public site next to the hero (placed straight on the colony: a player placement is public).
 ## Lane ui-follow: tiles 3..R from the hero, nearest first (ties in a fixed order). The world seed is random per run
 ## and a 12-tile square sometimes held no farm spot (flake "a public farm 0 and a public site 23"), so search wide.
@@ -69,6 +77,26 @@ func _public_site(m) -> int:
 		if s.placement_error("storage", p.x, p.y) == "":
 			return s.colony.place("storage", p.x, p.y)
 	return 0
+
+## simp-b item 8: a Fire button asks once ("Fire all 12? Click again"), fires on the 2nd press; mouse-out or the
+## CONFIRM_S timeout puts its words back.
+func test_fire_confirm_two_steps(t) -> void:
+	var b := Button.new()
+	b.text = "Fire all"
+	t.check(not FireConfirm.press(b, FireConfirm.ask(12, true)) and b.text == "Fire all 12? Click again", "first press asks '%s'" % b.text)
+	t.check(FireConfirm.armed(b), "armed after the first press")
+	t.check(FireConfirm.press(b, "x") and b.text == "Fire all" and not FireConfirm.armed(b), "second press fires, words back '%s'" % b.text)
+	FireConfirm.press(b, FireConfirm.ask(3, false))
+	t.check(b.text == "Fire 3? Click again", "one building's ask '%s'" % b.text)
+	b.mouse_exited.emit()
+	t.check(b.text == "Fire all" and not FireConfirm.armed(b), "mouse-out disarms '%s'" % b.text)
+	t.check(not FireConfirm.press(b, FireConfirm.ask(3, false)), "after a mouse-out the next press asks again")
+	b.set_meta(&"confirm_ms", Time.get_ticks_msec() - int(FireConfirm.CONFIRM_S * 1000.0) - 100)
+	t.check(not FireConfirm.armed(b) and b.text == "Fire all", "the ask runs out after %.0f s '%s'" % [FireConfirm.CONFIRM_S, b.text])
+	b.mouse_exited.emit()                      # a stale mouse-out from an old ask does nothing
+	FireConfirm.press(b, FireConfirm.ask(5, true))
+	t.check(FireConfirm.armed(b), "a fresh ask survives")
+	b.free()
 
 func test_crew_hint_text(t) -> void:
 	t.check(GovScreen.crew_hint_text(0, 0, 0, 0, 0) == "", "no sites, no crew: no hint")
@@ -278,7 +306,7 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	g.refresh()
 	t.check(g.status_label.text.contains("5 places") or g.status_label.text.contains("(5 set"), "crew status line live on the Laws tab: '%s'" % g.status_label.text)
 	g.show_tab("crew")
-	_press(g.root, "CrewFireAll")
+	_fire(g.root, "CrewFireAll")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 0, "fire all")
 	# Laws: a click sends cit_law; the lit button follows the sim.
@@ -703,7 +731,19 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	_steps(m, 1)
 	t.check(int(c.cit_host.held.get(fid, -1)) == 1, "[-]: the farm keeps 1 (held %s)" % str(c.cit_host.held.get(fid, -1)))
 	g.refresh()
+	var pf: Button = g.root.find_child("PubFire_%d" % fid, true, false)
+	var pf_n := 0                              # the staff there now (the ask's count), from the same rows the page reads
+	for r in UiApi.pub_staff(s):
+		if int(r.id) == fid:
+			pf_n = int(r.staff)
 	_press(g.root, "PubFire_%d" % fid)
+	if pf_n > 0:                               # simp-b item 8: the first press asks and sends nothing
+		_steps(m, 1)
+		t.check(pf.text == FireConfirm.ask(pf_n, false) and int(c.cit_host.held.get(fid, -1)) == 1,
+			"PubFire first press asks '%s' (held %s)" % [pf.text, str(c.cit_host.held.get(fid, -1))])
+		g.refresh()
+		t.check(pf.text == FireConfirm.ask(pf_n, false), "the poll keeps the ask '%s'" % pf.text)
+		_press(g.root, "PubFire_%d" % fid)
 	t.check(g.status_label.text == GovScreen.pub_staff_line(String(fr.name), fid, 0, 2), "PubFire footer '%s'" % g.status_label.text)
 	_steps(m, 1)
 	g.refresh()
@@ -721,7 +761,7 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	_steps(m, 1)
 	t.check(not c.cit_host.held.has(fid), "panel Restart: back to the cap (auto)")
 	m.select_building(fid)
-	_press(h.panel, "CrewFireStaff")
+	_fire(h.panel, "CrewFireStaff")
 	_steps(m, 1)
 	t.check(int(c.cit_host.held.get(fid, -1)) == 0, "panel Fire staff: count 0")
 	m.select_building(fid)
@@ -733,7 +773,16 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	_tap(m, KEY_6)
 	g.show_tab("crew")
 	g.refresh()
+	var fa: Button = g.root.find_child("CrewFireAll", true, false)
+	var fa_n := GovScreen.crew_fire_all_n(UiApi.crew(s))
+	var slots0 := int(UiApi.crew(s).slots)
 	_press(g.root, "CrewFireAll")
+	if fa_n > 0:                               # simp-b item 8: once = the ask, nothing sent; twice = fired
+		_steps(m, 1)
+		t.check(fa.text == FireConfirm.ask(fa_n, true) and int(UiApi.crew(s).slots) == slots0,
+			"Fire all first press asks '%s', slots still %d" % [fa.text, int(UiApi.crew(s).slots)])
+		_press(g.root, "CrewFireAll")
+		t.check(fa.text == "Fire all", "the confirming press puts 'Fire all' back ('%s')" % fa.text)
 	_steps(m, 1)
 	g.refresh()
 	cr = UiApi.crew(s)
@@ -752,7 +801,7 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	var on_n := 0
 	for r in UiApi.pub_staff(s):
 		on_n += 1 if int(r.want) > 0 else 0
-	_press(g.root, "PubFireAll")
+	_fire(g.root, "PubFireAll")
 	t.check(on_n == 0 or g.status_label.text == GovScreen.pub_fire_all_line(on_n), "PubFireAll footer '%s'" % g.status_label.text)
 	_steps(m, 1)
 	t.check(int(c.cit_host.pub_staff_jobs()) == 0, "Fire all building staff: no jobs kept")

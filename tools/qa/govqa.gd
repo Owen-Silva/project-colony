@@ -26,6 +26,7 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
@@ -154,6 +155,14 @@ func press(b) -> String:
 		b.toggled.emit(b.button_pressed)
 	b.pressed.emit()
 	return ""
+
+## simp-b item 8: the confirming press of a Fire button. A slow shot can outlast the ask (FireConfirm.CONFIRM_S); then the
+## ask is shown again first, as Owen would click it twice again.
+func press_again(b) -> String:
+	if b is Button and not FireConfirm.armed(b):
+		print("GOVQA note: the Fire ask ran out during the shot; pressing twice")
+		press(b)
+	return press(b)
 
 func txt(scope: Node, nm: String) -> String:
 	var n = fnd(scope, nm)
@@ -686,8 +695,19 @@ func t_crew(chartered: bool) -> void:
 	await t_pub_staff()
 	# Fire all (C3): places 0 now, the footer says so, and the crew at 0 by the next sunrise
 	var a0 := UiApi.crew(s)
+	var fa_n := GovScreen.crew_fire_all_n(a0)
 	var why := press(fnd(pg, "CrewFireAll"))
 	await ff(4)
+	if fa_n > 0:
+		var a1 := UiApi.crew(s)
+		var ft := txt(pg, "CrewFireAll")
+		check(why == "" and int(a1.slots) == int(a0.slots) and ft == FireConfirm.ask(fa_n, true), "crew",
+			"Fire all (once)", "nothing sent (places %d), button '%s' (hired %d in the sim)" % [int(a0.slots),
+			FireConfirm.ask(fa_n, true), fa_n], "%s places=%d button '%s'" % [why, int(a1.slots), ft], await shot("crew_fire_all_ask"))
+		why = press_again(fnd(pg, "CrewFireAll"))
+		await ff(4)
+		check(txt(pg, "CrewFireAll") == "Fire all", "crew", "Fire all (again)", "button back to 'Fire all'",
+			"'%s'" % txt(pg, "CrewFireAll"))
 	var a := UiApi.crew(s)
 	var foot := txt(g.panel, "Status")
 	# govfix2: the footer follows the sim on every refresh (gov_screen.gd:279), so read it from the sim after the press
@@ -778,8 +798,16 @@ func t_pub_staff() -> void:
 		"all match" if shown.is_empty() else ", ".join(shown))
 	# Fire staff -> want 0, button says Restart, footer = pub_staff_line
 	for stp in [["PubFire_%d" % bid, 0, "Restart"], ["PubFire_%d" % bid, cap, "Fire staff"]]:
+		var n0 := _pub_staff_n(bid)
 		var why := press(fnd(pg, String(stp[0])))
 		await ff(4)
+		if int(stp[1]) == 0 and n0 > 0:          # simp-b item 8: firing asks first; nothing sent until the 2nd press
+			var bt0 := txt(pg, String(stp[0]))
+			check(why == "" and _pub_want(bid) > 0 and bt0 == FireConfirm.ask(n0, false), "crew", "%s (once)" % stp[0],
+				"nothing sent, button '%s' (staff %d in the sim)" % [FireConfirm.ask(n0, false), n0],
+				"%s want=%d button '%s'" % [why, _pub_want(bid), bt0], await shot("pub_fire_ask"))
+			why = press_again(fnd(pg, String(stp[0])))
+			await ff(4)
 		var w := _pub_want(bid)
 		var bt := txt(pg, String(stp[0]))
 		var foot := txt(g.panel, "Status")
@@ -804,8 +832,19 @@ func t_pub_staff() -> void:
 	for r in UiApi.pub_staff(s):
 		if int(r.want) > 0:
 			live += 1
+	var pa_n := GovScreen.pub_fire_all_n(UiApi.pub_staff(s))
 	var why := press(fnd(pg, "PubFireAll"))
 	await ff(4)
+	if pa_n > 0:                                 # simp-b item 8: once = the ask (staff of every running building)
+		var on1 := 0
+		for r in UiApi.pub_staff(s):
+			on1 += 1 if int(r.want) > 0 else 0
+		var pt := txt(pg, "PubFireAll")
+		check(why == "" and on1 == live and pt == FireConfirm.ask(pa_n, true), "crew", "PubFireAll (once)",
+			"nothing sent (%d running), button '%s'" % [live, FireConfirm.ask(pa_n, true)],
+			"%s running=%d button '%s'" % [why, on1, pt], await shot("pub_fire_all_ask"))
+		why = press_again(fnd(pg, "PubFireAll"))
+		await ff(4)
 	var left: Array = []
 	for r in UiApi.pub_staff(s):
 		if int(r.want) > 0:
@@ -820,6 +859,13 @@ func t_pub_staff() -> void:
 	for r in UiApi.pub_staff(s):
 		press(fnd(pg, "PubFire_%d" % int(r.id)))
 	await ff(4)
+
+## The staff at public building bid now (the Fire staff ask's count), from the rows the page reads.
+func _pub_staff_n(bid: int) -> int:
+	for r in UiApi.pub_staff(s):
+		if int(r.id) == bid:
+			return int(r.staff)
+	return 0
 
 func _pub_want(bid: int) -> int:
 	for r in UiApi.pub_staff(s):
