@@ -216,7 +216,7 @@ static var strand_stats := PackedInt64Array([0, 0])   # debug/tests (v0.2.1 Bug 
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
 static var prof := PackedInt64Array([0, 0, 0, 0])
 static var xp := PackedInt64Array()   # TEMP fs-perf profile: [count, usec] pairs, see XP_NAMES
-const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv"]
+const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv", "t_carry", "t_worker", "t_capacity", "i_douse_army", "i_supply", "i_build", "i_first", "i_fp2", "i_outputs", "i_haulout", "i_ground", "i_feed", "i_last_fp", "i_wander", "t_pre"]
 static func _xa(i: int, t0: int) -> void:
 	xp[i * 2] += 1
 	xp[i * 2 + 1] += Time.get_ticks_usec() - t0   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
@@ -2064,8 +2064,10 @@ static func _agent_tile(a: Dictionary) -> Vector2i:
 # --- Deciding what to do -------------------------------------------------------------
 
 func _think(a: Dictionary) -> void:
+	var q := Time.get_ticks_usec()
 	if a.carry >= 0:
 		_think_carrying(a)
+		if prof_on: _xa(18, q)
 		return
 	if cit_jobs and int(a.get("job", 0)) == DefsCit.Job.STUDY and int(a.get("ls", 0)) == Families.CHILD:
 		cit_host._study(a, int(a.get("jt", 0)))   # v0.2.1 jobs (lane v021-hooks): a seated child goes to school
@@ -2077,12 +2079,14 @@ func _think(a: Dictionary) -> void:
 		return                                     # lane v021-qol2: the crew dig out a granted stump petition first
 	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
 		return
+	if prof_on: _xa(32, q); q = Time.get_ticks_usec()
 	if a.b != 0:
 		var b = building(a.b)
 		if b == null:
 			a.b = 0
 		else:
 			_think_worker(a, b)
+			if prof_on: _xa(19, q)
 			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
 				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
@@ -2095,7 +2099,9 @@ func _think(a: Dictionary) -> void:
 	# places or removes a building or completes research (it only hands out a task and reservations), so storage
 	# capacity cannot change inside it: compute it once and hold it.
 	_cap_hold = -1
+	q = Time.get_ticks_usec()
 	_cap_hold = capacity()
+	if prof_on: _xa(20, q)
 	_think_idle(a)
 	_cap_hold = -1
 
@@ -2192,10 +2198,12 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		a.wait = 90
 
 func _think_idle(a: Dictionary) -> void:
+	var q := Time.get_ticks_usec()
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
 	if think_army(a):
 		return
+	if prof_on: _xa(21, q); q = Time.get_ticks_usec()
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -2213,6 +2221,7 @@ func _think_idle(a: Dictionary) -> void:
 				b.incoming[r] += n
 				a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
 				return
+	if prof_on: _xa(22, q); q = Time.get_ticks_usec()
 	# 2. Build supplied sites.
 	for b in buildings:
 		if b.done or not _supplied(b) or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
@@ -2220,11 +2229,14 @@ func _think_idle(a: Dictionary) -> void:
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
 			return
+	if prof_on: _xa(23, q); q = Time.get_ticks_usec()
 	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
 	if Automation.idle_first(self, a):
 		return
+	if prof_on: _xa(24, q); q = Time.get_ticks_usec()
 	if orders != null and orders.free_pick(self, a, 2):   # lane command: high-priority open work areas
 		return
+	if prof_on: _xa(25, q); q = Time.get_ticks_usec()
 	# 3. Empty building outputs into storage: food first (any amount while stored food is
 	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
@@ -2258,22 +2270,27 @@ func _think_idle(a: Dictionary) -> void:
 		if n > best_n:
 			best = b
 			best_n = n
+	if prof_on: _xa(26, q); q = Time.get_ticks_usec()
 	if orders != null and orders.free_pick_vs_haul(self, a, best):   # lane integ3: Normal work areas vs hauling, nearest first
 		return
 	if best != null and _haul_out(a, best, 1):
 		return
+	if prof_on: _xa(27, q); q = Time.get_ticks_usec()
 	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.
 	var gk: int = ground.find_haul(self, a)
 	if gk >= 0 and ground.start_haul(self, a, gk):
 		return
+	if prof_on: _xa(28, q); q = Time.get_ticks_usec()
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
 		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and not (cit_on and cit_host.pub_stocked(b)) and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
+	if prof_on: _xa(29, q); q = Time.get_ticks_usec()
 	if Automation.idle_last(self, a):
 		return
 	if orders != null and orders.free_pick(self, a):      # lane command: normal / low open work areas
 		return
+	if prof_on: _xa(30, q); q = Time.get_ticks_usec()
 	# 5. Nothing to do: wander near the crate. v0.2.1 Bug 14: only onto ground joined to the crate (crate_reach), so a
 	# pick across the river, behind the watchtowers or in a pocket between buildings is never a search that fails;
 	# after PF_HOME failed searches in a row (cut off from the crate: walled in, landed on the far bank) walk home to
@@ -2289,6 +2306,7 @@ func _think_idle(a: Dictionary) -> void:
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 30
+	if prof_on: _xa(31, q)
 
 ## The army jobs an idle colonist takes before any other (after fires): defences restock (H9), turret ammo (supply
 ## H5), wall upgrades (v0.2.1 L11). True = a task. O(1) when the colony has none of them. v0.2.1 crew: also the
