@@ -30,6 +30,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
 const CARD := Vector2(108, 36)       # art px per node card (the narrowest; see `card`)
+const CARD_MAX_W := 150.0            # v024-simp: art px a card widens to at most; a longer name takes two lines
 const GAP := Vector2(14, 6)          # art px between cards (wires run in the column gaps)
 const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
 const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
@@ -218,11 +219,37 @@ func _rebuild(nodes: Array) -> void:
 	_tips_dirty = true                   # re-apply the card tooltips in refresh (new cards carry the raw text)
 
 ## v0.2.4 LV-D: the card size for `nodes`: CARD, wider when a name would be cut ("High-rise construction").
+## v024-simp (item 11): never wider than CARD_MAX_W; a longer name breaks at a word onto a second line (the card one
+## line taller) instead of being clipped.
 static func card_size(nodes: Array) -> Vector2:
 	var c := CARD
+	var two := false
 	for n in nodes:
-		c.x = maxf(c.x, PixelFont.text_width(String(n.get("name", ""))) + PAD.x * 2 + 4)
+		var need := PixelFont.text_width(String(n.get("name", ""))) + PAD.x * 2 + 4
+		c.x = maxf(c.x, minf(need, CARD_MAX_W))
+		two = two or need > CARD_MAX_W
+	if two:
+		c.y += PixelFont.SIZE
 	return c
+
+## v024-simp (item 11): `name` as the card shows it in `inner_w` art px: one line when it fits, else broken at the last
+## word that fits onto two lines (the autowrap gotcha: a wrapped Label asks for one glyph per line at zero width, so
+## the break is done here and the Label keeps autowrap off).
+static func name_lines(name: String, inner_w: float) -> String:
+	if PixelFont.text_width(name) <= inner_w:
+		return name
+	var words := name.split(" ", false)
+	var first := ""
+	var i := 0
+	while i < words.size():
+		var t := words[i] if first == "" else first + " " + words[i]
+		if first != "" and PixelFont.text_width(t) > inner_w:
+			break
+		first = t
+		i += 1
+	if i >= words.size():
+		return name
+	return first + "\n" + " ".join(words.slice(i))
 
 ## Squeezed grid position per node: Tech.NODES (or `nodes`: tech.nodes()) col/row with empty columns and rows removed.
 static func compute_layout(nodes: Array = Tech.NODES) -> Dictionary:
@@ -639,7 +666,9 @@ func _make_card(id: String) -> Button:
 	box.name = "Box"
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(box)
-	var name_l := _light(box, String(n.name))
+	var name_l := _light(box, name_lines(String(n.name), card.x - PAD.x * 2 - 4))
+	if name_l.text.contains("\n"):
+		name_l.clip_text = false
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(row)

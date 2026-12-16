@@ -402,7 +402,9 @@ func names_fit(ts, w: String) -> void:
 	for id in ts.cards:
 		var l: Label = ts.parts[id].name
 		var f: Font = l.get_theme_font(&"font")
-		var tw := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+		var tw := 0.0
+		for ln in l.text.split("\n"):          # v024-simp: a long name takes two lines; each must fit
+			tw = maxf(tw, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x)
 		if tw > l.size.x + 0.5:
 			cut.append("%s %d>%d" % [l.text, int(tw), int(l.size.x)])
 	check(cut.is_empty(), w, "card names, page %d" % ts.page, "every name fits its card", ", ".join(cut) if not cut.is_empty() else "all fit")

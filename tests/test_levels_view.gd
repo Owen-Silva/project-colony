@@ -12,6 +12,7 @@ const LV = preload("res://tests/test_levels_sim.gd")
 const Sim = preload("res://sim/sim.gd")
 const Tech = preload("res://sim/tech.gd")
 const TechScreen = preload("res://ui/tech_screen.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
 const Contract = preload("res://ui/contract.gd")
 
@@ -219,6 +220,16 @@ func test_levels_view_tech_stage_pages(t) -> void:
 	var wide: Vector2 = TechScreen.card_size([{"name": "High-rise construction"}])
 	t.check(TechScreen.card_size([{"name": "Mining"}]) == TechScreen.CARD and wide.x > TechScreen.CARD.x and wide.y == TechScreen.CARD.y,
 		"cards widen only for a long name: %s" % str(wide))
+	# v024-simp (item 11): a name too long for the widest card breaks at a word onto two lines (the card taller)
+	var long_name := "Orbital space elevator anchor foundations"
+	var two: Vector2 = TechScreen.card_size([{"name": long_name}])
+	t.check(two.x == TechScreen.CARD_MAX_W and two.y > TechScreen.CARD.y, "capped width, one line taller: %s" % str(two))
+	var inner := two.x - TechScreen.PAD.x * 2 - 4
+	var nl: String = TechScreen.name_lines(long_name, inner)
+	var ls := nl.split("\n")
+	t.check(ls.size() == 2 and ls[0] + " " + ls[1] == long_name and PixelFont.text_width(ls[0]) <= inner,
+		"broken at a word: %s" % [ls])
+	t.check(TechScreen.name_lines("Mining", inner) == "Mining", "a short name stays one line")
 	var s = Sim.new()
 	s.new_game(4242)
 	var tech = s.colony.tech
