@@ -2004,8 +2004,11 @@ func _sf_lines(snap: Dictionary, fid: int) -> Array:
 	var wage := EUI.firm_col(snap, fid, "wage")
 	var mkt := EUI.firm_col(snap, fid, "wage_mkt")
 	var vs := (" (%s of market)" % EUI.pct(wage * DE.BP / mkt)) if mkt > 0 and wage > 0 else ""
-	var staff := "Staff %s of %s posts, %s a day%s" % [EUI.num(EUI.firm_col(snap, fid, "workers")),
-		EUI.num(EUI.firm_col(snap, fid, "want")), EUI.money(snap, wage), vs]
+	var wk := EUI.firm_col(snap, fid, "workers")
+	var wn := EUI.firm_col(snap, fid, "want")
+	var sw := ("%s staff, %s posts (%s over)" % [EUI.num(wk), EUI.num(wn), EUI.num(wk - wn)]) if wk > wn \
+		else ("Staff %s of %s posts" % [EUI.num(wk), EUI.num(wn)])
+	var staff := "%s, %s a day%s" % [sw, EUI.money(snap, wage), vs]
 	var mon := "Cash %s, debt %s, payroll %s a day" % [EUI.money(snap, EUI.firm_col(snap, fid, "cash")),
 		EUI.money(snap, EUI.firm_col(snap, fid, "debt")), EUI.money(snap, EUI.firm_col(snap, fid, "payroll"))]
 	return [staff, mon]

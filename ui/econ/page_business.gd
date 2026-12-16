@@ -452,8 +452,7 @@ func _detail() -> void:
 	var mkt := _col(f, "wage_mkt", i)
 	var vs := (" (%s of market)" % EUI.pct(wage * DE.BP / mkt)) if mkt > 0 and wage > 0 else ""
 	if f.has("want"):
-		d_staff.text = "Staff %s of %s posts, %s a day%s" % [EUI.num(_col(f, "workers", i)), EUI.num(_col(f, "want", i)),
-			money(wage), vs]
+		d_staff.text = "%s, %s a day%s" % [staff_words(_col(f, "workers", i), _col(f, "want", i)), money(wage), vs]
 	else:
 		d_staff.text = "Staff %s at %s a day%s" % [EUI.num(_col(f, "workers", i)), money(wage), vs]
 	d_staff.tooltip_text = ("People working there of the posts it has open, and one worker's day wage against the " +
@@ -794,3 +793,11 @@ func _t_pub(bldg: int) -> void:
 	var b: Button = priv_btns.get(bldg)
 	if b != null:
 		b.pressed.emit()
+
+## Lane v024-simp: "Staff 7 of 8 posts"; more staff than posts reads "9 staff, 8 posts (1 over)", never "9 of 8". The sim
+## lays the extra worker off the moment the posts drop (econ/labor.gd post); the firm's head count catches up at its next
+## payroll (econ/firms.gd _payroll), so "over" lasts at most a day after a level or posts change.
+static func staff_words(workers: int, posts: int) -> String:
+	if workers > posts:
+		return "%s staff, %s posts (%s over)" % [EUI.num(workers), EUI.num(posts), EUI.num(workers - posts)]
+	return "Staff %s of %s posts" % [EUI.num(workers), EUI.num(posts)]

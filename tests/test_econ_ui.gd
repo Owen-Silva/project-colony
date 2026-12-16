@@ -65,6 +65,12 @@ func test_econ_ui_number_text(t) -> void:
 	t.check(EUI.money(s, 384000000) == "384,000 VEL", "big money: " + EUI.money(s, 384000000))
 	t.check(EUI.money_short(s, 4200000000) == "4.2M VEL", "short money: " + EUI.money_short(s, 4200000000))
 
+## Lane v024-simp: more staff than posts never reads "Staff 9 of 8 posts".
+func test_econ_ui_staff_over_posts(t) -> void:
+	var PB = load("res://ui/econ/page_business.gd")
+	t.check(PB.staff_words(9, 8) == "9 staff, 8 posts (1 over)", "over: " + PB.staff_words(9, 8))
+	t.check(PB.staff_words(7, 8) == "Staff 7 of 8 posts", "under: " + PB.staff_words(7, 8))
+
 func test_econ_ui_cause_text(t) -> void:
 	t.check(EUI.CAUSE_TEXT.size() == DE.CAUSE_COUNT and EUI.cause_text(DE.Cause.SENTIMENT) == "market mood"
 		and EUI.cause_text(DE.Cause.DEFICIT) == "a budget deficit", "news and tooltips name every cause")
