@@ -552,6 +552,8 @@ static func gap_text(money_s: String, bal_y: int, pending: bool, cash: int = -1)
 		return t + " Savings cover less than a day."
 	if days < 2 * DE.YEAR_DAYS:
 		return t + (" Savings cover about 1 day." if days == 1 else " Savings cover about %d days." % days)
+	if days >= 100 * DE.YEAR_DAYS:
+		return t + " Savings cover it for more than 100 years."
 	return t + " Savings cover about %d years." % (days / DE.YEAR_DAYS)
 
 func _update_tax_gap() -> void:
