@@ -929,7 +929,25 @@ func _fit_more_options() -> void:
 		return
 	var room := get_viewport().get_visible_rect().size.y - 340.0
 	var want := _more_list.get_combined_minimum_size().y + MORE_PAD
-	var h := clampf(want, 0.0, maxf(160.0, room))
+	var cap := maxf(160.0, room)
+	var h := minf(want, cap)
+	if want > cap:
+		# v024-simp (item 15): too tall: stop the box at the end of the last whole row, so no row (Difficulty at
+		# 1280x720) shows half cut; the rest scrolls into view.
+		var sep := float(_more_list.get_theme_constant(&"separation"))
+		var y := 0.0
+		var fit := 0.0
+		for ch in _more_list.get_children():
+			var cc := ch as Control
+			if cc == null or not cc.visible:
+				continue
+			var e := y + cc.get_combined_minimum_size().y
+			if e > cap:
+				break
+			fit = e
+			y = e + sep
+		if fit > 0.0:
+			h = fit
 	if _more_scroll.custom_minimum_size.y != h:
 		_more_scroll.custom_minimum_size = Vector2(0, h)
 

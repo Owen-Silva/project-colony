@@ -222,6 +222,20 @@ func _run() -> void:
 	check("one sentence under citizens + jobs", qa.node("CitizensNote") != null and qa.node("JobsNote") != null)
 	check("defaults: Chill pressed, seed empty", chill != null and chill.button_pressed and seed_edit != null and seed_edit.text == "")
 	check("More options button says Hide options", more.text == "Hide options", more.text)
+	# v024-simp (item 15): no row of the list half cut at the box's bottom edge (Difficulty was, at 1280x720)
+	var box := qa.node("MoreOptionsBox") as Control
+	var cut: Array = []
+	if box != null and box.get_child_count() > 0:
+		var bottom := box.get_global_rect().end.y
+		for ch in box.get_child(0).get_children():
+			var cc := ch as Control
+			if cc == null or not cc.visible or cc.size.y <= 0.0:
+				continue
+			var r := cc.get_global_rect()
+			if r.position.y < bottom - 0.5 and r.end.y > bottom + 0.5:
+				cut.append("%s %s" % [cc.name, r])
+	check("no More options row cut at the bottom", box != null and cut.is_empty(),
+		"box %s; cut: %s" % [box.get_global_rect() if box != null else "missing", ", ".join(cut) if not cut.is_empty() else "none"])
 	await qa.shot("simp_06_create_more_options")
 	var ts := qa.node("Type_Sandbox") as Button
 	if ts != null:
