@@ -15,6 +15,7 @@ extends SceneTree
 ##   BT skip  wall_s= floor_s= slow_turns=     (lockstep model: turn k may start at k/30 s or when turn k-1 ended,
 ##                                              whichever is later; floor = turns/30 s, the skip at full speed)
 ##   BT slices n= avg_us= max_us= max= pulse_us=  (lockstep per-turn record cost: slice_hash per slice, pulse)
+##   BT spike us= tick= m30= m150= day_time= [phases | branches]  (the SPIKE_K slowest day ticks)
 ##   BT end   pop= tick= hash=                 (same seed = same hash; base and head must print the same hash)
 ##   BT prof  <phase>=us/tick ...              (BT_PROF=1 only)
 
@@ -24,6 +25,7 @@ const Colony = preload("res://sim/colony.gd")
 
 const TURN_STEPS := 30           # = SleepVote.TURN_STEPS (sim ticks per lockstep turn while the world sleeps)
 const TURN_US := 1000000.0 / 30.0
+const SPIKE_K := 6
 const SIM_PARTS := ["cmds", "cr_refresh", "heroes", "clock", "cr_army", "colonies", "rest"]
 const COL_PARTS := ["sec_block", "s3", "agents", "col_total"]
 
@@ -63,17 +65,35 @@ func _init() -> void:
 	var dusk_at: int = Defs.NIGHT_START - Defs.DUSK_CALL
 	var day := PackedInt64Array()
 	var dusk := PackedInt64Array()
+	var spikes: Array = []   # the SPIKE_K slowest day ticks: [us, tick, day_time, sim prof parts, colony xprof delta]
+	var has_xp: bool = (load("res://sim/colony.gd") as Script).get_script_constant_map().has("XP_NAMES")
 	while s.day_time < Defs.NIGHT_START:
+		var tk: int = s.tick
+		var dtm: int = s.day_time
+		var xp0 = (load("res://sim/colony.gd") as Script).get("xp").duplicate() if prof and has_xp else null
 		var u := Time.get_ticks_usec()
 		s.step()
 		var dt := Time.get_ticks_usec() - u
 		if s.day_time <= dusk_at:
 			day.append(dt)
+			if spikes.size() < SPIKE_K or dt > spikes[spikes.size() - 1][0]:
+				var xd = null
+				if xp0 != null:
+					var xp1: PackedInt64Array = (load("res://sim/colony.gd") as Script).get("xp")
+					xd = PackedInt64Array()
+					xd.resize(xp1.size())
+					for j in xp1.size():
+						xd[j] = xp1[j] - xp0[j]
+				spikes.append([dt, tk, dtm, Sim.prof.duplicate() if prof else null, xd])
+				spikes.sort_custom(func(x, y): return x[0] > y[0])
+				if spikes.size() > SPIKE_K:
+					spikes.resize(SPIKE_K)
 		else:
 			dusk.append(dt)
 		_acc()
 	_line("day", day)
 	_line("dusk", dusk)
+	_spikes(spikes)
 	_prof_line("day")
 	# Night: the sleep vote steps TURN_STEPS ticks a turn until dawn (day_time wraps to 0).
 	var night := PackedInt64Array()
@@ -141,6 +161,22 @@ func _slices(s) -> void:
 		L.pulse(s)
 	var pulse_us := (Time.get_ticks_usec() - t1) / 100.0
 	print("BT slices n=%d avg_us=%.0f max_us=%d max=%s pulse_us=%.1f big: %s" % [names.size(), tot / float(maxi(1, names.size())), worst_us, worst, pulse_us, " ".join(big)])
+
+## The slowest day ticks: which tick (mod 30 / mod 150 / day_time) and, with BT_PROF=1, the Sim phases (us) and the
+## colony branches that ran on it (us/calls, all colonies).
+func _spikes(sp: Array) -> void:
+	for e in sp:
+		var o := "BT spike us=%d tick=%d m30=%d m150=%d day_time=%d" % [e[0], e[1], e[1] % 30, e[1] % 150, e[2]]
+		if e[3] != null:
+			for i in SIM_PARTS.size():
+				o += " %s=%d" % [SIM_PARTS[i], e[3][i]]
+		if e[4] != null:
+			var names: Array = (load("res://sim/colony.gd") as Script).get_script_constant_map()["XP_NAMES"]
+			o += " |"
+			for i in names.size():
+				if e[4][i * 2] > 0 and e[4][i * 2 + 1] >= 50:
+					o += " %s=%d/%d" % [names[i], e[4][i * 2 + 1], e[4][i * 2]]
+		print(o)
 
 func _xp_reset() -> void:
 	var cs: Script = load("res://sim/colony.gd")
