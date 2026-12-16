@@ -1580,8 +1580,8 @@ func _tax_card(pg) -> void:
 	var want_p := int(a.step.value)
 	var want_l := int(b.step.value)
 	var note := txt(pg, "TaxPending")
-	check(w1 == "" and w2 == "" and not ap.disabled and note.begins_with("2 rates changed"), where, "two pending",
-		"+ on profit and land: Apply lit, note '2 rates changed, not sent yet.'", "%s%s disabled %s note '%s'" % [w1, w2,
+	check(w1 == "" and w2 == "" and not ap.disabled and note == "2 rates not sent yet", where, "two pending",
+		"+ on profit and land: Apply lit, note '2 rates not sent yet'", "%s%s disabled %s note '%s'" % [w1, w2,
 		str(ap.disabled), note], await shot("tax_card_pending"))
 	var w3 := press(ap)
 	await ff(4)
@@ -1593,7 +1593,7 @@ func _tax_card(pg) -> void:
 		return
 	check(w3 == "" and p1 == want_p and l1 == want_l and p1 != p0 and l1 != l0, where, "one Apply sends both",
 		"sim profit %d -> %d, land %d -> %d (the steppers)" % [p0, want_p, l0, want_l], "%s sim profit %d land %d" % [w3, p1, l1])
-	check(ap.disabled and txt(pg, "TaxPending").begins_with("Change a rate"), where, "after Apply", "Apply grey, note back to the hint",
+	check(ap.disabled and txt(pg, "TaxPending") == "", where, "after Apply", "Apply grey, no note",
 		"disabled %s note '%s'" % [str(ap.disabled), txt(pg, "TaxPending")], await shot("tax_card_applied"))
 
 func e_levers() -> void:

@@ -36,7 +36,7 @@ func scene_test_simp_c_tax_card_one_apply(t) -> void:
 	if ap == null or note == null:
 		_free(s)
 		return
-	t.check(ap.disabled and note.text.begins_with("Change a rate"), "nothing pending: Apply grey ('%s')" % note.text)
+	t.check(ap.disabled and note.text == "", "nothing pending: Apply grey, no note ('%s')" % note.text)
 	# all classes first in the sent order even when changed after a class rate
 	var v1 := int(pg.lv.inc1.cur)
 	var vs := int(pg.lv.sales.cur)
@@ -44,7 +44,7 @@ func scene_test_simp_c_tax_card_one_apply(t) -> void:
 	pg.lv.inc1.st.nudge(1)
 	pg.lv.sales.st.nudge(2)
 	pg.lv.inc_all.st.nudge(1)
-	t.check(not ap.disabled and note.text == "3 rates changed, not sent yet.", "three pending: Apply lit ('%s')" % note.text)
+	t.check(not ap.disabled and note.text == "3 rates not sent yet", "three pending: Apply lit ('%s')" % note.text)
 	s.sent.clear()
 	ap.pressed.emit()
 	t.check(s.sent.size() == 3, "one Apply sends 3 commands (%s)" % [s.sent])
@@ -56,7 +56,7 @@ func scene_test_simp_c_tax_card_one_apply(t) -> void:
 			t.check(String(got.type) == "econ_set_tax" and CE.validate(got) == "", "cmd %d is a valid econ_set_tax (%s)" % [i, got])
 			for f in want[i]:
 				t.check(str(got.get(f)) == str(want[i][f]), "cmd %d: %s = %s, want %s" % [i, f, got.get(f), want[i][f]])
-	t.check(ap.disabled and note.text.begins_with("Change a rate"), "after Apply: grey again ('%s')" % note.text)
+	t.check(ap.disabled and note.text == "", "after Apply: grey again, no note ('%s')" % note.text)
 	# a lever moved back to its value is not pending
 	pg.lv.land.st.nudge(1)
 	pg.lv.land.st.nudge(-1)
@@ -75,6 +75,8 @@ func scene_test_simp_c_tax_card_fits_720_and_1080(t) -> void:
 		s.root.theme = GameTheme.get_theme(k)
 		GameTheme.rescale_tree(s.root)
 		s.show_page("levers")
+		(pg.locks.tax.btn as Control).visible = true   # widest title row: Tax rates, Apply, caps, Hand back
+		P1210C._layout(s)
 		var card: Control = pg.find_child("TaxCard", true, false)
 		var col: Control = card.get_parent()
 		var right := 0.0
@@ -83,6 +85,16 @@ func scene_test_simp_c_tax_card_fits_720_and_1080(t) -> void:
 				right = maxf(right, (c as Control).get_global_rect().end.x)
 		t.check(right <= col.get_global_rect().end.x + 0.5, "%s: Tax rates card fits its column (%.0f > %.0f)" % [vp, right,
 			col.get_global_rect().end.x])
+		# a too-wide row would grow the column itself, so also hold the column to its set width
+		t.check(col.size.x <= pg.COL_W * GameTheme.ui_scale + 0.5, "%s: lever column keeps its width (%.0f > %.0f)" % [vp,
+			col.size.x, pg.COL_W * GameTheme.ui_scale])
+		# the one Apply and its note show without scrolling (they sat under Land tax, cut in half by the lever area)
+		P1210C._layout(s)
+		var view: Rect2 = pg.lever_scroll.get_global_rect()
+		for nm in ["TaxApply", "TaxPending"]:
+			var r: Rect2 = (pg.find_child(nm, true, false) as Control).get_global_rect()
+			t.check(view.size.y > 0 and r.position.y >= view.position.y - 0.5 and r.end.y <= view.end.y + 0.5,
+				"%s: %s inside the lever area without scrolling (%s in %s)" % [vp, nm, r, view])
 	_free(s)
 
 # --- item 3: advisor lines short --------------------------------------------------------------------------------

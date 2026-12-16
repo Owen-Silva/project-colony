@@ -110,13 +110,26 @@ func _build_budget() -> void:
 func _build_taxes(outer: VBoxContainer) -> void:
 	var col := EUI.card(outer)
 	(col.get_parent() as Control).name = "TaxCard"
+	# the one Apply sits in the title row and its "N rates not sent" note on the line under it: the card is taller
+	# than the lever area, so an Apply under Land tax was cut in half at 720p and 1080p
 	var h := EUI.hbox(col, 3)
 	EUI.heading(h, "Tax rates")
+	tax_apply = EUI.button(h, "Apply", 15)
+	tax_apply.name = "TaxApply"
+	tax_apply.disabled = true
+	tax_apply.tooltip_text = "Send every tax rate you changed below. Nothing changes until you press it."
+	tax_apply.pressed.connect(_apply_taxes)
 	EUI.spacer(h)
 	var caps := EUI.hover_label(h, "caps 60/50/30/5%", "Highest rates: income 60%, profit 50%, sales 30%, land 5%.")
 	caps.add_theme_color_override(&"font_color", EUI.MUTED)
 	_lock_row(col, h, "tax", "econ_set_tax")
-	EUI.note(col, "Income tax, share of each class's income")
+	var sub := EUI.hbox(col, 3)
+	var inc := EUI.hover_label(sub, "Income tax by class", "Each class pays a share of its income: wages, or for owners "
+		+ "profits, dividends and rent.")
+	inc.add_theme_color_override(&"font_color", EUI.MUTED)
+	EUI.spacer(sub)
+	tax_pending = EUI.note(sub, "")
+	tax_pending.name = "TaxPending"
 	_lever(col, "inc_all", "All classes", "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
 		func(v): return CE.set_tax(tick(), "income", -1, v), _fx_income_all,
 		"One rate for every class (replaces the per-class rates).", PCT_PLAQUE, NAME_W, true)
@@ -135,14 +148,6 @@ func _build_taxes(outer: VBoxContainer) -> void:
 		_lever(col, which, String(names[which]), "econ_set_tax", _pct_fmt(), int(TAX_STEP[i]), 0, int(DE.TAX_CAP_BP[i]),
 			func(v): return CE.set_tax(tick(), which, -1, v), func(v): return _fx_tax(wi, v),
 			"%s Cap %s." % [tips[which], EUI.pct(int(DE.TAX_CAP_BP[i]))], PCT_PLAQUE, NAME_W, true)
-	var ar := EUI.hbox(col, 3)
-	tax_apply = EUI.button(ar, "Apply", 15)
-	tax_apply.name = "TaxApply"
-	tax_apply.disabled = true
-	tax_apply.tooltip_text = "Send every tax rate you changed above. Nothing changes until you press it."
-	tax_apply.pressed.connect(_apply_taxes)
-	tax_pending = EUI.note(ar, "Change a rate with - and +, then Apply.")
-	tax_pending.name = "TaxPending"
 
 func _build_money(col: VBoxContainer) -> void:
 	var h := EUI.hbox(col, 3)
@@ -501,8 +506,7 @@ func _update_tax_apply() -> void:
 		return
 	var n := pending_taxes().size()
 	tax_apply.disabled = n == 0
-	tax_pending.text = ("Change a rate with - and +, then Apply." if n == 0
-		else ("1 rate changed, not sent yet." if n == 1 else "%d rates changed, not sent yet." % n))
+	tax_pending.text = "" if n == 0 else ("1 rate not sent yet" if n == 1 else "%d rates not sent yet" % n)
 	tax_pending.add_theme_color_override(&"font_color", P.BRASS[1] if n > 0 else EUI.MUTED)
 
 ## The card's one Apply: every pending tax as its own econ_set_tax (all classes first, then each class, then profit,
