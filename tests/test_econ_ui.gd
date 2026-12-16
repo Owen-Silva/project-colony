@@ -328,6 +328,40 @@ func scene_test_econ_ui_overview_three_advisor_lines_fit(t) -> void:
 	GameTheme.rescale_tree(s.root)
 	_free(s)
 
+## Lane simp-b (simplicity review item 4): with fewer than EARLY_DAYS days of history the Overview shows the plain
+## three-line summary (money, work, prices) instead of the nearly empty charts; from EARLY_DAYS days on, the charts.
+func scene_test_econ_ui_overview_early_summary(t) -> void:
+	var s = _screen(t, "crash")
+	s.open(null)
+	var snap: Dictionary = Fake.make("crash")
+	var full: Dictionary = (snap.stats as Dictionary).hist
+	var short := {}
+	for k in full:
+		short[k] = (full[k] as Array).slice(-2)
+	var early: Dictionary = snap.duplicate()
+	early["stats"] = (snap.stats as Dictionary).duplicate()
+	early.stats["hist"] = short
+	s.use_fake(early)
+	var pg = s.pages["overview"]
+	s.show_page("overview")
+	pg.refresh(early)
+	t.check(pg.early_box.visible and not pg.chart_row.visible, "2 days of history: the short summary, no charts")
+	var want: Array = pg.early_text(early, 2)
+	for i in 3:
+		t.check((pg.early_lines[i] as Label).text == String(want[i]), "summary line %d: %s" % [i, want[i]])
+	var tre := int((early.ind as Dictionary).get("treasury", 0))
+	t.check(String(want[0]).contains(pg.money(tre)), "the money line names the treasury (%s)" % pg.money(tre))
+	t.check(String(want[2]).contains("(2 so far)"), "the prices line says when the charts start (%s)" % want[2])
+	var need: Vector2 = pg.get_combined_minimum_size()
+	var room: Vector2 = EconPage.PAGE_SIZE * GameTheme.ui_scale
+	t.check(need.y <= room.y + 0.5 and need.x <= room.x + 0.5, "early overview fits its page (%s in %s)" % [need, room])
+	s.use_fake(snap)
+	pg.refresh(snap)
+	var days: int = pg.hist_days(full)
+	t.check(days >= pg.EARLY_DAYS and pg.chart_row.visible and not pg.early_box.visible,
+		"%d days of history: the charts are back" % days)
+	_free(s)
+
 func test_econ_ui_chart_redraws_only_on_new_data(t) -> void:
 	var ch = EconChart.new()
 	ch.art_size = Vector2i(120, 40)
