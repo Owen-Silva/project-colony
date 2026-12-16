@@ -203,6 +203,21 @@ func test_fix13_bk_find_matches_scan(t) -> void:
 
 # ------------------------------------------------------------------------------ freight #7: found() all-or-nothing
 
+## The contrived blocker makes Ledger.open_firm push_error once per refused founding (the real signal the path gives).
+## Take exactly those back out of the runner's error count, after checking there are `k` and each says `needle`, so
+## any other error in the window still fails the test.
+func _expect_errors(t, from: int, k: int, needle: String) -> void:
+	var msgs: Array[String] = t._errs.messages
+	var got: int = t._errs.count - from
+	var bad := 0
+	for i in range(maxi(msgs.size() - got, 0), msgs.size()):
+		if msgs[i].find(needle) < 0:
+			bad += 1
+	t.check(got == k and bad == 0, "exactly %d expected '%s' error(s) (got %d, %d other)" % [k, needle, got, bad])
+	if got == k and bad == 0:
+		t._errs.count -= k
+		msgs.resize(msgs.size() - k)
+
 ## The company's account cannot open (here: something already holds it): found() and found_at() leave no family
 ## behind (no records, its account closed, the firm id handed back). Base: an orphan family stayed.
 func test_fix13_found_leaves_no_orphan_family(t) -> void:
@@ -216,6 +231,7 @@ func test_fix13_found_leaves_no_orphan_family(t) -> void:
 	var cos0: int = fr.co_acct.size()
 	t.check(e.ledger.open_firm(n0 + 1) >= 0, "the company's account is taken")
 	var top0: int = e.ledger.bal(TOP)
+	var er0: int = t._errs.count
 	t.check(fr.found(BARGE) == -1, "found() fails")
 	t.check(fr.fam_acct.size() == fams0 and fr.fam_ser.size() == fams0 and fr.fam_div.size() == fams0,
 		"no family left behind (%d -> %d)" % [fams0, fr.fam_acct.size()])
@@ -223,6 +239,7 @@ func test_fix13_found_leaves_no_orphan_family(t) -> void:
 	t.check(fr.co_acct.size() == cos0 and e.ledger.bal(TOP) == top0, "no company, no money moved")
 	t.check(fr.found_at(7, 0, BARGE, 1000) == -1, "found_at() fails too")
 	t.check(fr.fam_acct.size() == fams0 and e.firms.n == n0, "and leaves no family either")
+	_expect_errors(t, er0, 2, "already open")
 	t.check(e.ledger.close_firm(n0 + 1), "free the account again")
 	_ok(t, e, "refused founding")
 	var c: int = fr.found(BARGE)
