@@ -1349,7 +1349,25 @@ func avail_for(b: Dictionary, r: int) -> int:
 	var have: int = cit.held(own, r)
 	if have <= 0 or not b.done:
 		return have
-	return have - _site_need(own, r)
+	var keep: int = _site_need(own, r)
+	if cit.chartered:
+		# Lane fs-econ-3 (qa-1216 #7; fs_econ s23: the town's mason is family 3's firm, and after the charter held()
+		# is the one public store for every owner, so it cut the stone the state's tenders bought (store 115 -> 0 on
+		# day 2, cut stone 20 -> 77) and the public sites waited on stone 0 for 10 days): a workshop never draws the
+		# state's build reserve of an input, nor what the open public sites still need of it.
+		if own != 0:
+			keep += _site_need(0, r)
+		keep += _state_keep(r)
+	return have - keep
+
+## Lane fs-econ-3: what the state office keeps of good r in a chartered citizens town (gov.reserve; building
+## materials only, never a meal good: food stays the families' and the crew's), else 0.
+func _state_keep(r: int) -> int:
+	var e = c.econ
+	if e == null or e.cit_hand.is_empty() or int(Defs.MEAL_VALUE[r]) > 0 or not e.chartered():
+		return 0
+	var rsv: PackedInt64Array = e.gov.reserve
+	return int(rsv[r]) if r >= 0 and r < rsv.size() else 0
 
 ## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
 func _site_need(own: int, r: int) -> int:
@@ -1383,10 +1401,28 @@ func pub_stocked(b: Dictionary, part: int = 4) -> bool:
 	var r: int = Automation.output_res(c, b)
 	if r < 0 or int(Defs.MEAL_VALUE[r]) > 0:
 		return false
+	if _input_reserved(b, part):
+		return true
 	var h4: int = cit.held(0, r) * 4
 	if h4 < PUB_KEEP * part:
 		return false              # under the line even with no site need: skips the per-tick site scan (CPU)
 	return h4 >= (PUB_KEEP + _site_need(0, r)) * part
+
+## Lane fs-econ-3 (qa-1216 #7; fs_econ seeds 31/23/11/7: the public store's stone fell from 91-136 on day 1 to 0 on
+## day 2 while cut stone rose 20 -> 65-113, and stayed 0 through day 10 although the office's stone tenders were all
+## delivered: the public mason turned every stone the state bought into cut stone, so a public site needing stone
+## never got any): after the charter, a public workshop does not draw an input down past what the state office keeps
+## of it (gov.reserve, the building materials the public store held at signing) plus what open public sites still
+## need. Same hysteresis as the output line: part 4 stops at the line, part 3 rehires only above 4/3 of it.
+func _input_reserved(b: Dictionary, part: int) -> bool:
+	if not cit.chartered:
+		return false
+	for row in Automation.inputs(b):
+		var ri: int = int(row[0])
+		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
+		if k > 0 and cit.held(0, ri) * part <= (k + _site_need(0, ri)) * 4:
+			return true
+	return false
 
 ## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
 static func yield_owner(a: Dictionary) -> int:

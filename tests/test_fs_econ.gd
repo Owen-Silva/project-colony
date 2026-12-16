@@ -49,8 +49,9 @@ static func _goods(e) -> String:
 		for k in DE.CAT_COUNT:
 			dem += int(m.dem_cat[g * DE.CAT_COUNT + k])
 		if sup > 0 or sold > 0 or dem > 0:
-			out += "%s:sup%d/sold%d/dem%d/p%d " % [DE.GOOD_IDS[g], sup, sold, dem, int(m.prices[g])]
-	return out
+			out += "%s:sup%d/sold%d/dem%d/p%d/ref%d/mv%d/t%d,%d,%d,%d " % [DE.GOOD_IDS[g], sup, sold, dem, int(m.prices[g]),
+				int(m.ref_cost[g]), int(m.move_bp[g]), int(m.terms[g * 4]), int(m.terms[g * 4 + 1]), int(m.terms[g * 4 + 2]), int(m.terms[g * 4 + 3])]
+	return out + "retail_bp=%d" % int(m.retail_bp)
 
 static func _labour(e) -> String:
 	var out := ""
@@ -83,7 +84,23 @@ static func _crew(c) -> String:
 		var who: Array = []
 		for i in m.sel[gs].size():
 			who.append("%d:%d" % [int(m.sel[gs][i]), int(m.selq[gs][i])])
-		st = " stone_res=%d stone_pub=%d stone_sellers=%s" % [int(c.econ.gov.reserve[Defs.Res.STONE]), int(c.cit.pub[Defs.Res.STONE]), str(who)]
+		var tnd: Array = []
+		for it in c.econ.contracts.items:
+			if bool(it.by_state) and int(it.kind) == 0 and DE.good(String(it.spec.good)) == gs:
+				tnd.append("%s:%d/%d:b%d" % [String(it.state), int(it.spec.qty), int(it.delivered), (it.bids as Array).size()])
+		var gbid := 0
+		var bq: PackedInt64Array = m.bq
+		for i in range(0, bq.size(), 4):
+			if int(bq[i]) == gs and int(bq[i + 1]) == DE.ACC_GOV:
+				gbid += int(bq[i + 2])
+		st = " stone_res=%d stone_pub=%d stone_sellers=%s tenders=%s gov_bid=%d stone_p=%d cut=%d" % [int(c.econ.gov.reserve[Defs.Res.STONE]),
+			int(c.cit.pub[Defs.Res.STONE]), str(who), str(tnd), gbid, int(m.price(gs)), int(c.stock[Defs.Res.CUT_STONE])]
+		var ms: Array = []
+		for b in c.buildings:
+			if String(b.kind) == "mason":
+				ms.append("%d:o%d:w%d:t%d:h%d:d%d:in%d:s%d" % [int(b.id), int(b.get("own", 0)), int(b.workers), int(b.get("target", 0)),
+					int(c.cit_host.held.has(int(b.id))), int(b.done), int(b.inp[Defs.Res.STONE]), int(c.cit_host.pub_stocked(b))])
+		st += " masons=%s idle_mode=%d" % [str(ms), int(c.cit.idle_mode)]
 	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d%s" % [crew.size(), int(c.cit.crew_places()),
 		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS]), st]
 
@@ -174,7 +191,10 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 				for rr in bm:
 					now.append(int(c.stock[rr]))
 				r.bm1 = now
-				r.stone_used = c.stock_take(Defs.Res.STONE, 15)   # a barracks-sized draw on the public store
+				# a barracks-sized draw on the public store, taken past the office's reserve (lane fs-econ-3: since workshops
+				# no longer cut the state's reserve, a 15 draw from a full store left it over the reserve and nothing to buy)
+				var keep: int = int(e.gov.reserve[Defs.Res.STONE])
+				r.stone_used = c.stock_take(Defs.Res.STONE, maxi(15, int(c.stock[Defs.Res.STONE]) - keep + 15))
 			if d == 5:
 				r.born_d5 = int(e.entry.born)
 			r.u_max = maxi(int(r.u_max), int(e.snapshot().get("ind", {}).get("u_bp", 0)))
