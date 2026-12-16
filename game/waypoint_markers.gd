@@ -48,7 +48,14 @@ var _label_w := {}            # waypoint id -> [name, width px, font size]
 var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
 var _taken: Array[Rect2] = []  # label boxes drawn this redraw (de-clutter; reused)
 var _marks: Array[Rect2] = []  # lane letters-int: pins + their labels drawn this redraw, screen px (hero name plates step aside)
-var _pin_s := {}              # waypoint id -> [int distance, name, "Lake  328 t", width px, font size] (pinned)
+var _pin_s := {}              # waypoint id -> [int distance, name, "Lake  328 tiles", width px, font size] (pinned)
+# Lane fs-fix-ui (play-1216b "Last knocked out / N t"): the knock-out pin's life in the world (view state, not sim).
+const KO_SHOW_TICKS := Defs.DAY_TICKS       # shown for one game day after the knock-out
+const KO_TOWN_TILES := Defs.SAFE_RADIUS + 8 # never inside the town (it floated over the roofs; you wake up there)
+var _ko_at := Vector2i(-1, -1)              # the spot last seen, the sim it belongs to and the tick it was first seen
+var _ko_sid := 0
+var _ko_t0 := 0
+var _k_ko := false
 
 func _init() -> void:
 	layer = 2
@@ -114,11 +121,13 @@ func _process(_delta: float) -> void:
 	var z: float = main.zoom
 	var view := canvas.get_viewport_rect().size
 	var ver: int = _ex(s).version
+	var ko := _ko_live(s)
 	var safe := _safe_rect(view)
 	var mm := _minimap_rect()
 	if hero == _k_hero and cam == _k_cam and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm \
-			and GameTheme.ui_scale == _k_scale:
+			and GameTheme.ui_scale == _k_scale and ko == _k_ko:
 		return
+	_k_ko = ko
 	_k_hero = hero
 	_k_cam = cam
 	_k_zoom = z
@@ -129,6 +138,26 @@ func _process(_delta: float) -> void:
 	_k_scale = GameTheme.ui_scale
 	requests += 1
 	canvas.queue_redraw()
+
+## Pure rule: the knock-out pin at `at` (first seen at tick t0) shows in the world at `tick`, with the home at `home`.
+static func ko_shows(at: Vector2i, home: Vector2i, t0: int, tick: int) -> bool:
+	return tick - t0 < KO_SHOW_TICKS and Defs.tile_dist(at, home) > KO_TOWN_TILES
+
+## This frame: does MY "Last knocked out" pin show in the world? (Remembers when this view first saw it at its spot;
+## a load counts from then.) No pin = false.
+func _ko_live(s) -> bool:
+	for wp in _ex(s).waypoints:
+		if wp.auto != "ko" or wp.hidden:
+			continue
+		var at := Vector2i(int(wp.x), int(wp.y))
+		var sid: int = s.get_instance_id()
+		if at != _ko_at or sid != _ko_sid:
+			_ko_at = at
+			_ko_sid = sid
+			_ko_t0 = int(s.tick)
+		var home: Vector2i = MeView.colony(s, me).home if MeView.is_mp(s) else s.colony.home
+		return ko_shows(at, home, _ko_t0, int(s.tick))
+	return false
 
 func _should_show() -> bool:
 	if main == null or main.sim == null or main.sim.get("explore") == null:
@@ -202,7 +231,7 @@ func _draw_markers() -> void:
 	if _k_mm.size != Vector2.ZERO:
 		_taken.append(_k_mm)          # labels never hide under the minimap
 	for wp in _ex(s).waypoints:
-		if wp.hidden:
+		if wp.hidden or (wp.auto == "ko" and not _k_ko):
 			continue
 		# lane fs-int (e): placed from the camera (Build mode's free camera pans off the hero: the pins stayed
 		# hero-relative, "Home" sat over empty land 60 tiles from town); the distance stays the hero's walk.
@@ -275,9 +304,14 @@ func mark_rects() -> Array[Rect2]:
 	return _marks
 
 ## A label's box (baseline point `base`, centred, kept on screen); position = its top-left.
+## Lane fs-fix-ui: kept inside the safe area's left/right edges (the window frame cut "55 t" at 1280) and above the
+## bottom edge (cut at 720).
 func _label_box(base: Vector2, w: float, fs: int) -> Rect2:
-	var lx := clampf(base.x - w * 0.5, 2.0, _k_view.x - w - 2.0)
-	return Rect2(Vector2(roundf(lx), roundf(base.y) - fs), Vector2(w, fs))
+	var lo := maxf(2.0, _k_safe.position.x)
+	var hi := minf(_k_view.x - 2.0, _k_safe.end.x) - w
+	var lx := clampf(base.x - w * 0.5, lo, maxf(lo, hi))
+	var by := clampf(roundf(base.y), float(fs) + 2.0, _k_view.y - GameTheme.px(6.0))
+	return Rect2(Vector2(roundf(lx), by - fs), Vector2(w, fs))
 
 ## Lane polish (10c): the first of `spots` (label baselines, centred) whose box is clear of the labels drawn so far,
 ## else the first; the box is taken either way.
@@ -322,15 +356,19 @@ func _name_width(id: int, nm: String, font: Font, fs: int) -> float:
 func _dist_label(id: int, d: int, font: Font, fs: int) -> Array:
 	var c = _dist_s.get(id)
 	if c == null or c[0] != d or c[3] != fs:
-		var t := "%d t" % d
+		var t := dist_text(d)
 		c = [d, t, font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, fs]
 		_dist_s[id] = c
 	return c
 
+## Lane fs-fix-ui: "1 tile" / "19 tiles" (a bare "t" read as nothing).
+static func dist_text(d: int) -> String:
+	return "%d tile%s" % [d, "" if d == 1 else "s"]
+
 func _pin_label(id: int, d: int, nm: String, font: Font, fs: int) -> Array:
 	var c = _pin_s.get(id)
 	if c == null or c[0] != d or c[1] != nm or c[4] != fs:
-		var t := "%s  %d t" % [nm, d]
+		var t := "%s  %s" % [nm, dist_text(d)]
 		c = [d, nm, t, font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, fs]
 		_pin_s[id] = c
 	return c
