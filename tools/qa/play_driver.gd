@@ -1375,6 +1375,7 @@ func _research(id: String, queue: bool) -> bool:
 		return false
 	var card := qa.node("Card_" + id, ts) as Control
 	var ok := false
+	var diag := ""   # fs-fix-ui 14: scroll + hover state when a card click is lost
 	if card == null:
 		_anomaly("research", "no tech card Card_%s" % id, "MED")
 	else:
@@ -1382,10 +1383,27 @@ func _research(id: String, queue: bool) -> bool:
 		# click (lane qanight-play: a shift flag on the mouse event alone was a plain click = research_set).
 		# fs-fix-ui 14: the tree scrolls sideways (12+ columns); a card past the edge is scrolled to first, as a player
 		# drags the bar (play gate 97f3b45e: every later-column shift+click missed and went through as ASSIST).
+		# Play gate 5bd2b303: ensure_control_visible fixed the off-screen rows (fire_safety, boatbuilding, seafaring)
+		# but every card past column 5 still missed, so the scroll is also set by hand from the two rects.
 		var sc = ts.get("tree_scroll")
 		if sc is ScrollContainer and not (sc as ScrollContainer).get_global_rect().encloses(card.get_global_rect()):
-			(sc as ScrollContainer).ensure_control_visible(card)
+			var scc := sc as ScrollContainer
+			scc.ensure_control_visible(card)
 			await qa.frames(2)
+			var vr := scc.get_global_rect()
+			var cr := card.get_global_rect()
+			if not vr.encloses(cr):
+				scc.scroll_horizontal += int(cr.get_center().x - vr.get_center().x)
+				scc.scroll_vertical += int(cr.get_center().y - vr.get_center().y)
+				await qa.frames(2)
+			diag = "scroll h %d/%d v %d/%d view %s card %s" % [scc.scroll_horizontal, int(scc.get_h_scroll_bar().max_value),
+				scc.scroll_vertical, int(scc.get_v_scroll_bar().max_value), scc.get_global_rect(), card.get_global_rect()]
+		await qa.point(QALib.center_of(card))
+		var hov := main.get_viewport().gui_get_hovered_control()
+		if hov == null:
+			diag += " hovered none"
+		elif hov != card and not card.is_ancestor_of(hov):
+			diag += " hovered %s" % String(hov.get_path())
 		if queue:
 			qa.key(KEY_SHIFT, true)
 			await qa.frames(1)
@@ -1408,8 +1426,8 @@ func _research(id: String, queue: bool) -> bool:
 	if card != null and not ok:
 		ok = await qa.until(func(): return tech.current == id or tech.queue.has(id) or tech.unlocked(id), 4.0)
 		if not ok:
-			_anomaly("research", "%sclick on %s: current '%s' queue %s (5.5 s, screen closed)" % ["shift+" if queue else "",
-				id, tech.current, tech.queue], "MED")
+			_anomaly("research", "%sclick on %s: current '%s' queue %s (5.5 s, screen closed) %s" % ["shift+" if queue else "",
+				id, tech.current, tech.queue, diag], "MED")
 	return ok
 
 ## Lane cit-progress: the brain's works crew order as a player gives it: 6 opens the Government screen, the Works crew
