@@ -166,7 +166,9 @@ func _sheet(fams: Dictionary, which: Array, zoom: float, night: bool, name: Stri
 				fails.append("no sprite %s" % n)
 				continue
 			var im: Image = art.images.get(n)
-			var sw := float(im.get_width()) if im != null else 96.0
+			var iw := float(im.get_width()) if im != null else 96.0
+			var lab := "L%d %s" % [int(it[0]), String(it[1]).substr(0, 12)]
+			var sw := maxf(iw, float(lab.length()) * 5.5 + 4.0)     # a narrow sprite (wind) never overlaps its neighbour's label
 			if x + sw > w_log - 6.0 and x > 6.0:
 				x = 6.0
 				y = foot_y + FRONT
@@ -174,8 +176,8 @@ func _sheet(fams: Dictionary, which: Array, zoom: float, night: bool, name: Stri
 			var o: Vector2i = art.origin(n)
 			var foot := Vector2(x + float(o.x), foot_y)
 			places.append([foot, n])
-			board.pads.append([foot, minf(sw, 3.0 * TPX)])
-			board.labels.append([Vector2(x, foot_y + 19), "L%d %s" % [int(it[0]), String(it[1]).substr(0, 12)], P.INK])
+			board.pads.append([foot, minf(iw, 3.0 * TPX)])
+			board.labels.append([Vector2(x, foot_y + 19), lab, P.INK])
 			x += sw + GAP
 		y = foot_y + FRONT + 6.0
 	board.size = Vector2(w_log, y + 4.0)
