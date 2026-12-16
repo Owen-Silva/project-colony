@@ -75,7 +75,6 @@ func _init() -> void:
 	badge = Button.new()
 	badge.name = "LevelBadge"
 	badge.focus_mode = Control.FOCUS_NONE
-	badge.flat = true
 	badge.visible = false
 	badge.tooltip_text = "Show or hide the level details"
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
