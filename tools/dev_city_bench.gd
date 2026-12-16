@@ -46,6 +46,12 @@ var _rgpu: PackedFloat64Array = []
 var _tk: PackedInt64Array = []
 var ys_hide: PackedStringArray = []   # fs-draw (measuring only): --ys=obj,colonist,... hide y-sort items of those kinds
 var _census_done := 0
+var shots_dir := ""                  # fs-draw: --shots=DIR = paused-world screenshots (day/night x zoom 2/0.5), then quit
+const SHOT_VIEWS := [["day_z2", 2.0, false], ["day_z05", 0.5, false], ["night_z2", 2.0, true], ["night_z05", 0.5, true],
+	["day_z1", 1.0, false]]
+var _vi := 0
+var _vt := 0.0
+var _vf := -1
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -69,6 +75,9 @@ func _initialize() -> void:
 			modern = true
 		elif a.begins_with("--hide="):
 			hide = a.substr(7).split(",", false)
+		elif a.begins_with("--shots="):
+			shots_dir = a.substr(8)
+			fps = true
 		elif a.begins_with("--ys="):
 			ys_hide = a.substr(5).split(",", false)
 	if families < 0:
@@ -198,6 +207,8 @@ func _process(d: float) -> bool:
 			RenderingServer.frame_pre_draw.connect(_ys_apply)
 		_t = 0.0
 		return false
+	if shots_dir != "":
+		return _shot_step(d)
 	s.storm_t = 0
 	s.storm_next = s.tick + 30 * 3600
 	s.day_time = Defs.NIGHT_START + 30 * 45 if night else Defs.DAY_TICKS * 3 / 10
@@ -246,6 +257,45 @@ func _process(d: float) -> bool:
 			_p99(_proc), _avg(_rcpu), _avg(_rgpu), ticks, _pct(_frames, 0.5), _pct(_proc, 0.5), _pct(_rcpu, 0.5)])
 		return true
 	return false
+
+# ---- fs-draw: identical-picture shots. The sim is paused, every animation is stopped on its first frame and the
+# wind sway is off before each capture (same on both trees), so head and base frames compare pixel for pixel.
+func _shot_step(d: float) -> bool:
+	if _vi >= SHOT_VIEWS.size():
+		return true
+	var v: Array = SHOT_VIEWS[_vi]
+	s.paused = true
+	s.storm_t = 0
+	s.storm_next = s.tick + 30 * 3600
+	s.day_time = Defs.NIGHT_START + 30 * 45 if v[2] else Defs.DAY_TICKS * 3 / 10
+	if _vt == 0.0 and _vf < 0:
+		main._set_zoom(v[1])
+		main._reset_view()
+	_vt += d
+	if _vt < 5.0:
+		return false
+	if _vf < 0:
+		_vf = 0
+		_stop_anims(main.world_root)
+	main.objects.mat.set_shader_parameter("sway_on", 0.0)
+	_vf += 1
+	if _vf < 4:
+		return false
+	DirAccess.make_dir_recursive_absolute(shots_dir)
+	var f := "%s/%s_%s.png" % [shots_dir, kase, v[0]]
+	get_root().get_texture().get_image().save_png(f)
+	print("DCB SHOT %s" % f)
+	_vi += 1
+	_vt = 0.0
+	_vf = -1
+	return false
+
+func _stop_anims(n: Node) -> void:
+	for c in n.get_children():
+		if c is AnimatedSprite2D:
+			(c as AnimatedSprite2D).pause()
+			(c as AnimatedSprite2D).frame = 0
+		_stop_anims(c)
 
 # ---- fs-draw (measuring only): what the shared y-sort holds -------------------------------------------------------
 ## Holder Node2D (y-sorted, flattened by the renderer) -> layer tag.
