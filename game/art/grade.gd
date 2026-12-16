@@ -14,6 +14,31 @@ var keyed_on := false        # v0.2.4 LV-E: light the level art's KEYED colours 
 var _lights: Array = []      # [Node2D, radius world px, strength, flicker]
 var _t := 0.0
 
+## v0.2.4 LV-E: the KEYED colours and what grade.gdshader's keyed() precomputes from them (shared with
+## night_overlay.gd). The floors are proofs, not tuning: exact mode needs every channel within 0.025 of a key, so the
+## pixel's brightest channel is >= max(key) - 0.025; the window mode needs luma >= lk - 0.18 and chroma within 0.09,
+## so its brightest channel is >= (lk - 0.18) * (max(key) / lk - 0.09). Below the lowest floor nothing can match.
+static func set_keys(m: ShaderMaterial) -> void:
+	var keys := PackedVector3Array()
+	var ch := PackedVector3Array()
+	var lum := PackedFloat32Array()
+	var fx := 1.0
+	var fs := 1.0
+	for k: Color in P.KEYED:
+		var v := Vector3(k.r, k.g, k.b)
+		var lk := maxf(0.299 * k.r + 0.587 * k.g + 0.114 * k.b, 0.05)
+		var mk := maxf(k.r, maxf(k.g, k.b))
+		keys.append(v)
+		ch.append(v / lk)
+		lum.append(lk)
+		fx = minf(fx, mk - 0.025)
+		fs = minf(fs, maxf(lk - 0.18, 0.0) * maxf(mk / lk - 0.09, 0.0))
+	m.set_shader_parameter("keys", keys)
+	m.set_shader_parameter("key_ch", ch)
+	m.set_shader_parameter("key_l", lum)
+	m.set_shader_parameter("key_floor_x", fx - 0.002)
+	m.set_shader_parameter("key_floor_s", fs - 0.002)
+
 func _ready() -> void:
 	layer = 5
 	rect = ColorRect.new()
@@ -21,10 +46,7 @@ func _ready() -> void:
 	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mat = ShaderMaterial.new()
 	mat.shader = load("res://game/art/grade.gdshader")
-	var keys := PackedVector3Array()   # v0.2.4 LV-E: KEYED colours (level art) glow at night once keyed_on is set
-	for k: Color in P.KEYED:
-		keys.append(Vector3(k.r, k.g, k.b))
-	mat.set_shader_parameter("keys", keys)
+	set_keys(mat)                      # v0.2.4 LV-E: KEYED colours (level art) glow at night once keyed_on is set
 	rect.material = mat
 	add_child(rect)
 

@@ -36,6 +36,12 @@ uniform float win_px = 2.0;         // screen px per art px (the zoom): halo rea
 uniform int keyed_on = 0;
 uniform vec3 keys[6];
 uniform float key_exact = 1.0;      // 1: exact colour match (>= 1x zoom); 0: chroma + luma window (below 1x)
+// Precomputed by grade.gd set_keys(): each key's chroma (k / luma) and luma, and the brightest-channel floor under
+// which no key can match in either mode (a pixel below it skips the key loop: most of the screen at night).
+uniform vec3 key_ch[6];
+uniform float key_l[6];
+uniform float key_floor_x = 0.0;    // exact mode
+uniform float key_floor_s = 0.0;    // chroma + luma window
 varying vec2 v_px;
 
 void vertex() {
@@ -53,21 +59,34 @@ float glass(vec3 c) {
 // 0..1: how much c is one of the KEYED colours; kc = that key.
 float keyed(vec3 c, out vec3 kc) {
 	kc = vec3(0.0);
+	float mx = max(c.r, max(c.g, c.b));
+	if (key_exact > 0.5) {
+		if (mx < key_floor_x) {
+			return 0.0;
+		}
+		for (int i = 0; i < 6; i++) {
+			if (distance(c, keys[i]) < 0.025) {
+				kc = keys[i];
+				return 1.0;
+			}
+		}
+		return 0.0;
+	}
+	if (mx < key_floor_s) {
+		return 0.0;
+	}
 	float lc = dot(c, vec3(0.299, 0.587, 0.114));
+	vec3 cc = c / max(lc, 0.05);
 	float best = 0.0;
 	for (int i = 0; i < 6; i++) {
-		vec3 k = keys[i];
-		float m;
-		if (key_exact > 0.5) {
-			m = distance(c, k) < 0.025 ? 1.0 : 0.0;
-		} else {
-			float lk = dot(k, vec3(0.299, 0.587, 0.114));
-			m = (1.0 - smoothstep(0.05, 0.09, distance(c / max(lc, 0.05), k / max(lk, 0.05))))
-				* (1.0 - smoothstep(0.10, 0.18, abs(lc - lk)));
+		float dl = abs(lc - key_l[i]);
+		if (dl >= 0.18) {
+			continue;
 		}
+		float m = (1.0 - smoothstep(0.05, 0.09, distance(cc, key_ch[i]))) * (1.0 - smoothstep(0.10, 0.18, dl));
 		if (m > best) {
 			best = m;
-			kc = k;
+			kc = keys[i];
 		}
 	}
 	return best;

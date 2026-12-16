@@ -13,6 +13,7 @@ extends CanvasLayer
 
 const Defs = preload("res://sim/defs.gd")
 const P = preload("res://game/art/palette.gd")
+const Grade = preload("res://game/art/grade.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -89,10 +90,7 @@ func setup(_world_root: Node2D, _mode: String = "") -> void:
 	mat.set_shader_parameter("win_key0", P.FIRE[2])
 	mat.set_shader_parameter("win_key1", P.FIRE[3])
 	mat.set_shader_parameter("win_key2", P.FIRE[4])
-	var keys := PackedVector3Array()   # v0.2.4 LV-E: the level art's KEYED colours glow anywhere at night
-	for k: Color in P.KEYED:
-		keys.append(Vector3(k.r, k.g, k.b))
-	mat.set_shader_parameter("keys", keys)
+	Grade.set_keys(mat)                # v0.2.4 LV-E: the level art's KEYED colours glow anywhere at night
 	rect.material = mat
 	add_child(rect)
 	_glow_root = Node2D.new()
