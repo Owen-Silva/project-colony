@@ -58,6 +58,15 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 			r.over_rows.append("fid %d %s w=%d posts=%d L%d bld L%d max %d cash %d" % [fid, kk, w,
 				int(fm.jobs_at(fm.kind[fid], fm.level[fid])), int(fm.level[fid]), Levels.lv(b0) if b0 != null else -1,
 				int(c.econ_level_max(kk)) if b0 != null else -1, int(e.ledger.bal(DE.ACC_FIRM + fid))])
+			var si0 := int(fm.kind[fid])
+			var l0 := int(fm.level[fid])
+			var cx := maxi(1, int(e.construction.expansion_cost(String(DE.SECTORS[si0].kind), l0, l0 + 1)))
+			var posts := []
+			for lv in range(1, 8):
+				posts.append(int(fm.jobs_at(si0, lv)))
+			r.over_rows.append("   capex %d free %d plim %d gate %d site %d lvtop %d posts/lv %s" % [cx,
+				maxi(0, int(e.ledger.bal(DE.ACC_FIRM + fid)) - int(fm.reserve(fid))), int(e.bank.project_limit(cx)),
+				int(e.entry._grow_gate(e, fid, si0, l0)), int(fm.site(fid)), int(fm.s_lvmax[si0]), str(posts)])
 	for fid in w0:
 		r.w0 += int(w0[fid])
 	var end: int = s.tick + post
@@ -100,6 +109,8 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 					want += int(fm.want_c[fid * DE.CLS_COUNT + k])
 				if want < int(w0[fid]):
 					r.want_drops.append("h%d fid %d posts %d < %d at the charter" % [e.h, fid, want, int(w0[fid])])
+	r.over_rows.append("entry expanded %d; firm levels at the end %s" % [int(e.entry.expanded),
+		str(rows.map(func(rw): return int(fm.level[int(rw[1])])))])
 	# The charter level itself (checked at the first hour above too): firm level <= building level, <= unlocked max.
 	return r
 
@@ -109,7 +120,7 @@ func _check(t, r: Dictionary, tag: String) -> void:
 		r.cap_bad.size(), r.drops.size(), r.want_drops.size()])
 	print("charter_grace %s: firm staff at the charter %d, at the grace's last hour %d, at the end %d" % [tag, int(r.w0),
 		int(r.w_gh), int(r.w_end)])
-	for i in mini(8, r.over_rows.size()):
+	for i in mini(20, r.over_rows.size()):
 		print("  over: %s" % r.over_rows[i])
 	for k in ["lv_bad", "cap_bad", "drops", "want_drops"]:
 		for i in mini(4, r[k].size()):
