@@ -593,7 +593,7 @@ static func _day_night() -> String:
 	out.append("- The hero cannot go inside; he is warm within %d tiles of a housing building or %d tiles of a campfire, and moves at %d%% when cold." % [Defs.SHELTER_WARM_RADIUS, Defs.WARM_RADIUS, Defs.HERO_COLD_SLOW_PCT])
 	out.append("- Health: colonists have %d hp and heal %d hp/s inside housing, %d hp/s when warm elsewhere or by day (not in a second they took damage). A downed colonist crawls to housing at %d%% speed and gets up at %d hp." % [
 		Defs.COLONIST_HP, Defs.HEAL_SHELTER, Defs.HEAL_WARM, Defs.DOWN_SPEED_PCT, Defs.DOWN_UP_HP])
-	out.append("- The hero has %d hp and regenerates 1 hp every %s after %s without damage while not cold. At 0 hp he is knocked out for %s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for %s. A \"Last knocked out\" waypoint marks the spot (an Options setting, on by default)." % [
+	out.append("- The hero has %d hp and regenerates 1 hp every %s after %s without damage while not cold. At 0 hp he is knocked out for %s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for %s. A \"Last knocked out\" waypoint marks the spot (Options, Waypoint row; on by default)." % [
 		Defs.HERO_HP, t(Defs.HERO_REGEN_EVERY), t(Defs.HERO_REGEN_DELAY), t(Defs.HERO_RESPAWN_TICKS), t(Defs.HERO_RESPAWN_GUARD)])
 	out.append("- Warning: \"Night falls in a minute\" shows %s before the dusk call when there are more colonists than beds and no campfire." % t(Defs.NIGHT_WARN))
 	return lines(out)
