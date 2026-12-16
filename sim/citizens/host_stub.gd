@@ -397,6 +397,36 @@ func cit_building(bid: int) -> Dictionary:
 		return {}
 	return _b[bid]
 
+## host_colony.gd cit_desirability (v0.2.4 LV-CIT): the stub has no levels; a test sets a record's "desir"
+## ({score, need, block, parts}) to drive the upgrade trigger. {} = none (never upgrades).
+func cit_desirability(bid: int) -> Dictionary:
+	if not _b.has(bid):
+		return {}
+	return _b[bid].get("desir", {})
+
+## host_colony.gd cit_upgrade: the stub only marks the record ("up", "up_by"); the step's work and goods are the
+## colony's (Levels), not modelled here. Refused like Levels.can_upgrade's owner / state checks.
+func cit_upgrade(bid: int, hid: int, _tick: int) -> String:
+	if not _b.has(bid):
+		return "no such building"
+	var b: Dictionary = _b[bid]
+	if not bool(b.get("done", false)):
+		return "still being built"
+	if int(b.get("up", 0)) > 0:
+		return "already upgrading"
+	if int(b.get("own", 0)) != hid:
+		return "a family owns it"
+	b["up"] = int(b.get("lv", 1)) + 1
+	b["up_by"] = hid
+	return ""
+
+func cit_upgrades_running() -> int:
+	var n := 0
+	for bid in _bids:
+		if int(_b[bid].get("up_by", 0)) > 0 and int(_b[bid].get("up", 0)) > 0:
+			n += 1
+	return n
+
 ## host_colony.gd cit_building_pos: kind, x, y, done (here the whole record: the callers read only those).
 func cit_building_pos(bid: int) -> Dictionary:
 	return cit_building(bid)

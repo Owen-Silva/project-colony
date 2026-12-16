@@ -13,6 +13,7 @@ const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
+const LevelsGrowth = preload("res://sim/levels_growth.gd")   # v0.2.4 LV-CIT: desirability for the upgrade trigger
 const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
@@ -1884,7 +1885,30 @@ func cit_building(bid: int) -> Dictionary:
 		left = maxi(0, (int(d.build) * 100 - int(b.progress) + 99) / 100)
 	return {"id": bid, "kind": b.kind, "x": int(b.x), "y": int(b.y), "own": int(b.get("own", 0)), "done": bool(b.done),
 		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
-		"cap": int(d.get("cap", 0))}
+		"cap": int(d.get("cap", 0)), "lv": Levels.lv(b), "up": int(b.get("up", 0))}
+
+## v0.2.4 LV-CIT (building-levels 4.3, the upgrade trigger before the charter): LevelsGrowth.desirability of a building
+## ({score, need, block, parts}; {} = no such building). Read at a household review only, never per tick.
+func cit_desirability(bid: int) -> Dictionary:
+	var b = c.building(bid)
+	return {} if b == null else LevelsGrowth.desirability(c, b)
+
+## Household `hid` starts building `bid`'s step one level up, paid from its claims (Levels.apply_upgrade with by = hid;
+## its goods are hauled from the claims, avail_for). "" = started, else the reason.
+func cit_upgrade(bid: int, hid: int, tick: int) -> String:
+	var b = c.building(bid)
+	if b == null:
+		return "no such building"
+	return Levels.apply_upgrade(c, {"type": "upgrade", "tick": tick, "id": bid, "to": Levels.lv(b) + 1, "by": hid})
+
+## Households' upgrades under way (up_by > 0) for the colony-wide cap.
+func cit_upgrades_running() -> int:
+	var n := 0
+	for id in c._upg:
+		var b = c.building(int(id))
+		if b != null and int(b.get("up_by", 0)) > 0:
+			n += 1
+	return n
 
 ## cit_building's kind, x, y and done only (lane cit-perf-2: the land value sweep and the planner's collect read no
 ## more; no cost / need arrays built). {} = no such building.
