@@ -371,6 +371,50 @@ const WEATHER_RED := Color(0.66, 0.12, 0.08)
 static func shelter_short(sheltered: int, pop: int) -> bool:
 	return sheltered < pop
 
+## Lane fs-fix-ui (play-1216b, "Sheltered 22/26 (shelter places 64)" in red with free places): who is out at the
+## shelter call, by why. walk: on the way in; late: kept working by a lit fire (citizens' fires law); fire: sitting it
+## out at a campfire or storage (no free bed they may use); stuck: no place to go or no way there; boat: crossing;
+## down: downed (its own line). One pass over the colonists, only while someone is out.
+static func shelter_out(agents: Array, c) -> Dictionary:
+	var n := {"walk": 0, "late": 0, "fire": 0, "stuck": 0, "boat": 0, "down": 0}
+	for a in agents:
+		if a.inside:
+			continue
+		var t: Dictionary = a.task
+		if a.down:
+			n.down += 1
+		elif a.has("sv"):
+			n.boat += 1
+		elif String(t.get("k", "")) != "shelter":
+			n.late += 1
+		elif not a.path.is_empty():
+			n.walk += 1
+		elif int(t.get("dest", 0)) == 0:
+			n.stuck += 1
+		elif not t.get("w", false):
+			n.walk += 1
+		else:
+			var b = c.building(int(t.get("dest", 0))) if c != null else null
+			if b != null and not c.is_housing_kind(b.kind):
+				n.fire += 1
+			else:
+				n.stuck += 1
+	return n
+
+## "3 walking in, 1 working late by a fire": the reasons in shelter_out, biggest worry first ("" when nobody is out).
+static func shelter_why(n: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for e in [["stuck", "can't reach a bed"], ["fire", "at a fire with no bed"], ["walk", "walking in"],
+			["late", "working late by a fire"], ["boat", "on a boat"], ["down", "downed"]]:
+		if int(n.get(e[0], 0)) > 0:
+			parts.append("%d %s" % [int(n[e[0]]), e[1]])
+	return ", ".join(parts)
+
+## Red only for a real shortage: fewer places than people, or someone with nowhere to go. Walking in, working
+## late by a lit fire and crossing on a boat are not a shortage (22/26 with 64 places at dusk is people on the way).
+static func shelter_bad(n: Dictionary, cap: int, pop: int) -> bool:
+	return cap < pop or int(n.get("stuck", 0)) > 0 or int(n.get("fire", 0)) > 0 or int(n.get("down", 0)) > 0
+
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
 	GameTheme.set_font(l, 1 if size < 22 else 2)
@@ -568,10 +612,15 @@ func refresh(sim) -> void:
 	var sh := ""
 	if sim.shelter_call() and c.population() > 0:
 		var cap: int = c.shelter_capacity()
-		sh = "Sheltered %d/%d (shelter places %d)" % [c.sheltered_count(), c.population(), cap]
+		var inside: int = c.sheltered_count()
+		sh = "Sheltered %d/%d (shelter places %d)" % [inside, c.population(), cap]
+		var out := shelter_out(c.agents, c) if inside < c.population() else {}
+		var why := shelter_why(out)
+		if why != "":
+			sh += ": " + why
 		if cap < c.population():
-			sh += ": build shelters or a campfire"
-		var red := shelter_short(c.sheltered_count(), c.population())
+			sh += (". " if why != "" else ": ") + "build shelters or a campfire"
+		var red := shelter_short(inside, c.population()) and shelter_bad(out, cap, c.population())
 		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
 			_shelter_red = red
 			if red:
@@ -718,6 +767,11 @@ func _banner_inputs() -> Array:
 	var h := help_rect()
 	if h.has_area():
 		offs.append(h)
+	# Lane fs-fix-ui (play-1216b, govqa crew at 1920x1080): the clock card's storm / shelter lines ran under the centred
+	# banner. The banner keeps clear of the card like of the Controls card under it.
+	var cr := card_rect()
+	if cr.has_area():
+		offs.append(cr)
 	# v0.2.3 polish3: Build mode's docked picker (the left column, while the mode is on): at 1280x720 the banner sat
 	# centred over the top of the open build list. It now keeps clear of the dock like of the right column.
 	var dr := build_dock_rect()

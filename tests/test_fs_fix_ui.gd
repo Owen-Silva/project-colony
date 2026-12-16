@@ -9,6 +9,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
 
 class FakeColony:
 	var cit_host = true
@@ -16,6 +17,13 @@ class FakeColony:
 	var agents: Array = []
 	func population() -> int:
 		return agents.size()
+
+class FakeTown:
+	var bs := {7: {"kind": "house"}, 9: {"kind": "campfire"}}
+	func building(id: int):
+		return bs.get(id)
+	static func is_housing_kind(kind: String) -> bool:
+		return kind == "house"
 
 ## "Last knocked out / N t": tiles spelled out; the world pin lasts one game day and never shows inside the town.
 func test_ko_marker_rules(t) -> void:
@@ -82,3 +90,22 @@ func scene_test_create_form_difficulty_near_top(t) -> void:
 			"Difficulty is the row after World type and its note (rows %d / %d)" % [trow.get_index(), drow.get_index()])
 	m.get_parent().remove_child(m)
 	m.free()
+
+## "Sheltered 22/26 (shelter places 64)" was red with free places: it now says who is out and why, and goes red
+## only for a real shortage (nowhere to go), not for people still walking in or working late by a fire.
+func test_shelter_line_says_who_is_out(t) -> void:
+	var c := FakeTown.new()
+	var ag := func(inside: bool, k: String, path: Array, dest: int, w: bool) -> Dictionary:
+		return {"inside": inside, "down": false, "path": path, "task": {"k": k, "dest": dest, "w": w}}
+	var walking: Array = [ag.call(true, "shelter", [], 7, true), ag.call(false, "shelter", [Vector2i(1, 1)], 7, false),
+		ag.call(false, "shelter", [Vector2i(2, 2)], 7, false), ag.call(false, "chop", [], 0, true)]
+	var n := SurvivalHud.shelter_out(walking, c)
+	t.check(int(n.walk) == 2 and int(n.late) == 1, "two walking in, one working late: %s" % n)
+	t.check(SurvivalHud.shelter_why(n) == "2 walking in, 1 working late by a fire", "the reason text: %s" % SurvivalHud.shelter_why(n))
+	t.check(not SurvivalHud.shelter_bad(n, 64, 4), "walking in with 64 places is not red")
+	var stuck: Array = [ag.call(false, "shelter", [], 9, true), ag.call(false, "shelter", [], 7, true), ag.call(false, "shelter", [], 0, false)]
+	var m := SurvivalHud.shelter_out(stuck, c)
+	t.check(int(m.fire) == 1 and int(m.stuck) == 2, "one at a campfire, two with no way to a bed: %s" % m)
+	t.check(SurvivalHud.shelter_bad(m, 64, 3), "nowhere to go is red")
+	t.check(SurvivalHud.shelter_bad({}, 4, 5), "fewer places than people is red")
+	t.check(SurvivalHud.shelter_why({}) == "", "nobody out, no reason text")
