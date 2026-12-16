@@ -1032,6 +1032,8 @@ func _place(kind: String, x: int, y: int) -> bool:
 		pos = mp
 		px = float(main.map_view.tile_pos_to_screen(x + 1.0, y).x - main.map_view.tile_pos_to_screen(x, y).x)
 		qa.say("ACT", "placing %s at %s from the map (hero too far / no path)" % [kind, target])
+	if not via_map and await _ctl_step(kind, pos, x, y):
+		return await _place(kind, x, y)   # lane play-1216b: one cancel check done (hand dropped), pick it again
 	if army_tool.call():
 		return await _place_army_tool(kind, target, pos, px, via_map)
 	for i in 4:
@@ -1052,11 +1054,88 @@ func _place(kind: String, x: int, y: int) -> bool:
 			" on the map" if via_map else "", kind, target, main.ghost_ok, s.placement_error(kind, x, y), n0, s.colony.buildings.size()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
+	_ctl_left(kind, ok, "map" if via_map else "hand")
 	await _close_map()
 	await qa.tap(KEY_Q)
 	if main.build_kind != "":
 		_anomaly("hand", "Q did not empty the hand (%s)" % main.build_kind, "MED")
 	return ok
+
+## Lane play-1216b: the one place rule by real input, once per kind. Step 0: with `kind` armed (hand, army tool or
+## Build mode), a RIGHT click on the spot must drop it; step 1 (the next pick): Esc must drop it. Neither may place
+## anything or open the game menu. Returns true when it ran a step (the caller picks the building again).
+## Log: "CTL PASS|FAIL <kind> <how> ...". The left click that then places is logged by _ctl_left.
+var ctl_done := {}         # kind -> steps done (0, 1, 2)
+var ctl_left := {}         # kind -> true once its left-click placement was logged
+
+func _armed(kind: String) -> bool:
+	return main.build_kind == kind or (main.army_overlay != null and main.army_overlay.placing() == kind)
+
+func _ctl_step(kind: String, pos: Vector2, x: int, y: int) -> bool:
+	var st: int = int(ctl_done.get(kind, 0))
+	if st >= 2 or main.map_view.visible or qa.ui_at(pos) != null or not _armed(kind):
+		return false
+	var bm0: bool = main.build_mode != null and main.build_mode.is_active()
+	var n0: int = main.sim.colony.buildings.size()
+	await qa.point(pos)
+	await qa.frames(2)
+	var how := "right_click" if st == 0 else "esc"
+	if st == 0:
+		await qa.click(pos, MOUSE_BUTTON_RIGHT)
+	else:
+		await qa.tap(KEY_ESCAPE)
+	await qa.frames(4)
+	var dropped: bool = not _armed(kind)
+	var placed: bool = _building_at_xy(kind, x, y) != null or main.sim.colony.buildings.size() > n0
+	var menu: bool = main.hud.menu_open()
+	var bm1: bool = main.build_mode != null and main.build_mode.is_active()
+	var ok: bool = dropped and not placed and not menu
+	qa.say("CTL", "%s %s %s | expected drops the building, places nothing, no menu | got dropped %s placed %s menu %s hand '%s' tool '%s' build_mode %s->%s g=%.2f" % [
+		"PASS" if ok else "FAIL", kind, how, dropped, placed, menu, main.build_kind,
+		main.army_overlay.placing() if main.army_overlay != null else "", bm0, bm1, qa.game_min()])
+	if not ok or (st == 0 and kind in ["outpost", "dock", "barracks"]):
+		await qa.shot("ctl_%s_%s" % [kind, how])
+	ctl_done[kind] = st + 1
+	if not dropped:   # recover so the playthrough goes on (not real input; the FAIL above is the finding)
+		if main.army_overlay != null:
+			main.army_overlay.cancel_place()
+		main.set_hand("")
+	await qa.esc_clear()
+	return true
+
+func _ctl_left(kind: String, ok: bool, how: String) -> void:
+	if ctl_left.has(kind):
+		return
+	ctl_left[kind] = true
+	qa.say("CTL", "%s %s left_click_places (%s) g=%.2f" % ["PASS" if ok else "FAIL", kind, how, qa.game_min()])
+
+## Lane play-1216b: defence kinds the playthrough never places (walls, landmine, bridges): pick each from the E picker
+## (real clicks), then right click and Esc must each drop it. Kinds still locked or hidden are noted, not failed.
+func ctl_defences() -> void:
+	var vr: Rect2 = root.get_visible_rect()
+	var spot: Vector2 = vr.get_center() + Vector2(0, -vr.size.y * 0.18)
+	for kind in ["palisade", "landmine", "bridge_wood", "stone_wall"]:
+		for step in 2:
+			await qa.esc_clear()
+			if not await _open_build():
+				return
+			var tile := qa.node("Tile_" + kind, main.inventory, false) as Control
+			if tile == null or not tile.is_visible_in_tree() or main.inventory.is_locked(kind):
+				qa.say("CTL", "NOTE %s not pickable (tile %s, locked %s) g=%.2f" % [kind, tile != null,
+					main.inventory.is_locked(kind) if tile != null else "-", qa.game_min()])
+				await qa.esc_clear()
+				break
+			await _show_tile(tile)
+			await qa.click(tile)
+			if not await qa.until(func(): return _armed(kind) and not main.inventory.is_open(), 1.5):
+				await _shot_anomaly("ctl", "clicking Tile_%s did not arm it (hand '%s', tool '%s')" % [kind, main.build_kind,
+					main.army_overlay.placing() if main.army_overlay != null else ""], "MED")
+				await qa.esc_clear()
+				break
+			if qa.ui_at(spot) != null:
+				spot = vr.get_center() + Vector2(vr.size.x * 0.15, 0)
+			await _ctl_step(kind, spot, -999, -999)
+	await qa.esc_clear()
 
 ## The army overlay's placement tool (barracks): point until its hover tile is the target, LEFT click, check.
 func _place_army_tool(kind: String, target: Vector2i, pos: Vector2, px: float, via_map: bool) -> bool:
@@ -1078,6 +1157,7 @@ func _place_army_tool(kind: String, target: Vector2i, pos: Vector2, px: float, v
 			kind, target, ov._why, main.sim.placement_error(kind, target.x, target.y), n0, main.sim.colony.buildings.size()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
+	_ctl_left(kind, ok, "army tool, map" if via_map else "army tool")
 	if ov.placing() != "":
 		await qa.click(pos, MOUSE_BUTTON_RIGHT)   # stop the tool, as its hint says
 	await _close_map()
