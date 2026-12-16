@@ -2292,15 +2292,19 @@ func _think_idle(a: Dictionary) -> void:
 	var food_short := food_stored() < agents.size() * 2
 	var op_n_live := op_count() > 0      # v0.2.3 outposts (lane out-colony)
 	for b in buildings:
-		if not b.done or int(def(b.kind).cap) == 0 or _skip_unreachable(b):
+		if not b.done or int(def(b.kind).cap) == 0:
 			continue                       # only staffed kinds ever hold output
+		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
+		var ov = b.out
+		var orv = b.out_res
+		if ov == orv and not op_n_live:
+			continue                       # fs-perf-2: the ov == orv skip below, first (with outposts it waits: claim_op memo as before)
+		if _skip_unreachable(b):
+			continue
 		if Automation.prio(b) != 1:
 			continue                       # high / low priority: Automation.idle_first / idle_last
 		if op_n_live and claim_op(b) > 0:
 			continue                       # v0.2.3 outposts (lane out-colony): its own workers carry it to the outpost
-		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
-		var ov = b.out
-		var orv = b.out_res
 		if ov == orv:
 			continue                       # lane fs-perf: nothing unreserved, so every sum below is 0 and n 0 never beats best_n 2
 		var tot := 0
