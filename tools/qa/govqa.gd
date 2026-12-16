@@ -1108,7 +1108,9 @@ func first_card(stage: String) -> void:
 			bad.append("%d '%s' (sim %s)" % [i, _short(t), str(rows[i][1])])
 	check(bad.is_empty(), "first steps", stage, "each step ticked as the sim says, its own text", "ticks %s %s" % [marks,
 		"; ".join(PackedStringArray(bad))], await shot("first_steps"))
-	layout("first steps " + stage, pan, pan)
+	# All ticked: the card shows first_done_s, then frees itself (goal_cards._first_rows); the shot can outlast it.
+	if is_instance_valid(pan) and pan.is_inside_tree():
+		layout("first steps " + stage, pan, pan)
 
 func t_roster() -> void:
 	var g = gov()
