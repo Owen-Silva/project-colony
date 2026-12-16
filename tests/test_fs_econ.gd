@@ -156,9 +156,15 @@ static func _sum_line(e, d: int) -> String:
 			alive += 1
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
-	return "FSECON sum d=%d u=%s alive=%d tax=%s cls=%s treas=%s spend=%s wage_pub=%s wage=%s tax_inc=%s" % [d,
-		str(ind.get("u_bp")), alive, str(e.gov.tax), str(e.gov.tax_cls), str(ind.get("treasury")),
-		str(fl.get("sale_consumer", 0)), str(fl.get("wage_public", 0)), str(fl.get("wage", 0)), str(fl.get("tax_income", 0))]
+	var bud := 0
+	var dep := 0
+	for c in DE.CLS_COUNT:
+		bud += int(e.households.budget_d[c])
+		dep += maxi(0, int(e.ledger.bal(DE.ACC_HH + c)))
+	return "FSECON sum d=%d u=%s alive=%d tax=%s cls=%s treas=%s spend=%s wage_pub=%s wage=%s tax_inc=%s bud=%d dep=%d" % [
+		d, str(ind.get("u_bp")), alive, str(e.gov.tax), str(e.gov.tax_cls), str(ind.get("treasury")),
+		str(fl.get("sale_consumer", 0)), str(fl.get("wage_public", 0)), str(fl.get("wage", 0)), str(fl.get("tax_income", 0)),
+		bud, dep]
 
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
 static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
