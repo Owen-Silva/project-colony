@@ -198,6 +198,7 @@ var _rf_b: Array = []            # fs-perf-2 (derived, never saved or hashed): f
 var _rf_beds := PackedInt32Array()   # ... its beds
 var _rf_cx := PackedInt32Array()     # ... its center tile
 var _rf_cy := PackedInt32Array()
+var _rf_id := PackedInt64Array()     # ... int(id) (fs-perf-3)
 var _rf_full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
 var _rf_tick := -1
 var _rf_epoch := -1
@@ -3502,6 +3503,7 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 		_rf_beds.resize(0)
 		_rf_cx.resize(0)
 		_rf_cy.resize(0)
+		_rf_id.resize(0)
 		for b in buildings:
 			if not b.done:
 				continue
@@ -3513,6 +3515,7 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 			_rf_beds.append(nb)
 			_rf_cx.append(cpos.x)
 			_rf_cy.append(cpos.y)
+			_rf_id.append(int(b.id))
 	var n := _rf_b.size()
 	if n == 0:
 		return null
@@ -3524,24 +3527,27 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 	var best = null
 	var best_d := 1 << 30
 	var half := Defs.WORLD_W / 2
+	# fs-perf-3: distance first. A house no nearer than the best so far cannot win (strict <, earlier house wins a
+	# tie) whatever its beds, so its bed count and may_sleep (pure) are not read. Same answer; _rf_full is a cache.
 	for i in n:
 		if _rf_full[i] != 0:
-			continue
-		var b: Dictionary = _rf_b[i]
-		if not b.done:
-			continue
-		if int(_beds.get(int(b.id), 0)) >= _rf_beds[i]:   # int key, as _slots_used(shelter_id: int) read it
-			_rf_full[i] = 1
-			continue
-		if cit_host != null and not cit_host.may_sleep(a, b):
 			continue
 		var dx := posmod(at.x - _rf_cx[i], Defs.WORLD_W)
 		if dx > half:
 			dx -= Defs.WORLD_W
 		var d := maxi(absi(dx), absi(at.y - _rf_cy[i]))
-		if d < best_d:
-			best = b
-			best_d = d
+		if d >= best_d:
+			continue
+		var b: Dictionary = _rf_b[i]
+		if not b.done:
+			continue
+		if int(_beds.get(_rf_id[i], 0)) >= _rf_beds[i]:   # int key, as _slots_used(shelter_id: int) read it
+			_rf_full[i] = 1
+			continue
+		if cit_host != null and not cit_host.may_sleep(a, b):
+			continue
+		best = b
+		best_d = d
 	return best
 
 func _work(a: Dictionary) -> void:
