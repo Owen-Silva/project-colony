@@ -354,6 +354,18 @@ func build_world() -> void:
 
 ## The Build dock's Dock row, a refused click inland (the toast = placement_error), a real click on the shore.
 func case_build() -> void:
+	# lane simp-c item 5: with one dock the Port row says what a second dock is for; Lines/Board wait for it
+	main.select_building(bid_a)
+	await settle()
+	var pr1 = row()
+	if ok("port_row_one_dock", pr1 != null and pr1.is_visible_in_tree(), "no PortRow in dock A's panel"):
+		ok("port_hint_one_dock", pr1.hint.is_visible_in_tree() and pr1.hint.text == pr1.ONE_DOCK_HINT
+			and not pr1.btn_row.visible and not pr1.lines_btn.is_visible_in_tree() and not pr1.board_btn.is_visible_in_tree(),
+			"hint '%s' shown=%s buttons shown=%s" % [pr1.hint.text, pr1.hint.is_visible_in_tree(), pr1.btn_row.visible])
+		fits("port_row_one_dock", pr1)
+		await shot("port_row_one_dock")
+	main.select_building(-1)
+	await settle()
 	look_tile(tile_at(8, 10))
 	main._set_zoom(1.0)
 	await settle()
@@ -441,6 +453,9 @@ func case_lines() -> void:
 	if not ok("port_row_shown", pr != null and pr.is_visible_in_tree(), "no PortRow in dock A's panel"):
 		return
 	ok("port_row_text", pr.info.text == "Dock 1: 0 lines", "'%s'" % pr.info.text)
+	ok("port_buttons_two_docks", pr.lines_btn.is_visible_in_tree() and pr.board_btn.is_visible_in_tree()
+		and not pr.hint.is_visible_in_tree() and pr.lines_btn.tooltip_text == pr.LINES_TIP and pr.board_btn.tooltip_text == pr.BOARD_TIP,
+		"Lines %s Board %s hint %s" % [pr.lines_btn.is_visible_in_tree(), pr.board_btn.is_visible_in_tree(), pr.hint.is_visible_in_tree()])
 	fits("port_row", pr)
 	await shot("port_row")
 	await press_row(pr, pr.lines_btn)

@@ -610,13 +610,24 @@ static func hook(hud: Node, parent: Node) -> Row:
 class Row extends VBoxContainer:
 	signal command(cmd: Dictionary)
 	const GT = preload("res://ui/game_theme.gd")
+	const DTP = preload("res://sim/transport/defs_transport.gd")
 	const C = preload("res://ui/contract.gd")
 	const LINES_PATH := "res://ui/transport/lines_panel.gd"      # loaded at run time: no preload cycle
 	const BOARD_PATH := "res://ui/transport/board_panel.gd"
+	# lane simp-c item 5 (review: "Lines" and "Board" said nothing): one line each, and both wait for a 2nd dock
+	# (a line runs between two of your docks; Board rides one of those lines, so with one dock neither can do anything)
+	const LINES_TIP := "Lines: a boat carries goods (or people) back and forth between two of your docks."
+	const BOARD_TIP := "Your hero rides a boat on one of your lines from this dock to another."
+	const ONE_DOCK_HINT := "Build a second dock to run boats between them."
+	const LINES_TIP_AIR := "Lines: a plane carries goods (or people) back and forth between two of your airports."
+	const BOARD_TIP_AIR := "Your hero rides a plane on one of your lines from this airport to another."
+	const ONE_DOCK_HINT_AIR := "Build a second airport to fly planes between them."
 	var hud: Node
 	var info: Label
 	var lines_btn: Button
 	var board_btn: Button
+	var btn_row: HBoxContainer       # lane simp-c item 5: Lines + Board, shown once the player has two docks
+	var hint: Label                  # ... and before that, one line saying what a second dock is for
 	var lines_win = null
 	var board_win = null
 	var building_id := -1
@@ -632,14 +643,24 @@ class Row extends VBoxContainer:
 		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(info)
 		var h := HBoxContainer.new()
+		h.name = "PortButtons"
 		GT.set_sep(h, 3)
 		add_child(h)
+		btn_row = h
 		lines_btn = _btn(h, "Lines", "OpenLines")
-		lines_btn.tooltip_text = "Open, see and delete boat lines from this port"
+		lines_btn.tooltip_text = LINES_TIP
 		lines_btn.pressed.connect(open_lines)
 		board_btn = _btn(h, "Board", "OpenBoard")
-		board_btn.tooltip_text = "Your hero takes a boat from here"
+		board_btn.tooltip_text = BOARD_TIP
 		board_btn.pressed.connect(open_board)
+		hint = Label.new()
+		hint.name = "PortHint"
+		hint.text = ONE_DOCK_HINT
+		GT.set_font(hint, 1)
+		hint.modulate = Color(1, 1, 1, 0.75)
+		hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hint.visible = false
+		add_child(hint)
 		visible = false
 
 	func _btn(parent: Node, text: String, nm: String) -> Button:
@@ -672,6 +693,29 @@ class Row extends VBoxContainer:
 		var t := "%s: %d line%s" % [load(LINES_PATH).port_label(s, port_id), n, "" if n == 1 else "s"]
 		if info.text != t:
 			info.text = t
+		var two := pair_ready(s, me, port_id)
+		var air := int(p.kind) == DTP.P_AIRPORT
+		lines_btn.tooltip_text = LINES_TIP_AIR if air else LINES_TIP
+		board_btn.tooltip_text = BOARD_TIP_AIR if air else BOARD_TIP
+		var ht := ONE_DOCK_HINT_AIR if air else ONE_DOCK_HINT
+		if hint.text != ht:
+			hint.text = ht
+		if btn_row.visible != two:
+			btn_row.visible = two
+		if hint.visible == two:
+			hint.visible = not two
+
+	## Lines and Board show once player `me` has another port a line from `port_id` can reach: water to water
+	## (dock, harbour), airport to airport (sim/transport/lines.gd "A plane needs an airport at both ends").
+	static func pair_ready(s, me: int, port_id: int) -> bool:
+		var here: Dictionary = s.transport.port(port_id)
+		if here.is_empty():
+			return false
+		var air := int(here.kind) == DTP.P_AIRPORT
+		for q in s.transport.ports_of(me):
+			if int(q.id) != port_id and (int(q.kind) == DTP.P_AIRPORT) == air:
+				return true
+		return false
 
 	func _win_parent() -> Node:
 		return hud if hud != null else self

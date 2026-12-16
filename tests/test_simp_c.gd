@@ -145,3 +145,56 @@ func test_simp_c_boat_eta_in_game_hours(t) -> void:
 	for k in [1, 200, 420, 5000, 90000, 400000]:
 		var s: String = LP.eta_text(k)
 		t.check(not ("tick" in s) and not (" s" in s) and not ("min" in s), "no ticks/seconds/minutes: '%s'" % s)
+
+# --- item 5: a dock's Lines / Board say what they do, and wait for a second dock --------------------------------
+
+class FakeTransport extends RefCounted:
+	var ports := {}
+	func port(id: int) -> Dictionary:
+		return ports.get(id, {})
+	func port_of_building(bid: int) -> int:
+		for id in ports:
+			if int(ports[id].bid) == bid:
+				return int(id)
+		return 0
+	func ports_of(pid: int) -> Array:
+		var out: Array = []
+		for id in ports:
+			if int(ports[id].pid) == pid:
+				out.append(ports[id])
+		return out
+	func lines_of(_pid: int) -> Array:
+		return []
+	func port_name(id: int) -> String:
+		return "Dock %d" % id if ports.has(id) else ""
+
+class FakeSim extends RefCounted:
+	var transport = FakeTransport.new()
+
+func scene_test_simp_c_port_row_waits_for_two_docks(t) -> void:
+	var LP = load("res://ui/transport/lines_panel.gd")
+	var DT = load("res://sim/transport/defs_transport.gd")
+	var s := FakeSim.new()
+	s.transport.ports[1] = {"id": 1, "pid": 0, "kind": DT.P_DOCK, "bid": 11}
+	s.transport.ports[2] = {"id": 2, "pid": 0, "kind": DT.P_AIRPORT, "bid": 12}
+	s.transport.ports[3] = {"id": 3, "pid": 1, "kind": DT.P_DOCK, "bid": 13}     # someone else's dock: no pair
+	var row = LP.Row.new()
+	t.root.add_child(row)
+	row.show_building(s, 11)
+	t.check(row.visible and row.info.text == "Dock 1: 0 lines", "one dock: the row shows its line count ('%s')" % row.info.text)
+	t.check(not row.btn_row.visible and row.hint.visible and row.hint.text == LP.Row.ONE_DOCK_HINT,
+		"one dock (an airport and a rival's dock don't pair): Lines/Board hidden, hint '%s'" % row.hint.text)
+	row.show_building(s, 12)
+	t.check(not row.btn_row.visible and row.hint.text == LP.Row.ONE_DOCK_HINT_AIR, "one airport: '%s'" % row.hint.text)
+	t.check(row.lines_btn.tooltip_text == LP.Row.LINES_TIP_AIR and row.board_btn.tooltip_text == LP.Row.BOARD_TIP_AIR,
+		"airport tooltips say plane")
+	s.transport.ports[4] = {"id": 4, "pid": 0, "kind": DT.P_HARBOUR, "bid": 14}
+	row.show_building(s, 11)
+	t.check(row.btn_row.visible and not row.hint.visible, "dock + harbour: Lines and Board show, hint hides")
+	t.check(row.lines_btn.tooltip_text == LP.Row.LINES_TIP and row.board_btn.tooltip_text == LP.Row.BOARD_TIP
+		and "docks" in row.lines_btn.tooltip_text and "\n" not in row.lines_btn.tooltip_text, "one-line dock tooltips")
+	row.show_building(s, 12)
+	t.check(not row.btn_row.visible, "the airport still has no partner")
+	row.show_building(s, 13)
+	t.check(not row.visible, "a rival's dock: no row")
+	_free(row)
