@@ -110,7 +110,7 @@ func scene_test_lvplace_main_hand_level(t) -> void:
 	t.check(m.build_kind == "woodcutter" and m.build_lv == 3, "the dock's level stays for the kind (%d)" % m.build_lv)
 	t.check(m.hand_size() == Vector2i(3, 3), "woodcutter L3 lot 3x3")
 	m.set_hand("house", true, 3)                          # a home at L3 (brickmaking): the stone house with lv 3
-	var h := Vector2i(m.sim.hero_x, m.sim.hero_y)
+	var h: Vector2i = m.sim.hero_tile()                  # tiles (hero_x / hero_y are sub-tile units)
 	var spot := Vector2i(-1, -1)
 	var why := ""
 	for r in range(2, 16):
