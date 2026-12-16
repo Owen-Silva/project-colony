@@ -313,10 +313,12 @@ func _why_locked(kind: String) -> String:
 	if not c.tech.kind_unlocked(kind):
 		return "locked (tech)"
 	var cost: Array = Defs.bdef(kind).cost
+	var cz = c.get("cit")
 	var short := []
 	for r in mini(cost.size(), Defs.RES_COUNT):
-		if int(c.stock[r]) < int(cost[r]):
-			short.append("%s %d/%d" % [Defs.RES_NAMES[r], int(c.stock[r]), int(cost[r])])
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))   # citizens on: a site pays from the public share
+		if have < int(cost[r]):
+			short.append("%s %d/%d" % [Defs.RES_NAMES[r], have, int(cost[r])])
 	return "short: %s" % [", ".join(short)] if not short.is_empty() else ""
 
 func _army() -> void:
@@ -491,7 +493,15 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 		note("%s: no Row_%s in Build mode's picker" % [kind, kind])
 		await qa.esc_clear()
 		return false
-	await qa.scroll_into_view(row)
+	var sc := qa.node("DockScroll", dock) as Control
+	for i in 30:
+		if sc == null or qa.rect_of(sc).encloses(qa.rect_of(row)):
+			break
+		await qa.wheel(qa.center_of(sc), qa.rect_of(row).position.y < qa.rect_of(sc).position.y, 1)
+		await qa.frames(1)
+	if dock.is_short(kind) and float(d.cfg.get("build_assist", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.build_assist):
+		_build_assist(kind)        # the public share was spent by other sites while the hero walked here
+		await qa.wait(0.6)
 	await qa.click(row)
 	if not await qa.until(func(): return m.build_kind == kind, 1.5):
 		note("%s: clicking Row_%s did not put it in the hand (hand '%s', locked %s, short %s)" % [
