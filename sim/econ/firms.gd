@@ -757,15 +757,10 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 	if state_jobs(fid) >= 0:
 		pass    # the player's jobs order holds: no mothballing or shrinking under it (Auto hands it back)
 	elif status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q and util_ema[fid] < MOTHBALL_UTIL_BP:
-		status[fid] = DE.FS_MOTHBALL
-		_dirty = true
-		var why := diagnose(fid)
-		e.news.log(DE.NewsKind.FIRM_MOTHBALL, fid, why, 0, si, 1)
-		e.labor.release(acct, why)
-		for c in DE.WORK_CLS:
-			want_c[fid * DE.CLS_COUNT + c] = 0
-			workers_c[fid * DE.CLS_COUNT + c] = 0
-		rate_mu[fid] = 0
+		# merge-cd: a charter firm with people still on it winds down instead (_plan: no posts, the taper lets
+		# TAPER_PER_DAY go a day, then it mothballs empty), so a town's losing charter firms never let all go at once.
+		if not (grace_h >= 0 and _charter(fid) and _staff(fid) > 0):
+			_mothball(e, fid, si, acct)
 	elif low_util_q[fid] >= SHRINK_Q and level[fid] > 1 and proj[fid] < 0:
 		var old: int = level[fid]
 		var jo := jobs_at(si, old)
@@ -774,6 +769,25 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 		cap_book[fid] = cap_book[fid] * jn / maxi(1, jo)
 		low_util_q[fid] = 0
 		e.news.log(DE.NewsKind.FIRM_EXPAND, fid, DE.Cause.DEMAND_DOWN, -(DE.BP - jn * DE.BP / maxi(1, jo)), old, old - 1)
+
+## Mothball fid: every worker let go, no posts, no output (it may reopen in _plan when its good pays again).
+func _mothball(e, fid: int, si: int, acct: int) -> void:
+	status[fid] = DE.FS_MOTHBALL
+	_dirty = true
+	var why := diagnose(fid)
+	e.news.log(DE.NewsKind.FIRM_MOTHBALL, fid, why, 0, si, 1)
+	e.labor.release(acct, why)
+	for c in DE.WORK_CLS:
+		want_c[fid * DE.CLS_COUNT + c] = 0
+		workers_c[fid * DE.CLS_COUNT + c] = 0
+	rate_mu[fid] = 0
+
+## merge-cd: is fid a charter firm winding down (its review found it losing and idle enough to mothball while it still
+## had people)? It posts no jobs and the taper lets them go TAPER_PER_DAY a day; empty, it mothballs (_plan). A
+## profitable quarter (loss_q back to 0) or the player's jobs order ends it.
+func _winding(fid: int) -> bool:
+	return grace_h >= 0 and status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q \
+		and util_ema[fid] < MOTHBALL_UTIL_BP and state_jobs(fid) < 0 and _charter(fid)
 
 ## Money out to the owners (dividends, liquidation): the government's stake to the treasury, the rest to the pool.
 func _pay_out(e, fid: int, acct: int, amt: int, tag: int, cause: int) -> void:
@@ -804,6 +818,10 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 		else:
 			rate_mu[fid] = 0
 			return
+	var wind := _winding(fid)
+	if wind and _staff(fid) == 0:
+		_mothball(e, fid, si, acct)
+		return
 	var upw := maxi(1, _upw(fid, si))
 	var jmax := jobs_at(si, level[fid])
 	var cap: int = jmax * upw
@@ -876,6 +894,9 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	if oj >= 0:
 		tgt = oj    # the player's jobs order: these posts, whatever the steps and the bank say (pay comes from its cash)
 	tgt = clampi(tgt, 0, jmax)
+	if wind:
+		tgt = 0
+		why = diagnose(fid)
 	var wts := PackedInt64Array()
 	for c in DE.WORK_CLS:
 		wts.append(s_cls[si * DE.WORK_CLS + c])
