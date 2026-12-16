@@ -25,6 +25,7 @@ const PANEL_ART := Vector2(600, 284)
 const LIST_ART := Vector2(184, 214)
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
+const WHY_ART_H := 10 * (REASONS_SHOWN + 1)   # art px: one pixel-font line (10) per row of the Why list
 const LOG_SHOWN := 2
 const WORK_LINES := 5               # lane v021-J4: the Work row's member lines (the tooltip has them all)
 ## v021-simp-names (simplicity review fix 7): plain row names; the node names (Row_plan, D_goods, ...) stay.
@@ -182,7 +183,9 @@ func _build_detail() -> void:
 		b.tooltip_text = NEED_WORDS[i] + " need met"
 		need_bars.append(b)
 	EUI.heading(detail, "Why (newest first)")
-	why_box = EUI.scroll(detail, Vector2(0, 56))
+	# lane fs-fix-ui (item 7): tall enough for the Day row + REASONS_SHOWN lines, so the list is not cut off at the
+	# news strip when the card above it grows (jobs-on Work row, rent line); a longer list still scrolls.
+	why_box = EUI.scroll(detail, Vector2(0, WHY_ART_H))
 	why_box.name = "Why"
 
 ## Godot turns processing on at ready for a script with _process: closed screens stay off.
@@ -237,6 +240,10 @@ func _process(delta: float) -> void:
 
 func _sim():
 	return sim_getter.call() if sim_getter.is_valid() else null
+
+## A family's list row: "Family 2 (2) Supplying forager" (single spaces since lane fs-fix-ui: one line more often).
+static func row_text(c: Dictionary) -> String:
+	return "Family %d (%d) %s" % [int(c.get("crest", 0)), int(c.get("size", 0)), state_word(c)]
 
 ## A family's one-line state for the list.
 static func state_word(c: Dictionary) -> String:
@@ -304,12 +311,12 @@ func refresh() -> void:
 			var c: Dictionary = cards[hid]
 			var h := EUI.hbox(list_box, 3)
 			_crest_api.crest_rect(h, int(c.crest))
-			var b := EUI.button(h, "Family %d  (%d)  %s" % [int(c.crest), int(c.size), state_word(c)])
+			var b := EUI.button(h, row_text(c))
 			b.name = "Family_%d" % int(c.crest)
 			b.toggle_mode = true
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			b.clip_text = true
-			b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS   # lane fix-screens: "Supplying woo..." not "woodcu"
+			# lane fs-fix-ui (item 7): a long plan wraps to a second line ("Supplying forag..." lost the building)
+			b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			b.tooltip_text = b.text                                      # ... and the whole line on hover
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var id: int = hid

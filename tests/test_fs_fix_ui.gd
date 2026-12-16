@@ -50,3 +50,9 @@ func test_keep_row_names_its_input(t) -> void:
 	t.check(AutomationPanel.keep_word({"kind": "research_hut"}) == "planks",
 		"research hut keeps planks ('%s')" % AutomationPanel.keep_word({"kind": "research_hut"}))
 	t.check(AutomationPanel.keep_word({"kind": "sawmill"}) == "logs", "sawmill keeps logs ('%s')" % AutomationPanel.keep_word({"kind": "sawmill"}))
+
+## Item 7: People rows say the whole plan in one line where they can; a full home's reason is not a contradiction.
+func test_people_row_text(t) -> void:
+	var PeopleScreen = load("res://ui/people_screen.gd")
+	var c := {"crest": 2, "size": 2, "plan": {"state": "supplying", "kind": "forager"}, "home": 1}
+	t.check(PeopleScreen.row_text(c) == "Family 2 (2) Supplying forager", "row '%s'" % PeopleScreen.row_text(c))

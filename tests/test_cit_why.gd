@@ -40,6 +40,8 @@ func test_cit_why_plain_words(t) -> void:
 func test_cit_why_reasons_and_fallbacks(t) -> void:
 	t.check(CitWhy.plain_reason("no home of its own (4 people)") == "no roof of its own", "no home")
 	t.check(CitWhy.plain_reason("5 people, 4 beds") == "not enough beds (4 for 5 people)", "beds")
+	t.check(CitWhy.plain_reason("4 people, 4 beds") == "room for a child (4 beds, all taken)",
+		"a full home: no contradiction ('%s')" % CitWhy.plain_reason("4 people, 4 beds"))
 	t.check(CitWhy.plain_reason("logs short 3 market days running") == "the market is short of logs", "short")
 	t.check(CitWhy.plain_reason("something new") == "something new", "unknown passes through")
 	# build with no plan line in the log: the live card's plan, else the kind's class
