@@ -28,6 +28,7 @@ var _breath_red: StyleBox = null
 var _breath_dim: StyleBox = null
 var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
+var ko_label: Label        # lane fs-fix-ui: the one knock-out countdown, centred just above the Health + Pack bars
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
 var _bcol: BoxContainer              # the banner's text + button column (a row in the map's strip)
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
@@ -205,6 +206,13 @@ func _ready() -> void:
 	hp_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# Lane fs-fix-ui (play-1216b ko_2.png: the long "Knocked out: back at base in 2 s" ran over the Pack bar and a second
+	# countdown sat in the news toast): the countdown lives here, above both bars; the Health bar just says it.
+	ko_label = _label(root, 13)
+	ko_label.theme_type_variation = &"HudLabel"
+	ko_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ko_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	ko_label.visible = false
 
 	# Breath (swim lane): the Health bar's style in water blue, left of it; flashes red when empty (drowning).
 	breath_bar = ProgressBar.new()
@@ -332,6 +340,11 @@ func _layout() -> void:
 	hp_bar.offset_right = -6 * k
 	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
 	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	ko_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	ko_label.offset_left = -160 * k
+	ko_label.offset_right = 160 * k
+	ko_label.offset_bottom = hp_bar.offset_top - 3 * k
+	ko_label.offset_top = ko_label.offset_bottom - 18 * k
 	breath_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	breath_bar.offset_right = -137 * k
 	breath_bar.offset_left = -222 * k
@@ -525,6 +538,12 @@ func _process(delta: float) -> void:
 			if banner.visible:
 				_place_banner(false)
 
+## The one knock-out countdown ("" when the hero is up).
+static func ko_text(down_ticks: int) -> String:
+	if down_ticks <= 0:
+		return ""
+	return "Knocked out: back at base in %d s" % ceili(down_ticks / float(Defs.TICK_RATE))
+
 ## Lane fs-fix-ui (play-1216b R6): a game minute before dark, on a difficulty with night stalkers, a plain warning.
 static func dusk_text(day_time: int, difficulty: int) -> String:
 	if int(Defs.STALKER_PER_ZONE[difficulty]) <= 0 or day_time >= Defs.NIGHT_START or day_time < Defs.NIGHT_START - Defs.NIGHT_WARN:
@@ -567,8 +586,11 @@ func refresh(sim) -> void:
 		_weather_raw = w
 		_shelter_raw = sh
 		_fit_card()
-	if Contract.hero_down(sim) > 0:
-		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))
+	var ko := ko_text(Contract.hero_down(sim))
+	ko_label.visible = ko != "" and hp_bar.visible
+	if ko != "":
+		ko_label.text = ko
+		hp_label.text = "Knocked out"
 	else:
 		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
 	var ride: String = BoardPanel.hero_status(sim)

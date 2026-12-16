@@ -105,3 +105,17 @@ func test_dusk_warning_text(t) -> void:
 	t.check(SurvivalHud.dusk_text(Defs.NIGHT_START - Defs.NIGHT_WARN - 1, chill) == "", "warning too early")
 	t.check(SurvivalHud.dusk_text(Defs.NIGHT_START, chill) == "", "warning still up at night")
 	t.check(SurvivalHud.dusk_text(Defs.NIGHT_START - 30, Defs.Difficulty.PEACEFUL) == "", "warning on Peaceful (no stalkers)")
+
+## One knock-out countdown (the HUD's), none in the news line.
+func test_ko_one_countdown(t) -> void:
+	t.check(SurvivalHud.ko_text(0) == "", "countdown while up")
+	t.check(SurvivalHud.ko_text(Defs.HERO_RESPAWN_TICKS) == "Knocked out: back at base in %d s" % (Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE), "countdown text")
+	var s = _sim(Defs.Difficulty.CHILL)
+	s.hero_guard = 0
+	s.events.clear()
+	s.hurt_hero(1000, "a test")
+	var said := ""
+	for e in s.events:
+		if String(e).contains("knocked out"):
+			said = String(e)
+	t.check(said != "" and not said.contains(" s."), "the news line says a countdown too: '%s'" % said)
