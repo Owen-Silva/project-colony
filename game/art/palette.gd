@@ -96,8 +96,8 @@ const SOLAR := [Color("#131a3c"), Color("#22316c"), Color("#3a56a0")]
 # Reserved light colours: lit glass, light strips, grow lights, beacons. ONLY level sprites may use them; the grade
 # pass lights every pixel that matches one at night (grade.gdshader key_*; tests/test_levels_art.gd checks that no
 # other sprite contains one).
-const LIT := Color("#ffcd7c")          # lit window glass
-const LIT_HI := Color("#fff0c4")       # its highlight
+const LIT := Color("#ffc984")          # lit window glass
+const LIT_HI := Color("#fffaca")       # its highlight
 const NEON_LO := Color("#1d8bb0")      # a strip's dark edge (not keyed)
 const NEON_MID := Color("#5ce6f5")
 const NEON_HI := Color("#d2fffa")
