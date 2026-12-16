@@ -28,6 +28,7 @@ var ground_tex: Texture2DArray
 var ms := {}              # recipe/step -> build milliseconds
 var windows := {}         # lit building sprite name -> Rect2i of its glowing window pixels, relative to the origin (night glow)
 var _tex_cache := {}
+var levels = null           # v0.2.4 LV-E: game/art/levels_atlas.gd once the view made one (lazy level sprites)
 
 func add(name: String, im: Image, origin: Vector2i = Vector2i(-1, -1)) -> void:
 	assert(not images.has(name), "duplicate sprite " + name)
@@ -185,7 +186,15 @@ var _extra_anims: Array = []
 ## valid. Ground layers append after the base layers (a new `ground_tex`; terrain materials must be remade).
 ## A name the base set already has is skipped. `set_extras([])` restores the base set exactly. `packed` = a
 ## pack_extras() of the same parts made off the main thread (biome_bake.gd); used when it still matches.
+## v0.2.4 LV-E: the lazy level-sprite band (game/art/levels_atlas.gd) sits under the extras: it steps aside first.
 func set_extras(parts: Array, mipmaps: bool = true, packed: Dictionary = {}) -> void:
+	if levels != null:
+		levels.strip()
+	_set_extras(parts, mipmaps, packed)
+	if levels != null:
+		levels.restore()
+
+func _set_extras(parts: Array, mipmaps: bool = true, packed: Dictionary = {}) -> void:
 	var t0 := Time.get_ticks_usec()
 	if _base_grounds < 0:
 		if parts.is_empty():
@@ -254,12 +263,17 @@ var _snap := {}                            # base_snapshot() cache (the base set
 func base_snapshot() -> Dictionary:
 	var on := _base_grounds >= 0
 	var a: Image = _base_atlas if on else atlas_image
+	if not on and levels != null:
+		a = levels.below_image(a)
 	var g := _base_grounds if on else ground_names.size()
 	if not _snap.is_empty() and is_same(_snap.atlas, a) and _snap.gimages.size() == g:
 		return _snap
 	var names := images.duplicate()
 	if on:
 		for n in _extra:
+			names.erase(n)
+	if levels != null:
+		for n in levels.names():
 			names.erase(n)
 	var gn: Array = []
 	var gi: Array = []
