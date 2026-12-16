@@ -334,6 +334,7 @@ func _check_prices(es, day: int) -> void:
 func tour() -> void:
 	note("tour at game min %.1f (chartered %s)" % [qa.game_min(), Charter.chartered(_main().sim.colony)])
 	await qa.esc_clear()
+	await d.ctl_defences()   # lane play-1216b: walls / landmine / bridge pick + right click / Esc
 	await _army()
 	await _outpost()
 	await _dock()
@@ -617,8 +618,16 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, m.ghost_tile.x), target.y - m.ghost_tile.y)) * px
 	if m.ghost_tile != target:
 		note("%s: ghost at %s, wanted %s" % [kind, m.ghost_tile, target])
+	if await d._ctl_step(kind, pos, x, y):   # lane play-1216b: right click / Esc must drop the Build mode pick
+		for i in 3:   # Esc with an empty hand leaves Build mode, so slot 1 opens it again (not toggles it off)
+			if not m.build_mode.is_active():
+				break
+			await qa.tap(KEY_ESCAPE)
+			await qa.frames(3)
+		return await _place_bm(kind, x, y)
 	await qa.click(pos, MOUSE_BUTTON_LEFT)
 	var ok: bool = await qa.until(func(): return d._building_at_xy(kind, x, y) != null, 2.0)
+	d._ctl_left(kind, ok, "Build mode")
 	if not ok:
 		note("%s: left click in Build mode placed nothing at %s (ghost %s ok %s, err '%s', on screen %s)" % [
 			kind, target, m.ghost_tile, m.ghost_ok, m.my_placement_error(kind, x, y), qa.world_point(target) != null])
