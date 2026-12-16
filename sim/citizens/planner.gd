@@ -31,6 +31,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-CIT: plot size (building-levels 4.7)
 
 enum St { START, COLLECT, PATCH, SCAN, CONFIRM }
 enum Cls { HOME, FARM, GATHER, WORKSHOP, OTHER }
@@ -85,6 +86,8 @@ var _kind := ""
 var _cls: int = Cls.OTHER
 var _sw := 1
 var _sh := 1
+var _pw := 1        # v0.2.4 LV-CIT (building-levels 4.7): the plot kept free for the next level (derived, not saved):
+var _ph := 1        # a levelled 2x2 sits at the NW of a 3x3 plot, so Levels.grow_anchor's first try (grow SE) fits
 var _hx := 0
 var _hy := 0
 var _ax := 0
@@ -311,6 +314,12 @@ func _start() -> void:
 ## Class, gather terrain and input good of _kind (also rebuilt by from_save).
 func _derive_kind() -> void:
 	_gather.clear()
+	_pw = _sw
+	_ph = _sh
+	if Levels.has_levels(_kind):
+		var l2: Vector2i = Levels.size(_kind, 2)
+		_pw = maxi(_sw, l2.x)
+		_ph = maxi(_sh, l2.y)
 	if DefsCit.HOME_KINDS.has(_kind):
 		_cls = Cls.HOME
 	elif _kind == "farm":
@@ -523,11 +532,11 @@ func _check(x: int, y: int) -> int:
 	# while land holds no zone (zone_at is then Zone.OPEN everywhere: never RESERVE, forbids nothing, matches nothing).
 	var zones := land != null and bool(land.has_zones())
 	var half_w := Defs.WORLD_W / 2
-	for oy in _sh:
+	for oy in _ph:                    # LV-CIT: the whole plot is free ground (the lot's own tiles and its room to grow)
 		var ty := y + oy
 		if absi(ty - _cy) > _rad:
 			return NEG
-		for ox in _sw:
+		for ox in _pw:
 			var tx := x + ox
 			var dx := posmod(tx - _cx, Defs.WORLD_W)        # Defs.wrap_dx(tx, _cx), inlined
 			if dx > half_w:
@@ -538,7 +547,8 @@ func _check(x: int, y: int) -> int:
 			var t := v >> 12
 			if t < 0 or t >= Defs.TERRAIN_COUNT or not Defs.PASSABLE[t]:
 				return NEG
-			if _cls == Cls.FARM and not _is_soil(t):
+			var lot := ox < _sw and oy < _sh
+			if lot and _cls == Cls.FARM and not _is_soil(t):
 				return NEG
 			if (v & 4095) != 0:
 				return NEG
@@ -548,7 +558,7 @@ func _check(x: int, y: int) -> int:
 					return NEG
 				if ox == 0 and oy == 0 and _matches(z):
 					zone_ok = true
-			if _gather.has(t):
+			if lot and _gather.has(t):
 				on_res += 1
 	# The 1-tile ring: no building (gap rule); impassable ground on two opposite sides = a lane plugged.
 	var ob_n := false
@@ -558,10 +568,10 @@ func _check(x: int, y: int) -> int:
 	var road_f := 0
 	var trail_f := false
 	var soil := 0
-	for ry in range(-1, _sh + 1):
-		for rx in range(-1, _sw + 1):
-			var inside_x := rx >= 0 and rx < _sw
-			var inside_y := ry >= 0 and ry < _sh
+	for ry in range(-1, _ph + 1):     # LV-CIT: the ring round the plot
+		for rx in range(-1, _pw + 1):
+			var inside_x := rx >= 0 and rx < _pw
+			var inside_y := ry >= 0 and ry < _ph
 			if inside_x and inside_y:
 				continue
 			var tx2 := x + rx
@@ -575,7 +585,7 @@ func _check(x: int, y: int) -> int:
 				if not corner:
 					if ry < 0:
 						ob_n = true
-					elif ry >= _sh:
+					elif ry >= _ph:
 						ob_s = true
 					elif rx < 0:
 						ob_w = true
