@@ -141,6 +141,8 @@ func charter(inp: Dictionary, t: int) -> String:
 	if x.has("households"):
 		_handover(x, t)
 	news.log(DE.NewsKind.CHARTER, 0, DE.Cause.CHARTER, 0, households.pop_total(), gov_grant)
+	if x.has("households"):
+		gov.balanced_start()          # lane fs-econ-4: starting taxes cover the public payroll (government.gd)
 	_snap_dirty = true
 	return ""
 

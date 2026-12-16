@@ -157,6 +157,73 @@ func charter_init(inp: Dictionary) -> void:
 				reserve[r] = maxi(reserve[r], int(ps[r]))
 	bal_y0 =public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
 
+## Lane fs-econ-4 (Owen 12-16, "Balanced start + warning"): a citizens town's starting taxes cover the public payroll.
+## Run by econ.charter after the handover (the family firms already hold their workers), so the state knows its daily
+## bills and the wage base exactly:
+##     S   = public wages (GOV workers x pub_wage) + benefits (unemployed x benefit) + officials' salaries, a day
+##     W_c = class-c wages paid a day (the state's and every firm's workers x the wage each pays)
+## Sales, profit and land taxes have no base yet (nothing sold, no profit booked), so the income tax carries it: the
+## whole progressive schedule (and the headline rate) is scaled by the smallest k >= 1 with
+##     sum_c min(cap, tax_cls[c] x k) x W_c >= S
+## (public wages are taxed at source, so the state's net cost of its staff is what the private wages' tax must cover).
+## A class at the cap (60 %) stops there; if the cap still leaves a gap, the Tax rates card says so (page_levers).
+## The player can change every rate afterwards. Returns k in bp (BP = the defaults were enough). Logged as a
+## TAX_CHANGE, cause CHARTER, when it raises the rate.
+func balanced_start() -> int:
+	var e = econ()
+	var lab = e.labor
+	var hh = e.households
+	var wc := F.zeros(DE.CLS_COUNT)
+	var need := 0
+	var nacct: int = lab.em_work.size() / DE.WORK_CLS
+	for a in nacct:
+		for c in DE.WORK_CLS:
+			var i: int = a * DE.WORK_CLS + c
+			var w: int = int(lab.em_work[i]) * (pub_wage[c] if a == DE.ACC_GOV else int(lab.em_wage[i]))
+			wc[c] += w
+			if a == DE.ACC_GOV:
+				need += w
+	for c in DE.WORK_CLS:
+		need += int(hh.unemp(c)) * benefit
+	var off = e.officials
+	if off != null and off.salary.size() > 0:
+		for r in off.salary.size():
+			need += int(off.salary[r])
+	var cap := int(DE.TAX_CAP_BP[0])
+	if need <= 0 or _income_at(wc, DE.BP, cap) >= need:
+		return DE.BP
+	var lo := DE.BP
+	var hi := DE.BP
+	var low_rate := cap
+	for c in DE.CLS_COUNT:
+		if tax_cls[c] > 0:
+			low_rate = mini(low_rate, int(tax_cls[c]))
+	hi = maxi(DE.BP, F.muldiv(cap, DE.BP, maxi(1, low_rate)) + 1)    # every class at the cap
+	if _income_at(wc, hi, cap) < need:
+		lo = hi
+	else:
+		while hi - lo > 1:
+			var mid := (lo + hi) / 2
+			if _income_at(wc, mid, cap) >= need:
+				hi = mid
+			else:
+				lo = mid
+		lo = hi
+	var old := int(tax[0])
+	for c in DE.CLS_COUNT:
+		tax_cls[c] = mini(cap, F.mulbp(int(tax_cls[c]), lo))
+	tax[0] = mini(cap, F.mulbp(old, lo))
+	if int(tax[0]) != old:
+		e.news.log(DE.NewsKind.TAX_CHANGE, 0, DE.Cause.CHARTER, int(tax[0]) - old, int(tax[0]), -1)
+	return lo
+
+## Income tax a day on the class wage bills wc with the schedule scaled by k (bp), each class capped.
+func _income_at(wc: PackedInt64Array, k: int, cap: int) -> int:
+	var t := 0
+	for c in DE.WORK_CLS:
+		t += F.mulbp(wc[c], mini(cap, F.mulbp(int(tax_cls[c]), k)))
+	return t
+
 ## Lane fs-econ: the resources any buildable building costs (ascending; Defs.BUILDINGS, read once at the charter),
 ## less the goods households buy for a need (DE.NEEDS: meals, cloth): those stay on the office's surplus rule.
 static func _build_res() -> Array:
