@@ -323,8 +323,8 @@ func test_hover_lines_docked(t) -> void:
 	txt = "\n".join(VesselLayer.hover_lines(s, tr, v, 1, int(s.tick), false))
 	t.check(txt.contains("Sam's colony") and txt.contains("Docked") and not txt.contains("hero"),
 		"a stranger reads only kind, owner, docked (got %s)" % txt.replace("\n", " | "))
-	t.check(VesselLayer.eta_text(30 * 75) == "1m 15s" and VesselLayer.eta_text(29) == "1s" and VesselLayer.eta_text(-5) == "0s",
-		"ETA text")
+	t.check(VesselLayer.eta_text(Defs.DAY_TICKS / 8) == "about 3 hours" and VesselLayer.eta_text(-5) == "under half an hour",
+		"ETA text in game hours (fs-final: the lines panel's words)")
 
 func test_migrant_ship(t) -> void:
 	var s := _sim()

@@ -25,6 +25,7 @@ const VesselArt = preload("res://game/art/vessel_art.gd")
 const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")   # v0.2.3 crew boats: a sailing colonist draws as a barge
+const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # fs-final: eta_text in game hours
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -406,9 +407,9 @@ func _arrive_from(_tr, port_id: int, berth: Vector2i) -> Vector2:
 static func owner_text(s, pid: int, viewer: int) -> String:
 	return "Your colony" if pid == viewer else "%s's colony" % MeView.label(s, pid)
 
+## lane fs-final: a boat's time in the HUD clock's game hours ("about 3 hours"), the same words as the lines panel.
 static func eta_text(ticks: int) -> String:
-	var sec := maxi(0, int(ceil(float(ticks) / float(Defs.TICK_RATE))))
-	return "%dm %02ds" % [sec / 60, sec % 60] if sec >= 60 else "%ds" % sec
+	return LinesPanel.eta_text(ticks)
 
 ## What a vessel carries: "your hero", "Player 2's hero", "N new arrivals", "40 bread, 20 wool"; [] = nothing.
 static func cargo_parts(s, rec: Dictionary, viewer: int, arrival: bool) -> PackedStringArray:
