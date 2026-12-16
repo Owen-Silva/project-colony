@@ -661,10 +661,12 @@ func to_dict() -> Dictionary:
 
 func from_dict(d: Dictionary) -> void:
 	reset()
-	# A chartered save from before freight has DE.G_V1 goods. Goods are appended, so ids 0..20 keep their slots; only
-	# the price-history ring (rows of width G) and the new good's own entries need work. Old trips are never billed.
+	# A chartered save from before freight has DE.G_V1 goods, one from before building levels DE.G_V2. Goods are
+	# appended, so old ids keep their slots; only the price-history ring (rows of width G) and the new goods' own
+	# entries need work. Old trips are never billed.
 	var pa = d.get("price", [])
-	var v1: bool = pa is Array and (pa as Array).size() == DE.G_V1
+	var ow: int = (pa as Array).size() if pa is Array and (pa as Array).size() < DE.G else DE.G
+	var v1: bool = ow == DE.G_V1
 	prices = F.pack(d.get("price", F.unpack(prices)), DE.G)
 	ref_cost = F.pack(d.get("ref_cost", F.unpack(ref_cost)), DE.G)
 	short_bp = F.pack(d.get("short_bp", []), DE.G)
@@ -684,7 +686,7 @@ func from_dict(d: Dictionary) -> void:
 	cause = F.pack(d.get("cause", []), DE.G)
 	move_bp = F.pack(d.get("move", []), DE.G)
 	retail_bp = int(d.get("retail_bp", DE.RETAIL_MARGIN_BP))
-	ph = _ph_rewidth(d.get("ph", []), DE.G_V1) if v1 else F.pack(d.get("ph", []), DE.PH_DAYS * DE.G)
+	ph = _ph_rewidth(d.get("ph", []), ow) if ow < DE.G and ow > 0 else F.pack(d.get("ph", []), DE.PH_DAYS * DE.G)
 	ph_head = int(d.get("ph_head", 0))
 	ph_n = int(d.get("ph_n", 0))
 	var off: Array = d.get("off", [])
@@ -702,6 +704,18 @@ func from_dict(d: Dictionary) -> void:
 	freight_cost = int(d.get("fc", 0))
 	if v1:
 		_upgrade_v1()
+	if ow > 0 and ow < DE.G:
+		_open_new_goods(maxi(ow, DE.G_V2))
+
+## v0.2.4 LV-C: goods from `from` on (the building-level goods) open at their base quote with a cost anchor and empty
+## counters, and every past daily close gets that quote (same as freight in _upgrade_v1).
+func _open_new_goods(from: int) -> void:
+	var base: PackedInt64Array = DE.base_prices()
+	for g in range(from, DE.G):
+		prices[g] = base[g]
+		ref_cost[g] = maxi(DE.PRICE_MIN, base[g] * DE.BP / (DE.BP + DE.MARKUP_BP))
+		for slot in ph_n:
+			ph[((ph_head - 1 - slot + DE.PH_DAYS * 2) % DE.PH_DAYS) * DE.G + g] = base[g]
 
 ## Forward-only upgrade of a pre-freight chartered market: freight opens at its opening quote with a cost anchor and
 ## empty counters; every past daily close gets that quote so 7-day averages and CPI attribution stay sane.

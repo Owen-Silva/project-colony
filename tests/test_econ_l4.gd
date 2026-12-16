@@ -523,7 +523,7 @@ func test_l4_land_tax_and_subsidy(t) -> void:
 	e.gov.set_tax("land", -1, 500)
 	for d in 3:
 		e.gov.day_close(d)
-	var want: int = F.mulbp(e.gov.LAND_VALUE_DAYS * e.labor.wage(0) * int(DE.LEVEL_MULT[1]), 500) * 3 / DE.YEAR_DAYS
+	var want: int = F.mulbp(e.gov.LAND_VALUE_DAYS * e.labor.wage(0), 500) * 3 * ff.mult_bp(DE.sector("sawmill"), 2) / DE.BP / DE.YEAR_DAYS
 	t.check(e.ledger.flow(DE.Tag.TAX_LAND, DE.PER_DAY) == want and want > 0, "land tax by level: %d vs %d" % [e.ledger.flow(DE.Tag.TAX_LAND, DE.PER_DAY), want])
 	ff.sales = 200000
 	e.gov.set_subsidy(DE.good("planks"), 1000)

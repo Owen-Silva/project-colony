@@ -68,7 +68,7 @@ func _step(e, host) -> void:
 
 ## Payroll per day of a sector at level lvl at today's labour wage (the harness's equity yardstick).
 func _payroll_day(e, si: int, lvl: int) -> int:
-	return DE.sector_wage(si, e.labor.wage(0)) * int(DE.SECTORS[si].jobs) * int(DE.LEVEL_MULT[clampi(lvl, 1, 5) - 1])
+	return DE.sector_wage(si, e.labor.wage(0)) * e.firms.jobs_at(si, lvl)
 
 ## A built, running firm: create (BUILDING) -> owners' equity (days of payroll, HH+OWN -> firm) -> activate(lvl).
 func _active_firm(e, kind: String, lvl: int = 1, days: int = 20) -> int:
@@ -451,7 +451,9 @@ func test_econ_l3_credit_crunch_after_writeoffs(t) -> void:
 
 # --- 8. Zoning: order-independent paint, deterministic sites, claims, save/load ---------------------------------------
 
-const ZRECTS := [[5, 3, 7, 4, DE.Z_IND], [20, 20, 22, 22, DE.Z_COM], [40, 1, 41, 1, DE.Z_RES], [60, 60, 61, 61, DE.Z_FARM]]
+# v0.2.4 LV-C: sites are 3x3 lots on the home grid (ZERO here). IND holds four lots plus a strip too narrow for one.
+const ZRECTS := [[3, 3, 8, 8, DE.Z_IND], [21, 21, 23, 23, DE.Z_COM], [39, 0, 41, 2, DE.Z_RES], [60, 60, 61, 61, DE.Z_FARM],
+	[9, 3, 10, 8, DE.Z_IND]]
 
 func _paint_all(z, order: Array) -> void:
 	for i in order:
@@ -473,8 +475,8 @@ func test_econ_l3_zoning_sites_deterministic(t) -> void:
 	var b = _new_econ(17, 200, false)[0]
 	var si_farm := DE.sector("forager")
 	t.check(int(a.zoning.pick_site(si_farm)) == -1, "no zone painted -> -1 (abstract site)")
-	_paint_all(a.zoning, [0, 1, 2, 3])
-	_paint_all(b.zoning, [3, 1, 0, 2])
+	_paint_all(a.zoning, [0, 1, 2, 3, 4])
+	_paint_all(b.zoning, [3, 4, 1, 0, 2])
 	t.check(JSON.stringify(a.zoning.to_dict()) == JSON.stringify(b.zoning.to_dict()), "paint order does not change the save")
 	a.zoning.paint(60, 60, 61, 61, DE.Z_NONE)
 	b.zoning.paint(61, 61, 60, 60, DE.Z_NONE)
@@ -482,16 +484,16 @@ func test_econ_l3_zoning_sites_deterministic(t) -> void:
 	var si_ind := DE.sector("sawmill")
 	var si_res := DE.sector("housing")
 	var lo := _rect_min(0)
-	t.check(int(a.zoning.pick_site(si_ind)) == lo, "lowest industrial tile first (%d vs %d)" % [a.zoning.pick_site(si_ind), lo])
+	t.check(int(a.zoning.pick_site(si_ind)) == lo, "lowest industrial lot first (%d vs %d)" % [a.zoning.pick_site(si_ind), lo])
 	t.check(int(a.zoning.pick_site(si_res)) == _rect_min(2), "residential site (%d vs %d)" % [a.zoning.pick_site(si_res), _rect_min(2)])
 	var zc: PackedInt64Array = a.zoning.zone_counts()
-	t.check(zc.size() == DE.Z_COUNT and zc[DE.Z_IND] == 6 and zc[DE.Z_COM] == 9 and zc[DE.Z_RES] == 2 and zc[DE.Z_FARM] == 0,
+	t.check(zc.size() == DE.Z_COUNT and zc[DE.Z_IND] == 48 and zc[DE.Z_COM] == 9 and zc[DE.Z_RES] == 9 and zc[DE.Z_FARM] == 0,
 		"zone_counts %s" % str(zc))
-	# Claim every industrial tile one by one: each pick is the lowest unclaimed one, never a claimed one.
+	# Claim every industrial lot one by one: each pick is the lowest free lot's NW tile, never a claimed one.
 	var got: Array = []
-	for i in 6:
+	for i in 4:
 		var c: int = a.zoning.pick_site(si_ind)
-		t.check(c >= 0 and not got.has(c), "pick %d returns a fresh unclaimed tile (%d)" % [i, c])
+		t.check(c >= 0 and not got.has(c), "pick %d returns a fresh free lot (%d)" % [i, c])
 		if c < 0:
 			break
 		got.append(c)
@@ -499,12 +501,17 @@ func test_econ_l3_zoning_sites_deterministic(t) -> void:
 	var sorted_got := got.duplicate()
 	sorted_got.sort()
 	t.check(got == sorted_got, "sites come in ascending cell order %s" % str(got))
-	t.check(int(a.zoning.pick_site(si_ind)) == -2, "all industrial tiles claimed -> -2 (%d)" % a.zoning.pick_site(si_ind))
-	if got.size() == 6:
-		a.zoning.release(int(got[4]))
-		t.check(int(a.zoning.pick_site(si_ind)) == int(got[4]), "a released tile is picked again (%d)" % a.zoning.pick_site(si_ind))
+	t.check(got == [Defs.tkey(3, 3), Defs.tkey(6, 3), Defs.tkey(3, 6), Defs.tkey(6, 6)], "lots on the 3x3 grid %s" % str(got))
+	t.check(int(a.zoning.pick_site(si_ind)) == -2, "all industrial lots claimed, the strip holds none -> -2 (%d)" % a.zoning.pick_site(si_ind))
+	if got.size() == 4:
+		a.zoning.release(int(got[2]))
+		t.check(int(a.zoning.pick_site(si_ind)) == int(got[2]), "a released lot is picked again (%d)" % a.zoning.pick_site(si_ind))
+		# A claim on any tile of a lot (an old save's single-tile site) blocks the whole lot.
+		a.zoning.claim(Defs.tkey(4, 7))
+		t.check(int(a.zoning.pick_site(si_ind)) == -2, "a claim inside the lot blocks it (%d)" % a.zoning.pick_site(si_ind))
+		a.zoning.release(Defs.tkey(4, 7))
 		# Same claims in another order on b -> same save.
-		for i in [5, 0, 3, 2, 1]:
+		for i in [3, 0, 1]:
 			b.zoning.claim(int(got[i]))
 		t.check(JSON.stringify(a.zoning.to_dict()) == JSON.stringify(b.zoning.to_dict()), "claim order does not change the save")
 	# Save/load idempotent; the reloaded zoning picks the same sites.

@@ -213,12 +213,41 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 		seed, int(opt.years), _pct(u_min), _pct(u_max), _pct(pi_min), _pct(pi_max), _pct(gdp_amp_bp), bankrupt, fails,
 		e.state_hash(), (" first=" + e.inv_first) if e.inv_first != "" else (" final=" + str(final_fail[0]) if not final_fail.is_empty() else "")])
 	print("seed=%d L2 %s" % [seed, ext.summary()])
+	print(_levels_line(e, host, seed))
 	if String(opt.out) != "":
 		DirAccess.make_dir_recursive_absolute(String(opt.out))
 		var f := FileAccess.open(String(opt.out).path_join("seed_%d_%s.csv" % [seed, opt.policy]), FileAccess.WRITE)
 		if f != null:
 			f.store_string("\n".join(lines) + "\n")
 	return fails
+
+## v0.2.4 LV-C: what the levels did. Active firms per level (1..LEVEL_TOP), the highest, how many sit on a map lot,
+## the stub's placed / abandoned / demolished buildings, vacant assets, and the money totals the ledger conserves.
+func _levels_line(e, host, seed: int) -> String:
+	var hist := PackedInt64Array()
+	hist.resize(DE.LEVEL_TOP + 1)
+	var top := 0
+	var on_lot := 0
+	var over_max := 0
+	var fm = e.firms
+	for f in int(fm.n):
+		if int(fm.status[f]) != DE.FS_ACTIVE and int(fm.status[f]) != DE.FS_MOTHBALL:
+			continue
+		var lv: int = clampi(int(fm.level[f]), 0, DE.LEVEL_TOP)
+		hist[lv] += 1
+		top = maxi(top, lv)
+		if int(fm.cell[f]) >= 0:
+			on_lot += 1
+		if lv > e.entry._host_lv_max(e, int(fm.kind[f])):
+			over_max += 1
+	var c = host.colony
+	var lots_ab := 0
+	for k in c.lots:
+		if c.lots[k].has("ab"):
+			lots_ab += 1
+	return "seed=%d LEVELS firms_by_level=%s top=%d over_max=%d on_lot=%d placed=%d abandoned=%d demolished=%d empty_now=%d vacant=%d vacated=%d relet=%d razed=%d beds_x=%d money=%d treasury=%d" % [
+		seed, str(Array(hist).slice(1)), top, over_max, on_lot, int(c.placed), int(c.abandoned), int(c.demolished), lots_ab,
+		fm.vacant.size(), int(fm.vacated), int(e.entry.bought), int(fm.razed), int(e.households.beds_x), e.indicator(DE.Ind.MONEY), e.indicator(DE.Ind.TREASURY)]
 
 func _report_profile(hours: PackedInt64Array, slot_max: PackedInt64Array) -> void:
 	if hours.is_empty():

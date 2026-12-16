@@ -24,6 +24,7 @@ extends "res://sim/econ/econ_module.gd"
 ## would ever see a margin.
 
 # --- tunables (move to defs_econ)
+const Levels = preload("res://sim/levels.gd")
 const ENTRY_FIRST_Q := 1
 const INVEST_SHARE_BP := 400         # owners invest up to 4 % of their deposits per quarter
 const PIPELINE_SEEN_BP := 7500
@@ -458,7 +459,10 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 	var steal := gp <= 0
 	if steal and price * DE.BP <= vc * STEAL_BP:
 		return PackedInt64Array()
+	var top_new: int = _host_lv_max(e, si)
 	for lvl in range(LEVEL_MAX_NEW, 0, -1):
+		if lvl > top_new:
+			continue
 		var cap_u: int = fm.cap_units(si, lvl)
 		if not steal and lvl > 1 and cap_u * LEVEL_FILL_BP / DE.BP > mini(gp, _in_units[si] if not _in_units.is_empty() else gp):
 			continue
@@ -544,6 +548,10 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 		e.bank.lend_to(acct, loan, cause)
 		lg.pay_upto(acct, DE.ACC_BANK, price, DE.Tag.CAPEX, cause)
 		fm.activate(fid, lv)
+		# v0.2.4 LV-C: the empty building on the map is let again (its abandoned mark goes, the new firm owns it).
+		var ho = e.host()
+		if int(a[1]) >= 0 and ho != null and ho.has_method("econ_place"):
+			ho.econ_place(DE.level_kind(si), int(a[1]), acct, lv)
 		e.news.log(DE.NewsKind.FIRM_OPEN, fid, cause, 0, si, lv)
 		bought += 1
 		return maxi(1, eq)
@@ -557,7 +565,7 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 	var eq2: int = int(ev[3]) - int(ev[4])
 	lg.transfer(own, acct2, eq2, DE.Tag.EQUITY_IN, cause)
 	var pid: int = e.construction.post(acct2, kind_s, cellk, e.construction.work_hours_for(kind_s, lvl),
-		e.construction.materials_for(kind_s, lvl))
+		e.construction.materials_for(kind_s, lvl), lvl)
 	fm.start_project(fid2, pid, lvl, cause, int(ev[2]))
 	var got2: int = e.bank.lend_to(acct2, int(ev[4]), cause)
 	if got2 < int(ev[4]):
@@ -570,6 +578,42 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 	e.news.log(DE.NewsKind.FIRM_OPEN, fid2, cause, 0, si, lvl)
 	born += 1
 	return maxi(1, eq2)
+
+## v0.2.4 LV-C: the highest level research lets a sector-si building stand at on the map (host.econ_level_max of its
+## level kind); sectors with no level ladder, or a host without the hook, keep the economy's own DE.level_max.
+func _host_lv_max(e, si: int) -> int:
+	var top: int = e.firms.s_lvmax[si]
+	var lk := DE.level_kind(si)
+	var ho = e.host()
+	if ho == null or not Levels.has_levels(lk) or not ho.has_method("econ_level_max"):
+		return top
+	return clampi(int(ho.econ_level_max(lk)), 1, top)
+
+## v0.2.4 LV-C: may firm fid's building grow lv -> lv + 1? 0 = yes; -1 = no, quietly (research has not unlocked the
+## level, or the building is burning / locked); else the cause the news gives (no road, no power, few services, or a
+## lot whose desirability is under the level's need: low land value).
+func _grow_gate(e, fid: int, si: int, lv: int) -> int:
+	if lv + 1 > _host_lv_max(e, si):
+		return -1
+	var ho = e.host()
+	var cell: int = e.firms.cell[fid]
+	if ho == null or cell < 0 or not Levels.has_levels(DE.level_kind(si)) or not ho.has_method("econ_desirability"):
+		return 0
+	var d: Dictionary = ho.econ_desirability(cell, DE.level_kind(si), lv + 1)
+	match String(d.get("block", "")):
+		"":
+			pass
+		"no_road":
+			return DE.Cause.NO_ROAD
+		"no_power":
+			return DE.Cause.NO_POWER
+		"few_services":
+			return DE.Cause.FEW_SERVICES
+		_:
+			return -1
+	if int(d.get("score", 0)) < int(d.get("need", 0)):
+		return DE.Cause.LOW_LAND_VALUE
+	return 0
 
 ## Expansions: busy, profitable firms with room in their sector (or fat margins) add a level, funded by their cash
 ## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
@@ -599,11 +643,11 @@ func _exp_scan(e) -> void:
 	var s_g: PackedInt64Array = fm.s_g
 	var m_px: PackedInt64Array = m.prices
 	var m_sh: PackedInt64Array = m.short_bp
-	var lv_max: int = DE.LEVEL_MULT.size()
+	var lv_top: PackedInt64Array = fm.s_lvmax
 	var dir_exp: int = fm.DIR_EXPAND
 	var ctl_bp: int = fm.CONTROL_BP
 	for fid in fm.n:
-		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_max:
+		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_top[f_kind[fid]]:
 			continue
 		var forced: bool = f_dir[fid] == dir_exp and f_gov[fid] >= ctl_bp
 		if f_age[fid] < DE.QUARTER_DAYS or (not forced and (f_util[fid] < EXP_UTIL_BP or f_prof[fid] <= 0)):
@@ -633,6 +677,13 @@ func _exp_scan(e) -> void:
 			continue
 		var free_cash: int = maxi(0, lg.bal(DE.ACC_FIRM + fid) - fm.reserve(fid))
 		if free_cash + e.bank.project_limit(capex) < capex:
+			continue
+		if si == fm._house_si() and not fm.crowded(fid):
+			continue            # v0.2.4 LV-C: a let grows only once every bed is taken
+		var gz: int = _grow_gate(e, fid, si, lv)
+		if gz != 0:
+			if gz > 0:          # the scan runs once a quarter: one story per held-back firm per quarter
+				e.news.log(DE.NewsKind.FIRM_EXPAND, fid, gz, 0, lv, lv)
 			continue
 		# Insert sorted: best score first, ties to the lower fid (fids arrive ascending).
 		var k := cand_s.size()
@@ -672,7 +723,7 @@ func _exp_run(e) -> void:
 		if need > 0 and e.bank.lend_to(acct, need, cz) < need:
 			continue
 		var pid: int = e.construction.post(acct, kind_s, fm.cell[fid], e.construction.expansion_hours(kind_s, lv, lv + 1),
-			e.construction.expansion_materials(kind_s, lv, lv + 1))
+			e.construction.expansion_materials(kind_s, lv, lv + 1), lv + 1, true)
 		fm.start_project(fid, pid, lv + 1, cz, capex)
 		_left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
 		expanded += 1

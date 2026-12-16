@@ -40,7 +40,7 @@ const RESTRUCT_TO_BP := 10000        # ... at the bank's debt stop: bonds writte
 const STOP_SLACK_BP := 10            # a refusal with debt within 0.1 point of the stop is "at the stop" (rounding)
 const WAGE_ROUNDS := 32              # bound on the withheld-tax rounds of a short public payroll (each pays its tax rate)
 const BOND_NEWS_BP := 100            # a quarter's net borrowing (or repaying) of >= 1 % of GDP is news when it turns
-const LAND_VALUE_DAYS := 60          # land value of a level-1 site = 60 days of the labour wage (x DE.LEVEL_MULT)
+const LAND_VALUE_DAYS := 60          # land value of a level-1 site = 60 days of the labour wage (x firms.mult_bp)
 const LAND_STAGGER := 3              # land tax billed to a third of the firms each day (3 days' worth at once)
 const SLICE_H := 23                  # hour() slices: land tax and state office in hours 0..22, what is left at day end
 const STATE_BAND_BP := 1000          # the state office sells only stock above reserve + 10 % (no churn)
@@ -887,16 +887,15 @@ func _land_tax(e, d: int, sk: int) -> void:
 	var fi = e.firms
 	var led = e.ledger
 	var w: int = e.labor.wage(0)
-	var bill := PackedInt64Array()               # per level: one site's bill (same for every firm of that level)
-	for lv in DE.LEVEL_MULT.size():
-		bill.append(F.mulbp(LAND_VALUE_DAYS * w * int(DE.LEVEL_MULT[lv]), tax[3]) * LAND_STAGGER / DE.YEAR_DAYS)
+	var bill1: int = F.mulbp(LAND_VALUE_DAYS * w, tax[3]) * LAND_STAGGER   # one level-1 site's bill x YEAR_DAYS
+	var fk: PackedInt64Array = fi.kind
 	var sta: PackedInt64Array = fi.status
 	var lva: PackedInt64Array = fi.level
 	for fid in range(sk, int(fi.n), DE.HOURS_PER_DAY):
 		var st: int = sta[fid]
 		if st != DE.FS_ACTIVE and st != DE.FS_MOTHBALL and st != DE.FS_DISTRESS:
 			continue
-		var amt: int = bill[clampi(int(lva[fid]), 1, bill.size()) - 1]
+		var amt: int = bill1 * fi.mult_bp(int(fk[fid]), int(lva[fid])) / DE.BP / DE.YEAR_DAYS
 		if amt > 0:
 			led.pay_upto(DE.ACC_FIRM + fid, DE.ACC_GOV, amt, DE.Tag.TAX_LAND, DE.Cause.TAX)
 
@@ -1294,9 +1293,9 @@ func _row_jobs(row: Array) -> int:
 ## Highest level whose staffing the building's jobs reach (level 1 at least).
 func _level_for(si: int, jobs: int) -> int:
 	var lvl := 1
-	for l in DE.LEVEL_MULT.size():
-		if jobs >= int(DE.SECTORS[si].jobs) * int(DE.LEVEL_MULT[l]):
-			lvl = l + 1
+	for l in range(1, DE.level_max(si) + 1):
+		if jobs >= int(DE.SECTORS[si].jobs) * DE.level_mult_bp(si, l) / DE.BP:
+			lvl = l
 	return lvl
 
 func _fmt(mills: int) -> String:

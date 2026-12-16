@@ -26,7 +26,7 @@ func _run_day(e, host) -> void:
 		e.hour(host)
 
 func test_freight_market_tables_and_refusals(t) -> void:
-	t.check(DE.G == 22 and DE.FREIGHT == 21 and DE.GOOD_IDS[DE.FREIGHT] == "freight", "freight is the 22nd good")
+	t.check(DE.G_V2 == 22 and DE.G >= DE.G_V2 and DE.FREIGHT == 21 and DE.GOOD_IDS[DE.FREIGHT] == "freight", "freight is the 22nd good")
 	t.check(DE.GOOD_IDS[DE.G_V1 - 1] == "leisure" and DE.GOOD_IDS[DE.G_V1 - 2] == "retail", "appended after retail and leisure")
 	t.check(DE.GOOD_SERVICE[DE.FREIGHT] and int(DE.GOOD_CHAIN[DE.FREIGHT]) == 3, "freight is a service (cannot be stored)")
 	t.check(DE.FREIGHT_SLOT == 20, "a slot is 20 crates")

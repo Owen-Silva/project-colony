@@ -32,6 +32,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-br
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
+const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -537,7 +538,7 @@ func housing_capacity() -> int:
 	return n
 
 static func is_housing_kind(kind: String) -> bool:
-	return Defs.bdef(kind).has("beds")
+	return Defs.bdef(kind).has("beds") or Levels.family(kind) == "homes"   # LV-C: the level row (homes family)
 
 ## Meals the stored food would feed (bread 3, meat 2, plain food 1), plus the meal in hand.
 func food_meals() -> int:
@@ -1690,8 +1691,8 @@ func deconstruct(id: int) -> String:
 
 func set_workers(id: int, n: int) -> void:
 	var b = building(id)
-	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0):
-		return                   # citizens: a family's building is staffed by the family
+	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0) or b.has("eo"):
+		return                   # citizens: a family's building is staffed by the family; LV-C: a firm's by the economy
 	var want := clampi(n, 0, int(Levels.row(b).cap))   # LV-B2: a level's workers
 	while b.workers < want:
 		var pick = null
@@ -4207,6 +4208,202 @@ func econ_add(r: int, n: int) -> int:
 	if r < 0 or r >= stock.size() or n <= 0:
 		return 0
 	return deposit(r, n)
+
+# --- v0.2.4 LV-C: building levels after the charter (ECON_CONTRACT 3.2 level hooks) --------------------------------
+# An econ building carries "eo" (the econ owner account; "own" stays the citizens household), "eup" while its firm's
+# expansion is under way (the econ's own scaffolding: never "up", which colonists would haul for and `_upg` would
+# rebuild on load), and "ab" / "abandoned" once its firm closed or its homes stood empty. All saved with the building.
+
+## Highest level of the Levels kind `kind` research allows now (0: even L1 is locked; a kind with no ladder: 1).
+func econ_level_max(kind: String) -> int:
+	if not Levels.has_levels(kind):
+		return 1
+	var best := 0
+	for l in range(maxi(1, Levels.min_level(kind)), Levels.max_level(kind) + 1):
+		if Levels.level_unlocked(self, kind, l) != "":
+			break
+		best = l
+	return best
+
+## The building on econ cell `cell` (the cell itself, or a lot's centre tile: an L1 2x2 sits in a lot corner), or null.
+func econ_building_at(cell: int):
+	if cell < 0:
+		return null
+	var id := int(world.blocked.get(cell, 0))
+	if id == 0:
+		var p := Defs.key_tile(cell)
+		id = int(world.blocked.get(Defs.tkey(p.x + 1, p.y + 1), 0))
+	return building(id) if id > 0 else null
+
+## LevelsGrowth.desirability of the building on `cell`, or lot_desirability for an empty lot (a `kind` at `lv`).
+func econ_desirability(cell: int, kind: String = "house", lv: int = 1) -> Dictionary:
+	var b = econ_building_at(cell)
+	if b != null:
+		return LevelsGrowth.desirability(self, b)
+	var p := Defs.key_tile(cell)
+	return LevelsGrowth.lot_desirability(self, p.x, p.y, kind, lv)
+
+## A founding project finished on `cell` (a lot NW tile or a plain tile): a real, finished building of Levels kind
+## `kind` at level `lvl`, owned by econ account `owner_acct`. The L1 footprint goes in the lot's first corner with a road
+## beside it (else the first that fits); L2+ fills the 3x3 lot. A vacant asset already standing there is re-let instead
+## (ab goes, the owner changes). Returns the building id (0: no such map kind, or nowhere to put it).
+func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
+	if cell < 0:
+		return 0
+	var old = econ_building_at(cell)
+	if old != null and old.has("eo"):
+		old.eo = owner_acct
+		old.erase("ab")
+		old.erase("abandoned")
+		_beds_tick = -1
+		_event("The empty %s has new owners." % Levels.level_name(String(old.kind), Levels.lv(old)).to_lower())
+		return int(old.id)
+	var fam := Levels.family(kind)
+	var top := clampi(lvl, Levels.min_level(kind), maxi(1, Levels.max_level(kind))) if fam != "" else 1
+	var base := kind
+	var fk := Levels._family_kind(fam, mini(top, 1))
+	if fk != "":
+		base = fk
+	if Defs.bdef(base).is_empty():
+		return 0
+	var p := Defs.key_tile(cell)
+	var s: Vector2i = def(base).size
+	var id := 0
+	var spots: Array = []
+	for o: Vector2i in [Vector2i(0, 0), Vector2i(3 - s.x, 0), Vector2i(0, 3 - s.y), Vector2i(3 - s.x, 3 - s.y)]:
+		if o.x >= 0 and o.y >= 0 and not spots.has(o):
+			spots.append(o)
+	var pick := Vector2i(-1, -1)
+	for road in [true, false]:
+		for o: Vector2i in spots:
+			var x := p.x + o.x
+			var y := p.y + o.y
+			if placement_error(base, x, y) != "":
+				continue
+			if road and not LevelsGrowth._ring_has_road(self, x, y, s.x, s.y):
+				continue
+			pick = Vector2i(x, y)
+			break
+		if pick.x >= 0:
+			break
+	if pick.x < 0:
+		return 0
+	# place_checked without its crate path search (the economy's builders put it up, not colonists).
+	var b := _new_building(base, pick.x, pick.y)
+	for t in footprint(b):
+		var tp := Defs.key_tile(t)
+		world.set_tile(tp.x, tp.y, T.DIRT)
+		if reserved.has(t):
+			_drop_task_on_tile(t)
+	_add_building(b)
+	ground.displace(self, footprint(b))
+	Industry.on_place(self, b)
+	id = int(b.id)
+	b.eo = owner_acct
+	b.progress = Defs.build_of(b) * 100
+	b.done = true
+	if top > 1 and fam != "":
+		_econ_level(b, top, Vector2i(p.x, p.y))
+	_beds_tick = -1
+	_cap_memo = -1
+	_ss_memo = -1
+	return id
+
+## Set b to level `to` (family kind or b.lv), growing its lot first when the size changes (at `at` if that fits, else
+## Levels.grow_anchor). False when there is no room to grow (nothing changed).
+func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> bool:
+	var kind := String(b.kind)
+	var s := Levels.size(kind, to)
+	if s.x != int(b.w) or s.y != int(b.h):
+		var a := at
+		if a.x < 0 or Levels.grow_error(self, b, a.x, a.y, s) != "":
+			a = Levels.grow_anchor(self, b, to)
+		if a.x < 0:
+			return false
+		Levels._grow(self, b, a, s)
+		b.erase("up_from")
+	var fk := Levels._family_kind(Levels.family(kind), to)
+	if fk != "":
+		b.kind = fk
+		b.erase("lv")
+	else:
+		b.lv = to
+	b.progress = Defs.build_of(b) * 100
+	_beds_tick = -1
+	_cap_memo = -1
+	_ss_memo = -1
+	if String(b.kind) != kind and cit != null:
+		cit.on_building_rekind(int(b.id))
+	return true
+
+## An econ expansion of the building on `cell` to level `to` was posted: scaffolding ("eup") goes up.
+func econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void:
+	var b = econ_building_at(cell)
+	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
+		return
+	b.eup = to
+	if owner_acct > 0:
+		b.eo = owner_acct
+
+## The expansion on `cell` ended: done -> the building is its new level (the lot grows if it must); else it stays.
+func econ_upgrade_end(cell: int, done: bool) -> void:
+	var b = econ_building_at(cell)
+	if b == null or not b.has("eup"):
+		return
+	var to := int(b.eup)
+	b.erase("eup")
+	if not done:
+		return
+	var kind := String(b.kind)
+	var at := Levels.lv(b)
+	if _econ_level(b, to):
+		var bd := Levels.beds(String(b.kind), to)
+		_event("The %s is now a %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.level_name(String(b.kind), to).to_lower(),
+			"" if bd <= 0 else " (%d beds)" % bd])
+
+## The firm on `cell` closed or its homes stood empty: the building goes dark (no workers), the lot stays claimed.
+func econ_abandon(cell: int, _cause: int) -> void:
+	var b = econ_building_at(cell)
+	if b == null:
+		return
+	b.ab = tick / Defs.DAY_TICKS
+	b.abandoned = true
+	b.erase("eup")
+	if int(b.workers) > 0:
+		for a in agents:
+			if int(a.b) == int(b.id):
+				a.b = 0
+		b.workers = 0
+	_beds_tick = -1
+	_event("The %s stands empty." % Levels.level_name(String(b.kind), Levels.lv(b)).to_lower())
+
+## An abandoned building on `cell` decayed: pulled down, no refund (no money moves).
+func econ_demolish(cell: int, _cause: int) -> void:
+	var b = econ_building_at(cell)
+	if b == null or not b.has("eo"):
+		return
+	var nm := Levels.level_name(String(b.kind), Levels.lv(b)).to_lower()
+	_remove_building(b)
+	_event("The empty %s was pulled down." % nm)
+
+## Beds of every finished, lived-in home (public and private, not abandoned) x ECON_SCALE.
+func econ_beds() -> int:
+	var n := 0
+	for b in buildings:
+		if b.done and not b.has("ab"):
+			n += int(Levels.row(b).get("beds", 0))
+	return n * ECON_SCALE
+
+## Lot test for zoning.pick_site: all nine tiles of the 3x3 lot at `cell` are open, unbuilt ground.
+func econ_lot_free(cell: int) -> bool:
+	var p := Defs.key_tile(cell)
+	for oy in 3:
+		for ox in 3:
+			var x := p.x + ox
+			var y := p.y + oy
+			if not Defs.is_passable(world.tile(x, y)) or world.blocked.has(Defs.tkey(x, y)):
+				return false
+	return true
 
 ## Canonical text of the state (sorted keys) for hashing.
 func canonical() -> String:
