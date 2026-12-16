@@ -70,7 +70,7 @@ func charter_pre() -> void:
 			working += 1
 	pre = {"goods": goods, "stock": Array(c.stock).duplicate(), "pop": c.population(), "working": working,
 		"households": (x.get("households", []) as Array).size(), "pub": Array(x.get("public_stock", [])),
-		"game_min": qa.game_min()}
+		"game_min": qa.game_min(), "tick": int(_main().sim.tick)}
 	var gl := []
 	for r in Defs.RES_COUNT:
 		if goods[r] > 0:
@@ -121,7 +121,14 @@ func charter_post() -> void:
 	for r in mini(st0.size(), Defs.RES_COUNT):
 		if int(c.stock[r]) < int(st0[r]) - 2:
 			lost.append("%s %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r])])
-	check("charter_store_kept", lost.is_empty(), "the store keeps its goods across signing", "lost: %s" % [lost] if not lost.is_empty() else "kept")
+	var gained := []
+	for r in mini(st0.size(), Defs.RES_COUNT):
+		if int(c.stock[r]) > int(st0[r]) + 2:
+			gained.append("%s %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r])])
+	# The town keeps working between the snapshot and the signing tick (masons, builders): say how many ticks passed
+	# and what rose meanwhile, so a drop can be told from ordinary work.
+	check("charter_store_kept", lost.is_empty(), "the store keeps its goods across signing", "lost: %s over %d ticks (rose meanwhile: %s)" % [
+		lost, int(m.sim.tick) - int(pre.get("tick", -1)), gained] if not lost.is_empty() else "kept")
 	# 3 prices and wages
 	var zero := []
 	for g in DE.G:
