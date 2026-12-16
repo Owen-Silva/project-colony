@@ -15,6 +15,7 @@ const Defs = preload("res://sim/defs.gd")
 const Colony = preload("res://sim/colony.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")
 
+const CHUNK := 600
 const SETTLE_S := 0.6
 
 class Errs extends Logger:
@@ -245,6 +246,43 @@ func _run() -> void:
 func _finish() -> void:
 	print("FSINT SUMMARY pass=%d fail=%d errors=%d shots=%d" % [npass, nfail, errs.count, nshot])
 	quit(0 if nfail == 0 and errs.count == 0 else 1)
+
+## A tile for `kind` near `around` whose screen point is on screen and over no UI. mode "wall": a free wall tile (the
+## sim's own _wall_tile_why); "bld": a building footprint main.my_placement_error accepts. reach > 0: the clicked
+## (centre) tile stays within that many tiles of the hero. Returns [origin, screen point] or [] when none.
+func spot(kind: String, around: Vector2i, mode: String, reach := 0, skip: Array = []) -> Array:
+	var sz: Vector2i = Defs.bdef(kind).size if mode == "bld" else Vector2i(1, 1)
+	var half := Vector2i((sz.x - 1) / 2, (sz.y - 1) / 2)
+	var vr: Rect2 = root.get_visible_rect().grow(-70)
+	var dock_r := Rect2()
+	if main.build_mode != null and main.build_mode.active and main.build_mode.dock != null and main.build_mode.dock.visible:
+		dock_r = main.build_mode.dock.get_global_rect().grow(16)
+	var tries := 0
+	for off: Vector2i in Colony._rings(14):
+		var o := Vector2i(posmod(around.x + off.x, Defs.WORLD_W), around.y + off.y)
+		if o in skip:
+			continue
+		var ctr := Vector2i(posmod(o.x + half.x, Defs.WORLD_W), o.y + half.y)
+		if mode == "wall":
+			if s._wall_tile_why(c, o.x, o.y) != "" or c.is_road(o.x, o.y):
+				continue
+			if main.building_at(o) != 0:
+				continue
+		else:
+			if main.my_placement_error(kind, o.x, o.y) != "":
+				continue
+		if reach > 0 and Defs.tile_dist(main.my_hero_tile(), ctr) > reach:
+			continue
+		var sp: Vector2 = main.tile_to_screen(ctr) + Vector2(2, 2)
+		if not vr.has_point(sp) or (dock_r.size.x > 0 and dock_r.has_point(sp)):
+			continue
+		await _mm(sp)
+		tries += 1
+		if root.gui_get_hovered_control() == null:
+			return [o, sp]
+		if tries > 30:
+			break
+	return []
 
 func _slot_key(id: String) -> Key:
 	return (KEY_1 + int(main.menus.slot_of(id))) as Key
