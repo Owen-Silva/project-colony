@@ -197,7 +197,7 @@ func _scaffold_off(id: int, e: Dictionary) -> void:
 func _target_h(b: Dictionary, want: String) -> int:
 	if art.has(want):
 		return art.origin(want).y - 2
-	var cur := art.origin(String(view._bld[b.id].key)).y if view != null and view._bld.has(b.id) else 64
+	var cur: int = art.origin(String(view._bld[b.id].key)).y if view != null and view._bld.has(b.id) else 64
 	return maxi(cur + 18, 48)
 
 func _scaffold_step(b: Dictionary, e: Dictionary) -> void:
