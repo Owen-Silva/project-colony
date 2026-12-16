@@ -28,7 +28,8 @@ const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 const WorldSnap = preload("res://ui/helper/world_snapshot.gd")   # simp-c item 1: the helper's People
-const OwnMarksQA = preload("res://game/art/own_marks.gd")         # simp-c item 6: the store's public line
+const OwnMarksQA = preload("res://game/art/own_marks.gd")
+const OwnViewQA = preload("res://game/ownership_view.gd")         # simp-c item 6: the store's public line
 const BldgCrew = preload("res://ui/bldg_crew.gd")     # simp-b item 3: Add crew greyed with the sim's reason
 const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b item 4: the "Your first steps" card
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -340,13 +341,24 @@ func simp_c_rows() -> void:
 	var slot: int = main.menus.slot_of("people")
 	main.menu_bar.slot_pressed.emit(slot)           # what a click on the People slot sends
 	await settle()
+	# citizens on: slot 4 is the families list; its header carries the same number and its "Colony overview" button
+	# opens the Overview (ui/cit_ui.gd)
+	var ps = main.cit_ui.people if main.cit_ui != null else null
+	if ps != null and ps.is_open():
+		var hdr := String(ps.info.text)
+		check(hdr.begins_with("%d people in " % want), where, "People screen header (menu People)",
+			"'%d people in N families'" % want, "'%s'" % _short(hdr))
+		var why := press(ps.find_child("OpenOverview", true, false))
+		await settle()
+		if why != "":
+			row("FAIL", where, "Colony overview button", "clickable", why)
 	var ov = main.overview
 	var v = ov.values.get("People")
 	var vt := String(v.text) if v != null else "(no People row)"
 	check(ov.is_open() and vt == str(want) and not ov.values.has("Colonists"), where, "Overview People row (menu People)",
 		"'%d', no Colonists row" % want, "open=%s People '%s' Colonists row %s" % [str(ov.is_open()), vt,
 		str(ov.values.has("Colonists"))], await shot("people_overview"))
-	if ov.is_open():
+	if ov.is_open() or (ps != null and ps.is_open()):
 		main.menu_bar.slot_pressed.emit(slot)       # the same click again closes it
 		await settle()
 	var snap: String = WorldSnap.new().build(main)
@@ -361,8 +373,8 @@ func simp_c_rows() -> void:
 	var sb: Dictionary = {}
 	for b in s.colony.buildings:
 		if b is Dictionary and String(b.get("kind", "")) in ["storage", "warehouse", "crate"] and bool(b.get("done", true)):
-			sb = b
-			break
+			if sb.is_empty() or String(sb.kind) == "crate":
+				sb = b                                  # a real Storage / Warehouse beats the landing crate
 	if sb.is_empty():
 		row("SKIP", "storage", "click a Storage", "a finished store / crate", "none in world B")
 		return
@@ -371,9 +383,14 @@ func simp_c_rows() -> void:
 	var hud = main.hud_colony
 	var it := String(hud._info.text)
 	var crew_shown: bool = hud.crew != null and (hud.crew as Control).is_visible_in_tree()
-	check(it.begins_with(OwnMarksQA.PUBLIC_LINE_NO_JOBS) and not it.contains("works crew work here") and not crew_shown,
-		"storage", "click a %s" % String(sb.kind), "'%s', no crew line, no crew page" % OwnMarksQA.PUBLIC_LINE_NO_JOBS,
-		"'%s' crew page %s" % [_short(it.get_slice("\n", 0)), str(crew_shown)], await shot("storage_public_line"))
+	# jobs on: the panel carries jobs_lines, not the own line; the hover tooltip still leads with own_line
+	var jobs: bool = UiApi.jobs_on(s)
+	var ol: String = OwnViewQA.own_line(s, sb)
+	var lead_ok := true if jobs else it.begins_with(OwnMarksQA.PUBLIC_LINE_NO_JOBS)
+	check(lead_ok and ol == OwnMarksQA.PUBLIC_LINE_NO_JOBS and not it.contains("works crew work here") and not crew_shown,
+		"storage", "click a %s" % String(sb.kind), "own line '%s', no crew line, no crew page" % OwnMarksQA.PUBLIC_LINE_NO_JOBS,
+		"jobs=%s own '%s' panel '%s' crew page %s" % [str(jobs), ol, _short(it.get_slice("\n", 0)), str(crew_shown)],
+		await shot("storage_public_line"))
 	main.select_building(-1)
 	await settle()
 
