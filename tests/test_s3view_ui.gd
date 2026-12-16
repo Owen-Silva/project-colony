@@ -35,7 +35,10 @@ func _catch(node) -> Array:
 
 func test_s3view_tech_screen_builds_from_nodes(t) -> void:
 	var ts = TechScreen.new()
-	t.check(ts.cards.size() == Tech.NODES.size(), "a card per node: %d of %d" % [ts.cards.size(), Tech.NODES.size()])
+	var all: Array = Tech.NODES + Tech.TRANSPORT_NODES   # fs-fix-ui 13: tech.nodes() with jobs off
+	t.check(ts.cards.size() == all.size(), "a card per node: %d of %d" % [ts.cards.size(), all.size()])
+	for id in ["boatbuilding", "seafaring", "aviation"]:
+		t.check(ts.cards.has(id) and String(ts.cards[id].tooltip_text) != "", "fs-fix-ui 13: a %s card with its words" % id)
 	var seen := {}
 	for n in Tech.NODES:
 		t.check(ts.cards.has(n.id), "card for %s" % n.id)
