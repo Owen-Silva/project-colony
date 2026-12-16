@@ -70,7 +70,7 @@ const _HELP_TOP := "MOVE\n" \
 	+ "Z sleep  P pause  - / = speed\n" \
 	+ "BUILD\n" \
 	+ "E pick a building  Q empty hand\n" \
-	+ "Right click: place / open\n" \
+	+ "Left: place  Right: drop / open\n" \
 	+ "F / wheel: off-hand  Del: cancel\n" \
 	+ "MENUS\n" \
 	+ "1 Build  2 Command mode (V)\n" \
@@ -98,7 +98,7 @@ static func help_text(citizens: bool) -> String:
 ## button opens the full HELP_TEXT in place.
 const STARTER_TEXT := "WASD move  Ctrl sprint
 " 	+ "Left click (hold): gather, attack
-" 	+ "E Build, right click to place
+" 	+ "E Build, left click to place
 " 	+ "1-9 open the menus on the bar
 " 	+ "F4 ask the helper"
 const HELP_SECONDS := 45.0
@@ -226,10 +226,10 @@ func _ready() -> void:
 	banner_label.theme_type_variation = &"HudLabel"
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	# qa-1210: one click puts storage in hand (then right-click to place it), instead of only naming the keys.
+	# qa-1210: one click puts storage in hand (then left-click to place it), instead of only naming the keys.
 	banner_button = Button.new()
 	banner_button.text = "Place storage"
-	banner_button.tooltip_text = "Put a storage building in your hand, then right-click to place it"
+	banner_button.tooltip_text = "Put a storage building in your hand, then click to place it"
 	banner_button.focus_mode = Control.FOCUS_NONE
 	banner_button.theme_type_variation = &"GameButton"
 	GameTheme.set_font(banner_button, 1)
@@ -762,7 +762,7 @@ func banner_rect() -> Rect2:
 		return Rect2()
 	return Rect2(banner.global_position, banner.size.max(banner.get_combined_minimum_size()))
 
-## "Place storage": storage in hand (main.set_hand, the Build picker's own path), so a right-click places it. The
+## "Place storage": storage in hand (main.set_hand, the Build picker's own path), so a left click places it. The
 ## signal is for main to take over later; until something connects it, the parent (main) is called by duck typing.
 func _on_place_storage() -> void:
 	place_storage_pressed.emit()
@@ -779,8 +779,8 @@ static func storage_full_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
 		return ("STORAGE FULL (%d/%d, the last %d kept for food): gathering and production of everything but food"
-			+ " have stopped.\nBuild more storage (1 or E: Build, right-click to place).") % [c.stock_total(), c.capacity(), kept]
-	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, right-click to place)." % [c.stock_total(), c.capacity()]
+			+ " have stopped.\nBuild more storage (1 or E: Build, then click to place).") % [c.stock_total(), c.capacity(), kept]
+	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, then click to place)." % [c.stock_total(), c.capacity()]
 
 ## Lane v023-phonebanner: does `text` (the full banner text) fit the window on its own lines, unwrapped, inside the
 ## window margins? No (393 / 320 wide at ui scale 1): the banner takes storage_short_text. Desktop sizes always fit.

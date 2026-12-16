@@ -1038,8 +1038,9 @@ func _wp_px() -> int:
 
 ## Id of the visible (not hidden) waypoint whose pin is under screen point sp (the pin's rect grown
 ## WP_HIT_GROW px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
-## Lane late-clarity (QA F10): while a building is in hand (ghost set) the right click also means "place
-## here", so only a drawn pixel of the pin counts (no grow, not its clear corners): at 3 px a tile the grown
+## Lane late-clarity (QA F10): while a building is in hand (ghost set) only a drawn pixel of the pin counts. Since
+## simp-a (one place rule) main drops the hand on a right click before it asks here, and places with a left click,
+## so this is a second guard: only a drawn pixel of the pin counts (no grow, not its clear corners): at 3 px a tile the grown
 ## rect took a click 2 tiles from the pin and opened its editor instead of placing. Editing stays: right-click
 ## the pin itself (in hand or not), anywhere on the grown rect with nothing in hand, or the waypoint list's pencil.
 const WP_HIT_GROW := 3.0
@@ -1788,8 +1789,8 @@ const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
 ## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
 ## The map's key list (MapKeys card): key, action.
-const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "open building"],
-	["Right-click", "place / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
+const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "place / open"],
+	["Right-click", "drop / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
 	["P", "power overlay"], ["M, Esc", "close the map"], SQUAD_NOTE]
 ## v021-simp-names: the squad order letters (G move, F attack, E scout, B block, H hold, X home) only work here, with
 ## the map open (in the world view the same keys are E build, G economy, F off-hand...). Last row of both cards.

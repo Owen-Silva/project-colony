@@ -333,18 +333,18 @@ func scene_test_hero_hand_still_places_and_e_picker(t) -> void:
 	m.mouse_override = m.tile_to_screen(p)
 	m._process(0.0)
 	t.check(m.ghost_ok, "no hero-hand ghost within reach")
-	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
-	m._input(_mouse(MOUSE_BUTTON_RIGHT, false, m.mouse_override))
+	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.mouse_override))
+	m._input(_mouse(MOUSE_BUTTON_LEFT, false, m.mouse_override))
 	var q := _queued(m, "place")
-	t.check(q.size() == 1 and Vector2i(int(q[0].x), int(q[0].y)) == p, "the hero's right-click did not place within reach: %s" % [q])
+	t.check(q.size() == 1 and Vector2i(int(q[0].x), int(q[0].y)) == p, "the hero's left-click did not place within reach: %s" % [q])
 	# Out of the hero's reach nothing is placed by hand (Build mode is the way there).
 	var far := _spot(m, "campfire", m.PLACE_REACH + 3, m.PLACE_REACH + 6)
 	if far.x >= 0:
 		var sp: Vector2 = m.tile_to_screen(far)
 		m.mouse_override = sp
 		m._process(0.0)
-		m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, sp))
-		m._input(_mouse(MOUSE_BUTTON_RIGHT, false, sp))
+		m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, sp))
+		m._input(_mouse(MOUSE_BUTTON_LEFT, false, sp))
 		t.check(_queued(m, "place").size() == 1, "the hero placed beyond reach")
 	# E over Build mode opens the full picker on top; a pick closes it and the mode stays.
 	_tap(m, KEY_1)

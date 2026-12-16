@@ -1041,10 +1041,10 @@ func _place(kind: String, x: int, y: int) -> bool:
 	if qa.ui_at(pos) != null:
 		_anomaly("place", "placement point %s for %s is still under the HUD (%s)" % [pos, kind, qa.ui_at(pos).name], "MED")
 	var n0: int = s.colony.buildings.size()
-	await qa.click(pos, MOUSE_BUTTON_RIGHT)
+	await qa.click(pos)   # simp-a: one place rule, left click places (world view and map alike)
 	var ok: bool = await qa.until(func(): return _building_at_xy(kind, x, y) != null, 2.0)
 	if not ok:
-		await _shot_anomaly("place", "right click%s placed nothing: %s at %s ghost_ok=%s err='%s' buildings %d->%d" % [
+		await _shot_anomaly("place", "left click%s placed nothing: %s at %s ghost_ok=%s err='%s' buildings %d->%d" % [
 			" on the map" if via_map else "", kind, target, main.ghost_ok, s.placement_error(kind, x, y), n0, s.colony.buildings.size()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
@@ -1104,6 +1104,8 @@ func _use(id: int, opened: Callable, what: String) -> bool:
 	var b = main.sim.colony.building(id)
 	if b == null:
 		return false
+	if main.build_kind != "":   # simp-a: with a building in hand a left click places and a right click drops it
+		await qa.tap(KEY_Q)
 	if not await _approach(Vector2i(int(b.x), int(b.y)), main.PLACE_REACH - 3, what):
 		if what == "deposit":
 			return false
@@ -2207,19 +2209,19 @@ func _tour_road() -> void:
 	await qa.point(sa)
 	await qa.frames(3)
 	var err0: String = main.road_error(first)
-	await qa.drag(sa, main.tile_to_screen(last), MOUSE_BUTTON_RIGHT, 12)
+	await qa.drag(sa, main.tile_to_screen(last), MOUSE_BUTTON_LEFT, 12)
 	await qa.until(func(): return c.roads.size() >= n0 + run.size(), 2.0)
 	var laid := 0
 	for t in run:
 		if c.is_road(int(t.x), int(t.y)):
 			laid += 1
-	await _tres("road", _pf(laid == run.size()), "road tool + right drag %s..%s: all %d tiles paved" % [first, last, run.size()],
+	await _tres("road", _pf(laid == run.size()), "road tool + left drag %s..%s: all %d tiles paved" % [first, last, run.size()],
 		"paved %d (roads %d -> %d, stone+cut %d -> %d, ghost %s, road_error at the start '%s')" % [laid, n0, c.roads.size(), st0,
 		int(c.stock[R.STONE]) + int(c.stock[R.CUT_STONE]), main.ghost_tile, err0], "HIGH")
 	if c.is_road(last.x, last.y):
-		await qa.click(main.tile_to_screen(last))
+		await qa.click(main.tile_to_screen(last), MOUSE_BUTTON_RIGHT)
 		var gone: bool = await qa.until(func(): return not c.is_road(last.x, last.y), 1.5)
-		await _tres("road_remove", _pf(gone), "left click on a road with the road tool takes it up", "road at %s still there: %s" % [last, c.is_road(last.x, last.y)])
+		await _tres("road_remove", _pf(gone), "right click on a road with the road tool takes it up", "road at %s still there: %s" % [last, c.is_road(last.x, last.y)])
 	await qa.tap(KEY_Q)
 	if not await qa.until(func(): return main.build_kind == "", 1.0):
 		_anomaly("hand", "Q did not empty the hand after the road (%s)" % main.build_kind, "MED")
