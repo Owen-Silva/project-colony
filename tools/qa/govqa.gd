@@ -1242,10 +1242,18 @@ func e_overview() -> void:
 		match k:
 			"treasury", "gdp", "debt": want = EUI.money_short(snap, raw)
 			"unemp", "infl", "rate": want = EUI.pct(raw if k != "rate" else int((snap.get("bank", {}) as Dictionary).get("rate_bp", raw)))
-			"pop": want = EUI.num(raw)
+			"pop": want = EUI.num(EUI.people_count(main.econ_screen.source.sim))   # simp-a 6: the top bar's count
 			"wage": want = EUI.money(snap, pgo.avg_wage(snap))
-		check(shown == want, "econ overview", String(pl[1]), "tile = sim %s (%s)" % [pl[2], want], "'%s' sub '%s' chg '%s'" % [
-			shown, String(p.sub.text), String(p.chg.text)])
+		check(shown == want, "econ overview", String(pl[1]), "tile = %s (%s)" % ["the top bar's people" if k == "pop" else
+			"sim " + String(pl[2]), want], "'%s' sub '%s' chg '%s'" % [shown, String(p.sub.text), String(p.chg.text)])
+		if k == "pop":
+			# simp-a 6: the top bar's line shows the same number; the economy's citizens (sim pop) are in the hover
+			var bar := String(main.hud_colony.res_label.text)
+			var tip := String((p.pc as Control).tooltip_text)
+			check(bar.begins_with("People %s " % want.replace(",", "")) or bar.begins_with("People %s " % want), "econ overview",
+				"People = top bar", "top bar reads 'People %s'" % want, "'%s'" % _short(bar))
+			check(tip.contains("%s citizens" % EUI.num(raw)), "econ overview", "People hover", "names the sim's %s citizens" %
+				EUI.num(raw), "'%s'" % _short(tip))
 	# Public debt 0.00 with cash in the treasury must say why
 	var dp: Dictionary = pgo.plaques.get("debt", {})
 	if not dp.is_empty():
