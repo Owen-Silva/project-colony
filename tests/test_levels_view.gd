@@ -286,7 +286,13 @@ func test_levels_view_dock_level_picker(t) -> void:
 		t.check(dock.family_shown(fam) == want and shown == 1 and (dock.rows[want] as Control).visible,
 			"%s: one row, the highest unlocked level (%s, shown %s)" % [fam, want, dock.family_shown(fam)])
 	var house_chips: Array = dock._chips[dock.family_shown("homes")]
-	t.check(house_chips.size() == 3, "homes strip: 3 chips")
+	t.check(house_chips.size() == 8, "homes strip: 8 chips (L0-L7): %d" % house_chips.size())
+	t.check(BuildDock.level_chips("homes").slice(0, 3) == BuildDock.place_levels("homes") and BuildDock.level_chips("homes")[3] == ["stone_house", 3],
+		"homes chips: the kinds, then the stone house L3+ (%s)" % [BuildDock.level_chips("homes")])
+	t.check(BuildDock.level_chips("woodcutter") == [["woodcutter", 1], ["woodcutter", 2], ["woodcutter", 3], ["woodcutter", 4]],
+		"woodcutter chips L1-L4 (%s)" % [BuildDock.level_chips("woodcutter")])
+	t.check(dock._chips.has("woodcutter") and dock._chips["woodcutter"].size() == 4, "the woodcutter row has a level strip")
+	t.check(dock._chip_lock.has("stone_house:3"), "L3 homes greyed before brickmaking")
 	(house_chips[0][0] as Button).pressed.emit()          # the real chip: Level 0
 	t.check(dock.family_shown("homes") == "shelter" and (dock.rows["shelter"] as Control).visible
 		and not (dock.rows["house"] as Control).visible, "chip 0: the Shelter row")
@@ -299,5 +305,15 @@ func test_levels_view_dock_level_picker(t) -> void:
 	s.colony.tech.unlock_all(true)
 	dock.refresh(s)
 	t.check(dock.family_shown("homes") == "shelter", "a chosen level stays after research")
+	t.check(not dock._chip_lock.has("stone_house:3"), "L3 homes open after research")
+	got.clear()
+	for ch in dock._chips["stone_house"]:
+		if int(ch[2]) == 4:
+			(ch[0] as Button).pressed.emit()                 # the real chip: Level 4
+	t.check(got == ["stone_house"] and dock.level_of_pick("stone_house") == 4, "chip 4 holds the stone house at L4: %s %d" % [got, dock.level_of_pick("stone_house")])
+	t.check(String(dock._names["stone_house"].text).find("(L4)") >= 0, "the row names the level: %s" % dock._names["stone_house"].text)
+	t.check(String(dock._cost_text["stone_house"]) == Contract.cost_text(Levels.cost("stone_house", 4)), "the row costs C(4): %s" % dock._cost_text["stone_house"])
+	var wl := dock.level_of_pick("woodcutter")
+	t.check(wl == 4, "woodcutter defaults to its highest unlocked level (L4 after research): %d" % wl)
 	t.root.remove_child(dock)
 	dock.free()

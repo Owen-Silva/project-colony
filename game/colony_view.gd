@@ -28,6 +28,8 @@ const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 trans
 const HeroPredict = preload("res://game/hero_predict.gd")   # lane v021-mp-lag: MY hero drawn ahead of the input delay
 const Lockstep = preload("res://net/lockstep.gd")
 const Tech = preload("res://sim/tech.gd")   # v023-art-civ: the town's homes + public buildings age with the era
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: the ghost of a building held at a level
+const LevelsLadder = preload("res://game/art/levels_ladder.gd")
 const LevelsView = preload("res://game/levels_view.gd")   # v0.2.4 LV-E: level sprites, long shadows, scaffolds, tall fade
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -43,6 +45,7 @@ var cam_ux := 0.0                # camera centre x in unwrapped world px
 var alpha := 1.0                 # interpolation between the last two ticks
 var zoom := 2.0
 var ghost_kind := ""
+var ghost_lv := -1            # v0.2.4 wire: the level held (-1 = the kind's base): the ghost's lot and sprite
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
 ## v021-ownerflags (Owen 12-11: "i dont need to see whoe owns each building from here i should just see it if i press
@@ -1114,16 +1117,28 @@ func _draw() -> void:
 	if ghost_kind != "":
 		var d: Dictionary = Defs.bdef(ghost_kind)
 		var gp := _tile_pos(ghost_tile.x, ghost_tile.y)
-		var size := Vector2(d.size) * TPX
+		var gs: Vector2i = d.size if ghost_lv < 0 else Levels.size(ghost_kind, ghost_lv)
+		var size := Vector2(gs) * TPX
 		if d.has("radius"):
-			_draw_radius(ghost_tile, d.size, int(d.radius), Color(1, 1, 1, 0.35))
-		var name := Art.building_sprite(ghost_kind)
+			_draw_radius(ghost_tile, gs, int(d.radius), Color(1, 1, 1, 0.35))
+		var name := ghost_sprite(ghost_kind, ghost_lv)
 		if art.has(name):
 			var src: Rect2 = Rect2(art.regions[name])
 			var foot := gp + Vector2(size.x * 0.5, size.y - 1)
 			draw_texture_rect_region(art.atlas, Rect2(foot - Vector2(art.origin(name)), src.size), src, Color(1, 1, 1, 0.6))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4, 0.22) if ghost_ok else Color(1.0, 0.25, 0.2, 0.35))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4) if ghost_ok else Color(1.0, 0.3, 0.2), false, 2.0)
+
+## v0.2.4 wire: the sprite of `kind` held at level lv (-1 = its base): the level's art (LevelsLadder.sprite_name), or
+## the nearest lower level whose art is built (levels_view's atlas builds the rest lazily), never the L1 icon of a level.
+func ghost_sprite(kind: String, lv: int) -> String:
+	if not Levels.has_levels(kind):
+		return Art.building_sprite(kind)
+	var l := lv if lv >= 0 else Levels.base_level(kind)
+	var want := LevelsLadder.sprite_name(Levels.look({"kind": kind, "lv": l}), kind)
+	if want.begins_with("lv/") and not art.has(want) and levels_view != null and levels_view.atlas != null:
+		return levels_view.atlas.resolve(Levels.family(kind), l, kind)
+	return want
 
 ## One colony's building marks and its colonists' health bars.
 func _draw_colony_marks(c) -> void:

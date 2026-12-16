@@ -387,6 +387,8 @@ func scene_test_mine_spots_light_up(t) -> void:
 	_enter(m, t)
 	_pick_row(m, "mine")
 	t.check(m.build_kind == "mine", "the Mine row is locked after unlock_all")
+	m.build_mode.dock.choose_level("mine", "mine", 1)   # v0.2.4 wire: the strip starts on the highest unlocked level; this test is the L1 mine's
+	t.check(m.build_kind == "mine" and m.build_lv == -1, "the Mine's L1 chip holds the plain mine (lv %d)" % m.build_lv)
 	m.sim.explore.reveal_disc(m.sim.world, spot.x, spot.y, 8)   # lane world-fog: the Build camera stays over explored land
 	t.check(_pan_to(m, spot), "could not pan to the deposit")
 	_frames(m, 2)

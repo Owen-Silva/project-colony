@@ -92,3 +92,37 @@ func test_lvplace_overlap_uses_level_size(t) -> void:
 	t.check(s.placement_error("house", h.x + 12, h.y + 12) == "", "2x2 house fits beside it")
 	t.check(s.placement_error("stone_house", h.x + 12, h.y + 12, 3) == "overlaps a building",
 		"3x3 L3 overlaps it: '%s'" % s.placement_error("stone_house", h.x + 12, h.y + 12, 3))
+
+## The hand holds a level (the Build dock's strip sends it): set_hand normalises it through Levels.place_as, the
+## ghost's lot is the level's, a dock pick is remembered per kind, and try_place sends "lv" only above the base.
+func scene_test_lvplace_main_hand_level(t) -> void:
+	var BM = load("res://tests/test_build_mode.gd").new()
+	var m = BM._new_main(t)
+	m.sim.colony.tech.unlock_all(true)
+	m.set_hand("house", true, 4)
+	t.check(m.build_kind == "stone_house" and m.build_lv == 4, "house L4 in hand = stone house lv 4 (%s %d)" % [m.build_kind, m.build_lv])
+	t.check(m.hand_size() == Vector2i(3, 3), "L4 ghost lot 3x3 (%s)" % str(m.hand_size()))
+	m.set_hand("house", true, 2)
+	t.check(m.build_kind == "stone_house" and m.build_lv == -1, "house L2 = stone house, no lv (%s %d)" % [m.build_kind, m.build_lv])
+	m.set_hand("woodcutter", true, 3)
+	m.set_hand("")
+	m.set_hand("woodcutter")
+	t.check(m.build_kind == "woodcutter" and m.build_lv == 3, "the dock's level stays for the kind (%d)" % m.build_lv)
+	t.check(m.hand_size() == Vector2i(3, 3), "woodcutter L3 lot 3x3")
+	var h := Vector2i(m.sim.hero_x, m.sim.hero_y)
+	var spot := Vector2i(-1, -1)
+	for r in range(2, 7):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if spot.x < 0 and m.my_placement_error("woodcutter", h.x + dx, h.y + dy, 3) == "":
+					spot = Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+	t.check(spot.x >= 0, "a free 3x3 spot near the hero")
+	if spot.x >= 0:
+		m.ghost_tile = spot
+		var n0: int = m.sim.pending_count()
+		t.check(m.try_place(), "try_place at L3")
+		var cmd: Dictionary = m.sim._queue.back() if m.sim.pending_count() > n0 else {}
+		t.check(String(cmd.get("kind", "")) == "woodcutter" and int(cmd.get("lv", -1)) == 3, "the place command carries lv 3: %s" % str(cmd))
+	m.set_hand("woodcutter", true, -1)
+	t.check(m.build_lv == -1 and m.hand_size() == Defs.bdef("woodcutter").size, "back to the base level: its own lot")
+	m.queue_free()

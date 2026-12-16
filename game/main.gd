@@ -4,6 +4,7 @@ extends Node
 ## Controls are Minecraft-like (DESIGN "Minecraft-style controls"); the HUD look is our own.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: placing at a level (the hand's level, ghost size, tip)
 const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -123,6 +124,8 @@ var bridge_layer               # v0.2.2: bridges drawn under the shadows / y-sor
 var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
 var build_kind := ""          # the building in hand ("" = empty hand); picked in Build (1 / E)
+var build_lv := -1            # v0.2.4 wire (doc 3.9): its level (-1 = the kind's own base level: place sends no "lv")
+var _hand_lv := {}            # kind -> the level last picked for it on the Build dock's level strip
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
 var selected_id := 0
@@ -1283,13 +1286,24 @@ func _more_action(a: String) -> void:
 ## Hold `kind` ("" = empty hand). Lane qol (off-hand, Minecraft-like): remember = a pick (Build picker, a new
 ## building): the building held before goes to the one off-hand slot (`recent`); the wheel / F / a click on the slot
 ## swap hand and off-hand instead (swap_hand). Holding a building leaves command mode (lane orders: right-click places).
-func set_hand(kind: String, remember := true) -> void:
+## lv (v0.2.4 wire): the level to hold it at (the Build dock's level strip); -1 = the kind's base, -2 = the level last
+## picked for that kind (its base when none). Normalised by Levels.place_as (house L2 = the Stone house, no "lv").
+func set_hand(kind: String, remember := true, lv := -2) -> void:
 	if Contract.is_defence(kind):        # lane v021-simp-build: a Defence pick (Build dock / E picker) is never held; it
 		_army_ui_place(kind)             # starts the Army -> Defences placement tool (same commands, lockstep-safe)
 		return
 	var prev := build_kind
 	build_kind = kind if Contract.is_buildable(kind) else ""
+	build_lv = -1
 	if build_kind != "":
+		var want: int = lv if lv != -2 else int(_hand_lv.get(build_kind, -1))
+		if want >= 0:
+			var pa := Levels.place_as(build_kind, want)
+			if pa.size() == 2 and Contract.is_buildable(String(pa[0])):
+				build_kind = String(pa[0])
+				build_lv = int(pa[1])
+		if lv != -2:
+			_hand_lv[build_kind] = build_lv
 		if remember and prev != "" and prev != build_kind:
 			recent = [prev]
 		if selection != null:
@@ -1744,8 +1758,14 @@ func my_hero_tile() -> Vector2i:
 func my_hero_step(t: Vector2i, dig: bool = false) -> String:
 	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
-func my_placement_error(kind: String, x: int, y: int) -> String:
-	return sim.placement_error(kind, x, y) if me == 0 else sim.placement_error_for(kind, x, y, me)
+func my_placement_error(kind: String, x: int, y: int, lv := -1) -> String:
+	return sim.placement_error(kind, x, y, lv) if me == 0 else sim.placement_error_for(kind, x, y, me, lv)
+
+## v0.2.4 wire: the footprint of the building in hand (its level's lot: 3x3 from L2).
+func hand_size() -> Vector2i:
+	if build_lv >= 0:
+		return Levels.size(build_kind, build_lv)
+	return Defs.bdef(build_kind).size
 
 ## mp (lane lockstep): a multiplayer world: never touch the sim's state here (every machine must keep the same).
 ## keep (MP-VIEW): a re-attach after a join (the session's attached(s, false)): every machine re-loaded the same world
@@ -2227,7 +2247,7 @@ func _hold_place() -> void:
 		return
 	if not ghost_ok:
 		return
-	var s: Vector2i = Defs.bdef(build_kind).size
+	var s: Vector2i = hand_size()
 	if absi(Defs.wrap_dx(ghost_tile.x, _last_place.x)) < s.x and absi(ghost_tile.y - _last_place.y) < s.y:
 		return
 	try_place()
@@ -2259,12 +2279,12 @@ func try_place() -> bool:
 		hud.toast("Zoom the map in to place buildings")
 		ui_sound("ui_deny")
 		return false
-	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y)
+	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y, build_lv)
 	if err != "":
 		hud.toast("Can't build here: " + err)
 		ui_sound("ui_deny")
 		return false
-	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
+	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y, build_lv))   # lv -1 = no "lv" key (as before)
 	_last_place = ghost_tile
 	ui_sound("ui_place")
 	return true
@@ -2302,7 +2322,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		_update_road_ghost(mp)
 		return
 	var bd: Dictionary = Defs.bdef(build_kind)
-	var size: Vector2i = bd.size
+	var size: Vector2i = hand_size()
 	var fx: float
 	var fy: float
 	if map_view.visible:
@@ -2315,16 +2335,19 @@ func _update_ghost_at(mp: Vector2) -> void:
 		fy = w[1] / Defs.TILE_PX
 	# Footprint centred on the cursor.
 	ghost_tile = Vector2i(posmod(floori(fx - (size.x - 1) * 0.5), Defs.WORLD_W), floori(fy - (size.y - 1) * 0.5))
-	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y)
+	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y, build_lv)
 	if map_view.visible and err == "" and not map_view.can_place():
 		err = "zoom the map in to place"
 	ghost_ok = err == ""
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
 	colony_view.ghost_kind = build_kind
+	colony_view.ghost_lv = build_lv
 	colony_view.ghost_tile = ghost_tile
 	colony_view.ghost_ok = ghost_ok
 	var text := "%s: %s" % [bd.name, ColonyHud.cost_text(bd.cost)]
+	if build_lv >= 0:
+		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
 	if err != "":
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok)
