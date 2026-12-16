@@ -678,7 +678,7 @@ func _tag_wp_boxes(view: Vector2) -> Array:
 	var fs := PixelFont.size_for(GameTheme.ui_scale, 1)
 	var font := PixelFont.get_font_outlined()
 	var ps := WaypointMarkers.pin_scale()
-	var ht: Vector2 = main.render_px / float(Defs.TILE_PX)
+	var ht: Vector2 = WaypointMarkers.view_px(main) / float(Defs.TILE_PX)   # lane fs-int (e): the camera, as the markers
 	var ppt := float(Defs.TILE_PX) * float(main.zoom)
 	var mid := view * 0.5
 	for wp in ex.waypoints:

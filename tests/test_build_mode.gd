@@ -639,3 +639,42 @@ func scene_test_placed_note_not_red_until_new_tile(t) -> void:
 	else:
 		t.check(false, "no second campfire spot to move to")
 	m.queue_free()
+
+## Lane fs-int (e): Build mode's free camera pans off the hero; the waypoint pins (Home, Last knocked out) must
+## follow the view, not stay hero-relative (play s23: the outpost spot 60 tiles south showed "Home" over empty land,
+## so the town looked gone). The distance under a pin stays the hero's walk.
+func scene_test_waypoint_pins_follow_the_build_camera(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	var ex = m.wp_markers._ex(s)
+	t.check(ex != null and not ex.waypoints.is_empty(), "no waypoints (the Home marker) in a new game")
+	if ex == null or ex.waypoints.is_empty():
+		m.queue_free()
+		return
+	var wp: Dictionary = ex.waypoints[0]
+	_enter(m, t)
+	m._input(_key(KEY_S))
+	_frames(m, 50)
+	m._input(_key(KEY_S, false))
+	_frames(m, 10)
+	var hero_local: Vector2 = m.render_px - Vector2(m.chunks.origin_x, m.chunks.origin_y)
+	var off: float = m.camera.position.distance_to(hero_local)
+	t.check(off > 4.0 * Defs.TILE_PX, "the camera never left the hero (%.1f px)" % off)
+	var mk = m.wp_markers
+	var cam: Vector2 = mk.view_px(m)
+	t.check(cam.distance_to(m.camera.position + Vector2(m.chunks.origin_x, m.chunks.origin_y)) < 0.01, "view_px is not the camera")
+	mk._process(DT)
+	var view: Vector2 = m.get_viewport().get_visible_rect().size
+	var ppt: float = Defs.TILE_PX * float(m.zoom)
+	var lay: Dictionary = mk.layout_in(view * 0.5, mk._k_cam / float(Defs.TILE_PX), wp, ppt, Rect2(Vector2(-1e6, -1e6), Vector2(2e6, 2e6)))
+	var want: Vector2 = m.tile_to_screen(Vector2i(int(wp.x), int(wp.y)))
+	t.check(lay.pos.distance_to(want) < 1.0, "pin at %s, its tile is drawn at %s (camera %.0f px off the hero)" % [lay.pos, want, off])
+	var r0: int = mk.requests
+	m._input(_key(KEY_W))
+	_frames(m, 8)
+	m._input(_key(KEY_W, false))
+	mk._process(DT)
+	t.check(mk.requests > r0, "panning the camera did not redraw the pins")
+	t.check(h == s.hero_tile(), "the hero moved while the camera panned")
+	m.queue_free()

@@ -37,6 +37,7 @@ static var _pins := {}        # colour index -> ImageTexture
 
 # Last drawn state (redraw only when one of these changed).
 var _k_hero := Vector2(INF, INF)
+var _k_cam := Vector2(INF, INF)  # lane fs-int (e): the camera centre, world px (Build/command mode pan it off the hero)
 var _k_zoom := -1.0
 var _k_ver := -1
 var _k_view := Vector2.ZERO
@@ -90,6 +91,15 @@ static func layout_in(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, 
 	p = Vector2(clampf(p.x, safe.position.x, safe.end.x), clampf(p.y, safe.position.y, safe.end.y))
 	return {"pos": p, "pinned": true, "dir": dir, "dist": dist}
 
+## lane fs-int (e): the world px at the screen centre (any lap): the camera, which Build mode and command
+## mode move off the hero. Without a camera (bare tests) the hero.
+static func view_px(m) -> Vector2:
+	var cam = m.get("camera") if m != null else null
+	var ch = m.get("chunks") if m != null else null
+	if cam == null or ch == null:
+		return m.render_px
+	return (cam as Camera2D).position + Vector2(ch.origin_x, ch.origin_y)
+
 func _process(_delta: float) -> void:
 	var show := _should_show()
 	if canvas.visible != show:
@@ -100,15 +110,17 @@ func _process(_delta: float) -> void:
 		return
 	var s = main.sim
 	var hero: Vector2 = main.render_px
+	var cam := view_px(main)
 	var z: float = main.zoom
 	var view := canvas.get_viewport_rect().size
 	var ver: int = _ex(s).version
 	var safe := _safe_rect(view)
 	var mm := _minimap_rect()
-	if hero == _k_hero and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm \
+	if hero == _k_hero and cam == _k_cam and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm \
 			and GameTheme.ui_scale == _k_scale:
 		return
 	_k_hero = hero
+	_k_cam = cam
 	_k_zoom = z
 	_k_ver = ver
 	_k_view = view
@@ -178,8 +190,9 @@ func _draw_markers() -> void:
 	var sc := float(k)
 	var font := PixelFont.get_font_outlined()
 	var fs := PixelFont.size_for(k, 1)
-	var hero_screen: Vector2 = _k_view * 0.5
+	var hero_screen: Vector2 = _k_view * 0.5        # the screen centre = the camera (the hero unless panned)
 	var hero_tile: Vector2 = _k_hero / float(Defs.TILE_PX)
+	var cam_tile: Vector2 = _k_cam / float(Defs.TILE_PX)
 	var ppt := float(Defs.TILE_PX) * _k_zoom
 	var ps := pin_scale()
 	var pin_r := Vector2(PIN_W, PIN_H) * ps * 0.5
@@ -191,7 +204,11 @@ func _draw_markers() -> void:
 	for wp in _ex(s).waypoints:
 		if wp.hidden:
 			continue
-		var lay := layout_in(hero_screen, hero_tile, wp, ppt, _k_safe)
+		# lane fs-int (e): placed from the camera (Build mode's free camera pans off the hero: the pins stayed
+		# hero-relative, "Home" sat over empty land 60 tiles from town); the distance stays the hero's walk.
+		var lay := layout_in(hero_screen, cam_tile, wp, ppt, _k_safe)
+		if cam_tile != hero_tile:
+			lay.dist = Explore.wp_offset(hero_tile.x, hero_tile.y, wp).length()
 		var p: Vector2 = lay.pos
 		var tex := _pin_tex(int(wp.color), wp.auto == "home")
 		var id: int = wp.id
