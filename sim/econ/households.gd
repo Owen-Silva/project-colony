@@ -24,6 +24,7 @@ var carry := PackedInt64Array()       # unbought fraction of a unit per class x 
 var need_d := PackedInt64Array()      # today's need per class x tier (mu)
 var got_d := PackedInt64Array()       # today's bought per class x tier (mu)
 var beds := 0                         # housing capacity (charter input; housing firms add beds later)
+var beds_x := 0                       # v0.2.4 LV-C: beds of housing firms with no map site (firms.levels_day)
 var migr_w := PackedInt64Array()      # decaying weekly net migration by cause (flat CAUSE_COUNT)
 var migr_carry := PackedInt64Array()  # per class: migrants not yet moved, in 1/10000 of a person (sign = direction)
 var host_pop := -1                    # the host's citizens as of the last host_sync (-1 = not seen since the load)
@@ -49,6 +50,7 @@ func reset() -> void:
 	need_d = F.zeros(DE.CLS_COUNT * DE.TIERS)
 	got_d = F.zeros(DE.CLS_COUNT * DE.TIERS)
 	beds = 0
+	beds_x = 0
 	migr_w = F.zeros(DE.CAUSE_COUNT)
 	migr_carry = F.zeros(DE.CLS_COUNT)
 	host_pop = -1
@@ -321,7 +323,7 @@ func _move_cls(e, a: int, b: int, k: int, why: int) -> void:
 ## cap arrivals. Leavers are never the employed. Logged as MIGRATION with the stronger reason.
 func _migrate(e) -> void:
 	var tot := pop_total()
-	var room: int = maxi(0, beds - tot) if beds > 0 else 1 << 40
+	var room: int = maxi(0, beds + beds_x - tot) if beds > 0 else 1 << 40
 	for c in DE.CLS_COUNT:
 		if pop_c[c] <= 0:
 			continue
@@ -435,6 +437,12 @@ func migration_terms() -> Array:
 # --- Save / snapshot ---------------------------------------------------------------------------------------------
 
 func to_dict() -> Dictionary:
+	var d := _dict()
+	if beds_x != 0:
+		d["beds_x"] = beds_x
+	return d
+
+func _dict() -> Dictionary:
 	return {"pop": F.unpack(pop_c), "lf": F.unpack(lf_c), "emp": F.unpack(emp_c), "sat": F.unpack(sat),
 		"part": F.unpack(part_bp), "inc": F.unpack(inc_ema), "budget": F.unpack(budget_d), "dep_open": F.unpack(dep_open),
 		"spent": F.unpack(spent_d), "carry": F.unpack(carry), "need_d": F.unpack(need_d), "got_d": F.unpack(got_d),
@@ -455,6 +463,7 @@ func from_dict(d: Dictionary) -> void:
 	need_d = F.pack(d.get("need_d", []), DE.CLS_COUNT * DE.TIERS)
 	got_d = F.pack(d.get("got_d", []), DE.CLS_COUNT * DE.TIERS)
 	beds = int(d.get("beds", 0))
+	beds_x = int(d.get("beds_x", 0))
 	migr_w = _load_cause_tallies(d.get("migr_w", []))
 	migr_carry = F.pack(d.get("migr_carry", []), DE.CLS_COUNT)
 	host_pop = int(d.get("host_pop", -1))

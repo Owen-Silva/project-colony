@@ -13,6 +13,7 @@ extends "res://sim/econ/econ_module.gd"
 ## Profit = change in cash - financing (loans, equity in, capex, repayments made between slices) - depreciation.
 
 const Market = preload("res://sim/econ/market.gd")
+const Levels = preload("res://sim/levels.gd")
 
 # --- tunables (move to defs_econ)
 const BATCH_H := 4                   # production runs every 4 hours per firm
@@ -52,6 +53,8 @@ const REOPEN_MARGIN_BP := 1000
 const CREW_WAGE_BP := 10000
 const CREW_UNPAID_D := 2
 const VACANT_MAX := 8
+const EMPTY_D := 6                   # v0.2.4 LV-C: a let with no tenants this many days running is given up (VACANT)
+const DECAY_D := 60                  # an empty building nobody re-lets in this many days is pulled down (DECAYED)
 const LOSS_MAX_BP := 9000
 const TECH_MAX_BP := 15000
 const CONTROL_BP := 5000             # directives apply only while the government holds this stake
@@ -132,7 +135,9 @@ var wage_acc := PackedInt64Array()   # wages paid by all firms per class since t
 var wage_day := PackedInt64Array()   # ... of the last pay day (income tax base)
 var div_acc := 0
 var div_day := 0
-var vacant: Array = []               # [[si, cell, level], ...] built assets of bankrupt firms, oldest first
+var vacant: Array = []               # [[si, cell, level, day empty], ...] built assets of bankrupt firms, oldest first
+var occ := {}                        # v0.2.4 LV-C: housing fid -> [tenants, days empty] (levels_day; saved when set)
+var _si_house := -1
 # The player's orders for a fully state-owned firm (econ_set_state_firm): fid -> [jobs, pay]; jobs -1 = Auto else the
 # posts it keeps, pay 0 = Auto else bp of the class market wage. Sparse and saved only when set, so a game that never
 # uses them hashes and saves exactly as before (and an old save loads as Auto).
@@ -174,6 +179,7 @@ const SUFFIXES := [" & Sons", " Co.", " Works", " Ltd.", " Brothers", " Guild"]
 
 func reset() -> void:
 	n = 0
+	occ = {}
 	free = PackedInt32Array()
 	for f in _FIELDS:
 		set(f, PackedInt64Array())
@@ -953,14 +959,103 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 		e.construction.cancel(p, DE.Cause.BANKRUPTCY)
 	_settle(e, fid, acct)
 	var c0: int = cell[fid]
+	occ.erase(fid)
 	if built:
-		vacant.append([si, c0, level[fid]])
+		# v0.2.4 LV-C: the building stands empty on the map (abandoned) until entry re-lets it or it decays.
+		var ho = e.host()
+		if c0 >= 0 and ho != null and ho.has_method("econ_abandon"):
+			ho.econ_abandon(c0, cause)
+		vacant.append([si, c0, level[fid], e.h / DE.HOURS_PER_DAY])
 		while vacant.size() > VACANT_MAX:
-			var drop: Array = vacant.pop_front()
-			e.zoning.release(int(drop[1]))
+			_demolish(e, vacant.pop_front(), DE.Cause.DECAYED)
 	else:
 		e.zoning.release(c0)
 	cell[fid] = -1
+
+## v0.2.4 LV-C: an empty asset is pulled down (no refund: its value was written off at the bankruptcy); the lot is free.
+func _demolish(e, a: Array, cause: int) -> void:
+	var c := int(a[1])
+	e.zoning.release(c)
+	if c < 0:
+		return
+	var ho = e.host()
+	if ho != null and ho.has_method("econ_demolish"):
+		ho.econ_demolish(c, cause)
+	e.news.log(DE.NewsKind.DEMOLISHED, c, cause, 0, int(a[0]), int(a[2]))
+
+## Beds of an active housing firm at level lvl, in econ people.
+func beds_at(lvl: int) -> int:
+	return Levels.beds(DE.level_kind(_house_si()), lvl) * DE.BED_SCALE
+
+func _house_si() -> int:
+	if _si_house < 0:
+		_si_house = DE.sector("housing")
+	return _si_house
+
+## A housing firm whose every bed is let (entry grows only these).
+func crowded(fid: int) -> bool:
+	var r = occ.get(fid)
+	return r != null and int(r[0]) >= beds_at(int(level[fid])) and int(r[0]) > 0
+
+## v0.2.4 LV-C, slot 10 at day end (after the host sync, before the households' close). Tenants: the town's people
+## take the housing firms' beds first, the best lots first (host desirability; ties and sites off the map to the lower
+## fid), the state's own homes the rest. A let empty EMPTY_D days running is given up (bankrupt, VACANT: the building
+## stands abandoned). Firms with no map site add their beds to the households' room (beds_x). Empty assets nobody has
+## re-let in DECAY_D days are pulled down.
+func levels_day(_d: int) -> void:
+	var e = econ()
+	var hs := _house_si()
+	var ho = e.host()
+	var pop: int = e.households.pop_total()
+	var keys := PackedInt64Array()
+	var tot := 0
+	var bx := 0
+	var lk := DE.level_kind(hs)
+	var rank: bool = ho != null and ho.has_method("econ_desirability")
+	var caps := {}
+	for fid in n:
+		if kind[fid] != hs or status[fid] != DE.FS_ACTIVE:
+			continue
+		var cap: int = beds_at(int(level[fid]))
+		caps[fid] = cap
+		tot += cap
+		if cell[fid] < 0:
+			bx += cap
+	e.households.beds_x = bx
+	for fid in occ.keys():
+		if not caps.has(fid):
+			occ.erase(fid)
+	for fid in caps:
+		var sc := 50
+		if pop < tot and rank and cell[fid] >= 0:
+			sc = clampi(int(ho.econ_desirability(int(cell[fid]), lk, int(level[fid])).get("score", 0)), 0, 9999)
+		keys.append(((9999 - sc) << 24) | int(fid))
+	keys.sort()
+	var left := pop
+	var gone := PackedInt64Array()
+	for k in keys:
+		var fid: int = k & 0xFFFFFF
+		var t: int = mini(int(caps[fid]), left)
+		left -= t
+		var r = occ.get(fid)
+		var ed: int = 0 if t > 0 else (int(r[1]) if r != null else 0) + 1
+		occ[fid] = [t, ed]
+		if ed >= EMPTY_D:
+			gone.append(fid)
+	gone.sort()
+	for fid in gone:
+		_bankrupt(e, fid, DE.Cause.VACANT)
+	var today: int = e.h / DE.HOURS_PER_DAY
+	var i := 0
+	while i < vacant.size():
+		var a: Array = vacant[i]
+		if a.size() < 4:
+			a.append(today)          # an old save's empty asset counts from the load
+		if int(a[1]) >= 0 and today - int(a[3]) >= DECAY_D:
+			vacant.remove_at(i)
+			_demolish(e, a, DE.Cause.DECAYED)
+			continue
+		i += 1
 
 ## Slot 5 at day end: publish the day's wage / dividend totals (income tax base); service firms count their sales
 ## before the market expires unsold service units (slot 6).
@@ -1005,6 +1100,13 @@ func to_dict() -> Dictionary:
 		for fid in keys:
 			rows.append([int(fid), int(ovr[fid][0]), int(ovr[fid][1])])
 		d["ovr"] = rows
+	if not occ.is_empty():
+		var ok: Array = occ.keys()
+		ok.sort()
+		var orows: Array = []
+		for fid in ok:
+			orows.append([int(fid), int(occ[fid][0]), int(occ[fid][1])])
+		d["occ"] = orows
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
 		d[f] = F.unpack(a.slice(0, n))
@@ -1044,6 +1146,9 @@ func from_dict(d: Dictionary) -> void:
 		var fid := int(r[0])
 		if fid >= 0 and fid < n:
 			ovr[fid] = PackedInt64Array([int(r[1]), int(r[2])])
+	for r in d.get("occ", []):
+		if int(r[0]) >= 0 and int(r[0]) < n:
+			occ[int(r[0])] = [int(r[1]), int(r[2])]
 	_dirty = true
 
 func snapshot_part() -> Dictionary:

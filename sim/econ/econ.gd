@@ -390,6 +390,7 @@ func _run_slot(s: int) -> void:
 		10:
 			if day_end:
 				_host_sync()
+				firms.levels_day(d)
 				households.day_close(d)
 				contracts.day(d)
 			if q_end:

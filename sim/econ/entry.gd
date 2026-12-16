@@ -548,6 +548,10 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 		e.bank.lend_to(acct, loan, cause)
 		lg.pay_upto(acct, DE.ACC_BANK, price, DE.Tag.CAPEX, cause)
 		fm.activate(fid, lv)
+		# v0.2.4 LV-C: the empty building on the map is let again (its abandoned mark goes, the new firm owns it).
+		var ho = e.host()
+		if int(a[1]) >= 0 and ho != null and ho.has_method("econ_place"):
+			ho.econ_place(DE.level_kind(si), int(a[1]), acct, lv)
 		e.news.log(DE.NewsKind.FIRM_OPEN, fid, cause, 0, si, lv)
 		bought += 1
 		return maxi(1, eq)
@@ -674,6 +678,8 @@ func _exp_scan(e) -> void:
 		var free_cash: int = maxi(0, lg.bal(DE.ACC_FIRM + fid) - fm.reserve(fid))
 		if free_cash + e.bank.project_limit(capex) < capex:
 			continue
+		if si == fm._house_si() and not fm.crowded(fid):
+			continue            # v0.2.4 LV-C: a let grows only once every bed is taken
 		var gz: int = _grow_gate(e, fid, si, lv)
 		if gz != 0:
 			if gz > 0:          # the scan runs once a quarter: one story per held-back firm per quarter

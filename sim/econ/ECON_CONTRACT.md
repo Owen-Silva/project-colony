@@ -205,6 +205,27 @@ Building keys these write (saved with the building, colony.gd): `eo` (econ owner
 household), `eup` (expansion target level; never `up`, which colonists haul for), `ab` (econ day it was abandoned) and
 `abandoned` (true; LevelsGrowth blocks on it). `set_workers` never staffs an `eo` building with colonists.
 
+How the economy uses them (v0.2.4 LV-C):
+- Costs: a sector with a level ladder (`DE.level_kind`) builds for `build_h x BUILD_H_MULT x work weight`, the work
+  weight being `Levels.work(kind, L) / Levels.work(kind, 1)` to found at L or the sum of `Levels.step_work` for an
+  upgrade; its materials (MAT_VALUE_BP of that labour value) split by `Levels.cost` / `Levels.upgrade_cost`, each
+  resource weighted at its base price. Sectors without a ladder keep `DE.level_mult_bp` and their zone's MAT_SPLIT.
+- Projects: optional `lv` (target level, when above 1) and `x` (1 = expansion of the standing building). Posting an
+  expansion calls `econ_upgrade_begin`; finishing it `econ_upgrade_end(cell, true)`, cancelling it `(cell, false)`; a
+  founding project's end calls `econ_place(level kind, cell, owner, lv)`.
+- Growth: new firms start at most at `econ_level_max`; a firm on a real site expands to lv + 1 only if lv + 1 <=
+  `econ_level_max` and `econ_desirability` has no block and score >= need. Held back by no road / no power / few
+  services / low land value, it gets one FIRM_EXPAND story a quarter with a == b ("cannot grow past level"). A housing
+  firm expands only when crowded (every bed let).
+- Tenants (`firms.levels_day`, slot 10 before the households' close): the town's people fill the housing firms'
+  beds first (`beds_at(L) = Levels.beds(house, L) x DE.BED_SCALE`), best lot first, the state's homes the rest
+  (`firms.occ`: fid -> [tenants, days empty], saved when set). Firms with no map site add their beds to migration room
+  (`households.beds_x`, saved when set). EMPTY_D (6) days with no tenants: bankrupt with cause VACANT.
+- A built firm's bankruptcy calls `econ_abandon`; its vacant entry is `[si, cell, level, day empty]` (old 3-field
+  entries count from the load). Entry buying it back calls `econ_place` (re-let). Not re-let in DECAY_D (60) days, or
+  pushed out past VACANT_MAX, it is pulled down: `econ_demolish`, zoning released, a DEMOLISHED story (subject = cell,
+  a = sector, b = level). No money moves on abandonment or demolition (the asset was written off at the bankruptcy).
+
 ## 4. Schedule [model 4.1]
 
 `tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..`DE.SLOTS` - 1 = 0..12); after slot 12, `h += 1`. Flags for the hour being run:
