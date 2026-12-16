@@ -251,12 +251,12 @@ static func _have(c, r: int) -> int:
 		return int(cit.public_stock(r))
 	return int(c.stock[r]) if c != null and r < c.stock.size() else 0
 
-## "40 bricks (12 in storage)" for each good of the step.
+## "40 bricks (have 12)" for each good of the step.
 static func goods_line(c, cost: Array) -> String:
 	var parts: Array = []
 	for r in mini(cost.size(), Defs.RES_COUNT):
 		if int(cost[r]) > 0:
-			parts.append("%d %s (%d in storage)" % [int(cost[r]), Defs.RES_NAMES[r], _have(c, r)])
+			parts.append("%d %s (have %d)" % [int(cost[r]), Defs.RES_NAMES[r], _have(c, r)])
 	return "free" if parts.is_empty() else ", ".join(parts)
 
 ## "12/40 bricks" for each good of a step under way.
@@ -294,7 +294,7 @@ static func checklist(c, b: Dictionary, to: int) -> Array:
 		out.append(["Room to grow to %dx%d" % [s.x, s.y], Levels.grow_anchor(c, b, to).x >= 0])
 	return out
 
-## Lane v024-simp: "40 stone (12 in storage), 600 work". No "about N days": the step's pace is the builders' work
+## Lane v024-simp: "40 stone (have 12), 600 work". No "about N days": the step's pace is the builders' work
 ## rate (sim/levels.gd work_upgrade), which depends on who is free to build, so the sim has no fixed number of days.
 static func cost_line(c, kind: String, to: int) -> String:
 	var g := goods_line(c, Levels.step_cost(kind, to))

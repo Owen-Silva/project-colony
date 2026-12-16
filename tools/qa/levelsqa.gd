@@ -127,7 +127,7 @@ func goods_want(cost: Array) -> String:
 	var parts: Array = []
 	for r in cost.size():
 		if int(cost[r]) > 0:
-			parts.append("%d %s (%d in storage)" % [int(cost[r]), Defs.RES_NAMES[r], LevelsPanel._have(c, r)])
+			parts.append("%d %s (have %d)" % [int(cost[r]), Defs.RES_NAMES[r], LevelsPanel._have(c, r)])
 	return "free" if parts.is_empty() else ", ".join(parts)
 
 func select(id: int) -> void:
