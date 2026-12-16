@@ -8,8 +8,8 @@ extends Node2D
 ## one per fade amount, eased over EASE s by swapping the material, so every other sprite keeps batching.
 ## Cut-away: every tall building is drawn cut down to TALL px above its lot's back edge, with a lid on the cut, so
 ## the streets between towers show. It is on by itself while a building is being placed or an area dragged. The
-## manual toggle is toggle_cut() / set_cut(on), for a command-mode key (game/command_mode.gd) or a UI button (ui/,
-## LV-D); neither is wired yet.
+## manual toggle is toggle_cut() / set_cut(on): command mode's U key and its "Cut-away U" button
+## (game/command_mode.gd toggle_cut, v0.2.4 wire) are its only callers.
 ## View only. Owned by game/levels_view.gd (child of game/colony_view.gd; update() runs once a frame after the
 ## building pass).
 
@@ -60,14 +60,6 @@ func toggle_cut() -> void:
 func set_cut(on: bool) -> void:
 	cut_on = on
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	var k := event as InputEventKey
-	if k == null or not k.pressed or k.echo or k.keycode != KEY_U or k.ctrl_pressed or k.alt_pressed:
-		return
-	var cmd = _command()
-	if cmd != null and cmd.active:
-		toggle_cut()
-		get_viewport().set_input_as_handled()
 
 func _command():
 	if not is_inside_tree():

@@ -48,7 +48,10 @@ const TOOL_KEY_NAMES := ["Z", "X", "F", "K"]
 ## the rectangle touches (one area_remove each), a plain click the area under the cursor (its label too).
 const ERASE_KEY := KEY_C
 const ERASE_KEY_NAME := "C"
-const HINT_IDLE := "Z X F K: area tools  C: erase areas  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
+const CUT_KEY := KEY_U              # v0.2.4 wire: the cut-away view (tall buildings drawn cut down, game/tall_fade.gd)
+const CUT_KEY_NAME := "U"
+const CUT := "cut"                  # buttons key of the cut-away toggle (not an area tool)
+const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
 const CREW_TIP := "Citizens run themselves: only the works crew can be selected and ordered.\nClick anyone else to see their family and why they do what they do."
 const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
@@ -227,6 +230,9 @@ func escape() -> bool:
 func handle_key(e: InputEventKey) -> bool:
 	if not active or main.map_view.visible:
 		return false
+	if e.physical_keycode == CUT_KEY and not e.ctrl_pressed and not e.alt_pressed:   # v0.2.4 wire
+		toggle_cut()
+		return true
 	if e.physical_keycode == ERASE_KEY:          # lane qol-zones
 		_arm("" if tool == AreaStyle.ERASE else AreaStyle.ERASE)
 		return true
@@ -657,6 +663,7 @@ func _build_ui() -> void:
 		row.add_child(b)
 		buttons[kind] = b
 	_add_erase_button(row)
+	_add_cut_button(row)
 	_sync_tools()
 	_layout()
 
@@ -689,6 +696,48 @@ func _add_erase_button(row: HBoxContainer) -> void:
 	b.add_child(strip)
 	row.add_child(b)
 	buttons[AreaStyle.ERASE] = b
+
+## v0.2.4 wire: "Cut-away U" after Erase, behind a brass divider: a toggle for the cut-away view (every tall
+## building drawn cut down so the streets between towers show). Sinks while the view is on.
+func _add_cut_button(row: HBoxContainer) -> void:
+	var bar := ColorRect.new()
+	bar.color = P.BRASS[1]
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(bar, Vector2(1, 0))
+	row.add_child(bar)
+	var b := Button.new()
+	b.name = "CutButton"
+	b.theme_type_variation = &"GameButton"
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = "Cut-away %s" % CUT_KEY_NAME
+	_full_text[CUT] = b.text
+	_key_text[CUT] = CUT_KEY_NAME
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+	b.tooltip_text = "Cut-away view (key %s): tall buildings are drawn cut down so the streets between them show.\n%s again turns it off." % [CUT_KEY_NAME, CUT_KEY_NAME]
+	GameTheme.set_font(b, 1)
+	b.pressed.connect(toggle_cut)
+	var strip := ColorRect.new()
+	strip.color = P.BRASS[2]
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	b.add_child(strip)
+	row.add_child(b)
+	buttons[CUT] = b
+
+## The tall fade's cut-away (game/tall_fade.gd), or null before the world view exists.
+func cut_fade():
+	var cv = main.colony_view if main != null else null
+	var lv = cv.levels_view if cv != null and "levels_view" in cv else null
+	return lv.fade if lv != null else null
+
+## U / the Cut-away button: the cut-away view on or off (view only; never a command).
+func toggle_cut() -> void:
+	var f = cut_fade()
+	if f != null:
+		f.toggle_cut()
+	_sync_tools()
 
 func _layout() -> void:
 	if card == null:
@@ -852,6 +901,9 @@ func _draw_frame() -> void:
 func _sync_tools() -> void:
 	for kind in buttons:
 		buttons[kind].set_pressed_no_signal(kind == tool)
+	if buttons.has(CUT):                         # v0.2.4 wire: the cut-away toggle shows the view's state
+		var f = cut_fade()
+		buttons[CUT].set_pressed_no_signal(f != null and f.cut_on)
 	var text := HINT_IDLE if tool == "" else HINT_TOOL % [AreaStyle.name_of(tool), TOOL_KEY_NAMES[maxi(0, AreaStyle.KINDS.find(tool))]]
 	if tool == AreaStyle.ERASE:                  # lane qol-zones
 		text = HINT_ERASE

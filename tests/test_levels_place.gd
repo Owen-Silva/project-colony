@@ -109,20 +109,72 @@ func scene_test_lvplace_main_hand_level(t) -> void:
 	m.set_hand("woodcutter")
 	t.check(m.build_kind == "woodcutter" and m.build_lv == 3, "the dock's level stays for the kind (%d)" % m.build_lv)
 	t.check(m.hand_size() == Vector2i(3, 3), "woodcutter L3 lot 3x3")
+	m.set_hand("house", true, 3)                          # a home at L3 (brickmaking): the stone house with lv 3
 	var h := Vector2i(m.sim.hero_x, m.sim.hero_y)
 	var spot := Vector2i(-1, -1)
-	for r in range(2, 7):
+	var why := ""
+	for r in range(2, 16):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
-				if spot.x < 0 and m.my_placement_error("woodcutter", h.x + dx, h.y + dy, 3) == "":
+				if spot.x >= 0:
+					continue
+				var e: String = m.my_placement_error(m.build_kind, h.x + dx, h.y + dy, m.build_lv)
+				if e == "":
 					spot = Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
-	t.check(spot.x >= 0, "a free 3x3 spot near the hero")
+				elif why == "":
+					why = e
+	t.check(spot.x >= 0, "a free 3x3 spot near the hero (first error: %s)" % why)
 	if spot.x >= 0:
 		m.ghost_tile = spot
 		var n0: int = m.sim.pending_count()
 		t.check(m.try_place(), "try_place at L3")
 		var cmd: Dictionary = m.sim._queue.back() if m.sim.pending_count() > n0 else {}
-		t.check(String(cmd.get("kind", "")) == "woodcutter" and int(cmd.get("lv", -1)) == 3, "the place command carries lv 3: %s" % str(cmd))
+		t.check(String(cmd.get("kind", "")) == "stone_house" and int(cmd.get("lv", -1)) == 3, "the place command carries lv 3: %s" % str(cmd))
 	m.set_hand("woodcutter", true, -1)
 	t.check(m.build_lv == -1 and m.hand_size() == Defs.bdef("woodcutter").size, "back to the base level: its own lot")
+	m.queue_free()
+
+## v0.2.4 wire, view hooks: in command mode U and the "Cut-away U" button toggle the tall fade's cut-away (one
+## toggle per press: tall_fade no longer has its own key), the button sinks with it, and the selected colonists
+## become fade points (fade.extra, canvas px Vector4) every frame.
+func scene_test_lvplace_cut_key_and_selection_fade(t) -> void:
+	var BM = load("res://tests/test_build_mode.gd").new()
+	var m = BM._new_main(t)
+	var f = m.colony_view.levels_view.fade
+	var k := InputEventKey.new()
+	k.pressed = true
+	k.keycode = KEY_U
+	k.physical_keycode = KEY_U
+	t.check(not f.cut_on and not m.command.handle_key(k), "U does nothing outside command mode")
+	m.command.enter()
+	t.check(m.command.handle_key(k) and f.cut_on, "U in command mode: cut-away on")
+	var b: Button = m.command.buttons.get("cut")
+	t.check(b != null and b.button_pressed, "the Cut-away button sinks while it is on")
+	t.check(String(m.command.HINT_IDLE).find("U: cut-away") >= 0, "the command-mode controls list names U")
+	t.check(m.command.handle_key(k) and not f.cut_on and not b.button_pressed, "U again: off, button up")
+	if b != null:
+		b.pressed.emit()
+	t.check(f.cut_on, "the button toggles it too")
+	if b != null:
+		b.pressed.emit()
+	t.check(not f.cut_on, "and back off")
+	var col = m.my_colony()
+	var a = null
+	for x in col.agents:
+		if not x.inside:
+			a = x
+			break
+	t.check(a != null, "a colonist outside")
+	if a != null:
+		m.selection.selected[a.id] = true
+		m._process(0.016)
+		t.check(f.extra.size() == 1, "one selected colonist = one fade point: %d" % f.extra.size())
+		if f.extra.size() == 1:
+			var p: Vector2 = m.colony_view.to_global(m.colony_view._lerp_pos(a))
+			var v: Vector4 = f.extra[0]
+			t.check(absf(v.x - p.x) < 0.01 and absf(v.y - p.y) < 0.01 and v.z > 0.0 and v.w > 0.0, "at the colonist's feet: %s vs %s" % [str(v), str(p)])
+		m.selection.selected.clear()
+		m._process(0.016)
+		t.check(f.extra.is_empty(), "nothing selected: no extra points")
+	m.command.leave(true)
 	m.queue_free()

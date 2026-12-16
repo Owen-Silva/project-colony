@@ -753,6 +753,7 @@ func _process(delta: float) -> void:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if world_on:
 		var _p_sprites := Time.get_ticks_usec()
+		_fade_selection()
 		colony_view.update_sprites(delta)
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()
@@ -2149,6 +2150,55 @@ func building_at(t: Vector2i) -> int:
 		return Bridges.at(my_colony(), t.x, t.y)
 	return int(bid) if bid != null else 0
 
+## v0.2.4 wire: the building under screen point sp and the tile to measure reach from, [id, tile]. The ground
+## tile's building first; when it has none, a tall level sprite drawn over that point (game/levels_view.gd pick:
+## a tower's upper body stands over tiles behind its lot), measured from the tower's own lot. Only my buildings.
+func building_under(sp: Vector2) -> Array:
+	var t := screen_to_tile(sp)
+	var bid := building_at(t)
+	if bid != 0 or colony_view == null or colony_view.levels_view == null:
+		return [bid, t]
+	var id: int = colony_view.levels_view.pick(camera.position + (sp - screen_center()) / float(zoom))
+	var b = my_colony().building(id) if id != 0 else null
+	if b == null:
+		return [0, t]
+	return [id, Vector2i(b.x, b.y)]
+
+## v0.2.4 wire: a building's lot now (a leveled building's grows to 3x3 from L2).
+func _lot_of(b) -> Vector2i:
+	return Levels.size(b.kind, Levels.lv(b)) if Levels.has_levels(b.kind) else Defs.bdef(b.kind).size
+
+## v0.2.4 wire: the selected colonists are fade points too (doc 6), so a tall building never hides the people
+## being ordered: one point each up to SEL_FADE, beyond that one oval round the group (canvas px Vector4).
+const SEL_FADE := 8
+func _fade_selection() -> void:
+	var lv = colony_view.levels_view if colony_view != null else null
+	if lv == null or lv.fade == null:
+		return
+	var out: Array = []
+	var ids: Dictionary = selection.selected if selection != null else {}
+	if not ids.is_empty():
+		var pts: Array = []
+		for a in my_colony().agents:
+			if ids.has(a.id) and not a.inside:
+				pts.append(colony_view.to_global(colony_view._lerp_pos(a)))
+		if pts.size() <= SEL_FADE:
+			for p in pts:
+				out.append(Vector4(p.x, p.y, 10.0, 13.0))
+		else:
+			var c := Vector2.ZERO
+			for p in pts:
+				c += p
+			c /= float(pts.size())
+			var rx := 10.0
+			var ry := 13.0
+			for p in pts:
+				rx = maxf(rx, absf(p.x - c.x) + 10.0)
+				ry = maxf(ry, absf(p.y - c.y) + 13.0)
+			out.append(Vector4(c.x, c.y + ry - 13.0, minf(rx, 160.0), minf(ry, 120.0)))
+	if out != lv.fade.extra:
+		lv.fade.extra = out
+
 func _left_press(sp: Vector2) -> void:
 	_left_held = true
 	_left_mode = "swing"
@@ -2162,8 +2212,9 @@ func _left_press(sp: Vector2) -> void:
 		if c != null:
 			colony_view.hero_face = Vector2(Defs.wrap_delta_sub(c.x, MeView.hero_x(sim, me)), c.y - MeView.hero_y(sim, me)).normalized()
 		return
-	var t := screen_to_tile(sp)
-	var bid := building_at(t)
+	var under := building_under(sp)              # v0.2.4 wire: a tower drawn over this point counts
+	var t: Vector2i = under[1]
+	var bid: int = under[0]
 	if bid != 0:
 		var b = my_colony().building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
@@ -2216,8 +2267,9 @@ func _update_left(delta: float) -> void:
 
 func _right_press(sp: Vector2) -> void:
 	_right_held = true
-	var t := screen_to_tile(sp)
-	var bid := building_at(t)
+	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
+	var bid: int = under[0]
+	var t: Vector2i = screen_to_tile(sp) if bid == 0 else under[1]
 	if bid != 0 and _dist(t) <= PLACE_REACH:
 		use_building(bid)
 		_right_held = false
@@ -2448,15 +2500,16 @@ func _update_target() -> void:
 	if _left_mode == "decon" and _decon_id != 0:
 		var b = my_colony().building(_decon_id)
 		if b != null:
-			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "decon", decon_t / DECON_HOLD_S)
+			target.set_target(true, Vector2i(b.x, b.y), _lot_of(b), "decon", decon_t / DECON_HOLD_S)
 			return
 	var t := screen_to_tile(_mouse_pos())
 	var d := _dist(t)
-	var bid := building_at(t)
-	if bid != 0 and d <= PLACE_REACH:
+	var under := building_under(_mouse_pos())    # v0.2.4 wire: a tower's body under the cursor is its target
+	var bid: int = under[0]
+	if bid != 0 and _dist(under[1]) <= PLACE_REACH:
 		var b = my_colony().building(bid)
 		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
-			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
+			target.set_target(true, Vector2i(b.x, b.y), _lot_of(b), "use")
 			return
 	if my_hero_step(t, true) != "" and d <= break_reach():   # lane hauling: trunks and piles too (v021-qol2: and stumps)
 		var crack := -1.0
