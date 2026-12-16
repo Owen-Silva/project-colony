@@ -9,7 +9,7 @@ const HostStub = preload("res://sim/citizens/host_stub.gd")
 const Land = preload("res://sim/citizens/land.gd")
 const Planner = preload("res://sim/citizens/planner.gd")
 
-const GOLDEN := {1: 4218823081, 2: 3089599864, 3: 1700742032}   # seed -> ascii.hash(); re-pinned 12-16 from cloud run 49766460142 (v0.2.4 LV-CIT 3x3 plots)
+const GOLDEN := {1: 3186625097, 2: 1032113276, 3: 1757455173}   # seed -> ascii.hash(); re-pinned 12-16 from cloud run 49775218995 (v0.2.4 LV-CIT 3x3 plots, ring round the lot)
 const ASCII_HALF := 24
 
 var host = null
