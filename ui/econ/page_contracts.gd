@@ -399,9 +399,11 @@ func _open_block(it: Dictionary) -> void:
 		ind.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		nh.add_child(ind)
 		GameTheme.set_min(ind, Vector2(NOTE_INDENT, 0))
-		var l := EUI.note(nh, why)
+		var l := EUI.note(nh, "")
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		# v024-fit: broken at a word to the row width, not autowrap (an autowrapped label asked for its whole one-line width:
+		# the board, and the page, came out 45 art px too wide in a fake with no bids)
+		l.text = _break_words(l, why, ROW_W - NOTE_INDENT)
 		return
 	bids.sort_custom(func(x, y): return int(x.price) < int(y.price) or (int(x.price) == int(y.price) and int(x.days) < int(y.days)))
 	var best := _pick(bids, _auto_mode)
