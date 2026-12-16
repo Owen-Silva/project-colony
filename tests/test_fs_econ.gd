@@ -141,8 +141,18 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	var t0: int = s.tick
 	var d := 0
 	var sold := 0
+	var st_prev: int = int(c.stock[Defs.Res.STONE])
 	while d < days:
 		s.step()
+		if verbose and d >= 1 and d < 3:
+			var st_now: int = int(c.stock[Defs.Res.STONE])
+			if st_now != st_prev:
+				var sites := 0
+				for b in c.buildings:
+					if not bool(b.get("done", true)):
+						sites += 1
+				print("FSECON stone %d -> %d tick=%d slot=%d sites=%d" % [st_prev, st_now, s.tick, s.tick % 750, sites])
+			st_prev = st_now
 		if d < 2:
 			for rr in bm:
 				r.gov_offer_bm = maxi(int(r.gov_offer_bm), int(e.market.offered(DE.ACC_GOV, DE.good_of_res(rr))))
