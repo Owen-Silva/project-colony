@@ -236,7 +236,7 @@ static var strand_stats := PackedInt64Array([0, 0])   # debug/tests (v0.2.1 Bug 
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
 static var prof := PackedInt64Array([0, 0, 0, 0])
 static var xp := PackedInt64Array()   # TEMP fs-perf profile: [count, usec] pairs, see XP_NAMES
-const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv", "t_carry", "t_worker", "t_capacity", "i_douse_army", "i_supply", "i_build", "i_first", "i_fp2", "i_outputs", "i_haulout", "i_ground", "i_feed", "i_last_fp", "i_wander", "t_pre", "s3_run", "s3_power", "s3_haz", "s3_auto", "col_step", "food_all", "agents_all", "rf_all", "rf_bed", "rf_fb", "ring_goals"]
+const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv", "t_carry", "t_worker", "t_capacity", "i_douse_army", "i_supply", "i_build", "i_first", "i_fp2", "i_outputs", "i_haulout", "i_ground", "i_feed", "i_last_fp", "i_wander", "t_pre", "s3_run", "s3_power", "s3_haz", "s3_auto", "col_step", "food_all", "agents_all"]
 static func _xa(i: int, t0: int) -> void:
 	xp[i * 2] += 1
 	xp[i * 2 + 1] += Time.get_ticks_usec() - t0   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
@@ -3205,9 +3205,7 @@ func _go(a: Dictionary) -> void:
 				goals[t.t] = true
 			aim = p
 		"shelter":
-			var qr := Time.get_ticks_usec()
 			var b = _refuge(a)
-			if prof_on: _xa(40, qr)
 			if b == null:
 				a.wait = 30
 				return
@@ -3250,9 +3248,7 @@ func _go(a: Dictionary) -> void:
 		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
 	_paths_left -= fw
 	if gb != null:
-		var qg := Time.get_ticks_usec()
-		goals = _ring_goals(gb)
-		if prof_on: _xa(43, qg)   # a pure read: same goals, skipped when out of budget (dusk: ~480 of 500 calls)
+		goals = _ring_goals(gb)   # a pure read: same goals, skipped when out of budget (dusk: ~480 of 500 calls)
 	var path
 	var qp := Time.get_ticks_usec()
 	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
@@ -3486,12 +3482,9 @@ func _refuge(a: Dictionary):
 	if own_home != null:
 		return own_home
 	var at := _agent_tile(a)
-	var qz := Time.get_ticks_usec()
 	var best = _refuge_bed(a, at)
-	if prof_on: _xa(41, qz)
 	if best != null:
 		return best
-	qz = Time.get_ticks_usec()
 	var best_d := 1 << 30
 	_kind_lists()                  # fs-perf-3: the campfire list, not every building (same order, same strict <)
 	var half := Defs.WORLD_W / 2
@@ -3507,11 +3500,8 @@ func _refuge(a: Dictionary):
 			best = b
 			best_d = d
 	if best != null:
-		if prof_on: _xa(42, qz)
 		return best
-	var ns = _nearest_storage(a)
-	if prof_on: _xa(42, qz)
-	return ns
+	return _nearest_storage(a)
 
 ## fs-perf-3: campfires and storage buildings (finished or not; callers check `done` live), building order, with
 ## their center tiles. Listed again when a building is added, finished or removed (_bld_epoch), the list grows or
