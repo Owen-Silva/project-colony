@@ -266,12 +266,14 @@ func _day_row(e, day: int) -> void:
 		wp.append(EUI.money_short(snap, int(e.firms.wages_paid_day(cl))))
 	var row := {"day": day, "h": int(e.h), "prices": " ".join(pr), "unemp": un, "wages_paid": wp, "firms": e.firms.count(),
 		"on_offer_unsold": sold_none, "gov": EUI.money_short(snap, int(e.ledger.bal(DE.ACC_GOV))),
-		# lane play-1216b baseline: the sim's own indicators (bp = basis points) + the Overview's yearly budget rate
-		"u_bp": int(e.stats.indicator(DE.Ind.U_BP)), "infl_bp": int(e.stats.indicator(DE.Ind.INFL_BP)),
-		"treasury": EUI.money_short(snap, int(e.stats.indicator(DE.Ind.TREASURY))),
+		# lane play-1216b baseline: the sim's own indicators (bp = basis points) + the Overview's yearly budget rate.
+		# e.indicator(), not e.stats.indicator(): exact ones (U_BP, TREASURY, GOV_DEBT, FIRMS) are computed in econ.gd
+		# and stats.ind never holds them (play-1216c: u_bp/treasury read 0 every day while the Overview showed 1.8% / 101k)
+		"u_bp": int(e.indicator(DE.Ind.U_BP)), "infl_bp": int(e.indicator(DE.Ind.INFL_BP)),
+		"treasury": EUI.money_short(snap, int(e.indicator(DE.Ind.TREASURY))),
 		"budget_y": EUI.money_short(snap, PO.budget_balance_y(snap)), "budget_pending": PO.budget_pending(snap),
-		"gov_debt": EUI.money_short(snap, int(e.stats.indicator(DE.Ind.GOV_DEBT))),
-		"ind_firms": int(e.stats.indicator(DE.Ind.FIRMS))}
+		"gov_debt": EUI.money_short(snap, int(e.indicator(DE.Ind.GOV_DEBT))),
+		"ind_firms": int(e.indicator(DE.Ind.FIRMS))}
 	day_rows.append(row)
 	qa.say("V2 DAY", str(row))
 	for id in stuck:
