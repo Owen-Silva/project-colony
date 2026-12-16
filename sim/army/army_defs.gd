@@ -21,11 +21,12 @@ const PLAYER_FAC_BASE := 16      # == Player.FACTION_BASE (no preload: Player is
 const PLAYERS_MAX := 6           # == Player.MAX
 
 ## Unit classes: the rows and columns of the counter matrix. Append only (saves store the class per unit).
-## v0.2.1 (army-modern 4) appends ARMOR 9, ARTY 10, AT 11; SHIP 12 and PLANE 13 are reserved for navy/air (not
-## in the enum yet: CLS_COUNT sizes the flat counter table in combat.gd, which strides by it for every class).
-enum Cls { SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED, ARMOR, ARTY, AT }
-const CLS_COUNT := 12
-const CLS_NAMES := ["spear", "blade", "archer", "rifle", "cavalry", "medic", "beast", "swarm", "fixed", "armor", "arty", "at"]
+## v0.2.1 (army-modern 4) appends ARMOR 9, ARTY 10, AT 11. Navy/air N1 appends SHIP 12 and PLANE 13 (CLS_COUNT
+## sizes the flat counter table in combat.gd, which strides by it for every class; old (a, d) pairs read the same).
+enum Cls { SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED, ARMOR, ARTY, AT, SHIP, PLANE }
+const CLS_COUNT := 14
+const CLS_NAMES := ["spear", "blade", "archer", "rifle", "cavalry", "medic", "beast", "swarm", "fixed", "armor", "arty", "at",
+	"ship", "plane"]
 
 ## Movement domains (room for ships, planes and starships: later stages add rows and a mover per domain).
 enum Domain { LAND, SEA, AIR, SPACE }
@@ -50,14 +51,16 @@ const F_INDIRECT := 1024     # fires at a tile without line of sight (needs a sp
 const F_VEHICLE := 2048      # never healed by medics, never routs, burns fuel (fuelmax 0 = never burns: bandits)
 const F_CREW := 4096         # has "crew" soldiers inside (bail out when it dies)
 const F_REPAIR := 8192       # repairs F_VEHICLE units (the medic code path with the filter flipped)
-const F_AA := 16384          # reserved for air (v0.2.1 navy/air lane); no row sets it yet
+const F_AA := 16384          # may fire at PLANE units (navy/air N1: destroyer, fighter; read from N3 on)
 
 ## Eras (army-modern 3.1: worked out from techs, never saved). Row column "era".
 const ERA_COUNT := 3         # 0 hand-made, 1 gunpowder, 2 modern
 ## Row column "mover" (army-modern 7.2): the nav cost profile.
-enum Mover { FOOT, WHEELED, TRACKED }
+## Navy/air N1 appends SHIP 3 (water tiles only) and FLY 4 (ignores terrain). Definitions only: no ship or plane
+## row spawns until N2/N3 wire them (vehicles.gd's path key packs the mover in 2 bits; FLY needs a wider field).
+enum Mover { FOOT, WHEELED, TRACKED, SHIP, FLY }
 
-## Arms ids, frozen by army-modern 3.2 (ids 0-27, save-stable). The source of truth is the Arms enum in
+## Arms ids, frozen by army-modern 3.2 (ids 0-27, save-stable; navy/air N1 appends 28-34). The source of truth is the Arms enum in
 ## sim/army/arms.gd (lane L4); this local copy only spells the "kit" columns below (army_defs never preloads
 ## arms.gd). Must stay equal to arms.gd's ids.
 enum Arm {
@@ -66,8 +69,10 @@ enum Arm {
 	ASSAULT_RIFLE, MACHINE_GUN, SNIPER_RIFLE, ROCKET_LAUNCHER, ARTILLERY_GUN, LANDMINE,   # 12-17 era 2
 	ARROWS, SHOT, SHELLS, CARTRIDGES, ROCKETS,                               # 18-22 ammo
 	ARMORED_CAR, APC, LIGHT_TANK, HEAVY_TANK, SP_ARTILLERY,                  # 23-27 vehicles
+	HULL_LIGHT, HULL_HEAVY, NAVAL_GUN, ENGINE_MARINE,                        # 28-31 navy parts (N1)
+	AIRFRAME, AERO_ENGINE, BOMB_RACK,                                        # 32-34 air parts (N1)
 }
-const ARMS_COUNT := 28
+const ARMS_COUNT := 35
 const KIT_MAX := 3           # a row's "kit" lists at most 3 arms ids (recruit validation reads at most 3 entries)
 
 ## Arms quality (army-modern 3.4), by grade 0 Standard, 1 Fine, 2 Superior (stored on the unit as "qual").
@@ -85,6 +90,12 @@ const SPLASH_MAX := 8
 const SPLASH_R_MAX := 2 * SUB
 const F_WHEELS := 32768      # (v0.2.0 swim, was 512 there; no v0.2.0 row set it) wagons, guns, anything on wheels
                              # or tracks: never swims (crosses water only on a steel bridge deck, vehicles.gd)
+## Navy/air N1, appended at the next free bits (no current code path reads them; N2-N4 wire them).
+const F_NAVAL := 65536       # a ship: moves on water tiles only (Mover.SHIP), Domain.SEA
+const F_AIRBORNE := 131072   # a plane: flies (Mover.FLY), Domain.AIR; only F_AA rows and other planes hit it
+const F_SHORE_FIRE := 262144 # a ship gun that may bombard land tiles within range
+const F_LANDING := 524288    # carries "carry" soldiers and may unload them onto a beach tile
+const F_ASM_BOMB := 1048576  # drops bombs on a tile below it (bomber): splash, no line of sight needed
 
 ## Swimming: foot soldiers, riders and bandits swim; beasts, swarms, emplacements and wheels don't. v0.2.1: nor
 ## vehicles (F_VEHICLE) or crewed weapons (F_CREW: cannon, mortar, artillery and every vehicle).
@@ -224,8 +235,32 @@ const UNITS := [
 	{"id": "bandit_technical", "cls": Cls.ARMOR, "hp": 700, "arm": 80, "dmg": 25, "cd": 15, "rng": 150, "pen": 50, "hit": 6000,
 		"spd": 210, "supp": 10, "ammo": 200, "slots": 4, "sight": 16, "threat": 8, "struct": 1500, "flags": F_RANGED | F_VEHICLE | F_BIG | F_LEADER,
 		"era": 2, "kit": [], "crew": 2, "fuelmax": 0, "splash": 0, "mover": 1, "carry": 0},
+	# Navy/air N1 (navy-air-plan 2.1), appended: ids 38-44. Definitions only: barracks has no SHIP/PLANE class, so
+	# none of these is recruitable yet (N5 adds them); combat, movers and art read them from N2-N4 on.
+	{"id": "patrol_boat", "cls": Cls.SHIP, "hp": 1400, "arm": 70, "dmg": 16, "cd": 12, "rng": 150, "pen": 30, "hit": 6500,
+		"spd": 260, "supp": 4, "ammo": 400, "slots": 4, "sight": 20, "threat": 6, "struct": 1500, "flags": F_RANGED | F_VEHICLE | F_CREW | F_NAVAL | F_NO_ROUT,
+		"era": 2, "kit": [Arm.HULL_LIGHT, Arm.ENGINE_MARINE, Arm.CARTRIDGES], "crew": 4, "fuelmax": 600, "splash": 0, "mover": Mover.SHIP, "carry": 0},
+	{"id": "destroyer", "cls": Cls.SHIP, "hp": 5200, "arm": 190, "dmg": 60, "cd": 24, "rng": 360, "pen": 90, "hit": 5500,
+		"spd": 190, "supp": 6, "ammo": 120, "slots": 8, "sight": 24, "threat": 14, "struct": 4000, "flags": F_RANGED | F_VEHICLE | F_CREW | F_NAVAL | F_NO_ROUT | F_BIG | F_SPLASH | F_SHORE_FIRE | F_AA,
+		"era": 2, "kit": [Arm.HULL_HEAVY, Arm.NAVAL_GUN, Arm.ENGINE_MARINE], "crew": 8, "fuelmax": 900, "splash": 12, "mover": Mover.SHIP, "carry": 0},
+	{"id": "landing_craft", "cls": Cls.SHIP, "hp": 2200, "arm": 90, "dmg": 0, "cd": 0, "rng": 0, "pen": 0, "hit": 0,
+		"spd": 220, "supp": 0, "ammo": 0, "slots": 4, "sight": 14, "threat": 4, "struct": 2000, "flags": F_VEHICLE | F_CREW | F_NAVAL | F_LANDING | F_NO_ROUT,
+		"era": 2, "kit": [Arm.HULL_LIGHT, Arm.ENGINE_MARINE], "crew": 2, "fuelmax": 500, "splash": 0, "mover": Mover.SHIP, "carry": 12},
+	{"id": "scout_plane", "cls": Cls.PLANE, "hp": 500, "arm": 20, "dmg": 8, "cd": 10, "rng": 110, "pen": 10, "hit": 5000,
+		"spd": 700, "supp": 2, "ammo": 200, "slots": 4, "sight": 40, "threat": 3, "struct": 400, "flags": F_RANGED | F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT,
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 1, "fuelmax": 700, "splash": 0, "mover": Mover.FLY, "carry": 0},
+	{"id": "fighter", "cls": Cls.PLANE, "hp": 800, "arm": 30, "dmg": 22, "cd": 8, "rng": 180, "pen": 40, "hit": 7000,
+		"spd": 820, "supp": 4, "ammo": 300, "slots": 4, "sight": 30, "threat": 8, "struct": 600, "flags": F_RANGED | F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT | F_AA,
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.CARTRIDGES], "crew": 1, "fuelmax": 600, "splash": 0, "mover": Mover.FLY, "carry": 0},
+	{"id": "bomber", "cls": Cls.PLANE, "hp": 1500, "arm": 40, "dmg": 120, "cd": 40, "rng": 40, "pen": 70, "hit": 6000,
+		"spd": 560, "supp": 30, "ammo": 6, "slots": 4, "sight": 22, "threat": 12, "struct": 1000, "flags": F_VEHICLE | F_CREW | F_AIRBORNE | F_SPLASH | F_ASM_BOMB | F_NO_ROUT,
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.BOMB_RACK], "crew": 3, "fuelmax": 800, "splash": 20, "mover": Mover.FLY, "carry": 0},
+	{"id": "air_transport", "cls": Cls.PLANE, "hp": 1800, "arm": 30, "dmg": 0, "cd": 0, "rng": 0, "pen": 0, "hit": 0,
+		"spd": 480, "supp": 0, "ammo": 0, "slots": 4, "sight": 20, "threat": 3, "struct": 1200, "flags": F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT,
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 2, "fuelmax": 900, "splash": 0, "mover": Mover.FLY, "carry": 8},
 ]
-const KIND_COUNT := 38   # == UNITS.size() (checked by tests); 16 before v0.2.1
+const KIND_COUNT := 45   # == UNITS.size() (checked by tests); 16 before v0.2.1, 38 before navy/air N1
+const KIND_COUNT_V021 := 38   # kinds 0..37 are the v0.2.1 land rows (save-stable ids); 38..44 navy/air
 const KIND_COUNT_V020 := 16   # kinds 0..15 are the v0.2.0 rows (save-stable ids)
 
 ## Structures that are military things but not unit rows (A3 walls.gd stores pieces; these are their stats).
@@ -252,20 +287,28 @@ const COUNTER_MAX := 180
 ## (a, d) pair still reads the same value. Tanks beat infantry and gun crews; rockets and AT guns beat tanks;
 ## infantry beat rockets up close; artillery beats walls, turrets and packed infantry; fast armour and cavalry
 ## overrun artillery.
+## Navy/air N1: 12 x 12 grew to 14 x 14 the same way (old 144 cells unchanged; SHIP/PLANE columns and rows
+## appended). vs SHIP: guns and rockets that can reach a hull do well (arty 130, AT 120, riflemen 100), hand
+## weapons poorly. vs PLANE: only riflemen and emplacements (AA) have any real answer (90-100), everything else
+## floors at 60. The SHIP row is flat 100 except vs armour (70) and planes (60). The PLANE row is the average of
+## the scout, fighter and bomber rows of navy-air-plan 2.4 (the transport has no gun), rounded to 5: per-kind
+## air-to-air and bombing edges come from F_AA / F_ASM_BOMB in N3, not from this one row.
 const COUNTER := [
-	# SPEAR BLADE ARCHER RIFLE  CAV MEDIC BEAST SWARM FIXED ARMOR ARTY  AT     <- defender
-	[100,   85,   120,   120,  180,  120,  130,  100,   60,   60, 140, 110],   # SPEAR
-	[125,  100,   150,   150,   90,  130,  100,  110,   70,   60, 150, 120],   # BLADE
-	[130,  120,   100,   100,   70,  110,  100,   80,   60,   60, 110, 100],   # ARCHER
-	[130,  130,   110,   100,  120,  110,  110,   90,   70,   70, 120, 110],   # RIFLE
-	[ 60,  100,   180,   170,  100,  150,   90,  120,   60,   60, 160, 130],   # CAVALRY
-	[100,  100,   100,   100,  100,  100,  100,  100,   60,   60, 100, 100],   # MEDIC
-	[100,  100,   120,   120,  100,  120,  100,  100,   80,   80, 120, 110],   # BEAST
-	[100,   90,   120,   120,  100,  120,  100,  100,   60,   60, 120, 110],   # SWARM
-	[110,  110,   110,   110,  120,  110,  110,  100,  100,  110, 110, 110],   # FIXED
-	[140,  140,   140,   130,  150,  120,  130,  160,  130,  100, 150,  90],   # ARMOR
-	[120,  120,   130,   130,  110,  120,  110,  150,  170,   80, 110, 120],   # ARTY
-	[ 70,   70,    80,    80,  120,   80,  120,   60,  150,  180, 120,  90],   # AT
+	# SPEAR BLADE ARCHER RIFLE  CAV MEDIC BEAST SWARM FIXED ARMOR ARTY  AT  SHIP PLANE  <- defender
+	[100,   85,   120,   120,  180,  120,  130,  100,   60,   60, 140, 110,  80,  60],   # SPEAR
+	[125,  100,   150,   150,   90,  130,  100,  110,   70,   60, 150, 120,  80,  60],   # BLADE
+	[130,  120,   100,   100,   70,  110,  100,   80,   60,   60, 110, 100,  90,  70],   # ARCHER
+	[130,  130,   110,   100,  120,  110,  110,   90,   70,   70, 120, 110, 100,  90],   # RIFLE
+	[ 60,  100,   180,   170,  100,  150,   90,  120,   60,   60, 160, 130,  70,  60],   # CAVALRY
+	[100,  100,   100,   100,  100,  100,  100,  100,   60,   60, 100, 100,  80,  60],   # MEDIC
+	[100,  100,   120,   120,  100,  120,  100,  100,   80,   80, 120, 110,  80,  60],   # BEAST
+	[100,   90,   120,   120,  100,  120,  100,  100,   60,   60, 120, 110,  80,  60],   # SWARM
+	[110,  110,   110,   110,  120,  110,  110,  100,  100,  110, 110, 110, 100, 100],   # FIXED
+	[140,  140,   140,   130,  150,  120,  130,  160,  130,  100, 150,  90, 100,  60],   # ARMOR
+	[120,  120,   130,   130,  110,  120,  110,  150,  170,   80, 110, 120, 130,  60],   # ARTY
+	[ 70,   70,    80,    80,  120,   80,  120,   60,  150,  180, 120,  90, 120,  60],   # AT
+	[100,  100,   100,   100,  100,  100,  100,  100,  100,   70, 100, 100, 100,  60],   # SHIP
+	[110,  110,   110,   110,  110,  110,  105,  105,   95,   85, 105, 100, 100, 100],   # PLANE
 ]
 
 const HIT_MIN := 2000            # bp: even a bad shot does real damage (expected value)
