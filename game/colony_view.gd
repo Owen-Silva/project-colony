@@ -28,6 +28,7 @@ const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 trans
 const HeroPredict = preload("res://game/hero_predict.gd")   # lane v021-mp-lag: MY hero drawn ahead of the input delay
 const Lockstep = preload("res://net/lockstep.gd")
 const Tech = preload("res://sim/tech.gd")   # v023-art-civ: the town's homes + public buildings age with the era
+const LevelsView = preload("res://game/levels_view.gd")   # v0.2.4 LV-E: level sprites, long shadows, scaffolds, tall fade
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -135,8 +136,11 @@ const HV_N := 10
 const NAME_LIFT := 46.0          # world px above a hero's foot where its name plate's baseline sits (over the hp bar at -40)
 const FLAG_AT := Vector2(3, 12)  # owner standard's foot from the crate tile's top-left: behind the crate's back-left corner
 
+var levels_view                  # v0.2.4 LV-E: game/levels_view.gd
+
 func _init() -> void:
 	art = Art.get_set()
+	levels_view = LevelsView.new(self)
 	hero_node = _anim("hero", "idle")
 	_hero_shadow = art.make_sprite("shadow/m")
 	var consts: Dictionary = load("res://game/art/recipes/buildings.gd").get_script_constant_map()
@@ -150,6 +154,7 @@ func _init() -> void:
 func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> void:
 	ysort = p_ysort
 	shadows = p_shadows
+	levels_view.attach(p_shadows)
 	ysort.add_child(hero_node)
 	shadows.add_child(_hero_shadow)
 	ambient = Ambient.new()
@@ -169,6 +174,7 @@ func reset() -> void:
 	_fog_me = -1
 	for id in _bld.keys():
 		_free_building(id)
+	levels_view.reset()
 	for id in _ags.keys():
 		_free_entry(_ags, id)
 	for id in _crs.keys():
@@ -259,6 +265,7 @@ func update_sprites(delta: float) -> void:
 	var c = sim.colony
 	var mp := MeView.is_mp(sim)
 	_seen.clear()
+	levels_view.begin()
 	var pen_due := _pennants_due(delta)
 	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
 		_fog_begin()
@@ -322,6 +329,7 @@ func update_sprites(delta: float) -> void:
 		_hide_mp()                               # back to a one-player world: park the MP extras (kept for reuse)
 	_update_ambient(delta)
 	_update_canopy_fade()
+	levels_view.end(delta)
 
 ## Feed the trees' canopy fade: the hero, then (>= 1x zoom) the colonists closest to the hero within
 ## FADE_RANGE px, all as canvas-px foot points (the nodes are placed by their foot).
@@ -393,6 +401,9 @@ func _set_age(ck: int, colony) -> void:
 func _sprite_key(b: Dictionary) -> String:
 	if b.done and TBA.SIZE.has(b.kind):
 		return port_key(b)
+	var lk: String = levels_view.key(b)   # v0.2.4 LV-E: a level with its own art (else the plain look below)
+	if lk != "":
+		return lk
 	var key := building_sprite_name(b.kind, b.done)
 	if _age == 1 and b.done and Art.is_aged(b.kind) and art.has(key + Art.MODERN_SUFFIX):
 		return key + Art.MODERN_SUFFIX
@@ -404,15 +415,22 @@ func _update_building(b: Dictionary) -> void:
 	_seen[b.id] = true
 	var e: Dictionary = _bld.get(b.id, {})
 	var stale: bool = e.is_empty() or e.done != b.done
+	if not stale and int(e.lk) >= 0 and levels_view.stale(b, e):   # v0.2.4 LV-E: level changed / its sprite is ready
+		stale = true
 	if not stale and e.ag != _age_gen:   # v023-art-civ: some colony changed era; an aged kind may need its other look
 		e.ag = _age_gen
 		stale = b.done and Art.is_aged(b.kind) and _sprite_key(b) != e.key
 	if stale:
+		var old_lk := -1
+		var was_up := false
 		if not e.is_empty():
+			old_lk = int(e.lk)
+			was_up = e.sc != null
 			_free_building(b.id)
 		var key := _sprite_key(b)
 		e = {"key": key, "done": b.done, "ag": _age_gen, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null, "pole": null,
-			"side": maxi(int(b.w), int(b.h))}
+			"side": maxi(int(b.w), int(b.h)), "lk": -1, "wt": "", "sc": null, "cut": null, "oy": 0, "tall": 0}
+		var lvk := key.begins_with("lv/")
 		if art.has(key):
 			e.s = art.make_sprite(key)
 			ysort.add_child(e.s)
@@ -428,7 +446,7 @@ func _update_building(b: Dictionary) -> void:
 			f.play("burn")
 			e.s.add_child(f)
 			e.fx.append(f)
-		if b.done and b.kind == "mill" and _mill_hub != null and e.s != null:
+		if b.done and b.kind == "mill" and _mill_hub != null and e.s != null and not lvk:   # LV-E: L2+ art has its own sails
 			var m: AnimatedSprite2D = AnimatedSprite2D.new()
 			m.sprite_frames = art.sprite_frames({"turn": "fx/mill_sails"})
 			m.centered = false
@@ -442,13 +460,16 @@ func _update_building(b: Dictionary) -> void:
 			if b.done and TBA.SIZE.has(b.kind):
 				_add_port(b, e)
 		_bld[b.id] = e
+		levels_view.made(b, e, old_lk, was_up, _building_foot(b))
 	var foot := _building_foot(b)
 	if e.s != null and e.s.position != foot:   # perf-city: write only on a change (a building moves only with the origin)
 		e.s.position = foot
 	if e.sh != null and e.sh.position != foot:
 		e.sh.position = foot
-	if b.kind == "ranch" and b.done:
+	if b.kind == "ranch" and b.done and not String(e.key).begins_with("lv/"):   # LV-E: L2+ ranch art has its own herd
 		_update_pen(b, e, foot)
+	if int(e.lk) >= 0:
+		levels_view.track(b, e, foot)
 
 ## v0.2.3 transport (lane v023-art-tr): the art of a finished dock / harbour faces its water, picked like the sim picked
 ## the site (TBA.water_side); the airport has one look.
@@ -598,6 +619,7 @@ func _free_building(id: int) -> void:
 	for n in e.get("sheep", []):
 		n.queue_free()
 	port_views.erase(id)
+	levels_view.freed(id)
 	_bld.erase(id)
 
 func _free_entry(d: Dictionary, id: int) -> void:

@@ -1,0 +1,246 @@
+extends Node2D
+## LV-E (v0.2.4 building levels): tall buildings never hide what matters (research section 6). A level sprite is
+## "tall" when its art rises more than TALL px above its lot's back edge (game/art/levels_atlas.gd `tall`).
+##
+## Fade: a tall building with a fade point behind it (the hero, the 8 colonists nearest the screen centre at >= 1x,
+## the cursor's tile, the placement ghost, the area being dragged, and `extra`) turns see-through in an oval around
+## that point (game/art/tall_fade.gdshader). Only fading buildings carry a material: STEPS shared ShaderMaterials,
+## one per fade amount, eased over EASE s by swapping the material, so every other sprite keeps batching.
+## Cut-away: every tall building is drawn cut down to TALL px above its lot's back edge, with a lid on the cut, so
+## the streets between towers show. It is on by itself while a building is being placed or an area dragged. The
+## manual toggle is toggle_cut() / set_cut(on), for a command-mode key (game/command_mode.gd) or a UI button (ui/,
+## LV-D); neither is wired yet.
+## View only. Owned by game/levels_view.gd (child of game/colony_view.gd; update() runs once a frame after the
+## building pass).
+
+const Defs = preload("res://sim/defs.gd")
+const P = preload("res://game/art/palette.gd")
+const SHADER = preload("res://game/art/tall_fade.gdshader")
+const TPX := Defs.TILE_PX
+const STEPS := 4
+const EASE := 0.15            # s from clear to fully faded
+const MAX_PTS := 16
+const TALL := 48              # art px above the lot's back edge; taller = tall (fades, is cut)
+const PEOPLE := 8             # colonists nearest the screen centre that fade towers (>= 1x zoom)
+const PEOPLE_RANGE := 420.0   # px from the screen centre
+const LID := 8                # lid depth px (the cut's top face)
+
+var mats: Array = []          # STEPS ShaderMaterials, amount (i + 1) / STEPS
+var extra: Array = []         # more fade points (canvas px Vector4: centre x, foot y, radius x, radius y), e.g. selection
+var enabled := true           # false: no fade, no cut (before/after shots)
+var cut_on := false           # the cut-away view, toggled by hand
+var cut_auto := false         # on by itself while placing / dragging an area
+var pts := PackedVector4Array()
+var fading := 0               # tall buildings with a material this frame (tests, bench)
+var cut_count := 0            # tall buildings drawn cut (tests, bench)
+var _f := {}                  # building id -> fade amount 0..1
+var _last := PackedVector4Array()
+
+func _init() -> void:
+	for i in STEPS:
+		var m := ShaderMaterial.new()
+		m.shader = SHADER
+		m.set_shader_parameter("amount", float(i + 1) / float(STEPS))
+		mats.append(m)
+
+func clear() -> void:
+	_f.clear()
+	fading = 0
+	cut_count = 0
+
+func forget(id: int) -> void:
+	_f.erase(id)
+
+func cut_shown() -> bool:
+	return enabled and (cut_on or cut_auto)
+
+func toggle_cut() -> void:
+	cut_on = not cut_on
+
+func set_cut(on: bool) -> void:
+	cut_on = on
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo or k.keycode != KEY_U or k.ctrl_pressed or k.alt_pressed:
+		return
+	var cmd = _command()
+	if cmd != null and cmd.active:
+		toggle_cut()
+		get_viewport().set_input_as_handled()
+
+func _command():
+	if not is_inside_tree():
+		return null
+	var m = get_tree().current_scene
+	return m.command if m != null and "command" in m else null
+
+## Once a frame (game/levels_view.gd end()): lv = the view's level entries (id -> entry), view = game/colony_view.gd.
+func update(delta: float, lv: Dictionary, view) -> void:
+	var cmd = _command()
+	cut_auto = view.ghost_kind != "" or (cmd != null and bool(cmd.get("_area_on")))
+	var cut := cut_shown()
+	var any := false
+	for id in lv:
+		if int(lv[id].tall) > TALL:
+			any = true
+			break
+	if not any:
+		fading = 0
+		cut_count = 0
+		return
+	if not cut and enabled:
+		_gather(view, cmd)
+	else:
+		pts.resize(0)
+	_push()
+	fading = 0
+	cut_count = 0
+	for id in lv:
+		var e: Dictionary = lv[id]
+		var s: Sprite2D = e.s
+		if s == null or int(e.tall) <= TALL or not is_instance_valid(s):
+			continue
+		_cut(view, e, s, cut)
+		if e.cut != null:
+			cut_count += 1
+		var tgt := 0.0
+		if not cut and not pts.is_empty() and s.visible:
+			var foot := s.global_position
+			var o: Vector2i = view.art.origin(String(e.key))
+			var tex := s.texture
+			var r := Rect2(foot - Vector2(o), tex.get_size() if tex != null else Vector2.ZERO)
+			for p in pts:
+				if p.y < foot.y - 1.0 and r.intersects(Rect2(p.x - p.z, p.y - 2.0 * p.w, 2.0 * p.z, 2.0 * p.w)):
+					tgt = 1.0
+					break
+		var f := float(_f.get(id, 0.0))
+		if f != tgt:
+			f = move_toward(f, tgt, delta / EASE) if delta > 0.0 else tgt
+			if f <= 0.0:
+				_f.erase(id)
+			else:
+				_f[id] = f
+		var m = null if f <= 0.0 else mats[clampi(ceili(f * STEPS) - 1, 0, STEPS - 1)]
+		if s.material != m:
+			s.material = m
+		if m != null:
+			fading += 1
+
+## The fade points this frame (canvas px): hero, colonists near the screen centre, cursor tile, ghost, area, extra.
+func _gather(view, cmd) -> void:
+	var out: Array = []
+	var h: Node2D = view.hero_node
+	if h != null and h.visible and h.is_inside_tree():
+		out.append(Vector4(h.global_position.x, h.global_position.y, 11.0, 15.0))
+	var vp := get_viewport()
+	if vp != null:
+		var inv := get_canvas_transform().affine_inverse()
+		var cc: Vector2 = inv * (vp.get_visible_rect().size * 0.5)
+		if float(view.zoom) >= 1.0:
+			var near: Array = []
+			var r2 := PEOPLE_RANGE * PEOPLE_RANGE
+			for id in view._ags:
+				var n: Node2D = view._ags[id].n
+				if n == null or not n.visible:
+					continue
+				var d := n.global_position.distance_squared_to(cc)
+				if d < r2:
+					near.append([d, n.global_position])
+			if near.size() > PEOPLE:
+				near.sort_custom(func(a, b): return a[0] < b[0])
+				near.resize(PEOPLE)
+			for e in near:
+				out.append(Vector4(e[1].x, e[1].y, 10.0, 13.0))
+		var mp := get_global_mouse_position()
+		if vp.get_visible_rect().has_point(vp.get_mouse_position()):
+			var lp: Vector2 = view.to_local(mp)
+			var t := Vector2(floorf((lp.x + view.origin.x) / TPX), floorf((lp.y + view.origin.y) / TPX))
+			var tl: Vector2 = view.to_global(view._tile_pos(int(t.x), int(t.y)))
+			out.append(Vector4(tl.x + TPX * 0.5, tl.y + TPX * 0.5 + 10.0, 12.0, 12.0))
+	if view.ghost_kind != "":
+		var d: Dictionary = Defs.bdef(view.ghost_kind)
+		var sz := Vector2(d.get("size", Vector2i(1, 1))) * TPX
+		var gp: Vector2 = view.to_global(view._tile_pos(view.ghost_tile.x, view.ghost_tile.y))
+		out.append(Vector4(gp.x + sz.x * 0.5, gp.y + sz.y, sz.x * 0.5 + 6.0, sz.y * 0.5 + 6.0))
+	if cmd != null and bool(cmd.get("_area_on")):
+		var a: Vector2i = cmd.get("_area_from")
+		var b: Vector2i = cmd.get("_area_to")
+		var lo := Vector2i(mini(a.x, b.x), mini(a.y, b.y))
+		var hi := Vector2i(maxi(a.x, b.x) + 1, maxi(a.y, b.y) + 1)
+		var p0: Vector2 = view.to_global(view._tile_pos(lo.x, lo.y))
+		var sz := Vector2(hi - lo) * TPX
+		out.append(Vector4(p0.x + sz.x * 0.5, p0.y + sz.y, sz.x * 0.5, sz.y * 0.5))
+	for p in extra:
+		out.append(p)
+	pts.resize(mini(out.size(), MAX_PTS))
+	for i in pts.size():
+		var v: Vector4 = out[i]
+		pts[i] = Vector4(roundf(v.x), roundf(v.y), v.z, v.w)
+
+func _push() -> void:
+	if pts == _last:
+		return
+	_last = pts.duplicate()
+	var a := pts.duplicate()
+	a.resize(MAX_PTS)
+	for m in mats:
+		m.set_shader_parameter("pts", a)
+		m.set_shader_parameter("n", pts.size())
+
+## Cut a tall sprite down to TALL px above its lot's back edge (cut) or draw it whole again (not cut). e.cut = the
+## image row the cut starts at (null = whole); the lid is a child of the sprite, freed with it.
+func _cut(view, e: Dictionary, s: Sprite2D, cut: bool) -> void:
+	if not cut:
+		if e.cut != null:
+			var o: Vector2i = view.art.origin(String(e.key))
+			s.region_enabled = false
+			s.offset = -Vector2(o)
+			var lid = s.get_node_or_null("Lid")
+			if lid != null:
+				lid.queue_free()
+				s.remove_child(lid)
+			e.cut = null
+		return
+	if e.cut != null:
+		return
+	var key := String(e.key)
+	var o: Vector2i = view.art.origin(key)
+	var im: Image = view.art.images.get(key)
+	if im == null:
+		return
+	var dp := int(e.get("dp", 3 * TPX))
+	var top := maxi(0, o.y - (dp - 1) - TALL)
+	if top <= 0:
+		return
+	s.region_enabled = true
+	s.region_rect = Rect2(0, top, im.get_width(), im.get_height() - top)
+	s.offset = Vector2(-o.x, -o.y + top)
+	var x0 := -1
+	var x1 := -1
+	for x in im.get_width():
+		if im.get_pixel(x, top).a > 0.5:
+			if x0 < 0:
+				x0 = x
+			x1 = x
+	if x0 >= 0:
+		var lid := Lid.new()
+		lid.name = "Lid"
+		lid.rect = Rect2(x0 - o.x, top - o.y - LID, x1 - x0 + 1, LID + 1)
+		s.add_child(lid)
+	e.cut = top
+
+## The top face of a cut tower: a light slab with an INK rim, so the cut reads as a floor plate, not a glitch.
+class Lid extends Node2D:
+	var rect := Rect2()
+
+	func _draw() -> void:
+		var r := rect
+		draw_rect(r, P.INK)
+		draw_rect(r.grow(-1), P.CONCRETE[3])
+		draw_rect(Rect2(r.position + Vector2(1, 1), Vector2(r.size.x - 2, 1)), P.CONCRETE[4])
+		draw_rect(Rect2(r.position + Vector2(1, r.size.y - 3), Vector2(r.size.x - 2, 1)), P.CONCRETE[2])
+		var x := r.position.x + 5
+		while x < r.end.x - 4:
+			draw_rect(Rect2(x, r.position.y + 3, 2, r.size.y - 6), P.CONCRETE[2])
+			x += 12

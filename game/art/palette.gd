@@ -80,3 +80,27 @@ const TINT_NIGHT := Color("#4a5a9a")
 ## Ramp tone by fractional index (0 = darkest). Clamped.
 static func tone(ramp: Array, i: int) -> Color:
 	return ramp[clampi(i, 0, ramp.size() - 1)]
+
+# --- Building levels (v0.2.4 LV-E; game/art/levels_art.gd draws L3-L7) ------------------------
+# Materials by stage: brick + slate (s3), tan brick (s4 early), concrete (s4 late), curtain glass (s6),
+# white ceramic + violet glass + solar (s8). L7 is bright solarpunk, never dark neon.
+const BRICK := [Color("#3b1d2d"), Color("#6a3033"), Color("#94463c"), Color("#b9634a"), Color("#d98b63")]
+const TAN := [Color("#5b3b36"), Color("#8c6248"), Color("#b98d5c"), Color("#dbb47c"), Color("#f1d9a4")]
+const CONCRETE := [Color("#36324a"), Color("#5a5668"), Color("#85808e"), Color("#b0aaa8"), Color("#d9d2c4")]
+const SLATE := [Color("#20223a"), Color("#33395a"), Color("#4a5679"), Color("#687897"), Color("#8fa0ba")]
+const GLASS := [Color("#16284a"), Color("#1d4676"), Color("#2a6ea4"), Color("#4a9fcb"), Color("#90d5e6"), Color("#ddf6f2")]
+const SCIFI := [Color("#1a1c46"), Color("#2a3478"), Color("#3c56a8"), Color("#5a8ccd"), Color("#9ccff0"), Color("#e4f5ff")]
+const CERAMIC := [Color("#57546e"), Color("#9590a6"), Color("#c9c4cf"), Color("#e9e3e0"), Color("#fdf8ef")]
+const SOLAR := [Color("#131a3c"), Color("#22316c"), Color("#3a56a0")]
+
+# Reserved light colours: lit glass, light strips, grow lights, beacons. ONLY level sprites may use them; the grade
+# pass lights every pixel that matches one at night (grade.gdshader key_*; tests/test_levels_art.gd checks that no
+# other sprite contains one).
+const LIT := Color("#ffc984")          # lit window glass
+const LIT_HI := Color("#fffaca")       # its highlight
+const NEON_LO := Color("#1d8bb0")      # a strip's dark edge (not keyed)
+const NEON_MID := Color("#5ce6f5")
+const NEON_HI := Color("#d2fffa")
+const GROW := Color("#ff8fe0")         # vertical-farm grow lights
+const BEACON := Color("#ff6b5b")       # aviation beacons
+const KEYED := [LIT, LIT_HI, NEON_MID, NEON_HI, GROW, BEACON]
