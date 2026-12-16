@@ -3113,6 +3113,7 @@ func _pick_field(b: Dictionary) -> Array:
 func _go(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var goals := {}
+	var gb = null           # fs-perf-2: the building to stand around; its ring is built below, once a search is spent
 	var aim := Vector2i.ZERO
 	match t.k:
 		"haul":
@@ -3125,7 +3126,7 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 		"gather", "farm":
 			if t.s == "go":
@@ -3137,14 +3138,14 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 		"build", "mill", "tend", "craft", "douse":
 			var b = building(t.b)
 			if b == null:
 				_abort(a)
 				return
-			goals = _ring_goals(b)
+			gb = b
 			aim = center(b)
 		"herd":
 			if t.s == "go":
@@ -3160,7 +3161,7 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 		"wander":
 			var p := Defs.key_tile(t.t)
@@ -3177,7 +3178,7 @@ func _go(a: Dictionary) -> void:
 				a.sh = b.id
 				if _beds_tick == tick:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
-			goals = _ring_goals(b)
+			gb = b
 			aim = center(b)
 		"wupg":                                    # v0.2.1 L11: stand next to the wall piece
 			aim = Defs.key_tile(int(t.b))
@@ -3188,7 +3189,7 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 			else:
 				if int(t.j) >= _SUP_ROW:
@@ -3210,6 +3211,8 @@ func _go(a: Dictionary) -> void:
 	if fw > _paths_left:
 		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
 	_paths_left -= fw
+	if gb != null:
+		goals = _ring_goals(gb)   # a pure read: same goals, skipped when out of budget (dusk: ~480 of 500 calls)
 	var path
 	var qp := Time.get_ticks_usec()
 	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
