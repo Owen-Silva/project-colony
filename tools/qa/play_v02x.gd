@@ -493,12 +493,21 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 		note("%s: no Row_%s in Build mode's picker" % [kind, kind])
 		await qa.esc_clear()
 		return false
-	var sc := qa.node("DockScroll", dock) as Control
+	var sc := qa.node("DockScroll", dock, false) as ScrollContainer
+	var sv0: int = sc.scroll_vertical if sc != null else -1
 	for i in 30:
 		if sc == null or qa.rect_of(sc).encloses(qa.rect_of(row)):
 			break
 		await qa.wheel(qa.center_of(sc), qa.rect_of(row).position.y < qa.rect_of(sc).position.y, 1)
 		await qa.frames(1)
+	if sc == null:
+		note("%s: no DockScroll in Build mode's picker" % kind)
+	elif not qa.rect_of(sc).encloses(qa.rect_of(row)):
+		note("%s: 30 wheel steps over Build mode's list left Row_%s outside it (scroll %d -> %d, row %s, list %s); ensure_control_visible" % [
+			kind, kind, sv0, sc.scroll_vertical, qa.rect_of(row), qa.rect_of(sc)])
+		await qa.shot("v2_%s_wheel" % kind)
+		sc.ensure_control_visible(row)
+		await qa.frames(3)
 	if dock.is_short(kind) and float(d.cfg.get("build_assist", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.build_assist):
 		_build_assist(kind)        # the public share was spent by other sites while the hero walked here
 		await qa.wait(0.6)
