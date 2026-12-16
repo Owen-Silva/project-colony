@@ -1939,6 +1939,20 @@ func _tick_health() -> void:
 	# fs-perf-2: warmth only matters when it is cold (by day `warm or not cold_now` is true and the cold branch is
 	# off), so the campfire list and the per-colonist fire scan run at night only. Same writes as before.
 	var fires: Array = campfire_tiles() if cold_now else []   # once, not per colonist (pop 60 x buildings spike)
+	# fs-perf-3: not cold and no storm damage (every day block): nobody is hurt, everyone is warm, so each colonist
+	# only cools off, heals and maybe gets up. Same writes; a.cold already int 0 is not written again (same value).
+	if not cold_now and not (storm_now and Defs.STORM_DMG[difficulty] > 0):
+		for a in agents:
+			var cv = a.cold
+			if not (cv is int and cv == 0):
+				a.cold = maxi(0, cv - 3)
+			var hp = a.hp
+			if hp < Defs.COLONIST_HP:
+				hp = mini(Defs.COLONIST_HP, hp + (Defs.HEAL_SHELTER if a.inside else Defs.HEAL_WARM))
+				a.hp = hp
+			if a.down and hp >= Defs.DOWN_UP_HP:
+				a.down = false
+		return
 	for a in agents:
 		var warm: bool = a.inside
 		if not warm and cold_now:
