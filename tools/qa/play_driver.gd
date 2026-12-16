@@ -2332,6 +2332,8 @@ var _s4_retry := 0           # tick of the next try after a failed place / open
 var _s4_fails := 0
 const S4_MAKER := {R.STONE: "quarry", R.CUT_STONE: "mason", R.PLANKS: "sawmill", R.LOGS: "woodcutter", R.CLOTH: "weaver"}
 
+var _mil_last := 0
+
 ## A STATUS line every cfg.status game minutes: time of day, storm, hero, people, food, deaths, creatures, citizens, econ.
 func _status() -> void:
 	var gm: float = qa.game_min()
@@ -2347,6 +2349,10 @@ func _status() -> void:
 	for id in _alive:
 		if not now.has(id):
 			gone += 1
+	# Recruits leave c.agents for the army (ui/army_screen "soldiers still count"): not deaths.
+	var mil_n: int = c.mil.count() if c.get("mil") != null else 0
+	gone = maxi(0, gone - maxi(0, mil_n - _mil_last))
+	_mil_last = mil_n
 	deaths += gone
 	_alive = now
 	var taskless := 0
