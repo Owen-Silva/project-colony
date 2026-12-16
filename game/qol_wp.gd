@@ -1,7 +1,7 @@
 extends RefCounted
 ## lane qol-wp (DESIGN "Owen's requests, 2026-12-06 evening": Waypoints, Coordinates). Two per-frame chores for
 ## main.gd, both allocation-free when nothing changed (main: `qol_wp.update(self)` once a frame):
-##  - Death waypoint toggle: Options "Death waypoint" (ui/settings.gd `death_waypoint`, default on; read
+##  - Death waypoint toggle: Options "Last knocked out" (ui/settings.gd `death_waypoint`, default on; read
 ##    defensively, a missing field = on) -> the sim's flag (explore.ko_auto) through the waypoint command
 ##    op "ko_auto". Sent once per difference (a new / loaded sim resets it), never every frame.
 ##  - Coordinates (Surveying researched): the hero's tile and the cursor's tile (world, or the map view's
