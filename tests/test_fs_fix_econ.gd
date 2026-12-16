@@ -42,16 +42,27 @@ func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
 			e.hour(s)
 		t.check(int(m.supply(g)) == sup_full and int(m.offered(DE.ACC_GOV, g)) == 0,
 			"a full store buys no stone (supply %d -> %d, state offer %d)" % [sup_full, int(m.supply(g)), int(m.offered(DE.ACC_GOV, g))])
-	# room for it: the sandbox start town is stocked far past its storage, so goods the barracks does not use leave
-	# (non-food first) until there is room for a few barracks' worth
+	# room for it: the sandbox start town is stocked far past its storage, so goods leave until there is room for a
+	# few barracks' worth: first what the barracks does not use (not food), then its materials above 3 barracks' worth
+	# (never stone), then food
 	var over: int = int(c.stock_total()) - int(c.capacity()) + int(cost[stone]) * 4
-	for pass_food in 2:
+	for pass_k in 3:
 		for r in Defs.RES_COUNT:
-			if over <= 0:
-				break
-			if (r < cost.size() and int(cost[r]) > 0) or c.is_food(r) != (pass_food == 1):
+			if over <= 0 or r == stone:
 				continue
-			over -= int(c.stock_take(r, over))
+			var mat: bool = r < cost.size() and int(cost[r]) > 0
+			var can: int = int(c.stock[r])
+			if pass_k == 0 and (mat or c.is_food(r)):
+				continue
+			if pass_k == 1:
+				if not mat:
+					continue
+				can -= int(cost[r]) * 3
+			if pass_k == 2 and (mat or not c.is_food(r)):
+				continue
+			if can > 0:
+				over -= int(c.stock_take(r, mini(over, can)))
+	print("FSFIX R7 room made: free %d, stock %s" % [int(c.storage_free()), str(c.stock)])
 	t.check(int(c.storage_free()) >= int(cost[stone]), "a new storage makes room (%d free)" % int(c.storage_free()))
 	var cash0: int = int(e.ledger.bal(DE.ACC_GOV))
 	var offer0: int = int(m.supply(g))
