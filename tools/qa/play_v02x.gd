@@ -278,16 +278,29 @@ func tour() -> void:
 	await _dock()
 	await _letters()
 
-func _spot(kind: String, rmin: int, rmax: int) -> Vector2i:
+var spot_errs := {}          # the last _spot scan: placement error -> count (why no spot)
+
+func _spot(kind: String, rmin: int, rmax: int, angles := 16) -> Vector2i:
 	var m = _main()
 	var h: Vector2i = m.sim.colony.home
+	spot_errs = {}
 	for r in range(rmin, rmax):
-		for k in 16:
-			var a := TAU * float(k) / 16.0
+		for k in angles:
+			var a := TAU * float(k) / float(angles)
 			var t := Vector2i(Defs.wrap_x(h.x + int(round(cos(a) * r))), h.y + int(round(sin(a) * r)))
-			if m.my_placement_error(kind, t.x, t.y) == "":
+			var e: String = m.my_placement_error(kind, t.x, t.y)
+			if e == "":
 				return t
+			spot_errs[e] = int(spot_errs.get(e, 0)) + 1
 	return Vector2i(-1, -1)
+
+func _top_errs() -> String:
+	var ks: Array = spot_errs.keys()
+	ks.sort_custom(func(a, b): return int(spot_errs[a]) > int(spot_errs[b]))
+	var out: Array = []
+	for k in ks.slice(0, 3):
+		out.append("%s x%d" % [k, int(spot_errs[k])])
+	return ", ".join(out)
 
 func _first(kind: String):
 	for b in _main().sim.colony.buildings:
@@ -300,10 +313,12 @@ func _why_locked(kind: String) -> String:
 	if not c.tech.kind_unlocked(kind):
 		return "locked (tech)"
 	var cost: Array = Defs.bdef(kind).cost
+	var cz = c.get("cit")
 	var short := []
 	for r in mini(cost.size(), Defs.RES_COUNT):
-		if int(c.stock[r]) < int(cost[r]):
-			short.append("%s %d/%d" % [Defs.RES_NAMES[r], int(c.stock[r]), int(cost[r])])
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))   # citizens on: a site pays from the public share
+		if have < int(cost[r]):
+			short.append("%s %d/%d" % [Defs.RES_NAMES[r], have, int(cost[r])])
 	return "short: %s" % [", ".join(short)] if not short.is_empty() else ""
 
 func _army() -> void:
@@ -375,6 +390,10 @@ func _retry_locked() -> void:
 	retry_next = qa.game_min() + 5.0
 	for k in retry.keys():
 		var why := _why_locked(k)
+		if why == "locked (tech)" and float(d.cfg.get("tech_assist", -1.0)) >= 0.0 \
+				and qa.game_min() >= float(d.cfg.tech_assist):
+			_tech_assist()
+			why = _why_locked(k)
 		if why != "" and why != "locked (tech)" and float(d.cfg.get("build_assist", -1.0)) >= 0.0 \
 				and qa.game_min() >= float(d.cfg.build_assist):
 			_build_assist(k)
@@ -391,6 +410,17 @@ func _retry_locked() -> void:
 			else:
 				await _dock()
 			return
+
+## --tech_assist=<game min>: research on a long seed can miss Boatbuilding inside a cloud run; mark it and its
+## prerequisites done (logged ASSIST) so the outpost / dock placement (real input) still gets exercised.
+func _tech_assist() -> void:
+	var t = _main().sim.colony.tech
+	var gave: Array = []
+	for id in ["roads", "carts", "logistics", "boatbuilding"]:
+		if not t.unlocked(id):
+			t.unlock(id)
+			gave.append(id)
+	qa.say("ASSIST", "tech_assist at %.1f: unlocked %s" % [qa.game_min(), gave])
 
 ## --build_assist=<game min>: after Boatbuilding, top the store up to an outpost's / dock's cost (logged ASSIST), so
 ## the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
@@ -415,13 +445,105 @@ func _outpost() -> void:
 		note("outpost not tried: %s" % why)
 		retry["outpost"] = why
 		return
-	var sp := _spot("outpost", 12, 60)
+	# An outpost goes OUTSIDE the home square (Defs.COLONY_RADIUS) on explored land: scan past it, and when nothing
+	# is explored out there, walk the hero out in a few directions first (as a player scouting a spot would).
+	var r0: int = Defs.COLONY_RADIUS + 3
+	var sp := _spot("outpost", r0, r0 + 70, 32)
 	if sp.x < 0:
-		note("outpost: no valid spot 12..60 tiles from home (explored land needed)")
+		note("outpost: no spot %d..%d tiles from home yet (%s); walking out to explore" % [r0, r0 + 70, _top_errs()])
+		var h: Vector2i = _main().sim.colony.home
+		for k in 4:
+			var a := TAU * float(k) / 4.0 + 0.4
+			var t := Vector2i(Defs.wrap_x(h.x + int(cos(a) * (r0 + 14))), h.y + int(sin(a) * (r0 + 14)))
+			for i in 4:
+				if await d._approach(t, 6, "scout an outpost spot"):
+					break
+			sp = _spot("outpost", r0, r0 + 70, 32)
+			if sp.x >= 0:
+				break
+	if sp.x < 0:
+		note("outpost: still no valid spot after scouting (%s)" % _top_errs())
+		check("outpost_spot", false, "a valid outpost spot outside the home land after scouting", _top_errs())
 		return
-	var ok: bool = await d._place("outpost", sp.x, sp.y)
-	check("outpost_place", ok, "the Build picker places an outpost at %s" % sp, "placed %s" % ok)
+	var ok: bool = await _place_bm("outpost", sp.x, sp.y)
+	check("outpost_place", ok, "Build mode (menu slot 1) places an outpost at %s" % sp, "placed %s" % ok)
 	await qa.shot("v2_outpost")
+
+## v0.2.3 ports and the outpost are only in Build mode's docked picker (Contract.catalog_transport), not in E's
+## picker. Real input: walk near, menu slot 1, click Row_<kind>, pan the free camera with a middle drag until the
+## spot is on screen, LEFT click places (Build mode's rule; the hand outside it places with RIGHT click), Esc leaves.
+func _place_bm(kind: String, x: int, y: int) -> bool:
+	var m = _main()
+	var target := Vector2i(x, y)
+	var sz: Vector2i = Defs.bdef(kind).size
+	var mid := target + sz / 2
+	for i in 3:
+		if await d._approach(mid, 6, "place %s (Build mode)" % kind):
+			break
+	await d._set_dir(Vector2i.ZERO)
+	await qa.esc_clear()
+	if not await qa.click_menu_slot(1):
+		await qa.tap(KEY_1)
+	if not await qa.until(func(): return m.build_mode.is_active(), 1.5):
+		note("%s: menu slot 1 did not open Build mode" % kind)
+		return false
+	var dock = m.build_mode.dock
+	var row := qa.node("Row_" + kind, dock) as Control
+	if row == null:
+		note("%s: no Row_%s in Build mode's picker" % [kind, kind])
+		await qa.esc_clear()
+		return false
+	var sc := qa.node("DockScroll", dock, false) as ScrollContainer
+	var sv0: int = sc.scroll_vertical if sc != null else -1
+	for i in 30:
+		if sc == null or qa.rect_of(sc).encloses(qa.rect_of(row)):
+			break
+		await qa.wheel(qa.center_of(sc), qa.rect_of(row).position.y < qa.rect_of(sc).position.y, 1)
+		await qa.frames(1)
+	if sc == null:
+		note("%s: no DockScroll in Build mode's picker" % kind)
+	elif not qa.rect_of(sc).encloses(qa.rect_of(row)):
+		note("%s: 30 wheel steps over Build mode's list left Row_%s outside it (scroll %d -> %d, row %s, list %s); ensure_control_visible" % [
+			kind, kind, sv0, sc.scroll_vertical, qa.rect_of(row), qa.rect_of(sc)])
+		await qa.shot("v2_%s_wheel" % kind)
+		sc.ensure_control_visible(row)
+		await qa.frames(3)
+	if dock.is_short(kind) and float(d.cfg.get("build_assist", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.build_assist):
+		_build_assist(kind)        # the public share was spent by other sites while the hero walked here
+		await qa.wait(0.6)
+	await qa.click(row)
+	if not await qa.until(func(): return m.build_kind == kind, 1.5):
+		note("%s: clicking Row_%s did not put it in the hand (hand '%s', locked %s, short %s)" % [
+			kind, kind, m.build_kind, dock.is_locked(kind), dock.is_short(kind)])
+		await qa.shot("v2_%s_row" % kind)
+		await qa.esc_clear()
+		return false
+	var vr: Rect2 = d.root.get_visible_rect()
+	var cen: Vector2 = vr.get_center()
+	for i in 14:
+		if qa.world_point(target, 140.0) != null:
+			break
+		var off: Vector2 = m.tile_to_screen(target) - cen
+		await qa.drag(cen, cen - off.limit_length(380.0), MOUSE_BUTTON_MIDDLE)
+		await qa.frames(3)
+	var pos: Vector2 = m.tile_to_screen(target) + Vector2(sz - Vector2i.ONE) * 0.5 * Defs.TILE_PX * float(m.zoom)
+	var px: float = Defs.TILE_PX * float(m.zoom)
+	for i in 4:
+		await qa.point(pos)
+		await qa.frames(2)
+		if m.ghost_tile == target:
+			break
+		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, m.ghost_tile.x), target.y - m.ghost_tile.y)) * px
+	if m.ghost_tile != target:
+		note("%s: ghost at %s, wanted %s" % [kind, m.ghost_tile, target])
+	await qa.click(pos, MOUSE_BUTTON_LEFT)
+	var ok: bool = await qa.until(func(): return d._building_at_xy(kind, x, y) != null, 2.0)
+	if not ok:
+		note("%s: left click in Build mode placed nothing at %s (ghost %s ok %s, err '%s', on screen %s)" % [
+			kind, target, m.ghost_tile, m.ghost_ok, m.my_placement_error(kind, x, y), qa.world_point(target) != null])
+	await qa.shot("v2_%s_bm" % kind)
+	await qa.esc_clear()
+	return ok
 
 func _dock() -> void:
 	var why := _why_locked("dock")
@@ -433,8 +555,8 @@ func _dock() -> void:
 	if sp.x < 0:
 		note("dock: no valid shore spot within 50 tiles of home")
 		return
-	var ok: bool = await d._place("dock", sp.x, sp.y)
-	check("dock_place", ok, "the Build picker places a dock at %s" % sp, "placed %s" % ok)
+	var ok: bool = await _place_bm("dock", sp.x, sp.y)
+	check("dock_place", ok, "Build mode (menu slot 1) places a dock at %s" % sp, "placed %s" % ok)
 	await qa.shot("v2_dock")
 
 func _letters() -> void:
