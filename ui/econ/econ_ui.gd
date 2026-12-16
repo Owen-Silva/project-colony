@@ -136,10 +136,21 @@ static func trend_color(v: int, good_up: bool = true) -> Color:
 ## v021-simp-econ: tabs that appear only once there is something in them (Owen 12-12, simplicity review fix 10).
 const CONTENT_TABS := ["prices", "freight", "business", "exchange", "officials"]
 
+## Lane simp-a: the Overview advisor's line while the Freight tab is hidden for want of content (chartered, shown).
+const FREIGHT_LATER := "Freight opens once a carrier company or a boat line runs: build docks, then open a line."
+
+## FREIGHT_LATER while the Freight tab waits for content, else "".
+static func freight_later(snap: Dictionary) -> String:
+	var fr: Dictionary = snap.get("freight", {})
+	if bool(snap.get("chartered", false)) and bool(fr.get("shown", false)) and not tab_has_content(snap, "freight"):
+		return FREIGHT_LATER
+	return ""
+
 ## True when the page `id` has something to show in `snap` (pages not in CONTENT_TABS always do). Cheap: run on
 ## the window's open and on its snapshot refresh only.
 ##   prices: the charter starts the market in the planet's currency.
-##   freight: the same, while DE.FREIGHT_SHOWN (no carriers or lines yet = an honest empty page, never a locked door);
+##   freight: the same, while DE.FREIGHT_SHOWN, once there is a carrier company, a freight line or a booking (lane
+##     simp-a, review item 5: before that the page was two empty lines; the Overview advisor says when it opens);
 ##   exchange: at least one listed stock (before that the exchange is still forming; nothing to trade);
 ##   business: at least one company (private or state, any status but a free slot). The first ones are founded by
 ##     the sim itself (sim/econ/entry.gd, from the end of charter quarter 1), so the tab never locks a door shut;
@@ -148,8 +159,11 @@ static func tab_has_content(snap: Dictionary, id: String) -> bool:
 	match id:
 		"prices":
 			return bool(snap.get("chartered", false))
-		"freight":   # v023-freightui: from the charter while DE.FREIGHT_SHOWN (an empty market says so honestly)
-			return bool(snap.get("chartered", false)) and bool((snap.get("freight", {}) as Dictionary).get("shown", false))
+		"freight":   # v023-freightui + simp-a: from the charter while DE.FREIGHT_SHOWN, once it has a carrier, line or booking
+			var fr: Dictionary = snap.get("freight", {})
+			return bool(snap.get("chartered", false)) and bool(fr.get("shown", false)) \
+				and (not (fr.get("companies", []) as Array).is_empty() or not (fr.get("lines", []) as Array).is_empty()
+					or int(fr.get("open_bookings", 0)) > 0)
 		"exchange":
 			var ex: Dictionary = snap.get("exch", {})
 			return bool(ex.get("open", false)) and ((ex.get("stocks", []) as Array).size() > 0 or int(ex.get("listed", 0)) > 0)

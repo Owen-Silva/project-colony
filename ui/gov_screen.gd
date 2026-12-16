@@ -35,6 +35,10 @@ const MenuRegistry = preload("res://ui/menu_registry.gd")
 
 const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
 	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
+## Lane simp-a (review item 5): these tabs show once they have something in them (tab_has_content); until then the
+## shown tab before them ends with "<Tab> opens <when>." (a LaterTabs note). The rest always show.
+const LATER_TABS := {"priorities": "once you place a public building", "bounties": "once families live in the colony",
+	"stock": "once families live in the colony"}
 const PANEL_ART := Vector2(600, 284)
 const PAGE_ART := Vector2(584, 214)
 const NAME_W := 70                 # art px of a law's name column
@@ -82,6 +86,7 @@ var tab_buttons := {}
 var pages := {}                    # tab id -> VBoxContainer
 var status_label: Label
 var current := "laws"
+var later_notes := {}              # lane simp-a: page id -> its LaterTabs note (made the first time it has a line)
 var polls := 0                     # refreshes while open (tests: 0 while closed)
 var sent: Array = []               # commands emitted (tests read it; capped)
 # Laws
@@ -231,6 +236,11 @@ func open(_unused = null) -> void:
 	_sig.clear()
 	set_process(true)
 	clear_stale_status()
+	var s = _sim()
+	if UiApi.on(s):
+		update_tabs(s)
+	if not (tab_buttons[current] as Button).visible:   # a tab that emptied since (families left) opens on Laws
+		current = "laws"
 	show_tab(current)
 
 func close() -> void:
@@ -282,6 +292,7 @@ func refresh() -> void:
 		return
 	_put(info, "Day %d   %d people in %d families   Approval %d" % [int(s.day), UiApi.people(s),
 		UiApi.family_ids(s).size(), UiApi.approval(s)])
+	update_tabs(s)
 	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
 		var cr := UiApi.crew(s)
 		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay), int(cr.get("places", -1)), bool(cr.get("money", false))))
@@ -294,6 +305,65 @@ func refresh() -> void:
 		"bounties": _refresh_bounties(s)
 		"stock": _refresh_stock(s)
 		"economy": _refresh_economy(s)
+
+## Lane simp-a: does tab `id` have something to show (LATER_TABS only; every other tab always does)?
+static func tab_has_content(s, id: String) -> bool:
+	match id:
+		"priorities":
+			return not UiApi.public_sites(s).is_empty() or not UiApi.public_buildings(s).is_empty()
+		"bounties":
+			return UiApi.bounties_on(s) and (UiApi.family_ids(s).size() > 0 or not UiApi.bounty_rows(s).is_empty())
+		"stock":
+			return UiApi.family_ids(s).size() > 0
+	return true
+
+## The LaterTabs line per shown page: {page id: "Bounties and Stockpile open once families live in the colony."}.
+## A hidden tab's line goes on the nearest shown tab before it. Bounties off in this build: no line (it never opens).
+static func later_lines(s) -> Dictionary:
+	var groups := {}            # page id -> {when: [tab names]}
+	var prev := ""
+	for t in TABS:
+		var id := String(t[0])
+		if tab_has_content(s, id):
+			prev = id
+			continue
+		if prev == "" or not LATER_TABS.has(id) or (id == "bounties" and not UiApi.bounties_on(s)):
+			continue
+		var g: Dictionary = groups.get(prev, {})
+		var when := String(LATER_TABS[id])
+		var names: Array = g.get(when, [])
+		names.append(String(t[1]))
+		g[when] = names
+		groups[prev] = g
+	var out := {}
+	for pid in groups:
+		var lines: Array = []
+		for when in groups[pid]:
+			var names: Array = groups[pid][when]
+			lines.append("%s %s %s." % [" and ".join(names), "opens" if names.size() == 1 else "open", when])
+		out[pid] = "\n".join(lines)
+	return out
+
+## Show / hide the LATER_TABS buttons from the sim and write the LaterTabs notes (labels only on change).
+func update_tabs(s) -> void:
+	for id in LATER_TABS:
+		var on := tab_has_content(s, id)
+		var b: Button = tab_buttons[id]
+		if b.visible != on:
+			b.visible = on
+	var lines := later_lines(s)
+	for pid in pages:
+		var t := String(lines.get(pid, ""))
+		var n: Label = later_notes.get(pid)
+		if n == null:
+			if t == "":
+				continue
+			n = EUI.note(pages[pid], "")
+			n.name = "LaterTabs"
+			later_notes[pid] = n
+		_put(n, t)
+		if n.visible != (t != ""):
+			n.visible = t != ""
 
 # --- Laws --------------------------------------------------------------------------------------------------------
 

@@ -492,6 +492,9 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
 	if out.is_empty():
 		out.append([0, "No warnings: prices, jobs and the budget look steady."])
+	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens (lowest, after any warning)
+	if later != "":
+		out.append([-1, later])
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
 	var lines: Array = []
 	for o in out.slice(0, 2):

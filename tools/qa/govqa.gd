@@ -347,7 +347,24 @@ func gov_pass(chartered: bool) -> void:
 	for t in GovScreen.TABS:
 		var id := String(t[0])
 		var before := txt(g.panel, "Status")
-		await tab(id)
+		var hidden_tab := false
+		if GovScreen.LATER_TABS.has(id) and not (g.tab_buttons[id] as Button).visible:
+			# lane simp-a: Priorities / Bounties / Stockpile hide until they have something; hidden only while the sim
+			# says so, and a shown tab before it says when it opens. The page's own checks still run, opened by code.
+			var has: bool = GovScreen.tab_has_content(s, id)
+			var said := false
+			for pid in g.later_notes:
+				var n: Label = g.later_notes[pid]
+				for ln in n.text.split("\n"):
+					said = said or (n.visible and ln.contains(String(t[1])) and ln.contains(" open"))
+			check(not has and (said or (id == "bounties" and not UiApi.bounties_on(s))), id, "Tab_" + id,
+				"hidden only while it has nothing, and the tab before it says when it opens",
+				"content=%s note=%s" % [str(has), str(said)], await shot("gov_hidden_" + id))
+			g.show_tab(id)
+			await settle()
+			hidden_tab = true
+		else:
+			await tab(id)
 		# F3: a tab switch clears the last tab's message (the live "Works crew: " line follows the sim on every tab)
 		if before != "" and not before.begins_with(GovScreen.CREW_LINE_HEAD) and not before.begins_with("<"):
 			var aft := txt(g.panel, "Status")
@@ -368,7 +385,11 @@ func gov_pass(chartered: bool) -> void:
 		if not g.is_open():
 			await open_gov()
 		if g.current != id:
-			await tab(id)
+			if hidden_tab:
+				g.show_tab(id)
+				await settle()
+			else:
+				await tab(id)
 	if chartered and g.is_open():
 		await toast_over_window(g)
 	await key(KEY_ESCAPE)
@@ -1166,6 +1187,16 @@ func econ_pass() -> void:
 			var has: bool = EUI.tab_has_content(_snap(), id) and es.source.layer_running(id)
 			check(not has, "econ " + id, "Tab " + id, "hidden only while the page has nothing in it",
 				"hidden, content=%s" % str(has), await shot("econ_hidden_" + id))
+			if id == "freight" and es.source.layer_running(id) and bool(_snap().get("chartered", false)):
+				# lane simp-a: an empty Freight market hides its tab; the Overview advisor says when it opens. Its
+				# controls (cap, cover) are still checked on the page itself, opened by code, so no check is lost.
+				var ov = es.pages.overview
+				var adv := "\n".join(ov.advisor_hints(ov.snap)) if ov.has_method("advisor_hints") else ""
+				check(adv.contains(EUI.FREIGHT_LATER), "econ freight", "Advisor", "says when the hidden Freight tab opens",
+					"advisor '%s'" % _short(adv))
+				es.show_page(id)
+				await settle()
+				await e_freight()
 			continue
 		await econ_page(id)
 		# G9: a page's message never stays on the next page

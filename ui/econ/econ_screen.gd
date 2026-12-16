@@ -338,7 +338,7 @@ func _apply_snapshot() -> void:
 		go = "overview"       # a tab that just emptied (last official fired) never leaves the window on a blank page
 	show_page(go if on else "")
 
-## Prices, Exchange, Businesses and Officials show only once there is something in them
+## Prices, Freight, Exchange, Businesses and Officials show only once there is something in them
 ## (EUI.tab_has_content); the rest always show. Run on open and on each new snapshot only.
 func _update_tabs(on: bool) -> void:
 	for id in EUI.CONTENT_TABS:

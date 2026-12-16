@@ -129,7 +129,9 @@ func _run() -> void:
 	main.open_econ()
 	await settle()
 	var es = main.econ_screen
-	check(es.tab_shown("freight"), "Freight tab shown after the charter", "tab_shown=%s" % str(es.tab_shown("freight")))
+	# lane simp-a: the tab shows once there is a carrier, a line or a booking (EUI.tab_has_content), hidden before
+	check(es.tab_shown("freight") == EUI.tab_has_content(es._snap, "freight"), "Freight tab follows its content after the charter",
+		"tab_shown=%s content=%s" % [str(es.tab_shown("freight")), str(EUI.tab_has_content(es._snap, "freight"))])
 	# Prices: freight's row (bottom of the list)
 	es.show_page("prices")
 	await settle()

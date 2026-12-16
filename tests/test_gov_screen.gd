@@ -767,3 +767,35 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	t.check(g.hire_button.is_visible_in_tree(), "Hire a works crew shows again")
 	g.close()
 	m.free()
+
+## Lane simp-a (review item 5): Priorities / Bounties / Stockpile show only once they have something (the sim says),
+## and the shown tab before a hidden one says when it opens.
+func test_later_lines_grouping(t) -> void:
+	t.check(GovScreen.LATER_TABS.size() == 3 and not GovScreen.LATER_TABS.has("laws") and not GovScreen.LATER_TABS.has("economy"),
+		"only Priorities / Bounties / Stockpile can hide")
+
+func scene_test_gov_tabs_hide_until_content(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.refresh()
+	for tt in GovScreen.TABS:
+		var id := String(tt[0])
+		var b: Button = g.tab_buttons[id]
+		t.check(b.visible == GovScreen.tab_has_content(s, id), "%s tab shown=%s matches the sim (content=%s)" % [
+			id, str(b.visible), str(GovScreen.tab_has_content(s, id))])
+	var lines: Dictionary = GovScreen.later_lines(s)
+	for pid in lines:
+		t.check((g.tab_buttons[pid] as Button).visible, "a later line sits on a shown tab: %s" % pid)
+		var n: Label = g.later_notes.get(pid)
+		t.check(n != null and n.visible and n.text == String(lines[pid]), "%s ends with '%s'" % [pid, lines[pid]])
+	if UiApi.family_ids(s).size() > 0:
+		t.check((g.tab_buttons.stock as Button).visible, "families live here: Stockpile shows")
+	if UiApi.public_sites(s).is_empty() and UiApi.public_buildings(s).is_empty():
+		t.check(not (g.tab_buttons.priorities as Button).visible and String(lines.get("crew", "")).contains("Priorities opens"),
+			"no public building yet: Priorities hidden, Works crew says when it opens: %s" % [lines])
+	g.close()
+	m.free()

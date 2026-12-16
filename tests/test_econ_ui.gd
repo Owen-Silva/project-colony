@@ -85,6 +85,13 @@ func test_econ_ui_tabs_only_with_content(t) -> void:
 	t.check(EUI.tab_has_content({"officials": {"roles": [], "candidates": [{"name": "A"}]}}, "officials"),
 		"a candidate to hire shows Officials (its Hire button is the only way to the first official)")
 	t.check(not EUI.tab_has_content({}, "business"), "no snapshot: hidden")
+	# lane simp-a: Freight waits for a carrier, a line or a booking; meanwhile the advisor says when it opens.
+	var fr0 := {"chartered": true, "freight": {"shown": true, "companies": [], "lines": [], "open_bookings": 0}}
+	t.check(not EUI.tab_has_content(fr0, "freight") and EUI.freight_later(fr0) == EUI.FREIGHT_LATER, "empty freight: hidden, advisor says when")
+	var fr1 := {"chartered": true, "freight": {"shown": true, "companies": [], "lines": [{"id": 0}], "open_bookings": 0}}
+	t.check(EUI.tab_has_content(fr1, "freight") and EUI.freight_later(fr1) == "", "one line shows Freight")
+	t.check(not EUI.tab_has_content({"chartered": true, "freight": {"shown": false, "lines": [{"id": 0}]}}, "freight"),
+		"freight off in this build: hidden")
 	var s = _screen(t, "boom")
 	s.open(null)
 	for id in EUI.CONTENT_TABS:
