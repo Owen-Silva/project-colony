@@ -585,6 +585,10 @@ func boat_hover(vid: int) -> void:
 			layer = ch
 	if not ok("boat_hover_layer", layer != null, "no vessel layer under colony_view"):
 		return
+	# Close the dock panel first: hover cards sit on layer 2, under the HUD (same as border/civ/courier hovers),
+	# so an open panel next to the boat would hide part of the card in the shot.
+	main.select_building(-1)
+	await _frames(2)
 	var keep = main.mouse_override
 	var txt := ""
 	for i in 6:
