@@ -475,7 +475,13 @@ func _place_toast() -> void:
 		var sep := float(_header.get_theme_constant(&"separation"))
 		var gap_l := r.position.x + title.get_combined_minimum_size().x + date_label.get_combined_minimum_size().x + sep * 2.0
 		var gap_r := r.end.x - _hint.get_combined_minimum_size().x - sep
-		x = (gap_l + gap_r - ts.x) * 0.5 if ts.x <= gap_r - gap_l else r.position.x + (r.size.x - ts.x) * 0.5
+		if ts.x <= gap_r - gap_l:
+			x = (gap_l + gap_r - ts.x) * 0.5
+		else:
+			# v024-simp (item 14): too wide for the gap: under the tab row, never over the date and currency name
+			x = r.position.x + (r.size.x - ts.x) * 0.5
+			var tab_row: Control = tabs_grid if tabs_grid.visible else tabs
+			y = tabs_top + tab_row.get_combined_minimum_size().y + float(GameTheme.px(1))
 	toast.position = Vector2(clampf(x, 0.0, maxf(view.x - ts.x, 0.0)), maxf(y, 0.0))
 
 ## Where the open panel's title row lands on a view of this size (the centred panel's min size + its stylebox
