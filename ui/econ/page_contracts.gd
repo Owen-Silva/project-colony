@@ -41,6 +41,10 @@ var _form_ready := false
 var auto_btn: Button
 var mode_btns := {}        # "cheapest"/"best_value" -> Button
 var _auto_on := false
+## v0.2.4 merge-cd (govqa "texts trimmed"): the board's columns are sized from what they show. Column key ->
+## [least art px, Label...] of the view being built; _fit_cols widens each column to its longest text.
+var _cols := {}
+const REP_BAR_W := 30      # the reputation bar in a bid row (its number sits right of it, under "Reputation")
 var _auto_mode := "cheapest"
 
 var award_btns := {}       # "cid:fid" -> Button (rebuilt with the board)
@@ -240,6 +244,11 @@ func _rebuild() -> void:
 	EUI.clear(list)
 	award_btns.clear()
 	cancel_btns.clear()
+	_cols = {}
+	_rebuild_rows()
+	_fit_cols()
+
+func _rebuild_rows() -> void:
 	var pick: Array = []
 	for it in _items():
 		if _bucket(String(it.get("state", ""))) == sec:
@@ -291,23 +300,66 @@ func _seam() -> void:
 
 func _bid_header() -> void:
 	var h := EUI.hbox(list, 2)
-	for c in [["", 6], ["Company", 124], ["Price", 64], ["Days", 36], ["Reputation", 50], ["", 56]]:
-		var l := EUI.cell(h, String(c[0]), int(c[1]), String(c[0]) == "Price")
+	for c in [["", 6, "ind"], ["Company", 124, "name"], ["Price", 48, "price"], ["Days", 26, "days"], ["Reputation", 0, "rep"],
+			["", 0, "tag"]]:
+		var l := _cell(h, String(c[0]), int(c[1]), String(c[2]), String(c[0]) == "Price")
 		l.add_theme_color_override(&"font_color", EUI.MUTED)
+
+## A board cell in column `key` (at least art_w art px; _fit_cols widens the column to its longest text).
+func _cell(h: Control, text: String, art_w: int, key: String, right := false) -> Label:
+	var l := EUI.cell(h, text, art_w, right)
+	if not _cols.has(key):
+		_cols[key] = [art_w]
+	(_cols[key] as Array).append(l)
+	return l
+
+## Art px label l needs to show its whole text (its font at the current scale plus its stylebox's side margins).
+func _text_w(l: Label) -> int:
+	if not l.is_inside_tree() or l.text == "":
+		return 0
+	var f: Font = l.get_theme_font(&"font")
+	if f == null:
+		return 0
+	var px: float = f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+	var sb: StyleBox = l.get_theme_stylebox(&"normal")
+	if sb != null:
+		px += sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
+	return int(ceil(px / float(maxi(1, GameTheme.ui_scale))))
+
+## Every column as wide as its longest text (at least its least width); "Reputation" spans the bar and its number.
+func _fit_cols() -> void:
+	var ws := {}
+	for key in _cols:
+		var col: Array = _cols[key]
+		var w: int = int(col[0])
+		for i in range(1, col.size()):
+			w = maxi(w, _text_w(col[i]))
+		ws[key] = w
+	if ws.has("rep"):
+		var n: int = maxi(int(ws.get("repn", 0)), int(ws.rep) - REP_BAR_W - 2)
+		ws["repn"] = n
+		ws["rep"] = n + REP_BAR_W + 2
+	for key in _cols:
+		var col: Array = _cols[key]
+		for i in range(1, col.size()):
+			GameTheme.set_min(col[i], Vector2(int(ws[key]), 0))
 
 func _open_block(it: Dictionary) -> void:
 	var sp: Dictionary = it.get("spec", {})
 	var cid := int(it.get("cid", -1))
 	var budget := int(sp.get("budget", 0))
 	var h := EUI.hbox(list, 4)
-	var t := EUI.cell(h, _title(it), 170)
+	var t := _cell(h, _title(it), 170, "otitle")
 	t.mouse_filter = Control.MOUSE_FILTER_PASS
 	t.tooltip_text = _spec_text(it)
-	EUI.cell(h, "budget " + money_short(budget), 80)
+	_cell(h, "budget " + money_short(budget), 80, "obudget")
 	var age := _today() - int(it.get("posted_d", _today()))
-	var who := "state office, " if bool(it.get("by_state", false)) else ""
-	var a := EUI.cell(h, who + ("posted today" if age <= 0 else "%d d ago" % age), 70)
+	var state := bool(it.get("by_state", false))
+	var a := _cell(h, ("state, " if state else "posted ") + ("today" if age <= 0 else "%d d ago" % age), 70, "oage")
 	a.add_theme_color_override(&"font_color", EUI.MUTED)
+	if state:
+		a.mouse_filter = Control.MOUSE_FILTER_PASS
+		a.tooltip_text = "Posted by the state office to refill reserves (always auto-awarded, cheapest)."
 	EUI.spacer(h)
 	var cb := EUI.button(h, "Cancel")
 	cb.name = "Cancel_%d" % cid
@@ -334,25 +386,25 @@ func _bid_row(cid: int, b: Dictionary, best: bool, budget: int, days: int) -> vo
 	var rep := int(b.get("rep", 5000))
 	var nm := _fname(fid)
 	var h := EUI.hbox(list, 2)
-	EUI.cell(h, "", 6)
-	EUI.cell(h, nm, 124)
-	var pl := EUI.cell(h, money_short(price), 64, true)
+	_cell(h, "", 6, "ind")
+	_cell(h, nm, 124, "name")
+	var pl := _cell(h, money_short(price), 48, "price", true)
 	pl.mouse_filter = Control.MOUSE_FILTER_PASS
 	pl.tooltip_text = "%s, %s of the budget" % [money(price), EUI.pct(price * 10000 / maxi(1, budget))]
 	if price > budget:
 		pl.add_theme_color_override(&"font_color", EUI.BAD)
-	var dl := EUI.cell(h, "  %d d" % bd, 36)
+	var dl := _cell(h, "  %d d" % bd, 26, "days")
 	if days > 0 and bd > days:
 		dl.add_theme_color_override(&"font_color", EUI.BAD)
 		dl.mouse_filter = Control.MOUSE_FILTER_PASS
 		dl.tooltip_text = "Later than the %d-day deadline: late fees apply." % days
-	var rb := EUI.bar(h, 30)
+	var rb := EUI.bar(h, REP_BAR_W)
 	rb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rb.max_value = 10000
 	rb.value = clampi(rep, 0, 10000)
 	rb.tooltip_text = "Reputation %d of 100.\nOn time +2, late -5, failed -15 (new companies start at 50)." % (rep / 100)
-	EUI.cell(h, " %d" % (rep / 100), 18)
-	var tag := EUI.cell(h, ("auto pick" if _auto_on else ("best value" if _auto_mode == "best_value" else "cheapest")) if best else "", 56)
+	_cell(h, " %d" % (rep / 100), 18, "repn")
+	var tag := _cell(h, ("auto pick" if _auto_on else ("best value" if _auto_mode == "best_value" else "cheapest")) if best else "", 0, "tag")
 	tag.add_theme_color_override(&"font_color", EUI.GOOD)
 	EUI.spacer(h)
 	var ab := EUI.button(h, "Award")
@@ -366,11 +418,11 @@ func _active_block(it: Dictionary) -> void:
 	var fid := int(it.get("fid", -1))
 	var price := int(it.get("price", 0))
 	var h1 := EUI.hbox(list, 4)
-	var t := EUI.cell(h1, _title(it), 170)
+	var t := _cell(h1, _title(it), 170, "atitle")
 	t.mouse_filter = Control.MOUSE_FILTER_PASS
 	t.tooltip_text = _spec_text(it)
-	EUI.cell(h1, _fname(fid), 116)
-	EUI.cell(h1, money_short(price), 60, true)
+	_cell(h1, _fname(fid), 116, "aname")
+	_cell(h1, money_short(price), 60, "aprice", true)
 	if bool(it.get("late", false)):
 		var lt := EUI.label(h1, " LATE")
 		lt.add_theme_color_override(&"font_color", EUI.BAD)
@@ -393,21 +445,21 @@ func _active_block(it: Dictionary) -> void:
 	else:
 		prog = "built %d%%" % (done * 100 / total)
 	bar.tooltip_text = prog
-	EUI.cell(h2, prog, 96)
+	_cell(h2, prog, 96, "aprog")
 	var left := int(it.get("due_d", _today())) - _today()
-	var due := EUI.cell(h2, ("due in %d d" % left) if left > 0 else ("due today" if left == 0 else "%d d late" % -left), 70)
+	var due := _cell(h2, ("due in %d d" % left) if left > 0 else ("due today" if left == 0 else "%d d late" % -left), 70, "adue")
 	if left < 0 or bool(it.get("late", false)):
 		due.add_theme_color_override(&"font_color", EUI.BAD)
 	var pay := "paid " + money_short(int(it.get("paid", 0)))
 	var fee := int(it.get("penalty", 0))
-	var pc := EUI.cell(h2, pay + ((", fees " + money_short(fee)) if fee > 0 else ""), 120)
+	var pc := _cell(h2, pay + ((", fees " + money_short(fee)) if fee > 0 else ""), 120, "apay")
 	if fee > 0:
 		pc.add_theme_color_override(&"font_color", EUI.BAD)
 
 func _history_row(it: Dictionary) -> void:
 	var st := String(it.get("state", ""))
 	var h := EUI.hbox(list, 2)
-	var t := EUI.cell(h, _title(it), 128)
+	var t := _cell(h, _title(it), 128, "htitle")
 	t.mouse_filter = Control.MOUSE_FILTER_PASS
 	t.tooltip_text = _spec_text(it)
 	var out := "Done"
@@ -429,20 +481,20 @@ func _history_row(it: Dictionary) -> void:
 		_:
 			out = st.capitalize()
 			col = EUI.MUTED
-	var ol := EUI.cell(h, out, 54)
+	var ol := _cell(h, out, 54, "hout")
 	ol.add_theme_color_override(&"font_color", col)
 	var fid := int(it.get("fid", -1))
-	EUI.cell(h, _fname(fid) if fid >= 0 else "-", 96)
+	_cell(h, _fname(fid) if fid >= 0 else "-", 96, "hname")
 	var paid := int(it.get("paid", 0))
 	var fee := int(it.get("penalty", 0))
-	var ml := EUI.cell(h, ("fee " + money_short(fee)) if fee > 0 else (("paid " + money_short(paid)) if paid > 0 else ""), 76)
+	var ml := _cell(h, ("fee " + money_short(fee)) if fee > 0 else (("paid " + money_short(paid)) if paid > 0 else ""), 76, "hmoney")
 	if fee > 0:
 		ml.add_theme_color_override(&"font_color", EUI.BAD)
 		ml.mouse_filter = Control.MOUSE_FILTER_PASS
 		ml.tooltip_text = "Paid %s for the work delivered; the company paid %s in late fees." % [money(paid), money(fee)]
 	var ago := _today() - int(it.get("end_d", _today()))
 	var when := "" if int(it.get("end_d", -1)) < 0 else ("today" if ago <= 0 else "%d d ago" % ago)
-	var wl := EUI.cell(h, when, 36, true)
+	var wl := _cell(h, when, 36, "hwhen", true)
 	wl.add_theme_color_override(&"font_color", EUI.MUTED)
 
 ## "#12 Build Housing" / "#13 Supply 40 Planks".
