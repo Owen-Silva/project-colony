@@ -556,7 +556,10 @@ func scene_test_route_job(t) -> void:
 	wd.send()
 	t.check(wd.is_routing() and wd.is_processing(), "Send starts a Job and turns processing on")
 	t.check(args.size() == 1 and args[0] == [Vector2i(10, 10), Vector2i(90, 10)], "from my home to theirs: %s" % str(args))
-	t.check(wd.reason_label.text == "Finding a road to Leo's colony...", "status: %s" % wd.reason_label.text)
+	# lane simp-a (review item 7): the walk and its time, not "Finding a road..."; the time is the travel line's own
+	var eta := LettersView.travel_text(LettersView.travel_secs(LettersView.home_dist(s, 0, 2)))
+	t.check(wd.reason_label.text == "A colonist is walking your letter to Leo's colony: %s." % eta and not wd.travel_label.visible,
+		"status: %s" % wd.reason_label.text)
 	t.check(wd.send_btn.disabled, "Send off while the road is found")
 	wd.send()
 	t.check(wd.jobs == 1, "a second Send while routing starts nothing")

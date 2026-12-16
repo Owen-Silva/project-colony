@@ -604,8 +604,10 @@ func _refresh() -> void:
 		why = water_finding_text(who)
 		quiet = true
 	elif why == "" and job != null:
-		why = LettersView.finding_text(LettersView.name_of(sim, job_to, roster))
+		why = LettersView.finding_text(LettersView.name_of(sim, job_to, roster),
+			LettersView.travel_secs(LettersView.home_dist(sim, me, job_to)))
 		quiet = true
+		travel_label.visible = false      # simp-a: the walking line carries the time; no second "reaches in" line
 	elif why == "" and route_error != "":
 		why = route_error
 	reason_label.text = why

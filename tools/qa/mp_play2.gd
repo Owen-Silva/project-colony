@@ -110,6 +110,13 @@ func _host_letter(to_pid: int) -> void:
 	note("write dialog: mode %d to %d body '%s' reason '%s' send disabled %s" % [wd.mode, wd.to, wd.body.text,
 		wd.reason_label.text, wd.send_btn.disabled])
 	await shot("p2_host_write")
+	# simp-a 7: the Hosting line keeps off the open window (it covered the "Write a letter" title)
+	var n = net()
+	var lab = n.get("_label") if n != null else null
+	if lab is Control and (lab as Control).is_visible_in_tree():
+		var lr: Rect2 = (lab as Control).get_global_rect()
+		var pr: Rect2 = wd.panel.get_global_rect()
+		check("the Hosting line is off the write dialog", "no overlap with %s" % pr, str(lr), not lr.intersects(pr))
 	var n0 := _letters_n()
 	await qa.click(wd.send_btn)
 	var t0 := Time.get_ticks_msec()
@@ -172,6 +179,12 @@ func _p2_late() -> void:
 	var col = main.sim.players[me].colony if main.sim != null and me >= 0 and me < main.sim.players.size() else null
 	check("late joiner has her own colony", "colony for pid %d" % me, str(col != null), col != null)
 	await shot("p2_late_arrived")
+	# simp-a 7: the "You are Lata, blue" card and the goal column never cover the left side together
+	var gc = main.get_node_or_null("GoalCards")
+	var card_up: bool = main.hud.colour_card_up()
+	var col_up: bool = gc != null and String(gc.get("shown")) not in ["", "wait"]
+	check("goal column hidden while the colour card is up", "not both", "card %s column %s" % [card_up, col_up],
+		not (card_up and col_up))
 	flag("late_in", str(me))
 	var lui = main.letters_ui
 	var b: Control = lui.button if lui != null else null

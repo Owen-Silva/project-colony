@@ -347,6 +347,45 @@ func scene_test_hud_session_line_under_bar(t) -> void:
 	holder.queue_free()
 	_done()
 
+## simp-a 7: the Hosting line sat on the letter dialog's "Write a letter" title. It moves beside an open window on
+## the same row (left first, then right), else under it; untouched when nothing is hit.
+func test_hud_session_line_dodges_windows(t) -> void:
+	var r := Rect2(500, 40, 280, 20)
+	var win := Rect2(400, 30, 480, 400)
+	var got: Rect2 = Hud.dodge_windows(r, [win], 1280.0, 1.0)
+	t.check(got.end.x <= win.position.x and is_equal_approx(got.position.y, 40.0), "left of the window, same row: %s" % got)
+	var wide := Rect2(100, 30, 900, 400)
+	got = Hud.dodge_windows(r, [wide], 1280.0, 1.0)
+	t.check(got.position.x >= wide.end.x and got.end.x <= 1276.0, "no room on the left: right of it: %s" % got)
+	var full := Rect2(20, 30, 1240, 400)
+	got = Hud.dodge_windows(r, [full], 1280.0, 1.0)
+	t.check(got.position.y >= full.end.y and is_equal_approx(got.position.x, 500.0), "no room either side: under it: %s" % got)
+	t.check(Hud.dodge_windows(r, [Rect2(0, 300, 200, 200), Rect2()], 1280.0, 1.0) == r, "nothing hit: the line stays")
+
+## The HUD follows only shown windows; the "You are" card is up from its notice till it is gone.
+func scene_test_hud_windows_and_colour_card(t) -> void:
+	_done()
+	var hud = Hud.new()
+	t.root.add_child(hud)
+	var p := PanelContainer.new()
+	t.root.add_child(p)
+	p.position = Vector2(300, 50)
+	p.size = Vector2(200, 100)
+	hud.add_window(p)
+	hud.add_window(p)
+	t.check(hud._windows.size() == 1, "a window is followed once")
+	t.check(hud.window_rects() == [Rect2(300, 50, 200, 100)], "a shown window counts: %s" % [hud.window_rects()])
+	p.visible = false
+	t.check(hud.window_rects().is_empty(), "a hidden window does not")
+	hud._sess_id = 7
+	hud._show_you_are([_p(1, "Ana", "", true, true)])
+	t.check(hud.colour_card_up(), "the You are card is up: %s" % hud.notice_text)
+	hud.notice("Stage 3 reached")
+	t.check(not hud.colour_card_up(), "another notice is not the colour card")
+	p.queue_free()
+	hud.queue_free()
+	_done()
+
 ## The Esc menu: "Paused" in single player; "Menu" + a line saying the world keeps running in multiplayer.
 func scene_test_hud_menu_title_sp_mp(t) -> void:
 	_done()

@@ -123,6 +123,9 @@ func _hidden_now() -> bool:
 		return true
 	if main.has_method("_modal") and main._modal():
 		return true
+	var hud = main.get("hud")
+	if hud != null and is_instance_valid(hud) and hud.has_method("colour_card_up") and hud.colour_card_up():
+		return true                              # simp-a 7: the "You are Ana, blue" card first, then the goals
 	return bool(_player().defeated)
 
 ## Separate bits catch a switch between tools or a building panel opening over Build.

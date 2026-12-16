@@ -207,9 +207,12 @@ static func card_text(l: Dictionary, sent_view: bool, who: String) -> String:
 		return String(l.get("text", ""))
 	return ("A gift to %s" if sent_view else "A gift from %s") % who
 
-## The road search shown while the write dialog's courier route Job runs, and its failure.
-static func finding_text(who: String) -> String:
-	return "Finding a road to %s's colony..." % who
+## The line shown while the write dialog's courier route Job runs (Send pressed), and its failure below. Lane simp-a
+## (review item 7): "A colonist is walking your letter to Mia's colony: about 8 min." (`secs` < 0: no time).
+static func finding_text(who: String, secs: float = -1.0) -> String:
+	if secs < 0.0:
+		return "A colonist is walking your letter to %s's colony." % who
+	return "A colonist is walking your letter to %s's colony: %s." % [who, travel_text(secs)]
 
 ## The red why when the road search fails; `why` is the Job's CourierRoute.R_* reason (R_NONE = the old wording).
 static func no_route_text(who: String, why: int = 3) -> String:

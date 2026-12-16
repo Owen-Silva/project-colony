@@ -622,3 +622,24 @@ func test_goals_cards_hide_with_f1(t) -> void:
 	m.playing = false
 	t.check(g._hidden_now(), "not playing: still hidden (the old rule unchanged)")
 	g.free()
+
+## simp-a 7: the late joiner's "You are Lata, blue" card and the goal column covered the left side together: the
+## column waits till the card is gone.
+class _CardHud extends RefCounted:
+	var up := true
+	func colour_card_up() -> bool:
+		return up
+
+class _CardMain extends RefCounted:
+	var sim = {"colony": {}}
+	var playing := true
+	var title = null
+	var hud_hidden := false
+	var hud = _CardHud.new()
+
+func test_goals_cards_wait_for_colour_card(t) -> void:
+	var g = load("res://ui/goal_cards.gd").new()
+	var m := _CardMain.new()
+	g.main = m
+	t.check(g._hidden_now(), "the colour card is up: the goal column is hidden")
+	g.free()
