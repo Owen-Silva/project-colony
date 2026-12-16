@@ -35,7 +35,7 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 	CitT._send(s, CE.charter(s.tick))
 	var r := {"refused": "" if Charter.chartered(c) else CitT._last_event(s), "firms": 0, "over": 0, "lv_bad": [],
 		"cap_bad": [], "drops": [], "want_drops": [], "grown": 0, "post_grace_ok": true,
-		"over_rows": [], "w_gh": -1, "w_end": 0, "w0": 0}
+		"over_rows": [], "w_gh": -1, "w_end": 0, "w0": 0, "day_drop": 0, "post_cut": 0, "post_cut_at": ""}
 	var e = c.econ
 	if e == null or not e.chartered():
 		return r
@@ -71,6 +71,8 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 		r.w0 += int(w0[fid])
 	var end: int = s.tick + post
 	var last_h := -1
+	var w_day := -1                  # charter staff at the last econ day's start (after the grace)
+	var want_day := {}               # fid -> its posts at the last econ day's start (after the grace)
 	while s.tick < end:
 		s.step()
 		if int(e.h) == last_h:
@@ -83,6 +85,24 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 		if int(e.h) == r.gh - 1:
 			r.w_gh = wsum
 		r.w_end = wsum
+		# After the grace, day over day: the town's charter staff, and each charter firm's posts (the taper: at most
+		# firms.TAPER_PER_DAY posts cut a day, plus the people who quit on their own and are not replaced).
+		if int(e.h) >= r.gh and int(e.h) % DE.HOURS_PER_DAY == 0:
+			if w_day >= 0:
+				r.day_drop = maxi(int(r.day_drop), w_day - wsum)
+			w_day = wsum
+			for row in rows:
+				var f2 := int(row[1])
+				if fm.serial_of(f2) != int(row[3]):
+					continue
+				var pw := 0
+				for k in DE.WORK_CLS:
+					pw += int(fm.want_c[f2 * DE.CLS_COUNT + k])
+				if want_day.has(f2) and int(want_day[f2]) - pw > int(r.post_cut):
+					r.post_cut = int(want_day[f2]) - pw
+					r.post_cut_at = "h%d fid %d posts %d -> %d (staff %d)" % [e.h, f2, int(want_day[f2]), pw,
+						CitT._firm_workers(e, f2)]
+				want_day[f2] = pw
 		for row in rows:
 			var bid := int(row[0])
 			var fid := int(row[1])
@@ -109,6 +129,13 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 					want += int(fm.want_c[fid * DE.CLS_COUNT + k])
 				if want < int(w0[fid]):
 					r.want_drops.append("h%d fid %d posts %d < %d at the charter" % [e.h, fid, want, int(w0[fid])])
+	for row in rows:
+		var f3 := int(row[1])
+		if fm.serial_of(f3) == int(row[3]) and int(fm.proj[f3]) >= 0:
+			var pj = e.construction._find(int(fm.proj[f3]))
+			if pj != null:
+				r.over_rows.append("   fid %d project %d %s work %d/%d h mats %d bp cell %d" % [f3, int(fm.proj[f3]),
+					String(pj.state), int(pj.done_mh) / 1000, int(pj.work_h), int(pj.materials_bp), int(pj.cell)])
 	r.over_rows.append("entry expanded %d; firm levels at the end %s" % [int(e.entry.expanded),
 		str(rows.map(func(rw): return int(fm.level[int(rw[1])])))])
 	# The charter level itself (checked at the first hour above too): firm level <= building level, <= unlocked max.
@@ -120,6 +147,8 @@ func _check(t, r: Dictionary, tag: String) -> void:
 		r.cap_bad.size(), r.drops.size(), r.want_drops.size()])
 	print("charter_grace %s: firm staff at the charter %d, at the grace's last hour %d, at the end %d" % [tag, int(r.w0),
 		int(r.w_gh), int(r.w_end)])
+	print("charter_grace %s: after the grace, most charter staff lost in one day %d; most posts one firm cut in a day %d %s" % [
+		tag, int(r.day_drop), int(r.post_cut), String(r.post_cut_at)])
 	for i in mini(20, r.over_rows.size()):
 		print("  over: %s" % r.over_rows[i])
 	for k in ["lv_bad", "cap_bad", "drops", "want_drops"]:
