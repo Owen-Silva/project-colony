@@ -69,6 +69,7 @@ var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
 var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
+var _tips_dirty := true              # v0.2.4 LV-D: cards were rebuilt (a stage page or the node list changed)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
@@ -211,7 +212,7 @@ func _rebuild(nodes: Array) -> void:
 	_compute_layout()
 	_fill_grid()
 	_rescale()
-	_cit_on = not _cit_on                # re-apply the card tooltips below
+	_tips_dirty = true                   # re-apply the card tooltips in refresh (new cards carry the raw text)
 
 ## Squeezed grid position per node: Tech.NODES (or `nodes`: tech.nodes()) col/row with empty columns and rows removed.
 static func compute_layout(nodes: Array = Tech.NODES) -> Dictionary:
@@ -463,8 +464,9 @@ func refresh(sim) -> void:
 		stage_note.text = sl
 	stage_note.visible = sl != ""
 	var on := Charter.citizens_world(col)
-	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
+	if on != _cit_on or _tips_dirty:     # lane th-text: citizens on/off for this sim changed (or new cards): the card tooltips
 		_cit_on = on
+		_tips_dirty = false
 		for id in cards:
 			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(_node(id).desc), on)
 	for id in cards:
