@@ -74,10 +74,7 @@ func pump() -> void:
 	if _task >= 0:
 		if not WorkerThreadPool.is_task_completed(_task):
 			return
-		WorkerThreadPool.wait_for_task_completion(_task)
-		_task = -1
-		_adopt(_job)
-		_job = {}
+		_finish()
 	if _want.is_empty() or _stripped != null:
 		return
 	var names: Array = _want.keys()
@@ -92,8 +89,15 @@ func pump() -> void:
 func flush() -> void:
 	while busy():
 		if _task >= 0:
-			WorkerThreadPool.wait_for_task_completion(_task)
+			_finish()
 		pump()
+
+## Wait for the running job (a task id is spent once waited on: never ask is_task_completed about it again) and adopt it.
+func _finish() -> void:
+	WorkerThreadPool.wait_for_task_completion(_task)
+	_task = -1
+	_adopt(_job)
+	_job = {}
 
 func _plan_job(names: Array) -> Dictionary:
 	var cur: Image = art.atlas_image
