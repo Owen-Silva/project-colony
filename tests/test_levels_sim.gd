@@ -173,6 +173,8 @@ func test_lvsim_grow_se_sw_boxed(t) -> void:
 	t.check(Levels.grow_anchor(c, bx, 2) == Vector2i(-1, -1), "boxed in: no corner fits")
 	var why: String = Levels.can_upgrade(c, bx, 2)
 	t.check(why.begins_with("no room to grow to 3x3: "), "boxed in, plain reason: '%s'" % why)
+	t.check(Levels.apply_upgrade(c, {"id": int(bx.id), "to": 2}) == why and not bx.has("up") and int(bx.w) == 2
+		and int(bx.x) == cx0, "refused, nothing changed")
 
 ## v0.2.4 wire (doc 3.3): a lot beside a road keeps its road-side edge and grows away from the road; the SE..NW
 ## fallbacks still follow when that corner is blocked.
@@ -202,8 +204,6 @@ func test_lvsim_grow_keeps_road_side(t) -> void:
 	t.check(g != Vector2i(-1, -1) and g != Vector2i(ex - 1, ey), "road-side corner blocked: a fallback corner (%s)" % str(g))
 	var why: String = Levels.apply_upgrade(c, {"id": int(s.id), "to": 2})
 	t.check(why == "" and int(s.x) == sx and int(s.y) == sy - 1 and int(s.h) == 3, "the upgrade grows north: '%s' at %d,%d" % [why, int(s.x) - h.x, int(s.y) - h.y])
-	t.check(Levels.apply_upgrade(c, {"id": int(bx.id), "to": 2}) == why and not bx.has("up") and int(bx.w) == 2
-		and int(bx.x) == cx0, "refused, nothing changed")
 
 # --- Refusals and the commands -------------------------------------------------------------------------------------
 
