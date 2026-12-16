@@ -68,6 +68,7 @@ var _ind_off := false            # --bench-off=industry
 var _ind                         # colony_view.industry while it is off (detached)
 var downtown := 0                # --bench-downtown[=N] (v0.2.4 LV-E): N finished towers at L5-L7 (bare = 200)
 var dt_day := false              # --bench-downtown-day: the run at noon (else dusk: the whole run is night)
+var dt_flat := false             # --bench-downtown-flat: the same lots, each left at its kind's own level (A/B)
 var _dt: Array = []              # downtown building ids
 var _dt_center := Vector2i.ZERO
 var _dt_warm := false
@@ -155,6 +156,7 @@ func _ready() -> void:
 	if dt != "":
 		downtown = 200 if dt == "1" else maxi(0, dt.to_int())
 		dt_day = _flag("bench-downtown-day") != ""
+		dt_flat = _flag("bench-downtown-flat") != ""
 	if (s3 or downtown > 0) and fixed_zoom <= 0.0:
 		fixed_zoom = 2.0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -364,7 +366,7 @@ func _downtown_setup(sim, c) -> void:
 		if _dt.size() >= downtown:
 			break
 		var kind: String = DT_KINDS[_dt.size() % DT_KINDS.size()]
-		var target: int = 5 + _dt.size() % 3
+		var target: int = Levels.base_level(kind) if dt_flat else 5 + _dt.size() % 3
 		var x := posmod(p.x, Defs.WORLD_W)
 		var pe: String = c.placement_error(kind, x, p.y)
 		if pe != "":
@@ -387,8 +389,9 @@ func _downtown_setup(sim, c) -> void:
 		_dt.append(id)
 	sim.enqueue(Commands.cheat(sim.tick, "tp", [posmod(ctr.x + 3, Defs.WORLD_W), ctr.y + 3]))
 	sim.day_time = Defs.NIGHT_START / 2 if dt_day else Defs.NIGHT_START - 30 * 12
-	print("BENCH downtown setup: centre %s, open lots %d, placed %d of %d, levels %s, refused %s, %s, colony buildings %d" % [
-		ctr, lots.size(), _dt.size(), downtown, JSON.stringify(got), JSON.stringify(fails), "noon" if dt_day else "dusk",
+	print("BENCH downtown setup: centre %s, open lots %d, placed %d of %d%s, levels %s, refused %s, %s, colony buildings %d" % [
+		ctr, lots.size(), _dt.size(), downtown, " (flat)" if dt_flat else "", JSON.stringify(got), JSON.stringify(fails),
+		"noon" if dt_day else "dusk",
 		c.buildings.size()])
 
 ## Lots nearest the downtown centre first (ties by row, then column: deterministic).
