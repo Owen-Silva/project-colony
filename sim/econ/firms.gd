@@ -742,6 +742,10 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 	e.exchange.note_dividend(fid, paid)     # the listed stock's dividend yield (a no-op for private firms)
 	loss_q[fid] = loss_q[fid] + 1 if pq < 0 else 0
 	low_util_q[fid] = low_util_q[fid] + 1 if util_ema[fid] < SHRINK_UTIL_BP else 0
+	# merge-cd: a charter firm still carrying the people it was handed (its grace, then the taper) loses money on
+	# them by design; those quarters do not count towards mothballing it (that would let them all go in one day).
+	if grace_h >= 0 and _charter(fid) and (in_grace(e.h, fid) or _staff(fid) > jobs_at(si, level[fid])):
+		loss_q[fid] = 0
 	if pq > 0:
 		ref_sales[fid] = sales_ema[fid]
 		ref_price[fid] = e.market.prices[g]
@@ -1404,6 +1408,13 @@ func in_grace(h: int, fid: int) -> bool:
 	var r = grace.get(fid)
 	return r != null and int(r[0]) == serial_of(fid)
 
+## Workers fid employs now, every class.
+func _staff(fid: int) -> int:
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += workers_c[fid * DE.CLS_COUNT + c]
+	return w
+
 ## Is fid one of the charter's family firms (the same firm, not a later one on its reused fid)?
 func _charter(fid: int) -> bool:
 	var r = grace.get(fid)
@@ -1413,10 +1424,7 @@ func _charter(fid: int) -> bool:
 func overstaffed(h: int, fid: int) -> bool:
 	if h >= grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY or not in_grace(h, fid):
 		return false
-	var w := 0
-	for c in DE.WORK_CLS:
-		w += workers_c[fid * DE.CLS_COUNT + c]
-	return w > jobs_at(kind[fid], level[fid])
+	return _staff(fid) > jobs_at(kind[fid], level[fid])
 
 ## The map cell a firm's building stands on: its own site, else (a charter firm, off the econ's lots) the family
 ## building it was handed at the charter; -1 = none. Used to level the building up with the firm (never to abandon,

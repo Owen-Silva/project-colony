@@ -138,6 +138,8 @@ static func _run(seed: int, pre: int, post: int) -> Dictionary:
 					String(pj.state), int(pj.done_mh) / 1000, int(pj.work_h), int(pj.materials_bp), int(pj.cell)])
 	r.over_rows.append("entry expanded %d; firm levels at the end %s" % [int(e.entry.expanded),
 		str(rows.map(func(rw): return int(fm.level[int(rw[1])])))])
+	r.over_rows.append("statuses at the end %s; staff %s" % [str(rows.map(func(rw): return int(fm.status[int(rw[1])]) if fm.serial_of(int(rw[1])) == int(rw[3]) else -9)),
+		str(rows.map(func(rw): return CitT._firm_workers(e, int(rw[1])) if fm.serial_of(int(rw[1])) == int(rw[3]) else -9))])
 	# The charter level itself (checked at the first hour above too): firm level <= building level, <= unlocked max.
 	return r
 
