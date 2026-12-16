@@ -314,6 +314,8 @@ func test_joinfail_session_refuses_and_moves_pids(t) -> void:
 	if not has:
 		t.check(false, "Session handles landing_failed (no _on_landing_failed)")
 		return
+	var no_land: String = String(Session.get_script_constant_map().get("T_NO_LAND", ""))
+	t.check(no_land.begins_with("No place to land"), "Session.T_NO_LAND says plainly there is no place to land: %s" % no_land)
 	var h = Session.new()
 	h.log_lines = false
 	h.role = "host"
@@ -329,7 +331,7 @@ func test_joinfail_session_refuses_and_moves_pids(t) -> void:
 	var refused := false
 	for pkt in ann.q:
 		var m = JSON.parse_string(String(pkt)) if pkt is String else null
-		if m is Dictionary and String(m.get("t", "")) == "refuse" and String(m.get("why", "")) == Session.T_NO_LAND:
+		if m is Dictionary and String(m.get("t", "")) == "refuse" and String(m.get("why", "")) == no_land:
 			refused = true
 	var hp: Array = [int(ann.pid), int(ann.slot), int(h._peers[102].pid), int(h._peers[103].pid)]
 	var players_ok: bool = h.wm.players == {"host": 0, "kB": 1, "kC": 2}
@@ -361,5 +363,5 @@ func test_joinfail_session_refuses_and_moves_pids(t) -> void:
 		ends.append([me, c.my_pid, c._arrive, got])
 		c.free()
 	print("  joinfail session clients: %s" % [ends])
-	t.check(ends[0][3] == [Session.T_NO_LAND] and not ends[0][2], "the failed joiner's client ends with T_NO_LAND")
+	t.check(ends[0][3] == [no_land] and not ends[0][2], "the failed joiner's client ends with T_NO_LAND")
 	t.check(ends[1][3].is_empty() and ends[1][1] == 1, "another client stays and takes its moved pid from the roster")
