@@ -198,15 +198,6 @@ var _rf_b: Array = []            # fs-perf-2 (derived, never saved or hashed): f
 var _rf_beds := PackedInt32Array()   # ... its beds
 var _rf_cx := PackedInt32Array()     # ... its center tile
 var _rf_cy := PackedInt32Array()
-var _kl_bl = null                # fs-perf-3 (derived, never saved or hashed): the buildings array the lists below came from
-var _kl_ep := -1                 # ... _bld_epoch and buildings.size() then (listed again when one changes)
-var _kl_n := -1
-var _kl_fire: Array = []         # ... campfires, finished or not, building order
-var _kl_fx := PackedInt32Array() # ... their center tiles
-var _kl_fy := PackedInt32Array()
-var _kl_st: Array = []           # ... storage buildings (def has "store"), finished or not, building order
-var _kl_sx := PackedInt32Array() # ... their center tiles
-var _kl_sy := PackedInt32Array()
 var _rf_full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
 var _rf_tick := -1
 var _rf_epoch := -1
@@ -3486,48 +3477,16 @@ func _refuge(a: Dictionary):
 	if best != null:
 		return best
 	var best_d := 1 << 30
-	_kind_lists()                  # fs-perf-3: the campfire list, not every building (same order, same strict <)
-	var half := Defs.WORLD_W / 2
-	for i in _kl_fire.size():
-		var b: Dictionary = _kl_fire[i]
-		if not b.done:
+	for b in buildings:
+		if not b.done or b.kind != "campfire":
 			continue
-		var dx := posmod(at.x - _kl_fx[i], Defs.WORLD_W)
-		if dx > half:
-			dx -= Defs.WORLD_W
-		var d := maxi(absi(dx), absi(at.y - _kl_fy[i]))
+		var d := Defs.tile_dist(at, center(b))
 		if d < best_d:
 			best = b
 			best_d = d
 	if best != null:
 		return best
 	return _nearest_storage(a)
-
-## fs-perf-3: campfires and storage buildings (finished or not; callers check `done` live), building order, with
-## their center tiles. Listed again when a building is added, finished or removed (_bld_epoch), the list grows or
-## shrinks, or the buildings array is replaced (a load). Kinds and footprints never change on a store or campfire.
-func _kind_lists() -> void:
-	if is_same(_kl_bl, buildings) and _kl_ep == _bld_epoch and _kl_n == buildings.size():
-		return
-	_kl_bl = buildings
-	_kl_ep = _bld_epoch
-	_kl_n = buildings.size()
-	_kl_fire.clear()
-	_kl_fx.resize(0)
-	_kl_fy.resize(0)
-	_kl_st.clear()
-	_kl_sx.resize(0)
-	_kl_sy.resize(0)
-	for b in buildings:
-		var cp := center(b)
-		if b.kind == "campfire":
-			_kl_fire.append(b)
-			_kl_fx.append(cp.x)
-			_kl_fy.append(cp.y)
-		if def(b.kind).has("store"):
-			_kl_st.append(b)
-			_kl_sx.append(cp.x)
-			_kl_sy.append(cp.y)
 
 ## fs-perf-2: the nearest finished housing with a free bed this colonist may sleep in (first in building
 ## order on a tie), or null. Same answer as scanning every building, but over a list of housing kept per
@@ -4096,21 +4055,13 @@ func _far_weight(me: Vector2i, aim: Vector2i) -> int:
 		return 1
 	return mini(FAR_W_MAX, 1 + d / FAR_D)
 
-## fs-perf-3: over the storage list (_kind_lists) instead of every building: same buildings, same order, same
-## distances (Defs.tile_dist inlined), same strict < (first in building order on a tie).
 func _nearest_storage(a: Dictionary):
 	var best = null
 	var best_d := 1 << 30
 	var at := _agent_tile(a)
-	_kind_lists()
-	var half := Defs.WORLD_W / 2
-	for i in _kl_st.size():
-		var b: Dictionary = _kl_st[i]
-		if b.done:
-			var dx := posmod(at.x - _kl_sx[i], Defs.WORLD_W)
-			if dx > half:
-				dx -= Defs.WORLD_W
-			var d := maxi(absi(dx), absi(at.y - _kl_sy[i]))
+	for b in buildings:
+		if b.done and def(b.kind).has("store"):
+			var d := Defs.tile_dist(at, center(b))
 			if _skip_unreachable(b):
 				d += 1 << 20               # unreachable storage: only if there is no other
 			if d < best_d:
