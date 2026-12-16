@@ -507,12 +507,28 @@ func gate_check(why: String) -> void:
 	if gate_done or not t.unlocked("logistics") or t.unlocked("boatbuilding"):
 		return
 	gate_done = true
-	var inv_o: bool = m.inventory.is_locked("outpost")
-	var inv_d: bool = m.inventory.is_locked("dock")
+	var inv_o := _picker_state(m, "outpost")
+	var inv_d := _picker_state(m, "dock")
 	check("gate_outpost_logistics", t.kind_unlocked("outpost"), "outpost buildable with Logistics, before Boatbuilding (%s)" % why,
-		"sim unlocked %s, picker locked %s" % [t.kind_unlocked("outpost"), inv_o])
+		"sim unlocked %s, picker %s" % [t.kind_unlocked("outpost"), inv_o])
 	check("gate_dock_boatbuilding", not t.kind_unlocked("dock"), "dock still locked without Boatbuilding (%s)" % why,
-		"sim unlocked %s, picker locked %s" % [t.kind_unlocked("dock"), inv_d])
+		"sim unlocked %s, picker %s" % [t.kind_unlocked("dock"), inv_d])
+
+## fs-fix-ui 14: how the pickers show `kind`: "locked" (a greyed row), "hidden" (not listed until its tech is
+## researchable: Contract.transport_shown / modern_shown) or "open". "picker locked false" read as a failure when the
+## dock was simply hidden. Inventory first, then the Build dock (build_mode.dock); "a/b" when both exist.
+static func _picker_state(m, kind: String) -> String:
+	var out: Array = []
+	var inv = m.get("inventory")
+	if inv != null:
+		var t = inv.tiles.get(kind)
+		out.append("locked" if inv.is_locked(kind) else ("hidden" if t == null or not (t as Control).visible else "open"))
+	var bm = m.get("build_mode")
+	var dk = bm.get("dock") if bm != null else null
+	if dk != null:
+		var r = dk.rows.get(kind)
+		out.append("locked" if dk.is_locked(kind) else ("hidden" if r == null or not (r as Control).visible else "open"))
+	return "/".join(out) if not out.is_empty() else "?"
 
 ## --build_assist=<game min>: once unlocked (outpost: Logistics, dock: Boatbuilding), top the store up to its cost
 ## (logged ASSIST), so the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).

@@ -62,6 +62,7 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")      # lane econ-tab-fix: TABS for the stage 4 citizens tour
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const Prewarm = preload("res://game/prewarm.gd")     # fs-fix-ui 14: the load cover the landing shot waits out
 const V2 = preload("res://tools/qa/play_v02x.gd")      # lane play-1216: v0.2.x systems + the charter's money checks
 var v2
 var s4_force := false                    # lane play-1216: charter_assist fired (stage 4 skips the PLAN3 gate)
@@ -321,6 +322,10 @@ func _landing_card() -> void:
 		if cw:
 			_anomaly("landing", "citizens world but the landing laws card did not open within 3 s", "MED")
 		return
+	# fs-fix-ui 14: the prewarm cover (game/prewarm.gd: a still of the Create form, "Loading world...", layer 100, eats
+	# clicks) sits over the card for its first frames: the shot showed the form and the tile click never landed.
+	if not await qa.until(func(): return not _cover_up(), 20.0):
+		_anomaly("landing", "the Loading world cover stayed up 20 s over the landing laws card", "MED")
 	var t0: int = main.sim.tick
 	await qa.shot("landing_laws")
 	await qa.wait(1.0)
@@ -339,6 +344,13 @@ func _landing_card() -> void:
 	qa.say("STATE", "landing laws picked %s result '%s' commands sent %d" % [want, ll.get("result"), (ll.get("sent") as Array).size() if ll.get("sent") != null else -1])
 	await qa.wait(1.0)
 	await qa.shot("after_landing")
+
+## The shipped prewarm cover is up (a child of main running game/prewarm.gd with its cover layer alive).
+func _cover_up() -> bool:
+	for ch in main.get_children():
+		if ch.get_script() == Prewarm and ch.cover != null and is_instance_valid(ch.cover):
+			return true
+	return false
 
 ## The home design's Singleplayer button (by text, any case; else by node name), or null.
 func _singleplayer_button() -> Control:
@@ -1258,6 +1270,12 @@ func _workers(id: int, n: int) -> bool:
 	var b = main.sim.colony.building(id)
 	if b == null:
 		return false
+	# fs-fix-ui 14: a family's building ("run by Family N") has no staff control for the player: nothing to press.
+	if Charter.citizens_world(main.sim.colony) and int(b.get("own", 0)) != 0:
+		if not got.has("private_" + b.kind):
+			got["private_" + b.kind] = true
+			qa.say("NOTE", "workers: %s %d is run by a family (own %d): skipped" % [b.kind, id, int(b.get("own", 0))])
+		return true
 	var panel: Control = main.hud_colony.panel
 	if not await _use(id, func(): return panel.visible and main.selected_id == id, "workers"):
 		return false
@@ -1265,7 +1283,10 @@ func _workers(id: int, n: int) -> bool:
 	while int(b.workers) != n and tries < 12:
 		tries += 1
 		var want_plus: bool = n > int(b.workers)
-		var btn: Button = qa.button("+" if want_plus else "-", panel)
+		# fs-fix-ui 14: only the staff row's - / + (colony_hud _workers_row): the Automation "Keep - N +" row has the
+		# same labels, and a bare panel search pressed Keep "-" ("- on woodcutter stayed 1").
+		var wrow = main.hud_colony.get("_workers_row")
+		var btn: Button = qa.button("+" if want_plus else "-", wrow) if wrow != null and qa.visible_in_tree(wrow) else null
 		# play-1216c: with Automation unlocked the panel also shows "Keep - N +" (a stock target, not staff); a public
 		# building's real staffing control is Add crew, so it wins whenever it is shown (smk10b clicked Keep +).
 		var crew_add := qa.node("CrewAdd", panel) as Button
@@ -1281,6 +1302,12 @@ func _workers(id: int, n: int) -> bool:
 						_anomaly("workers", "Add crew disabled on %s: '%s'" % [b.kind, add.tooltip_text], "LOW")
 					break
 				btn = add
+			elif not want_plus and add != null and qa.visible_in_tree(add):
+				# fs-fix-ui 14: a crew-staffed public building steps down only through Fire staff (all of them): no "-".
+				if not got.has("nominus_" + b.kind):
+					got["nominus_" + b.kind] = true
+					qa.say("NOTE", "workers: %s has no - (crew staffed: Fire staff only): skipped" % b.kind)
+				break
 			else:
 				if not got.has("noplus_" + b.kind):
 					got["noplus_" + b.kind] = true
@@ -1362,7 +1389,9 @@ func _research(id: String, queue: bool) -> bool:
 			await qa.frames(1)
 		ok = await qa.until(func(): return tech.current == id or tech.queue.has(id) or tech.unlocked(id), 1.5)
 		if not ok:
-			await _shot_anomaly("research", "%sclick on %s: current '%s' queue %s" % ["shift+" if queue else "", id, tech.current, tech.queue], "MED")
+			# fs-fix-ui 14: the order lands at the sim's next step (a busy or slow sim, x17 in play-1216b, showed it
+			# in the queue at the next check): judged again after the screen closes, below, before calling it lost.
+			await qa.shot("research_wait_%s" % id)
 	if not got.has("tech_screen_shot"):
 		got["tech_screen_shot"] = true
 		await qa.shot("tech_screen")
@@ -1370,6 +1399,11 @@ func _research(id: String, queue: bool) -> bool:
 	if not await qa.until(func(): return not ts.is_open(), 1.0):
 		_anomaly("modal", "R did not close the tech screen", "HIGH")
 		await qa.esc_clear()
+	if card != null and not ok:
+		ok = await qa.until(func(): return tech.current == id or tech.queue.has(id) or tech.unlocked(id), 4.0)
+		if not ok:
+			_anomaly("research", "%sclick on %s: current '%s' queue %s (5.5 s, screen closed)" % ["shift+" if queue else "",
+				id, tech.current, tech.queue], "MED")
 	return ok
 
 ## Lane cit-progress: the brain's works crew order as a player gives it: 6 opens the Government screen, the Works crew
