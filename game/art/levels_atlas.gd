@@ -18,7 +18,14 @@ const BAND_MIN := 1024        # rows the band grows by (whole mip levels; most a
 const MAX_H := 16384          # GPU texture height limit we allow; past it a level keeps its fallback sprite
 const BATCH := 6              # sprites per worker job
 
-var art                       # ArtSet
+# The ArtSet, held weakly: the ArtSet owns this atlas through .levels, and a strong ref both ways is a RefCounted
+# cycle that never frees (the atlas texture leaked at exit, ~22-28 MB).
+var art:
+	get:
+		return _art_ref.get_ref() if _art_ref != null else null
+	set(v):
+		_art_ref = weakref(v) if v != null else null
+var _art_ref: WeakRef = null
 var seed := LL.SEED
 var tall := {}                # adopted sprite name -> art px above its lot's back edge (0 = not tall)
 var failed := {}              # names with no image (never asked again)
