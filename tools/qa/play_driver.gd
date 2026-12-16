@@ -714,6 +714,7 @@ func _play() -> void:
 			await v2.tick()
 			await v2.army_wait()
 		await _brain(p._hero)
+		await _ko_watch()
 		await _steer()
 		await _hold_upkeep()
 		await _focus_guard()
@@ -1060,6 +1061,26 @@ func _place(kind: String, x: int, y: int) -> bool:
 	if main.build_kind != "":
 		_anomaly("hand", "Q did not empty the hand (%s)" % main.build_kind, "MED")
 	return ok
+
+## Lane play-1216b (round-1 finding: hero knocked out at night once per run on Chill): one "KO" line per knock-out
+## with night / storm / cold seconds / hp before, a shot of the first three.
+var ko_n := 0
+var ko_was := false
+var ko_hp := 0
+var ko_cold := 0
+func _ko_watch() -> void:
+	var s = main.sim
+	var down: bool = int(s.hero_down) > 0
+	if down and not ko_was:
+		ko_n += 1
+		qa.say("KO", "hero knocked out #%d night %s storm %s cold_s %d hp_before %d day_t %s tile %s" % [ko_n, s.is_night(),
+			int(s.storm_t) > 0, ko_cold, ko_hp, s.get("day_t"), s.hero_tile()])
+		if ko_n <= 3:
+			await qa.shot("ko_%d" % ko_n)
+	ko_was = down
+	if not down:
+		ko_hp = int(s.hero_hp)
+		ko_cold = int(s.hero_cold)
 
 ## Lane play-1216b: the one place rule by real input, once per kind. Step 0: with `kind` armed (hand, army tool or
 ## Build mode), a RIGHT click on the spot must drop it; step 1 (the next pick): Esc must drop it. Neither may place

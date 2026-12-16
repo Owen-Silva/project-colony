@@ -22,7 +22,9 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const R = Defs.Res
 const TPM := 1800
-const DAYS := 5
+const DAYS := 5            # Economy pages on day 1 and day DAYS
+const ROW_DAYS := 10       # lane play-1216b: day rows (baseline) for days 0..ROW_DAYS
+const PO = preload("res://ui/econ/page_overview.gd")
 
 var d                      # the driver (SceneTree)
 var qa
@@ -221,6 +223,7 @@ func tick() -> void:
 	var m = _main()
 	var c = m.sim.colony
 	await _retry_locked()
+	gate_check("natural research")
 	if c.econ == null or signed_h < 0:
 		if tour_state == "" and float(d.cfg.get("v2tour", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.v2tour):
 			tour_state = "done"
@@ -231,7 +234,7 @@ func tick() -> void:
 	if day == last_day:
 		return
 	last_day = day
-	if day <= DAYS:
+	if day <= ROW_DAYS:
 		_day_row(e, day)
 	if (day == 1 or day == DAYS) and not pages_done.has(day):
 		pages_done[day] = true
@@ -262,7 +265,13 @@ func _day_row(e, day: int) -> void:
 		un.append("%d/%d" % [int(e.households.unemp(cl)), int(e.households.lf(cl))])
 		wp.append(EUI.money_short(snap, int(e.firms.wages_paid_day(cl))))
 	var row := {"day": day, "h": int(e.h), "prices": " ".join(pr), "unemp": un, "wages_paid": wp, "firms": e.firms.count(),
-		"on_offer_unsold": sold_none, "gov": EUI.money_short(snap, int(e.ledger.bal(DE.ACC_GOV)))}
+		"on_offer_unsold": sold_none, "gov": EUI.money_short(snap, int(e.ledger.bal(DE.ACC_GOV))),
+		# lane play-1216b baseline: the sim's own indicators (bp = basis points) + the Overview's yearly budget rate
+		"u_bp": int(e.stats.indicator(DE.Ind.U_BP)), "infl_bp": int(e.stats.indicator(DE.Ind.INFL_BP)),
+		"treasury": EUI.money_short(snap, int(e.stats.indicator(DE.Ind.TREASURY))),
+		"budget_y": EUI.money_short(snap, PO.budget_balance_y(snap)), "budget_pending": PO.budget_pending(snap),
+		"gov_debt": EUI.money_short(snap, int(e.stats.indicator(DE.Ind.GOV_DEBT))),
+		"ind_firms": int(e.stats.indicator(DE.Ind.FIRMS))}
 	day_rows.append(row)
 	qa.say("V2 DAY", str(row))
 	for id in stuck:
@@ -480,10 +489,28 @@ func _tech_assist() -> void:
 	var t = _main().sim.colony.tech
 	var gave: Array = []
 	for id in ["roads", "carts", "logistics", "boatbuilding"]:
+		if id == "boatbuilding":
+			gate_check("tech_assist")   # lane play-1216b: Logistics alone must unlock outposts, not docks
 		if not t.unlocked(id):
 			t.unlock(id)
 			gave.append(id)
 	qa.say("ASSIST", "tech_assist at %.1f: unlocked %s" % [qa.game_min(), gave])
+
+## Lane play-1216b (round-1 finding: outposts and docks both behind Boatbuilding): with Logistics done and
+## Boatbuilding not, the outpost must be unlocked and the dock locked (sim tech + the Build picker's lock).
+var gate_done := false
+func gate_check(why: String) -> void:
+	var m = _main()
+	var t = m.sim.colony.tech
+	if gate_done or not t.unlocked("logistics") or t.unlocked("boatbuilding"):
+		return
+	gate_done = true
+	var inv_o: bool = m.inventory.is_locked("outpost")
+	var inv_d: bool = m.inventory.is_locked("dock")
+	check("gate_outpost_logistics", t.kind_unlocked("outpost"), "outpost buildable with Logistics, before Boatbuilding (%s)" % why,
+		"sim unlocked %s, picker locked %s" % [t.kind_unlocked("outpost"), inv_o])
+	check("gate_dock_boatbuilding", not t.kind_unlocked("dock"), "dock still locked without Boatbuilding (%s)" % why,
+		"sim unlocked %s, picker locked %s" % [t.kind_unlocked("dock"), inv_d])
 
 ## --build_assist=<game min>: once unlocked (outpost: Logistics, dock: Boatbuilding), top the store up to its cost
 ## (logged ASSIST), so the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
