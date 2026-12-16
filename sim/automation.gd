@@ -116,10 +116,20 @@ static func idle_last(c, a: Dictionary) -> bool:
 ## own step at >= 3), then fill inputs (emptiest first).
 static func _serve(c, a: Dictionary, p: int) -> bool:
 	for b in c.buildings:
-		if not b.done or prio(b) != p or c._skip_unreachable(b) or int(b.get("fire", 0)) > 0:
+		# lane fs-perf: prio(b) inline (no call per building); every test here only reads, so the order is free
+		if not b.done or int(b.get("prio", 1)) != p or c._skip_unreachable(b) or int(b.get("fire", 0)) > 0:
 			continue
-		if p == 1 and not _kind_has_inputs(b.kind):
-			continue          # lane perf-city2: _wants_inputs is false for a kind with no inputs (and p 1 never empties)
+		if p == 1:
+			var ki := _kind_inputs(b.kind)
+			if ki == 0:
+				continue          # lane perf-city2: _wants_inputs is false for a kind with no inputs (and p 1 never empties)
+			if ki == 1 and int(b.get("restock", 0)) <= 0:
+				# lane fs-perf: a normal-priority recipe building with no restock rule: _wants_inputs is false (the
+				# colony's step 4 feeds it). Its only side effect is kept: target_reached's pub_stocked look (its
+				# _site_need fills a per-tick memo), asked exactly when _wants_inputs asked it.
+				if b.workers > 0 and int(b.get("target", 0)) <= 0 and c.cit != null:
+					c.cit_host.pub_stocked(b)
+				continue
 		if p != 1 and int(Defs.bdef(b.kind).cap) > 0 and c._haul_out(a, b, 1):
 			return true
 		if _wants_inputs(c, b, p) and _feed(c, a, b):
@@ -134,6 +144,17 @@ static func _kind_has_inputs(kind: String) -> bool:
 	if v == null:
 		v = not inputs({"kind": kind}).is_empty()
 		_has_in[kind] = v
+	return v
+
+## Lane fs-perf: per kind, 0 = no inputs, 1 = a recipe (inputs() and _wants_inputs test "recipe" first), 2 = other
+## inputs (craft). Reads only the kind's def, like _has_in.
+static var _kin := {}
+
+static func _kind_inputs(kind: String) -> int:
+	var v = _kin.get(kind)
+	if v == null:
+		v = 0 if not _kind_has_inputs(kind) else (1 if Defs.bdef(kind).has("recipe") else 2)
+		_kin[kind] = v
 	return v
 
 static func _wants_inputs(c, b: Dictionary, p: int) -> bool:
