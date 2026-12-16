@@ -370,11 +370,18 @@ func _win_print(now: float) -> void:
 			online += 1 if bool(p.present) else 0
 			pop += int(p.colony.population())
 			bld += int(p.colony.buildings.size())
-		print("SOAK win role=%s t=%.0f turn=%d tick=%d day=%.2f players=%d online=%d turns=%d maxgap_ms=%d tick_avg_us=%d tick_max_us=%d desyncs=%d mem_mb=%.1f objs=%d pop=%d bld=%d sleeping=%s" % [
+		var a_mine := 0
+		var a_all := 0
+		if s.army != null:
+			var fac := AD.player_faction(my_pid)
+			for q in s.army.snapshot().get("squads", []):
+				a_all += int(q.get("n", 0))
+				a_mine += int(q.get("n", 0)) if int(q.get("faction", -1)) == fac else 0
+		print("SOAK win role=%s t=%.0f turn=%d tick=%d day=%.2f players=%d online=%d turns=%d maxgap_ms=%d tick_avg_us=%d tick_max_us=%d desyncs=%d mem_mb=%.1f objs=%d pop=%d bld=%d sleeping=%s army=%d/%d" % [
 			role, now, int(ses.ls.turn), int(s.tick), float(s.tick) / Defs.DAY_TICKS, s.players.size(), online, w_turns,
 			w_maxgap, w_tick_us / maxi(1, w_turns), w_tick_max, desyncs,
 			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_COUNT)),
-			pop, bld, str(s.sleeping)])
+			pop, bld, str(s.sleeping), a_mine, a_all])
 	_win_reset()
 
 func _finish(why: String) -> void:

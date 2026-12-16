@@ -150,4 +150,5 @@ echo "--- errors ---"
 grep -aHn -E "SCRIPT ERROR|Parse Error|Compile Error|Program crashed|CrashHandler|^ERROR:" "$OUT"/server-*.log "$OUT"/p*.log | head -30
 echo "--- server lines ---"
 grep -ah -iE "joining|joined|left|timed out|refused|DESYNC|RESYNC|stopp|saved|autosave|READY" "$OUT"/server-*.log | tr -d '\r' | cut -c1-200 | tail -40
+ls -la "$UD/worlds/$ID" > "$OUT/save_files.txt" 2>&1 || true
 python3 tools/qa/server_soak_judge.py "$OUT" "$E" "${SRV_END:-999}" "$SRVN"

@@ -73,13 +73,13 @@ timeouts = sum(t.count("timed out") for t in ST.values())
 
 # --- windows: turn gaps and tick time ---
 WIN = re.compile(r"^SOAK win role=(\w+) t=(\d+) turn=(\d+) tick=(\d+) day=([\d.]+) players=(\d+) online=(\d+) turns=(\d+) "
-                 r"maxgap_ms=(\d+) tick_avg_us=(\d+) tick_max_us=(\d+) desyncs=(\d+) mem_mb=([\d.]+) objs=(\d+) pop=(\d+) bld=(\d+) sleeping=(\w+)", re.M)
+                 r"maxgap_ms=(\d+) tick_avg_us=(\d+) tick_max_us=(\d+) desyncs=(\d+) mem_mb=([\d.]+) objs=(\d+) pop=(\d+) bld=(\d+) sleeping=(\w+)(?: army=(\d+)/(\d+))?", re.M)
 rows = []
 for p, t in CT.items():
     for m in WIN.finditer(t):
         rows.append([os.path.basename(p)] + list(m.groups()))
 cols = ["log", "role", "t", "turn", "tick", "day", "players", "online", "turns", "maxgap_ms", "tick_avg_us", "tick_max_us",
-        "desyncs", "mem_mb", "objs", "pop", "bld", "sleeping"]
+        "desyncs", "mem_mb", "objs", "pop", "bld", "sleeping", "army_mine", "army_all"]
 with open(os.path.join(out, "clients.csv"), "w", newline="") as f:
     w = csv.writer(f); w.writerow(cols); w.writerows(rows)
 ev = [(int(r.split(",", 1)[0]), r.split(",", 1)[1]) for r in read(os.path.join(out, "events.csv")).splitlines()[1:] if "," in r]
@@ -175,6 +175,9 @@ army = len(re.findall(r" army engage squads=", allev))
 spawned = re.findall(r" army spawned for (\d+) colonies", allev)
 print("SOAK features: nights slept %d (votes %d), letters %d, outposts placed %d (refusals: %s), army spawned %s, engage orders %d, server time-outs %d" % (
     sleeps, votes, letters, outposts, "; ".join(sorted(set(out_why)))[:200] or "-", spawned or "-", army, timeouts))
+p0army = [int(r[19]) for r in rows if r[1] == "p0" and r[19] is not None]
+if p0army:
+    print("SOAK army units in the world (p0 view): first %d, most %d, last %d" % (p0army[0], max(p0army), p0army[-1]))
 if sleeps == 0:
     warns.append("no night was slept through")
 line = "min=%d turns=%d days=%.1f servers=%d attaches=%d cps=%d hash_diff=%d desync=%d errors=%d gap_ms=join:%d/restart:%d/freeze:%d/steady:%d srv_rss_mb=%s p0_rss_mb=%s save_kb=%d->%d tick_us=%s sleeps=%d letters=%d outposts=%d engage=%d" % (
