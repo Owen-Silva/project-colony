@@ -59,20 +59,30 @@ static func target_isle(col, a: Dictionary, my: int) -> int:
 	match String(t.get("k", "")):
 		"haul":
 			if t.s == "src" and int(t.from) == -2:   # a pile on the ground: the side its tile is on
-				var pt: Vector2i = Defs.key_tile(int(t.g))
-				var op := int(col.claim_op_at(pt))
-				if op <= 0 or not isle_live(col, op):
-					return 0
-				return op if col._cut_off(posmod(pt.x, Defs.WORLD_W), pt.y, Vector2i(1, 1)) else 0   # rc-review-sail 1
+				return _isle_at(col, Defs.key_tile(int(t.g)))
 			var bid := int(t.from) if t.s == "src" else int(t.to)
 			if bid == 0:
 				return isle_of_b(col, col._nearest_storage(a))   # the store _go will walk to
 			return 0 if bid < 0 else isle_of_b(col, col.building(bid))
-		"wupg", "arm", "wander", "shelter":
+		"wander":
+			# rc-review-sail 8: a freight crew member's walk to its vessel's home port (HostColony._fr_post: a wander
+			# to the port's ring tile t) ends on the island when that port is in an island claim; any other wander
+			# stays on its own side as before.
+			if a.has("fcv") and t.has("t"):
+				return _isle_at(col, Defs.key_tile(int(t.t)))
+			return 0
+		"wupg", "arm", "shelter":
 			return 0
 	if t.has("b"):
 		return isle_of_b(col, col.building(int(t.b)))
 	return 0
+
+## The island outpost whose claim holds tile pt and whose ground there has no walk from the crate, else 0.
+static func _isle_at(col, pt: Vector2i) -> int:
+	var op := int(col.claim_op_at(pt))
+	if op <= 0 or not isle_live(col, op):
+		return 0
+	return op if col._cut_off(posmod(pt.x, Defs.WORLD_W), pt.y, Vector2i(1, 1)) else 0   # rc-review-sail 1
 
 ## Colony._go hook (only called while the colony has an outpost): true = the leg is handled here (a crossing
 ## started, or a crew huddles on its island for the night); false = walk as usual.

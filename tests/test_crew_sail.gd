@@ -428,3 +428,64 @@ func test_crewsail_landing_tile_blocked_mid_sail(t) -> void:
 			break
 	t.check(moved, "the colonist walks on from where it landed")
 	t.check(_dry(c), "nobody on water off a boat")
+
+## 10 (rc-review-sail 8): a freight crew member whose vessel's home port is a dock in an island outpost's claim sails
+## there. HostColony._fr_post sends crew to the port as a "wander" to its lowest ring tile; target_isle read every
+## wander as home side, so the walk failed (no path), aborted and was tried again for good. The task below is built
+## exactly as _fr_post builds it (a citizens host here would switch the whole colony to citizens play).
+func test_crewsail_freight_crew_sails_to_island_port(t) -> void:
+	var d := island(707070)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var h: Vector2i = d[2]
+	var ob: int = d[3]
+	c.debug_complete(ob)
+	for r in [Defs.Res.LOGS, Defs.Res.STONE]:
+		c.stock[r] = maxi(int(c.stock[r]), 200)
+	var err: String = c.placement_error("dock", h.x + 99, h.y - 1)
+	var pd: int = c.place("dock", h.x + 99, h.y - 1)
+	t.check(pd > 0, "dock placed on the island's east shore in the outpost claim: '%s'" % err)
+	if pd <= 0:
+		return
+	c.debug_complete(pd)
+	var db = c.building(pd)
+	t.check(CrewSail.isle_of_b(c, db) == ob, "the island dock is an island building (isle_of_b %d)" % CrewSail.isle_of_b(c, db))
+	var g: Dictionary = c._ring_goals(db)
+	var to := -1                        # _fr_post: the lowest goal key
+	for k in g:
+		if to < 0 or int(k) < to:
+			to = int(k)
+	t.check(to >= 0, "the island dock has a ring to wait on")
+	if to < 0:
+		return
+	var a = null
+	for o in c.agents:
+		if not o.has("sv") and not o.has("isle") and _home_side(c, o):
+			a = o
+			break
+	t.check(a != null, "a colonist home side")
+	if a == null:
+		return
+	a["fcv"] = 987654
+	a["fcp"] = pd
+	a.task = {"k": "wander", "s": "go", "t": to}
+	a.path = []
+	a.wait = 0
+	t.check(CrewSail.target_isle(c, a, 0) == ob, "the crew walk to the island port ends on the island (target_isle %d)" % CrewSail.target_isle(c, a, 0))
+	var plain := {"task": {"k": "wander", "s": "go", "t": to}}
+	t.check(CrewSail.target_isle(c, plain, 0) == 0, "a plain wander (no crew) is unchanged: home side")
+	var goal := Defs.key_tile(to)
+	var sailed := false
+	var there := false
+	for i in 8000:
+		s.step()
+		if a.has("sv"):
+			sailed = true
+		if int(a.get("isle", 0)) == ob and Defs.tile_dist(_tile_of(a), goal) <= 1:
+			there = true
+			break
+	t.check(sailed, "the crew member boards a crew boat (trips %d, failed walks pf=%d)" % [c.crew_trips, int(a.get("pf", 0))])
+	t.check(there, "the crew member reaches the island port's ring within 8000 ticks (at %s, goal %s, isle %d)" % [str(_tile_of(a)), str(goal), int(a.get("isle", 0))])
+	t.check(_dry(c), "nobody on water off a boat")
