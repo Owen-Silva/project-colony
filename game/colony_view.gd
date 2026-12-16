@@ -258,7 +258,6 @@ func update_sprites(delta: float) -> void:
 		return
 	var c = sim.colony
 	var mp := MeView.is_mp(sim)
-	var _q := Time.get_ticks_usec()   # fs-draw MEASURING ONLY (remove before the tip)
 	_seen.clear()
 	var pen_due := _pennants_due(delta)
 	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
@@ -286,7 +285,6 @@ func update_sprites(delta: float) -> void:
 	for id in _bld.keys():
 		if not _seen.has(id):
 			_free_building(id)
-	_q = _sp("bld", _q)
 	_seen.clear()
 	if mp:
 		for pid in sim.players.size():
@@ -308,35 +306,22 @@ func update_sprites(delta: float) -> void:
 	for id in _ags.keys():
 		if not _seen.has(id):
 			_free_entry(_ags, id)
-	_q = _sp("agents", _q)
 	_seen.clear()
 	for cr in sim.creatures.list:
 		_update_creature(cr)
 	for id in _crs.keys():
 		if not _seen.has(id):
 			_free_entry(_crs, id)
-	_q = _sp("creatures", _q)
 	if industry != null:
 		industry.update(delta)
-	_q = _sp("industry", _q)
 	_update_hero(delta)
-	_q = _sp("hero", _q)
 	if mp:
 		_update_others()
 		_update_flags()
 	elif _mp_shown:
 		_hide_mp()                               # back to a one-player world: park the MP extras (kept for reuse)
-	_q = _sp("mp", _q)
 	_update_ambient(delta)
-	_q = _sp("ambient", _q)
 	_update_canopy_fade()
-	_sp("canopy", _q)
-
-var sub_prof := {}   # fs-draw MEASURING ONLY (remove before the tip): usec per update_sprites part
-func _sp(k: String, q: int) -> int:
-	var now := Time.get_ticks_usec()
-	sub_prof[k] = sub_prof.get(k, 0) + now - q
-	return now
 
 ## Feed the trees' canopy fade: the hero, then (>= 1x zoom) the colonists closest to the hero within
 ## FADE_RANGE px, all as canvas-px foot points (the nodes are placed by their foot).
