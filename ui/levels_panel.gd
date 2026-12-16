@@ -245,6 +245,21 @@ static func stage_word(stage: int) -> String:
 	return "not in the game yet"
 
 ## The whole section for one building: {mode, head, lines, why, button, cancel}.
+## Desirability parts (levels_growth cause ids) in plain words.
+const PART_WORDS := {"land": "land", "road": "road", "no_road": "no road", "services": "services", "few_services": "few services",
+	"centre": "near the centre", "far": "far out", "industry_near": "industry next door", "crowded": "crowded", "roomy": "roomy",
+	"short_output": "short of output", "busy": "busy", "idle": "idle", "grant": "grant", "subsidy": "subsidy",
+	"land_tax": "land tax", "no_power": "no power", "low_power": "low power"}
+
+## "land +45, road +10" from desirability parts ([cause, points], sorted by the sim); "" when there is only one part.
+static func parts_line(parts: Array) -> String:
+	if parts.size() < 2:
+		return ""
+	var out: Array = []
+	for p in parts:
+		out.append("%s %+d" % [String(PART_WORDS.get(String(p[0]), String(p[0]).replace("_", " "))), int(p[1])])
+	return ", ".join(out)
+
 ## mode: "top" | "upgrading" | "private" | "public".
 static func state(c, b: Dictionary) -> Dictionary:
 	var kind := String(b.kind)
@@ -273,13 +288,19 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var own := int(b.get("own", 0))
 	if own > 0:
 		out.mode = "private"
+		lines.append("Owner: a family")
 		lines.append("Next: L%d %s" % [to, Levels.level_name(kind, to)])
-		lines.append("A family owns it, so the family upgrades it when the spot is good enough.")
+		lines.append_array(stat_lines(kind, at, to))
+		lines.append("The owners upgrade it when it pays.")
 		var d := Growth.desirability(c, b)
-		lines.append("Spot: %d of %d needed" % [int(d.score), int(d.need)])
+		lines.append("Land value %d of %d" % [int(d.score), int(d.need)])
+		var pl := parts_line(d.parts)
+		if pl != "":
+			lines.append("Made of: " + pl)
 		if String(d.block) != "":
 			lines.append("Held back: " + String(BLOCK_WORDS.get(String(d.block), String(d.block))))
 		return out
+	lines.append("Owner: the town")
 	lines.append("Next: L%d %s" % [to, Levels.level_name(kind, to)])
 	lines.append_array(stat_lines(kind, at, to))
 	var s := Levels.size(kind, to)

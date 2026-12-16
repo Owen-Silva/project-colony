@@ -36,6 +36,8 @@ func test_levels_view_public_upgrade_and_cancel(t) -> void:
 	if a == null:
 		return
 	var aid := int(a.id)
+	t.check(LevelsPanel.parts_line([["land", 45]]) == "" and LevelsPanel.parts_line([["land", 45], ["far", -5]]) == "land +45, far out -5",
+		"parts line: %s" % LevelsPanel.parts_line([["land", 45], ["far", -5]]))
 	t.check(LevelsPanel.title(a) == "L1 " + Levels.level_name("house", 1), "title badge: '%s'" % LevelsPanel.title(a))
 	var st: Dictionary = LevelsPanel.state(c, a)
 	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % Levels.max_level("house"),
@@ -137,7 +139,8 @@ func test_levels_view_blocked_private_top(t) -> void:
 	a.own = 3
 	var sp: Dictionary = LevelsPanel.state(c, a)
 	var d: Dictionary = Growth.desirability(c, a)
-	t.check(String(sp.mode) == "private" and String(sp.button) == "" and _has_line(sp.lines, "Spot: %d of %d needed" % [int(d.score), int(d.need)]),
+	t.check(String(sp.mode) == "private" and String(sp.button) == "" and _has_line(sp.lines, "Land value %d of %d" % [int(d.score), int(d.need)])
+		and _has_line(sp.lines, "The owners upgrade it when it pays.") and _has_line(sp.lines, "Owner: a family"),
 		"private: no button, spot score from the sim: %s" % str(sp.lines))
 	if String(d.block) != "":
 		t.check(_has_line(sp.lines, "Held back: " + String(LevelsPanel.BLOCK_WORDS.get(String(d.block), d.block))), "says what holds it back")
