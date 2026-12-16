@@ -225,12 +225,7 @@ static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [ke
 static var strand_stats := PackedInt64Array([0, 0])   # debug/tests (v0.2.1 Bug 14): [failed wander/home walks,
                                   # home walks started]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
-static var prof := PackedInt64Array([0, 0, 0, 0])
-static var xp := PackedInt64Array()   # TEMP fs-perf profile: [count, usec] pairs, see XP_NAMES
-const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv", "t_carry", "t_worker", "t_capacity", "i_douse_army", "i_supply", "i_build", "i_first", "i_fp2", "i_outputs", "i_haulout", "i_ground", "i_feed", "i_last_fp", "i_wander", "t_pre", "s3_run", "s3_power", "s3_haz", "s3_auto", "col_step", "food_all", "agents_all"]
-static func _xa(i: int, t0: int) -> void:
-	xp[i * 2] += 1
-	xp[i * 2 + 1] += Time.get_ticks_usec() - t0   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
+static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
 var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices,
@@ -1803,25 +1798,16 @@ func step(now: int) -> void:
 		prof[0] = 0
 		prof[1] = 0
 	if now % 30 == 0:
-		var q := Time.get_ticks_usec()
 		_tick_regrow()
-		if prof_on: _xa(10, q); q = Time.get_ticks_usec()
 		_tick_health()
-		if prof_on: _xa(11, q); q = Time.get_ticks_usec()
 		_tick_ranches()
-		if prof_on: _xa(12, q); q = Time.get_ticks_usec()
 		_tick_growth()
-		if prof_on: _xa(13, q)
 		if prof_on:
 			prof[0] = Time.get_ticks_usec() - t0
-		var q3 := Time.get_ticks_usec()
 		_tick_s3()
-		if prof_on: _xa(14, q3)
 		if prof_on:
 			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
-	var qf := Time.get_ticks_usec()
 	_tick_food()
-	if prof_on: _xa(15, qf)
 	var t1 := Time.get_ticks_usec() if prof_on else 0
 	_idle_left = IDLE_THINKS_PER_TICK
 	_cap_memo = -1
@@ -1836,8 +1822,6 @@ func step(now: int) -> void:
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - t1
 		prof[3] = Time.get_ticks_usec() - t0
-		_xa(39, t1)
-		_xa(37, t0)
 
 func _tick_food() -> void:
 	if agents.is_empty():
@@ -1964,65 +1948,6 @@ func _tick_health() -> void:
 ## switch, CrewSail.tick, _think); a sheltering colonist's _work (an early return) is not called. Same reads, same
 ## writes, same order as before.
 func _tick_agent(a: Dictionary) -> void:
-	if prof_on:
-		_tick_agent_p(a)
-		return
-	_tick_agent_0(a)
-
-func _tick_agent_p(a: Dictionary) -> void:
-	var q := Time.get_ticks_usec()
-	a.px = a.x
-	a.py = a.y
-	var t: Dictionary = a.task
-	var k: String = t.get("k", "")
-	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:
-		if k != "shelter":
-			_release(a)
-			a.wait = 0
-			t = {"k": "shelter", "s": "go"}
-			a.task = t
-	elif k == "shelter":
-		_release(a)
-		a.wait = 0
-		t = a.task
-	if a.has("sv"):
-		if CrewSail.tick(self, a):
-			_xa(17, q)
-			return
-		t = a.task
-	_xa(0, q); q = Time.get_ticks_usec()
-	var w = a.wait
-	if w > 0:
-		a.wait = w - 1
-		_xa(1, q)
-		return
-	if not a.path.is_empty():
-		_move(a)
-		_xa(2, q)
-		return
-	if t.is_empty():
-		_think(a)
-		_xa(3, q); q = Time.get_ticks_usec()
-		t = a.task
-		if t.is_empty():
-			_xa(16, q)
-			return
-	if t.get("mv", false):
-		t.mv = false
-		_arrive(a)
-		_xa(4, q)
-	elif t.get("w", false):
-		if t.k != "shelter":
-			_work(a)
-			_xa(5, q)
-		else:
-			_xa(6, q)
-	else:
-		var sh2: bool = t.k == "shelter"
-		_go(a)
-		_xa(8 if sh2 else 7, q)
-
-func _tick_agent_0(a: Dictionary) -> void:
 	a.px = a.x
 	a.py = a.y
 	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
@@ -2110,10 +2035,8 @@ static func _agent_tile(a: Dictionary) -> Vector2i:
 # --- Deciding what to do -------------------------------------------------------------
 
 func _think(a: Dictionary) -> void:
-	var q := Time.get_ticks_usec()
 	if a.carry >= 0:
 		_think_carrying(a)
-		if prof_on: _xa(18, q)
 		return
 	if cit_jobs and int(a.get("job", 0)) == DefsCit.Job.STUDY and int(a.get("ls", 0)) == Families.CHILD:
 		cit_host._study(a, int(a.get("jt", 0)))   # v0.2.1 jobs (lane v021-hooks): a seated child goes to school
@@ -2125,14 +2048,12 @@ func _think(a: Dictionary) -> void:
 		return                                     # lane v021-qol2: the crew dig out a granted stump petition first
 	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
 		return
-	if prof_on: _xa(32, q); q = Time.get_ticks_usec()
 	if a.b != 0:
 		var b = building(a.b)
 		if b == null:
 			a.b = 0
 		else:
 			_think_worker(a, b)
-			if prof_on: _xa(19, q)
 			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
 				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
@@ -2145,9 +2066,7 @@ func _think(a: Dictionary) -> void:
 	# places or removes a building or completes research (it only hands out a task and reservations), so storage
 	# capacity cannot change inside it: compute it once and hold it.
 	_cap_hold = -1
-	q = Time.get_ticks_usec()
 	_cap_hold = capacity()
-	if prof_on: _xa(20, q)
 	_think_idle(a)
 	_cap_hold = -1
 
@@ -2244,12 +2163,10 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		a.wait = 90
 
 func _think_idle(a: Dictionary) -> void:
-	var q := Time.get_ticks_usec()
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
 	if think_army(a):
 		return
-	if prof_on: _xa(21, q); q = Time.get_ticks_usec()
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -2267,7 +2184,6 @@ func _think_idle(a: Dictionary) -> void:
 				b.incoming[r] += n
 				a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
 				return
-	if prof_on: _xa(22, q); q = Time.get_ticks_usec()
 	# 2. Build supplied sites.
 	for b in buildings:
 		if b.done or not _supplied(b) or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
@@ -2275,14 +2191,11 @@ func _think_idle(a: Dictionary) -> void:
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
 			return
-	if prof_on: _xa(23, q); q = Time.get_ticks_usec()
 	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
 	if Automation.idle_first(self, a):
 		return
-	if prof_on: _xa(24, q); q = Time.get_ticks_usec()
 	if orders != null and orders.free_pick(self, a, 2):   # lane command: high-priority open work areas
 		return
-	if prof_on: _xa(25, q); q = Time.get_ticks_usec()
 	# 3. Empty building outputs into storage: food first (any amount while stored food is
 	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
@@ -2322,27 +2235,22 @@ func _think_idle(a: Dictionary) -> void:
 		if n > best_n:
 			best = b
 			best_n = n
-	if prof_on: _xa(26, q); q = Time.get_ticks_usec()
 	if orders != null and orders.free_pick_vs_haul(self, a, best):   # lane integ3: Normal work areas vs hauling, nearest first
 		return
 	if best != null and _haul_out(a, best, 1):
 		return
-	if prof_on: _xa(27, q); q = Time.get_ticks_usec()
 	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.
 	var gk: int = ground.find_haul(self, a)
 	if gk >= 0 and ground.start_haul(self, a, gk):
 		return
-	if prof_on: _xa(28, q); q = Time.get_ticks_usec()
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
 		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and not (cit_on and cit_host.pub_stocked(b)) and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
-	if prof_on: _xa(29, q); q = Time.get_ticks_usec()
 	if Automation.idle_last(self, a):
 		return
 	if orders != null and orders.free_pick(self, a):      # lane command: normal / low open work areas
 		return
-	if prof_on: _xa(30, q); q = Time.get_ticks_usec()
 	# 5. Nothing to do: wander near the crate. v0.2.1 Bug 14: only onto ground joined to the crate (crate_reach), so a
 	# pick across the river, behind the watchtowers or in a pocket between buildings is never a search that fails;
 	# after PF_HOME failed searches in a row (cut off from the crate: walled in, landed on the far bank) walk home to
@@ -2358,7 +2266,6 @@ func _think_idle(a: Dictionary) -> void:
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 30
-	if prof_on: _xa(31, q)
 
 ## The army jobs an idle colonist takes before any other (after fires): defences restock (H9), turret ammo (supply
 ## H5), wall upgrades (v0.2.1 L11). True = a task. O(1) when the colony has none of them. v0.2.1 crew: also the
@@ -3214,12 +3121,10 @@ func _go(a: Dictionary) -> void:
 	if gb != null:
 		goals = _ring_goals(gb)   # a pure read: same goals, skipped when out of budget (dusk: ~480 of 500 calls)
 	var path
-	var qp := Time.get_ticks_usec()
 	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
 		path = Pathfind.find(world, _agent_tile(a), goals, aim, Pathfind.MAX_EXPAND * fw)
 	else:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
-	if prof_on: _xa(9, qp)
 	if path == null and t.k == "shelter":
 		a.sh = 0                 # can't get there: huddle where you are until the call ends
 		t.w = true
@@ -4110,16 +4015,11 @@ static func _rings(radius: int) -> Array:
 
 ## Once a second: power (writes `pw`, burns fuel), hazards (fire, wear), auto-assign.
 func _tick_s3() -> void:
-	var q := Time.get_ticks_usec()
 	var run := Industry.running(self)
-	if prof_on: _xa(33, q); q = Time.get_ticks_usec()
 	var gens: Dictionary = power.tick_second(self, run)
-	if prof_on: _xa(34, q); q = Time.get_ticks_usec()
 	Hazards.tick_second(self, run, gens)
-	if prof_on: _xa(35, q); q = Time.get_ticks_usec()
 	if auto_assign and tick % Defs.AUTO_ASSIGN_TICKS == 0:
 		Automation.tick(self)
-		if prof_on: _xa(36, q)
 
 ## Units left in a deposit (0 = used up or no such deposit).
 func deposit_left(id: int) -> int:
