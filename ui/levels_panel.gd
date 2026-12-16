@@ -125,22 +125,22 @@ func refresh(sim) -> void:
 	if not pending:
 		_sent_until = -1
 	_last_mode = String(st.mode)
-	_set(head, String(st.head))
-	_set(info, "\n".join(st.lines))
-	_set(why, String(st.why))
+	_put_text(head, String(st.head))
+	_put_text(info, "\n".join(st.lines))
+	_put_text(why, String(st.why))
 	why.visible = String(st.why) != ""
 	up_btn.visible = String(st.button) != ""
 	if up_btn.visible:
-		_set(up_btn, "Starting..." if pending else String(st.button))
+		_put_text(up_btn, "Starting..." if pending else String(st.button))
 		up_btn.disabled = pending or String(st.why) != ""
 	cancel_btn.visible = bool(st.cancel)
 	if cancel_btn.visible:
-		_set(cancel_btn, "Cancelling..." if pending else "Cancel upgrade (goods come back)")
+		_put_text(cancel_btn, "Cancelling..." if pending else "Cancel upgrade (goods come back)")
 		cancel_btn.disabled = pending
 
 var _last_mode := ""
 
-func _set(n, t: String) -> void:
+func _put_text(n, t: String) -> void:
 	if n.text != t:
 		n.text = t
 
