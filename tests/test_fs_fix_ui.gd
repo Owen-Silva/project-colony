@@ -6,6 +6,9 @@ const WaypointMarkers = preload("res://game/waypoint_markers.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const TitleMenu = preload("res://ui/title_menu.gd")
+const UiPrefs = preload("res://ui/ui_prefs.gd")
 
 class FakeColony:
 	var cit_host = true
@@ -56,3 +59,26 @@ func test_people_row_text(t) -> void:
 	var PeopleScreen = load("res://ui/people_screen.gd")
 	var c := {"crest": 2, "size": 2, "plan": {"state": "supplying", "kind": "forager"}, "home": 1}
 	t.check(PeopleScreen.row_text(c) == "Family 2 (2) Supplying forager", "row '%s'" % PeopleScreen.row_text(c))
+
+## Create New World at 1280x720: the Difficulty buttons sit right under World type, so they show before
+## the More options list has to scroll (they were the cut-off row above Create / Cancel).
+func scene_test_create_form_difficulty_near_top(t) -> void:
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(t.tmp_dir + "fsfixui_worlds/")
+	var p = UiPrefs.new()
+	p.path = t.tmp_dir + "fsfixui_prefs.cfg"
+	m.prefs = p
+	m.version_text = "test build"
+	t.root.add_child(m)
+	m.open()
+	m.show_page("create")
+	var chill := m.find_child("Diff_Chill", true, false) as Control
+	var typ := m.find_child("Type_Sandbox", true, false) as Control
+	t.check(chill != null and typ != null, "the create form has World type and Difficulty buttons")
+	if chill != null and typ != null:
+		var drow := chill.get_parent()
+		var trow := typ.get_parent()
+		t.check(drow.get_parent() == trow.get_parent() and drow.get_index() <= trow.get_index() + 2,
+			"Difficulty is the row after World type and its note (rows %d / %d)" % [trow.get_index(), drow.get_index()])
+	m.get_parent().remove_child(m)
+	m.free()
