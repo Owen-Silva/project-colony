@@ -27,6 +27,8 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
+const BldgCrew = preload("res://ui/bldg_crew.gd")     # simp-b item 3: Add crew greyed with the sim's reason
+const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b item 4: the "Your first steps" card
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
@@ -307,8 +309,11 @@ func _run() -> void:
 	await gov_pass(false)
 	await sign_charter()
 	world = "B"
+	await first_card("charter signed")
 	await gov_pass(true)
+	await first_card("after the Government pass (crew hired)")
 	await econ_pass()
+	await first_card("after the Economy pass (tax levers pressed)")
 	_finish()
 
 func _finish() -> void:
@@ -725,6 +730,8 @@ func t_crew(chartered: bool) -> void:
 	check(not bad, "crew", "Fire all + 1 day", "hired <= places (incl. public building jobs) by the next sunrise",
 		"hired=%d places=%d (crew slots %d)" % [int(b.hired), bplaces, int(b.slots)])
 	await shot("crew_fired")
+	if not chartered:
+		await crew_add_refused(pg)
 	# leave a crew for the other tabs and world B; govfix2: Fire all set places to 0, so the Hire button shows now and
 	# is proven here when the world started with a crew (it skipped above)
 	var hc0 := UiApi.crew(s)
@@ -873,6 +880,109 @@ func _pub_want(bid: int) -> int:
 			return int(r.want)
 	return -1
 
+## simp-b item 3 (govqa row, Owen 12-11 "press the REAL controls"): a refused Add crew on a building's works crew page
+## is greyed and says the sim's own reason (CrewAddWhy == BldgCrew.add_refusal). Pay goes to 0 with the real Pay -
+## (nobody joins at 0 meals a day, so no hire can happen), then back up with Pay +. World A only (after the charter
+## the economy sets the wage and Pay is hidden).
+func crew_add_refused(pg) -> void:
+	var bid := 0
+	for r in UiApi.pub_staff(s):
+		if int(r.want) > 0:
+			bid = int(r.id)
+			break
+	if bid == 0:
+		row("SKIP", "crew add", "CrewAdd", "a public building with jobs", "none")
+		return
+	var pay0 := int(UiApi.crew(s).pay)
+	var n := 0
+	while int(UiApi.crew(s).pay) > 0 and n < 20:
+		var w := press(fnd(pg, "PayDown"))
+		await ff(4)
+		n += 1
+		if w != "":
+			break
+	await key(KEY_ESCAPE)                        # the Government window shuts; the building panel opens next
+	main.select_building(bid)
+	await settle()
+	var cp = main.hud_colony.crew
+	var ab = fnd(main.hud_colony, "CrewAdd") if cp != null else null
+	var why: String = BldgCrew.add_refusal(s, bid)
+	if ab == null or not ab.is_visible_in_tree():
+		row("FAIL", "crew add", "CrewAdd", "the works crew page of public building %d shows Add crew" % bid, "missing / hidden")
+	else:
+		var got := txt(main.hud_colony, "CrewAddWhy")
+		var sh: String = await shot("crew_add_refused")
+		if why == "":
+			row("UNCLEAR", "crew add", "CrewAdd (refused)", "refused at pay 0 (no free crew)",
+				"the sim would still send someone (pay %d, a free crew member): enabled %s, reason '%s'" % [
+				int(UiApi.crew(s).pay), not ab.disabled, _short(got)], sh)
+		else:
+			check(ab.disabled and got == why and ab.tooltip_text == why, "crew add", "CrewAdd (refused)",
+				"greyed, CrewAddWhy = the sim's reason '%s'" % _short(why), "disabled %s, CrewAddWhy '%s', tip '%s'" % [
+				ab.disabled, _short(got), _short(ab.tooltip_text)], sh)
+			var h0: int = UiApi.crew(s).hired
+			var pw := press(ab)
+			await ff(4)
+			check(pw == "disabled" and int(UiApi.crew(s).hired) == h0, "crew add", "CrewAdd (refused, pressed)",
+				"nothing happens", "press -> '%s', hired %d -> %d" % [pw, h0, int(UiApi.crew(s).hired)])
+		layout("crew add", main.hud_colony.panel, main.hud_colony.panel)
+	main.deselect()
+	await settle()
+	await open_gov()
+	await tab("crew")
+	pg = gov().pages.crew
+	n = 0
+	while int(UiApi.crew(s).pay) < pay0 and n < 20:
+		press(fnd(pg, "PayUp"))
+		await ff(4)
+		n += 1
+	check(int(UiApi.crew(s).pay) == pay0, "crew add", "PayUp (back)", "pay back to %d" % pay0, "%d" % int(UiApi.crew(s).pay))
+
+## simp-b item 4 (govqa row): the "Your first steps" card after the charter, ticked from the colony's own state as you
+## play (GoalCards.first_steps; a ticked step stays ticked). Each row line = [x] when the sim (or the card's memo) says
+## done, "> " / [ ] when not, and the text is the step's own.
+func first_card(stage: String) -> void:
+	if main.econ_screen.is_open():
+		await key(KEY_ESCAPE)                    # (open_gov's way out of the Economy window)
+		await settle()
+	var g = gov()
+	if g != null and g.is_open():
+		await key(KEY_ESCAPE)
+	await settle()
+	var gu = main.find_child("GoalCards", false, false)
+	if gu == null:
+		row("FAIL", "first steps", stage, "the goal cards layer (game/alerts.gd attaches it)", "missing")
+		return
+	gu.refresh()
+	await settle()
+	var rows: Array = GoalCards.first_steps(s.colony)
+	var pan = gu.find_child("FirstSteps", true, false)
+	if rows.is_empty():
+		row("UNCLEAR", "first steps", stage, "the card (up to %d economy days after the charter)" % GoalCards.FIRST_DAYS,
+			"no steps: day %d" % (int(s.colony.econ.h) / DE.HOURS_PER_DAY), await shot("first_steps_none"))
+		return
+	if pan == null or not pan.is_visible_in_tree():
+		var done_all := true
+		for i in rows.size():
+			done_all = done_all and gu._first_done.has(i)
+		row("PASS" if done_all else "FAIL", "first steps", stage, "the card is up while a step is open",
+			"card %s, steps %s" % ["hidden" if pan != null else "missing", str(rows)], await shot("first_steps_gone"))
+		return
+	var bad: Array = []
+	var marks := ""
+	for i in rows.size():
+		var l = pan.find_child("First%d" % i, true, false)
+		var t: String = String(l.text).replace("\n", " ") if l != null else ""
+		var ticked: bool = bool(rows[i][1]) or gu._first_done.has(i)
+		var lead := t.begins_with("[x] ")
+		marks += "x" if lead else "-"
+		if lead != ticked or not t.contains(String(rows[i][0]).substr(0, 18)):
+			bad.append("%d '%s' (sim %s)" % [i, _short(t), str(rows[i][1])])
+	check(bad.is_empty(), "first steps", stage, "each step ticked as the sim says, its own text", "ticks %s %s" % [marks,
+		"; ".join(PackedStringArray(bad))], await shot("first_steps"))
+	layout("first steps " + stage, pan, pan)
+
+func t_roster() -> void:
 func t_roster() -> void:
 	var g = gov()
 	var pg = g.pages.crew
