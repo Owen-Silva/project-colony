@@ -19,6 +19,7 @@ extends CanvasLayer
 ## and the sim's own words (Letters.*_text). The gift amount is capped by Letters.gift_cap of the mode it really goes by.
 
 signal closed
+signal set_off(text: String)   # lane fs-int (item i): the road was found and the letter left; the real road time
 
 const Letters = preload("res://sim/letters.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -69,6 +70,7 @@ var enq: Callable             # main._enq
 var to := -1
 var res := ""                 # GIFTABLE id, "" = no gift
 var amount := 0
+var last_set_off := ""        # tests: the last set_off text
 var sends := 0                # tests: letters handed to enq
 var _pids: Array = []         # to_pick index -> pid
 var _gifts: Array = []        # gift_pick index - 1 -> [id, name, free]
@@ -403,7 +405,13 @@ func _process(_dt: float) -> void:
 			route_error = Letters.their_port_text(Letters.who(sim.players[tgt]), mode) + " " + Letters.no_land_text(Letters.who(sim.players[tgt]))
 		_refresh()
 		return
+	var before := sends
+	var who := LettersView.name_of(sim, tgt, roster)
+	var secs := LettersView.route_secs(sim.get("world"), keys) if _eff_mode() == DT.M_FOOT else -1.0
 	_send_now(route)
+	if sends > before and secs >= 0.0:
+		last_set_off = LettersView.set_off_text(who, secs)
+		set_off.emit(last_set_off)
 
 ## The ONLY Commands.letter call: the checks again (the player may have edited while the road was found), then send.
 func _send_now(route: String) -> void:
@@ -584,7 +592,7 @@ func _refresh() -> void:
 		travel_label.text = "No other colony to write to yet."
 	elif walks:
 		var d := LettersView.home_dist(sim, me, to)
-		travel_label.text = "The courier reaches %s in %s." % [who, LettersView.travel_text(LettersView.travel_secs(d))]
+		travel_label.text = LettersView.foot_eta_text(who, LettersView.travel_secs(d))
 		if rc == Lines.R_THEIR_PORT:   # the sim's words: it goes on foot (and it may still go)
 			travel_label.text = Letters.their_port_text(Letters.who(sim.players[to]), mode) + " " + travel_label.text
 	else:

@@ -291,7 +291,7 @@ func scene_test_send_by_their_port_fallback(t) -> void:
 	var says := Letters.their_port_text(Letters.who(s.players[1]), DT.M_SHIP)
 	t.check(says == "Sam has no harbour, so the letter goes on foot.", "the line: %s" % says)
 	t.check(wd.plans == 0 and wd.reason_label.text == "" and not wd.send_btn.disabled, "no plan, Send on (%s)" % wd.reason_label.text)
-	t.check(wd.travel_label.visible and wd.travel_label.text.begins_with(says + " The courier reaches Sam in "),
+	t.check(wd.travel_label.visible and wd.travel_label.text.begins_with(says + " A colonist carries it to Sam: "),
 		"travel says it walks: %s" % wd.travel_label.text)
 	t.check(wd.how_label.text == "Plain text. A courier walks it over.", "how: %s" % wd.how_label.text)
 	t.check(not wd.fuel_label.visible, "no fuel line")

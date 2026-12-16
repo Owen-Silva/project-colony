@@ -42,6 +42,7 @@ func _init() -> void:
 	add_to_group(GROUP)
 	write_dialog = WriteDialog.new()
 	add_child(write_dialog)
+	write_dialog.set_off.connect(_set_off_toast)
 	mailbox = Mailbox.new()
 	add_child(mailbox)
 	mailbox.reply.connect(func(pid): mailbox.close(); open_write(pid))
@@ -254,6 +255,12 @@ func _arrived(news: Array) -> void:
 		if "_toast_until" in hud:
 			hud._toast_until = Time.get_ticks_msec() + TOAST_MS
 	_play_chime()
+
+## Lane fs-int (item i): the letter left; say who carries it and the real road time (the dialog has closed).
+func _set_off_toast(text: String) -> void:
+	var hud = host.get("hud") if host != null else null
+	if hud != null and hud.has_method(&"toast"):
+		hud.toast(text)
 
 func _play_chime() -> void:
 	chimes += 1
