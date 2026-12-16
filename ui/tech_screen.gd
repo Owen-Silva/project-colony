@@ -388,17 +388,30 @@ static func done_line(tech, all: Array, shown: int) -> String:
 		return "Research complete: every card is done."
 	return "Research complete: every card you can research now is done. More open at later stages."
 
+## Lane v024-simp: a stage page's tab names its era, not "Stage 4" (the tab's tooltip says the stage and what it gives).
+const STAGE_TABS := {3: ["Settlement", "Farms, mines, workshops and brick buildings."],
+	4: ["Town", "Opens when you sign the town charter: cement, glass, apartment blocks and high-rises."],
+	6: ["City", "Electronics and glass skyscrapers."],
+	8: ["Space age", "Space alloy and megatowers."]}
+
+static func stage_tab(stage: int) -> String:
+	return String(STAGE_TABS[stage][0]) if STAGE_TABS.has(stage) else "Stage %d" % stage
+
+static func stage_tip(stage: int) -> String:
+	return "Stage %d: %s" % [stage, String(STAGE_TABS[stage][1])] if STAGE_TABS.has(stage) else "Stage %d" % stage
+
 ## Whether stage `stage` is open, in plain words ("" for stage 3: always open).
 static func stage_line(tech, stage: int) -> String:
 	if stage <= 3:
 		return ""
 	if tech != null and bool(tech.get("sandbox")):
 		return "Sandbox: every stage is open."
+	var nm := stage_tab(stage)
 	if tech != null and tech.stage_open(stage):
-		return "Stage %d is open: the town charter is signed." % stage if stage == 4 else "Stage %d is open." % stage
+		return "%s cards are open: the town charter is signed." % nm if stage == 4 else "%s cards are open." % nm
 	if stage == 4:
-		return "Stage 4 opens when you sign the town charter (Town Hall). Read these cards now, research them then."
-	return "Stage %d isn't open yet. Read these cards now, research them later." % stage
+		return "%s cards open when you sign the town charter (Town Hall). Read them now, research them then." % nm
+	return "%s cards aren't open yet. Read them now, research them later." % nm
 
 ## Show stage page `stage` (a tab press). Rebuilds the card grid from that stage's nodes.
 func show_stage(stage: int) -> void:
@@ -421,8 +434,9 @@ func _set_all(all: Array) -> void:
 		ch.queue_free()
 	stage_tabs.clear()
 	for st in sts:
-		var b := _button(stage_row, "Stage %d" % int(st))
+		var b := _button(stage_row, stage_tab(int(st)))
 		b.name = "StageTab%d" % int(st)
+		b.tooltip_text = stage_tip(int(st))
 		b.toggle_mode = true
 		var stv := int(st)
 		b.pressed.connect(func(): show_stage(stv))
@@ -524,9 +538,9 @@ func refresh(sim) -> void:
 	elif done_n == cards.size():
 		line = done_line(tech, _all, page)
 	elif page != 3 and not tech.stage_open(page):   # v0.2.4 LV-D: a later stage's page (the note below says when it opens)
-		line = "Researching: nothing. Stage %d isn't open yet." % page
+		line = "Researching: nothing. %s cards aren't open yet." % stage_tab(page)
 	else:
-		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
+		line = "Researching: nothing. Pick a card to see what it unlocks."
 	if not tech.queue.is_empty():
 		var qn: Array = []
 		for q in tech.queue:
@@ -534,7 +548,7 @@ func refresh(sim) -> void:
 		line += "     Next: " + ", ".join(qn)
 	status.text = line
 	var show := hovered if hovered != "" else cur
-	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
+	detail.text = describe(tech, show, _cit_on) if show != "" else "Pick a card to see what it unlocks. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
 	var all_done: bool = done_n == cards.size()   # polish-1210b: nothing left to research or queue: no Stop / Clear

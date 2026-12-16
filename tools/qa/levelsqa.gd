@@ -364,27 +364,32 @@ func tech_pages() -> void:
 	await settle()
 	var ts = main.tech_screen
 	var tabs: Dictionary = ts.stage_tabs
-	check(tabs.keys() == [3, 4, 6, 8] and ts.stage_row.is_visible_in_tree(), w, "open R", "Stage 3/4/6/8 tabs", str(tabs.keys()))
+	check(tabs.keys() == [3, 4, 6, 8] and ts.stage_row.is_visible_in_tree(), w, "open R", "4 stage tabs", str(tabs.keys()))
+	var tab_words: Array = []
+	for k in tabs:
+		tab_words.append(String((tabs[k] as Button).text))
+	check(tab_words == ["Settlement", "Town", "City", "Space age"], w, "tab names", "Settlement / Town / City / Space age",
+		str(tab_words))
 	check(ts.page == 3 and ts.cards.has("brickmaking"), w, "first page", "stage 3 with Brickmaking", "page %d" % ts.page)
 	names_fit(ts, w)
 	await shot("tech_stage3")
 	var pr := press(tabs.get(4))
 	await settle()
 	var open4: bool = c.tech.stage_open(4)
-	var note4 := "Stage 4 is open: the town charter is signed." if open4 else \
-		"Stage 4 opens when you sign the town charter (Town Hall). Read these cards now, research them then."
+	var note4 := "Town cards are open: the town charter is signed." if open4 else \
+		"Town cards open when you sign the town charter (Town Hall). Read them now, research them then."
 	check(pr == "" and ts.page == 4 and ts.cards.has("cement") and ts.cards.has("high_rise") and not ts.cards.has("mining"), w,
 		"press Stage 4", "cement + high-rise page", "press='%s' page=%d" % [pr, ts.page])
 	check(String(ts.stage_note.text) == note4, w, "stage note", note4, String(ts.stage_note.text))
 	if not open4:
-		check(String(ts.status.text).begins_with("Researching: nothing. Stage 4 isn't open yet."), w, "status line", "says the stage is closed",
+		check(String(ts.status.text).begins_with("Researching: nothing. Town cards aren't open yet."), w, "status line", "says the stage is closed",
 			String(ts.status.text))
 	names_fit(ts, w)
 	await shot("tech_stage4")
 	pr = press(tabs.get(8))
 	await settle()
 	check(pr == "" and ts.page == 8 and ts.cards.has("arcologies"), w, "press Stage 8", "arcologies page", "page %d" % ts.page)
-	check(String(ts.stage_note.text) == "Stage 8 isn't open yet. Read these cards now, research them later.", w, "stage 8 note",
+	check(String(ts.stage_note.text) == "Space age cards aren't open yet. Read them now, research them later.", w, "stage 8 note",
 		"closed", String(ts.stage_note.text))
 	names_fit(ts, w)
 	await shot("tech_stage8")

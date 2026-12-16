@@ -234,9 +234,9 @@ func test_levels_view_tech_stage_pages(t) -> void:
 		t.check(String(TechScreen._node(String(n.id)).get("name", "")) == String(n.name), "card found: %s" % n.id)
 		t.check(tech.node_stage(String(n.id)) == int(n.get("stage", 3)), "stage of %s matches the sim" % n.id)
 	t.check(TechScreen.stage_line(tech, 3) == "", "stage 3: no note")
-	t.check(not tech.stage_open(4) and TechScreen.stage_line(tech, 4).begins_with("Stage 4 opens when you sign the town charter"),
+	t.check(not tech.stage_open(4) and TechScreen.stage_line(tech, 4).begins_with("Town cards open when you sign the town charter"),
 		"stage 4 closed: %s" % TechScreen.stage_line(tech, 4))
-	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "Stage 6 isn't open yet. Read these cards now, research them later.",
+	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "City cards aren't open yet. Read them now, research them later.",
 		"stage 6 closed: %s" % TechScreen.stage_line(tech, 6))
 	var ts = TechScreen.new()
 	ts.refresh(s)
@@ -251,7 +251,7 @@ func test_levels_view_tech_stage_pages(t) -> void:
 	t.check(ts.node_state(tech, "cement") != TechScreen.State.AVAILABLE, "closed stage: cement can't be started")
 	tech.chartered = true                                # the host mirrors the signed charter
 	ts.refresh(s)
-	t.check(ts.stage_note.text == "Stage 4 is open: the town charter is signed.", "charter signed: %s" % ts.stage_note.text)
+	t.check(ts.stage_note.text == "Town cards are open: the town charter is signed.", "charter signed: %s" % ts.stage_note.text)
 	tech.sandbox = true
 	ts.refresh(s)
 	t.check(ts.stage_note.text == "Sandbox: every stage is open.", "sandbox: %s" % ts.stage_note.text)
