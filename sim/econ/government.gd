@@ -1009,15 +1009,6 @@ func _state_office(e, hst, r: int) -> void:
 		if in_arrears():
 			_arrears(DE.Tag.STATE_BUY, short * m.price(g))
 			return
-		# Lane fs-econ (qa-1216 #7): goods already on offer are bought on the open market first; only the rest goes to
-		# a tender. A tender for stone a quarry had on sale sat unfilled for days while the barracks waited on stone 0.
-		var on_sale: int = _offered_by_others(m, g)
-		if on_sale > 0:
-			var now: int = mini(short, on_sale)
-			m.bid(DE.ACC_GOV, g, now, DE.CAT_GOV)
-			short -= now
-			if short <= 0:
-				return
 		if pending == 0 and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
 			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
 				return
@@ -1045,16 +1036,6 @@ func _state_office(e, hst, r: int) -> void:
 			var x: int = hst.econ_remove(r, add)
 			if x > 0:
 				m.supply_add(DE.ACC_GOV, g, x)
-
-## Units of g on offer from sellers other than the state office (integer, reads the market's seller lists only).
-static func _offered_by_others(m, g: int) -> int:
-	var a: PackedInt64Array = m.sel[g]
-	var q: PackedInt64Array = m.selq[g]
-	var n := 0
-	for i in a.size():
-		if int(a[i]) != DE.ACC_GOV:
-			n += int(q[i])
-	return n
 
 ## Lane econ-balance (ECON_CONTRACT 3.5a): units of g a day's demand leaves for the state office in a citizens town:
 ## the day's demand (households, inputs, building, export; the daily EMA, or today's orders so far when larger: right
