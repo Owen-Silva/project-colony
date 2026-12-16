@@ -229,9 +229,9 @@ func _process(d: float) -> bool:
 			s.colony.agents.size(), n, sum / maxf(1.0, n), f[mini(n - 1, int(n * 0.99))] if n > 0 else 0.0, s.tick,
 			int(night), int(modern)])
 		var ticks := float(_tk[_tk.size() - 1] - _tk[0]) / maxf(1.0, _tk.size() - 1) if _tk.size() > 1 else 0.0
-		print("DCB FRAME case=%s hide=%s frames=%d frame_ms=%.2f proc_ms=%.2f proc_p99_ms=%.2f rcpu_ms=%.2f rgpu_ms=%.2f ticks_per_frame=%.2f" % [
+		print("DCB FRAME case=%s hide=%s frames=%d frame_ms=%.2f proc_ms=%.2f proc_p99_ms=%.2f rcpu_ms=%.2f rgpu_ms=%.2f ticks_per_frame=%.2f frame_med_ms=%.2f proc_med_ms=%.2f rcpu_med_ms=%.2f" % [
 			kase, ",".join(hide) if not hide.is_empty() else "none", n, sum / maxf(1.0, n), _avg(_proc),
-			_p99(_proc), _avg(_rcpu), _avg(_rgpu), ticks])
+			_p99(_proc), _avg(_rcpu), _avg(_rgpu), ticks, _pct(_frames, 0.5), _pct(_proc, 0.5), _pct(_rcpu, 0.5)])
 		return true
 	return false
 
@@ -242,8 +242,11 @@ func _avg(a: PackedFloat64Array) -> float:
 	return t / maxf(1.0, a.size())
 
 func _p99(a: PackedFloat64Array) -> float:
+	return _pct(a, 0.99)
+
+func _pct(a: PackedFloat64Array, q: float) -> float:
 	if a.is_empty():
 		return 0.0
 	var f := a.duplicate()
 	f.sort()
-	return f[mini(f.size() - 1, int(f.size() * 0.99))]
+	return f[mini(f.size() - 1, int(f.size() * q))]
