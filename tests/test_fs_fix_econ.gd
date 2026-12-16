@@ -1,0 +1,65 @@
+extends RefCounted
+## Lane fs-fix-econ (play-1216b bugs) on the 20-family citizens town of tests/test_econ_pay.gd, signed:
+##  1. R7: a public build short of stone while stone is on offer at market: the state office buys it at market price
+##     from the treasury, the stone lands in the public store, and the site gets built.
+
+const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const PayT = preload("res://tests/test_econ_pay.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+
+const KIND := "barracks"     # 20 logs, 20 stone, 10 planks (run1b s7: "barracks not placed: short: stone 0/20")
+
+func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered() or e.cit_hand.is_empty():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var cost: Array = Defs.bdef(KIND).cost
+	var stone := Defs.res_index("stone")
+	var g: int = DE.good_of_res(stone)
+	# R7's state: the public store holds no stone and the office's signing reserve names none
+	c.stock_take(stone, int(c.cit.public_stock(stone)))
+	e.gov.reserve[stone] = 0
+	t.check(int(c.cit.public_stock(stone)) == 0, "the public store starts with no stone (%d)" % int(c.cit.public_stock(stone)))
+	t.check(int(c.econ_build_want(stone)) >= int(cost[stone]),
+		"the public works want at least one %s's stone on hand (want %d, cost %d)" % [KIND, int(c.econ_build_want(stone)), int(cost[stone])])
+	# stone (and the barracks' other materials) on offer at market, from an outside seller
+	var m = e.market
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var gr: int = DE.good_of_res(r)
+		if int(cost[r]) > 0 and gr >= 0:
+			m.supply_add(DE.ACC_FOREIGN, gr, int(cost[r]) * 3)
+	var cash0: int = int(e.ledger.bal(DE.ACC_GOV))
+	var offer0: int = int(m.supply(g))
+	for _h in DE.HOURS_PER_DAY + 1:
+		e.hour(s)
+	var pub: int = int(c.cit.public_stock(stone))
+	var bought: int = offer0 - int(m.supply(g))
+	t.check(pub >= int(cost[stone]), "a day later the state bought the stone on offer into the public store (%d of %d)" % [pub, int(cost[stone])])
+	t.check(bought > 0 and bought <= offer0, "the stone came off the market (%d of %d sold)" % [bought, offer0])
+	t.check(int(e.ledger.bal(DE.ACC_GOV)) < cash0, "the treasury paid for it (%d -> %d)" % [cash0, int(e.ledger.bal(DE.ACC_GOV))])
+	var short := []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		if int(cost[r]) > int(c.cit.public_stock(r)):
+			short.append("%s %d/%d" % [Defs.RES_IDS[r], int(c.cit.public_stock(r)), int(cost[r])])
+	t.check(short.is_empty(), "the %s is no longer short of anything: %s" % [KIND, short])
+	print("FSFIX R7 stone public %d bought %d of %d on offer, treasury %d -> %d, short %s" % [pub, bought, offer0, cash0,
+		int(e.ledger.bal(DE.ACC_GOV)), short])
+	# the public site gets its stone and is built
+	var hp: Vector2i = Sandbox._spot(s, KIND, c.home)
+	var bid: int = c.place_checked(KIND, hp.x, hp.y)
+	t.check(bid != 0, "a public %s site is placed" % KIND)
+	if bid == 0:
+		return
+	var b = c.building(bid)
+	var steps := 0
+	while steps < 12000 and not b.done:
+		s.step()
+		steps += 1
+	t.check(int(b.get("own", 0)) == 0, "the %s is public" % KIND)
+	t.check(b.done, "the public %s gets built (%d steps, stone delivered %d/%d)" % [KIND, steps,
+		int(b.delivered[stone]) if not b.done else int(cost[stone]), int(cost[stone])])
+	print("FSFIX R7 %s built=%s after %d steps" % [KIND, b.done, steps])
