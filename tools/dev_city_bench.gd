@@ -209,6 +209,9 @@ func _process(d: float) -> bool:
 			RenderingServer.frame_pre_draw.connect(_ys_apply)
 		if shots_dir != "":
 			RenderingServer.frame_pre_draw.connect(_shot_freeze)
+			# Shader TIME (water, wind sway, lamp flicker, rain) frozen near 0: the renderer reads this setting
+			# every frame (TIME = fmod(total, rollover)), so head and base shots see the same instant.
+			ProjectSettings.set_setting("rendering/limits/time/time_rollover_secs", 0.0001)
 		_t = 0.0
 		return false
 	if shots_dir != "":
