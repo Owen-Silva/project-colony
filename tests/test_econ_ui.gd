@@ -467,7 +467,14 @@ func scene_test_econ_ui_toast_open_sits_on_title_row(t) -> void:
 		var sep := float((s._header.get_parent() as Control).get_theme_constant(&"separation"))
 		var r := Rect2(s.toast.position, s.toast.size)
 		t.check(r.size.y > 0.0, "%s: toast laid out (%s)" % [view, r])
-		t.check(r.end.y <= hr.end.y + sep, "%s: toast bottom %.0f stays above the tab row (%.0f)" % [view, r.end.y, hr.end.y + sep])
+		# v024-simp (item 14): a toast that fits the gap between the date and the hint sits on the title row; a wider
+		# one (this one) goes under the tab row, never over the date and currency name.
+		var on_row := r.end.y <= hr.end.y + sep
+		var under := r.position.y >= hr.end.y + sep
+		t.check(on_row or under, "%s: toast %s on the title row (bottom <= %.0f) or under the tabs (top >= %.0f)" % [view, r, hr.end.y + sep, hr.end.y + sep])
+		if on_row:
+			var left := hr.position.x + s.title.get_combined_minimum_size().x + s.date_label.get_combined_minimum_size().x
+			t.check(r.position.x >= left, "%s: toast on the title row starts right of the date (%.0f >= %.0f)" % [view, r.position.x, left])
 		t.check(r.end.y < view.y * 0.25, "%s: toast %s is near the top, far from the footer" % [view, r])
 		t.check(r.position.x >= 0.0 and r.end.x <= view.x + 0.5 and r.position.y >= 0.0, "%s: toast %s on screen" % [view, r])
 		s.close()
