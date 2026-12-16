@@ -89,6 +89,12 @@
 #   20261216-070050-6ca986): all fixtures re-recorded with the levels-b recipe; only transport changed: town seed 14,
 #   same 28 cmds, burned 281 (freight3 fuel) with the 27-good padding, end hash 2477158471; survival / town / cit_town
 #   / army / pvp byte-identical to levels-b's; recorder_match diff=0 on all, guide_test 4 passed, script errors 0)
+#   Re-recorded 12-16 on lane/v024-lv-c c071e1c7 (LV-C: econ goods 22 -> 28 with the level goods, level-table
+#   multipliers, building levels in the economy; run 20261216-090610-badf15): START=town seed 3 200 min =
+#   fixture_town_3 (50866 cmds, end hash 3776370449, pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11
+#   (end hash 136392471, pop 37; first diff after the charter), army = end hash 1171120784 at tick 9000, transport
+#   town seed 14 (28 cmds, end hash 1689500671); command streams byte-identical, only hashes moved; survival
+#   fixture_11 and pvp unchanged (still matched); recorder_match diff=0 on all, guide_test 4 passed, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
