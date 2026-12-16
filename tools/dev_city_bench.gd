@@ -185,6 +185,8 @@ func _process(d: float) -> bool:
 			return false
 		_boot = false
 		_build()
+		if shots_dir != "":
+			s.paused = true       # fs-draw shots: freeze on the built tick before the view attaches (same tick both trees)
 		if modern:
 			s.colony.tech.unlock_all(true)
 		main._attach(s)
@@ -265,6 +267,8 @@ func _shot_step(d: float) -> bool:
 		return true
 	var v: Array = SHOT_VIEWS[_vi]
 	s.paused = true
+	if main.clock != null:
+		main.clock.accumulator = 0.0   # render alpha 0 every frame: colonists drawn at their exact tick positions
 	s.storm_t = 0
 	s.storm_next = s.tick + 30 * 3600
 	s.day_time = Defs.NIGHT_START + 30 * 45 if v[2] else Defs.DAY_TICKS * 3 / 10
@@ -281,10 +285,17 @@ func _shot_step(d: float) -> bool:
 	_vf += 1
 	if _vf < 4:
 		return false
-	DirAccess.make_dir_recursive_absolute(shots_dir)
-	var f := "%s/%s_%s.png" % [shots_dir, kase, v[0]]
+	if _vf != 4 and _vf < 44:
+		return false
+	# Two captures 40 frames apart on the same tree: what differs between them is time-driven (water, fire flicker),
+	# the noise floor the head-vs-base diff is read against.
+	var dir := shots_dir if _vf == 4 else shots_dir + "/again"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var f := "%s/%s_%s.png" % [dir, kase, v[0]]
 	get_root().get_texture().get_image().save_png(f)
 	print("DCB SHOT %s" % f)
+	if _vf < 44:
+		return false
 	_vi += 1
 	_vt = 0.0
 	_vf = -1

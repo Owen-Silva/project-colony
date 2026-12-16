@@ -16,4 +16,7 @@ for C in ${DCB_SHOT_CASES:-town city}; do
 		timeout 900 $G --path $D --resolution 1280x720 --rendering-driver opengl3 -s tools/dev_city_bench.gd -- --case=$C --shots=$PWD/shots/$side 2>&1 | grep -E "^DCB SHOT|SCRIPT ERROR" | head -20
 	done
 done
+echo "== noise floor: head vs head 40 frames later (time-driven pixels)"
+$G --headless --path . -s tools/fs_draw_diff.gd -- shots/head shots/head/again shots/noise 2>&1 | grep -E "SHOTDIFF|SCRIPT ERROR"
+echo "== head vs base"
 $G --headless --path . -s tools/fs_draw_diff.gd -- shots/head shots/base shots/diff 2>&1 | grep -E "SHOTDIFF|SCRIPT ERROR"
