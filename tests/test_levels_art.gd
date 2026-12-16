@@ -86,6 +86,7 @@ func test_levels_every_look_drawn_and_deterministic(t) -> void:
 	var lut := key_lut()
 	var dark: Array = []
 	var bad: Array = []
+	var by_level := {}                                  # "works_<l>" -> {digest: name}: every works kind reads as its own
 	for n: String in names:
 		var a: Image = LL.image_for(n)
 		var b: Image = LL.image_for(n)
@@ -94,6 +95,15 @@ func test_levels_every_look_drawn_and_deterministic(t) -> void:
 			continue
 		if Px.digest(a) != Px.digest(b):
 			bad.append(n + " (same seed, different pixels)")
+		if n.begins_with("lv/works_"):
+			var lv_key := n.get_slice(":", 0)
+			if not by_level.has(lv_key):
+				by_level[lv_key] = {}
+			var seen: Dictionary = by_level[lv_key]
+			var dg := Px.digest(a)
+			if seen.has(dg):
+				bad.append("%s (same pixels as %s)" % [n, seen[dg]])
+			seen[dg] = n
 		if a.get_width() > 1024 - 2 * LevelsAtlas.PAD or a.get_height() > 1024:
 			bad.append("%s (%dx%d: too big for the band)" % [n, a.get_width(), a.get_height()])
 		var o := LL.origin(a)
@@ -114,7 +124,8 @@ func test_levels_low_looks_and_keyed_only_in_level_art(t) -> void:
 	var missing: Array = []
 	for lk: Array in looks():
 		var n := String(lk[3])
-		# Kinds the sim does not build yet (Defs.BUILDINGS_LEVELS ahead of their defs) get their L1 art when they go live.
+		# Kinds the sim does not build yet (Defs.BUILDINGS_LEVELS ahead of their defs) get their L1 art when they go live;
+		# the LL.NEW_L1 works kinds draw theirs lazily as lv/works_1:<kind> (skipped here as lv/).
 		if n.begins_with("lv/") or Art.PENDING_BUILDINGS.has(String(lk[2])) or not Defs.has_kind(String(lk[2])):
 			continue
 		if not s.has(n):

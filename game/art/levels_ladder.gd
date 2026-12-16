@@ -28,6 +28,11 @@ const ACCENT := {"sawmill": P.LEATHER, "mill": P.THATCH, "bakery": P.ROOF, "weav
 	"smelter": P.CLOTH_RED, "machine_shop": P.METAL, "kiln": P.BRICK, "cement_works": P.CONCRETE, "glassworks": P.GLASS,
 	"steel_mill": P.SLATE, "electronics_plant": P.STAMINA, "alloy_foundry": P.SCIFI}
 
+## Works kinds whose L1 is not one of today's building sprites: drawn here, lazily, as "lv/works_1:<kind>".
+const NEW_L1 := ["kiln", "cement_works", "glassworks", "electronics_plant", "alloy_foundry"]
+## Of those, the ones whose L1 is already a modern plant (concrete and glass, flat roof).
+const MODERN_L1 := ["electronics_plant", "alloy_foundry"]
+
 ## Facade height per family per level (index = level; 0 = drawn by levels_art or not a level of that family).
 const FACADE := {
 	"storage": [0, 0, 0, 40, 0, 78, 124, 0],
@@ -56,6 +61,8 @@ static func sprite_name(look: String, kind: String) -> String:
 	if fam == "storage" and l <= 2:
 		return "building/" + ("storage" if l <= 1 else "warehouse")
 	if l <= 1:
+		if fam == "works" and NEW_L1.has(kind):
+			return "lv/works_1:" + kind
 		return "building/" + kind
 	if PER_KIND.has(fam):
 		return "lv/%s_%d:%s" % [fam, l, kind]
@@ -85,8 +92,10 @@ static func image_for(name: String, seed: int = SEED) -> Image:
 	var l: int = p.lv
 	var kind: String = p.kind
 	var acc: Array = ACCENT.get(kind, P.BRASS)
+	if fam == "works" and l <= 1:
+		return _l1(kind, seed) if NEW_L1.has(kind) else null
 	if LA_FAM.has(fam) and LA.drawn(LA_FAM[fam]).has(l):
-		var la_im: Image = LA.image(LA_FAM[fam], l, seed, acc if fam == "works" else [])
+		var la_im: Image = LA.image(LA_FAM[fam], l, seed, acc if fam == "works" else [], kind if fam == "works" else "")
 		if la_im != null:
 			return la_im
 	if fam == "wind":
@@ -111,6 +120,52 @@ static func _crop_top(im: Image) -> Image:
 		return im
 	return im.get_region(Rect2i(0, top, im.get_width(), im.get_height() - top))
 
+## L1 of a works kind that has no building sprite yet (NEW_L1): its own 2x2 lot, like today's L1 works: a small
+## hall (brick under a tile roof, or concrete ribbons under a flat deck for the modern ones), the kind's plant
+## beside it and its goods in front. Origin (36, 96) like a building/ 2x2 sprite.
+static func _l1(kind: String, seed: int) -> Image:
+	var acc: Array = ACCENT.get(kind, P.BRASS)
+	var modern := MODERN_L1.has(kind)
+	var r := Px.rng(seed, 700 + hash(kind) % 997)
+	var im := B._canvas(2, 2, B.R2)                # 72 x 98, footprint rows 33..96
+	var by := im.get_height() - 2
+	var fb := by - 4                               # the hall's foot
+	var hx := 4
+	var hw := 40
+	var wt := fb - 30
+	for k in 10:                                   # trodden yard chips
+		var cx := 2 + Px.hash3(k, seed, 701) % 66
+		Px.rect(im, cx, by - 1 - Px.hash3(k, seed, 702) % 3, 2, 1, P.GRAVEL[2] if k % 2 else P.GRAVEL[1])
+	var wl := B._lay(im)
+	if modern:
+		LA._ribbons(wl, hx, wt, hw, 30, 10, seed, 703)
+	else:
+		B._masonry(wl, hx, wt, hw, 30, r, 3, LA.BRICK)
+		Px.rect(wl, hx, wt, 1, 30, LA.BRICK[4])
+		LA._win(wl, hx + 5, wt + 9, 6, 8, true, P.WOOD[1])
+	Px.rect(wl, hx + 22, wt + 12, 11, 18, P.INK)                       # the open hall door
+	Px.rect(wl, hx + 22, wt + 12, 11, 2, P.INK_SOFT)
+	B._box(wl, hx + 20, wt + 6, 15, 5, acc[3], acc[2], acc[1])         # the trade's sign board
+	B._stamp(im, wl)
+	var rf := B._lay(im)
+	if modern:
+		LA._deck(rf, hx - 1, wt - 7, hw + 2, 8, LA.CONCRETE, P.CONCRETE, seed + 11)
+		Px.rect(rf, hx - 1, wt - 1, hw + 2, 1, acc[2])
+	else:
+		B._shingles(rf, B._pv([hx + 6, wt - 18, hx + hw - 6, wt - 18, hx + hw + 4, wt + 2, hx - 4, wt + 2]), P.ROOF, 2, 4, 6, seed + 17)
+		Px.line(rf, hx + 5, wt - 17, hx - 5, wt + 1, P.ROOF[4])
+		Px.line(rf, hx + hw - 5, wt - 17, hx + hw + 3, wt + 1, P.ROOF[0])
+		Px.rect(rf, hx - 4, wt + 1, hw + 8, 2, P.WOOD[1])
+		Px.rect(rf, hx + 5, wt - 21, hw - 10, 4, P.ROOF[1])
+		Px.rect(rf, hx + 5, wt - 21, hw - 10, 1, P.ROOF[3])
+	B._stamp(im, rf)
+	LA.works_sig(im, kind, 58, fb + 2, 58 if modern else 60, 5 if modern else 3, acc)
+	var g := B._lay(im)
+	LA.works_goods(g, kind, 2, by, acc)
+	B._stamp(im, g)
+	B._outline(im, P.INK)
+	return _crop_top(im)
+
 # --- The parametric building ---------------------------------------------------------------------------------------
 
 static func _block(fam: String, l: int, kind: String, seed: int, acc: Array) -> Image:
@@ -134,6 +189,8 @@ static func _block(fam: String, l: int, kind: String, seed: int, acc: Array) -> 
 				x0 = 54
 		"gather":
 			x0 = 54
+		"works":
+			x1 = 72                       # the kind's own plant stands to the right of the hall
 		"ranch":
 			if l <= 4:
 				x0 = 16
@@ -149,6 +206,8 @@ static func _block(fam: String, l: int, kind: String, seed: int, acc: Array) -> 
 	# a tall facade gets a setback: a full-width podium, a ledge, then a narrower tower
 	var top := _facade(im, fam, l, x0, x1, fb - f, f, seed, salt, r, acc)
 	_roof(im, fam, l, kind, x0, x1, top, fb, seed, r, acc)
+	if fam == "works":
+		LA.works_sig(im, kind, 85, fb + 1, clampi(f + 18, 44, 84), l, acc)
 	_front(im, fam, l, kind, x0, x1, fb, by, r, acc)
 	return im
 
@@ -261,19 +320,20 @@ static func _roof(im: Image, fam: String, l: int, kind: String, x0: int, x1: int
 		ry -= d / 2
 	match fam:
 		"works":
-			var n := 1 if l <= 3 else 2
-			for k in n:
-				_stack(im, rx1 - 14 - k * 18, ry + 2, 34 + l * 8 - k * 10, LA.BRICK if l <= 3 else LA.CONCRETE, l >= 6)
+			if l <= 3:                       # a short brick stack; the kind's plant beside the hall says the rest
+				_stack(im, rx1 - 16, ry + 2, 22 + l * 4, LA.BRICK, false)
 			if l == 5:
-				for sx in range(rx0 + 4, rx1 - 30, 14):
+				for sx in range(rx0 + 4, rx1 - 12, 14):
 					var t := B._lay(im)
 					Px.poly(t, B._pv([sx, ry + 4, sx + 12, ry + 4, sx + 12, ry - 6]), LA.CONCRETE[3])
 					Px.line(t, sx + 2, ry + 3, sx + 11, ry - 4, LA.GLASS[3])
 					B._stamp(im, t)
 			if l == 6:
 				var pipe := B._lay(im)
-				B._box(pipe, rx0 + 6, ry - 14, 30, 14, P.METAL[3], P.METAL[2], P.METAL[1])
-				Px.rect(pipe, rx0 + 6, ry - 9, 30, 2, acc[2])
+				var pw := mini(30, rx1 - rx0 - 12)
+				B._box(pipe, rx0 + 6, ry - 14, pw, 14, P.METAL[3], P.METAL[2], P.METAL[1])
+				Px.rect(pipe, rx0 + 6, ry - 9, pw, 2, acc[2])
+				Px.rect(im, rx0 + 8 + pw, ry - 2, 2, 2, LA.BEACON)
 				B._stamp(im, pipe)
 		"storage":
 			if l == 5:
@@ -389,13 +449,13 @@ static func _yard(im: Image, fam: String, l: int, kind: String, by: int, fb: int
 				B._stamp(im, coal)
 		"works", "storage":
 			for k in 3:
-				if fam == "works" and k != 1 and GOODS.has(kind):
+				if fam == "works" and k != 1:
 					continue                               # _front draws the recipe's own goods here
 				var c := B._lay(im)
 				if l <= 3:
-					B._crate_box(c, 14 + k * 26, by - 10, 10, 8, 3, r)
+					B._crate_box(c, 14 + k * 26 + (16 if fam == "works" else 0), by - 10, 10, 8, 3, r)
 				else:
-					B._box(c, 14 + k * 26, by - 10, 12, 8, acc[3], acc[2], acc[1])
+					B._box(c, 14 + k * 26 + (16 if fam == "works" else 0), by - 10, 12, 8, acc[3], acc[2], acc[1])
 				B._stamp(im, c)
 		"research":
 			if l >= 4:
@@ -427,70 +487,13 @@ static func _front(im: Image, fam: String, l: int, kind: String, x0: int, x1: in
 		B._box(s, cx - 14, fb - dh - 9, 28, 7, acc[3], acc[2], acc[1])
 		B._stamp(im, s)
 	Px.rect(im, x0, fb, x1 - x0, 1, P.INK_SOFT)
-	if fam == "works" and GOODS.has(kind):          # in the yard, in front of the wall (so drawn after it)
-		for k: int in [0, 2]:
+	if fam == "works":                              # in the yard, in front of the wall and the plant (so drawn after them)
+		for gx: int in [14, 78]:
 			var g := B._lay(im)
-			_goods(g, kind, 14 + k * 26, by - 2, acc)
+			LA.works_goods(g, kind, gx, by - 2, acc)
 			B._stamp(im, g)
 
 # --- Props ---------------------------------------------------------------------------------------------------------
-
-const GOODS := ["sawmill", "mill", "bakery", "weaver", "mason", "smelter", "machine_shop"]
-
-## A works recipe's goods in the yard (x = left, foot = ground row), so each kind reads apart at every level, not only
-## by its sign colour. False for a kind with no goods of its own (the caller draws a crate).
-static func _goods(im: Image, kind: String, x: int, foot: int, acc: Array) -> bool:
-	match kind:
-		"sawmill":                                     # a plank stack on two bearers, a log on top
-			Px.rect(im, x + 1, foot - 1, 2, 1, P.BARK[1])
-			Px.rect(im, x + 10, foot - 1, 2, 1, P.BARK[1])
-			for j in 3:
-				Px.rect(im, x, foot - 3 - j * 2, 14, 2, P.PLANK[2] if j % 2 == 0 else P.PLANK[3])
-				Px.rect(im, x, foot - 2 - j * 2, 14, 1, P.PLANK[1])
-			Px.rect(im, x + 1, foot - 11, 12, 4, P.BARK[2])
-			Px.rect(im, x + 1, foot - 11, 12, 1, P.BARK[3])
-			Px.ellipse(im, float(x + 12), float(foot - 9), 2.0, 2.0, P.PLANK[3])
-			Px.put(im, x + 12, foot - 9, P.PLANK[1])
-		"mill", "bakery":                              # tied grain sacks (flour for the bakery)
-			var sack: Array = P.WHEAT if kind == "mill" else P.WOOL
-			for j in 3:
-				var sx := x + j * 5
-				var sy := foot - 7 - (2 if j == 1 else 0)
-				Px.rect(im, sx, sy + 1, 5, foot - sy - 1, sack[2])
-				Px.rect(im, sx + 1, sy, 3, 1, sack[2])
-				Px.rect(im, sx, sy + 1, 1, foot - sy - 1, sack[3])
-				Px.rect(im, sx + 4, sy + 1, 1, foot - sy - 1, sack[1])
-				Px.rect(im, sx + 1, sy + 2, 3, 1, P.ROPE[1])
-		"weaver":                                      # cloth bolts in the house colour, ends rolled
-			for j in 3:
-				var bx := x + (j % 2) * 3
-				var byy := foot - 4 - j * 3
-				Px.rect(im, bx, byy, 11, 3, acc[2])
-				Px.rect(im, bx, byy, 11, 1, acc[3])
-				Px.ellipse(im, float(bx + 11), float(byy + 1), 1.5, 1.5, acc[1])
-		"mason":                                       # dressed stone blocks, one on top
-			B._box(im, x, foot - 6, 6, 6, P.STONE[4], P.STONE[3], P.STONE[1])
-			B._box(im, x + 7, foot - 6, 6, 6, P.STONE[4], P.STONE[3], P.STONE[1])
-			B._box(im, x + 3, foot - 12, 6, 6, P.STONE[4], P.STONE[3], P.STONE[2])
-		"smelter":                                     # an ingot pyramid
-			for j in 3:
-				for i in 3 - j:
-					var ix := x + 1 + j * 2 + i * 4
-					var iy := foot - 3 - j * 3
-					Px.rect(im, ix, iy, 4, 3, P.METAL[2])
-					Px.rect(im, ix, iy, 4, 1, P.METAL[4])
-					Px.put(im, ix + 3, iy + 2, P.METAL[1])
-		"machine_shop":                                # a cog on a parts crate
-			B._box(im, x, foot - 6, 12, 6, P.METAL[3], P.METAL[2], P.METAL[1])
-			Px.ellipse(im, float(x + 6), float(foot - 10), 4.0, 4.0, P.METAL[3])
-			for a in 8:
-				var ang := float(a) * TAU / 8.0
-				Px.rect(im, x + 5 + int(round(cos(ang) * 5.0)), foot - 11 + int(round(sin(ang) * 5.0)), 2, 2, P.METAL[2])
-			Px.ellipse(im, float(x + 6), float(foot - 10), 1.5, 1.5, P.METAL[0])
-		_:
-			return false
-	return true
-
 
 static func _stack(im: Image, x: int, foot: int, h: int, ramp: Array, beacon: bool) -> void:
 	var s := B._lay(im)

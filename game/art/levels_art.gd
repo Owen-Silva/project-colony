@@ -61,7 +61,8 @@ static func drawn(family: String) -> Array:
 	return DRAWN.get(family, [])
 
 ## One level's sprite (outlined), or null when this file does not draw it.
-static func image(family: String, level: int, seed: int = SEED, accent: Array = []) -> Image:
+## kind: a works kind, drawn with its own signature plant and goods (works_sig / works_goods); "" = the generic hall.
+static func image(family: String, level: int, seed: int = SEED, accent: Array = [], kind: String = "") -> Image:
 	var acc: Array = accent if not accent.is_empty() else P.CLOTH_TEAL
 	var im: Image = null
 	match "%s%d" % [family, level]:
@@ -72,8 +73,8 @@ static func image(family: String, level: int, seed: int = SEED, accent: Array = 
 		"home7": im = _megatower(seed)
 		"farm4": im = _greenhouse(seed)
 		"farm7": im = _agrispire(seed)
-		"workshop4": im = _factory(seed, acc)
-		"workshop7": im = _autoplant(seed, acc)
+		"workshop4": im = _factory(seed, acc, kind)
+		"workshop7": im = _autoplant(seed, acc, kind)
 		"storage4": im = _depot(seed)
 		"storage7": im = _hub(seed, acc)
 	if im != null:
@@ -927,7 +928,7 @@ static func _agrispire(seed: int) -> Image:
 ## A brick works hall: arched multi-pane windows, a big braced sliding door under the recipe's sign (accent
 ## board with a cog), a three-row sawtooth roof with north-light glazing, a tall round chimney, barrels and
 ## crates outside.
-static func _factory(seed: int, acc: Array) -> Image:
+static func _factory(seed: int, acc: Array, kind: String = "") -> Image:
 	var r := Px.rng(seed, 501)
 	var by := 156
 	var im := _cv(by)
@@ -992,6 +993,13 @@ static func _factory(seed: int, acc: Array) -> Image:
 	Px.line(door, 37, by - 36, 60, by - 5, P.METAL[2], 2)
 	B._stamp(im, door)
 	Px.rect(im, 34, by - 40, 30, 1, P.METAL[0])
+	if WORKS_GOODS.has(kind):                    # the kind's plant on the front roof, its goods either side of the door
+		works_sig(im, kind, 26, by - 58, 54, 4, acc)
+		for gx: int in [12, 74]:
+			var g := B._lay(im)
+			works_goods(g, kind, gx, by - 1, acc)
+			B._stamp(im, g)
+		return im
 	var props := B._lay(im)
 	B._barrel(props, 13, by - 12, 8, 12)
 	B._barrel(props, 21, by - 11, 8, 11)
@@ -1008,7 +1016,7 @@ static func _factory(seed: int, acc: Array) -> Image:
 ## A white automated plant: a long window onto orange robot arms over a conveyor, a light strip, a hazard-
 ## striped shutter, an accent stripe, solar panels and a silo on the roof deck, a control tower with a glass
 ## cab, dish and beacon, and a cargo drone carrying a crate.
-static func _autoplant(seed: int, acc: Array) -> Image:
+static func _autoplant(seed: int, acc: Array, kind: String = "") -> Image:
 	var by := 216
 	var im := _cv(by)
 	var deck := B._lay(im)
@@ -1023,6 +1031,7 @@ static func _autoplant(seed: int, acc: Array) -> Image:
 		Px.rect(sp, 38, sy + 3, 30, 1, SOLAR[0])
 		Px.rect(sp, 38, sy, 30, 1, SOLAR[2])
 		B._stamp(im, sp)
+	var own := WORKS_GOODS.has(kind)             # a works kind: its own plant stands on the deck where the silo was
 	var silo := B._lay(im)
 	Px.shaded_ellipse(silo, 21.0, by - 112.0, 11.0, 6.0, P.METAL, 1, 4)
 	for x in range(10, 32):
@@ -1031,7 +1040,8 @@ static func _autoplant(seed: int, acc: Array) -> Image:
 		Px.rect(silo, x, by - 112, 1, 46, c)
 	for k in range(by - 104, by - 68, 12):
 		Px.rect(silo, 10, k, 22, 1, P.METAL[0])
-	B._stamp(im, silo)
+	if not own:
+		B._stamp(im, silo)
 	var tower := B._lay(im)
 	_face(tower, 70, by - 172, 20, 108, CERAMIC, 3)
 	for k in range(by - 164, by - 70, 10):
@@ -1098,7 +1108,13 @@ static func _autoplant(seed: int, acc: Array) -> Image:
 	for k in range(by - 36, by - 3, 3):
 		Px.rect(sh, 77, k, 15, 1, P.METAL[1])
 	B._stamp(im, sh)
-	_drone(im, 42, by - 112, acc)
+	if own:
+		works_sig(im, kind, 22, by - 64, 56, 7, acc)
+		for gx: int in [3, 58]:
+			var g := B._lay(im)
+			works_goods(g, kind, gx, by - 1, acc)
+			B._stamp(im, g)
+	_drone(im, 42 if not own else 48, by - 112, acc)
 	return im
 
 # --- Storage L4: Distribution centre (stage 4) -----------------------------------------------------------------
@@ -1265,3 +1281,367 @@ static func _hub(seed: int, acc: Array) -> Image:
 	B._stamp(im, truck)
 	Px.rect(im, 67, by - 4, 18, 1, NEON[1])
 	return im
+
+# --- Works identity (v0.2.4 LV-E2) -------------------------------------------------------------------------
+## Each works kind reads apart at every level, at 1x zoom, by two things drawn into its sprite: a signature
+## piece of plant with its own silhouette (works_sig) and the goods it makes stacked in the yard (works_goods).
+## Both are plain pixels baked into the lazily drawn level sprite: no per-frame cost.
+
+## Wall material of a works signature by level: stone, brick, concrete, steel, ceramic.
+static func works_mat(l: int) -> Array:
+	if l <= 2:
+		return P.STONE
+	if l <= 4:
+		return BRICK
+	if l == 5:
+		return CONCRETE
+	return P.METAL if l == 6 else CERAMIC
+
+## One row of a round body, shaded by column: lit left quarter, mid, dark right third.
+static func _row(im: Image, x: int, y: int, w: int, ramp: Array) -> void:
+	for i in w:
+		var f := float(i) / float(maxi(1, w - 1))
+		Px.put(im, x + i, y, ramp[3] if f < 0.25 else (ramp[2] if f < 0.7 else ramp[1]))
+
+## An upright cylinder (x, y = top-left), shaded by column.
+static func _cyl(im: Image, x: int, y: int, w: int, h: int, ramp: Array) -> void:
+	for yy in range(y, y + h):
+		_row(im, x, yy, w, ramp)
+	if w >= 6:
+		Px.rect(im, x + 1, y, 1, h, ramp[mini(4, ramp.size() - 1)])
+
+## A round body whose width runs from w_top (row y0) to w_bot (row y1 - 1), centred on cx.
+static func _taper(im: Image, cx: int, y0: int, y1: int, w_top: float, w_bot: float, ramp: Array) -> void:
+	var n := maxi(1, y1 - y0 - 1)
+	for y in range(y0, y1):
+		var w := roundi(lerpf(w_top, w_bot, float(y - y0) / float(n)))
+		_row(im, cx - w / 2, y, w, ramp)
+
+## The upper half of a dome (rx wide each side, ry tall) standing on row `foot`.
+static func _hump(im: Image, cx: int, foot: int, rx: float, ry: int, ramp: Array) -> void:
+	for y in range(foot - ry, foot):
+		var dy := float(foot - y) / float(ry)
+		var w := roundi(2.0 * rx * sqrt(maxf(0.0, 1.0 - dy * dy)))
+		if w > 0:
+			_row(im, cx - w / 2, y, w, ramp)
+
+## An arched fire mouth (w x h) on row `foot`: dark rim, glowing (KEYED) inside, a hot core.
+static func _mouth(im: Image, cx: int, foot: int, w: int, h: int) -> void:
+	Px.rect(im, cx - w / 2 - 1, foot - h + 1, w + 2, h - 1, P.INK_SOFT)
+	Px.ellipse(im, float(cx) - 0.5 + float(w % 2) * 0.5, float(foot - h + 2), w / 2.0 + 1.0, 2.5, P.INK_SOFT)
+	Px.rect(im, cx - w / 2, foot - h + 2, w, h - 2, LIT)
+	Px.ellipse(im, float(cx) - 0.5 + float(w % 2) * 0.5, float(foot - h + 2), w / 2.0, 1.5, LIT)
+	Px.rect(im, cx - w / 2 + 1, foot - h / 2, maxi(1, w - 2), h / 2 - 1, LIT_HI)
+
+## Two legs and a cross brace from row y down to `foot`, x0 / x1 = the legs' left columns.
+static func _legs(im: Image, x0: int, x1: int, y: int, foot: int, ramp: Array) -> void:
+	B._post(im, x0, y, 2, foot - y, ramp)
+	B._post(im, x1, y, 2, foot - y, ramp)
+	Px.line(im, x0 + 1, foot - 2, x1, y + 2, ramp[1])
+
+## A works kind's signature plant, standing on row `foot` centred on cx, h tall, about 22 px wide (l = level, for
+## the wall material). Anything not listed draws nothing.
+static func works_sig(im: Image, kind: String, cx: int, foot: int, h: int, l: int, acc: Array) -> void:
+	var m := works_mat(l)
+	var t := foot - h
+	var s := B._lay(im)
+	match kind:
+		"sawmill":                                    # a dust cyclone on legs, its duct running back to the saw hall
+			var mt := P.METAL
+			var cb := t + 3 + h * 3 / 10              # cylinder bottom
+			var kb := t + h * 6 / 10                  # cone bottom
+			_legs(s, cx - 7, cx + 5, kb - 2, foot, P.WOOD if l <= 3 else mt)
+			Px.line(s, cx - 8, t + 6, cx - 17, t + 15, mt[1], 3)
+			Px.line(s, cx - 8, t + 5, cx - 17, t + 14, mt[3])
+			_cyl(s, cx - 7, t + 3, 14, cb - t - 3, mt)
+			for k in range(t + 7, cb, 5):
+				Px.rect(s, cx - 7, k, 14, 1, mt[1])
+			_taper(s, cx, cb, kb, 14, 4, mt)
+			Px.rect(s, cx - 2, kb, 4, 3, mt[1])
+			B._box(s, cx - 8, t, 16, 4, mt[4], mt[3], mt[1])
+			Px.rect(s, cx - 2, t - 4, 4, 4, mt[2])
+		"mill":                                       # a grain elevator: tall bin, head house, spout to the hall
+			var bt := t + 10
+			if l <= 3:
+				B._box(s, cx - 7, bt, 14, foot - bt, P.PLANK[3], P.PLANK[2], P.PLANK[1])
+				for yy in range(bt + 3, foot - 1, 3):
+					Px.rect(s, cx - 6, yy, 12, 1, P.PLANK[1])
+			else:
+				_cyl(s, cx - 9, bt, 9, foot - bt, m)
+				_cyl(s, cx, bt, 9, foot - bt, m)
+			Px.rect(s, cx - 7, bt + 6, 14, 3, acc[2])
+			Px.rect(s, cx - 7, bt + 6, 14, 1, acc[3])
+			B._box(s, cx - 5, t + 2, 10, 9, m[3], m[2], m[1])
+			Px.poly(s, B._pv([cx - 7, t + 3, cx + 7, t + 3, cx, t - 3]), P.ROOF[2] if l <= 4 else m[3])
+			Px.line(s, cx - 7, t + 3, cx, t - 3, P.ROOF[3] if l <= 4 else m[4])
+			Px.rect(s, cx - 2, t + 5, 3, 3, LIT)
+			Px.line(s, cx - 6, t + 9, cx - 19, t + 24, P.METAL[2], 2)
+		"bakery":                                     # a domed bread oven, its tall chimney and a loaf sign
+			_cyl(s, cx + 3, t + 4, 6, h - 10, BRICK)
+			B._box(s, cx + 2, t, 8, 4, CONCRETE[4], CONCRETE[3], CONCRETE[1])
+			_hump(s, cx - 3, foot, 11.0, mini(18, h / 2), BRICK)
+			for yy in range(foot - mini(18, h / 2) + 3, foot - 1, 4):
+				for xx in range(cx - 13, cx + 8, 3):
+					if s.get_pixel(xx, yy).a > 0.5:
+						Px.put(s, xx, yy, BRICK[1])
+			_mouth(s, cx - 3, foot, 8, 8)
+			Px.rect(s, cx - 10, t + 12, 14, 1, P.METAL[1])
+			Px.rect(s, cx - 8, t + 13, 1, 3, P.METAL[1])
+			B._loaf(s, cx - 7.0, t + 19.0, 7.0, 4.0)
+		"weaver":                                     # a tenter frame drying long dyed cloths
+			var fr: Array = P.WOOD if l <= 4 else P.METAL
+			B._post(s, cx - 11, t, 2, h, fr)
+			B._post(s, cx + 9, t, 2, h, fr)
+			B._box(s, cx - 12, t, 24, 3, fr[4] if fr.size() > 4 else fr[3], fr[3], fr[1])
+			var cols: Array = [acc, P.CLOTH_RED, P.WHEAT]
+			for k in 3:
+				var c: Array = cols[k]
+				var sx := cx - 8 + k * 6
+				var ln := h * (52 + k * 12) / 100
+				Px.rect(s, sx, t + 3, 5, ln, c[2])
+				Px.rect(s, sx, t + 3, 1, ln, c[3])
+				Px.rect(s, sx + 4, t + 3, 1, ln, c[1])
+				Px.put(s, sx + 1, t + 3 + ln, c[2])
+				Px.put(s, sx + 3, t + 3 + ln, c[1])
+		"mason":                                      # a derrick swinging a dressed block over the yard
+			B._post(s, cx + 5, t, 3, h, P.WOOD)
+			Px.line(s, cx + 6, t, cx + 11, foot - 1, P.ROPE[1])
+			Px.line(s, cx + 6, foot - 8, cx - 12, t + 6, P.WOOD[2], 2)
+			Px.line(s, cx + 6, t + 1, cx - 12, t + 6, P.ROPE[1])
+			Px.rect(s, cx - 12, t + 7, 1, h * 4 / 10, P.ROPE[1])
+			B._box(s, cx - 16, t + 7 + h * 4 / 10, 9, 7, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._box(s, cx - 3, foot - 8, 10, 8, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._box(s, cx - 1, foot - 14, 7, 6, P.STONE[4], P.STONE[3], P.STONE[2])
+		"smelter":                                    # a squat bloomery furnace with a stack and a glowing mouth
+			var fh := h * 55 / 100
+			_cyl(s, cx - 3, t + 2, 6, h - fh, m)
+			B._box(s, cx - 4, t, 8, 3, m[4], m[3], m[1])
+			_taper(s, cx, foot - fh, foot, 12, 22, m)
+			for k in range(foot - fh + 4, foot - 1, 5):
+				var hw := roundi(lerpf(12.0, 22.0, float(k - (foot - fh)) / float(fh))) / 2
+				Px.rect(s, cx - hw, k, hw * 2, 1, m[1])
+			B._box(s, cx - 7, foot - fh - 2, 14, 3, P.METAL[3], P.METAL[2], P.METAL[1])
+			_mouth(s, cx, foot, 7, 8)
+		"machine_shop":                               # a yellow gantry crane lifting a gear over a lathe
+			var y: Array = P.WHEAT
+			B._post(s, cx - 11, t + 4, 3, h - 4, y)
+			B._post(s, cx + 8, t + 4, 3, h - 4, y)
+			B._box(s, cx - 12, t, 24, 5, y[3], y[2], y[1])
+			for k in range(cx - 11, cx + 11, 4):
+				Px.line(s, k, t + 3, k + 2, t + 1, P.INK_SOFT)
+			B._box(s, cx - 3, t + 5, 6, 3, P.METAL[3], P.METAL[2], P.METAL[1])
+			var gy := t + 8 + h / 3
+			Px.rect(s, cx, t + 8, 1, gy - t - 12, P.METAL[1])
+			for a in 8:
+				var ang := float(a) * TAU / 8.0
+				Px.rect(s, cx - 1 + roundi(cos(ang) * 5.0), gy - 1 + roundi(sin(ang) * 5.0), 2, 2, P.METAL[2])
+			Px.ellipse(s, float(cx), float(gy), 4.0, 4.0, P.METAL[3])
+			Px.ellipse(s, float(cx), float(gy), 1.5, 1.5, P.METAL[0])
+			B._box(s, cx - 8, foot - 8, 16, 8, P.METAL[3], P.METAL[2], P.METAL[1])
+			Px.rect(s, cx - 6, foot - 6, 12, 2, acc[2])
+		"kiln":                                       # a bottle kiln: a broad round base, a curving neck, a glowing door
+			var km: Array = BRICK if l <= 4 else m
+			var nb := t + h * 25 / 100
+			var sb := t + h * 55 / 100
+			_taper(s, cx, t + 3, nb, 8, 9, km)
+			_taper(s, cx, nb, sb - 4, 9, 18, km)
+			_taper(s, cx, sb - 4, sb, 18, 21, km)
+			_cyl(s, cx - 10, sb, 21, foot - sb, km)
+			B._box(s, cx - 5, t, 10, 3, km[4], km[3], km[1])
+			for k in range(sb + 4, foot - 2, 6):
+				Px.rect(s, cx - 10, k, 21, 1, km[1])
+			Px.rect(s, cx - 10, sb, 21, 1, P.METAL[1])
+			_mouth(s, cx, foot, 7, 9)
+		"cement_works":                               # twin hopper silos on legs, a conveyor up to their tops
+			var sh := h * 55 / 100
+			Px.line(s, cx + 12, foot - 2, cx + 3, t + 5, P.METAL[1], 2)
+			Px.line(s, cx + 12, foot - 3, cx + 3, t + 4, P.METAL[3])
+			for k in 2:
+				var sx := cx - 11 + k * 11
+				var cb := t + 4 + sh
+				Px.rect(s, sx + 1, cb + 5, 1, foot - cb - 5, P.METAL[1])
+				Px.rect(s, sx + 7, cb + 5, 1, foot - cb - 5, P.METAL[1])
+				Px.line(s, sx + 1, foot - 2, sx + 7, cb + 6, P.METAL[1])
+				_cyl(s, sx, t + 4, 9, sh, CONCRETE)
+				_hump(s, sx + 4, t + 5, 4.5, 3, CONCRETE)
+				_taper(s, sx + 4, cb, cb + 7, 9, 3, CONCRETE)
+				Px.rect(s, sx, t + 10, 9, 1, CONCRETE[1])
+			Px.rect(s, cx - 12, t + 4, 23, 1, P.METAL[1])
+			Px.rect(s, cx - 11, t + 14, 20, 2, acc[2])
+		"glassworks":                                 # a tall brick glass cone, glowing at its crown and door
+			var gm: Array = BRICK if l <= 4 else m
+			_taper(s, cx, t + 3, foot, 8, 23, gm)
+			for k in range(t + 10, foot - 2, 7):
+				var hw := roundi(lerpf(8.0, 23.0, float(k - t - 3) / float(h - 3))) / 2
+				Px.rect(s, cx - hw, k, hw * 2, 1, gm[1])
+			B._box(s, cx - 5, t, 10, 3, gm[4], gm[3], gm[1])
+			Px.rect(s, cx - 3, t, 6, 1, LIT_HI)
+			Px.rect(s, cx - 2, t + h / 3, 4, 5, P.INK_SOFT)
+			Px.rect(s, cx - 1, t + h / 3 + 1, 2, 3, LIT)
+			_mouth(s, cx, foot, 7, 11)
+		"steel_mill":                                 # a blast furnace: shaft, downcomer to its hot-blast stove, skip hoist
+			Px.line(s, cx + 12, foot - 1, cx + 4, t + 10, P.METAL[1], 2)
+			_cyl(s, cx - 14, t + 16, 8, foot - t - 16, m)
+			_hump(s, cx - 10, t + 16, 4.0, 4, m)
+			_taper(s, cx + 2, t + 4, t + 10, 5, 10, P.METAL)
+			_cyl(s, cx - 3, t + 10, 10, foot - t - 22, P.METAL)
+			_taper(s, cx + 2, foot - 12, foot, 10, 15, P.METAL)
+			for k in range(t + 14, foot - 12, 6):
+				Px.rect(s, cx - 3, k, 10, 1, P.METAL[1])
+			Px.line(s, cx + 1, t + 5, cx - 10, t + 9, P.METAL[2], 2)
+			Px.rect(s, cx - 11, t + 9, 2, 8, P.METAL[2])
+			Px.rect(s, cx - 4, t + 18, 12, 2, acc[2])
+			_mouth(s, cx + 2, foot, 5, 6)
+		"electronics_plant":                          # a lattice mast with a dish and a beacon, a chiller box at its foot
+			var bm: Array = CERAMIC if l >= 7 else P.METAL
+			var mb := foot - 12
+			Px.rect(s, cx - 3, t + 2, 1, mb - t - 2, P.METAL[1])
+			Px.rect(s, cx + 3, t + 2, 1, mb - t - 2, P.METAL[1])
+			for y in range(t + 2, mb - 5, 6):
+				Px.line(s, cx - 3, y, cx + 3, y + 6, P.METAL[2])
+				Px.line(s, cx + 3, y, cx - 3, y + 6, P.METAL[2])
+			Px.shaded_ellipse(s, float(cx - 7), float(t + h / 3), 5.0, 5.0, P.METAL, 1, 4)
+			Px.line(s, cx - 7, t + h / 3, cx - 3, t + h / 3 - 2, P.METAL[1])
+			B._box(s, cx - 11, mb, 22, 12, bm[3], bm[2], bm[1])
+			for fx: int in [cx - 6, cx + 5]:
+				Px.ellipse(s, float(fx), float(mb + 5), 3.5, 3.0, P.METAL[0])
+				Px.line(s, fx - 2, mb + 5, fx + 2, mb + 5, P.METAL[2])
+			Px.rect(s, cx - 11, mb + 9, 22, 2, acc[2])
+			Px.rect(s, cx - 1, t, 3, 2, BEACON)
+		"alloy_foundry":                              # an induction vessel: brass coils round a ribbed pot, its crucible glowing
+			var pm: Array = m if l >= 5 else CONCRETE
+			B._box(s, cx - 11, foot - 6, 22, 6, pm[3], pm[2], pm[1])
+			_cyl(s, cx - 8, t + 7, 16, foot - 6 - t - 7, SCIFI)
+			for y in range(t + 11, foot - 8, 5):
+				Px.rect(s, cx - 9, y, 18, 2, P.BRASS[3])
+				Px.rect(s, cx - 9, y + 1, 18, 1, P.BRASS[1])
+			Px.ellipse(s, float(cx), float(t + 7), 8.0, 3.0, SCIFI[1])
+			Px.ellipse(s, float(cx), float(t + 7), 5.0, 1.8, GROW)
+			Px.line(s, cx + 8, t + 13, cx + 12, foot - 6, P.METAL[1], 2)
+			Px.line(s, cx - 3, t + 4, cx - 7, t - 2, P.METAL[2], 2)
+			Px.line(s, cx - 7, t - 2, cx - 12, t - 2, P.METAL[2], 2)
+	B._stamp(im, s)
+
+const WORKS_GOODS := ["sawmill", "mill", "bakery", "weaver", "mason", "smelter", "machine_shop", "kiln", "cement_works",
+	"glassworks", "steel_mill", "electronics_plant", "alloy_foundry"]
+
+## A works recipe's goods in the yard (x = left, foot = ground row, about 14 x 12 px), so each kind reads apart at
+## every level, not only by its sign colour. False for a kind with no goods of its own (the caller draws a crate).
+static func works_goods(im: Image, kind: String, x: int, foot: int, acc: Array) -> bool:
+	match kind:
+		"sawmill":                                     # a plank stack on two bearers, a log on top
+			Px.rect(im, x + 1, foot - 1, 2, 1, P.BARK[1])
+			Px.rect(im, x + 10, foot - 1, 2, 1, P.BARK[1])
+			for j in 3:
+				Px.rect(im, x, foot - 3 - j * 2, 14, 2, P.PLANK[2] if j % 2 == 0 else P.PLANK[3])
+				Px.rect(im, x, foot - 2 - j * 2, 14, 1, P.PLANK[1])
+			Px.rect(im, x + 1, foot - 11, 12, 4, P.BARK[2])
+			Px.rect(im, x + 1, foot - 11, 12, 1, P.BARK[3])
+			Px.ellipse(im, float(x + 12), float(foot - 9), 2.0, 2.0, P.PLANK[3])
+			Px.put(im, x + 12, foot - 9, P.PLANK[1])
+		"mill":                                        # tied grain sacks
+			_sacks(im, x, foot, P.WHEAT)
+		"bakery":                                      # loaves cooling on a rack, a flour sack beside
+			Px.rect(im, x, foot - 6, 10, 1, P.WOOD[3])
+			Px.rect(im, x + 1, foot - 5, 1, 5, P.WOOD[1])
+			Px.rect(im, x + 8, foot - 5, 1, 5, P.WOOD[1])
+			B._loaf(im, x + 2.5, foot - 8.0, 2.5, 1.8)
+			B._loaf(im, x + 7.5, foot - 8.0, 2.5, 1.8)
+			B._loaf(im, x + 5.0, foot - 10.5, 2.5, 1.8)
+			Px.rect(im, x + 10, foot - 6, 4, 6, P.WOOL[2])
+			Px.rect(im, x + 10, foot - 6, 1, 6, P.WOOL[3])
+			Px.rect(im, x + 11, foot - 7, 2, 1, P.WOOL[2])
+			Px.rect(im, x + 10, foot - 5, 4, 1, P.ROPE[1])
+		"weaver":                                      # cloth bolts in the house colour, ends rolled
+			for j in 3:
+				var bx := x + (j % 2) * 3
+				var byy := foot - 4 - j * 3
+				Px.rect(im, bx, byy, 11, 3, acc[2])
+				Px.rect(im, bx, byy, 11, 1, acc[3])
+				Px.ellipse(im, float(bx + 11), float(byy + 1), 1.5, 1.5, acc[1])
+		"mason":                                       # dressed stone blocks, one on top
+			B._box(im, x, foot - 6, 6, 6, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._box(im, x + 7, foot - 6, 6, 6, P.STONE[4], P.STONE[3], P.STONE[1])
+			B._box(im, x + 3, foot - 12, 6, 6, P.STONE[4], P.STONE[3], P.STONE[2])
+		"smelter":                                     # an ingot pyramid
+			_ingots(im, x, foot, P.METAL)
+		"machine_shop":                                # a cog on a parts crate
+			B._box(im, x, foot - 6, 12, 6, P.METAL[3], P.METAL[2], P.METAL[1])
+			Px.ellipse(im, float(x + 6), float(foot - 10), 4.0, 4.0, P.METAL[3])
+			for a in 8:
+				var ang := float(a) * TAU / 8.0
+				Px.rect(im, x + 5 + int(round(cos(ang) * 5.0)), foot - 11 + int(round(sin(ang) * 5.0)), 2, 2, P.METAL[2])
+			Px.ellipse(im, float(x + 6), float(foot - 10), 1.5, 1.5, P.METAL[0])
+		"kiln":                                        # a pallet of red bricks
+			_pallet(im, x, foot)
+			for j in 3:
+				var yy := foot - 5 - j * 3
+				Px.rect(im, x + 1, yy, 12, 3, BRICK[2])
+				Px.rect(im, x + 1, yy, 12, 1, BRICK[3])
+				for i in range(x + 2 + (j % 2) * 2, x + 12, 4):
+					Px.rect(im, i, yy + 1, 1, 2, BRICK[0])
+		"cement_works":                                # grey cement bags on a pallet
+			_pallet(im, x, foot)
+			for b: Array in [[x, foot - 6], [x + 7, foot - 6], [x + 3, foot - 10]]:
+				Px.rect(im, b[0], b[1], 7, 4, CONCRETE[3])
+				Px.rect(im, b[0], b[1], 7, 1, CONCRETE[4])
+				Px.rect(im, b[0] + 6, b[1], 1, 4, CONCRETE[1])
+				Px.rect(im, b[0] + 1, b[1] + 2, 4, 1, CONCRETE[2])
+		"glassworks":                                  # glass panes leaning on an A-frame rack
+			Px.rect(im, x, foot - 1, 14, 1, P.WOOD[1])
+			Px.line(im, x + 7, foot - 12, x + 3, foot - 1, P.WOOD[2])
+			Px.line(im, x + 7, foot - 12, x + 11, foot - 1, P.WOOD[2])
+			for k in 2:
+				var px := x + 1 + k * 7
+				Px.rect(im, px, foot - 10, 5, 9, GLASS[3] if k == 0 else GLASS[2])
+				Px.rect(im, px, foot - 10, 1, 9, GLASS[4])
+				Px.line(im, px + 1, foot - 3, px + 3, foot - 8, GLASS[5])
+		"steel_mill":                                  # I-beams with a steel coil on them
+			for j in 2:
+				var yy := foot - 1 - j * 3
+				Px.rect(im, x, yy, 14, 1, P.METAL[1])
+				Px.rect(im, x + 1, yy - 1, 12, 1, P.METAL[2])
+				Px.rect(im, x, yy - 2, 14, 1, P.METAL[3])
+			Px.shaded_ellipse(im, x + 7.0, foot - 11.0, 5.0, 5.0, P.METAL, 1, 4)
+			Px.ellipse(im, x + 7.0, foot - 11.0, 2.0, 2.0, P.INK_SOFT)
+		"electronics_plant":                           # a cable drum and a stack of green circuit boards
+			Px.shaded_ellipse(im, x + 4.5, foot - 5.0, 4.5, 5.0, P.PLANK, 1, 3)
+			Px.ellipse(im, x + 4.5, foot - 5.0, 3.0, 3.5, P.INK_SOFT)
+			Px.ellipse(im, x + 4.5, foot - 5.0, 1.2, 1.2, P.PLANK[2])
+			for j in 3:
+				var yy := foot - 2 - j * 2
+				Px.rect(im, x + 9, yy, 6, 2, P.LEAF[2])
+				Px.rect(im, x + 9, yy, 6, 1, P.LEAF[3])
+				Px.put(im, x + 10 + j, yy, P.METAL[4])
+		"alloy_foundry":                               # strapped alloy bars
+			_ingots(im, x, foot, SCIFI)
+			Px.rect(im, x + 4, foot - 9, 1, 9, P.BRASS[2])
+			Px.rect(im, x + 9, foot - 9, 1, 9, P.BRASS[2])
+		_:
+			return false
+	return true
+
+static func _sacks(im: Image, x: int, foot: int, sack: Array) -> void:
+	for j in 3:
+		var sx := x + j * 5
+		var sy := foot - 7 - (2 if j == 1 else 0)
+		Px.rect(im, sx, sy + 1, 5, foot - sy - 1, sack[2])
+		Px.rect(im, sx + 1, sy, 3, 1, sack[2])
+		Px.rect(im, sx, sy + 1, 1, foot - sy - 1, sack[3])
+		Px.rect(im, sx + 4, sy + 1, 1, foot - sy - 1, sack[1])
+		Px.rect(im, sx + 1, sy + 2, 3, 1, P.ROPE[1])
+
+static func _ingots(im: Image, x: int, foot: int, ramp: Array) -> void:
+	for j in 3:
+		for i in 3 - j:
+			var ix := x + 1 + j * 2 + i * 4
+			var iy := foot - 3 - j * 3
+			Px.rect(im, ix, iy, 4, 3, ramp[2])
+			Px.rect(im, ix, iy, 4, 1, ramp[4])
+			Px.put(im, ix + 3, iy + 2, ramp[1])
+
+static func _pallet(im: Image, x: int, foot: int) -> void:
+	Px.rect(im, x, foot - 2, 14, 1, P.PLANK[2])
+	Px.rect(im, x, foot - 1, 2, 1, P.PLANK[1])
+	Px.rect(im, x + 6, foot - 1, 2, 1, P.PLANK[1])
+	Px.rect(im, x + 12, foot - 1, 2, 1, P.PLANK[1])
