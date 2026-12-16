@@ -156,7 +156,7 @@ func test_levels_view_blocked_private_top(t) -> void:
 	t.check(String(stp.mode) == "top" and String(stp.button) == "", "top level: nothing to press")
 	# the title row's badge folds the section: homes and storage start open, the rest folded (full panels at 1280x720)
 	a.lv = 1
-	p.show_building(s, aid)
+	p.show_building(s, int(a.id))
 	t.check(p.visible and p.badge.visible and p.badge.text == "L1", "badge L1, section open: %s '%s'" % [p.visible, p.badge.text])
 	p.press_badge()
 	t.check(not p.visible and p.badge.visible, "badge press folds the section")
