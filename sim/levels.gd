@@ -323,6 +323,34 @@ static func level_unlocked(colony, kind: String, level: int) -> String:
 			return "research %s first" % tech.name_of(g)
 	return ""
 
+## v0.2.4 wire (doc 3.9): what a `place` with "lv" builds: [kind, lv], lv -1 = the kind's own base level (no "lv"
+## key). Homes and storage at the levels that are today's kinds become those kinds (house L2 -> stone_house), above
+## them the family's top kind with "lv" (house L4 -> stone_house lv 4); every other kind keeps its kind. [] = no such
+## level. `level` < 0 = a place with no "lv" (older saves, replays, every caller before v0.2.4): [kind, -1].
+static func place_as(kind: String, level: int) -> Array:
+	if level < 0:
+		return [kind, -1]
+	if not valid_level(kind, level):
+		return []
+	var fam := family(kind)
+	var fk := _family_kind(fam, level)
+	if fk != "":
+		return [fk, -1]
+	if FAMILY_KIND.has(fam):
+		var top := String(FAMILY_KIND[fam].back())
+		return [top, -1 if level == base_level(top) else level]
+	return [kind, -1 if level == base_level(kind) else level]
+
+## "" if a building of `kind` (already place_as'd) may be placed at `level` (the upgrade's level gates: valid level,
+## research and stage, doc 3.9), else the reason. level < 0 = its base: "" (the L1 kind's own checks are
+## Colony.placement_error's).
+static func place_level_error(c, kind: String, level: int) -> String:
+	if level < 0:
+		return ""
+	if not has_levels(kind):
+		return "this building has no levels"
+	return level_unlocked(c, kind, level)
+
 # --- Stats ---------------------------------------------------------------------------------------------------------
 
 static func level_name(kind: String, level: int) -> String:

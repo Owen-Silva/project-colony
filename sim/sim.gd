@@ -1006,8 +1006,13 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var kind := String(cmd.get("kind", ""))
 			var x := int(cmd.get("x", 0))
 			var y := int(cmd.get("y", 0))
-			if placement_error(kind, x, y) == "":
-				var pid: int = colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
+			var plv := -1   # v0.2.4 wire (doc 3.9): "lv" places a level directly; none (older saves, replays) = L1 as before
+			if cmd.has("lv"):
+				var pa := Levels.place_as(kind, int(cmd.get("lv", -1)))
+				kind = String(pa[0]) if not pa.is_empty() else ""
+				plv = int(pa[1]) if not pa.is_empty() else -1
+			if kind != "" and placement_error(kind, x, y, plv) == "":
+				var pid: int = colony.place_checked(kind, x, y, plv)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
 				if colony.sandbox and colony.instant_build and pid != 0:
 					colony.debug_complete(pid)   # lane sandbox: Instant build
 		"cancel":
@@ -2044,11 +2049,12 @@ func can_hero_gather_for(p: Vector2i, pid: int, dig: bool = false) -> bool:
 ## "" if a building can be placed with its top-left at (x, y), else the reason (UI ghost uses it).
 ## MP-CORE: with more than one player also no other present hero on the footprint, never wall any present hero
 ## in, and not inside another player's land (net/MP_CONTRACT.md 2). One player: today's checks, order and strings.
-func placement_error(kind: String, x: int, y: int) -> String:
-	var e: String = colony.placement_error(kind, x, y)
+## v0.2.4 wire: `lv` as Colony.placement_error's (a Levels.place_as'd level, -1 = the kind's own row).
+func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
+	var e: String = colony.placement_error(kind, x, y, lv)
 	if e != "":
 		return e
-	var s: Vector2i = Defs.bdef(kind).size
+	var s: Vector2i = Defs.bdef(kind).size if lv < 0 else Levels.size(kind, lv)
 	var multi := players.size() > 1
 	if multi:
 		e = _land_error(x, y, s)
@@ -2071,12 +2077,12 @@ func placement_error(kind: String, x: int, y: int) -> String:
 	return ""
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
-func placement_error_for(kind: String, x: int, y: int, pid: int) -> String:
+func placement_error_for(kind: String, x: int, y: int, pid: int, lv: int = -1) -> String:
 	if pid < 0 or pid == _acting:
-		return placement_error(kind, x, y)
+		return placement_error(kind, x, y, lv)
 	var was := _acting
 	_enter_player(players[pid])
-	var r := placement_error(kind, x, y)
+	var r := placement_error(kind, x, y, lv)
 	_enter_player(players[was])
 	return r
 

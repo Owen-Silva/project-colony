@@ -777,9 +777,15 @@ func _kill(a: Dictionary, cause: String) -> void:
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
-func placement_error(kind: String, x: int, y: int) -> String:
+## v0.2.4 wire: `lv` >= 0 = a level placed directly (Levels.place_as already ran: the kind is the one built): the
+## level's gates and its lot size (3x3 from L2, doc 3.9). -1 = the kind's own row, as before.
+func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 	if not Defs.has_kind(kind) or not def(kind).get("buildable", true):
 		return "unknown building"
+	if lv >= 0:
+		var le := Levels.place_level_error(self, kind, lv)
+		if le != "":
+			return le
 	if Defs.BUILDINGS_ARMY.has(kind):       # army wave 1 (H14): pieces go through the wall tool; tech locks
 		if Defs.is_army_piece(kind):
 			return "placed with the wall tool"
@@ -797,7 +803,7 @@ func placement_error(kind: String, x: int, y: int) -> String:
 		if oe != "":
 			return oe
 	var remote := is_op              # v0.2.3 outposts: the site is outside the home square (in an own claim)
-	var s: Vector2i = def(kind).size
+	var s: Vector2i = def(kind).size if lv < 0 else Levels.size(kind, lv)
 	for oy in s.y:
 		for ox in s.x:
 			var tx := x + ox
@@ -1051,11 +1057,12 @@ func place_for(kind: String, x: int, y: int, owner: int) -> int:
 
 ## place() for a caller that has just run placement_error itself (simfix4-spikes: Sim's place command checked every
 ## site twice in one tick, the second check 0.4-0.7 ms on the cloud runner after a building change).
-func place_checked(kind: String, x: int, y: int) -> int:
+## v0.2.4 wire: `lv` >= 0 places that level directly (Levels.place_as'd kind): its lot, C(L) and build work (doc 3.9).
+func place_checked(kind: String, x: int, y: int, lv: int = -1) -> int:
 	# simfix4-spikes: placement_error's _cut_off (memoised until this building is added) found the crate's open ground
 	# joined to this site's ring: the crate -> site search below then skips Pathfind's component check (same answer;
 	# the check only ends a search that can't succeed: 0.5-0.7 ms of the 3-5 ms place-command steps).
-	var s: Vector2i = def(kind).size
+	var s: Vector2i = def(kind).size if lv < 0 else Levels.size(kind, lv)
 	var cut = _reach_memo.get(-(Defs.tkey(x, y) * 16 + s.x * 4 + s.y) - 1)
 	var joined: bool = cut != null and _still(cut, 2) and cut[0] == false
 	var start0 := Vector2i(-1, -1)
@@ -1064,6 +1071,12 @@ func place_checked(kind: String, x: int, y: int) -> int:
 			start0 = Defs.key_tile(k)
 			break
 	var b := _new_building(kind, x, y)
+	if lv >= 0:
+		b.lv = lv
+		b.w = s.x
+		b.h = s.y
+		b.cost = Levels.cost(kind, lv).duplicate()
+		b.bt = Levels.work(kind, lv)
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
 		world.set_tile(p.x, p.y, T.DIRT)     # cleared ground: part of the world-change layer
@@ -2176,7 +2189,7 @@ func _think_idle(a: Dictionary) -> void:
 	for b in buildings:
 		if b.done or not _supplied(b) or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
 			continue
-		if _count_tasks("build", b.id) < MAX_BUILDERS:
+		if _count_tasks("build", b.id) < (MAX_BUILDERS if not b.has("lv") else Levels.max_builders(int(b.lv))):
 			a.task = {"k": "build", "s": "go", "b": b.id}
 			return
 	# v0.2.4 LV-B: upgrade steps (supply, then build) after the open sites; one empty check when none.
