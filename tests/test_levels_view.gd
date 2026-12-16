@@ -337,6 +337,14 @@ func test_levels_view_dock_level_picker(t) -> void:
 	t.check(String(dock._cost_text["stone_house"]) == Contract.cost_text(Levels.cost("stone_house", 3)), "the row costs C(3): %s" % dock._cost_text["stone_house"])
 	var wl := dock.level_of_pick("woodcutter")
 	t.check(wl == 3, "woodcutter defaults to its highest unlocked level (L3 after research; L4 waits for a stage): %d" % wl)
+	# v024-simp 6d: the chosen level lasts the session (the dock outlives a world: build_mode makes it once), like the
+	# hand and the off-hand; in a world where it is still gated its row stays, greyed, saying why.
+	var s2 = Sim.new()
+	s2.new_game(4243)
+	dock.refresh(s2)
+	t.check(dock.family_shown("homes") == "stone_house" and int(dock._pick_lv["homes"]) == 3 and dock.level_of_pick("stone_house") == 3,
+		"the chosen L3 stays in the next world: %s L%d" % [dock.family_shown("homes"), int(dock._pick_lv["homes"])])
+	t.check(dock.is_locked("stone_house") and dock._lock_of("stone_house") != "", "gated there: the row says why (%s)" % dock._lock_of("stone_house"))
 	t.root.remove_child(dock)
 	dock.free()
 
