@@ -1380,6 +1380,12 @@ func _research(id: String, queue: bool) -> bool:
 	else:
 		# The card reads Shift from the keyboard (Input.is_key_pressed), as a player holds it: press the key around the
 		# click (lane qanight-play: a shift flag on the mouse event alone was a plain click = research_set).
+		# fs-fix-ui 14: the tree scrolls sideways (12+ columns); a card past the edge is scrolled to first, as a player
+		# drags the bar (play gate 97f3b45e: every later-column shift+click missed and went through as ASSIST).
+		var sc = ts.get("tree_scroll")
+		if sc is ScrollContainer and not (sc as ScrollContainer).get_global_rect().encloses(card.get_global_rect()):
+			(sc as ScrollContainer).ensure_control_visible(card)
+			await qa.frames(2)
 		if queue:
 			qa.key(KEY_SHIFT, true)
 			await qa.frames(1)
