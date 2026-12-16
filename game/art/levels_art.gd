@@ -1229,6 +1229,13 @@ static func _hub(seed: int, acc: Array) -> Image:
 			elif u < 19:
 				var o2 := im.get_pixel(x, y)
 				im.set_pixel(x, y, o2.lerp(SCIFI[5], 0.6))
+	for row in range(0, 19):                # a strip lamp over every rack bay: the hall glows at night
+		var ly := by - 225 + row * 10
+		for col in 6:
+			var lx := 16 + col * 12 + 6
+			if lx + 3 > 44 and lx < 61 and ly > by - 159 and ly < by - 142:
+				continue                       # behind the lift car
+			Px.rect(im, lx, ly, 4, 1, LIT_HI if Px.hash3(row, col, seed + 67) % 3 == 0 else LIT)
 	for p: Vector2i in [Vector2i(14, by - 190), Vector2i(90, by - 120), Vector2i(14, by - 80)]:
 		var port := B._lay(im)
 		Px.ellipse(port, float(p.x), float(p.y), 6.0, 6.0, CERAMIC[3])
