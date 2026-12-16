@@ -525,6 +525,12 @@ func _process(delta: float) -> void:
 			if banner.visible:
 				_place_banner(false)
 
+## Lane fs-fix-ui (play-1216b R6): a game minute before dark, on a difficulty with night stalkers, a plain warning.
+static func dusk_text(day_time: int, difficulty: int) -> String:
+	if int(Defs.STALKER_PER_ZONE[difficulty]) <= 0 or day_time >= Defs.NIGHT_START or day_time < Defs.NIGHT_START - Defs.NIGHT_WARN:
+		return ""
+	return "Night soon: stalkers come out. Stay near light."
+
 func refresh(sim) -> void:
 	_sim = sim
 	var c = Contract.colony(sim)
@@ -537,6 +543,9 @@ func refresh(sim) -> void:
 		w = "STORM (%d s): everyone slower%s" % [sim.storm_t / Defs.TICK_RATE, ", hurts outside shelters" if Defs.STORM_DMG[sim.difficulty] > 0 else ""]
 	elif warn >= 0:
 		w = "Storm coming in %d s: colonists will take shelter" % warn
+	var dusk := dusk_text(sim.day_time, sim.difficulty)
+	if dusk != "":
+		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
 	if sim.shelter_call() and c.population() > 0:
 		var cap: int = c.shelter_capacity()
