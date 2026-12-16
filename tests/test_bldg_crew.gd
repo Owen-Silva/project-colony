@@ -1,8 +1,8 @@
 extends RefCounted
 ## Lane bldg-crew: the building panel's crew section (ui/bldg_crew.gd). Citizens off: the " - " / " + " row exactly as
 ## before and no crew section made. Citizens on, public building: one row per person working there, Add crew sends the
-## nearest works crew member Owen has not put anywhere (cit_post), toasts why when nobody can go (no crew, all kept,
-## full), Move opens the Government roster's own picker with the screen closed. Private building: who works there, no
+## nearest works crew member Owen has not put anywhere (cit_post); with none free (no crew, all kept) an idle grown-up
+## joins and goes (owen-recs), greyed when full; Move opens the Government roster's own picker with the screen closed. Private building: who works there, no
 ## Add, no Move, the family note.
 
 const Sim = preload("res://sim/sim.gd")
@@ -107,26 +107,28 @@ func _take_hires(m) -> Array:
 	m.sim._queue = keep
 	return out
 
-## What Add crew must do with nobody free: hire one more place (toast + cit_crew) or refuse with `why`.
-func _check_add_refused(t, m, toasts: Array, n0: int, why: String, label: String) -> void:
-	var h := BldgCrew.hire_pick(m.sim)
+## Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): before the charter, with no free crew member,
+## Add crew sends an idle grown-up (cit_post any, the JOINS toast; + JOINS_NO_PAY at pay 0), never a pinned person and
+## never a cit_crew hire. The post is taken off the queue so the rows after this one count their own posts.
+func _check_add_joins(t, m, toasts: Array, n0: int, pick: Dictionary, not_ids: Array, label: String) -> void:
+	var cit = m.sim.colony.cit
+	t.check(not cit.crew_money() and bool(pick.get("join", false)) and int(pick.aid) != 0,
+		"%s: before the charter Add picks an idle grown-up to join (%s)" % [label, str(pick)])
 	var hires := _take_hires(m)
-	if h.is_empty():
-		# lane simp-b (review item 3): nothing to send or hire = Add crew greyed with the reason under it, no press
-		var cr = m.hud_colony.crew
-		var want := BldgCrew.add_refusal(m.sim, int(cr.building_id))
-		var head := "No crew yet" if why == BldgCrew.NO_CREW else "No free crew"
-		t.check(cr.add_button.disabled and cr.add_why.is_visible_in_tree() and cr.add_why.text == want
-			and cr.add_button.tooltip_text == want and want.begins_with(head),
-			"%s: Add crew greyed, reason '%s' (want '%s...')" % [label, cr.add_why.text, head])
-		t.check(toasts.size() == n0 and hires.is_empty(), "%s: greyed, no toast %s, no hire" % [label, str(toasts.slice(n0))])
-	else:
-		t.check(toasts.size() == n0 + 1, "%s: one toast %s" % [label, str(toasts.slice(n0))])
-		var dawn: bool = m.sim.colony.cit.crew_money()
-		var want := (BldgCrew.HIRE_DAWN if dawn else BldgCrew.HIRE) % int(h.slots)
-		t.check(toasts[-1] == want, "%s, idle grown-ups: hire toast '%s' (want '%s')" % [label, toasts[-1], want])
-		t.check(hires.size() == 1 and int(hires[0].slots) == int(h.slots), "%s: one cit_crew sent %s" % [label, str(hires)])
-	t.check(_queued_posts(m).is_empty(), "%s: no cit_post sent" % label)
+	var posts := _queued_posts(m)
+	var aid := int(posts[0].aid) if posts.size() == 1 else 0
+	t.check(posts.size() == 1 and aid == int(pick.aid) and bool(posts[0].get("any", false)),
+		"%s: one cit_post any for the picked grown-up %s" % [label, str(posts)])
+	t.check(not not_ids.has(aid) and m.sim.colony.cit_host.cit_idle_adults().has(aid),
+		"%s: the one sent (%d) is idle and not %s" % [label, aid, str(not_ids)])
+	var want: String = BldgCrew.JOINS + (BldgCrew.JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else "")
+	t.check(toasts.size() == n0 + 1 and toasts[-1] == want, "%s: joins toast %s (want '%s')" % [label, str(toasts.slice(n0)), want])
+	t.check(hires.is_empty(), "%s: no cit_crew hire %s" % [label, str(hires)])
+	var keep: Array = []
+	for q in m.sim._queue:
+		if String(q.get("type", "")) != "cit_post":
+			keep.append(q)
+	m.sim._queue = keep
 
 func _queued_posts(m) -> Array:
 	var out: Array = []
@@ -176,10 +178,11 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	m.select_building(farm)
 	t.check(not h._workers_row.visible, "on: the - / + row is gone")
 	t.check(h.crew != null and h.crew.visible and h.crew.add_button.visible, "on: crew section with Add crew")
-	# No crew yet: Add says so
+	# No crew yet: an idle grown-up joins the crew and goes (lane owen-recs)
 	if UiApi.cit(s).crew_ids().is_empty():
+		var p0 := BldgCrew.add_pick(s, farm)
 		_press(h.panel, "CrewAdd")
-		_check_add_refused(t, m, toasts, 0, BldgCrew.NO_CREW, "no crew")
+		_check_add_joins(t, m, toasts, 0, p0, [], "no crew")
 	var crew := _crew(m, 3)
 	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
 	if crew.size() < 3:
@@ -218,11 +221,12 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 		and h.crew.add_why.text == BldgCrew.add_refusal(s, farm),
 		"full: greyed '%s', no toast %s" % [h.crew.add_why.text, str(toasts.slice(n0))])
 	t.check(_queued_posts(m).is_empty(), "full: nothing sent")
-	# Everyone kept somewhere: Add at the other farm (room) says nobody is free and never moves a pinned person
+	# Everyone kept somewhere: Add at the other farm (room) never moves a pinned person; an idle grown-up joins instead
 	m.select_building(wc)
 	var n1 := toasts.size()
+	var p1 := BldgCrew.add_pick(s, wc)
 	_press(h.panel, "CrewAdd")
-	_check_add_refused(t, m, toasts, n1, BldgCrew.NONE_FREE, "all pinned")
+	_check_add_joins(t, m, toasts, n1, p1, [a_id, b_id, c_id], "all pinned")
 	t.check(h.crew.rows.keys() == [a_id], "the other farm's row is A (%s)" % str(h.crew.rows.keys()))
 	# Move: the Government roster's own picker, with the screen closed
 	m.select_building(farm)
