@@ -1097,7 +1097,9 @@ func _ctl_step(kind: String, pos: Vector2, x: int, y: int) -> bool:
 	if st >= 2 or main.map_view.visible or qa.ui_at(pos) != null or not _armed(kind):
 		return false
 	var bm0: bool = main.build_mode != null and main.build_mode.is_active()
-	var n0: int = main.sim.colony.buildings.size()
+	# placed = a <kind> at the spot that was not there before (play-1216c: the old buildings.size() rise also counted
+	# families' own sites, and a site already at the spot failed both right click and Esc: smk10b woodcutter/storage)
+	var had: bool = _building_at_xy(kind, x, y) != null
 	await qa.point(pos)
 	await qa.frames(2)
 	var how := "right_click" if st == 0 else "esc"
@@ -1107,7 +1109,7 @@ func _ctl_step(kind: String, pos: Vector2, x: int, y: int) -> bool:
 		await qa.tap(KEY_ESCAPE)
 	await qa.frames(4)
 	var dropped: bool = not _armed(kind)
-	var placed: bool = _building_at_xy(kind, x, y) != null or main.sim.colony.buildings.size() > n0
+	var placed: bool = not had and _building_at_xy(kind, x, y) != null
 	var menu: bool = main.hud.menu_open()
 	var bm1: bool = main.build_mode != null and main.build_mode.is_active()
 	var ok: bool = dropped and not placed and not menu
