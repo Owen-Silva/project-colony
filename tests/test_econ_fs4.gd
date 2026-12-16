@@ -37,7 +37,7 @@ func test_fs4_balanced_start_and_charter_layoffs(t) -> void:
 		all_cap = all_cap and int(gv.tax_cls[c]) >= cap
 	var k: int = gv.balanced_start()
 	t.check(k == DE.BP or all_cap, "after the charter the taxes already cover the payroll (k %d, classes %s)" % [k, gv.tax_cls])
-	print("FS4 charter tax=%s cls=%s" % [gv.tax, gv.tax_cls])
+	print("FS4 charter tax=%s cls=%s k=%d" % [gv.tax, gv.tax_cls, k])
 	# 5. two econ days: no state layoff from the charter day says "a policy change"
 	var bad: Array = []
 	var named := 0
@@ -52,7 +52,7 @@ func test_fs4_balanced_start_and_charter_layoffs(t) -> void:
 			named += 1
 			t.check(String(r.text).contains("the town charter"), "charter-day layoff news names the charter: '%s'" % String(r.text))
 	t.check(bad.is_empty(), "no charter-day layoff blamed on 'a policy change': %s" % [bad])
-	print("FS4 charter-day layoffs named after the charter: %d" % named)
+	print("FS4 charter-day layoffs named after the charter: %d; blamed on a policy change: %s" % [named, bad])
 
 func test_fs4_gdp_card_waits_for_a_year(t) -> void:
 	var gdp := 12000000

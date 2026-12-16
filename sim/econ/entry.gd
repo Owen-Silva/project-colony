@@ -76,6 +76,7 @@ var _crew_px := 0                    # this quarter: crews' cost per builder-hou
 var _in_units := PackedInt64Array()  # per sector, this quarter: output a day an entrant's inputs allow (spare input)
 var _wtp := PackedInt64Array()       # per good, this quarter: what the downstream gap could pay a unit (derived demand)
 var _unstaffed := PackedInt64Array() # per sector, this quarter: 1 = its producers fill under STAFF_GATE_BP of their posts
+var _at_charter := false              # lane fs-econ-4 #3: charter_round's scan (synchronous, never saved): no staffing gate
 # The quarter's work runs as a pipeline, one stage per hour in slot 0 (hour()), so no tick carries it all (one call at the
 # quarter end was ~1000 us): 1 = scan due (gaps, blocks, hurdle), 2 = founding rounds (one entrant a round), 3 = the
 # expansion scan, 4 = expansions (EXP_PER_HOUR an hour). Its state is saved (to_dict "run") while it runs.
@@ -165,11 +166,15 @@ func quarter(q: int) -> void:
 ## EMAs start from zero at the charter, so this one scan works on an estimate of unmet demand (charter_unmet): the
 ## households' needs a day (tiers 1-3, meals at the cheapest goods per meal first, as households buy them) less what the
 ## town can supply a day. The rest of the pipeline (hurdle, funding, sites, input blocks, the staffing gate) is the
-## quarterly one. The quarter-end rounds then run as before on the market's own numbers.
+## quarterly one, except the staffing gate: at signing no firm has hired yet (the labour market first matches in the
+## charter's first hour), so every sector with firms would read as understaffed (blocked 3) and only empty sectors could
+## take an entrant. The quarter-end rounds then run as before on the market's own numbers.
 func charter_round(e) -> void:
 	while _st != 0:
 		_step(e)
+	_at_charter = true
 	_scan(e, charter_unmet(e))
+	_at_charter = false
 
 ## Unmet household demand a day per good at the charter (units): needs (tiers 1-3) for the whole population less the
 ## supply a day = producing firms' capacity x their staffing + stock on offer / STOCK_SPREAD_D (as _inputs counts a
@@ -185,13 +190,9 @@ func charter_unmet(e) -> PackedInt64Array:
 		if st != DE.FS_ACTIVE and st != DE.FS_DISTRESS:
 			continue
 		var si: int = fm.kind[fid]
-		var wk := 0
-		var wn := 0
-		for c in DE.WORK_CLS:
-			wk += fm.workers_c[fid * DE.CLS_COUNT + c]
-			wn += fm.want_c[fid * DE.CLS_COUNT + c]
-		var cap: int = fm.cap_units(si, fm.level[fid])
-		sup[fm.s_g[si]] += cap * mini(wk, wn) / wn if wn > 0 else cap
+		# At signing the firms have not hired yet (workers 0): they count at their full posts (the town's jobless fill them in
+		# the first hours), so the estimate is only what the families' workplaces cannot make even when fully staffed.
+		sup[fm.s_g[si]] += fm.cap_units(si, fm.level[fid])
 	for g in DE.G:
 		sup[g] += m.supply(g) / STOCK_SPREAD_D
 	var out := F.zeros(DE.G)
@@ -300,7 +301,7 @@ func _scan(e, est: PackedInt64Array = PackedInt64Array()) -> void:
 	blocked = F.zeros(ns)
 	_unstaffed = F.zeros(ns)
 	for si in ns:
-		if wn[si] > 0 and wk[si] * DE.BP < wn[si] * STAFF_GATE_BP:
+		if wn[si] > 0 and wk[si] * DE.BP < wn[si] * STAFF_GATE_BP and not _at_charter:
 			_unstaffed[si] = 1
 	# The builders' order book: founding into a queue of months only ties the owners' money up in a stalled site (and
 	# the founder gives up after construction.QUEUE_D days). Builders themselves self-build; with no builder firm yet
