@@ -105,19 +105,31 @@ static func idle_first(c, a: Dictionary) -> bool:
 				b.inp_inc[R.PARTS] += 1
 				a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": R.PARTS, "n": 1}
 				return true
-	return _serve(c, a, 2)
+	return _serve(c, a, 2, c.buildings)
 
 ## After the normal steps: stage 3 buildings' inputs and restock rules (normal priority), then
 ## low-priority buildings.
 static func idle_last(c, a: Dictionary) -> bool:
-	return _serve(c, a, 1) or _serve(c, a, 0)
+	# fs-perf-2: one walk over every building; the low-priority pass then walks only the finished priority-0 ones the
+	# first walk noted, in building order (nothing in the normal pass changes done or prio). Same buildings, same order.
+	var low: Array = []
+	return _serve(c, a, 1, c.buildings, low) or (not low.is_empty() and _serve(c, a, 0, low))
 
 ## Serve buildings of one priority: empty outputs (>= 1; normal ones are emptied by the colony's
 ## own step at >= 3), then fill inputs (emptiest first).
-static func _serve(c, a: Dictionary, p: int) -> bool:
-	for b in c.buildings:
+## bs: the buildings to walk (c.buildings, or idle_last's priority-0 list); low (fs-perf-2): when given, gets the
+## finished priority-0 buildings passed over.
+static func _serve(c, a: Dictionary, p: int, bs: Array, low = null) -> bool:
+	for b in bs:
 		# lane fs-perf: prio(b) inline (no call per building); every test here only reads, so the order is free
-		if not b.done or int(b.get("prio", 1)) != p or c._skip_unreachable(b) or int(b.get("fire", 0)) > 0:
+		if not b.done:
+			continue
+		var bp := int(b.get("prio", 1))
+		if bp != p:
+			if bp == 0 and low != null:
+				low.append(b)
+			continue
+		if c._skip_unreachable(b) or int(b.get("fire", 0)) > 0:
 			continue
 		if p == 1:
 			var ki := _kind_inputs(b.kind)
