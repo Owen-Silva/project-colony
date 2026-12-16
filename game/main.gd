@@ -1122,6 +1122,8 @@ func escape() -> void:
 		pass
 	elif build_mode != null and build_mode.escape():   # lane buildmode: drag > hand > leave
 		pass
+	elif selection != null and selection.close_menu():   # an open area menu shuts before the hand drops
+		pass
 	elif build_kind != "":   # simp-a one place rule: Esc drops the building in hand (to the off-hand), as right-click does
 		stow_hand()
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
