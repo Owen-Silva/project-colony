@@ -555,20 +555,23 @@ func place_at_level() -> void:
 		check(Levels.lv(b) == 1 and k1 == "building/woodcutter", w, "placed L1 by " + String(got[3]), "L1, drawn building/woodcutter",
 			"L%d, %s" % [Levels.lv(b), k1])
 		drawn.append(b)
-	var kc = dock_chip(dock, "kiln", 1)
+	# a works kind (sawmill): its own L1 picture. The NEW_L1 works kinds (kiln, cement works, glassworks, electronics
+	# plant, alloy foundry) are not live yet (Defs.BUILDINGS_LEVELS: no dock row, nothing can place one), so not here.
+	var kc = dock_chip(dock, "sawmill", 1)
 	await _frames(3)
 	pr = press(kc)
 	await settle()
-	check(pr == "" and String(main.build_kind) == "kiln" and int(main.build_lv) == -1, w, "dock chip L1 (kiln)",
-		"kiln in hand at L1", "press='%s' hand=%s lv=%d" % [pr, main.build_kind, int(main.build_lv)])
-	got = await place_hand(w, "click to place (kiln L1)")
+	check(pr == "" and String(main.build_kind) == "sawmill" and int(main.build_lv) == -1, w, "dock chip L1 (sawmill)",
+		"sawmill in hand at its base level (lv -1)", "press='%s' hand=%s lv=%d" % [pr, main.build_kind, int(main.build_lv)])
+	got = await place_hand(w, "click to place (sawmill L1)")
 	if not got.is_empty() and got[2] != null:
 		b = got[2]
 		c.debug_complete(int(b.id))
 		await ff(1)
 		var kk := await drawn_key(b)
-		check(Levels.lv(b) == 1 and kk == "lv/works_1:kiln", w, "placed kiln by " + String(got[3]), "L1, drawn lv/works_1:kiln",
-			"L%d, %s" % [Levels.lv(b), kk])
+		var want := LL.sprite_name(Levels.look(b), "sawmill")
+		check(Levels.lv(b) == 1 and kk == want and not kk.begins_with("lv/works_2"), w, "placed sawmill by " + String(got[3]),
+			"L1, drawn " + want, "L%d, %s" % [Levels.lv(b), kk])
 	await key(KEY_ESCAPE)
 	await settle()
 	await shot("placed_levels")
@@ -597,10 +600,10 @@ func picker_strip() -> void:
 	check(pr == "" and not inv.is_open() and String(main.build_kind) == "woodcutter" and int(main.build_lv) == 2, w,
 		"press chip 2", "picker closed, woodcutter L2 in hand",
 		"press='%s' open=%s hand=%s lv=%d" % [pr, str(inv.is_open()), main.build_kind, int(main.build_lv)])
-	await key(KEY_ESCAPE)
-	await key(KEY_ESCAPE)
+	# the picker hands the building over outside Build mode (as a plain tile pick does): Q empties the hand
+	await key(KEY_Q)
 	await settle()
-	check(String(main.build_kind) == "" and not inv.is_open(), w, "Esc, Esc", "hand dropped", main.build_kind)
+	check(String(main.build_kind) == "" and not inv.is_open(), w, "key Q", "hand emptied", main.build_kind)
 
 ## A rect of tiles clear of every building (one tile of space around).
 func lot_free(x: int, y: int, w: int, hh: int) -> bool:
@@ -636,9 +639,14 @@ func lineup_cut() -> void:
 	var ht: Vector2i = main.my_hero_tile()
 	var works: Array = []
 	for k in Levels.FAMILY:
-		if String(Levels.FAMILY[k]) == "works":
+		if String(Levels.FAMILY[k]) == "works" and Defs.has_kind(String(k)):   # live kinds only (not BUILDINGS_LEVELS)
 			works.append(String(k))
 	var others := ["farm", "woodcutter", "quarry", "forager", "ranch", "mine", "research_hut", "coal_generator", "wind_turbine"]
+	var skipped: Array = []
+	for k in Levels.FAMILY:
+		if String(Levels.FAMILY[k]) == "works" and not Defs.has_kind(String(k)):
+			skipped.append(String(k))
+	print("LEVELSQA lineup works=%s skipped (not live yet)=%s" % [str(works), str(skipped)])
 	var rows: Array = []
 	for l in [1, 2]:
 		var pw: Array = []
