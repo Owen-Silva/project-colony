@@ -34,8 +34,17 @@ func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
 			m.supply_add(DE.ACC_FOREIGN, gr, int(cost[r]) * 3)
 	var cash0: int = int(e.ledger.bal(DE.ACC_GOV))
 	var offer0: int = int(m.supply(g))
+	var ct = e.contracts
+	print("FSFIX R7 before: want %d reserve %d econ_stock %d pending %d arrears %s gov_offered %d price %d h %d office_next %d chartered %s host %s" % [
+		int(c.econ_build_want(stone)), int(e.gov.reserve[stone]), int(c.econ_stock(stone)),
+		int(ct.state_pending(g)) if ct.has_method("state_pending") else -1, e.gov.in_arrears(),
+		int(m.offered(DE.ACC_GOV, g)), int(m.price(g)), int(e.h), int(e.gov.office_next), c.cit.chartered,
+		e.host() != null])
 	for _h in DE.HOURS_PER_DAY + 1:
 		e.hour(s)
+		if _h < 4:
+			print("FSFIX R7 hour %d: supply %d stock %d pending %d" % [int(e.h), int(m.supply(g)), int(c.econ_stock(stone)),
+				int(ct.state_pending(g)) if ct.has_method("state_pending") else -1])
 	var pub: int = int(c.cit.public_stock(stone))
 	var bought: int = offer0 - int(m.supply(g))
 	t.check(pub >= int(cost[stone]), "a day later the state bought the stone on offer into the public store (%d of %d)" % [pub, int(cost[stone])])
