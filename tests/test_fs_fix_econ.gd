@@ -248,6 +248,16 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 	var hh = e.households
 	var div: int = hh._meal_div(e)
 	t.check(div == 3, "3 market meal units are one colonist's unit (div %d)" % div)
+	# Room for the meals: the sandbox start town is stocked past its storage (a full store buys no meals, as R7's
+	# office buys no stone), so goods the town does not eat leave until there is room for a few days of meals.
+	var over: int = int(c.stock_total()) - int(c.capacity()) + 400
+	for r in Defs.RES_COUNT:
+		if over > 0 and not c.is_food(r) and int(c.stock[r]) > 0:
+			over -= int(c.stock_take(r, mini(over, int(c.stock[r]))))
+	var sup := []
+	for g in hh._meal_g:
+		sup.append("%s %d" % [DE.GOOD_IDS[int(g)], int(e.market.supply(int(g)))])
+	print("FSFIX #3 room %d, meal supply %s" % [int(c.storage_free()), sup])
 	var bought := 0
 	var landed := 0
 	var paid := 0
