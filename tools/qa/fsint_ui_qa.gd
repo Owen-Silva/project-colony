@@ -235,6 +235,7 @@ func _run() -> void:
 		c.stock[i] = maxi(int(c.stock[i]), 600)
 	if c.tech != null:
 		c.tech.unlock_all(true)
+		c.tech.unlock("boatbuilding")   # transport nodes stay out of unlock_all; the Outpost row needs this one
 	await settle()
 	await t_target()
 	await t_shelter()
@@ -320,8 +321,9 @@ func t_target() -> void:
 			txt += String((l as Label).text) + "\n"
 	check(txt.contains("stopped at its target (Stop at 5") and txt.contains("Crew come back when"), st,
 		"panel says it stopped at the target and when crew return", _short(txt.replace("\n", " / ")))
-	check(txt.contains(BldgCrew.NOBODY_TARGET) or txt.contains(BldgCrew.AT_TARGET), st, "crew box explains the target",
-		"has head=%s at=%s" % [txt.contains(BldgCrew.NOBODY_TARGET), txt.contains(BldgCrew.AT_TARGET)])
+	if txt.contains("Add crew"):   # the crew box (citizens worlds) only; classic worlds show the Workers stepper
+		check(txt.contains(BldgCrew.NOBODY_TARGET) or txt.contains(BldgCrew.AT_TARGET), st, "crew box explains the target",
+			"has head=%s at=%s" % [txt.contains(BldgCrew.NOBODY_TARGET), txt.contains(BldgCrew.AT_TARGET)])
 	c.stock[r] = 0
 	await key(KEY_ESCAPE)
 	await settle()
@@ -426,7 +428,7 @@ func t_night_outpost() -> void:
 	e.keycode = KEY_S
 	e.pressed = true
 	Input.parse_input_event(e)
-	await create_timer(1.2).timeout
+	await create_timer(0.15).timeout   # a short pan: the town (and its Home pin) stays in the shot
 	var e2: InputEventKey = e.duplicate()
 	e2.pressed = false
 	Input.parse_input_event(e2)
