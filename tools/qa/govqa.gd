@@ -794,6 +794,12 @@ func t_pub_staff() -> void:
 		return
 	# simp-b item 8: the Fire asks only show when someone works there; give the crew up to half a day to walk in
 	# (staff 0 in both worlds at this point otherwise, and the ask rows never ran). Pick a staffed building if any.
+	# the crew leaves a research hut empty until a project is chosen (pub_staff_why); setup picks one, like civics above
+	var c = s.colony
+	if GovScreen.pub_fire_all_n(rows) == 0 and c.tech.current == "":
+		for n in c.tech.NODES:
+			if c.tech.available(String(n.id)) and c.tech.set_current(String(n.id)) == "":
+				break
 	var waited := 0
 	while GovScreen.pub_fire_all_n(rows) == 0 and waited < Defs.DAY_TICKS / 2:
 		await ff(Defs.DAY_TICKS / 40)
@@ -806,7 +812,8 @@ func t_pub_staff() -> void:
 			break
 	if GovScreen.pub_fire_all_n(rows) == 0:
 		row("UNCLEAR", "crew", "PubFire asks", "a staffed public building (the two-step Fire ask)",
-			"nobody arrived in %d ticks: the (once) rows are skipped" % waited)
+			"nobody arrived in %d ticks (research '%s', why '%s'): the (once) rows are skipped" % [waited,
+			c.tech.current, _short(String(r0.get("why", "")))])
 	var bid := int(r0.id)
 	var cap := int(r0.cap)
 	var nm := String(r0.name)
