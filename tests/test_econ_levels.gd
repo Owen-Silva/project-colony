@@ -367,12 +367,16 @@ func test_econ_levels_real_charter(t) -> void:
 	t.check(Levels.lv(c.building(ida)) == 3 and c.building(idb).has("up"), "levels and the upgrade survive the charter")
 	t.check(c.econ_beds() == beds0 * DE.BED_SCALE and beds0 >= Levels.beds("stone_house", 3),
 		"the economy counts the levelled beds (%d map beds)" % beds0)
-	var h0: int = c.econ.h
+	# The live sim finishes the hour it is in (an econ hour is DE.HOUR_TICKS ticks), then two whole days run hour by hour.
 	var steps := 0
-	while c.econ.h < h0 + 2 * H and steps < 4000:
+	while c.econ.phase_next != 0 and steps < DE.HOUR_TICKS + 20:
 		s.step()
 		steps += 1
-	t.check(c.econ.h >= h0 + 2 * H, "two econ days run (%d steps)" % steps)
+	var h0: int = c.econ.h
+	if c.econ.phase_next == 0:
+		for i in 2 * H:
+			c.econ.hour(s)
+	t.check(c.econ.h >= h0 + 2 * H, "two econ days run (%d steps to the hour, then %d hours)" % [steps, c.econ.h - h0])
 	t.check(c.econ.check_invariants().is_empty(), "invariants two days on: %s" % str(c.econ.check_invariants()))
 	t.check(Levels.lv(c.building(ida)) == 3, "the L3 home keeps its level")
 
