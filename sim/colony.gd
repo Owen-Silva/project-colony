@@ -1926,37 +1926,48 @@ func _tick_health() -> void:
 	for e in dead:
 		_kill(e[0], e[1])
 
+## Lane fs-perf: every colonist, every tick (pop 500: 500 calls a tick, and the whole of a sleeping turn's colony cost).
+## The task dictionary is read once and read again only after something that may replace it (_release, the shelter
+## switch, CrewSail.tick, _think); a sheltering colonist's _work (an early return) is not called. Same reads, same
+## writes, same order as before.
 func _tick_agent(a: Dictionary) -> void:
 	a.px = a.x
 	a.py = a.y
 	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
-	var k: String = a.task.get("k", "")
+	var t: Dictionary = a.task
+	var k: String = t.get("k", "")
 	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
 		if k != "shelter":
 			_release(a)
 			a.wait = 0
-			a.task = {"k": "shelter", "s": "go"}
+			t = {"k": "shelter", "s": "go"}
+			a.task = t
 	elif k == "shelter":
 		_release(a)            # morning / storm over: come out and get back to work
 		a.wait = 0
-	if a.has("sv") and CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
-		return
-	if a.wait > 0:
-		a.wait -= 1
+		t = a.task
+	if a.has("sv"):
+		if CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
+			return
+		t = a.task
+	var w = a.wait             # (untyped: a loaded save's number keeps its type, as `a.wait -= 1` did)
+	if w > 0:
+		a.wait = w - 1
 		return
 	if not a.path.is_empty():
 		_move(a)
 		return
-	if a.task.is_empty():
+	if t.is_empty():
 		_think(a)
-		if a.task.is_empty():
+		t = a.task
+		if t.is_empty():
 			return
-	var t: Dictionary = a.task
 	if t.get("mv", false):
 		t.mv = false
 		_arrive(a)
 	elif t.get("w", false):
-		_work(a)
+		if t.k != "shelter":     # (sitting it out: _work's first line)
+			_work(a)
 	else:
 		_go(a)
 
