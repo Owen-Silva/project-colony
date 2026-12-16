@@ -2058,16 +2058,18 @@ func _state_firm_case(sz: Vector2i, used: Dictionary) -> void:
 	check(ja != null and pa != null and ja.button_pressed and pa.button_pressed, where, "JobsAuto / PayAuto",
 		"both lit (Auto) after Nationalise", "jobs %s pay %s" % [str(ja != null and ja.button_pressed),
 		str(pa != null and pa.button_pressed)])
-	# Jobs: three presses of + (or - when it is already at the most posts its size allows).
+	# Jobs: three presses of + (or - when it is already at the most posts its size allows). merge-cd: a small firm
+	# (a level-1 charter farm has 2 posts) has room for fewer: press only as often as the stepper allows, at least once.
 	var j0: int = int(jst.value)
 	var jmax := EUI.firm_col(snap, fid, "jmax")
-	var jb = fnd(jst, "Plus") if j0 + 3 <= jmax else fnd(jst, "Minus")
-	var jdir := 1 if j0 + 3 <= jmax else -1
+	var jdir := 1 if j0 + 3 <= jmax or jmax - j0 >= j0 else -1
+	var jb = fnd(jst, "Plus") if jdir > 0 else fnd(jst, "Minus")
+	var jn := mini(3, maxi(1, jmax - j0 if jdir > 0 else j0))
 	var jwhy := ""
-	for k in 3:
+	for k in jn:
 		jwhy += press(jb)
 		await _frames(2)
-	var want_j := clampi(j0 + 3 * jdir, 0, jmax)
+	var want_j := clampi(j0 + jn * jdir, 0, jmax)
 	# Pay: two presses of + (5 % each), or - at the 200 % top.
 	var p0: int = int(pst.value)
 	var pdir := 1 if p0 + 2 * CE.STATE_PAY_STEP <= CE.STATE_PAY_MAX else -1
@@ -2083,7 +2085,7 @@ func _state_firm_case(sz: Vector2i, used: Dictionary) -> void:
 	var op := EUI.firm_col(snap, fid, "ov_pay")
 	check(jwhy == "" and oj == want_j and EUI.firm_col(snap, fid, "want") == want_j and
 			String(jst.plaque.text) == EUI.num(want_j) and not ja.button_pressed and not ja.disabled, where,
-		"JobsStepper/%s x3" % jb.name, "sim posts = %s (was %s), plaque shows it, Auto unlit" % [EUI.num(want_j), EUI.num(j0)],
+		"JobsStepper/%s x%d" % [jb.name, jn], "sim posts = %s (was %s), plaque shows it, Auto unlit" % [EUI.num(want_j), EUI.num(j0)],
 		"%s ov_jobs=%d posts=%d plaque '%s' auto=%s" % [jwhy, oj, EUI.firm_col(snap, fid, "want"), jst.plaque.text,
 		str(ja.button_pressed)])
 	check(pwhy == "" and op == want_p and String(pst.plaque.text) == EUI.pct(want_p) and not pa.button_pressed and
