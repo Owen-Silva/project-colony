@@ -361,6 +361,9 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 				if String(h.get("what", "")) == "site:%d" % site:
 					hit = h
 	t.check(String(hit.get("text", "")).contains("Why: " + why), "hovering the site reads the reason:\n%s" % hit.get("text", ""))
+	# simp-b (item 13): the map carries only the crest chip at rest; the words are the hover tooltip's
+	t.check(preload("res://game/citizen_view.gd").TAG_WORDS_MAX == 0 and String(hit.get("text", "")).contains("Family %d" % int(p.crest)),
+		"plan words show on hover only (chip at rest): %s" % hit.get("text", ""))
 	# tags redraw only on change: a still frame does not redraw (deselected first: the building panel closing moves
 	# the tag keep-outs, one redraw at the next sync)
 	m.deselect()
@@ -387,8 +390,12 @@ func test_citizen_view_ownership_words_and_scale(t) -> void:
 	var cs = _cit_sim(SCENE_SEED, 3)
 	var pb: Dictionary = cs.colony.buildings[0]
 	t.check(int(pb.get("own", 0)) == 0 and OwnView.code(cs, pb) == -1, "the start crate is public (test setup)")
-	t.check(OwnView.own_line(cs, pb) == OwnMarks.PUBLIC_LINE and OwnView.crew_line(cs, pb) == "", "public words")
-	t.check(OwnView.with_own_line(cs, pb, "Stores 3") == OwnMarks.PUBLIC_LINE + "\nStores 3", "HUD line on top")
+	# lane simp-b: the start crate has no jobs (cap 0), so its public line drops "Your works crew work here"
+	t.check(OwnView.own_line(cs, pb) == OwnMarks.PUBLIC_LINE_NO_JOBS and OwnView.crew_line(cs, pb) == "", "public words")
+	t.check(OwnView.with_own_line(cs, pb, "Stores 3") == OwnMarks.PUBLIC_LINE_NO_JOBS + "\nStores 3", "HUD line on top")
+	var farm := pb.duplicate()
+	farm.kind = "farm"
+	t.check(OwnView.own_line(cs, farm) == OwnMarks.PUBLIC_LINE, "a public building with jobs names the crew")
 	var gone := pb.duplicate()
 	gone["own"] = 987654                                      # no such household: its family is gone
 	t.check(OwnView.code(cs, gone) == 0 and OwnView.own_line(cs, gone) == OwnMarks.PRIVATE_GONE_LINE
@@ -517,7 +524,7 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	# words: tooltip and the colony HUD lead with who owns it
 	var hp := _hover_bld(m, cv, pb)
 	var hf := _hover_bld(m, cv, fb)
-	t.check(String(hp.get("text", "")).begins_with(OwnMarks.PUBLIC_LINE) and int(hp.get("own", 0)) == -1,
+	t.check(String(hp.get("text", "")).begins_with(OwnMarks.PUBLIC_LINE_NO_JOBS) and int(hp.get("own", 0)) == -1,
 		"public hover leads with the public line:\n%s" % hp.get("text", ""))
 	t.check(String(hf.get("text", "")).begins_with(OwnMarks.PRIVATE_LINE % cr) and int(hf.get("own", 0)) == cr,
 		"family hover leads with the private line:\n%s" % hf.get("text", ""))
@@ -537,7 +544,7 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	t.check(not String(hpc.get("text", "")).contains("can't work here"), "crew selected: a public thing has no such line")
 	m.selection.selected.clear()
 	m.hud_colony.show_building(s, pub)
-	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PUBLIC_LINE), "colony HUD leads with the public line:\n%s" % m.hud_colony._info.text)
+	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PUBLIC_LINE_NO_JOBS), "colony HUD leads with the public line:\n%s" % m.hud_colony._info.text)
 	m.hud_colony.show_building(s, priv)
 	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PRIVATE_LINE % cr), "colony HUD leads with the family line:\n%s" % m.hud_colony._info.text)
 	m.command.leave(true)

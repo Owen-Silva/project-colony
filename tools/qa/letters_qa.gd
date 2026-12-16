@@ -545,7 +545,7 @@ func case_their_port() -> void:
 	await _frames(2)
 	var line := Letters.their_port_text(Letters.who(s.players[2]), DT.M_PLANE)
 	ok("theirport_line", wd.reason_label.text == "" and wd.travel_label.is_visible_in_tree()
-		and wd.travel_label.text.begins_with(line + " The courier reaches "), "'%s' reason '%s'" % [wd.travel_label.text, wd.reason_label.text])
+		and wd.travel_label.text.begins_with(line + " A colonist carries it to "), "'%s' reason '%s'" % [wd.travel_label.text, wd.reason_label.text])
 	ok("theirport_walks", wd.how_label.text == "Plain text. A courier walks it over." and not wd.fuel_label.is_visible_in_tree(),
 		"'%s' fuel shown %s" % [wd.how_label.text, wd.fuel_label.is_visible_in_tree()])
 	fits("theirport", wd)

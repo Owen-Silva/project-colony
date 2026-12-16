@@ -42,6 +42,7 @@ func _init() -> void:
 	add_to_group(GROUP)
 	write_dialog = WriteDialog.new()
 	add_child(write_dialog)
+	write_dialog.set_off.connect(_set_off_toast)
 	mailbox = Mailbox.new()
 	add_child(mailbox)
 	mailbox.reply.connect(func(pid): mailbox.close(); open_write(pid))
@@ -68,6 +69,9 @@ func attach(p_host, p_session) -> void:
 	sys_lines.keep_clear = hud_rects   # lane letters-int: the lines never cover the goal cards or other HUD panels
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):
 		host.hud.set_letters_button(button)
+	if host != null and host.get("hud") != null and host.hud.has_method(&"add_window"):
+		host.hud.add_window(write_dialog.panel)   # simp-a 7: the Hosting line keeps off the open letter windows
+		host.hud.add_window(mailbox.panel)
 	_seen_version = -1
 	_seen_sim_id = 0
 	set_process(true)
@@ -251,6 +255,12 @@ func _arrived(news: Array) -> void:
 		if "_toast_until" in hud:
 			hud._toast_until = Time.get_ticks_msec() + TOAST_MS
 	_play_chime()
+
+## Lane fs-int (item i): the letter left; say who carries it and the real road time (the dialog has closed).
+func _set_off_toast(text: String) -> void:
+	var hud = host.get("hud") if host != null else null
+	if hud != null and hud.has_method(&"toast"):
+		hud.toast(text)
 
 func _play_chime() -> void:
 	chimes += 1

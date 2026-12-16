@@ -183,7 +183,7 @@ func test_mp_screens_overview_follows_me(t) -> void:
 	ov.open(s)
 	ov.refresh(s)
 	t.check(ov.values["Stored"].text == "%d / %d" % [c1.stock_total(), c1.capacity()], "me 1: stored is player 1's: %s" % ov.values["Stored"].text)
-	t.check(ov.values["Colonists"].text == str(c1.population()), "me 1: colonists are player 1's: %s" % ov.values["Colonists"].text)
+	t.check(ov.values["People"].text == str(c1.population()), "me 1: colonists are player 1's: %s" % ov.values["People"].text)
 	Contract.me_override = -1
 	ov.refresh(s)
 	t.check(ov.values["Stored"].text == "%d / %d" % [s.colony.stock_total(), s.colony.capacity()], "me 0: stored is compat: %s" % ov.values["Stored"].text)

@@ -368,6 +368,59 @@ func _place_session_line() -> void:
 	if moved:
 		var h := float(s.place_line(r.position.y, fs, 0, box, ink, fnt, r.get_center().x))
 		_line_h = r.position.y + h - top
+	# simp-a 7: then off any open window (it sat on the letter dialog's "Write a letter" title): beside it on the same
+	# row, else under it. The strip (_line_h) stays where it was, so the toast and the menus do not jump.
+	var w := dodge_windows(r, window_rects(), view_w, k)
+	if w != r:
+		s.place_line(w.position.y, fs, 0, box, ink, fnt, w.get_center().x)
+
+## simp-a 7: windows the session line keeps off while they show (the letters write dialog and mailbox panels, handed
+## over by ui/letters/letters_ui.gd). Their opening, closing and resizing places the line again (on change only).
+var _windows: Array = []
+var _win_queued := false
+
+func add_window(p: Control) -> void:
+	if p == null or _windows.has(p):
+		return
+	_windows.append(p)
+	p.resized.connect(_on_window)
+	p.visibility_changed.connect(_on_window)
+
+func _on_window() -> void:
+	if _win_queued:
+		return
+	_win_queued = true
+	_window_replace.call_deferred()
+
+func _window_replace() -> void:
+	_win_queued = false
+	_place_session_line()
+
+## The shown windows' screen rects.
+func window_rects() -> Array:
+	var out: Array = []
+	for p in _windows:
+		if p is Control and is_instance_valid(p) and (p as Control).is_visible_in_tree():
+			out.append((p as Control).get_global_rect())
+	return out
+
+## Where the line `r` goes to keep off the `wins` rects: left of a window on the same row, else right of it, else
+## just under it. `r` itself when nothing is hit.
+static func dodge_windows(r: Rect2, wins: Array, view_w: float, k: float) -> Rect2:
+	for o in wins:
+		if not (o is Rect2) or not (o as Rect2).has_area() or not (o as Rect2).grow(k).intersects(r):
+			continue
+		var left := r
+		left.position.x = (o as Rect2).position.x - 2.0 * k - r.size.x
+		var right := r
+		right.position.x = (o as Rect2).end.x + 2.0 * k
+		if left.position.x >= 4.0 * k:
+			r = left
+		elif right.end.x <= view_w - 4.0 * k:
+			r = right
+		else:
+			r.position.y = (o as Rect2).end.y + 2.0 * k
+	return r
 
 var _line_min := Vector2.ZERO     # the session line's size when last placed (_on_line_size re-places on a new one)
 
@@ -854,6 +907,7 @@ func set_status(speed_text: String) -> void:
 
 ## Show a short card: `title` (amber), an optional wrapped `line`, an optional colour swatch (a.a > 0) before the title.
 func notice(title: String, line: String = "", col: Color = Color(0, 0, 0, 0), ms: int = NOTICE_MS) -> void:
+	you_card = false
 	if notice_box == null:
 		_build_notice()
 	notice_text = title if line == "" else "%s: %s" % [title, line]
@@ -957,7 +1011,14 @@ func _show_you_are(list: Array) -> void:
 			var ci := posmod(int(p.get("color", 0)), COLOR_WORDS.size())
 			notice("You are %s, %s" % [PlayersPanel.name_of(p), COLOR_WORDS[ci]],
 				"Your colour is your colony flag, your name tag and your marks on the map.", PlayersPanel.color_of(p))
+			you_card = true
 			return
+
+## simp-a 7: the "You are <name>, <colour>" card is live (on screen, or waiting under a screen to show): the goal
+## column (ui/goal_cards.gd) stays hidden till it is gone, so the two never cover the left side together.
+var you_card := false
+func colour_card_up() -> bool:
+	return you_card and _notice_until > 0
 
 # --- Multiplayer: players chip, Players panel and roster toasts (lane mp-ui-s4) ------------------------------------
 

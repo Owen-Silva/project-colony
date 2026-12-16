@@ -1,8 +1,8 @@
 extends RefCounted
 ## Lane bldg-crew: the building panel's crew section (ui/bldg_crew.gd). Citizens off: the " - " / " + " row exactly as
 ## before and no crew section made. Citizens on, public building: one row per person working there, Add crew sends the
-## nearest works crew member Owen has not put anywhere (cit_post), toasts why when nobody can go (no crew, all kept,
-## full), Move opens the Government roster's own picker with the screen closed. Private building: who works there, no
+## nearest works crew member Owen has not put anywhere (cit_post); with none free (no crew, all kept) an idle grown-up
+## joins and goes (owen-recs), greyed when full; Move opens the Government roster's own picker with the screen closed. Private building: who works there, no
 ## Add, no Move, the family note.
 
 const Sim = preload("res://sim/sim.gd")
@@ -94,6 +94,42 @@ func _at(m, bid: int) -> Array:
 	out.sort()
 	return out
 
+## Lane fs-econ (#4): Add crew with nobody free takes one more works crew place (cit_crew) when a family has an idle
+## grown-up. Take those off the queue (so the scene goes on in the world it was written for) and return them.
+func _take_hires(m) -> Array:
+	var out: Array = []
+	var keep: Array = []
+	for q in m.sim._queue:
+		if String(q.get("type", "")) == "cit_crew":
+			out.append(q)
+		else:
+			keep.append(q)
+	m.sim._queue = keep
+	return out
+
+## Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): before the charter, with no free crew member,
+## Add crew sends an idle grown-up (cit_post any, the JOINS toast; + JOINS_NO_PAY at pay 0), never a pinned person and
+## never a cit_crew hire. The post is taken off the queue so the rows after this one count their own posts.
+func _check_add_joins(t, m, toasts: Array, n0: int, pick: Dictionary, not_ids: Array, label: String) -> void:
+	var cit = m.sim.colony.cit
+	t.check(not cit.crew_money() and bool(pick.get("join", false)) and int(pick.aid) != 0,
+		"%s: before the charter Add picks an idle grown-up to join (%s)" % [label, str(pick)])
+	var hires := _take_hires(m)
+	var posts := _queued_posts(m)
+	var aid := int(posts[0].aid) if posts.size() == 1 else 0
+	t.check(posts.size() == 1 and aid == int(pick.aid) and bool(posts[0].get("any", false)),
+		"%s: one cit_post any for the picked grown-up %s" % [label, str(posts)])
+	t.check(not not_ids.has(aid) and m.sim.colony.cit_host.cit_idle_adults().has(aid),
+		"%s: the one sent (%d) is idle and not %s" % [label, aid, str(not_ids)])
+	var want: String = BldgCrew.JOINS + (BldgCrew.JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else "")
+	t.check(toasts.size() == n0 + 1 and toasts[-1] == want, "%s: joins toast %s (want '%s')" % [label, str(toasts.slice(n0)), want])
+	t.check(hires.is_empty(), "%s: no cit_crew hire %s" % [label, str(hires)])
+	var keep: Array = []
+	for q in m.sim._queue:
+		if String(q.get("type", "")) != "cit_post":
+			keep.append(q)
+	m.sim._queue = keep
+
 func _queued_posts(m) -> Array:
 	var out: Array = []
 	for q in m.sim._queue:
@@ -142,11 +178,11 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	m.select_building(farm)
 	t.check(not h._workers_row.visible, "on: the - / + row is gone")
 	t.check(h.crew != null and h.crew.visible and h.crew.add_button.visible, "on: crew section with Add crew")
-	# No crew yet: Add says so
+	# No crew yet: an idle grown-up joins the crew and goes (lane owen-recs)
 	if UiApi.cit(s).crew_ids().is_empty():
+		var p0 := BldgCrew.add_pick(s, farm)
 		_press(h.panel, "CrewAdd")
-		t.check(toasts.size() == 1 and toasts[-1] == BldgCrew.NO_CREW, "no crew: toast '%s'" % str(toasts))
-		t.check(_queued_posts(m).is_empty(), "no crew: nothing sent")
+		_check_add_joins(t, m, toasts, 0, p0, [], "no crew")
 	var crew := _crew(m, 3)
 	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
 	if crew.size() < 3:
@@ -181,12 +217,16 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	# Full: Add says so, sends nothing
 	var n0 := toasts.size()
 	_press(h.panel, "CrewAdd")
-	t.check(toasts.size() == n0 + 1 and toasts[-1].contains("is full"), "full: toast '%s'" % str(toasts.slice(n0)))
+	t.check(toasts.size() == n0 and h.crew.add_button.disabled and h.crew.add_why.text.contains("is full")
+		and h.crew.add_why.text == BldgCrew.add_refusal(s, farm),
+		"full: greyed '%s', no toast %s" % [h.crew.add_why.text, str(toasts.slice(n0))])
 	t.check(_queued_posts(m).is_empty(), "full: nothing sent")
-	# Everyone kept somewhere: Add at the other farm (room) says nobody is free and never moves a pinned person
+	# Everyone kept somewhere: Add at the other farm (room) never moves a pinned person; an idle grown-up joins instead
 	m.select_building(wc)
+	var n1 := toasts.size()
+	var p1 := BldgCrew.add_pick(s, wc)
 	_press(h.panel, "CrewAdd")
-	t.check(toasts[-1] == BldgCrew.NONE_FREE and _queued_posts(m).is_empty(), "all pinned: toast '%s', nothing sent" % toasts[-1])
+	_check_add_joins(t, m, toasts, n1, p1, [a_id, b_id, c_id], "all pinned")
 	t.check(h.crew.rows.keys() == [a_id], "the other farm's row is A (%s)" % str(h.crew.rows.keys()))
 	# Move: the Government roster's own picker, with the screen closed
 	m.select_building(farm)
@@ -251,4 +291,41 @@ func scene_test_bldg_crew_private(t) -> void:
 	t.check(h.crew._note.visible and h.crew._note.text == BldgCrew.PRIVATE_NOTE % crest, "private: note '%s'" % h.crew._note.text)
 	h.crew.add_crew()
 	t.check(_queued_posts(m).is_empty(), "private: Add sends nothing even if called")
+	m.free()
+
+## Lane fs-int (d): a public building at its Stop at target (play smoke5 a_18: "Status: target reached", "Nobody works
+## here yet 0/3", Add crew lit): the panel says it stopped at the target and that crew come back below it; the crew
+## head drops "yet"; Add crew carries the same explanation (or its refusal, which wins).
+func scene_test_bldg_crew_at_stop_target_explained(t) -> void:
+	var m = _new_main(t, true)
+	m.sim.colony.cit.gov.crew_slots = 0
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var id := _building(m, "woodcutter")
+	t.check(id > 0, "a public woodcutter")
+	if id == 0:
+		m.free()
+		return
+	var b: Dictionary = s.colony.building(id)
+	b["target"] = 5
+	var r: int = load("res://sim/automation.gd").output_res(s.colony, b)
+	s.colony.stock[r] = 100
+	t.check(s.colony.building_status(b) == "target reached", "the sim reads the woodcutter at its target ('%s')" % s.colony.building_status(b))
+	var lines: Array = m.hud_colony.s3_lines(s, b, Defs.bdef(b.kind))
+	var txt := "\n".join(lines)
+	t.check(txt.contains("Status: paused till below 5") and not txt.contains("target reached"),
+		"status says stopped at the target and when crew return: '%s'" % txt)
+	m.select_building(id)
+	var cr = m.hud_colony.crew
+	t.check(cr != null and cr._head.text.begins_with(BldgCrew.NOBODY_TARGET), "crew head at target: '%s'" % (cr._head.text if cr != null else "-"))
+	if cr != null:
+		var why: String = BldgCrew.add_refusal(s, id)
+		var want: String = why if why != "" else BldgCrew.AT_TARGET
+		t.check(cr.add_why.text == want and cr.add_why.visible, "Add crew line at target: '%s' (want '%s')" % [cr.add_why.text, want])
+	# Below the target again: the plain words come back.
+	s.colony.stock[r] = 0
+	m.select_building(id)
+	m.hud_colony.crew.show_building(s, b)
+	t.check(not m.hud_colony.crew._head.text.begins_with(BldgCrew.NOBODY_TARGET), "head still says at target below it: '%s'" % m.hud_colony.crew._head.text)
 	m.free()

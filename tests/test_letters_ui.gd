@@ -149,6 +149,24 @@ func test_checks_and_text(t) -> void:
 	t.check(LettersView.travel_text(LettersView.travel_secs(10)) == "under a minute", "short trip")
 	t.check(LettersView.travel_text(LettersView.travel_secs(200)).begins_with("about "), "long trip: %s" % LettersView.travel_text(LettersView.travel_secs(200)))
 
+## Lane fs-int (item i): the UI's road time is the sim's own courier clock (Letters.cum_of) over the same path, wet
+## steps and diagonals included, so the promised minutes are the minutes the colonist really walks.
+func test_route_time_matches_the_courier_clock(t) -> void:
+	var w := Defs.WORLD_W
+	var k0 := 50 * w + 40
+	var path := PackedInt32Array([k0, k0 + 1, k0 + 1 + w, k0 + 2 + w, k0 + 3 + 2 * w, k0 + 3 + 3 * w])
+	var wet := PackedByteArray([0, 0, 1, 1, 0, 0])
+	var lt = Letters.new()
+	var dry: PackedInt32Array = lt.cum_of({"id": 1, "path": path})
+	var swim: PackedInt32Array = lt.cum_of({"id": 2, "path": path, "wet": wet})
+	t.check(is_equal_approx(LettersView.path_secs(path), float(dry[dry.size() - 1]) / 30.0),
+		"dry: %.2f s vs the courier's %d ticks" % [LettersView.path_secs(path), dry[dry.size() - 1]])
+	t.check(is_equal_approx(LettersView.path_secs(path, wet), float(swim[swim.size() - 1]) / 30.0),
+		"wet: %.2f s vs the courier's %d ticks" % [LettersView.path_secs(path, wet), swim[swim.size() - 1]])
+	t.check(LettersView.path_secs(path, wet) > LettersView.path_secs(path), "swimming is slower")
+	t.check(LettersView.road_state_text(600.0) == "On the way: a colonist carries it, about 10 min walk", LettersView.road_state_text(600.0))
+	t.check(LettersView.foot_eta_text("Mia", 600.0) == "A colonist carries it to Mia: about 10 min (estimate).", LettersView.foot_eta_text("Mia", 600.0))
+
 func test_single_player_off(t) -> void:
 	t.check(not LettersView.mp_on(null, 0), "no session = letters off")
 	t.check(LettersView.letters_of(null) == null and LettersView.letters_of(FakeSim.new()) == null, "no letters yet = null")
@@ -556,7 +574,10 @@ func scene_test_route_job(t) -> void:
 	wd.send()
 	t.check(wd.is_routing() and wd.is_processing(), "Send starts a Job and turns processing on")
 	t.check(args.size() == 1 and args[0] == [Vector2i(10, 10), Vector2i(90, 10)], "from my home to theirs: %s" % str(args))
-	t.check(wd.reason_label.text == "Finding a road to Leo's colony...", "status: %s" % wd.reason_label.text)
+	# lane simp-a (review item 7): the walk and its time, not "Finding a road..."; the time is the travel line's own
+	var eta := LettersView.travel_text(LettersView.travel_secs(LettersView.home_dist(s, 0, 2)))
+	t.check(wd.reason_label.text == "A colonist is walking your letter to Leo's colony: %s." % eta and not wd.travel_label.visible,
+		"status: %s" % wd.reason_label.text)
 	t.check(wd.send_btn.disabled, "Send off while the road is found")
 	wd.send()
 	t.check(wd.jobs == 1, "a second Send while routing starts nothing")
@@ -569,6 +590,10 @@ func scene_test_route_job(t) -> void:
 		var c: Dictionary = sent[0]
 		t.check(String(c.get("route", "")) == "00" and String(c.text) == "Wolves on the ridge.", "route + text: %s" % str(c))
 	t.check(not wd.is_open(), "sent: the dialog closes")
+	# lane fs-int (item i): the promise after Send is the found road's real time, and a colonist carries it
+	var want_set := LettersView.set_off_text("Leo", LettersView.route_secs(s.get("world"), _keys_east(Vector2i(10, 10))))
+	t.check(wd.last_set_off == want_set and want_set.begins_with("A colonist set off with your letter to Leo's colony: "),
+		"set-off line: '%s' want '%s'" % [wd.last_set_off, want_set])
 	# no land route: the inline error, nothing sent, Send stays off
 	want_keys[0] = false
 	wd.open(s, 0, 2, roster, func(c): sent.append(c))
@@ -652,7 +677,7 @@ func scene_test_route_reasons(t) -> void:
 		wd.open(s, 0, 2, roster, func(c): sent.append(c))
 		wd.body.text = "Hello?"
 		wd._on_text()
-		t.check(wd.travel_label.visible and wd.travel_label.text.begins_with("The courier reaches Leo"),
+		t.check(wd.travel_label.visible and wd.travel_label.text.begins_with("A colonist carries it to Leo"),
 			"before the search the arrival line shows: %s" % wd.travel_label.text)
 		wd.send()
 		wd._process(0.0)

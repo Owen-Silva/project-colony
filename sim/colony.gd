@@ -202,6 +202,18 @@ var _opc := {}                   # v0.2.3 outposts (lane out-colony; derived): b
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
 var _upg: Array = []              # v0.2.4 LV-B (derived from the saved "up" keys): ids of upgrading buildings, sorted
+var _beds_gen := 0               # fs-perf-2 (derived): bumped on every _beds recount; between recounts counts only go up
+var _bld_epoch := 0              # fs-perf-2 (derived): bumped when a building is added, finished or removed
+var _rf_b: Array = []            # fs-perf-2 (derived, never saved or hashed): finished housing with beds, building order
+var _rf_beds := PackedInt32Array()   # ... its beds
+var _rf_cx := PackedInt32Array()     # ... its center tile
+var _rf_cy := PackedInt32Array()
+var _rf_id := PackedInt64Array()     # ... int(id) (fs-perf-3)
+var _rf_full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
+var _rf_tick := -1
+var _rf_epoch := -1
+var _rf_n := -1
+var _rf_gen := -1
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
 ## perf5: the building changes the memo above has not checked yet live in the world's change log (MP-CORE: moved to
@@ -362,6 +374,7 @@ func _add_building(b: Dictionary) -> void:
 		_op_reset()               # v0.2.3 outposts (lane out-colony): claim lookups of buildings start over
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
+	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	for t in footprint(b):
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
@@ -623,6 +636,7 @@ func downed_count() -> int:
 func _slots_used(shelter_id: int) -> int:
 	if _beds_tick != tick:
 		_beds_tick = tick
+		_beds_gen += 1
 		_beds.clear()
 		for a in agents:
 			if a.sh != 0:
@@ -1740,6 +1754,7 @@ func set_workers(id: int, n: int) -> void:
 
 func complete(b: Dictionary) -> void:
 	b.done = true
+	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	b.progress = Defs.build_of(b) * 100
@@ -1796,6 +1811,7 @@ func _remove_building(b: Dictionary) -> void:
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_beds_tick = -1
+	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	var now_open := true
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
@@ -1932,10 +1948,39 @@ func _tick_regrow() -> void:
 ## Once a second: cold exposure, storm damage (Hard), healing, getting back up.
 func _tick_health() -> void:
 	var dead: Array = []
-	var fires := campfire_tiles()          # once, not per colonist (pop 60 x buildings spike)
+	# fs-perf-2: warmth only matters when it is cold (by day `warm or not cold_now` is true and the cold branch is
+	# off), so the campfire list and the per-colonist fire scan run at night only. Same writes as before.
+	var fires: Array = campfire_tiles() if cold_now else []   # once, not per colonist (pop 60 x buildings spike)
+	# fs-perf-3: not cold and no storm damage (every day block): nobody is hurt, everyone is warm, so each colonist
+	# only cools off, heals and maybe gets up. Same writes; a.cold already int 0 is not written again (same value).
+	if not cold_now and not (storm_now and Defs.STORM_DMG[difficulty] > 0):
+		for a in agents:
+			var cv = a.cold
+			if not (cv is int and cv == 0):
+				a.cold = maxi(0, cv - 3)
+			var hp = a.hp
+			if hp < Defs.COLONIST_HP:
+				hp = mini(Defs.COLONIST_HP, hp + (Defs.HEAL_SHELTER if a.inside else Defs.HEAL_WARM))
+				a.hp = hp
+			if a.down and hp >= Defs.DOWN_UP_HP:
+				a.down = false
+		return
 	for a in agents:
 		var warm: bool = a.inside
-		if not warm:
+		if warm:
+			# fs-perf-3: indoors (every sleeper on a cold night): warm and out of the storm, so no damage; the same
+			# cool, heal (shelter rate) and get-up writes as below, without the fire scan and damage checks.
+			var cv = a.cold
+			if not (cv is int and cv == 0):
+				a.cold = maxi(0, cv - 3)
+			var hp = a.hp
+			if hp < Defs.COLONIST_HP:
+				hp = mini(Defs.COLONIST_HP, hp + Defs.HEAL_SHELTER)
+				a.hp = hp
+			if a.down and hp >= Defs.DOWN_UP_HP:
+				a.down = false
+			continue
+		if not warm and cold_now:
 			var at := _agent_tile(a)
 			for f: Vector2i in fires:
 				if Defs.tile_dist(at, f) <= Defs.WARM_RADIUS:
@@ -1962,57 +2007,74 @@ func _tick_health() -> void:
 	for e in dead:
 		_kill(e[0], e[1])
 
+## Lane fs-perf: every colonist, every tick (pop 500: 500 calls a tick, and the whole of a sleeping turn's colony cost).
+## The task dictionary is read once and read again only after something that may replace it (_release, the shelter
+## switch, CrewSail.tick, _think); a sheltering colonist's _work (an early return) is not called. Same reads, same
+## writes, same order as before.
 func _tick_agent(a: Dictionary) -> void:
 	a.px = a.x
 	a.py = a.y
 	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
-	var k: String = a.task.get("k", "")
+	var t: Dictionary = a.task
+	var k: String = t.get("k", "")
 	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
 		if k != "shelter":
 			_release(a)
 			a.wait = 0
-			a.task = {"k": "shelter", "s": "go"}
+			t = {"k": "shelter", "s": "go"}
+			a.task = t
 	elif k == "shelter":
 		_release(a)            # morning / storm over: come out and get back to work
 		a.wait = 0
-	if a.has("sv") and CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
-		return
-	if a.wait > 0:
-		a.wait -= 1
+		t = a.task
+	if a.has("sv"):
+		if CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
+			return
+		t = a.task
+	var w = a.wait             # (untyped: a loaded save's number keeps its type, as `a.wait -= 1` did)
+	if w > 0:
+		a.wait = w - 1
 		return
 	if not a.path.is_empty():
 		_move(a)
 		return
-	if a.task.is_empty():
+	if t.is_empty():
 		_think(a)
-		if a.task.is_empty():
+		t = a.task
+		if t.is_empty():
 			return
-	var t: Dictionary = a.task
 	if t.get("mv", false):
 		t.mv = false
 		_arrive(a)
 	elif t.get("w", false):
-		_work(a)
+		if t.k != "shelter":     # (sitting it out: _work's first line)
+			_work(a)
 	else:
 		_go(a)
 
 func _move(a: Dictionary) -> void:
-	var nk: int = a.path[a.path.size() - 1]
+	var path = a.path
+	var ax = a.x               # lane fs-perf: the position read once (untyped: same values and types as a.x / a.y)
+	var ay = a.y
+	var nk: int = path[path.size() - 1]
 	var n := Defs.key_tile(nk)
 	# Stage 2 (pop 60 cost): check the next tile once per step, when leaving a tile centre,
 	# not on every tick of the ~11-tick walk between centres.
-	if posmod(a.x, Defs.SUB) == Defs.SUB / 2 and posmod(a.y, Defs.SUB) == Defs.SUB / 2 \
+	if posmod(ax, Defs.SUB) == Defs.SUB / 2 and posmod(ay, Defs.SUB) == Defs.SUB / 2 \
 			and not world.passable(n.x, n.y):
 		a.path.clear()           # something was built in the way: plan again next tick
 		a.task.mv = false
 		return
 	var tx := n.x * Defs.SUB + Defs.SUB / 2
 	var ty := n.y * Defs.SUB + Defs.SUB / 2
-	var dx := Defs.wrap_delta_sub(tx, a.x)
-	var dy: int = ty - a.y
+	var dx := Defs.wrap_delta_sub(tx, ax)
+	var dy: int = ty - ay
 	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
-	if (not roads.is_empty() and roads.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))) \
-			or (not _dk.is_empty() and _dk.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB))):
+	var on_road := false
+	if not roads.is_empty() or not _dk.is_empty():
+		var here := Defs.tkey(ax / Defs.SUB, ay / Defs.SUB)
+		on_road = roads.has(here) or _dk.has(here)
+	if on_road:
 		sp = sp * Defs.ROAD_SPEED_PCT / 100   # v0.2.2: a bridge deck is road
 	var pct := move_pct
 	if a.cold > 0:
@@ -2024,9 +2086,11 @@ func _move(a: Dictionary) -> void:
 		pct = pct * Hauling.carry_pct(a) / 100   # lane hauling: heavy loads slow the carrier
 	if pct < 100:
 		sp = maxi(1, sp * pct / 100)
-	a.x = posmod(a.x + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
-	a.y += clampi(dy, -sp, sp)
-	if a.x == tx and a.y == ty:
+	ax = posmod(ax + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
+	ay += clampi(dy, -sp, sp)
+	a.x = ax
+	a.y = ay
+	if ax == tx and ay == ty:
 		a.path.pop_back()
 
 static func _agent_tile(a: Dictionary) -> Vector2i:
@@ -2209,15 +2273,21 @@ func _think_idle(a: Dictionary) -> void:
 	var food_short := food_stored() < agents.size() * 2
 	var op_n_live := op_count() > 0      # v0.2.3 outposts (lane out-colony)
 	for b in buildings:
-		if not b.done or int(def(b.kind).cap) == 0 or _skip_unreachable(b):
+		if not b.done or int(def(b.kind).cap) == 0:
 			continue                       # only staffed kinds ever hold output
+		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
+		var ov = b.out
+		var orv = b.out_res
+		if ov == orv and not op_n_live:
+			continue                       # fs-perf-2: the ov == orv skip below, first (with outposts it waits: claim_op memo as before)
+		if _skip_unreachable(b):
+			continue
 		if Automation.prio(b) != 1:
 			continue                       # high / low priority: Automation.idle_first / idle_last
 		if op_n_live and claim_op(b) > 0:
 			continue                       # v0.2.3 outposts (lane out-colony): its own workers carry it to the outpost
-		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
-		var ov = b.out
-		var orv = b.out_res
+		if ov == orv:
+			continue                       # lane fs-perf: nothing unreserved, so every sum below is 0 and n 0 never beats best_n 2
 		var tot := 0
 		for r in Defs.RES_COUNT:
 			tot += int(ov[r] - orv[r])
@@ -3018,6 +3088,7 @@ func _pick_field(b: Dictionary) -> Array:
 func _go(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var goals := {}
+	var gb = null           # fs-perf-2: the building to stand around; its ring is built below, once a search is spent
 	var aim := Vector2i.ZERO
 	match t.k:
 		"haul":
@@ -3030,7 +3101,7 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 		"gather", "farm":
 			if t.s == "go":
@@ -3042,14 +3113,14 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 		"build", "mill", "tend", "craft", "douse":
 			var b = building(t.b)
 			if b == null:
 				_abort(a)
 				return
-			goals = _ring_goals(b)
+			gb = b
 			aim = center(b)
 		"herd":
 			if t.s == "go":
@@ -3065,7 +3136,7 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 		"wander":
 			var p := Defs.key_tile(t.t)
@@ -3082,7 +3153,7 @@ func _go(a: Dictionary) -> void:
 				a.sh = b.id
 				if _beds_tick == tick:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
-			goals = _ring_goals(b)
+			gb = b
 			aim = center(b)
 		"wupg":                                    # v0.2.1 L11: stand next to the wall piece
 			aim = Defs.key_tile(int(t.b))
@@ -3093,7 +3164,7 @@ func _go(a: Dictionary) -> void:
 				if b == null:
 					_abort(a)
 					return
-				goals = _ring_goals(b)
+				gb = b
 				aim = center(b)
 			else:
 				if int(t.j) >= _SUP_ROW:
@@ -3115,6 +3186,8 @@ func _go(a: Dictionary) -> void:
 	if fw > _paths_left:
 		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
 	_paths_left -= fw
+	if gb != null:
+		goals = _ring_goals(gb)   # a pure read: same goals, skipped when out of budget (dusk: ~480 of 500 calls)
 	var path
 	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
 		path = Pathfind.find(world, _agent_tile(a), goals, aim, Pathfind.MAX_EXPAND * fw)
@@ -3350,25 +3423,81 @@ func _refuge(a: Dictionary):
 	if own_home != null:
 		return own_home
 	var at := _agent_tile(a)
-	var best = null
+	var best = _refuge_bed(a, at)
+	if best != null:
+		return best
 	var best_d := 1 << 30
-	for pass_i in 2:              # 0: housing with a free bed (shelter, house, stone house); 1: campfires
+	for b in buildings:
+		if not b.done or b.kind != "campfire":
+			continue
+		var d := Defs.tile_dist(at, center(b))
+		if d < best_d:
+			best = b
+			best_d = d
+	if best != null:
+		return best
+	return _nearest_storage(a)
+
+## fs-perf-2: the nearest finished housing with a free bed this colonist may sleep in (first in building
+## order on a tie), or null. Same answer as scanning every building, but over a list of housing kept per
+## tick, skipping houses already full for this bed count (at dusk every colonist asks at once; at 500
+## colonists the full scan was ~47 ms in one tick).
+func _refuge_bed(a: Dictionary, at: Vector2i):
+	if _rf_tick != tick or _rf_epoch != _bld_epoch or _rf_n != buildings.size():
+		_rf_tick = tick
+		_rf_epoch = _bld_epoch
+		_rf_n = buildings.size()
+		_rf_gen = -1
+		_rf_b.clear()
+		_rf_beds.resize(0)
+		_rf_cx.resize(0)
+		_rf_cy.resize(0)
+		_rf_id.resize(0)
 		for b in buildings:
 			if not b.done:
 				continue
-			if pass_i == 0:
-				var beds := int(Levels.row(b).get("beds", 0))
-				if beds == 0 or _slots_used(b.id) >= beds or (cit_host != null and not cit_host.may_sleep(a, b)):
-					continue
-			elif b.kind != "campfire":
+			var nb := int(Levels.row(b).get("beds", 0))   # LV-B2: a home's beds at its level
+			if nb == 0:
 				continue
-			var d := Defs.tile_dist(at, center(b))
-			if d < best_d:
-				best = b
-				best_d = d
-		if best != null:
-			return best
-	return _nearest_storage(a)
+			var cpos := center(b)
+			_rf_b.append(b)
+			_rf_beds.append(nb)
+			_rf_cx.append(cpos.x)
+			_rf_cy.append(cpos.y)
+			_rf_id.append(int(b.id))
+	var n := _rf_b.size()
+	if n == 0:
+		return null
+	_slots_used(int(_rf_b[0].id))   # the same once-per-tick recount the full scan's first housing check made
+	if _rf_gen != _beds_gen:
+		_rf_gen = _beds_gen
+		_rf_full.resize(n)
+		_rf_full.fill(0)
+	var best = null
+	var best_d := 1 << 30
+	var half := Defs.WORLD_W / 2
+	# fs-perf-3: distance first. A house no nearer than the best so far cannot win (strict <, earlier house wins a
+	# tie) whatever its beds, so its bed count and may_sleep (pure) are not read. Same answer; _rf_full is a cache.
+	for i in n:
+		if _rf_full[i] != 0:
+			continue
+		var dx := posmod(at.x - _rf_cx[i], Defs.WORLD_W)
+		if dx > half:
+			dx -= Defs.WORLD_W
+		var d := maxi(absi(dx), absi(at.y - _rf_cy[i]))
+		if d >= best_d:
+			continue
+		var b: Dictionary = _rf_b[i]
+		if not b.done:
+			continue
+		if int(_beds.get(_rf_id[i], 0)) >= _rf_beds[i]:   # int key, as _slots_used(shelter_id: int) read it
+			_rf_full[i] = 1
+			continue
+		if cit_host != null and not cit_host.may_sleep(a, b):
+			continue
+		best = b
+		best_d = d
+	return best
 
 func _work(a: Dictionary) -> void:
 	var t: Dictionary = a.task
@@ -4111,6 +4240,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 			b.merge(_ranch_fields(), false)
 	_upg.sort()
 	_beds_tick = -1
+	_rf_tick = -1              # fs-perf-2: _refuge's housing list rebuilds
 	_reach_memo.clear()
 	if keep_blocked:
 		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
@@ -4348,6 +4478,7 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 		b.lv = to
 	b.progress = Defs.build_of(b) * 100
 	_beds_tick = -1
+	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	_cap_memo = -1
 	_ss_memo = -1
 	if String(b.kind) != kind and cit != null:

@@ -10,6 +10,7 @@ const Defs = preload("res://sim/defs.gd")
 const Player = preload("res://sim/player.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
 
 const TPS := 30.0            # sim ticks per second
 const WIND := 1.2            # a land route winds ~1.2x the straight (Chebyshev) distance
@@ -207,9 +208,12 @@ static func card_text(l: Dictionary, sent_view: bool, who: String) -> String:
 		return String(l.get("text", ""))
 	return ("A gift to %s" if sent_view else "A gift from %s") % who
 
-## The road search shown while the write dialog's courier route Job runs, and its failure.
-static func finding_text(who: String) -> String:
-	return "Finding a road to %s's colony..." % who
+## The line shown while the write dialog's courier route Job runs (Send pressed), and its failure below. Lane simp-a
+## (review item 7): "A colonist is walking your letter to Mia's colony: about 8 min." (`secs` < 0: no time).
+static func finding_text(who: String, secs: float = -1.0) -> String:
+	if secs < 0.0:
+		return "A colonist is walking your letter to %s's colony." % who
+	return "A colonist is walking your letter to %s's colony: %s." % [who, travel_text(secs)]
 
 ## The red why when the road search fails; `why` is the Job's CourierRoute.R_* reason (R_NONE = the old wording).
 static func no_route_text(who: String, why: int = 3) -> String:
@@ -231,6 +235,38 @@ static func home_dist(sim, a: int, b: int) -> int:
 ## Estimated one-way travel in seconds: Chebyshev home distance x 1.2 x STEP_T ticks / 30.
 static func travel_secs(dist: int) -> float:
 	return float(dist) * WIND * float(Letters.STEP_T) / TPS
+
+## Lane fs-int (item i): the real walk time of a foot route, the sim's own step costs (Letters.cum_of: straight 16,
+## diagonal 23, onto water 40/57 ticks) over the route keys, so the promise is the road, not the straight line.
+static func path_secs(keys: PackedInt32Array, wet: PackedByteArray = PackedByteArray()) -> float:
+	var t := 0
+	for i in range(1, keys.size()):
+		var a := Defs.key_tile(keys[i - 1])
+		var b := Defs.key_tile(keys[i])
+		var diag := Defs.wrap_dx(b.x, a.x) != 0 and b.y != a.y
+		if wet.size() > i and wet[i] == 1:
+			t += Letters.STEP_WD if diag else Letters.STEP_W
+		else:
+			t += Letters.STEP_TD if diag else Letters.STEP_T
+	return float(t) / TPS
+
+## path_secs with the swim flags the sim reads for this route (CourierRoute.wet_of, the same terrain peek).
+static func route_secs(world, keys: PackedInt32Array) -> float:
+	if keys.size() < 2:
+		return 0.0
+	return path_secs(keys, CourierRoute.wet_of(world, keys) if world != null else PackedByteArray())
+
+## The dialog's line before Send: the straight-line guess, said as one (the road is only known once sent).
+static func foot_eta_text(who: String, secs: float) -> String:
+	return "A colonist carries it to %s: %s (estimate)." % [who, travel_text(secs)]
+
+## The toast when the road is found and the letter leaves: the real route time.
+static func set_off_text(who: String, secs: float) -> String:
+	return "A colonist set off with your letter to %s's colony: %s on the road." % [who, travel_text(secs)]
+
+## The Sent card's state while a foot courier walks it out: the real road time of its path.
+static func road_state_text(secs: float) -> String:
+	return "On the way: a colonist carries it, %s walk" % travel_text(secs)
 
 static func travel_text(secs: float) -> String:
 	if secs < 45.0:

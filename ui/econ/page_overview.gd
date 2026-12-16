@@ -4,13 +4,18 @@ extends "res://ui/econ/econ_page.gd"
 ## pixel trend arrow and change since the start of stats.hist, and a hover "why" (EUI.why_text of why(Ind)).
 ## Four pixel charts from stats.hist (GDP, unemployment, inflation + rate, treasury), the three latest headlines
 ## and one-line advisor hints worked out from the numbers. Read-only: no commands.
+## Lane simp-b (simplicity review item 4): until EARLY_DAYS days of history exist the four charts (nearly empty lines)
+## give way to a plain three-line summary: money, work, prices (and when the charts start).
 
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const CHART_H := 86          # art px of each chart
+const CHART_H_3 := 76        # simp-a: with a third Advisor line the charts give up its 10 art px, so the page still fits
 const PLAQUE_W := 149        # art px of each plaque (4 per row)
 const PLAQUE_PAD := 14       # art px of the ResourceBar frame's left + right content margins (7 + 7)
 const SUB_SEP := 4           # art px between the 2x value and the sub note
+const EARLY_DAYS := 5        # simp-b: days of stats.hist before the charts replace the short summary
+const EARLY_HEAD := "The first days, in short"
 
 ## Plaque keys in display order: [key, title, hist key, good_up (1 up good, -1 up bad, 0 neutral), Ind].
 const PLAQUES := [
@@ -20,7 +25,7 @@ const PLAQUES := [
 	["infl", "Inflation", "infl_bp", -1, DE.Ind.INFL_BP],
 	["wage", "Average wage", "wage_index", 1, DE.Ind.WAGE_INDEX],
 	["rate", "Interest rate", "rate_bp", 0, DE.Ind.RATE_BP],
-	["pop", "Citizens", "pop", 1, DE.Ind.POP],
+	["pop", "People", "pop", 1, DE.Ind.POP],     # simp-a: the top bar's count (set_people); citizens in the hover
 	["debt", "Public debt", "gov_debt", -1, DE.Ind.GOV_DEBT],
 ]
 
@@ -28,7 +33,11 @@ var plaques := {}            # key -> {pc, arrow, chg, val, sub}
 var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
 var news_rows: Array = []    # [{row, when, text}]
-var advice: Array = []       # 2 Labels
+var advice: Array = []       # 3 Labels: two warnings, the third only for the hidden-Freight line (simp-a)
+var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
+var chart_row: Control       # simp-b: the four charts (hidden while early)
+var early_box: Control       # simp-b: the short summary's card (shown while early)
+var early_lines: Array = []  # its 3 Labels: money, work, prices
 
 func build() -> void:
 	GameTheme.set_sep(self, 3)
@@ -41,7 +50,7 @@ func build() -> void:
 	at.add_theme_color_override(&"font_color", P.BRASS[1])
 	var al := EUI.vbox(ah, 1)
 	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for i in 2:
+	for i in 3:
 		var l := EUI.cell(al, "", 60)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -52,7 +61,18 @@ func build() -> void:
 		for i in 4:
 			_plaque(row, PLAQUES[r * 4 + i])
 
+	var ec := EUI.card(self)
+	early_box = ec.get_parent()
+	early_box.name = "EarlySummary"
+	var eh := EUI.label(ec, EARLY_HEAD)
+	eh.add_theme_color_override(&"font_color", P.BRASS[1])
+	for i in 3:
+		var l := EUI.label(ec, "")
+		l.name = "Early%d" % i
+		early_lines.append(l)
+	early_box.visible = false
 	var crow := EUI.hbox(self, 4)
+	chart_row = crow
 	_chart(crow, "gdp", "GDP a year", [])
 	_chart(crow, "unemp", "Unemployment", [])
 	_chart(crow, "infl", "Inflation", [["rate", EconChart.LINE_BRASS]])
@@ -132,6 +152,16 @@ func _chart_color(key: String) -> Color:
 
 # --- Update ----------------------------------------------------------------------------------------------------
 
+## Lane simp-a (review item 6): the People plaque's value, the top bar's count (only the label changes; on change).
+func set_people(n: int) -> void:
+	if n == people:
+		return
+	people = n
+	if plaques.has("pop"):
+		var v: Label = plaques.pop.val
+		if v.text != "" and v.text != EUI.num(n):
+			v.text = EUI.num(n)
+
 func update(s: Dictionary) -> void:
 	var ind: Dictionary = s.get("ind", {})
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
@@ -182,10 +212,13 @@ func update(s: Dictionary) -> void:
 		"Interest rate %s (%s). Real rate after inflation: %s.%s" % [EUI.pct(rate),
 			"auto: the bank follows inflation and jobs" if mode == "auto" else ("set by the central bank governor" if mode == "governor" else "set by you"),
 			EUI.pct(rate - inf), "" if inf <= rate else " Inflation is above the rate: money is cheap."])
-	# Population
+	# Population. Lane simp-a (review item 6): one number, "People" as the top bar counts them; the economy's citizens
+	# (its own count of the same people) are the hover, and the share at work the note under it.
 	var pop := int(ind.get("pop", _sum(s, "hh", "pop")))
-	_fill(s, "pop", EUI.num(pop), ["%s at work" % EUI.short(at_work), "%s work" % EUI.short(at_work)], _chg_abs(hist, "pop"),
-		"%s citizens; %s at work, %s looking. %s" % [EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
+	var work_pct := (at_work * 100 / pop) if pop > 0 else 0
+	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["%d%% at work" % work_pct, "%d%% work" % work_pct], [],
+		"People: the top bar's count. The economy counts them as %s citizens: %s at work, %s looking. %s" % [
+			EUI.num(pop), EUI.num(at_work), EUI.num(out_of_work), EUI.citizens_tip()])
 	# Debt
 	var debt := int(ind.get("gov_debt", 0))
 	var dg := debt_gdp_now(ind)
@@ -213,13 +246,20 @@ func update(s: Dictionary) -> void:
 	for k in plaques:
 		(plaques[k].pc as Control).tooltip_text += ("\nChange%s." % since) if since != "" else ""
 
-	_update_charts(s, hist)
-	_update_news(s)
 	var hints := advisor_hints(s)
+	var ch_h := CHART_H_3 if hints.size() > 2 else CHART_H
+	for k in charts:
+		if (charts[k].art_size as Vector2i).y != ch_h:
+			charts[k].art_size = Vector2i(PLAQUE_W, ch_h)
+	_update_charts(s, hist)
+	_update_early(s, days)
+	_update_news(s)
 	for i in advice.size():
 		var l: Label = advice[i]
 		l.text = String(hints[i]) if i < hints.size() else ""
-		l.tooltip_text = l.text
+		l.tooltip_text = l.text + ("\nThe levers are on the Taxes & levers page." if l.text.ends_with("a step.")
+			or l.text.ends_with("public wages.") or l.text.ends_with("take back taxes.") else "")
+		l.visible = i < 2 or i < hints.size()
 
 ## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
 ## Widths in art px from the pixel font, so the same choice at every UI scale (720p 2x, 1080p 3x): the value takes
@@ -306,6 +346,33 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	chart_vals.treasury.text = money_short(int(ind.get("treasury", 0)))
 	for k in charts:
 		(charts[k] as Control).tooltip_text = " " if hist_days(hist) > 1 else "History builds up day by day."
+
+## simp-b: the short summary while fewer than EARLY_DAYS days are recorded (the charts after that).
+func _update_early(s: Dictionary, days: int) -> void:
+	var early := days < EARLY_DAYS
+	if early_box.visible != early:
+		early_box.visible = early
+		chart_row.visible = not early
+	if not early:
+		return
+	var txt := early_text(s, days)
+	for i in early_lines.size():
+		if (early_lines[i] as Label).text != String(txt[i]):
+			(early_lines[i] as Label).text = String(txt[i])
+	early_box.tooltip_text = "The charts start once %d days of figures are recorded." % EARLY_DAYS
+
+## The three lines of the short summary (tests and shots read them too).
+func early_text(s: Dictionary, days: int) -> Array:
+	var ind: Dictionary = s.get("ind", {})
+	var tax: Dictionary = (s.get("gov", {}) as Dictionary).get("tax", {})
+	return [
+		"Money: the treasury holds %s. Taxes: %s on wages, %s on sales." % [money(int(ind.get("treasury", 0))),
+			EUI.pct(int(tax.get("income", 0))), EUI.pct(int(tax.get("sales", 0)))],
+		"Work: %s citizens at work, %s looking for work. Average wage %s a day." % [EUI.num(_sum(s, "hh", "emp")),
+			EUI.num(_unemployed(s)), money(avg_wage(s))],
+		"Prices: %s (100 at the charter). The charts start after %d days of figures (%d so far)." % [
+			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],
+	]
 
 func _update_news(s: Dictionary) -> void:
 	var items := _newest(s, news_rows.size())
@@ -444,7 +511,8 @@ static func hist_days(hist: Dictionary) -> int:
 		n = maxi(n, (hist[k] as Array).size())
 	return n
 
-## Up to two plain advisor lines, most urgent first, from the numbers on screen.
+## Up to two plain advisor lines, most urgent first, from the numbers on screen; then, while the Freight tab is hidden,
+## the line saying when it opens (lane simp-a: always shown, never pushed out by warnings).
 func advisor_hints(s: Dictionary) -> Array:
 	var ind: Dictionary = s.get("ind", {})
 	var bank: Dictionary = s.get("bank", {})
@@ -456,7 +524,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	var out: Array = []     # [severity, text]
 	var bud: Dictionary = gov.get("budget", {})
 	if bool(bud.get("in_arrears", false)):
-		out.append([5, "The treasury is behind on its bills: raise taxes or cut spending now (Taxes & levers)."])
+		out.append([5, "Behind on the bills: raise taxes or cut spending now (Taxes & levers)."])
 	var bal := budget_balance_y(s)
 	var cash := int(ind.get("treasury", 0))
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
@@ -465,7 +533,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	if bal < 0 and not budget_pending(s):
 		var days := _days_left(cash, bal)
 		var sev := 4 if days < 2 * DE.YEAR_DAYS else (3 if not tf.is_empty() else 1)
-		out.append([sev, "Budget %s a year, cash for about %d days: %s" % [money_short(bal), days, fix_budget]])
+		out.append([sev, "Budget %s a year, cash for %d days: %s" % [money_short(bal), days, fix_budget]])
 	elif not tf.is_empty():
 		out.append([3, "Treasury down %s in %d days: %s" % [EUI.pct(int((int(tf[1]) - int(tf[2])) * 10000 / maxi(1, int(tf[1])))),
 			int(tf[0]), fix_budget]])
@@ -475,28 +543,45 @@ func advisor_hints(s: Dictionary) -> Array:
 			_cool_prices_action(s)]])
 	elif inf > rate:
 		var who := "the bank will likely raise it" if bool(bank.get("auto", false)) else ("the governor may raise it"
-			if not EUI.owner_row(s, "econ_set_rate").is_empty() else "raising it cools prices (Taxes & levers)")
+			if not EUI.owner_row(s, "econ_set_rate").is_empty() else "raise it to cool prices")
 		out.append([3 if inf - rate > 200 else 2, "Inflation %s is above the rate %s: %s." % [EUI.pct(inf), EUI.pct(rate), who]])
 	elif inf < 0:
-		out.append([3, "Prices are falling (%s a year): a lower rate or more spending lifts demand." % EUI.pct(inf)])
+		out.append([3, "Prices falling %s a year: a lower rate or more spending lifts demand." % EUI.pct(inf)])
 	if u >= 1000:
-		out.append([3, "Unemployment %s is high: a lower rate, lower taxes or public contracts get businesses hiring." % EUI.pct(u)])
+		out.append([3, "Unemployment %s is high: lower the rate or taxes, or offer public contracts." % EUI.pct(u)])
 	elif u >= 700:
-		out.append([2, "Unemployment %s is rising toward trouble: watch layoffs in the news." % EUI.pct(u)])
+		out.append([2, "Unemployment %s is getting high: watch the news for layoffs." % EUI.pct(u)])
 	if g < 0:
 		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
 	var dg := debt_gdp_now(ind)
 	if int(ind.get("gov_debt", 0)) > 0 and dg > 6000:
 		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(debt_interest_y(s))]])
 	if out.is_empty() and int((s.get("stats", {}) as Dictionary).get("days", 1)) <= 0:
-		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
+		out.append([0, "Charts fill in as days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
 	if out.is_empty():
 		out.append([0, "No warnings: prices, jobs and the budget look steady."])
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
 	var lines: Array = []
 	for o in out.slice(0, 2):
-		lines.append(String(o[1]))
+		lines.append(cap_line(String(o[1])))
+	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens, always, under the warnings
+	if later != "":
+		lines.append(later)
 	return lines
+
+## simp-c item 3: an Advisor line is at most two short sentences and ADVICE_MAX characters (the warnings are written
+## to fit, and tests/test_simp_c.gd checks they do; this only guards a long money figure: longer text is cut at the
+## last word that fits, with an ellipsis).
+const ADVICE_MAX := 84
+static func cap_line(t: String) -> String:
+	var parts := t.split(". ", false)
+	if parts.size() > 2:
+		t = parts[0] + ". " + parts[1] + "."
+	if t.length() <= ADVICE_MAX:
+		return t
+	var cut := t.substr(0, ADVICE_MAX - 3)
+	var sp := cut.rfind(" ")
+	return (cut.substr(0, sp) if sp > ADVICE_MAX / 2 else cut).rstrip(",:;") + "..."
 
 ## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least
 ## min_bp (relative to the start, in bp; for rates: percentage points in bp) counts as "keeps rising/falling".
@@ -538,19 +623,20 @@ static func _streak(a: Array, dir: int) -> int:
 		n += 1
 	return n if moved else 0
 
-## One concrete step against a falling treasury (short: the Advisor line is one row).
+## One concrete step against a falling treasury (short: the Advisor line is one row; the levers are on Taxes & levers,
+## which the line's tooltip names).
 static func _budget_action(s: Dictionary) -> String:
 	if not EUI.owner_row(s, "econ_set_tax").is_empty():
-		return "cut public wages or take back taxes (Taxes & levers)."
-	return "raise a tax or cut public wages (Taxes & levers)."
+		return "cut public wages or take back taxes."
+	return "raise a tax or cut public wages."
 
 ## One concrete step against rising inflation for whoever holds the bank rate.
 static func _cool_prices_action(s: Dictionary) -> String:
 	if not EUI.owner_row(s, "econ_set_rate").is_empty():
-		return "take the rate back and raise it a step (Taxes & levers)."
+		return "take the rate back, raise it a step."
 	if bool((s.get("bank", {}) as Dictionary).get("auto", false)):
-		return "turn rate Auto off and raise it a step (Taxes & levers)."
-	return "raise the bank rate a step (Taxes & levers)."
+		return "turn rate Auto off, raise it a step."
+	return "raise the bank rate a step."
 
 ## No commands on this page.
 func test_actions() -> Array:

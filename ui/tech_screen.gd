@@ -316,10 +316,13 @@ static func describe(tech, id: String, citizens := false) -> String:
 		for r in n.req:
 			names.append(tech.name_of(r))
 		s += "  Needs: " + ", ".join(names) + "."
-	if not n.kinds.is_empty():
-		var ks: Array = []
-		for k in n.kinds:
-			ks.append(String(Defs.bdef(k).get("name", k)))
+	var ks: Array = []
+	for k in n.kinds:
+		ks.append(String(Defs.bdef(k).get("name", k)))
+	for k in Defs.BUILDINGS_OUTPOST:   # Owen 12-16: the Outpost row names its own tech (Logistics), no node lists it
+		if String(Defs.BUILDINGS_OUTPOST[k].get("tech", "")) == id:
+			ks.append(String(Defs.BUILDINGS_OUTPOST[k].name))
+	if not ks.is_empty():
 		s += "  Unlocks: " + ", ".join(ks) + "."
 	return s
 

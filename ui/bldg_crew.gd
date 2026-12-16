@@ -22,22 +22,34 @@ signal toast(text: String)
 
 const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Automation = preload("res://sim/automation.gd")   # fs-int (d): read-only (target_reached)
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const Families = preload("res://sim/families.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CitUi = preload("res://ui/cit_ui.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire staff asks once, fires on the 2nd press
 
 const HEAD := "Who works here"
 const NOBODY := "Nobody works here yet"
+## Lane fs-int (d): at its Stop at target the crew leave on purpose; the head and Add crew say so.
+const NOBODY_TARGET := "Nobody works here now"
+const AT_TARGET := "At its target, so crew stay away. They come back by themselves when the stock drops below it."
 const ADD := "Add crew"
-const ADD_TIP := "Send the nearest works crew member you haven't put anywhere"
+const ADD_TIP := "Send the nearest free works crew member; with none free, an idle grown-up joins the crew and goes"
 const MOVE_TIP := "Send them to another public job, a site or a work area"
 const PRIVATE_NOTE := "Family %d's own people."
 const NO_CREW := "No works crew yet. Hire them in Government (G)."
 const NONE_FREE := "No free crew: each one is kept at a job or on an order you gave. Move one, or hire more in Government (G)."
 const FULL := "%s is full (%d of %d)."
+const UNFIT := "%d free crew member%s, but none qualifies: %s"   # fs-sim; unused since owen-recs (any free hand goes)
+## Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): the one refusal left before the charter
+## (besides a full building), and the toast when an idle grown-up joins the crew to go there.
+const NOBODY_IDLE := "Nobody is idle: every grown-up works, is on an order you gave, or can't work (children and the hurt)."
+const JOINS := "No free crew, so an idle grown-up joins the works crew and goes here."
+const JOINS_NO_PAY := " At 0 meals a day they may leave again: raise the Pay in Government (G)."
 ## Lane v021-crewwage (Owen 12-11: "an easy way to fire the people that manage buildings"): the panel's Fire staff
 ## sets the building's staff count to 0 (cit_staff, the Works crew tab's own command): the building stops and its
 ## crew go back to the works crew (and, after the charter, the places and public jobs follow at sunrise). Stopped,
@@ -50,6 +62,7 @@ const RESTART_TIP := "Stopped: no staff. Staff it again from the works crew"
 var building_id := 0
 var rows := {}                 # aid -> the row's HBox (tests read it)
 var add_button: Button
+var add_why: Label             # lane simp-b (review item 3): why Add crew is greyed, the toast a press would give
 var fire_button: Button        # lane v021-crewwage: Fire staff / Restart (cit_staff 0 / cap), public buildings only
 var _btns: HBoxContainer
 var _head: Label
@@ -57,9 +70,11 @@ var _note: Label
 var _box: VBoxContainer
 var _sig := ""
 var _pub := true
+var _staff_n := 0                # simp-b item 8: the people at this building at the last refresh (the Fire ask count)
 var _sim = null
 var _jobs := false
 var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
+var _at_target := false         # fs-int (d): the building sits at its Stop at target (show_building)
 var _opening: Label            # the open job line (jobs on only; made on first use)
 
 func _init() -> void:
@@ -86,6 +101,11 @@ func _init() -> void:
 	add_button.tooltip_text = ADD_TIP
 	add_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	add_button.pressed.connect(add_crew)
+	add_why = _label(self, 12)
+	add_why.name = "CrewAddWhy"
+	add_why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(add_why, Vector2(150, 0))
+	add_why.visible = false
 	fire_button = _button(_btns, FIRE)
 	fire_button.name = "CrewFireStaff"
 	fire_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -111,6 +131,8 @@ static func _button(parent: Node, text: String) -> Button:
 ## value; the rows only on a new signature.
 func show_building(sim, b: Dictionary) -> void:
 	_sim = sim
+	if building_id != int(b.id):
+		FireConfirm.disarm(fire_button)   # another building: its Fire never inherits an ask
 	building_id = int(b.id)
 	var cap := int(Defs.bdef(b.kind).get("cap", 0))
 	var k := OwnershipView.code(sim, b)
@@ -118,7 +140,8 @@ func show_building(sim, b: Dictionary) -> void:
 	_jobs = UiApi.jobs_on(sim)
 	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
-	var h := "%s  %d/%d" % [NOBODY if people.is_empty() else HEAD, people.size(), cap]
+	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b)
+	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
 	var nt := "" if _pub or k == 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
@@ -127,9 +150,11 @@ func show_building(sim, b: Dictionary) -> void:
 		_note.visible = nt != ""
 	if add_button.visible != _pub:
 		add_button.visible = _pub
+	_show_refusal(sim)
 	var stopped := _pub and staff_want(sim, building_id, cap) == 0
 	var ft := RESTART if stopped else FIRE
-	if fire_button.text != ft:
+	_staff_n = people.size()
+	if fire_button.text != ft and not FireConfirm.armed(fire_button):   # an armed button keeps its ask
 		fire_button.text = ft
 		fire_button.tooltip_text = RESTART_TIP if stopped else FIRE_TIP
 	if fire_button.visible != _pub:
@@ -232,6 +257,10 @@ func fire_staff() -> void:
 		return
 	var cap := int(Defs.bdef(b.kind).get("cap", 0))
 	var n := cap if staff_want(_sim, building_id, cap) == 0 else 0
+	# simp-b item 8: firing anyone asks first ("Fire 2? Click again"); Restart and an empty building go at once
+	if n == 0 and _staff_n > 0 and not FireConfirm.press(fire_button, FireConfirm.ask(_staff_n, false)):
+		return
+	FireConfirm.disarm(fire_button)
 	command.emit({"type": "cit_staff", "tick": int(_sim.tick), "id": building_id, "n": n})
 
 ## Forget the shown rows (a fresh open rebuilds them).
@@ -293,6 +322,12 @@ static func staff_rows(sim, bid: int) -> Array:
 		out.sort_custom(func(p, q): return int(p.aid) < int(q.aid))
 	return out
 
+## Who Add crew sends (Owen 12-16, lane owen-recs: "Add crew always takes any idle adult"), nearest first in each
+## tier: a free crew member who qualifies for the job; else any free crew member ("any": the sim skips the skill
+## test); else, before the charter, an idle grown-up (host cit_idle_adults, no order of yours), qualified first, who
+## joins the crew and goes ("any" + "join": citizens._post_any). "Free" = not here, not pinned, no order, not already
+## sent. After the charter no grown-up is taken directly: NONE_FREE / NO_CREW and add_crew asks hire_pick (sunrise).
+## {"aid": 0, "why": reason} = nobody to send.
 static func add_pick(sim, bid: int) -> Dictionary:
 	var col = _cit_col(sim)
 	if col == null:
@@ -312,16 +347,18 @@ static func add_pick(sim, bid: int) -> Dictionary:
 					n += 1
 	if n >= cap:
 		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
-	var ids = col.cit.crew_ids()
-	if ids.is_empty():
+	if col.cit == null:
 		return {"aid": 0, "why": NO_CREW}
+	var ids = col.cit.crew_ids()
 	var host = col.cit_host
+	var kind := String(b.kind)
+	var fit_test: bool = host != null and bool(col.cit_jobs)
 	var cx := (int(b.x) * 2 + int(b.w)) * Defs.SUB          # doubled sub-tile units
 	var cy := (int(b.y) * 2 + int(b.h)) * Defs.SUB
 	var span := Defs.WORLD_W * Defs.SUB * 2
-	var best := 0
-	var best_d := -1
 	var ord = Contract.orders(sim)
+	var best := [0, 0]                                   # [qualified, any] aid
+	var best_d := [-1, -1]
 	for aid in ids:
 		var a = col.agent(int(aid))
 		if a == null or int(a.get("gov", 0)) != 1 or not Families.can_work(a) or bool(a.get("down", false)):
@@ -330,22 +367,128 @@ static func add_pick(sim, bid: int) -> Dictionary:
 			continue
 		if ord != null and not ord.get_order(int(aid)).is_empty():
 			continue
-		var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
-		var dy := int(a.y) * 2 - cy
-		var d := dx * dx + dy * dy
-		if best_d < 0 or d < best_d or (d == best_d and int(aid) < best):
-			best = int(aid)
-			best_d = d
-	if best == 0:
-		return {"aid": 0, "why": NONE_FREE}
-	return {"aid": best, "why": ""}
+		var tier := 0 if not fit_test or host.cit_post_ok(int(aid), kind) else 1
+		var d := _dist2(a, cx, cy, span)
+		if best_d[tier] < 0 or d < best_d[tier] or (d == best_d[tier] and int(aid) < best[tier]):
+			best[tier] = int(aid)
+			best_d[tier] = d
+	if best[0] != 0:
+		return {"aid": best[0], "why": ""}
+	if best[1] != 0:
+		return {"aid": best[1], "why": "", "any": true}
+	if host == null or col.cit.crew_money():
+		return {"aid": 0, "why": NO_CREW if ids.is_empty() else NONE_FREE}
+	if ids.size() >= DC.CREW_SLOTS_MAX and ids.size() >= int(col.cit.crew_places()):
+		return {"aid": 0, "why": NO_HIRE_MAX % ["No free crew", DC.CREW_SLOTS_MAX]}
+	var pick := 0
+	var pick_q := 0                                      # 0 = qualified, 1 = not (with jobs on)
+	var pick_d := 0
+	for aid in host.cit_idle_adults():
+		var a = col.agent(int(aid))
+		if a == null or sent.has(int(aid)) or Families.is_child(a):
+			continue
+		if ord != null and not ord.get_order(int(aid)).is_empty():
+			continue
+		var q := 0 if not fit_test or host.cit_post_ok(int(aid), kind) else 1
+		var d := _dist2(a, cx, cy, span)
+		if pick == 0 or q < pick_q or (q == pick_q and (d < pick_d or (d == pick_d and int(aid) < pick))):
+			pick = int(aid)
+			pick_q = q
+			pick_d = d
+	if pick != 0:
+		return {"aid": pick, "why": "", "any": true, "join": true}
+	return {"aid": 0, "why": NOBODY_IDLE}
 
-## The Add crew button: the pick goes out as cit_post (the sim checks it again), or a toast says why not.
+## Squared distance (doubled sub-tile units, wrapped east-west) from agent a to a building's middle (cx, cy).
+static func _dist2(a, cx: int, cy: int, span: int) -> int:
+	var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
+	var dy := int(a.y) * 2 - cy
+	return dx * dx + dy * dy
+
+## Lane fs-econ (qa-1216 #4: "No free crew" while 10-28 grown-ups stood idle; run2 s23 crew 7/7 all kept at jobs,
+## public seats 7/27, + on the mine stayed 0 twenty times): with no free crew member but an idle grown-up in a family
+## and room under the cap, Add crew takes one more works crew place (the Government tab's own cit_crew, pay kept):
+## before the charter the families answer at once; after it the state hires at sunrise. {} = nothing to hire.
+static func hire_pick(sim) -> Dictionary:
+	var col = _cit_col(sim)
+	if col == null or col.cit == null or col.cit_host == null:
+		return {}
+	var gov = col.cit.gov
+	var pay := int(gov.crew_pay)
+	var money: bool = col.cit.crew_money()
+	if pay <= 0 and not money:
+		return {}
+	if col.cit_host.cit_idle_adults().is_empty():
+		return {}
+	var slots := maxi(int(gov.crew_slots), col.cit.crew_ids().size()) + 1
+	if slots > DC.CREW_SLOTS_MAX:
+		return {}
+	return {"type": "cit_crew", "tick": int(sim.tick), "slots": slots, "pay": pay}
+
+const HIRE := "No free crew, so the works crew takes one more: %d places (Government, G)."
+const HIRE_DAWN := "No free crew, so the state hires one more at sunrise: %d places (Government, G)."
+
+## Lane simp-b (review item 3: the HUD said people were free while Add crew refused, and only a toast said why):
+## what a press of Add crew would do right now. "" = it goes (a free crew member is sent, or the crew takes one more
+## via hire_pick); else the one-line reason, the same text the press would toast. Read-only.
+const NO_HIRE_IDLE := "%s, and nobody is free to hire: every grown-up already works somewhere (children and the hurt can't join)."
+const NO_HIRE_PAY := "%s, and nobody joins at 0 meals a day: raise the Pay in Government (G)."
+const NO_HIRE_MAX := "%s, and the crew is at its most (%d places)."
+static func add_refusal(sim, bid: int) -> String:
+	var col = _cit_col(sim)
+	if col == null:
+		return ""
+	var p := add_pick(sim, bid)
+	if int(p.aid) != 0:
+		return ""
+	var why := String(p.why)
+	if why != NONE_FREE and why != NO_CREW:
+		return why
+	if not hire_pick(sim).is_empty():
+		return ""
+	# hire_pick's own checks, in its order, said as the reason
+	var head := "No crew yet" if why == NO_CREW else "No free crew"
+	if col.cit == null or col.cit_host == null:
+		return why
+	if int(col.cit.gov.crew_pay) <= 0 and not col.cit.crew_money():
+		return NO_HIRE_PAY % head
+	if col.cit_host.cit_idle_adults().is_empty():
+		return NO_HIRE_IDLE % head
+	return NO_HIRE_MAX % [head, DC.CREW_SLOTS_MAX]
+
+## Grey Add crew with its reason under the buttons (labels change only on a new value).
+func _show_refusal(sim) -> void:
+	var why := add_refusal(sim, building_id) if _pub else ""
+	if add_button.disabled != (why != ""):
+		add_button.disabled = why != ""
+	var tip := why if why != "" else ADD_TIP
+	if add_button.tooltip_text != tip:
+		add_button.tooltip_text = tip
+	var line := why if why != "" or not (_pub and _at_target) else AT_TARGET   # fs-int (d): explained, not greyed
+	if add_why.text != line:
+		add_why.text = line
+	if add_why.visible != (line != ""):
+		add_why.visible = line != ""
+
+## The Add crew button: the pick goes out as cit_post (the sim checks it again), one more crew place (hire_pick), or
+## a toast says why not (add_refusal: the reason the greyed button shows).
 func add_crew() -> void:
 	if not _pub or _cit_col(_sim) == null:
 		return
 	var p := add_pick(_sim, building_id)
 	if int(p.aid) == 0:
-		toast.emit(String(p.why))
+		if String(p.why) == NONE_FREE or String(p.why) == NO_CREW:
+			var h := hire_pick(_sim)
+			if not h.is_empty():
+				command.emit(h)
+				toast.emit((HIRE_DAWN if _cit_col(_sim).cit.crew_money() else HIRE) % int(h.slots))
+				return
+		toast.emit(add_refusal(_sim, building_id))
 		return
-	command.emit({"type": "cit_post", "tick": int(_sim.tick), "aid": int(p.aid), "bid": building_id})
+	var cmd := {"type": "cit_post", "tick": int(_sim.tick), "aid": int(p.aid), "bid": building_id}
+	if bool(p.get("any", false)):
+		cmd["any"] = true                  # lane owen-recs: any free hand (citizens._post_any)
+	command.emit(cmd)
+	if bool(p.get("join", false)):
+		var cit = _cit_col(_sim).cit
+		toast.emit(JOINS + (JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else ""))

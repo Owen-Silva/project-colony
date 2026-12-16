@@ -16,6 +16,7 @@ const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 const GovScreen = preload("res://ui/gov_screen.gd")
 
 const SEED := 4343
@@ -141,6 +142,8 @@ func _press(name: String) -> void:
 	print("CW press %s %s" % [name, "ok" if b != null and not b.disabled else "MISSING/DISABLED"])
 	if b != null and not b.disabled:
 		b.pressed.emit()
+		if FireConfirm.armed(b):           # a Fire button asked "Fire all N? Click again": click again
+			b.pressed.emit()
 
 ## Fire the first running public building's staff (the Fire staff button on its row).
 func _fire_one() -> void:

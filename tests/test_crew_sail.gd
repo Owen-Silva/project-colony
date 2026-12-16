@@ -22,6 +22,7 @@ static func island(seed_v: int = 616161, dock: bool = true) -> Array:
 	var c = a[1]
 	var h: Vector2i = a[2]
 	var w = s.world
+	c.tech.unlock("logistics")     # the outpost's lock (Owen 12-16)
 	c.tech.unlock("boatbuilding")
 	TH.paint(w, h.x + 16, h.y - 30, h.x + 120, h.y + 30, T.WATER)
 	TH.paint(w, h.x + 76, h.y - 12, h.x + 100, h.y + 12, T.GRASS)
@@ -127,7 +128,7 @@ func test_crewsail_no_dock_honest_and_not_stuck(t) -> void:
 	t.check(_dry(c), "nobody on water")
 	var b = c.building(ob)
 	t.check(b != null and not bool(b.done), "the site waits (not built)")
-	var want := "Crews can't get here: build a dock at home with a water route to this coast."
+	var want := "Crews can't get here: place a dock at home, on water that reaches this coast."
 	var al := ColonyHud.alert_line(s, b)
 	var info := ColonyHud.crew_sail_line(c, b)
 	t.check(al.ends_with(want) or info == want, "panel says why: red '%s' info '%s'" % [al, info])

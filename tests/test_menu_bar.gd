@@ -199,7 +199,7 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 		_pick(m, "smelter")
 		t.check(m.build_kind == "campfire" and m.inventory.is_open(), "a locked smelter was picked")
 		_tap(m, KEY_E)
-	# Right-click places it (within reach), as before.
+	# Left-click places it (within reach): simp-a one place rule.
 	m._process(0.0)                           # camera on the hero first (tile_to_screen reads it)
 	var h: Vector2i = s.hero_tile()
 	var spot := Vector2i(-1, -1)
@@ -211,9 +211,9 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 	if spot.x >= 0:
 		m.mouse_override = m.tile_to_screen(spot)
 		m._process(0.0)
-		m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
-		m._input(_mouse(MOUSE_BUTTON_RIGHT, false))
-		t.check(_queued(m, "place").size() == 1, "right-click with a campfire in hand did not place")
+		m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.mouse_override))   # simp-a: left places
+		m._input(_mouse(MOUSE_BUTTON_LEFT, false))
+		t.check(_queued(m, "place").size() == 1, "left-click with a campfire in hand did not place")
 	else:
 		t.check(false, "no campfire spot near the hero")
 	_tap(m, KEY_Q)

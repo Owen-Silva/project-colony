@@ -45,6 +45,7 @@ extends SceneTree
 ## TOUR (once, --tour): every step prints "TOUR PASS|FAIL|SKIP <step>: expected .. got .." + a tour_<step> shot (FAIL =
 ## anomaly). Road and Trade wait ("TOUR WAIT") until the game allows them, then run once; never = SKIP at the end.
 
+const BldgCrewScript = preload("res://ui/bldg_crew.gd")
 const QALib = preload("res://tools/qa/qa_lib.gd")
 const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press "More options" first
 const Defs = preload("res://sim/defs.gd")
@@ -54,12 +55,16 @@ const TB = preload("res://tests/test_balance.gd")
 const Automation = preload("res://sim/automation.gd")
 const AutoPanel = preload("res://ui/automation_panel.gd")
 const TechDefs = preload("res://sim/tech.gd")
+const ContractScript = preload("res://ui/contract.gd")
 const R = Defs.Res
 const Charter = preload("res://sim/charter.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")      # lane econ-tab-fix: TABS for the stage 4 citizens tour
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const V2 = preload("res://tools/qa/play_v02x.gd")      # lane play-1216: v0.2.x systems + the charter's money checks
+var v2
+var s4_force := false                    # lane play-1216: charter_assist fired (stage 4 skips the PLAN3 gate)
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
 
@@ -69,7 +74,12 @@ var p                                    # S3Player (brain)
 var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.0, "stop": "none", "speed": 2,
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
 	"continue": "", "prev": "", "save": 1,
-	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1}
+	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1,
+	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0, "tech_assist": -1.0}
+# Lane play-1216: --v2tour=<game min> runs tools/qa/play_v02x.gd's late tour (army, outpost, dock, letters) at that
+# minute when no charter came first (after a charter it runs on econ day 1 anyway); --charter_assist=<game min>: if no
+# Town Hall stands by then, ASSIST unlocks Civics and tops the store (and the public share) up to the hall's cost, so
+# the Town Hall is placed and the charter signed by real input in an organically grown town. -1 = off.
 # Lane qa-play-1210: --citizens=default|on|off (survival create form's Citizens toggle; default = leave the pref,
 # which is ON for new worlds), --sbstart=town|empty (sandbox start), --laws=<preset id> (landing laws card tile;
 # "" = the lit default), --status=N (a STATUS line every N game min, play.json "status"), --stage4=1 (build the
@@ -139,6 +149,7 @@ func _initialize() -> void:
 	root.add_child(main)
 	qa = QALib.new(self, String(cfg.out))
 	qa.main = main
+	v2 = V2.new(self)
 	_run.call_deferred()
 
 # --- Flow ----------------------------------------------------------------------------------
@@ -201,7 +212,7 @@ func _end(why: String) -> void:
 		"ff_uses": ff_uses.slice(0, 400), "cursor_fallbacks": fb, "end_state": es,
 		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc,
 		"chunk": chunk, "real_s_total": real_base + qa.real_s(), "saved_tick": saved_tick, "focus_resends": focus_resends, "focus_outs": focus_outs, "extras": extras,
-		"status": status_rows, "deaths": deaths, "stage4": s4,
+		"status": status_rows, "deaths": deaths, "stage4": s4, "v2": v2.summary() if v2 != null else {},
 		"world_id": world_id, "world_name": String(cfg.name),
 		"carry": {"got": got, "tech_seen": _tech_seen, "tour_done": tour_done, "road_state": road_state,
 			"trade_state": trade_state, "start_tick": start_tick, "stuck_count": stuck_count,
@@ -214,6 +225,9 @@ func _end(why: String) -> void:
 		why, chunk, qa.game_min(), qa.real_s(), real_base + qa.real_s(), saved_tick, " ".join(ms), anomalies.size(), assists,
 		summary.ff_share, fb, focus_resends, int(tc.PASS), int(tc.FAIL), int(tc.SKIP)])
 	qa.say("STATE", "end_state %s" % es)
+	if v2 != null:
+		var v2s: Dictionary = v2.summary()
+		qa.say("V2 SUMMARY", "checks=%d fail=%d econ_days=%d tour=%s" % [int(v2s.checks), int(v2s.fail), (v2s.days as Array).size(), v2.tour_state])
 	qa.save_text("play.log", "\n".join(qa.log_lines))
 	quit(0)
 
@@ -530,7 +544,7 @@ func _restore_brain() -> void:
 ## maker (seed 7 Chill sat at 8 of 10 cut stone for the machine shop with the mason parked, run 1 and run 2);
 ## 2) once its own research list is done, queue the rest of the tech tree (shift+click each card) and staff the hut.
 const MAKER := {R.STONE: "quarry", R.CUT_STONE: "mason", R.PLANKS: "sawmill", R.LOGS: "woodcutter"}
-const EXTRA_TECH := ["roads", "carts", "fire_safety", "better_tools", "big_storage", "long_wires", "wind_power",
+const EXTRA_TECH := ["roads", "carts", "boatbuilding", "fire_safety", "better_tools", "big_storage", "long_wires", "wind_power",
 	"blast_furnace", "deep_mining", "maintenance"]
 var extras := {}
 
@@ -578,7 +592,7 @@ func _brain_extras() -> void:
 	for id in EXTRA_TECH:
 		if not c.tech.unlocked(id):
 			left.append(id)
-	for n in TechDefs.NODES:
+	for n in c.tech.nodes():   # NODES + JOBS_NODES (jobs on) + TRANSPORT_NODES (logistics: outposts, boatbuilding: docks)
 		if not c.tech.unlocked(String(n.id)) and not left.has(String(n.id)):
 			left.append(String(n.id))
 	if left.is_empty():
@@ -632,6 +646,9 @@ func _setup_view() -> void:
 func _bind() -> void:
 	if p.s != main.sim:
 		p.s = main.sim
+		# fs-sim (QA 1216 Issue 1): families site up to COLONY_RADIUS from the crate, so the walk flood must cover
+		# the whole build radius (+ a footprint and the approach ring); at the bots' 46 every site 47-64 out was "no path".
+		p.reach_r = Defs.COLONY_RADIUS + 10
 		p._pop = main.sim.colony.population()
 		p.path = null
 		p.dir = Vector2i.ZERO
@@ -693,6 +710,9 @@ func _play() -> void:
 			last_think = s.tick - (s.tick % TB.THINK_TICKS)
 			await _brain(p._think)
 			await _brain_extras()
+			await _charter_assist()
+			await v2.tick()
+			await v2.army_wait()
 		await _brain(p._hero)
 		await _steer()
 		await _hold_upkeep()
@@ -982,7 +1002,10 @@ func _place(kind: String, x: int, y: int) -> bool:
 		return false
 	await _show_tile(tile)
 	await qa.click(tile)
-	if not await qa.until(func(): return main.build_kind == kind and not main.inventory.is_open(), 1.5):
+	# Army kinds (barracks) go to the army overlay's own tool, not the hand: build_kind stays "" and the overlay
+	# places on a LEFT click (right-click cancels), unlike the hand's right-click-to-place.
+	var army_tool := func(): return main.army_overlay != null and main.army_overlay.placing() == kind
+	if not await qa.until(func(): return (main.build_kind == kind or army_tool.call()) and not main.inventory.is_open(), 1.5):
 		await _shot_anomaly("build", "clicking Tile_%s: hand '%s', picker open %s (locked %s)" % [
 			kind, main.build_kind, main.inventory.is_open(), main.inventory.is_locked(kind)], "HIGH")
 		await qa.esc_clear()
@@ -1009,6 +1032,8 @@ func _place(kind: String, x: int, y: int) -> bool:
 		pos = mp
 		px = float(main.map_view.tile_pos_to_screen(x + 1.0, y).x - main.map_view.tile_pos_to_screen(x, y).x)
 		qa.say("ACT", "placing %s at %s from the map (hero too far / no path)" % [kind, target])
+	if army_tool.call():
+		return await _place_army_tool(kind, target, pos, px, via_map)
 	for i in 4:
 		await qa.point(pos)
 		await qa.frames(2)
@@ -1020,10 +1045,10 @@ func _place(kind: String, x: int, y: int) -> bool:
 	if qa.ui_at(pos) != null:
 		_anomaly("place", "placement point %s for %s is still under the HUD (%s)" % [pos, kind, qa.ui_at(pos).name], "MED")
 	var n0: int = s.colony.buildings.size()
-	await qa.click(pos, MOUSE_BUTTON_RIGHT)
+	await qa.click(pos)   # simp-a: one place rule, left click places (world view and map alike)
 	var ok: bool = await qa.until(func(): return _building_at_xy(kind, x, y) != null, 2.0)
 	if not ok:
-		await _shot_anomaly("place", "right click%s placed nothing: %s at %s ghost_ok=%s err='%s' buildings %d->%d" % [
+		await _shot_anomaly("place", "left click%s placed nothing: %s at %s ghost_ok=%s err='%s' buildings %d->%d" % [
 			" on the map" if via_map else "", kind, target, main.ghost_ok, s.placement_error(kind, x, y), n0, s.colony.buildings.size()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
@@ -1031,6 +1056,31 @@ func _place(kind: String, x: int, y: int) -> bool:
 	await qa.tap(KEY_Q)
 	if main.build_kind != "":
 		_anomaly("hand", "Q did not empty the hand (%s)" % main.build_kind, "MED")
+	return ok
+
+## The army overlay's placement tool (barracks): point until its hover tile is the target, LEFT click, check.
+func _place_army_tool(kind: String, target: Vector2i, pos: Vector2, px: float, via_map: bool) -> bool:
+	var ov = main.army_overlay
+	qa.say("ACT", "%s goes to the army placement tool (left click places, right click cancels)" % kind)
+	for i in 4:
+		await qa.point(pos)
+		await qa.frames(2)
+		if ov._hover == target:
+			break
+		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, ov._hover.x), target.y - ov._hover.y)) * px
+	if ov._hover != target:
+		_anomaly("place", "army tool hover at %s, wanted %s (%s)" % [ov._hover, target, kind], "MED")
+	var n0: int = main.sim.colony.buildings.size()
+	await qa.click(pos)
+	var ok: bool = await qa.until(func(): return _building_at_xy(kind, target.x, target.y) != null, 2.0)
+	if not ok:
+		await _shot_anomaly("place", "left click with the army tool placed nothing: %s at %s why='%s' err='%s' buildings %d->%d" % [
+			kind, target, ov._why, main.sim.placement_error(kind, target.x, target.y), n0, main.sim.colony.buildings.size()], "HIGH")
+	elif via_map:
+		_count("place_from_map", true)
+	if ov.placing() != "":
+		await qa.click(pos, MOUSE_BUTTON_RIGHT)   # stop the tool, as its hint says
+	await _close_map()
 	return ok
 
 ## If the hero stands on the footprint, walk out of it (keys) before placing, as a player would.
@@ -1058,7 +1108,12 @@ func _use(id: int, opened: Callable, what: String) -> bool:
 	var b = main.sim.colony.building(id)
 	if b == null:
 		return false
-	if not await _approach(Vector2i(int(b.x), int(b.y)), main.PLACE_REACH - 3, what):
+	if main.build_kind != "":   # simp-a: with a building in hand a left click places and a right click drops it
+		await qa.tap(KEY_Q)
+	# fs-sim (QA play-1216 Issue 5): right click on a finished storage/crate opens its storage screen by design
+	# (main.use_building), never its panel; the panel (workers, rules) is the map's left click, so go there.
+	var panel_of_storage: bool = what != "deposit" and ContractScript.is_storage(main.sim, id)
+	if panel_of_storage or not await _approach(Vector2i(int(b.x), int(b.y)), main.PLACE_REACH - 3, what):
 		if what == "deposit":
 			return false
 		var sz: Vector2i = Defs.bdef(b.kind).size
@@ -1109,11 +1164,41 @@ func _workers(id: int, n: int) -> bool:
 		var want_plus: bool = n > int(b.workers)
 		var btn: Button = qa.button("+" if want_plus else "-", panel)
 		if btn == null:
-			_anomaly("workers", "no %s button in the %s panel" % ["+" if want_plus else "-", b.kind], "HIGH")
-			break
+			# Citizens world: public buildings staff through "Add crew" / "Fire staff" (ui/bldg_crew.gd), not +/-.
+			var add := qa.node("CrewAdd", panel) as Button
+			if want_plus and add != null and qa.visible_in_tree(add):
+				if add.disabled:
+					if not got.has("crewadd_off_" + b.kind):
+						got["crewadd_off_" + b.kind] = true
+						_anomaly("workers", "Add crew disabled on %s: '%s'" % [b.kind, add.tooltip_text], "LOW")
+					break
+				btn = add
+			else:
+				if not got.has("noplus_" + b.kind):
+					got["noplus_" + b.kind] = true
+					_anomaly("workers", "no %s button in the %s panel (Add crew %s)" % [
+						"+" if want_plus else "-", b.kind, add != null], "LOW" if add != null else "HIGH")
+				break
 		var w0: int = int(b.workers)
+		var crew_why := ""
+		if btn.name == "CrewAdd":
+			crew_why = String(BldgCrewScript.add_pick(main.sim, id).get("why", ""))
 		await qa.click(btn)
 		if not await qa.until(func(): return int(b.workers) != w0, 1.0):
+			if btn.name == "CrewAdd" and crew_why == "":
+				# Add crew accepted (a crew member was picked) but the count did not move in 1 s: once per kind.
+				if not got.has("crewslow_" + b.kind):
+					got["crewslow_" + b.kind] = true
+					await _shot_anomaly("workers", "Add crew on %s accepted but workers stayed %d after 1 s (want %d, idle %d)" % [
+						b.kind, w0, n, main.sim.colony.idle_count()], "LOW")
+				break
+			if crew_why != "":
+				# Add crew refused with a toast (e.g. no free works crew): log once per kind + reason, not every visit.
+				if not got.has("crewwhy_%s_%s" % [b.kind, crew_why]):
+					got["crewwhy_%s_%s" % [b.kind, crew_why]] = true
+					await _shot_anomaly("workers", "Add crew on %s refused: '%s' (workers %d, want %d, idle %d)" % [
+						b.kind, crew_why, w0, n, main.sim.colony.idle_count()], "LOW")
+				break
 			await _shot_anomaly("workers", "%s on %s: workers stayed %d (want %d; idle %d)" % [
 				"+" if want_plus else "-", b.kind, w0, n, main.sim.colony.idle_count()], "MED")
 			break
@@ -2131,19 +2216,19 @@ func _tour_road() -> void:
 	await qa.point(sa)
 	await qa.frames(3)
 	var err0: String = main.road_error(first)
-	await qa.drag(sa, main.tile_to_screen(last), MOUSE_BUTTON_RIGHT, 12)
+	await qa.drag(sa, main.tile_to_screen(last), MOUSE_BUTTON_LEFT, 12)
 	await qa.until(func(): return c.roads.size() >= n0 + run.size(), 2.0)
 	var laid := 0
 	for t in run:
 		if c.is_road(int(t.x), int(t.y)):
 			laid += 1
-	await _tres("road", _pf(laid == run.size()), "road tool + right drag %s..%s: all %d tiles paved" % [first, last, run.size()],
+	await _tres("road", _pf(laid == run.size()), "road tool + left drag %s..%s: all %d tiles paved" % [first, last, run.size()],
 		"paved %d (roads %d -> %d, stone+cut %d -> %d, ghost %s, road_error at the start '%s')" % [laid, n0, c.roads.size(), st0,
 		int(c.stock[R.STONE]) + int(c.stock[R.CUT_STONE]), main.ghost_tile, err0], "HIGH")
 	if c.is_road(last.x, last.y):
-		await qa.click(main.tile_to_screen(last))
+		await qa.click(main.tile_to_screen(last), MOUSE_BUTTON_RIGHT)
 		var gone: bool = await qa.until(func(): return not c.is_road(last.x, last.y), 1.5)
-		await _tres("road_remove", _pf(gone), "left click on a road with the road tool takes it up", "road at %s still there: %s" % [last, c.is_road(last.x, last.y)])
+		await _tres("road_remove", _pf(gone), "right click on a road with the road tool takes it up", "road at %s still there: %s" % [last, c.is_road(last.x, last.y)])
 	await qa.tap(KEY_Q)
 	if not await qa.until(func(): return main.build_kind == "", 1.0):
 		_anomaly("hand", "Q did not empty the hand after the road (%s)" % main.build_kind, "MED")
@@ -2274,6 +2359,8 @@ var _s4_retry := 0           # tick of the next try after a failed place / open
 var _s4_fails := 0
 const S4_MAKER := {R.STONE: "quarry", R.CUT_STONE: "mason", R.PLANKS: "sawmill", R.LOGS: "woodcutter", R.CLOTH: "weaver"}
 
+var _mil_last := 0
+
 ## A STATUS line every cfg.status game minutes: time of day, storm, hero, people, food, deaths, creatures, citizens, econ.
 func _status() -> void:
 	var gm: float = qa.game_min()
@@ -2289,6 +2376,10 @@ func _status() -> void:
 	for id in _alive:
 		if not now.has(id):
 			gone += 1
+	# Recruits leave c.agents for the army (ui/army_screen "soldiers still count"): not deaths.
+	var mil_n: int = c.mil.count() if c.get("mil") != null else 0
+	gone = maxi(0, gone - maxi(0, mil_n - _mil_last))
+	_mil_last = mil_n
 	deaths += gone
 	_alive = now
 	var taskless := 0
@@ -2322,6 +2413,35 @@ func _status() -> void:
 	status_rows.append(row)
 	qa.say("STATUS", str(row))
 
+## Lane play-1216: --charter_assist. Once, at that game minute, if no Town Hall stands: unlock Civics (the hall's
+## node) and top the store up to the hall's cost (a citizens world: the public share too). Logged ASSIST.
+func _charter_assist() -> void:
+	var at := float(cfg.charter_assist)
+	if at < 0.0 or s4_force or qa.game_min() < at:
+		return
+	var c = main.sim.colony
+	s4_force = true
+	if Charter.hall(c) != null:
+		return
+	var added := []
+	for n in TechDefs.NODES:
+		if (n.kinds as Array).has("town_hall") and not c.tech.unlocked(String(n.id)):
+			c.tech.done[String(n.id)] = true
+			added.append(String(n.id))
+	var cost: Array = Defs.bdef("town_hall").cost
+	var cz = c.get("cit")
+	var gave := []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))
+		var need: int = int(cost[r]) + 5 - have
+		if int(cost[r]) > 0 and need > 0:
+			c.stock[r] = int(c.stock[r]) + need
+			if cz != null:
+				cz.pub[r] = int(cz.pub[r]) + need
+			gave.append("%s +%d" % [Defs.RES_NAMES[r], need])
+	assists["charter_assist"] = int(assists.get("charter_assist", 0)) + 1
+	qa.say("ASSIST", "charter_assist at %.1f: unlocked %s, gave %s (no Town Hall yet; %d techs)" % [qa.game_min(), added, gave, c.tech.done.size()])
+
 ## Stage 4 by real input: once civics is in and the stage 3 plan is placed, staff makers for the Town Hall's cost,
 ## place it (Build picker), and when it is done open its panel and sign the charter (Sign, then Sign it). Then the
 ## economy window (G) gets a shot. Lane econ-tab-fix: a citizens world signs too (charter-handover); there G opens the
@@ -2335,7 +2455,7 @@ func _stage4() -> void:
 		if not c.tech.kind_unlocked("town_hall"):
 			return
 		for e in S3P.PLAN3:
-			if not p.ids3.has(e[0]) and not got.has("first_parts"):
+			if not p.ids3.has(e[0]) and not got.has("first_parts") and not s4_force:
 				return
 		var cost: Array = Defs.bdef("town_hall").cost
 		var short := {}
@@ -2394,9 +2514,12 @@ func _stage4() -> void:
 		await qa.wait(0.4)
 		await qa.shot("charter_confirm")
 		var yes := qa.node("ConfirmCharter", panel) as Button
+		v2.charter_pre()
 		if yes != null and yes.is_visible_in_tree():
 			await qa.click(yes)
 		var signed: bool = await qa.until(func(): return Charter.chartered(main.sim.colony), 8.0)
+		if signed:
+			await v2.charter_post()
 		await qa.shot("charter_signed")
 		await _tres("charter", "PASS" if signed else "FAIL", "Sign, then Sign it: the colony is chartered",
 			"chartered %s, confirm shown %s" % [signed, yes != null and yes.is_visible_in_tree()], "HIGH")

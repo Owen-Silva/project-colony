@@ -354,6 +354,18 @@ func build_world() -> void:
 
 ## The Build dock's Dock row, a refused click inland (the toast = placement_error), a real click on the shore.
 func case_build() -> void:
+	# lane simp-c item 5: with one dock the Port row says what a second dock is for; Lines/Board wait for it
+	main.select_building(bid_a)
+	await settle()
+	var pr1 = row()
+	if ok("port_row_one_dock", pr1 != null and pr1.is_visible_in_tree(), "no PortRow in dock A's panel"):
+		ok("port_hint_one_dock", pr1.hint.is_visible_in_tree() and pr1.hint.text == pr1.ONE_DOCK_HINT
+			and not pr1.btn_row.visible and not pr1.lines_btn.is_visible_in_tree() and not pr1.board_btn.is_visible_in_tree(),
+			"hint '%s' shown=%s buttons shown=%s" % [pr1.hint.text, pr1.hint.is_visible_in_tree(), pr1.btn_row.visible])
+		fits("port_row_one_dock", pr1)
+		await shot("port_row_one_dock")
+	main.select_building(-1)
+	await settle()
 	look_tile(tile_at(8, 10))
 	main._set_zoom(1.0)
 	await settle()
@@ -441,6 +453,9 @@ func case_lines() -> void:
 	if not ok("port_row_shown", pr != null and pr.is_visible_in_tree(), "no PortRow in dock A's panel"):
 		return
 	ok("port_row_text", pr.info.text == "Dock 1: 0 lines", "'%s'" % pr.info.text)
+	ok("port_buttons_two_docks", pr.lines_btn.is_visible_in_tree() and pr.board_btn.is_visible_in_tree()
+		and not pr.hint.is_visible_in_tree() and pr.lines_btn.tooltip_text == pr.LINES_TIP and pr.board_btn.tooltip_text == pr.BOARD_TIP,
+		"Lines %s Board %s hint %s" % [pr.lines_btn.is_visible_in_tree(), pr.board_btn.is_visible_in_tree(), pr.hint.is_visible_in_tree()])
 	fits("port_row", pr)
 	await shot("port_row")
 	await press_row(pr, pr.lines_btn)
@@ -474,7 +489,7 @@ func case_lines() -> void:
 	var wr = WaterRoute.plan(s.world, pta.berth, ptb.berth, bool(vd.get("deep", false)), int(vd.range))
 	var want_len := Vessel.route_len(wr.result) if int(wr.reason) == 0 else -1
 	var want_eta := want_len * int(vd.tpt)
-	var want := "Route %d tiles. ETA %d ticks a leg (%s)." % [want_len, want_eta, LinesPanel.eta_text(want_eta)]
+	var want := "Route %d tiles, %s each way." % [want_len, LinesPanel.eta_text(want_eta)]
 	ok("preview_is_planner_len_x_tpt", lp.preview.text == want, "screen '%s' want '%s' (planner reason %d)" % [lp.preview.text, want, int(wr.reason)])
 	ok("send_enabled", not lp.send_btn.disabled, "Open line disabled, code %d" % int(lp.code))
 	await shot("lines_preview")
@@ -557,8 +572,42 @@ func case_board() -> void:
 			ok("hero_hidden_sailing", not main.colony_view.hero_node.visible, "hero drawn at the dock while sailing")
 			hud_fits("sailing")
 			await shot("board_sailing")
+			await boat_hover(vid)
 		else:
 			info("the barge did not sail within 4000 ticks (st %d)" % int(s.transport.vessel(vid).get("st", -1)))
+
+## Lane fs-final c: the real pointer over the sailing barge opens its hover card, and the card's time is the sim's
+## own arrival tick in game hours, the lines panel's words (LinesPanel.eta_text), not real minutes and seconds.
+func boat_hover(vid: int) -> void:
+	var layer = null
+	for ch in main.colony_view.get_children():
+		if ch.has_method("hover_text") and ch.has_method("node_of"):
+			layer = ch
+	if not ok("boat_hover_layer", layer != null, "no vessel layer under colony_view"):
+		return
+	# Close the dock panel first: hover cards sit on layer 2, under the HUD (same as border/civ/courier hovers),
+	# so an open panel next to the boat would hide part of the card in the shot.
+	main.select_building(-1)
+	await _frames(2)
+	var keep = main.mouse_override
+	var txt := ""
+	for i in 6:
+		var n: Node2D = layer.node_of(vid)
+		if n == null:
+			break
+		await _mouse_move(layer.get_global_transform_with_canvas() * (n.position + Vector2(0, -6)), false)
+		await _frames(3)
+		txt = String(layer.hover_text())
+		if txt != "":
+			break
+	var v: Dictionary = s.transport.vessel(vid)
+	var want := "Arrives in %s" % LinesPanel.eta_text(int(v.get("t1", 0)) - int(s.tick))
+	var clock := RegEx.create_from_string("[0-9]+m [0-9]{2}s|\\b[0-9]+s\\b").search(txt) != null
+	ok("boat_hover_game_hours", txt.contains(want) and not clock,
+		"card '%s' want '%s' (sim t1 %d tick %d)" % [txt.replace("\n", " | "), want, int(v.get("t1", 0)), int(s.tick)])
+	await shot("boat_hover")
+	main.mouse_override = keep
+	await _mouse_move(keep if keep != null else root.get_visible_rect().size * 0.5, false)
 
 ## The list's Delete button (= Commands.line_del: the line is gone).
 func case_delete() -> void:

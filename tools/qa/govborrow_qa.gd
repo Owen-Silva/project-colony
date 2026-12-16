@@ -21,6 +21,7 @@ const Charter = preload("res://sim/charter.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const News = preload("res://sim/econ/news.gd")
@@ -143,6 +144,8 @@ func press(b) -> String:
 		b.set_pressed_no_signal(not b.button_pressed)
 		b.toggled.emit(b.button_pressed)
 	b.pressed.emit()
+	if b is Button and FireConfirm.armed(b):   # a Fire button asked "Fire all N? Click again": click again
+		b.pressed.emit()
 	return ""
 
 func srect(c: Control) -> Rect2:
@@ -609,7 +612,7 @@ func check_overview(where: String) -> void:
 	var tt := String(tp.pc.tooltip_text)
 	var adv := ""
 	for l in ov.find_children("*", "Label", true, false):
-		if l.is_visible_in_tree() and String(l.text).contains("cash for about"):
+		if l.is_visible_in_tree() and String(l.text).contains("cash for "):
 			adv = String(l.text)
 	# The Advisor's debt line uses the live debt (the daily DEBT_GDP_BP lagged a Pay back: "Debt is 127% of GDP" at 0.00).
 	var dline := ""
@@ -631,7 +634,7 @@ func check_overview(where: String) -> void:
 		var want_t := "lasts about %d days" % n
 		check(tt.contains(want_t), where, "Treasury tooltip runway", "'%s' (sim cash %s / (bal %s / %d))" % [want_t, fmt(tre),
 			fmt(bal), DE.YEAR_DAYS], "'%s'" % _short(tt.get_slice("\n", 0).substr(maxi(0, tt.find("deficit")))))
-		var want_a := "Budget %s a year, cash for about %d days" % [ov.money_short(bal), n]
+		var want_a := "Budget %s a year, cash for %d days" % [ov.money_short(bal), n]
 		if adv == "":
 			row("UNCLEAR", where, "Advisor runway", "'%s'" % want_a, "no Advisor line with a runway shown (2 most urgent lines only)")
 		else:
@@ -826,7 +829,7 @@ func t_deficit_day() -> void:
 	await econ_page("levers")
 	var pg = lev()
 	var st = fnd(pg, "Step_inc_all")
-	var ap = fnd(pg, "Apply_inc_all")
+	var ap = fnd(pg, "TaxApply")   # simp-c item 3: the Tax rates card's one Apply
 	var presses := 0
 	if st != null:
 		for k in 80:

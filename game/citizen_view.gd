@@ -63,7 +63,10 @@ const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip h
 # nudged aside (a thin leader back to the site), never on the HUD or another tag. The first TAG_WORDS_MAX keep their
 # words; the rest (or any with no room for words) shrink to a crest chip "[crest] n"; no room at all = not drawn
 # this frame (hovering the site still reads the plan). Sites off screen or under the HUD carry no tag.
-const TAG_WORDS_MAX := 6
+# simp-b (simplicity review item 13, "plan tooltips pile over the map"): no words on the map at rest, every plan
+# site carries only its crest chip; the words ("Family 6 plans a shelter", why, where) show when the cursor rests
+# on the site for HOVER_S (hover_at's site tooltip).
+const TAG_WORDS_MAX := 0
 const TAG_SHOWN_MAX := 16        # tags considered per layout (nearest the centre): bounds the per-redraw cost
 const TAG_EDGE := 4.0            # art px kept clear of the screen edge
 const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
@@ -678,7 +681,7 @@ func _tag_wp_boxes(view: Vector2) -> Array:
 	var fs := PixelFont.size_for(GameTheme.ui_scale, 1)
 	var font := PixelFont.get_font_outlined()
 	var ps := WaypointMarkers.pin_scale()
-	var ht: Vector2 = main.render_px / float(Defs.TILE_PX)
+	var ht: Vector2 = WaypointMarkers.view_px(main) / float(Defs.TILE_PX)   # lane fs-int (e): the camera, as the markers
 	var ppt := float(Defs.TILE_PX) * float(main.zoom)
 	var mid := view * 0.5
 	for wp in ex.waypoints:

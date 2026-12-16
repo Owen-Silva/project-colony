@@ -22,11 +22,17 @@ extends CanvasLayer
 ## Layer 7: over the clock HUD (6), under the toasts and menus (10), so a toast is
 ## never covered. Hidden under every modal (main._modal()), the title screen and after a lost game.
 ## Attached by game/alerts.gd (the done-alerts view, which also raises the "Goal complete" toast and chime).
+## Lane simp-b (simplicity review item 4): after the charter, a "Your first steps" card heads the column (set a tax
+## rate, hire a works crew, open the market), each step ticked from the sim's own state (first_steps), never a
+## command of its own; it stays up to FIRST_DAYS economy days, its x hides it, and once every step is ticked it shows
+## "done" for first_done_s and goes.
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Goals = preload("res://sim/goals.gd")
 const Commands = preload("res://sim/commands.gd")
 const MeView = preload("res://game/me_view.gd")
+const Charter = preload("res://sim/charter.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 
 const REFRESH_S := 0.25
 const CARD_TEXT_W := 150.0                   # art px: the wrap width of a card's lines
@@ -36,6 +42,11 @@ const DESC_COL := Color(0.20, 0.16, 0.20, 0.85)
 const HOLD_S := 2.0                          # after a click, wait this long for the command to land
 const DESC_GAP := 5.0                        # art px between a card's description and its steps line
 const HEAD_PAD := 0.45                       # the "Choose a goal" header keeps this share of the panel's top/bottom pad
+const FIRST_TITLE := "Your first steps"
+const FIRST_DAYS := 30                       # economy days after the charter the first-steps card may stay up
+const FIRST_TAX := "Set a tax rate: %s, Taxes & levers"
+const FIRST_CREW := "Hire a works crew: Government (G), Works crew"
+const FIRST_MARKET := "Open the market: the first goods sold for %s"
 
 var main                                     # game/main.gd (sim, me, hud_survival, hud_colony, _modal)
 var root: Control
@@ -55,6 +66,15 @@ var _hold := 0.0
 var _hold_sig := ""
 var _open_views := 0
 var _collapsed := false
+var first_rows: Array = []                   # simp-b: the first-steps card's [text, done] rows while it shows
+var first_hidden := false                    # its x was pressed (this game)
+var first_done_s := 4.0                      # how long the all-ticked card stays before it goes
+var _first_sim = null                        # the sim the memo below belongs to (a new or loaded game starts over)
+var _first_done := {}                        # step index -> true once seen done (a ticked step stays ticked)
+var _first_open := false                     # a step was seen unticked (an old town loaded all done never shows it)
+var _first_all_ms := -1                      # when every step was first seen ticked
+var _first_over := false
+var _first_only := false                     # no room for the first steps and the goals: the first steps show alone
 
 static func attach(m: Node) -> CanvasLayer:
 	var g: CanvasLayer = load("res://ui/goal_cards.gd").new()
@@ -123,6 +143,9 @@ func _hidden_now() -> bool:
 		return true
 	if main.has_method("_modal") and main._modal():
 		return true
+	var hud = main.get("hud")
+	if hud != null and is_instance_valid(hud) and hud.has_method("colour_card_up") and hud.colour_card_up():
+		return true                              # simp-a 7: the "You are Ana, blue" card first, then the goals
 	return bool(_player().defeated)
 
 ## Separate bits catch a switch between tools or a building panel opening over Build.
@@ -170,6 +193,16 @@ func refresh() -> void:
 	if mode == "check":
 		for row: Array in g.checklist(c):      # one pass over the buildings (sim/goals.gd count_kinds)
 			sig += "|%d%d/%d" % [int(row[0]), int(row[1]), int(row[2])]
+	first_rows = _first_rows(c) if mode != "panel" else []
+	if first_rows.is_empty():
+		_first_only = false
+	else:
+		if mode == "" or _first_only:
+			mode = "first"                       # (with too little room for both, the goals wait under them)
+			offered = []
+		sig += "|first"
+		for r: Array in first_rows:
+			sig += "1" if bool(r[1]) else "0"
 	if _hold > 0.0 and sig == _hold_sig:
 		_show("")                                # the click's command has not landed yet
 		return
@@ -233,6 +266,8 @@ func _build(mode: String, g, c) -> void:
 		col.remove_child(ch)
 		ch.queue_free()
 	GameTheme.set_sep(col, int(GAP))
+	if not first_rows.is_empty():
+		_build_first(first_rows)
 	match mode:
 		"strip", "panel": _build_strip(c)
 		"check": _build_check(g, c)
@@ -329,6 +364,109 @@ func _build_check(g, c) -> void:
 		elif i == nxt:
 			l.add_theme_color_override("font_color", NEXT_COL)
 	col.add_child(pan)
+
+# ---- simp-b: the first steps after the charter ----
+
+## The steps after the charter as [text, done] rows from the colony's own state; [] before the charter and from
+## FIRST_DAYS economy days on. Tax: any tax rate changed since the charter (government tax_q, or a rate off its
+## start). Crew: someone on the works crew (citizens worlds only; other worlds have no crew). Market: goods sold
+## for the town's money (today, yesterday or the sales average): the currency at work.
+static func first_steps(c) -> Array:
+	if c == null or not Charter.chartered(c):
+		return []
+	var e = c.econ
+	if int(e.h) / DE.HOURS_PER_DAY >= FIRST_DAYS:
+		return []
+	var cit: bool = Charter.citizens_world(c)
+	var gov = e.gov
+	var tax := int(gov.tax_q) >= 0
+	for i in mini(gov.tax.size(), DE.TAX_START_BP.size()):
+		tax = tax or int(gov.tax[i]) != int(DE.TAX_START_BP[i])
+	for i in mini(gov.tax_cls.size(), DE.TAX_INCOME_CLS_START_BP.size()):
+		tax = tax or int(gov.tax_cls[i]) != int(DE.TAX_INCOME_CLS_START_BP[i])
+	var sold := false
+	var m = e.market
+	for a in [m.sold_d, m.sold_pd, m.sales_ema]:
+		for v in a:
+			sold = sold or int(v) > 0
+	var rows: Array = [[FIRST_TAX % ("Economy (Y)" if cit else "Economy menu (G)"), tax]]
+	if cit:
+		rows.append([FIRST_CREW, c.cit.crew_ids().size() > 0])
+	rows.append([FIRST_MARKET % Charter.currency_name(c), sold])
+	return rows
+
+## first_steps with the memo: a ticked step stays ticked; all ticked shows first_done_s then the card goes for good.
+func _first_rows(c) -> Array:
+	if main.sim != _first_sim:
+		_first_sim = main.sim
+		_first_done = {}
+		_first_open = false
+		_first_all_ms = -1
+		_first_over = false
+		first_hidden = false
+	if _first_over or first_hidden:
+		return []
+	var rows := first_steps(c)
+	var all := not rows.is_empty()
+	for i in rows.size():
+		if bool(rows[i][1]):
+			_first_done[i] = true
+		rows[i][1] = _first_done.has(i)
+		all = all and bool(rows[i][1])
+	if rows.is_empty():
+		return []
+	if not all:
+		_first_open = true
+		_first_all_ms = -1
+		return rows
+	if not _first_open:
+		_first_over = true                       # loaded or found already done: nothing to tell
+		return []
+	if _first_all_ms < 0:
+		_first_all_ms = Time.get_ticks_msec()  # the all-ticked card shows at least once
+		return rows
+	if Time.get_ticks_msec() - _first_all_ms >= int(first_done_s * 1000.0):
+		_first_over = true
+		return []
+	return rows
+
+func hide_first() -> void:
+	first_hidden = true
+	_sig = ""
+	refresh()
+
+func _build_first(rows: Array) -> void:
+	var pan := _panel()
+	pan.name = "FirstSteps"
+	col.add_child(pan)                           # in the tree first: _wrap measures with the theme's pixel font
+	var v := VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_sep(v, 0)
+	pan.add_child(v)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(hb)
+	var nxt := -1
+	for i in rows.size():
+		if not bool(rows[i][1]):
+			nxt = i
+			break
+	var t := _label(hb, FIRST_TITLE + (": done" if nxt < 0 else ""))
+	t.name = "FirstTitle"
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var x := _button("x", "Hide these steps (they tick off by themselves as you go)", hide_first)
+	x.name = "FirstHide"
+	hb.add_child(x)
+	for i in rows.size():
+		var met := bool(rows[i][1])
+		var l := _label(v, "")
+		l.name = "First%d" % i
+		l.text = _wrap(l, ("[x] " if met else ("> " if i == nxt else "[ ] ")) + String(rows[i][0]), GameTheme.px(CARD_TEXT_W))
+		if met:
+			l.modulate = Color(1, 1, 1, 0.55)
+		elif i == nxt:
+			l.add_theme_color_override("font_color", NEXT_COL)
 
 ## A panel with less top/bottom padding (the "Choose a goal" header: one line, no tall empty middle). In the tree
 ## first, so the theme's stylebox is the one copied.
@@ -430,6 +568,11 @@ func _place() -> void:
 		if fr.x + _full_size.y <= fr.y:
 			form = ""
 			_sig = ""
+	if top + sz.y > bottom and not first_rows.is_empty() and shown != "first" and not _first_only:
+		_first_only = true                       # simp-b: the first steps alone, rather than the column hidden
+		_sig = ""
+		refresh()
+		return
 	if top + sz.y > bottom:
 		# No room now (the Controls card is up on a small screen): a waiting strip shows the small "Goals" button
 		# in its place; anything else waits hidden.

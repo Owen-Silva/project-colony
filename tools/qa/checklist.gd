@@ -1522,7 +1522,7 @@ func _sandbox_build() -> void:
 			locked.append(id)
 	check("E", "sandbox Build picker: nothing locked", "open, 0 locked of all tiles", "open %s, %d locked of %d %s" % [ok, locked.size(), n,
 		str(locked)], ok and n > 0 and locked.is_empty(), await _shot("sb_picker"))
-	# Instant build: a 1x1 / small building placed by the picker + ghost + right click is finished at once.
+	# Instant build: a 1x1 / small building placed by the picker + ghost + left click is finished at once.
 	var kind := ""
 	for k in ["campfire", "well", "house"]:
 		if main.inventory.tiles.has(k):
@@ -1539,7 +1539,7 @@ func _sandbox_build() -> void:
 	check("click", "sandbox picker click holds %s" % kind, "build_kind %s" % kind, "'%s'" % main.build_kind, ok)
 	var target = _free_spot(kind)          # (after the picker closed: it covers the middle of the screen)
 	if target == null:
-		check("right click", "instant build spot", "a free %s spot 2-6 tiles from the hero, on screen" % kind, "none", false,
+		check("left click", "instant build spot", "a free %s spot 2-6 tiles from the hero, on screen" % kind, "none", false,
 			await _shot("sb_no_spot"))
 		await qa.esc_clear()
 		await qa.tap(KEY_Q)
@@ -1553,7 +1553,7 @@ func _sandbox_build() -> void:
 		if main.ghost_tile == target:
 			break
 		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, main.ghost_tile.x), target.y - main.ghost_tile.y)) * px
-	await qa.click(pos, MOUSE_BUTTON_RIGHT)
+	await qa.click(pos)   # simp-b: one place rule (simp-a item 1), left click places
 	var placed := func():
 		for pb in main.sim.colony.buildings:
 			if String(pb.kind) == kind and int(pb.x) == target.x and int(pb.y) == target.y:
@@ -1561,7 +1561,7 @@ func _sandbox_build() -> void:
 		return null
 	await _until(func(): return placed.call() != null, 2.0)
 	var b = placed.call()
-	check("right click", "instant build: the placed %s is finished at once" % kind, "a done %s at %s" % [kind, target],
+	check("left click", "instant build: the placed %s is finished at once" % kind, "a done %s at %s" % [kind, target],
 		("done %s" % b.done) if b != null else "nothing placed (ghost %s ok %s err '%s')" % [main.ghost_tile, main.ghost_ok,
 		main.sim.placement_error(kind, target.x, target.y)], b != null and bool(b.done), await _shot("sb_instant"))
 	await qa.tap(KEY_Q)
@@ -1720,7 +1720,7 @@ func _free_spot_r(kind: String, rmin: int, rmax: int):
 				return t
 	return null
 
-## A right-hold walk for `kind` over fresh ground: [start, dir, step_tiles, free_spots] or null. The walk is 8 pointer
+## A left-hold walk for `kind` over fresh ground: [start, dir, step_tiles, free_spots] or null. The walk is 8 pointer
 ## steps of step_tiles from start's ghost point along dir; picks the start 2-6 tiles from the hero and the direction
 ## whose walk crosses the most free spots (>= 3 needed) that are in place reach, on screen and clear of the HUD.
 func _hold_path(kind: String):
@@ -1816,8 +1816,8 @@ func _locked_tiles() -> void:
 		break
 	await qa.esc_clear()
 
-# Left hold: break a gatherable tile in reach; attack a creature. Right hold: place the building in hand
-# (holding keeps placing); left hold on a site takes it down (cancel). Right click the storage = storage
+# Left hold: break a gatherable tile in reach; attack a creature. With a building in hand, left hold places it
+# (holding keeps placing; simp-a item 1); empty-handed, left hold on a site takes it down (cancel). Right click the storage = storage
 # screen; Deposit all empties the pack.
 func _mouse_actions() -> void:
 	await _unpause()
@@ -1905,7 +1905,7 @@ func _mouse_actions() -> void:
 			"grazer %d hp %s, left_mode at the press '%s' (%d press(es)), held target %d, hero moved %d tile(s)" % [cid,
 				str(c3.hp) if c3 != null else "dead/gone", mode0, tries, cid_held, chased], hit,
 			await _shot("attack"))
-	# Right click places the building in hand; right hold + move keeps placing; left hold on a site cancels it.
+	# Left click places the building in hand; left hold + move keeps placing; Q, then left hold on a site cancels it.
 	await _setup_cmd("/give logs 200")
 	await _setup_cmd("/give stone 200")
 	var kind := ""
@@ -1922,24 +1922,24 @@ func _mouse_actions() -> void:
 		return
 	var spot = _free_spot_r(kind, 2, maxi(2, reach - 1))
 	if spot == null:
-		check("right click", "a free %s spot in reach" % kind, "spot 2-%d tiles from the hero" % (reach - 1), "none", false, await _shot("place_no_spot"))
+		check("left click", "a free %s spot in reach" % kind, "spot 2-%d tiles from the hero" % (reach - 1), "none", false, await _shot("place_no_spot"))
 		await qa.tap(KEY_Q)
 		return
 	var n0: int = s.colony.buildings.size()
 	var pos2: Vector2 = await _aim_ghost(kind, spot)
-	await qa.click(pos2, MOUSE_BUTTON_RIGHT)
+	await qa.click(pos2)
 	await _until(func(): return _building_at_xy(kind, spot) != null, 2.0)
 	var site = _building_at_xy(kind, spot)
-	check("right click", "right click places the %s in hand (a site)" % kind, "a %s at %s" % [kind, spot],
+	check("left click", "left click places the %s in hand (a site)" % kind, "a %s at %s" % [kind, spot],
 		("placed, done %s" % site.done) if site != null else "nothing (ghost %s ok %s err '%s')" % [main.ghost_tile, main.ghost_ok,
 		s.placement_error(kind, spot.x, spot.y)], site != null, await _shot("place_click"))
-	# Right hold + move across fresh ground.
+	# Left hold + move across fresh ground.
 	# Setup (r5 1920: the hero stood on a thin shore, the fixed walk to the right ran into water after one site):
 	# start where the walk crosses >= 3 free, in-reach, on-screen spots, in whichever of the 4 directions has them.
 	var px: float = Defs.TILE_PX * float(main.zoom)
 	var path = _hold_path(kind)
 	if path == null:
-		check("right hold", "fresh ground for a right-hold walk", ">= 3 free %s spots in a row in reach" % kind, "none",
+		check("left hold", "fresh ground for a left-hold walk", ">= 3 free %s spots in a row in reach" % kind, "none",
 			false, await _shot("place_hold_no_path"))
 	else:
 		var start: Vector2i = path[0]
@@ -1947,13 +1947,13 @@ func _mouse_actions() -> void:
 		var step: float = path[2]
 		var a: Vector2 = await _aim_ghost(kind, start)
 		var n1: int = s.colony.buildings.size()
-		await qa.press(a, MOUSE_BUTTON_RIGHT)
+		await qa.press(a)
 		for i in range(1, 9):
 			await qa.point(a + Vector2(dir) * (i * step * px))
 			await qa.frames(3)
-		await qa.release(MOUSE_BUTTON_RIGHT)
+		await qa.release()
 		await qa.frames(3)
-		check("right hold", "holding right while moving keeps placing on fresh ground", ">= 2 new %s sites" % kind,
+		check("left hold", "holding left while moving keeps placing on fresh ground", ">= 2 new %s sites" % kind,
 			"%d new (walk from %s dir %s, %d free spots on it)" % [s.colony.buildings.size() - n1, start, dir, path[3]],
 			s.colony.buildings.size() - n1 >= 2, await _shot("place_hold"))
 	await qa.tap(KEY_Q)
@@ -3085,7 +3085,7 @@ func _sandbox_panels() -> void:
 		var spot = _free_spot_r(kind, 2, 4)
 		if spot != null:
 			var pos: Vector2 = await _aim_ghost(kind, spot)
-			await qa.click(pos, MOUSE_BUTTON_RIGHT)
+			await qa.click(pos)   # simp-b: left click places
 			await _until(func(): return _building_at_xy(kind, spot) != null, 2.0)
 		await qa.tap(KEY_Q)
 		var b = _building_at_xy(kind, spot) if spot != null else null
@@ -3192,9 +3192,9 @@ func _econ_tabs() -> void:
 		skip("click", "economy lever reaches the sim", "levers page running", "Taxes & levers says Not running yet")
 	else:
 		var step := qa.node("Step_sales", es.panel) as Control
-		var ap := qa.node("Apply_sales", es.panel) as Button
+		var ap := qa.node("TaxApply", es.panel) as Button   # simp-c item 3: one Apply on the Tax rates card
 		if step == null or ap == null:
-			check("click", "Taxes & levers: sales tax row", "Step_sales + Apply_sales", "step %s apply %s" % [step != null, ap != null], false)
+			check("click", "Taxes & levers: sales tax row", "Step_sales + TaxApply", "step %s apply %s" % [step != null, ap != null], false)
 		else:
 			var v0: int = int(((es._snap.get("gov", {}) as Dictionary).get("tax", {}) as Dictionary).get("sales", -1))
 			var plus := qa.node("Plus", step) as Button

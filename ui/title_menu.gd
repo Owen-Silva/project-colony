@@ -1308,7 +1308,7 @@ var _pvp_toggle: Button                # v021-mp-menu: ONE PvP toggle ("PvP: On"
 var _stop_btn: Button                  # v021-mp-menu: Stop server (shown when the selected world runs as a server)
 var _running := {}                     # v021-mp-menu: id -> its live server lock ({pid, port, kind, ...})
 var _banner: Label                     # v021-mp-menu: the reason banner at the top of the page ("" = hidden)
-var _claim_toggle: Button              # v021-mp-menu: "Moving to a new PC?" shows / hides the claim code
+var _claim_toggle: Button              # v021-mp-menu: "Moving to a new PC, or adding one?" shows / hides the claim code
 var _claim_box: VBoxContainer
 var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
 var _join_label: Label                 # the hint line: the hint or Connecting... (why it failed: _banner)
@@ -1363,7 +1363,7 @@ func _page_multiplayer() -> Control:
 	_join_label.name = "JoinHint"
 	_join_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_join_label.modulate = Color(1, 0.88, 0.7)
-	_claim_toggle = _button(jl, "Moving to a new PC?", toggle_claim)
+	_claim_toggle = _button(jl, "Moving to a new PC, or adding one?", toggle_claim)
 	_claim_toggle.name = "ClaimToggle"
 	_claim_toggle.custom_minimum_size = Vector2(0, 32)
 	_claim_toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -1574,7 +1574,7 @@ func _fit_rejoin(b: Button) -> void:
 	var full := rejoin_text(e)
 	b.tooltip_text = full if b.text != full else ""
 
-## "Moving to a new PC?": show / hide the claim code box (a code typed in it stays until it is used).
+## "Moving to a new PC, or adding one?": show / hide the claim code box (a code typed in it stays until it is used).
 func toggle_claim() -> void:
 	_claim_box.visible = not _claim_box.visible
 	if _claim_box.visible:

@@ -146,8 +146,12 @@ var _left_mode := ""          # "", "gather", "attack" (a creature), "swing" (ne
 var _left_dig := false        # lane v021-qol2: the gather press began on a stump (holding on digs stumps; else it never does)
 var _decon_id := 0
 var decon_t := 0.0            # seconds held on the building being taken down
-var _right_held := false
+var _place_held := false   # simp-a: left held with a building in hand (drag keeps placing)
 var _last_place := Vector2i(-1000000000, 0)
+## Lane fs-int (b): the footprint and kind just placed. While the ghost stays on it, the sim's "overlaps a building" for
+## that very building is not an error: the ghost hides and the tip says "Placed". Cleared once the ghost reaches a new tile.
+var _placed_tile := Vector2i(-1000000000, 0)
+var _placed_kind := ""
 var hud_hidden := false
 var screenshot_dir := "user://screenshots/"
 var shots_requested := 0
@@ -369,6 +373,7 @@ func _ready() -> void:
 	hud_colony.workers_delta.connect(_on_workers_delta)
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
+	hud_colony.place_pressed.connect(_on_panel_place)   # lane simp-a: the red line's "Place dock"
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
@@ -925,8 +930,6 @@ func _input(e: InputEvent) -> void:
 	elif e is InputEventMouseButton and not e.pressed:
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			_left_released()
-		elif e.button_index == MOUSE_BUTTON_RIGHT:
-			_right_held = false
 	# v021-check: Esc with a tooltip showing over the storage screen. Godot's GUI pass hides the tooltip and eats the
 	# key, so _unhandled_input never saw it and "Esc to close" took two presses. Drop the tooltip and run the normal
 	# Esc here, before the GUI pass (same order as _screen_key: escape() decides what closes).
@@ -941,7 +944,6 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_held.clear()
 		_left_released()
-		_right_held = false
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not my_defeated():
 		autosave()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -971,7 +973,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if build_mode != null and build_mode.handle_input(e):   # lane buildmode: place / pan / zoom while on
 		get_viewport().set_input_as_handled()
 		return
-	if selection != null and selection.handle_input(e):   # lane orders: select / order (false = as before)
+	if selection != null and not _hand_click(e) and selection.handle_input(e):   # lane orders: select / order (false = as before)
 		get_viewport().set_input_as_handled()
 		return
 	if e is InputEventMouseButton and e.pressed:
@@ -990,8 +992,11 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_LEFT:
 			_left_released()
-		elif e.button_index == MOUSE_BUTTON_RIGHT:
-			_right_held = false
+
+## simp-a: a left press with a building in hand places it, so the colonist picker / box select never takes it.
+func _hand_click(e: InputEvent) -> bool:
+	return build_kind != "" and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT \
+			and not (e.shift_pressed or _key(KEY_SHIFT))
 
 ## Keyboard (pressed, not echo). Returns true if it was used.
 func _screen_key(e: InputEventKey) -> bool:
@@ -1125,6 +1130,10 @@ func escape() -> void:
 		pass
 	elif build_mode != null and build_mode.escape():   # lane buildmode: drag > hand > leave
 		pass
+	elif selection != null and selection.close_menu():   # an open area menu shuts before the hand drops
+		pass
+	elif build_kind != "":   # simp-a one place rule: Esc drops the building in hand (to the off-hand), as right-click does
+		stow_hand()
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
 		pass
 	elif hud_survival.close_help():   # helpfix: the controls card closes before the pause menu opens
@@ -1147,7 +1156,6 @@ func close_menu() -> void:
 
 func _release_hands() -> void:
 	_left_released()
-	_right_held = false
 
 ## Pause state after any still-queued pause commands land (so double-taps toggle correctly).
 func _pause_target() -> bool:
@@ -1286,7 +1294,7 @@ func _more_action(a: String) -> void:
 
 ## Hold `kind` ("" = empty hand). Lane qol (off-hand, Minecraft-like): remember = a pick (Build picker, a new
 ## building): the building held before goes to the one off-hand slot (`recent`); the wheel / F / a click on the slot
-## swap hand and off-hand instead (swap_hand). Holding a building leaves command mode (lane orders: right-click places).
+## swap hand and off-hand instead (swap_hand). Holding a building leaves command mode (lane orders; simp-a: left-click places).
 ## lv (v0.2.4 wire): the level to hold it at (the Build dock's level strip); -1 = the kind's base, -2 = the level last
 ## picked for that kind (its base when none). Normalised by Levels.place_as (house L2 = the Stone house, no "lv").
 func set_hand(kind: String, remember := true, lv := -2) -> void:
@@ -1982,8 +1990,9 @@ func close_map() -> void:
 	_map_pressing = false
 	_map_dragging = false
 
-## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) opens a building,
-## right click places the building in hand anywhere in the build zone.
+## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) places the building in hand anywhere
+## in the build zone, or (empty hand) opens a building. Right click drops the building in hand; with an empty hand
+## it edits the waypoint under the cursor or pins a new one (simp-a: one place rule, left places, right cancels).
 func _map_input(e: InputEvent) -> void:
 	if army_overlay != null and army_overlay.map_input(e):   # army-ui
 		return
@@ -2002,15 +2011,18 @@ func _map_input(e: InputEvent) -> void:
 				_map_press = e.position
 			else:
 				if _map_pressing and not _map_dragging:
-					_map_click(e.position)
+					if build_kind != "":
+						_update_ghost_at(e.position)
+						try_place()
+					else:
+						_map_click(e.position)
 				_map_pressing = false
 				_map_dragging = false
 		elif e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
-			if _wp_edit_at(e.position):   # mapfog: a waypoint under the cursor = edit it
+			if build_kind != "":
+				stow_hand()               # simp-a: right drops the building in hand (F / the wheel brings it back)
+			elif _wp_edit_at(e.position):   # mapfog: a waypoint under the cursor = edit it
 				pass
-			elif build_kind != "":
-				_update_ghost_at(e.position)
-				try_place()
 			else:
 				deselect()
 				_wp_map_new(e.position)   # mapfog
@@ -2212,6 +2224,10 @@ func _left_press(sp: Vector2) -> void:
 		if c != null:
 			colony_view.hero_face = Vector2(Defs.wrap_delta_sub(c.x, MeView.hero_x(sim, me)), c.y - MeView.hero_y(sim, me)).normalized()
 		return
+	if build_kind != "":   # simp-a: one place rule. A building in hand: left places it (hold = keep placing), never gathers
+		_left_mode = ""
+		_place_press(sp)
+		return
 	var under := building_under(sp)              # v0.2.4 wire: a tower drawn over this point counts
 	var t: Vector2i = under[1]
 	var bid: int = under[0]
@@ -2224,11 +2240,6 @@ func _left_press(sp: Vector2) -> void:
 			_left_mode = "decon"
 			_decon_id = bid
 		return
-	if build_kind == Contract.ROAD and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
-		_enq(Commands.road_remove(sim.tick, t.x, t.y))   # road tool: left on a road takes it up (refund)
-		ui_sound("ui_cancel")
-		_left_mode = ""
-		return
 	if my_hero_step(t, true) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
 		# lane v021-qol2: only a press on a bare stump (nothing else to do there) digs stumps for this hold
@@ -2236,6 +2247,7 @@ func _left_press(sp: Vector2) -> void:
 
 func _left_released() -> void:
 	_left_held = false
+	_place_held = false
 	_left_mode = ""
 	_decon_id = 0
 	decon_t = 0.0
@@ -2265,23 +2277,35 @@ func _update_left(delta: float) -> void:
 		decon_t = 0.0
 		_decon_id = 0
 
+## simp-a: one place rule. Right with a building in hand drops it (to the off-hand: F / the wheel brings it back);
+## the road tool on a road takes that road up instead (refund). Empty hand: right opens a building, else deselects.
 func _right_press(sp: Vector2) -> void:
-	_right_held = true
+	var t := screen_to_tile(sp)
+	if build_kind != "":
+		if build_kind == Contract.ROAD and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
+			_enq(Commands.road_remove(sim.tick, t.x, t.y))
+			ui_sound("ui_cancel")
+		else:
+			stow_hand()
+		return
 	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
 	var bid: int = under[0]
-	var t: Vector2i = screen_to_tile(sp) if bid == 0 else under[1]
+	if bid != 0:
+		t = under[1]
 	if bid != 0 and _dist(t) <= PLACE_REACH:
 		use_building(bid)
-		_right_held = false
-		return
-	if build_kind != "":
-		_update_ghost_at(sp)
-		if _dist(t) <= PLACE_REACH:
-			try_place()
-		elif build_kind == Contract.ROAD:
-			_last_place = t                 # nothing laid out of reach; a drag paves from here
 		return
 	deselect()
+
+## Left press with a building in hand: place it here (in reach); holding keeps placing (_hold_place).
+func _place_press(sp: Vector2) -> void:
+	_place_held = true
+	var t := screen_to_tile(sp)
+	_update_ghost_at(sp)
+	if _dist(t) <= PLACE_REACH:
+		try_place()
+	elif build_kind == Contract.ROAD:
+		_last_place = t                 # nothing laid out of reach; a drag paves from here
 
 ## Right click on a building: storage/crate opens the storage screen, anything else its panel.
 func use_building(id: int) -> void:
@@ -2290,9 +2314,9 @@ func use_building(id: int) -> void:
 	else:
 		select_building(id)
 
-## Holding right keeps placing as the cursor moves to fresh, valid ground.
+## Holding left (building in hand) keeps placing as the cursor moves to fresh, valid ground.
 func _hold_place() -> void:
-	if not _right_held or build_kind == "" or map_view.visible or _modal():
+	if not _place_held or build_kind == "" or map_view.visible or _modal():
 		return
 	if build_kind == Contract.ROAD:
 		_hold_road()
@@ -2338,6 +2362,8 @@ func try_place() -> bool:
 		return false
 	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y, build_lv))   # lv -1 = no "lv" key (as before)
 	_last_place = ghost_tile
+	_placed_tile = ghost_tile
+	_placed_kind = build_kind
 	ui_sound("ui_place")
 	return true
 
@@ -2391,6 +2417,14 @@ func _update_ghost_at(mp: Vector2) -> void:
 	if map_view.visible and err == "" and not map_view.can_place():
 		err = "zoom the map in to place"
 	ghost_ok = err == ""
+	if _placed_kind != "" and (_placed_kind != build_kind or ghost_tile != _placed_tile):
+		_placed_kind = ""                # the mouse reached a new tile: errors count again
+	elif _placed_kind != "" and err != "":
+		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
+		map_view.ghost = []
+		colony_view.ghost_kind = ""
+		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true)
+		return
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
 	colony_view.ghost_kind = build_kind
@@ -2439,7 +2473,7 @@ func _lay_road(t: Vector2i, loud: bool) -> bool:
 	ui_sound("ui_road")
 	return true
 
-## Holding right paves each new tile the cursor reaches (a fast drag fills the tiles it skipped).
+## Holding left paves each new tile the cursor reaches (a fast drag fills the tiles it skipped).
 func _hold_road() -> void:
 	if _road_ghost == null or not _road_ghost.visible or ghost_tile == _last_place:
 		return
@@ -2535,6 +2569,11 @@ func select_building(id: int) -> void:
 	selected_id = id
 	colony_view.selected_id = id
 	hud_colony.show_building(sim, id)
+
+## Lane simp-a: a panel's next-step button ("Place dock") closes the panel and puts that kind in the hand.
+func _on_panel_place(kind: String) -> void:
+	deselect()
+	set_hand(kind)
 
 func deselect() -> void:
 	selected_id = 0
@@ -3306,6 +3345,7 @@ func _army_ui_init() -> void:
 	squad_chips.look_at.connect(_army_ui_look)
 	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
 	squad_chips.above.append(hud_colony.pack_box)
+	squad_chips.name_line = hud_colony.menu_bar.item_name   # fs-int (c): never over the hand's name line
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card

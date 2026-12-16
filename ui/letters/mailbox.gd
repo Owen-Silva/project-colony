@@ -210,12 +210,26 @@ func _inbox_card(l: Dictionary) -> void:
 	rb.disabled = not (from in LettersView.recipients(sim, me))
 	rb.pressed.connect(func(): reply.emit(from))
 
+## Lane fs-int (item i): a foot letter on the road says a colonist carries it and the real road time of its path
+## (the sim's own courier, leg 0); anything else keeps state_text.
+func _sent_state(l: Dictionary) -> String:
+	var base := LettersView.state_text(l)
+	if String(l.get("state", "")) != "road" or int(l.get("mode", 0)) != 0:
+		return base
+	var lt = LettersView.letters_of(sim)
+	if lt == null:
+		return base
+	for c in lt.couriers:
+		if int(c.letter) == int(l.id) and int(c.leg) == 0:
+			return LettersView.road_state_text(LettersView.path_secs(c.path, c.get("wet", PackedByteArray())))
+	return base
+
 func _sent_card(l: Dictionary) -> void:
 	var card := EUI.card(list)
 	card.get_parent().name = "Letter_%d" % int(l.id)
 	var to := int(l.to)
 	var h := _head(card, to, "To")
-	var st := EUI.label(h, LettersView.state_text(l))
+	var st := EUI.label(h, _sent_state(l))
 	st.name = "State"
 	match String(l.state):
 		"delivered":

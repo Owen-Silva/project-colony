@@ -302,7 +302,7 @@ func test_overview_numbers(t) -> void:
 	var ov = Overview.new()
 	ov.open(s)
 	t.check(ov.is_open(), "overview opens")
-	t.check(ov.values["Colonists"].text == str(s.colony.population()), "colonists: %s" % ov.values["Colonists"].text)
+	t.check(ov.values["People"].text == str(s.colony.population()), "colonists: %s" % ov.values["People"].text)
 	t.check(ov.values["Stored"].text == "%d / %d" % [s.colony.stock_total(), s.colony.capacity()], "stored vs capacity")
 	t.check(ov.values["Difficulty"].text == "Chill", "difficulty: %s" % ov.values["Difficulty"].text)
 	var counts: Dictionary = Overview.building_counts(s.colony)

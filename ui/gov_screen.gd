@@ -32,9 +32,14 @@ const Orders = preload("res://sim/orders.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
+const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 
 const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
 	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
+## Lane simp-a (review item 5): these tabs show once they have something in them (tab_has_content); until then the
+## shown tab before them ends with "<Tab> opens <when>." (a LaterTabs note). The rest always show.
+const LATER_TABS := {"priorities": "once you place a public building", "bounties": "once families live in the colony",
+	"stock": "once families live in the colony"}
 const PANEL_ART := Vector2(600, 284)
 const PAGE_ART := Vector2(584, 214)
 const NAME_W := 70                 # art px of a law's name column
@@ -82,6 +87,7 @@ var tab_buttons := {}
 var pages := {}                    # tab id -> VBoxContainer
 var status_label: Label
 var current := "laws"
+var later_notes := {}              # lane simp-a: page id -> its LaterTabs note (made the first time it has a line)
 var polls := 0                     # refreshes while open (tests: 0 while closed)
 var sent: Array = []               # commands emitted (tests read it; capped)
 # Laws
@@ -231,6 +237,11 @@ func open(_unused = null) -> void:
 	_sig.clear()
 	set_process(true)
 	clear_stale_status()
+	var s = _sim()
+	if UiApi.on(s):
+		update_tabs(s)
+	if not (tab_buttons[current] as Button).visible:   # a tab that emptied since (families left) opens on Laws
+		current = "laws"
 	show_tab(current)
 
 func close() -> void:
@@ -280,8 +291,8 @@ func refresh() -> void:
 	if not UiApi.on(s):
 		_put(info, "Citizens are off in this world")
 		return
-	_put(info, "Day %d   %d people in %d families   Approval %d" % [int(s.day), UiApi.people(s),
-		UiApi.family_ids(s).size(), UiApi.approval(s)])
+	_put(info, info_text(s))
+	update_tabs(s)
 	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
 		var cr := UiApi.crew(s)
 		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay), int(cr.get("places", -1)), bool(cr.get("money", false))))
@@ -294,6 +305,71 @@ func refresh() -> void:
 		"bounties": _refresh_bounties(s)
 		"stock": _refresh_stock(s)
 		"economy": _refresh_economy(s)
+
+## Lane simp-a: does tab `id` have something to show (LATER_TABS only; every other tab always does)?
+static func tab_has_content(s, id: String) -> bool:
+	match id:
+		"priorities":
+			return not UiApi.public_sites(s).is_empty() or not UiApi.public_buildings(s).is_empty()
+		"bounties":
+			return UiApi.bounties_on(s) and (UiApi.family_ids(s).size() > 0 or not UiApi.bounty_rows(s).is_empty())
+		"stock":
+			return UiApi.family_ids(s).size() > 0
+	return true
+
+## The LaterTabs line per shown page: {page id: "Bounties and Stockpile open once families live in the colony."}.
+## A hidden tab's line goes on the nearest shown tab before it. Bounties off in this build: no line (it never opens).
+static func later_lines(s) -> Dictionary:
+	var groups := {}            # page id -> {when: [tab names]}
+	var prev := ""
+	for t in TABS:
+		var id := String(t[0])
+		if tab_has_content(s, id):
+			prev = id
+			continue
+		if prev == "" or not LATER_TABS.has(id) or (id == "bounties" and not UiApi.bounties_on(s)):
+			continue
+		var g: Dictionary = groups.get(prev, {})
+		var when := String(LATER_TABS[id])
+		var names: Array = g.get(when, [])
+		names.append(String(t[1]))
+		g[when] = names
+		groups[prev] = g
+	var out := {}
+	for pid in groups:
+		var lines: Array = []
+		for when in groups[pid]:
+			var names: Array = groups[pid][when]
+			lines.append("%s %s %s." % [" and ".join(names), "opens" if names.size() == 1 else "open", when])
+		out[pid] = "\n".join(lines)
+	return out
+
+## Show / hide the LATER_TABS buttons from the sim and write the LaterTabs notes (labels only on change).
+## The info line (also read by tests). simp-b 5a: "People N", the top bar's word and number (EUI.people_count), not the
+## families' head count (UiApi.people), so the bar, this line and the Overview say one number.
+static func info_text(s) -> String:
+	return "Day %d   People %d (%d families)   Approval %d" % [int(s.day), EUI.people_count(s), UiApi.family_ids(s).size(),
+		UiApi.approval(s)]
+
+func update_tabs(s) -> void:
+	for id in LATER_TABS:
+		var on := tab_has_content(s, id)
+		var b: Button = tab_buttons[id]
+		if b.visible != on:
+			b.visible = on
+	var lines := later_lines(s)
+	for pid in pages:
+		var t := String(lines.get(pid, ""))
+		var n: Label = later_notes.get(pid)
+		if n == null:
+			if t == "":
+				continue
+			n = EUI.note(pages[pid], "")
+			n.name = "LaterTabs"
+			later_notes[pid] = n
+		_put(n, t)
+		if n.visible != (t != ""):
+			n.visible = t != ""
 
 # --- Laws --------------------------------------------------------------------------------------------------------
 
@@ -532,7 +608,7 @@ func _step_levy(d: int) -> void:
 
 func _build_crew(pg: VBoxContainer) -> void:
 	EUI.heading(pg, "Works crew")
-	EUI.label(pg, "Government workers: they build and run public works and take your orders in Command mode.")
+	EUI.label(pg, "The crew builds and runs public works and takes your orders in Command mode.")
 	hire_button = EUI.button(pg, "Hire a works crew of %d" % HIRE_FIRST, 20)
 	hire_button.name = "HireCrew"
 	hire_button.pressed.connect(func(): _send_crew(HIRE_FIRST, -1))
@@ -569,7 +645,7 @@ func _build_crew(pg: VBoxContainer) -> void:
 	var fire := EUI.button(r1, "Fire all")
 	fire.name = "CrewFireAll"
 	fire.tooltip_text = "Set the places you pay for to 0 (public buildings keep their own jobs)"
-	fire.pressed.connect(func(): _send_crew(0, -1))
+	fire.pressed.connect(func(): _crew_fire_all(fire))
 	crew_status = EUI.label(pg, "")
 	crew_status.name = "CrewStatus"
 	crew_status.tooltip_text = "Adults volunteer when the pay is worth more to their family than their best other work."
@@ -761,7 +837,7 @@ func _build_pub_staff(pg: VBoxContainer) -> void:
 	pub_fire_all.name = "PubFireAll"
 	pub_fire_all.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	pub_fire_all.tooltip_text = "Set every public building's staff to 0: they stop, and their staff leave the works crew's places"
-	pub_fire_all.pressed.connect(_fire_all_staff)
+	pub_fire_all.pressed.connect(_fire_all_staff)   # simp-b item 8: asks first (_fire_all_staff)
 
 ## A row's staff words (also read by tests): "3 of 4", or "Stopped: no staff" when its count is 0.
 ## Lane v021-govfix C1: the building list's height in art px for n rows (capped at PUB_ROWS_MAX; it scrolls past).
@@ -800,7 +876,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			up.pressed.connect(func(): _staff_step(bid, 1))
 			var fb := EUI.button(h, "Fire staff")
 			fb.name = "PubFire_%d" % bid
-			fb.pressed.connect(func(): _staff_fire(bid))
+			fb.pressed.connect(func(): _staff_fire(bid, fb))
 			pub_rows[bid] = {"staff": sl, "down": dn, "up": up, "fire": fb}
 	var any := false
 	for r in rows:
@@ -812,7 +888,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 		(e.down as Button).disabled = want <= 0
 		(e.up as Button).disabled = want >= int(r.cap)
 		var ft := "Restart" if want <= 0 else "Fire staff"
-		if (e.fire as Button).text != ft:
+		if (e.fire as Button).text != ft and not FireConfirm.armed(e.fire):   # an armed button keeps its ask
 			(e.fire as Button).text = ft
 		any = any or want > 0
 	pub_head.visible = not rows.is_empty()
@@ -848,13 +924,43 @@ func _staff_step(bid: int, d: int) -> void:
 	if not r.is_empty():
 		_send_staff(bid, clampi(int(r.want) + d, 0, int(r.cap)))
 
-## Fire staff (count 0) or, stopped, Restart (count back to the cap).
-func _staff_fire(bid: int) -> void:
+## Fire staff (count 0) or, stopped, Restart (count back to the cap). simp-b item 8: firing anyone asks first
+## ("Fire 2? Click again"); the second press fires. Restart and an empty building go at once.
+func _staff_fire(bid: int, b: Button = null) -> void:
 	var r := _pub_row(bid)
-	if not r.is_empty():
-		_send_staff(bid, int(r.cap) if int(r.want) <= 0 else 0)
+	if r.is_empty():
+		return
+	if int(r.want) > 0 and int(r.staff) > 0 and b != null and not FireConfirm.press(b, FireConfirm.ask(int(r.staff), false)):
+		return
+	FireConfirm.disarm(b)
+	_send_staff(bid, int(r.cap) if int(r.want) <= 0 else 0)
+
+## The people Fire all building staff would fire: the staff of every running public building.
+static func pub_fire_all_n(rows: Array) -> int:
+	var n := 0
+	for r in rows:
+		if int(r.want) > 0:
+			n += int(r.staff)
+	return n
+
+## The people the crew's Fire all would let go: everyone hired on the places you set.
+static func crew_fire_all_n(cr: Dictionary) -> int:
+	return int(cr.get("hired", 0))
+
+## Works crew Fire all (places 0). simp-b item 8: with anyone hired it asks first ("Fire all 12? Click again").
+func _crew_fire_all(b: Button) -> void:
+	var s = _sim()
+	var n := crew_fire_all_n(UiApi.crew(s)) if UiApi.on(s) else 0
+	if n > 0 and not FireConfirm.press(b, FireConfirm.ask(n, true)):
+		return
+	FireConfirm.disarm(b)
+	_send_crew(0, -1)
 
 func _fire_all_staff() -> void:
+	var who := pub_fire_all_n(UiApi.pub_staff(_sim()))
+	if who > 0 and not FireConfirm.press(pub_fire_all, FireConfirm.ask(who, true)):
+		return
+	FireConfirm.disarm(pub_fire_all)
 	var n := 0
 	for r in UiApi.pub_staff(_sim()):
 		if int(r.want) > 0:
@@ -1003,7 +1109,7 @@ func _refresh_picker(s) -> void:
 		close_picker()
 		return
 	var cr := _crest_of(s, a)
-	_put(picker_title, "Move a worker from Family %d" % cr)
+	_put(picker_title, "Move a crew member from Family %d" % cr)
 	_put(picker_now, "Now: " + UiApi.where_text(UiApi.where(s, a)))
 	var op := UiApi.post_options(s, picker_aid)
 	var sig := str(picker_aid) + "|"

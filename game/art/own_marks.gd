@@ -18,6 +18,7 @@ const CHIP_SIZE := Vector2i(11, 13)         # menu chips (public seal banner / f
 const PUBLIC_WORD := "Public"
 const FAMILY_WORD := "Family"
 const PUBLIC_LINE := "Public - the government's. Your works crew work here."
+const PUBLIC_LINE_NO_JOBS := "Public - the government's."   # lane simp-b: a finished store / crate has no crew places
 # polish-1210 (lead: one clear line on a private building: it is private, who runs it, the government can't set its work)
 const PRIVATE_LINE := "Private - run by Family %d. The government can't set its work."
 const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't set its work."   # own != 0, household dissolved

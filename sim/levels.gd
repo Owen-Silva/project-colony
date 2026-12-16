@@ -760,6 +760,7 @@ static func finish_upgrade(c, b) -> void:
 	var nk := String(b.kind)
 	b.progress = Defs.build_of(b) * 100
 	c._beds_tick = -1
+	c._bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	c._cap_memo = -1
 	c._ss_memo = -1
 	if nk == "farm":

@@ -48,3 +48,15 @@ func scene_test_s3b_ordered_people_are_not_idle(t) -> void:
 		"overview Working = colonists - unassigned - resting")
 	t.check(after <= int(c.idle_count()), "jobless count stays the automation's count")
 	m.queue_free()
+
+## Lane simp-a (review item 6): one people number. The top bar's line says "People N" and the Economy's People plaque
+## reads the same count (EconUi.people_count), in the main game's real sim.
+func scene_test_people_one_number(t) -> void:
+	var EUI = load("res://ui/econ/econ_ui.gd")
+	var m = t._new_main()
+	var s = m.sim
+	var c = s.colony
+	var line := ColonyHud.colonists_text(c, ColonyHud.idle_parts(c))
+	t.check(line.begins_with("People %d " % EUI.people_count(s)) and not line.contains("Colonists"),
+		"HUD line and the Economy's count agree: '%s' vs %d" % [line, EUI.people_count(s)])
+	m.queue_free()

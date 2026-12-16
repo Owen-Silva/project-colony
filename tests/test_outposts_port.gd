@@ -49,6 +49,7 @@ static func claim_docks(seed_v: int = 727272) -> Array:
 	var c = a[1]
 	var h: Vector2i = a[2]
 	var w = s.world
+	c.tech.unlock("logistics")     # the outpost's lock (Owen 12-16)
 	c.tech.unlock("boatbuilding")
 	TH.paint(w, h.x + 41, h.y - 40, h.x + 100, h.y + 40, T.GRASS)
 	TH.paint(w, h.x + 70, h.y - 10, h.x + 73, h.y + 23, T.WATER)

@@ -49,6 +49,7 @@ const K_FROM_BIG := 1000         # polish-1210: short_num's k style starts here 
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
+const MORE_NOTE := "Bridges, docks, harbours and outposts are in Build mode (key 1), same buttons."
 const CIT_NOTE := "Everything you place is public. Families build the crest-marked kinds for themselves."
 const CIT_TIP := {
 	"private": "Families build these for themselves: theirs are private, the government can't use them.\nYours would be public: built by the works crew or the hero from public stock.",
@@ -94,6 +95,7 @@ var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when
 var _tech_n := -1                # researched-node count the lock states were computed for (-1 = never)
 var _tip_lock: Label
 var _side: Control               # the stock/pack column (its width is taken off the catalog's)
+var more_note: Label             # lane fs-int (f): header line 2: what lives in Build mode only (ports, outposts)
 var _blocks: Array = []          # per category: {"flow": HFlowContainer, "w": Array of tile widths (art px)}
 var _packed_w := -1.0            # catalog width (art px) the block shapes were packed for
 var _packed_k := 0
@@ -154,9 +156,15 @@ func _init() -> void:
 	var hint_col := VBoxContainer.new()        # the hint, and under it the citizens note (two 1x lines = the title's height)
 	GameTheme.set_sep(hint_col, 0)
 	top.add_child(hint_col)
-	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Right-click places it" + SEP + "1, E or Esc closes", 14)
+	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Click to place, right-click to drop" + SEP + "1, E or Esc closes", 14)
 	hint.modulate = Color(1, 1, 1, 0.75)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	# Lane fs-int (f): the bridges, the ports (dock, harbour) and the outpost live in Build mode's list only (an 8th
+	# block breaks the unscrolled fit, and so did this note in the side column), so the header's second line says where.
+	more_note = _label(hint_col, MORE_NOTE, 14)
+	more_note.name = "MoreInBuildMode"
+	more_note.add_theme_color_override("font_color", COST_TEXT)
+	more_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cit_note = _label(hint_col, CIT_NOTE, 14)
 	_cit_note.name = "CitNote"
 	_cit_note.add_theme_color_override("font_color", HEADING)
@@ -483,6 +491,7 @@ func _apply_cit(sim) -> void:
 	if on and _cit_key == null:
 		_make_cit_marks()
 	_cit_note.visible = on
+	more_note.visible = not on   # one second header line: the header keeps its height (test_cit_picker on_fits)
 	if _cit_key != null:
 		_cit_key.visible = on
 	for id in _cit_tags:

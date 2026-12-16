@@ -9,6 +9,8 @@ extends SceneTree
 ##          --synth[=K] (L2: K synthetic producers per sector + a stand-in payroll/tax/benefit government and owner
 ##          investment, so markets, households and labour have a circular flow before L3/L4 land; harness only)
 ##          --cit (a citizens town's charter: family workplaces become firms, family goods paid in money; 3.1a)
+##          --period=year|quarter|day (one CSV row per period; the "year" column then counts periods and infl_pct
+##          is the econ's own yearly inflation indicator, not row-on-row); the summary adds u_mean (hourly average)
 ## Long runs (100 years x many seeds) go through cloudtest, not Owen's laptop.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -18,7 +20,7 @@ const Host = preload("res://sim/econ/host_stub.gd")
 const Defs = preload("res://sim/defs.gd")
 
 var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "firms": 0, "out": "", "profile": false,
-	"checks": true, "quiet": false, "synth": 0, "diag": false, "cit": false}
+	"checks": true, "quiet": false, "synth": 0, "diag": false, "cit": false, "period": "year"}
 
 func _init() -> void:
 	_parse(OS.get_cmdline_user_args())
@@ -54,7 +56,7 @@ func _parse(args: PackedStringArray) -> void:
 				opt.seeds = s
 			"years", "pop", "firms":
 				opt[k] = int(v)
-			"policy", "out":
+			"policy", "out", "period":
 				opt[k] = v
 			"profile":
 				opt.profile = true
@@ -163,8 +165,10 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 	var gdp_amp_bp := 0
 	var bankrupt := 0
 	var cpi_prev: int = e.indicator(DE.Ind.CPI)
-	for y in int(opt.years):
-		for hr in DE.HOURS_PER_YEAR:
+	var per_h: int = DE.HOURS_PER_DAY if opt.period == "day" else (DE.HOURS_PER_QUARTER if opt.period == "quarter" else DE.HOURS_PER_YEAR)
+	var u_sum := 0
+	for y in int(opt.years) * DE.HOURS_PER_YEAR / per_h:
+		for hr in per_h:
 			if opt.profile:
 				var tot := 0
 				for s in DE.SLOTS:
@@ -181,12 +185,15 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 				if syn != null:
 					syn.after_hour(e)
 				ext.sample(e)
+				u_sum += e.indicator(DE.Ind.U_BP)
 			if hr % DE.HOURS_PER_DAY == 0 and host.has_method("public_day"):
 				host.public_day(e)                # F8a: the stub's public buildings make their output
 		var gdp: int = e.indicator(DE.Ind.GDP_Y)
 		var u: int = e.indicator(DE.Ind.U_BP)
 		var cpi: int = e.indicator(DE.Ind.CPI)
 		var infl: int = (cpi - cpi_prev) * 10000 / cpi_prev if cpi_prev > 0 else 0
+		if per_h != DE.HOURS_PER_YEAR:
+			infl = e.indicator(DE.Ind.INFL_BP)
 		cpi_prev = cpi
 		var debt_gdp: int = e.indicator(DE.Ind.GOV_DEBT) * 10000 / gdp if gdp > 0 else 0
 		bankrupt += e.indicator(DE.Ind.BANKRUPT_Y)
@@ -214,6 +221,7 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 		e.state_hash(), (" first=" + e.inv_first) if e.inv_first != "" else (" final=" + str(final_fail[0]) if not final_fail.is_empty() else "")])
 	print("seed=%d L2 %s" % [seed, ext.summary()])
 	print(_levels_line(e, host, seed))
+	print("seed=%d u_mean=%s" % [seed, _pct(u_sum / maxi(1, int(opt.years) * DE.HOURS_PER_YEAR))])
 	if String(opt.out) != "":
 		DirAccess.make_dir_recursive_absolute(String(opt.out))
 		var f := FileAccess.open(String(opt.out).path_join("seed_%d_%s.csv" % [seed, opt.policy]), FileAccess.WRITE)

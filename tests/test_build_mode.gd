@@ -333,18 +333,18 @@ func scene_test_hero_hand_still_places_and_e_picker(t) -> void:
 	m.mouse_override = m.tile_to_screen(p)
 	m._process(0.0)
 	t.check(m.ghost_ok, "no hero-hand ghost within reach")
-	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
-	m._input(_mouse(MOUSE_BUTTON_RIGHT, false, m.mouse_override))
+	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, m.mouse_override))
+	m._input(_mouse(MOUSE_BUTTON_LEFT, false, m.mouse_override))
 	var q := _queued(m, "place")
-	t.check(q.size() == 1 and Vector2i(int(q[0].x), int(q[0].y)) == p, "the hero's right-click did not place within reach: %s" % [q])
+	t.check(q.size() == 1 and Vector2i(int(q[0].x), int(q[0].y)) == p, "the hero's left-click did not place within reach: %s" % [q])
 	# Out of the hero's reach nothing is placed by hand (Build mode is the way there).
 	var far := _spot(m, "campfire", m.PLACE_REACH + 3, m.PLACE_REACH + 6)
 	if far.x >= 0:
 		var sp: Vector2 = m.tile_to_screen(far)
 		m.mouse_override = sp
 		m._process(0.0)
-		m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, sp))
-		m._input(_mouse(MOUSE_BUTTON_RIGHT, false, sp))
+		m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, sp))
+		m._input(_mouse(MOUSE_BUTTON_LEFT, false, sp))
 		t.check(_queued(m, "place").size() == 1, "the hero placed beyond reach")
 	# E over Build mode opens the full picker on top; a pick closes it and the mode stays.
 	_tap(m, KEY_1)
@@ -540,4 +540,143 @@ func scene_test_hero_bars_hidden_in_build_mode(t) -> void:
 	t.check(not m.build_mode.is_active(), "Esc with an empty hand did not leave Build mode")
 	_frames(m, 20)
 	t.check(hp.visible and pk.visible, "hero bars not back after leaving (health %s, pack %s)" % [hp.visible, pk.visible])
+	m.queue_free()
+
+## Lane fs-int (a) (qa-1216 Confusing 13): the dock's category chips jump the list to a group (its heading at the top,
+## or the list at its end), one wheel notch moves about one row (not the engine's page / 8), and a chip shows only while
+## a row of its group does. A standalone dock laid out at 1280x720's ~260 px list window (the scene viewport is 64 px).
+func scene_test_dock_category_jump_and_wheel_row(t) -> void:
+	var BuildDock = load("res://ui/build_dock.gd")
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	dock.refresh(s)
+	dock.size = Vector2(dock.get_combined_minimum_size().x, 420)
+	for c in [dock, dock.get_child(0), dock.scroll, dock.list, dock.cat_strip]:
+		(c as Node).notification(Container.NOTIFICATION_SORT_CHILDREN)
+	dock.scroll.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	t.check(dock.cat_strip.get_node_or_null("Cat_Transport") != null, "no Transport chip in the category strip")
+	t.check(dock.scroll.size.y > 0 and dock.list.size.y > dock.scroll.size.y, "list not taller than its window (%s / %s)" % [dock.list.size, dock.scroll.size])
+	# a ports row hides before its stage: with every Transport row hidden the chip hides too
+	var tr_rows: Array = []
+	for id in dock.rows:
+		if String(dock._cat_of.get(id, "")) == "Transport":
+			tr_rows.append(id)
+	t.check(not tr_rows.is_empty(), "no rows recorded under Transport")
+	var vis0 := {}
+	for id in tr_rows:
+		vis0[id] = (dock.rows[id] as Control).visible
+		(dock.rows[id] as Control).visible = false
+	dock._sync_chips()
+	t.check(not (dock._cat_chips["Transport"] as Control).visible, "Transport chip shown with no Transport row shown")
+	for id in tr_rows:
+		(dock.rows[id] as Control).visible = vis0[id]
+	dock._sync_chips()
+	t.check((dock._cat_chips["Transport"] as Control).visible, "Transport chip hidden with its bridge rows shown")
+	for c in [dock.list, dock.scroll]:
+		(c as Node).notification(Container.NOTIFICATION_SORT_CHILDREN)
+	# the jump: a real click on the chip's gui_input
+	var ev := _mouse(MOUSE_BUTTON_LEFT, true, Vector2.ZERO)
+	dock._on_chip_input(ev, "Transport")
+	var h := dock.list.get_node("Heading_Transport") as Control
+	var vb: ScrollBar = dock.scroll.get_v_scroll_bar()
+	var end_v := int(vb.max_value - vb.page)
+	t.check(dock.scroll.scroll_vertical > 0, "chip did not scroll the list (scroll %d)" % dock.scroll.scroll_vertical)
+	t.check(absi(dock.scroll.scroll_vertical - int(h.position.y)) <= 1 or dock.scroll.scroll_vertical >= end_v - 1,
+		"Transport heading not at the top (scroll %d, heading y %.0f, end %d)" % [dock.scroll.scroll_vertical, h.position.y, end_v])
+	# the wheel: one notch = one row (+ the list's gap), both ways
+	var step: int = dock.wheel_step()
+	var row0: Control = null
+	for c in dock.list.get_children():
+		if c is PanelContainer and (c as Control).visible:
+			row0 = c
+			break
+	t.check(row0 != null and step >= int(row0.size.y), "wheel step %d is less than a row (%s)" % [step, row0.size if row0 else "none"])
+	dock.scroll.scroll_vertical = 0
+	var wd := _mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO)
+	dock._on_scroll_input(wd)
+	t.check(dock.scroll.scroll_vertical == step, "one wheel notch down moved %d px, want %d (one row)" % [dock.scroll.scroll_vertical, step])
+	dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true, Vector2.ZERO))
+	t.check(dock.scroll.scroll_vertical == 0, "a notch up did not come back (%d)" % dock.scroll.scroll_vertical)
+	dock.queue_free()
+
+## Lane fs-int (b): right after a good place the ghost does not turn red over the building just placed; the tip says
+## "Placed" until the mouse reaches a new tile, and back over it the overlap error shows again (simp-a's place rule kept).
+func scene_test_placed_note_not_red_until_new_tile(t) -> void:
+	var m = _new_main(t)
+	_enter(m, t)
+	_pick_row(m, "campfire")
+	var p := _spot(m, "campfire", 2, 6)
+	t.check(p.x >= 0 and _pan_to(m, p), "no open campfire spot to pan to")
+	if p.x < 0:
+		m.queue_free()
+		return
+	var sp: Vector2 = m.tile_to_screen(p)
+	m.mouse_override = sp
+	_frames(m, 1)
+	t.check(m.ghost_ok, "ghost not green before placing: %s" % m.hud_colony.tip.text)
+	var n0 := _queued(m, "place").size()
+	_click(m, MOUSE_BUTTON_LEFT, sp)
+	t.check(_queued(m, "place").size() == n0 + 1, "a left click did not place")
+	for i in 600:
+		if m.building_at(p) != 0:
+			break
+		m.sim.step()
+	t.check(m.building_at(p) != 0, "the placed campfire never reached the sim")
+	_frames(m, 1)
+	t.check(m.colony_view.ghost_kind == "" and m.hud_colony.tip.text.begins_with("Placed"), "red ghost over the thing just placed (kind '%s', tip '%s')" % [m.colony_view.ghost_kind, m.hud_colony.tip.text])
+	t.check(not m.hud_colony.tip.text.contains("overlaps"), "the overlap error shows for the building just placed: '%s'" % m.hud_colony.tip.text)
+	t.check(not m.ghost_ok, "the just-placed spot reads as placeable again")
+	# A new tile: the ghost is back; and back over the campfire the overlap error is honest again.
+	var q := _spot(m, "campfire", 2, 8, p)
+	if q.x >= 0 and _pan_to(m, q):
+		m.mouse_override = m.tile_to_screen(q)
+		_frames(m, 1)
+		t.check(m.colony_view.ghost_kind == "campfire", "no ghost on a new tile after placing")
+		t.check(_pan_to(m, p), "could not pan back")
+		m.mouse_override = m.tile_to_screen(p)
+		_frames(m, 1)
+		t.check(m.colony_view.ghost_kind == "campfire" and not m.ghost_ok and m.hud_colony.tip.text.contains("overlaps"), "back over the campfire: kind '%s' tip '%s'" % [m.colony_view.ghost_kind, m.hud_colony.tip.text])
+	else:
+		t.check(false, "no second campfire spot to move to")
+	m.queue_free()
+
+## Lane fs-int (e): Build mode's free camera pans off the hero; the waypoint pins (Home, Last knocked out) must
+## follow the view, not stay hero-relative (play s23: the outpost spot 60 tiles south showed "Home" over empty land,
+## so the town looked gone). The distance under a pin stays the hero's walk.
+func scene_test_waypoint_pins_follow_the_build_camera(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	var ex = m.wp_markers._ex(s)
+	t.check(ex != null and not ex.waypoints.is_empty(), "no waypoints (the Home marker) in a new game")
+	if ex == null or ex.waypoints.is_empty():
+		m.queue_free()
+		return
+	var wp: Dictionary = ex.waypoints[0]
+	_enter(m, t)
+	m._input(_key(KEY_S))
+	_frames(m, 140)
+	m._input(_key(KEY_S, false))
+	_frames(m, 10)
+	var hero_local: Vector2 = m.render_px - Vector2(m.chunks.origin_x, m.chunks.origin_y)
+	var off: float = m.camera.position.distance_to(hero_local)
+	t.check(off > 4.0 * Defs.TILE_PX, "the camera never left the hero (%.1f px)" % off)
+	var mk = m.wp_markers
+	var cam: Vector2 = mk.view_px(m)
+	t.check(cam.distance_to(m.camera.position + Vector2(m.chunks.origin_x, m.chunks.origin_y)) < 0.01, "view_px is not the camera")
+	mk._process(DT)
+	var view: Vector2 = m.get_viewport().get_visible_rect().size
+	var ppt: float = Defs.TILE_PX * float(m.zoom)
+	var lay: Dictionary = mk.layout_in(view * 0.5, mk._k_cam / float(Defs.TILE_PX), wp, ppt, Rect2(Vector2(-1e6, -1e6), Vector2(2e6, 2e6)))
+	var want: Vector2 = m.tile_to_screen(Vector2i(int(wp.x), int(wp.y)))
+	t.check(lay.pos.distance_to(want) < 1.0, "pin at %s, its tile is drawn at %s (camera %.0f px off the hero)" % [lay.pos, want, off])
+	var r0: int = mk.requests
+	m._input(_key(KEY_W))
+	_frames(m, 8)
+	m._input(_key(KEY_W, false))
+	mk._process(DT)
+	t.check(mk.requests > r0, "panning the camera did not redraw the pins")
+	t.check(h == s.hero_tile(), "the hero moved while the camera panned")
 	m.queue_free()

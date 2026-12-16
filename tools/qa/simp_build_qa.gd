@@ -356,7 +356,7 @@ func t_army_place_workshop() -> void:
 	if not check(not sp.is_empty(), st, "a free spot near the hero", str(sp)):
 		return
 	await shot("army_workshop_in_hand")
-	var over := await click(sp[1], MOUSE_BUTTON_RIGHT)
+	var over := await click(sp[1], MOUSE_BUTTON_LEFT)   # simp-a: left click places
 	await ff(4)
 	var got := building_kind_at(sp[0])
 	check(got == held, st, "right-click places the %s (sim)" % held, "at %s: '%s' (pointer over '%s')" % [sp[0], got, over])

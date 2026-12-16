@@ -108,7 +108,8 @@ func _init() -> void:
 	cards.add_child(left)
 
 	var people := _card(left, "People")
-	for k in ["Colonists", "Working"] + JOBS_ROWS + ["Idle", "Resting", "Beds", "Sheltered", "Downed"]:
+	# simp-b 5a: "People", the top bar's word and number (EUI.people_count: people_parts[0] with jobs on, else population)
+	for k in ["People", "Working"] + JOBS_ROWS + ["Idle", "Resting", "Beds", "Sheltered", "Downed"]:
 		values[k] = _kv(people, k)
 	(values["Resting"] as Label).get_parent().visible = false   # shown with citizens on (refresh)
 	for k in JOBS_ROWS:                                         # lane v021-uipolish: shown with wage jobs on (refresh)
@@ -238,7 +239,7 @@ func refresh(sim) -> void:
 	for k in JOBS_ROWS:
 		_show_row(k, jobs)
 	if jobs:
-		_put("Colonists", str(pp[0]))
+		_put("People", str(pp[0]))
 		_put("Working", str(pp[1]))
 		_put("At school", str(pp[2]))
 		_put("Looking for work", str(pp[3]))
@@ -247,7 +248,7 @@ func refresh(sim) -> void:
 		for k in ["Working"] + JOBS_ROWS:
 			((values[k] as Label).get_parent() as Control).tooltip_text = tip
 	else:
-		_put("Colonists", str(pop))
+		_put("People", str(pop))
 		_put("Working", str(pop - ip.x - maxi(ip.y, 0)))
 		_put("Idle", str(ip.x))
 	var idle_key := (values["Idle"] as Label).get_parent().get_child(0) as Label
