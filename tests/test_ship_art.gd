@@ -79,6 +79,8 @@ func test_scale_against_the_vessels(t) -> void:
 	t.check(lc.size.x > pb.size.x and lc.size.x < dd.size.x, "landing craft (%.0f) between the patrol boat and the destroyer" % lc.size.x)
 
 func test_bake_report(t) -> void:
+	t.check(Skins.bake_images() >= 0.0 and SA._looks.size() == SA.KINDS.size(), "bake_images bakes every hull (CPU side)")
+	t.check(Skins.bake_images() < 5.0, "bake_images is a no-op once baked")
 	var rep: Dictionary = SA.bake_all()
 	t.check(float(rep.ms) >= 0.0 and (rep.per as Dictionary).size() == SA.KINDS.size(), "bake report per hull")
 	t.check(int(rep.bytes) > 0 and int(rep.bytes) < 8 * 1024 * 1024, "texture memory under 8 MB (%d bytes)" % int(rep.bytes))

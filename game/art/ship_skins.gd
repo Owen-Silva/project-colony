@@ -55,3 +55,12 @@ static func facing_of(head: Vector2, cur: int = -1) -> int:
 ## {"ms", "per", "bytes"}.
 static func prebake() -> Dictionary:
 	return SA.bake_all()
+
+## The CPU half of the bake only (every hull's 8 facings: body, flag, wake, glow images; no textures), so it can run
+## on army_art's bake worker (_build). The textures upload lazily on the main thread at the first texture_for
+## (SA.tex_ms, a few ms per hull). Returns the ms spent (0 when already baked).
+static func bake_images() -> float:
+	var t0 := Time.get_ticks_usec()
+	for k: String in SA.kinds():
+		SA.facings(k)
+	return (Time.get_ticks_usec() - t0) / 1000.0
