@@ -27,6 +27,8 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
+const WorldSnap = preload("res://ui/helper/world_snapshot.gd")   # simp-c item 1: the helper's People
+const OwnMarksQA = preload("res://game/art/own_marks.gd")         # simp-c item 6: the store's public line
 const BldgCrew = preload("res://ui/bldg_crew.gd")     # simp-b item 3: Add crew greyed with the sim's reason
 const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b item 4: the "Your first steps" card
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -314,7 +316,66 @@ func _run() -> void:
 	await first_card("after the Government pass (crew hired)")
 	await econ_pass()
 	await first_card("after the Economy pass (tax levers pressed)")
+	await simp_c_rows()
 	_finish()
+
+## Lane simp-c (Owen 12-11 "press the REAL controls"; items 1 + 6): one People number. The top bar, the Government
+## info line (key G), the Overview's People row (a click on the menu bar's People slot) and the "?" helper's snapshot
+## all say EUI.people_count; a finished Storage / Warehouse / crate, clicked, says "Public - the government's." with no
+## "Your works crew work here" (it has no crew places) and shows no crew page.
+func simp_c_rows() -> void:
+	var where := "one people"
+	var want: int = EUI.people_count(s)
+	var bar := String(main.hud_colony.res_label.text)
+	var re := RegEx.create_from_string("^(?:People ([0-9,]+) |([0-9,]+) people )")
+	var m := re.search(bar)
+	var bar_n := -1 if m == null else int((m.get_string(1) if m.get_string(1) != "" else m.get_string(2)).replace(",", ""))
+	check(bar_n == want, where, "top bar", "people = %d (EUI.people_count)" % want, "'%s'" % _short(bar))
+	var opened: bool = await open_gov()
+	var info := String(gov().info.text) if opened else ""
+	check(opened and info.contains("People %d (" % want) and not info.contains(" people in "), where,
+		"Government info line (key G)", "'People %d (N families)'" % want, "'%s'" % _short(info), await shot("people_gov_info"))
+	if opened:
+		await key(KEY_ESCAPE)
+	var slot: int = main.menus.slot_of("people")
+	main.menu_bar.slot_pressed.emit(slot)           # what a click on the People slot sends
+	await settle()
+	var ov = main.overview
+	var v = ov.values.get("People")
+	var vt := String(v.text) if v != null else "(no People row)"
+	check(ov.is_open() and vt == str(want) and not ov.values.has("Colonists"), where, "Overview People row (menu People)",
+		"'%d', no Colonists row" % want, "open=%s People '%s' Colonists row %s" % [str(ov.is_open()), vt,
+		str(ov.values.has("Colonists"))], await shot("people_overview"))
+	if ov.is_open():
+		main.menu_bar.slot_pressed.emit(slot)       # the same click again closes it
+		await settle()
+	var snap: String = WorldSnap.new().build(main)
+	var sl := ""
+	for ln in snap.split("\n"):
+		if ln.contains("(working "):
+			sl = ln.strip_edges()
+			break
+	check(sl.contains("People %d (working " % want), where, "helper snapshot",
+		"'People %d (working ...'" % want, "'%s'" % _short(sl))
+	# item 6: a finished store with no crew places
+	var sb: Dictionary = {}
+	for b in s.colony.buildings:
+		if b is Dictionary and String(b.get("kind", "")) in ["storage", "warehouse", "crate"] and bool(b.get("done", true)):
+			sb = b
+			break
+	if sb.is_empty():
+		row("SKIP", "storage", "click a Storage", "a finished store / crate", "none in world B")
+		return
+	main.select_building(int(sb.id))                 # what a left-click on it does
+	await settle()
+	var hud = main.hud_colony
+	var it := String(hud._info.text)
+	var crew_shown: bool = hud.crew != null and (hud.crew as Control).is_visible_in_tree()
+	check(it.begins_with(OwnMarksQA.PUBLIC_LINE_NO_JOBS) and not it.contains("works crew work here") and not crew_shown,
+		"storage", "click a %s" % String(sb.kind), "'%s', no crew line, no crew page" % OwnMarksQA.PUBLIC_LINE_NO_JOBS,
+		"'%s' crew page %s" % [_short(it.get_slice("\n", 0)), str(crew_shown)], await shot("storage_public_line"))
+	main.select_building(-1)
+	await settle()
 
 func _finish() -> void:
 	print("GOVQA SUMMARY res=%s pass=%d fail=%d known=%d noeffect=%d unclear=%d skip=%d errors=%d shots=%d" % [tag,
