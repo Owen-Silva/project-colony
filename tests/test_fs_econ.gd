@@ -126,6 +126,10 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 		return r
 	r.bm0 = pre
 	r.gov_offer_bm = 0
+	r.gov_buy_stone = 0
+	r.u_max = 0
+	r.born_d5 = -1
+	var gs: int = DE.good_of_res(Defs.Res.STONE)
 	var t0: int = s.tick
 	var d := 0
 	var sold := 0
@@ -134,6 +138,14 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 		if d < 2:
 			for rr in bm:
 				r.gov_offer_bm = maxi(int(r.gov_offer_bm), int(e.market.offered(DE.ACC_GOV, DE.good_of_res(rr))))
+		if d >= 1 and d < 3:
+			# after construction drew the public stone down (below), the state buys it back: a bid or a tender
+			var q := int(e.contracts.state_pending(gs))
+			var bq: PackedInt64Array = e.market.bq
+			for i in range(0, bq.size(), 4):
+				if int(bq[i]) == gs and int(bq[i + 1]) == DE.ACC_GOV:
+					q += int(bq[i + 2])
+			r.gov_buy_stone = maxi(int(r.gov_buy_stone), q)
 		if (s.tick - t0) % Defs.DAY_TICKS == 0:
 			d += 1
 			for g in DE.G:
@@ -143,6 +155,10 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 				for rr in bm:
 					now.append(int(c.stock[rr]))
 				r.bm1 = now
+				r.stone_used = c.stock_take(Defs.Res.STONE, 15)   # a barracks-sized draw on the public store
+			if d == 5:
+				r.born_d5 = int(e.entry.born)
+			r.u_max = maxi(int(r.u_max), int(e.snapshot().get("ind", {}).get("u_bp", 0)))
 			if verbose:
 				print(_day_line(s, d))
 	var ind: Dictionary = e.snapshot().get("ind", {})
@@ -167,7 +183,16 @@ static func _trim_real(c) -> void:
 		if Defs.FOOD_EAT_ORDER.has(r):
 			continue
 		var want: int = int(REAL_STOCK.get(r, REAL_OTHER))
-		var extra: int = mini(int(c.cit.pub[r]), int(c.stock[r]) - want)
+		var extra: int = int(c.stock[r]) - want
+		if extra <= 0:
+			continue
+		# households' claims go first (the public share stays, as in play: the charter's store is public)
+		for h in c.cit.hh.ids():
+			var x: int = mini(extra, int(c.cit.hh.claim(h, r)))
+			if x > 0:
+				c.cit.hh.add_claim(h, r, -x)
+				c.stock[r] -= x
+				extra -= x
 		if extra > 0:
 			c.stock_take(r, extra)
 
@@ -180,6 +205,21 @@ func test_fs_econ_store_kept(t) -> void:
 	t.check(int(r.get("gov_offer_bm", -1)) == 0, "the state office put no logs/stone/planks on sale (offered %d)" % int(r.get("gov_offer_bm", -1)))
 	for i in 3:
 		t.check(int(r.bm1[i]) >= int(r.bm0[i]), "building material %d kept across the charter day: %d -> %d" % [i, int(r.bm0[i]), int(r.bm1[i])])
+
+## Lane fs-econ: after the charter the state buys back the public building stone construction drew down (qa-1216 #7).
+func test_fs_econ_buyback(t) -> void:
+	var r := run(23, 3, false)
+	print("FSECON buyback %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
+	t.check(int(r.get("gov_buy_stone", 0)) > 0, "the state bid for or tendered stone after the draw (%d)" % int(r.get("gov_buy_stone", 0)))
+
+## Lane fs-econ: a citizens town's first entry round runs at the first quarter's end, so firms are founded by day 5
+## (qa-1216 #6: 0 firms founded for six days while 17-25 % were unemployed).
+func test_fs_econ_entry_early(t) -> void:
+	var r := run(23, 5, false)
+	print("FSECON entry_early %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
+	t.check(int(r.get("born_d5", 0)) > 0, "firms founded by day 5 (%d)" % int(r.get("born_d5", 0)))
 
 func test_fs_econ_diag(t) -> void:
 	if OS.get_environment("COLONY_FS_ECON") != "1":
