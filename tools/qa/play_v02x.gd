@@ -87,10 +87,29 @@ func charter_post() -> void:
 		return
 	signed_h = int(e.h)
 	var snap: Dictionary = e.snapshot()
-	# 1 savings converted: the families' goods at the new prices
+	# 1 savings converted: the families' goods at the new prices. The charter command applies INPUT_DELAY lockstep
+	# turns after the click, so the families can eat or store a unit between charter_pre and the signing tick (fs-econ-2:
+	# exactly one 0.36 unit, 360 mills, in some runs): value what the sim took at its signing tick (cit_hand.goods,
+	# econ.gd _handover) and check that against the pre-click record separately, a unit or two of drift allowed.
 	var value := 0
 	var unpaid := []
+	var hand: Dictionary = e.cit_hand if e.get("cit_hand") != null else {}
 	var goods: Array = pre.get("goods", [])
+	var taken: Array = hand.get("goods", [])
+	if taken.size() == goods.size() and not goods.is_empty():
+		var drift := []
+		var drift_big := []
+		for r in goods.size():
+			var dg := int(taken[r]) - int(goods[r])
+			if dg != 0:
+				drift.append("%s %d->%d" % [Defs.RES_NAMES[r], int(goods[r]), int(taken[r])])
+				if absi(dg) > maxi(3, int(goods[r]) / 10):
+					drift_big.append(drift[drift.size() - 1])
+		note("charter_goods: click tick %d, signing tick %d, families' goods changed meanwhile: %s" % [
+			int(pre.get("tick", -1)), int(e.charter_tick), ", ".join(drift) if not drift.is_empty() else "none"])
+		check("charter_goods_taken", drift_big.is_empty(), "the goods the charter took = the families' goods at the click (+-a few units of eating)",
+			"off: %s" % [", ".join(drift_big)] if not drift_big.is_empty() else "within a few units")
+		goods = taken
 	for r in goods.size():
 		if int(goods[r]) <= 0:
 			continue
@@ -99,7 +118,6 @@ func charter_post() -> void:
 			unpaid.append("%s %d" % [Defs.RES_NAMES[r], int(goods[r])])
 			continue
 		value += int(goods[r]) * int(e.market.prices[g])
-	var hand: Dictionary = e.cit_hand if e.get("cit_hand") != null else {}
 	if pre.is_empty():
 		note("charter_post without charter_pre (no families' record)")
 	elif Charter.citizens_world(c):
