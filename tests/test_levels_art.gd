@@ -12,6 +12,7 @@ const TallFade = preload("res://game/tall_fade.gd")
 const Levels = preload("res://sim/levels.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const Defs = preload("res://sim/defs.gd")
 const KEY_TOL := 0.025          # the grade's exact key match (game/art/grade.gdshader keyed(), key_exact)
 
 ## [family, level, kind, sprite name] for every level of every kind with levels (kinds sorted).
@@ -68,6 +69,17 @@ static func keyed_px(im: Image, lut: Dictionary) -> int:
 			n += 1
 	return n
 
+## The first KEYED-matching colour in im as #rrggbb, for the failure message.
+static func first_key_hex(im: Image, lut: Dictionary) -> String:
+	var src := im
+	if src.get_format() != Image.FORMAT_RGBA8:
+		src = im.duplicate()
+		src.convert(Image.FORMAT_RGBA8)
+	for v: int in src.get_data().to_int32_array():
+		if ((v >> 24) & 0xFF) > 127 and lut.has(v & 0xFFFFFF):
+			return "#%02x%02x%02x" % [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF]
+	return ""
+
 func test_levels_every_look_drawn_and_deterministic(t) -> void:
 	var names := level_names()
 	t.check(names.size() >= 80, "only %d level sprites (expected every family x level x per-kind look)" % names.size())
@@ -102,7 +114,8 @@ func test_levels_low_looks_and_keyed_only_in_level_art(t) -> void:
 	var missing: Array = []
 	for lk: Array in looks():
 		var n := String(lk[3])
-		if n.begins_with("lv/") or Art.PENDING_BUILDINGS.has(String(lk[2])):
+		# Kinds the sim does not build yet (Defs.BUILDINGS_LEVELS ahead of their defs) get their L1 art when they go live.
+		if n.begins_with("lv/") or Art.PENDING_BUILDINGS.has(String(lk[2])) or not Defs.has_kind(String(lk[2])):
 			continue
 		if not s.has(n):
 			missing.append("%s L%d -> %s" % [lk[2], lk[1], n])
@@ -117,11 +130,11 @@ func test_levels_low_looks_and_keyed_only_in_level_art(t) -> void:
 			continue
 		var k := keyed_px(s.images[n], lut)
 		if k > 0:
-			hits.append("%s (%d px)" % [n, k])
+			hits.append("%s (%d px, %s)" % [n, k, first_key_hex(s.images[n], lut)])
 	for i in s.ground_images.size():
 		var k := keyed_px(s.ground_images[i], lut)
 		if k > 0:
-			hits.append("ground %d (%d px)" % [i, k])
+			hits.append("ground %d (%d px, %s)" % [i, k, first_key_hex(s.ground_images[i], lut)])
 	t.check(hits.is_empty(), "non-level sprites carry KEYED night colours (they would glow): %s" % ", ".join(hits))
 
 func test_levels_shadow_union_records_only_on_change(t) -> void:
