@@ -1399,7 +1399,7 @@ func _research(id: String, queue: bool) -> bool:
 			diag = "scroll h %d/%d v %d/%d view %s card %s" % [scc.scroll_horizontal, int(scc.get_h_scroll_bar().max_value),
 				scc.scroll_vertical, int(scc.get_v_scroll_bar().max_value), scc.get_global_rect(), card.get_global_rect()]
 		await qa.point(QALib.center_of(card))
-		var hov := main.get_viewport().gui_get_hovered_control()
+		var hov: Control = (main as Node).get_viewport().gui_get_hovered_control()
 		if hov == null:
 			diag += " hovered none"
 		elif hov != card and not card.is_ancestor_of(hov):
