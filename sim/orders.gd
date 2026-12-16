@@ -56,6 +56,8 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Families = preload("res://sim/families.gd")
+const Levels = preload("res://sim/levels.gd")
 const Explore = preload("res://sim/explore.gd")   # lane integ3: areas only on explored land
 const T = Defs.Terrain
 
@@ -209,8 +211,8 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 			var a = c.agent(id)
 			if int(a.b) == int(b.id):
 				_stop(c, id)               # already works there: just back to it
-			elif cap > 0 and int(b.workers) < cap:
-				_hire(c, a, b)
+			elif cap > 0 and int(b.workers) < cap and _hire(c, a, b):
+				pass
 			else:
 				walkers.append(id)
 		if not walkers.is_empty():
@@ -474,7 +476,14 @@ func _stop(c, id: int) -> void:
 		a.wait = 0
 
 ## Right-click on a building with a free slot: a real job change (like the panel's +/-, for this person).
-func _hire(c, a: Dictionary, b: Dictionary) -> void:
+## v0.2.4 LV-CIT: the same guard colony.set_workers has: with citizens on, a family's building is staffed by the family
+## and only crew may take a public post (may_staff); children never take jobs; the level's cap (Levels.row) is the
+## limit. Refused -> false and nothing changes (the caller walks the person there instead).
+func _hire(c, a: Dictionary, b: Dictionary) -> bool:
+	if c.cit_host != null and (int(b.get("own", 0)) != 0 or not c.cit_host.may_staff(a, b)):
+		return false
+	if not Families.can_work(a) or int(b.workers) >= int(Levels.row(b).cap):
+		return false
 	_drop_probe(c, int(a.id))
 	_leave(int(a.id))
 	by_agent.erase(int(a.id))
@@ -486,6 +495,7 @@ func _hire(c, a: Dictionary, b: Dictionary) -> void:
 			old.workers -= 1
 	a.b = int(b.id)
 	b.workers += 1
+	return true
 
 ## Leave an area (the selection's area is dropped when nobody works it any more; an open one stays).
 func _leave(id: int) -> void:
