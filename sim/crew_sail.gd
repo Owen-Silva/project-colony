@@ -241,6 +241,64 @@ static func spots(col, ob) -> Array:
 					break
 	return out
 
+## rc-review-sail 7: the searches that failed, per world (derived, never saved). A failed crossing is searched again
+## every RETRY ticks, up to MAX_PLANS synchronous WaterRoute.plan calls inside the tick, and a failed search is the
+## planner's dearest case (COARSE then RELAX). Its answer depends only on its arguments and on which tiles are WATER
+## (the planner's classes: generated deep-ness is fixed; bridge decks only pick the failure's reason): so a search
+## that failed fails again until some tile's WATER-ness changes, and _find skips it (counted as tried, so the spots
+## tried, their order and the result are exactly what the searches would give). Memo = {"wr", "lv", "ev", "ws",
+## "f", "bw"}: world weakref, its load_ver, chunk -> edit_ver seen, chunk -> water signature, failed search keys,
+## tile -> generated WATER-ness. Each chunk whose edit_ver moved has its signature re-read: the tiles of its change
+## layer whose WATER-ness differs
+## from the generated terrain, sorted. Any change there drops every failure (farmland, stumps, cleared ground:
+## land to land, so they keep the memo). A load (load_ver) starts afresh. Peers may hold different memos (one
+## joined late): a hit only ever skips a search whose answer is known, so the sim never depends on it.
+static var _memos := {}
+
+static func _fail_memo(w) -> Dictionary:
+	var id: int = w.get_instance_id()
+	var m = _memos.get(id)
+	if m == null or m.wr.get_ref() != w or int(m.lv) != int(w.load_ver):
+		for k in _memos.keys():
+			if _memos[k].wr.get_ref() == null:
+				_memos.erase(k)
+		m = {"wr": weakref(w), "lv": int(w.load_ver), "ev": {}, "ws": {}, "f": {}, "bw": {}}
+		_memos[id] = m
+	var ev: Dictionary = w.edit_ver
+	var seen: Dictionary = m.ev
+	for ck in ev:
+		var v := int(ev[ck])
+		if int(seen.get(ck, -1)) == v:
+			continue
+		seen[ck] = v
+		var sig := _water_sig(w, int(ck), m.bw)
+		if sig != m.ws.get(ck, PackedInt64Array()):
+			m.ws[ck] = sig
+			m.f.clear()
+	return m.f
+
+## A chunk's changed tiles whose WATER-ness differs from the generated terrain (tile keys, sorted).
+## bw: tile key -> generated terrain is WATER (fixed for the world, so kept: base_tile is a noise sample).
+static func _water_sig(w, ck: int, bw: Dictionary) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var d = w._diff_by_chunk.get(ck)
+	if d == null:
+		return out
+	for tk in d:
+		var p := Defs.key_tile(int(tk))
+		var was = bw.get(tk)
+		if was == null:
+			was = w.base_tile(p.x, p.y) == Defs.Terrain.WATER
+			bw[tk] = was
+		if (w.terrain_peek(p.x, p.y) == Defs.Terrain.WATER) != bool(was):
+			out.append(int(tk))
+	out.sort()
+	return out
+
+## Tests / benches: forget every remembered failure (cold searches).
+static func clear_fail_memo() -> void:
+	_memos.clear()
+
 static func _find(col, ob) -> Dictionary:
 	var ports := home_ports(col)
 	if ports.is_empty():
@@ -250,6 +308,7 @@ static func _find(col, ob) -> Dictionary:
 		return {}
 	var plans := 0
 	var np := 0
+	var fails: Dictionary = _fail_memo(col.world)
 	for pr in ports:
 		if np >= MAX_PORTS or plans >= MAX_PLANS:
 			break
@@ -273,8 +332,12 @@ static func _find(col, ob) -> Dictionary:
 				continue
 			tried += 1
 			plans += 1
+			var fk := [berth.x, berth.y, wt.x, wt.y, 1 if deep else 0, rng]
+			if fails.has(fk):
+				continue                         # this very search failed on this water already: it fails again
 			var p = WaterRoute.plan(col.world, berth, wt, deep, rng)
 			if int(p.reason) != WaterRoute.R_NONE or p.result.size() < 2:
+				fails[fk] = true
 				continue
 			var lt: Vector2i = s[1]
 			return {"port": int(pr.id), "p": _flat(p.result), "l": [lt.x, lt.y], "tpt": int(vd.get("tpt", 14)),

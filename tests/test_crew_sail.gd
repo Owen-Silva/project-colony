@@ -489,3 +489,63 @@ func test_crewsail_freight_crew_sails_to_island_port(t) -> void:
 	t.check(sailed, "the crew member boards a crew boat (trips %d, failed walks pf=%d)" % [c.crew_trips, int(a.get("pf", 0))])
 	t.check(there, "the crew member reaches the island port's ring within 8000 ticks (at %s, goal %s, isle %d)" % [str(_tile_of(a)), str(goal), int(a.get("isle", 0))])
 	t.check(_dry(c), "nobody on water off a boat")
+
+## rc-review-sail 7: a crossing that fails (same water body, but every route is longer than a barge's range) is
+## searched again every RETRY ticks inside the tick. The retry must cost next to nothing while the water is the same,
+## give the same answer as a cold search, and search again (and find the route) as soon as a tile's WATER-ness changes.
+static func _serpent(w, h: Vector2i, open_row: bool) -> void:
+	for i in 9:
+		var x := h.x + 22 + 6 * i
+		if i % 2 == 0:
+			TH.paint(w, x, h.y - 30, x, h.y + 27, T.GRASS)
+		else:
+			TH.paint(w, x, h.y - 27, x, h.y + 30, T.GRASS)
+	if open_row:
+		TH.paint(w, h.x + 22, h.y - 1, h.x + 70, h.y - 1, T.WATER)
+
+static func _timed_find(c, ob: int) -> Array:
+	c.building(ob).erase("xg")               # the retry is due
+	var t0 := Time.get_ticks_usec()
+	var xg: Dictionary = CrewSail.crossing(c, ob, false)
+	return [xg, Time.get_ticks_usec() - t0]
+
+func test_crewsail_failed_crossing_retry_is_cheap(t) -> void:
+	var d := island(717171)
+	if not _ok(t, d, true):
+		return
+	var c = d[1]
+	var h: Vector2i = d[2]
+	var ob: int = d[3]
+	_serpent(c.world, h, false)
+	c._reach_memo.clear()
+	var has_clear := false
+	for m in CrewSail.get_script_method_list():
+		if String(m.name) == "clear_fail_memo":
+			has_clear = true
+	if has_clear:
+		CrewSail.call("clear_fail_memo")
+	var cold := _timed_find(c, ob)
+	t.check((cold[0] as Dictionary).is_empty(), "the serpent crossing (over a barge's range) is not found")
+	var xg = c.building(ob).get("xg")
+	t.check(xg is Dictionary and int(xg.get("f", 0)) == int(c.tick) + CrewSail.RETRY, "a failed search waits RETRY ticks")
+	var warm := _timed_find(c, ob)
+	t.check((warm[0] as Dictionary).is_empty(), "the retry gives the same answer: none")
+	var nomemo := -1
+	if has_clear:
+		CrewSail.call("clear_fail_memo")
+		nomemo = int(_timed_find(c, ob)[1])
+	# a land-to-land edit (farmland) leaves the water as it was
+	c.world.tile(h.x + 95, h.y + 10)            # island grass
+	c.world.set_tile(h.x + 95, h.y + 10, T.FARMLAND)
+	var farm := _timed_find(c, ob)
+	t.check((farm[0] as Dictionary).is_empty(), "a farmland edit changes nothing: still none")
+	print("CREWSAIL HITCH cold_usec=%d retry_usec=%d retry_nomemo_usec=%d after_farm_usec=%d" % [int(cold[1]), int(warm[1]), nomemo, int(farm[1])])
+	t.check(int(warm[1]) * 10 < int(cold[1]), "the retry skips the searches that already failed on this water (retry %d us, cold %d us)" % [int(warm[1]), int(cold[1])])
+	t.check(int(farm[1]) * 10 < int(cold[1]), "a land-to-land edit keeps the remembered failures (%d us, cold %d us)" % [int(farm[1]), int(cold[1])])
+	# open a straight channel through the walls: water changed, so the crossing is searched again and found
+	_serpent(c.world, h, true)
+	c._reach_memo.clear()
+	var open := _timed_find(c, ob)
+	t.check(not (open[0] as Dictionary).is_empty(), "once a channel opens the retry searches again and finds the crossing")
+	if not (open[0] as Dictionary).is_empty():
+		t.check(int(open[0].port) == c.transport.port_of_building(int(d[4])), "from the home dock")
