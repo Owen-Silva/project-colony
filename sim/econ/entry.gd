@@ -56,9 +56,6 @@ const STOCK_SPREAD_D := 30           # input on offer (a stock, not a flow) coun
 const STAFF_GATE_BP := 7500         # a sector whose producers fill under 75 % of their posts gets no entrant (blocked 3)
 const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: few non-builders are founded (builders self-build)
 const BOOKED_ENTRIES := 1            # ... one entrant a quarter besides builders
-const ENTRY_SLACK_BP := 4000         # a citizens town founds a firm only while its unemployed labourers, less the open
-                                     # posts and the labourer posts of the firms still building, cover 40 % of the
-                                     # entrant's own labourer posts (lane fs-econ-2: the early round otherwise overheats)
 
 var last_q := -1
 var gap := PackedInt64Array()        # per sector, units/day, as of the last quarter
@@ -331,9 +328,6 @@ func _round(e) -> void:
 		else:
 			_st = 3
 		return
-	if not e.cit_hand.is_empty() and _lab_slack(e) * DE.BP < _lab_posts(fm, best, int(best_ev[1])) * ENTRY_SLACK_BP:
-		_st = 3   # no labourers to spare for the best entrant: this quarter's founding ends (expansions still run)
-		return
 	var cellk := _site(e, best, _prod_n[best] + _build_n[best])
 	if cellk == -2:
 		_chosen[best] = MAX_PER_SECTOR
@@ -355,22 +349,6 @@ func _round(e) -> void:
 			_inputs(e, _pipe, _idle, _prod_n, _build_n, _bk != 0, _bsi)
 	if _ent >= MAX_ENTRIES or _guard >= ns * MAX_PER_SECTOR:
 		_st = 3
-
-## Lane fs-econ-2: labourer posts of a level-lvl firm of sector si.
-static func _lab_posts(fm, si: int, lvl: int) -> int:
-	return fm.jobs_at(si, lvl) * fm.s_cls[si * DE.WORK_CLS + DE.Cls.LAB] / DE.BP
-
-## Lane fs-econ-2: labourers a citizens town can still staff a new firm with: its unemployed labourers less the open
-## labourer posts and the labourer posts of the firms still building (inert until they open, then they hire). Reads
-## live state only (no saved field).
-func _lab_slack(e) -> int:
-	var fm = e.firms
-	var s: int = e.households.unemp(DE.Cls.LAB) - e.labor.vacancies(DE.Cls.LAB)
-	var f_st: PackedInt64Array = fm.status
-	for fid in fm.n:
-		if f_st[fid] == DE.FS_BUILDING and fm.proj[fid] >= 0:
-			s -= _lab_posts(fm, int(fm.kind[fid]), int(fm.proj_lvl[fid]))
-	return s
 
 ## Owners refinance producers in distress whose price covers cost (lead decision C, from L2b's stand-in _recap): the
 ## good is RECAP_SHORT_BP short and sells RECAP_MARGIN_BP over the firm's unit cost, so it lacks cash, not customers.
