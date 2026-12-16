@@ -3192,9 +3192,9 @@ func _econ_tabs() -> void:
 		skip("click", "economy lever reaches the sim", "levers page running", "Taxes & levers says Not running yet")
 	else:
 		var step := qa.node("Step_sales", es.panel) as Control
-		var ap := qa.node("Apply_sales", es.panel) as Button
+		var ap := qa.node("TaxApply", es.panel) as Button   # simp-c item 3: one Apply on the Tax rates card
 		if step == null or ap == null:
-			check("click", "Taxes & levers: sales tax row", "Step_sales + Apply_sales", "step %s apply %s" % [step != null, ap != null], false)
+			check("click", "Taxes & levers: sales tax row", "Step_sales + TaxApply", "step %s apply %s" % [step != null, ap != null], false)
 		else:
 			var v0: int = int(((es._snap.get("gov", {}) as Dictionary).get("tax", {}) as Dictionary).get("sales", -1))
 			var plus := qa.node("Plus", step) as Button

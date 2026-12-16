@@ -7,7 +7,7 @@ extends CanvasLayer
 ##   Goods          all goods (or all light goods for planes) or one resource
 ##   Way            both ways, there only, back only (dir 2 / 0 / 1)
 ##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the same
-##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles, about 14 s each way" (the
+##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles, about half an hour each way" (the
 ##                  sim's line len and Vessel.leg_ticks = len x tpt), or the sim's own refusal text
 ##                  ("%s." % Lines.reason_text(code, v), the very event the sim posts), checked in the sim's order
 ##   Open line      Commands.line(tick, a, b, v, res, dir, pts) with the planned waypoints
@@ -202,11 +202,25 @@ static func res_name(r: int) -> String:
 	var s := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "?"
 	return s.capitalize() if s.length() > 0 else s
 
+## lane simp-c (review "boat ETA ticks"): a boat time in the HUD clock's game hours and days ("about half an hour",
+## "about 3 hours", "about 1 day 4 hours"), the same clock the top bar shows (Defs.DAY_TICKS = 24 game hours). The
+## clock runs day and night at different speeds, so this is the day's average hour: always said with "about".
 static func eta_text(ticks: int) -> String:
-	var s := ceili(ticks / float(Defs.TICK_RATE))
-	if s < 60:
-		return "%d s" % s
-	return "%d min %d s" % [s / 60, s % 60]
+	var h := maxf(0.0, float(ticks)) * 24.0 / float(Defs.DAY_TICKS)
+	if h < 0.4:
+		return "under half an hour"
+	if h < 0.75:
+		return "about half an hour"
+	if h < 1.5:
+		return "about an hour"
+	if h < 23.5:
+		return "about %d hours" % roundi(h)
+	var d := int(floor((h + 0.5) / 24.0))
+	var rest := roundi(h - d * 24.0)
+	if d >= 3 or rest <= 0:
+		var dd := maxi(1, roundi(h / 24.0))
+		return "about %d day%s" % [dd, "" if dd == 1 else "s"]
+	return "about %d day%s %d hour%s" % [d, "" if d == 1 else "s", rest, "" if rest == 1 else "s"]
 
 ## The sim's refusal line for `rc` (sim._transport_cmd posts exactly this as the event).
 static func refusal(rc: int, vk: int) -> String:
@@ -405,7 +419,7 @@ func _restate() -> void:
 	if rc == Lines.R_OK:
 		route_len = Vessel.route_len(route_pts)
 		eta = route_len * int(vd.get("tpt", 10))
-		preview.text = "Route %d tiles, about %s each way." % [route_len, eta_text(eta)]   # simp-a: seconds, no ticks
+		preview.text = "Route %d tiles, %s each way." % [route_len, eta_text(eta)]   # simp-c: game hours (the HUD clock), no ticks
 		preview.remove_theme_color_override("font_color")
 	else:
 		preview.text = refusal(rc, vk)
@@ -596,13 +610,24 @@ static func hook(hud: Node, parent: Node) -> Row:
 class Row extends VBoxContainer:
 	signal command(cmd: Dictionary)
 	const GT = preload("res://ui/game_theme.gd")
+	const DTP = preload("res://sim/transport/defs_transport.gd")
 	const C = preload("res://ui/contract.gd")
 	const LINES_PATH := "res://ui/transport/lines_panel.gd"      # loaded at run time: no preload cycle
 	const BOARD_PATH := "res://ui/transport/board_panel.gd"
+	# lane simp-c item 5 (review: "Lines" and "Board" said nothing): one line each, and both wait for a 2nd dock
+	# (a line runs between two of your docks; Board rides one of those lines, so with one dock neither can do anything)
+	const LINES_TIP := "Lines: a boat carries goods (or people) back and forth between two of your docks."
+	const BOARD_TIP := "Your hero rides a boat on one of your lines from this dock to another."
+	const ONE_DOCK_HINT := "Build a second dock to run boats between them."
+	const LINES_TIP_AIR := "Lines: a plane carries goods (or people) back and forth between two of your airports."
+	const BOARD_TIP_AIR := "Your hero rides a plane on one of your lines from this airport to another."
+	const ONE_DOCK_HINT_AIR := "Build a second airport to fly planes between them."
 	var hud: Node
 	var info: Label
 	var lines_btn: Button
 	var board_btn: Button
+	var btn_row: HBoxContainer       # lane simp-c item 5: Lines + Board, shown once the player has two docks
+	var hint: Label                  # ... and before that, one line saying what a second dock is for
 	var lines_win = null
 	var board_win = null
 	var building_id := -1
@@ -618,14 +643,24 @@ class Row extends VBoxContainer:
 		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(info)
 		var h := HBoxContainer.new()
+		h.name = "PortButtons"
 		GT.set_sep(h, 3)
 		add_child(h)
+		btn_row = h
 		lines_btn = _btn(h, "Lines", "OpenLines")
-		lines_btn.tooltip_text = "Open, see and delete boat lines from this port"
+		lines_btn.tooltip_text = LINES_TIP
 		lines_btn.pressed.connect(open_lines)
 		board_btn = _btn(h, "Board", "OpenBoard")
-		board_btn.tooltip_text = "Your hero takes a boat from here"
+		board_btn.tooltip_text = BOARD_TIP
 		board_btn.pressed.connect(open_board)
+		hint = Label.new()
+		hint.name = "PortHint"
+		hint.text = ONE_DOCK_HINT
+		GT.set_font(hint, 1)
+		hint.modulate = Color(1, 1, 1, 0.75)
+		hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hint.visible = false
+		add_child(hint)
 		visible = false
 
 	func _btn(parent: Node, text: String, nm: String) -> Button:
@@ -658,6 +693,29 @@ class Row extends VBoxContainer:
 		var t := "%s: %d line%s" % [load(LINES_PATH).port_label(s, port_id), n, "" if n == 1 else "s"]
 		if info.text != t:
 			info.text = t
+		var two := pair_ready(s, me, port_id)
+		var air := int(p.kind) == DTP.P_AIRPORT
+		lines_btn.tooltip_text = LINES_TIP_AIR if air else LINES_TIP
+		board_btn.tooltip_text = BOARD_TIP_AIR if air else BOARD_TIP
+		var ht := ONE_DOCK_HINT_AIR if air else ONE_DOCK_HINT
+		if hint.text != ht:
+			hint.text = ht
+		if btn_row.visible != two:
+			btn_row.visible = two
+		if hint.visible == two:
+			hint.visible = not two
+
+	## Lines and Board show once player `me` has another port a line from `port_id` can reach: water to water
+	## (dock, harbour), airport to airport (sim/transport/lines.gd "A plane needs an airport at both ends").
+	static func pair_ready(s, me: int, port_id: int) -> bool:
+		var here: Dictionary = s.transport.port(port_id)
+		if here.is_empty():
+			return false
+		var air := int(here.kind) == DTP.P_AIRPORT
+		for q in s.transport.ports_of(me):
+			if int(q.id) != port_id and (int(q.kind) == DTP.P_AIRPORT) == air:
+				return true
+		return false
 
 	func _win_parent() -> Node:
 		return hud if hud != null else self

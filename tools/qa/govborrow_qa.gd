@@ -612,7 +612,7 @@ func check_overview(where: String) -> void:
 	var tt := String(tp.pc.tooltip_text)
 	var adv := ""
 	for l in ov.find_children("*", "Label", true, false):
-		if l.is_visible_in_tree() and String(l.text).contains("cash for about"):
+		if l.is_visible_in_tree() and String(l.text).contains("cash for "):
 			adv = String(l.text)
 	# The Advisor's debt line uses the live debt (the daily DEBT_GDP_BP lagged a Pay back: "Debt is 127% of GDP" at 0.00).
 	var dline := ""
@@ -634,7 +634,7 @@ func check_overview(where: String) -> void:
 		var want_t := "lasts about %d days" % n
 		check(tt.contains(want_t), where, "Treasury tooltip runway", "'%s' (sim cash %s / (bal %s / %d))" % [want_t, fmt(tre),
 			fmt(bal), DE.YEAR_DAYS], "'%s'" % _short(tt.get_slice("\n", 0).substr(maxi(0, tt.find("deficit")))))
-		var want_a := "Budget %s a year, cash for about %d days" % [ov.money_short(bal), n]
+		var want_a := "Budget %s a year, cash for %d days" % [ov.money_short(bal), n]
 		if adv == "":
 			row("UNCLEAR", where, "Advisor runway", "'%s'" % want_a, "no Advisor line with a runway shown (2 most urgent lines only)")
 		else:
@@ -829,7 +829,7 @@ func t_deficit_day() -> void:
 	await econ_page("levers")
 	var pg = lev()
 	var st = fnd(pg, "Step_inc_all")
-	var ap = fnd(pg, "Apply_inc_all")
+	var ap = fnd(pg, "TaxApply")   # simp-c item 3: the Tax rates card's one Apply
 	var presses := 0
 	if st != null:
 		for k in 80:
