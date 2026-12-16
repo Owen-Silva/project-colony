@@ -143,6 +143,7 @@ func charter(inp: Dictionary, t: int) -> String:
 	news.log(DE.NewsKind.CHARTER, 0, DE.Cause.CHARTER, 0, households.pop_total(), gov_grant)
 	if x.has("households"):
 		gov.balanced_start()          # lane fs-econ-4: starting taxes cover the public payroll (government.gd)
+		entry.charter_round(self)     # lane fs-econ-4 #3: the first entry scan on charter day (entry.gd)
 	_snap_dirty = true
 	return ""
 

@@ -5,6 +5,7 @@ extends RefCounted
 ##     (government.balanced_start); a second call finds nothing left to raise (or every class at the cap), and the
 ##     raise is logged as a TAX_CHANGE caused by the charter.
 ##  5. The state posts cut at the charter day read "lost their job: the town charter", never "a policy change".
+##  3. The first entry round runs on charter day (entry.charter_round).
 ##  6. The Overview's "GDP a year" waits for a whole economy year instead of scaling the first days up.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -75,3 +76,26 @@ func test_fs4_tax_gap_words(t) -> void:
 		"deficit words: '%s'" % Lv.gap_text("1,240 LZG", -1240000, false))
 	t.check(Lv.gap_text("5 LZG", -5000, true).begins_with("At the rates you set, spending would be 5 LZG"), "pending deficit words")
 	t.check(Lv.gap_text("0 LZG", 0, false) == "" and Lv.gap_text("9 LZG", 9000, true) == "", "no words when taxes cover spending")
+
+## 3. The first entry round runs on charter day: its scan is done at the charter on an estimate of unmet household
+## demand (entry.charter_unmet), so founding starts in the first hours instead of at the end of day 3.
+func test_fs4_entry_on_charter_day(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var en = e.entry
+	var est: PackedInt64Array = en.charter_unmet(e)
+	var want := 0
+	for g in DE.G:
+		t.check(int(est[g]) >= 0, "unmet estimate is never negative (%s)" % DE.GOOD_IDS[g])
+		want += int(est[g])
+	print("FS4 charter entry est=%s gap=%s blocked=%s hurdle=%d st=%d" % [est, en.gap, en.blocked, int(en.hurdle), int(en._st)])
+	t.check(int(en.hurdle) > 0, "the charter ran the entry scan (hurdle %d)" % int(en.hurdle))
+	t.check(est == en.charter_unmet(e), "the estimate is deterministic")
+	var born0 := int(en.born)
+	for _h in DE.HOURS_PER_DAY:
+		e.hour(s)
+	print("FS4 charter entry day1 born=%d st=%d est_units=%d" % [int(en.born) - born0, int(en._st), want])
+	t.check(int(en._st) == 0, "the charter's founding rounds finish within the first day")

@@ -160,6 +160,57 @@ func quarter(q: int) -> void:
 	last_q = q
 	_st = 1
 
+## Lane fs-econ-4 #3 (Owen: firms "open on charter day"): a citizens town's charter runs its first entry scan at once,
+## so the founding rounds start in the charter's first hours, not at the end of day 3. The market's demand and shortage
+## EMAs start from zero at the charter, so this one scan works on an estimate of unmet demand (charter_unmet): the
+## households' needs a day (tiers 1-3, meals at the cheapest goods per meal first, as households buy them) less what the
+## town can supply a day. The rest of the pipeline (hurdle, funding, sites, input blocks, the staffing gate) is the
+## quarterly one. The quarter-end rounds then run as before on the market's own numbers.
+func charter_round(e) -> void:
+	while _st != 0:
+		_step(e)
+	_scan(e, charter_unmet(e))
+
+## Unmet household demand a day per good at the charter (units): needs (tiers 1-3) for the whole population less the
+## supply a day = producing firms' capacity x their staffing + stock on offer / STOCK_SPREAD_D (as _inputs counts a
+## stock). Meals: the goods in the households' order (cheapest per meal first) each cover what they can supply; the
+## meals left are wanted as the cheapest good. Deterministic: integer maths on the charter state only.
+func charter_unmet(e) -> PackedInt64Array:
+	var fm = e.firms
+	var m = e.market
+	var hh = e.households
+	var sup := F.zeros(DE.G)
+	for fid in fm.n:
+		var st: int = fm.status[fid]
+		if st != DE.FS_ACTIVE and st != DE.FS_DISTRESS:
+			continue
+		var si: int = fm.kind[fid]
+		var wk := 0
+		var wn := 0
+		for c in DE.WORK_CLS:
+			wk += fm.workers_c[fid * DE.CLS_COUNT + c]
+			wn += fm.want_c[fid * DE.CLS_COUNT + c]
+		var cap: int = fm.cap_units(si, fm.level[fid])
+		sup[fm.s_g[si]] += cap * mini(wk, wn) / wn if wn > 0 else cap
+	for g in DE.G:
+		sup[g] += m.supply(g) / STOCK_SPREAD_D
+	var out := F.zeros(DE.G)
+	var pop: int = hh.pop_total()
+	for row in DE.NEEDS:
+		if int(row.tier) > 3:
+			continue
+		var want: int = pop * int(row.per_cap_mu) / 1000
+		if bool(row.meals):
+			var ord: PackedInt64Array = hh._meal_order(m)
+			for k in ord:
+				want -= mini(want, sup[hh._meal_g[k]] * hh._meal_v[k])
+			var k0: int = ord[0]
+			out[hh._meal_g[k0]] += (want + hh._meal_v[k0] - 1) / hh._meal_v[k0]
+		else:
+			var g := DE.good(String(row.goods[0]))
+			out[g] += maxi(0, want - sup[g])
+	return out
+
 ## Slot 0 every hour (interim: called from firms.refresh_capacity): one stage of the entry pipeline, if one is running.
 ## Timing: the scan reads the state of the first hour after the quarter end (was: the quarter-end hour, before its day
 ## end), the founding rounds run one an hour from the second hour, then the expansion scan, then EXP_PER_HOUR
@@ -180,7 +231,7 @@ func _step(e) -> void:
 			_exp_run(e)
 
 ## Stage 1: pipeline, gaps, input blocks, the builders' book, spare input, hurdle, the owners' pool.
-func _scan(e) -> void:
+func _scan(e, est: PackedInt64Array = PackedInt64Array()) -> void:
 	var fm = e.firms
 	var m = e.market
 	var ns := DE.SECTORS.size()
@@ -223,7 +274,7 @@ func _scan(e) -> void:
 		var dsum := 0
 		for k in DE.CAT_COUNT:
 			dsum += m.dem_cat[g * DE.CAT_COUNT + k]
-		unmet[g] = dsum * m.short_bp[g] / DE.BP
+		unmet[g] = est[g] if est.size() == DE.G else dsum * m.short_bp[g] / DE.BP
 	# Work the in-house crews are doing is latent demand for a builder firm (spread over CREW_DAYS).
 	var cg := DE.good("constr")
 	var backlog: int = e.construction.crew_backlog_h()
