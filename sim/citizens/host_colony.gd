@@ -98,6 +98,8 @@ var _fs_want := PackedInt64Array()
 var _fs_kind: Array = []
 var _fs_set := {}                  # lane fs-econ-4 #4: the handover firms' building ids (derived from _fs_bid, never saved)
 var _fr_tick := -1                 # lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
+var _bf_key := -1                  # lane fs-fix-econ #1: tech.done.size() _bf was built for (derived, never saved)
+var _bf := PackedInt64Array()      # derived: per resource, the most one unlocked building costs of it
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
 #  think: room_for, reach, cands; full check: total, enclosed, cut_off, gather, field, colony part]. The probe slots
@@ -1379,6 +1381,43 @@ func _state_keep(r: int) -> int:
 		return 0
 	var rsv: PackedInt64Array = e.gov.reserve
 	return int(rsv[r]) if r >= 0 and r < rsv.size() else 0
+
+## Lane fs-fix-econ #1 (play-1216b R7; run1b s7: every public build "short: stone 0/20" from g=132 to g=281 while
+## the market held 133 unsold stone d4-d10; run2b s23 the same with 49): in a chartered citizens town the public works
+## want on hand of building material r one building's worth (the most any building the town can build now costs of
+## r: barracks, outpost and dock 20 stone) plus what the open public sites still need. The state office
+## (Government._state_office) buys up to this from the market at market price, paid from the treasury, into the
+## public store. 0 outside a chartered citizens town and for meal goods.
+func build_want(r: int) -> int:
+	if not cit.chartered or r < 0 or r >= Defs.RES_COUNT or int(Defs.MEAL_VALUE[r]) > 0:
+		return 0
+	var e = c.econ
+	if e == null or e.cit_hand.is_empty() or not e.chartered():
+		return 0
+	return _build_floor(r) + _site_need(0, r)
+
+## The most one building the colony can place now costs of resource r (every catalog with a stock cost; rebuilt
+## when research finishes).
+func _build_floor(r: int) -> int:
+	var tk = c.tech
+	var key: int = tk.done.size() if tk != null else 0
+	if key != _bf_key or _bf.size() != Defs.RES_COUNT:
+		_bf_key = key
+		_bf = PackedInt64Array()
+		_bf.resize(Defs.RES_COUNT)
+		var kinds: Array = []
+		for cat in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS,
+				Defs.BUILDINGS_OUTPOST, Defs.transport_rows()]:
+			kinds.append_array(cat.keys())
+		for kind in kinds:
+			var d: Dictionary = Defs.bdef(String(kind))
+			if not bool(d.get("buildable", true)) or (tk != null and not tk.kind_unlocked(String(kind))):
+				continue
+			var cost: Array = d.get("cost", [])
+			for q in mini(cost.size(), Defs.RES_COUNT):
+				if int(cost[q]) > _bf[q]:
+					_bf[q] = int(cost[q])
+	return int(_bf[r])
 
 ## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
 func _site_need(own: int, r: int) -> int:

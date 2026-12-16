@@ -4282,6 +4282,11 @@ func econ_add(r: int, n: int) -> int:
 		return 0
 	return deposit(r, n)
 
+## Lane fs-fix-econ #1 (R7): units of resource r the public works want on hand (HostColony.build_want: one building's
+## worth plus the open public sites' need) in a chartered citizens town; 0 otherwise. The state office buys up to it.
+func econ_build_want(r: int) -> int:
+	return int(cit_host.build_want(r)) if cit_host != null else 0
+
 ## Canonical text of the state (sorted keys) for hashing.
 func canonical() -> String:
 	return JSON.stringify(to_dict(), "", true)
