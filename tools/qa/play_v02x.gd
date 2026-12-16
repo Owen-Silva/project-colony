@@ -68,7 +68,7 @@ func charter_pre() -> void:
 	for a in c.agents:
 		if int(a.b) != 0:
 			working += 1
-	pre = {"goods": goods, "stock": Array(c.stock).duplicate(), "pop": c.population(), "working": working,
+	pre = {"goods": goods, "stock": Array(c.stock).duplicate(), "held": _held(c), "pop": c.population(), "working": working,
 		"households": (x.get("households", []) as Array).size(), "pub": Array(x.get("public_stock", [])),
 		"game_min": qa.game_min(), "tick": int(_main().sim.tick)}
 	var gl := []
@@ -133,20 +133,35 @@ func charter_post() -> void:
 				for r in Defs.RES_COUNT:
 					left += maxi(0, int(cz.hh.claim(h, r)))
 		check("charter_claims_folded", left == 0, "families' claims folded into the store (0 left)", "%d units still claimed" % left)
-	# 2 nothing lost from the store
+	# 2 nothing lost from the store. The charter command applies INPUT_DELAY lockstep turns after the click and the town
+	# keeps working meanwhile: builders and haulers carry store goods to sites and workshop inputs (fs-sim seed 7: logs
+	# 444 -> 439 over 29 ticks). So judge the town's whole holding (store + in hand + at sites + workshop in/out, _held),
+	# which only a recipe cycle or a meal can lower in that window: allowed 2 + one cycle's input per workshop using the
+	# good. A loss at signing itself (the store or the families' share dropped) still fails.
 	var lost := []
+	var moved := []
 	var st0: Array = pre.get("stock", [])
+	var h0: Array = pre.get("held", [])
+	var h1: Array = _held(c)
 	for r in mini(st0.size(), Defs.RES_COUNT):
-		if int(c.stock[r]) < int(st0[r]) - 2:
+		var ds := int(c.stock[r]) - int(st0[r])
+		if r < h0.size():
+			var dh := int(h1[r]) - int(h0[r])
+			if dh < -(2 + _cycle_use(c, r)):
+				lost.append("%s %d->%d (store %d->%d)" % [Defs.RES_NAMES[r], int(h0[r]), int(h1[r]), int(st0[r]), int(c.stock[r])])
+			elif ds < -2:
+				moved.append("%s store %d->%d, town %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r]), int(h0[r]), int(h1[r])])
+		elif ds < -2:
 			lost.append("%s %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r])])
 	var gained := []
 	for r in mini(st0.size(), Defs.RES_COUNT):
 		if int(c.stock[r]) > int(st0[r]) + 2:
 			gained.append("%s %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r])])
-	# The town keeps working between the snapshot and the signing tick (masons, builders): say how many ticks passed
-	# and what rose meanwhile, so a drop can be told from ordinary work.
-	check("charter_store_kept", lost.is_empty(), "the store keeps its goods across signing", "lost: %s over %d ticks (rose meanwhile: %s)" % [
-		lost, int(m.sim.tick) - int(pre.get("tick", -1)), gained] if not lost.is_empty() else "kept")
+	var ticks := int(m.sim.tick) - int(pre.get("tick", -1))
+	if not moved.is_empty():
+		note("charter_store: %d ticks click->check, store goods moved to hands/sites/workshops meanwhile: %s" % [ticks, ", ".join(moved)])
+	check("charter_store_kept", lost.is_empty(), "the town keeps its goods across signing (store + hands + sites + workshops)",
+		"lost: %s over %d ticks (store rose meanwhile: %s)" % [lost, ticks, gained] if not lost.is_empty() else "kept")
 	# 3 prices and wages
 	var zero := []
 	for g in DE.G:
@@ -173,6 +188,34 @@ func charter_post() -> void:
 	await qa.shot("v2_charter_after")
 
 # --- Days after the charter -------------------------------------------------------------------------------------------
+
+## The town's holding of each resource: store + carried by colonists + delivered to buildings and sites + workshop
+## inputs and outputs. Hauling only moves goods between these.
+func _held(c) -> Array:
+	var h: Array = Array(c.stock).duplicate()
+	for a in c.agents:
+		var r := int(a.get("carry", -1))
+		if r >= 0 and r < h.size():
+			h[r] += int(a.get("amt", 0))
+	for b in c.buildings:
+		for k in ["delivered", "inp", "out"]:
+			var v = b.get(k)
+			if v == null:
+				continue
+			for r in mini(h.size(), v.size()):
+				h[r] += int(v[r])
+	return h
+
+## One recipe cycle's input of r per finished workshop that uses it (what a cycle started in the click->apply window eats).
+func _cycle_use(c, r: int) -> int:
+	var n := 0
+	for b in c.buildings:
+		if not b.get("done", false):
+			continue
+		var rc = c.def(String(b.kind)).get("recipe")
+		if typeof(rc) == TYPE_DICTIONARY and int(rc.get("in", -1)) == r:
+			n += int(rc.get("in_n", 0))
+	return n
 
 func tick() -> void:
 	var m = _main()
