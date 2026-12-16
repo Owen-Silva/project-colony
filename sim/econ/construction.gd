@@ -23,6 +23,7 @@ extends "res://sim/econ/econ_module.gd"
 ## builder-hour, else SHORTAGE); the owner unwinds it (firms.on_project_failed).
 
 const Market = preload("res://sim/econ/market.gd")
+const Levels = preload("res://sim/levels.gd")
 
 # --- tunables (move to defs_econ)
 const BUILD_H_MULT := 6              # builder-hours per DE.SECTORS build_h hour
@@ -53,7 +54,7 @@ var crew_h_last := 0                 # builder-hours the crews added last hour
 var _bp := PackedInt64Array()        # base prices (static, cached)
 var _cg := -1                        # "constr" good
 var _si_builder := -1
-var _mcache := {}                    # si * 1000 + level multiple -> materials list (lookup only, static)
+var _mcache := {}                    # (si + 1) * 4096 + from * 64 + to -> materials list (lookup only, static)
 var _si_of := {}                     # building kind -> DE.SECTORS index (-1: not a sector), static
 
 ## Hot-path indexes (CPU): derived from `projects`, never saved, rebuilt after a structural change (post, finish,
@@ -108,7 +109,9 @@ func reset() -> void:
 ## Queue a project for account owner_acct. materials = [[good, qty], ...]. Returns pid. Approved at once unless a
 ## planning minister holds office: then a private project waits for the permit (officials._planning_day decides,
 ## approve(pid, yes, cause)); the state's own builds never wait. The player may refuse any project (approve(pid, false)).
-func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: Array) -> int:
+## v0.2.4 LV-C: lvl = the level it builds to (saved as "lv" when above 1); expand = an upgrade of the firm's standing
+## building at cell (saved "x": 1): the host puts scaffolding up now (econ_upgrade_begin) and the level on at the end.
+func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: Array, lvl: int = 1, expand: bool = false) -> int:
 	var e = econ()
 	var pid := next_pid
 	next_pid += 1
@@ -121,11 +124,19 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 	var p := {"pid": pid, "owner": owner_acct, "kind": kind, "cell": cell, "work_h": maxi(0, work_hours),
 		"done_mh": 0, "done_h": 0, "mats": mats, "materials_bp": 0, "approved": _no_permit(e, owner_acct), "state": "queued",
 		"contractor": -1, "spent": 0, "h0": e.h, "crew": 0, "bid_c": 0, "last_h": e.h, "end_h": -1, "made": 0}
+	if lvl > 1:
+		p["lv"] = lvl
+	if expand:
+		p["x"] = 1
 	p.materials_bp = _mat_calc(p)
 	projects.append(p)
 	_by_pid[pid] = p
 	_touch[pid] = p
 	_dirty = true
+	if expand and cell >= 0:
+		var ho = e.host()
+		if ho != null and ho.has_method("econ_upgrade_begin"):
+			ho.econ_upgrade_begin(cell, owner_acct, lvl)
 	# Bootstrap: a founding project with no builder firm in the colony gets an in-house crew; so does a new builder
 	# firm (its yard is put up by its own hired crew, as builders do: else the builders' capacity could only grow
 	# through the builders already there, booked by everyone else's projects).
@@ -624,8 +635,14 @@ func _finish(e, p: Dictionary, h: int) -> void:
 		e.firms.on_project_done(own - DE.ACC_FIRM, int(p.pid))
 	# Only a real cell is placed on the map; cell -1 is an abstract site (a firm or public works without a map tile).
 	var ho = e.host()
-	if ho != null and int(p.cell) >= 0 and ho.has_method("econ_place"):
-		ho.econ_place(String(p.kind), int(p.cell), own)
+	if ho == null or int(p.cell) < 0:
+		return
+	if p.has("x"):
+		if ho.has_method("econ_upgrade_end"):
+			ho.econ_upgrade_end(int(p.cell), true)
+	elif ho.has_method("econ_place"):
+		var si := _sec(String(p.kind))
+		ho.econ_place(DE.level_kind(si) if si >= 0 else String(p.kind), int(p.cell), own, int(p.get("lv", 1)))
 
 func to_dict() -> Dictionary:
 	return {"projects": projects.duplicate(true), "next_pid": next_pid, "crew_h_last": crew_h_last}
@@ -668,27 +685,62 @@ func snapshot_part() -> Dictionary:
 
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L3b.
 ## Materials a build of `kind` at level lvl needs: [[good index, units], ...] (value = MAT_VALUE_BP of the labour
-## value at base prices, split by the sector's zone).
+## value at base prices). v0.2.4 LV-C: a kind with a level ladder splits that value by its level table (Levels.cost
+## of the level kind, each resource weighted at base price); a kind without one by its zone's MAT_SPLIT.
 func materials_for(kind: String, lvl: int) -> Array:
-	return _mats_of(kind, _mult(kind, lvl)).duplicate(true)
+	return _mats_ab(kind, 0, lvl).duplicate(true)
 
-## Whole multiple of level 1 for kind at lvl (LV-C: from the level tables via DE.level_mult_bp).
-func _mult(kind: String, lvl: int) -> int:
+## Weight of a build from level a (0 = founding) to b in bp of a level-1 build. A laddered kind reads its level
+## table's build work (Levels.work at b, or the sum of the upgrade steps a -> b); others DE.level_mult_bp.
+func _span_bp(kind: String, a: int, b: int) -> int:
 	var si := _sec(kind)
-	return maxi(1, DE.level_mult_bp(si, lvl) / DE.BP) if si >= 0 else 1
+	if si < 0:
+		return DE.BP if a <= 0 else 0
+	if b <= a:
+		return 0
+	var lk := DE.level_kind(si)
+	var top := DE.level_max(si)
+	var lb := clampi(b, 1, top)
+	var la := clampi(a, 0, top)
+	if Levels.has_levels(lk) and Levels.work(lk, 1) > 0:
+		var w := 0
+		if la <= 0:
+			w = Levels.work(lk, lb)
+		else:
+			for l in range(la + 1, lb + 1):
+				w += Levels.step_work(lk, l)
+		return maxi(0, w * DE.BP / Levels.work(lk, 1))
+	return maxi(0, DE.level_mult_bp(si, lb) - (DE.level_mult_bp(si, la) if la > 0 else 0))
 
-func _mats_of(kind: String, mult: int) -> Array:
+func _mats_ab(kind: String, a: int, b: int) -> Array:
 	var si := _sec(kind)
-	var key := si * 1000 + mult
+	var key := (si + 1) * 4096 + clampi(a, 0, 63) * 64 + clampi(b, 0, 63)
 	if _mcache.has(key):
 		return _mcache[key]
-	var z: int = int(DE.SECTORS[si].zone) if si >= 0 else DE.Z_IND
-	var value: int = _hours_of(kind, mult) * _bp[_cg] * MAT_VALUE_BP / DE.BP
+	var value: int = _hours_ab(kind, a, b) * _bp[_cg] * MAT_VALUE_BP / DE.BP
 	var out: Array = []
-	for pair in MAT_SPLIT[clampi(z, 0, MAT_SPLIT.size() - 1)]:
-		var g := DE.good(String(pair[0]))
-		var u: int = maxi(1, value * int(pair[1]) / DE.BP / maxi(1, _bp[g]))
-		out.append([g, u])
+	if value > 0:
+		var tab: Array = []
+		if si >= 0 and Levels.has_levels(DE.level_kind(si)):
+			var lk := DE.level_kind(si)
+			var top := DE.level_max(si)
+			tab = Levels.cost(lk, clampi(b, 1, top)) if a <= 0 else Levels.upgrade_cost(lk, clampi(a, 1, top), clampi(b, 1, top))
+		var w: Array = []
+		var tot := 0
+		for r in tab.size():
+			var g := DE.good_of_res(r)
+			if g >= 0 and g < DE.G and int(tab[r]) > 0:
+				var wg: int = int(tab[r]) * maxi(1, _bp[g])
+				w.append([g, wg])
+				tot += wg
+		if tot > 0:
+			for gw in w:
+				out.append([int(gw[0]), maxi(1, value * int(gw[1]) / tot / maxi(1, _bp[int(gw[0])]))])
+		else:
+			var z: int = int(DE.SECTORS[si].zone) if si >= 0 else DE.Z_IND
+			for pair in MAT_SPLIT[clampi(z, 0, MAT_SPLIT.size() - 1)]:
+				var g := DE.good(String(pair[0]))
+				out.append([g, maxi(1, value * int(pair[1]) / DE.BP / maxi(1, _bp[g]))])
 	_mcache[key] = out
 	return out
 
@@ -699,30 +751,31 @@ func _sec(kind: String) -> int:
 		_si_of[kind] = si
 	return int(si)
 
-func _hours_of(kind: String, mult: int) -> int:
+func _hours_ab(kind: String, a: int, b: int) -> int:
 	var si := _sec(kind)
-	return (int(DE.SECTORS[si].build_h) if si >= 0 else 24) * BUILD_H_MULT * mult
+	return (int(DE.SECTORS[si].build_h) if si >= 0 else 24) * BUILD_H_MULT * _span_bp(kind, a, b) / DE.BP
 
 ## Builder-hours a build of `kind` at level lvl needs.
 func work_hours_for(kind: String, lvl: int) -> int:
-	return _hours_of(kind, _mult(kind, lvl))
+	return _hours_ab(kind, 0, lvl)
 
 ## Expansion from level a to b: the difference in builder-hours / materials / cost.
 func expansion_hours(kind: String, a: int, b: int) -> int:
-	return _hours_of(kind, _mult(kind, b) - _mult(kind, a))
+	return _hours_ab(kind, a, b)
 
 func expansion_materials(kind: String, a: int, b: int) -> Array:
-	return _mats_of(kind, _mult(kind, b) - _mult(kind, a)).duplicate(true)
+	return _mats_ab(kind, a, b).duplicate(true)
 
 func expansion_cost(kind: String, a: int, b: int) -> int:
-	return _cost_of(kind, _mult(kind, b) - _mult(kind, a))
+	return _cost_ab(kind, a, b)
 
-func _cost_of(kind: String, mult: int) -> int:
-	if mult <= 0:
+func _cost_ab(kind: String, a: int, b: int) -> int:
+	var hrs := _hours_ab(kind, a, b)
+	if hrs <= 0:
 		return 0
 	var m = econ().market
-	var c: int = _hours_of(kind, mult) * m.prices[_cg]
-	for mt in _mats_of(kind, mult):
+	var c: int = hrs * m.prices[_cg]
+	for mt in _mats_ab(kind, a, b):
 		c += int(mt[1]) * m.prices[int(mt[0])]
 	return c
 
@@ -740,7 +793,7 @@ func remaining_cost(pid: int) -> int:
 
 ## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
 func cost_estimate(kind: String, lvl: int) -> int:
-	return _cost_of(kind, _mult(kind, lvl))
+	return _cost_ab(kind, 0, lvl)
 
 ## A government contract hands project pid to builder firm fid (its crew works it from its constr output; it buys the
 ## materials; the owner pays the contractor per contract).
@@ -763,6 +816,10 @@ func cancel(pid: int, cause: int) -> void:
 	p.bid_c = 0
 	_died[pid] = true
 	_dirty = true
+	if p.has("x") and int(p.cell) >= 0:
+		var ho = e.host()
+		if ho != null and ho.has_method("econ_upgrade_end"):
+			ho.econ_upgrade_end(int(p.cell), false)
 	var own := int(p.owner)
 	if own >= DE.ACC_FIRM:
 		e.firms.on_project_failed(own - DE.ACC_FIRM, pid, cause)

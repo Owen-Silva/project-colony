@@ -224,7 +224,10 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s opened a new %s." % [_firm(s), _sector(a)] if cause == DE.Cause.NONE \
 				else "%s opened a new %s: %s." % [_firm(s), _sector(a), c]
 		DE.NewsKind.FIRM_EXPAND:
-			t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]
+			if b == a:          # v0.2.4 LV-C: held back (the lot cannot take the next level)
+				t = "%s cannot grow past level %d: %s." % [_firm(s), b, c]
+			else:
+				t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]
 		DE.NewsKind.FIRM_MOTHBALL:
 			t = ("%s closed its doors for now: %s." if b == 1 else "%s reopened: %s.") % [_firm(s), c]
 		DE.NewsKind.FIRM_DISTRESS:
