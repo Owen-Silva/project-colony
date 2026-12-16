@@ -8,6 +8,8 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Automation = preload("res://sim/automation.gd")
+const CitT = preload("res://tests/test_citizens_charter.gd")
+const BldgCrew = preload("res://ui/bldg_crew.gd")
 
 const KIND := "barracks"     # 20 logs, 20 stone, 10 planks (run1b s7: "barracks not placed: short: stone 0/20")
 
@@ -132,3 +134,41 @@ func test_fsfix_firm_building_status_and_autoassign(t) -> void:
 	Automation.tick(c)
 	t.check(int(fb.workers) == w0, "auto-assign leaves the firm's %s at %d (now %d)" % [fb.kind, w0, int(fb.workers)])
 	print("FSFIX #4/#5 %s #%d status '%s' workers %d -> %d" % [fb.kind, int(fb.id), st, w0, int(fb.workers)])
+
+## #2: Add crew on a public building (the panel's press: add_pick, then cit_post with "any") before the charter: the
+## building's crew count goes up in the step the command applies and stays up.
+func test_fsfix_add_crew_same_tick(t) -> void:
+	var s = CitT._town(23)
+	for _i in 300:
+		s.step()
+	var c = s.colony
+	var tried := 0
+	for b in c.buildings:
+		if tried >= 4 or not b.done or int(b.get("own", 0)) != 0:
+			continue
+		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		if cap <= 0 or int(b.workers) >= cap:
+			continue
+		var p: Dictionary = BldgCrew.add_pick(s, int(b.id))
+		var w0 := int(b.workers)
+		var cmd := {"type": "cit_post", "aid": int(p.get("aid", 0)), "bid": int(b.id)}
+		if bool(p.get("any", false)):
+			cmd["any"] = true
+		if int(p.get("aid", 0)) == 0:
+			var h: Dictionary = BldgCrew.hire_pick(s)
+			print("FSFIX #2 %s #%d no pick ('%s'), hire %s" % [b.kind, int(b.id), String(p.get("why", "")), h])
+			continue
+		tried += 1
+		var why: String = CitT._send_why(s, cmd)
+		var w1 := int(b.workers)
+		var trace := [w1]
+		for k in 600:
+			s.step()
+			if k in [0, 9, 59, 199, 599]:
+				trace.append(int(b.workers))
+		var a = c.agent(int(p.aid))
+		print("FSFIX #2 %s #%d aid %d any %s why '%s' workers %d -> %d, then %s; a.b %d" % [b.kind, int(b.id), int(p.aid),
+			bool(p.get("any", false)), why, w0, w1, trace, int(a.b) if a != null else -1])
+		t.check(w1 == w0 + 1, "Add crew on %s: the crew goes %d -> %d in the step it applies (got %d, '%s')" % [b.kind, w0, w0 + 1, w1, why])
+		t.check(int(trace[trace.size() - 1]) >= w0 + 1, "and stays (%s)" % [trace])
+	t.check(tried > 0, "a public building took an Add crew")
