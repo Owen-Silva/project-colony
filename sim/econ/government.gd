@@ -145,7 +145,36 @@ func charter_init(inp: Dictionary) -> void:
 	var rs: Array = inp.get("reserve", [])
 	for r in Defs.RES_COUNT:
 		reserve[r] = int(rs[r]) if r < rs.size() else 0
-	bal_y0 = public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
+	# Lane fs-econ (qa-1216 #7, run1 charter_store_kept: stone 74 -> 69 at signing; run2 s23: the office offered the
+	# store's 23 stone at hour 2, unsold 5 days, while the barracks waited on stone 0): the colony's reserve named only
+	# food, so every building material the public store held was "surplus" and went on sale, never bought back. In a
+	# citizens town the office now keeps the public store's building materials at signing (any good a building costs),
+	# and buys back what building draws down: the state's own demand for the firms' logs, stone and planks.
+	var ps: Array = inp.get("public_stock", [])
+	if not ps.is_empty():
+		for r in _build_res():
+			if r < ps.size():
+				reserve[r] = maxi(reserve[r], int(ps[r]))
+	bal_y0 =public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
+
+## Lane fs-econ: the resources any buildable building costs (ascending; Defs.BUILDINGS, read once at the charter),
+## less the goods households buy for a need (DE.NEEDS: meals, cloth): those stay on the office's surplus rule.
+static func _build_res() -> Array:
+	var need := {}
+	for row in DE.NEEDS:
+		for gid in row.goods:
+			need[String(gid)] = true
+	var out: Array = []
+	for k in Defs.BUILDINGS:
+		var d: Dictionary = Defs.BUILDINGS[k]
+		if not bool(d.get("buildable", true)):
+			continue
+		var cost: Array = d.get("cost", [])
+		for r in cost.size():
+			if int(cost[r]) > 0 and not out.has(r) and r < Defs.RES_IDS.size() and not need.has(String(Defs.RES_IDS[r])):
+				out.append(r)
+	out.sort()
+	return out
 
 ## Daily cost of every public job at the public wages (mills/day).
 func public_payroll_day() -> int:
