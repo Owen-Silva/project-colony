@@ -1339,9 +1339,9 @@ func _sandbox_title() -> void:
 		if not main.title.instant_build:
 			await _title_click("InstantBuild", "Instant build back on")
 			await qa.frames(2)
-	check("-", "Instant build: On", "instant_build true, text 'Instant build: On'",
+	check("-", "Instant build: On", "instant_build true, switch reads 'On'",
 		"%s '%s'" % [main.title.instant_build, ib.text if ib != null else "no button"],
-		main.title.instant_build and ib != null and ib.text == "Instant build: On", await _shot("sandbox_create"))
+		main.title.instant_build and ib != null and ib.text == "On", await _shot("sandbox_create"))
 	if not await _title_click("Create", "Create (sandbox)"):
 		return
 	ok = await _until(func(): return bool(main.playing), 60.0)

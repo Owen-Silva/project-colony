@@ -288,7 +288,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 
 ## Citizens worlds: families, the government, crews and laws
 
-- New survival worlds have a setting "Self-running citizens: On/Off" on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.
+- New survival worlds have a "Self-running citizens" On/Off switch on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.
 - With citizens on, menu slot 6 is Government (key G); its tabs are: Laws, Works crew, Priorities, Petitions, Bounties, Stockpile, Economy. Its Economy tab, its title row's "Economy (Y)" button and the Y key open the Economy window after the town charter (before it, Y says what unlocks it). With citizens off, slot 6 is Economy as described under Controls.
 - Landing laws: a new citizens world shows a "Landing laws" card once, with three choices: Common camp (rations: everyone eats public food first; levy 40%; shelter grant on); Balanced (rations: public food if a family runs out; levy 15%; shelter grant on); Free families (rations: no public food; levy 5%; shelter grant off). Esc or closing keeps Balanced, which is the default. The same three are the Quick set row of the Laws tab.
 
@@ -330,7 +330,7 @@ Priorities (Government > Priorities):
 
 ## Wage jobs, skills, schools and houses (only in worlds with "Wage jobs" on)
 
-- Everything in this section exists ONLY in a citizens world whose "Wage jobs" setting is on. The new-world screen has a "Wage jobs: On/Off" button (default Off; it needs self-running citizens, so it greys out while citizens are off; the console's /jobs on|off sets the same saved setting). It applies to new worlds and to loading a saved citizens world: with it On, a loaded citizens world that never had jobs switches them on (skills are seeded from the work people were doing). With Wage jobs off none of this is in the game: no skills, no hiring, no schools, no house market.
+- Everything in this section exists ONLY in a citizens world whose "Wage jobs" setting is on. The new-world screen has a "Wage jobs" On/Off switch (default Off; it needs self-running citizens, so it greys out while citizens are off; the console's /jobs on|off sets the same saved setting). It applies to new worlds and to loading a saved citizens world: with it On, a loaded citizens world that never had jobs switches them on (skills are seeded from the work people were doing). With Wage jobs off none of this is in the game: no skills, no hiring, no schools, no house market.
 - With wage jobs on, families still choose their own work, but adults can also take a paid job at another family's business, everyone has skills that grow with work, some jobs need a qualification, and towns can build schools, a university and a clinic.
 
 Skills:

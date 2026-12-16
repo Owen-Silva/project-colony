@@ -653,7 +653,7 @@ const Music = preload("res://game/audio/music.gd")
 
 static func _citizens() -> String:
 	var out: Array = ["## Citizens worlds: families, the government, crews and laws", ""]
-	out.append("- New survival worlds have a setting \"Self-running citizens: On/Off\" on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.")
+	out.append("- New survival worlds have a \"Self-running citizens\" On/Off switch on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.")
 	out.append("- With citizens on, menu slot 6 is Government (key G); its tabs are: %s. Its Economy tab, its title row's \"Economy (Y)\" button and the Y key open the Economy window after the town charter (before it, Y says what unlocks it). With citizens off, slot 6 is Economy as described under Controls." % ", ".join(GovScreen.TABS.map(func(e): return String(e[1]))))
 	var presets: Array = []
 	for p in GovScreen.PRESETS:
@@ -715,7 +715,7 @@ const CitArms = preload("res://sim/army/arms.gd")
 
 static func _jobs() -> String:
 	var out: Array = ["## Wage jobs, skills, schools and houses (only in worlds with \"Wage jobs\" on)", ""]
-	out.append("- Everything in this section exists ONLY in a citizens world whose \"Wage jobs\" setting is on. The new-world screen has a \"Wage jobs: On/Off\" button (default Off; it needs self-running citizens, so it greys out while citizens are off; the console's /jobs on|off sets the same saved setting). It applies to new worlds and to loading a saved citizens world: with it On, a loaded citizens world that never had jobs switches them on (skills are seeded from the work people were doing). With Wage jobs off none of this is in the game: no skills, no hiring, no schools, no house market.")
+	out.append("- Everything in this section exists ONLY in a citizens world whose \"Wage jobs\" setting is on. The new-world screen has a \"Wage jobs\" On/Off switch (default Off; it needs self-running citizens, so it greys out while citizens are off; the console's /jobs on|off sets the same saved setting). It applies to new worlds and to loading a saved citizens world: with it On, a loaded citizens world that never had jobs switches them on (skills are seeded from the work people were doing). With Wage jobs off none of this is in the game: no skills, no hiring, no schools, no house market.")
 	out.append("- With wage jobs on, families still choose their own work, but adults can also take a paid job at another family's business, everyone has skills that grow with work, some jobs need a qualification, and towns can build schools, a university and a clinic.")
 	out.append("")
 	out.append("Skills:")
