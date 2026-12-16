@@ -14,6 +14,7 @@ extends SceneTree
 ##   BT night n= avg_us= p95_us= max_us= turn_avg_ms= turn_p95_ms= turn_max_ms= sim_ms=   (nightfall to dawn)
 ##   BT skip  wall_s= floor_s= slow_turns=     (lockstep model: turn k may start at k/30 s or when turn k-1 ended,
 ##                                              whichever is later; floor = turns/30 s, the skip at full speed)
+##   BT slices n= avg_us= max_us= max= pulse_us=  (lockstep per-turn record cost: slice_hash per slice, pulse)
 ##   BT end   pop= tick= hash=                 (same seed = same hash; base and head must print the same hash)
 ##   BT prof  <phase>=us/tick ...              (BT_PROF=1 only)
 
@@ -111,8 +112,35 @@ func _init() -> void:
 	have = 0
 	for p in s.players:
 		have += int(p.colony.population())
+	_slices(s)
 	print("BT end pop=%d tick=%d hash=%d" % [have, s.tick, s.state_hash()])
 	quit(0)
+
+## Lockstep's per-turn record (net/lockstep.gd _record): one slice hash a turn (in turn order) + the pulse. Times every
+## slice once (read only: hashes, no sim change) and the pulse; a sleeping turn pays one slice + one pulse on top of its
+## 30 ticks.
+func _slices(s) -> void:
+	var L: Script = load("res://net/lockstep.gd")
+	var names: Array = L.slice_names(s)
+	var tot := 0
+	var worst := ""
+	var worst_us := 0
+	var big: Array = []
+	for nm in names:
+		var t0 := Time.get_ticks_usec()
+		L.slice_hash(s, nm)
+		var dt := Time.get_ticks_usec() - t0
+		tot += dt
+		if dt > worst_us:
+			worst_us = dt
+			worst = nm
+		if dt >= 500:
+			big.append("%s=%d" % [nm, dt])
+	var t1 := Time.get_ticks_usec()
+	for i in 100:
+		L.pulse(s)
+	var pulse_us := (Time.get_ticks_usec() - t1) / 100.0
+	print("BT slices n=%d avg_us=%.0f max_us=%d max=%s pulse_us=%.1f big: %s" % [names.size(), tot / float(maxi(1, names.size())), worst_us, worst, pulse_us, " ".join(big)])
 
 func _xp_reset() -> void:
 	var cs: Script = load("res://sim/colony.gd")

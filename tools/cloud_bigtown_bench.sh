@@ -30,7 +30,7 @@ for n in $SIZES; do
 		for side in ${BT_PROF_SIDES:-base head}; do
 			P=.; [ "$side" = base ] && P=/tmp/base
 			echo "PROF size=$n side=$side" | tee -a $LOG
-			BT_POP=$n BT_PROF=1 $G --headless --path $P -s tools/bigtown_bench.gd 2>&1 | grep -E "^BT (prof|xprof|day|night|skip)|SCRIPT ERROR" | tee -a $LOG
+			BT_POP=$n BT_PROF=1 $G --headless --path $P -s tools/bigtown_bench.gd 2>&1 | grep -E "^BT (prof|xprof|day|night|skip|slices)|SCRIPT ERROR" | tee -a $LOG
 		done
 	fi
 done
