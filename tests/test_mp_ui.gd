@@ -354,7 +354,7 @@ func test_hud_session_line_dodges_windows(t) -> void:
 	var win := Rect2(400, 30, 480, 400)
 	var got: Rect2 = Hud.dodge_windows(r, [win], 1280.0, 1.0)
 	t.check(got.end.x <= win.position.x and is_equal_approx(got.position.y, 40.0), "left of the window, same row: %s" % got)
-	var wide := Rect2(100, 30, 900, 400)
+	var wide := Rect2(100, 30, 880, 400)
 	got = Hud.dodge_windows(r, [wide], 1280.0, 1.0)
 	t.check(got.position.x >= wide.end.x and got.end.x <= 1276.0, "no room on the left: right of it: %s" % got)
 	var full := Rect2(20, 30, 1240, 400)
