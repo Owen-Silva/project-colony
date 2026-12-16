@@ -18,7 +18,15 @@ for C in ${DCB_WINDOWED:-town city big}; do
 	timeout 1200 $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/dev_city_bench.gd -- --case=$C --fps >>"$LOG" 2>&1
 	echo "exit $?" | tee -a "$LOG"
 done
-grep -E "^DCB (BUILD|CITY|KINDS|TICK|FPS)" "$LOG"
+# fs-perf-3 (measuring only): DCB_HIDE="none sim chunks,objects ..." = one windowed city run per entry with those
+# main members hidden + stopped ("sim" = paused); DCB FRAME lines carry TIME_PROCESS and the viewport's render CPU/GPU.
+for H in ${DCB_HIDE:-}; do
+	echo "== windowed ${DCB_HIDE_CASE:-city} hide=$H" | tee -a "$LOG"
+	HA=""; [ "$H" != none ] && HA="--hide=$H"
+	timeout 1200 $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/dev_city_bench.gd -- --case=${DCB_HIDE_CASE:-city} --fps $HA >>"$LOG" 2>&1
+	echo "exit $?" | tee -a "$LOG"
+done
+grep -E "^DCB (BUILD|CITY|KINDS|TICK|FPS|FRAME|HIDE)" "$LOG"
 grep -E "^DCB Q" "$LOG" | awk 'NR%4==1' | head -60
 ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
 echo "script errors: $ERRS"
