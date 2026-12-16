@@ -655,7 +655,7 @@ func scene_test_waypoint_pins_follow_the_build_camera(t) -> void:
 	var wp: Dictionary = ex.waypoints[0]
 	_enter(m, t)
 	m._input(_key(KEY_S))
-	_frames(m, 50)
+	_frames(m, 140)
 	m._input(_key(KEY_S, false))
 	_frames(m, 10)
 	var hero_local: Vector2 = m.render_px - Vector2(m.chunks.origin_x, m.chunks.origin_y)
