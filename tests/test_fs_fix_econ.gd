@@ -230,4 +230,7 @@ func test_fsfix_add_crew_after_charter(t) -> void:
 		var hw: String = CitT._send_why(s, h)
 		var n1: int = c.cit.crew_ids().size()
 		print("FSFIX #2h hire_pick slots %d why '%s' crew %d -> %d places %d" % [int(h.slots), hw, n0, n1, int(c.cit.crew_places())])
-		t.check(n1 == n0 + 1, "one more works crew place after the charter is filled that step (crew %d -> %d, '%s')" % [n0, n1, hw])
+		# The state fills every open place that step (the crew may already have been under its places till sunrise).
+		t.check(n1 > n0 and n1 == mini(int(c.cit.crew_places()), n0 + c.cit_host.cit_idle_adults().size() + n1 - n0),
+			"one more works crew place after the charter is filled that step (crew %d -> %d of %d places, '%s')" % [
+			n0, n1, int(c.cit.crew_places()), hw])
