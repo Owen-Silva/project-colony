@@ -258,6 +258,12 @@ func test_econ_ui_advisor_trend_warnings(t) -> void:
 	page.snap = mk.call([200, 400, 400, 700], [1000000, 900000, 900000, 700000], false, [])
 	a = page.advisor_hints(page.snap)
 	t.check(a.size() == 2 and " ".join(a).contains("Treasury down") and " ".join(a).contains("Inflation up"), "both trends shown (%s)" % [a])
+	# lane simp-a: the hidden-Freight line is a third line under two warnings, never pushed out
+	page.snap.chartered = true
+	page.snap.freight = {"shown": true, "companies": [], "lines": [], "open_bookings": 0}
+	a = page.advisor_hints(page.snap)
+	t.check(a.size() == 3 and String(a[2]) == EUI.FREIGHT_LATER and " ".join(a).contains("Treasury down"),
+		"two warnings and the Freight line (%s)" % [a])
 	page.snap = mk.call([300], [500000], false, [])
 	page.snap.stats = {"days": 0, "hist": {}}
 	a = page.advisor_hints(page.snap)

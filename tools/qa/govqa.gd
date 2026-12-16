@@ -1859,6 +1859,13 @@ func _gov_shares(fid: int) -> int:
 ## Lane v023-freightui: the Freight page. Empty state first (no carriers or lines in real play yet: round 3 wires the
 ## routes), then the cap stepper + Apply, the loss-cover toggle, then hook 6 (one carrier with a barge line and one town
 ## barge line, sim side) so Buy out and Sell can be pressed. Every check reads the sim (econ.freight) AND the page.
+## Lane simp-a: while the Freight tab is hidden (no carriers yet) each new snapshot sends the window back to a shown
+## tab, so the empty-state controls are reopened by code after every step. Setup only: every check still reads the sim.
+func _freight_back() -> void:
+	if main.econ_screen.current != "freight":
+		main.econ_screen.show_page("freight")
+		await settle()
+
 func e_freight() -> void:
 	var pg = main.econ_screen.pages.freight
 	var e = main.econ_screen.source.econ()
@@ -1894,6 +1901,7 @@ func e_freight() -> void:
 		txt(pg, "CapState")])
 	var why2 := press(r.apply)
 	await ff(4)
+	await _freight_back()
 	var c1: int = fr.cap
 	check(why2 == "" and c1 == shown_v and int((_snap().get("freight", {}) as Dictionary).get("cap", -1)) == c1, "econ freight",
 		"Cap Apply", "sim cap %d -> %d, snapshot follows" % [c0, shown_v], "%s sim cap %d, status '%s'" % [why2, c1,
@@ -1907,17 +1915,21 @@ func e_freight() -> void:
 		"'%s' (cap %d, price %d, binding %s), stepper keeps the sim value" % [want_st, c1, nat1, str(sf.get("binding", false))],
 		"'%s', stepper %d" % [txt(pg, "CapState"), int(r.step.value)], await shot("freight_cap"))
 	# Minus + Apply: one step down
+	await _freight_back()
 	var why3 := press(r.minus)
 	await _frames(2)
 	var why4 := press(r.apply)
 	await ff(4)
+	await _freight_back()
 	check(why3 == "" and why4 == "" and int(fr.cap) == maxi(0, c1 - step), "econ freight", "Cap - / Apply",
 		"sim cap %d -> %d" % [c1, maxi(0, c1 - step)], "%s%s sim cap %d" % [why3, why4, int(fr.cap)])
 	# Loss cover: on, then off again
 	for want_on in [true, false]:
+		await _freight_back()
 		var cb = fnd(pg, "Cover_freight")
 		var w := press(cb)
 		await ff(4)
+		await _freight_back()
 		var on: bool = fr.cover
 		check(w == "" and on == want_on and String(cb.text) == ("Loss cover: on" if on else "Loss cover: off") and
 			bool(cb.button_pressed) == on, "econ freight", "Loss cover", "sim cover -> %s, button text follows" % str(want_on),
@@ -1931,6 +1943,7 @@ func e_freight() -> void:
 	e._snap_dirty = true
 	print("GOVQA freight hook: company %d, its line %d, town line %d" % [co, ln_c, ln_t])
 	await ff(4)
+	await _freight_back()
 	if co < 0 or ln_c < 0 or ln_t < 0:
 		row("SKIP", "econ freight", "Buy out / Sell", "a carrier and a town line", "hook refused: company %d line %d town %d" % [
 			co, ln_c, ln_t], await shot("freight_hook"))

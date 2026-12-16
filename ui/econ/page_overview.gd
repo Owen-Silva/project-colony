@@ -28,7 +28,7 @@ var plaques := {}            # key -> {pc, arrow, chg, val, sub}
 var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
 var news_rows: Array = []    # [{row, when, text}]
-var advice: Array = []       # 2 Labels
+var advice: Array = []       # 3 Labels: two warnings, the third only for the hidden-Freight line (simp-a)
 var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
 
 func build() -> void:
@@ -42,7 +42,7 @@ func build() -> void:
 	at.add_theme_color_override(&"font_color", P.BRASS[1])
 	var al := EUI.vbox(ah, 1)
 	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for i in 2:
+	for i in 3:
 		var l := EUI.cell(al, "", 60)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -234,6 +234,7 @@ func update(s: Dictionary) -> void:
 		var l: Label = advice[i]
 		l.text = String(hints[i]) if i < hints.size() else ""
 		l.tooltip_text = l.text
+		l.visible = i < 2 or i < hints.size()
 
 ## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
 ## Widths in art px from the pixel font, so the same choice at every UI scale (720p 2x, 1080p 3x): the value takes
@@ -458,7 +459,8 @@ static func hist_days(hist: Dictionary) -> int:
 		n = maxi(n, (hist[k] as Array).size())
 	return n
 
-## Up to two plain advisor lines, most urgent first, from the numbers on screen.
+## Up to two plain advisor lines, most urgent first, from the numbers on screen; then, while the Freight tab is hidden,
+## the line saying when it opens (lane simp-a: always shown, never pushed out by warnings).
 func advisor_hints(s: Dictionary) -> Array:
 	var ind: Dictionary = s.get("ind", {})
 	var bank: Dictionary = s.get("bank", {})
@@ -506,13 +508,13 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
 	if out.is_empty():
 		out.append([0, "No warnings: prices, jobs and the budget look steady."])
-	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens (lowest, after any warning)
-	if later != "":
-		out.append([-1, later])
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
 	var lines: Array = []
 	for o in out.slice(0, 2):
 		lines.append(String(o[1]))
+	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens, always, under the warnings
+	if later != "":
+		lines.append(later)
 	return lines
 
 ## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least
