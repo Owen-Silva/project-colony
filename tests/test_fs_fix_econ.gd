@@ -246,7 +246,9 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 		t.check(false, "the citizens town signs its charter")
 		return
 	var hh = e.households
+	e.sim = s                      # econ.host() is the colony only during a tick (hour binds sim); this test acts as one
 	var div: int = hh._meal_div(e)
+	e.sim = null
 	t.check(div == 3, "3 market meal units are one colonist's unit (div %d)" % div)
 	# Room for the meals: the sandbox start town is stocked past its storage (a full store buys no meals, as R7's
 	# office buys no stone), so goods the town does not eat leave until there is room for a few days of meals.
@@ -265,6 +267,7 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 	for i in 48:
 		for _j in 30:
 			s.step()
+		e.sim = s
 		# The town's own hourly shopping (inside step) empties the young food firms' shelves, so this hour's test
 		# purchase gets a few meals on offer from a firm (sold at market price; the seller is paid like any sale).
 		if int(e.market.supply(int(hh._meal_g[0]))) < 20:
@@ -279,6 +282,7 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 			var r: int = DE.res_of(g)
 			b0[k] = [int(e.market.hh_d[g]), int(c.stock[r]), int(c.cit.pub[r])]
 		hh.consume_hour(i % DE.HOURS_PER_DAY)
+		e.sim = null
 		var m1 := 0
 		for cl in DE.CLS_COUNT:
 			m1 += int(e.ledger.bal(DE.ACC_HH + cl))
