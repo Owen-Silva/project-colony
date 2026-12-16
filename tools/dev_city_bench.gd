@@ -345,8 +345,9 @@ func _obj_whole(whole: bool) -> void:
 ## main.prof (usec per section, summed) + the shadow batch's _draw time, for DCB PROF.
 func _prof_now() -> Dictionary:
 	var d: Dictionary = (main.prof as Dictionary).duplicate() if "prof" in main and main.prof is Dictionary else {}
-	if main.colony_view != null and main.colony_view.get("_shadow_batch") != null:
-		d["shadow_draw"] = main.colony_view._shadow_batch.draw_usec
+	if main.colony_view != null and main.colony_view.get("sub_prof") is Dictionary:
+		for k in main.colony_view.sub_prof:
+			d["cv_" + k] = main.colony_view.sub_prof[k]
 	return d
 
 func _stop_anims(n: Node) -> void:
