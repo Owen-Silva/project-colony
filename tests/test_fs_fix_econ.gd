@@ -142,6 +142,13 @@ func test_fsfix_add_crew_same_tick(t) -> void:
 	for _i in 300:
 		s.step()
 	var c = s.colony
+	# Owen's own public buildings (finished, empty), as he places them: a research hut and a woodcutter
+	for kind in ["research_hut", "woodcutter"]:
+		var sp: Vector2i = Sandbox._spot(s, kind, c.home)
+		var nid: int = c.place_checked(kind, sp.x, sp.y)
+		if nid != 0:
+			c.debug_complete(nid)
+	s.step()
 	var tried := 0
 	for b in c.buildings:
 		if tried >= 4 or not b.done or int(b.get("own", 0)) != 0:
