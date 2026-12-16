@@ -191,7 +191,10 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 				for rr in bm:
 					now.append(int(c.stock[rr]))
 				r.bm1 = now
-				r.stone_used = c.stock_take(Defs.Res.STONE, 15)   # a barracks-sized draw on the public store
+				# a barracks-sized draw on the public store, taken past the office's reserve (lane fs-econ-3: since workshops
+				# no longer cut the state's reserve, a 15 draw from a full store left it over the reserve and nothing to buy)
+				var keep: int = int(e.gov.reserve[Defs.Res.STONE])
+				r.stone_used = c.stock_take(Defs.Res.STONE, maxi(15, int(c.stock[Defs.Res.STONE]) - keep + 15))
 			if d == 5:
 				r.born_d5 = int(e.entry.born)
 			r.u_max = maxi(int(r.u_max), int(e.snapshot().get("ind", {}).get("u_bp", 0)))
