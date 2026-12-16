@@ -71,17 +71,6 @@ var ysort: Node2D
 var shadows: Node2D
 var ambient
 var _hero_shadow: Sprite2D
-var _shadow_batch: Node2D = null  # fs-draw: draws every child of `shadows` (hidden holder) as one canvas item
-## fs-draw: true = the holder is hidden and ShadowBatch draws its sprites; false = each shadow its own canvas item
-## (the old path; the shots compare both on the same frame).
-var shadow_batch := false:
-	set(v):
-		shadow_batch = v and _shadow_batch != null
-		if _shadow_batch != null:
-			_shadow_batch.visible = shadow_batch
-			# Hidden on the rendering server only: the node stays visible, so is_visible_in_tree() still holds for
-			# its sprites (game/night_overlay.gd lights an airport's runway glows only while their host is).
-			RenderingServer.canvas_item_set_visible(shadows.get_canvas_item(), not shadow_batch)
 var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array, "pn": int, "pen": Sprite2D}
 ## v023-art-civ: the town ages with the colony. _age = 1 while the colony whose buildings are being updated is modern
 ## (Tech.era_of >= 2: Art.AGED kinds draw their ".m" look); _age_gen bumps when any colony's age flips, so each
@@ -163,11 +152,6 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 	shadows = p_shadows
 	ysort.add_child(hero_node)
 	shadows.add_child(_hero_shadow)
-	if shadows.get_parent() != null:   # fs-draw: all shadows in one canvas item (ShadowBatch)
-		_shadow_batch = ShadowBatch.new()
-		_shadow_batch.holder = shadows
-		shadows.add_sibling(_shadow_batch)
-		shadow_batch = true
 	ambient = Ambient.new()
 	ambient.setup(art, 11)
 	p_ambient_parent.add_child(ambient)
@@ -1246,77 +1230,3 @@ func _draw_radius(top_left: Vector2i, size: Vector2i, radius: int, col: Color) -
 	var cy := top_left.y + size.y / 2
 	var p := _tile_pos(cx - radius, cy - radius)
 	draw_rect(Rect2(p, Vector2(2 * radius + 1, 2 * radius + 1) * TPX), col, false, 2.0)
-
-## fs-draw: every actor/building shadow in ONE canvas item instead of one per sprite (~700 in a city). The holder
-## (`shadows`) stays the data: game code adds, moves, shows, hides and retextures its Sprite2D children as before;
-## the holder's canvas item is hidden (server side) and this sibling (same parent, same place in the draw order) draws them in child order with
-## the rects Sprite2D::_get_rects makes and the transforms the canvas renderer makes (2D transform snapping on:
-## origins floored at +0.5), so every pixel lands where it did. Off-screen sprites are skipped (the renderer culls
-## them too).
-class ShadowBatch extends Node2D:
-	const CULL_PAD := 512.0   # local px: larger than any shadow or runway part
-	var holder: Node2D
-	var _b := Transform2D()   # global-with-canvas basis (zoom), origin 0
-	var _bi := Transform2D()
-	var _view := Rect2()
-	var draw_usec := 0        # total time spent in _draw (tools/dev_city_bench.gd reads it)
-
-	func _init() -> void:
-		process_mode = Node.PROCESS_MODE_ALWAYS
-
-	func _process(_d: float) -> void:
-		queue_redraw()
-
-	func _draw() -> void:
-		if holder == null:
-			return
-		var t0 := Time.get_ticks_usec()
-		var g := get_global_transform_with_canvas()
-		_b = Transform2D(g.x, g.y, Vector2.ZERO)
-		_bi = _b.affine_inverse()
-		var gi := g.affine_inverse()
-		var vr := get_viewport_rect()
-		_view = Rect2(gi * vr.position, Vector2.ZERO).expand(gi * vr.end)
-		_view = _view.expand(gi * Vector2(vr.position.x, vr.end.y)).expand(gi * Vector2(vr.end.x, vr.position.y)).grow(CULL_PAD)
-		var m := holder.modulate
-		for c in holder.get_children():
-			var s := c as Sprite2D
-			if s == null or not s.visible:
-				continue
-			var t := s.transform
-			t.origin = (t.origin + Vector2(0.5, 0.5)).floor()
-			if s.get_child_count() == 0 and not _view.has_point(t.origin):
-				continue
-			_sprite(s, t, m * s.modulate)
-		draw_usec += Time.get_ticks_usec() - t0
-
-	## One sprite at draw transform `t` (batch-local), then its Sprite2D children. A child's renderer transform is
-	## round_origin(parent final) * round_origin(child): with B the batch's final transform (integer origin, basis b),
-	## the draw transform is (t.basis * c.basis, b^-1 * round(b * t.origin) + t.basis * round(c.position)).
-	func _sprite(s: Sprite2D, t: Transform2D, mod: Color) -> void:
-		var tex := s.texture
-		if tex != null:
-			var base := s.region_rect if s.region_enabled else Rect2(Vector2.ZERO, tex.get_size())
-			var fs := base.size / Vector2(s.hframes, s.vframes)
-			var src := Rect2(base.position + Vector2(s.frame % s.hframes, s.frame / s.hframes) * fs, fs)
-			var o := s.offset
-			if s.centered:
-				o -= fs / 2
-			var dst := Rect2((o + Vector2(0.5, 0.5)).floor(), fs)
-			if s.flip_h:
-				dst.size.x = -dst.size.x
-			if s.flip_v:
-				dst.size.y = -dst.size.y
-			draw_set_transform_matrix(t)
-			draw_texture_rect_region(tex, dst, src, mod * s.self_modulate, false, s.region_enabled and s.region_filter_clip_enabled)
-		if s.get_child_count() == 0:
-			return
-		var po := _bi * (_b * t.origin + Vector2(0.5, 0.5)).floor()
-		for c in s.get_children():
-			var k := c as Sprite2D
-			if k == null or not k.visible:
-				continue
-			var kt := k.transform
-			var ko := (kt.origin + Vector2(0.5, 0.5)).floor()
-			var ct := Transform2D(t.basis_xform(kt.x), t.basis_xform(kt.y), po + t.basis_xform(ko))
-			_sprite(k, ct, mod * k.modulate)
