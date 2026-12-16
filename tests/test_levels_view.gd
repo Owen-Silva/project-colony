@@ -12,6 +12,8 @@ const LV = preload("res://tests/test_levels_sim.gd")
 const Sim = preload("res://sim/sim.gd")
 const Tech = preload("res://sim/tech.gd")
 const TechScreen = preload("res://ui/tech_screen.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
+const Contract = preload("res://ui/contract.gd")
 
 ## A panel on building `id`, its emitted commands collected in `sent`.
 static func _panel(s, id: int, sent: Array):
@@ -238,3 +240,45 @@ func test_levels_view_tech_stage_pages(t) -> void:
 	ts.refresh(s)
 	t.check(ts.status.text == "Every card on this page is done. Open cards wait on Stage 4.", "stage 4 open: %s" % ts.status.text)
 	ts.free()
+
+# --- The build dock's level picker (building-levels 3.9) -------------------------------------------------------------
+
+## Homes and storage are one entry each with a Level strip; it starts on the highest unlocked level, a chip shows that
+## level's row and puts it in the hand, and a level picked elsewhere (E's picker) moves the strip with it.
+func test_levels_view_dock_level_picker(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	var got: Array = []
+	dock.picked.connect(func(id: String): got.append(id))
+	dock.refresh(s)
+	t.check(BuildDock.place_levels("homes") == [["shelter", 0], ["house", 1], ["stone_house", 2]], "homes levels: %s" % [BuildDock.place_levels("homes")])
+	for fam in ["homes", "storage"]:
+		var want := ""
+		var shown := 0
+		for pr in BuildDock.place_levels(fam):
+			if Contract.locked_text(s, String(pr[0])) == "":
+				want = String(pr[0])
+			if (dock.rows[pr[0]] as Control).visible:
+				shown += 1
+		if want == "":
+			want = String(BuildDock.place_levels(fam)[0][0])
+		t.check(dock.family_shown(fam) == want and shown == 1 and (dock.rows[want] as Control).visible,
+			"%s: one row, the highest unlocked level (%s, shown %s)" % [fam, want, dock.family_shown(fam)])
+	var house_chips: Array = dock._chips[dock.family_shown("homes")]
+	t.check(house_chips.size() == 3, "homes strip: 3 chips")
+	(house_chips[0][0] as Button).pressed.emit()          # the real chip: Level 0
+	t.check(dock.family_shown("homes") == "shelter" and (dock.rows["shelter"] as Control).visible
+		and not (dock.rows["house"] as Control).visible, "chip 0: the Shelter row")
+	t.check(got == ["shelter"], "chip 0 puts the Shelter in the hand: %s" % [got])
+	t.check((dock._chips["shelter"][0][0] as Button).button_pressed and not (dock._chips["shelter"][1][0] as Button).button_pressed,
+		"chip 0 pressed, chip 1 not")
+	dock.set_hand("warehouse")                            # picked on E: the storage entry follows
+	t.check(dock.family_shown("storage") == "warehouse" and (dock.rows["warehouse"] as Control).visible
+		and not (dock.rows["storage"] as Control).visible, "hand from E: storage shows the Warehouse")
+	s.colony.tech.unlock_all(true)
+	dock.refresh(s)
+	t.check(dock.family_shown("homes") == "shelter", "a chosen level stays after research")
+	t.root.remove_child(dock)
+	dock.free()
