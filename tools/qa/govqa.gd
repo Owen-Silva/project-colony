@@ -792,7 +792,21 @@ func t_pub_staff() -> void:
 		row("SKIP", "crew", "Pub staff rows", "a running public building", "no running public building in this world (PubHead %s)" %
 			("shown" if fnd(pg, "PubHead") != null and fnd(pg, "PubHead").is_visible_in_tree() else "hidden"))
 		return
+	# simp-b item 8: the Fire asks only show when someone works there; give the crew up to half a day to walk in
+	# (staff 0 in both worlds at this point otherwise, and the ask rows never ran). Pick a staffed building if any.
+	var waited := 0
+	while GovScreen.pub_fire_all_n(rows) == 0 and waited < Defs.DAY_TICKS / 2:
+		await ff(Defs.DAY_TICKS / 40)
+		waited += Defs.DAY_TICKS / 40
+		rows = UiApi.pub_staff(s)
 	var r0: Dictionary = rows[0]
+	for r in rows:
+		if int(r.staff) > 0 and int(r.want) > 0:
+			r0 = r
+			break
+	if GovScreen.pub_fire_all_n(rows) == 0:
+		row("UNCLEAR", "crew", "PubFire asks", "a staffed public building (the two-step Fire ask)",
+			"nobody arrived in %d ticks: the (once) rows are skipped" % waited)
 	var bid := int(r0.id)
 	var cap := int(r0.cap)
 	var nm := String(r0.name)
