@@ -1,4 +1,5 @@
 extends "res://tools/qa/mp_real.gd"
+const Defs = preload("res://sim/defs.gd")
 ## Lane play-1216: a 2-player real-input session (tools/qa/cloud_mp_play2.sh). Reuses mp_real.gd's real-UI helpers
 ## (title > Multiplayer > + New world > names > hosting; Join with a code) and adds what a friend's first evening hits:
 ##   host : hosts a Chill world, plays alone for --late=S seconds, then lets the late joiner in (flag late_go, the
@@ -55,7 +56,7 @@ func _p2_host() -> void:
 	await clear_ui()
 	await _host_letter(int(lp))
 	await _host_picker()
-	await wait_flag("late_done", 900.0)
+	await wait_flag("late_done", 1500.0)
 	await shot("p2_host_end")
 	flag("end", "done")
 
@@ -183,16 +184,31 @@ func _p2_late() -> void:
 		return
 	var t0 := Time.get_ticks_msec()
 	var got := false
-	while Time.get_ticks_msec() - t0 < 480000:
+	# The courier's own arrival tick (sim/letters.gd leg_end): wait for it plus 30 s, capped at 20 real min.
+	var eta := -1
+	var sent := -1
+	for c in main.sim.letters.couriers:
+		if str(c.get("letter")) == lid:
+			eta = main.sim.letters.leg_end(c)
+			sent = int(c.get("t0"))
+	note("courier for letter %s: sent tick %d, arrives tick %d (%.1f game min on the road at 1x), now %d" % [
+		lid, sent, eta, float(eta - sent) / float(Defs.TICK_RATE) / 60.0, int(main.sim.tick)])
+	var last_note := 0
+	while Time.get_ticks_msec() - t0 < 1200000:
 		if not main.sim.letters.inbox(me).is_empty():
 			got = true
 			break
+		if eta >= 0 and int(main.sim.tick) > eta + 30 * Defs.TICK_RATE:
+			break
+		if Time.get_ticks_msec() - last_note > 60000:
+			last_note = Time.get_ticks_msec()
+			note("waiting for the letter: tick %d, eta %d" % [int(main.sim.tick), eta])
 		await qa.wait(5.0)
 	var where := ""
 	for l in main.sim.letters.letters:
 		if str(l.get("id")) == lid:
 			where = "state %s at %s now %d" % [l.get("state"), l.get("at"), int(main.sim.tick)]
-	check("the host's foot letter reaches the late joiner within 8 real min", "in inbox", "got %s, %s" % [got, where], got)
+	check("the host's foot letter reaches the late joiner by its courier's arrival tick", "in inbox", "got %s, %s" % [got, where], got)
 	if b != null:
 		await qa.click(b)
 		await qa.frames(6)
