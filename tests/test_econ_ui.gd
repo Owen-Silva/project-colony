@@ -257,8 +257,8 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 	var s = _screen(t, "big")
 	s.open(null)
 	var old := GameTheme.ui_scale
-	for sc in ["early", "boom", "crash", "big"]:
-		s.use_fake(Fake.make(sc))
+	for sc in ["early", "boom", "crash", "big", "nobids"]:
+		s.use_fake(_no_bids_fake() if sc == "nobids" else Fake.make(sc))
 		for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
 			var k := GameTheme.scale_for(vp)
 			GameTheme.ui_scale = k
@@ -274,6 +274,8 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 				t.check(pg.x <= room.x + 0.5 and pg.y <= room.y + 0.5, "%s %s/%s: page needs %s, has %s" % [vp, sc, id, pg, room])
 				if id == "contracts":
 					_check_contracts_summary(t, s.pages[id], "%s %s" % [vp, sc])
+					if sc == "nobids":
+						_check_no_bids_notes(t, s.pages[id], "%s %s" % [vp, sc])
 	GameTheme.ui_scale = old
 	s.root.theme = GameTheme.get_theme(old)
 	GameTheme.rescale_tree(s.root)
@@ -296,6 +298,28 @@ func _check_contracts_summary(t, pg, tag: String) -> void:
 	t.check(not sm.clip_text and sm.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING,
 		"%s contracts: the summary may trim" % tag)
 	t.check(sm.text.replace("\n", " ").begins_with("Committed "), "%s contracts: summary reads '%s'" % [tag, sm.text])
+
+## v0.2.4 fit: the "big" fake with every open contract unbid (one "no company can take this on", one "no bids yet"),
+## so the fit test also covers the wrapped, indented no-bids notes on the board.
+func _no_bids_fake() -> Dictionary:
+	var snap: Dictionary = Fake.make("big")
+	var first := true
+	for it in snap.contracts.items:
+		if String(it.state) == "open":
+			it.bids = []
+			it.nb = first
+			first = false
+	return snap
+
+func _check_no_bids_notes(t, pg, tag: String) -> void:
+	var notes := 0
+	for l in pg.list.find_children("*", "Label", true, false):
+		if (l as Label).text.begins_with("No "):
+			notes += 1
+			t.check((l as Label).text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING and not (l as Label).clip_text,
+				"%s contracts: a no-bids note may trim" % tag)
+	print("ECONFIT %s no-bids notes %d list min %s" % [tag, notes, pg.list.get_combined_minimum_size()])
+	t.check(notes >= 1, "%s contracts: no no-bids note on the board" % tag)
 
 func test_econ_ui_chart_redraws_only_on_new_data(t) -> void:
 	var ch = EconChart.new()
@@ -480,7 +504,7 @@ func scene_test_econ_ui_missing_layers_show_not_running(t) -> void:
 	for id in f.source.LAYERS:
 		f.show_page(id)
 		t.check(f.pages[id].visible and not f.idle_box.visible, "fake %s runs" % id)
-	var snap: Dictionary = Fake.make("early").duplicate()
+	var snap: Dictionary = Fake.make("big").duplicate()
 	snap["_missing"] = f.source.LAYERS.keys()
 	f.use_fake(snap)
 	for id in f.source.LAYERS:
