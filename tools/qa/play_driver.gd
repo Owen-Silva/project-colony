@@ -645,6 +645,9 @@ func _setup_view() -> void:
 func _bind() -> void:
 	if p.s != main.sim:
 		p.s = main.sim
+		# fs-sim (QA 1216 Issue 1): families site up to COLONY_RADIUS from the crate, so the walk flood must cover
+		# the whole build radius (+ a footprint and the approach ring); at the bots' 46 every site 47-64 out was "no path".
+		p.reach_r = Defs.COLONY_RADIUS + 10
 		p._pop = main.sim.colony.population()
 		p.path = null
 		p.dir = Vector2i.ZERO

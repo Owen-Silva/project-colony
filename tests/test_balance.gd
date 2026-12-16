@@ -219,6 +219,7 @@ class Player extends RefCounted:
 	var reach := {}              # tile key -> true: open ground connected to the hero (within REACH_R of home)
 	var reach_tick := -(1 << 40)
 	var reach_nb := -1
+	var reach_r := REACH_R          # flood radius round home; the real-input driver widens it to the build radius (fs-sim)
 	var fail_aim := -1
 	var fail_until := 0
 	var worst: Array = []
@@ -742,7 +743,7 @@ class Player extends RefCounted:
 		reach_nb = nb
 		reach = {}
 		var home: Vector2i = s.colony.home
-		var lim := maxi(REACH_R, Defs.tile_dist(h, home) + 6)   # a hunter far out still floods back home
+		var lim := maxi(reach_r, Defs.tile_dist(h, home) + 6)   # a hunter far out still floods back home
 		var open: Array = [h]
 		reach[Defs.tkey(h.x, h.y)] = true
 		var i := 0
