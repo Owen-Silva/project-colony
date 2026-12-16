@@ -549,4 +549,4 @@ func test_crewsail_failed_crossing_retry_is_cheap(t) -> void:
 	var open := _timed_find(c, ob)
 	t.check(not (open[0] as Dictionary).is_empty(), "once a channel opens the retry searches again and finds the crossing")
 	if not (open[0] as Dictionary).is_empty():
-		t.check(int(open[0].port) == c.transport.port_of_building(int(d[4])), "from the home dock")
+		t.check(int(open[0].port) == d[0].transport.port_of_building(int(d[4])), "from the home dock")
