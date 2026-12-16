@@ -947,43 +947,49 @@ func _charter_crew_day() -> void:
 			left += 1
 		log_line("%d left the works crew at sunrise (fewer places), paid one last day" % left)
 	else:
-		var need: int = -over
-		var hired := 0
-		var took := {}
-		# Lane v021-crewsim (research hut #63 at 0 of 2 in the crewwage shots): a post that needs a qualification
-		# nobody free on the crew has (host.crew_qual_gaps) is filled first, by the qualified idle grown-up with the
-		# lowest id. With every place taken, a free crew member who fits none of those posts (the highest id first)
-		# makes way for them (paid one last day, as above): the lowest-id rule alone kept the crew full of people
-		# who could not take the open posts while a schooled grown-up sat idle.
-		for g in host.crew_qual_gaps():
-			var open := int(g[2])
-			for aid in host.crew_qual_idle(String(g[1])):
-				if open <= 0:
-					break
-				if took.has(int(aid)) or _crew.has(int(aid)):
-					continue
-				if hired >= need:
-					var out_id := _crew_spare(took)
-					if out_id <= 0:
-						break
-					var ohid := household_of(out_id)
-					set_job(out_id, DC.Job.NONE, 0)
-					if ohid > 0:
-						note(ohid, "#%d leaves the works crew for a qualified hand (paid one last day)" % out_id)
-					took[out_id] = true
-					need += 1
-				set_job(int(aid), DC.Job.CREW, 0)
-				took[int(aid)] = true
-				hired += 1
-				open -= 1
-		for aid in host.cit_idle_adults():
-			if hired >= need:
-				break
-			if household_of(int(aid)) <= 0 or _crew.has(int(aid)) or took.has(int(aid)):
-				continue
-			set_job(int(aid), DC.Job.CREW, 0)
-			hired += 1
+		_crew_hire(-over)
 	host.crew_posts_sync()
+
+## Lane fs-fix-econ #2: (2) of the sunrise above: the state hires `need` idle grown-ups onto the works crew (a qualified
+## hand for a post that needs one first, then the lowest ids). Also run when Owen adds a place after the charter
+## (cit_crew: Add crew on a building, or the Government tab), so the hand starts that tick, not the next sunrise.
+func _crew_hire(need: int) -> int:
+	var hired := 0
+	var took := {}
+	# Lane v021-crewsim (research hut #63 at 0 of 2 in the crewwage shots): a post that needs a qualification
+	# nobody free on the crew has (host.crew_qual_gaps) is filled first, by the qualified idle grown-up with the
+	# lowest id. With every place taken, a free crew member who fits none of those posts (the highest id first)
+	# makes way for them (paid one last day, as above): the lowest-id rule alone kept the crew full of people
+	# who could not take the open posts while a schooled grown-up sat idle.
+	for g in host.crew_qual_gaps():
+		var open := int(g[2])
+		for aid in host.crew_qual_idle(String(g[1])):
+			if open <= 0:
+				break
+			if took.has(int(aid)) or _crew.has(int(aid)):
+				continue
+			if hired >= need:
+				var out_id := _crew_spare(took)
+				if out_id <= 0:
+					break
+				var ohid := household_of(out_id)
+				set_job(out_id, DC.Job.NONE, 0)
+				if ohid > 0:
+					note(ohid, "#%d leaves the works crew for a qualified hand (paid one last day)" % out_id)
+				took[out_id] = true
+				need += 1
+			set_job(int(aid), DC.Job.CREW, 0)
+			took[int(aid)] = true
+			hired += 1
+			open -= 1
+	for aid in host.cit_idle_adults():
+		if hired >= need:
+			break
+		if household_of(int(aid)) <= 0 or _crew.has(int(aid)) or took.has(int(aid)):
+			continue
+		set_job(int(aid), DC.Job.CREW, 0)
+		hired += 1
+	return hired
 
 ## Lane v021-crewsim: the crew member who makes way for a qualified hand at sunrise: free (no building), not hired
 ## this sunrise (took), and qualified for none of the open qualified posts (host.crew_qual_gaps), highest id first.
@@ -1375,7 +1381,13 @@ func apply_command(cmd: Dictionary) -> String:
 	if why == "" and t == "cit_law":       # lane gov-laws: the colony reads work_day / night_work off plain fields
 		host.cit_laws_changed()
 	if why == "" and t == "cit_crew" and crew_open():
-		_crew_call(0)
+		if crew_money():
+			# Lane fs-fix-econ #2: after the charter Add crew (one more place) hired at the next sunrise, so the panel
+			# showed one more place and the building's crew stayed 0 for up to a day: the state hires now.
+			if _crew_hire(crew_places() - _crew.size()) > 0:
+				host.crew_posts_sync()
+		else:
+			_crew_call(0)
 	if why == "" and t == "cit_bounty":    # lane gov-laws: every family weighs a new bounty now; a cancelled one
 		if str(cmd.get("op", "")) == "post":   # sends its takers back to choose again
 			_crew_call(0)

@@ -179,3 +179,42 @@ func test_fsfix_add_crew_same_tick(t) -> void:
 		t.check(w1 == w0 + 1, "Add crew on %s: the crew goes %d -> %d in the step it applies (got %d, '%s')" % [b.kind, w0, w0 + 1, w1, why])
 		t.check(int(trace[trace.size() - 1]) >= w0 + 1, "and stays (%s)" % [trace])
 	t.check(tried > 0, "a public building took an Add crew")
+
+## #2 after the charter: with no free crew member, Add crew takes one more works crew place (hire_pick -> cit_crew);
+## the state hires an idle grown-up that tick (before: at the next sunrise) and the crew count goes up at once.
+func test_fsfix_add_crew_after_charter(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var ids: Array = []
+	for kind in ["woodcutter", "research_hut"]:
+		var sp: Vector2i = Sandbox._spot(s, kind, c.home)
+		var nid: int = c.place_checked(kind, sp.x, sp.y)
+		if nid != 0:
+			c.debug_complete(nid)
+			ids.append(nid)
+	s.step()
+	var tried := 0
+	for bid in ids:
+		var b = c.building(int(bid))
+		var p: Dictionary = BldgCrew.add_pick(s, int(bid))
+		var cmd: Dictionary = {}
+		if int(p.get("aid", 0)) != 0:
+			cmd = {"type": "cit_post", "aid": int(p.aid), "bid": int(bid)}
+			if bool(p.get("any", false)):
+				cmd["any"] = true
+		else:
+			cmd = BldgCrew.hire_pick(s)
+		var w0 := int(b.workers)
+		var crew0: int = c.cit.crew_ids().size()
+		if cmd.is_empty():
+			print("FSFIX #2c %s no pick ('%s'), no hire (idle %d, crew %d)" % [b.kind, String(p.get("why", "")),
+				c.cit_host.cit_idle_adults().size(), crew0])
+			continue
+		tried += 1
+		var why: String = CitT._send_why(s, cmd)
+		var w1 := int(b.workers)
+		print("FSFIX #2c %s %s why '%s' workers %d -> %d crew %d -> %d places %d" % [b.kind, String(cmd.type), why, w0, w1,
+			crew0, c.cit.crew_ids().size(), int(c.cit.crew_places())])
+		t.check(w1 == w0 + 1, "Add crew on %s after the charter: the crew goes %d -> %d that step (got %d, %s '%s')" % [
+			b.kind, w0, w0 + 1, w1, String(cmd.type), why])
+	t.check(tried > 0, "a public building took an Add crew after the charter")
