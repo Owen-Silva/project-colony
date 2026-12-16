@@ -2492,6 +2492,18 @@ func state_array() -> Array:
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if not sleep_ready.is_empty():
 		a.append(SleepVote.canonical(self))   # lane v021-sleepvote: only while someone is ready
+	if not joining.is_empty():
+		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
+	return a
+
+## fix13 (rc-review-player #2): the hashed part of the join queue: each colony on its way and how far its landing
+## search has got (the counters every machine reaches on the same tick: steps, units, memo / flood memo / seen
+## sizes, the cursors). A peer whose search answered a step differently shows up at once, not when the colony lands.
+func _joining_state() -> Array:
+	var a: Array = ["joining"]
+	for j: Dictionary in joining:
+		a.append([int(j["pid"]), String(j["name"]), String(j["civ"]), int(j["color"]), bool(j.get("off", false))]
+				+ Player.spread_canonical(j["ls"]))
 	return a
 
 ## The shared (world) part of the hashed state: clock, weather, RNG, queue, terrain diffs, creatures, army.

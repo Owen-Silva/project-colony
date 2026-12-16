@@ -1309,6 +1309,21 @@ static func _ls_box(world, x: int, y: int, rad: int) -> bool:
 			_ls_left -= SPREAD_W_MILD if v is int else SPREAD_W_MILD_BOX
 	return true
 
+## fix13: a search's hashed counters (Sim._joining_state): ints only, the same on every machine on the same tick
+## (work is counted from the search's own saved state, never a cache), and after a save / load.
+static func spread_canonical(ls: Dictionary) -> Array:
+	var cu: Dictionary = ls["cur"]
+	var at: Array = []
+	if cu.has("k"):
+		var ck: Vector3i = cu["k"]
+		at = [ck.x, ck.y, ck.z]
+		if cu.has("r"):
+			at += [int(cu["r"]), int(cu["oy"]), int(cu["ox"]), (cu["bad"] as Dictionary).size()]
+	var fw = ls.get("fw")
+	return [int(ls["steps"]), int(ls["units"]), (ls["memo"] as Dictionary).size(), (ls["wm"] as Dictionary).size(),
+			(ls["seen"] as Dictionary).size(), bool(ls.get("hv", false)), at,
+			int(fw["pops"]) if fw is Dictionary else -1]
+
 ## Search state as JSON-safe ints (the save's optional "joining" entries).
 static func spread_to_save(ls: Dictionary) -> Dictionary:
 	var memo: Array = []
