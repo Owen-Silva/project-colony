@@ -735,6 +735,10 @@ func scene_test_crew_wage_money_tab_fire_staff(t) -> void:
 	_steps(m, 1)
 	t.check(int(c.cit_host.held.get(fid, -1)) == 1, "[-]: the farm keeps 1 (held %s)" % str(c.cit_host.held.get(fid, -1)))
 	g.refresh()
+	var pu: Button = g.root.find_child("PubUp_%d" % fid, true, false)
+	t.check(pu != null and not pu.disabled and sl.text.ends_with("(keep 1)") and pu.tooltip_text == GovScreen.pub_up_tip(1, 2),
+		"fs-fix-ui 11: after [-] the row says 'keep 1' and + is on ('%s', + disabled %s)" % [sl.text, str(pu.disabled if pu != null else null)])
+	t.check(g.root.find_child("PubWhy_%d" % fid, true, false) is Label, "fs-fix-ui 11: the row has its why note")
 	var pf: Button = g.root.find_child("PubFire_%d" % fid, true, false)
 	var pf_n := 0                              # the staff there now (the ask's count), from the same rows the page reads
 	for r in UiApi.pub_staff(s):

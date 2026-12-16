@@ -10,6 +10,7 @@ const WorldStore = preload("res://game/world_store.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
 
 class FakeColony:
 	var cit_host = true
@@ -109,3 +110,10 @@ func test_shelter_line_says_who_is_out(t) -> void:
 	t.check(SurvivalHud.shelter_bad(m, 64, 3), "nowhere to go is red")
 	t.check(SurvivalHud.shelter_bad({}, 4, 5), "fewer places than people is red")
 	t.check(SurvivalHud.shelter_why({}) == "", "nobody out, no reason text")
+
+## fs-fix-ui 11: a public row's + is off only when every place is kept; the text shows a lowered count.
+func test_pub_staff_plus_rules(t) -> void:
+	t.check(GovScreen.pub_staff_text(1, 2, 2) == "1 of 2" and GovScreen.pub_staff_text(1, 1, 2) == "1 of 2 (keep 1)",
+		"full keep: '1 of 2'; lowered: '1 of 2 (keep 1)' (%s)" % GovScreen.pub_staff_text(1, 1, 2))
+	t.check(GovScreen.pub_up_tip(2, 2).begins_with("All 2 places here are already kept"), GovScreen.pub_up_tip(2, 2))
+	t.check(GovScreen.pub_up_tip(1, 2) == "Keep one more worker here (1 of 2 places kept)", GovScreen.pub_up_tip(1, 2))
