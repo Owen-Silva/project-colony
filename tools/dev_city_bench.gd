@@ -349,6 +349,23 @@ func _ys_leaves(node: Node, tag: String, h: Dictionary, out: Array) -> void:
 		else:
 			out.append([c, _leaf_key(c, t)])
 
+## What the canvas batcher sees for a leaf: material, the texture actually drawn (an AtlasTexture's atlas), filter.
+func _batch_key(n: CanvasItem) -> String:
+	var tx = null
+	if n is Sprite2D:
+		tx = (n as Sprite2D).texture
+	elif n is AnimatedSprite2D:
+		var a := n as AnimatedSprite2D
+		if a.sprite_frames != null and a.sprite_frames.has_animation(a.animation):
+			tx = a.sprite_frames.get_frame_texture(a.animation, a.frame)
+	var tid := "custom"
+	if tx is AtlasTexture:
+		tid = "A%d" % (tx as AtlasTexture).atlas.get_rid().get_id()
+	elif tx != null:
+		tid = "T%d" % (tx as Texture2D).get_rid().get_id()
+	var mid := "m%d" % n.material.get_instance_id() if n.material != null else "-"
+	return "%s/%s/f%d/r%d" % [mid, tid, n.texture_filter, n.texture_repeat]
+
 func _ys_apply() -> void:
 	var out := []
 	_ys_leaves(main.ysort, "", _holders(), out)
@@ -373,7 +390,7 @@ func _census(tag: String) -> void:
 		if vp.has_point(gp):
 			on[k] = int(on.get(k, 0)) + 1
 			var m := "mat" if n.material != null else ("pmat" if n.use_parent_material else "none")
-			ys.append([gp.y, k + "|" + m])
+			ys.append([gp.y, k + "|" + m, _batch_key(n), k])
 		if "items" in n and n.get("items") is Array:
 			cmds[k] = int(cmds.get(k, 0)) + (n.get("items") as Array).size()
 	ys.sort_custom(func(a, b): return a[0] < b[0])
@@ -381,6 +398,27 @@ func _census(tag: String) -> void:
 	for i in range(1, ys.size()):
 		if String(ys[i][1]).get_slice("|", 1) != String(ys[i - 1][1]).get_slice("|", 1):
 			sw += 1
+	# batch-state changes along the sort order (material, texture, filter): what breaks the canvas batches, by kind pair
+	var bsw := 0
+	var pairs := {}
+	var texs := {}
+	for i in ys.size():
+		texs[String(ys[i][2])] = int(texs.get(String(ys[i][2]), 0)) + 1
+		if i > 0 and ys[i][2] != ys[i - 1][2]:
+			bsw += 1
+			var pk: String = String(ys[i - 1][3]) + ">" + String(ys[i][3])
+			pairs[pk] = int(pairs.get(pk, 0)) + 1
+	var pl := []
+	for pk in pairs:
+		pl.append([pairs[pk], pk])
+	pl.sort_custom(func(a, b): return a[0] > b[0])
+	var ptxt := []
+	for i in mini(10, pl.size()):
+		ptxt.append("%s=%d" % [pl[i][1], pl[i][0]])
+	var tl := []
+	for tk in texs:
+		tl.append("%s=%d" % [tk, texs[tk]])
+	print("DCB YSB case=%s at=%s batch_switches=%d | %s | keys: %s" % [kase, tag, bsw, " ".join(ptxt), " ".join(tl)])
 	var parts := []
 	var ks := cnt.keys()
 	ks.sort()
