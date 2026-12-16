@@ -285,6 +285,18 @@ func scene_test_levels_view_tower_fade_cut_scaffold(t) -> void:
 	lvw.end(1.0)
 	t.check(lvw.fx.puffs.is_empty(), "the dust puff never ended")
 	t.check(lvw.shade.rebuilds == 2, "shadow should re-record once for the upgrade (%d)" % lvw.shade.rebuilds)
+	# after the charter an econ firm expands it ("eup", LV-C: no progress key): the same scaffold, planked half way
+	t.check(LevelsView.up_to({}) == 0 and LevelsView.up_done({}) == 0.0, "no upgrade keys still read as an upgrade")
+	b["lv"] = 6
+	b["eup"] = 7
+	lvw.track(b, e2, foot)
+	t.check(lvw.scaffolds == 1 and e2.sc != null and e2.sc.crane, "no scaffold + crane on the econ L6 -> L7 expansion")
+	t.check(LevelsView.up_done(b) == 0.5 and e2.sc.lifts == int(0.5 * float(e2.sc.th) / LevelsView.Scaffold.LIFT),
+		"the econ expansion's scaffold is not planked half way (%d lifts)" % e2.sc.lifts)
+	b.erase("eup")
+	lvw.track(b, e2, foot)
+	t.check(lvw.scaffolds == 0 and e2.sc == null, "the scaffold stayed after the econ expansion ended")
+	b["lv"] = 7
 	lvw.freed(7)
 	t.check(lvw.count() == 0 and lvw.shade.recs.is_empty(), "freeing the tower left a record")
 	view.queue_free()

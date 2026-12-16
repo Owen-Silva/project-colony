@@ -12,7 +12,8 @@ extends RefCounted
 ##   origin / world wrap), never per frame. Overlaps are clipped away on the CPU at record time, so two shadows
 ##   never double-darken.
 ## - Upgrading on screen: a scaffold overlay (child of the building sprite, sized to the target level's height,
-##   planked up to the step's progress) with a tower crane from L4 up; a dust puff when the level changes.
+##   planked up to the step's progress) with a tower crane from L4 up; a dust puff when the level changes. The same
+##   scaffold stands over an econ firm's expansion after the charter ("eup", planked half way: it has no progress).
 ## - Tall buildings (art more than 48 px above the lot's back edge) are handed to game/tall_fade.gd: the fade of
 ##   things behind them and the cut-away view.
 ## - pick(p): a click on a tower's upper body finds the tower by an alpha test on the CPU copy of its image.
@@ -148,7 +149,7 @@ func stale(b: Dictionary, e: Dictionary) -> bool:
 func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 	if _lv.has(int(b.id)):
 		shade.move(int(b.id), foot)
-	var up := b.has("up")
+	var up := up_to(b) > 0
 	if up and e.s != null:
 		if e.sc == null:
 			_scaffold_on(b, e)
@@ -166,16 +167,30 @@ func freed(id: int) -> void:
 
 # --- Scaffold --------------------------------------------------------------------------------------------------------
 
+## The level an upgrade under way is heading for, 0 = none: the colonists' "up" (before the charter: hauled for, its
+## progress in "up_prog") or the econ firm's "eup" (after it, LV-C: no progress key). One scaffold look for both.
+static func up_to(b: Dictionary) -> int:
+	if b.has("up"):
+		return int(b.up)
+	return int(b.get("eup", 0))
+
+## How far that upgrade is, 0..1: "up_prog" against the step's work; an "eup" carries no progress: half way.
+static func up_done(b: Dictionary) -> float:
+	if not b.has("up"):
+		return 0.5 if b.has("eup") else 0.0
+	var need: int = maxi(1, Levels.step_work(String(b.kind), int(b.up))) * 100
+	return clampf(float(b.get("up_prog", 0)) / float(need), 0.0, 1.0)
+
 func _target_name(b: Dictionary) -> String:
 	var kind := String(b.kind)
-	return LevelsAtlas.wanted(Levels.family(kind), int(b.up), kind)
+	return LevelsAtlas.wanted(Levels.family(kind), up_to(b), kind)
 
 func _scaffold_on(b: Dictionary, e: Dictionary) -> void:
 	var sc := Scaffold.new()
 	sc.name = "Scaffold"
 	sc.w = int(b.w) * TPX
 	sc.d = int(b.h) * TPX
-	sc.crane = int(b.up) >= 4
+	sc.crane = up_to(b) >= 4
 	var want := _target_name(b)
 	if want.begins_with("lv/") and atlas != null:
 		atlas.request(want)      # prefetch: the new level's sprite is ready by the time the step finishes
@@ -206,8 +221,7 @@ func _scaffold_step(b: Dictionary, e: Dictionary) -> void:
 		sc.th = art.origin(sc.want).y - 2
 		sc.sized = true
 		sc.queue_redraw()
-	var need: int = maxi(1, Levels.step_work(String(b.kind), int(b.up))) * 100
-	var lifts := int(clampf(float(b.get("up_prog", 0)) / float(need), 0.0, 1.0) * float(sc.th) / Scaffold.LIFT)
+	var lifts := int(up_done(b) * float(sc.th) / Scaffold.LIFT)
 	if lifts != sc.lifts:
 		sc.lifts = lifts
 		sc.queue_redraw()

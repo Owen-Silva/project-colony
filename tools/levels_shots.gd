@@ -7,7 +7,8 @@ extends SceneTree
 ##   sheet_day_1x.png / sheet_night_1x.png      every (family, level) look as the game draws it, one row per family
 ##   fam_<family>_<day|night>_2x.png             the same, one family per image at 2x (for reading)
 ##   fade_2x.png                                 a colonist behind an L6 tower: no fade (hidden) | faded | cut away
-##   upgrade_<day|night>_2x.png                  scaffolds mid-upgrade (L2->L3, L3->L4 crane, L4->L5, L6->L7) + the
+##   upgrade_<day|night>_2x.png                  scaffolds mid-upgrade (L2->L3, L3->L4 crane, L4->L5, L6->L7, then two
+##                                               econ expansions "eup": glassworks L2->L3, steel mill L5->L6) + the
 ##                                               finish puff
 ## Prints "SHOTS wrote N" at the end (and "SHOTS FAIL ..." for anything that could not be drawn).
 
@@ -250,9 +251,19 @@ func _fade(name: String) -> void:
 	fv.free()
 
 ## Scaffolds mid-upgrade as levels_view draws them (child of the old level's sprite, sized to the target's height).
+## A home's colonist upgrade to level `to`, `f` of the way (the "up" / "up_prog" keys the sim sets).
+func _up(to: int, f: float) -> Dictionary:
+	return {"kind": "house", "up": to, "up_prog": int(f * float(maxi(1, Levels.step_work("house", to)) * 100))}
+
 func _upgrade(night: bool, name: String) -> void:
-	var cases := [["building/house", "building/stone_house", 2, 0.4], ["lv/homes_3", "lv/homes_4", 4, 0.3],
-		["lv/homes_4", "lv/homes_5", 5, 0.7], ["lv/homes_6", "lv/homes_7", 7, 0.2], ["lv/homes_5", "", 5, 1.0]]
+	# [current sprite, target sprite, target level, the building's upgrade keys (LevelsView.up_to / up_done read them)]
+	var cases := [["building/house", "building/stone_house", 2, _up(2, 0.40)],
+		["lv/homes_3", "lv/homes_4", 4, _up(4, 0.30)],
+		["lv/homes_4", "lv/homes_5", 5, _up(5, 0.70)],
+		["lv/homes_6", "lv/homes_7", 7, _up(7, 0.20)],
+		["lv/works_2:glassworks", "lv/works_3:glassworks", 3, {"kind": "glassworks", "eup": 3}],
+		["lv/works_5:steel_mill", "lv/works_6:steel_mill", 6, {"kind": "steel_mill", "eup": 6}],
+		["lv/homes_5", "", 5, {}]]
 	var zoom := 2.0
 	var pw := 170.0
 	var up := 0
@@ -279,15 +290,18 @@ func _upgrade(night: bool, name: String) -> void:
 			board.labels.append([Vector2(pw * i + 6, 14), "done: dust puff", P.INK])
 			fx.puffs.append([foot, 3 * TPX, 0.18])
 			continue
-		board.labels.append([Vector2(pw * i + 6, 14), "to L%d  %d%%" % [int(c[2]), int(float(c[3]) * 100.0)], P.INK])
+		var b: Dictionary = c[3]
+		var done := LevelsView.up_done(b)
+		board.labels.append([Vector2(pw * i + 6, 14), "%s L%d  %d%%" % ["econ to" if b.has("eup") else "to",
+			LevelsView.up_to(b), int(done * 100.0)], P.INK])
 		var sc := LevelsView.Scaffold.new()
 		sc.w = 3 * TPX
 		sc.d = 3 * TPX
-		sc.crane = int(c[2]) >= 4
+		sc.crane = LevelsView.up_to(b) >= 4
 		sc.want = String(c[1])
 		sc.th = art.origin(String(c[1])).y - 2 if art.has(String(c[1])) else 64
 		sc.sized = true
-		sc.lifts = int(float(c[3]) * float(sc.th) / float(LevelsView.Scaffold.LIFT))
+		sc.lifts = int(done * float(sc.th) / float(LevelsView.Scaffold.LIFT))
 		s.add_child(sc)
 	sv.add_child(fx)
 	if night:
