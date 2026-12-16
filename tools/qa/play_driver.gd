@@ -55,6 +55,7 @@ const TB = preload("res://tests/test_balance.gd")
 const Automation = preload("res://sim/automation.gd")
 const AutoPanel = preload("res://ui/automation_panel.gd")
 const TechDefs = preload("res://sim/tech.gd")
+const ContractScript = preload("res://ui/contract.gd")
 const R = Defs.Res
 const Charter = preload("res://sim/charter.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
@@ -1109,7 +1110,10 @@ func _use(id: int, opened: Callable, what: String) -> bool:
 		return false
 	if main.build_kind != "":   # simp-a: with a building in hand a left click places and a right click drops it
 		await qa.tap(KEY_Q)
-	if not await _approach(Vector2i(int(b.x), int(b.y)), main.PLACE_REACH - 3, what):
+	# fs-sim (QA play-1216 Issue 5): right click on a finished storage/crate opens its storage screen by design
+	# (main.use_building), never its panel; the panel (workers, rules) is the map's left click, so go there.
+	var panel_of_storage: bool = what != "deposit" and ContractScript.is_storage(main.sim, id)
+	if panel_of_storage or not await _approach(Vector2i(int(b.x), int(b.y)), main.PLACE_REACH - 3, what):
 		if what == "deposit":
 			return false
 		var sz: Vector2i = Defs.bdef(b.kind).size
