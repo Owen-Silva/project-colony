@@ -235,6 +235,8 @@ static func _level_title(kind: String, l: int) -> String:
 	var nm := Levels.level_name(kind, l)
 	return nm if nm != "" else String(Defs.bdef(kind).get("name", kind))
 
+var _row_icons := {}                 # row id -> its icon TextureRect
+
 ## A level chip pressed: show that level's row and hold it (a locked level only shows its row and why).
 ## l < 0 = the kind's base level.
 func choose_level(fam: String, kind: String, l := -1) -> void:
@@ -293,6 +295,8 @@ func _row_level(id: String, l: int) -> void:
 		else:
 			_lvlock.erase(id)
 	(_names[id] as Label).text = wrap_art(nm, _wrap_w())
+	if _row_icons.has(id):               # v0.2.4 wire: never the L1 icon for a level above the base
+		(_row_icons[id] as TextureRect).texture = Inventory.level_icon(id, l)
 	_tips[id] = "%s\n%s" % [nm, _cost_text[id]]
 	_restate(id)
 
@@ -365,6 +369,7 @@ func _make_row(e: Dictionary) -> Control:
 	_bodies[id] = hb
 	var ic := TextureRect.new()
 	ic.texture = Inventory.icon(id)
+	_row_icons[id] = ic                  # v0.2.4 wire: the chosen level's sprite (_row_level)
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

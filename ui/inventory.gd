@@ -25,6 +25,8 @@ const Contract = preload("res://ui/contract.gd")
 const Tech = preload("res://sim/tech.gd")   # lane fix-screens: lock_word() (the unlocking tech's name)
 const GameTheme = preload("res://ui/game_theme.gd")
 const Art = preload("res://game/art/art.gd")
+const Levels = preload("res://sim/levels.gd")                  # v0.2.4 wire: a leveled kind's icon at its level
+const LevelsLadder = preload("res://game/art/levels_ladder.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
@@ -968,6 +970,30 @@ func _label(parent: Control, text: String, size: int) -> Label:
 ## "15 logs, 8 stone" (Contract.cost_text: {res_id: n} or a per-resource Array).
 static func cost_text(cost) -> String:
 	return Contract.cost_text(cost)
+
+## v0.2.4 wire: a leveled kind's icon at level lv (doc 3.9): that level's own sprite (LevelsLadder.sprite_name of its
+## look), else the highest ready level below it (game/art/levels_atlas.gd resolve asks for the missing one), so a
+## level above the base never shows the L1 icon once any higher sprite is ready. lv < 0 or the kind's base = icon(id).
+## Not cached until the wanted sprite is ready (it is drawn lazily).
+static func level_icon(id: String, lv: int) -> Texture2D:
+	if lv < 0 or not Levels.has_levels(id) or lv == Levels.base_level(id):
+		return icon(id)
+	var key := "%s@%d" % [id, lv]
+	if _icons.has(key):
+		return _icons[key]
+	var s = Art.get_set()
+	if s == null:
+		return icon(id)
+	var want := LevelsLadder.sprite_name(Levels.look({"kind": id, "lv": lv}), id)
+	var name := want
+	if not s.has(want) and s.get("levels") != null:
+		name = s.levels.resolve(Levels.family(id), lv, id)
+	if not s.has(name):
+		return icon(id)
+	var tex: Texture2D = s.tex(name)
+	if name == want:
+		_icons[key] = tex
+	return tex
 
 ## The building's icon (cached): the ArtSet's `icon/<kind>` (16x16 UI icon), else its
 ## `building/<kind>` sprite, else a placeholder (kinds the art lane hasn't drawn yet).

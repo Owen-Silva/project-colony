@@ -318,3 +318,23 @@ func test_levels_view_dock_level_picker(t) -> void:
 	t.check(wl == 3, "woodcutter defaults to its highest unlocked level (L3 after research; L4 waits for a stage): %d" % wl)
 	t.root.remove_child(dock)
 	dock.free()
+
+## v0.2.4 wire (doc 3.9): a leveled kind never shows its L1 icon above its base: Inventory.level_icon is the level's
+## sprite once the lazy atlas has drawn it (before that the highest ready level below), the base is the plain icon.
+func test_levels_view_level_icon(t) -> void:
+	var Inv = load("res://ui/inventory.gd")
+	var Art = load("res://game/art/art.gd")
+	var LL = load("res://game/art/levels_ladder.gd")
+	var s = Art.get_set()
+	if s.levels == null:
+		s.levels = load("res://game/art/levels_atlas.gd").new(s)
+	t.check(Inv.level_icon("woodcutter", -1) == Inv.icon("woodcutter") and Inv.level_icon("woodcutter", 1) == Inv.icon("woodcutter"),
+		"the base level is the plain icon")
+	t.check(Inv.level_icon("bakery_x_not_a_kind", 3) == Inv.icon("bakery_x_not_a_kind"), "a kind without levels: the plain icon")
+	Inv.level_icon("woodcutter", 3)                       # asks the atlas for the L3 sprite
+	s.levels.flush()
+	var want: String = LL.sprite_name(Levels.look({"kind": "woodcutter", "lv": 3}), "woodcutter")
+	t.check(want.begins_with("lv/") and s.has(want), "the L3 sprite is drawn after the ask: %s" % want)
+	var tex: Texture2D = Inv.level_icon("woodcutter", 3)
+	t.check(tex != null and tex != Inv.icon("woodcutter") and tex == s.tex(want), "woodcutter L3 icon = its level sprite, not the L1 icon")
+	t.check(Inv.level_icon("stone_house", 2) == Inv.icon("stone_house"), "stone house at its own base: its icon")
