@@ -699,14 +699,19 @@ func jump_to(c: String) -> bool:
 	scroll.scroll_vertical = int(h.position.y)
 	return true
 
-## One wheel notch = about one row (the first shown row's height plus the list's gap; 1 art px of slack).
+## One wheel notch = about one row (the shortest shown row's height plus the list's gap; 1 art px of slack).
+## v024-carry: the shortest, not the first: v0.2.4's level strips make a levelled row 2-5x a plain one (the homes
+## row with its 8 chips set a 392 px notch at 1920x1080, more than the list's whole window).
 func wheel_step() -> int:
 	var k := GameTheme.ui_scale
 	var gap: int = list.get_theme_constant(&"separation")
+	var best := 0
 	for c in list.get_children():
 		if c is PanelContainer and (c as Control).visible and (c as Control).size.y > 0.0:
-			return int((c as Control).size.y) + gap
-	return 26 * k
+			var h := int((c as Control).size.y)
+			if best == 0 or h < best:
+				best = h
+	return best + gap if best > 0 else 26 * k
 
 func _on_scroll_input(ev: InputEvent) -> void:
 	var mb := ev as InputEventMouseButton

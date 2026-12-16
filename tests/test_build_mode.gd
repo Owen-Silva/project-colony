@@ -585,14 +585,15 @@ func scene_test_dock_category_jump_and_wheel_row(t) -> void:
 	t.check(dock.scroll.scroll_vertical > 0, "chip did not scroll the list (scroll %d)" % dock.scroll.scroll_vertical)
 	t.check(absi(dock.scroll.scroll_vertical - int(h.position.y)) <= 1 or dock.scroll.scroll_vertical >= end_v - 1,
 		"Transport heading not at the top (scroll %d, heading y %.0f, end %d)" % [dock.scroll.scroll_vertical, h.position.y, end_v])
-	# the wheel: one notch = one row (+ the list's gap), both ways
+	# the wheel: one notch = one plain row (the shortest shown row + the list's gap), both ways
 	var step: int = dock.wheel_step()
-	var row0: Control = null
+	var row0: Control = null           # v024-carry: the shortest shown row (levelled rows run taller with their strip)
 	for c in dock.list.get_children():
-		if c is PanelContainer and (c as Control).visible:
+		if c is PanelContainer and (c as Control).visible and (c as Control).size.y > 0.0 \
+				and (row0 == null or (c as Control).size.y < row0.size.y):
 			row0 = c
-			break
-	t.check(row0 != null and step >= int(row0.size.y), "wheel step %d is less than a row (%s)" % [step, row0.size if row0 else "none"])
+	t.check(row0 != null and step == int(row0.size.y) + dock.list.get_theme_constant(&"separation"),
+		"wheel step %d is not about one plain row (%s)" % [step, row0.size if row0 else "none"])
 	dock.scroll.scroll_vertical = 0
 	var wd := _mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO)
 	dock._on_scroll_input(wd)
