@@ -533,7 +533,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	if bal < 0 and not budget_pending(s):
 		var days := _days_left(cash, bal)
 		var sev := 4 if days < 2 * DE.YEAR_DAYS else (3 if not tf.is_empty() else 1)
-		out.append([sev, "Budget %s a year, cash for about %d days: %s" % [money_short(bal), days, fix_budget]])
+		out.append([sev, "Budget %s a year, cash for %d days: %s" % [money_short(bal), days, fix_budget]])
 	elif not tf.is_empty():
 		out.append([3, "Treasury down %s in %d days: %s" % [EUI.pct(int((int(tf[1]) - int(tf[2])) * 10000 / maxi(1, int(tf[1])))),
 			int(tf[0]), fix_budget]])
