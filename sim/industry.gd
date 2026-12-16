@@ -513,6 +513,12 @@ static func status(c, b: Dictionary) -> String:
 	if b.workers > 0 and uses_crafts(d) and b.has("need"):
 		return waiting_text(b)
 	if Automation.target_reached(c, b):
+		# Lane fs-fix-econ #4: a firm's building in a chartered town is not at a target: the economy's firm makes its
+		# goods for the market (or rests for want of buyers or money). Say which, not "target reached".
+		if c.cit != null and c.cit_host != null:
+			var fw: String = c.cit_host.firm_why(b)
+			if fw != "":
+				return fw
 		return "target reached"
 	if int(d.get("power_use", 0)) > 0 and b.workers > 0 and int(b.get("pw", 0)) < 100:
 		return "low power"

@@ -1475,6 +1475,21 @@ func firm_rests(b: Dictionary) -> bool:
 			_firm_rows(e)
 	return _fs_set.has(int(b.id)) and not FIRM_FOOD_KINDS.has(String(b.kind))
 
+## Lane fs-fix-econ #4 (fs-econ-4: a firm's building read "target reached", which it never set): the building status
+## of a firm's building in a chartered town (firm_rests), from its economy firm's state; "" for any other building.
+## A read for the panel (Industry.status), never part of the sim's state.
+const FIRM_WHY := {DE.FS_BUILDING: "firm setting up", DE.FS_ACTIVE: "firm at work: sells at market",
+	DE.FS_MOTHBALL: "firm resting: no buyers", DE.FS_DISTRESS: "firm resting: short of money",
+	DE.FS_LIQUIDATING: "firm closing down"}
+func firm_why(b: Dictionary) -> String:
+	if not firm_rests(b):
+		return ""
+	var e = c.econ
+	for row in e.handover_firms():
+		if int(row[0]) == int(b.id):
+			return String(FIRM_WHY.get(int(e.firms.status_of(int(row[1]))), "firm resting"))
+	return "firm resting"
+
 ## The public line (lane cit-idle2), without the firm rule.
 func _pub_line(b: Dictionary, part: int) -> bool:
 	if (cit.idle_mode & 16) == 0 or int(b.get("own", 0)) != 0 or held.has(int(b.id)):
