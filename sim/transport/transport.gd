@@ -1090,6 +1090,11 @@ func _fr_found(sim, e, v: Dictionary) -> void:
 	var fk := _fr_kind(kind)
 	if fk < 0:
 		return
+	# fix13: the line must open before anything is founded, paid or spawned (add_line refusing it would leave a
+	# company that paid for a vessel with no line, and a vessel with no "fl"). Same legs as the spawned vessel's.
+	var legs := _fr_legs({"kind": kind}, l)
+	if not e.freight.line_ok(fk, legs, int(l.len)):
+		return
 	var cost: Array = DT.vdef(kind).get("cost", [])
 	var price: int = e.freight.vessel_price(cost)
 	var c: int = e.freight.found_at(port, int(ports[port].kind), fk, e.freight.found_need(fk, price))
@@ -1105,9 +1110,11 @@ func _fr_found(sim, e, v: Dictionary) -> void:
 		town_m += got * int(e.freight.goods_price(r))
 	e.freight.pay_vessel(c, town_m, price - town_m)
 	var nv := _spawn(sim, l, port)
-	var ln: int = e.freight.add_line(c, fk, _fr_legs(nv, l), int(l.len), true, int(l.id), price)
+	var ln: int = e.freight.add_line(c, fk, legs, int(l.len), true, int(l.id), price)
 	if ln >= 0:
 		nv["fl"] = ln
+	else:
+		push_error("Transport._fr_found: line refused after the checks (port %d, line %d)" % [port, int(l.id)])
 	version += 1
 
 ## The freight economy's vessel kind for transport kind (barge 0, ship 1, plane 2; -1 = not a freight vessel).
@@ -1203,11 +1210,13 @@ func _fr_cancel(sim, v: Dictionary) -> void:
 ## The vessel leaves service (lost, or its line gone): its freight line retires with it (v023-freight4: and its
 ## crew are free again).
 func _fr_retire(sim, v: Dictionary) -> void:
-	if not v.has("fl"):
-		return
+	# fix13: crew are released by vessel id ("fcv" == vid), whether or not the vessel still has its line: a vessel
+	# whose line link was dropped (_fr_line) keeps no crew on the books. With none hired this changes nothing.
 	var host = _fr_host(sim, int(v.pid))
 	if host != null:
 		host.fr_crew(int(v.id), 0, 0)
+	if not v.has("fl"):
+		return
 	var e = _fr_econ(sim, int(v.pid))
 	if e != null:
 		e.freight.retire_line(int(v.fl))
@@ -1421,8 +1430,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 			"at": int(v.at), "to": int(v.to), "st": int(v.st), "t0": int(v.t0), "t1": int(v.t1),
 			"pts": _pts_back(v.pts), "tpt": int(v.tpt), "hold": _ints(v.hold, Defs.RES_COUNT), "hero": int(v.hero),
 			"wait": int(v.wait), "w0": int(v.w0)}
-		var mf := _ints(v.get("mf", []))
-		if not mf.is_empty() and mf.size() % Vessel.MF_W == 0:
+		var mf: Array = Vessel.mf_upgrade(_ints(v.get("mf", [])))
+		if not mf.is_empty():
 			vessels[id]["mf"] = mf
 		if v.has("fl") and int(v.fl) >= 0:
 			vessels[id]["fl"] = int(v.fl)

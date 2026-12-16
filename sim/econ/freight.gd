@@ -172,6 +172,21 @@ func _new_family(d: int) -> int:
 	fam_div.append(0)
 	return f
 
+## fix13: undo _new_family(f) when the company it was made for could not open (found / found_at are all-or-nothing):
+## the family's records go and its fresh, still-empty account closes; the firm id is handed back if it was the last
+## one reserved (as reserve_acct does on its own failure).
+func _drop_family(e, f: int) -> void:
+	if f != fam_acct.size() - 1:
+		return
+	var fid: int = fam_acct[f] - DE.ACC_FIRM
+	for arr in ["fam_acct", "fam_ser", "fam_gen", "fam_end", "fam_div"]:
+		var p: PackedInt64Array = get(arr)
+		p.resize(f)
+		set(arr, p)
+	e.ledger.close_firm(fid)
+	if fid == e.firms.n - 1:
+		e.firms.n -= 1
+
 ## Found a carrier company owned by a new named family, funded by the owners' households: the first vessel's price
 ## plus FREIGHT_START_DAYS of its crew's wages (EQUITY_IN). Returns the company or -1 (the owners cannot fund it).
 ## vessel >= 0 (v023-freightfix, privatize): the vessel's real price when it is above a new one's DE.FV_VALUE.
@@ -189,6 +204,7 @@ func found(kind: int, cause: int = DE.Cause.COMPETITION, vessel: int = -1) -> in
 		return -1
 	var c := _new_company(e, f, kind)
 	if c < 0:
+		_drop_family(e, f)
 		return -1
 	e.ledger.transfer(own, co_acct[c], need, DE.Tag.EQUITY_IN, cause)
 	_news(c, EV_FOUNDED, cause, need)
@@ -276,7 +292,8 @@ func found_at(port: int, pkind: int, kind: int, need: int, cause: int = DE.Cause
 	if f == -1:
 		return -1
 	var src: int = DE.ACC_HH + DE.CLS_COUNT - 1
-	if f == -2:
+	var fresh := f == -2
+	if fresh:
 		f = _new_family(_day())
 		if f < 0:
 			return -1
@@ -284,6 +301,8 @@ func found_at(port: int, pkind: int, kind: int, need: int, cause: int = DE.Cause
 		src = fam_acct[f]
 	var c := _new_company(e, f, kind)
 	if c < 0:
+		if fresh:
+			_drop_family(e, f)
 		return -1
 	e.ledger.transfer(src, co_acct[c], need, DE.Tag.EQUITY_IN, cause)
 	co_port[c] = port
@@ -309,7 +328,7 @@ func port_of(c: int) -> int:
 ## refused if it cannot pay in full). co = -1: a town line. Returns the line or -1.
 func add_line(co: int, kind: int, trips: int, tiles: int, pub: bool, ext: int = -1, paid: int = -1) -> int:
 	var e = econ()
-	if kind < 0 or kind >= DE.FV_IDS.size() or trips <= 0 or tiles < 0:
+	if not line_ok(kind, trips, tiles):
 		return -1
 	if co >= 0 and (co >= co_st.size() or co_st[co] != CO_ACTIVE):
 		return -1
@@ -338,11 +357,16 @@ func add_line(co: int, kind: int, trips: int, tiles: int, pub: bool, ext: int = 
 		e.market.freight_offer(_payee(ln), _slots_day(ln))      # a new vessel joins today's offers
 	return ln
 
+## fix13: true when add_line would take a line of this shape (an active company aside). Callers that must spend money
+## before opening the line (transport's _fr_found) ask first, so a founding is all-or-nothing.
+static func line_ok(kind: int, trips: int, tiles: int) -> bool:
+	return kind >= 0 and kind < DE.FV_IDS.size() and trips > 0 and tiles >= 0
+
 ## Take a vessel out of service: its unstarted bookings are refunded.
 func retire_line(ln: int) -> void:
 	if ln < 0 or ln >= ln_on.size() or ln_on[ln] == 0:
 		return
-	_refund_line(ln)
+	_refund_line(ln, false)
 	ln_on[ln] = 0
 	ln_hand.erase(ln)
 
@@ -472,7 +496,21 @@ func book(buyer: int, slots: int, cat: int, cause: int = DE.Cause.TRADE) -> int:
 		left -= n
 	return slots - left
 
+## fix13: bookings are only ever appended with a rising next_bk and _compact keeps their order, so ids ascend:
+## binary search (no new state, save format and hash unchanged). A miss falls back to the old scan, so even a save
+## whose ids were somehow out of order finds the same booking as before.
 func _bk_find(id: int) -> int:
+	var lo := 0
+	var hi: int = bk.size() / BK - 1
+	while lo <= hi:
+		var mid := (lo + hi) >> 1
+		var v: int = bk[mid * BK]
+		if v == id:
+			return mid * BK
+		if v < id:
+			lo = mid + 1
+		else:
+			hi = mid - 1
 	for i in range(0, bk.size(), BK):
 		if bk[i] == id:
 			return i
@@ -518,18 +556,52 @@ func refund(id: int) -> bool:
 	var i := _bk_find(id)
 	return i >= 0 and _refund_at(econ(), i)
 
-func _refund_at(e, i: int) -> bool:
+func _refund_at(e, i: int, give_back: bool = true) -> bool:
 	if bk[i + 6] != BK_SIGNED:
 		return false
 	e.ledger.transfer(esc, int(bk[i + 1]), bk[i + 4] * bk[i + 5], DE.Tag.MISC, DE.Cause.TRADE)
 	bk[i + 6] = BK_REFUNDED
+	if give_back:
+		_give_back(e, i)
 	return true
 
-func _refund_line(ln: int) -> void:
+## give_back = false when the line itself is going away (retire_line): its slots are not sold again.
+func _refund_line(ln: int, give_back: bool = true) -> void:
 	var e = econ()
 	for i in range(0, bk.size(), BK):
 		if bk[i + 3] == ln:
-			_refund_at(e, i)
+			_refund_at(e, i, give_back)
+
+## fix13: a refunded or cancelled booking frees its slots. If it was booked today on a line still in service and the
+## market's day is still open, the line can sell them again: ln_sold drops, the slots go back on offer (not new
+## supply, so added_d is unchanged) and today's sold count (and households' share) is reversed. A booking from an
+## earlier day, or one refunded after the day's offers expired, frees nothing (ln_sold is reset at the next day start).
+func _give_back(e, i: int) -> void:
+	var ln: int = bk[i + 3]
+	if ln < 0 or ln >= ln_on.size() or ln_on[ln] == 0 or int(bk[i + 7]) != _day() or not _market_open(e):
+		return
+	var n: int = mini(int(bk[i + 4]), int(ln_sold[ln]))
+	if n <= 0:
+		return
+	ln_sold[ln] -= n
+	_reoffer(e, _payee(ln), n)
+	var m = e.market
+	var sd: PackedInt64Array = m.sold_d
+	sd[DE.FREIGHT] = maxi(0, sd[DE.FREIGHT] - n)
+	m.sold_d = sd
+	if int(bk[i + 2]) == DE.CAT_HOUSEHOLD:
+		var hd: PackedInt64Array = m.hh_d
+		hd[DE.FREIGHT] = maxi(0, hd[DE.FREIGHT] - n)
+		m.hh_d = hd
+
+## True while today's freight offers stand: after the day start (slot 0 of hour 0 offers them) and before the
+## day-end market close (slot 9 of the last hour expires them).
+func _market_open(e) -> bool:
+	var hod: int = int(e.h) % DE.HOURS_PER_DAY
+	var ph: int = int(e.phase_next)
+	if hod == 0 and ph == 0:
+		return false
+	return not (hod == DE.HOURS_PER_DAY - 1 and ph > 9)
 
 # --- Round 3: transport drives linked lines (sim/transport/transport.gd) ---------------------------------------------
 
@@ -575,8 +647,10 @@ func cancel(id: int) -> bool:
 	var i := _bk_find(id)
 	if i < 0 or (bk[i + 6] != BK_SIGNED and bk[i + 6] != BK_LOADED):
 		return false
-	econ().ledger.transfer(esc, int(bk[i + 1]), bk[i + 4] * bk[i + 5], DE.Tag.MISC, DE.Cause.TRADE)
+	var e = econ()
+	e.ledger.transfer(esc, int(bk[i + 1]), bk[i + 4] * bk[i + 5], DE.Tag.MISC, DE.Cause.TRADE)
 	bk[i + 6] = BK_REFUNDED
+	_give_back(e, i)
 	return true
 
 ## A linked line's vessel sailed one leg (transport burned its fuel): the day close bills exactly these legs.
@@ -640,7 +714,16 @@ func day_close(d: int) -> void:
 	for c in nc:
 		if co_st[c] == CO_ACTIVE:
 			_pay_owed(e, c)
-	for ln in ln_on.size():
+	# fix13: creditors first across the whole company, not per line. Pass 1 pays every company line's crew; pass 2
+	# then bills the town (fuel + port dues) and pays the town lines' crews, in line order. A company short of cash
+	# no longer pays line 0's fuel before line 1's crew. With enough cash every amount and every town-side step is
+	# the same as before (company wages never touch the town's account).
+	var nl := ln_on.size()
+	var crew_l := PackedInt64Array()
+	crew_l.resize(nl)
+	var gov_l := PackedInt64Array()
+	gov_l.resize(nl)
+	for ln in nl:
 		if ln_on[ln] == 0:
 			continue
 		var legs: int = ln_trips[ln] if ln_sold[ln] > 0 else 0      # an empty vessel stays in port (no fuel)
@@ -649,20 +732,26 @@ func day_close(d: int) -> void:
 			ln_legs[ln] = 0
 		var crew: int = int(ln_hand.get(ln, DE.FV_CREW[ln_kind[ln]])) * w0   # v023-freight4: the real crew when hired
 		var gov_bill: int = legs * _leg_fuel(ln) * fp + (legs * DE.FREIGHT_PORT_DUE if ln_pub[ln] == 1 else 0)
+		crew_l[ln] = crew
+		gov_l[ln] = gov_bill
 		var wr := _wear(ln)
 		ln_value[ln] -= wr
 		var c: int = ln_co[ln]
 		if c >= 0 and co_st[c] == CO_ACTIVE:
-			var a: int = co_acct[c]
-			var pw: int = lg.pay_upto(a, DE.ACC_HH, crew, DE.Tag.WAGE, DE.Cause.EARNINGS)
+			var pw: int = lg.pay_upto(co_acct[c], DE.ACC_HH, crew, DE.Tag.WAGE, DE.Cause.EARNINGS)
 			co_owe_w[c] += crew - pw
-			var pg: int = lg.pay_upto(a, DE.ACC_GOV, gov_bill, DE.Tag.STATE_SALE, DE.Cause.EARNINGS)
-			co_owe_g[c] += gov_bill - pg
 			cash_d[c] += crew + gov_bill
 			wear_d[c] += wr
-		else:
-			lg.pay_upto(DE.ACC_GOV, DE.ACC_HH, crew, DE.Tag.WAGE_PUBLIC, DE.Cause.GOV_SPEND)
 		ln_unit[ln] = _unit_cost(e, ln)
+	for ln in nl:
+		if ln_on[ln] == 0:
+			continue
+		var c: int = ln_co[ln]
+		if c >= 0 and co_st[c] == CO_ACTIVE:
+			var pg: int = lg.pay_upto(co_acct[c], DE.ACC_GOV, gov_l[ln], DE.Tag.STATE_SALE, DE.Cause.EARNINGS)
+			co_owe_g[c] += gov_l[ln] - pg
+		else:
+			lg.pay_upto(DE.ACC_GOV, DE.ACC_HH, crew_l[ln], DE.Tag.WAGE_PUBLIC, DE.Cause.GOV_SPEND)
 	var tax_bp: int = e.gov.tax_bp("profit", 0)
 	var div_tax_bp: int = e.gov.tax_bp("income", DE.CLS_COUNT - 1)
 	for c in nc:
@@ -747,7 +836,22 @@ func _dissolve(e, c: int, to: int, tag: int, cause: int) -> int:
 		if ln_co[ln] == c:
 			ln_co[ln] = -1
 	co_st[c] = CO_GONE
+	# fix13: today's unsold slots were offered under the company's account; its lines are town lines now (the town is
+	# the payee), so the offer moves to the town or book() could not sell these lines for the rest of the day.
+	var left: int = e.market.offered(a, DE.FREIGHT)
+	if left > 0:
+		e.market.withdraw(a, DE.FREIGHT, left)
+		_reoffer(e, DE.ACC_GOV, left)
 	return rest
+
+## fix13: put n freight slots (back) on offer under acct without counting them as new supply today (they were counted
+## when first offered): a move of who sells them, not more capacity.
+func _reoffer(e, acct: int, n: int) -> void:
+	var m = e.market
+	m._consign(acct, DE.FREIGHT, n)
+	var ad: PackedInt64Array = m.added_d
+	ad[DE.FREIGHT] -= n
+	m.added_d = ad
 
 ## Bankruptcy (Question F): unstarted bookings are refunded, goods on board are still delivered, the town runs the
 ## boats at once; creditors are paid first (crew, then the town), the family gets what is left.
@@ -876,6 +980,10 @@ func check() -> Array:
 	for f in fam_acct.size():
 		if econ().ledger.bal(fam_acct[f]) < 0:
 			out.append("F2 family %d wallet %d" % [f, econ().ledger.bal(fam_acct[f])])
+	for i in range(BK, bk.size(), BK):
+		if bk[i] <= bk[i - BK]:
+			out.append("F3 freight booking ids out of order at %d" % (i / BK))
+			break
 	return out
 
 func to_dict() -> Dictionary:

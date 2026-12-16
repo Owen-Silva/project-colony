@@ -183,6 +183,19 @@ static func cap_of(v: Dictionary) -> int:
 ## (_after_unload), refunded when the vessel is lost or turned back to the port it left; then cleared.
 const MF_W := 4
 
+## fix13: a saved manifest in today's 4-wide form loads as is; a 3-wide one ([payer, res, crates], from before the
+## booking id was added) gains bk = -1 per entry instead of being dropped (manifest_bookings skips -1). A size both
+## widths divide (12, 24, ...) is read as 4-wide, the only width any release wrote. Anything else loads empty.
+static func mf_upgrade(mf: Array) -> Array:
+	if mf.is_empty() or mf.size() % MF_W == 0:
+		return mf
+	if mf.size() % 3 != 0:
+		return []
+	var out: Array = []
+	for i in range(0, mf.size(), 3):
+		out.append_array([mf[i], mf[i + 1], mf[i + 2], -1])
+	return out
+
 static func manifest(v: Dictionary) -> Array:
 	return v.get("mf", [])
 
