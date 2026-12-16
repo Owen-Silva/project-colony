@@ -76,8 +76,16 @@ static func _crew(c) -> String:
 	for b in c.buildings:
 		if int(b.get("own", 0)) == 0 and int(Defs.bdef(b.kind).get("cap", 0)) > 0 and bool(b.get("done", true)):
 			pub_gap += maxi(0, int(Defs.bdef(b.kind).get("cap", 0)) - int(b.workers))
-	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d" % [crew.size(), int(c.cit.crew_places()),
-		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS])]
+	var st: String = ""
+	if c.econ != null:
+		var gs: int = DE.good_of_res(Defs.Res.STONE)
+		var m = c.econ.market
+		var who: Array = []
+		for i in m.sel[gs].size():
+			who.append("%d:%d" % [int(m.sel[gs][i]), int(m.selq[gs][i])])
+		st = " stone_res=%d stone_pub=%d stone_sellers=%s" % [int(c.econ.gov.reserve[Defs.Res.STONE]), int(c.cit.pub[Defs.Res.STONE]), str(who)]
+	return "crew=%d places=%d crew_free=%d idle=%d/%d pub_open=%d stone=%d logs=%d%s" % [crew.size(), int(c.cit.crew_places()),
+		crew_free, idle, workers, pub_gap, int(c.stock[Defs.Res.STONE]), int(c.stock[Defs.Res.LOGS]), st]
 
 static func _entry(e) -> String:
 	var en = e.entry
