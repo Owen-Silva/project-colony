@@ -335,6 +335,7 @@ func case_outpost() -> void:
 		row("SKIP", "ghost", "outpost ghost / place / build inside a claim", "core not final: no '%s' row in Defs" % Outposts.KIND)
 		return
 	await case_outpost_locked()
+	await case_tech_card()
 	unlock_kind(Outposts.KIND)
 	var ex = s.player(0).explore
 	ex.reveal_disc(s.world, Defs.wrap_x(h0.x - R - 60), h0.y, 70)   # the land west of home (an outpost needs explored land)
@@ -496,6 +497,24 @@ func case_outpost_locked() -> void:
 	await shot("outpost_locked")
 	main.set_hand("")
 	main.build_mode.leave(true)
+	await settle()
+
+## Lane owen-recs (Owen 12-16): the research screen (R) with the mouse over the Logistics card: it says it unlocks the
+## Outpost (ui/tech_screen.gd describe), the outpost's own tech row.
+func case_tech_card() -> void:
+	main.tech_screen.open(s)
+	await settle()
+	var card = main.tech_screen.cards.get("logistics")
+	if card == null or not card.is_visible_in_tree():
+		row("FAIL", "tech", "the Logistics card is on the research screen", "card=%s" % card)
+	else:
+		await _mouse_move(card.get_global_rect().get_center())
+		await settle()
+		var txt := String(main.tech_screen.detail.text).replace("\n", " ")
+		ok("tech", "mouse over Logistics: the card says it unlocks the Outpost", txt.contains("Unlocks: Outpost."),
+			"detail='%s'" % txt.left(200))
+		await shot("tech_logistics")
+	main.tech_screen.close()
 	await settle()
 
 ## v0.2.3 outglue: the Road row laid on claim land with the real road tool (row pick, press, drag, release). The UI's
