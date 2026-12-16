@@ -256,7 +256,7 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 		for _j in 30:
 			s.step()
 		var b0 := {}
-		var k0 := hh.meal_carry.duplicate()
+		var k0: PackedInt64Array = hh.meal_carry.duplicate()
 		var m0 := 0
 		for cl in DE.CLS_COUNT:
 			m0 += int(e.ledger.bal(DE.ACC_HH + cl))
