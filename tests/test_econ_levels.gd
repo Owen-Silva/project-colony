@@ -186,6 +186,8 @@ func _expanding(seed: int) -> Array:
 	var fid := _house(e, host, 40, 1)
 	fm.occ[fid] = [fm.beds_at(1), 0]
 	_fund(e, fid, e.construction.expansion_cost("housing", 1, 2) * 2 + fm.reserve(fid))
+	e.entry._left = PackedInt64Array()
+	e.entry._left.resize(DE.SECTORS.size())
 	e.entry._cand = PackedInt64Array([fid, fm.serial_of(fid)])
 	e.entry._ci = 0
 	e.entry._done = 0
