@@ -6,7 +6,7 @@
 #   FLAT = --bench-downtown=N --bench-downtown-flat (the same lots, every building left at its kind's own level)
 # alternating order per case; and, when BASE_SHA is set, the plain bench (no downtown) at 2x night on BASE_SHA and on
 # this tree (the scripted colony's own cost, unchanged). Judge by the DT/FLAT and LANE/BASE ratios of avg and 1%-low.
-# Env: N (default 200), SECS (bench seconds, default 20), ZOOMS (default "2 0.5 0.25"), TIMES (default "night day"),
+# Env: N (default 200), SECS (bench seconds, default 20), ZOOMS (default "2 0.5 0.25"), TIMES (default "night day"; "midnight" = every light on),
 #      BASE_SHA (optional; needs --fetch-depth 0), SHOTS=1 (adds --shot: bench_downtown_*.png into shots/).
 # cloudtest --committed --display --fetch-depth 0 --timeout 60 --artifacts "shots/*.png" --setup "<SGL>" -- \
 #   "BASE_SHA=3004ab61 bash tools/cloud_downtown_bench.sh"
@@ -30,6 +30,7 @@ for z in $ZOOMS; do
 	for t in $TIMES; do
 		day=""
 		[ "$t" = "day" ] && day="--bench-downtown-day"
+		[ "$t" = "midnight" ] && day="--bench-downtown-midnight"
 		shot=""
 		[ "${SHOTS:-0}" = "1" ] && shot="--shot"
 		order="dt flat"

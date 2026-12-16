@@ -69,6 +69,7 @@ var _ind                         # colony_view.industry while it is off (detache
 var downtown := 0                # --bench-downtown[=N] (v0.2.4 LV-E): N finished towers at L5-L7 (bare = 200)
 var dt_day := false              # --bench-downtown-day: the run at noon (else dusk: the whole run is night)
 var dt_flat := false             # --bench-downtown-flat: the same lots, each left at its kind's own level (A/B)
+var dt_mid := false              # --bench-downtown-midnight: the run at midnight, every light on (dusk only starts them)
 var _dt: Array = []              # downtown building ids
 var _dt_center := Vector2i.ZERO
 var _dt_warm := false
@@ -157,6 +158,7 @@ func _ready() -> void:
 		downtown = 200 if dt == "1" else maxi(0, dt.to_int())
 		dt_day = _flag("bench-downtown-day") != ""
 		dt_flat = _flag("bench-downtown-flat") != ""
+		dt_mid = _flag("bench-downtown-midnight") != ""
 	if (s3 or downtown > 0) and fixed_zoom <= 0.0:
 		fixed_zoom = 2.0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -392,9 +394,11 @@ func _downtown_setup(sim, c) -> void:
 		_dt.append(id)
 	sim.enqueue(Commands.cheat(sim.tick, "tp", [posmod(ctr.x + 3, Defs.WORLD_W), ctr.y + 3]))
 	sim.day_time = Defs.NIGHT_START / 2 if dt_day else Defs.NIGHT_START - 30 * 12
+	if dt_mid:
+		sim.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
 	print("BENCH downtown setup: centre %s, open lots %d, placed %d of %d%s, levels %s, refused %s, %s, colony buildings %d" % [
 		ctr, lots.size(), _dt.size(), downtown, " (flat)" if dt_flat else "", JSON.stringify(got), JSON.stringify(fails),
-		"noon" if dt_day else "dusk",
+		"midnight" if dt_mid else ("noon" if dt_day else "dusk"),
 		c.buildings.size()])
 
 ## Lots nearest the downtown centre first (ties by row, then column: deterministic).
@@ -685,7 +689,7 @@ func _process(delta: float) -> void:
 			_downtown_warm()
 		if shot and f >= 0.12 and not _shots_done.has("bench_downtown"):
 			_shots_done["bench_downtown"] = true
-			_save_shot("bench_downtown_%s_z%s" % ["day" if dt_day else "night", str(main.zoom).replace(".", "_")])
+			_save_shot("bench_downtown_%s_z%s" % ["midnight" if dt_mid else ("day" if dt_day else "night"), str(main.zoom).replace(".", "_")])
 	if _ind_off:
 		if not sim.fx.is_empty():
 			sim.fx.clear()                             # nobody drains the view-only effects while the view is off
