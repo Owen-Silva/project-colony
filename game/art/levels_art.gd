@@ -767,7 +767,10 @@ static func _greenhouse(seed: int) -> Image:
 	Px.poly(lan, B._pv([32, by - 81, 72, by - 81, 67, by - 87, 37, by - 87]), GLASS[4])
 	Px.rect(lan, 34, by - 81, 36, 10, GLASS[3])
 	for k in range(36, 70, 6):
-		Px.rect(lan, k, by - 80, 4, 4, GLASS[1])
+		var lit := (k / 6) % 2 == 0                    # every other clerestory pane glows at night (KEYED)
+		Px.rect(lan, k, by - 80, 4, 4, LIT if lit else GLASS[1])
+		if lit:
+			Px.rect(lan, k, by - 80, 4, 1, LIT_HI)
 	B._stamp(im, lan)
 	var roof := B._lay(im)
 	Px.poly(roof, B._pv([6, by - 40, 98, by - 40, 88, by - 70, 16, by - 70]), GLASS[3])

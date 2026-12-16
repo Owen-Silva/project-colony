@@ -203,6 +203,8 @@ static func _wall(im: Image, l: int, x: int, y: int, w: int, h: int, seed: int, 
 static func _grid(im: Image, x: int, y: int, w: int, h: int, sh: int, ww: int, seed: int, salt: int, pct: int, frame: Color) -> void:
 	var cols := maxi(1, (w - 6) / 13)
 	var gap := (w - cols * ww) / (cols + 1)
+	var dark: Array = []                               # [x, y, h] of each unlit window
+	var any_lit := false
 	for j in maxi(1, h / sh):
 		var wy := y + j * sh + 5
 		var wh := mini(sh / 2, h - (wy - y) - 4)
@@ -210,7 +212,14 @@ static func _grid(im: Image, x: int, y: int, w: int, h: int, sh: int, ww: int, s
 			continue
 		for i in cols:
 			var wx := x + gap + i * (ww + gap)
-			LA._win(im, wx, wy, ww, wh, LA._lit(seed, salt, i, j, pct), frame)
+			var lit := LA._lit(seed, salt, i, j, pct)
+			LA._win(im, wx, wy, ww, wh, lit, frame)
+			any_lit = any_lit or lit
+			if not lit:
+				dark.append([wx, wy, wh])
+	if not any_lit and not dark.is_empty():           # a small wall still shows one warm window at night
+		var d: Array = dark[Px.hash3(seed, salt, 211) % dark.size()]
+		LA._win(im, d[0], d[1], ww, d[2], true, frame)
 
 static func _rim(l: int) -> Array:
 	return LA.CERAMIC if l >= 7 else (P.METAL if l == 6 else LA.CONCRETE)
