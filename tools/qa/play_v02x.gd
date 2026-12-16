@@ -388,6 +388,10 @@ func _retry_locked() -> void:
 	retry_next = qa.game_min() + 5.0
 	for k in retry.keys():
 		var why := _why_locked(k)
+		if why == "locked (tech)" and float(d.cfg.get("tech_assist", -1.0)) >= 0.0 \
+				and qa.game_min() >= float(d.cfg.tech_assist):
+			_tech_assist()
+			why = _why_locked(k)
 		if why != "" and why != "locked (tech)" and float(d.cfg.get("build_assist", -1.0)) >= 0.0 \
 				and qa.game_min() >= float(d.cfg.build_assist):
 			_build_assist(k)
@@ -404,6 +408,17 @@ func _retry_locked() -> void:
 			else:
 				await _dock()
 			return
+
+## --tech_assist=<game min>: research on a long seed can miss Boatbuilding inside a cloud run; mark it and its
+## prerequisites done (logged ASSIST) so the outpost / dock placement (real input) still gets exercised.
+func _tech_assist() -> void:
+	var t = _main().sim.colony.tech
+	var gave: Array = []
+	for id in ["roads", "carts", "logistics", "boatbuilding"]:
+		if not t.unlocked(id):
+			t.unlock(id)
+			gave.append(id)
+	qa.say("ASSIST", "tech_assist at %.1f: unlocked %s" % [qa.game_min(), gave])
 
 ## --build_assist=<game min>: after Boatbuilding, top the store up to an outpost's / dock's cost (logged ASSIST), so
 ## the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).

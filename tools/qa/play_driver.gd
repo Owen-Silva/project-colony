@@ -74,7 +74,7 @@ var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
 	"continue": "", "prev": "", "save": 1,
 	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1,
-	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0}
+	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0, "tech_assist": -1.0}
 # Lane play-1216: --v2tour=<game min> runs tools/qa/play_v02x.gd's late tour (army, outpost, dock, letters) at that
 # minute when no charter came first (after a charter it runs on econ day 1 anyway); --charter_assist=<game min>: if no
 # Town Hall stands by then, ASSIST unlocks Civics and tops the store (and the public share) up to the hall's cost, so
