@@ -310,7 +310,7 @@ func scene_test_bldg_crew_at_stop_target_explained(t) -> void:
 	t.check(s.colony.building_status(b) == "target reached", "the sim reads the woodcutter at its target ('%s')" % s.colony.building_status(b))
 	var lines: Array = m.hud_colony.s3_lines(s, b, Defs.bdef(b.kind))
 	var txt := "\n".join(lines)
-	t.check(txt.contains("stopped at its target (Stop at 5") and txt.contains("Crew come back when") and not txt.contains("target reached"),
+	t.check(txt.contains("reached Stop at (5") and txt.contains("Crew come back below 5") and not txt.contains("target reached"),
 		"status says stopped at the target and when crew return: '%s'" % txt)
 	m.select_building(id)
 	var cr = m.hud_colony.crew

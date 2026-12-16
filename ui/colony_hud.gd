@@ -1789,9 +1789,11 @@ static func target_lines(c, b: Dictionary) -> Array:
 	var what := _rname(r) if r >= 0 else "its output"
 	var t := int(b.get("target", 0))
 	if t > 0:
-		return ["Status: stopped at its target (Stop at %d %s)" % [t, what],
-			"Crew come back when it is below %d %s" % [t, what]]
-	return ["Status: stopped, the public store has enough %s" % what,
+		# Short enough for one line each in the narrow column under the minimap: four wrapped lines pushed the
+		# panel up over the speed/zoom badge at 1280x720 (test_uifix_hud panel_keeps_minimap).
+		return ["Status: reached Stop at (%d %s)" % [t, what],
+			"Crew come back below %d %s" % [t, what]]
+	return ["Status: public store has enough %s" % what,
 		"Crew come back when it runs low"]
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour

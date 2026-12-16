@@ -319,7 +319,7 @@ func t_target() -> void:
 	for l in hc.find_children("*", "Label", true, false):
 		if (l as Label).is_visible_in_tree():
 			txt += String((l as Label).text) + "\n"
-	check(txt.contains("stopped at its target (Stop at 5") and txt.contains("Crew come back when"), st,
+	check(txt.contains("reached Stop at (5") and txt.contains("Crew come back below 5"), st,
 		"panel says it stopped at the target and when crew return", _short(txt.replace("\n", " / ")))
 	if txt.contains("Add crew"):   # the crew box (citizens worlds) only; classic worlds show the Workers stepper
 		check(txt.contains(BldgCrew.NOBODY_TARGET) or txt.contains(BldgCrew.AT_TARGET), st, "crew box explains the target",
