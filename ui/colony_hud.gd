@@ -1015,7 +1015,8 @@ static func cit_text(sim, compact := false) -> String:
 ## members their family's review left on Job.NONE "rest" (choices.gd "rests: needs met"; the People screen's
 ## "resting"), family members gathering / building / on a bounty for their family were busy. So: Vector2i(
 ## unassigned, resting) where unassigned = works crew with no job and nothing to do (the crew roster's "Idle": the
-## only people Add crew can place) + anyone holding after your order; resting = family members on Job.NONE.
+## only people Add crew can place) + anyone holding after your order; resting = family members on Job.NONE, or on a
+## family job with no building, no task and no area (lane fs-fix-ui item 4: they stood idle under "all working").
 ## Read-only: one walk of c.agents (as orders.idle_count), no allocation.
 static func idle_parts(c) -> Vector2i:
 	var ord = c.orders
@@ -1033,11 +1034,12 @@ static func idle_parts(c) -> Vector2i:
 			continue
 		if int(a.b) != 0:
 			continue
+		var taskless: bool = String(a.task.get("k", "")) == "" and int(a.task.get("ar", 0)) == 0
 		if int(a.get("gov", 0)) == 1:
-			if String(a.task.get("k", "")) == "" and int(a.task.get("ar", 0)) == 0:
+			if taskless:
 				unas += 1
-		elif int(a.get("job", 0)) == DC.Job.NONE:
-			rest += 1
+		elif int(a.get("job", 0)) == DC.Job.NONE or taskless:
+			rest += 1                            # lane fs-fix-ui (item 4): a family job with nothing to do is not work
 	return Vector2i(unas, rest)
 
 ## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.

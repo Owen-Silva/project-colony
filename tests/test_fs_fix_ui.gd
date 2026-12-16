@@ -3,6 +3,15 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+
+class FakeColony:
+	var cit_host = true
+	var orders = null
+	var agents: Array = []
+	func population() -> int:
+		return agents.size()
 
 ## "Last knocked out / N t": tiles spelled out; the world pin lasts one game day and never shows inside the town.
 func test_ko_marker_rules(t) -> void:
@@ -10,7 +19,27 @@ func test_ko_marker_rules(t) -> void:
 		"distance text %s / %s" % [WaypointMarkers.dist_text(1), WaypointMarkers.dist_text(19)])
 	var home := Vector2i(1000, 500)
 	var far := Vector2i(1060, 500)
-	t.check(WaypointMarkers.ko_shows(far, home, 100, 100), "a fresh knock-out out of town does not show")
-	t.check(WaypointMarkers.ko_shows(far, home, 100, 100 + Defs.DAY_TICKS - 1), "gone before a game day")
-	t.check(not WaypointMarkers.ko_shows(far, home, 100, 100 + Defs.DAY_TICKS), "still up after a game day")
-	t.check(not WaypointMarkers.ko_shows(Vector2i(1010, 505), home, 100, 100), "shows inside the town")
+	t.check(WaypointMarkers.ko_shows(far, home, 100, 100), "a fresh knock-out out of town shows")
+	t.check(WaypointMarkers.ko_shows(far, home, 100, 100 + Defs.DAY_TICKS - 1), "still shows just before a game day")
+	t.check(not WaypointMarkers.ko_shows(far, home, 100, 100 + Defs.DAY_TICKS), "gone after a game day")
+	t.check(not WaypointMarkers.ko_shows(Vector2i(1010, 505), home, 100, 100), "hidden inside the town")
+
+## Item 4: "People N (all working)" while family members stood idle (a family job, no building, no task, no area).
+func test_people_line_counts_idle_family_members(t) -> void:
+	var c := FakeColony.new()
+	var busy := {"id": 1, "b": 0, "gov": 0, "job": DC.Job.COMMONS, "task": {"k": "gather"}}
+	var idle := {"id": 2, "b": 0, "gov": 0, "job": DC.Job.COMMONS, "task": {}}
+	var area := {"id": 3, "b": 0, "gov": 0, "job": DC.Job.SITE, "task": {"ar": 4}}
+	var inside := {"id": 4, "b": 7, "gov": 0, "job": DC.Job.BUILDING, "task": {}}
+	var rest := {"id": 5, "b": 0, "gov": 0, "job": DC.Job.NONE, "task": {}}
+	var crew := {"id": 6, "b": 0, "gov": 1, "job": DC.Job.CREW, "task": {}}
+	c.agents = [busy, area, inside]
+	var ip := ColonyHud.idle_parts(c)
+	t.check(ip == Vector2i(0, 0) and ColonyHud.colonists_text(c, ip).ends_with("(all working)"),
+		"everyone busy: all working (%s)" % str(ip))
+	c.agents = [busy, idle, area, inside, rest, crew]
+	ip = ColonyHud.idle_parts(c)
+	t.check(ip == Vector2i(1, 2), "idle family member and resting one counted, crew unassigned (%s)" % str(ip))
+	var line := ColonyHud.colonists_text(c, ip)
+	t.check(not line.contains("all working") and line.contains("2 resting") and line.contains("1 unassigned"),
+		"the line names them: '%s'" % line)
