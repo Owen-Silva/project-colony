@@ -517,7 +517,9 @@ func test_econ_market_small_employer_quits(t) -> void:
 # --- 6. why() names the cause ----------------------------------------------------------------------------------------
 
 func test_econ_market_why_names_cause(t) -> void:
-	# Food supply cut to zero while demand continues: CPI and the food price point at food, shortage.
+	# Food supply cut to zero, then only a trickle (a fifth of the day's need) while demand continues: CPI and the food
+	# price point at food, shortage. (Lane fs-econ-3: the CPI prices a good at its last household sale, so the trickle
+	# is what lets the dearer food reach the CPI; a good nobody can buy is carried forward, not priced at its quote.)
 	# Deposits drained; workers earn 95 % of their meal bill at the cheapest meal price, owners nothing, so no money
 	# spills past meals into tiers 2-4 and no other basket good moves. Food is the only meal good on offer until the
 	# cut; then bread (dearer per meal, outside the CPI basket) feeds people, so food stays wanted first and the
@@ -548,6 +550,8 @@ func test_econ_market_why_names_cause(t) -> void:
 			_top_up(e, sf, gf, _day_need(e, "food"))
 		else:
 			_top_up(e, sb, DE.good("bread"), _day_need(e, "bread"))
+			if hh > H * 3:
+				e.market.supply_add(sf, gf, maxi(1, _day_need(e, "food") / 5 / H))
 		var mult: int = DE.BP + e.market.retail_bp + e.market.sales_tax_bp()
 		_top_up(e, sr, gr, 2 * inc * e.market.retail_bp / mult / maxi(1, e.market.price(gr)) + 1)
 		e.hour(host)
@@ -558,6 +562,11 @@ func test_econ_market_why_names_cause(t) -> void:
 	var wc: Array = e.why(DE.Ind.CPI)
 	t.check(not wc.is_empty() and String(wc[0].evidence.get("good", "")) == "food"
 		and int(wc[0].cause) in [DE.Cause.SHORTAGE, DE.Cause.DEMAND_UP], "why(CPI) top = food shortage: %s" % str(wc))
+	var resid := 0
+	for it in wc:
+		if int(it.cause) == DE.Cause.TAX:
+			resid = int(it.pct_bp)
+	t.check(absi(resid) <= 1000, "why(CPI) explains the CPI with its own prices (unexplained share %d bp): %s" % [resid, str(wc)])
 
 	# A mass layoff by bankruptcy: why(U) names BANKRUPTCY first.
 	r = _new_econ(32, 2000)
