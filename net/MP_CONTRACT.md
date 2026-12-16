@@ -11,7 +11,8 @@ command, every line of today's behaviour, save text and `state_hash` is unchange
 `const Player = preload("res://sim/player.gd")`, `const Hero = preload("res://sim/hero.gd")` (RefCounted, no
 `class_name`).
 
-**`sim.players: Array`**, index == pid, pid order, never reordered, never shrinks; a pid is never reused.
+**`sim.players: Array`**, index == pid, pid order, never reordered, never shrinks; a pid is never reused, except
+the pid of a colony that never landed (see "A landing that fails" at the end).
 A fresh `Sim.new()` already holds player 0, and `new_game` / `from_dict` rebuild it.
 
 | Player field | Type | Saved | Meaning |
@@ -734,3 +735,29 @@ the host's sim decides; views only draw what the sim holds.
   derived `world.decks` (tile key -> level 1-3, rebuilt on load, never saved, never on the wire). `World.is_deck(x, y)`
   is the public predicate. A destroyed deck goes back to WATER at once in every peer's sim (same step, lockstep).
 - **No new message types**, no welcome or snapshot fields: worlds without bridges hash and save exactly as before.
+
+### A landing that fails (lane fix13-joinfail, 2026-12-15, PROTO stays 6)
+
+- **When:** a joiner's colony is queued in `sim.joining` (JOINSPREAD); only the head searches, one `Player.spread_step`
+  per sim step. If its search ends with no site, the colony is dropped. Before this lane the queue stalled for good:
+  every joiner behind it, and every later joiner, waited on "Finding a place to land..." forever.
+- **Sim (every machine, same step):** `_join_step` pops the failed head, records its pid in `sim.join_failed`
+  (transient: not saved, not hashed) and renumbers the queue behind it to `players.size() + i` with a fresh
+  `Player.spread_new` search each. A search that fails inside the `player_join` command itself is not dropped there:
+  it is marked `"fail"` (saved in the `joining` save entry, hashed in `_joining_state` only when set) and dropped at the
+  next `step()`, so a failure always happens after every SYS command of that turn and the host numbers the next join
+  against the moved queue. Event line: "A colony on its way found no place to land."
+- **Lockstep (every machine, after each turn's steps and roster entries, before the round trip):**
+  `sim.take_join_failed()`; for each failed pid `f`: the roster slot with pid `f` gets pid -1 (its commands are
+  skipped), every roster pid > `f` moves down one. The host also moves `_next_pid`, waiting `_joins` and waiting SYS
+  `player_join` / `player_online` / `player_offline` pids above `f` down one, and drops the waiting ones that name `f`
+  itself (an offline or rejoin of `f` sent before its search failed; `f` now names the colony behind it). Then signal
+  `landing_failed(pid, slot)`.
+  No new command or message: every machine runs the same sim, so every roster moves the same way.
+  `host_remove_player` sends no `player_offline` for a pid -1 slot.
+- **Session:** the host moves `mp.json` (`players` key -> pid, `claims`, `links`), `_new_seats` and every peer's pid
+  the same way (the failed key forgets its colony: a rejoin is a new colony), removes the failed peer's slot and
+  refuses it with `T_NO_LAND` = "No place to land: this world has no free spot for a new colony." A client whose slot
+  failed ends with the same line (whichever of the refuse and its own sim comes first); every other client takes
+  `my_pid` from the roster (also right after `start_client`, since a welcome's pid can move before the world arrives).
+- **Proof:** `tests/test_join_fail_fix13.gd` (fails on fc91c099).

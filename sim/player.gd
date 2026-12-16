@@ -847,19 +847,7 @@ static func _sea_link(lab: PackedInt32Array, node: PackedInt32Array, x: int, y: 
 ## below-share and clear 3x3 kept as in the rings), then the same nodes with any biome (clear 3x3 + open land).
 ## (-1, -1) only when the whole landmass has no such tile.
 static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
-	var g = sim.world.gen
-	var nodes: PackedInt32Array = g.land_nodes(g.home_land)
-	var cands: Array = []
-	for i in range(0, nodes.size(), 2):
-		var x: int = nodes[i]
-		var y: int = nodes[i + 1]
-		if y < CD.LAT_MARGIN or y >= Defs.WORLD_H - CD.LAT_MARGIN:
-			continue
-		var dn := _land_near_v(x, y, homes)
-		if dn < LAND_RING_MIN:
-			continue
-		cands.append([maxi(_land_short(x, y, ai), 0), dn, i, x, y])
-	cands.sort_custom(_land_before)
+	var cands := _land_scan_cands(sim, homes, ai)
 	var clear := Vector2i(-1, -1)
 	for k in mini(cands.size(), LAND_TESTS_SCAN):
 		var c: Array = cands[k]
@@ -875,27 +863,98 @@ static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) ->
 					clear = v
 	if clear.x >= 0:
 		return clear
-	var tested := 0
-	for c: Array in cands:
-		if tested >= LAND_TESTS_SCAN:
-			break
-		tested += 1
-		var bad := {}
-		var cx := int(c[3])
-		var cy := int(c[4])
-		for r in LAND_SITE_R + 1:
-			for oy in range(-r, r + 1):
-				for ox in range(-r, r + 1):
-					if maxi(absi(ox), absi(oy)) != r:
-						continue
+	return _land_scan_any(sim, cands, homes, roads)
+
+## _land_scan's candidates: the shared landmass's nodes inside the latitude margins and LAND_RING_MIN from every
+## home, sorted by _land_before (entries: [short, near, node index, x, y]).
+static func _land_scan_cands(sim, homes: Array, ai: PackedInt32Array) -> Array:
+	var g = sim.world.gen
+	var nodes: PackedInt32Array = g.land_nodes(g.home_land)
+	var cands: Array = []
+	for i in range(0, nodes.size(), 2):
+		var x: int = nodes[i]
+		var y: int = nodes[i + 1]
+		if y < CD.LAT_MARGIN or y >= Defs.WORLD_H - CD.LAT_MARGIN:
+			continue
+		var dn := _land_near_v(x, y, homes)
+		if dn < LAND_RING_MIN:
+			continue
+		cands.append([maxi(_land_short(x, y, ai), 0), dn, i, x, y])
+	cands.sort_custom(_land_before)
+	return cands
+
+## _land_scan's last resort: the first LAND_TESTS_SCAN candidates' squares (LAND_SITE_R), ring by ring, row by row,
+## any biome: a clear 3x3 the players' rules allow, on the shared landmass, opening onto open land (sim._open_land;
+## its closed pockets are skipped for the rest of that candidate). fix13 (rc-review-player #4): in a spread search
+## it is counted and stops between tiles like a site search (SPREAD_W_TILE a tile after its terrain chunks,
+## SPREAD_W_CLEAR a clear 3x3, SPREAD_W_FLOOD a flood after its near chunks), carrying on next step from its cursor
+## (ls.sc: candidate, ring position, closed pockets; saved), so it never runs whole inside one step. Same tiles, same
+## order, same answer as one call.
+static func _land_scan_any(sim, cands: Array, homes: Array, roads: Array) -> Vector2i:
+	var spread: bool = _ls != null
+	var world = sim.world
+	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
+	var n := mini(cands.size(), LAND_TESTS_SCAN)
+	var k := 0
+	var r := 0
+	var oy := 0
+	var ox := 0
+	var bad := {}
+	if spread:
+		var sc: Dictionary = _ls.get("sc", {})
+		if not sc.is_empty():
+			var sk: int = sc["k"]
+			if sk < n and int(cands[sk][3]) == int(sc["x"]) and int(cands[sk][4]) == int(sc["y"]):
+				k = sk
+				r = sc["r"]
+				oy = sc["oy"]
+				ox = sc["ox"]
+				bad = sc["bad"]
+	while k < n:
+		var cx := int(cands[k][3])
+		var cy := int(cands[k][4])
+		while r <= LAND_SITE_R:
+			while oy <= r:
+				while ox <= r:
 					var x := posmod(cx + ox, Defs.WORLD_W)
 					var y := cy + oy
-					if bad.has(Defs.tkey(x, y)) or not sim._clear3(x, y):
-						continue
-					var v := Vector2i(x, y)
-					if _land_players_ok(sim, v, homes, roads) and _land_home(sim, x, y) and sim._open_land(x, y, bad):
-						return v
+					if spread:
+						if _ls_left <= 0 or not _ls_chunks(world, x, y, 1):
+							return _sc_keep(k, cx, cy, r, oy, ox, bad)
+						_ls_left -= SPREAD_W_TILE
+					if not bad.has(Defs.tkey(x, y)) and sim._clear3(x, y):
+						if spread:
+							_ls_left -= SPREAD_W_CLEAR
+						var v := Vector2i(x, y)
+						if _land_players_ok(sim, v, homes, roads) and _land_home(sim, x, y):
+							if spread:
+								if not _ls_chunks(world, x, y, rad):   # the flood's near terrain, a chunk at a time
+									return _sc_keep(k, cx, cy, r, oy, ox, bad)
+								_ls_left -= SPREAD_W_FLOOD
+							if sim._open_land(x, y, bad):
+								if spread:
+									_ls.erase("sc")
+								return v
+					ox += 1 if r == 0 or absi(oy) == r else 2 * r
+				oy += 1
+				ox = -r
+			r += 1
+			oy = -r
+			ox = -r
+		k += 1
+		r = 0
+		oy = 0
+		ox = 0
+		bad = {}
+	if spread:
+		_ls.erase("sc")
 	return Vector2i(-1, -1)
+
+## _land_scan_any out of work before tile (cx + ox, cy + oy) of candidate k: keep the cursor, unwind the step.
+static func _sc_keep(k: int, cx: int, cy: int, r: int, oy: int, ox: int, bad: Dictionary) -> Vector2i:
+	_ls["sc"] = {"k": k, "x": cx, "y": cy, "r": r, "oy": oy, "ox": ox, "bad": bad}
+	_ls_abort = true
+	return SPREAD_WAIT
 
 ## OCEANS (gen 2): the tile is on the landmass every colony shares (WorldGen.home_land; -1 = no rule; gen 1: always).
 ## No boats before v0.2.1, and PvP is on from day 1: every landing must be reachable without crossing the sea.
@@ -1309,6 +1368,25 @@ static func _ls_box(world, x: int, y: int, rad: int) -> bool:
 			_ls_left -= SPREAD_W_MILD if v is int else SPREAD_W_MILD_BOX
 	return true
 
+## fix13: a search's hashed counters (Sim._joining_state): ints only, the same on every machine on the same tick
+## (work is counted from the search's own saved state, never a cache), and after a save / load.
+static func spread_canonical(ls: Dictionary) -> Array:
+	var cu: Dictionary = ls["cur"]
+	var at: Array = []
+	if cu.has("k"):
+		var ck: Vector3i = cu["k"]
+		at = [ck.x, ck.y, ck.z]
+		if cu.has("r"):
+			at += [int(cu["r"]), int(cu["oy"]), int(cu["ox"]), (cu["bad"] as Dictionary).size()]
+	var fw = ls.get("fw")
+	var sc: Array = []
+	if ls.has("sc"):
+		var c: Dictionary = ls["sc"]
+		sc = [int(c["k"]), int(c["x"]), int(c["y"]), int(c["r"]), int(c["oy"]), int(c["ox"]), (c["bad"] as Dictionary).size()]
+	return [int(ls["steps"]), int(ls["units"]), (ls["memo"] as Dictionary).size(), (ls["wm"] as Dictionary).size(),
+			(ls["seen"] as Dictionary).size(), bool(ls.get("hv", false)), at,
+			int(fw["pops"]) if fw is Dictionary else -1, sc]
+
 ## Search state as JSON-safe ints (the save's optional "joining" entries).
 static func spread_to_save(ls: Dictionary) -> Dictionary:
 	var memo: Array = []
@@ -1334,7 +1412,14 @@ static func spread_to_save(ls: Dictionary) -> Dictionary:
 			cur["bad"] = (cu["bad"] as Dictionary).keys()
 	return {"pid": int(ls["pid"]), "memo": memo, "wm": wm, "wf": int(ls["wm"].get(-1, 0)), "cur": cur,
 			"seen": (ls["seen"] as Dictionary).keys(), "steps": int(ls["steps"]), "units": int(ls["units"]),
-			"hv": bool(ls.get("hv", false)), "fw": _fw_to_save(ls.get("fw"))}
+			"hv": bool(ls.get("hv", false)), "fw": _fw_to_save(ls.get("fw")), "sc": _sc_to_save(ls.get("sc"))}
+
+## fix13: the last-resort scan's cursor (ls.sc) as JSON-safe ints ({} = none; an optional key in older saves).
+static func _sc_to_save(sc) -> Dictionary:
+	if sc == null:
+		return {}
+	return {"at": [int(sc["k"]), int(sc["x"]), int(sc["y"]), int(sc["r"]), int(sc["oy"]), int(sc["ox"])],
+			"bad": (sc["bad"] as Dictionary).keys()}
 
 ## A sea flood stopped mid-way (ls.fw) as JSON-safe arrays ({} = none).
 static func _fw_to_save(fw) -> Dictionary:
@@ -1389,6 +1474,14 @@ static func spread_from_save(d: Dictionary) -> Dictionary:
 		for t in fw.get("seen", []):
 			fs[int(t)] = true
 		ls["fw"] = {"k": Vector3i(int(k[0]), int(k[1]), int(k[2])), "heap": heap, "seen": fs, "pops": int(fw.get("pops", 0))}
+	var sc: Dictionary = d.get("sc", {})
+	if sc.has("at"):
+		var a: Array = sc["at"]
+		var sbad := {}
+		for t in sc.get("bad", []):
+			sbad[int(t)] = true
+		ls["sc"] = {"k": int(a[0]), "x": int(a[1]), "y": int(a[2]), "r": int(a[3]), "oy": int(a[4]), "ox": int(a[5]),
+				"bad": sbad}
 	return ls
 
 # --- v0.2.3 JOINSITE: per-pick caches and exact fast forms of Sim's landing tests ------------------------------

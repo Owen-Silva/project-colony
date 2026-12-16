@@ -11,7 +11,9 @@ extends Node
 ## MP-NET handshake (plan section 3): hello {proto, ver, code, key} -> who {known, name, civ}. A known key (it owns a
 ## colony here) gets welcome {slot, pid, name} at once, without the invite code. A new key needs the code, then sends
 ## names {name, civ}; the host checks them live (names_refused {field, why}) and locks key -> new colony in mp.json
-## (net/world_mp.gd) when the welcome goes out. Slot = this connection, pid = the colony (never reused). Leaving or
+## (net/world_mp.gd) when the welcome goes out. Slot = this connection, pid = the colony. A colony that finds no place to
+## land (JOINSPREAD) is dropped: its joiner is refused with T_NO_LAND and every pid after it moves down one (fix13 #3,
+## _on_landing_failed; MP_CONTRACT "A landing that fails"); otherwise a pid is never reused. Leaving or
 ## dropping takes the hero out of the world (player_offline); rejoining brings it back home (player_online).
 ## Host admin: kick (they can rejoin), ban (refused at hello), new invite code (known players still rejoin).
 ## Move to a new PC (claims): the host makes a one-time claim code for one colony (new_claim(pid); 8 characters like the
@@ -119,6 +121,7 @@ var clock_override := -1            # tests: the host's unix time for claims (-1
 var line := ""                      # the current status line
 var _arrive := false                # JOINSPREAD: client: the world runs but my colony is still on its way in
 const T_ARRIVING := "Finding a place to land..."   # (ends "...": the title shows it as progress, not an error)
+const T_NO_LAND := "No place to land: this world has no free spot for a new colony."   # fix13 #3
 var log_lines := true               # print joins / leaves / desyncs
 var my_ping := -1                   # client: my smoothed round trip to the host in ms (-1 = not measured yet)
 var _pings := {}                    # pid -> smoothed round trip ms (host: its own measurements; client: the last table)
@@ -174,6 +177,7 @@ func _init() -> void:
 	ls.resync_refused.connect(_on_resync_refused)
 	ls.request.connect(_on_request)
 	ls.letter_dropped.connect(_on_letter_dropped)
+	ls.landing_failed.connect(_on_landing_failed)
 	roster_changed.connect(_send_admin_info)   # (a no-op unless this is a server with its admin connected)
 
 func _ready() -> void:
@@ -658,6 +662,65 @@ func _refuse(id: int, why: String) -> void:
 	p.ws.close(4001, why.left(120))   # the reason rides on the close too
 	p.state = "closing"
 	_log("refused a player: " + why)
+
+## fix13 #3: colony `f` found no place to land; Lockstep already moved its roster (slot `slot` -> pid -1, every pid > f
+## down one) the same way on every machine. Host: move its own pid-keyed records the same way and refuse that joiner
+## with T_NO_LAND (its key forgets the colony: a rejoin is a new colony). Client: my colony moved down, or it is the one
+## that failed (the host's refuse says the same; whichever comes first ends it).
+func _on_landing_failed(f: int, slot: int) -> void:
+	if role == "host":
+		for k in wm.players.keys():
+			var p := int(wm.players[k])
+			if p == f:
+				wm.players.erase(k)
+			elif p > f:
+				wm.players[k] = p - 1
+		for d in [wm.claims, wm.links]:
+			var moved := {}
+			for k in d.keys():
+				if int(k) != f:
+					moved[int(k) - 1 if int(k) > f else int(k)] = d[k]
+			d.clear()
+			d.merge(moved)
+		wm.save()
+		var seats := {}
+		for k in _new_seats:
+			if int(k) != f:
+				seats[int(k) - 1 if int(k) > f else int(k)] = _new_seats[k]
+		_new_seats = seats
+		var pings := {}
+		for k in _pings:
+			if int(k) != f:
+				pings[int(k) - 1 if int(k) > f else int(k)] = _pings[k]
+		_pings = pings
+		var gone := -1
+		for id in _peers:
+			var p := int(_peers[id].get("pid", -1))
+			if p == f and (slot < 0 or int(_peers[id].slot) == slot):
+				gone = id
+			elif p > f:
+				_peers[id]["pid"] = p - 1
+		if gone >= 0:
+			var g: Dictionary = _peers[gone]
+			g["pid"] = -1
+			_log("%s: no place to land (colony %d dropped)" % [String(g.get("name", "?")), f])
+			if int(g.slot) >= 0:
+				_host_remove(int(g.slot))   # (pid -1 now: no player_offline goes out)
+				g.slot = -1
+			if g.state != "closing":
+				_refuse(gone, T_NO_LAND)
+		roster_changed.emit()
+		return
+	if role == "client" and not _ended:
+		if slot >= 0 and slot == ls.me:
+			_arrive = false
+			my_pid = -1
+			_end(T_NO_LAND)
+			return
+		var rp := ls.my_pid()
+		if rp >= 0:
+			my_pid = rp
+		roster_changed.emit()
 
 func _count(state: String) -> int:
 	var n := 0
@@ -1498,6 +1561,8 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 		return
 	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
+	if ls.my_pid() >= 0:
+		my_pid = ls.my_pid()   # fix13 #3: the roster is the truth (a failed landing ahead of me moved my pid down)
 	if my_pid >= 0 and s.player(my_pid) == null and s.has_method("arriving") and s.arriving(my_pid):
 		_arrive = true   # JOINSPREAD: my colony's landing search is still running: the world goes on, the view waits
 		_say(T_ARRIVING)

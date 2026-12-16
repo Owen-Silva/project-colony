@@ -70,6 +70,10 @@ var players: Array = []
 ## Player.spread_step a tick (the first in the join's own command) and lands it (add_player) on the tick it answers.
 ## Saved under the optional key "joining" (absent = nobody on the way).
 var joining: Array = []
+## fix13 #3: pids whose landing search found no site, in the order they failed (each in the numbering of the moment it
+## failed). Not state (never saved or hashed): Lockstep.run_next takes it after every turn (take_join_failed) and
+## moves its roster the same way the queue moved (net/MP_CONTRACT.md "A landing that fails").
+var join_failed: Array = []
 var _acting := 0
 var _act = null           # players[_acting]
 var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
@@ -266,14 +270,20 @@ func player(pid: int):
 	return players[pid] if pid >= 0 and pid < players.size() else null
 
 ## JOINSPREAD: one step of the first arriving friend's landing search; lands it on the tick the search answers.
-func _join_step() -> void:
+## fix13 #3: a search that answers "no site" inside the join's own command (in_cmd) is only marked ("fail", saved and
+## hashed); the next step() takes it out. So a failure always happens in step(), after every SYS command of its turn,
+## and every roster command the host numbers between turns already sees it (net/MP_CONTRACT.md).
+func _join_step(in_cmd := false) -> void:
 	var j: Dictionary = joining[0]
-	var at := Player.spread_step(self, j["ls"])
+	var at: Vector2i = Vector2i(-1, -1) if bool(j.get("fail", false)) else Player.spread_step(self, j["ls"])
 	if at == Player.SPREAD_WAIT:
+		return
+	if at.x < 0 and in_cmd:
+		j["fail"] = true
 		return
 	joining.pop_front()
 	if at.x < 0 or int(j["pid"]) != players.size():
-		push_warning("Sim: no landing site for player %d" % int(j["pid"]))   # (as add_player's: the colony never lands)
+		_join_failed(int(j["pid"]))
 		return
 	var pid := int(j["pid"])
 	add_player(String(j["name"]), String(j["civ"]), int(j["color"]), at)
@@ -282,6 +292,26 @@ func _join_step() -> void:
 		if relations != null:
 			relations.set_presence(pid, false, tick)
 			raids.set_presence(pid, false, tick)
+
+## fix13 #3: the head of the queue found no site (it is already popped): nothing lands for it, and every colony behind
+## it moves up one pid (pids stay players.size() + place in the queue, so each still lands at its pid). Their searches
+## have not started (only the head searches): each gets a fresh one under its new pid. join_failed tells Lockstep.
+func _join_failed(pid: int) -> void:
+	push_warning("Sim: no landing site for player %d" % pid)   # (as add_player's: the colony never lands)
+	join_failed.append(pid)
+	for i in joining.size():
+		var k: Dictionary = joining[i]
+		var np := players.size() + i
+		if int(k["pid"]) != np:
+			k["pid"] = np
+			k["ls"] = Player.spread_new(np)
+	event("A colony on its way found no place to land.")
+
+## fix13 #3: the failed landings since the last call (Lockstep.run_next, once per turn), oldest first; clears them.
+func take_join_failed() -> Array:
+	var a := join_failed
+	join_failed = []
+	return a
 
 ## True while colony `pid` is on its way in (its landing search still running).
 func arriving(pid: int) -> bool:
@@ -1145,7 +1175,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 					joining.append({"pid": jp, "name": jn, "civ": String(cmd.get("civ", "")),
 							"color": int(cmd.get("color", 0)), "ls": Player.spread_new(jp)})
 					if joining.size() == 1:
-						_join_step()
+						_join_step(true)
 					if not joining.is_empty() and int(joining[-1]["pid"]) == jp:
 						event("%s is on the way: finding a place to land." % (jn if jn != "" else "A new colony"))
 			elif jp == players.size() and joining.is_empty():
@@ -2492,6 +2522,18 @@ func state_array() -> Array:
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if not sleep_ready.is_empty():
 		a.append(SleepVote.canonical(self))   # lane v021-sleepvote: only while someone is ready
+	if not joining.is_empty():
+		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
+	return a
+
+## fix13 (rc-review-player #2): the hashed part of the join queue: each colony on its way and how far its landing
+## search has got (the counters every machine reaches on the same tick: steps, units, memo / flood memo / seen
+## sizes, the cursors). A peer whose search answered a step differently shows up at once, not when the colony lands.
+func _joining_state() -> Array:
+	var a: Array = ["joining"]
+	for j: Dictionary in joining:
+		a.append([int(j["pid"]), String(j["name"]), String(j["civ"]), int(j["color"]), bool(j.get("off", false))]
+				+ Player.spread_canonical(j["ls"]) + (["fail"] if bool(j.get("fail", false)) else []))
 	return a
 
 ## The shared (world) part of the hashed state: clock, weather, RNG, queue, terrain diffs, creatures, army.
@@ -2599,6 +2641,8 @@ func to_dict() -> Dictionary:
 					"ls": Player.spread_to_save(j["ls"])}
 			if bool(j.get("off", false)):
 				je["off"] = true
+			if bool(j.get("fail", false)):
+				je["fail"] = true   # fix13 #3 (optional: absent = still searching)
 			jl.append(je)
 		d["joining"] = jl
 	if pd.has("hero_dig"):
@@ -2739,6 +2783,8 @@ func from_dict(d: Dictionary) -> void:
 						"ls": Player.spread_from_save(e.get("ls", {}))})
 				if bool(e.get("off", false)):
 					joining[-1]["off"] = true
+				if bool(e.get("fail", false)):
+					joining[-1]["fail"] = true
 	if typeof(d.get("relations")) == TYPE_DICTIONARY:   # relations.gd H13 (ensure_colony waits for colony_founded, wire-b)
 		relations.from_dict(d["relations"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
