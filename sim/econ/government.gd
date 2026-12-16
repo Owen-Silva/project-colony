@@ -158,8 +158,9 @@ func charter_init(inp: Dictionary) -> void:
 	bal_y0 =public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
 
 ## Lane fs-econ-4 (Owen 12-16, "Balanced start + warning"): a citizens town's starting taxes cover the public payroll.
-## Run by econ.charter after the handover (the family firms already hold their workers), so the state knows its daily
-## bills and the wage base exactly:
+## Run by econ.charter after the handover. At signing the handed-over firms hold no workers yet (they hire from the
+## next hours) and the firms entry.charter_round founds hold none either, so the wage base here is almost all the
+## state's own payroll and k comes out the same before or after charter_round; the state knows its daily bills:
 ##     S   = public wages (GOV workers x pub_wage) + benefits (unemployed x benefit) + officials' salaries, a day
 ##     W_c = class-c wages paid a day (the state's and every firm's workers x the wage each pays)
 ## Sales, profit and land taxes have no base yet (nothing sold, no profit booked), so the income tax carries it: the
