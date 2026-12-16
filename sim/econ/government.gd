@@ -845,12 +845,15 @@ func _pub_posts(lab, c: int) -> void:
 	var cap: int = int(hh.pop(c)) * int(hh.part_bp[c]) / DE.BP * PUB_LF_MAX_BP / DE.BP
 	var y: int = _cit_yield(lab, c, have)
 	var tb: int = _cit_takeback(lab, c, posted, have, cap) if y == 0 and have <= cap else 0
+	# Lane fs-econ-4: on the charter day (the first day close after it) these cuts are the charter's own doing (the camp
+	# posts meet the new labour market and the family firms), so the news names it: "...lost their job: the town charter."
+	var cut_cause := DE.Cause.CHARTER if int(econ().h) < DE.HOURS_PER_DAY else DE.Cause.POLICY
 	if have > cap:
 		want = mini(posted, maxi(cap, have - maxi(1, have * PUB_SHED_BP / DE.BP)))
-		cause = DE.Cause.POLICY
+		cause = cut_cause
 	elif y > 0:
 		want = mini(posted, have) - y
-		cause = DE.Cause.POLICY
+		cause = cut_cause
 	elif tb > 0:
 		want = posted + tb
 		cause = DE.Cause.GOV_SPEND
