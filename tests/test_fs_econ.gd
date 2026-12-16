@@ -100,9 +100,11 @@ static func _day_line(s, d: int) -> String:
 		_goods(e), _firms(e), str(fl), _entry(e)]
 
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
-static func run(seed: int, days: int, verbose: bool) -> Dictionary:
+static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
 	var s = TC._town(seed)
 	var c = s.colony
+	if real:
+		_trim_real(c)
 	if not Charter.hall_done(c):
 		c.tech.unlock("civics")
 		var hp: Vector2i = Sandbox._spot(s, Charter.KIND, c.home)
@@ -113,20 +115,34 @@ static func run(seed: int, days: int, verbose: bool) -> Dictionary:
 		s.step()
 	if verbose:
 		print("FSECON pre: %s" % _crew(c))
+	var bm := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]
+	var pre := []
+	for rr in bm:
+		pre.append(int(c.stock[rr]))
 	TC._send(s, CE.charter(s.tick))
 	var e = c.econ
 	var r := {"chartered": e != null and e.chartered()}
 	if not r.chartered:
 		return r
+	r.bm0 = pre
+	r.gov_offer_bm = 0
 	var t0: int = s.tick
 	var d := 0
 	var sold := 0
 	while d < days:
 		s.step()
+		if d < 2:
+			for rr in bm:
+				r.gov_offer_bm = maxi(int(r.gov_offer_bm), int(e.market.offered(DE.ACC_GOV, DE.good_of_res(rr))))
 		if (s.tick - t0) % Defs.DAY_TICKS == 0:
 			d += 1
 			for g in DE.G:
 				sold += int(e.market.sold_pd[g])
+			if d == 1:
+				var now := []
+				for rr in bm:
+					now.append(int(c.stock[rr]))
+				r.bm1 = now
 			if verbose:
 				print(_day_line(s, d))
 	var ind: Dictionary = e.snapshot().get("ind", {})
@@ -140,6 +156,30 @@ static func run(seed: int, days: int, verbose: bool) -> Dictionary:
 	r.sold = sold
 	r.hash = s.state_hash()
 	return r
+
+## Play-like stores (run2, seed 23 Chill at its charter: logs 130, stone 3-25, planks 5-40): the sandbox town keeps
+## ~9999 of everything, so nothing is ever short and the state office's sales never bite. Food stays as TC._town left it.
+const REAL_STOCK := {Defs.Res.LOGS: 130, Defs.Res.STONE: 25, Defs.Res.PLANKS: 40}
+const REAL_OTHER := 20
+
+static func _trim_real(c) -> void:
+	for r in Defs.RES_COUNT:
+		if Defs.FOOD_EAT_ORDER.has(r):
+			continue
+		var want: int = int(REAL_STOCK.get(r, REAL_OTHER))
+		var extra: int = mini(int(c.cit.pub[r]), int(c.stock[r]) - want)
+		if extra > 0:
+			c.stock_take(r, extra)
+
+## Lane fs-econ: the charter keeps the public store's building materials (qa-1216 #7, run1 charter_store_kept: stone
+## 74 -> 69 at signing, then the state office sold it while the barracks waited). Every peer the same numbers.
+func test_fs_econ_store_kept(t) -> void:
+	var r := run(23, 1, false)
+	print("FSECON store_kept %s" % str(r))
+	t.check(bool(r.get("chartered", false)), "chartered")
+	t.check(int(r.get("gov_offer_bm", -1)) == 0, "the state office put no logs/stone/planks on sale (offered %d)" % int(r.get("gov_offer_bm", -1)))
+	for i in 3:
+		t.check(int(r.bm1[i]) >= int(r.bm0[i]), "building material %d kept across the charter day: %d -> %d" % [i, int(r.bm0[i]), int(r.bm1[i])])
 
 func test_fs_econ_diag(t) -> void:
 	if OS.get_environment("COLONY_FS_ECON") != "1":
