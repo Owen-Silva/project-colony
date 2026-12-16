@@ -1790,7 +1790,7 @@ static func target_lines(c, b: Dictionary) -> Array:
 	var t := int(b.get("target", 0))
 	if t > 0:
 		return ["Status: stopped at its target (Stop at %d %s)" % [t, what],
-			"Crew come back when %s drops below %d" % [what, t]]
+			"Crew come back when it is below %d %s" % [t, what]]
 	return ["Status: stopped, the public store has enough %s" % what,
 		"Crew come back when it runs low"]
 
