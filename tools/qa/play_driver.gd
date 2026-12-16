@@ -997,7 +997,10 @@ func _place(kind: String, x: int, y: int) -> bool:
 		return false
 	await _show_tile(tile)
 	await qa.click(tile)
-	if not await qa.until(func(): return main.build_kind == kind and not main.inventory.is_open(), 1.5):
+	# Army kinds (barracks) go to the army overlay's own tool, not the hand: build_kind stays "" and the overlay
+	# places on a LEFT click (right-click cancels), unlike the hand's right-click-to-place.
+	var army_tool := func(): return main.army_overlay != null and main.army_overlay.placing() == kind
+	if not await qa.until(func(): return (main.build_kind == kind or army_tool.call()) and not main.inventory.is_open(), 1.5):
 		await _shot_anomaly("build", "clicking Tile_%s: hand '%s', picker open %s (locked %s)" % [
 			kind, main.build_kind, main.inventory.is_open(), main.inventory.is_locked(kind)], "HIGH")
 		await qa.esc_clear()
@@ -1024,6 +1027,8 @@ func _place(kind: String, x: int, y: int) -> bool:
 		pos = mp
 		px = float(main.map_view.tile_pos_to_screen(x + 1.0, y).x - main.map_view.tile_pos_to_screen(x, y).x)
 		qa.say("ACT", "placing %s at %s from the map (hero too far / no path)" % [kind, target])
+	if army_tool.call():
+		return await _place_army_tool(kind, target, pos, px, via_map)
 	for i in 4:
 		await qa.point(pos)
 		await qa.frames(2)
@@ -1046,6 +1051,31 @@ func _place(kind: String, x: int, y: int) -> bool:
 	await qa.tap(KEY_Q)
 	if main.build_kind != "":
 		_anomaly("hand", "Q did not empty the hand (%s)" % main.build_kind, "MED")
+	return ok
+
+## The army overlay's placement tool (barracks): point until its hover tile is the target, LEFT click, check.
+func _place_army_tool(kind: String, target: Vector2i, pos: Vector2, px: float, via_map: bool) -> bool:
+	var ov = main.army_overlay
+	qa.say("ACT", "%s goes to the army placement tool (left click places, right click cancels)" % kind)
+	for i in 4:
+		await qa.point(pos)
+		await qa.frames(2)
+		if ov._hover == target:
+			break
+		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, ov._hover.x), target.y - ov._hover.y)) * px
+	if ov._hover != target:
+		_anomaly("place", "army tool hover at %s, wanted %s (%s)" % [ov._hover, target, kind], "MED")
+	var n0: int = main.sim.colony.buildings.size()
+	await qa.click(pos)
+	var ok: bool = await qa.until(func(): return _building_at_xy(kind, target.x, target.y) != null, 2.0)
+	if not ok:
+		await _shot_anomaly("place", "left click with the army tool placed nothing: %s at %s why='%s' err='%s' buildings %d->%d" % [
+			kind, target, ov._why, main.sim.placement_error(kind, target.x, target.y), n0, main.sim.colony.buildings.size()], "HIGH")
+	elif via_map:
+		_count("place_from_map", true)
+	if ov.placing() != "":
+		await qa.click(pos, MOUSE_BUTTON_RIGHT)   # stop the tool, as its hint says
+	await _close_map()
 	return ok
 
 ## If the hero stands on the footprint, walk out of it (keys) before placing, as a player would.
@@ -1124,8 +1154,21 @@ func _workers(id: int, n: int) -> bool:
 		var want_plus: bool = n > int(b.workers)
 		var btn: Button = qa.button("+" if want_plus else "-", panel)
 		if btn == null:
-			_anomaly("workers", "no %s button in the %s panel" % ["+" if want_plus else "-", b.kind], "HIGH")
-			break
+			# Citizens world: public buildings staff through "Add crew" / "Fire staff" (ui/bldg_crew.gd), not +/-.
+			var add := qa.node("CrewAdd", panel) as Button
+			if want_plus and add != null and qa.visible_in_tree(add):
+				if add.disabled:
+					if not got.has("crewadd_off_" + b.kind):
+						got["crewadd_off_" + b.kind] = true
+						_anomaly("workers", "Add crew disabled on %s: '%s'" % [b.kind, add.tooltip_text], "LOW")
+					break
+				btn = add
+			else:
+				if not got.has("noplus_" + b.kind):
+					got["noplus_" + b.kind] = true
+					_anomaly("workers", "no %s button in the %s panel (Add crew %s)" % [
+						"+" if want_plus else "-", b.kind, add != null], "LOW" if add != null else "HIGH")
+				break
 		var w0: int = int(b.workers)
 		await qa.click(btn)
 		if not await qa.until(func(): return int(b.workers) != w0, 1.0):

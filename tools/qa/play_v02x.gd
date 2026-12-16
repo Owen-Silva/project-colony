@@ -152,6 +152,7 @@ func charter_post() -> void:
 func tick() -> void:
 	var m = _main()
 	var c = m.sim.colony
+	await _retry_locked()
 	if c.econ == null or signed_h < 0:
 		if tour_state == "" and float(d.cfg.get("v2tour", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.v2tour):
 			tour_state = "done"
@@ -357,10 +358,30 @@ func _army() -> void:
 	await qa.shot("v2_army_after")
 	await qa.esc_clear()
 
+## Outpost / dock that were locked (Boatbuilding) or short at tour time: try again once, when buildable.
+var retry := {}
+var retry_next := 0.0
+
+func _retry_locked() -> void:
+	if retry.is_empty() or qa.game_min() < retry_next:
+		return
+	retry_next = qa.game_min() + 5.0
+	for k in retry.keys():
+		if _why_locked(k) == "":
+			retry.erase(k)
+			note("%s now buildable at game min %.1f: trying it" % [k, qa.game_min()])
+			await qa.esc_clear()
+			if k == "outpost":
+				await _outpost()
+			else:
+				await _dock()
+			return
+
 func _outpost() -> void:
 	var why := _why_locked("outpost")
 	if why != "":
 		note("outpost not tried: %s" % why)
+		retry["outpost"] = true
 		return
 	var sp := _spot("outpost", 12, 60)
 	if sp.x < 0:
@@ -374,6 +395,7 @@ func _dock() -> void:
 	var why := _why_locked("dock")
 	if why != "":
 		note("dock not tried: %s" % why)
+		retry["dock"] = true
 		return
 	var sp := _spot("dock", 3, 50)
 	if sp.x < 0:
