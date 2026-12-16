@@ -572,8 +572,38 @@ func case_board() -> void:
 			ok("hero_hidden_sailing", not main.colony_view.hero_node.visible, "hero drawn at the dock while sailing")
 			hud_fits("sailing")
 			await shot("board_sailing")
+			await boat_hover(vid)
 		else:
 			info("the barge did not sail within 4000 ticks (st %d)" % int(s.transport.vessel(vid).get("st", -1)))
+
+## Lane fs-final c: the real pointer over the sailing barge opens its hover card, and the card's time is the sim's
+## own arrival tick in game hours, the lines panel's words (LinesPanel.eta_text), not real minutes and seconds.
+func boat_hover(vid: int) -> void:
+	var layer = null
+	for ch in main.colony_view.get_children():
+		if ch.has_method("hover_text") and ch.has_method("node_of"):
+			layer = ch
+	if not ok("boat_hover_layer", layer != null, "no vessel layer under colony_view"):
+		return
+	var keep = main.mouse_override
+	var txt := ""
+	for i in 6:
+		var n: Node2D = layer.node_of(vid)
+		if n == null:
+			break
+		await _mouse_move(layer.get_global_transform_with_canvas() * (n.position + Vector2(0, -6)), false)
+		await _frames(3)
+		txt = String(layer.hover_text())
+		if txt != "":
+			break
+	var v: Dictionary = s.transport.vessel(vid)
+	var want := "Arrives in %s" % LinesPanel.eta_text(int(v.get("t1", 0)) - int(s.tick))
+	var clock := RegEx.create_from_string("[0-9]+m [0-9]{2}s|\\b[0-9]+s\\b").search(txt) != null
+	ok("boat_hover_game_hours", txt.contains(want) and not clock,
+		"card '%s' want '%s' (sim t1 %d tick %d)" % [txt.replace("\n", " | "), want, int(v.get("t1", 0)), int(s.tick)])
+	await shot("boat_hover")
+	main.mouse_override = keep
+	await _mouse_move(keep if keep != null else root.get_visible_rect().size * 0.5, false)
 
 ## The list's Delete button (= Commands.line_del: the line is gone).
 func case_delete() -> void:

@@ -8,12 +8,14 @@ extends SceneTree
 ##   f  the E picker's note sends docks / outposts to Build mode
 ##   d  a public woodcutter at its Stop at target: the panel says so, and when crew come back
 ##   h  "Sheltered n/n" is not red
+##   u  (fs-final a) a home-side site the builders can't reach: the red line says so AND the next step, all in the panel
 ##   godot --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/fsint_ui_qa.gd --no-title -- --out=shots
 ## Output: "FSINT PASS|FAIL | <step> | <what> | <got> | <shot>" lines, then "FSINT SUMMARY pass=.. fail=.. errors=..".
 
 const Defs = preload("res://sim/defs.gd")
 const Colony = preload("res://sim/colony.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")   # fs-final a: the red line's next step
 
 const CHUNK := 600
 const SETTLE_S := 0.6
@@ -242,6 +244,7 @@ func _run() -> void:
 	await t_dock_and_place()
 	await t_night_outpost()
 	await t_picker_note()
+	await t_unreach()
 	_finish()
 
 func _finish() -> void:
@@ -469,5 +472,40 @@ func t_picker_note() -> void:
 			"the note sits whole inside the picker", "%s in %s" % [srect(n), srect(inv.panel)])
 	await shot("picker_note")
 	layout(st, inv.panel, inv.panel)
+	await key(KEY_ESCAPE)
+	await settle()
+
+## u (lane fs-final a): a house site the sim flags unreachable (the flag Colony._mark_unreachable sets when a builder
+## finds no way), its panel opened the way a click on it does: the red line is the sim's status plus the next step,
+## inside the panel, nothing trimmed or overlapping, and the panel clear of the minimap.
+func t_unreach() -> void:
+	var st := "u unreachable"
+	var h: Vector2i = s.hero_tile()
+	var id := 0
+	for off: Vector2i in Colony._rings(14):
+		var p := Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
+		if Defs.tile_dist(p, h) >= 3 and c.placement_error("house", p.x, p.y) == "":
+			id = c.place_for("house", p.x, p.y, 0)
+			break
+	if not check(id > 0, st, "a house site", str(id)):
+		return
+	var b: Dictionary = c.building(id)
+	b.unreach = int(s.tick) + Defs.UNREACH_RETRY_TICKS
+	main.select_building(id)
+	await settle()
+	var hc = main.hud_colony
+	var line: Label = hc.find_child("UnreachableLine", true, false)
+	var want: String = ColonyHud.alert_line(s, b)
+	check(c.building_status(b) == "unreachable" and line != null and line.is_visible_in_tree() and line.text == want
+		and want == "Builders can't reach this site\n" + ColonyHud.UNREACH_STEP, st,
+		"red line = the sim's status + the next step", "status '%s' line '%s'" % [c.building_status(b),
+		line.text if line != null else "(none)"])
+	await shot("unreachable_site")
+	layout(st, hc.panel, hc.panel)
+	if main.minimap != null and main.minimap.visible:
+		var pr: Rect2 = srect(hc.panel)
+		var mm: Rect2 = srect(main.minimap)
+		check(not pr.intersects(mm), st, "panel clear of the minimap", "panel %s minimap %s" % [pr, mm])
+	b.erase("unreach")
 	await key(KEY_ESCAPE)
 	await settle()
