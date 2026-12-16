@@ -753,7 +753,7 @@ func _upgrade_pass(tick: int) -> bool:
 		var b: Dictionary = host.cit_building(own_ids[j])
 		if b.is_empty() or int(b.get("up", 0)) > 0:
 			continue
-		var lv: int = int(b.get("lv", 1))
+		var lv: int = Levels.lv(b)
 		var cost: Array = Levels.upgrade_cost(own_kind[j], lv, lv + 1)
 		if cost.is_empty() or not _keeps_quarter(cost):
 			continue
@@ -769,7 +769,7 @@ func _upgrade_pass(tick: int) -> bool:
 		var j: int = int(k & 0xFFFFFFFF)
 		var bid: int = own_ids[j]
 		var kind: String = own_kind[j]
-		var to: int = int(host.cit_building(bid).get("lv", 1)) + 1
+		var to: int = Levels.lv(host.cit_building(bid)) + 1
 		var e: String = host.cit_upgrade(bid, hid, tick)
 		if e != "":
 			if first == "":

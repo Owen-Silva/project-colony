@@ -13,6 +13,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")
 const Families = preload("res://sim/families.gd")
+const Levels = preload("res://sim/levels.gd")       # v0.2.4 LV-CIT: cit_upgrade reads the level
 
 const CENTER := Vector2i(1000, 500)
 const SALT_CELL := 0x5c11
@@ -416,7 +417,7 @@ func cit_upgrade(bid: int, hid: int, _tick: int) -> String:
 		return "already upgrading"
 	if int(b.get("own", 0)) != hid:
 		return "a family owns it"
-	b["up"] = int(b.get("lv", 1)) + 1
+	b["up"] = Levels.lv(b) + 1
 	b["up_by"] = hid
 	return ""
 
