@@ -1,20 +1,47 @@
 extends RefCounted
 ## v0.2.4 LV-A: the desirability signal private buildings grow on (research/building-levels.md section 4). Static and
-## pure: integers only, no RNG, no clock (tests/test_levels.gd scans this file). NOT live yet: nothing calls it until
-## the growth paths land (barter before the charter, sim/econ after it).
+## pure: integers only, no RNG, no clock (tests/test_levels.gd scans this file).
 ##
-## score = clamp(LAND + DEMAND + LEVER, 0, 100). For now LAND is a flat 50 (homes and commerce; 30 for industry, farms,
-## gathering and mines, their cap) until the citizens land field exposes its parts (CIT-LAND); DEMAND and LEVER are 0
-## until their inputs (household pressure, shortages, Owen's levers) are wired in LV-B / LV-C.
+## score = clamp(LAND + DEMAND + LEVER, 0, 100) (v0.2.4 LV-CIT wires all three, doc 4.2):
+## - LAND: the citizens land field (sim/citizens/land.gd value_at, 0..100, cached per 8 x 8 cell, refreshed by its own
+##   sweep, so nothing here runs per tick). Homes and commerce 0..60 = value x 60 / 100, split into "centre" / "far"
+##   (land.centre_at: the cell's place) and the rest ("road" when the lot's ring has one, else "services"; below the
+##   place alone it is "industry_near"). Industry, farms, gathering, mines 0..30: the place x 20 / 50 plus "road" 10.
+##   No land field (no citizens, a test colony) = the flat 50 / 30 "land" part of LV-A.
+## - DEMAND: before the charter homes count their residents against beds ("crowded" 30 over, 15 full, "roomy" 0) and
+##   producers their output on the families' shortage list ("short_output" 30) or crews >= 90 % ("busy" 15, else
+##   "idle"). After the charter the city: homes >= 95 % full 30, >= 90 % 15; producers short_bp >= 2500 30, else busy.
+## - LEVER: before the charter the shelter grant (+10 homes) and a bounty on the output (+20); after it the subsidy on
+##   the output (up to +15) and the land tax (down to -15).
+## Every read is guarded (colony.get, has_method), so a colony without citizens or econ keeps the LV-A numbers.
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 
 ## Need to reach a level (index = the level grown to).
 const GROW_AT := [0, 15, 30, 40, 55, 65, 75, 85]
 const LAND_FLAT := 50
 const LAND_CAP_HOMES := 60
 const LAND_CAP_INDUSTRY := 30
+const LAND_PLACE_INDUSTRY := 20   # the place part of industry LAND at the very centre (the road part is the rest)
+const LAND_ROAD_INDUSTRY := 10
+const PLACE_MAX := 50             # land.gd VALUE_BASE + VALUE_CENTRE: centre_at at the very centre
+const PLACE_CENTRE := 35          # centre_at at or above this = "centre" (the inner half of the radius), else "far"
+const DEMAND_HIGH := 30
+const DEMAND_MID := 15
+const FULL_HIGH_PCT := 95         # after the charter: city homes this full = DEMAND_HIGH ...
+const FULL_MID_PCT := 90          # ... this full = DEMAND_MID
+const BUSY_PCT := 90              # crew at or above this share of the cap = "busy"
+const SHORT_BP_HIGH := 2500       # econ market short_bp at or above = "short_output"
+const LEVER_GRANT := 10           # shelter grant on (homes)
+const LEVER_BOUNTY := 20          # an open bounty on the building's output
+const LEVER_SUBSIDY := 15         # at the econ subsidy cap (SUBSIDY_MAX_BP)
+const LEVER_LAND_TAX := 15        # at the land tax cap (TAX_CAP_BP land)
+const SUBSIDY_MAX_BP := 5000      # sim/econ/defs_econ.gd SUBSIDY_MAX_BP
+const LAND_TAX_MAX_BP := 500      # sim/econ/defs_econ.gd TAX_CAP_BP[3]
+const LAND_TAX_I := 3             # DE.TAX_WHICH index of the land tax
 ## Services covering a home or commerce building a level needs (index = level).
 const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
 
@@ -27,9 +54,145 @@ static func _homes_like(kind: String) -> bool:
 	var fam := Levels.family(kind)
 	return fam == "homes" or fam == "commerce"
 
-static func _land_parts(kind: String) -> Array:
-	var cap := LAND_CAP_HOMES if _homes_like(kind) else LAND_CAP_INDUSTRY
-	return [["land", mini(LAND_FLAT, cap)]]
+static func _cit(colony):
+	return colony.get("cit") if colony != null and colony is Object else null
+
+static func _econ(colony):
+	return colony.get("econ") if colony != null and colony is Object else null
+
+## LAND parts of a w x h lot at (x, y) (doc 4.2). The land field is read at the lot's centre tile.
+static func _land_parts(colony, kind: String, x: int, y: int, w: int, h: int) -> Array:
+	var homes := _homes_like(kind)
+	var cap := LAND_CAP_HOMES if homes else LAND_CAP_INDUSTRY
+	var cit = _cit(colony)
+	var land = cit.get("land") if cit != null else null
+	if land == null:
+		return [["land", mini(LAND_FLAT, cap)]]
+	var cx := x + w / 2
+	var cy := y + h / 2
+	var place: int = clampi(int(land.centre_at(cx, cy)), 0, PLACE_MAX)
+	var road: bool = colony.has_method("is_road") and _ring_has_road(colony, x, y, w, h)
+	var pid := "centre" if place >= PLACE_CENTRE else "far"
+	if not homes:
+		var p := place * LAND_PLACE_INDUSTRY / PLACE_MAX
+		return [[pid, p], ["road", LAND_ROAD_INDUSTRY] if road else ["no_road", 0]]
+	var total := clampi(int(land.value_at(cx, cy)) * cap / 100, 0, cap)
+	var pv := place * cap / 100
+	var rest := total - pv
+	var out := [[pid, pv]]
+	if rest > 0:
+		out.append(["road" if road else "services", rest])
+	elif rest < 0:
+		out.append(["industry_near", rest])
+	elif not road:
+		out.append(["no_road", 0])
+	return out
+
+## The good a producer makes (a Defs resource; -1 = none): the families' table, else its craft row.
+static func _out_res(kind: String) -> int:
+	if DC.UNITS_DAY.has(kind):
+		return int(DC.UNITS_DAY[kind][0])
+	if not Defs.has_kind(kind):
+		return -1
+	var cr = Defs.bdef(kind).get("craft")
+	return int(cr.get("out", -1)) if cr is Dictionary else -1
+
+## People living in building `bid` before the charter: the members of every household whose home it is (households
+## are few, scanned in id order; called at reviews and by the panel, never per tick).
+static func _residents(cit, bid: int) -> int:
+	var hh = cit.get("hh")
+	if hh == null:
+		return 0
+	var n := 0
+	for hid in hh.ids():
+		if int(hh.home[hid]) == bid:
+			n += int(hh.size_of(hid))
+	return n
+
+static func _chartered(cit) -> bool:
+	return cit == null or bool(cit.get("chartered"))
+
+## DEMAND parts (doc 4.2). `b` = {} for an empty lot (homes: the city's fill only; producers: the output).
+static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
+	var cit = _cit(colony)
+	var econ = _econ(colony)
+	var pre := cit != null and not _chartered(cit)
+	if not pre and econ == null:
+		return []
+	if Levels.family(kind) == "homes":
+		if pre:
+			if b.is_empty():
+				return []
+			var beds := int(Levels.row(b).get("beds", 0))
+			if beds <= 0:
+				return []
+			var res := _residents(cit, int(b.get("id", 0)))
+			if res > beds:
+				return [["crowded", DEMAND_HIGH]]
+			return [["crowded", DEMAND_MID]] if res == beds else [["roomy", 0]]
+		var hs = econ.get("households")
+		if hs == null:
+			return []
+		var cap := int(hs.get("beds"))
+		var fill := int(hs.pop_total()) * 100 / maxi(1, cap) if cap > 0 else 0
+		if fill >= FULL_HIGH_PCT:
+			return [["crowded", DEMAND_HIGH]]
+		return [["crowded", DEMAND_MID]] if fill >= FULL_MID_PCT else [["roomy", 0]]
+	var out := _out_res(kind)
+	if out >= 0:
+		if pre:
+			var sd = cit.get("short_days")
+			if sd != null and out < sd.size() and int(sd[out]) > 0:
+				return [["short_output", DEMAND_HIGH]]
+		else:
+			var mk = econ.get("market")
+			var g := DE.good_of_res(out)
+			var sb = mk.get("short_bp") if mk != null else null
+			if sb != null and g >= 0 and g < sb.size() and int(sb[g]) >= SHORT_BP_HIGH:
+				return [["short_output", DEMAND_HIGH]]
+	if b.is_empty():
+		return []
+	var wcap := int(Levels.row(b).get("cap", 0))
+	if wcap > 0 and int(b.get("workers", 0)) * 100 >= wcap * BUSY_PCT:
+		return [["busy", DEMAND_MID]]
+	return [["idle", 0]]
+
+## LEVER parts (doc 4.2): Owen's levers.
+static func _lever_parts(colony, kind: String) -> Array:
+	var cit = _cit(colony)
+	var homes := Levels.family(kind) == "homes"
+	var out := [] if homes else [_out_res(kind)]
+	if cit != null and not _chartered(cit):
+		var gov = cit.get("gov")
+		if gov == null:
+			return []
+		if homes:
+			return [["grant", LEVER_GRANT]] if gov.grants_on() else []
+		if int(out[0]) >= 0:
+			for bo in gov.get("bounties"):
+				if int(bo.get("res", -1)) == int(out[0]):
+					return [["grant", LEVER_BOUNTY]]
+		return []
+	var econ = _econ(colony)
+	var gv = econ.get("government") if econ != null else null
+	if gv == null:
+		return []
+	var parts := []
+	if not homes and int(out[0]) >= 0:
+		var sub = gv.get("subsidy")
+		var g := DE.good_of_res(int(out[0]))
+		if sub != null and g >= 0 and g < sub.size() and int(sub[g]) > 0:
+			parts.append(["subsidy", mini(LEVER_SUBSIDY, int(sub[g]) * LEVER_SUBSIDY / SUBSIDY_MAX_BP)])
+	var tx = gv.get("tax")
+	if tx != null and tx.size() > LAND_TAX_I and int(tx[LAND_TAX_I]) > 0:
+		parts.append(["land_tax", -mini(LEVER_LAND_TAX, int(tx[LAND_TAX_I]) * LEVER_LAND_TAX / LAND_TAX_MAX_BP)])
+	return parts
+
+static func _parts(colony, kind: String, x: int, y: int, w: int, h: int, b: Dictionary) -> Array:
+	var parts := _land_parts(colony, kind, x, y, w, h)
+	parts.append_array(_demand_parts(colony, kind, b))
+	parts.append_array(_lever_parts(colony, kind))
+	return _sort_parts(parts)
 
 static func _sort_parts(parts: Array) -> Array:
 	parts.sort_custom(func(a, c):
@@ -52,14 +215,15 @@ static func desirability(colony, b: Dictionary) -> Dictionary:
 	var kind := String(b.get("kind", ""))
 	var lv := Levels.lv(b)
 	var to := lv + 1
-	var parts := _sort_parts(_land_parts(kind))
+	var parts := _parts(colony, kind, int(b.get("x", 0)), int(b.get("y", 0)), int(b.get("w", 1)), int(b.get("h", 1)), b)
 	var out := {"score": _score(parts), "need": need(to), "block": "", "parts": parts}
 	out.block = _block(colony, b, kind, to)
 	return out
 
 ## The same for an empty plot or lot (a building of `kind` at level `lv` there).
 static func lot_desirability(colony, x: int, y: int, kind: String, lv: int) -> Dictionary:
-	var parts := _sort_parts(_land_parts(kind))
+	var lsz := Levels.size(kind, lv) if Levels.valid_level(kind, lv) else Vector2i(1, 1)
+	var parts := _parts(colony, kind, x, y, lsz.x, lsz.y, {})
 	var block := ""
 	if not Levels.valid_level(kind, lv) or Levels.level_unlocked(colony, kind, lv) != "":
 		block = "locked"
