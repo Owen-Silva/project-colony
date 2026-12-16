@@ -4,6 +4,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
+const AutomationPanel = preload("res://ui/automation_panel.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 
 class FakeColony:
@@ -43,3 +44,9 @@ func test_people_line_counts_idle_family_members(t) -> void:
 	var line := ColonyHud.colonists_text(c, ip)
 	t.check(not line.contains("all working") and line.contains("2 resting") and line.contains("1 unassigned"),
 		"the line names them: '%s'" % line)
+
+## Item 6: the research hut's Keep row names what it keeps ("planks"), not "each".
+func test_keep_row_names_its_input(t) -> void:
+	t.check(AutomationPanel.keep_word({"kind": "research_hut"}) == "planks",
+		"research hut keeps planks ('%s')" % AutomationPanel.keep_word({"kind": "research_hut"}))
+	t.check(AutomationPanel.keep_word({"kind": "sawmill"}) == "logs", "sawmill keeps logs ('%s')" % AutomationPanel.keep_word({"kind": "sawmill"}))

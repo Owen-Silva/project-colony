@@ -44,6 +44,7 @@ var minus := {}                      # "target"/"restock" -> Button
 var plus := {}
 var out_icon: TextureRect
 var out_name: Label
+var keep_unit: Label                 # lane fs-fix-ui (item 6): the Keep row names its one input ("planks"), else "each"
 var prio_btns: Array = []            # Low, Normal, High (toggle buttons in one group)
 var assign_btn: Button
 var _sim = null
@@ -71,7 +72,8 @@ func _init() -> void:
 	rows.target.add_child(out_icon)
 	out_name = _label(rows.target, "")
 	_value_row("restock", "Keep")
-	_label(rows.restock, "each")                 # short: keeps the building panel narrow (it sits right of the resource bar)
+	keep_unit = _label(rows.restock, "each")     # short: keeps the building panel narrow (it sits right of the resource bar)
+	keep_unit.name = "Unit"
 	rows.restock.tooltip_text = "Haulers keep this many of each input here (auto = the building's default)"
 
 	var pr := _row("prio", "Priority")
@@ -107,6 +109,15 @@ static func rule_state(sim, b: Dictionary, rule: String) -> String:
 			if Automation.inputs(b).is_empty():
 				return "n/a"
 	return ""
+
+## Lane fs-fix-ui (item 6): what the Keep row counts. "Keep 18 each" on a research hut read as nothing; one input
+## is named ("Keep 18 planks"), several stay "each".
+static func keep_word(b: Dictionary) -> String:
+	var ins := Automation.inputs(b)
+	if ins.size() != 1:
+		return "each"
+	var r := int((ins[0] as Array)[0])
+	return String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "each"
 
 static func lock_text(sim, rule: String) -> String:
 	return "Research %s" % Contract.colony(sim).tech.name_of(Automation.RULE_TECH[rule])
@@ -176,6 +187,9 @@ func refresh(sim) -> void:
 	minus.target.disabled = minus.target.disabled or tv <= 0
 	# restock
 	var rv := _shown("restock", int(b.get("restock", 0)))
+	keep_unit.text = keep_word(b)
+	rows.restock.tooltip_text = "Haulers keep this many %s here (auto = the building's default)" % (
+		"of each input" if keep_unit.text == "each" else keep_unit.text)
 	(values.restock as Label).text = "auto %d" % _default_cap(b) if rv <= 0 else str(rv)
 	# priority
 	var pv := _shown("prio", Automation.prio(b))
