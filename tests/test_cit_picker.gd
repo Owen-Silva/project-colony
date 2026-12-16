@@ -138,7 +138,12 @@ func scene_test_cit_picker_on_marks(t) -> void:
 	var dock = BuildDock.new()
 	t.root.add_child(dock)
 	dock.refresh(s)
-	t.check(dock.cit_on() and dock._cit_note.visible and dock._cit_note.get_child_count() == 2, "on: the dock shows the key")
+	t.check(dock.cit_on() and dock._cit_note.visible and dock._cit_note.get_child_count() == 1, "on: the dock shows the key")
+	var key := dock._cit_note.get_child(0) as Control
+	t.check(key.tooltip_text.contains(BuildDock.KEY_PUBLIC) and key.tooltip_text.contains(BuildDock.KEY_FAMILY)
+		and key.find_child("PublicKey", false, false) != null and key.find_child("FamilyKey", false, false) != null,
+		"on: the key is one line, its sentences on hover (lane fs-fix-ui item 5)")
+	t.check(dock._cit_note.get_combined_minimum_size().y <= key.get_combined_minimum_size().y + 1, "on: the key is one row high")
 	for id in dock.rows:
 		var priv := Inventory.families_build(String(id))
 		var tag: Control = dock._cit_tags.get(id, null)
