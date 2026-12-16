@@ -785,13 +785,23 @@ func _landing_failed(f: int) -> void:
 	if is_host:
 		if _next_pid > f:
 			_next_pid -= 1
-		for e in _joins:
-			if int(e.pid) > f:
+		# Anything still waiting that names f itself (it went offline, or came back, before the turn its search failed)
+		# is dropped: f is now the pid of the colony behind it. The session refuses a waiting joiner of f (by its pid).
+		for i in range(_joins.size() - 1, -1, -1):
+			var e: Dictionary = _joins[i]
+			if int(e.pid) == f:
+				_joins.remove_at(i)
+			elif int(e.pid) > f:
 				e["pid"] = int(e.pid) - 1
-		for c in _sys:
+		for i in range(_sys.size() - 1, -1, -1):
+			var c: Dictionary = _sys[i]
 			var t := String(c.get("type", ""))
-			if (t == "player_join" or t == "player_online" or t == "player_offline") and int(c.get("pid", -1)) > f:
-				c["pid"] = int(c["pid"]) - 1
+			if t == "player_join" or t == "player_online" or t == "player_offline":
+				var p := int(c.get("pid", -1))
+				if p == f:
+					_sys.remove_at(i)
+				elif p > f:
+					c["pid"] = p - 1
 	landing_failed.emit(f, who)
 
 func _run_bundle(b: Dictionary) -> void:

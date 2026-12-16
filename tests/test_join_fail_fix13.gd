@@ -366,3 +366,31 @@ func test_joinfail_session_refuses_and_moves_pids(t) -> void:
 	print("  joinfail session clients: %s" % [ends])
 	t.check(ends[0][3] == [no_land] and not ends[0][2], "the failed joiner's client ends with T_NO_LAND")
 	t.check(ends[1][3].is_empty() and ends[1][1] == 1, "another client stays and takes its moved pid from the roster")
+
+## The host's waiting roster work moves with the queue: a pending offline/online for the failed pid itself is dropped
+## (that pid now belongs to the colony behind it), a waiting rejoin of the failed pid is dropped, pids above it move
+## down one, and the next new colony gets the freed pid.
+func test_joinfail_host_waiting_commands_move(t) -> void:
+	var h = Lockstep.new()
+	if not h.has_method("_landing_failed"):
+		t.check(false, "Lockstep handles a failed landing (no _landing_failed)")
+		return
+	h.start_host(_game(5), "Host")
+	h.roster[1] = {"name": "Bea", "from": 3, "pid": 2}
+	h._next_pid = 4
+	h._sys = [Commands.player_offline(0, 1), Commands.player_online(0, 1), Commands.player_offline(0, 2),
+			Commands.player_join(0, 3, "Cid", "", 3, true)]
+	h._joins = [{"slot": 7, "name": "Ann", "pid": 1, "new": false}, {"slot": 8, "name": "Cid", "pid": 3, "new": true}]
+	var seen: Array = []
+	h.landing_failed.connect(func(p, s): seen.append([p, s]))
+	h._landing_failed(1)
+	var sys: Array = []
+	for c in h._sys:
+		sys.append([String(c.type), int(c.pid)])
+	var joins: Array = []
+	for e in h._joins:
+		joins.append([int(e.slot), int(e.pid)])
+	t.check(sys == [["player_offline", 1], ["player_join", 2]], "waiting commands: f's own dropped, above f down one: %s" % [sys])
+	t.check(joins == [[8, 2]], "waiting joins: f's rejoin dropped, above f down one: %s" % [joins])
+	t.check(int(h.roster[1].pid) == 1 and h._next_pid == 3, "roster and next pid move down one")
+	t.check(seen == [[1, -1]], "landing_failed(f, -1) when no listed slot played f: %s" % [seen])

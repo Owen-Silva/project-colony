@@ -750,7 +750,9 @@ the host's sim decides; views only draw what the sim holds.
 - **Lockstep (every machine, after each turn's steps and roster entries, before the round trip):**
   `sim.take_join_failed()`; for each failed pid `f`: the roster slot with pid `f` gets pid -1 (its commands are
   skipped), every roster pid > `f` moves down one. The host also moves `_next_pid`, waiting `_joins` and waiting SYS
-  `player_join` / `player_online` / `player_offline` pids down one. Then signal `landing_failed(pid, slot)`.
+  `player_join` / `player_online` / `player_offline` pids above `f` down one, and drops the waiting ones that name `f`
+  itself (an offline or rejoin of `f` sent before its search failed; `f` now names the colony behind it). Then signal
+  `landing_failed(pid, slot)`.
   No new command or message: every machine runs the same sim, so every roster moves the same way.
   `host_remove_player` sends no `player_offline` for a pid -1 slot.
 - **Session:** the host moves `mp.json` (`players` key -> pid, `claims`, `links`), `_new_seats` and every peer's pid
