@@ -1360,6 +1360,8 @@ func apply_command(cmd: Dictionary) -> String:
 	if t == "cit_staff":           # lane cit-crew2: Owen's + / - on a public building (the host staffs it)
 		return host.cit_set_staff(int(cmd.get("id", 0)), int(cmd.get("n", 0)))
 	if t == "cit_post":            # lane crew-work: Owen puts a crew member at a public building (0 = back to auto)
+		if bool(cmd.get("any", false)):
+			return _post_any(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))   # lane owen-recs: Add crew
 		return host.cit_set_post(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))
 	if t == "cit_store":           # lane v022-storage (default 5): Owen lists a public store's spare room for rent
 		if not jobs_on:
@@ -1380,6 +1382,32 @@ func apply_command(cmd: Dictionary) -> String:
 		else:
 			bounty_closed(int(cmd.get("id", 0)))
 	return why
+
+## Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): the building panel's Add crew (cit_post
+## with "any"). A crew member goes whether or not they hold the job's skill or credential. Before the charter an
+## idle grown-up (host cit_idle_adults: in a family, no job at a building, not hurt) joins the works crew on the
+## spot and goes there; the crew's places grow by one when it is full (at most CREW_SLOTS_MAX). After the charter
+## the state hires at sunrise, so the panel sends cit_crew (one more place) instead and this refuses a non-member.
+## "" = done, else why not. Same order and state on every peer (lockstep).
+const POST_ANY_CHARTER := "After the charter the state hires the works crew at sunrise; Add crew takes one more place."
+const POST_ANY_BUSY := "They are not free to join the works crew: they work, are hurt, or are a child."
+const POST_ANY_MAX := "The works crew is at its most (%d places)."
+func _post_any(aid: int, bid: int) -> String:
+	if bid == 0 or _crew.has(aid):
+		return host.cit_set_post(aid, bid, true)
+	if crew_money():
+		return POST_ANY_CHARTER
+	if not host.cit_idle_adults().has(aid):
+		return POST_ANY_BUSY
+	var why: String = host.cit_set_post(aid, bid, true, true)
+	if why != "":
+		return why
+	if _crew.size() >= crew_places():
+		if _crew.size() >= DC.CREW_SLOTS_MAX:
+			return POST_ANY_MAX % DC.CREW_SLOTS_MAX
+		gov.crew_slots = maxi(int(gov.crew_slots), _crew.size() + 1)   # one more place, so _crew_trim keeps them
+	set_job(aid, DC.Job.CREW, 0)
+	return host.cit_set_post(aid, bid, true)
 
 ## Lane charter-handover: the citizens levers the money economy replaced, refused with where to go instead.
 func _charter_refusal(t: String, law: String) -> String:

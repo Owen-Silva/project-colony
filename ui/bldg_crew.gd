@@ -38,13 +38,18 @@ const NOBODY := "Nobody works here yet"
 const NOBODY_TARGET := "Nobody works here now"
 const AT_TARGET := "At its target, so crew stay away. They come back by themselves when the stock drops below it."
 const ADD := "Add crew"
-const ADD_TIP := "Send the nearest works crew member you haven't put anywhere"
+const ADD_TIP := "Send the nearest free works crew member; with none free, an idle grown-up joins the crew and goes"
 const MOVE_TIP := "Send them to another public job, a site or a work area"
 const PRIVATE_NOTE := "Family %d's own people."
 const NO_CREW := "No works crew yet. Hire them in Government (G)."
 const NONE_FREE := "No free crew: each one is kept at a job or on an order you gave. Move one, or hire more in Government (G)."
 const FULL := "%s is full (%d of %d)."
-const UNFIT := "%d free crew member%s, but none qualifies: %s"   # fs-sim: + the HostColony.qual_why line
+const UNFIT := "%d free crew member%s, but none qualifies: %s"   # fs-sim; unused since owen-recs (any free hand goes)
+## Lane owen-recs (Owen 12-16: "Add crew always takes any idle adult"): the one refusal left before the charter
+## (besides a full building), and the toast when an idle grown-up joins the crew to go there.
+const NOBODY_IDLE := "Nobody is idle: every grown-up works, is on an order you gave, or can't work (children and the hurt)."
+const JOINS := "No free crew, so an idle grown-up joins the works crew and goes here."
+const JOINS_NO_PAY := " At 0 meals a day they may leave again: raise the Pay in Government (G)."
 ## Lane v021-crewwage (Owen 12-11: "an easy way to fire the people that manage buildings"): the panel's Fire staff
 ## sets the building's staff count to 0 (cit_staff, the Works crew tab's own command): the building stops and its
 ## crew go back to the works crew (and, after the charter, the places and public jobs follow at sunrise). Stopped,
@@ -317,6 +322,12 @@ static func staff_rows(sim, bid: int) -> Array:
 		out.sort_custom(func(p, q): return int(p.aid) < int(q.aid))
 	return out
 
+## Who Add crew sends (Owen 12-16, lane owen-recs: "Add crew always takes any idle adult"), nearest first in each
+## tier: a free crew member who qualifies for the job; else any free crew member ("any": the sim skips the skill
+## test); else, before the charter, an idle grown-up (host cit_idle_adults, no order of yours), qualified first, who
+## joins the crew and goes ("any" + "join": citizens._post_any). "Free" = not here, not pinned, no order, not already
+## sent. After the charter no grown-up is taken directly: NONE_FREE / NO_CREW and add_crew asks hire_pick (sunrise).
+## {"aid": 0, "why": reason} = nobody to send.
 static func add_pick(sim, bid: int) -> Dictionary:
 	var col = _cit_col(sim)
 	if col == null:
@@ -336,17 +347,18 @@ static func add_pick(sim, bid: int) -> Dictionary:
 					n += 1
 	if n >= cap:
 		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
-	var ids = col.cit.crew_ids()
-	if ids.is_empty():
+	if col.cit == null:
 		return {"aid": 0, "why": NO_CREW}
+	var ids = col.cit.crew_ids()
 	var host = col.cit_host
+	var kind := String(b.kind)
+	var fit_test: bool = host != null and bool(col.cit_jobs)
 	var cx := (int(b.x) * 2 + int(b.w)) * Defs.SUB          # doubled sub-tile units
 	var cy := (int(b.y) * 2 + int(b.h)) * Defs.SUB
 	var span := Defs.WORLD_W * Defs.SUB * 2
-	var best := 0
-	var best_d := -1
 	var ord = Contract.orders(sim)
-	var unfit := 0
+	var best := [0, 0]                                   # [qualified, any] aid
+	var best_d := [-1, -1]
 	for aid in ids:
 		var a = col.agent(int(aid))
 		if a == null or int(a.get("gov", 0)) != 1 or not Families.can_work(a) or bool(a.get("down", false)):
@@ -355,22 +367,43 @@ static func add_pick(sim, bid: int) -> Dictionary:
 			continue
 		if ord != null and not ord.get_order(int(aid)).is_empty():
 			continue
-		# fs-sim (qa-1216 #4/#15): with jobs on, cit_post refuses a crew member who lacks the job's skill or credential
-		# (the research hut needs a School credential): picking them sent a command the sim turned down every press.
-		if host != null and bool(col.cit_jobs) and not host.cit_post_ok(int(aid), String(b.kind)):
-			unfit += 1
+		var tier := 0 if not fit_test or host.cit_post_ok(int(aid), kind) else 1
+		var d := _dist2(a, cx, cy, span)
+		if best_d[tier] < 0 or d < best_d[tier] or (d == best_d[tier] and int(aid) < best[tier]):
+			best[tier] = int(aid)
+			best_d[tier] = d
+	if best[0] != 0:
+		return {"aid": best[0], "why": ""}
+	if best[1] != 0:
+		return {"aid": best[1], "why": "", "any": true}
+	if host == null or col.cit.crew_money():
+		return {"aid": 0, "why": NO_CREW if ids.is_empty() else NONE_FREE}
+	if ids.size() >= DC.CREW_SLOTS_MAX and ids.size() >= int(col.cit.crew_places()):
+		return {"aid": 0, "why": NO_HIRE_MAX % ["No free crew", DC.CREW_SLOTS_MAX]}
+	var pick := 0
+	var pick_q := 0                                      # 0 = qualified, 1 = not (with jobs on)
+	var pick_d := 0
+	for aid in host.cit_idle_adults():
+		var a = col.agent(int(aid))
+		if a == null or sent.has(int(aid)) or Families.is_child(a):
 			continue
-		var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
-		var dy := int(a.y) * 2 - cy
-		var d := dx * dx + dy * dy
-		if best_d < 0 or d < best_d or (d == best_d and int(aid) < best):
-			best = int(aid)
-			best_d = d
-	if best == 0:
-		if unfit > 0:
-			return {"aid": 0, "why": UNFIT % [unfit, "" if unfit == 1 else "s", host.qual_why(String(b.kind))]}
-		return {"aid": 0, "why": NONE_FREE}
-	return {"aid": best, "why": ""}
+		if ord != null and not ord.get_order(int(aid)).is_empty():
+			continue
+		var q := 0 if not fit_test or host.cit_post_ok(int(aid), kind) else 1
+		var d := _dist2(a, cx, cy, span)
+		if pick == 0 or q < pick_q or (q == pick_q and (d < pick_d or (d == pick_d and int(aid) < pick))):
+			pick = int(aid)
+			pick_q = q
+			pick_d = d
+	if pick != 0:
+		return {"aid": pick, "why": "", "any": true, "join": true}
+	return {"aid": 0, "why": NOBODY_IDLE}
+
+## Squared distance (doubled sub-tile units, wrapped east-west) from agent a to a building's middle (cx, cy).
+static func _dist2(a, cx: int, cy: int, span: int) -> int:
+	var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
+	var dy := int(a.y) * 2 - cy
+	return dx * dx + dy * dy
 
 ## Lane fs-econ (qa-1216 #4: "No free crew" while 10-28 grown-ups stood idle; run2 s23 crew 7/7 all kept at jobs,
 ## public seats 7/27, + on the mine stayed 0 twenty times): with no free crew member but an idle grown-up in a family
@@ -452,4 +485,10 @@ func add_crew() -> void:
 				return
 		toast.emit(add_refusal(_sim, building_id))
 		return
-	command.emit({"type": "cit_post", "tick": int(_sim.tick), "aid": int(p.aid), "bid": building_id})
+	var cmd := {"type": "cit_post", "tick": int(_sim.tick), "aid": int(p.aid), "bid": building_id}
+	if bool(p.get("any", false)):
+		cmd["any"] = true                  # lane owen-recs: any free hand (citizens._post_any)
+	command.emit(cmd)
+	if bool(p.get("join", false)):
+		var cit = _cit_col(_sim).cit
+		toast.emit(JOINS + (JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else ""))
