@@ -1,0 +1,207 @@
+extends SceneTree
+## Lane fs-perf: headless big-town bench for the friends-server build. Grows a fixed-seed multiplayer world (BT_PLAYERS
+## colonies, BT_POP colonists in total, spread evenly) with a plain bot-style town each (storages, farms, foragers,
+## woodcutters, a quarry, a sawmill, campfires and enough houses for everyone), then steps it through one day and night
+## and prints the per-tick cost of day ticks, dusk ticks and night ticks (night = what a sleeping lockstep turn runs,
+## SleepVote.TURN_STEPS ticks a turn), plus the modelled wall time of the whole night skipped by the sleep vote.
+## Runs on any tree that has the multiplayer sim (base and head of an A/B: tools/cloud_bigtown_bench.sh).
+##   godot --headless --path . -s tools/bigtown_bench.gd      env: BT_POP (300) BT_PLAYERS (4) BT_SEED (77)
+##     BT_WARM (1800 ticks after setup, unmeasured) BT_PROF=1 (Sim.prof / Colony.prof parts, per tick; adds timing cost)
+## Lines (judge by these):
+##   BT setup pop= players= bld= setup_ms=
+##   BT day   n= avg_us= p95_us= max_us=       (from the end of warm-up to the dusk call)
+##   BT dusk  n= avg_us= p95_us= max_us=       (the dusk call to nightfall: everyone walks home)
+##   BT night n= avg_us= p95_us= max_us= turn_avg_ms= turn_p95_ms= turn_max_ms= sim_ms=   (nightfall to dawn)
+##   BT skip  wall_s= floor_s= slow_turns=     (lockstep model: turn k may start at k/30 s or when turn k-1 ended,
+##                                              whichever is later; floor = turns/30 s, the skip at full speed)
+##   BT end   pop= tick= hash=                 (same seed = same hash; base and head must print the same hash)
+##   BT prof  <phase>=us/tick ...              (BT_PROF=1 only)
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Colony = preload("res://sim/colony.gd")
+
+const TURN_STEPS := 30           # = SleepVote.TURN_STEPS (sim ticks per lockstep turn while the world sleeps)
+const TURN_US := 1000000.0 / 30.0
+const SIM_PARTS := ["cmds", "cr_refresh", "heroes", "clock", "cr_army", "colonies", "rest"]
+const COL_PARTS := ["sec_block", "s3", "agents", "col_total"]
+
+var prof := false
+var sim_acc := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])
+var col_acc := PackedInt64Array([0, 0, 0, 0])
+var prof_n := 0
+
+func _init() -> void:
+	var pop := _env_int("BT_POP", 300)
+	var np := _env_int("BT_PLAYERS", 4)
+	var seed_ := _env_int("BT_SEED", 77)
+	var warm := _env_int("BT_WARM", 1800)
+	prof = OS.get_environment("BT_PROF") == "1"
+	var t0 := Time.get_ticks_msec()
+	var s = Sim.new()
+	s.new_game(seed_)
+	for i in np - 1:
+		if s.add_player("P%d" % (i + 1), "Free Folk", (i + 1) % 6) == null:
+			print("BT no landing for player %d" % (i + 1))
+			quit(1)
+			return
+	var bld := 0
+	for pid in np:
+		var want: int = pop / np + (1 if pid < pop % np else 0)
+		bld += _build_town(s.players[pid].colony, want)
+	var have := 0
+	for p in s.players:
+		have += int(p.colony.population())
+	print("BT setup pop=%d players=%d bld=%d setup_ms=%d day_time=%d" % [have, np, bld, Time.get_ticks_msec() - t0, s.day_time])
+	for i in warm:
+		s.step()
+	if prof:
+		Sim.prof_on = true
+		Colony.prof_on = true
+	var dusk_at: int = Defs.NIGHT_START - Defs.DUSK_CALL
+	var day := PackedInt64Array()
+	var dusk := PackedInt64Array()
+	while s.day_time < Defs.NIGHT_START:
+		var u := Time.get_ticks_usec()
+		s.step()
+		var dt := Time.get_ticks_usec() - u
+		if s.day_time <= dusk_at:
+			day.append(dt)
+		else:
+			dusk.append(dt)
+		_acc()
+	_line("day", day)
+	_line("dusk", dusk)
+	_prof_line("day")
+	# Night: the sleep vote steps TURN_STEPS ticks a turn until dawn (day_time wraps to 0).
+	var night := PackedInt64Array()
+	var turns := PackedInt64Array()
+	var wall := 0.0
+	var k := 0
+	var slow := 0
+	var cur := 0
+	var n_in := 0
+	var start_day: int = s.day
+	while s.day == start_day:
+		var u := Time.get_ticks_usec()
+		s.step()
+		var dt := Time.get_ticks_usec() - u
+		night.append(dt)
+		_acc()
+		cur += dt
+		n_in += 1
+		if n_in == TURN_STEPS or s.day != start_day:
+			turns.append(cur)
+			wall = maxf(wall, k * TURN_US) + cur
+			if cur > TURN_US:
+				slow += 1
+			k += 1
+			cur = 0
+			n_in = 0
+	var tsum := 0
+	for v in turns:
+		tsum += v
+	var ts := turns.duplicate()
+	ts.sort()
+	print("BT night n=%d %s turn_avg_ms=%.2f turn_p95_ms=%.2f turn_max_ms=%.2f sim_ms=%d" % [night.size(), _stats(night),
+		tsum / 1000.0 / maxi(1, turns.size()), ts[int(ts.size() * 0.95)] / 1000.0, ts[ts.size() - 1] / 1000.0, tsum / 1000])
+	print("BT skip wall_s=%.2f floor_s=%.2f slow_turns=%d turns=%d" % [wall / 1e6, k * TURN_US / 1e6, slow, k])
+	_prof_line("night")
+	have = 0
+	for p in s.players:
+		have += int(p.colony.population())
+	print("BT end pop=%d tick=%d hash=%d" % [have, s.tick, s.state_hash()])
+	quit(0)
+
+func _env_int(k: String, d: int) -> int:
+	var v := OS.get_environment(k)
+	return int(v) if v != "" else d
+
+func _acc() -> void:
+	if not prof:
+		return
+	for i in sim_acc.size():
+		sim_acc[i] += Sim.prof[i]
+	for i in col_acc.size():
+		col_acc[i] += Colony.prof[i]
+	prof_n += 1
+
+func _prof_line(tag: String) -> void:
+	if not prof or prof_n == 0:
+		return
+	var out := "BT prof %s n=%d" % [tag, prof_n]
+	for i in SIM_PARTS.size():
+		out += " %s=%.1f" % [SIM_PARTS[i], sim_acc[i] / float(prof_n)]
+	out += " | last_colony:"
+	for i in COL_PARTS.size():
+		out += " %s=%.1f" % [COL_PARTS[i], col_acc[i] / float(prof_n)]
+	print(out)
+	sim_acc.fill(0)
+	col_acc.fill(0)
+	prof_n = 0
+
+func _stats(a: PackedInt64Array) -> String:
+	if a.is_empty():
+		return "avg_us=0 p95_us=0 max_us=0"
+	var sum := 0
+	for v in a:
+		sum += v
+	var b := a.duplicate()
+	b.sort()
+	return "avg_us=%d p95_us=%d max_us=%d" % [sum / a.size(), b[int(b.size() * 0.95)], b[b.size() - 1]]
+
+func _line(tag: String, a: PackedInt64Array) -> void:
+	print("BT %s n=%d %s" % [tag, a.size(), _stats(a)])
+
+## A plain town for `want` colonists around colony c's crate; returns the buildings placed. Fixed scan order (same seed =
+## same town).
+func _build_town(c, want: int) -> int:
+	var plan: Array = []
+	var houses := (want + 5) / 6 + 1
+	var farms := maxi(2, want / 14)
+	for k in ["storage", "storage", "campfire", "campfire"]:
+		plan.append(k)
+	for i in farms:
+		plan.append("farm")
+	for i in maxi(1, want / 40):
+		plan.append_array(["forager", "woodcutter", "storage"])
+	plan.append_array(["quarry", "sawmill", "woodcutter"])
+	for i in houses:
+		plan.append("house")
+	var n := 0
+	for k in plan:
+		if _place(c, k) > 0:
+			n += 1
+	for b in c.buildings:
+		if b.done and int(Defs.bdef(b.kind).get("cap", 0)) > 0:
+			c.set_workers(b.id, int(Defs.bdef(b.kind).cap))
+	# Food and logs to start (a town this big has its stores filled); the rest is earned by the workers.
+	c.stock[Defs.Res.FOOD] += want * 40
+	c.stock[Defs.Res.LOGS] += 400
+	c.stock[Defs.Res.STONE] += 200
+	var short: int = want - int(c.population())
+	if short > 0:
+		c.add_colonists(short)
+	short = want - int(c.population())
+	if short > 0:
+		for off: Vector2i in c._rings(30):
+			if short <= 0:
+				break
+			var p := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
+			if off == Vector2i.ZERO or not c.world.passable(p.x, p.y) or not c.crate_reach(p, 40):
+				continue
+			short -= c._add_colonist_at(p)
+	return n
+
+func _place(c, kind: String) -> int:
+	for off: Vector2i in c._rings(34):
+		if maxi(absi(off.x), absi(off.y)) < 3 or posmod(off.x, 3) != 0 or posmod(off.y, 3) != 0:
+			continue                      # a 3-tile grid: 2x2 buildings keep 1-tile lanes (no walled-in pockets)
+		var x: int = posmod(c.home.x + off.x, Defs.WORLD_W)
+		var y: int = c.home.y + off.y
+		if c.placement_error(kind, x, y) == "":
+			var id: int = c.place(kind, x, y)
+			if id > 0:
+				c.debug_complete(id)
+				return id
+	return 0
