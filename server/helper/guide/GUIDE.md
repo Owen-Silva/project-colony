@@ -256,7 +256,7 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - Warm means inside housing, or within 5 tiles of a finished campfire. Cold only happens at night. A cold colonist moves at 70% speed; after the grace time cold starts to hurt (see Difficulty). Warmth or daylight lets the cold wear off.
 - The hero cannot go inside; he is warm within 2 tiles of a housing building or 5 tiles of a campfire, and moves at 85% when cold.
 - Health: colonists have 100 hp and heal 3 hp/s inside housing, 1 hp/s when warm elsewhere or by day (not in a second they took damage). A downed colonist crawls to housing at 40% speed and gets up at 60 hp.
-- The hero has 100 hp and regenerates 1 hp every 0.5 s after 5 s without damage while not cold. At 0 hp he is knocked out for 5 s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for 6 s. A "Last knocked out" waypoint marks the spot (an Options setting, on by default).
+- The hero has 100 hp and regenerates 1 hp every 0.5 s after 5 s without damage while not cold. At 0 hp he is knocked out for 5 s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for 6 s. A "Last knocked out" waypoint marks the spot (Options, Waypoint row; on by default).
 - Warning: "Night falls in a minute" shows 60 s before the dusk call when there are more colonists than beds and no campfire.
 
 ## Storms, fire and wells

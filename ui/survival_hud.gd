@@ -18,6 +18,7 @@ const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar'
 var clock_bar: Control
 var clock_label: Label
 var weather_label: Label
+var shelter_label: Label   # simp-a 13: "Sheltered n/m" on its own line: red only when below need
 var hp_bar: Control
 var breath_bar: ProgressBar        # swim lane: shown beside the Health bar only while the hero swims or gets its breath back
 var breath_label: Label
@@ -54,6 +55,8 @@ const BANNER_NARROW_W := 70       # art px: the same with a panel open beside it
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
+var _shelter_raw := ""           # the Sheltered line before _fit_card() wraps it
+var _shelter_red := true
 
 ## The full controls list (More > Controls, the card's "More keys", the pause menu, the helper's guide). One control
 ## group a line, at most ~33 characters (the card stays narrower than the gap left of the health bar at 640 art px),
@@ -136,7 +139,11 @@ func _ready() -> void:
 	top.add_child(clock_bar)
 	clock_label = _label(top, 14)
 	weather_label = _label(top, 14)
-	weather_label.add_theme_color_override("font_color", Color(0.66, 0.12, 0.08))   # dark red on the light chip
+	weather_label.add_theme_color_override("font_color", WEATHER_RED)   # dark red on the light chip
+	shelter_label = _label(top, 14)
+	shelter_label.name = "Sheltered"
+	shelter_label.add_theme_color_override("font_color", WEATHER_RED)
+	shelter_label.visible = false
 	coords_label = _label(top, 14)    # lane qol-wp: hidden until Surveying
 	coords_label.name = "Coords"
 	coords_label.modulate = Color(1, 1, 1, 0.8)
@@ -344,6 +351,13 @@ func _layout() -> void:
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)
 
+const WEATHER_RED := Color(0.66, 0.12, 0.08)
+
+## simp-a 13: the Sheltered line is red only when fewer are sheltered than need it (the colonists); at full
+## ("Sheltered 20/20") it takes the clock line's ink. Storm and downed lines stay red.
+static func shelter_short(sheltered: int, pop: int) -> bool:
+	return sheltered < pop
+
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
 	GameTheme.set_font(l, 1 if size < 22 else 2)
@@ -425,6 +439,7 @@ func _fit_card() -> void:
 	if coords_label.visible:
 		cap = maxf(cap, _text_w(coords_label))
 	weather_label.text = _wrap(weather_label, _weather_raw, cap)
+	shelter_label.text = _wrap(shelter_label, _shelter_raw, cap)
 	_card.reset_size()
 
 ## Greedy word wrap of `text` to `width` px in the label's font (existing line breaks kept).
@@ -522,16 +537,26 @@ func refresh(sim) -> void:
 		w = "STORM (%d s): everyone slower%s" % [sim.storm_t / Defs.TICK_RATE, ", hurts outside shelters" if Defs.STORM_DMG[sim.difficulty] > 0 else ""]
 	elif warn >= 0:
 		w = "Storm coming in %d s: colonists will take shelter" % warn
+	var sh := ""
 	if sim.shelter_call() and c.population() > 0:
 		var cap: int = c.shelter_capacity()
-		w += ("\n" if w != "" else "") + "Sheltered %d/%d (shelter places %d)" % [c.sheltered_count(), c.population(), cap]
+		sh = "Sheltered %d/%d (shelter places %d)" % [c.sheltered_count(), c.population(), cap]
 		if cap < c.population():
-			w += ": build shelters or a campfire"
+			sh += ": build shelters or a campfire"
+		var red := shelter_short(c.sheltered_count(), c.population())
+		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
+			_shelter_red = red
+			if red:
+				shelter_label.add_theme_color_override("font_color", WEATHER_RED)
+			else:
+				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
 	if c.downed_count() > 0:
 		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
 	weather_label.visible = w != ""
-	if _weather_raw != w:
+	shelter_label.visible = sh != ""
+	if _weather_raw != w or _shelter_raw != sh:
 		_weather_raw = w
+		_shelter_raw = sh
 		_fit_card()
 	if Contract.hero_down(sim) > 0:
 		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))

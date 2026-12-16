@@ -1,11 +1,12 @@
 extends RefCounted
 ## Lane qol-alerts: done alerts (toast + recorded chime on the UI bus, lane sfx-final), the Options rows (Sounds volume,
-## alert switches, death waypoint) and their settings round-trip.
+## alert switches, the "Last knocked out" waypoint) and their settings round-trip.
 
 const Settings = preload("res://ui/settings.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
 const Chimes = preload("res://game/audio/chimes.gd")
 const Alerts = preload("res://game/alerts.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
 
 func test_chimes_are_recorded(t) -> void:
 	var t0 := Time.get_ticks_usec()
@@ -57,6 +58,12 @@ func test_settings_round_trip(t) -> void:
 	t.check(o.sfx_volume == Settings.SFX_DEFAULT and o.death_waypoint and o.alert_on("trade"), "old cfg defaults")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(st.path))
 
+## simp-a 13: "Sheltered 20/20" is calm ink; red only when below need (storm and downed lines stay red).
+func test_weather_red_only_below_need(t) -> void:
+	t.check(not SurvivalHud.shelter_short(20, 20), "Sheltered 20/20 is red")
+	t.check(SurvivalHud.shelter_short(19, 20), "Sheltered 19/20 is not red")
+	t.check(SurvivalHud.shelter_short(0, 1), "Sheltered 0/1 is not red")
+
 func test_sfx_bus_and_volume(t) -> void:
 	var si := Settings.sfx_bus_index()
 	t.check(si > 0 and AudioServer.get_bus_name(si) == "UI" and AudioServer.get_bus_send(si) == &"Master", "UI bus (alert chimes) -> Master")
@@ -86,6 +93,11 @@ func scene_test_options_rows(t) -> void:
 	t.check(p.alert_checks.size() == 4 and not p.alert_checks["milestone"].button_pressed and p.alert_checks["research"].button_pressed,
 			"alert switches show settings")
 	t.check(p.death_wp_check.button_pressed, "death waypoint shows on")
+	# simp-a 13: one name for it, the waypoint's own ("Last knocked out"); the row only says it is a waypoint
+	var row_l: Label = p.death_wp_check.get_parent().get_child(0)
+	t.check(row_l.text == "Waypoint" and p.death_wp_check.text == "Last knocked out"
+			and p.death_wp_check.tooltip_text.contains("\"Last knocked out\"") and not p.death_wp_check.tooltip_text.contains("Death"),
+			"waypoint row: %s / %s / %s" % [row_l.text, p.death_wp_check.text, p.death_wp_check.tooltip_text])
 	p.sfx_slider.value = 0
 	t.check(st.sfx_volume == 0 and p.sfx_value.text == "Off" and AudioServer.is_bus_mute(Settings.sfx_bus_index()), "sounds 0 = off")
 	p.sfx_slider.value = 45

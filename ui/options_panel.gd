@@ -2,7 +2,7 @@ extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
 ## Rows: Display (v021-simp-title: Windowed / Borderless fullscreen / Fullscreen; F11 flips it), FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume, Sounds (opens the
 ## Sound page: Master, Music and each sound group, a slider + on/off each; lane sfx), Done alerts (one switch per kind),
-## Death waypoint, "Title screen" design picker, Credits (the music credits, folded) + Done. Changes apply and save at once.
+## Waypoint ("Last knocked out"), "Title screen" design picker, Credits (the music credits, folded) + Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
 
@@ -148,9 +148,10 @@ func _ready() -> void:
 	death_wp_check = CheckButton.new()
 	death_wp_check.name = "DeathWaypoint"
 	death_wp_check.text = "Last knocked out"
-	death_wp_check.tooltip_text = "Put a waypoint where your hero was last knocked out"
+	death_wp_check.tooltip_text = "Put a \"Last knocked out\" waypoint where your hero went down"
 	death_wp_check.toggled.connect(_on_death_wp)
-	v.add_child(_row("Death waypoint", death_wp_check))
+	# simp-a 13: one name; the row says what it is, the switch uses the waypoint's own name (sim WP_KO_NAME)
+	v.add_child(_row("Waypoint", death_wp_check))
 
 	design_option = OptionButton.new()
 	design_option.name = "TitleScreen"
