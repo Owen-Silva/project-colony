@@ -120,8 +120,8 @@ static func _day_line(s, d: int) -> String:
 	var e = c.econ
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
-	return "FSECON day=%d %s| u=%s infl=%s treas=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s" % [
-		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), _crew(c), _labour(e),
+	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s" % [
+		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), str(e.gov.tax), str(e.gov.tax_cls), _crew(c), _labour(e),
 		_goods(e), _firms(e), str(fl), _entry(e)]
 
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
