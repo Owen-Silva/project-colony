@@ -568,10 +568,12 @@ func _check(x: int, y: int) -> int:
 	var road_f := 0
 	var trail_f := false
 	var soil := 0
-	for ry in range(-1, _ph + 1):     # LV-CIT: the ring round the plot
-		for rx in range(-1, _pw + 1):
-			var inside_x := rx >= 0 and rx < _pw
-			var inside_y := ry >= 0 and ry < _ph
+	# LV-CIT: the ring stays round the lot (not the plot), so neighbours keep today's pitch; the plot's spare SE strip
+	# (checked above: free ground, no building or road) is part of this ring, and the gap rule keeps it unbuilt.
+	for ry in range(-1, _sh + 1):
+		for rx in range(-1, _sw + 1):
+			var inside_x := rx >= 0 and rx < _sw
+			var inside_y := ry >= 0 and ry < _sh
 			if inside_x and inside_y:
 				continue
 			var tx2 := x + rx
@@ -585,7 +587,7 @@ func _check(x: int, y: int) -> int:
 				if not corner:
 					if ry < 0:
 						ob_n = true
-					elif ry >= _ph:
+					elif ry >= _sh:
 						ob_s = true
 					elif rx < 0:
 						ob_w = true
