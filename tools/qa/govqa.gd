@@ -1525,7 +1525,14 @@ func e_overview() -> void:
 		var raw := int(ind.get(String(pl[2]), 0))
 		var want := ""
 		match k:
-			"treasury", "gdp", "debt": want = EUI.money_short(snap, raw)
+			"treasury", "debt": want = EUI.money_short(snap, raw)
+			"gdp":   # lane fs-econ-4: the sim's gdp_y once a whole economy year closed, else "Not yet" (no 4-day x 3)
+				var gdays := int((snap.get("stats", {}) as Dictionary).get("days", 0))
+				want = EUI.money_short(snap, raw) if gdays >= DE.YEAR_DAYS else pgo.GDP_WAIT_SHORT
+				var gtip := String((p.pc as Control).tooltip_text)
+				check(gtip.contains(pgo.GDP_WAIT) == (gdays < DE.YEAR_DAYS) and (gdays < DE.YEAR_DAYS or gtip.contains(EUI.money(snap, raw))),
+					"econ overview", "GDP hover", "day %d: %s" % [gdays, "says not enough data" if gdays < DE.YEAR_DAYS else "names the sim's GDP"],
+					"'%s'" % _short(gtip))
 			"unemp", "infl", "rate": want = EUI.pct(raw if k != "rate" else int((snap.get("bank", {}) as Dictionary).get("rate_bp", raw)))
 			"pop": want = EUI.num(EUI.people_count(main.econ_screen.source.sim))   # simp-a 6: the top bar's count
 			"wage": want = EUI.money(snap, pgo.avg_wage(snap))

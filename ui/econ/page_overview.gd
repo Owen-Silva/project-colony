@@ -185,10 +185,8 @@ func update(s: Dictionary) -> void:
 	# GDP: growth on the change line
 	var gdp := int(ind.get("gdp_y", 0))
 	var g := int(ind.get("gdp_growth_bp", 0))
-	var closed := int((s.get("stats", {}) as Dictionary).get("days", 1))
-	_fill(s, "gdp", money_short(gdp), ["output"] if closed > 0 else ["after day 1", "pending"], [g, EUI.pct_signed(g) + " yr"] if closed > 0 else [],
-		("GDP %s a year, %s on last year." % [money(gdp), EUI.pct_signed(g)]) if closed > 0
-			else "GDP is counted at the end of each economy day: the first day isn't over yet.")
+	var gt: Array = gdp_card(s)
+	_fill(s, "gdp", String(gt[0]), gt[1], gt[2], String(gt[3]))
 	# Unemployment
 	var u := int(ind.get("u_bp", 0))
 	_fill(s, "unemp", EUI.pct(u), ["%s looking" % EUI.short(out_of_work)], _chg_pts(hist, "u_bp"),
@@ -340,7 +338,7 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	charts.infl.set_data(infl_series, infl_cols, {"zero": true, "fmt": pfmt, "x_label": func(i): return xl.call(i, inf.size())})
 	charts.treasury.set_data([tr], [EconChart.LINE_GREEN], {"fill": true, "zero": true, "fmt": mfmt, "x_label": func(i): return xl.call(i, tr.size())})
 	var ind: Dictionary = s.get("ind", {})
-	chart_vals.gdp.text = money_short(int(ind.get("gdp_y", 0)))
+	chart_vals.gdp.text = money_short(int(ind.get("gdp_y", 0))) if gdp_ready(s) else GDP_WAIT_SHORT
 	chart_vals.unemp.text = EUI.pct(int(ind.get("u_bp", 0)))
 	chart_vals.infl.text = "%s / %s" % [EUI.pct(int(ind.get("infl_bp", 0))), EUI.pct(int((s.get("bank", {}) as Dictionary).get("rate_bp", ind.get("rate_bp", 0))))]
 	chart_vals.treasury.text = money_short(int(ind.get("treasury", 0)))
@@ -473,6 +471,37 @@ static func _days_left(cash: int, bal_y: int) -> int:
 	return maxi(0, cash) * DE.YEAR_DAYS / -bal_y
 
 ## No full economy day closed yet: the budget has no yearly rate (gov.budget.rate_days == 0).
+## Lane fs-econ-4 (Owen 12-16): "GDP a year" is only shown once a whole economy year has closed. The sim's gdp_y is
+## the sum of the last min(days, YEAR_DAYS) days x YEAR_DAYS / that many: in the first days it multiplied a 2-4 day
+## window up to a year (one busy charter day read as a boom). From YEAR_DAYS closed days on it is the plain sum of the
+## last YEAR_DAYS days, so the card shows exactly the sim stat; before that it says so and gives the real total so far.
+const GDP_WAIT := "Not enough data yet"
+const GDP_WAIT_SHORT := "Not yet"    # the plaque's 2x value has room for ~10 letters; the tooltip starts with GDP_WAIT
+
+static func gdp_ready(s: Dictionary) -> bool:
+	return int((s.get("stats", {}) as Dictionary).get("days", 0)) >= DE.YEAR_DAYS
+
+## [value, sub tags, change pill, tooltip head] for the GDP plaque (a static so tests read the same words).
+static func gdp_card(s: Dictionary) -> Array:
+	var ind: Dictionary = s.get("ind", {})
+	var gdp := int(ind.get("gdp_y", 0))
+	var g := int(ind.get("gdp_growth_bp", 0))
+	var closed := int((s.get("stats", {}) as Dictionary).get("days", 0))
+	if closed <= 0:
+		return [GDP_WAIT_SHORT, ["after day 1", "pending"], [],
+			GDP_WAIT + ". GDP is counted at the end of each economy day: the first day isn't over yet."]
+	if closed < DE.YEAR_DAYS:
+		# gdp_y x days / YEAR_DAYS undoes the sim's scaling: the output of the days so far (to the integer rounding)
+		var so_far: int = gdp * closed / DE.YEAR_DAYS
+		return [GDP_WAIT_SHORT, ["%d of %d days" % [closed, DE.YEAR_DAYS], "pending"], [],
+			GDP_WAIT + ". GDP a year needs a full economy year (%d days): %d %s so far, %s of output. A few days scaled up to a year would mislead." % [
+				DE.YEAR_DAYS, closed, "day" if closed == 1 else "days", EUI.money(s, so_far)]]
+	# stats._growth: the last year on the year before, or (in the second year) the last days/2 on the days/2 before
+	var vs := "real output %s on last year" % EUI.pct_signed(g) if closed >= 2 * DE.YEAR_DAYS \
+		else "real output of the last %d days %s on the %d before" % [closed / 2, EUI.pct_signed(g), closed / 2]
+	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")],
+		"GDP %s over the last %d days (a year); %s." % [EUI.money(s, gdp), DE.YEAR_DAYS, vs]]
+
 static func budget_pending(s: Dictionary) -> bool:
 	var b: Dictionary = (s.get("gov", {}) as Dictionary).get("budget", {})
 	return b.has("rate_days") and int(b.rate_days) == 0
