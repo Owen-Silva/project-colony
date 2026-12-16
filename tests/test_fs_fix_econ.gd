@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
+const Automation = preload("res://sim/automation.gd")
 
 const KIND := "barracks"     # 20 logs, 20 stone, 10 planks (run1b s7: "barracks not placed: short: stone 0/20")
 
@@ -72,3 +73,28 @@ func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
 	t.check(b.done, "the public %s gets built (%d steps, stone delivered %d/%d)" % [KIND, steps,
 		int(b.delivered[stone]) if not b.done else int(cost[stone]), int(cost[stone])])
 	print("FSFIX R7 %s built=%s after %d steps" % [KIND, b.done, steps])
+
+## #4 + #5: a firm's building in the signed town reads its firm's state (not "target reached"), and auto-assign leaves
+## its head count to the firm sync.
+func test_fsfix_firm_building_status_and_autoassign(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	var hst = c.cit_host
+	var fb = null
+	for row in e.handover_firms():
+		var b = c.building(int(row[0]))
+		if b != null and b.done and hst.firm_rests(b):
+			fb = b
+			break
+	if fb == null:
+		t.check(false, "the signed town has a resting firm building (handover rows %d)" % e.handover_firms().size())
+		return
+	var st: String = c.building_status(fb)
+	t.check(st.begins_with("firm "), "the firm's %s reads its firm's state ('%s')" % [fb.kind, st])
+	t.check(st != "target reached", "not 'target reached'")
+	var w0 := int(fb.workers)
+	c.auto_assign = true
+	Automation.tick(c)
+	t.check(int(fb.workers) == w0, "auto-assign leaves the firm's %s at %d (now %d)" % [fb.kind, w0, int(fb.workers)])
+	print("FSFIX #4/#5 %s #%d status '%s' workers %d -> %d" % [fb.kind, int(fb.id), st, w0, int(fb.workers)])
