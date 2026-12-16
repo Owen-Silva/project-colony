@@ -46,7 +46,7 @@ const K_FROM_BIG := 1000         # polish-1210: short_num's k style starts here 
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
-const MORE_NOTE := "Bridges, docks, harbours and outposts: in Build mode (key 1). Same buttons there: click places, right-click drops."
+const MORE_NOTE := "Bridges, docks, harbours and outposts are in Build mode (key 1), same buttons."
 const CIT_NOTE := "Everything you place is public. Families build the crest-marked kinds for themselves."
 const CIT_TIP := {
 	"private": "Families build these for themselves: theirs are private, the government can't use them.\nYours would be public: built by the works crew or the hero from public stock.",
@@ -92,7 +92,7 @@ var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when
 var _tech_n := -1                # researched-node count the lock states were computed for (-1 = never)
 var _tip_lock: Label
 var _side: Control               # the stock/pack column (its width is taken off the catalog's)
-var more_note: Label             # lane fs-int (f): under the Pack box: what lives in Build mode only (ports, outposts)
+var more_note: Label             # lane fs-int (f): header line 2: what lives in Build mode only (ports, outposts)
 var _blocks: Array = []          # per category: {"flow": HFlowContainer, "w": Array of tile widths (art px)}
 var _packed_w := -1.0            # catalog width (art px) the block shapes were packed for
 var _packed_k := 0
@@ -156,6 +156,12 @@ func _init() -> void:
 	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Click to place, right-click to drop" + SEP + "1, E or Esc closes", 14)
 	hint.modulate = Color(1, 1, 1, 0.75)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	# Lane fs-int (f): the bridges, the ports (dock, harbour) and the outpost live in Build mode's list only (an 8th
+	# block breaks the unscrolled fit, and so did this note in the side column), so the header's second line says where.
+	more_note = _label(hint_col, MORE_NOTE, 14)
+	more_note.name = "MoreInBuildMode"
+	more_note.add_theme_color_override("font_color", COST_TEXT)
+	more_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cit_note = _label(hint_col, CIT_NOTE, 14)
 	_cit_note.name = "CitNote"
 	_cit_note.add_theme_color_override("font_color", HEADING)
@@ -206,17 +212,6 @@ func _init() -> void:
 	_pack_labels.resize(Defs.RES_COUNT)
 	for r: int in grid_order():
 		_pack_labels[r] = _res_row(pack_grid, goods, r)
-	# Lane fs-int (f): the bridges, the ports (dock, harbour) and the outpost live in Build mode's list only (an 8th
-	# block here breaks the unscrolled fit), so say where they are; same buttons there. Bottom of the side column.
-	var fill := Control.new()
-	fill.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	side.add_child(fill)
-	more_note = _label(side, MORE_NOTE, 14)
-	more_note.name = "MoreInBuildMode"
-	more_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	GameTheme.set_min(more_note, Vector2(280, 0) / 2.0)   # a wrapping label needs a width, or it wraps per word (very tall)
-	more_note.add_theme_color_override("font_color", COST_TEXT)
 
 	var bar_row := CenterContainer.new()
 	_recent_row = bar_row
