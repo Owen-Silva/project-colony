@@ -6,12 +6,15 @@ extends RefCounted
 ##     raise is logged as a TAX_CHANGE caused by the charter.
 ##  5. The state posts cut at the charter day read "lost their job: the town charter", never "a policy change".
 ##  3. The first entry round runs on charter day (entry.charter_round).
+##  4. A handover firm's building outside the food chain rests after the charter: the firm is the one source.
 ##  6. The Overview's "GDP a year" waits for a whole economy year instead of scaling the first days up.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const Ov = preload("res://ui/econ/page_overview.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const Auto = preload("res://sim/automation.gd")
+const Defs = preload("res://sim/defs.gd")
 
 func test_fs4_balanced_start_and_charter_layoffs(t) -> void:
 	var s = PayT._town_signed()
@@ -99,3 +102,48 @@ func test_fs4_entry_on_charter_day(t) -> void:
 		e.hour(s)
 	print("FS4 charter entry day1 born=%d st=%d est_units=%d" % [int(en.born) - born0, int(en._st), want])
 	t.check(int(en._st) == 0, "the charter's founding rounds finish within the first day")
+
+## 4. One source per firm building: after the charter a handover firm's building outside the food chain rests (its
+## people stand at their posts; the economy's firm makes the goods), so nothing it would make reaches the public store
+## from that building. Food-chain firm buildings keep working (the town eats from the public store).
+func test_fs4_firm_buildings_rest(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	for _i in 300:
+		s.step()
+	var rests := 0
+	var works := 0
+	var firm_out := {}
+	var firm_ids := {}
+	for row in e.handover_firms():
+		var b = c.building(int(row[0]))
+		if b == null or not b.done:
+			continue
+		firm_ids[int(b.id)] = true
+		var food: bool = c.cit_host.FIRM_FOOD_KINDS.has(String(b.kind))
+		var r: int = Auto.output_res(c, b)
+		t.check(c.cit_host.firm_rests(b) == (not food), "a %s firm building %s" % [b.kind, "works (food chain)" if food else "rests"])
+		if food:
+			works += 1
+		else:
+			rests += 1
+			t.check(Auto.target_reached(c, b), "a resting %s reads as at its line for its workers" % b.kind)
+			if r >= 0:
+				firm_out[r] = true
+	t.check(rests > 0, "the town hands over at least one firm outside the food chain (%d resting, %d working)" % [rests, works])
+	# goods only resting firm buildings make: production stands still
+	for b in c.buildings:
+		if b.done and not firm_ids.has(int(b.id)):
+			firm_out.erase(Auto.output_res(c, b))
+	var before := {}
+	for r in firm_out:
+		before[r] = int(c.produced[r])
+	for _i in 1500:
+		s.step()
+	for r in firm_out:
+		t.check(int(c.produced[r]) == int(before[r]), "nobody makes %s at a resting firm building (%d -> %d)" % [Defs.RES_NAMES[r], int(before[r]), int(c.produced[r])])
+	print("FS4 firm buildings: %d resting, %d food chain working, firm-only goods %s" % [rests, works, firm_out.keys()])

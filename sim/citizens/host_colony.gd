@@ -96,6 +96,8 @@ var _fs_owner := PackedInt64Array()
 var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_kind: Array = []
+var _fs_set := {}                  # lane fs-econ-4 #4: the handover firms' building ids (derived from _fs_bid, never saved)
+var _fr_tick := -1                 # lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
 #  think: room_for, reach, cands; full check: total, enclosed, cut_off, gather, field, colony part]. The probe slots
@@ -472,12 +474,14 @@ func _firm_rows(e) -> void:
 	_fs_need.clear()
 	_fs_want.clear()
 	_fs_kind.clear()
+	_fs_set.clear()
 	var scale := ECON_SCALE
 	for row in e.handover_firms():
 		var w := 0
 		for k in DE.WORK_CLS:
 			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
 		_fs_bid.append(int(row[0]))
+		_fs_set[int(row[0])] = true
 		_fs_owner.append(int(row[2]))
 		_fs_need.append((w + scale - 1) / scale)
 		_fs_want.append(0)
@@ -655,7 +659,7 @@ func _staff_step(tick: int) -> void:
 	if cit.idle_mode & 16:
 		# Lane cit-idle2: a public camp or workshop at its stock line gives back one unpinned hand a step.
 		for b in col.buildings:
-			if b.done and int(b.workers) > _pinned_at(int(b.id)) and pub_stocked(b):
+			if b.done and int(b.workers) > _pinned_at(int(b.id)) and _pub_line(b, 4):
 				col.set_workers(int(b.id), int(b.workers) - 1)
 	var free := 0
 	for aid in cit.crew_ids():
@@ -1402,7 +1406,38 @@ func _site_need(own: int, r: int) -> int:
 ## public store holds PUB_KEEP of its good past what the open public sites still need. Food is never capped (it is the
 ## crew's pay); a building Owen staffed by hand (held) keeps his count. part 4 = the stop line; part 3 = 3/4 of it,
 ## the line under which the staffing pass hires again (hysteresis, so a camp near the line never churns its crew).
+##
+## Lane fs-econ-4 #4: a firm's building in a chartered town also counts as stocked (firm_rests), so its workers stand
+## at their posts (Industry.worker_pre: Automation.target_reached) instead of making goods into the public store.
 func pub_stocked(b: Dictionary, part: int = 4) -> bool:
+	return firm_rests(b) or _pub_line(b, part)
+
+## Kinds whose goods the town physically eats after the charter (every meal comes out of the public store, and wheat
+## and flour are bread's inputs), so their firm buildings keep working (lane fs-econ-4 #4).
+const FIRM_FOOD_KINDS := ["farm", "forager", "ranch", "mill", "bakery"]
+
+## Lane fs-econ-4 #4 (fs_econ seeds 31/23/11/7: after the charter every handover firm's building kept its workers
+## gathering, milling and crafting into the public store while the economy also counted the same firm's output, so
+## each good was made twice): once the town signs, the economy's firm is the one source of a firm building's output.
+## Its people (kept at the firm's head count by _firm_sync) stand at their posts: no input is drawn from the public
+## store and nothing is made into it. The food chain is the exception (FIRM_FOOD_KINDS): the town eats from the
+## public store. The firm building ids come from the _firm_sync cache, checked against the economy at most once per
+## sim tick (the same check _firm_sync makes, so a loaded game and a running one read the same set).
+func firm_rests(b: Dictionary) -> bool:
+	if not cit.chartered:
+		return false
+	var e = c.econ
+	if e == null or e.cit_hand.is_empty() or not e.chartered():
+		return false
+	var t := int(sim.tick)
+	if _fr_tick != t:
+		_fr_tick = t
+		if not is_same(e, _fs_econ) or not e.handover_same(_fs_snap):
+			_firm_rows(e)
+	return _fs_set.has(int(b.id)) and not FIRM_FOOD_KINDS.has(String(b.kind))
+
+## The public line (lane cit-idle2), without the firm rule.
+func _pub_line(b: Dictionary, part: int) -> bool:
 	if (cit.idle_mode & 16) == 0 or int(b.get("own", 0)) != 0 or held.has(int(b.id)):
 		return false
 	var r: int = Automation.output_res(c, b)
