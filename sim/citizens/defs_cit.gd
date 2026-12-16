@@ -7,6 +7,23 @@ const LC = preload("res://sim/civs/life_constants.gd")
 
 const BP := 10000
 const RES := Defs.RES_COUNT
+## v0.2.4 LV-B: the goods the families' market day clears (one good per tick per pass, barter.step). The five level
+## goods (bricks .. space alloy) wait for lane LV-C, so a market day takes exactly as many ticks as in v0.2.3.
+const MARKET_RES := Defs.RES_COUNT_V023
+
+## v0.2.4 LV-B: a flat rows * RES save array written before the level goods (rows * 22) moved onto the 27 stride, each
+## row padded with zeros for the new goods. Arrays of any other size come back unchanged.
+static func restride(a: Array, rows: int) -> Array:
+	var old: int = Defs.RES_COUNT_V023
+	if rows <= 0 or RES == old or a.size() != rows * old:
+		return a
+	var out: Array = []
+	out.resize(rows * RES)
+	out.fill(0)
+	for i in rows:
+		for r in old:
+			out[i * RES + r] = a[i * old + r]
+	return out
 
 # --- Needs (plan 1.3) ---------------------------------------------------------------------------------------
 enum Tier { FOOD, SHELTER, WARMTH, TOOLS, COMFORT, WANTS }
@@ -25,11 +42,13 @@ const WANTED_BED_VP_DAY: int = NEED_VP_DAY[Tier.FOOD] + NEED_VP_DAY[Tier.SHELTER
 	+ NEED_VP_DAY[Tier.TOOLS] + NEED_VP_DAY[Tier.COMFORT] + NEED_VP_DAY[Tier.WANTS]
 ## Value points per unit at base (== Trade.CENTS, so caravans and the market day agree; a test pins it).
 const BASE_VP := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300,
-	40, 120, 60, 90, 80, 160, 600]   # v0.2.1 L3: saltpeter, steel, oil, fuel, gunpowder, explosive, engine
+	40, 120, 60, 90, 80, 160, 600,   # v0.2.1 L3: saltpeter, steel, oil, fuel, gunpowder, explosive, engine
+	45, 55, 110, 500, 700]           # v0.2.4 LV-B: bricks, concrete, glass, electronics, space alloy
 ## The tier a good serves (-1 = none: trade value only). Building materials serve shelter (through projects).
 const GOOD_TIER := [Tier.SHELTER, Tier.SHELTER, Tier.FOOD, Tier.SHELTER, -1, -1, Tier.FOOD, -1, Tier.COMFORT,
 	Tier.FOOD, Tier.SHELTER, -1, -1, -1, Tier.TOOLS,
-	-1, -1, -1, -1, -1, -1, -1]   # v0.2.1 L3 goods: trade value only
+	-1, -1, -1, -1, -1, -1, -1,   # v0.2.1 L3 goods: trade value only
+	Tier.SHELTER, Tier.SHELTER, Tier.SHELTER, -1, -1]   # v0.2.4 LV-B: brick, concrete, glass build homes; the rest trade only
 const SURPLUS_BP := 3000            # a good held beyond its keep target is worth 30 % (what it fetches at market)
 ## TUNING (cit0): a spare good (no need, no project lacks it) is worth SURPLUS_BP only until the family holds this
 ## many (about what one market day takes off its hands); beyond it nothing, so idle hands rest instead of filling the

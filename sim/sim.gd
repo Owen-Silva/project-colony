@@ -35,6 +35,7 @@ const Letters = preload("res://sim/letters.gd")   # lane letters: letters and co
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B: building upgrades (upgrade / upgrade_cancel)
 ## v0.2.3 transport: hero_guard while the hero rides a vessel (set by the hero_board sim event, cleared by hero_land).
 ## The hero block (move, gather, attack, the guard countdown) is skipped at or above it, and hurt_hero / creatures
 ## already ignore a guarded hero, so riding costs no per-tick lookup. A respawn guard never reaches it.
@@ -1094,6 +1095,27 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				event("Can't upgrade that bridge: %s." % ue, _acting)
 			elif colony.sandbox and colony.instant_build:
 				colony.debug_complete(int(cmd.get("id", 0)))
+		"upgrade":   # v0.2.4 LV-B (building-levels 3.2): the government raises one of its buildings a level
+			# Online, lockstep stamps "by" with the sender's pid, so it never names a payer here: a player's upgrade is
+			# always the government's (households start their own from the citizens sim, never by command).
+			var uc: Dictionary = cmd.duplicate()
+			uc["by"] = 0
+			var lvu: String = Levels.apply_upgrade(colony, uc)
+			if lvu != "":
+				event("Can't upgrade that: %s." % lvu, _acting)
+		"upgrade_cancel":   # v0.2.4 LV-B (building-levels 3.6): stop it; every delivered good goes back to storage
+			var cub = colony.building(int(cmd.get("id", 0)))
+			var cue := ""
+			if cub == null:
+				cue = "no such building"
+			elif not cub.has("up"):
+				cue = "it isn't being upgraded"
+			elif int(cub.get("up_by", 0)) != 0:
+				cue = "a family is paying for that one"
+			if cue != "":
+				event("Can't cancel that upgrade: %s." % cue, _acting)
+			else:
+				Levels.cancel_upgrade(colony, cub)
 		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
 		"road_remove":

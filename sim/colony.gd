@@ -31,6 +31,7 @@ const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered T
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -156,7 +157,12 @@ var fx: Array = []
 var ground = Hauling.new()        # lane hauling: piles on the ground (saved by Sim as the optional "ground" key)
 # Lane sandbox (sim/sandbox.gd): a sandbox world never runs out (Sim tops stock up, capacity is unlimited) and sites
 # finish at once while instant_build is on. Saved as the optional key "sandbox" (absent = a survival world).
-var sandbox := false
+# v0.2.4 LV-B: the setter mirrors it into tech.sandbox (every research stage open in a sandbox world).
+var sandbox := false:
+	set(v):
+		sandbox = v
+		if tech != null:
+			tech.sandbox = v
 var instant_build := true
 # Stage 4 economy facade (ECON_CONTRACT 10): null until the town is chartered (survival play pays one null check a
 # tick); saved as the optional key "econ" only once chartered, so unchartered saves and hashes are unchanged.
@@ -167,6 +173,8 @@ var econ = null:
 		econ = v
 		if v != null and v.has_method("bind"):
 			v.bind(self)
+		if tech != null:   # v0.2.4 LV-B: a signed charter opens research stage 4 (tech.chartered; from_dict refreshes it)
+			tech.chartered = v != null and v.has_method("chartered") and v.chartered()
 # Citizens phase 1 (lane cit1, CITIZENS_CONTRACT 7): the facade (sim/citizens/citizens.gd) and its host
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
@@ -192,6 +200,7 @@ var _op_n := -1                  # v0.2.3 outposts (lane out-colony; derived, ne
 var _opc := {}                   # v0.2.3 outposts (lane out-colony; derived): building id -> bid of the claim's outpost (0 = home)
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
+var _upg: Array = []              # v0.2.4 LV-B (derived from the saved "up" keys): ids of upgrading buildings, sorted
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
 ## perf5: the building changes the memo above has not checked yet live in the world's change log (MP-CORE: moved to
@@ -233,6 +242,7 @@ func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	if p_world != null:
 		_dk = p_world.decks
 	rng = p_rng
+	tech.levels_switch_on()      # v0.2.4 LV-B: building levels are part of the game (their research rows show)
 	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
 
@@ -392,6 +402,10 @@ func building(id: int):
 static func def(kind: String) -> Dictionary:
 	return Defs.bdef(kind)
 
+## v0.2.4 LV-B2: a road tile under a growing lot comes up, refunded (Levels._grow; Levels can't preload Industry).
+func unroad(x: int, y: int) -> void:
+	Industry._unroad(self, x, y)
+
 func footprint(b: Dictionary) -> Array:
 	var out: Array = []
 	for oy in b.h:
@@ -419,6 +433,11 @@ func capacity() -> int:
 	var crate_x := maxi(0, int(cit_host.crate_store) - _store_of("crate")) if on else 0
 	for b in buildings:
 		if b.done:
+			if b.has("lv"):   # LV-B2: a storage level's own store + Big storage (homes keep their kind's pantry)
+				c += int(Levels.row(b).get("store", 0)) + Industry.store_bonus(self, b)
+				if on:
+					c += int(DefsCit.PANTRY.get(b.kind, 0))
+				continue
 			c += _store_of(b.kind)
 			if b.kind == "warehouse":   # the only kind Industry.store_bonus adds to (the same for each)
 				wh = b
@@ -514,7 +533,7 @@ func housing_capacity() -> int:
 	var n := 0
 	for b in buildings:
 		if b.done:
-			n += int(def(b.kind).get("beds", 0))
+			n += int(Levels.row(b).get("beds", 0))   # LV-B2: a home's beds at its level
 	return n
 
 static func is_housing_kind(kind: String) -> bool:
@@ -1649,6 +1668,8 @@ func deconstruct(id: int) -> String:
 	var store := int(def(b.kind).get("store", 0))
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
+	if b.has("up"):
+		Levels.cancel_upgrade(self, b)   # v0.2.4 LV-B: the step's goods go back first, then the old lot comes down
 	_release_all_for(id)
 	var back := Defs.zeros()
 	var cost: Array = Defs.cost_of(b)
@@ -1671,7 +1692,7 @@ func set_workers(id: int, n: int) -> void:
 	var b = building(id)
 	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0):
 		return                   # citizens: a family's building is staffed by the family
-	var want := clampi(n, 0, int(def(b.kind).cap))
+	var want := clampi(n, 0, int(Levels.row(b).cap))   # LV-B2: a level's workers
 	while b.workers < want:
 		var pick = null
 		for a in agents:
@@ -1748,6 +1769,7 @@ func _remove_building(b: Dictionary) -> void:
 			a.inside = false
 	buildings.erase(b)
 	_by_id.erase(b.id)
+	_upg.erase(int(b.id))      # v0.2.4 LV-B: burned or pulled down mid-upgrade (its step goods are gone with it)
 	if b.kind == Outp.KIND:
 		Outp.on_removed(self, b)   # v0.2.3 outposts: the claim goes (its store's goods are lost)
 		CrewSail.on_outpost_gone(self, b)   # rc-review-sail 2: crews bound for / on its island get home
@@ -2087,7 +2109,7 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
 		return
 	var on_ground: int = ground.owned_free(b.id) if ground.by_owner.has(b.id) else 0   # lane hauling
-	if _avail_out_total(b) + on_ground >= Defs.OUTPUT_CAP:
+	if _avail_out_total(b) + on_ground >= Levels.out_cap(b):
 		if not _haul_out(a, b, 1):
 			var gk: int = ground.find_haul(self, a, b.id) if on_ground > 0 else -1   # carry our own piles in
 			if gk < 0 or not ground.start_haul(self, a, gk):
@@ -2106,9 +2128,10 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
 	elif d.has("recipe"):
-		var rc: Dictionary = d.recipe
+		var rd := Levels.row(b)   # LV-B2: a recipe building (sawmill, mill, bakery, weaver) takes a level's batch too
+		var rc: Dictionary = rd.recipe
 		var r_in: int = rc["in"]
-		if b.inp[r_in] >= int(rc.in_n):
+		if b.inp[r_in] >= int(rc.in_n) * Levels.batch_of(rd):
 			a.task = {"k": "mill", "s": "go", "b": b.id}
 		elif b.inp_inc[r_in] > 0:
 			a.wait = 30
@@ -2155,6 +2178,9 @@ func _think_idle(a: Dictionary) -> void:
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
 			return
+	# v0.2.4 LV-B: upgrade steps (supply, then build) after the open sites; one empty check when none.
+	if not _upg.is_empty() and Levels.think_upgrade(self, a, cit_on):
+		return
 	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
 	if Automation.idle_first(self, a):
 		return
@@ -2590,7 +2616,7 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 		if best_r < 0 or (is_food(r) and not is_food(best_r)) or (is_food(r) == is_food(best_r) and n > best_n):
 			best_r = r
 			best_n = n
-	var n := mini(Defs.CARRY_MAX, best_n)
+	var n := mini(Levels.trip(b), best_n)   # LV-B2: x the building's LOAD
 	if best_r < 0 or n < min_n:
 		return false
 	b.out_res[best_r] += n
@@ -2613,7 +2639,7 @@ func _haul_out_op(a: Dictionary, b: Dictionary, op: int, min_n: int) -> bool:
 		if best_r < 0 or (is_food(r) and not is_food(best_r)) or (is_food(r) == is_food(best_r) and n > best_n):
 			best_r = r
 			best_n = n
-	var n := mini(Defs.CARRY_MAX, best_n)
+	var n := mini(Levels.trip(b), best_n)
 	if best_r < 0 or n < min_n:
 		return false
 	b.out_res[best_r] += n
@@ -2626,7 +2652,7 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	var avail: int = stock[r] - stock_reserved[r]
 	if cit_host != null:
 		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
-	var n := mini(Defs.CARRY_MAX, mini(space, avail))
+	var n := mini(Levels.trip(b), mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
 		return false
 	stock_reserved[r] += n
@@ -3176,7 +3202,7 @@ func building_status(b: Dictionary) -> String:
 	if s3 != "":
 		return s3
 	var d := def(b.kind)
-	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
+	if _avail_out_total(b) >= Levels.out_cap(b):
 		var room := false
 		for r in Defs.RES_COUNT:
 			if b.out[r] - b.out_res[r] > 0 and room_for(r) > 0:
@@ -3230,20 +3256,24 @@ func _arrive(a: Dictionary) -> void:
 				_end(a)
 		"build":
 			var b = building(t.b)
-			if b == null or b.done:
+			if b == null or (not b.has("up") if t.has("up") else b.done):   # LV-B: an upgrade step builds on a done building
 				_end(a)
 				return
 			t.w = true
 			a.work = BUILD_SHIFT * 100
 		"mill":
 			var b = building(t.b)
-			var rc: Dictionary = def(b.kind).get("recipe", {}) if b != null else {}
-			if rc.is_empty() or b.inp[rc["in"]] < int(rc.in_n):
+			var rd: Dictionary = Levels.row(b) if b != null else {}
+			var rc: Dictionary = rd.get("recipe", {})
+			var bt := Levels.batch_of(rd)   # LV-B2: inputs and outputs x BATCH, the work / SPEED (doc 2.1), as in crafts
+			if rc.is_empty() or b.inp[rc["in"]] < int(rc.in_n) * bt:
 				_end(a)
 				return
-			b.inp[rc["in"]] -= int(rc.in_n)
+			b.inp[rc["in"]] -= int(rc.in_n) * bt
 			t.w = true
-			a.work = int(rc.ticks) * 100
+			if bt > 1:
+				t.bt = bt   # the batch this cycle took, so a finish or release after an upgrade matches what went in
+			a.work = int(rc.ticks) * 10000 / Levels.speed_of(rd)   # = ticks x 100 at speed 100 (L1 and every pre-levels row)
 		"tend":
 			if building(t.b) == null:
 				_end(a)
@@ -3313,7 +3343,7 @@ func _refuge(a: Dictionary):
 			if not b.done:
 				continue
 			if pass_i == 0:
-				var beds := int(def(b.kind).get("beds", 0))
+				var beds := int(Levels.row(b).get("beds", 0))
 				if beds == 0 or _slots_used(b.id) >= beds or (cit_host != null and not cit_host.may_sleep(a, b)):
 					continue
 			elif b.kind != "campfire":
@@ -3338,14 +3368,19 @@ func _work(a: Dictionary) -> void:
 	if cit_jobs: prod = cit_host.work_jobs(a, t, prod)   # citizens v0.2.1 jobs (lane v021-J2): worked ticks, skill, lead engineer
 	if t.k == "build":
 		var b = building(t.b)
-		if b == null or b.done:
+		if t.has("up"):                  # v0.2.4 LV-B: an upgrade step (false: finished, cancelled or burning)
+			if not Levels.work_upgrade(self, b, prod):
+				_end(a)
+				return
+		elif b == null or b.done:
 			_end(a)
 			return
-		b.progress += prod
-		if b.progress >= Defs.build_of(b) * 100:
-			complete(b)
-			_end(a)
-			return
+		else:
+			b.progress += prod
+			if b.progress >= Defs.build_of(b) * 100:
+				complete(b)
+				_end(a)
+				return
 	a.work -= prod
 	if a.work > 0:
 		return
@@ -3419,9 +3454,10 @@ func _work(a: Dictionary) -> void:
 		"mill":
 			var b = building(t.b)
 			if b != null:
-				var rc: Dictionary = def(b.kind).recipe
-				b.out[rc.out] += int(rc.out_n)
-				produced[rc.out] += int(rc.out_n)
+				var rc: Dictionary = def(b.kind).recipe   # (a level never changes a recipe, only its batch: t.bt)
+				var mn := int(rc.out_n) * int(t.get("bt", 1))
+				b.out[rc.out] += mn
+				produced[rc.out] += mn
 			_end(a)
 		"tend":
 			var b = building(t.b)
@@ -3579,6 +3615,13 @@ func _deliver(a: Dictionary) -> void:
 		put = tr.buffer_add(port_host, int(t.port), r, put) if tr != null else 0
 	elif t.has("ost"):   # v0.2.3 outposts (lane out-colony): into the outpost's store (what does not fit stays in hand)
 		put = Outp.store_add(self, int(t.ost), r, put)
+	elif t.has("up"):    # v0.2.4 LV-B: an upgrade step's goods (gone: the release already put them back)
+		var ub = building(t.to)
+		if ub == null or not ub.has("up"):
+			_end(a)
+			return
+		ub.up_dl[r] += put
+		ub.up_inc[r] -= t.n
 	elif t.to == 0:
 		stock[r] += put
 		storage_incoming -= t.n
@@ -3603,6 +3646,11 @@ func _deliver(a: Dictionary) -> void:
 
 func _unreserve_dest(t: Dictionary, n: int) -> void:
 	if t.has("port") or t.has("ost"):   # v0.2.3 transport / outposts: an outpost buffer or store holds no reservation
+		return
+	if t.has("up"):                     # v0.2.4 LV-B: an upgrade step's goods on the way
+		var ub = building(t.to)
+		if ub != null and ub.has("up"):
+			ub.up_inc[t.r] -= n
 		return
 	if t.to == 0:
 		storage_incoming -= n
@@ -3643,7 +3691,7 @@ func _release(a: Dictionary) -> void:
 					var b = building(t.b)
 					if b != null:
 						var rc: Dictionary = def(b.kind).recipe
-						b.inp[rc["in"]] += int(rc.in_n)
+						b.inp[rc["in"]] += int(rc.in_n) * int(t.get("bt", 1))   # LV-B2: the batch it took
 			"tend":
 				var b = building(t.b)
 				if b != null:
@@ -4019,6 +4067,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	meal_credit = int(d.get("meal_credit", 0))
 	# v5 (stage 3): older saves start with nothing researched, no roads, nothing mined.
 	tech = Tech.new()
+	tech.levels_switch_on()             # v0.2.4 LV-B: before from_dict, so saved LEVELS_NODES research loads
 	tech.from_dict(d.tech if typeof(d.get("tech")) == TYPE_DICTIONARY else {})
 	roads.clear()
 	for k in d.get("roads", []):
@@ -4033,13 +4082,20 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	if typeof(d0.get("econ")) == TYPE_DICTIONARY:
 		econ = Econ.new()
 		econ.from_dict(d0["econ"])
+	tech.chartered = econ != null and econ.chartered()           # v0.2.4 LV-B: the setter ran before from_dict
+	_upg.clear()                                                 # v0.2.4 LV-B: upgrading buildings (ids ascending)
 	for a in agents:
 		a.merge(_agent_v3(), false)     # v2 saves: colonists come back healthy and outside
 	for b in buildings:                 # v3 saves: 4-long resource arrays -> RES_COUNT
 		for f in ["delivered", "incoming", "out", "out_res", "inp", "inp_inc"]:
 			b[f] = _pad(b[f])
+		if b.has("up"):                 # v0.2.4 LV-B: an upgrade mid-step
+			b.up_dl = _pad(b.up_dl)
+			b.up_inc = _pad(b.up_inc)
+			_upg.append(int(b.id))
 		if b.kind == "ranch":
 			b.merge(_ranch_fields(), false)
+	_upg.sort()
 	_beds_tick = -1
 	_reach_memo.clear()
 	if keep_blocked:
@@ -4100,7 +4156,7 @@ func econ_charter_input() -> Dictionary:
 			spare += 1
 	for b in buildings:
 		var w := int(b.workers) * ECON_SCALE
-		var cap := int(def(b.kind).get("cap", 0)) * ECON_SCALE
+		var cap := int(Levels.row(b).get("cap", 0)) * ECON_SCALE
 		if b.kind == "crate":
 			w += spare * ECON_SCALE
 			cap += spare * ECON_SCALE

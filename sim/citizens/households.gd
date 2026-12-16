@@ -217,8 +217,8 @@ func from_save(d: Dictionary) -> void:
 	alive = PackedByteArray(_ints(d.get("alive", []), n))
 	crest = PackedInt32Array(_ints(d.get("crest", []), n))
 	home = PackedInt32Array(_ints(d.get("home", []), n))
-	claims = PackedInt64Array(_ints(d.get("claims", []), n * RES))
-	carry = PackedInt64Array(_ints(d.get("carry", []), n * RES))
+	claims = PackedInt64Array(_ints(DC.restride(d.get("claims", []), n), n * RES))   # v0.2.4 LV-B: v0.2.3 = n * 22
+	carry = PackedInt64Array(_ints(DC.restride(d.get("carry", []), n), n * RES))
 	sat = PackedInt32Array(_ints(d.get("sat", []), n * TIERS))
 	plan_state = PackedInt32Array(_ints(d.get("plan_state", []), n))
 	plan_site = PackedInt32Array(_ints(d.get("plan_site", []), n))

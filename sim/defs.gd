@@ -54,17 +54,21 @@ const PASSABLE := [true, true, true, true, false, false, false, true, true,
 ## Every per-resource Array in the sim (stock, costs, building buffers) is RES_COUNT long, in
 ## this order. Stage 2 added WHEAT..CUT_STONE (saves v4 pad older 4-long arrays).
 enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS,
-	SALTPETER, STEEL, OIL, FUEL, GUNPOWDER, EXPLOSIVE, ENGINE }   # v0.2.1 (army-modern 3.3): 15-21 appended, ordinary materials
-const RES_COUNT := 22
+	SALTPETER, STEEL, OIL, FUEL, GUNPOWDER, EXPLOSIVE, ENGINE,   # v0.2.1 (army-modern 3.3): 15-21 appended, ordinary materials
+	BRICKS, CONCRETE, GLASS, ELECTRONICS, ALLOY }   # v0.2.4 LV-A (building-levels 2.8): 22-26, live since LV-B
+const RES_COUNT := 27               # v0.2.4 LV-B: the five level goods are live (22 before)
+## The goods before building levels (v0.2.3 saves hold RES_COUNT_V023-long arrays; loads pad them). The families' market
+## day (citizens barter) clears only these until lane LV-C prices the level goods for them.
+const RES_COUNT_V023 := 22
 const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone", "coal", "iron ore", "iron", "parts",
-	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine"]
+	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine", "bricks", "concrete", "glass", "electronics", "space alloy"]
 ## Machine ids (no spaces): the hero pack's keys, the catalog's cost keys, command/cheat "res" args.
 ## Defs.res_index() also accepts the display name or the index.
 const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts",
-	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine"]
+	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine", "bricks", "concrete", "glass", "electronics", "alloy"]
 ## Meals one unit feeds (0 = not food). Colonists eat plain food first, so the better food
 ## (bread, meat: more meals per unit, i.e. per storage slot) keeps.
-const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const FOOD_EAT_ORDER := [Res.FOOD, Res.MEAT, Res.BREAD]
 
 ## What gathering a tile gives and what it turns into. terrain -> [res, amount, becomes, work ticks]
@@ -92,7 +96,14 @@ const HUNGER_STEP := [8, 15, 25]
 const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
 const START_COLONISTS := 5
-const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
+const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
+## v0.2.4 LV-A (building-levels 2.8): the building-level materials. Steel (Res.STEEL, v0.2.1) is reused, so five are new:
+## bricks, concrete, glass, electronics and space alloy at Res 22-26. Live since lane LV-B: RES_COUNT == RES_COUNT_LV,
+## RES_NAMES / RES_IDS are these lists and every per-good table (costs, MEAL_VALUE, START_STOCK, Trade, DefsCit,
+## Hauling.WEIGHT) has 27 entries. Saves written before (22-long arrays) load with the new goods at 0.
+const RES_COUNT_LV := 27
+const RES_NAMES_LV := RES_NAMES
+const RES_IDS_LV := RES_IDS
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 ## v0.2.3 outposts (sim/outposts.gd, research/outposts-design.md): the claim is the circle dx*dx+dy*dy <= R*R round
 ## the outpost's centre (Owen 12-14: a third of the home square, ~5,525 tiles). OUTPOST_MAX at unlock (Boatbuilding),
@@ -404,39 +415,39 @@ const STOKE_TICKS := 60                 # a stoker feeds 1 coal = GEN_FUEL_PER_C
 const GEN_FUEL_PER_COAL := 45
 const GEN_FUEL_MAX := 180               # stokers stop at this many seconds of fuel
 const BUILDINGS_S3 := {
-	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
 		"tech": "", "wood": true,
 		"craft": {"ins": [[Res.PLANKS, 2]], "opt": [[Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "out_n_plain": RESEARCH_PER_CYCLE_PLANKS, "ticks": RESEARCH_TICKS},
 		"cat": "Industry", "desc": "Workers turn planks and cloth into research points for the current project."},
-	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
+	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
 		"tech": "mining", "wood": true, "deposit": true,
 		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": MINE_TICKS},
 		"cat": "Industry", "desc": "Place on an iron or coal deposit. Workers dig ore or coal until the deposit runs out."},
-	"smelter":        {"name": "Smelter", "size": Vector2i(2, 2), "cost": [6, 20, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 420,
+	"smelter":        {"name": "Smelter", "size": Vector2i(2, 2), "cost": [6, 20, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 420,
 		"tech": "smelting", "wood": false,
 		"craft": {"ins": [[Res.IRON_ORE, 1], [Res.COAL, 1]], "out": Res.IRON, "out_n": 1, "ticks": SMELT_TICKS},
 		"cat": "Industry", "desc": "Smelts iron ore with coal into iron."},
-	"machine_shop":   {"name": "Machine shop", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
+	"machine_shop":   {"name": "Machine shop", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "machining", "wood": false, "power_use": 6, "wears": true,
 		"craft": {"ins": [[Res.IRON, 2]], "out": Res.PARTS, "out_n": 1, "ticks": MACHINE_TICKS},
 		"cat": "Industry", "desc": "Makes parts from iron. Needs power."},
-	"coal_generator": {"name": "Coal generator", "size": Vector2i(2, 2), "cost": [0, 15, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 1, "build": 420,
+	"coal_generator": {"name": "Coal generator", "size": Vector2i(2, 2), "cost": [0, 15, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 1, "build": 420,
 		"tech": "power", "wood": false, "power_gen": 10, "wears": true,
 		"craft": {"ins": [[Res.COAL, 1]], "out": "fuel", "out_n": GEN_FUEL_PER_COAL, "ticks": STOKE_TICKS},
 		"cat": "Power", "desc": "A stoker burns coal for 10 power. Connect it with power poles."},
-	"wind_turbine":   {"name": "Wind turbine", "size": Vector2i(1, 1), "cost": [0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 300,
+	"wind_turbine":   {"name": "Wind turbine", "size": Vector2i(1, 1), "cost": [0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 300,
 		"tech": "wind_power", "wood": false, "power_gen": 4, "wears": true,
 		"cat": "Power", "desc": "Free power that rises and falls with the wind; doubled in storms."},
-	"power_pole":     {"name": "Power pole", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 60,
+	"power_pole":     {"name": "Power pole", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 60,
 		"tech": "power", "wood": true, "pole": true,
 		"cat": "Power", "desc": "Carries power between poles in range and to nearby generators and machines."},
-	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
-		"tech": "fire_safety", "wood": false, "well": true, "radius": 12,
+	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
+		"tech": "fire_safety", "wood": false, "well": true, "svc": 12, "radius": 12,
 		"cat": "Survival", "desc": "Colonists fighting a fire nearby put it out much faster."},
 	# lane charter (stage 4 gate, DESIGN "Stage 4 scope: Economy" L1b): public works, one per colony (`unique`). Its panel
 	# signs the town charter (econ_charter); the sim refuses that command without a finished Town Hall (Sandbox.econ_command).
-	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 1800,
-		"tech": "civics", "wood": false, "unique": true,
+	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 1800,
+		"tech": "civics", "wood": false, "unique": true, "svc": 24,
 		"cat": "Housing", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
 }
 const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well",
@@ -519,7 +530,14 @@ static var _tr_rows = null
 
 static func transport_rows() -> Dictionary:
 	if _tr_rows == null:
-		_tr_rows = load("res://sim/transport/defs_transport.gd").BUILDINGS_TRANSPORT
+		# v0.2.4 LV-B: defs_transport.gd keeps its RES_COUNT_V023-long cost rows; the copy is padded to RES_COUNT
+		# like BUILDINGS (_static_init) so every bdef(kind).cost has one entry per good.
+		var rows: Dictionary = load("res://sim/transport/defs_transport.gd").BUILDINGS_TRANSPORT.duplicate(true)
+		for kind in rows:
+			var c: Array = rows[kind].cost
+			while c.size() < RES_COUNT:
+				c.append(0)
+		_tr_rows = rows
 	return _tr_rows
 
 static func is_transport_kind(kind: String) -> bool:
@@ -571,37 +589,37 @@ static func _static_init() -> void:
 # (the spike trap lives in sim/army/defences.gd). "build" ticks are provisional (no construction site yet).
 # cost order: LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS
 const BUILDINGS_ARMY := {
-	"palisade":   {"name": "Palisade", "piece": "palisade", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"palisade":   {"name": "Palisade", "piece": "palisade", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 90, "tech": "", "wood": true, "cat": "Defence", "desc": "A sharpened log wall. Cheap, quick, burns."},
-	"stone_wall": {"name": "Stone wall", "piece": "stone_wall", "size": Vector2i(1, 1), "cost": [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"stone_wall": {"name": "Stone wall", "piece": "stone_wall", "size": Vector2i(1, 1), "cost": [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 150, "tech": "", "wood": false, "cat": "Defence", "desc": "A thick stone wall that blocks shots and does not burn."},
-	"gate":       {"name": "Gate", "piece": "gate", "size": Vector2i(1, 1), "cost": [4, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"gate":       {"name": "Gate", "piece": "gate", "size": Vector2i(1, 1), "cost": [4, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 120, "tech": "", "wood": true, "cat": "Defence", "desc": "Opens for your people and allies, shuts for enemies. Lock it to keep everyone out."},
-	"stone_gate": {"name": "Stone gate", "piece": "stone_gate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"stone_gate": {"name": "Stone gate", "piece": "stone_gate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 180, "tech": "", "wood": false, "cat": "Defence", "desc": "A gate in stone: tougher than wood and fireproof."},
-	"tower":      {"name": "Watchtower", "piece": "tower", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"tower":      {"name": "Watchtower", "piece": "tower", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "", "wood": false, "garrison": 2, "cat": "Defence", "desc": "Holds two soldiers, who shoot further from up high."},
-	"gun_turret": {"name": "Gun turret", "piece": "gun_turret", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 4, 0, 0, 0, 0, 0, 0, 0],
+	"gun_turret": {"name": "Gun turret", "piece": "gun_turret", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 450, "tech": "machining", "wood": false, "ammo": 300, "cat": "Defence", "desc": "Fires at enemies in range while it has ammo. Colonists bring more."},
-	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 90, "tech": "smelting", "wood": false, "hp": 80, "cat": "Defence", "desc": "Hurts and slows the first enemy to step on it. Re-arming takes 1 iron."},
 	# v0.2.1 L11 (L10 item 4; army-modern s6): the modern pieces (tech "fortification"; cost == Walls.cost, so they pay
 	# STEEL) and the landmine (tech "explosives"; "piece" "" = a defences trap laid with the "mine" command; it costs
 	# 1 LANDMINE from the armoury, so no stock cost here). Not in BUILD_ORDER_ARMY / CATALOG_ORDER_ARMY: the army
 	# menu (lane L16) decides where they show. Upgrades in place: the wall_upgrade command (Walls.UPGRADE).
-	"concrete_wall": {"name": "Concrete wall", "piece": "concrete_wall", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0],
+	"concrete_wall": {"name": "Concrete wall", "piece": "concrete_wall", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 240, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "Reinforced concrete. Shrugs off small arms and fire."},
-	"bunker":     {"name": "Bunker", "piece": "bunker", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0],
+	"bunker":     {"name": "Bunker", "piece": "bunker", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 900, "tech": "fortification", "wood": false, "garrison": 4, "cat": "Defence", "desc": "Holds four soldiers behind thick concrete; they shoot further."},
-	"mg_nest":    {"name": "MG nest", "piece": "mg_nest", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 6, 0, 6, 0, 0, 0, 0, 0],
+	"mg_nest":    {"name": "MG nest", "piece": "mg_nest", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 6, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "A machine gun that sweeps infantry. Colonists bring cartridges."},
-	"at_gun":     {"name": "AT gun", "piece": "at_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 10, 0, 0, 0, 0, 0],
+	"at_gun":     {"name": "AT gun", "piece": "at_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "Slow, heavy shots that punch through armour. Colonists bring shells."},
-	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 60, "tech": "explosives", "wood": false, "cat": "Defence", "desc": "Buried; blows up under the first enemy. Uses one landmine from the armoury."},
 	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in
 	# housing_capacity(). tech "" until a "drill" tech exists in sim/tech.gd (then set it here).
-	"barracks":   {"name": "Barracks", "size": Vector2i(3, 3), "cost": [20, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"barracks":   {"name": "Barracks", "size": Vector2i(3, 3), "cost": [20, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"cap": 0, "build": 1200, "hp": 500, "beds": 12, "tech": "", "wood": false, "cat": "Military",
 		"desc": "Trains colonists into soldiers. Sleeps 12."},
 }
@@ -663,7 +681,7 @@ static func catalog_army() -> Array:
 ## Cost order: [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron,
 ##  parts, saltpeter, steel, oil, fuel, gunpowder, explosive, engine]
 const BUILDINGS_MODERN := {
-	"smithy":          {"name": "Smithy", "size": Vector2i(2, 2), "cost": [20, 15, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
+	"smithy":          {"name": "Smithy", "size": Vector2i(2, 2), "cost": [20, 15, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "armoury", "wood": false, "power_use": 0, "owner": "dual", "flag": true, "arms_shop": true,
 		"crafts": [
 			{"out": 0, "arms": true, "n": 1, "in": [[Res.IRON, 1], [Res.PLANKS, 1]], "ticks": 240, "tech": ""},
@@ -675,7 +693,7 @@ const BUILDINGS_MODERN := {
 			{"out": 18, "arms": true, "n": 20, "in": [[Res.PLANKS, 1], [Res.IRON, 1]], "ticks": 120, "tech": ""},
 		],
 		"cat": "Military", "desc": "Forges spears, swords, axes, shields, bows, crossbows and arrows."},
-	"saltpeter_works": {"name": "Saltpeter works", "size": Vector2i(2, 2), "cost": [10, 10, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
+	"saltpeter_works": {"name": "Saltpeter works", "size": Vector2i(2, 2), "cost": [10, 10, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
 		"tech": "saltpeter", "wood": false, "power_use": 0, "owner": "dual", "flag": false, "arms_shop": false,
 		"deposit": true, "dep_kind": Deposit.SALTPETER,
 		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": 240},
@@ -683,14 +701,14 @@ const BUILDINGS_MODERN := {
 			{"out": Res.SALTPETER, "arms": false, "n": 1, "in": [], "ticks": 240, "tech": ""},
 		],
 		"cat": "Industry", "desc": "Place on a saltpeter deposit. Workers dig saltpeter until it runs out."},
-	"nitre_bed":       {"name": "Nitre bed", "size": Vector2i(2, 2), "cost": [15, 5, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+	"nitre_bed":       {"name": "Nitre bed", "size": Vector2i(2, 2), "cost": [15, 5, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
 		"tech": "saltpeter", "wood": true, "power_use": 0, "owner": "dual", "flag": false, "arms_shop": false,
 		"craft": {"ins": [[Res.FOOD, 2], [Res.LOGS, 1]], "out": Res.SALTPETER, "out_n": 1, "ticks": 600},
 		"crafts": [
 			{"out": Res.SALTPETER, "arms": false, "n": 1, "in": [[Res.FOOD, 2], [Res.LOGS, 1]], "ticks": 600, "tech": ""},
 		],
 		"cat": "Industry", "desc": "Slowly rots food and wood into saltpeter. Works anywhere, no deposit needed."},
-	"powder_mill":     {"name": "Powder mill", "size": Vector2i(2, 2), "cost": [0, 20, 0, 10, 0, 0, 0, 0, 0, 0, 10, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
+	"powder_mill":     {"name": "Powder mill", "size": Vector2i(2, 2), "cost": [0, 20, 0, 10, 0, 0, 0, 0, 0, 0, 10, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "gunpowder", "wood": false, "power_use": 0, "owner": "dual", "flag": true, "arms_shop": false,
 		"craft": {"ins": [[Res.SALTPETER, 1], [Res.COAL, 1]], "out": Res.GUNPOWDER, "out_n": 2, "ticks": 300},
 		"crafts": [
@@ -698,7 +716,7 @@ const BUILDINGS_MODERN := {
 			{"out": Res.EXPLOSIVE, "arms": false, "n": 2, "in": [[Res.GUNPOWDER, 2], [Res.FUEL, 1]], "ticks": 300, "tech": "explosives"},
 		],
 		"cat": "Industry", "desc": "Grinds saltpeter and coal into gunpowder; later mixes explosive."},
-	"arsenal":         {"name": "Arsenal", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 20, 0, 0, 15, 6, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1200,
+	"arsenal":         {"name": "Arsenal", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 20, 0, 0, 15, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1200,
 		"tech": "firearms", "wood": false, "power_use": 4, "owner": "dual", "flag": true, "arms_shop": true,
 		"crafts": [
 			{"out": 6, "arms": true, "n": 1, "in": [[Res.IRON, 2], [Res.PLANKS, 1], [Res.PARTS, 1]], "ticks": 450, "tech": ""},
@@ -711,14 +729,14 @@ const BUILDINGS_MODERN := {
 			{"out": 20, "arms": true, "n": 5, "in": [[Res.IRON, 2], [Res.GUNPOWDER, 2]], "ticks": 300, "tech": ""},
 		],
 		"cat": "Military", "desc": "Makes muskets, pistols, rifles, grenades, cannon, mortars, shot and shells."},
-	"steel_mill":      {"name": "Steel mill", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 20, 8, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
-		"tech": "steelmaking", "wood": false, "power_use": 10, "owner": "dual", "flag": true, "arms_shop": false,
+	"steel_mill":      {"name": "Steel mill", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 20, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
+		"tech": "steelmaking", "wood": false, "power_use": 10, "nuisance": true, "owner": "dual", "flag": true, "arms_shop": false,
 		"craft": {"ins": [[Res.IRON, 2], [Res.COAL, 1]], "out": Res.STEEL, "out_n": 1, "ticks": 300},
 		"crafts": [
 			{"out": Res.STEEL, "arms": false, "n": 1, "in": [[Res.IRON, 2], [Res.COAL, 1]], "ticks": 300, "tech": ""},
 		],
 		"cat": "Industry", "desc": "Turns iron and coal into steel (powered)."},
-	"oil_pump":        {"name": "Oil pump", "size": Vector2i(2, 2), "cost": [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 4, 0, 0, 0, 0, 0, 0, 0], "cap": 1, "build": 600,
+	"oil_pump":        {"name": "Oil pump", "size": Vector2i(2, 2), "cost": [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 1, "build": 600,
 		"tech": "oil", "wood": false, "power_use": 4, "owner": "dual", "flag": false, "arms_shop": false,
 		"deposit": true, "dep_kind": Deposit.OIL,
 		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": 240},
@@ -726,7 +744,7 @@ const BUILDINGS_MODERN := {
 			{"out": Res.OIL, "arms": false, "n": 1, "in": [], "ticks": 240, "tech": ""},
 		],
 		"cat": "Industry", "desc": "Place on an oil deposit. Pumps oil until it runs out (powered)."},
-	"refinery":        {"name": "Refinery", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 20, 10, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
+	"refinery":        {"name": "Refinery", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
 		"tech": "oil", "wood": false, "power_use": 8, "owner": "dual", "flag": true, "arms_shop": false,
 		"craft": {"ins": [[Res.OIL, 2]], "out": Res.FUEL, "out_n": 2, "ticks": 300},
 		"crafts": [
@@ -734,14 +752,14 @@ const BUILDINGS_MODERN := {
 			{"out": Res.FUEL, "arms": false, "n": 1, "in": [[Res.COAL, 3]], "ticks": 600, "tech": ""},
 		],
 		"cat": "Industry", "desc": "Refines oil into fuel; burns coal into fuel when there is no oil (powered)."},
-	"engine_works":    {"name": "Engine works", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 20, 12, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
+	"engine_works":    {"name": "Engine works", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 20, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
 		"tech": "combustion", "wood": false, "power_use": 10, "owner": "dual", "flag": true, "arms_shop": false,
 		"craft": {"ins": [[Res.STEEL, 4], [Res.PARTS, 3]], "out": Res.ENGINE, "out_n": 1, "ticks": 1800},
 		"crafts": [
 			{"out": Res.ENGINE, "arms": false, "n": 1, "in": [[Res.STEEL, 4], [Res.PARTS, 3]], "ticks": 1800, "tech": ""},
 		],
 		"cat": "Industry", "desc": "Builds engines from steel and parts (powered)."},
-	"arms_factory":    {"name": "Arms factory", "size": Vector2i(4, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 12, 0, 30, 0, 0, 0, 0, 0], "cap": 4, "build": 1800,
+	"arms_factory":    {"name": "Arms factory", "size": Vector2i(4, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 12, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 4, "build": 1800,
 		"tech": "automatic_weapons", "wood": false, "power_use": 12, "owner": "dual", "flag": true, "arms_shop": true,
 		"crafts": [
 			{"out": 12, "arms": true, "n": 1, "in": [[Res.STEEL, 2], [Res.PARTS, 2]], "ticks": 450, "tech": ""},
@@ -755,7 +773,7 @@ const BUILDINGS_MODERN := {
 			{"out": 20, "arms": true, "n": 8, "in": [[Res.STEEL, 2], [Res.EXPLOSIVE, 2]], "ticks": 300, "tech": ""},
 		],
 		"cat": "Military", "desc": "Mass-produces automatic weapons, launchers, artillery guns, mines and ammunition (powered)."},
-	"vehicle_factory": {"name": "Vehicle factory", "size": Vector2i(4, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 20, 0, 50, 0, 0, 0, 0, 0], "cap": 4, "build": 2400,
+	"vehicle_factory": {"name": "Vehicle factory", "size": Vector2i(4, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 20, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 4, "build": 2400,
 		"tech": "motor_vehicles", "wood": false, "power_use": 20, "owner": "dual", "flag": true, "arms_shop": true,
 		"crafts": [
 			{"out": 23, "arms": true, "n": 1, "in": [[Res.STEEL, 12], [Res.ENGINE, 1], [Res.PARTS, 4]], "ticks": 3600, "tech": ""},
@@ -765,13 +783,61 @@ const BUILDINGS_MODERN := {
 			{"out": 27, "arms": true, "n": 1, "in": [[Res.STEEL, 20], [Res.ENGINE, 1], [Res.PARTS, 6]], "arms_in": [[16, 1]], "ticks": 7200, "tech": "armour"},
 		],
 		"cat": "Military", "desc": "Builds armored cars, APCs, tanks and self-propelled guns (powered)."},
-	"vehicle_depot":   {"name": "Vehicle depot", "size": Vector2i(3, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 8, 0, 20, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
+	"vehicle_depot":   {"name": "Vehicle depot", "size": Vector2i(3, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 8, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
 		"tech": "motor_vehicles", "wood": false, "power_use": 6, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Military", "desc": "Trains vehicle crews, refuels vehicles from public fuel and repairs them. Government only."},
 }
 const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_mill", "arsenal", "steel_mill", "oil_pump",
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
+
+## v0.2.4 LV-A (building-levels 2.5): the five new recipe kinds that make the level materials (steel_mill, v0.2.1,
+## makes steel). NOT live yet: kept out of BUILDINGS / bdef / has_kind / every BUILD_ORDER and catalog, so nothing can
+## place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
+## into bdef and the build menu when RES_COUNT becomes RES_COUNT_LV. Rows use the stage 3 `craft` format. "nuisance" =
+## industry the land value marks down next door (citizens land.gd); "svc" (well 12, town hall 24) = the radius a service covers.
+const BUILDINGS_LEVELS := {
+	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
+		"tech": "brickmaking", "wood": false, "nuisance": true, "fireproof": true,
+		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.BRICKS, "out_n": 2, "ticks": 120},
+		"cat": "Industry", "desc": "Fires stone with coal into bricks (2 stone + 1 coal = 2 bricks)."},
+	"cement_works":      {"name": "Cement works", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
+		"tech": "cement", "wood": false, "power_use": 6, "nuisance": true,
+		"craft": {"ins": [[Res.STONE, 3], [Res.COAL, 1]], "out": Res.CONCRETE, "out_n": 2, "ticks": 150},
+		"cat": "Industry", "desc": "Burns stone with coal into concrete (3 stone + 1 coal = 2 concrete). Needs power."},
+	"glassworks":        {"name": "Glassworks", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
+		"tech": "glassmaking", "wood": false, "power_use": 6,
+		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.GLASS, "out_n": 1, "ticks": 150},
+		"cat": "Industry", "desc": "Melts sand from stone into glass (2 stone + 1 coal = 1 glass). Needs power."},
+	"electronics_plant": {"name": "Electronics plant", "size": Vector2i(2, 2), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 5, 0, 0], "cap": 2, "build": 600,
+		"tech": "electronics", "wood": false, "power_use": 20, "wears": true,
+		"craft": {"ins": [[Res.PARTS, 1], [Res.GLASS, 1]], "out": Res.ELECTRONICS, "out_n": 1, "ticks": 300},
+		"cat": "Industry", "desc": "Builds electronics from parts and glass. Needs power."},
+	"alloy_foundry":     {"name": "Alloy foundry", "size": Vector2i(2, 2), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 0, 5, 0], "cap": 2, "build": 600,
+		"tech": "space_alloys", "wood": false, "power_use": 40, "wears": true, "nuisance": true,
+		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
+		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
+}
+
+static func is_level_kind(kind: String) -> bool:
+	return BUILDINGS_LEVELS.has(kind)
+
+## The row of any kind, live or a not-yet-live BUILDINGS_LEVELS kind ({} = unknown). For sim/levels*.gd.
+static func row_lv(kind: String) -> Dictionary:
+	if BUILDINGS_LEVELS.has(kind):
+		return BUILDINGS_LEVELS[kind]
+	return bdef(kind) if has_kind(kind) else {}
+
+## v0.2.4 LV-A flags read by the land value (building-levels 2.5, 4.1): industry next door / a service in range.
+static func is_nuisance(kind: String) -> bool:
+	return bool(row_lv(kind).get("nuisance", false))
+
+static func is_svc(kind: String) -> bool:
+	return svc_radius(kind) > 0
+
+## Tiles a service kind covers (0 = not a service).
+static func svc_radius(kind: String) -> int:
+	return int(row_lv(kind).get("svc", 0))
 
 static func is_modern_kind(kind: String) -> bool:
 	return BUILDINGS_MODERN.has(kind)
@@ -816,15 +882,15 @@ static func catalog_modern() -> Array:
 ## .bridge), never with "place" (buildable false). BALANCE 12-13: first numbers, untuned.
 const BUILDINGS_BRIDGE := {
 	"bridge_wood":  {"name": "Wooden footbridge", "size": Vector2i(1, 1), "level": 1, "span": 10, "hp": 40,
-		"cost": [3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 90,
+		"cost": [3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 90,
 		"tech": "", "buildable": false, "wood": false, "cat": "Transport",
 		"desc": "Planks on posts. People, your hero, foot soldiers and hand carts cross; wagons and vehicles can't."},
 	"bridge_stone": {"name": "Stone bridge", "size": Vector2i(1, 1), "level": 2, "span": 18, "hp": 150,
-		"cost": [0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 180,
+		"cost": [0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 180,
 		"tech": "roads", "buildable": false, "wood": false, "cat": "Transport",
 		"desc": "Arched stone. Carries carts, wagons and guns as well as people."},
 	"bridge_steel": {"name": "Steel road bridge", "size": Vector2i(1, 1), "level": 3, "span": 30, "hp": 300,
-		"cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0], "cap": 0, "build": 240,
+		"cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 240,
 		"tech": "steelmaking", "buildable": false, "wood": false, "cat": "Transport",
 		"desc": "A steel truss road deck. Everything crosses, trucks and armour too."},
 }
@@ -834,7 +900,7 @@ const BRIDGE_KINDS := ["bridge_wood", "bridge_stone", "bridge_steel"]
 ## in BUILDINGS_S3 where every tech must be a NODES node). Placement rules live in sim/outposts.gd; "cap" = porter
 ## slots. Not wooden for fire (a far camp never burns: hazards would remove it past the removal guard).
 const BUILDINGS_OUTPOST := {
-	"outpost": {"name": "Outpost", "size": Vector2i(2, 2), "cost": [40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"outpost": {"name": "Outpost", "size": Vector2i(2, 2), "cost": [40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"cap": 4, "build": 600, "tech": "boatbuilding", "wood": false, "cat": "Transport",
 		"desc": "A camp that claims the land round it. Gatherers and ports there fill its store; porters carry it home."},
 }
@@ -853,15 +919,15 @@ static func build_of(b: Dictionary) -> int:
 	return int(t) if t != null else int(bdef(String(b.kind)).build)
 
 const BUILDINGS_JOBS := {
-	"school":     {"name": "School", "size": Vector2i(2, 2), "cost": [20, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
+	"school":     {"name": "School", "size": Vector2i(2, 2), "cost": [20, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
 		"tech": "writing", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Civic", "desc": "Teachers (Learning 40+, schooled) teach 8 children or 4 adults each. Graduates earn a school certificate."},
-	"university": {"name": "University", "size": Vector2i(3, 3), "cost": [0, 30, 0, 30, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1800,
+	"university": {"name": "University", "size": Vector2i(3, 3), "cost": [0, 30, 0, 30, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1800,
 		"tech": "higher_learning", "wood": false, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Civic", "desc": "Lecturers (Learning 60+, a degree) teach 4 students each: Medicine, Science or Engineering degrees."},
-	"clinic":     {"name": "Clinic", "size": Vector2i(2, 2), "cost": [10, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
+	"clinic":     {"name": "Clinic", "size": Vector2i(2, 2), "cost": [10, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
 		"tech": "medicine", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Civic", "desc": "Nurses (Healing 25+, schooled) heal the hurt faster and save some from dying. A doctor doubles it."},

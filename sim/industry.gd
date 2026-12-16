@@ -10,6 +10,7 @@ const Hazards = preload("res://sim/hazards.gd")
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3: roads may run on an own outpost claim
 const R = Defs.Res
 const ArmsScr = preload("res://sim/army/arms.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a building's row at its level (speed, batch, power)
 
 const IDLE_WAIT := 150        # v0.2.1 L12: an arms/multi-recipe workshop with no order or a short input re-checks this slowly
 const NEED_ARMS := 1000       # b.need >= NEED_ARMS: waiting for armoury item (need - NEED_ARMS), e.g. SP artillery's gun
@@ -92,7 +93,7 @@ static func on_place(c, b: Dictionary) -> void:
 ## A worker of a building with a `craft` recipe (after the colony's output-cap check). Always
 ## sets a task or a wait.
 static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
-	var d := Defs.bdef(b.kind)
+	var d := Levels.row(b)
 	if uses_crafts(d):
 		think_crafts(c, a, b, d)
 		return
@@ -112,9 +113,10 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 		return
 	var missing := -1
 	var waiting := false
+	var bt := Levels.batch_of(d)   # LV-B2: a level's batch takes bt x every input per cycle
 	for e in rc.ins:
 		var r: int = e[0]
-		if b.inp[r] < int(e[1]):
+		if b.inp[r] < int(e[1]) * bt:
 			if b.inp_inc[r] > 0:
 				waiting = true
 			elif missing < 0 or b.inp[r] < b.inp[missing]:
@@ -124,7 +126,7 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 	if missing < 0 and not waiting:
 		for e in rc.get("opt", []):
 			var r: int = e[0]
-			if b.inp[r] < int(e[1]) and b.inp_inc[r] == 0 and c._haul_in(a, b, r):
+			if b.inp[r] < int(e[1]) * bt and b.inp_inc[r] == 0 and c._haul_in(a, b, r):
 				return
 	if missing < 0 and not waiting:
 		a.task = {"k": "craft", "s": "go", "b": b.id}
@@ -143,23 +145,27 @@ static func arrive_craft(c, a: Dictionary) -> void:
 	if t.has("rc"):
 		arrive_crafts(c, a, b)
 		return
-	var rc: Dictionary = Defs.bdef(b.kind).craft
+	var d := Levels.row(b)
+	var rc: Dictionary = d.craft
+	var bt := Levels.batch_of(d)
 	for e in rc.ins:
-		if b.inp[e[0]] < int(e[1]):
+		if b.inp[e[0]] < int(e[1]) * bt:
 			c._end(a)
 			return
 	for e in rc.ins:
-		b.inp[e[0]] -= int(e[1])
+		b.inp[e[0]] -= int(e[1]) * bt
 	var opt := true
 	for e in rc.get("opt", []):
-		opt = opt and b.inp[e[0]] >= int(e[1])
+		opt = opt and b.inp[e[0]] >= int(e[1]) * bt
 	if rc.has("opt"):
 		t.opt = opt
 		if opt:
 			for e in rc.opt:
-				b.inp[e[0]] -= int(e[1])
+				b.inp[e[0]] -= int(e[1]) * bt
 	t.w = true
-	a.work = int(rc.ticks) * 100
+	if bt > 1:
+		t.bt = bt   # LV-B2: the batch this cycle took, so a finish or release after an upgrade matches what went in
+	a.work = int(rc.ticks) * 10000 / Levels.speed_of(d)   # = ticks x 100 at speed 100 (every L1 and pre-levels row)
 
 ## A cycle finished.
 static func finish_craft(c, a: Dictionary) -> void:
@@ -167,10 +173,11 @@ static func finish_craft(c, a: Dictionary) -> void:
 	if b != null and a.task.has("rc"):
 		finish_crafts(c, a, b)
 	elif b != null:
-		var rc: Dictionary = Defs.bdef(b.kind).craft
+		var rc: Dictionary = Levels.row(b).craft
 		var n := int(rc.out_n)
 		if rc.has("opt") and not a.task.get("opt", false):
 			n = int(rc.out_n_plain)
+		n *= int(a.task.get("bt", 1))
 		match str(rc.out):
 			"deposit":
 				var dep := int(b.get("dep", -1))
@@ -202,12 +209,13 @@ static func release_craft(c, a: Dictionary) -> void:
 	if b != null and t.has("rc"):
 		release_crafts(c, t, b)
 	elif b != null:
-		var rc: Dictionary = Defs.bdef(b.kind).craft
+		var rc: Dictionary = Levels.row(b).craft
+		var bt := int(t.get("bt", 1))
 		for e in rc.ins:
-			b.inp[e[0]] += int(e[1])
+			b.inp[e[0]] += int(e[1]) * bt
 		if t.get("opt", false):
 			for e in rc.opt:
-				b.inp[e[0]] += int(e[1])
+				b.inp[e[0]] += int(e[1]) * bt
 
 # --- v0.2.1 L12: workshops with a recipe menu ("crafts") ---------------------------------------
 # Plan 7.1: a building whose def has "crafts" (and no single "craft", or more than one row) picks a
@@ -330,7 +338,7 @@ static func _haul_row(c, a: Dictionary, b: Dictionary, r: int, need: int) -> boo
 	var avail: int = c.stock[r] - c.stock_reserved[r]
 	if c.cit_host != null:
 		avail = mini(avail, c.cit_host.avail_for(b, r))
-	var n := mini(Defs.CARRY_MAX, mini(space, avail))
+	var n := mini(Levels.trip(b), mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
 		return false
 	c.stock_reserved[r] += n
@@ -472,7 +480,7 @@ static func work_pct(c, t: Dictionary) -> int:
 			var b = c.building(int(t.b))
 			if b == null:
 				return 100
-			var d := Defs.bdef(b.kind)
+			var d := Levels.row(b)
 			var pct := 100
 			if b.kind == "mine":
 				pct = c.tech.bonus_pct("deep_mining")
@@ -499,7 +507,7 @@ static func running(c) -> Dictionary:
 static func status(c, b: Dictionary) -> String:
 	if int(b.get("fire", 0)) > 0:
 		return "on fire"
-	var d := Defs.bdef(b.kind)
+	var d := Levels.row(b)
 	if int(d.get("power_use", 0)) > 0 and b.workers > 0:
 		if int(b.get("pw", 0)) <= 0:
 			return "no power"
@@ -522,11 +530,12 @@ static func status(c, b: Dictionary) -> String:
 		return "worn"
 	return ""
 
-## Extra capacity a finished storage building gets from tech (bigger warehouses).
+## Extra capacity a finished storage building gets from tech (bigger warehouses). LV-B2 (doc 2.3): "Big storage" adds
+## its % to every storage building at L2 and up (the warehouse is storage L2, so today's numbers are unchanged).
 static func store_bonus(c, b: Dictionary) -> int:
-	if b.kind != "warehouse":
+	if Levels.family(String(b.kind)) != "storage" or Levels.lv(b) < 2:
 		return 0
-	return int(Defs.bdef(b.kind).store) * (c.tech.bonus_pct("big_storage") - 100) / 100
+	return int(Levels.row(b).store) * (c.tech.bonus_pct("big_storage") - 100) / 100
 
 # --- Roads ---------------------------------------------------------------------------------------
 

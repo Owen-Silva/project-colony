@@ -18,8 +18,23 @@ static func set_speed(tick: int, value: int) -> Dictionary:
 	return {"type": "speed", "tick": tick, "value": value}
 
 ## Place a building with its top-left tile at (x, y). Ignored if the spot is invalid on that tick.
-static func place(tick: int, kind: String, x: int, y: int) -> Dictionary:
-	return {"type": "place", "tick": tick, "kind": kind, "x": x, "y": y}
+## v0.2.4 LV-A (building-levels 3.2, 3.9): lv >= 0 places that level directly (costs Levels.cost(kind, lv)); the "lv"
+## key is added only then, so every older command, replay and hash is unchanged (absent = the kind's base level).
+static func place(tick: int, kind: String, x: int, y: int, lv: int = -1) -> Dictionary:
+	var c := {"type": "place", "tick": tick, "kind": kind, "x": x, "y": y}
+	if lv >= 0:
+		c["lv"] = lv
+	return c
+
+## v0.2.4 LV-A (building-levels 3.2): raise building `id` one level (`to` = its level + 1). `by` pays and must equal the
+## building's owner: 0 = the government (Owen's UI always sends 0), a household id = that household. Sim._apply
+## (LV-B) forces by = 0 (online "by" is the sender's pid): a command upgrade is always the government's.
+static func upgrade(tick: int, id: int, to: int, by: int = 0) -> Dictionary:
+	return {"type": "upgrade", "tick": tick, "id": id, "to": to, "by": by}
+
+## v0.2.4 LV-A (building-levels 3.6): stop an upgrade; delivered goods go back to the payer.
+static func upgrade_cancel(tick: int, id: int, by: int = 0) -> Dictionary:
+	return {"type": "upgrade_cancel", "tick": tick, "id": id, "by": by}
 
 ## Cancel a construction site (refunds everything delivered or on its way).
 static func cancel(tick: int, id: int) -> Dictionary:
@@ -197,6 +212,7 @@ const SCOPE := {
 	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
 	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
+	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
