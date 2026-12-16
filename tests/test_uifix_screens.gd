@@ -209,6 +209,16 @@ func scene_test_uifix_picker_every_group_visible_with_big_stock(t) -> void:
 			if row.visible:
 				row_w += "%s=%.0f " % [(row.get_child(1) as Label).text, row.get_combined_minimum_size().x]
 		t.check(bottom <= sc.size.y + 1, "picker at %s with 5-digit stock: groups %.0f px tall, %.0f visible (Power below the fold; catalog w %.0f, side w %.0f, rows %s)" % [vp, bottom, sc.size.y, sc.size.x, inv._side.size.x, row_w])
+		# Lane fs-int (f): the note pointing to Build mode for docks / outposts sits whole under the Pack box.
+		var mn: Label = inv.more_note
+		t.check(mn != null and mn.is_visible_in_tree() and mn.text.contains("docks") and mn.text.contains("outposts")
+			and mn.text.contains("Build mode"), "picker at %s: no 'docks ... outposts: in Build mode' note" % vp)
+		if mn != null:
+			var nr := mn.get_global_rect()
+			var pr: Rect2 = inv._pack_box.get_global_rect() if inv._pack_box.visible else (inv._side.get_child(0) as Control).get_global_rect()
+			var side_r: Rect2 = inv._side.get_global_rect()
+			t.check(nr.position.y >= pr.end.y - 0.5 and nr.end.y <= side_r.end.y + 0.5 and nr.size.y >= mn.get_combined_minimum_size().y - 0.5,
+				"picker at %s: note %s not whole under the Pack (or stock) box %s in the side column %s" % [vp, nr, pr, side_r])
 		inv.close()
 		_done(sv, keep)
 
