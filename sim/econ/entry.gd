@@ -149,9 +149,12 @@ func reset() -> void:
 
 ## Slot 5 at quarter end: starts the quarter's entry pipeline (its stages run in the next hours, hour()).
 func quarter(q: int) -> void:
-	if q < ENTRY_FIRST_Q:
-		return
 	var e = econ()
+	# Lane fs-econ (qa-1216 #6): a citizens town's charter hands over working firms, prices and wages, so its first
+	# entry round runs at the first quarter's end (day 3), not the second (day 6): waiting left 17-25 % unemployed and
+	# 0 firms founded for the first six days.
+	if q < ENTRY_FIRST_Q and e.cit_hand.is_empty():
+		return
 	while _st != 0:        # last quarter's pipeline still running (it ends hours after it starts): finish it first
 		_step(e)
 	last_q = q
