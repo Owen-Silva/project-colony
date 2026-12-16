@@ -91,7 +91,7 @@ func build() -> void:
 	_build_form(right)
 	_build_auto(right)
 	summary = EUI.note(right, "")
-	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # merge-cd: wraps to a second line, never trimmed
+	# merge-cd: never trimmed; update() breaks it at a word onto a second line (_break_words), no autowrap
 	summary.mouse_filter = Control.MOUSE_FILTER_PASS
 	summary.tooltip_text = SUMMARY_TIP
 	_set_kind("build")
@@ -200,10 +200,11 @@ func update(s: Dictionary) -> void:
 		(sec_btns[id] as Button).text = "%s %d" % [String(id).capitalize(), int(n[id])]
 	var gov: Dictionary = s.get("gov", {})
 	var owed := int(c.get("owed", 0))
-	# lane v021-govfix G7: the currency once ("Committed 170 of 166k PTR"); merge-cd: the label wraps, never trims
-	summary.text = "Committed %s of %s%s" % [EUI.money_short({}, int(c.get("committed", 0))), money_short(int(gov.get("cash", 0))),
+	# lane v021-govfix G7: the currency once ("Committed 170 of 166k PTR"); merge-cd: breaks at a word, never trims
+	var line := "Committed %s of %s%s" % [EUI.money_short({}, int(c.get("committed", 0))), money_short(int(gov.get("cash", 0))),
 		(", owed " + money_short(owed)) if owed > 0 else ""]
-	summary.tooltip_text = "%s in the treasury.\n%s" % [summary.text, SUMMARY_TIP]
+	summary.text = _break_words(summary, line, RIGHT_W)
+	summary.tooltip_text = "%s in the treasury.\n%s" % [line, SUMMARY_TIP]
 	if not _form_ready:
 		_form_ready = true
 		_reestimate()
@@ -313,6 +314,25 @@ func _cell(h: Control, text: String, art_w: int, key: String, right := false) ->
 		_cols[key] = [art_w]
 	(_cols[key] as Array).append(l)
 	return l
+
+## merge-cd: text with a line break before each word that would take a line past art_w art px (measured in l's font).
+## Not autowrap: an autowrapped Label asks for one glyph per line until it is laid out, so the page's minimum size
+## blew past the screen (test_econ_ui fits: 926 px tall at 720p). Same break at every scale (art px).
+func _break_words(l: Label, text: String, art_w: int) -> String:
+	l.text = text
+	if _text_w(l) <= art_w:
+		return text
+	var out := ""
+	var line := ""
+	for w in text.split(" "):
+		var cand: String = w if line == "" else line + " " + w
+		l.text = cand
+		if line != "" and _text_w(l) > art_w:
+			out += line + "\n"
+			line = w
+		else:
+			line = cand
+	return out + line
 
 ## Art px label l needs to show its whole text (its font at the current scale plus its stylebox's side margins).
 func _text_w(l: Label) -> int:
