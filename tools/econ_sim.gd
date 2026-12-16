@@ -242,9 +242,9 @@ func _levels_line(e, host, seed: int) -> String:
 	for k in c.lots:
 		if c.lots[k].has("ab"):
 			lots_ab += 1
-	return "seed=%d LEVELS firms_by_level=%s top=%d on_lot=%d placed=%d abandoned=%d demolished=%d empty_now=%d vacant=%d beds_x=%d money=%d treasury=%d" % [
+	return "seed=%d LEVELS firms_by_level=%s top=%d on_lot=%d placed=%d abandoned=%d demolished=%d empty_now=%d vacant=%d vacated=%d relet=%d razed=%d beds_x=%d money=%d treasury=%d" % [
 		seed, str(Array(hist).slice(1)), top, on_lot, int(c.placed), int(c.abandoned), int(c.demolished), lots_ab,
-		fm.vacant.size(), int(e.households.beds_x), e.indicator(DE.Ind.MONEY), e.indicator(DE.Ind.TREASURY)]
+		fm.vacant.size(), int(fm.vacated), int(e.entry.bought), int(fm.razed), int(e.households.beds_x), e.indicator(DE.Ind.MONEY), e.indicator(DE.Ind.TREASURY)]
 
 func _report_profile(hours: PackedInt64Array, slot_max: PackedInt64Array) -> void:
 	if hours.is_empty():

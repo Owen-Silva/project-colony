@@ -136,6 +136,8 @@ var wage_day := PackedInt64Array()   # ... of the last pay day (income tax base)
 var div_acc := 0
 var div_day := 0
 var vacant: Array = []               # [[si, cell, level, day empty], ...] built assets of bankrupt firms, oldest first
+var vacated := 0                     # LV-C run stats (not saved; reset on load): built assets left empty since start
+var razed := 0                       # ... and empty assets pulled down (decayed, or pushed off the vacant list)
 var occ := {}                        # v0.2.4 LV-C: housing fid -> [tenants, days empty] (levels_day; saved when set)
 var _si_house := -1
 # The player's orders for a fully state-owned firm (econ_set_state_firm): fid -> [jobs, pay]; jobs -1 = Auto else the
@@ -966,6 +968,7 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 		if c0 >= 0 and ho != null and ho.has_method("econ_abandon"):
 			ho.econ_abandon(c0, cause)
 		vacant.append([si, c0, level[fid], e.h / DE.HOURS_PER_DAY])
+		vacated += 1
 		while vacant.size() > VACANT_MAX:
 			_demolish(e, vacant.pop_front(), DE.Cause.DECAYED)
 	else:
@@ -975,6 +978,7 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 ## v0.2.4 LV-C: an empty asset is pulled down (no refund: its value was written off at the bankruptcy); the lot is free.
 func _demolish(e, a: Array, cause: int) -> void:
 	var c := int(a[1])
+	razed += 1
 	e.zoning.release(c)
 	if c < 0:
 		return
