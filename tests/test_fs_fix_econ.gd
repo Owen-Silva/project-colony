@@ -42,11 +42,16 @@ func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
 			e.hour(s)
 		t.check(int(m.supply(g)) == sup_full and int(m.offered(DE.ACC_GOV, g)) == 0,
 			"a full store buys no stone (supply %d -> %d, state offer %d)" % [sup_full, int(m.supply(g)), int(m.offered(DE.ACC_GOV, g))])
-	# room for it: a finished storage building
-	var sp: Vector2i = Sandbox._spot(s, "storage", c.home)
-	var sid: int = c.place_checked("storage", sp.x, sp.y)
-	if sid != 0:
-		c.debug_complete(sid)
+	# room for it: the sandbox start town is stocked far past its storage, so goods the barracks does not use leave
+	# (non-food first) until there is room for a few barracks' worth
+	var over: int = int(c.stock_total()) - int(c.capacity()) + int(cost[stone]) * 4
+	for pass_food in 2:
+		for r in Defs.RES_COUNT:
+			if over <= 0:
+				break
+			if (r < cost.size() and int(cost[r]) > 0) or c.is_food(r) != (pass_food == 1):
+				continue
+			over -= int(c.stock_take(r, over))
 	t.check(int(c.storage_free()) >= int(cost[stone]), "a new storage makes room (%d free)" % int(c.storage_free()))
 	var cash0: int = int(e.ledger.bal(DE.ACC_GOV))
 	var offer0: int = int(m.supply(g))
