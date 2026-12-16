@@ -143,7 +143,8 @@ void fragment() {
 	if (keyed_on > 0) {
 		vec3 kc;
 		kem = keyed(c, kc);
-		if (kem < 0.5) {
+		// below 0.5x the halo's reach (2 art px) is under one screen px: the mip-blended pixel is its own glow, skip the taps
+		if (kem < 0.5 && win_px >= 0.5) {
 			float r = 2.0 * win_px;
 			float n = 0.0;
 			for (int k = 0; k < 4; k++) {
