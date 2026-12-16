@@ -168,6 +168,7 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 			d += 1
 			for g in DE.G:
 				sold += int(e.market.sold_pd[g])
+			r.stone_sold = int(r.get("stone_sold", 0)) + int(e.market.sold_pd[gs])
 			if d == 1:
 				var now := []
 				for rr in bm:
@@ -231,7 +232,9 @@ func test_fs_econ_buyback(t) -> void:
 	print("FSECON buyback %s" % str(r))
 	t.check(bool(r.get("chartered", false)), "chartered")
 	t.check(int(r.get("gov_buy_stone", 0)) > 0, "the state bid for or tendered stone after the draw (%d)" % int(r.get("gov_buy_stone", 0)))
-	t.check(int(r.get("stone_end", 0)) > 0, "the public store has stone again by day 3 (%d)" % int(r.get("stone_end", 0)))
+	# the public mason turns stone into cut stone as fast as it comes (2 per craft), so the store itself can stay low;
+	# what must change is that the quarry's stone on offer is bought (base: sold 0 for every day)
+	t.check(int(r.get("stone_sold", 0)) > 0, "stone sold on the market by day 3 (%d)" % int(r.get("stone_sold", 0)))
 
 ## Lane fs-econ: a citizens town's first entry round runs at the first quarter's end, so firms are founded by day 5
 ## (qa-1216 #6: 0 firms founded for six days while 17-25 % were unemployed).
