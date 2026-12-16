@@ -49,6 +49,12 @@ var wage_note: Label
 var bw := {}                 # v021-govborrow Borrowing box: info / step / borrow / repay / note -> Control
 var spend_list = null        # v021-spendlist "Where the money goes" list (ui/econ/spend_list.gd), left column under Taxes
 var lever_scroll: ScrollContainer
+## simp-c item 3: the eight tax levers sit in one "Tax rates" card with ONE Apply (TaxApply). Each pending tax is sent
+## as its own econ_set_tax command (the same commands and values a per-row Apply sent), in TAX_KEYS order: the
+## all-classes rate first, so a class rate changed with it still wins.
+var tax_keys: Array = []
+var tax_apply: Button
+var tax_pending: Label
 
 func build() -> void:
 	_build_budget()
@@ -101,9 +107,11 @@ func _build_budget() -> void:
 	budget_cells.spend.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	budget_cells.spend.gui_input.connect(_on_spend_click)
 
-func _build_taxes(col: VBoxContainer) -> void:
+func _build_taxes(outer: VBoxContainer) -> void:
+	var col := EUI.card(outer)
+	(col.get_parent() as Control).name = "TaxCard"
 	var h := EUI.hbox(col, 3)
-	EUI.heading(h, "Taxes")
+	EUI.heading(h, "Tax rates")
 	EUI.spacer(h)
 	var caps := EUI.hover_label(h, "caps 60/50/30/5%", "Highest rates: income 60%, profit 50%, sales 30%, land 5%.")
 	caps.add_theme_color_override(&"font_color", EUI.MUTED)
@@ -111,12 +119,13 @@ func _build_taxes(col: VBoxContainer) -> void:
 	EUI.note(col, "Income tax, share of each class's income")
 	_lever(col, "inc_all", "All classes", "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
 		func(v): return CE.set_tax(tick(), "income", -1, v), _fx_income_all,
-		"One rate for every class (replaces the per-class rates).")
+		"One rate for every class (replaces the per-class rates).", PCT_PLAQUE, NAME_W, true)
 	for c in DE.CLS_COUNT:
 		var cc: int = c
 		_lever(col, "inc%d" % c, EUI.class_name_of(c), "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
 			func(v): return CE.set_tax(tick(), "income", cc, v), func(v): return _fx_income(cc, v),
-			"Income tax on %s %s." % [EUI.class_name_of(c), "wages" if c < DE.WORK_CLS else "income (profits, dividends, rent)"])
+			"Income tax on %s %s." % [EUI.class_name_of(c), "wages" if c < DE.WORK_CLS else "income (profits, dividends, rent)"],
+			PCT_PLAQUE, NAME_W, true)
 	var names := {"profit": "Profit tax", "sales": "Sales tax", "land": "Land tax"}
 	var tips := {"profit": "Share of business profits.", "sales": "Added to shop prices of goods.",
 		"land": "Yearly share of land and building value."}
@@ -125,7 +134,15 @@ func _build_taxes(col: VBoxContainer) -> void:
 		var wi: int = i
 		_lever(col, which, String(names[which]), "econ_set_tax", _pct_fmt(), int(TAX_STEP[i]), 0, int(DE.TAX_CAP_BP[i]),
 			func(v): return CE.set_tax(tick(), which, -1, v), func(v): return _fx_tax(wi, v),
-			"%s Cap %s." % [tips[which], EUI.pct(int(DE.TAX_CAP_BP[i]))])
+			"%s Cap %s." % [tips[which], EUI.pct(int(DE.TAX_CAP_BP[i]))], PCT_PLAQUE, NAME_W, true)
+	var ar := EUI.hbox(col, 3)
+	tax_apply = EUI.button(ar, "Apply", 15)
+	tax_apply.name = "TaxApply"
+	tax_apply.disabled = true
+	tax_apply.tooltip_text = "Send every tax rate you changed above. Nothing changes until you press it."
+	tax_apply.pressed.connect(_apply_taxes)
+	tax_pending = EUI.note(ar, "Change a rate with - and +, then Apply.")
+	tax_pending.name = "TaxPending"
 
 func _build_money(col: VBoxContainer) -> void:
 	var h := EUI.hbox(col, 3)
@@ -320,9 +337,9 @@ func _idle_effect() -> void:
 	fx_a.text = "Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it."
 	fx_b.text = "Revenue and costs move at once; spending reacts within a day; prices and jobs over the next quarters."
 
-## One lever row: [name] [- plaque +] [Apply] [estimate].
+## One lever row: [name] [- plaque +] [Apply] [estimate]. `shared`: no Apply of its own (a tax: the card's TaxApply).
 func _lever(parent: Control, key: String, label: String, ty: String, fmt: Callable, step: int, lo: int, hi: int,
-		make: Callable, fx: Callable, tip: String, plaque_w := PCT_PLAQUE, name_w := NAME_W) -> Dictionary:
+		make: Callable, fx: Callable, tip: String, plaque_w := PCT_PLAQUE, name_w := NAME_W, shared := false) -> Dictionary:
 	var row := EUI.hbox(parent, 3)
 	row.name = "Row_" + key
 	var nl := EUI.cell(row, label, name_w)
@@ -333,15 +350,20 @@ func _lever(parent: Control, key: String, label: String, ty: String, fmt: Callab
 	st.setup(0, step, lo, hi, fmt)
 	st.set_plaque_width(plaque_w)
 	row.add_child(st)
-	var ap := EUI.button(row, "Apply", 15)
-	ap.name = "Apply_" + key
-	ap.disabled = true
+	var ap: Button = null
+	if shared:
+		tax_keys.append(key)
+	else:
+		ap = EUI.button(row, "Apply", 15)
+		ap.name = "Apply_" + key
+		ap.disabled = true
 	var dl := EUI.cell(row, "", 40, true)
 	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dl.mouse_filter = Control.MOUSE_FILTER_PASS
 	var d := {"key": key, "ty": ty, "st": st, "ap": ap, "dl": dl, "cur": 0, "dirty": false, "make": make, "fx": fx}
 	st.changed.connect(func(v): _changed(d, v))
-	ap.pressed.connect(func(): _apply(d))
+	if ap != null:
+		ap.pressed.connect(func(): _apply(d))
 	lv[key] = d
 	return d
 
@@ -424,7 +446,10 @@ func _set_cur(key: String, v: int) -> void:
 
 func _mark(d: Dictionary) -> void:
 	d.dirty = int(d.st.value) != int(d.cur)
-	(d.ap as Button).disabled = not bool(d.dirty)
+	if d.ap != null:
+		(d.ap as Button).disabled = not bool(d.dirty)
+	else:
+		_update_tax_apply()
 	var pl: Label = d.st.plaque
 	if bool(d.dirty):
 		pl.add_theme_color_override(&"font_color", P.BRASS[1])
@@ -453,12 +478,49 @@ func _show_effect(d: Dictionary) -> void:
 func _apply(d: Dictionary) -> void:
 	if not bool(d.dirty):
 		return
+	if d.ap == null:
+		_apply_taxes()
+		return
 	var cmd: Dictionary = (d.make as Callable).call(int(d.st.value))
 	send(cmd)
 	d.dirty = false
 	(d.ap as Button).disabled = true
 	if not cmd.is_empty():
 		status("Sent: %s. It takes effect within the hour." % fx_a.text.get_slice(":", 0))
+
+## Tax keys with a pending (changed, not sent) rate, in TAX_KEYS order.
+func pending_taxes() -> Array:
+	var out: Array = []
+	for k in tax_keys:
+		if bool(lv[k].dirty):
+			out.append(k)
+	return out
+
+func _update_tax_apply() -> void:
+	if tax_apply == null:
+		return
+	var n := pending_taxes().size()
+	tax_apply.disabled = n == 0
+	tax_pending.text = ("Change a rate with - and +, then Apply." if n == 0
+		else ("1 rate changed, not sent yet." if n == 1 else "%d rates changed, not sent yet." % n))
+	tax_pending.add_theme_color_override(&"font_color", P.BRASS[1] if n > 0 else EUI.MUTED)
+
+## The card's one Apply: every pending tax as its own econ_set_tax (all classes first, then each class, then profit,
+## sales, land), the same commands the per-row Apply buttons used to send.
+func _apply_taxes() -> void:
+	var keys := pending_taxes()
+	var n := 0
+	for k in keys:
+		var d: Dictionary = lv[k]
+		var cmd: Dictionary = (d.make as Callable).call(int(d.st.value))
+		send(cmd)
+		d.dirty = false
+		if not cmd.is_empty():
+			n += 1
+	_update_tax_apply()
+	if n > 0:
+		status(("Sent 1 tax rate. It takes effect within the hour." if n == 1
+			else "Sent %d tax rates. They take effect within the hour." % n))
 
 func _toggle_auto() -> void:
 	var on := not bool((snap.get("bank", {}) as Dictionary).get("auto", false))
@@ -822,7 +884,7 @@ func _fx_reserve(v: int) -> Array:
 func test_actions() -> Array:
 	var step := func(key: String) -> void:
 		lv[key].st.nudge(1)
-		(lv[key].ap as Button).pressed.emit()
+		(lv[key].ap as Button if lv[key].ap != null else tax_apply).pressed.emit()
 	return [
 		{"name": "income tax Labour", "scenario": "early", "do": func(): step.call("inc0"),
 			"expect": [{"type": "econ_set_tax", "which": "income", "cls": 0, "bp": 1050}]},

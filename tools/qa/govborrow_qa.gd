@@ -829,7 +829,7 @@ func t_deficit_day() -> void:
 	await econ_page("levers")
 	var pg = lev()
 	var st = fnd(pg, "Step_inc_all")
-	var ap = fnd(pg, "Apply_inc_all")
+	var ap = fnd(pg, "TaxApply")   # simp-c item 3: the Tax rates card's one Apply
 	var presses := 0
 	if st != null:
 		for k in 80:

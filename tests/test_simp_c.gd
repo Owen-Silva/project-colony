@@ -1,0 +1,130 @@
+extends RefCounted
+## Lane simp-c (simplicity round 3): the leftover confusing screens made plain, no feature removed.
+##   item 3: Economy Taxes & levers: the eight taxes sit in one "Tax rates" card with ONE Apply that sends the same
+##           econ_set_tax commands a per-row Apply sent; the Overview advisor lines are short (<= 2 sentences, fit).
+
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+
+func _free(s) -> void:
+	if s.get_parent() != null:
+		s.get_parent().remove_child(s)
+	s.free()
+
+# --- item 3: one Tax rates card, one Apply ----------------------------------------------------------------------
+
+func scene_test_simp_c_tax_card_one_apply(t) -> void:
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.use_fake(Fake.make("early"))
+	s.open(null)
+	s.show_page("levers")
+	var pg = s.pages.levers
+	t.check(pg.find_child("TaxCard", true, false) != null, "levers: a Tax rates card")
+	for k in ["inc_all", "inc0", "inc1", "inc2", "inc3", "profit", "sales", "land"]:
+		t.check(pg.find_child("Apply_" + k, true, false) == null, "levers: no Apply of its own on tax %s" % k)
+		t.check(pg.find_child("Step_" + k, true, false) != null, "levers: tax %s keeps its stepper" % k)
+	for k in ["rate", "min_wage", "benefit", "pub0"]:
+		t.check(pg.find_child("Apply_" + k, true, false) != null, "levers: %s keeps its own Apply" % k)
+	var ap: Button = pg.find_child("TaxApply", true, false)
+	var note: Label = pg.find_child("TaxPending", true, false)
+	t.check(ap != null and note != null, "levers: TaxApply + TaxPending")
+	if ap == null or note == null:
+		_free(s)
+		return
+	t.check(ap.disabled and note.text.begins_with("Change a rate"), "nothing pending: Apply grey ('%s')" % note.text)
+	# all classes first in the sent order even when changed after a class rate
+	var v1 := int(pg.lv.inc1.cur)
+	var vs := int(pg.lv.sales.cur)
+	var va := int(pg.lv.inc_all.cur)
+	pg.lv.inc1.st.nudge(1)
+	pg.lv.sales.st.nudge(2)
+	pg.lv.inc_all.st.nudge(1)
+	t.check(not ap.disabled and note.text == "3 rates changed, not sent yet.", "three pending: Apply lit ('%s')" % note.text)
+	s.sent.clear()
+	ap.pressed.emit()
+	t.check(s.sent.size() == 3, "one Apply sends 3 commands (%s)" % [s.sent])
+	if s.sent.size() == 3:
+		var want := [{"which": "income", "cls": -1, "bp": va + pg.TAX_STEP[0]}, {"which": "income", "cls": 1,
+			"bp": v1 + pg.TAX_STEP[0]}, {"which": "sales", "bp": vs + 2 * pg.TAX_STEP[2]}]
+		for i in 3:
+			var got: Dictionary = s.sent[i]
+			t.check(String(got.type) == "econ_set_tax" and CE.validate(got) == "", "cmd %d is a valid econ_set_tax (%s)" % [i, got])
+			for f in want[i]:
+				t.check(str(got.get(f)) == str(want[i][f]), "cmd %d: %s = %s, want %s" % [i, f, got.get(f), want[i][f]])
+	t.check(ap.disabled and note.text.begins_with("Change a rate"), "after Apply: grey again ('%s')" % note.text)
+	# a lever moved back to its value is not pending
+	pg.lv.land.st.nudge(1)
+	pg.lv.land.st.nudge(-1)
+	t.check(ap.disabled, "a rate moved back is not pending")
+	_free(s)
+
+func scene_test_simp_c_tax_card_fits_720_and_1080(t) -> void:
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.use_fake(Fake.make("crash"))
+	s.open(null)
+	var pg = s.pages.levers
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var k := GameTheme.scale_for(vp)
+		GameTheme.ui_scale = k
+		s.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(s.root)
+		s.show_page("levers")
+		var card: Control = pg.find_child("TaxCard", true, false)
+		var col: Control = card.get_parent()
+		var right := 0.0
+		for c in card.find_children("*", "Control", true, false):
+			if (c as Control).is_visible_in_tree():
+				right = maxf(right, (c as Control).get_global_rect().end.x)
+		t.check(right <= col.get_global_rect().end.x + 0.5, "%s: Tax rates card fits its column (%.0f > %.0f)" % [vp, right,
+			col.get_global_rect().end.x])
+	_free(s)
+
+# --- item 3: advisor lines short --------------------------------------------------------------------------------
+
+func test_simp_c_advisor_lines_short(t) -> void:
+	var Over = load("res://ui/econ/page_overview.gd")
+	var page = Over.new()
+	var gov_role := -1
+	for r in DE.ROLE_COUNT:
+		if "econ_set_rate" in DE.ROLES[r].cmds:
+			gov_role = r
+	var snaps: Array = []
+	for sc in Fake.SCENARIOS:
+		snaps.append(Fake.make(sc))
+	# one warning per snapshot (only the two most urgent show), big numbers, each holder of the lever
+	var hist_up := {"infl_bp": [180, 400, 900, 1690], "treasury": [190000000000, 180000000000, 170000000000, 166000000000]}
+	var calm := {"infl_bp": 300, "rate_bp": 500, "treasury": 166000000000, "u_bp": 300, "gdp_growth_bp": 100}
+	var variants: Array = [{"budget": {"in_arrears": true}}, {"budget": {"bal_rate": -4093000000000}},
+		{"budget": {"bal_rate": -409300000}}, {"hist": hist_up}, {"hist": hist_up, "auto": true},
+		{"hist": hist_up, "roles": [{"role": gov_role, "filled": true, "name": "Ada"}]},
+		{"ind": {"infl_bp": 1690}}, {"ind": {"infl_bp": 1690}, "auto": true}, {"ind": {"infl_bp": -1250}},
+		{"ind": {"u_bp": 3920}}, {"ind": {"u_bp": 850}}, {"ind": {"gdp_growth_bp": -1250}},
+		{"ind": {"gov_debt": 900000000000, "gdp_y": 12200000000}}, {"days": 0}]
+	for v: Dictionary in variants:
+		var ind := calm.duplicate()
+		ind.merge(v.get("ind", {}), true)
+		snaps.append({"ind": ind, "bank": {"rate_bp": int(ind.rate_bp), "auto": bool(v.get("auto", false))},
+			"gov": {"budget": v.get("budget", {})}, "officials": {"roles": v.get("roles", [])},
+			"stats": {"days": int(v.get("days", 10)), "hist": v.get("hist", {})}})
+	var n := 0
+	for sn in snaps:
+		page.snap = sn
+		for h in page.advisor_hints(sn):
+			var line := String(h)
+			n += 1
+			if line == EUI.FREIGHT_LATER:
+				continue
+			t.check(line.length() <= page.ADVICE_MAX and not line.ends_with("..."), "advisor line fits uncut (%d): '%s'" % [
+				line.length(), line])
+			t.check(line.split(". ", false).size() <= 2, "advisor line is at most two sentences: '%s'" % line)
+	t.check(n >= 12, "advisor lines checked (%d)" % n)
+	var long := "One. Two. Three is a sentence too many and this line keeps going on well past what fits in the row."
+	var c: String = page.cap_line(long)
+	t.check(c.length() <= page.ADVICE_MAX and c.split(". ", false).size() <= 2, "cap_line cuts to two sentences and the cap: '%s'" % c)
+	page.free()

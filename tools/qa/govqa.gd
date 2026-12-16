@@ -1453,7 +1453,7 @@ func e_overview() -> void:
 func lever_row(pg, key: String) -> Dictionary:
 	var st = fnd(pg, "Step_" + key)
 	return {"step": st, "plus": fnd(st, "Plus") if st != null else null, "minus": fnd(st, "Minus") if st != null else null,
-		"apply": fnd(pg, "Apply_" + key)}
+		"apply": fnd(pg, "Apply_" + key) if fnd(pg, "Apply_" + key) != null else fnd(pg, "TaxApply")}   # simp-c: taxes share one Apply
 
 func _lever_sim(key: String) -> int:
 	var snap := _snap()
@@ -1474,6 +1474,49 @@ func _lever_sim(key: String) -> int:
 		var c := int(key.substr(3))
 		return int(cls[c]) if c < cls.size() else -1
 	return -1
+
+## simp-c item 3: the eight taxes sit in one "Tax rates" card with ONE Apply. Press + on two taxes (profit, land),
+## read the card's note, press the one Apply: both reach the sim at the shown values; the Apply greys again.
+func _tax_card(pg) -> void:
+	var where := "econ tax card"
+	var card = fnd(pg, "TaxCard")
+	var ap = fnd(pg, "TaxApply")
+	var own: Array = []
+	for k in ["inc_all", "inc0", "profit", "sales", "land"]:
+		if fnd(pg, "Apply_" + k) != null:
+			own.append(k)
+	check(card != null and ap != null and own.is_empty(), where, "one Apply", "TaxCard + TaxApply, no per-tax Apply",
+		"card %s apply %s own %s" % [card != null, ap != null, str(own)])
+	if ap == null:
+		return
+	var a := lever_row(pg, "profit")
+	var b := lever_row(pg, "land")
+	if a.step == null or b.step == null:
+		row("UNCLEAR", where, "two taxes", "profit + land rows", "a row is missing")
+		return
+	var p0 := _lever_sim("profit")
+	var l0 := _lever_sim("land")
+	var w1 := press(a.plus)
+	var w2 := press(b.plus)
+	await _frames(2)
+	var want_p := int(a.step.value)
+	var want_l := int(b.step.value)
+	var note := txt(pg, "TaxPending")
+	check(w1 == "" and w2 == "" and not ap.disabled and note.begins_with("2 rates changed"), where, "two pending",
+		"+ on profit and land: Apply lit, note '2 rates changed, not sent yet.'", "%s%s disabled %s note '%s'" % [w1, w2,
+		str(ap.disabled), note], await shot("tax_card_pending"))
+	var w3 := press(ap)
+	await ff(4)
+	var p1 := _lever_sim("profit")
+	var l1 := _lever_sim("land")
+	if w3 == "disabled":
+		row("UNCLEAR", where, "one Apply sends both", "both taxes move", "Apply disabled (an official holds the taxes? lock '%s')" %
+			txt(pg, "Lock_tax"))
+		return
+	check(w3 == "" and p1 == want_p and l1 == want_l and p1 != p0 and l1 != l0, where, "one Apply sends both",
+		"sim profit %d -> %d, land %d -> %d (the steppers)" % [p0, want_p, l0, want_l], "%s sim profit %d land %d" % [w3, p1, l1])
+	check(ap.disabled and txt(pg, "TaxPending").begins_with("Change a rate"), where, "after Apply", "Apply grey, note back to the hint",
+		"disabled %s note '%s'" % [str(ap.disabled), txt(pg, "TaxPending")], await shot("tax_card_applied"))
 
 func e_levers() -> void:
 	var pg = main.econ_screen.pages.levers
@@ -1519,6 +1562,7 @@ func e_levers() -> void:
 		await ff(4)
 		var v1 := _lever_sim("inc_all")
 		check(v1 < v0, "econ levers", "inc_all - / Apply", "income tax goes down", "%d -> %d" % [v0, v1])
+	await _tax_card(pg)
 	# Auto rate toggle
 	var ab = fnd(pg, "AutoRate")
 	var a0 := bool((_snap().get("bank", {}) as Dictionary).get("auto", false))

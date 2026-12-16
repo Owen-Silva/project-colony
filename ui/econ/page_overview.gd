@@ -257,7 +257,8 @@ func update(s: Dictionary) -> void:
 	for i in advice.size():
 		var l: Label = advice[i]
 		l.text = String(hints[i]) if i < hints.size() else ""
-		l.tooltip_text = l.text
+		l.tooltip_text = l.text + ("\nThe levers are on the Taxes & levers page." if l.text.ends_with("a step.")
+			or l.text.ends_with("public wages.") or l.text.ends_with("take back taxes.") else "")
 		l.visible = i < 2 or i < hints.size()
 
 ## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
@@ -523,7 +524,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	var out: Array = []     # [severity, text]
 	var bud: Dictionary = gov.get("budget", {})
 	if bool(bud.get("in_arrears", false)):
-		out.append([5, "The treasury is behind on its bills: raise taxes or cut spending now (Taxes & levers)."])
+		out.append([5, "Behind on the bills: raise taxes or cut spending now (Taxes & levers)."])
 	var bal := budget_balance_y(s)
 	var cash := int(ind.get("treasury", 0))
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
@@ -542,31 +543,45 @@ func advisor_hints(s: Dictionary) -> Array:
 			_cool_prices_action(s)]])
 	elif inf > rate:
 		var who := "the bank will likely raise it" if bool(bank.get("auto", false)) else ("the governor may raise it"
-			if not EUI.owner_row(s, "econ_set_rate").is_empty() else "raising it cools prices (Taxes & levers)")
+			if not EUI.owner_row(s, "econ_set_rate").is_empty() else "raise it to cool prices")
 		out.append([3 if inf - rate > 200 else 2, "Inflation %s is above the rate %s: %s." % [EUI.pct(inf), EUI.pct(rate), who]])
 	elif inf < 0:
-		out.append([3, "Prices are falling (%s a year): a lower rate or more spending lifts demand." % EUI.pct(inf)])
+		out.append([3, "Prices falling %s a year: a lower rate or more spending lifts demand." % EUI.pct(inf)])
 	if u >= 1000:
-		out.append([3, "Unemployment %s is high: a lower rate, lower taxes or public contracts get businesses hiring." % EUI.pct(u)])
+		out.append([3, "Unemployment %s is high: lower the rate or taxes, or offer public contracts." % EUI.pct(u)])
 	elif u >= 700:
-		out.append([2, "Unemployment %s is rising toward trouble: watch layoffs in the news." % EUI.pct(u)])
+		out.append([2, "Unemployment %s is getting high: watch the news for layoffs." % EUI.pct(u)])
 	if g < 0:
 		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
 	var dg := debt_gdp_now(ind)
 	if int(ind.get("gov_debt", 0)) > 0 and dg > 6000:
 		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(debt_interest_y(s))]])
 	if out.is_empty() and int((s.get("stats", {}) as Dictionary).get("days", 1)) <= 0:
-		out.append([0, "Charts fill in as economy days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
+		out.append([0, "Charts fill in as days end. Meanwhile, set taxes and the bank rate (Taxes & levers)."])
 	if out.is_empty():
 		out.append([0, "No warnings: prices, jobs and the budget look steady."])
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
 	var lines: Array = []
 	for o in out.slice(0, 2):
-		lines.append(String(o[1]))
+		lines.append(cap_line(String(o[1])))
 	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens, always, under the warnings
 	if later != "":
 		lines.append(later)
 	return lines
+
+## simp-c item 3: an Advisor line is at most two short sentences and ADVICE_MAX characters (the warnings are written
+## to fit, and tests/test_simp_c.gd checks they do; this only guards a long money figure: longer text is cut at the
+## last word that fits, with an ellipsis).
+const ADVICE_MAX := 84
+static func cap_line(t: String) -> String:
+	var parts := t.split(". ", false)
+	if parts.size() > 2:
+		t = parts[0] + ". " + parts[1] + "."
+	if t.length() <= ADVICE_MAX:
+		return t
+	var cut := t.substr(0, ADVICE_MAX - 3)
+	var sp := cut.rfind(" ")
+	return (cut.substr(0, sp) if sp > ADVICE_MAX / 2 else cut).rstrip(",:;") + "..."
 
 ## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least
 ## min_bp (relative to the start, in bp; for rates: percentage points in bp) counts as "keeps rising/falling".
@@ -608,19 +623,20 @@ static func _streak(a: Array, dir: int) -> int:
 		n += 1
 	return n if moved else 0
 
-## One concrete step against a falling treasury (short: the Advisor line is one row).
+## One concrete step against a falling treasury (short: the Advisor line is one row; the levers are on Taxes & levers,
+## which the line's tooltip names).
 static func _budget_action(s: Dictionary) -> String:
 	if not EUI.owner_row(s, "econ_set_tax").is_empty():
-		return "cut public wages or take back taxes (Taxes & levers)."
-	return "raise a tax or cut public wages (Taxes & levers)."
+		return "cut public wages or take back taxes."
+	return "raise a tax or cut public wages."
 
 ## One concrete step against rising inflation for whoever holds the bank rate.
 static func _cool_prices_action(s: Dictionary) -> String:
 	if not EUI.owner_row(s, "econ_set_rate").is_empty():
-		return "take the rate back and raise it a step (Taxes & levers)."
+		return "take the rate back, raise it a step."
 	if bool((s.get("bank", {}) as Dictionary).get("auto", false)):
-		return "turn rate Auto off and raise it a step (Taxes & levers)."
-	return "raise the bank rate a step (Taxes & levers)."
+		return "turn rate Auto off, raise it a step."
+	return "raise the bank rate a step."
 
 ## No commands on this page.
 func test_actions() -> Array:
