@@ -8,6 +8,7 @@ extends "res://ui/econ/econ_page.gd"
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const CHART_H := 86          # art px of each chart
+const CHART_H_3 := 76        # simp-a: with a third Advisor line the charts give up its 10 art px, so the page still fits
 const PLAQUE_W := 149        # art px of each plaque (4 per row)
 const PLAQUE_PAD := 14       # art px of the ResourceBar frame's left + right content margins (7 + 7)
 const SUB_SEP := 4           # art px between the 2x value and the sub note
@@ -227,9 +228,13 @@ func update(s: Dictionary) -> void:
 	for k in plaques:
 		(plaques[k].pc as Control).tooltip_text += ("\nChange%s." % since) if since != "" else ""
 
+	var hints := advisor_hints(s)
+	var ch_h := CHART_H_3 if hints.size() > 2 else CHART_H
+	for k in charts:
+		if (charts[k].art_size as Vector2i).y != ch_h:
+			charts[k].art_size = Vector2i(PLAQUE_W, ch_h)
 	_update_charts(s, hist)
 	_update_news(s)
-	var hints := advisor_hints(s)
 	for i in advice.size():
 		var l: Label = advice[i]
 		l.text = String(hints[i]) if i < hints.size() else ""

@@ -294,6 +294,40 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 	GameTheme.rescale_tree(s.root)
 	_free(s)
 
+## Lane simp-a: with Freight hidden the Advisor can show a third line; the charts give up that line so the Overview
+## still fits its page at 720p and 1080p (before, the footer line was pushed under the Latest card).
+func scene_test_econ_ui_overview_three_advisor_lines_fit(t) -> void:
+	var s = _screen(t, "crash")
+	s.open(null)
+	var old := GameTheme.ui_scale
+	var snap: Dictionary = Fake.make("crash")
+	snap["chartered"] = true
+	snap["freight"] = {"shown": true, "companies": [], "lines": [], "open_bookings": 0}
+	s.use_fake(snap)
+	var pg = s.pages["overview"]
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var k := GameTheme.scale_for(vp)
+		GameTheme.ui_scale = k
+		s.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(s.root)
+		s.show_page("overview")
+		pg.refresh(snap)
+		var hints: Array = pg.advisor_hints(snap)
+		t.check(hints.size() == 3 and String(hints[2]) == EUI.FREIGHT_LATER and (pg.advice[2] as Label).visible,
+			"%s: crash + hidden Freight shows three Advisor lines (%s)" % [vp, hints])
+		t.check((pg.charts["gdp"].art_size as Vector2i).y == pg.CHART_H_3, "%s: charts give up the third line" % vp)
+		var need: Vector2 = pg.get_combined_minimum_size()
+		var room: Vector2 = EconPage.PAGE_SIZE * k
+		t.check(need.y <= room.y + 0.5, "%s: overview with three Advisor lines needs %s, has %s" % [vp, need, room])
+	snap["freight"] = {"shown": true, "companies": [], "lines": [{"id": 0}], "open_bookings": 0}
+	pg.refresh(snap)
+	t.check((pg.charts["gdp"].art_size as Vector2i).y == pg.CHART_H and not (pg.advice[2] as Label).visible,
+		"Freight open: two lines, full-height charts")
+	GameTheme.ui_scale = old
+	s.root.theme = GameTheme.get_theme(old)
+	GameTheme.rescale_tree(s.root)
+	_free(s)
+
 func test_econ_ui_chart_redraws_only_on_new_data(t) -> void:
 	var ch = EconChart.new()
 	ch.art_size = Vector2i(120, 40)
