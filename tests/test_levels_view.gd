@@ -348,6 +348,42 @@ func test_levels_view_dock_level_picker(t) -> void:
 	t.root.remove_child(dock)
 	dock.free()
 
+## v024-simp 6e: the E picker's "Build as level:" strip (the dock's words and chips) follows the building pointed at; a
+## chip holds that building at its level (picked_level: base = -1), a gated chip is greyed and its tip says why.
+func test_levels_view_picker_level_strip(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var Inv = load("res://ui/inventory.gd")
+	var inv = Inv.new()
+	t.root.add_child(inv)
+	var got: Array = []
+	inv.picked_level.connect(func(id: String, lv: int): got.append([id, lv]))
+	inv.open(s)
+	t.check(inv.LEVEL_HEAD == "Build as level:" and String(inv._lv_name.text) == inv.LEVEL_NONE, "nothing pointed at yet: %s" % inv._lv_name.text)
+	inv.show_levels("woodcutter")
+	t.check(inv.lv_chips.size() == 4 and String((inv.lv_chips[0][0] as Button).text) == "1", "woodcutter: chips 1-4 (%d)" % inv.lv_chips.size())
+	t.check(String(inv._lv_name.text) == String(Contract.entry("woodcutter").get("name", "")), "the strip names it: %s" % inv._lv_name.text)
+	t.check(String((inv.lv_chips[0][0] as Button).tooltip_text).begins_with("Level 1: "), "the dock's tip words: %s" % (inv.lv_chips[0][0] as Button).tooltip_text)
+	(inv.lv_chips[0][0] as Button).pressed.emit()
+	t.check(got == [["woodcutter", -1]], "chip 1 = the woodcutter at its base: %s" % [got])
+	inv.show_levels("house")
+	t.check(String(inv._lv_name.text) == "Homes" and inv.lv_chips.size() == 8, "a home: the Homes strip L0-L7 (%s, %d)" % [inv._lv_name.text, inv.lv_chips.size()])
+	var l3: Button = null
+	for ch in inv.lv_chips:
+		if int(ch[2]) == 3:
+			l3 = ch[0]
+	t.check(l3 != null and l3.disabled and String(l3.tooltip_text).split("\n").size() == 2, "L3 homes greyed before brickmaking, tip says why: %s" % (l3.tooltip_text if l3 != null else "-"))
+	s.colony.tech.unlock_all(true)
+	inv.refresh(s)
+	t.check(l3 != null and not l3.disabled, "L3 open after research")
+	got.clear()
+	l3.pressed.emit()
+	t.check(got == [["stone_house", 3]], "chip 3 = the stone house at L3: %s" % [got])
+	inv.show_levels("road")
+	t.check(inv.lv_chips.is_empty() and String(inv._lv_name.text).ends_with("one level"), "a road: one level, no chips (%s)" % inv._lv_name.text)
+	t.root.remove_child(inv)
+	inv.free()
+
 ## v0.2.4 wire (doc 3.9): a leveled kind never shows its L1 icon above its base: Inventory.level_icon is the level's
 ## sprite once the lazy atlas has drawn it (before that the highest ready level below), the base is the plain icon.
 func test_levels_view_level_icon(t) -> void:

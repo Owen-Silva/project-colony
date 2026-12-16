@@ -19,6 +19,7 @@ extends CanvasLayer
 
 signal picked(id: String)      # a building was clicked (main: hold it, close the picker)
 signal closed
+signal picked_level(id: String, lv: int)   # v024-simp: a "Build as level:" chip: hold id at level lv (-1 = its base)
 
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -207,6 +208,8 @@ func _init() -> void:
 	for r: int in grid_order():
 		_pack_labels[r] = _res_row(pack_grid, goods, r)
 
+	_make_level_strip(side)
+
 	var bar_row := CenterContainer.new()
 	_recent_row = bar_row
 	col.add_child(bar_row)
@@ -250,6 +253,11 @@ func _init() -> void:
 func _ready() -> void:
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_on_viewport_resized()
+	var m = get_parent()                 # v024-simp: main holds a chip's level like a click holds a tile (_on_picked)
+	if m != null and m.has_method("set_hand") and picked_level.get_connections().is_empty():
+		picked_level.connect(func(id: String, lv: int):
+			close()
+			m.set_hand(id, true, lv))
 
 func _on_viewport_resized() -> void:
 	fit_to(get_viewport().get_visible_rect().size)
@@ -296,6 +304,7 @@ func open(sim) -> void:
 	_apply_cit(sim)
 	_sync_recent()
 	refresh(sim)
+	_restate_chips()                     # v024-simp: the level strip's gates as of now
 
 func close() -> void:
 	if not _open:
@@ -319,6 +328,7 @@ func refresh(sim) -> void:
 		return
 	if _tech_count(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
 		_apply_locks(sim)
+		_restate_chips()
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
 	var cit = UiApi.cit(sim)              # lane fix-screens: one stock rule everywhere (the HUD bar's): with citizens on
 	if _shown.size() != Defs.RES_COUNT:
@@ -837,6 +847,7 @@ func _make_slot(i: int) -> Control:
 
 func _hover(id: String, t: Control) -> void:
 	_hover_id = id
+	show_levels(id)
 	for k in tiles:
 		(tiles[k] as PanelContainer).theme_type_variation = &"SlotSelected" if k == id else &"Slot"
 	var e := Contract.entry(id)
@@ -875,6 +886,124 @@ func _unhover(id: String) -> void:
 	if _hover_id == id:
 		_hover_id = ""
 		tip.visible = false
+
+# --- v024-simp: the "Build as level:" strip (the Build dock's words and chips) -----------------------------------------
+## The side column's last box: the building last pointed at (hover or keyboard focus) and, when it has levels, one chip
+## per level (the dock's: the number, "Level N: name" tip; a gated level greyed and says why). A chip holds that
+## building at that level and closes the picker, as a click on its tile does; a click on the tile itself holds the
+## level picked last for it (main.set_hand's memory).
+const LEVEL_HEAD := "Build as level:"
+const LEVEL_NONE := "Point at a building"
+const LEVEL_ONE := "%s: one level"
+const LEVEL_W := 140                 # art px a strip line may use (the side column is 150)
+var _lv_box: VBoxContainer
+var _lv_name: Label
+var _lv_flow: HFlowContainer
+var _lv_group := ""                  # the group the chips show ("" = none)
+var lv_chips: Array = []             # [[chip Button, kind, level], ...] of the strip shown (tests / QA)
+
+func _make_level_strip(side: Control) -> void:
+	_lv_box = _side_box(side)
+	(_lv_box.get_parent() as Control).name = "LevelStrip"
+	var head := _label(_lv_box, LEVEL_HEAD, 20)
+	head.add_theme_color_override("font_color", HEADING)
+	_lv_name = _label(_lv_box, LEVEL_NONE, 15)
+	_lv_name.name = "LevelName"
+	_lv_flow = HFlowContainer.new()
+	_lv_flow.name = "LevelChips"
+	_lv_box.add_child(_lv_flow)
+
+## Every level `id` can be placed at, lowest first, as [kind, lv] (the Build dock's level_chips for its group): a
+## family (homes, storage) = its kinds at their base levels then the top kind's higher levels; any other leveled kind
+## = its own levels; [] = one level only.
+static func level_pairs(id: String) -> Array:
+	var out: Array = []
+	if not Levels.has_levels(id):
+		return out
+	var fam := Levels.family(id)
+	if Levels.FAMILY_KIND.has(fam):
+		var ks: Array = Levels.FAMILY_KIND[fam]
+		for i in ks.size():
+			if String(ks[i]) != "":
+				out.append([String(ks[i]), i])
+		var top := String(ks.back())
+		for l in range(Levels.base_level(top) + 1, Levels.max_level(top) + 1):
+			out.append([top, l])
+	else:
+		for l in range(Levels.base_level(id), Levels.max_level(id) + 1):
+			out.append([id, l])
+	return out if out.size() >= 2 else []
+
+## Why kind at level l can't be placed yet ("" = it can): its research, else (above its base) the level's gate.
+func level_lock(kind: String, l: int) -> String:
+	if _sim == null:
+		return ""
+	var why := Contract.locked_text(_sim, kind)
+	if why == "" and l != Levels.base_level(kind):
+		why = Levels.place_level_error(Contract.colony(_sim), kind, l)
+		if why != "":
+			why = why[0].to_upper() + why.substr(1)
+	return why
+
+## The strip shows building `id` (its group's chips are made again only when the group changes).
+func show_levels(id: String) -> void:
+	if _lv_box == null or id == "":
+		return
+	var pairs := level_pairs(id)
+	var nm := String(Contract.entry(id).get("name", id))
+	var group := Levels.family(id) if not pairs.is_empty() else ""
+	if pairs.is_empty():
+		nm = LEVEL_ONE % nm
+	elif Levels.FAMILY_KIND.has(group):
+		nm = group.capitalize()          # one strip for the family: "Homes" (Shelter L0 .. Stone house L7), "Storage"
+	_lv_name.text = fit_lines(nm, LEVEL_W)
+	if group == _lv_group and group != "":
+		_restate_chips()
+		return
+	_lv_group = group
+	for ch in lv_chips:
+		(ch[0] as Node).queue_free()
+	lv_chips.clear()
+	for pr in pairs:
+		var b := Button.new()
+		b.name = "Lv%d" % int(pr[1])
+		b.text = str(int(pr[1]))
+		b.focus_mode = Control.FOCUS_NONE
+		GameTheme.set_font(b, 1)
+		b.pressed.connect(_level_chip.bind(String(pr[0]), int(pr[1])))
+		_lv_flow.add_child(b)
+		lv_chips.append([b, String(pr[0]), int(pr[1])])
+	_restate_chips()
+
+func _restate_chips() -> void:
+	for ch in lv_chips:
+		var b := ch[0] as Button
+		var why := level_lock(String(ch[1]), int(ch[2]))
+		var nm := Levels.level_name(String(ch[1]), int(ch[2]))
+		if nm == "":
+			nm = String(Defs.bdef(String(ch[1])).get("name", ch[1]))
+		b.tooltip_text = "Level %d: %s" % [int(ch[2]), nm] + ("\n" + why if why != "" else "")
+		b.disabled = why != ""
+
+func _level_chip(kind: String, l: int) -> void:
+	if level_lock(kind, l) != "":
+		return
+	picked_level.emit(kind, -1 if l == Levels.base_level(kind) else l)
+
+## text broken at spaces into lines of at most w art px (the pixel font; autowrap stays off).
+static func fit_lines(text: String, w: int) -> String:
+	var out: Array = []
+	var cur := ""
+	for word in text.split(" "):
+		var t := word if cur == "" else cur + " " + word
+		if cur != "" and PixelFont.text_width(t) > w:
+			out.append(cur)
+			cur = word
+		else:
+			cur = t
+	if cur != "":
+		out.append(cur)
+	return "\n".join(out)
 
 func _side_box(parent: Control) -> VBoxContainer:
 	var box := PanelContainer.new()
