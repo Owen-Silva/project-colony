@@ -1266,6 +1266,11 @@ func _workers(id: int, n: int) -> bool:
 		tries += 1
 		var want_plus: bool = n > int(b.workers)
 		var btn: Button = qa.button("+" if want_plus else "-", panel)
+		# play-1216c: with Automation unlocked the panel also shows "Keep - N +" (a stock target, not staff); a public
+		# building's real staffing control is Add crew, so it wins whenever it is shown (smk10b clicked Keep +).
+		var crew_add := qa.node("CrewAdd", panel) as Button
+		if want_plus and crew_add != null and qa.visible_in_tree(crew_add):
+			btn = null
 		if btn == null:
 			# Citizens world: public buildings staff through "Add crew" / "Fire staff" (ui/bldg_crew.gd), not +/-.
 			var add := qa.node("CrewAdd", panel) as Button
