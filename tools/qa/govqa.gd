@@ -2194,7 +2194,10 @@ func _seed_tender() -> String:
 			return "treasury room %d " % room
 		var cid: int = e.contracts.post({"kind": "supply", "good": DE.GOOD_IDS[g], "qty": 1, "days": 30, "budget": budget})
 		if cid >= 0:
-			return "seeded #%d (%s, budget %d) " % [cid, DE.GOOD_IDS[g], budget]
+			# Why a seeded tender still shows no Award button: its bid count and the no-bid reason right after posting.
+			return "seeded #%d (%s, budget %d; firm #%d unit %d cap %d stock %d; %d bids, no-bid why %d, state '%s') " % [
+				cid, DE.GOOD_IDS[g], budget, fid, int(fi.unit_cost(fid)), int(fi.capacity_day(fid)), int(fi.inv_out[fid]),
+				e.contracts.bids(cid).size(), int(e.contracts._nb_why), String(_contract_item(cid).get("state", "?"))]
 	return "no tender took: '%s' " % String(e.contracts._err)
 
 func _n_contracts() -> int:
