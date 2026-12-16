@@ -371,7 +371,7 @@ func _open_block(it: Dictionary) -> void:
 		var why := "No company can take this on yet: raise the budget, give more days, or wait for capacity." if bool(it.get("nb", false)) \
 			else "No bids yet: companies bid at the end of the day."
 		var l := EUI.note(list, "      " + why)
-		l.clip_text = true
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART    # merge-cd: wraps under the line, never cut mid-word
 		return
 	bids.sort_custom(func(x, y): return int(x.price) < int(y.price) or (int(x.price) == int(y.price) and int(x.days) < int(y.days)))
 	var best := _pick(bids, _auto_mode)
