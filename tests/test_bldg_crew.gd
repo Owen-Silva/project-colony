@@ -288,3 +288,40 @@ func scene_test_bldg_crew_private(t) -> void:
 	h.crew.add_crew()
 	t.check(_queued_posts(m).is_empty(), "private: Add sends nothing even if called")
 	m.free()
+
+## Lane fs-int (d): a public building at its Stop at target (play smoke5 a_18: "Status: target reached", "Nobody works
+## here yet 0/3", Add crew lit): the panel says it stopped at the target and that crew come back below it; the crew
+## head drops "yet"; Add crew carries the same explanation (or its refusal, which wins).
+func scene_test_bldg_crew_at_stop_target_explained(t) -> void:
+	var m = _new_main(t, true)
+	m.sim.colony.cit.gov.crew_slots = 0
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var id := _building(m, "woodcutter")
+	t.check(id > 0, "a public woodcutter")
+	if id == 0:
+		m.free()
+		return
+	var b: Dictionary = s.colony.building(id)
+	b["target"] = 5
+	var r: int = load("res://sim/automation.gd").output_res(s.colony, b)
+	s.colony.stock[r] = 100
+	t.check(s.colony.building_status(b) == "target reached", "the sim reads the woodcutter at its target ('%s')" % s.colony.building_status(b))
+	var lines: Array = m.hud_colony.s3_lines(s, b, Defs.bdef(b.kind))
+	var txt := "\n".join(lines)
+	t.check(txt.contains("stopped at its target (Stop at 5") and txt.contains("Crew come back when") and not txt.contains("target reached"),
+		"status says stopped at the target and when crew return: '%s'" % txt)
+	m.select_building(id)
+	var cr = m.hud_colony.crew
+	t.check(cr != null and cr._head.text.begins_with(BldgCrew.NOBODY_TARGET), "crew head at target: '%s'" % (cr._head.text if cr != null else "-"))
+	if cr != null:
+		var why: String = BldgCrew.add_refusal(s, id)
+		var want: String = why if why != "" else BldgCrew.AT_TARGET
+		t.check(cr.add_why.text == want and cr.add_why.visible, "Add crew line at target: '%s' (want '%s')" % [cr.add_why.text, want])
+	# Below the target again: the plain words come back.
+	s.colony.stock[r] = 0
+	m.select_building(id)
+	m.hud_colony.crew.show_building(s, b)
+	t.check(not m.hud_colony.crew._head.text.begins_with(BldgCrew.NOBODY_TARGET), "head still says at target below it: '%s'" % m.hud_colony.crew._head.text)
+	m.free()

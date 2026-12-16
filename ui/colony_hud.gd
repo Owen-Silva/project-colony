@@ -30,6 +30,7 @@ const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short n
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const Automation = preload("res://sim/automation.gd")   # fs-int (d): read-only (target_lines)
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
@@ -1774,8 +1775,24 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 	var st: String = c.building_status(b)
 	if S3_STATUS.has(st):
 		# ("no deposit" already has its own line above with the step)
-		lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
+		if st == "target reached":
+			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
+		else:
+			lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
 	return lines
+
+## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
+## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its
+## crew come back by themselves once the stock drops below it. Read-only.
+static func target_lines(c, b: Dictionary) -> Array:
+	var r: int = Automation.output_res(c, b)
+	var what := _rname(r) if r >= 0 else "its output"
+	var t := int(b.get("target", 0))
+	if t > 0:
+		return ["Status: stopped at its target (Stop at %d %s)" % [t, what],
+			"Crew come back when %s drops below %d" % [what, t]]
+	return ["Status: stopped, the public store has enough %s" % what,
+		"Crew come back when it runs low"]
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour
 ## override every frame re-themed and re-shaped the label, and reset_size relaid the box: ~1 ms a frame).

@@ -22,6 +22,7 @@ signal toast(text: String)
 
 const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Automation = preload("res://sim/automation.gd")   # fs-int (d): read-only (target_reached)
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const Families = preload("res://sim/families.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
@@ -33,6 +34,9 @@ const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire 
 
 const HEAD := "Who works here"
 const NOBODY := "Nobody works here yet"
+## Lane fs-int (d): at its Stop at target the crew leave on purpose; the head and Add crew say so.
+const NOBODY_TARGET := "Nobody works here now"
+const AT_TARGET := "At its target, so crew stay away. They come back by themselves when the stock drops below it."
 const ADD := "Add crew"
 const ADD_TIP := "Send the nearest works crew member you haven't put anywhere"
 const MOVE_TIP := "Send them to another public job, a site or a work area"
@@ -64,6 +68,7 @@ var _staff_n := 0                # simp-b item 8: the people at this building at
 var _sim = null
 var _jobs := false
 var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
+var _at_target := false         # fs-int (d): the building sits at its Stop at target (show_building)
 var _opening: Label            # the open job line (jobs on only; made on first use)
 
 func _init() -> void:
@@ -129,7 +134,8 @@ func show_building(sim, b: Dictionary) -> void:
 	_jobs = UiApi.jobs_on(sim)
 	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
-	var h := "%s  %d/%d" % [NOBODY if people.is_empty() else HEAD, people.size(), cap]
+	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b)
+	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
 	var nt := "" if _pub or k == 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
@@ -416,10 +422,11 @@ func _show_refusal(sim) -> void:
 	var tip := why if why != "" else ADD_TIP
 	if add_button.tooltip_text != tip:
 		add_button.tooltip_text = tip
-	if add_why.text != why:
-		add_why.text = why
-	if add_why.visible != (why != ""):
-		add_why.visible = why != ""
+	var line := why if why != "" or not (_pub and _at_target) else AT_TARGET   # fs-int (d): explained, not greyed
+	if add_why.text != line:
+		add_why.text = line
+	if add_why.visible != (line != ""):
+		add_why.visible = line != ""
 
 ## The Add crew button: the pick goes out as cit_post (the sim checks it again), one more crew place (hire_pick), or
 ## a toast says why not (add_refusal: the reason the greyed button shows).
