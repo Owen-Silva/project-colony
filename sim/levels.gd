@@ -634,8 +634,10 @@ static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i) -> Strin
 		return "colonists can't reach it"
 	return ""
 
-## Where b's lot goes at level `to` (doc 3.3): its own top-left when the size stays, else the first of SE, SW, NE, NW
-## (growing toward that corner) that grow_error passes; (-1, -1) when it is boxed in.
+## Where b's lot goes at level `to` (doc 3.3): its own top-left when the size stays, else first the corner that keeps
+## its road side fixed (v0.2.4 wire: a lot with more road tiles along one edge than the opposite one keeps that edge, so
+## it grows away from the road), then SE, SW, NE, NW (growing toward that corner), the first that grow_error passes;
+## (-1, -1) when it is boxed in. No road beside it: SE first, as before.
 static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
 	var s := size(String(b.kind), to)
 	var bx := int(b.x)
@@ -644,10 +646,37 @@ static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
 	var dy := s.y - int(b.h)
 	if dx == 0 and dy == 0:
 		return Vector2i(bx, by)
+	var tries: Array = [road_offset(c, b, dx, dy)]
 	for o: Vector2i in [Vector2i(0, 0), Vector2i(-dx, 0), Vector2i(0, -dy), Vector2i(-dx, -dy)]:
+		if o != tries[0]:
+			tries.append(o)
+	for o: Vector2i in tries:
 		if grow_error(c, b, bx + o.x, by + o.y, s) == "":
 			return Vector2i(posmod(bx + o.x, Defs.WORLD_W), by + o.y)
 	return Vector2i(-1, -1)
+
+## v0.2.4 wire: the top-left offset that keeps b's road side fixed while it grows by dx, dy: road along the east edge
+## (more than the west) = keep the east edge (-dx), along the south (more than the north) = keep the south (-dy).
+## The colony's own roads only (c.is_road). (0, 0) = no road side: SE.
+static func road_offset(c, b: Dictionary, dx: int, dy: int) -> Vector2i:
+	if c == null or not c.has_method("is_road"):
+		return Vector2i.ZERO
+	var bx := int(b.x)
+	var by := int(b.y)
+	var w := int(b.w)
+	var h := int(b.h)
+	var n := 0
+	var so := 0
+	var we := 0
+	var ea := 0
+	for i in w:
+		var x := posmod(bx + i, Defs.WORLD_W)
+		n += int(c.is_road(x, by - 1))
+		so += int(c.is_road(x, by + h))
+	for j in h:
+		we += int(c.is_road(posmod(bx - 1, Defs.WORLD_W), by + j))
+		ea += int(c.is_road(posmod(bx + w, Defs.WORLD_W), by + j))
+	return Vector2i(-dx if ea > we else 0, -dy if so > n else 0)
 
 ## The upgrade command (Commands.upgrade: id, to, by): "" and the step starts (the lot grows now, goods and builders
 ## follow), else the reason it was refused (nothing changed). Sandbox with instant build finishes it at once, free.

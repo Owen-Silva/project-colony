@@ -173,6 +173,35 @@ func test_lvsim_grow_se_sw_boxed(t) -> void:
 	t.check(Levels.grow_anchor(c, bx, 2) == Vector2i(-1, -1), "boxed in: no corner fits")
 	var why: String = Levels.can_upgrade(c, bx, 2)
 	t.check(why.begins_with("no room to grow to 3x3: "), "boxed in, plain reason: '%s'" % why)
+
+## v0.2.4 wire (doc 3.3): a lot beside a road keeps its road-side edge and grows away from the road; the SE..NW
+## fallbacks still follow when that corner is blocked.
+func test_lvsim_grow_keeps_road_side(t) -> void:
+	var r: Array = _arena(5151)
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var s = _built(c, h, "house", 12, 12)
+	var e = _built(c, h, "house", 12, -14)
+	t.check(s != null and e != null, "two houses placed on the arena grass")
+	if s == null or e == null:
+		return
+	var sx := int(s.x)
+	var sy := int(s.y)
+	t.check(Levels.grow_anchor(c, s, 2) == Vector2i(sx, sy), "no road: SE as before")
+	for x in range(sx, sx + 2):
+		c.roads[Defs.tkey(x, sy + 2)] = 1                   # a road along the south edge
+	t.check(Levels.road_offset(c, s, 1, 1) == Vector2i(0, -1), "road south: keep the south edge")
+	t.check(Levels.grow_anchor(c, s, 2) == Vector2i(sx, sy - 1), "road south: grows north, away from it (%s)" % str(Levels.grow_anchor(c, s, 2)))
+	var ex := int(e.x)
+	var ey := int(e.y)
+	for y in range(ey, ey + 2):
+		c.roads[Defs.tkey(ex + 2, y)] = 1                   # a road along the east edge
+	t.check(Levels.grow_anchor(c, e, 2) == Vector2i(ex - 1, ey), "road east: grows west, away from it (%s)" % str(Levels.grow_anchor(c, e, 2)))
+	TB.paint(c.world, ex - 1, ey, ex - 1, ey, T.WATER)      # the road-side corner is blocked: the fallbacks follow
+	var g: Vector2i = Levels.grow_anchor(c, e, 2)
+	t.check(g != Vector2i(-1, -1) and g != Vector2i(ex - 1, ey), "road-side corner blocked: a fallback corner (%s)" % str(g))
+	var why: String = Levels.apply_upgrade(c, {"id": int(s.id), "to": 2})
+	t.check(why == "" and int(s.x) == sx and int(s.y) == sy - 1 and int(s.h) == 3, "the upgrade grows north: '%s' at %d,%d" % [why, int(s.x) - h.x, int(s.y) - h.y])
 	t.check(Levels.apply_upgrade(c, {"id": int(bx.id), "to": 2}) == why and not bx.has("up") and int(bx.w) == 2
 		and int(bx.x) == cx0, "refused, nothing changed")
 
