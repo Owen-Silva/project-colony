@@ -423,7 +423,7 @@ class FxLayer extends Node2D:
 			for i in n:
 				var u := (float(i) + 0.5) / float(n)
 				var c := foot + Vector2((u - 0.5) * (w + 12) * (1.0 + 0.3 * t), -2.0 - 10.0 * t * (0.6 + 0.4 * sin(i * 2.3)))
-				var r := int(3.0 + 6.0 * t + float(i % 3))
-				var col := Color(P.GRAVEL[3] if i % 2 == 0 else P.DIRT[3], a)
-				draw_rect(Rect2(c.x - r, c.y - r + 1, r * 2, r * 2 - 2).abs(), col)
-				draw_rect(Rect2(c.x - r + 1, c.y - r, r * 2 - 2, r * 2).abs(), col)
+				var r := 3.0 + 6.0 * t + float(i % 3)
+				# A round cel-shaded billow: the body, then a lit cap up-left (two flat bands, no gradient).
+				draw_circle(c, r, Color(P.GRAVEL[2] if i % 2 == 0 else P.DIRT[2], a))
+				draw_circle(c + Vector2(-0.3 * r, -0.35 * r), 0.62 * r, Color(P.GRAVEL[3] if i % 2 == 0 else P.DIRT[3], a))
