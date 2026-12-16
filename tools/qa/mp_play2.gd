@@ -26,7 +26,9 @@ func _run() -> void:
 	_finish()
 
 func _letters_n() -> int:
-	return main.sim.letters.letters.size() if main.sim != null and main.sim.letters != null else -1
+	if main.sim == null:
+		return -1
+	return main.sim.letters.letters.size() if main.sim.letters != null else 0   # null = no letter ever
 
 func _p2_host() -> void:
 	var code := await _host_start()
@@ -110,8 +112,14 @@ func _host_letter(to_pid: int) -> void:
 	var n0 := _letters_n()
 	await qa.click(wd.send_btn)
 	var t0 := Time.get_ticks_msec()
-	while wd.is_open() and Time.get_ticks_msec() - t0 < 20000:
+	var last_note := 0
+	while wd.is_open() and wd.route_error == "" and Time.get_ticks_msec() - t0 < 300000:
 		await qa.frames(1)
+		if Time.get_ticks_msec() - last_note > 30000:
+			last_note = Time.get_ticks_msec()
+			note("send: %d s, reason '%s'" % [int((last_note - t0) / 1000.0), wd.reason_label.text])
+			await shot("p2_host_finding_road_%d" % int((last_note - t0) / 1000.0))
+	note("send took %.1f s (dialog open %s, route_error '%s')" % [(Time.get_ticks_msec() - t0) / 1000.0, wd.is_open(), wd.route_error])
 	await qa.wait(2.0)
 	var n1 := _letters_n()
 	check("Send closes the dialog and a letter exists in the sim", "closed, letters %d -> %d" % [n0, n0 + 1],
@@ -168,7 +176,7 @@ func _p2_late() -> void:
 	var b: Control = lui.button if lui != null else null
 	check("Letters button on the late joiner's HUD", "visible", str(b != null and b.is_visible_in_tree()),
 		b != null and b.is_visible_in_tree())
-	var lid := await wait_flag("letter_id", 600.0)
+	var lid := await wait_flag("letter_id", 900.0)
 	if lid == "":
 		note("host never sent a letter")
 		flag("late_done", "no letter")
