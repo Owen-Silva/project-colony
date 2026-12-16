@@ -218,3 +218,13 @@ func test_fsfix_add_crew_after_charter(t) -> void:
 		t.check(w1 == w0 + 1, "Add crew on %s after the charter: the crew goes %d -> %d that step (got %d, %s '%s')" % [
 			b.kind, w0, w0 + 1, w1, String(cmd.type), why])
 	t.check(tried > 0, "a public building took an Add crew after the charter")
+	# The no-free-crew branch itself: the panel's hire_pick (one more place) hires an idle grown-up that step.
+	var h: Dictionary = BldgCrew.hire_pick(s)
+	if h.is_empty():
+		print("FSFIX #2h hire_pick empty (idle %d, money %s)" % [c.cit_host.cit_idle_adults().size(), str(c.cit.crew_money())])
+	else:
+		var n0: int = c.cit.crew_ids().size()
+		var hw: String = CitT._send_why(s, h)
+		var n1: int = c.cit.crew_ids().size()
+		print("FSFIX #2h hire_pick slots %d why '%s' crew %d -> %d places %d" % [int(h.slots), hw, n0, n1, int(c.cit.crew_places())])
+		t.check(n1 == n0 + 1, "one more works crew place after the charter is filled that step (crew %d -> %d, '%s')" % [n0, n1, hw])
