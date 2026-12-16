@@ -9,6 +9,8 @@ const AD = preload("res://sim/army/army_defs.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const AS = preload("res://tests/test_army_screen.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const SEED := 6161
 
@@ -180,3 +182,39 @@ func scene_test_chips_refresh_does_not_rebuild_when_nothing_changed(t) -> void:
 	c.refresh()
 	t.check(c._sig == sig and chip0.text == before, "same squads: same chips")
 	c.queue_free()
+
+## Lane fs-int (c): the menu bar's hand-name line ("Dock   (20 stone, 60 planks, 5 parts)") sits just above the bar;
+## the strip keeps that line free whether the name shows or not (it covered it in play run 20261216-134849).
+func scene_test_chips_keep_the_hand_name_line_free(t) -> void:
+	var r := AS._with_squad(SEED)
+	var s = r[0]
+	if (r[2] as Array).is_empty():
+		t.check(false, "no squad")
+		return
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	var col := VBoxContainer.new()
+	sv.add_child(col)
+	GameTheme.apply(col)
+	var nl := Label.new()
+	GameTheme.set_font(nl, 1)
+	nl.text = "Dock   (20 stone, 60 planks, 5 parts)"
+	col.add_child(nl)
+	var vp := Vector2(1280, 720)
+	var nh: float = nl.get_combined_minimum_size().y
+	col.position = Vector2(400, vp.y - GameMenuBar.reserve_px(vp) - nh)
+	col.size = Vector2(480, nh)
+	var c = SquadChips.new()
+	sv.add_child(c)
+	c.name_line = nl
+	c.setup(s, 0)
+	c.refresh()
+	var r0 := _strip(c)
+	var nr: Rect2 = nl.get_global_rect()
+	t.check(r0.size.x > 0.0 and not r0.intersects(nr) and r0.end.y <= nr.position.y, "the strip covers the hand-name line (%s vs %s)" % [r0, nr])
+	nl.visible = false
+	c.refresh()
+	t.check(_strip(c).is_equal_approx(r0), "the strip hops when the hand name hides (%s vs %s)" % [_strip(c), r0])
+	t.root.remove_child(sv)
+	sv.free()

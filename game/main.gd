@@ -3267,6 +3267,7 @@ func _army_ui_init() -> void:
 	squad_chips.look_at.connect(_army_ui_look)
 	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
 	squad_chips.above.append(hud_colony.pack_box)
+	squad_chips.name_line = hud_colony.menu_bar.item_name   # fs-int (c): never over the hand's name line
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card

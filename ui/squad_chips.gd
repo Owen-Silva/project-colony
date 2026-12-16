@@ -40,6 +40,9 @@ var shown := true: set = set_shown     # main: false while the HUD is hidden
 ## while one reaches into its row (the map's key card).
 var above: Array[Control] = []
 var beside: Array[Control] = []
+## Lane fs-int (c): the menu bar's hand-name line ("Dock   (20 stone, ...)"). Its line is always kept free above the
+## bar, shown or not, so the strip never covers it and never hops when the name fades in and out.
+var name_line: Control = null
 
 var _row: HBoxContainer
 var _more: Label
@@ -106,6 +109,7 @@ func _place() -> void:
 	var min_size := _row.get_combined_minimum_size()
 	var h := min_size.y
 	var bottom := vp.y - GameMenuBar.reserve_px(vp) - gap
+	bottom -= name_line_px()
 	for i in above.size():
 		var a = above[i]   # untyped on purpose: a freed bar is skipped, not an error
 		if is_instance_valid(a) and a.is_visible_in_tree():
@@ -122,6 +126,16 @@ func _place() -> void:
 					bottom = minf(bottom, r.position.y - gap)
 	_row.position = Vector2(0, bottom - h)
 	_row.size = Vector2(maxf(right, min_size.x), h)
+
+## The hand-name line's height plus the menu column's gap (0 without one): reserved whether the name shows or not.
+func name_line_px() -> float:
+	if not is_instance_valid(name_line):
+		return 0.0
+	var h := name_line.get_combined_minimum_size().y
+	if h <= 0.0 or (name_line is Label and (name_line as Label).text == ""):
+		h = name_line.get_theme_font(&"font").get_height(name_line.get_theme_font_size(&"font_size"))
+	var col := name_line.get_parent() as BoxContainer
+	return h + (float(col.get_theme_constant(&"separation")) if col != null else 0.0)
 
 func setup(p_sim, p_me: int) -> void:
 	sim = p_sim
