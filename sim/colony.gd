@@ -214,7 +214,12 @@ static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [ke
 static var strand_stats := PackedInt64Array([0, 0])   # debug/tests (v0.2.1 Bug 14): [failed wander/home walks,
                                   # home walks started]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
-static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
+static var prof := PackedInt64Array([0, 0, 0, 0])
+static var xp := PackedInt64Array()   # TEMP fs-perf profile: [count, usec] pairs, see XP_NAMES
+const XP_NAMES := ["pre", "wait", "move", "think", "arrive", "work", "work_sh", "go", "go_sh", "pathfind", "regrow", "health", "ranches", "growth", "s3", "food", "noop", "sv"]
+static func _xa(i: int, t0: int) -> void:
+	xp[i * 2] += 1
+	xp[i * 2 + 1] += Time.get_ticks_usec() - t0   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
 var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices,
@@ -1783,16 +1788,25 @@ func step(now: int) -> void:
 		prof[0] = 0
 		prof[1] = 0
 	if now % 30 == 0:
+		var q := Time.get_ticks_usec()
 		_tick_regrow()
+		if prof_on: _xa(10, q); q = Time.get_ticks_usec()
 		_tick_health()
+		if prof_on: _xa(11, q); q = Time.get_ticks_usec()
 		_tick_ranches()
+		if prof_on: _xa(12, q); q = Time.get_ticks_usec()
 		_tick_growth()
+		if prof_on: _xa(13, q)
 		if prof_on:
 			prof[0] = Time.get_ticks_usec() - t0
+		var q3 := Time.get_ticks_usec()
 		_tick_s3()
+		if prof_on: _xa(14, q3)
 		if prof_on:
 			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
+	var qf := Time.get_ticks_usec()
 	_tick_food()
+	if prof_on: _xa(15, qf)
 	var t1 := Time.get_ticks_usec() if prof_on else 0
 	_idle_left = IDLE_THINKS_PER_TICK
 	_cap_memo = -1
@@ -1927,6 +1941,57 @@ func _tick_health() -> void:
 		_kill(e[0], e[1])
 
 func _tick_agent(a: Dictionary) -> void:
+	if prof_on:
+		_tick_agent_p(a)
+		return
+	_tick_agent_0(a)
+
+func _tick_agent_p(a: Dictionary) -> void:
+	var q := Time.get_ticks_usec()
+	a.px = a.x
+	a.py = a.y
+	var k: String = a.task.get("k", "")
+	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:
+		if k != "shelter":
+			_release(a)
+			a.wait = 0
+			a.task = {"k": "shelter", "s": "go"}
+	elif k == "shelter":
+		_release(a)
+		a.wait = 0
+	if a.has("sv") and CrewSail.tick(self, a):
+		_xa(17, q)
+		return
+	_xa(0, q); q = Time.get_ticks_usec()
+	if a.wait > 0:
+		a.wait -= 1
+		_xa(1, q)
+		return
+	if not a.path.is_empty():
+		_move(a)
+		_xa(2, q)
+		return
+	if a.task.is_empty():
+		_think(a)
+		_xa(3, q); q = Time.get_ticks_usec()
+		if a.task.is_empty():
+			_xa(16, q)
+			return
+	var t: Dictionary = a.task
+	if t.get("mv", false):
+		t.mv = false
+		_arrive(a)
+		_xa(4, q)
+	elif t.get("w", false):
+		var sh: bool = t.k == "shelter"
+		_work(a)
+		_xa(6 if sh else 5, q)
+	else:
+		var sh2: bool = t.k == "shelter"
+		_go(a)
+		_xa(8 if sh2 else 7, q)
+
+func _tick_agent_0(a: Dictionary) -> void:
 	a.px = a.x
 	a.py = a.y
 	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
@@ -3076,10 +3141,12 @@ func _go(a: Dictionary) -> void:
 		return               # a far search needs fw of the tick's searches (FAR_W_MAX <= PATHS_PER_TICK): next tick
 	_paths_left -= fw
 	var path
+	var qp := Time.get_ticks_usec()
 	if fw > 1:               # a long walk to or from a claim: a bigger search, counted as fw of the tick's searches
 		path = Pathfind.find(world, _agent_tile(a), goals, aim, Pathfind.MAX_EXPAND * fw)
 	else:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
+	if prof_on: _xa(9, qp)
 	if path == null and t.k == "shelter":
 		a.sh = 0                 # can't get there: huddle where you are until the call ends
 		t.w = true

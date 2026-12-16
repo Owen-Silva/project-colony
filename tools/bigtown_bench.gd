@@ -58,6 +58,7 @@ func _init() -> void:
 	if prof:
 		Sim.prof_on = true
 		Colony.prof_on = true
+		_xp_reset()
 	var dusk_at: int = Defs.NIGHT_START - Defs.DUSK_CALL
 	var day := PackedInt64Array()
 	var dusk := PackedInt64Array()
@@ -113,6 +114,13 @@ func _init() -> void:
 	print("BT end pop=%d tick=%d hash=%d" % [have, s.tick, s.state_hash()])
 	quit(0)
 
+func _xp_reset() -> void:
+	var cs: Script = load("res://sim/colony.gd")
+	if cs.get_script_constant_map().has("XP_NAMES"):
+		var z := PackedInt64Array()
+		z.resize(cs.get_script_constant_map()["XP_NAMES"].size() * 2)
+		cs.set("xp", z)
+
 func _env_int(k: String, d: int) -> int:
 	var v := OS.get_environment(k)
 	return int(v) if v != "" else d
@@ -136,6 +144,16 @@ func _prof_line(tag: String) -> void:
 	for i in COL_PARTS.size():
 		out += " %s=%.1f" % [COL_PARTS[i], col_acc[i] / float(prof_n)]
 	print(out)
+	var cs: Script = load("res://sim/colony.gd")
+	if cs.get_script_constant_map().has("XP_NAMES"):   # TEMP fs-perf: all colonies' agent-loop branches, us/tick (n = calls/tick)
+		var names: Array = cs.get_script_constant_map()["XP_NAMES"]
+		var xp: PackedInt64Array = cs.get("xp")
+		var o2 := "BT xprof %s" % tag
+		for i in names.size():
+			if xp[i * 2] > 0:
+				o2 += " %s=%.1fus/%.1fn" % [names[i], xp[i * 2 + 1] / float(prof_n), xp[i * 2] / float(prof_n)]
+		print(o2)
+		_xp_reset()
 	sim_acc.fill(0)
 	col_acc.fill(0)
 	prof_n = 0
