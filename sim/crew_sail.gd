@@ -356,6 +356,16 @@ static func _board(col, a: Dictionary, sv: Dictionary) -> void:
 
 static func _land(col, a: Dictionary, sv: Dictionary) -> void:
 	var l := Vector2i(int(sv.l[0]), int(sv.l[1]))
+	if not col.world.passable(l.x, l.y):
+		# rc-review-sail 3: the landing tile was checked at boarding only; something built on it during the sail
+		# would put the colonist inside a wall. Step ashore on the nearest open tile on the same side instead.
+		var nl := _free_near(col, l, isle_live(col, int(sv.op)) if int(sv.bk) == 0 else false)
+		if nl.x >= 0:
+			l = nl
+		elif int(sv.bk) == 0:
+			_turn_back(col, a, sv)      # no open ground by the landing at all: sail home (the next board re-plans)
+			if int(sv.bk) == 1:
+				return
 	a.x = l.x * Defs.SUB + Defs.SUB / 2
 	a.y = l.y * Defs.SUB + Defs.SUB / 2
 	a.px = a.x
@@ -368,6 +378,26 @@ static func _land(col, a: Dictionary, sv: Dictionary) -> void:
 	a.path = []
 	if not a.task.is_empty():
 		a.task.mv = false           # plan the task's leg again from the new shore
+
+const FREE_R := 8               # rc-review-sail 3: how far round a blocked landing tile to look for open ground
+
+## The open tile nearest to blocked landing tile l (Chebyshev rings 1..FREE_R, each ring in y then x order: the same
+## tile on every peer) on the wanted side of the water: `side` = Colony._cut_off of the tile (true = the island, no
+## walk from the crate; false = home side). (-1, -1) = none.
+static func _free_near(col, l: Vector2i, side: bool) -> Vector2i:
+	var w = col.world
+	for r in range(1, FREE_R + 1):
+		for dy in range(-r, r + 1):
+			var y := l.y + dy
+			if y < 0 or y >= Defs.WORLD_H:
+				continue
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var x := posmod(l.x + dx, Defs.WORLD_W)
+				if w.passable(x, y) and col._cut_off(x, y, Vector2i(1, 1)) == side:
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
 
 ## Flat waypoints in the other direction.
 static func _rev(flat: Array) -> Array:

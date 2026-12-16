@@ -380,3 +380,51 @@ func test_crewsail_outpost_removed_with_crew_on_island(t) -> void:
 		return
 	t.check(_remove_outpost(c, ob), "the outpost is removed with a colonist on its island")
 	_check_gets_home(t, s, c, id, "islander")
+
+## 9 (rc-review-sail 3): the landing tile is checked again on landing. Something built on it during the sail (here a
+## wall piece, world.blocked = Colony.WALL_BLOCK, the same mark a wall leaves) must not put the colonist inside it:
+## it steps ashore on the nearest open tile on the island and gets on with its job. Before the fix it stood in the wall.
+func test_crewsail_landing_tile_blocked_mid_sail(t) -> void:
+	var d := island(696969)
+	if not _ok(t, d, true):
+		return
+	var s = d[0]
+	var c = d[1]
+	var ob: int = d[3]
+	var a = null
+	for i in 8000:
+		s.step()
+		for o in c.agents:
+			if o.has("sv") and int(o.sv.ph) == 1 and int(o.sv.bk) == 0:
+				a = o
+				break
+		if a != null:
+			break
+	t.check(a != null, "someone sails out to the island within 8000 ticks (trips %d)" % c.crew_trips)
+	if a == null:
+		return
+	var l := Vector2i(int(a.sv.l[0]), int(a.sv.l[1]))
+	t.check(c.world.passable(l.x, l.y), "the landing tile %s is open when the boat sets off" % str(l))
+	c.world.blocked[Defs.tkey(l.x, l.y)] = -1    # Colony.WALL_BLOCK: a wall piece lands on it mid-sail
+	c._reach_memo.clear()
+	var landed := false
+	for i in 4000:
+		s.step()
+		if not a.has("sv"):
+			landed = true
+			break
+	t.check(landed, "the boat lands within 4000 ticks")
+	if not landed:
+		return
+	var p := _tile_of(a)
+	t.check(c.world.passable(p.x, p.y), "landed on open ground, not in the wall (at %s, landing tile %s)" % [str(p), str(l)])
+	t.check(int(a.get("isle", 0)) == ob and c._cut_off(p.x, p.y, Vector2i(1, 1)), "landed on the island (isle %d, outpost %d)" % [int(a.get("isle", 0)), ob])
+	t.check(Defs.tile_dist(p, l) <= 8, "landed next to the blocked landing tile (%s vs %s)" % [str(p), str(l)])
+	var moved := false
+	for i in 1500:
+		s.step()
+		if _tile_of(a) != p:
+			moved = true
+			break
+	t.check(moved, "the colonist walks on from where it landed")
+	t.check(_dry(c), "nobody on water off a boat")
