@@ -185,6 +185,9 @@ func test_fsfix_add_crew_same_tick(t) -> void:
 func test_fsfix_add_crew_after_charter(t) -> void:
 	var s = PayT._town_signed()
 	var c = s.colony
+	# Every new game lands with jobs on (host_colony._land); this old fixture town predates them. Jobs off, Add crew's
+	# extra place still goes to the families' review (_crew_call), as before.
+	c.cit_host.jobs_switch_on(true)
 	var ids: Array = []
 	for kind in ["woodcutter", "research_hut"]:
 		var sp: Vector2i = Sandbox._spot(s, kind, c.home)
@@ -224,12 +227,6 @@ func test_fsfix_add_crew_after_charter(t) -> void:
 		print("FSFIX #2h hire_pick empty (idle %d, money %s)" % [c.cit_host.cit_idle_adults().size(), str(c.cit.crew_money())])
 	else:
 		var n0: int = c.cit.crew_ids().size()
-		var idl: Array = c.cit_host.cit_idle_adults()
-		var hh: Array = []
-		for a in idl:
-			hh.append(int(c.cit.household_of(int(a))))
-		print("FSFIX #2h before: money %s chartered %s jobs_on %s idle %s hh %s gaps %s" % [str(c.cit.crew_money()),
-			str(c.cit.chartered), str(c.cit.jobs_on), str(idl), str(hh), str(c.cit_host.crew_qual_gaps())])
 		var hw: String = CitT._send_why(s, h)
 		var n1: int = c.cit.crew_ids().size()
 		print("FSFIX #2h hire_pick slots %d why '%s' crew %d -> %d places %d" % [int(h.slots), hw, n0, n1, int(c.cit.crew_places())])
