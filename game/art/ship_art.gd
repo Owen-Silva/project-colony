@@ -30,17 +30,21 @@ const FACINGS := VA.FACINGS
 
 # A clean, bright toy warship grey: lighter and bluer than the merchant hulls (vessel_art.HULL), so a navy reads
 # apart from trade at a glance and stays bright under the night grade.
-const GREY := [Color("#363c58"), Color("#5b6581"), Color("#8792ac"), Color("#b5bed0"), Color("#e2e8ef")]
+const GREY := [Color("#363c58"), Color("#5b6581"), Color("#8792ac"), Color("#adb7cb"), Color("#d3dae5")]
+# Steel deck plate: a notch darker than the sides so the grey superstructure and the family-colour roofs stand
+# out on it (the merchants keep their tan plank decks).
+const DECK := [Color("#3e4560"), Color("#5a6380"), Color("#76809b"), Color("#8f99b1")]
 const GUN := [Color("#262338"), Color("#3a3952"), Color("#54566f"), Color("#6e728b"), Color("#8e93a8")]
 const KHAKI := [Color("#3d3a2a"), Color("#615c3b"), Color("#8a8452"), Color("#b4ac6a")]
 const BARREL := Color("#3a3952")
 const MAST := Color("#5b6581")
 const GLASS := VA.GLASS              # window panes: dark by day, lit at night (the glow finds them by colour)
 
-# Night light pools [radius tiles, strength]: the bridge like a dock's lamp_wood, mast heads smaller.
-const LIT_BRIDGE := [2.2, 0.70]
-const LIT_SMALL := [1.8, 0.65]
-const LIT_MAST := [1.4, 0.60]
+# Night light pools [radius tiles, strength]: smaller and softer than a dock's lamp_wood [2.2, 0.70], since two
+# or three sit close together on one hull and add up; mast heads smallest.
+const LIT_BRIDGE := [1.6, 0.55]
+const LIT_SMALL := [1.3, 0.50]
+const LIT_MAST := [1.0, 0.45]
 
 static var _looks := {}
 static var _tex := {}
@@ -130,11 +134,11 @@ static func _model(kind: String) -> Dictionary:
 	return _patrol_boat()
 
 ## The hull every warship shares: a plan ring lofted from the waterline (red boot-top) to the deck (grey sides,
-## plank deck, a white sheer line just under the deck edge).
+## steel deck, a light sheer line just under the deck edge).
 static func _hull(pl: Array, deck: float, sheer: float) -> Dictionary:
 	var hull := VA._part(VA._loft([VA._plan(pl, 0.0, 0.94, 0.74), VA._plan(pl, 1.5, 0.97, 0.88),
-		VA._plan(pl, 2.8, 0.99, 0.96), VA._plan(pl, deck)], [P.ROOF, GREY, GREY], GREY), P.PLANK, -40.0)
-	hull.marks.append_array(VA._plan_marks(pl, sheer, P.WHITE))
+		VA._plan(pl, 2.8, 0.99, 0.96), VA._plan(pl, deck)], [P.ROOF, GREY, GREY], GREY), DECK, -40.0)
+	hull.marks.append_array(VA._plan_marks(pl, sheer, GREY[4]))
 	return hull
 
 ## A plan ring (flat [u, v, ...] round its own origin) moved to station u0 and scaled by k; dir -1 turns it aft.
@@ -187,8 +191,8 @@ static func _destroyer() -> Dictionary:
 		-36.0, 5.0]
 	var hull := _hull(pl, 7.0, 5.9)
 	var fpl := [0.0, -6.5, 12.0, -6.5, 26.0, -4.6, 38.5, 0.0, 26.0, 4.6, 12.0, 6.5, 0.0, 6.5]
-	var fcs := VA._part(VA._loft([VA._plan(fpl, 6.9), VA._plan(fpl, 9.4)], [GREY], GREY), P.PLANK, -30.0)
-	fcs.marks.append_array(VA._plan_marks(fpl, 8.7, P.WHITE))
+	var fcs := VA._part(VA._loft([VA._plan(fpl, 6.9), VA._plan(fpl, 9.4)], [GREY], GREY), DECK, -30.0)
+	fcs.marks.append_array(VA._plan_marks(fpl, 8.7, GREY[4]))
 	var bridge := VA._box(1.0, 10.5, -4.6, 4.6, 9.4, 13.6, GREY, GREY)
 	for s: float in [-1.0, 1.0]:
 		for uu: float in [3.0, 5.5, 8.0]:
@@ -228,18 +232,18 @@ static func _destroyer() -> Dictionary:
 static func _landing_craft() -> Dictionary:
 	var pl := [-19.0, -6.0, -18.0, -7.0, 16.0, -7.0, 16.0, 7.0, -18.0, 7.0, -19.0, 6.0]
 	var hull := VA._part(VA._loft([VA._plan(pl, 0.0, 0.96, 0.86), VA._plan(pl, 1.2, 0.99, 0.96), VA._plan(pl, 2.6)],
-		[P.ROOF, GREY], GREY), P.PLANK, -40.0)
+		[P.ROOF, GREY], GREY), DECK, -40.0)
 	var parts := [hull]
 	for s: float in [-1.0, 1.0]:
 		var v0 := 5.6 if s > 0.0 else -7.0
 		var v1 := 7.0 if s > 0.0 else -5.6
 		var wall := VA._box(-11.0, 16.0, v0, v1, 2.6, 6.4, GREY, GREY)
-		wall.marks.append(VA._mk(Vector3(-11.0, 7.0 * s, 5.6), Vector3(16.0, 7.0 * s, 5.6), Vector3(0, s, 0), P.WHITE))
+		wall.marks.append(VA._mk(Vector3(-11.0, 7.0 * s, 5.6), Vector3(16.0, 7.0 * s, 5.6), Vector3(0, s, 0), GREY[4]))
 		wall.marks.append(VA._mk(Vector3(-11.0, 7.0 * s, 3.4), Vector3(16.0, 7.0 * s, 3.4), Vector3(0, s, 0), GREY[1]))
 		parts.append(wall)
 	var spl := [-19.0, -6.0, -18.0, -7.0, -11.0, -7.0, -11.0, 7.0, -18.0, 7.0, -19.0, 6.0]
-	var block := VA._part(VA._loft([VA._plan(spl, 2.6), VA._plan(spl, 7.2)], [GREY], GREY), P.PLANK)
-	block.marks.append_array(VA._plan_marks(spl, 6.4, P.WHITE))
+	var block := VA._part(VA._loft([VA._plan(spl, 2.6), VA._plan(spl, 7.2)], [GREY], GREY), DECK)
+	block.marks.append_array(VA._plan_marks(spl, 6.4, GREY[4]))
 	var bridge := VA._box(-17.6, -12.6, -4.0, 4.0, 7.2, 10.8, GREY, GREY)
 	bridge.marks.append_array(VA._mrect(Vector3(-12.6, -3.0, 8.9), Vector3(0, 6.0, 0), Vector3(0, 0, 1.0),
 		Vector3(1, 0, 0), GLASS))
@@ -302,14 +306,14 @@ static func _night(lk: Dictionary, m: Dictionary, fi: int) -> void:
 			lo = lo.min(Vector2(q))
 			hi = hi.max(Vector2(q))
 		var mid := (lo + hi) * 0.5 + Vector2(0.5, 0.5)
-		Px.ellipse(g, mid.x, mid.y, (hi.x - lo.x) * 0.5 + 4.0, (hi.y - lo.y) * 0.5 + 3.0, Color(P.GLOW, 0.20))
+		Px.ellipse(g, mid.x, mid.y, (hi.x - lo.x) * 0.5 + 4.0, (hi.y - lo.y) * 0.5 + 3.0, Color(P.GLOW, 0.12))
 		for q: Vector2i in panes:
 			g.set_pixel(q.x, q.y, P.FIRE[4] if (q.x + q.y) % 3 == 0 else P.FIRE[3])
 	for p: Vector3 in m.get("lamps", []):
 		var s := VA._scr(p, ca, sa) + org
 		var ci := Vector2i(roundi(s.x), roundi(s.y))
-		Px.ellipse(g, ci.x + 0.5, ci.y + 0.5, 4.5, 4.0, Color(P.GLOW, 0.22))
-		Px.ellipse(g, ci.x + 0.5, ci.y + 0.5, 2.5, 2.2, Color(P.GLOW, 0.45))
+		Px.ellipse(g, ci.x + 0.5, ci.y + 0.5, 4.5, 4.0, Color(P.GLOW, 0.16))
+		Px.ellipse(g, ci.x + 0.5, ci.y + 0.5, 2.5, 2.2, Color(P.GLOW, 0.35))
 		Px.rect(g, ci.x - 1, ci.y - 1, 3, 3, P.FIRE[3])
 		Px.put(g, ci.x, ci.y, P.WHITE)
 	var lights := []

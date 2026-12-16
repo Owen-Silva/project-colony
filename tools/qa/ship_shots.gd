@@ -242,7 +242,8 @@ func _scene(w: int, h: int, rows_on: bool) -> Dictionary:
 		var b: Vector2i = st[st.size() / 2]
 		_vessel(day, int(pt[2]), 0, b * TS + Vector2i(TS / 2, TS / 2), int(pt[4]))
 	# moored along the quay right of the harbour: destroyer, cargo ship, patrol boat, landing craft, barge
-	var x := 11 * TS
+	var x := 10 * TS
+	var gap := 24 if w >= 1000 else 8   # the 640-wide zoom scene packs them closer so all five fit
 	var moor := [["destroyer", 1], [DT.V_SHIP, 2], ["patrol_boat", 2], ["landing_craft", 0], [DT.V_BARGE, 1]]
 	var moor_dn := 0
 	for mo: Array in moor:
@@ -256,7 +257,7 @@ func _scene(w: int, h: int, rows_on: bool) -> Dictionary:
 		else:
 			_vessel(day, int(mo[0]), 0, at, int(mo[1]))
 		moor_dn = maxi(moor_dn, _extent([lk]).y)
-		x += int(hit.size.x) + 24
+		x += int(hit.size.x) + gap
 	# facing rows
 	var y := quay_y + moor_dn + 10
 	var cw := (w - 16) / 8
