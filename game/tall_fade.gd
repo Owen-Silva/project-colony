@@ -7,8 +7,9 @@ extends Node2D
 ## that point (game/art/tall_fade.gdshader). Only fading buildings carry a material: STEPS shared ShaderMaterials,
 ## one per fade amount, eased over EASE s by swapping the material, so every other sprite keeps batching.
 ## Cut-away: every tall building is drawn cut down to TALL px above its lot's back edge, with a lid on the cut, so
-## the streets between towers show. U toggles it in command mode (game/command_mode.gd); it is on by itself while a
-## building is being placed or an area dragged. toggle_cut() / set_cut(on) are for a UI button (ui/, LV-D).
+## the streets between towers show. It is on by itself while a building is being placed or an area dragged. The
+## manual toggle is toggle_cut() / set_cut(on), for a command-mode key (game/command_mode.gd) or a UI button (ui/,
+## LV-D); neither is wired yet.
 ## View only. Owned by game/levels_view.gd (child of game/colony_view.gd; update() runs once a frame after the
 ## building pass).
 
