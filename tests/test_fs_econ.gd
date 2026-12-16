@@ -175,6 +175,7 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 		if int(e.firms.status[fid]) == DE.FS_ACTIVE or int(e.firms.status[fid]) == DE.FS_BUILDING:
 			active += 1
 	r.firms = active
+	r.stone_end = int(c.stock[Defs.Res.STONE])
 	r.born = int(e.entry.born)
 	r.u_bp = int(ind.get("u_bp", 0))
 	r.sold = sold
@@ -220,6 +221,7 @@ func test_fs_econ_buyback(t) -> void:
 	print("FSECON buyback %s" % str(r))
 	t.check(bool(r.get("chartered", false)), "chartered")
 	t.check(int(r.get("gov_buy_stone", 0)) > 0, "the state bid for or tendered stone after the draw (%d)" % int(r.get("gov_buy_stone", 0)))
+	t.check(int(r.get("stone_end", 0)) > 0, "the public store has stone again by day 3 (%d)" % int(r.get("stone_end", 0)))
 
 ## Lane fs-econ: a citizens town's first entry round runs at the first quarter's end, so firms are founded by day 5
 ## (qa-1216 #6: 0 firms founded for six days while 17-25 % were unemployed).
