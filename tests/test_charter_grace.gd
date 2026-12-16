@@ -4,7 +4,8 @@ extends RefCounted
 ## level on the map nor above what research has unlocked (econ_level_max). A firm that brought more workers than that
 ## level's posts keeps them all through its grace (econ.CHARTER_GRACE_D econ days, held longer while its expansion
 ## builds): no layoff wave at the charter. Meanwhile it may grow its family's building (the expansion scan, LV-C's
-## grow gate); after the grace normal planning resumes.
+## grow gate). After the grace a firm still above its posts lets firms.TAPER_PER_DAY go a day (its losses while it
+## carries them do not count towards mothballing it): no layoff wave when the grace ends either.
 ## The suite runs the short town (sign at half a day, one day on); the long one (the whole grace and two days past it)
 ## runs on cloud with COLONY_CIT_CHARTER=1.
 
@@ -15,6 +16,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")
 const Econ = preload("res://sim/econ/econ.gd")
+const Firms = preload("res://sim/econ/firms.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 
 const SEED := 31
@@ -164,6 +166,13 @@ func _check(t, r: Dictionary, tag: String) -> void:
 	t.check(r.cap_bad.is_empty(), "%s: no charter firm above the unlocked max (%d)" % [tag, r.cap_bad.size()])
 	t.check(r.want_drops.is_empty(), "%s: no charter firm cuts its posts below its charter staff in the grace (%d)" % [tag, r.want_drops.size()])
 	t.check(r.drops.is_empty(), "%s: no charter firm's staff drops in the grace (%d)" % [tag, r.drops.size()])
+	# After it, no layoff wave: a firm above its posts lets TAPER_PER_DAY go a day (its posts may fall one more when
+	# someone also quits that day), and the town's charter staff never loses a quarter of its people in one day (before
+	# the taper the late town went 92 -> 16 in the day the grace ended).
+	t.check(int(r.post_cut) <= Firms.TAPER_PER_DAY + 1, "%s: after the grace no charter firm cuts more than %d posts in a day (%d: %s)" % [
+		tag, Firms.TAPER_PER_DAY + 1, int(r.post_cut), String(r.post_cut_at)])
+	t.check(int(r.day_drop) * 4 <= maxi(4, int(r.w_gh)), "%s: after the grace the charter staff never loses a quarter in one day (%d of %d)" % [
+		tag, int(r.day_drop), int(r.w_gh)])
 
 func test_charter_grace_short(t) -> void:
 	_check(t, _run(SEED, Defs.DAY_TICKS / 2, Defs.DAY_TICKS), "short")
@@ -175,7 +184,8 @@ func test_charter_grace_long(t) -> void:
 		return
 	_check(t, _run(SEED, Defs.DAY_TICKS / 2, (Econ.CHARTER_GRACE_D + 2) * Defs.DAY_TICKS), "long")
 
-## Probe (cloud, COLONY_CIT_CHARTER=1): signed after three days of work, run to five days past the grace.
+## Signed after three days of work (the families' farms hold 10 people on a level-1 building of 2 posts, as in
+## real play) and run to five days past the grace. Cloud only (COLONY_CIT_CHARTER=1).
 func test_charter_grace_late(t) -> void:
 	if OS.get_environment("COLONY_CIT_CHARTER") != "1":
 		print("SKIP test_charter_grace.gd:test_charter_grace_late (COLONY_CIT_CHARTER=1)")
