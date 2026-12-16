@@ -24,11 +24,12 @@ const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
+const PixelFont = preload("res://ui/theme/pixel_font.gd")   # v0.2.4 LV-D: card width from the name
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
-const CARD := Vector2(108, 36)       # art px per node card
+const CARD := Vector2(108, 36)       # art px per node card (the narrowest; see `card`)
 const GAP := Vector2(14, 6)          # art px between cards (wires run in the column gaps)
 const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
 const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
@@ -69,6 +70,7 @@ var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
 var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
+var card := CARD                     # v0.2.4 LV-D: this page's card size: wider when a name would not fit (High-rise construction)
 var _tips_dirty := true              # v0.2.4 LV-D: cards were rebuilt (a stage page or the node list changed)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
@@ -194,7 +196,7 @@ func _fill_grid() -> void:
 			if id == "":
 				var hole := Control.new()
 				hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				GameTheme.set_min(hole, CARD)
+				GameTheme.set_min(hole, card)
 				grid.add_child(hole)
 			else:
 				grid.add_child(_make_card(id))
@@ -209,10 +211,18 @@ func _rebuild(nodes: Array) -> void:
 	cards.clear()
 	parts.clear()
 	_drawn.clear()
+	card = card_size(nodes)
 	_compute_layout()
 	_fill_grid()
 	_rescale()
 	_tips_dirty = true                   # re-apply the card tooltips in refresh (new cards carry the raw text)
+
+## v0.2.4 LV-D: the card size for `nodes`: CARD, wider when a name would be cut ("High-rise construction").
+static func card_size(nodes: Array) -> Vector2:
+	var c := CARD
+	for n in nodes:
+		c.x = maxf(c.x, PixelFont.text_width(String(n.get("name", ""))) + PAD.x * 2 + 4)
+	return c
 
 ## Squeezed grid position per node: Tech.NODES (or `nodes`: tech.nodes()) col/row with empty columns and rows removed.
 static func compute_layout(nodes: Array = Tech.NODES) -> Dictionary:
@@ -513,6 +523,8 @@ func refresh(sim) -> void:
 		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
 	elif done_n == cards.size():
 		line = done_line(tech, _all, page)
+	elif page != 3 and not tech.stage_open(page):   # v0.2.4 LV-D: a later stage's page (the note below says when it opens)
+		line = "Researching: nothing. Stage %d isn't open yet." % page
 	else:
 		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
 	if not tech.queue.is_empty():
@@ -600,7 +612,7 @@ func _make_card(id: String) -> Button:
 	b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	b.focus_mode = Control.FOCUS_NONE
 	b.tooltip_text = n.desc
-	GameTheme.set_min(b, CARD)
+	GameTheme.set_min(b, card)
 	b.pressed.connect(func(): click_node(id, Input.is_key_pressed(KEY_SHIFT)))
 	b.mouse_entered.connect(func():
 		hovered = id
@@ -653,7 +665,7 @@ func _rescale() -> void:
 		box.offset_right = -PAD.x * k
 		box.offset_bottom = -2.0 * k
 		box.add_theme_constant_override(&"separation", int(k))
-	var sz := Vector2(grid_size.x * CARD.x + (grid_size.x - 1) * GAP.x, grid_size.y * CARD.y + (grid_size.y - 1) * GAP.y)
+	var sz := Vector2(grid_size.x * card.x + (grid_size.x - 1) * GAP.x, grid_size.y * card.y + (grid_size.y - 1) * GAP.y)
 	# QA sb2560 05: room for the scrollbar right of the last card column, so it never sits over a card
 	tree.custom_minimum_size = Vector2(sz.x + Inventory.SCROLLBAR_W + BAR_ROOM, sz.y) * k
 	wires.size = sz * k
@@ -679,8 +691,8 @@ func _draw_wires() -> void:
 			if not layout.has(r):
 				continue                 # v0.2.4 LV-D: a prereq on another stage page (named in the hover text)
 			var fr: Vector2i = layout[r]
-			var a := _cell_pos(fr, k) + Vector2(CARD.x, CARD.y * 0.5) * k
-			var b := _cell_pos(to, k) + Vector2(0, CARD.y * 0.5) * k
+			var a := _cell_pos(fr, k) + Vector2(card.x, card.y * 0.5) * k
+			var b := _cell_pos(to, k) + Vector2(0, card.y * 0.5) * k
 			var mx := b.x - GAP.x * 0.5 * k
 			var pts := PackedVector2Array([a, Vector2(mx, a.y), Vector2(mx, b.y), b])
 			var lit: bool = tech != null and tech.unlocked(r)
@@ -689,10 +701,10 @@ func _draw_wires() -> void:
 	# brass ring round the current project
 	if tech != null and tech.current != "" and layout.has(tech.current):
 		var p := _cell_pos(layout[tech.current], k)
-		wires.draw_rect(Rect2(p - Vector2(2, 2) * k, (CARD + Vector2(4, 4)) * k), P.BRASS[3], false, 2.0 * k)
+		wires.draw_rect(Rect2(p - Vector2(2, 2) * k, (card + Vector2(4, 4)) * k), P.BRASS[3], false, 2.0 * k)
 
 func _cell_pos(c: Vector2i, k: float) -> Vector2:
-	return Vector2(c.x * (CARD.x + GAP.x), c.y * (CARD.y + GAP.y)) * k
+	return Vector2(c.x * (card.x + GAP.x), c.y * (card.y + GAP.y)) * k
 
 func _label(parent: Control, text: String) -> Label:
 	var l := Label.new()

@@ -343,12 +343,28 @@ func tech_pages() -> void:
 	check(pr == "" and ts.page == 4 and ts.cards.has("cement") and ts.cards.has("high_rise") and not ts.cards.has("mining"), w,
 		"press Stage 4", "cement + high-rise page", "press='%s' page=%d" % [pr, ts.page])
 	check(String(ts.stage_note.text) == note4, w, "stage note", note4, String(ts.stage_note.text))
+	if not open4:
+		check(String(ts.status.text).begins_with("Researching: nothing. Stage 4 isn't open yet."), w, "status line", "says the stage is closed",
+			String(ts.status.text))
+	names_fit(ts, w)
 	await shot("tech_stage4")
 	pr = press(tabs.get(8))
 	await settle()
 	check(pr == "" and ts.page == 8 and ts.cards.has("arcologies"), w, "press Stage 8", "arcologies page", "page %d" % ts.page)
 	check(String(ts.stage_note.text) == "Stage 8 isn't open yet. Read these cards now, research them later.", w, "stage 8 note",
 		"closed", String(ts.stage_note.text))
+	names_fit(ts, w)
 	await shot("tech_stage8")
 	ts.close()
 	await settle()
+
+## Every card name on the page fits its card (no cut words): the drawn width of the text vs the label's width.
+func names_fit(ts, w: String) -> void:
+	var cut: Array = []
+	for id in ts.cards:
+		var l: Label = ts.parts[id].name
+		var f: Font = l.get_theme_font(&"font")
+		var tw := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+		if tw > l.size.x + 0.5:
+			cut.append("%s %d>%d" % [l.text, int(tw), int(l.size.x)])
+	check(cut.is_empty(), w, "card names, page %d" % ts.page, "every name fits its card", ", ".join(cut) if not cut.is_empty() else "all fit")

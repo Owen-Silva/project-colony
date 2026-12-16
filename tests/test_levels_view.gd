@@ -190,6 +190,9 @@ func test_levels_view_stats_match_sim(t) -> void:
 ## The 10 levels cards live on stage pages 3/4/6/8; the tabs switch the grid; each page says if its stage is open,
 ## in the sim's own terms (Tech.stage_open); "Research complete" only when no page has a card left to start.
 func test_levels_view_tech_stage_pages(t) -> void:
+	var wide: Vector2 = TechScreen.card_size([{"name": "High-rise construction"}])
+	t.check(TechScreen.card_size([{"name": "Mining"}]) == TechScreen.CARD and wide.x > TechScreen.CARD.x and wide.y == TechScreen.CARD.y,
+		"cards widen only for a long name: %s" % str(wide))
 	var s = Sim.new()
 	s.new_game(4242)
 	var tech = s.colony.tech
