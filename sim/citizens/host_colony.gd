@@ -1349,7 +1349,25 @@ func avail_for(b: Dictionary, r: int) -> int:
 	var have: int = cit.held(own, r)
 	if have <= 0 or not b.done:
 		return have
-	return have - _site_need(own, r)
+	var keep: int = _site_need(own, r)
+	if cit.chartered:
+		# Lane fs-econ-3 (qa-1216 #7; fs_econ s23: the town's mason is family 3's firm, and after the charter held()
+		# is the one public store for every owner, so it cut the stone the state's tenders bought (store 115 -> 0 on
+		# day 2, cut stone 20 -> 77) and the public sites waited on stone 0 for 10 days): a workshop never draws the
+		# state's build reserve of an input, nor what the open public sites still need of it.
+		if own != 0:
+			keep += _site_need(0, r)
+		keep += _state_keep(r)
+	return have - keep
+
+## Lane fs-econ-3: what the state office keeps of good r in a chartered citizens town (gov.reserve; building
+## materials only, never a meal good: food stays the families' and the crew's), else 0.
+func _state_keep(r: int) -> int:
+	var e = c.econ
+	if e == null or e.cit_hand.is_empty() or int(Defs.MEAL_VALUE[r]) > 0 or not e.chartered():
+		return 0
+	var rsv: PackedInt64Array = e.gov.reserve
+	return int(rsv[r]) if r >= 0 and r < rsv.size() else 0
 
 ## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
 func _site_need(own: int, r: int) -> int:
@@ -1397,15 +1415,12 @@ func pub_stocked(b: Dictionary, part: int = 4) -> bool:
 ## of it (gov.reserve, the building materials the public store held at signing) plus what open public sites still
 ## need. Same hysteresis as the output line: part 4 stops at the line, part 3 rehires only above 4/3 of it.
 func _input_reserved(b: Dictionary, part: int) -> bool:
-	var e = c.econ
-	if e == null or e.cit_hand.is_empty() or not e.chartered():
+	if not cit.chartered:
 		return false
-	var rsv: PackedInt64Array = e.gov.reserve
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
-		if ri < 0 or ri >= rsv.size() or rsv[ri] <= 0 or int(Defs.MEAL_VALUE[ri]) > 0:
-			continue
-		if cit.held(0, ri) * part <= (int(rsv[ri]) + _site_need(0, ri)) * 4:
+		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
+		if k > 0 and cit.held(0, ri) * part <= (k + _site_need(0, ri)) * 4:
 			return true
 	return false
 
