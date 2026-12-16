@@ -109,6 +109,9 @@ func scene_test_lvplace_main_hand_level(t) -> void:
 	m.set_hand("woodcutter")
 	t.check(m.build_kind == "woodcutter" and m.build_lv == 3, "the dock's level stays for the kind (%d)" % m.build_lv)
 	t.check(m.hand_size() == Vector2i(3, 3), "woodcutter L3 lot 3x3")
+	# v024-simp 6a: the world map's placement ghost draws the held level's lot too (it drew the L1 2x2)
+	m.map_view.ghost = ["woodcutter", Vector2i(10, 10), true]
+	t.check(m.map_view.ghost_size() == Vector2i(3, 3), "map ghost at L3: 3x3 (%s)" % str(m.map_view.ghost_size()))
 	m.set_hand("house", true, 3)                          # a home at L3 (brickmaking): the stone house with lv 3
 	var h: Vector2i = m.sim.hero_tile()                  # tiles (hero_x / hero_y are sub-tile units)
 	var spot := Vector2i(-1, -1)
@@ -132,6 +135,9 @@ func scene_test_lvplace_main_hand_level(t) -> void:
 		t.check(String(cmd.get("kind", "")) == "stone_house" and int(cmd.get("lv", -1)) == 3, "the place command carries lv 3: %s" % str(cmd))
 	m.set_hand("woodcutter", true, -1)
 	t.check(m.build_lv == -1 and m.hand_size() == Defs.bdef("woodcutter").size, "back to the base level: its own lot")
+	m.map_view.ghost = ["woodcutter", Vector2i(10, 10), true]
+	t.check(m.map_view.ghost_size() == Vector2i(Defs.bdef("woodcutter").size), "map ghost at the base level: its own lot")
+	m.map_view.ghost = []
 	m.queue_free()
 
 ## v0.2.4 wire, view hooks: in command mode U and the "Cut-away U" button toggle the tall fade's cut-away (one
