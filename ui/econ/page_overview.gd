@@ -367,7 +367,7 @@ func early_text(s: Dictionary, days: int) -> Array:
 	return [
 		"Money: the treasury holds %s. Taxes: %s on wages, %s on sales." % [money(int(ind.get("treasury", 0))),
 			EUI.pct(int(tax.get("income", 0))), EUI.pct(int(tax.get("sales", 0)))],
-		"Work: %s people at work, %s looking for work. Average wage %s a day." % [EUI.num(_sum(s, "hh", "emp")),
+		"Work: %s citizens at work, %s looking for work. Average wage %s a day." % [EUI.num(_sum(s, "hh", "emp")),
 			EUI.num(_unemployed(s)), money(avg_wage(s))],
 		"Prices: %s (100 at the charter). The charts start after %d days of figures (%d so far)." % [
 			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],

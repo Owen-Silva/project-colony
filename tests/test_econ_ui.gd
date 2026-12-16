@@ -351,6 +351,8 @@ func scene_test_econ_ui_overview_early_summary(t) -> void:
 		t.check((pg.early_lines[i] as Label).text == String(want[i]), "summary line %d: %s" % [i, want[i]])
 	var tre := int((early.ind as Dictionary).get("treasury", 0))
 	t.check(String(want[0]).contains(pg.money(tre)), "the money line names the treasury (%s)" % pg.money(tre))
+	t.check(String(want[1]).contains("citizens at work") and not String(want[1]).contains("people"),
+		"the work line counts citizens, not a second People number (%s)" % want[1])
 	t.check(String(want[2]).contains("(2 so far)"), "the prices line says when the charts start (%s)" % want[2])
 	var need: Vector2 = pg.get_combined_minimum_size()
 	var room: Vector2 = EconPage.PAGE_SIZE * GameTheme.ui_scale
