@@ -30,7 +30,6 @@ const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short n
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
-const Automation = preload("res://sim/automation.gd")   # fs-int (d): read-only (target_lines)
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
@@ -1784,17 +1783,14 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its
 ## crew come back by themselves once the stock drops below it. Read-only.
-static func target_lines(c, b: Dictionary) -> Array:
-	var r: int = Automation.output_res(c, b)
-	var what := _rname(r) if r >= 0 else "its output"
+static func target_lines(_c, b: Dictionary) -> Array:
 	var t := int(b.get("target", 0))
 	if t > 0:
-		# Short enough for one line each in the narrow column under the minimap: four wrapped lines pushed the
-		# panel up over the speed/zoom badge at 1280x720 (test_uifix_hud panel_keeps_minimap).
-		return ["Status: reached Stop at (%d %s)" % [t, what],
-			"Crew come back below %d %s" % [t, what]]
-	return ["Status: public store has enough %s" % what,
-		"Crew come back when it runs low"]
+		# ONE short line, as "target reached" was: under the minimap the column is ~33 characters wide and every
+		# extra line pushed the panel up over the speed/zoom badge at 1280x720 and 1920x1080 (test_uifix_hud
+		# panel_keeps_minimap). The Stop at row right under it shows the number and the resource icon.
+		return ["Status: paused till below %d" % t]
+	return ["Status: paused, town has enough"]
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour
 ## override every frame re-themed and re-shaped the label, and reset_size relaid the box: ~1 ms a frame).
