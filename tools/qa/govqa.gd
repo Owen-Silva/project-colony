@@ -983,10 +983,11 @@ func _pub_want(bid: int) -> int:
 			return int(r.want)
 	return -1
 
-## simp-b item 3 (govqa row, Owen 12-11 "press the REAL controls"): a refused Add crew on a building's works crew page
-## is greyed and says the sim's own reason (CrewAddWhy == BldgCrew.add_refusal). Pay goes to 0 with the real Pay -
-## (nobody joins at 0 meals a day, so no hire can happen), then back up with Pay +. World A only (after the charter
-## the economy sets the wage and Pay is hidden).
+## simp-b item 3 (govqa row, Owen 12-11 "press the REAL controls"): Add crew on a building's works crew page at pay 0
+## (the real Pay -), then back up with Pay +. World A only (after the charter the economy sets the wage and Pay is
+## hidden). Lane owen-recs (Owen 12-16 "Add crew always takes any idle adult"): with someone idle it is no longer
+## refused: the press toasts JOINS + JOINS_NO_PAY and the sim posts that one grown-up there (on the crew, kept). With
+## nobody idle it is greyed and says the sim's own reason (CrewAddWhy == BldgCrew.add_refusal).
 func crew_add_refused(pg) -> void:
 	var bid := 0
 	for r in UiApi.pub_staff(s):
@@ -1014,13 +1015,37 @@ func crew_add_refused(pg) -> void:
 		row("FAIL", "crew add", "CrewAdd", "the works crew page of public building %d shows Add crew" % bid, "missing / hidden")
 	else:
 		var got := txt(main.hud_colony, "CrewAddWhy")
-		var sh: String = await shot("crew_add_refused")
-		if why == "":
-			row("UNCLEAR", "crew add", "CrewAdd (refused)", "refused at pay 0 (no free crew)",
-				"the sim would still send someone (pay %d, a free crew member): enabled %s, reason '%s'" % [
-				int(UiApi.crew(s).pay), not ab.disabled, _short(got)], sh)
+		var pick: Dictionary = BldgCrew.add_pick(s, bid)
+		if bool(pick.get("join", false)):
+			var col = s.colony
+			var aid := int(pick.aid)
+			var w0 := int(col.building(bid).workers)
+			var n0: int = col.cit.crew_ids().size()
+			var pay := int(UiApi.crew(s).pay)
+			var want: String = BldgCrew.JOINS + (BldgCrew.JOINS_NO_PAY if pay <= 0 else "")
+			check(not ab.disabled and why == "", "crew add", "CrewAdd (idle grown-up)", "enabled at pay %d, no reason" % pay,
+				"disabled %s, CrewAddWhy '%s'" % [ab.disabled, _short(got)], await shot("crew_add_idle"))
+			toast_clear()
+			var pw := press(ab)
+			await settle()
+			var tt := toast_now()
+			var sh: String = await shot("crew_add_joins")
+			check(pw == "" and tt == want, "crew add", "CrewAdd (joins, pressed)", "toast '%s'" % _short(want),
+				"press -> '%s', toast '%s'" % [pw, _short(tt)], sh)
+			await ff(4)
+			var ag = col.agent(aid)
+			var ok_post: bool = ag != null and int(ag.b) == bid and int(col.building(bid).workers) == w0 + 1 \
+				and col.cit.crew_ids().size() == n0 + 1 and col.cit.crew_ids().has(aid) and col.cit_host.pin_of(aid) == bid
+			check(ok_post, "crew add", "CrewAdd (joins, sim)", "grown-up %d on the crew, at building %d, kept; workers +1" % [aid, bid],
+				"at %d, workers %d -> %d, crew %d -> %d, pinned %d" % [int(ag.b) if ag != null else -1, w0,
+				int(col.building(bid).workers), n0, col.cit.crew_ids().size(), col.cit_host.pin_of(aid)], await shot("crew_add_joined"))
+		elif int(pick.aid) != 0:
+			row("UNCLEAR", "crew add", "CrewAdd", "at pay 0: an idle grown-up joins, or refused with nobody idle",
+				"the sim would send free crew member %d (pay %d): enabled %s, reason '%s'" % [int(pick.aid),
+				int(UiApi.crew(s).pay), not ab.disabled, _short(got)], await shot("crew_add_free"))
 		else:
-			check(ab.disabled and got == why and ab.tooltip_text == why, "crew add", "CrewAdd (refused)",
+			var sh: String = await shot("crew_add_refused")
+			check(ab.disabled and got == why and ab.tooltip_text == why, "crew add", "CrewAdd (refused, nobody idle)",
 				"greyed, CrewAddWhy = the sim's reason '%s'" % _short(why), "disabled %s, CrewAddWhy '%s', tip '%s'" % [
 				ab.disabled, _short(got), _short(ab.tooltip_text)], sh)
 			var h0: int = UiApi.crew(s).hired
