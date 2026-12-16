@@ -60,6 +60,9 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")      # lane econ-tab-fix: TABS for the stage 4 citizens tour
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const V2 = preload("res://tools/qa/play_v02x.gd")      # lane play-1216: v0.2.x systems + the charter's money checks
+var v2
+var s4_force := false                    # lane play-1216: charter_assist fired (stage 4 skips the PLAN3 gate)
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
 
@@ -69,7 +72,12 @@ var p                                    # S3Player (brain)
 var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.0, "stop": "none", "speed": 2,
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
 	"continue": "", "prev": "", "save": 1,
-	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1}
+	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1,
+	"v2tour": -1.0, "charter_assist": -1.0}
+# Lane play-1216: --v2tour=<game min> runs tools/qa/play_v02x.gd's late tour (army, outpost, dock, letters) at that
+# minute when no charter came first (after a charter it runs on econ day 1 anyway); --charter_assist=<game min>: if no
+# Town Hall stands by then, ASSIST unlocks Civics and tops the store (and the public share) up to the hall's cost, so
+# the Town Hall is placed and the charter signed by real input in an organically grown town. -1 = off.
 # Lane qa-play-1210: --citizens=default|on|off (survival create form's Citizens toggle; default = leave the pref,
 # which is ON for new worlds), --sbstart=town|empty (sandbox start), --laws=<preset id> (landing laws card tile;
 # "" = the lit default), --status=N (a STATUS line every N game min, play.json "status"), --stage4=1 (build the
@@ -139,6 +147,7 @@ func _initialize() -> void:
 	root.add_child(main)
 	qa = QALib.new(self, String(cfg.out))
 	qa.main = main
+	v2 = V2.new(self)
 	_run.call_deferred()
 
 # --- Flow ----------------------------------------------------------------------------------
@@ -201,7 +210,7 @@ func _end(why: String) -> void:
 		"ff_uses": ff_uses.slice(0, 400), "cursor_fallbacks": fb, "end_state": es,
 		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc,
 		"chunk": chunk, "real_s_total": real_base + qa.real_s(), "saved_tick": saved_tick, "focus_resends": focus_resends, "focus_outs": focus_outs, "extras": extras,
-		"status": status_rows, "deaths": deaths, "stage4": s4,
+		"status": status_rows, "deaths": deaths, "stage4": s4, "v2": v2.summary() if v2 != null else {},
 		"world_id": world_id, "world_name": String(cfg.name),
 		"carry": {"got": got, "tech_seen": _tech_seen, "tour_done": tour_done, "road_state": road_state,
 			"trade_state": trade_state, "start_tick": start_tick, "stuck_count": stuck_count,
@@ -214,6 +223,9 @@ func _end(why: String) -> void:
 		why, chunk, qa.game_min(), qa.real_s(), real_base + qa.real_s(), saved_tick, " ".join(ms), anomalies.size(), assists,
 		summary.ff_share, fb, focus_resends, int(tc.PASS), int(tc.FAIL), int(tc.SKIP)])
 	qa.say("STATE", "end_state %s" % es)
+	if v2 != null:
+		var v2s: Dictionary = v2.summary()
+		qa.say("V2 SUMMARY", "checks=%d fail=%d econ_days=%d tour=%s" % [int(v2s.checks), int(v2s.fail), (v2s.days as Array).size(), v2.tour_state])
 	qa.save_text("play.log", "\n".join(qa.log_lines))
 	quit(0)
 
@@ -693,6 +705,9 @@ func _play() -> void:
 			last_think = s.tick - (s.tick % TB.THINK_TICKS)
 			await _brain(p._think)
 			await _brain_extras()
+			await _charter_assist()
+			await v2.tick()
+			await v2.army_wait()
 		await _brain(p._hero)
 		await _steer()
 		await _hold_upkeep()
@@ -2322,6 +2337,35 @@ func _status() -> void:
 	status_rows.append(row)
 	qa.say("STATUS", str(row))
 
+## Lane play-1216: --charter_assist. Once, at that game minute, if no Town Hall stands: unlock Civics (the hall's
+## node) and top the store up to the hall's cost (a citizens world: the public share too). Logged ASSIST.
+func _charter_assist() -> void:
+	var at := float(cfg.charter_assist)
+	if at < 0.0 or s4_force or qa.game_min() < at:
+		return
+	var c = main.sim.colony
+	s4_force = true
+	if Charter.hall(c) != null:
+		return
+	var added := []
+	for n in TechDefs.NODES:
+		if (n.kinds as Array).has("town_hall") and not c.tech.unlocked(String(n.id)):
+			c.tech.done[String(n.id)] = true
+			added.append(String(n.id))
+	var cost: Array = Defs.bdef("town_hall").cost
+	var cz = c.get("cit")
+	var gave := []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))
+		var need: int = int(cost[r]) + 5 - have
+		if int(cost[r]) > 0 and need > 0:
+			c.stock[r] = int(c.stock[r]) + need
+			if cz != null:
+				cz.pub[r] = int(cz.pub[r]) + need
+			gave.append("%s +%d" % [Defs.RES_NAMES[r], need])
+	assists["charter_assist"] = int(assists.get("charter_assist", 0)) + 1
+	qa.say("ASSIST", "charter_assist at %.1f: unlocked %s, gave %s (no Town Hall yet; %d techs)" % [qa.game_min(), added, gave, c.tech.done.size()])
+
 ## Stage 4 by real input: once civics is in and the stage 3 plan is placed, staff makers for the Town Hall's cost,
 ## place it (Build picker), and when it is done open its panel and sign the charter (Sign, then Sign it). Then the
 ## economy window (G) gets a shot. Lane econ-tab-fix: a citizens world signs too (charter-handover); there G opens the
@@ -2335,7 +2379,7 @@ func _stage4() -> void:
 		if not c.tech.kind_unlocked("town_hall"):
 			return
 		for e in S3P.PLAN3:
-			if not p.ids3.has(e[0]) and not got.has("first_parts"):
+			if not p.ids3.has(e[0]) and not got.has("first_parts") and not s4_force:
 				return
 		var cost: Array = Defs.bdef("town_hall").cost
 		var short := {}
@@ -2394,9 +2438,12 @@ func _stage4() -> void:
 		await qa.wait(0.4)
 		await qa.shot("charter_confirm")
 		var yes := qa.node("ConfirmCharter", panel) as Button
+		v2.charter_pre()
 		if yes != null and yes.is_visible_in_tree():
 			await qa.click(yes)
 		var signed: bool = await qa.until(func(): return Charter.chartered(main.sim.colony), 8.0)
+		if signed:
+			await v2.charter_post()
 		await qa.shot("charter_signed")
 		await _tres("charter", "PASS" if signed else "FAIL", "Sign, then Sign it: the colony is chartered",
 			"chartered %s, confirm shown %s" % [signed, yes != null and yes.is_visible_in_tree()], "HIGH")
