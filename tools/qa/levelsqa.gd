@@ -27,6 +27,7 @@ const Growth = preload("res://sim/levels_growth.gd")
 const Contract = preload("res://ui/contract.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
 const LV = preload("res://tests/test_levels_sim.gd")
+const LL = preload("res://game/art/levels_ladder.gd")
 
 const SEED := 7171
 const SETTLE_S := 0.4
@@ -170,6 +171,9 @@ func _run() -> void:
 	await panel_works_fold()
 	await dock_picker()
 	await tech_pages()
+	await place_at_level()
+	await picker_strip()
+	await lineup_cut()
 	_finish()
 
 func _finish() -> void:
@@ -408,3 +412,301 @@ func names_fit(ts, w: String) -> void:
 		if tw > l.size.x + 0.5:
 			cut.append("%s %d>%d" % [l.text, int(tw), int(l.size.x)])
 	check(cut.is_empty(), w, "card names, page %d" % ts.page, "every name fits its card", ", ".join(cut) if not cut.is_empty() else "all fit")
+
+# --- v024-simp: place at a level, the E picker's strip, the L1 / L2 art lineup, the U cut-away ---------------------
+
+## The building at top-left tile t (null = none).
+func bld_at(t: Vector2i):
+	for b in c.buildings:
+		if int(b.x) == t.x and int(b.y) == t.y:
+			return b
+	return null
+
+## Waits (up to n frames) until the view draws building b with the sprite its level wants; returns the key drawn.
+func drawn_key(b, n := 300) -> String:
+	var want := LL.sprite_name(Levels.look(b), String(b.kind))
+	var got := ""
+	for i in n:
+		var e = main.colony_view._bld.get(int(b.id))
+		got = String(e.key) if e != null else "(not drawn)"
+		if got == want:
+			break
+		await process_frame
+	return got
+
+## A free lot for the hand near the hero, on screen and clear of the dock: [tile, its screen point] ([] = none).
+func lot_for_hand(kind: String, lv: int) -> Array:
+	var ht: Vector2i = main.my_hero_tile()
+	var sz: Vector2i = main.hand_size()
+	var vp: Vector2 = root.get_visible_rect().size
+	for r in range(3, 16):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r]:
+				for t in [ht + Vector2i(dx, dy), ht + Vector2i(dy, dx)]:
+					if main.my_placement_error(kind, t.x, t.y, lv) != "":
+						continue
+					var sp: Vector2 = main.tile_to_screen(t + Vector2i((sz.x - 1) / 2, (sz.y - 1) / 2))
+					if sp.x < vp.x * 0.15 or sp.x > vp.x * 0.85 or sp.y < vp.y * 0.15 or sp.y > vp.y * 0.85:
+						continue
+					if main.build_mode.over_ui(sp):
+						continue
+					return [t, sp]
+	return []
+
+## A left click at screen point sp, the way a mouse sends it (press, then release on the same spot).
+func click(sp: Vector2) -> void:
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.position = sp
+		e.global_position = sp
+		e.pressed = down
+		Input.parse_input_event(e)
+		await process_frame
+
+## The dock chip of row `id` at level l, scrolled into view (null = none).
+func dock_chip(dock, id: String, l: int):
+	if dock.rows.has(id):
+		dock.scroll.ensure_control_visible(dock.rows[id])
+	for ch in dock._chips.get(id, []):
+		if int(ch[2]) == l:
+			return ch[0]
+	return null
+
+## Places the hand with a real left click on a free lot; true = a building of that kind now stands at the lot.
+func place_hand(w: String, what: String) -> Array:
+	var kind := String(main.build_kind)
+	var lot := lot_for_hand(kind, int(main.build_lv))
+	if lot.is_empty():
+		check(false, w, what, "a free lot near the hero", "none found")
+		return []
+	main.mouse_override = lot[1]
+	await settle()
+	await click(lot[1])
+	await ff(2)
+	var how := "left click"
+	if bld_at(lot[0]) == null:            # the click did not reach build mode (said in the row): the same call it makes
+		main._update_ghost_at(lot[1])
+		main.try_place()
+		await ff(2)
+		how = "try_place (the click's own call; the click did not land)"
+	var b = bld_at(lot[0])
+	return [lot[0], lot[1], b, how]
+
+func place_at_level() -> void:
+	var w := "place/level"
+	c.tech.unlock_all(true)              # hook: every research done, every level unlocked (said here)
+	for r in c.stock.size():             # hook: goods for every step
+		c.stock[r] = int(c.stock[r]) + 999
+	await key(KEY_1)
+	await _frames(40)
+	var dock = main.build_mode.dock
+	dock.refresh(s)
+	await settle()
+	var b2 = dock_chip(dock, "woodcutter", 2)
+	await _frames(3)
+	var pr := press(b2)
+	await settle()
+	check(pr == "" and String(main.build_kind) == "woodcutter" and int(main.build_lv) == 2, w, "dock chip L2 (woodcutter)",
+		"woodcutter in hand at L2", "press='%s' hand=%s lv=%d" % [pr, main.build_kind, int(main.build_lv)])
+	var sz: Vector2i = Levels.size("woodcutter", 2)
+	var lot := lot_for_hand("woodcutter", 2)
+	if lot.is_empty():
+		check(false, w, "find a lot", "a free lot near the hero", "none")
+		return
+	main.mouse_override = lot[1]
+	await settle()
+	var cv = main.colony_view
+	check(String(cv.ghost_kind) == "woodcutter" and int(cv.ghost_lv) == 2 and cv.ghost_tile == lot[0] and cv.ghost_ok
+		and main.hand_size() == sz, w, "ghost under the mouse", "L2 woodcutter ghost, %dx%d, at %s, green" % [sz.x, sz.y, str(lot[0])],
+		"%s L%d at %s ok=%s size=%s" % [cv.ghost_kind, int(cv.ghost_lv), str(cv.ghost_tile), str(cv.ghost_ok), str(main.hand_size())])
+	var mv = main.map_view
+	mv.ghost = ["woodcutter", lot[0], true]    # the map's ghost (drawn only with the map open) sizes by the same level
+	check(mv.ghost_size() == sz, w, "map ghost size", str(sz), str(mv.ghost_size()))
+	mv.ghost = []
+	await shot("place_ghost_l2")
+	var got := await place_hand(w, "click to place (L2)")
+	if got.is_empty():
+		return
+	var b = got[2]
+	check(b != null and String(b.kind) == "woodcutter" and Levels.lv(b) == 2 and int(b.w) == sz.x and int(b.h) == sz.y, w,
+		"placed by " + String(got[3]), "sim: woodcutter L2, %dx%d" % [sz.x, sz.y],
+		"%s L%d %dx%d" % [b.kind, Levels.lv(b), int(b.w), int(b.h)] if b != null else "nothing placed")
+	if b == null:
+		return
+	c.debug_complete(int(b.id))          # hook: built at once (the view then draws its level's art)
+	await ff(1)
+	var k2 := await drawn_key(b)
+	check(k2 == LL.sprite_name(Levels.look(b), "woodcutter"), w, "drawn (L2)", LL.sprite_name(Levels.look(b), "woodcutter"), k2)
+	# L1: the base level chip, then a new L1 works kind (its own L1 picture, never a higher level's)
+	var b1 = dock_chip(dock, "woodcutter", 1)
+	await _frames(3)
+	pr = press(b1)
+	await settle()
+	check(pr == "" and String(main.build_kind) == "woodcutter" and int(main.build_lv) == -1, w, "dock chip L1 (woodcutter)",
+		"woodcutter in hand at its base level (lv -1)", "press='%s' hand=%s lv=%d" % [pr, main.build_kind, int(main.build_lv)])
+	got = await place_hand(w, "click to place (L1)")
+	var drawn: Array = []
+	if not got.is_empty() and got[2] != null:
+		b = got[2]
+		c.debug_complete(int(b.id))
+		await ff(1)
+		var k1 := await drawn_key(b)
+		check(Levels.lv(b) == 1 and k1 == "building/woodcutter", w, "placed L1 by " + String(got[3]), "L1, drawn building/woodcutter",
+			"L%d, %s" % [Levels.lv(b), k1])
+		drawn.append(b)
+	var kc = dock_chip(dock, "kiln", 1)
+	await _frames(3)
+	pr = press(kc)
+	await settle()
+	check(pr == "" and String(main.build_kind) == "kiln" and int(main.build_lv) == -1, w, "dock chip L1 (kiln)",
+		"kiln in hand at L1", "press='%s' hand=%s lv=%d" % [pr, main.build_kind, int(main.build_lv)])
+	got = await place_hand(w, "click to place (kiln L1)")
+	if not got.is_empty() and got[2] != null:
+		b = got[2]
+		c.debug_complete(int(b.id))
+		await ff(1)
+		var kk := await drawn_key(b)
+		check(Levels.lv(b) == 1 and kk == "lv/works_1:kiln", w, "placed kiln by " + String(got[3]), "L1, drawn lv/works_1:kiln",
+			"L%d, %s" % [Levels.lv(b), kk])
+	await key(KEY_ESCAPE)
+	await settle()
+	await shot("placed_levels")
+	await key(KEY_ESCAPE)
+	await settle()
+	check(not main.build_mode.active and String(main.build_kind) == "", w, "Esc, Esc", "hand dropped, Build mode left",
+		"active=%s hand=%s" % [str(main.build_mode.active), main.build_kind])
+
+func picker_strip() -> void:
+	var w := "picker/levels"
+	await key(KEY_E)
+	await _frames(20)
+	var inv = main.inventory
+	check(inv.is_open(), w, "key E", "picker open", str(inv.is_open()))
+	if not inv.is_open() or not inv.tiles.has("woodcutter"):
+		return
+	inv.tiles["woodcutter"].mouse_entered.emit()   # the pointer over the Woodcutter tile
+	await settle()
+	var nm := String(Contract.entry("woodcutter").get("name", "woodcutter"))
+	check(inv.lv_chips.size() == Levels.max_level("woodcutter") and String(inv._lv_name.text).replace("\n", " ") == nm, w,
+		"point at Woodcutter", "%s, chips 1..%d" % [nm, Levels.max_level("woodcutter")],
+		"%s, %d chips" % [String(inv._lv_name.text).replace("\n", " "), inv.lv_chips.size()])
+	await shot("picker_level_strip")
+	var pr := press(inv.lv_chips[1][0] if inv.lv_chips.size() > 1 else null)
+	await settle()
+	check(pr == "" and not inv.is_open() and String(main.build_kind) == "woodcutter" and int(main.build_lv) == 2, w,
+		"press chip 2", "picker closed, woodcutter L2 in hand",
+		"press='%s' open=%s hand=%s lv=%d" % [pr, str(inv.is_open()), main.build_kind, int(main.build_lv)])
+	await key(KEY_ESCAPE)
+	await key(KEY_ESCAPE)
+	await settle()
+	check(String(main.build_kind) == "" and not inv.is_open(), w, "Esc, Esc", "hand dropped", main.build_kind)
+
+## A rect of tiles clear of every building (one tile of space around).
+func lot_free(x: int, y: int, w: int, hh: int) -> bool:
+	var ht: Vector2i = main.my_hero_tile()
+	if Rect2i(x - 1, y - 1, w + 2, hh + 2).has_point(ht):
+		return false
+	for b in c.buildings:
+		if Rect2i(x - 1, y - 1, w + 2, hh + 2).intersects(Rect2i(int(b.x), int(b.y), int(b.w), int(b.h))):
+			return false
+	return true
+
+## One row of [kind, lv] laid left to right from (x, y); returns the placed buildings.
+func lay_row(pairs: Array, x: int, y: int) -> Array:
+	var out: Array = []
+	for pr in pairs:
+		var sz: Vector2i = Levels.size(String(pr[0]), int(pr[1]))
+		var n := 0
+		while not lot_free(x, y, sz.x, sz.y) and n < 30:
+			x += 1
+			n += 1
+		var id: int = c.place_checked(String(pr[0]), x, y, int(pr[1]))
+		if id > 0:
+			c.debug_complete(id)
+			out.append(c.building(id))
+		x += sz.x + 1
+	return out
+
+func lineup_cut() -> void:
+	var w := "view/lineup"
+	main._set_zoom(0.5)
+	var vp: Vector2 = root.get_visible_rect().size
+	main.mouse_override = vp * 0.5
+	var ht: Vector2i = main.my_hero_tile()
+	var works: Array = []
+	for k in Levels.FAMILY:
+		if String(Levels.FAMILY[k]) == "works":
+			works.append(String(k))
+	var others := ["farm", "woodcutter", "quarry", "forager", "ranch", "mine", "research_hut", "coal_generator", "wind_turbine"]
+	var rows: Array = []
+	for l in [1, 2]:
+		var pw: Array = []
+		var po: Array = []
+		for k in works:
+			pw.append([k, l])
+		for k in others:
+			po.append([k, l])
+		rows.append(pw)
+		rows.append(po)
+	var placed: Array = []
+	placed += lay_row(rows[0], ht.x - 38, ht.y - 17)   # works L1
+	placed += lay_row(rows[2], ht.x - 38, ht.y - 12)   # works L2
+	placed += lay_row(rows[1], ht.x - 38, ht.y + 6)    # the other kinds L1
+	placed += lay_row(rows[3], ht.x - 38, ht.y + 11)   # the other kinds L2
+	print("LEVELSQA lineup placed=%d of %d" % [placed.size(), works.size() * 2 + others.size() * 2])
+	await ff(1)
+	for i in 900:
+		if not main.colony_view.levels_view.atlas.busy():
+			break
+		await process_frame
+	await settle()
+	var bad: Array = []
+	var l1_lv: Array = []
+	for b in placed:
+		var want := LL.sprite_name(Levels.look(b), String(b.kind))
+		var e = main.colony_view._bld.get(int(b.id))
+		var got := String(e.key) if e != null else "(not drawn)"
+		if got != want:
+			bad.append("%s L%d %s!=%s" % [b.kind, Levels.lv(b), got, want])
+		if Levels.lv(b) <= 1 and got.begins_with("lv/") and not got.begins_with("lv/works_1:"):
+			l1_lv.append("%s %s" % [b.kind, got])
+	check(bad.is_empty() and placed.size() == works.size() * 2 + others.size() * 2, w, "L1 / L2 of every kind",
+		"each drawn with its own level's sprite", "%d placed; %s" % [placed.size(), ", ".join(bad) if not bad.is_empty() else "all match"])
+	check(l1_lv.is_empty(), w, "L1 buildings", "never a higher level's picture", ", ".join(l1_lv) if not l1_lv.is_empty() else "none")
+	await shot("lineup_l1_l2")
+	# The cut-away (U in command mode): the tallest level of four kinds
+	w = "view/cutaway"
+	var tall: Array = []
+	for k in ["research_hut", "sawmill", "storage", "house"]:
+		var pa: Array = Levels.place_as(k, Levels.max_level(k))
+		if not pa.is_empty():
+			tall.append(pa)
+	var towers := lay_row(tall, ht.x - 20, ht.y - 3)
+	await ff(1)
+	for i in 900:
+		if not main.colony_view.levels_view.atlas.busy():
+			break
+		await process_frame
+	await key(KEY_V)
+	await settle()
+	var fade = main.colony_view.levels_view.fade
+	var cb: Button = main.command.buttons.get("cut")
+	check(main.command.is_active() and towers.size() == tall.size() and not fade.cut_on and fade.cut_count == 0, w, "key V",
+		"command mode on, %d towers, drawn whole" % tall.size(),
+		"active=%s towers=%d cut_on=%s cut=%d" % [str(main.command.is_active()), towers.size(), str(fade.cut_on), fade.cut_count])
+	await shot("cut_off")
+	await key(KEY_U)
+	await settle()
+	check(fade.cut_on and fade.cut_count > 0 and cb != null and cb.button_pressed, w, "key U", "cut-away on, towers cut, button down",
+		"cut_on=%s cut=%d button=%s" % [str(fade.cut_on), fade.cut_count, str(cb.button_pressed) if cb != null else "missing"])
+	await shot("cut_on")
+	await key(KEY_U)
+	await settle()
+	check(not fade.cut_on and fade.cut_count == 0 and cb != null and not cb.button_pressed, w, "key U again", "off, drawn whole",
+		"cut_on=%s cut=%d" % [str(fade.cut_on), fade.cut_count])
+	await key(KEY_V)
+	await settle()
+	check(not main.command.is_active(), w, "key V again", "command mode left", str(main.command.is_active()))
+	main._set_zoom(0.75)
+	main.mouse_override = Vector2(4, 4)
