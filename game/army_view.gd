@@ -595,6 +595,8 @@ func _unit_pass(army, ex) -> void:
 	_nship = 0
 	units_drawn = 0
 	var anywet: bool = army._swim_live           # swim lane: no wet reads at all while nobody swims
+	var ride: Dictionary = army.ships.riding     # navy-n2: soldiers aboard a landing craft are not drawn
+	var riding := not ride.is_empty()
 	var wet_a: PackedInt32Array = army.wet
 	var air_a: PackedInt32Array = army.air
 	var air_full := Defs.ARMY_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
@@ -701,7 +703,7 @@ func _unit_pass(army, ex) -> void:
 		var fired := fired_a[u]
 		var shot := fired != _fired[u]
 		_fired[u] = fired
-		if lx < _vx0 or lx > _vx1 or ly < _vy0 or ly > _vy1:
+		if lx < _vx0 or lx > _vx1 or ly < _vy0 or ly > _vy1 or (riding and ride.has(u)):
 			if _vis[u] != 0:
 				_vis[u] = 0
 				RenderingServer.canvas_item_set_visible(_ci[u], false)
