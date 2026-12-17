@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Lane look-lk8: the shared look-pass A/B bench (tools/look_bench.gd) on ONE runner (Linux, software GL under xvfb:
+# relative numbers only). Builds <base-ref> and <lane-ref> as two side worktrees (both get THIS checkout's
+# tools/look_bench.gd, so the bench itself never differs), then per scenario runs base lane lane base, LB_REPS times
+# (ABBA: a runner that drifts over the run hits both sides alike). Every run gets a fresh user data dir.
+#   bash tools/cloud_look_bench.sh <base-ref> <lane-ref>      ("." = this checkout's HEAD)
+# env: LB_SCEN ("town s3 bigtown map")  LB_SECONDS (30 s recorded per run)  LB_REPS (2)  LB_RES (1280x720)
+#      LOOK_LANE_PATCH_B64: a base64 `git diff` applied on top of the lane tree only (smoke tests: a change that is
+#      never pushed anywhere)
+# Lines: LOOKBENCH RUN <scenario> <base1|lane1|..> <look_bench line>   every run
+#        LOOKBENCH DELTA <scenario> <metric> base=<mean> lane=<mean> pct=<+-x.xx>   (+ = lane higher)
+#        LOOKBENCH SPREAD <scenario> <metric> base=<min>..<max> lane=<min>..<max>   (the noise inside each side)
+#        LOOK BENCH GATE OK | LOOK BENCH GATE BAD <scenario:metric ...>
+# Gate (Owen 12-11, max FPS): fps_avg and low1_fps of the lane within 3% of base (lane may be faster); worst_ms, art
+# build ms and atlas bytes are reported, not gated. A missing number or more engine/script errors in lane = BAD.
+# cloudtest --committed --display --fetch-depth 0 --timeout 60 --setup "<SGL>" -- "bash tools/cloud_look_bench.sh <base> ."
+set -u
+if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
+fi
+BASE_REF=${1:?usage: cloud_look_bench.sh <base-ref> <lane-ref>}
+LANE_REF=${2:?usage: cloud_look_bench.sh <base-ref> <lane-ref>}
+G=$PWD/Godot_v4.7.2-stable_linux.x86_64
+HERE=$PWD
+SCEN=${LB_SCEN:-town s3 bigtown map}
+SECS=${LB_SECONDS:-30}
+REPS=${LB_REPS:-2}
+RES=${LB_RES:-1280x720}
+O=$HERE/look_bench_out
+mkdir -p "$O"
+: >"$O/results.txt"
+lscpu | grep -E "Model name|^CPU\(s\)" || true
+side_tree() {   # side ref -> worktree path on stdout
+	local d=$HERE/../lb_$1 ref=$2
+	[ "$ref" = "." ] && ref=HEAD
+	rm -rf "$d"
+	git worktree add -q --detach "$d" "$ref" >"$O/wt_$1.err" 2>&1 || { echo "LOOKBENCH no tree for $1 ($ref): $(head -2 "$O/wt_$1.err")" >&2; return 1; }
+	mkdir -p "$d/tools"
+	cp "$HERE/tools/look_bench.gd" "$d/tools/look_bench.gd"
+	echo "$d"
+}
+B=$(side_tree base "$BASE_REF") || exit 1
+L=$(side_tree lane "$LANE_REF") || exit 1
+if [ -n "${LOOK_LANE_PATCH_B64:-}" ]; then
+	echo "$LOOK_LANE_PATCH_B64" | base64 -d >"$O/lane.patch"
+	git -C "$L" apply "$O/lane.patch" || { echo "LOOK BENCH GATE BAD lane-patch-did-not-apply"; exit 1; }
+	echo "LOOKBENCH lane patch: $(git -C "$L" diff --stat | tail -1)"
+fi
+echo "LOOKBENCH base $(git -C "$B" log --oneline -1 | cut -c1-80)"
+echo "LOOKBENCH lane $(git -C "$L" log --oneline -1 | cut -c1-80)$([ -n "${LOOK_LANE_PATCH_B64:-}" ] && echo ' + patch')"
+for D in "$B" "$L"; do (cd "$D" && timeout 600 $G --headless --path . --import >/dev/null 2>&1); done
+args_of() {
+	case $1 in
+		town) echo "--seed=77 --bench=$SECS" ;;
+		s3) echo "--seed=77 --bench=$SECS --bench-s3" ;;
+		*) echo "--no-title --seed=77 --seconds=$SECS" ;;
+	esac
+}
+for S in $SCEN; do
+	i=0
+	for r in $(seq 1 "$REPS"); do
+		for side in base lane lane base; do
+			i=$((i + 1))
+			D=$B; [ "$side" = lane ] && D=$L
+			tag=$side$i
+			U=$(mktemp -d)
+			(cd "$D" && XDG_DATA_HOME=$U timeout $((SECS * 4 + 240)) $G --path . --rendering-driver opengl3 --resolution "$RES" \
+				-s tools/look_bench.gd -- --scenario="$S" $(args_of "$S") >"$O/${S}_$tag.log" 2>&1)
+			rm -rf "$U"
+			grep -E "^LOOKBENCH ($S|art|END)" "$O/${S}_$tag.log" | while read -r line; do echo "LOOKBENCH RUN $S $tag ${line#LOOKBENCH }"; done
+			grep -qE "^LOOKBENCH END $S" "$O/${S}_$tag.log" || echo "LOOKBENCH RUN $S $tag no END line (crash or timeout): $(grep -m1 -E 'SCRIPT ERROR|ERROR' "$O/${S}_$tag.log")"
+			grep -E "^LOOKBENCH ($S |art |END )" "$O/${S}_$tag.log" | grep -vE "^LOOKBENCH $S (setup|missing)" | sed -E "s/^LOOKBENCH //" |
+				awk -v s="$S" -v side="$side" '{
+					kind = $1; for (j = 2; j <= NF; j++) { n = split($j, kv, "="); if (n == 2) {
+						m = (kind == "art") ? "art_" kv[1] : (kind == "END" ? "end_" kv[1] : kv[1]);
+						if (kv[2] ~ /^[0-9.]+$/) print s, side, m, kv[2] } } }' >>"$O/results.txt"
+		done
+	done
+done
+echo "SCRIPT ERROR lines: base $(cat "$O"/*_base*.log | grep -c 'SCRIPT ERROR') lane $(cat "$O"/*_lane*.log | grep -c 'SCRIPT ERROR')"
+awk -v scen="$SCEN" -v reps="$REPS" '
+	{ k = $1 SUBSEP $3; v = $4 + 0
+	  if ($2 == "base") { bs[k] += v; bn[k]++; if (!(k in bmin) || v < bmin[k]) bmin[k] = v; if (!(k in bmax) || v > bmax[k]) bmax[k] = v }
+	  else { ls[k] += v; ln[k]++; if (!(k in lmin) || v < lmin[k]) lmin[k] = v; if (!(k in lmax) || v > lmax[k]) lmax[k] = v } }
+	END {
+		ns = split(scen, S, " "); bad = ""; want = 2 * reps
+		split("fps_avg low1_fps worst_ms art_build_ms art_atlas_bytes", M, " ")
+		for (i = 1; i <= ns; i++) {
+			for (j = 1; j <= 5; j++) {
+				k = S[i] SUBSEP M[j]
+				if (bn[k] < want || ln[k] < want) { if (j <= 2) bad = bad " " S[i] ":" M[j] ":missing(" bn[k]+0 "/" ln[k]+0 ")"; continue }
+				b = bs[k] / bn[k]; l = ls[k] / ln[k]; pct = (b > 0) ? (l - b) * 100 / b : 0
+				fmt = (M[j] == "art_atlas_bytes") ? "%d" : "%.2f"
+				printf "LOOKBENCH DELTA %s %s base=" fmt " lane=" fmt " pct=%+.2f\n", S[i], M[j], b, l, pct
+				printf "LOOKBENCH SPREAD %s %s base=" fmt ".." fmt " lane=" fmt ".." fmt "\n", S[i], M[j], bmin[k], bmax[k], lmin[k], lmax[k]
+				if (j <= 2 && pct < -3.0) bad = bad " " S[i] ":" M[j]
+			}
+			k = S[i] SUBSEP "end_errors"
+			if (ls[k] > bs[k]) bad = bad " " S[i] ":errors(base=" bs[k]+0 ",lane=" ls[k]+0 ")"
+		}
+		if (bad == "") print "LOOK BENCH GATE OK"; else print "LOOK BENCH GATE BAD" bad
+	}' "$O/results.txt"
