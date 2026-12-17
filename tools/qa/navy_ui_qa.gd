@@ -9,9 +9,11 @@ extends SceneTree
 ##   refused   Sail, a click on land: the leg is red, the panel's text == the sim's own refusal for that route,
 ##             Send does nothing; Esc cancels.
 ##   unload    Unload, a click on a dry beach next to the channel, a click on Send: the landing craft holds the route.
-##   return    a click on Return, a click on Send: the sim takes return_to_base with no refusal.
+##   return-plan (navy-n6) Return with no clicks from the far side of the land: the preview is the sim's planned
+##             water way (green), Send sends pts [], the sim sails that way and the ships reach port on open water.
+##   return    a click on Return, a corner waypoint click, a click on Send: the sim takes return_to_base, no refusal.
 ## Shots (navy_NN_<name>_<tag>.png): the Ships section + port picker, the Navy panel with fuel bars, a good route,
-## a refused route, the unload beach.
+## a refused route, the unload beach, the planned way home, the ships home, the corner route.
 ##   godot --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/navy_ui_qa.gd --no-title -- --out=shots --tag=1280x720
 ## Output: "NAVYUI ROW PASS|FAIL|INFO | case | what | got", "NAVYUI SHOT", then
 ## "NAVYUI SUMMARY res=<tag> pass=N fail=M errors=E shots=S". Exit 0 when fail == 0 and errors == 0.
@@ -22,6 +24,7 @@ const B = preload("res://sim/army/barracks.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 const Supply = preload("res://sim/army/supply.gd")
+const Ships = preload("res://sim/army/ship.gd")
 const OP = preload("res://tests/test_outposts_port.gd")
 const NC = preload("res://tests/test_navy_cmds.gd")
 const R = Defs.Res
@@ -415,7 +418,7 @@ func find_beach() -> Vector2i:
 			continue
 		nav.beach = t
 		nav.recalc()
-		if nav.code == WaterRoute.R_NONE and t.distance_to(ct) >= 2.0:
+		if nav.code == WaterRoute.R_NONE and not nav.planned and t.distance_to(ct) >= 2.0:
 			best = t
 			break
 	nav.cancel()
@@ -456,10 +459,13 @@ func case_return() -> void:
 		return
 	if not ok("return", "a base port found", not nav.base.is_empty(), "base=%s" % [nav.base]):
 		return
-	row("INFO", "return", "straight leg home", "route=%s code=%d why='%s'" % [nav.route, nav.code, nav.why])
-	if nav.code != WaterRoute.R_NONE:
+	var at: Vector2i = nav.base.at
+	var lt: Vector2i = nav.route[0] if not nav.route.is_empty() else Vector2i(-1, -1)
+	var straight := WaterRoute.validate(s.army.los.world, [lt, at], true, WaterRoute.SHIP_RANGE)
+	row("INFO", "return", "straight leg home / no-click preview", "straight code=%d route=%s code=%d planned=%s why='%s'"
+		% [straight, nav.route, nav.code, nav.planned, nav.why])
+	if straight != WaterRoute.R_NONE:
 		# the straight leg crosses land: a real click on the channel corner, as a player would, then home
-		var at: Vector2i = nav.base.at
 		await click_tile(Vector2i(at.x, h.y + 21))
 		row("INFO", "return", "after a corner waypoint", "route=%s code=%d why='%s'" % [nav.route, nav.code, nav.why])
 	ok("return", "the route home is clear, Send open", nav.code == WaterRoute.R_NONE and panel.enabled("send"),
@@ -477,6 +483,82 @@ func case_return() -> void:
 		"refusal='%s' routes boat=%s craft=%s" % [order_event(), s.army.ships.route.has(boat), s.army.ships.route.has(craft)])
 	await settle()
 	ok("return", "the panel says nothing went wrong", nav.refusal == "", "refusal='%s'" % nav.refusal)
+
+## navy-n6: Return with no clicks, from the far side of the land (where the corner row starts): the preview is the
+## sim's own planned water way (green, Send open), Send sends pts [], the sim sails that same way and the ships reach
+## the port's launch water, never leaving open water. Then a plain ship_order (the planned way reversed) sails them
+## back out, so case_return's straight leg crosses the land again and its corner-click row runs as before.
+func case_return_planned() -> void:
+	steps(120)
+	await settle()
+	var e := await press_panel("return")
+	if not ok("return-plan", "Return armed (no clicks)", e == "" and nav.mode == "return" and nav.clicks.is_empty()
+			and not nav.base.is_empty(), "err='%s' mode='%s' base=%s" % [e, nav.mode, nav.base]):
+		return
+	var at: Vector2i = nav.base.at
+	var pv: Array = nav.route.duplicate()
+	var p0: Vector2i = pv[0] if not pv.is_empty() else Vector2i(-1, -1)
+	var straight := WaterRoute.validate(s.army.los.world, [p0, at], true, WaterRoute.SHIP_RANGE)
+	row("INFO", "return-plan", "straight leg home / planned way", "straight code=%d route=%s" % [straight, pv])
+	ok("return-plan", "the straight leg home crosses land", straight != WaterRoute.R_NONE, "code=%d" % straight)
+	ok("return-plan", "no-click preview = a planned water way, green, Send open", nav.planned and nav.code == WaterRoute.R_NONE
+		and nav.why == "" and pv.size() > 2 and pv.back() == at and panel.enabled("send")
+		and String(panel.status()[0]).begins_with("Water way found"),
+		"route=%s code=%d why='%s' status='%s'" % [pv, nav.code, nav.why, panel.status()[0]])
+	var all_ok := nav.legs.size() == pv.size() - 1
+	for i in nav.legs.size():
+		all_ok = all_ok and nav.legs[i] == 1
+	ok("return-plan", "every leg of the preview is clear water", all_ok, "legs=%s" % [nav.legs])
+	if pv.size() < 3:
+		await key(KEY_ESCAPE)
+		return
+	await _mouse_move(main.map_view.tile_to_screen(pv[pv.size() / 2]))
+	await settle()
+	label_clear("return-plan")
+	await shot("return_planned")
+	var n0 := sent.size()
+	await press_panel("send")
+	var cmd: Dictionary = sent[-1] if sent.size() > n0 else {}
+	ok("return-plan", "Send emits return_to_base with no waypoints", String(cmd.get("type", "")) == "return_to_base"
+		and int(cmd.get("sq", -1)) == sq and (cmd.get("pts", [0]) as Array).is_empty(), "sent=%s" % [cmd])
+	s.events.clear()
+	steps(3)
+	var lu: int = s.army._navy_lead(sq, false)
+	var want := Ships.make(pv, -1)
+	var have: PackedInt32Array = s.army.ships.route.get(lu, PackedInt32Array())
+	ok("return-plan", "the sim took it and sails the previewed way", order_event() == "" and have.size() > Ships.RN
+		and have.slice(Ships.RN) == want.slice(Ships.RN), "refusal='%s' sim=%s preview=%s" % [order_event(), have, want])
+	var home := false
+	var wet := 0
+	var dry := 0
+	for i in 80:
+		steps(50)
+		for u in Array(s.army.squads.members[sq]):
+			if s.army.mover[u] == AD.Mover.SHIP:
+				if Ships.sail_ok(s.army.los, s.army.x[u] >> 8, s.army.y[u] >> 8):
+					wet += 1
+				else:
+					dry += 1
+		if Defs.tile_dist(utile(lu), at) <= 1:
+			home = true
+			break
+	await settle()
+	ok("return-plan", "Return with no clicks in the arena sails home round the land", home and dry == 0,
+		"lead now %s port water %s, ship samples on water %d / off %d" % [utile(lu), at, wet, dry])
+	await shot("return_home")
+	# back out the way it came (a plain Sail order), for the corner-click row
+	var back: Array = pv.duplicate()
+	back.reverse()
+	s.events.clear()
+	s.enqueue(load("res://sim/commands.gd").ship_order(s.tick, sq, back))
+	steps(3)
+	var out_ok := order_event() == ""
+	for i in 80:
+		steps(50)
+		if Defs.tile_dist(utile(lu), p0) <= 1:
+			break
+	row("INFO", "return-plan", "sailed back out for the corner row", "ok=%s lead %s (start %s)" % [out_ok, utile(lu), p0])
+	await settle()
 
 # --- Run ----------------------------------------------------------------------------------------------------------
 
@@ -506,6 +588,7 @@ func _run() -> void:
 		await case_sail()
 		await case_refused()
 		await case_unload()
+		await case_return_planned()
 		await case_return()
 	_finish()
 

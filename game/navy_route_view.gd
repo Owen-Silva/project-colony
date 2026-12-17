@@ -4,6 +4,8 @@ extends Node
 ##   Sail    - left-click water for waypoints; Enter (or Send) sends Commands.ship_order.
 ##   Unload  - (landing craft) optional water waypoints, then a dry beach tile next to open water; sends unload_at.
 ##   Return  - sails to the nearest own dock / harbour (Army.navy_base); optional waypoints; sends return_to_base.
+## Unload / Return with no clicked waypoints preview the sim's own no-click way (Army.unload_way / return_way): the
+## straight leg, or (navy-n6) the water way it plans round the land, or the sim's refusal words in red.
 ## Right-click or Esc cancels. The preview checks the route with the sim's own WaterRoute.validate (deep water, the
 ## ship range) and shows the sim's own reason text (WaterRoute.reason_text), so the red line and its words are exactly
 ## what the sim would answer; a refused route can't be sent. Once sent, the sim's "Can't order that: ..." event (if
@@ -25,6 +27,7 @@ const RETURN := "return"
 const EVT := "Can't order that: "
 const MAX_CLICKS := 32
 const WATCH_S := 6.0                       # seconds the panel waits for the sim's refusal after a send
+const PLAN_EVERY_MS := 500                 # a moving ship's no-click plan is redone at most this often
 const ROUTE_COL := Color(0.55, 0.9, 0.95, 0.75)   # a ship's current sailing route (the overlay's SCOUT_COL family)
 
 var ov = null                              # ui/map_overlays.gd
@@ -44,6 +47,10 @@ var refusal := ""                          # the sim's "Can't order that: ..." e
 var sent := ""                             # the last order sent ("" none)
 var label_rect := Rect2()                  # the cursor label last drawn, root coords (qa: clear of the panels)
 var panel_rects: Array[Rect2] = []         # the Navy + ARMY panels it dodged, root coords
+var planned := false                       # `route` is the sim's planned water way round land (no clicks)
+var _pkey := ""                            # navy-n6: the no-click plan cache: "mode|target|lead tile"
+var _pval: Array = []                      # [route, legs, code, why, planned] for _pkey
+var _pms := -100000                        # Time.get_ticks_msec() of the last plan
 var _snap: Array = []
 var _watch := 0.0
 var _t := 0.0
@@ -174,6 +181,8 @@ func cancel() -> void:
 	legs.clear()
 	code = WaterRoute.R_NONE
 	why = ""
+	planned = false
+	_pkey = ""
 	base = {}
 
 ## A left-click on tile `t` while an order is armed: a water waypoint, or (unload) the beach.
@@ -196,13 +205,14 @@ func add_point(t: Vector2i) -> void:
 	clicks.append(t)
 	recalc()
 
-## Rebuild `route` (what Send sends, the ship's tile first, as the sim builds it) and check it with the sim's
+## Rebuild `route` (what Send sends, the ship's tile first, as the sim builds it; no clicks = the sim's own plan) and check it with the sim's
 ## WaterRoute.validate; `why` = the sim's own reason text for a refused route.
 func recalc() -> void:
 	route.clear()
 	legs.clear()
 	code = WaterRoute.R_NONE
 	why = ""
+	planned = false
 	hover_ok = true
 	var army = ov._army()
 	if army == null or sq < 0 or mode == "":
@@ -212,17 +222,16 @@ func recalc() -> void:
 		return
 	var pts: Array = [st]
 	pts.append_array(clicks)
+	if clicks.is_empty() and ((mode == UNLOAD and beach.x >= 0) or (mode == RETURN and not base.is_empty())):
+		_plan_route(army, st)
+		_hover_leg(army, st)
+		return
 	match mode:
 		UNLOAD:
 			if beach.x >= 0:
-				if clicks.is_empty():      # as Army.unload_at plans pts []: craft tile -> the beach's water side
-					var wt: Vector2i = army._beach_water(beach, st)
-					var s0: Vector2i = st if st != wt else army._beach_water(wt, wt, true)
-					pts = [s0, wt]
-				else:
-					var wt2: Vector2i = army._beach_water(beach, clicks.back())
-					if wt2 != pts.back():
-						pts.append(wt2)
+				var wt2: Vector2i = army._beach_water(beach, clicks.back())
+				if wt2 != pts.back():
+					pts.append(wt2)
 		RETURN:
 			if not base.is_empty():
 				var at: Vector2i = base.at
@@ -236,9 +245,46 @@ func recalc() -> void:
 		for i in pts.size() - 1:
 			legs.append(1 if WaterRoute.validate(army.los.world, [pts[i], pts[i + 1]], true, WaterRoute.SHIP_RANGE) \
 				== WaterRoute.R_NONE else 0)
+	_hover_leg(army, st)
+
+func _hover_leg(army, st: Vector2i) -> void:
 	var from: Vector2i = clicks.back() if not clicks.is_empty() else st
 	if hover.x >= 0 and hover != from and (mode != UNLOAD or _is_water(hover)):
 		hover_ok = WaterRoute.validate(army.los.world, [from, hover], true, WaterRoute.SHIP_RANGE) == WaterRoute.R_NONE
+
+## navy-n6: Unload (beach picked) / Return with no clicked waypoints: the sim's own no-click way (Army.unload_way /
+## Army.return_way: the straight leg when it is clear, else the planned water way round the land, else the sim's
+## refusal words), so the green line is what the ship will sail and the red text is what the sim would answer.
+## Planned once per order target and lead tile (cached; at most once per PLAN_EVERY_MS while the ship moves), never
+## per frame or per mouse move.
+func _plan_route(army, st: Vector2i) -> void:
+	var tgt: Vector2i = beach if mode == UNLOAD else base.at
+	var key := "%s|%d,%d" % [mode, tgt.x, tgt.y]
+	var now := Time.get_ticks_msec()
+	if not (_pkey.begins_with(key + "|") and (_pkey == "%s|%d,%d" % [key, st.x, st.y] or now - _pms < PLAN_EVERY_MS)):
+		_pkey = "%s|%d,%d" % [key, st.x, st.y]
+		_pms = now
+		_pval = _plan_now(army, st, tgt)
+	route = (_pval[0] as Array).duplicate()
+	legs = (_pval[1] as PackedByteArray).duplicate()
+	code = int(_pval[2])
+	why = String(_pval[3])
+	planned = bool(_pval[4])
+
+func _plan_now(army, st: Vector2i, tgt: Vector2i) -> Array:
+	var w: Dictionary = army.unload_way(st, tgt) if mode == UNLOAD else army.return_way(st, tgt)
+	if w.has("err"):
+		return [[st], PackedByteArray(), WaterRoute.R_BLOCKED, String(w.err), false]     # the sim's own words
+	var pts: Array = w.pts
+	if pts.is_empty():
+		return [[st], PackedByteArray(), WaterRoute.R_NONE, "", false]     # already in port: the sim answers ""
+	var c: int = WaterRoute.validate(army.los.world, pts, true, WaterRoute.SHIP_RANGE)
+	var y := "" if c == WaterRoute.R_NONE else WaterRoute.reason_text(c, true, WaterRoute.SHIP_RANGE, WaterRoute.last_deck)
+	var lg := PackedByteArray()
+	for i in pts.size() - 1:
+		lg.append(1 if WaterRoute.validate(army.los.world, [pts[i], pts[i + 1]], true, WaterRoute.SHIP_RANGE) \
+			== WaterRoute.R_NONE else 0)
+	return [pts, lg, c, y, c == WaterRoute.R_NONE and pts.size() > 2]
 
 ## Send the armed order (only when can_send()); the panel then watches for the sim's refusal.
 func send() -> bool:
@@ -440,9 +486,10 @@ func hint_text() -> String:
 				else "Enter or Send sails. Click more water to add waypoints."
 		UNLOAD:
 			return "Click a dry beach tile next to open water (water clicks add waypoints)." if beach.x < 0 \
-				else "Enter or Send lands the troops."
+				else ("Enter or Send lands the troops." if not planned else "Enter or Send sails round the land and lands the troops.")
 		RETURN:
-			return "Enter or Send sails to the nearest dock or harbour."
+			return "Enter or Send sails to the nearest dock or harbour." if not planned \
+				else "Enter or Send sails home round the land (click water to steer)."
 	return ""
 
 ## The selected ship squad's current sailing route (the sim's Ships record of its lead ship), drawn faint.

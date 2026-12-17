@@ -68,7 +68,7 @@ func status() -> Array:
 		if nav.why != "":
 			return [nav.why, AMP.RED.lightened(0.35)]
 		if nav.can_send():
-			return ["Route clear. " + nav.hint_text(), GREEN]
+			return [("Water way found. " if nav.planned else "Route clear. ") + nav.hint_text(), GREEN]
 		return [nav.hint_text(), AMP.PAPER]
 	if nav.sent != "" and nav._watch > 0.0:
 		return ["Order sent.", GREEN]
