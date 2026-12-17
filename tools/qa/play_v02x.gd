@@ -25,6 +25,7 @@ const TPM := 1800
 const DAYS := 5            # Economy pages on day 1 and day DAYS
 const ROW_DAYS := 10       # lane play-1216b: day rows (baseline) for days 0..ROW_DAYS
 const PO = preload("res://ui/econ/page_overview.gd")
+const BuildDock = preload("res://ui/build_dock.gd")      # fs-rc 3a: short_text
 
 var d                      # the driver (SceneTree)
 var qa
@@ -385,14 +386,9 @@ func _why_locked(kind: String) -> String:
 	var c = _main().sim.colony
 	if not c.tech.kind_unlocked(kind):
 		return "locked (tech)"
-	var cost: Array = Defs.bdef(kind).cost
-	var cz = c.get("cit")
-	var short := []
-	for r in mini(cost.size(), Defs.RES_COUNT):
-		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))   # citizens on: a site pays from the public share
-		if have < int(cost[r]):
-			short.append("%s %d/%d" % [Defs.RES_NAMES[r], have, int(cost[r])])
-	return "short: %s" % [", ".join(short)] if not short.is_empty() else ""
+	# lane fs-rc (3a): the build dock's own words (citizens on: a site pays from the public share; "(storage full)"
+	# when the colony store has no room for the rest, as the state office's market buys stop there)
+	return BuildDock.short_text(_main().sim, Defs.bdef(kind).cost)
 
 func _army() -> void:
 	var m = _main()
