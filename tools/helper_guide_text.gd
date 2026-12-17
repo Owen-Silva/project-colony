@@ -882,6 +882,8 @@ static func _army() -> String:
 			bar_cost.append("%d %s" % [int(bc[r]), res_name(r)])
 	var classes: Array = []
 	for row in Barracks.CLASSES:
+		if row.has("port"):
+			continue   # navy-n5: warships / planes train at a port, not a barracks (their guide line comes with the UI)
 		classes.append(String(row.id).capitalize())
 	out.append("- Recruit: soldiers train at a Barracks (3x3, costs %s; \"Place Barracks\" on this tab). Pick a finished barracks, a class (%s) and how many (1 to %d per order), then \"Recruit\". Recruits are adults from your colony, free ones first; the colony always keeps at least %d workers, so an order that would leave fewer is refused. Training takes %d game days, and recruits fight at half strength until trained. Recruits form squads by class, up to %d soldiers per squad." % [
 		", ".join(bar_cost), ", ".join(classes), Barracks.RECRUIT_MAX_PER_CMD, Barracks.WORK_FLOOR_MIN, Barracks.TRAIN_DAYS, Barracks.SQUAD_SIZE])
