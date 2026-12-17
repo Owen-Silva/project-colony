@@ -78,6 +78,7 @@ var _fit_key := ""                   # viewport + panel heights the tree scroll 
 var _nodes: Array = Tech.NODES + Tech.TRANSPORT_NODES   # lane v021-J4: the shown sim's tech.nodes() (+ jobs nodes when on)
 var _jobs := false                   # lane v021-J4: those nodes are in the grid
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
+var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
 
 func _init() -> void:
 	layer = 8
@@ -464,7 +465,17 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
-	var want := tree.get_combined_minimum_size().y + _hbar_h
+	# fs-tech: the sideways bar's room is part of the tree's own height (an empty strip under the last row), not extra
+	# scroll height. Godot shows the side bar only when the tree is taller than the WHOLE scroll (the sideways bar's
+	# height not counted), so a scroll between "cards" and "cards + bar" tall hid the side bar while the sideways bar
+	# covered the bottom row (Boatbuilding / Seafaring, fs-rc HUD shots at 1280 and 1920). Now any scroll shorter than
+	# cards + bar shows the side bar, and scrolled down the last row ends above the sideways bar.
+	var room := 0.0
+	if _hbar_h > 0.0:
+		room = ceilf(maxf(_hbar_h, tree_scroll.get_h_scroll_bar().get_combined_minimum_size().y + BAR_ROOM * k))
+	if tree.custom_minimum_size.y != _cards_h + room:
+		tree.custom_minimum_size.y = _cards_h + room
+	var want := tree.get_combined_minimum_size().y
 	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y
 	var key := "%s|%d|%d" % [vp, int(want), int(other)]
 	if key == _fit_key:
@@ -579,6 +590,7 @@ func _rescale() -> void:
 	var sz := Vector2(grid_size.x * CARD.x + (grid_size.x - 1) * GAP.x, grid_size.y * CARD.y + (grid_size.y - 1) * GAP.y)
 	# QA sb2560 05: room for the scrollbar right of the last card column, so it never sits over a card
 	tree.custom_minimum_size = Vector2(sz.x + Inventory.SCROLLBAR_W + BAR_ROOM, sz.y) * k
+	_cards_h = ceilf(sz.y * k)           # _fit adds the sideways bar's room under the last row
 	wires.size = sz * k
 	grid.size = sz * k
 	# v0.2.1: the view is VIEW_COLS columns wide at most; the rest of the tree scrolls sideways under a themed bar
