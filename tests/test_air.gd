@@ -21,6 +21,8 @@ extends RefCounted
 ##   accepted and ignored); a soldier squad's order still runs.
 ## 11 navy-n10: CommandsArmy.put moves a based plane in the air without touching the ground tile counts (occ); a
 ##   parked one moves its count.
+## 12 navy-n10: fog vision per kind (AD.air_vision): a flying plane sees farther than ground units (scouts farthest,
+##   then fighters, bombers, transports); parked it sees like a soldier (explore.ARMY_VISION); ground rows unchanged.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -40,6 +42,7 @@ const DT = preload("res://sim/transport/defs_transport.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const NC = preload("res://tests/test_navy_combat.gd")
 const Walls = preload("res://sim/army/walls.gd")
+const Explore = preload("res://sim/explore.gd")
 const R = Defs.Res
 const T = Defs.Terrain
 
@@ -681,3 +684,49 @@ func test_air_put_keeps_occ(t) -> void:
 	CA.put(a, u, to.x, to.y)
 	t.check(a.tk[u] == nk and k1 != nk, "airborne put: moved (%d -> %d)" % [k1, int(a.tk[u])])
 	t.check(a.occ == occ0, "airborne put: no ground tile count changed")
+
+# --- 12 vision per kind (navy-n10 g) ------------------------------------------------------------------------------
+
+func test_air_vision_per_kind(t) -> void:
+	var sc := AD.air_vision(AD.kind_index("scout_plane"))
+	var fi := AD.air_vision(AD.kind_index("fighter"))
+	var bo := AD.air_vision(AD.kind_index("bomber"))
+	var tr := AD.air_vision(AD.kind_index("air_transport"))
+	t.check(sc > fi and fi > bo and bo > tr and tr > Explore.ARMY_VISION, "scout %d > fighter %d > bomber %d > transport %d > ground %d" % [sc, fi, bo, tr, Explore.ARMY_VISION])
+	t.check(sc < Explore.AKEY_R, "fits the army source key (%d < %d)" % [sc, Explore.AKEY_R])
+	var ground := 0
+	for k in AD.KIND_COUNT:
+		if int(AD.UNITS[k].cls) != AD.Cls.PLANE:
+			ground += 1 if AD.air_vision(k) == 0 else 0
+		else:
+			t.check(AD.air_vision(k) > Explore.ARMY_VISION, "%s has its own vision" % AD.UNITS[k].id)
+	t.check(ground == AD.KIND_COUNT - 4, "no ground kind has a vision of its own (%d)" % ground)
+	var s = Sim.new()
+	s.new_game(727272)
+	var ex = s.explore
+	var h: Vector2i = s.hero_tile()
+	var far := Vector2i(posmod(h.x + 700, Defs.WORLD_W), h.y)
+	var gnd := Vector2i(posmod(h.x + 1100, Defs.WORLD_W), h.y)
+	var fac := AD.player_faction(0)
+	var u: int = s.army.alloc(AD.kind_index("scout_plane"), fac, far.x * Defs.SUB + Defs.SUB / 2, far.y * Defs.SUB + Defs.SUB / 2)
+	var g: int = s.army.alloc(AD.kind_index("rifleman"), fac, gnd.x * Defs.SUB + Defs.SUB / 2, gnd.y * Defs.SUB + Defs.SUB / 2)
+	t.check((int(s.army.flags[u]) & AD.F_AIRBORNE) != 0, "the scout row is airborne")
+	ex.reveal_now(s)
+	t.check(ex.src_c.has(u) and int(ex.src_c[u].z) == sc, "a flying scout's source has its kind's radius (%s)" % [ex.src_c.get(u)])
+	t.check(ex.src_c.has(g) and int(ex.src_c[g].z) == Explore.ARMY_VISION, "a ground row keeps ARMY_VISION (%s)" % [ex.src_c.get(g)])
+	var reach := Vector2i(posmod(far.x + sc - 6, Defs.WORLD_W), far.y)
+	t.check(ex.is_explored(reach.x, reach.y), "the scout sees %d tiles out" % (sc - 6))
+	var gout := Vector2i(posmod(gnd.x + Explore.ARMY_VISION + 12, Defs.WORLD_W), gnd.y)
+	t.check(not ex.is_explored(gout.x, gout.y), "the soldier does not see past ARMY_VISION")
+	var past := Vector2i(posmod(far.x + sc + 12, Defs.WORLD_W), far.y)
+	t.check(not ex.is_explored(past.x, past.y), "nor the scout past its own")
+	# parked (flag cleared, same cell): it sees like a soldier; the cell is re-stamped, the land stays explored
+	s.army.flags[u] = int(s.army.flags[u]) & ~AD.F_AIRBORNE
+	ex.reveal_now(s)
+	t.check(int(ex.src_c[u].z) == Explore.ARMY_VISION, "parked: ARMY_VISION (%s)" % [ex.src_c.get(u)])
+	t.check(ex.is_explored(reach.x, reach.y) and not ex.is_live(reach.x, reach.y), "its far land stays explored, no longer live")
+	t.check(ex.is_live(far.x, far.y), "its own tile stays live")
+	# save round trip: the same sources and hash part
+	var ex2 = Explore.new()
+	ex2.load_dict(s, {"explore": ex.to_dict()})
+	t.check(str(ex2.canonical()) == str(ex.canonical()), "a save keeps the hash part")

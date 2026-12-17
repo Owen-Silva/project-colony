@@ -248,16 +248,16 @@ const UNITS := [
 		"era": 2, "kit": [Arm.HULL_LIGHT, Arm.ENGINE_MARINE], "crew": 2, "fuelmax": 500, "splash": 0, "mover": Mover.SHIP, "carry": 12},
 	{"id": "scout_plane", "cls": Cls.PLANE, "hp": 500, "arm": 20, "dmg": 8, "cd": 10, "rng": 110, "pen": 10, "hit": 5000,
 		"spd": 700, "supp": 2, "ammo": 200, "slots": 4, "sight": 40, "threat": 3, "struct": 400, "flags": F_RANGED | F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT,
-		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 1, "fuelmax": 700, "splash": 0, "mover": Mover.FLY, "carry": 0},
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 1, "fuelmax": 700, "splash": 0, "mover": Mover.FLY, "carry": 0, "vision": 48},
 	{"id": "fighter", "cls": Cls.PLANE, "hp": 800, "arm": 30, "dmg": 22, "cd": 8, "rng": 180, "pen": 40, "hit": 7000,
 		"spd": 820, "supp": 4, "ammo": 300, "slots": 4, "sight": 30, "threat": 8, "struct": 600, "flags": F_RANGED | F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT | F_AA,
-		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.CARTRIDGES], "crew": 1, "fuelmax": 600, "splash": 0, "mover": Mover.FLY, "carry": 0},
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.CARTRIDGES], "crew": 1, "fuelmax": 600, "splash": 0, "mover": Mover.FLY, "carry": 0, "vision": 32},
 	{"id": "bomber", "cls": Cls.PLANE, "hp": 1500, "arm": 40, "dmg": 120, "cd": 40, "rng": 40, "pen": 70, "hit": 6000,
 		"spd": 560, "supp": 30, "ammo": 6, "slots": 4, "sight": 22, "threat": 12, "struct": 1000, "flags": F_VEHICLE | F_CREW | F_AIRBORNE | F_SPLASH | F_ASM_BOMB | F_NO_ROUT,
-		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.BOMB_RACK], "crew": 3, "fuelmax": 800, "splash": 20, "mover": Mover.FLY, "carry": 0},
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.BOMB_RACK], "crew": 3, "fuelmax": 800, "splash": 20, "mover": Mover.FLY, "carry": 0, "vision": 28},
 	{"id": "air_transport", "cls": Cls.PLANE, "hp": 1800, "arm": 30, "dmg": 0, "cd": 0, "rng": 0, "pen": 0, "hit": 0,
 		"spd": 480, "supp": 0, "ammo": 0, "slots": 4, "sight": 20, "threat": 3, "struct": 1200, "flags": F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT,
-		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 2, "fuelmax": 900, "splash": 0, "mover": Mover.FLY, "carry": 8},
+		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 2, "fuelmax": 900, "splash": 0, "mover": Mover.FLY, "carry": 8, "vision": 24},
 ]
 const KIND_COUNT := 45   # == UNITS.size() (checked by tests); 16 before v0.2.1, 38 before navy/air N1
 const KIND_COUNT_V021 := 38   # kinds 0..37 are the v0.2.1 land rows (save-stable ids); 38..44 navy/air
@@ -446,6 +446,11 @@ const LEASH_AGGRESSIVE := 20 * SUB
 const SQUAD_MAX := 12
 
 static var _kind_index := {}
+
+## navy-n10 g: a flying plane's fog vision in tiles (the "vision" key, plane rows of UNITS only: scouts farthest, then
+## fighters, bombers, transports; all past explore.ARMY_VISION = 14, which ground units and parked planes keep). 0 = none.
+static func air_vision(k: int) -> int:
+	return int((UNITS[k] as Dictionary).get("vision", 0))
 
 static func kind_index(id: String) -> int:
 	if _kind_index.is_empty():
