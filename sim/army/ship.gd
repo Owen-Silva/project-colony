@@ -22,6 +22,7 @@ extends RefCounted
 ## Lockstep: integers only; every walk over the dictionaries goes in ascending row order.
 
 const Defs = preload("res://sim/defs.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 const T = Defs.Terrain
 
 const STUCK_DROP := 32     # ticks a sailing ship may stay blocked (another ship, an enemy, a new deck) before it drops
@@ -34,6 +35,15 @@ const RH := 2              # record: first waypoint key
 const BOARD_R := 2         # soldiers board a landing craft from at most this many tiles (Chebyshev)
 const SINK_WADE_R := 2     # navy-n5b: crew and troops of a ship sunk this close (Chebyshev) to dry land wade ashore;
                            # farther out they are lost (army.gd _ssink_crew / _ssink_riders)
+# navy-n6: the water way planner (plan) for an order with no clicked waypoints whose straight leg land blocks.
+const PLAN_SPAN := 256     # the two ends at most this far apart (wrapped dx, dy, each) for a planned way
+const PLAN_MARGIN := 24    # the search box = the ends' bounding box grown by this many tiles each side (rows clamped)
+const PLAN_NODES := 16384  # tiles taken off the open list at most, then "too far"
+const PLAN_WP := 48        # waypoints at most in the simplified route, else "too winding"
+const P_OK := 0
+const P_NONE := 1          # no ship water joins them inside the box
+const P_FAR := 2           # ends too far apart, or the node cap ran out
+const P_WINDING := 3       # the way needs more than PLAN_WP waypoints
 
 var route := {}            # row -> PackedInt32Array record
 var cargo := {}            # landing craft row -> PackedInt32Array rider rows, ascending
@@ -149,6 +159,223 @@ static func dry_near(los, tx: int, ty: int, r: int, fac: int) -> int:
 		if best >= 0:
 			return best
 	return -1
+
+# --- navy-n6: water way planner ------------------------------------------------------------------------------
+
+## A ship's way from tile `from` to the nearest of `goals` (Vector2i tiles a ship may sail), for an order with no
+## clicked waypoints whose straight leg is blocked. Run once when the command applies (and by the UI preview, cached),
+## never per tick. {"code": P_*, "pts": Array of Vector2i [from, .., goal]} (pts only with P_OK).
+## A* over the tiles a ship may sail (the WaterRoute ship rule: WATER inside some all-water 2x2 square, read with
+## world.terrain_peek, so no chunk is generated and every peer reads the same), 4-way unit steps, h = Manhattan to the
+## nearest goal (x wraps), heap order (f, h, box index): lower index wins ties. Bounded: ends at most PLAN_SPAN apart,
+## a box of the ends +- PLAN_MARGIN, at most PLAN_NODES tiles expanded. The tile path is then pulled tight: from each
+## waypoint the farthest path tile whose leg passes WaterRoute.validate (ship rule; doubling, then bisection; legs at
+## most WaterRoute.MAX_LEG Chebyshev), at most PLAN_WP waypoints. Integers only.
+static func plan(world, from: Vector2i, goals: Array) -> Dictionary:
+	var W := Defs.WORLD_W
+	var fx := posmod(from.x, W)
+	var fy := from.y
+	if goals.is_empty() or fy < 0 or fy >= Defs.WORLD_H:
+		return {"code": P_NONE}
+	var gdx: Array = []
+	var gy: Array = []
+	var lo_x := 0
+	var hi_x := 0
+	var lo_y := fy
+	var hi_y := fy
+	for g in goals:
+		var gp: Vector2i = g
+		var dx := Defs.wrap_dx(posmod(gp.x, W), fx)
+		if absi(dx) > PLAN_SPAN or absi(gp.y - fy) > PLAN_SPAN:
+			return {"code": P_FAR}
+		gdx.append(dx)
+		gy.append(gp.y)
+		lo_x = mini(lo_x, dx)
+		hi_x = maxi(hi_x, dx)
+		lo_y = mini(lo_y, gp.y)
+		hi_y = maxi(hi_y, gp.y)
+	lo_x -= PLAN_MARGIN
+	hi_x += PLAN_MARGIN
+	lo_y = maxi(lo_y - PLAN_MARGIN, 0)
+	hi_y = mini(hi_y + PLAN_MARGIN, Defs.WORLD_H - 1)
+	var bw := hi_x - lo_x + 1
+	var bh := hi_y - lo_y + 1
+	var n := bw * bh
+	var wat := PackedByteArray()           # 0 unread, 1 water, 2 not (box tiles)
+	wat.resize(n)
+	var okc := PackedByteArray()           # 0 unknown, 1 a ship may sail it, 2 not
+	okc.resize(n)
+	var gc := PackedInt32Array()           # best g, -1 = unseen
+	gc.resize(n)
+	gc.fill(-1)
+	var par := PackedInt32Array()
+	par.resize(n)
+	var isgoal := PackedByteArray()
+	isgoal.resize(n)
+	for i in gdx.size():
+		isgoal[(int(gy[i]) - lo_y) * bw + (int(gdx[i]) - lo_x)] = 1
+	var s := (fy - lo_y) * bw + (0 - lo_x)
+	if not _p_ok(world, okc, wat, s, bw, bh, lo_x, lo_y, fx):
+		return {"code": P_NONE}
+	var heap := PackedInt64Array()
+	gc[s] = 0
+	var h0 := _p_h(0, fy, gdx, gy)
+	_hpush(heap, (h0 << 40) | (h0 << 20) | s)
+	var pops := 0
+	var found := -1
+	while not heap.is_empty():
+		var top := _hpop(heap)
+		var li := top & 0xFFFFF
+		var f := top >> 40
+		var lx := li % bw
+		var ly := li / bw
+		var rx := lx + lo_x
+		var ay := ly + lo_y
+		var g := gc[li]
+		if g + _p_h(rx, ay, gdx, gy) != f:
+			continue                       # a stale entry (the tile was reached cheaper since)
+		if isgoal[li] == 1:
+			found = li
+			break
+		pops += 1
+		if pops > PLAN_NODES:
+			return {"code": P_FAR}
+		for d in 4:                        # east, west, south, north
+			var nx: int = lx + (1 if d == 0 else (-1 if d == 1 else 0))
+			var ny: int = ly + (1 if d == 2 else (-1 if d == 3 else 0))
+			if nx < 0 or nx >= bw or ny < 0 or ny >= bh:
+				continue
+			var ni := ny * bw + nx
+			var ng := g + 1
+			if gc[ni] >= 0 and gc[ni] <= ng:
+				continue
+			if not _p_ok(world, okc, wat, ni, bw, bh, lo_x, lo_y, fx):
+				continue
+			gc[ni] = ng
+			par[ni] = li
+			var nh := _p_h(nx + lo_x, ny + lo_y, gdx, gy)
+			_hpush(heap, ((ng + nh) << 40) | (nh << 20) | ni)
+	if found < 0:
+		return {"code": P_NONE}
+	var path: Array = []
+	var c := found
+	while true:
+		path.append(Vector2i(posmod(fx + c % bw + lo_x, W), c / bw + lo_y))
+		if c == s:
+			break
+		c = par[c]
+	path.reverse()
+	var out: Array = [path[0]]
+	var i := 0
+	var last := path.size() - 1
+	while i < last:
+		var good := i + 1
+		var step := 2
+		var bad := -1
+		while i + step <= last:
+			if _p_leg(world, path[i], path[i + step]):
+				good = i + step
+				step *= 2
+			else:
+				bad = i + step
+				break
+		if bad < 0 and good < last:
+			if _p_leg(world, path[i], path[last]):
+				good = last
+			else:
+				bad = last
+		while bad >= 0 and bad - good > 1:
+			var mid := (good + bad) / 2
+			if _p_leg(world, path[i], path[mid]):
+				good = mid
+			else:
+				bad = mid
+		out.append(path[good])
+		i = good
+		if out.size() > PLAN_WP:
+			return {"code": P_WINDING}
+	return {"code": P_OK, "pts": out}
+
+static func _p_leg(world, a: Vector2i, b: Vector2i) -> bool:
+	if maxi(absi(Defs.wrap_dx(b.x, a.x)), absi(b.y - a.y)) > WaterRoute.MAX_LEG:
+		return false
+	return WaterRoute.validate(world, [a, b], true, WaterRoute.SHIP_RANGE) == WaterRoute.R_NONE
+
+static func _p_h(rx: int, ay: int, gdx: Array, gy: Array) -> int:
+	var best := 1 << 19
+	for i in gdx.size():
+		var d: int = absi(int(gdx[i]) - rx) + absi(int(gy[i]) - ay)
+		if d < best:
+			best = d
+	return best
+
+## WATER at relative tile (rx, ay) of the box (rx = wrapped dx from fx), read once per box tile.
+static func _p_w(world, wat: PackedByteArray, rx: int, ay: int, bw: int, bh: int, lo_x: int, lo_y: int, fx: int) -> bool:
+	if ay < 0 or ay >= Defs.WORLD_H:
+		return false
+	var lx := rx - lo_x
+	var ly := ay - lo_y
+	if lx < 0 or lx >= bw or ly < 0 or ly >= bh:
+		return world.terrain_peek(posmod(fx + rx, Defs.WORLD_W), ay) == T.WATER
+	var li := ly * bw + lx
+	var v := wat[li]
+	if v == 0:
+		v = 1 if world.terrain_peek(posmod(fx + rx, Defs.WORLD_W), ay) == T.WATER else 2
+		wat[li] = v
+	return v == 1
+
+## The ship rule (sail_ok, WaterRoute's R_NODRAFT test) for box tile `li`, memoised.
+static func _p_ok(world, okc: PackedByteArray, wat: PackedByteArray, li: int, bw: int, bh: int, lo_x: int, lo_y: int,
+		fx: int) -> bool:
+	var v := okc[li]
+	if v != 0:
+		return v == 1
+	var rx := li % bw + lo_x
+	var ay := li / bw + lo_y
+	var ok := false
+	if _p_w(world, wat, rx, ay, bw, bh, lo_x, lo_y, fx):
+		for q in 4:                        # the 2x2 squares NW, NE, SW, SE of the tile
+			var ox := rx - 1 + (q & 1)
+			var oy := ay - 1 + (q >> 1)
+			if _p_w(world, wat, ox, oy, bw, bh, lo_x, lo_y, fx) and _p_w(world, wat, ox + 1, oy, bw, bh, lo_x, lo_y, fx) \
+					and _p_w(world, wat, ox, oy + 1, bw, bh, lo_x, lo_y, fx) \
+					and _p_w(world, wat, ox + 1, oy + 1, bw, bh, lo_x, lo_y, fx):
+				ok = true
+				break
+	okc[li] = 1 if ok else 2
+	return ok
+
+static func _hpush(h: PackedInt64Array, v: int) -> void:
+	h.append(v)
+	var i := h.size() - 1
+	while i > 0:
+		var p := (i - 1) >> 1
+		if h[p] <= v:
+			break
+		h[i] = h[p]
+		i = p
+	h[i] = v
+
+static func _hpop(h: PackedInt64Array) -> int:
+	var top := h[0]
+	var v := h[h.size() - 1]
+	h.resize(h.size() - 1)
+	var n := h.size()
+	if n == 0:
+		return top
+	var i := 0
+	while true:
+		var c := 2 * i + 1
+		if c >= n:
+			break
+		if c + 1 < n and h[c + 1] < h[c]:
+			c += 1
+		if h[c] >= v:
+			break
+		h[i] = h[c]
+		i = c
+	h[i] = v
+	return top
 
 # --- Cargo ----------------------------------------------------------------------------------------------------
 

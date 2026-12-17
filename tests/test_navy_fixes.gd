@@ -291,3 +291,99 @@ func test_navy_fix_old_save_stale_route(t) -> void:
 	a.set_order(sq, AD.Op.HOLD, SH.BX + 5, SH.BY - 4)
 	b.set_order(sq, AD.Op.HOLD, SH.BX + 5, SH.BY - 4)
 	t.check(b.ships.is_empty() and b.canonical() == a.canonical(), "the next order drops it: the two hash the same again")
+
+# --- navy-n6 step 2: the water way planner (pts [] orders whose straight leg land blocks) -------------------------
+
+const CA6 = preload("res://sim/army/commands_army.gd")
+const WR6 = preload("res://sim/transport/water_route.gd")
+const P6 := AD.Faction.PLAYER
+
+## Grass 61 x 61 round (cx, BY) with a U of water 7 wide: west arm x cx-20..cx-14, east arm x cx+14..cx+20 (y BY-15..
+## BY+15), joined by a bottom arm y BY+10..BY+15. The land block between the arms blocks every straight leg across.
+## A separate pond x cx-4..cx+4, y BY-12..BY-8 sits inside the block (no water way out of it).
+static func _u_world(cx: int = SH.BX):
+	var w = SH.World.new(77)
+	SH._paint(w, cx, SH.BY, 30, 30, Defs.Terrain.GRASS)
+	SH._paint(w, cx - 17, SH.BY, 3, 15, WATER)
+	SH._paint(w, cx + 17, SH.BY, 3, 15, WATER)
+	SH._paint(w, cx, SH.BY + 12, 20, 3, WATER)
+	SH._paint(w, cx, SH.BY - 10, 4, 2, WATER)
+	return w
+
+static func _legs_ok(w, pts: Array) -> bool:
+	for i in range(1, pts.size()):
+		if WR6.validate(w, [pts[i - 1], pts[i]], true, WR6.SHIP_RANGE) != WR6.R_NONE:
+			return false
+	return WR6.validate(w, pts, true, WR6.SHIP_RANGE) == WR6.R_NONE
+
+func test_navy_plan_round_land(t) -> void:
+	for cx in [SH.BX, 5, Defs.WORLD_W - 3]:        # mid-map, and twice across the x seam (wrap-aware)
+		var w = _u_world(cx)
+		var from := Vector2i(posmod(cx - 17, Defs.WORLD_W), SH.BY - 12)
+		var goal := Vector2i(posmod(cx + 14, Defs.WORLD_W), SH.BY - 12)
+		t.check(WR6.validate(w, [from, goal], true, WR6.SHIP_RANGE) == WR6.R_BLOCKED, "cx %d: the straight leg crosses land" % cx)
+		var r: Dictionary = Ships.plan(w, from, [goal])
+		t.check(int(r.code) == Ships.P_OK, "cx %d: a way round (code %d)" % [cx, int(r.code)])
+		if int(r.code) != Ships.P_OK:
+			continue
+		var pts: Array = r.pts
+		t.check(pts[0] == from and pts.back() == goal, "cx %d: from the ship to the goal (%s)" % [cx, pts])
+		t.check(pts.size() >= 3 and pts.size() <= Ships.PLAN_WP, "cx %d: a short polyline (%d points)" % [cx, pts.size()])
+		t.check(_legs_ok(w, pts), "cx %d: every leg passes WaterRoute.validate (ship rule)" % cx)
+		var deep := true
+		for p in pts:
+			deep = deep and p.y >= SH.BY - 15 and p.y <= SH.BY + 15
+		t.check(deep, "cx %d: inside the U" % cx)
+		t.check(Ships.plan(w, from, [goal]) == r, "cx %d: the same answer twice" % cx)
+		t.check(Ships.plan(_u_world(cx), from, [goal]) == r, "cx %d: the same answer on a fresh world (another peer)" % cx)
+	var w2 = _u_world()
+	var pond := Vector2i(SH.BX, SH.BY - 10)
+	t.check(int(Ships.plan(w2, pond, [Vector2i(SH.BX + 14, SH.BY - 12)]).code) == Ships.P_NONE, "the pond: no water way out")
+	t.check(int(Ships.plan(w2, Vector2i(SH.BX - 17, SH.BY), [Vector2i(SH.BX + 300, SH.BY)]).code) == Ships.P_FAR,
+		"more than PLAN_SPAN away: too far")
+
+func test_navy_plan_orders(t) -> void:
+	var a = SH._arena(_u_world())
+	var csq: int = a.squads.create(P6)
+	var c: int = a.spawn_ship("landing_craft", P6, SH.BX - 17, SH.BY - 12, csq)
+	t.check(c >= 0 and SH._tx(a, c) == SH.BX - 17, "a landing craft in the west arm")
+	var isq: int = a.squads.create(P6)
+	for dx in [-1, 0, 1]:
+		SH._put(a, "rifleman", P6, SH.BX - 13 + dx, SH.BY - 16, isq)
+	# a clear straight leg: exactly today's two points
+	var near := Vector2i(SH.BX - 21, SH.BY - 5)
+	var w0: Dictionary = a.unload_way(Vector2i(SH.BX - 17, SH.BY - 12), near)
+	t.check(w0.get("pts", []) == [Vector2i(SH.BX - 17, SH.BY - 12), Vector2i(SH.BX - 20, SH.BY - 5)],
+		"clear leg: [craft, beach water] as before (%s)" % [w0])
+	# the east arm's west shore: land in the way, so the planned way round
+	var beach := Vector2i(SH.BX + 13, SH.BY - 12)
+	var w1: Dictionary = a.unload_way(Vector2i(SH.BX - 17, SH.BY - 12), beach)
+	t.check(w1.has("pts") and (w1.pts as Array).size() >= 3 and _legs_ok(a.los.world, w1.pts), "blocked leg: planned (%s)" % [w1])
+	a.board(c, isq)
+	var e: String = a.apply_command(SH._json(CA6.unload_at(0, csq, beach.x, beach.y)))
+	t.check(e == "", "unload with no clicks round the land: '%s'" % e)
+	var rec = a.ships.route.get(c)
+	t.check(rec != null and rec == Ships.make(w1.pts, beach.y * Defs.WORLD_W + beach.x), "the craft holds the planned route")
+	var landed := -1
+	for i in 2400:
+		a.tick(null)
+		if not a.ships.cargo.has(c):
+			landed = i
+			break
+	t.check(landed > 0 and SH._tx(a, c) == beach.x and SH._ty(a, c) == beach.y,
+		"beached on the far shore (tick %d, at %d,%d)" % [landed, SH._tx(a, c) - SH.BX, SH._ty(a, c) - SH.BY])
+	# the pond's shore has no water way from the craft
+	var b = SH._arena(_u_world())
+	var bsq: int = b.squads.create(P6)
+	b.spawn_ship("landing_craft", P6, SH.BX - 17, SH.BY - 12, bsq)
+	var e2: String = b.apply_command(CA6.unload_at(0, bsq, SH.BX, SH.BY - 13))
+	t.check(e2 == "no water way to that beach", "pond beach refused: '%s'" % e2)
+	t.check(b.ships.route.is_empty(), "no route taken")
+	# return_way: clear, blocked (planned), none
+	t.check(b.return_way(Vector2i(SH.BX - 17, SH.BY), Vector2i(SH.BX - 17, SH.BY)).pts == [], "already there")
+	t.check(b.return_way(Vector2i(SH.BX - 17, SH.BY), Vector2i(SH.BX - 17, SH.BY + 12)).pts.size() == 2, "clear leg home")
+	var rw: Dictionary = b.return_way(Vector2i(SH.BX - 17, SH.BY - 12), Vector2i(SH.BX + 17, SH.BY - 12))
+	t.check(rw.has("pts") and (rw.pts as Array).size() >= 3 and (rw.pts as Array).back() == Vector2i(SH.BX + 17, SH.BY - 12),
+		"blocked leg home: planned (%s)" % [rw])
+	t.check(b.return_way(Vector2i(SH.BX - 17, SH.BY - 12), Vector2i(SH.BX, SH.BY - 10)).get("err", "") \
+		== "no water way back to your port", "port water in the pond: refused")

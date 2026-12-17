@@ -2332,14 +2332,10 @@ func unload_at(sq: int, beach: Vector2i, pts: Array) -> String:
 	if los.tile(bt.x, bt.y) == Defs.Terrain.WATER:
 		return "a landing craft beaches on dry land"
 	if pts.is_empty():
-		var ct := Vector2i(x[c] >> 8, y[c] >> 8)
-		var wt := _beach_water(bt, ct)
-		if wt.x < 0:
-			return "that beach has no open water beside it"
-		var st := ct if ct != wt else _beach_water(wt, wt, true)     # already beside it: join from a neighbour
-		if st.x < 0:
-			return "that beach has no open water beside it"
-		pts = [st, wt]
+		var w := unload_way(Vector2i(x[c] >> 8, y[c] >> 8), bt)
+		if w.has("err"):
+			return String(w.err)
+		pts = w.pts
 	return sail(sq, pts, bt)
 
 ## Squad `sq`'s ships sail to navy_base(sq) (the nearest own finished dock / harbour) on `pts` (it must end on that
@@ -2355,13 +2351,65 @@ func return_to_base(sq: int, pts: Array) -> String:
 		return "no finished dock or harbour of yours to go back to"
 	var at: Vector2i = b.at
 	if pts.is_empty():
-		var ut := Vector2i(x[u] >> 8, y[u] >> 8)
-		if ut == at:
+		var w := return_way(Vector2i(x[u] >> 8, y[u] >> 8), at)
+		if w.has("err"):
+			return String(w.err)
+		pts = w.pts
+		if pts.is_empty():
 			return ""
-		pts = [ut, at]
 	elif pts[pts.size() - 1] != at:
 		return "that route does not end at your nearest port"
 	return sail(sq, pts)
+
+## navy-n6: what unload_at sails with no clicked waypoints, for a landing craft at tile `ct` and beach `bt`:
+## {"pts": [start, beach water side]} = today's straight leg when WaterRoute.validate passes it; else the planned
+## water way (navy_way) to the nearest open-water side of the beach; or {"err": reason}. The UI previews the same.
+func unload_way(ct: Vector2i, bt: Vector2i) -> Dictionary:
+	var wt := _beach_water(bt, ct)
+	if wt.x < 0:
+		return {"err": "that beach has no open water beside it"}
+	var st := ct if ct != wt else _beach_water(wt, wt, true)     # already beside it: join from a neighbour
+	if st.x < 0:
+		return {"err": "that beach has no open water beside it"}
+	var goals: Array = []
+	for i in 4:
+		var nx := posmod(bt.x + int(_NB_X[i]), Defs.WORLD_W)
+		var ny: int = bt.y + int(_NB_Y[i])
+		if ny >= 0 and ny < Defs.WORLD_H and Ships.sail_ok(los, nx, ny):
+			goals.append(Vector2i(nx, ny))
+	return navy_way([st, wt], goals, "no water way to that beach")
+
+## navy-n6: what return_to_base sails with no clicked waypoints from tile `ut` to the port's launch water `at`:
+## {"pts": []} already there, {"pts": [ut, at]} the clear straight leg, the planned way, or {"err": reason}.
+func return_way(ut: Vector2i, at: Vector2i) -> Dictionary:
+	if ut == at:
+		return {"pts": []}
+	return navy_way([ut, at], [at], "no water way back to your port")
+
+## navy-n6: a no-waypoint order's straight leg `leg` ([start, end]) as it is when WaterRoute.validate (ship rule,
+## SHIP_RANGE) passes it or refuses it for anything but land / a narrow channel in the way (sail() then gives today's
+## reason): old orders and replays are unchanged. Blocked (R_BLOCKED / R_NODRAFT): Ships.plan from the start to the
+## nearest of `goals`, once, when the command applies. No way inside the planner's bounds = {"err": `none` + a hint}.
+func navy_way(leg: Array, goals: Array, none: String) -> Dictionary:
+	var code: int = WaterRoute.validate(los.world, leg, true, WaterRoute.SHIP_RANGE)
+	if code != WaterRoute.R_BLOCKED and code != WaterRoute.R_NODRAFT:
+		return {"pts": leg}
+	var st: Vector2i = leg[0]
+	if not Ships.sail_ok(los, st.x, st.y):
+		var w1: Vector2i = Ships.find_water(los, st.x, st.y, 1)     # a beached craft backs off to the water beside it
+		if w1.x < 0:
+			return {"err": none + " (the ship is not on open water)"}
+		st = w1
+	var r: Dictionary = Ships.plan(los.world, st, goals)
+	match int(r.code):
+		Ships.P_OK:
+			var pts: Array = r.pts
+			return {"pts": pts if pts.size() >= 2 else leg}     # already on a goal: sail() answers as today
+		Ships.P_FAR:
+			return {"err": "too far to find a water way: click waypoints"}
+		Ships.P_WINDING:
+			return {"err": "the water way there is too winding: click waypoints"}
+	return {"err": none}
 
 ## {port, bid, berth, at} of the own finished dock / harbour nearest squad `sq`'s first ship (Defs.tile_dist to the
 ## berth; ties: the lower port id), at = its launch water (Ships.find_water round the berth, as recruit launches);
