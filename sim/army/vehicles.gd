@@ -20,6 +20,7 @@ const T = Defs.Terrain
 const BURN_WHEELED := 1           # fuel per tile crossed
 const BURN_TRACKED := 2
 const BURN_SHIP := 1              # navy N2: fuel per tile sailed (fuelmax 500-900 = that many tiles)
+const BURN_AIR := 1               # navy-n3: fuel per tile of flight time, also while holding (fuelmax 600-900; air.gd)
 const ROAD_PCT := Defs.ROAD_SPEED_PCT   # wheeled on a road
 const FOREST_PCT := 50                  # tracked in forest
 const STUCK_PATH := 8                   # ticks without progress before a vehicle asks for a path
@@ -109,6 +110,8 @@ static func step_cost(mv: int, t: int, road: bool, diag: bool) -> int:
 static func burn(mv: int) -> int:
 	if mv == AD.Mover.SHIP:
 		return BURN_SHIP
+	if mv == AD.Mover.FLY:
+		return BURN_AIR
 	return BURN_TRACKED if mv == AD.Mover.TRACKED else BURN_WHEELED
 
 ## Is tile key `k` a road (any colony's)?

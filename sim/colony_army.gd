@@ -41,6 +41,7 @@ const Defs = preload("res://sim/defs.gd")
 const Outposts = preload("res://sim/outposts.gd")      # navy-n5: an outpost port's store feeds its ships
 const Ships = preload("res://sim/army/ship.gd")         # navy-n5: Ships.find_water (the launch tile)
 const Supply = preload("res://sim/army/supply.gd")      # navy-n5: FUEL_PER_GOOD
+const Air = preload("res://sim/army/air.gd")            # navy-n3: park a new plane on its airport
 
 const SELF_PATH := "res://sim/colony_army.gd"   # load(), not preload: a script cannot preload itself
 
@@ -190,7 +191,7 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 			var at: Vector2i = port.at
 			u = army.spawn(unit, fac, at.x * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2, s)
 			if B.is_air_cls(ci):
-				army.base[u] = int(port.pid)   # navy-n3: its home airport (air.gd lands, refuels and returns here)
+				Air.park(army, u, int(port.pid))   # navy-n3: its home airport (air.gd lands, refuels and returns here)
 		else:
 			u = army.spawn(unit, fac, int(a.x), int(a.y), s)
 		var kr := take_kit(arms, kit)
