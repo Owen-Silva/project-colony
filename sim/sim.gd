@@ -3677,6 +3677,23 @@ func _wall_tile_why(c, tx: int, ty: int) -> String:
 		return "there is a trap here"
 	return ""
 
+## navy-n5: a shore tile = a land tile with a water tile (not a bridge deck) among its 8 neighbours. A coastal gun
+## stands only on one (_wall_run). Command time only; reads tiles, changes nothing.
+func shore_tile(tx: int, ty: int) -> bool:
+	if world.tile(posmod(tx, Defs.WORLD_W), ty) == Defs.Terrain.WATER:
+		return false
+	for oy in range(-1, 2):
+		var ny := ty + oy
+		if ny < 0 or ny >= Defs.WORLD_H:
+			continue
+		for ox in range(-1, 2):
+			if ox == 0 and oy == 0:
+				continue
+			var nx := posmod(tx + ox, Defs.WORLD_W)
+			if world.tile(nx, ny) == Defs.Terrain.WATER and not world.is_deck(nx, ny):
+				return true
+	return false
+
 ## "wall" (PLAYER): pieces along Industry.road_run (x, y) -> (x2, y2), paid from the acting colony's stock. Over one
 ## of the colony's roads a piece is a gate (walls.gd ROAD_BECOMES_GATE). Stops at the first piece it cannot pay for.
 func _wall_run(cmd: Dictionary) -> void:
@@ -3705,6 +3722,10 @@ func _wall_run(cmd: Dictionary) -> void:
 				why = e
 			continue
 		var k: int = Walls.GATE if Walls.ROAD_BECOMES_GATE and c.roads.has(Defs.tkey(tx, ty)) else k0
+		if k == Walls.COASTAL_GUN and not shore_tile(tx, ty):   # navy-n5: it guards the water, so it stands on the shore
+			if why == "":
+				why = "a coastal gun needs a shore tile (land next to open water)"
+			continue
 		if not (Walls.kind_name(k) in Walls.GATES):   # wire-b8 (H4): gates never close off
 			var shut := _closes_why(c, pid, tx, ty)
 			if shut != "":
