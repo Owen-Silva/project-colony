@@ -10,7 +10,7 @@ extends SceneTree
 ##   recruit a patrol boat at dock A; UNLOAD_AT: the craft sails down the claim river and west along the channel and
 ##   beaches on the south bank (the riflemen step ashore); SHIP_ORDER: the boat sails down the home river and east
 ##   along the channel, out past COLONY_RADIUS (away: no refuel); AIR_ORDER (reserved: refused on every machine);
-##   RETURN_TO_BASE once the boat is there: to the nearest own dock (Army.navy_base: outpost dock C), refuelled there.
+##   RETURN_TO_BASE once the boat is there: to the nearest own dock (Army.navy_base: outpost dock C), topped to full there.
 ##   The host sends a SHIP_ORDER for the client's craft squad (another player's squad: dropped unheard everywhere).
 ## Every EVERY turns both machines' Lockstep.state_hash must match (and the fixture's, recorded on Linux); the
 ## Lockstep's own checkpoints (HASH_EVERY) must raise no desync.
@@ -298,7 +298,11 @@ func _after(ls, hashes: Dictionary, tag: String) -> void:
 	var b := _boat(s)
 	if b >= 0:
 		var bt := _tile(a, b)
-		o["fuel_min"] = mini(int(o.get("fuel_min", 1 << 30)), int(a.fuel[b]))
+		var fu := int(a.fuel[b])
+		o["fuel_min"] = mini(int(o.get("fuel_min", 1 << 30)), fu)
+		if fu > int(o.get("fuel_prev", fu)):   # a rise = a top-up (ships only burn fuel otherwise)
+			o["fuel_top"] = maxi(int(o.get("fuel_top", 0)), fu)
+		o["fuel_prev"] = fu
 		if bt == h + REACH and not o.has("reached"):
 			o["reached"] = ls.turn
 	if not o.has("landed") and _landed(a) == 3:
@@ -351,6 +355,7 @@ func _facts(s, tag: String) -> Dictionary:
 	f["landed_turn"] = int(o.get("landed", -1))
 	f["reached_turn"] = int(o.get("reached", -1))
 	f["fuel_min"] = int(o.get("fuel_min", -1))
+	f["fuel_top"] = int(o.get("fuel_top", -1))
 	if b >= 0:
 		var bv: Vector2i = s.transport.port(home_port).berth if home_port > 0 else Vector2i(-999, -999)
 		f["boat_home_dist"] = Defs.tile_dist(_tile(a, b), bv)
@@ -375,8 +380,10 @@ func _judge(f: Dictionary) -> void:
 		why.append("boat_never_reached_the_channel_end")
 	if int(f.get("boat_home_dist", 99)) > 10:   # (a finished route stays on record: boat_route is logged, not judged)
 		why.append("boat_not_home dist=%d" % int(f.get("boat_home_dist", 99)))
-	if int(f.fuel_min) >= int(f.get("boat_fuelmax", 0)) or int(f.get("boat_fuel", 0)) != int(f.get("boat_fuelmax", -1)):
-		why.append("refuel fuel_min=%d fuel=%d/%d" % [int(f.fuel_min), int(f.get("boat_fuel", 0)), int(f.get("boat_fuelmax", 0))])
+	# the refill lands once, on the away -> home flip (NAVY_HOME_R from the berth); the last tiles in burn a little more
+	if int(f.fuel_min) >= int(f.get("boat_fuelmax", 0)) or int(f.fuel_top) != int(f.get("boat_fuelmax", -1)):
+		why.append("refuel fuel_min=%d top=%d fuel=%d/%d" % [int(f.fuel_min), int(f.fuel_top), int(f.get("boat_fuel", 0)),
+			int(f.get("boat_fuelmax", 0))])
 	if int(f.refused) != 1:
 		why.append("refused=%d (want 1: the AIR_ORDER; the spoof is dropped unheard)" % int(f.refused))
 	if int(f.recruit_refused) != 0:

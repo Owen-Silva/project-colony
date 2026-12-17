@@ -7,7 +7,8 @@
 #   MODE=replay (default): runs it against the committed fixture (tools/qa/navy_cmd_xplat.json; FIXTURE overrides):
 #     every 30 turns host and client hashes must match each other AND the fixture's (recorded on Linux).
 #   MODE=record: runs it with --out=xplat_out/navy_cmd_xplat.json (no fixture compare); copy that file to
-#     tools/qa/navy_cmd_xplat.json to commit.
+#     tools/qa/navy_cmd_xplat.json to commit. Recorded 2026-12-16 on Linux (cloudtest run 49973779552, sim of 903203cd:
+#     90 hashes, 2700 turns; script errors 0, host = client at every checkpoint).
 # Logs xplat_out/navy_<os>.log; prints the NAVYX lines, "script errors: N" and ONE verdict line:
 #   NAVY XPLAT ok os=<os> checked=N diff=0 fixture=<match|none> end=<hash> ...
 #   NAVY XPLAT FAIL os=<os> <reasons>
