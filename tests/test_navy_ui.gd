@@ -251,3 +251,24 @@ func scene_test_navy_ui_return_and_refusal(t) -> void:
 	P.refresh()
 	t.check(String(P.status()[0]) == nv.refusal, "the panel shows the sim's refusal")
 	_free_rig(r)
+
+# --- navy-n6 step 6: the ARMY map panel shortens a long squad name readably -----------------------------------------
+
+func test_navy_ui_panel_name_fit(t) -> void:
+	var Panel = preload("res://ui/army_map_panel.gd")
+	var w6 := func(s: String) -> float: return 6.0 * s.length()
+	var cases := [["Landing Craft", 55.0, "Landing."], ["Landing Craft", 66.0, "Landing Cr."], ["Landing Craft", 78.0, "Landing Craft"],
+		["Destroyer", 55.0, "Destroyer"], ["Patrol Boat", 55.0, "Patrol."], ["Patrol Boat", 60.0, "Patrol Bo."], ["Rifleman", 12.0, "R."]]
+	for c in cases:
+		var got: String = Panel.fit_name(c[0], c[1], w6)
+		t.check(got == c[2], "fit_name(%s, %d) = %s (want %s)" % [c[0], c[1], got, c[2]])
+		t.check(not got.contains(" ."), "no space before the dot: %s" % got)
+	# the real font at 1x and 2x: "Landing Craft" never becomes "Landing ." and always fits its column
+	var PixelFont = preload("res://ui/theme/pixel_font.gd")
+	var f: Font = PixelFont.get_font_outlined()
+	for k in [1, 2]:
+		var fs: int = PixelFont.size_for(k)
+		var wf := func(s: String) -> float: return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var got: String = Panel.fit_name("Landing Craft", (72 - 14 - 3) * k, wf)
+		t.check(got.begins_with("Landing") and not got.contains(" .") and float(wf.call(got)) <= (72 - 14 - 3) * k,
+			"x%d: Landing Craft -> %s" % [k, got])
