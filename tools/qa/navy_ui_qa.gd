@@ -498,7 +498,7 @@ func case_return_planned() -> void:
 	var at: Vector2i = nav.base.at
 	var pv: Array = nav.route.duplicate()
 	var p0: Vector2i = pv[0] if not pv.is_empty() else Vector2i(-1, -1)
-	var straight := WaterRoute.validate(s.army.los.world, [p0, at], true, WaterRoute.SHIP_RANGE)
+	var straight: int = WaterRoute.validate(s.army.los.world, [p0, at], true, WaterRoute.SHIP_RANGE)
 	row("INFO", "return-plan", "straight leg home / planned way", "straight code=%d route=%s" % [straight, pv])
 	ok("return-plan", "the straight leg home crosses land", straight != WaterRoute.R_NONE, "code=%d" % straight)
 	ok("return-plan", "no-click preview = a planned water way, green, Send open", nav.planned and nav.code == WaterRoute.R_NONE
