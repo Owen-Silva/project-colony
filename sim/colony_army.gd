@@ -189,6 +189,8 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		elif not port.is_empty():      # navy-n5: launched on the port's water (crews walk aboard; no land spawn)
 			var at: Vector2i = port.at
 			u = army.spawn(unit, fac, at.x * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2, s)
+			if B.is_air_cls(ci):
+				army.base[u] = int(port.pid)   # navy-n3: its home airport (air.gd lands, refuels and returns here)
 		else:
 			u = army.spawn(unit, fac, int(a.x), int(a.y), s)
 		var kr := take_kit(arms, kit)
@@ -220,7 +222,7 @@ static func _port_site(c, army, b: Dictionary, air: bool = false) -> Dictionary:
 		at = Ships.find_water(army.los, berth.x, berth.y, 8)
 	elif army == null:
 		at = berth
-	return {"ob": ob, "at": at, "fuel": 0}
+	return {"ob": ob, "at": at, "fuel": 0, "pid": pid}
 
 ## navy-n5 (no transport registry yet: tests, a port not registered): transport._claim_of's rule. Any footprint tile
 ## in the home square = a home port (0); else the first footprint tile (row order) inside an own claim names it.

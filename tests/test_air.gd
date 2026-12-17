@@ -2,6 +2,7 @@ extends RefCounted
 ## Navy N3: the air force sim core (briefs/navy-n3.md). Pure sim tests, no nodes.
 ## 1 recruit: a plane trains at a finished own airport (parked on the runway's far end) and is refused at a dock, at
 ##   an unfinished airport, and at no building, with navy-n5's E_PORT texts.
+## 2 the base column: set at recruit, hashed only on rows with one, saved; an old save loads 0.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -106,3 +107,39 @@ func test_air_recruit_at_airport(t) -> void:
 	e2 = rec(s, int(d[6]), "bomber")
 	t.check(e2 == "", "a bomber at the claim airport once its store holds FUEL: '%s'" % e2)
 	t.check(rows_of(s, "bomber").size() == 1, "one bomber")
+
+# --- 2 the base column --------------------------------------------------------------------------------------------
+
+func test_air_base_column(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var s = d[0]
+	var a = s.army
+	t.check(a.FIELDS[a.FIELDS.size() - 1] == "base" and a.FIELDS_NEW.has("base"), "base is the last, optional column")
+	var h: Vector2i = d[2]
+	var foot: int = a.spawn("rifleman", AD.player_faction(0), (h.x + 3) * AD.SUB, (h.y + 3) * AD.SUB, a.squads.create(AD.player_faction(0)))
+	t.check(foot >= 0 and int(a.base[foot]) == 0, "a foot row's base is 0")
+	t.check(not a.rows_canonical().has(-4010), "no base tail while no row has a base")
+	t.check(rec(s, int(d[5]), "scout_plane") == "", "a scout plane at the home airport")
+	var u: int = rows_of(s, "scout_plane")[0]
+	t.check(int(a.base[u]) == int(d[3]), "its base = the home airport's port id (%d vs %d)" % [int(a.base[u]), int(d[3])])
+	var cn2: PackedInt32Array = a.rows_canonical()
+	var at := -1
+	for i in cn2.size():
+		if cn2[i] == -4010:
+			at = i
+	t.check(at >= 0 and cn2[at + 1] == 1 and cn2[at + 2] == u and cn2[at + 3] == int(d[3]), "the base tail holds the plane")
+	# save / load: the column round-trips; an old save (no "base" column) loads as 0
+	var dd: Dictionary = a.rows_to_dict()
+	var b2 = load("res://sim/army/units.gd").new()
+	b2.rows_from_dict(dd)
+	t.check(int(b2.base[u]) == int(d[3]), "base saved and loaded")
+	var old := dd.duplicate(true)
+	var fi: int = (old.f as Array).find("base")
+	old.f = (old.f as Array).slice(0, fi)
+	for r in old.rows:
+		(r as Array).remove_at(fi + 1)
+	var b3 = load("res://sim/army/units.gd").new()
+	b3.rows_from_dict(old)
+	t.check(int(b3.base[u]) == 0 and int(b3.fuelmax[u]) == int(a.fuelmax[u]), "an old save loads base 0, the rest intact")
