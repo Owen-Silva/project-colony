@@ -7,7 +7,10 @@ extends SceneTree
 ## Each phase warms WARM ticks, then times MEASURE ticks of Army.tick. The sail - hold delta is the cost of following
 ## the polylines (cap CAP ms/tick). Path searches are counted through Vehicles._gen (bumped once per A* search):
 ## a route ship never searches, so the sail phase must show 0 searches, an empty search queue and no cached paths.
-##   godot --headless --path . -s tools/qa/ship_bench.gd -- [--reps=5] [--measure=600]
+##   godot --headless --path . -s tools/qa/ship_bench.gd -- [--reps=5] [--measure=600] [--cap=0.05] [--tag=lane1]
+## navy-n6: the absolute cap failed the cloud runner for base too, so the gate is now relative (tools/cloud_ship_bench.sh
+## runs this tree and BASE in ABBA order and wants the lane's delta within 3% of base's); --cap=0 turns the absolute
+## cap off (VERDICT ok unless SEARCH); --tag prefixes the verdict line ("SHIPBENCH <tag> hold=..").
 ## Prints "SHIPBENCH rep=.." lines and ONE verdict line:
 ##   SHIPBENCH hold=<ms> sail=<ms> delta_ms_tick=<ms> worst_sail=<ms> cap=0.05 searches=0 queue_max=0 paths=0
 ##     moved=<tiles> VERDICT ok|OVER|SEARCH
@@ -82,6 +85,8 @@ func _initialize() -> void:
 		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	var reps := int(args.get("reps", "5"))
 	var measure := int(args.get("measure", "600"))
+	var cap := float(args.get("cap", str(CAP)))
+	var tag: String = (str(args["tag"]) + " ") if args.has("tag") else ""
 	var hold: Array = []
 	var sail: Array = []
 	var deltas: Array = []
@@ -115,8 +120,8 @@ func _initialize() -> void:
 	var verdict := "ok"
 	if searches > 0 or qmax > 0 or paths > 0 or refused > 0:
 		verdict = "SEARCH"
-	elif d > CAP:
+	elif cap > 0.0 and d > cap:
 		verdict = "OVER"
-	print("SHIPBENCH hold=%.4f sail=%.4f delta_ms_tick=%.4f worst_sail=%.3f cap=%.2f searches=%d queue_max=%d paths=%d refused=%d moved=%d VERDICT %s"
-		% [_median(hold), _median(sail), d, worst, CAP, searches, qmax, paths, refused, moved, verdict])
+	print("SHIPBENCH %shold=%.4f sail=%.4f delta_ms_tick=%.4f worst_sail=%.3f cap=%.2f searches=%d queue_max=%d paths=%d refused=%d moved=%d VERDICT %s"
+		% [tag, _median(hold), _median(sail), d, worst, cap, searches, qmax, paths, refused, moved, verdict])
 	quit()

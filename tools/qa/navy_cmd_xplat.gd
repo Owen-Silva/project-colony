@@ -10,7 +10,8 @@ extends SceneTree
 ##   recruit a patrol boat at dock A; UNLOAD_AT: the craft sails down the claim river and west along the channel and
 ##   beaches on the south bank (the riflemen step ashore); SHIP_ORDER: the boat sails down the home river and east
 ##   along the channel, out past COLONY_RADIUS (away: no refuel); AIR_ORDER (reserved: refused on every machine);
-##   RETURN_TO_BASE once the boat is there: to the nearest own dock (Army.navy_base: outpost dock C), topped to full there.
+##   RETURN_TO_BASE once the boat is there: to the nearest own dock (Army.navy_base: outpost dock C), where it refuels
+##   from that outpost's store only (navy-n5b; it holds no FUEL here, so the boat keeps what it had: not topped to full).
 ##   The host sends a SHIP_ORDER for the client's craft squad (another player's squad: dropped unheard everywhere).
 ## Every EVERY turns both machines' Lockstep.state_hash must match (and the fixture's, recorded on Linux); the
 ## Lockstep's own checkpoints (HASH_EVERY) must raise no desync.
