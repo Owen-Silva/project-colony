@@ -24,6 +24,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const Industry = preload("res://sim/industry.gd")
 const Walls = preload("res://sim/army/walls.gd")
+const Outposts = preload("res://sim/outposts.gd")            # navy-n8: a claim port's outpost (its store feeds the ship)
 const ART = preload("res://game/art/army_art.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
 const Marks = preload("res://ui/arms_marks.gd")
@@ -78,6 +79,10 @@ var _small: Array = []               # buttons drawn compact (static ones)
 var _styles := {}                    # compact styleboxes at the current scale
 var _selected := PackedInt32Array()  # squad ids main has selected
 var _bar := -1                       # chosen barracks id (-1 = first)
+var _port := -1                      # navy-n8: chosen dock / harbour building id for a ship class (-1 = first)
+var _rec_snap: Array = []            # navy-n8: sim.events when Recruit was pressed (finds the sim's refusal after it)
+var _rec_why := ""                   # navy-n8: the sim's last "Can't recruit: ..." event for my press ("" = none)
+var _rec_pressed := false            # navy-n8: Recruit pressed, watching sim.events for its refusal
 var _cls := 0                        # B.CLASSES index
 var _n := 1                          # recruits per click
 var _confirm := -1                   # squad id waiting for a discharge confirm
@@ -253,6 +258,10 @@ func _refresh(force: bool) -> void:
 	if not _open or sim == null:
 		return
 	refreshes += 1
+	if _rec_pressed:
+		var why := recruit_refusal()
+		if why != "":
+			_rec_why = why
 	_sync_tabs()
 	var sig := _signature()
 	if not force and sig == _sig:
@@ -346,6 +355,10 @@ func _signature() -> int:
 			h = _mix(h, CA.labour(c))
 			h = _mix(h, CA.population(c))
 			h = _mix(h, _open_mask(c))
+			h = _mix(h, _port)                     # navy-n8: the port picker, its fuel and the sim's refusal
+			for pt in ports():
+				h = _mix(h, int(pt.bid) * 31 + int(pt.fuel))
+			h = _mix(h, _rec_why.hash())
 			if c.mil != null:
 				for u in c.mil.sol:
 					h = _mix(h, u * 1009 + CA.train_permille(c, u, t) / 10)
@@ -464,6 +477,7 @@ func _build_recruit() -> void:
 	var c = _colony()
 	var pending: Array = []
 	var bars := _barracks(pending)
+	var pts := ports()
 	if bars.is_empty():
 		_head(body, "Build a Barracks")
 		if pending.is_empty():
@@ -476,8 +490,10 @@ func _build_recruit() -> void:
 		var pb := _small_button(row, "Place Barracks", Vector2.ZERO)
 		pb.name = "PlaceBarracks"
 		pb.pressed.connect(_on_place.bind(B.KIND))
-		return
-	if not bars.has(_bar):
+		if pts.is_empty():
+			return
+		_bar = -1                                  # navy-n8: ships train at a port, no barracks needed
+	elif not bars.has(_bar):
 		_bar = int(bars[0])
 	if bars.size() > 1:
 		var br := _hbox(body)
@@ -493,10 +509,14 @@ func _build_recruit() -> void:
 	_cls = clampi(_cls, 0, B.CLASSES.size() - 1)
 	var era_now := Tech.era_of(c)
 	var ar = CA.arms_of(c)
-	if cls_state(_cls, era_now, _kit_in(ar, _cls)) != CLS_OPEN:
-		_cls = 0                                   # militia: no kit, always open
+	var cls_bad := not ship_open(_cls, pts) if B.is_port_cls(_cls) \
+		else (bars.is_empty() or cls_state(_cls, era_now, _kit_in(ar, _cls)) != CLS_OPEN)
+	if cls_bad:                                    # navy-n8: a ship class stays picked while a port stands
+		_cls = 0 if not bars.is_empty() else _first_ship(pts)   # militia: no kit, always open
 	var cg := ButtonGroup.new()
 	for era in ERA_TITLES.size():
+		if bars.is_empty():
+			break                                  # navy-n8: no barracks: only the Ships section
 		var cr: HFlowContainer = null
 		for i in B.CLASSES.size():
 			if B.era_of_cls(i) != era or B.is_depot_cls(i):
@@ -514,7 +534,7 @@ func _build_recruit() -> void:
 			_cls_button(cr, cg, i, st)
 	var vr: HFlowContainer = null
 	for i in B.CLASSES.size():
-		if B.is_depot_cls(i):
+		if B.is_depot_cls(i) and not B.is_port_cls(i) and not bars.is_empty():   # navy-n8: ships / planes are not vehicles
 			var st := cls_state(i, era_now, _kit_in(ar, i))
 			if st == CLS_HIDDEN:
 				continue
@@ -525,6 +545,7 @@ func _build_recruit() -> void:
 				GameTheme.set_sep(vr, 2)
 				body.add_child(vr)
 			_cls_button(vr, cg, i, st)
+	_build_ships(cg, pts)
 	var kt := _kit_text(_cls)
 	if kt != "":
 		var kl := _wrap(body, kt, DIM)
@@ -545,10 +566,17 @@ func _build_recruit() -> void:
 	plus.pressed.connect(_on_n.bind(1))
 	var go := _small_button(nr, "Recruit", Vector2.ZERO)
 	go.name = "Recruit"
-	go.disabled = _n > room or (B.is_depot_cls(_cls) and _depot() < 0)
-	if B.is_depot_cls(_cls) and _depot() < 0:
+	var port_why := port_refusal(_cls, _port_row(pts), _n) if B.is_port_cls(_cls) else ""
+	go.disabled = _n > room or (B.is_depot_cls(_cls) and not B.is_port_cls(_cls) and _depot() < 0) or port_why != "" \
+		or (not B.is_port_cls(_cls) and _bar < 0)
+	if B.is_depot_cls(_cls) and not B.is_port_cls(_cls) and _depot() < 0:
 		go.tooltip_text = "Build a Vehicle depot first"
 	go.pressed.connect(_on_recruit)
+	if B.is_port_cls(_cls):
+		_build_port_fuel(pts, port_why)
+	if _rec_why != "":
+		var rw := _wrap(body, _rec_why, WARN)
+		rw.name = "RecruitRefusal"
 	var heads := _n * B.crew_of_cls(_cls)
 	var tk := _wrap(body, "Recruiting takes %d colonist%s off their jobs." % [heads, "" if heads == 1 else "s"])
 	tk.name = "TakesText"
@@ -655,6 +683,7 @@ func _on_bar(id: int) -> void:
 
 func _on_cls(i: int) -> void:
 	_cls = i
+	_rec_why = ""
 	_refresh(true)
 
 func _on_n(d: int) -> void:
@@ -662,12 +691,169 @@ func _on_n(d: int) -> void:
 	_refresh(true)
 
 func _on_recruit() -> void:
-	if _bar < 0 or sim == null:
+	if sim == null:
 		return
-	var at := _depot() if B.is_depot_cls(_cls) else _bar
+	var at := _bar
+	if B.is_port_cls(_cls):
+		var pr := _port_row(ports())
+		at = int(pr.bid) if not pr.is_empty() else -1
+	elif B.is_depot_cls(_cls):
+		at = _depot()
 	if at < 0:
 		return
+	_rec_snap = (sim.events as Array).duplicate()
+	_rec_why = ""
+	_rec_pressed = true
 	command.emit(Commands.recruit(sim.tick, at, String(B.CLASSES[_cls].id), _n))
+
+# --- navy-n8: warships at a dock / harbour (home or outpost claim) -------------------------------------------------
+
+## My finished docks and harbours (home and outposts), building order: [{bid, kind, name, ob, fuel}]. name = the
+## transport registry's port name ("Dock 1", "Harbour 2", the Boat lines window's names) plus where it stands ("home"
+## or "outpost N", N = the outpost's place in Outposts.claims_of); fuel = FUEL goods it can hand out now
+## (CA._port_fuel: the outpost's store, or the colony's free stock), the same number the sim's recruit checks.
+func ports() -> Array:
+	var out: Array = []
+	if sim == null:
+		return out
+	var c = _colony()
+	if c == null:
+		return out
+	var tr = sim.get("transport")
+	var claims: Array = Outposts.claims_of(c) if "buildings" in c else []
+	var counts := {}
+	for bd in c.buildings:
+		var kind := String(bd.get("kind", ""))
+		if kind != "dock" and kind != "harbour":
+			continue
+		counts[kind] = int(counts.get(kind, 0)) + 1
+		if not bool(bd.get("done", false)):
+			continue
+		var ob := 0
+		var nm := ""
+		var pid: int = tr.port_of_building(int(bd.id)) if tr != null else 0
+		if pid != 0:
+			ob = int(tr.ports[pid].get("ob", 0))
+			nm = String(tr.port_name(pid))
+		else:
+			ob = CA._claim_ob(c, bd)
+		if nm == "":
+			nm = "%s %d" % [kind.capitalize(), int(counts[kind])]
+		var where := "home"
+		if ob > 0:
+			where = "outpost"
+			for i in claims.size():
+				if int(claims[i].bid) == ob:
+					where = "outpost %d" % (i + 1)
+		out.append({"bid": int(bd.id), "kind": kind, "name": "%s (%s)" % [nm, where], "ob": ob,
+			"fuel": CA._port_fuel(c, ob)})
+	return out
+
+## The chosen port row ({} = none); an unknown _port falls back to the first port.
+func _port_row(pts: Array) -> Dictionary:
+	for pt in pts:
+		if int(pt.bid) == _port:
+			return pt
+	return pts[0] if not pts.is_empty() else {}
+
+## A ship class is shown (and pickable) when I have a finished dock or harbour; planes never (B.AIR_RECRUIT).
+static func ship_open(ci: int, pts: Array) -> bool:
+	return B.is_port_cls(ci) and B.is_ship_cls(ci) and not B.is_air_cls(ci) and not pts.is_empty()
+
+func _first_ship(pts: Array) -> int:
+	for i in B.CLASSES.size():
+		if ship_open(i, pts) and _locked(String(B.CLASSES[i].get("tech", ""))) == "":
+			return i
+	return 0
+
+## FUEL goods n ships of class ci take from their port's store (barracks.gd fuel_goods_of_cls, the sim's sum).
+static func ship_fuel(ci: int, n: int) -> int:
+	return n * B.fuel_goods_of_cls(ci, Supply.FUEL_PER_GOOD)
+
+## Why the sim would refuse n of port class ci at port row pt, in the sim's own words ("" = it would go): the
+## building rule (B.depot_refusal: "that is not a harbour of yours") then the fuel (B.E_FUEL), in recruit's order.
+static func port_refusal(ci: int, pt: Dictionary, n: int) -> String:
+	if pt.is_empty():
+		return B.E_PORT % " or ".join(PackedStringArray(B.depot_kinds(ci)))
+	var e := B.depot_refusal(ci, {"kind": String(pt.kind), "done": true})
+	if e != "":
+		return e
+	var need := ship_fuel(ci, n)
+	if int(pt.fuel) < need:
+		return B.E_FUEL % [need, int(pt.fuel)]
+	return ""
+
+## The Ships section: patrol boat, landing craft, destroyer (never a plane), once a dock or harbour is finished.
+func _build_ships(cg: ButtonGroup, pts: Array) -> void:
+	if pts.is_empty():
+		return
+	var sr: HFlowContainer = null
+	for i in B.CLASSES.size():
+		if not ship_open(i, pts):
+			continue
+		if sr == null:
+			_head(body, "Ships (built at a Dock or Harbour)")
+			sr = HFlowContainer.new()
+			sr.name = "Ships"
+			GameTheme.set_sep(sr, 2)
+			body.add_child(sr)
+		_cls_button(sr, cg, i, CLS_OPEN)
+
+## The port picker and what the ships take from that port's store (shown while a ship class is picked).
+func _build_port_fuel(pts: Array, why: String) -> void:
+	var pr := _port_row(pts)
+	if not pr.is_empty():
+		_port = int(pr.bid)
+	var row := HFlowContainer.new()
+	row.name = "Ports"
+	GameTheme.set_sep(row, 2)
+	body.add_child(row)
+	_label(row, "Port:", HEADING)
+	var g := ButtonGroup.new()
+	for pt in pts:
+		var b := _small_button(row, String(pt.name), Vector2.ZERO)
+		b.name = "Port_%d" % int(pt.bid)
+		b.toggle_mode = true
+		b.button_group = g
+		b.set_pressed_no_signal(int(pt.bid) == _port)
+		b.tooltip_text = "%d fuel in this port's store" % int(pt.fuel)
+		b.pressed.connect(_on_port.bind(int(pt.bid)))
+	if pr.is_empty():
+		return
+	var need := ship_fuel(_cls, _n)
+	var fl := _wrap(body, "Fuel: takes %d from %s's store (%d there)." % [need, String(pr.name).get_slice(" (", 0),
+		int(pr.fuel)], DIM if why == "" else WARN)
+	fl.name = "PortFuel"
+	if why != "":
+		var wl := _wrap(body, why, WARN)
+		wl.name = "PortWhy"
+
+func _on_port(bid: int) -> void:
+	_port = bid
+	_rec_why = ""
+	_refresh(true)
+
+## The sim's refusal for my last Recruit press: the newest "Can't recruit: ..." event to me (or everyone) posted
+## after it (sim.gd "recruit": event("Can't recruit: %s." % e, _acting)). "" = none yet. sim.events drops its oldest
+## entries (max 20), so the press-time copy is lined up by its longest tail that starts the list now.
+func recruit_refusal() -> String:
+	if sim == null or not _rec_pressed:
+		return ""
+	var ev: Array = sim.events
+	var to = sim.get("event_to")
+	var n := _rec_snap.size()
+	var from := ev.size()
+	for d in n + 1:
+		var k := n - d
+		if k <= ev.size() and _rec_snap.slice(d) == ev.slice(0, k):
+			from = k
+			break
+	for i in range(ev.size() - 1, from - 1, -1):
+		var m := String(ev[i])
+		var tgt := int(to[i]) if to is Array and i < (to as Array).size() else -1
+		if m.begins_with("Can't recruit: ") and (tgt == -1 or tgt == me):
+			return m
+	return ""
 
 func _on_place(kind: String) -> void:
 	place.emit(kind)
