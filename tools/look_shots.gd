@@ -98,6 +98,8 @@ func _run() -> void:
 			var b = Bench.new()                # never added to the tree: only its stage 3 block recipe runs
 			b.main = main
 			b._s3_setup(s)
+			s.step()                           # run its queued road + /tp now, so the camera spot below wins
+			s.events.clear()                   # and no "Teleported" cheat toast in the shot
 			at = b._s3_base + Vector2i(3, 2)       # between smelter (0,0) and generator (4,0): the furnace in frame at every size
 			b.free()
 		elif view == "map":

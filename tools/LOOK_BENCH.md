@@ -22,11 +22,11 @@ Lines:
 - `LOOKBENCH SPREAD <scen> <metric> base=min..max lane=min..max` is the run-to-run noise on each side.
 - `LOOK BENCH GATE OK` or `LOOK BENCH GATE BAD <scen:metric ...>`.
 
-**The 3% rule:** `fps_avg` and `low1_fps` pct must be >= -3.00 in every scenario. The lane may be faster.
+**The 3% rule:** `fps_avg` pct must be >= -3.00 in every scenario; `low1_fps` too, unless the lane mean is still inside
+the base runs (A/A low1 noise reached 11%): then a `LOOKBENCH NOISY` line, not BAD. The lane may be faster.
 - `worst_ms`, `art_build_ms` and `art_atlas_bytes` are reported, not gated. Explain big jumps anyway.
 - Missing numbers (a crash or hang) are BAD, and so are more engine or script errors in the lane than in base.
-- Numbers are software GL on a shared runner, so read only the base-vs-lane pct from one run, never absolute FPS.
-- The A/A noise band is in the lane look-lk8 stop file. A DELTA inside that band is noise.
+- Software GL on a shared runner: read only base-vs-lane pct, never absolute FPS. A/A noise: fps_avg 0.9%, low1 11%.
 - Graphics settings (Owen 12-11): add one only if the look change lowers FPS and makes the game harder to run.
 
 ## 2. Shots (base vs lane, pixel diff)
