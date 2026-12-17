@@ -148,7 +148,7 @@ func _short_setup(full: bool) -> void:
 		return
 	if _kind == "":
 		for id in dk.rows:
-			var cost: Array = Defs.bdef(id).cost
+			var cost: Array = Defs.bdef(id).get("cost", [])
 			if stone < cost.size() and int(cost[stone]) > 0 and not dk.is_locked(id) and (dk.rows[id] as Control).visible:
 				_kind = String(id)
 				if _kind == "barracks":
