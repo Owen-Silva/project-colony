@@ -43,6 +43,7 @@ func _initialize() -> void:
 	_q.append([0.5, func(): _days(2.0)])                # firms form on the handed-over buildings
 	_q.append([0.1, func(): _select_firm()])
 	_q.append([1.0, func(): _shot("fsrc_3b_firm_panel"); main.deselect()])
+	_q.append([1.5, func(): _shot("fsrc_ui_goals")])   # merged fs-fix-ui goal cards (first steps after the charter)
 	_q.append([0.3, func(): main.press_menu(main.menus.slot_of("build"))])
 	_q.append([1.0, func(): _short_setup(true)])
 	_q.append([0.8, func(): _hover()])
@@ -50,6 +51,9 @@ func _initialize() -> void:
 	_q.append([0.2, func(): _short_setup(false)])
 	_q.append([0.8, func(): _hover()])
 	_q.append([1.5, func(): _tip_log("room"); _tip_shot("fsrc_3a_tip_room")])
+	_q.append([0.2, func(): main.mouse_override = Vector2(-4000, -4000); main.press_menu(main.menus.slot_of("build"))])
+	_q.append([0.5, func(): _ko()])
+	_q.append([1.5, func(): _shot("fsrc_ui_ko_chill")])   # merged fs-fix-ui KO countdown above the Health + Pack bars
 	_q.append([0.3, func(): print("FSRC SHOTS total %d" % _shots); print("FSRC DONE")])
 
 func _process(d: float) -> bool:
@@ -86,6 +90,14 @@ func _land() -> void:
 		HostColony.jobs_after_load(s, true)
 	s.paused = true   # QA: the clock moves only through _days
 	print("FSRC %s land err='%s' citizens %s buildings %d" % [tag, err, UiApi.on(s), s.colony.buildings.size()])
+
+## A knock-out by day on Chill through the sim's own hurt_hero (the drowning cause the play runs hit by the river).
+func _ko() -> void:
+	var s = main.sim
+	s.hurt_hero(int(s.hero_hp) + 1, "drowning")
+	for i in 3:
+		s.step()
+	print("FSRC %s ko hero_down %d hp %d" % [tag, int(s.hero_down), int(s.hero_hp)])
 
 func _days(f: float) -> void:
 	for i in int(Defs.DAY_TICKS * f):
