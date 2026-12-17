@@ -1398,7 +1398,17 @@ func _research(id: String, queue: bool) -> bool:
 				await qa.frames(2)
 			diag = "scroll h %d/%d v %d/%d view %s card %s" % [scc.scroll_horizontal, int(scc.get_h_scroll_bar().max_value),
 				scc.scroll_vertical, int(scc.get_v_scroll_bar().max_value), scc.get_global_rect(), card.get_global_rect()]
-		await qa.point(QALib.center_of(card))
+		# Play gate 6d24ae31: the scroll branch never ran for the column 5+ cards (their rect sat inside the scroll's rect)
+		# and the click still missed, so the screen-space spot is logged too: card centre, window, scroll view, bar.
+		var at := QALib.center_of(card)
+		var win: Rect2 = (main as Node).get_viewport().get_visible_rect()
+		if sc is ScrollContainer:
+			var scv := sc as ScrollContainer
+			diag += " at %s win %s view %s h %d/%d" % [at, win.size, QALib.rect_of(scv), scv.scroll_horizontal,
+				int(scv.get_h_scroll_bar().max_value)]
+		if not win.has_point(at):
+			diag += " OFF-WINDOW"
+		await qa.point(at)
 		var hov: Control = (main as Node).get_viewport().gui_get_hovered_control()
 		if hov == null:
 			diag += " hovered none"
