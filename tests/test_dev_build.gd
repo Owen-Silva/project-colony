@@ -83,7 +83,7 @@ func test_dev_build_mp_who_updates(t) -> void:
 	t.check(DevBuild.channel_mismatch_text("v0.2.2", "0.2.3").contains("You need to update"), "a leading v still parses")
 	t.check(DevBuild.channel_mismatch_text("0.2.3", "0.2.3").ends_with("Update the game first."), "same version (protocol differs): neutral words")
 	t.check(DevBuild.channel_mismatch_text("0.2.x", "0.2.3").ends_with("Update the game first."), "unreadable: neutral words")
-	t.check(Session.PROTO == 6, "protocol number unchanged")
+	t.check(Session.PROTO == 7, "protocol number: 7 since navy-n5 (the navy commands)")
 	t.check(Session.close_why(4001, older, false, false) == older, "close frame: the new line is shown as is")
 
 func test_dev_build_updater_parse(t) -> void:
