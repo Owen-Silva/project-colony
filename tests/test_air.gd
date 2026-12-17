@@ -27,6 +27,9 @@ extends RefCounted
 ##   line; grounded under WAVER it is refused a sortie (base / home still fly); mended, it flies again.
 ## 14 navy-n10: "patrol" (an air op now, == CommandsArmy.AIR_OPS): out to the point, back over the home field without
 ##   landing, out again; bingo fuel ends the beat and it lands.
+## 15 navy-n10: an air_transport re-basing takes the own foot squads standing within PORT_R of its berth (carry 8,
+##   whole squads only, lowest squad id first), flies them over (off the map, following it), sets them down on landing;
+##   shot down / crashed over open sea they are lost (army._ssink_riders).
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -807,3 +810,100 @@ func test_air_patrol(t) -> void:
 	k = steps_until(s, 120 * AD.TPS, func(): return int(a.vwp[u]) == 0)
 	t.check(k >= 0 and not a._aloft(u) and a.state[u] != AD.St.FREE, "bingo ends the beat: it lands (%d ticks)" % k)
 	t.check(Air._tile(a, u) == berth, "on its berth")
+
+## Own foot squad of n riflemen at tile b + off (spread over the 3x3 round it). Returns [sq, rows].
+static func men_at(a, fac: int, b: Vector2i, n: int) -> Array:
+	var sq: int = a.squads.create(fac)
+	var rows := PackedInt32Array()
+	for i in n:
+		var tx := b.x + (i % 3) - 1
+		var ty := b.y + (i / 3) % 3 - 1
+		rows.append(a.spawn("rifleman", fac, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq))
+	return [sq, rows]
+
+static func all_riding(a, rows: PackedInt32Array, c: int) -> bool:
+	for v in rows:
+		if int(a.ships.riding.get(v, -1)) != c:
+			return false
+	return true
+
+static func none_riding(a, rows: PackedInt32Array) -> bool:
+	for v in rows:
+		if a.ships.riding.has(v):
+			return false
+	return true
+
+func test_air_carry(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d, "air_transport")
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var sq: int = p[3]
+	var berth: Vector2i = p[4]
+	var fac: int = a.faction[u]
+	var far: Vector2i = s.transport.port(int(d[4])).berth
+	t.check(int(AD.UNITS[a.kind[u]].get("carry", 0)) == 8, "an air transport carries 8")
+	var A := men_at(a, fac, berth, 3)                              # fits: 3
+	var Bg := men_at(a, fac, berth + Vector2i(1, 0), 6)            # 3 + 6 > 8: left behind whole
+	var C := men_at(a, fac, berth + Vector2i(0, 1), 2)             # fits: 5
+	var D := men_at(a, fac, berth + Vector2i(10, 0), 1)            # beyond PORT_R
+	var E := men_at(a, fac, berth, 1)                              # E: one near, one far: not whole
+	var e2: int = a.spawn("rifleman", fac, (berth.x + 12) * AD.SUB + AD.SUB / 2, berth.y * AD.SUB + AD.SUB / 2, int(E[0]))
+	s.step()
+	t.check(fly(s, sq, "base", far.x, far.y) == "", "the transport re-bases to the claim airport")
+	t.check(all_riding(a, A[1], u) and all_riding(a, C[1], u), "squads A and C aboard (lowest id first, whole)")
+	t.check(none_riding(a, Bg[1]) and none_riding(a, D[1]) and none_riding(a, E[1]) and not a.ships.riding.has(e2), "B (too big), D (too far), E (not whole) stay")
+	t.check((a.ships.cargo.get(u, PackedInt32Array()) as PackedInt32Array).size() == 5, "5 aboard")
+	for i in 3 * AD.TPS:
+		s.step()
+	var v0: int = A[1][0]
+	t.check(int(a.tk[v0]) == int(a.tk[u]) and a.tk[u] != Defs.tkey(berth.x, berth.y), "riders go where it goes")
+	var k := steps_until(s, 90 * AD.TPS, func(): return int(a.vwp[u]) == 0)
+	t.check(k >= 0 and Air._tile(a, u) == far, "landed at the claim airport (%d ticks)" % k)
+	t.check(none_riding(a, A[1]) and none_riding(a, C[1]) and not a.ships.cargo.has(u), "unloaded on landing")
+	var near := true
+	var both: PackedInt32Array = A[1]
+	both = both.duplicate()
+	both.append_array(C[1])
+	for v in both:
+		var tv := Vector2i(int(a.x[v]) >> 8, int(a.y[v]) >> 8)
+		near = near and a.is_live(v) and absi(Defs.wrap_dx(tv.x, far.x)) <= 1 and absi(tv.y - far.y) <= 1 and a.state[v] != AD.St.GARRISON
+	t.check(near, "set down on the berth and round it, on the map")
+	# crash over open sea: fly them home again, put it over water far from land, tank dry
+	a.fuel[u] = a.fuelmax[u]
+	t.check(fly(s, sq, "base", berth.x, berth.y) == "", "back home with them")
+	var aboard: PackedInt32Array = a.ships.cargo.get(u, PackedInt32Array())
+	t.check(aboard.size() == 5, "the same 5 board again (%d)" % aboard.size())
+	var sea := Vector2i(-1, -1)
+	for r in range(3, 120):
+		for dx in [-r, r]:
+			var wx := posmod(berth.x + dx, Defs.WORLD_W)
+			if a.los.tile(wx, berth.y) == T.WATER and Ships.dry_near(a.los, wx, berth.y, Ships.SINK_WADE_R, fac) < 0:
+				sea = Vector2i(wx, berth.y)
+				break
+		if sea.x >= 0:
+			break
+	if sea.x < 0:
+		t.check(false, "open sea near the arena")
+		return
+	var sx: int = sea.x * AD.SUB + AD.SUB / 2
+	var sy: int = sea.y * AD.SUB + AD.SUB / 2
+	a.x[u] = sx
+	a.y[u] = sy
+	a.gx[u] = sx
+	a.gy[u] = sy
+	a.spatial.move(u, sx, sy)
+	a.tk[u] = Defs.tkey(sea.x, sea.y)
+	a.cargo_follow(u)
+	a.fuel[u] = 1
+	k = steps_until(s, 10 * AD.TPS, func(): return not a.is_live(u))
+	t.check(k >= 0, "it crashes (%d ticks)" % k)
+	var lost := true
+	for v in aboard:
+		lost = lost and not a.is_live(v) and not a.ships.riding.has(v)
+	t.check(lost and not a.ships.cargo.has(u), "over open sea its riders are lost")

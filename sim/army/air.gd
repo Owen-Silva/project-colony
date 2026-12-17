@@ -200,6 +200,8 @@ static func order(a, sq: int, op: String, tx: int, ty: int) -> String:
 			a.base[u] = nb
 			if a.vwp[u] == 0 and _tile(a, u) == _own_airport(a, nb, pid).berth:
 				continue     # already parked there
+			if a.vwp[u] == 0:
+				_air_board(a, u)     # navy-n10 j: a transport leaving its field takes the troops waiting there
 			_take_off(a, u)
 			_turn_home(a, u)
 			continue
@@ -243,6 +245,36 @@ static func _land(a, u: int) -> void:
 	a.release_target(u)
 	a.mvt[u] = 0
 	a._occ_inc(a.tk[u], a.faction[u])
+	if a._ride and a.ships.cargo.has(u):
+		a._unload(u, a.tk[u], true)     # navy-n10 j: its riders step off onto the berth and the dry tiles round it
+
+## navy-n10 j: a parked carrying plane (an "air_transport": AD.UNITS "carry" 8) taking off on a re-base boards the
+## own foot squads standing within PORT_R of it: whole squads only (every man not down must be able to board: idle or
+## moving, on foot, near), lowest squad id first, while they fit its free places. army.board / boardable do the
+## boarding, the landing-craft way (off the map, riding, cargo); _land unloads (army._unload); a crash or a shoot-down
+## sets them down the sinking way (army._die -> _sdie -> _ssink_riders: ashore near dry land, else lost).
+static func _air_board(a, c: int) -> void:
+	var cap: int = int(AD.UNITS[a.kind[c]].get("carry", 0))
+	if cap <= 0 or a.ships == null:
+		return
+	cap -= (a.ships.cargo.get(c, PackedInt32Array()) as PackedInt32Array).size()
+	var sqs = a.squads
+	for sq in sqs.n:
+		if cap <= 0:
+			break
+		if not sqs.is_live(sq) or sqs.faction[sq] != a.faction[c]:
+			continue
+		var need := 0
+		var whole := true
+		for v in sqs.members[sq]:
+			if a.state[v] == AD.St.DOWNED or a.state[v] == AD.St.FREE:
+				continue
+			if not a.boardable(c, v, PORT_R):
+				whole = false
+				break
+			need += 1
+		if whole and need > 0 and need <= cap:
+			cap -= a.board(c, sq, PORT_R)
 
 # --- Tick ----------------------------------------------------------------------------------------------
 
@@ -448,6 +480,8 @@ static func _fly(a, u: int, tx: int, ty: int) -> bool:
 		a.tk[u] = k
 		a.elev[u] = a.los.elev(nx >> 8, ny >> 8)
 		a.conc[u] = 0
+		if a._ride:
+			a.cargo_follow(u)     # navy-n10 j: riders aboard go where it goes
 	a.face[u] = Los.dir8(dx, dy)
 	a.mvt[u] = a.mvt[u] + 1
 	return there

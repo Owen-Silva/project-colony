@@ -2503,26 +2503,24 @@ func _beach_water(t: Vector2i, from: Vector2i, first: bool = false) -> Vector2i:
 			best = Vector2i(nx, ny)
 	return best
 
-## Board squad `sq`'s foot soldiers (same faction, idle or moving, within Ships.BOARD_R tiles) onto landing craft
+## Board squad `sq`'s foot soldiers (same faction, idle or moving, within `r` tiles: Ships.BOARD_R) onto landing craft
 ## `c`, up to its "carry" free places, by ascending id. Returns how many boarded.
-func board(c: int, sq: int) -> int:
-	if c < 0 or c >= n or not is_live(c) or (flags[c] & AD.F_LANDING) == 0 or state[c] == AD.St.DOWNED:
+## navy-n10 j: also a carrying plane (air_transport, Mover.FLY with "carry"): air.gd boards its riders at takeoff
+## with r = Air.PORT_R (whole squads only, it checks with boardable first).
+func board(c: int, sq: int, r: int = Ships.BOARD_R) -> int:
+	if c < 0 or c >= n or not is_live(c) or state[c] == AD.St.DOWNED:
+		return 0
+	if (flags[c] & AD.F_LANDING) == 0 and (mover[c] != AD.Mover.FLY or int(AD.UNITS[kind[c]].get("carry", 0)) <= 0):
 		return 0
 	if sq < 0 or not squads.is_live(sq):
 		return 0
 	var held: PackedInt32Array = ships.cargo.get(c, PackedInt32Array())
 	var cap: int = int(AD.UNITS[kind[c]].get("carry", 0)) - held.size()
-	var ctx := x[c] >> 8
-	var cty := y[c] >> 8
 	var got := 0
 	for u in squads.members[sq]:
 		if cap <= 0:
 			break
-		if u == c or faction[u] != faction[c] or mover[u] != AD.Mover.FOOT or (flags[u] & AD.F_FIXED) != 0:
-			continue
-		if (state[u] != AD.St.IDLE and state[u] != AD.St.MOVE) or ships.riding.has(u):
-			continue
-		if absi(Defs.wrap_dx(x[u] >> 8, ctx)) > Ships.BOARD_R or absi((y[u] >> 8) - cty) > Ships.BOARD_R:
+		if not boardable(c, u, r):
 			continue
 		_clear_attackers(u)
 		release_target(u)
@@ -2542,6 +2540,27 @@ func board(c: int, sq: int) -> int:
 		_ride = true
 		_lists_dirty = true
 	return got
+
+## May row u board carrier c from where it stands: an own foot soldier (not fixed), idle or moving, not already
+## aboard, within r tiles (Chebyshev, x wraps) of c's tile. (board's test; air.gd counts whole squads with it.)
+func boardable(c: int, u: int, r: int) -> bool:
+	if u == c or faction[u] != faction[c] or mover[u] != AD.Mover.FOOT or (flags[u] & AD.F_FIXED) != 0:
+		return false
+	if (state[u] != AD.St.IDLE and state[u] != AD.St.MOVE) or ships.riding.has(u):
+		return false
+	return absi(Defs.wrap_dx(x[u] >> 8, x[c] >> 8)) <= r and absi((y[u] >> 8) - (y[c] >> 8)) <= r
+
+## navy-n10 j: carrier c's riders follow it to its tile (off the map: no hash cell, no occupancy). A landing craft
+## calls it on every tile it sails, a carrying plane (air.gd _fly) on every tile it flies.
+func cargo_follow(c: int) -> void:
+	if _ride and ships.cargo.has(c):
+		var cx := x[c]
+		var cy := y[c]
+		var ck := tk[c]
+		for v in ships.cargo[c]:
+			x[v] = cx
+			y[v] = cy
+			tk[v] = ck
 
 ## A new order for squad `sq` ends its ships' planned routes.
 func _sail_drop(sq: int) -> void:
@@ -2738,11 +2757,8 @@ func _senter(u: int, nx: int, ny: int) -> bool:
 		fuel[u] = maxi(0, fuel[u] - Vehicles.BURN_SHIP)
 	if beach:
 		_unload(u, nk, true)
-	elif _ride and ships.cargo.has(u):
-		for v in ships.cargo[u]:
-			x[v] = nx
-			y[v] = ny
-			tk[v] = nk
+	else:
+		cargo_follow(u)
 	return true
 
 ## Put craft c's riders back on the map at tile key k (land: also the dry, walkable 8-neighbours no enemy holds,
