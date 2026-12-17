@@ -15,6 +15,8 @@ extends RefCounted
 ##   turret, a plane's blow on a wall piece and on a hero land nothing.
 ## 7 navy-n10: an airport bases at most its berths (DT.PORT_BERTHS) of planes: recruit and "base" refused past them.
 ## 8 navy-n10: a recruit with army.sim unbound (no port id) is refused; no plane row ever has base 0.
+## 9 navy-n10: an auto squad per airport (the ship rule keyed by the home airport): an AIR_ORDER moves one airport's
+##   planes; a soldier squad is never joined.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -593,3 +595,26 @@ func test_air_unbound_recruit_refused(t) -> void:
 			n += 1
 			t.check(int(a.base[u]) != 0, "plane row %d has a base (%d)" % [u, int(a.base[u])])
 	t.check(n == 3, "three planes (%d)" % n)
+
+# --- 9 an auto squad per airport (navy-n10 d) ---------------------------------------------------------------------
+
+func test_air_squad_per_airport(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var s = d[0]
+	var a = s.army
+	var c = d[1]
+	t.check(rec(s, int(d[5]), "fighter", 2) == "", "two fighters at home")
+	Outposts.store_add(c, int(d[7]), R.FUEL, 20)
+	t.check(rec(s, int(d[6]), "bomber") == "", "a bomber at the claim airport")
+	t.check(rec(s, int(d[5]), "scout_plane") == "", "a scout plane at home")
+	var f: Array = rows_of(s, "fighter")
+	var bo: int = rows_of(s, "bomber")[0]
+	var sc: int = rows_of(s, "scout_plane")[0]
+	var hq: int = int(a.squad[f[0]])
+	t.check(int(a.squad[f[1]]) == hq and int(a.squad[sc]) == hq, "the home airport's planes share one squad")
+	t.check(int(a.squad[bo]) != hq and int(a.squad[bo]) >= 0, "the claim airport's bomber has its own (%d vs %d)" % [int(a.squad[bo]), hq])
+	var h: Vector2i = d[2]
+	t.check(fly(s, hq, "go", h.x + 30, h.y) == "", "the home squad flies")
+	t.check(int(a.vwp[bo]) == 0 and (int(a.flags[bo]) & AD.F_AIRBORNE) == 0, "the claim bomber stays parked")

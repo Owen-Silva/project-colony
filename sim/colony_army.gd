@@ -185,6 +185,8 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		for b in rest:
 			_draft(c, b)
 		var s := _loadout_squad(m, army, ci)
+		if s < 0 and army != null and B.is_air_cls(ci):
+			s = _air_squad(army, fac, int(port.pid))   # navy-n10: an auto squad per airport, not one for every plane
 		if s < 0:
 			s = int(m.sq[g])
 			if army != null and (s < 0 or not army.squads.is_live(s) or army.squads.size(s) >= B.SQUAD_SIZE):
@@ -205,6 +207,28 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		m.sol[u] = [ci, bid, now, grad, a, kr, rest]
 	m._refresh_grad()
 	return ""
+
+## navy-n10 (the ship rule: an auto squad, a new one once it holds SQUAD_SIZE; most realistic: a wing is one airfield's
+## planes): the lowest live squad of faction fac whose rows are all planes based at port pid, with room; else a new one.
+## An AIR_ORDER then moves one airport's planes, never every plane the colony has.
+static func _air_squad(army, fac: int, pid: int) -> int:
+	var cnt := {}
+	var other := {}
+	for u in army.n:
+		if army.state[u] == AD.St.FREE:
+			continue
+		var q: int = army.squad[u]
+		if q < 0:
+			continue
+		if army.mover[u] == AD.Mover.FLY and army.base[u] == pid and army.faction[u] == fac:
+			cnt[q] = int(cnt.get(q, 0)) + 1
+		else:
+			other[q] = true
+	var best := -1
+	for q: int in cnt:
+		if not other.has(q) and int(cnt[q]) < B.SQUAD_SIZE and army.squads.is_live(q) and (best < 0 or q < best):
+			best = q
+	return best if best >= 0 else army.squads.create(fac)
 
 ## navy-n5: where class rows trained at port building `b` start. ob = the bid of the own outpost whose store feeds the
 ## port (the transport registry's "ob", exactly as freight; 0 = a home port, fed from the colony stores); at = the open
