@@ -23,9 +23,13 @@ static func press(b: Button, ask_text: String) -> bool:
 	b.set_meta(&"confirm_text", b.text)
 	b.set_meta(&"confirm_ms", Time.get_ticks_msec())
 	b.text = ask_text
+	# navy-n6: a WeakRef, not b itself: when the row / screen is freed before the timer ends, a lambda holding the freed
+	# button logs "Lambda capture at index 0 was freed" as it runs; the weak ref just resolves to null.
+	var wb := weakref(b)
 	var off := func() -> void:
-		if is_instance_valid(b) and int(b.get_meta(&"confirm_seq", 0)) == seq:
-			disarm(b)
+		var bb = wb.get_ref()
+		if bb != null and is_instance_valid(bb) and int(bb.get_meta(&"confirm_seq", 0)) == seq:
+			disarm(bb)
 	b.mouse_exited.connect(off, CONNECT_ONE_SHOT)
 	if b.is_inside_tree():
 		b.get_tree().create_timer(CONFIRM_S).timeout.connect(off)

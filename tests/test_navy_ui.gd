@@ -272,3 +272,32 @@ func test_navy_ui_panel_name_fit(t) -> void:
 		var got: String = Panel.fit_name("Landing Craft", (72 - 14 - 3) * k, wf)
 		t.check(got.begins_with("Landing") and not got.contains(" .") and float(wf.call(got)) <= (72 - 14 - 3) * k,
 			"x%d: Landing Craft -> %s" % [k, got])
+
+# --- navy-n6 step 7: a Fire button freed while its ask is pending logs no error ---------------------------------------
+
+## ui/fire_confirm.gd press() arms b and hooks one `off` lambda to b's mouse-out and a 3 s timer. Free b while armed,
+## then run that lambda (the very Callable the timer holds; and the real timer fires later in the run): no script error.
+func test_navy_ui_fire_confirm_freed_button(t) -> void:
+	var FC = preload("res://ui/fire_confirm.gd")
+	var b := Button.new()
+	b.text = "Fire all"
+	t.root.add_child(b)
+	t.check(not FC.press(b, FC.ask(5, true)) and FC.armed(b), "armed: '%s'" % b.text)
+	var cons: Array = b.mouse_exited.get_connections()
+	t.check(cons.size() == 1, "one mouse-out hook (%d)" % cons.size())
+	var off: Callable = cons[0].callable if cons.size() == 1 else Callable()
+	b.get_parent().remove_child(b)
+	b.free()
+	if off.is_valid():
+		off.call()   # what the timer does when it ends after the button is gone: nothing, and no error
+	t.check(not is_instance_valid(b), "the button is gone")
+	# a live button: the same hook still disarms it (the weak ref resolves)
+	var b2 := Button.new()
+	b2.text = "Fire all"
+	t.root.add_child(b2)
+	FC.press(b2, FC.ask(5, true))
+	var c2: Array = b2.mouse_exited.get_connections()
+	if c2.size() == 1:
+		(c2[0].callable as Callable).call()
+	t.check(not FC.armed(b2) and b2.text == "Fire all", "a live button: the hook disarms it ('%s')" % b2.text)
+	b2.queue_free()
