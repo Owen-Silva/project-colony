@@ -58,8 +58,13 @@ static func ok(t, d: Array) -> bool:
 		return false
 	return true
 
+## Recruit as the Sim's "recruit" command runs it: army.sim bound (the airport's port id comes from the transport
+## registry; unbound, colony_army falls back to the building's site and the plane has no base).
 static func rec(s, bid: int, cls: String, n: int = 1) -> String:
-	return ColonyArmy.recruit(s.players[0].colony, s.army, 0, bid, cls, n, s.tick)
+	s.army.sim = s
+	var e: String = ColonyArmy.recruit(s.players[0].colony, s.army, 0, bid, cls, n, s.tick)
+	s.army.sim = null
+	return e
 
 ## The army rows recruited so far whose kind is `unit`, ascending.
 static func rows_of(s, unit: String) -> Array:
