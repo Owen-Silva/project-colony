@@ -89,13 +89,13 @@ func _scene() -> void:
 	var shore := func(x: int) -> int: return 132 + int(6.0 * sin(x * 0.03))
 	var im := _ground(320, 180, shore)
 	var pieces := [   # [tile x, ground y, kind, stage, tint]
-		[1, 40, "radar_post", 0, 0], [4, 44, "aa_gun", 0, 0], [7, 40, "radar_post", 1, 1], [9, 44, "aa_gun", 1, 1],
-		[0, 92, "mg_nest", 0, 0], [2, 100, "coastal_gun", 0, 0], [5, 96, "at_gun", 0, 0], [8, 100, "coastal_gun", 1, 1],
+		[1, 52, "radar_post", 0, 0], [4, 54, "aa_gun", 0, 0], [7, 52, "radar_post", 1, 1], [9, 54, "aa_gun", 1, 1],
+		[0, 98, "mg_nest", 0, 0], [2, 108, "coastal_gun", 0, 0], [5, 102, "at_gun", 0, 0], [8, 108, "coastal_gun", 1, 1],
 	]
 	pieces.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
 	for p: Array in pieces:
 		Px.paste(im, _def(p[2], p[3], p[4]), p[0] * 32 + 16 - S.WALL_ORIGIN.x, p[1] - S.WALL_ORIGIN.y)
-	for sx: Vector2i in [Vector2i(108, 70), Vector2i(124, 72), Vector2i(212, 118)]:
+	for sx: Vector2i in [Vector2i(108, 80), Vector2i(124, 82), Vector2i(212, 124)]:
 		var sol := _soldier(0 if sx.x < 200 else 1)
 		Px.paste(im, sol, sx.x - sol.get_width() / 2, sx.y - sol.get_height() + 4)
 	var n := _night(im)

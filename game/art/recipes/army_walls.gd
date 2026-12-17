@@ -776,7 +776,7 @@ class _B extends RefCounted:
 		box(7, -8, 9, -6, 3, STEEL)
 
 	## Coastal gun (navy-n4): a broad round casemate (11 high, raised rim, KEY band on the face) carrying a big
-	## domed steel turret with a long thick barrel aiming out to sea (south-west) and a KEY pennant on a mast at the
+	## flat-topped steel turret (with a cupola) with a long thick barrel aiming out to sea (south-west) and a KEY pennant on a mast at the
 	## back right. Stage 1: a shell crater through the right of the turret and casemate, rubble spilling out in
 	## front, the barrel snapped off and lying across the front.
 	func coastal_gun(st: int) -> void:
@@ -795,7 +795,8 @@ class _B extends RefCounted:
 				var fv := (v + 3.5) / 0.85
 				var d := sqrt(fu * fu + fv * fv)
 				if d <= 7.5:
-					setp(u, v, 13 + int((7.5 - d) * 0.6), STEEL)
+					setp(u, v, 15 if d <= 6.3 else 14, STEEL)
+		box(2, -8, 4, -6, 17 if st == 0 else 15, STEEL)   # commander's cupola
 		setp(11, -8, 22 if st == 0 else 14, STEEL)
 		if st == 1:
 			for v in range(-7, 13):
