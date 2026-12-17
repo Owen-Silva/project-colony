@@ -4,7 +4,7 @@ extends RefCounted
 ## the outpost's store), and every refusal in recruit's order; every plane row refused (Owen: planes hold).
 ## SHIP_ORDER: a water route is taken; refused over land, under a bridge deck, too narrow, too long, with no ship.
 ## UNLOAD_AT: only a landing craft, only onto a dry beach beside open water; straight in, the troops step ashore.
-## RETURN_TO_BASE: back to the nearest own port and refuelled there (colony FUEL). AIR_ORDER reserved (refused).
+## RETURN_TO_BASE: back to the nearest own port and refuelled there (C is an outpost dock: its store's FUEL, navy-n5b). AIR_ORDER reserved (refused).
 ## The ids, scopes and PROTO 7; another player's squad dropped; two runs hash the same; save / load mid-voyage.
 
 const Defs = preload("res://sim/defs.gd")
@@ -383,6 +383,7 @@ func test_navy_return_to_base_refuels(t) -> void:
 		return
 	a.fuel[u] = 100
 	var f0 := _fuel(c)
+	var o0 := OP._store(c, int(b[4]), R.FUEL)
 	# a route that ends elsewhere is refused; already-wrong squads too
 	_now(s, [Commands.return_to_base(0, sq, [out, Vector2i(out.x, out.y - 3)])])
 	t.check(_ev(s, "Can't order that", "that route does not end at your nearest port"), "a route not ending at the port: %s" % [s.events])
@@ -397,7 +398,9 @@ func test_navy_return_to_base_refuels(t) -> void:
 			break
 	t.check(home, "back in port: home supply again (at %s)" % [_tile(a, u) - h])
 	t.check(a.fuel[u] == a.fuelmax[u], "refuelled to the brim (%d / %d)" % [a.fuel[u], a.fuelmax[u]])
-	t.check(_fuel(c) < f0, "the FUEL came out of the colony's stores (%d -> %d)" % [f0, _fuel(c)])
+	# navy-n5b: C is the outpost's dock, so the FUEL comes out of the outpost's store; the colony's stays put
+	t.check(OP._store(c, int(b[4]), R.FUEL) < o0, "the FUEL came out of the outpost's store (%d -> %d)" % [o0, OP._store(c, int(b[4]), R.FUEL)])
+	t.check(_fuel(c) == f0, "the colony's stores untouched (%d -> %d)" % [f0, _fuel(c)])
 	# already in port: a straight return is a no-op, not an error
 	TH.run(s, 200)
 	_now(s, [Commands.return_to_base(0, sq)])

@@ -1121,23 +1121,27 @@ func _act_garrison(u: int, dt: int) -> void:
 ## wire-c H3 (once a second per live player squad): home = its leader within Defs.COLONY_RADIUS tiles of its
 ## colony's home (wrap-aware); no Sim or no colony = home (no burn). Leaving starts the burn; coming back refills the
 ## squad (supply.set_home) and tops the members' own rounds up for free (top_up_units). A live squad supply does not
-## track yet (an older save) is tracked here, at home and full.
+## track yet (an older save) is tracked here, at home and full. navy-n5b: a ship squad in an own port is home too and
+## takes its FUEL where that port is fed from: an outpost port's store, else the colony stock.
 func _sup_home(sq: int) -> void:
 	if not supply.has_squad(sq):
 		supply.add_squad(sq, now)
 	var inside := true
+	var ob := -1     # ship squads: the own port it lies in (_navy_port_ob: -1 none, 0 home port, > 0 outpost bid)
 	var l: int = squads.leader[sq]
 	if sim != null and l >= 0:
 		var p = sim.player(AD.faction_pid(squads.faction[sq]))
 		if p != null and p.colony != null:
-			inside = Defs.tile_dist(Vector2i(x[l] >> 8, y[l] >> 8), p.colony.home) <= Defs.COLONY_RADIUS
-			if not inside and mover[l] == AD.Mover.SHIP:   # navy-n5: a ship squad in an own port is home too
-				inside = _in_navy_port(AD.faction_pid(squads.faction[sq]), Vector2i(x[l] >> 8, y[l] >> 8))
+			var lt := Vector2i(x[l] >> 8, y[l] >> 8)
+			inside = Defs.tile_dist(lt, p.colony.home) <= Defs.COLONY_RADIUS
+			if mover[l] == AD.Mover.SHIP:   # navy-n5: a ship squad in an own port is home too
+				ob = _navy_port_ob(AD.faction_pid(squads.faction[sq]), lt)
+				inside = inside or ob >= 0
 	var away: bool = supply.is_away(sq)
 	if inside == away:
 		supply.set_home(sq, inside, now)
 		if inside:
-			supply.top_up_units(self, sq, now)
+			supply.top_up_units(self, sq, now, maxi(ob, 0))
 
 ## wire-c H4: _sup_tu (army turret rows tracked by supply) from the loaded supply (keys SUP_ROW + u sort last).
 func sup_sync() -> void:
@@ -2383,16 +2387,26 @@ func navy_base(sq: int) -> Dictionary:
 		best = {"port": int(p.id), "bid": int(p.bid), "berth": bv, "at": at}
 	return best
 
-## True when tile `t` is within NAVY_HOME_R of an own (pid) finished dock / harbour berth.
-func _in_navy_port(pid: int, t: Vector2i) -> bool:
+## navy-n5b: the own (pid) finished dock / harbour whose berth is nearest tile `t` within NAVY_HOME_R (Defs.tile_dist;
+## ties: the lower port id) says where a ship there refuels: its "ob" (the outpost whose store feeds it, as freight
+## and recruits), 0 = a home port (the colony stock); -1 = no such port.
+func _navy_port_ob(pid: int, t: Vector2i) -> int:
 	var tr = sim.get("transport") if sim != null else null
 	if tr == null or pid < 0:
-		return false
+		return -1
+	var best := -1
+	var bd := NAVY_HOME_R + 1
+	var bp := 1 << 30
 	for p in tr.ports_of(pid):
 		var k := int(p.kind)
-		if (k == _P_DOCK or k == _P_HARBOUR) and Defs.tile_dist(t, p.berth) <= NAVY_HOME_R:
-			return true
-	return false
+		if k != _P_DOCK and k != _P_HARBOUR:
+			continue
+		var d := Defs.tile_dist(t, p.berth)
+		if d < bd or (d == bd and int(p.id) < bp):
+			bd = d
+			bp = int(p.id)
+			best = int(p.get("ob", 0))
+	return best
 
 ## The lowest member of squad `sq` that can sail (a landing craft when `landing`); -1 = none.
 func _navy_lead(sq: int, landing: bool) -> int:
