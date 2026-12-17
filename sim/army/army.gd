@@ -2217,6 +2217,8 @@ func apply_command(cmd: Dictionary) -> String:
 			return unload_at(int(cmd.sq), Vector2i(int(cmd.x), int(cmd.y)), CA.pts_of(cmd.get("pts", [])))
 		"return_to_base":
 			return return_to_base(int(cmd.sq), CA.pts_of(cmd.get("pts", [])))
+		"air_order":        # navy-n3: validate checked the shape; air.gd checks the planes, their fuel and the airports
+			return Air.order(self, int(cmd.sq), String(cmd.op), int(cmd.get("x", -1)), int(cmd.get("y", -1)))
 	return ""
 
 ## Squad order (tile coords x, y; -1 = none). Lane A2 wraps this with queues, patrols and formations.

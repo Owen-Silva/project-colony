@@ -426,16 +426,17 @@ func test_navy_air_and_protocol(t) -> void:
 	t.check(CA.TYPES.slice(0, 4) == ["army_order", "army_focus", "squad_set", "army_spawn"], "the old ids keep their places")
 	for ty in CA.NAVY_TYPES:
 		t.check(Commands.scope_of(String(ty)) == Commands.PLAYER, "%s is a PLAYER command" % ty)
-	t.check(CA.validate(CA.air_order(0, 1, "patrol", 5, 5)) == CA.E_AIR_ORDER, "air_order reserved: refused")
-	t.check(CA.validate(TS._json(CA.air_order(0, 1, "strike"))) == CA.E_AIR_ORDER, "over the wire too")
+	t.check(CA.validate(CA.air_order(0, 1, "patrol", 5, 5)) == CA.E_AIR_OP, "air_order: an unknown op refused (navy-n3)")
+	t.check(CA.validate(TS._json(CA.air_order(0, 1, "strike"))) == CA.E_AIR_POINT, "over the wire: a strike needs a point")
+	t.check(CA.validate(TS._json(CA.air_order(0, 1, "home"))) == "", "home needs none")
 	var d := OP.claim_docks()
 	var s = d[0]
 	var c = d[1]
 	var a = s.army
 	var sq: int = a.squads.create(AD.player_faction(0))
 	var h0: int = s.state_hash()
-	_now(s, [CA.air_order(0, sq, "patrol", 1, 1)])
-	t.check(_ev(s, "Can't order that", CA.E_AIR_ORDER), "the Sim refuses an air order: %s" % [s.events])
+	_now(s, [CA.air_order(0, sq, "go", 1, 1)])
+	t.check(_ev(s, "Can't order that", load("res://sim/army/air.gd").E_NONE), "the Sim refuses an air order to a squad with no planes: %s" % [s.events])
 	t.check(s.state_hash() == h0, "and nothing changed")
 	_navy_ready(c)
 	_now(s, [Commands.recruit(0, int(d[5]), "fighter", 1)])

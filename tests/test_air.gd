@@ -6,6 +6,8 @@ extends RefCounted
 ## 3 flight (air.gd): a straight leg over water, fuel burnt by flight time, the takeoff fuel check, bingo home with
 ##   a news line, landing parked on the berth (back in occ), refuel on the supply cadence, a divert when the home
 ##   airport goes, and a dry tank = a crash whose crew bail out on dry land.
+## 4 AIR_ORDER by command: the shape (commands_army), the Sim's "Can't order that: ..." refusals, and a re-base flown
+##   to the claim airport (parked there, it refuels from the outpost's store).
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -363,3 +365,50 @@ func test_air_crash_dry_tank(t) -> void:
 			t.check(a.los.tile(tile_of(a, w).x, tile_of(a, w).y) != T.WATER, "never on water")
 	t.check(crew >= 1, "the crew bailed out (%d)" % crew)
 
+# --- 4 AIR_ORDER by command ---------------------------------------------------------------------------------------
+
+static func cmd_now(s, cmd: Dictionary) -> void:
+	s.events.clear()
+	cmd["tick"] = s.tick
+	s.enqueue(cmd)
+	s.apply_due()
+
+func test_air_order_command(t) -> void:
+	t.check(CA.validate(CA.air_order(0, 2, "go", 4, 4)) == "", "go: well formed")
+	t.check(CA.validate(CA.air_order(0, 2, "orbit", 4, 4)) == CA.E_AIR_OP, "an unknown op")
+	t.check(CA.validate(CA.air_order(0, 2, "scout")) == CA.E_AIR_POINT, "scout without a point")
+	t.check(CA.validate(CA.air_order(0, -1, "home")) == CA.E_SQUAD, "no squad")
+	t.check(CA.validate(CA.air_order(0, 2, "go", 4, Defs.WORLD_H)) == CA.E_AIR_POINT, "a point off the map")
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var sq: int = p[3]
+	var berth: Vector2i = p[4]
+	a.fuel[u] = 30
+	var h0: int = s.state_hash()
+	cmd_now(s, CA.air_order(0, sq, "strike", berth.x + 20, berth.y))
+	t.check(TH.has_event(s.events, "Can't order that: %s." % (Air.E_FUEL % "fighter")), "short of fuel, refused: %s" % [s.events])
+	t.check(s.state_hash() == h0, "and nothing changed")
+	a.fuel[u] = a.fuelmax[u]
+	# re-base: fly to the claim airport and park there
+	var cb: Vector2i = s.transport.port(int(d[4])).berth
+	cmd_now(s, CA.air_order(0, sq, "base", cb.x + 1, cb.y))
+	t.check(s.events.is_empty(), "re-base taken: %s" % [s.events])
+	t.check(int(a.base[u]) == int(d[4]) and (int(a.flags[u]) & AD.F_AIRBORNE) != 0, "it took off for its new home")
+	var k := steps_until(s, 400, func(): return int(a.vwp[u]) == 0)
+	t.check(k >= 0 and tile_of(a, u) == cb, "parked on the claim airport's berth %s (at %s)" % [cb, tile_of(a, u)])
+	t.check(parked(s, sq) == int(d[7]), "parked at the outpost's airport (ob %d)" % parked(s, sq))
+	# refuel there from the outpost's store
+	var c = d[1]
+	Outposts.store_add(c, int(d[7]), R.FUEL, 20)
+	a.fuel[u] = 100
+	steps_until(s, AD.MORALE_TICKS + 2, func(): return false)
+	t.check(int(a.fuel[u]) > 100, "refuelled from the outpost's store (%d)" % int(a.fuel[u]))
+	cmd_now(s, CA.air_order(0, sq, "home"))
+	t.check(s.events.is_empty() and int(a.vwp[u]) == 0, "home while parked: nothing to do")
