@@ -21,6 +21,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const B = preload("res://sim/army/barracks.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const Supply = preload("res://sim/army/supply.gd")
 const OP = preload("res://tests/test_outposts_port.gd")
 const NC = preload("res://tests/test_navy_cmds.gd")
 const R = Defs.Res
@@ -242,9 +243,11 @@ func recruit(cls: String, shots: bool) -> int:
 	await settle()
 	await click(pb)
 	await settle()
-	ok("recruit", "a click picks the outpost dock", int(scr._port) == idc, "port bid %d (want %d) '%s'" % [scr._port, idc, pb.text])
+	pb = _find("Port_%d" % idc)          # the screen rebuilds on a pick: look the button up again
+	ok("recruit", "a click picks the outpost dock", int(scr._port) == idc, "port bid %d (want %d) '%s'" % [scr._port, idc,
+		pb.text if pb != null else "-"])
 	var fl = _find("PortFuel")
-	var need: int = B.fuel_goods_of_cls(B.cls_index(cls), 100)
+	var need: int = int(scr._n) * B.fuel_goods_of_cls(B.cls_index(cls), Supply.FUEL_PER_GOOD)   # the sim's numbers
 	ok("recruit", "the fuel line reads the sim's need and the outpost store", fl != null and String(fl.text).contains("takes %d" % need)
 		and String(fl.text).contains("(%d there)" % int(Outposts.store_of(c, ob).get(R.FUEL, 0))), String(fl.text) if fl != null else "-")
 	if shots:
@@ -283,7 +286,8 @@ func case_recruit() -> void:
 	ok("recruit", "Esc closes the Army screen", not main.army_screen.is_open(), "open=%s" % main.army_screen.is_open())
 
 func case_select() -> bool:
-	if boat < 0:
+	if boat < 0 or not NC._rows(c).has(boat):
+		row("FAIL", "select", "a patrol boat to select", "boat=%d rows=%s" % [boat, NC._rows(c)])
 		return false
 	sq = int(s.army.squad[boat])
 	var chips = main.squad_chips
@@ -434,8 +438,16 @@ func case_return() -> void:
 	var e := await press_panel("return")
 	if not ok("return", "a click on Return arms it", e == "" and nav.mode == "return", "err='%s' mode='%s'" % [e, nav.mode]):
 		return
-	ok("return", "a base port found, route clear", not nav.base.is_empty() and panel.enabled("send"),
-		"base=%s code=%d why='%s'" % [nav.base, nav.code, nav.why])
+	if not ok("return", "a base port found", not nav.base.is_empty(), "base=%s" % [nav.base]):
+		return
+	row("INFO", "return", "straight leg home", "route=%s code=%d why='%s'" % [nav.route, nav.code, nav.why])
+	if nav.code != WaterRoute.R_NONE:
+		# the straight leg crosses land: a real click on the channel corner, as a player would, then home
+		var at: Vector2i = nav.base.at
+		await click_tile(Vector2i(at.x, h.y + 21))
+		row("INFO", "return", "after a corner waypoint", "route=%s code=%d why='%s'" % [nav.route, nav.code, nav.why])
+	ok("return", "the route home is clear, Send open", nav.code == WaterRoute.R_NONE and panel.enabled("send"),
+		"code=%d why='%s'" % [nav.code, nav.why])
 	await shot("return_armed")
 	var n0 := sent.size()
 	await press_panel("send")
