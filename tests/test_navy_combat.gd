@@ -380,3 +380,60 @@ func test_navy_save_round_trip(t) -> void:
 	var b = _arena()
 	b.from_dict(ad)
 	t.check(b.canonical() == a.canonical() and b.shells_n == 1 and b.shells[Army.SH_FL] == 1, "army round trip keeps the shore shell")
+
+# --- Art: aa_gun / coastal_gun / radar_post sprites (game/art/recipes/army_walls.gd) ----------------------------
+
+const WArt = preload("res://game/art/recipes/army_walls.gd")
+
+static func _key_px(im: Image) -> Array:   # [on-ramp count, off-ramp count]
+	var on := 0
+	var off := 0
+	for y in im.get_height():
+		for x in im.get_width():
+			var c := im.get_pixel(x, y)
+			if c.a < 0.5 or c.r8 != 255 or c.g8 != 0:
+				continue
+			if c.b8 in [200, 210, 220, 230]: on += 1
+			else: off += 1
+	return [on, off]
+
+static func _xor(a: Image, b: Image) -> int:
+	var n := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			if (a.get_pixel(x, y).a > 0.5) != (b.get_pixel(x, y).a > 0.5): n += 1
+	return n
+
+func test_navy_defence_art(t) -> void:
+	t.check(WArt.NAVY_DEFENCE_KINDS == ["aa_gun", "coastal_gun", "radar_post"], "NAVY_DEFENCE_KINDS ids")
+	t.check(WArt.DEFENCE_KINDS == ["bunker", "mg_nest", "at_gun", "landmine"], "DEFENCE_KINDS untouched")
+	var navy: Array = []
+	for kind: String in WArt.NAVY_DEFENCE_KINDS:
+		var s0 := WArt.defence(kind, 0)
+		var s1 := WArt.defence(kind, 1)
+		for e: Array in [[s0, "%s s0" % kind], [s1, "%s s1" % kind]]:
+			var im: Image = e[0]
+			t.check(im.get_size() == WArt.WALL_SIZE, "%s is WALL_SIZE" % e[1])
+			t.check(im.get_used_rect().size.x >= 12, "%s is not empty" % e[1])
+			var k := _key_px(im)
+			t.check(k[1] == 0, "%s: no pixel off the KEY ramp (%d)" % [e[1], k[1]])
+			t.check(k[0] >= 2, "%s: carries team KEY pixels (%d)" % [e[1], k[0]])
+		t.check(s0.get_data() != s1.get_data(), "%s: damaged stage differs from intact" % kind)
+		t.check(WArt.defence(kind, 0).get_data() == s0.get_data(), "%s: same pixels every bake" % kind)
+		navy.append([kind, s0]); navy.append([kind, s1])
+	var others: Array = []
+	for kind: String in WArt.DEFENCE_KINDS:
+		for st in 2:
+			others.append([kind, WArt.defence(kind, st)])
+	var lo := 1 << 30
+	for i in navy.size():
+		for j in range(i + 1, navy.size()):
+			if navy[i][0] == navy[j][0]: continue
+			var n := _xor(navy[i][1], navy[j][1])
+			lo = mini(lo, n)
+			t.check(n >= 40, "%s vs %s silhouettes differ by %d px (>= 40)" % [navy[i][0], navy[j][0], n])
+		for o: Array in others:
+			var n := _xor(navy[i][1], o[1])
+			lo = mini(lo, n)
+			t.check(n >= 40, "%s vs %s silhouettes differ by %d px (>= 40)" % [navy[i][0], o[0], n])
+	print("    navy defence art: min silhouette XOR %d px" % lo)
