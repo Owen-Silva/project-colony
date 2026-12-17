@@ -191,9 +191,9 @@ func _next() -> void:
 	var job: Dictionary = _jobs[_j]
 	_light(bool(job.night))
 	_launch()
+	_track()   # first: entering command mode starts its own zoom glide, which the line below cancels
 	main.command._z_t = 1.0
 	main._set_zoom(float(job.zoom))
-	_track()
 
 func _launch() -> void:
 	var a = s.army
@@ -270,5 +270,31 @@ func _shot(name: String) -> void:
 		var ty := int(a.y[u]) >> 8
 		rows.append("%s@%d,%d st=%d route=%s sailed=%d" % [AD.UNITS[int(a.kind[u])].id, tx, ty, int(a.state[u]),
 			a.ships.route.has(u), absi(Defs.wrap_dx(tx, p0.x)) + absi(ty - p0.y)])
-	print("SHIPVIEW %s tick %d day_time %d zoom %.1f t %.1f s %s -> %s" % [name, s.tick, s.day_time,
-		float(_jobs[_j].zoom), _t, " | ".join(rows), p])
+	print("SHIPVIEW %s tick %d day_time %d zoom %.2f t %.1f s %s -> %s" % [name, s.tick, s.day_time,
+		float(main.zoom), _t, " | ".join(rows), p])
+	if bool(_jobs[_j].night):
+		_lamp_report(name)
+
+## Night: where the night overlay put the lamp pools last frame vs where each hull's anchor was drawn (screen px),
+## so a slip in the lamp anchors' transform shows as numbers, not just as a pool beside the hull.
+func _lamp_report(name: String) -> void:
+	var av = main.army_view
+	var xf: Transform2D = main.get_viewport().get_canvas_transform()
+	var ys: Transform2D = main.ysort.get_global_transform()
+	var hulls: Array = []
+	for u: int in _ships:
+		if s.army.is_live(u) and u < av._lx.size():
+			hulls.append("%d@%s" % [u, _v(xf * ys * Vector2(av._lx[u], av._ly[u]))])
+	var anc: Array = []
+	for an: Node2D in av._anchors:
+		anc.append("%s/%s" % [_v(xf * an.global_position), _v(an.get_global_transform_with_canvas().origin)])
+	var arr: PackedVector4Array = main.night.mat.get_shader_parameter("lights")
+	var li: Array = []
+	for k in mini(int(main.night.light_count), arr.size()):
+		li.append("%s r%d" % [_v(Vector2(arr[k].x, arr[k].y)), roundi(arr[k].z)])
+	print("SHIPLAMP %s zoom %.2f xf %s ys %s sg_same %s hulls %s | anchors %s | lights %s" % [name, float(main.zoom),
+		_v(xf.origin), _v(ys.origin), str(av._sg_root.transform.is_equal_approx(ys)), " ".join(hulls), " ".join(anc),
+		" ".join(li)])
+
+static func _v(p: Vector2) -> String:
+	return "%d,%d" % [roundi(p.x), roundi(p.y)]
