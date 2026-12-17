@@ -37,6 +37,8 @@ func _phase(sail: bool, measure: int) -> Dictionary:
 		y0.append(a.y[u])
 	var qmax := 0
 	var worst := 0
+	var at := -1
+	var slow := 0
 	var t0 := Time.get_ticks_usec()
 	for i in measure:
 		var t1 := Time.get_ticks_usec()
@@ -44,13 +46,17 @@ func _phase(sail: bool, measure: int) -> Dictionary:
 		var dt := Time.get_ticks_usec() - t1
 		if dt > worst:
 			worst = dt
+			at = i
+		if dt > 1000:
+			slow += 1
 		if a.veh.queue.size() > qmax:
 			qmax = a.veh.queue.size()
 	var tot := Time.get_ticks_usec() - t0
 	var moved := 0
 	for u in a.n:
 		moved += (absi(a.x[u] - x0[u]) + absi(a.y[u] - y0[u])) >> 8
-	return {"ms": tot / 1000.0 / measure, "worst": worst / 1000.0, "searches": int(a.veh._gen) - g0, "qmax": qmax,
+	return {"ms": tot / 1000.0 / measure, "worst": worst / 1000.0, "at": at, "slow": slow, "now": int(a.now),
+		"trim": (tot - worst) / 1000.0 / maxi(1, measure - 1), "searches": int(a.veh._gen) - g0, "qmax": qmax,
 		"paths": a.veh.paths.size(), "routes": a.ships.route.size(), "moved": moved, "refused": refused, "n": a.n}
 
 func _median(v: Array) -> float:
@@ -89,6 +95,11 @@ func _initialize() -> void:
 		refused += int(s["refused"])
 		print("SHIPBENCH rep=%d units=%d hold=%.4f sail=%.4f delta=%.4f worst_sail=%.3f routes=%d searches=%d queue_max=%d paths=%d moved=%d"
 			% [r, s["n"], h["ms"], s["ms"], deltas[r], s["worst"], s["routes"], s["searches"], s["qmax"], s["paths"], s["moved"]])
+		# where the slowest tick fell (measured tick index; now = the army tick after the phase) and how many ticks
+		# took over 1 ms, both phases; trim = the mean without that one slowest tick
+		print("SHIPBENCH spikes rep=%d hold_worst=%.3f@%d slow=%d trim=%.4f sail_worst=%.3f@%d slow=%d trim=%.4f now=%d trim_delta=%.4f"
+			% [r, h["worst"], h["at"], h["slow"], h["trim"], s["worst"], s["at"], s["slow"], s["trim"], s["now"],
+			float(s["trim"]) - float(h["trim"])])
 	var d := _median(deltas)
 	var verdict := "ok"
 	if searches > 0 or qmax > 0 or paths > 0 or refused > 0:
