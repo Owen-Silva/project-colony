@@ -37,6 +37,7 @@ const BAR_ROOM := 2                  # art px between the last card column and t
 ## v0.2.1: card columns shown at once (the v0.2.0 tree's 5, so the panel keeps its size and fits the 640x360 HUD);
 ## a wider tree (12 columns with the modern military nodes) scrolls sideways.
 const VIEW_COLS := 5
+const NEXT_SHOWN := 3                # fs-tech: queued names the status line spells out before "+N more"
 ## qa-fun #8: what each multi-card branch is for, from what its cards unlock (Tech.NODES kinds / effects / rules):
 ## mining -> mines, smelters, coal generators, poles, machine shops, wind turbines, faster tools / mines / smelters;
 ## work_orders -> work orders, logistics (haulers restock), big storage, the Town Hall (civics).
@@ -120,6 +121,11 @@ func _init() -> void:
 	esc.modulate = Color(1, 1, 1, 0.7)
 	status = _label(col, "")
 	status.name = "Status"
+	# fs-tech: a long queue never widens the panel (it pushed Stop / Clear queue and the cards off a 1280 screen):
+	# the line names at most NEXT_SHOWN queued cards (+N more, full list in the tooltip) and clips with an ellipsis.
+	status.clip_text = true
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.mouse_filter = Control.MOUSE_FILTER_PASS   # the full-queue tooltip shows on hover
 
 	tree_scroll = ScrollContainer.new()     # QA V-1: the tree scrolls instead of pushing the panel over the menu bar
 	tree_scroll.name = "TreeScroll"
@@ -244,6 +250,27 @@ static func click_command(tech, tick: int, id: String, shift: bool) -> Dictionar
 	if st == State.LOCKED:
 		return Commands.research_queue(tick, id, "add")
 	return {}
+
+## fs-tech: the status line's queue part: "Next: A, B, C +6 more" (at most NEXT_SHOWN names; "" when the queue is empty).
+static func next_text(tech) -> String:
+	if tech.queue.is_empty():
+		return ""
+	var qn: Array = []
+	for i in mini(NEXT_SHOWN, tech.queue.size()):
+		qn.append(tech.name_of(tech.queue[i]))
+	var s := "Next: " + ", ".join(qn)
+	if tech.queue.size() > NEXT_SHOWN:
+		s += " +%d more" % (tech.queue.size() - NEXT_SHOWN)
+	return s
+
+## The whole queue, in order, for the status line's tooltip ("" when empty).
+static func full_queue_text(tech) -> String:
+	if tech.queue.is_empty():
+		return ""
+	var qn: Array = []
+	for i in tech.queue.size():
+		qn.append("%d. %s" % [i + 1, tech.name_of(tech.queue[i])])
+	return "Research queue:\n" + "\n".join(qn)
 
 ## "12 / 40" style cost line for a card.
 static func cost_text(tech, id: String) -> String:
@@ -412,11 +439,11 @@ func refresh(sim) -> void:
 	else:
 		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
 	if not tech.queue.is_empty():
-		var qn: Array = []
-		for q in tech.queue:
-			qn.append(tech.name_of(q))
-		line += "     Next: " + ", ".join(qn)
+		line += "     " + next_text(tech)
 	status.text = line
+	var tip := full_queue_text(tech)
+	if status.tooltip_text != tip:
+		status.tooltip_text = tip
 	var show := hovered if hovered != "" else cur
 	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
