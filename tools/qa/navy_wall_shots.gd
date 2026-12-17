@@ -6,7 +6,8 @@ extends SceneTree
 ## go up through the real wall command (Commands.wall -> sim._wall_run, stock topped up for the command): two coastal
 ## guns on the beach's shore row, then two AA guns and two radar posts inland, an MG nest and an AT gun beside them
 ## for scale; one of each navy piece knocked under half hp (damage stage 1). A coastal gun inland must be refused
-## (the shore rule). Riflemen and a patrol boat for scale.
+## (the shore rule). Riflemen and a patrol boat for scale. Tech: unlock_all(true) plus the two navy nodes (naval_yards,
+## radar_aa), which unlock_all does not cover.
 ##   godot --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/navy_wall_shots.gd --no-title -- \
 ##     --out=shots/navy_walls --tag=1280x720
 ## Writes <out>/navywall_<job>_<tag>.png and (once per run) <out>/navywall_cells_<tag>.png: the view's side-atlas
@@ -25,7 +26,7 @@ const PRE_TICKS := 60 * Defs.TICK_RATE
 const BW := 44                # painted box: grass rows 0..13, sand rows 14..15 (15 = the shore row), sea 16..
 const BH := 30
 const SHORE := 15
-const INLAND := 11
+const INLAND := 12
 const SETTLE_S := 1.6
 
 class Errs extends Logger:
@@ -99,30 +100,32 @@ func _build() -> void:
 	if _box.x < 0 and _box.y < 0:
 		return
 	_paint()
-	s.colony.tech.unlock_all(true)   # the navy pieces' techs (naval_yards, radar_aa) and the v0.2.1 modern pieces
+	s.colony.tech.unlock_all(true)   # the v0.2.1 modern pieces (MG nest, AT gun) ...
+	s.colony.tech.unlock("naval_yards")   # ... and the navy pieces' nodes, which unlock_all leaves out
+	s.colony.tech.unlock("radar_aa")
 	var y_sh := _box.y + SHORE
 	var y_in := _box.y + INLAND
 	var x0 := _box.x
-	_wall(x0 + 10, y_sh, "coastal_gun", true)
 	_wall(x0 + 14, y_sh, "coastal_gun", true)
-	_wall(x0 + 10, y_in, "aa_gun", true)
+	_wall(x0 + 17, y_sh, "coastal_gun", true)
 	_wall(x0 + 14, y_in, "aa_gun", true)
-	_wall(x0 + 18, y_in, "radar_post", true)
-	_wall(x0 + 22, y_in, "radar_post", true)
+	_wall(x0 + 17, y_in, "aa_gun", true)
+	_wall(x0 + 20, y_in, "radar_post", true)
+	_wall(x0 + 23, y_in, "radar_post", true)
 	_wall(x0 + 26, y_in, "mg_nest", true)
-	_wall(x0 + 30, y_in, "at_gun", true)
+	_wall(x0 + 29, y_in, "at_gun", true)
 	_wall(x0 + 26, y_in - 5, "coastal_gun", false)   # inland: the shore rule refuses it
-	for x in [x0 + 14, x0 + 22]:
+	for x in [x0 + 17, x0 + 23]:
 		_hurt(x, y_in, 35)
-	_hurt(x0 + 14, y_sh, 35)
+	_hurt(x0 + 17, y_sh, 35)
 	var a = s.army
 	var sq: int = a.squads.create(AD.Faction.PLAYER)
 	for k in 3:
-		a.spawn("rifleman", AD.Faction.PLAYER, (x0 + 6 + k) * AD.SUB + AD.SUB / 2, (y_in + 1) * AD.SUB + AD.SUB / 2, sq)
+		a.spawn("rifleman", AD.Faction.PLAYER, (x0 + 20 + k) * AD.SUB + AD.SUB / 2, (y_in + 2) * AD.SUB + AD.SUB / 2, sq)
 	var bq: int = a.squads.create(AD.Faction.PLAYER)
-	var b: int = a.spawn_ship("patrol_boat", AD.Faction.PLAYER, x0 + 20, _box.y + SHORE + 5, bq)
+	var b: int = a.spawn_ship("patrol_boat", AD.Faction.PLAYER, x0 + 23, _box.y + SHORE + 3, bq)
 	if b < 0:
-		print("NAVYWALL patrol boat refused at %d,%d" % [x0 + 20, _box.y + SHORE + 5])
+		print("NAVYWALL patrol boat refused at %d,%d" % [x0 + 23, _box.y + SHORE + 3])
 	main._attach(s)
 	var g = s.players[int(main.me)].goals
 	if g != null:
@@ -275,7 +278,7 @@ func _centre() -> void:
 	if _box.x < 0 and _box.y < 0:
 		return
 	var tp := float(Defs.TILE_PX)
-	var f := Vector2(float(_box.x + 20), float(_box.y + 13))
+	var f := Vector2(float(_box.x + 21), float(_box.y + 14))
 	main.command.centre_on(Vector2(fposmod(f.x, float(Defs.WORLD_W)) * tp + tp * 0.5, f.y * tp + tp * 0.5))
 
 func _shot(name: String) -> void:
