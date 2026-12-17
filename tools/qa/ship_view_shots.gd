@@ -21,6 +21,8 @@ const Explore = preload("res://sim/explore.gd")
 const PRE_TICKS := 2 * 60 * Defs.TICK_RATE
 const ZOOM_IN := 2.0
 const SETTLE_S := 2.2         # after the order: long enough to be under way and spread a little, short of the far end
+const HOLD_S := 0.6           # the camera stops following this long before the shot (a still camera, as a player
+                              # watching sees it; the night overlay reads the camera one frame late, see _lamp_report)
 const MIN_SAILED := 5         # ... and the slowest of the three at least this many tiles from where it spawned
 const GIVE_UP_S := 9.0
 const BW := 78                # painted box: 2 grass, 2 sand, then water; two small islands off the lanes
@@ -42,6 +44,9 @@ var out := "shots/ships"
 var tag := "x"
 var _errs := Errs.new()
 var _t := 0.0
+var _pxf := Vector2.ZERO        # canvas origin last frame, for the per-frame camera step
+var _dxf := Vector2.ZERO
+var _fd := 0.0
 var _boot := true
 var _ok := true
 var _home := Vector2i.ZERO
@@ -83,8 +88,13 @@ func _process(d: float) -> bool:
 			"" if _ok else " (setup failed)", av.worst_usec if av != null else -1])
 		return true
 	var job: Dictionary = _jobs[_j]
+	var cxf: Vector2 = main.get_viewport().get_canvas_transform().origin
+	_dxf = cxf - _pxf
+	_pxf = cxf
+	_fd = d
 	_light(bool(job.night))
-	_track()
+	if _t < SETTLE_S - HOLD_S:
+		_track()
 	if _t > SETTLE_S and (_slowest() >= MIN_SAILED or _t > GIVE_UP_S):
 		_shot(String(job.name))
 		_next()
@@ -292,8 +302,8 @@ func _lamp_report(name: String) -> void:
 	var li: Array = []
 	for k in mini(int(main.night.light_count), arr.size()):
 		li.append("%s r%d" % [_v(Vector2(arr[k].x, arr[k].y)), roundi(arr[k].z)])
-	print("SHIPLAMP %s zoom %.2f xf %s ys %s sg_same %s hulls %s | anchors %s | lights %s" % [name, float(main.zoom),
-		_v(xf.origin), _v(ys.origin), str(av._sg_root.transform.is_equal_approx(ys)), " ".join(hulls), " ".join(anc),
+	print("SHIPLAMP %s zoom %.2f frame %d ms cam_step %s xf %s ys %s sg_same %s hulls %s | anchors %s | lights %s" % [name, float(main.zoom),
+		roundi(_fd * 1000.0), _v(_dxf), _v(xf.origin), _v(ys.origin), str(av._sg_root.transform.is_equal_approx(ys)), " ".join(hulls), " ".join(anc),
 		" ".join(li)])
 
 static func _v(p: Vector2) -> String:
