@@ -2479,7 +2479,8 @@ func _senter(u: int, nx: int, ny: int) -> bool:
 				return false
 		if los.walls != null and los.walls.blocks_move(ntx, nty, f):
 			return false
-		ei = los.elev(ntx, nty) * 2 + los.conceal(ntx, nty)
+		# (_sail: the tile is WATER, so its concealment is CONCEAL_TERRAIN[WATER], no tile read: los.conceal's answer)
+		ei = los.elev(ntx, nty) * 2 + (1 if AD.CONCEAL_TERRAIN[Defs.Terrain.WATER] else 0)
 	else:
 		if (flags[u] & AD.F_LANDING) == 0 or (ntx != otx and nty != oty) or los.tile(otx, oty) != Defs.Terrain.WATER:
 			return false

@@ -66,21 +66,25 @@ static func nearest(r: PackedInt32Array, tx: int, ty: int) -> int:
 	return best + 1
 
 ## A WATER tile inside some all-water 2x2 square (one of the four squares that hold it). `los` = Army.los (tile()
-## wraps x; rows off the map are ice). The four side tiles are read first, a corner only for a square whose two sides
-## are water: open water costs five reads.
+## wraps x; rows off the map are ice). Squares are tried NW, NE, SW, SE, a corner read only once its two sides are
+## water: open water costs four reads (the tile, west, north, north-west). It reads no tile the old order (all four
+## sides first) skipped, so it pulls in no chunk that order would not have.
 static func sail_ok(los, tx: int, ty: int) -> bool:
 	if los.tile(tx, ty) != T.WATER:
 		return false
 	var w: bool = los.tile(tx - 1, ty) == T.WATER
+	var n := false
+	if w:
+		n = los.tile(tx, ty - 1) == T.WATER
+		if n and los.tile(tx - 1, ty - 1) == T.WATER:
+			return true
 	var e: bool = los.tile(tx + 1, ty) == T.WATER
-	if not w and not e:
-		return false
-	var n: bool = los.tile(tx, ty - 1) == T.WATER
-	if n:
-		if w and los.tile(tx - 1, ty - 1) == T.WATER:
-			return true
-		if e and los.tile(tx + 1, ty - 1) == T.WATER:
-			return true
+	if not w:
+		if not e:
+			return false
+		n = los.tile(tx, ty - 1) == T.WATER
+	if e and n and los.tile(tx + 1, ty - 1) == T.WATER:
+		return true
 	if los.tile(tx, ty + 1) != T.WATER:
 		return false
 	if w and los.tile(tx - 1, ty + 1) == T.WATER:
