@@ -16,6 +16,8 @@ const Squads = preload("res://sim/army/squads.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const Supply = preload("res://sim/army/supply.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
+const Ships = preload("res://sim/army/ship.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
@@ -38,6 +40,7 @@ var orders = null                   # OrdersArmy (lane A2): queues, posts, leash
 var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
 var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
 var veh = null                      # Vehicles (v0.2.1 lane L7): paths, repair, wrecks, bail-out records; saved when non-empty
+var ships = null                    # Navy N2 (ship.gd): ships' planned routes, landing craft cargo; saved when non-empty
 var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
 # derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
 # trap slows pays no untyped reads per think / pick / step:
@@ -71,6 +74,10 @@ var _pcap := 0                      # v021-ladder5: _pick scans rows only this f
 var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
 var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
 var _sty := 0
+var _sroute := false               # Navy N2: some ship has a planned route (ships.route non-empty; derived)
+var _ride := false                 # Navy N2: some soldier rides a landing craft (ships.riding non-empty; derived)
+var _smoved := 0                   # Navy N2: SUB sailed by the current _sfollow (set by _sgo)
+var _sarr := false                 # Navy N2: the last _sgo reached its point
 
 func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
@@ -85,6 +92,7 @@ func _init() -> void:
 	supply.attach_squads(squads)   # supply writes squads.hungry / squads.food (morale reads hungry: H6, no morale_bp)
 	supply.attach_army(self)       # wire-d4: army turret rows' owner / tile / ammo mirror (weak ref)
 	veh = Vehicles.new()
+	ships = Ships.new()
 	for i in AD.WARM_K:
 		_warm.append(PackedInt32Array())
 	fac_n.resize(AD.FACTION_MAX)
@@ -126,7 +134,7 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	tk[u] = Defs.tkey(tx, ty)
 	elev[u] = los.elev(tx, ty)
 	conc[u] = los.conceal(tx, ty)
-	if los.tile(tx, ty) == Defs.Terrain.WATER:
+	if los.tile(tx, ty) == Defs.Terrain.WATER and mover[u] != AD.Mover.SHIP:   # (Navy N2: a ship floats, never swims)
 		wet[u] = 1
 		_swim_live = true
 	_occ_inc(tk[u], fac)
@@ -158,6 +166,8 @@ func kill(u: int) -> void:
 func _die(u: int, by: int, cause: String) -> void:
 	if not is_live(u):
 		return
+	if _ride or _sroute:
+		_sdie(u)     # Navy N2: a rider back on the map first; a sinking craft's riders into the water; its route
 	_clear_attackers(u)
 	release_target(u)
 	if state[u] != AD.St.DOWNED:
@@ -191,6 +201,11 @@ func _die(u: int, by: int, cause: String) -> void:
 	free_row(u)
 
 func _down(v: int, by: int) -> void:
+	if _ride:
+		if ships.riding.has(v):
+			_sland(v)    # Navy N2: a rider struck down falls out where the craft is
+		elif ships.cargo.has(v):
+			_unload(v, tk[v], los.tile(x[v] >> 8, y[v] >> 8) != Defs.Terrain.WATER)   # a craft knocked out
 	var sq := squad[v]
 	if sq >= 0:
 		squads.cas[sq] += AD.CASUALTY_MORALE
@@ -578,6 +593,8 @@ func tick(s) -> void:
 			_act(u, 1)
 		elif st == AD.St.MOVE:
 			# _act's MOVE case, inline
+			if _sroute and (u + now) % Ships.SHIP_K != 0 and mover[u] == AD.Mover.SHIP and ships.route.has(u):
+				continue     # Navy N2: a ship on a planned route sails on its SHIP_K phase only (_sfollow)
 			if _step(u, gx[u], gy[u], 1):
 				state[u] = AD.St.IDLE
 		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
@@ -690,6 +707,8 @@ func _rebuild_lists() -> void:
 	for u in n:
 		if state[u] == AD.St.FREE:
 			continue
+		if _ride and ships.riding.has(u):
+			continue     # Navy N2: a soldier aboard a landing craft is off the map until it lands
 		if closing[u] != 0:
 			_close.append(u)
 		if lod[u] == AD.Lod.HOT:
@@ -1805,6 +1824,10 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 func _vstep(u: int, tx: int, ty: int, dt: int) -> bool:
 	if fuelmax[u] > 0 and fuel[u] <= 0:
 		return false
+	if _sroute and mover[u] == AD.Mover.SHIP and ships.route.has(u):
+		if state[u] == AD.St.MOVE:
+			return _sfollow(u, tx, ty, dt)     # Navy N2: sailing a planned route
+		return _vmove(u, tx, ty, dt)
 	if vwp[u] > 0:
 		var k: int = veh.waypoint(self, u, Defs.tkey(posmod(tx, Defs.WORLD_W_SUB) >> 8, ty >> 8))
 		vwp[u] = veh.wp_vwp
@@ -1882,6 +1905,8 @@ func _vmove(u: int, tx: int, ty: int, dt: int) -> bool:
 ## side tiles too); each tile changed burns fuel (Vehicles.burn; fuelmax 0 never burns).
 func _venter(u: int, nx: int, ny: int) -> bool:
 	var mv := mover[u]
+	if mv == AD.Mover.SHIP:
+		return _senter(u, nx, ny)     # Navy N2: water only (channel rule), a landing craft onto its beach
 	var ntx := posmod(nx, Defs.WORLD_W_SUB) >> 8
 	var nty := ny >> 8
 	var otx := x[u] >> 8
@@ -2148,6 +2173,8 @@ func apply_command(cmd: Dictionary) -> String:
 
 ## Squad order (tile coords x, y; -1 = none). Lane A2 wraps this with queues, patrols and formations.
 func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
+	if _sroute:
+		_sail_drop(sq)     # Navy N2: any new order ends the squad's planned routes (sail() sets them after this)
 	squads.op[sq] = op
 	squads.ox[sq] = tx * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
 	squads.oy[sq] = ty * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
@@ -2170,6 +2197,398 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 			if squads.ox[sq] >= 0 and op != AD.Op.IDLE and op != AD.Op.HOLD and op != AD.Op.FIRE_AREA:
 				_order_goal(u, sq)
 				state[u] = AD.St.MOVE
+
+# --- Navy N2: ships ---------------------------------------------------------------------------------------
+# A ship (mover SHIP) on a planned route (sail) follows its WaterRoute polyline waypoint by waypoint (ship.gd keeps
+# the records), never a path search. It moves on its SHIP_K phase only, SHIP_K ticks' worth (the hot loop skips the
+# off phases), on water tiles inside an all-water 2x2 square (Ships.sail_ok; a bridge deck is gravel, so it blocks).
+# A landing craft with a beach tile runs onto it at the end (dry, walkable, next to the last waypoint) and unloads
+# its riders there. Every tile changed burns fuel (Vehicles.BURN_SHIP); an empty tank stops it where it is.
+# Riders (board) are off the map: no hash cell, no occupancy, out of the think / act lists, hidden in the view;
+# their rows follow the craft and come back (_sput) when it beaches, sinks or they fall.
+
+## Spawn a ship of kind `k` (id or index; its "mover" must be SHIP) for faction `fac` on the nearest tile it may
+## sail within 8 tiles of tile (tx, ty). Returns the row, or -1 (not a ship, no water). Tests, QA, the arena.
+func spawn_ship(k, fac: int, tx: int, ty: int, sq: int = -1) -> int:
+	var ki: int = k if typeof(k) == TYPE_INT else AD.kind_index(String(k))
+	if ki < 0 or int(AD.UNITS[ki].get("mover", 0)) != AD.Mover.SHIP:
+		return -1
+	var p: Vector2i = Ships.find_water(los, tx, ty, 8)
+	if p.x < 0:
+		return -1
+	return spawn(ki, fac, p.x * AD.SUB + AD.SUB / 2, p.y * AD.SUB + AD.SUB / 2, sq)
+
+## Order squad `sq`'s ships along waypoints `pts` (tile Vector2i, or [x, y]; WaterRoute.validate with the ship rule
+## and SHIP_RANGE), a landing craft then onto `beach` (a dry tile 4-next to the last waypoint; (-1, -1) = none).
+## Returns "" or the reason it was refused (WaterRoute.reason_text, or this lane's own lines).
+func sail(sq: int, pts: Array, beach: Vector2i = Vector2i(-1, -1)) -> String:
+	if sq < 0 or not squads.is_live(sq):
+		return "no such squad"
+	var vp: Array = []
+	for p in pts:
+		if typeof(p) == TYPE_VECTOR2I:
+			vp.append(p)
+		elif typeof(p) == TYPE_ARRAY and p.size() == 2 and typeof(p[0]) == TYPE_INT and typeof(p[1]) == TYPE_INT:
+			vp.append(Vector2i(p[0], p[1]))
+		else:
+			return WaterRoute.reason_text(WaterRoute.R_TAMPERED, true, WaterRoute.SHIP_RANGE)
+	var code: int = WaterRoute.validate(los.world, vp, true, WaterRoute.SHIP_RANGE)
+	if code != WaterRoute.R_NONE:
+		return WaterRoute.reason_text(code, true, WaterRoute.SHIP_RANGE, WaterRoute.last_deck)
+	var lp: Vector2i = vp[vp.size() - 1]
+	var bk := -1
+	if beach != Vector2i(-1, -1):
+		var bx := posmod(beach.x, Defs.WORLD_W)
+		if beach.y < 0 or beach.y >= Defs.WORLD_H or absi(Defs.wrap_dx(bx, lp.x)) + absi(beach.y - lp.y) != 1:
+			return "the beach must be next to the route's end"
+		if los.tile(bx, beach.y) == Defs.Terrain.WATER or los.world.is_deck(bx, beach.y) \
+				or not los.walkable(bx, beach.y, squads.faction[sq]):
+			return "a landing craft can't beach there"
+		bk = beach.y * Defs.WORLD_W + bx
+	var any := false
+	var lc := false
+	for u in squads.members[sq]:
+		if _sail_able(u):
+			any = true
+			lc = lc or (flags[u] & AD.F_LANDING) != 0
+	if not any:
+		return "no ship in the squad"
+	if bk >= 0 and not lc:
+		return "only a landing craft beaches"
+	if orders != null:
+		orders.clear(sq)
+	squads.post_x[sq] = -1
+	squads.post_y[sq] = -1
+	squads.post_r[sq] = 0
+	set_order(sq, AD.Op.MOVE, lp.x, lp.y)
+	var rec := Ships.make(vp, -1)
+	var recb := Ships.make(vp, bk) if bk >= 0 else rec
+	for u in squads.members[sq]:
+		if not _sail_able(u):
+			continue
+		ships.route[u] = recb if (flags[u] & AD.F_LANDING) != 0 else rec
+		vwp[u] = Ships.nearest(rec, x[u] >> 8, y[u] >> 8)
+		stuck[u] = 0
+	_sroute = true
+	return ""
+
+func _sail_able(u: int) -> bool:
+	var st := state[u]
+	return mover[u] == AD.Mover.SHIP and st != AD.St.DOWNED and st != AD.St.ROUT and st != AD.St.GARRISON
+
+## Board squad `sq`'s foot soldiers (same faction, idle or moving, within Ships.BOARD_R tiles) onto landing craft
+## `c`, up to its "carry" free places, by ascending id. Returns how many boarded.
+func board(c: int, sq: int) -> int:
+	if c < 0 or c >= n or not is_live(c) or (flags[c] & AD.F_LANDING) == 0 or state[c] == AD.St.DOWNED:
+		return 0
+	if sq < 0 or not squads.is_live(sq):
+		return 0
+	var held: PackedInt32Array = ships.cargo.get(c, PackedInt32Array())
+	var cap: int = int(AD.UNITS[kind[c]].get("carry", 0)) - held.size()
+	var ctx := x[c] >> 8
+	var cty := y[c] >> 8
+	var got := 0
+	for u in squads.members[sq]:
+		if cap <= 0:
+			break
+		if u == c or faction[u] != faction[c] or mover[u] != AD.Mover.FOOT or (flags[u] & AD.F_FIXED) != 0:
+			continue
+		if (state[u] != AD.St.IDLE and state[u] != AD.St.MOVE) or ships.riding.has(u):
+			continue
+		if absi(Defs.wrap_dx(x[u] >> 8, ctx)) > Ships.BOARD_R or absi((y[u] >> 8) - cty) > Ships.BOARD_R:
+			continue
+		_clear_attackers(u)
+		release_target(u)
+		stand[u] = 0
+		closing[u] = 0
+		state[u] = AD.St.GARRISON
+		spatial.remove(u)
+		_occ_dec(tk[u])
+		wet[u] = 0
+		x[u] = x[c]
+		y[u] = y[c]
+		tk[u] = tk[c]
+		ships.add_rider(c, u)
+		got += 1
+		cap -= 1
+	if got > 0:
+		_ride = true
+		_lists_dirty = true
+	return got
+
+## A new order for squad `sq` ends its ships' planned routes.
+func _sail_drop(sq: int) -> void:
+	if sq < 0 or not squads.is_live(sq):
+		return
+	for u in squads.members[sq]:
+		if ships.route.has(u):
+			ships.route.erase(u)
+			vwp[u] = 0
+	_sroute = not ships.route.is_empty()
+
+## A tile a ship may sail (Ships.sail_ok: a WATER tile inside an all-water 2x2 square; rows off the map never).
+func _sail(tx: int, ty: int) -> bool:
+	if ty < 0 or ty >= Defs.WORLD_H:
+		return false
+	return Ships.sail_ok(los, tx, ty)
+
+## _vstep for a ship on a planned route: waypoint by waypoint (vwp = 1-based waypoint it heads for; the beach is
+## waypoint count + 1), then on to its own goal (tx, ty: the squad slot) if that is open water. Blocked
+## Ships.STUCK_DROP ticks: at the end it counts as arrived, else it drops the route (straight / A* steering again).
+func _sfollow(u: int, tx: int, ty: int, dt: int) -> bool:
+	if dt == 1 and not _wide:
+		if (u + now) % Ships.SHIP_K != 0:
+			return false
+		dt = Ships.SHIP_K
+	var r: PackedInt32Array = ships.route[u]
+	var nw := r[Ships.RN]
+	var bk := r[Ships.RB]
+	var last: int = nw + 1 if bk >= 0 else nw
+	var i := vwp[u]
+	if i <= 0:
+		i = Ships.nearest(r, x[u] >> 8, y[u] >> 8)
+	var budget := spe[u] * dt
+	if _slows:
+		budget = budget * defences.speed_pct(u, now) / 100
+	var x0 := x[u]
+	var y0 := y[u]
+	_smoved = 0
+	var blocked := false
+	var arrived := false
+	while i <= last and budget > 0:
+		var k: int = r[Ships.RH + i - 1] if i <= nw else bk
+		var left := _sgo(u, (k % Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (k / Defs.WORLD_W) * AD.SUB + AD.SUB / 2, budget)
+		if left < 0:
+			blocked = true
+			break
+		if not _sarr:
+			break
+		i += 1
+		budget = left
+	if i > last and not blocked:
+		if los.tile(x[u] >> 8, y[u] >> 8) != Defs.Terrain.WATER or not _sail(posmod(tx, Defs.WORLD_W_SUB) >> 8, ty >> 8):
+			arrived = true
+		elif budget > 0:
+			var left2 := _sgo(u, tx, ty, budget)
+			if left2 < 0:
+				blocked = true
+			elif _sarr:
+				arrived = true
+	if blocked and _smoved == 0:
+		stuck[u] += dt
+		if stuck[u] >= Ships.STUCK_DROP:
+			stuck[u] = 0
+			if i > last:
+				arrived = true
+			else:
+				ships.route.erase(u)
+				_sroute = not ships.route.is_empty()
+				i = 0
+	vwp[u] = i if ships.route.has(u) else 0
+	if _smoved > 0:
+		mvt[u] += dt if dt == 1 else mini(dt, (_smoved + spe[u] - 1) / spe[u])
+		run[u] += _smoved
+		stuck[u] = 0
+		if x[u] != x0 or y[u] != y0:
+			face[u] = Los.dir8(Defs.wrap_delta_sub(x[u], x0), y[u] - y0)
+	return arrived
+
+## Sail u toward SUB point (tx, ty) with `budget` SUB (sub-steps of at most 192: the diagonal, else either axis, as
+## _vmove). Returns the budget left with _sarr = true on reaching it, 0 when the budget or the tank ran out, -1 when
+## every step was refused. Adds what it sailed to _smoved.
+func _sgo(u: int, tx: int, ty: int, budget: int) -> int:
+	_sarr = false
+	var ptx := posmod(tx, Defs.WORLD_W_SUB)
+	while true:
+		var dx := ptx - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(ptx, x[u])
+		var dy := ty - y[u]
+		var adx := dx if dx >= 0 else -dx
+		var ady := dy if dy >= 0 else -dy
+		if adx == 0 and ady == 0:
+			_sarr = true
+			return budget
+		if budget <= 0 or (fuelmax[u] > 0 and fuel[u] <= 0):
+			return 0
+		var dist := (adx if adx > ady else ady) + ((ady if adx > ady else adx) * 106 >> 8)
+		var s := budget if budget < 192 else 192
+		var nx: int
+		var ny: int
+		var ox0 := x[u]
+		var oy0 := y[u]
+		if dist <= s:
+			nx = ptx
+			ny = ty
+			s = dist
+		else:
+			nx = ox0 + dx * s / dist
+			ny = oy0 + dy * s / dist
+		budget -= s
+		if _senter(u, nx, ny):
+			_smoved += s
+		elif posmod(nx, Defs.WORLD_W_SUB) != ox0 and _senter(u, nx, oy0):
+			_smoved += s
+		elif ny != oy0 and _senter(u, ox0, ny):
+			_smoved += s
+		else:
+			return -1
+	return 0
+
+## _venter for a ship: water it may sail (no slipping diagonally past a tile it may not), no enemy-held tile, no
+## wall; a landing craft also runs straight from water onto its route's beach (dry, walkable, no deck), unloading.
+## A tile changed burns fuel; a loaded craft's riders move with it.
+func _senter(u: int, nx: int, ny: int) -> bool:
+	nx = posmod(nx, Defs.WORLD_W_SUB)
+	if ny < 0 or ny >= Defs.WORLD_H_SUB:
+		return false
+	var ntx := nx >> 8
+	var nty := ny >> 8
+	var otx := x[u] >> 8
+	var oty := y[u] >> 8
+	if ntx == otx and nty == oty:
+		x[u] = nx
+		y[u] = ny
+		return true
+	var f := faction[u]
+	var nk := nty * Defs.WORLD_W + ntx
+	var o: int = occ.get(nk, 0)
+	if o != 0 and (o >> 16) != f + 1:
+		return false
+	var beach := false
+	var ei := 0
+	if _sail(ntx, nty):
+		if ntx != otx and nty != oty and (not _sail(ntx, oty) or not _sail(otx, nty)):
+			return false
+		if los.walls != null and los.walls.blocks_move(ntx, nty, f):
+			return false
+		ei = los.elev(ntx, nty) * 2 + los.conceal(ntx, nty)
+	else:
+		if (flags[u] & AD.F_LANDING) == 0 or (ntx != otx and nty != oty) or los.tile(otx, oty) != Defs.Terrain.WATER:
+			return false
+		var r: PackedInt32Array = ships.route.get(u, PackedInt32Array())
+		if r.is_empty() or r[Ships.RB] != nk or los.world.is_deck(ntx, nty):
+			return false
+		ei = los.enter_info(ntx, nty, otx, oty, f, false)
+		if ei < 0 or ei >= Los.WET:
+			return false
+		beach = true
+	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline (as _enter)
+	var ok0 := tk[u]
+	var oo: int = occ.get(ok0, 0)
+	if oo != 0:
+		oo -= 1
+		if (oo & 0xffff) == 0:
+			occ.erase(ok0)
+		else:
+			occ[ok0] = oo
+	oo = occ.get(nk, 0)
+	occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
+	x[u] = nx
+	y[u] = ny
+	tk[u] = nk
+	elev[u] = ei >> 1
+	conc[u] = ei & 1
+	wet[u] = 0
+	spatial.move(u, nx, ny)
+	if fuelmax[u] > 0:
+		fuel[u] = maxi(0, fuel[u] - Vehicles.BURN_SHIP)
+	if beach:
+		_unload(u, nk, true)
+	elif _ride and ships.cargo.has(u):
+		for v in ships.cargo[u]:
+			x[v] = nx
+			y[v] = ny
+			tk[v] = nk
+	return true
+
+## Put craft c's riders back on the map at tile key k (land: also the dry, walkable 8-neighbours no enemy holds,
+## rider j on candidate j mod count), then order every squad all of whose men (ships aside) came off: ENGAGE at
+## the beach on land, MOVE (ashore: _dry_goal) at sea.
+func _unload(c: int, k: int, land: bool) -> void:
+	var rs: PackedInt32Array = ships.take_cargo(c)
+	_ride = not ships.riding.is_empty()
+	if rs.is_empty():
+		return
+	var kx := k % Defs.WORLD_W
+	var ky := k / Defs.WORLD_W
+	var f := faction[c]
+	var cand := PackedInt32Array([k])
+	if land:
+		for d in 8:
+			var cx := posmod(kx + Los.DX8[d], Defs.WORLD_W)
+			var cy: int = ky + Los.DY8[d]
+			if cy < 0 or cy >= Defs.WORLD_H or los.tile(cx, cy) == Defs.Terrain.WATER or not los.walkable(cx, cy, f):
+				continue
+			var ck := cy * Defs.WORLD_W + cx
+			var o: int = occ.get(ck, 0)
+			if o != 0 and (o >> 16) != f + 1:
+				continue
+			cand.append(ck)
+	for j in rs.size():
+		var v := rs[j]
+		var ck := cand[j % cand.size()]
+		x[v] = (ck % Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+		y[v] = (ck / Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+		tk[v] = ck
+		_sput(v)
+	_lists_dirty = true
+	var seen := PackedInt32Array()
+	for v in rs:
+		var s := squad[v]
+		if s < 0 or seen.has(s) or not squads.is_live(s):
+			continue
+		seen.append(s)
+		var whole := true
+		for w in squads.members[s]:
+			if state[w] != AD.St.DOWNED and mover[w] != AD.Mover.SHIP and rs.find(w) < 0:
+				whole = false
+				break
+		if whole:
+			if orders != null:
+				orders.clear(s)
+			squads.post_x[s] = -1
+			squads.post_y[s] = -1
+			squads.post_r[s] = 0
+			set_order(s, AD.Op.ENGAGE if land else AD.Op.MOVE, kx, ky)
+
+## A rider back on the map where its row stands (hash cell, occupancy unless down, tile state), idle there.
+func _sput(v: int) -> void:
+	var tx := x[v] >> 8
+	var ty := y[v] >> 8
+	elev[v] = los.elev(tx, ty)
+	conc[v] = los.conceal(tx, ty)
+	if los.tile(tx, ty) == Defs.Terrain.WATER:
+		wet[v] = 1
+		_swim_live = true
+	else:
+		wet[v] = 0
+	spatial.insert(v, x[v], y[v], faction[v])
+	if state[v] != AD.St.DOWNED:
+		_occ_inc(tk[v], faction[v])
+		state[v] = AD.St.IDLE
+	gx[v] = x[v]
+	gy[v] = y[v]
+	stuck[v] = 0
+
+## A rider struck down or removed: out of the craft, back on the map first.
+func _sland(v: int) -> void:
+	ships.drop_rider(v)
+	_ride = not ships.riding.is_empty()
+	_sput(v)
+	_lists_dirty = true
+
+## _die's ship hook: a rider lands first; a craft going down puts its riders in the water; a route ends.
+func _sdie(u: int) -> void:
+	if _ride:
+		if ships.riding.has(u):
+			_sland(u)
+			return
+		if ships.cargo.has(u):
+			_unload(u, tk[u], false)
+	if _sroute and ships.route.has(u):
+		ships.route.erase(u)
+		_sroute = not ships.route.is_empty()
 
 # --- Save / hash --------------------------------------------------------------------------------------
 
@@ -2196,6 +2615,9 @@ func to_dict() -> Dictionary:
 	var vd: Dictionary = veh.to_dict()            # v0.2.1 L7: {} with no wrecks / records / paths (older saves: no key)
 	if not vd.is_empty():
 		d["veh"] = vd
+	var sd: Dictionary = ships.to_dict()          # Navy N2: {} with no planned route and no rider (older saves: no key)
+	if not sd.is_empty():
+		d["ships"] = sd
 	var ad := {}
 	for u in n:
 		if air[u] != 0 and state[u] != AD.St.FREE:
@@ -2236,6 +2658,9 @@ func from_dict(d: Dictionary) -> void:
 			hero_frac_mp[pid - 1] = int(hf[k])
 	lod_force = int(d.get("lod_force", -1))
 	veh.from_dict(d.get("veh", {}))
+	ships.from_dict(d.get("ships", {}))
+	_sroute = not ships.route.is_empty()
+	_ride = not ships.riding.is_empty()
 	var ad: Dictionary = d.get("air", {})
 	for k in ad:
 		var u := int(k)
@@ -2268,10 +2693,13 @@ func _rebuild_derived() -> void:
 		if state[u] == AD.St.FREE:
 			continue
 		swm[u] = 1 if AD.can_swim(cls[u], faction[u], flags[u]) else 0
-		wet[u] = 1 if los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
+		var rd := _ride and ships.riding.has(u)     # Navy N2: a rider is off the map (no hash cell, no occupancy, dry)
+		wet[u] = 1 if not rd and mover[u] != AD.Mover.SHIP and los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
 		if wet[u] != 0 or air[u] != 0:
 			_swim_live = true
 		fac_n[faction[u]] += 1
+		if rd:
+			continue
 		spatial.insert(u, x[u], y[u], faction[u])
 		if state[u] != AD.St.DOWNED:
 			_occ_inc(tk[u], faction[u])
@@ -2331,6 +2759,11 @@ func canonical() -> PackedInt32Array:
 		out.append(-7000)
 		out.append(_rp.size())
 		out.append_array(_rp)
+	var shc: PackedInt32Array = ships.canonical()     # Navy N2: empty with no planned route and no rider: hash as before
+	if not shc.is_empty():
+		out.append(-8000)
+		out.append(shc.size())
+		out.append_array(shc)
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------

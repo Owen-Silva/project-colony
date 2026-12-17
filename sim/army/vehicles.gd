@@ -216,7 +216,7 @@ func tick(army, now: int) -> void:
 			var gy := queue[4]
 			queue = queue.slice(Q_W)
 			done += 1
-			if army.is_live(u) and army.mover[u] != 0:
+			if army.is_live(u) and army.mover[u] != 0 and not army.ships.route.has(u):   # navy N2: a planned route never searches
 				_solve(army, owner, u, gx, gy)
 	if dirty:
 		_rebuild(army)
