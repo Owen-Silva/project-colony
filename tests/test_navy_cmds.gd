@@ -482,7 +482,9 @@ func test_navy_two_runs_same_hash(t) -> void:
 	var sy = y[0]
 	t.check(sx.state_hash() == sy.state_hash(), "two runs hash the same")
 	t.check(_tile(sx.army, int(x[5])) != (x[7] as Vector2i), "the boat moved (now %s)" % [_tile(sx.army, int(x[5])) - (x[2] as Vector2i)])
-	t.check(sx.army.ships.route.has(int(x[5])), "still under way")
+	var hx: Vector2i = x[2]
+	t.check(sx.army.ships.route.has(int(x[5])) or _tile(sx.army, int(x[5])) == Vector2i(hx.x + 40, hx.y + 21),
+		"still under way, or arrived with its route ended (navy-n5b)")
 
 func test_navy_save_load_ordered_ship(t) -> void:
 	var b := _voyage(150)

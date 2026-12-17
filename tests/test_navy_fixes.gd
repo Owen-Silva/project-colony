@@ -207,6 +207,7 @@ func test_navy_fix_sunk_crew_sim(t) -> void:
 	for v in a.kind.size():
 		if a.is_live(v):
 			before[v] = true
+	before.erase(u)     # the boat's row is free again: a trooper may take it
 	a._die(u, -1, "sunk")
 	TH.run(s, 2)
 	var out := 0
