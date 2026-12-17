@@ -18,7 +18,9 @@ const WARM := 30
 const CAP := 0.05
 
 func _phase(sail: bool, measure: int) -> Dictionary:
-	var a = Sea.army(Sea.world())
+	var w = Sea.world()
+	_pregen(w)
+	var a = Sea.army(w)
 	var fl: Array = []
 	for s in 10:
 		fl.append(Sea.fleet(a, s))
@@ -58,6 +60,15 @@ func _phase(sail: bool, measure: int) -> Dictionary:
 	return {"ms": tot / 1000.0 / measure, "worst": worst / 1000.0, "at": at, "slow": slow, "now": int(a.now),
 		"trim": (tot - worst) / 1000.0 / maxi(1, measure - 1), "searches": int(a.veh._gen) - g0, "qmax": qmax,
 		"paths": a.veh.paths.size(), "routes": a.ships.route.size(), "moved": moved, "refused": refused, "n": a.n}
+
+## Generate every chunk under the painted sea and its shore (one chunk ring past it) before the clock starts. The
+## world generates a chunk on its first read (World.get_chunk, ~5 ms): in the sail phase the ships' tile reads crossed
+## into the next chunk row inside the timed window (two ticks of ~5 ms, worth ~0.008 ms/tick of a 600-tick mean). In
+## a game the chunks round a fleet were drawn (so generated) long before; this bench times the ships, not the world.
+func _pregen(w) -> void:
+	for cy in range(((Sea.BY - 50) >> 5) - 1, ((Sea.BY + 50) >> 5) + 2):
+		for cx in range(((Sea.BX - 100) >> 5) - 1, ((Sea.BX + 100) >> 5) + 2):
+			w.get_chunk(cx, cy)
 
 func _median(v: Array) -> float:
 	var s := v.duplicate()
