@@ -44,8 +44,11 @@ const Commands = preload("res://sim/commands.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")           # v0.2.3 crew boats: how crews reach an island claim
 const DTr = preload("res://sim/transport/defs_transport.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
+## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
+## resting"; tests/test_fs_rc.gd keeps the two lists in step).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
-	"no research set", "worn"]
+	"no research set", "worn", "firm setting up", "firm at work: sells at market", "firm resting: no buyers",
+	"firm resting: short of money", "firm closing down", "firm resting"]
 ## Lane ui-follow: the next step after a deposit status, so the panel says what to do, not only what is wrong.
 const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)",
 	"deposit used up": "build a new mine on another ore or coal deposit"}
