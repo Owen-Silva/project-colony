@@ -17,6 +17,8 @@ extends RefCounted
 ## 8 navy-n10: a recruit with army.sim unbound (no port id) is refused; no plane row ever has base 0.
 ## 9 navy-n10: an auto squad per airport (the ship rule keyed by the home airport): an AIR_ORDER moves one airport's
 ##   planes; a soldier squad is never joined.
+## 10 navy-n10: an army_order on a plane squad is refused with a text that points to the air orders (it used to be
+##   accepted and ignored); a soldier squad's order still runs.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -31,6 +33,7 @@ const OP = preload("res://tests/test_outposts_port.gd")
 const TH = preload("res://tests/test_transport_hooks.gd")
 const Air = preload("res://sim/army/air.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
+const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const NC = preload("res://tests/test_navy_combat.gd")
@@ -618,3 +621,28 @@ func test_air_squad_per_airport(t) -> void:
 	var h: Vector2i = d[2]
 	t.check(fly(s, hq, "go", h.x + 30, h.y) == "", "the home squad flies")
 	t.check(int(a.vwp[bo]) == 0 and (int(a.flags[bo]) & AD.F_AIRBORNE) == 0, "the claim bomber stays parked")
+
+# --- 10 army_order on planes (navy-n10 e) -------------------------------------------------------------------------
+
+func test_air_army_order_refused(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var h: Vector2i = d[2]
+	cmd_now(s, CA.army_order(0, [p[3]], "move", h.x + 10, h.y))
+	t.check(TH.has_event(s.events, "Can't order that: %s." % OrdersArmy.E_PLANES), "a move for planes refused: %s" % [s.events])
+	t.check(int(a.vwp[u]) == 0 and (int(a.flags[u]) & AD.F_AIRBORNE) == 0, "the plane stays parked")
+	cmd_now(s, CA.army_order(0, [p[3]], "stop"))
+	t.check(TH.has_event(s.events, "Can't order that: %s." % OrdersArmy.E_PLANES), "stop too: %s" % [s.events])
+	var fq: int = a.squads.create(AD.player_faction(0))
+	var foot: int = a.spawn("rifleman", AD.player_faction(0), (h.x + 3) * AD.SUB, (h.y + 3) * AD.SUB, fq)
+	cmd_now(s, CA.army_order(0, [fq], "move", h.x + 10, h.y))
+	t.check(foot >= 0 and not TH.has_event(s.events, "Can't order"), "a soldier squad's move runs: %s" % [s.events])
+	cmd_now(s, CA.army_order(0, [fq, p[3]], "move", h.x + 10, h.y))
+	t.check(TH.has_event(s.events, "Can't order that: %s." % OrdersArmy.E_PLANES), "soldiers and planes together: refused, all or nothing")
