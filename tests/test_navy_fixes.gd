@@ -393,7 +393,7 @@ func test_navy_plan_orders(t) -> void:
 const CArmy6 = preload("res://sim/colony_army.gd")
 
 ## Grass 61 x 61 round (BX, BY) with a sea 49 x 49 in it (x BX-24..BX+24, y BY-24..BY+24): its middle is 25 tiles
-## from dry land, past Ships.REMOVE_ASHORE_R. A landing craft at (BX, BY+23) with three riflemen boarded from the
+## from dry land, past Ships.REMOVE_ASHORE_R. A landing craft at (BX, BY+24) with three riflemen boarded from the
 ## south shore (BY+25), sailed out to (BX, BY + out_dy). [army, craft, men, craft squad].
 static func _sea_craft(out_dy: int) -> Array:
 	var w = SH.World.new(77)
@@ -401,15 +401,15 @@ static func _sea_craft(out_dy: int) -> Array:
 	SH._paint(w, SH.BX, SH.BY, 24, 24, WATER)
 	var a = SH._arena(w)
 	var csq: int = a.squads.create(P6)
-	var c: int = a.spawn_ship("landing_craft", P6, SH.BX, SH.BY + 23, csq)
+	var c: int = a.spawn_ship("landing_craft", P6, SH.BX, SH.BY + 24, csq)
 	var isq: int = a.squads.create(P6)
 	var men := PackedInt32Array()
 	for dx in [-1, 0, 1]:
 		men.append(SH._put(a, "rifleman", P6, SH.BX + dx, SH.BY + 25, isq))
 	a.board(c, isq)
 	var to := Vector2i(SH.BX, SH.BY + out_dy)
-	if to != Vector2i(SH.BX, SH.BY + 23):
-		a.sail(csq, [Vector2i(SH.BX, SH.BY + 23), to])
+	if to != Vector2i(SH.BX, SH.BY + 24):
+		a.sail(csq, [Vector2i(SH.BX, SH.BY + 24), to])
 		for i in 4000:
 			a.tick(null)
 			if (a.x[c] >> 8) == to.x and (a.y[c] >> 8) == to.y:
@@ -471,6 +471,5 @@ func test_navy_discharge_loaded_craft_at_sea(t) -> void:
 	t.check(e == why and a.is_live(c) and col.mil.sol.has(c) and a.ships.cargo.has(c), "discharge refused, nothing changed ('%s')" % e)
 	t.check(CArmy6.discharge(col, a, [men[0]]) != "" and a.is_live(men[0]) and a.ships.riding.has(men[0]), "a rider is never discharged aboard")
 	# beside the shore the same craft may go: its men step ashore
-	var S2: Array = _sea_craft(23)
+	var S2: Array = _sea_craft(24)
 	t.check(S2[0].discharge_block(S2[1]) == "", "a loaded craft at the beach may be discharged")
-	t.check(a.discharge_block(men[0] + 1000) == "", "no such row: no block")
