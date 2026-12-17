@@ -1,7 +1,7 @@
 extends RefCounted
 ## Navy N5 commands (briefs/navy-n5.md step 5). Pure sim tests, no nodes.
 ## Recruit: warships at an own dock or harbour, home (first tanks from the colony's FUEL) or an outpost claim (from
-## the outpost's store), and every refusal in recruit's order; every plane row refused (Owen: planes hold).
+## the outpost's store), and every refusal in recruit's order; every plane row refused at a dock (navy-n3: airports only).
 ## SHIP_ORDER: a water route is taken; refused over land, under a bridge deck, too narrow, too long, with no ship.
 ## UNLOAD_AT: only a landing craft, only onto a dry beach beside open water; straight in, the troops step ashore.
 ## RETURN_TO_BASE: back to the nearest own port and refuelled there (C is an outpost dock: its store's FUEL, navy-n5b). AIR_ORDER reserved (refused).
@@ -177,8 +177,8 @@ func test_navy_recruit_refusals(t) -> void:
 		if B.is_air_cls(ci):
 			planes += 1
 			var cls := String(B.CLASSES[ci].id)
-			t.check(_rec(s, ida, cls) == B.E_AIR, "plane row %s refused: %s" % [cls, B.E_AIR])
-	t.check(planes >= 1 and not B.AIR_RECRUIT, "plane rows exist and hold (%d)" % planes)
+			t.check(_rec(s, ida, cls) == B.E_PORT % "airport", "plane row %s refused at a dock: %s" % [cls, B.E_PORT % "airport"])
+	t.check(planes >= 1 and B.AIR_RECRUIT, "plane rows exist and recruit at airports only (navy-n3) (%d)" % planes)
 	t.check(_rec(s, ida, "patrol_boat", 0) == B.E_COUNT and _rec(s, ida, "patrol_boat", B.RECRUIT_MAX_PER_CMD + 1) == B.E_COUNT, "count")
 	# 4 the port: not a port, the wrong port, not finished
 	t.check(_rec(s, ob, "patrol_boat") == B.E_PORT % "dock or harbour", "the outpost is no port: '%s'" % _rec(s, ob, "patrol_boat"))
@@ -439,7 +439,7 @@ func test_navy_air_and_protocol(t) -> void:
 	t.check(s.state_hash() == h0, "and nothing changed")
 	_navy_ready(c)
 	_now(s, [Commands.recruit(0, int(d[5]), "fighter", 1)])
-	t.check(_ev(s, "Can't recruit", B.E_AIR), "a fighter recruit by command: %s" % [s.events])
+	t.check(_ev(s, "Can't recruit", B.E_PORT % "airport"), "a fighter recruit by command at a dock: %s" % [s.events])
 	t.check(ColonyArmy.count_of(c) == 0, "no pilot drafted")
 
 func test_navy_other_players_squad_dropped(t) -> void:

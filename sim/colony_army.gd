@@ -139,7 +139,7 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		return ek
 	var port := {}                     # navy-n5: {"ob": outpost bid or 0, "at": launch water tile, "fuel": goods}
 	if B.is_port_cls(ci):
-		port = _port_site(c, army, bar)
+		port = _port_site(c, army, bar, B.is_air_cls(ci))
 		if (port.at as Vector2i).x < 0:
 			return B.E_PORT_WATER
 		port.fuel = n * B.fuel_goods_of_cls(ci, Supply.FUEL_PER_GOOD)
@@ -200,7 +200,8 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 ## navy-n5: where class rows trained at port building `b` start. ob = the bid of the own outpost whose store feeds the
 ## port (the transport registry's "ob", exactly as freight; 0 = a home port, fed from the colony stores); at = the open
 ## water tile ships launch on (the port's berth, else the nearest water within 8 tiles; (-1, -1) = none).
-static func _port_site(c, army, b: Dictionary) -> Dictionary:
+## navy-n3: planes (air) park on the airport's berth itself, the runway's far end (a dry tile), no water search.
+static func _port_site(c, army, b: Dictionary, air: bool = false) -> Dictionary:
 	var ob := 0
 	var berth := Vector2i(-1, -1)
 	var sim = army.sim if army != null and "sim" in army else null
@@ -213,7 +214,9 @@ static func _port_site(c, army, b: Dictionary) -> Dictionary:
 		berth = c.transport_site(String(b.kind), int(b.x), int(b.y)).berth
 		ob = _claim_ob(c, b)
 	var at := Vector2i(-1, -1)
-	if army != null and army.los != null and army.los.world != null and berth.x >= 0:
+	if air:
+		at = berth
+	elif army != null and army.los != null and army.los.world != null and berth.x >= 0:
 		at = Ships.find_water(army.los, berth.x, berth.y, 8)
 	elif army == null:
 		at = berth
