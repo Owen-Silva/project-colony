@@ -668,6 +668,7 @@ func test_air_put_keeps_occ(t) -> void:
 	var u: int = p[2]
 	var h: Vector2i = d[2]
 	var k0: int = a.tk[u]
+	var t0: Vector2i = Air._tile(a, u)
 	var o0: int = int(a.occ.get(k0, 0))
 	t.check((o0 & 0xffff) >= 1, "parked: it counts on its tile (%d)" % o0)
 	var to := Vector2i(h.x + 40, h.y + 5)
@@ -676,7 +677,8 @@ func test_air_put_keeps_occ(t) -> void:
 	CA.put(a, u, to.x, to.y)
 	t.check(int(a.occ.get(k0, 0)) == o0 - 1 or ((o0 & 0xffff) == 1 and not a.occ.has(k0)), "parked put: off the old tile")
 	t.check((int(a.occ.get(nk, 0)) & 0xffff) == (on0 & 0xffff) + 1, "parked put: on the new tile")
-	CA.put(a, u, Air._tile(a, u).x, Air._tile(a, u).y)
+	CA.put(a, u, t0.x, t0.y)     # back on its berth
+	t.check(a.tk[u] == k0, "parked put: back on the berth")
 	t.check(fly(s, p[3], "go", h.x + 30, h.y + 30) == "", "it takes off")
 	t.check(a._aloft(u), "in the air")
 	var k1: int = a.tk[u]
