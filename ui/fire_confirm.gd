@@ -25,7 +25,7 @@ static func press(b: Button, ask_text: String) -> bool:
 	b.text = ask_text
 	# navy-n6: a WeakRef, not b itself: when the row / screen is freed before the timer ends, a lambda holding the freed
 	# button logs "Lambda capture at index 0 was freed" as it runs; the weak ref just resolves to null.
-	var wb := weakref(b)
+	var wb: WeakRef = weakref(b)
 	var off := func() -> void:
 		var bb = wb.get_ref()
 		if bb != null and is_instance_valid(bb) and int(bb.get_meta(&"confirm_seq", 0)) == seq:
