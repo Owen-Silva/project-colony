@@ -353,7 +353,7 @@ func test_air_crash_dry_tank(t) -> void:
 	var before := {}
 	for w in a.n:
 		if a.state[w] != AD.St.FREE:
-			before[w] = true
+			before[w] = int(a.kind[w])     # (a crewman may take the fallen plane's own freed row: compare kinds)
 	var at := Vector2i(-1, -1)
 	var k := -1
 	for i in 120:
@@ -367,7 +367,7 @@ func test_air_crash_dry_tank(t) -> void:
 	t.check(a.los.tile(at.x, at.y) != T.WATER, "it came down over land (%s)" % at)
 	var crew := 0
 	for w in a.n:
-		if a.state[w] != AD.St.FREE and not before.has(w):
+		if a.state[w] != AD.St.FREE and (not before.has(w) or int(a.kind[w]) != int(before[w])):
 			crew += 1
 			t.check(tile_of(a, w) == at, "a crewman bailed out on the crash tile %s (at %s)" % [at, tile_of(a, w)])
 			t.check(a.los.tile(tile_of(a, w).x, tile_of(a, w).y) != T.WATER, "never on water")
@@ -450,7 +450,7 @@ static func down_over(t, p: Array, pt: Vector2i):
 	var before := {}
 	for w in a.n:
 		if a.state[w] != AD.St.FREE:
-			before[w] = true
+			before[w] = int(a.kind[w])     # (a crewman may take the fallen plane's own freed row: compare kinds)
 	var kind: int = a.kind[u]
 	a.hp[u] = 0
 	a._down(u, -1)
@@ -459,7 +459,7 @@ static func down_over(t, p: Array, pt: Vector2i):
 	t.check(int(a.state[u]) == AD.St.FREE or int(a.kind[u]) != kind, "the plane fell (no row left)")
 	var crew: Array = []
 	for w in a.n:
-		if a.state[w] != AD.St.FREE and not before.has(w):
+		if a.state[w] != AD.St.FREE and (not before.has(w) or int(a.kind[w]) != int(before[w])):
 			crew.append(w)
 	return crew
 
