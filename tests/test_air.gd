@@ -879,18 +879,17 @@ func test_air_carry(t) -> void:
 	t.check(fly(s, sq, "base", berth.x, berth.y) == "", "back home with them")
 	var aboard: PackedInt32Array = a.ships.cargo.get(u, PackedInt32Array())
 	t.check(aboard.size() == 5, "the same 5 board again (%d)" % aboard.size())
-	var sea := Vector2i(-1, -1)
-	for r in range(3, 120):
-		for dx in [-r, r]:
-			var wx := posmod(berth.x + dx, Defs.WORLD_W)
-			if a.los.tile(wx, berth.y) == T.WATER and Ships.dry_near(a.los, wx, berth.y, Ships.SINK_WADE_R, fac) < 0:
-				sea = Vector2i(wx, berth.y)
-				break
-		if sea.x >= 0:
-			break
+	var sea := sea_tile(a, berth, false, fac)
 	if sea.x < 0:
-		t.check(false, "open sea near the arena")
-		return
+		# this arena has no open sea in reach: dig a patch of it (water out past SINK_WADE_R) 40 tiles east
+		sea = Vector2i(posmod(berth.x + 40, Defs.WORLD_W), berth.y)
+		var rr: int = Ships.SINK_WADE_R + 2
+		for dy in range(-rr, rr + 1):
+			for dx in range(-rr, rr + 1):
+				a.los.world.tile(sea.x + dx, sea.y + dy)     # (load the chunk so set_tile edits the cached one)
+				a.los.world.set_tile(sea.x + dx, sea.y + dy, T.WATER)
+		a.los.begin_tick()
+	t.check(a.los.tile(sea.x, sea.y) == T.WATER and Ships.dry_near(a.los, sea.x, sea.y, Ships.SINK_WADE_R, fac) < 0, "open sea at %s" % sea)
 	var sx: int = sea.x * AD.SUB + AD.SUB / 2
 	var sy: int = sea.y * AD.SUB + AD.SUB / 2
 	a.x[u] = sx
