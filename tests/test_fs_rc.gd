@@ -23,25 +23,26 @@ func test_fsrc_short_text_says_storage_full(t) -> void:
 	var stone := Defs.res_index("stone")
 	c.stock_take(stone, int(c.cit.public_stock(stone)))
 	t.check(int(c.cit.public_stock(stone)) == 0, "no public stone (%d)" % int(c.cit.public_stock(stone)))
-	var free0 := int(c.storage_free())
-	var st0 := BuildDock.short_text(s, cost)
-	t.check(st0.begins_with("short: ") and st0.contains("stone 0/%d" % int(cost[stone])), "names the stone gap: '%s'" % st0)
-	if free0 >= int(cost[stone]):
-		t.check(not st0.contains("storage"), "room for the stone (%d free): no storage words ('%s')" % [free0, st0])
-	# fill the store (logs) to the last unit: the state office can buy no stone into it (econ_room 0)
 	var logs := Defs.res_index("logs")
-	c.deposit(logs, maxi(0, int(c.storage_free())))
+	# the signed town's store starts over its capacity (free < 0): already full, so the state office buys no stone
+	var free0 := int(c.storage_free())
+	if free0 > 0:
+		c.deposit(logs, free0)
 	var room := int(c.econ_room(stone))
 	var st1 := BuildDock.short_text(s, cost)
 	t.check(room == 0, "the store is full (econ_room %d, free %d)" % [room, int(c.storage_free())])
-	t.check(st1.contains("stone 0/%d" % int(cost[stone])) and st1.ends_with(" (storage full)"),
+	t.check(st1.begins_with("short: ") and st1.contains("stone 0/%d" % int(cost[stone])) and st1.ends_with(" (storage full)"),
 		"full store: '%s'" % st1)
+	# room for the whole gap: no storage words
+	_room_to(c, int(cost[stone]) + 80)
+	var st0 := BuildDock.short_text(s, cost)
+	t.check(int(c.storage_free()) >= int(cost[stone]) and st0.contains("stone 0/%d" % int(cost[stone])) \
+		and not st0.contains("storage"), "room for the stone (%d free): '%s'" % [int(c.storage_free()), st0])
 	# a store with a little room left: the gap does not fit, and the text says how much does
-	c.stock_take(logs, 5)
+	c.deposit(logs, int(c.storage_free()) - 5)
 	var room2 := int(c.econ_room(stone))
 	var st2 := BuildDock.short_text(s, cost)
-	t.check(room2 > 0 and room2 < int(cost[stone]) and st2.ends_with(" (storage has room for %d)" % room2),
-		"nearly full store (room %d): '%s'" % [room2, st2])
+	t.check(room2 == 5 and st2.ends_with(" (storage has room for 5)"), "nearly full store (room %d): '%s'" % [room2, st2])
 	# a cost the stock covers: no text
 	t.check(BuildDock.short_text(s, [0]) == "", "nothing short: ''")
 	print("FSRC 3a free %d -> room %d / %d: '%s' | '%s' | '%s'" % [free0, room, room2, st0, st1, st2])
@@ -73,3 +74,11 @@ func test_fsrc_firm_building_panel_line(t) -> void:
 	var lines: Array = ColonyHud.s3_lines(s, fb, Defs.bdef(fb.kind))
 	t.check(st.begins_with("firm ") and lines.has("Status: " + st), "%s panel: 'Status: %s' in %s" % [fb.kind, st, str(lines)])
 	print("FSRC 3b %s #%d '%s' lines %s" % [fb.kind, int(fb.id), st, str(lines)])
+
+## Take stock (any goods, index order) until the store has `want` units free.
+static func _room_to(c, want: int) -> void:
+	for r in c.stock.size():
+		var need := want - int(c.storage_free())
+		if need <= 0:
+			return
+		c.stock_take(r, mini(need, int(c.stock[r])))
