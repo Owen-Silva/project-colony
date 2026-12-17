@@ -103,11 +103,12 @@ func _layout() -> void:
 	status_col = st[1]
 	y += 2 * k + lines.size() * (float(fs) + 2.0 * k)
 	size = Vector2(w, y + PAD * k)
-	var right := vp.x - 6.0 * k
+	# under the ARMY panel (right-aligned with it): left of it the HUD's resource bar would cover the title
 	var amp = nav.ov.panel
-	if amp != null and amp.visible:
-		right = amp.position.x - 4.0 * k
-	position = Vector2(right - w, TOP_ART * k)
+	if amp != null and amp.visible and amp.size.y > 0.0:
+		position = Vector2(amp.position.x + amp.size.x - w, amp.position.y + amp.size.y + 4.0 * k)
+	else:
+		position = Vector2(vp.x - 6.0 * k - w, TOP_ART * k)
 
 func hit_at(p: Vector2) -> String:
 	for h in _hits:
