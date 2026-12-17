@@ -451,7 +451,8 @@ func test_navy_other_players_squad_dropped(t) -> void:
 	_now(s, [cmd_t])
 	t.check(s.events.is_empty(), "another player's squad: the command is dropped unheard: %s" % [s.events])
 	_now(s, [cmd_m])
-	t.check(_ev(s, "Can't order that", "no ship in the squad"), "the sender's own squad is heard (and refused: no ship): %s" % [s.events])
+	# heard: refused (an empty squad on a dry route: sail names the route before the missing ship)
+	t.check(s.events.size() == 1 and TH.has_event(s.events, "Can't order that: "), "the sender's own squad is heard (and refused): %s" % [s.events])
 
 # --- determinism, save / load ---------------------------------------------------------------------------------------
 
