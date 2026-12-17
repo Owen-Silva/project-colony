@@ -42,6 +42,10 @@ army.gd   tick(sim)                                   # sim may be null (arena):
           to_dict() / from_dict(d) / canonical() -> PackedInt32Array
           side_dps(att, def, night_hit) -> milli-hp/s (static)   # A4 cold battles, see section 7
           var focus (PackedInt32Array SUB pairs), lod_force, orders (A2 hook), profile
+          spawn_ship(kind, faction, tile_x, tile_y, squad = -1) -> u   # navy-n2: mover SHIP rows only, nearest sailable tile <= 8
+          sail(squad, pts[Vector2i|[x, y]], beach = (-1, -1)) -> String  # navy-n2: "" or the refusal (WaterRoute.reason_text)
+          board(craft_u, squad) -> int                # navy-n2: foot soldiers within 2 tiles ride a landing craft
+          var ships (ship.gd: route{u: record}, cargo{craft: riders}, riding{rider: craft} derived)
 units.gd  alloc / free_row / is_live(u) / alive_in_rect(rect_tiles) -> PackedInt32Array / wound(u) -> 0|1|2
 combat.gd static damage_q(dmg_milli, hit_bp, counter_pct, armour_eff, mult_permille, target_hpmax) -> 1/1024 milli
           strike(u, v, d2, fallback) ; strike_wall(u, tx, ty) ; strike_hero(u) ; reach_of(u, target_elev)
@@ -137,6 +141,22 @@ hostile player soldier (`AD.hostile`) within 1.5 tiles stops it (hard: the colon
 `relations.may_kill` false: knocked out) and the letter and goods are lost; the courier walks home. The army never
 targets couriers on its own and gains nothing from one; the check reads unit rows only (no army state written), so
 army hashes are unchanged when no letters exist.
+
+Ships (navy-n2, `sim/army/ship.gd`): a `mover` SHIP row (patrol_boat, destroyer, landing_craft) floats (never `wet`)
+and enters only water inside an all-water 2x2 square (`Ship.sail_ok`, the WaterRoute ship rule; a bridge deck is
+gravel, so it blocks), never slipping diagonally past a tile it may not enter. `sail()` validates the polyline with
+`WaterRoute.validate(world, pts, true, SHIP_RANGE)` and stores a record `[beach key, n, waypoint keys...]` per ship;
+a ship on a record follows it waypoint by waypoint (no path search: vehicles.gd never queues a route ship) on its
+`SHIP_K` phase only, `SHIP_K` ticks' worth (army_view's STEP_MAX draws the gap smoothly). Blocked `STUCK_DROP`
+ticks it drops the route. Every tile changed burns `Vehicles.BURN_SHIP` fuel; an empty tank stops it. Only an
+`F_LANDING` row runs from water straight onto its record's beach (dry, walkable, not a deck, 4-next to the last
+waypoint) and unloads there: riders on the beach and its dry 8-neighbours, each squad that came off whole ordered
+to ENGAGE there. Riders (`board`) are off the map: GARRISON, no hash cell, no occupancy, out of the lists, not drawn;
+their x / y / tk follow the craft. A rider struck down lands first; a craft that sinks or is knocked out puts its
+riders in the water (MOVE there; `_dry_goal` takes them ashore). Any new order for the squad ends its routes.
+Saved as `ships` {r, c} and hashed as section -8000 ONLY when a route or a rider exists, so worlds without them keep
+their old saves and hashes. Ship combat chase (N4), commands `army_sail` / `army_board` (N5) and refuelling
+(supply) are other lanes'.
 
 ## 9. Not in A1 (stated plainly)
 
