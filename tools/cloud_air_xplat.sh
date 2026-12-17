@@ -7,7 +7,8 @@
 #   MODE=replay (default): runs it against the committed fixture (tools/qa/air_xplat.json; FIXTURE overrides):
 #     every 30 turns host and client hashes must match each other AND the fixture's (recorded on Linux).
 #   MODE=record: runs it with --out=xplat_out/air_xplat.json (no fixture compare); copy that file to
-#     tools/qa/air_xplat.json to commit.
+#     tools/qa/air_xplat.json to commit. Recorded 2026-12-17 on Linux (cloudtest run 50001620240, sim of d565df23:
+#     120 hashes, 3600 turns; script errors 0, host = client at every checkpoint).
 # Logs xplat_out/air_<os>.log; prints the AIRX lines, "script errors: N" and ONE verdict line:
 #   AIR XPLAT ok os=<os> checked=N diff=0 fixture=<match|none> end=<hash> ...
 #   AIR XPLAT FAIL os=<os> <reasons>
