@@ -22,7 +22,9 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const R = Defs.Res
 const TPM := 1800
-const DAYS := 5
+const DAYS := 5            # Economy pages on day 1 and day DAYS
+const ROW_DAYS := 10       # lane play-1216b: day rows (baseline) for days 0..ROW_DAYS
+const PO = preload("res://ui/econ/page_overview.gd")
 
 var d                      # the driver (SceneTree)
 var qa
@@ -185,6 +187,7 @@ func charter_post() -> void:
 		check("charter_firms", owned == 0 or rows.size() >= 1,
 			"one firm per staffed family workplace (%d staffed)" % owned, "%d handover firms, %d firms alive" % [rows.size(), e.firms.count()])
 	note("charter_post: h=%d currency '%s' (%s) firms %d" % [signed_h, Charter.currency_name(c), Charter.currency_symbol(c), e.firms.count()])
+	note("charter_post store: %s" % _store_line(c))
 	await qa.shot("v2_charter_after")
 
 # --- Days after the charter -------------------------------------------------------------------------------------------
@@ -221,6 +224,7 @@ func tick() -> void:
 	var m = _main()
 	var c = m.sim.colony
 	await _retry_locked()
+	gate_check("natural research")
 	if c.econ == null or signed_h < 0:
 		if tour_state == "" and float(d.cfg.get("v2tour", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.v2tour):
 			tour_state = "done"
@@ -231,7 +235,7 @@ func tick() -> void:
 	if day == last_day:
 		return
 	last_day = day
-	if day <= DAYS:
+	if day <= ROW_DAYS:
 		_day_row(e, day)
 	if (day == 1 or day == DAYS) and not pages_done.has(day):
 		pages_done[day] = true
@@ -262,12 +266,38 @@ func _day_row(e, day: int) -> void:
 		un.append("%d/%d" % [int(e.households.unemp(cl)), int(e.households.lf(cl))])
 		wp.append(EUI.money_short(snap, int(e.firms.wages_paid_day(cl))))
 	var row := {"day": day, "h": int(e.h), "prices": " ".join(pr), "unemp": un, "wages_paid": wp, "firms": e.firms.count(),
-		"on_offer_unsold": sold_none, "gov": EUI.money_short(snap, int(e.ledger.bal(DE.ACC_GOV)))}
+		"on_offer_unsold": sold_none, "gov": EUI.money_short(snap, int(e.ledger.bal(DE.ACC_GOV))),
+		# lane play-1216b baseline: the sim's own indicators (bp = basis points) + the Overview's yearly budget rate.
+		# e.indicator(), not e.stats.indicator(): exact ones (U_BP, TREASURY, GOV_DEBT, FIRMS) are computed in econ.gd
+		# and stats.ind never holds them (play-1216c: u_bp/treasury read 0 every day while the Overview showed 1.8% / 101k)
+		"u_bp": int(e.indicator(DE.Ind.U_BP)), "infl_bp": int(e.indicator(DE.Ind.INFL_BP)),
+		"treasury": EUI.money_short(snap, int(e.indicator(DE.Ind.TREASURY))),
+		"budget_y": EUI.money_short(snap, PO.budget_balance_y(snap)), "budget_pending": PO.budget_pending(snap),
+		"gov_debt": EUI.money_short(snap, int(e.indicator(DE.Ind.GOV_DEBT))),
+		"ind_firms": int(e.indicator(DE.Ind.FIRMS))}
+	row["store"] = _store_line(_main().sim.colony)
 	day_rows.append(row)
 	qa.say("V2 DAY", str(row))
 	for id in stuck:
 		if int(stuck[id]) == 3:
 			d._anomaly("v2_stuck_goods", "%s on offer with 0 sold for 3 econ days after the charter" % id, "MED")
+
+## Lane fs-rc (lead check): the store against its capacity and the room the state office's market buys stop at
+## (Colony.econ_room), the public stone, and the stone the unfinished public sites still lack (delivered + incoming).
+func _store_line(c) -> String:
+	var stone := Defs.res_index("stone")
+	var pub := int(c.cit.public_stock(stone)) if c.cit != null else int(c.stock[stone])
+	var sites := 0
+	var lack := 0
+	for b in c.buildings:
+		if b != null and not b.done and int(b.get("own", 0)) == 0:
+			var need := maxi(0, int(Defs.cost_of(b)[stone]) - int(b.delivered[stone]) - int(b.incoming[stone]))
+			if need > 0:
+				sites += 1
+				lack += need
+	return "stock %d / cap %d (free %d, econ_room %d), stone %d (public %d), public sites lacking stone %d (%d)" % [
+		int(c.stock_total()), int(c.capacity()), int(c.storage_free()), int(c.econ_room(stone)), int(c.stock[stone]), pub,
+		sites, lack]
 
 ## Economy window by input (G -> Government -> Economy tab -> Open, or G straight to it): Prices rows vs the sim,
 ## Businesses and Freight shots.
@@ -334,6 +364,7 @@ func _check_prices(es, day: int) -> void:
 func tour() -> void:
 	note("tour at game min %.1f (chartered %s)" % [qa.game_min(), Charter.chartered(_main().sim.colony)])
 	await qa.esc_clear()
+	await d.ctl_defences()   # lane play-1216b: walls / landmine / bridge pick + right click / Esc
 	await _army()
 	await _outpost()
 	await _dock()
@@ -373,11 +404,18 @@ func _why_locked(kind: String) -> String:
 	var c = _main().sim.colony
 	if not c.tech.kind_unlocked(kind):
 		return "locked (tech)"
+	# lane fs-rc (3a): the build dock's own words (citizens on: a site pays from the public share; "(storage full)"
+	# when the colony store has no room for the rest, as the state office's market buys stop there)
+	# Loaded by name, not preloaded: the playbase gate runs this driver on an older tree with no short_text.
 	var cost: Array = Defs.bdef(kind).cost
+	var bd: Script = load("res://ui/build_dock.gd")
+	for m in bd.get_script_method_list():
+		if m.name == "short_text":
+			return bd.call("short_text", _main().sim, cost)
 	var cz = c.get("cit")
 	var short := []
 	for r in mini(cost.size(), Defs.RES_COUNT):
-		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))   # citizens on: a site pays from the public share
+		var have: int = int(c.stock[r]) if cz == null else int(cz.public_stock(r))
 		if have < int(cost[r]):
 			short.append("%s %d/%d" % [Defs.RES_NAMES[r], have, int(cost[r])])
 	return "short: %s" % [", ".join(short)] if not short.is_empty() else ""
@@ -479,10 +517,44 @@ func _tech_assist() -> void:
 	var t = _main().sim.colony.tech
 	var gave: Array = []
 	for id in ["roads", "carts", "logistics", "boatbuilding"]:
+		if id == "boatbuilding":
+			gate_check("tech_assist")   # lane play-1216b: Logistics alone must unlock outposts, not docks
 		if not t.unlocked(id):
 			t.unlock(id)
 			gave.append(id)
 	qa.say("ASSIST", "tech_assist at %.1f: unlocked %s" % [qa.game_min(), gave])
+
+## Lane play-1216b (round-1 finding: outposts and docks both behind Boatbuilding): with Logistics done and
+## Boatbuilding not, the outpost must be unlocked and the dock locked (sim tech + the Build picker's lock).
+var gate_done := false
+func gate_check(why: String) -> void:
+	var m = _main()
+	var t = m.sim.colony.tech
+	if gate_done or not t.unlocked("logistics") or t.unlocked("boatbuilding"):
+		return
+	gate_done = true
+	var inv_o := _picker_state(m, "outpost")
+	var inv_d := _picker_state(m, "dock")
+	check("gate_outpost_logistics", t.kind_unlocked("outpost"), "outpost buildable with Logistics, before Boatbuilding (%s)" % why,
+		"sim unlocked %s, picker %s" % [t.kind_unlocked("outpost"), inv_o])
+	check("gate_dock_boatbuilding", not t.kind_unlocked("dock"), "dock still locked without Boatbuilding (%s)" % why,
+		"sim unlocked %s, picker %s" % [t.kind_unlocked("dock"), inv_d])
+
+## fs-fix-ui 14: how the pickers show `kind`: "locked" (a greyed row), "hidden" (not listed until its tech is
+## researchable: Contract.transport_shown / modern_shown) or "open". "picker locked false" read as a failure when the
+## dock was simply hidden. Inventory first, then the Build dock (build_mode.dock); "a/b" when both exist.
+static func _picker_state(m, kind: String) -> String:
+	var out: Array = []
+	var inv = m.get("inventory")
+	if inv != null:
+		var t = inv.tiles.get(kind)
+		out.append("locked" if inv.is_locked(kind) else ("hidden" if t == null or not (t as Control).visible else "open"))
+	var bm = m.get("build_mode")
+	var dk = bm.get("dock") if bm != null else null
+	if dk != null:
+		var r = dk.rows.get(kind)
+		out.append("locked" if dk.is_locked(kind) else ("hidden" if r == null or not (r as Control).visible else "open"))
+	return "/".join(out) if not out.is_empty() else "?"
 
 ## --build_assist=<game min>: once unlocked (outpost: Logistics, dock: Boatbuilding), top the store up to its cost
 ## (logged ASSIST), so the tour reaches them on a seed where stone runs dry (smoke4: stone 10/20 at g=137).
@@ -617,8 +689,16 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, m.ghost_tile.x), target.y - m.ghost_tile.y)) * px
 	if m.ghost_tile != target:
 		note("%s: ghost at %s, wanted %s" % [kind, m.ghost_tile, target])
+	if await d._ctl_step(kind, pos, x, y):   # lane play-1216b: right click / Esc must drop the Build mode pick
+		for i in 3:   # Esc with an empty hand leaves Build mode, so slot 1 opens it again (not toggles it off)
+			if not m.build_mode.is_active():
+				break
+			await qa.tap(KEY_ESCAPE)
+			await qa.frames(3)
+		return await _place_bm(kind, x, y)
 	await qa.click(pos, MOUSE_BUTTON_LEFT)
 	var ok: bool = await qa.until(func(): return d._building_at_xy(kind, x, y) != null, 2.0)
+	d._ctl_left(kind, ok, "Build mode")
 	if not ok:
 		note("%s: left click in Build mode placed nothing at %s (ghost %s ok %s, err '%s', on screen %s)" % [
 			kind, target, m.ghost_tile, m.ghost_ok, m.my_placement_error(kind, x, y), qa.world_point(target) != null])

@@ -83,6 +83,8 @@ func test_fs4_tax_gap_words(t) -> void:
 	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 500000).ends_with(" Savings cover about 5 days."), "5 days of savings: '%s'" % Lv.gap_text("1,200 LZG", -1200000, false, 500000))
 	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 3600000).ends_with(" Savings cover about 3 years."), "36 days = 3 years")
 	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 50000).ends_with(" Savings cover less than a day."), "under a day")
+	t.check(Lv.gap_text("65 LZG", -65000, true, 170000000).ends_with(" Savings cover it for more than 100 years."),
+		"a tiny gap on a big treasury: no 2607 years")
 	t.check(Lv.gap_text("1,200 LZG", -1200000, false, 0).ends_with(" The treasury is empty."), "empty treasury")
 
 ## 3. The first entry round runs on charter day: its scan is done at the charter on an estimate of unmet household

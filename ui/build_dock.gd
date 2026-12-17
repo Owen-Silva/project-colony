@@ -48,7 +48,7 @@ var _costs := {}                     # id -> cost Label
 var _bodies := {}                    # id -> the row's HBox (dimmed when locked)
 var _cost_text := {}                 # id -> its plain cost text
 var _locked := {}                    # id -> "Research X first"
-var _short := {}                     # id -> true: the colony stock can't pay its cost right now
+var _short := {}                     # id -> short_text: the colony stock can't pay its cost right now (fs-rc 3a)
 var _cost_raw := {}                  # id -> the catalog cost ({res_id: n} or per-resource Array)
 var _tips := {}                      # id -> the row's base tooltip (name and cost)
 var _descs := {}                     # id -> its catalog "desc" (kinds that have one; shown through Charter.desc)
@@ -327,10 +327,13 @@ func refresh(sim) -> void:
 			_restate(Contract.LANDMINE)
 	for id in rows:
 		var short: bool = not _locked.has(id) and not can_afford(sim, _cost_raw[id])
-		if short == _short.has(id) and not all:
+		# lane fs-rc (3a): the tooltip names what is short and, when the store has no room for it, says so; re-read
+		# while short so the counts follow the sim
+		var st := short_text(sim, _cost_raw[id]) if short else ""
+		if short == _short.has(id) and st == String(_short.get(id, "")) and not all:
 			continue
 		if short:
-			_short[id] = true
+			_short[id] = st
 		else:
 			_short.erase(id)
 		_restate(id)
@@ -351,21 +354,37 @@ func _restate(id: String) -> void:
 	l.add_theme_color_override("font_color", LOCK_TEXT if lock != "" else (ColonyHud.WARN if short else COST_TEXT))
 	var r: Control = rows[id]
 	r.mouse_default_cursor_shape = Control.CURSOR_ARROW if lock != "" else Control.CURSOR_POINTING_HAND
+	var st := String(_short.get(id, ""))             # fs-rc 3a: "short: stone 0/20 (storage full)"
 	r.tooltip_text = _tip(id) + ("\nNot enough in stock yet: the site waits for its materials" if short else "") \
+		+ ("\nS" + st.substr(1) if short and st != "" else "") \
 		+ ("\n" + cit_tip(id) if _cit_on else "")
 
 ## A row's base tooltip: name, cost and its description (lane th-text: the Town Hall's follows the world, Charter.desc).
 func _tip(id: String) -> String:
 	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
 
-## Lane pub-priv: the key under the title (a chip and a line each, no wider than a row: Slot margins 4 + icon 16 + gap
-## 3 + text column + 4, so it never widens the dock) and the crest chip + "Families" under the cost of every
+## Lane pub-priv: the key under the title (one line since lane fs-fix-ui: both chips and words, the sentences in its
+## tooltip; no wider than a row, so it never widens the dock) and the crest chip + "Families" under the cost of every
 ## family-built kind's row.
 func _make_cit_marks() -> void:
-	var kw := _text_w + ICON + 3 + 8 - 2 - OwnMarks.CHIP_SIZE.x - 2
-	for pub in [true, false]:
-		var k := Inventory.own_key(pub, wrap_art(KEY_PUBLIC if pub else KEY_FAMILY, kw))
-		_cit_note.add_child(k)
+	# lane fs-fix-ui (item 5): one line, "[chip] Public [chip] Family ?", the two sentences on hover. Wrapped, the key
+	# took 5 lines and pushed the list's last rows (Outpost) off a 720 / 1080 screen.
+	var key := HBoxContainer.new()
+	key.name = "Key"
+	GameTheme.set_sep(key, 6)
+	key.mouse_filter = Control.MOUSE_FILTER_PASS
+	key.tooltip_text = KEY_PUBLIC + "\n" + KEY_FAMILY
+	key.add_child(Inventory.own_key(true))
+	key.add_child(Inventory.own_key(false))
+	var q := Label.new()
+	q.name = "Help"
+	q.text = "?"
+	GameTheme.set_font(q, 1)
+	q.add_theme_color_override("font_color", COST_TEXT)
+	q.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	q.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.add_child(q)
+	_cit_note.add_child(key)
 	for id in rows:
 		if not Inventory.families_build(String(id)):
 			continue
@@ -400,6 +419,46 @@ static func can_afford(sim, cost) -> bool:
 			if int(cost[r]) > (int(st[r]) if cit == null else int(cit.public_stock(r))):
 				return false
 	return true
+
+## Lane fs-rc (3a; fs-fix-econ R7, seed 7: store 1213/1230): what the stock that pays a site is short of, in the sim's
+## numbers, "short: stone 0/20, planks 3/10", and when the colony store has no room for the rest (the state office's
+## market buys and every hauler stop at it: Colony.econ_room / room_for) why it stays short: " (storage full)", or
+## " (storage has room for N)" when the store can't take the whole gap. "" when the stock covers `cost`.
+static func short_text(sim, cost) -> String:
+	if sim == null or not ("colony" in sim) or sim.colony == null:
+		return ""
+	var col = Contract.colony(sim)
+	var st = col.stock
+	var cit = col.cit if "cit" in col else null
+	var need := {}                                    # res index -> cost
+	if cost is Dictionary:
+		for key in cost:
+			var r := Defs.res_index(key)
+			if r >= 0 and r < st.size():
+				need[r] = int(cost[key])
+	elif cost is Array:
+		for r in mini(cost.size(), st.size()):
+			need[r] = int(cost[r])
+	var parts: Array = []
+	var gap := 0
+	for r in need:
+		var have: int = int(st[r]) if cit == null else int(cit.public_stock(r))
+		if have < int(need[r]):
+			parts.append("%s %d/%d" % [Defs.RES_NAMES[r], have, int(need[r])])
+			gap = maxi(gap, int(need[r]) - have)
+	if parts.is_empty():
+		return ""
+	var room := -1
+	if col.has_method("econ_room"):
+		room = int(col.econ_room(0))
+	elif col.has_method("storage_free"):
+		room = maxi(0, int(col.storage_free()))
+	var why := ""
+	if room == 0:
+		why = " (storage full)"
+	elif room > 0 and room < gap:
+		why = " (storage has room for %d)" % room
+	return "short: %s%s" % [", ".join(parts), why]
 
 ## `text` broken into lines no wider than `w` art px: whole ", " items first (each comma stays on the line it ends),
 ## words only when one item alone is too wide.

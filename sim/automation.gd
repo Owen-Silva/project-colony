@@ -200,8 +200,13 @@ static func _feed(c, a: Dictionary, b: Dictionary) -> bool:
 ## open jobs from idle colonists by priority (fewest workers first, then id), keeping some idle
 ## for hauling; a high-priority opening may take a worker from a low-priority building.
 static func tick(c) -> void:
+	var cit_on: bool = c.cit != null and c.cit_host != null
 	for b in c.buildings:
 		if b.done and b.workers > 0 and target_reached(c, b):
+			# Lane fs-fix-econ #5: a firm's building in a chartered town (firm_rests) keeps the head count the economy's
+			# firm employs (host _firm_sync); zeroing it here every AUTO_ASSIGN_TICKS only had the sync take them back.
+			if cit_on and c.cit_host.firm_rests(b):
+				continue
 			c.set_workers(b.id, 0)
 	var keep := maxi(1, c.agents.size() / Defs.AUTO_IDLE_PER)
 	var open: Array = []

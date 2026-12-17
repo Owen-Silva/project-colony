@@ -62,6 +62,7 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")      # lane econ-tab-fix: TABS for the stage 4 citizens tour
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const Prewarm = preload("res://game/prewarm.gd")     # fs-fix-ui 14: the load cover the landing shot waits out
 const V2 = preload("res://tools/qa/play_v02x.gd")      # lane play-1216: v0.2.x systems + the charter's money checks
 var v2
 var s4_force := false                    # lane play-1216: charter_assist fired (stage 4 skips the PLAN3 gate)
@@ -321,6 +322,10 @@ func _landing_card() -> void:
 		if cw:
 			_anomaly("landing", "citizens world but the landing laws card did not open within 3 s", "MED")
 		return
+	# fs-fix-ui 14: the prewarm cover (game/prewarm.gd: a still of the Create form, "Loading world...", layer 100, eats
+	# clicks) sits over the card for its first frames: the shot showed the form and the tile click never landed.
+	if not await qa.until(func(): return not _cover_up(), 20.0):
+		_anomaly("landing", "the Loading world cover stayed up 20 s over the landing laws card", "MED")
 	var t0: int = main.sim.tick
 	await qa.shot("landing_laws")
 	await qa.wait(1.0)
@@ -339,6 +344,13 @@ func _landing_card() -> void:
 	qa.say("STATE", "landing laws picked %s result '%s' commands sent %d" % [want, ll.get("result"), (ll.get("sent") as Array).size() if ll.get("sent") != null else -1])
 	await qa.wait(1.0)
 	await qa.shot("after_landing")
+
+## The shipped prewarm cover is up (a child of main running game/prewarm.gd with its cover layer alive).
+func _cover_up() -> bool:
+	for ch in main.get_children():
+		if ch.get_script() == Prewarm and ch.cover != null and is_instance_valid(ch.cover):
+			return true
+	return false
 
 ## The home design's Singleplayer button (by text, any case; else by node name), or null.
 func _singleplayer_button() -> Control:
@@ -714,6 +726,7 @@ func _play() -> void:
 			await v2.tick()
 			await v2.army_wait()
 		await _brain(p._hero)
+		await _ko_watch()
 		await _steer()
 		await _hold_upkeep()
 		await _focus_guard()
@@ -1032,6 +1045,8 @@ func _place(kind: String, x: int, y: int) -> bool:
 		pos = mp
 		px = float(main.map_view.tile_pos_to_screen(x + 1.0, y).x - main.map_view.tile_pos_to_screen(x, y).x)
 		qa.say("ACT", "placing %s at %s from the map (hero too far / no path)" % [kind, target])
+	if not via_map and await _ctl_step(kind, pos, x, y):
+		return await _place(kind, x, y)   # lane play-1216b: one cancel check done (hand dropped), pick it again
 	if army_tool.call():
 		return await _place_army_tool(kind, target, pos, px, via_map)
 	for i in 4:
@@ -1052,11 +1067,110 @@ func _place(kind: String, x: int, y: int) -> bool:
 			" on the map" if via_map else "", kind, target, main.ghost_ok, s.placement_error(kind, x, y), n0, s.colony.buildings.size()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
+	_ctl_left(kind, ok, "map" if via_map else "hand")
 	await _close_map()
 	await qa.tap(KEY_Q)
 	if main.build_kind != "":
 		_anomaly("hand", "Q did not empty the hand (%s)" % main.build_kind, "MED")
 	return ok
+
+## Lane play-1216b (round-1 finding: hero knocked out at night once per run on Chill): one "KO" line per knock-out
+## with night / storm / cold seconds / hp before, a shot of the first three.
+var ko_n := 0
+var ko_was := false
+var ko_hp := 0
+var ko_cold := 0
+func _ko_watch() -> void:
+	var s = main.sim
+	var down: bool = int(s.hero_down) > 0
+	if down and not ko_was:
+		ko_n += 1
+		qa.say("KO", "hero knocked out #%d night %s storm %s cold_s %d hp_before %d day_t %s tile %s" % [ko_n, s.is_night(),
+			int(s.storm_t) > 0, ko_cold, ko_hp, s.get("day_t"), s.hero_tile()])
+		if ko_n <= 3:
+			await qa.shot("ko_%d" % ko_n)
+	ko_was = down
+	if not down:
+		ko_hp = int(s.hero_hp)
+		ko_cold = int(s.hero_cold)
+
+## Lane play-1216b: the one place rule by real input, once per kind. Step 0: with `kind` armed (hand, army tool or
+## Build mode), a RIGHT click on the spot must drop it; step 1 (the next pick): Esc must drop it. Neither may place
+## anything or open the game menu. Returns true when it ran a step (the caller picks the building again).
+## Log: "CTL PASS|FAIL <kind> <how> ...". The left click that then places is logged by _ctl_left.
+var ctl_done := {}         # kind -> steps done (0, 1, 2)
+var ctl_left := {}         # kind -> true once its left-click placement was logged
+
+func _armed(kind: String) -> bool:
+	return main.build_kind == kind or (main.army_overlay != null and main.army_overlay.placing() == kind)
+
+func _ctl_step(kind: String, pos: Vector2, x: int, y: int) -> bool:
+	var st: int = int(ctl_done.get(kind, 0))
+	if st >= 2 or main.map_view.visible or qa.ui_at(pos) != null or not _armed(kind):
+		return false
+	var bm0: bool = main.build_mode != null and main.build_mode.is_active()
+	# placed = a <kind> at the spot that was not there before (play-1216c: the old buildings.size() rise also counted
+	# families' own sites, and a site already at the spot failed both right click and Esc: smk10b woodcutter/storage)
+	var had: bool = _building_at_xy(kind, x, y) != null
+	await qa.point(pos)
+	await qa.frames(2)
+	var how := "right_click" if st == 0 else "esc"
+	if st == 0:
+		await qa.click(pos, MOUSE_BUTTON_RIGHT)
+	else:
+		await qa.tap(KEY_ESCAPE)
+	await qa.frames(4)
+	var dropped: bool = not _armed(kind)
+	var placed: bool = not had and _building_at_xy(kind, x, y) != null
+	var menu: bool = main.hud.menu_open()
+	var bm1: bool = main.build_mode != null and main.build_mode.is_active()
+	var ok: bool = dropped and not placed and not menu
+	qa.say("CTL", "%s %s %s | expected drops the building, places nothing, no menu | got dropped %s placed %s menu %s hand '%s' tool '%s' build_mode %s->%s g=%.2f" % [
+		"PASS" if ok else "FAIL", kind, how, dropped, placed, menu, main.build_kind,
+		main.army_overlay.placing() if main.army_overlay != null else "", bm0, bm1, qa.game_min()])
+	if not ok or (st == 0 and kind in ["outpost", "dock", "barracks"]):
+		await qa.shot("ctl_%s_%s" % [kind, how])
+	ctl_done[kind] = st + 1
+	if not dropped:   # recover so the playthrough goes on (not real input; the FAIL above is the finding)
+		if main.army_overlay != null:
+			main.army_overlay.cancel_place()
+		main.set_hand("")
+	await qa.esc_clear()
+	return true
+
+func _ctl_left(kind: String, ok: bool, how: String) -> void:
+	if ctl_left.has(kind):
+		return
+	ctl_left[kind] = true
+	qa.say("CTL", "%s %s left_click_places (%s) g=%.2f" % ["PASS" if ok else "FAIL", kind, how, qa.game_min()])
+
+## Lane play-1216b: defence kinds the playthrough never places (walls, landmine, bridges): pick each from the E picker
+## (real clicks), then right click and Esc must each drop it. Kinds still locked or hidden are noted, not failed.
+func ctl_defences() -> void:
+	var vr: Rect2 = root.get_visible_rect()
+	var spot: Vector2 = vr.get_center() + Vector2(0, -vr.size.y * 0.18)
+	for kind in ["palisade", "landmine", "bridge_wood", "stone_wall"]:
+		for step in 2:
+			await qa.esc_clear()
+			if not await _open_build():
+				return
+			var tile := qa.node("Tile_" + kind, main.inventory, false) as Control
+			if tile == null or not tile.is_visible_in_tree() or main.inventory.is_locked(kind):
+				qa.say("CTL", "NOTE %s not pickable (tile %s, locked %s) g=%.2f" % [kind, tile != null,
+					main.inventory.is_locked(kind) if tile != null else "-", qa.game_min()])
+				await qa.esc_clear()
+				break
+			await _show_tile(tile)
+			await qa.click(tile)
+			if not await qa.until(func(): return _armed(kind) and not main.inventory.is_open(), 1.5):
+				await _shot_anomaly("ctl", "clicking Tile_%s did not arm it (hand '%s', tool '%s')" % [kind, main.build_kind,
+					main.army_overlay.placing() if main.army_overlay != null else ""], "MED")
+				await qa.esc_clear()
+				break
+			if qa.ui_at(spot) != null:
+				spot = vr.get_center() + Vector2(vr.size.x * 0.15, 0)
+			await _ctl_step(kind, spot, -999, -999)
+	await qa.esc_clear()
 
 ## The army overlay's placement tool (barracks): point until its hover tile is the target, LEFT click, check.
 func _place_army_tool(kind: String, target: Vector2i, pos: Vector2, px: float, via_map: bool) -> bool:
@@ -1078,6 +1192,7 @@ func _place_army_tool(kind: String, target: Vector2i, pos: Vector2, px: float, v
 			kind, target, ov._why, main.sim.placement_error(kind, target.x, target.y), n0, main.sim.colony.buildings.size()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
+	_ctl_left(kind, ok, "army tool, map" if via_map else "army tool")
 	if ov.placing() != "":
 		await qa.click(pos, MOUSE_BUTTON_RIGHT)   # stop the tool, as its hint says
 	await _close_map()
@@ -1155,6 +1270,12 @@ func _workers(id: int, n: int) -> bool:
 	var b = main.sim.colony.building(id)
 	if b == null:
 		return false
+	# fs-fix-ui 14: a family's building ("run by Family N") has no staff control for the player: nothing to press.
+	if Charter.citizens_world(main.sim.colony) and int(b.get("own", 0)) != 0:
+		if not got.has("private_" + b.kind):
+			got["private_" + b.kind] = true
+			qa.say("NOTE", "workers: %s %d is run by a family (own %d): skipped" % [b.kind, id, int(b.get("own", 0))])
+		return true
 	var panel: Control = main.hud_colony.panel
 	if not await _use(id, func(): return panel.visible and main.selected_id == id, "workers"):
 		return false
@@ -1162,7 +1283,15 @@ func _workers(id: int, n: int) -> bool:
 	while int(b.workers) != n and tries < 12:
 		tries += 1
 		var want_plus: bool = n > int(b.workers)
-		var btn: Button = qa.button("+" if want_plus else "-", panel)
+		# fs-fix-ui 14: only the staff row's - / + (colony_hud _workers_row): the Automation "Keep - N +" row has the
+		# same labels, and a bare panel search pressed Keep "-" ("- on woodcutter stayed 1").
+		var wrow = main.hud_colony.get("_workers_row")
+		var btn: Button = qa.button("+" if want_plus else "-", wrow) if wrow != null and qa.visible_in_tree(wrow) else null
+		# play-1216c: with Automation unlocked the panel also shows "Keep - N +" (a stock target, not staff); a public
+		# building's real staffing control is Add crew, so it wins whenever it is shown (smk10b clicked Keep +).
+		var crew_add := qa.node("CrewAdd", panel) as Button
+		if want_plus and crew_add != null and qa.visible_in_tree(crew_add):
+			btn = null
 		if btn == null:
 			# Citizens world: public buildings staff through "Add crew" / "Fire staff" (ui/bldg_crew.gd), not +/-.
 			var add := qa.node("CrewAdd", panel) as Button
@@ -1173,6 +1302,12 @@ func _workers(id: int, n: int) -> bool:
 						_anomaly("workers", "Add crew disabled on %s: '%s'" % [b.kind, add.tooltip_text], "LOW")
 					break
 				btn = add
+			elif not want_plus and add != null and qa.visible_in_tree(add):
+				# fs-fix-ui 14: a crew-staffed public building steps down only through Fire staff (all of them): no "-".
+				if not got.has("nominus_" + b.kind):
+					got["nominus_" + b.kind] = true
+					qa.say("NOTE", "workers: %s has no - (crew staffed: Fire staff only): skipped" % b.kind)
+				break
 			else:
 				if not got.has("noplus_" + b.kind):
 					got["noplus_" + b.kind] = true
@@ -1240,11 +1375,45 @@ func _research(id: String, queue: bool) -> bool:
 		return false
 	var card := qa.node("Card_" + id, ts) as Control
 	var ok := false
+	var diag := ""   # fs-fix-ui 14: scroll + hover state when a card click is lost
 	if card == null:
 		_anomaly("research", "no tech card Card_%s" % id, "MED")
 	else:
 		# The card reads Shift from the keyboard (Input.is_key_pressed), as a player holds it: press the key around the
 		# click (lane qanight-play: a shift flag on the mouse event alone was a plain click = research_set).
+		# fs-fix-ui 14: the tree scrolls sideways (12+ columns); a card past the edge is scrolled to first, as a player
+		# drags the bar (play gate 97f3b45e: every later-column shift+click missed and went through as ASSIST).
+		# Play gate 5bd2b303: ensure_control_visible fixed the off-screen rows (fire_safety, boatbuilding, seafaring)
+		# but every card past column 5 still missed, so the scroll is also set by hand from the two rects.
+		var sc = ts.get("tree_scroll")
+		if sc is ScrollContainer and not (sc as ScrollContainer).get_global_rect().encloses(card.get_global_rect()):
+			var scc := sc as ScrollContainer
+			scc.ensure_control_visible(card)
+			await qa.frames(2)
+			var vr := scc.get_global_rect()
+			var cr := card.get_global_rect()
+			if not vr.encloses(cr):
+				scc.scroll_horizontal += int(cr.get_center().x - vr.get_center().x)
+				scc.scroll_vertical += int(cr.get_center().y - vr.get_center().y)
+				await qa.frames(2)
+			diag = "scroll h %d/%d v %d/%d view %s card %s" % [scc.scroll_horizontal, int(scc.get_h_scroll_bar().max_value),
+				scc.scroll_vertical, int(scc.get_v_scroll_bar().max_value), scc.get_global_rect(), card.get_global_rect()]
+		# Play gate 6d24ae31: the scroll branch never ran for the column 5+ cards (their rect sat inside the scroll's rect)
+		# and the click still missed, so the screen-space spot is logged too: card centre, window, scroll view, bar.
+		var at := QALib.center_of(card)
+		var win: Rect2 = (main as Node).get_viewport().get_visible_rect()
+		if sc is ScrollContainer:
+			var scv := sc as ScrollContainer
+			diag += " at %s win %s view %s h %d/%d" % [at, win.size, QALib.rect_of(scv), scv.scroll_horizontal,
+				int(scv.get_h_scroll_bar().max_value)]
+		if not win.has_point(at):
+			diag += " OFF-WINDOW"
+		await qa.point(at)
+		var hov: Control = (main as Node).get_viewport().gui_get_hovered_control()
+		if hov == null:
+			diag += " hovered none"
+		elif hov != card and not card.is_ancestor_of(hov):
+			diag += " hovered %s" % String(hov.get_path())
 		if queue:
 			qa.key(KEY_SHIFT, true)
 			await qa.frames(1)
@@ -1254,7 +1423,9 @@ func _research(id: String, queue: bool) -> bool:
 			await qa.frames(1)
 		ok = await qa.until(func(): return tech.current == id or tech.queue.has(id) or tech.unlocked(id), 1.5)
 		if not ok:
-			await _shot_anomaly("research", "%sclick on %s: current '%s' queue %s" % ["shift+" if queue else "", id, tech.current, tech.queue], "MED")
+			# fs-fix-ui 14: the order lands at the sim's next step (a busy or slow sim, x17 in play-1216b, showed it
+			# in the queue at the next check): judged again after the screen closes, below, before calling it lost.
+			await qa.shot("research_wait_%s" % id)
 	if not got.has("tech_screen_shot"):
 		got["tech_screen_shot"] = true
 		await qa.shot("tech_screen")
@@ -1262,6 +1433,11 @@ func _research(id: String, queue: bool) -> bool:
 	if not await qa.until(func(): return not ts.is_open(), 1.0):
 		_anomaly("modal", "R did not close the tech screen", "HIGH")
 		await qa.esc_clear()
+	if card != null and not ok:
+		ok = await qa.until(func(): return tech.current == id or tech.queue.has(id) or tech.unlocked(id), 4.0)
+		if not ok:
+			_anomaly("research", "%sclick on %s: current '%s' queue %s (5.5 s, screen closed) %s" % ["shift+" if queue else "",
+				id, tech.current, tech.queue, diag], "MED")
 	return ok
 
 ## Lane cit-progress: the brain's works crew order as a player gives it: 6 opens the Government screen, the Works crew

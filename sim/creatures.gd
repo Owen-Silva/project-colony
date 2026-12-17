@@ -585,11 +585,25 @@ func _tick_stalker(sim, c: Dictionary, night: bool) -> void:
 		var dmg: int = Defs.STALKER_DMG[sim.difficulty]
 		var hp := tg_pid(c.tg)
 		if hp >= 0:
-			sim.hurt_hero(dmg, "a night stalker", hp)
+			bite_hero(sim, dmg, hp)
 		else:
 			var a = _agent(sim, c.tg)
 			if a != null:
 				_acol.hurt(a, dmg, "a night stalker")
+
+## Lane fs-fix-ui (play-1216b R6: the hero was knocked out every night on Chill, even from full health): on Chill a
+## night stalker's bite never takes a hero below CHILL_BITE_FLOOR. It still stalks, bites and stops the regen, so it
+## scares; with cold's own Chill floor (Defs.HERO_COLD_FLOOR) a full-health hero always lives through the night.
+## Hard is unchanged. pid -1 = the acting player.
+const CHILL_BITE_FLOOR := Defs.HERO_HP / 2
+
+static func bite_hero(sim, dmg: int, pid := -1) -> void:
+	if sim.difficulty == Defs.Difficulty.CHILL:
+		var hp: int = sim.hero_hp if pid < 0 or pid == sim.acting else int(sim.players[pid].hero.hp)
+		dmg = mini(dmg, hp - CHILL_BITE_FLOOR)
+		if dmg <= 0:
+			return
+	sim.hurt_hero(dmg, "a night stalker", pid)
 
 func _nearest_fire(p: Vector2i) -> Vector2i:
 	var best: Vector2i = _fires[0]
@@ -832,7 +846,7 @@ func _tick_stalker1(sim, c: Dictionary, night: bool) -> void:
 		c.cd = Defs.STALKER_BITE_TICKS
 		var dmg: int = Defs.STALKER_DMG[sim.difficulty]
 		if c.tg == 0:
-			sim.hurt_hero(dmg, "a night stalker")
+			bite_hero(sim, dmg)
 		else:
 			var a = sim.colony.agent(c.tg)
 			if a != null:

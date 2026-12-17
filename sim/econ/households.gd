@@ -27,6 +27,7 @@ var beds := 0                         # housing capacity (charter input; housing
 var migr_w := PackedInt64Array()      # decaying weekly net migration by cause (flat CAUSE_COUNT)
 var migr_carry := PackedInt64Array()  # per class: migrants not yet moved, in 1/10000 of a person (sign = direction)
 var host_pop := -1                    # the host's citizens as of the last host_sync (-1 = not seen since the load)
+var meal_carry := PackedInt64Array()  # per meal good (_meal_g order): bought units not yet landed as a whole host unit
 
 # --- Derived -------------------------------------------------------------------------------------------------------
 var _meal_g := PackedInt64Array()     # meal goods and their meal value
@@ -52,6 +53,7 @@ func reset() -> void:
 	migr_w = F.zeros(DE.CAUSE_COUNT)
 	migr_carry = F.zeros(DE.CLS_COUNT)
 	host_pop = -1
+	meal_carry = F.zeros(DE.NEEDS[0].goods.size())
 	_derive()
 
 func _derive() -> void:
@@ -145,6 +147,7 @@ func consume_hour(h: int) -> void:
 		if bool(row.meals):
 			# Meals: cheapest per meal first; a short good leaves the rest of the meals to the next one.
 			var ord := _meal_order(m)
+			var div := _meal_div(e)
 			for k in ord:
 				var g: int = _meal_g[k]
 				var mv: int = _meal_v[k]
@@ -153,9 +156,17 @@ func consume_hour(h: int) -> void:
 				for c in DE.CLS_COUNT:
 					qty[c] = mini((want[c] + mv - 1) / mv, left[c] / maxi(1, unit))
 					any = any or qty[c] > 0
+				if any and div > 0:
+					# Lane fs-fix-econ #3: no more than the host's storage can take is bought (a purchase lands).
+					var cap: int = maxi(0, int(e.host().econ_room(DE.res_of(g))) * div - meal_carry[k])
+					if F.sum(qty) > cap:
+						qty = F.alloc_largest_remainder(cap, qty)
+						any = cap > 0
 				if not any:
 					continue
 				var got: PackedInt64Array = m.clear_batch(g, _buyers, qty, DE.CAT_HOUSEHOLD)
+				if div > 0:
+					_meal_land(e, k, F.sum(got), div)
 				for c in DE.CLS_COUNT:
 					var meals: int = mini(want[c], got[c] * mv)
 					want[c] -= meals
@@ -187,6 +198,31 @@ func consume_hour(h: int) -> void:
 	m.checkout(_buyers, value)
 	for c in DE.CLS_COUNT:
 		spent_d[c] += bal0[c] - led.bal(DE.ACC_HH + c)
+
+## Lane fs-fix-econ #3 (fs-econ-4 lead review: household food bought in the market never landed physically; the
+## town ate from the public store while the families' money went to the firms): in a chartered citizens town the
+## host gives its citizens per colonist (econ_meal_scale; 0 = no physical bridge, e.g. the synthetic host). The
+## economy's meals per colonist a day are NEEDS[0].per_cap_mu x scale, a colonist's are DAY_TICKS / EAT_INTERVAL, so
+## div market units of a meal good are one host unit (3 with today's numbers). 0 = no bridge.
+func _meal_div(e) -> int:
+	var hst = e.host()
+	if hst == null or not hst.has_method("econ_meal_scale"):
+		return 0
+	var sc: int = int(hst.econ_meal_scale())
+	if sc <= 0:
+		return 0
+	return maxi(1, int(DE.NEEDS[0].per_cap_mu) * sc * DE.Defs.EAT_INTERVAL / (1000 * DE.Defs.DAY_TICKS))
+
+## The meal good k the households just bought (n market units) lands in the host's store as whole host units; the
+## remainder carries to the next purchase (saved), so every unit bought lands.
+func _meal_land(e, k: int, n: int, div: int) -> void:
+	if n <= 0:
+		return
+	var t: int = meal_carry[k] + n
+	var units: int = t / div
+	meal_carry[k] = t - units * div
+	if units > 0:
+		e.host().econ_add(DE.res_of(_meal_g[k]), units)
 
 ## Engel curve: once the waterfall is funded, what is left of the hour's budget goes to tier 4 (luxury, leisure) in
 ## proportion to their base value, up to DE.LUX_MAX_X times the base need. Richer towns buy more, not save everything.
@@ -438,7 +474,8 @@ func to_dict() -> Dictionary:
 	return {"pop": F.unpack(pop_c), "lf": F.unpack(lf_c), "emp": F.unpack(emp_c), "sat": F.unpack(sat),
 		"part": F.unpack(part_bp), "inc": F.unpack(inc_ema), "budget": F.unpack(budget_d), "dep_open": F.unpack(dep_open),
 		"spent": F.unpack(spent_d), "carry": F.unpack(carry), "need_d": F.unpack(need_d), "got_d": F.unpack(got_d),
-		"beds": beds, "migr_w": F.unpack(migr_w), "migr_carry": F.unpack(migr_carry), "host_pop": host_pop}
+		"beds": beds, "migr_w": F.unpack(migr_w), "migr_carry": F.unpack(migr_carry), "host_pop": host_pop,
+		"meal_carry": F.unpack(meal_carry)}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -458,6 +495,7 @@ func from_dict(d: Dictionary) -> void:
 	migr_w = _load_cause_tallies(d.get("migr_w", []))
 	migr_carry = F.pack(d.get("migr_carry", []), DE.CLS_COUNT)
 	host_pop = int(d.get("host_pop", -1))
+	meal_carry = F.pack(d.get("meal_carry", []), DE.NEEDS[0].goods.size())
 
 func snapshot_part() -> Dictionary:
 	var e = econ()

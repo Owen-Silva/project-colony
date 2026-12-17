@@ -201,6 +201,10 @@ static func _plain_part(part: String) -> String:
 		return "no roof of its own"
 	m = _rx("beds", "^(\\d+) people, (\\d+) beds$").search(why)
 	if m != null:
+		# lane fs-fix-ui (item 7): a full home (beds = people) builds bigger for a child (choices.gd want = members
+		# + 1); "not enough beds (4 for 4 people)" read as a contradiction.
+		if int(m.get_string(2)) >= int(m.get_string(1)):
+			return "room for a child (%s beds, all taken)" % m.get_string(2)
 		return "not enough beds (%s for %s people)" % [m.get_string(2), m.get_string(1)]
 	m = _rx("grows", "^grows (\\d+) of the (\\d+) meals a day it eats$").search(why)
 	if m != null:

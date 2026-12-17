@@ -80,7 +80,7 @@ func attach(p_host, p_session) -> void:
 ## The session ended (or the player went back to the title): close everything and stop.
 func detach() -> void:
 	set_process(false)
-	write_dialog.close()
+	write_dialog.cancel()   # lane fs-fix-ui: also a letter still finding its road with the dialog closed
 	mailbox.close()
 	sys_lines.bind(null)
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):

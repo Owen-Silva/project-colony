@@ -944,7 +944,7 @@ func _hurt_hero(pid: int, dmg_hp: int, cause: String) -> void:
 		h.gather = -1
 		h.work = 0
 		h.cold = 0
-		sim.event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE], pid)
+		sim.event("You were knocked out by %s." % cause, pid)   # lane fs-fix-ui: the HUD holds the one countdown
 		if p.explore != null:
 			p.explore.knocked_out(h.x / Defs.SUB, h.y / Defs.SUB)
 

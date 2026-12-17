@@ -263,6 +263,8 @@ func send_and_wait(wd, cn: String) -> bool:
 		return false
 	for f in 1200:
 		await process_frame
+		if wd.is_routing():      # lane fs-fix-ui: the dialog closes on Send while the road is found
+			continue
 		if not wd.is_open() or wd.route_error != "":
 			break
 	return not wd.is_open()
