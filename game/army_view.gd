@@ -15,6 +15,10 @@ extends Node2D
 ## fx ring: new entries only; walls: rebuilt on nav_version / count change, hp scanned for damage stages every
 ## frame in a fight, 4x a second otherwise. No per-frame allocations (preallocated Packed*Array pools).
 ## Fog: a foreign unit shows only on a live vision cell of MY explore (MeView.explore(sim, me)), like caravans.
+## Warships (lane navy-n2): SHIP-class rows draw from game/art/ship_skins.gd (army_art.ship_look; own textures, not
+## the atlas, so no team material): the wake/shadow in the row item, hull + team-tinted flag in the sprite child, the
+## night glow over the grade in a layer-2 CanvasLayer (as civ_layer's glows) and the lamps as light pools through
+## colony_view.port_views[SHIP_PV] (night_overlay's port lamp list; anchors are Node2Ds in that layer).
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -63,6 +67,9 @@ const ARROW_COL := Color(0.30, 0.20, 0.12)
 const TRACER := Color(1.0, 0.92, 0.55)
 const ZAP_COL := Color(0.62, 0.86, 1.0)
 const DUST_COL := Color(0.62, 0.55, 0.46)
+const MAX_SHIP_GLOW := 64             # navy-n2: warship night glows drawn per frame (nearest rows first in row order)
+const SHIP_LAMP_SHIPS := 12           # navy-n2: warships whose lamps go to the night overlay (it keeps the 6 nearest)
+const SHIP_PV := "army_ships"         # navy-n2: our key in colony_view.port_views (its own keys are int building ids)
 
 var main = null
 var sim = null
@@ -132,6 +139,22 @@ var _fog := PackedByteArray()      # 0 hidden, 1 seen, 2 unknown (foreign units)
 var _vis := PackedByteArray()      # 1 = shown this frame
 var _lx := PackedFloat32Array()    # local px drawn this frame (pick API)
 var _ly := PackedFloat32Array()
+var _shp := PackedByteArray()      # navy-n2: 1 = the row draws as a warship (sprite child without the team material)
+var _shh := PackedFloat32Array()   # navy-n2: a warship's hull top above its anchor (px; health bar / banner height)
+
+# Warships (lane navy-n2): per kind, 1 = SHIP class with ship_skins art; glows / lamps of the rows drawn this frame.
+var _shipk := PackedByteArray()
+var _shipid: Array[String] = []
+var _shu := PackedInt32Array()     # rows drawn as warships this frame (first MAX_SHIP_GLOW)
+var _nship := 0
+var _sg_layer: CanvasLayer = null  # glow layer (2: over the night grade at 1, under the map at 3)
+var _sg_root: Node2D = null        # its transform = ysort's, so items sit at the rows' (lx, ly)
+var _sgi: Array[RID] = []          # glow items (pool)
+var _sgk := PackedInt32Array()     # glow item draw key (kind * 8 + facing), -1 none
+var _sgn := 0                      # glow items shown last frame
+var _anchors: Array[Node2D] = []   # lamp hosts (one per lit warship)
+var _lsig := -1                    # lamp list signature (rows, kinds, facings)
+var _lamps: Array = []             # [host, offset px, radius tiles, strength] (night_overlay port lamp shape)
 
 # Overlay lists, rebuilt every frame into preallocated buffers.
 var _bars := PackedFloat32Array()  # x, y, frac, hostile
@@ -256,6 +279,20 @@ func _ready() -> void:
 	_k_archer = ART.sprite_index("bandit_archer")
 	_k_sapper = ART.sprite_index("bandit_sapper")
 	_k_boss = ART.sprite_index("bandit_boss")
+	_shipk.resize(AD.UNITS.size())
+	for k in AD.UNITS.size():
+		var sid := String(AD.UNITS[k].id)
+		_shipid.append(sid)
+		_shipk[k] = 1 if int(AD.UNITS[k].get("cls", -1)) == AD.Cls.SHIP and ART.ShipSkins.has_kind(sid) else 0
+	_shu.resize(MAX_SHIP_GLOW)
+	_sgk.resize(MAX_SHIP_GLOW)
+	_sgk.fill(-1)
+	_sg_layer = CanvasLayer.new()
+	_sg_layer.layer = 2
+	_sg_layer.follow_viewport_enabled = true
+	add_child(_sg_layer)
+	_sg_root = Node2D.new()
+	_sg_layer.add_child(_sg_root)
 	if DisplayServer.get_name() != "headless":   # bake the atlas now, off the main thread (headless: lazily, as needed)
 		_bake = WorkerThreadPool.add_task(_bake_art, false, "army atlas bake")
 
@@ -305,6 +342,8 @@ func reset() -> void:
 	_trsig = -1
 	_tint_me = -1
 	_rel_key = -1
+	_nship = 0
+	_ship_pass()
 	_nbar = 0
 	_nmark = 0
 	_busy = false
@@ -434,6 +473,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 
 	_fx_pass(army)
 	_unit_pass(army, ex)
+	if _nship > 0 or _sgn > 0 or not _lamps.is_empty():
+		_ship_pass()
 	if _dlive > 0 or replace:
 		_dead_pass()
 	if wsig != _wsig:
@@ -495,6 +536,7 @@ func _grow(nr: int) -> void:
 	_st.resize(to); _kd.resize(to); _fa.resize(to); _ax.resize(to); _ay.resize(to); _bx.resize(to)
 	_by.resize(to); _t0.resize(to); _dur.resize(to); _key.resize(to); _ring.resize(to); _mod.resize(to)
 	_side.resize(to); _fired.resize(to); _fog.resize(to); _vis.resize(to); _lx.resize(to); _ly.resize(to)
+	_shp.resize(to); _shh.resize(to)
 	for u in range(was, to):
 		var ci := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(ci, parent)
@@ -511,6 +553,7 @@ func _grow(nr: int) -> void:
 		_side[u] = 1
 		_dur[u] = 1
 		_vis[u] = 0
+		_shp[u] = 0
 	_rows = to
 
 func _exit_tree() -> void:
@@ -533,6 +576,10 @@ func _exit_tree() -> void:
 		RenderingServer.free_rid(r)
 	for r in _mci:
 		RenderingServer.free_rid(r)
+	for r in _sgi:
+		RenderingServer.free_rid(r)
+	_sgi.clear()
+	_sgn = 0
 	_ci.clear(); _cs.clear(); _dci.clear(); _dcs.clear(); _wci.clear(); _cci.clear(); _mci.clear(); _mcs.clear()
 	_rows = 0
 
@@ -545,6 +592,7 @@ func _unit_pass(army, ex) -> void:
 	_nbar = 0
 	_nmark = 0
 	_nbub = 0
+	_nship = 0
 	units_drawn = 0
 	var anywet: bool = army._swim_live           # swim lane: no wet reads at all while nobody swims
 	var wet_a: PackedInt32Array = army.wet
@@ -597,6 +645,10 @@ func _unit_pass(army, ex) -> void:
 			_fired[u] = fired_a[u]
 			_fog[u] = 2
 			_side[u] = 1 if (f & 1) == 0 else -1
+			var sk := 1 if k < _shipk.size() and _shipk[k] == 1 else 0
+			if sk != _shp[u]:
+				_shp[u] = sk                 # navy-n2: a warship draws its own textures (no team material)
+				RenderingServer.canvas_item_set_material(_cs[u], RID() if sk == 1 else _mat_rid)
 		_st[u] = st
 		if xu != _bx[u] or yu != _by[u]:
 			var sdx := xu - _bx[u]
@@ -685,7 +737,10 @@ func _unit_pass(army, ex) -> void:
 		var sq := sq_a[u]
 		var host := _host[f]
 		var big := 1 if (fl_a[u] & AD.F_BIG) != 0 else 0
-		var rk := big + (8 if wt != 0 else 0)
+		var ship := _shp[u] == 1
+		if ship:
+			big = 1
+		var rk := big + (8 if wt != 0 else 0) + (16 + face_a[u] * 16 if ship else 0)
 		if sq >= 0 and sq < nsel and _sel[sq] == 1:
 			rk += 4
 		elif host == 1:
@@ -693,7 +748,11 @@ func _unit_pass(army, ex) -> void:
 		if rk != _ring[u]:
 			_ring[u] = rk
 			RenderingServer.canvas_item_clear(ci)
-			if wt != 0:                         # swimming: a ripple ring and a faint wake in place of the shadow
+			if ship:                           # navy-n2: the hull's own dark water and bow foam, under it
+				var lk: Dictionary = ART.ship_look(_shipid[k], face_a[u])
+				var sh: Texture2D = lk.shadow
+				RenderingServer.canvas_item_add_texture_rect(ci, Rect2(-(lk.sh_org as Vector2), sh.get_size()), sh.get_rid())
+			elif wt != 0:                       # swimming: a ripple ring and a faint wake in place of the shadow
 				RenderingServer.canvas_item_add_polyline(ci, _wake, PackedColorArray([WAKE_COL]), 1.0)
 				RenderingServer.canvas_item_add_polyline(ci, _ripple, PackedColorArray([RIPPLE_COL]), 1.25)
 			else:
@@ -702,40 +761,51 @@ func _unit_pass(army, ex) -> void:
 				RenderingServer.canvas_item_add_polyline(ci, _ring_big if big == 1 else _ring_pts,
 					_c_sel if (rk & 7) >= 4 else _c_host, 1.5 if (rk & 7) >= 4 else 1.25)
 		# sprite: animation by state, facing from the octant, colour from the faction
-		var fc := face_a[u]
-		var side := _side[u]
-		if fc == 7 or fc <= 1:
-			side = 1
-		elif fc >= 3 and fc <= 5:
-			side = -1
-		_side[u] = side
-		var anim := 0
-		var fi := 0
-		if st == AD.St.DOWNED:
-			anim = ART.Anim.DOWN
-		elif fired > 0 and now - fired <= ATTACK_TICKS:
-			anim = ART.Anim.ATTACK
-			fi = mini((now - fired) * 10 / 30, 2)
-		elif tick - _t0[u] <= dur:
-			anim = ART.Anim.WALK
-			fi = int(ms * 0.008) + u * 3
+		if ship:
+			# navy-n2: hull at the row's facing (army octants are vessel_art's: 0 E, 1 SE, 2 S ... 7 NE), the flag layer
+			# tinted the owner's colour; redrawn only when the facing or the faction changes
+			var skey := -2 - (face_a[u] * 64 + f)
+			if skey != _key[u]:
+				_key[u] = skey
+				_ship_sprite(u, k, face_a[u], f)
+			if _nship < MAX_SHIP_GLOW:
+				_shu[_nship] = u
+				_nship += 1
 		else:
-			fi = int(ms * 0.003) + u
-		var col: int = ART.ANIM_START[anim] + posmod(fi, ART.ANIM_COUNT[anim])
-		var key := (((k * 16 + col) * 2 + (1 if side < 0 else 0)) * 32 + f) * 2 + wt
-		if key != _key[u]:
-			_key[u] = key
-			var cs := _cs[u]
-			RenderingServer.canvas_item_clear(cs)
-			var src := ART.frame_rect(k, anim, fi if anim != ART.Anim.ATTACK else fi, side)
-			if wt != 0:                         # waist-deep: the art down to WAIST_PX above the feet, sunk to the water line
-				var org := ART.sprite_origin(k)
-				var keep := org.y - WAIST_PX
-				src.size.y = keep
-				RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(Vector2(-org.x, -keep),
-					Vector2(src.size.x, keep)), _tex_rid, src, _tints[f])
+			var fc := face_a[u]
+			var side := _side[u]
+			if fc == 7 or fc <= 1:
+				side = 1
+			elif fc >= 3 and fc <= 5:
+				side = -1
+			_side[u] = side
+			var anim := 0
+			var fi := 0
+			if st == AD.St.DOWNED:
+				anim = ART.Anim.DOWN
+			elif fired > 0 and now - fired <= ATTACK_TICKS:
+				anim = ART.Anim.ATTACK
+				fi = mini((now - fired) * 10 / 30, 2)
+			elif tick - _t0[u] <= dur:
+				anim = ART.Anim.WALK
+				fi = int(ms * 0.008) + u * 3
 			else:
-				RenderingServer.canvas_item_add_texture_rect_region(cs, ART.dest_rect(k), _tex_rid, src, _tints[f])
+				fi = int(ms * 0.003) + u
+			var col: int = ART.ANIM_START[anim] + posmod(fi, ART.ANIM_COUNT[anim])
+			var key := (((k * 16 + col) * 2 + (1 if side < 0 else 0)) * 32 + f) * 2 + wt
+			if key != _key[u]:
+				_key[u] = key
+				var cs := _cs[u]
+				RenderingServer.canvas_item_clear(cs)
+				var src := ART.frame_rect(k, anim, fi if anim != ART.Anim.ATTACK else fi, side)
+				if wt != 0:                         # waist-deep: the art down to WAIST_PX above the feet, sunk to the water line
+					var org := ART.sprite_origin(k)
+					var keep := org.y - WAIST_PX
+					src.size.y = keep
+					RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(Vector2(-org.x, -keep),
+						Vector2(src.size.x, keep)), _tex_rid, src, _tints[f])
+				else:
+					RenderingServer.canvas_item_add_texture_rect_region(cs, ART.dest_rect(k), _tex_rid, src, _tints[f])
 		if wt != 0 and air_a[u] >= air_full and _nbub < MAX_BUBS:   # drowning: a bubble puff
 			var bb := _nbub * 3
 			_bubs[bb] = lx; _bubs[bb + 1] = ly; _bubs[bb + 2] = float(u)
@@ -743,7 +813,7 @@ func _unit_pass(army, ex) -> void:
 		# overlay: health bar when hurt, banner over a squad leader, a cross over a downed unit
 		var hpv := hp_a[u]
 		var hpm := hpm_a[u]
-		var head: float = (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
+		var head: float = _shh[u] if ship else (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
 		if st == AD.St.DOWNED:
 			_mark(lx, ly - 22.0, f, Mark.DOWNED)
 		elif hpv < hpm and _nbar < MAX_BARS and hpm > 0:
@@ -794,8 +864,88 @@ func _gone(u: int, died: bool) -> void:
 	if was_vis:
 		_vis[u] = 0
 		RenderingServer.canvas_item_set_visible(_ci[u], false)
-		if died:
+		if died and _shp[u] == 1:          # navy-n2: a warship goes down in a burst (the sim keeps its wreck)
+			var wx := _lx[u] + _origin.x
+			var wy := _ly[u] + _origin.y
+			_spawn(Shot.BURST, wx, wy - 10.0, wx, wy - 10.0, true)
+			_spawn(Shot.FLASH, wx, wy - 6.0, wx, wy - 6.0, true)
+		elif died:
 			_corpse(_lx[u] + _origin.x, _ly[u] + _origin.y, _kd[u], _fa[u], _side[u])
+
+# ---------------------------------------------------------------- warships (lane navy-n2)
+
+## A warship row's sprite child: hull at -org, the flag layer over it tinted the owner's colour (no material).
+func _ship_sprite(u: int, k: int, fc: int, f: int) -> void:
+	var cs := _cs[u]
+	RenderingServer.canvas_item_clear(cs)
+	var lk: Dictionary = ART.ship_look(_shipid[k], fc)
+	var org: Vector2 = lk.org
+	var body: Texture2D = lk.body
+	var flag: Texture2D = lk.flag
+	RenderingServer.canvas_item_add_texture_rect(cs, Rect2(-org, body.get_size()), body.get_rid())
+	RenderingServer.canvas_item_add_texture_rect(cs, Rect2(-org, flag.get_size()), flag.get_rid(), false,
+		_tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
+	_shh[u] = org.y + 4.0
+
+## Night: the warships drawn this frame get their glow layer (alpha = the grade's darkness, as the port glows) over
+## the night grade, and their lamps go to the night overlay as port lamp pools. By day / with none: all hidden.
+func _ship_pass() -> void:
+	var dk := 0.0
+	var nt = main.get("night") if main != null else null
+	if nt != null:
+		dk = smoothstep(0.05, 0.5, float(nt.get("darkness")))
+	var ng := 0
+	if dk > 0.001 and _nship > 0 and ysort != null:
+		_sg_root.transform = ysort.get_global_transform()
+		var parent := _sg_root.get_canvas_item()
+		for i in _nship:
+			var u := _shu[i]
+			if i == _sgi.size():
+				var it := RenderingServer.canvas_item_create()
+				RenderingServer.canvas_item_set_parent(it, parent)
+				_sgi.append(it)
+			var gi := _sgi[i]
+			var gk := _kd[u] * 8 + int(sim.army.face[u])
+			if gk != _sgk[i]:
+				_sgk[i] = gk
+				RenderingServer.canvas_item_clear(gi)
+				var lk: Dictionary = ART.ship_look(_shipid[_kd[u]], gk & 7)
+				var g: Texture2D = lk.glow
+				RenderingServer.canvas_item_add_texture_rect(gi, Rect2(-(lk.org as Vector2), g.get_size()), g.get_rid())
+			RenderingServer.canvas_item_set_transform(gi, Transform2D(0.0, Vector2(_lx[u], _ly[u])))
+			RenderingServer.canvas_item_set_modulate(gi, Color(1, 1, 1, dk * (0.45 if _mod[u] == 1 else 1.0)))
+			if i >= _sgn:
+				RenderingServer.canvas_item_set_visible(gi, true)
+			ng += 1
+	for j in range(ng, _sgn):
+		RenderingServer.canvas_item_set_visible(_sgi[j], false)
+	_sgn = ng
+	# lamps: one anchor per lit warship (moved every frame); the list is rebuilt only when the ships or facings change
+	var nl := mini(ng, SHIP_LAMP_SHIPS)
+	var sig := 0 if nl > 0 else -1
+	for i in nl:
+		var u := _shu[i]
+		sig = (sig * 31 + (u * 64 + _kd[u]) * 8 + int(sim.army.face[u])) & 0x3fffffff
+		if i == _anchors.size():
+			var an := Node2D.new()
+			_sg_root.add_child(an)
+			_anchors.append(an)
+		_anchors[i].position = Vector2(_lx[u], _ly[u])
+	if sig == _lsig:
+		return
+	_lsig = sig
+	_lamps = []
+	for i in nl:
+		var u := _shu[i]
+		for l: Array in ART.ShipSkins.night_lights(_shipid[_kd[u]], int(sim.army.face[u])):
+			_lamps.append([_anchors[i], l[0], l[1], l[2]])
+	var cv = main.get("colony_view") if main != null else null
+	var pv = cv.get("port_views") if cv != null else null
+	if pv is Dictionary:
+		if _lamps.is_empty():
+			pv.erase(SHIP_PV)
+		else:
+			pv[SHIP_PV] = {"glows": [], "lamps": _lamps}
 
 # ---------------------------------------------------------------- deaths
 
