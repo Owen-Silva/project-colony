@@ -593,8 +593,12 @@ func tick(s) -> void:
 			_act(u, 1)
 		elif st == AD.St.MOVE:
 			# _act's MOVE case, inline
-			if _sroute and (u + now) % Ships.SHIP_K != 0 and mover[u] == AD.Mover.SHIP and ships.route.has(u):
-				continue     # Navy N2: a ship on a planned route sails on its SHIP_K phase only (_sfollow)
+			if _sroute and mover[u] == AD.Mover.SHIP and ships.route.has(u):
+				# Navy N2: a ship on a planned route sails on its SHIP_K phase only, SHIP_K ticks' worth (_sfollow;
+				# _step -> _vstep's dispatch inline: an empty tank stands still)
+				if (u + now) % Ships.SHIP_K == 0 and (fuelmax[u] <= 0 or fuel[u] > 0) and _sfollow(u, gx[u], gy[u], Ships.SHIP_K):
+					state[u] = AD.St.IDLE
+				continue
 			if _step(u, gx[u], gy[u], 1):
 				state[u] = AD.St.IDLE
 		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
@@ -2384,13 +2388,16 @@ func _sfollow(u: int, tx: int, ty: int, dt: int) -> bool:
 				ships.route.erase(u)
 				_sroute = not ships.route.is_empty()
 				i = 0
-	vwp[u] = i if ships.route.has(u) else 0
+	vwp[u] = i if ships.route.has(u) else 0     # (a beach unload can end the route: _unload -> set_order)
 	if _smoved > 0:
 		mvt[u] += dt if dt == 1 else mini(dt, (_smoved + spe[u] - 1) / spe[u])
 		run[u] += _smoved
 		stuck[u] = 0
 		if x[u] != x0 or y[u] != y0:
-			face[u] = Los.dir8(Defs.wrap_delta_sub(x[u], x0), y[u] - y0)
+			var fdx := x[u] - x0
+			if fdx > HALF_W or fdx <= -HALF_W:
+				fdx = Defs.wrap_delta_sub(x[u], x0)
+			face[u] = Los.dir8(fdx, y[u] - y0)
 	return arrived
 
 ## Sail u toward SUB point (tx, ty) with `budget` SUB (sub-steps of at most 192: the diagonal, else either axis, as
@@ -2425,7 +2432,11 @@ func _sgo(u: int, tx: int, ty: int, budget: int) -> int:
 			nx = ox0 + dx * s / dist
 			ny = oy0 + dy * s / dist
 		budget -= s
-		if _senter(u, nx, ny):
+		if nx >= 0 and nx < Defs.WORLD_W_SUB and ny >= 0 and (nx >> 8) == (ox0 >> 8) and (ny >> 8) == (oy0 >> 8):
+			x[u] = nx     # _senter's same-tile case, inline (most sub-steps stay on their tile)
+			y[u] = ny
+			_smoved += s
+		elif _senter(u, nx, ny):
 			_smoved += s
 		elif posmod(nx, Defs.WORLD_W_SUB) != ox0 and _senter(u, nx, oy0):
 			_smoved += s
@@ -2458,8 +2469,14 @@ func _senter(u: int, nx: int, ny: int) -> bool:
 	var beach := false
 	var ei := 0
 	if _sail(ntx, nty):
-		if ntx != otx and nty != oty and (not _sail(ntx, oty) or not _sail(otx, nty)):
-			return false
+		# a diagonal step: both side tiles sailable. From a WATER tile that is the two sides being WATER (the four
+		# tiles are then an all-water 2x2, so each side is sailable): three tile reads, not two full _sail checks
+		if ntx != otx and nty != oty:
+			if los.tile(otx, oty) == Defs.Terrain.WATER:
+				if los.tile(ntx, oty) != Defs.Terrain.WATER or los.tile(otx, nty) != Defs.Terrain.WATER:
+					return false
+			elif not _sail(ntx, oty) or not _sail(otx, nty):
+				return false
 		if los.walls != null and los.walls.blocks_move(ntx, nty, f):
 			return false
 		ei = los.elev(ntx, nty) * 2 + los.conceal(ntx, nty)
