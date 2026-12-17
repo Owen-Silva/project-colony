@@ -9,9 +9,9 @@ extends SceneTree
 ## The client's commands, all through Sim.enqueue -> Lockstep (local_command -> host_input -> bundle -> every machine):
 ##   recruit a patrol boat at dock A; UNLOAD_AT: the craft sails down the claim river and west along the channel and
 ##   beaches on the south bank (the riflemen step ashore); SHIP_ORDER: the boat sails down the home river and east
-##   along the channel; AIR_ORDER (reserved: refused on every machine); RETURN_TO_BASE once the boat is there: back to
-##   dock A, refuelled from the home stores. The host sends a SHIP_ORDER for the client's craft squad (another player's
-##   squad: dropped unheard on every machine).
+##   along the channel, out past COLONY_RADIUS (away: no refuel); AIR_ORDER (reserved: refused on every machine);
+##   RETURN_TO_BASE once the boat is there: to the nearest own dock (Army.navy_base: outpost dock C), refuelled there.
+##   The host sends a SHIP_ORDER for the client's craft squad (another player's squad: dropped unheard everywhere).
 ## Every EVERY turns both machines' Lockstep.state_hash must match (and the fixture's, recorded on Linux); the
 ## Lockstep's own checkpoints (HASH_EVERY) must raise no desync.
 ##   godot --headless --path . -s tools/qa/navy_cmd_xplat.gd -- [--out=path.json] [--fixture=res://tools/qa/navy_cmd_xplat.json]
@@ -39,6 +39,7 @@ const HOST_PID := 1        # the host's colony
 const T_RECRUIT := 30
 const T_SPOOF := 45
 const T_AIR := 90
+const REACH := Vector2i(66, 21)   # the SHIP_ORDER's end (from home): east along the channel, past COLONY_RADIUS 64
 
 var host = Lockstep.new()
 var cl = Lockstep.new()
@@ -56,6 +57,7 @@ var isq := -1
 var beach := Vector2i(-1, -1)
 var sent := {}             # client script: step -> client turn it went out
 var boat_start := Vector2i(-1, -1)
+var home_port := -1        # the port RETURN_TO_BASE sails to (Army.navy_base: the nearest own dock, outpost dock C)
 var obs := {"h": {}, "c": {}}   # per machine: reached, fuel_min, landed, refused, recruit_no
 var evlog := 0
 
@@ -242,15 +244,24 @@ func _client_act() -> void:
 		return
 	if not sent.has("ship_order"):
 		boat_start = _tile(a, b)
-		s.enqueue(CA.ship_order(s.tick, a.squad[b], [boat_start, Vector2i(boat_start.x, h.y + 21), Vector2i(h.x + 30, h.y + 21)]))
+		s.enqueue(CA.ship_order(s.tick, a.squad[b], [boat_start, Vector2i(boat_start.x, h.y + REACH.y), h + REACH]))
 		sent["ship_order"] = u
-	elif not sent.has("return_to_base") and u >= int(sent.ship_order) + 60 and not a.ships.route.has(b):
-		var bv: Vector2i = s.transport.port(pa).berth
-		var at: Vector2i = Ships.find_water(a.los, bv.x, bv.y, 8)
-		var cur := _tile(a, b)
-		s.enqueue(CA.return_to_base(s.tick, a.squad[b], [cur, Vector2i(at.x, h.y + 21), at]))
+	elif not sent.has("return_to_base") and u >= int(sent.ship_order) + 60 and _tile(a, b) == h + REACH:
+		# the route the player's view would plan: Army.navy_base (read-only; it reads army.sim, bound only in a tick)
+		var was = a.sim
+		a.sim = s
+		var nb: Dictionary = a.navy_base(a.squad[b])
+		a.sim = was
 		sent["return_to_base"] = u
-		print("NAVYX return_to_base client_turn=%d from=+%s to=+%s fuel=%d/%d" % [u, cur - h, at - h, a.fuel[b], a.fuelmax[b]])
+		if nb.is_empty():
+			why.append("no_navy_base")
+			return
+		home_port = int(nb.port)
+		var at: Vector2i = nb.at
+		var cur := _tile(a, b)
+		s.enqueue(CA.return_to_base(s.tick, a.squad[b], [cur, Vector2i(at.x, cur.y), at]))
+		print("NAVYX return_to_base client_turn=%d port=%d (dock A %d) from=+%s to=+%s fuel=%d/%d" % [u, home_port, pa,
+			cur - h, at - h, a.fuel[b], a.fuelmax[b]])
 
 ## The host (pid 1): a SHIP_ORDER for the client's craft squad (another player's: every machine drops it).
 func _host_act() -> void:
@@ -288,7 +299,7 @@ func _after(ls, hashes: Dictionary, tag: String) -> void:
 	if b >= 0:
 		var bt := _tile(a, b)
 		o["fuel_min"] = mini(int(o.get("fuel_min", 1 << 30)), int(a.fuel[b]))
-		if bt == Vector2i(h.x + 30, h.y + 21) and not o.has("reached"):
+		if bt == h + REACH and not o.has("reached"):
 			o["reached"] = ls.turn
 	if not o.has("landed") and _landed(a) == 3:
 		o["landed"] = ls.turn
@@ -341,8 +352,9 @@ func _facts(s, tag: String) -> Dictionary:
 	f["reached_turn"] = int(o.get("reached", -1))
 	f["fuel_min"] = int(o.get("fuel_min", -1))
 	if b >= 0:
-		var bv: Vector2i = s.transport.port(pa).berth
+		var bv: Vector2i = s.transport.port(home_port).berth if home_port > 0 else Vector2i(-999, -999)
 		f["boat_home_dist"] = Defs.tile_dist(_tile(a, b), bv)
+		f["home_port"] = home_port
 		f["boat_route"] = a.ships.route.has(b)
 		f["boat_fuel"] = int(a.fuel[b])
 		f["boat_fuelmax"] = int(a.fuelmax[b])
@@ -361,7 +373,7 @@ func _judge(f: Dictionary) -> void:
 		why.append("landed=%d" % int(f.landed))
 	if not bool(f.reached):
 		why.append("boat_never_reached_the_channel_end")
-	if int(f.get("boat_home_dist", 99)) > 10 or bool(f.get("boat_route", true)):
+	if int(f.get("boat_home_dist", 99)) > 10:   # (a finished route stays on record: boat_route is logged, not judged)
 		why.append("boat_not_home dist=%d" % int(f.get("boat_home_dist", 99)))
 	if int(f.fuel_min) >= int(f.get("boat_fuelmax", 0)) or int(f.get("boat_fuel", 0)) != int(f.get("boat_fuelmax", -1)):
 		why.append("refuel fuel_min=%d fuel=%d/%d" % [int(f.fuel_min), int(f.get("boat_fuel", 0)), int(f.get("boat_fuelmax", 0))])
