@@ -2693,7 +2693,7 @@ func _rebuild_derived() -> void:
 		if state[u] == AD.St.FREE:
 			continue
 		swm[u] = 1 if AD.can_swim(cls[u], faction[u], flags[u]) else 0
-		var rd := _ride and ships.riding.has(u)     # Navy N2: a rider is off the map (no hash cell, no occupancy, dry)
+		var rd: bool = _ride and ships.riding.has(u)     # Navy N2: a rider is off the map (no hash cell, no occupancy, dry)
 		wet[u] = 1 if not rd and mover[u] != AD.Mover.SHIP and los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
 		if wet[u] != 0 or air[u] != 0:
 			_swim_live = true
