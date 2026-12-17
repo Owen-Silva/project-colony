@@ -1103,7 +1103,11 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
 		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order":
+			var was_s = army.sim
+			if ty in NAVY_SQ:
+				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
 			var e: String = army.apply_command(cmd)
+			army.sim = was_s
 			if e != "":
 				event("Can't order that: %s." % e, _acting)
 		"pvp":   # relations.gd H9 (WORLD, host only): routing admits by absent (= 0) and the host list (-1); set_pvp refuses by > 0
@@ -1115,7 +1119,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"wall_remove":
 			_wall_unrun(cmd)
 		"recruit":   # barracks.gd B2 (colony_army.gd: all or nothing)
+			var was_r = army.sim
+			army.sim = self         # navy-n5: a ship's port is looked up in the transport registry (its outpost store)
 			var e: String = CA.cmd_recruit(colony, army, cmd, _acting, tick)
+			army.sim = was_r
 			if e != "":
 				event("Can't recruit: %s." % e, _acting)
 		"discharge":   # barracks.gd B2
