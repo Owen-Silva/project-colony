@@ -258,7 +258,7 @@ func _update_price(s: Dictionary, nat: int) -> void:
 
 func _chart_day(i: int) -> String:
 	var d := int(snap.get("day", 0)) - int(chart.series[0].size()) + i
-	return EUI.date_text({"year": d / DE.YEAR_DAYS, "day": d})
+	return EUI.day_text(d)
 
 ## Cap state: off / binding (it stops at least one line the price alone would not) / above every line's cost.
 func _cap_text() -> Array:

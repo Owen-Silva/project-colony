@@ -121,7 +121,7 @@ func test_citizens_barter_shortage_order_and_news(t) -> void:
 	for e in sh:
 		order.append(int(e[0]))
 	t.check(order == [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.FOOD], "largest deficit first, ties lower r: %s" % [sh])
-	t.check(b.news().begins_with("Logs short: wanted 80, offered 30."), "news: %s" % b.news())
+	t.check(b.news().begins_with("Family market: logs short (families wanted 80, offered 30)"), "news: %s" % b.news())
 	t.check(_verify(b, 3, offer, want) == "", _verify(b, 3, offer, want))
 
 func test_citizens_barter_stall_participant(t) -> void:

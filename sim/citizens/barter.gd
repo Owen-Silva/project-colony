@@ -127,15 +127,15 @@ func begin(day: int, ids: PackedInt32Array, offer: PackedInt64Array, want: Packe
 		if _tot_want[r] > _tot_off[r]:
 			_short.append([r, int(_tot_want[r]), int(_tot_off[r])])
 	_short.sort_custom(_short_before)
+	# Lane fs-fix-econ #10: the news names the families' market. "Food short: wanted 124, offered 0" read as the town
+	# having no food while the HUD showed 127: those 127 are the public store's, which never trades here.
 	_news = ""
 	if not _short.is_empty():
 		var parts := PackedStringArray()
 		for e in _short.slice(0, 2):
 			var row: Array = e
-			var nm: String = Defs.RES_NAMES[int(row[0])]
-			parts.append("%s short: wanted %d, offered %d." % [nm.substr(0, 1).to_upper() + nm.substr(1),
-				int(row[1]), int(row[2])])
-		_news = " ".join(parts)
+			parts.append("%s short (families wanted %d, offered %d)" % [Defs.RES_NAMES[int(row[0])], int(row[1]), int(row[2])])
+		_news = "Family market: %s." % "; ".join(parts)
 	_phase = 0
 	_pass = 0
 	_r = 0

@@ -1741,12 +1741,15 @@ func e_tax_gap() -> void:
 	if gap == null or r.step == null:
 		row("FAIL", where, "TaxGap", "a warning line on the Tax rates card", "missing")
 		return
-	var bal := Ov.budget_balance_y(pg.snap)
+	# Lane fs-fix-econ #7: levers Applied above that the sim's yearly rate (closed days) does not hold yet count in
+	# (pg.sent_y, shown in the row), so the warning does not fall back to the old balance after an Apply.
+	var bal: int = Ov.budget_balance_y(pg.snap) + pg.sent_y()
 	var days := int(((pg.snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
 	var cash: int = pg.cash_of(pg.snap)      # the treasury (the warning says how long it covers the gap)
 	var want: String = pg.gap_text(EUI.money(pg.snap, -bal), bal, false, cash) if days > 0 else ""
-	check(String(gap.text) == want and gap.visible == (want != ""), where, "at rest", "sim balance %s a year -> '%s'" % [
-		EUI.money(pg.snap, bal), want], "'%s' visible=%s" % [gap.text, str(gap.visible)])
+	check(String(gap.text) == want and gap.visible == (want != ""), where, "at rest", "sim balance %s + sent %s a year -> '%s'" % [
+		EUI.money(pg.snap, Ov.budget_balance_y(pg.snap)), EUI.money(pg.snap, pg.sent_y()), want],
+		"'%s' visible=%s" % [gap.text, str(gap.visible)])
 	if days <= 0:
 		row("UNCLEAR", where, "lower / raise", "a closed day", "no yearly rate yet")
 		return
@@ -1785,10 +1788,83 @@ func e_tax_gap() -> void:
 		press(r.plus)
 		await _frames(1)
 	await _frames(2)
-	bal = Ov.budget_balance_y(pg.snap)
+	bal = Ov.budget_balance_y(pg.snap) + pg.sent_y()
 	want = pg.gap_text(EUI.money(pg.snap, -bal), bal, false, pg.cash_of(pg.snap))
 	check(String(gap.text) == want and pg.pending_taxes().is_empty(), where, "back to %s" % EUI.pct(start),
 		"nothing pending, the sim's words again", "'%s' pending=%s" % [gap.text, str(pg.pending_taxes())])
+	await e_tax_gap_live(pg, gap, r)
+
+## Lane fs-fix-econ #7: the warning is live. (1) A spending lever (the benefit's Plus, not sent) moves it at once with
+## its cost a year; Minus puts it back. (2) Apply: the income tax lowered by Minus, then the real TaxApply: the warning
+## keeps the lowered rate's gap (before: it fell back to the old yearly balance until days closed) and still does once
+## the sim has the new rate; then Plus back and Apply again.
+func e_tax_gap_live(pg, gap, r: Dictionary) -> void:
+	var where := "econ tax gap live"
+	var b := lever_row(pg, "benefit")
+	var u: int = pg._unemployed()
+	if b.step != null and b.plus != null and u > 0:
+		var g0: int = pg.tax_gap_y()
+		var b0 := int(b.step.value)
+		for i in 5:
+			press(b.plus)
+			await _frames(1)
+		var g1: int = pg.tax_gap_y()
+		var cost_y: int = u * (int(b.step.value) - b0) * DE.YEAR_DAYS
+		var want1: String = pg.gap_text(EUI.money(pg.snap, -g1), g1, true, pg.cash_of(pg.snap))
+		check(g1 == g0 - cost_y and String(gap.text) == want1, where, "Benefit Plus x5 (%s -> %s, not sent)" % [
+			EUI.money(pg.snap, b0), EUI.money(pg.snap, int(b.step.value))],
+			"warning moves by %d out of work x the rise x %d days = %s a year" % [u, DE.YEAR_DAYS, EUI.money(pg.snap, cost_y)],
+			"gap %s -> %s, text '%s'" % [EUI.money(pg.snap, g0), EUI.money(pg.snap, g1), gap.text])
+		await shot("levers_tax_gap_benefit")
+		while int(b.step.value) > b0:
+			press(b.minus)
+			await _frames(1)
+		await _frames(1)
+		check(pg.tax_gap_y() == g0 and not pg.pending_gap(), where, "Benefit Minus back", "the warning's gap is back",
+			"gap %s (was %s)" % [EUI.money(pg.snap, pg.tax_gap_y()), EUI.money(pg.snap, g0)])
+	else:
+		row("UNCLEAR", where, "Benefit Plus", "someone out of work and the benefit row", "unemployed %d row %s" % [u, str(b.step != null)])
+	var start := int(r.step.value)
+	var gs: int = pg.tax_gap_y()
+	for i in 4:
+		if int(r.step.value) <= 0:
+			break
+		press(r.minus)
+		await _frames(1)
+	var low := int(r.step.value)
+	var gp: int = pg.tax_gap_y()
+	if low == start or gp == gs:
+		row("UNCLEAR", where, "Minus x4 / TaxApply", "a lower income rate with a different gap", "rate %s -> %s gap %d -> %d" % [
+			EUI.pct(start), EUI.pct(low), gs, gp])
+		return
+	var d0 := int(pg.snap.get("day", 0))
+	var w := press(r.apply)
+	await _frames(2)
+	var ga: int = pg.tax_gap_y()
+	check(w == "" and ga == gp and not pg.pending_gap(), where, "Minus x4 then TaxApply (income %s -> %s)" % [EUI.pct(start), EUI.pct(low)],
+		"after Apply the warning keeps the sent rate's gap a year (%s), not the old balance (%s)" % [
+		EUI.money(pg.snap, gp), EUI.money(pg.snap, gs)], "'%s' gap %s pending=%s" % [gap.text, EUI.money(pg.snap, ga), str(pg.pending_gap())])
+	await shot("levers_tax_gap_applied")
+	await ff(4)
+	await _frames(3)
+	var gl: int = pg.tax_gap_y()
+	var sim_rate := _lever_sim("inc_all")
+	if int(pg.snap.get("day", 0)) == d0:
+		check(sim_rate == low and gl == gp and String(gap.text) == pg.gap_text(EUI.money(pg.snap, -gl), gl, false, pg.cash_of(pg.snap)),
+			where, "a few hours later (same day)", "the sim has %s; the warning still says the sent rate's gap" % EUI.pct(low),
+			"sim income %s gap %s text '%s'" % [EUI.pct(sim_rate), EUI.money(pg.snap, gl), gap.text])
+	else:
+		row("UNCLEAR", where, "a few hours later", "the same econ day", "a day closed (%d -> %d): the yearly rate moved" % [
+			d0, int(pg.snap.get("day", 0))])
+	while int(r.step.value) < start:
+		press(r.plus)
+		await _frames(1)
+	await _frames(1)
+	press(r.apply)
+	await ff(4)
+	await _frames(3)
+	check(_lever_sim("inc_all") == start and not pg.pending_gap(), where, "Plus back + TaxApply", "income back to %s" % EUI.pct(start),
+		"sim %s; gap %s" % [EUI.pct(_lever_sim("inc_all")), EUI.money(pg.snap, pg.tax_gap_y())])
 
 func _group(k: String) -> String:
 	if k == "rate":
@@ -2115,36 +2191,7 @@ func e_contracts() -> void:
 	check(why == "" and n1 == n0 + 1, "econ contracts", "Post", "one more contract (%d -> %d)" % [n0, n0 + 1],
 		"%s %d contracts, status '%s'" % [why, n1, _short(String(main.econ_screen.status_label.text))], await shot("contract_posted"))
 	await ff(Defs.DAY_TICKS)
-	var aw: Array = pg.find_children("Award_*", "Button", true, false)
-	var seeded := ""
-	if aw.is_empty():
-		# Hook 4: no bid on the menu's tender (auto-award or no maker with spare room). Seed a small supply tender
-		# for a good an active company makes, with a budget it can meet, and award a bid on it with the real button.
-		seeded = _seed_tender()
-		# The seeded tender has its bids at once (contracts.post), but the page draws from econ.snapshot(), which is
-		# rebuilt only on the econ hour or a command (a sim-side post marks nothing dirty): step one econ hour so the
-		# board shows them, as it would in play (4 ticks left 4 bids on the sim and none on the page).
-		await ff(Defs.DAY_TICKS / DE.HOURS_PER_DAY + 2)
-		var so = fnd(pg, "Sec_open")
-		if so != null:
-			press(so)
-		await settle()
-		aw = pg.find_children("Award_*", "Button", true, false)
-	if not aw.is_empty():
-		var an := String(aw[0].name)              # Award_<cid>_<fid>
-		var parts := an.split("_")
-		var acid := int(parts[1])
-		var afid := int(parts[2])
-		var why2 := press(aw[0])
-		await ff(4)
-		var it := _contract_item(acid)
-		var ok := why2 == "" and String(it.get("state", "")) == "awarded" and int(it.get("fid", -1)) == afid
-		row("PASS" if ok else ("NOEFFECT" if why2 == "" else "FAIL"), "econ contracts", an,
-			"awards contract #%d to #%d (state -> awarded)" % [acid, afid], "%s%s state '%s' fid %d, status '%s'" % [
-			seeded, why2, String(it.get("state", "?")), int(it.get("fid", -1)),
-			_short(String(main.econ_screen.status_label.text))], await shot("contract_awarded"))
-	else:
-		row("SKIP", "econ contracts", "Award", "a bid to award", "no bids after a day; seeded tender: %s" % seeded)
+	await e_contract_award(pg)
 	var cn: Array = pg.find_children("Cancel_*", "Button", true, false)
 	if not cn.is_empty():
 		var cname := String(cn.back().name)       # the row is rebuilt (freed) after the press
@@ -2167,6 +2214,114 @@ func e_contracts() -> void:
 		press(ab)
 		await ff(4)
 
+## Lane fs-fix-econ #6 (the Award step SKIPped: the menu's build tender had no builder, and the sim-side seeded tender
+## never reached the page, no tick ran after it): the Award step through the real controls only. The form posts a
+## supply job a company can take (the active company with the most spare capacity of a deliverable good, read from
+## the sim to pick it): Kind_supply, the Good picker's arrows until the plaque shows that good, Per day down to its
+## least, Days up to 30, Budget up to its top, Post. contracts.post gathers the bids at once, so after a few ticks
+## the Award_<cid>_<fid> row is on the Open list; pressing it signs, and the shown text (status line, the Active
+## row's company and price) must match the sim's contract.
+func e_contract_award(pg) -> void:
+	var e = main.econ_screen.source.econ()
+	var fi = e.firms
+	var best := -1
+	var bcap := 0
+	for fid in int(fi.n):
+		if int(fi.status_of(fid)) != DE.FS_ACTIVE:
+			continue
+		var g := int(fi.out_good(fid))
+		if g < 0 or g >= DE.G or bool(DE.GOOD_SERVICE[g]) or not pg._goods.has(g):
+			continue
+		var cap: int = int(fi.capacity_day(fid)) * 30 + int(fi.inv_out[fid]) - int(e.contracts.backlog(fid))
+		if cap > bcap:
+			best = fid
+			bcap = cap
+	if best < 0:
+		row("FAIL", "econ contracts", "Award", "an active company to bid", "no active company makes a deliverable good")
+		return
+	var g := int(fi.out_good(best))
+	var why := press(fnd(pg, "Kind_supply"))
+	await settle()
+	var gi: int = pg._goods.find(g)
+	for _i in pg._goods.size():
+		if int(pg.good_step.value) == gi:
+			break
+		why += press(pg.good_step.plus if int(pg.good_step.value) < gi else pg.good_step.minus)
+	for _i in 200:
+		if pg.per_step.minus.disabled or int(pg.per_step.value) <= int(pg.per_step.lo):
+			break
+		why += press(pg.per_step.minus)
+	for _i in 60:
+		if int(pg.days_step.value) >= 30 or pg.days_step.plus.disabled:
+			break
+		why += press(pg.days_step.plus)
+	for _i in 200:
+		if int(pg.budget_step.value) >= int(pg.budget_step.hi) or pg.budget_step.plus.disabled:
+			break
+		why += press(pg.budget_step.plus)
+	await settle()
+	var gname := EUI.good_name(g)
+	check(why == "" and int(pg.good_step.value) == gi and String(pg.good_step.plaque.text) == gname, "econ contracts",
+		"Post a job form", "supply of %s, %d a day for %d d, budget %s" % [gname, int(pg.per_step.value),
+		int(pg.days_step.value), pg.money(int(pg.budget_step.value))], "%s plaque '%s' (#%d %s, room %d)" % [why,
+		String(pg.good_step.plaque.text), best, fi.name_of(best), bcap])
+	var cid := int(e.contracts.next_cid)
+	var budget := int(pg.budget_step.value)
+	why = press(fnd(pg, "Post"))
+	await ff(4)
+	press(fnd(pg, "Sec_open"))
+	await settle()
+	var it := _contract_item(cid)
+	var aw: Array = []
+	for b in pg.find_children("Award_%d_*" % cid, "Button", true, false):
+		aw.append(b)
+	if aw.is_empty():
+		row("FAIL", "econ contracts", "Award", "a bid on contract #%d to award" % cid, "%s state '%s', %d bids, budget %d, no-bid why %d, status '%s'" % [
+			why, String(it.get("state", "?")), (it.get("bids", []) as Array).size(), budget, int(e.contracts._nb_why),
+			_short(String(main.econ_screen.status_label.text))], await shot("contract_no_bid"))
+		return
+	# The button for this company's bid, else the first one shown.
+	var ab = aw[0]
+	for b in aw:
+		if String(b.name) == "Award_%d_%d" % [cid, best]:
+			ab = b
+	var an := String(ab.name)
+	var afid := int(an.split("_")[2])
+	var bid := {}
+	for x in it.get("bids", []):
+		if int(x.get("fid", -1)) == afid:
+			bid = x
+	var tip := String(ab.tooltip_text)
+	check(not bid.is_empty() and tip.contains(pg._fname(afid)) and tip.contains(pg.money(int(bid.get("price", 0)))),
+		"econ contracts", an + " tooltip", "the sim's bid: %s for %s" % [pg._fname(afid), pg.money(int(bid.get("price", 0)))],
+		"'%s'" % _short(tip))
+	var why2 := press(ab)
+	await ff(4)
+	it = _contract_item(cid)
+	var price := int(it.get("price", 0))
+	var ok := why2 == "" and String(it.get("state", "")) == "awarded" and int(it.get("fid", -1)) == afid and price == int(bid.get("price", -1))
+	var st := String(main.econ_screen.status_label.text)
+	var want_st := "Awarded #%d to %s for %s." % [cid, pg._fname(afid), pg.money(price)]
+	row("PASS" if ok and st == want_st else ("NOEFFECT" if why2 == "" and not ok else "FAIL"), "econ contracts", an,
+		"awards contract #%d to #%d (state -> awarded), status '%s'" % [cid, afid, want_st], "%s state '%s' fid %d price %d, status '%s'" % [
+		why2, String(it.get("state", "?")), int(it.get("fid", -1)), price, _short(st)], await shot("contract_awarded"))
+	# The Active list shows the signed contract with the sim's company and price.
+	press(fnd(pg, "Sec_active"))
+	await settle()
+	var texts := _label_texts(pg)
+	var nm: String = pg._fname(afid)
+	var pm: String = pg.money_short(price)
+	check(texts.has(nm) and texts.has(pm), "econ contracts", "Sec_active", "contract #%d row: %s, %s" % [cid, nm, pm],
+		"labels hold name %s, price %s" % [texts.has(nm), texts.has(pm)], await shot("contract_active"))
+	press(fnd(pg, "Sec_open"))
+	await settle()
+
+func _label_texts(n: Node) -> Dictionary:
+	var out := {}
+	for l in n.find_children("*", "Label", true, false):
+		out[String((l as Label).text).strip_edges()] = true
+	return out
+
 func _contract_state(cid: int) -> String:
 	for it in ((_snap().get("contracts", {}) as Dictionary).get("items", []) as Array):
 		if int(it.get("cid", -1)) == cid:
@@ -2178,31 +2333,6 @@ func _contract_item(cid: int) -> Dictionary:
 		if int(it.get("cid", -1)) == cid:
 			return it
 	return {}
-
-## Hook 4: post (sim side) a one-unit supply tender for the good of the first active company with spare capacity,
-## budget = 4x its unit cost (inside the treasury's room). Returns "seeded #cid (good, budget) " or why not.
-func _seed_tender() -> String:
-	var e = main.econ_screen.source.econ()
-	if e == null:
-		return "no economy "
-	var fi = e.firms
-	var room: int = int(e.ledger.bal(DE.ACC_GOV)) + int(e.gov.debt_room()) - int(e.contracts.committed())
-	for fid in int(fi.n):
-		if int(fi.status_of(fid)) != DE.FS_ACTIVE or int(fi.capacity_day(fid)) <= 0:
-			continue
-		var g := int(fi.out_good(fid))
-		if g < 0 or g >= DE.G or DE.GOOD_SERVICE[g]:
-			continue
-		var budget := mini(room, maxi(100, int(fi.unit_cost(fid)) * 4))
-		if budget <= 0:
-			return "treasury room %d " % room
-		var cid: int = e.contracts.post({"kind": "supply", "good": DE.GOOD_IDS[g], "qty": 1, "days": 30, "budget": budget})
-		if cid >= 0:
-			# Why a seeded tender still shows no Award button: its bid count and the no-bid reason right after posting.
-			return "seeded #%d (%s, budget %d; firm #%d unit %d cap %d stock %d; %d bids, no-bid why %d, state '%s') " % [
-				cid, DE.GOOD_IDS[g], budget, fid, int(fi.unit_cost(fid)), int(fi.capacity_day(fid)), int(fi.inv_out[fid]),
-				e.contracts.bids(cid).size(), int(e.contracts._nb_why), String(_contract_item(cid).get("state", "?"))]
-	return "no tender took: '%s' " % String(e.contracts._err)
 
 func _n_contracts() -> int:
 	return ((_snap().get("contracts", {}) as Dictionary).get("items", []) as Array).size()

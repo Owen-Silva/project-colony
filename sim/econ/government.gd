@@ -102,6 +102,7 @@ var last_note := ""                  # the toast of the last Borrow / Pay back (
 
 var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
 var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
+var _bres := {}                       # derived (lane fs-fix-econ #1): Defs resource -> true for building materials
 var land_next := -1                  # next land-tax hour slice to bill (day * 24 + hour; saved)
 var office_next := -1                # next state-office hour slice to run (day * 24 + hour; saved)
 
@@ -986,6 +987,7 @@ func hour(h: int) -> void:
 	_land_to(e, d, k)
 	var hst = e.host()
 	if hst != null:
+		_deliver_hour(e, hst)
 		_office_to(e, hst, d, k)
 
 ## Land-tax slices of day d not billed yet, up to hour k.
@@ -1098,6 +1100,8 @@ func _state_office(e, hst, r: int) -> void:
 				_store(m, hst, r, g, back0)
 	var stock: int = hst.econ_stock(r)
 	var tgt: int = reserve[r]
+	var want: int = _build_want(e, hst, r)
+	tgt = maxi(tgt, want)
 	if stock < tgt:
 		var back: int = m.withdraw(DE.ACC_GOV, g, tgt - stock)
 		if back > 0:
@@ -1110,6 +1114,23 @@ func _state_office(e, hst, r: int) -> void:
 		if in_arrears():
 			_arrears(DE.Tag.STATE_BUY, short * m.price(g))
 			return
+		if want > 0:
+			# Lane fs-fix-econ #1 (R7): a public build short of a material others have on offer is bought now, at market
+			# price from the treasury (market._afford caps it at the cash the state has), the whole gap up to what is
+			# on offer; it lands in the public store at the next hour (deliver_hour). A tender covers only the rest.
+			# Capped at the storage room (host econ_room), the tender and bid below too: goods bought into a full store
+			# went back on sale as the state's own offer and the office bought the same gap again every day.
+			if hst.has_method("econ_room"):
+				short = mini(short, int(hst.econ_room(r)))
+				if short <= 0:
+					return
+			var on: int = int(m.supply(g)) - int(m.offered(DE.ACC_GOV, g))
+			var now: int = mini(short, on)
+			if now > 0:
+				m.bid(DE.ACC_GOV, g, now, DE.CAT_GOV)
+				short -= now
+				if short <= 0:
+					return
 		if pending == 0 and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
 			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
 				return
@@ -1137,6 +1158,36 @@ func _state_office(e, hst, r: int) -> void:
 			var x: int = hst.econ_remove(r, add)
 			if x > 0:
 				m.supply_add(DE.ACC_GOV, g, x)
+
+## Lane fs-fix-econ #1 (R7): what the public works want on hand of building material r (host econ_build_want: one
+## building's worth plus the open public sites' need), in a chartered citizens town only; 0 for a good that is not a
+## building material (_build_res: meals and cloth stay on the reserve rule) or with a host that has no such call.
+func _build_want(e, hst, r: int) -> int:
+	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
+		return 0
+	if _bres.is_empty():
+		for q in _build_res():
+			_bres[int(q)] = true
+	if not _bres.has(r):
+		return 0
+	return maxi(0, int(hst.econ_build_want(r)))
+
+## Lane fs-fix-econ #1 (R7): the state's market purchases of building materials land in colony storage at the hour
+## they clear (before: at the good's next office slice, up to a day later), in a chartered citizens town.
+func _deliver_hour(e, hst) -> void:
+	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
+		return
+	if _bres.is_empty():
+		for q in _build_res():
+			_bres[int(q)] = true
+	var m = e.market
+	for r in _bres:
+		var g: int = DE.good_of_res(int(r))
+		if g < 0:
+			continue
+		var got: int = m.take_filled(DE.ACC_GOV, g)
+		if got > 0:
+			_store(m, hst, int(r), g, got)
 
 ## Lane econ-balance (ECON_CONTRACT 3.5a): units of g a day's demand leaves for the state office in a citizens town:
 ## the day's demand (households, inputs, building, export; the daily EMA, or today's orders so far when larger: right
