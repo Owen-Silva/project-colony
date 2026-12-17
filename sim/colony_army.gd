@@ -141,9 +141,11 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 	var port := {}                     # navy-n5: {"ob": outpost bid or 0, "at": launch water tile, "fuel": goods}
 	if B.is_port_cls(ci):
 		port = _port_site(c, army, bar, B.is_air_cls(ci))
+		if B.is_air_cls(ci) and int(port.pid) == 0:
+			return B.E_PORT_OPEN % "airport"   # navy-n10: no port id (army.sim unbound, or not registered): never unbased
 		if (port.at as Vector2i).x < 0:
 			return B.E_PORT_WATER
-		if B.is_air_cls(ci) and int(port.pid) != 0:
+		if B.is_air_cls(ci):
 			var ef := Air.berth_refusal(army, army.sim.transport.ports[int(port.pid)], n)   # navy-n10: DT.PORT_BERTHS
 			if ef != "":
 				return ef

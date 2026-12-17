@@ -152,6 +152,7 @@ const E_AIR := "Air force comes later"                       # navy-n5: planes w
 const E_PORT := "that is not a %s of yours"                  # navy-n5: "dock or harbour" / "harbour" / "airport"
 const E_PORT_BUILD := "that %s is not finished yet"          # navy-n5: the port still a building site
 const E_PORT_WATER := "that port has no open water to launch from"
+const E_PORT_OPEN := "that %s is not open for planes yet"          # navy-n10: no port id (unregistered / unbound)
 const E_PORT_FULL := "that %s has no free berth (%d of %d taken)"   # navy-n10: its berths (DT.PORT_BERTHS) all hold planes
 const E_FUEL := "needs %d fuel at that port (%d there)"      # navy-n5: the first tanks, from the port's store
 const E_RETRAIN := "can only retrain within the same arm or to a later era"

@@ -14,6 +14,7 @@ extends RefCounted
 ##   a gun turret hurts the soldier and the armoured car, never the turret row or the wall; a fighter's blow on a
 ##   turret, a plane's blow on a wall piece and on a hero land nothing.
 ## 7 navy-n10: an airport bases at most its berths (DT.PORT_BERTHS) of planes: recruit and "base" refused past them.
+## 8 navy-n10: a recruit with army.sim unbound (no port id) is refused; no plane row ever has base 0.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -66,7 +67,7 @@ static func ok(t, d: Array) -> bool:
 	return true
 
 ## Recruit as the Sim's "recruit" command runs it: army.sim bound (the airport's port id comes from the transport
-## registry; unbound, colony_army falls back to the building's site and the plane has no base).
+## registry; unbound there is no port id and colony_army refuses: navy-n10, a plane is never unbased).
 static func rec(s, bid: int, cls: String, n: int = 1) -> String:
 	s.army.sim = s
 	var e: String = ColonyArmy.recruit(s.players[0].colony, s.army, 0, bid, cls, n, s.tick)
@@ -568,3 +569,27 @@ func test_air_berths(t) -> void:
 	e = fly(s, fsq, "base", hb.x, hb.y)
 	t.check(e == B.E_PORT_FULL % ["airport", 3, 3], "back to a full home airport refused: '%s'" % e)
 	t.check(fly(s, fsq, "base", cb.x, cb.y) == "", "re-basing where they are already based needs no berth")
+
+# --- 8 never unbased (navy-n10 c) ---------------------------------------------------------------------------------
+
+func test_air_unbound_recruit_refused(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var s = d[0]
+	var a = s.army
+	a.sim = null
+	var f0: int = int(s.players[0].colony.stock[R.FUEL])
+	var e: String = ColonyArmy.recruit(s.players[0].colony, a, 0, int(d[5]), "fighter", 1, s.tick)
+	t.check(e == B.E_PORT_OPEN % "airport", "army.sim unbound: refused, not an unbased plane: '%s'" % e)
+	t.check(rows_of(s, "fighter").is_empty(), "no fighter row")
+	t.check(int(s.players[0].colony.stock[R.FUEL]) == f0, "no fuel taken")
+	t.check(rec(s, int(d[5]), "fighter", 2) == "" and rec(s, int(d[6]), "scout_plane") != "", "bound: recruited (the claim one wants fuel)")
+	Outposts.store_add(s.players[0].colony, int(d[7]), R.FUEL, 20)
+	t.check(rec(s, int(d[6]), "bomber") == "", "a bomber at the claim airport")
+	var n := 0
+	for u in a.n:
+		if a.state[u] != AD.St.FREE and a.mover[u] == AD.Mover.FLY:
+			n += 1
+			t.check(int(a.base[u]) != 0, "plane row %d has a base (%d)" % [u, int(a.base[u])])
+	t.check(n == 3, "three planes (%d)" % n)
