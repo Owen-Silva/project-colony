@@ -37,8 +37,8 @@ const TS := 32
 const DARK := 0.9                # night darkness (night_overlay at midnight is ~0.9), as tools/qa/ship_shots.gd
 const NIGHT_COL := Color(0.29, 0.35, 0.60)
 const LIGHT_COL := Color(1.0, 0.71, 0.35)
-const SUN := Vector2(0.45, 0.35)  # army_view PLANE_SUN
-const SHEET_ALT := 24            # the sheet's flying height (px; the game flies at army_view PLANE_ALT 40)
+const SUN := Vector2(0.6, 0.3)    # army_view PLANE_SUN
+const SHEET_ALT := 22            # the sheet's flying height (px; army_view PLANE_ALT)
 const KINDS := ["scout_plane", "fighter", "bomber", "air_transport"]
 ## points, tiles from home (air_arena: grass x+5..100, y-40..40; river x+12..15; home airport at x+20, y-30)
 const LAND := Vector2i(36, -8)
@@ -170,7 +170,7 @@ func _sheets() -> void:
 				lights.append([Vector2(g - Vector2i(0, SHEET_ALT)) + (l[0] as Vector2), float(l[1]) * TS, float(l[2])])
 	_save(Px.scaled(day, sc), "sheet_day")
 	_save(Px.scaled(_night(day, lights, glow), sc), "sheet_night")
-	print("AIRSHOTS sheet: rows scout, fighter, bomber, transport; facings E..NE; scale %dx; flying %d px (game 40), shadow at +%d,%d" % [sc, SHEET_ALT, off.x, off.y])
+	print("AIRSHOTS sheet: rows scout, fighter, bomber, transport; facings E..NE; scale %dx; flying %d px (game 22), shadow at +%d,%d" % [sc, SHEET_ALT, off.x, off.y])
 
 func _save(im: Image, name: String) -> void:
 	var p := out.path_join("air_%s_%s.png" % [name, tag])
@@ -403,7 +403,7 @@ func _build() -> void:
 	TH.paint(s.world, _h.x + SEA0.x, _h.y + SEA0.y, _h.x + SEA1.x, _h.y + SEA1.y, Defs.Terrain.WATER)
 	# a dock on the river beside the home airport, so the parked planes have a dock and a warship next to them
 	var dock := -1
-	for dy: int in [-27, -24, -31, -21, -34]:
+	for dy: int in [-21, -19, -23, -25, -27, -31]:
 		var id: int = c.place_checked("dock", _h.x + 10, _h.y + dy)
 		if id > 0:
 			c.debug_complete(id)
@@ -420,6 +420,7 @@ func _build() -> void:
 		al.goal_ui.refresh()
 	if "wp_markers" in main and main.wp_markers != null:
 		main.wp_markers.visible = false
+	main.hud_hidden = true   # F1 clean screen: no HUD, survival bar or squad chips over the planes
 	main.set_hand("")
 	main.mouse_override = Vector2(-4000, -4000)
 	_sight()
@@ -505,7 +506,7 @@ func _centre(px: Vector2) -> void:
 	var w := float(Defs.WORLD_W * Defs.TILE_PX)
 	main.command.centre_on(Vector2(fposmod(px.x, w), px.y))
 
-## The camera on the mean of: "group" the live shot planes (lifted by half the flying height when aloft), "park" the
+## The camera on the mean of: "group" the live shot planes (lifted 16 px, between the bodies and their shadows, when aloft), "park" the
 ## shot planes + the destroyer, "berth" the shot planes only.
 func _follow(what: String) -> void:
 	if what == "":
@@ -528,7 +529,7 @@ func _follow(what: String) -> void:
 			up += 1
 	f += Vector2(sx / rows.size(), sy / rows.size())
 	var tp := float(Defs.TILE_PX)
-	_centre(Vector2(f.x * tp, f.y * tp - (20.0 if up * 2 > rows.size() else 0.0)))
+	_centre(Vector2(f.x * tp, f.y * tp - (16.0 if up * 2 > rows.size() else 0.0)))
 
 # --- shots, crash, FPS ---------------------------------------------------------------------------------------
 
@@ -565,6 +566,8 @@ func _fps_recruit() -> void:
 	var cls := ["fighter", "bomber", "scout_plane", "air_transport"]
 	_fps_rows = []
 	_fps_sqs = []
+	for item in ArmsScr.ARMS_COUNT:   # the shot planes used up the kit; every FPS plane must recruit
+		c.arms.add(item, 0, 500)
 	for i in FPS_SQUADS:
 		var rows := _recruit(cls[i % cls.size()], FPS_PER)
 		if rows.is_empty():

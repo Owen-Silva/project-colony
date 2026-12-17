@@ -51,8 +51,8 @@ const NAV_STBD := Color("#4dff7a")
 const NAV_TAIL := Color("#fff8ea")
 
 # Night light pools [radius tiles, strength]: small and soft (a plane carries no flood lamp).
-const LIT_SMALL := [0.8, 0.32]
-const LIT_BIG := [1.1, 0.38]
+const LIT_SMALL := [0.7, 0.24]
+const LIT_BIG := [0.9, 0.28]
 
 static var _looks := {}
 static var _tex := {}
