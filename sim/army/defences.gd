@@ -103,15 +103,27 @@ const TRAP_REARM_IRON := 1
 # v0.2.1 modern defences (lane v021-L10). Gun stats come from the walls piece kind at fire time (no new turret
 # state): GUN_TURRET = the gun_turret row (unchanged), GUN_MG = mg_nest, GUN_AT = at_gun (AD.UNITS rows of that id
 # when present, else GUN_ROWS).
-enum { GUN_TURRET, GUN_MG, GUN_AT }
+## navy-n4 appends GUN_AA (aa_gun: PLANE class only) and GUN_COASTAL (coastal_gun: SHIP class only). Every other
+## gun never aims at a PLANE (combat.gd air rule). Both navy guns reach G_RNG only with an own radar post within
+## RADAR_RADIUS tiles, else RADAR_BLIND_PCT of it (the crew's own sight). Era gate: AD.F_VEHICLE rules (combat.gd
+## _era_ok) on top of the PvP gate, so they never hit a player two eras behind.
+enum { GUN_TURRET, GUN_MG, GUN_AT, GUN_AA, GUN_COASTAL }
+const GUN_COUNT := 5
 const GUN_ROWS := {
 	"mg_nest": {"dmg": 30, "cd": 15, "rng": 180, "pen": 60, "hit": 6000, "ammo": 400},
 	"at_gun": {"dmg": 200, "cd": 150, "rng": 200, "pen": 200, "hit": 7000, "ammo": 40},
+	"aa_gun": {"dmg": 70, "cd": 18, "rng": 160, "pen": 60, "hit": 6000, "ammo": 300},
+	"coastal_gun": {"dmg": 400, "cd": 120, "rng": 240, "pen": 220, "hit": 6000, "ammo": 30},
 }
+## Classes each gun may aim at (bit = AD.Cls id), indexed by GUN_*.
+const _ALL_BUT_PLANE := ((1 << AD.CLS_COUNT) - 1) & ~(1 << AD.Cls.PLANE)
+const GUN_CLS := [_ALL_BUT_PLANE, _ALL_BUT_PLANE, _ALL_BUT_PLANE, 1 << AD.Cls.PLANE, 1 << AD.Cls.SHIP]
+const RADAR_RADIUS := 14                     # tiles: an own radar post this close gives AA / coastal guns full reach
+const RADAR_BLIND_PCT := 60                  # % of G_RNG without one
 ## The ammo item each gun loads from the armoury (arms.gd Arms ids; 1 item = 1 round). The gun turret takes SHOT
 ## first and falls back to iron (1 iron = ROUNDS_PER_AMMO rounds).
-const AMMO_ITEM := [19, 21, 20]                # Arms.SHOT, Arms.CARTRIDGES, Arms.SHELLS (tests pin the ids)
-const AMMO_GOOD := ["shot", "cartridges", "shells"]
+const AMMO_ITEM := [19, 21, 20, 21, 20]        # Arms.SHOT, CARTRIDGES, SHELLS, then AA CARTRIDGES, coastal SHELLS (tests pin the ids)
+const AMMO_GOOD := ["shot", "cartridges", "shells", "cartridges", "shells"]
 const BUNKER_SLOTS := 4                      # a bunker holds 4 soldiers
 const BUNKER_RANGE := 4 * AD.SUB             # +4 tiles of reach while in a bunker
 # trap kinds (r_kind)
@@ -150,13 +162,13 @@ static func _static_init() -> void:
 			T_PEN = int(row.pen)
 			T_HIT = int(row.hit)
 			T_CAP = int(row.ammo)
-	var rows := [{}, GUN_ROWS["mg_nest"], GUN_ROWS["at_gun"]]
+	var rows := [{}, GUN_ROWS["mg_nest"], GUN_ROWS["at_gun"], GUN_ROWS["aa_gun"], GUN_ROWS["coastal_gun"]]
 	for row in AD.UNITS:
 		if String(row.id) == "mg_nest":
 			rows[GUN_MG] = row
 		elif String(row.id) == "at_gun":
 			rows[GUN_AT] = row
-	for g in 3:
+	for g in GUN_COUNT:
 		if g == GUN_TURRET:
 			G_DMG.append(T_DMG); G_CD.append(T_CD); G_RNG.append(T_RNG)
 			G_PEN.append(T_PEN); G_HIT.append(T_HIT); G_CAP.append(T_CAP)
@@ -267,8 +279,8 @@ func gate_passes(tx: int, ty: int, fac: int) -> bool:
 func _gun_at(k: int) -> int:
 	if walls == null:
 		return GUN_TURRET
-	var kd: int = walls.kind_at(k % W, k / W)
-	return GUN_MG if kd == Walls.MG_NEST else (GUN_AT if kd == Walls.AT_GUN else GUN_TURRET)
+	var g := gun_of_kind(walls.kind_at(k % W, k / W))
+	return GUN_TURRET if g < 0 else g
 
 func _gun(i: int) -> int:
 	return _gun_at(t_key[i])
@@ -285,6 +297,10 @@ static func gun_of_kind(kd: int) -> int:
 		return GUN_MG
 	if kd == Walls.AT_GUN:
 		return GUN_AT
+	if kd == Walls.AA_GUN:
+		return GUN_AA
+	if kd == Walls.COASTAL_GUN:
+		return GUN_COASTAL
 	return -1
 
 ## Registers the gun of the gun piece (Walls.TURRET / MG_NEST / AT_GUN) at (tx, ty) owned by pid. "" = ok.
@@ -366,10 +382,51 @@ func _valid_target(i: int, v: int) -> bool:
 	if hos[AD.player_faction(t_pid[i]) * FM + army.faction[v]] == 0:
 		return false
 	var k := t_key[i]
+	var g := _gun_at(k)
+	if ((GUN_CLS[g] >> army.cls[v]) & 1) == 0:
+		return false
 	var dx: int = Defs.wrap_delta_sub(army.x[v], (k % W) * AD.SUB + AD.SUB / 2)
 	var dy: int = army.y[v] - ((k / W) * AD.SUB + AD.SUB / 2)
-	var rng: int = G_RNG[_gun_at(k)]
+	var rng: int = _reach(i, g)
 	return dx * dx + dy * dy <= rng * rng
+
+## Reach (SUB) of turret i with gun kind g: G_RNG, cut to RADAR_BLIND_PCT for an AA / coastal gun with no own
+## radar post within RADAR_RADIUS tiles.
+func _reach(i: int, g: int) -> int:
+	if g < GUN_AA or radar_near(t_key[i], t_pid[i]):
+		return G_RNG[g]
+	return G_RNG[g] * RADAR_BLIND_PCT / 100
+
+# radar posts (derived from walls, never saved): tile keys and owner pids, rebuilt when the walls change
+var _radar_k := PackedInt32Array()
+var _radar_p := PackedInt32Array()
+var _radar_ver := -1
+var _radar_w = null
+
+## True when pid owns a radar post within RADAR_RADIUS tiles of tile key k.
+func radar_near(k: int, pid: int) -> bool:
+	if walls == null:
+		return false
+	if _radar_ver != walls.nav_version or _radar_w != walls:
+		_radar_ver = walls.nav_version
+		_radar_w = walls
+		_radar_k.clear()
+		_radar_p.clear()
+		for s in walls.n:
+			if int(walls.kind[s]) == Walls.RADAR:
+				_radar_k.append(walls.key[s])
+				_radar_p.append(walls.pid[s])
+	var tx := k % W
+	var ty := k / W
+	for j in _radar_k.size():
+		if _radar_p[j] != pid:
+			continue
+		var rk := _radar_k[j]
+		var dx: int = Defs.wrap_delta_sub((rk % W) * AD.SUB, tx * AD.SUB) / AD.SUB
+		var dy: int = rk / W - ty
+		if dx * dx + dy * dy <= RADAR_RADIUS * RADAR_RADIUS:
+			return true
+	return false
 
 ## Nearest hostile live unit in reach; equal distance -> the lower unit id. -1 none.
 func _scan(i: int) -> int:
@@ -380,7 +437,9 @@ func _scan(i: int) -> int:
 	var k := t_key[i]
 	var px := (k % W) * AD.SUB + AD.SUB / 2
 	var py := (k / W) * AD.SUB + AD.SUB / 2
-	var rng: int = G_RNG[_gun_at(k)]
+	var g := _gun_at(k)
+	var cm: int = GUN_CLS[g]
+	var rng: int = _reach(i, g)
 	var cells: int = (rng >> sp.shift) + 1
 	var cnt: int = sp.query(px, py, cells, _buf)
 	var best := -1
@@ -389,7 +448,7 @@ func _scan(i: int) -> int:
 	for j in cnt:
 		var v := _buf[j]
 		var st: int = army.state[v]
-		if st == AD.St.FREE or st == AD.St.DOWNED or hos[row + army.faction[v]] == 0:
+		if st == AD.St.FREE or st == AD.St.DOWNED or hos[row + army.faction[v]] == 0 or ((cm >> army.cls[v]) & 1) == 0:
 			continue
 		var dx: int = Defs.wrap_delta_sub(army.x[v], px)
 		var dy: int = army.y[v] - py
@@ -439,6 +498,9 @@ func _shoot(i: int, v: int, now: int, g: int = GUN_TURRET) -> void:
 	var vf: int = army.faction[v]
 	if AD.is_player(vf) and pvp_hit_fn.is_valid() and not bool(pvp_hit_fn.call(t_pid[i], AD.faction_pid(vf), now)):
 		return
+	if g >= GUN_AA and AD.is_player(vf) and army.has_method("_era_ok") \
+			and not army._era_ok(AD.player_faction(t_pid[i]), AD.faction_pid(vf), AD.F_VEHICLE):
+		return   # navy-n4: era gate, as for vehicles
 	var q := Combat.damage_q(G_DMG[g], G_HIT[g], AD.counter(AD.Cls.FIXED, army.cls[v]), maxi(0, army.arm[v] - G_PEN[g]),
 		1000, army.hpmax[v])
 	var milli := q >> AD.FRAC_BITS
