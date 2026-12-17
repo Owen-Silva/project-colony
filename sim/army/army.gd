@@ -18,6 +18,8 @@ const Supply = preload("res://sim/army/supply.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const _P_DOCK := 1                  # navy-n5: == defs_transport.gd P_DOCK / P_HARBOUR (port kinds in sim.transport)
+const _P_HARBOUR := 2
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
@@ -1129,6 +1131,8 @@ func _sup_home(sq: int) -> void:
 		var p = sim.player(AD.faction_pid(squads.faction[sq]))
 		if p != null and p.colony != null:
 			inside = Defs.tile_dist(Vector2i(x[l] >> 8, y[l] >> 8), p.colony.home) <= Defs.COLONY_RADIUS
+			if not inside and mover[l] == AD.Mover.SHIP:   # navy-n5: a ship squad in an own port is home too
+				inside = _in_navy_port(AD.faction_pid(squads.faction[sq]), Vector2i(x[l] >> 8, y[l] >> 8))
 	var away: bool = supply.is_away(sq)
 	if inside == away:
 		supply.set_home(sq, inside, now)
@@ -2182,6 +2186,12 @@ func apply_command(cmd: Dictionary) -> String:
 			for i in int(cmd.get("n", 1)):
 				spawn(String(cmd.kind), int(cmd.faction), int(cmd.x) * AD.SUB + AD.SUB / 2 + (i % 4) * AD.SUB,
 					int(cmd.y) * AD.SUB + AD.SUB / 2 + (i / 4) * AD.SUB, sq)
+		"ship_order":       # navy-n5 (PROTO 7): validate checked the shape; sail checks the water
+			return sail(int(cmd.sq), CA.pts_of(cmd.pts))
+		"unload_at":
+			return unload_at(int(cmd.sq), Vector2i(int(cmd.x), int(cmd.y)), CA.pts_of(cmd.get("pts", [])))
+		"return_to_base":
+			return return_to_base(int(cmd.sq), CA.pts_of(cmd.get("pts", [])))
 	return ""
 
 ## Squad order (tile coords x, y; -1 = none). Lane A2 wraps this with queues, patrols and formations.
@@ -2288,6 +2298,125 @@ func sail(sq: int, pts: Array, beach: Vector2i = Vector2i(-1, -1)) -> String:
 func _sail_able(u: int) -> bool:
 	var st := state[u]
 	return mover[u] == AD.Mover.SHIP and st != AD.St.DOWNED and st != AD.St.ROUT and st != AD.St.GARRISON
+
+# --- navy-n5: UNLOAD_AT / RETURN_TO_BASE (commands_army.gd NAVY_TYPES) ---------------------------------------------
+# Both end in sail(), so the water rules (WaterRoute.validate, ship rule, SHIP_RANGE; no land, no bridge deck) are N2's.
+# A ship squad near an own finished dock / harbour counts as home for supply (_sup_home: refuel through
+# Supply.top_up_units). Derived from positions and the port registry only: no new saved state.
+
+const NAVY_HOME_R := 10             # tiles from an own dock / harbour berth a ship squad's leader counts as in port
+const NAVY_FIND_R := 8              # == ColonyArmy._port_site: launch water searched round the berth
+const _NB_X := [1, -1, 0, 0]          # east, west, south, north
+const _NB_Y := [0, 0, 1, -1]
+
+## Squad `sq`'s landing craft sail `pts` and run onto `beach` (dry tile); their troops step ashore (N2's _unload).
+## pts [] = one straight leg from the first landing craft to the beach's open-water side nearest it.
+func unload_at(sq: int, beach: Vector2i, pts: Array) -> String:
+	if sq < 0 or not squads.is_live(sq):
+		return "no such squad"
+	var c := _navy_lead(sq, true)
+	if c < 0:
+		return "only a landing craft unloads"
+	if beach.y < 0 or beach.y >= Defs.WORLD_H or los.world == null:
+		return "that is off the map"
+	var bt := Vector2i(posmod(beach.x, Defs.WORLD_W), beach.y)
+	if los.tile(bt.x, bt.y) == Defs.Terrain.WATER:
+		return "a landing craft beaches on dry land"
+	if pts.is_empty():
+		var ct := Vector2i(x[c] >> 8, y[c] >> 8)
+		var wt := _beach_water(bt, ct)
+		if wt.x < 0:
+			return "that beach has no open water beside it"
+		var st := ct if ct != wt else _beach_water(wt, wt, true)     # already beside it: join from a neighbour
+		if st.x < 0:
+			return "that beach has no open water beside it"
+		pts = [st, wt]
+	return sail(sq, pts, bt)
+
+## Squad `sq`'s ships sail to navy_base(sq) (the nearest own finished dock / harbour) on `pts` (it must end on that
+## port's launch water) or, pts [], one straight leg; in port, _sup_home tops them up. Already there = "".
+func return_to_base(sq: int, pts: Array) -> String:
+	if sq < 0 or not squads.is_live(sq):
+		return "no such squad"
+	var u := _navy_lead(sq, false)
+	if u < 0:
+		return "no ship in the squad"
+	var b := navy_base(sq)
+	if b.is_empty():
+		return "no finished dock or harbour of yours to go back to"
+	var at: Vector2i = b.at
+	if pts.is_empty():
+		var ut := Vector2i(x[u] >> 8, y[u] >> 8)
+		if ut == at:
+			return ""
+		pts = [ut, at]
+	elif pts[pts.size() - 1] != at:
+		return "that route does not end at your nearest port"
+	return sail(sq, pts)
+
+## {port, bid, berth, at} of the own finished dock / harbour nearest squad `sq`'s first ship (Defs.tile_dist to the
+## berth; ties: the lower port id), at = its launch water (Ships.find_water round the berth, as recruit launches);
+## {} = no Sim / transport, no ship, or no such port with open water.
+func navy_base(sq: int) -> Dictionary:
+	var u := _navy_lead(sq, false)
+	var tr = sim.get("transport") if sim != null else null
+	if u < 0 or tr == null:
+		return {}
+	var pid: int = AD.faction_pid(squads.faction[sq])
+	if pid < 0:
+		return {}
+	var from := Vector2i(x[u] >> 8, y[u] >> 8)
+	var best := {}
+	var bd := 1 << 30
+	for p in tr.ports_of(pid):
+		var k := int(p.kind)
+		if k != _P_DOCK and k != _P_HARBOUR:
+			continue
+		var bv: Vector2i = p.berth
+		var d := Defs.tile_dist(from, bv)
+		if d >= bd:
+			continue
+		var at: Vector2i = Ships.find_water(los, bv.x, bv.y, NAVY_FIND_R)
+		if at.x < 0:
+			continue
+		bd = d
+		best = {"port": int(p.id), "bid": int(p.bid), "berth": bv, "at": at}
+	return best
+
+## True when tile `t` is within NAVY_HOME_R of an own (pid) finished dock / harbour berth.
+func _in_navy_port(pid: int, t: Vector2i) -> bool:
+	var tr = sim.get("transport") if sim != null else null
+	if tr == null or pid < 0:
+		return false
+	for p in tr.ports_of(pid):
+		var k := int(p.kind)
+		if (k == _P_DOCK or k == _P_HARBOUR) and Defs.tile_dist(t, p.berth) <= NAVY_HOME_R:
+			return true
+	return false
+
+## The lowest member of squad `sq` that can sail (a landing craft when `landing`); -1 = none.
+func _navy_lead(sq: int, landing: bool) -> int:
+	var best := -1
+	for u in squads.members[sq]:
+		if _sail_able(u) and (not landing or (flags[u] & AD.F_LANDING) != 0) and (best < 0 or u < best):
+			best = u
+	return best
+
+## The 4-neighbour of `t` (east, west, south, north) a ship may sail nearest `from` (wrap-aware; ties: that order);
+## `first` = the first such in that order. (-1, -1) = none.
+func _beach_water(t: Vector2i, from: Vector2i, first: bool = false) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for i in 4:
+		var nx := posmod(t.x + int(_NB_X[i]), Defs.WORLD_W)
+		var ny: int = t.y + int(_NB_Y[i])
+		if ny < 0 or ny >= Defs.WORLD_H or not Ships.sail_ok(los, nx, ny):
+			continue
+		var d := 0 if first else absi(Defs.wrap_dx(nx, from.x)) + absi(ny - from.y)
+		if d < bd:
+			bd = d
+			best = Vector2i(nx, ny)
+	return best
 
 ## Board squad `sq`'s foot soldiers (same faction, idle or moving, within Ships.BOARD_R tiles) onto landing craft
 ## `c`, up to its "carry" free places, by ascending id. Returns how many boarded.

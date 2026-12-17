@@ -12,7 +12,7 @@ SUB (256 per tile), ranges in SUB (tables: tenths of a tile), time in ticks (30 
 |---|---|---|
 | `sim.army` | `sim/army/army.gd` | created in `Sim._reset_survival()`, `army.attach(sim)` |
 | tick | `Sim.step()`: `army.tick(self)` after `creatures.step`, before `colony.step` | returns at once when `live == 0` |
-| commands | `Sim._apply`: `"army_order", "army_focus", "squad_set", "army_spawn"` -> `army.apply_command(cmd)` | refusal reason -> `sim.event` |
+| commands | `Sim._apply`: `"army_order", "army_focus", "squad_set", "army_spawn"` (navy-n5: also `"ship_order", "unload_at", "return_to_base", "air_order"`) -> `army.apply_command(cmd)` | refusal reason -> `sim.event` |
 | save | `Sim.to_dict()["army"]` OPTIONAL (only when the army has rows/squads); absent = no army | NO version bump (lead bumps once at stage integration) |
 | hash | `Sim.state_array()` appends `army.canonical()` only when the army is non-empty | games without an army hash as before |
 
@@ -55,6 +55,9 @@ los.gd    tile(tx, ty) ; walkable(tx, ty, faction) ; elev(tx, ty) ; conceal(tx, 
           line(ax, ay, bx, by, raised) -> bool ; first_block(ax, ay, bx, by, faction) -> tile key or -1
 commands_army.gd  army_order(t, squads, op, x, y, x2, y2, target) ; army_focus(t, points) ;
           squad_set(t, sq, key, value) ; army_spawn(t, kind, faction, x, y, n, squad) ; validate(cmd) -> String
+          navy-n5: ship_order(t, sq, pts) ; unload_at(t, sq, x, y, pts = []) ; return_to_base(t, sq, pts = []) ;
+          air_order(t, sq, op, x, y) (reserved) ; pts_of(raw) -> Array[Vector2i] ; pts_json(pts) -> [[x, y], ...]
+army.gd   navy-n5: unload_at(sq, beach, pts) -> String ; return_to_base(sq, pts) -> String ; navy_base(sq) -> Dictionary
 ```
 
 Commands (tiles; ints may arrive as JSON floats, `apply_command` casts):
@@ -62,6 +65,11 @@ Commands (tiles; ints may arrive as JSON floats, `apply_command` casts):
 `army_focus{points: [[x, y], ...] <= 4}`, `squad_set{sq, key: formation|stance|rally, value}`,
 `army_spawn{kind, faction, x, y, n, squad}` (dev/test; A5 replaces it with `recruit`). A2-A5 add `recruit, discharge,
 wall, wall_remove, gate_lock, set_wage, alert, set_make` the same way (constructor + validate + an apply branch).
+Navy (lane navy-n5, PROTO 7; TYPES appended, never reordered): `ship_order{sq, pts: [[x, y], ...] 2..1024}` (Army.sail:
+WaterRoute ship rule, no land or bridge-deck leg), `unload_at{sq, x, y, pts?}` (landing craft beach on dry (x, y), troops
+ashore), `return_to_base{sq, pts?}` (nearest own finished dock / harbour, `navy_base`; in port within `NAVY_HOME_R` 10
+tiles of the berth the squad is home for supply and `Supply.top_up_units` refuels it), `air_order{sq, op, x, y}`
+(reserved: validate refuses "air orders come later" until N3).
 
 ## 4. Unit fields (`Units.FIELDS`, PackedInt32Array per field, indexed by unit id)
 

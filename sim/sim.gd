@@ -942,7 +942,7 @@ func _apply(cmd: Dictionary) -> void:
 			if scope != Commands.PLAYER or by >= players.size() or not players[by].present:
 				return
 			who = by
-			if ty == "squad_set":   # army_order keeps "by": orders_army.gd refuses another player's squad (all or nothing)
+			if ty == "squad_set" or ty in NAVY_SQ:   # army_order keeps "by": orders_army.gd refuses another player's squad
 				cmd = _own_squads(cmd, ty, by)
 				if cmd.is_empty():
 					return
@@ -956,12 +956,15 @@ func _apply(cmd: Dictionary) -> void:
 	_run(ty, cmd)
 	_leave_player()
 
+## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
+const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order"]
+
 ## A copy of an army command from player `by` keeping only that player's own squads ({} = none left).
 func _own_squads(cmd: Dictionary, ty: String, by: int) -> Dictionary:
 	var f := Player.faction_of(by)
 	var fac: PackedInt32Array = army.squads.faction
 	var c := cmd.duplicate()
-	if ty == "squad_set":
+	if ty == "squad_set" or ty in NAVY_SQ:
 		var sq := int(c.get("sq", -1))
 		return c if sq >= 0 and sq < fac.size() and fac[sq] == f else {}
 	var keep: Array = []
@@ -1098,7 +1101,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			_transport_cmd(ty, cmd)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
-		"army_order", "army_focus", "squad_set", "army_spawn":   # stage 5: army commands (validated in Army)
+		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
+		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order":
 			var e: String = army.apply_command(cmd)
 			if e != "":
 				event("Can't order that: %s." % e, _acting)
