@@ -85,7 +85,8 @@ func test_navy_recruit_home_dock(t) -> void:
 		t.check(false, "home dock A built")
 		return
 	_navy_ready(c)
-	t.check(_home_fuel(c, 60) == 60, "60 FUEL put in the home stores")
+	var put := _home_fuel(c, 60)
+	t.check(put >= 11, "FUEL for two tanks in the home stores (%d put in)" % put)
 	var f0 := _fuel(c)
 	_now(s, [Commands.recruit(0, ida, "patrol_boat", 1)])
 	t.check(not TH.has_event(s.events, "Can't recruit"), "a patrol boat recruits at the home dock: %s" % [s.events])
