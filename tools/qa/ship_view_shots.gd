@@ -4,7 +4,8 @@ extends SceneTree
 ## (--shots): a fresh CHILL game run 2 minutes, a sea painted away from home before the view attaches (shot-only
 ## edits to the tool's own sim), vision sources over it (soldiers light no mapfog), the free camera on the ships.
 ## Each job removes the last job's ships (Army.kill: "removed", no wreck), spawns a fresh three in three lanes
-## 3 tiles apart at the sea's west end and orders each along its lane (Army.sail, one waypoint at the east end), so
+## 2 tiles apart at the sea's west end and orders each along its lane (Army.sail, a two-point route from its own tile
+## to the east end: WaterRoute.validate wants the start too), so
 ## every shot shows all three close together whatever their speeds.
 ##   godot --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/ship_view_shots.gd --no-title -- \
 ##     --out=shots/ships --tag=1280x720
@@ -18,13 +19,13 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Explore = preload("res://sim/explore.gd")
 
 const PRE_TICKS := 2 * 60 * Defs.TICK_RATE
-const ZOOM_IN := 2.5
+const ZOOM_IN := 2.0
 const SETTLE_S := 2.2         # after the order: long enough to be under way and spread a little, short of the far end
 const MIN_SAILED := 5         # ... and the slowest of the three at least this many tiles from where it spawned
 const GIVE_UP_S := 9.0
 const BW := 78                # painted box: 2 grass, 2 sand, then water; two small islands off the lanes
 const BH := 30
-const LANE_GAP := 3
+const LANE_GAP := 2           # lanes 2 tiles apart: all three clear of the HUD at the zoomed shot
 const KINDS := ["patrol_boat", "destroyer", "landing_craft"]
 
 class Errs extends Logger:
@@ -213,8 +214,9 @@ func _launch() -> void:
 			_ok = false
 			continue
 		_ships.append(u)
-		_start.append(Vector2i(int(a.x[u]) >> 8, int(a.y[u]) >> 8))
-		var why: String = a.sail(sq, [Vector2i(posmod(_box.x + BW - 8, Defs.WORLD_W), ly)])
+		var p0 := Vector2i(int(a.x[u]) >> 8, int(a.y[u]) >> 8)
+		_start.append(p0)
+		var why: String = a.sail(sq, [p0, Vector2i(posmod(_box.x + BW - 8, Defs.WORLD_W), p0.y)])
 		if why != "":
 			print("SHIPVIEW sail %s refused: %s" % [KINDS[i], why])
 			_ok = false
