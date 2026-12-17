@@ -14,10 +14,12 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Ships = preload("res://sim/army/ship.gd")
 const T = Defs.Terrain
 
 const BURN_WHEELED := 1           # fuel per tile crossed
 const BURN_TRACKED := 2
+const BURN_SHIP := 1              # navy N2: fuel per tile sailed (fuelmax 500-900 = that many tiles)
 const ROAD_PCT := Defs.ROAD_SPEED_PCT   # wheeled on a road
 const FOREST_PCT := 50                  # tracked in forest
 const STUCK_PATH := 8                   # ticks without progress before a vehicle asks for a path
@@ -84,6 +86,8 @@ static func speed_pct(mv: int, t: int, road: bool) -> int:
 static func may_enter(mv: int, t: int) -> bool:
 	if mv == AD.Mover.WHEELED:
 		return t != T.FOREST and t != T.BOULDER
+	if mv == AD.Mover.SHIP:
+		return t == T.WATER    # navy N2: a ship sails water only (the channel rule: Ships.sail_ok)
 	return true
 
 ## v0.2.2 bridges: true if (tx, ty) is a deck too weak for a vehicle (a footbridge or a stone bridge: level 1-2).
@@ -103,6 +107,8 @@ static func step_cost(mv: int, t: int, road: bool, diag: bool) -> int:
 	return c
 
 static func burn(mv: int) -> int:
+	if mv == AD.Mover.SHIP:
+		return BURN_SHIP
 	return BURN_TRACKED if mv == AD.Mover.TRACKED else BURN_WHEELED
 
 ## Is tile key `k` a road (any colony's)?
@@ -247,10 +253,16 @@ func tick(army, now: int) -> void:
 
 # --- Paths --------------------------------------------------------------------------------------------
 
-## Path owner of row u: its squad (or itself when squadless), per mover.
+## Path owner of row u: its squad (or itself when squadless), per mover. Navy N2: movers 0..3 (FOOT..SHIP) keep the
+## v0.2.1 key (base << 2 | mover, under 2^23), so old saves and hashes are unchanged; FLY (4) and any later mover get
+## a key in their own range at 2^30 and up (base << 3 | mover: 3 bits, movers up to 7; still an int32 for the queue).
 static func owner_of(army, u: int) -> int:
 	var sq: int = army.squad[u]
-	return ((sq if sq >= 0 else 1000000 + u) << 2) | army.mover[u]
+	var base: int = sq if sq >= 0 else 1000000 + u
+	var mv: int = army.mover[u]
+	if mv < 4:
+		return (base << 2) | mv
+	return (1 << 30) | (base << 3) | mv
 
 ## u (not following a path) is stuck on its way to SUB (gx, gy): reuse its owner's path when it fits, else queue
 ## a search (one entry per owner).
@@ -338,6 +350,9 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 		oy = maxi(0, sy - WIN_PAD if ty >= sy else sy - (WIN_MAX - WIN_PAD - 1))
 		wh = mini(WIN_MAX, Defs.WORLD_H - oy)
 	var cells := ww * wh
+	var ship := mv == AD.Mover.SHIP
+	if ship:
+		Ships.sail_clear()   # navy N2: this search's channel memo (each tile's answer worked out once per search)
 	if _g.size() < WIN_MAX * WIN_MAX:
 		_g.resize(WIN_MAX * WIN_MAX)
 		_par.resize(WIN_MAX * WIN_MAX)
@@ -390,12 +405,27 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 			var ni := ny * ww + nx
 			if _shut[ni] == gen:
 				continue
+			var diag := ddx != 0 and ddy != 0
+			if ship:
+				# navy N2: a ship sails tiles of a channel at least 2 wide (WaterRoute's ship rule; a bridge deck is gravel,
+				# so it blocks) and never squeezes diagonally past a land corner; plain 10 / 14 steps
+				if not Ships.sail_ok_memo(los, wx + ddx, wy + ddy):
+					continue
+				if diag and (not Ships.sail_ok_memo(los, wx + ddx, wy) or not Ships.sail_ok_memo(los, wx, wy + ddy)):
+					continue
+				var sg := _g[c] + (14 if diag else 10)
+				if _seen[ni] == gen and _g[ni] <= sg:
+					continue
+				_seen[ni] = gen
+				_g[ni] = sg
+				_par[ni] = c
+				_push(((sg + _h(mv, nx, ny, lgx, lgy)) << 20) | ni)
+				continue
 			var nt: int = los.tile(wx + ddx, wy + ddy)
 			if not may_enter(mv, nt) or not los.walkable(wx + ddx, wy + ddy, fac):
 				continue
 			if nt == T.GRAVEL and deck_low(los.world, wx + ddx, wy + ddy):
 				continue   # v0.2.2: only a steel road bridge carries vehicles (the search goes round)
-			var diag := ddx != 0 and ddy != 0
 			if diag:
 				if not los.walkable(wx + ddx, wy, fac) or not los.walkable(wx, wy + ddy, fac):
 					continue
