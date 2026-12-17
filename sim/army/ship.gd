@@ -35,6 +35,8 @@ const RH := 2              # record: first waypoint key
 const BOARD_R := 2         # soldiers board a landing craft from at most this many tiles (Chebyshev)
 const SINK_WADE_R := 2     # navy-n5b: crew and troops of a ship sunk this close (Chebyshev) to dry land wade ashore;
                            # farther out they are lost (army.gd _ssink_crew / _ssink_riders)
+const REMOVE_ASHORE_R := 8 # navy-n6: a loaded craft removed outright (kill(): hand-offs, a player leaving) puts its riders
+                           # on the nearest dry tile this close (Chebyshev); none = they are lost (_ssink_riders)
 # navy-n6: the water way planner (plan) for an order with no clicked waypoints whose straight leg land blocks.
 const PLAN_SPAN := 256     # the two ends at most this far apart (wrapped dx, dy, each) for a planned way
 const PLAN_MARGIN := 24    # the search box = the ends' bounding box grown by this many tiles each side (rows clamped)

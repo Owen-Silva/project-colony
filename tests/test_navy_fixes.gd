@@ -387,3 +387,90 @@ func test_navy_plan_orders(t) -> void:
 		"blocked leg home: planned (%s)" % [rw])
 	t.check(b.return_way(Vector2i(SH.BX - 17, SH.BY - 12), Vector2i(SH.BX, SH.BY - 10)).get("err", "") \
 		== "no water way back to your port", "port water in the pond: refused")
+
+# --- navy-n6 step 4: a craft removed with riders aboard ---------------------------------------------------------
+
+const CArmy6 = preload("res://sim/colony_army.gd")
+
+## Grass 61 x 61 round (BX, BY) with a sea 49 x 49 in it (x BX-24..BX+24, y BY-24..BY+24): its middle is 25 tiles
+## from dry land, past Ships.REMOVE_ASHORE_R. A landing craft at (BX, BY+23) with three riflemen boarded from the
+## south shore (BY+25), sailed out to (BX, BY + out_dy). [army, craft, men, craft squad].
+static func _sea_craft(out_dy: int) -> Array:
+	var w = SH.World.new(77)
+	SH._paint(w, SH.BX, SH.BY, 30, 30, Defs.Terrain.GRASS)
+	SH._paint(w, SH.BX, SH.BY, 24, 24, WATER)
+	var a = SH._arena(w)
+	var csq: int = a.squads.create(P6)
+	var c: int = a.spawn_ship("landing_craft", P6, SH.BX, SH.BY + 23, csq)
+	var isq: int = a.squads.create(P6)
+	var men := PackedInt32Array()
+	for dx in [-1, 0, 1]:
+		men.append(SH._put(a, "rifleman", P6, SH.BX + dx, SH.BY + 25, isq))
+	a.board(c, isq)
+	var to := Vector2i(SH.BX, SH.BY + out_dy)
+	if to != Vector2i(SH.BX, SH.BY + 23):
+		a.sail(csq, [Vector2i(SH.BX, SH.BY + 23), to])
+		for i in 4000:
+			a.tick(null)
+			if (a.x[c] >> 8) == to.x and (a.y[c] >> 8) == to.y:
+				break
+	return [a, c, men, csq]
+
+func test_navy_removed_craft_riders_ashore(t) -> void:
+	# 6 tiles out (past SINK_WADE_R 2, inside REMOVE_ASHORE_R 8): removed, its men are set ashore, never on the water
+	var S: Array = _sea_craft(19)
+	var a = S[0]
+	var c: int = S[1]
+	var men: PackedInt32Array = S[2]
+	t.check((a.y[c] >> 8) == SH.BY + 19 and a.ships.cargo.has(c) and a.ships.cargo[c].size() == 3, "6 tiles out with 3 men aboard")
+	var deaths := []
+	a.on_dead = func(u: int, _by: int, cause: String) -> void: deaths.append([u, cause])
+	a.kill(c)
+	t.check(a.ships.is_empty(), "no cargo, no riders left")
+	for v in men:
+		var vx: int = a.x[v] >> 8
+		var vy: int = a.y[v] >> 8
+		t.check(a.is_live(v) and a.wet[v] == 0 and a.los.tile(vx, vy) != WATER and vy >= SH.BY + 25,
+			"rider %d set ashore on the south shore (%d, %d)" % [v, vx - SH.BX, vy - SH.BY])
+	t.check(deaths.size() == 1 and int(deaths[0][0]) == c, "only the craft went (%s)" % [deaths])
+	t.check(_dry_all(a), "nobody stands on the water")
+
+func test_navy_removed_craft_far_out_lost(t) -> void:
+	# the middle of the sea, 25 tiles from land: removed, its men are lost and counted dead (never left swimming)
+	var S: Array = _sea_craft(0)
+	var a = S[0]
+	var c: int = S[1]
+	var men: PackedInt32Array = S[2]
+	t.check((a.y[c] >> 8) == SH.BY and a.ships.cargo.has(c), "out in the middle with its men")
+	var n0: int = a.fac_n[P6]
+	var deaths := []
+	a.on_dead = func(u: int, _by: int, cause: String) -> void: deaths.append([u, cause])
+	a.kill(c)
+	t.check(a.ships.is_empty(), "no cargo, no riders left")
+	var lost := 0
+	for d in deaths:
+		if men.has(int(d[0])) and d[1] == "drowned":
+			lost += 1
+	for v in men:
+		t.check(not a.is_live(v), "rider %d lost" % v)
+	t.check(lost == 3, "each counted dead the normal way (%d: %s)" % [lost, deaths])
+	t.check(a.fac_n[P6] == n0 - 4, "the craft and its three men are gone (%d -> %d)" % [n0, a.fac_n[P6]])
+	t.check(_dry_all(a), "nobody stands on the water")
+
+func test_navy_discharge_loaded_craft_at_sea(t) -> void:
+	var S: Array = _sea_craft(19)
+	var a = S[0]
+	var c: int = S[1]
+	var men: PackedInt32Array = S[2]
+	var why: String = a.discharge_block(c)
+	t.check(why == "a landing craft with troops aboard can't be discharged at sea: land them first", "craft at sea: '%s'" % why)
+	t.check(a.discharge_block(men[0]) == "that soldier is still aboard a landing craft: land the troops first", "a rider: '%s'" % a.discharge_block(men[0]))
+	# colony_army.discharge asks first and changes nothing (a stub colony: only its soldier records are read)
+	var col := {"mil": {"sol": {c: [], men[0]: []}}}
+	var e: String = CArmy6.discharge(col, a, [c])
+	t.check(e == why and a.is_live(c) and col.mil.sol.has(c) and a.ships.cargo.has(c), "discharge refused, nothing changed ('%s')" % e)
+	t.check(CArmy6.discharge(col, a, [men[0]]) != "" and a.is_live(men[0]) and a.ships.riding.has(men[0]), "a rider is never discharged aboard")
+	# beside the shore the same craft may go: its men step ashore
+	var S2: Array = _sea_craft(23)
+	t.check(S2[0].discharge_block(S2[1]) == "", "a loaded craft at the beach may be discharged")
+	t.check(a.discharge_block(men[0] + 1000) == "", "no such row: no block")

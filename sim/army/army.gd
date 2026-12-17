@@ -2818,16 +2818,16 @@ func _sdie(u: int, cause: String) -> void:
 
 ## navy-n5b: craft c went down with troops aboard. Within Ships.SINK_WADE_R of dry land they wade to the nearest dry
 ## tile (Ships.dry_near) and step ashore there as a landing does (_unload); farther out they drown: each is put back
-## where the craft was and dies the normal way ("drowned": casualty, pop, families, the army log). A craft that is
-## only removed (kill(): hand-offs, discharge) sinks nobody: its riders come off where it was, as before.
+## where the craft was and dies the normal way ("drowned": casualty, pop, families, the army log).
+## navy-n6: a craft only removed (kill(): hand-offs, a player leaving; discharge refuses a loaded craft at sea, see
+## discharge_block) sinks nobody but never leaves its riders on the water either: they are set ashore on the nearest
+## dry tile within the wider Ships.REMOVE_ASHORE_R; with no dry land that close they are lost, counted dead the same way.
 func _ssink_riders(c: int, cause: String) -> void:
 	var ck := tk[c]
-	var dk := Ships.dry_near(los, ck % Defs.WORLD_W, ck / Defs.WORLD_W, Ships.SINK_WADE_R, faction[c])
+	var r: int = Ships.REMOVE_ASHORE_R if cause == "removed" else Ships.SINK_WADE_R
+	var dk := Ships.dry_near(los, ck % Defs.WORLD_W, ck / Defs.WORLD_W, r, faction[c])
 	if dk >= 0:
 		_unload(c, dk, true)
-		return
-	if cause == "removed":
-		_unload(c, ck, false)
 		return
 	var rs: PackedInt32Array = ships.take_cargo(c)
 	_ride = not ships.riding.is_empty()
@@ -2843,6 +2843,19 @@ func _ssink_riders(c: int, cause: String) -> void:
 			_ssink_crew(v)     # a drowned vehicle's crew go down with it, never bail out onto the water
 			wet[v] = 0
 			air[v] = 0
+
+## navy-n6: why discharging army row `u` now would leave a soldier on the water ("" = it may go): a soldier still
+## riding a landing craft ("land first": a rider is never discharged aboard), or a landing craft with troops aboard
+## away from dry land (no dry tile Ships.dry_near within 1 of it). colony_army.discharge asks this before it changes
+## anything (all or nothing).
+func discharge_block(u: int) -> String:
+	if not is_live(u) or ships == null or not _ride:
+		return ""
+	if ships.riding.has(u):
+		return "that soldier is still aboard a landing craft: land the troops first"
+	if ships.cargo.has(u) and Ships.dry_near(los, x[u] >> 8, y[u] >> 8, 1, faction[u]) < 0:
+		return "a landing craft with troops aboard can't be discharged at sea: land them first"
+	return ""
 
 ## navy-n5b: ship u just sank, or a vehicle u went down with one (_die, after veh.on_dead wrote its bail-out record [tick, faction, squad, kind, x, y,
 ## crew, row]). Within Ships.SINK_WADE_R of dry land the crew come out on the nearest dry tile (the record's x, y; a

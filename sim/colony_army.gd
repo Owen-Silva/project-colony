@@ -541,6 +541,11 @@ static func discharge(c, army, ids_: Array) -> String:
 		if not want.has(u):
 			want.append(u)
 	want.sort()
+	if army != null:
+		for u in want:
+			var why: String = army.discharge_block(u)     # navy-n6: nobody discharged aboard / a loaded craft at sea
+			if why != "":
+				return why
 	var arms = arms_of(c)
 	for u in want:
 		var r: Array = m.sol[u]
