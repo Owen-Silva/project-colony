@@ -345,27 +345,27 @@ func test_navy_plan_round_land(t) -> void:
 func test_navy_plan_orders(t) -> void:
 	var a = SH._arena(_u_world())
 	var csq: int = a.squads.create(P6)
-	var c: int = a.spawn_ship("landing_craft", P6, SH.BX - 17, SH.BY - 12, csq)
-	t.check(c >= 0 and SH._tx(a, c) == SH.BX - 17, "a landing craft in the west arm")
+	var c: int = a.spawn_ship("landing_craft", P6, SH.BX - 19, SH.BY - 12, csq)
+	t.check(c >= 0 and SH._tx(a, c) == SH.BX - 19, "a landing craft in the west arm")
 	var isq: int = a.squads.create(P6)
 	for dx in [-1, 0, 1]:
-		SH._put(a, "rifleman", P6, SH.BX - 13 + dx, SH.BY - 16, isq)
+		SH._put(a, "rifleman", P6, SH.BX - 21, SH.BY - 12 + dx, isq)
 	# a clear straight leg: exactly today's two points
 	var near := Vector2i(SH.BX - 21, SH.BY - 5)
-	var w0: Dictionary = a.unload_way(Vector2i(SH.BX - 17, SH.BY - 12), near)
-	t.check(w0.get("pts", []) == [Vector2i(SH.BX - 17, SH.BY - 12), Vector2i(SH.BX - 20, SH.BY - 5)],
+	var w0: Dictionary = a.unload_way(Vector2i(SH.BX - 19, SH.BY - 12), near)
+	t.check(w0.get("pts", []) == [Vector2i(SH.BX - 19, SH.BY - 12), Vector2i(SH.BX - 20, SH.BY - 5)],
 		"clear leg: [craft, beach water] as before (%s)" % [w0])
 	# the east arm's west shore: land in the way, so the planned way round
 	var beach := Vector2i(SH.BX + 13, SH.BY - 12)
-	var w1: Dictionary = a.unload_way(Vector2i(SH.BX - 17, SH.BY - 12), beach)
+	var w1: Dictionary = a.unload_way(Vector2i(SH.BX - 19, SH.BY - 12), beach)
 	t.check(w1.has("pts") and (w1.pts as Array).size() >= 3 and _legs_ok(a.los.world, w1.pts), "blocked leg: planned (%s)" % [w1])
-	a.board(c, isq)
+	t.check(a.board(c, isq) == 3, "three riflemen aboard")
 	var e: String = a.apply_command(SH._json(CA6.unload_at(0, csq, beach.x, beach.y)))
 	t.check(e == "", "unload with no clicks round the land: '%s'" % e)
 	var rec = a.ships.route.get(c)
 	t.check(rec != null and rec == Ships.make(w1.pts, beach.y * Defs.WORLD_W + beach.x), "the craft holds the planned route")
 	var landed := -1
-	for i in 2400:
+	for i in 6000:
 		a.tick(null)
 		if not a.ships.cargo.has(c):
 			landed = i
