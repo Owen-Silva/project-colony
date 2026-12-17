@@ -240,8 +240,9 @@ static func put(army, u: int, tx: int, ty: int) -> void:
 	var nk: int = ty * Defs.WORLD_W + tx
 	var ok: int = army.tk[u]
 	if ok != nk:
-		army._occ_dec(ok)
-		army._occ_inc(nk, int(army.faction[u]))
+		if not army._aloft(u):     # navy-n10: a based plane in the air holds no ground tile (air.gd _take_off / _land)
+			army._occ_dec(ok)
+			army._occ_inc(nk, int(army.faction[u]))
 		army.tk[u] = nk
 		army.elev[u] = army.los.elev(tx, ty)
 		army.conc[u] = army.los.conceal(tx, ty)

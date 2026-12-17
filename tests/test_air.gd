@@ -19,6 +19,8 @@ extends RefCounted
 ##   planes; a soldier squad is never joined.
 ## 10 navy-n10: an army_order on a plane squad is refused with a text that points to the air orders (it used to be
 ##   accepted and ignored); a soldier squad's order still runs.
+## 11 navy-n10: CommandsArmy.put moves a based plane in the air without touching the ground tile counts (occ); a
+##   parked one moves its count.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -646,3 +648,34 @@ func test_air_army_order_refused(t) -> void:
 	t.check(foot >= 0 and not TH.has_event(s.events, "Can't order"), "a soldier squad's move runs: %s" % [s.events])
 	cmd_now(s, CA.army_order(0, [fq, p[3]], "move", h.x + 10, h.y))
 	t.check(TH.has_event(s.events, "Can't order that: %s." % OrdersArmy.E_PLANES), "soldiers and planes together: refused, all or nothing")
+
+# --- 11 put and occ (navy-n10 f) ----------------------------------------------------------------------------------
+
+func test_air_put_keeps_occ(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var h: Vector2i = d[2]
+	var k0: int = a.tk[u]
+	var o0: int = int(a.occ.get(k0, 0))
+	t.check((o0 & 0xffff) >= 1, "parked: it counts on its tile (%d)" % o0)
+	var to := Vector2i(h.x + 40, h.y + 5)
+	var nk: int = to.y * Defs.WORLD_W + to.x
+	var on0: int = int(a.occ.get(nk, 0))
+	CA.put(a, u, to.x, to.y)
+	t.check(int(a.occ.get(k0, 0)) == o0 - 1 or ((o0 & 0xffff) == 1 and not a.occ.has(k0)), "parked put: off the old tile")
+	t.check((int(a.occ.get(nk, 0)) & 0xffff) == (on0 & 0xffff) + 1, "parked put: on the new tile")
+	CA.put(a, u, Air._tile(a, u).x, Air._tile(a, u).y)
+	t.check(fly(s, p[3], "go", h.x + 30, h.y + 30) == "", "it takes off")
+	t.check(a._aloft(u), "in the air")
+	var k1: int = a.tk[u]
+	var occ0: Dictionary = a.occ.duplicate()
+	CA.put(a, u, to.x, to.y)
+	t.check(a.tk[u] == nk and k1 != nk, "airborne put: moved (%d -> %d)" % [k1, int(a.tk[u])])
+	t.check(a.occ == occ0, "airborne put: no ground tile count changed")
