@@ -56,7 +56,7 @@ los.gd    tile(tx, ty) ; walkable(tx, ty, faction) ; elev(tx, ty) ; conceal(tx, 
 commands_army.gd  army_order(t, squads, op, x, y, x2, y2, target) ; army_focus(t, points) ;
           squad_set(t, sq, key, value) ; army_spawn(t, kind, faction, x, y, n, squad) ; validate(cmd) -> String
           navy-n5: ship_order(t, sq, pts) ; unload_at(t, sq, x, y, pts = []) ; return_to_base(t, sq, pts = []) ;
-          air_order(t, sq, op, x, y) (reserved) ; pts_of(raw) -> Array[Vector2i] ; pts_json(pts) -> [[x, y], ...]
+          air_order(t, sq, op, x, y) (navy-n3: live) ; pts_of(raw) -> Array[Vector2i] ; pts_json(pts) -> [[x, y], ...]
 army.gd   navy-n5: unload_at(sq, beach, pts) -> String ; return_to_base(sq, pts) -> String ; navy_base(sq) -> Dictionary
 ```
 
@@ -69,7 +69,19 @@ Navy (lane navy-n5, PROTO 7; TYPES appended, never reordered): `ship_order{sq, p
 WaterRoute ship rule, no land or bridge-deck leg), `unload_at{sq, x, y, pts?}` (landing craft beach on dry (x, y), troops
 ashore), `return_to_base{sq, pts?}` (nearest own finished dock / harbour, `navy_base`; in port within `NAVY_HOME_R` 10
 tiles of the berth the squad is home for supply and `Supply.top_up_units` refuels it), `air_order{sq, op, x, y}`
-(reserved: validate refuses "air orders come later" until N3).
+(navy-n3, same shape, PROTO unchanged; `sim/army/air.gd`): op `go` (fly to (x, y) and hold there; fighters attack enemy
+planes within COVER_R 10), `strike` (hit soldiers, vehicles and ships within STRIKE_R 6 of the point, bombs as splash
+shells, then home), `scout` (fly over the point, then home), `home` (back to its base), `base` (re-base: (x, y) within
+PORT_R 3 of an own finished airport's berth; it flies there and that port becomes its base). validate refuses an
+unknown op (E_AIR_OP) or a missing point (E_AIR_POINT); Air.order refuses (as "Can't order that: <reason>") a squad
+with no based planes, a plane without the fuel for the way out and back plus RESERVE 24 tiles, a transport on strike,
+a base point with no own airport, a plane whose home is gone. Planes: `base` column = home port id (0 = unbased, N1
+rules); based planes are flown by air.gd only (army._planes, never think / act). Fuel burns BURN_AIR per tile of flight
+time, also while holding; bingo at RESERVE above the way home (news line); a lost home diverts to the nearest own airport
+in reach (lower port id on ties), none = it flies on until the tank is dry and crashes. Parked on the berth: not
+F_AIRBORNE, holds its tile in occ (a ground target), refuels and re-arms on the supply cadence (no refuel in the air).
+Airborne: not in occ, hit only by F_AA rows and other planes. A plane that dies (shot down, dry tank) leaves a wreck;
+its crew bail out on land, swim to dry land within Ships.SINK_WADE_R, or are lost farther out (never left on water).
 
 ## 4. Unit fields (`Units.FIELDS`, PackedInt32Array per field, indexed by unit id)
 
