@@ -562,14 +562,16 @@ func test_air_berths(t) -> void:
 	t.check(rec(s, int(d[5]), "bomber") == "", "one bomber fits")
 	e = rec(s, int(d[5]), "scout_plane")
 	t.check(e == B.E_PORT_FULL % ["airport", 3, 3], "a full airport refuses: '%s'" % e)
-	# re-base: the fighters fly to the claim airport (3 free berths); home fills again and their way back is refused
+	# re-base: the home wing (fighters + bomber share one auto squad, step d) flies to the claim airport (3 free
+	# berths); home fills again with scouts and the wing's way back is refused
 	var fsq: int = int(a.squad[rows_of(s, "fighter")[0]])
 	var nf := 0
-	for u in rows_of(s, "fighter"):
+	for u in rows_of(s, "fighter") + rows_of(s, "bomber"):
 		nf += 1 if int(a.squad[u]) == fsq else 0
+	t.check(nf == 3, "one home wing of three (%d)" % nf)
 	var cb: Vector2i = s.transport.port(int(d[4])).berth
 	e = fly(s, fsq, "base", cb.x, cb.y)
-	t.check(e == "", "the fighters re-base to the claim airport: '%s'" % e)
+	t.check(e == "", "the home wing re-bases to the claim airport: '%s'" % e)
 	t.check(Air.based_at(a, int(d[3])) == 3 - nf and Air.based_at(a, int(d[4])) == nf, "the berth count follows the base")
 	t.check(rec(s, int(d[5]), "scout_plane", nf) == "", "scout planes take the freed berths")
 	var hb: Vector2i = s.transport.port(int(d[3])).berth
