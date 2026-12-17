@@ -178,6 +178,8 @@ func engage_ok(u: int, v: int, d2: int) -> bool:
 		return true
 	if (fv & AD.F_AIRBORNE) != 0 and (fu & AD.F_AA) == 0:
 		return false
+	if (fu & AD.F_AIRBORNE) != 0 and (fv & AD.F_FIXED) != 0:
+		return false     # navy-n10 (Owen: "Troops + vehicles only"): a plane never hits a tower, turret or gun
 	return (fu & AD.F_NAVAL) == 0 or (fv & NAVY_FLAGS) != 0 or d2 <= SHORE_R2
 var _era_t := -1                        # tick of the _era_c cache (derived, never saved)
 var _era_c := PackedInt32Array()        # colony era per pid this tick (-1 = not read yet)
@@ -353,6 +355,7 @@ func _impact(i: int) -> void:
 	var r := K_SPLR[k]
 	var r2 := r * r
 	var h2 := r2 / 4
+	var skf := AD.F_FIXED if K_CLS[k] == AD.Cls.PLANE else 0   # navy-n10: a bomb never hurts an emplacement
 	# the SPLASH_MAX lowest ids within r, kept sorted
 	var cnt := 0
 	if _spb.size() < AD.SPLASH_MAX:
@@ -376,7 +379,7 @@ func _impact(i: int) -> void:
 			for ox in range(-rr, rr + 1):
 				var w := head[row | ((cx + ox) & SP_FMASK)]
 				while w >= 0:
-					if state[w] != AD.St.DOWNED and state[w] != AD.St.FREE and (cnt < AD.SPLASH_MAX or w < _spb[cnt - 1]):
+					if state[w] != AD.St.DOWNED and state[w] != AD.St.FREE and (flags[w] & skf) == 0 and (cnt < AD.SPLASH_MAX or w < _spb[cnt - 1]):
 						var dx := x[w] - px
 						if dx > HALF_W or dx <= -HALF_W:
 							dx = Defs.wrap_delta_sub(x[w], px)
@@ -425,7 +428,7 @@ func _impact(i: int) -> void:
 			if by >= 0:
 				xp[by] += 10
 			_down(w, by)
-	if (shells[b + SH_FL] & 1) != 0 and los != null and los.walls != null:
+	if (shells[b + SH_FL] & 1) != 0 and los != null and los.walls != null and K_CLS[k] != AD.Cls.PLANE:
 		_impact_wall(fa, k, px / AD.SUB, py / AD.SUB, dm)
 
 ## Area fire on a wall piece at tile (tx, ty): strike_wall's maths with the shooter kind's struct multiplier.
@@ -875,6 +878,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	var w = los.walls
 	if w == null:
 		return
+	if cls[u] == AD.Cls.PLANE:     # navy-n10 (Owen: "Troops + vehicles only"): a plane never hits a wall piece
+		ready[u] = maxi(ready[u], now) + cdmax[u]
+		fired[u] = now
+		return
 	if (flags[u] & AD.F_NAVAL) != 0:     # navy-n4 shore rule: a ship reaches a wall piece only within SHORE_RANGE
 		var wx := Defs.wrap_delta_sub(tx * AD.SUB + AD.SUB / 2, x[u])
 		var wy := ty * AD.SUB + AD.SUB / 2 - y[u]
@@ -902,6 +909,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 ## u hits player pid's hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
 func strike_hero(u: int, pid: int = 0) -> void:
 	if sim == null:
+		return
+	if cls[u] == AD.Cls.PLANE:     # navy-n10: planes hit soldiers and vehicles only, never a colonist or hero
+		ready[u] = maxi(ready[u], now) + cdmax[u]
+		fired[u] = now
 		return
 	if PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(pid)] != 0 and not _pvp_lands(faction[u], pid, flags[u]):
 		ready[u] = maxi(ready[u], now) + cdmax[u]   # relations.gd H4: another player's hero, the blow lands nothing

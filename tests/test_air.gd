@@ -10,6 +10,9 @@ extends RefCounted
 ##   to the claim airport (parked there, it refuels from the outpost's store).
 ## 5 shot down (HP 0): a wreck where it falls; over water near land the crew swim to the nearest dry tile within
 ##   SINK_WADE_R, farther out they are lost; nobody ever stands on water.
+## 6 navy-n10: planes hit soldiers and vehicles only (Owen: "Troops + vehicles only"): a bomb next to a wall piece and
+##   a gun turret hurts the soldier and the armoured car, never the turret row or the wall; a fighter's blow on a
+##   turret, a plane's blow on a wall piece and on a hero land nothing.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -25,6 +28,8 @@ const TH = preload("res://tests/test_transport_hooks.gd")
 const Air = preload("res://sim/army/air.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const Ships = preload("res://sim/army/ship.gd")
+const NC = preload("res://tests/test_navy_combat.gd")
+const Walls = preload("res://sim/army/walls.gd")
 const R = Defs.Res
 const T = Defs.Terrain
 
@@ -495,3 +500,37 @@ func test_air_shot_down_over_water(t) -> void:
 	for w in a.n:
 		if a.state[w] != AD.St.FREE and a.mover[w] != AD.Mover.SHIP and a.mover[w] != AD.Mover.FLY:
 			t.check(a.los.tile(int(a.x[w]) >> 8, int(a.y[w]) >> 8) != T.WATER or int(a.wet[w]) != 0, "no one stands on water")
+
+# --- 6 troops + vehicles only (navy-n10) ----------------------------------------------------------------------------
+
+func test_air_strike_troops_vehicles_only(t) -> void:
+	var a = NC._arena()
+	a.now = 5
+	var bo := NC._put(a, "bomber", NC.PF, NC.BX, NC.BY)
+	var sol := NC._put(a, "bandit_thug", NC.BF, NC.BX + 8, NC.BY)
+	var car := NC._put(a, "armored_car", NC.BF, NC.BX + 8, NC.BY)
+	var tur := NC._put(a, "gun_turret", NC.BF, NC.BX + 8, NC.BY)
+	var w = Walls.new()
+	w.place(NC.BX + 8, NC.BY, 0, NC.BF, 1)
+	a.los.walls = w
+	var wh: int = w.hp_at(NC.BX + 8, NC.BY)
+	var hs := NC._hp(a, sol)
+	var hc := NC._hp(a, car)
+	var ht := NC._hp(a, tur)
+	a.shell_push(bo, a.x[sol], a.y[sol], 6, 9000, 60000, 1000, 1)     # area fire: the case that also hits a wall piece
+	a.now = 6
+	a.shells_step()
+	t.check(NC._hp(a, sol) < hs and NC._hp(a, car) < hc, "the bomb hurt the soldier and the armoured car")
+	t.check(NC._hp(a, tur) == ht, "a bomb hurt a gun turret")
+	t.check(w.hp_at(NC.BX + 8, NC.BY) == wh, "a bomb hurt a wall piece")
+	var fig := NC._put(a, "fighter", NC.PF, NC.BX + 5, NC.BY - 1)
+	t.check(not a.engage_ok(fig, tur, NC._d2(3)) and a.engage_ok(fig, sol, NC._d2(3)), "a fighter may engage a turret")
+	a.strike(fig, tur, NC._d2(3), false)
+	t.check(NC._hp(a, tur) == ht and a.fired[fig] == 6, "a fighter's blow landed on a turret")
+	a.strike_wall(bo, NC.BX + 8, NC.BY)
+	t.check(w.hp_at(NC.BX + 8, NC.BY) == wh and a.fired[bo] == 6, "a bomber hit a wall piece")
+	a.sim = RefCounted.new()     # strike_hero reads nothing past the plane check
+	a.ready[fig] = 0
+	a.strike_hero(fig, 0)
+	a.sim = null
+	t.check(a.ready[fig] > 6, "a plane's blow on a hero did not just spend its cooldown")

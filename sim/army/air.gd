@@ -322,7 +322,7 @@ static func _victim_ok(a, u: int, v: int, op: int) -> bool:
 		return false
 	var fv: int = a.flags[v]
 	if (fv & AD.F_FIXED) != 0:
-		return false     # towers and guns are the walls' business (combat.strike would hit them anyway)
+		return false     # towers and guns: never a plane's target (navy-n10: combat refuses them too)
 	if (fv & AD.F_AIRBORNE) != 0:
 		if (a.flags[u] & AD.F_AA) == 0:
 			return false
