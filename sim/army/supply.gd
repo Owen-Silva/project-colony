@@ -540,8 +540,9 @@ func attach_squads(s) -> void:
 	squads_ref = s
 
 ## H3: home = inside the colony. Leaving starts the burn clock; returning refills to cap and ends out of supply
-## at exactly `now`. Same state = no-op.
-func set_home(sq: int, home: bool, now: int) -> void:
+## at exactly `now`. Same state = no-op. navy-n6: `ob` > 0 = a ship squad coming home to that outpost's dock /
+## harbour: its stock rows (fuel, the ammo goods) refill from that outpost's store, not the colony stock.
+func set_home(sq: int, home: bool, now: int, ob: int = 0) -> void:
 	var h: int = _sq.get(sq, -1)
 	if h < 0 or (away_t[h] < 0) == home:
 		return
@@ -555,7 +556,7 @@ func set_home(sq: int, home: bool, now: int) -> void:
 		for r in _res_prio:   # L8: priority order; rows with a stock source draw from the stores when hooked
 			var i := h * R + r
 			if amt[i] < cap[i]:
-				amt[i] += _stock_units(pid, r, cap[i] - amt[i])
+				amt[i] += _port_units(pid, ob, r, cap[i] - amt[i]) if ob > 0 else _stock_units(pid, r, cap[i] - amt[i])
 		_del(_away, sq)
 	else:
 		_fit(h, sq)   # (still at home: away_t is -1 while fitting)
@@ -582,6 +583,18 @@ func _stock_units(pid: int, r: int, n: int) -> int:
 		return n
 	var per := res_per[r]
 	var got: int = stock_take.call(pid, res_src[r], (n + per - 1) / per)
+	return mini(n, maxi(0, got) * per)
+
+## navy-n6: as _stock_units, but out of the store of pid's outpost `ob` (outpost_take; the src key as given). Rows
+## with no stock source stay free. No army / sim = free, as outpost_take.
+func _port_units(pid: int, ob: int, r: int, n: int) -> int:
+	if n <= 0:
+		return 0
+	if res_src[r] == SRC_NONE or res_per[r] <= 0:
+		return n
+	var A = _army_w.get_ref() if _army_w != null else null
+	var per := res_per[r]
+	var got := outpost_take(A.sim if A != null and "sim" in A else null, pid, ob, res_src[r], (n + per - 1) / per)
 	return mini(n, maxi(0, got) * per)
 
 ## L8: fits squad holder h (leaving home) from its live members: one reload per kit ammo row and one tank of fuel,
@@ -700,6 +713,7 @@ func draw(sq: int, id: String, n: int, now: int) -> int:
 ## store); away: from the squad's "ammo" reserve. Returns rounds handed out. `army` = the army object (units rows
 ## + squads.members). navy-n5b: `ob` > 0 = the squad is a ship squad home at that outpost's dock / harbour: its FUEL
 ## comes out of the outpost's store (outpost_take), as freight and recruits there; 0 = the colony stock (as before).
+## navy-n6: its AMMO too (the kit's ammo good, key SRC_ARMS + arms id in that store), never the colony arms stock.
 func top_up_units(army, sq: int, now: int, ob: int = 0) -> int:
 	var h: int = _sq.get(sq, -1)
 	if h < 0:
@@ -717,7 +731,10 @@ func top_up_units(army, sq: int, now: int, ob: int = 0) -> int:
 		var want: int = army.ammomax[u] - army.ammo[u]
 		if want > 0:
 			var got := 0
-			if home:   # L8: the colony store: the kit's ammo good when hooked, else free
+			if home and ob > 0:   # navy-n6: an outpost port: that outpost's store (kitless rounds stay free)
+				var a := kind_ammo(kind)
+				got = want if a < 0 else mini(want, maxi(0, outpost_take(army.sim if "sim" in army else null, opid, ob, SRC_ARMS + a, want)))
+			elif home:   # L8: the colony store: the kit's ammo good when hooked, else free
 				var a := kind_ammo(kind)
 				got = want if a < 0 or not stock_take.is_valid() else mini(want, maxi(0, int(stock_take.call(pid, SRC_ARMS + a, want))))
 			else:

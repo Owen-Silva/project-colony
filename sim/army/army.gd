@@ -1142,7 +1142,7 @@ func _sup_home(sq: int) -> void:
 				inside = inside or ob >= 0
 	var away: bool = supply.is_away(sq)
 	if inside == away:
-		supply.set_home(sq, inside, now)
+		supply.set_home(sq, inside, now, maxi(ob, 0))   # navy-n6: an outpost port refills from its own store
 		if inside:
 			supply.top_up_units(self, sq, now, maxi(ob, 0))
 	elif ob >= 0:

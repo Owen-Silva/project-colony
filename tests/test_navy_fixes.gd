@@ -14,6 +14,7 @@ const NC = preload("res://tests/test_navy_cmds.gd")
 const OP = preload("res://tests/test_outposts_port.gd")
 const TH = preload("res://tests/test_transport_hooks.gd")
 const R = Defs.Res
+const Supply6 = preload("res://sim/army/supply.gd")
 
 # --- 2. outpost refuel ------------------------------------------------------------------------------------------
 
@@ -473,3 +474,60 @@ func test_navy_discharge_loaded_craft_at_sea(t) -> void:
 	# beside the shore the same craft may go: its men step ashore
 	var S2: Array = _sea_craft(24)
 	t.check(S2[0].discharge_block(S2[1]) == "", "a loaded craft at the beach may be discharged")
+
+# --- navy-n6 step 5: an outpost port rearms from that outpost's store ---------------------------------------------
+
+## A patrol boat (kit: CARTRIDGES) built at the claim dock C (an outpost's dock) sails out, spends rounds and comes
+## home to C: its rounds come out of C's outpost store, never the colony armoury. The store holds no cartridges at
+## first (no rearm); once it does, the boat takes them on its next pass in port.
+func test_navy_outpost_port_ammo(t) -> void:
+	var b := NC._boat_at_c()
+	var s = b[0]
+	var c = b[1]
+	var h: Vector2i = b[2]
+	var ob: int = b[4]
+	var u: int = b[5]
+	var sq: int = b[6]
+	var at: Vector2i = b[7]
+	if u < 0:
+		t.check(false, "a patrol boat recruited at the claim dock C: %s" % [s.events])
+		return
+	var a = s.army
+	var out := Vector2i(at.x, h.y + 21)
+	NC._now(s, [Commands.ship_order(0, sq, [at, out])])
+	var away := false
+	for i in 1500:
+		s.step()
+		if a.supply.is_away(sq) and NC._tile(a, u) == out:
+			away = true
+			break
+	t.check(away, "out of port and away from home supply")
+	if not away:
+		return
+	var cart := int(AD.Arm.CARTRIDGES)
+	a.ammo[u] = 100
+	a.fuel[u] = a.fuelmax[u]
+	var arms0: int = c.arms.count(cart, 0)
+	t.check(arms0 > 0, "the colony armoury holds cartridges (%d)" % arms0)
+	NC._now(s, [Commands.return_to_base(0, sq)])
+	t.check(not TH.has_event(s.events, "Can't order"), "return to base: %s" % [s.events])
+	var home := false
+	for i in 1500:
+		s.step()
+		if not a.supply.is_away(sq):
+			home = true
+			break
+	t.check(home, "back in port C")
+	TH.run(s, 60)
+	t.check(a.ammo[u] == 100, "no cartridges in C's store: no rearm there (%d rounds)" % a.ammo[u])
+	t.check(c.arms.count(cart, 0) == arms0, "the colony armoury untouched (%d -> %d)" % [arms0, c.arms.count(cart, 0)])
+	# stock C's store with 50 cartridges (the store key is the supply src: SRC_ARMS + arms id)
+	var key: int = Supply6.SRC_ARMS + cart
+	var bd: Dictionary = Outposts._op(c, ob)
+	var st: Dictionary = bd.get("ostore", {})
+	st[key] = 50
+	bd["ostore"] = st
+	TH.run(s, 60)
+	t.check(a.ammo[u] == 150, "50 rounds from C's store on the next pass in port (%d)" % a.ammo[u])
+	t.check(int(Outposts.store_of(c, ob).get(key, 0)) == 0, "C's store gave all 50 (%d left)" % int(Outposts.store_of(c, ob).get(key, 0)))
+	t.check(c.arms.count(cart, 0) == arms0, "the colony armoury still untouched (%d)" % c.arms.count(cart, 0))
