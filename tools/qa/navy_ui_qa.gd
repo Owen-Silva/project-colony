@@ -387,21 +387,24 @@ func case_refused() -> void:
 	await settle()
 	ok("refused", "Esc cancels the armed route", nav.mode == "" and main.map_view.visible, "mode='%s' map=%s" % [nav.mode, main.map_view.visible])
 
-## A dry beach by the channel the landing craft can reach in one leg (probed with the route view's own preview).
+## A dry beach next to the channel the landing craft is in, reachable in one leg (probed with the route view's own
+## preview), nearest the craft first.
 func find_beach() -> Vector2i:
+	var ct := utile(craft)
+	var cand: Array = []
+	for dy in range(-6, 7):
+		for dx in range(-6, 7):
+			cand.append(Vector2i(ct.x + dx, ct.y + dy))
+	cand.sort_custom(func(a, b): return a.distance_squared_to(ct) < b.distance_squared_to(ct))
 	nav.start("unload")
 	var best := Vector2i(-1, -1)
-	for y in range(h.y + 2, h.y + 19):
-		for x in [74, 69]:
-			var t := tile(x, y)
-			if not nav.beach_ok(t):
-				continue
-			nav.beach = t
-			nav.recalc()
-			if nav.code == WaterRoute.R_NONE:
-				best = t
-				break
-		if best.x >= 0:
+	for t in cand:
+		if not nav.beach_ok(t):
+			continue
+		nav.beach = t
+		nav.recalc()
+		if nav.code == WaterRoute.R_NONE and t.distance_to(ct) >= 2.0:
+			best = t
 			break
 	nav.cancel()
 	return best
