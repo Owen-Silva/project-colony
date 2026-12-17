@@ -507,8 +507,10 @@ func test_navy_outpost_port_ammo(t) -> void:
 	var cart := int(AD.Arm.CARTRIDGES)
 	a.ammo[u] = 100
 	a.fuel[u] = a.fuelmax[u]
+	# stock the colony armoury here, so "untouched" is a real check whatever the recruit drew (no suite-order dependence)
+	c.arms.add(cart, 0, 200)
 	var arms0: int = c.arms.count(cart, 0)
-	t.check(arms0 > 0, "the colony armoury holds cartridges (%d)" % arms0)
+	t.check(arms0 >= 200, "the colony armoury holds cartridges (%d)" % arms0)
 	NC._now(s, [Commands.return_to_base(0, sq)])
 	t.check(not TH.has_event(s.events, "Can't order"), "return to base: %s" % [s.events])
 	var home := false
