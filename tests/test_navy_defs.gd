@@ -8,6 +8,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Combat = preload("res://sim/army/combat.gd")
 const ArmsS = preload("res://sim/army/arms.gd")
 const Tech = preload("res://sim/tech.gd")
+const Defs = preload("res://sim/defs.gd")
 const B = preload("res://sim/army/barracks.gd")
 
 const NEW_IDS := ["patrol_boat", "destroyer", "landing_craft", "scout_plane", "fighter", "bomber", "air_transport"]
@@ -143,7 +144,10 @@ func test_navy_defs_tech_nodes(t) -> void:
 		var n: Dictionary = tc.node(id)
 		t.check(not n.is_empty() and Tech.NAVY_NODES[i].id == id and listed.has(id), "%s exists and is listed" % id)
 		t.check(tc.name_of(id) != id and tc.cost(id) > 0, "%s has a name and a cost" % id)
-		t.check((n.kinds as Array).is_empty(), "%s unlocks no building yet (N4)" % id)
+		var want: Array = [["coastal_gun"], [], ["aa_gun", "radar_post"]][i]   # N4: the coast and air defences
+		t.check(Array(n.kinds) == want, "%s unlocks %s" % [id, str(want)])
+		for k: String in n.kinds:
+			t.check(Defs.BUILDINGS_ARMY.has(k) and String(Defs.BUILDINGS_ARMY[k].tech) == id, "%s is a BUILDINGS_ARMY row on %s" % [k, id])
 		for r: String in n.req:
 			t.check(not tc.node(r).is_empty(), "%s req %s exists" % [id, r])
 		t.check(not tc.available(id) and not tc.unlocked(id), "%s locked on a fresh tree" % id)

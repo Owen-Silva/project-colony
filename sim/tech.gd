@@ -113,18 +113,17 @@ const TRANSPORT_NODES := [
 ## NODES stays exactly as it was, these ids are saved only once researched, and unlock_all leaves them out, so every
 ## older save, fixture and hash is unchanged. Always known. `aviation` (TRANSPORT_NODES) is reused for planes, not
 ## re-added. Gates follow the transport rows ships and planes are recruited at (N5): Naval yards needs Boatbuilding
-## (docks), Heavy shipbuilding needs Seafaring (harbours), Radar and AA needs Aviation (airports). No "kinds" yet:
-## the coastal gun, AA gun and radar post rows come with their art and code in N4 (an unknown kind on a node would
-## show a bare id on the tech card). Rules read by N4/N5: "naval_yards" (patrol boat, landing craft), "destroyer",
+## (docks), Heavy shipbuilding needs Seafaring (harbours), Radar and AA needs Aviation (airports). Kinds (N4): the
+## coastal gun on Naval yards, the AA gun and radar post on Radar and AA (BUILDINGS_ARMY rows, Walls pieces 10-12). Rules read by N4/N5: "naval_yards" (patrol boat, landing craft), "destroyer",
 ## "air_combat" (fighter, bomber, AA). Grid: row 5 after aviation, row 6 under it.
 const NAVY_NODES := [
-	{"id": "naval_yards", "name": "Naval yards", "cost": 240, "req": ["boatbuilding", "steelmaking", "combustion"], "kinds": [],
+	{"id": "naval_yards", "name": "Naval yards", "cost": 240, "req": ["boatbuilding", "steelmaking", "combustion"], "kinds": ["coastal_gun"],
 		"rule": "naval_yards", "effect": "",
 		"desc": "Warships: patrol boats and landing craft, built and refuelled at your docks.", "col": 10, "row": 5},
 	{"id": "shipbuilding_heavy", "name": "Heavy shipbuilding", "cost": 300, "req": ["naval_yards", "seafaring", "explosives"], "kinds": [],
 		"rule": "destroyer", "effect": "",
 		"desc": "Destroyers: big guns that shell the shore and shoot down planes. Built at harbours.", "col": 11, "row": 5},
-	{"id": "radar_aa", "name": "Radar and AA", "cost": 280, "req": ["aviation", "power"], "kinds": [],
+	{"id": "radar_aa", "name": "Radar and AA", "cost": 280, "req": ["aviation", "power"], "kinds": ["aa_gun", "radar_post"],
 		"rule": "air_combat", "effect": "",
 		"desc": "Warplanes: scouts, fighters, bombers and air transports, flown from your airports.", "col": 10, "row": 6},
 ]
