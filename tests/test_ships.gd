@@ -279,24 +279,19 @@ func test_rider_struck_and_craft_sunk(t) -> void:
 	t.check(a.ships.cargo.has(c) and a.los.tile(_tx(a, c), _ty(a, c)) == W, "at sea with cargo")
 	a.kill(men[0])
 	t.check(not a.ships.riding.has(men[0]) and a.ships.cargo[c].size() == 2, "a rider removed leaves the craft's list")
-	# the craft sinks: the rest go into the water where it went down
+	# the craft sinks (navy-n5b): within 2 tiles of dry land the rest wade to the nearest dry tile, farther out
+	# they drown with it; nobody is left on the water either way
 	var at: int = a.tk[c]
+	var dk: int = Ships.dry_near(a.los, at % Defs.WORLD_W, at / Defs.WORLD_W, Ships.SINK_WADE_R, P)
 	a._die(c, -1, "test")
 	t.check(a.ships.is_empty(), "no cargo, no riders, no route left")
 	for j in [1, 2]:
 		var v: int = men[j]
-		t.check(a.is_live(v) and a.tk[v] == at and a.wet[v] == 1 and (a.state[v] == AD.St.IDLE or a.state[v] == AD.St.MOVE),
-			"rider %d swims where the craft sank" % v)
-	t.check(a.squads.op[isq] == AD.Op.MOVE, "the swimmers' squad heads for shore")
+		if dk >= 0:
+			t.check(a.is_live(v) and a.wet[v] == 0 and a.los.tile(_tx(a, v), _ty(a, v)) != W, "rider %d waded ashore" % v)
+		else:
+			t.check(not a.is_live(v), "rider %d went down with the craft" % v)
 	t.check(a.veh.wreck_n() == 1 and a.los.tile(a.veh.wrecks[1], a.veh.wrecks[2]) == W, "a wreck at sea, on the water tile")
-	for i in 400:
-		a.tick(null)
-	var ashore := 0
-	for j in [1, 2]:
-		var v: int = men[j]
-		if a.is_live(v) and a.los.tile(_tx(a, v), _ty(a, v)) != W:
-			ashore += 1
-	t.check(ashore == 2, "both swam ashore (%d)" % ashore)
 
 # --- Fuel and wrecks ---------------------------------------------------------------------------------------
 
@@ -338,7 +333,7 @@ func test_wreck_at_sea(t) -> void:
 	t.check(a.veh.wreck_n() == 1, "it leaves a wreck")
 	var wr: PackedInt32Array = a.veh.wrecks
 	t.check(wr[1] == tx and wr[2] == ty and a.los.tile(wr[1], wr[2]) == W, "the wreck lies at sea where it went down")
-	t.check(a.veh.bail_n() == 1 and a.veh.take_bailouts()[6] == 8, "a bail-out record for its 8 crew")
+	t.check(a.veh.bail_n() == 1 and a.veh.take_bailouts()[6] == 0, "navy-n5b: sunk 3+ tiles from land, none of its 8 crew get out")
 	t.check(a.ships.is_empty() and not a._sroute, "its route is gone")
 
 # --- Determinism, save/load, old saves --------------------------------------------------------------------

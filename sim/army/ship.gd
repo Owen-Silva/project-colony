@@ -30,6 +30,8 @@ const RB := 0              # record: beach key
 const RN := 1              # record: waypoint count
 const RH := 2              # record: first waypoint key
 const BOARD_R := 2         # soldiers board a landing craft from at most this many tiles (Chebyshev)
+const SINK_WADE_R := 2     # navy-n5b: crew and troops of a ship sunk this close (Chebyshev) to dry land wade ashore;
+                           # farther out they are lost (army.gd _ssink_crew / _ssink_riders)
 
 var route := {}            # row -> PackedInt32Array record
 var cargo := {}            # landing craft row -> PackedInt32Array rider rows, ascending
@@ -120,6 +122,31 @@ static func find_water(los, tx: int, ty: int, r: int) -> Vector2i:
 				if sail_ok(los, xx, yy):
 					return Vector2i(posmod(xx, Defs.WORLD_W), yy)
 	return Vector2i(-1, -1)
+
+## navy-n5b: the tile key of the dry tile nearest (tx, ty) within Chebyshev `r` that a soldier of faction `fac` may
+## stand on (not WATER, los.walkable), or -1. Ring by ring from (tx, ty) itself; in a ring the smallest squared
+## distance wins, ties in row order (dy, then dx ascending). x wraps; rows off the map never.
+static func dry_near(los, tx: int, ty: int, r: int, fac: int) -> int:
+	for d in r + 1:
+		var best := -1
+		var bd := 1 << 30
+		for dy in range(-d, d + 1):
+			var yy := ty + dy
+			if yy < 0 or yy >= Defs.WORLD_H:
+				continue
+			for dx in range(-d, d + 1):
+				if absi(dx) != d and absi(dy) != d:
+					continue
+				var xx := posmod(tx + dx, Defs.WORLD_W)
+				if los.tile(xx, yy) == T.WATER or not los.walkable(xx, yy, fac):
+					continue
+				var e := dx * dx + dy * dy
+				if e < bd:
+					bd = e
+					best = yy * Defs.WORLD_W + xx
+		if best >= 0:
+			return best
+	return -1
 
 # --- Cargo ----------------------------------------------------------------------------------------------------
 

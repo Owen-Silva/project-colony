@@ -169,7 +169,7 @@ func _die(u: int, by: int, cause: String) -> void:
 	if not is_live(u):
 		return
 	if _ride or _sroute:
-		_sdie(u)     # Navy N2: a rider back on the map first; a sinking craft's riders into the water; its route
+		_sdie(u, cause)     # Navy N2: a rider back on the map first; a sinking craft's riders ashore or lost; its route
 	_clear_attackers(u)
 	release_target(u)
 	if state[u] != AD.St.DOWNED:
@@ -196,6 +196,8 @@ func _die(u: int, by: int, cause: String) -> void:
 	fac_n[faction[u]] -= 1
 	if (flags[u] & (AD.F_VEHICLE | AD.F_REPAIR | AD.F_CREW)) != 0:
 		veh.on_dead(self, u, now, cause)   # v0.2.1 L7: wreck, bail-out record (lane L5 spawns the crew)
+		if mover[u] == AD.Mover.SHIP and cause != "removed":
+			_ssink_crew(u)     # navy-n5b: a sunk ship's crew wade ashore or are lost, never left on the water
 	if on_dead.is_valid():
 		dead_by = by   # raids.gd H7: the Sim credits a fallen camp to the last hitter
 		on_dead.call(u, faction[u], cause)   # barracks.gd B4: a soldier who dies leaves its colony's pop
@@ -2751,17 +2753,67 @@ func _sland(v: int) -> void:
 	_sput(v)
 	_lists_dirty = true
 
-## _die's ship hook: a rider lands first; a craft going down puts its riders in the water; a route ends.
-func _sdie(u: int) -> void:
+## _die's ship hook: a rider lands first; a craft going down puts its riders ashore or loses them (_ssink_riders);
+## a route ends.
+func _sdie(u: int, cause: String) -> void:
 	if _ride:
 		if ships.riding.has(u):
 			_sland(u)
 			return
 		if ships.cargo.has(u):
-			_unload(u, tk[u], false)
+			_ssink_riders(u, cause)
 	if _sroute and ships.route.has(u):
 		ships.route.erase(u)
 		_sroute = not ships.route.is_empty()
+
+## navy-n5b: craft c went down with troops aboard. Within Ships.SINK_WADE_R of dry land they wade to the nearest dry
+## tile (Ships.dry_near) and step ashore there as a landing does (_unload); farther out they drown: each is put back
+## where the craft was and dies the normal way ("drowned": casualty, pop, families, the army log). A craft that is
+## only removed (kill(): hand-offs, discharge) sinks nobody: its riders come off where it was, as before.
+func _ssink_riders(c: int, cause: String) -> void:
+	var ck := tk[c]
+	var dk := Ships.dry_near(los, ck % Defs.WORLD_W, ck / Defs.WORLD_W, Ships.SINK_WADE_R, faction[c])
+	if dk >= 0:
+		_unload(c, dk, true)
+		return
+	if cause == "removed":
+		_unload(c, ck, false)
+		return
+	var rs: PackedInt32Array = ships.take_cargo(c)
+	_ride = not ships.riding.is_empty()
+	for v in rs:
+		x[v] = (ck % Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+		y[v] = (ck / Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+		tk[v] = ck
+		_sput(v)     # on the map (hash cell, occupancy) so _die takes it off the normal way
+	_lists_dirty = true
+	for v in rs:
+		if is_live(v):
+			_die(v, -1, "drowned")
+			_ssink_crew(v)     # a drowned vehicle's crew go down with it, never bail out onto the water
+			wet[v] = 0
+			air[v] = 0
+
+## navy-n5b: ship u just sank, or a vehicle u went down with one (_die, after veh.on_dead wrote its bail-out record [tick, faction, squad, kind, x, y,
+## crew, row]). Within Ships.SINK_WADE_R of dry land the crew come out on the nearest dry tile (the record's x, y; a
+## ship already on dry land keeps its own spot); farther out none get out (crew 0: ColonyArmy.bail_out counts every
+## one of them dead the normal way).
+func _ssink_crew(u: int) -> void:
+	var b: PackedInt32Array = veh.bail
+	var i := b.size() - Vehicles.BAIL_W
+	if i < 0 or b[i + 7] != u or b[i] != now:
+		return
+	var ux := x[u] >> 8
+	var uy := y[u] >> 8
+	var dk := Ships.dry_near(los, ux, uy, Ships.SINK_WADE_R, faction[u])
+	if dk == uy * Defs.WORLD_W + posmod(ux, Defs.WORLD_W):
+		return
+	if dk >= 0:
+		b[i + 4] = (dk % Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+		b[i + 5] = (dk / Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+	else:
+		b[i + 6] = 0
+	veh.bail = b
 
 # --- Save / hash --------------------------------------------------------------------------------------
 
