@@ -338,7 +338,7 @@ static func _victim_ok(a, u: int, v: int, op: int) -> bool:
 ## The nearest fair target to u (lower row on ties), -1 none.
 static func _pick(a, u: int, op: int) -> int:
 	var out := PackedInt32Array()
-	var rc := ((COVER_R if op == OP_GO else STRIKE_R) * AD.SUB >> a.spatial.shift) + 1
+	var rc: int = ((COVER_R if op == OP_GO else STRIKE_R) * AD.SUB >> a.spatial.shift) + 1
 	var cnt: int = a.spatial.query(a.gx[u], a.gy[u], rc, out)
 	var best := -1
 	var bd := 1 << 62

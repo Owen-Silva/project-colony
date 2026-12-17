@@ -162,6 +162,19 @@ static func one_plane(t, d: Array, cls: String = "fighter") -> Array:
 	var u: int = rows[rows.size() - 1]
 	return [s, s.army, u, int(s.army.squad[u]), s.transport.port(int(d[3])).berth]
 
+## Air.order with the army bound to its Sim, as Sim._run binds it for a command (unbound again after).
+static func fly(s, sq: int, op: String, x: int, y: int) -> String:
+	s.army.sim = s
+	var e: String = Air.order(s.army, sq, op, x, y)
+	s.army.sim = null
+	return e
+
+static func parked(s, sq: int) -> int:
+	s.army.sim = s
+	var ob: int = Air.parked_ob(s.army, sq)
+	s.army.sim = null
+	return ob
+
 static func steps_until(s, k: int, cond: Callable) -> int:
 	for i in k:
 		if cond.call():
@@ -199,7 +212,7 @@ func test_air_fly_leg_and_land(t) -> void:
 	t.check(Air.based(a, u) and (int(a.flags[u]) & AD.F_AIRBORNE) == 0, "a new plane is based and parked (not airborne)")
 	t.check((int(a.occ.get(Defs.tkey(berth.x, berth.y), 0)) & 0xffff) >= 1, "a parked plane holds its tile")
 	var pt := water_near(a, berth)
-	var e := Air.order(a, p[3], "go", pt.x, pt.y)
+	var e := fly(p[0], p[3], "go", pt.x, pt.y)
 	t.check(e == "", "go to %s: '%s'" % [pt, e])
 	t.check((int(a.flags[u]) & AD.F_AIRBORNE) != 0 and int(a.vwp[u]) != 0, "it took off")
 	t.check((int(a.occ.get(Defs.tkey(berth.x, berth.y), 0)) & 0xffff) == 0, "a flying plane holds no tile")
@@ -215,7 +228,7 @@ func test_air_fly_leg_and_land(t) -> void:
 	t.check(int(a.wet[u]) == 0 and int(a.state[u]) != AD.St.FREE, "over water it neither swims nor drowns")
 	s.step()
 	t.check((int(a.vwp[u]) >> 4) == Air.PH_STATION, "it holds over the point (phase %d)" % (int(a.vwp[u]) >> 4))
-	e = Air.order(a, p[3], "home", -1, -1)
+	e = fly(p[0], p[3], "home", -1, -1)
 	t.check(e == "", "home: '%s'" % e)
 	k = steps_until(s, 300, func(): return int(a.vwp[u]) == 0)
 	t.check(k >= 0 and tile_of(a, u) == berth, "it landed on its berth (%s, at %s)" % [k, tile_of(a, u)])
@@ -237,13 +250,13 @@ func test_air_takeoff_fuel(t) -> void:
 	var berth: Vector2i = p[4]
 	a.fuel[u] = 30
 	var far := Vector2i(berth.x + 20, berth.y)
-	var e := Air.order(a, p[3], "strike", far.x, far.y)
+	var e := fly(p[0], p[3], "strike", far.x, far.y)
 	t.check(e == Air.E_FUEL % "fighter", "20 tiles out and back on 30 fuel refused: '%s'" % e)
 	t.check(int(a.vwp[u]) == 0 and (int(a.flags[u]) & AD.F_AIRBORNE) == 0, "a refused plane stays parked")
-	e = Air.order(a, p[3], "scout", berth.x + 3, berth.y)
+	e = fly(p[0], p[3], "scout", berth.x + 3, berth.y)
 	t.check(e == "", "3 out, 3 back, %d reserve on 30 fuel: '%s'" % [Air.RESERVE, e])
-	t.check(Air.order(a, p[3], "loop", 0, 0) != "" and Air.order(a, p[3], "go", 0, -5) == Air.E_POINT, "bad op / point refused")
-	t.check(Air.order(a, p[3], "base", berth.x + 40, berth.y + 40) == Air.E_NOBASE, "re-base to no airport refused")
+	t.check(fly(p[0], p[3], "loop", 0, 0) != "" and fly(p[0], p[3], "go", 0, -5) == Air.E_POINT, "bad op / point refused")
+	t.check(fly(p[0], p[3], "base", berth.x + 40, berth.y + 40) == Air.E_NOBASE, "re-base to no airport refused")
 
 func test_air_bingo_home(t) -> void:
 	var d := air_arena()
@@ -257,7 +270,7 @@ func test_air_bingo_home(t) -> void:
 	var u: int = p[2]
 	var berth: Vector2i = p[4]
 	var pt := Vector2i(berth.x + 16, berth.y + 4)
-	t.check(Air.order(a, p[3], "go", pt.x, pt.y) == "", "go")
+	t.check(fly(p[0], p[3], "go", pt.x, pt.y) == "", "go")
 	t.check(steps_until(s, 200, func(): return (int(a.vwp[u]) >> 4) == Air.PH_STATION) >= 0, "on station")
 	a.fuel[u] = (Vessel.leg_len(tile_of(a, u), berth) + Air.RESERVE) * 1 + 3
 	var k := steps_until(s, Air.SCAN + 4, func(): return (int(a.vwp[u]) >> 4) == Air.PH_BACK)
@@ -282,9 +295,9 @@ func test_air_refuel_parked(t) -> void:
 	steps_until(s, AD.MORALE_TICKS + 2, func(): return false)
 	t.check(int(a.fuel[u]) == int(a.fuelmax[u]), "a parked plane refuels on the supply cadence (%d / %d)" % [int(a.fuel[u]), int(a.fuelmax[u])])
 	t.check(int(c.stock[R.FUEL]) < f0, "from the colony's FUEL (%d -> %d)" % [f0, int(c.stock[R.FUEL])])
-	t.check(Air.parked_ob(a, p[3]) == 0, "parked on a home airport (ob 0)")
-	t.check(Air.order(a, p[3], "go", p[4].x + 10, p[4].y) == "", "go")
-	t.check(Air.parked_ob(a, p[3]) == -1, "not parked once up")
+	t.check(parked(s, p[3]) == 0, "parked on a home airport (ob 0)")
+	t.check(fly(p[0], p[3], "go", p[4].x + 10, p[4].y) == "", "go")
+	t.check(parked(s, p[3]) == -1, "not parked once up")
 	var f1: int = a.fuel[u]
 	steps_until(s, AD.MORALE_TICKS + 2, func(): return false)
 	t.check(int(a.fuel[u]) < f1, "no refuel in the air (%d -> %d)" % [f1, int(a.fuel[u])])
@@ -301,7 +314,7 @@ func test_air_divert(t) -> void:
 	var u: int = p[2]
 	var berth: Vector2i = p[4]
 	var cb: Vector2i = s.transport.port(int(d[4])).berth
-	t.check(Air.order(a, p[3], "go", berth.x + 8, berth.y) == "", "go")
+	t.check(fly(p[0], p[3], "go", berth.x + 8, berth.y) == "", "go")
 	steps_until(s, 5, func(): return false)
 	s.transport.remove_port(s, int(d[5]))
 	t.check(s.transport.port(int(d[3])).is_empty(), "the home airport's port is gone")
@@ -321,7 +334,7 @@ func test_air_crash_dry_tank(t) -> void:
 	var a = p[1]
 	var u: int = p[2]
 	var berth: Vector2i = p[4]
-	t.check(Air.order(a, p[3], "go", berth.x + 6, berth.y) == "", "go")
+	t.check(fly(p[0], p[3], "go", berth.x + 6, berth.y) == "", "go")
 	s.step()
 	s.transport.remove_port(s, int(d[5]))
 	s.transport.remove_port(s, int(d[6]))
@@ -349,3 +362,4 @@ func test_air_crash_dry_tank(t) -> void:
 			t.check(tile_of(a, w) == at, "a crewman bailed out on the crash tile %s (at %s)" % [at, tile_of(a, w)])
 			t.check(a.los.tile(tile_of(a, w).x, tile_of(a, w).y) != T.WATER, "never on water")
 	t.check(crew >= 1, "the crew bailed out (%d)" % crew)
+
