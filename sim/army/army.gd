@@ -571,7 +571,7 @@ func tick(s) -> void:
 		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
 			_think(u)
 			st = state[u]
-		if fa_on and (st == AD.St.IDLE or st == AD.St.MOVE) and (flags[u] & AD.F_INDIRECT) != 0 and fire_area_act(u):
+		if fa_on and (st == AD.St.IDLE or st == AD.St.MOVE) and (flags[u] & AREA_FIRE_FLAGS) != 0 and fire_area_act(u):
 			continue     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading)
 		# IDLE rows (and GARRISON rows with no target) do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
 		if st == AD.St.FIGHT:
@@ -624,7 +624,7 @@ func tick(s) -> void:
 		if st == AD.St.ROUT and x[u] == gx[u] and y[u] == gy[u]:
 			continue     # a router at its goal: _think returns at once and _act would change nothing
 		_think(u)
-		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AD.F_INDIRECT) != 0):
+		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AREA_FIRE_FLAGS) != 0):
 			_act(u, AD.WARM_K)     # (an IDLE indirect gun on a FIRE_AREA order shells from _act's head)
 	_wide = false
 	if _swim_live:
@@ -1248,6 +1248,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 		g += 1
 	var cu := cls[u]
 	var crow := cu * AD.CLS_COUNT
+	var nvu := flags[u] & NAVY_FLAGS     # navy-n5: a ship or plane row (else only a navy target pays engage_ok)
 	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
 	var fin := difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)   # _can_finish(u)
@@ -1320,6 +1321,12 @@ func _pick(u: int, acq: int, det: int) -> int:
 								var ady := dy if dy >= 0 else -dy
 								var sc := ctr[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
 								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
+									# navy-n5 (combat.gd air / shore rule): never pick what this row cannot hit (an AA-less row and a
+									# plane, a ship and a land row beyond SHORE_RANGE); past the score bound, so land-only worlds pay
+									# one flags read per bound-passing row
+									if (nvu != 0 or (flags[w] & NAVY_FLAGS) != 0) and not engage_ok(u, w, d2):
+										w = nxt[w]
+										continue
 									# a squad with a post fights only within its leash (checked past the score bound: a row that cannot win needs no check)
 									if not leash or orders.leash_ok(self, lsq, x[w], y[w]):
 										# v021-ladder5: a melee row's slot check before the flank test: every slot on it taken
@@ -1376,6 +1383,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 				var h = sim.players[pid].hero
 				var dx := Defs.wrap_delta_sub(h.x, x[u])
 				var dy: int = h.y - y[u]
+				if (nvu & AD.F_NAVAL) != 0 and dx * dx + dy * dy > SHORE_R2:
+					continue     # navy-n5 shore rule: a hero is a land target
 				var sc := AD.counter(cu, AD.Cls.BLADE) * 3 * 1024 / (8 + (maxi(absi(dx), absi(dy)) >> 8))
 				if sc > best_s:
 					best = -2 - pid
@@ -1510,9 +1519,9 @@ func _gap_tile(b: int, fac: int) -> int:
 
 func _act(u: int, dt: int) -> void:
 	var st := state[u]
-	if not _fa.is_empty() and (st == AD.St.IDLE or st == AD.St.MOVE) and (flags[u] & AD.F_INDIRECT) != 0 \
+	if not _fa.is_empty() and (st == AD.St.IDLE or st == AD.St.MOVE) and (flags[u] & AREA_FIRE_FLAGS) != 0 \
 			and fire_area_act(u):
-		return     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading)
+		return     # v0.2.1 L6: in range of its FIRE_AREA tile: shelling it (or reloading); navy-n5: + F_SHORE_FIRE rows
 	if st == AD.St.FIGHT:
 		var v := target[u]
 		if v <= -2:
