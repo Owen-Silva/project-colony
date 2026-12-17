@@ -7,6 +7,8 @@
 #     ticks all hashes must match each other AND the fixture's hash for that tick (recorded on Linux).
 #   MODE=record: runs it with --out=xplat_out/ship_xplat.json (no fixture compare); copy that file to
 #     tools/qa/ship_xplat.json to commit.
+#     Recorded 12-17 on lane/navy-n2 bc42bbf4 (run 49958869823): end hash 1962173361 at tick 1800, checked=61
+#     diff=0, facts landed=8 aground=0 wrecks=1 ships=43.
 # Logs xplat_out/ship_<os>.log; prints the SHIPX lines, "script errors: N" and ONE verdict line:
 #   SHIP XPLAT ok os=<os> peers=3 checked=N diff=0 fixture=<match|none> end=<hash>
 #   SHIP XPLAT FAIL os=<os> <reasons>
