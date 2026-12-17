@@ -1,0 +1,225 @@
+extends SceneTree
+## Lane look-lk8: the look-pass shot set (A/B: tools/cloud_look_shots.sh). Needs a real renderer (cloud: xvfb +
+## opengl3). Two modes:
+##  shoot: <godot> --path . --rendering-driver opengl3 --resolution 1280x720 --fixed-fps 30 -s tools/look_shots.gd --
+##           --view=<v> --out=<dir> [--sizes=1280x720,1920x1080,393x852,320x568] <main args>
+##         views (seed 77 always; <main args> = "--no-title --seed=77" for all but title, "--seed=77" for title):
+##           town_noon   my colony (game/bench.gd build_colony, 12 colonists) at noon, hero at home, 2x zoom
+##           town_night  the same at midnight
+##           industry    that colony plus game/bench.gd's powered stage 3 block (smelter, generator, mine...), noon, 2x,
+##                       camera on the block
+##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
+##           title       the real title screen of a fresh install (no saved worlds, default home design)
+##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
+##         shots=<n> errors=<n>".
+##  diff:  <godot> --headless --path . -s tools/look_shots.gd -- --diff=<base dir>,<lane dir>,<out dir>
+##         per base PNG: <out>/<name>.png = the lane shot greyed and dimmed with every changed pixel magenta.
+##         Line: "LOOKSHOT <view> <WxH> changed=<pct>% px=<n>" (a pixel counts if any RGB channel differs at all);
+##         last "LOOKSHOT DIFF END shots=<n> changed_shots=<n> missing=<n>".
+## Determinism pins (so base == base gives 0 changed pixels): --fixed-fps 30 (process delta and shader TIME advance a
+## fixed 1/30 s per frame), seed(77) for the global RNG, the sim paused after setup (nothing walks), chunks generated
+## on the main thread (async_gen off: the same chunks are on screen at the same frame on every run), a fixed number of
+## frames before every shot, and a fresh user data dir per run (cloud script) so no saved prefs or worlds leak in.
+
+const Defs = preload("res://sim/defs.gd")
+const Bench = preload("res://game/bench.gd")
+
+const SIZES := "1280x720,1920x1080,393x852,320x568"
+const SETTLE := 45               # frames after a resize before the shot (1.5 s at the fixed 30 fps)
+const BOOT := 20                 # frames after main is up before the view is set up
+
+class Cap extends Logger:
+	var mu := Mutex.new()
+	var errors := 0
+	var first_err := ""
+	func _log_message(_msg: String, _error: bool) -> void:
+		pass
+	func _log_error(_f: String, file: String, line: int, code: String, why: String, _e: bool, kind: int,
+			_bt: Array[ScriptBacktrace]) -> void:
+		if kind == ERROR_TYPE_ERROR or kind == ERROR_TYPE_SCRIPT:
+			mu.lock()
+			errors += 1
+			if first_err == "":
+				first_err = "%s:%d: %s" % [file, line, why if why != "" else code]
+			mu.unlock()
+
+var cap := Cap.new()
+var view := ""
+var out := "artifacts/look_shots/shots"
+var sizes: Array = []
+var main
+
+func _initialize() -> void:
+	seed(77)
+	OS.add_logger(cap)
+	var diff := ""
+	var sz := SIZES
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--view="):
+			view = a.trim_prefix("--view=")
+		elif a.begins_with("--out="):
+			out = a.trim_prefix("--out=")
+		elif a.begins_with("--sizes="):
+			sz = a.trim_prefix("--sizes=")
+		elif a.begins_with("--diff="):
+			diff = a.trim_prefix("--diff=")
+	for s in sz.split(",", false):
+		var p := s.split("x")
+		sizes.append(Vector2i(p[0].to_int(), p[1].to_int()))
+	if diff != "":
+		var d := diff.split(",")
+		quit(_diff_all(d[0], d[1], d[2]))
+		return
+	if not view in ["town_noon", "town_night", "industry", "map", "title"]:
+		print("LOOKSHOT bad view '%s' (town_noon town_night industry map title)" % view)
+		quit(2)
+		return
+	DirAccess.make_dir_recursive_absolute(out)
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	_run.call_deferred()
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+func _run() -> void:
+	await _frames(2)
+	if main.chunks != null:
+		main.chunks.async_gen = false          # chunks on the main thread: the same frame shows the same ground every run
+	await _frames(BOOT)
+	if view != "title":
+		var s = main.sim
+		Bench.build_colony(s, 12, 0)
+		s.step()                               # build_colony's staffing and stock land
+		var h: Vector2i = s.colony.home
+		var at := h + Vector2i(2, 2)
+		if view == "industry":
+			var b = Bench.new()                # never added to the tree: only its stage 3 block recipe runs
+			b.main = main
+			b._s3_setup(s)
+			at = b._s3_base + Vector2i(8, 2)
+			b.free()
+		elif view == "map":
+			var sid := _near_sid(s)
+			if sid >= 0:
+				var st: Dictionary = s.civs.sets[sid]
+				_trip(s, h, Vector2i(int(st.x), int(st.y)))
+				_trip(s, Vector2i(int(st.x), int(st.y)), h)
+		_hero_to(s, at)
+		main.set_hand("")
+		s.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2 if view == "town_night" else Defs.NIGHT_START / 2
+		s.paused = true                        # nothing moves from here on
+		if view == "map":
+			main.open_map()
+			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
+		else:
+			main._set_zoom(2.0)
+		print("LOOKSHOT setup %s home=%s camera_tile=%s day_time=%d pop=%d buildings=%d" % [view, h, at, s.day_time,
+			s.colony.population(), s.colony.buildings.size()])
+	var n := 0
+	for sz: Vector2i in sizes:
+		root.size = sz
+		DisplayServer.window_set_size(sz)
+		if view == "map":
+			var h2: Vector2i = main.sim.colony.home
+			main.map_view.center_on(h2.x + 0.5, h2.y + 0.5)
+		await _frames(SETTLE)
+		await RenderingServer.frame_post_draw
+		var img: Image = root.get_texture().get_image()
+		var p := "%s/%s_%dx%d.png" % [out, view, sz.x, sz.y]
+		var err := img.save_png(p)
+		print("LOOKSHOT saved %s %dx%d %s img=%dx%d err=%d" % [view, sz.x, sz.y, p, img.get_width(), img.get_height(), err])
+		if err == OK:
+			n += 1
+	print("LOOKSHOT END %s shots=%d errors=%d%s" % [view, n, cap.errors, (" first: " + cap.first_err) if cap.first_err != "" else ""])
+	quit(0 if n == sizes.size() else 1)
+
+# --- diff ----------------------------------------------------------------------------------------------------------
+
+func _diff_all(bdir: String, ldir: String, odir: String) -> int:
+	DirAccess.make_dir_recursive_absolute(odir)
+	var names: Array = []
+	for f in DirAccess.get_files_at(bdir):
+		if f.ends_with(".png"):
+			names.append(f)
+	names.sort()
+	var changed := 0
+	var missing := 0
+	for f: String in names:
+		var stem := f.trim_suffix(".png")
+		var i := stem.rfind("_")
+		var tag := "%s %s" % [stem.substr(0, i), stem.substr(i + 1)]
+		var a := Image.load_from_file(bdir.path_join(f))
+		var b: Image = Image.load_from_file(ldir.path_join(f)) if FileAccess.file_exists(ldir.path_join(f)) else null
+		if a == null or b == null:
+			missing += 1
+			print("LOOKSHOT %s changed=100.000%% px=-1 (lane shot missing)" % tag)
+			continue
+		if a.get_size() != b.get_size():
+			changed += 1
+			print("LOOKSHOT %s changed=100.000%% px=-1 (size base %s lane %s)" % [tag, a.get_size(), b.get_size()])
+			continue
+		var r := diff_image(a, b)
+		var px: int = r.px
+		if px > 0:
+			changed += 1
+		r.img.save_png(odir.path_join(f))
+		print("LOOKSHOT %s changed=%.3f%% px=%d" % [tag, 100.0 * px / float(a.get_width() * a.get_height()), px])
+	print("LOOKSHOT DIFF END shots=%d changed_shots=%d missing=%d" % [names.size(), changed, missing])
+	return 0
+
+## {px: changed pixel count, img: the lane image greyed to 35% with every changed pixel magenta}.
+static func diff_image(a: Image, b: Image) -> Dictionary:
+	a = a.duplicate()
+	b = b.duplicate()
+	a.convert(Image.FORMAT_RGB8)
+	b.convert(Image.FORMAT_RGB8)
+	var da := a.get_data()
+	var db := b.get_data()
+	var o := PackedByteArray()
+	o.resize(db.size())
+	var px := 0
+	for i in range(0, db.size(), 3):
+		if da[i] != db[i] or da[i + 1] != db[i + 1] or da[i + 2] != db[i + 2]:
+			px += 1
+			o[i] = 255
+			o[i + 1] = 0
+			o[i + 2] = 255
+		else:
+			var g := int((int(db[i]) * 77 + int(db[i + 1]) * 150 + int(db[i + 2]) * 29) >> 8) * 35 / 100
+			o[i] = g
+			o[i + 1] = g
+			o[i + 2] = g
+	return {"px": px, "img": Image.create_from_data(b.get_width(), b.get_height(), false, Image.FORMAT_RGB8, o)}
+
+# --- camera helpers (as tools/worldview_map_bench.gd / tools/look_bench.gd) ----------------------------------------
+
+static func _near_sid(s) -> int:
+	var h: Vector2i = s.colony.home
+	var best := -1
+	var bd := 1 << 40
+	for sid in s.civs.sets:
+		var st: Dictionary = s.civs.sets[sid]
+		var dx := Defs.wrap_dx(int(st.x), h.x)
+		var dy := int(st.y) - h.y
+		if dx * dx + dy * dy < bd:
+			bd = dx * dx + dy * dy
+			best = sid
+	return best
+
+func _trip(s, a: Vector2i, b: Vector2i) -> void:
+	var dx := Defs.wrap_dx(b.x, a.x)
+	var dy := b.y - a.y
+	var n := maxi(1, int(ceil(sqrt(float(dx * dx + dy * dy)) / 24.0)))
+	for i in range(1, n + 1):
+		_hero_to(s, Vector2i(a.x + dx * i / n, a.y + dy * i / n))
+		s.step()
+		if main.minimap != null:
+			main.minimap._process(0.0)
+
+func _hero_to(s, t: Vector2i) -> void:
+	s.hero_x = posmod(t.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_y = t.y * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
