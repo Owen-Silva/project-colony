@@ -4,6 +4,7 @@ extends RefCounted
 ## 3. A ship squad in port (within NAVY_HOME_R of an own finished dock / harbour) is topped up on every supply pass.
 ## 4. A ship sunk within 2 tiles of dry land: crew and troops wade to the nearest dry tile; farther out they are lost
 ##    and counted dead the normal way. Nobody is left standing on the water.
+## 5. A ship's route ends when it arrives; an old save holding a finished route loads as it is and plays the same.
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -218,3 +219,74 @@ func test_navy_fix_sunk_crew_sim(t) -> void:
 	t.check(crew > 0 and out == crew, "the %d crew come out as troopers (%d)" % [crew, out])
 	t.check(wet == 0, "none of them on the water (%d)" % wet)
 	t.check(c.mil == null or c.mil.bail_wait.is_empty(), "nobody left waiting")
+
+# --- 5. finished routes -----------------------------------------------------------------------------------------
+
+## One patrol boat sails a dog-leg across the lake and is run `ticks`.
+static func _sailed(ticks: int) -> Array:
+	var a = SH._arena()
+	var sq: int = a.squads.create(SH.P)
+	var u: int = a.spawn_ship("patrol_boat", SH.P, SH.BX - 15, SH.BY, sq)
+	var pts := [Vector2i(SH.BX - 15, SH.BY), Vector2i(SH.BX - 15, SH.BY - 4), Vector2i(SH.BX + 5, SH.BY - 4)]
+	a.sail(sq, pts)
+	for i in ticks:
+		a.tick(null)
+	return [a, u, sq, pts]
+
+func test_navy_fix_route_ends_on_arrival(t) -> void:
+	var r := _sailed(40)
+	var a = r[0]
+	var u: int = r[1]
+	t.check(a.ships.route.has(u) and a.canonical().find(-8000) >= 0, "under way: the route is held and hashed")
+	for i in 600:
+		a.tick(null)
+		if not a.ships.route.has(u):
+			break
+	t.check(not a.ships.route.has(u) and a.vwp[u] == 0 and not a._sroute, "arrived: the route is gone")
+	t.check(SH._tx(a, u) == SH.BX + 5 and SH._ty(a, u) == SH.BY - 4, "at the route's end (%d, %d)" % [SH._tx(a, u) - SH.BX, SH._ty(a, u) - SH.BY])
+	t.check(a.canonical().find(-8000) < 0 and not a.to_dict().has("ships"), "no ships section saved or hashed")
+	for i in 120:
+		a.tick(null)
+	t.check(SH._tx(a, u) == SH.BX + 5 and SH._ty(a, u) == SH.BY - 4 and a.veh.queue.is_empty(), "it holds there, no path search")
+	# a beached landing craft's route ends with the landing too
+	var b = SH._arena()
+	var L: Array = SH._landing(b)
+	b.board(L[1], L[2])
+	b.sail(L[0], SH.LAND_PTS, SH.BEACH)
+	for i in 900:
+		b.tick(null)
+		if not b.ships.cargo.has(L[1]):
+			break
+	for i in Ships.SHIP_K + 1:
+		b.tick(null)
+	t.check(not b.ships.cargo.has(L[1]) and b.ships.is_empty(), "landed: no cargo, no route left")
+
+func test_navy_fix_old_save_stale_route(t) -> void:
+	# an old save (before navy-n5b) kept the finished route: it loads as it is and plays as the new rule does
+	var r := _sailed(700)
+	var a = r[0]
+	var u: int = r[1]
+	var sq: int = r[2]
+	t.check(a.ships.is_empty(), "the new rule: arrived, nothing held")
+	var old = SH._arena()
+	old.from_dict(SH._json(a.to_dict()))
+	var pts: Array = r[3]
+	old.ships.route[u] = Ships.make(pts, -1)
+	old._sroute = true
+	old.vwp[u] = pts.size() + 1          # past the end: as the old code left it
+	var d: Dictionary = SH._json(old.to_dict())
+	t.check(d.has("ships"), "the old save holds the stale route")
+	var b = SH._arena()
+	b.from_dict(d)
+	t.check(b.canonical() == old.canonical() and b.ships.route.has(u), "it loads as it is (same hash, route kept)")
+	for i in 300:
+		a.tick(null)
+		b.tick(null)
+	var same := true
+	for v in a.kind.size():
+		if a.is_live(v) != b.is_live(v) or (a.is_live(v) and (a.x[v] != b.x[v] or a.y[v] != b.y[v] or a.state[v] != b.state[v] or a.fuel[v] != b.fuel[v])):
+			same = false
+	t.check(same, "300 ticks on, every row where the new rule has it")
+	a.set_order(sq, AD.Op.HOLD, SH.BX + 5, SH.BY - 4)
+	b.set_order(sq, AD.Op.HOLD, SH.BX + 5, SH.BY - 4)
+	t.check(b.ships.is_empty() and b.canonical() == a.canonical(), "the next order drops it: the two hash the same again")

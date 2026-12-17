@@ -13,7 +13,9 @@ extends RefCounted
 ##
 ## Route record (PackedInt32Array): [beach tile key or -1, waypoint count n, key_0 .. key_(n-1)] (tile keys y * W + x).
 ## vwp 1..n steers to waypoint vwp - 1; vwp n + 1 steers onto the beach (a landing craft's beach only); past the end
-## the route is done and the ship holds there (it stays in `route` until the squad's next order drops it).
+## the route is done and the ship holds there. navy-n5b: a route ends the moment its ship arrives (army._sfollow ->
+## end_route), so a finished route is never kept; the squad's next order still drops one under way. An old save that
+## holds a finished route loads as it is; the route goes the first time its ship steers on it (it arrives at once).
 ##
 ## Save / hash: to_dict() is {} and canonical() empty with no routes and no cargo, so army.to_dict writes no "ships"
 ## key and army.canonical no -8000 section: an army with no sailing ship saves and hashes exactly as before.
@@ -172,6 +174,11 @@ func drop_rider(u: int) -> void:
 		cargo[craft] = c
 
 ## Every craft's riders (the craft's cargo list is dropped; the caller puts each rider back on the map).
+## navy-n5b: ship u's route is done (it arrived). Returns whether any route is left (army._sroute).
+func end_route(u: int) -> bool:
+	route.erase(u)
+	return not route.is_empty()
+
 func take_cargo(craft: int) -> PackedInt32Array:
 	var c: PackedInt32Array = cargo.get(craft, PackedInt32Array())
 	cargo.erase(craft)

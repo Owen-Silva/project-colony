@@ -2545,6 +2545,8 @@ func _sfollow(u: int, tx: int, ty: int, dt: int) -> bool:
 				ships.route.erase(u)
 				_sroute = not ships.route.is_empty()
 				i = 0
+	if arrived and ships.route.has(u):
+		_sroute = ships.end_route(u)     # navy-n5b: arrived, the route is done (ship.gd end_route)
 	vwp[u] = i if ships.route.has(u) else 0     # (a beach unload can end the route: _unload -> set_order)
 	if _smoved > 0:
 		mvt[u] += dt if dt == 1 else mini(dt, (_smoved + spe[u] - 1) / spe[u])

@@ -125,7 +125,8 @@ func test_route_follow(t) -> void:
 	t.check(wet == 0, "a ship is never 'wet'")
 	var used: int = f0 - a.fuel[u]
 	t.check(used >= 38 and used <= 44, "fuel: 1 per tile entered (41 tiles; burned %d)" % used)
-	# the think re-issuing the move at the end costs nothing: the record stays, no search
+	t.check(not a.ships.route.has(u) and a.vwp[u] == 0 and not a._sroute, "navy-n5b: arrived, the route is done")
+	# the think re-issuing the move at the end costs nothing: no route left, at its slot, no search
 	for i in 60:
 		a.tick(null)
 	t.check(_tx(a, u) == BX + 15 and _ty(a, u) == BY + 3 and a.veh.queue.is_empty(), "stays at the end, no search")
@@ -394,7 +395,7 @@ func test_no_ships_no_section(t) -> void:
 	var b = _arena()
 	b.from_dict(_json(a.to_dict()))
 	t.check(b.ships.is_empty() and b.canonical() == a.canonical(), "an old save loads with no ships")
-	# a fleet that sailed and finished holds its record (hash section) until the next order; then it is gone again
+	# a sailing fleet holds its record (hash section) until it arrives (navy-n5b) or the next order; then it is gone again
 	var c = _arena()
 	var s2: int = c.squads.create(P)
 	c.spawn_ship("patrol_boat", P, BX - 15, BY, s2)

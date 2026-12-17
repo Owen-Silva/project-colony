@@ -156,12 +156,15 @@ gravel, so it blocks), never slipping diagonally past a tile it may not enter. `
 `WaterRoute.validate(world, pts, true, SHIP_RANGE)` and stores a record `[beach key, n, waypoint keys...]` per ship;
 a ship on a record follows it waypoint by waypoint (no path search: vehicles.gd never queues a route ship) on its
 `SHIP_K` phase only, `SHIP_K` ticks' worth (army_view's STEP_MAX draws the gap smoothly). Blocked `STUCK_DROP`
-ticks it drops the route. Every tile changed burns `Vehicles.BURN_SHIP` fuel; an empty tank stops it. Only an
+ticks it drops the route; arrived, the route ends (navy-n5b: no finished route is kept; afterwards the ship keeps its
+squad slot by the normal vehicle steering). Every tile changed burns `Vehicles.BURN_SHIP` fuel; an empty tank stops it. Only an
 `F_LANDING` row runs from water straight onto its record's beach (dry, walkable, not a deck, 4-next to the last
 waypoint) and unloads there: riders on the beach and its dry 8-neighbours, each squad that came off whole ordered
 to ENGAGE there. Riders (`board`) are off the map: GARRISON, no hash cell, no occupancy, out of the lists, not drawn;
-their x / y / tk follow the craft. A rider struck down lands first; a craft that sinks or is knocked out puts its
-riders in the water (MOVE there; `_dry_goal` takes them ashore). Any new order for the squad ends its routes.
+their x / y / tk follow the craft. A rider struck down lands first. A ship that sinks within `Ships.SINK_WADE_R` (2) tiles of dry
+land (navy-n5b) puts its riders and its crew's bail-out on the nearest dry tile (`Ships.dry_near`: ring by ring, x
+wraps, ties in row order); farther out they are lost and counted dead the normal way (riders die "drowned", the crew's
+bail-out record carries 0 crew). `kill()` (removed) never loses riders. No row is ever left standing on water. Any new order for the squad ends its routes.
 Saved as `ships` {r, c} and hashed as section -8000 ONLY when a route or a rider exists, so worlds without them keep
 their old saves and hashes. Ship combat chase (N4), commands `army_sail` / `army_board` (N5) and refuelling
 (supply) are other lanes'.
