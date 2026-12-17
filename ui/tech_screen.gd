@@ -37,6 +37,7 @@ const BAR_ROOM := 2                  # art px between the last card column and t
 ## v0.2.1: card columns shown at once (the v0.2.0 tree's 5, so the panel keeps its size and fits the 640x360 HUD);
 ## a wider tree (12 columns with the modern military nodes) scrolls sideways.
 const VIEW_COLS := 5
+const NEXT_SHOWN := 3                # fs-tech: queued names the status line spells out before "+N more"
 ## qa-fun #8: what each multi-card branch is for, from what its cards unlock (Tech.NODES kinds / effects / rules):
 ## mining -> mines, smelters, coal generators, poles, machine shops, wind turbines, faster tools / mines / smelters;
 ## work_orders -> work orders, logistics (haulers restock), big storage, the Town Hall (civics).
@@ -77,6 +78,8 @@ var _fit_key := ""                   # viewport + panel heights the tree scroll 
 var _nodes: Array = Tech.NODES + Tech.TRANSPORT_NODES   # lane v021-J4: the shown sim's tech.nodes() (+ jobs nodes when on)
 var _jobs := false                   # lane v021-J4: those nodes are in the grid
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
+var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
+var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
 
 func _init() -> void:
 	layer = 8
@@ -120,13 +123,28 @@ func _init() -> void:
 	esc.modulate = Color(1, 1, 1, 0.7)
 	status = _label(col, "")
 	status.name = "Status"
+	# fs-tech: a long queue never widens the panel (it pushed Stop / Clear queue and the cards off a 1280 screen):
+	# the line names at most NEXT_SHOWN queued cards (+N more, full list in the tooltip) and clips with an ellipsis.
+	status.clip_text = true
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.mouse_filter = Control.MOUSE_FILTER_PASS   # the full-queue tooltip shows on hover
 
 	tree_scroll = ScrollContainer.new()     # QA V-1: the tree scrolls instead of pushing the panel over the menu bar
 	tree_scroll.name = "TreeScroll"
 	tree_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO   # v0.2.1: wider than VIEW_COLS columns
 	tree_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	tree_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
-	col.add_child(tree_scroll)
+	# fs-tech: the scroll and a pad under it share one VBox (no separator between them): when the tree scrolls, _fit trims
+	# the view to whole card rows and the pad keeps the panel its full height
+	var tree_box := VBoxContainer.new()
+	tree_box.name = "TreeBox"
+	tree_box.add_theme_constant_override(&"separation", 0)
+	col.add_child(tree_box)
+	tree_box.add_child(tree_scroll)
+	_pad = Control.new()
+	_pad.name = "TreePad"
+	_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tree_box.add_child(_pad)
 	tree = Control.new()
 	tree.name = "Tree"
 	tree.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -244,6 +262,27 @@ static func click_command(tech, tick: int, id: String, shift: bool) -> Dictionar
 	if st == State.LOCKED:
 		return Commands.research_queue(tick, id, "add")
 	return {}
+
+## fs-tech: the status line's queue part: "Next: A, B, C +6 more" (at most NEXT_SHOWN names; "" when the queue is empty).
+static func next_text(tech) -> String:
+	if tech.queue.is_empty():
+		return ""
+	var qn: Array = []
+	for i in mini(NEXT_SHOWN, tech.queue.size()):
+		qn.append(tech.name_of(tech.queue[i]))
+	var s := "Next: " + ", ".join(qn)
+	if tech.queue.size() > NEXT_SHOWN:
+		s += " +%d more" % (tech.queue.size() - NEXT_SHOWN)
+	return s
+
+## The whole queue, in order, for the status line's tooltip ("" when empty).
+static func full_queue_text(tech) -> String:
+	if tech.queue.is_empty():
+		return ""
+	var qn: Array = []
+	for i in tech.queue.size():
+		qn.append("%d. %s" % [i + 1, tech.name_of(tech.queue[i])])
+	return "Research queue:\n" + "\n".join(qn)
 
 ## "12 / 40" style cost line for a card.
 static func cost_text(tech, id: String) -> String:
@@ -412,11 +451,11 @@ func refresh(sim) -> void:
 	else:
 		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
 	if not tech.queue.is_empty():
-		var qn: Array = []
-		for q in tech.queue:
-			qn.append(tech.name_of(q))
-		line += "     Next: " + ", ".join(qn)
+		line += "     " + next_text(tech)
 	status.text = line
+	var tip := full_queue_text(tech)
+	if status.tooltip_text != tip:
+		status.tooltip_text = tip
 	var show := hovered if hovered != "" else cur
 	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
@@ -437,15 +476,39 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
-	var want := tree.get_combined_minimum_size().y + _hbar_h
-	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y
+	# fs-tech: the sideways bar's room is part of the tree's own height (an empty strip under the last row), not extra
+	# scroll height. Godot shows the side bar only when the tree is taller than the WHOLE scroll (the sideways bar's
+	# height not counted), so a scroll between "cards" and "cards + bar" tall hid the side bar while the sideways bar
+	# covered the bottom row (Boatbuilding / Seafaring, fs-rc HUD shots at 1280 and 1920). Now any scroll shorter than
+	# cards + bar shows the side bar, and scrolled down the last row ends above the sideways bar.
+	var room := 0.0
+	if _hbar_h > 0.0:
+		room = ceilf(maxf(_hbar_h, tree_scroll.get_h_scroll_bar().get_combined_minimum_size().y + BAR_ROOM * k))
+	if tree.custom_minimum_size.y != _cards_h + room:
+		tree.custom_minimum_size.y = _cards_h + room
+	var want := tree.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y - _pad.custom_minimum_size.y
 	var key := "%s|%d|%d" % [vp, int(want), int(other)]
 	if key == _fit_key:
 		return
 	_fit_key = key
 	root.offset_bottom = -reserve
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	tree_scroll.custom_minimum_size.y = floorf(clampf(avail, minf(want, MIN_TREE * k), want))
+	var h := floorf(clampf(avail, minf(want, MIN_TREE * k), want))
+	var pad := 0.0
+	if h < want:
+		# fs-tech: the tree scrolls (1280x720 and 1920x1080: 6 rows, room for ~5): the view stops right under a whole
+		# card row, so no row sits half under the sideways bar (only the next row's top 2 art px, behind the bar);
+		# the pad under the scroll takes the rest, so the panel keeps its height
+		var pitch := (CARD.y + GAP.y) * k
+		var bar := maxf(0.0, room - BAR_ROOM * k)
+		var rows := floorf((h - bar + GAP.y * k) / pitch)
+		if rows >= 1.0 and rows < grid_size.y:
+			var snapped := rows * pitch - GAP.y * k + bar
+			pad = h - snapped
+			h = snapped
+	tree_scroll.custom_minimum_size.y = h
+	_pad.custom_minimum_size.y = pad
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
@@ -552,6 +615,7 @@ func _rescale() -> void:
 	var sz := Vector2(grid_size.x * CARD.x + (grid_size.x - 1) * GAP.x, grid_size.y * CARD.y + (grid_size.y - 1) * GAP.y)
 	# QA sb2560 05: room for the scrollbar right of the last card column, so it never sits over a card
 	tree.custom_minimum_size = Vector2(sz.x + Inventory.SCROLLBAR_W + BAR_ROOM, sz.y) * k
+	_cards_h = ceilf(sz.y * k)           # _fit adds the sideways bar's room under the last row
 	wires.size = sz * k
 	grid.size = sz * k
 	# v0.2.1: the view is VIEW_COLS columns wide at most; the rest of the tree scrolls sideways under a themed bar
