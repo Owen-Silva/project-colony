@@ -1,6 +1,7 @@
 extends RefCounted
 ## navy-n5b (briefs/navy-n5b.md): warship sim fixes found in the N5 review. Pure sim tests, no nodes.
 ## 2. A ship squad home at an OUTPOST dock / harbour refuels from that outpost's store; a home port from the colony.
+## 3. A ship squad in port (within NAVY_HOME_R of an own finished dock / harbour) is topped up on every supply pass.
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -58,3 +59,38 @@ func test_navy_fix_port_fuel_source(t) -> void:
 	a.supply.top_up_units(a, sq, s.tick, 0)
 	t.check(a.fuel[u] == a.fuelmax[u] and NC._fuel(c) < f0, "home port: the colony pays (%d -> %d)" % [f0, NC._fuel(c)])
 	a.sim = null
+
+# --- 3. refuel while in port ------------------------------------------------------------------------------------
+
+## A ship squad that sits in port (no trip out and back) is topped up on the supply pass: at the outpost dock C from
+## the outpost's store; once the store runs dry it waits, and fills when FUEL comes in.
+func test_navy_fix_refuel_in_port(t) -> void:
+	var b := NC._boat_at_c()
+	var s = b[0]
+	var c = b[1]
+	var ob: int = b[4]
+	var u: int = b[5]
+	var sq: int = b[6]
+	if u < 0:
+		t.check(false, "a patrol boat recruited at the claim dock C: %s" % [s.events])
+		return
+	var a = s.army
+	TH.run(s, 2 * AD.MORALE_TICKS)
+	t.check(a.supply.has_squad(sq) and not a.supply.is_away(sq), "the boat's squad is tracked and home")
+	t.check(NC._home_fuel(c, 30) == 30, "30 FUEL at home")
+	var f0 := NC._fuel(c)
+	var o0 := OP._store(c, ob, R.FUEL)
+	a.fuel[u] = a.fuelmax[u] - 250
+	TH.run(s, AD.MORALE_TICKS + 1)
+	t.check(a.fuel[u] == a.fuelmax[u], "topped up in port (%d / %d)" % [a.fuel[u], a.fuelmax[u]])
+	t.check(OP._store(c, ob, R.FUEL) == o0 - 3, "from the outpost's store (%d -> %d)" % [o0, OP._store(c, ob, R.FUEL)])
+	t.check(NC._fuel(c) == f0, "the colony's stores untouched (%d -> %d)" % [f0, NC._fuel(c)])
+	# a dry store: it waits in port, then fills when FUEL arrives
+	Outposts.store_take(c, ob, R.FUEL, 1000)
+	a.fuel[u] = 100
+	TH.run(s, AD.MORALE_TICKS + 1)
+	t.check(a.fuel[u] == 100 and NC._fuel(c) == f0, "a dry store: no fuel, the colony does not stand in (%d)" % a.fuel[u])
+	Outposts.store_add(c, ob, R.FUEL, 10)
+	TH.run(s, AD.MORALE_TICKS + 1)
+	t.check(a.fuel[u] == a.fuelmax[u], "FUEL came in: filled on the next pass (%d / %d)" % [a.fuel[u], a.fuelmax[u]])
+	t.check(not a.supply.is_away(sq), "still home all along")

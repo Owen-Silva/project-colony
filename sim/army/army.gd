@@ -1122,7 +1122,8 @@ func _act_garrison(u: int, dt: int) -> void:
 ## colony's home (wrap-aware); no Sim or no colony = home (no burn). Leaving starts the burn; coming back refills the
 ## squad (supply.set_home) and tops the members' own rounds up for free (top_up_units). A live squad supply does not
 ## track yet (an older save) is tracked here, at home and full. navy-n5b: a ship squad in an own port is home too and
-## takes its FUEL where that port is fed from: an outpost port's store, else the colony stock.
+## takes its FUEL where that port is fed from: an outpost port's store, else the colony stock; and while it stays in
+## port it is topped up every pass (a part tank from recruit, or a store that was short, fills as fuel comes in).
 func _sup_home(sq: int) -> void:
 	if not supply.has_squad(sq):
 		supply.add_squad(sq, now)
@@ -1142,6 +1143,8 @@ func _sup_home(sq: int) -> void:
 		supply.set_home(sq, inside, now)
 		if inside:
 			supply.top_up_units(self, sq, now, maxi(ob, 0))
+	elif ob >= 0:
+		supply.top_up_units(self, sq, now, ob)     # navy-n5b: a ship squad in port tops up on every pass
 
 ## wire-c H4: _sup_tu (army turret rows tracked by supply) from the loaded supply (keys SUP_ROW + u sort last).
 func sup_sync() -> void:
