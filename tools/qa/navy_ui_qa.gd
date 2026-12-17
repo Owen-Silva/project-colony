@@ -89,6 +89,16 @@ func row(v: String, where: String, what: String, got: String) -> void:
 		counts[v] = int(counts[v]) + 1
 	print("NAVYUI ROW %s | %s | %s | %s" % [v, where, what, got.replace("\n", " / ")])
 
+## The cursor label is whole on screen and under neither the Navy nor the ARMY panel.
+func label_clear(where: String) -> void:
+	var lr: Rect2 = nav.label_rect
+	var hit := false
+	for r: Rect2 in nav.panel_rects:
+		hit = hit or r.intersects(lr)
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	ok(where, "the cursor label clears the Navy / ARMY panels", lr.size.x > 0.0 and nav.panel_rects.size() > 0 and not hit
+		and lr.position.x >= 0.0 and lr.end.x <= vs.x, "label=%s panels=%s" % [lr, nav.panel_rects])
+
 func ok(where: String, what: String, cond: bool, got: String) -> bool:
 	row("PASS" if cond else "FAIL", where, what, got)
 	return cond
@@ -342,6 +352,7 @@ func case_sail() -> void:
 		"code=%d why='%s'" % [nav.code, nav.why])
 	await _mouse_move(main.map_view.tile_to_screen(tile(40, 21)))
 	await settle()
+	label_clear("sail")
 	await shot("route_good")
 	var n0 := sent.size()
 	await key(KEY_ENTER)
@@ -371,6 +382,7 @@ func case_refused() -> void:
 	var st: Array = panel.status()
 	ok("refused", "a leg over land is red and Send greyed", why != "" and nav.legs.size() > 0 and nav.legs[nav.legs.size() - 1] == 0
 		and not panel.enabled("send"), "why='%s' legs=%s" % [why, nav.legs])
+	label_clear("refused")
 	await shot("route_refused")
 	var n0 := sent.size()
 	await press_panel("send")
@@ -423,6 +435,7 @@ func case_unload() -> void:
 	await click_tile(bt)
 	ok("unload", "the beach click is taken, route clear", nav.beach == bt and nav.code == WaterRoute.R_NONE and panel.enabled("send"),
 		"beach=%s code=%d why='%s'" % [nav.beach, nav.code, nav.why])
+	label_clear("unload")
 	await shot("unload_beach")
 	var n0 := sent.size()
 	await press_panel("send")
@@ -451,6 +464,7 @@ func case_return() -> void:
 		row("INFO", "return", "after a corner waypoint", "route=%s code=%d why='%s'" % [nav.route, nav.code, nav.why])
 	ok("return", "the route home is clear, Send open", nav.code == WaterRoute.R_NONE and panel.enabled("send"),
 		"code=%d why='%s'" % [nav.code, nav.why])
+	label_clear("return")
 	await shot("return_armed")
 	var n0 := sent.size()
 	await press_panel("send")
