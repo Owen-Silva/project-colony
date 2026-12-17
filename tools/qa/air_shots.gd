@@ -73,6 +73,7 @@ var _errs := Errs.new()
 var _fails := 0
 var _t := 0.0
 var _t_all := 0.0
+var _slow_last := -1
 var _boot := true
 var _h := Vector2i.ZERO
 var _bid := 0
@@ -265,6 +266,10 @@ func _process(d: float) -> bool:
 		_step = {"k": "end"}
 	if s != null:
 		_light(bool(_step.get("night", false)))
+	var av = main.army_view if main != null else null
+	if av != null and int(av.last_usec) > 4000 and int(av.last_usec) != _slow_last:
+		_slow_last = int(av.last_usec)
+		print("AIRSHOTS slow view frame %d us in step %s t %.2f s" % [_slow_last, str(_step.get("name", _step.get("k", "?"))), _t])
 	match String(_step.get("k", "end")):
 		"shot":
 			if _step.get("follow", "") != "" and _t < float(_step.settle) - 0.5:

@@ -24,7 +24,8 @@ extends Node2D
 ## silhouette in the row item offset down-right by the height (none parked; fading at night), its glow and lamps lifted
 ## with it; a shot-down plane leaves its burnt facing (air_skins.wreck) as the fading corpse. Planes sharing one point
 ## (a squad flies as one, every plane of an airport parks on its berth) fan out in the view only: a V behind the first
-## in the air, rows of three up the runway parked, gliding PLANE_GLIDE px/s to a new slot.
+## in the air; parked, three abreast on the apron row then a queue up the runway's centre (the apron's side tiles hold
+## the terminal and the tower); gliding to a new slot (PLANE_GLIDE px/s at least, faster the further it is).
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -80,9 +81,11 @@ const PLANE_ALT := 22.0               # navy-n7b: px a flying warplane draws abo
 const PLANE_CLIMB := 50.0             # navy-n7b: px/s it climbs after take-off and sinks onto its berth
 const PLANE_Z := 3                    # navy-n7b: a flying plane's body: over the world, the fog and the selection
 const PLANE_SUN := Vector2(0.6, 0.3)  # navy-n7b: its ground shadow's offset per px of height (down-right, near the plane)
-const PLANE_GLIDE := 40.0             # navy-n7b: px/s a plane slides to a new formation / parking slot
-const PLANE_V := 0.85                 # navy-n7b: V-formation spacing per px of the plane's size (its facing-0 hit box)
-const PLANE_PARK := 32.0              # navy-n7b: px between parked planes (three abreast on the 3-tile runway, rows up it)
+const PLANE_GLIDE := 40.0             # navy-n7b: px/s a plane slides to a new formation / parking slot, at least
+const PLANE_CATCH := 4.0              # navy-n7b: ... or this many times its distance per s (a turning V keeps its shape)
+const PLANE_V := 1.2                  # navy-n7b: V-formation spacing per px of the plane's size (its facing-0 hit box)
+const PLANE_PARK := 32.0              # navy-n7b: px between parked planes abreast (one tile of the 3-tile apron)
+const PLANE_QUEUE := 40.0             # navy-n7b: px between parked planes queued up the runway (nose to tail)
 
 var main = null
 var sim = null
@@ -756,15 +759,17 @@ func _unit_pass(army, ex) -> void:
 				var d := float((sl + 1) >> 1) * _psz[k] * PLANE_V
 				tx = roundf((-fx * 0.8 - fy * sd) * d)
 				ty = roundf((-fy * 0.8 + fx * sd) * d)
-			elif sl > 0:                     # parked: three abreast on the berth row, then rows up the runway
-				var col := sl % 3
-				tx = (-PLANE_PARK if col == 1 else (PLANE_PARK if col == 2 else 0.0))
-				ty = -PLANE_PARK * float(sl / 3)
+			elif sl > 2:                     # parked: past three abreast on the apron row, a queue up the runway
+				ty = -PLANE_QUEUE * float(sl - 2)
+			elif sl > 0:
+				tx = -PLANE_PARK if sl == 1 else PLANE_PARK
 			if _pox[u] == INF:
 				_pox[u] = tx
 				_poy[u] = ty
 			elif _pox[u] != tx or _poy[u] != ty:
-				var po := Vector2(_pox[u], _poy[u]).move_toward(Vector2(tx, ty), PLANE_GLIDE * adt)
+				var po := Vector2(_pox[u], _poy[u])
+				var tg := Vector2(tx, ty)
+				po = po.move_toward(tg, maxf(PLANE_GLIDE, po.distance_to(tg) * PLANE_CATCH) * adt)
 				_pox[u] = po.x
 				_poy[u] = po.y
 			lx += roundf(_pox[u])
