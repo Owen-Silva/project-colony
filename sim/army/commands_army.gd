@@ -92,9 +92,6 @@ static func pts_of(raw) -> Array:
 		out.append(Vector2i(posmod(int(p[0]), Defs.WORLD_W), py))
 	return out
 
-static func _num(v) -> bool:
-	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
-
 ## Shape checks for the navy types (Army.apply_command does the world checks). `pts` optional where noted.
 static func _validate_navy(cmd: Dictionary, ty: String) -> String:
 	if ty == T_AIR_ORDER:
