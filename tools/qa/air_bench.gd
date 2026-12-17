@@ -39,6 +39,7 @@ func _world() -> Array:
 	for item in ArmsScr.ARMS_COUNT:
 		c.arms.add(item, 0, 60)
 	c.stock[Defs.Res.FUEL] += 20000
+	s.transport.ports[int(d[3])].berths = 40   # navy-n10: a grown airport (30 planes based; 3 berths by default)
 	return d
 
 func _send(s, sq: int, i: int, h: Vector2i) -> String:

@@ -31,6 +31,7 @@ const DT = preload("res://sim/transport/defs_transport.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const Los = preload("res://sim/army/los.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
+const B = preload("res://sim/army/barracks.gd")
 
 const OP_GO := 1
 const OP_STRIKE := 2
@@ -58,6 +59,22 @@ const E_POINT := "no point given"
 ## Planes are flown by this file once based (see the header).
 static func based(a, u: int) -> bool:
 	return a.mover[u] == AD.Mover.FLY and a.base[u] != 0
+
+## navy-n10 (DT.PORT_BERTHS for planes): the planes based at port `id`, parked there or flying from it (a falling or
+## free row is not). Military planes only: freight vessels keep their own count (transport._based_at).
+static func based_at(a, id: int) -> int:
+	var k := 0
+	for u in a.n:
+		if a.base[u] == id and a.mover[u] == AD.Mover.FLY and a.state[u] != AD.St.FREE and a.state[u] != AD.St.DOWNED:
+			k += 1
+	return k
+
+## navy-n10: "" if `add` more planes can be based at airport record p, else the refusal (recruit and "base" use it; a
+## divert from a lost airport does not: an emergency landing takes any field, full or not).
+static func berth_refusal(a, p: Dictionary, add: int) -> String:
+	var taken := based_at(a, int(p.id))
+	var cap := int(p.berths)
+	return B.E_PORT_FULL % ["airport", taken, cap] if taken + add > cap else ""
 
 ## Recruit: plane u is based at port `pid` and parked where it stands (the berth).
 static func park(a, u: int, pid: int) -> void:
@@ -138,6 +155,12 @@ static func order(a, sq: int, op: String, tx: int, ty: int) -> String:
 		nb = _airport_at(a, pid, pt)
 		if nb == 0:
 			return E_NOBASE
+		var inc := 0
+		for u in mem:
+			inc += 1 if a.base[u] != nb else 0
+		var ef := berth_refusal(a, _own_airport(a, nb, pid), inc) if inc > 0 else ""
+		if ef != "":
+			return ef
 	if o == OP_STRIKE:
 		var armed := false
 		for u in mem:
@@ -263,7 +286,7 @@ static func _check(a, u: int, op: int, phs: int) -> void:
 	if p.is_empty():
 		var nb := _nearest_airport(a, pid, here, a.fuel[u] / Vehicles.BURN_AIR)
 		if nb != 0:
-			a.base[u] = nb
+			a.base[u] = nb     # (navy-n10: over its berths if it must; an emergency landing takes any field)
 			_news(a, u, "A %s's airport is gone; it diverts to another." % _kname(a, u))
 			_turn_home(a, u)
 		elif phs != PH_BACK:

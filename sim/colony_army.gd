@@ -143,6 +143,10 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		port = _port_site(c, army, bar, B.is_air_cls(ci))
 		if (port.at as Vector2i).x < 0:
 			return B.E_PORT_WATER
+		if B.is_air_cls(ci) and int(port.pid) != 0:
+			var ef := Air.berth_refusal(army, army.sim.transport.ports[int(port.pid)], n)   # navy-n10: DT.PORT_BERTHS
+			if ef != "":
+				return ef
 		port.fuel = n * B.fuel_goods_of_cls(ci, Supply.FUEL_PER_GOOD)
 		var have := _port_fuel(c, int(port.ob))
 		if have < int(port.fuel):

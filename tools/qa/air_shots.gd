@@ -405,6 +405,7 @@ func _build() -> void:
 	for item in ArmsScr.ARMS_COUNT:
 		c.arms.add(item, 0, 200)
 	c.stock[Defs.Res.FUEL] += 50000
+	s.transport.ports[int(d[3])].berths = 40   # navy-n10: a grown airport (8 + 30 planes based; 3 berths by default)
 	TH.paint(s.world, _h.x + SEA0.x, _h.y + SEA0.y, _h.x + SEA1.x, _h.y + SEA1.y, Defs.Terrain.WATER)
 	# a dock on the river beside the home airport, so the parked planes have a dock and a warship next to them
 	var dock := -1

@@ -198,6 +198,8 @@ func _world():
 		why.append("airports home=%d claim=%d" % [ph, pc])
 		return null
 	c.stock[R.FUEL] += 400
+	for p: int in [ph, pc]:
+		s.transport.ports[p].berths = 4   # navy-n10: grown airports (4 planes based at each in turn; 3 by default)
 	Outposts.store_add(c, int(d[7]), R.FUEL, 60)     # the claim airport's outpost store (refuel after the re-base)
 	var p = s.add_player("Sam", "Free Folk", 1)
 	if p == null:

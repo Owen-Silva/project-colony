@@ -13,6 +13,7 @@ extends RefCounted
 ## 6 navy-n10: planes hit soldiers and vehicles only (Owen: "Troops + vehicles only"): a bomb next to a wall piece and
 ##   a gun turret hurts the soldier and the armoured car, never the turret row or the wall; a fighter's blow on a
 ##   turret, a plane's blow on a wall piece and on a hero land nothing.
+## 7 navy-n10: an airport bases at most its berths (DT.PORT_BERTHS) of planes: recruit and "base" refused past them.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -27,6 +28,7 @@ const OP = preload("res://tests/test_outposts_port.gd")
 const TH = preload("res://tests/test_transport_hooks.gd")
 const Air = preload("res://sim/army/air.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const NC = preload("res://tests/test_navy_combat.gd")
 const Walls = preload("res://sim/army/walls.gd")
@@ -534,3 +536,35 @@ func test_air_strike_troops_vehicles_only(t) -> void:
 	a.strike_hero(fig, 0)
 	a.sim = null
 	t.check(a.ready[fig] > 6, "a plane's blow on a hero did not just spend its cooldown")
+
+# --- 7 berths (navy-n10 b) ----------------------------------------------------------------------------------------
+
+func test_air_berths(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var s = d[0]
+	var a = s.army
+	var cap: int = int(s.transport.ports[int(d[3])].berths)
+	t.check(cap == int(DT.PORT_BERTHS[DT.P_AIRPORT]) and cap == 3, "an airport has 3 berths (%d)" % cap)
+	t.check(rec(s, int(d[5]), "fighter", 2) == "", "two fighters fit")
+	var e := rec(s, int(d[5]), "bomber", 2)
+	t.check(e == B.E_PORT_FULL % ["airport", 2, 3], "two bombers for one free berth refused: '%s'" % e)
+	t.check(rows_of(s, "bomber").is_empty(), "nothing recruited by the refusal")
+	t.check(rec(s, int(d[5]), "bomber") == "", "one bomber fits")
+	e = rec(s, int(d[5]), "scout_plane")
+	t.check(e == B.E_PORT_FULL % ["airport", 3, 3], "a full airport refuses: '%s'" % e)
+	# re-base: the fighters fly to the claim airport (3 free berths); home fills again and their way back is refused
+	var fsq: int = int(a.squad[rows_of(s, "fighter")[0]])
+	var nf := 0
+	for u in rows_of(s, "fighter"):
+		nf += 1 if int(a.squad[u]) == fsq else 0
+	var cb: Vector2i = s.transport.port(int(d[4])).berth
+	e = fly(s, fsq, "base", cb.x, cb.y)
+	t.check(e == "", "the fighters re-base to the claim airport: '%s'" % e)
+	t.check(Air.based_at(a, int(d[3])) == 3 - nf and Air.based_at(a, int(d[4])) == nf, "the berth count follows the base")
+	t.check(rec(s, int(d[5]), "scout_plane", nf) == "", "scout planes take the freed berths")
+	var hb: Vector2i = s.transport.port(int(d[3])).berth
+	e = fly(s, fsq, "base", hb.x, hb.y)
+	t.check(e == B.E_PORT_FULL % ["airport", 3, 3], "back to a full home airport refused: '%s'" % e)
+	t.check(fly(s, fsq, "base", cb.x, cb.y) == "", "re-basing where they are already based needs no berth")
