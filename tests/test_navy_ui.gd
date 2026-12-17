@@ -11,6 +11,10 @@ const Outposts = preload("res://sim/outposts.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const OP = preload("res://tests/test_outposts_port.gd")
 const NC = preload("res://tests/test_navy_cmds.gd")
+const MO = preload("res://tests/test_map_overlays.gd")
+const Overlay = preload("res://ui/map_overlays.gd")
+const SquadChips = preload("res://ui/squad_chips.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 const R = Defs.Res
 
 func _screen(t, s):
@@ -95,3 +99,155 @@ func scene_test_navy_ui_recruit_ships(t) -> void:
 		t.check(ev != "" and _txt(scr, "RecruitRefusal") == ev, "refusal shown as the sim said it: '%s' / '%s'" %
 			[_txt(scr, "RecruitRefusal"), ev])
 	scr.queue_free()
+
+# --- Step 3: ship orders on the M map (game/navy_route_view.gd + ui/navy_panel.gd) -----------------------------
+
+## The overlay rig of tests/test_map_overlays.gd round the navy arena: [ov, chips, main, got].
+func _nav_rig(t, s, at: Vector2i) -> Array:
+	var chips = SquadChips.new()
+	t.root.add_child(chips)
+	chips.setup(s, 0)
+	var m := MO.StubMain.new()
+	m.map_view = MO.StubMap.new()
+	m.map_view.origin = Vector2(at.x, at.y)
+	t.root.add_child(m)
+	var ov = Overlay.new()
+	t.root.add_child(ov)
+	ov.setup(m, chips, s, 0)
+	var got: Array = []
+	ov.command.connect(func(c): got.append(c))
+	return [ov, chips, m, got]
+
+static func _free_rig(r: Array) -> void:
+	for i in 3:
+		r[i].queue_free()
+
+## A tile within `rad` of `st` the ship can sail to in one leg (want_ok) or a dry tile it can't ((-1, -1) none).
+static func _probe(a, st: Vector2i, rad: int, want_ok: bool) -> Vector2i:
+	for r in range(2, rad + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var p := Vector2i(posmod(st.x + dx, Defs.WORLD_W), st.y + dy)
+				var wet: bool = a.los.tile(p.x, p.y) == Defs.Terrain.WATER
+				var ok := WaterRoute.validate(a.los.world, [st, p], true, WaterRoute.SHIP_RANGE) == WaterRoute.R_NONE
+				if want_ok and ok:
+					return p
+				if not want_ok and not wet and not ok:
+					return p
+	return Vector2i(-1, -1)
+
+static func _order_ev(s) -> String:
+	var ev := ""
+	for e in s.events:
+		if String(e).begins_with("Can't order that: "):
+			ev = String(e)
+	return ev
+
+## Sail: the panel shows the selected boat with the sim's fuel; Sail arms the route, map clicks add waypoints, a
+## clear route sends the real ship_order the sim takes; a leg over land is red with the sim's own reason, Send is
+## refused, and the sim answers that same text when the route is forced through. Esc and right-click cancel.
+func scene_test_navy_ui_sail_route(t) -> void:
+	var b: Array = NC._boat_at_c()
+	var s = b[0]
+	var u: int = b[5]
+	var sq: int = b[6]
+	var st: Vector2i = b[7]
+	t.check(u >= 0, "a patrol boat recruited at the outpost dock")
+	if u < 0:
+		return
+	var a = s.army
+	var r := _nav_rig(t, s, st)
+	var ov = r[0]
+	var got: Array = r[3]
+	var nv = ov.navy
+	var P = nv.panel
+	t.check(nv != null and P != null, "the overlay builds the navy view and panel")
+	P.refresh()
+	t.check(not P.visible, "no panel with nothing selected")
+	r[1].select_only(sq)
+	P.refresh()
+	t.check(P.visible and nv.ship_squad() == sq, "panel up for the selected ship squad")
+	t.check(P.rows.size() == 1 and String(P.rows[0][0]) == "Patrol boat" and int(P.rows[0][1]) == int(a.fuel[u])
+		and int(P.rows[0][2]) == int(a.fuelmax[u]) and int(a.fuelmax[u]) > 0, "fuel row read from the sim (%s)" % [P.rows])
+	t.check(not P.enabled("unload"), "Unload greyed: no landing craft")
+	t.check(P.is_in_group(&"banner_dodge"), "the STORAGE FULL banner keeps clear of the navy panel")
+	var good := _probe(a, st, 6, true)
+	var bad := _probe(a, st, 8, false)
+	t.check(good.x >= 0 and bad.x >= 0, "water and land in reach (%s, %s)" % [good, bad])
+	if good.x < 0 or bad.x < 0:
+		_free_rig(r)
+		return
+	P.click("sail")
+	t.check(nv.mode == "sail" and P.hit_rect("send").size.x > 0, "Sail armed, Send shown")
+	t.check(not nv.can_send(), "nothing to send before a waypoint")
+	var gp: Vector2 = MO._at(ov, good.x, good.y)
+	ov.map_input(MO._move(gp))
+	t.check(nv.hover == good and nv.hover_ok, "the hover leg over water is clear")
+	t.check(ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, true, gp)), "the map click is the navy's")
+	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, false, gp))
+	t.check(nv.clicks == [good] and nv.route == [st, good] and nv.why == "" and nv.can_send(), "one clear leg (%s)" % [nv.route])
+	P.refresh()
+	t.check(String(P.status()[0]).begins_with("Route clear"), "status: '%s'" % P.status()[0])
+	P.click("send")
+	var want := Commands.ship_order(s.tick, sq, [st, good])
+	t.check(got.size() == 1 and str(got[0]) == str(want), "Send emits %s (got %s)" % [want, got])
+	t.check(nv.mode == "", "the order closes after a send")
+	if got.size() == 1:
+		NC._now(s, [got[0]])
+		t.check(_order_ev(s) == "" and a.ships.route.has(u), "the sim took the route ('%s')" % _order_ev(s))
+	# a leg over land: red, the sim's words, no send
+	got.clear()
+	P.click("sail")
+	var bp: Vector2 = MO._at(ov, bad.x, bad.y)
+	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, true, bp))
+	var st2: Vector2i = nv.route[0] if not nv.route.is_empty() else st
+	var code := WaterRoute.validate(a.los.world, [st2, bad], true, WaterRoute.SHIP_RANGE)
+	var txt := WaterRoute.reason_text(code, true, WaterRoute.SHIP_RANGE, WaterRoute.last_deck)
+	t.check(code != WaterRoute.R_NONE and nv.why == txt and not nv.can_send(), "red with '%s' (%s)" % [nv.why, txt])
+	t.check(nv.legs.size() == 1 and nv.legs[0] == 0, "the land leg is the red one")
+	P.refresh()
+	t.check(String(P.status()[0]) == txt and not P.enabled("send"), "panel shows the reason; Send greyed")
+	P.click("send")
+	t.check(got.is_empty(), "a refused route is never sent")
+	NC._now(s, [Commands.ship_order(s.tick, sq, nv.route)])
+	t.check(_order_ev(s) == "Can't order that: %s." % txt, "the sim answers the same words: '%s'" % _order_ev(s))
+	t.check(ov.escape() and nv.mode == "", "Esc cancels the route")
+	P.click("sail")
+	t.check(ov.map_input(MO._btn(MOUSE_BUTTON_RIGHT, true, gp)) and nv.mode == "", "right-click cancels the route")
+	_free_rig(r)
+
+## Return to port: the base is the outpost dock's launch water (Army.navy_base); Send emits the real command; a
+## refusal the UI can't foresee shows the sim's own event in the panel.
+func scene_test_navy_ui_return_and_refusal(t) -> void:
+	var b: Array = NC._boat_at_c()
+	var s = b[0]
+	var u: int = b[5]
+	var sq: int = b[6]
+	var st: Vector2i = b[7]
+	if u < 0:
+		t.check(false, "a patrol boat recruited at the outpost dock")
+		return
+	var r := _nav_rig(t, s, st)
+	var ov = r[0]
+	var got: Array = r[3]
+	var nv = ov.navy
+	var P = nv.panel
+	r[1].select_only(sq)
+	P.refresh()
+	P.click("return")
+	t.check(nv.mode == "return" and not nv.base.is_empty(), "Return armed with a base (%s)" % [nv.base])
+	t.check(s.army.sim == null or s.army.sim == s, "army.sim put back after the base lookup")
+	t.check(nv.can_send(), "Return can be sent")
+	P.click("send")
+	t.check(got.size() == 1 and str(got[0]) == str(Commands.return_to_base(s.tick, sq, [])), "Return emits %s" % [got])
+	# the sim refuses an order (here: Unload forced for a patrol boat): the panel shows the sim's line
+	nv._snap = Array(s.events).duplicate()
+	nv._watch = 5.0
+	NC._now(s, [Commands.unload_at(s.tick, sq, st.x + 1, st.y)])
+	nv._process(0.3)
+	t.check(nv.refusal == "Can't order that: only a landing craft unloads.", "refusal: '%s'" % nv.refusal)
+	P.refresh()
+	t.check(String(P.status()[0]) == nv.refusal, "the panel shows the sim's refusal")
+	_free_rig(r)
