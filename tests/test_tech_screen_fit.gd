@@ -70,6 +70,17 @@ static func _inside(t, what: String, r: Rect2, area: Rect2) -> void:
 			and r.end.x <= area.end.x + 0.5 and r.end.y <= area.end.y + 0.5,
 		"%s: %s is not inside %s" % [what, r, area])
 
+## The scroll's visible area: its rect less the scrollbars that show.
+static func _view(sc: ScrollContainer) -> Rect2:
+	var view := sc.get_global_rect()
+	var hb := sc.get_h_scroll_bar()
+	var vb := sc.get_v_scroll_bar()
+	if hb.visible:
+		view.size.y -= maxf(hb.size.y, hb.get_combined_minimum_size().y)
+	if vb.visible:
+		view.size.x -= maxf(vb.size.x, vb.get_combined_minimum_size().x)
+	return view
+
 # --- tests ---------------------------------------------------------------------------------------------
 
 ## The queue part of the status line: at most 3 names, then "+N more"; the full queue goes in the tooltip.
@@ -125,14 +136,21 @@ func scene_test_tech_fit_panel_and_last_row(t) -> void:
 			var sc: ScrollContainer = ts.tree_scroll
 			var hb := sc.get_h_scroll_bar()
 			var vb := sc.get_v_scroll_bar()
+			# Opened (scrolled to the top): the view ends under a whole row, so no card straddles the sideways bar
+			var top_view := _view(sc)
+			for c: Control in ts.cards.values():
+				var r := c.get_global_rect()
+				t.check(r.end.y <= top_view.end.y + 0.5 or r.position.y >= top_view.end.y - 0.5,
+					"%s: at the top, %s %s straddles the view's bottom %.0f (half under the sideways bar)" % [
+						what, c.name, r, top_view.end.y])
+			# the panel keeps its height when the view is trimmed to whole rows (the pad takes the rest)
+			if vb.visible:
+				t.check(ts.panel.get_global_rect().end.y >= win.end.y - 2.0 * GameTheme.ui_scale - 2.5,
+					"%s: panel %s shrank above the bar top %.0f" % [what, ts.panel.get_global_rect(), win.end.y])
 			sc.scroll_vertical = int(vb.max_value)
 			sc.scroll_horizontal = int(hb.max_value)
 			_layout(ts.root)
-			var view := sc.get_global_rect()
-			if hb.visible:
-				view.size.y -= maxf(hb.size.y, hb.get_combined_minimum_size().y)
-			if vb.visible:
-				view.size.x -= maxf(vb.size.x, vb.get_combined_minimum_size().x)
+			var view := _view(sc)
 			var low: Control = null
 			var right: Control = null
 			for c: Control in ts.cards.values():
@@ -147,7 +165,7 @@ func scene_test_tech_fit_panel_and_last_row(t) -> void:
 				"%s: last row %s (%s) not clear of the scrollbar: %s" % [what, low.name, low.get_global_rect(), diag])
 			t.check(right.get_global_rect().end.x <= view.end.x + 0.5,
 				"%s: last column %s (%s) not clear of the side bar: %s" % [what, right.name, right.get_global_rect(), diag])
-			if n == 12 and vp == Vector2i(1280, 720):
+			if n == 12:
 				print("TECHFIT %s %s" % [what, diag])
 			ts.close()
 			sv.get_parent().remove_child(sv)

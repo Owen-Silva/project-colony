@@ -78,6 +78,7 @@ var _fit_key := ""                   # viewport + panel heights the tree scroll 
 var _nodes: Array = Tech.NODES + Tech.TRANSPORT_NODES   # lane v021-J4: the shown sim's tech.nodes() (+ jobs nodes when on)
 var _jobs := false                   # lane v021-J4: those nodes are in the grid
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
+var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
 var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
 
 func _init() -> void:
@@ -133,7 +134,17 @@ func _init() -> void:
 	tree_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO   # v0.2.1: wider than VIEW_COLS columns
 	tree_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	tree_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
-	col.add_child(tree_scroll)
+	# fs-tech: the scroll and a pad under it share one VBox (no separator between them): when the tree scrolls, _fit trims
+	# the view to whole card rows and the pad keeps the panel its full height
+	var tree_box := VBoxContainer.new()
+	tree_box.name = "TreeBox"
+	tree_box.add_theme_constant_override(&"separation", 0)
+	col.add_child(tree_box)
+	tree_box.add_child(tree_scroll)
+	_pad = Control.new()
+	_pad.name = "TreePad"
+	_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tree_box.add_child(_pad)
 	tree = Control.new()
 	tree.name = "Tree"
 	tree.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -476,14 +487,28 @@ func _fit() -> void:
 	if tree.custom_minimum_size.y != _cards_h + room:
 		tree.custom_minimum_size.y = _cards_h + room
 	var want := tree.get_combined_minimum_size().y
-	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y
+	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y - _pad.custom_minimum_size.y
 	var key := "%s|%d|%d" % [vp, int(want), int(other)]
 	if key == _fit_key:
 		return
 	_fit_key = key
 	root.offset_bottom = -reserve
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	tree_scroll.custom_minimum_size.y = floorf(clampf(avail, minf(want, MIN_TREE * k), want))
+	var h := floorf(clampf(avail, minf(want, MIN_TREE * k), want))
+	var pad := 0.0
+	if h < want:
+		# fs-tech: the tree scrolls (1280x720 and 1920x1080: 6 rows, room for ~5): the view stops right under a whole
+		# card row, so no row sits half under the sideways bar (only the next row's top 2 art px, behind the bar);
+		# the pad under the scroll takes the rest, so the panel keeps its height
+		var pitch := (CARD.y + GAP.y) * k
+		var bar := maxf(0.0, room - BAR_ROOM * k)
+		var rows := floorf((h - bar + GAP.y * k) / pitch)
+		if rows >= 1.0 and rows < grid_size.y:
+			var snapped := rows * pitch - GAP.y * k + bar
+			pad = h - snapped
+			h = snapped
+	tree_scroll.custom_minimum_size.y = h
+	_pad.custom_minimum_size.y = pad
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
