@@ -55,6 +55,7 @@ const E_ARMS := "transport planes carry no weapons"
 const E_NOBASE := "no airport of yours there"
 const E_HOMELESS := "its home airport is gone"
 const E_POINT := "no point given"
+const E_SHAKEN := "a %s is too badly hit to fly a sortie (base or home only)"   # navy-n10 h: morale under WAVER
 
 ## Planes are flown by this file once based (see the header).
 static func based(a, u: int) -> bool:
@@ -177,6 +178,8 @@ static func order(a, sq: int, op: String, tx: int, ty: int) -> String:
 			if (Vessel.leg_len(here, nbp.berth) + RESERVE) * Vehicles.BURN_AIR > a.fuel[u]:
 				return E_FUEL_BASE % _kname(a, u)
 			continue
+		if a.morale[u] < AD.WAVER:
+			return E_SHAKEN % _kname(a, u)
 		var hp := _own_airport(a, a.base[u], pid)
 		if hp.is_empty():
 			return E_HOMELESS
@@ -292,6 +295,11 @@ static func _check(a, u: int, op: int, phs: int) -> void:
 		elif phs != PH_BACK:
 			a.vwp[u] = OP_HOME | (PH_BACK << 4)     # nowhere to land: it holds its course for home and flies on dry
 			a.release_target(u)
+		return
+	if phs != PH_BACK and a.morale[u] < AD.WAVER:
+		# navy-n10 h: the crew's nerve has gone (hit hard, wingmen down, a gun plane flown dry): it breaks off for home
+		_news(a, u, "A %s is badly hit and breaks off for home." % _kname(a, u))
+		_turn_home(a, u)
 		return
 	if phs == PH_BACK:
 		var m := _mid(p.berth)

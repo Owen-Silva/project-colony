@@ -44,7 +44,10 @@ func morale_tick(u: int, secs: int) -> void:
 		frm = squads.form[sq]
 		spe[u] = spe[u] * FORM_T[frm * FT_N + FT_SPEED] / 100
 	if (flags[u] & AD.F_NO_ROUT) != 0:
-		morale[u] = AD.MORALE_MAX
+		if mover[u] == AD.Mover.FLY:
+			_air_morale(u, sq, secs)     # navy-n10 h: an aircrew's nerve (planes carry F_NO_ROUT: they never rout)
+		else:
+			morale[u] = AD.MORALE_MAX
 		return
 	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
 	# fine hash cells that reach the LOCAL_R disc, the hostile factions' chains first: it sums the enemy strength and
@@ -355,3 +358,23 @@ func release_target(u: int) -> void:
 
 func _die(_u: int, _by: int, _cause: String) -> void:
 	pass
+
+## navy-n10 h: an aircrew's nerve. A plane never routs or wavers on the ground model (it keeps F_NO_ROUT); its
+## morale is the crew's will to press on:
+##   target = MORALE_MAX x hp / hpmax - squad casualties - squad shock - NO_AMMO_MORALE (a gun plane flown dry)
+## moved at the ground rates (MORALE_UP / MORALE_DOWN a second). Under WAVER in the air it breaks off and flies home
+## (air.gd _check); under WAVER on the field it is refused a sortie until it mends (air.gd E_SHAKEN). So a plane
+## shot to 40% hp turns for home, sooner if its wingmen are falling.
+func _air_morale(u: int, sq: int, secs: int) -> void:
+	var t := AD.MORALE_MAX * (hp[u] / 1000) / maxi(1, hpmax[u] / 1000)
+	if sq >= 0:
+		t -= squads.cas[sq] + squads.shock[sq]
+	if ammomax[u] > 0 and ammo[u] == 0:
+		t -= AD.NO_AMMO_MORALE
+	t = clampi(t, 0, AD.MORALE_MAX)
+	var m := morale[u]
+	if t > m:
+		m = mini(t, m + AD.MORALE_UP * secs)
+	else:
+		m = maxi(t, m - AD.MORALE_DOWN * secs)
+	morale[u] = m

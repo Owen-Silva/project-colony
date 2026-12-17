@@ -23,6 +23,8 @@ extends RefCounted
 ##   parked one moves its count.
 ## 12 navy-n10: fog vision per kind (AD.air_vision): a flying plane sees farther than ground units (scouts farthest,
 ##   then fighters, bombers, transports); parked it sees like a soldier (explore.ARMY_VISION); ground rows unchanged.
+## 13 navy-n10: an aircrew's nerve (morale.gd _air_morale): hit hard in the air it breaks off for home with a news
+##   line; grounded under WAVER it is refused a sortie (base / home still fly); mended, it flies again.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -732,3 +734,38 @@ func test_air_vision_per_kind(t) -> void:
 	var ex2 = Explore.new()
 	ex2.load_dict(s, {"explore": ex.to_dict()})
 	t.check(str(ex2.canonical()) == str(ex.canonical()), "a save keeps the hash part")
+
+# --- 13 plane morale (navy-n10 h) ---------------------------------------------------------------------------------
+
+func test_air_morale_breaks_off(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var sq: int = p[3]
+	var h: Vector2i = d[2]
+	t.check(int(a.morale[u]) == AD.MORALE_MAX, "a fresh crew: full nerve (%d)" % int(a.morale[u]))
+	t.check(fly(s, sq, "go", h.x + 60, h.y + 20) == "", "it takes off")
+	for i in 3 * AD.TPS:
+		s.step()
+	t.check(int(a.morale[u]) == AD.MORALE_MAX and (int(a.vwp[u]) & 15) == Air.OP_GO, "unhurt it presses on (%d)" % int(a.morale[u]))
+	a.hp[u] = int(a.hpmax[u]) * 30 / 100     # shot up to 30%
+	var k := steps_until(s, 30 * AD.TPS, func(): return (int(a.vwp[u]) & 15) == Air.OP_HOME)
+	t.check(k >= 0, "at 30%% hp it breaks off for home (%d ticks)" % k)
+	t.check(int(a.morale[u]) < AD.WAVER, "its nerve is under WAVER (%d)" % int(a.morale[u]))
+	t.check(heard(s, "breaks off for home"), "a news line says so")
+	t.check(a.state[u] != AD.St.ROUT, "a plane never routs")
+	steps_until(s, 60 * AD.TPS, func(): return int(a.vwp[u]) == 0)
+	t.check(int(a.vwp[u]) == 0 and not a._aloft(u), "landed")
+	var e := fly(s, sq, "go", h.x + 60, h.y + 20)
+	t.check(e == Air.E_SHAKEN % "fighter", "grounded: a sortie refused: '%s'" % e)
+	t.check(fly(s, sq, "home", 0, 0) == "", "home is never refused")
+	a.hp[u] = a.hpmax[u]                      # mended
+	steps_until(s, 120 * AD.TPS, func(): return int(a.morale[u]) >= AD.WAVER)
+	t.check(int(a.morale[u]) >= AD.WAVER, "mended, its nerve comes back (%d)" % int(a.morale[u]))
+	t.check(fly(s, sq, "go", h.x + 60, h.y + 20) == "", "and it flies again")
