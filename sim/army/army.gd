@@ -18,6 +18,7 @@ const Supply = preload("res://sim/army/supply.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const Air = preload("res://sim/army/air.gd")
 const _P_DOCK := 1                  # navy-n5: == defs_transport.gd P_DOCK / P_HARBOUR (port kinds in sim.transport)
 const _P_HARBOUR := 2
 
@@ -59,6 +60,7 @@ var n_warm := 0
 var _hot := PackedInt32Array()
 var _hot_n := 0
 var _warm: Array = []               # WARM_K buckets of unit ids (u % WARM_K), ascending
+var _planes := PackedInt32Array()   # navy-n3: based plane rows (air.gd flies them; never in _hot / _warm), ascending
 var _lists_dirty := true
 var _pbuf := PackedInt32Array()
 var fac_n := PackedInt32Array()     # live rows per faction (derived)
@@ -136,7 +138,7 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	tk[u] = Defs.tkey(tx, ty)
 	elev[u] = los.elev(tx, ty)
 	conc[u] = los.conceal(tx, ty)
-	if los.tile(tx, ty) == Defs.Terrain.WATER and mover[u] != AD.Mover.SHIP:   # (Navy N2: a ship floats, never swims)
+	if los.tile(tx, ty) == Defs.Terrain.WATER and mover[u] != AD.Mover.SHIP and mover[u] != AD.Mover.FLY:   # (Navy N2: a ship floats, never swims; navy-n3: nor a plane)
 		wet[u] = 1
 		_swim_live = true
 	_occ_inc(tk[u], fac)
@@ -172,7 +174,7 @@ func _die(u: int, by: int, cause: String) -> void:
 		_sdie(u, cause)     # Navy N2: a rider back on the map first; a sinking craft's riders ashore or lost; its route
 	_clear_attackers(u)
 	release_target(u)
-	if state[u] != AD.St.DOWNED:
+	if state[u] != AD.St.DOWNED and not _aloft(u):
 		_occ_dec(tk[u])
 	spatial.remove(u)
 	if _sup_tu and (flags[u] & AD.F_FIXED) != 0:
@@ -196,13 +198,17 @@ func _die(u: int, by: int, cause: String) -> void:
 	fac_n[faction[u]] -= 1
 	if (flags[u] & (AD.F_VEHICLE | AD.F_REPAIR | AD.F_CREW)) != 0:
 		veh.on_dead(self, u, now, cause)   # v0.2.1 L7: wreck, bail-out record (lane L5 spawns the crew)
-		if mover[u] == AD.Mover.SHIP and cause != "removed":
-			_ssink_crew(u)     # navy-n5b: a sunk ship's crew wade ashore or are lost, never left on the water
+		if (mover[u] == AD.Mover.SHIP or mover[u] == AD.Mover.FLY) and cause != "removed":
+			_ssink_crew(u)     # navy-n3: a plane's crew bail out the same way. navy-n5b: a sunk ship's crew wade ashore or are lost, never left on the water
 	if on_dead.is_valid():
 		dead_by = by   # raids.gd H7: the Sim credits a fallen camp to the last hitter
 		on_dead.call(u, faction[u], cause)   # barracks.gd B4: a soldier who dies leaves its colony's pop
 		dead_by = -1
 	free_row(u)
+
+## navy-n3: a based plane in the air holds no tile in occ (air.gd).
+func _aloft(u: int) -> bool:
+	return (flags[u] & AD.F_AIRBORNE) != 0 and base[u] != 0
 
 func _down(v: int, by: int) -> void:
 	if _ride:
@@ -221,7 +227,8 @@ func _down(v: int, by: int) -> void:
 	if AD.is_player(faction[v]) and state[v] != AD.St.DOWNED:
 		_clear_attackers(v)
 		release_target(v)
-		_occ_dec(tk[v])
+		if not _aloft(v):
+			_occ_dec(tk[v])
 		state[v] = AD.St.DOWNED
 		down_t[v] = now
 		hp[v] = 0
@@ -631,6 +638,8 @@ func tick(s) -> void:
 		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AREA_FIRE_FLAGS) != 0):
 			_act(u, AD.WARM_K)     # (an IDLE indirect gun on a FIRE_AREA order shells from _act's head)
 	_wide = false
+	if not _planes.is_empty():
+		Air.tick(self)     # navy-n3: based planes fly, fight, land and crash (air.gd)
 	if _swim_live:
 		_breath_tick()
 	var sph := now % AD.MORALE_TICKS
@@ -712,8 +721,12 @@ func _rebuild_lists() -> void:
 	n_hot = 0
 	n_warm = 0
 	_close = PackedInt32Array()
+	_planes = PackedInt32Array()
 	for u in n:
 		if state[u] == AD.St.FREE:
+			continue
+		if mover[u] == AD.Mover.FLY and base[u] != 0:
+			_planes.append(u)     # navy-n3: flown by air.gd, not by think / act
 			continue
 		if _ride and ships.riding.has(u):
 			continue     # Navy N2: a soldier aboard a landing craft is off the map until it lands
@@ -1140,6 +1153,9 @@ func _sup_home(sq: int) -> void:
 			if mover[l] == AD.Mover.SHIP:   # navy-n5: a ship squad in an own port is home too
 				ob = _navy_port_ob(AD.faction_pid(squads.faction[sq]), lt)
 				inside = inside or ob >= 0
+			elif mover[l] == AD.Mover.FLY and base[l] != 0:   # navy-n3: planes parked on an own airport are home
+				ob = Air.parked_ob(self, sq)
+				inside = ob >= 0     # (flying over the colony is not home: no refuel in the air)
 	var away: bool = supply.is_away(sq)
 	if inside == away:
 		supply.set_home(sq, inside, now, maxi(ob, 0))   # navy-n6: an outpost port refills from its own store
@@ -2201,6 +2217,8 @@ func apply_command(cmd: Dictionary) -> String:
 			return unload_at(int(cmd.sq), Vector2i(int(cmd.x), int(cmd.y)), CA.pts_of(cmd.get("pts", [])))
 		"return_to_base":
 			return return_to_base(int(cmd.sq), CA.pts_of(cmd.get("pts", [])))
+		"air_order":        # navy-n3: validate checked the shape; air.gd checks the planes, their fuel and the airports
+			return Air.order(self, int(cmd.sq), String(cmd.op), int(cmd.get("x", -1)), int(cmd.get("y", -1)))
 	return ""
 
 ## Squad order (tile coords x, y; -1 = none). Lane A2 wraps this with queues, patrols and formations.
@@ -2982,14 +3000,14 @@ func _rebuild_derived() -> void:
 			continue
 		swm[u] = 1 if AD.can_swim(cls[u], faction[u], flags[u]) else 0
 		var rd: bool = _ride and ships.riding.has(u)     # Navy N2: a rider is off the map (no hash cell, no occupancy, dry)
-		wet[u] = 1 if not rd and mover[u] != AD.Mover.SHIP and los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
+		wet[u] = 1 if not rd and mover[u] != AD.Mover.SHIP and mover[u] != AD.Mover.FLY and los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
 		if wet[u] != 0 or air[u] != 0:
 			_swim_live = true
 		fac_n[faction[u]] += 1
 		if rd:
 			continue
 		spatial.insert(u, x[u], y[u], faction[u])
-		if state[u] != AD.St.DOWNED:
+		if state[u] != AD.St.DOWNED and not _aloft(u):
 			_occ_inc(tk[u], faction[u])
 	_lists_dirty = true
 	veh.dirty = true

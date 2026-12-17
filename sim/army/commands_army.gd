@@ -39,10 +39,12 @@ static func army_spawn(t: int, kind: String, faction: int, x: int, y: int, count
 const T_SHIP_ORDER := "ship_order"
 const T_UNLOAD_AT := "unload_at"
 const T_RETURN_TO_BASE := "return_to_base"
-const T_AIR_ORDER := "air_order"        # reserved id: validate refuses it until the air lane (N3) gives it a body
+const T_AIR_ORDER := "air_order"        # navy-n3: {sq, op, x, y}: a plane squad's mission (sim/army/air.gd)
 const NAVY_TYPES := [T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER]
 const PTS_MAX := 1024                   # == WaterRoute.MAX_PTS
-const E_AIR_ORDER := "air orders come later"
+const AIR_OPS := ["go", "strike", "scout", "home", "base"]   # navy-n3: == air.gd OPS keys ("home" needs no point)
+const E_AIR_OP := "unknown air order"
+const E_AIR_POINT := "no point given"
 const E_ROUTE := "bad route"
 const E_SQUAD := "no squad given"
 
@@ -94,10 +96,16 @@ static func pts_of(raw) -> Array:
 
 ## Shape checks for the navy types (Army.apply_command does the world checks). `pts` optional where noted.
 static func _validate_navy(cmd: Dictionary, ty: String) -> String:
-	if ty == T_AIR_ORDER:
-		return E_AIR_ORDER
 	if not _num(cmd.get("sq")) or int(cmd.sq) < 0:
 		return E_SQUAD
+	if ty == T_AIR_ORDER:     # navy-n3: the shape only; air.gd checks the planes, their fuel and the airports
+		var op = cmd.get("op")
+		if (typeof(op) != TYPE_STRING and typeof(op) != TYPE_STRING_NAME) or not AIR_OPS.has(String(op)):
+			return E_AIR_OP
+		if String(op) != "home" and (not _num(cmd.get("x")) or not _num(cmd.get("y")) or int(cmd.y) < 0 \
+				or int(cmd.y) >= Defs.WORLD_H):
+			return E_AIR_POINT
+		return ""
 	var raw = cmd.get("pts", [])
 	if typeof(raw) != TYPE_ARRAY:
 		return E_ROUTE

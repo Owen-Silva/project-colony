@@ -116,8 +116,8 @@ const G_VEH := 3                           # L5: the vehicle auto squad (saved a
 const G_SHIP := 4                          # navy-n5: the warship auto squad (saved as a 5th "sq" entry once used)
 const G_AIR := 5                           # navy-n5: the plane auto squad (N3; planes do not recruit yet)
 const G_COUNT := 6                         # auto squad slots a saved "sq" may hold
-## navy-n5: THE air switch. false = every plane class is refused with E_AIR; the air lane (N3) flips it.
-const AIR_RECRUIT := false
+## navy-n5: THE air switch. false = every plane class is refused with E_AIR; navy-n3 flipped it (planes recruit at airports).
+const AIR_RECRUIT := true
 const SQUAD_SIZE := 12                     # an auto squad per 12 recruits of a group (army-model 3.4)
 
 const TRAIN_DAYS := 3

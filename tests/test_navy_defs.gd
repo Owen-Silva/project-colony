@@ -179,13 +179,13 @@ func test_navy_defs_tech_nodes(t) -> void:
 	t.check(fresh.era() == 2, "naval yards alone is an era-2 node")
 
 ## navy-n5 recruits the navy rows (N1 left them out): every class past the land kinds is a NEW_IDS row trained at a
-## port, and the plane rows stay behind the air switch (tests/test_navy_cmds.gd drives the real recruits).
+## port, and the plane rows train at airports only (navy-n3 flipped the air switch) (tests/test_navy_cmds.gd drives the real recruits).
 func test_navy_defs_not_recruitable(t) -> void:
 	for c in B.CLASSES.size():
 		var row: Dictionary = B.CLASSES[c]
 		var k := AD.kind_index(String(row.unit))
 		if NEW_IDS.has(String(row.id)):
 			t.check(k >= AD.KIND_COUNT_V021 and B.is_port_cls(c), "navy class %s trains at a port" % row.id)
-			t.check(not B.is_air_cls(c) or not B.AIR_RECRUIT, "plane class %s held by the air switch" % row.id)
+			t.check(not B.is_air_cls(c) or B.depot_kinds(c) == ["airport"], "plane class %s trains at an airport only" % row.id)
 			continue
 		t.check(k >= 0 and k < AD.KIND_COUNT_V021, "class %s trains land kind %s" % [row.id, row.unit])
