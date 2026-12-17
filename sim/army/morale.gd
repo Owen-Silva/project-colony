@@ -44,11 +44,9 @@ func morale_tick(u: int, secs: int) -> void:
 		frm = squads.form[sq]
 		spe[u] = spe[u] * FORM_T[frm * FT_N + FT_SPEED] / 100
 	if (flags[u] & AD.F_NO_ROUT) != 0:
-		if mover[u] == AD.Mover.FLY:
-			_air_morale(u, sq, secs)     # navy-n10 h: an aircrew's nerve (planes carry F_NO_ROUT: they never rout)
-		else:
+		if mover[u] != AD.Mover.FLY:
 			morale[u] = AD.MORALE_MAX
-		return
+		return     # navy-n10 h: a plane's nerve is air_morale's (Air.tick, every SCAN ticks, cold rows and parked too)
 	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
 	# fine hash cells that reach the LOCAL_R disc, the hostile factions' chains first: it sums the enemy strength and
 	# finds the nearest enemy, then (u's own faction's chains) counts the friends within COHESION_R and sums the own
@@ -359,14 +357,13 @@ func release_target(u: int) -> void:
 func _die(_u: int, _by: int, _cause: String) -> void:
 	pass
 
-## navy-n10 h: an aircrew's nerve. A plane never routs or wavers on the ground model (it keeps F_NO_ROUT); its
-## morale is the crew's will to press on:
-##   target = MORALE_MAX x hp / hpmax - squad casualties - squad shock - NO_AMMO_MORALE (a gun plane flown dry)
-## moved at the ground rates (MORALE_UP / MORALE_DOWN a second). Under WAVER in the air it breaks off and flies home
-## (air.gd _check); under WAVER on the field it is refused a sortie until it mends (air.gd E_SHAKEN). So a plane
-## shot to 40% hp turns for home, sooner if its wingmen are falling.
-func _air_morale(u: int, sq: int, secs: int) -> void:
+## navy-n10 h: an aircrew's nerve. Planes carry F_NO_ROUT (they never rout), so morale_tick leaves them alone and
+## Air.tick calls this every SCAN ticks for every based plane, flying or parked (cold rows get no morale_tick).
+## Target = MORALE_MAX x hp share - the squad's casualties and shock - a gun plane flown dry; it moves toward the
+## target at MORALE_UP / MORALE_DOWN a second (scaled to `ticks`). Under WAVER it breaks off / is grounded (air.gd).
+func air_morale(u: int, ticks: int) -> void:
 	var t := AD.MORALE_MAX * (hp[u] / 1000) / maxi(1, hpmax[u] / 1000)
+	var sq := squad[u]
 	if sq >= 0:
 		t -= squads.cas[sq] + squads.shock[sq]
 	if ammomax[u] > 0 and ammo[u] == 0:
@@ -374,7 +371,7 @@ func _air_morale(u: int, sq: int, secs: int) -> void:
 	t = clampi(t, 0, AD.MORALE_MAX)
 	var m := morale[u]
 	if t > m:
-		m = mini(t, m + AD.MORALE_UP * secs)
+		m = mini(t, m + AD.MORALE_UP * ticks / AD.TPS)
 	else:
-		m = maxi(t, m - AD.MORALE_DOWN * secs)
+		m = maxi(t, m - AD.MORALE_DOWN * ticks / AD.TPS)
 	morale[u] = m

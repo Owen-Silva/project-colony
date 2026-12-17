@@ -248,6 +248,9 @@ static func tick(a) -> void:
 		if st == AD.St.DOWNED:
 			a._die(u, -1, "shot down")    # a plane knocked out falls: a wreck, its crew bail out (army._die)
 			continue
+		var scan := ((u + now) & (SCAN - 1)) == 0
+		if scan:
+			a.air_morale(u, SCAN)     # navy-n10 h: the crew's nerve, flying or parked (morale.gd)
 		var m: int = a.vwp[u]
 		if m == 0:
 			continue
@@ -262,13 +265,13 @@ static func tick(a) -> void:
 				continue
 		var op := m & 15
 		var phs := m >> 4
-		if ((u + now) & (SCAN - 1)) == 0:
+		if scan:
 			_check(a, u, op, phs)
 			m = a.vwp[u]
 			op = m & 15
 			phs = m >> 4
 		if phs == PH_STATION:
-			_station(a, u, op, ((u + now) & (SCAN - 1)) == 0)
+			_station(a, u, op, scan)
 			continue
 		if _fly(a, u, a.gx[u], a.gy[u]):
 			if phs == PH_BACK:

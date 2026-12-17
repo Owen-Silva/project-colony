@@ -49,7 +49,7 @@ army.gd   tick(sim)                                   # sim may be null (arena):
 units.gd  alloc / free_row / is_live(u) / alive_in_rect(rect_tiles) -> PackedInt32Array / wound(u) -> 0|1|2
 combat.gd static damage_q(dmg_milli, hit_bp, counter_pct, armour_eff, mult_permille, target_hpmax) -> 1/1024 milli
           strike(u, v, d2, fallback) ; strike_wall(u, tx, ty) ; strike_hero(u) ; reach_of(u, target_elev)
-morale.gd morale_tick(u, secs) ; rout(u) ; release_target(u)
+morale.gd morale_tick(u, secs) ; air_morale(u, ticks) ; rout(u) ; release_target(u)
 squads.gd create(faction) -> sq ; destroy(sq) ; add(sq, u) ; remove(sq, u) ; size(sq) ; add_shock(sq, bp)
 los.gd    tile(tx, ty) ; walkable(tx, ty, faction) ; elev(tx, ty) ; conceal(tx, ty) ; cover(sx, sy, vx, vy) -> bp
           line(ax, ay, bx, by, raised) -> bool ; first_block(ax, ay, bx, by, faction) -> tile key or -1

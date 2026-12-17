@@ -766,6 +766,7 @@ func test_air_morale_breaks_off(t) -> void:
 	t.check(e == Air.E_SHAKEN % "fighter", "grounded: a sortie refused: '%s'" % e)
 	t.check(fly(s, sq, "home", 0, 0) == "", "home is never refused")
 	a.hp[u] = a.hpmax[u]                      # mended
+	a.fuel[u] = a.fuelmax[u]                  # and refuelled (the supply cadence's job; not under test here)
 	steps_until(s, 120 * AD.TPS, func(): return int(a.morale[u]) >= AD.WAVER)
 	t.check(int(a.morale[u]) >= AD.WAVER, "mended, its nerve comes back (%d)" % int(a.morale[u]))
 	t.check(fly(s, sq, "go", h.x + 60, h.y + 20) == "", "and it flies again")
