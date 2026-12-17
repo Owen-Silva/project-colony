@@ -505,7 +505,7 @@ func case_return_planned() -> void:
 		and nav.why == "" and pv.size() > 2 and pv.back() == at and panel.enabled("send")
 		and String(panel.status()[0]).begins_with("Water way found"),
 		"route=%s code=%d why='%s' status='%s'" % [pv, nav.code, nav.why, panel.status()[0]])
-	var all_ok := nav.legs.size() == pv.size() - 1
+	var all_ok: bool = nav.legs.size() == pv.size() - 1
 	for i in nav.legs.size():
 		all_ok = all_ok and nav.legs[i] == 1
 	ok("return-plan", "every leg of the preview is clear water", all_ok, "legs=%s" % [nav.legs])
