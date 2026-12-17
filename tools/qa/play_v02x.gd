@@ -188,6 +188,7 @@ func charter_post() -> void:
 		check("charter_firms", owned == 0 or rows.size() >= 1,
 			"one firm per staffed family workplace (%d staffed)" % owned, "%d handover firms, %d firms alive" % [rows.size(), e.firms.count()])
 	note("charter_post: h=%d currency '%s' (%s) firms %d" % [signed_h, Charter.currency_name(c), Charter.currency_symbol(c), e.firms.count()])
+	note("charter_post store: %s" % _store_line(c))
 	await qa.shot("v2_charter_after")
 
 # --- Days after the charter -------------------------------------------------------------------------------------------
@@ -275,11 +276,29 @@ func _day_row(e, day: int) -> void:
 		"budget_y": EUI.money_short(snap, PO.budget_balance_y(snap)), "budget_pending": PO.budget_pending(snap),
 		"gov_debt": EUI.money_short(snap, int(e.indicator(DE.Ind.GOV_DEBT))),
 		"ind_firms": int(e.indicator(DE.Ind.FIRMS))}
+	row["store"] = _store_line(_main().sim.colony)
 	day_rows.append(row)
 	qa.say("V2 DAY", str(row))
 	for id in stuck:
 		if int(stuck[id]) == 3:
 			d._anomaly("v2_stuck_goods", "%s on offer with 0 sold for 3 econ days after the charter" % id, "MED")
+
+## Lane fs-rc (lead check): the store against its capacity and the room the state office's market buys stop at
+## (Colony.econ_room), the public stone, and the stone the unfinished public sites still lack (delivered + incoming).
+func _store_line(c) -> String:
+	var stone := Defs.res_index("stone")
+	var pub := int(c.cit.public_stock(stone)) if c.cit != null else int(c.stock[stone])
+	var sites := 0
+	var lack := 0
+	for b in c.buildings:
+		if b != null and not b.done and int(b.get("own", 0)) == 0:
+			var need := maxi(0, int(Defs.cost_of(b)[stone]) - int(b.delivered[stone]) - int(b.incoming[stone]))
+			if need > 0:
+				sites += 1
+				lack += need
+	return "stock %d / cap %d (free %d, econ_room %d), stone %d (public %d), public sites lacking stone %d (%d)" % [
+		int(c.stock_total()), int(c.capacity()), int(c.storage_free()), int(c.econ_room(stone)), int(c.stock[stone]), pub,
+		sites, lack]
 
 ## Economy window by input (G -> Government -> Economy tab -> Open, or G straight to it): Prices rows vs the sim,
 ## Businesses and Freight shots.
