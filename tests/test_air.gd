@@ -25,6 +25,8 @@ extends RefCounted
 ##   then fighters, bombers, transports); parked it sees like a soldier (explore.ARMY_VISION); ground rows unchanged.
 ## 13 navy-n10: an aircrew's nerve (morale.gd _air_morale): hit hard in the air it breaks off for home with a news
 ##   line; grounded under WAVER it is refused a sortie (base / home still fly); mended, it flies again.
+## 14 navy-n10: "patrol" (an air op now, == CommandsArmy.AIR_OPS): out to the point, back over the home field without
+##   landing, out again; bingo fuel ends the beat and it lands.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -45,6 +47,7 @@ const Ships = preload("res://sim/army/ship.gd")
 const NC = preload("res://tests/test_navy_combat.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Explore = preload("res://sim/explore.gd")
+const Vehicles = preload("res://sim/army/vehicles.gd")
 const R = Defs.Res
 const T = Defs.Terrain
 
@@ -770,3 +773,37 @@ func test_air_morale_breaks_off(t) -> void:
 	steps_until(s, 120 * AD.TPS, func(): return int(a.morale[u]) >= AD.WAVER)
 	t.check(int(a.morale[u]) >= AD.WAVER, "mended, its nerve comes back (%d)" % int(a.morale[u]))
 	t.check(fly(s, sq, "go", h.x + 60, h.y + 20) == "", "and it flies again")
+
+func test_air_patrol(t) -> void:
+	var ka: Array = Air.OPS.keys()
+	ka.sort()
+	var kc: Array = CA.AIR_OPS.duplicate()
+	kc.sort()
+	t.check(ka == kc and ka.has("patrol"), "air ops agree, patrol among them: %s vs %s" % [ka, kc])
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var sq: int = p[3]
+	var berth: Vector2i = p[4]
+	var h: Vector2i = d[2]
+	var pt := Vector2i(h.x + 40, h.y + 10)
+	t.check(fly(s, sq, "patrol", pt.x, pt.y) == "", "a patrol order flies")
+	t.check(int(a.vwp[u]) == (Air.OP_PATROL | (Air.PH_OUT << 4)) and a._aloft(u), "it takes off, outbound")
+	t.check(int(a.squads.ox[sq]) == pt.x * AD.SUB + AD.SUB / 2 and int(a.squads.oy[sq]) == pt.y * AD.SUB + AD.SUB / 2, "the beat's point is kept on the squad")
+	var k := steps_until(s, 60 * AD.TPS, func(): return (int(a.vwp[u]) >> 4) == Air.PH_LEG)
+	t.check(k >= 0 and Air._tile(a, u) == pt, "at the point it turns for its home field (%d ticks, at %s)" % [k, Air._tile(a, u)])
+	k = steps_until(s, 60 * AD.TPS, func(): return (int(a.vwp[u]) >> 4) == Air.PH_OUT)
+	t.check(k >= 0 and Air._tile(a, u) == berth, "over the field it heads out again (%d ticks, at %s)" % [k, Air._tile(a, u)])
+	t.check(a._aloft(u) and (int(a.vwp[u]) & 15) == Air.OP_PATROL, "without landing")
+	k = steps_until(s, 60 * AD.TPS, func(): return (int(a.vwp[u]) >> 4) == Air.PH_LEG)
+	t.check(k >= 0 and Air._tile(a, u) == pt, "and round again (%d ticks)" % k)
+	a.fuel[u] = (Vessel.leg_len(pt, berth) + Air.RESERVE + 4) * Vehicles.BURN_AIR     # low on fuel
+	k = steps_until(s, 120 * AD.TPS, func(): return int(a.vwp[u]) == 0)
+	t.check(k >= 0 and not a._aloft(u) and a.state[u] != AD.St.FREE, "bingo ends the beat: it lands (%d ticks)" % k)
+	t.check(Air._tile(a, u) == berth, "on its berth")

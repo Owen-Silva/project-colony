@@ -72,7 +72,9 @@ tiles of the berth the squad is home for supply and `Supply.top_up_units` refuel
 (navy-n3, same shape, PROTO unchanged; `sim/army/air.gd`): op `go` (fly to (x, y) and hold there; fighters attack enemy
 planes within COVER_R 10), `strike` (hit soldiers, vehicles and ships within STRIKE_R 6 of the point, bombs as splash
 shells, then home), `scout` (fly over the point, then home), `home` (back to its base), `base` (re-base: (x, y) within
-PORT_R 3 of an own finished airport's berth; it flies there and that port becomes its base). validate refuses an
+PORT_R 3 of an own finished airport's berth; it flies there and that port becomes its base), `patrol` (navy-n10: fly out
+to the point and back over its home field without landing, round and round, until bingo fuel, a shaken crew or a
+new order; the point is kept in the plane squad's `squads.ox/oy`; a watch beat, it fires on nothing). validate refuses an
 unknown op (E_AIR_OP) or a missing point (E_AIR_POINT); Air.order refuses (as "Can't order that: <reason>") a squad
 with no based planes, a plane without the fuel for the way out and back plus RESERVE 24 tiles, a transport on strike,
 a base point with no own airport, a plane whose home is gone. Planes: `base` column = home port id (0 = unbased, N1

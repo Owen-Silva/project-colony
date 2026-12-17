@@ -9,8 +9,11 @@ extends RefCounted
 ## Mission state per row (columns army.gd already keeps):
 ##   vwp  = op | phase << 4 (0 = parked on its airport). op: OP_GO (hold over a point), OP_STRIKE (hit soldiers,
 ##          vehicles and ships near a point, then home), OP_SCOUT (fly over a point, then home), OP_HOME (back to base;
-##          an order to re-base sets base first and flies OP_HOME). phase: PH_OUT, PH_STATION, PH_BACK.
-##   gx, gy = the mission point (SUB), or the home berth while flying back.
+##          an order to re-base sets base first and flies OP_HOME), OP_PATROL (navy-n10 i: out to the point, back over
+##          the home field without landing, out again, until bingo fuel, a shaken crew or a new order ends it).
+##          phase: PH_OUT, PH_STATION, PH_BACK, PH_LEG (a patrol's leg over its home field).
+##   gx, gy = the mission point (SUB), or the home berth while flying back (or on a patrol's home leg).
+##   squads.ox, oy of the plane's squad = a patrol's point (SUB; plane squads take no army orders, so it is free).
 ##   target = the strike's victim (slot -1: no melee slot is ever taken).
 ##   flags F_AIRBORNE: set while it flies, cleared while parked (a parked plane is a ground target and holds its
 ##          tile in army.occ; a flying one is not in occ, so it never blocks men on the ground).
@@ -37,10 +40,12 @@ const OP_GO := 1
 const OP_STRIKE := 2
 const OP_SCOUT := 3
 const OP_HOME := 4
+const OP_PATROL := 5       # navy-n10 i: fly a beat out to the point and back over the home field, round and round
 const PH_OUT := 0
 const PH_STATION := 1
 const PH_BACK := 2
-const OPS := {"go": OP_GO, "strike": OP_STRIKE, "scout": OP_SCOUT, "home": OP_HOME, "base": OP_HOME}
+const PH_LEG := 3          # navy-n10 i: a patrol's leg back over its home field (it does not land; then out again)
+const OPS := {"go": OP_GO, "strike": OP_STRIKE, "scout": OP_SCOUT, "home": OP_HOME, "base": OP_HOME, "patrol": OP_PATROL}
 
 const RESERVE := 24        # tiles of fuel kept back on every plan (the bingo margin; checked every SCAN ticks)
 const SCAN := 8            # ticks between a plane's fuel / home / target checks (by row phase); power of 2
@@ -130,7 +135,7 @@ static func _kname(a, u: int) -> String:
 
 # --- Orders --------------------------------------------------------------------------------------------
 
-## AIR_ORDER {sq, op, x, y}: squad sq's based planes fly `op` ("go", "strike", "scout", "home", "base") to tile
+## AIR_ORDER {sq, op, x, y}: squad sq's based planes fly `op` ("go", "strike", "scout", "home", "base", "patrol") to tile
 ## (x, y). All or nothing: "" = done, else the refusal (shown as "Can't order that: ..."). Parked planes take off;
 ## planes in the air turn to the new mission from where they are. Fuel: out and back (to its home, or to the new home
 ## for "base") plus RESERVE, from the fuel it has now.
@@ -200,6 +205,9 @@ static func order(a, sq: int, op: String, tx: int, ty: int) -> String:
 			continue
 		_take_off(a, u)
 		var m := _mid(pt)
+		if o == OP_PATROL:
+			a.squads.ox[sq] = m.x     # the beat's far end, for the legs after the first
+			a.squads.oy[sq] = m.y
 		a.gx[u] = m.x
 		a.gy[u] = m.y
 		a.vwp[u] = o | (PH_OUT << 4)
@@ -248,7 +256,7 @@ static func tick(a) -> void:
 		if st == AD.St.DOWNED:
 			a._die(u, -1, "shot down")    # a plane knocked out falls: a wreck, its crew bail out (army._die)
 			continue
-		var scan := ((u + now) & (SCAN - 1)) == 0
+		var scan: bool = ((u + now) & (SCAN - 1)) == 0
 		if scan:
 			a.air_morale(u, SCAN)     # navy-n10 h: the crew's nerve, flying or parked (morale.gd)
 		var m: int = a.vwp[u]
@@ -281,6 +289,8 @@ static func tick(a) -> void:
 				# else: home is gone and nothing in reach; it circles over the spot until the tank runs dry
 			elif op == OP_SCOUT:
 				_turn_home(a, u)     # it has seen the point (its vision reveals as it flies): home
+			elif op == OP_PATROL:
+				_patrol_turn(a, u, phs)
 			else:
 				a.vwp[u] = op | (PH_STATION << 4)
 
@@ -309,9 +319,34 @@ static func _check(a, u: int, op: int, phs: int) -> void:
 		a.gx[u] = m.x
 		a.gy[u] = m.y
 		return
+	if phs == PH_LEG:
+		var m := _mid(p.berth)     # the home leg follows the berth (a re-based or diverted home)
+		a.gx[u] = m.x
+		a.gy[u] = m.y
 	if a.fuel[u] <= (Vessel.leg_len(here, p.berth) + RESERVE) * Vehicles.BURN_AIR:
 		_news(a, u, "A %s is low on fuel and turns for home." % _kname(a, u))
 		_turn_home(a, u)
+
+## navy-n10 i: a patrol reached one end of its beat: at the point it turns back over its home field (PH_LEG); over
+## the field it heads out to the point again (the squad's ox, oy). No point kept (the squad is gone): home.
+static func _patrol_turn(a, u: int, phs: int) -> void:
+	if phs == PH_LEG:
+		var sq: int = a.squad[u]
+		if sq < 0 or a.squads.ox[sq] < 0:
+			_turn_home(a, u)
+			return
+		a.gx[u] = a.squads.ox[sq]
+		a.gy[u] = a.squads.oy[sq]
+		a.vwp[u] = OP_PATROL | (PH_OUT << 4)
+		return
+	var p := _own_airport(a, a.base[u], AD.faction_pid(a.faction[u]))
+	if p.is_empty():
+		_turn_home(a, u)
+		return
+	var m := _mid(p.berth)
+	a.gx[u] = m.x
+	a.gy[u] = m.y
+	a.vwp[u] = OP_PATROL | (PH_LEG << 4)
 
 ## On station: a strike picks and hits targets near its point, going home when none are left or it is dry; a
 ## fighter holding a point (go) attacks enemy planes near it; anything else holds there.

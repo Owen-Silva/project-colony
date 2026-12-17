@@ -42,7 +42,7 @@ const T_RETURN_TO_BASE := "return_to_base"
 const T_AIR_ORDER := "air_order"        # navy-n3: {sq, op, x, y}: a plane squad's mission (sim/army/air.gd)
 const NAVY_TYPES := [T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER]
 const PTS_MAX := 1024                   # == WaterRoute.MAX_PTS
-const AIR_OPS := ["go", "strike", "scout", "home", "base"]   # navy-n3: == air.gd OPS keys ("home" needs no point)
+const AIR_OPS := ["go", "strike", "scout", "home", "base", "patrol"]   # navy-n3: == air.gd OPS keys ("home" needs no point)
 const E_AIR_OP := "unknown air order"
 const E_AIR_POINT := "no point given"
 const E_ROUTE := "bad route"
