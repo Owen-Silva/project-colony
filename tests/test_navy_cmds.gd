@@ -242,6 +242,8 @@ func test_navy_ship_order(t) -> void:
 			got = true
 			break
 	t.check(got, "it sailed to the end (now %s)" % [_tile(a, u) - Vector2i(BX, BY)])
+	for i in 60:      # into the end tile is not at its centre yet: let it finish the route
+		a.tick(null)
 	var at := _tile(a, u)
 	# over land: the leg's tiles must all be water
 	var land : String = a.apply_command(CA.ship_order(0, sq, [at, Vector2i(at.x, BY + 15)]))
