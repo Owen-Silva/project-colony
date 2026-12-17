@@ -91,6 +91,11 @@
 #   fixture_cit_town_11 (end hash 3188597171, pop 37; first diff at tick 55800, 1800 after the charter); army = end
 #   hash 1565576633 at tick 9000; transport town seed 14 (28 cmds, end hash 2046549557); seed-11 survival fixture
 #   unchanged; recorder_match diff=0 on all, script errors 0)
+#   Re-recorded 12-17 on lane/fs-rc e3c6c29c (fs-fix-econ 466f8072 + fs-fix-ui c02637d4 merged; fs-fix-econ's econ
+#   fixes had already moved the four chartered fixtures on its own branch; run 20261217-015820-f157fc), same cmds:
+#   town seed 3 end hash 2214384835 (pop 91; count copy same hashes); cit_town seed 11 end hash 3245695563 (pop 37);
+#   army end hash 3703182841 at tick 9000; transport town seed 14 (28 cmds) end hash 316803646; survival unchanged;
+#   recorder_match diff=0 on all four, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
