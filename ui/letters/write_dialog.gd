@@ -79,6 +79,8 @@ var job = null                # the running CourierRoute.Job (or a test / shot s
 var job_fn: Callable          # tests / shots: func(world, from: Vector2i, to: Vector2i) -> a Job-like object
 var job_to := -1              # who the running Job routes to
 var route_error := ""         # "No land route to X's colony." until the recipient changes or the dialog reopens
+var pend := {}                # lane fs-fix-ui: the letter whose road is being found with the dialog closed (to, text,
+                              # res, amount, mode, pts as at Send); {} = none
 var jobs := 0                 # tests: road searches started
 var mode: int = DT.M_FOOT     # "Send by" (DT.M_*); foot on every open
 var plan = null               # the running water planner (WaterRoute, or a test stand-in: step(), done, reason, result)
@@ -110,6 +112,7 @@ func _init() -> void:
 	panel = PanelContainer.new()
 	panel.theme_type_variation = &"GamePanel"
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.add_to_group(&"banner_dodge")   # lane fs-fix-ui (R5): the STORAGE FULL banner moves beside the open letter, not under it
 	center.add_child(panel)
 	var col := EUI.vbox(panel, 5)
 
@@ -237,7 +240,8 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 	roster = p_roster
 	enq = p_enq
 	_open = true
-	_drop_job()
+	if pend.is_empty():
+		_drop_job()
 	_drop_plan()
 	route_error = ""
 	body.text = ""
@@ -253,8 +257,21 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 		body.grab_focus()
 
 func close() -> void:
+	if not _open:
+		return           # lane fs-fix-ui: a letter whose road is found with the dialog closed keeps going (cancel() drops it)
 	_drop_job()
 	_drop_plan()
+	_hide()
+
+## The session ended: drop a letter still being routed, then close.
+func cancel() -> void:
+	pend = {}
+	_drop_job()
+	_drop_plan()
+	close()
+
+## Closed on screen (a background road search, if any, keeps running).
+func _hide() -> void:
 	if not _open:
 		return
 	_open = false
@@ -269,7 +286,8 @@ func is_open() -> bool:
 
 func pick_to(pid: int) -> void:
 	if pid != to:
-		_drop_job()
+		if pend.is_empty():   # (a letter being routed in the background is not this one)
+			_drop_job()
 		route_error = ""
 	to = pid
 	_refresh()
@@ -278,7 +296,8 @@ func pick_to(pid: int) -> void:
 ## A gift over the new mode's cap is kept (the sim's cap text says so; "-" brings it down), never cut silently.
 func pick_mode(m: int) -> void:
 	if m != mode:
-		_drop_job()
+		if pend.is_empty():
+			_drop_job()
 		route_error = ""
 	mode = m
 	_refresh()
@@ -372,7 +391,20 @@ func send() -> void:
 	else:
 		job = CourierRoute.Job.new(sim.get("world"), a, b)
 	set_process(job != null)
-	_refresh()
+	if job == null:
+		_refresh()
+		return
+	# lane fs-fix-ui (play-1216b R5): the road search took ~21 s with Send greyed. The dialog closes now, the toast
+	# says the colonist is on the way, and the road is found in the background (the letter as written is kept in
+	# `pend`; a failed road re-opens the dialog with the letter and the red why).
+	var pts: Array = []
+	if mode == DT.M_BARGE or mode == DT.M_SHIP:
+		pts = vessel_state(true).pts
+	pend = {"to": to, "text": body.text, "res": res, "amount": amount, "mode": mode, "pts": pts}
+	last_set_off = LettersView.finding_text(LettersView.name_of(sim, to, roster),
+		LettersView.travel_secs(LettersView.home_dist(sim, me, to)))
+	_hide()
+	set_off.emit(last_set_off)
 
 ## One Job step per frame while a road search or a water plan runs (processing is off otherwise).
 func _process(_dt: float) -> void:
@@ -395,23 +427,52 @@ func _process(_dt: float) -> void:
 	var why: int = int(job.get("reason")) if job.get("reason") != null else CourierRoute.R_NONE
 	var tgt := job_to
 	_drop_job()
-	if not _open or tgt != to:
-		_refresh()
+	var p := pend
+	pend = {}
+	if p.is_empty():
+		if _open:
+			_refresh()
 		return
+	var pmode := int(p.mode)
 	var route: String = CourierRoute.encode(keys) if keys.size() >= 2 else ""
 	if route == "":
-		route_error = LettersView.no_route_text(LettersView.name_of(sim, tgt, roster), why if why != CourierRoute.R_OK else CourierRoute.R_NONE)
-		if mode != DT.M_FOOT:    # their side has no port: the sim says that first, then why the road failed
-			route_error = Letters.their_port_text(Letters.who(sim.players[tgt]), mode) + " " + Letters.no_land_text(Letters.who(sim.players[tgt]))
+		var err := LettersView.no_route_text(LettersView.name_of(sim, tgt, roster), why if why != CourierRoute.R_OK else CourierRoute.R_NONE)
+		if pmode != DT.M_FOOT:    # their side has no port: the sim says that first, then why the road failed
+			err = Letters.their_port_text(Letters.who(sim.players[tgt]), pmode) + " " + Letters.no_land_text(Letters.who(sim.players[tgt]))
+		_reopen(p, err)
+		return
+	var why_not := LettersView.check(sim, me, tgt, String(p.text), String(p.res), int(p.amount)) if pmode == DT.M_FOOT \
+		else LettersView.vessel_check(sim, me, tgt, pmode, String(p.text), String(p.res),
+			int(p.amount) if String(p.res) != "" else 0, Lines.R_THEIR_PORT, p.pts)
+	if why_not != "":        # the gift was spent or the colony went while the road was found
+		_reopen(p, why_not)
+		return
+	var who := LettersView.name_of(sim, tgt, roster)
+	var cmd: Dictionary = Commands.letter(int(sim.tick), tgt, Letters.clean(String(p.text)), String(p.res),
+		int(p.amount) if String(p.res) != "" else 0, route, pmode, p.pts)
+	sends += 1
+	if enq.is_valid():
+		enq.call(cmd)
+	if pmode == DT.M_FOOT or (p.pts as Array).is_empty():
+		last_set_off = LettersView.set_off_text(who, LettersView.route_secs(sim.get("world"), keys))   # the found road's time
+	if _open:
+		_refresh()
+
+## The road search failed (or the letter can no longer go): the dialog comes back with the letter as written and
+## the red why. Left alone when another letter is being written now (that one keeps its text; a toast says why).
+func _reopen(p: Dictionary, err: String) -> void:
+	if _open:
+		set_off.emit(err)
 		_refresh()
 		return
-	var before := sends
-	var who := LettersView.name_of(sim, tgt, roster)
-	var secs := LettersView.route_secs(sim.get("world"), keys) if _eff_mode() == DT.M_FOOT else -1.0
-	_send_now(route)
-	if sends > before and secs >= 0.0:
-		last_set_off = LettersView.set_off_text(who, secs)
-		set_off.emit(last_set_off)
+	open(sim, me, int(p.to), roster, enq)
+	body.text = String(p.text)
+	mode = int(p.mode)
+	res = String(p.res)
+	amount = int(p.amount)
+	route_error = err
+	_on_text()
+	_refresh()
 
 ## The ONLY Commands.letter call: the checks again (the player may have edited while the road was found), then send.
 func _send_now(route: String) -> void:

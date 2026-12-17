@@ -849,7 +849,16 @@ static func pub_scroll_h(n: int, row_h: int = PUB_ROW_H) -> int:
 static func pub_staff_text(staff: int, want: int, cap: int) -> String:
 	if want <= 0:
 		return PUB_STOPPED + (" (%d still there)" % staff if staff > 0 else "")
+	if want < cap:
+		return "%d of %d (keep %d)" % [staff, cap, want]   # fs-fix-ui 11: a lowered count shows, so + reads right
 	return "%d of %d" % [staff, cap]
+
+## fs-fix-ui 11 (Owen saw "1 of 2" with + greyed while 14 people idled): + is off only when every place is already
+## kept, and its tooltip says so; the short row says why (pub_staff_why: crew busy, nobody qualified, stocked...).
+static func pub_up_tip(want: int, cap: int) -> String:
+	if want >= cap:
+		return "All %d places here are already kept. A short row waits on the works crew: see the note beside it." % cap
+	return "Keep one more worker here (%d of %d places kept)" % [want, cap]
 
 func _refresh_pub_staff(s, _money: bool) -> void:
 	var rows := UiApi.pub_staff(s)
@@ -877,7 +886,12 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			var fb := EUI.button(h, "Fire staff")
 			fb.name = "PubFire_%d" % bid
 			fb.pressed.connect(func(): _staff_fire(bid, fb))
-			pub_rows[bid] = {"staff": sl, "down": dn, "up": up, "fire": fb}
+			var wl := EUI.cell(h, "", 40)   # fs-fix-ui 11: why the row is short (the sim's words; full text on hover)
+			wl.name = "PubWhy_%d" % bid
+			wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			wl.mouse_filter = Control.MOUSE_FILTER_PASS
+			wl.add_theme_color_override(&"font_color", EUI.MUTED)
+			pub_rows[bid] = {"staff": sl, "down": dn, "up": up, "fire": fb, "why": wl}
 	var any := false
 	for r in rows:
 		var e: Dictionary = pub_rows.get(int(r.id), {})
@@ -887,6 +901,10 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 		_put(e.staff, pub_staff_text(int(r.staff), want, int(r.cap)))
 		(e.down as Button).disabled = want <= 0
 		(e.up as Button).disabled = want >= int(r.cap)
+		(e.up as Button).tooltip_text = pub_up_tip(want, int(r.cap))
+		var why := String(r.get("why", "")) if int(r.staff) < want else ""
+		_put(e.why, why)
+		(e.why as Label).tooltip_text = why
 		var ft := "Restart" if want <= 0 else "Fire staff"
 		if (e.fire as Button).text != ft and not FireConfirm.armed(e.fire):   # an armed button keeps its ask
 			(e.fire as Button).text = ft

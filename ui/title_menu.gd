@@ -788,8 +788,8 @@ func join_busy() -> void:
 # --- Create New World -------------------------------------------------------------
 
 ## v021-simp-title: a one-button start. Up front: World name, a one-line summary ("Survival, Chill") and Create.
-## "More options" (collapsed on every open) folds World type, Start, sandbox options, Citizens, Jobs, Seed,
-## Difficulty and Planet name, each with one plain sentence. The defaults are the same world the old form made.
+## "More options" (collapsed on every open) folds World type, Difficulty, Start, sandbox options, Citizens, Jobs,
+## Seed and Planet name, each with one plain sentence. The defaults are the same world the old form made.
 func _page_create() -> Control:
 	var v := _panel("Create New World", 620)
 	_name_edit = _field(v, "World name", "New World")
@@ -817,6 +817,26 @@ func _page_create() -> Control:
 	var trow := _field_row(mo, "World type")          # lane sandbox
 	_type_buttons = _choice_buttons(trow, "Type_", WORLD_TYPE_NAMES, func(i: int): set_world_type(WORLD_TYPES[i]))
 	_type_label = _note(mo, "", null)
+	# lane fs-fix-ui (item 8): Difficulty right under World type: at 1280x720 the list scrolls and its buttons
+	# were cut by the Create / Cancel row near the bottom.
+	var drow := _field_row(mo, "Difficulty")
+	var group := ButtonGroup.new()
+	for i in Defs.DIFFICULTY_NAMES.size():
+		var b := Button.new()
+		b.text = Defs.DIFFICULTY_NAMES[i]
+		b.name = "Diff_" + Defs.DIFFICULTY_NAMES[i]
+		b.theme_type_variation = &"GameButton"
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(0, 40)
+		_mark_selected_style(b)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var idx := i
+		b.pressed.connect(func(): set_difficulty(idx))
+		drow.add_child(b)
+		_diff_buttons.append(b)
+	_diff_label = _note(mo, "", null)
+	_diff_label.custom_minimum_size = Vector2(0, 40)
 	_sv_start_box = _field_row(mo, "Start")          # lane exchange-start (dev builds only)
 	_sv_start_box.name = "SurvivalStartRow"
 	_sv_start_buttons = _choice_buttons(_sv_start_box, "SvStart_", SURVIVAL_START_NAMES,
@@ -871,24 +891,6 @@ func _page_create() -> Control:
 	_seed_edit.text_changed.connect(func(_t: String): _seed_changed())
 	srow.add_child(_seed_edit)
 	_note(mo, NOTE_SEED, null)
-	var drow := _field_row(mo, "Difficulty")
-	var group := ButtonGroup.new()
-	for i in Defs.DIFFICULTY_NAMES.size():
-		var b := Button.new()
-		b.text = Defs.DIFFICULTY_NAMES[i]
-		b.name = "Diff_" + Defs.DIFFICULTY_NAMES[i]
-		b.theme_type_variation = &"GameButton"
-		b.toggle_mode = true
-		b.button_group = group
-		b.custom_minimum_size = Vector2(0, 40)
-		_mark_selected_style(b)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var idx := i
-		b.pressed.connect(func(): set_difficulty(idx))
-		drow.add_child(b)
-		_diff_buttons.append(b)
-	_diff_label = _note(mo, "", null)
-	_diff_label.custom_minimum_size = Vector2(0, 40)
 	var prow := _field_row(mo, "Planet name")
 	_planet_edit = LineEdit.new()
 	_planet_edit.name = "PlanetName"

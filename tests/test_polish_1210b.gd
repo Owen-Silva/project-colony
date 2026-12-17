@@ -70,6 +70,8 @@ func scene_test_polish_1210b_research_all_done_hides_stop_clear(t) -> void:
 	ts.open(s)
 	t.check(ts.stop_btn.visible and ts.clear_btn.visible, "fresh tree: Stop and Clear queue shown")
 	s.colony.tech.unlock_all(true)   # v0.2.1: every card, modern ones too
+	for n in s.colony.tech.TRANSPORT_NODES:   # fs-fix-ui 13: the screen now shows the transport cards; unlock_all skips them
+		s.colony.tech.done[n.id] = true
 	s.colony.tech.queue_clear()
 	ts.refresh(s)
 	t.check(ts.status.text.begins_with("Research complete"), "all done: %s" % ts.status.text)

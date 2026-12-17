@@ -121,7 +121,8 @@ func _host_letter(to_pid: int) -> void:
 	await qa.click(wd.send_btn)
 	var t0 := Time.get_ticks_msec()
 	var last_note := 0
-	while wd.is_open() and wd.route_error == "" and Time.get_ticks_msec() - t0 < 300000:
+	# lane fs-fix-ui: Send closes the dialog at once; the road is found in the background (is_routing)
+	while (wd.is_open() or wd.is_routing()) and wd.route_error == "" and Time.get_ticks_msec() - t0 < 300000:
 		await qa.frames(1)
 		if Time.get_ticks_msec() - last_note > 30000:
 			last_note = Time.get_ticks_msec()

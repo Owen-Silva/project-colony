@@ -1775,7 +1775,7 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		hero_work = 0
 		hero_cold = 0
 		hero_air = 0
-		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE], _acting)
+		event("You were knocked out by %s." % cause, _acting)   # lane fs-fix-ui: the HUD holds the one countdown
 		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
 ## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:

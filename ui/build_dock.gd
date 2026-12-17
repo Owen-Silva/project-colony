@@ -358,14 +358,28 @@ func _restate(id: String) -> void:
 func _tip(id: String) -> String:
 	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
 
-## Lane pub-priv: the key under the title (a chip and a line each, no wider than a row: Slot margins 4 + icon 16 + gap
-## 3 + text column + 4, so it never widens the dock) and the crest chip + "Families" under the cost of every
+## Lane pub-priv: the key under the title (one line since lane fs-fix-ui: both chips and words, the sentences in its
+## tooltip; no wider than a row, so it never widens the dock) and the crest chip + "Families" under the cost of every
 ## family-built kind's row.
 func _make_cit_marks() -> void:
-	var kw := _text_w + ICON + 3 + 8 - 2 - OwnMarks.CHIP_SIZE.x - 2
-	for pub in [true, false]:
-		var k := Inventory.own_key(pub, wrap_art(KEY_PUBLIC if pub else KEY_FAMILY, kw))
-		_cit_note.add_child(k)
+	# lane fs-fix-ui (item 5): one line, "[chip] Public [chip] Family ?", the two sentences on hover. Wrapped, the key
+	# took 5 lines and pushed the list's last rows (Outpost) off a 720 / 1080 screen.
+	var key := HBoxContainer.new()
+	key.name = "Key"
+	GameTheme.set_sep(key, 6)
+	key.mouse_filter = Control.MOUSE_FILTER_PASS
+	key.tooltip_text = KEY_PUBLIC + "\n" + KEY_FAMILY
+	key.add_child(Inventory.own_key(true))
+	key.add_child(Inventory.own_key(false))
+	var q := Label.new()
+	q.name = "Help"
+	q.text = "?"
+	GameTheme.set_font(q, 1)
+	q.add_theme_color_override("font_color", COST_TEXT)
+	q.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	q.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.add_child(q)
+	_cit_note.add_child(key)
 	for id in rows:
 		if not Inventory.families_build(String(id)):
 			continue
