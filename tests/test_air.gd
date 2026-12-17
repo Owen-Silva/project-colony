@@ -8,6 +8,8 @@ extends RefCounted
 ##   airport goes, and a dry tank = a crash whose crew bail out on dry land.
 ## 4 AIR_ORDER by command: the shape (commands_army), the Sim's "Can't order that: ..." refusals, and a re-base flown
 ##   to the claim airport (parked there, it refuels from the outpost's store).
+## 5 shot down (HP 0): a wreck where it falls; over water near land the crew swim to the nearest dry tile within
+##   SINK_WADE_R, farther out they are lost; nobody ever stands on water.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -22,6 +24,7 @@ const OP = preload("res://tests/test_outposts_port.gd")
 const TH = preload("res://tests/test_transport_hooks.gd")
 const Air = preload("res://sim/army/air.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
+const Ships = preload("res://sim/army/ship.gd")
 const R = Defs.Res
 const T = Defs.Terrain
 
@@ -412,3 +415,78 @@ func test_air_order_command(t) -> void:
 	t.check(int(a.fuel[u]) > 100, "refuelled from the outpost's store (%d)" % int(a.fuel[u]))
 	cmd_now(s, CA.air_order(0, sq, "home"))
 	t.check(s.events.is_empty() and int(a.vwp[u]) == 0, "home while parked: nothing to do")
+
+# --- 5 shot down --------------------------------------------------------------------------------------------------
+
+## A water tile 6..60 tiles from b with dry land within SINK_WADE_R (near = true) or none (near = false); (-1, -1) none.
+static func sea_tile(a, b: Vector2i, near: bool, fac: int) -> Vector2i:
+	for r in range(6, 61):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var y := b.y + dy
+				var x := posmod(b.x + dx, Defs.WORLD_W)
+				if y < 0 or y >= Defs.WORLD_H or a.los.tile(x, y) != T.WATER:
+					continue
+				if (Ships.dry_near(a.los, x, y, Ships.SINK_WADE_R, fac) >= 0) == near:
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+## Fly plane p to tile pt, knock it out there; returns the crew rows that came out ([] none) or null if it never got there.
+static func down_over(t, p: Array, pt: Vector2i):
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	t.check(fly(s, p[3], "go", pt.x, pt.y) == "", "go to %s" % pt)
+	if steps_until(s, 400, func(): return tile_of(a, u) == pt) < 0:
+		t.check(false, "it reached %s (at %s)" % [pt, tile_of(a, u)])
+		return null
+	var before := {}
+	for w in a.n:
+		if a.state[w] != AD.St.FREE:
+			before[w] = true
+	var kind: int = a.kind[u]
+	a.hp[u] = 0
+	a._down(u, -1)
+	t.check(int(a.state[u]) == AD.St.DOWNED, "knocked out")
+	steps_until(s, 3, func(): return false)
+	t.check(int(a.state[u]) == AD.St.FREE or int(a.kind[u]) != kind, "the plane fell (no row left)")
+	var crew: Array = []
+	for w in a.n:
+		if a.state[w] != AD.St.FREE and not before.has(w):
+			crew.append(w)
+	return crew
+
+func test_air_shot_down_over_water(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var a = p[1]
+	var fac := AD.player_faction(0)
+	var near := sea_tile(a, p[4], true, fac)
+	var far := sea_tile(a, p[4], false, fac)
+	t.check(near.x >= 0, "a water tile near the shore (%s)" % near)
+	if near.x >= 0:
+		var crew = down_over(t, p, near)
+		if crew != null:
+			t.check((crew as Array).size() >= 1, "near the shore the crew get out (%d)" % (crew as Array).size())
+			for w in crew:
+				var wt := tile_of(a, w)
+				t.check(a.los.tile(wt.x, wt.y) != T.WATER, "a crewman on dry land (%s)" % wt)
+				t.check(Vessel.leg_len(wt, near) <= Ships.SINK_WADE_R, "within %d tiles of the fall" % Ships.SINK_WADE_R)
+	if far.x >= 0:
+		var p2 := one_plane(t, d)
+		if p2.is_empty():
+			return
+		var crew2 = down_over(t, p2, far)
+		if crew2 != null:
+			t.check((crew2 as Array).is_empty(), "far out the crew are lost (%d came out)" % (crew2 as Array).size())
+	else:
+		t.check(true, "no open sea within 60 tiles of this arena (the far case is covered by the navy sink tests)")
+	for w in a.n:
+		if a.state[w] != AD.St.FREE and a.mover[w] != AD.Mover.SHIP and a.mover[w] != AD.Mover.FLY:
+			t.check(a.los.tile(int(a.x[w]) >> 8, int(a.y[w]) >> 8) != T.WATER or int(a.wet[w]) != 0, "no one stands on water")
