@@ -30,6 +30,7 @@ const AV = preload("res://game/art/recipes/army_vehicles.gd")
 const BEASTS_PATH := "res://game/art/recipes/army_beasts.gd"
 const WALLS_PATH := "res://game/art/recipes/army_walls.gd"
 const ShipSkins = preload("res://game/art/ship_skins.gd")   # lane navy-art warships (own textures, not the atlas)
+const AirSkins = preload("res://game/art/air_skins.gd")     # lane navy-n7b warplanes (own textures, not the atlas)
 
 ## Player colours, pid 0..5 (== sim/player.gd COLORS; no preload, that is a sim file; a test checks they agree).
 const TEAM_COLORS := [Color(0.90, 0.70, 0.25), Color(0.30, 0.55, 0.95), Color(0.90, 0.30, 0.25),
@@ -218,6 +219,7 @@ static func team_tint(pid: int) -> Color:
 	return c
 
 static func ship_look(id: String, facing8: int) -> Dictionary: return ShipSkins.texture_for(id, facing8) if ShipSkins.has_kind(id) else {}
+static func air_look(id: String, facing8: int) -> Dictionary: return AirSkins.texture_for(id, facing8) if AirSkins.has_kind(id) else {}
 
 ## --- the atlas ------------------------------------------------------------------------------------------------
 
@@ -343,6 +345,7 @@ static func _build() -> void:
 				var r := tower_rect(mask, st)
 				_blit_split(im, walls.tower(mask, st), int(r.position.x), int(r.position.y), false)
 	ShipSkins.bake_images()   # warships baked on the same worker
+	AirSkins.bake_images()    # lane navy-n7b: warplanes too
 	_img = im
 	build_ms = (Time.get_ticks_usec() - t0) / 1000.0
 

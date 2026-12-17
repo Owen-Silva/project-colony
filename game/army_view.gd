@@ -19,6 +19,10 @@ extends Node2D
 ## the atlas, so no team material): the wake/shadow in the row item, hull + team-tinted flag in the sprite child, the
 ## night glow over the grade in a layer-2 CanvasLayer (as civ_layer's glows) and the lamps as light pools through
 ## colony_view.port_views[SHIP_PV] (night_overlay's port lamp list; anchors are Node2Ds in that layer).
+## Warplanes (lane navy-n7b): PLANE-class rows ride the same path from game/art/air_skins.gd (army_art.air_look): a
+## flying plane's sprite child is lifted _alt px (climbing / sinking at PLANE_CLIMB) at z PLANE_Z, its baked ground
+## silhouette in the row item offset down-right by the height (none parked), its glow and lamps lifted with it; a
+## shot-down plane leaves its burnt facing (air_skins.wreck) as the fading corpse.
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -70,6 +74,10 @@ const DUST_COL := Color(0.62, 0.55, 0.46)
 const MAX_SHIP_GLOW := 64             # navy-n2: warship night glows drawn per frame (nearest rows first in row order)
 const SHIP_LAMP_SHIPS := 12           # navy-n2: warships whose lamps go to the night overlay (it keeps the 6 nearest)
 const SHIP_PV := "army_ships"         # navy-n2: our key in colony_view.port_views (its own keys are int building ids)
+const PLANE_ALT := 40.0               # navy-n7b: px a flying warplane draws above its ground point (vessel_layer ALT_MAX)
+const PLANE_CLIMB := 50.0             # navy-n7b: px/s it climbs after take-off and sinks onto its berth
+const PLANE_Z := 3                    # navy-n7b: a flying plane's body: over the world, the fog and the selection
+const PLANE_SUN := Vector2(0.45, 0.35) # navy-n7b: its ground shadow's offset per px of height (vessel_layer SUN)
 
 var main = null
 var sim = null
@@ -141,8 +149,11 @@ var _lx := PackedFloat32Array()    # local px drawn this frame (pick API)
 var _ly := PackedFloat32Array()
 var _shp := PackedByteArray()      # navy-n2: 1 = the row draws as a warship (sprite child without the team material)
 var _shh := PackedFloat32Array()   # navy-n2: a warship's hull top above its anchor (px; health bar / banner height)
+var _alt := PackedFloat32Array()   # navy-n7b: a warplane's drawn height above its ground point (px; -1 = snap to it)
+var _alt_ms := 0.0                 # navy-n7b: _ms at the last unit pass (the climb rate)
 
-# Warships (lane navy-n2): per kind, 1 = SHIP class with ship_skins art; glows / lamps of the rows drawn this frame.
+# Warships (lane navy-n2): per kind, 1 = SHIP class with ship_skins art (navy-n7b: 2 = PLANE class with air_skins art);
+# glows / lamps of the rows drawn this frame.
 var _shipk := PackedByteArray()
 var _shipid: Array[String] = []
 var _shu := PackedInt32Array()     # rows drawn as warships this frame (first MAX_SHIP_GLOW)
@@ -283,7 +294,8 @@ func _ready() -> void:
 	for k in AD.UNITS.size():
 		var sid := String(AD.UNITS[k].id)
 		_shipid.append(sid)
-		_shipk[k] = 1 if int(AD.UNITS[k].get("cls", -1)) == AD.Cls.SHIP and ART.ShipSkins.has_kind(sid) else 0
+		var cls := int(AD.UNITS[k].get("cls", -1))
+		_shipk[k] = 1 if cls == AD.Cls.SHIP and ART.ShipSkins.has_kind(sid) else (2 if cls == AD.Cls.PLANE and ART.AirSkins.has_kind(sid) else 0)
 	_shu.resize(MAX_SHIP_GLOW)
 	_sgk.resize(MAX_SHIP_GLOW)
 	_sgk.fill(-1)
@@ -536,7 +548,7 @@ func _grow(nr: int) -> void:
 	_st.resize(to); _kd.resize(to); _fa.resize(to); _ax.resize(to); _ay.resize(to); _bx.resize(to)
 	_by.resize(to); _t0.resize(to); _dur.resize(to); _key.resize(to); _ring.resize(to); _mod.resize(to)
 	_side.resize(to); _fired.resize(to); _fog.resize(to); _vis.resize(to); _lx.resize(to); _ly.resize(to)
-	_shp.resize(to); _shh.resize(to)
+	_shp.resize(to); _shh.resize(to); _alt.resize(to)
 	for u in range(was, to):
 		var ci := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(ci, parent)
@@ -554,6 +566,7 @@ func _grow(nr: int) -> void:
 		_dur[u] = 1
 		_vis[u] = 0
 		_shp[u] = 0
+		_alt[u] = 0.0
 	_rows = to
 
 func _exit_tree() -> void:
@@ -624,6 +637,8 @@ func _unit_pass(army, ex) -> void:
 	var alpha := _alpha
 	var ms := _ms
 	var cam := _cam_ux
+	var adt := clampf((ms - _alt_ms) * 0.001, 0.0, 0.1)   # navy-n7b: seconds since the last pass (plane climb)
+	_alt_ms = ms
 	for u in nrow:
 		var st := st_a[u]
 		if st == AD.St.FREE:
@@ -647,10 +662,14 @@ func _unit_pass(army, ex) -> void:
 			_fired[u] = fired_a[u]
 			_fog[u] = 2
 			_side[u] = 1 if (f & 1) == 0 else -1
-			var sk := 1 if k < _shipk.size() and _shipk[k] == 1 else 0
+			var sk := _shipk[k] if k < _shipk.size() else 0
 			if sk != _shp[u]:
-				_shp[u] = sk                 # navy-n2: a warship draws its own textures (no team material)
-				RenderingServer.canvas_item_set_material(_cs[u], RID() if sk == 1 else _mat_rid)
+				_shp[u] = sk                 # navy-n2: a warship (navy-n7b: or warplane) draws its own textures (no team material)
+				RenderingServer.canvas_item_set_material(_cs[u], RID() if sk != 0 else _mat_rid)
+			if sk == 2 or _alt[u] != 0.0:    # navy-n7b: a plane snaps to its height when first drawn; others sit on the ground
+				_alt[u] = -1.0 if sk == 2 else 0.0
+				RenderingServer.canvas_item_set_transform(_cs[u], Transform2D())
+				RenderingServer.canvas_item_set_z_index(_cs[u], 0)
 		_st[u] = st
 		if xu != _bx[u] or yu != _by[u]:
 			var sdx := xu - _bx[u]
@@ -727,6 +746,8 @@ func _unit_pass(army, ex) -> void:
 			_vis[u] = 1
 			RenderingServer.canvas_item_set_visible(ci, true)
 			_lx[u] = INF
+			if _shp[u] == 2:
+				_alt[u] = -1.0                 # navy-n7b: a plane coming into view snaps to its height (no climb seen)
 		if lx != _lx[u] or ly != _ly[u]:
 			_lx[u] = lx
 			_ly[u] = ly
@@ -739,10 +760,19 @@ func _unit_pass(army, ex) -> void:
 		var sq := sq_a[u]
 		var host := _host[f]
 		var big := 1 if (fl_a[u] & AD.F_BIG) != 0 else 0
-		var ship := _shp[u] == 1
+		var ship := _shp[u] != 0              # navy-n7b: warplanes ride the warship path (own textures, glow, lamps)
 		if ship:
 			big = 1
-		var rk := big + (8 if wt != 0 else 0) + (16 + face_a[u] * 16 if ship else 0)
+		var alt := 0.0
+		if _shp[u] == 2:                     # navy-n7b: a flying plane climbs to PLANE_ALT, a parked one sinks onto its berth
+			var tgt := PLANE_ALT if (fl_a[u] & AD.F_AIRBORNE) != 0 else 0.0
+			alt = _alt[u]
+			if alt != tgt:
+				alt = tgt if alt < 0.0 else move_toward(alt, tgt, PLANE_CLIMB * adt)
+				_alt[u] = alt
+				RenderingServer.canvas_item_set_transform(_cs[u], Transform2D(0.0, Vector2(0.0, -roundf(alt))))
+				RenderingServer.canvas_item_set_z_index(_cs[u], PLANE_Z if alt > 0.0 else 0)
+		var rk := big + (8 if wt != 0 else 0) + (16 + face_a[u] * 16 if ship else 0) + (int(alt) << 8)
 		if sq >= 0 and sq < nsel and _sel[sq] == 1:
 			rk += 4
 		elif host == 1:
@@ -751,9 +781,13 @@ func _unit_pass(army, ex) -> void:
 			_ring[u] = rk
 			RenderingServer.canvas_item_clear(ci)
 			if ship:                           # navy-n2: the hull's own dark water and bow foam, under it
-				var lk: Dictionary = ART.ship_look(_shipid[k], face_a[u])
+				var lk: Dictionary = _look(k, face_a[u])
 				var sh: Texture2D = lk.shadow
-				RenderingServer.canvas_item_add_texture_rect(ci, Rect2(-(lk.sh_org as Vector2), sh.get_size()), sh.get_rid())
+				var so: Vector2 = -(lk.sh_org as Vector2)
+				if _shp[u] == 2:                 # navy-n7b: a plane's ground silhouette, down-right by its height; none parked
+					so += (PLANE_SUN * alt + Vector2(2.0, 2.0)).round()
+				if _shp[u] == 1 or alt > 0.5:
+					RenderingServer.canvas_item_add_texture_rect(ci, Rect2(so, sh.get_size()), sh.get_rid())
 			elif wt != 0:                       # swimming: a ripple ring and a faint wake in place of the shadow
 				RenderingServer.canvas_item_add_polyline(ci, _wake, PackedColorArray([WAKE_COL]), 1.0)
 				RenderingServer.canvas_item_add_polyline(ci, _ripple, PackedColorArray([RIPPLE_COL]), 1.25)
@@ -815,7 +849,7 @@ func _unit_pass(army, ex) -> void:
 		# overlay: health bar when hurt, banner over a squad leader, a cross over a downed unit
 		var hpv := hp_a[u]
 		var hpm := hpm_a[u]
-		var head: float = _shh[u] if ship else (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
+		var head: float = _shh[u] + alt if ship else (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
 		if st == AD.St.DOWNED:
 			_mark(lx, ly - 22.0, f, Mark.DOWNED)
 		elif hpv < hpm and _nbar < MAX_BARS and hpm > 0:
@@ -860,6 +894,7 @@ func _mark(x: float, y: float, f: int, what: int) -> void:
 ## Row u's unit is gone: hide it; a death leaves a fading body where it stood.
 func _gone(u: int, died: bool) -> void:
 	var was_vis := _vis[u] != 0
+	var fc := ((-2 - _key[u]) >> 6) & 7 if _key[u] <= -2 else 0   # navy-n7b: a warship / warplane row's drawn facing
 	_st[u] = AD.St.FREE
 	_key[u] = -1
 	_ring[u] = -1
@@ -871,6 +906,12 @@ func _gone(u: int, died: bool) -> void:
 			var wy := _ly[u] + _origin.y
 			_spawn(Shot.BURST, wx, wy - 10.0, wx, wy - 10.0, true)
 			_spawn(Shot.FLASH, wx, wy - 6.0, wx, wy - 6.0, true)
+		elif died and _shp[u] == 2:        # navy-n7b: a warplane shot down: a flash where it flew, its burnt wreck below
+			var px := _lx[u] + _origin.x
+			var py := _ly[u] + _origin.y
+			var pa := maxf(_alt[u], 0.0)
+			_spawn(Shot.FLASH, px, py - pa - 4.0, px, py - pa - 4.0, true)
+			_corpse(px, py, _kd[u], _fa[u], _side[u], fc)
 		elif died:
 			_corpse(_lx[u] + _origin.x, _ly[u] + _origin.y, _kd[u], _fa[u], _side[u])
 
@@ -880,7 +921,7 @@ func _gone(u: int, died: bool) -> void:
 func _ship_sprite(u: int, k: int, fc: int, f: int) -> void:
 	var cs := _cs[u]
 	RenderingServer.canvas_item_clear(cs)
-	var lk: Dictionary = ART.ship_look(_shipid[k], fc)
+	var lk: Dictionary = _look(k, fc)
 	var org: Vector2 = lk.org
 	var body: Texture2D = lk.body
 	var flag: Texture2D = lk.flag
@@ -888,6 +929,13 @@ func _ship_sprite(u: int, k: int, fc: int, f: int) -> void:
 	RenderingServer.canvas_item_add_texture_rect(cs, Rect2(-org, flag.get_size()), flag.get_rid(), false,
 		_tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
 	_shh[u] = org.y + 4.0
+
+## navy-n7b: a warship or warplane kind's baked look at a facing (ship_skins / air_skins textures) and its lamps.
+func _look(k: int, fc: int) -> Dictionary:
+	return ART.air_look(_shipid[k], fc) if _shipk[k] == 2 else ART.ship_look(_shipid[k], fc)
+
+func _lights(k: int, fc: int) -> Array:
+	return ART.AirSkins.night_lights(_shipid[k], fc) if _shipk[k] == 2 else ART.ShipSkins.night_lights(_shipid[k], fc)
 
 ## Night: the warships drawn this frame get their glow layer (alpha = the grade's darkness, as the port glows) over
 ## the night grade, and their lamps go to the night overlay as port lamp pools. By day / with none: all hidden.
@@ -911,10 +959,10 @@ func _ship_pass() -> void:
 			if gk != _sgk[i]:
 				_sgk[i] = gk
 				RenderingServer.canvas_item_clear(gi)
-				var lk: Dictionary = ART.ship_look(_shipid[_kd[u]], gk & 7)
+				var lk: Dictionary = _look(_kd[u], gk & 7)
 				var g: Texture2D = lk.glow
 				RenderingServer.canvas_item_add_texture_rect(gi, Rect2(-(lk.org as Vector2), g.get_size()), g.get_rid())
-			RenderingServer.canvas_item_set_transform(gi, Transform2D(0.0, Vector2(_lx[u], _ly[u])))
+			RenderingServer.canvas_item_set_transform(gi, Transform2D(0.0, Vector2(_lx[u], _ly[u] - roundf(_alt[u]))))
 			RenderingServer.canvas_item_set_modulate(gi, Color(1, 1, 1, dk * (0.45 if _mod[u] == 1 else 1.0)))
 			if i >= _sgn:
 				RenderingServer.canvas_item_set_visible(gi, true)
@@ -932,14 +980,14 @@ func _ship_pass() -> void:
 			var an := Node2D.new()
 			_sg_root.add_child(an)
 			_anchors.append(an)
-		_anchors[i].position = Vector2(_lx[u], _ly[u])
+		_anchors[i].position = Vector2(_lx[u], _ly[u] - roundf(_alt[u]))
 	if sig == _lsig:
 		return
 	_lsig = sig
 	_lamps = []
 	for i in nl:
 		var u := _shu[i]
-		for l: Array in ART.ShipSkins.night_lights(_shipid[_kd[u]], int(sim.army.face[u])):
+		for l: Array in _lights(_kd[u], int(sim.army.face[u])):
 			_lamps.append([_anchors[i], l[0], l[1], l[2]])
 	var cv = main.get("colony_view") if main != null else null
 	var pv = cv.get("port_views") if cv != null else null
@@ -951,7 +999,7 @@ func _ship_pass() -> void:
 
 # ---------------------------------------------------------------- deaths
 
-func _corpse(wx: float, wy: float, k: int, f: int, side: int) -> void:
+func _corpse(wx: float, wy: float, k: int, f: int, side: int, fc: int = -1) -> void:
 	if _dci.size() < MAX_DEAD:
 		var it := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(it, ysort.get_canvas_item())
@@ -972,8 +1020,13 @@ func _corpse(wx: float, wy: float, k: int, f: int, side: int) -> void:
 	RenderingServer.canvas_item_clear(it2)
 	RenderingServer.canvas_item_add_polygon(it2, _shadow, _c_shadow)
 	RenderingServer.canvas_item_clear(its2)
-	RenderingServer.canvas_item_add_texture_rect_region(its2, ART.dest_rect(k),
-		_tex_rid, ART.frame_rect(k, ART.Anim.DOWN, 0, side), _tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
+	if fc >= 0:                        # navy-n7b: a warplane: its own facing burnt to the vehicle wreck tones (no material)
+		var wr: Dictionary = ART.AirSkins.wreck(_shipid[k], fc)
+		var wtx: Texture2D = wr.tex
+		RenderingServer.canvas_item_add_texture_rect(it2, Rect2(-(wr.org as Vector2), wtx.get_size()), wtx.get_rid())
+	else:
+		RenderingServer.canvas_item_add_texture_rect_region(its2, ART.dest_rect(k),
+			_tex_rid, ART.frame_rect(k, ART.Anim.DOWN, 0, side), _tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
 	RenderingServer.canvas_item_set_modulate(it2, Color(1, 1, 1, 1))
 	RenderingServer.canvas_item_set_transform(it2, Transform2D(0.0, Vector2(_near_x(wx) - _origin.x, wy - _origin.y)))
 	RenderingServer.canvas_item_set_visible(it2, true)
