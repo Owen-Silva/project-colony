@@ -16,6 +16,7 @@ const Commands = preload("res://sim/commands.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const NavyPanel = preload("res://ui/navy_panel.gd")
 
 const SAIL := "sail"
@@ -41,6 +42,8 @@ var why := ""                              # the sim's own reason text for `code
 var base := {}                             # return: Army.navy_base(sq) ({} = none)
 var refusal := ""                          # the sim's "Can't order that: ..." event for my last send
 var sent := ""                             # the last order sent ("" none)
+var label_rect := Rect2()                  # the cursor label last drawn, root coords (qa: clear of the panels)
+var panel_rects: Array[Rect2] = []         # the Navy + ARMY panels it dodged, root coords
 var _snap: Array = []
 var _watch := 0.0
 var _t := 0.0
@@ -372,7 +375,52 @@ func _draw_route() -> void:
 			ci.draw_rect(r, ov.OK_LINE if good else ov.BAD_LINE, false, 1.5 * k)
 	var title := title_text()
 	var hint := why if why != "" else hint_text()
-	ov._cursor_label(title, hint, ov.BAD_TEXT if why != "" else ov.TEXT)
+	_label(title, hint, ov.BAD_TEXT if why != "" else ov.TEXT)
+
+## The cursor label (map_overlays' _label_block, same wrap / edges / badge / waypoint-name dodging) that also keeps
+## off the Navy and ARMY panels: it flips to the cursor's left when the right side would run under them (the q3 shots
+## had "Route blocked (land in th" cut by the Navy panel at 1280).
+func _label(label: String, hint: String, col: Color) -> void:
+	if ov._font == null:
+		ov._font = PixelFont.get_font_outlined()
+	var f: Font = ov._font
+	var root: Control = ov.root
+	var k := float(GameTheme.ui_scale)
+	var fs := PixelFont.size_for(GameTheme.ui_scale)
+	var edge := 12.0 * k
+	var maxw := maxf(40.0 * k, root.size.x - 4.0 * k - edge)
+	var top: PackedStringArray = ov.wrap_text(f, label, fs, maxw)
+	var lines := top.duplicate()
+	if hint != "":
+		lines.append_array(ov.wrap_text(f, hint, fs, maxw))
+	var w := 0.0
+	for ln in lines:
+		w = maxf(w, f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var lh := float(fs) + 2.0 * k
+	var h := lh * lines.size()
+	var asc := f.get_ascent(fs)
+	var m: Vector2 = ov._mouse
+	var at := m + Vector2(10.0, 18.0) * k
+	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - edge))
+	if at.y - asc + h > root.size.y - 4.0 * k:
+		at.y = maxf(4.0 * k + asc, m.y - 6.0 * k - h + asc)
+	var boxes: Array[Rect2] = []
+	for c in [panel, ov.panel]:
+		if c is Control and (c as Control).is_visible_in_tree() and (c as Control).size.x > 0.0:
+			var r: Rect2 = (c as Control).get_global_rect()
+			boxes.append(Rect2(r.position - root.global_position, r.size))
+	for b in boxes:
+		if b.grow(2.0 * k).intersects(Rect2(at.x, at.y - asc, w, h)):
+			at.x = maxf(4.0 * k, m.x - 10.0 * k - w)       # left of the cursor
+			break
+	at = ov._off_wp_labels(at, w, fs, k, h)
+	panel_rects = boxes.duplicate()
+	boxes.append_array(ov._hud_boxes())
+	at = ov.label_clear_of(at, w, asc, h, boxes, Vector2.ZERO, 2.0 * k)
+	label_rect = Rect2(at.x, at.y - asc, w, h)
+	for i in lines.size():
+		root.draw_string(f, at + Vector2(0.0, lh * i), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+			col if i < top.size() else ov.HINT_TEXT)
 
 func title_text() -> String:
 	match mode:
