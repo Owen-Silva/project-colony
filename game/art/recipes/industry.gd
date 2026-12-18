@@ -294,6 +294,43 @@ static func _hut_boards(im: Image, x: int, y: int, w: int, h: int, r: RandomNumb
 
 # --- Mine (2x2) ----------------------------------------------------------------------------------------
 
+## Look-lk2b: a squared mine post with chamfered edges. Light from the top left: the left chamfer is the brightest
+## face (WOOD[4]), the front face WOOD[3] with grain streaks and one drying check, the right chamfer in shade
+## (WOOD[1]); a darker joint row just under the cap.
+static func _squared_post(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
+	Px.rect(im, x, y, w, h, P.WOOD[3])
+	for k in 3:
+		Px.rect(im, x + 1 + r.randi_range(0, w - 3), y + 4 + r.randi_range(0, h - 12), 1, r.randi_range(3, 7), P.WOOD[2])
+	Px.rect(im, x + 1 + r.randi_range(0, w - 4), y + 8 + r.randi_range(0, h - 20), 1, r.randi_range(5, 7), P.WOOD[1])
+	Px.rect(im, x, y, 1, h, P.WOOD[4])
+	Px.rect(im, x + w - 1, y, 1, h, P.WOOD[1])
+	Px.rect(im, x + 1, y + 1, w - 2, 1, P.WOOD[2])
+
+## Look-lk2b: a squared cap beam with chamfered edges: top face WOOD[3], the upper chamfer (facing up and out, the
+## brightest) WOOD[4], front face WOOD[3] with grain and a check, the lower chamfer in shade WOOD[1]; the sawn left
+## end catches the light, the right end is a step darker.
+static func _squared_cap(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
+	Px.rect(im, x, y, w, h, P.WOOD[3])
+	for k in 4:
+		Px.rect(im, x + 3 + r.randi_range(0, w - 12), y + 2 + r.randi_range(0, h - 4), r.randi_range(3, 7), 1, P.WOOD[2])
+	Px.rect(im, x + 8 + r.randi_range(0, w - 20), y + 3, r.randi_range(5, 8), 1, P.WOOD[1])
+	Px.rect(im, x, y + 1, w, 1, P.WOOD[4])
+	Px.rect(im, x, y + h - 1, w, 1, P.WOOD[1])
+	Px.rect(im, x, y + 1, 1, h - 2, P.WOOD[4])
+	Px.rect(im, x + w - 1, y + 1, 1, h - 2, P.WOOD[2])
+
+## Look-lk2b: the sawn end of a round pole, 5 x 5: bark rim (lit WOOD[2] top/left, shaded WOOD[1] right/bottom),
+## pale end grain PLANK[3] with a growth ring rolling into shade at the lower right and the pith.
+static func _log_end(im: Image, x: int, y: int) -> void:
+	Px.rect(im, x + 1, y, 3, 1, P.WOOD[2])
+	Px.rect(im, x, y + 1, 1, 3, P.WOOD[2])
+	Px.rect(im, x + 4, y + 1, 1, 3, P.WOOD[1])
+	Px.rect(im, x + 1, y + 4, 3, 1, P.WOOD[1])
+	Px.rect(im, x + 1, y + 1, 3, 3, P.PLANK[3])
+	Px.put(im, x + 3, y + 2, P.PLANK[2])
+	Px.rect(im, x + 2, y + 3, 2, 1, P.PLANK[2])
+	Px.put(im, x + 2, y + 2, P.PLANK[1])
+
 ## Rocky outcrop (mountain stone): body, lit top facet, shaded right facet, a highlight along the crest.
 ## Look-lk2: `cracks` = [x0, y0, x1, y1, tone] runs: a dark groove (MOUNTAIN[tone]) with its lit lower-right
 ## lip one tone up (light from the top left), so the rock reads as split stone, not a flat fill.
@@ -310,8 +347,9 @@ static func _rock(im: Image, body: Array, top: Array, side: Array, cracks: Array
 		Px.line(l, cracks[i], cracks[i + 1], cracks[i + 2], cracks[i + 3], P.MOUNTAIN[t])
 	B._stamp(im, l)
 
-## Mine: a timbered adit cut into a grassy rocky knoll, rails running out of the dark tunnel, an ore cart,
-## a hanging lantern and a pickaxe. The right front corner stays clear for fx/ore_pile (MINE_PILE).
+## Mine: a timbered adit cut into a grassy rocky knoll, rails on sleepers running out of the dark tunnel, an ore
+## cart, a hanging lantern and a pickaxe. Look-lk2b: squared chamfered timbers, lagging pole ends over the cap.
+## The right front corner stays clear for fx/ore_pile (MINE_PILE).
 static func _mine(seed: int) -> Image:
 	var r := Px.rng(seed, 131)
 	var im := B._canvas(2, 2, B.R2)
@@ -347,25 +385,46 @@ static func _mine(seed: int) -> Image:
 	Px.rect(tun, 29, 55, 14, 2, P.WOOD[1])
 	B._stamp(im, tun)
 	var rl := B._lay(im)
-	for sy in [84, 88, 92]:
-		var spread: int = (sy - 80) / 4
-		Px.rect(rl, 30 - spread, sy, 13 + 2 * spread, 2, P.PLANK[1])
-		Px.rect(rl, 30 - spread, sy, 13 + 2 * spread, 1, P.PLANK[2])
+	# look-lk2b: sawn sleepers under the rails, wider than the gauge (3 px past each rail): lit top face, shaded
+	# front face, the sunlit left end showing its end grain, the far end in shade, a spike beside each rail
+	for sy in [82, 86, 90, 94]:
+		var off: int = ((sy - 82) * 4) / 14
+		var lx: int = 32 - off - 3
+		var rx: int = 41 + off + 3
+		Px.rect(rl, lx, sy, rx - lx + 1, 2, P.PLANK[1])
+		Px.rect(rl, lx, sy, rx - lx + 1, 1, P.PLANK[2])
+		Px.put(rl, lx, sy, P.PLANK[3])
+		Px.put(rl, lx, sy + 1, P.PLANK[2])
+		Px.put(rl, rx, sy + 1, P.PLANK[0])
+		Px.put(rl, lx + 2, sy, P.METAL[2])
+		Px.put(rl, rx - 2, sy, P.METAL[2])
 	Px.line(rl, 32, 82, 28, 96, P.METAL[3])
 	Px.line(rl, 33, 82, 29, 96, P.METAL[1])
 	Px.line(rl, 40, 82, 44, 96, P.METAL[3])
 	Px.line(rl, 41, 82, 45, 96, P.METAL[1])
 	B._stamp(im, rl)
-	# timber frame: two posts + lintel, knee braces
+	# look-lk2b: lagging poles laid over the cap and run back into the hill, their sawn ends (end grain) facing out
+	var lg := B._lay(im)
+	for k in 6:
+		_log_end(lg, 21 + k * 5, 39)
+	B._stamp(im, lg)
+	# timber set: two squared posts + cap with chamfered edges (look-lk2b), knee braces
+	var tr := Px.rng(seed, 137)
 	var fr := B._lay(im)
-	B._post(fr, 22, 50, 5, 38, P.WOOD)
-	B._post(fr, 45, 50, 5, 38, P.WOOD)
-	B._box(fr, 19, 45, 34, 6, P.WOOD[4], P.WOOD[3], P.WOOD[1])
-	Px.rect(fr, 21, 47, 30, 1, P.WOOD[2])
+	_squared_post(fr, 22, 50, 5, 38, tr)
+	_squared_post(fr, 45, 50, 5, 38, tr)
+	_squared_cap(fr, 19, 45, 34, 6, tr)
 	B._stamp(im, fr)
+	# braces: front face WOOD[3]; the left one's upper chamfer faces the light, its lower one is in shade; the right
+	# one leans the other way, so both its chamfers sit near the face tone (lower one a step down)
 	var kb := B._lay(im)
-	Px.line(kb, 27, 56, 31, 52, P.WOOD[2], 2)
-	Px.line(kb, 44, 56, 40, 52, P.WOOD[2], 2)
+	Px.line(kb, 27, 56, 31, 52, P.WOOD[3], 2)
+	Px.line(kb, 27, 56, 31, 52, P.WOOD[4])
+	Px.line(kb, 29, 56, 32, 53, P.WOOD[1])
+	Px.put(kb, 28, 57, P.WOOD[1])
+	Px.line(kb, 44, 56, 40, 52, P.WOOD[3], 2)
+	Px.line(kb, 43, 56, 40, 53, P.WOOD[2])
+	Px.put(kb, 44, 57, P.WOOD[2])
 	B._stamp(im, kb)
 	# lantern on a hook under the lintel
 	var ln := B._lay(im)
