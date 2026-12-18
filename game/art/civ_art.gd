@@ -835,10 +835,10 @@ static func _pack(c: Dictionary) -> Dictionary:
 		var r := Rect2i(spots[i], sizes[i])
 		var img: Image = e["img"]
 		atlas.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), r.position)
-		_glow_cut(glow, img, r.position, e, gkeys)
+		var wins := _glow_cut(glow, img, r.position, e, gkeys)
 		if c["ground"].has(n):
 			_wrap_gutter(atlas, img, r.position)
-		sprites[n] = {"rect": r, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"], "lights": e["lights"],
+		sprites[n] = {"rect": r, "origin": e["origin"], "windows": wins, "smoke": e["smoke"], "lights": e["lights"],
 			"doors": e.get("doors", []), "fires": e.get("fires", [])}     # (doors / fires: build_derelict's input)
 	atlas.generate_mipmaps()
 	glow.generate_mipmaps()
@@ -857,18 +857,28 @@ static func _glass_keys(c: Dictionary) -> Dictionary:
 
 ## The night-glow mask of one sprite (into `glow` at p): only the glass / flame pixels inside its window
 ## rects and fire boxes (civ_layer's emissive redraw reads this, so frames, sills and walls stay dark).
-static func _glow_cut(glow: Image, img: Image, p: Vector2i, e: Dictionary, keys: Dictionary) -> void:
+## Returns the windows that show glass: one a later wall or tower covers whole (a cathedral's towers over
+## its nave lancets) has no pane to light, so it gets no halo either.
+static func _glow_cut(glow: Image, img: Image, p: Vector2i, e: Dictionary, keys: Dictionary) -> Array:
 	var full := Rect2i(Vector2i.ZERO, img.get_size())
-	var boxes: Array = (e["windows"] as Array).duplicate()
+	var wins: Array = e["windows"]
+	var boxes: Array = wins.duplicate()
 	for lp: Vector2i in e["lights"]:
 		boxes.append(Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)))
-	for b: Rect2i in boxes:
+	var seen: Array = []
+	for i in boxes.size():
+		var b: Rect2i = boxes[i]
 		var q := b.intersection(full)
+		var lit := false
 		for y in range(q.position.y, q.end.y):
 			for x in range(q.position.x, q.end.x):
 				var col := img.get_pixel(x, y)
 				if col.a >= 0.5 and keys.has(col.to_rgba32() | 0xff):
 					glow.set_pixel(p.x + x, p.y + y, col)
+					lit = true
+		if lit and i < wins.size():
+			seen.append(b)
+	return seen
 
 ## Shelf layout of `sizes` (in order) at atlas width aw: fills `spots` with each top-left, returns the height.
 static func _shelf(sizes: Array[Vector2i], aw: int, spots: Array[Vector2i]) -> int:
