@@ -583,6 +583,8 @@ func _art_ready(style: int) -> Dictionary:
 	if d.is_empty() or not d.has("image"):
 		return {}
 	d["tex"] = ImageTexture.create_from_image(d["image"])
+	if d.has("glow"):
+		d["gtex"] = ImageTexture.create_from_image(d["glow"])
 	art_ms[style] = d.get("ms", 0.0)
 	lib._cache[style] = d
 	return d
@@ -597,6 +599,8 @@ func _art_wait() -> void:
 		_art_jobs.erase(style)
 		if not d.is_empty():
 			d["tex"] = ImageTexture.create_from_image(d["image"])
+			if d.has("glow"):
+				d["gtex"] = ImageTexture.create_from_image(d["glow"])
 			art_ms[style] = d.get("ms", 0.0)
 			_art_lib()._cache[style] = d
 
@@ -1447,7 +1451,7 @@ func _install(tw: Town) -> void:
 			tw.lit = pg[2]
 			tw.fire = pg[3]
 	tw.glow.visible = true
-	tw.emis.tex = tex
+	tw.emis.tex = tw.art.get("gtex", tex)   # the glass / flame mask: frames and walls stay dark
 	tw.emis.items = job.emis
 	tw.lit.tex = _white
 	tw.lit.items = job.lit

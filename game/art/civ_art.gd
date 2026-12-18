@@ -7,9 +7,10 @@ extends RefCounted
 ##
 ## Contract
 ##   build_style(style) -> {"image": Image (RGBA8 atlas, mipmaps), "sprites": {name: {"rect": Rect2i (atlas),
-##     "origin": Vector2i, "windows": [Rect2i], "smoke": [Vector2i], "lights": [Vector2i]}}, "ms": float}
+##     "origin": Vector2i, "windows": [Rect2i], "smoke": [Vector2i], "lights": [Vector2i]}}, "glow": Image
+##     (same layout: only the glass / flame pixels of the window rects and fire boxes), "ms": float}
 ##     Pure + deterministic (Image only, own integer hashing): safe on a worker thread.
-##   get_style(style) -> the same dict + "tex": ImageTexture (mipmapped); main-thread cache, built lazily.
+##   get_style(style) -> the same dict + "tex" / "gtex": ImageTexture (mipmapped); main-thread cache, lazy.
 ##   origin / windows / smoke / lights are sprite-local px (the sprite rect's top-left = (0, 0)).
 ## Names (every style has all of them):
 ##   "<role>/<tech>"  every CD.ROLES role x tech 0..CD.TECH_MAX. Footprint = CD.ROLE_SIZE[role] tiles;
@@ -106,6 +107,7 @@ static func get_style(style: int) -> Dictionary:
 		return _cache[style]
 	var d := build_style(style)
 	d["tex"] = ImageTexture.create_from_image(d["image"])
+	d["gtex"] = ImageTexture.create_from_image(d["glow"])
 	_cache[style] = d
 	return d
 
@@ -808,6 +810,8 @@ static func _pack(c: Dictionary) -> Dictionary:
 	var h := _shelf(sizes, best_w, spots)
 	h = (h + 3) / 4 * 4
 	var atlas := Px.img(best_w, h)
+	var glow := Px.img(best_w, h)
+	var gkeys := _glass_keys(c)
 	var sprites := {}
 	for i in names.size():
 		var n := names[i]
@@ -815,12 +819,40 @@ static func _pack(c: Dictionary) -> Dictionary:
 		var r := Rect2i(spots[i], sizes[i])
 		var img: Image = e["img"]
 		atlas.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), r.position)
+		_glow_cut(glow, img, r.position, e, gkeys)
 		if c["ground"].has(n):
 			_wrap_gutter(atlas, img, r.position)
 		sprites[n] = {"rect": r, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"], "lights": e["lights"],
 			"doors": e.get("doors", []), "fires": e.get("fires", [])}     # (doors / fires: build_derelict's input)
 	atlas.generate_mipmaps()
-	return {"image": atlas, "sprites": sprites}
+	glow.generate_mipmaps()
+	return {"image": atlas, "glow": glow, "sprites": sprites}
+
+## Colours that really light at night: the style's glass and the fire ramp (+ glow / white cores).
+static func _glass_keys(c: Dictionary) -> Dictionary:
+	var k := {}
+	for g: Color in _glass(c):
+		k[g.to_rgba32() | 0xff] = true
+	for f: Color in P.FIRE:
+		k[f.to_rgba32() | 0xff] = true
+	for w: Color in [P.GLOW, P.WHITE]:
+		k[w.to_rgba32() | 0xff] = true
+	return k
+
+## The night-glow mask of one sprite (into `glow` at p): only the glass / flame pixels inside its window
+## rects and fire boxes (civ_layer's emissive redraw reads this, so frames, sills and walls stay dark).
+static func _glow_cut(glow: Image, img: Image, p: Vector2i, e: Dictionary, keys: Dictionary) -> void:
+	var full := Rect2i(Vector2i.ZERO, img.get_size())
+	var boxes: Array = (e["windows"] as Array).duplicate()
+	for lp: Vector2i in e["lights"]:
+		boxes.append(Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)))
+	for b: Rect2i in boxes:
+		var q := b.intersection(full)
+		for y in range(q.position.y, q.end.y):
+			for x in range(q.position.x, q.end.x):
+				var col := img.get_pixel(x, y)
+				if col.a >= 0.5 and keys.has(col.to_rgba32() | 0xff):
+					glow.set_pixel(p.x + x, p.y + y, col)
 
 ## Shelf layout of `sizes` (in order) at atlas width aw: fills `spots` with each top-left, returns the height.
 static func _shelf(sizes: Array[Vector2i], aw: int, spots: Array[Vector2i]) -> int:

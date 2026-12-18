@@ -179,6 +179,8 @@ func _civ_cell(st: int, d: Dictionary, name: String, mode: String, cell: Vector2
 	var at := Vector2i(cell.x / 2, cell.y - 5) - o
 	var src := atlas.get_region(r)
 	im.blend_rect(src, Rect2i(Vector2i.ZERO, r.size), at)
+	var has_glow := d.has("glow")
+	var gsrc: Image = (d["glow"] as Image).get_region(r) if has_glow else src
 	if mode == "day":
 		return im
 	var g := _grade(im, [], Rect2i(), 0.07)
@@ -201,10 +203,10 @@ func _civ_cell(st: int, d: Dictionary, name: String, mode: String, cell: Vector2
 	for b: Rect2i in boxes:
 		for yy in range(maxi(b.position.y, 0), mini(b.end.y, cell.y)):
 			for xx in range(maxi(b.position.x, 0), mini(b.end.x, cell.x)):
-				var sc := src.get_pixel(xx - at.x, yy - at.y)
+				var sc := gsrc.get_pixel(xx - at.x, yy - at.y)
 				if sc.a <= 0.0:
 					continue
-				var c := day.get_pixel(xx, yy)
+				var c := sc if has_glow else day.get_pixel(xx, yy)
 				var lc := Color(minf(c.r * EMIS.r, 1.0), minf(c.g * EMIS.g, 1.0), minf(c.b * EMIS.b, 1.0))
 				g.set_pixel(xx, yy, g.get_pixel(xx, yy).lerp(lc, sc.a))
 	return g
@@ -245,7 +247,7 @@ func _civ_leaks(st: int, d: Dictionary) -> Dictionary:
 	var names: Array = d["sprites"].keys()
 	names.sort()
 	var tot := {"sprites": 0, "l7": 0, "l12": 0, "bright": 0, "dark": 0}
-	var atlas: Image = d["image"]
+	var atlas: Image = d.get("glow", d["image"])
 	for name: String in names:
 		var e: Dictionary = d["sprites"][name]
 		var wins: Array = e.get("windows", [])
