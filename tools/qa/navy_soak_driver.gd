@@ -346,9 +346,23 @@ func _forward(s, ports: Dictionary, now: float) -> void:
 					role, int(p.id), str(p.berth), Vessel.leg_len(src, p.berth), Vessel.leg_len(p.berth, h1)])
 				return
 		fwd_air_try += 1
-		if fwd_air_try >= 8:
-			fwd_stage = 9
-			_say("ev role=%s forward airfield: the airport by %s never showed up in the port list" % [role, str(fwd_op)])
+		if fwd_air_try % 4 == 0:
+			# smoke11: "placed" (enqueued) at t=528, no port 32 s later and no refusal event. Say what p0 really
+			# has by the outpost (kind:id:x,y:done) and why the spot is refused now, then place it again.
+			var near: Array = []
+			for b in s.players[0].colony.buildings:
+				if String(b.kind) in ["outpost", "airport"] and Vessel.leg_len(Vector2i(int(b.x), int(b.y)), fwd_op) <= 48:
+					near.append("%s:%d:%d,%d:%s" % [String(b.kind), int(b.id), int(b.x), int(b.y), str(bool(b.done))])
+			var why3 := {}
+			var again := _fwd_scan(s, "airport", fwd_op, 3, 40, aps, why3)
+			_say("ev role=%s forward airfield: no port by %s yet (round %d); p0 buildings there %s; next airport spot %s refusals %s" % [
+				role, str(fwd_op), fwd_air_try, str(near), str(again), str(why3)])
+			if fwd_air_try >= 12:
+				fwd_stage = 9
+				_say("ev role=%s forward airfield: the airport by %s never showed up in the port list" % [role, str(fwd_op)])
+			elif again.x >= 0:
+				s.enqueue(Commands.place(s.tick, "airport", again.x, again.y))
+				_say("ev role=%s forward airfield: airport placed again at %s" % [role, str(again)])
 
 ## The first spot (rings out from c, d0..d1) where kind may go for p0, within FWD_MAX_BASE of every home airport in
 ## srcs (a fighter may be parked on either); why counts the refusals.
