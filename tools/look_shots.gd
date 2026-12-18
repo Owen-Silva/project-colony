@@ -8,6 +8,8 @@ extends SceneTree
 ##           town_night  the same at midnight
 ##           industry    that colony plus game/bench.gd's powered stage 3 block (smelter, generator, mine...), noon, 2x,
 ##                       camera on the block
+##           outpost     that colony plus one finished outpost (trading post look) on the nearest legal site outside
+##                       home land, noon, 2x, camera on the outpost (lane look-lk2)
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
@@ -70,8 +72,8 @@ func _initialize() -> void:
 		var d := diff.split(",")
 		quit(_diff_all(d[0], d[1], d[2]))
 		return
-	if not view in ["town_noon", "town_night", "industry", "map", "title"]:
-		print("LOOKSHOT bad view '%s' (town_noon town_night industry map title)" % view)
+	if not view in ["town_noon", "town_night", "industry", "map", "title", "outpost"]:
+		print("LOOKSHOT bad view '%s' (town_noon town_night industry map title outpost)" % view)
 		quit(2)
 		return
 	DirAccess.make_dir_recursive_absolute(out)
@@ -102,6 +104,8 @@ func _run() -> void:
 			s.events.clear()                   # and no "Teleported" cheat toast in the shot
 			at = b._s3_base + Vector2i(3, 2)       # between smelter (0,0) and generator (4,0): the furnace in frame at every size
 			b.free()
+		elif view == "outpost":
+			at = _outpost_near(s, h)
 		elif view == "map":
 			var sid := _near_sid(s)
 			if sid >= 0:
@@ -209,6 +213,32 @@ static func _near_sid(s) -> int:
 			bd = dx * dx + dy * dy
 			best = sid
 	return best
+
+## Lane look-lk2: the first legal outpost site on rings round home (fixed scan order, so every run picks the same
+## tile), placed and finished like game/bench.gd's blocks. Returns the camera tile (the outpost's centre).
+func _outpost_near(s, h: Vector2i) -> Vector2i:
+	var c = s.colony
+	var last := ""
+	for r in range(4, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var p := h + Vector2i(dx, dy)
+				var e: String = c.placement_error("outpost", p.x, p.y)
+				if e != "":
+					last = e
+					continue
+				var id: int = c.place("outpost", p.x, p.y)
+				if id == 0:
+					continue
+				c.debug_complete(id)
+				s.step()
+				s.events.clear()
+				print("LOOKSHOT outpost at %s (ring %d)" % [p, r])
+				return p + Vector2i(1, 1)
+	print("LOOKSHOT outpost no site (last error: %s)" % last)
+	return h + Vector2i(2, 2)
 
 func _trip(s, a: Vector2i, b: Vector2i) -> void:
 	var dx := Defs.wrap_dx(b.x, a.x)
