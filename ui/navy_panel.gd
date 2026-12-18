@@ -93,9 +93,9 @@ func _layout() -> void:
 	for i in ORDERS.size():
 		_hits.append([Rect2(PAD * k + i * (bw + 2 * k), y, bw, BTN * k), String(ORDERS[i][0])])
 	y += (BTN + 2) * k
-	if nav.has_landing(sq):     # navy-n14: Load troops (a landing craft picked) and the "Aboard: N of M" line under it
-		_hits.append([Rect2(PAD * k, y, (w - 2 * PAD * k - 2 * k) / 2.0, BTN * k), "load"])
-		y += (BTN + 2 + ROW) * k
+	if nav.has_landing(sq) and nav.mode == "":     # navy-n14: Load troops + "Aboard: N of M" beside it (hidden while a
+		_hits.append([Rect2(PAD * k, y, (w - 2 * PAD * k - 2 * k) / 2.0, BTN * k), "load"])   # route is planned: the
+		y += (BTN + 2) * k                                     # Send / Cancel row keeps its place, clear of the chips)
 	if nav.mode != "":
 		var hw := (w - 2 * PAD * k - 2 * k) / 2.0
 		_hits.append([Rect2(PAD * k, y, hw, BTN * k), "send"])
@@ -210,7 +210,8 @@ func _draw() -> void:
 	if hit_rect("load").size.x > 0.0:     # navy-n14
 		_label_button("load", "Load troops", false)
 		var ab: Vector2i = nav.aboard(sq)
-		draw_string(_font, Vector2(PAD * k + k, hit_rect("load").end.y + 11 * k), "Aboard: %d of %d" % [ab.x, ab.y],
+		var lr: Rect2 = hit_rect("load")
+		draw_string(_font, Vector2(lr.end.x + 4 * k, lr.position.y + 10.5 * k), "Aboard: %d of %d" % [ab.x, ab.y],
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.PAPER)
 	if nav.mode != "":
 		_label_button("send", "Send (Enter)", false)
@@ -218,8 +219,8 @@ func _draw() -> void:
 	var y := hit_rect("sail").end.y + 2 * k
 	if nav.mode != "":
 		y = hit_rect("send").end.y + 2 * k
-	if nav.mode == "" and hit_rect("load").size.x > 0.0:     # navy-n14: under the Aboard line
-		y = hit_rect("load").end.y + (ROW + 2) * k
+	if hit_rect("load").size.x > 0.0:     # navy-n14: under the Load troops row
+		y = hit_rect("load").end.y + 2 * k
 	for ln in lines:
 		y += float(fs) + 2.0 * k
 		draw_string(_font, Vector2(PAD * k + k, y - 2 * k), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, status_col)

@@ -279,6 +279,8 @@ func case_sandbox() -> bool:
 		if String(e).begins_with("Sandbox on"):
 			ev = String(e)
 	await settle()
+	if ev == "" and main.hud._toast_label != null and String(main.hud._toast_label.text).begins_with("Sandbox on"):
+		ev = "toast: " + String(main.hud._toast_label.text)    # main drained the event into the on-screen toast first
 	var still: Array = []
 	for id in LOCKED_BEFORE + ["boatbuilding", "naval_yards"]:
 		if not c.tech.unlocked(id):
