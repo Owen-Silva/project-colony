@@ -47,7 +47,7 @@ var beside: Array[Control] = []
 ## bar, shown or not, so the strip never covers it and never hops when the name fades in and out.
 var name_line: Control = null
 
-var _row: HBoxContainer
+var _row: HFlowContainer   # navy-n13: wraps onto more lines when one line does not fit (see _place)
 var _more: Label
 var _acts: Array[Button] = []
 var _chips: Array[Button] = []
@@ -66,11 +66,10 @@ func _init() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
-	_row = HBoxContainer.new()
+	_row = HFlowContainer.new()
 	_row.name = "ChipRow"
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	GameTheme.set_sep(_row, 4)
+	_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	root.add_child(_row)
 	for i in MAX_CHIPS:
 		var b := Button.new()
@@ -102,33 +101,105 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_place)
 	_place()
 
-## Bottom centre, just above the menu bar's reserve, lifted over the hero's bars and moved left of the map's key
-## card (or lifted over it when the strip is too wide to fit beside it) while those are shown (refresh calls this, so it follows the map opening and the HUD's own layout).
+## Bottom centre, just above the menu bar's reserve, lifted over the hero's bars (`above`). navy-n13: it also keeps
+## clear of the map's cards: the key card (`beside`) and the map panels in the "banner_dodge" group (ARMY, NAVY, AIR,
+## the waypoint list). Before, it was one line that sat on the NAVY panel's status lines at 1280x720 and ran off the
+## right edge at 1920x1080. Now it wraps (HFlowContainer) into the room left between the cards: each candidate base
+## line (the menu bar's, or just above a card) is tried, and the one with the fewest lines wins, then the lowest.
+## refresh calls this, so it follows the map opening, a panel showing up and the HUD's own layout.
 func _place() -> void:
 	if _row == null or not _row.is_inside_tree():
 		return
 	var vp := _row.get_viewport().get_visible_rect().size
 	var gap := GAP_ART * float(GameTheme.scale_for(vp))
-	var min_size := _row.get_combined_minimum_size()
-	var h := min_size.y
-	var bottom := vp.y - GameMenuBar.reserve_px(vp) - gap
-	bottom -= name_line_px()
+	var sep := 4 * GameTheme.ui_scale
+	if _row.get_theme_constant(&"h_separation") != sep or _row.get_theme_constant(&"v_separation") != sep:
+		_row.add_theme_constant_override(&"h_separation", sep)
+		_row.add_theme_constant_override(&"v_separation", sep)
+	var ws := PackedFloat32Array()
+	var h := 0.0
+	for c in _row.get_children():
+		if c is Control and (c as Control).visible:
+			var ms: Vector2 = (c as Control).get_combined_minimum_size()
+			ws.append(ms.x)
+			h = maxf(h, ms.y)
+	if ws.is_empty():
+		return
+	var base := vp.y - GameMenuBar.reserve_px(vp) - gap - name_line_px()
 	for i in above.size():
 		var a = above[i]   # untyped on purpose: a freed bar is skipped, not an error
 		if is_instance_valid(a) and a.is_visible_in_tree():
-			bottom = minf(bottom, a.get_global_rect().position.y - gap)
-	var right := vp.x
+			base = minf(base, a.get_global_rect().position.y - gap)
+	var obs: Array[Rect2] = []
 	for i in beside.size():
-		var c = beside[i]
+		var c = beside[i]   # untyped, as above
 		if is_instance_valid(c) and c.is_visible_in_tree():
-			var r: Rect2 = c.get_global_rect()
-			if r.position.y < bottom and r.end.y > bottom - h and (vp.x + min_size.x) * 0.5 > r.position.x - gap:
-				if min_size.x <= r.position.x - gap:
-					right = minf(right, r.position.x - gap)
-				else:   # v0.2.1 fix: no room left of the card (a long strip, a narrow window): sit above it, never on it
-					bottom = minf(bottom, r.position.y - gap)
-	_row.position = Vector2(0, bottom - h)
-	_row.size = Vector2(maxf(right, min_size.x), h)
+			obs.append(c.get_global_rect())
+	for n in get_tree().get_nodes_in_group(&"banner_dodge"):
+		if n is Control and (n as Control).is_visible_in_tree() and (n as Control).size.y > 0.0:
+			obs.append((n as Control).get_global_rect())
+	var bottoms := [base]
+	for r in obs:
+		var b := r.position.y - gap
+		if b < base and b - h >= vp.y * 0.35:
+			bottoms.append(b)
+	var best := []
+	for b in bottoms:
+		var c := _fit(ws, h, float(sep), b, obs, vp, gap)
+		if not c.is_empty() and (best.is_empty() or c[0] < best[0] or (c[0] == best[0] and c[1] > best[1])):
+			best = c
+	if best.is_empty():   # no clear spot: the full width on the menu bar's line (wrapped, so never off screen)
+		var ln := wrap_lines(ws, float(sep), vp.x)
+		best = [int(ln.x), base, 0.0, vp.x, ln.x * h + (ln.x - 1.0) * sep]
+	_row.position = Vector2(best[2], best[1] - best[4])
+	_row.size = Vector2(best[3] - best[2], best[4])
+
+const MAX_LINES := 3
+
+## navy-n13: the strip with its bottom at b: [lines, b, left, right, height], or [] when it can't sit there clear of
+## every card in obs within MAX_LINES lines. A card it would cover narrows the room from that card's side.
+func _fit(ws: PackedFloat32Array, h: float, sep: float, b: float, obs: Array[Rect2], vp: Vector2, gap: float) -> Array:
+	var l := 0.0
+	var r := vp.x
+	var widest := 0.0
+	for w in ws:
+		widest = maxf(widest, w)
+	for _i in 8:
+		if r - l < widest:
+			return []
+		var ln := wrap_lines(ws, sep, r - l)
+		var hh := ln.x * h + (ln.x - 1.0) * sep
+		var x0 := (l + r - ln.y) * 0.5
+		var moved := false
+		for o in obs:
+			if o.position.y < b and o.end.y > b - hh and o.position.x < x0 + ln.y + gap and o.end.x > x0 - gap:
+				if o.get_center().x >= (l + r) * 0.5:
+					r = minf(r, o.position.x - gap)
+				else:
+					l = maxf(l, o.end.x + gap)
+				moved = true
+		if not moved:
+			if ln.x > MAX_LINES or b - hh < 0.0:
+				return []
+			return [int(ln.x), b, l, r, hh]
+	return []
+
+## navy-n13: items of widths ws packed greedily into lines of width wmax (as HFlowContainer does):
+## Vector2(lines, widest line's width).
+static func wrap_lines(ws: PackedFloat32Array, sep: float, wmax: float) -> Vector2:
+	var n := 1
+	var cur := -1.0
+	var widest := 0.0
+	for w in ws:
+		if cur < 0.0:
+			cur = w
+		elif cur + sep + w <= wmax:
+			cur += sep + w
+		else:
+			widest = maxf(widest, cur)
+			n += 1
+			cur = w
+	return Vector2(n, maxf(widest, cur))
 
 ## The hand-name line's height plus the menu column's gap (0 without one): reserved whether the name shows or not.
 func name_line_px() -> float:
