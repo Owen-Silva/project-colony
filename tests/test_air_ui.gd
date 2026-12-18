@@ -201,6 +201,12 @@ func scene_test_air_ui_orders(t) -> void:
 	t.check(_sim_says(s, got[0]) == "" and int(a.vwp[u]) != 0, "the sim flies it (vwp %d)" % int(a.vwp[u]))
 	P.refresh()
 	t.check(P.doing_txt.ends_with("flying out"), "doing after Go: '%s'" % P.doing_txt)
+	# navy-n9b: the ARMY panel row and the chip name the air order (they read the ground op before: "idle")
+	t.check(SquadChips.order_name(a, sq) == "go", "row word after Go: '%s'" % SquadChips.order_name(a, sq))
+	t.check(SquadChips.air_word(0) == "idle" and SquadChips.air_word(Air.OP_STRIKE) == "strike"
+		and SquadChips.air_word(Air.OP_STRIKE | (Air.PH_BACK << 4)) == "home" and SquadChips.air_word(Air.OP_HOME
+		| (Air.PH_BACK << 4)) == "home" and SquadChips.air_word(Air.OP_PATROL | (Air.PH_LEG << 4)) == "patrol",
+		"air words: parked idle, strike, way back home, patrol leg patrol")
 	# Home: sent at once
 	got.clear()
 	P.click("home")

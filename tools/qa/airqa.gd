@@ -377,6 +377,26 @@ func case_recruit() -> void:
 	ok("recruit", "Esc closes the Army screen", not main.army_screen.is_open(), "open=%s" % main.army_screen.is_open())
 
 ## The AIR panel's rows == the sim's columns, computed here from the sim (not from the panel's helpers).
+## navy-n9b: the ARMY panel's row for the wing names the lead plane's air mission (the sim's vwp), not the ground op
+## (air orders never set it: a striking wing read "idle"). Own oracle from vwp; parked = idle, way back = home.
+func check_army_row(where: String) -> void:
+	ov.panel.refresh()
+	var u := lead()
+	var m := int(s.army.vwp[u]) if u >= 0 else 0
+	var want := "idle"
+	if m != 0:
+		want = "home" if (m & 15) == Air.OP_HOME or (m >> 4) == Air.PH_BACK else ""
+		if want == "":
+			for k in OPS:
+				if int(OPS[k]) == (m & 15):
+					want = String(k)
+	var got := "?"
+	for row in ov.panel.rows:
+		if int(row[0]) == sq:
+			got = String(row[5])
+	ok(where, "ARMY panel row's word == the wing's air order", got == want, "row '%s' want '%s' (vwp op %d phase %d)" % [
+		got, want, m & 15, m >> 4])
+
 func check_rows(where: String) -> void:
 	air.refresh()
 	var a = s.army
@@ -524,6 +544,7 @@ func fly(op: String, t: Vector2i, shot_name: String) -> void:
 	ok(op, "panel: Order sent., Doing names the order", String(air.status()[0]) == "Order sent." and air.doing_txt.contains(op),
 		"status='%s' doing='%s' (%s)" % [air.status()[0], air.doing_txt, doing_want(u)])
 	check_rows(op)
+	check_army_row(op)
 	toast_clear(op)
 	await shot(shot_name)
 
@@ -579,6 +600,7 @@ func case_home() -> void:
 		"vwp op %d phase %d refusal='%s'" % [m & 15, m >> 4, ev])
 	ok("home", "panel: Doing flying home", air.doing_txt == "Doing: flying home" or air.doing_txt == "Doing: parked",
 		"'%s'" % air.doing_txt)
+	check_army_row("home")
 	await frame(berth(ph))
 	await shot("home_sent")
 	steps(400)
