@@ -18,7 +18,7 @@ const CW := Defs.WORLD_W / Defs.DEPOSIT_CELL
 
 static func _node_ids() -> Dictionary:
 	var ids := {}
-	for n in Tech.NODES:
+	for n in Tech.NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:   # navy-n14: part rows gate on aviation / navy nodes
 		ids[String(n.id)] = n
 	return ids
 
@@ -125,7 +125,7 @@ func test_modern_rows_and_crafts(t) -> void:
 	t.check(sm.size() == 7 and sm[0].out == A.SPEAR and sm[5].out == A.CROSSBOW and sm[5].tech == "crossbows"
 		and sm[6].out == A.ARROWS and sm[6].n == 20, "smithy recipes")
 	var vf: Array = Defs.bdef("vehicle_factory").crafts
-	t.check(vf.size() == 5 and vf[3].out == A.HEAVY_TANK and vf[3].tech == "heavy_armour"
+	t.check(vf.size() == 10 and vf[3].out == A.HEAVY_TANK and vf[3].tech == "heavy_armour"
 		and vf[4].out == A.SP_ARTILLERY and vf[4].arms_in == [[A.ARTILLERY_GUN, 1]], "vehicle factory recipes")
 	var pm: Array = Defs.bdef("powder_mill").crafts
 	t.check(pm[0].out == Defs.Res.GUNPOWDER and pm[0].n == 2 and pm[1].out == Defs.Res.EXPLOSIVE and pm[1].tech == "explosives", "powder mill")

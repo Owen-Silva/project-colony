@@ -2206,8 +2206,15 @@ func apply_command(cmd: Dictionary) -> String:
 					squads.rally_y[sq] = int(p[1]) * AD.SUB + AD.SUB / 2 if int(p[0]) >= 0 else -1
 		"army_spawn":
 			var sq := int(cmd.get("squad", -1))
+			if CA.spawns_plane(cmd):    # navy-n14 (dev/test): planes park at an own airport berth, or the spawn is refused
+				var why := plane_spawn_refusal(int(cmd.faction), int(cmd.x), int(cmd.y), int(cmd.get("n", 1)))
+				if why != "":
+					return why
 			if sq == -2:
 				sq = squads.create(int(cmd.faction))
+			if CA.spawns_plane(cmd):
+				spawn_planes(AD.kind_index(String(cmd.kind)), int(cmd.faction), int(cmd.x), int(cmd.y), int(cmd.get("n", 1)), sq)
+				return ""
 			for i in int(cmd.get("n", 1)):
 				spawn(String(cmd.kind), int(cmd.faction), int(cmd.x) * AD.SUB + AD.SUB / 2 + (i % 4) * AD.SUB,
 					int(cmd.y) * AD.SUB + AD.SUB / 2 + (i / 4) * AD.SUB, sq)
@@ -2219,6 +2226,8 @@ func apply_command(cmd: Dictionary) -> String:
 			return return_to_base(int(cmd.sq), CA.pts_of(cmd.get("pts", [])))
 		"air_order":        # navy-n3: validate checked the shape; air.gd checks the planes, their fuel and the airports
 			return Air.order(self, int(cmd.sq), String(cmd.op), int(cmd.get("x", -1)), int(cmd.get("y", -1)))
+		"ship_board":       # navy-n14: the Load troops button
+			return board_squads(int(cmd.sq))
 	return ""
 
 ## Squad order (tile coords x, y; -1 = none). Lane A2 wraps this with queues, patrols and formations.
@@ -2267,6 +2276,51 @@ func spawn_ship(k, fac: int, tx: int, ty: int, sq: int = -1) -> int:
 	if p.x < 0:
 		return -1
 	return spawn(ki, fac, p.x * AD.SUB + AD.SUB / 2, p.y * AD.SUB + AD.SUB / 2, sq)
+
+## navy-n14 (army_spawn of a plane kind, dev/test only): the airport record ({} = none) of faction fac's player nearest
+## tile (tx, ty) (Manhattan to its berth, x wraps; ties the lower port id) with `add` free berths (Air.berth_refusal).
+## Needs the port registry (army.sim: Sim binds it around a plane army_spawn).
+func plane_airport(fac: int, tx: int, ty: int, add: int) -> Dictionary:
+	var pid := AD.faction_pid(fac)
+	var tr = Air._ports(self)
+	if pid < 0 or tr == null:
+		return {}
+	var ids: Array = tr.ports.keys()
+	ids.sort()
+	var best := {}
+	var bd := 0
+	for id in ids:
+		var p: Dictionary = Air._own_airport(self, int(id), pid)
+		if p.is_empty() or Air.berth_refusal(self, p, add) != "":
+			continue
+		var b: Vector2i = p.berth
+		var d := absi(Defs.wrap_dx(b.x, posmod(tx, Defs.WORLD_W))) + absi(b.y - ty)
+		if best.is_empty() or d < bd:
+			best = p
+			bd = d
+	return best
+
+const E_SPAWN_PLANE_NPC := "planes spawn only for a player's faction"
+const E_SPAWN_PLANE_PORT := "no own airport with %d free berths (build one, or spawn fewer planes)"
+## "" if n planes of faction fac may spawn (an own airport with n free berths), else the refusal.
+func plane_spawn_refusal(fac: int, tx: int, ty: int, n_: int) -> String:
+	if AD.faction_pid(fac) < 0:
+		return E_SPAWN_PLANE_NPC
+	return E_SPAWN_PLANE_PORT % n_ if plane_airport(fac, tx, ty, n_).is_empty() else ""
+
+## n planes of kind ki for faction fac on the berth of plane_airport (checked first), based there (Air.park, as a
+## recruit). Returns the rows (empty = refused).
+func spawn_planes(ki: int, fac: int, tx: int, ty: int, n_: int, sq: int = -1) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var p := plane_airport(fac, tx, ty, n_)
+	if p.is_empty() or ki < 0:
+		return out
+	var b: Vector2i = p.berth
+	for i in n_:
+		var u := spawn(ki, fac, b.x * AD.SUB + AD.SUB / 2, b.y * AD.SUB + AD.SUB / 2, sq)
+		Air.park(self, u, int(p.id))
+		out.append(u)
+	return out
 
 ## Order squad `sq`'s ships along waypoints `pts` (tile Vector2i, or [x, y]; WaterRoute.validate with the ship rule
 ## and SHIP_RANGE), a landing craft then onto `beach` (a dry tile 4-next to the last waypoint; (-1, -1) = none).
@@ -2505,6 +2559,9 @@ func _beach_water(t: Vector2i, from: Vector2i, first: bool = false) -> Vector2i:
 
 ## Board squad `sq`'s foot soldiers (same faction, idle or moving, within `r` tiles: Ships.BOARD_R) onto landing craft
 ## `c`, up to its "carry" free places, by ascending id. Returns how many boarded.
+## navy-n14: a landing craft also takes vehicles with a "board" place count (armored car / APC 4, light tank 6); the
+## free places are "carry" minus the places its riders hold (places(); a foot soldier holds 1, so foot-only cargo
+## counts exactly as before). A vehicle that does not fit its free places waits (the next row may still fit).
 ## navy-n10 j: also a carrying plane (air_transport, Mover.FLY with "carry"): air.gd boards its riders at takeoff
 ## with r = Air.PORT_R (whole squads only, it checks with boardable first).
 func board(c: int, sq: int, r: int = Ships.BOARD_R) -> int:
@@ -2514,13 +2571,15 @@ func board(c: int, sq: int, r: int = Ships.BOARD_R) -> int:
 		return 0
 	if sq < 0 or not squads.is_live(sq):
 		return 0
-	var held: PackedInt32Array = ships.cargo.get(c, PackedInt32Array())
-	var cap: int = int(AD.UNITS[kind[c]].get("carry", 0)) - held.size()
+	var cap: int = int(AD.UNITS[kind[c]].get("carry", 0)) - held_places(c)
 	var got := 0
 	for u in squads.members[sq]:
 		if cap <= 0:
 			break
 		if not boardable(c, u, r):
+			continue
+		var pl := places(u)
+		if pl > cap:
 			continue
 		_clear_attackers(u)
 		release_target(u)
@@ -2535,7 +2594,7 @@ func board(c: int, sq: int, r: int = Ships.BOARD_R) -> int:
 		tk[u] = tk[c]
 		ships.add_rider(c, u)
 		got += 1
-		cap -= 1
+		cap -= pl
 	if got > 0:
 		_ride = true
 		_lists_dirty = true
@@ -2543,12 +2602,84 @@ func board(c: int, sq: int, r: int = Ships.BOARD_R) -> int:
 
 ## May row u board carrier c from where it stands: an own foot soldier (not fixed), idle or moving, not already
 ## aboard, within r tiles (Chebyshev, x wraps) of c's tile. (board's test; air.gd counts whole squads with it.)
+## navy-n14: a vehicle with "board" places boards a landing craft (never a plane: air_transport stays foot-only).
 func boardable(c: int, u: int, r: int) -> bool:
-	if u == c or faction[u] != faction[c] or mover[u] != AD.Mover.FOOT or (flags[u] & AD.F_FIXED) != 0:
+	if u == c or faction[u] != faction[c] or (flags[u] & AD.F_FIXED) != 0:
+		return false
+	if mover[u] != AD.Mover.FOOT and ((flags[c] & AD.F_LANDING) == 0 or places(u) <= 0):
 		return false
 	if (state[u] != AD.St.IDLE and state[u] != AD.St.MOVE) or ships.riding.has(u):
 		return false
 	return absi(Defs.wrap_dx(x[u] >> 8, x[c] >> 8)) <= r and absi((y[u] >> 8) - (y[c] >> 8)) <= r
+
+## navy-n14: places row u takes aboard a landing craft: a foot soldier 1, a wheeled or tracked vehicle its unit's
+## "board" count (armored car / APC 4, light tank 6), 0 = cannot board (heavy tank, SP gun: too big; ships, planes).
+func places(u: int) -> int:
+	var m := mover[u]
+	if m == AD.Mover.FOOT:
+		return 1
+	if m == AD.Mover.WHEELED or m == AD.Mover.TRACKED:
+		return int(AD.UNITS[kind[u]].get("board", 0))
+	return 0
+
+## navy-n14: the places carrier c's riders hold (foot only: == the rider count).
+func held_places(c: int) -> int:
+	var t := 0
+	for v in ships.cargo.get(c, PackedInt32Array()):
+		t += places(v)
+	return t
+
+## navy-n14 (command ship_board, the Load troops button): squad `sq`'s landing craft (ascending id) take aboard the
+## own squads standing within Ships.BOARD_R of one of them, whole squads only (every live member idle or moving, on
+## foot or a vehicle with "board" places), ascending squad id, while each fits a craft's free places. Returns ""
+## when anyone boarded, else the refusal.
+const E_BOARD_NO_LC := "only a landing craft takes troops aboard"
+const E_BOARD_NONE := "no idle troops of yours within %d tiles of the landing craft (whole squads board; heavy tanks and SP guns are too big)"
+const E_BOARD_FULL := "the landing craft is full (%d of %d places taken)"
+func board_squads(sq: int) -> String:
+	if sq < 0 or not squads.is_live(sq):
+		return "no such squad"
+	var crafts: Array = Array(squads.members[sq])
+	crafts.sort()
+	var any_lc := false
+	var near := false
+	var got := 0
+	var held_t := 0
+	var cap_t := 0
+	for c in crafts:
+		if not is_live(c) or state[c] == AD.St.DOWNED or (flags[c] & AD.F_LANDING) == 0:
+			continue
+		any_lc = true
+		var cap: int = int(AD.UNITS[kind[c]].get("carry", 0))
+		var free: int = cap - held_places(c)
+		for s in squads.n:
+			if free <= 0:
+				break
+			if s == sq or not squads.is_live(s) or squads.faction[s] != faction[c]:
+				continue
+			var need := 0
+			var whole := true
+			for v in squads.members[s]:
+				if state[v] == AD.St.DOWNED or state[v] == AD.St.FREE:
+					continue
+				if not boardable(c, v, Ships.BOARD_R):
+					whole = false
+					break
+				need += places(v)
+			if not whole or need <= 0:
+				continue
+			near = true
+			if need <= free:
+				var k := board(c, s)
+				got += k
+				free = cap - held_places(c)
+		held_t += held_places(c)
+		cap_t += cap
+	if not any_lc:
+		return E_BOARD_NO_LC
+	if got > 0:
+		return ""
+	return E_BOARD_FULL % [held_t, cap_t] if near else E_BOARD_NONE % Ships.BOARD_R
 
 ## navy-n10 j: carrier c's riders follow it to its tile (off the map: no hash cell, no occupancy). A landing craft
 ## calls it on every tile it sails, a carrying plane (air.gd _fly) on every tile it flies.

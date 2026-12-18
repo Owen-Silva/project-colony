@@ -2,7 +2,7 @@ extends RefCounted
 ## Navy/air N1 (navy-air-plan 2.1): definitions only. The SHIP and PLANE classes, the counter table widened to
 ## 14 x 14 with every old land cell unchanged, the seven appended unit rows (ids 38-44), their flags and movers, the
 ## seven appended arms ids (hull, gun, engine, airframe parts; 28-34), and the three navy/air tech nodes. Nothing
-## here is recruitable yet (N5), no node is part of unlock_all, and a save only names a node once it is researched.
+## here is recruitable yet (N5), every node is part of unlock_all(true) (navy-n14), and a save only names a node once it is researched.
 
 const AD = preload("res://sim/army/army_defs.gd")
 const Combat = preload("res://sim/army/combat.gd")
@@ -153,14 +153,16 @@ func test_navy_defs_tech_nodes(t) -> void:
 		t.check(not tc.available(id) and not tc.unlocked(id), "%s locked on a fresh tree" % id)
 	t.check(tc.node("naval_yards").req.has("boatbuilding") and tc.node("shipbuilding_heavy").req.has("seafaring")
 		and tc.node("radar_aa").req.has("aviation"), "gated behind the dock, harbour and airport nodes")
-	# not part of "all": hashes, sandbox and fixtures stay as they were
+	# navy-n14: part of "all" (the sandbox and /unlock_tech all open warships and warplanes too)
 	var all = Tech.new()
 	all.unlock_all(true)
 	var txt := JSON.stringify(all.to_dict())
 	for id: String in ids:
-		t.check(not all.unlocked(id) and not txt.contains(id), "%s not in unlock_all(true) nor its save" % id)
-	t.check(not all.rule_unlocked("naval_yards") and not all.rule_unlocked("destroyer") and not all.rule_unlocked("air_combat"),
-		"navy rules off after unlock_all")
+		t.check(all.unlocked(id) and txt.contains(id), "%s in unlock_all(true) and its save" % id)
+	t.check(all.rule_unlocked("naval_yards") and all.rule_unlocked("destroyer") and all.rule_unlocked("air_combat"),
+		"navy rules on after unlock_all")
+	for id: String in ids:   # back to the rest of the modern tree: research one by hand below
+		all.done.erase(id)
 	# researching one: listed in the save, round-trips, sets era 2
 	var era_before: int = all.era()
 	for r: String in tc.node("naval_yards").req:

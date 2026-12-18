@@ -8,7 +8,7 @@ extends RefCounted
 const AD = preload("res://sim/army/army_defs.gd")
 
 const TYPES := ["army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base",
-	"air_order"]       # navy-n5 appended the last four (PROTO 7; never reorder)
+	"air_order", "ship_board"]       # navy-n5 appended four (PROTO 7), navy-n14 "ship_board" (still PROTO 7; never reorder)
 const ORDER_OPS := ["idle", "move", "engage", "hold", "attack", "retreat", "stop", "patrol", "guard", "fire_area", "scout",
 		"blockade"]     # map-command lane: scout / blockade appended (OrdersArmy.Kind SCOUT / BLOCKADE)
 # army_order also takes "q" (bool: shift-queue) and "arg" (int: guard radius tiles / hold ticks); Army.apply_command
@@ -40,7 +40,11 @@ const T_SHIP_ORDER := "ship_order"
 const T_UNLOAD_AT := "unload_at"
 const T_RETURN_TO_BASE := "return_to_base"
 const T_AIR_ORDER := "air_order"        # navy-n3: {sq, op, x, y}: a plane squad's mission (sim/army/air.gd)
-const NAVY_TYPES := [T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER]
+## navy-n14: {sq}: squad `sq`'s landing craft take aboard own idle or moving squads within Ships.BOARD_R, whole squads,
+## ascending id, while they fit (Army.board_squads; a vehicle takes its "board" places). Named "ship_board": "board"
+## is the v0.2.3 transport command (passengers at a port).
+const T_SHIP_BOARD := "ship_board"
+const NAVY_TYPES := [T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER, T_SHIP_BOARD]
 const PTS_MAX := 1024                   # == WaterRoute.MAX_PTS
 const AIR_OPS := ["go", "strike", "scout", "home", "base", "patrol"]   # navy-n3: == air.gd OPS keys ("home" needs no point)
 const E_AIR_OP := "unknown air order"
@@ -57,6 +61,10 @@ static func ship_order(t: int, sq: int, pts: Array) -> Dictionary:
 ## the first landing craft to the beach's open-water side nearest it (Army.unload_at).
 static func unload_at(t: int, sq: int, x: int, y: int, pts: Array = []) -> Dictionary:
 	return {"type": T_UNLOAD_AT, "tick": t, "sq": sq, "x": x, "y": y, "pts": pts_json(pts)}
+
+## navy-n14: squad `sq`'s landing craft load the own troops standing within Ships.BOARD_R (whole squads, ascending id).
+static func ship_board(t: int, sq: int) -> Dictionary:
+	return {"type": T_SHIP_BOARD, "tick": t, "sq": sq}
 
 ## Squad `sq`'s ships sail back to the nearest own finished dock or harbour (home or outpost claim) and refuel there.
 ## `pts` = the route (it must end on that port's launch water, Army.navy_base); [] = one straight leg.
@@ -106,6 +114,8 @@ static func _validate_navy(cmd: Dictionary, ty: String) -> String:
 				or int(cmd.y) >= Defs.WORLD_H):
 			return E_AIR_POINT
 		return ""
+	if ty == T_SHIP_BOARD:
+		return ""
 	var raw = cmd.get("pts", [])
 	if typeof(raw) != TYPE_ARRAY:
 		return E_ROUTE
@@ -115,6 +125,14 @@ static func _validate_navy(cmd: Dictionary, ty: String) -> String:
 	if ty == T_UNLOAD_AT and (not _num(cmd.get("x")) or not _num(cmd.get("y"))):
 		return "no beach given"
 	return ""
+
+## navy-n14: an army_spawn of a plane kind (Mover.FLY): Army parks it at an own airport berth (the port registry:
+## Sim binds army.sim around it) or refuses it.
+static func spawns_plane(cmd: Dictionary) -> bool:
+	if String(cmd.get("type", "")) != "army_spawn":
+		return false
+	var ki := AD.kind_index(String(cmd.get("kind", "")))
+	return ki >= 0 and int(AD.UNITS[ki].get("mover", 0)) == AD.Mover.FLY
 
 ## "" if the command is well formed, else the reason (shown as a refusal message).
 static func validate(cmd: Dictionary) -> String:
@@ -152,7 +170,7 @@ static func validate(cmd: Dictionary) -> String:
 			var f := int(cmd.get("faction", -1))
 			if f < 0 or f >= AD.FACTION_MAX:
 				return "bad faction"
-		T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER:
+		T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER, T_SHIP_BOARD:
 			return _validate_navy(cmd, ty)
 		_:
 			return "not an army command"

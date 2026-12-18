@@ -2,6 +2,8 @@ extends RefCounted
 ## lane updater: game/updater.gd pure helpers (version compare, release JSON, sha256, relaunch args) and that a source
 ## run never checks (no template feature, no --update-url), lane mac: asset choice per OS, the macOS bundle paths and the
 ## manual-download decision. The end-to-end swaps are tools/cloud_updater_e2e_win.sh and tools/cloud_updater_e2e_mac.sh.
+## lane updater-dl: the slow-link download (stall watchdog, retry waits, Range resume, plain-words failures, the card's
+## texts). The slow-link release gate (a throttled server, a dropped connection) is tools/cloud_updater_slow.sh.
 
 const Updater = preload("res://game/updater.gd")
 const UpdaterUI = preload("res://game/updater_ui.gd")
@@ -162,6 +164,53 @@ func scene_test_updater_ui_states(t) -> void:
 	u.error_text = "Download failed (http 404)"
 	u.changed.emit()
 	t.check(ui._label.text.contains("http 404") and ui._btn_retry.visible and ui._btn_page.visible, "failed: retry + download page")
+	u.state = Updater.State.DOWNLOADING
+	u.total_bytes = 132360808
+	u.downloaded_bytes = 47185920
+	u.progress = 0.356
+	u.speed_bps = 604344.0
+	u.changed.emit()
+	t.check(ui._label.text.contains("35%") and ui._label.text.contains("45.0 of 126.2 MB") and ui._label.text.contains("590 KB/s"),
+		"downloading with size + speed: %s" % ui._label.text)
+	t.check(view.encloses(ui.panel.get_global_rect()), "downloading card inside the view: %s" % ui.panel.get_global_rect())
+	u.retry_note = "the download stalled (no data for 45 s)"
+	u.retry_in = 3.2
+	u.changed.emit()
+	t.check(ui._label.text.contains("stalled") and ui._label.text.contains("Trying again in 4 s") and ui._bar.visible,
+		"retry wait: %s" % ui._label.text)
+	u.retry_in = -1.0
+	u.retry_note = ""
+	u.state = Updater.State.FAILED
+	u.error_text = Updater.GAVE_UP_TEXT % Updater.plain_reason(-1, 0, "stalled")
+	u.changed.emit()
+	# in a world the wide card wraps by width and flows its sentences (no hard break after "connection")
+	t.check(ui._label.text.begins_with("The download stopped: the connection was too slow or dropped")
+		and ui._label.text.contains("download page") and not ui._label.text.contains("Update failed: The")
+		and not ui._label.text.contains("network error"), "gave up: plain words: %s" % ui._label.text.c_escape())
+	t.check(ui._btn_retry.visible and ui._btn_page.visible and ui._btn_retry.text == "Retry"
+		and ui._btn_page.text == "Open download page", "gave up: Retry + Open download page shown")
+	t.check(view.encloses(ui.panel.get_global_rect()), "failed card inside the view: %s" % ui.panel.get_global_rect())
+	# the longest reason, in a world, at both sizes: the card stays left of the health bar (~0.34 of the width)
+	u.error_text = Updater.GAVE_UP_TEXT % "the download server had a problem (http 503)"
+	u.changed.emit()
+	for sz in [Vector2i(1920, 1080), Vector2i(1280, 720)]:
+		sv.size = sz
+		ui._layout()
+		view = ui.get_viewport().get_visible_rect()
+		r = ui.panel.get_global_rect()
+		t.check(view.encloses(r) and r.end.x <= view.size.x * 0.32 and ui._label.autowrap_mode != TextServer.AUTOWRAP_OFF,
+			"%s: failed card wraps and stays left of the health bar: %s" % [sz, r])
+		t.check(ui._label.text.contains("the connection was too slow or dropped (the download server")
+			and ui._label.text.contains(").\nRetry goes on where it stopped, or get"),
+			"%s: wrapped card flows its sentences (no one-word lines): %s" % [sz, ui._label.text.c_escape()])
+	ui._title_mode = true
+	ui._refresh()
+	t.check(ui._label.autowrap_mode == TextServer.AUTOWRAP_OFF and ui._label.text.contains("connection\nwas too slow"),
+		"title card: no wrap, its short lines kept (bottom-right, nothing under it)")
+	t.check(UpdaterUI.flow_text("Downloading 0.2.5  40%\n52 of 131 MB  300 KB/s") == "Downloading 0.2.5  40%\n52 of 131 MB  300 KB/s"
+		and UpdaterUI.flow_text("Paused: stalled.\nTrying again") == "Paused: stalled.\nTrying again"
+		and UpdaterUI.flow_text("to your Applications\nfolder and\n(x)") == "to your Applications folder and (x)",
+		"flow_text joins only mid-sentence breaks")
 	sv.free()
 	u.free()
 
@@ -277,3 +326,193 @@ func test_updater_tls_bundle(t) -> void:
 	t.check(TLSOptions.client(cert) != null, "TLSOptions.client(bundle) builds")
 	var src := FileAccess.get_file_as_string("res://game/updater.gd")
 	t.check(not src.contains("client_unsafe"), "updater never bypasses TLS verification")
+
+func test_updater_stall_verdict(t) -> void:
+	t.check(Updater.stall_verdict(5.0, 5.0, 0) == "", "no byte yet, 5 s: wait")
+	t.check(Updater.stall_verdict(Updater.FIRST_BYTE_S, 0.0, 0) == "no_reply", "no byte for FIRST_BYTE_S: no_reply")
+	t.check(Updater.stall_verdict(600.0, 10.0, 1) == "", "bytes flowing on a long download: never cut (no total cap)")
+	t.check(Updater.stall_verdict(600.0, Updater.STALL_S - 0.1, 5000) == "", "just under STALL_S: wait")
+	t.check(Updater.stall_verdict(600.0, Updater.STALL_S, 5000) == "stalled", "no growth for STALL_S: stalled")
+	t.check(Updater.FIRST_BYTE_S < 60.0 and Updater.STALL_S < 60.0 and Updater.MAX_TRIES >= 3, "limits sane")
+
+func test_updater_retry_rules(t) -> void:
+	t.check(Updater.retry_wait_s(0) == 2.0 and Updater.retry_wait_s(1) == 4.0, "short first waits")
+	t.check(Updater.retry_wait_s(99) == 15.0 and Updater.retry_wait_s(-3) == 2.0, "clamped")
+	var total := 0.0
+	for i in Updater.MAX_TRIES:
+		total += Updater.retry_wait_s(i)
+	t.check(total <= 90.0, "all waits before giving up <= 90 s (got %.0f)" % total)
+	t.check(Updater.retryable(HTTPRequest.RESULT_TIMEOUT, 0), "timeout (old 'network error 13') -> retry")
+	t.check(Updater.retryable(HTTPRequest.RESULT_CONNECTION_ERROR, 0) and Updater.retryable(HTTPRequest.RESULT_CANT_CONNECT, 0)
+		and Updater.retryable(HTTPRequest.RESULT_NO_RESPONSE, 0) and Updater.retryable(HTTPRequest.RESULT_CHUNKED_BODY_SIZE_MISMATCH, 0),
+		"dropped / no reply / short body -> retry")
+	t.check(Updater.retryable(HTTPRequest.RESULT_SUCCESS, 503) and Updater.retryable(HTTPRequest.RESULT_SUCCESS, 429)
+		and Updater.retryable(HTTPRequest.RESULT_SUCCESS, 408), "5xx / 429 / 408 -> retry")
+	t.check(not Updater.retryable(HTTPRequest.RESULT_SUCCESS, 404) and not Updater.retryable(HTTPRequest.RESULT_SUCCESS, 403),
+		"404 / 403 -> no retry")
+	t.check(not Updater.retryable(HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR, 0)
+		and not Updater.retryable(HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN, 0), "disk errors -> no retry")
+
+func test_updater_check_retry(t) -> void:
+	var timeout := HTTPRequest.RESULT_TIMEOUT
+	t.check(Updater.check_wait_s(timeout, 0, 1) == 60.0 and Updater.check_wait_s(timeout, 0, 2) == 120.0
+		and Updater.check_wait_s(timeout, 0, 3) == 300.0 and Updater.check_wait_s(timeout, 0, 99) == 600.0,
+		"no answer: 1, 2, 5, then 10 min (not the full 30)")
+	t.check(Updater.check_wait_s(HTTPRequest.RESULT_CANT_CONNECT, 0, 1) == 60.0
+		and Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 502, 1) == 60.0, "can't connect / 5xx: soon")
+	t.check(Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 403, 1) == Updater.CHECK_INTERVAL_S
+		and Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 429, 3) == Updater.CHECK_INTERVAL_S
+		and Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 404, 1) == Updater.CHECK_INTERVAL_S,
+		"a rate limit / 404 keeps the 30 min interval")
+	var u := Updater.new()
+	u._check_t = 0.0
+	u._handle_check(timeout, 0, PackedByteArray())
+	t.check(u._check_fails == 1 and is_equal_approx(Updater.CHECK_INTERVAL_S - u._check_t, 60.0),
+		"a timed-out check is tried again in 60 s (fails %d, t %.0f)" % [u._check_fails, u._check_t])
+	u._check_t = 0.0
+	u._handle_check(timeout, 0, PackedByteArray())
+	t.check(u._check_fails == 2 and is_equal_approx(Updater.CHECK_INTERVAL_S - u._check_t, 120.0), "second in a row: 120 s")
+	u._check_t = 0.0
+	u._handle_check(HTTPRequest.RESULT_SUCCESS, 200, "{}".to_utf8_buffer())
+	t.check(u._check_fails == 0 and u._check_t == 0.0, "an answer resets the count and keeps the 30 min interval")
+	u.free()
+
+func test_updater_plain_reasons(t) -> void:
+	var seen := {}
+	for r in range(0, 14):
+		for c in [0, 200, 404, 503]:
+			var w := Updater.plain_reason(r, c)
+			seen[w] = true
+			t.check(w != "" and not w.contains("network error") and not w.contains("error %d" % r) and not w.contains("result"),
+				"result %d code %d in words: '%s'" % [r, c, w])
+	t.check(seen.size() >= 6, "distinct reasons (%d)" % seen.size())
+	t.check(Updater.plain_reason(HTTPRequest.RESULT_TIMEOUT, 0) == "the server took too long", "13 = took too long")
+	t.check(Updater.plain_reason(-1, 0, "stalled").contains("stalled") and Updater.plain_reason(-1, 0, "no_reply").contains("did not answer"),
+		"watchdog verdicts")
+	t.check(Updater.plain_reason(HTTPRequest.RESULT_SUCCESS, 404).contains("http 404"), "404 keeps its http code")
+	var gave := Updater.GAVE_UP_TEXT % Updater.plain_reason(HTTPRequest.RESULT_TIMEOUT, 0)
+	t.check(gave.begins_with("The download stopped: the connection\nwas too slow or dropped") and gave.contains("download page")
+		and not gave.contains("network error"), "gave-up text: " + gave.replace("\n", " | "))
+
+## The release JSON's asset sizes reach the card (so it shows "of N MB" before the first piece is in).
+func test_updater_asset_sizes(t) -> void:
+	var j := JSON.stringify({"tag_name": "v0.2.5", "assets": [
+		{"name": "ProjectColony.exe", "size": 132360808, "browser_download_url": "https://x/ProjectColony.exe"},
+		{"name": "ProjectColony.exe.sha256", "browser_download_url": "https://x/ProjectColony.exe.sha256"},
+		{"name": "ProjectColony-macos.zip", "size": 90000000, "browser_download_url": "https://x/m.zip"}]})
+	var r: Dictionary = Updater.parse_release(j)
+	t.check(Updater.asset_size(r, "windows") == 132360808, "windows size: %d" % Updater.asset_size(r, "windows"))
+	t.check(Updater.json_size({"size": "12"}) == -1 and Updater.json_size({}) == -1 and Updater.json_size({"size": 0}) == -1,
+		"a size that is not a number > 0 is unknown")
+	var bare: Dictionary = Updater.parse_release(JSON.stringify({"tag_name": "v0.3.0", "assets": "x"}))
+	t.check(Updater.asset_size(bare, "windows") == -1 and Updater.asset_size(bare, "macos") == -1, "no sizes: -1")
+
+## The piece loop as Godot really behaves: a request that breaks mid-body leaves NO file (HTTPRequest deletes its
+## download_file), so only whole pieces count. Before this, a drop or a stall threw away everything (lane updater-dl:
+## the cloud run 50236339849 re-sent both broken files from byte 0).
+func scene_test_updater_pieces_survive_a_drop(t) -> void:
+	var u = Updater.new()
+	t.root.add_child(u)                  # from source: inactive, no network of its own
+	u._http_exe = u._new_http(true)
+	u._http_sha = u._new_http()
+	var h: HTTPRequest = u._http_exe
+	var dir := "user://test_updater_pieces"
+	DirAccess.make_dir_recursive_absolute(dir)
+	u._tmp_path = dir + "/ProjectColony.exe.download.tmp"
+	u._bin_url = "http://127.0.0.1:9/ProjectColony.exe"    # never answers; every reply below is handed in by hand
+	u._part_url = ""
+	u.total_bytes = -1
+	u._seg = 8
+	u.state = Updater.State.DOWNLOADING
+	u._start_bin()
+	t.check(u._tls_req[h]["extra"] == PackedStringArray(["Range: bytes=0-7"]), "first piece asked: %s" % [u._tls_req[h]["extra"]])
+	h.cancel_request()
+	var f := FileAccess.open(u._tmp_path, FileAccess.WRITE)
+	f.store_buffer("01234567".to_utf8_buffer())
+	f.close()
+	u._att_body = 8
+	u._on_exe_done(HTTPRequest.RESULT_SUCCESS, 206, PackedStringArray(["Content-Range: bytes 0-7/20"]), PackedByteArray())
+	t.check(u._have == 8 and u.total_bytes == 20 and u.tries == 0 and u.retry_in < 0.0, "piece 1 kept, size from Content-Range")
+	t.check(u._tls_req[h]["extra"] == PackedStringArray(["Range: bytes=8-15"]), "next piece asked at once: %s" % [u._tls_req[h]["extra"]])
+	h.cancel_request()                   # the link drops mid-piece: Godot deletes the piece file, nothing to append
+	u._on_exe_done(HTTPRequest.RESULT_CONNECTION_ERROR, 206, PackedStringArray(["Content-Range: bytes 8-15/20"]), PackedByteArray())
+	t.check(u._have == 8 and Updater.file_len(u._tmp_path) == 8, "the drop keeps the whole piece before it: %d" % u._have)
+	t.check(u.tries == 1 and u.retry_in > 0.0 and u.state == Updater.State.DOWNLOADING, "a wait, then a retry")
+	t.check(u._seg == Updater.SEG_MIN, "a piece that broke: the next is smaller (%d)" % u._seg)
+	u._retry_now()
+	t.check(u._tls_req[h]["extra"] == PackedStringArray(["Range: bytes=8-19"]), "retry resumes at byte 8: %s" % [u._tls_req[h]["extra"]])
+	h.cancel_request()
+	f = FileAccess.open(Updater.seg_path(u._tmp_path), FileAccess.WRITE)
+	f.store_buffer("89abcdefghij".to_utf8_buffer())
+	f.close()
+	u._att_body = 12
+	t.check(u._bank(206, 8) and u._have == 20, "last piece appended")
+	t.check(FileAccess.get_file_as_string(u._tmp_path) == "0123456789abcdefghij", "the file is whole, in order")
+	t.check(not FileAccess.file_exists(Updater.seg_path(u._tmp_path)), "piece file cleaned up")
+	u._att_active = false
+	h.cancel_request()
+	DirAccess.remove_absolute(u._tmp_path)
+	DirAccess.remove_absolute(dir)
+	t.root.remove_child(u)
+	u.free()
+
+func test_updater_range_resume(t) -> void:
+	t.check(Updater.range_header(0) == "Range: bytes=0-" and Updater.range_header(36000000) == "Range: bytes=36000000-", "Range header")
+	t.check(Updater.range_header(0, 8388607) == "Range: bytes=0-8388607", "Range header for one piece")
+	t.check(Updater.seg_end(0, 8, 20) == 7 and Updater.seg_end(16, 8, 20) == 19 and Updater.seg_end(8, 8, -1) == 15,
+		"piece ends: a whole piece, the short last one, size unknown")
+	t.check(Updater.SEG_BYTES >= Updater.SEG_MIN and Updater.SEG_MIN > 0, "piece sizes")
+	t.check(Updater.content_range(PackedStringArray(["Content-Length: 5", "Content-Range: bytes 100-199/200"])) == [100, 200], "parsed")
+	t.check(Updater.content_range(PackedStringArray(["content-range: bytes 7-9/*"])) == [7, -1], "unknown total")
+	t.check(Updater.content_range(PackedStringArray(["Content-Range: bytes */200"])) == [-1, 200], "416 form")
+	t.check(Updater.content_range(PackedStringArray(["Content-Length: 5"])) == [-1, -1], "missing")
+	t.check(Updater.resume_action(0, 1000, 200, -1, 1000) == "replace", "fresh start writes the file")
+	t.check(Updater.resume_action(400, 1000, 206, 400, 600) == "append", "206 at have: append")
+	t.check(Updater.resume_action(400, 1000, 206, 300, 700) == "drop", "206 elsewhere: drop")
+	t.check(Updater.resume_action(400, 1000, 200, -1, 1000) == "replace", "Range ignored (200): replace")
+	t.check(Updater.resume_action(400, 1000, 500, -1, 10) == "drop", "error body: drop")
+	t.check(Updater.resume_action(400, 1000, 0, -1, 600) == "append", "stalled 206 (body = total - have): append")
+	t.check(Updater.resume_action(400, 1000, 0, -1, 1000) == "replace", "stalled 200 (body = total): replace")
+	t.check(Updater.resume_action(400, -1, 0, -1, 600) == "drop", "stalled, size unknown: drop")
+	var dir := "user://test_updater_dl"
+	DirAccess.make_dir_recursive_absolute(dir)
+	var tmp := dir + "/ProjectColony.exe.download"
+	var seg := Updater.seg_path(tmp)
+	t.check(seg == tmp + ".part" and seg != tmp, "segment file next to the download")
+	var a := FileAccess.open(tmp, FileAccess.WRITE)
+	a.store_buffer("hello ".to_utf8_buffer())
+	a.close()
+	var b := FileAccess.open(seg, FileAccess.WRITE)
+	b.store_buffer("world".to_utf8_buffer())
+	b.close()
+	t.check(Updater.file_len(tmp) == 6 and Updater.file_len(dir + "/missing") == 0, "file_len")
+	t.check(Updater.append_file(tmp, seg) == 5, "append_file returns the bytes added")
+	t.check(FileAccess.get_file_as_string(tmp) == "hello world", "appended in order")
+	t.check(Updater.append_file(tmp, dir + "/missing") == -1, "missing source: -1")
+	DirAccess.remove_absolute(tmp)
+	DirAccess.remove_absolute(seg)
+	DirAccess.remove_absolute(dir)
+
+func test_updater_card_texts(t) -> void:
+	var d := UpdaterUI.download_text("v0.2.5", 0.5, 66180404, 132360808, 300.0 * 1024.0, "", -1.0)
+	t.check(d.contains("50%") and d.contains("63.1 of 126.2 MB") and d.contains("300 KB/s"), "slow link in KB/s: " + d)
+	d = UpdaterUI.download_text("v0.2.5", -1.0, 3145728, -1, 0.0, "", -1.0)
+	t.check(d.contains("3.0 MB") and not d.contains("of") and not d.contains("%"), "size unknown: " + d)
+	d = UpdaterUI.download_text("v0.2.5", 0.3, 3145728, 10485760, 0.0, "the connection dropped", 7.4)
+	t.check(d.contains("the connection dropped") and d.contains("Trying again in 8 s") and d.contains("keeps the 3.0 MB"), "waiting: " + d)
+	d = UpdaterUI.download_text("v0.2.5", 0.3, 3145728, 10485760, 0.0, "the connection dropped", -1.0)
+	t.check(d.contains("reconnecting"), "reconnecting: " + d)
+	t.check(UpdaterUI.failed_text("The download failed:\nthe file is not on the server (http 404)", 0).ends_with(
+		"Retry, or get the game from the download page."), "hard failure: no 'Update failed: The'")
+	t.check(UpdaterUI.failed_text("Could not unpack the download", 5242880).contains("Retry goes on from 5.0 MB"), "keeps bytes")
+	# A narrow card: every failed line fits 40 characters (the 1080p HUD shot had a 70-character line covering the health bar).
+	var longest := 0
+	for r in [HTTPRequest.RESULT_SUCCESS, HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR,
+			HTTPRequest.RESULT_TIMEOUT, HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR, HTTPRequest.RESULT_CONNECTION_ERROR]:
+		for txt in [Updater.GAVE_UP_TEXT % Updater.plain_reason(r, 503), UpdaterUI.failed_text("The download failed:\n" + Updater.plain_reason(r, 503), 5242880)]:
+			for line in String(txt).split("\n"):
+				longest = maxi(longest, line.length())
+	for v in ["stalled", "no_reply"]:
+		for line in String(Updater.GAVE_UP_TEXT % Updater.plain_reason(-1, 0, v)).split("\n"):
+			longest = maxi(longest, line.length())
+	t.check(longest <= 47, "failed card lines <= 47 characters (longest %d)" % longest)

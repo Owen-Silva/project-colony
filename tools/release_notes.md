@@ -1,39 +1,23 @@
-**New in v0.2.3: bridges, boats and outposts**
+**New in v0.2.5: updates that finish on a slow connection**
 
-**Bridges**
-- **Cross the water:** pick a bridge in the Build panel (**Transport** group) and drag from one bank to the other. A **Wooden footbridge** spans up to 10 tiles of water for people and hand carts. A **Stone bridge** (research **Roads**) spans 18 and carries carts, wagons and guns. A **Steel road bridge** (research **Steelmaking**) spans 30 and carries trucks and tanks too.
-- Click a finished bridge to upgrade it in place; the old one stays open while the new one is built. With PvP on, enemy soldiers can break a bridge, and anyone on it steps off to the nearer bank.
+**Get v0.2.5 by hand once**
+- **Anyone on v0.2.4 or older: download v0.2.5 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). The **Update** button in those versions gave up after 60 seconds, so on a slower connection it could never finish. From v0.2.5 on, the game updates itself.
+- **Your saves carry over.** Everyone needs v0.2.5 to play together: v0.2.4 and v0.2.5 can't join each other's worlds.
 
-**Boats and planes**
-- **Docks, harbours and airports:** research **Boatbuilding**, **Seafaring** and **Aviation**. A dock goes on a shore, a harbour needs open water and an airport needs a long flat runway.
-- **Lines:** join two of your ports with a line and its vessels carry goods back and forth on their own: river barges between docks, cargo ships across the open sea between harbours, and cargo planes for light goods between airports. Planes burn fuel at every takeoff.
-- **Ride along:** walk your hero to one of your ports and board a boat or plane of your lines that is going where you want.
-- With a harbour, new settlers arrive by ship. In multiplayer, letters and gifts can go by barge, ship or plane: faster than a courier, and with bigger gifts.
+**Updates that finish**
+- **No more giving up after 60 seconds:** the update now comes in pieces of up to 8 MB. When the connection drops or stalls (no new data for 45 seconds), it keeps what already arrived and tries again by itself after a short wait. It only stops after 6 tries in a row that bring nothing new.
+- **Retry goes on where it stopped:** if it does stop, the **Retry** button carries on from what it already has instead of starting over.
+- The update card shows how far along it is (for example "45.1 of 126.2 MB") and the speed, and while it waits to try again it says so and how many MB it keeps.
+- **A damaged download is never installed:** the whole file is still checked (checksum) before it is installed. If it doesn't match, it is thrown away and the game you have stays as it is. An error page from the download server is never saved as part of the game file.
+- The failed message is short, in plain words, and wraps cleanly in a few lines instead of covering the health bar.
+- If the check for a new version gets no answer, the game tries again in 1, 2, 5, then 10 minutes instead of waiting 30, so it still finds the update that session.
 
-**Outposts**
-- **Claim land away from home:** once you have **Boatbuilding**, an **Outpost** (40 logs, 20 stone) claims a circle of land round it. You can have 3, and one more for each later era. Your borders are drawn round your land, and other players' land shows where you have explored.
-- Gatherers working on an outpost's land fill its store, and porters carry the goods home. A dock, harbour or airport there ships straight from the outpost's store.
-- **Island outposts:** with a dock at home and a water route, your colonists sail out to an island outpost in small crew boats, and back.
-
-**Freight (citizens worlds, after the town charter)**
-- Barges, cargo ships and cargo planes need crews who are paid a daily wage, and boats burn fuel too.
-- When goods keep waiting at a busy port, a family founds a shipping company or an airline there.
-- The new **Freight** tab (**G**) shows the freight price, every carrier and every line. Set a price cap (or leave it to the Transport minister), let the treasury cover your lines' losses, buy out a company, or sell a town line to a family.
-
-**Family storage (citizens worlds with Wage jobs on, before the town charter)**
-- Families build their own Storage when their goods run out of room, and rent spare room to other families, paid in goods. A public Storage or Warehouse can **Rent out spare space** too.
-
-**Multiplayer**
-- **Joining no longer freezes the game:** a new player's landing site is found a little at a time while everyone keeps playing, and the joiner sees "Finding a place to land...". The search is much faster as well, and a new player never lands on someone's outpost land.
-- A version mismatch now says who needs to update.
-- **Everyone needs to update:** v0.2.2 and v0.2.3 can't join each other's worlds. Press the **Update** button in the game to get v0.2.3. Your saves carry over.
-
-**Looks and interface**
-- New art for docks, harbours, airports, barges, ships and planes; modern industry that lights up at night; a modern look for homes, schools, universities and clinics in the modern era; cleaner modern defences; and your own spike traps and landmines are drawn (only you see your mines). Outposts look different in each era.
-- Small windows: the top bar, the economy screen, the Names page, the STORAGE FULL banner and the Build list now fit narrow windows.
-- Holding attack on a creature now chases it when it runs.
+**Joining a friend**
+- If your game is too old to update itself (v0.2.4 or older) and you join a friend on v0.2.5, the game tells you: "Version mismatch: download 0.2.5 once from github.com/Owen-Silva/project-colony/releases/latest (your 0.2.4 can't update itself)."
 
 **Earlier**
+- v0.2.4: one way to place buildings everywhere, outposts that unlock with Logistics, Add crew that takes anyone idle, survivable Chill nights, public builds that buy their own materials, a balanced tax start at the charter, and a frozen friend dropped after 10 seconds in multiplayer.
+- v0.2.3: bridges, docks, harbours and airports with boat and plane lines, outposts on land away from home, freight companies (citizens worlds) and family storage.
 - v0.2.2: your Storage can always be rebuilt, even after it burned down with the crate full and no logs left.
 - v0.2.1: the modern army (16 research topics from gunpowder to heavy armour, new soldiers, vehicles and modern defences, an arms market), borrowing, officials and state companies, smoother multiplayer and skipping the night together.
 - v0.2.0: the army (Barracks, squads, defences, bandit raids, PvP on multiplayer worlds), goal cards, letters, worlds of 8 to 14 biomes with oceans, swimming and fog.
@@ -45,7 +29,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.3, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.2.5, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -57,11 +41,11 @@
 2. Move **Project Colony.app** to your **Applications** folder (in-game updates only work from there), then double-click it.
 3. The first time, macOS says it can't verify the app (the game isn't checked by Apple). Click **Done**, then open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** (and enter your Mac password). After that it opens normally.
 
-**Updates:** when you're online the game checks this page for a newer version and shows an **Update** button. It installs the new version and keeps your saves. Players on v0.1.0 to v0.2.2 get this version through that button.
+**Updates:** when you're online the game checks this page for a newer version and shows an **Update** button. It installs the new version and keeps your saves. Players on v0.2.4 or older download this version once by hand from this page; after that, the game updates itself.
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.3-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.3-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.5-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.5-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 

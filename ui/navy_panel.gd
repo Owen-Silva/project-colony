@@ -12,6 +12,12 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const W_ART := 150
+## navy-n14: the Load troops button reads "Load" (pairs with Unload) so "Aboard: N of M" fits beside it in 150 art px.
+const LOAD_LABEL := "Load"
+## navy-n14: the Aboard text last drawn beside Load troops, and where it ends (QA reads both).
+var aboard_drawn := ""
+var aboard_end_x := 0.0
+const EVT := "Can't order that: "     # the sim's refusal line (sim.gd), as game/navy_route_view.gd reads it
 const PAD := 4
 const HEAD := 15
 const ROW := 12
@@ -57,8 +63,21 @@ func refresh() -> void:
 	var army = nav.ov._army()
 	title = "NAVY  " + SquadChips.kind_name(army, sq)
 	rows = nav.ship_rows(sq)
+	if nav.mode != "":
+		drop_stale(nav.ov.main, EVT + nav.why + "." if nav.why != "" else "")
 	_layout()
 	queue_redraw()
+
+## navy-n9 step 5: an armed order has a newer route result than the last refusal toast (navyqa navy_05_unload_beach:
+## "Route blocked" from the step before stayed up while the panel said "Route clear"): an order refusal toast that is
+## not the one the panel shows now is dropped. Other toasts (news, saves) are left alone.
+static func drop_stale(main, cur: String) -> void:
+	var h = main.get("hud") if main is Object else null
+	if h == null or not (h is Object) or not h.has_method("toast_text"):
+		return
+	var tt: String = h.toast_text()
+	if tt.begins_with(EVT) and tt != cur:
+		h.drop_toast(tt)
 
 ## The status line: [text, colour].
 func status() -> Array:
@@ -93,6 +112,10 @@ func _layout() -> void:
 	for i in ORDERS.size():
 		_hits.append([Rect2(PAD * k + i * (bw + 2 * k), y, bw, BTN * k), String(ORDERS[i][0])])
 	y += (BTN + 2) * k
+	if nav.has_landing(sq) and nav.mode == "":     # navy-n14: Load troops + "Aboard: N of M" beside it (hidden while a
+		var lbw := _font.get_string_size(LOAD_LABEL, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 8 * k   # route is planned:
+		_hits.append([Rect2(PAD * k, y, lbw, BTN * k), "load"])  # the button fits its label so Aboard has room; the
+		y += (BTN + 2) * k                                     # Send / Cancel row keeps its place, clear of the chips)
 	if nav.mode != "":
 		var hw := (w - 2 * PAD * k - 2 * k) / 2.0
 		_hits.append([Rect2(PAD * k, y, hw, BTN * k), "send"])
@@ -127,6 +150,8 @@ func enabled(id: String) -> bool:
 	match id:
 		"unload":
 			return nav.has_landing(sq)
+		"load":
+			return nav.has_landing(sq)
 		"send":
 			return nav.can_send()
 	return true
@@ -150,6 +175,8 @@ func click(id: String) -> void:
 			nav.send()
 		"cancel":
 			nav.cancel()
+		"load":
+			nav.load_troops()
 		_:
 			nav.start(id)
 	refresh()
@@ -200,12 +227,24 @@ func _draw() -> void:
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.DIM)
 	for o in ORDERS:
 		_label_button(String(o[0]), String(o[1]), nav.mode == String(o[0]))
+	if hit_rect("load").size.x > 0.0:     # navy-n14
+		_label_button("load", LOAD_LABEL, false)
+		var ab: Vector2i = nav.aboard(sq)
+		var lr: Rect2 = hit_rect("load")
+		var ax := lr.end.x + 4 * k
+		aboard_drawn = "Aboard: %d of %d" % [ab.x, ab.y]   # short form only if a big count can't fit the panel
+		if _font.get_string_size(aboard_drawn, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > size.x - PAD * k - ax:
+			aboard_drawn = "%d of %d" % [ab.x, ab.y]
+		aboard_end_x = ax + _font.get_string_size(aboard_drawn, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(_font, Vector2(ax, lr.position.y + 10.5 * k), aboard_drawn, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.PAPER)
 	if nav.mode != "":
 		_label_button("send", "Send (Enter)", false)
 		_label_button("cancel", "Cancel (Esc)", false)
 	var y := hit_rect("sail").end.y + 2 * k
 	if nav.mode != "":
 		y = hit_rect("send").end.y + 2 * k
+	if hit_rect("load").size.x > 0.0:     # navy-n14: under the Load troops row
+		y = hit_rect("load").end.y + 2 * k
 	for ln in lines:
 		y += float(fs) + 2.0 * k
 		draw_string(_font, Vector2(PAD * k + k, y - 2 * k), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, status_col)

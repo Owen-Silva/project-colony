@@ -106,8 +106,8 @@ static func reason_text(code: int, vkind: int = 0) -> String:
 			return "Too far for a %s (limit %d tiles): build a closer airport or send it by sea" % [vname, lim]
 		R_LINES:
 			return "Too many lines (limit %d): remove one first" % DT.MAX_LINES
-		R_BERTHS:
-			return "No free berth at this dock"
+		R_BERTHS:   # navy-n13: the word for the home port's kind (a plane's is an airport, a cargo ship's a harbour)
+			return "No free berth at this %s" % ("airport" if bool(vd.get("air", false)) else "harbour" if vkind == DT.V_SHIP else "dock")
 		R_COST:
 			return "Not enough materials to build the %s" % vname
 		R_NO_VESSEL:
