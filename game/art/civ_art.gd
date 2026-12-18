@@ -69,6 +69,9 @@ const GB := 191          # ground line on the building canvas = the footprint's 
 const ML := 6            # footprint left edge on the building canvas
 const PAD := 4           # atlas gutter (mipmaps never bleed between sprites)
 const SEED := 4219
+## Roof materials (their tone shifts per building, hashed from role + tech: no two neighbours alike).
+const ROOF_KINDS := ["thatch", "reed", "slate", "tile", "shingle", "dshingle", "turf", "hide"]
+const ROOF_TONE := [0, -1, 0, 1]
 const CLEAR := Color(0, 0, 0, 0)
 
 # --- Extra ramps (dark -> light, hue-shifted like palette.gd) --------------------------------------
@@ -428,8 +431,14 @@ static func _paint(c: Dictionary, src, tone: int = 0, ink: bool = true) -> void:
 	if y1 < y0:
 		return
 	var im: Image = c["im"]
+	if src is String and int(c.get("rt", 0)) != 0 and ROOF_KINDS.has(src):
+		tone += int(c["rt"])
 	var pat: Image = _pat(c, src, tone) if src is String else null
 	var col: Color = P.INK if pat != null else src
+	# cel light from the top-left on a building's outlined masses: lit left rim + top row, shaded right side
+	var bev: bool = ink and pat != null and bool(c.get("bevel", false))
+	var lt: Image = _pat(c, src, tone + 1) if bev else null
+	var dk: Image = _pat(c, src, tone - 1) if bev else null
 	var xa := BIG
 	var xb := -BIG
 	var ya := maxi(y0 - 1, 0) if ink else y0
@@ -454,6 +463,13 @@ static func _paint(c: Dictionary, src, tone: int = 0, ink: bool = true) -> void:
 		if r > l:
 			if pat != null:
 				im.blit_rect(pat, Rect2i(l, y, r - l, 1), Vector2i(l, y))
+				if bev and r - l >= 4:
+					var k := clampi((r - l) / 6, 1, 4)
+					im.blit_rect(dk, Rect2i(r - k, y, k, 1), Vector2i(r - k, y))
+					if y == y0:
+						im.blit_rect(lt, Rect2i(l, y, r - l - k, 1), Vector2i(l, y))
+					else:
+						im.blit_rect(lt, Rect2i(l, y, 1, 1), Vector2i(l, y))
 			else:
 				im.fill_rect(Rect2i(l, y, r - l, 1), col)
 			if l < xa:
@@ -1929,10 +1945,14 @@ static func _buildings(c: Dictionary) -> void:
 		var R := ML + sz.x * 32
 		var T := GB + 1 - sz.y * 32
 		for t in CD.TECH_MAX + 1:
+			c["bevel"] = true
+			c["rt"] = ROOF_TONE[Px.hash3(CD.ROLES.find(role), t, c["seed"]) % ROOF_TONE.size()]
 			if c["alien"]:
 				_alien(c, role, t, L, R, T)
 			else:
 				_human(c, role, t, L, R, T)
+			c["bevel"] = false
+			c["rt"] = 0
 			_emit(c, "%s/%d" % [role, t], Vector2i(ML + sz.x * 16, GB))
 
 # --- Aliens -----------------------------------------------------------------------------------------------
