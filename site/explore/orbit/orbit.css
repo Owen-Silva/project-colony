@@ -657,4 +657,5 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 @media (max-width: 360px) {
   .hero h1 { font-size: var(--t-3); line-height: var(--l-3); }
   .skyline .tiny-hide { display: none; }
+  .stage__top { flex-wrap: wrap; }   /* "Treetops" ran ~3px past the card edge at 320 */
 }
