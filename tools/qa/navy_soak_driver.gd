@@ -431,6 +431,7 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 ## (re-sent moves otherwise; after 3 rounds the board is sent anyway, so a refusal is logged).
 var lc_stage := {}             # landing craft squad -> "gather" / "board" / "unload" / "home"
 var lc_wait := {}              # landing craft squad -> board rounds spent waiting for the riders
+var tight := {}                # rider squads already set to the TIGHT formation
 
 func _lc_round(s, me: int, sq: int, at: Vector2i, sqs: Dictionary, docks: Array) -> void:
 	var a = s.army
@@ -463,12 +464,16 @@ func _lc_round(s, me: int, sq: int, at: Vector2i, sqs: Dictionary, docks: Array)
 			var far := _riders_out_of_reach(a, riders[sq], at)
 			if st == "board" and (far == 0 or int(lc_wait.get(sq, 0)) >= 3):
 				q.append([CA.ship_board(0, sq), "ship:board"])
-				_say("ev role=%s landing craft sq %d at %s: board (riders %s, %d members out of reach)" % [role, sq, str(at),
-					str(riders[sq]), far])
+				_say("ev role=%s landing craft sq %d at %s: board (riders %s, %d members out of reach; spot %s; members %s)" % [
+					role, sq, str(at), str(riders[sq]), far, str(spot), _rider_tiles(a, riders[sq])])
 				lc_wait[sq] = 0
 				lc_stage[sq] = "unload"
 				return
 			if spot.x >= 0 and far > 0:
+				for r in riders[sq]:       # smoke6: a 4-man LINE (spacing 2) spans 7 tiles, never all within BOARD_R=2
+					if not tight.has(int(r)):
+						tight[int(r)] = true
+						q.append([CA.squad_set(0, int(r), "formation", AD.Form.TIGHT), "riders:tight"])
 				q.append([Commands.army_order(0, riders[sq], "move", spot.x, spot.y), "riders:gather"])
 			if st == "board":
 				lc_wait[sq] = int(lc_wait.get(sq, 0)) + 1
@@ -501,6 +506,16 @@ func _rider_elsewhere(land_sq: int, lc_sq: int) -> bool:
 		if int(k) != lc_sq and int(land_sq) in riders[k]:
 			return true
 	return false
+
+## "tile:state" of every member of the rider squads (board diagnostics).
+static func _rider_tiles(a, rs: Array) -> String:
+	var out: Array = []
+	for r in rs:
+		if not a.squads.is_live(int(r)):
+			continue
+		for u in a.squads.members[int(r)]:
+			out.append("%d,%d:%d" % [a.x[u] >> 8, a.y[u] >> 8, a.state[u]])
+	return " ".join(out)
 
 ## Members of the rider squads standing more than Ships.BOARD_R from the craft (riding ones count as in reach).
 static func _riders_out_of_reach(a, rs: Array, at: Vector2i) -> int:
