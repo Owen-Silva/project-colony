@@ -62,8 +62,9 @@ func _strip(out: String) -> void:
 		ai.get_width(), ai.get_height(), used, ai.get_data().size(), s.images.size(), build_ms,
 		float(s.ms.get("industry", 0.0)), float(s.ms.get("workshops", 0.0)), float(s.ms.get("buildings", 0.0)),
 		float(s.ms.get("modern_civ", 0.0)), float(s.ms.get("civic_jobs", 0.0))])
-	for k: String in P.get_script_constant_map():
-		var v = P.get_script_constant_map()[k]
+	var pal: Dictionary = (load("res://game/art/palette.gd") as Script).get_script_constant_map()
+	for k in pal:
+		var v = pal[k]
 		if v is Array:
 			for i in v.size():
 				if v[i] is Color:
