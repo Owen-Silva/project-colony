@@ -38,13 +38,16 @@ func test_look_lk3_same_pixels_from_same_seed(t) -> void:
 		var ib: Image = b[g]
 		t.check(ia.get_size() == Vector2i(64, 64), "%s ground is 64x64 (got %s)" % [g, ia.get_size()])
 		t.check(ia.get_data() == ib.get_data(), "%s ground: same seed, same pixels" % g)
-	for g: String in ["grass", "rock"]:
+	for g: String in ["grass", "rock", "water"]:
 		t.check((a[g] as Image).get_data() != (c[g] as Image).get_data(), "%s ground: another seed draws another texture" % g)
 
 func test_look_lk3_ramps(t) -> void:
 	t.check(P.LAWN.size() == 5, "LAWN has 5 tones")
 	for i in range(1, P.LAWN.size()):
 		t.check(P.LAWN[i].get_luminance() > P.LAWN[i - 1].get_luminance(), "LAWN tone %d lighter than %d" % [i, i - 1])
+	t.check(P.TEAL.size() == 5, "TEAL has 5 tones")
+	for i in range(1, P.TEAL.size()):
+		t.check(P.TEAL[i].get_luminance() > P.TEAL[i - 1].get_luminance(), "TEAL tone %d lighter than %d" % [i, i - 1])
 	# cooler than the old GRASS ramp tone for tone (the warm day grade pushes it back to a clean green)
 	for i in 5:
 		t.check(P.LAWN[i].b / maxf(P.LAWN[i].r, 0.01) > P.GRASS[i].b / maxf(P.GRASS[i].r, 0.01), "LAWN %d cooler than GRASS %d" % [i, i])
@@ -76,3 +79,23 @@ func test_look_lk3_grounds_are_clean(t) -> void:
 	var busy := _busy(g["grass"])
 	print("    look-lk3: grass busy %.3f, rock busy %.3f" % [busy, _busy(g["rock"])])
 	t.check(busy < 0.3, "grass ground is calm: %.3f of neighbour pairs differ (< 0.3)" % busy)
+
+func test_look_lk3_water_is_flat_teal(t) -> void:
+	# Tiny Swords water: the base texture is the TEAL body with broad patches and no marks (the shader draws the rest)
+	var im: Image = _grounds(SEED)["water"]
+	var ok := {}
+	for c: Color in P.TEAL:
+		ok[_key(c)] = true
+	var stray := 0
+	var used := {}
+	for y in im.get_height():
+		for x in im.get_width():
+			var k := _key(im.get_pixel(x, y))
+			used[k] = true
+			if not ok.has(k):
+				stray += 1
+	t.check(stray == 0, "water ground uses TEAL tones only (%d stray px)" % stray)
+	t.check(used.size() <= 3, "water ground is a few flat tones (%d)" % used.size())
+	var busy := _busy(im)
+	print("    look-lk3: water busy %.3f" % busy)
+	t.check(busy < 0.12, "water ground is calm: %.3f of neighbour pairs differ (< 0.12)" % busy)

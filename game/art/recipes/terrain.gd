@@ -103,15 +103,10 @@ static func _sand(seed: int) -> Image:
 	return im
 
 static func _water(seed: int) -> Image:
-	var w := P.WATER
-	var im := _base(seed, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
-	# Long soft wave dashes (the shader adds moving glints on top).
-	_scatter(im, seed, 10, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
-		var len := 4 + h % 4
-		for i in len:
-			_wput(m, x + i, y, w[3] if i > 0 and i < len - 1 else w[2])
-			_wput(m, x + i + 1, y + 1, w[1]))
-	return im
+	# Clean flat teal (look-lk3, Tiny Swords): the body tone with a few broad, slightly deeper patches. No marks:
+	# the shader draws the moving swells, the foam and the shallows.
+	var w := P.TEAL
+	return _base(seed, [w[2], w[3], w[3]], [0.3, 0.6], 21.0)
 
 static func _mountain(seed: int) -> Image:
 	# Rocky highland: ridged crack network (dark seam, lit lip above), tone patches, loose rocks.

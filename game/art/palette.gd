@@ -29,6 +29,9 @@ const FOAM := Color("#eafbf4")
 ## (grade.gdshader: +red, -blue, +saturation, TINT_DAY) so they land on screen as a clean lawn green (~hue 105):
 ## here, before the grade, they look cooler than they play.
 const LAWN := [Color("#296355"), Color("#429062"), Color("#64b269"), Color("#87cb7a"), Color("#bae8aa")]
+## Look-lk3 water: a Tiny Swords teal, picked through the same day grade (on screen ~#1d566e, #24718a, #3195a8,
+## #42aab5, #8fd8d2); the old WATER ramp stays for everything else (shallows, foam, art).
+const TEAL := [Color("#1b567d"), Color("#2671a2"), Color("#3495c7"), Color("#45abd7"), Color("#8cdbfe")]
 
 # --- Plants ------------------------------------------------------------------------------
 const LEAF := [Color("#1c3b3f"), Color("#245a48"), Color("#33804f"), Color("#57a854"), Color("#9bd164")]

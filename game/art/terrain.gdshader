@@ -192,39 +192,48 @@ float cliff_cap(float s, float y) {
 	return s * (1.0 - u * u);
 }
 
-// Water: shallows near land, animated foam band, drifting glints (land_d = px to the shore).
+// Water (look-lk3, Tiny Swords): two flat shallow bands, a crisp foam rim whose outer edge bubbles and breathes, a
+// light swell line that rolls in and sinks into the foam, and sparse slow light dashes on open water. land_d = px to
+// the shore (good to ~9 px; water with no land round it gets 1e6).
 vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time, int s) {
 	vec4 shallow_c = s == 0 ? shallow_col : bio_shallow[s - 1];
 	vec4 foam_c = s == 0 ? foam_col : bio_foam[s - 1];
-	float sh = clamp(1.0 - land_d / 14.0, 0.0, 1.0);
-	col = mix(col, shallow_c, step(0.5, sh) * 0.55);
-	float wave = 2.0 + 1.5 * sin(time * 1.7 + (wpx.x + wpx.y) * 0.045);
-	if (land_d < wave) col = foam_c;
-	else if (land_d < wave + 1.0) col = mix(col, foam_c, 0.35);
-	if (lod <= 0.0) {   // strategy zoom: calm water (glints would turn into noise)
-		float ring = 6.0 + 2.0 * sin(time * 1.1 + wpx.x * 0.03);
-		if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_c, 0.55);
-		vec2 gp = floor((wpx + vec2(time * 6.0, time * 2.0)) / 3.0);
-		float g = hash(gp + floor(time * 0.7));
-		if (g > 0.993) col = mix(col, foam_c, 0.8);
+	float edge = -1.0;
+	if (land_d < 9.5) {
+		float wob = sin(time * 0.8 + (wpx.x - wpx.y) * 0.07);   // the band edges sway a little
+		if (land_d < 8.0 + wob) col = mix(col, shallow_c, 0.55);
+		if (land_d < 4.5 + 0.6 * wob) col = mix(col, mix(shallow_c, foam_c, 0.3), 0.7);
+		edge = 2.0 + 1.2 * sin(time * 1.6 + (wpx.x + wpx.y) * 0.045);   // the foam breathes in and out
+		if (lod <= 0.0) {
+			edge += 2.2 * vnoise(wpx + vec2(time * 1.5, time * 0.7), 4.0) - 0.7;   // bubbly outer edge
+			float r = 9.0 - 7.5 * fract(time * 0.27 + 0.12 * sin((wpx.x + wpx.y) * 0.02));   // the swell rolls in
+			if (abs(land_d - r) < 0.55 && land_d > edge) col = mix(col, foam_c, 0.5 * clamp((r - edge) / 4.0, 0.0, 1.0));
+		}
+		if (land_d < edge) return foam_c;
+		if (land_d < edge + 1.0) return mix(col, foam_c, 0.4);
+	}
+	if (lod <= 0.0) {   // strategy zoom: calm water (dashes would turn into noise)
+		vec2 q = wpx + vec2(time * 2.0, 0.0);
+		vec2 cell = floor(q / vec2(20.0, 10.0));
+		float h = hash(cell * 3.0 + floor(time * 0.3 + hash(cell)) * 17.0);
+		vec2 lp = floor(q - cell * vec2(20.0, 10.0));
+		float sx = 3.0 + mod(floor(h * 1000.0), 12.0);
+		if (h > 0.86 && lp.y == 2.0 + floor(fract(h * 7.31) * 6.0) && lp.x >= sx && lp.x < sx + 3.0 + floor(fract(h * 3.7) * 3.0))
+			col = mix(col, mix(shallow_c, foam_c, 0.5), 0.6);
 	}
 	return col;
 }
 
-// Deep ocean: dv = the 4 nearest tiles' deep flags blended at the pixel, plus a wobble (0 = shelf water). A
-// pixel-crisp step to the deep colour with a drifting light wave line on the shelf edge, flecks out at sea.
+// Deep ocean: dv = the 4 nearest tiles' deep flags blended at the pixel, plus a wobble (0 = shelf water). Pixel-crisp
+// steps: a faint line, the light wave line on the drop, a middle slope band, then the deep colour.
 vec4 ocean_fx(vec4 col, float dv, vec2 wpx, float lod, float time) {
 	float sway = 0.035 * sin(time * 0.9 + (wpx.x - wpx.y) * 0.021);
 	if (dv < 0.5 + sway) {
-		if (lod <= 0.0 && dv > 0.44 + sway) col.rgb = mix(col.rgb, foam_col.rgb, 0.22);   // faint line outside the drop
+		if (lod <= 0.0 && dv > 0.45 + sway) col.rgb = mix(col.rgb, foam_col.rgb, 0.18);   // faint line outside the drop
 		return col;
 	}
-	col.rgb = mix(col.rgb, deep_col.rgb, 0.78);
-	if (dv < 0.545 + sway) col.rgb = mix(col.rgb, shallow_col.rgb, 0.55);   // the wave line on the drop
-	else if (lod <= 0.0) {
-		vec2 gp = floor((wpx + vec2(time * 4.0, time * 1.5)) / 4.0);
-		if (hash(gp * 3.0 + floor(time * 0.5)) > 0.996) col.rgb = mix(col.rgb, shallow_col.rgb, 0.6);
-	}
+	if (dv < 0.54 + sway) col.rgb = mix(col.rgb, shallow_col.rgb, 0.5);   // the wave line on the drop
+	else col.rgb = mix(col.rgb, deep_col.rgb, dv < 0.74 + sway ? 0.42 : 0.8);
 	return col;
 }
 
@@ -249,7 +258,8 @@ void fragment() {
 	float bp = prio[own];
 	float depth = 1e6;      // px inside the winning spill (for its outline)
 	float shade = 0.0;      // drop shadow on the lower terrain under a higher edge
-	float land_d = 1e6;     // water: px to the nearest land edge
+	float land_d = 1e6;     // water: px to the nearest land edge (rounded path: < 0 = px inside the land)
+	bool land_s = false;    // rounded path: the shore's water lies south of the land
 	bool cliff_spill = false;
 	float foot_in = -1.0;      // cliff sheet: px inside the foot of the face above (> 0: drawn)
 	float side_in = -1.0;      // cliff sheet: px inside a side mountain's plateau edge / face end
@@ -307,6 +317,7 @@ void fragment() {
 				float lgx = (1.0 - wy) * (l1 - l0) + wy * (l3 - l2);
 				float lgy = (1.0 - wx) * (l2 - l0) + wx * (l3 - l1);
 				land_d = (thr - lf) * TILE / max(length(vec2(lgx, lgy)), 0.25);
+				land_s = lgy * float(sq.y) < -0.6 * abs(lgx);   // the water lies south: the bank faces the viewer
 				land_p = pr;
 			}
 			if (all_x || fld >= thr) {
@@ -385,6 +396,12 @@ void fragment() {
 	if (rounded) {
 		col = ground_px(layer_of[best], wpx, lod);
 		if (is_water(best)) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, row_of(best));
+		else if (land_d > -4.0 && lod <= 0.0) {
+			// look-lk3 bank: a wet dark lip on the land side of the shore; a deeper earth face where the bank faces
+			// the viewer (the water lies south)
+			if (land_s && land_d > -3.5) col.rgb *= land_d > -1.5 ? 0.62 : 0.72;
+			else if (land_d > -2.5) col.rgb *= 0.82;
+		}
 		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
