@@ -220,3 +220,13 @@ func test_look_lk1_crest_panel_plain_stage0(t) -> void:
 			var r := Rect2i(top, HM.CREST_SIZE)
 			var busy := _count_in(s.images[n], r, [P.ICE, P.FIRE, P.CLOTH_TEAL, P.WOOD, P.ROOF])
 			t.check(busy == 0, "%s crest panel %s is plain wall (%d glass/door/timber/brick px)" % [n, r, busy])
+
+## Seed-only calls (ui/home/designs/storm_ridge/storm_art.gd draws Buildings._shelter(seed)) still parse and draw the
+## pre-lk1 look: the same pixels as stage 1, variant 0 of home_look.
+func test_look_lk1_seed_only_calls_keep_the_old_look(t) -> void:
+	var seed := SEED + 77
+	var pairs := [[B._shelter(seed), B._shelter(seed, B.home_look("shelter", 1, 0))],
+		[B._house(seed), B._house(seed, B.home_look("house", 1, 0))],
+		[B._stone_house(seed), B._stone_house(seed, B.home_look("stone_house", 1, 0))]]
+	for i in pairs.size():
+		t.check(Px.digest(pairs[i][0]) == Px.digest(pairs[i][1]), "%s(seed) draws the stage-1 variant-0 look" % B.HOME_KINDS[i])

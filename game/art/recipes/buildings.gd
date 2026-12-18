@@ -434,7 +434,9 @@ static func _campfire(seed: int) -> Image:
 
 ## Shelter: plaster-and-timber cottage, red shingled hip roof, porch gable, chimney, glowing windows.
 ## Look-lk1: the era-1 ".t" look (variant 0 = the pre-lk1 base look); wall, roof and details come from lk (home_look).
-static func _shelter(seed: int, lk: Dictionary) -> Image:
+static func _shelter(seed: int, lk: Dictionary = {}) -> Image:
+	if lk.is_empty():  # callers outside the home atlas (ui/home storm_ridge) still pass a seed only: the pre-lk1 look
+		lk = home_look("shelter", 1, 0)
 	var r := Px.rng(seed, 101)
 	var im := _canvas(2, 2, R2)
 	var wr: Array = lk.wall
@@ -1696,7 +1698,9 @@ static func _stone_house0(seed: int, lk: Dictionary, v: int) -> Image:
 ## House: half-timbered cottage under a teal shingle hip roof, two dormers, chimney, painted door
 ## and shutters, flower boxes. Signature: the teal roof (the shelter's is red).
 ## Look-lk1: the era-1 ".t" look (variant 0 = the pre-lk1 base look); wall, roof and details come from lk (home_look).
-static func _house(seed: int, lk: Dictionary) -> Image:
+static func _house(seed: int, lk: Dictionary = {}) -> Image:
+	if lk.is_empty():  # a seed-only call gets the pre-lk1 look (same as _shelter)
+		lk = home_look("house", 1, 0)
 	var r := Px.rng(seed, 120)
 	var im := _canvas(2, 2, R2)
 	var wr: Array = lk.wall
@@ -1772,7 +1776,9 @@ static func _house(seed: int, lk: Dictionary) -> Image:
 ## Stone house: two-storey coursed-stone house under a big red tile hip roof, quoins, arched door
 ## with steps, two chimneys, three dormers, ivy on the left corner.
 ## Look-lk1: the era-1 ".t" look (variant 0 = the pre-lk1 base look); wall, roof and details come from lk (home_look).
-static func _stone_house(seed: int, lk: Dictionary) -> Image:
+static func _stone_house(seed: int, lk: Dictionary = {}) -> Image:
+	if lk.is_empty():  # a seed-only call gets the pre-lk1 look (same as _shelter)
+		lk = home_look("stone_house", 1, 0)
 	var r := Px.rng(seed, 121)
 	var im := _canvas(3, 3, R3)
 	var sr: Array = lk.wall
