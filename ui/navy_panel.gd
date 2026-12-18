@@ -12,6 +12,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const W_ART := 150
+const EVT := "Can't order that: "     # the sim's refusal line (sim.gd), as game/navy_route_view.gd reads it
 const PAD := 4
 const HEAD := 15
 const ROW := 12
@@ -57,8 +58,21 @@ func refresh() -> void:
 	var army = nav.ov._army()
 	title = "NAVY  " + SquadChips.kind_name(army, sq)
 	rows = nav.ship_rows(sq)
+	if nav.mode != "":
+		drop_stale(nav.ov.main, EVT + nav.why + "." if nav.why != "" else "")
 	_layout()
 	queue_redraw()
+
+## navy-n9 step 5: an armed order has a newer route result than the last refusal toast (navyqa navy_05_unload_beach:
+## "Route blocked" from the step before stayed up while the panel said "Route clear"): an order refusal toast that is
+## not the one the panel shows now is dropped. Other toasts (news, saves) are left alone.
+static func drop_stale(main, cur: String) -> void:
+	var h = main.get("hud") if main is Object else null
+	if h == null or not (h is Object) or not h.has_method("toast_text"):
+		return
+	var tt: String = h.toast_text()
+	if tt.begins_with(EVT) and tt != cur:
+		h.drop_toast(tt)
 
 ## The status line: [text, colour].
 func status() -> Array:

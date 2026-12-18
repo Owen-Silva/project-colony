@@ -10,6 +10,7 @@ extends Control
 ## A ground army order given to a plane squad (right-click, a hotkey) is refused by the sim (OrdersArmy.E_PLANES);
 ## the panel shows that line. Reads the sim only; orders go out as real air_order commands (ov.command).
 
+const NavyPanel = preload("res://ui/navy_panel.gd")
 const AMP = preload("res://ui/army_map_panel.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -573,6 +574,8 @@ func refresh() -> void:
 	rows = plane_rows(sq)
 	based_txt = based_text(sq)
 	doing_txt = doing_text(sq)
+	if mode != "":
+		NavyPanel.drop_stale(ov.main, EVT + why + "." if why != "" else "")   # step 5: a stale refusal toast goes
 	if mode != "" and Engine.get_process_frames() % 30 == 0:
 		calc_ring()     # the planes fly on and burn fuel: the ring follows them
 	_layout()

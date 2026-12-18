@@ -312,3 +312,31 @@ func scene_test_air_ui_news(t) -> void:
 	P.poll_news()
 	t.check(P.news_last == ["3 riders were lost at sea when the plane went down."], "riders lost: %s" % [P.news_last])
 	_free_rig(r)
+
+# --- Step 5: a stale order refusal toast is dropped by an armed panel's newer result ------------------------------
+
+class StubHud extends RefCounted:
+	var shown := ""
+	func toast_text() -> String:
+		return shown
+	func drop_toast(msg: String) -> void:
+		if shown == msg:
+			shown = ""
+
+class StubMainHud extends RefCounted:
+	var hud = StubHud.new()
+
+func test_air_ui_drop_stale_toast(t) -> void:
+	var NavyPanel = preload("res://ui/navy_panel.gd")
+	var m := StubMainHud.new()
+	m.hud.shown = "Can't order that: Route blocked (land in the way): plan the route again."
+	NavyPanel.drop_stale(m, "")
+	t.check(m.hud.shown == "", "a clear route drops the old refusal toast")
+	m.hud.shown = "Can't order that: a fighter has not got the fuel to get there and back."
+	NavyPanel.drop_stale(m, m.hud.shown)
+	t.check(m.hud.shown != "", "the refusal the panel shows now stays")
+	m.hud.shown = "A fighter was shot down."
+	NavyPanel.drop_stale(m, "")
+	t.check(m.hud.shown == "A fighter was shot down.", "news toasts are left alone")
+	NavyPanel.drop_stale(null, "")
+	t.check(true, "no main: no-op")

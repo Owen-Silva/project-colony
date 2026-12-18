@@ -664,6 +664,13 @@ func _place_toast() -> void:
 			keep_off.append(hc.grow(2 * k))
 	# lane polish (10b): nor over the open right-click area menu ("Shelter finished" sat on it); no clear spot = the
 	# toast waits hidden until the menu closes.
+	# navy-n9: nor over the map's own panels (ARMY, NAVY, AIR, the waypoint list: the "banner_dodge" group); a stale
+	# "Route blocked" sat on the ARMY panel's first row in navyqa's navy_05_unload_beach at 1280x720. A right-hand
+	# panel also moves the slid spot left of it, as a right-docked side panel does.
+	for br: Rect2 in map_panel_rects():
+		keep_off.append(br.grow(2 * k))
+		if br.get_center().x > view.x * 0.5:
+			left_of = minf(left_of, br.position.x - 4 * k)
 	var menu := _area_menu_rect()
 	if menu.has_area():
 		keep_off.append(menu.grow(2 * k))
@@ -859,6 +866,22 @@ func toast(msg: String, parts: Array = []) -> void:
 	_set_toast_parts(parts)
 	toast_box.visible = not _status_off.has("f1")
 	_place_toast()
+
+## navy-n9: the toast on screen now ("" none or timed out): an armed order panel drops a stale refusal by it.
+func toast_text() -> String:
+	return _toast if Time.get_ticks_msec() < _toast_until else ""
+
+## navy-n9: the map's panels the toast keeps off (visible "banner_dodge" Controls), screen rects.
+func map_panel_rects() -> Array:
+	var out: Array = []
+	if not is_inside_tree():
+		return out
+	for n in get_tree().get_nodes_in_group(&"banner_dodge"):
+		if n is Control and (n as Control).is_visible_in_tree():
+			var r := (n as Control).get_global_rect()
+			if r.has_area():
+				out.append(r)
+	return out
 
 ## v0.2.3 polish: hide the toast now if it still says msg (a refusal the world has since moved past).
 func drop_toast(msg: String) -> void:
