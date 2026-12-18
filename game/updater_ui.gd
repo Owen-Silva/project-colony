@@ -109,7 +109,7 @@ func _refresh() -> void:
 static func _mb(b: int) -> String:
 	return "%.1f" % (b / 1048576.0)
 
-## The downloading label: "Downloading v0.2.5  34%" over "45.1 of 131.2 MB  0.6 MB/s"; while a failed attempt waits,
+## The downloading label: "Downloading v0.2.5  34%" over "45.1 of 126.2 MB  590 KB/s"; while a failed attempt waits,
 ## why and when it tries again; after the wait, until bytes flow, "Reconnecting...".
 static func download_text(v: String, p: float, got: int, total: int, speed: float, note: String, retry_in: float) -> String:
 	var head := "Downloading %s  %d%%" % [v, int(p * 100.0)] if p >= 0.0 else "Downloading " + v
@@ -119,7 +119,7 @@ static func download_text(v: String, p: float, got: int, total: int, speed: floa
 	if note != "":
 		return "%s\n%s  reconnecting (%s)..." % [head, size, note]
 	if speed > 0.0:
-		size += "  %.1f MB/s" % (speed / 1048576.0) if speed >= 104857.6 else "  %d KB/s" % int(speed / 1024.0)
+		size += "  %.1f MB/s" % (speed / 1048576.0) if speed >= 1048576.0 else "  %d KB/s" % int(speed / 1024.0)
 	return head + "\n" + size
 
 ## The failed label: the reason (updater.error_text, in words) and what the two buttons do.
