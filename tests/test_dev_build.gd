@@ -95,7 +95,7 @@ func test_dev_build_mp_download_once(t) -> void:
 			t.check(w == "Version mismatch: download %s once from %s (your %s can't update itself)." % [host, DevBuild.DOWNLOAD_PAGE, old],
 				"%s -> %s: %s" % [old, host, w])
 			var cut := w.left(120)
-			t.check(cut.contains(DevBuild.DOWNLOAD_PAGE) and cut.contains("Download " + host),
+			t.check(cut.contains(DevBuild.DOWNLOAD_PAGE) and cut.contains("download " + host),
 				"link inside the 120-char close reason (%d chars to its end): %s" % [w.find(DevBuild.DOWNLOAD_PAGE) + DevBuild.DOWNLOAD_PAGE.length(), cut])
 			t.check(DevBuild.joiner_refusal_text(w) == w and DevBuild.joiner_refusal_text(cut) == cut, "joiners show it as is")
 			t.check(Session.close_why(4001, cut, false, false) == cut, "new joiner side: close reason shown as is")
