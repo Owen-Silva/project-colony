@@ -22,6 +22,10 @@ extends Node
 ## every connection under ~2.2 MB/s on the 131 MB exe ("network error 13", forever). Instead a stall watchdog cancels it
 ## when no body byte arrives within FIRST_BYTE_S of sending, or the byte count stops growing for STALL_S, and a network
 ## failure or stall retries by itself (RETRY_WAIT_S) until MAX_TRIES attempts in a row added nothing; then FAILED.
+## Resume: a retry keeps the bytes it has and asks for the rest ("Range: bytes=<have>-") into a segment file
+## (<tmp>.part, HTTPRequest truncates its download_file), appended on a 206 from <have>; a 200 (Range ignored) replaces
+## the file when it got further. The sha256 is checked on the finished file, so a bad resume can never install (a
+## mismatch deletes it: the next try starts from 0). A manual Retry resumes too (same file url, same session).
 ## macOS: download ProjectColony-macos.zip + .sha256 into a hidden "<dir>/.<App name>.update" folder next to the app,
 ## verify, unpack it there with ditto, save the world, rename the running "<App name>.app" to "<App name>.old.app", move
 ## the new bundle into its place, start it with `open -n` and quit; the next start deletes the .old.app. A copy that
@@ -114,6 +118,10 @@ var _att_got := 0                 # its body bytes at the last look
 var _retry_step := ""             # "sha" / "bin": what the next attempt sends
 var _spd_t := 0.0                 # speed sample start (_clock, downloaded_bytes)
 var _spd_b := 0
+var _have := 0                    # bytes in _tmp_path from earlier attempts (the resume offset)
+var _part_url := ""               # the url those bytes came from ("" = none)
+var _att_from := 0                # _have when the attempt in flight was sent (0 = it writes _tmp_path from byte 0)
+var _att_body := -1               # its body size once its headers came (-1 = not yet / unknown)
 
 # --- Pure helpers (unit-tested in tests/test_updater.gd) -------------------------------------------------------------
 
@@ -137,6 +145,70 @@ static func stall_verdict(since_send_s: float, since_grow_s: float, got: int) ->
 	if got <= 0:
 		return "no_reply" if since_send_s >= FIRST_BYTE_S else ""
 	return "stalled" if since_grow_s >= STALL_S else ""
+
+## The request header that asks for the rest of a file from byte `have`.
+static func range_header(have: int) -> String:
+	return "Range: bytes=%d-" % have
+
+## A Content-Range response header ("Content-Range: bytes 100-199/200") -> [start, total]; -1 for each part that is
+## missing or unknown ("*").
+static func content_range(headers: PackedStringArray) -> Array:
+	for line in headers:
+		var l := String(line).strip_edges()
+		if not l.to_lower().begins_with("content-range:"):
+			continue
+		var v := l.substr(14).strip_edges()
+		if not v.to_lower().begins_with("bytes "):
+			return [-1, -1]
+		v = v.substr(6).strip_edges()
+		var slash := v.find("/")
+		var dash := v.find("-")
+		var start := v.substr(0, dash) if dash > 0 else ""
+		var tot := v.substr(slash + 1) if slash >= 0 else ""
+		return [start.to_int() if start.is_valid_int() else -1, tot.to_int() if tot.is_valid_int() else -1]
+	return [-1, -1]
+
+## What to do with the bytes an attempt sent with range_header(`have`) wrote to the segment file: "append" (the server
+## went on at `have`: a 206 whose Content-Range starts there, or, mid-flight, a body of total - have bytes), "replace"
+## (it ignored the Range and sent the file from byte 0: a 200, or a body of `total` bytes) or "drop" (anything else).
+## `code` 0 = not known (a stalled or dropped attempt: `body_size` decides); `total` / `body_size` -1 = unknown.
+static func resume_action(have: int, total: int, code: int, cr_start: int, body_size: int) -> String:
+	if have <= 0:
+		return "replace"
+	if code == 206:
+		return "append" if cr_start == have else "drop"
+	if code == 200:
+		return "replace"
+	if code != 0:
+		return "drop"
+	if total > 0 and body_size == total - have:
+		return "append"
+	if total > 0 and body_size == total:
+		return "replace"
+	return "drop"
+
+## Append the whole of `src` to the end of `dst` (which must exist). The bytes appended, -1 on any error.
+static func append_file(dst: String, src: String) -> int:
+	var s := FileAccess.open(src, FileAccess.READ)
+	if s == null:
+		return -1
+	var d := FileAccess.open(dst, FileAccess.READ_WRITE)
+	if d == null:
+		return -1
+	d.seek_end()
+	var n := 0
+	while s.get_position() < s.get_length():
+		var b := s.get_buffer(1 << 20)
+		d.store_buffer(b)
+		n += b.size()
+	var bad := d.get_error() != OK
+	d.close()
+	return -1 if bad else n
+
+## Size of a file in bytes (0 when it is missing).
+static func file_len(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f.get_length() if f != null else 0
 
 ## Seconds to wait before the next attempt after `fails` failed attempts in a row that added nothing (0 = it moved).
 static func retry_wait_s(fails: int) -> float:
@@ -347,6 +419,10 @@ static func old_exe_path(exe: String) -> String:
 static func tmp_exe_path(exe: String) -> String:
 	return exe.get_base_dir().path_join(exe.get_file().get_basename() + ".download.tmp")
 
+## Where a resumed attempt writes (appended to the temp file afterwards).
+static func seg_path(tmp: String) -> String:
+	return tmp + ".part"
+
 ## The args the new exe is started with: ours minus the one-shot --update-auto / --update-shot and --log-file
 ## (the old process still holds that file open while the new one starts).
 static func relaunch_args(args: PackedStringArray) -> PackedStringArray:
@@ -531,6 +607,8 @@ func _cleanup_leftovers() -> void:
 	var tmp := tmp_exe_path(exe)
 	if FileAccess.file_exists(tmp) and state != State.DOWNLOADING:
 		DirAccess.remove_absolute(tmp)
+	if FileAccess.file_exists(seg_path(tmp)) and state != State.DOWNLOADING:
+		DirAccess.remove_absolute(seg_path(tmp))
 	if not FileAccess.file_exists(old):
 		_cleanup_left_s = 0.0
 		return
@@ -673,8 +751,10 @@ func start_update() -> void:
 	if not OS.has_feature("template"):
 		_fail("Updating needs the exported game")
 		return
+	if urls[0] != _part_url:
+		total_bytes = -1                # another file: nothing to resume
 	if platform == "macos":
-		if not _mac_prepare():
+		if not _mac_prepare(urls[0] == _part_url):
 			return
 	else:
 		var exe := OS.get_executable_path()
@@ -684,7 +764,6 @@ func start_update() -> void:
 	state = State.DOWNLOADING
 	progress = 0.0
 	downloaded_bytes = 0
-	total_bytes = -1
 	speed_bps = 0.0
 	retry_note = ""
 	retry_in = -1.0
@@ -714,15 +793,58 @@ func _on_sha_done(result: int, code: int, _h: PackedStringArray, body: PackedByt
 		return
 	_start_bin()
 
-## (Re)start the big download and its watchdog.
+## (Re)start the big download and its watchdog: from byte 0, or from the bytes already in _tmp_path for this url.
 func _start_bin() -> void:
-	if FileAccess.file_exists(_tmp_path):
-		DirAccess.remove_absolute(_tmp_path)
-	_http_exe.download_file = _tmp_path
+	_have = file_len(_tmp_path) if _part_url == _bin_url else 0
+	if total_bytes > 0 and _have == total_bytes:
+		_finish_bin()                   # it stalled after the last byte: all here
+		return
+	if total_bytes > 0 and _have > total_bytes:
+		_have = 0
+	_part_url = _bin_url
+	var target := _tmp_path if _have == 0 else seg_path(_tmp_path)
+	if FileAccess.file_exists(target):
+		DirAccess.remove_absolute(target)
+	_http_exe.download_file = target
+	_att_from = _have
+	_att_body = -1
 	_watch_reset()
-	if _send(_http_exe, _bin_url, false) != OK:
+	var extra := PackedStringArray()
+	if _have > 0:
+		extra.append(range_header(_have))
+		print("UPDATER: resuming at %d of %d bytes" % [_have, total_bytes])
+	if _send(_http_exe, _bin_url, false, "", extra) != OK:
 		_att_active = false
 		_fail("Could not start the download")
+
+## After an attempt ends (done, failed or stalled): keep what it got. `code` / `cr_start` = its status and
+## Content-Range start (0 / -1 when not known). true = the file got further.
+func _bank(code: int, cr_start: int) -> bool:
+	var before := _have
+	if _att_from == 0:
+		_have = file_len(_tmp_path)
+		return _have > 0
+	var seg := seg_path(_tmp_path)
+	var n := file_len(seg)
+	var act := resume_action(_att_from, total_bytes, code, cr_start, _att_body)
+	if act == "append" and n > 0:
+		var added := append_file(_tmp_path, seg)
+		if added == n:
+			_have += n
+		else:
+			print("UPDATER: could not append the resumed part (%d of %d bytes); starting over" % [added, n])
+			DirAccess.remove_absolute(_tmp_path)
+			_have = 0
+	elif act == "replace" and n > _have:
+		DirAccess.remove_absolute(_tmp_path)
+		if DirAccess.rename_absolute(seg, _tmp_path) == OK:
+			_have = n
+		else:
+			_have = 0
+	print("UPDATER: kept %d bytes (%s %d bytes from %d, http %d)" % [_have, act, n, _att_from, code])
+	if FileAccess.file_exists(seg):
+		DirAccess.remove_absolute(seg)
+	return _have > before
 
 func _watch_reset() -> void:
 	_att_active = true
@@ -739,8 +861,11 @@ func _watch() -> void:
 		retry_note = ""
 	var body := _http_exe.get_body_size()
 	if body > 0:
-		total_bytes = body
-	downloaded_bytes = got
+		_att_body = body
+		if _att_from == 0:
+			total_bytes = body
+	var replacing := _att_from > 0 and resume_action(_att_from, total_bytes, 0, -1, _att_body) == "replace"
+	downloaded_bytes = got if replacing else _att_from + got
 	progress = clampf(float(downloaded_bytes) / float(total_bytes), 0.0, 1.0) if total_bytes > 0 else -1.0
 	_speed_sample()
 	changed.emit()
@@ -748,9 +873,9 @@ func _watch() -> void:
 	if verdict == "":
 		return
 	print("UPDATER: download %s at %d of %d bytes (%s)" % [verdict, downloaded_bytes, total_bytes, _tls_tried(_http_exe)])
-	_http_exe.cancel_request()          # no request_completed after a cancel
+	_http_exe.cancel_request()          # no request_completed after a cancel; the file is closed
 	_att_active = false
-	_retry_later("bin", plain_reason(-1, 0, verdict), false)
+	_retry_later("bin", plain_reason(-1, 0, verdict), _bank(0, -1))
 
 ## Smoothed bytes per second over ~1 s samples of downloaded_bytes (a restart from 0 resets it).
 func _speed_sample() -> void:
@@ -769,7 +894,7 @@ func _speed_sample() -> void:
 func _retry_later(step: String, reason: String, moved: bool) -> void:
 	tries = 0 if moved else tries + 1
 	if tries >= MAX_TRIES:
-		_fail("Download failed: %s.\nYour connection may be slow or dropping. Retry, or get\nthe new version from the download page." % reason)
+		_fail("Download failed: %s.\nYour connection may be slow or dropping. Retry goes on\nwhere it stopped, or get the game from the download page." % reason, true)
 		return
 	_retry_step = step
 	retry_in = retry_wait_s(tries)
@@ -785,21 +910,45 @@ func _retry_now() -> void:
 	else:
 		_start_bin()
 
-func _on_exe_done(result: int, code: int, _h: PackedStringArray, _body: PackedByteArray) -> void:
+func _on_exe_done(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
 	if state != State.DOWNLOADING or not _att_active:
 		return
 	if _tls_after(_http_exe, result):
 		_watch_reset()
 		return
 	_att_active = false
-	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		print("UPDATER: download attempt failed (%s)" % _net_reason(result, code, _http_exe))
-		if retryable(result, code):
-			_retry_later("bin", plain_reason(result, code), false)
+	var cr := content_range(headers)
+	if result == HTTPRequest.RESULT_SUCCESS and (code == 200 or code == 206):
+		if code == 206 and cr[1] > 0:
+			total_bytes = cr[1]
+		var moved := _bank(code, cr[0])
+		if code == 200 and _att_body > 0:
+			total_bytes = _att_body
+		if total_bytes <= 0:
+			total_bytes = _have             # no length told: a finished 200 body is the whole file
+		if _have == total_bytes:
+			_finish_bin()
 		else:
-			_fail("Download failed: " + plain_reason(result, code))
+			print("UPDATER: download ended at %d of %d bytes (http %d)" % [_have, total_bytes, code])
+			_retry_later("bin", "the download ended early", moved)
 		return
+	if result == HTTPRequest.RESULT_SUCCESS and code == 416:
+		print("UPDATER: the server refused to resume at %d bytes (http 416); starting over" % _have)
+		DirAccess.remove_absolute(_tmp_path)
+		_have = 0
+		_part_url = ""
+		_retry_later("bin", "the server could not resume the download", false)
+		return
+	print("UPDATER: download attempt failed (%s)" % _net_reason(result, code, _http_exe))
+	if retryable(result, code):
+		_retry_later("bin", plain_reason(result, code), _bank(0, -1))
+	else:
+		_fail("Download failed: " + plain_reason(result, code))
+
+## Every byte is in _tmp_path: verify the sha256, then install.
+func _finish_bin() -> void:
 	retry_note = ""
+	downloaded_bytes = _have
 	progress = 1.0
 	state = State.INSTALLING
 	changed.emit()
@@ -865,8 +1014,9 @@ func _mac_check_writable() -> void:
 		changed.emit()
 
 ## Before a macOS download: re-check (the player may have moved the app since it started), then make an empty stage
-## folder next to the app. false = no download (manual-download mode, or the folder failed).
-func _mac_prepare() -> bool:
+## folder next to the app (kept as is when `resume` and it holds a partial zip). false = no download (manual-download
+## mode, or the folder failed).
+func _mac_prepare(resume := false) -> bool:
 	_mac_check_writable()
 	if manual_reason != "":
 		print("UPDATER: update needs a manual download (%s)" % manual_reason)
@@ -874,6 +1024,9 @@ func _mac_prepare() -> bool:
 			open_download_page()
 		return false
 	var stage := mac_stage_dir(_app_path)
+	_tmp_path = stage.path_join(MAC_ZIP_ASSET)
+	if resume and FileAccess.file_exists(_tmp_path):
+		return true
 	if DirAccess.dir_exists_absolute(stage) and not _remove_tree(stage):
 		_fail("Could not clear the old update folder")
 		return false
@@ -971,7 +1124,8 @@ func save_running_game() -> String:
 	print("UPDATER: saved world before update (%s)" % ("ok" if String(err) == "" else String(err)))
 	return String(err)
 
-func _fail(msg: String) -> void:
+## `keep_partial`: a download that gave up on the network keeps its bytes, so Retry goes on from there.
+func _fail(msg: String, keep_partial := false) -> void:
 	print("UPDATER: FAILED: " + msg.replace("\n", " "))
 	_http_sha.cancel_request()
 	_http_exe.cancel_request()
@@ -979,9 +1133,14 @@ func _fail(msg: String) -> void:
 	retry_in = -1.0
 	retry_note = ""
 	speed_bps = 0.0
-	if _tmp_path != "" and FileAccess.file_exists(_tmp_path):
+	if _tmp_path != "" and FileAccess.file_exists(seg_path(_tmp_path)):
+		DirAccess.remove_absolute(seg_path(_tmp_path))
+	if not keep_partial:
+		_part_url = ""
+		_have = 0
+	if not keep_partial and _tmp_path != "" and FileAccess.file_exists(_tmp_path):
 		DirAccess.remove_absolute(_tmp_path)
-	if platform == "macos" and _app_path != "" and DirAccess.dir_exists_absolute(mac_stage_dir(_app_path)):
+	if not keep_partial and platform == "macos" and _app_path != "" and DirAccess.dir_exists_absolute(mac_stage_dir(_app_path)):
 		_remove_tree(mac_stage_dir(_app_path))
 	error_text = msg
 	state = State.FAILED
