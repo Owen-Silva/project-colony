@@ -301,7 +301,15 @@ func _forward(s, ports: Dictionary, now: float) -> void:
 		var fac := AD.player_faction(0)
 		var pa: Dictionary = s.army.plane_airport(fac, fl.x, fl.y, 1)
 		if pa.is_empty() or Vector2i(pa.berth) != Vector2i(fwd_port.berth):
-			_once("fwdfull", "ev role=%s forward airfield: no free berth on it, no fresh fighter this round" % role, 3)
+			# smoke14: this fired every round with nothing based there. Say what plane_airport picked and how the
+			# forward airport's own berths count (taken incl. freight / cap / military based / still a port of p0).
+			var fid := int(fwd_port.id)
+			var tr = s.transport
+			var live: Dictionary = tr.ports.get(fid, {}) if tr != null else {}
+			_once("fwdfull", "ev role=%s forward airfield: no free berth on it, no fresh fighter this round (picked %s; port %d live=%s pid=%s taken=%d cap=%s based=%d refusal='%s')" % [
+				role, "none" if pa.is_empty() else "%d@%s" % [int(pa.id), str(pa.berth)], fid, str(not live.is_empty()),
+				str(live.get("pid", "-")), tr.berths_taken(s, fid) if tr != null else -1, str(live.get("berths", "-")),
+				AirR.based_at(s.army, fid), AirR.berth_refusal(s.army, live, 1) if not live.is_empty() else "gone"], 3)
 			return
 		s.enqueue(CA.army_spawn(s.tick, "fighter", fac, fl.x, fl.y, 1, -2))
 		fwd_spawned += 1
