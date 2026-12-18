@@ -201,6 +201,7 @@ if " NAVY " in allev:
     nav = {}
     nav["ships_recruited"] = tot.get("ships_recruited", 0)
     nav["ship_orders"] = ok_sent("ship:sail") + ok_sent("ship:home") + ok_sent("front:sail")
+    nav["boards"] = ok_sent("ship:board")
     nav["unloads"] = ok_sent("ship:unload")
     nav["freight_trips_boat"] = tot.get("freight_boat", 0)
     nav["freight_trips_air"] = tot.get("freight_air", 0)

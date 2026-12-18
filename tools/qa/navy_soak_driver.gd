@@ -81,6 +81,7 @@ var vst := {}                  # vessel id -> last st
 var fuel_seen := {}            # row -> fuel (my planes)
 var rows := {}                 # (p0) row -> [kind, faction, mover, airborne]
 var hit_rows := {}
+var riders := {}               # landing craft squad -> [land squad ids] it boarded (walked back to the home dock to re-board)
 var craft = null               # navy_soak_craft.gd: parts -> real recruits (own colony)
 
 func _init(p_ev: Callable, p_role: String, p_navy_at: float, p_front_at: float) -> void:
@@ -194,6 +195,13 @@ func _spawn_fleet(s, pid: int, ports: Dictionary, now: float) -> void:
 			continue
 		s.enqueue(CA.army_spawn(s.tick, SHIP_CLS[i], fac, w.x, w.y, 1, -2))
 		ns += 1
+		if SHIP_CLS[i] == "landing_craft":   # riders on the shore beside it, for ship_board (Ships.BOARD_R)
+			var sh := _beach(los, w)
+			if sh.x >= 0 and Defs.tile_dist(sh, w) <= 2:
+				s.enqueue(CA.army_spawn(s.tick, "militia", fac, sh.x, sh.y, 4, -2))
+				_say("ev role=%s t=%.1f 4 riders for pid %d's landing craft at %s (craft %s)" % [role, now, pid, str(sh), str(w)])
+			else:
+				_say("ev role=%s t=%.1f no shore within 2 of pid %d's landing craft %s (got %s)" % [role, now, pid, str(w), str(sh)])
 	var land: Vector2i = ports[DT.P_AIRPORT][0].land
 	for i in PLANE_CLS.size():
 		s.enqueue(CA.army_spawn(s.tick, PLANE_CLS[i], fac, land.x + i, land.y, 1, -2))
@@ -377,10 +385,21 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 		var lc := bool(it[1])
 		var at: Vector2i = it[2]
 		var phase := (ship_step + sq) % (3 if lc else 2)
-		if phase == 1:
-			q.append([CA.return_to_base(0, sq, []), "ship:home"])
+		if lc and phase == 0:       # navy-n14 ship_board: the troops standing within Ships.BOARD_R walk aboard
+			var near: Array = []
+			for l in sqs.land:
+				if Defs.tile_dist(l[1], at) <= 2:
+					near.append(int(l[0]))
+			if not near.is_empty():
+				riders[sq] = near
+			q.append([CA.ship_board(0, sq), "ship:board"])
 			continue
-		if phase == 2:
+		if phase == (2 if lc else 1):
+			q.append([CA.return_to_base(0, sq, []), "ship:home"])
+			if lc and riders.has(sq):   # the riders it put ashore walk back to the beach by the home dock
+				var hb := _beach(los, docks[0].berth)
+				if hb.x >= 0:
+					q.append([Commands.army_order(0, riders[sq], "move", hb.x, hb.y), "riders:home"])
 			continue
 		var dst: Dictionary = docks[(ship_step / 2 + sq) % docks.size()]
 		if lc:
