@@ -15,8 +15,14 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 
-const ROWS := [[AD.Arm.HULL_LIGHT, 2], [AD.Arm.ENGINE_MARINE, 2], [AD.Arm.CARTRIDGES, 6], [AD.Arm.AIRFRAME, 2],
-	[AD.Arm.AERO_ENGINE, 2]]
+## [item, n, keep]. Smoke3-5: the parts rows overshot (every worker takes the first row that wants work) while the
+## admin-spawned army drew the armoury's cartridges to 0 (a 6-cartridge row was used up and dropped), so no kit was
+## ever whole. Now each part row keeps 1 in stock (a refused or lost recruit gets another kit) and the cartridge row
+## comes LAST with a keep, so the arms factory keeps refilling it after the parts are made.
+const ROWS := [[AD.Arm.HULL_LIGHT, 1, 1], [AD.Arm.ENGINE_MARINE, 1, 1], [AD.Arm.AIRFRAME, 1, 1],
+	[AD.Arm.AERO_ENGINE, 1, 1], [AD.Arm.CARTRIDGES, 20, 80]]
+const WORKERS := {"vf": 4, "af": 2}   # re-sent while waiting when a factory is short (smoke4: p1's vf sat at w=0)
+const MAX_TRIES := 10
 const KITS := {"patrol_boat": [AD.Arm.HULL_LIGHT, AD.Arm.ENGINE_MARINE, AD.Arm.CARTRIDGES],
 	"fighter": [AD.Arm.AIRFRAME, AD.Arm.AERO_ENGINE, AD.Arm.CARTRIDGES]}
 const GENS := 4
@@ -194,13 +200,13 @@ func step(s, me: int, now: float, ports: Dictionary) -> Array:
 		"staff":
 			for id in ids.gens:
 				out.append([Commands.set_workers(s.tick, int(id), 1), "craft:workers"])
-			out.append([Commands.set_workers(s.tick, int(ids.vf), 4), "craft:workers"])
-			out.append([Commands.set_workers(s.tick, int(ids.af), 4), "craft:workers"])
+			out.append([Commands.set_workers(s.tick, int(ids.vf), int(WORKERS.vf)), "craft:workers"])
+			out.append([Commands.set_workers(s.tick, int(ids.af), int(WORKERS.af)), "craft:workers"])
 			_say("staffed vf %d af %d gens %d" % [int(ids.vf), int(ids.af), ids.gens.size()])
 			stage = "order"
 		"order":
 			for r in ROWS:
-				out.append([Commands.arms_order(s.tick, "add", {"item": int(r[0]), "n": int(r[1]), "keep": 0}), "craft:arms_order"])
+				out.append([Commands.arms_order(s.tick, "add", {"item": int(r[0]), "n": int(r[1]), "keep": int(r[2])}), "craft:arms_order"])
 			_say("queued %d part rows" % ROWS.size())
 			stage = "wait"
 			next_status = now + 30.0
@@ -208,6 +214,10 @@ func step(s, me: int, now: float, ports: Dictionary) -> Array:
 			_recruits(s, c, me, now, ports)
 			if now >= next_status:
 				next_status = now + 30.0
+				for k in WORKERS:
+					var fb = c.building(int(ids[k]))
+					if fb != null and int(fb.workers) < int(WORKERS[k]):
+						out.append([Commands.set_workers(s.tick, int(ids[k]), int(WORKERS[k])), "craft:workers"])
 				var tot: Array = []
 				for r in ROWS:
 					tot.append("%s=%d" % [AD.Arm.keys()[int(r[0])], c.arms.total(int(r[0]))])
@@ -244,14 +254,26 @@ func _recruits(s, c, me: int, now: float, ports: Dictionary) -> void:
 			else:
 				_say("recruit %s did not take its kit (%s %d -> %d)" % [cls, AD.Arm.keys()[first], int(p[1]), c.arms.total(first)])
 			continue
-		if int(recruited.get(cls, 0)) >= 1 or int(tried.get(cls, 0)) >= 4 or not _have_kit(c, cls):
+		if int(recruited.get(cls, 0)) >= 1 or int(tried.get(cls, 0)) >= MAX_TRIES or not _have_kit(c, cls):
 			continue
+		# Smoke4/5: the fighter went to airport[0], whose 3 berths held the admin's planes + the cargo plane
+		# ("no free berth (3 of 3 taken)"), 4 times, then gave up. Recruit at a port with a free berth; a full set
+		# of ports costs no try (wait for one to free up).
 		var kinds: Array = [DT.P_DOCK, DT.P_HARBOUR] if cls == "patrol_boat" else [DT.P_AIRPORT]
 		var bid := 0
+		var full := 0
 		for k in kinds:
-			if bid == 0 and not ports[k].is_empty():
-				bid = int(ports[k][0].bid)
+			for pt in ports[k]:
+				if bid != 0:
+					break
+				if s.transport.berths_taken(s, int(pt.id)) >= int(DT.PORT_BERTHS[k]):
+					full += 1
+					continue
+				bid = int(pt.bid)
 		if bid == 0:
+			if full > 0 and now >= float(tried.get(cls + ":full_t", 0.0)):
+				tried[cls + ":full_t"] = now + 60.0
+				_say("recruit %s waits: every port's berths are taken (%d full)" % [cls, full])
 			continue
 		tried[cls] = int(tried.get(cls, 0)) + 1
 		var before := {}
