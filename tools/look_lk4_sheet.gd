@@ -41,6 +41,8 @@ const PARTS := ["ports", "air"]
 
 var s
 var _lit := {}
+## civ_layer.gd FIRE_SUM of the tree this runs in (0 = none: every fire pool at full strength, as before LK4).
+var _fire_sum := float((load("res://game/civ_layer.gd") as Script).get_script_constant_map().get("FIRE_SUM", 0.0))
 
 func _init() -> void:
 	var args := {}
@@ -196,8 +198,10 @@ func _civ_cell(st: int, d: Dictionary, name: String, mode: String, cell: Vector2
 		boxes.append(Rect2i(at + w.position, w.size))
 	if not wins.is_empty() and not name.begins_with("prop/"):
 		_pool(g, scr, Vector2(cell.x / 2, cell.y - 5) + Vector2(0, 4), 2.6 * TPX, Color(col.r, col.g, col.b, 0.55))
-	for lp: Vector2i in e.get("lights", []):
-		_pool(g, scr, Vector2(at + lp), 4.0 * TPX, Color(col.r, col.g, col.b, 1.0))
+	var lts: Array = e.get("lights", [])
+	var fa := 1.0 if _fire_sum <= 0.0 else minf(1.0, _fire_sum / float(maxi(lts.size(), 1)))
+	for lp: Vector2i in lts:
+		_pool(g, scr, Vector2(at + lp), 4.0 * TPX, Color(col.r, col.g, col.b, fa))
 		var fe := Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)).intersection(Rect2i(Vector2i.ZERO, r.size))
 		if fe.has_area():
 			boxes.append(Rect2i(at + fe.position, fe.size))

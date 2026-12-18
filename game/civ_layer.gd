@@ -72,6 +72,8 @@ const MAX_ROUTES_FIELD := 10
 const SMOKE_MAX := 40            # smoke sources per settlement
 const PUFFS := 4                 # puffs per source
 const EMIS := Color(1.18, 1.10, 0.96, 1.0)   # lit glass gain (the grade's own emissive gain)
+const FIRE_SUM := 1.5        # one building's fire / lamp pools add up to at most this (a tower of small lamps is
+                             # not six bonfires: alien towers and halls blew the screen out white)
 const WHITE := Color(1, 1, 1, 1)
 const DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
@@ -1270,10 +1272,12 @@ func _lights_of(tw: Town, job: Dictionary, sp: Dictionary, dst: Rect2, door: Vec
 	if not wins.is_empty() and door != Vector2.INF:
 		var pr := 2.6 * TPX
 		job.lit.append([Rect2(0, 0, 1, 1), Rect2(door + Vector2(0, 4) - Vector2(pr, pr), Vector2(pr, pr) * 2.0), Color(col.r, col.g, col.b, 0.55)])
-	for lp: Vector2i in sp.get("lights", []):
+	var lts: Array = sp.get("lights", [])
+	var fa := minf(1.0, FIRE_SUM / float(maxi(lts.size(), 1)))
+	for lp: Vector2i in lts:
 		var c := dst.position + Vector2(lp)
 		var fr := 4.0 * TPX
-		job.fire.append([Rect2(0, 0, 1, 1), Rect2(c - Vector2(fr, fr), Vector2(fr, fr) * 2.0), Color(col.r, col.g, col.b, 1.0)])
+		job.fire.append([Rect2(0, 0, 1, 1), Rect2(c - Vector2(fr, fr), Vector2(fr, fr) * 2.0), Color(col.r, col.g, col.b, fa)])
 		# the fire's own pixels glow too
 		var fe := Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)).intersection(Rect2i(Vector2i.ZERO, rect.size))
 		if fe.has_area():
