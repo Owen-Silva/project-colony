@@ -12,9 +12,11 @@
 #        LK3ZOOM GATE OK | LK3ZOOM GATE BAD <zoom ...>   (lane mean frame ms within 3% of base; a missing number = BAD)
 set -u
 RES=${LZ_RES:-1920x1080}
-if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-	exec xvfb-run -a -s "-screen 0 ${RES}x24" bash "$0" "$@"
+# Always our own xvfb screen at RES (cloudtest --display's screen may be smaller and clamp the window).
+if [ -z "${LZ_IN_XVFB:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+	LZ_IN_XVFB=1 exec xvfb-run -a -s "-screen 0 ${RES}x24" bash "$0" "$@"
 fi
+echo "LK3ZOOM screen ${RES} own_xvfb=${LZ_IN_XVFB:-0} DISPLAY=${DISPLAY:-none}"
 BASE_REF=${1:?usage: cloud_look_lk3_zoom.sh <base-ref> <lane-ref>}
 LANE_REF=${2:?usage: cloud_look_lk3_zoom.sh <base-ref> <lane-ref>}
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
