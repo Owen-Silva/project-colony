@@ -409,7 +409,7 @@ static func _shed(seed: int) -> Array:
 	var im := Px.img(42, 45)
 	var roof := B._lay(im)
 	B._shingles(roof, B._pv([7, 3, 34, 3, 40, 16, 1, 16]), P.PLANK, 2, 4, 6, seed + 41)
-	Px.line(roof, 6, 4, 1, 15, P.PLANK[4])
+	Px.line(roof, 6, 4, 1, 15, P.PLANK[3])
 	Px.line(roof, 35, 4, 40, 15, P.PLANK[0])
 	Px.rect(roof, 1, 16, 40, 2, P.WOOD[1])
 	Px.rect(roof, 1, 16, 40, 1, P.WOOD[3])
