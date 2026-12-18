@@ -426,7 +426,8 @@ func test_navy_air_and_protocol(t) -> void:
 	t.check(CA.TYPES.slice(0, 4) == ["army_order", "army_focus", "squad_set", "army_spawn"], "the old ids keep their places")
 	for ty in CA.NAVY_TYPES:
 		t.check(Commands.scope_of(String(ty)) == Commands.PLAYER, "%s is a PLAYER command" % ty)
-	t.check(CA.validate(CA.air_order(0, 1, "patrol", 5, 5)) == CA.E_AIR_OP, "air_order: an unknown op refused (navy-n3)")
+	t.check(CA.validate(CA.air_order(0, 1, "loiter", 5, 5)) == CA.E_AIR_OP, "air_order: an unknown op refused (navy-n3)")
+	t.check(CA.validate(CA.air_order(0, 1, "patrol", 5, 5)) == "", "air_order: patrol is a real op (navy-n10)")
 	t.check(CA.validate(TS._json(CA.air_order(0, 1, "strike"))) == CA.E_AIR_POINT, "over the wire: a strike needs a point")
 	t.check(CA.validate(TS._json(CA.air_order(0, 1, "home"))) == "", "home needs none")
 	var d := OP.claim_docks()
