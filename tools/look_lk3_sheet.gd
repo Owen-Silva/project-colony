@@ -219,3 +219,5 @@ func _hero_to(s, t: Vector2i) -> void:
 	s.hero_y = t.y * Defs.SUB + Defs.SUB / 2
 	s.prev_x = s.hero_x
 	s.prev_y = s.hero_y
+	if "explore" in s and s.explore != null:   # a far spot is still fog: mark the whole view explored
+		s.explore.reveal_disc(s.world, posmod(t.x, Defs.WORLD_W), t.y, 72)
