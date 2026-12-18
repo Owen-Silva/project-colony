@@ -1,51 +1,22 @@
-**New in v0.2.4: fixes from playtesting, clearer controls and smoother multiplayer**
+**New in v0.2.5: updates that finish on a slow connection**
 
-**Placing buildings**
-- **One way to place, everywhere:** with a building in hand, left-click places it (hold and drag to keep placing) and right-click or **Esc** drops it. This now works the same in the E picker, Build mode, walls, bridges and the army tool (the E picker used to place with right-click). With the road tool, right-click on a road takes it up.
-- **Build mode list:** category chips at the top jump straight to a group, and one mouse-wheel notch scrolls one row.
-- The E picker says that docks, harbours, bridges and outposts are in Build mode, with the same buttons.
+**Get v0.2.5 by hand once**
+- **Anyone on v0.2.4 or older: download v0.2.5 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). The **Update** button in those versions gave up after 60 seconds, so on a slower connection it could never finish. From v0.2.5 on, the game updates itself.
+- **Your saves carry over.** Everyone needs v0.2.5 to play together: v0.2.4 and v0.2.5 can't join each other's worlds.
 
-**Outposts and crews**
-- **Outposts come earlier:** the **Outpost** now unlocks with **Logistics**, before **Boatbuilding**. Docks still need Boatbuilding.
-- **Add crew takes anyone idle:** while any grown-up is idle, Add crew sends someone: a qualified crew member first, then any free crew member, then an idle grown-up who joins the works crew. It is greyed, with the reason, only when the building is full, the crew is at its most, or nobody is idle. After the town charter the extra place is hired at once, not at the next sunrise.
-- Works crew rows say why a building is short of people and why **+** is off.
-- **Fire all** and **Fire staff** ask first ("Fire all 12? Click again") and fire on the second press.
+**Updates that finish**
+- **No more giving up after 60 seconds:** the update now comes in pieces of up to 8 MB. When the connection drops or stalls (no new data for 45 seconds), it keeps what already arrived and tries again by itself after a short wait. It only stops after 6 tries in a row that bring nothing new.
+- **Retry goes on where it stopped:** if it does stop, the **Retry** button carries on from what it already has instead of starting over.
+- The update card shows how far along it is (for example "45.1 of 126.2 MB") and the speed, and while it waits to try again it says so and how many MB it keeps.
+- **A damaged download is never installed:** the whole file is still checked (checksum) before it is installed. If it doesn't match, it is thrown away and the game you have stays as it is. An error page from the download server is never saved as part of the game file.
+- The failed message is short, in plain words, and wraps cleanly in a few lines instead of covering the health bar.
+- If the check for a new version gets no answer, the game tries again in 1, 2, 5, then 10 minutes instead of waiting 30, so it still finds the update that session.
 
-**Nights and knock-outs**
-- **Chill nights are survivable:** on **Chill**, night stalkers still stalk and bite, but they can't take your hero below half health, so a full-health hero lives through the night. Normal and Hard are unchanged.
-- A warning shows about a game minute before dark: "Night soon: stalkers come out. Stay near light."
-- One knock-out countdown, above the Health and Pack bars. The "Last knocked out" pin shows the distance in tiles, stays for one game day and never floats over your town.
-
-**Research screen**
-- The **Boatbuilding**, **Seafaring** and **Aviation** cards now show on the research screen.
-- A long research queue no longer pushes the screen wider than the window, and the bottom row of cards sits clear of the scrollbar.
-
-**Citizens towns and the economy**
-- **Public builds get their materials:** after the town charter, when a public build is short of stone, planks or another material that is for sale at market, the state buys it with treasury money (up to the room in storage) and the build goes ahead. The charter no longer sells off the public store's building materials.
-- **Balanced start:** at the charter, income tax is set so it covers the public payroll. A warning on the Tax rates card says when spending is more than taxes bring in and how long savings cover the gap, and it changes as you press the controls.
-- Both taxes sit in one **Tax rates** card with one **Apply** button.
-- A **Your first steps** card after the charter (set a tax, hire the works crew, sell the first goods) ticks itself off and leaves once done.
-- Empty Government tabs (Priorities, Bounties, Stockpile) and the Economy **Freight** tab stay hidden until they have something to show.
-
-**Multiplayer**
-- **A frozen friend is dropped after 10 seconds** (was 20), so the world doesn't stay stuck for everyone else.
-- If a joining colony can't find a place to land, it is dropped with a news line, and players joining after it no longer wait forever on "Finding a place to land...".
-- **Letters:** the write window closes when you press **Send**, and a note says a colonist is walking your letter and how long the road takes.
-- The Players panel shows plain PC names.
-- **Everyone needs to update:** v0.2.3 and v0.2.4 can't join each other's worlds. Press the **Update** button in the game to get v0.2.4. Your saves carry over.
-
-**Clearer screens**
-- The top bar's People line counts idle people correctly, and Sheltered turns red only when there is a real shortage, saying who is out and why.
-- The People screen no longer says "not enough beds (4 for 4 people)" for a full home, and its rows and Why list fit.
-- Create New World shows the Difficulty buttons at 1280x720.
-- Army **Recruit** lists the soldiers you can field now; the next era shows greyed with what to research first.
-- Boat line times are shown in game hours. A building at its **Stop at** target says so, and when its crew come back.
-- The STORAGE FULL banner keeps clear of the clock and the letter window.
-
-**Speed**
-- Big towns take less time per game tick: shelter, bed, health and power checks do less work, most of all at night.
+**Joining a friend**
+- If your game is too old to update itself (v0.2.4 or older) and you join a friend on v0.2.5, the game tells you: "Version mismatch: download 0.2.5 once from github.com/Owen-Silva/project-colony/releases/latest (your 0.2.4 can't update itself)."
 
 **Earlier**
+- v0.2.4: one way to place buildings everywhere, outposts that unlock with Logistics, Add crew that takes anyone idle, survivable Chill nights, public builds that buy their own materials, a balanced tax start at the charter, and a frozen friend dropped after 10 seconds in multiplayer.
 - v0.2.3: bridges, docks, harbours and airports with boat and plane lines, outposts on land away from home, freight companies (citizens worlds) and family storage.
 - v0.2.2: your Storage can always be rebuilt, even after it burned down with the crate full and no logs left.
 - v0.2.1: the modern army (16 research topics from gunpowder to heavy armour, new soldiers, vehicles and modern defences, an arms market), borrowing, officials and state companies, smoother multiplayer and skipping the night together.
@@ -58,7 +29,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.4, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.2.5, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -70,11 +41,11 @@
 2. Move **Project Colony.app** to your **Applications** folder (in-game updates only work from there), then double-click it.
 3. The first time, macOS says it can't verify the app (the game isn't checked by Apple). Click **Done**, then open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** (and enter your Mac password). After that it opens normally.
 
-**Updates:** when you're online the game checks this page for a newer version and shows an **Update** button. It installs the new version and keeps your saves. Players on v0.1.0 to v0.2.3 get this version through that button.
+**Updates:** when you're online the game checks this page for a newer version and shows an **Update** button. It installs the new version and keeps your saves. Players on v0.2.4 or older download this version once by hand from this page; after that, the game updates itself.
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.4-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.4-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.5-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.5-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 
