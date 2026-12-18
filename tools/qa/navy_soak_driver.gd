@@ -87,6 +87,13 @@ var vst := {}                  # vessel id -> last st
 var fuel_seen := {}            # row -> fuel (my planes)
 var rows := {}                 # (p0) row -> [kind, faction, mover, airborne]
 var hit_rows := {}
+var fwd_stage := 0             # (p0) forward airfield: 0 tp, 1 outpost, 2 airport, 3 find it, 4 up, 9 gave up
+var fwd_try := 0
+var fwd_air_try := 0
+var fwd_t := 0.0
+var next_fwd := 0.0
+var fwd_op := Vector2i(-1, -1)
+var fwd_port := {}
 var riders := {}               # landing craft squad -> [land squad ids] it boarded (walked back to the home dock to re-board)
 var n_evlog := 0
 var vst_logged := {}           # "id:st" -> true (each vessel state logged once)
@@ -169,6 +176,9 @@ func tick(s, me: int, now: float) -> void:
 	if front_at > 0.0 and now >= front_at + 20.0 and now >= next_front:
 		next_front = now + 30.0
 		_front_orders(s, me)
+	if me == 0 and front_at > 0.0 and now >= front_at + 40.0 and now >= next_fwd and fwd_stage < 4:
+		next_fwd = now + 4.0
+		_forward(s, ports, now)
 
 # --- admin (p0) --------------------------------------------------------------------------------------------------
 
@@ -259,6 +269,107 @@ static func _land_near(los, p: Vector2i) -> Vector2i:
 				var y := p.y + dy
 				if y > 2 and y < Defs.WORLD_H - 3 and los.tile(x, y) != Defs.Terrain.WATER and los.walkable(x, y, 0):
 					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+# --- forward airfield (p0) ---------------------------------------------------------------------------------------
+
+## planes_shot_down was 0 in smoke0-7. Only F_AA rows hit a plane: p0's front destroyer is F_SPLASH, so it fires a
+## shell at where a fast plane was (it lands flight ticks later), and p0's fighters sit ~730 tiles from the front, too
+## far for a there-and-back sortie (fuelmax 600). So p0 opens a forward airfield with real commands: the hero is
+## teleported (cheat tp, the sandbox is on) to explore the spot, an outpost goes down about FWD_FROM_P1 tiles short of
+## p1's home and an airport in its claim (Outposts.ALLOWED), within a one-way "base" hop of p0's home airport. p0's F_AA
+## plane squads then re-base there, and their patrols go for p1's planes in the air first.
+const FWD_FROM_P1 := [200, 180, 220, 240]
+const FWD_SIDE := [0, 50, -50]
+const FWD_MAX_BASE := 550      # tiles from each home airport (fighter fuelmax 600 - Air.RESERVE 24, with a margin)
+
+func _forward(s, ports: Dictionary, now: float) -> void:
+	var aps: Array = ports[DT.P_AIRPORT]
+	if aps.is_empty() or s.players.size() < 2 or now < fwd_t:
+		return
+	var src: Vector2i = aps[0].berth
+	var h1: Vector2i = s.players[1].colony.home
+	if fwd_stage == 0:
+		var n := FWD_FROM_P1.size() * FWD_SIDE.size()
+		if fwd_try >= n:
+			fwd_stage = 9
+			_say("ev role=%s forward airfield: gave up after %d spots" % [role, n])
+			return
+		var dist := int(FWD_FROM_P1[fwd_try % FWD_FROM_P1.size()])
+		var side := int(FWD_SIDE[fwd_try / FWD_FROM_P1.size()])
+		var dx := Defs.wrap_dx(src.x, h1.x)
+		var dy := src.y - h1.y
+		var l := float(maxi(1, maxi(absi(dx), absi(dy))))
+		var tx := posmod(h1.x + int(round(dx * dist / l - dy * side / l)), Defs.WORLD_W)
+		var ty := clampi(h1.y + int(round(dy * dist / l + dx * side / l)), 8, Defs.WORLD_H - 9)
+		fwd_op = Vector2i(tx, ty)
+		s.enqueue(Commands.cheat(s.tick, "tp", [tx, ty], 0))
+		_say("ev role=%s forward airfield try %d: hero tp to %s (%d tiles short of p1's home %s, side %d; %d from home airport %s)" % [
+			role, fwd_try + 1, str(fwd_op), dist, str(h1), side, Vessel.leg_len(src, fwd_op), str(src)])
+		fwd_try += 1
+		fwd_stage = 1
+		fwd_t = now + 4.0
+		return
+	if fwd_stage == 1:
+		var why := {}
+		var got := _fwd_scan(s, "outpost", fwd_op, 0, 30, aps, why)
+		if got.x < 0:
+			_say("ev role=%s forward airfield: no outpost spot by %s: %s" % [role, str(fwd_op), str(why)])
+			fwd_stage = 0
+			return
+		s.enqueue(Commands.place(s.tick, "outpost", got.x, got.y))
+		_say("ev role=%s forward airfield: outpost placed at %s (%d tiles from home airport)" % [role, str(got),
+			Vessel.leg_len(src, got)])
+		fwd_op = got
+		fwd_stage = 2
+		fwd_t = now + 4.0
+		return
+	if fwd_stage == 2:
+		var why2 := {}
+		var spot := _fwd_scan(s, "airport", fwd_op, 3, 40, aps, why2)
+		if spot.x < 0:
+			fwd_air_try += 1
+			_say("ev role=%s forward airfield: no airport spot by outpost %s (try %d): %s" % [role, str(fwd_op), fwd_air_try, str(why2)])
+			if fwd_air_try >= 5:
+				fwd_stage = 9
+			return
+		s.enqueue(Commands.place(s.tick, "airport", spot.x, spot.y))
+		_say("ev role=%s forward airfield: airport placed at %s (%d tiles from home airport)" % [role, str(spot), Vessel.leg_len(src, spot)])
+		fwd_stage = 3
+		fwd_t = now + 4.0
+		return
+	if fwd_stage == 3:
+		for p in aps:
+			if Vessel.leg_len(p.land, fwd_op) <= 48:
+				fwd_port = p
+				fwd_stage = 4
+				_say("ev role=%s forward airfield up: airport %d berth %s, %d tiles from home airport, %d from p1's home" % [
+					role, int(p.id), str(p.berth), Vessel.leg_len(src, p.berth), Vessel.leg_len(p.berth, h1)])
+				return
+		fwd_air_try += 1
+		if fwd_air_try >= 8:
+			fwd_stage = 9
+			_say("ev role=%s forward airfield: the airport by %s never showed up in the port list" % [role, str(fwd_op)])
+
+## The first spot (rings out from c, d0..d1) where kind may go for p0, within FWD_MAX_BASE of every home airport in
+## srcs (a fighter may be parked on either); why counts the refusals.
+func _fwd_scan(s, kind: String, c: Vector2i, d0: int, d1: int, srcs: Array, why: Dictionary) -> Vector2i:
+	for d in range(d0, d1 + 1):
+		for dy in range(-d, d + 1):
+			for dx in range(-d, d + 1):
+				if maxi(absi(dx), absi(dy)) != d or (dx + dy) % 2 != 0:
+					continue
+				var p := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
+				var far := false
+				for sp in srcs:
+					far = far or Vessel.leg_len(sp.berth, p) > FWD_MAX_BASE
+				if far:
+					why["far"] = int(why.get("far", 0)) + 1
+					continue
+				var e: String = s.placement_error_for(kind, p.x, p.y, 0)
+				if e == "":
+					return p
+				why[e] = int(why.get(e, 0)) + 1
 	return Vector2i(-1, -1)
 
 # --- ports and freight -------------------------------------------------------------------------------------------
@@ -561,6 +672,7 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 	var sqs := {}                # sq -> [tile, min fuel, armed]
 	var foes: Array = []         # enemy (other player's) unit tiles
 	var aa_foes: Array = []      # enemy F_AA units on the ground / water (the front destroyer): fly over them first
+	var air_foes: Array = []     # enemy planes in the air: an F_AA squad's patrol / strike goes for them first
 	for u in a.n:
 		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
 			continue
@@ -570,20 +682,30 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 				foes.append(t)
 				if (a.flags[u] & AD.F_AA) != 0 and (a.flags[u] & AD.F_AIRBORNE) == 0:
 					aa_foes.append(t)
+				if (a.flags[u] & AD.F_AIRBORNE) != 0:
+					air_foes.append(t)
 			continue
 		if a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
 			continue
 		var sq: int = a.squad[u]
 		if not sqs.has(sq):
-			sqs[sq] = [t, int(a.fuel[u]), false]
+			sqs[sq] = [t, int(a.fuel[u]), false, false]
 		sqs[sq][1] = mini(int(sqs[sq][1]), int(a.fuel[u]))
 		sqs[sq][2] = bool(sqs[sq][2]) or int(a.dmg[u]) > 0
+		sqs[sq][3] = bool(sqs[sq][3]) or (a.flags[u] & AD.F_AA) != 0
 	var k := 0
 	for sq in sqs:
 		k += 1
 		var here: Vector2i = sqs[sq][0]
 		if op == "home":
 			q.append([CA.air_order(0, sq, op), "air:" + op])
+			continue
+		if op == "base" and me == 0 and not fwd_port.is_empty() and bool(sqs[sq][3]):
+			var fb: Vector2i = fwd_port.berth
+			if Vessel.leg_len(here, fb) > 2:   # p0's fighters go to (and stay at) the forward airfield
+				q.append([CA.air_order(0, sq, op, fb.x, fb.y), "air:" + op])
+				_once("fwdbase%d" % sq, "ev role=%s plane squad %d bases at the forward airport %s (%d tiles, fuel %d)" % [
+					role, sq, str(fb), Vessel.leg_len(here, fb), int(sqs[sq][1])])
 			continue
 		if op == "base":
 			if k > 1:
@@ -604,7 +726,13 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		var tgt := Vector2i(-1, -1)
 		if op == "strike" or op == "patrol":
 			var bd := r + 1
-			for f in aa_foes:
+			if bool(sqs[sq][3]):
+				for f in air_foes:
+					var d := Vessel.leg_len(here, f)
+					if d < bd:
+						bd = d
+						tgt = f
+			for f in (aa_foes if tgt.x < 0 else []):
 				var d := Vessel.leg_len(here, f)
 				if d < bd:
 					bd = d
