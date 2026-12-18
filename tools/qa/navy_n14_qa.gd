@@ -567,6 +567,9 @@ func case_load() -> void:
 	ok("load", "the sim boarded both riflemen and the car: 6 of %d places" % cap, aboard == 3 and held == 6 and order_event() == "",
 		"aboard %d/3 held=%d refusal='%s'" % [aboard, held, order_event()])
 	ok("load", "the panel's Aboard line reads the sim (%d of %d)" % [held, cap], nav.aboard(sq) == Vector2i(held, cap), "nav=%s" % nav.aboard(sq))
+	ok("load", "the drawn text is 'Aboard: %d of %d' and ends inside the panel" % [held, cap],
+		panel.aboard_drawn == "Aboard: %d of %d" % [held, cap] and panel.aboard_end_x <= panel.size.x - 2.0 * panel._k,
+		"drawn='%s' end=%.0f panel w=%.0f" % [panel.aboard_drawn, panel.aboard_end_x, panel.size.x])
 	await shot("load_aboard")
 
 ## A dry beach reachable in one leg (the route view's own preview), 3+ tiles from the craft, nearest first.

@@ -12,6 +12,9 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const W_ART := 150
+## navy-n14: the Aboard text last drawn beside Load troops, and where it ends (QA reads both).
+var aboard_drawn := ""
+var aboard_end_x := 0.0
 const PAD := 4
 const HEAD := 15
 const ROW := 12
@@ -94,7 +97,8 @@ func _layout() -> void:
 		_hits.append([Rect2(PAD * k + i * (bw + 2 * k), y, bw, BTN * k), String(ORDERS[i][0])])
 	y += (BTN + 2) * k
 	if nav.has_landing(sq) and nav.mode == "":     # navy-n14: Load troops + "Aboard: N of M" beside it (hidden while a
-		_hits.append([Rect2(PAD * k, y, (w - 2 * PAD * k - 2 * k) / 2.0, BTN * k), "load"])   # route is planned: the
+		var lbw := _font.get_string_size("Load troops", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 8 * k   # route is planned:
+		_hits.append([Rect2(PAD * k, y, lbw, BTN * k), "load"])  # the button fits its label so Aboard has room; the
 		y += (BTN + 2) * k                                     # Send / Cancel row keeps its place, clear of the chips)
 	if nav.mode != "":
 		var hw := (w - 2 * PAD * k - 2 * k) / 2.0
@@ -211,8 +215,12 @@ func _draw() -> void:
 		_label_button("load", "Load troops", false)
 		var ab: Vector2i = nav.aboard(sq)
 		var lr: Rect2 = hit_rect("load")
-		draw_string(_font, Vector2(lr.end.x + 4 * k, lr.position.y + 10.5 * k), "Aboard: %d of %d" % [ab.x, ab.y],
-			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.PAPER)
+		var ax := lr.end.x + 4 * k
+		aboard_drawn = "Aboard: %d of %d" % [ab.x, ab.y]   # short form only if a big count can't fit the panel
+		if _font.get_string_size(aboard_drawn, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > size.x - PAD * k - ax:
+			aboard_drawn = "%d of %d" % [ab.x, ab.y]
+		aboard_end_x = ax + _font.get_string_size(aboard_drawn, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(_font, Vector2(ax, lr.position.y + 10.5 * k), aboard_drawn, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.PAPER)
 	if nav.mode != "":
 		_label_button("send", "Send (Enter)", false)
 		_label_button("cancel", "Cancel (Esc)", false)
