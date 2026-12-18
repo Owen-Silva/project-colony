@@ -750,11 +750,11 @@ func ports() -> Array:
 					where = "outpost %d" % (i + 1)
 		var row := {"bid": int(bd.id), "kind": kind, "name": "%s (%s)" % [nm, where], "ob": ob,
 			"fuel": CA._port_fuel(c, ob)}
-		if kind == "airport":                      # navy-n9: berths (DT.PORT_BERTHS) and the planes based there now
-			var a = _army()
+		if kind == "airport":                      # navy-n9: berths (DT.PORT_BERTHS) and what holds them now
 			row["pid"] = pid
 			row["berths"] = int(tr.ports[pid].get("berths", 0)) if pid != 0 else 0
-			row["taken"] = Air.based_at(a, pid) if pid != 0 and a != null else 0
+			# navy-n13: freight vessels AND planes share an airport's berths: the sim's own count (Air.berth_refusal)
+			row["taken"] = int(tr.berths_taken(sim, pid)) if pid != 0 else 0
 		out.append(row)
 	return out
 
