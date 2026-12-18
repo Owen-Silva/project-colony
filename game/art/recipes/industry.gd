@@ -1542,6 +1542,7 @@ static func _smithy(seed: int) -> Array:
 
 ## Powder mill: a tall stone mill under a steep wood-shingle roof, a red warning diamond over a strapped door,
 ## a waterwheel turning in a stone race on the right, red-banded powder kegs and saltpeter sacks.
+## Look-lk2b: the wheel hangs on a timber A-frame set into the race, with spray and drips off the paddles.
 static func _powder_mill(seed: int) -> Image:
 	var r := Px.rng(seed, 260)
 	var im := B._canvas(2, 2, B.R2)          # 72 x 98, footprint rows 33..96, origin (36, 96)
@@ -1606,10 +1607,29 @@ static func _powder_mill(seed: int) -> Image:
 		var e := c + Vector2(cos(a), sin(a)) * 13.0
 		Px.rect(pd, roundi(e.x) - 1, roundi(e.y) - 1, 3, 3, P.PLANK[2] if e.y < c.y else P.PLANK[1])
 	B._stamp(im, pd)
+	# Look-lk2b: timber A-frame carrying the axle: two raking legs set into the race bed, a bolted cross tie and
+	# a bearing block under the hub (lit left/upper edges, shaded right/lower ones)
+	var af := B._lay(im)
+	Px.line(af, 54, 78, 49, 88, P.WOOD[3], 3)
+	Px.line(af, 53, 78, 48, 88, P.WOOD[4])
+	Px.line(af, 55, 78, 50, 88, P.WOOD[1])
+	Px.line(af, 60, 78, 65, 88, P.WOOD[3], 3)
+	Px.line(af, 59, 78, 64, 88, P.WOOD[2])
+	Px.rect(af, 50, 83, 15, 3, P.WOOD[3])
+	Px.rect(af, 50, 83, 15, 1, P.WOOD[4])
+	Px.rect(af, 50, 85, 15, 1, P.WOOD[1])
+	for bx in [51, 63]:
+		Px.put(af, bx, 84, P.METAL[2])
+	Px.rect(af, 51, 76, 13, 4, P.WOOD[3])
+	Px.rect(af, 51, 76, 13, 1, P.WOOD[4])
+	Px.rect(af, 51, 79, 13, 1, P.WOOD[1])
+	Px.rect(af, 63, 77, 1, 2, P.WOOD[2])
+	B._stamp(im, af)
 	var hb := B._lay(im)
 	Px.shaded_ellipse(hb, c.x, c.y, 3.0, 3.0, P.METAL, 1, 3)
 	Px.put(hb, roundi(c.x), roundi(c.y), P.INK_SOFT)
 	B._stamp(im, hb)
+	_mill_spray(im)
 	# powder kegs with red bands (front middle)
 	for kx in [32, 39]:
 		var kg := B._lay(im)
@@ -1625,6 +1645,31 @@ static func _powder_mill(seed: int) -> Image:
 	B._sack(sk2, 16.5, 96.0, 7.0, 8.0, 0)
 	B._stamp(im, sk2)
 	return im
+
+## Look-lk2b: water on the powder mill wheel, painted straight onto the sprite (no ink rings on droplets). The race
+## runs left to right, so the wheel turns with its foot going right: paddles enter the water on the left with a
+## splash, rise out of it on the right streaming drips, and the water breaks white round the two frame legs.
+## Only the FOAM tone and the WATER ramp: nothing here lights at night.
+static func _mill_spray(im: Image) -> void:
+	# legs go under the waterline
+	for x0 in [47, 63]:
+		for x in range(x0, x0 + 5):
+			Px.put(im, x, 89, P.WATER[3])
+			Px.put(im, x, 90, P.WATER[2])
+		Px.put(im, x0, 89, P.FOAM)
+		Px.put(im, x0 + 4, 89, P.FOAM)
+		Px.put(im, x0 + 1, 88, P.FOAM)
+	# churn where the paddles bite (left) and leave (right) the water
+	for p in [Vector2i(46, 88), Vector2i(47, 87), Vector2i(48, 86), Vector2i(46, 86), Vector2i(53, 88), Vector2i(54, 89),
+			Vector2i(60, 88), Vector2i(61, 89), Vector2i(66, 88), Vector2i(67, 87)]:
+		Px.put(im, p.x, p.y, P.FOAM)
+	for p in [Vector2i(45, 85), Vector2i(49, 85), Vector2i(47, 84)]:
+		Px.put(im, p.x, p.y, P.WATER[3])
+	# drips streaming off the rising paddles (right side, below each paddle)
+	for p in [Vector2i(69, 80), Vector2i(66, 85), Vector2i(70, 70)]:
+		Px.put(im, p.x, p.y, P.FOAM)
+		Px.put(im, p.x, p.y + 1, P.WATER[3])
+		Px.put(im, p.x, p.y + 2, P.WATER[2])
 
 # --- Arsenal (3x3) ---------------------------------------------------------------------------------------
 
