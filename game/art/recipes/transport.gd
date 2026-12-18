@@ -32,12 +32,12 @@ const GREEN_LIGHT := Color("#8dffa6")
 ## Window glass inside a prop image (prop px): turned into warm lit panes in the .glow image.
 const PANES := {
 	"shed": [Rect2i(8, 21, 5, 4), Rect2i(30, 33, 5, 5)],
-	"warehouse": [Rect2i(9, 28, 6, 5), Rect2i(51, 28, 5, 5)],
+	"warehouse": [Rect2i(9, 30, 6, 5), Rect2i(51, 30, 5, 5), Rect2i(9, 52, 6, 5), Rect2i(52, 52, 4, 5)],
 	"terminal": [Rect2i(5, 15, 26, 7), Rect2i(14, 23, 8, 6)],
 	"tower": [Rect2i(5, 11, 16, 9)],
 }
 ## Ground shadow depth (px above the foot) per prop; thin props get a small foot blot instead.
-const SHADOW_DEPTH := {"shed": 11, "warehouse": 14, "crane": 8, "crates": 6, "barrels": 5, "terminal": 9, "tower": 7}
+const SHADOW_DEPTH := {"shed": 11, "warehouse": 16, "crane": 9, "crates": 6, "barrels": 5, "terminal": 9, "tower": 7}
 
 static func build(s, seed: int) -> void:
 	var props := _props(seed)
@@ -248,7 +248,7 @@ static func _harbour_ground(lay: Dictionary, seed: int, sd: int) -> Image:
 		B._stamp(g, face)
 	var yard := B._lay(g)
 	var pv := TBA.lrect(sd, f, 0, 16, L, D - 16)
-	B._masonry(yard, pv.position.x, pv.position.y, pv.size.x, pv.size.y, r, 6, P.GRAVEL)
+	_flags(yard, pv, r)
 	B._stamp(g, yard)
 	var q := B._lay(g)
 	B._masonry(q, quay.position.x, quay.position.y, quay.size.x, quay.size.y, r, 5)
@@ -265,6 +265,32 @@ static func _harbour_ground(lay: Dictionary, seed: int, sd: int) -> Image:
 		for i in quay.size.x / 7:
 			Px.put(g, quay.position.x + 3 + i * 7 + Px.hash3(i, seed, 61) % 4, quay.end.y + 9, Color(P.FOAM, 0.6))
 	return g
+
+## Flagstone paving in canvas rect d: staggered courses of big slabs in mortar, each lit on its top row and left
+## column, shaded on its bottom row, some slabs a tone darker, a few chips.
+static func _flags(l: Image, d: Rect2i, r: RandomNumberGenerator) -> void:
+	var F: Array = P.FLAGSTONE
+	Px.rect(l, d.position.x, d.position.y, d.size.x, d.size.y, F[1])
+	var y := d.position.y
+	var row := 0
+	while y < d.end.y:
+		var h := mini(7 + (row % 2), d.end.y - y)
+		var x := d.position.x - (6 if row % 2 else 0)
+		while x < d.end.x:
+			var w := 10 + r.randi_range(0, 6)
+			var x0 := maxi(x, d.position.x)
+			var x1 := mini(x + w - 1, d.end.x)
+			if x1 - x0 >= 2 and h >= 3:
+				var t := 2 if r.randf() < 0.28 else 3
+				Px.rect(l, x0, y, x1 - x0, h - 1, F[t])
+				Px.rect(l, x0, y, x1 - x0, 1, F[t + 1])
+				Px.rect(l, x0, y, 1, h - 1, F[t + 1])
+				Px.rect(l, x0 + 1, y + h - 2, x1 - x0 - 1, 1, F[t - 1])
+				if r.randf() < 0.35:
+					Px.put(l, x0 + 2 + r.randi_range(0, maxi(x1 - x0 - 5, 0)), y + 2 + r.randi_range(0, maxi(h - 5, 0)), F[t - 1])
+			x += w
+		y += h
+		row += 1
 
 static func _apron_rect(f: Rect2i) -> Rect2i:
 	return Rect2i(f.position.x + 1, f.position.y + TBA.RUNWAY_ROWS * 32, f.size.x - 2, 3 * 32 - 1)
@@ -392,11 +418,12 @@ static func _shed(seed: int) -> Array:
 	Px.put(im, 22, 26, P.METAL[2])
 	return [im, Vector2i(21, 44)]
 
-## Harbour warehouse: red tile roof, plank upper storey over a stone ground floor, a big door with a leaf
-## slid aside on an iron rail, goods inside, two lit windows, a hoist beam.
+## Harbour warehouse: red tile roof, a plank upper storey with a loft door under its hoist beam (rope, hook),
+## a floor beam, a stone ground floor with a big door (a leaf slid aside on an iron rail, goods inside), posts at
+## the corners, four lit windows.
 static func _warehouse(seed: int) -> Array:
 	var r := Px.rng(seed, 402)
-	var im := Px.img(66, 56)
+	var im := Px.img(66, 70)
 	var roof := B._lay(im)
 	B._shingles(roof, B._pv([8, 4, 58, 4, 64, 22, 2, 22]), P.ROOF, 2, 4, 6, seed + 42)
 	Px.line(roof, 7, 5, 2, 21, P.ROOF[4])
@@ -408,70 +435,89 @@ static func _warehouse(seed: int) -> Array:
 	B._box(ridge, 7, 1, 52, 4, P.ROOF[3], P.ROOF[1], P.ROOF[0])
 	B._stamp(im, ridge)
 	var wall := B._lay(im)
-	B._hboards(wall, 4, 25, 58, 12, P.PLANK, 1, 4, r)
-	B._masonry(wall, 4, 37, 58, 18, r)
-	Px.rect(wall, 4, 37, 58, 1, P.STONE[3])
-	B._post(wall, 4, 25, 4, 30, P.WOOD)
-	B._post(wall, 58, 25, 4, 30, P.WOOD)
-	Px.rect(wall, 22, 34, 18, 21, P.INK_SOFT)
-	Px.rect(wall, 22, 34, 18, 3, P.INK)
-	B._crate_box(wall, 24, 44, 9, 9, 3, r)
-	B._barrel(wall, 33, 44, 6, 10)
-	B._box(wall, 18, 32, 34, 2, P.METAL[2], P.METAL[1], P.METAL[0])
-	B._vboards(wall, 40, 34, 10, 21, P.WOOD, 2, 5, r)
-	B._window(wall, 9, 28, 6, 5)
-	B._window(wall, 51, 28, 5, 5)
+	B._hboards(wall, 4, 25, 58, 16, P.PLANK, 1, 4, r)
+	B._masonry(wall, 4, 43, 58, 26, r)
+	Px.rect(wall, 4, 43, 58, 1, P.STONE[3])
+	Px.rect(wall, 3, 41, 60, 2, P.WOOD[1])
+	Px.rect(wall, 3, 41, 60, 1, P.WOOD[3])
+	B._post(wall, 4, 25, 4, 44, P.WOOD)
+	B._post(wall, 58, 25, 4, 44, P.WOOD)
+	# loft door, open, a crate inside
+	B._box(wall, 26, 27, 14, 14, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	Px.rect(wall, 27, 28, 12, 13, P.INK_SOFT)
+	Px.rect(wall, 27, 28, 12, 2, P.INK)
+	B._crate_box(wall, 29, 34, 8, 7, 2, r)
+	# big door: dark bay with goods, the leaf slid right on its rail
+	Px.rect(wall, 22, 48, 18, 21, P.INK_SOFT)
+	Px.rect(wall, 22, 48, 18, 3, P.INK)
+	B._crate_box(wall, 24, 58, 9, 10, 3, r)
+	B._barrel(wall, 33, 57, 6, 11)
+	B._box(wall, 18, 46, 34, 2, P.METAL[2], P.METAL[1], P.METAL[0])
+	B._vboards(wall, 40, 48, 10, 21, P.WOOD, 2, 5, r)
+	Px.rect(wall, 40, 48, 10, 1, P.WOOD[3])
+	B._window(wall, 9, 30, 6, 5)
+	B._window(wall, 51, 30, 5, 5)
+	B._window(wall, 9, 52, 6, 5)
+	B._window(wall, 52, 52, 4, 5)
 	B._stamp(im, wall)
 	var hb := B._lay(im)
-	B._box(hb, 29, 26, 5, 4, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	B._box(hb, 30, 21, 6, 4, P.WOOD[3], P.WOOD[2], P.WOOD[1])
 	B._stamp(im, hb)
-	Px.rect(im, 31, 30, 1, 2, P.ROPE[1])
-	return [im, Vector2i(33, 55)]
+	Px.rect(im, 33, 25, 1, 6, P.ROPE[1])
+	Px.rect(im, 32, 31, 3, 1, P.METAL[2])
+	Px.put(im, 34, 32, P.METAL[2])
+	return [im, Vector2i(33, 69)]
 
-## Iron lattice quay crane, jib to the right (flipped for the left): stone plinth, red cab, A-frame with tie
-## ropes, stone counterweight, a crate hanging on the hook.
+## Iron lattice quay crane, jib to the right (flipped for the left): stone plinth, two lattice legs, a red cab
+## with a glass front, an A-frame with tie ropes, counter-jib and stone counterweight, a crate on the hook.
 static func _crane(seed: int) -> Array:
 	var r := Px.rng(seed, 403)
-	var im := Px.img(62, 62)
+	var im := Px.img(72, 80)
 	var pl := B._lay(im)
-	B._masonry(pl, 23, 50, 17, 12, r, 4)
-	Px.rect(pl, 23, 50, 17, 1, P.STONE[4])
+	B._masonry(pl, 26, 66, 19, 13, r, 4)
+	Px.rect(pl, 26, 66, 19, 1, P.STONE[4])
 	B._stamp(im, pl)
 	var mast := B._lay(im)
-	Px.rect(mast, 27, 20, 2, 30, P.METAL[3])
-	Px.rect(mast, 34, 20, 2, 30, P.METAL[1])
-	for k in 5:
-		var y := 21 + k * 6
-		Px.rect(mast, 29, y, 5, 1, P.METAL[2])
-		Px.line(mast, 29, y + 1, 33, y + 5, P.METAL[2])
+	Px.rect(mast, 30, 28, 3, 38, P.METAL[3])
+	Px.rect(mast, 32, 28, 1, 38, P.METAL[2])
+	Px.rect(mast, 38, 28, 3, 38, P.METAL[2])
+	Px.rect(mast, 40, 28, 1, 38, P.METAL[1])
+	for k in 6:
+		var y := 30 + k * 6
+		Px.rect(mast, 33, y, 5, 1, P.METAL[2])
+		Px.line(mast, 33, y + 1, 37, y + 5, P.METAL[1])
 	B._stamp(im, mast)
 	var jib := B._lay(im)
-	B._beam(jib, 36, 14, 59, 18, P.METAL)
-	Px.rect(jib, 14, 13, 12, 3, P.METAL[2])
-	Px.rect(jib, 14, 13, 12, 1, P.METAL[3])
+	B._beam(jib, 43, 21, 69, 24, P.METAL)
+	Px.rect(jib, 13, 20, 15, 3, P.METAL[2])
+	Px.rect(jib, 13, 20, 15, 1, P.METAL[3])
+	Px.rect(jib, 13, 22, 15, 1, P.METAL[1])
 	B._stamp(im, jib)
 	var cw := B._lay(im)
-	B._box(cw, 13, 15, 8, 7, P.STONE[3], P.STONE[2], P.STONE[1])
+	B._box(cw, 12, 23, 10, 9, P.STONE[3], P.STONE[2], P.STONE[1])
+	Px.rect(cw, 13, 27, 8, 1, P.STONE[1])
 	B._stamp(im, cw)
 	var cab := B._lay(im)
-	B._box(cab, 24, 10, 15, 11, P.ROOF[3], P.ROOF[2], P.ROOF[1])
-	Px.rect(cab, 23, 8, 17, 3, P.ROOF[0])
-	Px.rect(cab, 23, 8, 17, 1, P.ROOF[2])
-	Px.rect(cab, 31, 12, 6, 5, GLASS)
-	Px.put(cab, 32, 13, GLASS_HI)
+	B._box(cab, 27, 15, 17, 14, P.ROOF[3], P.ROOF[2], P.ROOF[1])
+	Px.rect(cab, 26, 12, 19, 3, P.ROOF[0])
+	Px.rect(cab, 26, 12, 19, 1, P.ROOF[2])
+	Px.rect(cab, 35, 18, 7, 6, GLASS)
+	Px.line(cab, 36, 22, 38, 18, GLASS_HI)
+	Px.rect(cab, 29, 19, 4, 8, P.ROOF[1])
+	Px.rect(cab, 29, 19, 1, 8, P.ROOF[0])
 	B._stamp(im, cab)
 	var af := B._lay(im)
-	Px.line(af, 28, 8, 31, 2, P.METAL[2], 2)
-	Px.line(af, 35, 8, 32, 2, P.METAL[1], 2)
+	Px.line(af, 31, 12, 34, 4, P.METAL[2], 2)
+	Px.line(af, 40, 12, 37, 4, P.METAL[1], 2)
 	B._stamp(im, af)
-	Px.line(im, 32, 3, 58, 16, P.ROPE[0])
-	Px.line(im, 31, 3, 15, 12, P.ROPE[0])
-	Px.rect(im, 55, 20, 1, 15, P.INK_SOFT)
+	Px.line(im, 36, 4, 68, 20, P.ROPE[0])
+	Px.line(im, 35, 4, 14, 19, P.ROPE[0])
+	Px.rect(im, 64, 26, 1, 18, P.INK_SOFT)
 	var hk := B._lay(im)
-	Px.rect(hk, 54, 35, 3, 2, P.METAL[2])
-	B._crate_box(hk, 50, 38, 11, 9, 3, r)
+	Px.rect(hk, 63, 44, 3, 2, P.METAL[2])
+	B._crate_box(hk, 59, 47, 11, 10, 3, r)
 	B._stamp(im, hk)
-	return [im, Vector2i(31, 61)]
+	return [im, Vector2i(35, 79)]
 
 ## Crate stack: two big crates on the ground, a third on top (lit lids, plank fronts, corner irons).
 static func _crates(seed: int) -> Array:
