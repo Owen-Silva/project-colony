@@ -395,31 +395,14 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 		var sq := int(it[0])
 		var lc := bool(it[1])
 		var at: Vector2i = it[2]
-		var phase := (ship_step + sq) % (3 if lc else 2)
-		if lc and phase == 0:       # navy-n14 ship_board: the troops standing within Ships.BOARD_R walk aboard
-			var near: Array = []
-			for l in sqs.land:
-				if Defs.tile_dist(l[1], at) <= 2:
-					near.append(int(l[0]))
-			if not near.is_empty():
-				riders[sq] = near
-			q.append([CA.ship_board(0, sq), "ship:board"])
+		if lc:
+			_lc_round(s, me, sq, at, sqs, docks)
 			continue
-		if phase == (2 if lc else 1):
+		var phase := (ship_step + sq) % 2
+		if phase == 1:
 			q.append([CA.return_to_base(0, sq, []), "ship:home"])
-			if lc and riders.has(sq):   # the riders it put ashore walk back to the beach by the home dock
-				var hb := _beach(los, docks[0].berth)
-				if hb.x >= 0:
-					q.append([Commands.army_order(0, riders[sq], "move", hb.x, hb.y), "riders:home"])
 			continue
 		var dst: Dictionary = docks[(ship_step / 2 + sq) % docks.size()]
-		if lc:
-			var beach := _beach(los, dst.berth)
-			if beach.x >= 0:
-				q.append([CA.unload_at(0, sq, beach.x, beach.y, []), "ship:unload"])
-			else:
-				_once("nobeach", "ev role=%s no beach by %s" % [role, str(dst.berth)])
-			continue
 		var w: Vector2i = Ships.find_water(los, dst.berth.x + 2, dst.berth.y + 2, 10)
 		if w.x < 0 or plan != null or Defs.tile_dist(w, at) < 4:
 			continue
@@ -429,6 +412,98 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 				return
 			q.append([CA.ship_order(0, sq, pts), "ship:sail"]))
 		break      # one planner at a time: the next squads plan on the next round
+
+## Landing craft rounds (one step per 45 s ship round): gather -> board -> unload -> home -> gather.
+## Smoke3-5: boards=0, every ship_board refused "no idle troops within 2 tiles": the 4 riders were spawned on a beach
+## 2 tiles off the craft, so the squad's outer members stood 3 off (a WHOLE squad must be within Ships.BOARD_R), and
+## the old (ship_step + sq) % 3 cycle could sail the craft off (unload) before it ever boarded. Now the riders are
+## walked onto the shore tile next to the craft first, and the board goes out only once every member is in reach
+## (re-sent moves otherwise; after 3 rounds the board is sent anyway, so a refusal is logged).
+var lc_stage := {}             # landing craft squad -> "gather" / "board" / "unload" / "home"
+var lc_wait := {}              # landing craft squad -> board rounds spent waiting for the riders
+
+func _lc_round(s, me: int, sq: int, at: Vector2i, sqs: Dictionary, docks: Array) -> void:
+	var a = s.army
+	var los = a.los
+	var st: String = lc_stage.get(sq, "gather")
+	var land_ids := {}
+	for l in sqs.land:
+		land_ids[int(l[0])] = l[1]
+	if riders.has(sq):          # drop rider squads that are gone (killed / merged)
+		var keep: Array = []
+		for r in riders[sq]:
+			if land_ids.has(int(r)) or _riding(a, int(r)):
+				keep.append(int(r))
+		riders[sq] = keep
+		if keep.is_empty():
+			riders.erase(sq)
+	match st:
+		"gather", "board":
+			if not riders.has(sq):
+				var near: Array = []
+				for l in sqs.land:
+					if Defs.tile_dist(l[1], at) <= 8 and not _rider_elsewhere(int(l[0]), sq):
+						near.append(int(l[0]))
+				if near.is_empty():
+					_once("noriders%d" % sq, "ev role=%s landing craft sq %d at %s: no own land squad within 8 tiles" % [role, sq, str(at)])
+					lc_stage[sq] = "gather"
+					return
+				riders[sq] = near
+			var spot := _beach(los, at)
+			var far := _riders_out_of_reach(a, riders[sq], at)
+			if st == "board" and (far == 0 or int(lc_wait.get(sq, 0)) >= 3):
+				q.append([CA.ship_board(0, sq), "ship:board"])
+				_say("ev role=%s landing craft sq %d at %s: board (riders %s, %d members out of reach)" % [role, sq, str(at),
+					str(riders[sq]), far])
+				lc_wait[sq] = 0
+				lc_stage[sq] = "unload"
+				return
+			if spot.x >= 0 and far > 0:
+				q.append([Commands.army_order(0, riders[sq], "move", spot.x, spot.y), "riders:gather"])
+			if st == "board":
+				lc_wait[sq] = int(lc_wait.get(sq, 0)) + 1
+			lc_stage[sq] = "board"
+		"unload":
+			var dst: Dictionary = docks[0]
+			for d in docks:             # the beach by the dock farthest from the craft (not the one it boarded at)
+				if Defs.tile_dist(d.berth, at) > Defs.tile_dist(dst.berth, at):
+					dst = d
+			var beach := _beach(los, dst.berth)
+			if beach.x >= 0:
+				q.append([CA.unload_at(0, sq, beach.x, beach.y, []), "ship:unload"])
+			else:
+				_once("nobeach", "ev role=%s no beach by %s" % [role, str(dst.berth)])
+			lc_stage[sq] = "home"
+		"home":
+			q.append([CA.return_to_base(0, sq, []), "ship:home"])
+			lc_stage[sq] = "gather"
+
+static func _riding(a, sq: int) -> bool:
+	if sq < 0 or not a.squads.is_live(sq):
+		return false
+	for u in a.squads.members[sq]:
+		if a.ships.riding.has(u):
+			return true
+	return false
+
+func _rider_elsewhere(land_sq: int, lc_sq: int) -> bool:
+	for k in riders:
+		if int(k) != lc_sq and int(land_sq) in riders[k]:
+			return true
+	return false
+
+## Members of the rider squads standing more than Ships.BOARD_R from the craft (riding ones count as in reach).
+static func _riders_out_of_reach(a, rs: Array, at: Vector2i) -> int:
+	var far := 0
+	for r in rs:
+		if not a.squads.is_live(int(r)):
+			continue
+		for u in a.squads.members[int(r)]:
+			if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED or a.ships.riding.has(u):
+				continue
+			if Defs.tile_dist(Vector2i(a.x[u] >> 8, a.y[u] >> 8), at) > Ships.BOARD_R:
+				far += 1
+	return far
 
 ## A dry walkable tile 4-next to sailable water, near tile p.
 static func _beach(los, p: Vector2i) -> Vector2i:
