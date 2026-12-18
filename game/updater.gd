@@ -36,6 +36,10 @@ extends Node
 ## Test-only args (never a token): --update-url=<releases/latest JSON url> (also enables the updater in a source run),
 ## --update-auto (start the update as soon as a newer version is found), --update-shot=<png> (save a screenshot once
 ## the button shows, then quit), --update-exit-after-check (quit once a check is answered: a clean exit flushes the log).
+## lane updater-dl: --update-shot-state=downloading|failed (take that --update-shot once the card is in that state
+## instead: downloading after 6 s with bytes in, failed after 2 s), --update-download-only=<path> (download and verify
+## into <path>, print "UPDATER: download-only ok <bytes> bytes in <s> s" and quit; no install; works in a source run,
+## which then takes the Windows asset pair: the slow-link gate tools/cloud_updater_slow.sh).
 ##
 ## Dev channel (lane dev-channel, game/dev_build.gd): a dev build (feature tag "dev", the "Windows Dev" preset) never
 ## reads releases/latest. It checks the rolling GitHub prerelease tagged "dev" (DEV_URL; tools/publish_dev.sh keeps it
@@ -67,6 +71,8 @@ const STALL_S := 45.0             # big download: the byte count has not grown f
 const MAX_TRIES := 6              # big download: failed attempts in a row that added no byte before the card says FAILED
 const RETRY_WAIT_S := [2.0, 4.0, 8.0, 15.0, 15.0, 15.0]   # wait before retry n (by failed attempts in a row)
 const DL_CHUNK := 1 << 20         # bytes HTTPRequest may read per frame (its 64 KiB default caps ~3.8 MB/s at 60 fps)
+## What a download that gave up on the network says (never a bare error code; lane updater-dl, Addendum C).
+const GAVE_UP_TEXT := "The download stopped: the connection was too slow or dropped\n(%s).\nRetry goes on where it stopped, or get the game from the download page."
 
 enum State { IDLE, AVAILABLE, DOWNLOADING, INSTALLING, FAILED }
 
@@ -93,6 +99,9 @@ var _auto := false
 var _exit_after_check := false
 var _shot_path := ""
 var _shot_t := -1.0
+var _shot_state := State.AVAILABLE
+var _dl_only := ""                # --update-download-only path ("" = a normal update)
+var _dl_t0 := 0
 var _check_t := 0.0
 var _checking := false
 var _http_check: HTTPRequest
@@ -545,6 +554,12 @@ func _ready() -> void:
 	_auto = _arg("update-auto") != ""
 	_exit_after_check = _arg("update-exit-after-check") != ""
 	_shot_path = _arg("update-shot")
+	match _arg("update-shot-state"):
+		"downloading":
+			_shot_state = State.DOWNLOADING
+		"failed":
+			_shot_state = State.FAILED
+	_dl_only = _arg("update-download-only")
 	platform = platform_of(OS.get_name())
 	if platform == "macos" and OS.has_feature("template"):
 		_mac_check_writable()
@@ -592,9 +607,10 @@ func _process(delta: float) -> void:
 			changed.emit()
 		elif _att_active:
 			_watch()
-	if _shot_path != "" and state == State.AVAILABLE and Engine.get_process_frames() > 30:
+	if _shot_path != "" and state == _shot_state and Engine.get_process_frames() > 30 \
+			and (state != State.DOWNLOADING or downloaded_bytes > 0):
 		_shot_t = maxf(_shot_t, 0.0) + delta
-		if _shot_t >= 3.0:
+		if _shot_t >= {State.AVAILABLE: 3.0, State.DOWNLOADING: 6.0, State.FAILED: 2.0}.get(state, 3.0):
 			_take_shot()
 
 ## Delete a .old.exe / .download.tmp left by an update. The old process may still be exiting: retry for ~30 s.
@@ -744,16 +760,19 @@ func start_update() -> void:
 	if latest.is_empty() or state == State.DOWNLOADING or state == State.INSTALLING:
 		return
 	error_text = ""
-	var urls := asset_urls(latest, platform)
+	var urls := asset_urls(latest, "windows" if platform == "" and _dl_only != "" else platform)
 	if urls[0] == "" or urls[1] == "":
 		_fail("This release has no installer file")
 		return
-	if not OS.has_feature("template"):
+	if not OS.has_feature("template") and _dl_only == "":
 		_fail("Updating needs the exported game")
 		return
 	if urls[0] != _part_url:
 		total_bytes = -1                # another file: nothing to resume
-	if platform == "macos":
+	if _dl_only != "":
+		_tmp_path = _dl_only
+		_dl_t0 = Time.get_ticks_msec()
+	elif platform == "macos":
 		if not _mac_prepare(urls[0] == _part_url):
 			return
 	else:
@@ -785,7 +804,7 @@ func _on_sha_done(result: int, code: int, _h: PackedStringArray, body: PackedByt
 		if retryable(result, code):
 			_retry_later("sha", plain_reason(result, code), false)
 		else:
-			_fail("Download failed: " + plain_reason(result, code))
+			_fail("The download failed: " + plain_reason(result, code))
 		return
 	_expected_sha = parse_sha256_text(body.get_string_from_utf8())
 	if _expected_sha == "":
@@ -894,7 +913,7 @@ func _speed_sample() -> void:
 func _retry_later(step: String, reason: String, moved: bool) -> void:
 	tries = 0 if moved else tries + 1
 	if tries >= MAX_TRIES:
-		_fail("Download failed: %s.\nYour connection may be slow or dropping. Retry goes on\nwhere it stopped, or get the game from the download page." % reason, true)
+		_fail(GAVE_UP_TEXT % reason, true)
 		return
 	_retry_step = step
 	retry_in = retry_wait_s(tries)
@@ -943,7 +962,7 @@ func _on_exe_done(result: int, code: int, headers: PackedStringArray, _body: Pac
 	if retryable(result, code):
 		_retry_later("bin", plain_reason(result, code), _bank(0, -1))
 	else:
-		_fail("Download failed: " + plain_reason(result, code))
+		_fail("The download failed: " + plain_reason(result, code))
 
 ## Every byte is in _tmp_path: verify the sha256, then install.
 func _finish_bin() -> void:
@@ -958,10 +977,19 @@ func _finish_bin() -> void:
 		_fail("Download was damaged (checksum mismatch)")
 		return
 	print("UPDATER: sha256 ok " + got)
+	if _dl_only != "":
+		print("UPDATER: download-only ok %d bytes in %.1f s" % [file_len(_tmp_path), (Time.get_ticks_msec() - _dl_t0) / 1000.0])
+		get_tree().quit()
+		return
 	if platform == "macos":
 		_install_mac.call_deferred()
 	else:
 		_install.call_deferred()      # let the "Installing" label draw first
+
+## Bytes a Retry would keep (a partial download of the offered file; 0 = it starts over).
+func resume_bytes() -> int:
+	return _have if _part_url != "" and _part_url == asset_urls(latest, "windows" if platform == "" else platform)[0] \
+		and _tmp_path != "" and FileAccess.file_exists(_tmp_path) else 0
 
 func _net_reason(result: int, code: int, h: HTTPRequest) -> String:
 	return "http %d" % code if result == HTTPRequest.RESULT_SUCCESS else "network error %d, %s" % [result, _tls_tried(h)]
@@ -1145,6 +1173,8 @@ func _fail(msg: String, keep_partial := false) -> void:
 	error_text = msg
 	state = State.FAILED
 	changed.emit()
+	if _dl_only != "" and _shot_path == "":
+		get_tree().quit(1)           # the download-only test run has no player to press Retry
 
 func open_download_page() -> void:
 	var url: String = latest.get("html_url", "")

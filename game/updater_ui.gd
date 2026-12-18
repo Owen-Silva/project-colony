@@ -3,8 +3,9 @@ extends CanvasLayer
 ## once a newer version is known, then up until the player updates (no close button).
 ##   Title screen: a small card in the bottom-right corner: "Update available: vX.Y.Z" + [Update now].
 ##   In a world:   one compact [Update to vX.Y.Z] button in the bottom-left corner, above the menu bar.
-##   Downloading / installing: the same spot shows a label + progress bar. Failed: the error + [Retry]
-##   [Open download page].
+##   Downloading / installing: the same spot shows a label + progress bar: percent, "MB of MB" and the speed; while
+##   a failed attempt waits to retry, why and when (lane updater-dl). Failed: the reason in words (never a bare error
+##   code), whether Retry goes on where it stopped, + [Retry] [Open download page].
 ##   macOS copy that cannot replace itself (updater.manual_reason): "move the game to Applications, or download it
 ##   again" + [Open download page] instead of [Update now].
 
@@ -94,19 +95,41 @@ func _refresh() -> void:
 	elif st == updater.State.DOWNLOADING:
 		_bar.visible = true
 		var p: float = updater.progress
-		if p >= 0.0:
-			_label.text = "Downloading %s  %d%%" % [v, int(p * 100.0)]
-			_bar.value = p * 100.0
-		else:
-			_label.text = "Downloading %s  %.1f MB" % [v, updater.downloaded_bytes / 1048576.0]
-			_bar.value = 0.0
+		_label.text = download_text(v, p, int(updater.downloaded_bytes), int(updater.total_bytes), float(updater.speed_bps),
+			String(updater.retry_note), float(updater.retry_in))
+		_bar.value = p * 100.0 if p >= 0.0 else 0.0
 	elif st == updater.State.INSTALLING:
 		_label.text = "Installing %s..." % v
 	elif st == updater.State.FAILED:
-		_label.text = "Update failed: " + String(updater.error_text)
+		_label.text = failed_text(String(updater.error_text), int(updater.resume_bytes()))
 		_btn_retry.visible = true
 		_btn_page.visible = true
 	_layout()
+
+static func _mb(b: int) -> String:
+	return "%.1f" % (b / 1048576.0)
+
+## The downloading label: "Downloading v0.2.5  34%" over "45.1 of 131.2 MB  0.6 MB/s"; while a failed attempt waits,
+## why and when it tries again; after the wait, until bytes flow, "Reconnecting...".
+static func download_text(v: String, p: float, got: int, total: int, speed: float, note: String, retry_in: float) -> String:
+	var head := "Downloading %s  %d%%" % [v, int(p * 100.0)] if p >= 0.0 else "Downloading " + v
+	var size := ("%s of %s MB" % [_mb(got), _mb(total)]) if total > 0 else "%s MB" % _mb(got)
+	if retry_in >= 0.0:
+		return "%s\nPaused: %s.\nTrying again in %d s (keeps the %s MB it has)" % [head, note, ceili(retry_in), _mb(got)]
+	if note != "":
+		return "%s\n%s  reconnecting (%s)..." % [head, size, note]
+	if speed > 0.0:
+		size += "  %.1f MB/s" % (speed / 1048576.0) if speed >= 104857.6 else "  %d KB/s" % int(speed / 1024.0)
+	return head + "\n" + size
+
+## The failed label: the reason (updater.error_text, in words) and what the two buttons do.
+static func failed_text(err: String, keep: int) -> String:
+	var t := err if err.begins_with("The download") else "Update failed: " + err
+	if err.contains("download page"):
+		return t
+	if keep > 0:
+		return t + "\nRetry goes on from %s MB, or get the game from the download page." % _mb(keep)
+	return t + "\nRetry, or get the game from the download page."
 
 func _layout() -> void:
 	var vp := get_viewport().get_visible_rect().size
