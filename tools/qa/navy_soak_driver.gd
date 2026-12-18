@@ -299,7 +299,12 @@ func _forward(s, ports: Dictionary, now: float) -> void:
 			return
 		var fl: Vector2i = fwd_port.land
 		var fac := AD.player_faction(0)
+		# smoke15: army.sim is bound only inside tick / apply (sim.gd nulls it after: no RefCounted cycle), so from
+		# here plane_airport saw no port registry and returned {} every round. Bind it for this read, as sim.gd does.
+		var was_sim = s.army.sim
+		s.army.sim = s
 		var pa: Dictionary = s.army.plane_airport(fac, fl.x, fl.y, 1)
+		s.army.sim = was_sim
 		if pa.is_empty() or Vector2i(pa.berth) != Vector2i(fwd_port.berth):
 			# smoke14: this fired every round with nothing based there. Say what plane_airport picked and how the
 			# forward airport's own berths count (taken incl. freight / cap / military based / still a port of p0).
