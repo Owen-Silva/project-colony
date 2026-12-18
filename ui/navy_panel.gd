@@ -12,6 +12,8 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const W_ART := 150
+## navy-n14: the Load troops button reads "Load" (pairs with Unload) so "Aboard: N of M" fits beside it in 150 art px.
+const LOAD_LABEL := "Load"
 ## navy-n14: the Aboard text last drawn beside Load troops, and where it ends (QA reads both).
 var aboard_drawn := ""
 var aboard_end_x := 0.0
@@ -97,7 +99,7 @@ func _layout() -> void:
 		_hits.append([Rect2(PAD * k + i * (bw + 2 * k), y, bw, BTN * k), String(ORDERS[i][0])])
 	y += (BTN + 2) * k
 	if nav.has_landing(sq) and nav.mode == "":     # navy-n14: Load troops + "Aboard: N of M" beside it (hidden while a
-		var lbw := _font.get_string_size("Load troops", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 8 * k   # route is planned:
+		var lbw := _font.get_string_size(LOAD_LABEL, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 8 * k   # route is planned:
 		_hits.append([Rect2(PAD * k, y, lbw, BTN * k), "load"])  # the button fits its label so Aboard has room; the
 		y += (BTN + 2) * k                                     # Send / Cancel row keeps its place, clear of the chips)
 	if nav.mode != "":
@@ -212,7 +214,7 @@ func _draw() -> void:
 	for o in ORDERS:
 		_label_button(String(o[0]), String(o[1]), nav.mode == String(o[0]))
 	if hit_rect("load").size.x > 0.0:     # navy-n14
-		_label_button("load", "Load troops", false)
+		_label_button("load", LOAD_LABEL, false)
 		var ab: Vector2i = nav.aboard(sq)
 		var lr: Rect2 = hit_rect("load")
 		var ax := lr.end.x + 4 * k
