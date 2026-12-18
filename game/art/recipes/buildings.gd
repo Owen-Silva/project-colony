@@ -202,36 +202,40 @@ static func _hboards(im: Image, x: int, y: int, w: int, h: int, ramp: Array, bas
 		by += bh
 
 ## Shingle courses inside a polygon: rows `rh` tall, shingles `sw` wide, staggered, dark course
-## line + gap, lit top-left corner, a few tone-jittered shingles.
+## line + gap, lit top-left corner, a few tone-jittered shingles. Drawn shingle by shingle with native
+## rect fills into a pattern, then copied through the polygon's coverage (one hash per shingle, no
+## per-pixel loop; same pixels as the old per-pixel pass, checked in test_look_lk1).
 static func _shingles(im: Image, pts: PackedVector2Array, ramp: Array, base: int, rh: int, sw: int, seed: int) -> void:
-	var lay := _lay(im)
-	Px.poly(lay, pts, ramp[base])
-	var u := lay.get_used_rect()
-	var y0 := u.position.y
+	var cov := _lay(im)
+	Px.poly(cov, pts, Color.WHITE)
+	var u := cov.get_used_rect()
+	if u.size.x <= 0 or u.size.y <= 0:
+		return
+	var pat := _lay(im)
 	var top := ramp.size() - 1
-	for y in range(y0, u.end.y):
-		var row := (y - y0) / rh
-		var ly := (y - y0) % rh
+	var dk1: Color = ramp[maxi(base - 1, 0)]
+	var dk2: Color = ramp[maxi(base - 2, 0)]
+	for row in (u.size.y + rh - 1) / rh:
+		var py := u.position.y + row * rh
 		var off := (row % 2) * (sw / 2) + sw * 8
-		for x in range(u.position.x, u.end.x):
-			if lay.get_pixel(x, y).a < 0.5:
-				continue
-			var lx := (x + off) % sw
-			var hv := Px.hash3((x + off) / sw, row, seed) % 9
+		for si in range((u.position.x + off) / sw, (u.end.x - 1 + off) / sw + 1):
+			var hv := Px.hash3(si, row, seed) % 9
 			var t := base
 			if hv == 0:
 				t = base - 1
 			elif hv == 1:
 				t = mini(base + 1, top)
-			var c: Color = ramp[t]
-			if ly == rh - 1:
-				c = ramp[maxi(base - 1, 0)] if lx > 0 and lx < sw - 1 else ramp[maxi(base - 2, 0)]
-			elif lx == 0 or (ly == rh - 2 and lx == sw - 1):
-				c = ramp[maxi(base - 1, 0)]
-			elif ly == 0 or (lx == 1 and ly < rh - 2):
-				c = ramp[mini(t + 1, top)]
-			lay.set_pixel(x, y, c)
-	Px.paste(im, lay, 0, 0)
+			var hi: Color = ramp[mini(t + 1, top)]
+			var px := si * sw - off
+			Px.rect(pat, px, py, sw, rh, ramp[t])
+			Px.rect(pat, px + 1, py, sw - 1, 1, hi)              # lit top row
+			Px.rect(pat, px + 1, py, 1, rh - 2, hi)              # lit left column
+			Px.rect(pat, px, py, 1, rh - 1, dk1)                 # joint
+			Px.rect(pat, px + sw - 1, py + rh - 2, 1, 1, dk1)    # gap under the next shingle
+			Px.rect(pat, px + 1, py + rh - 1, sw - 2, 1, dk1)    # course line
+			Px.rect(pat, px, py + rh - 1, 1, 1, dk2)
+			Px.rect(pat, px + sw - 1, py + rh - 1, 1, 1, dk2)
+	im.blit_rect_mask(pat, cov, u, u.position)
 
 ## Course of foundation stones.
 static func _stone_course(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
@@ -478,7 +482,7 @@ static func _shelter(seed: int, lk: Dictionary) -> Image:
 	_stamp(im, wall)
 	# hip roof
 	var roof := _lay(im)
-	_shingles_c(roof, _pv([17, 12, 55, 12, 70, 63, 2, 63]), rr, 2, 5, 6, seed)
+	_shingles(roof, _pv([17, 12, 55, 12, 70, 63, 2, 63]), rr, 2, 5, 6, seed)
 	Px.line(roof, 16, 13, 3, 62, rr[4])
 	Px.line(roof, 56, 13, 69, 62, rr[1])
 	Px.rect(roof, 2, 63, 68, 3, rr[1])
@@ -1274,7 +1278,7 @@ static func _add_homes(s, seed: int) -> void:
 				s.windows[nm] = _window_band(s.images[nm], s.origins[nm]) if own else s.windows[name]
 	_tones.clear()
 
-# --- Cached roof tones: a roof pattern is computed once per geometry, then painted per ramp with one
+# --- Cached thatch tones: a thatch pattern is computed once per geometry, then painted per ramp with one
 # native masked blit per tone (variants that only recolour a roof skip the per-pixel pass).
 
 static var _tones := {}
@@ -1305,58 +1309,6 @@ static func _tone_done(key: String, u: Rect2i, big: PackedByteArray, stride: int
 				big.slice(t * stride, (t + 1) * stride)) if (used & (1 << t)) != 0 else null)
 	_tones[key] = m
 	return m
-
-## _shingles' exact pattern as tone indices (same pixels for the same ramp, cached by geometry).
-static func _shingle_tones(w: int, h: int, pts: PackedVector2Array, n: int, base: int, rh: int, sw: int, seed: int) -> Array:
-	var key := "sh|%d|%d|%s|%d|%d|%d|%d|%d" % [w, h, pts, n, base, rh, sw, seed]
-	if _tones.has(key):
-		return _tones[key]
-	var cv := _tone_cover(w, h, pts)
-	var u: Rect2i = cv[0]
-	var a: PackedByteArray = cv[1]
-	var uw := u.size.x
-	var stride := uw * u.size.y * 4
-	var big := PackedByteArray()
-	big.resize(stride * n)
-	big.fill(0)
-	var used := 0
-	var top := n - 1
-	var y0 := u.position.y
-	for y in range(y0, u.end.y):
-		var row := (y - y0) / rh
-		var ly := (y - y0) % rh
-		var off := (row % 2) * (sw / 2) + sw * 8
-		var ry := (y - y0) * uw - u.position.x
-		var last := -1
-		var hv := 0
-		for x in range(u.position.x, u.end.x):
-			var i := (ry + x) * 4 + 3
-			if a[i] < 128:
-				continue
-			var lx := (x + off) % sw
-			var si := (x + off) / sw
-			if si != last:
-				last = si
-				hv = Px.hash3(si, row, seed) % 9
-			var t := base
-			if hv == 0:
-				t = base - 1
-			elif hv == 1:
-				t = mini(base + 1, top)
-			var c := t
-			if ly == rh - 1:
-				c = maxi(base - 1, 0) if lx > 0 and lx < sw - 1 else maxi(base - 2, 0)
-			elif lx == 0 or (ly == rh - 2 and lx == sw - 1):
-				c = maxi(base - 1, 0)
-			elif ly == 0 or (lx == 1 and ly < rh - 2):
-				c = mini(t + 1, top)
-			big[c * stride + i] = 255
-			used |= 1 << c
-	return _tone_done(key, u, big, stride, n, used)
-
-## Same pixels as _shingles(im, pts, ramp, base, rh, sw, seed), painted from the cached tone pattern.
-static func _shingles_c(im: Image, pts: PackedVector2Array, ramp: Array, base: int, rh: int, sw: int, seed: int) -> void:
-	_paint_tones(im, _shingle_tones(im.get_width(), im.get_height(), pts, ramp.size(), base, rh, sw, seed), ramp)
 
 ## Thatch: straw laid in courses `ch` rows deep, vertical straw streaks, a shadowed lower edge per course,
 ## sun-caught tips; the left hip lit and the right hip in shade (light from the top-left). `pts` is the
@@ -1459,7 +1411,7 @@ static func _roof0(im: Image, pts: PackedVector2Array, lk: Dictionary, seed: int
 	var br := Vector2i(pts[2])
 	var bl := Vector2i(pts[3])
 	var roof := _lay(im)
-	_shingles_c(roof, pts, rr, 2, 4, 5, seed + 9)
+	_shingles(roof, pts, rr, 2, 4, 5, seed + 9)
 	Px.line(roof, tl.x - 1, tl.y + 1, bl.x + 1, bl.y - 1, rr[4])
 	Px.line(roof, tr.x + 1, tr.y + 1, br.x - 1, br.y - 1, rr[1])
 	Px.rect(roof, bl.x, bl.y, br.x - bl.x, 3, rr[2])
@@ -1792,7 +1744,7 @@ static func _house(seed: int, lk: Dictionary) -> Image:
 	_stamp(im, wall)
 	# hip roof
 	var roof := _lay(im)
-	_shingles_c(roof, _pv([16, 10, 56, 10, 70, 61, 2, 61]), rr, 2, 5, 6, seed + 3)
+	_shingles(roof, _pv([16, 10, 56, 10, 70, 61, 2, 61]), rr, 2, 5, 6, seed + 3)
 	Px.line(roof, 15, 11, 3, 60, rr[3])
 	Px.line(roof, 57, 11, 69, 60, rr[0])
 	Px.rect(roof, 2, 61, 68, 3, P.WOOD[2])
@@ -1867,7 +1819,7 @@ static func _stone_house(seed: int, lk: Dictionary) -> Image:
 	_stamp(im, steps)
 	# roof
 	var roof := _lay(im)
-	_shingles_c(roof, _pv([24, 14, 80, 14, 101, 83, 3, 83]), rr, 2, 6, 7, seed + 5)
+	_shingles(roof, _pv([24, 14, 80, 14, 101, 83, 3, 83]), rr, 2, 6, 7, seed + 5)
 	Px.line(roof, 23, 15, 4, 82, rr[4])
 	Px.line(roof, 81, 15, 100, 82, rr[1])
 	Px.rect(roof, 3, 83, 98, 3, rr[1])

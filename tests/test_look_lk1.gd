@@ -56,23 +56,67 @@ func test_look_lk1_constants_agree(t) -> void:
 		t.check(int(Art.VARIANTS.get(k, 0)) == B.HOME_VARIANTS, "%s: Art.VARIANTS matches the recipe" % k)
 		t.check(Art.AGED.has(k), "%s is an aged kind" % k)
 
-## The cached-tone roof painter draws exactly what _shingles draws (roof shapes the homes use, several ramps).
-func test_look_lk1_cached_shingles_match(t) -> void:
+## The rect-fill _shingles draws exactly what the old per-pixel pass drew (reference copy below): the home
+## roofs and the shared call sites (other recipes), several ramps, triangle and fractional polygons.
+func test_look_lk1_shingles_match_per_pixel_reference(t) -> void:
 	var cases := [
 		[72, 98, [17, 12, 55, 12, 70, 63, 2, 63], 2, 5, 6, SEED],
 		[72, 98, [16, 10, 56, 10, 70, 61, 2, 61], 2, 5, 6, SEED + 3],
 		[104, 141, [24, 14, 80, 14, 101, 83, 3, 83], 2, 6, 7, SEED + 5],
+		[104, 141, [12, 26, 92, 26, 101, 86, 3, 86], 2, 5, 7, SEED + 7],
+		[72, 98, [36, 14, 36, 34, 6, 66, 6, 50], 3, 4, 6, SEED],
+		[72, 98, [36, 14, 66, 50, 66, 66, 36, 34], 2, 4, 6, SEED + 1],
+		[72, 98, [36, 14, 60, 54, 12, 54], 3, 4, 6, SEED + 2],
+		[104, 141, [51.5, 6, 63, 18, 40, 18], 2, 3, 4, SEED + 12],
+		[40, 30, [6, 3, 31, 3, 36, 15, 1, 15], 2, 4, 6, SEED + 41],
+		[56, 70, [26, 24, 50, 65, 2, 65], 2, 4, 5, SEED + 261],
 	]
+	var bad := 0
 	for c: Array in cases:
-		for ramp: Array in [P.ROOF, P.SLATE, P.CLOTH_TEAL]:
+		for ramp: Array in [P.ROOF, P.SLATE, P.WOOD, P.CLOTH_TEAL, [P.WOOD[1], P.WOOD[2], P.WOOD[3], P.WOOD[4]]]:
+			if c[3] >= ramp.size():
+				continue
 			var a := Px.img(c[0], c[1])
 			var b := Px.img(c[0], c[1])
-			B._shingles(a, B._pv(c[2]), ramp, c[3], c[4], c[5], c[6])
-			B._shingles_c(b, B._pv(c[2]), ramp, c[3], c[4], c[5], c[6])
-			t.check(a.get_data() == b.get_data(), "cached shingles match _shingles (%dx%d seed %d)" % [c[0], c[1], c[6]])
-			var again := Px.img(c[0], c[1])
-			B._shingles_c(again, B._pv(c[2]), ramp, c[3], c[4], c[5], c[6])
-			t.check(again.get_data() == b.get_data(), "cached shingles repeat exactly")
+			a.fill(P.LIMEWASH[2])
+			b.fill(P.LIMEWASH[2])
+			_shingles_ref(a, B._pv(c[2]), ramp, c[3], c[4], c[5], c[6])
+			B._shingles(b, B._pv(c[2]), ramp, c[3], c[4], c[5], c[6])
+			if a.get_data() != b.get_data():
+				bad += 1
+				t.check(false, "_shingles differs from the per-pixel reference (%dx%d %s seed %d)" % [c[0], c[1], c[2], c[6]])
+	t.check(bad == 0, "rect-fill _shingles matches the per-pixel reference in every case")
+
+## The pre-lk1 per-pixel _shingles, kept verbatim as the reference.
+func _shingles_ref(im: Image, pts: PackedVector2Array, ramp: Array, base: int, rh: int, sw: int, seed: int) -> void:
+	var lay := B._lay(im)
+	Px.poly(lay, pts, ramp[base])
+	var u := lay.get_used_rect()
+	var y0 := u.position.y
+	var top := ramp.size() - 1
+	for y in range(y0, u.end.y):
+		var row := (y - y0) / rh
+		var ly := (y - y0) % rh
+		var off := (row % 2) * (sw / 2) + sw * 8
+		for x in range(u.position.x, u.end.x):
+			if lay.get_pixel(x, y).a < 0.5:
+				continue
+			var lx := (x + off) % sw
+			var hv := Px.hash3((x + off) / sw, row, seed) % 9
+			var t := base
+			if hv == 0:
+				t = base - 1
+			elif hv == 1:
+				t = mini(base + 1, top)
+			var c: Color = ramp[t]
+			if ly == rh - 1:
+				c = ramp[maxi(base - 1, 0)] if lx > 0 and lx < sw - 1 else ramp[maxi(base - 2, 0)]
+			elif lx == 0 or (ly == rh - 2 and lx == sw - 1):
+				c = ramp[maxi(base - 1, 0)]
+			elif ly == 0 or (lx == 1 and ly < rh - 2):
+				c = ramp[mini(t + 1, top)]
+			lay.set_pixel(x, y, c)
+	Px.paste(im, lay, 0, 0)
 
 ## Every home kind has stage 0 and stage 1, each in every variant, with a shadow, a night window band and the base
 ## sprite's canvas and origin.
