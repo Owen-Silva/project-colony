@@ -451,11 +451,16 @@ func _port_leaks() -> void:
 	for rn in ["building/airport.rw_n", "building/airport.rw", "building/airport.rw_s"]:
 		names.append(rn)
 	var tl := [0, 0, 0, 0]
+	var pairs: Array = []
 	for n: String in names:
-		if not s.images.has(n + ".glow"):
-			continue
-		var gi: Image = s.images[n + ".glow"]
-		var go: Vector2i = s.origins[n + ".glow"]
+		for suf: String in [".glow", ".beacon"]:
+			if s.images.has(n + suf):
+				pairs.append([n, n + suf])
+	for pr: Array in pairs:
+		var n: String = pr[0]
+		var gn: String = pr[1]
+		var gi: Image = s.images[gn]
+		var go: Vector2i = s.origins[gn]
 		var bases: Array = [n]
 		if s.images.has(n + ".shadow"):
 			bases.append(n + ".shadow")
@@ -499,7 +504,7 @@ func _port_leaks() -> void:
 		var ts := PackedStringArray()
 		for i in mini(top.size(), 5):
 			ts.append("#%08x x%d" % [top[i][1], top[i][0]])
-		print("LK4 portleak %s lit=%d leak07=%d leak12=%d off=%d top=%s" % [n, lit, l7, l12, off, " ".join(ts)])
+		print("LK4 portleak %s lit=%d leak07=%d leak12=%d off=%d top=%s" % [gn, lit, l7, l12, off, " ".join(ts)])
 		tl[0] += 1
 		tl[1] += l7
 		tl[2] += l12
