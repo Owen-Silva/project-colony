@@ -1207,7 +1207,7 @@ static func _chimney(im: Image, x: int, y: int, w: int, h: int) -> void:
 const TOWN_SUFFIX := ".t"        # game/art/art.gd TOWN_SUFFIX
 const VARIANT_SEP := "~"         # game/art/art.gd VARIANT_SEP
 const HOME_KINDS := ["shelter", "house", "stone_house"]
-const HOME_VARIANTS := 4         # game/art/art.gd VARIANTS[kind]
+const HOME_VARIANTS := 3         # game/art/art.gd VARIANTS[kind]
 ## [footprint w, footprint h, rise, shadow depth]
 const HOME_SPEC := {"shelter": [2, 2, R2, 34], "house": [2, 2, R2, 34], "stone_house": [3, 3, R3, 50]}
 
@@ -1220,29 +1220,29 @@ static func home_look(kind: String, stage: int, v: int) -> Dictionary:
 	v = posmod(v, HOME_VARIANTS)
 	var stone := kind == "stone_house"
 	var lk := {
-		"shake": false, "chim": [1, 2, 1, 0][v], "boxes": [true, false, true, false][v],
-		"fence": [false, true, false, true][v], "lean": [false, false, true, true][v],
-		"ivy": [true, false, false, true][v], "door": [P.WOOD, P.SHAKE, P.WOOD, P.SHAKE][v],
+		"shake": false, "chim": [1, 2, 0][v], "boxes": [true, false, true][v],
+		"fence": [false, true, false][v], "lean": [false, false, true][v],
+		"ivy": [true, false, true][v], "door": [P.WOOD, P.SHAKE, P.WOOD][v],
 	}
 	if stone:
-		lk.chim = [1, 2, 3, 1][v]
-		lk.wall = [P.STONE, P.SANDSTONE, P.STONE, P.SANDSTONE][v]
+		lk.chim = [1, 2, 3][v]
+		lk.wall = [P.STONE, P.SANDSTONE, P.STONE][v]
 	if stage == 0:
-		lk.roof = [P.THATCH, P.THATCH_OLD, P.THATCH_REED, P.SHAKE][v]
-		lk.shake = v == 3
+		lk.roof = [P.THATCH, P.THATCH_OLD, P.SHAKE][v]
+		lk.shake = v == 2
 		if not stone:
-			lk.wall = [P.DAUB, P.LIMEWASH, P.DAUB, P.CANVAS][v]
+			lk.wall = [P.DAUB, P.LIMEWASH, P.CANVAS][v]
 	else:
 		match kind:
 			"shelter":
-				lk.roof = [P.ROOF, P.TILE_OCHRE, P.SLATE, P.TILE_BROWN][v]
+				lk.roof = [P.ROOF, P.TILE_OCHRE, P.SLATE][v]
 			"house":
-				lk.roof = [P.CLOTH_TEAL, P.SLATE, P.TILE_BROWN, P.ROOF][v]
-				lk.door = [P.CLOTH_TEAL, P.CLOTH_RED, P.CLOTH_TEAL, P.SLATE][v]
+				lk.roof = [P.CLOTH_TEAL, P.SLATE, P.TILE_BROWN][v]
+				lk.door = [P.CLOTH_TEAL, P.CLOTH_RED, P.SLATE][v]
 			_:
-				lk.roof = [P.ROOF, P.SLATE, P.TILE_BROWN, P.TILE_OCHRE][v]
+				lk.roof = [P.ROOF, P.SLATE, P.TILE_BROWN][v]
 		if not stone:
-			lk.wall = [P.CANVAS, P.LIMEWASH, P.PLASTER_ROSE, P.PLASTER_OCHRE][v]
+			lk.wall = [P.CANVAS, P.LIMEWASH, P.PLASTER_ROSE][v]
 	return lk
 
 static func draw_home(kind: String, stage: int, v: int, seed: int) -> Image:

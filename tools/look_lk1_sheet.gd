@@ -153,8 +153,8 @@ func _time() -> void:
 						tot[i] += d[i]
 					if rnd == 0:
 						print("LK1T %s s%d v%d draw=%.2f outline=%.2f shadow=%.2f band=%.2f" % [kind, stage, v, d[0], d[1], d[2], d[3]])
-		print("LK1T homes %s: draw=%.1f outline=%.1f shadow=%.1f band=%.1f (24 sprites)" % [
-			"cold" if rnd == 0 else "warm", tot[0], tot[1], tot[2], tot[3]])
+		print("LK1T homes %s: draw=%.1f outline=%.1f shadow=%.1f band=%.1f (%d sprites)" % [
+			"cold" if rnd == 0 else "warm", tot[0], tot[1], tot[2], tot[3], HOMES.size() * 2 * B.HOME_VARIANTS])
 	# _window_band (what the build registers) vs a reference RGB scan, on every sprite that has a band
 	var same := 0
 	var diff: Array = []

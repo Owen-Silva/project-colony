@@ -50,7 +50,7 @@ const STAGE_SUFFIX := ["", TOWN_SUFFIX, MODERN_SUFFIX]
 ## ".shadow" and night window band). Picked by a stable hash of the building's tile (variant_of), never randf, so
 ## every peer and every reload draws the same house the same way.
 const VARIANT_SEP := "~"
-const VARIANTS := {"shelter": 4, "house": 4, "stone_house": 4}
+const VARIANTS := {"shelter": 3, "house": 3, "stone_house": 3}
 ## v0.2.3 (lane v023-outart): aged kinds drawn outside modern_civ.gd (recipes/outpost.gd draws both looks). Kept
 ## apart from AGED, which lists exactly modern_civ.KINDS (tests/test_modern_civ.gd).
 const AGED_MORE := {"outpost": true}

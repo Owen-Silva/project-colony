@@ -46,7 +46,6 @@ const ROPE := [Color("#6b4a2e"), Color("#a67b45"), Color("#d6ad6a")]
 ## Look-lk1 homes: era-stage and variant ramps (dark -> light, light from the top-left). Roofs 5 tones, walls 4
 ## tones (drop-in for CANVAS: [1] eave shadow, [2] body, [3] lit specks).
 const THATCH_OLD := [Color("#3f3528"), Color("#6b5a3f"), Color("#94805a"), Color("#b9a77a"), Color("#ddd0a4")]
-const THATCH_REED := [Color("#3a2a22"), Color("#5e4430"), Color("#86643f"), Color("#ad8a55"), Color("#d4b878")]
 const SHAKE := [Color("#3a2528"), Color("#5c3b33"), Color("#80583f"), Color("#a57a52"), Color("#c9a173")]
 const SLATE := [Color("#1f2433"), Color("#353d52"), Color("#4f5a72"), Color("#73809a"), Color("#a3afc2")]
 const TILE_OCHRE := [Color("#4a2a1c"), Color("#7a4529"), Color("#a8663a"), Color("#cf8f52"), Color("#ecbd82")]
@@ -57,7 +56,6 @@ const SANDSTONE := [Color("#4a3a35"), Color("#7d6450"), Color("#ad8f6a"), Color(
 const DAUB := [Color("#6e5236"), Color("#a5814f"), Color("#cfac74"), Color("#ead19c")]
 const LIMEWASH := [Color("#7f7a6c"), Color("#bdb7a3"), Color("#e9e3cf"), Color("#fdfaee")]
 const PLASTER_ROSE := [Color("#80585a"), Color("#bb8a82"), Color("#e2b8a8"), Color("#f6dbcb")]
-const PLASTER_OCHRE := [Color("#7d5d34"), Color("#b98f4e"), Color("#e2bf7c"), Color("#f6e0a8")]
 const PLASTER_SAGE := [Color("#56634f"), Color("#8a9c80"), Color("#b9c9aa"), Color("#dfe9d0")]
 const SIDING_BLUE := [Color("#3c4f66"), Color("#6683a0"), Color("#93b0c8"), Color("#c3d8e6")]
 

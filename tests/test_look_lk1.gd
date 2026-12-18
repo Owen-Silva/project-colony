@@ -162,14 +162,14 @@ func test_look_lk1_stage_per_era(t) -> void:
 	var c := FakeColony.new()
 	var g0: int = cv._age_gen
 	var house := {"id": 1, "kind": "house", "done": true, "x": 1, "y": 0}   # variant 1
-	var stone := {"id": 2, "kind": "stone_house", "done": true, "x": 0, "y": 0}
+	var stone := {"id": 2, "kind": "stone_house", "done": true, "x": 0, "y": 1}
 	var site := {"id": 3, "kind": "house", "done": false, "x": 1, "y": 0}
 	var farm := {"id": 4, "kind": "farm", "done": true, "x": 4, "y": 4}
 	cv._set_age(-1, c)
 	t.check(cv._age == 0 and cv._age_gen == g0, "era 0 is stage 0 (age %d, gen %d -> %d)" % [cv._age, g0, cv._age_gen])
 	var k0: String = cv._sprite_key(house)
 	t.check(s.has(k0) and k0.begins_with("building/house") and not k0.contains(Art.TOWN_SUFFIX) and not k0.contains(Art.MODERN_SUFFIX), "era 0 house draws stage 0 (%s)" % k0)
-	t.check(cv._sprite_key(stone) == "building/stone_house" + Art.VARIANT_SEP + "3", "variant from the tile: stone_house at 0,0 is ~3 (%s)" % cv._sprite_key(stone))
+	t.check(cv._sprite_key(stone) == "building/stone_house" + Art.VARIANT_SEP + "2", "variant from the tile: stone_house at 0,1 is ~2 (%s)" % cv._sprite_key(stone))
 	c.tech.unlock("firearms")
 	t.check(Tech.era_of(c) == 1, "firearms is era 1")
 	cv._set_age(-1, c)
@@ -192,20 +192,20 @@ func test_look_lk1_stage_per_era(t) -> void:
 
 ## The variant a tile picks is a pure function of the tile: stable, in range, spread over every variant.
 func test_look_lk1_variant_stable_per_tile(t) -> void:
-	var want := {Vector2i(0, 0): 3, Vector2i(1, 0): 1, Vector2i(0, 1): 0, Vector2i(17, 33): 0, Vector2i(120, 45): 0, Vector2i(511, 7): 2}
+	var want := {Vector2i(0, 0): 0, Vector2i(1, 0): 1, Vector2i(0, 1): 2, Vector2i(17, 33): 0, Vector2i(120, 45): 1, Vector2i(511, 7): 1}
 	for p: Vector2i in want:
 		t.check(Art.variant_of("house", p.x, p.y) == want[p], "variant_of(house, %d, %d) == %d (hash unchanged, saves draw the same)" % [p.x, p.y, want[p]])
-	var count := [0, 0, 0, 0]
+	var count := [0, 0, 0]
 	var bad := 0
 	for x in 41:
 		for y in 41:
 			var v := Art.variant_of("stone_house", x, y)
-			if v < 0 or v >= 4 or v != Art.variant_of("stone_house", x, y) or v != Art.variant_of("shelter", x, y):
+			if v < 0 or v >= B.HOME_VARIANTS or v != Art.variant_of("stone_house", x, y) or v != Art.variant_of("shelter", x, y):
 				bad += 1
 			else:
 				count[v] += 1
 	t.check(bad == 0, "variants stable and in range (%d bad)" % bad)
-	t.check(count.min() >= 250, "every variant shows up (%s of 1681 tiles)" % [count])
+	t.check(count.min() >= 450, "every variant shows up (%s of 1681 tiles)" % [count])
 	t.check(Art.variant_of("school", 3, 5) == 0 and Art.variant_of("farm", 3, 5) == 0, "one-look kinds pick variant 0")
 
 ## The housing crest's panel stays plain wall on every stage-0 home (the modern looks: tests/test_modern_civ.gd).
