@@ -385,10 +385,7 @@ func check_rows(where: String) -> void:
 	var was_sim = a.sim
 	a.sim = s     # Air's port lookups read army.sim, which is null between ticks (else every bingo reads -1)
 	for u in mem:
-		var was = a.sim
-		a.sim = s     # Air._ports reads army.sim (bound only inside the sim's own tick)
 		var hp: Dictionary = Air._own_airport(a, int(a.base[u]), AD.faction_pid(a.faction[u]))
-		a.sim = was
 		var bg := (Vessel.leg_len(Air._tile(a, u), hp.berth) + Air.RESERVE) * Vehicles.BURN_AIR if not hp.is_empty() else -1
 		var rid := 0
 		if a.ships.cargo.has(u):
