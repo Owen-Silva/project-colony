@@ -69,6 +69,7 @@ const SMALL_TIMEOUT_S := 60.0     # API JSON and .sha256 (a few KB): a total cap
 const FIRST_BYTE_S := 30.0        # big download: no body byte this long after the request went out = stalled
 const STALL_S := 45.0             # big download: the byte count has not grown for this long = stalled
 const MAX_TRIES := 6              # big download: failed attempts in a row that added no byte before the card says FAILED
+const CHECK_RETRY_S := [60.0, 120.0, 300.0, 600.0]   # a check that got no answer: try again sooner than CHECK_INTERVAL_S
 const RETRY_WAIT_S := [2.0, 4.0, 8.0, 15.0, 15.0, 15.0]   # wait before retry n (by failed attempts in a row)
 const DL_CHUNK := 1 << 20         # bytes HTTPRequest may read per frame (its 64 KiB default caps ~3.8 MB/s at 60 fps)
 ## Godot's HTTPRequest DELETES its download_file when a request ends before the whole body came (a dropped link, or a
@@ -110,6 +111,7 @@ var _shot_state := State.AVAILABLE
 var _dl_only := ""                # --update-download-only path ("" = a normal update)
 var _dl_t0 := 0
 var _check_t := 0.0
+var _check_fails := 0             # checks in a row that got no answer
 var _checking := false
 var _http_check: HTTPRequest
 var _http_sha: HTTPRequest
@@ -236,6 +238,15 @@ static func file_len(path: String) -> int:
 ## Seconds to wait before the next attempt after `fails` failed attempts in a row that added nothing (0 = it moved).
 static func retry_wait_s(fails: int) -> float:
 	return RETRY_WAIT_S[clampi(fails, 0, RETRY_WAIT_S.size() - 1)]
+
+## Seconds until the next check after one that ended with (`result`, `code`), the `fails`-th no-answer in a row. No
+## answer (a timeout, a dropped link) or a server error: 1, 2, 5, then 10 min. Before, every failure waited the full
+## 30 min, so a game whose first check hit a bad moment never saw the update that session. An answer, or a 4xx (a
+## GitHub rate limit is 403/429), keeps the normal interval.
+static func check_wait_s(result: int, code: int, fails: int) -> float:
+	if result == HTTPRequest.RESULT_SUCCESS and code < 500:
+		return CHECK_INTERVAL_S
+	return CHECK_RETRY_S[clampi(fails - 1, 0, CHECK_RETRY_S.size() - 1)]
 
 ## Should a request that ended with (`result`, `code`) be tried again by itself? Network trouble and server errors
 ## (5xx, 429) yes; a 4xx (asset gone) or a disk error never gets better by retrying.
@@ -752,8 +763,12 @@ func _on_check_done(result: int, code: int, _headers_in: PackedStringArray, body
 
 func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		print("UPDATER: check failed (result %d, http %d, %s); retry later" % [result, code, _tls_tried(_http_check)])
+		_check_fails += 1
+		var wait := check_wait_s(result, code, _check_fails)
+		_check_t = CHECK_INTERVAL_S - wait
+		print("UPDATER: check failed (result %d, http %d, %s); retry in %d s" % [result, code, _tls_tried(_http_check), int(wait)])
 		return
+	_check_fails = 0
 	if dev:
 		_handle_dev_check(body)
 		return

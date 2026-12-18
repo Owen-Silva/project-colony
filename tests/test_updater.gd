@@ -353,6 +353,30 @@ func test_updater_retry_rules(t) -> void:
 	t.check(not Updater.retryable(HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR, 0)
 		and not Updater.retryable(HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN, 0), "disk errors -> no retry")
 
+func test_updater_check_retry(t) -> void:
+	var timeout := HTTPRequest.RESULT_TIMEOUT
+	t.check(Updater.check_wait_s(timeout, 0, 1) == 60.0 and Updater.check_wait_s(timeout, 0, 2) == 120.0
+		and Updater.check_wait_s(timeout, 0, 3) == 300.0 and Updater.check_wait_s(timeout, 0, 99) == 600.0,
+		"no answer: 1, 2, 5, then 10 min (not the full 30)")
+	t.check(Updater.check_wait_s(HTTPRequest.RESULT_CANT_CONNECT, 0, 1) == 60.0
+		and Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 502, 1) == 60.0, "can't connect / 5xx: soon")
+	t.check(Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 403, 1) == Updater.CHECK_INTERVAL_S
+		and Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 429, 3) == Updater.CHECK_INTERVAL_S
+		and Updater.check_wait_s(HTTPRequest.RESULT_SUCCESS, 404, 1) == Updater.CHECK_INTERVAL_S,
+		"a rate limit / 404 keeps the 30 min interval")
+	var u := Updater.new()
+	u._check_t = 0.0
+	u._handle_check(timeout, 0, PackedByteArray())
+	t.check(u._check_fails == 1 and is_equal_approx(Updater.CHECK_INTERVAL_S - u._check_t, 60.0),
+		"a timed-out check is tried again in 60 s (fails %d, t %.0f)" % [u._check_fails, u._check_t])
+	u._check_t = 0.0
+	u._handle_check(timeout, 0, PackedByteArray())
+	t.check(u._check_fails == 2 and is_equal_approx(Updater.CHECK_INTERVAL_S - u._check_t, 120.0), "second in a row: 120 s")
+	u._check_t = 0.0
+	u._handle_check(HTTPRequest.RESULT_SUCCESS, 200, "{}".to_utf8_buffer())
+	t.check(u._check_fails == 0 and u._check_t == 0.0, "an answer resets the count and keeps the 30 min interval")
+	u.free()
+
 func test_updater_plain_reasons(t) -> void:
 	var seen := {}
 	for r in range(0, 14):
