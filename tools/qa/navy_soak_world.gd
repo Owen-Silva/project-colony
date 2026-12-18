@@ -16,6 +16,8 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 
+var errs := {}                 # placement refusal -> count (the last player's scan, for the NAVYWORLD line)
+
 const SEEDS := [424242, 515151, 727272, 131313, 909090, 246810, 112358, 314159]
 
 func _initialize() -> void:
@@ -75,8 +77,19 @@ func _score(sd: int) -> Dictionary:
 		score += mini(docks.size(), 3) + mini(airs.size(), 2) * 2 + (4 if pair else 0)
 		if not pair or airs.size() < 2:
 			good = false
-		why.append("p%d home=%d,%d docks=%d same_water=%s airports=%d" % [pid, c.home.x, c.home.y, docks.size(),
-			str(pair), airs.size()])
+		var water := 0
+		for dy in range(-20, 21):
+			for dx in range(-20, 21):
+				if s.world.tile(Defs.wrap_x(c.home.x + dx), c.home.y + dy) == Defs.Terrain.WATER:
+					water += 1
+		var top: Array = []
+		for e in errs:
+			top.append([int(errs[e]), String(e)])
+		top.sort()
+		top.reverse()
+		why.append("p%d home=%d,%d water20=%d docks=%d same_water=%s airports=%d errs=%s" % [pid, c.home.x, c.home.y, water,
+			docks.size(), str(pair), airs.size(), str(top.slice(0, 4))])
+		errs.clear()
 	if good:
 		score += 100
 	return {"score": score, "good": good, "why": "|".join(why)}
@@ -99,7 +112,11 @@ func _spots(s, pid: int, kind: String, want: int) -> Array:
 						break
 				if near:
 					continue
-				if s.placement_error_for(kind, t.x, t.y, pid) == "":
+				var e: String = s.placement_error_for(kind, t.x, t.y, pid)
+				if e != "":
+					var ek := kind + ":" + e.left(50)
+					errs[ek] = int(errs.get(ek, 0)) + 1
+				if e == "":
 					got.append(t)
 					if got.size() >= want:
 						return got
