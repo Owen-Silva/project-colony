@@ -75,6 +75,10 @@ var next_ship := 0.0
 var ship_step := 0
 var next_air := 0.0
 var air_step := 0
+var fwd_sqs := {}              # p0 squads first seen on the forward airfield -> true (they only intercept)
+var fwd_icpt := {}             # forward sq -> [target tile, now] of its last intercept order
+var next_icpt := 0.0
+var icpt_said := 0
 var next_front := 0.0
 var next_sample := 0.0
 var plan = null                # one WaterRoute planner at a time
@@ -173,6 +177,9 @@ func tick(s, me: int, now: float) -> void:
 		next_air = now + 30.0
 		_air_orders(s, me, ports)
 		air_step += 1
+	if me == 0 and not fwd_port.is_empty() and now >= next_icpt:
+		next_icpt = now + 5.0
+		_fwd_intercept(s, now)
 	if front_at > 0.0 and now >= front_at + 20.0 and now >= next_front:
 		next_front = now + 30.0
 		_front_orders(s, me)
@@ -748,6 +755,64 @@ static func _beach(los, p: Vector2i) -> Vector2i:
 						return Vector2i(x, y)
 	return Vector2i(-1, -1)
 
+## smoke16: a fresh forward fighter flew the rotating ops (patrol at p1's ground units, which picks no plane), came
+## back with ~15 fuel and could never refuel there. So the forward squads only intercept: every 5 s, the nearest
+## airborne p1 plane within reach gets a "go" (an F_AA plane on OP_GO attacks planes within Air.COVER_R of its point);
+## with no plane up they wait on the ground with a full tank. _air_orders leaves these squads alone.
+func _fwd_intercept(s, now: float) -> void:
+	var a = s.army
+	var mf := AD.player_faction(0)
+	var ef := AD.player_faction(1)
+	var fb: Vector2i = fwd_port.berth
+	var sqs := {}                # sq -> [tile, min fuel, F_AA]
+	var air_foes: Array = []
+	for u in a.n:
+		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
+			continue
+		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
+		if a.faction[u] == ef and (a.flags[u] & AD.F_AIRBORNE) != 0:
+			air_foes.append(t)
+			continue
+		if a.faction[u] != mf or a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
+			continue
+		var sq: int = a.squad[u]
+		if not sqs.has(sq):
+			sqs[sq] = [t, int(a.fuel[u]), false]
+		sqs[sq][1] = mini(int(sqs[sq][1]), int(a.fuel[u]))
+		sqs[sq][2] = bool(sqs[sq][2]) or (a.flags[u] & AD.F_AA) != 0
+	for sq in sqs:
+		if not fwd_sqs.has(sq) and Vessel.leg_len(sqs[sq][0], fb) <= 2 and bool(sqs[sq][2]):
+			fwd_sqs[sq] = true
+			_say("ev role=%s forward squad %d (fuel %d) waits on the forward airfield to intercept" % [role, sq, int(sqs[sq][1])])
+	if air_foes.is_empty():
+		return
+	for sq in fwd_sqs:
+		if not sqs.has(sq):
+			continue
+		var here: Vector2i = sqs[sq][0]
+		var r := int(sqs[sq][1]) / Vehicles.BURN_AIR - AirR.RESERVE - Vessel.leg_len(here, fb)
+		r = int(r * 0.45)
+		var tgt := Vector2i(-1, -1)
+		var bd := r + 1
+		for f in air_foes:
+			var d := Vessel.leg_len(here, f)
+			if d < bd:
+				bd = d
+				tgt = f
+		if tgt.x < 0:
+			if icpt_said < 12:
+				icpt_said += 1
+				_say("ev role=%s forward squad %d: %d p1 planes up, none within reach %d (fuel %d)" % [role, sq, air_foes.size(), r, int(sqs[sq][1])])
+			continue
+		var last: Array = fwd_icpt.get(sq, [])
+		if not last.is_empty() and Vessel.leg_len(last[0], tgt) <= 4 and now - float(last[1]) < 15.0:
+			continue
+		fwd_icpt[sq] = [tgt, now]
+		q.append([CA.air_order(0, sq, "go", tgt.x, tgt.y), "air:go"])
+		if icpt_said < 12:
+			icpt_said += 1
+			_say("ev role=%s forward squad %d intercepts p1 plane at %s (%d tiles, reach %d, %d up)" % [role, sq, str(tgt), bd, r, air_foes.size()])
+
 func _air_orders(s, me: int, ports: Dictionary) -> void:
 	var a = s.army
 	var mf := AD.player_faction(me)
@@ -783,6 +848,8 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 	for sq in sqs:
 		k += 1
 		var here: Vector2i = sqs[sq][0]
+		if fwd_sqs.has(sq):
+			continue              # forward squads only intercept (_fwd_intercept)
 		if op == "home":
 			q.append([CA.air_order(0, sq, op), "air:" + op])
 			continue
