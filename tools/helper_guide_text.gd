@@ -20,6 +20,8 @@ const TitleMenu = preload("res://ui/title_menu.gd")   # army-ui: the Host column
 const Overview = preload("res://ui/overview.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")   # v0.2.3 transport: ports, vessels, lines
+const Ship = preload("res://sim/army/ship.gd")               # navy-n13: landing craft boarding reach
+const AD = preload("res://sim/army/army_defs.gd")           # navy-n13: landing craft places
 const TLines = preload("res://sim/transport/lines.gd")      # v0.2.3 transport: the refusal / wait texts
 const Commands = preload("res://sim/commands.gd")           # v0.2.3 transport: which gifts may fly
 
@@ -888,10 +890,12 @@ static func _army() -> String:
 	out.append("- Recruit: soldiers train at a Barracks (3x3, costs %s; \"Place Barracks\" on this tab). Pick a finished barracks, a class (%s) and how many (1 to %d per order), then \"Recruit\". Recruits are adults from your colony, free ones first; the colony always keeps at least %d workers, so an order that would leave fewer is refused. Training takes %d game days, and recruits fight at half strength until trained. Recruits form squads by class, up to %d soldiers per squad." % [
 		", ".join(bar_cost), ", ".join(classes), Barracks.RECRUIT_MAX_PER_CMD, Barracks.WORK_FLOOR_MIN, Barracks.TRAIN_DAYS, Barracks.SQUAD_SIZE])
 	out.append(_warships())
+	out.append(_planes())
+	out.append(_parts_and_landing())
 	out.append("- Squads: every squad you own, with its formation (Line, Column, Tight, Loose), its stance (Hold fire, Defensive, Aggressive), Select, and Discharge (press again to confirm; the soldiers go back to being colonists). Supply shows each squad's food (days left, \"OUT OF SUPPLY\" in red) and ammunition and each gun turret's ammo, Raids shows raids on your colony and the bandit camps, Relations shows the other players.")
 	out.append("- Defences: palisade, stone wall, gate, stone gate, watchtower, gun turret (needs %s) and spike trap (needs %s), each with its cost; \"Place\" picks one. Palisades, stone walls and spike traps are laid in a line: press on the first tile and drag to the last. Gates, towers and turrets go one per click; the barracks goes once and the tool closes. Every tile shows green (can go) or red (cannot), with the reason under the cursor (for example \"too far from your colony\"). Right-click or Esc stops placing." % [
 		_tech_name(String(Defs.bdef("gun_turret").get("tech", ""))), _tech_name(String(Defs.bdef("spike_trap").get("tech", "")))])
-	out.append("- Ordering soldiers: click one of your soldiers (in the world or on the map), or its squad chip in the strip above the menu bar, to select its squad; Shift+click adds or removes a squad; double-click a chip to look at the squad. Then right-click the ground to move there, or an enemy to attack it. Shift+right-click queues the order after the current ones, Ctrl+right-click moves but fights on the way, and a right-drag draws a line the squad forms up along. Selected squads show a ring and their order path. The chip strip has Hold, Stop and Retreat for the selected squads. While the map is open, keys 1-9 pick squad chips (in the world view they stay the menu keys). Esc first closes the Army screen, then stops placing, then drops a drag, then drops the squad selection.")
+	out.append("- Ordering soldiers: click one of your soldiers (in the world or on the map), or its squad chip in the strip above the menu bar, to select its squad; Shift+click adds or removes a squad; double-click a chip to look at the squad. Then right-click the ground to move there, or an enemy to attack it. Shift+right-click queues the order after the current ones, Ctrl+right-click moves but fights on the way, and a right-drag draws a line the squad forms up along. Selected squads show a ring and their order path. The chip strip has Hold, Stop and Retreat for the selected squads. While the map is open, keys 1-9 pick squad chips (in the world view they stay the menu keys). Esc first closes the Army screen, then stops placing, then drops a drag, then drops the squad selection. Plane squads take their orders from the AIR panel on the map (see Map); a ground order (right-click) to a plane squad is refused.")
 	out.append("- Swimming: you and your soldiers can swim across rivers and lakes (slowly, at %d%% speed, and they can't fight, build or garrison while in water); wagons, guns and other wheeled units need bridges, which come later, and stop at the bank. Breath runs out after about %d tiles of swimming: then the swimmer starts to drown, losing %d%% of its health every second until it reaches land (a drowned soldier dies; the hero is knocked out and wakes at base). On land breath comes back in about %d seconds. A move order that needs more than %d tiles of open water in a row is refused, and a move never ends in water (soldiers stop on the nearest land). Colonists and animals never swim." % [Defs.SWIM_SPEED_PCT, Defs.HERO_BREATH_TICKS * Defs.HERO_SPEED * Defs.SWIM_SPEED_PCT / 100 / Defs.SUB, Defs.DROWN_PCT_PER_SEC, Defs.BREATH_REFILL_TICKS / Defs.TICK_RATE, Defs.SWIM_RUN_MAX])
 	return lines(out)
 
@@ -913,6 +917,28 @@ static func _warships() -> String:
 			techs.append(tn)
 	return ("- Warships: the Recruit tab lists a Ships section (%s; %s need %s, a %s needs %s) once you have a finished dock or harbour. They are built at a dock or harbour of your colony or of one of your outposts (a %s only at a harbour): pick the port in the Port row; the ships' fuel is taken from that port's store, and the tab says how much. Select a ship squad and open the map (M): the Navy panel shows each ship's fuel bar and three orders: Sail (left-click waypoints on water, then Send or Enter; a route the ships can't sail turns red with the reason), Unload (landing craft only: left-click a dry beach next to open water) and Return to port (back to your nearest dock or harbour, where the ships refuel). Right-click or Esc cancels.") % [
 		", ".join(any + harbour_only), " and ".join(any), techs[0], " and ".join(harbour_only), techs[techs.size() - 1], " and ".join(harbour_only)]
+
+## navy-n13: the plane recruiting line (Barracks.CLASSES "airport" rows).
+static func _planes() -> String:
+	var names: Array = []
+	var tech := ""
+	for row in Barracks.CLASSES:
+		if row.has("port") and Array(row.port).has("airport"):
+			names.append(String(row.id).capitalize().to_lower())
+			tech = _navy_tech(String(row.tech))
+	return "- Planes: the Recruit tab lists a Planes section (%s; they need %s) once you have a finished airport. They are recruited at an airport of your colony or of one of your outposts: pick it in the Port row. An airport bases %d planes (its berths; the tab shows \"Berths: n of %d taken.\" and refuses an order that would not fit), and the planes' fuel is taken from that airport's store." % [
+		", ".join(names), tech, int(DT.PORT_BERTHS[DT.P_AIRPORT]), int(DT.PORT_BERTHS[DT.P_AIRPORT])]
+
+## navy-n13 (N14): ship and plane parts, and landing craft boarding.
+static func _parts_and_landing() -> String:
+	return "- Ship and plane parts: warships and planes are built from parts. Order them on the Arms tab like weapons: the Vehicle factory makes hull sections, marine engines, airframes and aero engines, the Arms factory naval guns and bomb racks; each ship or plane recruited takes its parts from the armoury. Landing craft carry troops and vehicles (%d places): with the landing craft's squad selected on the map, Load on the Navy panel takes aboard your idle squads within %d tiles of it, for example at the dock where it was built (whole squads; heavy tanks and SP guns are too big), and the panel shows \"Aboard: n of %d\". Unload then lands them on a dry beach." % [
+		_landing_places(), Ship.BOARD_R, _landing_places()]
+
+static func _landing_places() -> int:
+	for u in AD.UNITS:
+		if String(u.get("id", "")) == "landing_craft":
+			return int(u.get("carry", 0))
+	return 0
 
 static func _navy_tech(id: String) -> String:
 	for row in Tech.NAVY_NODES:
@@ -938,7 +964,7 @@ static func _modes() -> String:
 	var out: Array = ["## Build mode, command mode, orders and the map", ""]
 	out.append("- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all, C erases areas; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority; Del removes it). V or Esc leaves (Esc first closes an open area menu or drops the armed tool).")
 	out.append("- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered. With citizens on, only the works crew can be selected and ordered; clicking anyone else shows their family.")
-	out.append("- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click places the held building, or with an empty hand opens a building; right-click drops the held building, or with an empty hand makes a waypoint. Waypoints: B makes one at the hero from the main view or the map (up to %d, names up to %d characters, colours). Army on the map: the Army panel (top right) lists your squads; click a soldier or drag a box to pick squads (Shift adds, Ctrl+A picks all). With squads picked the keys are tools: G move, F attack, E scout an area (they sweep it and reveal the land), B blockade (a manned line across a road that enemies cannot pass), R patrol (click points, right-click starts the loop), H hold, X back home; the same buttons are on the panel." % [Explore.WP_MAX, Explore.WP_NAME_MAX])
+	out.append("- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click places the held building, or with an empty hand opens a building; right-click drops the held building, or with an empty hand makes a waypoint. Waypoints: B makes one at the hero from the main view or the map (up to %d, names up to %d characters, colours). Army on the map: the Army panel (top right) lists your squads; click a soldier or drag a box to pick squads (Shift adds, Ctrl+A picks all). With squads picked the keys are tools: G move, F attack, E scout an area (they sweep it and reveal the land), B blockade (a manned line across a road that enemies cannot pass), R patrol (click points, right-click starts the loop), H hold, X back home; the same buttons are on the panel. With plane squads picked, the AIR panel (top right) replaces these keys: Go, Strike, Scout, Patrol, Home and Base; picking one shows the planes' range ring (fuel there and back; one way for Base), a left-click on the map sends them, and right-click or Esc cancels." % [Explore.WP_MAX, Explore.WP_NAME_MAX])
 	out.append("- Build mode (slot 1): free camera with a building picker; left-click places, right-click or Esc drops the held building, Del or Backspace cancels a site with a refund. E opens the full picker.")
 	return lines(out)
 

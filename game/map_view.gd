@@ -1799,7 +1799,7 @@ const SQUAD_NOTE := ["G F E B H X", "squads: map only"]
 ## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
 const ARMY_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Right-click", "order the squads"],
 	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X", "hold / retreat"],
-	["Ctrl+A", "all my squads"], ["M, Esc", "close the map"], SQUAD_NOTE]
+	["Ctrl+A", "all my squads"], ["Planes", "AIR panel orders"], ["M, Esc", "close the map"], SQUAD_NOTE]
 const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
 const HERO_HALO_PX := 3.0   # light rim around it
