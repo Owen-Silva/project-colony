@@ -332,7 +332,8 @@ static func _haul_row(c, a: Dictionary, b: Dictionary, r: int, need: int) -> boo
 	if c.cit_host != null:
 		avail = mini(avail, c.cit_host.avail_for(b, r))
 	var n := mini(Defs.CARRY_MAX, mini(space, avail))
-	if n <= 0 or (space < 2 and b.inp[r] > 0):
+	# haul stall fix (5n+1 rows): a carry that finishes the row's shortfall is never refused as too small
+	if n <= 0 or (space < 2 and b.inp[r] > 0 and b.inp[r] + b.inp_inc[r] + n > need):
 		return false
 	c.stock_reserved[r] += n
 	b.inp_inc[r] += n
