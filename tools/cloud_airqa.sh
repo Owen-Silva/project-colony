@@ -14,7 +14,7 @@ $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
 bad=0
 for R in ${AIRQA_RES:-1280x720 1920x1080}; do
-	echo "== $R navy ui"
+	echo "== $R airqa"
 	timeout ${AIRQA_TIMEOUT_S:-600} $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/airqa.gd --no-title \
 		-- --out=shots --tag=$R > airqa_$R.log 2>&1
 	echo "exit $?"

@@ -375,7 +375,7 @@ func check_rows(where: String) -> void:
 	var mem: PackedInt32Array = air.members(a, sq)
 	var want: Array = []
 	for u in mem:
-		var hp: Dictionary = Air._own_airport(a, int(a.base[u]), 0)
+		var hp: Dictionary = Air._own_airport(a, int(a.base[u]), AD.faction_pid(a.faction[u]))
 		var bg := (Vessel.leg_len(Air._tile(a, u), hp.berth) + Air.RESERVE) * Vehicles.BURN_AIR if not hp.is_empty() else -1
 		var rid := 0
 		if a.ships.cargo.has(u):
@@ -463,12 +463,15 @@ func case_ground() -> void:
 	ok("ground", "a right-click sends a ground army order (the map's own)", String(cmd.get("type", "")) == "army_order"
 		and Array(cmd.get("squads", [])).has(sq), "sent=%s" % [cmd])
 	steps(3)
-	var ev := order_event()
 	await settle()
 	var want := EVT + OrdersArmy.E_PLANES + "."
-	ok("ground", "the sim refuses it with OrdersArmy.E_PLANES", ev == want, "sim='%s'" % ev)
 	ok("ground", "the AIR panel shows the sim's line", air.refusal == want and String(air.status()[0]) == want,
 		"panel='%s' want '%s'" % [air.status()[0], want])
+	# main hands sim.events to the panel and clears them each frame, so the oracle re-sends the same order (refused:
+	# no state change) and reads the sim's event directly.
+	var ev := sim_says(cmd)
+	ok("ground", "the sim refuses it with OrdersArmy.E_PLANES", ev == want, "sim='%s'" % ev)
+	await settle()
 	toast_clear("ground")
 	await shot("ground_refused")
 
