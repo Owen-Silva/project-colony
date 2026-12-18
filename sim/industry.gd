@@ -17,7 +17,8 @@ const NEED_ORDERS := -1       # b.need == NEED_ORDERS: staffed but no order to f
 const ARMS_NAMES := ["spears", "swords", "axes", "shields", "bows", "crossbows", "muskets", "rifles", "pistols",
 	"grenades", "cannon", "mortars", "assault rifles", "machine guns", "sniper rifles", "rocket launchers",
 	"artillery guns", "landmines", "arrows", "shot", "shells", "cartridges", "rockets", "armored cars", "APCs",
-	"light tanks", "heavy tanks", "SP artillery"]
+	"light tanks", "heavy tanks", "SP artillery", "light hulls", "heavy hulls", "naval guns", "marine engines", "airframes",
+	"aero engines", "bomb racks"]   # navy-n14: 28-34 ship/plane parts
 
 const ROAD_RUN_MAX := 160
 ## Tiles a road refuses (the object layer draws them on top of the road): terrain -> what to clear first.
