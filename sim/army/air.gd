@@ -400,27 +400,50 @@ static func _patrol_turn(a, u: int, phs: int) -> void:
 ## like an AA gun; the PvP gates are strike's). The spatial hash round the plane, never all pairs; shooters fire in
 ## ascending row order (hash order never matters). True = the plane is down.
 static func _aa(a, u: int) -> bool:
-	var out := PackedInt32Array()
-	var cnt: int = a.spatial.query(a.x[u], a.y[u], (AA_R * AD.SUB >> a.spatial.shift) + 1, out)
-	if cnt == 0:
-		return false
+	# navy-af perf: only the fine chains of factions hostile to the plane (spatial.fpres), and only their cells that
+	# reach the AA disc; a plane with no hostile rows in the world costs one AND (no per-call allocation either)
+	var sp = a.spatial
 	var fu: int = a.faction[u]
+	var hm: int = sp.fpres & ~(1 << fu)
+	if hm == 0:
+		return false
 	var now: int = a.now
-	var r2 := AA_R * AD.SUB * AA_R * AD.SUB
+	var xu: int = a.x[u]
+	var yu: int = a.y[u]
+	var sh: int = sp.fshift
+	var msk: int = sp.fmask
+	var bt: int = sp.bits
+	var fbt: int = sp.fbits
+	var fh: PackedInt32Array = sp.fhead
+	var fn: PackedInt32Array = sp.fnxt
+	var rs := AA_R * AD.SUB
+	var r2 := rs * rs
+	var cy0 := (yu - rs) >> sh
+	var cy1 := (yu + rs) >> sh
 	var shot := PackedInt32Array()
-	for i in cnt:
-		var w := out[i]
-		var fw: int = a.flags[w]
-		if (fw & AD.F_AA) == 0 or (fw & Combat.SHELL_FLAGS) == 0 or (fw & AD.F_AIRBORNE) != 0:
-			continue
-		if a.ready[w] > now or a.state[w] == AD.St.FREE or a.state[w] == AD.St.DOWNED:
-			continue
-		if a.HOS[a.faction[w] * AD.FACTION_MAX + fu] == 0 or (a.ammomax[w] > 0 and a.ammo[w] <= 0):
-			continue
-		var dx: int = Defs.wrap_delta_sub(a.x[u], a.x[w])
-		var dy: int = a.y[u] - a.y[w]
-		if dx * dx + dy * dy <= r2:
-			shot.append(w)
+	var g := 0
+	while hm != 0:
+		if (hm & 1) != 0 and a.HOS[g * AD.FACTION_MAX + fu] != 0:
+			var fb := g << fbt
+			for cyy in range(cy0, cy1 + 1):
+				# the run of cells of this row that reach the disc: |dx| <= s at the row's nearest y
+				var ey: int = yu - clampi(yu, cyy << sh, ((cyy + 1) << sh) - 1)
+				var s: int = AD.isqrt(r2 - ey * ey)
+				var row := fb | ((cyy & msk) << bt)
+				for cxx in range((xu - s) >> sh, ((xu + s) >> sh) + 1):
+					var w: int = fh[row | (cxx & msk)]
+					while w >= 0:
+						var fw: int = a.flags[w]
+						if (fw & AD.F_AA) != 0 and (fw & Combat.SHELL_FLAGS) != 0 and (fw & AD.F_AIRBORNE) == 0 \
+								and a.ready[w] <= now and a.state[w] != AD.St.FREE and a.state[w] != AD.St.DOWNED \
+								and (a.ammomax[w] <= 0 or a.ammo[w] > 0):
+							var dx: int = Defs.wrap_delta_sub(xu, a.x[w])
+							var dy: int = yu - a.y[w]
+							if dx * dx + dy * dy <= r2:
+								shot.append(w)
+						w = fn[w]
+		hm >>= 1
+		g += 1
 	if shot.is_empty():
 		return false
 	shot.sort()
