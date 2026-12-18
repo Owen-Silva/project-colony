@@ -763,6 +763,9 @@ func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 		return
 	if not is_newer(rel["version"], current_version):
 		print("UPDATER: up to date (latest v%s)" % rel["version"])
+		if _dl_only != "":
+			print("UPDATER: download-only: nothing newer to download")
+			get_tree().quit(1)          # a test run fails in seconds instead of sitting until its timeout
 		return
 	if not latest.is_empty() and compare_versions(rel["version"], latest["version"]) < 0:
 		return                       # never step the offer back
