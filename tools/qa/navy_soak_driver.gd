@@ -179,7 +179,7 @@ func tick(s, me: int, now: float) -> void:
 		_air_orders(s, me, ports)
 		air_step += 1
 	if me == 0 and not fwd_port.is_empty() and now >= next_icpt:
-		next_icpt = now + 5.0
+		next_icpt = now + 1.0     # smoke20: a p1 raid on the field lasts a few seconds; check every second
 		_fwd_intercept(s, now)
 	if front_at > 0.0 and now >= front_at + 20.0 and now >= next_front:
 		next_front = now + 30.0
@@ -290,6 +290,8 @@ static func _land_near(los, p: Vector2i) -> Vector2i:
 const FWD_FROM_P1 := [90, 120, 150, 200]   # smoke17: at 200 a fresh fighter had ~120 tiles of fuel to loiter
 const FWD_READY_FUEL := 480                # a forward squad this full (of fighter fuelmax 600) is "ready" to launch
 const FWD_SIDE := [0, 50, -50]
+const FWD_RAID_R := 14        # a p1 plane holding (or flying) this near the forward field is a raid: launch on it
+const FWD_FAR := false        # smoke17/20: far intercepts at p1's hold points (113-150 tiles) never killed; off
 const FWD_SPAWN_MAX := 8      # fresh fighters on the forward airport, one a round while a berth is free
 const FWD_MAX_BASE := 1 << 20  # was 550 (a one-way "base" hop); d640cf7e spawns fresh fighters there, so no limit
 
@@ -812,6 +814,38 @@ func _fwd_intercept(s, now: float) -> void:
 			_say("ev role=%s forward squad %d (fuel %d) waits on the forward airfield to intercept" % [role, sq, int(sqs[sq][1])])
 	if foes.is_empty():
 		return
+	# smoke20: fighters fly ~0.77 tile a tick and burn 1 fuel a tile even while holding: 600 fuel is ~780 ticks up.
+	# 148 tiles out left ~360 ticks over the target and the wave came back spent to a field that never refuels. So
+	# fight over the field instead: p1's strike now goes for parked p0 planes (the field), and every forward squad
+	# with the fuel holds over the raider's point (Air._victim_ok: planes within COVER_R of our goal).
+	var raid := []
+	for f in foes:
+		var dg := Vessel.leg_len(fb, f[0])
+		if dg <= FWD_RAID_R or Vessel.leg_len(fb, f[2]) <= FWD_RAID_R:
+			if raid.is_empty() or dg < Vessel.leg_len(fb, raid[0]):
+				raid = f
+	if not raid.is_empty():
+		var rp: Vector2i = raid[0] if Vessel.leg_len(fb, raid[0]) <= FWD_RAID_R else fb
+		var rsent: Array = []
+		for sq in fwd_sqs:
+			if not sqs.has(sq):
+				continue
+			var need: int = (Vessel.leg_len(sqs[sq][0], rp) + Vessel.leg_len(rp, fb) + AirR.RESERVE + 40) * Vehicles.BURN_AIR
+			if int(sqs[sq][1]) < need:
+				continue
+			var last: Array = fwd_icpt.get(sq, [])
+			if not last.is_empty() and Vessel.leg_len(last[0], rp) <= 4 and now - float(last[1]) < 10.0:
+				continue
+			fwd_icpt[sq] = [rp, now]
+			q.append([CA.air_order(0, sq, "go", rp.x, rp.y), "air:go"])
+			rsent.append(sq)
+		if not rsent.is_empty() and icpt_said < 24:
+			icpt_said += 1
+			_say("ev role=%s forward squads %s up on a raid: go to %s (raider at %s, its goal %s, hp %d, %d p1 planes up)" % [
+				role, str(rsent), str(rp), str(raid[2]), str(raid[0]), int(raid[1]), foes.size()])
+		return
+	if not FWD_FAR:
+		return
 	var ready: Array = []        # full forward squads on the ground
 	var flying: Array = []       # forward squads in the air with fuel left
 	for sq in fwd_sqs:
@@ -869,6 +903,7 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 	var foes: Array = []         # enemy (other player's) unit tiles
 	var aa_foes: Array = []      # enemy F_AA units on the ground / water (the front destroyer): fly over them first
 	var air_foes: Array = []     # enemy planes in the air: an F_AA squad's patrol / strike goes for them first
+	var parked_foes: Array = []  # enemy planes on the ground (p0's forward field): p1's strike raids them first
 	for u in a.n:
 		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
 			continue
@@ -880,6 +915,8 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 					aa_foes.append(t)
 				if (a.flags[u] & AD.F_AIRBORNE) != 0:
 					air_foes.append(t)
+				elif a.mover[u] == AD.Mover.FLY:
+					parked_foes.append(t)
 			continue
 		if a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
 			continue
@@ -923,7 +960,18 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		var tgt := Vector2i(-1, -1)
 		if op == "strike" or op == "patrol" or (op == "go" and bool(sqs[sq][3]) and not air_foes.is_empty()):
 			var bd := r + 1
-			if bool(sqs[sq][3]):
+			if op == "strike" and me == 1:
+				# smoke20: p1 struck p0's soldiers by its own home, far from p0's forward fighters; raid the field so
+				# the fight is over it (p0's fighters launch on the raid: _fwd_intercept)
+				for f in parked_foes:
+					var d := Vessel.leg_len(here, f)
+					if d < bd:
+						bd = d
+						tgt = f
+				if tgt.x >= 0:
+					_once("raid%d" % sq, "ev role=%s plane squad %d raids parked p0 planes at %s (%d tiles, reach %d)" % [role,
+						sq, str(tgt), bd, r], 4)
+			if bool(sqs[sq][3]) and tgt.x < 0:
 				for f in air_foes:
 					var d := Vessel.leg_len(here, f)
 					if d < bd:
