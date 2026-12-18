@@ -670,6 +670,34 @@ static func _mine(s, me: int) -> Dictionary:
 			out.based += 1 if a.base[u] != 0 else 0
 	return out
 
+## Rejoin counters (rejoin_while_flying / _at_sea) need the leave line to show a plane airborne and a ship under way.
+## Smoke3-5: p1 left at t=300 with every plane parked and every ship at anchor (the 30 s / 45 s order rounds had
+## ended), so both stayed 0. server_soak calls pre_leave from leave_at-30 on and holds the leave (up to a cap) until
+## moving() says yes: this sends the next ship round now and turns the air round to "go" (planes take off).
+var pre_next := 0.0
+
+func pre_leave(s, me: int, now: float) -> void:
+	if navy_at < 0.0 or s == null or s.army == null or me < 0 or now < pre_next:
+		return
+	pre_next = now + 25.0
+	var m := _mine(s, me)
+	if m.planes > 0 and m.airborne == 0:
+		var r := air_step % AIR_OPS.size()
+		if r != 0:
+			air_step += AIR_OPS.size() - r
+		next_air = now
+	if m.ships > 0 and m.at_sea == 0:
+		next_ship = now
+	_say("ev role=%s pre_leave t=%.1f ships=%d at_sea=%d planes=%d airborne=%d air_op=%s" % [role, now, m.ships,
+		m.at_sea, m.planes, m.airborne, AIR_OPS[air_step % AIR_OPS.size()]])
+
+## True when every kind this player has is moving (a plane airborne, a ship at sea); a kind it has none of passes.
+func moving(s, me: int) -> bool:
+	if navy_at < 0.0 or s == null or s.army == null or me < 0:
+		return true
+	var m := _mine(s, me)
+	return (m.planes == 0 or m.airborne > 0) and (m.ships == 0 or m.at_sea > 0)
+
 func moving_line(s, me: int, what: String, now: float) -> void:
 	if navy_at < 0.0 or s == null or me < 0:
 		return

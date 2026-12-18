@@ -33,6 +33,7 @@ const NavyDriver = preload("res://tools/qa/navy_soak_driver.gd")
 
 const TURNS_PER_FRAME := 24
 const REJOIN_EVERY_MS := 3000
+const LEAVE_HOLD_S := 60.0      # lane navy-n12: the longest a leave waits for ships / planes to be moving
 
 var role := "p0"
 var port := 41790
@@ -184,7 +185,13 @@ func _process(_delta: float) -> bool:
 	if now > end_at + 120.0:
 		_finish("wall limit")
 		return true
-	if leave_at > 0.0 and now >= leave_at and role != "p0":
+	# lane navy-n12: hold the leave (up to LEAVE_HOLD_S) until a plane is airborne and a ship at sea, so the
+	# rejoin_while_flying / _at_sea counters see a real mid-move leave; the p1back relaunch comes at leave+120.
+	var navy_live: bool = navy != null and attached and ses != null and ses.ls.sim != null
+	if leave_at > 0.0 and role != "p0" and navy_live and now >= leave_at - 30.0:
+		navy.pre_leave(ses.ls.sim, my_pid, now)
+	var hold: bool = navy_live and now < leave_at + LEAVE_HOLD_S and not navy.moving(ses.ls.sim, my_pid)
+	if leave_at > 0.0 and now >= leave_at and role != "p0" and not hold:
 		_ev("leaving (clean close)")
 		if navy != null and attached and ses.ls.sim != null:
 			navy.moving_line(ses.ls.sim, my_pid, "leave", now)
