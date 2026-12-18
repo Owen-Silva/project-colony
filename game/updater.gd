@@ -840,6 +840,13 @@ func _start_bin() -> void:
 ## Content-Range start (0 / -1 when not known). true = the file got further.
 func _bank(code: int, cr_start: int) -> bool:
 	var before := _have
+	if code != 0 and code != 200 and code != 206:
+		# an error page (a 503's text), not file bytes: keep only what earlier attempts had
+		var bad := _tmp_path if _att_from == 0 else seg_path(_tmp_path)
+		if FileAccess.file_exists(bad):
+			DirAccess.remove_absolute(bad)
+		print("UPDATER: dropped an http %d answer (not part of the file)" % code)
+		return false
 	if _att_from == 0:
 		_have = file_len(_tmp_path)
 		return _have > 0
@@ -960,7 +967,7 @@ func _on_exe_done(result: int, code: int, headers: PackedStringArray, _body: Pac
 		return
 	print("UPDATER: download attempt failed (%s)" % _net_reason(result, code, _http_exe))
 	if retryable(result, code):
-		_retry_later("bin", plain_reason(result, code), _bank(0, -1))
+		_retry_later("bin", plain_reason(result, code), _bank(code, cr[0]))
 	else:
 		_fail("The download failed: " + plain_reason(result, code))
 
