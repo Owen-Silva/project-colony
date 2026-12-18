@@ -59,22 +59,29 @@ static func _sig_cols(tag: String) -> Array:
 			return [P.STAMINA[1], P.STAMINA[2], P.STAMINA[3]]
 	return []
 
+## The stages this file draws: "" = stage 0 (era 0), ".t" = stage 1 (era 1). ".m" (stage 2) is modern_civ.gd.
+const STAGES := ["", ".t"]
+
 func test_art_jobs_sprites_sizes_origins(t) -> void:
 	var s = _art()
 	for k: String in CJ.KINDS:
-		var name := "building/" + k
-		t.check(s.images.has(name), name + " built")
-		t.check(s.images.has(name + ".shadow"), name + ".shadow built")
 		t.check(s.images.has("icon/" + k), "icon/" + k + " built")
-		if not s.images.has(name):
-			continue
-		var im: Image = s.images[name]
-		t.check(im.get_size() == SIZES[k] and im.get_format() == Image.FORMAT_RGBA8,
-			"%s is %dx%d RGBA8 (got %dx%d)" % [name, SIZES[k].x, SIZES[k].y, im.get_width(), im.get_height()])
-		t.check(s.origins[name] == CJ.origin(k), "%s origin %s" % [name, CJ.origin(k)])
-		t.check(_opaque(im) > im.get_width() * im.get_height() / 3, name + " is mostly solid")
-		var foot: Vector2i = s.origins[name]
-		t.check(im.get_pixel(foot.x, foot.y - 3).a > 0.5, name + " stands on its origin (front-centre solid)")
+		for sfx: String in STAGES:
+			var name := "building/" + k + sfx
+			t.check(s.images.has(name), name + " built")
+			t.check(s.images.has(name + ".shadow"), name + ".shadow built")
+			if not s.images.has(name):
+				continue
+			var im: Image = s.images[name]
+			t.check(im.get_size() == SIZES[k] and im.get_format() == Image.FORMAT_RGBA8,
+				"%s is %dx%d RGBA8 (got %dx%d)" % [name, SIZES[k].x, SIZES[k].y, im.get_width(), im.get_height()])
+			t.check(s.origins[name] == CJ.origin(k), "%s origin %s" % [name, CJ.origin(k)])
+			t.check(_opaque(im) > im.get_width() * im.get_height() / 3, name + " is mostly solid")
+			var foot: Vector2i = s.origins[name]
+			t.check(im.get_pixel(foot.x, foot.y - 3).a > 0.5, name + " stands on its origin (front-centre solid)")
+		if s.images.has("building/" + k) and s.images.has("building/" + k + ".t"):
+			t.check(Px.digest(s.images["building/" + k]) != Px.digest(s.images["building/" + k + ".t"]),
+				k + ": stage 0 and stage 1 are different drawings")
 		var ic: Image = s.images["icon/" + k]
 		t.check(ic.get_size() == Vector2i(16, 16), "icon/%s is 16x16" % k)
 		t.check(_opaque(ic) > 60, "icon/%s has a body" % k)
@@ -83,65 +90,88 @@ func test_art_jobs_sprites_sizes_origins(t) -> void:
 func test_art_jobs_windows_glow(t) -> void:
 	var s = _art()
 	for k: String in CJ.KINDS:
-		var name := "building/" + k
-		t.check(s.windows.has(name), name + " registers a night window band")
-		var r: Rect2i = s.windows.get(name, Rect2i())
-		t.check(r.size.x > 8 and r.size.y > 4, "%s window band is a real area (%s)" % [name, r])
+		for sfx: String in STAGES:
+			var name := "building/" + k + sfx
+			t.check(s.windows.has(name), name + " registers a night window band")
+			var r: Rect2i = s.windows.get(name, Rect2i())
+			t.check(r.size.x > 8 and r.size.y > 4, "%s window band is a real area (%s)" % [name, r])
 
 func test_art_jobs_flag_pole_anchor_clear(t) -> void:
 	var s = _art()
 	for k: String in CJ.KINDS:
-		var name := "building/" + k
-		var im: Image = s.images[name]
-		var tp: Vector2i = s.origins[name] + CJ.FLAG_POLE[k]
-		t.check(_same(im.get_pixel(tp.x, tp.y), P.WOOD[1]), "%s pole top (%d,%d) is the right wood column" % [k, tp.x, tp.y])
-		t.check(_same(im.get_pixel(tp.x - 1, tp.y + 4), P.WOOD[3]), "%s pole left column is lit wood" % k)
-		t.check(_same(im.get_pixel(tp.x, tp.y - 2), P.BRASS[3]), "%s pole carries its brass cap" % k)
-		var top_left := tp - CJ.FLAG_HOIST
-		var fr := Rect2i(top_left.x + 1, top_left.y, CJ.FLAG_SIZE.x - 1, CJ.FLAG_SIZE.y)
-		t.check(Rect2i(Vector2i(-40, -40), im.get_size() + Vector2i(80, 80)).encloses(fr), "%s flag rect near the sprite" % k)
-		var hit := _count(im, fr, _sig_cols(SIGNATURE[k]))
-		t.check(hit == 0, "%s flag rect %s keeps the signature clear (%d px under it)" % [k, fr, hit])
+		for sfx: String in STAGES:
+			var name := "building/" + k + sfx
+			var im: Image = s.images[name]
+			var tp: Vector2i = s.origins[name] + CJ.FLAG_POLE[k]
+			t.check(_same(im.get_pixel(tp.x, tp.y), P.WOOD[1]), "%s pole top (%d,%d) is the right wood column" % [name, tp.x, tp.y])
+			t.check(_same(im.get_pixel(tp.x - 1, tp.y + 4), P.WOOD[3]), "%s pole left column is lit wood" % name)
+			t.check(_same(im.get_pixel(tp.x, tp.y - 2), P.BRASS[3]), "%s pole carries its brass cap" % name)
+			var top_left := tp - CJ.FLAG_HOIST
+			var fr := Rect2i(top_left.x + 1, top_left.y, CJ.FLAG_SIZE.x - 1, CJ.FLAG_SIZE.y)
+			t.check(Rect2i(Vector2i(-40, -40), im.get_size() + Vector2i(80, 80)).encloses(fr), "%s flag rect near the sprite" % name)
+			var hit := _count(im, fr, _sig_cols(SIGNATURE[k]))
+			t.check(hit == 0, "%s flag rect %s keeps the signature clear (%d px under it)" % [name, fr, hit])
 
 func test_art_jobs_silhouettes_distinct(t) -> void:
 	var s = _art()
-	var a: Image = s.images["building/school"]
-	var b: Image = s.images["building/clinic"]
-	var diff := 0
-	for y in a.get_height():
-		for x in a.get_width():
-			if (a.get_pixel(x, y).a > 0.5) != (b.get_pixel(x, y).a > 0.5):
-				diff += 1
-	print("    closest silhouettes school/clinic differ by %d px" % diff)
-	t.check(diff >= MIN_SILHOUETTE_DIFF, "school vs clinic silhouettes differ by >= %d px (got %d)" % [MIN_SILHOUETTE_DIFF, diff])
+	for sfx: String in STAGES:
+		var a: Image = s.images["building/school" + sfx]
+		var b: Image = s.images["building/clinic" + sfx]
+		var diff := 0
+		for y in a.get_height():
+			for x in a.get_width():
+				if (a.get_pixel(x, y).a > 0.5) != (b.get_pixel(x, y).a > 0.5):
+					diff += 1
+		print("    closest silhouettes school/clinic%s differ by %d px" % [sfx, diff])
+		t.check(diff >= MIN_SILHOUETTE_DIFF, "school%s vs clinic%s silhouettes differ by >= %d px (got %d)" % [sfx, sfx, MIN_SILHOUETTE_DIFF, diff])
 
 func test_art_jobs_clinic_green_cross_not_red(t) -> void:
 	var s = _art()
-	var im: Image = s.images["building/clinic"]
-	var cross := Rect2i(28, 34, 17, 17)
-	var green := _count(im, cross, [P.STAMINA[1], P.STAMINA[2], P.STAMINA[3]])
-	var red := _count(im, cross, [P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3], P.ROOF[1], P.ROOF[2], P.ROOF[3]])
-	t.check(green >= 40, "clinic shows a big green cross (%d green px)" % green)
-	t.check(red == 0, "clinic cross area has no red at all (%d red px)" % red)
-	var white := _count(im, cross, [P.WHITE])
-	t.check(white >= 20, "the green cross sits on a white roundel (%d px)" % white)
+	for sfx: String in STAGES:
+		var im: Image = s.images["building/clinic" + sfx]
+		var cross := Rect2i(28, 34, 17, 17)
+		var green := _count(im, cross, [P.STAMINA[1], P.STAMINA[2], P.STAMINA[3]])
+		var red := _count(im, cross, [P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3], P.ROOF[1], P.ROOF[2], P.ROOF[3]])
+		t.check(green >= 40, "clinic%s shows a big green cross (%d green px)" % [sfx, green])
+		t.check(red == 0, "clinic%s cross area has no red at all (%d red px)" % [sfx, red])
+		var white := _count(im, cross, [P.WHITE])
+		t.check(white >= 20, "clinic%s: the green cross sits on a white roundel (%d px)" % [sfx, white])
 
 func test_art_jobs_signature_colours(t) -> void:
 	var s = _art()
-	var sch: Image = s.images["building/school"]
-	t.check(_count(sch, Rect2i(30, 14, 12, 12), [P.BRASS[2], P.BRASS[3]]) >= 12, "school bell is brass in the cote")
+	var teal: Array = [P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]]
+	for sfx: String in STAGES:
+		var sch_any: Image = s.images["building/school" + sfx]
+		t.check(_count(sch_any, Rect2i(30, 14, 12, 12), [P.BRASS[2], P.BRASS[3]]) >= 12, "school%s bell is brass in the cote" % sfx)
+		var uni_any: Image = s.images["building/university" + sfx]
+		t.check(_count(uni_any, Rect2i(20, 98, 64, 34), [P.CLOTH_RED[1], P.CLOTH_RED[2]]) >= 80, "university%s flies crimson banners" % sfx)
+	# stage 1 (".t"): the red clapboard school, the teal dome, the SAND walls
+	var sch: Image = s.images["building/school.t"]
 	var red := _count(sch, Rect2i(11, 59, 50, 30), [P.ROOF[1], P.ROOF[2], P.ROOF[3]])
-	t.check(red >= 200, "school walls are red clapboard (%d red px)" % red)
-	var uni: Image = s.images["building/university"]
-	t.check(_count(uni, Rect2i(36, 40, 32, 18), [P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]]) >= 150, "university dome is teal")
+	t.check(red >= 200, "school.t walls are red clapboard (%d red px)" % red)
+	var uni: Image = s.images["building/university.t"]
+	t.check(_count(uni, Rect2i(36, 40, 32, 18), teal) >= 150, "university.t dome is teal")
 	var sand := _count(uni, Rect2i(8, 100, 88, 46), [P.SAND[0], P.SAND[1], P.SAND[2], P.SAND[3]])
-	print("    school red clapboard %d px, university sandstone %d px" % [red, sand])
-	t.check(sand >= 600, "university walls are sandstone (%d sand px)" % sand)
-	t.check(_count(uni, Rect2i(20, 98, 64, 34), [P.CLOTH_RED[1], P.CLOTH_RED[2]]) >= 80, "university flies crimson banners")
+	print("    school.t red clapboard %d px, university.t sandstone %d px" % [red, sand])
+	t.check(sand >= 600, "university.t walls are sandstone (%d sand px)" % sand)
+	# stage 0 (era 0): limewash and oak, rubble sandstone and no dome, thatch
+	var sch0: Image = s.images["building/school"]
+	var lime := _count(sch0, Rect2i(11, 34, 50, 55), [P.LIMEWASH[1], P.LIMEWASH[2], P.LIMEWASH[3]])
+	var red0 := _count(sch0, Rect2i(11, 59, 50, 30), [P.ROOF[1], P.ROOF[2], P.ROOF[3]])
+	t.check(lime >= 300 and red0 < 20, "era-0 school is limewash in oak, not clapboard (%d limewash, %d red px)" % [lime, red0])
+	var uni0: Image = s.images["building/university"]
+	var stone0 := _count(uni0, Rect2i(8, 100, 88, 46), [P.SANDSTONE[1], P.SANDSTONE[2], P.SANDSTONE[3], P.SANDSTONE[4]])
+	var teal0 := _count(uni0, Rect2i(Vector2i.ZERO, uni0.get_size()), teal)
+	t.check(stone0 >= 600 and teal0 == 0, "era-0 university is rubble sandstone with no dome (%d stone, %d teal px)" % [stone0, teal0])
+	var cli0: Image = s.images["building/clinic"]
+	var thatch := _count(cli0, Rect2i(2, 12, 68, 54), [P.THATCH[1], P.THATCH[2], P.THATCH[3], P.THATCH[4]])
+	t.check(thatch >= 400, "era-0 clinic is thatched (%d thatch px)" % thatch)
+	print("    era 0: school limewash %d px, university stone %d px, clinic thatch %d px" % [lime, stone0, thatch])
 
 func test_art_jobs_deterministic(t) -> void:
 	for k: String in CJ.KINDS:
-		t.check(Px.digest(CJ.draw(k, SEED)) == Px.digest(CJ.draw(k, SEED)), k + " draws the same twice")
+		for stage in 2:
+			t.check(Px.digest(CJ.draw(k, SEED, stage)) == Px.digest(CJ.draw(k, SEED, stage)), "%s stage %d draws the same twice" % [k, stage])
 	t.check(CJ.draw("nope", SEED).get_size() == Vector2i(1, 1), "unknown kind -> 1x1")
 
 func test_art_jobs_housing_signs(t) -> void:

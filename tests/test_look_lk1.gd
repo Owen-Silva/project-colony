@@ -183,7 +183,7 @@ func test_look_lk1_stage_per_era(t) -> void:
 	t.check(cv._sprite_key(farm) == cv.building_sprite_name("farm", true), "an un-aged kind keeps its look")
 	for k: String in Art.AGED:
 		var got: String = cv._sprite_key({"id": 9, "kind": k, "done": true, "x": 3, "y": 5})
-		t.check(s.has(got), "%s at stage 1 draws a sprite the atlas has (%s)" % [k, got])
+		t.check(s.has(got) and got.begins_with("building/" + k + Art.TOWN_SUFFIX), "%s at stage 1 draws its own stage-1 look (%s)" % [k, got])
 	c.tech.unlock_all(true)
 	cv._set_age(-1, c)
 	t.check(cv._age == 2 and cv._age_gen == g0 + 2, "era 2 is stage 2, one more flip (age %d, gen %d)" % [cv._age, cv._age_gen])
