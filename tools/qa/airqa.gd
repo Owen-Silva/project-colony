@@ -221,7 +221,7 @@ func lead() -> int:
 	var m: PackedInt32Array = air.members(s.army, sq)
 	return int(m[0]) if m.size() > 0 else -1
 
-## No toast sits on a map panel (ARMY / AIR / Navy).
+## No toast sits on a map panel (ARMY / AIR / Navy) or on the hotbar.
 func toast_clear(where: String) -> void:
 	var hd = main.hud
 	var tb: Control = hd.toast_box
@@ -230,7 +230,10 @@ func toast_clear(where: String) -> void:
 		for r: Rect2 in hd.map_panel_rects():
 			if tb.get_global_rect().intersects(r):
 				hit += " %s" % r
-	ok(where, "no toast over the ARMY / AIR panels", hit == "", "toast %s '%s' over%s" % [tb.get_global_rect(),
+		var bot: Rect2 = hd._colony_hud.bottom_rect() if hd._colony_hud != null else Rect2()
+		if bot.has_area() and tb.get_global_rect().intersects(bot):
+			hit += " hotbar %s" % bot
+	ok(where, "no toast over the ARMY / AIR panels or the hotbar", hit == "", "toast %s '%s' over%s" % [tb.get_global_rect(),
 		hd.toast_text(), hit])
 
 # --- World --------------------------------------------------------------------------------------------------------

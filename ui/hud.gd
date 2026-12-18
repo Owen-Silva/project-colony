@@ -682,22 +682,34 @@ func _place_toast() -> void:
 		below = maxf(below, cmd_card.end.y + 4 * k)
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
-	# navy-n9: the last-resort spot (under everything) also drops under any map panel it would sit on (a wide
-	# "those are planes" refusal at 1280x720 has no spot between the ARMY and AIR panels).
-	for _i in 4:
-		var fb := Rect2(Vector2(pos.x, below), sz)
-		var moved := false
-		for br: Rect2 in map_panel_rects():
-			if fb.intersects(br.grow(2 * k)):
-				below = maxf(below, br.end.y + 4 * k)
-				moved = true
-		if not moved:
-			break
 	var screens := open_screen_rects()
 	toast_over = false
 	if screens.is_empty():
-		pos = _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)], sz,
-			keep_off, Vector2(pos.x, below))
+		var spots := [pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)]
+		var fb := Vector2(pos.x, below)
+		var mp := map_panel_rects()
+		var hit_mp := false
+		for br: Rect2 in mp:
+			hit_mp = hit_mp or Rect2(fb, sz).intersects(br.grow(2 * k))
+		if hit_mp and _toast_spot(spots, sz, keep_off, Vector2(-1, -1)).x < 0.0:
+			# navy-n9: the last-resort spot (under everything) would sit on a map panel (the wide "those are planes"
+			# refusal crosses the ARMY / AIR panels at 1280x720 and 1920x1080): it wraps to the gap between the
+			# left-hand and right-hand map panels and sits in it under the top cards (dropping it under the panels
+			# put it on the hotbar).
+			var gl := 4 * k
+			var gr := view.x - 4 * k
+			for br: Rect2 in mp:
+				if br.get_center().x > view.x * 0.5:
+					gr = minf(gr, br.position.x - 4 * k)
+				else:
+					gl = maxf(gl, br.end.x + 4 * k)
+			if gr - gl >= 40 * k:
+				if sz.x > gr - gl:
+					_fit_toast_width(gr - gl + 8 * k, k)
+					sz = toast_box.get_combined_minimum_size()
+				fb = Vector2(floorf(gl + maxf(0.0, gr - gl - sz.x) * 0.5), below)
+				spots = []
+		pos = _toast_spot(spots, sz, keep_off, fb)
 	else:
 		pos = _toast_below_screens(screens, sz, keep_off, view, k)
 		if pos.x < 0.0:
