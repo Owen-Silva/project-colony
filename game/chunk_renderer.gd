@@ -25,6 +25,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const MeView = preload("res://game/me_view.gd")
 const Explore = preload("res://sim/explore.gd")
+const LandingCover = preload("res://game/landing_cover.gd")   # lane bio-flash
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
 const MAP := Defs.CHUNK_SIZE + 2        # id map side incl. the apron
 
@@ -46,7 +47,8 @@ var _bake_t0 := 0              # usec the landing started (setup)
 var _land_ms := 0.0            # the landing call's own main-thread time (plan + task launch)
 var landing_bake_ms := 0.0     # main-thread ms of the last planet switch: landing call + swap frame (bench)
 var landing_swap_ms := 0.0     # the swap frame alone: install bake + material table + every chunk material + objects
-var landing_wait_ms := 0.0     # landing -> swap wall time (the old look stays on screen meanwhile)
+var landing_wait_ms := 0.0     # landing -> swap wall time (lane bio-flash: under the landing cover, never seen)
+var cover = null               # lane bio-flash: game/landing_cover.gd while a landing bake is pending (+ its fade)
 var _slot_cache := {}          # chunk key -> its one biome's material row, or -1 when mixed (biomes never change)
 var _live := {}                # Vector2i(ucx, cy) -> Sprite2D
 var _pool: Array = []
@@ -214,6 +216,7 @@ func _sync_planet() -> void:
 		return                                        # already baking for this set
 	_bake = null
 	if Bake.ready(p):
+		_cover_down()
 		if not _switch(Bake.finish(p)):
 			return                                    # same planet (or gen 1 -> gen 1): nothing switched
 		landing_swap_ms = (Time.get_ticks_usec() - t0) / 1000.0
@@ -222,9 +225,25 @@ func _sync_planet() -> void:
 		return
 	_bake = p
 	_bake_t0 = t0
-	if _base == null:                              # first world: today's gen 1 look until the swap
-		_switch(Bake.plain())
+	if _base == null:                              # first world: today's gen 1 look until the swap (never seen:
+		_switch(Bake.plain())                      # the landing cover is over it)
+	_cover_up()
 	_land_ms = (Time.get_ticks_usec() - t0) / 1000.0
+
+## Lane bio-flash: the landing cover goes up with the bake, in the landing call itself (before any frame is drawn),
+## so the plains look the view draws meanwhile (or the previous planet's) is never seen. View only.
+func _cover_up() -> void:
+	if cover != null and is_instance_valid(cover) and not cover.is_queued_for_deletion():
+		cover.up()
+		return
+	cover = LandingCover.new(self)
+	add_child(cover)
+
+## The swap (or a landing that needs no bake): the cover fades out over its FADE_S and frees itself.
+func _cover_down() -> void:
+	if cover != null and is_instance_valid(cover):
+		cover.fade()
+	cover = null
 
 ## A landing bake is still on the worker threads (the view shows the previous art).
 func bake_pending() -> bool:
@@ -244,6 +263,7 @@ func _swap_bake() -> void:
 	_switch(Bake.finish(p))
 	if objects != null:
 		objects._sync_planet()
+	_cover_down()
 	var t1 := Time.get_ticks_usec()
 	landing_swap_ms = (t1 - t0) / 1000.0
 	landing_bake_ms = _land_ms + landing_swap_ms
