@@ -17,7 +17,7 @@ const LAYER := 19
 const FADE_S := 0.25
 const CAP_MS := 20000
 const COLOR := Color(0.07, 0.08, 0.1)          # main._busy_card's dark, opaque
-const LABEL_TEXT := "Loading world…"      # = game/prewarm.gd LABEL_TEXT
+const LABEL_TEXT := "Loading world..."    # ASCII dots: the pixel font has no U+2026 (shots drew a 2026 box)
 const GameTheme = preload("res://ui/game_theme.gd")
 
 static var cap_ms := CAP_MS    # tests: a short cap
@@ -57,6 +57,9 @@ func _ready() -> void:
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	var s: int = GameTheme.scale_for(sz)
 	label.theme = GameTheme.get_theme(s)              # cached per scale (the title built it already)
+	# explicit PAPER on INK: the first shots drew the words as a dim purple smudge on the dark
+	label.add_theme_color_override("font_color", GameTheme.PAPER)
+	label.add_theme_color_override("font_outline_color", GameTheme.INK)
 	label.offset_right = -12.0 * s
 	label.offset_bottom = -12.0 * s
 	_sync_visible()
