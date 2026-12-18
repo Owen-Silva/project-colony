@@ -235,6 +235,8 @@ const UNITS := [
 	{"id": "bandit_technical", "cls": Cls.ARMOR, "hp": 700, "arm": 80, "dmg": 25, "cd": 15, "rng": 150, "pen": 50, "hit": 6000,
 		"spd": 210, "supp": 10, "ammo": 200, "slots": 4, "sight": 16, "threat": 8, "struct": 1500, "flags": F_RANGED | F_VEHICLE | F_BIG | F_LEADER,
 		"era": 2, "kit": [], "crew": 2, "fuelmax": 0, "splash": 0, "mover": 1, "carry": 0},
+	# navy-af: plane hp cut to 0.3x (scout 500->150, fighter 800->240, bomber 1500->450, transport 1800->540) so a
+	# plane fight ends inside the tank: a duel in ~200 ticks, an AA gun / destroyer downs or drives off a fighter in ~300.
 	# Navy/air N1 (navy-air-plan 2.1), appended: ids 38-44. Definitions only: barracks has no SHIP/PLANE class, so
 	# none of these is recruitable yet (N5 adds them); combat, movers and art read them from N2-N4 on.
 	{"id": "patrol_boat", "cls": Cls.SHIP, "hp": 1400, "arm": 70, "dmg": 16, "cd": 12, "rng": 150, "pen": 30, "hit": 6500,
@@ -246,16 +248,16 @@ const UNITS := [
 	{"id": "landing_craft", "cls": Cls.SHIP, "hp": 2200, "arm": 90, "dmg": 0, "cd": 0, "rng": 0, "pen": 0, "hit": 0,
 		"spd": 220, "supp": 0, "ammo": 0, "slots": 4, "sight": 14, "threat": 4, "struct": 2000, "flags": F_VEHICLE | F_CREW | F_NAVAL | F_LANDING | F_NO_ROUT,
 		"era": 2, "kit": [Arm.HULL_LIGHT, Arm.ENGINE_MARINE], "crew": 2, "fuelmax": 500, "splash": 0, "mover": Mover.SHIP, "carry": 12},
-	{"id": "scout_plane", "cls": Cls.PLANE, "hp": 500, "arm": 20, "dmg": 8, "cd": 10, "rng": 110, "pen": 10, "hit": 5000,
+	{"id": "scout_plane", "cls": Cls.PLANE, "hp": 150, "arm": 20, "dmg": 8, "cd": 10, "rng": 110, "pen": 10, "hit": 5000,
 		"spd": 700, "supp": 2, "ammo": 200, "slots": 4, "sight": 40, "threat": 3, "struct": 400, "flags": F_RANGED | F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT,
 		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 1, "fuelmax": 700, "splash": 0, "mover": Mover.FLY, "carry": 0, "vision": 48},
-	{"id": "fighter", "cls": Cls.PLANE, "hp": 800, "arm": 30, "dmg": 22, "cd": 8, "rng": 180, "pen": 40, "hit": 7000,
+	{"id": "fighter", "cls": Cls.PLANE, "hp": 240, "arm": 30, "dmg": 22, "cd": 8, "rng": 180, "pen": 40, "hit": 7000,
 		"spd": 820, "supp": 4, "ammo": 300, "slots": 4, "sight": 30, "threat": 8, "struct": 600, "flags": F_RANGED | F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT | F_AA,
 		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.CARTRIDGES], "crew": 1, "fuelmax": 600, "splash": 0, "mover": Mover.FLY, "carry": 0, "vision": 32},
-	{"id": "bomber", "cls": Cls.PLANE, "hp": 1500, "arm": 40, "dmg": 120, "cd": 40, "rng": 40, "pen": 70, "hit": 6000,
+	{"id": "bomber", "cls": Cls.PLANE, "hp": 450, "arm": 40, "dmg": 120, "cd": 40, "rng": 40, "pen": 70, "hit": 6000,
 		"spd": 560, "supp": 30, "ammo": 6, "slots": 4, "sight": 22, "threat": 12, "struct": 1000, "flags": F_VEHICLE | F_CREW | F_AIRBORNE | F_SPLASH | F_ASM_BOMB | F_NO_ROUT,
 		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE, Arm.BOMB_RACK], "crew": 3, "fuelmax": 800, "splash": 20, "mover": Mover.FLY, "carry": 0, "vision": 28},
-	{"id": "air_transport", "cls": Cls.PLANE, "hp": 1800, "arm": 30, "dmg": 0, "cd": 0, "rng": 0, "pen": 0, "hit": 0,
+	{"id": "air_transport", "cls": Cls.PLANE, "hp": 540, "arm": 30, "dmg": 0, "cd": 0, "rng": 0, "pen": 0, "hit": 0,
 		"spd": 480, "supp": 0, "ammo": 0, "slots": 4, "sight": 20, "threat": 3, "struct": 1200, "flags": F_VEHICLE | F_CREW | F_AIRBORNE | F_NO_ROUT,
 		"era": 2, "kit": [Arm.AIRFRAME, Arm.AERO_ENGINE], "crew": 2, "fuelmax": 900, "splash": 0, "mover": Mover.FLY, "carry": 8, "vision": 24},
 ]
