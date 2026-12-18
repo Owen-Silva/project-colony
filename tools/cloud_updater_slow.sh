@@ -126,10 +126,20 @@ if [ "$WIN" = 1 ]; then
 	check "A installed + relaunched" "$(haslog "$OUT/a.log" 'installed v0.0.2, launched pid')"
 	NOW=$(sha256sum run/ProjectColony.exe | cut -d' ' -f1)
 	check "A exe on disk is v0.0.2" "$([ "$NOW" = "$(sha256sum build/v0.0.2/ProjectColony.exe | cut -d' ' -f1)" ]; echo $?)"
+	# the relaunched v0.0.2 (by its pid, never by name): stop it and wait until it is gone
 	NPID=$(sed -nE 's/.*launched pid ([0-9]+).*/\1/p' "$OUT/a.log" | tail -1)
-	[ -n "$NPID" ] && taskkill //PID "$NPID" //F >/dev/null 2>&1
-	sleep 3
-	rm -rf run && mkdir -p run && cp build/v0.0.1/ProjectColony.exe run/   # B and C start from the old exe again
+	if [ -n "$NPID" ]; then
+		for i in $(seq 1 20); do
+			tasklist //FI "PID eq $NPID" 2>/dev/null | grep -q " $NPID " || break
+			taskkill //PID "$NPID" //F >/dev/null 2>&1
+			sleep 1
+		done
+		echo "A: relaunched pid $NPID gone=$(tasklist //FI "PID eq $NPID" 2>/dev/null | grep -q " $NPID " && echo no || echo yes)"
+	fi
+	# B and C start from the OLD exe in a folder of their own: run/ may still be held by the relaunched game (run
+	# 50236368993: the copy back failed, B and C ran v0.0.2, saw "up to date" and sat until the 1200 s timeout)
+	mkdir -p run_bc && cp build/v0.0.1/ProjectColony.exe run_bc/
+	game() { run_bc/ProjectColony.exe --headless "$@"; }
 else
 	took A "$OUT/a.log"
 	check "A file on disk matches" "$([ "$(stat -c %s "$OUT/a.bin" 2>/dev/null)" = "$ASIZE" ]; echo $?)"
@@ -153,6 +163,7 @@ broken() {   # $1 = case, $2 = folder, rest = server flags
 	took "$c" "$OUT/$c.log"
 	local size
 	size=$(stat -c %s "srvs/$dir/ProjectColony.exe")
+	check "$c ran the old version (v0.0.1)" "$(haslog "$OUT/$c.log" 'UPDATER: running v0.0.1')"
 	check "$c finished by itself (exit 0) after $T s" "$([ "$E" = "0" ]; echo $?)"
 	check "$c sha256 verified" "$(haslog "$OUT/$c.log" "sha256 ok $(cut -d' ' -f1 "srvs/$dir/ProjectColony.exe.sha256")")"
 	check "$c resumed with a Range request" "$(haslog "$OUT/$c.log" 'UPDATER: resuming at')"
