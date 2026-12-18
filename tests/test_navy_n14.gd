@@ -65,7 +65,7 @@ func test_n14_part_craft_rows(t) -> void:
 		[A.HULL_LIGHT, "vehicle_factory", "naval_yards", 10, 0, 2, 2400],
 		[A.ENGINE_MARINE, "vehicle_factory", "naval_yards", 2, 1, 2, 1200],
 		[A.HULL_HEAVY, "vehicle_factory", "shipbuilding_heavy", 60, 1, 12, 9000],
-		[A.NAVAL_GUN, "arms_factory", "shipbuilding_heavy", 16, 0, 6, 2700],
+		[A.NAVAL_GUN, "arms_factory", "shipbuilding_heavy", 15, 0, 6, 2700],
 		[A.AIRFRAME, "vehicle_factory", "aviation", 18, 0, 4, 3000],
 		[A.AERO_ENGINE, "vehicle_factory", "aviation", 6, 1, 4, 2400],
 		[A.BOMB_RACK, "arms_factory", "radar_aa", 4, 0, 2, 900]]

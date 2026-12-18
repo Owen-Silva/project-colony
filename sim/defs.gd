@@ -764,7 +764,7 @@ const BUILDINGS_MODERN := {
 			{"out": 22, "arms": true, "n": 2, "in": [[Res.STEEL, 1], [Res.EXPLOSIVE, 1]], "ticks": 300, "tech": ""},
 			{"out": 20, "arms": true, "n": 8, "in": [[Res.STEEL, 2], [Res.EXPLOSIVE, 2]], "ticks": 300, "tech": ""},
 			# navy-n14, appended: the destroyer's gun and the bomber's bomb rack.
-			{"out": 30, "arms": true, "n": 1, "in": [[Res.STEEL, 16], [Res.PARTS, 6]], "ticks": 2700, "tech": "shipbuilding_heavy"},
+			{"out": 30, "arms": true, "n": 1, "in": [[Res.STEEL, 15], [Res.PARTS, 6]], "ticks": 2700, "tech": "shipbuilding_heavy"},
 			{"out": 34, "arms": true, "n": 1, "in": [[Res.STEEL, 4], [Res.PARTS, 2], [Res.EXPLOSIVE, 2]], "ticks": 900, "tech": "radar_aa"},
 		],
 		"cat": "Military", "desc": "Mass-produces automatic weapons, launchers, artillery guns, mines, ammunition, naval guns and bomb racks (powered)."},
