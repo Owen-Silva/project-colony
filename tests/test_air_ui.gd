@@ -252,3 +252,63 @@ func scene_test_air_ui_refusals(t) -> void:
 	t.check(P.check("base", Vector2i(posmod(berth.x + 40, Defs.WORLD_W), berth.y + 40)) == Air.E_NOBASE, "no airport: E_NOBASE")
 	P.cancel()
 	_free_rig(r)
+
+# --- Step 4: air news (ui/air_panel.gd poll_news) ---------------------------------------------------------------
+
+## A plane of mine shot down and riders lost with a plane get one news line each on the sim's news path (sim.event to
+## me); the first poll only primes (old deaths are never re-told); a soldier squad dying is not air news; several
+## planes downed in one poll are one line.
+func scene_test_air_ui_news(t) -> void:
+	var d := TA.air_arena()
+	if not TA.ok(t, d):
+		return
+	var p := TA.one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var berth: Vector2i = p[4]
+	var fac: int = a.faction[u]
+	var r := _air_rig(t, s, berth)
+	var P = r[0].air
+	var old := TA.men_at(a, fac, berth + Vector2i(3, 3), 1)
+	a._die(int(old[1][0]), -1, "drowned")
+	P.poll_news()
+	t.check(P.news_last.is_empty(), "the first poll primes only: %s" % [P.news_last])
+	a.now += 1
+	a._die(u, -1, "shot down")
+	var foot := TA.men_at(a, fac, berth + Vector2i(4, 4), 1)
+	a._die(int(foot[1][0]), -1, "drowned")
+	s.events.clear()
+	P.poll_news()
+	t.check(P.news_last == ["A fighter was shot down."], "shot down: %s" % [P.news_last])
+	t.check(Array(s.events).has("A fighter was shot down.") and Array(s.events).size() == 1, "on the news path, once: %s" % [s.events])
+	P.poll_news()
+	t.check(P.news_last.is_empty(), "told once: %s" % [P.news_last])
+	# two fighters in one poll: one line
+	t.check(TA.rec(s, int(d[5]), "fighter", 2) == "", "two more fighters")
+	P.poll_news()
+	a.now += 1
+	for w in TA.rows_of(s, "fighter"):
+		if a.is_live(w):
+			a._die(w, -1, "shot down")
+	P.poll_news()
+	t.check(P.news_last == ["2 fighters were shot down."], "two at once: %s" % [P.news_last])
+	# riders lost with a transport: the riders of a plane drown
+	var q := TA.one_plane(t, d, "air_transport")
+	if q.is_empty():
+		_free_rig(r)
+		return
+	var c: int = q[2]
+	var men := TA.men_at(a, fac, berth, 3)
+	s.step()
+	var far: Vector2i = s.transport.port(int(d[4])).berth
+	t.check(TA.fly(s, int(q[3]), "base", far.x, far.y) == "" and TA.all_riding(a, men[1], c), "3 aboard the transport")
+	P.poll_news()
+	a.now += 1
+	for v in men[1]:
+		a._die(v, -1, "drowned")
+	P.poll_news()
+	t.check(P.news_last == ["3 riders were lost at sea when the plane went down."], "riders lost: %s" % [P.news_last])
+	_free_rig(r)

@@ -37,6 +37,7 @@ const WATCH_S := 6.0               # seconds the panel waits for the sim's refus
 const NOTE_S := 5.0                # a disabled button's reason stays this long
 const RAYS := 72                   # range ring: directions searched
 const GREEN := Color(0.45, 0.85, 0.45)
+const NEWS_S := 0.25               # the air news poll (runs with the panel hidden too)
 const OP_NAME := {Air.OP_GO: "go", Air.OP_STRIKE: "strike", Air.OP_SCOUT: "scout", Air.OP_HOME: "home",
 	Air.OP_PATROL: "patrol"}
 
@@ -67,6 +68,12 @@ var _snap: Array = []
 var _font: Font
 var _k := 2.0
 var _rkey := ""
+var news_last: Array = []          # step 4: the lines the last poll posted (tests)
+var _nsim = null                   # the sim the news poll last read (a new one re-primes silently)
+var _ntick := -1                   # army log entries up to this tick are read
+var _nplane := {}                  # my plane squads at the last poll: sq -> kind name
+var _nride := {}                   # my squads riding a plane at the last poll: sq -> true
+var _nt := 0.0
 
 func _init(p_ov = null) -> void:
 	name = "AirPanel"
@@ -424,6 +431,10 @@ func check_refusal() -> String:
 	return ""
 
 func _process(delta: float) -> void:
+	_nt -= delta
+	if _nt <= 0.0:
+		_nt = NEWS_S
+		poll_news()
 	if mode != "" and (not on() or plane_squad() != sq):
 		cancel()
 	if _note_t > 0.0:
@@ -444,6 +455,77 @@ func _process(delta: float) -> void:
 		return
 	_t = 0.2
 	refresh()
+
+# --- News (step 4) -------------------------------------------------------------------------------------------
+
+## The sim tells me when a plane breaks off, turns for home on fuel, crashes dry or loses its airport (air.gd _news);
+## it has no line for a plane shot down or for riders lost with a plane over the sea. Those two are read here from the
+## army's death log (Combat.log_why: "a <kind> died (<cause>)" per squad) and posted on the same news path (sim.event:
+## view only, never hashed or saved): one line per kind per poll, so a dogfight is never a burst of toasts.
+func poll_news() -> void:
+	news_last = []
+	var army = ov._army() if ov != null else null
+	if army == null:
+		_nsim = null
+		return
+	var lw: Array = army.log_why
+	var fresh := _nsim != ov.sim
+	if fresh:
+		_nsim = ov.sim
+		_ntick = -1
+		for e in lw:
+			_ntick = maxi(_ntick, int(e.get("tick", -1)))
+	var down := {}       # kind -> count
+	var lost := 0
+	var top := _ntick
+	for e in lw:
+		var tk := int(e.get("tick", -1))
+		if tk <= _ntick or String(e.get("cause", "")) != "dead":
+			continue
+		top = maxi(top, tk)
+		var sq_e := int(e.get("sq", -1))
+		var ev := String(e.get("evidence", ""))
+		if _nplane.has(sq_e) and ev.ends_with("(shot down)"):
+			var kn := ev.trim_prefix("a ").get_slice(" died", 0).replace("_", " ")
+			down[kn] = int(down.get(kn, 0)) + 1
+		elif _nride.has(sq_e) and ev.ends_with("(drowned)"):
+			lost += 1
+	_ntick = top
+	if not fresh:
+		for kn in down:
+			var n: int = down[kn]
+			_post("A %s was shot down." % kn if n == 1 else "%d %ss were shot down." % [n, kn])
+		if lost > 0:
+			_post("A rider was lost at sea when the plane went down." if lost == 1 else
+				"%d riders were lost at sea when the plane went down." % lost)
+	_track(army)
+
+func _post(msg: String) -> void:
+	news_last.append(msg)
+	ov.sim.event(msg, ov.me)
+
+## My plane squads and the squads riding my planes now (the next poll's log entries are matched against these).
+func _track(army) -> void:
+	_nplane = {}
+	_nride = {}
+	var fac := AD.player_faction(ov.me)
+	for s in army.squads.n:
+		if not army.squads.is_live(s) or army.squads.faction[s] != fac:
+			continue
+		for u in army.squads.members[s]:
+			if army.is_live(u) and Air.based(army, u):
+				_nplane[s] = true
+				break
+	var sh = army.get("ships")
+	if sh == null:
+		return
+	for c in sh.cargo:
+		if c < 0 or c >= army.n or not army.is_live(c) or not Air.based(army, c) or army.faction[c] != fac:
+			continue
+		var cg: PackedInt32Array = sh.cargo[c]
+		for v in cg:
+			if v >= 0 and v < army.n and army.squad[v] >= 0:
+				_nride[int(army.squad[v])] = true
 
 # --- Input (ui/map_overlays.gd hooks) -----------------------------------------------------------------------
 
