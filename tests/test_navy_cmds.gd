@@ -422,7 +422,7 @@ func test_navy_return_to_base_refusals(t) -> void:
 
 func test_navy_air_and_protocol(t) -> void:
 	t.check(Session.PROTO == 7, "PROTO 7 (a PROTO 6 peer is refused at hello)")
-	t.check(CA.TYPES.slice(4) == CA.NAVY_TYPES and CA.TYPES.size() == 8, "the navy ids appended at 4..7: %s" % [CA.TYPES])
+	t.check(CA.TYPES.slice(4) == CA.NAVY_TYPES and CA.TYPES.size() == 9, "the navy ids appended at 4..8 (navy-n14 ship_board last): %s" % [CA.TYPES])
 	t.check(CA.TYPES.slice(0, 4) == ["army_order", "army_focus", "squad_set", "army_spawn"], "the old ids keep their places")
 	for ty in CA.NAVY_TYPES:
 		t.check(Commands.scope_of(String(ty)) == Commands.PLAYER, "%s is a PLAYER command" % ty)

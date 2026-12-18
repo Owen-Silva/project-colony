@@ -957,7 +957,7 @@ func _apply(cmd: Dictionary) -> void:
 	_leave_player()
 
 ## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
-const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order"]
+const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]
 
 ## A copy of an army command from player `by` keeping only that player's own squads ({} = none left).
 func _own_squads(cmd: Dictionary, ty: String, by: int) -> Dictionary:
@@ -1102,7 +1102,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
-		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order":
+		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order", \
+				"ship_board":
 			var was_s = army.sim
 			if ty in NAVY_SQ:
 				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)

@@ -105,6 +105,33 @@ func has_landing(s: int) -> bool:
 	var army = ov._army()
 	return army != null and s >= 0 and army._navy_lead(s, true) >= 0
 
+## navy-n14: (places held, places) over squad `s`'s live landing craft, read from the sim (Army.held_places, "carry").
+func aboard(s: int) -> Vector2i:
+	var army = ov._army()
+	var r := Vector2i.ZERO
+	if army == null or s < 0 or not army.squads.is_live(s):
+		return r
+	for u in army.squads.members[s]:
+		if army.state[u] == AD.St.DOWNED or (army.flags[u] & AD.F_LANDING) == 0:
+			continue
+		r.x += army.held_places(u)
+		r.y += int(AD.UNITS[army.kind[u]].get("carry", 0))
+	return r
+
+## navy-n14: the Load troops button: Commands.ship_board for the picked squad (its landing craft take aboard the own
+## squads within Ships.BOARD_R); the panel then watches for the sim's refusal, as after a send.
+func load_troops() -> bool:
+	var s := ship_squad()
+	if s < 0 or not has_landing(s):
+		return false
+	cancel()
+	_snap = Array(ov.sim.events).duplicate()
+	_watch = WATCH_S
+	refusal = ""
+	sent = "load"
+	ov.command.emit(Commands.ship_board(int(ov.sim.tick), s))
+	return true
+
 ## Army.navy_base(s): it reads the port registry through army.sim, which the Sim only sets around a command;
 ## the UI points it at the client's sim for the call and puts it back.
 func navy_base(s: int) -> Dictionary:

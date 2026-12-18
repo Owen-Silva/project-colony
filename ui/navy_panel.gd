@@ -93,6 +93,9 @@ func _layout() -> void:
 	for i in ORDERS.size():
 		_hits.append([Rect2(PAD * k + i * (bw + 2 * k), y, bw, BTN * k), String(ORDERS[i][0])])
 	y += (BTN + 2) * k
+	if nav.has_landing(sq):     # navy-n14: Load troops (a landing craft picked) and the "Aboard: N of M" line under it
+		_hits.append([Rect2(PAD * k, y, (w - 2 * PAD * k - 2 * k) / 2.0, BTN * k), "load"])
+		y += (BTN + 2 + ROW) * k
 	if nav.mode != "":
 		var hw := (w - 2 * PAD * k - 2 * k) / 2.0
 		_hits.append([Rect2(PAD * k, y, hw, BTN * k), "send"])
@@ -127,6 +130,8 @@ func enabled(id: String) -> bool:
 	match id:
 		"unload":
 			return nav.has_landing(sq)
+		"load":
+			return nav.has_landing(sq)
 		"send":
 			return nav.can_send()
 	return true
@@ -150,6 +155,8 @@ func click(id: String) -> void:
 			nav.send()
 		"cancel":
 			nav.cancel()
+		"load":
+			nav.load_troops()
 		_:
 			nav.start(id)
 	refresh()
@@ -200,12 +207,19 @@ func _draw() -> void:
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.DIM)
 	for o in ORDERS:
 		_label_button(String(o[0]), String(o[1]), nav.mode == String(o[0]))
+	if hit_rect("load").size.x > 0.0:     # navy-n14
+		_label_button("load", "Load troops", false)
+		var ab: Vector2i = nav.aboard(sq)
+		draw_string(_font, Vector2(PAD * k + k, hit_rect("load").end.y + 11 * k), "Aboard: %d of %d" % [ab.x, ab.y],
+			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, AMP.PAPER)
 	if nav.mode != "":
 		_label_button("send", "Send (Enter)", false)
 		_label_button("cancel", "Cancel (Esc)", false)
 	var y := hit_rect("sail").end.y + 2 * k
 	if nav.mode != "":
 		y = hit_rect("send").end.y + 2 * k
+	if nav.mode == "" and hit_rect("load").size.x > 0.0:     # navy-n14: under the Aboard line
+		y = hit_rect("load").end.y + (ROW + 2) * k
 	for ln in lines:
 		y += float(fs) + 2.0 * k
 		draw_string(_font, Vector2(PAD * k + k, y - 2 * k), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, status_col)
