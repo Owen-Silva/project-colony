@@ -99,7 +99,7 @@ func _once(key: String, what: String, n: int = 3) -> void:
 
 ## Once per frame while attached (server_soak._script).
 func tick(s, me: int, now: float) -> void:
-	if navy_at < 0.0 or now < navy_at or s.army == null or s.transport == null:
+	if navy_at < 0.0 or now < navy_at or s.army == null:   # sim.transport stays null until the first port is built (our job)
 		return
 	_plan_step()
 	if now >= next_ev_scan:
@@ -240,6 +240,8 @@ static func _land_near(los, p: Vector2i) -> Vector2i:
 
 static func _ports(s, pid: int) -> Dictionary:
 	var out := {DT.P_DOCK: [], DT.P_HARBOUR: [], DT.P_AIRPORT: []}
+	if s.transport == null:
+		return out
 	for p in s.transport.ports_of(pid):
 		if out.has(int(p.kind)):
 			out[int(p.kind)].append(p)
@@ -297,6 +299,8 @@ func _place_ports(s, me: int) -> void:
 
 func _freight(s, me: int, ports: Dictionary, now: float) -> void:
 	var tr = s.transport
+	if tr == null:
+		return
 	var docks: Array = ports[DT.P_DOCK] + ports[DT.P_HARBOUR]
 	if docks.size() >= 2 and not line_sent.has("boat") and plan == null:
 		line_sent["boat"] = true
