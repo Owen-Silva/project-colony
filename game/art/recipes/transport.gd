@@ -31,13 +31,13 @@ const GREEN_LIGHT := Color("#8dffa6")
 
 ## Window glass inside a prop image (prop px): turned into warm lit panes in the .glow image.
 const PANES := {
-	"shed": [Rect2i(26, 21, 5, 5)],
+	"shed": [Rect2i(8, 21, 5, 4), Rect2i(30, 33, 5, 5)],
 	"warehouse": [Rect2i(9, 28, 6, 5), Rect2i(51, 28, 5, 5)],
 	"terminal": [Rect2i(5, 15, 26, 7), Rect2i(14, 23, 8, 6)],
 	"tower": [Rect2i(5, 11, 16, 9)],
 }
 ## Ground shadow depth (px above the foot) per prop; thin props get a small foot blot instead.
-const SHADOW_DEPTH := {"shed": 9, "warehouse": 14, "crane": 8, "crates": 6, "barrels": 5, "terminal": 9, "tower": 7}
+const SHADOW_DEPTH := {"shed": 11, "warehouse": 14, "crane": 8, "crates": 6, "barrels": 5, "terminal": 9, "tower": 7}
 
 static func build(s, seed: int) -> void:
 	var props := _props(seed)
@@ -349,29 +349,48 @@ static func _props(seed: int) -> Dictionary:
 		out["flag%d" % h] = _flag_pole(h)
 	return out
 
-## Plank shed: shingle roof, board walls on a stone footing, a dark doorway with a crate, one lit window.
+## Two-storey plank shed: shingle roof over a loft with its door and hoist beam (rope and hook), a floor beam,
+## a ground floor with an open doorway (a crate inside) and a lit window, posts at the corners, a stone footing.
 static func _shed(seed: int) -> Array:
 	var r := Px.rng(seed, 401)
-	var im := Px.img(38, 34)
+	var im := Px.img(42, 45)
 	var roof := B._lay(im)
-	B._shingles(roof, B._pv([6, 3, 31, 3, 36, 15, 1, 15]), P.PLANK, 2, 4, 6, seed + 41)
-	Px.rect(roof, 1, 15, 36, 2, P.WOOD[1])
-	Px.rect(roof, 1, 15, 36, 1, P.WOOD[3])
+	B._shingles(roof, B._pv([7, 3, 34, 3, 40, 16, 1, 16]), P.PLANK, 2, 4, 6, seed + 41)
+	Px.line(roof, 6, 4, 1, 15, P.PLANK[4])
+	Px.line(roof, 35, 4, 40, 15, P.PLANK[0])
+	Px.rect(roof, 1, 16, 40, 2, P.WOOD[1])
+	Px.rect(roof, 1, 16, 40, 1, P.WOOD[3])
 	B._stamp(im, roof)
 	var ridge := B._lay(im)
-	B._box(ridge, 6, 1, 26, 3, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	B._box(ridge, 6, 1, 30, 3, P.WOOD[3], P.WOOD[2], P.WOOD[1])
 	B._stamp(im, ridge)
 	var wall := B._lay(im)
-	B._hboards(wall, 3, 17, 32, 13, P.WOOD, 2, 4, r)
-	B._post(wall, 3, 17, 3, 13, P.WOOD)
-	B._post(wall, 32, 17, 3, 13, P.WOOD)
-	B._stone_course(wall, 3, 30, 32, 3, r)
-	Px.rect(wall, 12, 20, 11, 10, P.INK_SOFT)
-	Px.rect(wall, 12, 20, 11, 2, P.INK)
-	B._crate_box(wall, 14, 24, 7, 6, 2, r)
-	B._window(wall, 26, 21, 5, 5)
+	B._hboards(wall, 3, 18, 36, 11, P.WOOD, 2, 4, r)
+	B._hboards(wall, 3, 31, 36, 10, P.WOOD, 2, 4, r)
+	Px.rect(wall, 3, 29, 36, 2, P.WOOD[1])
+	Px.rect(wall, 3, 29, 36, 1, P.WOOD[3])
+	B._post(wall, 3, 18, 3, 23, P.WOOD)
+	B._post(wall, 36, 18, 3, 23, P.WOOD)
+	B._stone_course(wall, 3, 41, 36, 3, r)
+	# loft door (open, dark) with its frame; the hoist beam juts out over it under the eave
+	B._box(wall, 16, 19, 10, 10, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	Px.rect(wall, 17, 20, 8, 9, P.INK_SOFT)
+	Px.rect(wall, 17, 20, 8, 2, P.INK)
+	B._window(wall, 8, 21, 5, 4)
+	# ground floor: open doorway with a crate, a lit window
+	B._box(wall, 13, 31, 13, 10, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	Px.rect(wall, 14, 32, 11, 9, P.INK_SOFT)
+	Px.rect(wall, 14, 32, 11, 2, P.INK)
+	B._crate_box(wall, 15, 35, 8, 6, 2, r)
+	B._window(wall, 30, 33, 5, 5)
 	B._stamp(im, wall)
-	return [im, Vector2i(19, 33)]
+	var hb := B._lay(im)
+	B._box(hb, 19, 15, 4, 4, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	B._stamp(im, hb)
+	Px.rect(im, 21, 19, 1, 6, P.ROPE[1])
+	Px.rect(im, 20, 25, 3, 1, P.METAL[2])
+	Px.put(im, 22, 26, P.METAL[2])
+	return [im, Vector2i(21, 44)]
 
 ## Harbour warehouse: red tile roof, plank upper storey over a stone ground floor, a big door with a leaf
 ## slid aside on an iron rail, goods inside, two lit windows, a hoist beam.
@@ -454,14 +473,15 @@ static func _crane(seed: int) -> Array:
 	B._stamp(im, hk)
 	return [im, Vector2i(31, 61)]
 
+## Crate stack: two big crates on the ground, a third on top (lit lids, plank fronts, corner irons).
 static func _crates(seed: int) -> Array:
 	var r := Px.rng(seed, 404)
-	var im := Px.img(28, 26)
-	for c in [[1, 11, 13, 13, 4], [13, 13, 13, 12, 4], [6, 2, 11, 10, 3]]:
+	var im := Px.img(30, 32)
+	for c in [[1, 16, 14, 14, 4], [14, 17, 14, 13, 4], [7, 5, 13, 12, 3]]:
 		var l := B._lay(im)
 		B._crate_box(l, c[0], c[1], c[2], c[3], c[4], r)
 		B._stamp(im, l)
-	return [im, Vector2i(14, 25)]
+	return [im, Vector2i(15, 31)]
 
 static func _barrels() -> Array:
 	var im := Px.img(22, 21)

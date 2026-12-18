@@ -144,7 +144,7 @@ static func layout(kind: String, sd: int) -> Dictionary:
 		"dock":
 			var shed := lp(sd, f, L / 2, D - 20) if ns else lp(sd, f, 30, D - 22)
 			p.append(["shed", shed, 0])
-			p.append(["flag", shed + Vector2i(-20 if sd != 3 else 20, 3), FLAG_H.dock])
+			p.append(["flag", shed + Vector2i(-24 if sd != 3 else 24, 3), FLAG_H.dock])
 			p.append(["lamp_wood", lp(sd, f, 4, 3), 0])
 			p.append(["bollard", lp(sd, f, 36, 1), 0])
 			p.append(["bollard", lp(sd, f, 58, 1), 0])
