@@ -741,6 +741,12 @@ func _fit_toast_width(view_w: float, k: float) -> void:
 	if _toast_label.custom_minimum_size.x != w:
 		_toast_label.autowrap_mode = TextServer.AUTOWRAP_OFF if w <= 0.0 else TextServer.AUTOWRAP_WORD_SMART
 		_toast_label.custom_minimum_size.x = w
+		if w > 0.0:
+			# navy-n9b: a Label shapes its wrapped lines at its CURRENT width, which the HBox only sets on the next
+			# sort, so the box got the old (one-line) height and the 2nd line hung under it. Size it to the wrap
+			# width now and re-ask its height.
+			_toast_label.size = Vector2(w, _toast_label.size.y)
+			_toast_label.update_minimum_size()
 
 ## The toast label's wrap width in screen px: 0 = one line (it fits: text + the bubble's padding within the view less
 ## a 4 art px margin each side), else the widest the text may be so the bubble fits on screen.

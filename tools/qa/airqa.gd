@@ -235,6 +235,11 @@ func toast_clear(where: String) -> void:
 			hit += " hotbar %s" % bot
 	ok(where, "no toast over the ARMY / AIR panels or the hotbar", hit == "", "toast %s '%s' over%s" % [tb.get_global_rect(),
 		hd.toast_text(), hit])
+	var lb: Label = hd._toast_label
+	if tb.is_visible_in_tree() and lb.is_visible_in_tree():
+		ok(where, "the toast's box holds all its lines", lb.get_visible_line_count() >= lb.get_line_count()
+			and tb.get_global_rect().encloses(lb.get_global_rect()), "lines %d/%d label %s box %s" % [
+			lb.get_visible_line_count(), lb.get_line_count(), lb.get_global_rect(), tb.get_global_rect()])
 
 # --- World --------------------------------------------------------------------------------------------------------
 
