@@ -94,12 +94,12 @@ static func _port(s, seed: int, props: Dictionary, kind: String, sd: int) -> voi
 	B._outline(top, P.INK)
 	ground.blend_rect(shl, Rect2i(Vector2i.ZERO, c), Vector2i.ZERO)
 	if kind == "airport":
-		_apron_lights(glow, lay)
+		_apron_lights(glow, lay, top)
 		var bc := Px.img(c.x, c.y)
 		var tf := TBA.prop_foot(lay, "tower")
 		var bp := tf + TBA.BEACON
-		Px.ellipse(bc, bp.x, bp.y, 6.0, 5.0, Color(BEACON_RED, 0.22))
-		Px.ellipse(bc, bp.x, bp.y, 3.5, 3.0, Color(BEACON_RED, 0.45))
+		Px.ellipse(bc, bp.x, bp.y, 6.0, 5.0, Color(BEACON_RED, 0.16))
+		Px.ellipse(bc, bp.x, bp.y, 3.5, 3.0, Color(BEACON_RED, 0.30))
 		Px.rect(bc, bp.x - 1, bp.y - 1, 2, 2, BEACON_RED)
 		Px.put(bc, bp.x - 1, bp.y - 1, P.WHITE)
 		_crop_add(s, key + ".beacon", bc, o)
@@ -149,24 +149,27 @@ static func _pane_glow(g: Image, im: Image, pane: Rect2i, at: Vector2i) -> void:
 ## A lantern (or a floodlight lens) at `c`: bright core and a warm halo.
 static func _lamp_glow(g: Image, c: Vector2i, flood: bool) -> void:
 	if flood:
-		Px.ellipse(g, c.x + 0.5, c.y + 6.0, 9.0, 6.0, Color(1.0, 0.96, 0.82, 0.18))
-		Px.ellipse(g, c.x + 0.5, c.y + 3.0, 6.0, 3.0, Color(1.0, 0.96, 0.82, 0.35))
-		Px.rect(g, c.x - 4, c.y + 1, 9, 2, P.WHITE)
+		Px.ellipse(g, c.x + 0.5, c.y + 6.0, 9.0, 6.0, Color(1.0, 0.96, 0.82, 0.16))
+		Px.ellipse(g, c.x + 0.5, c.y + 3.0, 6.0, 3.0, Color(1.0, 0.96, 0.82, 0.30))
+		Px.rect(g, c.x - 4, c.y, 9, 2, P.WHITE)
 		return
-	Px.ellipse(g, c.x + 0.5, c.y + 0.5, 7.0, 6.0, Color(P.GLOW, 0.20))
-	Px.ellipse(g, c.x + 0.5, c.y + 0.5, 4.0, 3.5, Color(P.GLOW, 0.40))
+	# halos stay under half alpha together: only the lantern glass itself reads as lit
+	Px.ellipse(g, c.x + 0.5, c.y + 0.5, 7.0, 6.0, Color(P.GLOW, 0.16))
+	Px.ellipse(g, c.x + 0.5, c.y + 0.5, 4.0, 3.5, Color(P.GLOW, 0.30))
 	Px.rect(g, c.x - 2, c.y - 2, 5, 5, P.FIRE[3])
 	Px.rect(g, c.x - 1, c.y - 1, 3, 3, P.FIRE[4])
 	Px.put(g, c.x, c.y, P.WHITE)
 
-## Blue taxi lights along both sides of the apron.
-static func _apron_lights(g: Image, lay: Dictionary) -> void:
-	var ap := _apron_rect(lay.frame)
-	for y in range(ap.position.y + 8, ap.end.y - 4, 20):
-		for x in [ap.position.x + 2, ap.end.x - 3]:
-			Px.ellipse(g, x + 0.5, y + 0.5, 2.5, 2.0, Color(TAXI_BLUE, 0.35))
-			Px.put(g, x, y, TAXI_BLUE)
-			Px.put(g, x, y - 1, Color(1, 1, 1, 0.8))
+## Blue taxi lights along both sides of the apron (on their _airport_ground lens; none under a prop).
+static func _apron_lights(g: Image, lay: Dictionary, top: Image) -> void:
+	for p: Vector2i in _apron_light_pts(lay.frame):
+		var x := p.x
+		var y := p.y
+		if top.get_pixel(x, y).a > 0.0 or top.get_pixel(x, y - 1).a > 0.0:
+			continue
+		Px.ellipse(g, x + 0.5, y + 0.5, 2.5, 2.0, Color(TAXI_BLUE, 0.35))
+		Px.put(g, x, y, TAXI_BLUE)
+		Px.put(g, x, y - 1, Color(1, 1, 1, 0.8))
 
 # --- Grounds (the .shadow images) -------------------------------------------------------------------
 
@@ -292,6 +295,14 @@ static func _flags(l: Image, d: Rect2i, r: RandomNumberGenerator) -> void:
 		y += h
 		row += 1
 
+static func _apron_light_pts(f: Rect2i) -> Array:
+	var ap := _apron_rect(f)
+	var out: Array = []
+	for y in range(ap.position.y + 8, ap.end.y - 4, 20):
+		for x in [ap.position.x + 2, ap.end.x - 3]:
+			out.append(Vector2i(x, y))
+	return out
+
 static func _apron_rect(f: Rect2i) -> Rect2i:
 	return Rect2i(f.position.x + 1, f.position.y + TBA.RUNWAY_ROWS * 32, f.size.x - 2, 3 * 32 - 1)
 
@@ -316,6 +327,10 @@ static func _airport_ground(lay: Dictionary) -> Image:
 	Px.rect(l, o.x - 1, ap.position.y, 2, 82, P.BRASS[3])
 	Px.rect(l, o.x - 11, ap.position.y + 84, 22, 2, P.BRASS[3])
 	Px.rect(l, o.x - 11, ap.position.y + 86, 22, 1, P.BRASS[1])
+	for p: Vector2i in _apron_light_pts(f):
+		Px.rect(l, p.x - 1, p.y - 2, 3, 4, P.METAL[1])
+		Px.put(l, p.x, p.y - 1, GLASS_HI)
+		Px.put(l, p.x, p.y, GLASS)
 	Px.rect(l, ap.position.x, ap.end.y - 1, ap.size.x, 1, P.GRAVEL[1])
 	Px.rect(l, ap.end.x - 1, ap.position.y, 1, ap.size.y, P.GRAVEL[1])
 	# stand box: yellow corner marks round the parking stand at the end of the lead-in line
@@ -345,8 +360,9 @@ static func _runway(kind: int, seed: int) -> Array:
 	Px.rect(im, 48, 0, 1, 32, P.INK)
 	for y in [7, 23]:
 		for x in [1, 49]:
-			Px.rect(im, x, y, 2, 2, P.METAL[1])
-			Px.put(im, x, y, P.METAL[3])
+			Px.rect(im, x, y, 2, 2, GLASS)
+			Px.put(im, x, y, GLASS_HI)
+			Px.rect(im, x, y + 2, 2, 1, P.METAL[1])
 			Px.ellipse(g, x + 1.0, y + 1.0, 3.5, 3.0, Color(P.BRASS[4], 0.30))
 			Px.rect(g, x, y, 2, 2, P.BRASS[4])
 	match kind:
@@ -356,7 +372,8 @@ static func _runway(kind: int, seed: int) -> Array:
 				Px.rect(im, 8 + k * 4 + (5 if k >= 4 else 0), 4, 3, 13, PAX[4])
 			Px.rect(im, 7, 20, 38, 2, PAX[4])
 			for x in range(7, 46, 5):
-				Px.rect(im, x, 1, 2, 2, P.METAL[1])
+				Px.rect(im, x, 1, 2, 2, GLASS)
+				Px.put(im, x, 1, GLASS_HI)
 				Px.ellipse(g, x + 1.0, 2.0, 2.5, 2.0, Color(GREEN_LIGHT, 0.35))
 				Px.rect(g, x, 1, 2, 2, GREEN_LIGHT)
 			Px.rect(im, 25, 25, 2, 7, PAX[4])
@@ -587,7 +604,8 @@ static func _flood() -> Array:
 	Px.rect(l, 6, 9, 1, 27, P.METAL[1])
 	Px.rect(l, 3, 35, 7, 2, PAX[1])
 	B._box(l, 1, 2, 11, 6, P.METAL[3], P.METAL[2], P.METAL[1])
-	Px.rect(l, 2, 6, 9, 2, PAX[4])
+	Px.rect(l, 2, 6, 9, 1, GLASS_HI)
+	Px.rect(l, 2, 7, 9, 1, GLASS)
 	Px.rect(l, 5, 8, 2, 1, P.METAL[1])
 	B._stamp(im, l)
 	return [im, Vector2i(6, 37)]
@@ -679,7 +697,7 @@ static func _tower() -> Array:
 	B._stamp(im, roof)
 	var ant := B._lay(im)
 	Px.rect(ant, 12, 3, 2, 4, P.METAL[2])
-	Px.rect(ant, 12, 1, 2, 2, P.CLOTH_RED[2])
+	Px.rect(ant, 12, 1, 2, 2, BEACON_RED)
 	B._stamp(im, ant)
 	return [im, Vector2i(13, 77)]
 
