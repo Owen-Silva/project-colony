@@ -374,6 +374,8 @@ func check_rows(where: String) -> void:
 	var a = s.army
 	var mem: PackedInt32Array = air.members(a, sq)
 	var want: Array = []
+	var was_sim = a.sim
+	a.sim = s     # Air's port lookups read army.sim, which is null between ticks (else every bingo reads -1)
 	for u in mem:
 		var hp: Dictionary = Air._own_airport(a, int(a.base[u]), AD.faction_pid(a.faction[u]))
 		var bg := (Vessel.leg_len(Air._tile(a, u), hp.berth) + Air.RESERVE) * Vehicles.BURN_AIR if not hp.is_empty() else -1
@@ -383,6 +385,7 @@ func check_rows(where: String) -> void:
 		var nm := kind_of(u).replace("_", " ")
 		want.append([nm, int(a.hp[u]) / 1000, int(a.hpmax[u]) / 1000, int(a.fuel[u]), int(a.fuelmax[u]), bg,
 			int(a.ammo[u]), int(a.ammomax[u]), int(a.morale[u]) < AD.WAVER, rid])
+	a.sim = was_sim
 	var good: bool = air.rows.size() == want.size() and mem.size() == 3
 	for i in mini(air.rows.size(), want.size()):
 		var g: Array = air.rows[i]
