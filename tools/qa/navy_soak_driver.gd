@@ -286,10 +286,11 @@ static func _land_near(los, p: Vector2i) -> Vector2i:
 ## teleported (cheat tp, the sandbox is on) to explore the spot, an outpost goes down about FWD_FROM_P1 tiles short of
 ## p1's home and an airport in its claim (Outposts.ALLOWED), within a one-way "base" hop of p0's home airport. p0's F_AA
 ## plane squads then re-base there, and their patrols go for p1's planes in the air first.
-const FWD_FROM_P1 := [200, 180, 220, 240]
+const FWD_FROM_P1 := [90, 120, 150, 200]   # smoke17: at 200 a fresh fighter had ~120 tiles of fuel to loiter
+const FWD_READY_FUEL := 480                # a forward squad this full (of fighter fuelmax 600) is "ready" to launch
 const FWD_SIDE := [0, 50, -50]
 const FWD_SPAWN_MAX := 8      # fresh fighters on the forward airport, one a round while a berth is free
-const FWD_MAX_BASE := 550      # tiles from each home airport (fighter fuelmax 600 - Air.RESERVE 24, with a margin)
+const FWD_MAX_BASE := 1 << 20  # was 550 (a one-way "base" hop); d640cf7e spawns fresh fighters there, so no limit
 
 func _forward(s, ports: Dictionary, now: float) -> void:
 	var aps: Array = ports[DT.P_AIRPORT]
@@ -760,58 +761,82 @@ static func _beach(los, p: Vector2i) -> Vector2i:
 ## airborne p1 plane within reach gets a "go" (an F_AA plane on OP_GO attacks planes within Air.COVER_R of its point);
 ## with no plane up they wait on the ground with a full tank. _air_orders leaves these squads alone.
 func _fwd_intercept(s, now: float) -> void:
+	# smoke17: single intercepts 204-247 tiles out found nothing to shoot (fuel burns per tile: ~120 tiles of loiter,
+	# and the order aimed where the p1 plane WAS). Now: aim at the p1 plane's goal (where it holds; Air._victim_ok
+	# measures from our goal, COVER_R 10), pick the weakest one, and launch every full forward fighter together.
 	var a = s.army
 	var mf := AD.player_faction(0)
 	var ef := AD.player_faction(1)
 	var fb: Vector2i = fwd_port.berth
-	var sqs := {}                # sq -> [tile, min fuel, F_AA]
-	var air_foes: Array = []
+	var sqs := {}                # sq -> [tile, min fuel, F_AA, airborne]
+	var foes: Array = []         # [goal tile, milli-hp, now tile] of airborne p1 planes
 	for u in a.n:
 		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
 			continue
 		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
-		if a.faction[u] == ef and (a.flags[u] & AD.F_AIRBORNE) != 0:
-			air_foes.append(t)
+		var up := (a.flags[u] & AD.F_AIRBORNE) != 0
+		if a.faction[u] == ef and up:
+			foes.append([Vector2i(posmod(a.gx[u] >> 8, Defs.WORLD_W), a.gy[u] >> 8), int(a.hp[u]), t])
 			continue
 		if a.faction[u] != mf or a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
 			continue
 		var sq: int = a.squad[u]
 		if not sqs.has(sq):
-			sqs[sq] = [t, int(a.fuel[u]), false]
+			sqs[sq] = [t, int(a.fuel[u]), false, false]
 		sqs[sq][1] = mini(int(sqs[sq][1]), int(a.fuel[u]))
 		sqs[sq][2] = bool(sqs[sq][2]) or (a.flags[u] & AD.F_AA) != 0
+		sqs[sq][3] = bool(sqs[sq][3]) or up
 	for sq in sqs:
 		if not fwd_sqs.has(sq) and Vessel.leg_len(sqs[sq][0], fb) <= 2 and bool(sqs[sq][2]):
 			fwd_sqs[sq] = true
 			_say("ev role=%s forward squad %d (fuel %d) waits on the forward airfield to intercept" % [role, sq, int(sqs[sq][1])])
-	if air_foes.is_empty():
+	if foes.is_empty():
 		return
+	var ready: Array = []        # full forward squads on the ground
+	var flying: Array = []       # forward squads in the air with fuel left
 	for sq in fwd_sqs:
 		if not sqs.has(sq):
 			continue
-		var here: Vector2i = sqs[sq][0]
-		var r := int(sqs[sq][1]) / Vehicles.BURN_AIR - AirR.RESERVE - Vessel.leg_len(here, fb)
-		r = int(r * 0.45)
-		var tgt := Vector2i(-1, -1)
-		var bd := r + 1
-		for f in air_foes:
-			var d := Vessel.leg_len(here, f)
-			if d < bd:
-				bd = d
-				tgt = f
-		if tgt.x < 0:
-			if icpt_said < 12:
-				icpt_said += 1
-				_say("ev role=%s forward squad %d: %d p1 planes up, none within reach %d (fuel %d)" % [role, sq, air_foes.size(), r, int(sqs[sq][1])])
+		if not bool(sqs[sq][3]) and int(sqs[sq][1]) >= FWD_READY_FUEL:
+			ready.append(sq)
+		elif bool(sqs[sq][3]):
+			flying.append(sq)
+	var all_in := fwd_stage == 9 or fwd_sqs.size() >= 3
+	if flying.is_empty() and (ready.is_empty() or (not all_in and ready.size() < 3)):
+		return
+	# the weakest p1 plane whose hold point is within a full fighter's reach of the field (then the nearest)
+	var reach := int((FWD_READY_FUEL / Vehicles.BURN_AIR - AirR.RESERVE) * 0.45)
+	var best := []
+	for f in foes:
+		var d := Vessel.leg_len(fb, f[0])
+		if d > reach:
 			continue
+		if best.is_empty() or int(f[1]) < int(best[1]) or (int(f[1]) == int(best[1]) and d < Vessel.leg_len(fb, best[0])):
+			best = f
+	if best.is_empty():
+		if icpt_said < 12:
+			icpt_said += 1
+			_say("ev role=%s forward: %d p1 planes up, no hold point within reach %d of the field (nearest goal %d)" % [role,
+				foes.size(), reach, Vessel.leg_len(fb, foes[0][0])])
+		return
+	var tgt: Vector2i = best[0]
+	var sent: Array = []
+	for sq in ready + flying:
+		var here: Vector2i = sqs[sq][0]
+		if sq in flying:
+			var r := int((int(sqs[sq][1]) / Vehicles.BURN_AIR - AirR.RESERVE - Vessel.leg_len(tgt, fb)) * 0.9)
+			if Vessel.leg_len(here, tgt) > r:
+				continue           # not enough fuel to get there and back: leave it to come home
 		var last: Array = fwd_icpt.get(sq, [])
 		if not last.is_empty() and Vessel.leg_len(last[0], tgt) <= 4 and now - float(last[1]) < 15.0:
 			continue
 		fwd_icpt[sq] = [tgt, now]
 		q.append([CA.air_order(0, sq, "go", tgt.x, tgt.y), "air:go"])
-		if icpt_said < 12:
-			icpt_said += 1
-			_say("ev role=%s forward squad %d intercepts p1 plane at %s (%d tiles, reach %d, %d up)" % [role, sq, str(tgt), bd, r, air_foes.size()])
+		sent.append(sq)
+	if not sent.is_empty() and icpt_said < 16:
+		icpt_said += 1
+		_say("ev role=%s forward squads %s intercept: go to p1 plane's hold point %s (%d from the field, plane at %s, hp %d, %d up)" % [
+			role, str(sent), str(tgt), Vessel.leg_len(fb, tgt), str(best[2]), int(best[1]), foes.size()])
 
 func _air_orders(s, me: int, ports: Dictionary) -> void:
 	var a = s.army
