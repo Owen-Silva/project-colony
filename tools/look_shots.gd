@@ -16,6 +16,8 @@ extends SceneTree
 ##                       nearest home (their research unlocked, as the outpost view does; no shore in the home square:
 ##                       on a coastal outpost's land), noon, 2x, camera on the harbour + dock
 ##           port_night  the same at midnight
+##           air_noon    lane look-lk4: the port_noon colony, camera on the airport (runway middle), noon, 2x
+##           air_night   the same at midnight
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
@@ -36,8 +38,8 @@ const SIZES := "1280x720,1920x1080,393x852,320x568"
 const SETTLE := 45               # frames after a resize before the shot (1.5 s at the fixed 30 fps)
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
-	"port_night"]
-const NIGHT_VIEWS := ["town_night", "civ_night", "port_night"]
+	"port_night", "air_noon", "air_night"]
+const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night"]
 
 class Cap extends Logger:
 	var mu := Mutex.new()
@@ -119,6 +121,8 @@ func _run() -> void:
 			at = _civ_town(s, h)
 		elif view in ["port_noon", "port_night"]:
 			at = _port_town(s, h)
+		elif view in ["air_noon", "air_night"]:
+			at = _port_town(s, h, true)
 		elif view == "map":
 			var sid := _near_sid(s)
 			if sid >= 0:
@@ -280,7 +284,8 @@ func _civ_town(s, h: Vector2i) -> Vector2i:
 ## square has no shore (seed 77's start), the game's own way to a far port: one outpost on the coast nearest home
 ## (a coastal outpost is legal without a land path), then the ports on its land. Returns the camera tile (harbour +
 ## dock centre).
-func _port_town(s, h: Vector2i) -> Vector2i:
+## air = camera on the airport (runway middle) when one stands, else the harbour + dock as port_noon.
+func _port_town(s, h: Vector2i, air := false) -> Vector2i:
 	var c = s.colony
 	for tid in ["logistics", "carts", "boatbuilding", "smelting", "seafaring", "combustion", "machining", "aviation"]:
 		c.tech.unlock(tid)
@@ -294,11 +299,15 @@ func _port_town(s, h: Vector2i) -> Vector2i:
 			for k in more:
 				spots[k] = more[k]
 	s.events.clear()
-	if not spots.has("harbour") and not spots.has("dock"):
-		return h + Vector2i(2, 2)
-	var a: Vector2i = spots["harbour"] + Vector2i(2, 2) if spots.has("harbour") else spots["dock"] + Vector2i(1, 1)
-	if spots.has("harbour") and spots.has("dock"):
-		a = (a + spots["dock"] + Vector2i(1, 1)) / 2
+	var a := h + Vector2i(2, 2)
+	if air and spots.has("airport"):
+		a = spots["airport"] + Vector2i(1, 6)
+	elif spots.has("harbour") or spots.has("dock"):
+		a = spots["harbour"] + Vector2i(2, 2) if spots.has("harbour") else spots["dock"] + Vector2i(1, 1)
+		if spots.has("harbour") and spots.has("dock"):
+			a = (a + spots["dock"] + Vector2i(1, 1)) / 2
+	else:
+		return a
 	if ex != null:
 		ex.reveal_disc(s.world, a.x, a.y, 40)
 	return a
