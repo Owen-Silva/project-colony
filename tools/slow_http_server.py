@@ -108,6 +108,18 @@ class Handler(BaseHTTPRequestHandler):
         log("GET /%s range=%d-%d -> %d sent=%d %s %.1f s" % (rel, start, end, 206 if rng else 200, sent, what, time.time() - t0))
 
 
+class Server(ThreadingHTTPServer):
+    # HTTPServer sets SO_REUSEADDR. On Windows that lets this server bind a port another process still listens on, and
+    # the client may land on the old listener (run 50243478623: case C's server saw 0 requests). Bind exclusively there,
+    # so a held port fails loudly here instead.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     global ARGS
     p = argparse.ArgumentParser()
@@ -119,7 +131,7 @@ def main():
     p.add_argument("--stall-s", type=int, default=70)
     p.add_argument("--break-file", default="")
     ARGS = p.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler)
+    srv = Server(("127.0.0.1", ARGS.port), Handler)
     srv.daemon_threads = True
     log("serving %s on 127.0.0.1:%d at %d B/s drop-at=%d stall-at=%d" % (ARGS.dir, ARGS.port, ARGS.rate, ARGS.drop_at, ARGS.stall_at))
     srv.serve_forever()

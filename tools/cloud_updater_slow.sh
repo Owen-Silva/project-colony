@@ -19,8 +19,9 @@ export MSYS_NO_PATHCONV=1
 OUT=$PWD/slow_out
 mkdir -p "$OUT" build gd
 RATE=${SLOW_RATE:-300000}
-PORT=8767
-BASE="http://127.0.0.1:$PORT"
+# one port per case (A 8767, B 8768, C 8769): on Windows a server left from the case before kept 8767 listening
+# without answering (run 50243478623: C's check timed out, C's own server saw 0 requests)
+PORT0=8767
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1; PY=python ;; *) WIN=0; PY=python3 ;; esac
 winpath() { if [ "$WIN" = 1 ]; then cygpath -m "$1"; else echo "$1"; fi; }
 
@@ -67,7 +68,9 @@ else
 fi
 
 # --- the fake releases: one folder per case, each with its asset + .sha256 + latest.json ------------------------------
+port_of() { case "$1" in a) echo $PORT0 ;; b) echo $((PORT0 + 1)) ;; *) echo $((PORT0 + 2)) ;; esac; }
 mk_rel() {   # $1 = folder, $2 = asset file to serve as ProjectColony.exe
+	local BASE="http://127.0.0.1:$(port_of "$1")"
 	mkdir -p "srvs/$1"
 	cp "$2" "srvs/$1/ProjectColony.exe"
 	echo "$(sha256sum "srvs/$1/ProjectColony.exe" | cut -d' ' -f1)  ProjectColony.exe" >"srvs/$1/ProjectColony.exe.sha256"
@@ -87,14 +90,36 @@ echo "assets: a=$ASIZE b=$(stat -c %s srvs/b/ProjectColony.exe) c=$(stat -c %s s
 check "A asset >= 60 MB (so the download runs well past 60 s)" "$([ "$ASIZE" -ge $((60 * 1048576)) ]; echo $?)"
 check "throttle <= 300 KB/s" "$([ "$RATE" -le 307200 ]; echo $?)"
 
-serve() {   # $1 = log name, rest = server flags
+listeners() {   # who listens on port $1 (diagnostics)
+	if [ "$WIN" = 1 ]; then netstat -ano -p tcp | grep -E "[:.]$1 .*LISTEN" ; else (ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null) | grep -E "[:.]$1 "; fi
+}
+serve() {   # $1 = log name, $2 = folder (sets the port), rest = server flags
 	local name=$1
-	shift
+	PORT=$(port_of "$2")
+	shift 2
 	$PY tools/slow_http_server.py --port $PORT --dir srvs --rate "$RATE" "$@" 2>"$OUT/server_$name.log" &
 	SRV=$!
 	sleep 2
+	# the server must answer before the game starts; else say who holds the port (the probe is not an exe request)
+	if ! curl -s -m 10 -o /dev/null "http://127.0.0.1:$PORT/none"; then
+		echo "SERVE $name: no answer on port $PORT; listeners:"
+		listeners "$PORT"
+	fi
 }
-unserve() { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; sleep 1; }
+unserve() {   # stop the server and make sure its port is free (on Windows also by its Windows pid, never by name)
+	local wp=""
+	[ "$WIN" = 1 ] && wp=$(cat "/proc/$SRV/winpid" 2>/dev/null)
+	kill "$SRV" 2>/dev/null
+	[ -n "$wp" ] && taskkill //PID "$wp" //F >/dev/null 2>&1
+	wait "$SRV" 2>/dev/null
+	local i
+	for i in $(seq 1 10); do
+		[ -z "$(listeners "$PORT")" ] && return
+		sleep 1
+	done
+	echo "UNSERVE: port $PORT still listening:"
+	listeners "$PORT"
+}
 took() {   # $1 = case, $2 = log: "SLOW <case> <bytes> bytes in <s> s" from the updater's own line
 	local l
 	l=$(sed -nE 's/.*download-only ok ([0-9]+) bytes in ([0-9.]+) s.*/\1 bytes in \2 s/p' "$2" | tail -1)
@@ -102,7 +127,8 @@ took() {   # $1 = case, $2 = log: "SLOW <case> <bytes> bytes in <s> s" from the 
 }
 
 # --- A: a big download on a slow link -------------------------------------------------------------------------------
-serve a
+serve a a
+BASE="http://127.0.0.1:$PORT"
 S=$(date +%s)
 if [ "$WIN" = 1 ]; then
 	timeout 1500 run/ProjectColony.exe --headless --update-url="$BASE/a/latest.json" --update-auto \
@@ -149,7 +175,8 @@ fi
 broken() {   # $1 = case, $2 = folder, rest = server flags
 	local c=$1 dir=$2
 	shift 2
-	serve "$c" --break-file ProjectColony.exe "$@"
+	serve "$c" "$dir" --break-file ProjectColony.exe "$@"
+	local BASE="http://127.0.0.1:$PORT"
 	local dst
 	dst=$(winpath "$OUT/$c.bin")
 	S=$(date +%s)
