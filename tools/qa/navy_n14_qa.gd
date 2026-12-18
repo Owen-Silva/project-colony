@@ -67,6 +67,7 @@ var panel = null
 var sq := -1
 var boat := -1
 var craft := -1
+var berths_seen := ""      # navy-n13: the PortBerths line right after the port pick (recruit())
 var riders: Array = []
 
 func _initialize() -> void:
@@ -430,10 +431,48 @@ func case_arms() -> void:
 		"guns %d -> %d" % [g0, c.arms.total(A.NAVAL_GUN)])
 	await settle()
 	await shot("arms_made")
+	await case_air_parts()
+
+## navy-n13: the fighter's air parts through the real Arms tab. Remove the rest of the Light Hulls row (its
+## "Remove" button) so the vehicle factory turns to the air rows, then order Airframes + Aero Engines x5 and
+## wait for one of each.
+func case_air_parts() -> void:
+	var hi := -1
+	for i in c.arms.queue_size():
+		if hi < 0 and int(c.arms.queue_row(i)[0]) == A.HULL_LIGHT:
+			hi = i
+	if hi >= 0:
+		var q0: int = c.arms.queue_size()
+		var rm := await press_named("Remove_%d" % hi)
+		steps(2)
+		await settle()
+		var left := false
+		for i in c.arms.queue_size():
+			left = left or int(c.arms.queue_row(i)[0]) == A.HULL_LIGHT
+		ok("arms", "a click on Remove drops the rest of the Light Hulls row", rm and not left and c.arms.queue_size() == q0 - 1,
+			"pressed=%s queue %d -> %d hull row left=%s" % [rm, q0, c.arms.queue_size(), left])
+	var a0: int = c.arms.total(A.AIRFRAME)
+	var e0: int = c.arms.total(A.AERO_ENGINE)
+	var o1 := await order(A.AIRFRAME)
+	var o2 := await order(A.AERO_ENGINE)
+	if not (o1 and o2):
+		return
+	var t := 0
+	while t < CRAFT_BUDGET and (c.arms.total(A.AIRFRAME) <= a0 or c.arms.total(A.AERO_ENGINE) <= e0):
+		steps(300)
+		t += 300
+	row("INFO", "arms", "air parts after %d ticks" % t, _status(vf))
+	ok("arms", "the vehicle factory crafted an Airframe", c.arms.total(A.AIRFRAME) > a0,
+		"airframes %d -> %d" % [a0, c.arms.total(A.AIRFRAME)])
+	ok("arms", "the vehicle factory crafted an Aero engine", c.arms.total(A.AERO_ENGINE) > e0,
+		"aero engines %d -> %d" % [e0, c.arms.total(A.AERO_ENGINE)])
+	await settle()
+	await shot("air_parts_made")
 
 ## Recruit tab: class `cls`, port button `bid`, Recruit. Returns the new unit (-1 when refused or missing).
 func recruit(cls: String, bid: int, what: String) -> int:
 	var before: Array = units_of_kind(cls)
+	berths_seen = ""
 	var op := await open_army()
 	if not op:
 		return -1
@@ -445,6 +484,8 @@ func recruit(cls: String, bid: int, what: String) -> int:
 	ok("recruit", "a click on the %s row picks it" % cls, String(B.CLASSES[scr._cls].id) == cls, "picked %s" % B.CLASSES[scr._cls].id)
 	var pb := await press_named("Port_%d" % bid)
 	ok("recruit", "a click picks the %s" % what, pb and int(scr._port) == bid, "port bid %d (want %d)" % [scr._port, bid])
+	var bl = _find("PortBerths")
+	berths_seen = String(bl.text) if bl != null else ""
 	s.events.clear()
 	var go := await press_named("Recruit")
 	if not ok("recruit", "Recruit open and clicked", go, "why='%s'" %
@@ -468,24 +509,39 @@ func case_recruit() -> void:
 	craft = await recruit("landing_craft", idc, "outpost dock")
 	if boat >= 0:
 		await shot("ships_recruited")
+	var pid: int = s.transport.port_of_building(air)
+	var pt: Dictionary = s.transport.port(pid)
+	var nb := int(pt.get("berths", 0))
+	var tk0: int = s.transport.berths_taken(s, pid)
+	var a0: int = c.arms.total(A.AIRFRAME)
+	var e0: int = c.arms.total(A.AERO_ENGINE)
 	var f := await recruit("fighter", air, "airport")
-	var pt: Dictionary = s.transport.port(s.transport.port_of_building(air))
-	if f == -2:
-		row("BLOCKED", "recruit", "fighter through the Recruit tab", "no Cls_fighter row in this build (the Planes row is navy-n9's d6ee3263, not in this base)")
-		var n0: int = units_of_kind("fighter").size()
-		s.events.clear()
-		s.enqueue(CA.army_spawn(s.tick, "fighter", AD.Faction.PLAYER, h.x + 30, h.y - 40, 1, -2))   # host WORLD command
-		steps(2)
-		var fs: Array = units_of_kind("fighter")
-		f = int(fs[-1]) if fs.size() > n0 else -1
-		ok("recruit", "host army_spawn: the fighter parks on the airport berth (navy-n14 c)", f >= 0 and str(utile(f)) == str(pt.get("berth", ""))
-			and (int(s.army.flags[f]) & AD.F_AIRBORNE) == 0 and order_event() == "",
-			"fighter=%d at %s berth %s refusal='%s'" % [f, utile(f) if f >= 0 else Vector2i(-1, -1), pt.get("berth", "-"), order_event()])
-	elif f >= 0:
-		ok("recruit", "the fighter stands on the airport berth", str(utile(f)) == str(pt.get("berth", "")), "at %s berth %s" % [utile(f), pt.get("berth", "-")])
+	if ok("recruit", "the Recruit tab has the fighter row (Planes)", f != -2, "no Cls_fighter row"):
+		ok("recruit", "before: the Berths line reads the sim (%d of %d)" % [tk0, nb],
+			berths_seen == "Berths: %d of %d taken." % [tk0, nb], "line='%s' sim taken=%d berths=%d" % [berths_seen, tk0, nb])
+	if f >= 0:
+		await _fighter_checks(f, pid, pt, nb, tk0, a0, e0)
 	await key(KEY_ESCAPE)
 	await settle()
 	ok("recruit", "Esc closes the Army screen", not main.army_screen.is_open(), "open=%s" % main.army_screen.is_open())
+
+## navy-n13: the recruited fighter against the sim and the Recruit tab's Berths line.
+func _fighter_checks(f: int, pid: int, pt: Dictionary, nb: int, tk0: int, a0: int, e0: int) -> void:
+	ok("recruit", "the fighter is based at that airport and parked on its berth",
+		int(s.army.base[f]) == pid and str(utile(f)) == str(pt.get("berth", "")) and (int(s.army.flags[f]) & AD.F_AIRBORNE) == 0,
+		"base=%d (want %d) at %s berth %s" % [int(s.army.base[f]), pid, utile(f), pt.get("berth", "-")])
+	ok("recruit", "the recruit took one Airframe and one Aero engine from the armoury",
+		c.arms.total(A.AIRFRAME) == a0 - 1 and c.arms.total(A.AERO_ENGINE) == e0 - 1,
+		"airframes %d -> %d, aero engines %d -> %d" % [a0, c.arms.total(A.AIRFRAME), e0, c.arms.total(A.AERO_ENGINE)])
+	var tk1: int = s.transport.berths_taken(s, pid)
+	ok("recruit", "the sim's berth count went up by one", tk1 == tk0 + 1, "taken %d -> %d" % [tk0, tk1])
+	await press_named("Port_%d" % air)
+	await settle()
+	var bl = _find("PortBerths")
+	var txt := String(bl.text) if bl != null else ""
+	ok("recruit", "after: the Berths line reads the sim (%d of %d)" % [tk1, nb], txt == "Berths: %d of %d taken." % [tk1, nb],
+		"line='%s' sim taken=%d" % [txt, tk1])
+	await shot("fighter_recruited")
 
 ## Setup: 2 riflemen and an armored car on dry land within Ships.BOARD_R of the landing craft (host army_spawn).
 func case_troops() -> bool:
@@ -545,6 +601,63 @@ func case_select() -> bool:
 	panel = nav.panel
 	return ok("select", "the Navy panel shows with Load troops", panel.is_visible_in_tree() and nav.ship_squad() == sq and panel.hit_rect("load").size.x > 0.0,
 		"visible=%s ship_squad=%d load=%s" % [panel.is_visible_in_tree(), nav.ship_squad(), panel.hit_rect("load")])
+
+## navy-n13: the squad-chip row against the Navy panel. Every visible chip / action button sits inside the
+## viewport and clear of the Navy panel, and every squad has its chip on screen; at this size, then at the phone
+## sizes 393x852 and 320x568 (reached through 1024x600, ui scale 1, as tools/qa/topbar_fit_qa.gd does), then back.
+func case_chip_fit() -> void:
+	await _chips_clear("%dx%d" % [root.size.x, root.size.y])
+	await shot("chips_navy")
+	var was: Vector2i = root.size
+	await _resize(Vector2i(1024, 600))
+	for sz in [Vector2i(393, 852), Vector2i(320, 568)]:
+		await _resize(sz)
+		var ct := utile(craft)
+		main.map_view.center_on(ct.x + 0.5, ct.y + 0.5)    # framing only
+		await settle()
+		ok("chips", "the Navy panel still shows at %dx%d" % [sz.x, sz.y], panel.is_visible_in_tree(), "visible=%s" % panel.is_visible_in_tree())
+		await _chips_clear("%dx%d" % [sz.x, sz.y])
+		await shot("chips_navy_%dx%d" % [sz.x, sz.y])
+	await _resize(was)
+	var ct2 := utile(craft)
+	main.map_view.center_on(ct2.x + 0.5, ct2.y + 0.5)
+	await settle()
+	ok("chips", "back at %dx%d the Navy panel shows with Load troops" % [was.x, was.y],
+		panel.is_visible_in_tree() and panel.hit_rect("load").size.x > 0.0, "load=%s" % panel.hit_rect("load"))
+
+func _resize(sz: Vector2i) -> void:
+	DisplayServer.window_set_size(sz)
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_position(Vector2i.ZERO)
+	root.size = sz
+	await _frames(4)
+	await settle()
+	await settle()      # the chip row re-lays out on a timer
+
+func _chips_clear(at: String) -> void:
+	var chips = main.squad_chips
+	var vp := Rect2(Vector2.ZERO, root.get_visible_rect().size).grow(0.5)
+	var pr: Rect2 = panel.get_global_rect() if panel.is_visible_in_tree() else Rect2()
+	var hits: Array = []
+	var outs: Array = []
+	var shown := 0
+	var btns: Array = []
+	btns.append_array(chips._chips)
+	btns.append_array(chips._acts)
+	for b in btns:
+		if b == null or not b.is_visible_in_tree():
+			continue
+		var r: Rect2 = b.get_global_rect()
+		if chips._chips.has(b):
+			shown += 1
+		if pr.size.x > 0.0 and r.intersects(pr):
+			hits.append("%s %s" % [b.text, r])
+		if not vp.encloses(r):
+			outs.append("%s %s" % [b.text, r])
+	ok("chips", "%d squad chips all on screen at %s" % [chips._ids.size(), at], shown == chips._ids.size() and shown > 0,
+		"shown=%d ids=%s" % [shown, chips._ids])
+	ok("chips", "no chip or action button over the Navy panel at %s" % at, hits.is_empty(), "panel=%s hits=%s" % [pr, hits])
+	ok("chips", "every chip and action button inside the window at %s" % at, outs.is_empty(), "vp=%s out=%s" % [vp, outs])
 
 func case_load() -> void:
 	var cap: int = int(AD.UNITS[int(s.army.kind[craft])].get("carry", 0))
@@ -662,6 +775,7 @@ func _run() -> void:
 	if tr:
 		se = await case_select()
 	if se:
+		await case_chip_fit()
 		await case_load()
 		await case_unload()
 	_finish()
