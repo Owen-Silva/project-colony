@@ -469,7 +469,7 @@ func poll_news() -> void:
 		_nsim = null
 		return
 	var lw: Array = army.log_why
-	var fresh := _nsim != ov.sim
+	var fresh: bool = _nsim != ov.sim
 	if fresh:
 		_nsim = ov.sim
 		_ntick = -1
