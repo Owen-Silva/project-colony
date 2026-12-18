@@ -140,8 +140,7 @@ func tick(s, me: int, now: float) -> void:
 	if not bool(c.sandbox):
 		return
 	if now >= next_place:
-		next_place = now + 30.0
-		_place_ports(s, me)
+		next_place = now + (3.0 if _place_ports(s, me) else 30.0)
 	var ports := _ports(s, me)
 	if not recruit_q and not ports[DT.P_DOCK].is_empty() and not ports[DT.P_AIRPORT].is_empty():
 		recruit_q = true
@@ -383,7 +382,16 @@ static func _ports(s, pid: int) -> Dictionary:
 			out[int(p.kind)].append(p)
 	return out
 
-func _place_ports(s, me: int) -> void:
+## Returns true when the round was skipped because the hero is in the water (the sim refuses "place" while
+## swimming: smoke10 lost every dock/airport try that way); the hero is sent home and the caller retries soon.
+func _place_ports(s, me: int) -> bool:
+	var hr = s.players[me].hero
+	var ht := Vector2i(hr.x / Defs.SUB, hr.y / Defs.SUB)
+	if s.world.tile(ht.x, ht.y) == Defs.Terrain.WATER:
+		var h0: Vector2i = s.players[me].colony.home
+		s.enqueue(Commands.cheat(s.tick, "tp", [h0.x, h0.y], me))
+		_once("swimtp", "ev role=%s hero swimming at %s before placing ports; tp home %s, placing next round" % [role, str(ht), str(h0)], 4)
+		return true
 	var ports := _ports(s, me)
 	var have := {"dock": ports[DT.P_DOCK].size(), "harbour": ports[DT.P_HARBOUR].size(), "airport": ports[DT.P_AIRPORT].size()}
 	var avoid: Array = []
@@ -432,6 +440,7 @@ func _place_ports(s, me: int) -> void:
 			_once("place:" + kind, "ev role=%s place %s at %s (try %d, %d spots checked)" % [role, kind, str(got), tries + 1, n], 4)
 		else:
 			_once("noplace:" + kind, "ev role=%s no %s spot (try %d, %d spots): %s" % [role, kind, tries + 1, n, why], 4)
+	return false
 
 func _freight(s, me: int, ports: Dictionary, now: float) -> void:
 	var tr = s.transport
