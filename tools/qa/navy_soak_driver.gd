@@ -774,7 +774,7 @@ func _fwd_intercept(s, now: float) -> void:
 		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
 			continue
 		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
-		var up := (a.flags[u] & AD.F_AIRBORNE) != 0
+		var up: bool = (a.flags[u] & AD.F_AIRBORNE) != 0
 		if a.faction[u] == ef and up:
 			foes.append([Vector2i(posmod(a.gx[u] >> 8, Defs.WORLD_W), a.gy[u] >> 8), int(a.hp[u]), t])
 			continue
