@@ -30,10 +30,12 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const Craft = preload("res://tools/qa/navy_soak_craft.gd")
+const AirR = preload("res://sim/army/air.gd")
+const Vehicles = preload("res://sim/army/vehicles.gd")
 
 const AIR_OPS := ["go", "scout", "patrol", "strike", "home", "base"]
 const SHIP_CLS := ["patrol_boat", "landing_craft", "destroyer"]
-const PLANE_CLS := ["fighter", "bomber", "air_transport", "scout_plane"]
+const PLANE_CLS := ["fighter", "bomber", "scout_plane"]   # 3 berths per airport; spread over both (spawn_planes parks)
 const WANT := {"dock": 2, "harbour": 1, "airport": 2}
 const TRIES := {"dock": 4, "harbour": 2, "airport": 4}   # placement scans per kind (each is up to ~2k checks)
 const NAVY_TECH := ["boatbuilding", "seafaring", "aviation", "naval_yards", "shipbuilding_heavy", "radar_aa"]
@@ -82,6 +84,8 @@ var fuel_seen := {}            # row -> fuel (my planes)
 var rows := {}                 # (p0) row -> [kind, faction, mover, airborne]
 var hit_rows := {}
 var riders := {}               # landing craft squad -> [land squad ids] it boarded (walked back to the home dock to re-board)
+var n_evlog := 0
+var vst_logged := {}           # "id:st" -> true (each vessel state logged once)
 var craft = null               # navy_soak_craft.gd: parts -> real recruits (own colony)
 
 func _init(p_ev: Callable, p_role: String, p_navy_at: float, p_front_at: float) -> void:
@@ -204,7 +208,8 @@ func _spawn_fleet(s, pid: int, ports: Dictionary, now: float) -> void:
 				_say("ev role=%s t=%.1f no shore within 2 of pid %d's landing craft %s (got %s)" % [role, now, pid, str(w), str(sh)])
 	var land: Vector2i = ports[DT.P_AIRPORT][0].land
 	for i in PLANE_CLS.size():
-		s.enqueue(CA.army_spawn(s.tick, PLANE_CLS[i], fac, land.x + i, land.y, 1, -2))
+		var ap: Vector2i = ports[DT.P_AIRPORT][i % ports[DT.P_AIRPORT].size()].land
+		s.enqueue(CA.army_spawn(s.tick, PLANE_CLS[i], fac, ap.x, ap.y, 1, -2))
 	cnt.ships_spawned += ns
 	cnt.planes_spawned += PLANE_CLS.size()
 	_say("ev role=%s t=%.1f fleet spawned for pid %d: %d ships by dock %s, %d planes on airport %s" % [role, now, pid, ns,
@@ -222,8 +227,6 @@ func _spawn_front(s, now: float) -> void:
 	if f.x >= 0 and g.x >= 0:
 		s.enqueue(CA.army_spawn(s.tick, "militia", f0, f.x, f.y, 8, -2))
 		s.enqueue(CA.army_spawn(s.tick, "militia", f1, g.x, g.y, 8, -2))
-		s.enqueue(CA.army_spawn(s.tick, "fighter", f0, f.x, f.y + 3, 2, -2))
-		s.enqueue(CA.army_spawn(s.tick, "bomber", f1, g.x, g.y + 3, 2, -2))
 	var ports := _ports(s, 1)
 	var nw := 0
 	if not ports[DT.P_DOCK].is_empty():
@@ -341,6 +344,10 @@ func _freight(s, me: int, ports: Dictionary, now: float) -> void:
 		var id := int(v.id)
 		var st := int(v.st)
 		var was := int(vst.get(id, -1))
+		if was != st and not vst_logged.has("%d:%d" % [id, st]) and vst_logged.size() < 40:
+			vst_logged["%d:%d" % [id, st]] = true
+			_say("ev role=%s vessel %d (kind %d, line %d) %s -> %s" % [role, id, int(v.kind), int(v.get("line", -1)),
+				"new" if was < 0 else Vessel.ST_NAMES[was], Vessel.ST_NAMES[st]])
 		if was == Vessel.ST_SAILING and st == Vessel.ST_UNLOADING:
 			if int(v.kind) == DT.V_CARGO_PLANE or int(v.kind) == DT.V_PASSENGER_PLANE:
 				cnt.freight_air += 1
@@ -436,20 +443,68 @@ static func _beach(los, p: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _air_orders(s, me: int, ports: Dictionary) -> void:
-	var sqs: Dictionary = _squads(s, me)
-	if sqs.plane.is_empty():
-		return
+	var a = s.army
+	var mf := AD.player_faction(me)
 	var op: String = AIR_OPS[air_step % AIR_OPS.size()]
-	var other := 1 - me
-	var tgt: Vector2i = s.players[other].colony.home if other < s.players.size() else s.players[me].colony.home + Vector2i(20, 0)
-	if op == "base" and not ports[DT.P_AIRPORT].is_empty():
-		tgt = ports[DT.P_AIRPORT][air_step / AIR_OPS.size() % ports[DT.P_AIRPORT].size()].berth
-	for it in sqs.plane:
-		var sq := int(it[0])
+	var aps: Array = ports[DT.P_AIRPORT]
+	if aps.is_empty():
+		return
+	var sqs := {}                # sq -> [tile, min fuel, armed]
+	var foes: Array = []         # enemy (other player's) unit tiles
+	for u in a.n:
+		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
+			continue
+		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
+		if a.faction[u] != mf:
+			if a.faction[u] == AD.player_faction(1 - me):
+				foes.append(t)
+			continue
+		if a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
+			continue
+		var sq: int = a.squad[u]
+		if not sqs.has(sq):
+			sqs[sq] = [t, int(a.fuel[u]), false]
+		sqs[sq][1] = mini(int(sqs[sq][1]), int(a.fuel[u]))
+		sqs[sq][2] = bool(sqs[sq][2]) or int(a.dmg[u]) > 0
+	var k := 0
+	for sq in sqs:
+		k += 1
+		var here: Vector2i = sqs[sq][0]
 		if op == "home":
 			q.append([CA.air_order(0, sq, op), "air:" + op])
+			continue
+		if op == "base":
+			if k > 1:
+				continue          # one squad a round: the other airport has 3 berths
+			var bp: Vector2i = aps[air_step / AIR_OPS.size() % aps.size()].berth
+			q.append([CA.air_order(0, sq, op, bp.x, bp.y), "air:" + op])
+			continue
+		if op == "strike" and not bool(sqs[sq][2]):
+			continue              # scouts carry no weapons (Air.E_ARMS)
+		# fuel for out + back to the nearest own airport + the reserve, with a margin (air.gd E_FUEL)
+		var home_d := 1 << 30
+		for p in aps:
+			home_d = mini(home_d, Vessel.leg_len(here, p.berth))
+		var r := int((int(sqs[sq][1]) / Vehicles.BURN_AIR - AirR.RESERVE - home_d) * 0.4)
+		if r < 4:
+			_once("nofuel%d" % sq, "ev role=%s plane squad %d low on fuel (%d): no %s" % [role, sq, int(sqs[sq][1]), op])
+			continue
+		var tgt := Vector2i(-1, -1)
+		if op == "strike" or op == "patrol":
+			var bd := r + 1
+			for f in foes:
+				var d := Vessel.leg_len(here, f)
+				if d < bd:
+					bd = d
+					tgt = f
+		if tgt.x < 0:
+			var ang := float(air_step * 3 + sq) * 1.1
+			var rr := mini(r, 40)
+			tgt = Vector2i(posmod(here.x + int(cos(ang) * rr), Defs.WORLD_W), clampi(here.y + int(sin(ang) * rr), 2, Defs.WORLD_H - 3))
 		else:
-			q.append([CA.air_order(0, sq, op, tgt.x, tgt.y), "air:" + op])
+			_once("airfoe%d%s" % [sq, op], "ev role=%s plane squad %d %s at enemy %s (%d tiles, reach %d)" % [role, sq, op, str(tgt),
+				Vessel.leg_len(here, tgt), r], 2)
+		q.append([CA.air_order(0, sq, op, tgt.x, tgt.y), "air:" + op])
 
 ## Player 0's and 1's land squads engage the other side's nearest squad; their warships sail at the other's ships.
 func _front_orders(s, me: int) -> void:
@@ -458,11 +513,22 @@ func _front_orders(s, me: int) -> void:
 	var mine: Dictionary = _squads(s, me)
 	var theirs: Dictionary = _squads(s, 1 - me)
 	var land: Array = []
-	for it in mine.land:
-		land.append(int(it[0]))
 	var tgt := Vector2i(-1, -1)
-	if not land.is_empty() and not theirs.land.is_empty():
-		tgt = _nearest(mine.land[0][1], theirs.land)
+	var rode := {}
+	for sq in riders:
+		for r in riders[sq]:
+			rode[int(r)] = true
+	for it in mine.land:
+		if rode.has(int(it[0])) or theirs.land.is_empty():
+			continue
+		var near := false
+		for sh in mine.ship:
+			near = near or (bool(sh[1]) and Defs.tile_dist(sh[2], it[1]) <= 3)
+		var t := _nearest(it[1], theirs.land)
+		if near or Defs.tile_dist(t, it[1]) > 25:
+			continue        # a rider by its landing craft, or a squad across the water at home ("too much water to swim")
+		land.append(int(it[0]))
+		tgt = t
 	if tgt.x >= 0:
 		q.append([Commands.army_order(0, land, "engage", tgt.x, tgt.y), "front:engage"])
 	var ftgt := Vector2i(-1, -1)
@@ -523,7 +589,15 @@ func _scan_events(s, me: int, now: float) -> void:
 		if who != me and who != -1:
 			continue
 		var m := String(cur[i])
-		if m.begins_with("Can't recruit") or m.begins_with("Can't order that") or m.contains("line") and m.begins_with("Can't"):
+		var recent := now - last_tag_t < 6.0
+		if recent and n_evlog < 80 and not m.begins_with("Can't") and (last_tag.begins_with("vessel") or last_tag.begins_with("line")
+				or last_tag.begins_with("craft") or last_tag.begins_with("ship:board")):
+			n_evlog += 1
+			_once("evl:" + m.left(48), "ev role=%s event after %s: %s" % [role, last_tag, m])
+		var tr_no := recent and (last_tag.begins_with("vessel") or last_tag.begins_with("line")) and (m.begins_with("No ")
+				or m.begins_with("Not ") or m.begins_with("That ") or m.begins_with("Pick ") or m.begins_with("Water ")
+				or m.begins_with("Route ") or m.begins_with("Open sea") or m.begins_with("A cargo"))
+		if tr_no or m.begins_with("Can't recruit") or m.begins_with("Can't order that") or m.contains("line") and m.begins_with("Can't"):
 			var tag := last_tag if now - last_tag_t < 6.0 else "?"
 			refused[tag] = int(refused.get(tag, 0)) + 1
 			_once("ref:" + tag, "ev role=%s refused %s: %s" % [role, tag, m])
