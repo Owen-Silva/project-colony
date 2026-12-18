@@ -233,7 +233,10 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 		batch.left = p.jobs.size()
 		batch.snap = Art.get_set().base_snapshot()
 		p.batch = batch
-		p.task = WorkerThreadPool.add_group_task(batch.run, batch.jobs.size(), -1, false, "biome bake")
+		# High priority (lane bio-flash): low-priority tasks share ~30% of the workers (one thread on a 4-core box)
+		# with chunk gen, road paving and the art warm-ups, so the landing waited behind them; the world is under
+		# the landing cover until this lands, so the rows get every worker.
+		p.task = WorkerThreadPool.add_group_task(batch.run, batch.jobs.size(), -1, true, "biome bake")
 		_pending = p
 	else:
 		for j: SlotJob in p.jobs:
