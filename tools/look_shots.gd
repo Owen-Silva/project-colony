@@ -218,6 +218,7 @@ static func _near_sid(s) -> int:
 ## tile), placed and finished like game/bench.gd's blocks. Returns the camera tile (the outpost's centre).
 func _outpost_near(s, h: Vector2i) -> Vector2i:
 	var c = s.colony
+	c.tech.unlock("logistics")                 # the outpost's own research only: the era (trading post look) stays
 	var last := ""
 	for r in range(4, 40):
 		for dy in range(-r, r + 1):
