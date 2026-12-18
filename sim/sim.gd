@@ -1105,7 +1105,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order", \
 				"ship_board":
 			var was_s = army.sim
-			if ty in NAVY_SQ:
+			if ty in NAVY_SQ or CommandsArmy.spawns_plane(cmd):    # navy-n14: a plane army_spawn finds an airport
 				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
 			var e: String = army.apply_command(cmd)
 			army.sim = was_s

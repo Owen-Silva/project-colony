@@ -2206,8 +2206,15 @@ func apply_command(cmd: Dictionary) -> String:
 					squads.rally_y[sq] = int(p[1]) * AD.SUB + AD.SUB / 2 if int(p[0]) >= 0 else -1
 		"army_spawn":
 			var sq := int(cmd.get("squad", -1))
+			if CA.spawns_plane(cmd):    # navy-n14 (dev/test): planes park at an own airport berth, or the spawn is refused
+				var why := plane_spawn_refusal(int(cmd.faction), int(cmd.x), int(cmd.y), int(cmd.get("n", 1)))
+				if why != "":
+					return why
 			if sq == -2:
 				sq = squads.create(int(cmd.faction))
+			if CA.spawns_plane(cmd):
+				spawn_planes(AD.kind_index(String(cmd.kind)), int(cmd.faction), int(cmd.x), int(cmd.y), int(cmd.get("n", 1)), sq)
+				return ""
 			for i in int(cmd.get("n", 1)):
 				spawn(String(cmd.kind), int(cmd.faction), int(cmd.x) * AD.SUB + AD.SUB / 2 + (i % 4) * AD.SUB,
 					int(cmd.y) * AD.SUB + AD.SUB / 2 + (i / 4) * AD.SUB, sq)
@@ -2269,6 +2276,51 @@ func spawn_ship(k, fac: int, tx: int, ty: int, sq: int = -1) -> int:
 	if p.x < 0:
 		return -1
 	return spawn(ki, fac, p.x * AD.SUB + AD.SUB / 2, p.y * AD.SUB + AD.SUB / 2, sq)
+
+## navy-n14 (army_spawn of a plane kind, dev/test only): the airport record ({} = none) of faction fac's player nearest
+## tile (tx, ty) (Manhattan to its berth, x wraps; ties the lower port id) with `add` free berths (Air.berth_refusal).
+## Needs the port registry (army.sim: Sim binds it around a plane army_spawn).
+func plane_airport(fac: int, tx: int, ty: int, add: int) -> Dictionary:
+	var pid := AD.faction_pid(fac)
+	var tr = Air._ports(self)
+	if pid < 0 or tr == null:
+		return {}
+	var ids: Array = tr.ports.keys()
+	ids.sort()
+	var best := {}
+	var bd := 0
+	for id in ids:
+		var p: Dictionary = Air._own_airport(self, int(id), pid)
+		if p.is_empty() or Air.berth_refusal(self, p, add) != "":
+			continue
+		var b: Vector2i = p.berth
+		var d := absi(Defs.wrap_dx(b.x, posmod(tx, Defs.WORLD_W))) + absi(b.y - ty)
+		if best.is_empty() or d < bd:
+			best = p
+			bd = d
+	return best
+
+const E_SPAWN_PLANE_NPC := "planes spawn only for a player's faction"
+const E_SPAWN_PLANE_PORT := "no own airport with %d free berths (build one, or spawn fewer planes)"
+## "" if n planes of faction fac may spawn (an own airport with n free berths), else the refusal.
+func plane_spawn_refusal(fac: int, tx: int, ty: int, n_: int) -> String:
+	if AD.faction_pid(fac) < 0:
+		return E_SPAWN_PLANE_NPC
+	return E_SPAWN_PLANE_PORT % n_ if plane_airport(fac, tx, ty, n_).is_empty() else ""
+
+## n planes of kind ki for faction fac on the berth of plane_airport (checked first), based there (Air.park, as a
+## recruit). Returns the rows (empty = refused).
+func spawn_planes(ki: int, fac: int, tx: int, ty: int, n_: int, sq: int = -1) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var p := plane_airport(fac, tx, ty, n_)
+	if p.is_empty() or ki < 0:
+		return out
+	var b: Vector2i = p.berth
+	for i in n_:
+		var u := spawn(ki, fac, b.x * AD.SUB + AD.SUB / 2, b.y * AD.SUB + AD.SUB / 2, sq)
+		Air.park(self, u, int(p.id))
+		out.append(u)
+	return out
 
 ## Order squad `sq`'s ships along waypoints `pts` (tile Vector2i, or [x, y]; WaterRoute.validate with the ship rule
 ## and SHIP_RANGE), a landing craft then onto `beach` (a dry tile 4-next to the last waypoint; (-1, -1) = none).

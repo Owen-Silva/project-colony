@@ -126,6 +126,14 @@ static func _validate_navy(cmd: Dictionary, ty: String) -> String:
 		return "no beach given"
 	return ""
 
+## navy-n14: an army_spawn of a plane kind (Mover.FLY): Army parks it at an own airport berth (the port registry:
+## Sim binds army.sim around it) or refuses it.
+static func spawns_plane(cmd: Dictionary) -> bool:
+	if String(cmd.get("type", "")) != "army_spawn":
+		return false
+	var ki := AD.kind_index(String(cmd.get("kind", "")))
+	return ki >= 0 and int(AD.UNITS[ki].get("mover", 0)) == AD.Mover.FLY
+
 ## "" if the command is well formed, else the reason (shown as a refusal message).
 static func validate(cmd: Dictionary) -> String:
 	var ty := String(cmd.get("type", ""))
