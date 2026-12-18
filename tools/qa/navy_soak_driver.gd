@@ -29,6 +29,7 @@ const DT = preload("res://sim/transport/defs_transport.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 const Ships = preload("res://sim/army/ship.gd")
+const Craft = preload("res://tools/qa/navy_soak_craft.gd")
 
 const AIR_OPS := ["go", "scout", "patrol", "strike", "home", "base"]
 const SHIP_CLS := ["patrol_boat", "landing_craft", "destroyer"]
@@ -80,6 +81,7 @@ var vst := {}                  # vessel id -> last st
 var fuel_seen := {}            # row -> fuel (my planes)
 var rows := {}                 # (p0) row -> [kind, faction, mover, airborne]
 var hit_rows := {}
+var craft = null               # navy_soak_craft.gd: parts -> real recruits (own colony)
 
 func _init(p_ev: Callable, p_role: String, p_navy_at: float, p_front_at: float) -> void:
 	ev = p_ev
@@ -137,9 +139,12 @@ func tick(s, me: int, now: float) -> void:
 	if recruit_check > 0.0 and now >= recruit_check and not recruit_done:
 		recruit_done = true
 		var n := _mine(s, me)
-		cnt.ships_recruited = n.ships
-		cnt.planes_recruited = n.based
 		_say("recruit check role=%s ships=%d planes=%d based=%d (before any army_spawn)" % [role, n.ships, n.planes, n.based])
+	if craft == null:
+		craft = Craft.new(_say, role)
+	q.append_array(craft.step(s, me, now, ports))
+	cnt.ships_recruited = craft.ships()
+	cnt.planes_recruited = craft.planes()
 	_freight(s, me, ports, now)
 	if now >= next_sample:
 		next_sample = now + 1.0
