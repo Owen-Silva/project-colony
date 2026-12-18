@@ -326,7 +326,8 @@ static func tick(a) -> void:
 			_station(a, u, op, scan)
 			continue
 		# navy-af: a gun plane on patrol takes on enemy planes it meets along its beat (out and back), the _station way
-		if op == OP_PATROL and phs != PH_BACK and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0 and _engage(a, u, op, scan):
+		if op == OP_PATROL and (scan or a.target[u] >= 0) and phs != PH_BACK and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0 \
+				and _engage(a, u, op, scan):
 			continue
 		if _fly(a, u, a.gx[u], a.gy[u]):
 			if phs == PH_BACK:
@@ -458,7 +459,8 @@ static func _aa(a, u: int) -> bool:
 ## On station: a strike picks and hits targets near its point, going home when none are left or it is dry; a
 ## fighter holding a point (go) attacks enemy planes near it; anything else holds there.
 static func _station(a, u: int, op: int, scan: bool) -> void:
-	if op == OP_STRIKE or (op == OP_GO and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0):
+	# (off its scan tick a hold with no target has nothing to engage: _engage would only say false)
+	if op == OP_STRIKE or (op == OP_GO and (scan or a.target[u] >= 0) and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0):
 		if _engage(a, u, op, scan):
 			return
 		if op == OP_STRIKE:
