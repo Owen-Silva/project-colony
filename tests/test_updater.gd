@@ -183,9 +183,12 @@ func scene_test_updater_ui_states(t) -> void:
 	u.state = Updater.State.FAILED
 	u.error_text = Updater.GAVE_UP_TEXT % Updater.plain_reason(-1, 0, "stalled")
 	u.changed.emit()
-	t.check(ui._label.text.begins_with("The download stopped: the connection\nwas too slow or dropped")
+	# in a world the wide card wraps by width and flows its sentences (no hard break after "connection")
+	t.check(ui._label.text.begins_with("The download stopped: the connection was too slow or dropped")
 		and ui._label.text.contains("download page") and not ui._label.text.contains("Update failed: The")
-		and ui._btn_retry.visible and ui._btn_page.visible, "gave up: plain words + both buttons: %s" % ui._label.text)
+		and not ui._label.text.contains("network error"), "gave up: plain words: %s" % ui._label.text.c_escape())
+	t.check(ui._btn_retry.visible and ui._btn_page.visible and ui._btn_retry.text == "Retry"
+		and ui._btn_page.text == "Open download page", "gave up: Retry + Open download page shown")
 	t.check(view.encloses(ui.panel.get_global_rect()), "failed card inside the view: %s" % ui.panel.get_global_rect())
 	# the longest reason, in a world, at both sizes: the card stays left of the health bar (~0.34 of the width)
 	u.error_text = Updater.GAVE_UP_TEXT % "the download server had a problem (http 503)"
