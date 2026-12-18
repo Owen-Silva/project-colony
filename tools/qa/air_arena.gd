@@ -462,8 +462,10 @@ func _duel(n: String, foe_pct: int, both: bool) -> void:
 	var k := _wait_station(s, [ua, ub], 600)
 	if foe_pct < 100:
 		_hurt(s, ub, foe_pct)
-	var e := _order(w, 0, ua, "go", _tile(s, ub))
-	var e2 := _order(w, 1, ub, "go", _tile(s, ua)) if both else ""
+	# head-on: both are sent at the same point halfway between them (two "go"s at each other's tile only swap places)
+	var mid := _toward(_tile(s, ua), _tile(s, ub), _dist(_tile(s, ua), _tile(s, ub)) / 2)
+	var e := _order(w, 0, ua, "go", mid if both else _tile(s, ub))
+	var e2 := _order(w, 1, ub, "go", mid) if both else ""
 	print("ARENA_SET %s sep=%d on_station_after=%d foe_hp_pct=%d head_on=%s orders='%s|%s'" % [n,
 		_dist(_tile(s, ua), _tile(s, ub)), k, foe_pct, str(both), e, e2])
 	var rec := _fight(n, w, [ua], [ub], MAX_FIGHT)
