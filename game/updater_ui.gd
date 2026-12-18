@@ -125,6 +125,13 @@ static func download_text(v: String, p: float, got: int, total: int, speed: floa
 		size += "  %.1f MB/s" % (speed / 1048576.0) if speed >= 1048576.0 else "  %d KB/s" % int(speed / 1024.0)
 	return head + "\n" + size
 
+## A card that wraps by width: a hard break inside a sentence (the next line starts lower case or "(") becomes a
+## space, so the wrap does not leave one-word lines ("the\nconnection\nwas too slow"). Breaks before a new
+## sentence stay.
+static func flow_text(s: String) -> String:
+	var re := RegEx.create_from_string("\n(?=[a-z(])")
+	return re.sub(s, " ", true)
+
 ## The failed label: the reason (updater.error_text, in words) and what the two buttons do.
 static func failed_text(err: String, keep: int) -> String:
 	var t := err if err.begins_with("The download") else "Update failed: " + err
@@ -166,6 +173,7 @@ func _layout() -> void:
 		if f != null and f.get_multiline_string_size(_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > cap:
 			_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_label.custom_minimum_size.x = cap
+			_label.text = flow_text(_label.text)
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.offset_top = -lift
 	panel.offset_bottom = -lift

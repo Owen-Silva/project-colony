@@ -197,9 +197,17 @@ func scene_test_updater_ui_states(t) -> void:
 		r = ui.panel.get_global_rect()
 		t.check(view.encloses(r) and r.end.x <= view.size.x * 0.32 and ui._label.autowrap_mode != TextServer.AUTOWRAP_OFF,
 			"%s: failed card wraps and stays left of the health bar: %s" % [sz, r])
+		t.check(ui._label.text.contains("the connection was too slow or dropped (the download server")
+			and ui._label.text.contains(").\nRetry goes on where it stopped, or get"),
+			"%s: wrapped card flows its sentences (no one-word lines): %s" % [sz, ui._label.text.c_escape()])
 	ui._title_mode = true
-	ui._layout()
-	t.check(ui._label.autowrap_mode == TextServer.AUTOWRAP_OFF, "title card: no wrap (bottom-right, nothing under it)")
+	ui._refresh()
+	t.check(ui._label.autowrap_mode == TextServer.AUTOWRAP_OFF and ui._label.text.contains("connection\nwas too slow"),
+		"title card: no wrap, its short lines kept (bottom-right, nothing under it)")
+	t.check(UpdaterUI.flow_text("Downloading 0.2.5  40%\n52 of 131 MB  300 KB/s") == "Downloading 0.2.5  40%\n52 of 131 MB  300 KB/s"
+		and UpdaterUI.flow_text("Paused: stalled.\nTrying again") == "Paused: stalled.\nTrying again"
+		and UpdaterUI.flow_text("to your Applications\nfolder and\n(x)") == "to your Applications folder and (x)",
+		"flow_text joins only mid-sentence breaks")
 	sv.free()
 	u.free()
 
