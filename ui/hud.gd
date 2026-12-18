@@ -682,6 +682,17 @@ func _place_toast() -> void:
 		below = maxf(below, cmd_card.end.y + 4 * k)
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
+	# navy-n9: the last-resort spot (under everything) also drops under any map panel it would sit on (a wide
+	# "those are planes" refusal at 1280x720 has no spot between the ARMY and AIR panels).
+	for _i in 4:
+		var fb := Rect2(Vector2(pos.x, below), sz)
+		var moved := false
+		for br: Rect2 in map_panel_rects():
+			if fb.intersects(br.grow(2 * k)):
+				below = maxf(below, br.end.y + 4 * k)
+				moved = true
+		if not moved:
+			break
 	var screens := open_screen_rects()
 	toast_over = false
 	if screens.is_empty():
