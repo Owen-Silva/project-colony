@@ -441,11 +441,9 @@ func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
 	if sim.transport.lines_of(pid).size() >= DT.MAX_LINES:
 		return Lines.R_LINES
 	var home: Dictionary = pb if dir() == 1 else pa
-	var based := 0
-	for v in sim.transport.vessels_of(pid):
-		if int(v.home) == int(home.id):
-			based += 1
-	if based + 1 > int(home.berths):
+	# navy-n13: the sim's own count (transport.berths_taken): freight vessels based here plus, at an airport, the
+	# military planes based there (they share the berths; apply_line refuses on the same sum)
+	if int(sim.transport.berths_taken(sim, int(home.id))) + 1 > int(home.berths):
 		return Lines.R_BERTHS
 	return Lines.R_OK
 
