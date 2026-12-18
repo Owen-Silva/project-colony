@@ -90,8 +90,20 @@ uniform int mirror_mask_3 = 0;
 // row of slabs shifted by a golden-ratio brick phase, each slab sampling the layer at its own hashed offset. Offsets
 // are whole px, so pixels stay 1:1 and the light stays top left (a mirror flipped it). In a SEAM px band at a
 // slab's left / top edge a pixel keeps the brighter ("higher") of this slab and the slab before it run on past its
-// edge (the layers tile), the odds moving across the band, so seams wander along dark cracks and blotch edges.
-const float SEAM = 8.0;
+// edge (the layers tile). The cut meanders (a smooth 8 px-knot wander along the band) and leans toward the brighter
+// side, so seams wander along dark cracks and blotch edges instead of running straight through a flat patch.
+const float SEAM = 12.0;
+float meander(float s, float k) {   // 0..1, smooth along s; knots every 8 px, wraps with the world (512 * 8 = PERIOD)
+	float g = s / 8.0;
+	float i = floor(g);
+	float f = fract(g);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(hash(vec2(mod(i, 512.0), k * 37.0 + 5.0)), hash(vec2(mod(i + 1.0, 512.0), k * 37.0 + 5.0)), f);
+}
+// odds across the band: the cut centre wanders 3..9 px in; 0 at the band's start, 1 at its end, so no edge shows
+float seam_t(float b, float s, float k) {
+	return clamp(0.5 + (b - 3.0 - 6.0 * meander(s, k)) * 0.25, 0.0, 1.0);
+}
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec2 slab_off(float c, float r) {
 	uint h = hash_u(uvec2(uint(mod(c, 64.0)), uint(r)) + uvec2(7u, 3u));
@@ -112,7 +124,7 @@ vec4 slab_row(int layer, vec2 p, float r, float lod) {
 	float c = floor(x / 64.0);
 	vec4 col = slab_tex(layer, p, slab_off(c, r), ph, lod);
 	float bx = x - c * 64.0;
-	if (bx < SEAM) col = seam_pick(slab_tex(layer, p, slab_off(c - 1.0, r), ph, lod), col, bx / SEAM);
+	if (bx < SEAM) col = seam_pick(slab_tex(layer, p, slab_off(c - 1.0, r), ph, lod), col, seam_t(bx, p.y, mod(c, 64.0) + 64.0 * r));
 	return col;
 }
 
@@ -121,7 +133,7 @@ vec4 ground_px(int layer, vec2 wpx, float lod) {
 		float r = floor(wpx.y / 64.0);
 		vec4 col = slab_row(layer, wpx, r, lod);
 		float by = wpx.y - r * 64.0;
-		if (by < SEAM) col = seam_pick(slab_row(layer, wpx, mod(r - 1.0, 64.0), lod), col, by / SEAM);
+		if (by < SEAM) col = seam_pick(slab_row(layer, wpx, mod(r - 1.0, 64.0), lod), col, seam_t(by, wpx.x, 4096.0 + r));
 		return col;
 	}
 	if (lod <= 0.0) return textureLod(ground, vec3((floor(mod(wpx, 64.0)) + 0.5) / 64.0, float(layer)), 0.0);
