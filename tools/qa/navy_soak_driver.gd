@@ -94,6 +94,7 @@ var fwd_t := 0.0
 var next_fwd := 0.0
 var fwd_op := Vector2i(-1, -1)
 var fwd_port := {}
+var fwd_spawned := 0           # fresh fighters the admin spawned on the forward airport (FWD_SPAWN_MAX)
 var riders := {}               # landing craft squad -> [land squad ids] it boarded (walked back to the home dock to re-board)
 var n_evlog := 0
 var vst_logged := {}           # "id:st" -> true (each vessel state logged once)
@@ -175,8 +176,8 @@ func tick(s, me: int, now: float) -> void:
 	if front_at > 0.0 and now >= front_at + 20.0 and now >= next_front:
 		next_front = now + 30.0
 		_front_orders(s, me)
-	if me == 0 and front_at > 0.0 and now >= front_at + 40.0 and now >= next_fwd and fwd_stage < 4:
-		next_fwd = now + 4.0
+	if me == 0 and front_at > 0.0 and now >= front_at + 40.0 and now >= next_fwd and fwd_stage != 9:
+		next_fwd = now + (45.0 if fwd_stage == 4 else 4.0)
 		_forward(s, ports, now)
 
 # --- admin (p0) --------------------------------------------------------------------------------------------------
@@ -280,6 +281,7 @@ static func _land_near(los, p: Vector2i) -> Vector2i:
 ## plane squads then re-base there, and their patrols go for p1's planes in the air first.
 const FWD_FROM_P1 := [200, 180, 220, 240]
 const FWD_SIDE := [0, 50, -50]
+const FWD_SPAWN_MAX := 8      # fresh fighters on the forward airport, one a round while a berth is free
 const FWD_MAX_BASE := 550      # tiles from each home airport (fighter fuelmax 600 - Air.RESERVE 24, with a margin)
 
 func _forward(s, ports: Dictionary, now: float) -> void:
@@ -288,6 +290,24 @@ func _forward(s, ports: Dictionary, now: float) -> void:
 		return
 	var src: Vector2i = aps[0].berth
 	var h1: Vector2i = s.players[1].colony.home
+	if fwd_stage == 4:
+		# smoke12: fighters re-based there land with ~24 fuel and never refuel (an outpost airport refuels from the
+		# outpost's store, and nothing a claim may hold makes FUEL). So the admin spawns fresh, full fighters on it
+		# (army_spawn parks a plane on the nearest own airport with a free berth: only spawn when that is this one).
+		if fwd_spawned >= FWD_SPAWN_MAX:
+			fwd_stage = 9
+			return
+		var fl: Vector2i = fwd_port.land
+		var fac := AD.player_faction(0)
+		var pa: Dictionary = s.army.plane_airport(fac, fl.x, fl.y, 1)
+		if pa.is_empty() or Vector2i(pa.berth) != Vector2i(fwd_port.berth):
+			_once("fwdfull", "ev role=%s forward airfield: no free berth on it, no fresh fighter this round" % role, 3)
+			return
+		s.enqueue(CA.army_spawn(s.tick, "fighter", fac, fl.x, fl.y, 1, -2))
+		fwd_spawned += 1
+		_say("ev role=%s forward airfield: fresh fighter %d spawned on it (%d tiles from p1's home)" % [role, fwd_spawned,
+			Vessel.leg_len(fwd_port.berth, h1)])
+		return
 	if fwd_stage == 0:
 		var n := FWD_FROM_P1.size() * FWD_SIDE.size()
 		if fwd_try >= n:
@@ -753,17 +773,16 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		if op == "home":
 			q.append([CA.air_order(0, sq, op), "air:" + op])
 			continue
-		if op == "base" and me == 0 and not fwd_port.is_empty() and bool(sqs[sq][3]):
-			var fb: Vector2i = fwd_port.berth
-			if Vessel.leg_len(here, fb) > 2:   # p0's fighters go to (and stay at) the forward airfield
-				q.append([CA.air_order(0, sq, op, fb.x, fb.y), "air:" + op])
-				_once("fwdbase%d" % sq, "ev role=%s plane squad %d bases at the forward airport %s (%d tiles, fuel %d)" % [
-					role, sq, str(fb), Vessel.leg_len(here, fb), int(sqs[sq][1])])
-			continue
+		var fwd := me == 0 and not fwd_port.is_empty()
+		if op == "base" and fwd and Vessel.leg_len(here, fwd_port.berth) <= 2:
+			continue              # a fresh forward fighter stays on the forward airport (no fuel to fly home)
 		if op == "base":
 			if k > 1:
 				continue          # one squad a round: the other airport has 3 berths
-			var bp: Vector2i = aps[air_step / AIR_OPS.size() % aps.size()].berth
+			var hps: Array = aps.filter(func(p): return not fwd or int(p.id) != int(fwd_port.id))
+			if hps.is_empty():
+				continue
+			var bp: Vector2i = hps[air_step / AIR_OPS.size() % hps.size()].berth
 			q.append([CA.air_order(0, sq, op, bp.x, bp.y), "air:" + op])
 			continue
 		if op == "strike" and not bool(sqs[sq][2]):
@@ -777,7 +796,7 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 			_once("nofuel%d" % sq, "ev role=%s plane squad %d low on fuel (%d): no %s" % [role, sq, int(sqs[sq][1]), op])
 			continue
 		var tgt := Vector2i(-1, -1)
-		if op == "strike" or op == "patrol":
+		if op == "strike" or op == "patrol" or (op == "go" and bool(sqs[sq][3]) and not air_foes.is_empty()):
 			var bd := r + 1
 			if bool(sqs[sq][3]):
 				for f in air_foes:
