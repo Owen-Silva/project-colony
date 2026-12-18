@@ -184,6 +184,7 @@ func _civ_cell(st: int, d: Dictionary, name: String, mode: String, cell: Vector2
 	if mode == "day":
 		return im
 	var g := _grade(im, [], Rect2i(), 0.07)
+	var scr := g.duplicate() as Image  # hint_screen_texture: every pool reads the screen before the lights
 	var day := im
 	var col := _light_col(st)
 	var wins: Array = e.get("windows", [])
@@ -191,12 +192,12 @@ func _civ_cell(st: int, d: Dictionary, name: String, mode: String, cell: Vector2
 	for w: Rect2i in wins:
 		var wd := Rect2(Vector2(at + w.position), Vector2(w.size))
 		var hr := maxf(w.size.x, w.size.y) * 0.5 + 7.0
-		_pool(g, wd.get_center(), hr, Color(col.r, col.g, col.b, 0.5))
+		_pool(g, scr, wd.get_center(), hr, Color(col.r, col.g, col.b, 0.5))
 		boxes.append(Rect2i(at + w.position, w.size))
 	if not wins.is_empty() and not name.begins_with("prop/"):
-		_pool(g, Vector2(cell.x / 2, cell.y - 5) + Vector2(0, 4), 2.6 * TPX, Color(col.r, col.g, col.b, 0.55))
+		_pool(g, scr, Vector2(cell.x / 2, cell.y - 5) + Vector2(0, 4), 2.6 * TPX, Color(col.r, col.g, col.b, 0.55))
 	for lp: Vector2i in e.get("lights", []):
-		_pool(g, Vector2(at + lp), 4.0 * TPX, Color(col.r, col.g, col.b, 1.0))
+		_pool(g, scr, Vector2(at + lp), 4.0 * TPX, Color(col.r, col.g, col.b, 1.0))
 		var fe := Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)).intersection(Rect2i(Vector2i.ZERO, r.size))
 		if fe.has_area():
 			boxes.append(Rect2i(at + fe.position, fe.size))
@@ -217,8 +218,8 @@ func _light_col(st: int) -> Color:
 		return Color.hex((int(sd["map"]) << 8) | 0xff).lerp(Color(1, 1, 1, 1), 0.25)
 	return P.GLOW
 
-## civ_layer SHADER_LIGHT: additive pool reading the graded screen, strength 1.
-func _pool(g: Image, c: Vector2, rad: float, col: Color) -> void:
+## civ_layer SHADER_LIGHT: additive pool reading the graded screen (scr, before any light), strength 1.
+func _pool(g: Image, scr: Image, c: Vector2, rad: float, col: Color) -> void:
 	var w := g.get_width()
 	var h := g.get_height()
 	for yy in range(maxi(0, floori(c.y - rad)), mini(h, ceili(c.y + rad))):
@@ -228,10 +229,11 @@ func _pool(g: Image, c: Vector2, rad: float, col: Color) -> void:
 				continue
 			var a := 1.0 - smoothstep(0.0, 1.0, dd)
 			var sc := g.get_pixel(xx, yy)
+			var s0 := scr.get_pixel(xx, yy)
 			var k := col.a
-			var r := sc.r + (sc.r * col.r * 1.5 * a + col.r * a * a * a * 0.25) * k
-			var gg := sc.g + (sc.g * col.g * 1.5 * a + col.g * a * a * a * 0.25) * k
-			var b := sc.b + (sc.b * col.b * 1.5 * a + col.b * a * a * a * 0.25) * k
+			var r := sc.r + (s0.r * col.r * 1.5 * a + col.r * a * a * a * 0.25) * k
+			var gg := sc.g + (s0.g * col.g * 1.5 * a + col.g * a * a * a * 0.25) * k
+			var b := sc.b + (s0.b * col.b * 1.5 * a + col.b * a * a * a * 0.25) * k
 			g.set_pixel(xx, yy, Color(minf(r, 1.0), minf(gg, 1.0), minf(b, 1.0), sc.a))
 
 ## Leak report of one civ style (header). Returns {"sprites", "l7", "l12", "bright", "dark"}.
