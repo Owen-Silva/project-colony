@@ -130,13 +130,6 @@ static func _trading_post(seed: int) -> Image:
 	Px.rect(wall, 26, 86, 14, 2, P.PLANK[2])
 	Px.rect(wall, 26, 86, 14, 1, P.PLANK[3])
 	B._window(wall, 16, 68, 7, 6)
-	# a stretched pelt nailed up right of the door (furs are what the post trades in)
-	Px.ellipse(wall, 42.5, 71.0, 2.6, 4.2, P.LEATHER[2])
-	Px.rect(wall, 41, 67, 3, 1, P.LEATHER[3])
-	Px.rect(wall, 41, 68, 1, 6, P.LEATHER[3])
-	Px.rect(wall, 44, 70, 1, 4, P.LEATHER[1])
-	Px.put(wall, 42, 75, P.LEATHER[1])
-	Px.put(wall, 42, 66, P.METAL[3])
 	for i in 6:
 		B._log_end(wall, 11.0, 62.0 + i * 4, 2.2)
 		B._log_end(wall, 45.0, 62.0 + i * 4, 2.2)
@@ -178,7 +171,23 @@ static func _trading_post(seed: int) -> Image:
 		Px.rect(gp, gx - 1, 70, 7, 1, P.WOOD[1])
 		B._stamp(im, gp)
 		_lantern(im, gx + 2, 63)
+	_pelt(im, 11, 86)
 	return im
+
+## Look-lk2: a beaver pelt laced into a willow hoop, leaning on the front-left palisade (furs are what the
+## post trades in). Bark pales behind it, so the pale hide reads at 1x.
+static func _pelt(im: Image, cx: int, cy: int) -> void:
+	var l := B._lay(im)
+	Px.ellipse(l, cx + 0.5, cy + 0.5, 5.0, 6.0, P.WOOD[3])          # hoop
+	Px.ellipse(l, cx + 0.5, cy + 0.5, 4.0, 5.0, P.WOOD[1])
+	Px.ellipse(l, cx + 0.5, cy + 0.5, 3.2, 4.2, P.LEATHER[2])       # hide (flesh side)
+	Px.rect(l, cx - 2, cy - 3, 3, 1, P.LEATHER[3])
+	Px.rect(l, cx - 3, cy - 2, 1, 4, P.LEATHER[3])
+	Px.rect(l, cx + 3, cy, 1, 3, P.LEATHER[1])
+	Px.rect(l, cx - 1, cy + 4, 3, 1, P.LEATHER[1])
+	for d in [Vector2i(0, -5), Vector2i(-4, 0), Vector2i(4, 0), Vector2i(0, 5)]:
+		Px.put(l, cx + d.x, cy + d.y, P.PLANK[3])                       # lacing
+	B._stamp(im, l)
 
 static var _mesh_img: Image = null
 

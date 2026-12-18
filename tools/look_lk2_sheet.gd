@@ -64,6 +64,7 @@ func _strip(out: String) -> void:
 	print("LK2 atlas %dx%d used_h=%d bytes=%d sprites=%d build_ms=%.0f industry=%.1f workshops=%.1f outpost=%.1f" % [
 		ai.get_width(), ai.get_height(), used, ai.get_data().size(), s.images.size(), build_ms,
 		float(s.ms.get("industry", 0.0)), float(s.ms.get("workshops", 0.0)), float(s.ms.get("outpost", 0.0))])
+	_leaks()
 	var no = load("res://game/night_overlay.gd")
 	_lit = no.get_script_constant_map().get("LIT", {})
 	for gi in GROUPS.size():
@@ -193,7 +194,7 @@ func _grade(src: Image, lights: Array, win: Rect2i) -> Image:
 	return dst
 
 ## grade.gdshader glass(): how much a colour looks like lit window glass (FIRE[2..4] chromaticity).
-static func _glass(c: Color) -> float:
+static func _glass(c: Color, tol: float = WIN_TOL) -> float:
 	if c.a < 0.5:
 		return 0.0
 	var keys := [Color(0.949, 0.525, 0.180), Color(1.0, 0.788, 0.290), Color(1.0, 0.953, 0.722)]
@@ -201,7 +202,44 @@ static func _glass(c: Color) -> float:
 	var d := 9.0
 	for k: Color in keys:
 		d = minf(d, n.distance_to(Vector3(k.r, k.g, k.b) / k.r))
-	return (1.0 - smoothstep(WIN_TOL * 0.6, WIN_TOL, d)) * smoothstep(0.30, 0.55, c.r)
+	return (1.0 - smoothstep(tol * 0.6, tol, d)) * smoothstep(0.30, 0.55, c.r)
+
+## Window-band leaks: opaque pixels inside a band that are not FIRE[2..4] glass but that grade.gdshader glass()
+## still takes for glass (> 0.3) at the 1x tolerance (0.07) and the zoomed-out one (0.12). Prints one
+## "LK2 leak" line per band that leaks plus an "LK2 leaks" summary (all bands, and this sheet's kinds).
+func _leaks() -> void:
+	var mine := {}
+	for g: Array in GROUPS:
+		for k: String in g:
+			mine["building/" + k] = true
+	var tot := [0, 0, 0]
+	for name: String in s.windows:
+		var r: Rect2i = s.windows[name]
+		if not s.images.has(name):
+			continue
+		var im: Image = s.images[name]
+		var o: Vector2i = s.origins[name]
+		var n7 := 0
+		var n12 := 0
+		for y in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				var px := o + Vector2i(x, y)
+				if px.x < 0 or px.y < 0 or px.x >= im.get_width() or px.y >= im.get_height():
+					continue
+				var c := im.get_pixel(px.x, px.y)
+				if c.a < 0.5 or _same(c, P.FIRE[2]) or _same(c, P.FIRE[3]) or _same(c, P.FIRE[4]):
+					continue
+				n7 += 1 if _glass(c, 0.07) > 0.3 else 0
+				n12 += 1 if _glass(c, 0.12) > 0.3 else 0
+		if n7 + n12 > 0:
+			print("LK2 leak %s band=%s leak07=%d leak12=%d%s" % [name, r, n7, n12, " (sheet kind)" if mine.has(name) else ""])
+			tot[0] += 1
+			if mine.has(name):
+				tot[1] += 1
+	print("LK2 leaks bands=%d leaking=%d sheet_kinds_leaking=%d" % [s.windows.size(), tot[0], tot[1]])
+
+static func _same(a: Color, b: Color) -> bool:
+	return a.a > 0.5 and (a.to_rgba32() | 0xff) == (b.to_rgba32() | 0xff)
 
 func _stack(a: String, b: String, out: String) -> void:
 	var chunks: Array = []

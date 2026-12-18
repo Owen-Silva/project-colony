@@ -69,6 +69,10 @@ const MODERN_WINDOWS := ["coal_generator", "machine_shop", "steel_mill", "refine
 ## adit lantern, the smithy's window (+ its hearth, already on .glow), the arsenal's barred windows. The powder
 ## mill stays dark on purpose (no flame near powder: its window is unlit ICE glass).
 const OLD_WINDOWS := ["research_hut", "mine", "smithy", "arsenal"]
+## Look-lk2: kinds whose window band is taken from one area only (canvas px). The smithy's hearth glows through
+## its .glow sprite already; a band from hearth to window would take in the sandstone between them, and the lit
+## SANDSTONE tones read as window glass to grade.gdshader glass() (chromaticity near FIRE[4]).
+const WINDOW_AREA := {"smithy": Rect2i(41, 67, 12, 11)}
 
 static func build(s, seed: int) -> void:
 	B._add(s, "building/research_hut", _research_hut(seed), 2, 2, B.R2, 32)
@@ -1166,7 +1170,13 @@ static func _windows(s, kind: String) -> void:
 	var name := "building/" + kind
 	if not (MODERN_WINDOWS.has(kind) or OLD_WINDOWS.has(kind)) or not s.images.has(name):
 		return
-	var r: Rect2i = B._window_band(s.images[name], s.origins[name])
+	var im: Image = s.images[name]
+	var o: Vector2i = s.origins[name]
+	if WINDOW_AREA.has(kind):
+		var a: Rect2i = WINDOW_AREA[kind]
+		im = im.get_region(a)
+		o -= a.position
+	var r: Rect2i = B._window_band(im, o)
 	if r.size.x > 0 and r.size.y > 0:
 		s.windows[name] = r
 
