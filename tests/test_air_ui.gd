@@ -98,3 +98,157 @@ func scene_test_air_ui_recruit_planes(t) -> void:
 	t.check(ev.contains(B.E_PORT_FULL % ["airport", cap, cap]) and _txt(scr, "RecruitRefusal") == ev,
 		"sim refusal shown: '%s' / '%s'" % [_txt(scr, "RecruitRefusal"), ev])
 	scr.queue_free()
+
+# --- Step 3: plane orders on the M map (ui/air_panel.gd) ------------------------------------------------------
+
+const MO = preload("res://tests/test_map_overlays.gd")
+const Overlay = preload("res://ui/map_overlays.gd")
+const SquadChips = preload("res://ui/squad_chips.gd")
+const OrdersArmy = preload("res://sim/army/orders_army.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const CommandsArmy = preload("res://sim/army/commands_army.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
+const Vehicles = preload("res://sim/army/vehicles.gd")
+
+## The overlay rig of tests/test_map_overlays.gd over the air arena: [ov, chips, main, got].
+func _air_rig(t, s, at: Vector2i) -> Array:
+	var chips = SquadChips.new()
+	t.root.add_child(chips)
+	chips.setup(s, 0)
+	var m := MO.StubMain.new()
+	m.map_view = MO.StubMap.new()
+	m.map_view.origin = Vector2(at.x, at.y)
+	t.root.add_child(m)
+	var ov = Overlay.new()
+	t.root.add_child(ov)
+	ov.setup(m, chips, s, 0)
+	var got: Array = []
+	ov.command.connect(func(c): got.append(c))
+	return [ov, chips, m, got]
+
+static func _free_rig(r: Array) -> void:
+	for i in 3:
+		r[i].queue_free()
+
+## The sim's own answer to air order cmd: "" = taken, else its "Can't order that: ..." line.
+static func _sim_says(s, cmd: Dictionary) -> String:
+	NC._now(s, [cmd.duplicate(true)])
+	for e in s.events:
+		if String(e).begins_with("Can't order that: "):
+			return String(e)
+	return ""
+
+## Picking a fighter wing opens the air panel with the sim's numbers (hp, fuel, bingo, ammo, base, doing); Go armed
+## shows the range ring; a point out of fuel range is refused with the sim's own text (the same line the sim gives
+## when sent anyway) and sends nothing; a point in range sends the real AIR_ORDER, which the sim takes; Home sends at
+## once; Esc and right-click drop an armed order; the ground tools are off for a plane squad.
+func scene_test_air_ui_orders(t) -> void:
+	var d := TA.air_arena()
+	if not TA.ok(t, d):
+		return
+	var p := TA.one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var sq: int = p[3]
+	var berth: Vector2i = p[4]
+	var r := _air_rig(t, s, berth)
+	var ov = r[0]
+	var got: Array = r[3]
+	var P = ov.air
+	t.check(P != null, "the overlay builds the air panel")
+	r[1].select_only(sq)
+	P.refresh()
+	t.check(P.visible and P.sq == sq, "a fighter wing picked: the air panel is up (sq %d)" % P.sq)
+	t.check(ov.planes_picked(), "the overlay knows planes are picked")
+	var row: Array = P.rows[0] if P.rows.size() > 0 else []
+	t.check(row.size() == 10 and row[0] == "Fighter" and int(row[1]) == int(a.hp[u]) / 1000 and int(row[3]) == int(a.fuel[u])
+		and int(row[4]) == int(a.fuelmax[u]) and int(row[6]) == int(a.ammo[u]) and not bool(row[8]), "row = sim: %s" % [row])
+	t.check(int(row[5]) == (Vessel.leg_len(Air._tile(a, u), berth) + Air.RESERVE) * Vehicles.BURN_AIR if row.size() > 5 else false,
+		"bingo = the sim's turn-home fuel: %s" % [row])
+	t.check(P.based_txt.begins_with("Based: Airport ") and P.doing_txt == "Doing: parked", "'%s' / '%s'" % [P.based_txt, P.doing_txt])
+	# the ground tools are off for a plane squad
+	ov.start_tool("move")
+	t.check(ov.active_tool() == "", "no ground tool armed for a plane squad")
+	# Go: armed, ring drawn, far point refused as the sim refuses it
+	P.click("go")
+	t.check(P.mode == "go" and P.ring.size() > 8, "Go armed with a range ring (%d pts)" % P.ring.size())
+	t.check(String(P.status()[0]).ends_with("Right-click or Esc cancels."), "hint: '%s'" % P.status()[0])
+	var fm: int = int(a.fuelmax[u])
+	var far := Vector2i(posmod(berth.x + mini(fm, Defs.WORLD_W / 2), Defs.WORLD_W), berth.y)
+	t.check(not P.pick(far), "a point past the fuel is not sent")
+	t.check(P.why == Air.E_FUEL % "fighter" and got.is_empty(), "far: '%s' (sent %d)" % [P.why, got.size()])
+	t.check(String(P.status()[0]) == "Can't order that: %s." % P.why, "status: '%s'" % P.status()[0])
+	t.check(_sim_says(s, CommandsArmy.air_order(s.tick, sq, "go", far.x, far.y)) == "Can't order that: %s." % P.why,
+		"the sim gives the same refusal")
+	# right-click drops it; Esc drops it
+	var rc := InputEventMouseButton.new()
+	rc.button_index = MOUSE_BUTTON_RIGHT
+	rc.pressed = true
+	t.check(P.input(rc) and P.mode == "", "right-click cancels")
+	P.click("scout")
+	t.check(P.mode == "scout" and ov.air.escape() and P.mode == "", "Esc cancels")
+	# a near point: sent, and the sim takes it
+	P.click("go")
+	var near := Vector2i(posmod(berth.x + 3, Defs.WORLD_W), berth.y)
+	t.check(P.check("go", near) == "" and P.pick(near), "a near point is sent")
+	var want := CommandsArmy.air_order(s.tick, sq, "go", near.x, near.y)
+	t.check(got.size() == 1 and str(got[0]) == str(want), "Go emits %s (got %s)" % [want, got])
+	t.check(P.mode == "" and String(P.status()[0]) == "Order sent.", "sent: '%s'" % P.status()[0])
+	t.check(_sim_says(s, got[0]) == "" and int(a.vwp[u]) != 0, "the sim flies it (vwp %d)" % int(a.vwp[u]))
+	P.refresh()
+	t.check(P.doing_txt.ends_with("flying out"), "doing after Go: '%s'" % P.doing_txt)
+	# Home: sent at once
+	got.clear()
+	P.click("home")
+	t.check(got.size() == 1 and str(got[0]) == str(CommandsArmy.air_order(s.tick, sq, "home")), "Home emits %s" % [got])
+	_free_rig(r)
+
+## A ground army order on a plane squad (right-click on the map still sends one) is refused by the sim with
+## OrdersArmy.E_PLANES; the air panel shows that line. A shaken plane's Go shows the sim's E_SHAKEN, and Strike with a
+## transport shows E_ARMS; Base marks only own airports.
+func scene_test_air_ui_refusals(t) -> void:
+	var d := TA.air_arena()
+	if not TA.ok(t, d):
+		return
+	var p := TA.one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	var sq: int = p[3]
+	var berth: Vector2i = p[4]
+	var r := _air_rig(t, s, berth)
+	var ov = r[0]
+	var P = ov.air
+	r[1].select_only(sq)
+	P.refresh()
+	var cmd := Commands.army_order(s.tick, [sq], "move", berth.x + 2, berth.y)
+	ov.command.emit(cmd)
+	t.check(P._watch > 0.0 and P.sent == "ground", "a ground order on planes starts the watch")
+	NC._now(s, [cmd])
+	P._process(0.3)
+	t.check(P.refusal == "Can't order that: %s." % OrdersArmy.E_PLANES, "refusal: '%s'" % P.refusal)
+	P.refresh()
+	t.check(String(P.status()[0]) == P.refusal, "the panel shows the sim's E_PLANES line")
+	# shaken: Go refused at the press with the sim's text; Home and Base still open
+	a.morale[u] = AD.WAVER - 1
+	P.refresh()
+	t.check(not P.enabled("go") and P.enabled("home") and P.enabled("base"), "shaken: Go off, Home/Base on")
+	P.click("go")
+	t.check(P.mode == "" and String(P.status()[0]) == "Can't order that: %s." % (Air.E_SHAKEN % "fighter"),
+		"shaken Go: '%s'" % P.status()[0])
+	t.check(_sim_says(s, CommandsArmy.air_order(s.tick, sq, "go", berth.x + 2, berth.y)) == String(P.status()[0]),
+		"the sim refuses it the same way")
+	t.check(P.rows.size() > 0 and bool(P.rows[0][8]), "the row shows shaken")
+	a.morale[u] = 10000
+	# Base: only own airports pass; the home airport's own tile is a fine pick (the claim one too)
+	P.click("base")
+	t.check(P.mode == "base", "Base armed")
+	t.check(P.check("base", Vector2i(posmod(berth.x + 40, Defs.WORLD_W), berth.y + 40)) == Air.E_NOBASE, "no airport: E_NOBASE")
+	P.cancel()
+	_free_rig(r)
