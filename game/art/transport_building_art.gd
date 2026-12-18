@@ -163,7 +163,9 @@ static func layout(kind: String, sd: int) -> Dictionary:
 			p.append(["lamp_iron", lp(sd, f, L - 7, 4), 0])
 			for u in [24, 62, 112]:
 				p.append(["bollard", lp(sd, f, u, 1), 0])
-			p.append(["crates", lp(sd, f, 30, 26), 0])
+			# west/east quays: the crane's tower runs up the picture over u 8..88, so the crate stack sits
+			# below its foot (clear of the crane) instead of behind its cab
+			p.append(["crates", lp(sd, f, 30, 26) if ns else lp(sd, f, 118, 40), 0])
 			p.append(["barrels", lp(sd, f, 66, 34), 0])
 		"airport":
 			var fx := f.position.x
