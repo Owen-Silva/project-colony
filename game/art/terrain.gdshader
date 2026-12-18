@@ -57,9 +57,11 @@ uint hash_u(uvec2 p) {
 	h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; h *= 3266489917u; h ^= h >> 16u;
 	return h;
 }
-float hash(vec2 p) {
-	vec2 q = mod(p, PERIOD);
+float hash_n(vec2 q) {   // hash of a point already inside [0, PERIOD)
 	return float(hash_u(uvec2(q)) & 65535u) / 65535.0;
+}
+float hash(vec2 p) {
+	return hash_n(mod(p, PERIOD));
 }
 float vnoise(vec2 p, float cell) {
 	vec2 g = p / cell;
@@ -67,12 +69,22 @@ float vnoise(vec2 p, float cell) {
 	vec2 f = fract(g);
 	f = f * f * (3.0 - 2.0 * f);
 	float pc = PERIOD / cell;
-	vec2 i0 = mod(i, pc);
-	vec2 i1 = mod(i + 1.0, pc);
-	float a = hash(i0 * 7.0 + vec2(13.0, 0.0));
-	float b = hash(vec2(i1.x, i0.y) * 7.0 + vec2(13.0, 0.0));
-	float c = hash(vec2(i0.x, i1.y) * 7.0 + vec2(13.0, 0.0));
-	float d = hash(i1 * 7.0 + vec2(13.0, 0.0));
+	vec2 i0 = mod(i, pc) * 7.0 + vec2(13.0, 0.0);
+	vec2 i1 = mod(i + 1.0, pc) * 7.0 + vec2(13.0, 0.0);
+	float a, b, c, d;
+	if (cell >= 8.0) {
+		// lattice * 7 + 13 stays under PERIOD (< 4096 * 7 / cell + 13), so the wrap is a no-op: the same values
+		// without it (cell is a constant at every call, so this folds; the large-scale tone drift runs per pixel)
+		a = hash_n(i0);
+		b = hash_n(vec2(i1.x, i0.y));
+		c = hash_n(vec2(i0.x, i1.y));
+		d = hash_n(i1);
+	} else {
+		a = hash(i0);
+		b = hash(vec2(i1.x, i0.y));
+		c = hash(vec2(i0.x, i1.y));
+		d = hash(i1);
+	}
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
@@ -90,19 +102,18 @@ uniform int mirror_mask_3 = 0;
 // row of slabs shifted by a golden-ratio brick phase, each slab sampling the layer at its own hashed offset. Offsets
 // are whole px, so pixels stay 1:1 and the light stays top left (a mirror flipped it). In a SEAM px band at a
 // slab's left / top edge a pixel keeps the brighter ("higher") of this slab and the slab before it run on past its
-// edge (the layers tile). The cut meanders (a smooth 8 px-knot wander along the band) and leans toward the brighter
-// side, so seams wander along dark cracks and blotch edges instead of running straight through a flat patch.
-const float SEAM = 12.0;
-float meander(float s, float k) {   // 0..1, smooth along s; knots every 8 px, wraps with the world (512 * 8 = PERIOD)
-	float g = s / 8.0;
-	float i = floor(g);
-	float f = fract(g);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(hash(vec2(mod(i, 512.0), k * 37.0 + 5.0)), hash(vec2(mod(i + 1.0, 512.0), k * 37.0 + 5.0)), f);
+// edge (the layers tile). The cut meanders (two crossed slow triangle waves along the band, no hashes: the band is a
+// hot path) and leans toward the brighter side, so seams wander along dark cracks and blotch edges instead of running
+// straight through a flat patch.
+const float SEAM = 8.0;
+float meander(float s, float k) {   // 0..1 along s, per-seam phase k; whole cycles per PERIOD, so it wraps with the world
+	float a = abs(fract(s * (192.0 / PERIOD) + k * 0.618034) * 2.0 - 1.0);
+	float b = abs(fract(s * (463.0 / PERIOD) + k * 0.414214) * 2.0 - 1.0);
+	return a * 0.65 + b * 0.35;
 }
-// odds across the band: the cut centre wanders 3..9 px in; 0 at the band's start, 1 at its end, so no edge shows
+// odds across the band: the cut centre wanders 2..6 px in; 0 at the band's start, 1 at its end, so no edge shows
 float seam_t(float b, float s, float k) {
-	return clamp(0.5 + (b - 3.0 - 6.0 * meander(s, k)) * 0.25, 0.0, 1.0);
+	return clamp(0.5 + (b - 2.0 - 4.0 * meander(s, k)) * 0.25, 0.0, 1.0);
 }
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec2 slab_off(float c, float r) {
@@ -215,7 +226,7 @@ vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time, int s) {
 	if (lod <= 0.0) {   // strategy zoom: calm water (dashes would turn into noise)
 		vec2 q = wpx + vec2(time * 2.0, 0.0);
 		vec2 cell = floor(q / vec2(20.0, 10.0));
-		float h = hash(cell * 3.0 + floor(time * 0.3 + hash(cell)) * 17.0);
+		float h = hash(cell * 3.0 + floor(time * 0.3 + fract(dot(cell, vec2(0.618034, 0.414214)))) * 17.0);   // staggered re-rolls
 		vec2 lp = floor(q - cell * vec2(20.0, 10.0));
 		float sx = 3.0 + mod(floor(h * 1000.0), 12.0);
 		if (h > 0.86 && lp.y == 2.0 + floor(fract(h * 7.31) * 6.0) && lp.x >= sx && lp.x < sx + 3.0 + floor(fract(h * 3.7) * 3.0))
