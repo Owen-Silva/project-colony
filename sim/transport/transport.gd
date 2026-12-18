@@ -15,6 +15,7 @@ const AirRoute = preload("res://sim/transport/air_route.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Freight = preload("res://sim/econ/freight.gd")
+const Air = preload("res://sim/army/air.gd")   # navy-n11: an airport's berths hold freight and military planes together
 
 const FAR := Vessel.FAR
 const VIEW_CAP := 256
@@ -98,6 +99,18 @@ func _based_at(port_id: int) -> int:
 	for id in vessels:
 		if int(vessels[id].home) == port_id:
 			n += 1
+	return n
+
+## navy-n11: the berths taken at port `port_id`: its freight vessels, plus at an airport the military planes based there
+## (Air.based_at). One count both ways: a full field refuses a new freight plane (R_BERTHS) and a new military plane
+## (Air.berth_refusal -> B.E_PORT_FULL). Docks and harbours count freight vessels only: warships are never based at a
+## port (army.base stays 0 for ships; a ship squad is "in port" by any own dock or harbour, army.NAVY_HOME_R).
+func berths_taken(sim, port_id: int) -> int:
+	var n := _based_at(port_id)
+	if sim != null and ports.has(port_id) and int(ports[port_id].kind) == DT.P_AIRPORT:
+		var a = sim.get("army")
+		if a != null:
+			n += Air.based_at(a, port_id)
 	return n
 
 func _refresh_due() -> void:
@@ -424,7 +437,7 @@ func _apply_line(sim, p: int, cmd: Dictionary) -> int:
 	res.sort()
 	var n := int(cmd.get("n", 1))
 	var home := b if dir == 1 else a
-	if n < 1 or _based_at(home) + n > int(ports[home].berths):
+	if n < 1 or berths_taken(sim, home) + n > int(ports[home].berths):
 		return Lines.R_BERTHS
 	var pts: Array
 	if bool(vd.get("air", false)):
@@ -469,7 +482,7 @@ func _apply_vessel(sim, p: int, cmd: Dictionary) -> int:
 	var home := _home_of(l)
 	if not ports.has(home):
 		return Lines.R_NO_PORT
-	if _based_at(home) + 1 > int(ports[home].berths):
+	if berths_taken(sim, home) + 1 > int(ports[home].berths):
 		return Lines.R_BERTHS
 	if not Cargo.pay(sim, p, DT.vdef(int(l.v)).get("cost", []), 1):
 		return Lines.R_COST
@@ -1083,7 +1096,7 @@ func _fr_found(sim, e, v: Dictionary) -> void:
 		if int(per[lid]) > bu and lines.has(lid):
 			bu = int(per[lid])
 			best = int(lid)
-	if best < 0 or _based_at(port) + 1 > int(ports[port].berths):
+	if best < 0 or berths_taken(sim, port) + 1 > int(ports[port].berths):
 		return
 	var l: Dictionary = lines[best]
 	var kind := int(l.v)

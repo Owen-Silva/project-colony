@@ -77,7 +77,7 @@ to the point and back over its home field without landing, round and round, unti
 new order; the point is kept in the plane squad's `squads.ox/oy`; a watch beat, it fires on nothing). validate refuses an
 unknown op (E_AIR_OP) or a missing point (E_AIR_POINT); Air.order refuses (as "Can't order that: <reason>") a squad
 with no based planes, a plane without the fuel for the way out and back plus RESERVE 24 tiles, a transport on strike,
-a base point with no own airport, a plane whose home is gone. Planes: `base` column = home port id (0 = unbased, N1
+a base point with no own airport, a plane whose home is gone, a base or recruit with no free berth (navy-n11: an airport's DT.PORT_BERTHS hold its freight planes and military planes together, `transport.berths_taken`; a full field refuses either side, a divert from a lost home may still land over capacity; warships are never based, so dock and harbour berths hold freight vessels only). Planes: `base` column = home port id (0 = unbased, N1
 rules); based planes are flown by air.gd only (army._planes, never think / act). Fuel burns BURN_AIR per tile of flight
 time, also while holding; bingo at RESERVE above the way home (news line); a lost home diverts to the nearest own airport
 in reach (lower port id on ties), none = it flies on until the tank is dry and crashes. Parked on the berth: not

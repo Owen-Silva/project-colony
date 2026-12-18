@@ -46,6 +46,7 @@ const Air = preload("res://sim/army/air.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const NC = preload("res://tests/test_navy_combat.gd")
 const Walls = preload("res://sim/army/walls.gd")
@@ -589,6 +590,46 @@ func test_air_berths(t) -> void:
 	e = fly(s, fsq, "base", hb.x, hb.y)
 	t.check(e == B.E_PORT_FULL % ["airport", 3, 3], "back to a full home airport refused: '%s'" % e)
 	t.check(fly(s, fsq, "base", cb.x, cb.y) == "", "re-basing where they are already based needs no berth")
+
+## navy-n11: an airport's berths hold freight planes and military planes together (transport.berths_taken), both ways:
+## freight planes fill berths a recruit or a re-base then cannot take (B.E_PORT_FULL), and military planes fill berths a
+## new freight plane cannot take (Lines.R_BERTHS). Docks and harbours count freight vessels only.
+func test_air_berths_shared(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var s = d[0]
+	var c = d[1]
+	var tr = s.transport
+	var ph := int(d[3])
+	var pc := int(d[4])
+	c.stock[R.STEEL] += 400
+	c.stock[R.PARTS] += 150
+	c.stock[R.ENGINE] += 20
+	var r: int = tr.apply_line(s, 0, {"a": ph, "b": pc, "v": DT.V_CARGO_PLANE, "res": [], "dir": 0, "n": 2})
+	t.check(r == Lines.R_OK, "two cargo planes based at home: %d" % r)
+	t.check(tr.berths_taken(s, ph) == 2 and Air.based_at(s.army, ph) == 0, "home: 2 of 3 berths taken by freight")
+	var e := rec(s, int(d[5]), "fighter", 2)
+	t.check(e == B.E_PORT_FULL % ["airport", 2, 3], "two fighters for the one berth freight left refused: '%s'" % e)
+	t.check(rows_of(s, "fighter").is_empty(), "nothing recruited by the refusal")
+	t.check(rec(s, int(d[5]), "fighter") == "", "one fighter takes the last berth")
+	t.check(tr.berths_taken(s, ph) == 3, "home full: 2 freight + 1 fighter (%d)" % tr.berths_taken(s, ph))
+	var lid := 0
+	for id in tr.lines:
+		lid = maxi(lid, int(id))
+	t.check(tr.apply_vessel(s, 0, {"line": lid}) == Lines.R_BERTHS, "a third cargo plane: no berth (the fighter holds it)")
+	r = tr.apply_line(s, 0, {"a": ph, "b": pc, "v": DT.V_PASSENGER_PLANE, "res": [], "dir": 0, "n": 1})
+	t.check(r == Lines.R_BERTHS, "a new line based at the full home field refused: %d" % r)
+	# the claim field fills with freight (a line based there), so the fighter's re-base is refused
+	r = tr.apply_line(s, 0, {"a": pc, "b": ph, "v": DT.V_CARGO_PLANE, "res": [], "dir": 0, "n": 3})
+	t.check(r == Lines.R_OK, "three cargo planes based at the claim field: %d" % r)
+	var fsq: int = int(s.army.squad[rows_of(s, "fighter")[0]])
+	var cb: Vector2i = tr.port(pc).berth
+	e = fly(s, fsq, "base", cb.x, cb.y)
+	t.check(e == B.E_PORT_FULL % ["airport", 3, 3], "re-base to a field full of freight planes refused: '%s'" % e)
+	# docks: freight vessels only (no warship is ever based at a port)
+	var dk: int = tr.port_of_building(int(d[8]))
+	t.check(dk == 0 or tr.berths_taken(s, dk) == tr._based_at(dk), "a dock counts its freight vessels only")
 
 # --- 8 never unbased (navy-n10 c) ---------------------------------------------------------------------------------
 

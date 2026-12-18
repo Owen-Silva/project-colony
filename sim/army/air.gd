@@ -66,8 +66,8 @@ const E_SHAKEN := "a %s is too badly hit to fly a sortie (base or home only)"   
 static func based(a, u: int) -> bool:
 	return a.mover[u] == AD.Mover.FLY and a.base[u] != 0
 
-## navy-n10 (DT.PORT_BERTHS for planes): the planes based at port `id`, parked there or flying from it (a falling or
-## free row is not). Military planes only: freight vessels keep their own count (transport._based_at).
+## navy-n10 (DT.PORT_BERTHS for planes): the military planes based at port `id`, parked there or flying from it (a
+## falling or free row is not). navy-n11: the airport's full count adds its freight planes (transport.berths_taken).
 static func based_at(a, id: int) -> int:
 	var k := 0
 	for u in a.n:
@@ -77,8 +77,10 @@ static func based_at(a, id: int) -> int:
 
 ## navy-n10: "" if `add` more planes can be based at airport record p, else the refusal (recruit and "base" use it; a
 ## divert from a lost airport does not: an emergency landing takes any field, full or not).
+## navy-n11: freight planes share the berths (transport.berths_taken counts both; unbound = this army's planes only).
 static func berth_refusal(a, p: Dictionary, add: int) -> String:
-	var taken := based_at(a, int(p.id))
+	var tr = _ports(a)
+	var taken: int = tr.berths_taken(a.sim, int(p.id)) if tr != null else based_at(a, int(p.id))
 	var cap := int(p.berths)
 	return B.E_PORT_FULL % ["airport", taken, cap] if taken + add > cap else ""
 
