@@ -28,6 +28,11 @@ grep -E "^LK2B" "$A/logs/after.log" | sed "s/^/[after] /"
 (cd "$HERE" && timeout 300 $G --headless --path . -s tools/look_lk2b_sheet.gd -- --stack="$A/before,$A/after,$A/sheet" 2>&1) | grep -E "^LK2B|SCRIPT ERROR"
 echo "SCRIPT ERROR lines: before $(grep -c 'SCRIPT ERROR' "$A/logs/before.log") after $(grep -c 'SCRIPT ERROR' "$A/logs/after.log")"
 grep -m3 -A3 "SCRIPT ERROR" "$A/logs/after.log" || true
+# the lane's art tests on this checkout (COLONY_TEST_ONLY is a file-name substring)
+for T in test_look_lk test_art; do
+	(cd "$HERE" && COLONY_TEST_ONLY=$T timeout 900 $G --headless --path . -s tests/run_tests.gd >"$A/logs/$T.log" 2>&1)
+	grep -E "passed, [0-9]+ failed|script errors|^FAIL|ratio|error x|^  \[|look-lk2b" "$A/logs/$T.log" | head -60 | sed "s/^/[$T] /"
+done
 if [ "$TIME" = "--time" ]; then
 	for i in 1 2; do
 		(cd "$B" && timeout 600 $G --headless --path . -s tools/look_lk2b_sheet.gd -- --time 2>&1) | grep -E "^LK2BT|SCRIPT ERROR" | sed "s/^/[before$i] /"

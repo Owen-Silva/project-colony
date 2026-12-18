@@ -99,6 +99,22 @@ const TINT_DAY := Color("#fff6e6")
 const TINT_DUSK := Color("#ffb07a")
 const TINT_NIGHT := Color("#4a5a9a")
 
+# --- Night-safe twins (look-lk2b) ------------------------------------------------------------
+# grade.gdshader lights any pixel in a window band whose chromaticity sits within 0.12 of the glass keys
+# (FIRE[2..4]), so warm thatch, canvas, sandstone and brass round a window glowed at night like glass. Each
+# twin ramp is its ramp with those tones nudged just past 0.13 from every key (dE94 1.1-5.0: the same
+# material by day). buildings.gd _glass_safe swaps them into a lit sprite, so only real glass glows.
+const THATCH_GS := [Color("#5c3f2a"), Color("#936d3d"), Color("#c59c53"), Color("#ecca6c"), Color("#fde598")]
+const THATCH_OLD_GS := [Color("#3f3528"), Color("#6b5a3f"), Color("#94805a"), Color("#bba572"), Color("#d5d4b4")]
+const CANVAS_GS := [Color("#816a5c"), Color("#aea294"), Color("#d9cfb9"), Color("#f6ecd2")]
+const SANDSTONE_GS := [Color("#4a3a35"), Color("#7d6450"), Color("#ad8f6a"), Color("#d6b788"), Color("#e6dec4")]
+const DAUB_GS := [Color("#6e5236"), Color("#a5814f"), Color("#cfac74"), Color("#eecf94")]
+const CLOTH_CREAM_GS := [Color("#7a6656"), Color("#bb9d7a"), Color("#dcd5bc"), Color("#fbf1d8")]
+const BRASS_GS := [Color("#5e3424"), Color("#a16530"), Color("#de9c2a"), Color("#ffd86b"), Color("#f7f5d1")]
+const SAND_GS := [Color("#9c6b4a"), Color("#c99a62"), Color("#e6c587"), Color("#fcdf9a")]
+const WHEAT_GS := [Color("#6e4a26"), Color("#b27e21"), Color("#e2b324"), Color("#f8e08a")]
+const PARCHMENT_GS := [Color("#a98a62"), Color("#d3b885"), Color("#f8d59c"), Color("#faf0d2")]
+
 ## Ramp tone by fractional index (0 = darkest). Clamped.
 static func tone(ramp: Array, i: int) -> Color:
 	return ramp[clampi(i, 0, ramp.size() - 1)]

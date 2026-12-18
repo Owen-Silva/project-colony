@@ -38,6 +38,7 @@ static func build(s, seed: int) -> void:
 		var name := "building/" + kind + SUFFIX
 		B._add(s, name, draw(kind, seed), sp[0], sp[1], sp[2], sp[3])
 		s.windows[name] = B._window_band(s.images[name], s.origins[name])
+		B._glass_safe(s.images[name], s.origins[name], s.windows[name])
 
 ## The un-outlined image (B._add outlines it and makes the shadow).
 static func draw(kind: String, seed: int) -> Image:

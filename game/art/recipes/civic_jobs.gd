@@ -75,6 +75,7 @@ static func build(s, seed: int) -> void:
 				name += B.TOWN_SUFFIX
 			B._add(s, name, draw(kind, seed, stage), sp[0], sp[1], sp[2], SHADOW_DEPTH[kind])
 			s.windows[name] = B._window_band(s.images[name], s.origins[name])
+			B._glass_safe(s.images[name], s.origins[name], s.windows[name])
 		s.add("icon/" + kind, IFX._ink(icon(kind)), ICON_ORIGIN)
 	B._tones.clear()   # the clinic's thatch tones: drop them, the next build starts cold
 

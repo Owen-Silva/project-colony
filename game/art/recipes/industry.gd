@@ -1179,6 +1179,7 @@ static func _windows(s, kind: String) -> void:
 	var r: Rect2i = B._window_band(im, o)
 	if r.size.x > 0 and r.size.y > 0:
 		s.windows[name] = r
+		B._glass_safe(s.images[name], s.origins[name], r)   # look-lk2b: no lit sandstone round the glass
 
 ## [image] or [image, emissive layer] for one workshop kind (not yet outlined; B._add does that).
 static func _workshop(kind: String, seed: int) -> Array:

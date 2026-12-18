@@ -52,7 +52,7 @@ static func _opaque(im: Image) -> int:
 static func _sig_cols(tag: String) -> Array:
 	match tag:
 		"BRASS2":
-			return [P.BRASS[2]]
+			return [P.BRASS[2], P.BRASS_GS[2]]   # look-lk2b: lit sprites wear the night-safe twin
 		"TEAL":
 			return [P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]]
 		"GREEN":
@@ -142,7 +142,7 @@ func test_art_jobs_signature_colours(t) -> void:
 	var teal: Array = [P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]]
 	for sfx: String in STAGES:
 		var sch_any: Image = s.images["building/school" + sfx]
-		t.check(_count(sch_any, Rect2i(30, 14, 12, 12), [P.BRASS[2], P.BRASS[3]]) >= 12, "school%s bell is brass in the cote" % sfx)
+		t.check(_count(sch_any, Rect2i(30, 14, 12, 12), [P.BRASS[2], P.BRASS[3], P.BRASS_GS[2]]) >= 12, "school%s bell is brass in the cote" % sfx)
 		var uni_any: Image = s.images["building/university" + sfx]
 		t.check(_count(uni_any, Rect2i(20, 98, 64, 34), [P.CLOTH_RED[1], P.CLOTH_RED[2]]) >= 80, "university%s flies crimson banners" % sfx)
 	# stage 1 (".t"): the red clapboard school, the teal dome, the SAND walls
@@ -151,7 +151,7 @@ func test_art_jobs_signature_colours(t) -> void:
 	t.check(red >= 200, "school.t walls are red clapboard (%d red px)" % red)
 	var uni: Image = s.images["building/university.t"]
 	t.check(_count(uni, Rect2i(36, 40, 32, 18), teal) >= 150, "university.t dome is teal")
-	var sand := _count(uni, Rect2i(8, 100, 88, 46), [P.SAND[0], P.SAND[1], P.SAND[2], P.SAND[3]])
+	var sand := _count(uni, Rect2i(8, 100, 88, 46), [P.SAND[0], P.SAND[1], P.SAND[2], P.SAND[3], P.SAND_GS[3]])
 	print("    school.t red clapboard %d px, university.t sandstone %d px" % [red, sand])
 	t.check(sand >= 600, "university.t walls are sandstone (%d sand px)" % sand)
 	# stage 0 (era 0): limewash and oak, rubble sandstone and no dome, thatch
@@ -160,11 +160,13 @@ func test_art_jobs_signature_colours(t) -> void:
 	var red0 := _count(sch0, Rect2i(11, 59, 50, 30), [P.ROOF[1], P.ROOF[2], P.ROOF[3]])
 	t.check(lime >= 300 and red0 < 20, "era-0 school is limewash in oak, not clapboard (%d limewash, %d red px)" % [lime, red0])
 	var uni0: Image = s.images["building/university"]
-	var stone0 := _count(uni0, Rect2i(8, 100, 88, 46), [P.SANDSTONE[1], P.SANDSTONE[2], P.SANDSTONE[3], P.SANDSTONE[4]])
+	var stone0 := _count(uni0, Rect2i(8, 100, 88, 46), [P.SANDSTONE[1], P.SANDSTONE[2], P.SANDSTONE[3], P.SANDSTONE[4],
+		P.SANDSTONE_GS[3], P.SANDSTONE_GS[4]])
 	var teal0 := _count(uni0, Rect2i(Vector2i.ZERO, uni0.get_size()), teal)
 	t.check(stone0 >= 600 and teal0 == 0, "era-0 university is rubble sandstone with no dome (%d stone, %d teal px)" % [stone0, teal0])
 	var cli0: Image = s.images["building/clinic"]
-	var thatch := _count(cli0, Rect2i(2, 12, 68, 54), [P.THATCH[1], P.THATCH[2], P.THATCH[3], P.THATCH[4]])
+	var thatch := _count(cli0, Rect2i(2, 12, 68, 54), [P.THATCH[1], P.THATCH[2], P.THATCH[3], P.THATCH[4],
+		P.THATCH_GS[1], P.THATCH_GS[2], P.THATCH_GS[4]])
 	t.check(thatch >= 400, "era-0 clinic is thatched (%d thatch px)" % thatch)
 	print("    era 0: school limewash %d px, university stone %d px, clinic thatch %d px" % [lime, stone0, thatch])
 

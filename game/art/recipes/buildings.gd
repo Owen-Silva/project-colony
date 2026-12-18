@@ -36,6 +36,7 @@ static func build(s, seed: int) -> void:
 	for k in LIT_KINDS:
 		if not s.windows.has("building/" + k):
 			s.windows["building/" + k] = _window_band(s.images["building/" + k], s.origins["building/" + k])
+			_glass_safe(s.images["building/" + k], s.origins["building/" + k], s.windows["building/" + k])
 	var s1 := _site1(seed)
 	s.add("site/1x1", s1, _origin(1, 1, 8))
 	var s2 := _site2(seed)
@@ -85,6 +86,52 @@ static func _window_band(im: Image, o: Vector2i) -> Rect2i:
 	if hi.x < 0:
 		return Rect2i()
 	return Rect2i(lo - o, hi - lo + Vector2i.ONE)
+
+## RGBA8 word of an opaque colour, as PackedInt32Array stores it (for native find).
+static func _word(c: Color) -> int:
+	var key := c.r8 | (c.g8 << 8) | (c.b8 << 16) | (255 << 24)
+	return key - (1 << 32) if key >= 1 << 31 else key
+
+## [from, to, from, to, ...]: every tone grade.gdshader would take for window glass, then its night-safe twin.
+static var _gs_pairs := PackedInt32Array()
+
+static func _glass_safe_pairs() -> PackedInt32Array:
+	if _gs_pairs.is_empty():
+		for pair: Array in [[P.THATCH, P.THATCH_GS], [P.THATCH_OLD, P.THATCH_OLD_GS], [P.CANVAS, P.CANVAS_GS],
+				[P.SANDSTONE, P.SANDSTONE_GS], [P.DAUB, P.DAUB_GS], [P.CLOTH_CREAM, P.CLOTH_CREAM_GS],
+				[P.BRASS, P.BRASS_GS], [P.SAND, P.SAND_GS], [P.WHEAT, P.WHEAT_GS], [P.PARCHMENT, P.PARCHMENT_GS]]:
+			for i in (pair[0] as Array).size():
+				if pair[0][i] != pair[1][i]:
+					_gs_pairs.append(_word(pair[0][i]))
+					_gs_pairs.append(_word(pair[1][i]))
+	return _gs_pairs
+
+## Look-lk2b: the grade shader lights every glass-coloured pixel within 8 px of a window band (4 px emissive
+## reach + the 4 px halo taps), and the band is the bbox of ALL the glass, so it spans the thatch, canvas,
+## sandstone and brass between windows. If any such tone sits near the band, swap it for its night-safe twin
+## (palette.gd *_GS) across the whole sprite (no seam by day); sprites with clean surroundings stay untouched.
+## Only the FIRE glass is left to glow. `band` is relative to the origin `o`, as _window_band returns it.
+static func _glass_safe(im: Image, o: Vector2i, band: Rect2i) -> void:
+	if band.size.x <= 0 or band.size.y <= 0 or im.get_format() != Image.FORMAT_RGBA8:
+		return
+	var pairs := _glass_safe_pairs()
+	var near := Rect2i(band.position + o, band.size).grow(8).intersection(Rect2i(Vector2i.ZERO, im.get_size()))
+	var rpx := im.get_region(near).get_data().to_int32_array()
+	var hit := false
+	for k in range(0, pairs.size(), 2):
+		if rpx.find(pairs[k]) >= 0:
+			hit = true
+			break
+	if not hit:
+		return
+	var px := im.get_data().to_int32_array()
+	for k in range(0, pairs.size(), 2):
+		var key := pairs[k]
+		var i := px.find(key)
+		while i >= 0:
+			px[i] = pairs[k + 1]
+			i = px.find(key, i + 1)
+	im.set_data(im.get_width(), im.get_height(), false, Image.FORMAT_RGBA8, px.to_byte_array())
 
 static func _origin(w: int, h: int, rise: int) -> Vector2i:
 	return Vector2i(M + w * 16, rise + h * 32 - 1)
@@ -1278,6 +1325,7 @@ static func _add_homes(s, seed: int) -> void:
 				# the shake variant swaps the eyebrow windows for dormers: its own band
 				var own: bool = v == 0 or home_look(kind, stage, v).shake
 				s.windows[nm] = _window_band(s.images[nm], s.origins[nm]) if own else s.windows[name]
+				_glass_safe(s.images[nm], s.origins[nm], s.windows[nm])
 	_tones.clear()
 
 # --- Cached thatch tones: a thatch pattern is computed once per geometry, then painted per ramp with one
