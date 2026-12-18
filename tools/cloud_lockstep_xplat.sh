@@ -96,6 +96,12 @@
 #   town seed 3 end hash 2214384835 (pop 91; count copy same hashes); cit_town seed 11 end hash 3245695563 (pop 37);
 #   army end hash 3703182841 at tick 9000; transport town seed 14 (28 cmds) end hash 316803646; survival unchanged;
 #   recorder_match diff=0 on all four, script errors 0)
+#   Re-recorded 12-18 on lane/navy-n13 2d5efae0 (navy-n9 + main v0.2.5 merged: unlock_all(true) now opens the
+#   navy/transport tech, plus the haul stall fix (5n+1 rows) in sim/industry.gd _haul_row; head with sim/tech.gd
+#   and sim/industry.gd at 52ce4540 replays all four at diff=0, run 50306565643), same cmds: town seed 3 end hash
+#   213342931 (pop 91; count copy same hashes); cit_town seed 11 end hash 4227396894 (pop 37); army end hash
+#   635932697 at tick 9000; transport town seed 14 (28 cmds) end hash 220644990; survival and PVP unchanged;
+#   recorder_match diff=0 on all four, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
