@@ -81,23 +81,51 @@ float vnoise(vec2 p, float cell) {
 // OCEANS (gen 2): bit 7 of a water tile's texel = deep ocean (chunk_renderer._deep_mask bakes it).
 #define deep_at(t) (texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r > 0.5 ? 1.0 : 0.0)
 
-uniform int mirror_mask = 0;          // bit per layer 0-31: 64 px cells may be mirrored (breaks tiling)
+uniform int mirror_mask = 0;          // bit per layer 0-31: the layer may break its tiling (slab shuffle below)
 uniform int mirror_mask_hi = 0;       // the same for layers 32-63, _2 64-95, _3 96-127 (planet biome grounds)
 uniform int mirror_mask_2 = 0;
 uniform int mirror_mask_3 = 0;
 
+// Anti-repeat (look-lk3; mask layers only, the old per-cell mirror's bits): the layer is laid in 64 px slabs, each
+// row of slabs shifted by a golden-ratio brick phase, each slab sampling the layer at its own hashed offset. Offsets
+// are whole px, so pixels stay 1:1 and the light stays top left (a mirror flipped it). In a SEAM px band at a
+// slab's left / top edge a pixel keeps the brighter ("higher") of this slab and the slab before it run on past its
+// edge (the layers tile), the odds moving across the band, so seams wander along dark cracks and blotch edges.
+const float SEAM = 8.0;
+float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec2 slab_off(float c, float r) {
+	uint h = hash_u(uvec2(uint(mod(c, 64.0)), uint(r)) + uvec2(7u, 3u));
+	return vec2(float(h & 63u), float((h >> 6u) & 63u));
+}
+vec4 slab_tex(int layer, vec2 p, vec2 o, float ph, float lod) {
+	vec2 l = mod(p + o - vec2(ph, 0.0), 64.0);
+	if (lod <= 0.0) return textureLod(ground, vec3((floor(l) + 0.5) / 64.0, float(layer)), 0.0);
+	return textureLod(ground, vec3(l / 64.0, float(layer)), lod);
+}
+// b (the later slab) wins where it stands higher than a, by a margin that moves from against b to for it over t
+vec4 seam_pick(vec4 a, vec4 b, float t) {
+	return lum(b.rgb) - lum(a.rgb) > (1.0 - 2.0 * t) * 0.45 ? b : a;
+}
+vec4 slab_row(int layer, vec2 p, float r, float lod) {
+	float ph = floor(fract(r * 0.618034) * 64.0);
+	float x = p.x - ph;
+	float c = floor(x / 64.0);
+	vec4 col = slab_tex(layer, p, slab_off(c, r), ph, lod);
+	float bx = x - c * 64.0;
+	if (bx < SEAM) col = seam_pick(slab_tex(layer, p, slab_off(c - 1.0, r), ph, lod), col, bx / SEAM);
+	return col;
+}
+
 vec4 ground_px(int layer, vec2 wpx, float lod) {
-	vec2 uv = wpx / 64.0;   // materials are 64 px squares
-	if (lod <= 0.0) {
-		vec2 l = floor(mod(wpx, 64.0));
-		if (layer < 128 && ((word_of(layer, mirror_mask, mirror_mask_hi, mirror_mask_2, mirror_mask_3) >> (layer & 31)) & 1) == 1) {   // layers 128+: never mirrored
-			uint h = hash_u(uvec2(mod(floor(wpx / 64.0), PERIOD / 64.0)) + uvec2(7u, 3u));
-			if ((h & 1u) == 1u) l.x = 63.0 - l.x;
-			if ((h & 2u) == 2u) l.y = 63.0 - l.y;
-		}
-		return textureLod(ground, vec3((l + 0.5) / 64.0, float(layer)), 0.0);
+	if (layer < 128 && ((word_of(layer, mirror_mask, mirror_mask_hi, mirror_mask_2, mirror_mask_3) >> (layer & 31)) & 1) == 1) {   // layers 128+: tile
+		float r = floor(wpx.y / 64.0);
+		vec4 col = slab_row(layer, wpx, r, lod);
+		float by = wpx.y - r * 64.0;
+		if (by < SEAM) col = seam_pick(slab_row(layer, wpx, mod(r - 1.0, 64.0), lod), col, by / SEAM);
+		return col;
 	}
-	return textureLod(ground, vec3(uv, float(layer)), lod);
+	if (lod <= 0.0) return textureLod(ground, vec3((floor(mod(wpx, 64.0)) + 0.5) / 64.0, float(layer)), 0.0);
+	return textureLod(ground, vec3(wpx / 64.0, float(layer)), lod);
 }
 
 // Cliff sheet (opt-in, cliff_cells > 0; 0 keeps the classic cliff): the cliff layer is cliff_cells vertical
@@ -419,7 +447,7 @@ void fragment() {
 	// large-scale tone drift (sunny / shady patches) so no two screens look tiled
 	if (!is_water(best)) {
 		float mv = vnoise(wpx + vec2(1000.0), 160.0) * 0.7 + vnoise(wpx + vec2(37.0), 48.0) * 0.3;
-		col.rgb *= mix(vec3(0.93, 0.95, 0.99), vec3(1.05, 1.04, 0.96), mv);
+		col.rgb *= mix(vec3(0.93, 0.95, 0.985), vec3(1.045, 1.05, 1.0), mv);   // shady cool, sunny bright (not yellow)
 	}
 	COLOR = vec4(col.rgb, 1.0);
 }

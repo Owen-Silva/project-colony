@@ -25,6 +25,10 @@ const MOUNTAIN := [Color("#2a2638"), Color("#463e55"), Color("#675c72"), Color("
 const ICE := [Color("#5d7fb0"), Color("#8db4da"), Color("#bfe0f0"), Color("#eef9fb")]
 const WATER := [Color("#1e3f6e"), Color("#24609a"), Color("#2f86b6"), Color("#56b3cf"), Color("#a8e6e4")]
 const FOAM := Color("#eafbf4")
+## Look-lk3 ground ramps (new names; the tones above stay as they are). Picked through the warm day grade
+## (grade.gdshader: +red, -blue, +saturation, TINT_DAY) so they land on screen as a clean lawn green (~hue 105):
+## here, before the grade, they look cooler than they play.
+const LAWN := [Color("#296355"), Color("#429062"), Color("#64b269"), Color("#87cb7a"), Color("#bae8aa")]
 
 # --- Plants ------------------------------------------------------------------------------
 const LEAF := [Color("#1c3b3f"), Color("#245a48"), Color("#33804f"), Color("#57a854"), Color("#9bd164")]

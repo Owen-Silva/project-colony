@@ -47,19 +47,16 @@ static func _wput(im: Image, x: int, y: int, c: Color) -> void:
 	im.set_pixel(posmod(x, N), posmod(y, N), c)
 
 static func _grass(seed: int) -> Image:
-	var g := P.GRASS
-	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.12, 0.5, 0.9], 9.0)
-	# Leafy clumps everywhere (lit top, shaded bottom): the lawn texture.
-	_scatter(im, seed + 4, 5, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
-		var hi: Color = g[3]
-		_wput(m, x, y, hi); _wput(m, x + 1, y, hi)
-		_wput(m, x - 1, y + 1, g[1]); _wput(m, x, y + 1, g[2]); _wput(m, x + 1, y + 1, g[1]))
-	# Taller blades here and there.
-	_scatter(im, seed, 10, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
-		_wput(m, x, y, g[4]); _wput(m, x + 2, y + 1, g[3]); _wput(m, x, y + 1, g[3])
-		_wput(m, x + 1, y + 2, g[0]); _wput(m, x, y + 2, g[1]))
-	# Rare flower pairs.
-	_scatter(im, seed + 9, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+	# Clean lawn (look-lk3): big soft patches in three LAWN tones, sparse blades (lit tip, shaded root), a rare
+	# flower pair. No all-over clump speckle: the ground reads as a few strong tones, objects add the detail.
+	var g := P.LAWN
+	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.3, 0.5, 0.67], 16.0)
+	_scatter(im, seed + 4, 8, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		if h % 3 == 0:   # a small V: two lit tips over a shaded root
+			_wput(m, x, y, g[3]); _wput(m, x + 2, y, g[3]); _wput(m, x + 1, y + 1, g[1])
+		else:            # one blade
+			_wput(m, x, y, g[4] if h % 5 == 1 else g[3]); _wput(m, x, y + 1, g[1]))
+	_scatter(im, seed + 9, 32, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
 		var c: Color = P.FLOWER[h % 4]
 		_wput(m, x, y, c); _wput(m, x + 1, y, c); _wput(m, x, y + 1, g[1]))
 	return im
@@ -75,14 +72,21 @@ static func _forest(seed: int) -> Image:
 	return im
 
 static func _rock(seed: int) -> Image:
+	# Bare stone (look-lk3): broad tone patches, a few long meandering cracks (dark seam, lit lower lip) and
+	# small pebbles lit from the top left; fewer, longer marks than the old short strokes, so no plate pattern.
 	var r := P.STONE
-	var im := _base(seed, [r[1], r[2], r[2], r[3]], [0.25, 0.55, 0.78], 9.0)
-	# Slab cracks: short dark strokes with a lit lower lip.
-	_scatter(im, seed, 9, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
-		var len := 3 + h % 4
+	var im := _base(seed, [r[1], r[2], r[2], r[3]], [0.28, 0.5, 0.7], 14.0)
+	_scatter(im, seed, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
+		var len := 7 + h % 8
+		var dy := 0
+		var dir := 1 if (h >> 3) & 1 == 1 else -1
 		for i in len:
-			_wput(m, x + i, y + (i / 2 if h % 2 else -i / 2), r[0])
-			_wput(m, x + i, y + 1 + (i / 2 if h % 2 else -i / 2), r[3]))
+			if i > 0 and (h >> (4 + i % 11)) & 1 == 1:
+				dy += dir
+			_wput(m, x + i, y + dy, r[0])
+			_wput(m, x + i, y + dy + 1, r[3]))
+	_scatter(im, seed + 5, 11, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		_wput(m, x, y, r[4]); _wput(m, x + 1, y, r[3]); _wput(m, x, y + 1, r[3]); _wput(m, x + 1, y + 1, r[1]))
 	return im
 
 static func _sand(seed: int) -> Image:
