@@ -379,9 +379,13 @@ func order(item: int) -> bool:
 	var il = _find("ItemName")
 	ok("arms", "'>' reaches %s; the label reads it" % title, int(scr._ord_item) == item and il != null and String(il.text) == title,
 		"item=%d clicks=%d label='%s'" % [scr._ord_item, n, il.text if il != null else "-"])
-	await press_named("OrdMinus")
+	var tries := 0
+	while int(scr._ord_n) != 5 and tries < 110:    # the count stays from the last order: '-' / '+' in steps of 5
+		tries += 1
+		if not await press_named("OrdMinus" if int(scr._ord_n) > 5 else "OrdPlus"):
+			break
 	var cl = _find("OrdCount")
-	ok("arms", "'-' sets the count to 5", int(scr._ord_n) == 5 and cl != null and String(cl.text).contains("5"),
+	ok("arms", "'-' / '+' set the count to 5", int(scr._ord_n) == 5 and cl != null and String(cl.text).contains("5"),
 		"n=%d label='%s'" % [scr._ord_n, cl.text if cl != null else "-"])
 	var q0: int = c.arms.queue_size()
 	var n0 := sent.size()
@@ -510,12 +514,14 @@ func case_troops() -> bool:
 func case_select() -> bool:
 	sq = int(s.army.squad[craft])
 	var chips = main.squad_chips
+	await settle()    # the chip row refreshes on a timer: let it take in the spawned squads and re-lay out first
+	await settle()
 	var ci: int = chips._ids.find(sq)
 	if not ok("select", "a chip for the landing craft's squad", ci >= 0 and chips._chips[ci].visible, "ids=%s sq=%d" % [chips._ids, sq]):
 		return false
 	await click(chips._chips[ci])
 	await settle()
-	ok("select", "a click on the chip selects the squad", chips.selected.has(sq), "selected=%s" % [chips.selected])
+	ok("select", "a click on the chip selects the squad", chips.selected.has(sq), "selected=%s ids=%s" % [chips.selected, chips._ids])
 	await key(KEY_M)
 	await settle()
 	if not ok("select", "key M opens the map", main.map_view.visible, "map visible=%s" % main.map_view.visible):
