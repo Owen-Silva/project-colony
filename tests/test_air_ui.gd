@@ -78,9 +78,13 @@ func scene_test_air_ui_recruit_planes(t) -> void:
 	t.check(_txt(scr, "PortWhy") == B.E_PORT_FULL % ["airport", cap, cap], "full airport: '%s'" % _txt(scr, "PortWhy"))
 	go = _find(scr, "Recruit")
 	t.check(go != null and go.disabled, "Recruit greyed at a full airport")
-	# the claim airport still has room
+	# the claim airport still has room; its first tanks come from its outpost's store (sim: empty store refuses)
 	_find(scr, "Port_%d" % idc).pressed.emit()
-	t.check(_txt(scr, "PortWhy") == "" and not _find(scr, "Recruit").disabled, "claim airport: Recruit open")
+	t.check(_txt(scr, "PortWhy").begins_with("needs "), "claim airport, empty store: '%s'" % _txt(scr, "PortWhy"))
+	TA.Outposts.store_add(d[1], int(d[7]), TA.R.FUEL, 20)
+	scr._refresh(true)
+	_find(scr, "Port_%d" % idc).pressed.emit()
+	t.check(_txt(scr, "PortWhy") == "" and not _find(scr, "Recruit").disabled, "claim airport with FUEL: Recruit open ('%s')" % _txt(scr, "PortWhy"))
 	# a press the sim refuses (the home airport filled after the press): the screen shows the sim's own line
 	_find(scr, "Port_%d" % idh).pressed.emit()
 	scr._rec_snap = (s.events as Array).duplicate()
