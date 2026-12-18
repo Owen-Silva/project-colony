@@ -1673,9 +1673,45 @@ static func _mill_spray(im: Image) -> void:
 
 # --- Arsenal (3x3) ---------------------------------------------------------------------------------------
 
+## Look-lk2b: dressed long-and-short quoins up both arsenal corners, seven blocks of 5 px on dark mortar joints
+## like the brick's. Each block is chamfered: lit top and left arrises, shaded right and bottom ones, a few tool
+## marks. The left blocks stand proud of the brick and throw a 1 px shadow onto it (light from the top left).
+static func _quoins(im: Image, r: RandomNumberGenerator) -> void:
+	for k in 7:
+		var qy := 90 + k * 6
+		var qw := 6 if k % 2 == 0 else 9
+		for qx in [6, 98 - qw]:
+			Px.rect(im, qx, qy, qw, 6, P.INK_SOFT)
+			Px.rect(im, qx, qy, qw, 5, P.STONE[3])
+			Px.rect(im, qx, qy, qw, 1, P.STONE[4])
+			Px.rect(im, qx, qy, 1, 5, P.STONE[4])
+			Px.rect(im, qx + qw - 1, qy + 1, 1, 4, P.STONE[2])
+			Px.rect(im, qx + 1, qy + 4, qw - 1, 1, P.STONE[1])
+			Px.put(im, qx + 1 + r.randi_range(1, qw - 4), qy + r.randi_range(2, 3), P.STONE[2])
+			if qx == 6:
+				Px.rect(im, qx + qw, qy + 1, 1, 5, P.BRICK[0])
+
+## Look-lk2b: the arsenal's plinth, one dark course of dressed stone standing 1 px proud of the walls, its
+## splayed weathering on top catching the light, long blocks with lit left ends, a shadow line at the ground.
+static func _plinth(im: Image, x: int, y: int, w: int, r: RandomNumberGenerator) -> void:
+	Px.rect(im, x, y, w, 7, P.STONE[1])
+	Px.rect(im, x, y, w, 1, P.STONE[4])
+	Px.rect(im, x, y + 1, w, 1, P.STONE[3])
+	Px.rect(im, x, y + 6, w, 1, P.STONE[0])
+	Px.rect(im, x, y + 2, 1, 4, P.STONE[2])
+	var sx := x + r.randi_range(8, 12)
+	while sx < x + w - 6:
+		Px.rect(im, sx, y + 2, 1, 4, P.INK_SOFT)
+		Px.put(im, sx, y + 1, P.STONE[2])
+		Px.rect(im, sx + 1, y + 2, 1, 3, P.STONE[2])
+		Px.put(im, sx + 1, y + 1, P.STONE[4])
+		Px.put(im, sx + 4 + r.randi_range(0, 3), y + 3 + r.randi_range(0, 1), P.STONE[2])
+		sx += r.randi_range(11, 15)
+
 ## Arsenal: a symmetric brick armoury with stone quoins and cornice under an iron hip roof, a stone pediment
 ## with a brass star, two arched plank doors, barred windows, a rack of muskets on the left wall and a field
 ## cannon on its carriage at the right front.
+## Look-lk2b: chamfered long-and-short quoins and a dark stone plinth with a lit splayed top.
 static func _arsenal(seed: int) -> Image:
 	var r := Px.rng(seed, 270)
 	var im := B._canvas(3, 3, B.R3)          # 104 x 141, footprint rows 44..139, origin (52, 139)
@@ -1685,13 +1721,8 @@ static func _arsenal(seed: int) -> Image:
 	# brick walls, stone quoins, footing
 	var wall := B._lay(im)
 	B._masonry(wall, 6, 90, 92, 43, r, 4, P.BRICK)
-	for qy in range(90, 133, 6):
-		var qw := 6 if ((qy - 90) / 6) % 2 == 0 else 9
-		for qx in [6, 98 - qw]:
-			Px.rect(wall, qx, qy, qw, 5, P.STONE[3])
-			Px.rect(wall, qx, qy + 4, qw, 1, P.STONE[1])
-			Px.rect(wall, qx, qy, qw, 1, P.STONE[4])
-	B._stone_course(wall, 5, 133, 94, 6, r)
+	_quoins(wall, r)
+	_plinth(wall, 4, 132, 96, r)
 	# arched plank doors with iron straps
 	for dx in [30, 56]:
 		_arch(wall, dx, 101, 18, 32, P.WOOD[0])
