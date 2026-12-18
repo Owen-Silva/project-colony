@@ -157,6 +157,14 @@ broken() {   # $1 = case, $2 = folder, rest = server flags
 	check "$c sha256 verified" "$(haslog "$OUT/$c.log" "sha256 ok $(cut -d' ' -f1 "srvs/$dir/ProjectColony.exe.sha256")")"
 	check "$c resumed with a Range request" "$(haslog "$OUT/$c.log" 'UPDATER: resuming at')"
 	check "$c server answered 206" "$(haslog "$OUT/server_$c.log" ' -> 206 ')"
+	# Godot deletes a broken request's file, so the updater fetches pieces (game/updater.gd SEG_BYTES): after the
+	# break only the broken piece may come again. Before: the whole file was re-sent from byte 0 (run 50236339849).
+	local zero sent
+	zero=$(grep -c 'ProjectColony.exe range=0-' "$OUT/server_$c.log")
+	sent=$(sed -nE 's/.*ProjectColony.exe range=.* sent=([0-9]+) .*/\1/p' "$OUT/server_$c.log" | awk '{s += $1} END {print s + 0}')
+	echo "SLOW $c server sent ${sent:-0} bytes for a $size-byte file ($zero requests from byte 0)"
+	check "$c never started over from byte 0 ($zero requests from 0)" "$([ "$zero" = "1" ]; echo $?)"
+	check "$c re-sent at most one 8 MiB piece (sent ${sent:-0} for $size)" "$([ "${sent:-0}" -le $((size + 8 * 1048576)) ]; echo $?)"
 	check "$c file on disk is whole" "$([ "$(stat -c %s "$OUT/$c.bin" 2>/dev/null)" = "$size" ]; echo $?)"
 	check "$c no FAILED" "$(! grep -q 'FAILED' "$OUT/$c.log"; echo $?)"
 }

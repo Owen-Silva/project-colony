@@ -71,6 +71,12 @@ const STALL_S := 45.0             # big download: the byte count has not grown f
 const MAX_TRIES := 6              # big download: failed attempts in a row that added no byte before the card says FAILED
 const RETRY_WAIT_S := [2.0, 4.0, 8.0, 15.0, 15.0, 15.0]   # wait before retry n (by failed attempts in a row)
 const DL_CHUNK := 1 << 20         # bytes HTTPRequest may read per frame (its 64 KiB default caps ~3.8 MB/s at 60 fps)
+## Godot's HTTPRequest DELETES its download_file when a request ends before the whole body came (a dropped link, or a
+## stall the watchdog cancels), so bytes only survive in requests that finish. The big file therefore comes in Range
+## pieces of at most SEG_BYTES, each its own finished request: a break costs at most the piece in flight. After a
+## piece that kept nothing the next one is half as big (down to SEG_MIN), so a link that drops every few MB still moves.
+const SEG_BYTES := 8 << 20
+const SEG_MIN := 1 << 20
 ## What a download that gave up on the network says (never a bare error code; lane updater-dl, Addendum C).
 ## Short lines (<= 47 characters with the longest reason) keep the card narrow: a wide one covered the 1080p HUD.
 const GAVE_UP_TEXT := "The download stopped: the connection\nwas too slow or dropped\n(%s).\nRetry goes on where it stopped,\nor get the game from the download page."
@@ -132,6 +138,8 @@ var _have := 0                    # bytes in _tmp_path from earlier attempts (th
 var _part_url := ""               # the url those bytes came from ("" = none)
 var _att_from := 0                # _have when the attempt in flight was sent (0 = it writes _tmp_path from byte 0)
 var _att_body := -1               # its body size once its headers came (-1 = not yet / unknown)
+var _att_len := -1                # the bytes its Range asked for (a body of another size = the server ignored the Range)
+var _seg := SEG_BYTES             # the size of the next piece to ask for
 
 # --- Pure helpers (unit-tested in tests/test_updater.gd) -------------------------------------------------------------
 
@@ -156,9 +164,14 @@ static func stall_verdict(since_send_s: float, since_grow_s: float, got: int) ->
 		return "no_reply" if since_send_s >= FIRST_BYTE_S else ""
 	return "stalled" if since_grow_s >= STALL_S else ""
 
-## The request header that asks for the rest of a file from byte `have`.
-static func range_header(have: int) -> String:
-	return "Range: bytes=%d-" % have
+## The request header that asks for bytes `first`..`last` (inclusive) of a file; `last` < 0 = to the end.
+static func range_header(first: int, last := -1) -> String:
+	return "Range: bytes=%d-%d" % [first, last] if last >= 0 else "Range: bytes=%d-" % first
+
+## The last byte of the next piece: `seg` bytes from `have`, but not past the end when the size `total` is known.
+static func seg_end(have: int, seg: int, total: int) -> int:
+	var to := have + maxi(seg, 1) - 1
+	return mini(to, total - 1) if total > 0 else to
 
 ## A Content-Range response header ("Content-Range: bytes 100-199/200") -> [start, total]; -1 for each part that is
 ## missing or unknown ("*").
@@ -317,7 +330,9 @@ static func parse_release(text: String) -> Dictionary:
 		"html_url": String(d.get("html_url", "")) if d.get("html_url", "") is String else "",
 		"exe_url": "",
 		"sha_url": "",
+		"exe_size": -1,                 # the exe's size in bytes from the JSON (-1 = not given)
 		"assets": {},                   # every asset: name -> browser_download_url
+		"sizes": {},                    # every asset that gives one: name -> size in bytes
 	}
 	var assets = d.get("assets", [])
 	if assets is Array:
@@ -329,9 +344,12 @@ static func parse_release(text: String) -> Dictionary:
 				continue
 			if a.get("name", "") is String and a["name"] != "":
 				out["assets"][a["name"]] = url
+				if json_size(a) > 0:
+					out["sizes"][a["name"]] = json_size(a)
 			match a.get("name", ""):
 				EXE_ASSET:
 					out["exe_url"] = url
+					out["exe_size"] = json_size(a)
 				SHA_ASSET:
 					out["sha_url"] = url
 	return out
@@ -362,7 +380,9 @@ static func parse_dev_release(text: String) -> Dictionary:
 		"html_url": String(d.get("html_url", "")) if d.get("html_url", "") is String else "",
 		"exe_url": "",
 		"sha_url": "",
+		"exe_size": -1,
 		"assets": {},
+		"sizes": {},
 	}
 	var assets = d.get("assets", [])
 	if assets is Array:
@@ -372,12 +392,30 @@ static func parse_dev_release(text: String) -> Dictionary:
 			var url: String = a["browser_download_url"]
 			if a.get("name", "") is String and a["name"] != "":
 				out["assets"][a["name"]] = url
+				if json_size(a) > 0:
+					out["sizes"][a["name"]] = json_size(a)
 			match a.get("name", ""):
 				DEV_EXE_ASSET:
 					out["exe_url"] = url
+					out["exe_size"] = json_size(a)
 				DEV_SHA_ASSET:
 					out["sha_url"] = url
 	return out
+
+## An asset's "size" from release JSON (a number > 0), else -1.
+static func json_size(a: Dictionary) -> int:
+	var v = a.get("size", -1)
+	return int(v) if (v is float or v is int) and v > 0 else -1
+
+## The size of this system's download from parse_release / parse_dev_release (-1 = not given).
+static func asset_size(rel: Dictionary, plat: String) -> int:
+	if plat == "windows":
+		return int(rel.get("exe_size", -1))
+	var names := asset_names(plat)
+	var sizes = rel.get("sizes", {})
+	if names.is_empty() or not (sizes is Dictionary):
+		return -1
+	return int(sizes.get(names[0], -1))
 
 ## The first "<x.y.z>-dev.<hex sha>" in a text ("" when none), e.g. "build 0.1.10-dev.c2755ac (2026-12-10)".
 static func dev_version_in(text: String) -> String:
@@ -761,7 +799,8 @@ func start_update() -> void:
 	if latest.is_empty() or state == State.DOWNLOADING or state == State.INSTALLING:
 		return
 	error_text = ""
-	var urls := asset_urls(latest, "windows" if platform == "" and _dl_only != "" else platform)
+	var plat := "windows" if platform == "" and _dl_only != "" else platform
+	var urls := asset_urls(latest, plat)
 	if urls[0] == "" or urls[1] == "":
 		_fail("This release has no installer file")
 		return
@@ -769,7 +808,8 @@ func start_update() -> void:
 		_fail("Updating needs the exported game")
 		return
 	if urls[0] != _part_url:
-		total_bytes = -1                # another file: nothing to resume
+		total_bytes = asset_size(latest, plat)   # another file: nothing to resume (-1 until a piece tells)
+	_seg = SEG_BYTES
 	if _dl_only != "":
 		_tmp_path = _dl_only
 		_dl_t0 = Time.get_ticks_msec()
@@ -828,10 +868,11 @@ func _start_bin() -> void:
 	_http_exe.download_file = target
 	_att_from = _have
 	_att_body = -1
+	var to := seg_end(_have, _seg, total_bytes)
+	_att_len = to - _have + 1
 	_watch_reset()
-	var extra := PackedStringArray()
+	var extra := PackedStringArray([range_header(_have, to)])
 	if _have > 0:
-		extra.append(range_header(_have))
 		print("UPDATER: resuming at %d of %d bytes" % [_have, total_bytes])
 	if _send(_http_exe, _bin_url, false, "", extra) != OK:
 		_att_active = false
@@ -850,6 +891,10 @@ func _bank(code: int, cr_start: int) -> bool:
 		return false
 	if _att_from == 0:
 		_have = file_len(_tmp_path)
+		if code == 206 and cr_start > 0:
+			print("UPDATER: dropped a piece that started at byte %d, not 0" % cr_start)
+			DirAccess.remove_absolute(_tmp_path)
+			_have = 0
 		return _have > 0
 	var seg := seg_path(_tmp_path)
 	var n := file_len(seg)
@@ -889,8 +934,8 @@ func _watch() -> void:
 	var body := _http_exe.get_body_size()
 	if body > 0:
 		_att_body = body
-		if _att_from == 0:
-			total_bytes = body
+		if _att_from == 0 and body != _att_len:
+			total_bytes = body          # not the piece asked for: the whole file (a 200, or a file smaller than a piece)
 	var replacing := _att_from > 0 and resume_action(_att_from, total_bytes, 0, -1, _att_body) == "replace"
 	downloaded_bytes = got if replacing else _att_from + got
 	progress = clampf(float(downloaded_bytes) / float(total_bytes), 0.0, 1.0) if total_bytes > 0 else -1.0
@@ -920,6 +965,8 @@ func _speed_sample() -> void:
 ## A failed attempt: wait and try `step` again, or FAILED after MAX_TRIES attempts in a row that added nothing.
 func _retry_later(step: String, reason: String, moved: bool) -> void:
 	tries = 0 if moved else tries + 1
+	if step == "bin" and not moved:
+		_seg = maxi(SEG_MIN, _seg >> 1)   # the piece broke before it was whole: ask for less next time
 	if tries >= MAX_TRIES:
 		_fail(GAVE_UP_TEXT % reason, true)
 		return
@@ -951,13 +998,20 @@ func _on_exe_done(result: int, code: int, headers: PackedStringArray, _body: Pac
 		var moved := _bank(code, cr[0])
 		if code == 200 and _att_body > 0:
 			total_bytes = _att_body
-		if total_bytes <= 0:
-			total_bytes = _have             # no length told: a finished 200 body is the whole file
+		if total_bytes <= 0 and (code == 200 or _att_body < _att_len):
+			total_bytes = _have             # no length told: a finished 200 body, or a short last piece, ends the file
 		if _have == total_bytes:
 			_finish_bin()
+		elif moved and code == 206:
+			tries = 0
+			_start_bin()                    # that piece is in: ask for the next
 		else:
 			print("UPDATER: download ended at %d of %d bytes (http %d)" % [_have, total_bytes, code])
 			_retry_later("bin", "the download ended early", moved)
+		return
+	if result == HTTPRequest.RESULT_SUCCESS and code == 416 and _have > 0 and cr[1] == _have:
+		total_bytes = _have                 # asked past the end of a file of unknown size: it is all here
+		_finish_bin()
 		return
 	if result == HTTPRequest.RESULT_SUCCESS and code == 416:
 		print("UPDATER: the server refused to resume at %d bytes (http 416); starting over" % _have)

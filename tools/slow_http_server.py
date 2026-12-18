@@ -2,12 +2,14 @@
 """A throttled HTTP file server for the updater's slow-link gate (tools/cloud_updater_slow.sh; lane updater-dl).
 
 Serves files under --dir at no more than --rate bytes per second per response (a slow home link), answers
-"Range: bytes=N-" with 206 + Content-Range (or 416 past the end), and can break one download on purpose:
+"Range: bytes=N-" and "bytes=N-M" with 206 + Content-Range (or 416 past the end), and can break one download on
+purpose:
   --drop-at N   the first response that would send byte N closes the connection right there (a dropped link);
   --stall-at N  the first response that would send byte N stops sending there and holds the connection open,
                 silent, for --stall-s seconds before closing it (a stalled link: the client's watchdog must act).
 Both apply once per server run, to the file named by --break-file (default: every file over 1 MB).
-Every response is logged to stderr: "GET <path> range=<start>- -> <code> sent=<bytes> <what> <seconds> s".
+Every response is logged to stderr: "GET <path> range=<start>-<end> -> <code> sent=<bytes> <what> <seconds> s"
+(<end> = the last byte the response covers).
 """
 import argparse
 import os
@@ -45,11 +47,14 @@ class Handler(BaseHTTPRequestHandler):
             log("GET /%s -> 404" % rel)
             return
         size = os.path.getsize(path)
-        start = 0
+        start, end = 0, size - 1
         rng = self.headers.get("Range", "")
-        if rng.startswith("bytes=") and rng.endswith("-") and rng[6:-1].isdigit():
-            start = int(rng[6:-1])
-            if start >= size:
+        part = rng[6:].split("-") if rng.startswith("bytes=") else []
+        if len(part) == 2 and part[0].isdigit() and (part[1] == "" or part[1].isdigit()):
+            start = int(part[0])
+            if part[1] != "":
+                end = min(int(part[1]), size - 1)
+            if start >= size or end < start:
                 self.send_response(416)
                 self.send_header("Content-Range", "bytes */%d" % size)
                 self.send_header("Content-Length", "0")
@@ -57,18 +62,19 @@ class Handler(BaseHTTPRequestHandler):
                 log("GET /%s range=%d- -> 416" % (rel, start))
                 return
             self.send_response(206)
-            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, size - 1, size))
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         else:
+            rng = ""
             self.send_response(200)
-        self.send_header("Content-Length", str(size - start))
+        self.send_header("Content-Length", str(end + 1 - start))
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Accept-Ranges", "bytes")
         self.end_headers()
         breakable = (os.path.basename(path) == ARGS.break_file) if ARGS.break_file else size > (1 << 20)
-        stop, what = size, "full"
+        stop, what = end + 1, "full"
         with LOCK:
             for kind, at in (("drop", ARGS.drop_at), ("stall", ARGS.stall_at)):
-                if breakable and at > 0 and not USED[kind] and start < at < size:
+                if breakable and at > 0 and not USED[kind] and start < at <= end:
                     USED[kind] = True
                     stop, what = at, kind
                     break
@@ -99,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             self.close_connection = True
-        log("GET /%s range=%d- -> %d sent=%d %s %.1f s" % (rel, start, 206 if rng else 200, sent, what, time.time() - t0))
+        log("GET /%s range=%d-%d -> %d sent=%d %s %.1f s" % (rel, start, end, 206 if rng else 200, sent, what, time.time() - t0))
 
 
 def main():

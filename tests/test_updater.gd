@@ -346,8 +346,74 @@ func test_updater_plain_reasons(t) -> void:
 	t.check(gave.begins_with("The download stopped: the connection\nwas too slow or dropped") and gave.contains("download page")
 		and not gave.contains("network error"), "gave-up text: " + gave.replace("\n", " | "))
 
+## The release JSON's asset sizes reach the card (so it shows "of N MB" before the first piece is in).
+func test_updater_asset_sizes(t) -> void:
+	var j := JSON.stringify({"tag_name": "v0.2.5", "assets": [
+		{"name": "ProjectColony.exe", "size": 132360808, "browser_download_url": "https://x/ProjectColony.exe"},
+		{"name": "ProjectColony.exe.sha256", "browser_download_url": "https://x/ProjectColony.exe.sha256"},
+		{"name": "ProjectColony-macos.zip", "size": 90000000, "browser_download_url": "https://x/m.zip"}]})
+	var r: Dictionary = Updater.parse_release(j)
+	t.check(Updater.asset_size(r, "windows") == 132360808, "windows size: %d" % Updater.asset_size(r, "windows"))
+	t.check(Updater.json_size({"size": "12"}) == -1 and Updater.json_size({}) == -1 and Updater.json_size({"size": 0}) == -1,
+		"a size that is not a number > 0 is unknown")
+	var bare: Dictionary = Updater.parse_release(JSON.stringify({"tag_name": "v0.3.0", "assets": "x"}))
+	t.check(Updater.asset_size(bare, "windows") == -1 and Updater.asset_size(bare, "macos") == -1, "no sizes: -1")
+
+## The piece loop as Godot really behaves: a request that breaks mid-body leaves NO file (HTTPRequest deletes its
+## download_file), so only whole pieces count. Before this, a drop or a stall threw away everything (lane updater-dl:
+## the cloud run 50236339849 re-sent both broken files from byte 0).
+func scene_test_updater_pieces_survive_a_drop(t) -> void:
+	var u = Updater.new()
+	t.root.add_child(u)                  # from source: inactive, no network of its own
+	u._http_exe = u._new_http(true)
+	u._http_sha = u._new_http()
+	var h: HTTPRequest = u._http_exe
+	var dir := "user://test_updater_pieces"
+	DirAccess.make_dir_recursive_absolute(dir)
+	u._tmp_path = dir + "/ProjectColony.exe.download.tmp"
+	u._bin_url = "http://127.0.0.1:9/ProjectColony.exe"    # never answers; every reply below is handed in by hand
+	u._part_url = ""
+	u.total_bytes = -1
+	u._seg = 8
+	u.state = Updater.State.DOWNLOADING
+	u._start_bin()
+	t.check(u._tls_req[h]["extra"] == PackedStringArray(["Range: bytes=0-7"]), "first piece asked: %s" % [u._tls_req[h]["extra"]])
+	h.cancel_request()
+	var f := FileAccess.open(u._tmp_path, FileAccess.WRITE)
+	f.store_buffer("01234567".to_utf8_buffer())
+	f.close()
+	u._att_body = 8
+	u._on_exe_done(HTTPRequest.RESULT_SUCCESS, 206, PackedStringArray(["Content-Range: bytes 0-7/20"]), PackedByteArray())
+	t.check(u._have == 8 and u.total_bytes == 20 and u.tries == 0 and u.retry_in < 0.0, "piece 1 kept, size from Content-Range")
+	t.check(u._tls_req[h]["extra"] == PackedStringArray(["Range: bytes=8-15"]), "next piece asked at once: %s" % [u._tls_req[h]["extra"]])
+	h.cancel_request()                   # the link drops mid-piece: Godot deletes the piece file, nothing to append
+	u._on_exe_done(HTTPRequest.RESULT_CONNECTION_ERROR, 206, PackedStringArray(["Content-Range: bytes 8-15/20"]), PackedByteArray())
+	t.check(u._have == 8 and Updater.file_len(u._tmp_path) == 8, "the drop keeps the whole piece before it: %d" % u._have)
+	t.check(u.tries == 1 and u.retry_in > 0.0 and u.state == Updater.State.DOWNLOADING, "a wait, then a retry")
+	t.check(u._seg == Updater.SEG_MIN, "a piece that broke: the next is smaller (%d)" % u._seg)
+	u._retry_now()
+	t.check(u._tls_req[h]["extra"] == PackedStringArray(["Range: bytes=8-19"]), "retry resumes at byte 8: %s" % [u._tls_req[h]["extra"]])
+	h.cancel_request()
+	f = FileAccess.open(Updater.seg_path(u._tmp_path), FileAccess.WRITE)
+	f.store_buffer("89abcdefghij".to_utf8_buffer())
+	f.close()
+	u._att_body = 12
+	t.check(u._bank(206, 8) and u._have == 20, "last piece appended")
+	t.check(FileAccess.get_file_as_string(u._tmp_path) == "0123456789abcdefghij", "the file is whole, in order")
+	t.check(not FileAccess.file_exists(Updater.seg_path(u._tmp_path)), "piece file cleaned up")
+	u._att_active = false
+	h.cancel_request()
+	DirAccess.remove_absolute(u._tmp_path)
+	DirAccess.remove_absolute(dir)
+	t.root.remove_child(u)
+	u.free()
+
 func test_updater_range_resume(t) -> void:
 	t.check(Updater.range_header(0) == "Range: bytes=0-" and Updater.range_header(36000000) == "Range: bytes=36000000-", "Range header")
+	t.check(Updater.range_header(0, 8388607) == "Range: bytes=0-8388607", "Range header for one piece")
+	t.check(Updater.seg_end(0, 8, 20) == 7 and Updater.seg_end(16, 8, 20) == 19 and Updater.seg_end(8, 8, -1) == 15,
+		"piece ends: a whole piece, the short last one, size unknown")
+	t.check(Updater.SEG_BYTES >= Updater.SEG_MIN and Updater.SEG_MIN > 0, "piece sizes")
 	t.check(Updater.content_range(PackedStringArray(["Content-Length: 5", "Content-Range: bytes 100-199/200"])) == [100, 200], "parsed")
 	t.check(Updater.content_range(PackedStringArray(["content-range: bytes 7-9/*"])) == [7, -1], "unknown total")
 	t.check(Updater.content_range(PackedStringArray(["Content-Range: bytes */200"])) == [-1, 200], "416 form")
