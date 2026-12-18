@@ -13,6 +13,9 @@ extends SceneTree
 ##       _town_2x.png (rows day, night, night12), <out>_town_leak_1x.png
 ##   <godot> --headless --path . -s tools/look_lk2b_sheet.gd -- --time
 ##       three full builds (+ the test_art calibration, ratio), recipe ms, per kind draw + outline ms: "LK2BT" lines
+##   <godot> --headless --path . -s tools/look_lk2b_sheet.gd -- --prof
+##       best-of-3 ms per drawing function of buildings.gd / civic_jobs.gd / modern_civ.gd / the four industry kinds,
+##       plus outline, shadow, window band and glass-safe per home: "LK2BP" lines, slowest first
 ## Leak report: one "LK2B leak" line per band with glass-like non-glass pixels (glass() > 0.3) inside the band
 ## (leak07/leak12, as tools/look_lk2_sheet.gd) and inside the band grown by the shader reach (reach07/reach12), the
 ## band's own lit glass count and its top leaking colours; then "LK2B leaks bands=.. leaking07=.. leaking12=..
@@ -45,8 +48,10 @@ func _init() -> void:
 		_strip(String(args["strip"]))
 	elif args.has("time"):
 		_time()
+	elif args.has("prof"):
+		_prof()
 	else:
-		print("LK2B usage: --strip=<dir>/<name> | --stack=<before>,<after>,<out> | --time")
+		print("LK2B usage: --strip=<dir>/<name> | --stack=<before>,<after>,<out> | --time | --prof")
 	quit()
 
 func _strip(out: String) -> void:
@@ -404,3 +409,71 @@ func _time() -> void:
 			if rnd == 1:
 				print("LK2BT %s draw=%.2f outline=%.2f" % [kind, (t1 - t0) / 1000.0, (t2 - t1) / 1000.0])
 		print("LK2BT kinds %s: draw=%.1f outline=%.1f" % ["cold" if rnd == 0 else "warm", tot[0], tot[1]])
+
+## Best-of-3 ms per drawing function (the lane's build budget: where the art build time goes).
+func _prof() -> void:
+	var B = load("res://game/art/recipes/buildings.gd")
+	var CJ = load("res://game/art/recipes/civic_jobs.gd")
+	var MC = load("res://game/art/recipes/modern_civ.gd")
+	var IA = load("res://game/art/recipes/industry.gd")
+	var A = load("res://game/art/art.gd")
+	var seed: int = A.ART_SEED
+	A.build(seed, true)
+	var jobs := []
+	for f in ["_crate", "_storage", "_campfire", "_woodcutter", "_quarry", "_forager", "_farm", "_sawmill", "_warehouse",
+			"_ranch", "_mill", "_bakery", "_weaver", "_mason", "_site1", "_site2", "_site3", "_flame_frames"]:
+		jobs.append(["B." + f, B, f, [seed]])
+	jobs.append(["B._mill_sail_frames", B, "_mill_sail_frames", []])
+	for kind: String in B.HOME_KINDS:
+		for stage in 2:
+			for v in B.HOME_VARIANTS:
+				jobs.append(["B.home %s.%d~%d" % [kind, stage, v], B, "draw_home", [kind, stage, v, seed]])
+	for f in ["_school", "_university", "_clinic", "_school0", "_clinic0", "_university0"]:
+		jobs.append(["CJ." + f, CJ, f, [seed]])
+	for f in ["_shelter", "_house", "_stone_house", "_school", "_university", "_clinic"]:
+		jobs.append(["MC." + f, MC, f, [seed]])
+	jobs.append(["IA._research_hut", IA, "_research_hut", [seed]])
+	jobs.append(["IA._mine", IA, "_mine", [seed]])
+	for k in ["powder_mill", "arsenal"]:
+		jobs.append(["IA." + k, IA, "_workshop", [k, seed]])
+	var best := {}
+	var post := {}
+	for rnd in 3:
+		B._tones.clear()
+		for j: Array in jobs:
+			var t0 := Time.get_ticks_usec()
+			var res = (j[1] as Script).callv(j[2], j[3])
+			var ms := (Time.get_ticks_usec() - t0) / 1000.0
+			best[j[0]] = minf(best.get(j[0], 1e9), ms)
+			var im: Image = null
+			if res is Image:
+				im = res
+			elif res is Array and res.size() > 0 and res[0] is Image:
+				im = res[0]
+			if im == null or im.get_width() < 8:
+				continue
+			var o := Vector2i(im.get_width() / 2, im.get_height() - 2)
+			var t1 := Time.get_ticks_usec()
+			B._outline(im, P.INK)
+			var t2 := Time.get_ticks_usec()
+			B._shadow(im, o, 30)
+			var t3 := Time.get_ticks_usec()
+			var band: Rect2i = B._window_band(im, o)
+			var t4 := Time.get_ticks_usec()
+			B._glass_safe(im, o, band)
+			var t5 := Time.get_ticks_usec()
+			var pr: Array = post.get(j[0], [1e9, 1e9, 1e9, 1e9])
+			pr = [minf(pr[0], (t2 - t1) / 1000.0), minf(pr[1], (t3 - t2) / 1000.0), minf(pr[2], (t4 - t3) / 1000.0),
+				minf(pr[3], (t5 - t4) / 1000.0)]
+			post[j[0]] = pr
+	var keys: Array = best.keys()
+	keys.sort_custom(func(a, b): return best[a] > best[b])
+	var tot := 0.0
+	var tp := [0.0, 0.0, 0.0, 0.0]
+	for k: String in keys:
+		tot += best[k]
+		var pr: Array = post.get(k, [0.0, 0.0, 0.0, 0.0])
+		for i in 4:
+			tp[i] += pr[i]
+		print("LK2BP %-26s draw=%.2f outline=%.2f shadow=%.2f band=%.2f gsafe=%.2f" % [k, best[k], pr[0], pr[1], pr[2], pr[3]])
+	print("LK2BP total draw=%.1f outline=%.1f shadow=%.1f band=%.1f gsafe=%.1f" % [tot, tp[0], tp[1], tp[2], tp[3]])

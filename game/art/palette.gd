@@ -112,7 +112,7 @@ const DAUB_GS := [Color("#6e5236"), Color("#a5814f"), Color("#cfac74"), Color("#
 const CLOTH_CREAM_GS := [Color("#7a6656"), Color("#bb9d7a"), Color("#dcd5bc"), Color("#fbf1d8")]
 const BRASS_GS := [Color("#5e3424"), Color("#a16530"), Color("#de9c2a"), Color("#ffd86b"), Color("#f7f5d1")]
 const SAND_GS := [Color("#9c6b4a"), Color("#c99a62"), Color("#e6c587"), Color("#fcdf9a")]
-const WHEAT_GS := [Color("#6e4a26"), Color("#b27e21"), Color("#e2b324"), Color("#f8e08a")]
+const WHEAT_GS := [Color("#6e4a26"), Color("#b27e21"), Color("#deb95c"), Color("#f8e08a")]
 const PARCHMENT_GS := [Color("#a98a62"), Color("#d3b885"), Color("#f8d59c"), Color("#faf0d2")]
 
 ## Ramp tone by fractional index (0 = darkest). Clamped.
