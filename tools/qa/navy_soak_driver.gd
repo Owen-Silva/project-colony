@@ -35,6 +35,7 @@ const SHIP_CLS := ["patrol_boat", "landing_craft", "destroyer"]
 const PLANE_CLS := ["fighter", "bomber", "air_transport", "scout_plane"]
 const WANT := {"dock": 2, "harbour": 1, "airport": 2}
 const TRIES := {"dock": 4, "harbour": 2, "airport": 4}   # placement scans per kind (each is up to ~2k checks)
+const NAVY_TECH := ["boatbuilding", "seafaring", "aviation", "naval_yards", "shipbuilding_heavy", "radar_aa"]
 const SEND_GAP := 1.5          # seconds between two queued navy commands (a refusal event is pinned on the last one)
 const FLEET_DELAY := 100.0     # navy_at + this: the admin's army_spawn fleet (after the recruit tries)
 
@@ -165,6 +166,8 @@ func _admin(s, now: float) -> void:
 			cheats_for[pid] = true
 			s.enqueue(Commands.cheat(s.tick, "sandbox", ["on"], pid))
 			s.enqueue(Commands.cheat(s.tick, "instant", ["on"], pid))
+			for id in NAVY_TECH:   # the sandbox's unlock_all skips TRANSPORT_NODES / NAVY_NODES (Finding: sandbox locks docks)
+				s.enqueue(Commands.cheat(s.tick, "unlock_tech", [id], pid))
 			_say("ev role=%s t=%.1f sandbox + instant on for pid %d" % [role, now, pid])
 		if now >= navy_at + FLEET_DELAY and not fleet_for.has(pid):
 			var ports := _ports(s, pid)

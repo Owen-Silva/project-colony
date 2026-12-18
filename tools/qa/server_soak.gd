@@ -300,9 +300,10 @@ func _admin(s, now: float) -> void:
 		for pid in s.players.size():
 			if bool(s.players[pid].present):
 				s.enqueue(Commands.cheat(s.tick, "unlock_tech", ["boatbuilding"], pid))
+				s.enqueue(Commands.cheat(s.tick, "unlock_tech", ["logistics"], pid))   # navy-n12: outposts need Logistics now (tool drift)
 				s.enqueue(Commands.cheat(s.tick, "give", ["logs", 200], pid))
 				s.enqueue(Commands.cheat(s.tick, "give", ["stone", 100], pid))
-		_ev("boatbuilding + goods for every online colony")
+		_ev("boatbuilding + logistics + goods for every online colony")
 	if stops_sent < stop_at.size() and now >= float(stop_at[stops_sent]):
 		stops_sent += 1
 		var why: String = ses.stop_server()

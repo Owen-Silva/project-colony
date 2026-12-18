@@ -63,6 +63,8 @@ func _score(sd: int) -> Dictionary:
 	for pid in 2:
 		var c = s.players[pid].colony
 		c.tech.unlock_all(true)
+		for id in ["boatbuilding", "seafaring", "aviation", "naval_yards", "shipbuilding_heavy", "radar_aa"]:
+			c.tech.unlock(id)   # unlock_all skips the transport / navy nodes (the driver sends the same unlock_tech cheats)
 		var docks := _spots(s, pid, "dock", 4)
 		var airs := _spots(s, pid, "airport", 2)
 		var comps := {}
