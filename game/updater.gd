@@ -72,7 +72,8 @@ const MAX_TRIES := 6              # big download: failed attempts in a row that 
 const RETRY_WAIT_S := [2.0, 4.0, 8.0, 15.0, 15.0, 15.0]   # wait before retry n (by failed attempts in a row)
 const DL_CHUNK := 1 << 20         # bytes HTTPRequest may read per frame (its 64 KiB default caps ~3.8 MB/s at 60 fps)
 ## What a download that gave up on the network says (never a bare error code; lane updater-dl, Addendum C).
-const GAVE_UP_TEXT := "The download stopped: the connection was too slow or dropped\n(%s).\nRetry goes on where it stopped, or get the game from the download page."
+## Short lines (<= 47 characters with the longest reason) keep the card narrow: a wide one covered the 1080p HUD.
+const GAVE_UP_TEXT := "The download stopped: the connection\nwas too slow or dropped\n(%s).\nRetry goes on where it stopped,\nor get the game from the download page."
 
 enum State { IDLE, AVAILABLE, DOWNLOADING, INSTALLING, FAILED }
 
@@ -804,7 +805,7 @@ func _on_sha_done(result: int, code: int, _h: PackedStringArray, body: PackedByt
 		if retryable(result, code):
 			_retry_later("sha", plain_reason(result, code), false)
 		else:
-			_fail("The download failed: " + plain_reason(result, code))
+			_fail("The download failed:\n" + plain_reason(result, code))
 		return
 	_expected_sha = parse_sha256_text(body.get_string_from_utf8())
 	if _expected_sha == "":
@@ -969,7 +970,7 @@ func _on_exe_done(result: int, code: int, headers: PackedStringArray, _body: Pac
 	if retryable(result, code):
 		_retry_later("bin", plain_reason(result, code), _bank(code, cr[0]))
 	else:
-		_fail("The download failed: " + plain_reason(result, code))
+		_fail("The download failed:\n" + plain_reason(result, code))
 
 ## Every byte is in _tmp_path: verify the sha256, then install.
 func _finish_bin() -> void:

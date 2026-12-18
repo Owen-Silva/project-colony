@@ -183,7 +183,7 @@ func scene_test_updater_ui_states(t) -> void:
 	u.state = Updater.State.FAILED
 	u.error_text = Updater.GAVE_UP_TEXT % Updater.plain_reason(-1, 0, "stalled")
 	u.changed.emit()
-	t.check(ui._label.text.begins_with("The download stopped: the connection was too slow or dropped")
+	t.check(ui._label.text.begins_with("The download stopped: the connection\nwas too slow or dropped")
 		and ui._label.text.contains("download page") and not ui._label.text.contains("Update failed: The")
 		and ui._btn_retry.visible and ui._btn_page.visible, "gave up: plain words + both buttons: %s" % ui._label.text)
 	t.check(view.encloses(ui.panel.get_global_rect()), "failed card inside the view: %s" % ui.panel.get_global_rect())
@@ -343,7 +343,7 @@ func test_updater_plain_reasons(t) -> void:
 		"watchdog verdicts")
 	t.check(Updater.plain_reason(HTTPRequest.RESULT_SUCCESS, 404).contains("http 404"), "404 keeps its http code")
 	var gave := Updater.GAVE_UP_TEXT % Updater.plain_reason(HTTPRequest.RESULT_TIMEOUT, 0)
-	t.check(gave.begins_with("The download stopped: the connection was too slow or dropped") and gave.contains("download page")
+	t.check(gave.begins_with("The download stopped: the connection\nwas too slow or dropped") and gave.contains("download page")
 		and not gave.contains("network error"), "gave-up text: " + gave.replace("\n", " | "))
 
 func test_updater_range_resume(t) -> void:
@@ -388,6 +388,17 @@ func test_updater_card_texts(t) -> void:
 	t.check(d.contains("the connection dropped") and d.contains("Trying again in 8 s") and d.contains("keeps the 3.0 MB"), "waiting: " + d)
 	d = UpdaterUI.download_text("v0.2.5", 0.3, 3145728, 10485760, 0.0, "the connection dropped", -1.0)
 	t.check(d.contains("reconnecting"), "reconnecting: " + d)
-	t.check(UpdaterUI.failed_text("The download failed: the file is not on the server (http 404)", 0).ends_with(
+	t.check(UpdaterUI.failed_text("The download failed:\nthe file is not on the server (http 404)", 0).ends_with(
 		"Retry, or get the game from the download page."), "hard failure: no 'Update failed: The'")
 	t.check(UpdaterUI.failed_text("Could not unpack the download", 5242880).contains("Retry goes on from 5.0 MB"), "keeps bytes")
+	# A narrow card: every failed line fits 40 characters (the 1080p HUD shot had a 70-character line covering the health bar).
+	var longest := 0
+	for r in [HTTPRequest.RESULT_SUCCESS, HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR,
+			HTTPRequest.RESULT_TIMEOUT, HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR, HTTPRequest.RESULT_CONNECTION_ERROR]:
+		for txt in [Updater.GAVE_UP_TEXT % Updater.plain_reason(r, 503), UpdaterUI.failed_text("The download failed:\n" + Updater.plain_reason(r, 503), 5242880)]:
+			for line in String(txt).split("\n"):
+				longest = maxi(longest, line.length())
+	for v in ["stalled", "no_reply"]:
+		for line in String(Updater.GAVE_UP_TEXT % Updater.plain_reason(-1, 0, v)).split("\n"):
+			longest = maxi(longest, line.length())
+	t.check(longest <= 47, "failed card lines <= 47 characters (longest %d)" % longest)

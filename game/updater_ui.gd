@@ -128,7 +128,7 @@ static func failed_text(err: String, keep: int) -> String:
 	if err.contains("download page"):
 		return t
 	if keep > 0:
-		return t + "\nRetry goes on from %s MB, or get the game from the download page." % _mb(keep)
+		return t + "\nRetry goes on from %s MB,\nor get the game from the download page." % _mb(keep)
 	return t + "\nRetry, or get the game from the download page."
 
 func _layout() -> void:
