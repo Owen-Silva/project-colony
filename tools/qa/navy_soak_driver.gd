@@ -365,7 +365,7 @@ func _freight(s, me: int, ports: Dictionary, now: float) -> void:
 static func _squads(s, me: int) -> Dictionary:
 	var a = s.army
 	var fac := AD.player_faction(me)
-	var out := {"ship": [], "plane": [], "land": []}
+	var out := {"ship": [], "plane": [], "land": [], "kid": {}}
 	var seen_sq := {}
 	for u in a.n:
 		var st: int = a.state[u]
@@ -378,12 +378,19 @@ static func _squads(s, me: int) -> Dictionary:
 		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
 		var m: int = a.mover[u]
 		if m == AD.Mover.SHIP:
-			out.ship.append([sq, String(AD.UNITS[a.kind[u]].id) == "landing_craft", t])
+			var kid := String(AD.UNITS[a.kind[u]].id)
+			out.ship.append([sq, kid == "landing_craft", t])     # _nearest reads the LAST element as the tile
+			out.kid[sq] = kid
 		elif m == AD.Mover.FLY:
 			out.plane.append([sq, t])
 		else:
 			out.land.append([sq, t])
 	return out
+
+## planes_shot_down was 0 in smoke0-5: no plane ever died. Only F_AA rows hit a plane; the only F_AA row of p0 near
+## p1's planes is p0's front destroyer, and p0's ship rounds sailed it home (~750 tiles) right after the front spawn.
+## Now p0's front destroyer holds at the front, and p1's patrol / strike planes go for an enemy F_AA unit first.
+const FRONT_HOLD_R := 80
 
 func _ship_orders(s, me: int, ports: Dictionary) -> void:
 	var docks: Array = ports[DT.P_DOCK] + ports[DT.P_HARBOUR]
@@ -397,6 +404,9 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 		var at: Vector2i = it[2]
 		if lc:
 			_lc_round(s, me, sq, at, sqs, docks)
+			continue
+		if me == 0 and String(sqs.kid.get(sq, "")) == "destroyer" and Defs.tile_dist(at, s.players[1].colony.home) < FRONT_HOLD_R:
+			_once("aahold%d" % sq, "ev role=%s front destroyer squad %d holds at %s as AA cover (no ship orders)" % [role, sq, str(at)])
 			continue
 		var phase := (ship_step + sq) % 2
 		if phase == 1:
@@ -530,6 +540,7 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		return
 	var sqs := {}                # sq -> [tile, min fuel, armed]
 	var foes: Array = []         # enemy (other player's) unit tiles
+	var aa_foes: Array = []      # enemy F_AA units on the ground / water (the front destroyer): fly over them first
 	for u in a.n:
 		if a.state[u] == AD.St.FREE or a.state[u] == AD.St.DOWNED:
 			continue
@@ -537,6 +548,8 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		if a.faction[u] != mf:
 			if a.faction[u] == AD.player_faction(1 - me):
 				foes.append(t)
+				if (a.flags[u] & AD.F_AA) != 0 and (a.flags[u] & AD.F_AIRBORNE) == 0:
+					aa_foes.append(t)
 			continue
 		if a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
 			continue
@@ -571,11 +584,17 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		var tgt := Vector2i(-1, -1)
 		if op == "strike" or op == "patrol":
 			var bd := r + 1
-			for f in foes:
+			for f in aa_foes:
 				var d := Vessel.leg_len(here, f)
 				if d < bd:
 					bd = d
 					tgt = f
+			if tgt.x < 0:
+				for f in foes:
+					var d := Vessel.leg_len(here, f)
+					if d < bd:
+						bd = d
+						tgt = f
 		if tgt.x < 0:
 			var ang := float(air_step * 3 + sq) * 1.1
 			var rr := mini(r, 40)
