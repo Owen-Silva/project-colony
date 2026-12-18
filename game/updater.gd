@@ -17,6 +17,15 @@ extends Node
 ## it is right now). A handshake failure retries once with the bundled Mozilla roots (CA_BUNDLE): a fresh Windows PC
 ## fills its root store lazily, so it can lack GitHub's roots (v0.1.4 on a new laptop: "TLS handshake error: -9984").
 ## Whichever store worked is tried first for the rest of the session. Verification is never turned off.
+## Timeouts (lane updater-dl): the API check and the .sha256 keep a total cap (SMALL_TIMEOUT_S). The big download (exe,
+## macOS zip, dev exe) has NO total cap: HTTPRequest.timeout ends the WHOLE request, so v0.2.0-v0.2.4's 60 s cap failed
+## every connection under ~2.2 MB/s on the 131 MB exe ("network error 13", forever). Instead a stall watchdog cancels it
+## when no body byte arrives within FIRST_BYTE_S of sending, or the byte count stops growing for STALL_S, and a network
+## failure or stall retries by itself (RETRY_WAIT_S) until MAX_TRIES attempts in a row added nothing; then FAILED.
+## Resume: a retry keeps the bytes it has and asks for the rest ("Range: bytes=<have>-") into a segment file
+## (<tmp>.part, HTTPRequest truncates its download_file), appended on a 206 from <have>; a 200 (Range ignored) replaces
+## the file when it got further. The sha256 is checked on the finished file, so a bad resume can never install (a
+## mismatch deletes it: the next try starts from 0). A manual Retry resumes too (same file url, same session).
 ## macOS: download ProjectColony-macos.zip + .sha256 into a hidden "<dir>/.<App name>.update" folder next to the app,
 ## verify, unpack it there with ditto, save the world, rename the running "<App name>.app" to "<App name>.old.app", move
 ## the new bundle into its place, start it with `open -n` and quit; the next start deletes the .old.app. A copy that
@@ -27,6 +36,10 @@ extends Node
 ## Test-only args (never a token): --update-url=<releases/latest JSON url> (also enables the updater in a source run),
 ## --update-auto (start the update as soon as a newer version is found), --update-shot=<png> (save a screenshot once
 ## the button shows, then quit), --update-exit-after-check (quit once a check is answered: a clean exit flushes the log).
+## lane updater-dl: --update-shot-state=downloading|failed (take that --update-shot once the card is in that state
+## instead: downloading after 6 s with bytes in, failed after 2 s), --update-download-only=<path> (download and verify
+## into <path>, print "UPDATER: download-only ok <bytes> bytes in <s> s" and quit; no install; works in a source run,
+## which then takes the Windows asset pair: the slow-link gate tools/cloud_updater_slow.sh).
 ##
 ## Dev channel (lane dev-channel, game/dev_build.gd): a dev build (feature tag "dev", the "Windows Dev" preset) never
 ## reads releases/latest. It checks the rolling GitHub prerelease tagged "dev" (DEV_URL; tools/publish_dev.sh keeps it
@@ -52,6 +65,22 @@ const CHECK_INTERVAL_S := 1800.0
 const USER_AGENT := "ProjectColony-Updater"
 const CA_BUNDLE := "res://game/certs/ca-bundle.crt"   # Mozilla roots, see game/certs/README.txt (exported via include_filter)
 const TLS_MODES := ["system", "bundled"]
+const SMALL_TIMEOUT_S := 60.0     # API JSON and .sha256 (a few KB): a total cap only trips on a dead link
+const FIRST_BYTE_S := 30.0        # big download: no body byte this long after the request went out = stalled
+const STALL_S := 45.0             # big download: the byte count has not grown for this long = stalled
+const MAX_TRIES := 6              # big download: failed attempts in a row that added no byte before the card says FAILED
+const CHECK_RETRY_S := [60.0, 120.0, 300.0, 600.0]   # a check that got no answer: try again sooner than CHECK_INTERVAL_S
+const RETRY_WAIT_S := [2.0, 4.0, 8.0, 15.0, 15.0, 15.0]   # wait before retry n (by failed attempts in a row)
+const DL_CHUNK := 1 << 20         # bytes HTTPRequest may read per frame (its 64 KiB default caps ~3.8 MB/s at 60 fps)
+## Godot's HTTPRequest DELETES its download_file when a request ends before the whole body came (a dropped link, or a
+## stall the watchdog cancels), so bytes only survive in requests that finish. The big file therefore comes in Range
+## pieces of at most SEG_BYTES, each its own finished request: a break costs at most the piece in flight. After a
+## piece that kept nothing the next one is half as big (down to SEG_MIN), so a link that drops every few MB still moves.
+const SEG_BYTES := 8 << 20
+const SEG_MIN := 1 << 20
+## What a download that gave up on the network says (never a bare error code; lane updater-dl, Addendum C).
+## Short lines (<= 47 characters with the longest reason) keep the card narrow: a wide one covered the 1080p HUD.
+const GAVE_UP_TEXT := "The download stopped: the connection\nwas too slow or dropped\n(%s).\nRetry goes on where it stopped,\nor get the game from the download page."
 
 enum State { IDLE, AVAILABLE, DOWNLOADING, INSTALLING, FAILED }
 
@@ -67,13 +96,22 @@ var downloaded_bytes := 0
 var error_text := ""
 var platform := ""                # platform_of(OS.get_name()): "windows" / "macos" / "" (no self-update)
 var manual_reason := ""           # macOS: why this copy cannot replace itself ("" = it can); see mac_manual_reason()
+var total_bytes := -1             # size of the file being downloaded (-1 = not known yet)
+var speed_bps := 0.0              # smoothed download speed, bytes per second
+var retry_note := ""              # why the download is retrying ("" = it is not); cleared once bytes flow again
+var retry_in := -1.0              # >= 0: seconds until the next attempt (DOWNLOADING, waiting after a failure)
+var tries := 0                    # failed attempts in a row that added no byte (FAILED at MAX_TRIES)
 
 var _check_url := LATEST_URL
 var _auto := false
 var _exit_after_check := false
 var _shot_path := ""
 var _shot_t := -1.0
+var _shot_state := State.AVAILABLE
+var _dl_only := ""                # --update-download-only path ("" = a normal update)
+var _dl_t0 := 0
 var _check_t := 0.0
+var _check_fails := 0             # checks in a row that got no answer
 var _checking := false
 var _http_check: HTTPRequest
 var _http_sha: HTTPRequest
@@ -89,7 +127,21 @@ var ui: CanvasLayer
 var tls_mode := "system"          # TLS_MODES entry each request tries first: the one that last worked
 var _tls_bundled: TLSOptions      # client options over CA_BUNDLE, loaded on the first handshake failure (null = unusable)
 var _tls_loaded := false
-var _tls_req := {}                # HTTPRequest -> {url, api, tried: [modes tried for its current request]}
+var _tls_req := {}                # HTTPRequest -> {url, api, extra, tried: [modes tried for its current request]}
+var _clock := 0.0                 # seconds of _process time while DOWNLOADING (watchdog and speed clock)
+var _att_active := false          # the big download request is in flight (the watchdog watches it)
+var _att_sent_t := 0.0            # _clock when it was (re)sent
+var _att_grow_t := 0.0            # _clock when its byte count last grew
+var _att_got := 0                 # its body bytes at the last look
+var _retry_step := ""             # "sha" / "bin": what the next attempt sends
+var _spd_t := 0.0                 # speed sample start (_clock, downloaded_bytes)
+var _spd_b := 0
+var _have := 0                    # bytes in _tmp_path from earlier attempts (the resume offset)
+var _part_url := ""               # the url those bytes came from ("" = none)
+var _att_from := 0                # _have when the attempt in flight was sent (0 = it writes _tmp_path from byte 0)
+var _att_body := -1               # its body size once its headers came (-1 = not yet / unknown)
+var _att_len := -1                # the bytes its Range asked for (a body of another size = the server ignored the Range)
+var _seg := SEG_BYTES             # the size of the next piece to ask for
 
 # --- Pure helpers (unit-tested in tests/test_updater.gd) -------------------------------------------------------------
 
@@ -106,6 +158,125 @@ static func tls_retry_mode(result: int, tried: Array, bundle_ok: bool) -> String
 		if not tried.has(m) and (m != "bundled" or bundle_ok):
 			return m
 	return ""
+
+## Big-download watchdog: "" = keep waiting, "no_reply" = no body byte `since_send_s` after sending (FIRST_BYTE_S),
+## "stalled" = `got` > 0 bytes but none new for `since_grow_s` (STALL_S). A slow link that keeps moving never trips it.
+static func stall_verdict(since_send_s: float, since_grow_s: float, got: int) -> String:
+	if got <= 0:
+		return "no_reply" if since_send_s >= FIRST_BYTE_S else ""
+	return "stalled" if since_grow_s >= STALL_S else ""
+
+## The request header that asks for bytes `first`..`last` (inclusive) of a file; `last` < 0 = to the end.
+static func range_header(first: int, last := -1) -> String:
+	return "Range: bytes=%d-%d" % [first, last] if last >= 0 else "Range: bytes=%d-" % first
+
+## The last byte of the next piece: `seg` bytes from `have`, but not past the end when the size `total` is known.
+static func seg_end(have: int, seg: int, total: int) -> int:
+	var to := have + maxi(seg, 1) - 1
+	return mini(to, total - 1) if total > 0 else to
+
+## A Content-Range response header ("Content-Range: bytes 100-199/200") -> [start, total]; -1 for each part that is
+## missing or unknown ("*").
+static func content_range(headers: PackedStringArray) -> Array:
+	for line in headers:
+		var l := String(line).strip_edges()
+		if not l.to_lower().begins_with("content-range:"):
+			continue
+		var v := l.substr(14).strip_edges()
+		if not v.to_lower().begins_with("bytes "):
+			return [-1, -1]
+		v = v.substr(6).strip_edges()
+		var slash := v.find("/")
+		var dash := v.find("-")
+		var start := v.substr(0, dash) if dash > 0 else ""
+		var tot := v.substr(slash + 1) if slash >= 0 else ""
+		return [start.to_int() if start.is_valid_int() else -1, tot.to_int() if tot.is_valid_int() else -1]
+	return [-1, -1]
+
+## What to do with the bytes an attempt sent with range_header(`have`) wrote to the segment file: "append" (the server
+## went on at `have`: a 206 whose Content-Range starts there, or, mid-flight, a body of total - have bytes), "replace"
+## (it ignored the Range and sent the file from byte 0: a 200, or a body of `total` bytes) or "drop" (anything else).
+## `code` 0 = not known (a stalled or dropped attempt: `body_size` decides); `total` / `body_size` -1 = unknown.
+static func resume_action(have: int, total: int, code: int, cr_start: int, body_size: int) -> String:
+	if have <= 0:
+		return "replace"
+	if code == 206:
+		return "append" if cr_start == have else "drop"
+	if code == 200:
+		return "replace"
+	if code != 0:
+		return "drop"
+	if total > 0 and body_size == total - have:
+		return "append"
+	if total > 0 and body_size == total:
+		return "replace"
+	return "drop"
+
+## Append the whole of `src` to the end of `dst` (which must exist). The bytes appended, -1 on any error.
+static func append_file(dst: String, src: String) -> int:
+	var s := FileAccess.open(src, FileAccess.READ)
+	if s == null:
+		return -1
+	var d := FileAccess.open(dst, FileAccess.READ_WRITE)
+	if d == null:
+		return -1
+	d.seek_end()
+	var n := 0
+	while s.get_position() < s.get_length():
+		var b := s.get_buffer(1 << 20)
+		d.store_buffer(b)
+		n += b.size()
+	var bad := d.get_error() != OK
+	d.close()
+	return -1 if bad else n
+
+## Size of a file in bytes (0 when it is missing).
+static func file_len(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f.get_length() if f != null else 0
+
+## Seconds to wait before the next attempt after `fails` failed attempts in a row that added nothing (0 = it moved).
+static func retry_wait_s(fails: int) -> float:
+	return RETRY_WAIT_S[clampi(fails, 0, RETRY_WAIT_S.size() - 1)]
+
+## Seconds until the next check after one that ended with (`result`, `code`), the `fails`-th no-answer in a row. No
+## answer (a timeout, a dropped link) or a server error: 1, 2, 5, then 10 min. Before, every failure waited the full
+## 30 min, so a game whose first check hit a bad moment never saw the update that session. An answer, or a 4xx (a
+## GitHub rate limit is 403/429), keeps the normal interval.
+static func check_wait_s(result: int, code: int, fails: int) -> float:
+	if result == HTTPRequest.RESULT_SUCCESS and code < 500:
+		return CHECK_INTERVAL_S
+	return CHECK_RETRY_S[clampi(fails - 1, 0, CHECK_RETRY_S.size() - 1)]
+
+## Should a request that ended with (`result`, `code`) be tried again by itself? Network trouble and server errors
+## (5xx, 429) yes; a 4xx (asset gone) or a disk error never gets better by retrying.
+static func retryable(result: int, code: int) -> bool:
+	if result == HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN or result == HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR:
+		return false
+	if result != HTTPRequest.RESULT_SUCCESS:
+		return true
+	return code >= 500 or code == 429 or code == 408
+
+## A player-readable reason for a failed request or watchdog verdict (the log keeps the codes).
+static func plain_reason(result: int, code: int, verdict := "") -> String:
+	match verdict:
+		"stalled":
+			return "the download stalled (no data for %d s)" % int(STALL_S)
+		"no_reply":
+			return "the download server did not answer"
+	match result:
+		HTTPRequest.RESULT_SUCCESS:
+			return "the download server had a problem (http %d)" % code if code >= 500 or code == 429 \
+				else "the file is not on the server (http %d)" % code
+		HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE:
+			return "could not reach the download server"
+		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
+			return "a secure connection could not be made"
+		HTTPRequest.RESULT_TIMEOUT:
+			return "the server took too long"
+		HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN, HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR:
+			return "could not write the file (is the disk full?)"
+	return "the connection dropped"
 
 ## Number of PEM certificates in a CA bundle's text.
 static func ca_bundle_count(text: String) -> int:
@@ -170,7 +341,9 @@ static func parse_release(text: String) -> Dictionary:
 		"html_url": String(d.get("html_url", "")) if d.get("html_url", "") is String else "",
 		"exe_url": "",
 		"sha_url": "",
+		"exe_size": -1,                 # the exe's size in bytes from the JSON (-1 = not given)
 		"assets": {},                   # every asset: name -> browser_download_url
+		"sizes": {},                    # every asset that gives one: name -> size in bytes
 	}
 	var assets = d.get("assets", [])
 	if assets is Array:
@@ -182,9 +355,12 @@ static func parse_release(text: String) -> Dictionary:
 				continue
 			if a.get("name", "") is String and a["name"] != "":
 				out["assets"][a["name"]] = url
+				if json_size(a) > 0:
+					out["sizes"][a["name"]] = json_size(a)
 			match a.get("name", ""):
 				EXE_ASSET:
 					out["exe_url"] = url
+					out["exe_size"] = json_size(a)
 				SHA_ASSET:
 					out["sha_url"] = url
 	return out
@@ -215,7 +391,9 @@ static func parse_dev_release(text: String) -> Dictionary:
 		"html_url": String(d.get("html_url", "")) if d.get("html_url", "") is String else "",
 		"exe_url": "",
 		"sha_url": "",
+		"exe_size": -1,
 		"assets": {},
+		"sizes": {},
 	}
 	var assets = d.get("assets", [])
 	if assets is Array:
@@ -225,12 +403,30 @@ static func parse_dev_release(text: String) -> Dictionary:
 			var url: String = a["browser_download_url"]
 			if a.get("name", "") is String and a["name"] != "":
 				out["assets"][a["name"]] = url
+				if json_size(a) > 0:
+					out["sizes"][a["name"]] = json_size(a)
 			match a.get("name", ""):
 				DEV_EXE_ASSET:
 					out["exe_url"] = url
+					out["exe_size"] = json_size(a)
 				DEV_SHA_ASSET:
 					out["sha_url"] = url
 	return out
+
+## An asset's "size" from release JSON (a number > 0), else -1.
+static func json_size(a: Dictionary) -> int:
+	var v = a.get("size", -1)
+	return int(v) if (v is float or v is int) and v > 0 else -1
+
+## The size of this system's download from parse_release / parse_dev_release (-1 = not given).
+static func asset_size(rel: Dictionary, plat: String) -> int:
+	if plat == "windows":
+		return int(rel.get("exe_size", -1))
+	var names := asset_names(plat)
+	var sizes = rel.get("sizes", {})
+	if names.is_empty() or not (sizes is Dictionary):
+		return -1
+	return int(sizes.get(names[0], -1))
 
 ## The first "<x.y.z>-dev.<hex sha>" in a text ("" when none), e.g. "build 0.1.10-dev.c2755ac (2026-12-10)".
 static func dev_version_in(text: String) -> String:
@@ -281,6 +477,10 @@ static func old_exe_path(exe: String) -> String:
 
 static func tmp_exe_path(exe: String) -> String:
 	return exe.get_base_dir().path_join(exe.get_file().get_basename() + ".download.tmp")
+
+## Where a resumed attempt writes (appended to the temp file afterwards).
+static func seg_path(tmp: String) -> String:
+	return tmp + ".part"
 
 ## The args the new exe is started with: ours minus the one-shot --update-auto / --update-shot and --log-file
 ## (the old process still holds that file open while the new one starts).
@@ -404,6 +604,12 @@ func _ready() -> void:
 	_auto = _arg("update-auto") != ""
 	_exit_after_check = _arg("update-exit-after-check") != ""
 	_shot_path = _arg("update-shot")
+	match _arg("update-shot-state"):
+		"downloading":
+			_shot_state = State.DOWNLOADING
+		"failed":
+			_shot_state = State.FAILED
+	_dl_only = _arg("update-download-only")
 	platform = platform_of(OS.get_name())
 	if platform == "macos" and OS.has_feature("template"):
 		_mac_check_writable()
@@ -414,17 +620,20 @@ func _ready() -> void:
 	_http_check.request_completed.connect(_on_check_done)
 	_http_sha = _new_http()
 	_http_sha.request_completed.connect(_on_sha_done)
-	_http_exe = _new_http()
+	_http_exe = _new_http(true)
 	_http_exe.request_completed.connect(_on_exe_done)
 	ui = UpdaterUI.new()
 	ui.updater = self
 	add_child(ui)
 	check_now.call_deferred()
 
-func _new_http() -> HTTPRequest:
+## `big` = the exe/zip download: no total timeout (the stall watchdog in _watch() instead) and a bigger read chunk.
+func _new_http(big := false) -> HTTPRequest:
 	var h := HTTPRequest.new()
 	h.max_redirects = 10
-	h.timeout = 60.0
+	h.timeout = 0.0 if big else SMALL_TIMEOUT_S
+	if big:
+		h.download_chunk_size = DL_CHUNK
 	add_child(h)
 	return h
 
@@ -439,14 +648,19 @@ func _process(delta: float) -> void:
 		_check_t += delta
 		if _check_t >= CHECK_INTERVAL_S:
 			check_now()
-	if state == State.DOWNLOADING and _http_exe.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
-		downloaded_bytes = _http_exe.get_downloaded_bytes()
-		var total := _http_exe.get_body_size()
-		progress = clampf(float(downloaded_bytes) / float(total), 0.0, 1.0) if total > 0 else -1.0
-		changed.emit()
-	if _shot_path != "" and state == State.AVAILABLE and Engine.get_process_frames() > 30:
+	if state == State.DOWNLOADING:
+		_clock += delta
+		if retry_in >= 0.0:
+			retry_in -= delta
+			if retry_in < 0.0:
+				_retry_now()
+			changed.emit()
+		elif _att_active:
+			_watch()
+	if _shot_path != "" and state == _shot_state and Engine.get_process_frames() > 30 \
+			and (state != State.DOWNLOADING or downloaded_bytes > 0):
 		_shot_t = maxf(_shot_t, 0.0) + delta
-		if _shot_t >= 3.0:
+		if _shot_t >= {State.AVAILABLE: 3.0, State.DOWNLOADING: 6.0, State.FAILED: 2.0}.get(state, 3.0):
 			_take_shot()
 
 ## Delete a .old.exe / .download.tmp left by an update. The old process may still be exiting: retry for ~30 s.
@@ -459,6 +673,8 @@ func _cleanup_leftovers() -> void:
 	var tmp := tmp_exe_path(exe)
 	if FileAccess.file_exists(tmp) and state != State.DOWNLOADING:
 		DirAccess.remove_absolute(tmp)
+	if FileAccess.file_exists(seg_path(tmp)) and state != State.DOWNLOADING:
+		DirAccess.remove_absolute(seg_path(tmp))
 	if not FileAccess.file_exists(old):
 		_cleanup_left_s = 0.0
 		return
@@ -484,20 +700,22 @@ func check_now() -> void:
 	if err != OK:
 		print("UPDATER: check not sent (%s)" % error_string(err))
 
-func _headers(api: bool) -> PackedStringArray:
+func _headers(api: bool, extra := PackedStringArray()) -> PackedStringArray:
 	var h := PackedStringArray(["User-Agent: " + USER_AGENT])
 	if api:
 		h.append("Accept: application/vnd.github+json")
+	h.append_array(extra)
 	return h
 
-## Start `url` on `h` with the TLS roots of `mode` ("" = a new request: tls_mode first).
-func _send(h: HTTPRequest, url: String, api: bool, mode := "") -> Error:
+## Start `url` on `h` with the TLS roots of `mode` ("" = a new request: tls_mode first). `extra` headers (a Range) are
+## kept for the TLS retry of the same request.
+func _send(h: HTTPRequest, url: String, api: bool, mode := "", extra := PackedStringArray()) -> Error:
 	if mode == "":
 		mode = tls_mode
-		_tls_req[h] = {"url": url, "api": api, "tried": []}
+		_tls_req[h] = {"url": url, "api": api, "extra": extra, "tried": []}
 	_tls_req[h]["tried"].append(mode)
 	h.set_tls_options(_bundled_tls() if mode == "bundled" else TLSOptions.client())
-	return h.request(url, _headers(api))
+	return h.request(url, _headers(api, _tls_req[h].get("extra", PackedStringArray())))
 
 ## Bundled-roots client options, loaded once; null when the bundle is missing or does not parse.
 func _bundled_tls() -> TLSOptions:
@@ -545,8 +763,12 @@ func _on_check_done(result: int, code: int, _headers_in: PackedStringArray, body
 
 func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		print("UPDATER: check failed (result %d, http %d, %s); retry later" % [result, code, _tls_tried(_http_check)])
+		_check_fails += 1
+		var wait := check_wait_s(result, code, _check_fails)
+		_check_t = CHECK_INTERVAL_S - wait
+		print("UPDATER: check failed (result %d, http %d, %s); retry in %d s" % [result, code, _tls_tried(_http_check), int(wait)])
 		return
+	_check_fails = 0
 	if dev:
 		_handle_dev_check(body)
 		return
@@ -556,6 +778,9 @@ func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 		return
 	if not is_newer(rel["version"], current_version):
 		print("UPDATER: up to date (latest v%s)" % rel["version"])
+		if _dl_only != "":
+			print("UPDATER: download-only: nothing newer to download")
+			get_tree().quit(1)          # a test run fails in seconds instead of sitting until its timeout
 		return
 	if not latest.is_empty() and compare_versions(rel["version"], latest["version"]) < 0:
 		return                       # never step the offer back
@@ -592,15 +817,22 @@ func start_update() -> void:
 	if latest.is_empty() or state == State.DOWNLOADING or state == State.INSTALLING:
 		return
 	error_text = ""
-	var urls := asset_urls(latest, platform)
+	var plat := "windows" if platform == "" and _dl_only != "" else platform
+	var urls := asset_urls(latest, plat)
 	if urls[0] == "" or urls[1] == "":
 		_fail("This release has no installer file")
 		return
-	if not OS.has_feature("template"):
+	if not OS.has_feature("template") and _dl_only == "":
 		_fail("Updating needs the exported game")
 		return
-	if platform == "macos":
-		if not _mac_prepare():
+	if urls[0] != _part_url:
+		total_bytes = asset_size(latest, plat)   # another file: nothing to resume (-1 until a piece tells)
+	_seg = SEG_BYTES
+	if _dl_only != "":
+		_tmp_path = _dl_only
+		_dl_t0 = Time.get_ticks_msec()
+	elif platform == "macos":
+		if not _mac_prepare(urls[0] == _part_url):
 			return
 	else:
 		var exe := OS.get_executable_path()
@@ -610,35 +842,212 @@ func start_update() -> void:
 	state = State.DOWNLOADING
 	progress = 0.0
 	downloaded_bytes = 0
+	speed_bps = 0.0
+	retry_note = ""
+	retry_in = -1.0
+	tries = 0
+	_att_active = false
 	changed.emit()
 	print("UPDATER: downloading v%s" % latest["version"])
-	var err := _send(_http_sha, _sha_url, false)
-	if err != OK:
+	_send_sha()
+
+func _send_sha() -> void:
+	if _send(_http_sha, _sha_url, false) != OK:
 		_fail("Could not start the download")
 
 func _on_sha_done(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 	if state != State.DOWNLOADING or _tls_after(_http_sha, result):
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_fail("Download failed (checksum: %s)" % _net_reason(result, code, _http_sha))
+		print("UPDATER: checksum request failed (%s)" % _net_reason(result, code, _http_sha))
+		if retryable(result, code):
+			_retry_later("sha", plain_reason(result, code), false)
+		else:
+			_fail("The download failed:\n" + plain_reason(result, code))
 		return
 	_expected_sha = parse_sha256_text(body.get_string_from_utf8())
 	if _expected_sha == "":
 		_fail("Download failed (bad checksum file)")
 		return
-	if FileAccess.file_exists(_tmp_path):
-		DirAccess.remove_absolute(_tmp_path)
-	_http_exe.download_file = _tmp_path
-	var err := _send(_http_exe, _bin_url, false)
-	if err != OK:
+	_start_bin()
+
+## (Re)start the big download and its watchdog: from byte 0, or from the bytes already in _tmp_path for this url.
+func _start_bin() -> void:
+	_have = file_len(_tmp_path) if _part_url == _bin_url else 0
+	if total_bytes > 0 and _have == total_bytes:
+		_finish_bin()                   # it stalled after the last byte: all here
+		return
+	if total_bytes > 0 and _have > total_bytes:
+		_have = 0
+	_part_url = _bin_url
+	var target := _tmp_path if _have == 0 else seg_path(_tmp_path)
+	if FileAccess.file_exists(target):
+		DirAccess.remove_absolute(target)
+	_http_exe.download_file = target
+	_att_from = _have
+	_att_body = -1
+	var to := seg_end(_have, _seg, total_bytes)
+	_att_len = to - _have + 1
+	_watch_reset()
+	var extra := PackedStringArray([range_header(_have, to)])
+	if _have > 0:
+		print("UPDATER: resuming at %d of %d bytes" % [_have, total_bytes])
+	if _send(_http_exe, _bin_url, false, "", extra) != OK:
+		_att_active = false
 		_fail("Could not start the download")
 
-func _on_exe_done(result: int, code: int, _h: PackedStringArray, _body: PackedByteArray) -> void:
-	if state != State.DOWNLOADING or _tls_after(_http_exe, result):
+## After an attempt ends (done, failed or stalled): keep what it got. `code` / `cr_start` = its status and
+## Content-Range start (0 / -1 when not known). true = the file got further.
+func _bank(code: int, cr_start: int) -> bool:
+	var before := _have
+	if code != 0 and code != 200 and code != 206:
+		# an error page (a 503's text), not file bytes: keep only what earlier attempts had
+		var bad := _tmp_path if _att_from == 0 else seg_path(_tmp_path)
+		if FileAccess.file_exists(bad):
+			DirAccess.remove_absolute(bad)
+		print("UPDATER: dropped an http %d answer (not part of the file)" % code)
+		return false
+	if _att_from == 0:
+		_have = file_len(_tmp_path)
+		if code == 206 and cr_start > 0:
+			print("UPDATER: dropped a piece that started at byte %d, not 0" % cr_start)
+			DirAccess.remove_absolute(_tmp_path)
+			_have = 0
+		return _have > 0
+	var seg := seg_path(_tmp_path)
+	var n := file_len(seg)
+	var act := resume_action(_att_from, total_bytes, code, cr_start, _att_body)
+	if act == "append" and n > 0:
+		var added := append_file(_tmp_path, seg)
+		if added == n:
+			_have += n
+		else:
+			print("UPDATER: could not append the resumed part (%d of %d bytes); starting over" % [added, n])
+			DirAccess.remove_absolute(_tmp_path)
+			_have = 0
+	elif act == "replace" and n > _have:
+		DirAccess.remove_absolute(_tmp_path)
+		if DirAccess.rename_absolute(seg, _tmp_path) == OK:
+			_have = n
+		else:
+			_have = 0
+	print("UPDATER: kept %d bytes (%s %d bytes from %d, http %d)" % [_have, act, n, _att_from, code])
+	if FileAccess.file_exists(seg):
+		DirAccess.remove_absolute(seg)
+	return _have > before
+
+func _watch_reset() -> void:
+	_att_active = true
+	_att_sent_t = _clock
+	_att_grow_t = _clock
+	_att_got = 0
+
+## Every frame while the big download is in flight: progress, speed, and the stall watchdog.
+func _watch() -> void:
+	var got := _http_exe.get_downloaded_bytes()
+	if got != _att_got:
+		_att_got = got
+		_att_grow_t = _clock
+		retry_note = ""
+	var body := _http_exe.get_body_size()
+	if body > 0:
+		_att_body = body
+		if _att_from == 0 and body != _att_len:
+			total_bytes = body          # not the piece asked for: the whole file (a 200, or a file smaller than a piece)
+	var replacing := _att_from > 0 and resume_action(_att_from, total_bytes, 0, -1, _att_body) == "replace"
+	downloaded_bytes = got if replacing else _att_from + got
+	progress = clampf(float(downloaded_bytes) / float(total_bytes), 0.0, 1.0) if total_bytes > 0 else -1.0
+	_speed_sample()
+	changed.emit()
+	var verdict := stall_verdict(_clock - _att_sent_t, _clock - _att_grow_t, got)
+	if verdict == "":
 		return
-	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_fail("Download failed (%s)" % _net_reason(result, code, _http_exe))
+	print("UPDATER: download %s at %d of %d bytes (%s)" % [verdict, downloaded_bytes, total_bytes, _tls_tried(_http_exe)])
+	_http_exe.cancel_request()          # no request_completed after a cancel; the file is closed
+	_att_active = false
+	_retry_later("bin", plain_reason(-1, 0, verdict), _bank(0, -1))
+
+## Smoothed bytes per second over ~1 s samples of downloaded_bytes (a restart from 0 resets it).
+func _speed_sample() -> void:
+	if downloaded_bytes < _spd_b:
+		_spd_b = downloaded_bytes
+		_spd_t = _clock
+	var dt := _clock - _spd_t
+	if dt < 1.0:
 		return
+	var inst := float(downloaded_bytes - _spd_b) / dt
+	speed_bps = inst if speed_bps <= 0.0 else lerpf(speed_bps, inst, 0.4)
+	_spd_t = _clock
+	_spd_b = downloaded_bytes
+
+## A failed attempt: wait and try `step` again, or FAILED after MAX_TRIES attempts in a row that added nothing.
+func _retry_later(step: String, reason: String, moved: bool) -> void:
+	tries = 0 if moved else tries + 1
+	if step == "bin" and not moved:
+		_seg = maxi(SEG_MIN, _seg >> 1)   # the piece broke before it was whole: ask for less next time
+	if tries >= MAX_TRIES:
+		_fail(GAVE_UP_TEXT % reason, true)
+		return
+	_retry_step = step
+	retry_in = retry_wait_s(tries)
+	retry_note = reason
+	speed_bps = 0.0
+	print("UPDATER: %s; retry in %.0f s (failed attempts in a row: %d of %d)" % [reason, retry_in, tries, MAX_TRIES])
+	changed.emit()
+
+func _retry_now() -> void:
+	retry_in = -1.0
+	if _retry_step == "sha":
+		_send_sha()
+	else:
+		_start_bin()
+
+func _on_exe_done(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if state != State.DOWNLOADING or not _att_active:
+		return
+	if _tls_after(_http_exe, result):
+		_watch_reset()
+		return
+	_att_active = false
+	var cr := content_range(headers)
+	if result == HTTPRequest.RESULT_SUCCESS and (code == 200 or code == 206):
+		if code == 206 and cr[1] > 0:
+			total_bytes = cr[1]
+		var moved := _bank(code, cr[0])
+		if code == 200 and _att_body > 0:
+			total_bytes = _att_body
+		if total_bytes <= 0 and (code == 200 or _att_body < _att_len):
+			total_bytes = _have             # no length told: a finished 200 body, or a short last piece, ends the file
+		if _have == total_bytes:
+			_finish_bin()
+		elif moved and code == 206:
+			tries = 0
+			_start_bin()                    # that piece is in: ask for the next
+		else:
+			print("UPDATER: download ended at %d of %d bytes (http %d)" % [_have, total_bytes, code])
+			_retry_later("bin", "the download ended early", moved)
+		return
+	if result == HTTPRequest.RESULT_SUCCESS and code == 416 and _have > 0 and cr[1] == _have:
+		total_bytes = _have                 # asked past the end of a file of unknown size: it is all here
+		_finish_bin()
+		return
+	if result == HTTPRequest.RESULT_SUCCESS and code == 416:
+		print("UPDATER: the server refused to resume at %d bytes (http 416); starting over" % _have)
+		DirAccess.remove_absolute(_tmp_path)
+		_have = 0
+		_part_url = ""
+		_retry_later("bin", "the server could not resume the download", false)
+		return
+	print("UPDATER: download attempt failed (%s)" % _net_reason(result, code, _http_exe))
+	if retryable(result, code):
+		_retry_later("bin", plain_reason(result, code), _bank(code, cr[0]))
+	else:
+		_fail("The download failed:\n" + plain_reason(result, code))
+
+## Every byte is in _tmp_path: verify the sha256, then install.
+func _finish_bin() -> void:
+	retry_note = ""
+	downloaded_bytes = _have
 	progress = 1.0
 	state = State.INSTALLING
 	changed.emit()
@@ -648,10 +1057,19 @@ func _on_exe_done(result: int, code: int, _h: PackedStringArray, _body: PackedBy
 		_fail("Download was damaged (checksum mismatch)")
 		return
 	print("UPDATER: sha256 ok " + got)
+	if _dl_only != "":
+		print("UPDATER: download-only ok %d bytes in %.1f s" % [file_len(_tmp_path), (Time.get_ticks_msec() - _dl_t0) / 1000.0])
+		get_tree().quit()
+		return
 	if platform == "macos":
 		_install_mac.call_deferred()
 	else:
 		_install.call_deferred()      # let the "Installing" label draw first
+
+## Bytes a Retry would keep (a partial download of the offered file; 0 = it starts over).
+func resume_bytes() -> int:
+	return _have if _part_url != "" and _part_url == asset_urls(latest, "windows" if platform == "" else platform)[0] \
+		and _tmp_path != "" and FileAccess.file_exists(_tmp_path) else 0
 
 func _net_reason(result: int, code: int, h: HTTPRequest) -> String:
 	return "http %d" % code if result == HTTPRequest.RESULT_SUCCESS else "network error %d, %s" % [result, _tls_tried(h)]
@@ -704,8 +1122,9 @@ func _mac_check_writable() -> void:
 		changed.emit()
 
 ## Before a macOS download: re-check (the player may have moved the app since it started), then make an empty stage
-## folder next to the app. false = no download (manual-download mode, or the folder failed).
-func _mac_prepare() -> bool:
+## folder next to the app (kept as is when `resume` and it holds a partial zip). false = no download (manual-download
+## mode, or the folder failed).
+func _mac_prepare(resume := false) -> bool:
 	_mac_check_writable()
 	if manual_reason != "":
 		print("UPDATER: update needs a manual download (%s)" % manual_reason)
@@ -713,6 +1132,9 @@ func _mac_prepare() -> bool:
 			open_download_page()
 		return false
 	var stage := mac_stage_dir(_app_path)
+	_tmp_path = stage.path_join(MAC_ZIP_ASSET)
+	if resume and FileAccess.file_exists(_tmp_path):
+		return true
 	if DirAccess.dir_exists_absolute(stage) and not _remove_tree(stage):
 		_fail("Could not clear the old update folder")
 		return false
@@ -810,17 +1232,29 @@ func save_running_game() -> String:
 	print("UPDATER: saved world before update (%s)" % ("ok" if String(err) == "" else String(err)))
 	return String(err)
 
-func _fail(msg: String) -> void:
-	print("UPDATER: FAILED: " + msg)
+## `keep_partial`: a download that gave up on the network keeps its bytes, so Retry goes on from there.
+func _fail(msg: String, keep_partial := false) -> void:
+	print("UPDATER: FAILED: " + msg.replace("\n", " "))
 	_http_sha.cancel_request()
 	_http_exe.cancel_request()
-	if _tmp_path != "" and FileAccess.file_exists(_tmp_path):
+	_att_active = false
+	retry_in = -1.0
+	retry_note = ""
+	speed_bps = 0.0
+	if _tmp_path != "" and FileAccess.file_exists(seg_path(_tmp_path)):
+		DirAccess.remove_absolute(seg_path(_tmp_path))
+	if not keep_partial:
+		_part_url = ""
+		_have = 0
+	if not keep_partial and _tmp_path != "" and FileAccess.file_exists(_tmp_path):
 		DirAccess.remove_absolute(_tmp_path)
-	if platform == "macos" and _app_path != "" and DirAccess.dir_exists_absolute(mac_stage_dir(_app_path)):
+	if not keep_partial and platform == "macos" and _app_path != "" and DirAccess.dir_exists_absolute(mac_stage_dir(_app_path)):
 		_remove_tree(mac_stage_dir(_app_path))
 	error_text = msg
 	state = State.FAILED
 	changed.emit()
+	if _dl_only != "" and _shot_path == "":
+		get_tree().quit(1)           # the download-only test run has no player to press Retry
 
 func open_download_page() -> void:
 	var url: String = latest.get("html_url", "")

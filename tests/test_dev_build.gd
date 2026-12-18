@@ -86,6 +86,28 @@ func test_dev_build_mp_who_updates(t) -> void:
 	t.check(Session.PROTO == 7, "protocol number: 7 since navy-n5 (the navy commands)")
 	t.check(Session.close_why(4001, older, false, false) == older, "close frame: the new line is shown as is")
 
+## v0.2.5 (lane updater-dl): a joiner from before the slow-link updater fix is told to download once, by a link that
+## survives the 120-character close reason an old client may show instead of the "refuse" message.
+func test_dev_build_mp_download_once(t) -> void:
+	for old in ["0.2.0", "0.2.1", "0.2.3", "0.2.4"]:
+		for host in [DevBuild.UPDATER_FIXED_IN, "0.2.10", "0.10.0", "1.0.0"]:
+			var w := DevBuild.channel_mismatch_text(old, host)
+			t.check(w == "Version mismatch: download %s once from %s (your %s can't update itself)." % [host, DevBuild.DOWNLOAD_PAGE, old],
+				"%s -> %s: %s" % [old, host, w])
+			var cut := w.left(120)
+			t.check(cut.contains(DevBuild.DOWNLOAD_PAGE) and cut.contains("download " + host),
+				"link inside the 120-char close reason (%d chars to its end): %s" % [w.find(DevBuild.DOWNLOAD_PAGE) + DevBuild.DOWNLOAD_PAGE.length(), cut])
+			t.check(DevBuild.joiner_refusal_text(w) == w and DevBuild.joiner_refusal_text(cut) == cut, "joiners show it as is")
+			t.check(Session.close_why(4001, cut, false, false) == cut, "new joiner side: close reason shown as is")
+	t.check(DevBuild.DOWNLOAD_PAGE == "github.com/Owen-Silva/project-colony/releases/latest", "the releases page")
+	t.check(DevBuild.channel_mismatch_text(DevBuild.UPDATER_FIXED_IN, "0.2.6").contains("You need to update the game to 0.2.6"),
+		"a joiner that has the fix updates itself: the normal line")
+	t.check(DevBuild.channel_mismatch_text("0.2.6", "0.2.4").contains("The host needs to update"), "newer joiner: unchanged")
+	t.check(DevBuild.channel_mismatch_text("0.2.4", "0.2.4").ends_with("Update the game first."), "same version: unchanged")
+	t.check(DevBuild.channel_mismatch_text("0.2.3", "0.2.4") == "Version mismatch: you have 0.2.3, the host has 0.2.4. You need to update the game to 0.2.4.",
+		"both before the fix: the v0.2.3 line")
+	t.check(DevBuild.channel_mismatch_text("0.2.4-dev.abc1234", "0.2.5").begins_with("This is a dev build"), "dev joiner: dev words")
+
 func test_dev_build_updater_parse(t) -> void:
 	var r: Dictionary = Updater.parse_dev_release(_dev_json())
 	t.check(r.get("tag") == "dev" and r.get("version") == "0.1.10-dev.abc1234", "dev release: %s" % r.get("version"))

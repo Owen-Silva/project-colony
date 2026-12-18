@@ -82,11 +82,23 @@ static func channel_mismatch_text(theirs: String, ours: String) -> String:
 		return "Dev build mismatch: you have %s, the host has %s. Both players need the same dev build." % [theirs, ours]
 	return release_mismatch_text(theirs, ours)
 
+## The first release whose updater finishes a big download on a slow link (lane updater-dl: before it, a 60 s total
+## timeout cut every download under ~2.2 MB/s). An older copy cannot update itself and needs one download by hand.
+const UPDATER_FIXED_IN := "0.2.5"
+const DOWNLOAD_PAGE := "github.com/Owen-Silva/project-colony/releases/latest"
+
 ## v0.2.2: a release <-> release mismatch says who needs to update: a newer joiner is told the host needs this version;
 ## v0.2.3: an older joiner is told it needs the host's version. Same or unreadable versions keep the old line ("Update
 ## the game first."). Words only: the join rule stays an exact version + protocol match.
+## v0.2.5 (lane updater-dl): an older joiner from before UPDATER_FIXED_IN (when the host has it) is told to download
+## the host's version once, with the link inside the first 120 characters: an old client shows either the "refuse"
+## message whole or the websocket close reason, which is cut to 120 (net/session.gd _refuse), whichever lands first.
+## Keeps the "Version mismatch" start that tools/qa/mp_real.gd checks for.
 static func release_mismatch_text(theirs: String, ours: String) -> String:
 	var c := release_cmp(theirs, ours)
+	if c < 0 and release_cmp(theirs, UPDATER_FIXED_IN) < 0 and release_cmp(ours, UPDATER_FIXED_IN) >= 0:
+		return "Version mismatch: download %s once from %s (your %s can't update itself)." \
+			% [ours, DOWNLOAD_PAGE, theirs]
 	if c > 0:
 		return "Version mismatch: you have %s, the host has %s. The host needs to update the game to %s." % [theirs, ours, theirs]
 	if c < 0:
