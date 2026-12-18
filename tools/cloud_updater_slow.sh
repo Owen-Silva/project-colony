@@ -100,8 +100,12 @@ serve() {   # $1 = log name, $2 = folder (sets the port), rest = server flags
 	$PY tools/slow_http_server.py --port $PORT --dir srvs --rate "$RATE" "$@" 2>"$OUT/server_$name.log" &
 	SRV=$!
 	sleep 2
-	# the server must answer before the game starts; else say who holds the port (the probe is not an exe request)
-	if ! curl -s -m 10 -o /dev/null "http://127.0.0.1:$PORT/none"; then
+	# the server must answer before the game starts; else say who holds the port (the probe is not an exe request).
+	# Body goes to the shell's /dev/null: with MSYS_NO_PATHCONV=1 a native curl.exe can't open "-o /dev/null" and
+	# fails even when the server answered.
+	local code
+	code=$(curl -s -m 10 -w '%{http_code}' "http://127.0.0.1:$PORT/none" 2>/dev/null | tail -c 3)
+	if [ -z "$code" ] || [ "$code" = "000" ]; then
 		echo "SERVE $name: no answer on port $PORT; listeners:"
 		listeners "$PORT"
 	fi
