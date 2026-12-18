@@ -22,11 +22,12 @@ static func build(s, seed: int) -> void:
 	s.add_ground("cliff", _cliff(seed + 10))
 
 ## Fill with tone by thresholded tileable noise: tones[i] where noise passes cuts[i-1].
-static func _base(seed: int, tones: Array, cuts: Array, cell: float) -> Image:
+static func _base(seed: int, tones: Array, cuts: Array, cell: float, fine: float = 0.3) -> Image:
+	# `fine` = weight of the half-cell octave: lower gives rounder, calmer patches (fewer angular shards).
 	var im := Px.img(N, N)
 	for y in N:
 		for x in N:
-			var v := Px.noise(x, y, seed, cell, N) * 0.7 + Px.noise(x, y, seed + 77, cell * 0.5, N) * 0.3
+			var v := Px.noise(x, y, seed, cell, N) * (1.0 - fine) + Px.noise(x, y, seed + 77, cell * 0.5, N) * fine
 			var i := 0
 			while i < cuts.size() and v > cuts[i]:
 				i += 1
@@ -47,11 +48,11 @@ static func _wput(im: Image, x: int, y: int, c: Color) -> void:
 	im.set_pixel(posmod(x, N), posmod(y, N), c)
 
 static func _grass(seed: int) -> Image:
-	# Clean lawn (look-lk3): mostly the mid LAWN tone, soft lighter patches and rare small dark ones, sparse blades
-	# (lit tip, shaded root), a rare flower pair. No all-over clump speckle: the ground reads as a few strong tones,
-	# objects add the detail.
+	# Clean lawn (look-lk3): mostly the mid LAWN tone, a few soft round lighter patches and rare small dark ones,
+	# sparse blades (lit tip, shaded root), a rare flower pair. No all-over clump speckle: the ground reads as a few
+	# strong tones, objects add the detail.
 	var g := P.LAWN
-	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.2, 0.5, 0.71], 16.0)
+	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.17, 0.5, 0.75], 16.0, 0.15)
 	_scatter(im, seed + 4, 8, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
 		if h % 3 == 0:   # a small V: two lit tips over a shaded root
 			_wput(m, x, y, g[3]); _wput(m, x + 2, y, g[3]); _wput(m, x + 1, y + 1, g[1])
@@ -76,7 +77,7 @@ static func _rock(seed: int) -> Image:
 	# Bare stone (look-lk3): broad tone patches, a few long meandering cracks (dark seam, lit lower lip) and
 	# small pebbles lit from the top left; fewer, longer marks than the old short strokes, so no plate pattern.
 	var r := P.STONE
-	var im := _base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.72], 14.0)
+	var im := _base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.77], 14.0, 0.2)
 	_scatter(im, seed, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
 		var len := 7 + h % 8
 		var dy := 0
@@ -103,10 +104,10 @@ static func _sand(seed: int) -> Image:
 	return im
 
 static func _water(seed: int) -> Image:
-	# Clean flat teal (look-lk3, Tiny Swords): the body tone with a few broad, slightly deeper patches. No marks:
-	# the shader draws the moving swells, the foam and the shallows.
+	# Clean flat teal (look-lk3, Tiny Swords): the mid TEAL body (deep enough for the white foam to pop) with a few
+	# broad, slightly lighter patches. No marks: the shader draws the moving swells, the foam and the shallows.
 	var w := P.TEAL
-	return _base(seed, [w[2], w[3], w[3]], [0.3, 0.6], 21.0)
+	return _base(seed, [w[2], w[2], w[3]], [0.3, 0.7], 21.0, 0.15)
 
 static func _mountain(seed: int) -> Image:
 	# Rocky highland: ridged crack network (dark seam, lit lip above), tone patches, loose rocks.
