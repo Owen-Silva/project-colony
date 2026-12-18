@@ -250,7 +250,7 @@ func _draw() -> void:
 	if more > 0:
 		draw_string(_font, Vector2(PAD * k + 14 * k, y0 + shown * ROW * k + 10 * k), "+%d more" % more,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIM)
-	var has_sel := not sel.is_empty()
+	var has_sel: bool = not sel.is_empty() and not ov.planes_picked()   # navy-n9: planes get the air panel's orders
 	var armed: String = ov.active_tool()
 	for t in TOOLS:
 		var id := String(t[0])

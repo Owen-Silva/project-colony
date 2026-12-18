@@ -15,6 +15,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Commands = preload("res://sim/commands.gd")
 const OA = preload("res://sim/army/orders_army.gd")
+const Air = preload("res://sim/army/air.gd")
 
 const REFRESH := 0.25          # seconds between reads of the sim
 const BUF_STRIDE := 7         # _buf ints per squad: id, size, up, op, morale, hungry, order_key
@@ -23,6 +24,8 @@ const DOUBLE_TAP := 0.4        # seconds: the same number key twice = look at th
 const GAP_ART := 6.0           # art px between the strip and the menu bar
 const SEL := Color(0.98, 0.82, 0.42)
 const HUNGRY := Color(0.95, 0.45, 0.35)
+## navy-n9b: the order word per air op (air_word)
+const AIR_WORDS := {Air.OP_GO: "go", Air.OP_STRIKE: "strike", Air.OP_SCOUT: "scout", Air.OP_PATROL: "patrol"}
 ## Buttons shown while squads are selected: [label, army_order op, tooltip]. Hold and Retreat act where they stand.
 const ACTIONS := [
 	["Hold", "hold", "Hold this ground: stand and fight anyone who comes close."],
@@ -241,6 +244,9 @@ static func chip_text(i: int, kind: String, up: int, n: int, order: String, hung
 ## its running queued order (sim/army/orders_army.gd: "scout", "block", "patrol", ...) or else its plain op ("idle",
 ## "move", "hold", ...). Before this the chips read only the op, so a scouting squad's chip said "move".
 static func order_name(army, sq: int) -> String:
+	var wm := wing_mission(army, sq)
+	if wm >= 0:
+		return air_word(wm)
 	var O = army.get("orders")
 	if O != null and O.queue_len(sq) > 0:
 		var k: int = O.head_kind(sq)
@@ -253,10 +259,34 @@ static func order_name(army, sq: int) -> String:
 
 ## What order_name reads, as one int for the chips' rebuild signature: the queued head kind (>= 0), else -1 - op.
 static func order_key(army, sq: int) -> int:
+	var wm := wing_mission(army, sq)
+	if wm >= 0:
+		return -1000 - wm
 	var O = army.get("orders")
 	if O != null and O.queue_len(sq) > 0:
 		return O.head_kind(sq)
 	return -1 - int(army.squads.op[sq])
+
+## navy-n9b: an air wing's lead plane's mission (the sim's vwp: op | phase << 4, 0 = parked), -1 = not a wing. Air
+## orders set vwp, never the squad's ground op, so a striking wing read "idle" on the ARMY panel and its chip. The lead
+## = the first based, flying-or-parked plane: the AIR panel's "Doing:" reads the same one (AirPanel.members()[0]).
+static func wing_mission(army, sq: int) -> int:
+	if army.get("vwp") == null:
+		return -1
+	for u in army.squads.members[sq]:
+		if Air.based(army, u) and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.FREE:
+			return int(army.vwp[u])
+	return -1
+
+## The order word for an air mission: "idle" parked, "home" flying home (a Home order or any mission's way back),
+## else the order (go / strike / scout / patrol), as the AIR panel's "Doing:" names it.
+static func air_word(m: int) -> String:
+	if m == 0:
+		return "idle"
+	var op := m & 15
+	if op == Air.OP_HOME or (m >> 4) == Air.PH_BACK:
+		return "home"
+	return String(AIR_WORDS.get(op, "flying"))
 
 ## The squad's leader's kind ("Militia"), else its first member's.
 static func kind_name(army, sq: int) -> String:
@@ -330,9 +360,27 @@ func _sync() -> void:
 	changed.emit(selected)
 
 func _sync_acts() -> void:
-	var on := not selected.is_empty()
+	var on := not selected.is_empty() and not _all_planes()
 	for a in _acts:
 		a.visible = on
+
+## navy-n9: every selected squad is a plane wing (a based plane in each): Hold / Stop / Retreat are ground orders the
+## sim refuses for planes (OrdersArmy.E_PLANES), so they are not offered; the map's AIR panel carries the orders.
+func _all_planes() -> bool:
+	var army = _army()
+	if army == null or selected.is_empty():
+		return false
+	for s in selected:
+		if s < 0 or s >= army.squads.n or not army.squads.is_live(s):
+			return false
+		var plane := false
+		for u in army.squads.members[s]:
+			if army.is_live(u) and Air.based(army, u):
+				plane = true
+				break
+		if not plane:
+			return false
+	return true
 
 ## Hold / Stop / Retreat for every selected squad (a command; the sim checks they are mine).
 func order(op: String) -> void:

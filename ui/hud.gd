@@ -664,6 +664,13 @@ func _place_toast() -> void:
 			keep_off.append(hc.grow(2 * k))
 	# lane polish (10b): nor over the open right-click area menu ("Shelter finished" sat on it); no clear spot = the
 	# toast waits hidden until the menu closes.
+	# navy-n9: nor over the map's own panels (ARMY, NAVY, AIR, the waypoint list: the "banner_dodge" group); a stale
+	# "Route blocked" sat on the ARMY panel's first row in navyqa's navy_05_unload_beach at 1280x720. A right-hand
+	# panel also moves the slid spot left of it, as a right-docked side panel does.
+	for br: Rect2 in map_panel_rects():
+		keep_off.append(br.grow(2 * k))
+		if br.get_center().x > view.x * 0.5:
+			left_of = minf(left_of, br.position.x - 4 * k)
 	var menu := _area_menu_rect()
 	if menu.has_area():
 		keep_off.append(menu.grow(2 * k))
@@ -678,8 +685,31 @@ func _place_toast() -> void:
 	var screens := open_screen_rects()
 	toast_over = false
 	if screens.is_empty():
-		pos = _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)], sz,
-			keep_off, Vector2(pos.x, below))
+		var spots := [pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)]
+		var fb := Vector2(pos.x, below)
+		var mp := map_panel_rects()
+		var hit_mp := false
+		for br: Rect2 in mp:
+			hit_mp = hit_mp or Rect2(fb, sz).intersects(br.grow(2 * k))
+		if hit_mp and _toast_spot(spots, sz, keep_off, Vector2(-1, -1)).x < 0.0:
+			# navy-n9: the last-resort spot (under everything) would sit on a map panel (the wide "those are planes"
+			# refusal crosses the ARMY / AIR panels at 1280x720 and 1920x1080): it wraps to the gap between the
+			# left-hand and right-hand map panels and sits in it under the top cards (dropping it under the panels
+			# put it on the hotbar).
+			var gl := 4 * k
+			var gr := view.x - 4 * k
+			for br: Rect2 in mp:
+				if br.get_center().x > view.x * 0.5:
+					gr = minf(gr, br.position.x - 4 * k)
+				else:
+					gl = maxf(gl, br.end.x + 4 * k)
+			if gr - gl >= 40 * k:
+				if sz.x > gr - gl:
+					_fit_toast_width(gr - gl + 8 * k, k)
+					sz = toast_box.get_combined_minimum_size()
+				fb = Vector2(floorf(gl + maxf(0.0, gr - gl - sz.x) * 0.5), below)
+				spots = []
+		pos = _toast_spot(spots, sz, keep_off, fb)
 	else:
 		pos = _toast_below_screens(screens, sz, keep_off, view, k)
 		if pos.x < 0.0:
@@ -711,6 +741,12 @@ func _fit_toast_width(view_w: float, k: float) -> void:
 	if _toast_label.custom_minimum_size.x != w:
 		_toast_label.autowrap_mode = TextServer.AUTOWRAP_OFF if w <= 0.0 else TextServer.AUTOWRAP_WORD_SMART
 		_toast_label.custom_minimum_size.x = w
+		if w > 0.0:
+			# navy-n9b: a Label shapes its wrapped lines at its CURRENT width, which the HBox only sets on the next
+			# sort, so the box got the old (one-line) height and the 2nd line hung under it. Size it to the wrap
+			# width now and re-ask its height.
+			_toast_label.size = Vector2(w, _toast_label.size.y)
+			_toast_label.update_minimum_size()
 
 ## The toast label's wrap width in screen px: 0 = one line (it fits: text + the bubble's padding within the view less
 ## a 4 art px margin each side), else the widest the text may be so the bubble fits on screen.
@@ -859,6 +895,22 @@ func toast(msg: String, parts: Array = []) -> void:
 	_set_toast_parts(parts)
 	toast_box.visible = not _status_off.has("f1")
 	_place_toast()
+
+## navy-n9: the toast on screen now ("" none or timed out): an armed order panel drops a stale refusal by it.
+func toast_text() -> String:
+	return _toast if Time.get_ticks_msec() < _toast_until else ""
+
+## navy-n9: the map's panels the toast keeps off (visible "banner_dodge" Controls), screen rects.
+func map_panel_rects() -> Array:
+	var out: Array = []
+	if not is_inside_tree():
+		return out
+	for n in get_tree().get_nodes_in_group(&"banner_dodge"):
+		if n is Control and (n as Control).is_visible_in_tree():
+			var r := (n as Control).get_global_rect()
+			if r.has_area():
+				out.append(r)
+	return out
 
 ## v0.2.3 polish: hide the toast now if it still says msg (a refusal the world has since moved past).
 func drop_toast(msg: String) -> void:

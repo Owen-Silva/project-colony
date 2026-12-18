@@ -424,6 +424,17 @@ func find_beach() -> Vector2i:
 	nav.cancel()
 	return best
 
+## navy-n9 step 5: an armed order with a newer route result shows no stale "Can't order that" toast (the oracle's
+## "Route blocked" from case_refused stayed up over "Route clear"), and no toast sits on the ARMY panel.
+func toast_clear(c: String) -> void:
+	var hd = main.hud
+	var tt: String = hd.toast_text()
+	ok(c, "no stale order refusal toast while the route is clear", not tt.begins_with("Can't order that: "), "toast='%s'" % tt)
+	var tb: Control = hd.toast_box
+	var amp: Control = nav.ov.panel
+	var hit: bool = tb.is_visible_in_tree() and amp.is_visible_in_tree() and tb.get_global_rect().intersects(amp.get_global_rect())
+	ok(c, "no toast over the ARMY panel", not hit, "toast %s '%s' / ARMY %s" % [tb.get_global_rect(), tt, amp.get_global_rect()])
+
 func case_unload() -> void:
 	if craft < 0:
 		row("FAIL", "unload", "a landing craft", "none recruited")
@@ -438,6 +449,8 @@ func case_unload() -> void:
 	await click_tile(bt)
 	ok("unload", "the beach click is taken, route clear", nav.beach == bt and nav.code == WaterRoute.R_NONE and panel.enabled("send"),
 		"beach=%s code=%d why='%s'" % [nav.beach, nav.code, nav.why])
+	await settle()
+	toast_clear("unload")
 	label_clear("unload")
 	await shot("unload_beach")
 	var n0 := sent.size()

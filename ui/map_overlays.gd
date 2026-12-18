@@ -31,6 +31,7 @@ const ArmyMapPanel = preload("res://ui/army_map_panel.gd")   # v0.2.1 map-comman
 const Bridges = preload("res://sim/bridges.gd")             # v0.2.2: the bridge tool (drag bank to bank)
 const Contract = preload("res://ui/contract.gd")           # cost_text for the bridge price
 const NavyRouteView = preload("res://game/navy_route_view.gd")   # navy-n8: ship orders + route line, M map
+const AirPanel = preload("res://ui/air_panel.gd")   # navy-n9: plane orders + range ring, M map
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
 const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
@@ -90,6 +91,7 @@ var _font: Font
 var inspector                             # ui/wall_inspector.gd: left-click on my walls piece (v0.2.1 L16)
 var panel                                 # ui/army_map_panel.gd (map-command): my squads + the order buttons, M map
 var navy                                  # navy-n8: game/navy_route_view.gd (its ui/navy_panel.gd)
+var air                                   # navy-n9: ui/air_panel.gd
 var _tool := ""                           # map-command: armed order tool ("move", "attack", "scout", "blockade", "patrol")
 var _pts: Array = []                      # patrol tool: Vector2i points clicked so far
 var _ldown := false                       # tool: left press held
@@ -116,6 +118,7 @@ func _init() -> void:
 	panel.ov = self
 	add_child(panel)
 	navy = NavyRouteView.new(self)
+	air = AirPanel.new(self)
 
 func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	main = p_main
@@ -223,6 +226,7 @@ func _mouse_input(e: InputEvent) -> bool:
 	if sim == null or main == null:
 		return false
 	if navy.input(e): return true
+	if air.input(e): return true
 	if _place_kind != "":
 		return _place_input(e)
 	if _tool != "":
@@ -309,6 +313,7 @@ func inspect_at(sp: Vector2) -> bool:
 ## Esc: drop the placement tool, then the wall inspector, then a drag, then the squad selection. True = used.
 func escape() -> bool:
 	if navy.escape(): return true
+	if air.escape(): return true
 	if _place_kind != "":
 		cancel_place()
 		return true
@@ -345,6 +350,8 @@ func start_tool(t: String) -> void:
 		return
 	if chips == null or not chips.has_selection():
 		return
+	if planes_picked():
+		return     # navy-n9: planes take air orders only (the air panel); the sim refuses a ground order (E_PLANES)
 	if t == "hold" or t == "retreat":
 		cancel_tool()
 		chips.order(t)
@@ -362,6 +369,10 @@ func start_tool(t: String) -> void:
 	_ldrag = false
 	_rdown = false
 	_dragging = false
+
+## navy-n9: a selected squad has based planes, so the ground tools are off (the air panel has their orders).
+func planes_picked() -> bool:
+	return chips != null and AirPanel.has_planes(_army(), Array(chips.selected))
 
 func cancel_tool() -> void:
 	_tool = ""
