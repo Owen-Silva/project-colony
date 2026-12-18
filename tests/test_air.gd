@@ -784,6 +784,32 @@ func test_air_vision_per_kind(t) -> void:
 
 # --- 13 plane morale (navy-n10 h) ---------------------------------------------------------------------------------
 
+## navy-n11 step 3: a parked plane skips its tick off its scan phase, but its nerve still moves once every SCAN ticks
+## and a knocked-out parked plane still falls on the very next tick (DOWNED is never skipped).
+func test_air_parked_scan(t) -> void:
+	var d := air_arena()
+	if not ok(t, d):
+		return
+	var p := one_plane(t, d)
+	if p.is_empty():
+		return
+	var s = p[0]
+	var a = p[1]
+	var u: int = p[2]
+	t.check(int(a.vwp[u]) == 0 and int(a.morale[u]) == AD.MORALE_MAX, "parked, full nerve")
+	a.hp[u] = int(a.hpmax[u]) * 30 / 100     # shot up on the ground
+	var moves := 0
+	var last := int(a.morale[u])
+	for i in 2 * Air.SCAN:
+		s.step()
+		if int(a.morale[u]) != last:
+			moves += 1
+			last = int(a.morale[u])
+	t.check(moves == 2 and last < AD.MORALE_MAX, "its nerve moved once per SCAN ticks while parked (%d moves, %d)" % [moves, last])
+	a.state[u] = AD.St.DOWNED
+	s.step()
+	t.check(a.state[u] != AD.St.DOWNED, "a knocked-out parked plane falls on the next tick (state %d)" % int(a.state[u]))
+
 func test_air_morale_breaks_off(t) -> void:
 	var d := air_arena()
 	if not ok(t, d):

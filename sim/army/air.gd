@@ -285,15 +285,21 @@ static func tick(a) -> void:
 	var now: int = a.now
 	for u in a._planes:
 		var st: int = a.state[u]
-		if st == AD.St.FREE or not based(a, u):
+		if st == AD.St.FREE:
+			continue
+		var m: int = a.vwp[u]
+		var scan: bool = ((u + now) & (SCAN - 1)) == 0
+		# navy-n11: a parked plane off its scan tick has nothing to do (no fuel, no flight, no morale): skip it before
+		# the based() call. A knocked-out one still falls below (DOWNED is never skipped). Same result, row for row.
+		if m == 0 and not scan and st != AD.St.DOWNED:
+			continue
+		if not based(a, u):
 			continue
 		if st == AD.St.DOWNED:
 			a._die(u, -1, "shot down")    # a plane knocked out falls: a wreck, its crew bail out (army._die)
 			continue
-		var scan: bool = ((u + now) & (SCAN - 1)) == 0
 		if scan:
 			a.air_morale(u, SCAN)     # navy-n10 h: the crew's nerve, flying or parked (morale.gd)
-		var m: int = a.vwp[u]
 		if m == 0:
 			continue
 		# fuel: BURN_AIR per tile of flight time (spe SUB a tick), by row phase so a 1/3-tile-a-tick plane burns 1 in 3
