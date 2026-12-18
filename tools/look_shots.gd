@@ -16,7 +16,7 @@ extends SceneTree
 ##                       nearest home (their research unlocked, as the outpost view does; no shore in the home square:
 ##                       on a coastal outpost's land), noon, 2x, camera on the harbour + dock
 ##           port_night  the same at midnight
-##           air_noon    lane look-lk4: the port_noon colony, camera on the airport (runway middle), noon, 2x
+##           air_noon    lane look-lk4: the port_noon colony, camera on the airport terminal end (runway south third), noon, 2x
 ##           air_night   the same at midnight
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
@@ -284,7 +284,7 @@ func _civ_town(s, h: Vector2i) -> Vector2i:
 ## square has no shore (seed 77's start), the game's own way to a far port: one outpost on the coast nearest home
 ## (a coastal outpost is legal without a land path), then the ports on its land. Returns the camera tile (harbour +
 ## dock centre).
-## air = camera on the airport (runway middle) when one stands, else the harbour + dock as port_noon.
+## air = camera on the airport terminal + tower (south end of the 3x12 runway) when one stands, else the harbour + dock as port_noon.
 func _port_town(s, h: Vector2i, air := false) -> Vector2i:
 	var c = s.colony
 	for tid in ["logistics", "carts", "boatbuilding", "smelting", "seafaring", "combustion", "machining", "aviation"]:
@@ -301,7 +301,7 @@ func _port_town(s, h: Vector2i, air := false) -> Vector2i:
 	s.events.clear()
 	var a := h + Vector2i(2, 2)
 	if air and spots.has("airport"):
-		a = spots["airport"] + Vector2i(1, 6)
+		a = spots["airport"] + Vector2i(1, 9)
 	elif spots.has("harbour") or spots.has("dock"):
 		a = spots["harbour"] + Vector2i(2, 2) if spots.has("harbour") else spots["dock"] + Vector2i(1, 1)
 		if spots.has("harbour") and spots.has("dock"):
