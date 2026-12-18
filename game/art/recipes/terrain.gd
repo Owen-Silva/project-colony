@@ -52,7 +52,7 @@ static func _grass(seed: int) -> Image:
 	# sparse blades (lit tip, shaded root), a rare flower pair. No all-over clump speckle: the ground reads as a few
 	# strong tones, objects add the detail.
 	var g := P.LAWN
-	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.17, 0.5, 0.75], 16.0, 0.15)
+	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.12, 0.5, 0.81], 16.0, 0.15)
 	_scatter(im, seed + 4, 8, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
 		if h % 3 == 0:   # a small V: two lit tips over a shaded root
 			_wput(m, x, y, g[3]); _wput(m, x + 2, y, g[3]); _wput(m, x + 1, y + 1, g[1])
@@ -77,7 +77,7 @@ static func _rock(seed: int) -> Image:
 	# Bare stone (look-lk3): broad tone patches, a few long meandering cracks (dark seam, lit lower lip) and
 	# small pebbles lit from the top left; fewer, longer marks than the old short strokes, so no plate pattern.
 	var r := P.STONE
-	var im := _base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.77], 14.0, 0.2)
+	var im := _base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.8], 14.0, 0.2)
 	_scatter(im, seed, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
 		var len := 7 + h % 8
 		var dy := 0
@@ -107,7 +107,7 @@ static func _water(seed: int) -> Image:
 	# Clean flat teal (look-lk3, Tiny Swords): the mid TEAL body (deep enough for the white foam to pop) with a few
 	# broad, slightly lighter patches. No marks: the shader draws the moving swells, the foam and the shallows.
 	var w := P.TEAL
-	return _base(seed, [w[2], w[2], w[3]], [0.3, 0.7], 21.0, 0.15)
+	return _base(seed, [w[2], w[2], w[3]], [0.3, 0.8], 21.0, 0.15)
 
 static func _mountain(seed: int) -> Image:
 	# Rocky highland: ridged crack network (dark seam, lit lip above), tone patches, loose rocks.
