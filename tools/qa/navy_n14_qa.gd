@@ -194,9 +194,9 @@ func kind_of(u: int) -> String:
 
 func units_of_kind(k: String) -> Array:
 	var r: Array = []
-	for u in NC._rows(c):
-		if kind_of(u) == k:
-			r.append(int(u))
+	for u in s.army.n:
+		if s.army.is_live(u) and kind_of(u) == k:
+			r.append(u)
 	return r
 
 func order_event() -> String:
@@ -228,7 +228,11 @@ func press_named(name: String) -> bool:
 	var b = _find(name)
 	if b == null or b.disabled:
 		return false
-	main.army_screen.scroll.ensure_control_visible(b)
+	var p = b.get_parent()
+	while p != null and not (p is ScrollContainer):
+		p = p.get_parent()
+	if p != null:
+		p.ensure_control_visible(b)
 	await settle()
 	await click(b)
 	await settle()
@@ -269,17 +273,16 @@ func case_sandbox() -> bool:
 	await settle()
 	ok("sandbox", "the console line reads /sandbox on", String(main.console.edit.text) == "/sandbox on", "'%s'" % main.console.edit.text)
 	await key(KEY_ENTER)
-	await settle()
 	steps(2)
+	var ev := ""
+	for e in s.events:
+		if String(e).begins_with("Sandbox on"):
+			ev = String(e)
 	await settle()
 	var still: Array = []
 	for id in LOCKED_BEFORE + ["boatbuilding", "naval_yards"]:
 		if not c.tech.unlocked(id):
 			still.append(id)
-	var ev := ""
-	for e in s.events:
-		if String(e).begins_with("Sandbox on"):
-			ev = String(e)
 	ok("sandbox", "the sim is in sandbox and every listed node is open", bool(c.sandbox) and still.is_empty() and ev != "",
 		"sandbox=%s locked=%s event='%s'" % [c.sandbox, still, ev])
 	var why: String = c.placement_error("airport", h.x + 20, h.y - 30)
@@ -306,17 +309,40 @@ func place_near(kind: String, p: Vector2i, reach: int) -> int:
 			return OP._done(c, kind, t.x, t.y)
 	return 0
 
+## Room round pole tile t for both factories and a generator (placement_error only, nothing placed).
+func _room(t: Vector2i) -> bool:
+	for kind in ["vehicle_factory", "arms_factory", "coal_generator"]:
+		var any := false
+		for dy in range(-Defs.POLE_REACH - 4, Defs.POLE_REACH + 2):
+			for dx in range(-Defs.POLE_REACH - 4, Defs.POLE_REACH + 2):
+				if not any and _foot_dist(kind, t.x + dx, t.y + dy, t) <= Defs.POLE_REACH \
+						and c.placement_error(kind, posmod(t.x + dx, Defs.WORLD_W), t.y + dy) == "":
+					any = true
+		if not any:
+			return false
+	return true
+
 func case_build() -> bool:
 	air = OP._done(c, "airport", h.x + 20, h.y - 30)
 	ok("build", "an airport (sim placement)", air > 0 and s.transport.port_of_building(air) > 0,
 		"bid=%d port=%d" % [air, s.transport.port_of_building(air) if air > 0 else 0])
 	var pole := 0
 	var pp := Vector2i(-1, -1)
-	for dy in range(-12, 14, 2):
-		for dx in [22, 24, 20, 26, 18]:
-			if pole == 0 and c.placement_error("power_pole", h.x + dx, h.y + dy) == "":
-				pp = Vector2i(h.x + dx, h.y + dy)
-				pole = OP._done(c, "power_pole", pp.x, pp.y)
+	var why0 := ""
+	for r in range(0, 30, 2):
+		for dy in range(-r, r + 1, 2):
+			for dx in [24 + r, 24 - r]:
+				var t := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if pole != 0:
+					continue
+				var why: String = c.placement_error("power_pole", t.x, t.y)
+				if why == "" and _room(t):
+					pp = t
+					pole = OP._done(c, "power_pole", pp.x, pp.y)
+				elif why0 == "":
+					why0 = why if why != "" else "no room for the factories"
+	if pole == 0:
+		row("INFO", "build", "first power_pole refusal", why0)
 	var reach: int = Defs.POLE_REACH
 	vf = place_near("vehicle_factory", pp, reach) if pole > 0 else 0
 	af = place_near("arms_factory", pp, reach) if pole > 0 else 0
