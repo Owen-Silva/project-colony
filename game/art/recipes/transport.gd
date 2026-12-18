@@ -33,11 +33,11 @@ const GREEN_LIGHT := Color("#8dffa6")
 const PANES := {
 	"shed": [Rect2i(8, 21, 5, 4), Rect2i(30, 33, 5, 5)],
 	"warehouse": [Rect2i(9, 30, 6, 5), Rect2i(51, 30, 5, 5), Rect2i(9, 52, 6, 5), Rect2i(52, 52, 4, 5)],
-	"terminal": [Rect2i(5, 15, 26, 7), Rect2i(14, 23, 8, 6)],
+	"terminal": [Rect2i(5, 14, 26, 10), Rect2i(13, 31, 10, 10), Rect2i(5, 31, 6, 6), Rect2i(25, 31, 6, 6)],
 	"tower": [Rect2i(5, 11, 16, 9)],
 }
 ## Ground shadow depth (px above the foot) per prop; thin props get a small foot blot instead.
-const SHADOW_DEPTH := {"shed": 11, "warehouse": 16, "crane": 9, "crates": 6, "barrels": 5, "terminal": 9, "tower": 7}
+const SHADOW_DEPTH := {"shed": 11, "warehouse": 16, "crane": 9, "crates": 6, "barrels": 5, "terminal": 11, "tower": 7}
 
 static func build(s, seed: int) -> void:
 	var props := _props(seed)
@@ -316,6 +316,16 @@ static func _airport_ground(lay: Dictionary) -> Image:
 	Px.rect(l, o.x - 1, ap.position.y, 2, 82, P.BRASS[3])
 	Px.rect(l, o.x - 11, ap.position.y + 84, 22, 2, P.BRASS[3])
 	Px.rect(l, o.x - 11, ap.position.y + 86, 22, 1, P.BRASS[1])
+	Px.rect(l, ap.position.x, ap.end.y - 1, ap.size.x, 1, P.GRAVEL[1])
+	Px.rect(l, ap.end.x - 1, ap.position.y, 1, ap.size.y, P.GRAVEL[1])
+	# stand box: yellow corner marks round the parking stand at the end of the lead-in line
+	var sb := Rect2i(o.x - 16, ap.position.y + 60, 32, 31)
+	for cx in [sb.position.x, sb.end.x - 5]:
+		for cy in [sb.position.y, sb.end.y - 1]:
+			Px.rect(l, cx, cy, 5, 1, P.BRASS[3])
+	for cx in [sb.position.x, sb.end.x - 1]:
+		for cy in [sb.position.y, sb.end.y - 5]:
+			Px.rect(l, cx, cy, 1, 5, P.BRASS[3])
 	B._stamp(g, l)
 	Px.rect(g, ap.position.x, ap.end.y + 1, ap.size.x, 2, P.GRAVEL[0])
 	return g
@@ -594,24 +604,36 @@ static func _flag_pole(h: int) -> Array:
 	B._stamp(im, l)
 	return [im, Vector2i(t.x, t.y + h)]
 
-## Clean bright terminal: white walls, a blue glass band with white mullions, glass doors under a canopy,
-## a flat roof with a blue fascia stripe and a sign.
+## Clean bright two-storey terminal: a flat roof with a blue fascia and a sign, an upper floor of blue glass
+## curtain wall with white mullions, a floor band, a ground floor with glass doors under a canopy and two glass
+## side windows, on a concrete plinth.
 static func _terminal() -> Array:
-	var im := Px.img(36, 34)
+	var im := Px.img(36, 46)
 	var base := B._lay(im)
-	B._box(base, 1, 29, 34, 4, P.GRAVEL[3], P.GRAVEL[2], P.GRAVEL[1])
+	B._box(base, 1, 41, 34, 4, P.GRAVEL[3], P.GRAVEL[2], P.GRAVEL[1])
 	B._stamp(im, base)
 	var wall := B._lay(im)
-	B._box(wall, 3, 12, 30, 17, PAX[4], PAX[3], PAX[1])
-	Px.rect(wall, 5, 15, 26, 7, GLASS)
+	B._box(wall, 3, 12, 30, 29, PAX[4], PAX[3], PAX[1])
+	Px.rect(wall, 5, 14, 26, 10, GLASS)
 	for x in range(8, 31, 4):
-		Px.rect(wall, x, 15, 1, 7, PAX[2])
-	Px.line(wall, 5, 20, 9, 16, GLASS_HI)
-	Px.line(wall, 17, 20, 21, 16, GLASS_HI)
-	Px.rect(wall, 5, 22, 26, 1, PAX[1])
-	Px.rect(wall, 14, 23, 8, 6, GLASS)
-	Px.rect(wall, 17, 23, 2, 6, PAX[2])
-	Px.put(wall, 15, 24, GLASS_HI)
+		Px.rect(wall, x, 14, 1, 10, PAX[2])
+	Px.rect(wall, 5, 19, 26, 1, PAX[2])
+	Px.line(wall, 5, 22, 10, 15, GLASS_HI)
+	Px.line(wall, 17, 22, 22, 15, GLASS_HI)
+	Px.rect(wall, 5, 24, 26, 1, PAX[1])
+	Px.rect(wall, 3, 26, 30, 2, PAX[2])
+	Px.rect(wall, 3, 26, 30, 1, PAX[4])
+	for wx in [5, 25]:
+		Px.rect(wall, wx, 31, 6, 6, GLASS)
+		Px.rect(wall, wx + 3, 31, 1, 6, PAX[2])
+		Px.put(wall, wx + 1, 32, GLASS_HI)
+		Px.put(wall, wx + 1, 33, GLASS_HI)
+		Px.rect(wall, wx, 37, 6, 1, PAX[1])
+	Px.rect(wall, 13, 31, 10, 10, GLASS)
+	Px.rect(wall, 17, 31, 2, 10, PAX[2])
+	Px.put(wall, 14, 32, GLASS_HI)
+	Px.put(wall, 14, 33, GLASS_HI)
+	Px.put(wall, 20, 32, GLASS_HI)
 	B._stamp(im, wall)
 	var roof := B._lay(im)
 	B._box(roof, 1, 8, 34, 5, PAX[4], PAX[2], PAX[1])
@@ -622,23 +644,24 @@ static func _terminal() -> Array:
 	Px.rect(sign, 13, 4, 10, 2, PAX[4])
 	B._stamp(im, sign)
 	var can := B._lay(im)
-	B._box(can, 12, 21, 12, 2, PAX[4], PAX[3], PAX[1])
+	B._box(can, 11, 28, 14, 2, PAX[4], PAX[3], PAX[1])
 	B._stamp(im, can)
-	return [im, Vector2i(18, 33)]
+	return [im, Vector2i(18, 45)]
 
 ## Control tower: white shaft with slit windows, a balcony, a glass cab, a red cap with a white band and a
-## red beacon on the mast (TBA.BEACON from the foot).
+## red beacon lens on the mast (TBA.BEACON from the foot).
 static func _tower() -> Array:
-	var im := Px.img(26, 72)
+	var im := Px.img(26, 78)
 	var base := B._lay(im)
-	B._box(base, 6, 63, 14, 8, PAX[4], PAX[3], PAX[1])
-	Px.rect(base, 11, 66, 4, 5, GLASS)
+	B._box(base, 6, 69, 14, 8, PAX[4], PAX[3], PAX[1])
+	Px.rect(base, 11, 72, 4, 5, GLASS)
+	Px.put(base, 11, 72, GLASS_HI)
 	B._stamp(im, base)
 	var shaft := B._lay(im)
-	Px.rect(shaft, 9, 22, 8, 41, PAX[3])
-	Px.rect(shaft, 9, 22, 2, 41, PAX[4])
-	Px.rect(shaft, 15, 22, 2, 41, PAX[1])
-	for y in range(28, 60, 9):
+	Px.rect(shaft, 9, 22, 8, 47, PAX[3])
+	Px.rect(shaft, 9, 22, 2, 47, PAX[4])
+	Px.rect(shaft, 15, 22, 2, 47, PAX[1])
+	for y in range(28, 66, 9):
 		Px.rect(shaft, 12, y, 2, 3, GLASS)
 	B._stamp(im, shaft)
 	var bal := B._lay(im)
@@ -658,7 +681,7 @@ static func _tower() -> Array:
 	Px.rect(ant, 12, 3, 2, 4, P.METAL[2])
 	Px.rect(ant, 12, 1, 2, 2, P.CLOTH_RED[2])
 	B._stamp(im, ant)
-	return [im, Vector2i(13, 71)]
+	return [im, Vector2i(13, 77)]
 
 ## Windsock: a thin mast and a red / white striped sock blowing right.
 static func _windsock() -> Array:

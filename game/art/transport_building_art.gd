@@ -37,7 +37,7 @@ const FLAG_H := {"dock": 46, "harbour": 70, "airport": 50}
 ## Runway: [sprite name, footprint row]; rows 9-11 are the apron inside building/airport.shadow.
 const RUNWAY_ROWS := 9
 ## Tower beacon centre relative to the tower foot (blinks at night, building/airport.beacon).
-const BEACON := Vector2i(0, -69)
+const BEACON := Vector2i(0, -75)
 
 ## Water side of a dock/harbour at (x, y) with footprint s, as sim/colony.gd transport_site picks it:
 ## 0 N, 1 S, 2 W, 3 E; 1 (south) when none is all water or there is no world.
