@@ -396,7 +396,7 @@ static func _patrol_turn(a, u: int, phs: int) -> void:
 	a.vwp[u] = OP_PATROL | (PH_LEG << 4)
 
 ## navy-af: ship AA. On its scan tick a flying plane draws one blow from each hostile shell-gun F_AA row (the
-## destroyer) within AA_R of it that is ready and has rounds (army.aa_fire: direct, no shell; no squad order needed,
+## destroyer) within AA_R of it that is ready and has rounds (army.strike: direct, no shell; no squad order needed,
 ## like an AA gun; the PvP gates are strike's). The spatial hash round the plane, never all pairs; shooters fire in
 ## ascending row order (hash order never matters). True = the plane is down.
 static func _aa(a, u: int) -> bool:
@@ -427,7 +427,7 @@ static func _aa(a, u: int) -> bool:
 	for w in shot:
 		var dx: int = Defs.wrap_delta_sub(a.x[u], a.x[w])
 		var dy: int = a.y[u] - a.y[w]
-		a.aa_fire(w, u, dx * dx + dy * dy)
+		a.strike(w, u, dx * dx + dy * dy, false)
 		if a.state[u] == AD.St.DOWNED or a.state[u] == AD.St.FREE:
 			return true
 	return false

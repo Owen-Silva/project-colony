@@ -177,8 +177,8 @@ func engage_ok(u: int, v: int, d2: int) -> bool:
 	var fv := flags[v]
 	if ((fu | fv) & NAVY_FLAGS) == 0:
 		return true
-	if (fv & AD.F_AIRBORNE) != 0 and ((fu & AD.F_AA) == 0 or (fu & SHELL_FLAGS) != 0):
-		return false     # navy-af: a shell gun's main gun never aims at a plane (an F_AA one has its AA: aa_fire)
+	if (fv & AD.F_AIRBORNE) != 0 and (fu & AD.F_AA) == 0:
+		return false
 	if (fu & AD.F_AIRBORNE) != 0 and (fv & AD.F_FIXED) != 0:
 		return false     # navy-n10 (Owen: "Troops + vehicles only"): a plane never hits a tower, turret or gun
 	return (fu & AD.F_NAVAL) == 0 or (fv & NAVY_FLAGS) != 0 or d2 <= SHORE_R2
@@ -758,19 +758,16 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	out[2] = fl
 	return out
 
-## navy-af: the AA of a shell-gun F_AA row (the destroyer): a direct blow at plane v (no shell, the row's own
-## numbers, cooldown and rounds). air.gd _aa picks the shooters (each hostile one within Air.AA_R of a flying plane).
-func aa_fire(u: int, v: int, d2: int) -> void:
-	strike(u, v, d2, false, true)
-
 ## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
-## aa (aa_fire): the AA blow of a shell gun, past engage_ok's main-gun rule and never a shell.
-func strike(u: int, v: int, d2: int, fallback: bool, aa: bool = false) -> void:
-	if ((flags[u] | flags[v]) & NAVY_FLAGS) != 0 and not aa and not engage_ok(u, v, d2):
+## navy-af: a shell gun (SHELL_FLAGS) never fires its shell at a plane: an F_AA one's blow at a plane is its AA, a
+## direct blow (the row's own numbers, cooldown and rounds). Picked by _pick under an order, or by air.gd _aa.
+func strike(u: int, v: int, d2: int, fallback: bool) -> void:
+	if ((flags[u] | flags[v]) & NAVY_FLAGS) != 0 and not engage_ok(u, v, d2):
 		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # navy-n4: air / shore
 		fired[u] = now                                                                      # rule, the blow lands nothing
 		return
-	if not fallback and not aa and (flags[u] & (AD.F_SPLASH | AD.F_INDIRECT)) != 0 and (flags[u] & (AD.F_RANGED | AD.F_FIXED)) == AD.F_RANGED:
+	if not fallback and (flags[u] & SHELL_FLAGS) != 0 and (flags[u] & (AD.F_RANGED | AD.F_FIXED)) == AD.F_RANGED \
+			and (flags[v] & AD.F_AIRBORNE) == 0:
 		_fire_shell(u, v, d2)     # v0.2.1 §7.3: a shell; PvP and damage are settled where and when it lands
 		return
 	if PVPF[faction[u] * AD.FACTION_MAX + faction[v]] != 0 and not _pvp_lands(faction[u], AD.faction_pid(faction[v]), flags[u]):
