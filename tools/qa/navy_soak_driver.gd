@@ -631,17 +631,27 @@ func _front_orders(s, me: int) -> void:
 	for sq in riders:
 		for r in riders[sq]:
 			rode[int(r)] = true
+	var why := {"rode": 0, "near_lc": 0, "far": 0}
+	var dmin := 1 << 30
 	for it in mine.land:
-		if rode.has(int(it[0])) or theirs.land.is_empty():
+		if theirs.land.is_empty():
+			continue
+		if rode.has(int(it[0])):
+			why.rode += 1
 			continue
 		var near := false
 		for sh in mine.ship:
 			near = near or (bool(sh[1]) and Defs.tile_dist(sh[2], it[1]) <= 3)
 		var t := _nearest(it[1], theirs.land)
+		dmin = mini(dmin, Defs.tile_dist(t, it[1]))
 		if near or Defs.tile_dist(t, it[1]) > 25:
+			why["near_lc" if near else "far"] += 1
 			continue        # a rider by its landing craft, or a squad across the water at home ("too much water to swim")
 		land.append(int(it[0]))
 		tgt = t
+	# smoke6: one engage in 20 min and casualties_p1=0; this line says each round why squads were left out
+	_say("ev role=%s front round: %d own land squads, %d theirs, engage %d (left out rode=%d near_lc=%d far=%d, nearest %d)" % [
+		role, mine.land.size(), theirs.land.size(), land.size(), why.rode, why.near_lc, why.far, dmin if dmin < 1 << 30 else -1])
 	if tgt.x >= 0:
 		q.append([Commands.army_order(0, land, "engage", tgt.x, tgt.y), "front:engage"])
 	var ftgt := Vector2i(-1, -1)
