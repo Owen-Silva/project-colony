@@ -79,6 +79,9 @@ var air_step := 0
 var fwd_sqs := {}              # p0 squads first seen on the forward airfield -> true (they only intercept)
 var fwd_icpt := {}             # forward sq -> [target tile, now] of its last intercept order
 var next_icpt := 0.0
+var chase_u := -1               # p1 plane row the forward squads chase home (-1 none)
+var chase_t0 := 0.0
+var chase_said := 0
 var icpt_said := 0
 var next_front := 0.0
 var next_sample := 0.0
@@ -179,7 +182,7 @@ func tick(s, me: int, now: float) -> void:
 		_air_orders(s, me, ports)
 		air_step += 1
 	if me == 0 and not fwd_port.is_empty() and now >= next_icpt:
-		next_icpt = now + 1.0     # smoke20: a p1 raid on the field lasts a few seconds; check every second
+		next_icpt = now + (0.25 if chase_u >= 0 else 1.0)     # smoke20: a raid lasts a few seconds; smoke21: a chase 0.25 s
 		_fwd_intercept(s, now)
 	if front_at > 0.0 and now >= front_at + 20.0 and now >= next_front:
 		next_front = now + 30.0
@@ -291,6 +294,9 @@ const FWD_FROM_P1 := [90, 120, 150, 200]   # smoke17: at 200 a fresh fighter had
 const FWD_READY_FUEL := 480                # a forward squad this full (of fighter fuelmax 600) is "ready" to launch
 const FWD_SIDE := [0, 50, -50]
 const FWD_RAID_R := 14        # a p1 plane holding (or flying) this near the forward field is a raid: launch on it
+const FWD_CHASE_R := 40       # smoke21: a p1 plane this near the field and heading away from it gets chased
+const FWD_CHASE_LEAD := 8     # tiles ahead of the chased plane, along its way home, for the hold point
+const FWD_CHASE_MAX := 20.0   # seconds; then the chase gives up
 const FWD_FAR := false        # smoke17/20: far intercepts at p1's hold points (113-150 tiles) never killed; off
 const FWD_SPAWN_MAX := 8      # fresh fighters on the forward airport, one a round while a berth is free
 const FWD_MAX_BASE := 1 << 20  # was 550 (a one-way "base" hop); d640cf7e spawns fresh fighters there, so no limit
@@ -762,6 +768,72 @@ static func _inshore(los, b: Vector2i, p: Vector2i) -> Vector2i:
 				best = w
 	return best
 
+## smoke21: the raid on the field came (p1 sq 11-13 up t=695, p0 [17, 27, 28] up t=698) and hit all three p1 planes
+## hard enough to break them off (t=880: "too badly hit to fly a sortie"), yet none died: a broken plane turns for home
+## at full speed (Air: morale < WAVER -> _turn_home) and a "go" hold point only covers COVER_R 10 tiles round it, so it
+## was out of reach within a second, and the p1 planes never flew again. Chase: the weakest p1 plane within
+## FWD_CHASE_R of the field whose goal is away from the field gets every forward squad with the fuel, the hold point
+## re-aimed FWD_CHASE_LEAD tiles ahead of it along its way every 0.25 s (sent straight, not via q), until it is down or
+## has landed. True while a chase runs (the raid and far logic wait).
+func _fwd_chase(s, sqs: Dictionary, foes: Array, now: float) -> bool:
+	var a = s.army
+	var fb: Vector2i = fwd_port.berth
+	var ch := []
+	for f in foes:
+		if int(f[3]) == chase_u:
+			ch = f
+			break
+	if ch.is_empty():
+		for f in foes:
+			if Vessel.leg_len(fb, f[0]) <= FWD_RAID_R or Vessel.leg_len(fb, f[2]) > FWD_CHASE_R:
+				continue
+			if ch.is_empty() or int(f[1]) < int(ch[1]):
+				ch = f
+	if not ch.is_empty() and int(ch[3]) == chase_u and now - chase_t0 > FWD_CHASE_MAX:
+		ch = []
+	if ch.is_empty():
+		if chase_u >= 0:
+			var down: bool = chase_u >= a.n or a.state[chase_u] == AD.St.FREE or a.state[chase_u] == AD.St.DOWNED
+			if chase_said < 40:
+				chase_said += 1
+				_say("ev role=%s chase of p1 plane %d ends after %.1f s: %s" % [role, chase_u, now - chase_t0,
+					"it is down" if down else ("gave up" if now - chase_t0 > FWD_CHASE_MAX else "it landed or left")])
+			chase_u = -1
+			for sq in fwd_sqs:
+				if sqs.has(sq) and bool(sqs[sq][3]):
+					s.enqueue(CA.air_order(s.tick, sq, "home"))
+					sent["air:chase_home"] = int(sent.get("air:chase_home", 0)) + 1
+		return false
+	var cu: int = int(ch[3])
+	var here: Vector2i = ch[2]
+	var hx: int = Defs.wrap_delta_sub(a.gx[cu], a.x[cu])
+	var hy: int = a.gy[cu] - a.y[cu]
+	var hl := sqrt(float(hx) * float(hx) + float(hy) * float(hy)) / 256.0
+	var lead: Vector2i = ch[0]
+	if hl > FWD_CHASE_LEAD:
+		lead = Vector2i(posmod(here.x + roundi(hx / 256.0 / hl * FWD_CHASE_LEAD), Defs.WORLD_W),
+			here.y + roundi(hy / 256.0 / hl * FWD_CHASE_LEAD))
+	var went: Array = []
+	for sq in fwd_sqs:
+		if not sqs.has(sq):
+			continue
+		var need: int = (Vessel.leg_len(sqs[sq][0], lead) + Vessel.leg_len(lead, fb) + AirR.RESERVE + 20) * Vehicles.BURN_AIR
+		if int(sqs[sq][1]) < need:
+			continue
+		s.enqueue(CA.air_order(s.tick, sq, "go", lead.x, lead.y))
+		sent["air:chase"] = int(sent.get("air:chase", 0)) + 1
+		went.append(sq)
+	if went.is_empty():
+		return false
+	if cu != chase_u:
+		chase_u = cu
+		chase_t0 = now
+		if chase_said < 40:
+			chase_said += 1
+			_say("ev role=%s forward squads %s chase p1 plane %d home: at %s (%d from the field), its goal %s, hp %d" % [
+				role, str(went), cu, str(here), Vessel.leg_len(fb, here), str(ch[0]), int(ch[1])])
+	return true
+
 ## A dry walkable tile 4-next to sailable water, near tile p.
 static func _beach(los, p: Vector2i) -> Vector2i:
 	for r in range(1, 10):
@@ -798,7 +870,7 @@ func _fwd_intercept(s, now: float) -> void:
 		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
 		var up: bool = (a.flags[u] & AD.F_AIRBORNE) != 0
 		if a.faction[u] == ef and up:
-			foes.append([Vector2i(posmod(a.gx[u] >> 8, Defs.WORLD_W), a.gy[u] >> 8), int(a.hp[u]), t])
+			foes.append([Vector2i(posmod(a.gx[u] >> 8, Defs.WORLD_W), a.gy[u] >> 8), int(a.hp[u]), t, u])
 			continue
 		if a.faction[u] != mf or a.mover[u] != AD.Mover.FLY or a.squad[u] < 0:
 			continue
@@ -812,6 +884,8 @@ func _fwd_intercept(s, now: float) -> void:
 		if not fwd_sqs.has(sq) and Vessel.leg_len(sqs[sq][0], fb) <= 2 and bool(sqs[sq][2]):
 			fwd_sqs[sq] = true
 			_say("ev role=%s forward squad %d (fuel %d) waits on the forward airfield to intercept" % [role, sq, int(sqs[sq][1])])
+	if _fwd_chase(s, sqs, foes, now):
+		return
 	if foes.is_empty():
 		return
 	# smoke20: fighters fly ~0.77 tile a tick and burn 1 fuel a tile even while holding: 600 fuel is ~780 ticks up.
