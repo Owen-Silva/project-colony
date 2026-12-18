@@ -1289,40 +1289,55 @@ static func _paint_tones(im: Image, m: Array, ramp: Array) -> void:
 		solid.fill(ramp[clampi(t - 1, 0, ramp.size() - 1)])
 		im.blit_rect_mask(solid, m[t], src, u.position)
 
-static func _tone_masks(w: int, h: int, pts: PackedVector2Array, n: int) -> Array:
+## A roof's coverage: [used rect, its RGBA8 bytes (rect-local)]. The tone passes read alpha from these
+## bytes and write mask alpha into one packed buffer, no per-pixel Image calls.
+static func _tone_cover(w: int, h: int, pts: PackedVector2Array) -> Array:
 	var lay := Px.img(w, h)
 	Px.poly(lay, pts, Color.WHITE)
 	var u := lay.get_used_rect()
-	var m: Array = [u, lay]
-	for t in n:
-		m.append(null)
-	return m
+	return [u, lay.get_region(u).get_data()]
 
-static func _tone_put(m: Array, x: int, y: int, t: int) -> void:
-	var u: Rect2i = m[0]
-	if m[t + 2] == null:
-		m[t + 2] = Image.create(u.size.x, u.size.y, false, Image.FORMAT_RGBA8)
-	(m[t + 2] as Image).set_pixel(x - u.position.x, y - u.position.y, Color.WHITE)
+## Cache entry [u, mask per tone (null when unused)] from one buffer of n rect-sized RGBA8 masks.
+static func _tone_done(key: String, u: Rect2i, big: PackedByteArray, stride: int, n: int, used: int) -> Array:
+	var m: Array = [u]
+	for t in n:
+		m.append(Image.create_from_data(u.size.x, u.size.y, false, Image.FORMAT_RGBA8,
+				big.slice(t * stride, (t + 1) * stride)) if (used & (1 << t)) != 0 else null)
+	_tones[key] = m
+	return m
 
 ## _shingles' exact pattern as tone indices (same pixels for the same ramp, cached by geometry).
 static func _shingle_tones(w: int, h: int, pts: PackedVector2Array, n: int, base: int, rh: int, sw: int, seed: int) -> Array:
 	var key := "sh|%d|%d|%s|%d|%d|%d|%d|%d" % [w, h, pts, n, base, rh, sw, seed]
 	if _tones.has(key):
 		return _tones[key]
-	var m := _tone_masks(w, h, pts, n)
-	var u: Rect2i = m[0]
-	var lay: Image = m[1]
+	var cv := _tone_cover(w, h, pts)
+	var u: Rect2i = cv[0]
+	var a: PackedByteArray = cv[1]
+	var uw := u.size.x
+	var stride := uw * u.size.y * 4
+	var big := PackedByteArray()
+	big.resize(stride * n)
+	big.fill(0)
+	var used := 0
 	var top := n - 1
 	var y0 := u.position.y
 	for y in range(y0, u.end.y):
 		var row := (y - y0) / rh
 		var ly := (y - y0) % rh
 		var off := (row % 2) * (sw / 2) + sw * 8
+		var ry := (y - y0) * uw - u.position.x
+		var last := -1
+		var hv := 0
 		for x in range(u.position.x, u.end.x):
-			if lay.get_pixel(x, y).a < 0.5:
+			var i := (ry + x) * 4 + 3
+			if a[i] < 128:
 				continue
 			var lx := (x + off) % sw
-			var hv := Px.hash3((x + off) / sw, row, seed) % 9
+			var si := (x + off) / sw
+			if si != last:
+				last = si
+				hv = Px.hash3(si, row, seed) % 9
 			var t := base
 			if hv == 0:
 				t = base - 1
@@ -1335,11 +1350,9 @@ static func _shingle_tones(w: int, h: int, pts: PackedVector2Array, n: int, base
 				c = maxi(base - 1, 0)
 			elif ly == 0 or (lx == 1 and ly < rh - 2):
 				c = mini(t + 1, top)
-			_tone_put(m, x, y, c)
-	m[1] = null
-	m.remove_at(1)
-	_tones[key] = m
-	return m
+			big[c * stride + i] = 255
+			used |= 1 << c
+	return _tone_done(key, u, big, stride, n, used)
 
 ## Same pixels as _shingles(im, pts, ramp, base, rh, sw, seed), painted from the cached tone pattern.
 static func _shingles_c(im: Image, pts: PackedVector2Array, ramp: Array, base: int, rh: int, sw: int, seed: int) -> void:
@@ -1352,21 +1365,36 @@ static func _thatch_tones(w: int, h: int, pts: PackedVector2Array, ch: int, seed
 	var key := "th|%d|%d|%s|%d|%d" % [w, h, pts, ch, seed]
 	if _tones.has(key):
 		return _tones[key]
-	var m := _tone_masks(w, h, pts, 5)
-	var u: Rect2i = m[0]
-	var lay: Image = m[1]
+	var cv := _tone_cover(w, h, pts)
+	var u: Rect2i = cv[0]
+	var a: PackedByteArray = cv[1]
+	var uw := u.size.x
+	var stride := uw * u.size.y * 4
+	var big := PackedByteArray()
+	big.resize(stride * 5)
+	big.fill(0)
+	var used := 0
 	var y0 := pts[0].y
 	var span := maxf(1.0, pts[2].y - y0)
+	var hrow := PackedInt32Array()
+	hrow.resize(uw)
+	var hrow_of := -1
 	for y in range(u.position.y, u.end.y):
 		var f := clampf((y - y0) / span, 0.0, 1.0)
 		var hl := pts[0].x + (pts[3].x - pts[0].x) * f * 0.45
 		var hr := pts[1].x + (pts[2].x - pts[1].x) * f * 0.45
 		var row := (y - u.position.y) / ch
 		var ly := (y - u.position.y) % ch
+		if row != hrow_of:      # the straw hash is per course and column: once per course, not per pixel
+			hrow_of = row
+			for k in uw:
+				hrow[k] = Px.hash3(u.position.x + k, row, seed) % 8
+		var ry := (y - u.position.y) * uw - u.position.x
 		for x in range(u.position.x, u.end.x):
-			if lay.get_pixel(x, y).a < 0.5:
+			var i := (ry + x) * 4 + 3
+			if a[i] < 128:
 				continue
-			var hv := Px.hash3(x, row, seed) % 8
+			var hv := hrow[x - u.position.x]
 			var t := 2
 			if hv == 0:
 				t = 1
@@ -1380,11 +1408,10 @@ static func _thatch_tones(w: int, h: int, pts: PackedVector2Array, ch: int, seed
 				t += 1
 			elif x > hr:
 				t -= 1
-			_tone_put(m, x, y, clampi(t, 0, 4))
-	m[1] = null
-	m.remove_at(1)
-	_tones[key] = m
-	return m
+			t = clampi(t, 0, 4)
+			big[t * stride + i] = 255
+			used |= 1 << t
+	return _tone_done(key, u, big, stride, 5, used)
 
 ## Thatched hip roof: coursed straw, a thick cut eave with ragged straw ends, a block-cut ridge pinned with
 ## hazel liggers and spars.
