@@ -15,6 +15,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Commands = preload("res://sim/commands.gd")
 const OA = preload("res://sim/army/orders_army.gd")
+const Air = preload("res://sim/army/air.gd")
 
 const REFRESH := 0.25          # seconds between reads of the sim
 const BUF_STRIDE := 7         # _buf ints per squad: id, size, up, op, morale, hungry, order_key
@@ -330,9 +331,27 @@ func _sync() -> void:
 	changed.emit(selected)
 
 func _sync_acts() -> void:
-	var on := not selected.is_empty()
+	var on := not selected.is_empty() and not _all_planes()
 	for a in _acts:
 		a.visible = on
+
+## navy-n9: every selected squad is a plane wing (a based plane in each): Hold / Stop / Retreat are ground orders the
+## sim refuses for planes (OrdersArmy.E_PLANES), so they are not offered; the map's AIR panel carries the orders.
+func _all_planes() -> bool:
+	var army = _army()
+	if army == null or selected.is_empty():
+		return false
+	for s in selected:
+		if s < 0 or s >= army.squads.n or not army.squads.is_live(s):
+			return false
+		var plane := false
+		for u in army.squads.members[s]:
+			if army.is_live(u) and Air.based(army, u):
+				plane = true
+				break
+		if not plane:
+			return false
+	return true
 
 ## Hold / Stop / Retreat for every selected squad (a command; the sim checks they are mine).
 func order(op: String) -> void:

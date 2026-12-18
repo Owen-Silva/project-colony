@@ -564,6 +564,7 @@ func refresh() -> void:
 	if visible != up:
 		visible = up
 	if not up:
+		_dodge_keys(false)
 		return
 	var s := plane_squad()
 	if s != sq:
@@ -579,9 +580,32 @@ func refresh() -> void:
 	if mode != "" and Engine.get_process_frames() % 30 == 0:
 		calc_ring()     # the planes fly on and burn fuel: the ring follows them
 	_layout()
+	_dodge_keys(true)
 	queue_redraw()
 	if ov.root != null:
 		ov.root.queue_redraw()
+
+## The map's key card (game/map_view.gd, bottom right) or null.
+func _key_card() -> Control:
+	var mv = ov.main.get("map_view") if ov != null and ov.main != null else null
+	return mv.get("_keys_panel") as Control if mv != null else null
+
+## The panel is taller than the Navy one (two lines per plane) and at 1280x720 / 1920x1080 it reached down over the
+## map's key card, whose army keys (G/F/E/B/R/H/X) are not a plane wing's orders anyway: the card hides while the
+## panel would sit on it and comes back when the panel goes (or no longer reaches it).
+var _hid_keys := false
+
+func _dodge_keys(up: bool) -> void:
+	var kc := _key_card()
+	if kc == null:
+		return
+	var over := up and get_global_rect().intersects(kc.get_global_rect())
+	if over and kc.visible:
+		kc.visible = false
+		_hid_keys = true
+	elif not over and _hid_keys:
+		kc.visible = true
+		_hid_keys = false
 
 ## The armed order's hint (UI guidance; refusals are always the sim's own words).
 func hint_text() -> String:

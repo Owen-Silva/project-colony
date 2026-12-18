@@ -415,6 +415,12 @@ func case_select() -> bool:
 	await click(chips._chips[ci])
 	await settle()
 	ok("select", "a click on the chip selects the wing", chips.selected.has(sq), "selected=%s" % [chips.selected])
+	var shown_acts: Array = []
+	for b in chips._acts:
+		if (b as Button).visible:
+			shown_acts.append((b as Button).text)
+	ok("select", "the chip strip offers no ground orders (Hold / Stop / Retreat) for a plane wing", shown_acts.is_empty(),
+		"shown=%s" % [shown_acts])
 	await key(KEY_M)
 	await settle()
 	if not ok("select", "key M opens the map", main.map_view.visible, "map visible=%s" % main.map_view.visible):
@@ -438,6 +444,10 @@ func case_select() -> bool:
 	ok("select", "Doing line == the sim (parked)", air.doing_txt == "Doing: parked" and int(s.army.vwp[lead()]) == 0,
 		"'%s' vwp=%d" % [air.doing_txt, s.army.vwp[lead()]])
 	ok("select", "status: Pick an order.", String(air.status()[0]) == "Pick an order.", "'%s'" % air.status()[0])
+	var kc: Control = main.map_view.get("_keys_panel")
+	ok("select", "the AIR panel does not sit on the map's key card (the card hides under it)", kc == null
+		or not kc.is_visible_in_tree() or not air.get_global_rect().intersects(kc.get_global_rect()),
+		"air %s keys %s" % [air.get_global_rect(), kc.get_global_rect() if kc != null else Rect2()])
 	await shot("air_panel")
 	return true
 
