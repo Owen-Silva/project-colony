@@ -101,8 +101,12 @@ func scene_test_uifix_map_keys_and_legend_pixel_font(t) -> void:
 	# v0.2.1 fix: with squads picked B / H are the army's tools, so the card lists the army keys, then the map's again.
 	mv.army_keys = true
 	mv.update_frame(0.016)
-	t.check(mv._key_labels[8].text == "B / R" and mv._key_labels[9].text == "blockade / patrol",
-		"squads picked: the key card says B blockade ('%s' '%s')" % [mv._key_labels[8].text, mv._key_labels[9].text])
+	# navy-n13: pan and zoom share the army card's first row, so B / R is row 3 and "Planes" fits in the same 9 rows.
+	t.check(mv.ARMY_KEYS.size() == mv.MAP_KEYS.size(), "army card has the map card's %d rows (got %d)" % [mv.MAP_KEYS.size(), mv.ARMY_KEYS.size()])
+	t.check(mv._key_labels[6].text == "B / R" and mv._key_labels[7].text == "blockade / patrol",
+		"squads picked: the key card says B blockade ('%s' '%s')" % [mv._key_labels[6].text, mv._key_labels[7].text])
+	t.check(mv._key_labels[12].text == "Planes" and mv._key_labels[13].text == "AIR panel orders",
+		"squads picked: the key card points planes to the AIR panel ('%s' '%s')" % [mv._key_labels[12].text, mv._key_labels[13].text])
 	mv.army_keys = false
 	mv.update_frame(0.016)
 	t.check(mv._key_labels[8].text == "B" and mv._key_labels[9].text == "new waypoint",
