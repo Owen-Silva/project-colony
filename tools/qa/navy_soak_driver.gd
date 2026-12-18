@@ -548,6 +548,7 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 var lc_stage := {}             # landing craft squad -> "gather" / "board" / "unload" / "home"
 var lc_wait := {}              # landing craft squad -> board rounds spent waiting for the riders
 var tight := {}                # rider squads already set to the TIGHT formation
+var lc_moves := {}             # landing craft squad -> inshore hops asked this cycle
 
 func _lc_round(s, me: int, sq: int, at: Vector2i, sqs: Dictionary, docks: Array) -> void:
 	var a = s.army
@@ -577,6 +578,19 @@ func _lc_round(s, me: int, sq: int, at: Vector2i, sqs: Dictionary, docks: Array)
 					return
 				riders[sq] = near
 			var spot := _beach(los, at)
+			# smoke8: the craft lay 2 tiles off its beach, so even a TIGHT 4-man squad on the beach had a member 3 tiles
+			# out (BOARD_R=2) and both boards were refused. Bring the craft in next to the beach first.
+			if spot.x >= 0 and Defs.tile_dist(spot, at) > 1 and int(lc_moves.get(sq, 0)) < 3:
+				var w := _inshore(los, spot, at)
+				if w.x >= 0:
+					lc_moves[sq] = int(lc_moves.get(sq, 0)) + 1
+					q.append([CA.ship_order(0, sq, [at, w]), "lc:inshore"])
+					_once("inshore%d" % sq, "ev role=%s landing craft sq %d at %s sails in to %s beside beach %s" % [
+						role, sq, str(at), str(w), str(spot)], 4)
+					if not riders[sq].is_empty():
+						q.append([Commands.army_order(0, riders[sq], "move", spot.x, spot.y), "riders:gather"])
+					lc_stage[sq] = "gather"
+					return
 			var far := _riders_out_of_reach(a, riders[sq], at)
 			if st == "board" and (far == 0 or int(lc_wait.get(sq, 0)) >= 3):
 				q.append([CA.ship_board(0, sq), "ship:board"])
@@ -608,6 +622,7 @@ func _lc_round(s, me: int, sq: int, at: Vector2i, sqs: Dictionary, docks: Array)
 		"home":
 			q.append([CA.return_to_base(0, sq, []), "ship:home"])
 			lc_stage[sq] = "gather"
+			lc_moves[sq] = 0
 
 static func _riding(a, sq: int) -> bool:
 	if sq < 0 or not a.squads.is_live(sq):
@@ -645,6 +660,21 @@ static func _riders_out_of_reach(a, rs: Array, at: Vector2i) -> int:
 			if Defs.tile_dist(Vector2i(a.x[u] >> 8, a.y[u] >> 8), at) > Ships.BOARD_R:
 				far += 1
 	return far
+
+## The sailable tile next to (Chebyshev 1) beach tile b that is nearest the craft at p; (-1, -1) none.
+static func _inshore(los, b: Vector2i, p: Vector2i) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var w := Vector2i(posmod(b.x + dx, Defs.WORLD_W), b.y + dy)
+			if (dx == 0 and dy == 0) or not Ships.sail_ok(los, w.x, w.y):
+				continue
+			var d := Defs.tile_dist(w, p)
+			if d < bd:
+				bd = d
+				best = w
+	return best
 
 ## A dry walkable tile 4-next to sailable water, near tile p.
 static func _beach(los, p: Vector2i) -> Vector2i:
