@@ -202,9 +202,9 @@ func test_n14_ship_board_refusals(t) -> void:
 	# an air transport (no F_LANDING) never takes a vehicle; foot still boards it
 	var tsq: int = a.squads.create(P)
 	var pl: int = TS._put(a, "air_transport", P, BX + 5, BY + 12, tsq)
-	var car := a.squads.create(P)
+	var car: int = a.squads.create(P)
 	TS._put(a, "armored_car", P, BX + 6, BY + 12, car)
-	var foot := a.squads.create(P)
+	var foot: int = a.squads.create(P)
 	TS._put(a, "rifleman", P, BX + 4, BY + 12, foot)
 	t.check(a.board(pl, car) == 0, "an air transport takes no armored car")
 	t.check(a.board(pl, foot) == 1, "but a rifleman")
