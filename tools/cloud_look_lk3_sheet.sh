@@ -33,10 +33,11 @@ run() {
 	local t0=$(date +%s)
 	(cd "$1" && timeout 1500 $G --path . --resolution "${RES:-1280x720}" --rendering-driver opengl3 -s tools/look_lk3_sheet.gd \
 		-- --no-title --out="$2" ${LK3_ARGS:-} >"$3" 2>&1)
-	grep -E "^LK3|SCRIPT ERROR" "$3" | head -150 | sed "s/^/[$4] /"
+	grep -E "^LK3|SCRIPT ERROR|SHADER ERROR" "$3" | head -150 | sed "s/^/[$4] /"
 	echo "[$4] LK3 side done in $(( $(date +%s) - t0 )) s, $(ls "$2" 2>/dev/null | wc -l) files"
 }
 [ "$BASE_REF" != "-" ] && run "$B" "$A/before" "$A/logs/before.log" before
 run "$HERE" "$A/after" "$A/logs/after.log" after
 echo "SCRIPT ERROR lines: before $(grep -c 'SCRIPT ERROR' "$A/logs/before.log" 2>/dev/null || echo -) after $(grep -c 'SCRIPT ERROR' "$A/logs/after.log")"
+echo "SHADER ERROR lines: after $(grep -c 'SHADER ERROR' "$A/logs/after.log")"
 grep -m3 -A3 "SCRIPT ERROR" "$A/logs/after.log" || true
