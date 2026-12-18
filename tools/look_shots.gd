@@ -214,31 +214,35 @@ static func _near_sid(s) -> int:
 			best = sid
 	return best
 
-## Lane look-lk2: the first legal outpost site on rings round home (fixed scan order, so every run picks the same
-## tile), placed and finished like game/bench.gd's blocks. Returns the camera tile (the outpost's centre).
+## Lane look-lk2: the first legal outpost site just outside home land (Defs.COLONY_RADIUS), tried along 8 compass
+## directions ring by ring (fixed order, so every run picks the same tile). Each candidate's disc is marked explored
+## first (explore.reveal_disc, the no-vision reveal tests use). Placed and finished like game/bench.gd's blocks.
+## Returns the camera tile (the outpost's centre).
 func _outpost_near(s, h: Vector2i) -> Vector2i:
 	var c = s.colony
 	c.tech.unlock("logistics")                 # the outpost's own research only: the era (trading post look) stays
-	var last := ""
-	for r in range(4, 40):
-		for dy in range(-r, r + 1):
-			for dx in range(-r, r + 1):
-				if maxi(absi(dx), absi(dy)) != r:
-					continue
-				var p := h + Vector2i(dx, dy)
-				var e: String = c.placement_error("outpost", p.x, p.y)
-				if e != "":
-					last = e
-					continue
-				var id: int = c.place("outpost", p.x, p.y)
-				if id == 0:
-					continue
-				c.debug_complete(id)
-				s.step()
-				s.events.clear()
-				print("LOOKSHOT outpost at %s (ring %d)" % [p, r])
-				return p + Vector2i(1, 1)
-	print("LOOKSHOT outpost no site (last error: %s)" % last)
+	var me = s.player(int(c.pid))
+	var dirs := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1),
+		Vector2i(-1, -1), Vector2i(1, -1)]
+	var errs := {}
+	for r in range(Defs.COLONY_RADIUS + 2, Defs.COLONY_RADIUS + 24, 2):
+		for d: Vector2i in dirs:
+			var p: Vector2i = h + d * r
+			if me != null and me.explore != null:
+				me.explore.reveal_disc(s.world, p.x + 1, p.y + 1, 8)
+			var e: String = c.placement_error("outpost", p.x, p.y)
+			if e != "":
+				errs[e] = int(errs.get(e, 0)) + 1
+				continue
+			var id: int = c.place("outpost", p.x, p.y)
+			if id == 0:
+				continue
+			c.debug_complete(id)
+			s.step()
+			s.events.clear()
+			print("LOOKSHOT outpost at %s (dir %s ring %d)" % [p, d, r])
+			return p + Vector2i(1, 1)
+	print("LOOKSHOT outpost no site (errors: %s)" % errs)
 	return h + Vector2i(2, 2)
 
 func _trip(s, a: Vector2i, b: Vector2i) -> void:
