@@ -25,4 +25,4 @@ grep -E "^LK1" "$A/logs/before.log" | sed "s/^/[before] /"
 grep -E "^LK1" "$A/logs/after.log" | sed "s/^/[after] /"
 (cd "$HERE" && timeout 300 $G --headless --path . -s tools/look_lk1_sheet.gd -- --stack="$A/before.png,$A/after.png,$A/houses-sheet.png" 2>&1) | grep -E "^LK1|SCRIPT ERROR"
 echo "SCRIPT ERROR lines: before $(grep -c 'SCRIPT ERROR' "$A/logs/before.log") after $(grep -c 'SCRIPT ERROR' "$A/logs/after.log")"
-grep -m3 -A3 "SCRIPT ERROR" "$A/logs/after.log"
+grep -m3 -A3 "SCRIPT ERROR" "$A/logs/after.log" || true

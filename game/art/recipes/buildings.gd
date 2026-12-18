@@ -18,7 +18,6 @@ const R3 := 44          # rise above a 3x3 footprint: canvas 104 x 141, footprin
 
 static func build(s, seed: int) -> void:
 	_add(s, "building/crate", _crate(seed), 1, 1, 9, 14)
-	_add(s, "building/shelter", _shelter(seed), 2, 2, R2, 34)
 	_add(s, "building/storage", _storage(seed), 2, 2, R2, 30)
 	_add(s, "building/campfire", _campfire(seed), 1, 1, 4, 10)
 	_add(s, "building/woodcutter", _woodcutter(seed), 2, 2, R2, 30)
@@ -27,8 +26,7 @@ static func build(s, seed: int) -> void:
 	_add(s, "building/farm", _farm(seed), 2, 2, R2, 30)
 	_add(s, "building/sawmill", _sawmill(seed), 2, 2, R2, 30)
 	# stage 2
-	_add(s, "building/house", _house(seed), 2, 2, R2, 34)
-	_add(s, "building/stone_house", _stone_house(seed), 3, 3, R3, 50)
+	_add_homes(s, seed)   # shelter, house, stone_house: era stages 0 and 1, variants (look-lk1)
 	_add(s, "building/warehouse", _warehouse(seed), 3, 3, R3, 50)
 	_add(s, "building/ranch", _ranch(seed), 3, 3, R3, 8)
 	_add(s, "building/mill", _mill(seed), 2, 2, R2, 26)
@@ -36,7 +34,8 @@ static func build(s, seed: int) -> void:
 	_add(s, "building/weaver", _weaver(seed), 2, 2, R2, 30)
 	_add(s, "building/mason", _mason(seed), 2, 2, R2, 28)
 	for k in LIT_KINDS:
-		s.windows["building/" + k] = _window_band(s.images["building/" + k], s.origins["building/" + k])
+		if not s.windows.has("building/" + k):
+			s.windows["building/" + k] = _window_band(s.images["building/" + k], s.origins["building/" + k])
 	var s1 := _site1(seed)
 	s.add("site/1x1", s1, _origin(1, 1, 8))
 	var s2 := _site2(seed)
@@ -413,15 +412,18 @@ static func _campfire(seed: int) -> Image:
 # Canvas 72 x 98: footprint x 4..67, rows 33..96 (96 = ground line), roofs may rise to row 1.
 
 ## Shelter: plaster-and-timber cottage, red shingled hip roof, porch gable, chimney, glowing windows.
-static func _shelter(seed: int) -> Image:
+## Look-lk1: the era-1 ".t" look (variant 0 = the pre-lk1 base look); wall, roof and details come from lk (home_look).
+static func _shelter(seed: int, lk: Dictionary) -> Image:
 	var r := Px.rng(seed, 101)
 	var im := _canvas(2, 2, R2)
+	var wr: Array = lk.wall
+	var rr: Array = lk.roof
 	# walls
 	var wall := _lay(im)
-	Px.rect(wall, 10, 60, 52, 32, P.CANVAS[2])
+	Px.rect(wall, 10, 60, 52, 32, wr[2])
 	for i in 14:
-		Px.rect(wall, r.randi_range(14, 56), r.randi_range(68, 88), r.randi_range(1, 3), 1, P.CANVAS[3])
-	Px.rect(wall, 10, 60, 52, 6, P.CANVAS[1])                  # cast shadow under the eave
+		Px.rect(wall, r.randi_range(14, 56), r.randi_range(68, 88), r.randi_range(1, 3), 1, wr[3])
+	Px.rect(wall, 10, 60, 52, 6, wr[1])                  # cast shadow under the eave
 	_post(wall, 10, 60, 4, 32, P.WOOD)
 	_post(wall, 58, 60, 4, 32, P.WOOD)
 	Px.rect(wall, 10, 60, 4, 6, P.WOOD[1])
@@ -433,12 +435,13 @@ static func _shelter(seed: int) -> Image:
 	_window(wall, 17, 71, 9, 9)
 	_window(wall, 47, 71, 9, 9)
 	# flower box under the left window
-	Px.rect(wall, 15, 83, 13, 3, P.WOOD[1])
-	Px.rect(wall, 15, 83, 13, 1, P.WOOD[2])
-	for i in 6:
-		var fx := 16 + i * 2
-		Px.put(wall, fx, 82, P.LEAF[3])
-		Px.put(wall, fx + (i % 2), 81, P.FLOWER[i % 2])
+	if lk.boxes:
+		Px.rect(wall, 15, 83, 13, 3, P.WOOD[1])
+		Px.rect(wall, 15, 83, 13, 1, P.WOOD[2])
+		for i in 6:
+			var fx := 16 + i * 2
+			Px.put(wall, fx, 82, P.LEAF[3])
+			Px.put(wall, fx + (i % 2), 81, P.FLOWER[i % 2])
 	# door (arched), frame, step, handle
 	Px.rect(wall, 29, 72, 14, 19, P.WOOD[3])
 	Px.ellipse(wall, 36.0, 73.0, 7.0, 4.0, P.WOOD[3])
@@ -458,35 +461,37 @@ static func _shelter(seed: int) -> Image:
 	_stamp(im, wall)
 	# hip roof
 	var roof := _lay(im)
-	_shingles(roof, _pv([17, 12, 55, 12, 70, 63, 2, 63]), P.ROOF, 2, 5, 6, seed)
-	Px.line(roof, 16, 13, 3, 62, P.ROOF[4])
-	Px.line(roof, 56, 13, 69, 62, P.ROOF[1])
-	Px.rect(roof, 2, 63, 68, 3, P.ROOF[1])
-	Px.rect(roof, 2, 65, 68, 1, P.ROOF[0])
-	Px.rect(roof, 3, 63, 66, 1, P.ROOF[3])
+	_shingles_c(roof, _pv([17, 12, 55, 12, 70, 63, 2, 63]), rr, 2, 5, 6, seed)
+	Px.line(roof, 16, 13, 3, 62, rr[4])
+	Px.line(roof, 56, 13, 69, 62, rr[1])
+	Px.rect(roof, 2, 63, 68, 3, rr[1])
+	Px.rect(roof, 2, 65, 68, 1, rr[0])
+	Px.rect(roof, 3, 63, 66, 1, rr[3])
 	_stamp(im, roof)
 	# ridge cap
 	var ridge := _lay(im)
-	Px.rect(ridge, 16, 9, 41, 4, P.ROOF[2])
-	Px.rect(ridge, 16, 9, 41, 1, P.ROOF[4])
-	Px.rect(ridge, 16, 12, 41, 1, P.ROOF[1])
+	Px.rect(ridge, 16, 9, 41, 4, rr[2])
+	Px.rect(ridge, 16, 9, 41, 1, rr[4])
+	Px.rect(ridge, 16, 12, 41, 1, rr[1])
 	for i in range(20, 56, 6):
-		Px.rect(ridge, i, 10, 1, 2, P.ROOF[1])
+		Px.rect(ridge, i, 10, 1, 2, rr[1])
 	_stamp(im, ridge)
-	# chimney (sits on the front slope)
-	var ch := _lay(im)
-	_box(ch, 46, 8, 9, 24, P.STONE[3], P.STONE[2], P.STONE[1])
-	for yy in range(12, 31, 4):
-		Px.rect(ch, 47, yy, 7, 1, P.INK_SOFT)
-		Px.put(ch, 48 + (yy % 8) / 2, yy - 2, P.INK_SOFT)
-	_box(ch, 44, 5, 13, 4, P.STONE[4], P.STONE[3], P.STONE[1])
-	Px.rect(ch, 47, 5, 7, 1, P.INK_SOFT)
-	_stamp(im, ch)
+	# chimney (sits on the front slope; lk.chim 1 right, 2 left, 0 none)
+	if lk.chim > 0:
+		var cx: int = 46 if lk.chim == 1 else 17
+		var ch := _lay(im)
+		_box(ch, cx, 8, 9, 24, P.STONE[3], P.STONE[2], P.STONE[1])
+		for yy in range(12, 31, 4):
+			Px.rect(ch, cx + 1, yy, 7, 1, P.INK_SOFT)
+			Px.put(ch, cx + 2 + (yy % 8) / 2, yy - 2, P.INK_SOFT)
+		_box(ch, cx - 2, 5, 13, 4, P.STONE[4], P.STONE[3], P.STONE[1])
+		Px.rect(ch, cx + 1, 5, 7, 1, P.INK_SOFT)
+		_stamp(im, ch)
 	# porch gable over the door
 	var gab := _lay(im)
-	Px.poly(gab, _pv([36, 42, 52, 69, 20, 69]), P.CANVAS[2])
-	Px.poly(gab, _pv([36, 45, 49, 67, 23, 67]), P.CANVAS[1])
-	Px.poly(gab, _pv([36, 49, 47, 67, 25, 67]), P.CANVAS[2])
+	Px.poly(gab, _pv([36, 42, 52, 69, 20, 69]), wr[2])
+	Px.poly(gab, _pv([36, 45, 49, 67, 23, 67]), wr[1])
+	Px.poly(gab, _pv([36, 49, 47, 67, 25, 67]), wr[2])
 	Px.ellipse(gab, 36.5, 59.5, 3.5, 3.5, P.WOOD[1])
 	Px.ellipse(gab, 36.5, 59.5, 2.5, 2.5, P.FIRE[3])
 	Px.rect(gab, 36, 57, 1, 6, P.WOOD[1])
@@ -496,6 +501,7 @@ static func _shelter(seed: int) -> Image:
 	Px.rect(gab, 34, 38, 5, 4, P.WOOD[3])
 	Px.rect(gab, 35, 38, 3, 1, P.WOOD[4])
 	_stamp(im, gab)
+	_home_details(im, lk, 1)
 	return im
 
 ## Storage: front-gabled plank barn with a braced double door and hay-loft hatch; crates, barrels, sacks.
@@ -1171,18 +1177,538 @@ static func _chimney(im: Image, x: int, y: int, w: int, h: int) -> void:
 	Px.rect(ch, x + 1, y, w - 2, 1, P.INK_SOFT)
 	_stamp(im, ch)
 
+# --- Look-lk1: home era stages and seeded variants --------------------------------------------------------
+# Stage 0 (era 0, muscle): building/<kind> = thatch / shakes over daub, oak frame or rubble stone, unglazed
+# windows lit by the hearth. Stage 1 (era 1, gunpowder): building/<kind>.t = tile or slate roofs, plastered or
+# dressed-stone walls, glazed sash windows (the pre-lk1 base looks). Stage 2 = modern_civ.gd (.m). Every stage
+# and variant keeps the kind's canvas, origin, footprint and shadow depth. Variant v > 0 = name + "~" + v.
+
+const TOWN_SUFFIX := ".t"        # game/art/art.gd TOWN_SUFFIX
+const VARIANT_SEP := "~"         # game/art/art.gd VARIANT_SEP
+const HOME_KINDS := ["shelter", "house", "stone_house"]
+const HOME_VARIANTS := 4         # game/art/art.gd VARIANTS[kind]
+## [footprint w, footprint h, rise, shadow depth]
+const HOME_SPEC := {"shelter": [2, 2, R2, 34], "house": [2, 2, R2, 34], "stone_house": [3, 3, R3, 50]}
+
+## Variant look v of `kind` at `stage` (0 or 1). v 0 = the canonical look. Keys: roof / wall / door (ramps;
+## the stone house's wall is its stone), shake (stage 0: wooden shakes instead of thatch), chim (0 none,
+## 1 right, 2 left; stone house: 1 both, 2 left only, 3 right only), boxes (stage 0 herb pots, stage 1
+## window boxes), fence (front-left run: wattle / white pickets), lean (woodshed lean-to on the right
+## gable), ivy (stone house).
+static func home_look(kind: String, stage: int, v: int) -> Dictionary:
+	v = posmod(v, HOME_VARIANTS)
+	var stone := kind == "stone_house"
+	var lk := {
+		"shake": false, "chim": [1, 2, 1, 0][v], "boxes": [true, false, true, false][v],
+		"fence": [false, true, false, true][v], "lean": [false, false, true, true][v],
+		"ivy": [true, false, false, true][v], "door": [P.WOOD, P.SHAKE, P.WOOD, P.SHAKE][v],
+	}
+	if stone:
+		lk.chim = [1, 2, 3, 1][v]
+		lk.wall = [P.STONE, P.SANDSTONE, P.STONE, P.SANDSTONE][v]
+	if stage == 0:
+		lk.roof = [P.THATCH, P.THATCH_OLD, P.THATCH_REED, P.SHAKE][v]
+		lk.shake = v == 3
+		if not stone:
+			lk.wall = [P.DAUB, P.LIMEWASH, P.DAUB, P.CANVAS][v]
+	else:
+		match kind:
+			"shelter":
+				lk.roof = [P.ROOF, P.TILE_OCHRE, P.SLATE, P.TILE_BROWN][v]
+			"house":
+				lk.roof = [P.CLOTH_TEAL, P.SLATE, P.TILE_BROWN, P.ROOF][v]
+				lk.door = [P.CLOTH_TEAL, P.CLOTH_RED, P.CLOTH_TEAL, P.SLATE][v]
+			_:
+				lk.roof = [P.ROOF, P.SLATE, P.TILE_BROWN, P.TILE_OCHRE][v]
+		if not stone:
+			lk.wall = [P.CANVAS, P.LIMEWASH, P.PLASTER_ROSE, P.PLASTER_OCHRE][v]
+	return lk
+
+static func draw_home(kind: String, stage: int, v: int, seed: int) -> Image:
+	var lk := home_look(kind, stage, v)
+	match [kind, stage]:
+		["shelter", 0]:
+			return _shelter0(seed, lk, v)
+		["house", 0]:
+			return _house0(seed, lk, v)
+		["stone_house", 0]:
+			return _stone_house0(seed, lk, v)
+		["shelter", 1]:
+			return _shelter(seed, lk)
+		["house", 1]:
+			return _house(seed, lk)
+		["stone_house", 1]:
+			return _stone_house(seed, lk)
+	return Px.img(1, 1)
+
+## Registers stages 0 and 1 of every home with all variants, shadows and night window bands. Variants move
+## no window, so they share their stage's band (one pixel scan per window layout).
+static func _add_homes(s, seed: int) -> void:
+	for kind: String in HOME_KINDS:
+		var sp: Array = HOME_SPEC[kind]
+		for stage in 2:
+			var name := "building/" + kind + ("" if stage == 0 else TOWN_SUFFIX)
+			for v in HOME_VARIANTS:
+				var nm := name if v == 0 else name + VARIANT_SEP + str(v)
+				_add(s, nm, draw_home(kind, stage, v, seed), sp[0], sp[1], sp[2], sp[3])
+				# the shake variant swaps the eyebrow windows for dormers: its own band
+				var own: bool = v == 0 or home_look(kind, stage, v).shake
+				s.windows[nm] = _window_band(s.images[nm], s.origins[nm]) if own else s.windows[name]
+
+# --- Cached roof tones: a roof pattern is computed once per geometry, then painted per ramp with one
+# native masked blit per tone (variants that only recolour a roof skip the per-pixel pass).
+
+static var _tones := {}
+
+static func _paint_tones(im: Image, m: Array, ramp: Array) -> void:
+	var u: Rect2i = m[0]
+	var solid := Image.create(u.size.x, u.size.y, false, Image.FORMAT_RGBA8)
+	var src := Rect2i(Vector2i.ZERO, u.size)
+	for t in range(1, m.size()):
+		if m[t] == null:
+			continue
+		solid.fill(ramp[clampi(t - 1, 0, ramp.size() - 1)])
+		im.blit_rect_mask(solid, m[t], src, u.position)
+
+static func _tone_masks(w: int, h: int, pts: PackedVector2Array, n: int) -> Array:
+	var lay := Px.img(w, h)
+	Px.poly(lay, pts, Color.WHITE)
+	var u := lay.get_used_rect()
+	var m: Array = [u, lay]
+	for t in n:
+		m.append(null)
+	return m
+
+static func _tone_put(m: Array, x: int, y: int, t: int) -> void:
+	var u: Rect2i = m[0]
+	if m[t + 2] == null:
+		m[t + 2] = Image.create(u.size.x, u.size.y, false, Image.FORMAT_RGBA8)
+	(m[t + 2] as Image).set_pixel(x - u.position.x, y - u.position.y, Color.WHITE)
+
+## _shingles' exact pattern as tone indices (same pixels for the same ramp, cached by geometry).
+static func _shingle_tones(w: int, h: int, pts: PackedVector2Array, n: int, base: int, rh: int, sw: int, seed: int) -> Array:
+	var key := "sh|%d|%d|%s|%d|%d|%d|%d|%d" % [w, h, pts, n, base, rh, sw, seed]
+	if _tones.has(key):
+		return _tones[key]
+	var m := _tone_masks(w, h, pts, n)
+	var u: Rect2i = m[0]
+	var lay: Image = m[1]
+	var top := n - 1
+	var y0 := u.position.y
+	for y in range(y0, u.end.y):
+		var row := (y - y0) / rh
+		var ly := (y - y0) % rh
+		var off := (row % 2) * (sw / 2) + sw * 8
+		for x in range(u.position.x, u.end.x):
+			if lay.get_pixel(x, y).a < 0.5:
+				continue
+			var lx := (x + off) % sw
+			var hv := Px.hash3((x + off) / sw, row, seed) % 9
+			var t := base
+			if hv == 0:
+				t = base - 1
+			elif hv == 1:
+				t = mini(base + 1, top)
+			var c := t
+			if ly == rh - 1:
+				c = maxi(base - 1, 0) if lx > 0 and lx < sw - 1 else maxi(base - 2, 0)
+			elif lx == 0 or (ly == rh - 2 and lx == sw - 1):
+				c = maxi(base - 1, 0)
+			elif ly == 0 or (lx == 1 and ly < rh - 2):
+				c = mini(t + 1, top)
+			_tone_put(m, x, y, c)
+	m[1] = null
+	m.remove_at(1)
+	_tones[key] = m
+	return m
+
+## Same pixels as _shingles(im, pts, ramp, base, rh, sw, seed), painted from the cached tone pattern.
+static func _shingles_c(im: Image, pts: PackedVector2Array, ramp: Array, base: int, rh: int, sw: int, seed: int) -> void:
+	_paint_tones(im, _shingle_tones(im.get_width(), im.get_height(), pts, ramp.size(), base, rh, sw, seed), ramp)
+
+## Thatch: straw laid in courses `ch` rows deep, vertical straw streaks, a shadowed lower edge per course,
+## sun-caught tips; the left hip lit and the right hip in shade (light from the top-left). `pts` is the
+## hip-roof quad [top-left, top-right, bottom-right, bottom-left].
+static func _thatch_tones(w: int, h: int, pts: PackedVector2Array, ch: int, seed: int) -> Array:
+	var key := "th|%d|%d|%s|%d|%d" % [w, h, pts, ch, seed]
+	if _tones.has(key):
+		return _tones[key]
+	var m := _tone_masks(w, h, pts, 5)
+	var u: Rect2i = m[0]
+	var lay: Image = m[1]
+	var y0 := pts[0].y
+	var span := maxf(1.0, pts[2].y - y0)
+	for y in range(u.position.y, u.end.y):
+		var f := clampf((y - y0) / span, 0.0, 1.0)
+		var hl := pts[0].x + (pts[3].x - pts[0].x) * f * 0.45
+		var hr := pts[1].x + (pts[2].x - pts[1].x) * f * 0.45
+		var row := (y - u.position.y) / ch
+		var ly := (y - u.position.y) % ch
+		for x in range(u.position.x, u.end.x):
+			if lay.get_pixel(x, y).a < 0.5:
+				continue
+			var hv := Px.hash3(x, row, seed) % 8
+			var t := 2
+			if hv == 0:
+				t = 1
+			elif hv <= 2:
+				t = 3
+			if ly == ch - 1 and hv % 3 != 0:
+				t = 1
+			elif ly == 0 and hv == 3:
+				t = 4
+			if x < hl:
+				t += 1
+			elif x > hr:
+				t -= 1
+			_tone_put(m, x, y, clampi(t, 0, 4))
+	m[1] = null
+	m.remove_at(1)
+	_tones[key] = m
+	return m
+
+## Thatched hip roof: coursed straw, a thick cut eave with ragged straw ends, a block-cut ridge pinned with
+## hazel liggers and spars.
+static func _thatch_roof(im: Image, pts: PackedVector2Array, ramp: Array, seed: int) -> void:
+	var roof := _lay(im)
+	_paint_tones(roof, _thatch_tones(im.get_width(), im.get_height(), pts, 5, seed), ramp)
+	var tl := Vector2i(pts[0])
+	var tr := Vector2i(pts[1])
+	var br := Vector2i(pts[2])
+	var bl := Vector2i(pts[3])
+	var ew := br.x - bl.x
+	Px.line(roof, tl.x, tl.y + 1, bl.x + 1, bl.y - 1, ramp[4])
+	Px.rect(roof, bl.x, bl.y, ew, 4, ramp[2])
+	Px.rect(roof, bl.x, bl.y, ew, 1, ramp[3])
+	for x in range(bl.x + 1, br.x, 3):
+		Px.rect(roof, x, bl.y + 1, 1, 2, ramp[1])
+	Px.rect(roof, bl.x + 1, bl.y + 3, ew - 2, 1, ramp[1])
+	for x in range(bl.x + 2, br.x - 1, 2):
+		Px.put(roof, x, bl.y + 4, ramp[1])
+	_stamp(im, roof)
+	var rg := _lay(im)
+	var rx := tl.x - 1
+	var rw := tr.x - tl.x + 3
+	Px.rect(rg, rx, tl.y - 5, rw, 6, ramp[2])
+	Px.rect(rg, rx, tl.y - 5, rw, 1, ramp[4])
+	Px.rect(rg, rx, tl.y - 4, rw, 1, ramp[3])
+	for x in range(rx, rx + rw - 3, 4):
+		Px.poly(rg, _pv([x, tl.y + 1, x + 4, tl.y + 1, x + 2, tl.y + 3]), ramp[2])
+		Px.put(rg, x + 2, tl.y + 2, ramp[1])
+	Px.rect(rg, rx + 1, tl.y - 2, rw - 2, 1, P.WOOD[3])
+	Px.rect(rg, rx + 1, tl.y, rw - 2, 1, ramp[1])
+	for x in range(rx + 2, rx + rw - 2, 5):
+		Px.put(rg, x, tl.y - 3, P.WOOD[2])
+		Px.put(rg, x + 1, tl.y - 1, P.WOOD[2])
+	_stamp(im, rg)
+
+## Stage-0 roof: thatch, or riven oak shakes under a board ridge (lk.shake).
+static func _roof0(im: Image, pts: PackedVector2Array, lk: Dictionary, seed: int) -> void:
+	if not lk.shake:
+		_thatch_roof(im, pts, lk.roof, seed)
+		return
+	var rr: Array = lk.roof
+	var tl := Vector2i(pts[0])
+	var tr := Vector2i(pts[1])
+	var br := Vector2i(pts[2])
+	var bl := Vector2i(pts[3])
+	var roof := _lay(im)
+	_shingles_c(roof, pts, rr, 2, 4, 5, seed + 9)
+	Px.line(roof, tl.x - 1, tl.y + 1, bl.x + 1, bl.y - 1, rr[4])
+	Px.line(roof, tr.x + 1, tr.y + 1, br.x - 1, br.y - 1, rr[1])
+	Px.rect(roof, bl.x, bl.y, br.x - bl.x, 3, rr[2])
+	Px.rect(roof, bl.x, bl.y, br.x - bl.x, 1, rr[3])
+	Px.rect(roof, bl.x, bl.y + 2, br.x - bl.x, 1, rr[0])
+	_stamp(im, roof)
+	var rg := _lay(im)
+	Px.rect(rg, tl.x - 1, tl.y - 4, tr.x - tl.x + 3, 4, rr[2])
+	Px.rect(rg, tl.x - 1, tl.y - 4, tr.x - tl.x + 3, 1, rr[4])
+	Px.rect(rg, tl.x - 1, tl.y - 1, tr.x - tl.x + 3, 1, rr[1])
+	_stamp(im, rg)
+
+## Era-0 window: an unglazed opening with the hearth's glow inside (FIRE glass tones, so it lights at night),
+## two oak bars, a plank sill; shutter 1/2 = a board shutter hung open on the left/right, 0 = none.
+static func _window0(im: Image, x: int, y: int, w: int, h: int, shutter: int) -> void:
+	Px.rect(im, x - 1, y - 1, w + 2, h + 2, P.WOOD[1])
+	Px.rect(im, x, y, w, h, P.FIRE[2])
+	Px.rect(im, x, y + h / 2, w, h - h / 2, P.FIRE[3])
+	Px.rect(im, x, y, w, 1, P.WOOD[0])
+	Px.put(im, x + 1, y + h - 2, P.FIRE[4])
+	for k: int in [w / 3, (2 * w) / 3]:
+		Px.rect(im, x + k, y, 1, h, P.WOOD[1])
+	if shutter > 0:
+		var sx := x - 5 if shutter == 1 else x + w + 1
+		Px.rect(im, sx, y - 1, 4, h + 2, P.WOOD[2])
+		Px.rect(im, sx, y - 1, 1, h + 2, P.WOOD[3])
+		Px.rect(im, sx + 2, y - 1, 1, h + 2, P.WOOD[1])
+	Px.rect(im, x - 2, y + h + 1, w + 4, 1, P.WOOD[3])
+	Px.rect(im, x - 2, y + h + 2, w + 4, 1, P.WOOD[1])
+
+## Eyebrow window: the thatch swells over a small hearth-lit window (stage-0 houses).
+static func _eyebrow(im: Image, cx: int, y: int, w: int, ramp: Array) -> void:
+	var l := _lay(im)
+	Px.ellipse(l, cx + 0.5, y + 7.0, w / 2.0 + 5.0, 7.0, ramp[1])
+	Px.ellipse(l, cx + 0.5, y + 6.0, w / 2.0 + 5.0, 6.0, ramp[3])
+	Px.ellipse(l, cx + 0.5, y + 7.0, w / 2.0 + 3.0, 4.0, ramp[2])
+	_window0(l, cx - w / 2, y + 5, w, 5, 0)
+	Px.rect(l, cx - w / 2 - 2, y + 11, w + 4, 2, ramp[2])
+	Px.rect(l, cx - w / 2 - 2, y + 12, w + 4, 1, ramp[1])
+	_stamp(im, l)
+
+## Stage-0 dormer: _dormer's gabled dormer with an unglazed, hearth-lit opening instead of the glazed sash.
+static func _dormer0(im: Image, x: int, y: int, w: int, ramp: Array) -> void:
+	_dormer(im, x, y, w, ramp)
+	_window0(im, x + (w - 6) / 2, y + 4, 6, 5, 0)
+
+## Rubble walling: uneven field stones in rough courses over dark mortar, each stone lit top-left.
+static func _rubble(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator, ramp: Array = P.STONE) -> void:
+	Px.rect(im, x, y, w, h, ramp[1])
+	var yy := y
+	while yy < y + h:
+		var chh := r.randi_range(3, 5)
+		var xx := x - r.randi_range(0, 4)
+		while xx < x + w:
+			var sw := r.randi_range(4, 8)
+			var x0 := maxi(xx, x)
+			var x1 := mini(xx + sw - 1, x + w)
+			var hh := mini(chh - 1, y + h - yy)
+			if x1 - x0 >= 2 and hh >= 1:
+				var t := 2 + (1 if r.randi() % 5 == 0 else 0) - (1 if r.randi() % 7 == 0 else 0)
+				Px.rect(im, x0, yy, x1 - x0, hh, ramp[t])
+				Px.rect(im, x0, yy, x1 - x0, 1, ramp[t + 1])
+				Px.rect(im, x0, yy, 1, hh, ramp[t + 1])
+			xx += sw
+		yy += chh
+
+## Three clay herb pots on the ground (stage-0 `boxes`).
+static func _pots(im: Image, x: int, by: int) -> void:
+	var l := _lay(im)
+	for k in 3:
+		var px := x + k * 4
+		Px.rect(l, px, by - 4, 3, 4, P.BRICK[3])
+		Px.rect(l, px, by - 4, 3, 1, P.BRICK[4])
+		Px.rect(l, px + 2, by - 3, 1, 3, P.BRICK[2])
+		Px.rect(l, px, by - 7, 3, 3, P.LEAF[2 + k % 2])
+		Px.put(l, px + 1, by - 8, P.LEAF[4])
+	_stamp(im, l)
+
+## Fence run along the front: stage 0 a woven wattle hurdle, stage 1 white pickets.
+static func _fence(im: Image, x0: int, x1: int, by: int, stage: int) -> void:
+	var l := _lay(im)
+	var w := x1 - x0 + 2
+	if stage == 0:
+		for x in range(x0, x1 + 1, 5):
+			Px.rect(l, x, by - 9, 2, 10, P.WOOD[1])
+			Px.put(l, x, by - 9, P.WOOD[3])
+		for k in 4:
+			var yy := by - 8 + k * 2
+			Px.rect(l, x0, yy, w, 2, P.PLANK[1 + k % 2])
+			Px.rect(l, x0, yy, w, 1, P.PLANK[2 + k % 2])
+	else:
+		Px.rect(l, x0, by - 6, w, 1, P.LIMEWASH[1])
+		Px.rect(l, x0, by - 3, w, 1, P.LIMEWASH[1])
+		for x in range(x0, x1 + 1, 3):
+			Px.rect(l, x, by - 8, 2, 9, P.LIMEWASH[2])
+			Px.put(l, x, by - 8, P.LIMEWASH[3])
+	_stamp(im, l)
+
+## Woodshed lean-to against the right gable: split logs stacked under a mono-pitch roof (`ramp`).
+static func _lean_to(im: Image, x0: int, x1: int, by: int, ramp: Array) -> void:
+	var w := x1 - x0
+	var l := _lay(im)
+	Px.rect(l, x0, by - 12, w, 12, P.WOOD[0])
+	for row in 3:
+		for col in range(0, w - 3, 4):
+			_log_end(l, x0 + 2.5 + col + (row % 2) * 2, by - 2.5 - row * 4, 2.0)
+	_post(l, x1 - 2, by - 12, 2, 12, P.WOOD)
+	_stamp(im, l)
+	var rf := _lay(im)
+	Px.poly(rf, _pv([x0 - 2, by - 18, x1 + 1, by - 14, x1 + 1, by - 11, x0 - 2, by - 15]), ramp[2])
+	Px.line(rf, x0 - 2, by - 18, x1 + 1, by - 14, ramp[3])
+	Px.line(rf, x0 - 2, by - 15, x1 + 1, by - 11, ramp[1])
+	_stamp(im, rf)
+
+## The variant details every home stage shares: fence (front-left) and lean-to (right gable).
+static func _home_details(im: Image, lk: Dictionary, stage: int) -> void:
+	var w := im.get_width()
+	var by := im.get_height() - 3
+	if lk.lean:
+		_lean_to(im, w - 13, w - 2, by, P.SHAKE if stage == 0 else lk.roof)
+	if lk.fence:
+		_fence(im, 2, 18 if w > 80 else 12, by, stage)
+
+## Stage-0 shelter: a one-room wattle-and-daub cottage under a deep thatch: rough oak corner posts on a
+## rubble footing, a plank door under a heavy lintel with strap hinges and an iron ring, two unglazed
+## windows glowing from the hearth with board shutters hung open, a stone chimney.
+static func _shelter0(seed: int, lk: Dictionary, v: int) -> Image:
+	var r := Px.rng(seed + v, 131)
+	var im := _canvas(2, 2, R2)
+	var wr: Array = lk.wall
+	var wall := _lay(im)
+	Px.rect(wall, 11, 60, 50, 31, wr[2])
+	for i in 18:
+		Px.rect(wall, r.randi_range(15, 54), r.randi_range(70, 88), r.randi_range(1, 3), 1, wr[3])
+	for i in 7:
+		Px.rect(wall, r.randi_range(16, 54), r.randi_range(72, 87), 1, r.randi_range(1, 2), wr[1])
+	Px.rect(wall, 11, 60, 50, 11, wr[1])
+	Px.rect(wall, 11, 70, 50, 1, wr[0])
+	_post(wall, 11, 60, 4, 31, P.WOOD)
+	_post(wall, 57, 60, 4, 31, P.WOOD)
+	Px.rect(wall, 11, 60, 4, 11, P.WOOD[0])
+	Px.rect(wall, 57, 60, 4, 11, P.WOOD[0])
+	_rubble(wall, 10, 89, 52, 7, r)
+	_window0(wall, 20, 74, 7, 7, 1)
+	_window0(wall, 46, 74, 7, 7, 2)
+	Px.rect(wall, 28, 70, 17, 3, P.WOOD[2])
+	Px.rect(wall, 28, 70, 17, 1, P.WOOD[3])
+	Px.rect(wall, 28, 72, 17, 1, P.WOOD[1])
+	Px.rect(wall, 30, 73, 13, 18, P.WOOD[0])
+	_vboards(wall, 31, 73, 11, 18, lk.door, 2, 4, r)
+	Px.rect(wall, 31, 77, 8, 1, P.METAL[1])
+	Px.rect(wall, 31, 86, 8, 1, P.METAL[1])
+	Px.put(wall, 39, 81, P.METAL[3])
+	Px.put(wall, 39, 82, P.METAL[1])
+	Px.rect(wall, 28, 91, 17, 3, P.STONE[3])
+	Px.rect(wall, 28, 93, 17, 1, P.STONE[1])
+	_stamp(im, wall)
+	_roof0(im, _pv([17, 13, 55, 13, 70, 63, 2, 63]), lk, seed)
+	if lk.chim > 0:
+		_chimney(im, 46 if lk.chim == 1 else 18, 0, 8, 24)
+	if lk.boxes:
+		_pots(im, 15, 95)
+	_home_details(im, lk, 0)
+	return im
+
+## Stage-0 house: a box-framed oak cottage (close studs and curved braces over daub panels) under a long
+## thatch with an eyebrow window, plank door between door posts, shuttered hearth-lit windows, a rubble
+## footing, a stone chimney stack. The panel over the door stays plain (housing_marks crest).
+static func _house0(seed: int, lk: Dictionary, v: int) -> Image:
+	var r := Px.rng(seed + v, 132)
+	var im := _canvas(2, 2, R2)
+	var wr: Array = lk.wall
+	var wall := _lay(im)
+	Px.rect(wall, 9, 56, 54, 34, wr[2])
+	for i in 16:
+		Px.rect(wall, r.randi_range(13, 57), r.randi_range(66, 86), r.randi_range(1, 3), 1, wr[3])
+	Px.rect(wall, 9, 56, 54, 12, wr[1])
+	Px.rect(wall, 9, 67, 54, 1, wr[0])
+	_post(wall, 9, 56, 4, 34, P.WOOD)
+	_post(wall, 59, 56, 4, 34, P.WOOD)
+	_post(wall, 28, 63, 3, 27, P.WOOD)
+	_post(wall, 42, 63, 3, 27, P.WOOD)
+	for sx: int in [17, 22, 49, 54]:
+		Px.rect(wall, sx, 66, 2, 6, P.WOOD[1])
+		Px.put(wall, sx, 66, P.WOOD[2])
+	Px.line(wall, 13, 71, 18, 66, P.WOOD[1], 2)
+	Px.line(wall, 58, 71, 53, 66, P.WOOD[1], 2)
+	for seg: Array in [[9, 19], [45, 18]]:
+		Px.rect(wall, seg[0], 72, seg[1], 2, P.WOOD[2])
+		Px.rect(wall, seg[0], 72, seg[1], 1, P.WOOD[3])
+		Px.rect(wall, seg[0], 87, seg[1], 3, P.WOOD[2])
+		Px.rect(wall, seg[0], 87, seg[1], 1, P.WOOD[3])
+		Px.rect(wall, seg[0], 89, seg[1], 1, P.WOOD[1])
+	_rubble(wall, 8, 90, 56, 6, r)
+	_window0(wall, 17, 77, 7, 6, 1)
+	_window0(wall, 48, 77, 7, 6, 2)
+	Px.rect(wall, 31, 72, 11, 2, P.WOOD[2])
+	Px.rect(wall, 31, 72, 11, 1, P.WOOD[3])
+	_vboards(wall, 31, 74, 11, 16, lk.door, 2, 4, r)
+	Px.rect(wall, 31, 78, 7, 1, P.METAL[1])
+	Px.rect(wall, 31, 85, 7, 1, P.METAL[1])
+	Px.put(wall, 39, 81, P.METAL[3])
+	Px.rect(wall, 29, 90, 15, 3, P.STONE[3])
+	Px.rect(wall, 29, 92, 15, 1, P.STONE[1])
+	_stamp(im, wall)
+	_roof0(im, _pv([16, 10, 56, 10, 70, 61, 2, 61]), lk, seed + 3)
+	if not lk.shake:
+		_eyebrow(im, 36, 34, 8, lk.roof)
+	else:
+		_dormer0(im, 30, 36, 12, lk.roof)
+	if lk.chim > 0:
+		_chimney(im, 50 if lk.chim == 1 else 13, 0, 9, 24)
+	if lk.boxes:
+		_pots(im, 18, 95)
+	_home_details(im, lk, 0)
+	return im
+
+## Stage-0 stone house: a two-storey rubble-stone farmhouse with dressed quoins and lintels under a big
+## thatch (or shakes), round-arched plank door, small shuttered hearth-lit windows, eyebrow windows in the
+## roof, stone chimneys, ivy. The wall over the door stays plain stone (housing_marks crest).
+static func _stone_house0(seed: int, lk: Dictionary, v: int) -> Image:
+	var r := Px.rng(seed + v, 133)
+	var im := _canvas(3, 3, R3)
+	var sr: Array = lk.wall
+	var wall := _lay(im)
+	_rubble(wall, 9, 80, 86, 54, r, sr)
+	Px.rect(wall, 9, 80, 86, 9, sr[1])
+	Px.rect(wall, 9, 88, 86, 1, sr[0])
+	Px.rect(wall, 8, 132, 88, 4, sr[1])
+	Px.rect(wall, 8, 132, 88, 1, sr[2])
+	for k in 7:
+		var qy := 89 + k * 6
+		var wide := 7 if k % 2 == 0 else 5
+		for qx: int in [9, 95 - wide]:
+			_box(wall, qx, qy, wide, 6, sr[4], sr[3], sr[1])
+	for wx: int in [23, 73]:
+		for wy: int in [95, 116]:
+			_window0(wall, wx, wy, 8, 7, 1 if wx < 50 else 2)
+			_box(wall, wx - 2, wy - 4, 12, 3, sr[4], sr[3], sr[1])
+	Px.ellipse(wall, 52.0, 119.0, 10.0, 8.0, sr[3])
+	Px.rect(wall, 42, 119, 21, 15, sr[3])
+	for k in 7:
+		var a := PI + PI * (k + 0.5) / 7.0
+		Px.line(wall, 52 + int(cos(a) * 6.0), 119 + int(sin(a) * 5.0), 52 + int(cos(a) * 10.0), 119 + int(sin(a) * 8.0), sr[1])
+	Px.ellipse(wall, 52.0, 120.0, 6.5, 5.0, P.WOOD[0])
+	Px.rect(wall, 46, 120, 13, 14, P.WOOD[0])
+	_vboards(wall, 46, 121, 13, 13, lk.door, 2, 4, r)
+	Px.ellipse(wall, 52.0, 121.0, 5.5, 3.5, (lk.door as Array)[2])
+	Px.rect(wall, 46, 124, 9, 1, P.METAL[1])
+	Px.rect(wall, 46, 130, 9, 1, P.METAL[1])
+	Px.put(wall, 56, 127, P.METAL[3])
+	_stamp(im, wall)
+	var steps := _lay(im)
+	_box(steps, 42, 134, 21, 3, P.STONE[4], P.STONE[3], P.STONE[1])
+	_box(steps, 39, 137, 27, 3, P.STONE[4], P.STONE[3], P.STONE[1])
+	_stamp(im, steps)
+	_roof0(im, _pv([24, 14, 80, 14, 101, 83, 3, 83]), lk, seed + 5)
+	for ex: int in [32, 72]:
+		if lk.shake:
+			_dormer0(im, ex - 7, 52, 14, lk.roof)
+		else:
+			_eyebrow(im, ex, 50, 10, lk.roof)
+	if lk.chim in [1, 2]:
+		_chimney(im, 27, 0, 10, 26)
+	if lk.chim in [1, 3]:
+		_chimney(im, 68, 0, 10, 26)
+	if lk.ivy:
+		var ivy := _lay(im)
+		for i in 30:
+			var iy := 134 - (Px.hash3(i, seed, 70) % 40)
+			var ix := 8 + (Px.hash3(i, seed, 71) % (4 + (134 - iy) / 6))
+			Px.rect(ivy, ix, iy, 2, 2, P.LEAF[2 + (i % 2)])
+			Px.put(ivy, ix, iy, P.LEAF[4] if i % 3 == 0 else P.LEAF[3])
+		Px.paste(im, ivy, 0, 0)
+	if lk.boxes:
+		_pots(im, 27, 138)
+	_home_details(im, lk, 0)
+	return im
+
 # --- Stage 2: homes ------------------------------------------------------------------------------------
 
 ## House: half-timbered cottage under a teal shingle hip roof, two dormers, chimney, painted door
 ## and shutters, flower boxes. Signature: the teal roof (the shelter's is red).
-static func _house(seed: int) -> Image:
+## Look-lk1: the era-1 ".t" look (variant 0 = the pre-lk1 base look); wall, roof and details come from lk (home_look).
+static func _house(seed: int, lk: Dictionary) -> Image:
 	var r := Px.rng(seed, 120)
 	var im := _canvas(2, 2, R2)
+	var wr: Array = lk.wall
+	var rr: Array = lk.roof
+	var dr: Array = lk.door
 	var wall := _lay(im)
-	Px.rect(wall, 9, 58, 54, 32, P.CANVAS[2])
+	Px.rect(wall, 9, 58, 54, 32, wr[2])
 	for i in 10:
-		Px.rect(wall, r.randi_range(13, 56), r.randi_range(68, 86), r.randi_range(1, 3), 1, P.CANVAS[3])
-	Px.rect(wall, 9, 58, 54, 5, P.CANVAS[1])
+		Px.rect(wall, r.randi_range(13, 56), r.randi_range(68, 86), r.randi_range(1, 3), 1, wr[3])
+	Px.rect(wall, 9, 58, 54, 5, wr[1])
 	# timber frame: corner posts, studs, braces, head + sill beams
 	_post(wall, 9, 58, 4, 32, P.WOOD)
 	_post(wall, 59, 58, 4, 32, P.WOOD)
@@ -1199,77 +1725,84 @@ static func _house(seed: int) -> Image:
 	# windows with teal shutters and flower boxes
 	for wx in [15, 49]:
 		_window(wall, wx, 69, 8, 8)
-		Px.rect(wall, wx - 4, 68, 3, 10, P.CLOTH_TEAL[2])
-		Px.rect(wall, wx - 4, 68, 1, 10, P.CLOTH_TEAL[3])
-		Px.rect(wall, wx + 9, 68, 3, 10, P.CLOTH_TEAL[1])
-		Px.rect(wall, wx - 2, 81, 12, 3, P.WOOD[1])
-		Px.rect(wall, wx - 2, 81, 12, 1, P.WOOD[2])
-		for i in 5:
-			Px.put(wall, wx - 1 + i * 2, 80, P.LEAF[3])
-			Px.put(wall, wx + i * 2, 79, P.FLOWER[(i + wx) % 3])
+		Px.rect(wall, wx - 4, 68, 3, 10, dr[2])
+		Px.rect(wall, wx - 4, 68, 1, 10, dr[3])
+		Px.rect(wall, wx + 9, 68, 3, 10, dr[1])
+		if lk.boxes:
+			Px.rect(wall, wx - 2, 81, 12, 3, P.WOOD[1])
+			Px.rect(wall, wx - 2, 81, 12, 1, P.WOOD[2])
+			for i in 5:
+				Px.put(wall, wx - 1 + i * 2, 80, P.LEAF[3])
+				Px.put(wall, wx + i * 2, 79, P.FLOWER[(i + wx) % 3])
 	# teal door, arched frame, step, knob
 	Px.rect(wall, 30, 70, 13, 20, P.WOOD[2])
 	Px.ellipse(wall, 36.5, 71.0, 6.5, 4.0, P.WOOD[2])
-	_vboards(wall, 32, 72, 9, 18, P.CLOTH_TEAL, 2, 3, r)
-	Px.ellipse(wall, 36.5, 73.0, 4.5, 2.5, P.CLOTH_TEAL[2])
-	Px.rect(wall, 32, 72, 9, 1, P.CLOTH_TEAL[1])
+	_vboards(wall, 32, 72, 9, 18, dr, 2, 3, r)
+	Px.ellipse(wall, 36.5, 73.0, 4.5, 2.5, dr[2])
+	Px.rect(wall, 32, 72, 9, 1, dr[1])
 	Px.rect(wall, 38, 80, 2, 2, P.BRASS[3])
 	Px.rect(wall, 28, 90, 17, 3, P.STONE[3])
 	Px.rect(wall, 28, 92, 17, 1, P.STONE[1])
 	_stamp(im, wall)
 	# hip roof
 	var roof := _lay(im)
-	_shingles(roof, _pv([16, 10, 56, 10, 70, 61, 2, 61]), P.CLOTH_TEAL, 2, 5, 6, seed + 3)
-	Px.line(roof, 15, 11, 3, 60, P.CLOTH_TEAL[3])
-	Px.line(roof, 57, 11, 69, 60, P.CLOTH_TEAL[0])
+	_shingles_c(roof, _pv([16, 10, 56, 10, 70, 61, 2, 61]), rr, 2, 5, 6, seed + 3)
+	Px.line(roof, 15, 11, 3, 60, rr[3])
+	Px.line(roof, 57, 11, 69, 60, rr[0])
 	Px.rect(roof, 2, 61, 68, 3, P.WOOD[2])
 	Px.rect(roof, 2, 61, 68, 1, P.WOOD[3])
 	Px.rect(roof, 2, 63, 68, 1, P.WOOD[1])
 	_stamp(im, roof)
 	var ridge := _lay(im)
-	Px.rect(ridge, 15, 7, 43, 4, P.CLOTH_TEAL[1])
-	Px.rect(ridge, 15, 7, 43, 1, P.CLOTH_TEAL[3])
+	Px.rect(ridge, 15, 7, 43, 4, rr[1])
+	Px.rect(ridge, 15, 7, 43, 1, rr[3])
 	for i in range(19, 56, 6):
-		Px.rect(ridge, i, 8, 1, 3, P.CLOTH_TEAL[0])
+		Px.rect(ridge, i, 8, 1, 3, rr[0])
 	_stamp(im, ridge)
-	_chimney(im, 47, 0, 8, 20)
-	_dormer(im, 15, 34, 12, P.CLOTH_TEAL)
-	_dormer(im, 45, 34, 12, P.CLOTH_TEAL)
+	if lk.chim > 0:
+		_chimney(im, 47 if lk.chim == 1 else 17, 0, 8, 20)
+	_dormer(im, 15, 34, 12, rr)
+	_dormer(im, 45, 34, 12, rr)
 	# little rain barrel at the corner
-	var b := _lay(im)
-	_barrel(b, 62, 82, 8, 12)
-	_stamp(im, b)
+	if not lk.lean:
+		var b := _lay(im)
+		_barrel(b, 62, 82, 8, 12)
+		_stamp(im, b)
+	_home_details(im, lk, 1)
 	return im
 
 ## Stone house: two-storey coursed-stone house under a big red tile hip roof, quoins, arched door
 ## with steps, two chimneys, three dormers, ivy on the left corner.
-static func _stone_house(seed: int) -> Image:
+## Look-lk1: the era-1 ".t" look (variant 0 = the pre-lk1 base look); wall, roof and details come from lk (home_look).
+static func _stone_house(seed: int, lk: Dictionary) -> Image:
 	var r := Px.rng(seed, 121)
 	var im := _canvas(3, 3, R3)
+	var sr: Array = lk.wall
+	var rr: Array = lk.roof
 	var wall := _lay(im)
-	_masonry(wall, 9, 80, 86, 54, r)
-	Px.rect(wall, 9, 80, 86, 4, P.STONE[0])                       # eave shadow
+	_masonry(wall, 9, 80, 86, 54, r, 5, sr)
+	Px.rect(wall, 9, 80, 86, 4, sr[0])                       # eave shadow
 	# quoins (big pale corner stones)
 	for k in 8:
 		var qy := 84 + k * 6
 		var wide := 7 if k % 2 == 0 else 5
 		for qx in [9, 95 - wide]:
-			_box(wall, qx, qy, wide, 6, P.STONE[4], P.STONE[3], P.STONE[1])
+			_box(wall, qx, qy, wide, 6, sr[4], sr[3], sr[1])
 	# string course between floors
-	Px.rect(wall, 9, 106, 86, 3, P.STONE[3])
-	Px.rect(wall, 9, 106, 86, 1, P.STONE[4])
-	Px.rect(wall, 9, 108, 86, 1, P.STONE[1])
+	Px.rect(wall, 9, 106, 86, 3, sr[3])
+	Px.rect(wall, 9, 106, 86, 1, sr[4])
+	Px.rect(wall, 9, 108, 86, 1, sr[1])
 	# plinth
-	Px.rect(wall, 8, 131, 88, 5, P.STONE[1])
-	Px.rect(wall, 8, 131, 88, 1, P.STONE[3])
+	Px.rect(wall, 8, 131, 88, 5, sr[1])
+	Px.rect(wall, 8, 131, 88, 1, sr[3])
 	# windows: 2 up, 2 down, stone lintels + sills
 	for wx in [21, 72]:
 		for wy in [90, 114]:
 			_window(wall, wx, wy, 10, 10)
-			_box(wall, wx - 2, wy - 3, 14, 3, P.STONE[4], P.STONE[3], P.STONE[1])
+			_box(wall, wx - 2, wy - 3, 14, 3, sr[4], sr[3], sr[1])
 	# arched door with voussoirs
-	Px.ellipse(wall, 52.0, 113.0, 11.0, 9.0, P.STONE[3])
-	Px.rect(wall, 41, 113, 22, 21, P.STONE[3])
+	Px.ellipse(wall, 52.0, 113.0, 11.0, 9.0, sr[3])
+	Px.rect(wall, 41, 113, 22, 21, sr[3])
 	for k in 7:
 		var a := PI + PI * (k + 0.5) / 7.0
 		Px.line(wall, 52 + int(cos(a) * 6.0), 113 + int(sin(a) * 5.0), 52 + int(cos(a) * 11.0), 113 + int(sin(a) * 9.0), P.INK_SOFT)
@@ -1283,38 +1816,42 @@ static func _stone_house(seed: int) -> Image:
 	Px.ellipse(wall, 52.0, 108.0, 2.0, 2.0, P.FIRE[3])          # fanlight
 	_stamp(im, wall)
 	var steps := _lay(im)
-	_box(steps, 41, 134, 23, 3, P.STONE[4], P.STONE[3], P.STONE[1])
-	_box(steps, 38, 137, 29, 3, P.STONE[4], P.STONE[3], P.STONE[1])
+	_box(steps, 41, 134, 23, 3, sr[4], sr[3], sr[1])
+	_box(steps, 38, 137, 29, 3, sr[4], sr[3], sr[1])
 	_stamp(im, steps)
 	# roof
 	var roof := _lay(im)
-	_shingles(roof, _pv([24, 14, 80, 14, 101, 83, 3, 83]), P.ROOF, 2, 6, 7, seed + 5)
-	Px.line(roof, 23, 15, 4, 82, P.ROOF[4])
-	Px.line(roof, 81, 15, 100, 82, P.ROOF[1])
-	Px.rect(roof, 3, 83, 98, 3, P.ROOF[1])
-	Px.rect(roof, 3, 85, 98, 1, P.ROOF[0])
-	Px.rect(roof, 4, 83, 96, 1, P.ROOF[3])
+	_shingles_c(roof, _pv([24, 14, 80, 14, 101, 83, 3, 83]), rr, 2, 6, 7, seed + 5)
+	Px.line(roof, 23, 15, 4, 82, rr[4])
+	Px.line(roof, 81, 15, 100, 82, rr[1])
+	Px.rect(roof, 3, 83, 98, 3, rr[1])
+	Px.rect(roof, 3, 85, 98, 1, rr[0])
+	Px.rect(roof, 4, 83, 96, 1, rr[3])
 	_stamp(im, roof)
 	var ridge := _lay(im)
-	Px.rect(ridge, 23, 10, 59, 5, P.ROOF[2])
-	Px.rect(ridge, 23, 10, 59, 1, P.ROOF[4])
-	Px.rect(ridge, 23, 14, 59, 1, P.ROOF[1])
+	Px.rect(ridge, 23, 10, 59, 5, rr[2])
+	Px.rect(ridge, 23, 10, 59, 1, rr[4])
+	Px.rect(ridge, 23, 14, 59, 1, rr[1])
 	for i in range(27, 80, 7):
-		Px.rect(ridge, i, 11, 1, 3, P.ROOF[1])
+		Px.rect(ridge, i, 11, 1, 3, rr[1])
 	_stamp(im, ridge)
-	_chimney(im, 27, 0, 10, 24)
-	_chimney(im, 70, 0, 10, 24)
-	_dormer(im, 18, 50, 14, P.ROOF)
-	_dormer(im, 45, 46, 14, P.ROOF)
-	_dormer(im, 72, 50, 14, P.ROOF)
+	if lk.chim in [1, 2]:
+		_chimney(im, 27, 0, 10, 24)
+	if lk.chim in [1, 3]:
+		_chimney(im, 70, 0, 10, 24)
+	_dormer(im, 18, 50, 14, rr)
+	_dormer(im, 45, 46, 14, rr)
+	_dormer(im, 72, 50, 14, rr)
 	# ivy climbing the left corner
-	var ivy := _lay(im)
-	for i in 34:
-		var iy := 134 - (Px.hash3(i, seed, 70) % 44)
-		var ix := 8 + (Px.hash3(i, seed, 71) % (4 + (134 - iy) / 6))
-		Px.rect(ivy, ix, iy, 2, 2, P.LEAF[2 + (i % 2)])
-		Px.put(ivy, ix, iy, P.LEAF[4] if i % 3 == 0 else P.LEAF[3])
-	Px.paste(im, ivy, 0, 0)
+	if lk.ivy:
+		var ivy := _lay(im)
+		for i in 34:
+			var iy := 134 - (Px.hash3(i, seed, 70) % 44)
+			var ix := 8 + (Px.hash3(i, seed, 71) % (4 + (134 - iy) / 6))
+			Px.rect(ivy, ix, iy, 2, 2, P.LEAF[2 + (i % 2)])
+			Px.put(ivy, ix, iy, P.LEAF[4] if i % 3 == 0 else P.LEAF[3])
+		Px.paste(im, ivy, 0, 0)
+	_home_details(im, lk, 1)
 	return im
 
 # --- Stage 2: storage and animals ----------------------------------------------------------------------
